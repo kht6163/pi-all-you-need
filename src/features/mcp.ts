@@ -71,7 +71,8 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
   store.watch();
   const enabled = () => extensions.isEnabled(MCP_EXTENSION);
   manager.attach({ store, enabled, projects: {
-    get: (id) => { const p = projects.get(id); return p ? { id: p.id, path: p.path } : undefined; },
+    // (a remote project, Stage 3.9b3: none — its path is not this machine's; project MCP servers are local, Q6)
+    get: (id) => { const p = projects.get(id); return p && !p.host ? { id: p.id, path: p.path } : undefined; },
     // (Stage 3.7j) the in-memory list: the host guards' projects (never projects.json) and the ids the agent's MCP tools
     // sync once the store is here (a run resumed after a restart)
     list: () => projects.list().map((p) => ({ id: p.id, path: p.path, name: p.name })),
@@ -166,7 +167,7 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
     return Object.fromEntries(RUNTIME_NAMES.map((n) => [n, resolveRuntime(n, { env, runtimes: doc.runtimes, projectPaths })])) as McpListResponse["runtimes"];
   };
   const projectOf = (raw: unknown): string => {
-    if (typeof raw !== "string" || !PROJECT_ID.test(raw) || !projects.get(raw)) throw refuse("mcp_no_project", "no such project");
+    if (typeof raw !== "string" || !PROJECT_ID.test(raw) || !projects.get(raw) || projects.get(raw)!.host) throw refuse("mcp_no_project", "no such project"); // (remote: none, Q6)
     return raw;
   };
 

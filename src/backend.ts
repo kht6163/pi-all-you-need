@@ -4,7 +4,7 @@
 // pool, host realpath checks — exactly what the server did before); an SSH remote project's (3.9e) does the same on its
 // host. Code that works on a project's files takes a ProjectBackend, never a sandbox or a host path check of its own, so
 // a remote project goes through the same lines. Types only here, plus Backends (the one place a project gets its backend).
-import type { Project } from "./projects.ts";
+import { ProjectError, type Project } from "./projects.ts";
 import type { ProjectSandboxes, RunOptions, RunResult } from "./project-sandbox.ts";
 import type { SandboxFs } from "./sandbox.ts";
 
@@ -38,6 +38,8 @@ export interface ProjectBackend {
   pathKind(path: string, o?: { follow?: boolean }): Promise<PathKind>;
   /** Whether a folder above the root has a .git (worktrees: not_toplevel against not_git). */
   repoAbove(): Promise<boolean>;
+  /** The real path of an absolute path (links followed), undefined when it does not resolve (a team start's cwd check). */
+  realpath(path: string): Promise<string | undefined>;
 }
 
 /** An Error with a code (locate's root_missing). */
@@ -45,11 +47,21 @@ export class BackendError extends Error {
   constructor(readonly code: string, message: string) { super(message); }
 }
 
+/** An SSH remote project's backend (3.9e); without one a remote project is unavailable. */
+export type RemoteBackends = { get(p: Project): ProjectBackend };
+
 /**
- * The one place a project gets its backend. Every local project's is its sandbox (created on first use); 3.9b3 makes
- * a remote project throw here until 3.9e gives it its own.
+ * The one place a project gets its backend. Every local project's is its sandbox (created on first use); a remote
+ * project's comes from the SSH feature (setRemote, 3.9e) — without it the remote project is refused (409
+ * project_unavailable {reason: ssh_off}), never handed to a local sandbox.
  */
 export class Backends {
+  private remote: RemoteBackends | undefined;
   constructor(private sandboxes: ProjectSandboxes) {}
-  get(p: Pick<Project, "id" | "path">): ProjectBackend { return this.sandboxes.get(p); }
+  setRemote(r: RemoteBackends | undefined): void { this.remote = r; }
+  get(p: Pick<Project, "id" | "path" | "host">): ProjectBackend {
+    if (!p.host) return this.sandboxes.get(p);
+    if (!this.remote) throw new ProjectError(409, "project_unavailable", "the project is on an SSH host and SSH is off (ssh_off)", { reason: "ssh_off" });
+    return this.remote.get(p as Project);
+  }
 }

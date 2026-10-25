@@ -197,7 +197,7 @@ export function registerPipRoutes({ route, json, log, agent, file, extensions, p
   };
   const server: PipServer = {
     list: (o) => listSessions(agent, { archived: o.archived }),
-    projects: () => projects.list().map((p) => ({ id: p.id, name: maskAll(p.name || basename(p.path) || p.id), available: projects.check(p).available })),
+    projects: () => projects.listAll().map((p) => ({ id: p.id, name: maskAll(p.name || basename(p.path) || p.id), available: projects.check(p).available })),
     read: async (id, n) => {
       const conv = await getSession(agent, id);
       if (!conv) return undefined;

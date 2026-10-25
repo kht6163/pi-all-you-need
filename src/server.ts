@@ -9,7 +9,9 @@ import { archiveSession, compactOutcome, compactSession, ContextRefused, resetSe
 import { PROJECT_ID, ProjectError, ProjectStore, within, type Project } from "./projects.ts";
 import { migrateLegacyDefault } from "./legacy.ts";
 import { ProjectSandboxes } from "./project-sandbox.ts";
-import { Backends } from "./backend.ts";
+import { Backends, type ProjectBackend } from "./backend.ts";
+import { SSH_PATHS } from "./ssh/types.ts";
+import type { FolderIo } from "./teams.ts";
 import { branchField, HeadCache, headWithin, sameHead, HEAD_FRESH_MS, type Head } from "./branch.ts";
 import { checkWorktreeSupport, createWorktree, discardWorktree, removeWorktree, worktreeRootOf, WorktreeError } from "./worktrees.ts";
 import { ModelsError } from "@earendil-works/pi-ai/models";
@@ -347,7 +349,8 @@ export async function serve(opts: ServeOptions) {
   credentials.load();
   // Projects (projects.ts): loaded before the agent opens and resumes (resumed tool calls build their env from it).
   // Any readable host folder may be a project (no path rules, user's decision; see projects.ts).
-  const projects = new ProjectStore({ file: paths.projectsFile, log: (l) => log(l) });
+  // the SSH remote projects live in a second file (Stage 3.9b3, D160): projects.json keeps only this machine's folders
+  const projects = new ProjectStore({ file: paths.projectsFile, remoteFile: join(paths.root, SSH_PATHS.projects), log: (l) => log(l) });
   projects.load();
   for (const p of projects.list()) {
     const c = projects.check(p);
@@ -404,6 +407,14 @@ export async function serve(opts: ServeOptions) {
   const sandboxes = new ProjectSandboxes({ runDir: paths.run, pgids: paths.pgids, helperJs, net, proxySocket: net !== "off" ? proxySocket : undefined, homesDir: paths.homes, log: (l) => log(l) });
   // a project's folder (Stage 3.9b2, src/backend.ts): every local project's backend is its sandbox
   const backends = new Backends(sandboxes);
+  /** A team start's cwd check in a project's folder (src/teams.ts memberFolder): its backend; none answers "no folder". */
+  const folderIo = (id: string): FolderIo | undefined => {
+    const p = projects.get(id);
+    if (!p) return undefined;
+    let b: ProjectBackend;
+    try { b = backends.get(p); } catch { return { realpath: async () => undefined, isDir: async () => false }; }
+    return { realpath: (x) => b.realpath(x), isDir: async (x) => (await b.pathKind(x, { follow: true })) === "dir" };
+  };
   const archify = archifyFolders({ projects, sandboxes, log }); // each session's Archify folder, removed with it (Stage 3.8p)
   const fileLists = new FileLists(); // GET /api/sessions/:id/files (src/files.ts)
   const changesLooks = new Map<string, Promise<Changes>>(); // GET /api/sessions/:id/changes under way, by session
@@ -513,6 +524,7 @@ export async function serve(opts: ServeOptions) {
     onTitle: (id, title) => titleWritten(id, title),
     pip: true,
     prComment: { gh: ghRunners.gh, ghWrite: ghRunners.ghWrite }, // PR comment (Stage 3.5b): the server's read runner (PR watch's) and its one write runner
+    projectIo: (id) => folderIo(id), // a team start's cwd checked in the project's folder (Stage 3.9b3: its backend)
     projectModel: (id) => projects.get(id)?.defaultModel,
     projectPath: (id) => projects.get(id)?.path, // a team member's cwd stays inside it (Stage 3.8f)
     provider,
@@ -1119,7 +1131,9 @@ export async function serve(opts: ServeOptions) {
    */
   const sharedProjects = (pid: string, root: string): string[] => {
     const own = join(root, ".piayn");
-    return projects.list().filter((p) => p.id !== pid && ((within(p.path, root) && !within(p.path, own)) || within(root, p.path))).map((p) => p.id);
+    // only folders on the same machine overlap (Stage 3.9b3: a remote path equal to a local one is another folder)
+    const host = projects.get(pid)?.host ?? "";
+    return projects.listAll().filter((p) => p.id !== pid && (p.host ?? "") === host && ((within(p.path, root) && !within(p.path, own)) || within(root, p.path))).map((p) => p.id);
   };
   const folderOf = async (conv: any): Promise<BranchFolder> => {
     const p = projects.resolveFor({ conversationId: conv.id, projectId: (await sessionProject(agent, conv)) || null });
@@ -1447,9 +1461,9 @@ export async function serve(opts: ServeOptions) {
   // checks (before anything exists: 400 worktree_unavailable) and undo (the session deleted) as POST /api/sessions.
   const branchOff = async ({ req, srv, conv, id }: SessionCtx, pid: string, worktree: boolean, make: (p: Project) => Promise<any>): Promise<{ forked: any; made?: Made }> => {
     const srcWt = await sessionWorktree(agent, conv);
-    const fromCwd = (p: { path: string }) => {
-      let ok = false;
-      try { ok = !!srcWt && statSync(srcWt.path).isDirectory() && srcWt.path.startsWith(p.path + "/"); } catch {}
+    // (Stage 3.9b3: checked by the project's backend, async, as its folder may be on an SSH host)
+    const fromCwd = async (p: Project) => {
+      const ok = !!srcWt && srcWt.path.startsWith(p.path + "/") && (await backends.get(p).pathKind(srcWt.path, { follow: true })) === "dir";
       return ok ? srcWt!.path : p.path;
     };
     if (worktree) {
@@ -1465,7 +1479,7 @@ export async function serve(opts: ServeOptions) {
       const attached = !worktree ? undefined : withSessionLock(fid, async (): Promise<Made> => {
         let made: Made | undefined;
         try {
-          made = await createWorktree(backends.get(p), p.path, fid, fromCwd(p));
+          made = await createWorktree(backends.get(p), p.path, fid, await fromCwd(p));
           await attachWorktree(c, made.worktree, made.skipped.length);
           return made;
         } catch (e: any) {

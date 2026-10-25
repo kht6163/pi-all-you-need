@@ -12,7 +12,8 @@ import type { Subprocess } from "bun";
 import { BackendError, type Located, type PathKind, type ProjectBackend } from "./backend.ts";
 import { bwrapPath, commandBwrapArgs, cwdInside, FS_CALL_TIMEOUT_MS, FS_HELPER_MAX, HelperBudget, SandboxFs, SCRATCH_HOME, sandboxShellScript, toolEnv, workspaceConfiner, writeSandboxFiles, type SandboxLayout, type SandboxNet } from "./sandbox.ts";
 
-export type SandboxProject = { id: string; path: string };
+/** host: an SSH remote project's (Stage 3.9b3): it has no sandbox here, get() refuses it (its path is another machine's). */
+export type SandboxProject = { id: string; path: string; host?: string };
 /**
  * A local project's sandbox, which is also its ProjectBackend (src/backend.ts, Stage 3.9b2): run() in it, its helper
  * pool, the host's realpath checks of its root (localLocate, localPathKind, localRepoAbove — what the server did
@@ -50,6 +51,7 @@ function localSandbox(root: string, parts: Pick<ProjectSandbox, "layout" | "shel
     locate: (o) => localLocate(root, o),
     pathKind: localPathKind,
     repoAbove: () => localRepoAbove(root),
+    realpath: async (p) => { try { return realpathSync(p); } catch { return undefined; } },
   };
   return sb;
 }
@@ -87,6 +89,8 @@ export class ProjectSandboxes {
   /** The project's sandbox, created on first use (its HOME directory, its shell script, its helper pool). */
   get(p: SandboxProject): ProjectSandbox {
     if (this.stopped) throw new Error("sandboxes stopped");
+    // fail-safe (D160): a remote project's path must never become a bwrap bind of this machine's folder of the same name
+    if (p.host) throw new Error(`project ${p.id} is on an SSH host: it has no local sandbox`);
     const old = this.entries.get(p.id);
     if (old && old.path !== p.path) { stopSandbox(old.sb); this.entries.delete(p.id); }
     let e = this.entries.get(p.id);

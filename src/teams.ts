@@ -106,6 +106,14 @@ export function memberStatus(rec: TeamMember, live: { deleted: boolean; busy: bo
   return live.busy ? "working" : "idle";
 }
 
+/** A start's cwd check (memberFolder): a real path (undefined: none, or a dangling link) and whether a path is a folder. */
+export type FolderIo = { realpath(p: string): Promise<string | undefined>; isDir(p: string): Promise<boolean> };
+/** This machine's (a local project's folder). */
+export const HOST_IO: FolderIo = {
+  realpath: async (p) => { try { return realpathSync(p); } catch { return undefined; } },
+  isDir: async (p) => { try { return statSync(p).isDirectory(); } catch { return false; } },
+};
+
 /**
  * The folder a member starts in (Stage 3.8f, D149; after pi-pocket 6fe69ab and d6767e2). `asked` absent or blank: the
  * lead's own folder (`leadCwd` as it is; today's behavior). Else a path relative to the lead's folder (absolute allowed),
@@ -117,7 +125,7 @@ export function memberStatus(rec: TeamMember, live: { deleted: boolean; busy: bo
  * path as the sandbox sees it (the checkout's own path + the part inside it), `folder`: relative to the lead's folder
  * (display-masked; absent when it is the lead's folder). A refusal is the tool's error text.
  */
-export function memberFolder(o: { asked: unknown; leadCwd: string | undefined; worktree?: string; root?: string }): { cwd: string | undefined; folder?: string } | { refuse: string } {
+export async function memberFolder(o: { asked: unknown; leadCwd: string | undefined; worktree?: string; root?: string }, io: FolderIo = HOST_IO): Promise<{ cwd: string | undefined; folder?: string } | { refuse: string }> {
   const a = o.asked;
   if (a === undefined || a === null || (typeof a === "string" && !a.trim())) return { cwd: o.leadCwd };
   if (typeof a !== "string" || a.length > MAX_CWD || a.includes("\0")) return { refuse: "cwd must be a folder path." };
@@ -125,18 +133,16 @@ export function memberFolder(o: { asked: unknown; leadCwd: string | undefined; w
   if (!o.leadCwd || !top) return { refuse: "This session has no folder: a member starts only in it." };
   const shown = maskAll(a).slice(0, 300);
   const where = o.worktree ? "your worktree" : "the project";
-  let topReal: string, leadReal: string, real: string;
-  try { topReal = realpathSync(top); leadReal = realpathSync(o.leadCwd); } catch { return { refuse: "Your folder is gone: a member cannot start in it." }; }
+  const topReal = await io.realpath(top), leadReal = await io.realpath(o.leadCwd);
+  if (topReal === undefined || leadReal === undefined) return { refuse: "Your folder is gone: a member cannot start in it." };
   // outside by its name ("..", an absolute path): said so. Inside by its name but missing or a link out of it: one answer,
   // so the agent cannot learn whether a host path exists through a link it made
   const want = resolve(o.leadCwd, a);
   if (!within(want, top) && !within(want, topReal)) return { refuse: `${shown} is outside ${where}: a member works inside it.` };
-  try { real = realpathSync(want); } catch { real = ""; }
+  const real = (await io.realpath(want)) ?? "";
   if (!real || !within(real, topReal)) return { refuse: `No folder ${shown} in ${where} (a link out of it does not count).` };
   if (!o.worktree && within(real, join(topReal, ".piayn"))) return { refuse: `${shown} is in .piayn, piayn's own folder (the sessions' worktrees): a member cannot start there.` };
-  let dir = false;
-  try { dir = statSync(real).isDirectory(); } catch {}
-  if (!dir) return { refuse: `${shown} is not a folder.` };
+  if (!(await io.isDir(real))) return { refuse: `${shown} is not a folder.` };
   if (real === leadReal) return { cwd: o.leadCwd };
   const rel = relative(topReal, real);
   return { cwd: rel ? join(top, rel) : top, folder: maskAll(relative(leadReal, real)).slice(0, 300) };
@@ -152,6 +158,8 @@ export type TeamDeps = {
   projectOf: (meta: any) => string;
   /** A project's folder (projects.ts Project.path; Stage 3.8f: a start's cwd stays inside it). Absent: the lead's folder. */
   projectPath?: (projectId: string) => string | undefined;
+  /** How a start's cwd is checked in that project's folder (Stage 3.9b3: its backend's; absent: this machine's, HOST_IO). */
+  folderIo?: (projectId: string) => FolderIo | undefined;
   log: (...a: unknown[]) => void;
   /** Thinking levels, lowest first (agent.ts THINKING_LEVELS). */
   levels: readonly string[];
@@ -307,7 +315,7 @@ export function createTeams(deps: TeamDeps) {
       if ("refuse" in pick) return reply(pick.refuse, true);
       const run = pick.model, thinking = pick.thinking;
       // its folder (Stage 3.8f, D149): the lead's, or a cwd inside the lead's checkout; a refusal makes nothing
-      const where = memberFolder({ asked: args?.cwd, leadCwd: typeof lead?.cwd === "string" ? lead.cwd : undefined, worktree: typeof meta.worktree?.path === "string" ? meta.worktree.path : undefined, root: deps.projectPath?.(pid) });
+      const where = await memberFolder({ asked: args?.cwd, leadCwd: typeof lead?.cwd === "string" ? lead.cwd : undefined, worktree: typeof meta.worktree?.path === "string" ? meta.worktree.path : undefined, root: deps.projectPath?.(pid) }, deps.folderIo?.(pid));
       if ("refuse" in where) return reply(`${where.refuse}${DONT}`, true);
       const leadOwn = typeof lead?.instructions === "string" && lead.instructions.trim() ? lead.instructions : "";
       const now = Date.now();

@@ -206,6 +206,8 @@ export type AgentOptions = {
   projectModel?: (projectId: string) => OwnModel | null | undefined;
   /** A project's folder (projects.ts Project.path; Stage 3.8f: a team member's cwd stays inside it). Absent: the lead's folder. */
   projectPath?: (projectId: string) => string | undefined;
+  /** How a team start's cwd is checked in a project's folder (Stage 3.9b3, src/teams.ts FolderIo: the project's backend). */
+  projectIo?: (projectId: string) => import("./teams.ts").FolderIo | undefined;
   /** The env factory waits for it before building any environment (the server: the startup migration, legacy.ts). */
   ready?: Promise<unknown>;
   dbPath: string; shellPath?: string; log: (...a: unknown[]) => void;
@@ -786,7 +788,7 @@ export async function openAgent(opts: AgentOptions) {
   // subagents' tool). Members are real piayn sessions; every team message goes through sendInto (one path: the session
   // lock, a send gate waited for at most 30 s, the model a typed message would get, masking), queued as a follow-up.
   const teams = createTeams({
-    meta: SessionMeta, projectOf: (m) => projectOf(m, opts.legacyProject?.()), projectPath: opts.projectPath, log: opts.log, levels: THINKING_LEVELS,
+    meta: SessionMeta, projectOf: (m) => projectOf(m, opts.legacyProject?.()), projectPath: opts.projectPath, folderIo: opts.projectIo, log: opts.log, levels: THINKING_LEVELS,
     clampThinking: (ref, level) => clampThinking(ref, level), send: sendInto,
     enabled: () => !!opts.teams && ext.isEnabled(TEAMS_EXTENSION), onChange: (id) => opts.onTeams?.(id),
     removeTools: () => (opts.subagents ? [subagents.tool] : []), // (a member never starts subagents)

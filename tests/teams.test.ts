@@ -543,11 +543,15 @@ describe("over HTTP (stub server)", () => {
     await send(blank, "STUB_CWD");
     await until(blank, (s) => !s.busy && s.items.findLast((x: any) => x.type === "assistant")?.text === `cwd=${ws}`);
     // the pure part: a cwd that is not a string; no folder at all
-    expect(memberFolder({ asked: 5, leadCwd: ws, root: ws })).toEqual({ refuse: "cwd must be a folder path." });
-    expect(memberFolder({ asked: "x\0", leadCwd: ws, root: ws })).toEqual({ refuse: "cwd must be a folder path." });
-    expect(memberFolder({ asked: "pkg", leadCwd: undefined })).toEqual({ refuse: "This session has no folder: a member starts only in it." });
-    expect(memberFolder({ asked: undefined, leadCwd: ws, root: ws })).toEqual({ cwd: ws });
-    expect(memberFolder({ asked: ".", leadCwd: ws, root: ws })).toEqual({ cwd: ws });
+    expect(await memberFolder({ asked: 5, leadCwd: ws, root: ws })).toEqual({ refuse: "cwd must be a folder path." });
+    expect(await memberFolder({ asked: "x\0", leadCwd: ws, root: ws })).toEqual({ refuse: "cwd must be a folder path." });
+    expect(await memberFolder({ asked: "pkg", leadCwd: undefined })).toEqual({ refuse: "This session has no folder: a member starts only in it." });
+    expect(await memberFolder({ asked: undefined, leadCwd: ws, root: ws })).toEqual({ cwd: ws });
+    expect(await memberFolder({ asked: ".", leadCwd: ws, root: ws })).toEqual({ cwd: ws });
+    // the folder checks go through the io it is given (Stage 3.9b3: a remote project's backend): a path not on this machine
+    const io = { realpath: async (p: string) => (p.startsWith("/remote/w") ? p.replace("/remote/w/link", "/remote/w/pkg") : undefined), isDir: async (p: string) => p === "/remote/w/pkg" };
+    expect(await memberFolder({ asked: "link", leadCwd: "/remote/w", root: "/remote/w" }, io)).toEqual({ cwd: "/remote/w/pkg", folder: "pkg" });
+    expect(await memberFolder({ asked: "pkg", leadCwd: "/remote/w", root: "/remote/w" })).toEqual({ refuse: "Your folder is gone: a member cannot start in it." }); // (the host has no /remote/w)
   }, 60_000);
 
   test("a lead in a worktree: its members work in it (shared); Remove worktree is refused while they do; the lead's delete takes them and the folder", async () => {

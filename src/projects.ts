@@ -17,8 +17,8 @@
 //   resolves to itself (a component swapped for a symlink is refused).
 // - Browse / mkdir (the folder picker) run host-side, outside the sandbox, and may list / create in any folder the
 //   server user can read / write.
-import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { basename, isAbsolute, join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import { CONTROL, displayPath, normalizeInputPath, ProjectError, realOr, within } from "./fs-browse.ts";
 import { writeFileAtomic } from "./home.ts";
 import { maskAll, scanExhausted } from "./mask.ts";
@@ -59,21 +59,42 @@ export function normalizeColor(raw: unknown): ProjectColor | null {
 
 /** legacy: this project holds the old default project's sessions (those without a stored projectId; legacy.ts). */
 /** defaultModel: the project's default model (null: its sessions follow the global default). */
-export type Project = { id: string; path: string; name: string; color: ProjectColor | null; createdAt: number; lastUsed: number; legacy?: true; defaultModel: DefaultModel | null };
+/**
+ * host (Stage 3.9b3, D160): an SSH remote project's host id (src/ssh/types.ts SSH_HOST_ID); its path is a path on that
+ * host. Absent: a folder on this machine.
+ */
+export type Project = { id: string; path: string; name: string; color: ProjectColor | null; createdAt: number; lastUsed: number; legacy?: true; defaultModel: DefaultModel | null; host?: string };
 /** A project whose folder was just checked (resolveFor / resolveChecked). */
 export type ResolvedProject = Project;
 export type ProjectRow = {
   id: string; name: string; defaultName: string; path: string; display: string; color: ProjectColor; colorAuto: boolean;
   createdAt: number; lastUsed: number; available: boolean; reason?: string; defaultModel: DefaultModel | null;
   sessions?: { active: number; archived: number };
+  /** an SSH remote project's host (Stage 3.9b3) */
+  host?: { id: string; name: string };
 };
-type Stored = { id: string; path?: string; name?: string; color?: string | null; createdAt?: number; lastUsed?: number; legacy?: string; defaultModel?: unknown };
+type Stored = { id: string; path?: string; name?: string; color?: string | null; createdAt?: number; lastUsed?: number; legacy?: string; defaultModel?: unknown; host?: string };
+
+/** An SSH remote project's checks, given by the SSH feature (3.9e): availability from its host's state, never a host fs call. */
+export type RemoteProjects = {
+  check(p: Project): { available: true } | { available: false; reason: string };
+  /** the host's name for a row (default: its id) */
+  hostName?(hostId: string): string;
+};
 
 export type ProjectStoreOptions = {
   file: string;
+  /**
+   * The SSH remote projects' file (Stage 3.9b3, D160: data/ssh/projects.json, src/ssh/types.ts SSH_PATHS.projects): a
+   * second file, so projects.json never holds a remote path an older binary would read as a local folder. Absent: no
+   * remote projects (tests, the CLI).
+   */
+  remoteFile?: string;
   log?: (l: string) => void;
   now?: () => number;
 };
+/** An SSH host id (src/ssh/types.ts SSH_HOST_ID; the store keeps no import of the SSH contract). */
+const HOST_ID = /^h[a-z0-9]{10}$/;
 
 const newId = () => {
   const a = "abcdefghijklmnopqrstuvwxyz0123456789";
@@ -90,6 +111,9 @@ export class ProjectStore {
   private oldDefault: { name: string; color: ProjectColor | null } = { name: "", color: null };
   /** projects.json exists but cannot be used: no projects are listed, every mutation is refused (503). */
   unreadable = false;
+  /** The remote projects' file exists but cannot be used: no remote project is listed and the file is never written over. */
+  remoteUnreadable = false;
+  private remote: RemoteProjects | undefined;
   private chain: Promise<unknown> = Promise.resolve();
   private loggedCwd = new Set<string>();
   private removedFns = new Set<(id: string) => void>();
@@ -100,6 +124,8 @@ export class ProjectStore {
    * throws is logged and does not undo the removal.
    */
   onRemoved(fn: (id: string) => void): void { this.removedFns.add(fn); }
+  /** The SSH feature's checks of remote projects (3.9e); without them a remote project is unavailable (ssh_off). */
+  setRemote(r: RemoteProjects | undefined): void { this.remote = r; }
   private now() { return this.o.now?.() ?? Date.now(); }
 
   /** Reads projects.json (missing = no projects). A corrupt file is logged once and never overwritten. */
@@ -108,20 +134,45 @@ export class ProjectStore {
     this.skipped = new Set();
     this.oldDefault = { name: "", color: null };
     this.unreadable = false;
-    if (!existsSync(this.o.file)) return;
+    this.remoteUnreadable = false;
+    const seen = new Set<string>();
+    const local = this.readDoc(this.o.file);
+    if (local === "unreadable") this.unreadable = true;
+    else if (local) this.loadLocal(local, seen);
+    // the remote projects after the local ones: an id already taken locally is skipped (one id space, D160)
+    if (this.o.remoteFile) {
+      const remote = this.readDoc(this.o.remoteFile);
+      if (remote === "unreadable") this.remoteUnreadable = true;
+      else if (remote) this.loadRemote(remote, seen);
+    }
+  }
+  /** A projects file's {v:1, projects:[...]}; undefined when missing; "unreadable" (logged) when it cannot be used. */
+  private readDoc(file: string): { projects: Stored[] } | undefined | "unreadable" {
+    if (!existsSync(file)) return undefined;
     let doc: any;
-    try { doc = JSON.parse(readFileSync(this.o.file, "utf8")); } catch {
-      this.unreadable = true;
-      this.o.log?.(`${this.o.file} cannot be read (invalid JSON); no project is available and nothing is written over it until it is fixed`);
-      return;
+    try { doc = JSON.parse(readFileSync(file, "utf8")); } catch {
+      this.o.log?.(`${file} cannot be read (invalid JSON); no project is available and nothing is written over it until it is fixed`);
+      return "unreadable";
     }
     if (!doc || typeof doc !== "object" || doc.v !== 1 || !Array.isArray(doc.projects)) {
-      this.unreadable = true;
-      this.o.log?.(`${this.o.file} has an unknown format; no project is available and nothing is written over it until it is fixed`);
-      return;
+      this.o.log?.(`${file} has an unknown format; no project is available and nothing is written over it until it is fixed`);
+      return "unreadable";
     }
-    const seen = new Set<string>();
-    for (const s of doc.projects as Stored[]) {
+    return doc;
+  }
+  private loadRemote(doc: { projects: Stored[] }, seen: Set<string>): void {
+    for (const s of doc.projects) {
+      if (!s || typeof s.id !== "string" || !PROJECT_ID.test(s.id) || seen.has(s.id)) continue;
+      seen.add(s.id);
+      // a remote path is checked on its host; here only its shape (absolute posix or Windows, no control characters)
+      if (typeof s.host !== "string" || !HOST_ID.test(s.host) || typeof s.path !== "string" || !(s.path.startsWith("/") || /^[A-Za-z]:\\/.test(s.path)) || CONTROL.test(s.path) || s.path.length > 4096) { this.skipped.add(s.id); continue; }
+      const name = typeof s.name === "string" ? safeName(s.name) : "";
+      const color = typeof s.color === "string" && (PROJECT_COLORS as readonly string[]).includes(s.color) ? s.color as ProjectColor : null;
+      this.stored.push({ id: s.id, path: s.path, name, color, createdAt: Number(s.createdAt) || 0, lastUsed: Number(s.lastUsed) || 0, defaultModel: readDefaultModel(s.defaultModel) ?? null, host: s.host });
+    }
+  }
+  private loadLocal(doc: { projects: Stored[] }, seen: Set<string>): void {
+    for (const s of doc.projects) {
       if (!s || typeof s.id !== "string" || seen.has(s.id)) continue;
       const name = typeof s.name === "string" ? safeName(s.name) : "";
       const color = typeof s.color === "string" && (PROJECT_COLORS as readonly string[]).includes(s.color) ? s.color as ProjectColor : null;
@@ -136,11 +187,24 @@ export class ProjectStore {
     }
   }
 
+  /**
+   * Writes projects.json (the local projects, byte for byte the shape it always had) and, when there is a remote file
+   * or a remote project, data/ssh/projects.json (the remote ones, with their host).
+   */
   private save(): void {
-    const projects: Stored[] = [];
-    for (const p of this.stored) projects.push({ id: p.id, path: p.path, name: p.name, color: p.color, createdAt: p.createdAt, lastUsed: p.lastUsed, ...(p.legacy ? { legacy: LEGACY_DEFAULT_ID } : {}), ...(p.defaultModel ? { defaultModel: { ...p.defaultModel } } : {}) });
-    writeFileAtomic(this.o.file, `${JSON.stringify({ v: 1, projects }, null, 2)}\n`);
-    this.skipped.clear(); // the file holds the listed projects only now
+    const local: Stored[] = [], remote: Stored[] = [];
+    for (const p of this.stored) {
+      const row: Stored = { id: p.id, ...(p.host ? { host: p.host } : {}), path: p.path, name: p.name, color: p.color, createdAt: p.createdAt, lastUsed: p.lastUsed, ...(p.legacy ? { legacy: LEGACY_DEFAULT_ID } : {}), ...(p.defaultModel ? { defaultModel: { ...p.defaultModel } } : {}) };
+      (p.host ? remote : local).push(row);
+    }
+    writeFileAtomic(this.o.file, `${JSON.stringify({ v: 1, projects: local }, null, 2)}\n`);
+    const rf = this.o.remoteFile;
+    // (an unreadable remote file is never written over: its projects are not loaded, so none could be lost by a local change)
+    if (rf && !this.remoteUnreadable && (remote.length || existsSync(rf))) {
+      mkdirSync(dirname(rf), { recursive: true, mode: 0o700 });
+      writeFileAtomic(rf, `${JSON.stringify({ v: 1, projects: remote }, null, 2)}\n`);
+    }
+    this.skipped.clear(); // the files hold the listed projects only now
   }
   private writable(): void {
     if (this.unreadable) throw new ProjectError(503, "projects_unreadable", "the project list file cannot be read; fix or remove data/projects.json");
@@ -153,8 +217,14 @@ export class ProjectStore {
     return run;
   }
 
-  /** The stored projects in stored order. */
-  list(): Project[] { return this.stored.map(copy); }
+  /**
+   * The LOCAL projects in stored order (Stage 3.9b3, D160: the safe default — every caller that walks the projects and
+   * treats a path as this machine's (the host guards, the startup check, Archify, MCP) gets only folders on this
+   * machine). The list the user sees (rows, counts, pickers) is listAll().
+   */
+  list(): Project[] { return this.stored.filter((p) => !p.host).map(copy); }
+  /** Every project, the SSH remote ones too, in stored order. */
+  listAll(): Project[] { return this.stored.map(copy); }
   /**
    * Every project id projects.json holds: the listed ones and the entries load() skipped for a bad path (a hand edit the
    * owner may still fix). Stage 3.1b's startup sweep keeps their memory notes (src/features/memory.ts).
@@ -164,14 +234,16 @@ export class ProjectStore {
     const p = this.stored.find((x) => x.id === id);
     return p && copy(p);
   }
-  /** Project id by realpath (the picker marks folders that already are a project). */
-  byPath(): Map<string, string> { return new Map(this.list().map((p) => [p.path, p.id])); }
+  /** Project id by path among the projects on `host` (absent: this machine's): the picker marks folders that already are a project. */
+  byPath(host?: string): Map<string, string> { return new Map(this.listAll().filter((p) => (p.host ?? "") === (host ?? "")).map((p) => [p.path, p.id])); }
 
   /**
    * Is the project's folder usable right now: its stored realpath still resolves to itself (no component swapped for a
    * symlink) and is a directory. Returns the reason code when not.
    */
   check(p: Project): { available: true } | { available: false; reason: string } {
+    // a remote project: its host's state (never a host fs call on a remote path); none without the SSH feature
+    if (p.host) return this.remote?.check(p) ?? { available: false, reason: "ssh_off" };
     let real: string;
     try { real = realpathSync(p.path); } catch { return { available: false, reason: "project_missing" }; }
     if (real !== p.path) return { available: false, reason: "project_replaced" };
@@ -230,10 +302,11 @@ export class ProjectStore {
   row(p: Project, sessions?: { active: number; archived: number }): ProjectRow {
     const c = this.check(p);
     return {
-      id: p.id, name: maskAll(p.name), defaultName: basename(p.path) || p.path, path: p.path, display: displayPath(p.path),
+      id: p.id, name: maskAll(p.name), defaultName: basename(p.path) || p.path, path: p.path, display: p.host ? p.path : displayPath(p.path),
       color: p.color ?? autoColor(p.path), colorAuto: p.color === null, createdAt: p.createdAt, lastUsed: p.lastUsed,
       available: c.available, ...(c.available ? {} : { reason: c.reason }), defaultModel: p.defaultModel ? { ...p.defaultModel } : null,
       ...(sessions ? { sessions } : {}),
+      ...(p.host ? { host: { id: p.host, name: maskAll(this.remote?.hostName?.(p.host) ?? p.host) } } : {}),
     };
   }
 
@@ -244,7 +317,7 @@ export class ProjectStore {
       const name = input.name === undefined ? "" : normalizeProjectName(input.name);
       const color = input.color === undefined ? null : normalizeColor(input.color);
       const real = normalizeInputPath(input.path);
-      const dup = this.list().find((p) => p.path === real);
+      const dup = this.list().find((p) => p.path === real); // (a local folder: the local projects only)
       if (dup) throw new ProjectError(409, "project_exists", "that folder is already a project", { id: dup.id });
       if (this.stored.length >= MAX_PROJECTS) throw new ProjectError(409, "too_many_projects", `too many projects (max ${MAX_PROJECTS})`, { max: MAX_PROJECTS });
       let id = newId();
@@ -321,7 +394,7 @@ export class ProjectStore {
       if (have) return { id: have, created: false };
       if (!isAbsolute(folder) || CONTROL.test(folder)) throw new ProjectError(400, "bad_path", "the path is not valid");
       const real = realOr(folder);
-      const same = this.stored.find((x) => x.path === real);
+      const same = this.stored.find((x) => !x.host && x.path === real); // (the old default was always on this machine)
       if (same) {
         same.legacy = true;
         try { this.save(); } catch (e) { delete same.legacy; throw e; }

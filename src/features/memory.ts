@@ -93,7 +93,7 @@ export function registerMemoryRoutes({ route, json, log, store, projects, enable
     try {
       if (parts.length === 0) {
         if (method !== "GET") return json(405, { error: "method not allowed" });
-        return json(200, { enabled: enabled(), limits: MEMORY_LIMITS, projects: projects.list().map((p) => ({ id: p.id, ...store.counts(p.id) })) });
+        return json(200, { enabled: enabled(), limits: MEMORY_LIMITS, projects: projects.listAll().map((p) => ({ id: p.id, ...store.counts(p.id) })) });
       }
       if (parts.length > 2 || (parts.length === 2 && !NOTE_SUB.test(parts[1]!))) return json(404, { error: "not found" });
       const pid = project(parts[0]!);

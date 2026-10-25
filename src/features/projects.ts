@@ -41,7 +41,7 @@ export function registerProjectRoutes({ route, json, log, codedError, agent, dir
       if (method === "GET") {
         const withCounts = url.searchParams.get("counts") === "1";
         const counts = withCounts ? await sessionCounts() : undefined;
-        const rows = await Promise.all(projects.list().map((x) => withModelState(projects.row(x, counts ? (counts.counts.get(x.id) ?? { active: 0, archived: 0 }) : undefined))));
+        const rows = await Promise.all(projects.listAll().map((x) => withModelState(projects.row(x, counts ? (counts.counts.get(x.id) ?? { active: 0, archived: 0 }) : undefined))));
         return json(200, maskDeep({ projects: rows, colors: PROJECT_COLORS, unreadable: projects.unreadable, ...(counts ? { countsComplete: counts.complete } : {}) }));
       }
       if (method !== "POST") return json(405, { error: "method not allowed" });

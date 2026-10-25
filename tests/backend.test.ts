@@ -114,6 +114,7 @@ function fakeBackend(o: { files?: Record<string, string>; dirs?: string[]; kinds
     }),
     pathKind: async (p) => o.kinds?.[p] ?? (p in files ? "file" : dirs.has(p) ? "dir" : "missing"),
     repoAbove: async () => false,
+    realpath: async (p) => (inside(p) ? p : undefined),
   };
   return { b, calls, runs };
 }
