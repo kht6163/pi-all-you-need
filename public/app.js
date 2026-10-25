@@ -5024,7 +5024,7 @@ $("model-default").onclick = async () => {
 };
 // -- settings > models: the default model (new sessions and every session that follows the default) and its thinking
 // level. Rows come from GET /api/models (shared with the chip's menu); the current default from /api/me.
-let smMsg = null, smBusy = false;
+let smMsg = null, smBusy = false, smOpen = false; // smOpen: the default model's list unfolded (Stage 3.8k, syncSmFold)
 function setSmMsg(fn, kind) {
   smMsg = fn ? { fn, kind } : null;
   const m = $("sm-msg");
@@ -5104,6 +5104,7 @@ function renderSettingsModels() {
   $("sm-current-id").textContent = ref ? cur : "";
   $("sm-lock").hidden = !mePinned;
   $("sm-lock").textContent = mePinned ? t("model.pinned", { model: cur }) : "";
+  syncSmFold();
   $("sm-search").hidden = rows.length <= 8;
   // the keyboard stays on the same row / level across a rebuild
   const a = document.activeElement;
@@ -5194,6 +5195,25 @@ async function saveDefault(body, okText) {
   }
   renderSettingsModels();
 }
+// The default model card is folded (Stage 3.8k, D153): the current default and [Change]; the search and the whole list
+// (#sm-pick) show once it is pressed and stay open (a choice keeps them: the keyboard stays on its row) until it is
+// pressed again or the page reloads. Under --model (mePinned) the button is disabled and the list folded (#sm-lock says why).
+function syncSmFold() {
+  const open = smOpen && !mePinned;
+  $("sm-pick").hidden = !open;
+  $("sm-change").disabled = mePinned;
+  $("sm-change").setAttribute("aria-expanded", String(open));
+  $("sm-change-t").textContent = t(open ? "settings.models.fold" : "settings.models.change");
+}
+$("sm-change").onclick = () => {
+  smOpen = !smOpen;
+  syncSmFold();
+  if (!smOpen || mePinned) return;
+  // into the list: the search when it shows, else the chosen row (or the first)
+  const ins = [...$("sm-list").querySelectorAll('input[name="sm-model"]')].filter((i) => !i.disabled);
+  const to = !$("sm-search").hidden ? $("sm-q") : ins.find((i) => i.checked) || ins[0];
+  if (to) { to.focus(); to.scrollIntoView({ block: "nearest" }); }
+};
 $("sm-q").addEventListener("input", renderSettingsModels);
 $("sm-q").addEventListener("keydown", (e) => {
   if (e.key === "Escape" && $("sm-q").value) { e.preventDefault(); e.stopPropagation(); $("sm-q").value = ""; renderSettingsModels(); }

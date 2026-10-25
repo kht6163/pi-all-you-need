@@ -129,6 +129,12 @@ describe("lib.js registries (Stage 3.0e)", () => {
     f.registerSettingsTab("sample");
     expect(f.lib.SETTINGS_TABS).toEqual([...tabs, "sample", "general"]);
     expect(f.lib.settingsRoute("settings/sample")).toBe("sample");
+    // (Stage 3.8k) `after`: right after that tab; never after general, an unknown one: before general as without it
+    f.registerSettingsTab("sample-after", "models");
+    f.registerSettingsTab("sample-gen", "general");
+    f.registerSettingsTab("sample-nope", "nope");
+    const at = f.lib.SETTINGS_TABS;
+    expect([at[at.indexOf("models") + 1], at.slice(-3)]).toEqual(["sample-after", ["sample-gen", "sample-nope", "general"]]);
     f.registerShortcut("keys.sessions", "Alt T", "keys.x");
     f.registerShortcut("keys.mine", "Mod J", "keys.y");
     expect(f.lib.SHORTCUTS.map(([s, rows]: any) => [s, rows.at(-1)])).toEqual([

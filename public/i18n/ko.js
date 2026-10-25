@@ -532,18 +532,26 @@
     "launcher.archived": "보관됨",
 
     // ---- linked-models
-    // Settings > Models' card "Subagent and team member models" (Stage 3.4r): the models a subagent or a team member
-    // may run on besides its session's own (public/app.d/subagent-models.js)
-    "sml.title": "서브에이전트·팀원 모델",
-    "sml.hint": "서브에이전트와 팀원은 자기 세션의 모델로 돌아요. 여기서 고른 모델은 에이전트가 따로 골라 쓸 수 있어요. 다른 모델은 비용이 다를 수 있어요.",
+    // Settings > Subagents & team (Stage 3.8k, D153; a card of Settings > Models since Stage 3.4r): the models a subagent
+    // or a team member may run on besides its session's own (public/app.d/subagent-models.js)
+    "settings.agent-models": "서브에이전트·팀원", // SHORT
+    "sml.lede": "서브에이전트(subagent)와 팀원(team start)이 자기 세션의 모델 대신 쓸 수 있는 모델이에요. 하나도 고르지 않으면 늘 세션의 모델로 돌아요. 다른 모델은 비용이 다를 수 있어요.",
+    "sml.allowed": "허용한 모델",
     "sml.none": "고른 모델이 없어요. 서브에이전트와 팀원은 세션의 모델만 써요.",
-    "sml.some": "모델 {count}개를 고를 수 있어요: {names}",
+    "sml.remove": "{name} 빼기",
+    "sml.removeHint": "모델을 빼도 이미 그 모델로 돌고 있는 서브에이전트와 팀원은 멈추지 않아요. 에이전트가 새로 고를 수 없게 되고, 그 모델로 시작한 서브에이전트에는 일을 더 보낼 수 없어요.",
+    "sml.badge": "허용한 모델 {count}개",
     "sml.pinned": "서버가 --model로 모든 세션의 모델을 고정해서 이 목록은 지금 쓰이지 않아요.",
     "sml.gone": "지금 못 씀", // SHORT
-    "sml.goneGroup": "모델 목록에 없는 모델",
+    "sml.add": "모델 추가",
+    "sml.search": "모델 이름이나 프로바이더로 검색",
+    "sml.showAll": "전체 모델 보기 ({count})",
+    "sml.hideAll": "전체 모델 접기",
+    "sml.allowedTag": "허용됨", // SHORT
+    "sml.moved": "서브에이전트·팀원 모델은 서브에이전트·팀원 탭으로 옮겼어요",
+    "sml.movedCount": "서브에이전트·팀원 모델은 서브에이전트·팀원 탭으로 옮겼어요 · 지금 {count}개 허용",
     "sml.failed": "목록을 불러오지 못했어요: {error}",
     "sml.saveFailed": "저장하지 못했어요: {error}",
-    "sml.search": "모델 검색",
     "sml.err.bad": "모델 목록이 올바르지 않아요. 50개까지 고를 수 있어요.",
 
     // ---- login
@@ -1878,6 +1886,8 @@
     "settings.models.lede": "새 세션과 기본값을 따르는 세션이 쓰는 모델이에요. 세션마다 다른 모델은 입력창의 모델 칩에서 고를 수 있어요.",
     "settings.models.default": "기본 모델",
     "settings.models.none": "기본 모델이 정해지지 않았어요",
+    "settings.models.change": "바꾸기", // SHORT
+    "settings.models.fold": "접기", // SHORT
     "settings.models.thinking": "기본 추론 수준",
     "settings.models.thinkingHint": "추론을 지원하는 모델에서만 쓰여요",
     "settings.models.noThinking": "이 모델은 추론 수준을 고를 수 없어요",

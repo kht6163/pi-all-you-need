@@ -510,18 +510,26 @@
     "launcher.archived": "アーカイブ済み",
 
     // ---- linked-models
-    // Settings > Models' card "Subagent and team member models" (Stage 3.4r): the models a subagent or a team member
-    // may run on besides its session's own (public/app.d/subagent-models.js)
-    "sml.title": "サブエージェント・メンバーのモデル",
-    "sml.hint": "サブエージェントとチームメンバーは自分のセッションのモデルで動きます。ここで選んだモデルはエージェントが別に選んで使えます。他のモデルは料金が異なる場合があります。",
+    // Settings > Subagents & team (Stage 3.8k, D153; a card of Settings > Models since Stage 3.4r): the models a subagent
+    // or a team member may run on besides its session's own (public/app.d/subagent-models.js)
+    "settings.agent-models": "サブエージェント・チーム", // SHORT
+    "sml.lede": "サブエージェント（subagent）とチームメンバー（team start）が自分のセッションのモデルの代わりに使えるモデルです。何も選ばなければ常にセッションのモデルで動きます。他のモデルは料金が異なる場合があります。",
+    "sml.allowed": "許可したモデル",
     "sml.none": "選択なし：サブエージェントとメンバーはセッションのモデルだけを使います。",
-    "sml.some": "{count} 個のモデルを選べます：{names}",
+    "sml.remove": "{name} を外す",
+    "sml.removeHint": "モデルを外しても、すでにそのモデルで動いているサブエージェントとメンバーは止まりません。エージェントは新たに選べなくなり、そのモデルで始めたサブエージェントにはこれ以上仕事を送れません。",
+    "sml.badge": "許可したモデル {count} 個",
     "sml.pinned": "サーバーが --model ですべてのセッションのモデルを固定しているため、このリストは現在使われません。",
     "sml.gone": "使用不可", // SHORT
-    "sml.goneGroup": "モデル一覧にないモデル",
+    "sml.add": "モデルを追加",
+    "sml.search": "モデル名やプロバイダーで検索",
+    "sml.showAll": "すべてのモデルを表示 ({count})",
+    "sml.hideAll": "すべてのモデルを隠す",
+    "sml.allowedTag": "許可済み", // SHORT
+    "sml.moved": "サブエージェント・メンバーのモデルは「サブエージェント・チーム」タブに移りました",
+    "sml.movedCount": "サブエージェント・メンバーのモデルは「サブエージェント・チーム」タブに移りました · 現在 {count} 個を許可",
     "sml.failed": "リストを読み込めませんでした：{error}",
     "sml.saveFailed": "保存できませんでした：{error}",
-    "sml.search": "モデルを検索",
     "sml.err.bad": "モデルリストが正しくありません。選べるのは 50 個までです。",
 
     // ---- login
@@ -1856,6 +1864,8 @@
     "settings.models.lede": "新しいセッションと、デフォルトに従うセッションが使うモデルです。セッションごとに別のモデルを使うには、入力欄のモデルチップで選びます。",
     "settings.models.default": "デフォルトモデル",
     "settings.models.none": "デフォルトモデルが決まっていません",
+    "settings.models.change": "変更", // SHORT
+    "settings.models.fold": "閉じる", // SHORT
     "settings.models.thinking": "デフォルトの推論レベル",
     "settings.models.thinkingHint": "推論に対応したモデルでのみ使われます",
     "settings.models.noThinking": "このモデルでは推論レベルを選べません",

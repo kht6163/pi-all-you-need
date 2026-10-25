@@ -510,18 +510,26 @@
     "launcher.archived": "Archived",
 
     // ---- linked-models
-    // Settings > Models' card "Subagent and team member models" (Stage 3.4r): the models a subagent or a team member
-    // may run on besides its session's own (public/app.d/subagent-models.js)
-    "sml.title": "Subagent and team member models",
-    "sml.hint": "Subagents and team members run on their session's model. The agent may also pick one of the models chosen here. Other models may cost differently.",
+    // Settings > Subagents & team (Stage 3.8k, D153; a card of Settings > Models since Stage 3.4r): the models a subagent
+    // or a team member may run on besides its session's own (public/app.d/subagent-models.js)
+    "settings.agent-models": "Subagents & team", // SHORT
+    "sml.lede": "Models a subagent (subagent) or a team member (team start) may run on instead of its session's model. With none chosen they always run on their session's model. Other models may cost differently.",
+    "sml.allowed": "Allowed models",
     "sml.none": "None chosen: subagents and team members use their session's model only.",
-    "sml.some": "{count, plural, one {# model can be picked: {names}} other {# models can be picked: {names}}}",
+    "sml.remove": "Remove {name}",
+    "sml.removeHint": "Removing a model does not stop the subagents and team members already running on it. The agent can no longer pick it, and a subagent started on it gets no more work.",
+    "sml.badge": "{count, plural, one {# allowed model} other {# allowed models}}",
     "sml.pinned": "The server pins every session's model with --model, so this list is not used now.",
     "sml.gone": "Unavailable", // SHORT
-    "sml.goneGroup": "Not in the model list",
+    "sml.add": "Add a model",
+    "sml.search": "Search by model or provider name",
+    "sml.showAll": "Show all models ({count})",
+    "sml.hideAll": "Hide all models",
+    "sml.allowedTag": "Allowed", // SHORT
+    "sml.moved": "Subagent and team member models moved to the Subagents & team tab",
+    "sml.movedCount": "Subagent and team member models moved to the Subagents & team tab · {count} allowed now",
     "sml.failed": "Could not load the list: {error}",
     "sml.saveFailed": "Could not save: {error}",
-    "sml.search": "Search models",
     "sml.err.bad": "The model list is not valid. Up to 50 models can be chosen.",
 
     // ---- login
@@ -1856,6 +1864,8 @@
     "settings.models.lede": "The model new sessions and sessions following the default use. Pick a different model for one session with the model chip in the composer.",
     "settings.models.default": "Default model",
     "settings.models.none": "No default model chosen",
+    "settings.models.change": "Change", // SHORT
+    "settings.models.fold": "Close", // SHORT
     "settings.models.thinking": "Default thinking level",
     "settings.models.thinkingHint": "Used only by models that support thinking",
     "settings.models.noThinking": "This model has no thinking levels to choose from",

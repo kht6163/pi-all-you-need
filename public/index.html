@@ -90,6 +90,8 @@
     <symbol id="i-eye-off" viewBox="0 0 24 24"><path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49"/><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"/><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"/><path d="m2 2 20 20"/></symbol>
     <symbol id="i-shield-check" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></symbol>
     <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 3v12"/><path d="m17 8-5-5-5 5"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/></symbol>
+    <!-- users (Stage 3.8k: the Subagents & team tab; app.d/teams.js adds the same symbol only when it is missing) -->
+    <symbol id="i-users" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></symbol>
   </defs>
 </svg>
 
@@ -284,6 +286,9 @@
         <div id="st-tabs" class="st-tabs" role="tablist" data-i18n-aria-label="settings.tabs">
           <button id="st-tab-providers" class="st-tab" type="button" role="tab" data-tab="providers" aria-controls="st-providers" aria-selected="true"><svg class="i"><use href="#i-plug"/></svg><span data-i18n="settings.providers"></span></button>
           <button id="st-tab-models" class="st-tab" type="button" role="tab" data-tab="models" aria-controls="st-models" aria-selected="false" tabindex="-1"><svg class="i"><use href="#i-box"/></svg><span data-i18n="settings.models"></span></button>
+          <!-- Subagents & team (Stage 3.8k, D153): #sml-badge, the number of allowed models (a dot on a phone's icon tab),
+               filled by app.d/subagent-models.js; aria-describedby names the number in words -->
+          <button id="st-tab-agent-models" class="st-tab" type="button" role="tab" data-tab="agent-models" aria-controls="st-agent-models" aria-selected="false" tabindex="-1" aria-describedby="sml-badge-sr"><svg class="i"><use href="#i-users"/></svg><span data-i18n="settings.agent-models"></span><b id="sml-badge" class="st-badge" aria-hidden="true" hidden></b></button>
           <button id="st-tab-projects" class="st-tab" type="button" role="tab" data-tab="projects" aria-controls="st-projects" aria-selected="false" tabindex="-1"><svg class="i"><use href="#i-folder"/></svg><span data-i18n="settings.projects"></span></button>
           <button id="st-tab-extensions" class="st-tab" type="button" role="tab" data-tab="extensions" aria-controls="st-extensions" aria-selected="false" tabindex="-1"><svg class="i"><use href="#i-puzzle"/></svg><span data-i18n="settings.extensions"></span></button>
           <button id="st-tab-mcp" class="st-tab" type="button" role="tab" data-tab="mcp" aria-controls="st-mcp" aria-selected="false" tabindex="-1"><svg class="i"><use href="#i-server"/></svg><span data-i18n="settings.mcp"></span></button>
@@ -348,10 +353,17 @@
             <p id="sm-lock" class="pv-banner" hidden></p>
             <section class="card st-card" aria-labelledby="sm-model-h">
               <h3 id="sm-model-h" class="card-title" data-i18n="settings.models.default"></h3>
-              <div class="pv-current"><span id="sm-current-name" class="pv-name"></span><span id="sm-current-id" class="pv-id"></span></div>
+              <!-- (Stage 3.8k) folded: the current default and [Change]; the search and the whole list (#sm-pick) show once
+                   it is pressed (until the page reloads); under --model (#sm-lock) the button is disabled -->
+              <div class="sm-cur-row">
+                <div class="pv-current"><span id="sm-current-name" class="pv-name"></span><span id="sm-current-id" class="pv-id"></span></div>
+                <button id="sm-change" type="button" class="btn btn-outline sm-change" aria-expanded="false" aria-controls="sm-pick"><svg class="i"><use href="#i-pencil"/></svg><span id="sm-change-t"></span></button>
+              </div>
               <p id="sm-msg" class="pv-meta" role="status" hidden></p>
-              <label id="sm-search" class="search pv-search" hidden><svg class="i"><use href="#i-search"/></svg><input id="sm-q" type="search" data-i18n-placeholder="model.search" data-i18n-aria-label="model.search" autocomplete="off" enterkeyhint="search"></label>
-              <div id="sm-list" class="pv-models" role="radiogroup" aria-labelledby="sm-model-h"></div>
+              <div id="sm-pick" class="sm-pick" hidden>
+                <label id="sm-search" class="search pv-search" hidden><svg class="i"><use href="#i-search"/></svg><input id="sm-q" type="search" data-i18n-placeholder="model.search" data-i18n-aria-label="model.search" autocomplete="off" enterkeyhint="search"></label>
+                <div id="sm-list" class="pv-models" role="radiogroup" aria-labelledby="sm-model-h"></div>
+              </div>
             </section>
             <section class="card st-card" aria-labelledby="sm-think-h">
               <h3 id="sm-think-h" class="card-title" data-i18n="settings.models.thinking"></h3>
@@ -378,6 +390,32 @@
                 <button type="button" class="seg-btn" role="radio" data-titles-opt="on"><span data-i18n="settings.autoTitles.on"></span></button>
               </div>
               <p id="sm-titles-msg" class="pv-meta" role="status" hidden></p>
+            </section>
+            <!-- (Stage 3.8k) where the subagent models went: opens Settings > Subagents & team (app.d/subagent-models.js) -->
+            <button id="sml-link" type="button" class="sml-link"><svg class="i"><use href="#i-users"/></svg><span id="sml-link-t"></span><svg class="i"><use href="#i-chevron"/></svg></button>
+          </div>
+        </section>
+        <!-- Subagents & team (Stage 3.8k, D153; the card was Settings > Models' since Stage 3.4r): the models a subagent or a
+             team member may run on besides its session's own (GET / POST /api/settings/subagent-models). The allowed ones
+             as chips (x removes), then an add card: a search, "Show all models", the checkbox rows (only while searching
+             or shown). Filled by app.d/subagent-models.js -->
+        <section id="st-agent-models" class="st-pane" role="tabpanel" aria-labelledby="st-tab-agent-models" tabindex="-1" hidden>
+          <div class="pv-col">
+            <p class="pv-lede" data-i18n="sml.lede"></p>
+            <p id="sml-pin" class="pv-banner" hidden></p>
+            <p id="sml-badge-sr" hidden></p>
+            <section id="sml-card" class="card st-card" aria-labelledby="sml-h">
+              <div class="sml-head"><h3 id="sml-h" class="card-title" data-i18n="sml.allowed"></h3><span id="sml-count" class="sml-count"></span></div>
+              <p id="sml-empty" class="field-hint" hidden></p>
+              <ul id="sml-chips" class="sml-chips" role="list" aria-labelledby="sml-h" hidden></ul>
+              <p id="sml-hint" class="field-hint" data-i18n="sml.removeHint" hidden></p>
+              <p id="sml-msg" class="pv-meta" role="status" hidden></p>
+            </section>
+            <section id="sml-add" class="card st-card" aria-labelledby="sml-add-h">
+              <h3 id="sml-add-h" class="card-title" data-i18n="sml.add"></h3>
+              <label id="sml-search" class="search pv-search"><svg class="i"><use href="#i-search"/></svg><input id="sml-q" type="search" data-i18n-placeholder="sml.search" data-i18n-aria-label="sml.search" autocomplete="off" enterkeyhint="search" aria-controls="sml-list"></label>
+              <button id="sml-all" type="button" class="btn btn-ghost sml-all" aria-expanded="false" aria-controls="sml-list"><svg class="i"><use href="#i-chevron-down"/></svg><span id="sml-all-t"></span></button>
+              <div id="sml-list" class="pv-models sml-list" role="group" aria-labelledby="sml-add-h" hidden></div>
             </section>
           </div>
         </section>

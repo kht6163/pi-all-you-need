@@ -2229,11 +2229,14 @@
   const SETTINGS_TABS = ["providers", "models", "projects", "general"];
   /**
    * Adds a feature's settings tab (its name is t(`settings.<tab>`)) next to its own code (Stage 3.0e; a section below
-   * this one): before "general", always the last.
+   * this one): before "general", always the last. `after` (Stage 3.8k, optional): right after that tab instead, when it
+   * is listed (the Subagents & team tab after "models"); never after "general".
    */
-  function registerSettingsTab(tab) {
-    const i = SETTINGS_TABS.indexOf("general");
-    if (!SETTINGS_TABS.includes(tab)) SETTINGS_TABS.splice(i < 0 ? SETTINGS_TABS.length : i, 0, tab);
+  function registerSettingsTab(tab, after) {
+    if (SETTINGS_TABS.includes(tab)) return;
+    const a = after && after !== "general" ? SETTINGS_TABS.indexOf(after) : -1;
+    const i = a >= 0 ? a + 1 : SETTINGS_TABS.indexOf("general");
+    SETTINGS_TABS.splice(i < 0 ? SETTINGS_TABS.length : i, 0, tab);
   }
   /**
    * The settings tab a URL hash (without "#") names, or null when it names none: "settings" alone is the first tab,

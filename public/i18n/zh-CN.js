@@ -511,18 +511,26 @@
     "launcher.archived": "已归档",
 
     // ---- linked-models
-    // Settings > Models' card "Subagent and team member models" (Stage 3.4r): the models a subagent or a team member
-    // may run on besides its session's own (public/app.d/subagent-models.js)
-    "sml.title": "子代理与团队成员模型",
-    "sml.hint": "子代理和团队成员使用其会话的模型。代理还可以选用这里选中的模型。其他模型的费用可能不同。",
+    // Settings > Subagents & team (Stage 3.8k, D153; a card of Settings > Models since Stage 3.4r): the models a subagent
+    // or a team member may run on besides its session's own (public/app.d/subagent-models.js)
+    "settings.agent-models": "子代理与团队", // SHORT
+    "sml.lede": "子代理（subagent）和团队成员（team start）可以代替其会话模型使用的模型。一个都不选时，它们始终使用会话的模型。其他模型的费用可能不同。",
+    "sml.allowed": "已允许的模型",
     "sml.none": "未选择：子代理和团队成员只使用会话的模型。",
-    "sml.some": "可选用 {count} 个模型：{names}",
+    "sml.remove": "移除 {name}",
+    "sml.removeHint": "移除模型不会停止已经在用该模型运行的子代理和团队成员。代理将不能再选用它，用它启动的子代理也不能再接收新工作。",
+    "sml.badge": "已允许 {count} 个模型",
     "sml.pinned": "服务器用 --model 固定了所有会话的模型，因此此列表目前不会使用。",
     "sml.gone": "不可用", // SHORT
-    "sml.goneGroup": "不在模型列表中",
+    "sml.add": "添加模型",
+    "sml.search": "按模型或提供商名称搜索",
+    "sml.showAll": "显示所有模型 ({count})",
+    "sml.hideAll": "收起所有模型",
+    "sml.allowedTag": "已允许", // SHORT
+    "sml.moved": "子代理与团队成员的模型已移到“子代理与团队”标签页",
+    "sml.movedCount": "子代理与团队成员的模型已移到“子代理与团队”标签页 · 当前已允许 {count} 个",
     "sml.failed": "无法加载列表：{error}",
     "sml.saveFailed": "无法保存：{error}",
-    "sml.search": "搜索模型",
     "sml.err.bad": "模型列表无效。最多可选 50 个。",
 
     // ---- login
@@ -1857,6 +1865,8 @@
     "settings.models.lede": "新会话以及跟随默认值的会话所用的模型。要为某个会话单独选模型，请使用输入框中的模型标签。",
     "settings.models.default": "默认模型",
     "settings.models.none": "尚未选择默认模型",
+    "settings.models.change": "更改", // SHORT
+    "settings.models.fold": "收起", // SHORT
     "settings.models.thinking": "默认推理级别",
     "settings.models.thinkingHint": "仅对支持推理的模型生效",
     "settings.models.noThinking": "此模型没有可选的推理级别",
