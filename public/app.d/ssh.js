@@ -318,6 +318,9 @@ function sshAfterChange(changed) {
   sshSyncChip();
   sshSyncProjectsNote();
   if (typeof pk !== "undefined" && pk) renderPlaces();
+  // (Stage 3.9g) a remote project's availability and reason follow its host's state (GET /api/projects decides them):
+  // the sidebar's rows load again when a host of one of them changed, not only at the next session list refresh
+  if (changed.some((id) => projects.some((p) => { const host = sshProjectHost(p); return !!host && host.id === id; }))) loadProjects().then(renderSessions).catch(() => {});
   for (const id of changed) {
     const h = sshHostById(id);
     if (!h || !sshAutoKey.has(id)) continue;

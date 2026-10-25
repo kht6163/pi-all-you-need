@@ -3148,7 +3148,9 @@ $("mention").addEventListener("click", (e) => {
   if (o) pickMention(Number(o.dataset.i));
 });
 // focusing the composer of a session gets its list ready before the first @
-text.addEventListener("focus", () => { if (current && !fileLists.has(current)) loadFileList(current); });
+// (Stage 3.9g: not for a project that cannot be used now — its host down, its folder gone: the server refuses with 409,
+// a console error in the background; a mention typed there still asks)
+text.addEventListener("focus", () => { if (current && !fileLists.has(current) && (projectById(currentProjectId()) || {}).available !== false) loadFileList(current); });
 
 // ---- slash commands (Stage 2.5d): typing "/" at the start of the composer offers the app's commands (lib.js COMMANDS,
 // filtered as the name is typed: suggestCommands). ↑/↓ move, Tab completes, Enter picks (or runs the name typed out),
