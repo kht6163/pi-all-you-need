@@ -17,8 +17,11 @@ import { destOk } from "./argv.ts";
 import { SshError } from "./errors.ts";
 import {
   SSH_HOST_ID, SSH_HOST_NAME_MAX, SSH_LIMITS, SSH_OSES, SSH_RUNTIME_POSIX, SSH_RUNTIME_WIN32, SSH_SHELL_CHOICES, SSH_USER,
-  type SshHost, type SshHostsDoc, type SshShellChoice,
+  type SshHost, type SshResolveSummary, type SshShellChoice,
 } from "./types.ts";
+
+/** A stored host: the contract's SshHost and the summary the owner approved (shown again next to a changed one, §5.3). */
+export type StoredHost = SshHost & { summary?: SshResolveSummary };
 
 // ---- the field checks -------------------------------------------------------------------------------------------------
 
@@ -67,11 +70,11 @@ export type HostInput = { dest?: unknown; user?: unknown; port?: unknown; name?:
 export type HostEdit = { name?: unknown; runtime?: unknown; channels?: unknown; idleMin?: unknown; shell?: unknown };
 
 /** A stored host read back: every field checked again (a hand-edited file); undefined: the row is not one. */
-function rowOf(x: any): SshHost | undefined {
+function rowOf(x: any): StoredHost | undefined {
   try {
     if (!x || typeof x !== "object" || !SSH_HOST_ID.test(x.id) || typeof x.approved !== "string" || !/^[0-9a-f]{64}$/.test(x.approved)) return undefined;
     const dest = checkDest(x.dest);
-    const h: SshHost = { id: x.id, name: checkName(x.name, dest), dest, approved: x.approved, createdAt: Number.isFinite(x.createdAt) ? x.createdAt : 0, addedBy: typeof x.addedBy === "string" ? x.addedBy.slice(0, 64) : "" };
+    const h: StoredHost = { id: x.id, name: checkName(x.name, dest), dest, approved: x.approved, createdAt: Number.isFinite(x.createdAt) ? x.createdAt : 0, addedBy: typeof x.addedBy === "string" ? x.addedBy.slice(0, 64) : "" };
     const user = checkUser(x.user, dest), port = checkPort(x.port), runtime = checkRuntime(x.runtime), channels = checkChannels(x.channels), idleMin = checkIdle(x.idleMin), shell = checkShell(x.shell);
     if (user !== undefined) h.user = user;
     if (port !== undefined) h.port = port;
@@ -81,6 +84,7 @@ function rowOf(x: any): SshHost | undefined {
     if (shell !== undefined) h.shell = shell;
     const p = x.platform;
     if (p && typeof p === "object" && (SSH_OSES as readonly unknown[]).includes(p.os)) h.platform = p;
+    if (x.summary && typeof x.summary === "object" && x.summary.hash === x.approved) h.summary = x.summary;
     return h;
   } catch { return undefined; }
 }
@@ -88,7 +92,7 @@ function rowOf(x: any): SshHost | undefined {
 const sameTarget = (a: { dest: string; user?: string; port?: number }, b: { dest: string; user?: string; port?: number }) =>
   a.dest === b.dest && (a.user ?? "") === (b.user ?? "") && (a.port ?? 0) === (b.port ?? 0);
 const SSH_FILE = "data/ssh/hosts.json";
-const copy = (h: SshHost): SshHost => JSON.parse(JSON.stringify(h));
+const copy = (h: StoredHost): StoredHost => JSON.parse(JSON.stringify(h));
 const newId = () => {
   const abc = "abcdefghijklmnopqrstuvwxyz0123456789";
   const b = randomBytes(10);
@@ -96,7 +100,9 @@ const newId = () => {
 };
 
 export class SshHosts {
-  private hosts: SshHost[] = [];
+  private hosts: StoredHost[] = [];
+  /** +1 at every saved change (a host added, edited, approved, removed): the `rev` of GET /api/ssh and `event: ssh` */
+  private revNo = 1;
   private serverId = "";
   /** true: the file is there but cannot be used (nothing listed, nothing written) */
   unreadable = false;
@@ -121,8 +127,9 @@ export class SshHosts {
       this.o.log?.(`ssh: ${SSH_FILE} cannot be read: no host is listed and the file is not written until it is fixed or removed`);
     }
   }
-  list(): SshHost[] { return this.hosts.map(copy); }
-  get(id: string): SshHost | undefined { const h = this.hosts.find((x) => x.id === id); return h && copy(h); }
+  rev(): number { return this.revNo; }
+  list(): StoredHost[] { return this.hosts.map(copy); }
+  get(id: string): StoredHost | undefined { const h = this.hosts.find((x) => x.id === id); return h && copy(h); }
   /** The remote helper's cache folder name on every host (T11): made with the first host. */
   server(): string { return this.serverId; }
 
@@ -133,15 +140,16 @@ export class SshHosts {
     return run;
   }
 
-  private save(next: SshHost[]): void {
+  private save(next: StoredHost[]): void {
     if (this.unreadable) throw new SshError("ssh_unreadable", `${SSH_FILE} cannot be read; fix or remove it`);
     if (!this.serverId) this.serverId = randomBytes(8).toString("hex");
     const dir = dirname(this.o.file);
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     chmodSync(dir, 0o700);
-    const doc: SshHostsDoc = { v: 1, serverId: this.serverId, hosts: next };
+    const doc = { v: 1 as const, serverId: this.serverId, hosts: next };
     writeFileAtomic(this.o.file, `${JSON.stringify(doc, null, 2)}\n`);
     this.hosts = next;
+    this.revNo++;
   }
   private writable(): void { if (this.unreadable) throw new SshError("ssh_unreadable", `${SSH_FILE} cannot be read; fix or remove it`); }
 
@@ -154,7 +162,7 @@ export class SshHosts {
   }
 
   /** Adds a host whose resolve hash the owner approved: 409 host_exists for a destination taken, too_many_hosts past the cap. */
-  add(i: HostInput, o: { approved: string; addedBy: string; now?: number }): Promise<SshHost> {
+  add(i: HostInput, o: { approved: string; addedBy: string; now?: number; summary?: SshResolveSummary }): Promise<StoredHost> {
     return this.exclusive(() => {
       this.writable();
       const f = SshHosts.input(i);
@@ -163,13 +171,13 @@ export class SshHosts {
       if (this.hosts.length >= SSH_LIMITS.hosts) throw new SshError("too_many_hosts", `at most ${SSH_LIMITS.hosts} hosts`, { max: SSH_LIMITS.hosts });
       let id = newId();
       while (this.hosts.some((h) => h.id === id)) id = newId();
-      const h: SshHost = { id, ...f, approved: o.approved, createdAt: o.now ?? Date.now(), addedBy: o.addedBy.slice(0, 64) };
+      const h: StoredHost = { id, ...f, approved: o.approved, createdAt: o.now ?? Date.now(), addedBy: o.addedBy.slice(0, 64), ...(o.summary ? { summary: o.summary } : {}) };
       this.save([...this.hosts, h]);
       return copy(h);
     });
   }
   /** Edits what may change (name, runtime, channels, idle minutes, shell); null clears an optional field. */
-  edit(id: string, e: HostEdit): Promise<SshHost> {
+  edit(id: string, e: HostEdit): Promise<StoredHost> {
     return this.exclusive(() => {
       this.writable();
       const h = this.hosts.find((x) => x.id === id);
@@ -186,21 +194,22 @@ export class SshHosts {
     });
   }
   /** The owner approved a new resolve summary (after config_changed). */
-  approve(id: string, hash: string): Promise<SshHost> { return this.patch(id, { approved: hash }); }
+  approve(id: string, hash: string, summary?: SshResolveSummary): Promise<StoredHost> { return this.patch(id, { approved: hash, ...(summary ? { summary } : {}) }); }
   /** The last probe (display only; 3.9e). */
-  setPlatform(id: string, platform: SshHost["platform"]): Promise<SshHost> { return this.patch(id, { platform }); }
-  private patch(id: string, p: Partial<SshHost>): Promise<SshHost> {
+  setPlatform(id: string, platform: SshHost["platform"]): Promise<StoredHost> { return this.patch(id, { platform }); }
+  private patch(id: string, p: Partial<StoredHost>): Promise<StoredHost> {
     return this.exclusive(() => {
       this.writable();
       const h = this.hosts.find((x) => x.id === id);
       if (!h) throw new SshError("no_such_host", "no such host");
-      const n = { ...copy(h), ...p };
+      const n: StoredHost = { ...copy(h), ...p };
+      if (p.approved !== undefined && !p.summary) delete n.summary;
       this.save(this.hosts.map((x) => (x.id === id ? n : x)));
       return copy(n);
     });
   }
   /** Removes a host: 409 host_in_use {count} while remote projects use it (`count` runs inside the exclusive section). */
-  remove(id: string, count: () => number): Promise<SshHost> {
+  remove(id: string, count: () => number): Promise<StoredHost> {
     return this.exclusive(() => {
       this.writable();
       const h = this.hosts.find((x) => x.id === id);

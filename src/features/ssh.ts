@@ -5,8 +5,9 @@
  * took; nothing here refuses it).
  *
  * Routes (JSON; a refusal is {error, code, params?} with the code's SSH_ERRORS status; answers go through maskDeep):
- * - GET  /api/ssh -> {enabled, unreadable, hosts: [host + {state, reason?, since, retryAt?, projects}], rev, boot}
- *        (the switch off: the list with every state off).
+ * - GET  /api/ssh -> {enabled, auth ("off" | "token"), unreadable, publicKey: {type, sha256, file} | null, hosts:
+ *        [host (no addedBy) + {state, reason?, params?, since, retryAt?, login?, projects, summary?}], questions (the
+ *        open login questions), rev (the host list's), boot} (the switch off: the list with every state off).
  * - GET  /api/ssh/aliases -> {aliases}: the config's top-level Host names without a wildcard (no Include; 256 KiB).
  * - POST /api/ssh/resolve {dest, user?, port?} -> SshResolveSummary: the guard, then `ssh -G` (no connection).
  * - POST /api/ssh/hosts {dest, user?, port?, name?, runtime?, channels?, idleMin?, shell?, expect} -> 201 {ok, host}:
@@ -17,6 +18,13 @@
  * - POST /api/ssh/hosts/<id>/test -> {ok, status, host}: the latch and the backoff cleared, a connection (waited for).
  * - POST /api/ssh/hosts/<id>/disconnect -> {ok} (also off). POST /api/ssh/hosts/<id>/remove -> {ok} (also off;
  *        409 host_in_use {count} while remote projects use it).
+ * - (3.9c2, D169) POST /api/ssh/hosts/<id>/scan -> {keys: [{host, type, sha256, known, previous?, source?}]} (the hops
+ *        first; kept 5 minutes); /trust {keys: [sha256], replace?} -> the host (ssh_stale: not the last scan's, a changed
+ *        key without replace; ssh_host_key_changed: the old key is in the owner's own known_hosts); /install-key
+ *        {expect: the public key's sha256} -> {ok, key} (no_public_key, key_install_failed until 3.9e wires the installer).
+ * - (3.9c2) POST /api/ssh/auth/<id> {answer} -> {ok} (one use, 1 KiB; 404 no_such_prompt), /cancel {} -> {ok}.
+ *        `event: ssh-auth` {id, hostId, prompt, echo, expires} / {id, done: true} on both streams (never the answer).
+ * A host's answer (add, edit, approve, test, trust) is its view at the top level and as `host`.
  * - resolve, add, approve (and 3.9c2's scan) run the owner's config: SSH_LIMITS.resolvePerMin a minute together, 429
  *        resolve_rate {retryInSec} past it.
  * The switch off (409 ssh_off) refuses everything but the list, an edit, disconnect and remove.
@@ -31,7 +39,7 @@ import type { ProjectStore } from "../projects.ts";
 import { destOk } from "../ssh/argv.ts";
 import { configAliases, readAliasesFile } from "../ssh/config-scan.ts";
 import { SshError } from "../ssh/errors.ts";
-import { SshHosts } from "../ssh/hosts.ts";
+import { SshHosts, type StoredHost } from "../ssh/hosts.ts";
 import { createSshTransport, type SshTransport } from "../ssh/transport.ts";
 import { SSH_ENV, SSH_HOST_ID, SSH_LIMITS, SSH_PATHS, type SshHost } from "../ssh/types.ts";
 import { registerExtension, type ExtensionSettings } from "./extensions.ts";
@@ -46,12 +54,14 @@ export type SshRouteDeps = {
   home: string;
   extensions: Pick<ExtensionSettings, "isEnabled" | "onChange">;
   projects: Pick<ProjectStore, "list" | "listAll">;
+  /** the server's auth mode (GET /api/ssh says it: the confirm dialog warns in auth off) */
+  auth?: "off" | "token";
   /** Sends `data` as `event: <ev>` on every open SSE stream (src/server.ts streams). */
   notify?: (data: string, ev: string) => void;
   /** The server's environment (process.env by default). */
   env?: Record<string, string | undefined>;
   /** tests (in-process): the transport's options */
-  transport?: { readyMs?: number; idleMs?: (h: SshHost) => number; channelWaitMs?: number; setpriv?: string | null; now?: () => number };
+  transport?: { readyMs?: number; idleMs?: (h: SshHost) => number; channelWaitMs?: number; authMs?: number; setpriv?: string | null; now?: () => number };
 };
 export type SshFeature = { transport: SshTransport; hosts: SshHosts; close: () => Promise<void> };
 
@@ -74,13 +84,17 @@ export function registerSshRoutes(d: SshRouteDeps): SshFeature {
   });
 
   // event: ssh {hosts, rev, boot}: one per tick however many states changed in it
+  // (also after a change of the list: its rev moved, so a tab reloads it)
   let queued = false;
-  transport.onState(() => {
+  const push = () => {
     if (queued) return;
     queued = true;
     queueMicrotask(() => { queued = false; d.notify?.(JSON.stringify(transport.event()), "ssh"); });
-  });
+  };
+  transport.onState(push);
   extensions.onChange((v) => { if (v.id === SSH_EXTENSION) void transport.setEnabled(v.on); });
+  // event: ssh-auth {id, hostId, prompt, echo, expires} / {id, done: true}: a login question for every tab (never its answer)
+  transport.onAuth((e) => d.notify?.(JSON.stringify(e), "ssh-auth"));
 
   // resolve, add, approve, scan: the owner's config runs (Match exec): SSH_LIMITS.resolvePerMin a minute
   const calls: number[] = [];
@@ -91,10 +105,13 @@ export function registerSshRoutes(d: SshRouteDeps): SshFeature {
     calls.push(t);
   };
   const remoteCount = (id: string) => d.projects.listAll().filter((p) => p.host === id).length;
-  const view = (h: SshHost) => {
+  /** A host as the tab shows it: its fields, its state, its reason's params, how its master logged in, its projects. */
+  const view = (h: StoredHost) => {
     const { addedBy: _peer, ...rest } = h;
-    return { ...rest, ...transport.state(h.id)!, id: h.id, projects: remoteCount(h.id) };
+    return { ...rest, ...transport.state(h.id)!, ...transport.detail(h.id), id: h.id, projects: remoteCount(h.id) };
   };
+  /** A host's answer: its view at the top (the UI's shape) and as `host`. */
+  const hostAnswer = (h: StoredHost) => { const v = view(h); return { ok: true, ...v, host: v }; };
   const on = () => { if (!enabled()) throw new SshError("ssh_off", "SSH is off (Settings > Extensions)"); };
   const hostOf = (id: string) => { const h = hosts.get(id); if (!h) throw new SshError("no_such_host", "no such host"); return h; };
   const targetOf = (b: Record<string, any>) => {
@@ -110,7 +127,11 @@ export function registerSshRoutes(d: SshRouteDeps): SshFeature {
       if (rest === "" || rest === "/") {
         if (req.method !== "GET") return json(405, { error: "method not allowed" });
         const ev = transport.event();
-        return json(200, maskDeep({ enabled: enabled(), unreadable: hosts.unreadable, hosts: hosts.list().map(view), rev: ev.rev, boot: ev.boot }));
+        const pub = await transport.publicKey().catch(() => undefined);
+        return json(200, maskDeep({
+          enabled: enabled(), auth: d.auth ?? "off", unreadable: hosts.unreadable, publicKey: pub ? { type: pub.type, sha256: pub.sha256, file: pub.file } : null,
+          hosts: hosts.list().map(view), questions: transport.questions(), rev: ev.rev, boot: ev.boot,
+        }));
       }
       if (rest === "/aliases") {
         if (req.method !== "GET") return json(405, { error: "method not allowed" });
@@ -136,10 +157,27 @@ export function registerSshRoutes(d: SshRouteDeps): SshFeature {
         rate();
         const r = await transport.resolve(targetOf(b));
         if (r.hash !== expectOf(b)) throw new SshError("ssh_stale", "the ssh config says something else now: look at the summary again");
-        const h = await hosts.add(b, { approved: r.hash, addedBy: peer ?? "?" });
+        const h = await hosts.add(b, { approved: r.hash, addedBy: peer ?? "?", summary: r.summary });
         log(`ssh: host "${h.name}" (${h.id}) added by ${peer ?? "?"}`);
-        void transport.connect(h.id).catch(() => {});
-        return json(201, maskDeep({ ok: true, host: view(h) }));
+        // the first connection in the background: a person added it (a login question goes to the UI)
+        void transport.connect(h.id, { interactive: true }).catch(() => {});
+        push();
+        return json(201, maskDeep(hostAnswer(h)));
+      }
+      const q = /^\/auth\/([A-Za-z0-9_-]{1,64})(\/cancel)?$/.exec(rest);
+      if (q) {
+        on();
+        if (q[2]) {
+          if (!transport.cancel(q[1]!)) throw new SshError("no_such_prompt", "that question is not open (answered, cancelled or expired)");
+          log(`ssh: a login question cancelled by ${peer ?? "?"}`);
+          return json(200, { ok: true });
+        }
+        const answer = b.answer;
+        if (typeof answer !== "string" || /[\0\r\n]/.test(answer)) return json(400, { error: "send {answer}: a string on one line", code: "bad_json_body" });
+        if (new TextEncoder().encode(answer).length > SSH_LIMITS.answerBytes) return json(413, { error: `an answer is at most ${SSH_LIMITS.answerBytes} bytes`, code: "too_large" });
+        if (!transport.answer(q[1]!, answer)) throw new SshError("no_such_prompt", "that question is not open (answered, cancelled or expired)");
+        log(`ssh: a login question answered by ${peer ?? "?"}`);
+        return json(200, { ok: true });
       }
       const m = /^\/hosts\/([^/]+)(?:\/([a-z-]+))?$/.exec(rest);
       if (!m || !SSH_HOST_ID.test(m[1]!)) return json(404, { error: "no such host", code: "no_such_host" });
@@ -148,7 +186,8 @@ export function registerSshRoutes(d: SshRouteDeps): SshFeature {
         hostOf(id);
         const h = await hosts.edit(id, { ...("name" in b ? { name: b.name } : {}), ...("runtime" in b ? { runtime: b.runtime } : {}), ...("channels" in b ? { channels: b.channels } : {}), ...("idleMin" in b ? { idleMin: b.idleMin } : {}), ...("shell" in b ? { shell: b.shell } : {}) });
         transport.edited(id);
-        return json(200, maskDeep({ ok: true, host: view(h) }));
+        push();
+        return json(200, maskDeep(hostAnswer(h)));
       }
       if (verb === "approve") {
         on();
@@ -156,16 +195,40 @@ export function registerSshRoutes(d: SshRouteDeps): SshFeature {
         rate();
         const r = await transport.resolve({ dest: h.dest, ...(h.user ? { user: h.user } : {}), ...(h.port ? { port: h.port } : {}) });
         if (r.hash !== expectOf(b)) throw new SshError("ssh_stale", "the ssh config says something else now: look at the summary again");
-        const n = await hosts.approve(id, r.hash);
+        const n = await hosts.approve(id, r.hash, r.summary);
         transport.edited(id);
         log(`ssh: host "${n.name}" (${id}): the new ssh config summary approved by ${peer ?? "?"}`);
-        return json(200, maskDeep({ ok: true, host: view(n) }));
+        push();
+        return json(200, maskDeep(hostAnswer(n)));
       }
       if (verb === "test") {
         on();
         hostOf(id);
         const status = await transport.connect(id, { interactive: true });
-        return json(200, maskDeep({ ok: true, status, host: view(hostOf(id)) }));
+        return json(200, maskDeep({ ...hostAnswer(hostOf(id)), status }));
+      }
+      if (verb === "scan") {
+        on();
+        hostOf(id);
+        rate();
+        const keys = await transport.scan(id);
+        return json(200, maskDeep({ keys: keys.map((k) => ({ host: k.host, type: k.type, sha256: k.sha256, known: k.known, ...(k.previous ? { previous: k.previous, source: k.source } : {}) })) }));
+      }
+      if (verb === "trust") {
+        on();
+        const h = hostOf(id);
+        const keys = Array.isArray(b.keys) && b.keys.length <= 16 && b.keys.every((k: unknown) => typeof k === "string" && k.length <= 120) ? (b.keys as string[]) : [];
+        await transport.trust(id, keys, b.replace === true);
+        log(`ssh: host "${h.name}" (${id}): ${keys.length} host key(s) trusted${b.replace === true ? " (replacing a changed one)" : ""} by ${peer ?? "?"}`);
+        return json(200, maskDeep(hostAnswer(hostOf(id))));
+      }
+      if (verb === "install-key") {
+        on();
+        const h = hostOf(id);
+        rate();
+        const pub = await transport.installKey(id, typeof b.expect === "string" ? b.expect : "");
+        log(`ssh: host "${h.name}" (${id}): the server user's public key ${pub.sha256} installed by ${peer ?? "?"}`);
+        return json(200, { ok: true, key: { type: pub.type, sha256: pub.sha256 } });
       }
       if (verb === "disconnect") {
         hostOf(id);
@@ -175,6 +238,7 @@ export function registerSshRoutes(d: SshRouteDeps): SshFeature {
       if (verb === "remove") {
         const h = await hosts.remove(id, () => remoteCount(id));
         await transport.forget(id);
+        push();
         log(`ssh: host "${h.name}" (${id}) removed by ${peer ?? "?"}`);
         return json(200, { ok: true });
       }

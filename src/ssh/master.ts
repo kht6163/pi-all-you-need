@@ -78,9 +78,13 @@ export function spawnMaster(ctx: SshRunContext, o: { hostId: string; argv: strin
   return m;
 }
 
-/** Waits for the master's socket and `-O check`: "ready", "exited" (it ended first) or "timeout" (killed). */
-export async function waitReady(ctx: SshRunContext, m: MasterProc, sock: string, ms: number, cancelled: () => boolean = () => false): Promise<"ready" | "exited" | "timeout" | "cancelled"> {
-  const until = Date.now() + ms;
+/**
+ * Waits for the master's socket and `-O check`: "ready", "exited" (it ended first) or "timeout". `ms`: the time, or a
+ * function of the deadline (the auth relay moves it while a login question waits, §5.8).
+ */
+export async function waitReady(ctx: SshRunContext, m: MasterProc, sock: string, ms: number | (() => number), cancelled: () => boolean = () => false): Promise<"ready" | "exited" | "timeout" | "cancelled"> {
+  const start = Date.now();
+  const deadline = typeof ms === "number" ? () => start + ms : ms;
   for (let step = 10; ; step = Math.min(step * 2, 100)) {
     if (m.done()) return "exited";
     if (cancelled()) return "cancelled";
@@ -91,7 +95,7 @@ export async function waitReady(ctx: SshRunContext, m: MasterProc, sock: string,
       if (r?.code === 0) return "ready";
       if (m.done()) return "exited";
     }
-    if (Date.now() > until) return "timeout";
+    if (Date.now() > deadline()) return "timeout";
     await Promise.race([Bun.sleep(step), m.exited]);
   }
 }

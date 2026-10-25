@@ -13,15 +13,22 @@
  *   the tests' self switch lets the fake and the private sshd through), the guard again, the master (src/ssh/master.ts)
  *   with the rebuilt ProxyJump chain, its readiness (failed / latched by what its stderr says), then the probe (a hook:
  *   3.9d / 3.9e give the helper's; by default a short channel's echo), then ready.
+ * Every master logs in through the auth relay (3.9c2, src/ssh/askpass.ts): keys first as the config says, then a
+ * question to the UI (state auth); a request with a person (`interactive`) waits for the answer, one without fails at
+ * once with ssh_auth_needed while the question stays up; a cancel or the time running out ends it auth_needed. The
+ * host-key scan and trust (3.9c2, src/ssh/hostkeys.ts) write piayn's known_hosts, which every master reads.
  * A ready master without channels for idleMin minutes is stopped (idle). A master that ends on its own is failed
  * (unreachable; retried after the backoff at the next request). The switch off stops every master (state off); the
  * teardown too (close).
  */
-import { chmodSync, mkdirSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { userInfo } from "node:os";
 import { join } from "node:path";
-import { hopProxyCommand, masterArgs, type Target } from "./argv.ts";
-import { checkClient, setprivPath, type ClientState } from "./binary.ts";
+import { allowedSshArgs, hopProxyCommand, masterArgs, scanArgs, sftpArgs, type Hop, type Target } from "./argv.ts";
+import { AskpassRelay, type AuthAttempt } from "./askpass.ts";
+import { fingerprint, knownState, PiaynKnownHosts, scannedKeys, type ScannedKey } from "./hostkeys.ts";
+import { checkClient, madeEnv, setprivPath, stillPinned, type ClientState } from "./binary.ts";
 import { classify, stderrLine } from "./classify.ts";
 import { ChannelBudget, openChannel } from "./channels.ts";
 import { scanSshConfig } from "./config-scan.ts";
@@ -30,11 +37,11 @@ import { createSshGuard, type GuardAnswer, type SshGuard } from "./guard.ts";
 import type { SshHosts } from "./hosts.ts";
 import { killMaster, reapMasters, socketPath, socketPathOk, spawnMaster, stopMaster, waitReady, type MasterProc } from "./master.ts";
 import { isThisMachine, ResolveFailed, resolveTarget, type Resolved } from "./resolve.ts";
-import type { SshRunContext } from "./run.ts";
+import { readCapped, runShort, type SshRunContext } from "./run.ts";
 import { HostStates, isFailedReason } from "./state.ts";
 import {
   SSH_ENV, SSH_LIMITS, SSH_PATHS, SSH_REASONS, type SshChannel, type SshChannelRequest, type SshChannels, type SshEvent, type SshHost,
-  type SshHostStatus, type SshReason,
+  type SshAuthEvent, type SshHostStatus, type SshReason,
 } from "./types.ts";
 import type { GuardedProject } from "../github.ts";
 
@@ -48,6 +55,13 @@ export type SshOpenRequest = SshChannelRequest & { interactive?: boolean };
 export type SshProbe = (p: { hostId: string; host: SshHost; open: (req: SshChannelRequest) => Promise<SshChannel> }) => Promise<void | { reason: SshReason; params?: Record<string, unknown> }>;
 /** Frees a slot on a host by closing an idle fs helper (3.9e, HelperBudget.reclaim's shape): true when one went. */
 export type SshReclaim = (hostId: string) => Promise<boolean>;
+/**
+ * Appends the server user's public key line to the host's authorized_keys (3.9d's helper op `authorize`, wired by
+ * 3.9e): resolves when it is there; throws an SshError (key_install_failed, admin_authorized_keys) otherwise.
+ */
+export type SshKeyInstaller = (p: { hostId: string; host: SshHost; line: string; open: (req: SshChannelRequest) => Promise<SshChannel> }) => Promise<void>;
+/** The server user's public key the install offers: the first IdentityFile with a .pub next to it. */
+export type SshPublicKey = { type: string; sha256: string; file: string; line: string };
 
 export type SshTransportOptions = {
   /** $PIAYN_HOME */
@@ -68,6 +82,8 @@ export type SshTransportOptions = {
   idleMs?: (h: SshHost) => number;
   /** tests: the wait for a channel slot (SSH_LIMITS.channelWaitMs) */
   channelWaitMs?: number;
+  /** tests: a login attempt's time (SSH_LIMITS.authMs) */
+  authMs?: number;
   /** tests: setpriv's path, or null for none (default: /usr/bin/setpriv when there) */
   setpriv?: string | null;
 };
@@ -77,8 +93,34 @@ export type SshTransport = {
   readonly channels: SshChannels;
   /** A host's state (undefined: no such host). */
   state(hostId: string): SshHostStatus | undefined;
-  /** Every listed host's state: the SSE `event: ssh` payload. */
+  /** Every listed host's state: the SSE `event: ssh` payload (rev: the host list's, SshHosts.rev). */
   event(): SshEvent;
+  /** A failed or latched host's reason params ({project, what}, {version, min}); how its live master logged in. */
+  detail(hostId: string): { params?: Record<string, unknown>; login?: "password" | "key" };
+  /** `event: ssh-auth` (the login questions; their answers never come back). */
+  onAuth(cb: (e: SshAuthEvent) => void): () => void;
+  /** The open login questions (GET /api/ssh: a tab opened after their events). */
+  questions(): SshAuthEvent[];
+  /** Answers / cancels a question (false: not open). */
+  answer(id: string, answer: string): boolean;
+  cancel(id: string): boolean;
+  /** The host-key scan (§5.9): the hops first, then the host; the keys are kept SSH_LIMITS.scanKeepMs for trust. */
+  scan(hostId: string): Promise<ScannedKey[]>;
+  /** Trusts keys of the last scan (by fingerprint): ssh_stale for a scan too old or a key it did not see. */
+  trust(hostId: string, sha256: readonly string[], replace: boolean): Promise<void>;
+  /** The server user's public key (none: undefined); `hostId`: from that host's -G, else the config's IdentityFiles. */
+  publicKey(hostId?: string): Promise<SshPublicKey | undefined>;
+  /** Installs the public key whose fingerprint is `expect` on a ready host (no installer: key_install_failed). */
+  installKey(hostId: string, expect: string): Promise<SshPublicKey>;
+  setKeyInstaller(k: SshKeyInstaller | undefined): void;
+  /**
+   * 3.9d's helper install (helper-client.ts HelperHost.sftp.run): the host sftp over the host's live master (sftpArgs:
+   * no config, the dummy destination, the batch on stdin), the made env, the run folder as cwd (also the batch's local
+   * files' folder: runDir). The exit code; null when it could not run (no sftp, not pinned, no master, refused, timed out).
+   */
+  sftp(hostId: string, batch: string, o?: { timeoutMs?: number }): Promise<number | null>;
+  /** data/run/ssh (700): sftp's cwd, where a batch's local files go */
+  readonly runDir: string;
   /** Called on every state change; returns the unsubscribe. */
   onState(cb: (s: SshHostStatus) => void): () => void;
   host(id: string): SshHost | undefined;
@@ -115,6 +157,12 @@ type Conn = {
   gen: number;
   budget: ChannelBudget;
   idle?: ReturnType<typeof setTimeout>;
+  /** the start's login attempt (the auth relay) */
+  attempt?: AuthAttempt;
+  /** settles when the running start's first login question comes (a request without a person stops waiting) */
+  asked?: { p: Promise<void>; go: () => void };
+  /** how the live master logged in */
+  login?: "password" | "key";
 };
 
 export function createSshTransport(o: SshTransportOptions): SshTransport {
@@ -131,11 +179,24 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
   let closed = false;
   let probe: SshProbe | undefined;
   let reclaim: SshReclaim | undefined;
+  let installer: SshKeyInstaller | undefined;
+  const authListeners = new Set<(e: SshAuthEvent) => void>();
+  const known = new PiaynKnownHosts(knownHosts);
+  const scans = new Map<string, { at: number; keys: ScannedKey[] }>();
 
   // the run folder (700): every ssh's cwd, the sockets, the pidfiles; made before the client check runs ssh -V there
   mkdirSync(run, { recursive: true, mode: 0o700 });
   chmodSync(run, 0o700);
   const reaped = reapMasters(run);
+  // the auth relay (3.9c2, §5.8): the askpass program and its socket in the run folder
+  const relay = new AskpassRelay({
+    run, log: (l) => o.log(l), now, authMs: o.authMs,
+    notify: (e) => { for (const fn of authListeners) { try { fn(e); } catch {} } },
+    onAsk: (id) => { const c = conns.get(id); if (stateOf(id).state === "connecting") states.set(id, "auth"); c?.asked?.go(); },
+    onAnswered: (id) => { if (stateOf(id).state === "auth") states.set(id, "connecting"); },
+    onGiveUp: (id) => { const c = conns.get(id); if (c?.master) killMaster(c.master); },
+  });
+  try { relay.start(); } catch (e: any) { o.log(`ssh: the login relay could not start (${String(e?.message ?? e).slice(0, 200)}): a host that asks for a password fails auth_failed`); }
   if (reaped.killed.length || reaped.removed) o.log(`ssh: startup reaped ${reaped.killed.length} leftover master(s), removed ${reaped.removed} file(s)`);
   const clientP = checkClient({ from: env, cwd: run }).catch((): ClientState => ({ ok: false, reason: "client_missing" }));
   const ctxOf = async (): Promise<SshRunContext | undefined> => { const c = await clientP; return c.ok ? { ssh: c.ssh, cwd: run, from: env } : undefined; };
@@ -222,6 +283,10 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
   const start = async (c: Conn, opts: { interactive?: boolean }): Promise<void> => {
     const gen = c.gen;
     const id = c.id;
+    // (set before the first await: a request racing this start waits for this start's first question, not an old one)
+    let ask!: () => void;
+    c.asked = { p: new Promise<void>((r) => { ask = r; }), go: () => ask() };
+    c.login = undefined;
     const h = o.hosts.get(id);
     if (!h) return;
     states.set(id, "connecting");
@@ -249,10 +314,13 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
     let argv: string[];
     try {
       const proxy = r.hops.length ? hopProxyCommand({ ssh: ctx.ssh.real, ...(config ? { config } : {}), knownHosts: files, hops: r.hops }) : undefined;
-      argv = masterArgs({ ...target, knownHosts: files, controlPath: sock, ...(proxy ? { proxy } : {}) });
+      argv = masterArgs({ ...target, knownHosts: files, controlPath: sock, ...(proxy ? { proxy } : {}), relay: true });
     } catch (e) { return fail(id, "config_error", undefined, stderrLine(String((e as Error).message))); }
+    // the auth relay: BatchMode=no with SSH_ASKPASS (keys first, as the config says; a question goes to the UI)
+    const att = relay.attempt(id);
+    c.attempt = att;
     let m: MasterProc;
-    try { m = spawnMaster(ctx, { hostId: id, argv, setpriv }); } catch (e) { return fail(id, "unreachable", undefined, stderrLine(String((e as Error).message))); }
+    try { m = spawnMaster(ctx, { hostId: id, argv, setpriv, env: att.env }); } catch (e) { att.end(); return fail(id, "unreachable", undefined, stderrLine(String((e as Error).message))); }
     c.master = m;
     void m.exited.then(() => {
       if (c.master !== m) return; // stopped by piayn, or a newer one
@@ -260,7 +328,10 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
       c.budget.failAll(reasonError("unreachable"));
       if (!m.stopping && stateOf(id).state === "ready") fail(id, "unreachable", undefined, stderrLine(m.stderr()) || "the master ended");
     });
-    const w = await waitReady(ctx, m, sock, o.readyMs ?? SSH_LIMITS.readyMs, gone);
+    const readyAt = now() + (o.readyMs ?? SSH_LIMITS.readyMs);
+    const w = await waitReady(ctx, m, sock, () => Math.max(readyAt, att.deadline), gone);
+    const prompted = att.deadline > 0;
+    att.end();
     if (w === "cancelled") return;
     if (w !== "ready") {
       if (w === "timeout") killMaster(m);
@@ -268,8 +339,10 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
       if (c.master === m) c.master = undefined;
       if (gone()) return;
       const err = m.stderr();
+      if (att.needed) return fail(id, "auth_needed");
       return fail(id, w === "timeout" ? "timeout" : classify(err), undefined, stderrLine(err) || (w === "timeout" ? "no answer in time" : "the master ended"));
     }
+    c.login = prompted ? "password" : "key";
     // the probe: the helper's (3.9d / 3.9e), else a short channel's echo
     const open = (req: SshChannelRequest) => openOn(c, req);
     let answer: void | { reason: SshReason; params?: Record<string, unknown> };
@@ -310,6 +383,22 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
     }, req);
   };
 
+  // ---- host keys (3.9c2, §5.9) ---------------------------------------------------------------------------------------
+  const ownerFiles = (list: readonly string[]) => list.map((f) => (f === "~" || f.startsWith("~/") ? u.homedir + f.slice(1) : f)).filter((f) => f.startsWith("/"));
+  /** One scan connection: the keys ssh wrote into a temp file in the run folder (removed). */
+  const scanOne = async (ctx: SshRunContext, t: Target, proxy: string | undefined): Promise<{ host: string; type: string; b64: string; sha256: string }[]> => {
+    const tmpFile = join(run, `scan-${randomBytes(8).toString("hex")}`);
+    try {
+      const r = await runShort(ctx, "scan", scanArgs({ ...t, tmpKnownHosts: tmpFile, ...(proxy ? { proxy } : {}) }), { timeoutMs: 30_000 });
+      const keys = existsSync(tmpFile) ? scannedKeys(readFileSync(tmpFile, "utf8").slice(0, 65_536)) : [];
+      if (!keys.length) {
+        const why = r.timedOut ? "timeout" : classify(r.err);
+        throw reasonError(why === "auth_failed" ? "unreachable" : why);
+      }
+      return keys;
+    } finally { rmSync(tmpFile, { force: true }); }
+  };
+
   /** The host ready for a request (see the module comment); throws the refusal. */
   const ensureReady = async (id: string, opts: { interactive?: boolean } = {}): Promise<Conn> => {
     if (closed || !o.enabled()) throw new SshError("ssh_off", "SSH is off (Settings > Extensions)");
@@ -326,8 +415,14 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
       if (cur.state === "latched") throw reasonError(cur.reason!, cur.params);
       if (cur.state === "failed" && now() < (cur.retryAt ?? 0)) throw reasonError(cur.reason!, cur.params);
       if (cur.state === "ready" && c.master && !c.master.done()) return c;
+      if (cur.state === "auth" && !opts.interactive) throw reasonError("auth_needed");
       if (!c.starting) c.starting = start(c, opts).catch((e) => fail(id, "unreachable", undefined, stderrLine(String(e?.message ?? e)))).finally(() => { c.starting = undefined; });
-      await c.starting;
+      // a request without a person waits for the start, not for an answer: a question fails it at once (the question stays up)
+      if (opts.interactive) await c.starting;
+      else {
+        const asked = c.asked?.p ?? new Promise<void>(() => {});
+        if ((await Promise.race([c.starting.then(() => "done" as const), asked.then(() => "asked" as const)])) === "asked") throw reasonError("auth_needed");
+      }
       const after = stateOf(id);
       if (after.state === "ready" && c.master) return c;
       if (after.state === "latched" || after.state === "failed") throw reasonError(after.reason!, after.params);
@@ -350,8 +445,110 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
       stateOf(id);
       return states.view(id);
     },
-    event: () => { const ids = o.hosts.list().map((h) => h.id); for (const id of ids) stateOf(id); return states.event(ids); },
+    event: () => { const ids = o.hosts.list().map((h) => h.id); for (const id of ids) stateOf(id); return { ...states.event(ids), rev: o.hosts.rev() }; },
     onState: (cb) => states.on(cb),
+    detail: (id) => {
+      const s = states.get(id), c = conns.get(id);
+      return { ...(s?.params && (s.state === "failed" || s.state === "latched") ? { params: s.params } : {}), ...(c?.master && c.login && s?.state === "ready" ? { login: c.login } : {}) };
+    },
+    onAuth: (cb) => { authListeners.add(cb); return () => { authListeners.delete(cb); }; },
+    questions: () => relay.questions(),
+    answer: (qid, a) => relay.answer(qid, a),
+    cancel: (qid) => relay.cancel(qid),
+    scan: async (id) => {
+      const h = o.hosts.get(id);
+      if (!h) throw new SshError("no_such_host", "no such host");
+      const ctx = await ctxOf();
+      if (!ctx) { const cl = await clientP; throw reasonError(cl.ok ? "client_missing" : cl.reason, !cl.ok && cl.reason === "client_too_old" ? cl.params : undefined); }
+      const target: Target = { ...(config ? { config } : {}), dest: h.dest, ...(h.user ? { user: h.user } : {}), ...(h.port ? { port: h.port } : {}) };
+      const r = await transport.resolve(target);
+      const files = { owner: ownerFiles(r.knownHosts), piayn: knownHosts };
+      const all = [...ownerFiles(r.knownHosts), knownHosts];
+      const out: ScannedKey[] = [];
+      // the hops first, in order: each one is reached through the ones before it (they must be trusted already)
+      const steps: { t: Target; via: Hop[] }[] = [...r.hops.map((hop, i) => ({ t: { ...(config ? { config } : {}), ...hop }, via: r.hops.slice(0, i) })), { t: target, via: r.hops }];
+      for (const step of steps) {
+        const g = guard.check();
+        if (!g.ok) throw reasonError(g.reason, g.reason === "unsafe_project" ? { ...g.params } : undefined);
+        const proxy = step.via.length ? hopProxyCommand({ ssh: ctx.ssh.real, ...(config ? { config } : {}), knownHosts: all, hops: step.via }) : undefined;
+        let keys: Awaited<ReturnType<typeof scanOne>>;
+        try { keys = await scanOne(ctx, step.t, proxy); } catch (e) { if (out.length) break; throw e; }
+        const ks = keys.map((k) => ({ ...k, ...knownState(k, files) }));
+        out.push(...ks);
+        // a hop whose key is not trusted yet: the machines behind it cannot be reached before it is
+        if (ks.some((k) => k.known !== "same") && step.via.length < r.hops.length) break;
+      }
+      scans.set(id, { at: now(), keys: out });
+      return out;
+    },
+    trust: async (id, sha256, replace) => {
+      if (!o.hosts.get(id)) throw new SshError("no_such_host", "no such host");
+      const s = scans.get(id);
+      if (!s || now() - s.at > SSH_LIMITS.scanKeepMs) throw new SshError("ssh_stale", "scan the host's keys again");
+      const picked = s.keys.filter((k) => sha256.includes(k.sha256));
+      if (!sha256.length || picked.length !== new Set(sha256).size) throw new SshError("ssh_stale", "a key that is not in the last scan");
+      const owner = picked.find((k) => k.known === "changed" && k.source === "owner");
+      if (owner) throw new SshError("ssh_host_key_changed", "the old key is in the owner's own known_hosts: fix it in a terminal on the server (ssh-keygen -R)");
+      if (picked.some((k) => k.known === "changed") && !replace) throw new SshError("ssh_stale", "a changed key needs replace: true");
+      known.trust(id, picked.filter((k) => k.known !== "same"), replace);
+      scans.delete(id);
+      say(id, `host key trusted: ${picked.map((k) => `${k.host} ${k.type} ${k.sha256}`).join(", ")}`);
+      transport.edited(id);
+    },
+    publicKey: async (id) => {
+      let files: string[] = [];
+      const h = id ? o.hosts.get(id) : undefined;
+      if (h) {
+        try { files = (await transport.resolve({ dest: h.dest, ...(h.user ? { user: h.user } : {}), ...(h.port ? { port: h.port } : {}) })).g.get("identityfile") ?? []; } catch {}
+      } else {
+        // no host: the config's IdentityFiles; without PIAYN_SSH_CONFIG also ssh's default names
+        const text = config ? (() => { try { return readFileSync(config, "utf8").slice(0, 262_144); } catch { return ""; } })() : "";
+        files = [...text.matchAll(/^\s*IdentityFile\s*=?\s*"?([^"\s]+)"?/gim)].map((m) => m[1]!);
+        if (!config) files.push(...["id_ed25519", "id_ecdsa", "id_ecdsa_sk", "id_ed25519_sk", "id_rsa"].map((n) => `~/.ssh/${n}`));
+      }
+      for (const f of ownerFiles(files)) {
+        let line = "";
+        try { line = readFileSync(`${f}.pub`, "utf8").slice(0, 16_384).trim().split("\n")[0]!.trim(); } catch { continue; }
+        const [type, b64] = line.split(/\s+/);
+        if (!type || !b64 || !/^[A-Za-z0-9+/]+={0,2}$/.test(b64) || !/^[a-z0-9@.-]{3,60}$/.test(type)) continue;
+        return { type, sha256: fingerprint(b64), file: `${f}.pub`.replace(u.homedir, "~"), line: `${type} ${b64}` };
+      }
+      return undefined;
+    },
+    installKey: async (id, expect) => {
+      const h = o.hosts.get(id);
+      if (!h) throw new SshError("no_such_host", "no such host");
+      const pub = await transport.publicKey(id);
+      // the key next to the host's own IdentityFile, else the one Settings shows (both the server user's)
+      const shown = pub?.sha256 === expect ? pub : await transport.publicKey();
+      if (!pub && !shown) throw new SshError("no_public_key", "no public key next to the identity files ssh uses for this host");
+      if (shown?.sha256 !== expect) throw new SshError("ssh_stale", "the public key is another one now: look again");
+      if (!installer) throw new SshError("key_install_failed", "installing a key is not available yet");
+      const c = await ensureReady(id, { interactive: true });
+      await installer({ hostId: id, host: h, line: shown.line, open: (req) => openOn(c, req) });
+      say(id, `public key installed (${shown.type} ${shown.sha256})`);
+      return shown;
+    },
+    setKeyInstaller: (k) => { installer = k; },
+    runDir: run,
+    sftp: async (id, batch, so = {}) => {
+      const cl = await clientP;
+      const c = conns.get(id);
+      if (!cl.ok || !cl.sftp || !stillPinned(cl.sftp) || !c?.master || c.master.done()) return null;
+      const argv = sftpArgs(socketPath(run, id));
+      if (!allowedSshArgs("sftp", argv) || !guard.homeCheck().ok) return null;
+      // a session on the master like a channel: it takes a short slot
+      let slot;
+      try { slot = await c.budget.take({ kind: "short" }, { reclaim: reclaim ? () => reclaim!(id) : undefined, waitMs: o.channelWaitMs }); } catch { return null; }
+      const p = Bun.spawn([cl.sftp.real, ...argv], { cwd: run, env: madeEnv(env), stdin: new TextEncoder().encode(batch), stdout: "ignore", stderr: "pipe" });
+      void p.exited.finally(() => c.budget.release(slot));
+      let timedOut = false;
+      const t = setTimeout(() => { timedOut = true; try { p.kill("SIGKILL"); } catch {} }, so.timeoutMs ?? 120_000);
+      const [err, code] = await Promise.all([readCapped(p.stderr as ReadableStream<Uint8Array>, SSH_LIMITS.stderrBytes, p.exited.then(() => Bun.sleep(1000))), p.exited]);
+      clearTimeout(t);
+      if (code !== 0) say(id, `sftp failed${timedOut ? " (timed out)" : ""}: ${stderrLine(new TextDecoder().decode(err.bytes)) || `exit ${code}`}`);
+      return timedOut ? null : code;
+    },
     host: (id) => o.hosts.get(id),
     hosts: o.hosts,
     connect: async (id, opts = {}) => {
@@ -373,6 +570,8 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
       if (c) await stop(c, "keep", new SshError("no_such_host", "the host was removed"));
       conns.delete(id);
       states.delete(id);
+      scans.delete(id);
+      try { known.forget(id); } catch (e: any) { o.log(`ssh: the host's known_hosts lines could not be removed (${String(e?.message ?? e).slice(0, 200)})`); }
     },
     edited: (id) => {
       const h = o.hosts.get(id);
@@ -411,6 +610,7 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
     controlPath: (id) => socketPath(run, id),
     close: async () => {
       closed = true;
+      relay.close();
       await Promise.all([...conns.values()].map((c) => stop(c, "keep", new SshError("ssh_off", "the server is stopping"))));
     },
   };

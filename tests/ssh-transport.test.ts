@@ -75,11 +75,13 @@ describe("with the fake ssh", () => {
     const st = await r.t.connect(id);
     expect(st.state).toBe("ready");
     const m = r.f.calls().find((c) => c.mode === "master")!;
-    expect([m.argv.slice(0, 2), m.argv.at(-2), m.argv.at(-1), m.argv.includes("SessionType=none"), m.argv.includes("-N")]).toEqual([["-F", r.f.config], "--", "devbox", true, false]);
+    expect([m.argv.slice(0, 2), m.argv.at(-2), m.argv.at(-1), m.argv.includes("SessionType=none"), m.argv.includes("-N"), m.argv.includes("BatchMode=no")]).toEqual([["-F", r.f.config], "--", "devbox", true, false, true]);
     expect(m.argv).toContain(`ControlPath=${join(r.run, `${id}.sock`)}`);
     expect(m.argv.find((a) => a.startsWith("UserKnownHostsFile="))).toBe(`UserKnownHostsFile=~/.ssh/known_hosts ~/.ssh/known_hosts2 ${join(r.home, SSH_PATHS.knownHosts)}`);
     for (const c of r.f.calls()) {
-      expect([c.mode, c.env.filter((k) => !["HOME", "USER", "LOGNAME", "PATH", "LANG", "PWD", "SHLVL", "_"].includes(k))]).toEqual([c.mode, []]);
+      // (a master also gets the auth relay's three, 3.9c2)
+      const extra = c.mode === "master" ? ["PIAYN_SSH_ASKPASS_TOKEN", "SSH_ASKPASS", "SSH_ASKPASS_REQUIRE"] : [];
+      expect([c.mode, c.env.filter((k) => !["HOME", "USER", "LOGNAME", "PATH", "LANG", "PWD", "SHLVL", "_"].includes(k))]).toEqual([c.mode, extra]);
       expect([c.mode, c.cwd, c.path]).toEqual([c.mode, r.run, "/usr/bin:/bin"]);
     }
     const [pid, pgid] = readFileSync(pidFile(r.run, id), "utf8").trim().split(" ").map(Number);
@@ -276,6 +278,7 @@ describe("failures (§5.5): classified from ssh's own words; failed ones back of
     expect(f.calls().slice(before).filter((c) => c.mode === "resolve" || c.mode === "master")).toEqual([]);
     try { await b.t.channels.open(hid, { command: "true", kind: "short" }); } catch (e: any) { expect([e.code, e.params]).toEqual(["ssh_unsafe_project", { project: "Home", what: "PIAYN_HOME" }]); }
     expect(b.logs.some((l) => l.includes('project "Home" holds PIAYN_HOME'))).toBe(true);
+    expect(b.t.detail(hid)).toEqual({ params: { project: "Home", what: "PIAYN_HOME" } }); // (GET /api/ssh's per-host params)
     b.projects.pop();
     expect((await b.t.channels.open(hid, { command: "true", kind: "short" }).then((c) => c.exited)).code).toBe(0);
     expect(await refusedCode(b.t.resolve({ dest: "devbox" }))).toBe("ok");
@@ -357,6 +360,18 @@ describe.skipIf(!sshdAvailable)("with the private sshd (the system ssh)", () => 
     expect(hop.log()).toContain("Accepted publickey");
     await b.t.disconnect(hid);
     expect(b.t.state(hid)!.state).toBe("idle");
+  }, 30_000);
+
+  test("sftp over the master (3.9d's install: sftpArgs, the batch on stdin, a short slot); no master: null", async () => {
+    const b = rig({}, { env: { ...sshEnv(target), PATH: "/usr/bin:/bin" } });
+    const hid = await b.add(target.alias);
+    expect(await b.t.sftp(hid, "pwd\n")).toBeNull(); // no master yet
+    await b.t.connect(hid);
+    const local = join(b.t.runDir, `put-${TAG}`);
+    writeFileSync(local, "through sftp");
+    expect(await b.t.sftp(hid, `put ${local} .sftp-landed-${TAG}\n`)).toBe(0);
+    expect(readFileSync(join(target.home, `.sftp-landed-${TAG}`), "utf8")).toBe("through sftp");
+    expect(await b.t.sftp(hid, "get /no/such/file-anywhere\n")).not.toBe(0);
   }, 30_000);
 
   test("sshd's MaxSessions: a refused session lowers the limit (logged) and is tried once more", async () => {
