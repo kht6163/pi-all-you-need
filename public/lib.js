@@ -2073,13 +2073,21 @@
     for (const [k, v] of done || []) if (v.on && !list.includes(k)) list.push(k);
     return list;
   }
-  /** Keys (modelKey) of the rows matching every word of the query (provider, provider name, id, name). Linear. */
+  /** A search word or field with only its letters and digits (Stage 3.8l): "opus 5.5" / "claude-opus-5-5" -> "opus55". */
+  const compactWord = (s) => String(s).replace(/[^\p{L}\p{N}]+/gu, "");
+  /**
+   * Keys (modelKey) of the rows matching every word of the query (provider, provider name, id, name). A word matches
+   * as typed, or with the punctuation left out on both sides (Stage 3.8l): "opus 55" and "opus55" find "Claude Opus 5.5"
+   * (claude-opus-5-5), "gpt55" finds GPT-5.5. Each field is compacted on its own, so a compacted word never spans two
+   * fields ("icclaude" does not match "anthropic" + "claude-..."). Linear.
+   */
   function filterModelRows(models, query) {
-    const words = lower(query).split(/\s+/).filter(Boolean);
+    const words = lower(query).split(/\s+/).filter(Boolean).map((w) => [w, compactWord(w)]);
     const keep = new Set();
     for (const m of models || []) {
-      const hay = lower(`${m.provider} ${m.providerName || ""} ${m.id} ${m.name || ""}`);
-      if (words.every((w) => hay.includes(w))) keep.add(modelKey(m.provider, m.id));
+      const fields = [m.provider, m.providerName || "", m.id, m.name || ""].map(lower);
+      const hay = fields.join(" "), tight = fields.map(compactWord).join(" ");
+      if (words.every(([w, c]) => hay.includes(w) || (c !== "" && tight.includes(c)))) keep.add(modelKey(m.provider, m.id));
     }
     return keep;
   }

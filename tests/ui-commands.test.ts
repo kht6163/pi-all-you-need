@@ -92,6 +92,8 @@ describe("lib.js slash commands", () => {
     expect(keys(UI.matchModels(rows, "anthropic/claude-sonnet-4"))).toEqual(["anthropic/claude-sonnet-4"]);
     expect(keys(UI.matchModels(rows, "GPT-5"))).toEqual(["openai/gpt-5"]);
     expect(keys(UI.matchModels(rows, "claude opus"))).toEqual(["anthropic/claude-opus-4"]);
+    expect(keys(UI.matchModels(rows, "opus4"))).toEqual(["anthropic/claude-opus-4"]); // Stage 3.8l: punctuation left out
+    expect(keys(UI.matchModels(rows, "gpt5"))).toEqual(["openai/gpt-5"]);
     expect(keys(UI.matchModels(rows, "claude"))).toHaveLength(3);
     expect(keys(UI.matchModels(rows, "claude-sonnet-4"))).toEqual(["anthropic/claude-sonnet-4", "cliproxyapi/claude-sonnet-4"]);
     expect(keys(UI.matchModels(rows, "claude-sonnet-4", "cliproxyapi"))).toEqual(["cliproxyapi/claude-sonnet-4"]);

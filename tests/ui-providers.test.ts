@@ -137,6 +137,18 @@ describe("model picker helpers (lib.js)", () => {
     expect([...UI.filterModelRows(models, "anthropic 4.5")].sort()).toEqual(["anthropic/claude-haiku-4-5", "anthropic/claude-sonnet-4-5"]);
     expect([...UI.filterModelRows(models, "VENDOR/")]).toEqual(["cliproxyapi/vendor/model:free"]);
     expect(UI.filterModelRows(models, "").size).toBe(4);
+    // Stage 3.8l: punctuation left out on both sides, so "haiku 45" / "haiku45" / "claude haiku-4.5" find Claude Haiku 4.5
+    // (claude-haiku-4-5); a compacted word never spans two fields; a word of punctuation only matches as typed
+    expect([...UI.filterModelRows(models, "haiku 45")]).toEqual(["anthropic/claude-haiku-4-5"]);
+    expect([...UI.filterModelRows(models, "HAIKU45")]).toEqual(["anthropic/claude-haiku-4-5"]);
+    expect([...UI.filterModelRows(models, "claude haiku-4.5")]).toEqual(["anthropic/claude-haiku-4-5"]);
+    expect([...UI.filterModelRows(models, "sonnet45")]).toEqual(["anthropic/claude-sonnet-4-5"]);
+    expect([...UI.filterModelRows(models, "gpt5")]).toEqual(["openai/gpt-5"]);
+    expect([...UI.filterModelRows(models, "vendormodelfree")]).toEqual(["cliproxyapi/vendor/model:free"]);
+    expect(UI.filterModelRows(models, "icclaude").size).toBe(0); // "anthropic" + "claude-..." are two fields
+    expect(UI.filterModelRows(models, "haiku 46").size).toBe(0);
+    expect([...UI.filterModelRows(models, "-")].sort()).toEqual(["anthropic/claude-haiku-4-5", "anthropic/claude-sonnet-4-5", "openai/gpt-5"]);
+    expect(UI.filterModelRows(models, "...").size).toBe(0);
     const t0 = performance.now();
     UI.filterModelRows(Array.from({ length: 3000 }, (_, i) => ({ provider: "p", providerName: "P", id: `m${i}`, name: "x".repeat(60) })), "q".repeat(100000));
     expect(performance.now() - t0).toBeLessThan(1000);
