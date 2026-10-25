@@ -7,7 +7,8 @@
 // what the login shell printed before it.
 // - fs: the file helper (src/ssh/remote-fs.ts), JSON lines.
 // - run: one command (src/ssh/remote-run.ts), binary frames.
-// - browse: the folder picker on this host (src/fs-browse.ts, "~" the account's home), an `r` frame with the answer.
+// - browse: the folder picker on this host (src/fs-browse.ts, "~" the account's home), an `r` frame with the answer;
+//   its op authorize adds a public key to the account's authorized_keys (src/ssh/remote-keys.ts, 3.9d2).
 // - env: the login environment (§6.8) — the login shell re-runs this helper as env-dump, which prints the sync line and
 //   process.env as JSON; only what follows that line is read (a profile's output before it is ignored).
 // - reap: kills the command groups of pidfiles whose helper died (§6.6).
@@ -22,6 +23,7 @@ import { spawn } from "node:child_process";
 import { browseDirs, makeDir, normalizeInputPath, ProjectError } from "../fs-browse.ts";
 import { encodeFrame, FrameDecoder, frameJson, NONCE, SyncStripper, syncLine, TO_HELPER } from "./frames.ts";
 import { fsMode } from "./remote-fs.ts";
+import { authorizeKey, KeyError } from "./remote-keys.ts";
 import { hostAdapter, type OsAdapter } from "./remote-os.ts";
 import { checkRunParams, runCommand, SERVER_ID, type RunIo } from "./remote-run.ts";
 import { SSH_FRAME, SSH_HELPER_MODES, SSH_LIMITS, SSH_RUNTIME_POSIX } from "./types.ts";
@@ -101,11 +103,13 @@ async function browse() {
   const { p, io } = await boot();
   const o = { home: home() };
   try {
+    if (p.op === "authorize") return answer(io, { result: authorizeKey(home(), p.line, hostAdapter()) });
     if (p.op === "list") return answer(io, browseDirs(p.path ?? undefined, p.hidden === true, new Map(), o));
     if (p.op === "mkdir") return answer(io, makeDir(p.path, new Map(), o));
     if (p.op === "normalize") return answer(io, { path: normalizeInputPath(p.path, o) });
     return refuse(io, "invalid", "unknown browse op");
   } catch (e: any) {
+    if (e instanceof KeyError) return refuse(io, e.code, e.message);
     if (e instanceof ProjectError) return refuse(io, e.code, e.message, { status: e.status, ...(e.params ? { params: e.params } : {}) });
     return refuse(io, "unknown", String(e?.message ?? e));
   }

@@ -1,4 +1,5 @@
-// The server's side of the SSH remote helper (Stage 3.9d, D163; the wiki's SSH remote projects design §6): the bundle
+// The server's side of the SSH remote helper (Stage 3.9d, D163; 3.9d2, D168: Windows and macOS, sftp, authorize; the
+// wiki's SSH remote projects design §6): the bundle
 // (built once per server process and pinned by its sha256: every install sends these bytes, review S13), the remote
 // command strings (one fixed template per shell family whose only variable parts are a hex token, a mode name and a
 // checked runtime path, §6.2), the probe and its parser, the install and its hash check, and the clients of the
@@ -11,14 +12,16 @@
 // most SSH_LIMITS.frameBytes, the output caps it promised enforced here again (a helper that sends more is killed and
 // the call fails with ssh_helper_failed), every JSON answer checked for its shape before use.
 import { createHash, randomBytes } from "node:crypto";
-import { join, posix } from "node:path";
+import { join, posix, win32 } from "node:path";
+import { rmSync, writeFileSync } from "node:fs";
 import { RUN_MAX_BYTES, RUN_TIMEOUT_MS, type RunOptions, type RunResult } from "../project-sandbox.ts";
 import { HelperStartError, SandboxFs, type HelperProc, type HelperSpawn, type PoolOptions } from "../sandbox.ts";
+import { POSIX, WIN32 } from "./confine.ts";
 import { encodeFrame, FrameDecoder, FrameError, frameJson, FROM_HELPER, jsonFrame, NONCE, SyncStripper, type Frame } from "./frames.ts";
 import {
   SSH_FRAME, SSH_HELPER_MODES, SSH_LIMITS, SSH_MIN_VERSIONS, SSH_REMOTE_CACHE, SSH_RUNTIME_POSIX, SSH_RUNTIME_WIN32,
   type SshChannel, type SshChannelRequest, type SshHelperMode, type SshOs, type SshPlatform, type SshReason, type SshRunExit,
-  type SshRunParams, type SshRuntimeKind, type SshShellFamily,
+  type SshRunParams, type SshRuntimeKind, type SshShellChoice, type SshShellFamily,
 } from "./types.ts";
 
 /** A failure of the helper protocol (code ssh_helper_failed) or a refusal the helper answered (its own code). */
@@ -89,7 +92,7 @@ export function helperCommand(family: SshShellFamily, runtime: string, sha12: st
   return `& '${runtime}' ${file} ${mode}`;
 }
 /**
- * The posix install (§6.2's fallback when there is no sftp; sftp is 3.9d2): the bundle comes on stdin into a private
+ * The posix install (§6.2's fallback when sftp is off or fails; sftpInstallBatch is the first choice): the bundle comes on stdin into a private
  * temporary name, then is renamed over the final one, under umask 077.
  */
 export function installCommand(sha12: string, rand: string): string {
@@ -137,42 +140,88 @@ export function probeCommand(nonce: string, runtime?: string): string {
   return `/bin/sh -c '${script}'`;
 }
 
+/**
+ * The probes of Windows (Stage 3.9d2, §6.2, §6.9): the same key=value lines after the sync line, in cmd's and
+ * PowerShell's words — the user's profile folder as home, PROCESSOR_ARCHITECTURE, every node / bun on PATH and the
+ * fixed places (Program Files\nodejs, ~\.bun\bin, nvm-windows' NVM_SYMLINK) with --version, and found=<path> for
+ * bash / pwsh / powershell / git (the bash tool's shell, Q13). Only the nonce and a checked runtime vary.
+ * (Verified on a real Windows host in 3.9h; the fake ssh answers only their echo.)
+ */
+export function probeCommandWindows(family: "cmd" | "powershell", nonce: string, runtime?: string): string {
+  if (!NONCE.test(nonce)) throw new Error("bad nonce");
+  if (runtime !== undefined && !SSH_RUNTIME_WIN32.test(runtime)) throw new HelperError("bad_runtime", "the runtime path is not one piayn can quote");
+  if (family === "cmd") {
+    const ver = (p: string) => `for /f "delims=" %V in ('"${p}" --version 2^>nul') do @echo rt=${p} %V`;
+    const head = `echo piayn-sync ${nonce}& echo os=windows& echo arch=%PROCESSOR_ARCHITECTURE%& echo home=%USERPROFILE%`;
+    if (runtime !== undefined) return `${head}& ${ver(runtime)}`;
+    return [
+      head,
+      `for /f "delims=" %P in ('where node.exe bun.exe 2^>nul') do @${ver("%P")}`,
+      `for %P in ("%ProgramFiles%\\nodejs\\node.exe" "%USERPROFILE%\\.bun\\bin\\bun.exe" "%NVM_SYMLINK%\\node.exe") do @if exist %P ${ver("%~P")}`,
+      `for /f "delims=" %P in ('where bash.exe pwsh.exe powershell.exe git.exe 2^>nul') do @echo found=%P`,
+      `if exist "%ProgramFiles%\\Git\\bin\\bash.exe" echo found=%ProgramFiles%\\Git\\bin\\bash.exe`,
+    ].join("& ");
+  }
+  const rt = (p: string) => `$v = & ${p} --version 2>$null | Select-Object -First 1; Write-Output "rt=$(${p}) $v"`;
+  const head = `Write-Output 'piayn-sync ${nonce}'; Write-Output 'os=windows'; Write-Output "arch=$env:PROCESSOR_ARCHITECTURE"; Write-Output "home=$env:USERPROFILE"`;
+  if (runtime !== undefined) return `${head}; $p = '${runtime}'; ${rt("$p")}`;
+  return [
+    head,
+    `$c = @((Get-Command node,bun -All -CommandType Application -ErrorAction SilentlyContinue).Source) + @("$env:ProgramFiles\\nodejs\\node.exe", "$env:USERPROFILE\\.bun\\bin\\bun.exe", "$env:NVM_SYMLINK\\node.exe")`,
+    `foreach ($p in $c) { if ($p -and (Test-Path -LiteralPath $p)) { ${rt("$p")} } }`,
+    `foreach ($p in @((Get-Command bash,pwsh,powershell,git -All -CommandType Application -ErrorAction SilentlyContinue).Source) + @("$env:ProgramFiles\\Git\\bin\\bash.exe")) { if ($p -and (Test-Path -LiteralPath $p)) { Write-Output "found=$p" } }`,
+  ].join("; ");
+}
+
 export type RuntimeFound = { kind: SshRuntimeKind; path: string; version: string };
 /** What the probe saw (raw, unchecked strings are dropped; nothing here decides what is safe). */
 export type ProbeInfo = {
   os: string; arch: string; home: string; loginShell: string; machineId?: string; bash?: string; git?: string;
   runtimes: RuntimeFound[];
+  /** Windows: the shells and git found (found= lines; posix has bash / git) */
+  found: string[];
 };
 const PLAIN = /^[\x20-\x7e]{0,4096}$/;
+const WIN_HOME = /^[A-Za-z]:\\[^\x00-\x1f"<>|?*]{0,1024}$/;
 /** The probe's output after its sync line: key=value lines, the runtime candidates deduplicated in probe order. */
-export function parseProbe(out: Uint8Array | string, nonce: string): ProbeInfo {
+export function parseProbe(out: Uint8Array | string, nonce: string, flavor: "posix" | "win32" = "posix"): ProbeInfo {
   const bytes = typeof out === "string" ? new TextEncoder().encode(out) : out;
   if (bytes.length > SSH_LIMITS.probeBytes) throw broken("probe output over its cap");
   let rest: Uint8Array | undefined;
   try { rest = new SyncStripper(nonce).push(bytes); } catch { rest = undefined; }
+  if (!rest) {
+    // cmd's echo keeps the trailing blank before "&": accept the sync line with \r or a blank before its newline
+    const text = new TextDecoder().decode(bytes).replace(new RegExp(`piayn-sync ${nonce}[ \r]+\n`), `piayn-sync ${nonce}\n`);
+    try { rest = new SyncStripper(nonce).push(new TextEncoder().encode(text)); } catch { rest = undefined; }
+  }
   if (!rest) throw broken("no sync line in the probe's output");
-  const info: ProbeInfo = { os: "", arch: "", home: "", loginShell: "", runtimes: [] };
+  const win = flavor === "win32";
+  const abs = (v: string) => (win ? WIN_HOME.test(v) : v.startsWith("/"));
+  const info: ProbeInfo = { os: "", arch: "", home: "", loginShell: "", runtimes: [], found: [] };
   const seen = new Set<string>();
   for (const raw of new TextDecoder().decode(rest).split("\n")) {
-    const line = raw.replace(/\r$/, "");
+    const line = raw.replace(/\r$/, "").replace(/ +$/, "");
     const eq = line.indexOf("=");
     if (eq < 1 || !PLAIN.test(line)) continue;
     const k = line.slice(0, eq), v = line.slice(eq + 1);
     if (k === "os" && !info.os) info.os = v.trim();
     else if (k === "arch" && !info.arch) info.arch = v.trim();
-    else if (k === "home" && !info.home && v.startsWith("/")) info.home = v;
+    else if (k === "home" && !info.home && abs(v)) info.home = v;
     else if (k === "shell" && !info.loginShell) info.loginShell = v;
     else if (k === "machine" && v && info.machineId === undefined) info.machineId = v.trim();
-    else if (k === "bash" && v.startsWith("/") && info.bash === undefined) info.bash = v;
-    else if (k === "git" && v.startsWith("/") && info.git === undefined) info.git = v;
+    else if (k === "bash" && abs(v) && info.bash === undefined) info.bash = v;
+    else if (k === "git" && abs(v) && info.git === undefined) info.git = v;
+    else if (k === "found" && abs(v) && !info.found.includes(v) && info.found.length < 32) info.found.push(v);
     else if (k === "rt") {
-      const sp = v.indexOf(" ");
+      // the version has no blank, a Windows path may ("Program Files")
+      const sp = v.lastIndexOf(" ");
       const path = sp < 0 ? v : v.slice(0, sp), ver = sp < 0 ? "" : v.slice(sp + 1).trim();
-      const base = posix.basename(path);
+      const base = (win ? win32 : posix).basename(path).toLowerCase().replace(/\.exe$/, "");
       const kind: SshRuntimeKind | undefined = /^bun(-|$)/.test(base) ? "bun" : /^node(js)?(-|$|\d)/.test(base) ? "node" : undefined;
       const m = /^v?(\d+\.\d+(?:\.\d+)?)/.exec(ver);
-      if (!kind || !m || !SSH_RUNTIME_POSIX.test(path) || seen.has(path)) continue;
-      seen.add(path);
+      const key = win ? path.toLowerCase() : path;
+      if (!kind || !m || !(win ? SSH_RUNTIME_WIN32 : SSH_RUNTIME_POSIX).test(path) || seen.has(key)) continue;
+      seen.add(key);
       info.runtimes.push({ kind, path, version: m[1]! });
     }
   }
@@ -183,26 +232,71 @@ const versionAtLeast = (v: string, min: readonly number[]) => {
   for (let i = 0; i < min.length; i++) { const a = p[i] ?? 0; if (a !== min[i]) return a > min[i]!; }
   return true;
 };
-/** SshPlatform.os of uname -s; anything else is os_unsupported. */
-export const osOf = (uname: string): SshOs | undefined => (uname === "Linux" ? "linux" : uname === "Darwin" ? "darwin" : undefined);
-export type PlatformAnswer = { ok: true; platform: SshPlatform } | { ok: false; reason: Extract<SshReason, "runtime_missing" | "runtime_too_old" | "os_unsupported" | "helper_failed">; params?: Record<string, string> };
+/** SshPlatform.os of uname -s (or the Windows probe's "windows"); anything else is os_unsupported. */
+export const osOf = (uname: string): SshOs | undefined => (uname === "Linux" ? "linux" : uname === "Darwin" ? "darwin" : uname === "windows" ? "windows" : undefined);
+export type PlatformAnswer = { ok: true; platform: SshPlatform; shellPath?: string } | { ok: false; reason: Extract<SshReason, "runtime_missing" | "runtime_too_old" | "os_unsupported" | "helper_failed">; params?: Record<string, string> };
+/** WSL's bash (System32\bash.exe) is not Git for Windows' bash: never the bash tool's shell (Q13). */
+const isWslBash = (p: string) => /\\windows\\(system32|sysnative)\\bash\.exe$/i.test(p);
 /**
- * The host's platform from a posix probe: its OS (Linux, macOS), the runtime (the owner's when named, else the first
- * candidate at least SSH_MIN_VERSIONS: probe order prefers PATH), the bash tool's shell (bash when there is one, else
- * sh). A missing or too old runtime, an OS piayn does not support: the latched reason with its params.
+ * The bash tool's shell on Windows (Q13): the host's choice, auto = Git for Windows bash, else pwsh 7, else Windows
+ * PowerShell 5.1; undefined when the chosen one was not found.
  */
-export function platformOf(info: ProbeInfo, family: SshShellFamily, named?: string): PlatformAnswer {
+export function windowsShell(found: readonly string[], choice: SshShellChoice = "auto"): { shell: "bash" | "pwsh" | "powershell"; path: string } | undefined {
+  const by = (name: string) => found.find((p) => win32.basename(p).toLowerCase() === `${name}.exe` && !(name === "bash" && isWslBash(p)));
+  const order: ("bash" | "pwsh" | "powershell")[] = choice === "auto" ? ["bash", "pwsh", "powershell"] : [choice];
+  for (const shell of order) { const path = by(shell); if (path) return { shell, path }; }
+  return undefined;
+}
+/**
+ * The host's platform from its probe: its OS (Linux, macOS, Windows), the runtime (the owner's when named, else the
+ * first candidate at least SSH_MIN_VERSIONS: probe order prefers PATH), the bash tool's shell (posix: bash when there
+ * is one, else sh; Windows: windowsShell, its path in shellPath). A missing or too old runtime, an OS piayn does not
+ * support: the latched reason with its params.
+ */
+export function platformOf(info: ProbeInfo, family: SshShellFamily, named?: string, choice: SshShellChoice = "auto"): PlatformAnswer {
   const os = osOf(info.os);
-  if (!os) return { ok: false, reason: "os_unsupported", params: { os: info.os.slice(0, 40) || "?" } };
+  if (!os || (os === "windows") !== (family !== "posix")) return { ok: false, reason: "os_unsupported", params: { os: info.os.slice(0, 40) || "?" } };
   if (!info.home) return { ok: false, reason: "helper_failed" };
-  const cands = named !== undefined ? info.runtimes.filter((r) => r.path === named) : info.runtimes;
+  const same = (a: string, b: string) => (os === "windows" ? a.toLowerCase() === b.toLowerCase() : a === b);
+  const cands = named !== undefined ? info.runtimes.filter((r) => same(r.path, named)) : info.runtimes;
   const good = cands.find((r) => versionAtLeast(r.version, SSH_MIN_VERSIONS[r.kind]));
   if (!good) {
     const old = cands[0];
     if (!old) return { ok: false, reason: "runtime_missing" };
     return { ok: false, reason: "runtime_too_old", params: { runtime: `${old.kind} ${old.version}`, min: `${old.kind} ${SSH_MIN_VERSIONS[old.kind].join(".")}` } };
   }
-  return { ok: true, platform: { os, arch: info.arch.slice(0, 40), flavor: "posix", home: info.home, family, shell: info.bash ? "bash" : "sh", runtime: good } };
+  const base = { os, arch: info.arch.slice(0, 40), home: info.home, family, runtime: good };
+  if (os !== "windows") return { ok: true, platform: { ...base, flavor: "posix", shell: info.bash ? "bash" : "sh" } };
+  const sh = windowsShell(info.found, choice) ?? windowsShell(info.found, "auto");
+  return { ok: true, platform: { ...base, flavor: "win32", shell: sh?.shell ?? "powershell" }, ...(sh ? { shellPath: sh.path } : {}) };
+}
+
+/**
+ * The command the bash tool and "!cmd" run on a Windows host (§6.9, Q13): Git bash `-c`, or PowerShell with the
+ * script as -EncodedCommand (UTF-16LE base64: no quoting by any shell on the way), output set to UTF-8 first and the
+ * last program's exit status as its own.
+ */
+export function windowsShellArgv(shell: "bash" | "pwsh" | "powershell", path: string, script: string): string[] {
+  if (!SSH_RUNTIME_WIN32.test(path)) throw new HelperError("bad_runtime", "the shell path is not one piayn can run");
+  if (shell === "bash") return [path, "-c", script];
+  return [path, "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", encodePowerShell(script)];
+}
+/** PowerShell's -EncodedCommand text of a script: UTF-8 output first, `exit $LASTEXITCODE` after it. */
+export function encodePowerShell(script: string): string {
+  const full = `$OutputEncoding = [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)\n${script}\nexit $LASTEXITCODE`;
+  return Buffer.from(full, "utf16le").toString("base64");
+}
+
+/**
+ * The sftp batch that installs the bundle (§6.2; the argv is the transport's sftpArgs, the batch on its stdin): paths
+ * relative to the home with "/" on every OS, a private temporary name renamed over the final one (sftp's rename does
+ * not replace: the old file is removed first; "-" lets a step fail, as mkdir of an existing folder does).
+ */
+export function sftpInstallBatch(localFile: string, sha12: string, rand: string): string {
+  if (!/^\/[A-Za-z0-9/._+-]{1,1024}$/.test(localFile)) throw new Error("bad local file");
+  if (!SHA12.test(sha12) || !HEX.test(rand)) throw new Error("bad install token");
+  const tmp = `${HELPER_DIR}/.${rand}.tmp`, dst = `${HELPER_DIR}/${sha12}.mjs`;
+  return [`-mkdir .cache`, `-mkdir ${SSH_REMOTE_CACHE}`, `-mkdir ${HELPER_DIR}`, `put "${localFile}" ${tmp}`, `-rm ${dst}`, `rename ${tmp} ${dst}`, ""].join("\n");
 }
 
 // ---- channel reading ------------------------------------------------------------------------------------------------
@@ -494,7 +588,8 @@ const nothing = (v: unknown) => v === undefined || v === null;
  * only where bytes belong (sandbox.ts decodeValue decodes any), and a path the helper returns (absolutePath,
  * canonicalPath, fileInfo, listDir, confine) is inside `root` again.
  */
-export function fsAnswerCheck(root: string, inside: (p: string, d: string) => boolean = (p, d) => p === d || p.startsWith(d.endsWith("/") ? d : `${d}/`)) {
+export function fsAnswerCheck(root: string, flavor: "posix" | "win32" = "posix") {
+  const inside = (flavor === "win32" ? WIN32 : POSIX).inside;
   const inRoot = (p: unknown) => str(p) && !hasNul(p) && inside(p, root);
   const info = (v: any) => plainObj(v) && str(v.name) && inRoot(v.path) && ["file", "directory", "symlink"].includes(v.kind) && num(v.size) && num(v.mtimeMs) && Object.keys(v).length === 5;
   const found = (v: any) => plainObj(v) && str(v.path) && inRoot(v.real) && num(v.size) && num(v.mtimeMs) && Object.values(v).every((x) => typeof x !== "object");
@@ -517,6 +612,10 @@ export function fsAnswerCheck(root: string, inside: (p: string, d: string) => bo
     scanCommands: (v) => plainObj(v) && Array.isArray(v.prompts) && v.prompts.every(found) && Array.isArray(v.skills) && v.skills.every((s: any) => found(s)) && Object.keys(v).length === 2,
     walk: (v) => plainObj(v) && Array.isArray(v.files) && v.files.every(str) && typeof v.truncated === "boolean" && Object.keys(v).length === 2,
     head: (v) => plainObj(v) && (v.text === null || (str(v.text) && v.text.length <= 4096)) && Object.keys(v).length === 1,
+    copyNew: (v) => plainObj(v) && Array.isArray(v.skipped) && v.skipped.every(str) && Object.keys(v).length === 1,
+    appendExclude: (v) => plainObj(v) && typeof v.changed === "boolean" && Object.keys(v).length === 1,
+    countNew: (v) => Array.isArray(v) && v.length <= 200 && v.every((x: any) => plainObj(x) && str(x.path) && (
+      (Number.isInteger(x.added) && x.added >= 0 && x.removed === 0 && Object.keys(x).length === 3) || (x.binary === true && Object.keys(x).length === 2))),
   };
   return (m: string, r: any): boolean => {
     if (!plainObj(r)) return false;
@@ -535,10 +634,10 @@ export function fsAnswerCheck(root: string, inside: (p: string, d: string) => bo
  * fsHelpers.max helpers, fsHelpers.idle kept, ready within fsHelpers.readyMs, a call within fsHelpers.callMs; strict
  * ids, fsAnswerCheck, the line cap, a ping every heartbeatMs.
  */
-export function remoteFsPool(spawn: HelperSpawn, root: string, log?: (l: string) => void, over: PoolOptions = {}): SandboxFs {
+export function remoteFsPool(spawn: HelperSpawn, root: string, log?: (l: string) => void, over: PoolOptions = {}, flavor: "posix" | "win32" = "posix"): SandboxFs {
   const L = SSH_LIMITS.fsHelpers;
   return new SandboxFs("", undefined, log, L.callMs, {
-    max: L.max, maxIdle: L.idle, readyMs: L.readyMs, spawn, strict: true, check: fsAnswerCheck(root), lineMax: SSH_LIMITS.lineBytes,
+    max: L.max, maxIdle: L.idle, readyMs: L.readyMs, spawn, strict: true, check: fsAnswerCheck(root, flavor), lineMax: SSH_LIMITS.lineBytes,
     pingMs: SSH_LIMITS.heartbeatMs, ...over,
   });
 }
@@ -546,7 +645,17 @@ export function remoteFsPool(spawn: HelperSpawn, root: string, log?: (l: string)
 // ---- one host's helper ----------------------------------------------------------------------------------------------
 
 /** What the client needs to drive a host's helper: how to open a channel there, its family and runtime, the bundle. */
-export type HelperHost = { open: HelperOpen; family: SshShellFamily; runtime: string; bundle: HelperBundle; serverId: string };
+export type HelperHost = {
+  open: HelperOpen; family: SshShellFamily; runtime: string; bundle: HelperBundle; serverId: string;
+  /**
+   * The install over sftp (§6.2): `run(batch)` runs the host sftp over the master (the transport's sftpArgs, the
+   * batch on stdin) and answers its exit status; `tmpDir` is where the bundle is written for its put (data/run/ssh).
+   * Without it (or when it fails) a posix host gets the cat install; a Windows host is sftp_unavailable.
+   */
+  sftp?: { tmpDir: string; run(batch: string): Promise<number | null> };
+};
+/** The host's path flavor: cmd and PowerShell are Windows (§7.8). */
+export const flavorOf = (h: Pick<HelperHost, "family">): "posix" | "win32" => (h.family === "posix" ? "posix" : "win32");
 
 /** A frame-mode call on a new channel (`kind` short: these are quick). */
 async function call(h: HelperHost, mode: "browse" | "env" | "reap" | "hash", params: Record<string, unknown>, ms?: number): Promise<any> {
@@ -566,12 +675,17 @@ export async function installedHash(h: HelperHost): Promise<string | undefined> 
 }
 /**
  * The helper installed with the pinned bytes (§6.2): nothing to do when the installed file answers the bundle's hash;
- * else the bundle goes over (posix: the umask 077 cat-and-rename; Windows: sftp, 3.9d2) and the hash is asked again.
+ * else the bundle goes over (sftp when the host has it, HelperHost.sftp; else posix: the umask 077 cat-and-rename,
+ * Windows: ssh_sftp_unavailable) and the hash is asked again.
  * Throws ssh_helper_failed when it still does not match.
  */
 export async function ensureHelper(h: HelperHost): Promise<"present" | "installed"> {
   if ((await installedHash(h)) === h.bundle.sha256) return "present";
-  if (h.family !== "posix") throw new HelperError("ssh_helper_failed", "the helper install for this shell family is not available yet");
+  if (h.sftp && await sftpInstall(h, h.sftp)) {
+    if ((await installedHash(h)) !== h.bundle.sha256) throw broken("the installed helper does not answer the bundle's hash");
+    return "installed";
+  }
+  if (h.family !== "posix") throw new HelperError("ssh_sftp_unavailable", "the helper can only be installed over sftp on this host");
   const ch = await h.open({ command: installCommand(h.bundle.sha12, randomBytes(8).toString("hex")), kind: "short" });
   drainStderr(ch);
   await ch.write(h.bundle.bytes);
@@ -583,6 +697,16 @@ export async function ensureHelper(h: HelperHost): Promise<"present" | "installe
   if (code !== 0) throw broken(`install failed (exit ${code})`);
   if ((await installedHash(h)) !== h.bundle.sha256) throw broken("the installed helper does not answer the bundle's hash");
   return "installed";
+}
+
+/** The bundle put over sftp: written 600 to tmpDir, the fixed batch, removed whatever happens. True when sftp exited 0. */
+async function sftpInstall(h: HelperHost, sftp: NonNullable<HelperHost["sftp"]>): Promise<boolean> {
+  const rand = randomBytes(8).toString("hex");
+  const local = join(sftp.tmpDir, `helper-${rand}.mjs`);
+  writeFileSync(local, h.bundle.bytes, { mode: 0o600, flag: "wx" });
+  try { return (await sftp.run(sftpInstallBatch(local, h.bundle.sha12, rand))) === 0; }
+  catch { return false; }
+  finally { rmSync(local, { force: true }); }
 }
 
 /** The login environment (§6.8): checked again here (names, strings, size) — it goes into every run's params. */
@@ -608,6 +732,15 @@ export async function reapRemote(h: HelperHost): Promise<{ killed: number; remov
 /** The folder picker on the host (§6.7): list / mkdir / normalize, "~" the account's home. A refusal keeps the picker's code and status. */
 export async function browseRemote(h: HelperHost, op: "list" | "mkdir" | "normalize", path: unknown, hidden = false): Promise<any> {
   return call(h, "browse", { op, path: path ?? null, hidden }, 10_000);
+}
+/**
+ * The server user's public key into the account's authorized_keys (§6.10, T17): "added", or "present" when the key
+ * is there already. Refusals keep the helper's code: admin_authorized_keys (a Windows administrator), invalid.
+ */
+export async function authorizeRemote(h: HelperHost, line: string): Promise<"added" | "present"> {
+  const v = await call(h, "browse", { op: "authorize", line }, 10_000);
+  if (v?.result !== "added" && v?.result !== "present") throw broken("an authorize answer of the wrong shape");
+  return v.result;
 }
 /** run() for a remote project's folder on this host: a run-mode channel (short or long by its timeout), runRemote. */
 export async function remoteRun(h: HelperHost, root: string, argv: readonly string[], opts: RunOptions & { cwds?: readonly string[]; session?: string } = {}, env?: Record<string, string>): Promise<RunResult> {

@@ -10,11 +10,14 @@
 // - {"m": "ping"} lines keep it alive; it exits after SSH_LIMITS.helperIdleMs without input, at its stdin's end, or on a
 //   line over SSH_LIMITS.lineBytes. An answer longer than that line cap is replaced by an error answer.
 // Answers carry RAW file text: the server masks what it shows or puts in a prompt.
-import { closeSync, constants, existsSync, fstatSync, openSync, readdirSync, readSync, realpathSync, statSync } from "node:fs";
+import { appendFileSync, chmodSync, closeSync, constants, copyFileSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync, utimesSync } from "node:fs";
 import { lstat, realpath, stat } from "node:fs/promises";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { createFsOps, MAX_FILE_BYTES } from "../fs-ops.ts";
-import { confineWith, folderOf, POSIX, type ConfineFlavor, type ConfineIo } from "./confine.ts";
+import { confineWith, folderOf, POSIX, WIN32, type ConfineFlavor, type ConfineIo } from "./confine.ts";
+
+/** The path flavor of the OS the helper runs on (Windows: Stage 3.9d2, §6.9). */
+export const hostFlavor = (platform: string = process.platform): ConfineFlavor => (platform === "win32" ? WIN32 : POSIX);
 import { NONCE, syncLine } from "./frames.ts";
 import { SSH_LIMITS } from "./types.ts";
 
@@ -30,10 +33,10 @@ const READER = new Set(["r.info", "r.read", "r.scanLines", "r.close"]);
 const TEST_ONLY = new Set(["__sleep", "__fds"]);
 
 /** What the start line's root is: ok, or the reason the helper refuses to start. */
-export function rootState(root: unknown): "ok" | "project_missing" | "project_replaced" {
-  if (typeof root !== "string" || !root.startsWith("/") || root.includes("\0")) return "project_missing";
+export function rootState(root: unknown, flavor: ConfineFlavor = hostFlavor()): "ok" | "project_missing" | "project_replaced" {
+  if (typeof root !== "string" || !flavor.path.isAbsolute(root) || root.includes("\0") || (flavor.name === "win32" && /^[\\/]{2}/.test(root))) return "project_missing";
   let real: string;
-  try { real = realpathSync(root); } catch { return "project_missing"; }
+  try { real = realpathSync.native(root); } catch { return "project_missing"; }
   if (real !== root) return "project_replaced"; // a link swapped in, or a folder moved: not the project that was added
   try { return statSync(real).isDirectory() ? "ok" : "project_replaced"; } catch { return "project_missing"; }
 }
@@ -43,7 +46,7 @@ const denied = (p: unknown, e: any) => fail("permission_denied", String(e?.messa
 const b64 = (u: Uint8Array) => ({ __b64: Buffer.from(u).toString("base64") });
 
 /** One fs-mode helper over `root` (already checked by rootState). */
-export function createRemoteFs(root: string, flavor: ConfineFlavor = POSIX) {
+export function createRemoteFs(root: string, flavor: ConfineFlavor = hostFlavor()) {
   const ops = createFsOps(new NodeExecutionEnv({ cwd: root }));
   const P = flavor.path;
   const confine = async (p: unknown, c: unknown) => confineWith(IO, flavor, root, await folderOf(IO, flavor, root, c), p as string, null);
@@ -53,6 +56,8 @@ export function createRemoteFs(root: string, flavor: ConfineFlavor = POSIX) {
     if (ONE_PATH.has(m)) {
       let s: string;
       try { s = await confine(a[0], c); } catch (e) { return denied(a[0], e); }
+      // Windows has no O_NOFOLLOW: an upload's new name is checked by lstat first (not atomic; Q1 accepts it, §6.9)
+      if (m === "createNewFile" && flavor.name === "win32") { try { lstatSync(s); return fail("already_exists", `already exists: ${a[0]}`, s); } catch {} }
       return ops.call(m, [s, ...a.slice(1)]);
     }
     if (m === "renameFile") {
@@ -121,7 +126,71 @@ export function createRemoteFs(root: string, flavor: ConfineFlavor = POSIX) {
     walk: async (o, c) => walk(await folder(o, c), clamp(o?.max, 1, 50_000, 20_000), clamp(o?.ms, 1, 10_000, 3_000)),
     /** branch.ts headOf: the session folder's HEAD text in one round trip (review I17), or null. */
     head: async (o, c) => ({ text: (await head(await folder(o, c))) ?? null }),
+    // ---- what replaces the server's small bash scripts for a remote project (Stage 3.9d2, §7.7; Windows may have no bash)
+    /** worktrees.ts copyNewFiles: the new files git listed (the server ran ls-files) copied from one checkout into another. */
+    copyNew: async (o) => copyNew(o),
+    /** worktrees.ts excludeDataFolder: "/.piayn/" once in <root>/.git/info/exclude. */
+    appendExclude: async () => appendExclude(),
+    /** changes.ts countNew: the lines of new files (all added), binary ones (a NUL in the first 8000 bytes) without counts. */
+    countNew: async (o, c) => countNew(await folder(o, c), o?.paths),
   };
+
+  /** A relative path git gave ("/" separated): no absolute path, no ".." part, no NUL. */
+  const relOk = (f: unknown): f is string => typeof f === "string" && f !== "" && !f.includes("\0") && !P.isAbsolute(f) && !f.split(/[\\/]/).includes("..");
+  const dirIn = async (p: unknown) => {
+    const real = await confine(p, undefined);
+    if (!statSync(real).isDirectory()) throw Object.assign(new Error(`not a folder: ${p}`), { code: "ENOTDIR" });
+    return real;
+  };
+  async function copyNew(o: any) {
+    const from = await dirIn(o?.from), into = await dirIn(o?.into);
+    const max = clamp(o?.max, 0, 50 * 1024 * 1024, 50 * 1024 * 1024);
+    const files: unknown[] = Array.isArray(o?.files) ? o.files.slice(0, 100_000) : [];
+    const skipped: string[] = [];
+    let total = 0;
+    for (const f of files) {
+      if (!relOk(f)) continue;
+      const at = P.join(from, f);
+      let st: import("node:fs").Stats;
+      try { st = lstatSync(at); } catch { continue; }
+      if (!st.isFile()) continue; // regular files only: no links, no devices (as the script's [ -f ] && [ ! -L ])
+      let src: string, dst: string;
+      try { src = await confine(at, undefined); dst = await confine(P.join(into, f), undefined); } catch { continue; }
+      if (total + st.size > max) { skipped.push(f); continue; }
+      mkdirSync(P.dirname(dst), { recursive: true });
+      copyFileSync(src, dst);
+      try { chmodSync(dst, st.mode & 0o7777); utimesSync(dst, st.atimeMs / 1000, st.mtimeMs / 1000); } catch { /* cp -p keeps what it can */ }
+      total += st.size;
+    }
+    return { skipped };
+  }
+  async function appendExclude() {
+    const file = await confine(P.join(root, ".git", "info", "exclude"), undefined);
+    mkdirSync(P.dirname(file), { recursive: true });
+    let text = "";
+    try { text = readFileSync(file, "utf8"); } catch (e: any) { if (e?.code !== "ENOENT") throw e; }
+    if (text.split(/\r?\n/).includes("/.piayn/")) return { changed: false };
+    appendFileSync(file, `${text && !text.endsWith("\n") ? "\n" : ""}/.piayn/\n`);
+    return { changed: true };
+  }
+  async function countNew(cwd: string, paths: unknown) {
+    const out: ({ path: string; added: number; removed: 0 } | { path: string; binary: true })[] = [];
+    for (const f of Array.isArray(paths) ? paths.slice(0, 200) : []) {
+      if (typeof f !== "string" || !f || f.includes("\0")) continue;
+      try {
+        const real = await confineWith(IO, flavor, root, cwd, f, null);
+        const st = statSync(real);
+        if (!st.isFile() || st.size > 2_000_000) continue;
+        const buf = readFileSync(real);
+        if (buf.subarray(0, 8000).includes(0)) { out.push({ path: f, binary: true }); continue; }
+        let n = 0;
+        for (let i = buf.indexOf(10); i !== -1; i = buf.indexOf(10, i + 1)) n++;
+        if (buf.length && buf[buf.length - 1] !== 10) n++;
+        out.push({ path: f, added: n, removed: 0 });
+      } catch { /* gone or outside: no count, as the script skips it */ }
+    }
+    return out;
+  }
 
   // ---- the batch walks ----------------------------------------------------------------------------------------
   const lexInside = (p: string, d: string) => flavor.inside(P.resolve(p), P.resolve(d));

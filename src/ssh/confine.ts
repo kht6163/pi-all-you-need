@@ -7,7 +7,7 @@
 // On a remote host this is a guard against mistakes, not a boundary: there is no mount namespace, and the account's
 // bash (Q1: no sandbox remotely) reaches every file anyway; a link swapped between the check and the operation is the
 // TOCTOU the local helper's bwrap closes and the remote one cannot.
-import { posix, type PlatformPath } from "node:path";
+import { posix, win32, type PlatformPath } from "node:path";
 
 /** What confinement asks of the file system (node:fs/promises realpath and lstat). */
 export type ConfineIo = {
@@ -24,6 +24,36 @@ export const POSIX: ConfineFlavor = {
   inside: (p, dir) => p === dir || p.startsWith(dir.endsWith("/") ? dir : `${dir}/`),
 };
 
+/**
+ * Windows (Stage 3.9d2, §6.9, §7.8): path.win32, compared without case (NTFS folds it; the realpath answer keeps the
+ * stored case, so a request in another case confines to the same file). Refused before anything is resolved (win32Bad):
+ * UNC shares (\\server\share) and device paths (\\.\, \\?\), an alternate data stream ("file:stream" — a colon
+ * anywhere but after the drive letter), reserved device names (CON, NUL, COM1...) as any part, with or without an
+ * extension, and a part ending in a dot or a blank (Windows drops them: "a.txt." is "a.txt").
+ */
+export const WIN32: ConfineFlavor = {
+  name: "win32",
+  path: win32,
+  inside: (p, dir) => {
+    const a = p.toLowerCase(), d = dir.toLowerCase();
+    return a === d || a.startsWith(d.endsWith("\\") ? d : `${d}\\`);
+  },
+};
+const RESERVED = /^(con|prn|aux|nul|com[0-9\u00b9\u00b2\u00b3]|lpt[0-9\u00b9\u00b2\u00b3]|conin\$|conout\$)(\..*)?$/i;
+/** Why a Windows path is refused before resolving it, or undefined. */
+export function win32Bad(p: string): string | undefined {
+  if (/^[\\/]{2}/.test(p)) return "a UNC or device path";
+  const rest = /^[A-Za-z]:/.test(p) ? p.slice(2) : p;
+  if (rest.includes(":")) return "an alternate data stream";
+  if (/[<>"|?*\u0000-\u001f]/.test(rest)) return "a character Windows does not allow";
+  for (const part of rest.split(/[\\/]/)) {
+    if (part === "" || part === "." || part === "..") continue;
+    if (RESERVED.test(part)) return "a reserved device name";
+    if (/[. ]$/.test(part)) return "a name ending in a dot or a blank";
+  }
+  return undefined;
+}
+
 /** The error confinement throws for a path it refuses (its message is the local one, word for word). */
 export const outside = (p: string, why = "") => new Error(`path outside the project: ${p}${why}`);
 const isOutside = (e: any) => typeof e?.message === "string" && e.message.startsWith("path outside");
@@ -37,9 +67,11 @@ const isOutside = (e: any) => typeof e?.message === "string" && e.message.starts
 export async function confineWith(io: ConfineIo, flavor: ConfineFlavor, rootReal: string, cwd: string, p: string, tilde: string | null = rootReal): Promise<string> {
   if (typeof p !== "string" || p.includes("\0")) throw new Error("invalid path");
   const { path } = flavor;
-  const isTilde = /^~(?=$|\/)/.test(p);
+  const tildeRe = flavor.name === "win32" ? /^~(?=$|[\\/])/ : /^~(?=$|\/)/;
+  const isTilde = tildeRe.test(p);
   if (isTilde && tilde === null) throw outside(p, " (use a path relative to the project)");
-  const abs = path.resolve(cwd, isTilde ? p.replace(/^~(?=$|\/)/, tilde!) : p);
+  if (flavor.name === "win32") { const bad = win32Bad(p); if (bad) throw outside(p, ` (${bad})`); }
+  const abs = path.resolve(cwd, isTilde ? p.replace(tildeRe, tilde!) : p);
   const tail: string[] = [];
   let cur = abs;
   for (;;) {

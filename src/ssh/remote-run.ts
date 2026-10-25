@@ -14,9 +14,9 @@
 //   survives: the documented remaining risk.
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { POSIX, type ConfineFlavor } from "./confine.ts";
+import type { ConfineFlavor } from "./confine.ts";
 import { SSH_FRAME, SSH_LIMITS, type SshFrameType, type SshRunExit } from "./types.ts";
-import { rootState } from "./remote-fs.ts";
+import { hostFlavor, rootState } from "./remote-fs.ts";
 import type { OsAdapter } from "./remote-os.ts";
 import { realpath, stat } from "node:fs/promises";
 
@@ -108,9 +108,9 @@ const json = (v: unknown) => JSON.stringify(v);
 /** Runs one command (the checked params) and reports it over io; resolves when the `x` frame is written. */
 export async function runCommand(p: RunIn, io: RunIo, os: OsAdapter, home: string, o: { idleMs?: number; flavor?: ConfineFlavor } = {}): Promise<void> {
   const refuse = (code: string, message: string) => io.finish(SSH_FRAME.ready, json({ ok: false, error: { code, message } }));
-  const state = rootState(p.root);
+  const flavor = o.flavor ?? hostFlavor();
+  const state = rootState(p.root, flavor);
   if (state !== "ok") return refuse(state, `the project folder is ${state === "project_missing" ? "gone" : "not the one that was added"}`);
-  const flavor = o.flavor ?? POSIX;
   // the first candidate that is an existing folder inside the root by real path (run()'s cwd check); none: refused
   let cwd = p.cwd.length ? undefined : p.root;
   for (const c of p.cwd) {
@@ -148,6 +148,7 @@ export async function runCommand(p: RunIn, io: RunIo, os: OsAdapter, home: strin
   }
   io.send(SSH_FRAME.ready, json({ ok: true }));
   const pid = child.pid;
+  const untrack = pid !== undefined ? os.track(pid) : () => {};
   const pidDir = `${home}/.cache/piayn/${p.serverId}/run`;
   const pidFile = `${pidDir}/${p.nonce}.json`;
   if (pid !== undefined) {
@@ -272,6 +273,7 @@ export async function runCommand(p: RunIn, io: RunIo, os: OsAdapter, home: strin
       sendChunked(typeOf(s), all);
     }
   }
+  untrack();
   if (pid !== undefined) { try { rmSync(pidFile, { force: true }); } catch {} }
   const exit: SshRunExit = { code: killed ? null : code, signal: killed ? "SIGKILL" : signal, truncated, timedOut };
   io.finish(SSH_FRAME.exit, json(exit));

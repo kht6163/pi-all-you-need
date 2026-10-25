@@ -155,7 +155,7 @@ describe("remote command strings and the probe (§6.2)", () => {
     const base = ["os=Linux", "arch=x86_64", "machine=abc123", "home=/home/u", "shell=/bin/zsh", "bash=/usr/bin/bash", "git=/usr/bin/git"];
     const info = parseProbe(out([...base, "rt=/usr/bin/node v18.19.0", "rt=/home/u/.bun/bin/bun 1.4.3", "rt=/home/u/.bun/bin/bun 1.4.3", "rt=/a b/node v24.0.0", "rt=/usr/bin/python3 3.12", "rt=/opt/node junk"]), n);
     expect(info).toEqual({ os: "Linux", arch: "x86_64", home: "/home/u", loginShell: "/bin/zsh", machineId: "abc123", bash: "/usr/bin/bash", git: "/usr/bin/git",
-      runtimes: [{ kind: "node", path: "/usr/bin/node", version: "18.19.0" }, { kind: "bun", path: "/home/u/.bun/bin/bun", version: "1.4.3" }] });
+      runtimes: [{ kind: "node", path: "/usr/bin/node", version: "18.19.0" }, { kind: "bun", path: "/home/u/.bun/bin/bun", version: "1.4.3" }], found: [] });
     expect(platformOf(info, "posix")).toEqual({ ok: true, platform: { os: "linux", arch: "x86_64", flavor: "posix", home: "/home/u", family: "posix", shell: "bash", runtime: { kind: "bun", path: "/home/u/.bun/bin/bun", version: "1.4.3" } } });
     expect(platformOf(info, "posix", "/usr/bin/node")).toEqual({ ok: false, reason: "runtime_too_old", params: { runtime: "node 18.19.0", min: "node 20.0" } });
     expect(platformOf(info, "posix", "/opt/missing/node")).toEqual({ ok: false, reason: "runtime_missing" });

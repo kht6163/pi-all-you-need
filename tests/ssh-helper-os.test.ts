@@ -1,0 +1,365 @@
+// The SSH remote helper on macOS and Windows, and the helper methods other stages need (Stage 3.9d2, D168; the wiki's
+// SSH remote projects design §6.2, §6.9, §6.10, §7.7, §7.8). This machine is Linux, so the other OSes are tested
+// through their seams:
+// - the win32 path flavor of the helper's confinement (path.win32 over a fake case-folding file system: case-insensitive
+//   containment, UNC / device paths, alternate data streams, reserved names and trailing dots refused);
+// - the OS adapters (macOS ps, Windows taskkill / Win32_Process / whoami) with fake runners;
+// - the cmd and PowerShell probes and their parser (Windows paths with blanks, cmd's \r\n), the platform and the bash
+//   tool's shell choice (Git bash, never WSL's; pwsh; Windows PowerShell), PowerShell's -EncodedCommand;
+// - the family probe through the fake ssh's sh / bash / cmd / PowerShell accounts;
+// - the sftp install (the fixed batch, run by the real sftp against the private sshd when this machine has one, and by
+//   a fake runner), the cat fallback, a Windows host without sftp;
+// - authorize (posix modes, the same key once, refusals, a Windows administrator);
+// - copyNew / appendExclude / countNew, which replace the server's bash scripts for a remote project.
+// Run: bun test tests/ssh-helper-os.test.ts
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { join, win32 } from "node:path";
+import { confineWith, folderOf, win32Bad, WIN32, type ConfineIo } from "../src/ssh/confine.ts";
+import {
+  authorizeRemote, buildRemoteHelper, encodePowerShell, ensureHelper, FAMILY_PROBE, flavorOf, parseFamily, parseProbe, platformOf,
+  probeCommandWindows, remoteFsPool, remoteFsSpawn, sftpInstallBatch, windowsShell, windowsShellArgv, HelperError,
+  type HelperBundle, type HelperHost,
+} from "../src/ssh/helper-client.ts";
+import { authorizeKey, checkKeyLine, KeyError } from "../src/ssh/remote-keys.ts";
+import { darwinAdapter, windowsAdapter, type OsRun } from "../src/ssh/remote-os.ts";
+import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { localChannels, type LocalChannels } from "./helpers/ssh-helper.ts";
+import { fakeSsh, sshCallEnv } from "./helpers/ssh.ts";
+import { privateSshd, sshdAvailable, type PrivateSshd } from "./helpers/sshd.ts";
+
+cleanEnv();
+const tmp = tmpHome("piayn-ssh-helper-os-");
+const BUN = "/usr/local/bin/bun";
+const chans: LocalChannels[] = [];
+const procs: { kill: (s?: number) => void }[] = [];
+afterAll(() => {
+  for (const c of chans) for (const p of c.procs) try { p.kill(9); } catch {}
+  for (const p of procs) try { p.kill(9); } catch {}
+});
+const rejection = async (p: Promise<unknown>): Promise<any> => { try { await p; } catch (e) { return e; } throw new Error("expected a rejection"); };
+function host(name: string) {
+  const home = join(tmp, name);
+  mkdirSync(home, { recursive: true });
+  const c = localChannels(home, { motd: "motd junk\n" });
+  chans.push(c);
+  return { home, c };
+}
+let bundle: HelperBundle;
+beforeAll(async () => { bundle = await buildRemoteHelper(true); });
+const hostOf = (c: LocalChannels, o: Partial<HelperHost> = {}): HelperHost => ({ open: c.open, family: "posix", runtime: BUN, bundle, serverId: "srv-os", ...o });
+
+// ---- win32 confinement ------------------------------------------------------------------------------------------------
+
+/** A fake Windows file system: stored names keep their case, lookups fold it; links resolve to their target. */
+function fakeWinFs(dirs: string[], files: string[], links: Record<string, string>): ConfineIo & { stat(p: string): Promise<{ isDirectory(): boolean }> } {
+  const P = win32;
+  const kinds = new Map<string, { path: string; kind: "dir" | "file" | "link"; target?: string }>();
+  for (const d of dirs) kinds.set(d.toLowerCase(), { path: d, kind: "dir" });
+  for (const f of files) kinds.set(f.toLowerCase(), { path: f, kind: "file" });
+  for (const [l, t] of Object.entries(links)) kinds.set(l.toLowerCase(), { path: l, kind: "link", target: t });
+  const enoent = (p: string) => Object.assign(new Error(`ENOENT: ${p}`), { code: "ENOENT" });
+  const realpath = async (p: string, depth = 0): Promise<string> => {
+    if (depth > 20) throw Object.assign(new Error("ELOOP"), { code: "ELOOP" });
+    const parts = P.resolve(p).split("\\");
+    let cur = parts[0]!.toUpperCase();
+    for (const part of parts.slice(1).filter(Boolean)) {
+      const e = kinds.get(`${cur}\\${part}`.toLowerCase());
+      if (!e) throw enoent(p);
+      if (e.kind === "link") cur = await realpath(e.target!, depth + 1);
+      else cur = e.path;
+    }
+    return cur;
+  };
+  return {
+    realpath: (p) => realpath(p),
+    lstat: async (p) => { const e = kinds.get(P.resolve(p).toLowerCase()); if (!e) throw enoent(p); return { isSymbolicLink: () => e.kind === "link" }; },
+    stat: async (p) => { const r = await realpath(p); return { isDirectory: () => kinds.get(r.toLowerCase())?.kind === "dir" || /^[A-Z]:$/.test(r) }; },
+  };
+}
+
+describe("the win32 flavor of the helper's confinement (§6.9, §7.8)", () => {
+  const R = "C:\\Users\\u\\Proj";
+  const io = fakeWinFs(["C:\\Users", "C:\\Users\\u", R, `${R}\\Sub`, "C:\\Users\\u\\Outside", `${R}-evil`, "D:\\Other"], [`${R}\\a.txt`, `${R}\\Sub\\b.txt`, "C:\\Users\\u\\Outside\\s.txt"],
+    { [`${R}\\In`]: `${R}\\Sub`, [`${R}\\Out`]: "C:\\Users\\u\\Outside", [`${R}\\Dangling`]: `${R}\\Nowhere`, [`${R}\\Junction`]: "D:\\Other" });
+  const confine = (p: string, cwd = R, tilde: string | null = null) => confineWith(io, WIN32, R, cwd, p, tilde).then((path) => ({ path }), (e) => ({ error: e?.code ?? e?.message }));
+  const OUT = (p: string, why = "") => ({ error: `path outside the project: ${p}${why}` });
+
+  test("one table: case-insensitive containment, the stored case answered, links, refusals", async () => {
+    const table: [string, string, unknown][] = [
+      ["a.txt", R, { path: `${R}\\a.txt` }],
+      ["A.TXT", R, { path: `${R}\\a.txt` }], // NTFS folds case; realpath answers the stored name
+      ["sub\\B.txt", R, { path: `${R}\\Sub\\b.txt` }],
+      ["sub/b.txt", R, { path: `${R}\\Sub\\b.txt` }],
+      ["c:\\users\\U\\PROJ\\sub", R, { path: `${R}\\Sub` }],
+      ["new\\file.txt", R, { path: `${R}\\new\\file.txt` }],
+      ["b.txt", `${R}\\Sub`, { path: `${R}\\Sub\\b.txt` }],
+      ["..\\Outside\\s.txt", R, OUT("..\\Outside\\s.txt")],
+      [`${R}-evil\\x`, R, OUT(`${R}-evil\\x`)],
+      ["D:\\x", R, OUT("D:\\x")],
+      ["in\\b.txt", R, { path: `${R}\\Sub\\b.txt` }],
+      ["out\\s.txt", R, OUT("out\\s.txt")],
+      ["junction\\x", R, OUT("junction\\x")],
+      ["dangling", R, OUT("dangling", " (dangling symlink)")],
+      ["\\\\server\\share\\x", R, OUT("\\\\server\\share\\x", " (a UNC or device path)")],
+      ["//server/share/x", R, OUT("//server/share/x", " (a UNC or device path)")],
+      ["\\\\?\\C:\\Users\\u\\Proj\\a.txt", R, OUT("\\\\?\\C:\\Users\\u\\Proj\\a.txt", " (a UNC or device path)")],
+      ["\\\\.\\pipe\\x", R, OUT("\\\\.\\pipe\\x", " (a UNC or device path)")],
+      ["a.txt:secret", R, OUT("a.txt:secret", " (an alternate data stream)")],
+      ["C:\\Users\\u\\Proj\\a.txt::$DATA", R, OUT("C:\\Users\\u\\Proj\\a.txt::$DATA", " (an alternate data stream)")],
+      ["con", R, OUT("con", " (a reserved device name)")],
+      ["Sub\\NUL.txt", R, OUT("Sub\\NUL.txt", " (a reserved device name)")],
+      ["com1", R, OUT("com1", " (a reserved device name)")],
+      ["LPT9.log", R, OUT("LPT9.log", " (a reserved device name)")],
+      ["console.txt", R, { path: `${R}\\console.txt` }],
+      ["a.txt.", R, OUT("a.txt.", " (a name ending in a dot or a blank)")],
+      ["a.txt ", R, OUT("a.txt ", " (a name ending in a dot or a blank)")],
+      ["a<b", R, OUT("a<b", " (a character Windows does not allow)")],
+      ["~\\a.txt", R, OUT("~\\a.txt", " (use a path relative to the project)")],
+    ];
+    for (const [p, cwd, want] of table) expect([p, await confine(p, cwd)]).toEqual([p, want]);
+    expect(await confine("~\\a.txt", R, R)).toEqual({ path: `${R}\\a.txt` });
+    expect([WIN32.inside("C:\\A\\b", "c:\\a"), WIN32.inside("C:\\ab", "C:\\a"), WIN32.inside("c:\\a", "C:\\A")]).toEqual([true, false, true]);
+    expect([win32Bad("C:\\ok\\name.txt"), win32Bad("relative\\x")]).toEqual([undefined, undefined]);
+  });
+
+  test("folderOf: the first candidate inside the root, compared without case", async () => {
+    expect(await folderOf(io, WIN32, R, ["c:\\users\\u\\proj\\SUB"])).toBe(`${R}\\Sub`);
+    expect(await folderOf(io, WIN32, R, ["C:\\Users\\u\\Outside", "In"])).toBe(`${R}\\Sub`);
+    expect(await folderOf(io, WIN32, R, ["Out", "D:\\x"])).toBe(R);
+  });
+});
+
+// ---- OS adapters --------------------------------------------------------------------------------------------------------
+
+describe("the OS adapters (§6.9): macOS ps, Windows taskkill / Win32_Process / whoami, with fake runners", () => {
+  const recorder = (answer: (file: string, args: string[]) => { status: number | null; stdout: string }) => {
+    const calls: [string, string[]][] = [];
+    const run: OsRun = (f, a) => { calls.push([f, a]); return answer(f, a); };
+    return { calls, run };
+  };
+
+  test("macOS: start time and group from ps (no /proc), the posix group kill", () => {
+    const r = recorder((_f, a) => ({ status: 0, stdout: a[1] === "lstart=" ? "Mon Oct 26 10:00:00 2026\n" : "  4242\n" }));
+    const mac = darwinAdapter(r.run);
+    expect([mac.startTime(4242), mac.groupOf(4242), mac.envSource, mac.isAdmin()]).toEqual(["Mon Oct 26 10:00:00 2026", 4242, "login", false]);
+    expect(r.calls).toEqual([["/bin/ps", ["-o", "lstart=", "-p", "4242"]], ["/bin/ps", ["-o", "pgid=", "-p", "4242"]]]);
+    const gone = darwinAdapter(() => ({ status: 1, stdout: "" }));
+    expect([gone.startTime(1), gone.groupOf(1)]).toEqual([undefined, undefined]);
+  });
+
+  test("Windows: the tree kill with taskkill /T /F, then the descendants seen since (orphans included); CreationDate; Administrators", async () => {
+    let table = "100 1\n200 100\n300 200\n";
+    const r = recorder((f, a) => {
+      if (f.endsWith("powershell.exe") && a.at(-1)!.startsWith("Get-CimInstance Win32_Process |")) return { status: 0, stdout: table };
+      if (f.endsWith("powershell.exe")) return { status: 0, stdout: "2026-10-26T10:00:00.0000000+09:00\r\n" };
+      if (f.endsWith("whoami.exe")) return { status: 0, stdout: "BUILTIN\\Administrators Alias S-1-5-32-544 Mandatory group\r\n" };
+      return { status: 0, stdout: "" };
+    });
+    const w = windowsAdapter(r.run, "C:\\Windows", 10);
+    expect([w.name, w.envSource, w.groupOf(100), w.startTime(100), w.isAdmin()]).toEqual(["windows", "process", 100, "2026-10-26T10:00:00.0000000+09:00", true]);
+    expect(r.calls[0]).toEqual(["C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", `(Get-CimInstance Win32_Process -Filter "ProcessId=100").CreationDate.ToString('o')`]]);
+    const stop = w.track(100);
+    await Bun.sleep(60);
+    table = "100 1\n"; // 200 and 300 left the tree (their parent's parent link is gone): only the list remembers them
+    r.calls.length = 0;
+    w.killTree(100);
+    stop();
+    expect(r.calls.filter(([f]) => f.endsWith("taskkill.exe")).map(([, a]) => a)).toEqual([["/T", "/F", "/PID", "100"], ["/F", "/PID", "200"], ["/F", "/PID", "300"]]);
+    expect(windowsAdapter(() => ({ status: 0, stdout: "BUILTIN\\Users S-1-5-32-545" })).isAdmin()).toBe(false);
+  });
+});
+
+// ---- Windows probes, shells, PowerShell --------------------------------------------------------------------------------
+
+describe("Windows: the probes, the platform, the bash tool's shell, -EncodedCommand (§6.2, §6.9, Q13)", () => {
+  const n = "00112233445566778899aabbccddeeff";
+
+  test("the probe strings: the nonce and a checked runtime only", () => {
+    for (const fam of ["cmd", "powershell"] as const) {
+      expect(probeCommandWindows(fam, n)).toContain(n);
+      expect(probeCommandWindows(fam, n, "C:\\Program Files\\nodejs\\node.exe")).toContain("C:\\Program Files\\nodejs\\node.exe");
+      for (const bad of ["C:\\a&calc.exe", "C:\\a'b.exe", "/usr/bin/node", "C:\\a%PATH%.exe"]) expect(() => probeCommandWindows(fam, n, bad)).toThrow(HelperError);
+      expect(() => probeCommandWindows(fam, "x")).toThrow();
+    }
+    expect(probeCommandWindows("cmd", n).startsWith(`echo piayn-sync ${n}& echo os=windows& echo arch=%PROCESSOR_ARCHITECTURE%& echo home=%USERPROFILE%`)).toBe(true);
+    expect(probeCommandWindows("powershell", n, "C:\\bun\\bun.exe")).toContain("$p = 'C:\\bun\\bun.exe'");
+  });
+
+  test("the parser (cmd's \\r\\n and blanks, paths with blanks) and the platform: win32, the runtime, the shell by choice", () => {
+    const out = [`junk\r\n`, `piayn-sync ${n} \r\n`, "os=windows\r\n", "arch=AMD64 \r\n", "home=C:\\Users\\u\r\n",
+      "rt=C:\\Program Files\\nodejs\\node.exe v22.11.0\r\n", "rt=C:\\PROGRAM FILES\\nodejs\\NODE.EXE v22.11.0\r\n", "rt=C:\\Users\\u\\.bun\\bin\\bun.exe 1.0.0\r\n",
+      "found=C:\\Windows\\System32\\bash.exe\r\n", "found=C:\\Program Files\\PowerShell\\7\\pwsh.exe\r\n", "found=C:\\Program Files\\Git\\bin\\bash.exe\r\n", "found=relative.exe\r\n"].join("");
+    const info = parseProbe(out, n, "win32");
+    expect([info.os, info.arch, info.home, info.runtimes, info.found]).toEqual(["windows", "AMD64", "C:\\Users\\u",
+      [{ kind: "node", path: "C:\\Program Files\\nodejs\\node.exe", version: "22.11.0" }, { kind: "bun", path: "C:\\Users\\u\\.bun\\bin\\bun.exe", version: "1.0.0" }],
+      ["C:\\Windows\\System32\\bash.exe", "C:\\Program Files\\PowerShell\\7\\pwsh.exe", "C:\\Program Files\\Git\\bin\\bash.exe"]]);
+    expect(platformOf(info, "cmd")).toEqual({ ok: true, shellPath: "C:\\Program Files\\Git\\bin\\bash.exe",
+      platform: { os: "windows", arch: "AMD64", home: "C:\\Users\\u", family: "cmd", flavor: "win32", shell: "bash", runtime: { kind: "node", path: "C:\\Program Files\\nodejs\\node.exe", version: "22.11.0" } } });
+    expect(platformOf(info, "powershell", "c:\\users\\u\\.bun\\bin\\bun.exe")).toEqual({ ok: false, reason: "runtime_too_old", params: { runtime: "bun 1.0.0", min: "bun 1.1" } });
+    expect(platformOf(info, "posix")).toEqual({ ok: false, reason: "os_unsupported", params: { os: "windows" } }); // a Windows answer to a posix family
+    expect(platformOf(info, "cmd", undefined, "pwsh")).toMatchObject({ ok: true, shellPath: "C:\\Program Files\\PowerShell\\7\\pwsh.exe", platform: { shell: "pwsh" } });
+    expect(windowsShell(["C:\\Windows\\System32\\bash.exe"])).toBeUndefined(); // WSL's bash is never the tool's shell
+    expect(windowsShell(["C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"])).toEqual({ shell: "powershell", path: "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" });
+    expect([flavorOf({ family: "cmd" }), flavorOf({ family: "powershell" }), flavorOf({ family: "posix" })]).toEqual(["win32", "win32", "posix"]);
+  });
+
+  test("PowerShell's -EncodedCommand: UTF-16LE base64 of the script with UTF-8 output first and the exit status last", () => {
+    const script = `Write-Output '한글 "quotes" $env:X'; git status`;
+    const argv = windowsShellArgv("pwsh", "C:\\Program Files\\PowerShell\\7\\pwsh.exe", script);
+    expect(argv.slice(0, 5)).toEqual(["C:\\Program Files\\PowerShell\\7\\pwsh.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand"]);
+    expect(/^[A-Za-z0-9+/]+=*$/.test(argv[5]!)).toBe(true);
+    expect(Buffer.from(argv[5]!, "base64").toString("utf16le")).toBe(`$OutputEncoding = [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)\n${script}\nexit $LASTEXITCODE`);
+    expect(encodePowerShell(script)).toBe(argv[5]);
+    expect(windowsShellArgv("bash", "C:\\Program Files\\Git\\bin\\bash.exe", "ls")).toEqual(["C:\\Program Files\\Git\\bin\\bash.exe", "-c", "ls"]);
+    expect(() => windowsShellArgv("bash", "C:\\a&b.exe", "ls")).toThrow();
+  });
+
+  test("the family probe through the fake ssh's accounts: sh, bash, cmd, PowerShell", async () => {
+    for (const [shell, want] of [["sh", "posix"], ["bash", "posix"], ["cmd", "cmd"], ["powershell", "powershell"]] as const) {
+      const f = fakeSsh(tmp, { shell, config: "Host w\n  HostName 10.0.0.7\n" });
+      const ctl = join(f.dir, "m.sock");
+      const m = Bun.spawn([f.bin, "-F", f.config, "-o", "BatchMode=yes", "-o", "SessionType=none", "-o", `ControlPath=${ctl}`, "-M", "-o", "ControlMaster=yes", "--", "w"],
+        { cwd: tmp, env: sshCallEnv(f.clientHome), stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+      procs.push(m);
+      for (let i = 0; i < 500 && !existsSync(`${ctl}.fake`); i++) await Bun.sleep(10);
+      const p = Bun.spawn([f.bin, "-F", "/dev/null", "-o", `ControlPath=${ctl}`, "-o", "ControlMaster=no", "-o", "ProxyCommand=/bin/false", "-T", "--", "piayn", FAMILY_PROBE],
+        { cwd: tmp, env: sshCallEnv(f.clientHome), stdout: "pipe", stderr: "pipe" });
+      const out = await new Response(p.stdout as ReadableStream).text();
+      expect([shell, parseFamily(out)]).toEqual([shell, want]);
+      m.kill("SIGTERM");
+    }
+  });
+});
+
+// ---- install over sftp -------------------------------------------------------------------------------------------------
+
+describe("the install over sftp (§6.2)", () => {
+  test("the fixed batch", () => {
+    expect(sftpInstallBatch("/srv/piayn/data/run/ssh/helper-ab.mjs", "0123456789ab", "deadbeef")).toBe([
+      "-mkdir .cache", "-mkdir .cache/piayn", "-mkdir .cache/piayn/helper", 'put "/srv/piayn/data/run/ssh/helper-ab.mjs" .cache/piayn/helper/.deadbeef.tmp',
+      "-rm .cache/piayn/helper/0123456789ab.mjs", "rename .cache/piayn/helper/.deadbeef.tmp .cache/piayn/helper/0123456789ab.mjs", ""].join("\n"));
+    for (const bad of ['/a"b', "relative", "/a b"]) expect(() => sftpInstallBatch(bad, "0123456789ab", "deadbeef")).toThrow();
+  });
+
+  let sshd: PrivateSshd | undefined;
+  afterAll(async () => { await sshd?.stop(); });
+  test.skipIf(!sshdAvailable)("the real sftp against the private sshd puts the bundle; the hash answers; the local copy is gone", async () => {
+    sshd = await privateSshd(tmp);
+    const run = join(tmp, "run-ssh");
+    mkdirSync(run, { mode: 0o700 });
+    const c = localChannels(sshd.home, {}); // the hash check over a test channel into the same remote home
+    chans.push(c);
+    const batches: string[] = [];
+    const h = hostOf(c, {
+      sftp: {
+        tmpDir: run,
+        run: async (batch) => {
+          batches.push(batch);
+          const p = Bun.spawn(["/usr/bin/sftp", "-F", sshd!.config, "-o", "BatchMode=yes", "-b", "-", sshd!.alias], { cwd: run, env: sshCallEnv(join(sshd!.dir, "client-home")), stdin: new TextEncoder().encode(batch), stdout: "ignore", stderr: "ignore" });
+          return p.exited;
+        },
+      },
+    });
+    expect(await ensureHelper(h)).toBe("installed");
+    expect(readFileSync(join(sshd.home, bundle.path)).equals(Buffer.from(bundle.bytes))).toBe(true);
+    expect(batches.length).toBe(1);
+    expect(Bun.spawnSync(["ls", run]).stdout.toString()).toBe("");
+    // again: present, no sftp
+    expect(await ensureHelper(h)).toBe("present");
+    expect(batches.length).toBe(1);
+  });
+
+  test("sftp failing on a posix host: the cat install; a Windows host without sftp: sftp_unavailable", async () => {
+    const a = host("sftp-fails");
+    const run = join(tmp, "run-a");
+    mkdirSync(run);
+    expect(await ensureHelper(hostOf(a.c, { sftp: { tmpDir: run, run: async () => 1 } }))).toBe("installed");
+    expect(existsSync(join(a.home, bundle.path))).toBe(true);
+    const w = host("windows-nosftp");
+    const e = await rejection(ensureHelper(hostOf(w.c, { family: "cmd", runtime: "C:\\node\\node.exe" })));
+    expect([e instanceof HelperError, e.code]).toEqual([true, "ssh_sftp_unavailable"]);
+  });
+});
+
+// ---- authorize ----------------------------------------------------------------------------------------------------------
+
+/** A syntactically real public key line (the type, then a blob whose first string is the type). */
+function keyLine(type = "ssh-ed25519", comment = "piayn@server"): string {
+  const t = Buffer.from(type);
+  const len = Buffer.alloc(4); len.writeUInt32BE(t.length);
+  const blob = Buffer.concat([len, t, Buffer.from([0, 0, 0, 32]), Buffer.alloc(32, 7)]).toString("base64");
+  return `${type} ${blob}${comment ? ` ${comment}` : ""}`;
+}
+
+describe("authorize (§6.10, T17)", () => {
+  test("posix: ~/.ssh 700, authorized_keys 600, appended after a missing newline; the same key only once", async () => {
+    const a = host("authorize");
+    const h = hostOf(a.c);
+    await ensureHelper(h);
+    mkdirSync(join(a.home, ".ssh"), { mode: 0o755 });
+    writeFileSync(join(a.home, ".ssh", "authorized_keys"), "ssh-rsa AAAAold old-key", { mode: 0o644 });
+    expect(await authorizeRemote(h, keyLine())).toBe("added");
+    expect(readFileSync(join(a.home, ".ssh", "authorized_keys"), "utf8")).toBe(`ssh-rsa AAAAold old-key\n${keyLine()}\n`);
+    expect([statSync(join(a.home, ".ssh")).mode & 0o777, statSync(join(a.home, ".ssh", "authorized_keys")).mode & 0o777]).toEqual([0o700, 0o600]);
+    expect(await authorizeRemote(h, keyLine("ssh-ed25519", "another comment"))).toBe("present"); // same type and blob
+    for (const bad of [`command="x" ${keyLine()}`, keyLine().replace("ssh-ed25519 ", "ssh-rsa "), "ssh-ed25519 !!!", `${keyLine()}\nssh-ed25519 AAAA`, "ssh-dss AAAA"]) {
+      expect([bad.slice(0, 20), (await rejection(authorizeRemote(h, bad))).code]).toEqual([bad.slice(0, 20), "invalid"]);
+    }
+    const b = host("authorize-new");
+    expect(authorizeKey(b.home, keyLine("ecdsa-sha2-nistp256", ""), { name: "linux", isAdmin: () => false })).toBe("added");
+    expect(readFileSync(join(b.home, ".ssh", "authorized_keys"), "utf8")).toBe(`${keyLine("ecdsa-sha2-nistp256", "")}\n`);
+    expect(checkKeyLine(keyLine())).toEqual({ type: "ssh-ed25519", blob: keyLine("ssh-ed25519", "").split(" ")[1], comment: "piayn@server" });
+  });
+
+  test("Windows: an administrator is refused (admin_authorized_keys), another account gets its own file", () => {
+    const w = host("authorize-win");
+    let err: any;
+    try { authorizeKey(w.home, keyLine(), { name: "windows", isAdmin: () => true }); } catch (e) { err = e; }
+    expect([err instanceof KeyError, err?.code, existsSync(join(w.home, ".ssh"))]).toEqual([true, "admin_authorized_keys", false]);
+    expect(authorizeKey(w.home, keyLine(), { name: "windows", isAdmin: () => false })).toBe("added");
+  });
+});
+
+// ---- the remote replacements of the server's scripts --------------------------------------------------------------------
+
+describe("copyNew, appendExclude, countNew (§7.7)", () => {
+  test("copyNew: regular files only, inside the root, mode and times kept, the size cap's leftovers named", async () => {
+    const a = host("copy");
+    await ensureHelper(hostOf(a.c));
+    const root = join(a.home, "proj"), from = join(root, "main"), into = join(root, ".piayn", "worktrees", "w1");
+    mkdirSync(join(from, "dir"), { recursive: true });
+    mkdirSync(into, { recursive: true });
+    mkdirSync(join(a.home, "outside"));
+    writeFileSync(join(from, "dir", "new.sh"), "#!/bin/sh\n", { mode: 0o755 });
+    writeFileSync(join(from, "big.bin"), Buffer.alloc(2000));
+    writeFileSync(join(from, "small.txt"), "s");
+    symlinkSync("small.txt", join(from, "link"));
+    symlinkSync(join(a.home, "outside"), join(into, "escape"));
+    const fs = remoteFsPool(remoteFsSpawn(hostOf(a.c), root), root);
+    try {
+      const r = await fs.call("copyNew", [{ from, into, max: 1000, files: ["dir/new.sh", "big.bin", "small.txt", "link", "../x", "/etc/passwd", "escape/evil", "missing"] }]);
+      expect(r).toEqual({ ok: true, value: { skipped: ["big.bin"] } });
+      expect([readFileSync(join(into, "dir", "new.sh"), "utf8"), statSync(join(into, "dir", "new.sh")).mode & 0o777, readFileSync(join(into, "small.txt"), "utf8")]).toEqual(["#!/bin/sh\n", 0o755, "s"]);
+      expect(Math.floor(statSync(join(into, "small.txt")).mtimeMs)).toBe(Math.floor(statSync(join(from, "small.txt")).mtimeMs));
+      expect([existsSync(join(into, "link")), existsSync(join(into, "big.bin"))]).toEqual([false, false]);
+      expect(await fs.call("copyNew", [{ from: join(a.home, "outside"), into, files: [] }])).toMatchObject({ ok: false, error: { code: "permission_denied" } });
+
+      writeFileSync(join(root, "keep"), "");
+      mkdirSync(join(root, ".git", "info"), { recursive: true });
+      writeFileSync(join(root, ".git", "info", "exclude"), "# git ls-files --others --exclude-from=.git/info/exclude\n*.log");
+      expect(await fs.call("appendExclude", [{}])).toEqual({ ok: true, value: { changed: true } });
+      expect(await fs.call("appendExclude", [{}])).toEqual({ ok: true, value: { changed: false } });
+      expect(readFileSync(join(root, ".git", "info", "exclude"), "utf8")).toBe("# git ls-files --others --exclude-from=.git/info/exclude\n*.log\n/.piayn/\n");
+
+      writeFileSync(join(from, "three.txt"), "a\nb\nc");
+      writeFileSync(join(from, "two.txt"), "a\nb\n");
+      writeFileSync(join(from, "empty.txt"), "");
+      writeFileSync(join(from, "bin.dat"), Buffer.from([1, 0, 2]));
+      const counts = await fs.call("countNew", [{ paths: ["three.txt", "two.txt", "empty.txt", "bin.dat", "dir", "../../outside/x", "nope"] }], [from]);
+      expect(counts).toEqual({ ok: true, value: [
+        { path: "three.txt", added: 3, removed: 0 }, { path: "two.txt", added: 2, removed: 0 }, { path: "empty.txt", added: 0, removed: 0 }, { path: "bin.dat", binary: true },
+      ] });
+    } finally { fs.stop(); }
+  });
+});
