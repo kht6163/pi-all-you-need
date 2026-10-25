@@ -546,6 +546,8 @@
     // dialogs and every MCP error code (src/mcp/types.ts MCP_ERRORS)
     "ext.mcp.title": "MCP 服务器",
     "ext.mcp.desc": "会话可以使用你在 设置 > MCP 中添加并批准的 MCP 服务器的工具:stdio 服务器在沙箱外、以你的用户权限在这台机器上运行;远程服务器由本服务器直接连接。关闭:不运行任何 MCP 服务器,也不提供 MCP 工具(列表仍可编辑)。",
+    "ext.archify.title": "Archify 图表",
+    "ext.archify.desc": "会话可以用内置的 Archify 技能(MIT)制作经过检查、可探索的 HTML 图表(架构、工作流、时序、ERD 等)和单页讲解,通过系统提示和 /skill:archify 提供。它在沙箱中运行,浏览器检查使用这台机器的 Chrome。关闭:不提供该技能。",
     "settings.mcp": "MCP", // SHORT
     "mcp.open": "MCP 服务器",
     "mcp.title": "MCP 服务器",

@@ -1,0 +1,119 @@
+// The built-in Archify skill (Stage 3.8n, src/archify.ts): the vendored package as adapted for piayn, the skill in the
+// command finder (switch, mount paths, order), the read-only mount and its environment in a real sandbox, the file tools
+// reading it, and one real `finalize` (with Chrome's browser-check when the host has Chrome).
+import { describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { ARCHIFY_ID, ARCHIFY_MOUNT, archifyBinds, archifyDir, archifyEnv, archifySkills } from "../src/archify.ts";
+import { extensions } from "../src/features/extensions.ts";
+import { createCommandSources, expandCommand, formatSkills } from "../src/prompts.ts";
+import { builtinPath, createConfinedEnv } from "../src/sandbox.ts";
+import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { testSandbox } from "./helpers/sandbox.ts";
+
+cleanEnv();
+const tmp = tmpHome("piayn-archify-");
+const pkg = archifyDir();
+const read = (p: string) => readFileSync(join(pkg, p), "utf8");
+const CHROME = existsSync("/opt/google/chrome/chrome");
+
+describe("vendor/archify", () => {
+  test("the skill package, adapted: bun at the mount, no update awareness, no rendered examples; PIAYN.md says so", () => {
+    const skill = read("SKILL.md");
+    expect(skill).toStartWith("---\nname: archify\n");
+    expect(skill).toContain(`bun ${ARCHIFY_MOUNT}/bin/archify.mjs finalize <type>`);
+    expect(skill).toContain(`the package is at \`${ARCHIFY_MOUNT}\` (read-only)`);
+    for (const f of ["SKILL.md", "references/delivery-contract.md", "references/explainer-authoring.md", "references/brand-marks.md"]) {
+      expect(read(f)).not.toMatch(/\bnode (archify\/)?(bin|scripts|renderers)\//);
+      expect(read(f)).not.toContain("Update awareness");
+    }
+    expect(skill).toContain("to the project's `AGENTS.md`");
+    expect(existsSync(join(pkg, "references", "update-awareness.md"))).toBe(false);
+    expect(existsSync(join(pkg, "examples", "agent-tool-call.workflow.json"))).toBe(true);
+    expect(existsSync(join(pkg, "examples", "workflow-agent-tool-call-rendered.html"))).toBe(false);
+    expect(existsSync(join(pkg, "LICENSE"))).toBe(true);
+    expect(read("PIAYN.md")).toContain("scripts/vendor-archify.ts");
+  });
+});
+
+describe("the skill in the command finder", () => {
+  const root = join(tmp, "proj");
+  mkdirSync(root, { recursive: true });
+  const on = (yes: boolean) => () => archifySkills((id) => id === ARCHIFY_ID && yes);
+
+  test("switch archify registered on by default; on: listed after the project's skills, before the global ones, named at the mount", () => {
+    expect(extensions.get(ARCHIFY_ID)).toEqual({ id: ARCHIFY_ID, order: 48, default: true });
+    const home = join(tmp, "home1");
+    mkdirSync(join(home, "skills", "g"), { recursive: true });
+    writeFileSync(join(home, "skills", "g", "SKILL.md"), "---\ndescription: global\n---\nG");
+    mkdirSync(join(root, ".pi", "skills", "p"), { recursive: true });
+    writeFileSync(join(root, ".pi", "skills", "p", "SKILL.md"), "---\ndescription: project\n---\nP");
+    const set = createCommandSources(home, on(true)).find(root, root);
+    expect(set.skills.map((s) => `${s.name}:${s.source}`)).toEqual(["p:project", "archify:builtin", "g:global"]);
+    const a = set.skills[1];
+    expect(a.path).toBe(`${ARCHIFY_MOUNT}/SKILL.md`);
+    expect(a.baseDir).toBe(ARCHIFY_MOUNT);
+    const section = formatSkills(set.skills)!;
+    expect(section).toContain(`<name>archify</name>`);
+    expect(section).toContain(`<location>${ARCHIFY_MOUNT}/SKILL.md</location>`);
+    const x = expandCommand("/skill:archify draw the login flow", set)!;
+    expect(x.text).toStartWith(`<skill name="archify" location="${ARCHIFY_MOUNT}/SKILL.md">\nReferences are relative to ${ARCHIFY_MOUNT}.\n\n# Archify`);
+    expect(x.text).toEndWith("</skill>\n\ndraw the login flow");
+    expect(createCommandSources(home, on(false)).find(root, root).skills.map((s) => s.name)).toEqual(["p", "g"]);
+  });
+
+  test("a project skill named archify wins over the built-in one", () => {
+    const r2 = join(tmp, "proj2");
+    mkdirSync(join(r2, ".agents", "skills", "archify"), { recursive: true });
+    writeFileSync(join(r2, ".agents", "skills", "archify", "SKILL.md"), "---\ndescription: mine\n---\nMINE");
+    const set = createCommandSources(undefined, on(true)).find(r2, r2);
+    expect(set.skills.map((s) => `${s.name}:${s.source}:${s.description}`)).toEqual(["archify:project:mine"]);
+  });
+});
+
+describe("in the sandbox", async () => {
+  const { ws, sh, sfs, sandbox } = await testSandbox(tmp);
+
+  test("binds and environment: the package read-only at the mount; Chrome and its variables only when the host has it", () => {
+    const binds = archifyBinds();
+    expect(binds.slice(0, 3)).toEqual(["--ro-bind", pkg, ARCHIFY_MOUNT]);
+    expect(binds.includes("/opt/google/chrome")).toBe(CHROME);
+    expect(archifyEnv()).toEqual({ ARCHIFY_UPDATE_CHECK_DISABLED: "1", ...(CHROME ? { ARCHIFY_CHROME: "/opt/google/chrome/chrome", ARCHIFY_CHROME_NO_SANDBOX: "1" } : {}) });
+    const r = sandbox(`head -2 ${ARCHIFY_MOUNT}/SKILL.md; echo $ARCHIFY_UPDATE_CHECK_DISABLED; touch ${ARCHIFY_MOUNT}/x 2>/dev/null && echo WRITABLE; echo done`);
+    expect(r.out).toBe("---\nname: archify\n1\ndone\n");
+  });
+
+  test("the file tools read the package at the mount (paths named there), never write it; other paths stay confined", async () => {
+    const env: any = createConfinedEnv(ws, sh, { fs: sfs });
+    const ctx = { abortSignal: new AbortController().signal };
+    const t = await env.readTextFile(`${ARCHIFY_MOUNT}/SKILL.md`, ctx);
+    expect(t.ok).toBe(true);
+    expect(t.value).toStartWith("---\nname: archify\n");
+    const info = await env.fileInfo(`${ARCHIFY_MOUNT}/references`, ctx);
+    expect(info.ok).toBe(true);
+    expect(JSON.stringify(info.value)).not.toContain(pkg);
+    const list = await env.listDir(ARCHIFY_MOUNT, ctx);
+    expect(list.ok).toBe(true);
+    expect(JSON.stringify(list.value)).toContain("SKILL.md");
+    expect(JSON.stringify(list.value)).not.toContain(pkg);
+    const missing = await env.readTextFile(`${ARCHIFY_MOUNT}/nope.md`, ctx);
+    expect(missing.ok).toBe(false);
+    expect(String(missing.error.message)).not.toContain(pkg);
+    expect((await env.exists(`${ARCHIFY_MOUNT}/SKILL.md`, ctx)).value).toBe(true);
+    expect((await env.writeFile(`${ARCHIFY_MOUNT}/x.md`, "x", ctx)).ok).toBe(false);
+    expect((await env.remove(`${ARCHIFY_MOUNT}/SKILL.md`, {}, ctx)).ok).toBe(false);
+    expect((await env.readTextFile(`${ARCHIFY_MOUNT}/../../../etc/passwd`, ctx)).ok).toBe(false); // normalized: /etc/passwd
+    expect(builtinPath(`${ARCHIFY_MOUNT}/../home/x`, ws)).toBeUndefined();
+    expect(builtinPath(`${ARCHIFY_MOUNT}x/SKILL.md`, ws)).toBeUndefined();
+    expect(builtinPath(`${ARCHIFY_MOUNT}/SKILL.md`, ws)).toEqual({ host: join(pkg, "SKILL.md"), pkg });
+  });
+
+  test(`finalize renders a workflow in the sandbox with bun${CHROME ? ", Chrome's browser-check included" : " (no Chrome: browser-check skipped)"}`, () => {
+    writeFileSync(join(ws, "c.json"), read("examples/agent-tool-call.workflow.json"));
+    const r = sandbox(`bun ${ARCHIFY_MOUNT}/bin/archify.mjs finalize workflow c.json out.html --json`);
+    const receipt = JSON.parse(r.out.slice(r.out.indexOf("{")));
+    expect(receipt.gates).toEqual({ validate: "pass", deliver: "pass", check: "pass", "browser-check": CHROME ? "pass" : "skipped" });
+    expect(receipt.update?.status).not.toBe("current"); // no update check (disabled)
+    expect(readFileSync(join(ws, "out.html"), "utf8")).toContain("<html");
+  }, 60000);
+});

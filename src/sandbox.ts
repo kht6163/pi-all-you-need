@@ -15,6 +15,7 @@ import { lstat, mkdtemp, realpath } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { err, FileError, ok } from "@earendil-works/pi-durable/env";
+import { ARCHIFY_MOUNT, archifyBinds, archifyEnv, archifyReal } from "./archify.ts";
 
 export const TOOL_ENV_ALLOWLIST = ["PATH", "HOME", "LANG", "TERM", "TZ"] as const;
 export const PROXY_PORT = 3128;
@@ -170,9 +171,10 @@ export function bwrapArgs(l: SandboxLayout, env: Record<string, string>, extraBi
  */
 export function commandBwrapArgs(runDir: string, l: SandboxLayout, chdir = l.workspace): string[] {
   const useProxy = l.net !== "off" && l.proxySocket !== undefined; // proxy and allowlist modes both use the proxy
-  const env = { ...toolEnv(sandboxHome(l)), ...(useProxy ? { ...proxyEnv(), NODE_OPTIONS: "--require /run/piayn/node-proxy.cjs" } : {}) };
+  const env = { ...toolEnv(sandboxHome(l)), ...archifyEnv(), ...(useProxy ? { ...proxyEnv(), NODE_OPTIONS: "--require /run/piayn/node-proxy.cjs" } : {}) };
   const binds = [
     "--ro-bind", join(runDir, "entry.sh"), "/run/piayn/entry.sh",
+    ...archifyBinds(), // the built-in Archify skill and Chrome, read-only (src/archify.ts)
     ...(useProxy ? ["--ro-bind", join(runDir, "fwd.py"), "/run/piayn/fwd.py", "--ro-bind", join(runDir, "node-proxy.cjs"), "/run/piayn/node-proxy.cjs",
       "--bind", l.proxySocket!, "/run/piayn/proxy.sock"] : []),
   ];
@@ -674,6 +676,12 @@ export function createConfinedEnv(root: string, shellPath: string, opts: { fs?: 
       const value = Reflect.get(target, prop, receiver);
       if (typeof value !== "function") return value;
       const name = String(prop);
+      const f = confined(target, name, value);
+      return READ_METHODS.includes(name) ? builtinRead(target, value, f, cwdReal) : f;
+    },
+  });
+  /** The method `name` of the inner env as the tools get it: paths confined to the project root, run in its sandbox. */
+  function confined(target: any, name: string, value: any) {
       if (PATH_METHODS.includes(name)) {
         return async (path: string, ...rest: unknown[]) => {
           let s: string;
@@ -732,6 +740,41 @@ export function createConfinedEnv(root: string, shellPath: string, opts: { fs?: 
         };
       }
       return value.bind(target);
-    },
-  });
+  }
+}
+
+/** The file tools' methods that only read: they may also read the built-in read-only folder (builtinRead). */
+const READ_METHODS = ["absolutePath", "canonicalPath", "readTextFile", "readTextLines", "readBinaryFile", "fileInfo", "listDir", "exists", "openBinaryReader"];
+
+/**
+ * A path under ARCHIFY_MOUNT (absolute, or relative to `cwd`; normalized) as the host path of the built-in Archify
+ * package (src/archify.ts), when it stays inside the package by realpath (a missing one: by its normalized path, so the
+ * read reports it missing); undefined for any other path or with no package.
+ */
+export function builtinPath(path: string, cwd: string): { host: string; pkg: string } | undefined {
+  const full = resolve(cwd, path);
+  if (!inside(full, ARCHIFY_MOUNT)) return undefined;
+  const pkg = archifyReal();
+  if (!pkg) return undefined;
+  const host = join(pkg, relative(ARCHIFY_MOUNT, full));
+  let real = host;
+  try { real = realpathSync(host); } catch {}
+  return inside(real, pkg) ? { host: real, pkg } : undefined;
+}
+
+/**
+ * A read method that answers a path under ARCHIFY_MOUNT from the host copy (piayn's own read-only files: no sandbox
+ * helper, no project confinement), host paths in the answer named as the sandbox sees them; any other path goes to
+ * `regular` (the confined method). Writes under the mount stay refused (outside the project).
+ */
+function builtinRead(target: any, value: any, regular: (...a: any[]) => any, cwd: string) {
+  return async (path: unknown, ...rest: unknown[]) => {
+    const b = typeof path === "string" ? builtinPath(path, cwd) : undefined;
+    if (!b) return regular(path, ...rest);
+    const named = (v: any): any => typeof v === "string" ? (inside(v, b.pkg) ? join(ARCHIFY_MOUNT, relative(b.pkg, v)) : v)
+      : Array.isArray(v) ? v.map(named) : v && typeof v === "object" && Object.getPrototypeOf(v) === Object.prototype ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, named(x)])) : v;
+    const r = await value.call(target, b.host, ...rest);
+    if (r && typeof r === "object" && "ok" in r) return r.ok ? ok(named(r.value)) : err(new FileError(r.error?.code ?? "unknown", String(r.error?.message ?? "").split(b.pkg).join(ARCHIFY_MOUNT), path as string));
+    return r;
+  };
 }

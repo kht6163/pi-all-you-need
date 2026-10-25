@@ -28,7 +28,8 @@ describe("bash sandbox", () => {
     const r = sandbox("env | cut -d= -f1 | sort | tr '\\n' ' '; echo; cat /proc/*/environ 2>/dev/null | tr '\\0' '\\n' | grep -c CLIPROXY || true");
     if (!had) delete process.env.CLIPROXYAPI_API_KEY;
     const names = r.out.split("\n")[0].trim().split(" ");
-    for (const n of names) expect(["HOME", "LANG", "PATH", "PWD", "SHLVL", "TERM", "TZ", "_"]).toContain(n);
+    // (+ the built-in Archify skill's own settings, src/archify.ts archifyEnv: no host values)
+    for (const n of names) expect(["HOME", "LANG", "PATH", "PWD", "SHLVL", "TERM", "TZ", "_", "ARCHIFY_UPDATE_CHECK_DISABLED", "ARCHIFY_CHROME", "ARCHIFY_CHROME_NO_SANDBOX"]).toContain(n);
     expect(r.out.split("\n")[1].trim()).toBe("0");
   });
   test("~/.pi, $PIAYN_HOME files, ~/.ssh, piayn data OUTSIDE the project are not readable (absolute, ~, ../, symlink)", () => {

@@ -545,6 +545,8 @@
     // dialogs and every MCP error code (src/mcp/types.ts MCP_ERRORS)
     "ext.mcp.title": "MCP servers",
     "ext.mcp.desc": "Sessions can use the tools of MCP servers you add and approve in Settings > MCP: stdio servers run on this machine outside the sandbox with your user's rights; remote servers are reached from this server. Off: no MCP server runs and no MCP tool is offered; the list can still be edited.",
+    "ext.archify.title": "Archify diagrams",
+    "ext.archify.desc": "Sessions can make checked, explorable HTML diagrams (architecture, workflow, sequence, ERD and more) and one-page explainers with the built-in Archify skill (MIT), offered in the system prompt and as /skill:archify. It runs in the sandbox, with this machine's Chrome for its browser check. Off: the skill is not offered.",
     "settings.mcp": "MCP", // SHORT
     "mcp.open": "MCP servers",
     "mcp.title": "MCP servers",

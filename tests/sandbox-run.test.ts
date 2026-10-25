@@ -61,7 +61,8 @@ describe.skipIf(!bwrapAvailable())("ProjectSandboxes.run / git", async () => {
     const r = await run(sb, ["bash", "-c", "env | cut -d= -f1 | sort | tr '\\n' ' '; echo; echo $HOME; cat hello.txt; ls /home 2>&1 | head -1; echo new > made.txt"], { env: { EXTRA_VAR: "x y" } });
     expect(r.code).toBe(0);
     const [names, home, file] = r.stdout.split("\n");
-    expect(names.trim().split(" ").filter((n) => n !== "PWD" && n !== "SHLVL" && n !== "_").sort()).toEqual(["EXTRA_VAR", "HOME", "LANG", "PATH", "TERM", "TZ"]);
+    // (ARCHIFY_*: the built-in Archify skill's own settings, src/archify.ts archifyEnv)
+    expect(names.trim().split(" ").filter((n) => n !== "PWD" && n !== "SHLVL" && n !== "_" && !n.startsWith("ARCHIFY_")).sort()).toEqual(["EXTRA_VAR", "HOME", "LANG", "PATH", "TERM", "TZ"]);
     expect(home).toBe(SCRATCH_HOME);
     expect(file).toBe("hi");
     expect(readFileSync(join(P, "made.txt"), "utf8")).toBe("new\n");

@@ -26,6 +26,7 @@
  *   pip 44 (src/pip.ts, Stage 3.3h; on by default).
  *   spend 45 (src/spend.ts, Stage 3.4g; on by default).
  *   mcp 47 (src/mcp/manager.ts, Stage 3.7b; default off).
+ *   archify 48 (src/archify.ts, Stage 3.8n; on by default).
  * A feature that must act at once when its switch changes (not only at its next read: memory installs or removes its
  * tool) registers onChange(fn) on the settings (Stage 3.1b).
  *

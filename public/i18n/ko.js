@@ -567,6 +567,8 @@
     // dialogs and every MCP error code (src/mcp/types.ts MCP_ERRORS)
     "ext.mcp.title": "MCP 서버",
     "ext.mcp.desc": "설정 > MCP에서 추가하고 승인한 MCP 서버의 도구를 세션이 씁니다. stdio 서버는 샌드박스 밖 이 컴퓨터에서 사용자 권한으로 실행되고, 원격 서버에는 이 서버가 직접 연결합니다. 끄면 MCP 서버를 실행하지 않고 MCP 도구도 주지 않습니다(목록은 계속 고칠 수 있어요).",
+    "ext.archify.title": "Archify 다이어그램",
+    "ext.archify.desc": "세션이 내장 Archify 스킬(MIT)로 검증된 탐색형 HTML 다이어그램(아키텍처, 워크플로, 시퀀스, ERD 등)과 한 페이지 설명서를 만듭니다. 시스템 프롬프트와 /skill:archify로 제공되고, 샌드박스 안에서 돌며 브라우저 검사에는 이 컴퓨터의 Chrome을 씁니다. 끄면 스킬을 제공하지 않습니다.",
     "settings.mcp": "MCP", // SHORT
     "mcp.open": "MCP 서버",
     "mcp.title": "MCP 서버",

@@ -545,6 +545,8 @@
     // dialogs and every MCP error code (src/mcp/types.ts MCP_ERRORS)
     "ext.mcp.title": "MCP サーバー",
     "ext.mcp.desc": "設定 > MCP で追加して承認した MCP サーバーのツールをセッションが使います。stdio サーバーはサンドボックスの外、このマシン上でユーザーの権限で動き、リモートサーバーにはこのサーバーが直接接続します。オフ: MCP サーバーは動かず、MCP ツールも提供されません(一覧は編集できます)。",
+    "ext.archify.title": "Archify ダイアグラム",
+    "ext.archify.desc": "内蔵の Archify スキル (MIT) で、セッションが検証済みの探索できる HTML ダイアグラム (アーキテクチャ、ワークフロー、シーケンス、ERD など) と 1 ページの解説を作ります。システムプロンプトと /skill:archify で提供され、サンドボックス内で動き、ブラウザーチェックにはこのマシンの Chrome を使います。オフ: スキルは提供されません。",
     "settings.mcp": "MCP", // SHORT
     "mcp.open": "MCP サーバー",
     "mcp.title": "MCP サーバー",

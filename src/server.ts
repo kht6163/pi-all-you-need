@@ -15,6 +15,7 @@ import { ModelsError } from "@earendil-works/pi-ai/models";
 import { FileCredentialStore, LoginError } from "./credentials.ts";
 import { LoginFlows } from "./login-flow.ts";
 import { preferredDefault, ProviderDirectory } from "./registry.ts";
+import { archifySkills } from "./archify.ts";
 import { Auth } from "./auth.ts";
 import { acquireLock } from "./lock.ts";
 import { RESTART_CODE } from "./supervise.ts";
@@ -445,7 +446,8 @@ export async function serve(opts: ServeOptions) {
   let migrated!: () => void;
   const ready = new Promise<void>((r) => { migrated = r; });
   // Prompt templates and skills (src/prompts.ts, Stage 2.5e): the session folder's and $PIAYN_HOME's prompts/ and skills/
-  const commands = createCommandSources(paths.root);
+  // (+ the built-in Archify skill while its switch is on, src/archify.ts; `extensions` is set below, before any find)
+  const commands = createCommandSources(paths.root, () => archifySkills((id) => extensions.isEnabled(id)));
   /**
    * A session's goal check (Stage 2.5j, goals.ts): `bash -c` in its project's sandbox and folder (its worktree if any),
    * the project's network as the agent's own bash has it (a check that passes there must not fail here for want of it),

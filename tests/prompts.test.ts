@@ -231,6 +231,8 @@ describe("templates and skills over HTTP", () => {
       { name: "review", kind: "template", description: "Review a file [REDACTED]", argumentHint: "<file>", source: "project" },
       { name: "skill:fixer", kind: "skill", description: "Fix things", source: "project" },
       { name: "skill:quiet", kind: "skill", description: "Only by command", source: "project" },
+      // the built-in Archify skill (src/archify.ts, its switch on by default): after the project's, before the global ones
+      { name: "skill:archify", kind: "skill", description: expect.stringContaining("Create validated architecture"), source: "builtin" },
       { name: "skill:globby", kind: "skill", description: "A global skill", source: "global" },
     ]);
     expect(r.t).not.toContain(SECRET);
