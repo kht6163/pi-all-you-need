@@ -9,6 +9,7 @@ import { CodingTools, type ImageProcessor } from "@earendil-works/pi-durable/too
 import { createNodePhotonImages } from "@earendil-works/pi-durable/images/node";
 import { ARCHIFY_ID } from "./archify.ts";
 import { ARCHIFY_TOOL, archifyCall, createArchifyTool, type ArchifyToolDeps } from "./archify-tool.ts";
+import { createLspTools, LSP_EXTENSION, type LspToolDeps } from "./lsp/tool.ts";
 import { createSafeBashTool } from "./bash-tool.ts";
 import { callPath, CODEMODE_TOOL_NAME, codemodeCalls, countNested, createCodemodeRuntime, fixCodemodeResult, forgetNested, lockedTool, MAX_NESTED_CALLS, resolveCodeMode, type CodeMode, type CodemodeRuntime, type EffectiveCodeMode } from "./codemode.ts";
 import { transcriptMarkdown } from "./export.ts";
@@ -272,6 +273,11 @@ export type AgentOptions = {
    * archify tool (Stage 3.8r: the tool alone knows it; no prompt section names it, D158). Absent (tests): no tool.
    */
   archifyJail?: ArchifyToolDeps["jail"];
+  /**
+   * The projects' language servers (Stage 3.9p, D176, src/lsp/): the lsp and lsp_rename tools while the lsp switch is
+   * on, and the errors a write / edit added appended to its result. Absent (tests): neither.
+   */
+  lsp?: LspToolDeps;
   /**
    * A project's agent definitions, its own then the global ones it does not shadow (Stage 3.9l, D174,
    * src/agent-defs.ts AgentDefs.effective): the agent_defs section names them, subagent spawn / team start take
@@ -977,12 +983,27 @@ export async function openAgent(opts: AgentOptions) {
   // hook only notes it; its sendMessage opens the gate once the message is admitted (mcpPersonNoted, there).
   toolGuards.register("mcp_turn", { order: 37, reason: "unattended turn", check: (call, meta) => mcpTools?.turnBlock(memoryProject(meta) ?? "", String(call?.name), gateOf(meta)) });
   if (mcpTools) onPersonMessage((cid) => { mcpPersonNoted.add(String(cid)); });
+  // The language servers' tools (Stage 3.9p, D176): created once; installed while the lsp switch is on (below). A write
+  // or an edit that worked gets the errors it added to its file appended (src/lsp/tool.ts afterEdit), inside its lock.
+  const lspTools = opts.lsp ? createLspTools(opts.lsp) : undefined;
+  function withLspCheck<T extends { name: string; execute: (...a: any[]) => any }>(tool: T): T {
+    if (!lspTools) return tool;
+    return {
+      ...tool,
+      execute: async (args: any, api: any, c: any) => {
+        const res = await tool.execute(args, api, c);
+        if (res?.isError || !Array.isArray(res?.output) || !ext.isEnabled(LSP_EXTENSION)) return res;
+        const note = await lspTools.afterEdit(api, callPath(tool.name, args)?.path, c?.abortSignal).catch(() => undefined);
+        return note ? { ...res, output: [...res.output, { type: "text", text: `\n\n${note}` }] } : res;
+      },
+    };
+  }
   const piayn = defineExtension({
     name: "piayn",
     tasks: [scheduleTask as any, queueMove.task as any],
     // Same names: they replace CodingTools' tools. Each runs behind the session's read/write lock (codemode.ts): a
     // script's nested calls may run in parallel, and bash / write / edit must never race another tool (read is shared).
-    tools: [lockedTool(ct.get("read"), "shared"), lockedTool(ct.get("write"), "exclusive"), lockedTool(ct.get("edit"), "exclusive"),
+    tools: [lockedTool(ct.get("read"), "shared"), lockedTool(withLspCheck(ct.get("write")), "exclusive"), lockedTool(withLspCheck(ct.get("edit")), "exclusive"),
       lockedTool(createSafeBashTool({ spillDir: opts.spillDir }) as any, "exclusive")],
     hooks: [hook(ToolTask, {
       // A tool call whose arguments held an exact known secret (write/edit content, oldText/newText, a bash command, a
@@ -1058,6 +1079,11 @@ export async function openAgent(opts: AgentOptions) {
   const syncArchifyTool = () => { if (!archifyExt) return; if (ext.isEnabled(ARCHIFY_ID)) registry.install(archifyExt); else registry.uninstall(archifyExt); };
   syncArchifyTool();
   ext.onChange?.((v) => { if (v.id === ARCHIFY_ID) syncArchifyTool(); });
+  /** The language servers' tools (Stage 3.9p) follow the lsp switch the same way. */
+  const lspExt = lspTools ? defineExtension({ name: "piayn-lsp", tools: [lockedTool(lspTools.lsp as any, "shared"), lockedTool(lspTools.rename as any, "exclusive")] }) : undefined;
+  const syncLspTool = () => { if (!lspExt) return; if (ext.isEnabled(LSP_EXTENSION)) registry.install(lspExt); else registry.uninstall(lspExt); };
+  syncLspTool();
+  ext.onChange?.((v) => { if (v.id === LSP_EXTENSION) syncLspTool(); });
   /** The team tool the same way (Stage 3.3g; no tasks: a message is sent by the call itself). */
   const syncTeamTool = () => { if (opts.teams && ext.isEnabled(TEAMS_EXTENSION)) registry.install(teams.toolExtension); else registry.uninstall(teams.toolExtension); };
   syncTeamTool();
@@ -1074,6 +1100,7 @@ export async function openAgent(opts: AgentOptions) {
     ...(prWatch ? [prWatch.toolExtension] : []),
     ...(opts.teams ? [teams.toolExtension] : []),
     ...(archifyExt ? [archifyExt] : []),
+    ...(lspExt ? [lspExt] : []),
     ...(opts.extraExtensions ?? []),
   ];
   const harness = await Harness.open(await openNodeSqliteStorage(opts.dbPath), {

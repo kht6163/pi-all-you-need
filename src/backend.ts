@@ -5,7 +5,7 @@
 // host. Code that works on a project's files takes a ProjectBackend, never a sandbox or a host path check of its own, so
 // a remote project goes through the same lines. Types only here, plus Backends (the one place a project gets its backend).
 import { ProjectError, type Project } from "./projects.ts";
-import type { ProjectSandboxes, RunOptions, RunResult } from "./project-sandbox.ts";
+import type { LongProc, ProjectSandboxes, RunOptions, RunResult } from "./project-sandbox.ts";
 import type { SandboxFs } from "./sandbox.ts";
 import type { PathFlavor } from "./path-flavor.ts";
 
@@ -51,6 +51,17 @@ export interface ProjectBackend {
   readonly path?: PathFlavor;
   shell?(command: string): string[];
   batch?: RemoteBatch;
+  /**
+   * A long-lived process in the project's folder with piped stdio (Stage 3.9p: a language server; local: the sandbox,
+   * src/project-sandbox.ts spawnLong; an SSH host: the run mode, Stage 3.9q). Absent: the backend has none.
+   */
+  spawn?(argv: readonly string[], opts?: { cwd?: string; env?: Record<string, string> }): Promise<LongProc>;
+  /**
+   * Where the language servers piayn ships are for this backend's processes (Stage 3.9p, src/lsp/bundle.ts): the
+   * runtime that runs them and the folder holding the packages (local: the sandbox's bun and LSP_MOUNT; an SSH host:
+   * its helper's runtime and the installed archive, made on the first call). Absent: no shipped servers there.
+   */
+  lspHost?(): Promise<{ runtime: string; bundle: string; env?: Record<string, string> }>;
 }
 /** What replaces the server's bash scripts on a remote project's host (src/ssh/remote-fs.ts copyNew / appendExclude / countNew). */
 export type RemoteBatch = {

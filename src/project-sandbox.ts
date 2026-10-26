@@ -10,6 +10,7 @@ import { chmodSync, closeSync, existsSync, fchmodSync, lstatSync, mkdirSync, ope
 import { dirname, isAbsolute, join, relative } from "node:path";
 import type { Subprocess } from "bun";
 import { BackendError, type Located, type PathKind, type ProjectBackend } from "./backend.ts";
+import { LSP_MOUNT } from "./lsp/bundle.ts";
 import { bwrapPath, commandBwrapArgs, cwdInside, FS_CALL_TIMEOUT_MS, FS_HELPER_MAX, HelperBudget, SandboxFs, SCRATCH_HOME, sandboxShellScript, toolEnv, workspaceConfiner, writeSandboxFiles, type SandboxLayout, type SandboxNet } from "./sandbox.ts";
 
 /** host: an SSH remote project's (Stage 3.9b3): it has no sandbox here, get() refuses it (its path is another machine's). */
@@ -52,6 +53,8 @@ function localSandbox(root: string, parts: Pick<ProjectSandbox, "layout" | "shel
     pathKind: localPathKind,
     repoAbove: () => localRepoAbove(root),
     realpath: async (p) => { try { return realpathSync(p); } catch { return undefined; } },
+    spawn: (argv, opts) => spawnLong(sb, argv, opts),
+    lspHost: async () => ({ runtime: "/usr/local/bin/bun", bundle: LSP_MOUNT }),
   };
   return sb;
 }
@@ -366,6 +369,54 @@ export async function run(sb: ProjectSandbox, argv: readonly string[], opts: Run
     sb.running.delete(kill);
     if (sink !== undefined) { try { closeSync(sink); } catch {} }
   }
+}
+
+/**
+ * A long-lived process in the project's sandbox with its stdin, stdout and stderr as pipes (Stage 3.9p: a language
+ * server, src/lsp/manager.ts): the layout run() uses (the root read-write, the scratch HOME, entry.sh, the allowlisted
+ * environment plus `env`), never the network, argv exec'd as it is. It runs until kill(), the sandbox stopping
+ * (ProjectSandboxes release / stop: it is one of sb.running) or its own exit; `exited` answers the exit status (null:
+ * killed). `pid` is the outer bwrap's (the process tree a monitor reads). RAW output: mask before showing it.
+ */
+export type LongProc = {
+  pid?: number;
+  write(bytes: Uint8Array): void;
+  end(): void;
+  stdout: ReadableStream<Uint8Array>;
+  stderr: ReadableStream<Uint8Array>;
+  exited: Promise<number | null>;
+  kill(): void;
+};
+export async function spawnLong(sb: ProjectSandbox, argv: readonly string[], opts: { cwd?: string; env?: Record<string, string> } = {}): Promise<LongProc> {
+  if (!Array.isArray(argv) || argv.length === 0 || argv.some((a) => typeof a !== "string" || hasNul(a)) || argv[0] === "" || argv[0]!.startsWith("-") || argv[0]!.includes("=")) throw new Error("invalid argv");
+  const extraEnv = Object.entries(opts.env ?? {});
+  for (const [k, v] of extraEnv) if (!ENV_NAME.test(k) || typeof v !== "string" || hasNul(v)) throw new Error(`invalid environment variable: ${k}`);
+  const l = sb.layout;
+  const { rootReal, safe } = workspaceConfiner(l.workspace, { tilde: false });
+  const real = opts.cwd === undefined ? rootReal : await safe(opts.cwd);
+  let isDir = false;
+  try { isDir = statSync(real).isDirectory(); } catch {}
+  if (!isDir) throw new Error(`not a folder in the project: ${opts.cwd}`);
+  const rel = relative(rootReal, real);
+  const cwd = rel ? join(l.workspace, rel) : l.workspace;
+  const layout: SandboxLayout = { ...l, net: "off", proxySocket: undefined };
+  const env = extraEnv.length ? ["/usr/bin/env", ...extraEnv.map(([k, v]) => `${k}=${v}`)] : [];
+  const cmd = ["/usr/bin/env", "-i", bwrapPath(), ...commandBwrapArgs(l.runDir, layout, cwd), "/bin/bash", "/run/piayn/entry.sh", "-c", 'exec "$@"', "piayn-long", ...env, ...argv];
+  const proc = Bun.spawn(cmd, { stdin: "pipe", stdout: "pipe", stderr: "pipe", env: toolEnv(sb.homePath) });
+  let killed = false;
+  const kill = () => { if (killed) return; killed = true; killSandbox(proc); };
+  sb.running.add(kill);
+  const exited = proc.exited.then((c) => { sb.running.delete(kill); return killed ? null : c; });
+  const stdin = proc.stdin as import("bun").FileSink;
+  return {
+    pid: proc.pid,
+    write: (b) => { stdin.write(b); stdin.flush(); },
+    end: () => { try { stdin.end(); } catch {} },
+    stdout: proc.stdout as ReadableStream<Uint8Array>,
+    stderr: proc.stderr as ReadableStream<Uint8Array>,
+    exited,
+    kill,
+  };
 }
 
 /**

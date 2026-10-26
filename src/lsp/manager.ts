@@ -1,0 +1,386 @@
+// The language servers of the projects (Stage 3.9p, D176; the wiki's LSP design page §2, §7): one server per
+// (project, language server), shared by every session of the project and every worktree of it (the owner's choice,
+// 2026-10-26): a worktree is one more workspace folder of that server (workspace/didChangeWorkspaceFolders), added the
+// first time a session working there uses it and removed only when the last such session is deleted. A server is never
+// stopped for memory or idleness (the owner's choice): Settings > LSP shows each one's state, memory and folders and
+// can restart or stop it; a stopped or crashed one starts again on its next use (a crash backs off: 2, 4, … 60 s).
+// A server starts where the project's files are, through its backend (src/backend.ts spawn / lspHost): a local
+// project's in its sandbox (no network), an SSH remote project's on its host (Stage 3.9q). Documents are synced by
+// content: before each use the file is read through the backend's file helper and opened, or changed when its text
+// differs from what the server has (so edits by bash, by the user or by another session are seen); diagnostics are the
+// server's textDocument/publishDiagnostics, kept per document.
+import { createHash } from "node:crypto";
+import { readdirSync, readFileSync } from "node:fs";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import type { ProjectBackend } from "../backend.ts";
+import { maskAll } from "../mask.ts";
+import type { LongProc } from "../project-sandbox.ts";
+import { lspPackage, LSP_PACKAGES } from "./bundle.ts";
+import { LspClient, LspError } from "./client.ts";
+import { serverFor, type LspServerDef, type LspServerId } from "./servers.ts";
+
+/** A project as the manager needs it. */
+export type LspProject = { id: string; name?: string; path: string; host?: string };
+/** Where a session works: its project, the project's backend and the session's folder (the root or its worktree). */
+export type LspTarget = { project: LspProject; backend: ProjectBackend; folder: string; session: string };
+
+export type LspState = "starting" | "running" | "stopped" | "failed" | "unavailable";
+export type LspStatus = {
+  key: string; projectId: string; projectName: string; host?: string; serverId: LspServerId; server: string; version?: string;
+  state: LspState; pid?: number; memoryMB?: number; startedAt?: number; restarts: number; folders: string[]; openDocs: number;
+  typescript?: "project" | "shipped"; lastError?: string; stderr?: string;
+};
+
+/** How long initialize may take (a big workspace: rust-analyzer, tsserver on a large repository). */
+const INIT_TIMEOUT_MS = 120_000;
+const STDERR_KEEP = 8192;
+/** An unavailable server (not found, nothing shipped) is tried again after this long. */
+const UNAVAILABLE_RETRY_MS = 5 * 60_000;
+/** A crashed server's next start waits 2^n s (n: crashes in a row), at most this long. */
+const MAX_BACKOFF_MS = 60_000;
+
+export const fileUri = (p: string) => pathToFileURL(p).href;
+export const uriPath = (u: string): string | undefined => { try { return u.startsWith("file:") ? fileURLToPath(u) : undefined; } catch { return undefined; } };
+const sha = (s: string) => createHash("sha1").update(s).digest("hex");
+
+type Doc = { version: number; hash: string; text: string };
+type Diags = { seq: number; diags: any[] };
+
+export class LspInstance {
+  state: LspState = "stopped";
+  proc: LongProc | undefined;
+  client: LspClient | undefined;
+  private starting: Promise<void> | undefined;
+  /** absolute folder -> the sessions that work there (the root has none: always a folder) */
+  readonly folders = new Map<string, Set<string>>();
+  readonly docs = new Map<string, Doc>();
+  readonly diags = new Map<string, Diags>();
+  private publishSeq = 0;
+  private waiters = new Set<() => void>();
+  private chain: Promise<unknown> = Promise.resolve();
+  startedAt: number | undefined;
+  restarts = 0;
+  crashes = 0;
+  failedAt = 0;
+  lastError: string | undefined;
+  stderrTail = "";
+  version: string | undefined;
+  typescript: "project" | "shipped" | undefined;
+  private stopping = false;
+
+  constructor(readonly key: string, public project: LspProject, public backend: ProjectBackend, readonly def: LspServerDef, private log: (l: string) => void) {
+    this.folders.set(project.path, new Set());
+  }
+
+  /** The server running (started, or started again after a stop or a crash); throws LspError when it cannot be. */
+  async ready(): Promise<LspClient> {
+    if (this.state === "running" && this.client && !this.client.closed) return this.client;
+    if (this.starting) { await this.starting; return this.ready(); }
+    const now = Date.now();
+    if (this.state === "unavailable" && now - this.failedAt < UNAVAILABLE_RETRY_MS) throw new LspError("unavailable", this.lastError ?? `${this.def.name} is not available`);
+    if (this.state === "failed") {
+      const wait = Math.min(MAX_BACKOFF_MS, 1000 * 2 ** Math.min(this.crashes, 6)) - (now - this.failedAt);
+      if (wait > 0) throw new LspError("restarting", `${this.def.name} stopped (${this.lastError ?? "crashed"}); it starts again in ${Math.ceil(wait / 1000)} s`);
+    }
+    this.starting = this.start().finally(() => { this.starting = undefined; });
+    await this.starting;
+    if (this.state !== "running" || !this.client) throw new LspError(this.state === "unavailable" ? "unavailable" : "failed", this.lastError ?? `${this.def.name} did not start`);
+    return this.client;
+  }
+
+  private async start(): Promise<void> {
+    this.state = "starting";
+    this.lastError = undefined;
+    this.stderrTail = "";
+    this.docs.clear(); this.diags.clear();
+    const b = this.backend, root = this.project.path;
+    let host: { runtime: string; bundle: string; env?: Record<string, string> } = { runtime: "", bundle: "" };
+    if (this.def.bundled) {
+      if (!b.lspHost) return this.unavailable(`${this.def.name} is not available for this project`);
+      if (b.kind === "local" && LSP_PACKAGES.some((n) => !lspPackage(n))) return this.unavailable(`${this.def.name} is not installed with piayn (run bun install in piayn's folder)`);
+      try { host = await b.lspHost(); } catch (e: any) { return this.unavailable(`${this.def.name}: ${String(e?.message ?? e).slice(0, 300)}`); }
+    }
+    if (!b.spawn) return this.unavailable(`${this.def.name} cannot run for this project`);
+    let projectTs: string | undefined;
+    if (this.def.id === "typescript") {
+      const lib = `${root}/node_modules/typescript/lib`;
+      projectTs = (await b.pathKind(`${lib}/tsserver.js`, { follow: true }).catch(() => "missing")) === "file" ? lib : undefined;
+      this.typescript = projectTs ? "project" : "shipped";
+    }
+    const { argv, init } = this.def.start({ runtime: host.runtime, bundle: host.bundle, projectTs });
+    let proc: LongProc;
+    try { proc = await b.spawn(argv, { cwd: root, env: { ...(host.env ?? {}), LANG: "C.UTF-8", LC_ALL: "C.UTF-8" } }); }
+    catch (e: any) { return this.fail(`could not start: ${String(e?.message ?? e).slice(0, 300)}`); }
+    this.proc = proc;
+    this.startedAt = Date.now();
+    this.stopping = false;
+    const client = new LspClient({ write: (x) => proc.write(x), end: () => proc.end() }, {
+      onNotify: (m, p) => this.notified(m, p),
+      onRequest: (m, p) => this.serverRequest(m, p),
+      onBroken: (why) => { this.lastError = `protocol error: ${why}`; proc.kill(); },
+    });
+    this.client = client;
+    void (async () => { try { for await (const c of proc.stdout as any) client.data(c); } catch {} })();
+    void (async () => {
+      const dec = new TextDecoder();
+      try { for await (const c of proc.stderr as any) this.stderrTail = (this.stderrTail + dec.decode(c, { stream: true })).slice(-STDERR_KEEP); } catch {}
+    })();
+    void proc.exited.then((code) => this.exited(proc, code));
+    try {
+      const folders = [...this.folders.keys()].map((f) => ({ uri: fileUri(f), name: f }));
+      const res: any = await client.request("initialize", {
+        processId: null, clientInfo: { name: "piayn" }, locale: "en",
+        rootUri: fileUri(root), rootPath: root, workspaceFolders: folders,
+        initializationOptions: init,
+        capabilities: {
+          general: { positionEncodings: ["utf-16"] },
+          workspace: { workspaceFolders: true, configuration: true, symbol: {}, workspaceEdit: { documentChanges: true }, didChangeWatchedFiles: { dynamicRegistration: false } },
+          textDocument: {
+            synchronization: { didSave: false, willSave: false },
+            publishDiagnostics: { relatedInformation: false, versionSupport: false },
+            definition: {}, implementation: {}, references: {}, rename: { prepareSupport: false },
+            hover: { contentFormat: ["plaintext", "markdown"] },
+            documentSymbol: { hierarchicalDocumentSymbolSupport: true },
+          },
+          window: { workDoneProgress: false },
+        },
+      }, INIT_TIMEOUT_MS);
+      client.notify("initialized", {});
+      this.version = [res?.serverInfo?.name, res?.serverInfo?.version].filter(Boolean).join(" ") || undefined;
+      if (this.proc !== proc) return; // (stopped meanwhile)
+      this.state = "running";
+      this.log(`lsp: ${this.def.name} started for project ${this.project.id}${this.typescript ? ` (typescript: ${this.typescript})` : ""}`);
+    } catch (e: any) {
+      if (this.proc === proc) {
+        this.lastError ??= `initialize failed: ${String(e?.message ?? e).slice(0, 300)}`;
+        proc.kill();
+        await proc.exited.catch(() => null);
+      }
+    }
+  }
+
+  private unavailable(why: string): void {
+    this.state = "unavailable"; this.lastError = why; this.failedAt = Date.now();
+  }
+  private fail(why: string): void {
+    this.state = "failed"; this.lastError = why; this.failedAt = Date.now(); this.crashes++;
+  }
+  private exited(proc: LongProc, code: number | null): void {
+    if (this.proc !== proc) return;
+    this.client?.close(`${this.def.name} exited`);
+    this.proc = undefined;
+    this.wake();
+    if (this.stopping) { this.state = "stopped"; this.stopping = false; return; }
+    const tail = maskAll(this.stderrTail.trim().split("\n").slice(-1)[0] ?? "").slice(0, 300);
+    if (code === 127) { this.unavailable(`${commandName(this.def)} was not found where the project is${tail ? `: ${tail}` : ""}`); return; }
+    const ran = this.startedAt ? Date.now() - this.startedAt : 0;
+    this.fail(this.lastError ?? `exited${code === null ? " (killed)" : ` with code ${code}`}${tail ? `: ${tail}` : ""}`);
+    if (ran > 5 * 60_000) this.crashes = 1; // a long run before the crash: start again soon
+    this.restarts++;
+    this.log(`lsp: ${this.def.name} of project ${this.project.id} stopped: ${this.lastError}`);
+  }
+
+  /** Stops the server (a person's Stop, a removed project, the server's stop); the next use starts it again. */
+  async stop(): Promise<void> {
+    const proc = this.proc, client = this.client;
+    if (!proc) { if (this.state !== "unavailable") this.state = "stopped"; return; }
+    this.stopping = true;
+    if (client && !client.closed && this.state === "running") {
+      try { await client.request("shutdown", null, 3000); client.notify("exit", null); } catch {}
+    }
+    const t = setTimeout(() => proc.kill(), 2000);
+    await proc.exited.catch(() => null);
+    clearTimeout(t);
+  }
+  /** A person's Restart: stop, then start now (the backoff and an unavailable mark are cleared). */
+  async restart(): Promise<void> {
+    await this.stop();
+    this.crashes = 0; this.failedAt = 0;
+    if (this.state === "unavailable") this.state = "stopped";
+    this.restarts++;
+    await this.ready().catch(() => undefined);
+  }
+
+  /** A folder of the project (the root or a worktree) the session works in; added to a running server at once. */
+  addFolder(folder: string, session: string): void {
+    const users = this.folders.get(folder);
+    if (users) { if (folder !== this.project.path) users.add(session); return; }
+    this.folders.set(folder, new Set([session]));
+    if (this.state === "running") this.client?.notify("workspace/didChangeWorkspaceFolders", { event: { added: [{ uri: fileUri(folder), name: folder }], removed: [] } });
+  }
+  /** A deleted session: the folders only it worked in are removed (their open documents closed). */
+  dropSession(session: string): void {
+    for (const [folder, users] of [...this.folders]) {
+      if (folder === this.project.path || !users.delete(session) || users.size) continue;
+      this.folders.delete(folder);
+      if (this.state !== "running") continue;
+      for (const uri of [...this.docs.keys()]) {
+        const p = uriPath(uri);
+        if (p && (p === folder || p.startsWith(folder + "/"))) { this.client?.notify("textDocument/didClose", { textDocument: { uri } }); this.docs.delete(uri); this.diags.delete(uri); }
+      }
+      this.client?.notify("workspace/didChangeWorkspaceFolders", { event: { added: [], removed: [{ uri: fileUri(folder), name: folder }] } });
+    }
+  }
+
+  /**
+   * The document at an absolute path (inside the project) as the server should have it: read through the backend's
+   * file helper, opened or changed when it differs. `seq`: the publish counter before a change (a diagnostics wait
+   * takes only a publish after it); `changed`: whether anything was sent.
+   */
+  sync(path: string, languageId: string): Promise<{ uri: string; text: string; seq: number; changed: boolean }> {
+    const run = this.chain.then(async () => {
+      const client = await this.ready();
+      const r: any = await this.backend.fs.call("readTextFile", [path]);
+      if (!r?.ok) throw new LspError("read_failed", `cannot read ${path}: ${String(r?.error?.message ?? r?.error?.code ?? "error")}`);
+      const text = String(r.value), hash = sha(text), uri = fileUri(path);
+      const seq = this.publishSeq;
+      const doc = this.docs.get(uri);
+      if (!doc) {
+        this.docs.set(uri, { version: 1, hash, text });
+        client.notify("textDocument/didOpen", { textDocument: { uri, languageId, version: 1, text } });
+        return { uri, text, seq, changed: true };
+      }
+      if (doc.hash === hash) return { uri, text, seq, changed: false };
+      doc.version++; doc.hash = hash; doc.text = text;
+      client.notify("textDocument/didChange", { textDocument: { uri, version: doc.version }, contentChanges: [{ text }] });
+      return { uri, text, seq, changed: true };
+    });
+    this.chain = run.catch(() => undefined);
+    return run;
+  }
+
+  /** The document's diagnostics published after `seq`, waiting at most `ms` (then the newest known, or undefined). */
+  async diagnostics(uri: string, seq: number, ms: number, signal?: AbortSignal): Promise<any[] | undefined> {
+    const until = Date.now() + ms;
+    for (;;) {
+      const d = this.diags.get(uri);
+      if (d && d.seq > seq) {
+        // a server may publish twice (syntax, then semantic): a short settle for a second one
+        await this.waitPublish(Math.min(250, Math.max(0, until - Date.now())), signal);
+        return this.diags.get(uri)?.diags ?? d.diags;
+      }
+      const left = until - Date.now();
+      if (left <= 0 || signal?.aborted || this.state !== "running") return d?.diags;
+      await this.waitPublish(left, signal);
+    }
+  }
+  /** Whether diagnostics were ever published for the document since the server started. */
+  known(uri: string): any[] | undefined { return this.diags.get(uri)?.diags; }
+
+  private waitPublish(ms: number, signal?: AbortSignal): Promise<void> {
+    return new Promise((r) => {
+      const done = () => { clearTimeout(t); this.waiters.delete(done); signal?.removeEventListener("abort", done); r(); };
+      const t = setTimeout(done, ms);
+      this.waiters.add(done);
+      signal?.addEventListener("abort", done);
+    });
+  }
+  private wake(): void { for (const w of [...this.waiters]) w(); }
+
+  private notified(method: string, params: any): void {
+    if (method === "textDocument/publishDiagnostics" && typeof params?.uri === "string") {
+      this.diags.set(params.uri, { seq: ++this.publishSeq, diags: Array.isArray(params.diagnostics) ? params.diagnostics : [] });
+      this.wake();
+    }
+  }
+  /** What a minimal client answers to a server's requests. */
+  private serverRequest(method: string, params: any): unknown {
+    if (method === "workspace/configuration") return (Array.isArray(params?.items) ? params.items : []).map(() => null);
+    if (method === "workspace/workspaceFolders") return [...this.folders.keys()].map((f) => ({ uri: fileUri(f), name: f }));
+    if (method === "client/registerCapability" || method === "client/unregisterCapability" || method === "window/workDoneProgress/create") return null;
+    if (method === "window/showMessageRequest") return null;
+    if (method === "workspace/applyEdit") return { applied: false, failureReason: "piayn applies edits itself (lsp_rename)" };
+    throw new Error(`unsupported: ${method}`);
+  }
+
+  /** A request to the running server (started if needed). */
+  async request<T = any>(method: string, params: unknown, ms?: number, signal?: AbortSignal): Promise<T> {
+    const client = await this.ready();
+    return client.request<T>(method, params, ms, signal);
+  }
+
+  status(): LspStatus {
+    return {
+      key: this.key, projectId: this.project.id, projectName: this.project.name ?? this.project.id, ...(this.project.host ? { host: this.project.host } : {}),
+      serverId: this.def.id, server: this.def.name, ...(this.version ? { version: this.version } : {}), state: this.state,
+      ...(this.proc?.pid !== undefined && this.state !== "stopped" ? { pid: this.proc.pid } : {}),
+      ...(this.startedAt && this.proc ? { startedAt: this.startedAt } : {}),
+      restarts: this.restarts, folders: [...this.folders.keys()], openDocs: this.docs.size,
+      ...(this.typescript ? { typescript: this.typescript } : {}),
+      ...(this.lastError ? { lastError: maskAll(this.lastError) } : {}),
+      ...(this.stderrTail.trim() ? { stderr: maskAll(this.stderrTail.slice(-2000)) } : {}),
+    };
+  }
+}
+
+/** The command a "not found" names: a shipped server's name, else its argv[0]. */
+const commandName = (d: LspServerDef) => d.bundled ? d.name : d.start({ runtime: "", bundle: "" }).argv[0]!;
+
+export type LspManagerOptions = {
+  log: (l: string) => void;
+  /** The lsp switch (Settings > Extensions). */
+  enabled: () => boolean;
+};
+
+export class LspManager {
+  private insts = new Map<string, LspInstance>();
+  constructor(private o: LspManagerOptions) {}
+
+  get enabled(): boolean { return this.o.enabled(); }
+
+  /** The instance serving a path of the target's project (created stopped; the session's folder recorded), or why none. */
+  forPath(t: LspTarget, path: string): { inst: LspInstance; languageId: string } | { why: string } {
+    const s = serverFor(path);
+    if (!s) return { why: `no language server for ${path.split("/").pop()} (piayn has TypeScript / JavaScript, Python and Rust)` };
+    return { inst: this.instance(t, s.def), languageId: s.languageId };
+  }
+  /** The instance of a server for the target's project, without starting it. */
+  instance(t: LspTarget, def: LspServerDef): LspInstance {
+    const key = `${t.project.id}:${def.id}`;
+    let inst = this.insts.get(key);
+    if (inst && (inst.project.path !== t.project.path || inst.project.host !== t.project.host)) { void inst.stop(); this.insts.delete(key); inst = undefined; }
+    if (!inst) { inst = new LspInstance(key, t.project, t.backend, def, this.o.log); this.insts.set(key, inst); }
+    inst.backend = t.backend;
+    if (t.project.name) inst.project = { ...inst.project, name: t.project.name };
+    inst.addFolder(t.folder, t.session);
+    return inst;
+  }
+  get(key: string): LspInstance | undefined { return this.insts.get(key); }
+  /** A deleted session: its worktree folders leave the servers (when no other session works there). */
+  dropSession(session: string): void { for (const i of this.insts.values()) i.dropSession(session); }
+  /** A removed project: its servers stop and go. */
+  async release(projectId: string): Promise<void> {
+    for (const [k, i] of [...this.insts]) if (i.project.id === projectId) { this.insts.delete(k); await i.stop(); }
+  }
+  /** The switch turned off, or the server stopping: every server stops (they start again on use while the switch is on). */
+  async stopAll(): Promise<void> { await Promise.all([...this.insts.values()].map((i) => i.stop())); }
+
+  /** Settings > LSP: every server, with its memory (a local one's process tree, read from /proc). */
+  list(): LspStatus[] {
+    return [...this.insts.values()].map((i) => {
+      const s = i.status();
+      if (s.pid !== undefined && i.backend.kind === "local") s.memoryMB = treeRssMB(s.pid);
+      return s;
+    });
+  }
+}
+
+/** The resident memory of a process and its descendants (MB), from /proc; undefined when it cannot be read. */
+export function treeRssMB(pid: number): number | undefined {
+  const seen = new Set<number>();
+  const walk = (p: number) => {
+    if (seen.has(p)) return;
+    seen.add(p);
+    let tasks: string[] = [];
+    try { tasks = readdirSync(`/proc/${p}/task`); } catch { return; }
+    for (const t of tasks) {
+      try { for (const c of readFileSync(`/proc/${p}/task/${t}/children`, "utf8").split(" ")) if (/^\d+$/.test(c)) walk(Number(c)); } catch {}
+    }
+  };
+  walk(pid);
+  let kb = 0, any = false;
+  for (const p of seen) {
+    try { const m = /VmRSS:\s+(\d+)/.exec(readFileSync(`/proc/${p}/status`, "utf8")); if (m) { kb += Number(m[1]); any = true; } } catch {}
+  }
+  return any ? Math.round(kb / 1024) : undefined;
+}

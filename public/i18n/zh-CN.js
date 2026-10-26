@@ -718,6 +718,8 @@
     "ext.mcp.desc": "会话可以使用你在 设置 > MCP 中添加并批准的 MCP 服务器的工具:stdio 服务器在沙箱外、以你的用户权限在这台机器上运行;远程服务器由本服务器直接连接。关闭:不运行任何 MCP 服务器,也不提供 MCP 工具(列表仍可编辑)。",
     "ext.archify.title": "Archify 图表",
     "ext.archify.desc": "会话可以用内置的 Archify 技能(MIT)制作经过检查、可探索的 HTML 图表(架构、工作流、时序、ERD 等)和单页讲解,仅在你用 /skill:archify 开始请求时使用(模型不会自行选用)。它在沙箱中运行,浏览器检查使用这台机器的 Chrome。关闭:不提供该技能。",
+    "ext.lsp.title": "语言服务器 (LSP)",
+    "ext.lsp.desc": "代理向语言服务器查询代码(定义、引用、类型、符号、错误)并安全地重命名符号,编辑后会收到新增的错误。每个项目和语言一个服务器(TypeScript / JavaScript 和 Python 随 piayn 提供,Rust 使用项目所在处的 rust-analyzer),由其会话共用,在项目的沙箱或 SSH 主机上运行。会占用内存(大型 TypeScript 项目 1–2 GB),可在设置 > LSP 中查看。关闭:所有服务器停止,代理没有 lsp 工具。",
     "settings.mcp": "MCP", // SHORT
     "mcp.open": "MCP 服务器",
     "mcp.title": "MCP 服务器",
@@ -2362,6 +2364,33 @@
     // Settings > SSH (Stage 3.9f, D166): the tab, the host cards, the add form, the confirm dialogs (the resolve summary,
     // the host keys, the public key), the login question, the session chip and the picker's remote group (public/app.d/ssh.js)
     "settings.ssh": "SSH", // SHORT
+    // Settings > LSP (Stage 3.9p, D176): the tab, the server cards (public/app.d/lsp.js)
+    "settings.lsp": "LSP", // SHORT
+    "settings.lsp.lede": "项目的语言服务器:每个项目和语言(TypeScript / JavaScript、Python、Rust)一个,由其会话和 worktree 共用,在项目文件所在的地方运行(本地项目的沙箱、SSH 主机)。代理用 lsp 工具查询,编辑后会收到新增的错误。会话用过一次后会显示在这里。",
+    "lsp.off": "lsp 开关已关闭(设置 > 扩展):不运行服务器,代理没有 lsp 工具。",
+    "lsp.empty": "还没有运行过语言服务器。会话第一次查询或编辑文件时启动。",
+    "lsp.loadFailed": "无法加载语言服务器。",
+    "lsp.actFailed": "操作失败。",
+    "lsp.state.starting": "启动中",
+    "lsp.state.running": "运行中",
+    "lsp.state.stopped": "已停止",
+    "lsp.state.failed": "已崩溃",
+    "lsp.state.unavailable": "不可用",
+    "lsp.memory": "内存",
+    "lsp.uptime": "运行",
+    "lsp.restarts": "重启",
+    "lsp.openDocs": "打开的文件",
+    "lsp.pid": "PID",
+    "lsp.typescript": "TypeScript",
+    "lsp.ts.project": "项目自带",
+    "lsp.ts.shipped": "piayn 自带",
+    "lsp.stderr": "服务器输出",
+    "lsp.restart": "重启", // SHORT
+    "lsp.stop": "停止", // SHORT
+    "lsp.ageS": "{n} 秒",
+    "lsp.ageM": "{n} 分钟",
+    "lsp.ageH": "{n} 小时",
+    "err.no_such_server": "该语言服务器已不存在,请重新加载。",
     "ssh.title": "SSH 主机",
     "ssh.lede": "远程项目所在的计算机。piayn 通过本服务器的 ssh 连接，并在主机上以该账户的权限运行命令，没有沙箱。",
     "ssh.add": "添加主机", // SHORT

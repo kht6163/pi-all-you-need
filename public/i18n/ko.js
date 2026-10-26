@@ -739,6 +739,8 @@
     "ext.mcp.desc": "설정 > MCP에서 추가하고 승인한 MCP 서버의 도구를 세션이 씁니다. stdio 서버는 샌드박스 밖 이 컴퓨터에서 사용자 권한으로 실행되고, 원격 서버에는 이 서버가 직접 연결합니다. 끄면 MCP 서버를 실행하지 않고 MCP 도구도 주지 않습니다(목록은 계속 고칠 수 있어요).",
     "ext.archify.title": "Archify 다이어그램",
     "ext.archify.desc": "세션이 내장 Archify 스킬(MIT)로 검증된 탐색형 HTML 다이어그램(아키텍처, 워크플로, 시퀀스, ERD 등)과 한 페이지 설명서를 만듭니다. /skill:archify로 요청을 시작했을 때만 쓰이고(모델이 스스로 고르지 않음), 샌드박스 안에서 돌며 브라우저 검사에는 이 컴퓨터의 Chrome을 씁니다. 끄면 스킬을 제공하지 않습니다.",
+    "ext.lsp.title": "언어 서버 (LSP)",
+    "ext.lsp.desc": "에이전트가 언어 서버에 코드를 묻고(정의, 참조, 타입, 심볼, 오류) 심볼 이름을 안전하게 바꾸며, 편집하면 새로 생긴 오류를 받습니다. 서버는 프로젝트와 언어마다 하나(TypeScript / JavaScript와 Python은 piayn에 들어 있고, Rust는 프로젝트가 있는 곳의 rust-analyzer)이고, 그 세션들이 함께 쓰며, 프로젝트의 샌드박스나 SSH 호스트에서 돕니다. 메모리를 씁니다(큰 TypeScript 프로젝트는 1–2 GB). 설정 > LSP에서 볼 수 있습니다. 끄면 모든 서버가 멈추고 에이전트에게 lsp 도구가 없습니다.",
     "settings.mcp": "MCP", // SHORT
     "mcp.open": "MCP 서버",
     "mcp.title": "MCP 서버",
@@ -2383,6 +2385,33 @@
     // Settings > SSH (Stage 3.9f, D166): the tab, the host cards, the add form, the confirm dialogs (the resolve summary,
     // the host keys, the public key), the login question, the session chip and the picker's remote group (public/app.d/ssh.js)
     "settings.ssh": "SSH", // SHORT
+    // Settings > LSP (Stage 3.9p, D176): the tab, the server cards (public/app.d/lsp.js)
+    "settings.lsp": "LSP", // SHORT
+    "settings.lsp.lede": "프로젝트의 언어 서버입니다. 프로젝트와 언어(TypeScript / JavaScript, Python, Rust)마다 하나씩, 그 세션과 worktree가 함께 쓰며, 프로젝트 파일이 있는 곳(로컬 프로젝트의 샌드박스, SSH 호스트)에서 돕니다. 에이전트는 lsp 도구로 묻고, 편집하면 새로 생긴 오류를 받습니다. 세션이 한 번 쓰면 여기에 나타납니다.",
+    "lsp.off": "lsp 스위치가 꺼져 있습니다(설정 > 확장). 서버가 돌지 않고 에이전트에게 lsp 도구가 없습니다.",
+    "lsp.empty": "아직 실행된 언어 서버가 없습니다. 세션이 파일에 대해 처음 묻거나 파일을 편집하면 시작됩니다.",
+    "lsp.loadFailed": "언어 서버 목록을 불러오지 못했습니다.",
+    "lsp.actFailed": "실행하지 못했습니다.",
+    "lsp.state.starting": "시작 중",
+    "lsp.state.running": "실행 중",
+    "lsp.state.stopped": "중지됨",
+    "lsp.state.failed": "비정상 종료",
+    "lsp.state.unavailable": "사용 불가",
+    "lsp.memory": "메모리",
+    "lsp.uptime": "가동",
+    "lsp.restarts": "재시작",
+    "lsp.openDocs": "열린 파일",
+    "lsp.pid": "PID",
+    "lsp.typescript": "TypeScript",
+    "lsp.ts.project": "프로젝트 것",
+    "lsp.ts.shipped": "piayn 것",
+    "lsp.stderr": "서버 출력",
+    "lsp.restart": "재시작", // SHORT
+    "lsp.stop": "중지", // SHORT
+    "lsp.ageS": "{n}초",
+    "lsp.ageM": "{n}분",
+    "lsp.ageH": "{n}시간",
+    "err.no_such_server": "그 언어 서버가 없어졌습니다. 다시 불러오세요.",
     "ssh.title": "SSH 호스트",
     "ssh.lede": "원격 프로젝트가 사는 컴퓨터예요. piayn은 이 서버의 ssh로 접속하고, 그 호스트에서는 샌드박스 없이 그 계정의 권한으로 명령을 실행해요.",
     "ssh.add": "호스트 추가", // SHORT

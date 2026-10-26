@@ -1,0 +1,144 @@
+// Language servers (Stage 3.9p, D176; the wiki's LSP design page): a test server whose shipped servers are the fake
+// one (tests/helpers/lsp.ts), a local git project — the lsp tool's reads, the edit check, lsp_rename, one server per
+// (project, language) running in the project's sandbox with the shipped package's path and the project's folders, a
+// worktree session's folder added and removed with the session, a second language, a server not found (rust-analyzer),
+// a crash and a person's restart, Settings > LSP's list, the switch, plan mode's rule, applyEdits.
+// Run:
+//   bun test tests/lsp.test.ts
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { spawnSync } from "node:child_process";
+import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { client, runTools, tool, type Client } from "./helpers/http.ts";
+import { lspEnv, lspFixture } from "./helpers/lsp.ts";
+import { startServer, type Srv } from "./helpers/server.ts";
+import { applyEdits } from "../src/lsp/tool.ts";
+import { readOnlyCall } from "../src/plan.ts";
+
+cleanEnv();
+const tmp = tmpHome("piayn-lsp-");
+let srv: Srv, c: Client, root = "", pid = "", sid = "";
+const git = (cwd: string, ...a: string[]) => spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main", ...a], { cwd, encoding: "utf8" });
+const servers = async () => (await c.get("/api/lsp")).j.servers as any[];
+const state = () => JSON.parse(readFileSync(join(root, ".fake-lsp-state.json"), "utf8"));
+const waitFor = async <V>(fn: () => V | Promise<V>, ms = 10_000, what = "condition") => {
+  const until = Date.now() + ms;
+  for (;;) {
+    const v = await fn();
+    if (v) return v;
+    if (Date.now() > until) throw new Error(`timed out waiting for ${what}`);
+    await Bun.sleep(20);
+  }
+};
+
+beforeAll(async () => {
+  root = join(tmp, "proj");
+  mkdirSync(join(root, "src"), { recursive: true });
+  writeFileSync(join(root, "src", "a.ts"), "export function foo(x: number) {\n  return x + 1;\n}\n");
+  writeFileSync(join(root, "src", "b.ts"), "import { foo } from \"./a\";\nconst y = foo(1);\nconsole.log(foo(y));\n");
+  writeFileSync(join(root, ".gitignore"), ".fake-lsp-state.json\n");
+  git(root, "init", "-q"); git(root, "add", "-A"); git(root, "commit", "-q", "-m", "first");
+  root = realpathSync(root);
+  srv = await startServer({ home: join(tmp, "home"), env: lspEnv(lspFixture(tmp)) });
+  c = client(srv.base);
+  pid = (await c.post("/api/projects", { path: root })).j.id;
+  sid = String((await c.post("/api/sessions", { projectId: pid })).j.id);
+}, 30_000);
+afterAll(async () => { await srv?.stop(); });
+
+describe("language servers", () => {
+  test("the lsp tool: definition, references, hover, symbols, workspace symbols, diagnostics; the server in the project's sandbox", async () => {
+    expect((await tool(c, sid, "lsp", { action: "symbols", path: "src/a.ts" })).output).toBe("function foo  (line 1)");
+    const def = await tool(c, sid, "lsp", { action: "definition", path: "src/b.ts", line: 2, symbol: "foo" });
+    expect([def.status, def.output]).toEqual(["done", "src/a.ts:1:17  export function foo(x: number) {"]);
+    const refs = await tool(c, sid, "lsp", { action: "references", path: "src/b.ts", line: 2, symbol: "foo" });
+    expect(refs.output.split("\n")).toEqual(expect.arrayContaining(["src/b.ts:1:10  import { foo } from \"./a\";", "src/b.ts:2:11  const y = foo(1);", "src/b.ts:3:13  console.log(foo(y));"]));
+    expect((await tool(c, sid, "lsp", { action: "hover", path: "src/b.ts", line: 3, symbol: "foo" })).output).toBe("fake hover: foo");
+    expect((await tool(c, sid, "lsp", { action: "workspace_symbols", path: "src/a.ts", query: "fo" })).output).toBe("function foo  src/a.ts:1:17  export function foo(x: number) {");
+    expect((await tool(c, sid, "lsp", { action: "diagnostics", path: "src/a.ts" })).output).toBe("No problems reported in src/a.ts.");
+    // a symbol not on the line, a file no server takes, a path outside the project
+    expect((await tool(c, sid, "lsp", { action: "hover", path: "src/b.ts", line: 1, symbol: "bar" })).output).toContain('"bar" is not on line 1');
+    expect((await tool(c, sid, "lsp", { action: "symbols", path: ".gitignore" })).output).toContain("no language server for .gitignore");
+    expect((await tool(c, sid, "lsp", { action: "symbols", path: "/etc/hostname" })).output).toContain("Not a file of the project");
+    // one server for the project's TypeScript, in its sandbox: the shipped package's path, the scratch HOME, the root
+    const s = state();
+    expect([s.argv[0], s.env.HOME, s.env.LANG, s.cwd, s.init.rootUri, s.init.options.tsserver.path, s.folders])
+      .toEqual(["/run/piayn/lsp/typescript-language-server/lib/cli.mjs", "/run/piayn/home", "C.UTF-8", root, `file://${root}`, "/run/piayn/lsp/typescript/lib", [`file://${root}`]]);
+    const list = await servers();
+    expect(list).toEqual([expect.objectContaining({ key: `${pid}:typescript`, projectId: pid, serverId: "typescript", server: "typescript-language-server", version: "fake-lsp 1.0", state: "running", folders: [root], openDocs: 2, typescript: "shipped", restarts: 0 })]);
+    expect(list[0].memoryMB).toBeGreaterThan(0);
+  }, 60_000);
+
+  test("an edit that adds an error gets it appended; one that adds none gets nothing; diagnostics then list it", async () => {
+    const e = await tool(c, sid, "edit", { path: "src/a.ts", edits: [{ oldText: "  return x + 1;", newText: "  return x + 1; // ERROR here" }] });
+    expect(e.status).toBe("done");
+    expect(e.output).toContain("typescript-language-server: 1 new error after this change:\n  src/a.ts:2:20 error: fake error: return x + 1; // ERROR here [fake E1]");
+    const e2 = await tool(c, sid, "edit", { path: "src/a.ts", edits: [{ oldText: "export function", newText: "// note\nexport function" }] });
+    expect(e2.output).not.toContain("typescript-language-server");
+    expect((await tool(c, sid, "lsp", { action: "diagnostics", path: "src/a.ts" })).output).toBe("src/a.ts:3:20 error: fake error: return x + 1; // ERROR here [fake E1]");
+    // a change by bash is seen at the next use (the file is read again)
+    expect((await runTools(c, sid, "STUB_BASH:sed -i 's/ERROR/fixed/' src/a.ts"))[0].status).toBe("done");
+    expect((await tool(c, sid, "lsp", { action: "diagnostics", path: "src/a.ts" })).output).toBe("No problems reported in src/a.ts.");
+  }, 60_000);
+
+  test("lsp_rename changes every reference in the project's files", async () => {
+    const r = await tool(c, sid, "lsp_rename", { path: "src/b.ts", line: 2, symbol: "foo", newName: "bar" });
+    expect([r.status, r.output]).toEqual(["done", expect.stringMatching(/^Renamed foo to bar: 4 changes in 2 files:\n- src\/(a|b)\.ts \(\d\)\n- src\/(a|b)\.ts \(\d\)$/)]);
+    expect(readFileSync(join(root, "src", "b.ts"), "utf8")).toBe("import { bar } from \"./a\";\nconst y = bar(1);\nconsole.log(bar(y));\n");
+    expect(readFileSync(join(root, "src", "a.ts"), "utf8")).toContain("export function bar(x: number)");
+    expect((await tool(c, sid, "lsp_rename", { path: "src/b.ts", line: 2, symbol: "bar", newName: "" })).status).toBe("error");
+  }, 60_000);
+
+  test("a worktree session: its folder joins the same server and leaves it when the session is deleted", async () => {
+    const w = await c.post("/api/sessions", { projectId: pid, worktree: true });
+    expect(w.status).toBe(201);
+    const wid = String(w.j.id), wpath = join(root, ".piayn", "worktrees", wid);
+    const d = await tool(c, wid, "lsp", { action: "symbols", path: "src/a.ts" });
+    expect([d.status, d.output]).toEqual(["done", expect.stringMatching(/^function (foo|bar)  \(line \d\)$/)]); // (made from the root's files as they are)
+    expect((await servers()).filter((s) => s.serverId === "typescript").map((s) => s.folders)).toEqual([[root, wpath]]);
+    await waitFor(() => state().folders.includes(`file://${wpath}`), 5000, "the server's folders");
+    expect((await c.post(`/api/sessions/${wid}/delete`, {})).status).toBe(200);
+    await waitFor(async () => (await servers()).find((s) => s.serverId === "typescript").folders.length === 1, 5000, "the folder gone");
+    await waitFor(() => !state().folders.includes(`file://${wpath}`), 5000, "the server's folders");
+  }, 60_000);
+
+  test("another language is another server; one not found is unavailable; a crash, then a person's restart", async () => {
+    writeFileSync(join(root, "m.py"), "def greet(n):\n    return n\nWARN = 1\n");
+    expect((await tool(c, sid, "lsp", { action: "diagnostics", path: "m.py" })).output).toBe("m.py:3:1 warning: fake warning: WARN = 1 [fake W1]");
+    writeFileSync(join(root, "x.rs"), "fn main() {}\n");
+    const rs = await tool(c, sid, "lsp", { action: "symbols", path: "x.rs" });
+    expect([rs.status, rs.output]).toEqual(["error", expect.stringContaining("rust-analyzer was not found where the project is")]);
+    const byId = Object.fromEntries((await servers()).map((s) => [s.serverId, s]));
+    expect([byId.python?.state, byId.python?.server, byId.rust?.state]).toEqual(["running", "basedpyright", "unavailable"]);
+    // a crash: the next use is refused while it backs off; Restart starts it at once
+    writeFileSync(join(root, "boom.py"), "CRASH_NOW\n");
+    expect((await tool(c, sid, "lsp", { action: "symbols", path: "boom.py" })).status).toBe("error");
+    const py = await waitFor(async () => (await servers()).find((s) => s.serverId === "python" && s.state === "failed"), 5000, "the crash");
+    expect(py).toMatchObject({ restarts: 1, lastError: "exited with code 3" });
+    expect((await tool(c, sid, "lsp", { action: "symbols", path: "m.py" })).output).toContain("starts again in");
+    expect((await c.post("/api/lsp", { action: "restart", key: py.key })).status).toBe(200);
+    await waitFor(async () => (await servers()).find((s) => s.serverId === "python")?.state === "running", 10_000, "the restart");
+    expect((await tool(c, sid, "lsp", { action: "symbols", path: "m.py" })).output).toBe("function greet  (line 1)");
+    expect((await c.post("/api/lsp", { action: "stop", key: py.key })).j.server.state).toBe("stopped");
+    expect((await c.post("/api/lsp", { action: "nope", key: py.key })).status).toBe(400);
+    expect((await c.post("/api/lsp", { action: "stop", key: "nope" })).status).toBe(404);
+  }, 60_000);
+
+  test("the switch: off stops every server (the tools leave); on again, the next use starts it", async () => {
+    expect((await c.post("/api/extensions", { id: "lsp", on: false })).status).toBe(200);
+    await waitFor(async () => (await servers()).every((s) => s.state !== "running"), 10_000, "every server stopped");
+    expect((await c.get("/api/lsp")).j.enabled).toBe(false);
+    expect((await tool(c, sid, "edit", { path: "src/a.ts", edits: [{ oldText: "// note", newText: "// ERROR note" }] })).output).not.toContain("typescript-language-server");
+    expect((await c.post("/api/extensions", { id: "lsp", on: true })).status).toBe(200);
+    expect((await tool(c, sid, "lsp", { action: "diagnostics", path: "src/a.ts" })).output).toContain("fake error: // ERROR note");
+  }, 60_000);
+
+  test("plan mode allows lsp, not lsp_rename; applyEdits", () => {
+    expect([readOnlyCall("lsp", { action: "references" }), readOnlyCall("lsp_rename", {})]).toEqual([true, false]);
+    const t = "ab\r\ncd\nef";
+    expect(applyEdits(t, [{ range: { start: { line: 1, character: 0 }, end: { line: 1, character: 1 } }, newText: "X" }, { range: { start: { line: 0, character: 2 }, end: { line: 0, character: 2 } }, newText: "!" }])).toBe("ab!\r\nXd\nef");
+    expect(applyEdits(t, [{ range: { start: { line: 0, character: 0 }, end: { line: 0, character: 2 } }, newText: "" }, { range: { start: { line: 0, character: 1 }, end: { line: 0, character: 2 } }, newText: "" }])).toBeUndefined();
+    expect(applyEdits(t, [{ range: { start: { line: 9, character: 0 }, end: { line: 9, character: 0 } }, newText: "" }])).toBeUndefined();
+  });
+});

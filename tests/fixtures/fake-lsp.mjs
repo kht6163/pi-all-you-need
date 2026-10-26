@@ -1,0 +1,100 @@
+// A fake language server for the LSP tests (Stage 3.9p, D176): stdio, Content-Length frames, the requests piayn sends.
+// tests/helpers/lsp.ts copies it to where piayn's shipped servers are (typescript-language-server/lib/cli.mjs,
+// basedpyright/langserver.index.js) in a fixture folder named by PIAYN_LSP_DIR, so it runs exactly as a real one would
+// (in the project's sandbox, with its bun). Behaviour, by the open documents' text:
+//  - diagnostics: a line containing ERROR is an error ("fake error: <line>", code E1), WARN a warning; published 20 ms
+//    after an open or a change;
+//  - definition: the first line of any open document declaring the word (function / def / fn / class <word>);
+//    references: every whole-word occurrence in the open documents; hover: "fake hover: <word>";
+//    documentSymbol / workspace/symbol: the declarations; rename: every whole-word occurrence, in the open documents;
+//  - a document containing CRASH_NOW makes the server exit 3 when it is opened;
+//  - .fake-lsp-state.json in its working folder (the project root), rewritten after initialize, a folder change and an
+//    open: what the server saw (initialize's options and folders, its folders now, the open documents, its env, cwd, argv).
+import { appendFileSync, writeFileSync } from "node:fs";
+const docs = new Map();
+let init = null, folders = [];
+const send = (m) => { const b = Buffer.from(JSON.stringify({ jsonrpc: "2.0", ...m })); process.stdout.write(Buffer.concat([Buffer.from(`Content-Length: ${b.length}\r\n\r\n`), b])); };
+const lines = (t) => t.split(/\r\n|\n|\r/);
+const wordAt = (uri, pos) => {
+  const l = lines(docs.get(uri) ?? "")[pos.line] ?? "";
+  let s = pos.character, e = pos.character;
+  while (s > 0 && /[\w$]/.test(l[s - 1])) s--;
+  while (e < l.length && /[\w$]/.test(l[e])) e++;
+  return l.slice(s, e);
+};
+const occurrences = (word) => {
+  const out = [];
+  const re = new RegExp(`(?<![\\w$])${word.replace(/[$]/g, "\\$")}(?![\\w$])`, "g");
+  for (const [uri, t] of docs) lines(t).forEach((l, i) => { for (const m of l.matchAll(re)) out.push({ uri, range: { start: { line: i, character: m.index }, end: { line: i, character: m.index + word.length } } }); });
+  return out;
+};
+const decls = () => {
+  const out = [];
+  for (const [uri, t] of docs) lines(t).forEach((l, i) => {
+    const m = /\b(function|def|fn|class)\s+([\w$]+)/.exec(l);
+    if (m) out.push({ name: m[2], kind: m[1] === "class" ? 5 : 12, uri, range: { start: { line: i, character: m.index }, end: { line: i, character: l.length } }, sel: { start: { line: i, character: l.indexOf(m[2], m.index) }, end: { line: i, character: l.indexOf(m[2], m.index) + m[2].length } } });
+  });
+  return out;
+};
+const publish = (uri) => setTimeout(() => {
+  const diagnostics = [];
+  lines(docs.get(uri) ?? "").forEach((l, i) => {
+    if (l.includes("ERROR")) diagnostics.push({ range: { start: { line: i, character: l.indexOf("ERROR") }, end: { line: i, character: l.length } }, severity: 1, code: "E1", source: "fake", message: `fake error: ${l.trim()}` });
+    else if (l.includes("WARN")) diagnostics.push({ range: { start: { line: i, character: 0 }, end: { line: i, character: l.length } }, severity: 2, code: "W1", source: "fake", message: `fake warning: ${l.trim()}` });
+  });
+  send({ method: "textDocument/publishDiagnostics", params: { uri, diagnostics } });
+}, 20);
+const save = () => writeFileSync(".fake-lsp-state.json", JSON.stringify({ init, folders, open: [...docs.keys()], env: { HOME: process.env.HOME, LANG: process.env.LANG, PATH: process.env.PATH }, cwd: process.cwd(), argv: process.argv.slice(1) }));
+const handle = (m) => {
+  const p = m.params;
+  switch (m.method) {
+    case "initialize":
+      init = { options: p.initializationOptions ?? null, rootUri: p.rootUri, folders: (p.workspaceFolders ?? []).map((f) => f.uri) };
+      folders = init.folders.slice();
+      save();
+      return send({ id: m.id, result: { capabilities: { textDocumentSync: 1, definitionProvider: true, referencesProvider: true, hoverProvider: true, documentSymbolProvider: true, workspaceSymbolProvider: true, renameProvider: true, implementationProvider: true }, serverInfo: { name: "fake-lsp", version: "1.0" } } });
+    case "initialized": return;
+    case "shutdown": return send({ id: m.id, result: null });
+    case "exit": return process.exit(0);
+    case "workspace/didChangeWorkspaceFolders":
+      folders = folders.filter((u) => !p.event.removed.some((r) => r.uri === u)).concat(p.event.added.map((a) => a.uri));
+      return save();
+    case "textDocument/didOpen":
+      if (p.textDocument.text.includes("CRASH_NOW")) process.exit(3);
+      docs.set(p.textDocument.uri, p.textDocument.text); save(); return publish(p.textDocument.uri);
+    case "textDocument/didChange": docs.set(p.textDocument.uri, p.contentChanges.at(-1).text); return publish(p.textDocument.uri);
+    case "textDocument/didClose": docs.delete(p.textDocument.uri); return;
+    case "textDocument/definition":
+    case "textDocument/implementation": {
+      const w = wordAt(p.textDocument.uri, p.position);
+      const d = decls().find((x) => x.name === w);
+      return send({ id: m.id, result: d ? [{ uri: d.uri, range: d.sel }] : [] });
+    }
+    case "textDocument/references": return send({ id: m.id, result: occurrences(wordAt(p.textDocument.uri, p.position)) });
+    case "textDocument/hover": return send({ id: m.id, result: { contents: { kind: "markdown", value: `fake hover: ${wordAt(p.textDocument.uri, p.position)}` } } });
+    case "textDocument/documentSymbol": return send({ id: m.id, result: decls().filter((d) => d.uri === p.textDocument.uri).map((d) => ({ name: d.name, kind: d.kind, range: d.range, selectionRange: d.sel })) });
+    case "workspace/symbol": return send({ id: m.id, result: decls().filter((d) => d.name.includes(p.query)).map((d) => ({ name: d.name, kind: d.kind, location: { uri: d.uri, range: d.sel } })) });
+    case "textDocument/rename": {
+      const changes = {};
+      for (const o of occurrences(wordAt(p.textDocument.uri, p.position))) (changes[o.uri] ??= []).push({ range: o.range, newText: p.newName });
+      return send({ id: m.id, result: { changes } });
+    }
+    default:
+      if (m.id !== undefined) send({ id: m.id, error: { code: -32601, message: `fake: ${m.method}` } });
+  }
+};
+let buf = Buffer.alloc(0);
+process.stdin.on("data", (c) => {
+  buf = Buffer.concat([buf, c]);
+  for (;;) {
+    const h = buf.indexOf("\r\n\r\n");
+    if (h < 0) return;
+    const len = Number(/Content-Length: (\d+)/i.exec(buf.subarray(0, h).toString())[1]);
+    if (buf.length < h + 4 + len) return;
+    const msg = JSON.parse(buf.subarray(h + 4, h + 4 + len).toString());
+    buf = buf.subarray(h + 4 + len);
+    if (process.env.FAKE_LSP_LOG) appendFileSync(process.env.FAKE_LSP_LOG, `${msg.method ?? "answer"}\n`);
+    handle(msg);
+  }
+});
+process.stdin.on("end", () => process.exit(0));

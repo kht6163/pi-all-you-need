@@ -717,6 +717,8 @@
     "ext.mcp.desc": "設定 > MCP で追加して承認した MCP サーバーのツールをセッションが使います。stdio サーバーはサンドボックスの外、このマシン上でユーザーの権限で動き、リモートサーバーにはこのサーバーが直接接続します。オフ: MCP サーバーは動かず、MCP ツールも提供されません(一覧は編集できます)。",
     "ext.archify.title": "Archify ダイアグラム",
     "ext.archify.desc": "内蔵の Archify スキル (MIT) で、セッションが検証済みの探索できる HTML ダイアグラム (アーキテクチャ、ワークフロー、シーケンス、ERD など) と 1 ページの解説を作ります。/skill:archify で依頼を始めたときだけ使われ (モデルが自分で選ぶことはありません)、サンドボックス内で動き、ブラウザーチェックにはこのマシンの Chrome を使います。オフ: スキルは提供されません。",
+    "ext.lsp.title": "言語サーバー (LSP)",
+    "ext.lsp.desc": "エージェントが言語サーバーにコードを問い合わせ (定義、参照、型、シンボル、エラー)、シンボル名を安全に変更し、編集すると増えたエラーを受け取ります。サーバーはプロジェクトと言語ごとに 1 つ (TypeScript / JavaScript と Python は piayn に同梱、Rust はプロジェクトがある場所の rust-analyzer)、そのセッションで共有し、プロジェクトのサンドボックスか SSH ホストで動きます。メモリを使います (大きな TypeScript プロジェクトで 1–2 GB)。設定 > LSP で確認できます。オフ: すべてのサーバーが停止し、エージェントに lsp ツールはありません。",
     "settings.mcp": "MCP", // SHORT
     "mcp.open": "MCP サーバー",
     "mcp.title": "MCP サーバー",
@@ -2361,6 +2363,33 @@
     // Settings > SSH (Stage 3.9f, D166): the tab, the host cards, the add form, the confirm dialogs (the resolve summary,
     // the host keys, the public key), the login question, the session chip and the picker's remote group (public/app.d/ssh.js)
     "settings.ssh": "SSH", // SHORT
+    // Settings > LSP (Stage 3.9p, D176): the tab, the server cards (public/app.d/lsp.js)
+    "settings.lsp": "LSP", // SHORT
+    "settings.lsp.lede": "プロジェクトの言語サーバーです。プロジェクトと言語 (TypeScript / JavaScript、Python、Rust) ごとに 1 つ、そのセッションと worktree で共有し、プロジェクトのファイルがある場所 (ローカルプロジェクトのサンドボックス、SSH ホスト) で動きます。エージェントは lsp ツールで問い合わせ、編集すると増えたエラーを受け取ります。セッションが一度使うとここに表示されます。",
+    "lsp.off": "lsp スイッチがオフです (設定 > 拡張機能)。サーバーは動かず、エージェントに lsp ツールはありません。",
+    "lsp.empty": "まだ言語サーバーは動いていません。セッションがファイルについて初めて問い合わせるか、ファイルを編集すると起動します。",
+    "lsp.loadFailed": "言語サーバーを読み込めませんでした。",
+    "lsp.actFailed": "実行できませんでした。",
+    "lsp.state.starting": "起動中",
+    "lsp.state.running": "実行中",
+    "lsp.state.stopped": "停止",
+    "lsp.state.failed": "異常終了",
+    "lsp.state.unavailable": "利用不可",
+    "lsp.memory": "メモリ",
+    "lsp.uptime": "稼働",
+    "lsp.restarts": "再起動",
+    "lsp.openDocs": "開いているファイル",
+    "lsp.pid": "PID",
+    "lsp.typescript": "TypeScript",
+    "lsp.ts.project": "プロジェクトのもの",
+    "lsp.ts.shipped": "piayn のもの",
+    "lsp.stderr": "サーバー出力",
+    "lsp.restart": "再起動", // SHORT
+    "lsp.stop": "停止", // SHORT
+    "lsp.ageS": "{n} 秒",
+    "lsp.ageM": "{n} 分",
+    "lsp.ageH": "{n} 時間",
+    "err.no_such_server": "その言語サーバーはなくなりました。再読み込みしてください。",
     "ssh.title": "SSH ホスト",
     "ssh.lede": "リモートプロジェクトがあるコンピューターです。piayn はこのサーバーの ssh で接続し、ホストではサンドボックスなしでそのアカウントの権限でコマンドを実行します。",
     "ssh.add": "ホストを追加", // SHORT

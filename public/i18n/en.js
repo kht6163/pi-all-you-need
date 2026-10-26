@@ -717,6 +717,8 @@
     "ext.mcp.desc": "Sessions can use the tools of MCP servers you add and approve in Settings > MCP: stdio servers run on this machine outside the sandbox with your user's rights; remote servers are reached from this server. Off: no MCP server runs and no MCP tool is offered; the list can still be edited.",
     "ext.archify.title": "Archify diagrams",
     "ext.archify.desc": "Sessions can make checked, explorable HTML diagrams (architecture, workflow, sequence, ERD and more) and one-page explainers with the built-in Archify skill (MIT), only when you start a request with /skill:archify (the model never picks it by itself). It runs in the sandbox, with this machine's Chrome for its browser check. Off: the skill is not offered.",
+    "ext.lsp.title": "Language servers (LSP)",
+    "ext.lsp.desc": "Agents ask a language server about code (definitions, references, types, symbols, errors) and rename symbols safely, and an edit gets the errors it added. One server per project and language (TypeScript / JavaScript and Python ship with piayn; Rust uses rust-analyzer where the project is), shared by its sessions, in the project's sandbox or on its SSH host. They take memory (a large TypeScript project: 1–2 GB); Settings > LSP shows them. Off: every server stops and agents have no lsp tool.",
     "settings.mcp": "MCP", // SHORT
     "mcp.open": "MCP servers",
     "mcp.title": "MCP servers",
@@ -2362,6 +2364,33 @@
     // Settings > SSH (Stage 3.9f, D166): the tab, the host cards, the add form, the confirm dialogs (the resolve summary,
     // the host keys, the public key), the login question, the session chip and the picker's remote group (public/app.d/ssh.js)
     "settings.ssh": "SSH", // SHORT
+    // Settings > LSP (Stage 3.9p, D176): the tab, the server cards (public/app.d/lsp.js)
+    "settings.lsp": "LSP", // SHORT
+    "settings.lsp.lede": "The projects' language servers: one per project and language (TypeScript / JavaScript, Python, Rust), shared by its sessions and worktrees, started where the project's files are (a local project's sandbox, an SSH host). Agents ask them with the lsp tool, and an edit gets the errors it added. A server shows here once a session used it.",
+    "lsp.off": "The lsp switch is off (Settings > Extensions): no server runs and agents have no lsp tool.",
+    "lsp.empty": "No language server has run yet. One starts the first time a session asks about a file, or edits one.",
+    "lsp.loadFailed": "Could not load the language servers.",
+    "lsp.actFailed": "That did not work.",
+    "lsp.state.starting": "Starting",
+    "lsp.state.running": "Running",
+    "lsp.state.stopped": "Stopped",
+    "lsp.state.failed": "Crashed",
+    "lsp.state.unavailable": "Unavailable",
+    "lsp.memory": "Memory",
+    "lsp.uptime": "Up",
+    "lsp.restarts": "Restarts",
+    "lsp.openDocs": "Open files",
+    "lsp.pid": "PID",
+    "lsp.typescript": "TypeScript",
+    "lsp.ts.project": "the project's",
+    "lsp.ts.shipped": "piayn's",
+    "lsp.stderr": "Server output",
+    "lsp.restart": "Restart", // SHORT
+    "lsp.stop": "Stop", // SHORT
+    "lsp.ageS": "{n} s",
+    "lsp.ageM": "{n} min",
+    "lsp.ageH": "{n} h",
+    "err.no_such_server": "That language server is gone; reload.",
     "ssh.title": "SSH hosts",
     "ssh.lede": "The computers remote projects live on. piayn connects with this server's ssh, and on a host it runs commands with that account's rights, with no sandbox.",
     "ssh.add": "Add host", // SHORT

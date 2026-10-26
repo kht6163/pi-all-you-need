@@ -1,0 +1,16 @@
+/* Settings > LSP (Stage 3.9p, D176): the language servers' cards (public/app.d/lsp.js) */
+.slsp-list { display: flex; flex-direction: column; gap: 10px; }
+.slsp-empty { color: var(--fg-muted); }
+.slsp-card { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; }
+.slsp-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; }
+.slsp-server { font-weight: 600; }
+.slsp-state { font-size: 12px; padding: 1px 8px; border-radius: 999px; background: var(--surface-2); }
+.slsp-card[data-state="running"] .slsp-state { color: var(--success); }
+.slsp-card[data-state="failed"] .slsp-state, .slsp-card[data-state="unavailable"] .slsp-state { color: var(--danger); }
+.slsp-project { color: var(--fg-muted); margin-left: auto; }
+.slsp-facts { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; }
+.slsp-k { color: var(--fg-muted); margin-right: 4px; }
+.slsp-folders { margin: 0; padding-left: 18px; font-size: 12px; font-family: ui-monospace, monospace; color: var(--fg-muted); }
+.slsp-error { margin: 0; font-size: 13px; color: var(--danger); word-break: break-word; }
+.slsp-pre { max-height: 200px; overflow: auto; font-size: 11px; white-space: pre-wrap; word-break: break-word; }
+.slsp-acts { display: flex; gap: 8px; }

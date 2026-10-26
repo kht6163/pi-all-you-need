@@ -24,9 +24,10 @@ export const PLAN_APPROVED = "The plan is approved. Go ahead and carry it out.";
 /**
  * Tools that change nothing, or whose own calls are checked one by one (codemode's nested calls). remember (Stage 3.1b,
  * memory.ts) only adds a proposal to the project's memory queue, which the owner approves: the project stays as it is.
- * tool_search (Stage 3.7f, pi-durable: MCP's deferred tools) only loads tools for the next request.
+ * tool_search (Stage 3.7f, pi-durable: MCP's deferred tools) only loads tools for the next request. lsp (Stage 3.9p,
+ * src/lsp/tool.ts) only asks a language server (lsp_rename, which writes, is a tool of its own and not here).
  */
-const ALWAYS_ALLOWED = new Set(["read", "codemode", "remember", "tool_search"]);
+const ALWAYS_ALLOWED = new Set(["read", "codemode", "remember", "tool_search", "lsp"]);
 
 /**
  * More tools a person marked as changing nothing (Stage 3.7f, D140: an MCP tool in its server's tools.readOnly, src/mcp/

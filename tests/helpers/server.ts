@@ -28,7 +28,7 @@ export function seedTestProject(home: string) {
 export type ServerOptions = {
   /** PIAYN_HOME (--home). */
   home: string;
-  /** Extra environment over process.env, PIAYN_STUB=1, NO_GH, NO_PRICES, NO_MCP, NO_PUSH and NO_SSH; undefined unsets a variable. HOME is not changed unless given. */
+  /** Extra environment over process.env, PIAYN_STUB=1, NO_GH, NO_PRICES, NO_MCP, NO_PUSH, NO_SSH and NO_LSP; undefined unsets a variable. HOME is not changed unless given. */
   env?: Record<string, string | undefined>;
   /** Extra serve arguments (after --home/--host/--port). */
   args?: string[];
@@ -86,6 +86,13 @@ export const NO_PUSH = { PIAYN_PUSH_REMOTE: undefined } as const;
  * tests/helpers/ssh.ts (the fake ssh's wrapper or the private sshd); tests/helpers.test.ts checks that no other test
  * file gives these variables a value.
  */
+/**
+ * Every test server's language servers unless the test gives its own (Stage 3.9p, D176): none (PIAYN_LSP_DIR=off: no
+ * server starts, the lsp tools answer that none is available, an edit gets no check). The LSP tests name a fixture of
+ * fake servers (tests/helpers/lsp.ts lspFixture); a real typescript-language-server, basedpyright or rust-analyzer never
+ * runs in a test.
+ */
+export const NO_LSP = { PIAYN_LSP_DIR: "off" } as const;
 export const NO_SSH = {
   PIAYN_SSH: "/nonexistent/piayn-test-ssh",
   PIAYN_SFTP: "/nonexistent/piayn-test-sftp",
@@ -115,7 +122,7 @@ async function startOnce(o: ServerOptions, port: number): Promise<{ srv: Srv } |
   const host = o.host ?? "127.0.0.1";
   if (o.seedProject) seedTestProject(o.home);
   const e: Record<string, string> = {};
-  for (const [k, v] of Object.entries({ ...process.env, PIAYN_STUB: "1", ...NO_GH, ...NO_PRICES, ...NO_MCP, ...NO_PUSH, ...NO_SSH, ...o.env })) if (v !== undefined) e[k] = v;
+  for (const [k, v] of Object.entries({ ...process.env, PIAYN_STUB: "1", ...NO_GH, ...NO_PRICES, ...NO_MCP, ...NO_PUSH, ...NO_SSH, ...NO_LSP, ...o.env })) if (v !== undefined) e[k] = v;
   const p = Bun.spawn([o.bin ?? process.execPath, join(ROOT, "bin/piayn.ts"), "serve", "--home", o.home, "--host", host, "--port", String(port), ...(o.args ?? [])],
     { env: e, stdout: "pipe", stderr: "pipe" });
   let out = "";
@@ -159,7 +166,7 @@ export async function spawnServe(o: Omit<ServerOptions, "host" | "seedProject">)
   for (let attempt = 1; ; attempt++) {
     const port = o.port ?? (o.pickPort ?? freePort)();
     const e: Record<string, string> = {};
-    for (const [k, v] of Object.entries({ ...process.env, PIAYN_STUB: "1", ...NO_GH, ...NO_PRICES, ...NO_MCP, ...NO_PUSH, ...NO_SSH, ...o.env })) if (v !== undefined) e[k] = v;
+    for (const [k, v] of Object.entries({ ...process.env, PIAYN_STUB: "1", ...NO_GH, ...NO_PRICES, ...NO_MCP, ...NO_PUSH, ...NO_SSH, ...NO_LSP, ...o.env })) if (v !== undefined) e[k] = v;
     const p = Bun.spawn([o.bin ?? process.execPath, join(ROOT, "bin/piayn.ts"), "serve", "--home", o.home, "--host", "127.0.0.1", "--port", String(port), ...(o.args ?? [])],
       { env: e, stdout: "pipe", stderr: "pipe" });
     let out = "";

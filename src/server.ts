@@ -21,6 +21,7 @@ import { FileCredentialStore, LoginError } from "./credentials.ts";
 import { LoginFlows } from "./login-flow.ts";
 import { preferredDefault, ProviderDirectory } from "./registry.ts";
 import { archifySkills } from "./archify.ts";
+import { LSP_EXTENSION } from "./lsp/tool.ts";
 import { createAgentDefs, projectPlace } from "./agent-defs.ts"; // agent definitions (Stage 3.9l, D174)
 import { Auth } from "./auth.ts";
 import { acquireLock } from "./lock.ts";
@@ -49,6 +50,7 @@ import { registerDebugRoutes } from "./features/debug.ts";
 import { extensionSettings, registerExtensionRoutes } from "./features/extensions.ts";
 import { registerFilesTreeRoutes } from "./features/files-tree.ts";
 import { registerGoalRoutes } from "./features/goals.ts";
+import { lspService, registerLspRoutes } from "./features/lsp.ts";
 import { registerMcpRoutes } from "./features/mcp.ts";
 import { registerMemoryRoutes } from "./features/memory.ts";
 import { registerPipRoutes } from "./features/pip.ts";
@@ -505,6 +507,8 @@ export async function serve(opts: ServeOptions) {
   const scheduleTickMs = Number(process.env.PIAYN_SCHEDULE_TICK_MS) > 0 ? Number(process.env.PIAYN_SCHEDULE_TICK_MS) : undefined;
   // Settings > Extensions (Stage 3.1a): the owner's switches, data/extensions.json (600); the agent reads them per request
   const extensions = extensionSettings({ file: join(paths.data, "extensions.json"), log });
+  // The projects' language servers (Stage 3.9p, D176, src/features/lsp.ts): the lsp tools' target and Settings > LSP
+  const lsp = lspService({ projects, backends, extensions, log, agent: () => agent });
   // Agent definitions (Stage 3.9l, D174, src/agent-defs.ts): $PIAYN_HOME/agents and each project's .piayn/agents (its backend)
   const agentDefs = createAgentDefs({
     globalDir: join(paths.root, "agents"),
@@ -533,6 +537,7 @@ export async function serve(opts: ServeOptions) {
     legacyProject: () => projects.legacyId,
     linkedModels: { allowed: () => provider.subagentModels(), problem: (ref) => modelProblem(agent, directory, ref) }, // Stage 3.4r: the owner's list (Settings > Models); called only on a tool call, after agent and directory exist
     log,
+    lsp: lsp.tools, // the language servers' tools and the edit check (Stage 3.9p, D176)
     mcp, // MCP servers (Stage 3.7b: accepted, used from Stage 3.7f)
     memory,
     modelPrices: prices,
@@ -1037,6 +1042,7 @@ export async function serve(opts: ServeOptions) {
   // ahead of every route.
   // fetch()'s own inline areas (INLINE_AREAS) cannot be registered, so a feature can never shadow them.
   const { route, find: findRoute } = routeTable(INLINE_AREAS);
+  registerLspRoutes({ route, json, log, manager: lsp.manager, enabled: () => extensions.isEnabled(LSP_EXTENSION) }); // Settings > LSP (Stage 3.9p)
   registerAboutRoutes({ route, json, log, agent, directory, provider, refState, defaultInfo, auth: authMode, supervised, boot: BOOT_ID, sandboxNet: net, stub: !!opts.stub, pinned: !!opts.modelId, restart: () => void shutdown("restart", RESTART_CODE) }); // /api/version, /api/me, /api/restart (Stage 3.4d)
   registerDebugRoutes({ route, json, stub: !!opts.stub, streamCount: () => streams.size, hubStats, sandboxes, agent }); // /api/debug/streams, /api/debug/sandboxes, PIAYN_STUB only (Stage 3.4e)
   registerProviderRoutes({ route, json, log, codedError, agent, directory, flows, credentials, provider, defaultInfo, stub: !!opts.stub });
@@ -1753,6 +1759,7 @@ export async function serve(opts: ServeOptions) {
     if (started) server.stop(true);
     agent.closeGoals(); // (a goal check the sandbox stop kills is cut off, not counted: agent.ts shutdownCut)
     agent.closeTitles(); // (a title request still out is dropped; the session keeps its first-message title)
+    await lsp.close().catch(() => {}); // (Stage 3.9p) every language server asked to shut down, at most 3 s
     sandboxes.stop();
     await mcp.close().catch(() => {}); // (Stage 3.7b) every MCP instance stopped, the config watch closed
     await ssh.close().catch(() => {}); // (Stage 3.9c) every SSH master stopped
