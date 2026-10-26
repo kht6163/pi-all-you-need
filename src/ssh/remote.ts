@@ -10,8 +10,10 @@
 // A host's state decides a remote project's row (check: available while its host is idle / connecting / auth / ready
 // or failed past its retryAt; else unavailable ssh_<reason>; the switch off ssh_off; its host gone ssh_no_host), plus
 // the project's own project_missing / project_replaced the helper answered (cleared by the next call that works or by
-// the host's next connection). Every operation that cannot reach the host fails with that host's code (ssh_<reason>,
-// ssh_busy, ssh_off): an SshError for run() and the routes, an fs answer {ok: false, error: {code}} for the file calls.
+// the host's next connection; Stage 3.9n: a check of the marked row looks on the host again, at most every
+// MISSING_RECHECK_MS, while the host is ready — every route refuses the row before any call, so nothing else would).
+// Every operation that cannot reach the host fails with that host's code (ssh_<reason>, ssh_busy, ssh_off): an
+// SshError for run() and the routes, an fs answer {ok: false, error: {code}} for the file calls.
 import { readFileSync } from "node:fs";
 import { posix, win32 } from "node:path";
 import { pathsOf } from "../path-flavor.ts";
@@ -93,6 +95,9 @@ export type SshRemote = RemoteBackends & {
   stop(): void;
 };
 
+/** A remote project marked project_missing / project_replaced: its next look on the host no sooner (Stage 3.9n). */
+export const MISSING_RECHECK_MS = 2000;
+
 /** This machine's machine-id (T15: the remote is this server). */
 const localMachineId = (): string => { try { return readFileSync("/etc/machine-id", "utf8").trim(); } catch { return ""; } };
 const codeOf = (e: any): string => (typeof e?.code === "string" && /^[a-z_]{1,40}$/.test(e.code) ? e.code : "ssh_helper_failed");
@@ -120,6 +125,8 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
   const infos = new Map<string, HostInfo>();
   /** project_missing / project_replaced the helper answered for a project (its row's reason until a call works) */
   const missing = new Map<string, string>();
+  /** a marked project's last look on the host (Stage 3.9n): when it started; one at a time (in flight: -1) */
+  const looked = new Map<string, number>();
   type Entry = { hostId: string; root: string; pool: SandboxFs; flavor: "posix" | "win32" };
   const pools = new Map<string, Entry>();
   let bundleP: Promise<HelperBundle> | undefined;
@@ -354,6 +361,26 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
     return x;
   };
 
+  /**
+   * A row marked project_missing / project_replaced looked at again on the host (Stage 3.9n): one file call on its root
+   * (the helper checks the root before every call), whose answer note() keeps (the mark again) or clears (ok). Never a
+   * login question (not interactive); the caller checked that the host is ready. The check that started it still
+   * refuses: the next one (a retry, the list read again) sees the answer.
+   */
+  const recheck = (p: Project) => {
+    const last = looked.get(p.id), t0 = Date.now();
+    if (last !== undefined && (last < 0 || t0 - last < MISSING_RECHECK_MS)) return;
+    looked.set(p.id, -1);
+    void (async () => {
+      try { await backend(p, false).fs.call("kind", [{ path: p.path }]); } catch { /* the mark stays */ }
+      finally { looked.set(p.id, t0); }
+      if (!missing.has(p.id)) {
+        looked.delete(p.id);
+        o.log(`project ${p.id}: its folder on ${nameOf(p.host!)} is there again`);
+      }
+    })();
+  };
+
   const remote: SshRemote = {
     get: (p) => backend(p, true),
     backend,
@@ -381,6 +408,7 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
       const e = pools.get(id);
       if (e) { e.pool.stop(); pools.delete(id); }
       missing.delete(id);
+      looked.delete(id);
       for (const k of [...backends.keys()]) if (k.startsWith(`${id}\0`)) backends.delete(k);
     },
     check: (p) => {
@@ -392,6 +420,7 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
       if (s.state === "off") return { available: false, reason: "ssh_off" };
       if (s.state === "latched" || (s.state === "failed" && Date.now() < (s.retryAt ?? 0))) return { available: false, reason: `ssh_${s.reason as SshReason}` };
       const m = missing.get(p.id);
+      if (m && s.state === "ready") recheck(p);
       return m ? { available: false, reason: m } : { available: true };
     },
     hostName: nameOf,

@@ -8,7 +8,7 @@
 // Run:
 //   bun test tests/ssh-remote.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
@@ -223,6 +223,35 @@ describe("a remote project", () => {
     const [ok] = await runTools(c, sid, "STUB_BASH:echo again");
     expect([ok.status, ok.output]).toEqual(["done", "again\n"]);
   }, 90_000);
+
+  test("the folder gone: the row project_missing; made again at the same path: available again without a reconnection, !cmd works", async () => {
+    // (Stage 3.9n: the mark the helper's answer left was cleared only by a file call that worked or the host's next
+    // connection, and every route refused before any call: a recreated folder stayed refused until a restart)
+    const pc = join(rhome, "projc");
+    mkdirSync(pc, { recursive: true });
+    const pcid = (await c.post("/api/projects", { host: hostId, path: "~/projc" })).j.id;
+    const sc = String((await c.post("/api/sessions", { projectId: pcid })).j.id);
+    const rowc = async () => (await c.get("/api/projects")).j.projects.find((p: any) => p.id === pcid);
+    const bang = async (command: string) => {
+      const r = await c.post(`/api/sessions/${sc}/shell`, { command });
+      if (r.status !== 202) return r;
+      const at = r.j.run.at;
+      return { status: 202, done: await waitFor(async () => ((await c.get(`/api/sessions/${sc}/state`)).j.items ?? []).find((x: any) => x.type === "shell" && x.at === at && x.status !== "running"), 15_000, "the ! command") };
+    };
+    rmSync(pc, { recursive: true });
+    const gone = await bang("echo never");
+    expect([gone.status, (gone as any).done?.status]).toEqual([202, "failed"]);
+    expect(await rowc()).toMatchObject({ available: false, reason: "project_missing" });
+    // still gone: the row stays unavailable (a look on the host answers project_missing again)
+    await Bun.sleep(50);
+    expect(await rowc()).toMatchObject({ available: false, reason: "project_missing" });
+    expect((await c.post(`/api/sessions/${sc}/shell`, { command: "echo never" })).j).toMatchObject({ code: "project_unavailable", params: { reason: "project_missing" } });
+    mkdirSync(pc);
+    expect(await hostState()).toBe("ready");
+    await waitFor(async () => (await rowc())?.available === true, 15_000, "the row available again");
+    const back = await bang("echo back-$((6*7))");
+    expect([back.status, (back as any).done?.status, (back as any).done?.output]).toEqual([202, "done", "back-42\n"]);
+  }, 60_000);
 
   test("the switch off: the row is unavailable ssh_off, the picker on the host 409 ssh_off", async () => {
     expect((await c.post("/api/extensions", { id: "ssh", on: false })).status).toBe(200);
