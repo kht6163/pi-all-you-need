@@ -208,6 +208,11 @@ export type RunOptions = {
   env?: Record<string, string>;
   /** true: the project's network mode (the egress proxy when it has one). Default false: no network at all. */
   net?: boolean;
+  /**
+   * Host folders bound read-only at their own paths besides the root (Stage 3.9m, SandboxLayout.readOnly: an Archify
+   * finalize's repository): absolute, real, never "/" and never one that holds the root (refused before anything runs).
+   */
+  readOnly?: readonly string[];
   signal?: AbortSignal;
 };
 /** code: the exit status, null when the command was killed (timeout, abort, the sandbox stopped). */
@@ -250,7 +255,12 @@ export async function run(sb: ProjectSandbox, argv: readonly string[], opts: Run
   const rel = relative(rootReal, real);
   const cwd = rel ? join(l.workspace, rel) : l.workspace;
 
-  const layout: SandboxLayout = opts.net ? l : { ...l, net: "off", proxySocket: undefined };
+  const ro = opts.readOnly ?? [];
+  for (const p of ro) {
+    if (typeof p !== "string" || !isAbsolute(p) || hasNul(p) || p === "/" || !relative(p, rootReal).startsWith("..")) throw new Error(`invalid read-only folder: ${p}`);
+  }
+  const base: SandboxLayout = ro.length ? { ...l, readOnly: ro } : l;
+  const layout: SandboxLayout = opts.net ? base : { ...base, net: "off", proxySocket: undefined };
   const env = extraEnv.length ? ["/usr/bin/env", ...extraEnv.map(([k, v]) => `${k}=${v}`)] : [];
   // env(1) reads NAME=VALUE operands up to the command: a command name containing "=" would be taken for one
   if (env.length && argv[0].includes("=")) throw new Error("invalid argv");

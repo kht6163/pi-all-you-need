@@ -11,12 +11,14 @@
 // - createTemp*: the server's spill folder (the spill's own use); openTextLineReader / openDirReader / watch:
 //   not_supported, as locally;
 // - piaynRoot / piaynContextRoot / piaynHome as locally (the remote root, the worktree top, the account's home) and
-//   piaynRemote {hostId, name}: the bash tool leaves the environment alone, the preamble and Archify know the env is remote.
+//   piaynRemote {hostId, name}: the bash tool leaves the environment alone, the preamble and Archify know the env is remote;
+// - the read methods answer a path under /run/piayn/archify from this machine's copy (Stage 3.9m, sandbox.ts withBuiltinReads).
 import { appendFile, mkdtemp, writeFile } from "node:fs/promises";
 import { join, posix, win32 } from "node:path";
 import { randomUUID } from "node:crypto";
 import { err, ExecutionError, FileError, ok } from "@earendil-works/pi-durable/env";
 import type { FsCalls } from "../backend.ts";
+import { withBuiltinReads } from "../sandbox.ts";
 import type { ShellOutputSkip } from "./helper-client.ts";
 import type { SshRunExit } from "./types.ts";
 
@@ -227,7 +229,9 @@ export function createRemoteEnv(o: RemoteEnvOptions): any {
     async cleanup() { for (const ac of [...running]) ac.abort(); },
   };
   for (const m of PATH_METHODS) env[m] = fileOp(m);
-  return env;
+  // the built-in Archify package (Stage 3.9m, D175): its skill is offered here too and runs on this server; the model
+  // reads its files at the mount from this machine's copy, as in a local project
+  return withBuiltinReads(env, o.flavor === "win32" ? "/" : cwd);
 }
 
 const SIGNALS: Record<string, number> = { SIGHUP: 1, SIGINT: 2, SIGQUIT: 3, SIGKILL: 9, SIGSEGV: 11, SIGPIPE: 13, SIGALRM: 14, SIGTERM: 15 };

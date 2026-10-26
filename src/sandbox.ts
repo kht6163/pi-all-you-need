@@ -131,9 +131,11 @@ exec /bin/bash "$@"
 /**
  * `workspace` is the project root (the field kept its old name): the one host folder bound read-write. `home`: the
  * project's scratch HOME ({src: $PIAYN_HOME/homes/<id>, dst: SCRATCH_HOME}; ProjectSandboxes always sets it). Absent
- * (tests with a bare layout only): HOME is the root.
+ * (tests with a bare layout only): HOME is the root. `readOnly`: more host folders a command sandbox binds read-only at
+ * their own paths, after the root (Stage 3.9m: the repository an Archify finalize checks evidence in; never one that
+ * holds the root, which would hide it); the file helper never gets them.
  */
-export type SandboxLayout = { workspace: string; net: SandboxNet; proxySocket?: string; runDir: string; home?: { src: string; dst: string } };
+export type SandboxLayout = { workspace: string; net: SandboxNet; proxySocket?: string; runDir: string; home?: { src: string; dst: string }; readOnly?: readonly string[] };
 /** HOME inside the sandbox for this layout. */
 export const sandboxHome = (l: Pick<SandboxLayout, "workspace" | "home">) => l.home?.dst ?? l.workspace;
 
@@ -175,6 +177,7 @@ export function commandBwrapArgs(runDir: string, l: SandboxLayout, chdir = l.wor
   const binds = [
     "--ro-bind", join(runDir, "entry.sh"), "/run/piayn/entry.sh",
     ...archifyBinds(), // the built-in Archify skill and Chrome, read-only (src/archify.ts)
+    ...(l.readOnly ?? []).flatMap((p) => ["--ro-bind", p, p]),
     ...(useProxy ? ["--ro-bind", join(runDir, "fwd.py"), "/run/piayn/fwd.py", "--ro-bind", join(runDir, "node-proxy.cjs"), "/run/piayn/node-proxy.cjs",
       "--bind", l.proxySocket!, "/run/piayn/proxy.sock"] : []),
   ];
@@ -821,6 +824,22 @@ export function createConfinedEnv(root: string, shellPath: string, opts: { fs?: 
       }
       return value.bind(target);
   }
+}
+
+/**
+ * An SSH remote project's env (Stage 3.9m, src/ssh/env.ts) with read methods that also answer the built-in package
+ * from this machine (builtinRead over a local NodeExecutionEnv): the skill's own files are piayn's, the project's on
+ * its host. `cwd`: where a relative path resolves (the remote session's folder; "/" for a Windows host: only the
+ * mount's absolute paths).
+ */
+export function withBuiltinReads<T extends Record<string, any>>(env: T, cwd: string): T {
+  const local: any = new NodeExecutionEnv({ cwd: "/" } as any);
+  for (const name of READ_METHODS) {
+    const regular = env[name];
+    if (typeof regular !== "function" || typeof local[name] !== "function") continue;
+    (env as any)[name] = builtinRead(local, local[name], regular.bind(env), cwd);
+  }
+  return env;
 }
 
 /** The file tools' methods that only read: they may also read the built-in read-only folder (builtinRead). */

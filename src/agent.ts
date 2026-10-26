@@ -8,7 +8,7 @@ import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite
 import { CodingTools, type ImageProcessor } from "@earendil-works/pi-durable/tools";
 import { createNodePhotonImages } from "@earendil-works/pi-durable/images/node";
 import { ARCHIFY_ID } from "./archify.ts";
-import { ARCHIFY_TOOL, archifyCall, createArchifyTool } from "./archify-tool.ts";
+import { ARCHIFY_TOOL, archifyCall, createArchifyTool, type ArchifyToolDeps } from "./archify-tool.ts";
 import { createSafeBashTool } from "./bash-tool.ts";
 import { callPath, CODEMODE_TOOL_NAME, codemodeCalls, countNested, createCodemodeRuntime, fixCodemodeResult, forgetNested, lockedTool, MAX_NESTED_CALLS, resolveCodeMode, type CodeMode, type CodemodeRuntime, type EffectiveCodeMode } from "./codemode.ts";
 import { transcriptMarkdown } from "./export.ts";
@@ -268,10 +268,10 @@ export type AgentOptions = {
   /** Prompt templates and skills (prompts.ts, Stage 2.5e): the project's skills go into the skills section. Absent: none. */
   commands?: CommandSources;
   /**
-   * The session's Archify folder in the project at `root`, made (Stage 3.8p, src/features/archify.ts ensure), for the
+   * The session's Archify folder on the server and its own sandbox (Stage 3.9m, src/features/archify.ts jail), for the
    * archify tool (Stage 3.8r: the tool alone knows it; no prompt section names it, D158). Absent (tests): no tool.
    */
-  archifyFolder?: (conversationId: string, root: string) => Promise<string | undefined>;
+  archifyJail?: ArchifyToolDeps["jail"];
   /**
    * A project's agent definitions, its own then the global ones it does not shadow (Stage 3.9l, D174,
    * src/agent-defs.ts AgentDefs.effective): the agent_defs section names them, subagent spawn / team start take
@@ -494,7 +494,7 @@ export async function openAgent(opts: AgentOptions) {
     render: async (input: any) => {
       const cwd = String(input?.env?.cwd ?? input?.agent?.cwd ?? opts.workspace ?? "");
       if (!cwd || !opts.commands) return undefined;
-      // an SSH remote project (Stage 3.9e2, §7.5): its host's skills and the global ones, no built-in one (Archify is off there, §8)
+      // an SSH remote project (Stage 3.9e2, §7.5): its host's skills, then this server's (built-in and global; Stage 3.9m: Archify too)
       const remote = await remoteOf(input);
       if (remote) { const w = remoteWhere(input, remote); return w && remote.skills ? remote.skills(w.cwd, w.root, w.top) : undefined; }
       const root = String(input?.env?.piaynRoot ?? cwd), top = input?.env?.piaynContextRoot;
@@ -1054,7 +1054,7 @@ export async function openAgent(opts: AgentOptions) {
   syncPrCommentTool();
   ext.onChange?.((v) => { if (v.id === PR_COMMENT_EXTENSION) syncPrCommentTool(); });
   /** The archify tool (Stage 3.8q, src/archify-tool.ts: finalize in the session's Archify folder) follows the archify switch the same way. */
-  const archifyExt = opts.archifyFolder ? defineExtension({ name: "piayn-archify", tools: [createArchifyTool({ folder: opts.archifyFolder, invoked: async (api: any) => (await api?.snapshot?.(SessionMeta, api.conversationId, context))?.archify === true }) as any] }) : undefined;
+  const archifyExt = opts.archifyJail ? defineExtension({ name: "piayn-archify", tools: [createArchifyTool({ jail: opts.archifyJail, invoked: async (api: any) => (await api?.snapshot?.(SessionMeta, api.conversationId, context))?.archify === true }) as any] }) : undefined;
   const syncArchifyTool = () => { if (!archifyExt) return; if (ext.isEnabled(ARCHIFY_ID)) registry.install(archifyExt); else registry.uninstall(archifyExt); };
   syncArchifyTool();
   ext.onChange?.((v) => { if (v.id === ARCHIFY_ID) syncArchifyTool(); });

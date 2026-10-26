@@ -1,7 +1,7 @@
 // Stage 3.8q (3.8r: the candidate goes in the call): an archify tool call's card in the chat (public/app.d/archify.js):
 // the outcome line, the gate marks and Preview, which opens the delivered diagram in the file viewer's sandboxed preview.
 // The stub model calls the tool with a real candidate (the vendored example); the tool writes it into the new session's
-// Archify folder, in the user's /skill:archify message (Stage 3.9h, D170: the tool runs only then). Runs on the fragment server. The folder goes with the session (the next module loads afresh).
+// Archify folder on the server (Stage 3.9m), in the user's /skill:archify message (Stage 3.9h, D170: the tool runs only then). Runs on the fragment server. The folder goes with the session (the next module loads afresh).
 import { expect } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -23,7 +23,7 @@ export default [
         .toEqual(["pass", want, ["validate:pass", "deliver:pass", "check:pass"]]);
       await page.eval(`(() => { const d = document.querySelector("#col details.tool .arc-call").closest("details"); d.open = true; d.querySelector(".arc-preview").click(); })()`);
       await page.until(`!document.getElementById("viewer").hidden && document.querySelector("#fv-body iframe.fv-frame") && ${layers(1)}`, "the diagram in the viewer");
-      expect(await page.eval<string>(`document.getElementById("fv-title").title`)).toEndWith(`/.piayn/archify/${sid}/workflow-e2e/workflow-e2e.html`);
+      expect(await page.eval<string>(`document.getElementById("fv-title").title`)).toEndWith(`/data/archify/${sid}/workflow-e2e/workflow-e2e.html`); // (on the server, Stage 3.9m)
       await page.key("Escape", "Escape", 27);
       await page.until(`document.getElementById("viewer").hidden && ${layers(0)}`, "the viewer closed");
       expect(page.errors).toEqual([]);

@@ -4,6 +4,7 @@
 // model's tools run in the fake remote home (read / write / edit / bash), "!cmd", the viewer, the Files tile, @ files,
 // the Changes view, a worktree session, uploads; the project row's reason following the host's state; the host down:
 // clean ssh_<reason> tool errors; and the fail-safe: this machine's folder of the remote path is never touched.
+// Archify (Stage 3.9m) runs on this server for a remote session: its artifact in $PIAYN_HOME/data/archify, never on the host.
 // Run:
 //   bun test tests/ssh-remote.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
@@ -140,7 +141,8 @@ describe("a remote project", () => {
     writeFileSync(join(root, ".pi", "skills", "s1", "SKILL.md"), `---\nname: s1\ndescription: skill-${TAG}\n---\nbody-${TAG}\n`);
     mkdirSync(join(root, ".pi", "prompts"), { recursive: true });
     writeFileSync(join(root, ".pi", "prompts", "greet.md"), "Say hello to $1\n");
-    // the archify switch on: its built-in skill is offered to local projects, never to a remote one (§8)
+    // the archify switch on: its built-in skill is offered to a remote project too (Stage 3.9m, D175: it runs on this
+    // server), a command only (not in the skills section)
     expect((await c.post("/api/extensions", { id: "archify", on: true })).status).toBe(200);
     const ask = async (s: string, text: string, want: string) => { expect((await c.post(`/api/sessions/${s}/messages`, { text })).status).toBe(202); return (await waitReply(c, s, want)).text; };
     const a = String((await c.post("/api/sessions", { projectId: pid })).j.id);
@@ -157,26 +159,37 @@ describe("a remote project", () => {
     expect(await ask(local, "STUB_SYSTEM", "system=")).not.toBe(await ask(a, "STUB_SYSTEM", "system="));
     // the same system prompt for both sessions of the project (D158: one prompt-cache prefix)
     expect(await ask(a, "STUB_SYSTEM", "system=")).toBe(await ask(b, "STUB_SYSTEM", "system="));
-    // the slash commands: the host's template and skill, no built-in one
+    // the slash commands: the host's template and skill, then the built-in one
     const cmds = (await c.get(`/api/sessions/${a}/commands`)).j.commands.map((x: any) => x.name);
-    expect(cmds).toEqual(expect.arrayContaining(["greet", "skill:s1"]));
-    expect(cmds).not.toContain("skill:archify");
-    expect((await c.get(`/api/projects/${pid}/commands`)).j.commands.map((x: any) => x.name)).toEqual(expect.arrayContaining(["greet", "skill:s1"]));
+    expect(cmds).toEqual(expect.arrayContaining(["greet", "skill:s1", "skill:archify"]));
+    expect(cmds.indexOf("skill:s1")).toBeLessThan(cmds.indexOf("skill:archify"));
+    expect((await c.get(`/api/projects/${pid}/commands`)).j.commands.map((x: any) => x.name)).toEqual(expect.arrayContaining(["greet", "skill:s1", "skill:archify"]));
     expect(await ask(a, "/skill:s1 go", "stub reply")).toContain(`body-${TAG}`);
     expect((await c.post("/api/extensions", { id: "archify", on: false })).status).toBe(200);
   }, 60_000);
 
-  test("push and Archify answer remote_unsupported", async () => {
+  test("push answers remote_unsupported; Archify runs on this server: its package read here, the artifact in the session's folder there, nothing on the host", async () => {
     expect((await c.post("/api/extensions", { id: "push", on: true })).status).toBe(200);
     const p = await c.post(`/api/sessions/${sid}/push`, { action: "preview" });
     expect([p.status, p.j.code, p.j.params]).toEqual([409, "remote_unsupported", { feature: "push" }]);
     expect((await c.post("/api/extensions", { id: "push", on: false })).status).toBe(200);
     expect((await c.post("/api/extensions", { id: "archify", on: true })).status).toBe(200);
-    const [a] = await runTools(c, sid, `STUB_TOOL:archify ${JSON.stringify({ type: "workflow", name: "flow-1", candidate: "{}" })}`);
-    expect(a.output).toContain("remote_unsupported");
+    const example = readFileSync(join(import.meta.dir, "..", "vendor", "archify", "examples", "agent-tool-call.workflow.json"), "utf8");
+    const [a] = await runTools(c, sid, `/skill:archify STUB_TOOL:archify ${JSON.stringify({ type: "workflow", name: "flow-1", candidate: example })}`, 120_000);
+    const artifact = join(home, "data", "archify", sid, "flow-1", "flow-1.html");
+    expect([a.status, a.archify?.status, a.archify?.artifact]).toEqual(["done", "pass", artifact]);
     expect(existsSync(join(root, ".piayn", "archify"))).toBe(false);
+    // the viewer reads it on this server (the card's Preview), whatever the project
+    const v = await c.get(`/api/sessions/${sid}/view?path=${encodeURIComponent(artifact)}`);
+    expect([v.status, v.j.preview]).toEqual([200, true]);
+    // the skill's own files: read at the mount from this machine's copy; the host's files as before
+    const [r] = await runTools(c, sid, `STUB_TOOL:read ${JSON.stringify({ path: "/run/piayn/archify/SKILL.md" })}`);
+    expect([r.status, String(r.output).includes("schemas/class.schema.json")]).toEqual(["done", true]);
+    // repoRoot: the repository is on the host, out of this machine's finalize's reach
+    const [x] = await runTools(c, sid, `STUB_TOOL:archify ${JSON.stringify({ type: "workflow", name: "flow-2", candidate: example, repoRoot: root })}`);
+    expect([x.status, String(x.output).slice(0, 58)]).toEqual(["error", "Not run: repoRoot is not available for a project on an SSH"]);
     expect((await c.post("/api/extensions", { id: "archify", on: false })).status).toBe(200);
-  }, 30_000);
+  }, 150_000);
 
   test("the host down: tool calls fail with the host's code, the row follows the host's state; back up: it works again", async () => {
     // a second remote project whose files were never read: while the host is down its prompt has no project_context

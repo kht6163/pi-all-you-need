@@ -1,19 +1,22 @@
-// The `archify` tool (Stage 3.8q, D157; Stage 3.8r, D158): Archify's `finalize` (validate, deliver, strict check,
-// real-browser check) as one tool call, so the chat shows the diagram's outcome and a Preview button on the call's card
-// (public/app.d/archify.js). The skill (vendor/archify/SKILL.md, src/archify.ts) teaches how to write the candidate.
+// The `archify` tool (Stage 3.8q, D157; Stage 3.8r, D158; Stage 3.9m, D175): Archify's `finalize` (validate,
+// deliver, strict check, real-browser check) as one tool call, so the chat shows the diagram's outcome and a Preview
+// button on the call's card (public/app.d/archify.js). The skill (vendor/archify/SKILL.md, src/archify.ts) teaches how
+// to write the candidate.
 //
-// The tool owns the session's Archify folder (src/features/archify.ts ensure: <root>/.piayn/archify/<session>, deleted
-// with the session), so no per-session path is in the system prompt (D158: a value that differs per session there
-// would end the provider's shared prompt-cache prefix of every session of a project, and a fork's changed section would
-// rewrite a model's whole leading system prompt where mid-conversation system messages are not supported). A call
-// names the request (`name`, a folder inside the session's) and passes the complete candidate (`candidate`, written to
-// <name>/candidate.json, or candidate.archify.md for an explainer) or, for a repair after editing that file, nothing (the
-// file as it is) or `candidatePath`; it delivers <name>/<name>.html by running
+// The tool owns the session's Archify folder (src/features/archify.ts jail: $PIAYN_HOME/data/archify/<session>, on the
+// server, deleted with the session; Stage 3.9m: nothing goes into the project folder, so it works the same for a local
+// project and one on an SSH host), so no per-session path is in the system prompt (D158: a value that differs per
+// session there would end the provider's shared prompt-cache prefix of every session of a project). A call names the
+// request (`name`, a folder inside the session's) and passes the complete candidate (`candidate`, written to
+// <name>/candidate.json, or candidate.archify.md for an explainer), or `candidatePath` (a file of the session's
+// project, read through the session's env and written there the same way), or nothing (the stored candidate again);
+// a repair passes the corrected complete candidate (the model's file tools do not reach the folder). It delivers
+// <name>/<name>.html by running
 //   bun /run/piayn/archify/bin/archify.mjs finalize <type> <candidate> <name>/<name>.html --quality <q> --json [--repo-root r] [--out-dir <name>/d]
-// as an argv (no shell parsing) through the session's execution env (the project's bwrap sandbox) from the session's
-// folder. Its answer to the model names the candidate's and the artifact's absolute paths, then the receipt
-// (exec-masked, cut); details.archify (archifyCall) is what the card shows. Installed while the archify switch is on
-// (agent.ts, as memory's tool).
+// as an argv (no shell parsing) in the folder's own sandbox (no network, the folder its only read-write path; a local
+// project's repository bound read-only for --repo-root, which a remote project cannot use). Its answer to the model
+// names the candidate's and the artifact's absolute paths, then the receipt (exec-masked, cut); details.archify
+// (archifyCall) is what the card shows. Installed while the archify switch is on (agent.ts, as memory's tool).
 //
 // Explicit only (Stage 3.9h, D170): the skill is a /skill:archify command (not in the system prompt's list, vendor's
 // disable-model-invocation), and the tool, always installed while the switch is on (the tool list, and with it every
@@ -21,8 +24,10 @@
 // (meta.archify, set by sendMessage; deps.invoked); elsewhere it refuses before anything is written or run.
 import { Type } from "@earendil-works/pi-ai";
 import { defineTool } from "@earendil-works/pi-durable";
-import { join, resolve } from "node:path";
+import { realpathSync, statSync } from "node:fs";
+import { isAbsolute, join, relative } from "node:path";
 import { ARCHIFY_MOUNT } from "./archify.ts";
+import type { ArchifyJail } from "./features/archify.ts";
 import { maskExec } from "./mask.ts";
 
 export const ARCHIFY_TOOL = "archify";
@@ -41,10 +46,11 @@ const NAME = /^[a-z0-9][a-z0-9._-]{0,99}$/;
 
 const GUIDE = [
   "Delivers an Archify diagram or explainer (the archify skill: read its SKILL.md first for how to write the candidate):",
-  "writes the candidate you pass into this session's Archify folder (deleted with the session) and runs finalize there:",
-  "validate, deliver the standalone HTML, strict check and a real-browser check. The card shows the user the result with",
-  "a preview. Use it instead of running finalize with bash. A failed gate comes back with its receipt: edit the candidate",
-  "file it names (or pass a corrected candidate) and call again with the same name.",
+  "writes the candidate you pass into this session's Archify folder (on the piayn server, deleted with the session) and",
+  "runs finalize there: validate, deliver the standalone HTML, strict check and a real-browser check. The card shows the",
+  "user the result with a preview. Use it instead of running finalize with bash (the folder is not reachable from your",
+  "file tools or bash). A failed gate comes back with its receipt: pass the corrected complete candidate and call again",
+  "with the same name.",
   "Only for a request the user started with /skill:archify: otherwise do not call it (answer in text, e.g. a Mermaid code block).",
 ].join(" ");
 /** The refusal in a session that never sent /skill:archify. */
@@ -70,8 +76,8 @@ export function archifyCall(details: any): ArchifyCall | undefined {
 const pathArg = (v: unknown) => typeof v === "string" && v.length > 0 && v.length <= 1024 && !/[\0\n\r]/.test(v) && !v.startsWith("-") ? v : undefined;
 
 export type ArchifyToolDeps = {
-  /** The session's Archify folder in the project at `root`, made (src/features/archify.ts ensure). */
-  folder: (conversationId: string, root: string) => Promise<string | undefined>;
+  /** The session's Archify folder, made, and the run() of its own sandbox (src/features/archify.ts jail). */
+  jail: (conversationId: string) => Promise<ArchifyJail | undefined>;
   /** Whether the user has sent /skill:archify in the call's session (agent.ts: meta.archify). */
   invoked: (api: any) => Promise<boolean>;
 };
@@ -84,10 +90,10 @@ export function createArchifyTool(deps: ArchifyToolDeps) {
     parameters: Type.Object({
       type: Type.Union(ARCHIFY_TYPES.map((t) => Type.Literal(t)), { description: "The candidate's type (the skill's Type router), or explainer." }),
       name: Type.String({ description: "This request's folder: <type>-<slug>-<YYYYMMDD-HHMMSS> (lower case), chosen once and reused for its repairs." }),
-      candidate: Type.Optional(Type.String({ description: "The complete candidate (the JSON, or the explainer's Markdown). Leave it out to finalize the candidate file as it is (after editing it)." })),
-      candidatePath: Type.Optional(Type.String({ description: "Instead: a candidate file elsewhere in the project (absolute, or relative to the Archify folder)." })),
+      candidate: Type.Optional(Type.String({ description: "The complete candidate (the JSON, or the explainer's Markdown). Leave it out to finalize the candidate stored under this name again." })),
+      candidatePath: Type.Optional(Type.String({ description: "Instead: a candidate file in the project (absolute, or relative to your working folder), e.g. one the user gave." })),
       quality: Type.Optional(Type.Union([Type.Literal("showcase"), Type.Literal("standard")], { description: "meta.quality_profile's value (default showcase)." })),
-      repoRoot: Type.Optional(Type.String({ description: "For a repository-backed candidate: the repository's root (absolute)." })),
+      repoRoot: Type.Optional(Type.String({ description: "For a repository-backed candidate: the repository's root (absolute, inside the project; not for a project on an SSH host)." })),
       outDir: Type.Optional(Type.String({ description: "A later run's review folder inside the request's (review-<n>), when the output already has browser evidence." })),
     }),
     replay: "safe",
@@ -106,45 +112,66 @@ export function createArchifyTool(deps: ArchifyToolDeps) {
       const extra: string[] = [];
       const repoRoot = args?.repoRoot === undefined || args?.repoRoot === null || args?.repoRoot === "" ? undefined : pathArg(args.repoRoot);
       if (args?.repoRoot && !repoRoot) return fail("Not run: repoRoot is a path (not starting with -).");
-      if (repoRoot) extra.push("--repo-root", repoRoot);
       const outDir = args?.outDir === undefined || args?.outDir === null || args?.outDir === "" ? undefined : (typeof args.outDir === "string" && NAME.test(args.outDir) && !args.outDir.includes("..") ? args.outDir : undefined);
       if (args?.outDir && !outDir) return fail("Not run: outDir is a folder name inside the request's (e.g. review-2).");
       if (outDir) extra.push("--out-dir", `${name}/${outDir}`);
-      const env = api?.env, root = env?.piaynRoot;
-      // an SSH remote project (Stage 3.9e, §8): Archify runs in this machine's sandbox only; its root is another machine's path
-      if (env?.piaynRemote) return fail("Not run: Archify is not available for a project on an SSH host (remote_unsupported).");
+      const env = api?.env;
       // explicit only (Stage 3.9h, D170): before anything is made, written or run
       if (!(await deps.invoked(api).catch(() => false))) return fail(NOT_INVOKED);
-      if (!env?.exec || typeof root !== "string") return fail("Not run: this session has no project sandbox.");
-      const folder = await deps.folder(String(api.conversationId), root).catch(() => undefined);
-      if (!folder) return fail("Not run: the session's Archify folder could not be made (is the archify switch on?).");
+      // --repo-root: a folder of a local project, bound read-only into the finalize's sandbox (Stage 3.9m); an SSH
+      // remote project's repository is on its host, where this machine's finalize cannot look
+      let repoReal: string | undefined;
+      if (repoRoot) {
+        if (env?.piaynRemote) return fail("Not run: repoRoot is not available for a project on an SSH host (its files are on the host): call again without it.");
+        const root = typeof env?.piaynRoot === "string" ? env.piaynRoot : undefined;
+        try { repoReal = root && isAbsolute(repoRoot) ? realpathSync(repoRoot) : undefined; } catch { repoReal = undefined; }
+        let rel = "..";
+        try { if (repoReal && root) rel = relative(realpathSync(root), repoReal); } catch {}
+        let dir = false;
+        try { dir = !!repoReal && statSync(repoReal).isDirectory(); } catch {}
+        if (!repoReal || rel.startsWith("..") || isAbsolute(rel) || repoReal === "/" || !dir) return fail("Not run: repoRoot is an absolute path of a folder inside the project.");
+        extra.push("--repo-root", repoReal);
+      }
+      const jail = await deps.jail(String(api?.conversationId)).catch(() => undefined);
+      if (!jail) return fail("Not run: the session's Archify folder could not be made (is the archify switch on?).");
+      if (repoReal && !relative(repoReal, jail.dir).startsWith("..")) return fail("Not run: repoRoot holds piayn's own data folder: call again without it.");
       const file = type === "explainer" ? "candidate.archify.md" : "candidate.json";
-      const candidate = given ?? `${name}/${file}`;
-      const candidateAbs = resolve(folder, candidate), output = `${name}/${name}.html`;
-      if (typeof content === "string") {
-        const w = await env.writeFile(join(folder, name, file), content, context);
-        if (!w?.ok) return fail(`Not run: the candidate could not be written: ${maskExec(String(w?.error?.message ?? "")).slice(0, 300)}`);
+      const candidate = `${name}/${file}`, candidateAbs = join(jail.dir, candidate), output = `${name}/${name}.html`;
+      let text0: string | undefined = typeof content === "string" ? content : undefined;
+      if (given) {
+        // the project's file, read as the session's file tools read it (its sandbox, or the SSH host)
+        const r = await Promise.resolve(env?.readTextFile?.(given, context)).catch((e: any) => ({ ok: false, error: e }));
+        if (!r?.ok || typeof r.value !== "string") return fail(`Not run: candidatePath could not be read: ${maskExec(String(r?.error?.message ?? "no such file")).slice(0, 300)}`);
+        if (!r.value.trim() || r.value.length > CANDIDATE_MAX) return fail(`Not run: the candidate file is empty or longer than ${CANDIDATE_MAX} characters.`);
+        text0 = r.value;
+      }
+      const signal: AbortSignal | undefined = context?.abortSignal;
+      if (text0 !== undefined) {
+        // written inside the folder's sandbox (a link left in the folder reaches nothing outside it)
+        const w = await jail.run(["/bin/bash", "-c", 'mkdir -p -- "$1" && cat > "$2"', "piayn-archify", name, candidate], { stdin: text0, timeoutMs: 30_000, signal }).catch((e: any) => ({ code: 1, stderr: String(e?.message ?? e) }) as any);
+        if (w.code !== 0) return fail(`Not run: the candidate could not be written: ${maskExec(String(w.stderr ?? "")).slice(0, 300)}`);
       }
       const argv = ["bun", `${ARCHIFY_MOUNT}/bin/archify.mjs`, "finalize", type, candidate, output, "--quality", quality, "--json", ...extra];
-      let out = "";
-      const r = await env.exec(argv, {
-        cwd: folder, timeout: ARCHIFY_TIMEOUT_SEC,
-        onOutput: (text: string, _c: unknown, o?: { stream?: string }) => { if (o?.stream !== "stderr" && out.length < OUTPUT_MAX) out += text; },
-      }, context);
-      if (!r?.ok) return fail(`Not run: ${maskExec(String(r?.error?.message ?? "the command could not start")).slice(0, 500)}`);
+      let r: Awaited<ReturnType<ArchifyJail["run"]>>;
+      try { r = await jail.run(argv, { timeoutMs: ARCHIFY_TIMEOUT_SEC * 1000, maxBytes: OUTPUT_MAX, signal, ...(repoReal ? { readOnly: [repoReal] } : {}) }); } catch (e: any) {
+        return fail(`Not run: ${maskExec(String(e?.message ?? "the command could not start")).slice(0, 500)}`);
+      }
+      if (r.timedOut) return fail(`finalize did not finish in ${ARCHIFY_TIMEOUT_SEC} s (candidate ${candidateAbs}).`);
+      if (r.code === null) return fail("Not run: stopped.");
+      const out = r.stdout;
       const at = out.indexOf("{");
       let receipt: any;
       try { receipt = at >= 0 ? JSON.parse(out.slice(at)) : undefined; } catch { receipt = undefined; }
       if (!receipt || typeof receipt !== "object") {
-        return fail(`finalize gave no receipt (exit ${r.value?.exitCode}; candidate ${candidateAbs}). Its output:\n${maskExec(out).slice(-4000) || "(none)"}`);
+        return fail(`finalize gave no receipt (exit ${r.code}; candidate ${candidateAbs}). Its output:\n${maskExec(out + (r.stderr ? `\n${r.stderr}` : "")).slice(-4000) || "(none)"}`);
       }
       const status = word(receipt.status) ?? (receipt.ok ? "pass" : "fail");
       const gates = receipt.gates && typeof receipt.gates === "object" ? receipt.gates : {};
       const artifact = typeof receipt.artifact?.path === "string" ? receipt.artifact.path : undefined;
-      const passed = status === "pass" && r.value?.exitCode === 0;
+      const passed = status === "pass" && r.code === 0;
       const line = `finalize ${type}: ${status} (${GATES.map((g) => `${g} ${word(gates[g]) ?? "-"}`).join(", ")}). Candidate: ${candidateAbs}.${artifact ? ` Artifact: ${artifact}.` : ""}`;
       const next = passed ? " The card shows the user a preview; link the artifact in your reply."
-        : ` Repair: edit the candidate file and call again with name "${name}" (no candidate: the file as it is).`;
+        : ` Repair: call again with name "${name}" and the corrected complete candidate.`;
       const body = maskExec(JSON.stringify(receipt));
       const text = `${line}${next}\n\nReceipt:\n${body.length > RECEIPT_MAX ? `${body.slice(0, RECEIPT_MAX)}… (cut)` : body}`;
       const details = { archify: { status, type, ...(artifact ? { artifact } : {}), gates: Object.fromEntries(GATES.filter((g) => word(gates[g])).map((g) => [g, gates[g]])), diagnostics: Array.isArray(receipt.diagnostics) ? receipt.diagnostics.length : 0 } };

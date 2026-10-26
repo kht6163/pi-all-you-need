@@ -316,6 +316,17 @@ export function createCommandSources(home?: string, builtins: () => readonly Bui
   };
 
   const isDir = (p: string) => { try { return statSync(p).isDirectory(); } catch { return false; } };
+  /** The built-in skills (this server's read-only packages), named as every sandbox sees them (their mount). */
+  const builtinSkills = (skills: Skill[]) => {
+    for (const b of builtins()) {
+      const real = realOf(b.dir), from = skills.length;
+      if (!real) continue;
+      skillsIn(b.dir, real, "builtin", skills);
+      // named as the sandbox sees them (the model reads them there; References are relative to the mount)
+      const named = (p: string) => join(b.mount, relative(resolve(b.dir), p));
+      for (let i = from; i < skills.length; i++) skills[i] = { ...skills[i], path: named(skills[i].path), baseDir: named(skills[i].baseDir) };
+    }
+  };
 
   /**
    * The templates and skills of a session working in `cwd` of the project at `root` (search order: file header);
@@ -340,26 +351,21 @@ export function createCommandSources(home?: string, builtins: () => readonly Bui
     const skills: Skill[] = [];
     for (const d of kind(".pi", "skills")) skillsIn(d, rootReal!, "project", skills);
     for (const d of kind(".agents", "skills")) skillsIn(d, rootReal!, "project", skills);
-    for (const b of builtins()) {
-      const real = realOf(b.dir), from = skills.length;
-      if (!real) continue;
-      skillsIn(b.dir, real, "builtin", skills);
-      // named as the sandbox sees them (the model reads them there; References are relative to the mount)
-      const named = (p: string) => join(b.mount, relative(resolve(b.dir), p));
-      for (let i = from; i < skills.length; i++) skills[i] = { ...skills[i], path: named(skills[i].path), baseDir: named(skills[i].baseDir) };
-    }
+    builtinSkills(skills);
     if (gsReal) skillsIn(globalSkills!, gsReal, "global", skills);
     return { templates: firstOfName(templates), skills: firstOfName(skills) };
   };
   /**
-   * The global templates and skills only ($PIAYN_HOME's): an SSH remote project's own come from its host (Stage 3.9e,
-   * src/ssh/remote-files.ts), never from this machine's folder of the same path; no built-in skill (Archify is off for a
-   * remote project, §8).
+   * This server's templates and skills only (the built-in ones, then $PIAYN_HOME's): an SSH remote project's own come
+   * from its host (Stage 3.9e, src/ssh/remote-files.ts, before these), never from this machine's folder of the same
+   * path. The built-in Archify is there too (Stage 3.9m, D175: it runs on this server, src/archify-tool.ts; the remote
+   * env reads its package from here, src/ssh/env.ts).
    */
   const findGlobal = (): CommandSet => {
     const globalPrompts = home ? join(home, "prompts") : undefined, globalSkills = home ? join(home, "skills") : undefined;
     const gpReal = globalPrompts && realOf(globalPrompts), gsReal = globalSkills && realOf(globalSkills);
     const skills: Skill[] = [];
+    builtinSkills(skills);
     if (gsReal) skillsIn(globalSkills!, gsReal, "global", skills);
     return { templates: firstOfName(gpReal ? templatesIn(globalPrompts!, gpReal, "global") : []), skills: firstOfName(skills) };
   };

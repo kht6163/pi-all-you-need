@@ -424,7 +424,7 @@ export async function serve(opts: ServeOptions) {
     try { b = backends.get(p); } catch { return { realpath: async () => undefined, isDir: async () => false }; }
     return { realpath: (x) => b.realpath(x), isDir: async (x) => (await b.pathKind(x, { follow: true })) === "dir" };
   };
-  const archify = archifyFolders({ projects, sandboxes, log }); // each session's Archify folder, removed with it (Stage 3.8p)
+  const archify = archifyFolders({ dataDir: paths.data, homesDir: paths.homes, projects, sandboxes, log }); // each session's Archify folder on the server, removed with it (Stage 3.8p, 3.9m)
   const fileLists = new FileLists(); // GET /api/sessions/:id/files (src/files.ts)
   const changesLooks = new Map<string, Promise<Changes>>(); // GET /api/sessions/:id/changes under way, by session
   const heads = new HeadCache(); // the header's branch (src/branch.ts): /state and the SSE state
@@ -523,7 +523,7 @@ export async function serve(opts: ServeOptions) {
   // openAgent's options: one option per line, alphabetical — parallel tracks insert at their slot (docs/coding-rules.md §4, server.ts format)
   const agent: Agent = await openAgent({
     agentDefs: (pid) => agentDefs.effective(pid || undefined), // the user's agent definitions (Stage 3.9l, D174)
-    archifyFolder: (id, root) => archify.ensure(id, root), // the session's Archify folder (Stage 3.8p, src/features/archify.ts)
+    archifyJail: (id) => archify.jail(id), // the session's Archify folder and its sandbox (Stage 3.9m, src/features/archify.ts)
     commands,
     credentials,
     dbPath,
@@ -1113,6 +1113,8 @@ export async function serve(opts: ServeOptions) {
   // like an upload's thumbnail, a request another site starts (Sec-Fetch-Site) is refused. GET /html?path= (Stage
   // 3.8o) -> an .html/.htm file's display-masked text for the viewer's preview <iframe>, as a sandboxed document with
   // an opaque origin and no network (view.ts HTML_PREVIEW_HEADERS); same-site only, like /raw.
+  // An absolute path inside the session's Archify folder on the server (Stage 3.9m) is read there instead, through that
+  // folder's own sandbox (src/features/archify.ts viewTarget), whatever the project (an SSH host's too).
   sessionRoute(["view", "raw", "html"], {}, async ({ req, url, conv, id, verb, gone }) => {
     if (req.method !== "GET") return;
     if (verb === "raw" || verb === "html") {
@@ -1120,9 +1122,11 @@ export async function serve(opts: ServeOptions) {
       if (sfs !== null && sfs !== "same-origin" && sfs !== "none") return json(403, { error: "cross-site image request" });
     }
     try {
-      const p = projects.resolveFor({ conversationId: conv.id, projectId: (await sessionProject(agent, conv)) || null });
-      const target = { sb: backends.get(p), root: p.path, cwd: await sessionFolder(agent, conv, p.path, remotePaths(p)) };
       const path = url.searchParams.get("path") ?? "";
+      // the session's Archify folder on the server (Stage 3.9m: an artifact's Preview and links, local or remote project)
+      const own = archify.viewTarget(conv.id, path);
+      const p = own ? undefined : projects.resolveFor({ conversationId: conv.id, projectId: (await sessionProject(agent, conv)) || null });
+      const target = own ?? { sb: backends.get(p!), root: p!.path, cwd: await sessionFolder(agent, conv, p!.path, remotePaths(p!)) };
       if (verb === "view") return json(200, maskDeep(await viewFile(target, path)));
       if (verb === "html") {
         const page = await rawHtml(target, path);

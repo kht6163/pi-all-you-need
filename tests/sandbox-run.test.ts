@@ -57,6 +57,17 @@ describe.skipIf(!bwrapAvailable())("ProjectSandboxes.run / git", async () => {
     await expect(run(sb, ["pwd"], { cwd: "hello.txt" })).rejects.toThrow(/not a folder/);
   }, 30000);
 
+  test("readOnly (Stage 3.9m, an Archify finalize's repository): bound read-only at its path; never one that holds the root, / or relative", async () => {
+    const R = join(tmp, "ro-repo");
+    mkdirSync(R, { recursive: true });
+    writeFileSync(join(R, "f.txt"), "ro\n");
+    expect((await run(sb, ["cat", join(R, "f.txt")], { readOnly: [R] })).stdout).toBe("ro\n");
+    const w = await run(sb, ["/bin/bash", "-c", `echo x > ${join(R, "g.txt")}`], { readOnly: [R] });
+    expect([w.code !== 0, existsSync(join(R, "g.txt"))]).toEqual([true, false]);
+    expect((await run(sb, ["cat", join(R, "f.txt")])).code).not.toBe(0); // (not there without it)
+    for (const bad of [tmp, P, "/", "rel/x", `${R}\0`]) await expect(run(sb, ["true"], { readOnly: [bad] })).rejects.toThrow(/invalid read-only folder/);
+  }, 30000);
+
   test("the agent's layout: project rw, scratch HOME, allowlisted env, only the project visible, umask 022", async () => {
     const r = await run(sb, ["bash", "-c", "env | cut -d= -f1 | sort | tr '\\n' ' '; echo; echo $HOME; cat hello.txt; ls /home 2>&1 | head -1; echo new > made.txt"], { env: { EXTRA_VAR: "x y" } });
     expect(r.code).toBe(0);

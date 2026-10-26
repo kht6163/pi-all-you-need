@@ -1,8 +1,10 @@
-// The archify tool (Stage 3.8q, D157; Stage 3.8r, D158; src/archify-tool.ts): offered while the archify switch is on; a
-// call writes the candidate it is given to <name>/candidate.json in the session's Archify folder and runs Archify's
-// finalize there through the project sandbox, its item carrying the card's outcome (status, type, artifact, gates); a
-// failing candidate comes back as an error naming the file to edit, and the same name without a candidate finalizes the
-// edited file; bad arguments are refused before anything runs or is written; archifyCall keeps only what the card may show.
+// The archify tool (Stage 3.8q, D157; Stage 3.8r, D158; Stage 3.9m, D175; src/archify-tool.ts): offered while the
+// archify switch is on; a call writes the candidate it is given to <name>/candidate.json in the session's Archify
+// folder on the server ($PIAYN_HOME/data/archify/<id>) and runs Archify's finalize there in that folder's own sandbox,
+// its item carrying the card's outcome (status, type, artifact, gates); nothing lands in the project folder; a failing
+// candidate comes back as an error asking for the corrected candidate, the same name without one finalizes the stored
+// file again, candidatePath reads a project file as the file tools do, repoRoot binds a folder of the project
+// read-only; bad arguments are refused before anything runs or is written; archifyCall keeps only what the card may show.
 // Explicit only (Stage 3.9h, D170): the tool refuses in a session whose user has not sent /skill:archify (a fork that
 // keeps the history keeps it). Stub server, real sandbox (and Chrome when present).
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
@@ -15,7 +17,7 @@ import { startServer, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-archify-tool-");
-const P = join(tmp, "proj");
+const P = join(tmp, "proj"), OUT = join(tmp, "outside");
 const EXAMPLE = join(import.meta.dir, "..", "vendor", "archify", "examples", "agent-tool-call.workflow.json");
 const CHROME = existsSync("/opt/google/chrome/chrome");
 
@@ -37,7 +39,7 @@ describe("the archify tool over HTTP", () => {
     const p = await c.post("/api/projects", { path: P });
     pid = p.j.project?.id ?? p.j.id;
     sid = String((await c.post("/api/sessions", { projectId: pid })).j.id);
-    folder = join(P, ".piayn", "archify", sid);
+    folder = join(tmp, "home", "data", "archify", sid);
   });
   afterAll(() => s?.stop());
   const tools = async () => { await c.post(`/api/sessions/${sid}/messages`, { text: "STUB_TOOLS" }); return stubTools((await waitReply(c, sid, "tools=")).text).names; };
@@ -82,20 +84,35 @@ describe("the archify tool over HTTP", () => {
     expect(readFileSync(artifact, "utf8")).toContain("<html");
   }, 130000);
 
-  test("a broken candidate: an error naming the file to edit; edited, the same name without a candidate passes; candidatePath", async () => {
+  test("a broken candidate: an error asking for the corrected one; passed again it passes, and so does the stored one; candidatePath; repoRoot", async () => {
     const t = await call({ type: "workflow", name: "fix-me", candidate: '{"meta":{}}' });
     expect(t.status).toBe("error");
     expect(t.archify?.gates?.validate).not.toBe("pass");
     expect(t.output).toContain(`Candidate: ${join(folder, "fix-me", "candidate.json")}.`);
-    expect(t.output).toContain('Repair: edit the candidate file and call again with name "fix-me"');
-    writeFileSync(join(folder, "fix-me", "candidate.json"), readFileSync(EXAMPLE)); // (the model's edit)
-    const again = await call({ type: "workflow", name: "fix-me" });
-    expect([again.status, again.archify?.status, again.archify?.artifact]).toEqual(["done", "pass", join(folder, "fix-me", "fix-me.html")]);
+    expect(t.output).toContain('Repair: call again with name "fix-me" and the corrected complete candidate.');
+    const fixed = await call({ type: "workflow", name: "fix-me", candidate: readFileSync(EXAMPLE, "utf8") });
+    expect([fixed.status, fixed.archify?.status, fixed.archify?.artifact]).toEqual(["done", "pass", join(folder, "fix-me", "fix-me.html")]);
+    const again = await call({ type: "workflow", name: "fix-me" }); // (the stored candidate)
+    expect([again.status, again.archify?.status]).toEqual(["done", "pass"]);
     mkdirSync(join(P, "docs"), { recursive: true });
     writeFileSync(join(P, "docs", "flow.json"), readFileSync(EXAMPLE));
     const other = await call({ type: "workflow", name: "from-docs", candidatePath: join(P, "docs", "flow.json") });
     expect([other.status, other.archify?.artifact]).toEqual(["done", join(folder, "from-docs", "from-docs.html")]);
-  }, 200000);
+    expect(readFileSync(join(folder, "from-docs", "candidate.json"), "utf8")).toBe(readFileSync(EXAMPLE, "utf8"));
+    // a file outside the project: the session's file tools cannot read it, nor can the tool
+    mkdirSync(OUT, { recursive: true });
+    writeFileSync(join(OUT, "flow.json"), readFileSync(EXAMPLE));
+    const out = await call({ type: "workflow", name: "from-out", candidatePath: join(OUT, "flow.json") });
+    expect([out.status, String(out.output).slice(0, 40)]).toEqual(["error", "Not run: candidatePath could not be read"]);
+    // repoRoot: a folder of the project (bound read-only for the evidence check); one outside it is refused
+    const repo = await call({ type: "workflow", name: "with-repo", candidate: readFileSync(EXAMPLE, "utf8"), repoRoot: P });
+    expect(String(repo.output)).toStartWith("finalize workflow: ");
+    const far = await call({ type: "workflow", name: "far", candidate: "{}", repoRoot: OUT });
+    expect([far.status, far.output]).toEqual(["error", "Not run: repoRoot is an absolute path of a folder inside the project."]);
+    expect(existsSync(join(folder, "far"))).toBe(false);
+    // nothing in the project folder (Stage 3.9m)
+    expect(existsSync(join(P, ".piayn"))).toBe(false);
+  }, 300000);
 
   test("bad arguments: refused before anything runs or is written", async () => {
     for (const [args, want] of [
