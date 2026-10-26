@@ -66,6 +66,11 @@ addEventListener("popstate", () => backStack.onPop());
 // Stage 3.9f (D166): the folder picker's places:
 // - "pickerPlaces" (add): renderPlaces, after the projects: add(title, buttons) adds a group of places of a feature's
 //   own (SSH's remote hosts: placeBtn with a host); none is shown when the buttons are empty
+// Stage 3.9l (D174): the composer's @ list:
+// - "mentionItems" ({ sid, m }): updateMention, through App.first: a handler that returns a non-empty array puts those
+//   items above the files (the same array for the same list and query, so a pick survives a caret move), each
+//   { key, label, fill(o), written }: fill(o) fills its option row, `written` is what a pick puts in place of the @
+//   (followed by a space); `label` heads their group. None: the files alone, as before
 // The list: one name per line (a new hook takes its own line; JSON: no trailing comma, no comment inside).
 const App = window.PiaynLib.hookRegistry([
   "state",
@@ -86,7 +91,8 @@ const App = window.PiaynLib.hookRegistry([
   "modelChip",
   "sessionFilter",
   "sessionCreated",
-  "pickerPlaces"
+  "pickerPlaces",
+  "mentionItems"
 ]);
 // Log item types (Stage 3.0n; lib.js itemTypeRegistry): makeItem / fillItem build and fill a row through its type's
 // spec, registered next to the feature's code with App.itemType("<type>", { make, fill }) at the top level, on one line.
@@ -3075,9 +3081,12 @@ function updateMention() {
   const sid = current, fresh = !mention || mention.sid !== sid || mention.m.start !== m.start;
   if (fresh) loadFileList(sid); // a new mention checks the list again (in the background)
   const entry = fileLists.get(sid);
-  const items = entry && entry.list ? suggestFiles(entry.list, m.query) : [];
-  const same = mention && !fresh && mention.m.query === m.query && mention.items === items;
-  mention = { sid, m, items, pick: same ? Math.min(mention.pick, Math.max(0, items.length - 1)) : 0 };
+  const files = entry && entry.list ? suggestFiles(entry.list, m.query) : [];
+  // (Stage 3.9l) a feature's items above the files: agent definitions
+  const extra = (() => { try { const x = App.first("mentionItems", { sid, m }); return Array.isArray(x) ? x : []; } catch { return []; } })();
+  const items = extra.length ? [...extra, ...files] : files;
+  const same = mention && !fresh && mention.m.query === m.query && mention.files === files && mention.extra === extra;
+  mention = { sid, m, items, files, extra, pick: same ? Math.min(mention.pick, Math.max(0, items.length - 1)) : 0 };
   renderMention(entry);
 }
 function renderMention(entry) {
@@ -3088,6 +3097,7 @@ function renderMention(entry) {
     o.setAttribute("role", "option");
     o.setAttribute("aria-selected", String(i === mention.pick));
     o.dataset.i = String(i);
+    if (it.fill) { it.fill(o); return o; } // (a feature's item, Stage 3.9l)
     o.append(icon(it.dir ? "folder" : "file", "mn-icon"));
     const name = el("span", "mn-name");
     name.append(markedText(document, it.dir ? `${it.name}/` : it.name, it.nameHits));
@@ -3096,7 +3106,12 @@ function renderMention(entry) {
     return o;
   });
   const note = (key) => el("p", "mn-note", t(key));
-  if (!rows.length) rows.push(!entry || (entry.loading && !entry.list) ? note("mention.loading") : entry.failed ? note("mention.failed") : note("mention.none"));
+  const nx = mention.extra ? mention.extra.length : 0;
+  if (nx) { // (Stage 3.9l) the feature's group, then the files' under their own head
+    rows.splice(nx, 0, el("div", "cmd-head", t("mention.files")));
+    rows.unshift(el("div", "cmd-head", mention.extra[0].label));
+    if (rows.length === nx + 2 && entry && entry.list) rows.pop(); // (no file matches: no empty head)
+  } else if (!rows.length) rows.push(!entry || (entry.loading && !entry.list) ? note("mention.loading") : entry.failed ? note("mention.failed") : note("mention.none"));
   else if (entry && entry.truncated) rows.push(note("mention.truncated"));
   box.replaceChildren(...rows);
   box.hidden = false;
@@ -3111,7 +3126,8 @@ App.on("relocalize", () => { if (mention) renderMention(fileLists.get(mention.si
 function pickMention(i) {
   const it = mention && mention.items[i];
   if (!it) return;
-  const r = insertMention(text.value, mention.m, it);
+  // (a feature's item, Stage 3.9l: its own words in place of the @, then one space)
+  const r = it.written ? { text: `${text.value.slice(0, mention.m.start)}${it.written} ${text.value.slice(mention.m.end).replace(/^[ \t]+/, "")}`, caret: mention.m.start + it.written.length + 1 } : insertMention(text.value, mention.m, it);
   text.value = r.text;
   text.focus();
   text.setSelectionRange(r.caret, r.caret);

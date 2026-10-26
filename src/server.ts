@@ -21,6 +21,7 @@ import { FileCredentialStore, LoginError } from "./credentials.ts";
 import { LoginFlows } from "./login-flow.ts";
 import { preferredDefault, ProviderDirectory } from "./registry.ts";
 import { archifySkills } from "./archify.ts";
+import { createAgentDefs, projectPlace } from "./agent-defs.ts"; // agent definitions (Stage 3.9l, D174)
 import { Auth } from "./auth.ts";
 import { acquireLock } from "./lock.ts";
 import { RESTART_CODE } from "./supervise.ts";
@@ -40,6 +41,7 @@ import { commandRows, createCommandSources, expandCommand, ExpansionTooLarge, ty
 import { changesIn, ChangesError, diffOf, maskChanges, revertFile, type Changes } from "./changes.ts";
 // Feature modules (src/features/<x>.ts): one import each, alphabetical by path — parallel tracks insert at their slot (docs/coding-rules.md §4, server.ts format)
 import { registerAboutRoutes } from "./features/about.ts";
+import { registerAgentDefRoutes } from "./features/agent-defs.ts";
 import { archifyFolders } from "./features/archify.ts";
 import { folderSharing, registerBranchRoutes, type BranchFolder } from "./features/branches.ts";
 import { registerContextUsageRoutes } from "./features/context-usage.ts";
@@ -503,6 +505,11 @@ export async function serve(opts: ServeOptions) {
   const scheduleTickMs = Number(process.env.PIAYN_SCHEDULE_TICK_MS) > 0 ? Number(process.env.PIAYN_SCHEDULE_TICK_MS) : undefined;
   // Settings > Extensions (Stage 3.1a): the owner's switches, data/extensions.json (600); the agent reads them per request
   const extensions = extensionSettings({ file: join(paths.data, "extensions.json"), log });
+  // Agent definitions (Stage 3.9l, D174, src/agent-defs.ts): $PIAYN_HOME/agents and each project's .piayn/agents (its backend)
+  const agentDefs = createAgentDefs({
+    globalDir: join(paths.root, "agents"),
+    project: (pid) => { const p = projects.get(pid); if (!p) return undefined; try { return projectPlace(backends.get(p)); } catch { return undefined; } },
+  });
   // Project memory (Stage 3.1b, src/memory.ts): data/memory/<projectId>.json (600); a proposal pushes the sessions' state
   const memory = new MemoryStore({ dir: join(paths.data, "memory"), log: (l) => log(l) });
   let memoryChanged = (_pid: string) => {};
@@ -515,6 +522,7 @@ export async function serve(opts: ServeOptions) {
   const ghRunners = githubRunners({ runDir: paths.run, log, home: paths.root, projects: () => projects.list() });
   // openAgent's options: one option per line, alphabetical — parallel tracks insert at their slot (docs/coding-rules.md §4, server.ts format)
   const agent: Agent = await openAgent({
+    agentDefs: (pid) => agentDefs.effective(pid || undefined), // the user's agent definitions (Stage 3.9l, D174)
     archifyFolder: (id, root) => archify.ensure(id, root), // the session's Archify folder (Stage 3.8p, src/features/archify.ts)
     commands,
     credentials,
@@ -1344,6 +1352,31 @@ export async function serve(opts: ServeOptions) {
     const whenBusy = body.whenBusy ?? "steer";
     if (whenBusy !== "steer" && whenBusy !== "followUp" && whenBusy !== "interrupt") return json(400, { error: 'whenBusy must be "steer", "followUp" or "interrupt"' });
     const interrupt = whenBusy === "interrupt" ? async () => { log(`session ${id} interrupted by a message`); await stopRun(conv, id, { locked: true }); } : undefined;
+    // "@<agent> <work>" (Stage 3.9l, D174): a person calls one of the agent definitions at once (src/subagents.ts
+    // spawnByPerson): its subagent starts with the rest as its work, nothing goes to this session's model now (the report
+    // comes back to it as any child's). Only a name that is a definition this session may call: anything else ("@file",
+    // "@./x") is a message as before.
+    const call = /^@([a-z0-9][a-z0-9-]{0,39})(?=\s|$)([\s\S]*)$/.exec(body.text);
+    if (call) {
+      const pid = await sessionProject(agent, conv).catch(() => "");
+      const def = (await agentDefs.effective(pid || undefined).catch(() => [])).find((d) => d.name === call[1] && d.use.includes("subagent"));
+      if (def) {
+        if (atts.length) return json(400, { error: "an @agent call takes no attachments", code: "agent_call_attachments" });
+        const work = call[2]!.trim();
+        if (!work) return json(400, { error: `say what ${def.name} should do after @${def.name}`, code: "agent_call_empty", params: { name: def.name } });
+        try {
+          const g = await modelGate(conv); // (no usable model: refused as a message would be; the child runs on this session's)
+          if (g.refuse) return g.refuse;
+          await notePersonMessage(String(conv.id)); // a person writes (Agent Teams' relay count, as a message)
+          const r = await agent.callAgent(conv, def.name, work, body.text, `person:${requestId ?? crypto.randomUUID()}`);
+          if ("refuse" in r) return json(409, { error: r.refuse, code: "agent_call_refused", params: { name: def.name } });
+          return json(202, { agentCall: { name: r.name, sessionId: r.sessionId, agent: def.name } });
+        } catch (e) {
+          if (e instanceof SessionGone) return gone();
+          throw e;
+        }
+      }
+    }
     // No usable model: refused up front (pi-durable would otherwise end the run with "model not available"). The
     // model is the session's own (POST /model) or the default; English messages, the web UI shows the codes in its
     // own language (params.model for model_unavailable, params.provider for needs_sign_in).
@@ -1669,6 +1702,7 @@ export async function serve(opts: ServeOptions) {
   registerShellRoutes({ sessionRoute, json, log, agent, projects, backends, registerState: sessionState.register, refreshState }); // "!cmd" (Stage 3.1c)
   registerSessionTagRoutes({ sessionRoute, json, log, agent, extensions, notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); } }); // session tags (Stage 3.8h, D151)
   registerContextUsageRoutes({ sessionRoute, json, agent }); // the meter's context detail (Stage 3.9i, D171)
+  registerAgentDefRoutes({ route, sessionRoute, json, log, codedError, agent, defs: agentDefs, projects, extensions, globalWhere: (() => { const h = process.env.HOME || ""; return h && (paths.root === h || paths.root.startsWith(`${h}/`)) ? `~${paths.root.slice(h.length)}/agents` : join(paths.root, "agents"); })(), notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); } }); // Settings > Agent definitions, the @ list (Stage 3.9l, D174)
   subagentsChanged = registerSubagentRoutes({ log, agent, closeStreamsOf, refreshState, registerState: sessionState.register }).changed; // subagents (Stage 3.2h)
   teamsChanged = registerTeamRoutes({ sessionRoute, json, log, agent, closeStreamsOf, refreshState, registerState: sessionState.register }).changed; // agent teams (Stage 3.3g)
   const spend = registerSpendRoutes({ route, sessionRoute, json, log, agent, extensions, prices, projects, registerState: sessionState.register, refreshState, refreshStateAll, stopRun }); // spend ledger (Stage 3.4g) and token limits (3.4i): /api/spend, /api/spend/settings, /api/sessions/:id/spend

@@ -1,0 +1,68 @@
+/* ---- Agent definitions (Stage 3.9l, D174; public/app.d/agent-defs.js): Settings > Agent definitions, the composer's @
+   agents, a person's @ call and the spawn cards' definition line ---- */
+.ag-head{ display:flex; align-items:flex-start; gap:var(--s-3); flex-wrap:wrap; }
+.ag-head-text{ flex:1 1 300px; display:flex; flex-direction:column; gap:var(--s-1); min-width:0; }
+.ag-head .card-title, .ag-head .field-hint{ margin:0; }
+.ag-head .smc-select{ height:36px; min-width:200px; }
+.ag-where{ display:flex; align-items:center; gap:6px; margin:-6px 0 0; font-size:12px; color:var(--fg-subtle); min-width:0; flex-wrap:wrap; }
+.ag-where .i{ width:13px; height:13px; flex:none; }
+.ag-where code, .ag-sub code, .ag-path code{ font:12px var(--font-mono); overflow-wrap:anywhere; }
+.ag-list{ display:flex; flex-direction:column; gap:var(--s-2); }
+.ag-card{ display:flex; flex-direction:column; gap:6px; padding:var(--s-3) var(--s-4); }
+.ag-card-head{ display:flex; align-items:center; gap:var(--s-2); min-width:0; flex-wrap:wrap; }
+.ag-card-head .grow, .ag-actions .grow, .ag-edit-top .grow, .ag-label-row .grow{ flex:1; }
+.ag-card-head > .i{ width:16px; height:16px; color:var(--danger); flex:none; }
+.ag-name{ font:600 15px var(--font-mono); overflow-wrap:anywhere; }
+.ag-desc{ margin:0; font-size:14px; color:var(--fg-muted); overflow-wrap:anywhere; }
+.ag-chips{ display:flex; flex-wrap:wrap; gap:6px; }
+.ag-chip{ display:inline-flex; align-items:center; gap:5px; height:24px; padding:0 9px; border-radius:var(--r-full); background:var(--surface-2); color:var(--fg-muted); font-size:12px; white-space:nowrap; max-width:100%; overflow:hidden; text-overflow:ellipsis; }
+.ag-chip .i{ width:12px; height:12px; flex:none; }
+.ag-chip-model-parent{ color:var(--fg-subtle); }
+.ag-chip-ro, .ag-chip-ro-locked, .ag-chip-lock{ color:var(--warning); }
+.ag-chip-over{ color:var(--accent); background:var(--accent-soft); }
+.ag-sub{ display:flex; align-items:baseline; gap:var(--s-2); flex-wrap:wrap; margin:var(--s-2) 0 0; font-size:13px; font-weight:600; color:var(--fg-muted); }
+.ag-sub small{ font-weight:400; color:var(--fg-subtle); }
+.ag-inherited{ background:transparent; }
+.ag-inherited .ag-name{ color:var(--fg-muted); }
+.ag-broken{ border-color:var(--danger); }
+.ag-empty{ margin:0; }
+/* the editor */
+.ag-edit-top{ display:flex; align-items:center; gap:var(--s-2); min-width:0; }
+.ag-edit-top > .btn{ flex:none; white-space:nowrap; }
+.ag-form .smc-pick{ flex:none; }
+.ag-form .smc-select{ width:100%; height:40px; }
+.ag-back{ transform:rotate(180deg); }
+.ag-path{ display:inline-flex; align-items:center; gap:6px; color:var(--fg-subtle); min-width:0; }
+.ag-path .i{ width:13px; height:13px; flex:none; }
+.ag-path code{ overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.ag-form{ display:flex; flex-direction:column; gap:var(--s-4); padding:var(--s-4); }
+.ag-grid2{ display:grid; grid-template-columns:minmax(0, 1fr) minmax(0, 1fr); gap:var(--s-4); }
+.ag-checks{ display:flex; flex-wrap:wrap; gap:var(--s-1) var(--s-4); }
+.ag-label-row{ display:flex; align-items:baseline; gap:var(--s-2); }
+.ag-think{ flex-wrap:wrap; align-self:flex-start; }
+.ag-ta{ min-height:230px; resize:vertical; padding:var(--s-3); border:1px solid var(--border-strong); border-radius:var(--r-md); background:var(--surface); color:var(--fg); font:13px/1.55 var(--font-mono); }
+.ag-ta:focus{ outline:3px solid var(--ring); outline-offset:0; border-color:var(--accent); }
+.ag-file summary{ display:inline-flex; align-items:center; gap:6px; font-size:13px; color:var(--fg-muted); cursor:pointer; list-style:none; }
+.ag-file summary::-webkit-details-marker{ display:none; }
+.ag-file summary .i{ width:13px; height:13px; transition:transform var(--dur) var(--ease); }
+.ag-file[open] summary .i{ transform:rotate(90deg); }
+.ag-file-text{ margin:var(--s-2) 0 0; padding:var(--s-3); max-height:320px; overflow:auto; border-radius:var(--r-md); background:var(--surface-2); font:12px/1.5 var(--font-mono); white-space:pre-wrap; overflow-wrap:anywhere; }
+.ag-problem{ margin:0; }
+.ag-actions{ position:sticky; bottom:0; display:flex; gap:var(--s-2); align-items:center; padding:var(--s-3) 0 calc(var(--s-3) + env(safe-area-inset-bottom)); background:var(--bg); border-top:1px solid var(--border); box-shadow:0 1px 0 var(--bg), 0 24px 0 var(--bg); z-index:1; }
+/* the composer's @ agents */
+.ag-mn-icon{ color:var(--accent); }
+.ag-mn .ag-mn-desc{ text-align:left; }
+/* a person's call and the spawn cards' definition line */
+.ag-at{ display:inline-block; padding:0 6px; margin-right:2px; border-radius:var(--r-sm); background:var(--accent-soft); color:var(--accent); font:600 14px var(--font-mono); }
+.ag-def{ display:flex; align-items:center; gap:6px; font-size:12px; color:var(--fg-muted); min-width:0; }
+.ag-def .i{ width:12px; height:12px; flex:none; }
+.ag-over{ display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+.ag-over-t{ font-size:12px; color:var(--fg-subtle); }
+@media (max-width: 599px){
+  .ag-grid2{ grid-template-columns:minmax(0, 1fr); }
+  .ag-path{ display:none; }
+  .ag-head .smc-select{ min-width:0; height:44px; }
+  .ag-actions .btn{ height:44px; }
+  .ag-actions .btn-primary, .ag-actions .btn-outline{ flex:1; justify-content:center; }
+  .ag-actions .grow{ display:none; }
+}

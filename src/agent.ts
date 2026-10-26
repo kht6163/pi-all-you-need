@@ -35,6 +35,7 @@ import { createMcpTools, GATE_UNREADABLE, gateOf, gatePending, MCP_PROJECT, mcpC
 import { checkTail, CHECK_TIMEOUT_MS, COUNTED, CUT_OFF_TAIL, GOAL_ENTRY_KIND, GOAL_PREFIX, GOAL_CHECK_NOTES, GOAL_EVENTS, goalCheckNote, goalContinue, goalEntryText, goalField, GoalRefused, goalSection, MAX_CHECKS, type GoalCheck, type GoalEvent, type GoalState, type GoalView } from "./goals.ts";
 import { createScheduleTask, MAX_SCHEDULES, SCHEDULE_ENTRY_KIND, SCHEDULE_GUIDE, ScheduleDoc, ScheduleRefused, scheduledContent, scheduleKind, schedulesField, scheduleNoteText, SCHEDULED_PREFIX, type ScheduleItem, type ScheduleRequest, type ScheduleView, type SendOutcome } from "./schedules.ts";
 import { createPip, isPipRelay, PIP_EXTENSION, PIP_RELAY_NOTE, PIP_REPORT_KIND, PIP_REPORT_STATUSES, VIA_PREFIX, type Pip, type PipDeps } from "./pip.ts";
+import { defsSection } from "./agent-defs.ts";
 import { createSubagents, REPORT_ENTRY_KIND, SUBAGENT_ENTRY_KIND, SubagentsDoc, SUBAGENTS_EXTENSION, type ChildRecord, type ReportStatus } from "./subagents.ts";
 import { hiddenLink, linkInstructions, linkKind, withoutLinkInstructions, type SessionLink } from "./links.ts";
 import { linkedModelsSection, type LinkedModelDeps } from "./linked-models.ts"; // the models of linked sessions (Stage 3.4s)
@@ -271,6 +272,12 @@ export type AgentOptions = {
    * archify tool (Stage 3.8r: the tool alone knows it; no prompt section names it, D158). Absent (tests): no tool.
    */
   archifyFolder?: (conversationId: string, root: string) => Promise<string | undefined>;
+  /**
+   * A project's agent definitions, its own then the global ones it does not shadow (Stage 3.9l, D174,
+   * src/agent-defs.ts AgentDefs.effective): the agent_defs section names them, subagent spawn / team start take
+   * `agent`. Absent (tests of a bare agent): none.
+   */
+  agentDefs?: (projectId: string) => Promise<import("./agent-defs.ts").FoundDef[]>;
   /**
    * Runs a session's goal check (Stage 2.5j, goals.ts; the server: project-sandbox.ts run() in the session's project and
    * folder): `output` is stdout and stderr together, RAW (the hook exec-masks it), at most its end; `code` null when it
@@ -815,6 +822,7 @@ export async function openAgent(opts: AgentOptions) {
     enabled: () => !!opts.subagents && ext.isEnabled(SUBAGENTS_EXTENSION), onChange: (id) => opts.onSubagents?.(id),
     removeTools: () => (opts.teams ? [teams.tool] : []), // (a subagent never gets the team tool, Stage 3.3g)
     models: linkedModelDeps, // (a spawn's model, Stage 3.4s)
+    defs: opts.agentDefs, // (a spawn's agent definition, Stage 3.9l)
   });
   // the parent's live children by name (none: no section, so a session without children keeps its prompt bytes)
   prompt.register("subagents", { order: 60, render: subagents.section });
@@ -859,6 +867,7 @@ export async function openAgent(opts: AgentOptions) {
     enabled: () => !!opts.teams && ext.isEnabled(TEAMS_EXTENSION), onChange: (id) => opts.onTeams?.(id),
     removeTools: () => (opts.subagents ? [subagents.tool] : []), // (a member never starts subagents)
     models: linkedModelDeps, // (a start's model, Stage 3.4t)
+    defs: opts.agentDefs, // (a start's agent definition, Stage 3.9l)
   });
   // the lead's members, or a member's lead and peers, by name (no team: no section, the prompt bytes stay)
   prompt.register("team", { order: 72, render: teams.section });
@@ -866,6 +875,16 @@ export async function openAgent(opts: AgentOptions) {
   // team start can name one (not in a linked session nor PiP; it names the tools whose switch is on, team start from
   // Stage 3.4t); no list or a --model pin: no section, the bytes stay
   prompt.register("linked_models", { order: 73, render: async (input: any) => { const m: any = await sectionMeta(input); return m?.parent || m?.pip ? undefined : linkedModelsSection(linkedModelDeps, { subagents: !!opts.subagents && ext.isEnabled(SUBAGENTS_EXTENSION), teams: !!opts.teams && ext.isEnabled(TEAMS_EXTENSION) }); } });
+  // the user's agent definitions a spawn / team start may name (Stage 3.9l, D174, src/agent-defs.ts): only where one can
+  // start (not a linked session nor PiP), for the tools whose switch is on; none: no section, the bytes stay
+  prompt.register("agent_defs", { order: 75, render: async (input: any) => {
+    const m: any = await sectionMeta(input);
+    if (!opts.agentDefs || !m?.createdAt || m.parent || m.pip) return undefined;
+    const on = { subagents: !!opts.subagents && ext.isEnabled(SUBAGENTS_EXTENSION), teams: !!opts.teams && ext.isEnabled(TEAMS_EXTENSION) };
+    if (!on.subagents && !on.teams) return undefined;
+    const pid = projectOf(m, opts.legacyProject?.());
+    return defsSection(await opts.agentDefs(pid).catch(() => []), on);
+  } });
   // Scheduled messages (Stage 2.5k, schedules.ts SCHEDULE_GUIDE): once the session has had a schedule, the model
   // learns what "[scheduled] " means (it may arrive after the schedule itself is gone, so not only while one waits).
   prompt.register("schedules", {
@@ -1168,6 +1187,11 @@ export async function openAgent(opts: AgentOptions) {
      * Move queued message `sid` to "steer" / "followUp", or send it now ("interrupt"), under the session lock (Stage 3.8c,
      * src/queue-move.ts): "moved" | "gone" | "changing" | "not_movable"; SessionGone for a deleted session.
      */
+    /**
+     * A person's "@<agent> <work>" (Stage 3.9l, D174, src/subagents.ts spawnByPerson): the definition's subagent started
+     * in `conv` at once; {name, sessionId} or {refuse} (nothing made). `text`: what the person wrote, for its card.
+     */
+    callAgent: (conv: any, agentName: string, message: string, text: string, requestId: string) => subagents.spawnByPerson(conv, context, agentName, message, text, requestId),
     moveQueued: (conv: any, sid: number, mode: MoveMode): Promise<MoveResult> => withSessionLock(String(conv.id), () => queueMove.move(conv, sid, mode)),
     /** The durable task a queued message's Interrupt makes (moveQueued; tests rerun it as a restart would). */
     queueInterruptTask: queueMove.task,
@@ -2259,11 +2283,20 @@ entryViews.register(SHELL_ENTRY_KIND, {
 // session; its status comes with the state's `subagents`), display-only, so its time is the data's own; and the parent's
 // batched report message (item "subagent-report": who reported what, the message's text folded under it).
 const REPORT_STATUSES: readonly ReportStatus[] = ["answered", "failed", "stopped"];
+/** A card's agent definition (Stage 3.9l, src/subagents.ts CardAgent), checked; undefined when there is none. */
+function cardAgent(a: any): { name: string; scope: "global" | "project"; over?: string[]; by?: "person" } | undefined {
+  if (!a || typeof a.name !== "string" || !/^[a-z0-9][a-z0-9-]{0,39}$/.test(a.name)) return undefined;
+  const over = Array.isArray(a.over) ? a.over.filter((x: unknown) => ["model", "thinking", "toolset", "instructions", "extraInstructions"].includes(x as string)) : [];
+  return { name: a.name, scope: a.scope === "global" ? "global" : "project", ...(over.length ? { over } : {}), ...(a.by === "person" ? { by: "person" as const } : {}) };
+}
 entryViews.register(SUBAGENT_ENTRY_KIND, {
   view: (entry, { items }) => {
     const d = entry.data;
     if (!d || typeof d.name !== "string" || typeof d.sessionId !== "string") return;
-    items.push({ type: "subagent", name: d.name, sessionId: d.sessionId, ...stamp(entry, d) });
+    // (Stage 3.9l, D174) the agent definition it came from, and a person's "@<agent>" call: what they wrote, before it
+    const agent = cardAgent(d.agent);
+    if (agent?.by === "person" && typeof d.text === "string") items.push({ type: "agent-call", agent: agent.name, text: maskAll(d.text), sessionId: d.sessionId, ...stamp(entry, d) });
+    items.push({ type: "subagent", name: d.name, sessionId: d.sessionId, ...(agent ? { agent } : {}), ...stamp(entry, d) });
   },
 });
 entryViews.register(REPORT_ENTRY_KIND, {
@@ -2328,7 +2361,8 @@ entryViews.register(MEMBER_ENTRY_KIND, {
   view: (entry, { items }) => {
     const d = entry.data;
     if (!d || typeof d.name !== "string" || typeof d.sessionId !== "string") return;
-    items.push({ type: "team-member", name: d.name, sessionId: d.sessionId, ...stamp(entry, d) });
+    const agent = cardAgent(d.agent);
+    items.push({ type: "team-member", name: d.name, sessionId: d.sessionId, ...(agent ? { agent } : {}), ...stamp(entry, d) });
   },
 });
 entryViews.register(MESSAGE_ENTRY_KIND, {

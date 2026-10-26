@@ -34,6 +34,8 @@ import { unfence } from "./fence.ts";
 import { chooseLinkedModel, keyOf, type LinkedModelDeps } from "./linked-models.ts";
 import { LINK_NAME, linkKind, registerLinkKind, type SessionLink } from "./links.ts";
 import { maskAll, maskExec } from "./mask.ts";
+import { applyDef, withDefInstructions, type FoundDef } from "./agent-defs.ts";
+import { freeName, type CardAgent } from "./subagents.ts";
 import { within } from "./projects.ts";
 
 /** The switch (Settings > Extensions; src/features/extensions.ts orders: subagents 40, teams 42). Off by default: it lets
@@ -70,7 +72,7 @@ export const MESSAGE_TAG = "team-message";
  * display only (a team send checks nothing again: a member is a session of its own, D97). `folder` (Stage 3.8f): where it
  * started when not in the lead's folder, relative to the lead's folder (display-masked; the list action names it).
  */
-export type TeamMember = { sessionId: string; startedAt: number; asked?: string; askedAt?: number; deletedAt?: number; model?: string; folder?: string };
+export type TeamMember = { sessionId: string; startedAt: number; asked?: string; askedAt?: number; deletedAt?: number; model?: string; folder?: string; agent?: string };
 /** The lead's team: its members by name, and the messages sent since a person last wrote (`at`: the last one). */
 export type TeamState = { members: Record<string, TeamMember>; relay: { sent: number; at?: number } };
 export const TeamDoc = defineDoc<TeamState>({
@@ -181,6 +183,8 @@ export type TeamDeps = {
   gateWaitMs?: number;
   /** The models a start may name besides the lead's (Stage 3.4t, src/linked-models.ts; absent: the lead's only). */
   models?: LinkedModelDeps;
+  /** A project's agent definitions (Stage 3.9l, D174, src/agent-defs.ts; absent: none, start's `agent` is refused). */
+  defs?: (projectId: string) => Promise<FoundDef[]>;
 };
 
 const own = (o: Record<string, any>, k: string) => (Object.hasOwn(o, k) ? o[k] : undefined);
@@ -225,6 +229,11 @@ export function createTeams(deps: TeamDeps) {
       model: Type.Optional(Type.String({ description: "start only: provider/modelId, one of the models the user allows (listed in your instructions). Leave it out to use the lead's model." })),
       // (Stage 3.8f, D149)
       cwd: Type.Optional(Type.String({ description: "start only: the folder it works in, relative to yours (absolute allowed): one in the project, or in your worktree if you have one. Leave it out for your folder." })),
+      // (Stage 3.9l, D174: an agent definition the user made, listed in your instructions)
+      agent: Type.Optional(Type.String({ description: "start only: the name of one of the user's agent definitions (listed in your instructions); name defaults to it. model, thinking and toolset given here replace the definition's, unless it locks them." })),
+      toolset: Type.Optional(Type.Union([Type.Literal("all"), Type.Literal("read-only")], { description: "start with agent only: all or read-only (replaces the definition's, unless it locks it); read-only cannot be lifted later." })),
+      instructions: Type.Optional(Type.String({ description: "start with agent only: replaces the definition's instructions (unless it locks them)." })),
+      extraInstructions: Type.Optional(Type.String({ description: "start with agent only: added after the definition's instructions." })),
     }),
     // not run again after a crash: a repeated start or send could do it twice; the model sees the interruption and lists
     replay: "unsafe",
@@ -301,18 +310,40 @@ export function createTeams(deps: TeamDeps) {
 
       // start: the lead only
       if (link) return reply(`Only the lead starts members: send to "${LEAD}" if the team needs another.`, true);
-      const name = typeof args?.name === "string" ? args.name.trim() : "";
-      if (!LINK_NAME.test(name) || name === LEAD) return reply(`start needs a name: lower-case letters, digits and "-", up to 40 characters, not "${LEAD}".`, true);
       const pid = deps.projectOf(meta);
       if (!pid) return reply("This session belongs to no project: a member could not work.", true);
+      // an agent definition (Stage 3.9l, D174, src/agent-defs.ts): its values, the call's over them (what it locks refused)
+      let def: FoundDef | undefined;
+      let applied: Exclude<ReturnType<typeof applyDef>, { refuse: string }> | undefined;
+      if (args?.agent !== undefined) {
+        const want = typeof args.agent === "string" ? args.agent.trim() : "";
+        const defs = deps.defs ? await deps.defs(pid).catch(() => [] as FoundDef[]) : [];
+        def = defs.find((d) => d.name === want);
+        if (!def) {
+          const names = defs.filter((d) => d.use.includes("team")).map((d) => d.name);
+          return reply(`No agent definition named ${want.slice(0, 60) || "(none)"}${names.length ? `: the user's for team members are ${names.join(", ")}` : ": the user has none for team members"}.`, true);
+        }
+        const a = applyDef(def, "team", { model: args.model, thinking: args.thinking, toolset: args.toolset, instructions: args.instructions, extraInstructions: args.extraInstructions });
+        if ("refuse" in a) return reply(a.refuse, true);
+        applied = a;
+      } else if (args?.toolset !== undefined || args?.instructions !== undefined || args?.extraInstructions !== undefined) return reply("toolset, instructions and extraInstructions go with agent (the name of an agent definition).", true);
+      let name = typeof args?.name === "string" ? args.name.trim() : "";
+      if (!name && def) {
+        const live = new Set<string>();
+        for (const [n, r] of Object.entries(doc.members)) if (await isLive(r)) live.add(n);
+        name = freeName(def.name, (n) => live.has(n) || n === LEAD) ?? "";
+      }
+      if (!LINK_NAME.test(name) || name === LEAD) return reply(`start needs a name: lower-case letters, digits and "-", up to 40 characters, not "${LEAD}".`, true);
+      const toolset = applied?.toolset === "read-only" ? "read-only" as const : undefined;
       const lead: any = await api.agent(context);
       const model = lead?.model;
       if (!model) return reply("This session has no model yet: a member could not run.", true);
       const most = String(lead?.thinkingLevel ?? "off");
       // the lead's model, or one of the owner's list the agent named (Stage 3.4t); a refusal makes nothing and, before
       // the commit, counts nothing toward the relay
-      const pick = await chooseLinkedModel(models, { asked: args?.model, askedThinking: args?.thinking, parent: { provider: model.provider, modelId: model.modelId }, most, who: "member" });
-      if ("refuse" in pick) return reply(pick.refuse, true);
+      const pick = await chooseLinkedModel(models, { asked: applied ? applied.model : args?.model, askedThinking: applied ? applied.thinking : args?.thinking, parent: { provider: model.provider, modelId: model.modelId }, most, who: "member" });
+      if ("refuse" in pick) return reply(def && applied?.model && !applied.over.includes("model") ? `${pick.refuse} (The model is the agent definition ${def.name}'s.)` : pick.refuse, true);
+      const card: CardAgent | undefined = def ? { name: def.name, scope: def.scope, ...(applied!.over.length ? { over: applied!.over } : {}) } : undefined;
       const run = pick.model, thinking = pick.thinking;
       // its folder (Stage 3.8f, D149): the lead's, or a cwd inside the lead's checkout; a refusal makes nothing
       const where = await memberFolder({ asked: args?.cwd, leadCwd: typeof lead?.cwd === "string" ? lead.cwd : undefined, worktree: typeof meta.worktree?.path === "string" ? meta.worktree.path : undefined, root: deps.projectPath?.(pid) }, deps.folderIo?.(pid));
@@ -333,7 +364,8 @@ export function createTeams(deps: TeamDeps) {
         await configure(tx, created.id, {
           model: { provider: run.provider, modelId: run.modelId }, thinkingLevel: thinking as any,
           ...(where.cwd !== undefined ? { cwd: where.cwd } : {}),
-          instructions: leadOwn ? `${memberInstructions(name)}\n\n${leadOwn}` : memberInstructions(name),
+          // (Stage 3.9l: a definition's instructions instead of the lead's own)
+          instructions: def ? withDefInstructions(memberInstructions(name), applied!.instructions) : leadOwn ? `${memberInstructions(name)}\n\n${leadOwn}` : memberInstructions(name),
           ...(deps.removeTools?.().length ? { tools: { remove: deps.removeTools() } } : {}),
         });
         Object.assign(await tx.doc(deps.meta, created.id), {
@@ -341,20 +373,21 @@ export function createTeams(deps: TeamDeps) {
           title: maskAll(name), titleSet: true, createdAt: now, updatedAt: now, projectId: pid,
           parent: { sessionId: callerId, kind: "team", name } satisfies SessionLink,
           modelSet: true, ownModel: { provider: run.provider, modelId: run.modelId, thinkingLevel: thinking },
+          ...(toolset ? { toolset } : {}),
         });
-        state.members[name] = { sessionId: cid, startedAt: now, asked: maskExec(message.trim()).slice(0, 300), askedAt: now, ...(pick.other ? { model: keyOf(run) } : {}), ...(where.folder ? { folder: where.folder } : {}) };
+        state.members[name] = { sessionId: cid, startedAt: now, asked: maskExec(message.trim()).slice(0, 300), askedAt: now, ...(pick.other ? { model: keyOf(run) } : {}), ...(where.folder ? { folder: where.folder } : {}), ...(def ? { agent: def.name } : {}) };
         state.relay = { sent: (state.relay?.sent ?? 0) + 1, at: now };
         // its card in the lead's transcript (display-only: the tool's result tells the model)
-        await tx.appendEntry(api.conversationId, { kind: MEMBER_ENTRY_KIND, data: { name, sessionId: cid, at: now } });
+        await tx.appendEntry(api.conversationId, { kind: MEMBER_ENTRY_KIND, data: { name, sessionId: cid, at: now, ...(card ? { agent: card } : {}) } });
         return { id: cid };
       }, context);
       if (!made.id) { changed(callerId); return reply(made.why!, true); }
-      deps.log(`session ${callerId}: team member ${name} started as session ${made.id} (${run.provider}/${run.modelId}${pick.other ? ", not the lead's" : ""}, thinking ${thinking}${where.folder ? `, in ${where.folder}` : ""})`);
+      deps.log(`session ${callerId}: team member ${name} started as session ${made.id} (${run.provider}/${run.modelId}${pick.other ? ", not the lead's" : ""}, thinking ${thinking}${where.folder ? `, in ${where.folder}` : ""}${toolset ? ", read-only" : ""}${def ? `, agent definition ${def.name} (${def.scope})${applied!.over.length ? ` replaced: ${applied!.over.join(", ")}` : ""}` : ""})`);
       changed(callerId);
       const why = await deliver(made.id, name, LEAD, callerId, message, requestId, false, signal);
       changed(callerId);
       if (why) return reply(`Started ${name} (session ${made.id}), but the first message did not go: ${why}`, true, { action, name, sessionId: made.id });
-      return reply(`Started ${name} (session ${made.id})${where.folder ? ` in ${where.folder}` : ""} on ${run.provider}/${run.modelId}${pick.note}. Nothing comes back by itself: ask it to send you what it finds.`, false, { action, name, sessionId: made.id });
+      return reply(`Started ${name} (session ${made.id})${where.folder ? ` in ${where.folder}` : ""} on ${run.provider}/${run.modelId}${pick.note}${toolset ? ", read-only" : ""}${def ? `, from the agent definition ${def.name}${applied!.over.length ? ` (replaced: ${applied!.over.join(", ")})` : ""}` : ""}. Nothing comes back by itself: ask it to send you what it finds.`, false, { action, name, sessionId: made.id });
     },
   });
 

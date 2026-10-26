@@ -73,6 +73,7 @@ function fillSubagentCard(n, item) {
   n.dataset.sid = String(item.sessionId);
   n.dataset.name = String(item.name);
   n.dataset.kind = item.type === "team-member" ? "team" : "subagent";
+  n.__agent = item.agent || null; // (Stage 3.9l) the agent definition it came from (app.d/agent-defs.js agCardLines)
   saSyncCard(n);
 }
 App.itemType("subagent", { fill: fillSubagentCard });
@@ -102,7 +103,7 @@ function saSyncCard(n) {
   const status = s ? s.status : "";
   const model = s && s.model && status !== "deleted" ? s.model : null;
   const ro = !!s && s.toolset === "read-only" && status !== "deleted";
-  const sig = I18N.locale() + JSON.stringify([n.dataset.name, status, s ? s.asked || "" : "", s ? s.error || "" : "", model ? [model.provider, model.modelId, modelRefLabel(model, modelRows)] : "", ro]);
+  const sig = I18N.locale() + JSON.stringify([n.dataset.name, status, s ? s.asked || "" : "", s ? s.error || "" : "", model ? [model.provider, model.modelId, modelRefLabel(model, modelRows)] : "", ro, n.__agent || ""]);
   if (n.__saSig === sig) return;
   n.__saSig = sig;
   if (status) n.dataset.status = status; else delete n.dataset.status;
@@ -124,10 +125,24 @@ function saSyncCard(n) {
     saLabelMore(more, n.dataset.name);
     head.append(more);
   }
-  const kids = [head];
+  const kids = [head, ...agCardLines(n.__agent)];
   if (s && s.asked) kids.push(el("p", "sa-asked", t("sa.asked", { text: s.asked })));
   if (s && s.status === "failed" && s.error) kids.push(el("p", "sa-error", s.error));
   n.replaceChildren(...kids);
+}
+/** (Stage 3.9l, D174; app.d/agent-defs.js) a card's line for the agent definition it came from: which, where, who called; what the call replaced. */
+function agCardLines(a) {
+  if (!a || typeof a.name !== "string") return [];
+  const line = el("div", "ag-def");
+  line.append(icon("file"), el("span", "", t(a.by === "person" ? "agents.card.byPerson" : "agents.card.def", { name: a.name, scope: t(a.scope === "global" ? "agents.scope.global" : "agents.scope.project") })));
+  const out = [line];
+  if (Array.isArray(a.over) && a.over.length) {
+    const over = el("div", "ag-over");
+    over.appendChild(el("span", "ag-over-t", t("agents.card.replaced")));
+    for (const k of a.over) over.appendChild(el("span", "ag-chip ag-chip-over", t(`agents.over.${k}`)));
+    out.push(over);
+  }
+  return out;
 }
 function saSyncCards() { for (const n of $("col").querySelectorAll(".sa-card")) saSyncCard(n); }
 

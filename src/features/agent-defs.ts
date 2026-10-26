@@ -1,0 +1,94 @@
+/**
+ * Agent definitions' routes (Stage 3.9l, D174; src/agent-defs.ts). Settings > Agent definitions (public/app.d/agent-defs.js)
+ * lists, adds, edits and deletes them; the composer's @ list asks which a session may call.
+ *
+ * - GET /api/agents?scope=global | <projectId> -> 200 {scope, where, limits, levels, defs: [AgentDef], broken: [{file,
+ *   error}], truncated, inherited?: [AgentDef & {shadowed}]} (a project's view: the global ones under its own, shadowed
+ *   by one of its name). `where`: the folder as the tab shows it ("~/.piayn/agents", "<project path>/.piayn/agents").
+ * - PUT /api/agents?scope=... {def, was?} -> 200 {ok, def}: saved (`was`: its name before, a rename removes that file).
+ * - DELETE /api/agents?scope=...&name=... -> 200 {ok, removed}.
+ * 400 bad_agent_def {field} / bad_agent_scope, 404 no_such_project, 409 agent_def_exists {name} / agent_def_io /
+ * project_unavailable, 500 agent_def_io. A save or delete pushes `event: agents {scope}` to every open stream.
+ * - GET /api/sessions/<id>/agents -> 200 {agents: [{name, description, scope}]}: the definitions a person may call with
+ *   "@<name>" in that session (subagents: the switch on, not a linked session nor PiP); [] otherwise.
+ * Definitions' texts are never logged (only the scope and names).
+ */
+import { DEF_LEVELS, DEF_LIMITS, AgentDefError, type AgentDefs } from "../agent-defs.ts";
+import { context, sessionProject, SessionMeta, type Agent } from "../agent.ts";
+import { maskDeep } from "../mask.ts";
+import { PROJECT_ID, ProjectError, type ProjectStore } from "../projects.ts";
+import { SUBAGENTS_EXTENSION } from "../subagents.ts";
+import type { CodedError, Json, Log, RouteFn, SessionRouteFn } from "./route.ts";
+
+export type AgentDefRouteDeps = {
+  route: RouteFn; sessionRoute: SessionRouteFn; json: Json; log: Log; codedError: CodedError;
+  agent: Agent; defs: AgentDefs;
+  projects: Pick<ProjectStore, "get">;
+  extensions: { isEnabled: (id: string) => boolean };
+  /** "~/.piayn/agents" (the global folder as shown). */
+  globalWhere: string;
+  /** Pushes `event: <name>` with `data` to every open stream (src/server.ts streams). */
+  notify: (data: unknown, event: string) => void;
+};
+
+export function registerAgentDefRoutes({ route, sessionRoute, json, log, codedError, agent, defs, projects, extensions, globalWhere, notify }: AgentDefRouteDeps): void {
+  const scopeOf = (url: URL): string => {
+    const s = url.searchParams.get("scope") ?? "";
+    if (s === "global") return s;
+    if (!PROJECT_ID.test(s)) throw new AgentDefError("scope is global or a project id", "bad_agent_scope");
+    if (!projects.get(s)) throw new AgentDefError("no such project", "no_such_project", 404);
+    return s;
+  };
+  const whereOf = (scope: string) => {
+    if (scope === "global") return globalWhere;
+    const p = projects.get(scope)!;
+    return `${p.host ? `${p.host}:` : ""}${p.path}/.piayn/agents`;
+  };
+  const fail = (e: unknown): Response => {
+    if (e instanceof AgentDefError) return json(e.status, { error: e.message, code: e.code, ...(e.params ? { params: e.params } : {}) });
+    if (e instanceof ProjectError) return codedError(e);
+    throw e;
+  };
+  route("/api/agents", {}, async ({ req, url, smallJson }) => {
+    try {
+      const scope = scopeOf(url);
+      if (req.method === "GET") {
+        const own = await defs.read(scope, true);
+        const body: Record<string, unknown> = { scope, where: whereOf(scope), limits: DEF_LIMITS, levels: DEF_LEVELS, ...own };
+        if (scope !== "global") {
+          const names = new Set(own.defs.map((d) => d.name));
+          body.inherited = (await defs.read("global", true)).defs.map((d) => ({ ...d, shadowed: names.has(d.name) }));
+        }
+        return json(200, maskDeep(body));
+      }
+      if (req.method === "PUT") {
+        const { body, error } = await smallJson(DEF_LIMITS.instructions * 4 + 8192);
+        if (error) return error;
+        const was = typeof body?.was === "string" && body.was ? body.was : undefined;
+        const def = await defs.save(scope, body?.def, was);
+        log(`agent definition ${def.name} saved (${scope === "global" ? "global" : `project ${scope}`})${was && was !== def.name ? `, was ${was}` : ""}`);
+        notify({ scope }, "agents");
+        return json(200, { ok: true, def });
+      }
+      if (req.method === "DELETE") {
+        const name = url.searchParams.get("name") ?? "";
+        const removed = await defs.remove(scope, name);
+        if (removed) log(`agent definition ${name} removed (${scope === "global" ? "global" : `project ${scope}`})`);
+        notify({ scope }, "agents");
+        return json(200, { ok: true, removed });
+      }
+      return json(405, { error: "method not allowed" });
+    } catch (e) { return fail(e); }
+  });
+
+  // the composer's @ list: what a person may call in this session
+  sessionRoute("agents", {}, async ({ req, conv, gone }) => {
+    if (req.method !== "GET") return;
+    const meta: any = await agent.harness.snapshot(SessionMeta, conv.id, context).catch(() => undefined);
+    if (!meta?.createdAt || meta.deletedAt) return gone();
+    if (meta.parent || meta.pip || !extensions.isEnabled(SUBAGENTS_EXTENSION)) return json(200, { agents: [] });
+    const pid = await sessionProject(agent, conv).catch(() => "");
+    const list = (await defs.effective(pid || undefined).catch(() => [])).filter((d) => d.use.includes("subagent"));
+    return json(200, maskDeep({ agents: list.map((d) => ({ name: d.name, description: d.description, scope: d.scope })) }));
+  });
+}

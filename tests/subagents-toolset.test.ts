@@ -90,7 +90,7 @@ describe("the read-only policy (src/plan.ts, plan mode's)", () => {
 });
 
 describe("the tool's schema and text", () => {
-  test("toolset (spawn: all | read-only) and followUp (message) are optional; the guide names them; team start has no toolset", () => {
+  test("toolset (spawn: all | read-only) and followUp (message) are optional; the guide names them; team start has a toolset only with agent", () => {
     const LEVELS = ["off", "low"];
     const base: any = { meta: {}, projectOf: () => "", log: () => {}, levels: LEVELS, clampThinking: (_r: unknown, l: string) => l, send: async () => undefined, stop: async () => {}, harness: () => undefined, enabled: () => true };
     const p = createSubagents(base).tool.parameters;
@@ -103,7 +103,8 @@ describe("the tool's schema and text", () => {
     expect(SUBAGENT_GUIDE).toContain("followUp: after its current work instead");
     expect(SUBAGENT_GUIDE).toContain("toolset read-only for work that must change nothing");
     const teams: any = createTeams({ ...base, removeTools: () => [] });
-    expect(Object.keys(teams.tool.parameters.properties)).not.toContain("toolset");
+    // (Stage 3.9l, D174: team start takes a toolset only with agent, an agent definition: refused without one)
+    expect(teams.tool.parameters.properties.toolset.description).toStartWith("start with agent only:");
   });
 });
 

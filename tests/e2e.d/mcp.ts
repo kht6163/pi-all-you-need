@@ -185,12 +185,12 @@ export default [
         await page.until(`(() => { const t = document.getElementById("st-tabs"); t.scrollTo({ left: 0, behavior: "instant" }); return document.getElementById("st-tab-general").getBoundingClientRect().right > t.getBoundingClientRect().right; })()`, "the chosen tab out of the bar's view");
         await page.send("Emulation.setDeviceMetricsOverride", { width: 330, height: 844, deviceScaleFactor: 1, mobile: true });
         await page.until(`innerWidth === 330 && (${tabBar("general")})[1]`, "the chosen tab in view after a resize");
-        // a bar wider than its tabs (590 px; Stage 3.9f's twelfth tab, SSH, filled 560): the chosen tab fills it, no gap after the last tab
+        // 590 px (the widest with icon tabs): Stage 3.9f's twelve visible tabs filled 560 there; since Stage 3.9l's Agent
+        // definitions the bar scrolls at every icon width: the chosen tab is in view, whole, the others 40 px or more
         await page.send("Emulation.setDeviceMetricsOverride", { width: 590, height: 844, deviceScaleFactor: 1, mobile: true });
         await page.until(`innerWidth === 590`, "590 px");
         await page.eval(`document.getElementById("st-tab-mcp").click()`);
-        expect(await page.eval(`(() => { const t = document.getElementById("st-tabs"), tr = t.getBoundingClientRect(), tabs = t.querySelectorAll(".st-tab");
-          return [t.scrollWidth <= t.clientWidth, Math.abs(tr.right - tabs[tabs.length - 1].getBoundingClientRect().right) <= 4]; })()`)).toEqual([true, true]);
+        await page.until(`(${tabBar("mcp")}).every(Boolean)`, "the chosen tab in view at 590 px");
       } finally {
         await page.send("Emulation.clearDeviceMetricsOverride", {});
       }

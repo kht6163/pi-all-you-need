@@ -1,0 +1,183 @@
+// Agent definitions (Stage 3.9l, D174; src/agent-defs.ts, src/features/agent-defs.ts, src/subagents.ts, src/teams.ts):
+// the file format, a call's values over a definition's (locks), the prompt section; over HTTP with the stub model:
+// /api/agents (global in $PIAYN_HOME/agents, a project's in .piayn/agents with its .gitignore, shadowing, a rename, a
+// broken file), the composer's @ list, the agent_defs section, subagent spawn / team start {agent} (the child's
+// instructions, toolset, the card), a lock's refusal, and a person's "@<agent> <work>". Run:
+//   bun test tests/agent-defs.test.ts
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { applyDef, checkDef, defsSection, formatDef, parseDef, type FoundDef } from "../src/agent-defs.ts";
+import { freeName } from "../src/subagents.ts";
+import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { client, J, tool, type Client } from "./helpers/http.ts";
+import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
+
+cleanEnv();
+const tmp = tmpHome("piayn-agent-defs-");
+const fakeHome = join(tmp, "fake-home");
+mkdirSync(fakeHome, { recursive: true });
+const home = join(tmp, "home");
+
+const DEF = (over: Partial<FoundDef> = {}): FoundDef => ({ name: "reviewer", description: "reviews", use: ["subagent", "team"], lock: [], instructions: "Review it.", scope: "project", ...over });
+
+describe("the pure parts", () => {
+  test("a file: parsed, written back the same; what is refused", () => {
+    const d = checkDef({ name: "reviewer", description: "Reviews: diffs, \"risks\"", model: "anthropic/claude-x", thinking: "medium", toolset: "read-only", use: ["team", "subagent"], lock: ["toolset"], instructions: "\n\nLine one.\n\nLine two.  \n" });
+    expect(d).toEqual({ name: "reviewer", description: "Reviews: diffs, \"risks\"", model: "anthropic/claude-x", thinking: "medium", toolset: "read-only", use: ["subagent", "team"], lock: ["toolset"], instructions: "Line one.\n\nLine two." });
+    const text = formatDef(d);
+    expect(text).toBe('---\nname: reviewer\ndescription: "Reviews: diffs, \\"risks\\""\nmodel: anthropic/claude-x\nthinking: medium\ntoolset: read-only\nuse: [subagent, team]\nlock: [toolset]\n---\nLine one.\n\nLine two.\n');
+    expect(parseDef(text, "reviewer")).toEqual(d);
+    // bare values, CRLF, an unknown key, defaults (both uses, no lock, all tools)
+    expect(parseDef("---\r\nname: x1\r\ndescription: plain words\r\ncolor: red\r\n---\r\nbody", "x1")).toEqual({ name: "x1", description: "plain words", use: ["subagent", "team"], lock: [], instructions: "body" });
+    const field = (f: () => unknown) => { try { f(); return "ok"; } catch (e: any) { return `${e.code}:${e.params?.field}`; } };
+    expect([
+      field(() => checkDef({ name: "Bad", description: "d" })), field(() => checkDef({ name: "a", description: "" })),
+      field(() => checkDef({ name: "a", description: "x\ny" })), field(() => checkDef({ name: "a", description: "d", model: "noslash" })),
+      field(() => checkDef({ name: "a", description: "d", thinking: "huge" })), field(() => checkDef({ name: "a", description: "d", toolset: "some" })),
+      field(() => checkDef({ name: "a", description: "d", use: [] })), field(() => checkDef({ name: "a", description: "d", lock: ["name"] })),
+      field(() => checkDef({ name: "a", description: "d", instructions: "x".repeat(32_001) })),
+      field(() => parseDef("no front matter", "a")), field(() => parseDef("---\nname: b\ndescription: d\n---\n", "a")),
+    ]).toEqual(["bad_agent_def:name", "bad_agent_def:description", "bad_agent_def:description", "bad_agent_def:model", "bad_agent_def:thinking", "bad_agent_def:toolset", "bad_agent_def:use", "bad_agent_def:lock", "bad_agent_def:instructions", "bad_agent_def:file", "bad_agent_def:name"]);
+  });
+
+  test("a call's values over a definition's: replaced, added, locked, who may start it", () => {
+    const d = DEF({ model: "p/m", thinking: "low", toolset: "read-only", lock: ["toolset"] });
+    expect(applyDef(d, "subagent", {})).toEqual({ model: "p/m", thinking: "low", toolset: "read-only", instructions: "Review it.", over: [] });
+    expect(applyDef(d, "subagent", { model: "p/n", thinking: "low", toolset: "read-only", extraInstructions: "Look at security." }))
+      .toEqual({ model: "p/n", thinking: "low", toolset: "read-only", instructions: "Review it.\n\nLook at security.", over: ["model", "extraInstructions"] });
+    expect(applyDef(d, "subagent", { toolset: "all" })).toEqual({ refuse: "The agent definition reviewer locks toolset (read-only): leave toolset out." });
+    expect(applyDef(DEF({ lock: ["instructions", "model"] }), "team", { instructions: "Other." })).toEqual({ refuse: "The agent definition reviewer locks its instructions: leave instructions out (extraInstructions adds to them)." });
+    expect(applyDef(DEF({ lock: ["model"] }), "team", { model: "a/b" })).toEqual({ refuse: "The agent definition reviewer locks model (the caller's): leave model out." });
+    expect(applyDef(DEF({ lock: ["instructions"] }), "team", { extraInstructions: "More." })).toMatchObject({ instructions: "Review it.\n\nMore.", over: ["extraInstructions"] });
+    expect(applyDef(DEF(), "subagent", { instructions: "Other.", toolset: "read-only" })).toEqual({ toolset: "read-only", instructions: "Other.", over: ["toolset", "instructions"] });
+    expect(applyDef(DEF({ use: ["team"] }), "subagent", {})).toEqual({ refuse: "The agent definition reviewer is not for subagents: it says use team." });
+    expect([freeName("rev", () => false), freeName("rev", (n) => n === "rev"), freeName("rev", (n) => n === "rev" || n === "rev-2")]).toEqual(["rev", "rev-2", "rev-3"]);
+  });
+
+  test("the section names what may be started, with its notes", () => {
+    const defs = [DEF({ toolset: "read-only", lock: ["toolset"] }), DEF({ name: "tester", description: "runs tests", use: ["subagent"], scope: "global" }), DEF({ name: "lead-ish", description: "long work", use: ["team"] })];
+    expect(defsSection([], { subagents: true, teams: true })).toBeUndefined();
+    expect(defsSection(defs, { subagents: false, teams: false })).toBeUndefined();
+    const both = defsSection(defs, { subagents: true, teams: true })!;
+    expect(both).toStartWith("Agent definitions the user made (start one with subagent spawn or team start and agent: its name;");
+    expect(both).toEndWith("\n- reviewer (read-only; locks toolset): reviews\n- tester (subagent only): runs tests\n- lead-ish (team member only): long work");
+    expect(defsSection(defs, { subagents: true, teams: false })!).toEndWith("\n- reviewer (read-only; locks toolset): reviews\n- tester: runs tests");
+  });
+});
+
+describe("over HTTP (stub server)", () => {
+  let srv: Srv, c: Client;
+  const root = () => join(home, "workspace");
+  beforeAll(async () => {
+    srv = await startServer({ home, seedProject: true, env: { HOME: fakeHome, PIAYN_SUBAGENT_GATHER_MS: "60" } });
+    c = client(srv.base);
+  });
+  afterAll(async () => { await srv?.stop(); });
+  const put = (scope: string, def: unknown, was?: string) => c.call(`/api/agents?scope=${scope}`, { method: "PUT", headers: { origin: srv.base, ...J }, body: JSON.stringify({ def, ...(was ? { was } : {}) }) });
+  const del = (scope: string, name: string) => c.call(`/api/agents?scope=${scope}&name=${name}`, { method: "DELETE", headers: { origin: srv.base, ...J } });
+  const state = async (id: string) => (await c.get(`/api/sessions/${id}/state`)).j;
+  async function until<T>(id: string, pick: (st: any) => T, ms = 15_000): Promise<T> {
+    const end = Date.now() + ms;
+    for (;;) {
+      const st = await state(id);
+      const v = pick(st);
+      if (v) return v;
+      if (Date.now() > end) throw new Error(`timed out: ${JSON.stringify(st).slice(-1200)}`);
+      await Bun.sleep(20);
+    }
+  }
+  const newSession = async () => { const r = await c.post("/api/sessions", { projectId: TEST_PROJECT }); expect(r.status).toBe(201); return String(r.j.id); };
+  const reply = async (id: string, text: string) => {
+    const before = (await state(id)).items.filter((x: any) => x.type === "assistant").length;
+    expect((await c.post(`/api/sessions/${id}/messages`, { text })).status).toBe(202);
+    return until(id, (st) => { const a = st.items.filter((x: any) => x.type === "assistant"); return !st.busy && a.length > before && String(a.at(-1).text); });
+  };
+
+  test("the routes: global and a project's folder, its .gitignore, shadowing, a rename, a broken file, delete; the @ list", async () => {
+    expect((await c.get("/api/agents?scope=global")).j).toMatchObject({ scope: "global", where: join(home, "agents"), defs: [], broken: [] }); // (HOME is elsewhere: no "~")
+    expect((await c.get("/api/agents?scope=nope")).j.code).toBe("bad_agent_scope");
+    expect((await c.get("/api/agents?scope=p0000000000000000")).status).toBeOneOf([400, 404]);
+    // global: written 600 in a 700 folder
+    expect((await put("global", { name: "helper", description: "a helper", thinking: "off", instructions: "Help." })).j).toMatchObject({ ok: true, def: { name: "helper", use: ["subagent", "team"] } });
+    expect((await put("global", { name: "reviewer", description: "global reviewer", instructions: "Global review." })).status).toBe(200);
+    const gfile = join(home, "agents", "helper.md");
+    expect([statSync(gfile).mode & 0o777, statSync(join(home, "agents")).mode & 0o777]).toEqual([0o600, 0o700]);
+    expect(readFileSync(gfile, "utf8")).toBe('---\nname: helper\ndescription: "a helper"\nthinking: off\nuse: [subagent, team]\n---\nHelp.\n');
+    // the project's: .piayn/agents with a .gitignore of "*", shadowing the global reviewer
+    expect((await put(TEST_PROJECT, { name: "reviewer", description: "project reviewer", toolset: "read-only", lock: ["toolset"], instructions: "Review the diff. Say PROJECT-REVIEWER." })).status).toBe(200);
+    expect(readFileSync(join(root(), ".piayn", "agents", ".gitignore"), "utf8")).toBe("*\n");
+    expect(existsSync(join(root(), ".piayn", "agents", "reviewer.md"))).toBe(true);
+    const pv = (await c.get(`/api/agents?scope=${TEST_PROJECT}`)).j;
+    expect([pv.defs.map((d: any) => d.name), pv.inherited.map((d: any) => [d.name, d.shadowed]), pv.where]).toEqual([["reviewer"], [["helper", false], ["reviewer", true]], `${root()}/.piayn/agents`]);
+    // a name taken, a bad one, a rename
+    expect((await put(TEST_PROJECT, { name: "reviewer", description: "again" })).j).toMatchObject({ code: "agent_def_exists", params: { name: "reviewer" } });
+    expect((await put(TEST_PROJECT, { name: "Bad", description: "x" })).j).toMatchObject({ code: "bad_agent_def", params: { field: "name" } });
+    expect((await put(TEST_PROJECT, { name: "temp", description: "t" })).status).toBe(200);
+    expect((await put(TEST_PROJECT, { name: "temp2", description: "t" }, "temp")).status).toBe(200);
+    expect((await c.get(`/api/agents?scope=${TEST_PROJECT}`)).j.defs.map((d: any) => d.name)).toEqual(["reviewer", "temp2"]);
+    expect((await del(TEST_PROJECT, "temp2")).j).toEqual({ ok: true, removed: true });
+    expect((await del(TEST_PROJECT, "temp2")).j).toEqual({ ok: true, removed: false });
+    // a broken file is listed, never used
+    writeFileSync(join(home, "agents", "broken.md"), "no front matter");
+    expect((await c.get("/api/agents?scope=global")).j.broken).toEqual([{ file: "broken.md", error: "no front matter (--- lines at the top)" }]);
+    // the @ list of a session: the effective ones for subagents
+    const s = await newSession();
+    expect((await c.get(`/api/sessions/${s}/agents`)).j.agents).toEqual([{ name: "reviewer", description: "project reviewer", scope: "project" }, { name: "helper", description: "a helper", scope: "global" }]);
+    expect(srv.log()).toContain(`agent definition reviewer saved (project ${TEST_PROJECT})`);
+    expect(srv.log()).not.toContain("PROJECT-REVIEWER"); // (texts are never logged)
+  }, 30_000);
+
+  test("the section, subagent spawn {agent}: instructions, toolset, card; a lock refused; replaced values; team start {agent}", async () => {
+    const s = await newSession();
+    const sec = await reply(s, "STUB_SECTION:agent_defs");
+    expect(sec).toContain("- reviewer (read-only; locks toolset): project reviewer");
+    expect(sec).toContain("- helper: a helper");
+    // spawn by definition: name defaults to it; read-only; the definition's instructions after piayn's line
+    const t1 = await tool(c, s, "subagent", { action: "spawn", agent: "reviewer", message: "STUB_CWD" });
+    expect(t1.output).toMatch(/^Started reviewer \(session \d+\) on piayn-stub\/stub, read-only, from the agent definition reviewer\. /);
+    const st = await until(s, (x) => (x.subagents ?? []).find((a: any) => a.name === "reviewer") && x);
+    const child = st.subagents.find((a: any) => a.name === "reviewer");
+    expect(child.toolset).toBe("read-only");
+    expect(st.items.find((x: any) => x.type === "subagent")).toMatchObject({ name: "reviewer", agent: { name: "reviewer", scope: "project" } });
+    const ins = (await c.get(`/api/sessions/${child.id}/instructions`)).j.text;
+    expect(ins).toStartWith('You are the subagent "reviewer"');
+    expect(ins).toEndWith("\n\nReview the diff. Say PROJECT-REVIEWER.");
+    // a second spawn of the same definition: reviewer-2; the lock refuses another toolset (nothing made)
+    const t2 = await tool(c, s, "subagent", { action: "spawn", agent: "reviewer", message: "x", toolset: "all" });
+    expect([t2.isError ?? t2.status, t2.output]).toEqual(["error", "The agent definition reviewer locks toolset (read-only): leave toolset out."]);
+    const t3 = await tool(c, s, "subagent", { action: "spawn", agent: "helper", message: "hi", instructions: "Replaced.", extraInstructions: "And more." });
+    expect(t3.output).toContain("from the agent definition helper (replaced: instructions, extraInstructions)");
+    const h = (await state(s)).subagents.find((a: any) => a.name === "helper");
+    expect((await c.get(`/api/sessions/${h.id}/instructions`)).j.text).toEndWith("\n\nReplaced.\n\nAnd more.");
+    const t4 = await tool(c, s, "subagent", { action: "spawn", agent: "nobody", message: "x" });
+    expect(t4.output).toBe("No agent definition named nobody: the user's for subagents are reviewer, helper.");
+    const t5 = await tool(c, s, "subagent", { action: "spawn", name: "plain", message: "x", instructions: "y" });
+    expect(t5.output).toBe("instructions and extraInstructions go with agent (the name of an agent definition).");
+    // team start by definition: read-only member, its card names the definition
+    expect((await c.post("/api/extensions", { id: "teams", on: true })).status).toBe(200);
+    const t6 = await tool(c, s, "team", { action: "start", agent: "reviewer", message: "hello" });
+    expect(t6.output).toMatch(/^Started reviewer \(session \d+\) on piayn-stub\/stub, read-only, from the agent definition reviewer\. /);
+    const m = await until(s, (x) => x.items.find((i: any) => i.type === "team-member"));
+    expect(m.agent).toEqual({ name: "reviewer", scope: "project" });
+    // a linked session gets no section
+    expect(await reply(child.id, "STUB_SECTION:agent_defs")).toBe("agent_defs=(none)");
+  }, 60_000);
+
+  test("a person's \"@<agent> <work>\": started at once, the call and the card in the transcript, the report back; other @ text is a message", async () => {
+    const s = await newSession();
+    const r = await c.post(`/api/sessions/${s}/messages`, { text: "@reviewer STUB_CWD", requestId: "at-1" });
+    expect([r.status, r.j.agentCall?.name, r.j.agentCall?.agent]).toEqual([202, "reviewer", "reviewer"]);
+    const st = await until(s, (x) => !x.busy && x.items.some((i: any) => i.type === "subagent-report") && x);
+    const call = st.items.find((i: any) => i.type === "agent-call");
+    expect(call).toMatchObject({ agent: "reviewer", text: "@reviewer STUB_CWD", sessionId: r.j.agentCall.sessionId });
+    expect(st.items.find((i: any) => i.type === "subagent")).toMatchObject({ name: "reviewer", agent: { name: "reviewer", scope: "project", by: "person" } });
+    expect(st.items.find((i: any) => i.type === "user")).toBeUndefined(); // (nothing went to this session's model as a message)
+    const cs = await state(r.j.agentCall.sessionId);
+    expect(cs.items.find((i: any) => i.type === "user").text).toBe("STUB_CWD");
+    expect(srv.log()).toContain(", by a person's @)");
+    // empty work, attachments, a name that is no definition (a message as before)
+    expect((await c.post(`/api/sessions/${s}/messages`, { text: "@reviewer   " })).j).toMatchObject({ code: "agent_call_empty", params: { name: "reviewer" } });
+    expect(await reply(s, "@nobody hello")).toBe("stub reply: @nobody hello");
+  }, 60_000);
+});

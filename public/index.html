@@ -290,6 +290,8 @@
           <!-- Subagents & team (Stage 3.8k, D153): #sml-badge, the number of allowed models (a dot on a phone's icon tab),
                filled by app.d/subagent-models.js; aria-describedby names the number in words -->
           <button id="st-tab-agent-models" class="st-tab" type="button" role="tab" data-tab="agent-models" aria-controls="st-agent-models" aria-selected="false" tabindex="-1" aria-describedby="sml-badge-sr"><svg class="i"><use href="#i-users"/></svg><span data-i18n="settings.agent-models"></span><b id="sml-badge" class="st-badge" aria-hidden="true" hidden></b></button>
+          <!-- Agent definitions (Stage 3.9l, D174): built by app.d/agent-defs.js -->
+          <button id="st-tab-agent-defs" class="st-tab" type="button" role="tab" data-tab="agent-defs" aria-controls="st-agent-defs" aria-selected="false" tabindex="-1"><svg class="i"><use href="#i-sparkle"/></svg><span data-i18n="settings.agent-defs"></span></button>
           <button id="st-tab-projects" class="st-tab" type="button" role="tab" data-tab="projects" aria-controls="st-projects" aria-selected="false" tabindex="-1"><svg class="i"><use href="#i-folder"/></svg><span data-i18n="settings.projects"></span></button>
           <button id="st-tab-extensions" class="st-tab" type="button" role="tab" data-tab="extensions" aria-controls="st-extensions" aria-selected="false" tabindex="-1"><svg class="i"><use href="#i-puzzle"/></svg><span data-i18n="settings.extensions"></span></button>
           <button id="st-tab-mcp" class="st-tab" type="button" role="tab" data-tab="mcp" aria-controls="st-mcp" aria-selected="false" tabindex="-1"><svg class="i"><use href="#i-server"/></svg><span data-i18n="settings.mcp"></span></button>
@@ -420,6 +422,12 @@
               <div id="sml-list" class="pv-models sml-list" role="group" aria-labelledby="sml-add-h" hidden></div>
             </section>
           </div>
+        </section>
+        <!-- Agent definitions (Stage 3.9l, D174): the subagents and team members defined ahead, global ($PIAYN_HOME/agents)
+             or a project's (.piayn/agents), in the view #sag-scope picks (GET / PUT / DELETE /api/agents); a list, or one
+             definition's editor (#sag-edit). Every string a file holds is drawn as text. Built by app.d/agent-defs.js -->
+        <section id="st-agent-defs" class="st-pane" role="tabpanel" aria-labelledby="st-tab-agent-defs" tabindex="-1" hidden>
+          <div id="sag-col" class="pv-col sag-col"></div>
         </section>
         <section id="st-projects" class="st-pane" role="tabpanel" aria-labelledby="st-tab-projects" tabindex="-1" hidden>
           <div class="pv-col">
