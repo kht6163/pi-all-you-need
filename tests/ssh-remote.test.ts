@@ -16,6 +16,7 @@ import { client, runTools, waitReply, type Client } from "./helpers/http.ts";
 import { SSH_PATHS } from "../src/ssh/types.ts";
 import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
 import { fakeSsh, sshEnv, type FakeSsh } from "./helpers/ssh.ts";
+import { lspEnv, lspFixture } from "./helpers/lsp.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-ssh-remote-");
@@ -49,7 +50,7 @@ beforeAll(async () => {
   // a remote project whose host is not in hosts.json (removed by hand): listed, unavailable ssh_no_host
   mkdirSync(join(home, "data", "ssh"), { recursive: true, mode: 0o700 });
   writeFileSync(join(home, SSH_PATHS.projects), JSON.stringify({ v: 1, projects: [{ id: "pnohost0001", host: "hnosuchhost", path: "/home/u/p", name: "", color: null, createdAt: 2, lastUsed: 2 }] }), { mode: 0o600 });
-  srv = await startServer({ home, env: sshEnv(f), seedProject: true });
+  srv = await startServer({ home, env: { ...sshEnv(f), ...lspEnv(lspFixture(tmp)) }, seedProject: true });
   c = client(srv.base);
   expect((await c.post("/api/extensions", { id: "ssh", on: true })).status).toBe(200);
   const r = await c.post("/api/ssh/resolve", { dest: "devbox" });
@@ -190,6 +191,24 @@ describe("a remote project", () => {
     expect([x.status, String(x.output).slice(0, 58)]).toEqual(["error", "Not run: repoRoot is not available for a project on an SSH"]);
     expect((await c.post("/api/extensions", { id: "archify", on: false })).status).toBe(200);
   }, 150_000);
+
+  test("a language server on the host (Stage 3.9q): the shipped servers installed there once, run by its helper runtime, no sandbox; Settings > LSP shows it", async () => {
+    writeFileSync(join(root, "r.ts"), "export function hello() {}\nhello(); // ERROR\n");
+    const s1 = (await runTools(c, sid, `STUB_TOOL:lsp ${JSON.stringify({ action: "symbols", path: "r.ts" })}`))[0];
+    expect([s1.status, s1.output]).toEqual(["done", "function hello  (line 1)"]);
+    const d = (await runTools(c, sid, `STUB_TOOL:lsp ${JSON.stringify({ action: "diagnostics", path: "r.ts" })}`))[0];
+    expect(d.output).toBe("r.ts:2:13 error: fake error: hello(); // ERROR [fake E1]");
+    const st = JSON.parse(readFileSync(join(root, ".fake-lsp-state.json"), "utf8"));
+    expect([st.argv[0], st.env.HOME, st.cwd, st.env.LANG]).toEqual([expect.stringMatching(new RegExp(`^${rhome}/\\.cache/piayn/lsp/[0-9a-f]{12}/typescript-language-server/lib/cli\\.mjs$`)), rhome, root, "C.UTF-8"]);
+    const dir = st.argv[0].split("/typescript-language-server/")[0];
+    expect(existsSync(join(dir, ".ok"))).toBe(true);
+    const e = (await runTools(c, sid, `STUB_TOOL:edit ${JSON.stringify({ path: "r.ts", edits: [{ oldText: "export function", newText: "// ERROR too\nexport function" }] })}`))[0];
+    expect(e.output).toContain("typescript-language-server: 1 new error after this change:");
+    const srvs = (await c.get("/api/lsp")).j.servers.filter((x: any) => x.projectId === pid);
+    expect(srvs).toEqual([expect.objectContaining({ serverId: "typescript", state: "running", host: hostId, folders: [root] })]);
+    expect(srvs[0].memoryMB ?? (await Bun.sleep(5100), (await c.get("/api/lsp")).j.servers.find((x: any) => x.projectId === pid).memoryMB)).toBeGreaterThan(0);
+    rmSync(join(root, "r.ts")); rmSync(join(root, ".fake-lsp-state.json"));
+  }, 60_000);
 
   test("the host down: tool calls fail with the host's code, the row follows the host's state; back up: it works again", async () => {
     // a second remote project whose files were never read: while the host is down its prompt has no project_context

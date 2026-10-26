@@ -20,7 +20,9 @@ import { posix, win32 } from "node:path";
 import { pathsOf } from "../path-flavor.ts";
 import { BackendError, type FsCalls, type Located, type PathKind, type ProjectBackend, type RemoteBackends } from "../backend.ts";
 import { ProjectError, type Project } from "../projects.ts";
-import type { RunOptions, RunResult } from "../project-sandbox.ts";
+import type { LongProc, RunOptions, RunResult } from "../project-sandbox.ts";
+import { checkScript, installScript, lspArchive, LSP_REMOTE_DIR, memoryScript } from "../lsp/remote.ts";
+import { maskAll } from "../mask.ts";
 import { HelperStartError, type SandboxFs } from "../sandbox.ts";
 import { createRemoteEnv, type RemoteExec } from "./env.ts";
 import { createRemoteFiles, sshHostSection, type RemoteFiles } from "./remote-files.ts";
@@ -262,6 +264,8 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
   };
 
   const backends = new Map<string, { b: RemoteBackend; at: string }>();
+  /** Where each host has the shipped language servers (Stage 3.9q): "<hostId>:<archive token>" -> the account's home. */
+  const lspHomes = new Map<string, Promise<string>>();
   const backend = (p: Project, interactive: boolean): RemoteBackend => {
     const hostId = p.host!;
     const key = `${p.id}\0${interactive ? 1 : 0}`;
@@ -305,6 +309,61 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
       }
       return [i?.shellPath ?? (plat?.shell === "sh" ? "/bin/sh" : "/bin/bash"), "-c", `exec 2>&1\n${command}`];
     };
+    /**
+     * A language server on the host (Stage 3.9q, D176): the run mode with a live stdin, no output cap that matters
+     * (1 GiB per stream), no timeout that matters (about 24 days); a long channel of no session. kill() asks the helper
+     * to kill its process group (cut off after the usual grace); memory() reads the group's tree with ps on the host.
+     */
+    const spawn = async (argv: readonly string[], so: { cwd?: string; env?: Record<string, string> } = {}): Promise<LongProc> => {
+      const ctl = new AbortController();
+      const { ch, params } = await stream(argv, { ...(so.cwd !== undefined ? { cwd: so.cwd } : {}), timeoutMs: 2_147_483_647, maxBytes: 1024 * 1024 * 1024, stdin: new Uint8Array(0) }, so.env);
+      let io: { write(b: Uint8Array): void; end(): void } | undefined;
+      const queued: (Uint8Array | null)[] = [];
+      let outC!: ReadableStreamDefaultController<Uint8Array>, errC!: ReadableStreamDefaultController<Uint8Array>;
+      const stdout = new ReadableStream<Uint8Array>({ start: (c) => { outC = c; } });
+      const stderr = new ReadableStream<Uint8Array>({ start: (c) => { errC = c; } });
+      const exited = runStream(ch, params, {
+        signal: ctl.signal,
+        live: (x) => { io = x; for (const q of queued.splice(0)) { if (q) x.write(q); else x.end(); } },
+        onOutput: (st, bytes) => { try { (st === "stdout" ? outC : errC).enqueue(bytes); } catch {} },
+      }).then((e) => (ctl.signal.aborted ? null : e.code), () => null).finally(() => { try { outC.close(); } catch {} try { errC.close(); } catch {} });
+      return {
+        write: (bytes) => { if (io) io.write(bytes); else queued.push(bytes); },
+        end: () => { if (io) io.end(); else queued.push(null); },
+        stdout, stderr, exited,
+        kill: () => ctl.abort(),
+        memoryMB: async () => {
+          const r = await run(["/bin/sh", "-c", memoryScript(params.serverId, params.nonce)], { timeoutMs: 10_000 }).catch(() => undefined);
+          const kb = r?.code === 0 ? Number(r.stdout.trim()) : NaN;
+          return Number.isFinite(kb) && kb > 0 ? Math.round(kb / 1024) : undefined;
+        },
+      };
+    };
+    /** The shipped language servers on the host (Stage 3.9q, src/lsp/remote.ts): installed once per archive, then its folder. */
+    const lspHost = async () => {
+      const i = await ready(hostId, interactive);
+      if (i.family !== "posix") throw new Error("language servers need a Linux or macOS host");
+      const a = lspArchive();
+      const key = `${hostId}:${a.sha12}`;
+      let p = lspHomes.get(key);
+      if (!p) {
+        p = (async () => {
+          const c = await run(["/bin/sh", "-c", checkScript(a.sha12)], { timeoutMs: 15_000 });
+          let out = c.stdout.trim();
+          if (!out.startsWith("ok ")) {
+            o.log(`lsp: installing the language servers on ${nameOf(hostId)} (${Math.round(a.bytes.length / 1048576)} MiB)`);
+            const r = await run(["/bin/sh", "-c", installScript(a.sha12)], { stdin: a.bytes, timeoutMs: 600_000 });
+            if (r.code !== 0) throw new Error(`could not install the language servers on the host: ${maskAll((r.stderr || r.stdout).trim().slice(-300))}`);
+            out = r.stdout.trim().split("\n").pop() ?? "";
+          }
+          if (!out.startsWith("ok /")) throw new Error("the host's home folder is not known");
+          return out.slice(3);
+        })();
+        lspHomes.set(key, p);
+        p.catch(() => lspHomes.delete(key));
+      }
+      return { runtime: i.runtime, bundle: `${await p}/${LSP_REMOTE_DIR}/${a.sha12}` };
+    };
     const b: RemoteBackend = {
       kind: "ssh", envId: `ssh:${hostId}`, root, remote: { hostId, name: nameOf(hostId) },
       // the host's path flavor (Windows: win32), from its stored platform (§4.1: a flavor change latches config_changed)
@@ -329,6 +388,8 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
       repoAbove: async () => value(fs, "repoAbove", {}),
       realpath: async (path) => { const r = await fs.call("canonicalPath", [path]); return r?.ok && typeof r.value === "string" ? r.value : undefined; },
       shell,
+      spawn,
+      lspHost,
       batch: {
         copyNew: async (co) => value(fs, "copyNew", co),
         appendExclude: async () => { await value(fs, "appendExclude", {}); },

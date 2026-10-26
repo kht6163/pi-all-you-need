@@ -396,6 +396,11 @@ export type ShellOutputSkip = { bytes: number; newlines: number; endsWithNewline
 export type RunStreamOptions = {
   /** the command's stdin (params.stdin must be true): `i` frames, then `I` */
   stdin?: Uint8Array;
+  /**
+   * Instead of `stdin` (Stage 3.9q: a language server): called once the params are sent with what writes the command's
+   * stdin as it goes (`i` frames of at most 1 MiB) and ends it (`I`).
+   */
+  live?: (io: { write(bytes: Uint8Array): void; end(): void }) => void;
   signal?: AbortSignal;
   /** every output frame as it comes (window mode: skipped is set on the chunk that follows an `s` frame) */
   onOutput?: (stream: "stdout" | "stderr", bytes: Uint8Array, skipped?: ShellOutputSkip) => void;
@@ -467,7 +472,12 @@ export async function runStream(ch: SshChannel, params: HelperRunParams, o: RunS
   const perFrame = params.window ? params.window.maxBytes + 4 : Infinity;
   try {
     await send(jsonFrame(SSH_FRAME.params, params));
-    if (params.stdin) {
+    if (params.stdin && o.live) {
+      o.live({
+        write: (b) => { for (let off = 0; off < b.length; off += 1024 * 1024) void send(encodeFrame(SSH_FRAME.stdin, b.subarray(off, off + 1024 * 1024))); },
+        end: () => { void send(encodeFrame(SSH_FRAME.stdinEnd)); },
+      });
+    } else if (params.stdin) {
       const data = o.stdin ?? new Uint8Array(0);
       for (let off = 0; off < data.length; off += 1024 * 1024) await send(encodeFrame(SSH_FRAME.stdin, data.subarray(off, off + 1024 * 1024)));
       await send(encodeFrame(SSH_FRAME.stdinEnd));

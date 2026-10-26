@@ -44,7 +44,7 @@ export function lspService(deps: { projects: ProjectStore; backends: Backends; e
 
 export function registerLspRoutes({ route, json, log, manager, enabled }: { route: RouteFn; json: Json; log: Log; manager: LspManager; enabled: () => boolean }): void {
   route("/api/lsp", {}, async ({ req, smallJson }) => {
-    if (req.method === "GET") return json(200, { enabled: enabled(), servers: manager.list() });
+    if (req.method === "GET") return json(200, { enabled: enabled(), servers: await manager.list() });
     if (req.method !== "POST") return json(405, { error: "method not allowed" });
     const { body, error } = await smallJson(1024);
     if (error) return error;
@@ -57,6 +57,6 @@ export function registerLspRoutes({ route, json, log, manager, enabled }: { rout
     // take minutes): the list shows it starting
     if (action === "stop") await inst.stop();
     else { void inst.restart(); await Bun.sleep(50); }
-    return json(200, { server: manager.list().find((s) => s.key === key) ?? null });
+    return json(200, { server: (await manager.list()).find((s) => s.key === key) ?? null });
   });
 }

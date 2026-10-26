@@ -299,6 +299,19 @@ export class LspInstance {
     return client.request<T>(method, params, ms, signal);
   }
 
+  private mem: { at: number; mb?: number; p?: Promise<number | undefined> } = { at: 0 };
+  /** The remote process tree's memory (cached 5 s; a slow host: the last answer). */
+  async remoteMemory(): Promise<number | undefined> {
+    const proc = this.proc;
+    if (!proc?.memoryMB) return undefined;
+    if (Date.now() - this.mem.at < 5000 || this.mem.p) return this.mem.mb;
+    const p = proc.memoryMB().catch(() => undefined);
+    this.mem.p = p;
+    const mb = await Promise.race([p, new Promise<undefined>((r) => setTimeout(() => r(undefined), 5000))]);
+    void p.then((v) => { this.mem = { at: Date.now(), mb: v }; });
+    return mb ?? this.mem.mb;
+  }
+
   status(): LspStatus {
     return {
       key: this.key, projectId: this.project.id, projectName: this.project.name ?? this.project.id, ...(this.project.host ? { host: this.project.host } : {}),
@@ -355,13 +368,17 @@ export class LspManager {
   /** The switch turned off, or the server stopping: every server stops (they start again on use while the switch is on). */
   async stopAll(): Promise<void> { await Promise.all([...this.insts.values()].map((i) => i.stop())); }
 
-  /** Settings > LSP: every server, with its memory (a local one's process tree, read from /proc). */
-  list(): LspStatus[] {
-    return [...this.insts.values()].map((i) => {
+  /**
+   * Settings > LSP: every server, with its memory: a local one's process tree from /proc; an SSH host's from its ps
+   * (Stage 3.9q), asked at most every 5 s per server and at most 5 s long (the last answer meanwhile).
+   */
+  async list(): Promise<LspStatus[]> {
+    return Promise.all([...this.insts.values()].map(async (i) => {
       const s = i.status();
       if (s.pid !== undefined && i.backend.kind === "local") s.memoryMB = treeRssMB(s.pid);
+      else if (i.proc?.memoryMB && i.state === "running") s.memoryMB = await i.remoteMemory();
       return s;
-    });
+    }));
   }
 }
 

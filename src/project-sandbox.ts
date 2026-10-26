@@ -386,6 +386,8 @@ export type LongProc = {
   stderr: ReadableStream<Uint8Array>;
   exited: Promise<number | null>;
   kill(): void;
+  /** The process tree's resident memory (MB), when the backend can read it remotely (Stage 3.9q: an SSH host's ps). */
+  memoryMB?(): Promise<number | undefined>;
 };
 export async function spawnLong(sb: ProjectSandbox, argv: readonly string[], opts: { cwd?: string; env?: Record<string, string> } = {}): Promise<LongProc> {
   if (!Array.isArray(argv) || argv.length === 0 || argv.some((a) => typeof a !== "string" || hasNul(a)) || argv[0] === "" || argv[0]!.startsWith("-") || argv[0]!.includes("=")) throw new Error("invalid argv");

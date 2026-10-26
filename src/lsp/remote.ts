@@ -1,0 +1,86 @@
+// The shipped language servers on an SSH host (Stage 3.9q, D176; the wiki's LSP design page §3): what a local sandbox
+// binds read-only (src/lsp/bundle.ts LSP_PACKAGES) goes to the host as one gzipped tar, made here in memory (no host
+// tar runs on this machine) and pinned for the life of the process like the remote helper's bundle; the host keeps it
+// at ~/.cache/piayn/lsp/<hash's first 12>/ (a `.ok` file marks a complete one), unpacked by its own tar through the
+// run mode, with the archive on stdin. The host's helper runtime (node >= 20 or bun) runs the servers. Posix hosts only.
+import { createHash, randomBytes } from "node:crypto";
+import { lstatSync, readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { LSP_PACKAGES, lspPackage } from "./bundle.ts";
+
+export type LspArchive = { bytes: Uint8Array; sha12: string };
+export const LSP_REMOTE_DIR = ".cache/piayn/lsp";
+
+/** A ustar archive of the packages (regular files and folders; links left out), gzipped. Throws when one is missing. */
+export function buildLspArchive(): LspArchive {
+  const blocks: Uint8Array[] = [];
+  const enc = new TextEncoder();
+  const header = (name: string, size: number, mode: number, type: "0" | "5") => {
+    const h = new Uint8Array(512);
+    let prefix = "", base = name;
+    if (enc.encode(name).length > 100) {
+      const cut = name.lastIndexOf("/", 155);
+      if (cut <= 0 || enc.encode(name.slice(cut + 1)).length > 100) throw new Error(`a path too long for the archive: ${name}`);
+      prefix = name.slice(0, cut); base = name.slice(cut + 1);
+    }
+    const put = (s: string, off: number, len: number) => h.set(enc.encode(s).subarray(0, len), off);
+    const oct = (n: number, len: number) => n.toString(8).padStart(len - 1, "0");
+    put(base, 0, 100); put(oct(mode, 8), 100, 8); put(oct(0, 8), 108, 8); put(oct(0, 8), 116, 8);
+    put(oct(size, 12), 124, 12); put(oct(0, 12), 136, 12); put("        ", 148, 8); put(type, 156, 1);
+    put("ustar\0", 257, 6); put("00", 263, 2); put(prefix, 345, 155);
+    let sum = 0;
+    for (const b of h) sum += b;
+    put(sum.toString(8).padStart(6, "0") + "\0 ", 148, 8);
+    return h;
+  };
+  const walk = (abs: string, rel: string) => {
+    for (const e of readdirSync(abs, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
+      const p = join(abs, e.name), r = `${rel}/${e.name}`;
+      const st = lstatSync(p);
+      if (st.isDirectory()) { blocks.push(header(`${r}/`, 0, 0o755, "5")); walk(p, r); }
+      else if (st.isFile()) {
+        const data = readFileSync(p);
+        blocks.push(header(r, data.length, st.mode & 0o111 ? 0o755 : 0o644, "0"), data);
+        if (data.length % 512) blocks.push(new Uint8Array(512 - (data.length % 512)));
+      }
+    }
+  };
+  for (const name of LSP_PACKAGES) {
+    const dir = lspPackage(name);
+    if (!dir) throw new Error(`${name} is not installed with piayn (run bun install in piayn's folder)`);
+    blocks.push(header(`${name}/`, 0, 0o755, "5"));
+    walk(dir, name);
+  }
+  blocks.push(new Uint8Array(1024));
+  const tar = new Uint8Array(blocks.reduce((n, b) => n + b.length, 0));
+  let off = 0;
+  for (const b of blocks) { tar.set(b, off); off += b.length; }
+  const bytes = Bun.gzipSync(tar, { level: 6 });
+  return { bytes, sha12: createHash("sha256").update(bytes).digest("hex").slice(0, 12) };
+}
+let pinned: LspArchive | undefined;
+/** The archive, built on first use and kept (a failure is thrown again on the next call: it is tried again). */
+export function lspArchive(): LspArchive { return (pinned ??= buildLspArchive()); }
+
+/** The check: prints "ok <home>" when the archive is installed, else "no <home>". */
+export function checkScript(sha12: string): string {
+  if (!/^[0-9a-f]{12}$/.test(sha12)) throw new Error("bad token");
+  return `d="$HOME/${LSP_REMOTE_DIR}/${sha12}"; if [ -f "$d/.ok" ]; then echo "ok $HOME"; else echo "no $HOME"; fi`;
+}
+/** The install (the archive on stdin): unpacked into a private temporary folder, marked complete, renamed in place. */
+export function installScript(sha12: string): string {
+  if (!/^[0-9a-f]{12}$/.test(sha12)) throw new Error("bad token");
+  const rand = randomBytes(6).toString("hex");
+  return `set -e; umask 022; p="$HOME/${LSP_REMOTE_DIR}"; d="$p/${sha12}"; t="$p/.tmp-${rand}"; mkdir -p "$p"; rm -rf "$t"; mkdir "$t"; `
+    + `tar -xzf - -C "$t"; touch "$t/.ok"; if [ -f "$d/.ok" ]; then rm -rf "$t"; else rm -rf "$d"; mv "$t" "$d"; fi; echo "ok $HOME"`;
+}
+/**
+ * The resident memory (KiB) of the run-mode command whose pidfile is ~/.cache/piayn/<serverId>/run/<nonce>.json and of
+ * its descendants, from ps (Linux and macOS print the same columns).
+ */
+export function memoryScript(serverId: string, nonce: string): string {
+  if (!/^[A-Za-z0-9_-]{1,64}$/.test(serverId) || !/^[0-9a-f]{16,64}$/.test(nonce)) throw new Error("bad token");
+  return `f="$HOME/.cache/piayn/${serverId}/run/${nonce}.json"; [ -f "$f" ] || exit 3; `
+    + `pid=$(sed -n 's/.*"pid":\\([0-9]*\\).*/\\1/p' "$f"); [ -n "$pid" ] || exit 3; `
+    + `ps -A -o pid= -o ppid= -o rss= | awk -v root="$pid" '{p[NR]=$1; pp[NR]=$2; r[NR]=$3} END {in_[root]=1; for (k=0;k<20;k++) for (i=1;i<=NR;i++) if (in_[pp[i]]) in_[p[i]]=1; s=0; for (i=1;i<=NR;i++) if (in_[p[i]]) s+=r[i]; print s}'`;
+}
