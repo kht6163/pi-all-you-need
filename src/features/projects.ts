@@ -68,6 +68,7 @@ export function registerProjectRoutes({ route, json, log, codedError, agent, dir
     };
     if (p === "/api/projects") {
       if (method === "GET") {
+        await projects.freshen(); // (Stage 3.9o: a remote row whose folder came back is listed available)
         const withCounts = url.searchParams.get("counts") === "1";
         const counts = withCounts ? await sessionCounts() : undefined;
         const rows = await Promise.all(projects.listAll().map((x) => withModelState(projects.row(x, counts ? (counts.counts.get(x.id) ?? { active: 0, archived: 0 }) : undefined))));

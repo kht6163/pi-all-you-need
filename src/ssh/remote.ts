@@ -11,7 +11,8 @@
 // or failed past its retryAt; else unavailable ssh_<reason>; the switch off ssh_off; its host gone ssh_no_host), plus
 // the project's own project_missing / project_replaced the helper answered (cleared by the next call that works or by
 // the host's next connection; Stage 3.9n: a check of the marked row looks on the host again, at most every
-// MISSING_RECHECK_MS, while the host is ready — every route refuses the row before any call, so nothing else would).
+// MISSING_RECHECK_MS, while the host is ready — every route refuses the row before any call, so nothing else would;
+// Stage 3.9o: freshen(), awaited before a request's checks, looks at once, at most every MISSING_FRESHEN_MS).
 // Every operation that cannot reach the host fails with that host's code (ssh_<reason>, ssh_busy, ssh_off): an
 // SshError for run() and the routes, an fs answer {ok: false, error: {code}} for the file calls.
 import { readFileSync } from "node:fs";
@@ -77,6 +78,8 @@ export type RemotePromptSide = {
 export type SshRemote = RemoteBackends & {
   /** ProjectStore.setRemote's checks: a row's availability from its host's state, the host's name, the row's display. */
   check(p: Project): { available: true } | { available: false; reason: string };
+  /** Stage 3.9o: the marked rows of ready hosts looked at again now (ProjectStore.freshen, before a request's checks). */
+  freshen(): Promise<void>;
   hostName(hostId: string): string;
   display(p: Project): string;
   /** A remote project's backend; interactive: a person waits for it (a login question waits for an answer). */
@@ -97,6 +100,8 @@ export type SshRemote = RemoteBackends & {
 
 /** A remote project marked project_missing / project_replaced: its next look on the host no sooner (Stage 3.9n). */
 export const MISSING_RECHECK_MS = 2000;
+/** The same, awaited before a request's checks (Stage 3.9o: freshen): a request at most this long after the last look waits for none. */
+export const MISSING_FRESHEN_MS = 300;
 
 /** This machine's machine-id (T15: the remote is this server). */
 const localMachineId = (): string => { try { return readFileSync("/etc/machine-id", "utf8").trim(); } catch { return ""; } };
@@ -125,8 +130,8 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
   const infos = new Map<string, HostInfo>();
   /** project_missing / project_replaced the helper answered for a project (its row's reason until a call works) */
   const missing = new Map<string, string>();
-  /** a marked project's last look on the host (Stage 3.9n): when it started; one at a time (in flight: -1) */
-  const looked = new Map<string, number>();
+  /** a marked project's look on the host (Stage 3.9n, 3.9o): when the last one started, the one in flight */
+  const looked = new Map<string, { at: number; p?: Promise<void> }>();
   type Entry = { hostId: string; root: string; pool: SandboxFs; flavor: "posix" | "win32" };
   const pools = new Map<string, Entry>();
   let bundleP: Promise<HelperBundle> | undefined;
@@ -362,24 +367,40 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
   };
 
   /**
-   * A row marked project_missing / project_replaced looked at again on the host (Stage 3.9n): one file call on its root
-   * (the helper checks the root before every call), whose answer note() keeps (the mark again) or clears (ok). Never a
-   * login question (not interactive); the caller checked that the host is ready. The check that started it still
-   * refuses: the next one (a retry, the list read again) sees the answer.
+   * A row marked project_missing / project_replaced looked at again on the host (Stage 3.9n, 3.9o): the root's own kind
+   * (lstat: a folder, not a link) and real path (no component swapped), as the helper's start check (rootState) — a
+   * running fs helper checked the root only when it started, so any answer of it is not enough (note() clears the mark
+   * on one). The mark goes only when both hold; else it stays (its reason as it was). One at a time (a caller during
+   * one gets it), none sooner than `gap` after the last one started. Never a login question (not interactive); the
+   * callers checked that the host is ready. Never throws.
    */
-  const recheck = (p: Project) => {
-    const last = looked.get(p.id), t0 = Date.now();
-    if (last !== undefined && (last < 0 || t0 - last < MISSING_RECHECK_MS)) return;
-    looked.set(p.id, -1);
-    void (async () => {
-      try { await backend(p, false).fs.call("kind", [{ path: p.path }]); } catch { /* the mark stays */ }
-      finally { looked.set(p.id, t0); }
-      if (!missing.has(p.id)) {
+  const look = (p: Project, gap: number): Promise<void> => {
+    const l = looked.get(p.id), t0 = Date.now();
+    if (l?.p) return l.p;
+    if (l && t0 - l.at < gap) return Promise.resolve();
+    const run = (async () => {
+      const was = missing.get(p.id);
+      let there = false;
+      try {
+        const fs = backend(p, false).fs;
+        const k = await fs.call("kind", [{ path: p.path }]);
+        if (k?.ok && k.value === "dir") {
+          const c = await fs.call("canonicalPath", [p.path]);
+          there = !!c?.ok && c.value === p.path;
+        }
+      } catch { /* the mark stays */ }
+      if (there) missing.delete(p.id);
+      else if (was) missing.set(p.id, was);
+      if (missing.has(p.id)) looked.set(p.id, { at: t0 });
+      else {
         looked.delete(p.id);
         o.log(`project ${p.id}: its folder on ${nameOf(p.host!)} is there again`);
       }
     })();
+    looked.set(p.id, { at: t0, p: run });
+    return run;
   };
+  const readyMarked = () => o.projects.listAll().filter((p) => p.host && missing.has(p.id) && t.state(p.host)?.state === "ready");
 
   const remote: SshRemote = {
     get: (p) => backend(p, true),
@@ -420,9 +441,10 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
       if (s.state === "off") return { available: false, reason: "ssh_off" };
       if (s.state === "latched" || (s.state === "failed" && Date.now() < (s.retryAt ?? 0))) return { available: false, reason: `ssh_${s.reason as SshReason}` };
       const m = missing.get(p.id);
-      if (m && s.state === "ready") recheck(p);
+      if (m && s.state === "ready") void look(p, MISSING_RECHECK_MS); // (this check still refuses: the next sees the answer)
       return m ? { available: false, reason: m } : { available: true };
     },
+    freshen: async () => { if (missing.size) await Promise.all(readyMarked().map((p) => look(p, MISSING_FRESHEN_MS))); },
     hostName: nameOf,
     display: (p) => {
       const h = o.hosts.get(p.host!);

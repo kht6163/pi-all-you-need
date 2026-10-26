@@ -82,6 +82,8 @@ export type RemoteProjects = {
   hostName?(hostId: string): string;
   /** a row's display (Stage 3.9e1: "<host name>:<path with ~ for the account's home>"; default the path) */
   display?(p: Project): string;
+  /** Stage 3.9o: the rows the host said were gone looked at again now (their host ready); see ProjectStore.freshen */
+  freshen?(): Promise<void>;
 };
 
 export type ProjectStoreOptions = {
@@ -128,6 +130,12 @@ export class ProjectStore {
   onRemoved(fn: (id: string) => void): void { this.removedFns.add(fn); }
   /** The SSH feature's checks of remote projects (3.9e); without them a remote project is unavailable (ssh_off). */
   setRemote(r: RemoteProjects | undefined): void { this.remote = r; }
+  /**
+   * Before a request's checks (Stage 3.9o): a remote project its host once answered project_missing / project_replaced
+   * for is looked at on the host again, so a folder made again is usable from the first request (check() is sync and
+   * would refuse the mark). Nothing to do (no remote project marked): resolves at once. Never throws.
+   */
+  freshen(): Promise<void> { return this.remote?.freshen?.().catch(() => undefined) ?? Promise.resolve(); }
   private now() { return this.o.now?.() ?? Date.now(); }
 
   /** Reads projects.json (missing = no projects). A corrupt file is logged once and never overwritten. */

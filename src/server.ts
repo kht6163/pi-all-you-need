@@ -1916,6 +1916,7 @@ export async function serve(opts: ServeOptions) {
         if (typeof raw !== "string" || raw === "") return json(400, { error: "choose a project for the new session (projectId)", code: "project_required" });
         if (obj.worktree !== undefined && typeof obj.worktree !== "boolean") return json(400, { error: "worktree must be true or false", code: "bad_worktree" });
         const pid = raw;
+        await projects.freshen(); // (Stage 3.9o)
         try {
           // git worktree add, stash and the copy may each take up to 2 min on a large checkout: no idle timeout (a
           // client cut off at 60 s would retry and make a second session and branch)
@@ -1994,6 +1995,7 @@ export async function serve(opts: ServeOptions) {
       if (!m || !route || (sub === undefined ? route.subRequired : !route.sub?.test(sub))) return json(404, { error: "not found" });
       const conv = await getSession(agent, m[1]);
       if (!conv) return json(404, { error: "no such session" });
+      await projects.freshen(); // (Stage 3.9o: a remote folder made again is usable from this request; at once when none is marked)
       const id = m[1];
       const gone = () => json(404, { error: "no such session" }); // deleted between getSession and the action (SessionGone)
       const res = await route.handle({ req, srv, url, len, smallJson, isValid, conv, id, verb: m[2], sub, gone });
