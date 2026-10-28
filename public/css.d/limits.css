@@ -1,0 +1,11 @@
+/* Waiting out provider limits (Stage 3.9u, D179): the waiting line in the working row (public/app.d/limits.js), the
+   list row's "limited" square, the Settings > Providers card. */
+.thinking:has(> .live-limit){ flex-wrap:wrap; }
+.live-limit{ flex:1 0 100%; display:flex; align-items:center; flex-wrap:wrap; gap:var(--s-1) var(--s-2); color:var(--fg); font-size:13px; }
+.live-limit > .i{ color:var(--warning); }
+.live-limit-what{ font-weight:600; }
+.live-limit-next{ color:var(--fg-muted); font-variant-numeric:tabular-nums; }
+.live-retry{ min-height:28px; padding:2px var(--s-2); font-size:13px; }
+@media (hover: none), (pointer: coarse){ .live-retry{ min-height:44px; } }
+.s-state.limited{ display:block; width:9px; height:9px; border-radius:2px; background:var(--warning); }
+.lim-seg{ margin-top:var(--s-2); }

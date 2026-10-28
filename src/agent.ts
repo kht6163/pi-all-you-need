@@ -42,6 +42,7 @@ import { createPip, isPipRelay, PIP_EXTENSION, PIP_RELAY_NOTE, PIP_REPORT_KIND, 
 import { defsSection } from "./agent-defs.ts";
 import { createSubagents, REPORT_ENTRY_KIND, SUBAGENT_ENTRY_KIND, SubagentsDoc, SUBAGENTS_EXTENSION, type ChildRecord, type ReportStatus } from "./subagents.ts";
 import { hiddenLink, linkInstructions, linkKind, withoutLinkInstructions, type SessionLink } from "./links.ts";
+import type { LimitGate } from "./limit-gate.ts"; // waiting out provider limits (Stage 3.9u, D179)
 import { linkedModelsSection, type LinkedModelDeps } from "./linked-models.ts"; // the models of linked sessions (Stage 3.4s)
 import { createTeams, MEMBER_ENTRY_KIND, MESSAGE_ENTRY_KIND, teamMessageBody, TeamDoc, TEAMS_EXTENSION, type TeamMember } from "./teams.ts";
 import { SHELL_ENTRY_KIND, SHELL_STATUSES, shellMessage, type ShellData, type ShellStatus } from "./shell.ts";
@@ -250,6 +251,11 @@ export type AgentOptions = {
    * priced at request time (src/models.ts pricingModels). Absent (tests of a bare agent): catalog prices only.
    */
   modelPrices?: PriceSource;
+  /**
+   * Waiting out provider limits (Stage 3.9u, D179, src/limit-gate.ts): every request of a run goes through the gate
+   * (outermost), which turns a limit it waits for into a durable deferred wait. Absent (tests of a bare agent): none.
+   */
+  limits?: LimitGate;
   /** The provider page's store: owns the "cliproxyapi" provider in the live registry and picks the model (hot reload). */
   provider?: ProviderStore;
   /** Without a provider store: a fixed model id (tests). */
@@ -356,7 +362,9 @@ export async function openAgent(opts: AgentOptions) {
   const cacheKeeper = createAgentCacheKeeper({ harness: () => harnessRef, enabled: () => (opts.extensions ?? extensionDefaults).isEnabled(CACHE_KEEPER_EXTENSION), prices: opts.modelPrices, log: opts.log });
   const kept = cacheKeeper.keeper.wrap(masked);
   // how each model request ended (Stage 2.5l): the server checks a provider whose sign-in a failed request could not renew
-  const models = opts.onModelResult ? observingModels(kept, opts.onModelResult) : kept;
+  const observed = opts.onModelResult ? observingModels(kept, opts.onModelResult) : kept;
+  // a run's request that meets a provider limit waits for it (Stage 3.9u): outermost, so the request it sends again is the whole chain
+  const models = opts.limits ? opts.limits.wrap(observed) : observed;
   if (opts.provider) opts.provider.attach(base as any);
   const STUB_REF: ModelRef = { provider: STUB_PROVIDER, modelId: "stub" };
   /**

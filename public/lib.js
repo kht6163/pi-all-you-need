@@ -3060,27 +3060,30 @@
       return stale.length;
     } catch { return 0; }
   }
-  /** A row's status: "busy" while it works, "unread" for a run that ended since it was last seen, else "". */
+  /** A row's status: "busy" while it works ("limited" while its run waits for a provider's limit, Stage 3.9u), "unread"
+   * for a run that ended since it was last seen, else "". */
   function rowStatus(row, seen, since) {
     if (!row) return "";
-    if (row.busy) return "busy";
+    if (row.busy) return row.limited ? "limited" : "busy";
     const at = row.endedAt;
     return since !== null && since !== undefined && typeof at === "number" && at > Math.max(since, (seen && seen[row.id]) || 0) ? "unread" : "";
   }
   /**
-   * Apply a `sessions` event ({busy: [ids], ended: {id: endedAt}}) to list rows (the same session may sit in more than one
+   * Apply a `sessions` event ({busy: [ids], ended: {id: endedAt}, limited?: [ids]}) to list rows (the same session may sit in more than one
    * list): busy set or dropped, endedAt raised. Returns { changed, unknown }: whether a row changed, and the working
    * ids no row holds (a session started elsewhere: the list is fetched again).
    */
   function applyActivity(rows, ev) {
     const busy = new Set(ev && Array.isArray(ev.busy) ? ev.busy.map(String) : []);
     const ended = (ev && ev.ended && typeof ev.ended === "object") ? ev.ended : {};
+    const limited = new Set(ev && Array.isArray(ev.limited) ? ev.limited.map(String) : []); // (Stage 3.9u; absent: none)
     const seenIds = new Set();
     let changed = false;
     for (const r of rows || []) {
       if (!r || !r.id) continue;
       seenIds.add(r.id);
       if (busy.has(r.id) !== !!r.busy) { if (busy.has(r.id)) r.busy = true; else delete r.busy; changed = true; }
+      if (limited.has(r.id) !== !!r.limited) { if (limited.has(r.id)) r.limited = true; else delete r.limited; changed = true; }
       const at = ended[r.id];
       if (typeof at === "number" && !(r.endedAt >= at)) { r.endedAt = at; changed = true; }
     }
@@ -3091,7 +3094,7 @@
     const by = new Map();
     for (const r of rows || []) if (r && r.id && !by.has(r.id)) by.set(r.id, r);
     let working = 0, unread = 0;
-    for (const r of by.values()) { const s = rowStatus(r, seen, since); if (s === "busy") working++; else if (s === "unread") unread++; }
+    for (const r of by.values()) { const s = rowStatus(r, seen, since); if (s === "busy" || s === "limited") working++; else if (s === "unread") unread++; }
     return { working, unread };
   }
   /** The tab's title: "(N) " for unread sessions, "● " while any works, then the open session's title (else piayn). */

@@ -1,0 +1,125 @@
+/**
+ * Waiting out provider limits (Stage 3.9u, D179): the server's side of src/limit-gate.ts.
+ *
+ * createLimits (before openAgent, which wraps its models with the gate: AgentOptions.limits) makes the gate over
+ * $PIAYN_HOME/data/limits.json; registerLimitRoutes (after the agent and the streams) binds what the gate tells:
+ * - /state and the SSE state: {limit: {provider, name, modelId?, scope, what, kind, since, until, resetAt?, tries,
+ *   probing, retryAt, now}} while the session's run waits (order 72, hub; numbers and fixed words only, never the
+ *   provider's text). Pushed again (refreshState) at every change of its wait.
+ * - the session list: agent.activity's `limited` (the `sessions` event, the row field `limited`).
+ * - `event: limit` {id, provider, name, what, until, since} to every stream, once per wait of longWaitMs (10 min) or
+ *   more: each open tab shows one notice (piayn's notices; it has no notification kinds to switch).
+ * - POST /api/sessions/:id/limit -> 200 {ok, limit}: Retry now (once per 30 s per gate: 429 limit_soon {retryAt};
+ *   no wait: 409 limit_none). Stop and Interrupt end a wait as they end the run (pi-durable's abort -> cancelDeferred).
+ * - GET /api/limits -> {hours, choices}; POST {hours} (0, 1, 6, 12 or 24) -> 200 {hours}; 400 bad_limit_hours.
+ *   Settings > Providers' "Wait for a limit" card (public/app.d/limits.js).
+ */
+import { ProviderDoc } from "@earendil-works/pi-durable";
+import { context, type Agent } from "../agent.ts";
+import { LIMIT_HOURS, LimitGate, type LimitTuning, type WaitView } from "../limit-gate.ts";
+import type { Json, Log, RouteFn, SessionRouteFn } from "./route.ts";
+import type { RefreshStateFn, RegisterStateFn } from "./state.ts";
+
+/** The gate and what it calls back, bound once the agent and the streams exist (registerLimitRoutes). */
+export type Limits = {
+  gate: LimitGate;
+  bind: (b: { conversationOf: (sessionId: string) => Promise<string | undefined>; changed: (convs: string[]) => void; longWait: (conv: string, view: WaitView) => void }) => void;
+};
+
+/** The gate over `file` (tests shorten its waits with PIAYN_LIMIT_TUNING, a JSON object of LimitTuning fields). */
+export function createLimits(o: { file: string; log: Log; now?: () => number; tuning?: Partial<LimitTuning> }): Limits {
+  let b: Parameters<Limits["bind"]>[0] | undefined;
+  const gate = new LimitGate({
+    file: o.file, log: (...a) => o.log(...a), ...(o.now ? { now: o.now } : {}), ...(o.tuning ? { tuning: o.tuning } : {}),
+    conversationOf: (s) => b?.conversationOf(s),
+    changed: (convs) => b?.changed(convs),
+    longWait: (conv, view) => b?.longWait(conv, view),
+  });
+  return { gate, bind: (x) => { b = x; } };
+}
+
+/** PIAYN_LIMIT_TUNING (tests only): the numbers and pairs of LimitTuning it names; anything else is left out. */
+export function limitTuning(text: string | undefined): Partial<LimitTuning> | undefined {
+  if (!text) return undefined;
+  let raw: any;
+  try { raw = JSON.parse(text); } catch { return undefined; }
+  if (!raw || typeof raw !== "object") return undefined;
+  const out: Record<string, unknown> = {};
+  const ok = (x: unknown) => typeof x === "number" && Number.isFinite(x) && x >= 0;
+  for (const [k, v] of Object.entries(raw)) {
+    if (ok(v)) out[k] = v;
+    else if (Array.isArray(v) && v.length > 0 && v.every(ok)) out[k] = v;
+  }
+  return out as Partial<LimitTuning>;
+}
+
+export type LimitRouteDeps = {
+  route: RouteFn; sessionRoute: SessionRouteFn; json: Json; log: Log; agent: Agent; limits: Limits;
+  registerState: RegisterStateFn; refreshState: RefreshStateFn;
+  /** Send `data` as `event: <ev>` to every open stream. */
+  notify: (data: string, ev: string) => void;
+};
+
+export function registerLimitRoutes({ route, sessionRoute, json, log, agent, limits, registerState, refreshState, notify }: LimitRouteDeps): void {
+  const gate = limits.gate;
+  // The session of a provider session id (pi.provider's sessionId, which every request of a generation carries): found
+  // among the conversations with a live generation, then kept.
+  const sessionOf = new Map<string, string>();
+  const conversationOf = async (sessionId: string): Promise<string | undefined> => {
+    const known = sessionOf.get(sessionId);
+    if (known !== undefined) return known;
+    const ins: any = await agent.harness.inspect(context).catch(() => undefined);
+    const convs = new Set<string>();
+    for (const t of ins?.tasks ?? []) if (t?.record?.kind === "pi.generation") convs.add(String(t.record.conversationId));
+    for (const c of convs) {
+      if ([...sessionOf.values()].includes(c)) continue;
+      const doc: any = await agent.harness.snapshot(ProviderDoc as any, Number(c) as any, context).catch(() => undefined);
+      if (typeof doc?.sessionId === "string") sessionOf.set(doc.sessionId, c);
+    }
+    while (sessionOf.size > 2000) sessionOf.delete(sessionOf.keys().next().value!);
+    return sessionOf.get(sessionId);
+  };
+  const view = (conv: any) => {
+    const v = gate.waitFor(String(conv?.id ?? conv));
+    return v ? { ...v, now: agent.now() } : undefined;
+  };
+  registerState("limit", { order: 72, hub: true, load: async (conv) => { const v = view(conv); return v ? { limit: v } : {}; } });
+  const syncRows = () => agent.activity.setLimited(gate.waits().keys());
+  limits.bind({
+    conversationOf,
+    changed: (convs) => {
+      syncRows();
+      for (const c of convs) void refreshState(c, "limit").catch(() => {});
+    },
+    longWait: (conv, v) => {
+      log(`session ${conv} waits for ${v.name}'s limit until ${new Date(v.until).toISOString()}`);
+      notify(JSON.stringify({ id: conv, provider: v.provider, name: v.name, what: v.what, since: v.since, until: v.until }), "limit");
+    },
+  });
+  syncRows(); // waits kept from before a restart
+
+  // Retry now: the session's wait lets its next request go at the run's next look (within the gate's slice).
+  sessionRoute("limit", {}, async ({ req, conv, id }) => {
+    if (req.method !== "POST") return;
+    const r = gate.retryNow(String(conv.id));
+    if (r === "none") return json(409, { error: "the session does not wait for a limit", code: "limit_none" });
+    const v = view(conv);
+    if (r === "soon") return json(429, { error: "it tries again soon", code: "limit_soon", ...(v ? { retryAt: v.retryAt } : {}) });
+    log(`session ${id} limit: retry now`);
+    return json(200, { ok: true, ...(v ? { limit: v } : {}) });
+  });
+
+  // Settings > Providers: "Wait for a limit" (the owner's longest wait).
+  route("/api/limits", {}, async ({ req, smallJson }) => {
+    if (req.method === "GET") return json(200, { hours: gate.hours(), choices: [...LIMIT_HOURS] });
+    if (req.method !== "POST") return json(405, { error: "method not allowed" });
+    const { body, error } = await smallJson(1024);
+    if (error) return error;
+    const hours = body && typeof body === "object" ? (body as any).hours : undefined;
+    if (!(LIMIT_HOURS as readonly unknown[]).includes(hours)) return json(400, { error: `hours must be one of ${LIMIT_HOURS.join(", ")}`, code: "bad_limit_hours" });
+    gate.setHours(hours);
+    log(`limits: wait at most ${hours} h`);
+    syncRows();
+    return json(200, { hours: gate.hours() });
+  });
+}

@@ -756,6 +756,29 @@
     "launcher.settings": "설정: {tab}",
     "launcher.archived": "보관됨",
 
+    // ---- limits
+    // waiting out provider limits (Stage 3.9u, D179; public/app.d/limits.js, lib.d/limits.js)
+    "limits.title": "한도 기다리기",
+    "limits.hint": "제공자가 요청이 너무 많다거나 과부하라고 하거나, 사용 한도 창(Claude 5시간, ChatGPT)이 다 차면 실행이 초기화될 때까지 기다렸다가 스스로 이어 갑니다. 최대 이 시간까지만 기다립니다. 다른 모델로 바꾸지 않습니다. 주간 한도, 이보다 늦은 초기화, 결제 문제, 만료된 로그인은 지금처럼 바로 실패합니다.",
+    "limits.off": "끔",
+    "limits.hours": "{count}시간",
+    "limits.saved": "저장했습니다.",
+    "limits.error": "설정을 저장하지 못했습니다.",
+    "limits.waitUsage": "{name} 사용 한도를 기다리는 중",
+    "limits.waitRate": "{name} 요청 한도를 기다리는 중",
+    "limits.waitOverload": "{name} 과부하: 기다리는 중",
+    "limits.next": "{time}에 다시 시도 ({left} 뒤)",
+    "limits.nextSoon": "곧 다시 시도",
+    "limits.probing": "지금 시도하는 중…",
+    "limits.retry": "지금 다시 시도",
+    "limits.retryHint": "기다리지 않고 지금 요청을 보냅니다(30초에 한 번). 중지하면 기다림이 끝납니다.",
+    "limits.retryIn": "{seconds}초 뒤에 다시 누를 수 있습니다",
+    "limits.notice": "{title}: {what}, {time}쯤까지.",
+    "limits.row": "제공자 한도를 기다리는 중",
+    "limits.board": "제공자 한도를 기다리는 중…",
+    "err.limit_none": "이 세션은 한도를 기다리고 있지 않습니다.",
+    "err.limit_soon": "곧 다시 시도합니다. 지금 다시 시도는 30초에 한 번만 됩니다.",
+    "err.bad_limit_hours": "끔, 1, 6, 12, 24시간 중에서 고르세요.",
     // ---- linked-models
     // Settings > Subagents & team (Stage 3.8k, D153; a card of Settings > Models since Stage 3.4r): the models a subagent
     // or a team member may run on besides its session's own (public/app.d/subagent-models.js)

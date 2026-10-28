@@ -47,7 +47,7 @@ const NOW_TEXT = 120;
 const ID = /^\d{1,15}$/;
 
 export type BoardState = "working" | "failed" | "stopped" | "done";
-export type BoardNow = { tool: string; arg?: string } | { text: string } | { thinking: true } | { compacting: true };
+export type BoardNow = { tool: string; arg?: string } | { text: string } | { thinking: true } | { compacting: true } | { limited: true };
 export type BoardAgent = {
   name: string; id: string; state: BoardState; asked?: string; askedAt?: number; answeredAt?: number; error?: string;
   dismissed?: true; now?: BoardNow;
@@ -86,6 +86,8 @@ export async function boardNow(live: any, findArgs: (callId: string) => Promise<
   if (slot) return withArg(clip(slot.name, 60), typeof slot.callId === "string" ? argLine(await findArgs(slot.callId).catch(() => undefined)) : "");
   if (Array.isArray(live.compactions) && live.compactions.length) return { compacting: true };
   if (live.run === undefined) return undefined;
+  // its request waits for a provider's limit (Stage 3.9u: piayn's only deferred responses are the limit gate's waits)
+  if (live.generation?.deferred) return { limited: true };
   const parts: any[] = Array.isArray(live.generation?.message?.content) ? live.generation.message.content : [];
   const last = parts[parts.length - 1];
   if (last?.type === "toolCall" && typeof last.name === "string") return withArg(clip(last.name, 60), argLine(last.arguments));

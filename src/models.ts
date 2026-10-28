@@ -586,6 +586,11 @@ function forwardPriced(inner: any, stamp: PriceStamp, cost?: Rates) {
 //                         token limit (stopReason "length")
 //   a typed skill's message ("/skill:<name> STUB_...": prompts.ts skillMessage's <skill> block, then the request) whose
 //                         request starts with STUB_ -> as that request alone (Stage 3.9h: "/skill:archify STUB_TOOL:archify {…}")
+//   "STUB_LIMIT:<json>" -> (Stage 3.9u) while the harness clock (Date.now() + PIAYN_CLOCK_OFFSET_MS) is before json.until
+//                         (epoch ms): a provider limit, an error before any content, its response's status (json.status,
+//                         default 429) and headers (json.headers, default retry-after: the seconds left) given to the
+//                         request's onResponse, its text json.text (default "429 rate_limit_error: Too Many Requests");
+//                         from then on "stub reply: limit cleared"
 //   anything else      -> "stub reply: <the input>"
 export const STUB_PROVIDER = "piayn-stub";
 const textOfMsg = (m: any) => typeof m?.content === "string" ? m.content : (m?.content ?? []).filter((p: any) => p.type === "text").map((p: any) => p.text).join("");
@@ -697,6 +702,17 @@ function stubReply(context: any, options?: any) {
       else { const f = re.exec(textOfMsg(m)); if (f) v = f[1]; }
     }
     return fauxAssistantMessage(`${key}=${v ?? "(none)"}`);
+  }
+  const limit = /^STUB_LIMIT:(\{[\s\S]*\})$/.exec(input.trim());
+  if (limit) {
+    let o: any = {};
+    try { o = JSON.parse(limit[1]!); } catch { /* a broken directive: no limit */ }
+    const now = Date.now() + (Number(process.env.PIAYN_CLOCK_OFFSET_MS) || 0);
+    if (!(Number(o.until) > now)) return fauxAssistantMessage("stub reply: limit cleared");
+    const status = Number(o.status) || 429;
+    const headers = o.headers && typeof o.headers === "object" ? o.headers : { "retry-after": String(Math.ceil((Number(o.until) - now) / 1000)) };
+    try { void options?.onResponse?.({ status, headers }, undefined); } catch { /* the stub's response is all the same */ }
+    return fauxAssistantMessage([], { stopReason: "error", errorMessage: typeof o.text === "string" ? o.text : "429 rate_limit_error: Too Many Requests" });
   }
   if (input.startsWith("STUB_BIG:")) return fauxAssistantMessage(`big ${input.length}`);
   const code = /^STUB_CODE:([\s\S]+)$/.exec(input.trim());

@@ -88,7 +88,7 @@ function sbNow(a) {
   const n = a.now;
   if (!n) return a.asked ? t("sb.workingOn", { text: a.asked }) : t("sb.working");
   if (n.tool || n.text) return boardNowText(a);
-  return t(n.compacting ? "sb.compacting" : "sb.thinking");
+  return t(n.compacting ? "sb.compacting" : n.limited ? "limits.board" : "sb.thinking");
 }
 /** The server's clock now (the answer's `now` moved by the local time since it came). */
 function sbServerNow() { return Date.now() + (sb ? sb.offset : 0); }

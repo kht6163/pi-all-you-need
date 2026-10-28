@@ -20,11 +20,13 @@ export const ENDED_FIRST = 200;
 /** Pushes are coalesced: a run's tool round changes the graph many times, its busy set rarely. */
 export const PUSH_DELAY_MS = 100;
 
-/** The row fields of one session: busy only while it works, endedAt once a run ended in this process. */
-export type RowStatus = { busy?: true; endedAt?: number };
+/** The row fields of one session: busy only while it works, endedAt once a run ended in this process; limited while
+ * its run waits for a provider's limit (Stage 3.9u, src/limit-gate.ts). */
+export type RowStatus = { busy?: true; endedAt?: number; limited?: true };
 /** What a `sessions` event says: every working session, the endedAt of those that ended since the last one (all
- * recent ones in a stream's first event), and the server's clock. */
-export type ActivityEvent = { busy: string[]; ended: Record<string, number>; now: number };
+ * recent ones in a stream's first event), the server's clock, and (Stage 3.9u) the sessions whose run waits for a
+ * provider's limit (absent: none; every event names them all, as `busy`). */
+export type ActivityEvent = { busy: string[]; ended: Record<string, number>; now: number; limited?: string[] };
 
 /** The sessions a task graph shows working: conversations with a live non-background task that no task owns. */
 export function busyConversations(graph: Graph): Set<string> {
@@ -39,6 +41,7 @@ export function busyConversations(graph: Graph): Set<string> {
 
 export class SessionActivity {
   private busy = new Set<string>();
+  private limited = new Set<string>();
   private ended = new Map<string, number>();
   private pending: Record<string, number> = {};
   private listeners = new Set<(e: ActivityEvent) => void>();
@@ -83,15 +86,23 @@ export class SessionActivity {
     else if (changed) this.pending = {};
   }
 
+  /** The sessions whose run waits for a provider's limit now (Stage 3.9u): a change is pushed (coalesced). */
+  setLimited(ids: Iterable<string>) {
+    const next = new Set([...ids].map(String));
+    if (next.size === this.limited.size && [...next].every((id) => this.limited.has(id))) return;
+    this.limited = next;
+    if (this.listeners.size) this.timer ??= setTimeout(() => this.flush(), PUSH_DELAY_MS);
+  }
+  private limitedField(): { limited?: string[] } { return this.limited.size ? { limited: [...this.limited] } : {}; }
   /** One session's row fields. */
   field(id: string): RowStatus {
     const at = this.ended.get(id);
-    return { ...(this.busy.has(id) ? { busy: true as const } : {}), ...(at !== undefined ? { endedAt: at } : {}) };
+    return { ...(this.busy.has(id) ? { busy: true as const } : {}), ...(at !== undefined ? { endedAt: at } : {}), ...(this.limited.has(id) ? { limited: true as const } : {}) };
   }
   /** A stream's first event: every working session and the most recent endedAt. */
   snapshot(): ActivityEvent {
     const recent = [...this.ended].slice(-ENDED_FIRST);
-    return { busy: [...this.busy], ended: Object.fromEntries(recent), now: this.now() };
+    return { busy: [...this.busy], ended: Object.fromEntries(recent), now: this.now(), ...this.limitedField() };
   }
   /** Called with each change (busy set, ended sessions); returns the unsubscribe. */
   onChange(fn: (e: ActivityEvent) => void): () => void {
@@ -100,7 +111,7 @@ export class SessionActivity {
   }
   private flush() {
     this.timer = undefined;
-    const e: ActivityEvent = { busy: [...this.busy], ended: this.pending, now: this.now() };
+    const e: ActivityEvent = { busy: [...this.busy], ended: this.pending, now: this.now(), ...this.limitedField() };
     this.pending = {};
     for (const fn of this.listeners) { try { fn(e); } catch {} }
   }

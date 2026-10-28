@@ -54,6 +54,7 @@ import { registerDebugRoutes } from "./features/debug.ts";
 import { extensionSettings, registerExtensionRoutes } from "./features/extensions.ts";
 import { registerFilesTreeRoutes } from "./features/files-tree.ts";
 import { registerGoalRoutes } from "./features/goals.ts";
+import { createLimits, limitTuning, registerLimitRoutes } from "./features/limits.ts";
 import { lspService, registerLspRoutes } from "./features/lsp.ts";
 import { registerMcpRoutes } from "./features/mcp.ts";
 import { registerMemoryRoutes } from "./features/memory.ts";
@@ -531,6 +532,8 @@ export async function serve(opts: ServeOptions) {
   // The server's gh (Stage 3.5a, D115): one set of checks and one read runner (src/github.ts; refused while a project
   // holds what gh depends on, 3.4z), shared by every feature that runs the host's gh
   const ghRunners = githubRunners({ runDir: paths.run, log, home: paths.root, projects: () => projects.list() });
+  // Waiting out provider limits (Stage 3.9u, D179, src/features/limits.ts): the gate over data/limits.json (600)
+  const limits = createLimits({ file: join(paths.data, "limits.json"), log, ...(clockOffset ? { now: () => Date.now() + clockOffset } : {}), tuning: limitTuning(process.env.PIAYN_LIMIT_TUNING) });
   // openAgent's options: one option per line, alphabetical — parallel tracks insert at their slot (docs/coding-rules.md §4, server.ts format)
   const agent: Agent = await openAgent({
     agentDefs: (pid) => agentDefs.effective(pid || undefined), // the user's agent definitions (Stage 3.9l, D174)
@@ -544,6 +547,7 @@ export async function serve(opts: ServeOptions) {
     extensions,
     goalTimeoutMs,
     legacyProject: () => projects.legacyId,
+    limits: limits.gate,
     linkedModels: { allowed: () => provider.subagentModels(), problem: (ref) => modelProblem(agent, directory, ref) }, // Stage 3.4r: the owner's list (Settings > Models); called only on a tool call, after agent and directory exist
     log,
     lsp: lsp.tools, // the language servers' tools and the edit check (Stage 3.9p, D176)
@@ -1722,6 +1726,7 @@ export async function serve(opts: ServeOptions) {
   registerBackgroundRoutes({ route, sessionRoute, json, log, tasks: background.tasks, registerState: sessionState.register, refreshState, notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); }, notifySession: (sid, d, ev) => { for (const st of streams) if (st.sessionId !== undefined && String(Number(st.sessionId)) === sid) st.notify?.(d, ev); } }); // background tasks (Stage 3.9v, D180)
   registerSessionTagRoutes({ sessionRoute, json, log, agent, extensions, notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); } }); // session tags (Stage 3.8h, D151)
   registerContextUsageRoutes({ sessionRoute, json, agent }); // the meter's context detail (Stage 3.9i, D171)
+  registerLimitRoutes({ route, sessionRoute, json, log, agent, limits, registerState: sessionState.register, refreshState, notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); } }); // waiting out provider limits (Stage 3.9u, D179)
   registerAgentDefRoutes({ route, sessionRoute, json, log, codedError, agent, defs: agentDefs, projects, extensions, globalWhere: (() => { const h = process.env.HOME || ""; return h && (paths.root === h || paths.root.startsWith(`${h}/`)) ? `~${paths.root.slice(h.length)}/agents` : join(paths.root, "agents"); })(), notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); } }); // Settings > Agent definitions, the @ list (Stage 3.9l, D174)
   subagentsChanged = registerSubagentRoutes({ log, agent, closeStreamsOf, refreshState, registerState: sessionState.register }).changed; // subagents (Stage 3.2h)
   teamsChanged = registerTeamRoutes({ sessionRoute, json, log, agent, closeStreamsOf, refreshState, registerState: sessionState.register }).changed; // agent teams (Stage 3.3g)
@@ -1778,6 +1783,7 @@ export async function serve(opts: ServeOptions) {
     await ssh.close().catch(() => {}); // (Stage 3.9c) every SSH master stopped
     proxy?.close();
     prices.close();
+    limits.gate.close(); // (Stage 3.9u) the refusing gates' timers
     // the title jobs end at once now (aborted, or cut before their request); waited for so no commit lands on a closing
     // harness, at most 5 s (one may wait for a session lock)
     await Promise.race([agent.settleTitles(), new Promise((r) => setTimeout(r, 5000))]).catch(() => {});

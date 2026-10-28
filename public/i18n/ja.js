@@ -734,6 +734,29 @@
     "launcher.settings": "設定: {tab}",
     "launcher.archived": "アーカイブ済み",
 
+    // ---- limits
+    // waiting out provider limits (Stage 3.9u, D179; public/app.d/limits.js, lib.d/limits.js)
+    "limits.title": "上限を待つ",
+    "limits.hint": "プロバイダーがリクエスト過多や過負荷を返したとき、または利用枠(Claude の 5 時間、ChatGPT)が尽きたとき、実行はリセットまで待ってから自動で続きます。最大でこの時間だけ待ちます。別のモデルには切り替えません。週単位の上限、これより遅いリセット、支払い、期限切れのサインインはすぐに失敗します。",
+    "limits.off": "オフ",
+    "limits.hours": "{count} 時間",
+    "limits.saved": "保存しました。",
+    "limits.error": "設定を保存できませんでした。",
+    "limits.waitUsage": "{name} の利用上限を待っています",
+    "limits.waitRate": "{name} のレート上限を待っています",
+    "limits.waitOverload": "{name} が過負荷です: 待っています",
+    "limits.next": "{time} に再試行({left} 後)",
+    "limits.nextSoon": "まもなく再試行",
+    "limits.probing": "試行中…",
+    "limits.retry": "今すぐ再試行",
+    "limits.retryHint": "待たずに今リクエストを送ります(30 秒に 1 回)。停止すると待機が終わります。",
+    "limits.retryIn": "{seconds} 秒後にもう一度押せます",
+    "limits.notice": "{title}: {what}、{time} ごろまで。",
+    "limits.row": "プロバイダーの上限を待っています",
+    "limits.board": "プロバイダーの上限を待っています…",
+    "err.limit_none": "このセッションは上限を待っていません。",
+    "err.limit_soon": "まもなく再試行します。今すぐ再試行は 30 秒に 1 回です。",
+    "err.bad_limit_hours": "オフ、1、6、12、24 時間から選んでください。",
     // ---- linked-models
     // Settings > Subagents & team (Stage 3.8k, D153; a card of Settings > Models since Stage 3.4r): the models a subagent
     // or a team member may run on besides its session's own (public/app.d/subagent-models.js)

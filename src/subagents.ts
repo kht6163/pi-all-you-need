@@ -108,7 +108,12 @@ export function whyUnanswered(reason: string, detail: unknown): string {
   // one line, and no "]", which ends a report's head
   return maskExec(text).replace(/\s+/g, " ").replace(/]/g, ")").trim().slice(0, 200);
 }
-/** What a provider says when the model or its account is the problem (pi-pocket PROVIDER_TROUBLE). */
+/**
+ * What a provider says when the model or its account is the problem (pi-pocket PROVIDER_TROUBLE). Read only when a run
+ * ENDED unanswered: a child whose request waits for a provider's limit (Stage 3.9u, src/limit-gate.ts) is still
+ * running (its generation sleeps), so it is not reported; a wait the gate gives up on ends with its refusal text
+ * ("…: quota exceeded. Not waiting: …"), which this reads as the provider's trouble.
+ */
 const PROVIDER_TROUBLE = /oauth|sign.?in|auth|api.?key|unauthori[sz]ed|forbidden|permission|\b(401|402|403|404|429|503|529)\b|not found|does not exist|no such model|not available|not configured|unsupported model|quota|rate.?limit|insufficient|billing|credit|usage limit|overloaded/i;
 /** Whether a run ended unanswered because of its model or provider. */
 export function modelFailure(reason: string, detail: unknown): boolean {

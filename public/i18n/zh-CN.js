@@ -735,6 +735,29 @@
     "launcher.settings": "设置：{tab}",
     "launcher.archived": "已归档",
 
+    // ---- limits
+    // waiting out provider limits (Stage 3.9u, D179; public/app.d/limits.js, lib.d/limits.js)
+    "limits.title": "等待限额",
+    "limits.hint": "当提供方返回请求过多、过载，或用量窗口(Claude 的 5 小时、ChatGPT)用尽时，运行会等到重置后自动继续，最多等待这么久。不会换成别的模型。每周限额、晚于此的重置、计费问题和过期的登录仍会立即失败。",
+    "limits.off": "关闭",
+    "limits.hours": "{count} 小时",
+    "limits.saved": "已保存。",
+    "limits.error": "无法保存设置。",
+    "limits.waitUsage": "正在等待 {name} 的用量限额",
+    "limits.waitRate": "正在等待 {name} 的速率限制",
+    "limits.waitOverload": "{name} 过载: 正在等待",
+    "limits.next": "{time} 再试({left} 后)",
+    "limits.nextSoon": "马上再试",
+    "limits.probing": "正在尝试…",
+    "limits.retry": "立即重试",
+    "limits.retryHint": "不再等待，现在发送请求(每 30 秒一次)。停止会结束等待。",
+    "limits.retryIn": "{seconds} 秒后可再次点击",
+    "limits.notice": "{title}: {what}，大约到 {time}。",
+    "limits.row": "正在等待提供方限额",
+    "limits.board": "正在等待提供方限额…",
+    "err.limit_none": "这个会话没有在等待限额。",
+    "err.limit_soon": "马上会再试: 立即重试每 30 秒只能用一次。",
+    "err.bad_limit_hours": "请选择关闭、1、6、12 或 24 小时。",
     // ---- linked-models
     // Settings > Subagents & team (Stage 3.8k, D153; a card of Settings > Models since Stage 3.4r): the models a subagent
     // or a team member may run on besides its session's own (public/app.d/subagent-models.js)

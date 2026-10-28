@@ -734,6 +734,29 @@
     "launcher.settings": "Settings: {tab}",
     "launcher.archived": "Archived",
 
+    // ---- limits
+    // waiting out provider limits (Stage 3.9u, D179; public/app.d/limits.js, lib.d/limits.js)
+    "limits.title": "Wait for a limit",
+    "limits.hint": "When a provider says too many requests, is overloaded, or a usage window runs out (Claude's 5 hours, ChatGPT's), the run waits until it resets and goes on by itself, at most this long. It never switches to another model. A weekly window, a reset later than this, billing and an expired sign-in still fail at once.",
+    "limits.off": "Off",
+    "limits.hours": "{count} h",
+    "limits.saved": "Saved.",
+    "limits.error": "Could not save the setting.",
+    "limits.waitUsage": "Waiting for {name}'s usage limit",
+    "limits.waitRate": "Waiting for {name}'s rate limit",
+    "limits.waitOverload": "{name} is overloaded: waiting",
+    "limits.next": "tries again at {time} (in {left})",
+    "limits.nextSoon": "tries again now",
+    "limits.probing": "trying now…",
+    "limits.retry": "Retry now",
+    "limits.retryHint": "Send the request now instead of waiting (once every 30 seconds). Stop ends the wait.",
+    "limits.retryIn": "Retry now is possible again in {seconds} s",
+    "limits.notice": "{title}: {what}, until about {time}.",
+    "limits.row": "Waiting for a provider limit",
+    "limits.board": "Waiting for a provider limit…",
+    "err.limit_none": "This session is not waiting for a limit.",
+    "err.limit_soon": "It tries again soon: Retry now works once every 30 seconds.",
+    "err.bad_limit_hours": "Choose Off, 1, 6, 12 or 24 hours.",
     // ---- linked-models
     // Settings > Subagents & team (Stage 3.8k, D153; a card of Settings > Models since Stage 3.4r): the models a subagent
     // or a team member may run on besides its session's own (public/app.d/subagent-models.js)

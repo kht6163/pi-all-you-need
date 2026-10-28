@@ -719,7 +719,7 @@ function pipSyncForm() {
 function pipRender() {
   if (!pipDom || !pipShown) return;
   const d = pipDom, s = pipLast;
-  d.state.textContent = pipConn ? t("status.reconnecting") : s && s.compacting ? t("status.compacting") : s && s.busy ? t("status.working") : "";
+  d.state.textContent = pipConn ? t("status.reconnecting") : s && s.compacting ? t("status.compacting") : s && s.busy && s.limit ? t("limits.row") : s && s.busy ? t("status.working") : "";
   const rows = !s ? [{ kind: "loading", key: "loading" }] : pipRows(s);
   if (s && !rows.length) rows.push({ kind: "welcome", key: "welcome" });
   const stick = atBottom(d.log.scrollHeight, d.log.scrollTop, d.log.clientHeight);
