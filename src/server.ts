@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { isIP } from "node:net";
 import { deviceId, ensureDirs, modelsJsonPath, resolvePaths } from "./home.ts";
 import type { CodeMode } from "./codemode.ts";
+import { COMPACTION_FILE, compactionReader } from "./compaction.ts"; // data/compaction.json (Stage 3.9x, D182)
 import { archiveSession, compactOutcome, compactSession, ContextRefused, resetSession, sessionInstructions, setSessionInstructions, context, createSession, deleteSession, deleteSessionLocked, exportSession, getSession, imageInput, listSessions, openAgent, projectSessions, renameSession, sendMessage, sessionModelInfo, sessionProject, sessionOccupied, sessionEdits, noteRevert, setSessionModel, runStartedAt, stoppedTasks, stopSession, summarize, historyItems, toolResultText, toolResultImage, MAX_HISTORY_LIMIT, searchSession, MAX_SEARCH_QUERY, withdrawQueued, clearGoal, forkPoint, forkSession, branchSession, resendPoint, resendText, resendFork, checkSendable, checkModelChoice, forkedFromInfo, isForkAncestor, ForkRefused, attachWorktree, detachWorktree, sessionWorktree, worktreeField, worktreeSharers, sessionFolder, withSessionLock, sessionRow, InputRejected, QueueFull, SessionGone, TitleInvalid, type Agent, type ThinkingLevel } from "./agent.ts";
 import { PROJECT_ID, ProjectError, ProjectStore, within, type Project } from "./projects.ts";
 import { migrateLegacyDefault } from "./legacy.ts";
@@ -531,6 +532,7 @@ export async function serve(opts: ServeOptions) {
     agentDefs: (pid) => agentDefs.effective(pid || undefined), // the user's agent definitions (Stage 3.9l, D174)
     archifyJail: (id) => archify.jail(id), // the session's Archify folder and its sandbox (Stage 3.9m, src/features/archify.ts)
     commands,
+    compaction: compactionReader(join(paths.data, COMPACTION_FILE), log), // when a model's context compacts, per model too (Stage 3.9x, D182)
     credentials,
     dbPath,
     envFor,
@@ -721,7 +723,7 @@ export async function serve(opts: ServeOptions) {
   type Hub = { view: any; conv: any; stopped: Set<number>; mcpCard?: McpCardLookup; state: Record<string, Record<string, unknown>>; push?: () => void; retrackHead?: () => void; runStart?: RunStart; head?: Head; headKnown: boolean; headSeq: number; clients: Set<(s: string) => void>; latest: string; timer?: ReturnType<typeof setTimeout>; headTimer?: ReturnType<typeof setTimeout>; unsubscribe?: () => void };
   const runTaskOf = (value: any) => value?.docs?.["pi.live"]?.run?.taskId;
   const summaryOpts = (stopped: ReadonlySet<number>, value?: any, runStart?: RunStart, mcpCard?: McpCardLookup) => ({
-    contextWindow: agent.contextWindow, stopped, mcpCard,
+    contextWindow: agent.contextWindow, compaction: agent.compaction, stopped, mcpCard,
     runStartedAt: runStart && runStart.taskId === runTaskOf(value) ? runStart.at : undefined,
   });
   const hubs = new Map<string, Promise<Hub>>();

@@ -3,7 +3,8 @@
  * One `team` tool: a session (the lead) starts named members, and the lead and its members message each other.
  * A member is a REAL piayn session, listed like any other: the lead's project, folder (inside the lead's worktree when it
  * has one; never a worktree of its own; since Stage 3.8f a `cwd` the start names inside it: memberFolder) and model
- * (or, since Stage 3.4t, one of the owner's allowed models the start names: src/linked-models.ts), thinking no harder than the lead; its meta links it to the lead
+ * (or, since Stage 3.4t, one of the owner's allowed models the start names: src/linked-models.ts), at the lead's thinking level or the one the start names (any level since
+ * Stage 3.9x, D182); its meta links it to the lead
  * (`parent: {sessionId, kind: "team", name}`, src/links.ts). A person can open it and talk to it as to any session.
  *
  * Differences from a subagent (src/subagents.ts): nothing comes back by itself (no report: a member answers only when it
@@ -152,7 +153,7 @@ export async function memberFolder(o: { asked: unknown; leadCwd: string | undefi
 }
 
 // (Stage 3.8e, D148, after pi-pocket e806009: when to start a member, when not, the first message)
-export const TEAM_GUIDE = `Work with an agent team. A member is a separate session (same project as the lead's; in the lead's folder or a cwd) with its own transcript; the user sees it in the session list and can follow and talk to it. Start one for a long or separate job, or one the user may want to follow or steer; for a short helper whose report you want back, use a subagent if you have that tool. Work alone when it takes one or two tool calls or needs this conversation. A member does not see your history: its first message holds the goal, paths, what is known, limits, and what to send back to whom: answer first, then evidence. Nothing comes back by itself: a member, or the lead, answers only by sending a message with this tool. Send what was asked for, once; do not poll and do not acknowledge. Messages arrive as the target's next message (after its current work; steer: at its next pause). A member runs on the lead's model unless the user allows others (your instructions list them, passed as model); never pick a model the user did not allow. Actions: start (lead only: name, message; model optional, only one the user allows; thinking optional, never higher than the lead's; cwd optional, relative to the lead's folder, inside the project (the lead's worktree if it has one)), send (to: "${LEAD}" or a member's name; message; steer optional), list. After ${MAX_RELAYED} messages without the user writing, the team pauses until the user writes. If a call fails, do not work around it: tell the user.`;
+export const TEAM_GUIDE = `Work with an agent team. A member is a separate session (same project as the lead's; in the lead's folder or a cwd) with its own transcript; the user sees it in the session list and can follow and talk to it. Start one for a long or separate job, or one the user may want to follow or steer; for a short helper whose report you want back, use a subagent if you have that tool. Work alone when it takes one or two tool calls or needs this conversation. A member does not see your history: its first message holds the goal, paths, what is known, limits, and what to send back to whom: answer first, then evidence. Nothing comes back by itself: a member, or the lead, answers only by sending a message with this tool. Send what was asked for, once; do not poll and do not acknowledge. Messages arrive as the target's next message (after its current work; steer: at its next pause). A member runs on the lead's model unless the user allows others (your instructions list them, passed as model); never pick a model the user did not allow. Actions: start (lead only: name, message; model optional, only one the user allows; thinking optional, the lead's when left out; cwd optional, relative to the lead's folder, inside the project (the lead's worktree if it has one)), send (to: "${LEAD}" or a member's name; message; steer optional), list. After ${MAX_RELAYED} messages without the user writing, the team pauses until the user writes. If a call fails, do not work around it: tell the user.`;
 
 export type TeamDeps = {
   /** agent.ts SessionMeta (the doc token). */
@@ -225,7 +226,7 @@ export function createTeams(deps: TeamDeps) {
       to: Type.Optional(Type.String({ description: `send: "${LEAD}" or a member's name.` })),
       message: Type.Optional(Type.String({ description: "start / send: the message, with everything the other session needs (it does not see this conversation)." })),
       steer: Type.Optional(Type.Boolean({ description: "send: deliver at the target's next pause instead of after its current work." })),
-      thinking: Type.Optional(Type.Union(deps.levels.map((l) => Type.Literal(l)), { description: "start only: its thinking level, the lead's or lower." })),
+      thinking: Type.Optional(Type.Union(deps.levels.map((l) => Type.Literal(l)), { description: "start only: its thinking level; left out, the lead's. One its model lacks becomes the nearest lower one it has, else its lowest." })),
       // (Stage 3.4t: always in the schema, so the tool's bytes do not change with the owner's list; the list is a section)
       model: Type.Optional(Type.String({ description: "start only: provider/modelId, one of the models the user allows (listed in your instructions). Leave it out to use the lead's model." })),
       // (Stage 3.8f, D149)
@@ -339,10 +340,9 @@ export function createTeams(deps: TeamDeps) {
       const lead: any = await api.agent(context);
       const model = lead?.model;
       if (!model) return reply("This session has no model yet: a member could not run.", true);
-      const most = String(lead?.thinkingLevel ?? "off");
       // the lead's model, or one of the owner's list the agent named (Stage 3.4t); a refusal makes nothing and, before
       // the commit, counts nothing toward the relay
-      const pick = await chooseLinkedModel(models, { asked: applied ? applied.model : args?.model, askedThinking: applied ? applied.thinking : args?.thinking, parent: { provider: model.provider, modelId: model.modelId }, most, who: "member" });
+      const pick = await chooseLinkedModel(models, { asked: applied ? applied.model : args?.model, askedThinking: applied ? applied.thinking : args?.thinking, parent: { provider: model.provider, modelId: model.modelId }, parentThinking: String(lead?.thinkingLevel ?? "off"), who: "member" });
       if ("refuse" in pick) return reply(def && applied?.model && !applied.over.includes("model") ? `${pick.refuse} (The model is the agent definition ${def.name}'s.)` : pick.refuse, true);
       const card: CardAgent | undefined = def ? { name: def.name, scope: def.scope, ...(applied!.over.length ? { over: applied!.over } : {}) } : undefined;
       const run = pick.model, thinking = pick.thinking;

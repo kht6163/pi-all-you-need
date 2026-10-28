@@ -12,12 +12,18 @@
  * The same policy makes a read-only session (Stage 3.4v, D112): a subagent spawned with toolset "read-only"
  * (SessionMeta.toolset). Its guard (blockedReadOnly, tool guard read_only 33) and its prompt section (READ_ONLY,
  * read_only 23) say so in their own words; nothing lifts it (no approval: the session that spawned it chose so). Adapted from pi-pocket (MIT) src/server/extensions/plan.ts: commandWords, readOnlyCommand and its
- * READERS table are taken over as they are; the browser, subagent and read-only-annotation branches are left out
- * (piayn has none of those tools).
+ * READERS table are taken over as they are; the browser and read-only-annotation branches are left out (piayn has
+ * neither).
+ *
+ * Subagents in plan mode (Stage 3.9x, D182, after pi-pocket PR #181): the subagent tool passes the plan guard, and
+ * src/subagents.ts holds it to the plan: a spawn from a session in plan mode is read-only whatever toolset it asks for
+ * (for good, as any read-only child), and a message to a child with every tool is refused while plan mode is on; stop
+ * and list change nothing. The team tool stays blocked: its members are ordinary sessions with every tool, and send
+ * reaches the lead and members that are not in plan mode.
  */
 
 /** The plan_mode prompt section while plan mode is on (agent.ts prompt.register("plan_mode", …), order 20; see src/features/sections.ts). */
-export const PLANNING = "Plan mode is on. Read and explore, then propose a plan; change nothing yet. You can use read, and bash for simple read-only commands such as ls, cat, grep, find, and git status/log/diff/show, without redirects, globs, variables, or command substitution (codemode scripts may make the same calls). Writing, editing, and other commands are blocked until the user approves the plan. End your answer with the plan as a short numbered list.";
+export const PLANNING = "Plan mode is on. Read and explore, then propose a plan; change nothing yet. You can use read, and bash for simple read-only commands such as ls, cat, grep, find, and git status/log/diff/show, without redirects, globs, variables, or command substitution (codemode scripts may make the same calls). Subagents you spawn now can explore for you: they are read-only, whatever toolset you ask for, and stay so; you can message only read-only ones. Writing, editing, other commands, and agent teams are blocked until the user approves the plan. End your answer with the plan as a short numbered list.";
 /** The message an approval sends (pi-pocket's PLAN_APPROVED). */
 export const PLAN_APPROVED = "The plan is approved. Go ahead and carry it out.";
 
@@ -172,12 +178,16 @@ export function readOnlyCall(tool: string, args: Record<string, unknown>, meta?:
   if (markedReadOnly(tool, meta)) return true;
   return tool === "bash" && typeof args?.command === "string" && readOnlyCommand(args.command);
 }
+/** The subagent tool (src/subagents.ts SUBAGENT_TOOL; not imported: plan.ts imports nothing), which plan mode lets through. */
+const PLAN_SUBAGENT_TOOL = "subagent";
 /** What a blocked call is, for the block texts below. */
 const blockedWhat = (tool: string) => tool === "bash" ? "This command is not a simple read-only one" : `The ${tool} tool can change things`;
 
 /** Why a call may not run in plan mode (the tool error's text, after "Tool call blocked: "), or undefined when it may. */
 export function blockedInPlanMode(tool: string, args: Record<string, unknown>, meta?: unknown): string | undefined {
   if (readOnlyCall(tool, args, meta)) return undefined;
+  // (Stage 3.9x) src/subagents.ts holds the subagent tool to the plan itself: spawns read-only, messages to read-only children only
+  if (tool === PLAN_SUBAGENT_TOOL) return undefined;
   return `Plan mode is on: ${blockedWhat(tool)}, so it is blocked. Keep exploring with read and read-only commands, then propose your plan; the user approves it before anything changes.`;
 }
 

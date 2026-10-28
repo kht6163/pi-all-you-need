@@ -45,6 +45,11 @@ describe("plan.ts: what may run in plan mode", () => {
     expect(blockedInPlanMode("bash", { command: "npm install" })).toMatch(/not a simple read-only one/);
     expect(blockedInPlanMode("bash", {})).toMatch(/not a simple read-only one/);
     expect(blockedInPlanMode("other", {})).toMatch(/blocked/);
+    // (Stage 3.9x, D182) subagents explore read-only (src/subagents.ts holds them to it); agent teams stay blocked
+    for (const action of ["spawn", "message", "stop", "list"]) expect(blockedInPlanMode("subagent", { action })).toBeUndefined();
+    expect(blockedInPlanMode("team", { action: "list" })).toMatch(/^Plan mode is on: The team tool can change things/);
+    expect(PLANNING).toContain("Subagents you spawn now can explore for you: they are read-only, whatever toolset you ask for, and stay so; you can message only read-only ones.");
+    expect(PLANNING).toContain("and agent teams are blocked until the user approves the plan.");
   });
 
   test("planField: only an on flag is shown", () => {

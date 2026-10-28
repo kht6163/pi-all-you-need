@@ -30,7 +30,8 @@ describe("agent guides (D148)", () => {
   test("subagent guide keeps piayn's rules; the tool's description is the guide", () => {
     for (const s of [
       "runs on your model unless the user allows others (your instructions list them, passed as model)",
-      "thinking as hard as you or less; never pick a model the user did not allow",
+      "passed as model); never pick a model the user did not allow. It thinks at your level unless you name another (higher for hard reasoning, lower for mechanical work)",
+      "in plan mode every spawn is read-only",
       "toolset read-only for work that must change nothing",
       "followUp: after its current work instead",
       "If one fails because of its model or provider, stop and tell the user.",
@@ -44,7 +45,7 @@ describe("agent guides (D148)", () => {
     const tool = createSubagents(base).tool;
     expect(tool.description).toBe(SUBAGENT_GUIDE);
     expect(tool.parameters.properties.message.description).toBe("spawn / message: the full brief (it does not see this conversation).");
-    expect(tool.parameters.properties.thinking.description).toBe("spawn only: its thinking level, yours or lower (lower for mechanical work).");
+    expect(tool.parameters.properties.thinking.description).toBe("spawn only: its thinking level; left out, yours. One its model lacks becomes the nearest lower one it has, else its lowest.");
   });
 
   test("a spawn's answer tells the agent to carry on, not to wait", () => {
@@ -61,7 +62,7 @@ describe("agent guides (D148)", () => {
       "Nothing comes back by itself",
       "do not poll and do not acknowledge",
       "A member runs on the lead's model unless the user allows others (your instructions list them, passed as model); never pick a model the user did not allow.",
-      "start (lead only: name, message; model optional, only one the user allows; thinking optional, never higher than the lead's; cwd optional, relative to the lead's folder, inside the project (the lead's worktree if it has one))",
+      "start (lead only: name, message; model optional, only one the user allows; thinking optional, the lead's when left out; cwd optional, relative to the lead's folder, inside the project (the lead's worktree if it has one))",
       `After ${MAX_RELAYED} messages without the user writing, the team pauses until the user writes.`,
       "If a call fails, do not work around it: tell the user.",
       // (Stage 3.8f, D149: a member may start in another folder of the lead's checkout)

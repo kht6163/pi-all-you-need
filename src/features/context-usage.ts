@@ -28,7 +28,7 @@ export function registerContextUsageRoutes({ sessionRoute, json, agent }: Contex
     const view = await conv.viewState(context);
     let meter, model = "";
     try {
-      meter = usageSummary(view.value, { contextWindow: agent.contextWindow });
+      meter = usageSummary(view.value, { contextWindow: agent.contextWindow, compaction: agent.compaction });
       model = String(view.value?.docs?.["pi.agent"]?.model?.modelId ?? "");
     } finally { view.dispose?.(); }
     const [ctx, card] = await Promise.all([conv.context(context), mcpCardFor(agent, conv)]);

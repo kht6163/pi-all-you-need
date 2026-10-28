@@ -1,6 +1,6 @@
 // Agent Teams (Stage 3.3g, D97: src/teams.ts, src/features/teams.ts), end to end over HTTP with the stub model. One
 // server, one project; the "teams" switch is turned on once (it is off by default) and off only inside the switch test.
-// - start: a real, listed session (meta.parent kind "team", the lead's project, folder and model, thinking no higher, no
+// - start: a real, listed session (meta.parent kind "team", the lead's project, folder and model, any thinking level (3.9x), no
 //   worktree, its instructions = the member's then the lead's), the card in the lead, the state of both sides, the first
 //   message (a team message: its own entry kind, fenced, followUp) sent from the lead's tool call itself.
 // - send: lead -> member, member -> lead, member -> member; steer; nothing comes back by itself; one message per call.
@@ -190,7 +190,7 @@ describe("over HTTP (stub server)", () => {
     const card = ls.items.find((x: any) => x.type === "team-member");
     expect(card).toMatchObject({ type: "team-member", name: "reviewer", sessionId: member });
     const t = ls.items.find((x: any) => x.type === "tool" && x.name === "team");
-    expect(t.output).toBe(`Started reviewer (session ${member}) on piayn-stub/stub, thinking at off: no higher than yours. Nothing comes back by itself: ask it to send you what it finds.`);
+    expect(t.output).toBe(`Started reviewer (session ${member}) on piayn-stub/stub. Nothing comes back by itself: ask it to send you what it finds.`);
     expect(ls.team).toEqual({ role: "lead", members: [{ name: "reviewer", id: member, status: expect.stringMatching(/^(working|idle)$/), asked: "STUB_CWD", askedAt: expect.any(Number) }], relay: { sent: 1, max: MAX_RELAYED, paused: false } });
     // GET /team (Stage 3.4w: the lead's delete confirmation): its live members, none in a worktree; a member's role
     expect((await c.get(`/api/sessions/${lead}/team`)).j).toEqual({ role: "lead", members: [{ name: "reviewer", id: member, inWorktree: false }] });

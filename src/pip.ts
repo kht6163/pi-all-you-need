@@ -316,6 +316,8 @@ export type PipDeps = {
   enabled: () => boolean;
   gatherMs?: number;
   now?: () => number;
+  /** The compaction settings now (Stage 3.9x, D182, agent.ts): PiP's summary's room is its model's reserveTokens. */
+  compaction?: () => import("@earendil-works/pi-durable").CompactionSettings;
 };
 
 const terminal = { status: "terminal", outcome: { status: "completed", result: null } } as const;
@@ -937,7 +939,7 @@ export function createPip(deps: PipDeps) {
     const state: PipState = await tx.doc(PipDoc, conversationId);
     countOnce(state, (await tx.doc(UsageDoc, conversationId)).models, key, made);
   }, context);
-  const compaction = createPipCompaction({ log: (line) => deps.log(line), now, ownTools: new Set(ownTools.map((t: any) => String(t.name))), count: countSummary });
+  const compaction = createPipCompaction({ log: (line) => deps.log(line), now, ...(deps.compaction ? { compaction: deps.compaction } : {}), ownTools: new Set(ownTools.map((t: any) => String(t.name))), count: countSummary });
   /** PiP's tools and sections, selected only by PiP's conversation (its agent: extensions [toolExtension]). */
   const toolExtension = defineExtension({
     name: PIP_TOOL_EXT,

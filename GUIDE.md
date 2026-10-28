@@ -333,6 +333,7 @@ error). The path is normalized at startup (`~` expanded, relative paths resolved
 | `$PIAYN_HOME/data/auth.json`, `sessions.json` | SHA-256 of the login token and of browser session cookies (600). Still piayn's login token, not a provider file (provider sign-ins are in `credentials.json`) |
 | `$PIAYN_HOME/data/piayn.lock` | single-instance lock (`flock`; the file holds `pid starttime` for messages only) |
 | `$PIAYN_HOME/data/projects.json` | the project list `{v: 1, projects: [{id, path (realpath), name, color, createdAt, lastUsed, legacy?, defaultModel?}]}` (600, atomic writes). `legacy: "default"` marks the project that took over the old default project's sessions (see below). `defaultModel: {provider, modelId, thinkingLevel?}` is the project's default model (a malformed one is ignored). A file that does not parse is logged once and never overwritten: the server runs with no project and every project change answers 503 `projects_unreadable` until you fix or remove it |
+| `$PIAYN_HOME/data/compaction.json` | when a model's context compacts, general and per model (`modelOverrides`); written by hand, optional (see "Usage meter") |
 | `$PIAYN_HOME/data/extensions.json`, `prices.json`, `webhooks.json` | global extension switches (`extensions.json`, 600), cached `models.dev` price table (`prices.json`, 600), and webhook definitions with their secrets (`webhooks.json`, 600) |
 | `$PIAYN_HOME/data/memory/<project id>.json` | approved project notes and pending proposals for each project (600, dir 700; removed when its project is removed) |
 | `$PIAYN_HOME/data/pip.json`, `data/pip/uploads/<PiP id>/` | PiP's session id and persisted rate-limit state (`pip.json`, 600), and images attached in the PiP panel (up to 50 kept, confined by the `"pip"` bwrap file-helper pool; deleted when PiP is reset) |
@@ -1159,8 +1160,24 @@ of the messages after it (pi-durable's own measure for starting compaction: only
 compaction head count as the measure, so a compaction resets it at once, even while idle), against the
 model's `contextWindow` from models.json (128000 when omitted; the stub has 200000). The bar turns amber at the
 background-compaction threshold (window − 16384 − 32768) and red at the blocking one (window − 16384), from
-pi-durable's default compaction policy. Below 900px only the bar and % show; the tooltip has the full numbers.
+pi-durable's default compaction policy, or from `data/compaction.json` (below) for the session's model. Below 900px only the bar and % show; the tooltip has the full numbers.
 The tooltip also gives the cache hit rate: cache reads among all input tokens (uncached + cache read + cache write).
+
+**When a context compacts** (`$PIAYN_HOME/data/compaction.json`, optional; no settings page): pi-durable's compaction
+settings in the shape of Pi's `compaction` settings. `reserveTokens` (room kept free: compaction blocks above the
+model's window minus it, default 16384), `keepRecentTokens` (what a summary keeps verbatim, default 20000),
+`backgroundTokens` (compaction starts in the background this far below that, 0 = never, default 32768) and `enabled`
+apply to every model; `modelOverrides`, keyed by the exact `provider/modelId`, gives one model its own values (the
+fields it leaves out are the general ones), e.g. to compact a model with a large window much earlier:
+
+```json
+{ "modelOverrides": { "openai-codex/gpt-6.1-sol": { "reserveTokens": 350000 } } }
+```
+
+A value that is not valid (not a whole number of 0 or more, `enabled` not true/false, a name without a provider) is
+left out on its own and the server log says so once; the other values still count. A file that is not JSON counts as
+none. The server reads it again when it changes: an edit applies to the next request, with no restart. PiP's own
+summary uses its model's `reserveTokens` too.
 
 ### Answer speed
 
@@ -1277,7 +1294,10 @@ With `subagents` on, the agent can start helper sessions with the `subagent` too
 folder, are hidden from the session list, and their reports reach the parent as one message at its next pause. With
 `teams` on, a top-level session becomes a team lead when it starts members with the `team` tool; members are ordinary
 sessions, so the sidebar shows them nested under their lead's row (one level; a lead's row can be folded). Which models
-subagents and members may use is a list you keep in settings > Models.
+subagents and members may use is a list you keep in settings > Models. A subagent or member thinks at its session's
+level unless the agent names another, higher or lower: a level its model lacks becomes the nearest lower one it has,
+else its lowest. In plan mode the agent may still start subagents to explore, but each one is read-only (whatever
+toolset it asks for, and for good), and it can give work only to read-only subagents; the `team` tool stays blocked.
 
 ### PiP
 
@@ -1491,7 +1511,7 @@ their bodies are never logged; responses are display-masked. Every id in a path 
 | `GET /api/sessions/:id/changes` | the Changes view: the session folder's uncommitted changes (its worktree if it has one) and the files the agent wrote or edited in the session (its write / edit calls and its codemode scripts' ones). git runs in the project's sandbox (`status --porcelain -z`, `diff HEAD --numstat`, new files counted with `diff --no-index`). `{git, noCommits?, files: [{path, from?, status: M\|A\|D\|R\|??, added?, removed?, byPi, masked?}], more, piOnly: [{path, entryId, masked?}]}`: at most 500 files (`more`: the rest); `piOnly` is the agent's files with no uncommitted change (all of them outside git); paths relative, display-masked (`masked`: it held a secret, it cannot be asked for); `.piayn/` never listed |
 | `GET /api/sessions/:id/changes/diff?path=` | one changed file's diff against the last commit (a new file: its whole content), `--no-ext-diff --no-textconv`, at most 300 KB: `{path, status, diff, truncated}`, display-masked. Only a path `git status` lists. **400** `bad_path`, **404** `no_such_change` |
 | `POST /api/sessions/:id/changes/revert` | `{path}`: put one changed file back as the last commit has it (edits undone, a deleted file back; a new file deleted, through git in the sandbox). Refused while the session works (**409** `session_busy`), for a rename, a merge conflict or a nested repository (**409** `not_revertible` `{reason}`), a path git does not list (**404** `no_such_change`). A transcript note tells the agent (it sees it at its next request). `{ok, path, kind: restored\|deleted}` |
-| `POST /api/sessions/:id/plan` | plan mode (the composer's Plan chip, the session ⋯ menu, `/plan`): `{on: true\|false}` → `{ok, on, changed, session (the list row), plan?: {on, at}}` (the same value again changes nothing). While it is on the model is told to explore and propose a plan, and every tool call that could change something is refused with a tool error (`write`, `edit`, and `bash` except simple read-only commands such as `ls`, `cat`, `grep`, `find`, `git status/log/diff/show` with no redirects, globs, variables or substitutions; a codemode script's calls get the same check). It is a planning aid, not a security boundary. `{approve: true, requestId?}` turns it off and sends "The plan is approved. Go ahead and carry it out." as the next message: **202** with the send's answer; 409 `plan_off` (not on), 409 `session_busy` (working), the send gate's refusals as `POST /messages`. `/state`, the SSE state and list rows carry `plan` (`{on, at}`; rows `plan: true`) while it is on. A fork starts with it off |
+| `POST /api/sessions/:id/plan` | plan mode (the composer's Plan chip, the session ⋯ menu, `/plan`): `{on: true\|false}` → `{ok, on, changed, session (the list row), plan?: {on, at}}` (the same value again changes nothing). While it is on the model is told to explore and propose a plan, and every tool call that could change something is refused with a tool error (`write`, `edit`, and `bash` except simple read-only commands such as `ls`, `cat`, `grep`, `find`, `git status/log/diff/show` with no redirects, globs, variables or substitutions; a codemode script's calls get the same check; the `subagent` tool passes, but every spawn is read-only and only read-only subagents get work; `team` is blocked). It is a planning aid, not a security boundary. `{approve: true, requestId?}` turns it off and sends "The plan is approved. Go ahead and carry it out." as the next message: **202** with the send's answer; 409 `plan_off` (not on), 409 `session_busy` (working), the send gate's refusals as `POST /messages`. `/state`, the SSE state and list rows carry `plan` (`{on, at}`; rows `plan: true`) while it is on. A fork starts with it off |
 | `POST /api/sessions/:id/schedules` | a scheduled message (the header's clock chip, the session ⋯ menu, `/schedule`): `{when, text?, zone?}` → 201 `{ok, schedule, schedules}`. `when` starts with the time (`in 30m`, `tomorrow 9am`, `every weekday 8:00`, ...) followed by the message unless `text` is given; `zone` is an IANA time zone (default: the server's). 400 `bad_schedule`, `bad_zone`, `bad_when`, `when_too_often` `{min}`, `when_too_far`, `when_passed` `{at}`, `when_ambiguous`, `schedule_text_required`, `input_unscannable`; 413 `text_too_long` `{max: 4000}`; 409 `too_many_schedules` `{max: 50}`. Neither the text nor the time is logged. `/state` and the SSE state carry `schedules` (`[{id, text, next, every?, zone, createdAt, runs}]`, soonest first); a sent one is a user item with `scheduled: true`; one that could not be sent leaves a note (`schedule_queue_full`, `schedule_failed`) |
 | `DELETE /api/sessions/:id/schedules/<id>` | cancel a scheduled message → `{ok, schedules}`; 404 `no_such_schedule` |
 | `POST /api/sessions/:id/goal` | the "done when" goal (the header's goal chip, the session ⋯ menu, `/until`): `{command}` → `{ok, goal: {command, tries, max, at}, session}` (replaces any goal, its checks start at 0); `{clear: true}` → `{ok, changed, session}`. 400 `bad_goal` (empty, not text), 413 `text_too_long` (over 2000 characters), 400 `input_unscannable`, 400 `goal_secret` (holds a known secret value). The command is never logged. `/state`, the SSE state and list rows carry `goal` (`{command, tries, max, at, checking?}`; rows `goal: true`); the transcript shows goal notes (`goal_set`, `goal_failed` with the output folded, `goal_cut_off`, `goal_met`, `goal_gave_up`, `goal_dropped`). A Stop of a running session drops it. A fork starts without one |

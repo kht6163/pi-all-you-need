@@ -1,0 +1,116 @@
+// When a session's context compacts (Stage 3.9x, D182; src/compaction.ts): data/compaction.json's general values and
+// per-model modelOverrides, each bad value left out on its own (the others still count), the reader that reads the file
+// again when it changes, the policy of one model, the top-bar meter's thresholds from it, and over HTTP with the stub
+// model: a stub-model override makes the next message compact first (pi-durable's threshold uses the override), and
+// the state's meter says where. Run: bun test tests/compaction.test.ts
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { mkdirSync, utimesSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { DEFAULT_COMPACTION_POLICY } from "@earendil-works/pi-durable";
+import { usageSummary } from "../src/agent.ts";
+import { COMPACTION_FILE, compactionPolicyFor, compactionReader, compactionSettings } from "../src/compaction.ts";
+import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { client, type Client } from "./helpers/http.ts";
+import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
+
+cleanEnv();
+const tmp = tmpHome("piayn-compaction-");
+const D = DEFAULT_COMPACTION_POLICY;
+
+describe("compactionSettings (a parsed data/compaction.json)", () => {
+  test("valid values pass; each bad one is left out on its own, with one line each", () => {
+    const lines: string[] = [];
+    const s = compactionSettings({
+      reserveTokens: 30000, keepRecentTokens: -1, backgroundTokens: 1.5, enabled: "yes", other: 1,
+      modelOverrides: {
+        "a/big": { reserveTokens: 350000, keepRecentTokens: "x" },
+        "b/m/with-slash": { backgroundTokens: 0, enabled: false },
+        "noslash": { reserveTokens: 1 }, "/m": { reserveTokens: 1 }, "p/": { reserveTokens: 1 },
+        "c/notobj": 5, "d/allbad": { reserveTokens: "many" },
+      },
+    }, (l) => lines.push(l));
+    expect(s).toEqual({ reserveTokens: 30000, modelOverrides: { "a/big": { reserveTokens: 350000 }, "b/m/with-slash": { backgroundTokens: 0, enabled: false } } });
+    expect(lines).toEqual([
+      "compaction.enabled \"yes\" is left out: not true or false",
+      "compaction.keepRecentTokens -1 is left out: not a whole number of tokens (0 or more)",
+      "compaction.backgroundTokens 1.5 is left out: not a whole number of tokens (0 or more)",
+      "compaction.modelOverrides[\"a/big\"].keepRecentTokens \"x\" is left out: not a whole number of tokens (0 or more)",
+      "compaction.modelOverrides[\"noslash\"] is left out: the name must be provider/modelId",
+      "compaction.modelOverrides[\"/m\"] is left out: the name must be provider/modelId",
+      "compaction.modelOverrides[\"p/\"] is left out: the name must be provider/modelId",
+      "compaction.modelOverrides[\"c/notobj\"] is left out: not an object",
+      "compaction.modelOverrides[\"d/allbad\"].reserveTokens \"many\" is left out: not a whole number of tokens (0 or more)",
+    ]);
+    // not an object, or no overrides object: the general values still count
+    expect(compactionSettings([1], () => {})).toEqual({});
+    expect(compactionSettings(undefined)).toEqual({});
+    expect(compactionSettings({ keepRecentTokens: 5, modelOverrides: [] }, () => {})).toEqual({ keepRecentTokens: 5 });
+  });
+
+  test("compactionPolicyFor: the model's entry over the general values over pi-durable's defaults", () => {
+    const s = { reserveTokens: 30000, modelOverrides: { "a/big": { reserveTokens: 350000, enabled: false } } };
+    expect(compactionPolicyFor(s, { provider: "a", modelId: "big" })).toEqual({ ...D, reserveTokens: 350000, enabled: false });
+    expect(compactionPolicyFor(s, { provider: "a", modelId: "small" })).toEqual({ ...D, reserveTokens: 30000 });
+    expect(compactionPolicyFor(undefined, undefined)).toEqual({ ...D });
+  });
+});
+
+describe("compactionReader", () => {
+  test("no file: {}; read again when the file changes; a file that is not JSON counts as none; each problem logged once", () => {
+    const file = join(tmp, "unit", COMPACTION_FILE);
+    mkdirSync(join(tmp, "unit"), { recursive: true });
+    const lines: string[] = [];
+    const read = compactionReader(file, (l) => lines.push(l));
+    expect(read()).toEqual({});
+    const put = (text: string, at: number) => { writeFileSync(file, text); utimesSync(file, at, at); };
+    put(JSON.stringify({ reserveTokens: 1000, keepRecentTokens: -5 }), 1000);
+    expect(read()).toEqual({ reserveTokens: 1000 });
+    expect(read()).toEqual({ reserveTokens: 1000 });
+    put(JSON.stringify({ reserveTokens: 2000, keepRecentTokens: -5 }), 2000);
+    expect(read()).toEqual({ reserveTokens: 2000 });
+    expect(lines).toEqual([`compaction.keepRecentTokens -5 is left out: not a whole number of tokens (0 or more) (${file})`]);
+    put("{ not json", 3000);
+    expect(read()).toEqual({});
+    expect(lines.length).toBe(2);
+    expect(lines[1]).toStartWith("compaction.json is left out: ");
+  });
+
+  test("the meter's thresholds: the session model's entry; compaction off: none", () => {
+    const value = { docs: { "pi.agent": { model: { provider: "a", modelId: "big" } } } };
+    const contextWindow = () => 1_000_000;
+    expect(usageSummary(value, { contextWindow })).toMatchObject({ compactAt: 1_000_000 - D.reserveTokens });
+    const compaction = () => ({ reserveTokens: 50_000, backgroundTokens: 100_000, modelOverrides: { "a/big": { reserveTokens: 400_000 } } });
+    expect(usageSummary(value, { contextWindow, compaction })).toMatchObject({ contextWindow: 1_000_000, compactAt: 600_000, compactBackgroundAt: 500_000 });
+    expect(usageSummary(value, { contextWindow, compaction: () => ({ enabled: false }) })).toMatchObject({ compactAt: 0, compactBackgroundAt: 0 });
+  });
+});
+
+describe("over HTTP (stub model)", () => {
+  let srv: Srv, c: Client;
+  const home = join(tmp, "home");
+  beforeAll(async () => {
+    mkdirSync(join(home, "data"), { recursive: true });
+    // the stub model's window is 200000: its own entry compacts above 500 tokens, keeping about 100; another model's entry and a bad
+    // general value change nothing for it
+    writeFileSync(join(home, "data", COMPACTION_FILE), JSON.stringify({ keepRecentTokens: "bad", modelOverrides: { "piayn-stub/stub": { reserveTokens: 199_500, backgroundTokens: 0, keepRecentTokens: 100 }, "x/y": { reserveTokens: 1 } } }));
+    srv = await startServer({ home, seedProject: true });
+    c = client(srv.base);
+  });
+  afterAll(async () => { await srv?.stop(); });
+
+  test("the state's meter has the stub model's threshold; a context above it compacts before the next answer", async () => {
+    const id = String((await c.post("/api/sessions", { projectId: TEST_PROJECT })).j.id);
+    const state = async () => (await c.get(`/api/sessions/${id}/state`)).j;
+    const until = async <T>(pick: (s: any) => T, ms = 20_000): Promise<T> => {
+      const end = Date.now() + ms;
+      for (;;) { const s = await state(); const v = pick(s); if (v) return v; if (Date.now() > end) throw new Error(JSON.stringify(s).slice(-800)); await Bun.sleep(25); }
+    };
+    expect((await c.post(`/api/sessions/${id}/messages`, { text: "x".repeat(4_000) })).status).toBe(202);
+    let s = await until((st) => !st.busy && st.items.some((x: any) => x.type === "assistant") && st);
+    expect([s.usage.contextWindow, s.usage.compactAt, s.usage.compactBackgroundAt]).toEqual([200_000, 500, 0]);
+    expect((await c.post(`/api/sessions/${id}/messages`, { text: "next" })).status).toBe(202);
+    s = await until((st) => !st.busy && st.items.filter((x: any) => x.type === "assistant").length >= 2 && st);
+    expect(s.items.some((x: any) => x.type === "note" && x.code === "compaction")).toBe(true);
+    expect(srv.log()).toContain("compaction.keepRecentTokens \"bad\" is left out");
+  }, 60_000);
+});

@@ -1,8 +1,8 @@
 // Stage 3.4r (D111): src/linked-models.ts, the pure selector of a linked session's model (subagent spawn, team start;
 // wired in 3.4s / 3.4t) and the instructions' text naming the owner's list. Deps are fakes: the list, the registry,
-// the pin, the clamp. Run: bun test tests/linked-models.test.ts
+// the pin, the clamp. Stage 3.9x (D182): any thinking level, the model's nearest lower one else its lowest. Run: bun test tests/linked-models.test.ts
 import { describe, expect, test } from "bun:test";
-import { chooseLinkedModel, keyOf, linkedModelsSection, linkedThinking, NO_CHOICE, NOT_ALLOWED, NOT_NOW, PINNED, refOf, TOO_HIGH, type LinkedModelDeps } from "../src/linked-models.ts";
+import { chooseLinkedModel, keyOf, levelFor, linkedModelsSection, NO_CHOICE, NOT_ALLOWED, NOT_NOW, PINNED, refOf, type LinkedModelDeps } from "../src/linked-models.ts";
 
 const LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh"];
 const PARENT = { provider: "piayn-stub", modelId: "stub" };
@@ -22,7 +22,7 @@ function deps(o: { allowed?: string[]; known?: string[]; problem?: Record<string
     levels: LEVELS,
   };
 }
-const pick = (d: LinkedModelDeps, asked: unknown, askedThinking?: unknown, most = "medium") => chooseLinkedModel(d, { asked, askedThinking, parent: PARENT, most, who: "subagent" });
+const pick = (d: LinkedModelDeps, asked: unknown, askedThinking?: unknown, parentThinking = "medium") => chooseLinkedModel(d, { asked, askedThinking, parent: PARENT, parentThinking, who: "subagent" });
 
 describe("keyOf / refOf", () => {
   test("split at the first slash (model ids may hold more); empty parts and non-strings are none", () => {
@@ -32,16 +32,27 @@ describe("keyOf / refOf", () => {
   });
 });
 
+describe("levelFor", () => {
+  test("the level itself, else the nearest lower one the model has, else its lowest; an unknown level: the clamp", () => {
+    const d = deps({ levels: { "piayn-stub/stub": ["low", "high"] } });
+    const at = (l: string) => levelFor(d, PARENT, l);
+    expect(["off", "minimal", "low", "medium", "high", "xhigh"].map(at)).toEqual(["low", "low", "low", "low", "high", "high"]);
+    expect(levelFor(deps(), PARENT, "xhigh")).toBe("xhigh");
+    expect(levelFor(d, PARENT, "nonsense")).toBe("low");
+  });
+});
+
 describe("chooseLinkedModel", () => {
-  test("no model (absent, empty, blank, the parent's own): the parent's model, its level clamped, never above the parent's", async () => {
+  test("no model (absent, empty, blank, the parent's own): the parent's model at the parent's level, or any level asked", async () => {
     const d = deps();
     for (const asked of [undefined, null, "", "  ", "piayn-stub/stub"]) expect(await pick(d, asked)).toEqual({ model: PARENT, thinking: "medium", other: false, note: "" });
     expect(await pick(d, undefined, "low")).toEqual({ model: PARENT, thinking: "low", other: false, note: "" });
-    expect(await pick(d, undefined, "high")).toEqual({ model: PARENT, thinking: "medium", other: false, note: ", thinking at medium: no higher than yours" });
+    // above the parent's level: taken as it is (Stage 3.9x)
+    expect(await pick(d, undefined, "xhigh")).toEqual({ model: PARENT, thinking: "xhigh", other: false, note: "" });
     expect(await pick(d, undefined, "nonsense")).toMatchObject({ thinking: "medium", note: "" });
-    // a parent model without the wanted level: clamped, and never above the parent's level
+    // a parent model without the wanted level: the nearest lower one, never up
     const only = deps({ levels: { "piayn-stub/stub": ["off", "high"] } });
-    expect(await pick(only, undefined, "low")).toMatchObject({ model: PARENT, thinking: "medium" });
+    expect(await pick(only, undefined, "medium")).toEqual({ model: PARENT, thinking: "off", other: false, note: ", thinking at off: its model has no medium" });
   });
 
   test("refusals, in order: not a string, the pin, no list, not on the list, unknown or not usable now", async () => {
@@ -56,40 +67,17 @@ describe("chooseLinkedModel", () => {
     expect(await pick(deps({ allowed: [A, B], known: [A] }), B)).toEqual({ refuse: NOT_NOW(B, "it is not in the model list now") });
     expect(await pick(deps({ allowed: [A, B], problem: { [B]: "its provider is not set up" } }), B)).toEqual({ refuse: NOT_NOW(B, "its provider is not set up") });
     // every refusal leaves the choice to the user
-    for (const s of [NO_CHOICE, PINNED(A), NOT_ALLOWED(B, [A]), NOT_NOW(B, "x"), TOO_HIGH(A, "off")]) expect(s).toMatch(/user|leave model out/);
+    for (const s of [NO_CHOICE, PINNED(A), NOT_ALLOWED(B, [A]), NOT_NOW(B, "x")]) expect(s).toMatch(/user|leave model out/);
   });
 
-  test("an allowed model: other, its level clamped; above the parent's: refused; a lowered level says why", async () => {
+  test("an allowed model: other, any level; one it lacks: the nearest lower, else its lowest, and the note says so", async () => {
     const A = "stub-key/stub-key-model", ref = refOf(A)!;
     expect(await pick(deps({ allowed: [A] }), ` ${A} `)).toEqual({ model: ref, thinking: "medium", other: true, note: "" });
-    expect(await pick(deps({ allowed: [A] }), A, "xhigh")).toEqual({ model: ref, thinking: "medium", other: true, note: ", thinking at medium: no higher than yours" });
-    // the model has no "low": clamped up to medium (still within the parent's) and the note says so
-    expect(await pick(deps({ allowed: [A], levels: { [A]: ["off", "medium", "high"] } }), A, "low")).toEqual({ model: ref, thinking: "medium", other: true, note: ", thinking at medium: its model has no low" });
-    // its lowest level is above the parent's: refused
-    expect(await pick(deps({ allowed: [A], levels: { [A]: ["high"] } }), A, undefined, "low")).toEqual({ refuse: TOO_HIGH(A, "low") });
-  });
-});
-
-describe("linkedThinking (message to a child that exists)", () => {
-  const A = "stub-key/stub-key-model", own = (level: string, key = A) => ({ ...refOf(key)!, thinkingLevel: level });
-  test("at or below the parent's level: no change, no words", () => {
-    for (const l of ["off", "low", "medium"]) expect(linkedThinking(deps(), { own: own(l), parent: PARENT, most: "medium" })).toEqual({ note: "" });
-  });
-  test("the parent's model: lowered to the parent's level (the 3.2h words)", () => {
-    // even when that model's clamp would go up: the parent runs its own level on it
-    const d = deps({ levels: { "piayn-stub/stub": ["low", "high"] } });
-    expect(linkedThinking(d, { own: own("high", "piayn-stub/stub"), parent: PARENT, most: "off" })).toEqual({ level: "off", note: ", thinking at off now: no higher than yours" });
-  });
-  test("another model: the level it runs the parent's at; above it when it cannot go as low, and the words say so", () => {
-    expect(linkedThinking(deps(), { own: own("high"), parent: PARENT, most: "low" })).toEqual({ level: "low", note: ", thinking at low now: no higher than yours" });
-    // the parent lowered to off since the spawn; the other model's lowest is low: lowered to low, never claimed as off
-    const d = deps({ levels: { [A]: ["low", "medium", "high"] } });
-    expect(linkedThinking(d, { own: own("high"), parent: PARENT, most: "off" })).toEqual({ level: "low", note: ", thinking at low now: its model has no off" });
-    // already at its lowest: no change, the words still say where it thinks
-    expect(linkedThinking(d, { own: own("low"), parent: PARENT, most: "off" })).toEqual({ note: ", thinking at low now: its model has no off" });
-    // never raised; no parent model (none yet): the clamp
-    expect(linkedThinking(deps({ levels: { [A]: ["xhigh"] } }), { own: own("high"), most: "off" })).toEqual({ note: ", thinking at high now: its model has no off" });
-    expect(linkedThinking(deps(), { own: own("high"), most: "minimal" })).toEqual({ level: "minimal", note: ", thinking at minimal now: no higher than yours" });
+    expect(await pick(deps({ allowed: [A] }), A, "xhigh")).toEqual({ model: ref, thinking: "xhigh", other: true, note: "" });
+    // no "low": down to off (pi-ai's clamp would go up to medium)
+    expect(await pick(deps({ allowed: [A], levels: { [A]: ["off", "medium", "high"] } }), A, "low")).toEqual({ model: ref, thinking: "off", other: true, note: ", thinking at off: its model has no low" });
+    // its lowest level is above the wanted one: its lowest, no refusal
+    expect(await pick(deps({ allowed: [A], levels: { [A]: ["high", "xhigh"] } }), A, undefined, "low")).toEqual({ model: ref, thinking: "high", other: true, note: ", thinking at high: its model has no low" });
   });
 });
 

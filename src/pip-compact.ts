@@ -19,7 +19,8 @@
  * its usage is added to PiP's pi.usage once per task and cut (deps.count with the key `<task>:<firstKept>`, as the memo is
  * named; src/pip.ts: PipDoc.counted), as pi-durable counts its own summaries. Imports pi-durable, ./fence.ts and ./mask.ts only (src/pip.ts imports this file).
  */
-import { AgentDoc, DEFAULT_COMPACTION_POLICY, ProviderDoc } from "@earendil-works/pi-durable";
+import { AgentDoc, ProviderDoc, type CompactionSettings } from "@earendil-works/pi-durable";
+import { compactionPolicyFor } from "./compaction.ts";
 import { clip, unfence } from "./fence.ts";
 import { maskAll } from "./mask.ts";
 
@@ -180,6 +181,8 @@ export type PipCompactionDeps = {
   ownTools: ReadonlySet<string>;
   /** Adds a summary's usage to PiP's pi.usage once for `key` (`<task>:<firstKept>`; src/pip.ts, countOnce in a commit). */
   count: (conversationId: unknown, key: string, made: Made, context: any) => Promise<void>;
+  /** The compaction settings now (Stage 3.9x, D182; absent: pi-durable's defaults): the summary's room is 0.8 of its model's reserveTokens. */
+  compaction?: () => CompactionSettings;
 };
 /** A failed summary: its compaction task, why, when, and whose conversation (a deleted PiP's does not pass to the next). */
 export type CompactFailure = { taskId: number; error: string; at: number; conversationId: string };
@@ -211,7 +214,7 @@ export function createPipCompaction(deps: PipCompactionDeps) {
       // the conversation's identity with the provider, as pi-durable sends with its own summaries; only read
       const sessionId = (await api.snapshot(ProviderDoc, id, ctx).catch(() => undefined))?.sessionId;
       const at = deps.now();
-      const maxTokens = Math.min(SUMMARY_TOKENS, Math.floor(0.8 * DEFAULT_COMPACTION_POLICY.reserveTokens), Number(model.maxTokens) > 0 ? Number(model.maxTokens) : SUMMARY_TOKENS);
+      const maxTokens = Math.min(SUMMARY_TOKENS, Math.max(1024, Math.floor(0.8 * compactionPolicyFor(deps.compaction?.(), ref).reserveTokens)), Number(model.maxTokens) > 0 ? Number(model.maxTokens) : SUMMARY_TOKENS);
       let message: any;
       try {
         message = await api.models.completeSimple(model, {

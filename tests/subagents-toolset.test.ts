@@ -78,7 +78,7 @@ describe("the read-only policy (src/plan.ts, plan mode's)", () => {
       ["read", { path: "a" }, true], ["remember", { text: "x" }, true], ["codemode", { code: "x" }, true],
       ["bash", { command: "ls -la" }, true], ["bash", { command: "git log --oneline | head" }, true], ["bash", { command: "grep -r x ." }, true],
       ["bash", { command: "rm -rf x" }, false], ["bash", { command: "ls > out" }, false], ["bash", { command: "git commit -m x" }, false],
-      ["bash", {}, false], ["write", { path: "a", content: "x" }, false], ["edit", { path: "a" }, false], ["subagent", { action: "list" }, false],
+      ["bash", {}, false], ["write", { path: "a", content: "x" }, false], ["edit", { path: "a" }, false], ["team", { action: "list" }, false],
     ];
     for (const [tool, args, ok] of calls) {
       expect([tool, args, readOnlyCall(tool, args), blockedReadOnly(tool, args) === undefined, blockedInPlanMode(tool, args) === undefined]).toEqual([tool, args, ok, ok, ok]);
@@ -86,6 +86,10 @@ describe("the read-only policy (src/plan.ts, plan mode's)", () => {
     expect(blockedReadOnly("write", {})).toBe("This session is read-only: The write tool can change things, so it is blocked. Read and use read-only commands, and say in your answer what should change.");
     expect(blockedReadOnly("bash", { command: "rm x" })).toBe("This session is read-only: This command is not a simple read-only one, so it is blocked. Read and use read-only commands, and say in your answer what should change.");
     expect(READ_ONLY).toStartWith("This session is read-only: ");
+    // (Stage 3.9x) the subagent tool: through the plan guard (src/subagents.ts holds it to the plan), never a read-only session's
+    for (const action of ["spawn", "message", "stop", "list"]) {
+      expect([action, readOnlyCall("subagent", { action }), blockedInPlanMode("subagent", { action }), blockedReadOnly("subagent", { action }) !== undefined]).toEqual([action, false, undefined, true]);
+    }
   });
 });
 
@@ -177,6 +181,40 @@ describe("a read-only subagent", () => {
     // the child itself stays read-only
     blocked(await runTool(ro, `STUB_TOOL:write ${JSON.stringify(w)}`), "write", w);
   }, 90_000);
+});
+
+describe("plan mode (Stage 3.9x, D182)", () => {
+  test("a spawn is read-only whatever it asks; work goes to read-only children only; list and stop pass; a level above the parent's stays", async () => {
+    const parent = await newSession();
+    const doer = spawned(await call(parent, { action: "spawn", name: "doer", message: "hi" }));
+    await until(parent, (s) => !s.busy && reports(s).length >= 1);
+    expect((await c.post(`/api/sessions/${parent}/plan`, { on: true })).status).toBe(200);
+    let t = await call(parent, { action: "spawn", name: "scout", message: "look around", toolset: "all", thinking: "high" });
+    expect([t.status, t.output]).toEqual(["done", expect.stringContaining(", read-only (plan mode is on). ")]);
+    const scout = spawned(t);
+    const st = await until(parent, (s) => !s.busy && (s.subagents ?? []).length === 2 && reports(s).length >= 2 && s);
+    expect(st.subagents.map((s: any) => [s.name, s.toolset])).toEqual([["doer", undefined], ["scout", "read-only"]]);
+    expect(srv.log()).toContain(`subagent scout started as session ${scout} (piayn-stub/stub, thinking high, read-only (plan mode))`);
+    // the child is read-only for good: writes blocked, also after the plan is approved (below)
+    const w = { path: `plan-${TAG}.txt`, content: "x" };
+    blocked(await runTool(scout, `STUB_TOOL:write ${JSON.stringify(w)}`), "write", w);
+    t = await call(parent, { action: "message", name: "doer", message: "write it" });
+    expect([t.status, t.output]).toEqual(["error", "Plan mode is on: doer has every tool, so work for it is blocked until the user approves the plan. Spawn a subagent to explore instead (it is read-only), or stop doer."]);
+    t = await call(parent, { action: "message", name: "scout", message: "more" });
+    expect(t.status).toBe("done");
+    // the message keeps its level above the parent's (off): no longer lowered
+    expect((await state(scout)).thinking).toBe("high");
+    expect((await call(parent, { action: "list" })).output).toContain(`scout (session ${scout}, read-only)`);
+    expect((await call(parent, { action: "stop", name: "doer" })).status).toBe("done");
+    // (the team tool stays blocked by the plan guard: the policy table above; the switch is off here)
+    // off: a spawn has every tool again; the read-only child stays so
+    expect((await c.post(`/api/sessions/${parent}/plan`, { on: false })).status).toBe(200);
+    t = await call(parent, { action: "spawn", name: "after", message: "hi" });
+    expect(t.output).not.toContain("read-only");
+    blocked(await runTool(scout, `STUB_TOOL:write ${JSON.stringify(w)}`), "write", w);
+    expect(existsSync(join(ws, `plan-${TAG}.txt`))).toBe(false);
+    expect((await state(doer)).subagentOf.toolset).toBeUndefined();
+  }, 60_000);
 });
 
 describe("message {followUp}", () => {

@@ -2,7 +2,7 @@
 import { statSync } from "node:fs";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { AgentDoc, configure, createRegistry, DEFAULT_COMPACTION_POLICY, defineDoc, defineExtension, GenerationTask, Harness, hook, InboxDoc, LiveDoc, ProviderDoc, ToolTask, type Extension } from "@earendil-works/pi-durable";
+import { AgentDoc, configure, createRegistry, defineDoc, defineExtension, GenerationTask, Harness, hook, InboxDoc, LiveDoc, ProviderDoc, ToolTask, type Extension } from "@earendil-works/pi-durable";
 import { calculateContextTokens, estimateMessageTokens } from "@earendil-works/pi-ai/utils/estimate";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { CodingTools, type ImageProcessor } from "@earendil-works/pi-durable/tools";
@@ -11,6 +11,7 @@ import { ARCHIFY_ID } from "./archify.ts";
 import { ARCHIFY_TOOL, archifyCall, createArchifyTool, type ArchifyToolDeps } from "./archify-tool.ts";
 import { createLspTools, LSP_EXTENSION, type LspToolDeps } from "./lsp/tool.ts";
 import { createSafeBashTool } from "./bash-tool.ts";
+import { compactionPolicyFor, type CompactionSettings } from "./compaction.ts"; // when a model's context compacts (Stage 3.9x, D182)
 import { callPath, CODEMODE_TOOL_NAME, codemodeCalls, countNested, createCodemodeRuntime, fixCodemodeResult, forgetNested, lockedTool, MAX_NESTED_CALLS, resolveCodeMode, type CodeMode, type CodemodeRuntime, type EffectiveCodeMode } from "./codemode.ts";
 import { transcriptMarkdown } from "./export.ts";
 import { containsKnownSecret, containsKnownSecretDeep, cutTail as cutTailOf, DISPLAY_MAX_CHARS, maskAll, maskAllClipped, maskDeep, maskExec, maskExecDeep, scanExhausted } from "./mask.ts";
@@ -265,6 +266,11 @@ export type AgentOptions = {
   codeMode?: CodeMode | (() => CodeMode);
   /** Code mode sandbox limits (tests): worker cap, per-run timeout. */
   codemode?: { maxWorkers?: number; timeoutMs?: number; maxNestedCalls?: number };
+  /**
+   * pi-durable's compaction settings, read at each use (Stage 3.9x, D182: src/compaction.ts compactionReader of
+   * data/compaction.json, general values and per-model modelOverrides). Absent (tests): pi-durable's defaults.
+   */
+  compaction?: () => CompactionSettings;
   /** Tests only: extensions installed after piayn's and before code mode (fake tools scripts can call). */
   extraExtensions?: Extension[];
   /** Prompt templates and skills (prompts.ts, Stage 2.5e): the project's skills go into the skills section. Absent: none. */
@@ -348,6 +354,8 @@ export async function openAgent(opts: AgentOptions) {
    */
   const modelRef = (): ModelRef | undefined => (opts.provider ? opts.provider.modelRef() : opts.modelId && !opts.stub ? { provider: PROVIDER_ID, modelId: opts.modelId } : undefined) ?? (opts.stub ? STUB_REF : undefined);
   const thinkingLevel = opts.thinkingLevel ?? ("off" as ThinkingLevel);
+  /** The compaction settings now (Stage 3.9x, D182; src/compaction.ts): {} without a reader (pi-durable's defaults). */
+  const compactionNow = (): CompactionSettings => { try { return opts.compaction?.() ?? {}; } catch { return {}; } };
   /** The level a request to `ref` uses for the wanted level: clampThinkingLevel (as given for an unknown model). */
   const clampThinking = (ref: ModelRef | undefined, level: string): string => {
     if (!ref) return level;
@@ -939,7 +947,7 @@ export async function openAgent(opts: AgentOptions) {
     }
   };
   const pip: Pip | undefined = opts.pip ? createPip({
-    meta: SessionMeta, log: opts.log, harness: () => harnessRef, send: sendPip, enabled: () => ext.isEnabled(PIP_EXTENSION),
+    meta: SessionMeta, log: opts.log, harness: () => harnessRef, send: sendPip, enabled: () => ext.isEnabled(PIP_EXTENSION), compaction: compactionNow,
     ...(opts.now ? { now: opts.now } : {}), // the harness clock (PIAYN_CLOCK_OFFSET_MS in tests): caps, looks, follows
   }) : undefined;
   // what a "[via PiP] " message is (Stage 3.7v, user decision of 2026-10-23: the owner's request through PiP), in a
@@ -1124,7 +1132,8 @@ export async function openAgent(opts: AgentOptions) {
     // One tool at a time: no tool can race another tool's path check (and the file helper serializes I/O anyway).
     // A script's nested calls ignore this; the read/write lock (lockedTool) keeps them from racing.
     // The default selection leaves code mode out: "off" is a session without a stored selection.
-    settings: { toolExecution: "sequential", extensions: defaultExtensions as any },
+    // (Stage 3.9x: a function, read at each generation and compaction, so an edit of data/compaction.json applies to the next one)
+    settings: () => ({ toolExecution: "sequential", extensions: defaultExtensions as any, ...(opts.compaction ? { compaction: compactionNow() } : {}) }),
     onReport: (e: any) => opts.log("pi-durable:", maskAll(String(e?.message ?? e))),
     ...(opts.now ? { now: opts.now } : {}),
   }, context);
@@ -1200,6 +1209,8 @@ export async function openAgent(opts: AgentOptions) {
     /** The next message's model, with a placeholder when none is configured (new sessions get the real one on send). */
     get model(): ModelRef { return modelRef() ?? { provider: PROVIDER_ID, modelId: DEFAULT_MODEL_ID }; },
     thinkingLevel, contextWindow, models, images,
+    /** The compaction settings now (Stage 3.9x; {}: pi-durable's defaults): the top-bar meter's thresholds use them. */
+    compaction: compactionNow,
     /** The unmasked live registry (provider directory, sign-in flows); requests go through `models`. */
     registry: base, credentials: store,
     /** Which sessions work and when each last finished (activity.ts): list rows' busy / endedAt. The server follows the
@@ -3004,6 +3015,8 @@ const userItem = (content: any, entry: any) => {
 
 export type SummarizeOptions = {
   contextWindow?: (provider: string, modelId: string) => number | undefined;
+  /** The compaction settings now (Agent.compaction, Stage 3.9x); absent: pi-durable's defaults. */
+  compaction?: () => CompactionSettings;
   /** The generation tasks the user stopped (stoppedTasks); without it no cut-off answer reads as "Stopped.". */
   stopped?: ReadonlySet<number>;
   /** When the running run's task started (runStartedAt): the elapsed timer's origin. Without it the UI counts from
@@ -3101,10 +3114,10 @@ export function usageSummary(value: any, opts: SummarizeOptions = {}) {
   const ref = value?.docs?.["pi.agent"]?.model;
   const win = ref && opts.contextWindow ? Math.floor(n0(opts.contextWindow(ref.provider, ref.modelId))) : 0;
   // pi-durable's thresholds (generation.js): blocking compaction above window - reserveTokens, background compaction
-  // from backgroundTokens below that. These are the defaults because piayn passes no settings.compaction (openAgent);
-  // if one is ever set, use the same object here and there.
-  const P = DEFAULT_COMPACTION_POLICY;
-  const compactAt = win > P.reserveTokens ? win - P.reserveTokens : 0;
+  // from backgroundTokens below that; the policy of this model (Stage 3.9x: openAgent's settings.compaction, the same
+  // reader, with its modelOverrides entry)
+  const P = compactionPolicyFor(opts.compaction?.(), ref);
+  const compactAt = P.enabled && win > P.reserveTokens ? win - P.reserveTokens : 0;
   const compactBackgroundAt = compactAt && P.backgroundTokens > 0 && compactAt > P.backgroundTokens ? compactAt - P.backgroundTokens : 0;
   return {
     input: t.input, output: t.output, cacheRead: t.cacheRead, cacheWrite: t.cacheWrite, cost: Math.round(t.cost * 1e6) / 1e6,

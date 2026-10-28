@@ -19,8 +19,8 @@
  *   use: [subagent, team]               (who may start it; absent: both)
  *   lock: [toolset]                     (what a call may not replace: model, thinking, toolset, instructions)
  * A call may replace model, thinking, toolset and the instructions (`instructions`) and add to them (`extraInstructions`,
- * never locked: it is like the brief). The caps stay whatever the definition says: the owner's allowed models, thinking
- * no harder than the caller, read-only never lifted later (src/linked-models.ts, src/subagents.ts). A project's files are
+ * never locked: it is like the brief). The caps stay whatever the definition says: the owner's allowed models, a thinking
+ * level its model has (any level since Stage 3.9x, D182), read-only never lifted later (plan mode: every subagent spawn read-only) (src/linked-models.ts, src/subagents.ts). A project's files are
  * the agent's to edit too, so `lock` guards against mistakes, not against the agent: no definition grants anything.
  */
 import { chmodSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";

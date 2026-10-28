@@ -1,0 +1,96 @@
+/**
+ * When a session's context is compacted (Stage 3.9x, D182; after pi-pocket 0.25.0 #174 and 0.26.0 "one bad compaction
+ * setting no longer resets the others", its src/server/compaction.ts): the owner's file `$PIAYN_HOME/data/compaction.json`,
+ * pi-durable's `settings.compaction` (CompactionSettings) in the shape of Pi's `compaction` settings:
+ *
+ *   { "reserveTokens": 16384, "keepRecentTokens": 20000, "backgroundTokens": 0, "enabled": true,
+ *     "modelOverrides": { "openai-codex/gpt-6.1-sol": { "reserveTokens": 350000 } } }
+ *
+ * Every field is optional; one left out keeps pi-durable's default (DEFAULT_COMPACTION_POLICY), and a model of
+ * `modelOverrides` (keyed by the exact "provider/modelId") takes the general value for each field it leaves out, so a
+ * model with a large window can compact at its own point. piayn reads no Pi settings file (its data is its own).
+ *
+ * Read afresh when the file changes (its mtime and size, checked at each use: pi-durable reads its settings at each
+ * generation and compaction, agent.ts openAgent). A value that is not valid is left out on its own, with one log line
+ * per distinct problem: the other fields, and the other models' entries, still count. A file that is not JSON, or not an
+ * object, counts as none (also logged once). No route writes it; the owner edits it, and it applies to the next request.
+ */
+import { DEFAULT_COMPACTION_POLICY, type CompactionPolicy, type CompactionSettings } from "@earendil-works/pi-durable";
+import { readFileSync, statSync } from "node:fs";
+
+/** The file's name in the data folder. */
+export const COMPACTION_FILE = "compaction.json";
+
+const COUNTS = ["reserveTokens", "keepRecentTokens", "backgroundTokens"] as const;
+/** At most this many models in modelOverrides (more are left out): a typo cannot make a huge object read at each use. */
+const MAX_OVERRIDES = 200;
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+const whole = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
+/** A key or a value shown in a log line: JSON, cut short. */
+const shown = (v: unknown) => { let s: string; try { s = JSON.stringify(v) ?? String(v); } catch { s = String(v); } return s.length > 80 ? `${s.slice(0, 80)}…` : s; };
+
+/** The valid fields of one policy object (`where`: its name in the log lines), each checked on its own. */
+function policyOf(raw: Record<string, unknown>, where: string, warn: (line: string) => void): Partial<CompactionPolicy> {
+  const out: { -readonly [K in keyof CompactionPolicy]?: CompactionPolicy[K] } = {};
+  if (raw.enabled !== undefined) {
+    if (typeof raw.enabled === "boolean") out.enabled = raw.enabled;
+    else warn(`${where}.enabled ${shown(raw.enabled)} is left out: not true or false`);
+  }
+  for (const f of COUNTS) {
+    if (raw[f] === undefined) continue;
+    if (whole(raw[f])) out[f] = raw[f];
+    else warn(`${where}.${f} ${shown(raw[f])} is left out: not a whole number of tokens (0 or more)`);
+  }
+  return out;
+}
+
+/**
+ * The settings in a parsed file: its valid general fields, and each valid modelOverrides entry with its valid fields
+ * (an entry with none left is left out). Unknown fields are ignored. Pure; `warn` gets one line per problem.
+ */
+export function compactionSettings(raw: unknown, warn: (line: string) => void = () => {}): CompactionSettings {
+  if (raw === undefined) return {};
+  if (!isObject(raw)) { warn("compaction.json is left out: not a JSON object"); return {}; }
+  const general = policyOf(raw, "compaction", warn);
+  if (raw.modelOverrides === undefined) return general;
+  if (!isObject(raw.modelOverrides)) { warn("compaction.modelOverrides is left out: not an object of \"provider/modelId\" keys"); return general; }
+  const modelOverrides: Record<string, Partial<CompactionPolicy>> = {};
+  let n = 0;
+  for (const [key, entry] of Object.entries(raw.modelOverrides)) {
+    const where = `compaction.modelOverrides[${shown(key)}]`;
+    const slash = key.indexOf("/");
+    if (slash <= 0 || slash === key.length - 1) { warn(`${where} is left out: the name must be provider/modelId`); continue; }
+    if (!isObject(entry)) { warn(`${where} is left out: not an object`); continue; }
+    if (++n > MAX_OVERRIDES) { warn(`compaction.modelOverrides: only the first ${MAX_OVERRIDES} models count`); break; }
+    const own = policyOf(entry, where, warn);
+    if (Object.keys(own).length) modelOverrides[key] = own;
+  }
+  return Object.keys(modelOverrides).length ? { ...general, modelOverrides } : general;
+}
+
+/**
+ * What pi-durable compacts by, read afresh when `file` changes: compactionSettings of its JSON ({} with no file). Each
+ * distinct problem goes to `log` once per server run.
+ */
+export function compactionReader(file: string, log: (line: string) => void): () => CompactionSettings {
+  const warned = new Set<string>();
+  const warn = (line: string) => { if (warned.size < 500 && !warned.has(line)) { warned.add(line); log(`${line} (${file})`); } };
+  let seen = "", value: CompactionSettings = {};
+  return () => {
+    let stamp: string;
+    try { const s = statSync(file); stamp = `${s.mtimeMs}:${s.size}`; } catch { stamp = "none"; }
+    if (stamp === seen) return value;
+    seen = stamp;
+    if (stamp === "none") return (value = {});
+    let raw: unknown;
+    try { raw = JSON.parse(readFileSync(file, "utf8")); } catch (e: any) { warn(`compaction.json is left out: ${String(e?.message ?? e).slice(0, 120)}`); return (value = {}); }
+    return (value = compactionSettings(raw, warn));
+  };
+}
+
+/** The policy for `ref` (pi-durable's compactionPolicy): its modelOverrides entry over the general fields, over the defaults. */
+export function compactionPolicyFor(settings: CompactionSettings | undefined, ref: { provider: string; modelId: string } | undefined): CompactionPolicy {
+  const { modelOverrides, ...general } = settings ?? {};
+  const own = ref ? modelOverrides?.[`${ref.provider}/${ref.modelId}`] : undefined;
+  return { ...DEFAULT_COMPACTION_POLICY, ...general, ...own };
+}

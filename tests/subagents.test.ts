@@ -1,5 +1,5 @@
 // Subagents (Stage 3.2h, src/subagents.ts, src/features/subagents.ts), end to end over HTTP with the stub model: spawn
-// makes a real piayn session (meta.parent, the parent's project, folder and model, thinking no higher, no worktree of
+// makes a real piayn session (meta.parent, the parent's project, folder and model, any thinking level (3.9x), no worktree of
 // its own), its answer reaches the parent as one report message (several children's answers batched into one), the
 // spawn card and the state's subagents / subagentOf fields, message / stop / list, the cap of 8, no tool in a child,
 // the "subagents" switch, the session list (left out, ?all=1), deletes (a parent takes its children; a running child's
@@ -109,22 +109,22 @@ describe("over HTTP (stub server)", () => {
     expect(card).toMatchObject({ type: "subagent", name: "helper", sessionId: child });
     expect(typeof card.entryId).toBe("number");
     const tool = st.items.find((x: any) => x.type === "tool" && x.name === "subagent");
-    expect(tool.output).toBe(`Started helper (session ${child}) on piayn-stub/stub, thinking at off: no higher than yours. Its answer comes back to you by itself: carry on with your own part, or finish your reply; do not poll.`);
+    expect(tool.output).toBe(`Started helper (session ${child}) on piayn-stub/stub. Its answer comes back to you by itself: carry on with your own part, or finish your reply; do not poll.`);
     const rep = reports(st)[0];
     const cwd = realpathSync(join(home, "workspace"));
     expect(rep).toMatchObject({ reports: [{ name: "helper", sessionId: child, status: "answered" }], text: `[subagent helper answered, no reply needed] cwd=${cwd}` });
     // the parent's model read the report (the stub echoes it), after the report in the transcript
     expect(st.items[st.items.length - 1]).toMatchObject({ type: "assistant", text: `stub reply: [subagent helper answered, no reply needed] cwd=${cwd}` });
     expect(st.subagents).toEqual([{ name: "helper", id: child, status: "idle", asked: "STUB_CWD", askedAt: expect.any(Number), answeredAt: expect.any(Number) }]);
-    // the child: a session of the same project, linked to its parent, on its model, thinking no higher (off), no worktree
+    // the child: a session of the same project, linked to its parent, on its model, thinking as asked (high, above the parent's off: Stage 3.9x), no worktree
     const cs = await state(child);
-    expect([cs.projectId, cs.model, cs.thinking, cs.worktree, cs.subagentOf]).toEqual([TEST_PROJECT, "piayn-stub/stub", "off", undefined, { sessionId: parent, name: "helper", title: expect.any(String), ownTitle: "helper", gone: false }]);
+    expect([cs.projectId, cs.model, cs.thinking, cs.worktree, cs.subagentOf]).toEqual([TEST_PROJECT, "piayn-stub/stub", "high", undefined, { sessionId: parent, name: "helper", title: expect.any(String), ownTitle: "helper", gone: false }]);
     expect(cs.items.find((x: any) => x.type === "user").text).toBe("STUB_CWD");
     expect((await c.get(`/api/sessions/${child}/model`)).j).toMatchObject({ model: { provider: "piayn-stub", modelId: "stub" }, modelSet: true });
     expect((await c.get(`/api/sessions/${child}/instructions`)).j.text).toContain('You are the subagent "helper"');
     // a report is no message of the user's: not offered for a resend, and no row of its own
     expect((await c.post(`/api/sessions/${parent}/resend`, { entryId: rep.entryId })).j.code).toBe("not_resendable");
-    expect(srv.log()).toContain(`session ${parent}: subagent helper started as session ${child} (piayn-stub/stub, thinking off)`);
+    expect(srv.log()).toContain(`session ${parent}: subagent helper started as session ${child} (piayn-stub/stub, thinking high)`);
     // the export has the report the model read (Stage 3.2h, export.ts reportMarkdown)
     const md = await (await fetch(`${srv.base}/api/sessions/${parent}/export`)).text();
     expect(md).toContain(`**Subagent reports** _(helper answered)_\n\n\`\`\`\n[subagent helper answered, no reply needed] cwd=${cwd}\n\`\`\``);
