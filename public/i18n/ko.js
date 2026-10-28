@@ -225,6 +225,9 @@
     "err.uncommitted_changes": "커밋하지 않은 변경이 있는 파일 {count}개: 먼저 커밋하거나 되돌리세요",
     "err.sessions_busy": "이 폴더에서 일하는 다른 세션이 작업 중이에요 ({busy}개): 먼저 중지하세요",
 
+    // ---- cache-keeper
+    "ext.cache-keeper.title": "프롬프트 캐시 유지",
+    "ext.cache-keeper.desc": "실행이 도구 호출(느린 명령, 서브에이전트)을 기다리는 동안, 모델의 프롬프트 캐시가 만료되기 직전에(Anthropic: 5분) 다시 쓰는 것보다 쌀 때만 캐시를 새로 고쳐요. 새로 고칠 때마다 세션의 사용량과 비용에 들어가고, 토큰 한도에 닿은 세션에는 보내지 않아요. 실행이 끝나거나, 30분이 지나거나, 프롬프트가 캐시와 더는 맞지 않으면 멈춰요. 서버에서 PIAYN_CACHE_KEEPER=off면 이 설정과 상관없이 꺼져요.",
     // ---- changes
     // the Changes view (Stage 2.5a): GET /api/sessions/:id/changes*, POST /changes/revert
     "changes.open": "변경 사항", // SHORT

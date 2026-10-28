@@ -203,6 +203,9 @@
     "err.uncommitted_changes": "{count} file(s) have uncommitted changes: commit or undo them first",
     "err.sessions_busy": "Another session working in this folder is busy ({busy}): stop it first",
 
+    // ---- cache-keeper
+    "ext.cache-keeper.title": "Prompt cache warming",
+    "ext.cache-keeper.desc": "While a run waits on a tool call (a slow command, a subagent), refreshes the model's prompt cache just before it expires (Anthropic: 5 minutes), when that costs less than writing it again. Each refresh counts in the session's usage and spend; none is sent past a token limit. It stops when the run ends, after 30 minutes, or when the prompt would no longer match the cache. PIAYN_CACHE_KEEPER=off on the server turns it off whatever this says.",
     // ---- changes
     // the Changes view (Stage 2.5a): GET /api/sessions/:id/changes*, POST /changes/revert
     "changes.open": "Changes", // SHORT

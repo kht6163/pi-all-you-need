@@ -269,7 +269,7 @@ describe("parallel runs (Stage 3.0c)", () => {
   test("NO_PRICES (Stage 3.4f, 3.7o): every test server gets PIAYN_PRICES_URL=off unless the test names its own; a test names only off or a loopback http: URL written out in full", () => {
     expect(NO_PRICES).toEqual({ PIAYN_PRICES_URL: "off" });
     const helper = readFileSync(join(ROOT, "tests/helpers/server.ts"), "utf8");
-    expect(helper.match(/PIAYN_STUB: "1", \.\.\.NO_GH, \.\.\.NO_PRICES, \.\.\.NO_MCP, \.\.\.NO_PUSH, \.\.\.NO_SSH, \.\.\.NO_LSP, \.\.\.o\.env/g)?.length).toBe(2); // startServer and spawnServe, before the test's env
+    expect(helper.match(/PIAYN_STUB: "1", \.\.\.NO_GH, \.\.\.NO_PRICES, \.\.\.NO_CACHE_KEEPER, \.\.\.NO_MCP, \.\.\.NO_PUSH, \.\.\.NO_SSH, \.\.\.NO_LSP, \.\.\.o\.env/g)?.length).toBe(2); // startServer and spawnServe, before the test's env
     // every value a test file or shared helper gives PIAYN_PRICES_URL (object key or assignment): "off" or a loopback http:
     // URL written out in full (http://127.0.0.1 / localhost / [::1], a template literal may put ${port} after the host; no
     // userinfo `@`; a variable such as fx.url is not read, write `http://127.0.0.1:${fx.port}/api.json`). Never undefined:

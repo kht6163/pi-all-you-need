@@ -25,6 +25,7 @@
  *   session-tags 43 (src/session-tags.ts, Stage 3.8h; default off).
  *   pip 44 (src/pip.ts, Stage 3.3h; on by default).
  *   spend 45 (src/spend.ts, Stage 3.4g; on by default).
+ *   cache-keeper 46 (src/cache-keeper.ts, Stage 3.9w; on by default; PIAYN_CACHE_KEEPER=off overrides it).
  *   mcp 47 (src/mcp/manager.ts, Stage 3.7b; default off).
  *   archify 48 (src/archify.ts, Stage 3.8n; on by default).
  *   ssh 49 (src/features/ssh.ts, Stage 3.9c; default off).

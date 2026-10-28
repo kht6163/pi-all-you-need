@@ -203,6 +203,9 @@
     "err.uncommitted_changes": "未コミットの変更があるファイルが {count} 個あります: 先にコミットするか元に戻してください",
     "err.sessions_busy": "このフォルダで作業する別のセッションが作業中です ({busy} 個): 先に停止してください",
 
+    // ---- cache-keeper
+    "ext.cache-keeper.title": "プロンプトキャッシュの維持",
+    "ext.cache-keeper.desc": "実行がツール呼び出し（遅いコマンド、サブエージェント）を待つ間、モデルのプロンプトキャッシュが切れる直前（Anthropic: 5分）に、書き直すより安いときだけキャッシュを更新します。更新のたびにセッションの使用量と費用に数え、トークン上限に達したセッションには送りません。実行が終わったとき、30分たったとき、プロンプトがキャッシュと合わなくなったときに止まります。サーバーで PIAYN_CACHE_KEEPER=off なら、この設定にかかわらずオフです。",
     // ---- changes
     // the Changes view (Stage 2.5a): GET /api/sessions/:id/changes*, POST /changes/revert
     "changes.open": "変更", // SHORT

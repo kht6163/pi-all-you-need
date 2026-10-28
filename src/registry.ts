@@ -11,7 +11,9 @@
 // STS session tokens), and values shorter than MIN_SECRET_LENGTH (a warning is kept instead).
 import { statSync } from "node:fs";
 import { isAbsolute } from "node:path";
-import { createFauxCore, createProvider, defaultProviderAuthContext, envApiKeyAuth, fauxAssistantMessage } from "@earendil-works/pi-ai";
+import { createFauxCore, createProvider, defaultProviderAuthContext, envApiKeyAuth, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
+import { calculateCost } from "@earendil-works/pi-ai/models";
+import { createAssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
 import type { AuthContext, Credential, CredentialStore, MutableModels, Provider, ProviderAuthInteraction, ApiKeyCredential } from "@earendil-works/pi-ai";
 import { clampThinkingLevel, getSupportedThinkingLevels, ModelsError } from "@earendil-works/pi-ai/models";
 import { builtinModels } from "@earendil-works/pi-ai/providers/all";
@@ -641,5 +643,53 @@ export function createStubProviders(): Provider[] {
         toAuth,
       },
     }),
+    ...(Number(process.env.PIAYN_STUB_CACHE_TTL) > 0 ? [stubCacheProvider(Number(process.env.PIAYN_STUB_CACHE_TTL))] : []),
   ];
+}
+
+/**
+ * stub-cache (tests of prompt cache warming, Stage 3.9w: only with PIAYN_STUB_CACHE_TTL=<seconds>, the model's
+ * promptCache.short; api key PIAYN_STUB_KEY): an Anthropic-like model with a price and a prompt cache. Each request
+ * hands its payload (the messages, tools and max_tokens) to onPayload as an adapter does (a throw there ends it before
+ * anything is "sent"), and its usage is faux's per-session prompt cache estimate, priced at the model's rates.
+ * "STUB_BASH:<cmd>" calls bash; after a tool result: "tool finished: <result>"; anything else: "stub-cache reply".
+ */
+function stubCacheProvider(ttlSeconds: number): Provider {
+  const id = "stub-cache";
+  const cost = { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 };
+  const core = createFauxCore({ provider: id, api: `${id}-api`, models: [{ id: `${id}-model`, name: "Stub Cache model", reasoning: false, input: ["text"], cost }], tokensPerSecond: 2000 });
+  const models = core.models.map((m: any) => ({ ...m, promptCache: { short: ttlSeconds, long: 3600 } }));
+  const textOf = (m: any) => typeof m?.content === "string" ? m.content : (m?.content ?? []).filter((p: any) => p.type === "text").map((p: any) => p.text).join("");
+  const reply = (ctx: any) => {
+    const msgs = (ctx.messages ?? []).filter((m: any) => m?.role !== "system");
+    const last = msgs[msgs.length - 1];
+    if (last?.role === "toolResult") return fauxAssistantMessage(`tool finished: ${textOf(last).slice(0, 500)}`);
+    const bash = /^STUB_BASH:([\s\S]+)$/.exec(textOf(last).trim());
+    if (bash) return fauxAssistantMessage(fauxToolCall("bash", { command: bash[1], timeout: 120 }), { stopReason: "toolUse" });
+    return fauxAssistantMessage(`${id} reply`);
+  };
+  const streamSimple = (m: any, c: any, o: any) => {
+    const out = createAssistantMessageEventStream();
+    (async () => {
+      const fail = (e: any) => {
+        const msg: any = { role: "assistant", content: [], api: m.api, provider: id, model: m.id, usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }, stopReason: "error", errorMessage: String(e?.message ?? e), timestamp: Date.now() };
+        out.push({ type: "error", reason: "error", error: msg } as any);
+        out.end(msg);
+      };
+      try { await o?.onPayload?.({ model: m.id, max_tokens: o?.maxTokens ?? m.maxTokens, messages: c.messages, tools: c.tools ?? [] }, m); } catch (e) { return fail(e); }
+      core.appendResponses([reply]);
+      const inner: any = core.streamSimple(m, c, o);
+      const priced = (msg: any) => { if (msg?.usage) { msg.usage = { ...msg.usage, cost: { ...msg.usage.cost } }; calculateCost({ cost } as any, msg.usage); } return msg; };
+      try {
+        for await (const ev of inner) {
+          if (ev?.type === "done") priced(ev.message);
+          else if (ev?.type === "error") priced(ev.error);
+          out.push(ev);
+        }
+        out.end(priced(await inner.result()));
+      } catch (e) { fail(e); }
+    })();
+    return out;
+  };
+  return createProvider({ id, name: "Stub Cache", auth: { apiKey: envApiKeyAuth("Stub API key", ["PIAYN_STUB_KEY"]) }, models: models as any, api: { stream: streamSimple, streamSimple } as any });
 }

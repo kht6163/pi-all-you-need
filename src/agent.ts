@@ -17,6 +17,7 @@ import { transcriptMarkdown } from "./export.ts";
 import { containsKnownSecret, containsKnownSecretDeep, cutTail as cutTailOf, DISPLAY_MAX_CHARS, maskAll, maskAllClipped, maskDeep, maskExec, maskExecDeep, scanExhausted } from "./mask.ts";
 import { createStubModels, DEFAULT_MODEL_ID, maskingModels, type ModelResult, observingModels, PROVIDER_ID, responseSpeed, SECRET_REFUSED, STUB_PROVIDER, stubThinkingOn, timingModels } from "./models.ts";
 import { pricingModels, type PriceSource } from "./models.ts"; // estimated prices at request time (Stage 3.4f, src/prices.ts)
+import { CACHE_KEEPER_EXTENSION, createAgentCacheKeeper } from "./cache-keeper.ts"; // prompt cache warming (Stage 3.9w, D181)
 import { InMemoryCredentialStore, type CredentialStore } from "@earendil-works/pi-ai";
 import { ProviderError, type ModelRef, type ProviderStore } from "./provider.ts";
 import { buildRegistry, createStubProviders, resolveThinking } from "./registry.ts";
@@ -344,8 +345,12 @@ export async function openAgent(opts: AgentOptions) {
   // timingModels (Stage 2.5o) inside the masking: TTFT and tokens/s of the provider's own stream, stamped on the answer
   // pricingModels (Stage 3.4f) between them: a zero-cost model's response priced from opts.modelPrices before it is stored
   const masked = opts.stub ? stubThinkingOn(maskingModels(pricingModels(timingModels(createStubModels(base)), opts.modelPrices))) : maskingModels(pricingModels(timingModels(base), opts.modelPrices));
+  // prompt cache warming (Stage 3.9w, D181, src/cache-keeper.ts): around the masked models (a refresh is masked, priced
+  // and timed as a request), inside observingModels (a refresh is no run's request); its hook maps provider sessions
+  const cacheKeeper = createAgentCacheKeeper({ harness: () => harnessRef, enabled: () => (opts.extensions ?? extensionDefaults).isEnabled(CACHE_KEEPER_EXTENSION), prices: opts.modelPrices, log: opts.log });
+  const kept = cacheKeeper.keeper.wrap(masked);
   // how each model request ended (Stage 2.5l): the server checks a provider whose sign-in a failed request could not renew
-  const models = opts.onModelResult ? observingModels(masked, opts.onModelResult) : masked;
+  const models = opts.onModelResult ? observingModels(kept, opts.onModelResult) : kept;
   if (opts.provider) opts.provider.attach(base as any);
   const STUB_REF: ModelRef = { provider: STUB_PROVIDER, modelId: "stub" };
   /**
@@ -1053,7 +1058,8 @@ export async function openAgent(opts: AgentOptions) {
         if (call?.name === CODEMODE_TOOL_NAME && !call?.parent) { forgetNested(String(call.id)); result = fixCodemodeResult(result); }
         return cutTail(call, maskExecDeep(result)) as any; // output, details and diagnostics
       },
-    }), hook(GenerationTask, { onYield: (async (answer: any, api: any, hookCtx: any) => { titleYield(answer, api); return goalYield(answer, api, hookCtx); }) as any })],
+    }), hook(GenerationTask, { onYield: (async (answer: any, api: any, hookCtx: any) => { titleYield(answer, api); return goalYield(answer, api, hookCtx); }) as any }),
+    cacheKeeper.hook], // (Stage 3.9w) which conversation a provider session id belongs to
     // the system prompt's sections: the table above, in order (src/features/sections.ts)
     sections: prompt.sections(),
   });
@@ -1242,6 +1248,8 @@ export async function openAgent(opts: AgentOptions) {
     settleTitles: async (): Promise<void> => { while (titleJobs.size) await Promise.allSettled([...titleJobs.values()]); },
     /** The server shuts down: running title requests are aborted and new ones not started. */
     closeTitles: (): void => { titlesClosing = true; for (const ac of titleAborts) ac.abort(); },
+    /** Prompt cache warming (Stage 3.9w, D181, src/cache-keeper.ts): setAllowed (the spend check), recheck, status, close. */
+    cacheKeeper: cacheKeeper.keeper,
     /** The harness clock (AgentOptions.now): when.ts reads times against it. */
     now: (): number => (opts.now ?? Date.now)(),
     /** PiP's tools and tasks (Stage 3.3h; AgentOptions.pip): src/features/pip.ts attaches the server's part. */

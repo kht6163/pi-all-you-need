@@ -204,6 +204,9 @@
     "err.uncommitted_changes": "有 {count} 个文件有未提交的更改：请先提交或撤销",
     "err.sessions_busy": "在此文件夹中工作的另一个会话正在工作（{busy} 个）：请先停止它",
 
+    // ---- cache-keeper
+    "ext.cache-keeper.title": "提示缓存保温",
+    "ext.cache-keeper.desc": "运行等待工具调用（慢命令、子代理）时，在模型的提示缓存过期前（Anthropic：5 分钟），仅当刷新比重新写入便宜时刷新缓存。每次刷新都计入会话的用量和费用；达到 token 上限的会话不会收到刷新。运行结束、超过 30 分钟或提示不再与缓存一致时停止。服务器设置 PIAYN_CACHE_KEEPER=off 时，无论此处如何都关闭。",
     // ---- changes
     // the Changes view (Stage 2.5a): GET /api/sessions/:id/changes*, POST /changes/revert
     "changes.open": "更改", // SHORT

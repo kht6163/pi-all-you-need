@@ -25,6 +25,7 @@ import { archifySkills } from "./archify.ts";
 import { setLspBinDir } from "./lsp/binaries.ts";
 import { LSP_EXTENSION } from "./lsp/tool.ts";
 import { createAgentDefs, projectPlace } from "./agent-defs.ts"; // agent definitions (Stage 3.9l, D174)
+import { spendAllows } from "./cache-keeper.ts"; // prompt cache warming (Stage 3.9w, D181)
 import { Auth } from "./auth.ts";
 import { acquireLock } from "./lock.ts";
 import { RESTART_CODE } from "./supervise.ts";
@@ -1720,6 +1721,8 @@ export async function serve(opts: ServeOptions) {
   subagentsChanged = registerSubagentRoutes({ log, agent, closeStreamsOf, refreshState, registerState: sessionState.register }).changed; // subagents (Stage 3.2h)
   teamsChanged = registerTeamRoutes({ sessionRoute, json, log, agent, closeStreamsOf, refreshState, registerState: sessionState.register }).changed; // agent teams (Stage 3.3g)
   const spend = registerSpendRoutes({ route, sessionRoute, json, log, agent, extensions, prices, projects, registerState: sessionState.register, refreshState, refreshStateAll, stopRun }); // spend ledger (Stage 3.4g) and token limits (3.4i): /api/spend, /api/spend/settings, /api/sessions/:id/spend
+  agent.cacheKeeper.setAllowed(spendAllows(spend.ledger, () => extensions.isEnabled(SPEND_EXTENSION))); // (Stage 3.9w) no prompt cache refresh past a token limit
+  agent.activity.onChange(() => { void agent.cacheKeeper.recheck(); }); // (Stage 3.9w) a run that ended stops its refreshes at once
   // Rename / archive / delete: POST, so the global checks in fetch() apply (Origin required -> 403, application/json ->
   // 415, 1 MiB -> 413); each also caps its body at 4 KB. They answer with the changed list row (rename, archive).
   sessionRoute(["rename", "archive", "delete"], {}, async ({ req, smallJson, conv, id, verb, gone }) => {
@@ -1772,6 +1775,7 @@ export async function serve(opts: ServeOptions) {
     // the title jobs end at once now (aborted, or cut before their request); waited for so no commit lands on a closing
     // harness, at most 5 s (one may wait for a session lock)
     await Promise.race([agent.settleTitles(), new Promise((r) => setTimeout(r, 5000))]).catch(() => {});
+    await agent.cacheKeeper.close().catch(() => {}); // (Stage 3.9w) no refresh after this; the ones out counted first
     await spend.close().catch(() => {}); // (Stage 3.4g) the queued bookings written before the harness closes
     await agent.harness.close(context).catch(() => {});
     // after the harness: a script still running is not decided by this (it resumes in the next process)
