@@ -78,6 +78,49 @@ describe("lib.d/design.js", () => {
   }));
 });
 
+describe("lib.d/design.js: the bridge (Stage 4.0c)", () => {
+  const T = { kind: "pid", id: "hero-title", tag: "h1", text: "Hello", at: { x: 0.25, y: 0.5 } };
+  test("checkDesignMessage: ready / picked / edited rebuilt from known fields; anything odd dropped", () => {
+    expect(UI.checkDesignMessage({ type: "piayn-design-ready", ids: { pid: ["a", "b"], node: [] }, size: { w: 390, h: NaN }, x: 1 }))
+      .toEqual({ type: "piayn-design-ready", ids: { pid: ["a", "b"], node: [], edge: [], block: [] }, size: { w: 390, h: 0 } });
+    expect(UI.checkDesignMessage({ type: "piayn-design-picked", target: { ...T, evil: "<b>" }, rect: { x: 1, y: 2, w: 3, h: 4 } })).toEqual({ type: "piayn-design-picked", target: T, rect: { x: 1, y: 2, w: 3, h: 4 } });
+    expect(UI.checkDesignMessage({ type: "piayn-design-picked", target: { ...T, text: "x\u0007y".padEnd(400, "z") }, rect: { x: 0, y: 0, w: 1, h: 1 } }).target.text).toBe("x y".padEnd(200, "z"));
+    expect(UI.checkDesignMessage({ type: "piayn-design-edited", target: T, before: "a", after: "b" })).toEqual({ type: "piayn-design-edited", target: T, before: "a", after: "b" });
+    const bad = [null, "x", [], { type: "piayn-design-hello" }, { type: "piayn-design-ready", ids: { pid: ["a b"] } }, { type: "piayn-design-ready", ids: { pid: new Array(2001).fill("a") } },
+      { type: "piayn-design-ready" }, { type: "piayn-design-picked", target: T }, { type: "piayn-design-picked", target: T, rect: { x: Infinity, y: 0, w: 0, h: 0 } },
+      { type: "piayn-design-picked", target: { ...T, kind: "constructor" }, rect: { x: 0, y: 0, w: 0, h: 0 } }, { type: "piayn-design-picked", target: { ...T, at: { x: "0", y: 0 } }, rect: { x: 0, y: 0, w: 0, h: 0 } },
+      { type: "piayn-design-edited", target: T, before: "a", after: "b\u0000" }, { type: "piayn-design-edited", target: { ...T, kind: "node" }, before: "a", after: "x".repeat(201) },
+      { type: "piayn-design-picked", target: { kind: "selector", selector: "x".repeat(301), tag: "div", text: "", at: { x: 0, y: 0 } }, rect: { x: 0, y: 0, w: 0, h: 0 } }];
+    for (const b of bad) expect([b, UI.checkDesignMessage(b)]).toEqual([b, null]);
+  });
+
+  test("designPins: numbered per design (oldest first), on their version, followed by id to later versions, a selector's not", () => {
+    const cs = [
+      { id: "3", design: "h-l", version: 2, target: { ...T, id: "b" } },
+      { id: "1", design: "h-l", version: 1, target: T, resolved: true },
+      { id: "2", design: "h-l", version: 1, target: { kind: "selector", selector: "p", tag: "p", text: "", at: { x: 0, y: 0 } } },
+      { id: "4", design: "h-other", version: 1, target: T },
+    ];
+    const rows = UI.designPins(cs, "h-l", 2, { pid: ["hero-title", "b"] });
+    expect(rows.map((r: any) => [r.n, r.c.id, r.here])).toEqual([[1, "1", true], [2, "2", false], [3, "3", true]]);
+    expect(UI.designPins(cs, "h-l", 2, { pid: ["b"] }).map((r: any) => r.here)).toEqual([false, false, true]); // (hero-title gone from v2)
+    expect(UI.designPins(cs, "h-l", 1, null).map((r: any) => r.here)).toEqual([true, true, false]); // (v2's not on v1)
+    expect(UI.designPinMsg(rows)).toEqual({ type: "piayn-design-pins", pins: [{ n: 1, kind: "pid", id: "hero-title", at: T.at, resolved: true }, { n: 3, kind: "pid", id: "b", at: T.at, resolved: false }] });
+  });
+
+  test("designSendText: no command prefix, the numbered comments, the targets in a fence longer than any backtick run", () => withLocale("en", () => {
+    const rows = [{ n: 1, c: { text: "Shorter\ntitle", target: T } }, { n: 3, c: { text: "x", target: { kind: "selector", selector: "p", tag: "p", text: "has ```` ticks", at: { x: 0, y: 0 } } } }];
+    const out = UI.designSendText({ id: "h-landing", name: "landing" }, 2, rows);
+    const lines = out.split("\n");
+    expect(lines.slice(0, 3)).toEqual(["2 comments on design landing v2:", '1. [hero-title] "Shorter title"', '3. [p] "x"']);
+    expect(lines[4]).toBe("`````json");
+    expect(lines.at(-1)).toBe("`````");
+    expect(JSON.parse(lines.slice(5, -1).join("\n"))).toEqual({ design: "h-landing", version: 2, comments: [{ n: 1, target: T }, { n: 3, target: rows[1]!.c.target }] });
+    expect(UI.designSendText({ id: "h-a", name: "a" }, 1, [rows[0]]).split("\n").at(-1)).toBe("```");
+    for (const l of ["ko", "ja", "zh-CN"]) withLocale(l, () => expect(/^[/!]/.test(UI.designSendText({ id: "h-a", name: "a" }, 1, [rows[0]]))).toBe(false));
+  }));
+});
+
 describe("the fragment (app.d/design.js)", () => {
   const app = appSource();
   const frag = publicSource("app.d/design.js");
@@ -104,6 +147,21 @@ describe("the fragment (app.d/design.js)", () => {
     // the opening function for other features (Stage 4.0e's card): App.design.open
     expect(frag).toContain('App.design = { open: (want, sid) => openDesign(sid || current, { ...(want && typeof want === "object" ? want : {}), mark: true }) };');
     expect(fnBody(app, "dsgOpen")).toContain("App.design.open({ design, version });"); // (4.0e's card)
+  });
+
+  test("the bridge (Stage 4.0c): a port given on the first load only, only the port listened to, picks only in comment mode, Send marks on submit", () => {
+    const load = fnBody(app, "dsnFrameLoad");
+    expect(load).toContain("if (frame.__loaded) { dsn.navigated = true; dsnPortClose(); dsnNote(); return; }");
+    expect(load).toContain('frame.contentWindow.postMessage({ type: "piayn-design-hello", v: 1 }, "*", [ch.port2]);');
+    expect(frag).not.toMatch(/addEventListener\("message"|onmessage = (?!\(e\) => dsnFromPage)/);
+    const from = fnBody(app, "dsnFromPage");
+    expect(from).toContain("if (!dsn || dsn.port !== port) return;");
+    expect(from).toContain("const msg = checkDesignMessage(data);");
+    expect(from).toContain('if (m.mode !== "comment") return;');
+    expect(hooks(app, "submit").find((h) => h.fn === "dsnSubmitted")?.order).toBe(61);
+    expect(fnBody(app, "dsnSubmitted")).toContain("return false;");
+    // the page's own words reach the screen as text only
+    expect(frag).not.toMatch(/innerHTML|fillMarkdown|insertAdjacentHTML/);
   });
 
   test("the viewer's hook: emitted at the end of renderFileViewer with the view (null on an error) and the head", () => {
@@ -133,12 +191,12 @@ describe("the fragment (app.d/design.js)", () => {
 
   test("its keys in every locale (real translations)", () => {
     const L = (globalThis as any).PiaynLocales;
-    const keys = Object.keys(L.ko).filter((k) => k.startsWith("design.") || k.startsWith("cmd.design-open"));
+    const keys = Object.keys(L.ko).filter((k) => (k.startsWith("design.") && !k.startsWith("design.card.")) || k.startsWith("cmd.design-open"));
     expect(keys.length).toBeGreaterThanOrEqual(60);
     for (const l of I18N_LOCALES) expect([l, keys.filter((k) => !(k in L[l]))]).toEqual([l, []]);
-    const same = new Set(["design.src.html", "design.src.archify", "design.origin.pi", "design.frameTitle", "cmd.design-open.args"]);
+    const same = new Set(["design.reload.x", "design.src.html", "design.src.archify", "design.origin.pi", "design.frameTitle", "cmd.design-open.args"]);
     for (const k of keys.filter((x) => !same.has(x))) {
-      const p = { count: 2, n: 3, pct: 50, error: "E", name: "n", max: 5, open: 1, total: 2 };
+      const p = { count: 2, n: 3, pct: 50, error: "E", name: "n", max: 5, open: 1, total: 2, from: 1, target: "h1" };
       const by = Object.fromEntries(I18N_LOCALES.map((l: string) => [l, withLocale(l, () => I18N.t(k, p))]));
       for (const l of ["ko", "ja", "zh-CN"]) expect([k, l, by[l] === by.en]).toEqual([k, l, false]);
     }

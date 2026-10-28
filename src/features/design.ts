@@ -37,7 +37,11 @@
  *   works (Q4: the model may be saving), 404 for an Archify diagram (its gates are Archify's own).
  * - GET  /design/<did>/v/<n>/check -> its last check result (result.json, display-masked); /check/<w>x<h> -> that
  *   screenshot (a PNG by signature, nosniff, no-store); 404 when not checked.
- * Later Stages add their verbs' subs here (edit, restore, comments: spec §7).
+ * - GET  /design/<did>/comments -> {comments} (the design's, every version's); POST {version, target, text} (8 KB; target
+ *   checked again: src/design/target.ts, 400 bad_target) -> {comment}; PATCH /comments/<id> {text?, resolved?, sent?:
+ *   true} -> {comment}; DELETE /comments/<id> (Stage 4.0c). Writes 409 design_off while the switch is off; a comment of
+ *   another design or session: 404 no_such_comment.
+ * Later Stages add their verbs' subs here (edit, restore: spec §7).
  * Nothing here imports src/server.ts.
  */
 import { lstatSync } from "node:fs";
@@ -48,6 +52,7 @@ import type { DesignChecker } from "../design/check.ts";
 import { DESIGN_PAGE_HEADERS, withInspector } from "../design/inspector.ts";
 import { DESIGN_EXTENSION, DESIGN_VERSION_BYTES, designId, designNameOk, isViewport, parseDesignId, type Viewport } from "../design/limits.ts";
 import { DesignError, readInside, sha256Of, type CandidateFile, type Design, type DesignStore } from "../design/store.ts";
+import { checkTarget } from "../design/target.ts";
 import { containsKnownSecret, maskAll, maskDeep } from "../mask.ts";
 import { sniffImage } from "../upload.ts";
 import { htmlFileText, ViewError, type ViewTarget } from "../view.ts";
@@ -58,7 +63,7 @@ import type { RegisterStateFn } from "./state.ts";
 registerExtension(DESIGN_EXTENSION, { order: 51, default: false });
 
 /** The trailing segments the design verb takes (Stage 4.0a; 4.0e: check, check/<w>x<h>, <did>/check). */
-export const DESIGN_SUB = /^(?:open|[ha]-[a-z0-9][a-z0-9._-]{0,99}\/v\/[1-9]\d{0,5}\/(?:page|source|check(?:\/(?:390x844|820x1180|1280x800))?)|h-[a-z0-9][a-z0-9._-]{0,99}\/check)$/;
+export const DESIGN_SUB = /^(?:open|[ha]-[a-z0-9][a-z0-9._-]{0,99}\/v\/[1-9]\d{0,5}\/(?:page|source|check(?:\/(?:390x844|820x1180|1280x800))?)|h-[a-z0-9][a-z0-9._-]{0,99}\/check|[ha]-[a-z0-9][a-z0-9._-]{0,99}\/comments(?:\/[1-9]\d{0,8})?)$/;
 
 export type DesignRouteDeps = {
   sessionRoute: SessionRouteFn; json: Json; log: Log; codedError: CodedError;
@@ -178,6 +183,40 @@ export function registerDesignRoutes(deps: DesignRouteDeps): void {
         }
         const newest = (await store.list(cid))[0];
         return json(200, newest ? { design: newest.id, version: newest.versions.at(-1)?.n } : {});
+      }
+      // <did>/comments[/<id>] (Stage 4.0c): the design's comments; a new one; a comment's text, resolved mark or sent time; gone
+      const cm = /^([ha]-[^/]+)\/comments(?:\/(\d+))?$/.exec(sub);
+      if (cm) {
+        const did = cm[1]!, cmt = cm[2];
+        if (!parseDesignId(did)) return json(404, { error: "no such design", code: "no_such_design" });
+        if (cmt === undefined && req.method === "GET") return json(200, maskDeep({ comments: await store.comments(cid, did) }));
+        if (!["POST", "PATCH", "DELETE"].includes(req.method) || (cmt === undefined) !== (req.method === "POST")) return;
+        if (!on()) return json(409, { error: "design mode is turned off in Settings > Extensions", code: "design_off" });
+        if (req.method === "DELETE") {
+          const mine = (await store.comments(cid, did)).some((c) => c.id === cmt);
+          if (!mine || !(await store.deleteComment(cid, cmt!))) return json(404, { error: "no such comment", code: "no_such_comment" });
+          return json(200, { ok: true });
+        }
+        const { body, error } = await smallJson(8192);
+        if (error) return error;
+        if (body === null || typeof body !== "object" || Array.isArray(body)) return json(400, { error: "a JSON object is required", code: "bad_comment" });
+        if (req.method === "POST") {
+          if (!Number.isSafeInteger(body.version) || body.version < 1) return json(400, { error: "version is a version number", code: "bad_comment" });
+          const target = checkTarget(body.target);
+          if (!target) return json(400, { error: "not a target the canvas gives", code: "bad_target" });
+          const c = await store.addComment(cid, { design: did, version: body.version, target, text: body.text });
+          log(`session ${id} design ${did} v${body.version}: comment ${c.id} added`);
+          return json(200, maskDeep({ comment: c }));
+        }
+        const p: { text?: string; resolved?: boolean; sent?: boolean } = {};
+        if (body.text !== undefined) p.text = body.text;
+        if (body.resolved !== undefined) { if (typeof body.resolved !== "boolean") return json(400, { error: "resolved is true or false", code: "bad_comment" }); p.resolved = body.resolved; }
+        if (body.sent !== undefined) { if (body.sent !== true) return json(400, { error: "sent is true", code: "bad_comment" }); p.sent = true; }
+        if (!Object.keys(p).length) return json(400, { error: "text, resolved or sent", code: "bad_comment" });
+        if (!(await store.comments(cid, did)).some((c) => c.id === cmt)) return json(404, { error: "no such comment", code: "no_such_comment" });
+        const c = await store.patchComment(cid, cmt!, p);
+        if (!c) return json(404, { error: "no such comment", code: "no_such_comment" });
+        return json(200, maskDeep({ comment: c }));
       }
       // <did>/check {version?, viewports?} (Stage 4.0e): an HTML design's version checked again (a person's Check again)
       if (/^h-[^/]+\/check$/.test(sub)) {

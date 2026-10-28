@@ -47,9 +47,9 @@ export default [
         await page.eval(`document.querySelector('#design [data-ui-key="dsn-size:phone"]').click()`);
         await page.until(`${frame}.getAttribute("width") === "390" && Number(${frame}.dataset.scale) < 100 && !document.getElementById("dsn-scale").hidden`, "the phone frame scaled");
         expect(await page.eval(`(() => { const r = ${frame}.getBoundingClientRect(); return r.left >= 0 && r.right <= 390; })()`)).toBe(true);
-        // the sheet: folded, its tab opens it
+        // the sheet: folded, a tab opens it
         expect(await page.eval(`document.getElementById("design").dataset.sheet`)).toBe("closed");
-        await page.eval(`document.querySelector("#design .dsn-tab").click()`);
+        await page.eval(`document.querySelector('#design [data-act="tab-info"]').click()`);
         await page.until(`document.getElementById("design").dataset.sheet === "open" && document.querySelector("#design .dsn-info dl")`, "the sheet open");
         // 44 px: the back button, Chat, the tab, the handle at least 28
         const t = await page.eval<number[]>(`[".dsn-back", ".dsn-chat", ".dsn-tab"].map((s) => Math.round(document.querySelector("#design " + s).getBoundingClientRect().height))`);

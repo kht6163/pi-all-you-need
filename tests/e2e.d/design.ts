@@ -113,12 +113,70 @@ export default [
         await page.until(`${canvasShown} && ${frame} && ${layers(1)}`, "the diagram in the canvas");
         expect(await page.eval(`(() => { const f = ${frame}; return [f.getAttribute("sandbox"), new URL(f.src).pathname]; })()`))
           .toEqual(["allow-scripts allow-downloads", `/api/sessions/${sid}/design/a-workflow-dsn/v/1/page`]);
+        await page.eval(`document.querySelector('#design [data-act="tab-info"]').click()`);
         await page.until(`document.querySelector('#design .dsn-dl') && document.querySelector('#design .dsn-dl').textContent.includes("workflow")`, "its details");
         // the switch off: the card's button goes (the canvas still shows what was made, and says it is off)
         expect(await postFromPage(page, "/api/extensions", { id: "design", on: null })).toBe(200);
         await page.until(`!document.querySelector("#col .arc-call .arc-design") && document.querySelector("#design .dsn-off-line")`, "the button gone, the off line");
         expect(page.errors).toEqual([]);
       } finally {
+        await postFromPage(page, "/api/extensions", { id: "design", on: null });
+      }
+    },
+  },
+  {
+    name: "design (Stage 4.0c): comment mode picks an element through the bridge, a pinned comment, Send to Pi fills the composer, the sent mark, kept over a reload",
+    timeout: 60000,
+    async run(ctx) {
+      const sid = await freshSession(ctx);
+      const { page } = ctx;
+      const file = join(await projectOf(ctx, sid), "pins.html");
+      writeFileSync(file, `<!doctype html><title>pins</title><style>body{margin:0;font:16px sans-serif}h1{margin:0;padding:20px;height:60px}</style><body><h1 data-pid="hero-title">Pick me</h1><p>no id here</p><script>document.querySelector("h1").addEventListener("click", () => { document.title = "page handler ran"; parent.postMessage({ dsnPageClick: 1 }, "*"); });</script></body>`);
+      try {
+        expect(await postFromPage(page, "/api/extensions", { id: "design", on: true })).toBe(200);
+        await page.eval(`(() => { window.__dsnPage = 0; window.addEventListener("message", (e) => { if (e.data && e.data.dsnPageClick) window.__dsnPage++; }); })()`);
+        await page.eval(`App.design.open({ path: ${JSON.stringify(file)} })`);
+        await page.until(`${canvasShown} && ${frame} && dsn && dsn.ready && dsn.ready.pid.includes("hero-title")`, "the canvas with the bridge ready");
+        expect(await page.eval(`[...document.querySelectorAll('#design [data-ui-key^="dsn-mode:"]')].map((b) => b.dataset.value + (b.getAttribute("aria-checked") === "true" ? "*" : ""))`)).toEqual(["view*", "comment"]);
+        // (the frame settles first: its scale follows the board once the panel and the list are drawn)
+        const rectNow = `JSON.stringify(${frame}.getBoundingClientRect())`;
+        for (let last = "", end = Date.now() + 5000; Date.now() < end; await Bun.sleep(150)) { const now = await page.eval<string>(rectNow); if (now === last) break; last = now; }
+        const clickH1 = async () => {
+          const r = await page.eval<{ x: number; y: number }>(`(() => { const f = ${frame}.getBoundingClientRect(), s = Number(${frame}.dataset.scale) / 100; return { x: f.left + 1 + 30 * s, y: f.top + 1 + 30 * s }; })()`);
+          for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) await page.send("Input.dispatchMouseEvent", { type, x: r.x, y: r.y, button: "left", clickCount: 1 });
+        };
+        // view mode: the page's own handler runs, nothing is picked
+        await clickH1();
+        await page.until(`window.__dsnPage === 1`, "the page's handler in view mode");
+        expect(await page.eval(`!!document.getElementById("dsn-new-text")`)).toBe(false);
+        // comment mode: the click stops at the inspector (the page's handler does not run) and opens a new comment on it
+        await page.eval(`document.querySelector('#design [data-ui-key="dsn-mode:comment"]').click()`);
+        await clickH1();
+        await page.until(`document.getElementById("dsn-new-text")`, "the new comment's form");
+        expect(await page.eval(`[window.__dsnPage, document.querySelector("#design .cm-new .cm-h").textContent, dsn.draft.target.kind, dsn.draft.target.id, dsn.draft.target.text]`))
+          .toEqual([1, await tr(page, "design.newComment", { target: "h1 [hero-title]" }), "pid", "hero-title", "Pick me"]);
+        await page.eval(`(() => { document.getElementById("dsn-new-text").value = "Shorter title, one line"; document.querySelector('#design [data-act="pin"]').click(); })()`);
+        await page.until(`document.querySelectorAll("#design .cm-list .cm").length === 1 && !document.getElementById("dsn-new-text")`, "the pinned comment listed");
+        const list = await (await fetch(`${ctx.fragSrv.base}/api/sessions/${sid}/design/h-pins/comments`)).json() as any;
+        expect(list.comments.map((c: any) => [c.version, c.target.kind, c.target.id, c.text, !!c.sentAt])).toEqual([[1, "pid", "hero-title", "Shorter title, one line", false]]);
+        // Send to Pi: the composer gets the text (after what it held), sent by the person; then the comment is marked sent
+        await page.eval(`(() => { const x = document.getElementById("text"); x.value = "draft first"; x.dispatchEvent(new Event("input")); document.querySelector('#design [data-act="send"]').click(); })()`);
+        const want = (await tr(page, "design.send.head", { name: "pins", n: 1, count: 1 })) + '\n1. [hero-title] "Shorter title, one line"';
+        await page.until(`document.getElementById("text").value.startsWith(${JSON.stringify(`draft first\n\n${want}`)})`, "the composer holds the comments");
+        await page.eval(`document.getElementById("form").requestSubmit()`);
+        for (const end = Date.now() + 10000; Date.now() < end; await Bun.sleep(50)) {
+          const j = await (await fetch(`${ctx.fragSrv.base}/api/sessions/${sid}/design/h-pins/comments`)).json() as any;
+          if (j.comments[0]?.sentAt) break;
+        }
+        expect(((await (await fetch(`${ctx.fragSrv.base}/api/sessions/${sid}/design/h-pins/comments`)).json()) as any).comments[0].sentAt).toBeGreaterThan(0);
+        // a reload keeps it (the files are the truth): the pill opens the canvas, the comment is there, marked sent
+        await page.send("Page.reload", {});
+        await page.until(`document.readyState === "complete" && document.getElementById("design-btn") && !document.getElementById("design-btn").hidden`, "the pill after the reload");
+        await page.eval(`document.getElementById("design-btn").click()`);
+        await page.until(`document.querySelectorAll("#design .cm-list .cm").length === 1 && document.querySelector("#design .cm-list .cm").textContent.includes(${JSON.stringify(await tr(page, "design.sent"))})`, "the comment after the reload");
+        expect(page.errors).toEqual([]);
+      } finally {
+        rmSync(file, { force: true });
         await postFromPage(page, "/api/extensions", { id: "design", on: null });
       }
     },

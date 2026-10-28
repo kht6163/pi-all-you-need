@@ -20,7 +20,7 @@
 // Registrations (the 4.0a allocation table): state 181, sessionOpen 181, sessionClose 181, sessionForget 61, relocalize
 // 281, sessionMenu 81, launcher 81, toolCard 49, deleteConfirm 32, fileViewer 11, SSE extensions 161 / open 171, overlay
 // design (login 91).
-const { DESIGN_SPLIT, designSizeKeys, designSizeChoice, designSplit, designSplitAt, designSplitKey, designFit, designPageUrl, designListUrl, designFind, designNewest, designArchifyName, designVersionLine, designOptions, designCheck, DESIGN_NAME_RE } = window.PiaynLib;
+const { DESIGN_SPLIT, checkDesignMessage, designPins, designPinMsg, designTargetLabel, designSendText, designSizeKeys, designSizeChoice, designSplit, designSplitAt, designSplitKey, designFit, designPageUrl, designListUrl, designFind, designNewest, designArchifyName, designTime, designVersionLine, designOptions, designCheck, DESIGN_NAME_RE } = window.PiaynLib;
 /** Per session: { open, did, n (a version, or null: the newest), want ({design} | {name} to find in the next list) }. */
 const dsnMem = new Map();
 /** Per session: its state's design {count, rev} (the pill's count, the list read again when rev grows). */
@@ -36,7 +36,7 @@ const dsnWrite = (k, v) => { try { const s = dsnStore(); if (s) s.setItem(k, v);
 let dsnSplitNow = designSplit(dsnRead("piayn.design.split"));
 let dsnLight = dsnRead("piayn.design.bg") === "light";
 let dsnPanelOff = dsnRead("piayn.design.panel") === "off";
-const dsnMemOf = (sid) => { let m = dsnMem.get(sid); if (!m) { m = { open: false, did: null, n: null, want: null, sheet: false }; dsnMem.set(sid, m); } return m; };
+const dsnMemOf = (sid) => { let m = dsnMem.get(sid); if (!m) { m = { open: false, did: null, n: null, want: null, sheet: false, mode: "view", tab: "comments", asked: 0 }; dsnMem.set(sid, m); } return m; };
 /** The size chosen (kept in this browser, one for under 900 px and one above: piayn.design.size.narrow / .wide). */
 const dsnSizeKey = () => `piayn.design.size.${mobile.matches ? "narrow" : "wide"}`;
 const dsnSize = () => designSizeChoice(dsnRead(dsnSizeKey()), mobile.matches);
@@ -149,7 +149,7 @@ function dsnShow(sid) {
   if (dsn && !again) dsnClose(false);
   if (!again) {
     App.closeOverlays("open:overlay");
-    dsn = { sid, list: null, error: "", loading: true, seq: 0, rev: undefined, board: null, frameKey: "" };
+    dsn = { sid, list: null, error: "", loading: true, seq: 0, cseq: 0, rev: undefined, frameKey: "", comments: null, draft: null, editing: null, port: null, ready: null, navigated: false, quiet: false, quietTimer: 0 };
     box.hidden = false;
     $("design-grip").hidden = false;
     document.querySelector(".main").classList.add("dsn-open");
@@ -170,8 +170,10 @@ function dsnClose(refocus) {
   const m = dsnMem.get(sid);
   if (m) m.open = false;
   const box = $("design");
+  dsnPortClose();
   box.hidden = true;
   box.replaceChildren();
+  delete box.__sk;
   $("design-grip").hidden = true;
   document.querySelector(".main").classList.remove("dsn-open");
   backStack.close("design");
@@ -196,6 +198,7 @@ async function dsnLoad() {
     if (m.want) { const d = designFind(r.designs, m.want); if (d) { m.did = d.id; m.want = null; } }
   }
   dsnRender();
+  if (!error) dsnLoadComments();
 }
 /** The design shown and its version (undefined while the list has none). */
 function dsnCurrent() {
@@ -207,92 +210,111 @@ function dsnCurrent() {
   return { d, v };
 }
 
+/** The canvas's parts, made once per show: re-rendering never moves the frame (a moved <iframe> loads again). */
+function dsnSkeleton(box) {
+  if (box.__sk) return box.__sk;
+  const top = el("div", "dsn-top"), tool = el("div", "dsn-tool"), stage = el("div", "dsn-stage"), board = el("div", "dsn-board"), side = el("aside", "dsn-side");
+  const off = el("p", "dsn-off-line");
+  off.hidden = true;
+  board.id = "dsn-board";
+  stage.append(off, board, side);
+  box.replaceChildren(top, tool, stage);
+  box.__sk = { top, tool, stage, board, side, off };
+  return box.__sk;
+}
 /** Draws the canvas (the frame is kept while its page stays the same). */
 function dsnRender() {
   const box = $("design");
   if (!dsn || !box) return;
+  const sk = dsnSkeleton(box);
   const m = dsnMemOf(dsn.sid);
   const { d, v } = dsnCurrent();
   if (d) m.did = d.id;
   box.dataset.bg = dsnLight ? "light" : "dark";
   box.dataset.panel = dsnPanelOff ? "off" : "on";
   box.dataset.sheet = m.sheet ? "open" : "closed";
+  // (the focus stays on the same control when only the content changes: by its data-act / data-ui-key)
+  const a = document.activeElement;
+  const keep = a && box.contains(a) && a !== box && !(a.tagName === "TEXTAREA") ? (a.dataset.act ? `[data-act="${CSS.escape(a.dataset.act)}"]${a.dataset.cid ? `[data-cid="${CSS.escape(a.dataset.cid)}"]` : ""}` : a.dataset.uiKey ? `[data-ui-key="${CSS.escape(a.dataset.uiKey)}"]` : "") : "";
   // the phone's top row: back, the title, Chat
-  const top = el("div", "dsn-top");
   const back = dsnBtn("icon-btn dsn-back", "arrow-left", "", "close", t("design.back"));
   const chat = dsnBtn("pill dsn-chat", "message", t("design.chat"), "close");
-  top.append(back, el("span", "dsn-top-title", d ? t("design.titleOf", { name: d.title || d.name }) : t("design.title")), chat);
+  sk.top.replaceChildren(back, el("span", "dsn-top-title", d ? t("design.titleOf", { name: d.title || d.name }) : t("design.title")), chat);
   // the tool row
-  const tool = el("div", "dsn-tool");
+  const tool = [];
   const list = dsn.list ? dsn.list.designs : [];
-  if (list.length) tool.append(mcpSelect({ key: "dsn-pick", label: "", name: t("design.pick"), options: designOptions(list), value: d ? d.id : undefined, onPick: (id) => { m.did = id; m.n = null; m.want = null; dsnRender(); } }));
+  if (list.length) tool.push(mcpSelect({ key: "dsn-pick", label: "", name: t("design.pick"), options: designOptions(list), value: d ? d.id : undefined, onPick: (id) => { m.did = id; m.n = null; m.want = null; dsn.draft = null; dsnRender(); dsnLoadComments(); } }));
   const keys = designSizeKeys(mobile.matches);
-  tool.append(uiSeg("dsn-size", t("design.size"), keys.map((k) => [k, t(`design.size.${k}`)]), dsnSize(), (k) => { dsnWrite(dsnSizeKey(), k); dsnRender(); }, !d));
+  tool.push(uiSeg("dsn-size", t("design.size"), keys.map((k) => [k, t(`design.size.${k}`)]), dsnSize(), (k) => { dsnWrite(dsnSizeKey(), k); dsnRender(); }, !d));
+  tool.push(uiSeg("dsn-mode", t("design.mode"), DESIGN_MODES.map((k) => [k, t(`design.mode.${k}`)]), m.mode, (k) => dsnSetMode(k), !d));
   const chk = v ? designCheck(v) : null;
-  if (chk) { const c = el("span", "dsn-chip dsn-check", chk.text); c.dataset.status = chk.status; tool.append(c); }
-  tool.append(el("span", "dsn-grow"));
+  if (chk) { const c = el("span", "dsn-chip dsn-check", chk.text); c.dataset.status = chk.status; tool.push(c); }
+  tool.push(el("span", "dsn-grow"));
   const scale = el("span", "dsn-chip dsn-scale");
   scale.id = "dsn-scale";
   scale.hidden = true;
-  tool.append(scale);
+  tool.push(scale);
   const bg = dsnBtn("icon-btn dsn-bg", dsnLight ? "moon" : "sun", "", "bg", t(dsnLight ? "design.bgDark" : "design.bgLight"));
   const panel = dsnBtn("icon-btn dsn-panel-btn", "panel", "", "panel", t(dsnPanelOff ? "design.panelShow" : "design.panelHide"));
   panel.setAttribute("aria-pressed", String(!dsnPanelOff));
-  const close = dsnBtn("icon-btn dsn-close", "x", "", "close", t("design.close"));
-  tool.append(bg, panel, close);
-  // the board: the frame, or a line
-  const stage = el("div", "dsn-stage");
-  const board = el("div", "dsn-board");
-  board.id = "dsn-board";
+  tool.push(bg, panel, dsnBtn("icon-btn dsn-close", "x", "", "close", t("design.close")));
+  sk.tool.replaceChildren(...tool);
+  // the board: the frame (made again only for another page), or a line
   if (d && v) {
     const key = `${dsn.sid}/${d.id}/${v.n}`;
-    let frame = dsn.frameKey === key && box.querySelector("iframe.dsn-frame");
+    let frame = dsn.frameKey === key ? sk.board.querySelector(":scope > iframe.dsn-frame") : null;
     if (!frame) {
+      dsnPortClose();
       frame = el("iframe", "dsn-frame");
       frame.setAttribute("sandbox", dsnSandbox(d));
       frame.setAttribute("referrerpolicy", "no-referrer");
       frame.setAttribute("loading", "lazy");
+      frame.addEventListener("load", () => dsnFrameLoad(frame));
       frame.src = designPageUrl(dsn.sid, d.id, v.n);
       dsn.frameKey = key;
+      dsn.navigated = false;
+      dsn.quiet = false;
+      const label = el("div", "dsn-label");
+      label.id = "dsn-label";
+      const note = el("div", "dsn-note");
+      note.id = "dsn-note";
+      sk.board.replaceChildren(label, note, frame);
     }
     frame.title = t("design.frameTitle", { name: d.title || d.name, n: v.n });
-    const label = el("div", "dsn-label");
-    label.id = "dsn-label";
-    board.append(label, frame);
+    dsnNote();
   } else {
+    dsnPortClose();
     dsn.frameKey = "";
     const msg = el("div", "dsn-empty");
     const on = dsn.list ? dsn.list.on !== false : dsnOn !== false;
     if (dsn.error) msg.append(el("p", "dsn-error", t("design.failed", { error: dsn.error })));
     else if (!dsn.list) msg.append(el("p", "", t("design.loading")));
-    else if (!on) {
-      msg.append(el("p", "", t("design.offEmpty")));
-      const b = dsnBtn("btn btn-sm btn-outline", "puzzle", t("design.openSwitch"), "switch");
-      msg.append(b);
-    } else msg.append(el("p", "", t("design.empty")));
-    board.append(msg);
+    else if (!on) msg.append(el("p", "", t("design.offEmpty")), dsnBtn("btn btn-sm btn-outline", "puzzle", t("design.openSwitch"), "switch"));
+    else msg.append(el("p", "", t("design.empty")));
+    sk.board.replaceChildren(msg);
   }
-  const side = el("aside", "dsn-side");
-  side.setAttribute("aria-label", t("design.panel"));
+  sk.off.hidden = !(dsn.list && dsn.list.on === false && d);
+  sk.off.textContent = t("design.offLine");
+  // the panel: Comments / Details (a bottom sheet on a phone)
+  sk.side.setAttribute("aria-label", t("design.panel"));
   const handle = dsnBtn("dsn-handle", "", "", "sheet", t(m.sheet ? "design.sheetClose" : "design.sheetOpen"));
   handle.setAttribute("aria-expanded", String(!!m.sheet));
   const tabs = el("div", "dsn-tabs");
   tabs.setAttribute("role", "tablist");
-  const tab = el("button", "dsn-tab", t("design.tab.info"));
-  tab.type = "button";
-  tab.dataset.act = "sheet-tab";
-  tab.setAttribute("role", "tab");
-  tab.setAttribute("aria-selected", "true");
-  tabs.append(tab);
-  side.append(handle, tabs, dsnInfo(d, v));
-  stage.append(board, side);
-  if (dsn.list && dsn.list.on === false && d) stage.prepend(el("p", "dsn-off-line", t("design.offLine")));
-  // (the focus stays on the same control when only the content changes: by its data-act / data-ui-key)
-  const a = document.activeElement;
-  const keep = a && box.contains(a) && a !== box ? (a.dataset.act ? `[data-act="${a.dataset.act}"]` : a.dataset.uiKey ? `[data-ui-key="${CSS.escape(a.dataset.uiKey)}"]` : "") : "";
-  box.replaceChildren(top, tool, stage);
+  const rows = d && v ? dsnRows(d, v) : [];
+  const openN = rows.filter((r) => r.here && !r.c.resolved).length;
+  for (const [k, label] of [["comments", `${t("design.tab.comments")}${openN ? ` ${openN}` : ""}`], ["info", t("design.tab.info")]]) {
+    const b = el("button", "dsn-tab", label);
+    b.type = "button";
+    b.dataset.act = `tab-${k}`;
+    b.setAttribute("role", "tab");
+    b.setAttribute("aria-selected", String(m.tab === k));
+    tabs.append(b);
+  }
+  sk.side.replaceChildren(handle, tabs, m.tab === "info" ? dsnInfo(d, v) : dsnComments(d, v, rows));
   if (keep) { const n = box.querySelector(keep); if (n) n.focus({ preventScroll: true }); }
   dsnFrameSync();
+  dsnSyncPins();
 }
 /** A button of the canvas: its icon, text, data-act and label. */
 function dsnBtn(cls, ic, text, act, label) {
@@ -345,13 +367,260 @@ function dsnClick(e) {
   const b = e.target.closest && e.target.closest("button[data-act]");
   if (!b || !dsn) return;
   const m = dsnMemOf(dsn.sid);
-  const act = b.dataset.act;
+  const act = b.dataset.act, cid = b.dataset.cid;
   if (act === "close") dsnClose(true);
   else if (act === "bg") { dsnLight = !dsnLight; dsnWrite("piayn.design.bg", dsnLight ? "light" : "dark"); dsnRender(); }
   else if (act === "panel") { dsnPanelOff = !dsnPanelOff; dsnWrite("piayn.design.panel", dsnPanelOff ? "off" : "on"); dsnRender(); }
-  else if (act === "sheet" || act === "sheet-tab") { m.sheet = act === "sheet" ? !m.sheet : true; dsnRender(); }
+  else if (act === "sheet") { m.sheet = !m.sheet; dsnRender(); }
+  else if (act === "tab-comments" || act === "tab-info") { m.tab = act.slice(4); m.sheet = true; dsnRender(); }
   else if (act === "switch") { dsnClose(false); openExtension("design"); }
+  else if (act === "reload") { dsn.frameKey = ""; dsnRender(); }
+  else if (act === "pin") dsnPin();
+  else if (act === "draft-cancel") { dsn.draft = null; dsnRender(); }
+  else if (act === "focus") dsnPortSend({ type: "piayn-design-focus", n: Number(b.dataset.n) });
+  else if (act === "resolve" || act === "reopen") dsnPatch(cid, { resolved: act === "resolve" });
+  else if (act === "edit") { dsn.editing = cid; dsnRender(); const x = $("dsn-edit-text"); if (x) x.focus(); }
+  else if (act === "edit-save") { const x = $("dsn-edit-text"); if (x) dsnPatch(cid, { text: x.value }).then((ok) => { if (ok) { dsn.editing = null; dsnRender(); } }); }
+  else if (act === "edit-cancel") { dsn.editing = null; dsnRender(); }
+  else if (act === "delete") dsnDelete(cid);
+  else if (act === "send") dsnSend();
+  else if (act === "resolve-sent") dsnResolveSent();
+  else if (act === "ask-later") { const { d } = dsnCurrent(); m.asked = d ? designNewest(d) : 0; dsnRender(); }
 }
+
+// ---- the page's bridge (Stage 4.0c; spec §8): on the frame's first load the app makes a MessageChannel and gives the
+// page's inspector (src/design/inspector.ts) its port with a hello; it listens to that port only (never to window
+// messages), checks every message (lib.d checkDesignMessage) and takes a pick only in comment mode. A second load (the
+// page went elsewhere by itself) gets no port: "the page moved — reload". No ready within 1.5 s: the page's own CSP
+// kept the inspector from running (picking does not work there).
+const DESIGN_MODES = ["view", "comment"];
+function dsnPortClose() {
+  if (!dsn) return;
+  clearTimeout(dsn.quietTimer);
+  if (dsn.port) { try { dsn.port.close(); } catch {} }
+  dsn.port = null;
+  dsn.ready = null;
+}
+function dsnPortSend(m) { if (dsn && dsn.port) { try { dsn.port.postMessage(m); } catch {} } }
+function dsnFrameLoad(frame) {
+  if (!dsn || frame !== $("dsn-board")?.querySelector(":scope > iframe.dsn-frame")) return;
+  if (frame.__loaded) { dsn.navigated = true; dsnPortClose(); dsnNote(); return; }
+  frame.__loaded = true;
+  dsnPortClose();
+  const ch = new MessageChannel();
+  dsn.port = ch.port1;
+  ch.port1.onmessage = (e) => dsnFromPage(ch.port1, e.data);
+  frame.contentWindow.postMessage({ type: "piayn-design-hello", v: 1 }, "*", [ch.port2]);
+  dsn.quietTimer = setTimeout(() => { if (dsn && dsn.port === ch.port1 && !dsn.ready) { dsn.quiet = true; dsnNote(); } }, 1500);
+}
+function dsnFromPage(port, data) {
+  if (!dsn || dsn.port !== port) return;
+  const msg = checkDesignMessage(data);
+  if (!msg) return;
+  const m = dsnMemOf(dsn.sid);
+  if (msg.type === "piayn-design-ready") {
+    dsn.ready = msg.ids;
+    dsn.quiet = false;
+    dsnNote();
+    dsnPortSend({ type: "piayn-design-mode", mode: m.mode });
+    dsnRender();
+  } else if (msg.type === "piayn-design-picked") {
+    if (m.mode !== "comment") return;
+    const { d, v } = dsnCurrent();
+    if (!d || !v) return;
+    dsn.draft = { design: d.id, version: v.n, target: msg.target };
+    m.tab = "comments";
+    m.sheet = true;
+    dsnRender();
+    const x = $("dsn-new-text");
+    if (x) x.focus({ preventScroll: true });
+  }
+}
+function dsnSetMode(k) {
+  if (!dsn || !DESIGN_MODES.includes(k)) return;
+  const m = dsnMemOf(dsn.sid);
+  m.mode = k;
+  if (k !== "comment") dsn.draft = null;
+  dsnPortSend({ type: "piayn-design-mode", mode: k });
+  dsnRender();
+}
+/** The line over the frame: the page moved by itself, or it keeps the bridge from running. */
+function dsnNote() {
+  const n = $("dsn-note");
+  if (!n || !dsn) return;
+  if (dsn.navigated) n.replaceChildren(el("span", "", t("design.navigated")), dsnBtn("link-btn", "", t("design.reload"), "reload"));
+  else if (dsn.quiet) n.replaceChildren(el("span", "", t("design.quiet")));
+  else n.replaceChildren();
+  n.hidden = !n.firstChild;
+}
+/** The comments of the design shown, as rows (designPins: numbered, `here` on this version). */
+function dsnRows(d, v) {
+  const list = dsn && dsn.comments && dsn.comments.did === d.id ? dsn.comments.list : [];
+  return designPins(list, d.id, v.n, dsn ? dsn.ready : null);
+}
+function dsnSyncPins() {
+  if (!dsn || !dsn.port || !dsn.ready) return;
+  const { d, v } = dsnCurrent();
+  dsnPortSend(designPinMsg(d && v ? dsnRows(d, v) : []));
+}
+/** Reads the shown design's comments (the newest read wins). */
+async function dsnLoadComments() {
+  if (!dsn) return;
+  const { d } = dsnCurrent();
+  if (!d) return;
+  const sid = dsn.sid, seq = ++dsn.cseq;
+  let r;
+  try { r = await api(`${designListUrl(sid)}/${encodeURIComponent(d.id)}/comments`); } catch { return; }
+  if (!dsn || dsn.sid !== sid || dsn.cseq !== seq) return;
+  dsn.comments = { did: d.id, list: Array.isArray(r.comments) ? r.comments : [] };
+  dsnRender();
+}
+const dsnCommentUrl = (sid, did, cid) => `${designListUrl(sid)}/${encodeURIComponent(did)}/comments${cid ? `/${encodeURIComponent(cid)}` : ""}`;
+function dsnFail(err) {
+  if (err && err.message === "unauthorized" && !err.code) return;
+  notice(() => t("design.commentFailed", { error: dsnErrorText(err) }));
+}
+async function dsnPin() {
+  const x = $("dsn-new-text");
+  if (!dsn || !dsn.draft || !x) return;
+  const text = x.value.trim();
+  if (!text) { x.focus(); return; }
+  const sid = dsn.sid, dr = dsn.draft;
+  try { await api(dsnCommentUrl(sid, dr.design), { method: "POST", body: JSON.stringify({ version: dr.version, target: dr.target, text }) }); }
+  catch (err) { dsnFail(err); return; }
+  if (!dsn || dsn.sid !== sid) return;
+  dsn.draft = null;
+  await dsnLoadComments();
+}
+async function dsnPatch(cid, body) {
+  const { d } = dsnCurrent();
+  if (!d || !cid) return false;
+  try { await api(dsnCommentUrl(dsn.sid, d.id, cid), { method: "PATCH", body: JSON.stringify(body) }); }
+  catch (err) { dsnFail(err); return false; }
+  await dsnLoadComments();
+  return true;
+}
+async function dsnDelete(cid) {
+  const { d } = dsnCurrent();
+  if (!d || !cid) return;
+  const sid = dsn.sid;
+  const yes = await confirmDanger({ title: () => t("design.deleteTitle"), body: () => [["", t("design.deleteBody")]], ok: () => t("design.delete"), cancel: () => t("design.cancel") });
+  if (!yes || !dsn || dsn.sid !== sid) return;
+  try { await api(dsnCommentUrl(sid, d.id, cid), { method: "DELETE" }); } catch (err) { dsnFail(err); return; }
+  await dsnLoadComments();
+}
+/** The comments sent to Pi and not resolved, after which Pi made a newer version (the panel asks to resolve them). */
+function dsnSentBefore(d, rows) {
+  const newest = d.versions[d.versions.length - 1];
+  return newest ? rows.filter((r) => r.c.sentAt && !r.c.resolved && Number(newest.at) > Number(r.c.sentAt) && newest.origin === "pi") : [];
+}
+async function dsnResolveSent() {
+  const { d, v } = dsnCurrent();
+  if (!d || !v) return;
+  for (const r of dsnSentBefore(d, dsnRows(d, v))) {
+    try { await api(dsnCommentUrl(dsn.sid, d.id, r.c.id), { method: "PATCH", body: JSON.stringify({ resolved: true }) }); } catch (err) { dsnFail(err); break; }
+  }
+  await dsnLoadComments();
+}
+/** The Comments tab: the ask after a new version, a new comment's form, the list, Send to Pi. */
+function dsnComments(d, v, rows) {
+  const box = el("div", "dsn-comments");
+  if (!d || !v) return box;
+  const m = dsnMemOf(dsn.sid);
+  const sent = dsnSentBefore(d, rows);
+  if (sent.length && m.asked !== designNewest(d)) {
+    const ask = el("div", "dsn-ask");
+    ask.setAttribute("role", "status");
+    ask.append(el("p", "", t("design.askResolve", { count: sent.length, n: designNewest(d) })), dsnBtn("btn btn-sm btn-primary", "check", t("design.resolveSent"), "resolve-sent"), dsnBtn("btn btn-sm btn-ghost", "", t("design.later"), "ask-later"));
+    box.append(ask);
+  }
+  if (dsn.draft && dsn.draft.design === d.id && dsn.draft.version === v.n) {
+    const f = el("div", "cm cm-new");
+    f.append(el("div", "cm-h", t("design.newComment", { target: designTargetLabel(dsn.draft.target) })));
+    if (dsn.draft.target.text) f.append(el("div", "cm-tgt", `"${dsn.draft.target.text.slice(0, 80)}"`));
+    const x = el("textarea", "cm-text");
+    x.id = "dsn-new-text";
+    x.maxLength = 2000;
+    x.rows = 3;
+    x.setAttribute("aria-label", t("design.commentLabel"));
+    x.placeholder = t("design.commentPlaceholder");
+    const row = el("div", "cm-acts");
+    row.append(dsnBtn("btn btn-sm btn-primary", "", t("design.pin"), "pin"), dsnBtn("btn btn-sm btn-outline", "", t("design.cancel"), "draft-cancel"));
+    f.append(x, row);
+    box.append(f);
+  } else if (m.mode !== "comment" && !rows.length) box.append(el("p", "dsn-hint", t("design.commentHint")));
+  const list = el("div", "cm-list");
+  for (const r of rows) {
+    const c = r.c, card = el("div", `cm${c.resolved ? " done" : ""}${r.here ? "" : " other"}`);
+    const h = el("button", "cm-h");
+    h.type = "button";
+    h.dataset.act = "focus";
+    h.dataset.n = String(r.n);
+    h.disabled = !r.here;
+    const where = c.version === v.n ? `v${c.version}` : r.here ? t("design.followed", { from: c.version, n: v.n }) : t("design.onlyOn", { n: c.version });
+    h.append(el("span", "cm-num", String(r.n)), el("span", "", `${designTime(c.createdAt, Date.now())} · ${where}${c.sentAt ? ` · ${t("design.sent")}` : ""}`));
+    card.append(h, el("div", "cm-tgt", designTargetLabel(c.target) + (c.target.text ? ` "${c.target.text.slice(0, 60)}"` : "")));
+    if (dsn.editing === c.id) {
+      const x = el("textarea", "cm-text");
+      x.id = "dsn-edit-text";
+      x.maxLength = 2000;
+      x.rows = 3;
+      x.value = c.text;
+      x.setAttribute("aria-label", t("design.commentLabel"));
+      const row = el("div", "cm-acts");
+      const save = dsnBtn("btn btn-sm btn-primary", "", t("design.save"), "edit-save");
+      save.dataset.cid = c.id;
+      row.append(save, dsnBtn("btn btn-sm btn-outline", "", t("design.cancel"), "edit-cancel"));
+      card.append(x, row);
+    } else {
+      card.append(el("div", "cm-b", c.text));
+      const row = el("div", "cm-acts");
+      for (const [act, key] of [[c.resolved ? "reopen" : "resolve", c.resolved ? "design.reopen" : "design.resolve"], ["edit", "design.edit"], ["delete", "design.delete"]]) {
+        const b = dsnBtn("link-btn", "", t(key), act);
+        b.dataset.cid = c.id;
+        row.append(b);
+      }
+      card.append(row);
+    }
+    list.append(card);
+  }
+  box.append(list);
+  const open = rows.filter((r) => r.here && !r.c.resolved);
+  const foot = el("div", "dsn-foot");
+  const send = dsnBtn("btn btn-primary dsn-send", "", t("design.send", { count: open.length }), "send");
+  send.disabled = !open.length;
+  foot.append(send, el("p", "dsn-hint", t("design.sendHint")));
+  box.append(foot);
+  return box;
+}
+/**
+ * Send to Pi: the open comments on this version as one text (designSendText) put into the composer after what it holds;
+ * the person sends it. When that message is sent (hook submit, 61), the comments get their sent mark. On a phone the
+ * chat comes back.
+ */
+let dsnPending = null;
+function dsnSend() {
+  const { d, v } = dsnCurrent();
+  if (!d || !v || current !== dsn.sid) return;
+  const rows = dsnRows(d, v).filter((r) => r.here && !r.c.resolved);
+  if (!rows.length) return;
+  const body = designSendText(d, v.n, rows);
+  const before = text.value;
+  text.value = before ? `${before.replace(/\s+$/, "")}\n\n${body}` : body;
+  text.dispatchEvent(new Event("input"));
+  dsnPending = { sid: dsn.sid, did: d.id, ids: rows.map((r) => r.c.id), body };
+  if (mobile.matches) dsnClose(false);
+  text.focus({ preventScroll: true });
+  text.setSelectionRange(text.value.length, text.value.length);
+}
+function dsnSubmitted({ value }) {
+  const p = dsnPending;
+  if (!p || current !== p.sid || typeof value !== "string" || !value.includes(p.body)) return false;
+  dsnPending = null;
+  Promise.all(p.ids.map((id) => api(dsnCommentUrl(p.sid, p.did, id), { method: "PATCH", body: JSON.stringify({ sent: true }) }).catch(() => {}))).then(() => { if (dsn && dsn.sid === p.sid) dsnLoadComments(); });
+  return false;
+}
+App.on("submit", dsnSubmitted, 61);
 
 /** The header's Design pill: the switch on and the session has designs (or its canvas shows); a click opens / closes it. */
 function dsnPill() {

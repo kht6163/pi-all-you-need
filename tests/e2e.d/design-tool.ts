@@ -25,7 +25,7 @@ export default [
         expect(await page.eval(`(() => { const b = document.querySelector("#col details.tool .dsg-call"); return [b.dataset.state, b.querySelector(".dsg-status").textContent, b.querySelector(".dsg-name").textContent, b.querySelector(".dsg-open").textContent]; })()`))
           .toEqual([pass ? "pass" : "skipped", want, "plans", await tr(page, "design.card.open")]);
         await page.eval(`(() => { const d = document.querySelector("#col details.tool .dsg-call").closest("details"); d.open = true; d.querySelector(".dsg-open").click(); })()`);
-        await page.until(`document.getElementById("design") && !document.getElementById("design").hidden && new URL(document.querySelector("#design iframe.dsn-frame").src).pathname.endsWith("/h-plans/v/1/page")`, "the canvas on the design");
+        await page.until(`document.getElementById("design") && !document.getElementById("design").hidden && (document.querySelector("#design iframe.dsn-frame") || { src: "http://x/" }).src.endsWith("/h-plans/v/1/page")`, "the canvas on the design");
         expect(page.errors).toEqual([]);
       } finally {
         expect(await postFromPage(page, "/api/extensions", { id: "design", on: false })).toBe(200);

@@ -10,6 +10,7 @@
   api.registerErrors({
     design_off: "design.err.off", design_full: "design.err.full", no_such_design: "design.err.noSuch", bad_design: "design.err.bad",
     bad_design_name: "design.err.badName", not_a_frame: "design.err.notFrame", secret_in_file: "design.err.secret",
+    bad_target: "design.err.badTarget", bad_comment: "design.err.badComment", no_such_comment: "design.err.noComment",
   });
   api.registerCommand({ name: "design-open", args: true, session: true }); // its runner: App.command("design-open", …) in app.d/design.js
 
@@ -118,9 +119,96 @@
     }));
   }
 
+  // ---- the bridge (Stage 4.0c; spec §8): what the page's inspector sends, checked field by field into a new object
+  // (src/design/target.ts checkTarget is the server's copy of the target's rules); anything else: null (dropped quietly).
+  const DESIGN_KINDS = ["pid", "node", "edge", "block", "selector"];
+  const DESIGN_ID = /^[A-Za-z0-9_.:-]{1,100}$/;
+  const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g;
+  const unit = (v) => (typeof v === "number" && Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : undefined);
+  const fin = (v) => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
+  /** A comment's target from the page (or a stored comment): a new object, or null. */
+  function checkDesignTarget(o) {
+    if (!o || typeof o !== "object" || Array.isArray(o)) return null;
+    if (typeof o.kind !== "string" || !DESIGN_KINDS.includes(o.kind)) return null;
+    if (typeof o.tag !== "string" || !/^[a-z][a-z0-9-]{0,30}$/.test(o.tag)) return null;
+    const at = o.at && typeof o.at === "object" ? o.at : null;
+    const x = at ? unit(at.x) : undefined, y = at ? unit(at.y) : undefined;
+    if (x === undefined || y === undefined) return null;
+    const out = { kind: o.kind, tag: o.tag, text: typeof o.text === "string" ? o.text.replace(CONTROL, " ").slice(0, 200) : "", at: { x, y } };
+    if (o.kind === "selector") {
+      if (typeof o.selector !== "string" || !o.selector || o.selector.length > 300 || /[\u0000-\u001f\u007f]/.test(o.selector)) return null;
+      out.selector = o.selector;
+    } else {
+      if (typeof o.id !== "string" || !DESIGN_ID.test(o.id)) return null;
+      out.id = o.id;
+    }
+    return out;
+  }
+  const idList = (v) => (Array.isArray(v) && v.length <= 2000 && v.every((x) => typeof x === "string" && DESIGN_ID.test(x)) ? v.slice() : null);
+  /** A message from the page's port: ready / picked / edited, rebuilt from its known fields; null otherwise. */
+  function checkDesignMessage(d) {
+    if (!d || typeof d !== "object" || Array.isArray(d)) return null;
+    if (d.type === "piayn-design-ready") {
+      const ids = d.ids && typeof d.ids === "object" ? d.ids : null;
+      if (!ids) return null;
+      const out = {};
+      for (const k of ["pid", "node", "edge", "block"]) { const l = idList(ids[k] === undefined ? [] : ids[k]); if (!l) return null; out[k] = l; }
+      const w = d.size && fin(d.size.w), h = d.size && fin(d.size.h);
+      return { type: d.type, ids: out, size: { w: w === undefined ? 0 : w, h: h === undefined ? 0 : h } };
+    }
+    if (d.type === "piayn-design-picked") {
+      const target = checkDesignTarget(d.target), r = d.rect && typeof d.rect === "object" ? d.rect : null;
+      if (!target || !r) return null;
+      const rect = { x: fin(r.x), y: fin(r.y), w: fin(r.w), h: fin(r.h) };
+      if (Object.values(rect).some((v) => v === undefined)) return null;
+      return { type: d.type, target, rect };
+    }
+    if (d.type === "piayn-design-edited") {
+      const target = checkDesignTarget(d.target);
+      const max = target && (target.kind === "node" || target.kind === "edge") ? 200 : 2000;
+      const ok = (v) => typeof v === "string" && v.length <= max && !/[\u0000-\u0008\u000b-\u001f\u007f]/.test(v);
+      if (!target || !ok(d.before) || !ok(d.after)) return null;
+      return { type: d.type, target, before: d.before, after: d.after };
+    }
+    return null;
+  }
+  /**
+   * The design's comments as numbered pins on version `n`: every comment of design `did` (oldest first, numbered 1…, the
+   * same number on every version), `here` when it shows on this version: made on it, or made on an earlier one on an
+   * element with an id the page still has (`ids`: the rendered page's, from ready; null: not known yet, so kept). A
+   * selector's comment stays on its own version (Q5).
+   */
+  function designPins(comments, did, n, ids) {
+    const mine = (Array.isArray(comments) ? comments : []).filter((c) => c && c.design === did).sort((a, b) => Number(a.id) - Number(b.id));
+    return mine.map((c, i) => {
+      const t = c.target || {};
+      const later = Number(c.version) < Number(n) && t.kind !== "selector" && (!ids || (Array.isArray(ids[t.kind]) && ids[t.kind].includes(t.id)));
+      return { n: i + 1, c, here: Number(c.version) === Number(n) || later };
+    });
+  }
+  /** What the inspector gets for the pins of designPins' `here` rows. */
+  const designPinMsg = (rows) => ({ type: "piayn-design-pins", pins: rows.filter((r) => r.here).slice(0, 500).map((r) => ({ n: r.n, kind: r.c.target.kind, ...(r.c.target.id ? { id: r.c.target.id } : {}), ...(r.c.target.selector ? { selector: r.c.target.selector } : {}), at: r.c.target.at, resolved: !!r.c.resolved })) });
+  /** A target's short label: [id] or the tag (an element without an id). */
+  const designTargetLabel = (t) => (t && t.id ? `${t.tag} [${t.id}]` : t ? t.tag : "");
+  /**
+   * The text "Send to Pi" puts in the composer (pi-pocket followUpText): a first line that never starts with "/" or "!"
+   * (the composer would read a command), the numbered comments with their element's id ([hero-title]) and the person's
+   * text on one line, then a fenced JSON block with the targets (the page's own words go only in there), its fence
+   * longer than any run of backticks inside.
+   */
+  function designSendText(d, n, rows) {
+    const name = d && typeof d.name === "string" ? d.name : "";
+    const head = t("design.send.head", { name, n, count: rows.length }).replace(/^[/!]+/, "");
+    const lines = rows.map((r) => `${r.n}. [${r.c.target.id || r.c.target.tag}] "${String(r.c.text).replace(/\s+/g, " ").trim()}"`);
+    const json = JSON.stringify({ design: d && d.id, version: n, comments: rows.map((r) => ({ n: r.n, target: r.c.target })) }, null, 2);
+    const runs = (json.match(/`+/g) || []).map((x) => x.length);
+    const fence = "`".repeat(Math.max(3, ...runs.map((x) => x + 1)));
+    return `${head}\n${lines.join("\n")}\n\n${fence}json\n${json}\n${fence}`;
+  }
+
   Object.assign(api, {
     DESIGN_SIZES, DESIGN_SPLIT, DESIGN_SCALE_MIN, designSizeKeys, designSizeChoice, designSplit, designSplitAt, designSplitKey, designFit,
     designPageUrl, designListUrl, designNameOf, designFind, designNewest, designArchifyName, designTime, designOrigin, designCheck, designVersionLine, designOptions,
-    DESIGN_NAME_RE,
+    DESIGN_NAME_RE, checkDesignTarget, checkDesignMessage, designPins, designPinMsg, designTargetLabel, designSendText,
   });
 })(typeof window !== "undefined" ? window : globalThis);
