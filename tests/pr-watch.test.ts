@@ -743,7 +743,8 @@ describe("a look or a send that throws (Stage 3.3n; a fake task runtime)", () =>
       submissionByRequest: async () => undefined,
     };
     const rt = {
-      conversationId: 5, taskId: o.taskId ?? 9, signal: undefined, now: () => clock, sleep: async () => {},
+      conversationId: 5, taskId: o.taskId ?? 9, signal: undefined, now: () => clock,
+      sleepUntil: async (until: number, checkpoint: unknown) => { results.push({ status: "sleeping", until, checkpoint }); },
       snapshot: async () => { if (reads-- > 0) throw o.err ?? new Error(`read failed ${TOKEN}`); return structuredClone(doc); },
       commit: async (fn: (tx: any) => unknown) => { const r = await fn(tx); results.push(r); return r; },
     };
@@ -796,11 +797,11 @@ describe("a look or a send that throws (Stage 3.3n; a fake task runtime)", () =>
     r = runtime(doc, { reads: 1 });
     await expect(lookIn({ ...r.rt, signal: ac.signal })).rejects.toThrow("read failed");
     expect(doc.watches[0]!.errors).toBe(0);
-    // the failure's own commit fails too: logged, a tick's sleep, back to wait (the wait phase reads again)
+    // the failure's own commit fails too: logged, the phase ends asleep for a tick, back to wait (the wait phase reads again)
     const n = logs.length;
     r = runtime(doc, { reads: 1, docs: 1 });
     await sendIn(r.rt);
-    expect([r.results.at(-1), doc.watches[0]!.errors, doc.watches[0]!.status]).toEqual([wait, 0, "watching"]);
+    expect([r.results.at(-1), doc.watches[0]!.errors, doc.watches[0]!.status]).toEqual([{ status: "sleeping", until: clock + T.tick, checkpoint: { phase: "wait" } }, 0, "watching"]);
     expect(logs.slice(n)).toEqual(["session 5: PR watch could not record a failure: the store could not be read"]);
   });
 
@@ -1548,7 +1549,7 @@ describe("Stage 3.4k: a session's v1 document (one watch) under this version (pi
   test("its watch is the list's only entry; its task, made before the upgrade, resumes, finds it by its id and looks; written back as v2", async () => {
     const dir = join(tmp, "agent-v1");
     mkdirSync(dir, { recursive: true });
-    const V1 = defineDoc<{ watch?: any }>({ kind: "piayn.pr-watch", version: 1, scope: "conversation", history: "latest", fork: "initial", initial: () => ({}) });
+    const V1 = defineDoc<{ watch?: any }>({ kind: "piayn.pr-watch", version: 1, scope: "conversation", history: "latest", checkpointWhen: () => false, fork: "initial", initial: () => ({}) });
     const open = () => A.openAgent({
       stub: true, dbPath: join(dir, "a.sqlite"), workspace: dir, shellPath: "/bin/sh", modelId: "x", log: () => {},
       extensions: { isEnabled: (id: string) => (id === PR_WATCH_EXTENSION ? true : extensionDefaults.isEnabled(id)) },

@@ -80,6 +80,7 @@ export const TeamDoc = defineDoc<TeamState>({
   version: 1,
   scope: "conversation",
   history: "latest",
+  checkpointWhen: () => false,
   fork: "initial", // a fork of the lead has no team
   initial: () => ({ members: {}, relay: { sent: 0 } }),
 });

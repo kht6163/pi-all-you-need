@@ -133,6 +133,7 @@ export const PipDoc = defineDoc<PipState>({
   version: 1,
   scope: "conversation",
   history: "latest",
+  checkpointWhen: () => false,
   fork: "initial",
   initial: () => ({ follows: {} }),
 });

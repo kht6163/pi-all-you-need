@@ -88,6 +88,7 @@ export const PrCommentDoc = defineDoc<PrCommentDocValue>({
   version: 1,
   scope: "conversation",
   history: "latest",
+  checkpointWhen: () => false,
   fork: "initial", // a fork (or a resend's fork) starts without proposals: its inherited calls show "not this session's"
   initial: () => ({ nextId: 1, rev: 0, proposals: [] }),
 });

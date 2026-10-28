@@ -157,6 +157,7 @@ export const PrWatchDoc = defineDoc<PrWatchDocValue>({
   version: 2,
   scope: "conversation",
   history: "latest",
+  checkpointWhen: () => false,
   fork: "initial", // a fork (or a resend's fork) starts without watches: the PRs are the original session's
   initial: () => ({ watches: [] }),
   migrate: (value, fromVersion) => migratePrWatchDoc(value, fromVersion),
@@ -886,8 +887,7 @@ export function createPrWatch(deps: PrWatchDeps) {
         if (thrown(e2)) throw e2;
         if (e2 instanceof StorageRequestError) return gone();
         deps.log(`session ${cidOf(runtime)}: PR watch could not record a failure: ${why(e2)}`);
-        await runtime.sleep(runtime.now() + T.tick, context);
-        return runtime.commit(() => ({ status: "running", checkpoint: { phase: "wait" } }), context);
+        return runtime.sleepUntil(runtime.now() + T.tick, { phase: "wait" }, context);
       }
     }
   };
@@ -982,26 +982,24 @@ export function createPrWatch(deps: PrWatchDeps) {
     version: 1,
     initial: () => ({ phase: "wait" }),
     phases: {
+      // ends asleep (pi-durable 1.4's durable sleep: no invocation held, kept across a restart) until its look or a tick
       wait: async (_task, runtime, context) => {
-        for (;;) {
-          // a read that fails is not a deleted session (a throw would fault the task and leave the doc "watching"): look
-          // again a tick later; only an unknown conversation (StorageRequestError) is gone
-          let w: PrWatch | undefined, meta: any;
-          try {
-            w = await mine(runtime, context);
-            meta = await runtime.snapshot(deps.meta, runtime.conversationId, context);
-          } catch (e) {
-            if (runtime.signal?.aborted || context?.abortSignal?.aborted) throw e;
-            if (e instanceof StorageRequestError) { unlist(Number(runtime.taskId)); return runtime.commit(() => finished, context); }
-            deps.log(`session ${cidOf(runtime)}: PR watch could not read its session: ${why(e)}`);
-            await runtime.sleep(runtime.now() + T.tick, context);
-            continue;
-          }
-          if (!w || w.status !== "watching" || !meta?.createdAt || meta.deletedAt) { unlist(Number(runtime.taskId)); return runtime.commit(() => finished, context); }
-          live.set(Number(runtime.taskId), cidOf(runtime));
-          if (runtime.now() >= w.next) return runtime.commit(() => ({ status: "running", checkpoint: { phase: "look" } }), context);
-          await runtime.sleep(Math.min(w.next, runtime.now() + T.tick), context);
+        // a read that fails is not a deleted session (a throw would fault the task and leave the doc "watching"): look
+        // again a tick later; only an unknown conversation (StorageRequestError) is gone
+        let w: PrWatch | undefined, meta: any;
+        try {
+          w = await mine(runtime, context);
+          meta = await runtime.snapshot(deps.meta, runtime.conversationId, context);
+        } catch (e) {
+          if (runtime.signal?.aborted || context?.abortSignal?.aborted) throw e;
+          if (e instanceof StorageRequestError) { unlist(Number(runtime.taskId)); return runtime.commit(() => finished, context); }
+          deps.log(`session ${cidOf(runtime)}: PR watch could not read its session: ${why(e)}`);
+          return runtime.sleepUntil(runtime.now() + T.tick, { phase: "wait" }, context);
         }
+        if (!w || w.status !== "watching" || !meta?.createdAt || meta.deletedAt) { unlist(Number(runtime.taskId)); return runtime.commit(() => finished, context); }
+        live.set(Number(runtime.taskId), cidOf(runtime));
+        if (runtime.now() >= w.next) return runtime.commit(() => ({ status: "running", checkpoint: { phase: "look" } }), context);
+        return runtime.sleepUntil(Math.min(w.next, runtime.now() + T.tick), { phase: "wait" }, context);
       },
       look: (_task, runtime, context) => guarded(runtime, context, () => look(runtime, context)),
       send: (t, runtime, context) => {

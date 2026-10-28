@@ -45,6 +45,7 @@ export const ScheduleDoc = defineDoc<{ items: Record<string, ScheduleItem>; next
   version: 1,
   scope: "conversation",
   history: "latest",
+  checkpointWhen: () => false,
   fork: "initial",
   initial: () => ({ items: {}, nextId: 1 }),
 });
@@ -129,13 +130,12 @@ export function createScheduleTask(deps: ScheduleTaskDeps) {
     version: 1,
     initial: () => ({ phase: "wait" }),
     phases: {
+      // ends asleep (pi-durable 1.4's durable sleep: no invocation held, kept across a restart) until its time or a tick
       wait: async (task, runtime, context) => {
-        for (;;) {
-          const item = await stored(runtime, task.input.scheduleId, context);
-          if (item === undefined) return runtime.commit(() => finished, context);
-          if (runtime.now() >= item.next) return runtime.commit(() => ({ status: "running", checkpoint: { phase: "send" } }), context);
-          await runtime.sleep(Math.min(item.next, runtime.now() + tick), context);
-        }
+        const item = await stored(runtime, task.input.scheduleId, context);
+        if (item === undefined) return runtime.commit(() => finished, context);
+        if (runtime.now() >= item.next) return runtime.commit(() => ({ status: "running", checkpoint: { phase: "send" } }), context);
+        return runtime.sleepUntil(Math.min(item.next, runtime.now() + tick), { phase: "wait" }, context);
       },
       send: async (task, runtime, context) => {
         const id = task.input.scheduleId;

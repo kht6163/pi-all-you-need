@@ -93,6 +93,7 @@ export const SubagentsDoc = defineDoc<SubagentsState>({
   version: 1,
   scope: "conversation",
   history: "latest",
+  checkpointWhen: () => false,
   fork: "initial", // a fork of the parent starts with no children
   initial: () => ({ agents: {} }),
 });

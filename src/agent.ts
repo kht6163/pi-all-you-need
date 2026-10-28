@@ -142,6 +142,7 @@ export const SessionMeta = defineDoc<{ title: string; createdAt: number; updated
   version: 1,
   scope: "conversation",
   history: "latest",
+  checkpointWhen: () => false,
   fork: "initial",
   initial: () => ({ title: "", createdAt: 0, updatedAt: 0 }),
 });
