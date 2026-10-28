@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { writeFileAtomic } from "./home.ts";
 import { resolveThinking, THINKING_LEVELS_ALL } from "./registry.ts";
 import { maskAll, MIN_SECRET_LENGTH, registerSecret } from "./mask.ts";
-import { isCodeMode, isToolMode, type CodeMode } from "./codemode.ts";
+import { DEFAULT_CODE_MODE, isCodeMode, isToolMode, type CodeMode } from "./codemode.ts";
 import {
   buildCliproxyProvider, DEFAULT_MODEL_ID, envRefName, PROVIDER_ID, readProviderIfPresent, readStoredKey, STORED_KEY_REF,
   StoredKeyMismatch, StoredKeyMissing, thinkingWarning, validateModelsConfig, type RawProvider,
@@ -199,8 +199,8 @@ export function mapCatalog(plain: any, rich: any, base: string, apiKeyRef: strin
 
 /** The saved default model. thinkingLevel: the level chosen with it (undefined: the server's --thinking). */
 export type DefaultModel = { provider: string; modelId: string; thinkingLevel?: string };
-// codeMode: Settings -> Models' code mode (codemode.ts CODE_MODES); absent or invalid = "off". An older binary drops it
-// on its next write (a downgrade resets it to off).
+// codeMode: Settings -> Models' code mode (codemode.ts CODE_MODES); absent or invalid = DEFAULT_CODE_MODE "on" (Stage 3.9w2, D186; before,
+// "off"), so a chosen "off" is stored. An older binary reads a stored mode as it is and an absent one as off.
 // autoTitles: Settings -> Models' model-written session titles (Stage 2.5r, titles.ts); only `true` is stored (absent = off).
 // favorites: the starred models of every model menu (Stage 2.5s), "provider/modelId" keys; only a non-empty list is stored.
 // subagentModels: the models subagents and team members may run on besides their session's own (Stage 3.4r, D111),
@@ -323,7 +323,7 @@ export class ProviderStore {
         modelCount: typeof s?.modelCount === "number" ? s.modelCount : undefined,
         metadata: s?.metadata === "rich" || s?.metadata === "basic" ? s.metadata : undefined,
         // every write spreads readSettings(): a field not parsed here would be dropped by the next model refresh
-        ...(isCodeMode(s?.codeMode) && s.codeMode !== "off" ? { codeMode: s.codeMode } : {}),
+        ...(isCodeMode(s?.codeMode) && s.codeMode !== DEFAULT_CODE_MODE ? { codeMode: s.codeMode } : {}),
         ...(s?.autoTitles === true ? { autoTitles: true as const } : {}),
         ...(favorites.length ? { favorites } : {}),
         ...(subagentModels.length ? { subagentModels } : {}),
@@ -605,15 +605,15 @@ export class ProviderStore {
     return { default: this.defaultInfo() };
   }
 
-  /** The code mode in effect: the --code-mode pin, else the saved one, else "off". */
-  codeMode(): CodeMode { return this.opts.codeModePinned ?? this.settings.codeMode ?? "off"; }
+  /** The code mode in effect: the --code-mode pin, else the saved one, else DEFAULT_CODE_MODE ("on"). */
+  codeMode(): CodeMode { return this.opts.codeModePinned ?? this.settings.codeMode ?? DEFAULT_CODE_MODE; }
   get codeModePinned(): boolean { return !!this.opts.codeModePinned; }
   /** Settings -> Models' code mode (POST /api/settings/codemode). Errors: bad_code_mode 400, code_mode_pinned 409, fs 500. */
   setCodeMode(mode: unknown): CodeMode {
     if (!isCodeMode(mode)) throw new ProviderError("bad_code_mode", 400, "unknown code mode");
     if (this.opts.codeModePinned) throw new ProviderError("code_mode_pinned", 409, `the code mode is set by --code-mode / PIAYN_CODE_MODE (${this.opts.codeModePinned})`);
     const { codeMode: _old, ...rest } = this.readSettings();
-    this.settings = { ...rest, ...(mode !== "off" ? { codeMode: mode } : {}) };
+    this.settings = { ...rest, ...(mode !== DEFAULT_CODE_MODE ? { codeMode: mode } : {}) };
     this.saveSettingsOrThrow();
     this.opts.log(`code mode: ${mode}`);
     return this.codeMode();

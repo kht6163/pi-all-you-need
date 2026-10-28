@@ -207,8 +207,8 @@ describe("the setting (provider.json autoTitles)", () => {
     expect(st.setAutoTitles(true)).toBe(true);
     const file = () => JSON.parse(readFileSync(join(dir, "data", "provider.json"), "utf8"));
     expect(file().autoTitles).toBe(true);
-    st.setCodeMode("on"); // another setting's write keeps it
-    expect([file().autoTitles, file().codeMode]).toEqual([true, "on"]);
+    st.setCodeMode("only"); // another setting's write keeps it
+    expect([file().autoTitles, file().codeMode]).toEqual([true, "only"]);
     st.load();
     expect(st.autoTitles()).toBe(true);
     expect(st.setAutoTitles(false)).toBe(false);

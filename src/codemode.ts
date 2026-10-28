@@ -14,13 +14,15 @@ import { containsKnownSecretDeep, maskExec, maskExecDeep } from "./mask.ts";
 export { CODEMODE_TOOL_NAME };
 /**
  * The setting (Settings -> Models, data/provider.json "codeMode", --code-mode / PIAYN_CODE_MODE):
- * - off: the model calls read / write / edit / bash directly (the default);
- * - on: it may also call `codemode` (a script that calls those tools);
+ * - off: the model calls read / write / edit / bash directly;
+ * - on: it may also call `codemode` (a script that calls those tools) — the default since Stage 3.9w2 (D186; before, off);
  * - only: it is offered only `codemode`; scripts still call the four tools;
  * - auto: per model, from the catalog's tool_mode (resolveCodeMode).
  */
 export const CODE_MODES = ["off", "on", "only", "auto"] as const;
 export type CodeMode = (typeof CODE_MODES)[number];
+/** The setting when none is saved (Stage 3.9w2, D186: long work fits in one script; before, "off"). */
+export const DEFAULT_CODE_MODE: CodeMode = "on";
 /** What a session actually runs with (auto resolved). */
 export type EffectiveCodeMode = "off" | "on" | "only";
 export const isCodeMode = (v: unknown): v is CodeMode => typeof v === "string" && (CODE_MODES as readonly string[]).includes(v);
@@ -44,8 +46,11 @@ export function resolveCodeMode(setting: unknown, model?: { toolMode?: unknown }
 export const MAX_NESTED_CALLS = 200;
 
 export type CodemodeRuntime = ReturnType<typeof createCodemodeRuntime>;
-/** Default wall-clock cap of one script, counted from its first start (a resume keeps the same deadline). */
-export const CODEMODE_TIMEOUT_MS = 10 * 60_000;
+/**
+ * Default wall-clock cap of one script, counted from its first start (a resume keeps the same deadline). Stage 3.9w2
+ * (D186): 30 minutes, so a script can wait on a bash call at its longest (bash-tool.ts BASH_MAX_TIMEOUT_SEC).
+ */
+export const CODEMODE_TIMEOUT_MS = 30 * 60_000;
 /** The error a nested call with a known secret in its arguments gets (the same text as the beforeTool refusal). */
 export const SECRET_REFUSAL = "refused: arguments contain a secret value";
 const refusedResult = () => ({ output: [], isError: true, diagnostics: [{ severity: "error", code: "blocked", message: `Tool call blocked: ${SECRET_REFUSAL}` }] });

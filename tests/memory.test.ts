@@ -235,12 +235,12 @@ describe("over HTTP (stub server)", () => {
     return (await waitReply(c, id, want)).text;
   };
   const section = (id: string) => ask(id, "STUB_SECTION:memory", "memory=");
-  /** The offered tools' names (STUB_TOOLS), piayn's four among them in order, code mode off. Stage 3.3c: this file checks
+  /** The offered tools' names (STUB_TOOLS), piayn's four among them in order, code mode on (the default since Stage 3.9w2). Stage 3.3c: this file checks
    * remember's place (after the four) and absence, never the exact list: other features' tools (subagent, ...) may come
    * between or after. */
   const offered = async (id: string) => {
     const t = stubTools(await ask(id, "STUB_TOOLS", "tools="));
-    expect([missingFrom(t.names, ["read", "write", "edit", "bash"]), t.codemode]).toEqual([[], false]);
+    expect([missingFrom(t.names, ["read", "write", "edit", "bash"]), t.codemode]).toEqual([[], true]);
     return t.names;
   };
   const WITH_REMEMBER = ["read", "write", "edit", "bash", "remember"];

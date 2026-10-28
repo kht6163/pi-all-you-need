@@ -1188,7 +1188,7 @@ export async function openAgent(opts: AgentOptions) {
     const d = defaultFor(meta?.createdAt ? projectOf(meta, opts.legacyProject?.()) : undefined);
     return d.model ? { model: d.model, thinkingLevel: d.thinkingLevel } : {};
   };
-  /** The code mode setting in effect (--code-mode pin, the saved one, else off). */
+  /** The code mode setting in effect (--code-mode pin, the saved one, else DEFAULT_CODE_MODE "on"; without a provider store (tests, embedding) off). */
   const codeModeSetting = (): CodeMode => (typeof opts.codeMode === "function" ? opts.codeMode() : opts.codeMode) ?? opts.provider?.codeMode() ?? "off";
   /** The mode a request to `ref` runs with (auto: from the model's toolMode). */
   const codeModeFor = (ref: ModelRef | undefined): EffectiveCodeMode => {

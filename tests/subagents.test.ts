@@ -71,7 +71,7 @@ async function askTools(id: string): Promise<string[]> {
   const before = toolAnswers(await state(id)).length;
   await send(id, "STUB_TOOLS");
   const t = stubTools(await until(id, (st) => !st.busy && toolAnswers(st).length > before && toolAnswers(st).at(-1)));
-  expect([missingFrom(t.names, BASE_TOOLS), t.codemode]).toEqual([[], false]);
+  expect([missingFrom(t.names, BASE_TOOLS), t.codemode]).toEqual([[], true]); // code mode on: the default (Stage 3.9w2)
   return t.names;
 }
 /** Runs one subagent tool call in `parent` and returns its tool card once done. */
@@ -207,7 +207,7 @@ describe("over HTTP (stub server)", () => {
     const head = "[subagent nested answered, no reply needed] ";
     expect(reports(st)[0].text.startsWith(head)).toBe(true);
     const offered = stubTools(reports(st)[0].text.slice(head.length));
-    expect([missingFrom(offered.names, BASE_TOOLS), offered.names.includes("subagent"), offered.codemode]).toEqual([[], false, false]);
+    expect([missingFrom(offered.names, BASE_TOOLS), offered.names.includes("subagent"), offered.codemode]).toEqual([[], false, true]); // code mode on: the default (Stage 3.9w2)
     // the user typing in the child: still no tool (its model is kept too)
     expect(await askTools(child)).not.toContain("subagent");
     await send(child, toolMsg(spawnArgs("deeper", "x")));

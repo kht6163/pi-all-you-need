@@ -99,7 +99,7 @@ describe("code mode setting (provider.json codeMode, tool_mode, /api/settings/co
       const reg = createModels();
       st.attach(reg as any);
       await st.save({ baseUrl: `http://127.0.0.1:${srv.port}`, apiKey: "dummy-cliproxy-key-codemode-0123456789" });
-      expect(st.codeMode()).toBe("off");
+      expect(st.codeMode()).toBe("on"); // Stage 3.9w2 (D186): on when none is saved
       const code = (f: () => unknown) => { try { f(); return "ok"; } catch (e: any) { return `${e.code}/${e.status}`; } };
       expect(code(() => st.setCodeMode("sometimes"))).toBe("bad_code_mode/400");
       expect(st.setCodeMode("only")).toBe("only");
@@ -108,12 +108,15 @@ describe("code mode setting (provider.json codeMode, tool_mode, /api/settings/co
       expect([file.codeMode, file.v, mode(join(dir, "data", "provider.json"))]).toEqual(["only", 1, "600"]);
       expect((reg as any).getModel("cliproxyapi", "a")?.toolMode).toBe("code_mode_only");
       expect(st.publicStatus().models.map((x: any) => x.toolMode)).toEqual(["code_mode_only", "code_mode", undefined]);
-      // off is stored as absent; a junk value reads as off
-      st.setCodeMode("off");
+      // Stage 3.9w2 (D186): the default (on) is stored as absent, off is stored; a junk value reads as the default
+      st.setCodeMode("on");
       expect("codeMode" in JSON.parse(readFileSync(join(dir, "data", "provider.json"), "utf8"))).toBe(false);
-      writeFileSync(join(dir, "data", "provider.json"), JSON.stringify({ ...file, codeMode: "always" }));
+      expect([st.setCodeMode("off"), JSON.parse(readFileSync(join(dir, "data", "provider.json"), "utf8")).codeMode]).toEqual(["off", "off"]);
       st.load();
       expect(st.codeMode()).toBe("off");
+      writeFileSync(join(dir, "data", "provider.json"), JSON.stringify({ ...file, codeMode: "always" }));
+      st.load();
+      expect(st.codeMode()).toBe("on");
       // a --code-mode pin wins and refuses changes
       const pinned = new ProviderStore({ dataDir: join(dir, "data"), modelsJson: join(dir, "models.json"), log: () => {}, managedExternally: false, codeModePinned: "on" });
       pinned.load();
@@ -126,8 +129,8 @@ describe("code mode setting (provider.json codeMode, tool_mode, /api/settings/co
     let s = await startServer({ home: h, seedProject: true, env: SERVER_ENV });
     try {
       let c = client(s.base);
-      expect((await c.get("/api/models")).j).toMatchObject({ codeMode: "off", codeModePinned: false });
-      expect(await c.post("/api/settings/codemode", { mode: "on" })).toEqual({ status: 200, j: { ok: true, codeMode: "on" } });
+      expect((await c.get("/api/models")).j).toMatchObject({ codeMode: "on", codeModePinned: false });
+      expect(await c.post("/api/settings/codemode", { mode: "off" })).toEqual({ status: 200, j: { ok: true, codeMode: "off" } });
       expect((await c.post("/api/settings/codemode", { mode: "always" })).j).toMatchObject({ code: "bad_code_mode" });
       expect((await c.post("/api/settings/codemode", {})).status).toBe(400);
       expect((await c.post("/api/settings/codemode", { mode: "on", pad: "x".repeat(300) })).status).toBe(413);
@@ -135,13 +138,13 @@ describe("code mode setting (provider.json codeMode, tool_mode, /api/settings/co
       expect((await c.post("/api/settings/codemode", { mode: "on" }, { ...J })).status).toBe(403); // no Origin
       expect((await c.get("/api/settings/codemode")).status).toBe(405);
       await s.stop();
-      expect(JSON.parse(readFileSync(join(h, "data", "provider.json"), "utf8")).codeMode).toBe("on");
+      expect(JSON.parse(readFileSync(join(h, "data", "provider.json"), "utf8")).codeMode).toBe("off");
       s = await startServer({ home: h, seedProject: true, env: SERVER_ENV });
       c = client(s.base);
-      expect((await c.get("/api/models")).j.codeMode).toBe("on");
+      expect((await c.get("/api/models")).j.codeMode).toBe("off");
       // a session's next message runs with it (GET /api/sessions/:id/model)
       const id = (await c.post("/api/sessions", PJ)).j.id;
-      expect((await c.get(`/api/sessions/${id}/model`)).j.codeMode).toBe("on");
+      expect((await c.get(`/api/sessions/${id}/model`)).j.codeMode).toBe("off");
       await s.stop();
       s = await startServer({ home: h, seedProject: true, env: SERVER_ENV, args: ["--code-mode", "only"] });
       c = client(s.base);

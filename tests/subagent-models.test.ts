@@ -78,11 +78,11 @@ describe("GET / POST /api/settings/subagent-models", () => {
     const c = client(srv.base);
     expect((await c.post(PATH, { model: KEY, on: true })).j.subagentModels).toEqual([KEY]);
     expect((await c.post("/api/settings/favorites", { model: KEY, on: true })).status).toBe(200);
-    expect((await c.post("/api/settings/codemode", { mode: "on" })).status).toBe(200);
+    expect((await c.post("/api/settings/codemode", { mode: "only" })).status).toBe(200);
     expect((await c.post("/api/models/default", { provider: "piayn-stub", modelId: "stub" })).status).toBe(200);
     expect((await c.get(PATH)).j.subagentModels).toEqual([KEY]);
     const disk = JSON.parse(readFileSync(join(tmp, "home", "data", "provider.json"), "utf8"));
-    expect([disk.subagentModels, disk.favorites, disk.codeMode]).toEqual([[KEY], [KEY], "on"]);
+    expect([disk.subagentModels, disk.favorites, disk.codeMode]).toEqual([[KEY], [KEY], "only"]);
     expect((await c.post(PATH, { subagentModels: [] })).status).toBe(200);
   });
 

@@ -11,10 +11,19 @@ import { createBashTool } from "@earendil-works/pi-durable/tools";
 import { StreamMasker } from "./mask.ts";
 import { toolEnv } from "./sandbox.ts";
 
-export type SafeBashOptions = { maxTimeoutSec?: number; maxBytes?: number; maxLines?: number; spillDir?: string };
+/**
+ * Timeouts (Stage 3.9w2, D186): a call without `timeout` gets BASH_DEFAULT_TIMEOUT_SEC; the model may pass a longer one
+ * for a long build or test run, up to BASH_MAX_TIMEOUT_SEC (a server or watcher belongs in the background tool).
+ */
+export const BASH_DEFAULT_TIMEOUT_SEC = 120;
+export const BASH_MAX_TIMEOUT_SEC = 1800;
+/** The timeout one call runs with: the model's `timeout` when it is a positive number, else the default; never over the cap. */
+export const bashTimeout = (asked: unknown, def: number, max: number): number => Math.min(typeof asked === "number" && asked > 0 ? asked : def, max);
+export type SafeBashOptions = { defaultTimeoutSec?: number; maxTimeoutSec?: number; maxBytes?: number; maxLines?: number; spillDir?: string };
 
 export function createSafeBashTool(opts: SafeBashOptions) {
-  const maxTimeout = opts.maxTimeoutSec ?? 120;
+  const maxTimeout = opts.maxTimeoutSec ?? BASH_MAX_TIMEOUT_SEC;
+  const defaultTimeout = Math.min(opts.defaultTimeoutSec ?? BASH_DEFAULT_TIMEOUT_SEC, maxTimeout);
   const base = createBashTool({
     // cwd stays pi-durable's (the env's cwd: the project root); HOME is the sandbox's (createConfinedEnv piaynHome)
     prepare: (execution, api: any) => {
@@ -26,10 +35,10 @@ export function createSafeBashTool(opts: SafeBashOptions) {
   });
   return {
     ...base,
-    description: `${base.description.replace(/ If truncated, full output is saved to a temp file\./, "")} Runs in a sandbox that only sees the project folder; timeout is capped at ${maxTimeout}s.`,
+    description: `${base.description.replace(/ If truncated, full output is saved to a temp file\./, "")} Runs in a sandbox that only sees the project folder. The timeout is ${defaultTimeout}s unless you pass \`timeout\` (seconds): give a long build, install or test run the time it needs, up to ${maxTimeout}s. Start servers, watchers and anything that should keep running with the background tool instead.`,
     outputLimits: { ...(base as any).outputLimits, retain: "tail", maxBytes: opts.maxBytes ?? 16 * 1024, maxLines: opts.maxLines ?? 400 },
     execute: async (args: any, api: any, context: any) => {
-      const timeout = Math.min(typeof args.timeout === "number" && args.timeout > 0 ? args.timeout : maxTimeout, maxTimeout);
+      const timeout = bashTimeout(args.timeout, defaultTimeout, maxTimeout);
       let skipped = 0;
       const masker = new StreamMasker((text) => {
         const s = skipped;
