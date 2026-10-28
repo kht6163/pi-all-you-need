@@ -29,7 +29,14 @@
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import { isContextOverflow } from "@earendil-works/pi-ai/utils/overflow";
-import { classify, type Classified, responseFacts, type ResponseFacts, type Scope, type Source } from "./limits.ts";
+//
+// (Stage 3.9u2, D188) Every failed response the gate reads as a limit, or as another failure with status 429 / 503 / 529
+// or limit-like words, is one observation: a server log line and the last SEEN_MAX in memory and limits.json (`seen`:
+// provider, model, adapter, status, the limit HEADER NAMES with the parsed reset / retry times, the decision and why in
+// fixed words; never another header value, never the request or the provider's text). And the owner may arm a
+// simulated limit (`simulate`, PIAYN_LIMIT_SIMULATE or POST /api/limits/simulate): the next request (of one session, or
+// any) is not sent; it fails with a response shaped as the provider's (`simulatedResponse`), so the whole path runs.
+import { classify, type Classified, resetHeaderAt, limitLike, responseFacts, type ResponseFacts, type Scope, type Source } from "./limits.ts";
 
 /** The handle id prefix of a limit wait (a pi-ai DeferredHandle's `id`): every other deferred handle is a provider's. */
 export const LIMIT_HANDLE = "piayn-limit:";
@@ -86,6 +93,116 @@ export const DEFAULT_TUNING: LimitTuning = {
 
 /** What kind of limit, for the words the browser shows (never the provider's own text). */
 export type LimitWhat = "usage" | "rate" | "overload";
+
+/** One failed response the gate looked at (Stage 3.9u2, D188): numbers, header names and fixed words only. */
+export type LimitSeen = {
+  at: number;
+  provider: string;
+  modelId: string;
+  /** The adapter (pi-ai api). */
+  api: string;
+  /** undefined: no response was seen (an adapter that takes no fetch, or a failure before one). */
+  status?: number;
+  /** The limit headers the response had, by name (sorted). */
+  headers: string[];
+  /** The reset / retry headers among them, with the moment each names. */
+  resets: { name: string; at: number }[];
+  decision: "wait" | "fail";
+  /** wait: when the next request goes. */
+  until?: number;
+  /** The reset the provider gave, when it gave one. */
+  resetAt?: number;
+  what?: LimitWhat;
+  scope?: Scope;
+  /** Why, in piayn's fixed words. */
+  why: string;
+  /** A simulated limit (its kind): the provider was not asked. */
+  simulated?: SimKind;
+};
+/** How many observations are kept. */
+export const SEEN_MAX = 10;
+
+/** The simulated limits the owner may arm: a provider's response as the gate would see it. */
+export const SIM_KINDS = ["rate", "5h", "7d", "codex", "overloaded"] as const;
+export type SimKind = (typeof SIM_KINDS)[number];
+export const SIM_DEFAULT_SECONDS = 30;
+const SIM_MAX_SECONDS = 7 * 86_400;
+const SIM_MAX_ARMED = 10;
+/** An armed simulated limit (memory only: a restart forgets it; PIAYN_LIMIT_SIMULATE arms again). */
+export type Sim = { kind: SimKind; seconds: number; conv?: string; armedAt: number };
+
+/**
+ * The response a simulated limit fails with, shaped as the provider sends it and as pi-ai's adapter leaves it (the error
+ * text; the status and headers the recording fetch / onResponse see), `seconds` from `now` to its reset:
+ * - rate: Anthropic API 429 rate_limit_error, retry-after and the anthropic-ratelimit-requests/tokens/input-tokens/
+ *   output-tokens -limit/-remaining/-reset (RFC 3339) headers (the model's rate limit).
+ * - 5h / 7d: a Claude subscription 429 with the anthropic-ratelimit-unified-* headers (epoch seconds), the 5-hour window
+ *   (the sign-in waits) or the 7-day one (fails at once: a limit of days).
+ * - codex: a ChatGPT sign-in's usage_limit_reached as pi-ai's openai-codex-responses words it ("Try again in ~N min."),
+ *   with the x-codex-primary-* (full) and -secondary-* headers.
+ * - overloaded: Anthropic 529 overloaded_error, no reset time (backoff; `seconds` is not used).
+ */
+export function simulatedResponse(kind: SimKind, seconds: number, now: number): { status: number; headers: Record<string, string>; text: string } {
+  const at = now + seconds * 1000;
+  const iso = (t: number) => new Date(t).toISOString().replace(/\.\d{3}Z$/, "Z");
+  const epoch = (t: number) => String(Math.ceil(t / 1000));
+  const anthropic = (type: string, msg: string, status: number) => `${status} ${JSON.stringify({ type: "error", error: { type, message: msg }, request_id: "req_piayn_simulated" })}`;
+  if (kind === "rate") {
+    const soon = iso(now + Math.min(seconds, 10) * 1000);
+    return {
+      status: 429,
+      headers: {
+        "retry-after": String(seconds), "x-should-retry": "true",
+        "anthropic-ratelimit-requests-limit": "50", "anthropic-ratelimit-requests-remaining": "0", "anthropic-ratelimit-requests-reset": iso(at),
+        "anthropic-ratelimit-tokens-limit": "50000", "anthropic-ratelimit-tokens-remaining": "48000", "anthropic-ratelimit-tokens-reset": soon,
+        "anthropic-ratelimit-input-tokens-limit": "40000", "anthropic-ratelimit-input-tokens-remaining": "39000", "anthropic-ratelimit-input-tokens-reset": soon,
+        "anthropic-ratelimit-output-tokens-limit": "10000", "anthropic-ratelimit-output-tokens-remaining": "9000", "anthropic-ratelimit-output-tokens-reset": soon,
+      },
+      text: anthropic("rate_limit_error", "This request would exceed the rate limit for your organization of 50 requests per minute. For details, refer to: https://docs.claude.com/en/api/rate-limits.", 429),
+    };
+  }
+  if (kind === "5h" || kind === "7d") {
+    const week = kind === "7d";
+    const later = epoch(now + 4 * 86_400_000);
+    return {
+      status: 429,
+      headers: {
+        "anthropic-ratelimit-unified-status": "rejected", "anthropic-ratelimit-unified-reset": epoch(at),
+        "anthropic-ratelimit-unified-representative-claim": week ? "seven_day" : "five_hour",
+        "anthropic-ratelimit-unified-5h-status": week ? "allowed" : "rejected", "anthropic-ratelimit-unified-5h-reset": week ? epoch(now + 3_600_000) : epoch(at), "anthropic-ratelimit-unified-5h-utilization": week ? "0.4" : "1.0",
+        "anthropic-ratelimit-unified-7d-status": week ? "rejected" : "allowed", "anthropic-ratelimit-unified-7d-reset": week ? epoch(at) : later, "anthropic-ratelimit-unified-7d-utilization": week ? "1.0" : "0.6",
+      },
+      text: anthropic("rate_limit_error", "This request would exceed your account's rate limit. Please try again later.", 429),
+    };
+  }
+  if (kind === "codex") {
+    return {
+      status: 429,
+      headers: {
+        "x-codex-primary-used-percent": "100", "x-codex-primary-window-minutes": "300", "x-codex-primary-reset-after-seconds": String(seconds), "x-codex-primary-reset-at": epoch(at),
+        "x-codex-secondary-used-percent": "35", "x-codex-secondary-window-minutes": "10080", "x-codex-secondary-reset-after-seconds": String(4 * 86_400),
+      },
+      text: `You have hit your ChatGPT usage limit (plus plan). Try again in ~${Math.max(0, Math.round(seconds / 60))} min.`,
+    };
+  }
+  return { status: 529, headers: { "x-should-retry": "true" }, text: anthropic("overloaded_error", "Overloaded", 529) };
+}
+
+/**
+ * PIAYN_LIMIT_SIMULATE: `<kind>[:<seconds>][@<session>]`, comma-separated ("rate:30,codex:60@12"). Unknown or broken
+ * entries are left out (and named in `bad`).
+ */
+export function parseSimulate(text: string | undefined): { sims: { kind: SimKind; seconds: number; conv?: string }[]; bad: string[] } {
+  const sims: { kind: SimKind; seconds: number; conv?: string }[] = [], bad: string[] = [];
+  for (const raw of String(text ?? "").split(",").map((x) => x.trim()).filter(Boolean)) {
+    const m = /^([a-z0-9]+)(?::(\d{1,7}))?(?:@(\d{1,15}))?$/i.exec(raw);
+    const kind = m?.[1]?.toLowerCase() as SimKind | undefined;
+    const seconds = m?.[2] === undefined ? SIM_DEFAULT_SECONDS : Number(m[2]);
+    if (!m || !(SIM_KINDS as readonly string[]).includes(kind!) || seconds < 1 || seconds > SIM_MAX_SECONDS) { bad.push(raw.slice(0, 40)); continue; }
+    sims.push({ kind: kind!, seconds, ...(m[3] === undefined ? {} : { conv: String(Number(m[3])) }) });
+  }
+  return { sims, bad };
+}
 
 /** What a session's waiting line shows (GET /state `limit`, the `limit` event). Numbers and fixed words only. */
 export type WaitView = {
@@ -199,6 +316,17 @@ function describe(gate: { provider: string; what: LimitWhat }): string {
   return gate.what === "usage" ? `${name}'s usage limit` : gate.what === "overload" ? `${name} is overloaded` : `${name}'s rate limit`;
 }
 
+/** A failure the gate did not wait for is still observed with one of these statuses. */
+const SEEN_STATUS = new Set([429, 503, 529]);
+/** Why a limit is waited for, in fixed words: what it is, whose, and where its time came from. */
+function waitWhy(gate: { provider: string; what: LimitWhat }, verdict: Extract<Classified, { type: "limit" }>): string {
+  const whose = verdict.scope === "account" ? "the whole sign-in" : "the model";
+  const how = verdict.resetAt !== undefined
+    ? `reset from the ${verdict.source === "header" ? "response headers" : verdict.source === "body" ? "error's body fields" : "error text"}`
+    : verdict.subscription ? "no reset time: a usage limit, tried again every few minutes" : "no reset time: backing off";
+  return `${describe(gate)} (${whose}), ${how}`;
+}
+
 /** A span as people read it: `2 h 10 min`, `45 s`. */
 export function span(ms: number): string {
   if (!Number.isFinite(ms) || ms > 1e12) return "a very long time";
@@ -248,6 +376,10 @@ export class LimitGate {
   readonly #gates = new Map<string, Gate>();
   readonly #waiters = new Map<string, Waiter>();
   readonly #held = new Map<string, Held>();
+  /** The last SEEN_MAX observations, newest last. */
+  #observed: LimitSeen[] = [];
+  /** The armed simulated limits, oldest first. */
+  readonly #sims: Sim[] = [];
   #hours = DEFAULT_LIMIT_HOURS;
   #seq = 0;
 
@@ -321,6 +453,76 @@ export class LimitGate {
   }
   /** Stop every timer (shutdown). */
   close(): void { for (const g of this.#gates.values()) clearTimeout(g.timer); }
+
+  /** The failed responses the gate looked at, newest first (Stage 3.9u2). */
+  seen(): LimitSeen[] { return this.#observed.map((s) => ({ ...s, headers: [...s.headers], resets: s.resets.map((r) => ({ ...r })) })).reverse(); }
+  /** The armed simulated limits, the next to fire first. */
+  simulations(): Sim[] { return this.#sims.map((s) => ({ ...s })); }
+  /**
+   * Arm a simulated limit: the next request (of session `conv`, or any) that the gate sends is not sent; it fails with
+   * `simulatedResponse(kind, seconds)`. One-shot; fires only while waiting is on (hours above 0).
+   */
+  simulate(kind: SimKind, o: { seconds?: number; conv?: string } = {}): Sim {
+    if (!(SIM_KINDS as readonly string[]).includes(kind)) throw new Error(`kind must be one of ${SIM_KINDS.join(", ")}`);
+    const seconds = o.seconds ?? SIM_DEFAULT_SECONDS;
+    if (!Number.isInteger(seconds) || seconds < 1 || seconds > SIM_MAX_SECONDS) throw new Error(`seconds must be a whole number from 1 to ${SIM_MAX_SECONDS}`);
+    if (o.conv !== undefined && !/^\d{1,15}$/.test(o.conv)) throw new Error("session must be a session id");
+    if (this.#sims.length >= SIM_MAX_ARMED) throw new Error(`at most ${SIM_MAX_ARMED} simulated limits wait to fire`);
+    const sim: Sim = { kind, seconds, ...(o.conv === undefined ? {} : { conv: String(Number(o.conv)) }), armedAt: this.#now() };
+    this.#sims.push(sim);
+    this.#deps.log(`limits: simulated limit armed: ${kind}, ${seconds} s, for ${sim.conv === undefined ? "the next request" : `session ${sim.conv}'s next request`}${this.#hours <= 0 ? " (waiting is off: it fires once waiting is on)" : ""}`);
+    return { ...sim };
+  }
+  /** Disarm every simulated limit; how many there were. */
+  clearSimulations(): number {
+    const n = this.#sims.splice(0).length;
+    if (n) this.#deps.log(`limits: ${n} simulated limit(s) disarmed`);
+    return n;
+  }
+
+  /** The armed simulation this request takes (and disarms), if one is for it: one for its session first, then any. */
+  async #takeSim(model: any, options: any): Promise<Sim | undefined> {
+    if (this.#sims.length === 0) return undefined;
+    let conv: string | undefined;
+    if (this.#sims.some((s) => s.conv !== undefined) && typeof options?.sessionId === "string" && this.#deps.conversationOf) {
+      conv = await Promise.resolve(this.#deps.conversationOf(options.sessionId)).then((c) => (c === undefined ? undefined : String(c)), () => undefined);
+    }
+    let i = conv === undefined ? -1 : this.#sims.findIndex((s) => s.conv === conv);
+    if (i < 0) i = this.#sims.findIndex((s) => s.conv === undefined);
+    if (i < 0) return undefined;
+    const [sim] = this.#sims.splice(i, 1);
+    this.#deps.log(`limits: simulated limit fired: ${sim!.kind} for ${String(model?.provider ?? "")}/${String(model?.id ?? "")}${conv === undefined ? "" : ` (session ${conv})`}; the provider was not asked`);
+    return sim;
+  }
+
+  /**
+   * One observation: a failed response the gate read as a limit (and what it decided), or another failure that looks
+   * like one (status 429 / 503 / 529, limit words). Logged as one line and kept (the last SEEN_MAX).
+   */
+  #observe(model: any, attempt: { message: any; facts: ResponseFacts | undefined; simulated?: SimKind }, d: { decision: "wait" | "fail"; why: string; until?: number; verdict?: Extract<Classified, { type: "limit" }>; what?: LimitWhat }): void {
+    const now = this.#now();
+    const status = attempt.facts?.status;
+    const names = Object.keys(attempt.facts?.headers ?? {}).sort().slice(0, 40);
+    const resets: { name: string; at: number }[] = [];
+    for (const name of names) {
+      const at = resetHeaderAt(name, attempt.facts!.headers[name]!, now);
+      if (at !== undefined) resets.push({ name, at });
+    }
+    const v = d.verdict;
+    const seen: LimitSeen = {
+      at: now, provider: String(model?.provider ?? "").slice(0, 100), modelId: String(model?.id ?? "").slice(0, 200), api: String(model?.api ?? "").slice(0, 100),
+      ...(typeof status === "number" ? { status } : {}), headers: names, resets, decision: d.decision,
+      ...(d.until === undefined ? {} : { until: d.until }), ...(v?.resetAt === undefined ? {} : { resetAt: v.resetAt }),
+      ...(d.what === undefined ? {} : { what: d.what }), ...(v ? { scope: v.scope } : {}), why: d.why.slice(0, 400),
+      ...(attempt.simulated ? { simulated: attempt.simulated } : {}),
+    };
+    this.#observed.push(seen);
+    if (this.#observed.length > SEEN_MAX) this.#observed.splice(0, this.#observed.length - SEEN_MAX);
+    const iso = (t: number) => (Number.isFinite(t) && Math.abs(t) <= 8.64e15 ? new Date(t).toISOString() : String(t));
+    const heads = names.map((n) => { const r = resets.find((x) => x.name === n); return r ? `${n}=${iso(r.at)}` : n; }).join(", ");
+    this.#deps.log(`limits: seen ${seen.provider}/${seen.modelId} (${seen.api || "?"}): ${status === undefined ? "no HTTP status seen" : `HTTP ${status}`}, headers [${heads || "none"}] -> ${d.decision === "wait" ? `wait until ${iso(d.until ?? now)}` : "fail"}: ${seen.why}${attempt.simulated ? ` (simulated ${attempt.simulated})` : ""}`);
+    this.#save();
+  }
 
   /**
    * `models` (the harness's Models) with its streamSimple, fetchDeferred and cancelDeferred going through the gate.
@@ -404,13 +606,19 @@ export class LimitGate {
       }
       const attempt = await this.#attempt(inner, model, context, options, out, () => { if (canary) this.#open(canary); });
       if (attempt.type === "done") { this.#forget(w); return; }
-      const verdict = classify({ provider: String(model?.provider ?? ""), message: attempt.message.errorMessage ?? "", facts: attempt.facts, now: this.#now(), contextOverflow: isContextOverflow(attempt.message) });
+      const text = String(attempt.message.errorMessage ?? "");
+      const verdict = classify({ provider: String(model?.provider ?? ""), message: text, facts: attempt.facts, now: this.#now(), contextOverflow: isContextOverflow(attempt.message) });
       if (verdict.type === "other" || isAborted(signal)) {
+        const status = attempt.facts?.status;
+        if (verdict.type === "other" && !isAborted(signal) && ((status !== undefined && SEEN_STATUS.has(status)) || limitLike(text))) this.#observe(model, attempt, { decision: "fail", why: `not waited for: ${verdict.why}` });
         if (canary) this.#free(canary, w);
         this.#forget(w);
         return this.#flush(attempt, out);
       }
       const limited = this.#limited(model, verdict, w, canary);
+      const what = whatOf(verdict);
+      if (limited.state === "refusing") this.#observe(model, attempt, { decision: "fail", why: limited.refusal ?? refusalText(limited, "it did not clear"), verdict, what });
+      else this.#observe(model, attempt, { decision: "wait", until: limited.until, why: waitWhy(limited, verdict), verdict, what });
       if (limited.state === "refusing") {
         this.#forget(w);
         const provider = String(attempt.message.errorMessage ?? "").replace(/\s+/g, " ").trim().slice(0, 300);
@@ -430,7 +638,13 @@ export class LimitGate {
    * One request, forwarded once content shows. Before that its events are held, so a failure leaves nothing behind
    * (the run sees one request). `done`: it ended (content, an error after content, an abort, or a success).
    */
-  async #attempt(inner: any, model: any, context: any, options: any, out: any, onContent: () => void): Promise<{ type: "done" } | { type: "failed"; message: any; held: any[]; facts: ResponseFacts | undefined }> {
+  async #attempt(inner: any, model: any, context: any, options: any, out: any, onContent: () => void): Promise<{ type: "done" } | { type: "failed"; message: any; held: any[]; facts: ResponseFacts | undefined; simulated?: SimKind }> {
+    const sim = this.#sims.length > 0 ? await this.#takeSim(model, options) : undefined;
+    if (sim) {
+      // a simulated limit: this request is not sent; it fails as the provider's response would make it fail
+      const shape = simulatedResponse(sim.kind, sim.seconds, this.#now());
+      return { type: "failed", message: message(model, this.#now(), "error", { errorMessage: shape.text }), held: [], facts: responseFacts(shape.status, new Headers(shape.headers)), simulated: sim.kind };
+    }
     let facts: ResponseFacts | undefined;
     const record = (status: number, headers: any) => {
       try {
@@ -821,7 +1035,7 @@ export class LimitGate {
     }));
     const waiters = [...this.#waiters.values()].map((w) => { w.savedSeen = w.seenAt; return { id: w.id, key: w.key, conv: w.conv, since: w.since, tries: w.tries, told: w.told, seenAt: w.seenAt, reasoning: w.reasoning }; });
     try {
-      writeFileSync(`${file}.tmp`, JSON.stringify({ version: 1, hours: this.#hours, gates, waiters }), { mode: 0o600 });
+      writeFileSync(`${file}.tmp`, JSON.stringify({ version: 1, hours: this.#hours, gates, waiters, seen: this.#observed }), { mode: 0o600 });
       renameSync(`${file}.tmp`, file);
     } catch (e) { this.#deps.log("limits not saved:", String((e as any)?.message ?? e)); }
   }
@@ -861,6 +1075,20 @@ export class LimitGate {
         (gate.timer as any).unref?.();
       } else if (now >= this.#deadline(gate)) gate.until = Math.min(gate.until, now);
       this.#gates.set(key, gate);
+    }
+    for (const each of (Array.isArray(saved.seen) ? saved.seen : []).slice(-SEEN_MAX)) {
+      const at = num(each?.at), provider = text(each?.provider, 100), modelId = text(each?.modelId, 200), api = text(each?.api, 100), why = text(each?.why, 400);
+      if (at === undefined || provider === undefined || modelId === undefined || api === undefined || why === undefined || (each.decision !== "wait" && each.decision !== "fail")) continue;
+      const names = Array.isArray(each.headers) ? each.headers.filter((h: unknown) => typeof h === "string" && /^[a-z0-9-]{1,80}$/.test(h)).slice(0, 40) : [];
+      const resets = (Array.isArray(each.resets) ? each.resets : []).filter((r: any) => typeof r?.name === "string" && names.includes(r.name) && num(r.at) !== undefined).map((r: any) => ({ name: r.name, at: r.at })).slice(0, 40);
+      this.#observed.push({
+        at, provider, modelId, api, headers: names, resets, decision: each.decision, why,
+        ...(num(each.status) === undefined ? {} : { status: num(each.status) }), ...(num(each.until) === undefined ? {} : { until: num(each.until) }),
+        ...(num(each.resetAt) === undefined ? {} : { resetAt: num(each.resetAt) }),
+        ...(each.what === "usage" || each.what === "rate" || each.what === "overload" ? { what: each.what } : {}),
+        ...(each.scope === "account" || each.scope === "model" ? { scope: each.scope } : {}),
+        ...((SIM_KINDS as readonly unknown[]).includes(each.simulated) ? { simulated: each.simulated } : {}),
+      });
     }
     for (const each of (Array.isArray(saved.waiters) ? saved.waiters : []).slice(0, 1000)) {
       const id = text(each?.id, 200), seenAt = num(each?.seenAt);

@@ -5,6 +5,8 @@
 // the wait survives a restart (the harness clock moved past the reset with PIAYN_CLOCK_OFFSET_MS); the setting.
 // Stage 3.9y (D183): the answer after the wait streams (live partial text before the run ends), also after a restart
 // (the request rebuilt from the conversation: no note, no generation retry); Retry now goes within a slice.
+// Stage 3.9u2 (D188): a simulated limit armed with POST /api/limits/simulate (the stub not asked), its observation in
+// GET /api/limits/seen, limits.json and the log.
 //   bun test tests/limits-wait.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
@@ -79,6 +81,39 @@ describe("waiting out a limit", () => {
     // one request seen by the session: no error notes from the wait
     expect(done.state.items.filter((x: any) => x.type === "note" && x.code === "model_error")).toEqual([]);
     expect(JSON.parse(readFileSync(join(home, "data", "limits.json"), "utf8")).waiters).toEqual([]);
+  }, 30_000);
+
+  test("a simulated limit (Stage 3.9u2): the session's next request is not sent, waits until the simulated reset, then answers; the observation is listed", async () => {
+    const id = await session();
+    expect((await c.post("/api/limits/simulate", { kind: "nope" })).j.code).toBe("bad_limit_simulate");
+    expect((await c.post("/api/limits/simulate", { kind: "rate", session: "987654" })).status).toBe(400);
+    expect((await c.get("/api/limits/simulate")).status).toBe(405);
+    const armed = await c.post("/api/limits/simulate", { kind: "rate", seconds: 1, session: Number(id) });
+    expect(armed.status).toBe(200);
+    expect(armed.j.simulations).toMatchObject([{ kind: "rate", seconds: 1, conv: id }]);
+    const sent = Date.now();
+    expect((await c.post(`/api/sessions/${id}/messages`, { text: "after a simulated limit" })).status).toBe(202);
+    // the stub answers this text at once: a wait means the first request never reached it
+    const st = await until(async () => { const x = await stateOf(id); return x.limit ? x : undefined; });
+    expect(st.limit).toMatchObject({ provider: "piayn-stub", what: "rate", kind: "reset", scope: "model", modelId: "stub" });
+    expect(st.limit.resetAt).toBeGreaterThanOrEqual(sent + 900);
+    const done = await waitReply(c, id, "stub reply: after a simulated limit", 15_000);
+    expect(done.state.items.filter((x: any) => x.type === "note")).toEqual([]);
+    expect(done.state.items.filter((x: any) => x.type === "assistant").length).toBe(1);
+    const seen = (await c.get("/api/limits/seen")).j;
+    expect(seen.simulations).toEqual([]);
+    expect(seen.kinds).toEqual(["rate", "5h", "7d", "codex", "overloaded"]);
+    expect(seen.seen[0]).toMatchObject({ simulated: "rate", provider: "piayn-stub", modelId: "stub", api: expect.stringMatching(/^faux/), status: 429, decision: "wait", what: "rate", scope: "model" });
+    expect(seen.seen[0].headers).toContain("anthropic-ratelimit-requests-reset");
+    expect(Math.abs(seen.seen[0].resets.find((r: any) => r.name === "retry-after").at - seen.seen[0].resetAt)).toBeLessThan(50);
+    expect(JSON.parse(readFileSync(join(home, "data", "limits.json"), "utf8")).seen.at(-1).simulated).toBe("rate");
+    const log = s.log();
+    expect(log).toContain(`limits: simulated limit armed: rate, 1 s, for session ${id}'s next request`);
+    expect(log).toContain(`limits: simulated limit fired: rate for piayn-stub/stub (session ${id}); the provider was not asked`);
+    expect(log).toMatch(/limits: seen piayn-stub\/stub \(faux[^)]*\): HTTP 429, headers \[.*retry-after=\S+Z.*\] -> wait until \S+Z: piayn-stub's rate limit \(the model\), reset from the response headers \(simulated rate\)/);
+    // armed and disarmed
+    expect((await c.post("/api/limits/simulate", { kind: "overloaded" })).j.simulations.length).toBe(1);
+    expect((await c.post("/api/limits/simulate", { kind: "off" })).j).toEqual({ cleared: 1, simulations: [] });
   }, 30_000);
 
   test("the answer after the wait streams (partial text live before the run ends), with no note", async () => {

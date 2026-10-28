@@ -2,7 +2,7 @@
 // until json.until (src/models.ts): the session shows the waiting line under its working row (what it waits for, when
 // it tries again, Retry now: once every 30 s), its list row is "limited", the long wait (10 min or more) is told once in
 // a notice; Stop ends the wait; at a phone's width the line wraps inside the screen. Settings > Providers has the
-// "Wait for a limit" card. A stopped wait leaves its gate closed on the stub model: the last step turns waiting off and
+// "Wait for a limit" card, with "Limits seen lately" under it (Stage 3.9u2). A stopped wait leaves its gate closed on the stub model: the last step turns waiting off and
 // on again (setHours(0) drops every gate), so the next modules reach the stub at once; the setting ends at 6 h.
 import { expect } from "bun:test";
 import { freshSession, postFromPage, submit, tr, type E2EStep } from "../helpers/e2e.ts";
@@ -50,6 +50,13 @@ export default [
       await page.until(`${SEG} && ${SEG}.querySelectorAll(".seg-btn").length === 5 && !${SEG}.querySelector(".seg-btn").disabled`, "the card with five choices");
       expect(await page.eval<string>(`document.getElementById("lim-h").textContent`)).toBe(await tr(page, "limits.title"));
       expect(await page.eval<string>(`${SEG}.querySelector('[aria-checked="true"]').dataset.value`)).toBe("6");
+      // (Stage 3.9u2) "Limits seen lately": the 429s the first step met, newest first, with what the gate decided
+      await page.until(`document.querySelector("#lim-card .lim-seen-row:not(.lim-seen-none)")`, "the limits seen lately");
+      expect(await page.eval<string>(`document.getElementById("lim-seen-h").textContent`)).toBe(await tr(page, "limits.seenTitle"));
+      const row = await page.eval<string>(`document.querySelector("#lim-card .lim-seen-row").textContent`);
+      expect(row).toContain("piayn-stub/stub · HTTP 429 · ");
+      expect(row).toContain(await page.eval<string>(`PiaynI18n.t("limits.seenWait", { time: "@" }).split("@")[0]`));
+      expect(await page.eval<boolean>(`[...document.querySelectorAll("#lim-card .lim-seen-row")].every((r) => r.getBoundingClientRect().right <= document.getElementById("lim-card").getBoundingClientRect().right + 1)`)).toBe(true);
       await page.eval(`${SEG}.querySelector('[data-value="1"]').click()`);
       await page.until(`fetch("/api/limits").then((r) => r.json()).then((j) => j.hours === 1)`, "saved: 1 h");
       await page.until(`document.querySelector("#lim-card .lim-msg").textContent === PiaynI18n.t("limits.saved")`, "saved said");

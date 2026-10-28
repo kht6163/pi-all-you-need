@@ -1,7 +1,7 @@
 "use strict";
 // Waiting out provider limits (Stage 3.9u, D179; pi-pocket 0.21.0 / 0.24.0): what a session's waiting line says, from
 // its state's `limit` (src/features/limits.ts: numbers and fixed words only), the error codes of Retry now and the
-// setting, and the setting's choices. public/app.d/limits.js draws them.
+// setting, the setting's choices, and the lines of "Limits seen lately" (Stage 3.9u2). public/app.d/limits.js draws them.
 (function (root) {
   const api = root.PiaynLib;
   const I18N = () => root.PiaynI18n;
@@ -44,5 +44,23 @@
     return t("limits.notice", { title: String(title || ev.id || "").slice(0, 80), what: limitLine({ ...ev, retryAt: 0 }, now, 0).what, time: limitTime(ev.until, now), name });
   }
 
-  Object.assign(api, { LIMIT_CHOICES, limitChoices, limitTime, limitLine, limitNotice });
+  /**
+   * (Stage 3.9u2, D188) One line of "Limits seen lately" (GET /api/limits/seen `seen[i]`; numbers, header names and
+   * piayn's fixed words only): when, provider/model, the status, what the gate decided, and whether it was simulated.
+   * `off`: local minus server ms. "" without a usable entry.
+   */
+  function limitSeenLine(o, now, off) {
+    if (!o || typeof o !== "object" || !Number.isFinite(o.at)) return "";
+    const shift = Number.isFinite(off) ? off : 0;
+    const who = `${String(o.provider || "?").slice(0, 60)}/${String(o.modelId || "?").slice(0, 80)}`;
+    const status = Number.isFinite(o.status) ? `HTTP ${o.status}` : t("limits.seenNoStatus");
+    const decision = o.decision === "wait" && Number.isFinite(o.until)
+      ? t("limits.seenWait", { time: limitTime(o.until + shift, now) })
+      : t("limits.seenFail", { why: String(o.why || "").slice(0, 200) });
+    const parts = [limitTime(o.at + shift, now), who, status, decision];
+    if (typeof o.simulated === "string") parts.push(t("limits.seenSim"));
+    return parts.join(" · ");
+  }
+
+  Object.assign(api, { LIMIT_CHOICES, limitChoices, limitTime, limitLine, limitNotice, limitSeenLine });
 })(typeof window !== "undefined" ? window : globalThis);

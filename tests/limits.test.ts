@@ -1,15 +1,17 @@
 // Waiting out provider limits (Stage 3.9u, D179): what a failed request says (src/limits.ts classify, ported from
 // pi-pocket's tests) and what the gate does with it (src/limit-gate.ts): wait (a deferred response, durable in
 // pi-durable's poll phase) or fail at once, Retry now, Stop, a restart from the file, Off.
+// Stage 3.9u2 (D188): the header and body shapes Anthropic's and OpenAI's docs show (and pi-pocket recorded), the
+// observations of failed responses (names and parsed reset times only), and the owner's simulated limits.
 import { describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import { isRetryableAssistantError } from "@earendil-works/pi-ai/utils/retry";
-import { classify, responseFacts } from "../src/limits.ts";
-import { isLimitResend, LIMIT_HANDLE, LimitGate, MANUAL_GAP_MS, refusalText, span } from "../src/limit-gate.ts";
-import { limitTuning } from "../src/features/limits.ts";
+import { classify, durationMs, limitLike, resetHeaderAt, responseFacts } from "../src/limits.ts";
+import { isLimitResend, LIMIT_HANDLE, LimitGate, MANUAL_GAP_MS, parseSimulate, refusalText, SEEN_MAX, SIM_KINDS, simulatedResponse, span } from "../src/limit-gate.ts";
+import { createLimits, limitTuning } from "../src/features/limits.ts";
 
 const now0 = Date.parse("2026-10-23T12:00:00Z");
 const ask = (message: string, status?: number, headers: Record<string, string> = {}, provider = "p") =>
@@ -116,12 +118,12 @@ const TUNING = { resetJitterMs: [0, 0] as [number, number], minWaitMs: 1000, sli
 
 function setup(replies: Reply[], o: { file?: string; hours?: number; partial?: (conv: string, m: any) => Promise<void>; rebuild?: (conv: string) => Promise<any> } = {}) {
   let now = now0;
-  const changed: string[][] = [], told: any[] = [];
+  const changed: string[][] = [], told: any[] = [], logs: string[] = [];
   const inner = fakeModels(replies);
-  const gate = new LimitGate({ now: () => now, random: () => 0.5, log: () => {}, tuning: TUNING, ...(o.file ? { file: o.file } : {}), conversationOf: () => "7", changed: (c) => changed.push(c), longWait: (c, v) => told.push({ c, v }), ...(o.partial ? { partial: o.partial } : {}), ...(o.rebuild ? { rebuild: o.rebuild } : {}) });
+  const gate = new LimitGate({ now: () => now, random: () => 0.5, log: (...a) => logs.push(a.map(String).join(" ")), tuning: TUNING, ...(o.file ? { file: o.file } : {}), conversationOf: () => "7", changed: (c) => changed.push(c), longWait: (c, v) => told.push({ c, v }), ...(o.partial ? { partial: o.partial } : {}), ...(o.rebuild ? { rebuild: o.rebuild } : {}) });
   if (o.hours !== undefined) gate.setHours(o.hours);
   const models: any = gate.wrap(inner);
-  return { gate, inner, models, changed, told, clock: { get: () => now, set: (t: number) => { now = t; }, add: (ms: number) => { now += ms; } } };
+  return { gate, inner, models, changed, told, logs, clock: { get: () => now, set: (t: number) => { now = t; }, add: (ms: number) => { now += ms; } } };
 }
 const run = (models: any, signal?: AbortSignal) => models.streamSimple(MODEL, CTX, { sessionId: "s1", ...(signal ? { signal } : {}) }).result();
 const settle = () => new Promise((r) => setTimeout(r, 5));
@@ -344,4 +346,204 @@ describe("LimitGate", () => {
 test("a subagent is reported failed only when the gate gives up, not while it waits (src/subagents.ts modelFailure)", async () => {
   const { modelFailure } = await import("../src/subagents.ts");
   expect(modelFailure("model_error", refusalText({ provider: "anthropic", what: "rate" }, "it resets in 2 d"))).toBe(true);
+});
+
+// ---- Stage 3.9u2 (D188): real header and body shapes ----------------------------------------------------------------
+
+/** A failed response as the gate sees it: the headers through responseFacts (a real Headers), then classify. */
+const real = (message: string, status: number | undefined, headers: Record<string, string> = {}, provider = "p") =>
+  classify({ provider, message, now: now0, ...(status === undefined ? {} : { facts: responseFacts(status, new Headers(headers)) }) }) as any;
+const iso = (ms: number) => new Date(now0 + ms).toISOString().replace(/\.000Z$/, "Z");
+const epoch = (ms: number) => String((now0 + ms) / 1000);
+const ANTHROPIC_429 = `429 {"type":"error","error":{"type":"rate_limit_error","message":"This request would exceed the rate limit for your organization (x) of 50 requests per minute. For details, refer to: https://docs.claude.com/en/api/rate-limits."},"request_id":"req_011CTest"}`;
+
+describe("real shapes (Anthropic, OpenAI, Codex)", () => {
+  test("Anthropic API: retry-after and the requests/tokens/input-tokens/output-tokens -limit/-remaining/-reset headers (RFC 3339)", () => {
+    const all = {
+      "anthropic-ratelimit-requests-limit": "50", "anthropic-ratelimit-requests-remaining": "0", "anthropic-ratelimit-requests-reset": iso(40_000),
+      "anthropic-ratelimit-tokens-limit": "80000", "anthropic-ratelimit-tokens-remaining": "12000", "anthropic-ratelimit-tokens-reset": iso(3_000),
+      "anthropic-ratelimit-input-tokens-limit": "40000", "anthropic-ratelimit-input-tokens-remaining": "9000", "anthropic-ratelimit-input-tokens-reset": iso(2_000),
+      "anthropic-ratelimit-output-tokens-limit": "8000", "anthropic-ratelimit-output-tokens-remaining": "3000", "anthropic-ratelimit-output-tokens-reset": iso(1_000),
+      "request-id": "req_011CTest", "anthropic-organization-id": "org-secret-id",
+    };
+    // retry-after (seconds) wins
+    expect(real(ANTHROPIC_429, 429, { ...all, "retry-after": "30" })).toMatchObject({ type: "limit", scope: "model", resetAt: now0 + 30_000, source: "header", backoff: false });
+    // without it, the exhausted window decides (requests: 40 s), not the soonest one
+    expect(real(ANTHROPIC_429, 429, all).resetAt).toBe(now0 + 40_000);
+    // an exhausted output-tokens window with a fractional RFC 3339 time
+    expect(real(ANTHROPIC_429, 429, { "anthropic-ratelimit-output-tokens-remaining": "0", "anthropic-ratelimit-output-tokens-reset": new Date(now0 + 12_500).toISOString().replace("Z", "+00:00") }).resetAt).toBe(now0 + 12_500);
+    // nothing but the limit headers is kept
+    expect(Object.keys(responseFacts(429, new Headers(all)).headers).sort()).toEqual(Object.keys(all).filter((k) => k.startsWith("anthropic-ratelimit-")).sort());
+  });
+
+  test("Anthropic 529 overloaded_error: no reset time, backoff for the model", () => {
+    const v = real(`529 {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"},"request_id":"req_1"}`, 529, { "x-should-retry": "true" });
+    expect(v).toMatchObject({ type: "limit", scope: "model", backoff: true });
+    expect(v.subscription).toBeUndefined();
+    expect(real("Overloaded", undefined)).toMatchObject({ type: "limit", backoff: true });
+  });
+
+  test("Claude subscription: the unified 5-hour / 7-day headers (epoch seconds) and the representative claim", () => {
+    const five = real(ANTHROPIC_429, 429, {
+      "anthropic-ratelimit-unified-status": "rejected", "anthropic-ratelimit-unified-reset": epoch(2 * 3_600_000), "anthropic-ratelimit-unified-representative-claim": "five_hour",
+      "anthropic-ratelimit-unified-5h-status": "rejected", "anthropic-ratelimit-unified-5h-reset": epoch(2 * 3_600_000), "anthropic-ratelimit-unified-5h-utilization": "1.02",
+      "anthropic-ratelimit-unified-7d-status": "allowed", "anthropic-ratelimit-unified-7d-reset": epoch(4 * 86_400_000), "anthropic-ratelimit-unified-fallback-percentage": "0.5",
+    });
+    expect(five).toMatchObject({ type: "limit", scope: "account", resetAt: now0 + 2 * 3_600_000, source: "header" });
+    expect(five.long).toBeUndefined();
+    const week = real(ANTHROPIC_429, 429, { "anthropic-ratelimit-unified-7d-status": "rejected", "anthropic-ratelimit-unified-7d-reset": epoch(3 * 86_400_000), "anthropic-ratelimit-unified-representative-claim": "seven_day_opus" });
+    expect(week).toMatchObject({ scope: "model", long: true, resetAt: now0 + 3 * 86_400_000 });
+    // only the overall status and the claim (no window status by name): the claim names a window of days
+    const claimed = real(ANTHROPIC_429, 429, { "anthropic-ratelimit-unified-status": "rejected", "anthropic-ratelimit-unified-reset": epoch(86_400_000), "anthropic-ratelimit-unified-representative-claim": "seven_day" });
+    expect(claimed).toMatchObject({ scope: "account", long: true });
+    // an allowed subscription with a per-minute 429: the plain rate headers decide
+    expect(real(ANTHROPIC_429, 429, { "anthropic-ratelimit-unified-status": "allowed", "retry-after": "12" })).toMatchObject({ scope: "model", resetAt: now0 + 12_000 });
+  });
+
+  test("OpenAI: x-ratelimit-limit/remaining/reset-requests|tokens with Go durations; the 429 text alone", () => {
+    const h = { "x-ratelimit-limit-requests": "60", "x-ratelimit-limit-tokens": "150000", "x-ratelimit-remaining-requests": "59", "x-ratelimit-remaining-tokens": "0", "x-ratelimit-reset-requests": "1s", "x-ratelimit-reset-tokens": "6m0s" };
+    expect(real("429 Rate limit reached", 429, h)).toMatchObject({ type: "limit", scope: "model", resetAt: now0 + 360_000, source: "header" });
+    expect(real("429", 429, { ...h, "x-ratelimit-reset-tokens": "1m30.5s" }).resetAt).toBe(now0 + 90_500);
+    expect(real("429", 429, { ...h, "x-ratelimit-reset-tokens": "20ms" }).resetAt).toBe(now0 + 20);
+    // none exhausted: the soonest
+    expect(real("429", 429, { ...h, "x-ratelimit-remaining-tokens": "10", "x-ratelimit-reset-tokens": "250µs" }).resetAt).toBe(now0);
+    expect(real("429", 429, { "retry-after-ms": "1500", ...h }).resetAt).toBe(now0 + 1500);
+    for (const [text, ms] of [["6m0s", 360_000], ["1m30.5s", 90_500], ["1h2m3.5s", 3_723_500], ["20ms", 20], ["1.5s", 1500], ["0s", 0], ["17.2ms", 17], ["250µs", 0], ["900μs", 1], ["2m", 120_000]] as const) expect(durationMs(text)).toBe(ms);
+    const tpm = "429 Rate limit reached for gpt-4o in organization org-x on tokens per min (TPM): Limit 30000, Used 30000, Requested 120. Please try again in 1m30.5s. Visit https://platform.openai.com/account/rate-limits to learn more.";
+    expect(real(tpm, undefined)).toMatchObject({ type: "limit", resetAt: now0 + 90_500, source: "text" });
+    expect(real(tpm.replace("tokens per min (TPM)", "requests per day (RPD)"), undefined)).toMatchObject({ type: "limit", long: true }); // a window of days: the gate fails it
+    // OpenAI's insufficient_quota (pi-ai keeps the message, not the code) is billing; Google's per-minute quota in the same words, with a retry time, waits
+    expect(real("429 You exceeded your current quota, please check your plan and billing details. For more information on this error, read the docs: https://platform.openai.com/docs/guides/error-codes/api-errors.", 429)).toEqual({ type: "other", why: "billing" });
+    expect(real('{"error":{"code":429,"message":"You exceeded your current quota, please check your plan and billing details. Please retry in 53.016342224s.","status":"RESOURCE_EXHAUSTED","details":[{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"53s"}]}}', undefined, {}, "google")).toMatchObject({ type: "limit", resetAt: now0 + 53_000 });
+  });
+
+  test("Codex: usage_limit_reached with resets_in_seconds / resets_at, pi-ai's wording, and the x-codex-* windows", () => {
+    const body = `{"error":{"type":"usage_limit_reached","message":"The usage limit has been reached","plan_type":"plus","resets_at":${(now0 + 4_000_000) / 1000},"resets_in_seconds":4000}}`;
+    expect(real(body, 429, {}, "openai-codex")).toMatchObject({ type: "limit", scope: "account", resetAt: now0 + 4_000_000, source: "body" });
+    expect(real(body.replace(/,"resets_in_seconds":4000/, ""), 429, {}, "openai-codex")).toMatchObject({ resetAt: now0 + 4_000_000, source: "body" });
+    expect(real("You have hit your ChatGPT usage limit (plus plan). Try again in ~67 min.", 429, {}, "openai-codex")).toMatchObject({ scope: "account", resetAt: now0 + 67 * 60_000, source: "text" });
+    // pi-ai without resets_at: no time, a subscription wait
+    expect(real("You have hit your ChatGPT usage limit (pro plan).", 429)).toMatchObject({ scope: "account", backoff: true, subscription: true });
+    const windows = { "x-codex-primary-used-percent": "100", "x-codex-primary-window-minutes": "300", "x-codex-primary-reset-after-seconds": "1800", "x-codex-secondary-used-percent": "41", "x-codex-secondary-window-minutes": "10080", "x-codex-secondary-reset-after-seconds": "400000" };
+    const five = real("You have hit your ChatGPT usage limit (plus plan). Try again in ~95 min.", 429, windows);
+    expect(five).toMatchObject({ scope: "account", resetAt: now0 + 1_800_000, source: "header" });
+    expect(five.long).toBeUndefined();
+    expect(real("You have hit your ChatGPT usage limit (plus plan).", 429, { ...windows, "x-codex-primary-reset-at": epoch(900_000) }).resetAt).toBe(now0 + 900_000);
+    expect(real("usage limit", 429, { ...windows, "x-codex-secondary-used-percent": "100" }).long).toBe(true);
+  });
+
+  test("resetHeaderAt: the moment each reset / retry header names; limitLike", () => {
+    expect(resetHeaderAt("Retry-After", "30", now0)).toBe(now0 + 30_000);
+    expect(resetHeaderAt("retry-after", "Fri, 23 Oct 2026 12:05:00 GMT", now0)).toBe(now0 + 300_000);
+    expect(resetHeaderAt("retry-after-ms", "250", now0)).toBe(now0 + 250);
+    expect(resetHeaderAt("x-ratelimit-reset-tokens", "6m0s", now0)).toBe(now0 + 360_000);
+    expect(resetHeaderAt("anthropic-ratelimit-requests-reset", iso(1000), now0)).toBe(now0 + 1000);
+    expect(resetHeaderAt("anthropic-ratelimit-unified-5h-reset", epoch(3_600_000), now0)).toBe(now0 + 3_600_000);
+    expect(resetHeaderAt("x-codex-primary-reset-at", epoch(60_000), now0)).toBe(now0 + 60_000);
+    expect(resetHeaderAt("x-codex-primary-reset-after-seconds", "90", now0)).toBe(now0 + 90_000);
+    for (const [name, value] of [["anthropic-ratelimit-requests-remaining", "0"], ["x-codex-primary-used-percent", "100"], ["retry-after", "soon"], ["x-ratelimit-reset-requests", "later"]]) expect(resetHeaderAt(name!, value!, now0)).toBeUndefined();
+    expect([limitLike("You exceeded your current quota"), limitLike("429 Too Many Requests"), limitLike("400 invalid_request_error")]).toEqual([true, true, false]);
+  });
+
+  test("each simulated limit reads as the real one would", () => {
+    const kinds = Object.fromEntries(SIM_KINDS.map((k) => { const r = simulatedResponse(k, 30, now0); return [k, real(r.text, r.status, r.headers, "cliproxyapi")]; }));
+    expect(kinds.rate).toMatchObject({ type: "limit", scope: "model", resetAt: now0 + 30_000, source: "header" });
+    expect(kinds["5h"]).toMatchObject({ type: "limit", scope: "account", resetAt: now0 + 30_000, source: "header" });
+    expect(kinds["5h"].long).toBeUndefined();
+    expect(kinds["7d"]).toMatchObject({ type: "limit", scope: "account", long: true });
+    expect(kinds.codex).toMatchObject({ type: "limit", scope: "account", resetAt: now0 + 30_000, source: "header" });
+    expect(kinds.overloaded).toMatchObject({ type: "limit", scope: "model", backoff: true });
+    expect(parseSimulate("rate:30, codex@12 ,5h:7200,nope,rate:0,overloaded")).toEqual({ sims: [{ kind: "rate", seconds: 30 }, { kind: "codex", seconds: 30, conv: "12" }, { kind: "5h", seconds: 7200 }, { kind: "overloaded", seconds: 30 }], bad: ["nope", "rate:0"] });
+    expect(parseSimulate(undefined)).toEqual({ sims: [], bad: [] });
+  });
+});
+
+describe("observations and simulated limits (Stage 3.9u2)", () => {
+  test("a limit is observed once per failed response: header names and reset times only, the decision; logged without the provider's text", async () => {
+    const g = setup([{ error: "429 rate_limit_error SECRET-BODY", status: 429, headers: { "retry-after": "60", "x-ratelimit-limit-requests": "777", "x-ratelimit-remaining-requests": "0", "authorization": "Bearer k" } }]);
+    await run(g.models);
+    const [seen, ...rest] = g.gate.seen();
+    expect(rest).toEqual([]);
+    expect(seen).toEqual({
+      at: now0, provider: "anthropic", modelId: "claude", api: "faux", status: 429,
+      headers: ["retry-after", "x-ratelimit-limit-requests", "x-ratelimit-remaining-requests"], resets: [{ name: "retry-after", at: now0 + 60_000 }],
+      decision: "wait", until: now0 + 60_000, resetAt: now0 + 60_000, what: "rate", scope: "model", why: "Claude's rate limit (the model), reset from the response headers",
+    });
+    const line = g.logs.find((l) => l.startsWith("limits: seen "))!;
+    expect(line).toBe(`limits: seen anthropic/claude (faux): HTTP 429, headers [retry-after=${new Date(now0 + 60_000).toISOString()}, x-ratelimit-limit-requests, x-ratelimit-remaining-requests] -> wait until ${new Date(now0 + 60_000).toISOString()}: Claude's rate limit (the model), reset from the response headers`);
+    expect(JSON.stringify(seen) + line).not.toMatch(/777|SECRET-BODY|Bearer/);
+  });
+
+  test("failures it does not wait for are observed only when they look like a limit; a refusal is a fail; kept in the file, at most SEEN_MAX", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "piayn-limits-"));
+    try {
+      const file = join(dir, "limits.json");
+      const g = setup([
+        { error: "insufficient_quota: you exceeded your current quota", status: 429 },
+        { error: "400 invalid_request_error", status: 400 },
+        { error: "503 permission denied", status: 503 },
+        { error: "429", status: 429, headers: { "anthropic-ratelimit-unified-7d-status": "rejected", "anthropic-ratelimit-unified-7d-reset": String(now0 / 1000 + 3 * 86400) } },
+      ], { file });
+      for (let i = 0; i < 4; i++) await run(g.models);
+      const seen = g.gate.seen();
+      expect(seen.map((s) => [s.status, s.decision])).toEqual([[429, "fail"], [503, "fail"], [429, "fail"]]); // not the 400
+      expect(seen[0]!.why).toContain("Not waiting: it resets in 3 d 0 h");
+      expect(seen[0]).toMatchObject({ what: "usage", scope: "account", resets: [{ name: "anthropic-ratelimit-unified-7d-reset", at: now0 + 3 * 86_400_000 }] });
+      expect(seen[1]!.why).toBe("not waited for: sign-in or permission");
+      expect(seen[2]!.why).toBe("not waited for: billing");
+      const h = setup([], { file });
+      expect(h.gate.seen()).toEqual(seen);
+      const many = setup(Array.from({ length: SEEN_MAX + 3 }, () => ({ error: "402 payment required: quota", status: 402 })));
+      for (let i = 0; i < SEEN_MAX + 3; i++) await run(many.models);
+      expect(many.gate.seen().length).toBe(SEEN_MAX);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  test("a simulated limit: the next request of its session is not sent, it waits until the simulated reset, then goes to the provider", async () => {
+    const g = setup([{ text: "real answer" }, { text: "other" }]);
+    g.gate.simulate("rate", { seconds: 30, conv: "8" }); // another session's: not this one
+    expect(g.gate.simulate("5h", { seconds: 30, conv: "7" })).toEqual({ kind: "5h", seconds: 30, conv: "7", armedAt: now0 });
+    expect(() => g.gate.simulate("nope" as any)).toThrow();
+    expect(() => g.gate.simulate("rate", { seconds: 0 })).toThrow();
+    const first = await run(g.models);
+    expect(first.stopReason).toBe("deferred");
+    expect(g.inner.calls.length).toBe(0); // the provider was not asked
+    expect(g.gate.simulations()).toMatchObject([{ kind: "rate", conv: "8" }]);
+    await settle();
+    expect(g.gate.waitFor("7")).toMatchObject({ what: "usage", scope: "account", kind: "reset", resetAt: now0 + 30_000, until: now0 + 30_000 });
+    expect(g.gate.seen()[0]).toMatchObject({ simulated: "5h", status: 429, decision: "wait", until: now0 + 30_000, api: "faux" });
+    expect(g.gate.seen()[0]!.headers).toContain("anthropic-ratelimit-unified-5h-reset");
+    expect(g.logs.some((l) => l.includes("simulated limit armed: 5h, 30 s, for session 7's next request"))).toBe(true);
+    expect(g.logs.some((l) => l.includes("simulated limit fired: 5h for anthropic/claude (session 7); the provider was not asked"))).toBe(true);
+    expect(g.logs.find((l) => l.startsWith("limits: seen "))).toEndWith("(simulated 5h)");
+    g.clock.add(31_000);
+    const done = await g.models.fetchDeferred(MODEL, first.deferred, {});
+    expect(done.stopReason).toBe("stop");
+    expect(done.content[0].text).toBe("real answer");
+    expect(g.inner.calls.length).toBe(1);
+    expect(g.gate.clearSimulations()).toBe(1);
+    // any session's: the next request; waiting off keeps it armed
+    const off = setup([{ text: "a" }], { hours: 0 });
+    off.gate.simulate("overloaded");
+    expect((await run(off.models)).stopReason).toBe("stop");
+    expect(off.gate.simulations().length).toBe(1);
+    off.gate.setHours(6);
+    expect((await run(off.models)).stopReason).toBe("deferred");
+    expect(off.gate.waitFor("7")).toMatchObject({ what: "overload", kind: "backoff", scope: "model" });
+    expect(off.inner.calls.length).toBe(1);
+    // the 7-day one fails at once, observed as a fail
+    const week = setup([]);
+    week.gate.simulate("7d", { seconds: 3 * 86_400 });
+    expect((await run(week.models)).errorMessage).toContain("a limit of days");
+    expect(week.gate.seen()[0]).toMatchObject({ simulated: "7d", decision: "fail" });
+    expect(week.inner.calls.length).toBe(0);
+  });
+
+  test("PIAYN_LIMIT_SIMULATE arms at start (createLimits); bad entries are logged", () => {
+    const logs: string[] = [];
+    const l = createLimits({ file: join(tmpdir(), `piayn-limits-none-${process.pid}`, "limits.json"), log: (...a) => logs.push(a.join(" ")), simulate: "codex:60,bogus" });
+    expect(l.gate.simulations()).toMatchObject([{ kind: "codex", seconds: 60 }]);
+    expect(logs.some((x) => x.includes("PIAYN_LIMIT_SIMULATE left out: bogus"))).toBe(true);
+    expect(createLimits({ file: join(tmpdir(), `piayn-limits-none-${process.pid}`, "limits.json"), log: () => {} }).gate.simulations()).toEqual([]);
+  });
 });

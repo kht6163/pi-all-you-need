@@ -121,6 +121,11 @@ function statusWaits(status: number): boolean {
 }
 
 const UNITS: Record<string, number> = {
+    // Go's time.Duration.String() (OpenAI's x-ratelimit-reset-*) writes a span under a millisecond in these
+    ns: 0.000_001,
+    us: 0.001,
+    "µs": 0.001,
+    "μs": 0.001,
     ms: 1,
     millisecond: 1,
     milliseconds: 1,
@@ -144,12 +149,12 @@ const UNITS: Record<string, number> = {
     days: 86_400_000,
 };
 
-/** A duration as a provider writes it, in milliseconds: `34s`, `6m0s`, `1h2m3.5s`, `20ms`, `~5 min`. */
+/** A duration as a provider writes it, in milliseconds: `34s`, `6m0s`, `1m30.5s`, `1h2m3.5s`, `20ms`, `250µs`, `~5 min`. */
 export function durationMs(text: string): number | undefined {
     let total = 0;
     let found = false;
 
-    for (const part of text.matchAll(/(\d+(?:\.\d+)?)\s*(ms|[a-z]+)/gi)) {
+    for (const part of text.matchAll(/(\d+(?:\.\d+)?)\s*(ms|[µμ]s|[a-z]+)/gi)) {
         const unit = UNITS[part[2]!.toLowerCase()];
 
         if (unit === undefined) {
@@ -248,10 +253,12 @@ function fromHeaders(
             moment(headers["anthropic-ratelimit-unified-reset"]) ?? retryAfter(headers, now);
 
         if (rejected) {
+            // no window status by name: the claim names the window that decided (five_hour, seven_day, seven_day_opus)
             return {
                 ...(reset === undefined ? {} : { resetAt: reset }),
                 account: !/opus|sonnet|haiku/i.test(claim),
                 model: /opus|sonnet|haiku/i.test(claim),
+                ...(/seven_day|\b7d\b|week/i.test(claim) ? { long: true as const } : {}),
             };
         }
     }
@@ -325,6 +332,39 @@ function fromHeaders(
     const chosen = wait ?? fromLimits;
 
     return { ...(chosen === undefined ? {} : { resetAt: chosen }), account: false, model: false };
+}
+
+/**
+ * The moment a reset or retry header names (Stage 3.9u2, D188: the observation log shows header names and only these
+ * parsed times, never a header's value): `retry-after(-ms)`, `x-ratelimit-reset-*` (durations), `anthropic-ratelimit-*-reset`
+ * (dates or epoch seconds), `x-codex-*-reset-at`, `x-codex-*-reset-after-seconds`. undefined: not one, or unreadable.
+ */
+export function resetHeaderAt(name: string, value: string, now: number): number | undefined {
+    const lower = name.toLowerCase();
+    let at: number | undefined;
+
+    if (lower === "retry-after" || lower === "retry-after-ms") {
+        at = retryAfter({ [lower]: value }, now);
+    } else if (lower.startsWith("x-ratelimit-reset-")) {
+        const ms = durationMs(value);
+        at = ms === undefined ? undefined : now + ms;
+    } else if (/^anthropic-ratelimit-.+-reset$/.test(lower) || /^x-codex-.+-reset-at$/.test(lower)) {
+        at = moment(value);
+    } else if (/^x-codex-.+-reset-after-seconds$/.test(lower)) {
+        const seconds = Number(value);
+        at = value !== "" && Number.isFinite(seconds) ? now + seconds * 1000 : undefined;
+    }
+
+    return at !== undefined && Number.isFinite(at) && Math.abs(at) <= 8.64e15 ? at : undefined;
+}
+
+/** Words of a limit, a quota or load in an error's text (a failure the gate did not wait for is still worth logging). */
+const LIMIT_LIKE =
+    /rate[ _.-]?limit|too many requests|overloaded|usage[ _-]?limit|quota|resource[ _-]?exhausted|at capacity|throttl|slow_down|high demand/i;
+
+/** Whether an error's text speaks of a limit, a quota or load. */
+export function limitLike(message: string): boolean {
+    return LIMIT_LIKE.test(message) || USAGE.test(message);
 }
 
 /** The reset an error's text tells: `Try again in ~5 min`, `retryDelay: "34s"`, a body's `resets_at`. */
@@ -415,6 +455,16 @@ export function classify(input: LimitInput): Classified {
     }
 
     if (BILLING.test(billingMessage) || status === 402) {
+        return { type: "other", why: "billing" };
+    }
+
+    // OpenAI's insufficient_quota as pi-ai's adapter leaves it (the status and the message, no code): "You exceeded your
+    // current quota, please check your plan and billing details." Google's per-minute quota says the same words but also
+    // says when to retry (RetryInfo, "Please retry in") or names RESOURCE_EXHAUSTED: only that one waits (Stage 3.9u2).
+    if (
+        /exceeded your current quota/i.test(message) &&
+        !/retry[ _]?(?:delay|info|in\b)|RESOURCE_EXHAUSTED|try again in/i.test(message)
+    ) {
         return { type: "other", why: "billing" };
     }
 
