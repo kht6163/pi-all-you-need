@@ -49,11 +49,13 @@ const handle = (m) => {
   const p = m.params;
   switch (m.method) {
     case "initialize":
-      init = { options: p.initializationOptions ?? null, rootUri: p.rootUri, folders: (p.workspaceFolders ?? []).map((f) => f.uri) };
+      init = { options: p.initializationOptions ?? null, rootUri: p.rootUri, folders: (p.workspaceFolders ?? []).map((f) => f.uri), status: p.capabilities?.experimental?.serverStatusNotification === true };
       folders = init.folders.slice();
       save();
       return send({ id: m.id, result: { capabilities: { textDocumentSync: 1, definitionProvider: true, referencesProvider: true, hoverProvider: true, documentSymbolProvider: true, workspaceSymbolProvider: true, renameProvider: true, implementationProvider: true }, serverInfo: { name: "fake-lsp", version: "1.0" } } });
-    case "initialized": return;
+    case "initialized": // (as rust-analyzer: its status, when the client asked for it)
+      if (init?.status) send({ method: "experimental/serverStatus", params: { health: "ok", quiescent: true } });
+      return;
     case "shutdown": return send({ id: m.id, result: null });
     case "exit": return process.exit(0);
     case "workspace/didChangeWorkspaceFolders":

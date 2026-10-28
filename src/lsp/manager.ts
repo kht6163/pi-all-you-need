@@ -17,6 +17,7 @@ import { maskAll } from "../mask.ts";
 import type { LongProc } from "../project-sandbox.ts";
 import { lspPackage, LSP_PACKAGES } from "./bundle.ts";
 import { LspClient, LspError } from "./client.ts";
+import { hasCargo, rustProject } from "./rust-project.ts";
 import { serverFor, type LspServerDef, type LspServerId } from "./servers.ts";
 
 /** A project as the manager needs it. */
@@ -38,6 +39,8 @@ const STDERR_KEEP = 8192;
 const UNAVAILABLE_RETRY_MS = 5 * 60_000;
 /** A crashed server's next start waits 2^n s (n: crashes in a row), at most this long. */
 const MAX_BACKOFF_MS = 60_000;
+/** How long a request waits for a server still loading its workspace (rust-analyzer's serverStatus). */
+const LOAD_WAIT_MS = 90_000;
 
 export const fileUri = (p: string) => pathToFileURL(p).href;
 export const uriPath = (u: string): string | undefined => { try { return u.startsWith("file:") ? fileURLToPath(u) : undefined; } catch { return undefined; } };
@@ -66,6 +69,10 @@ export class LspInstance {
   stderrTail = "";
   version: string | undefined;
   typescript: "project" | "shipped" | undefined;
+  /** rust-analyzer where there is no cargo (Stage 3.9s): the settings with the crates piayn described (src/lsp/rust-project.ts) */
+  rustSettings: Record<string, unknown> | undefined;
+  /** experimental/serverStatus (rust-analyzer): false while it loads or indexes; undefined: the server never says */
+  quiescent: boolean | undefined;
   private stopping = false;
 
   constructor(readonly key: string, public project: LspProject, public backend: ProjectBackend, readonly def: LspServerDef, private log: (l: string) => void) {
@@ -93,6 +100,7 @@ export class LspInstance {
     this.lastError = undefined;
     this.stderrTail = "";
     this.docs.clear(); this.diags.clear();
+    this.quiescent = this.def.id === "rust" ? false : undefined; // (rust-analyzer reports its status: loading until it says so)
     const b = this.backend, root = this.project.path;
     let host: { runtime: string; bundle: string; env?: Record<string, string> } = { runtime: "", bundle: "" };
     if (this.def.bundled) {
@@ -101,13 +109,23 @@ export class LspInstance {
       try { host = await b.lspHost(); } catch (e: any) { return this.unavailable(`${this.def.name}: ${String(e?.message ?? e).slice(0, 300)}`); }
     }
     if (!b.spawn) return this.unavailable(`${this.def.name} cannot run for this project`);
+    let binary: string | undefined;
+    if (this.def.binary) {
+      if (!b.lspBinary) return this.unavailable(`${this.def.name} cannot be installed for this project`);
+      try { binary = await b.lspBinary(this.def.binary); } catch (e: any) { return this.unavailable(`${this.def.name} could not be installed: ${String(e?.message ?? e).slice(0, 300)}`); }
+    }
     let projectTs: string | undefined;
     if (this.def.id === "typescript") {
       const lib = `${root}/node_modules/typescript/lib`;
       projectTs = (await b.pathKind(`${lib}/tsserver.js`, { follow: true }).catch(() => "missing")) === "file" ? lib : undefined;
       this.typescript = projectTs ? "project" : "shipped";
     }
-    const { argv, init } = this.def.start({ runtime: host.runtime, bundle: host.bundle, projectTs });
+    let { argv, init } = this.def.start({ runtime: host.runtime, bundle: host.bundle, projectTs, binary });
+    this.rustSettings = undefined;
+    if (this.def.id === "rust" && !(await hasCargo(b))) {
+      this.rustSettings = await this.rustConfig();
+      init = { ...((init as object) ?? {}), ...this.rustSettings };
+    }
     let proc: LongProc;
     try { proc = await b.spawn(argv, { cwd: root, env: { ...(host.env ?? {}), LANG: "C.UTF-8", LC_ALL: "C.UTF-8" } }); }
     catch (e: any) { return this.fail(`could not start: ${String(e?.message ?? e).slice(0, 300)}`); }
@@ -143,6 +161,8 @@ export class LspInstance {
             documentSymbol: { hierarchicalDocumentSymbolSupport: true },
           },
           window: { workDoneProgress: false },
+          // rust-analyzer says when it has loaded the workspace (quiescent): its answers before that are empty
+          experimental: { serverStatusNotification: true },
         },
       }, INIT_TIMEOUT_MS);
       client.notify("initialized", {});
@@ -207,6 +227,7 @@ export class LspInstance {
     if (users) { if (folder !== this.project.path) users.add(session); return; }
     this.folders.set(folder, new Set([session]));
     if (this.state === "running") this.client?.notify("workspace/didChangeWorkspaceFolders", { event: { added: [{ uri: fileUri(folder), name: folder }], removed: [] } });
+    this.rustFoldersChanged();
   }
   /** A deleted session: the folders only it worked in are removed (their open documents closed). */
   dropSession(session: string): void {
@@ -219,7 +240,18 @@ export class LspInstance {
         if (p && (p === folder || p.startsWith(folder + "/"))) { this.client?.notify("textDocument/didClose", { textDocument: { uri } }); this.docs.delete(uri); this.diags.delete(uri); }
       }
       this.client?.notify("workspace/didChangeWorkspaceFolders", { event: { added: [], removed: [{ uri: fileUri(folder), name: folder }] } });
+      this.rustFoldersChanged();
     }
+  }
+  /** The described crates (no cargo): every folder's, rust-analyzer's other settings for that case. */
+  private async rustConfig(): Promise<Record<string, unknown>> {
+    const proj = await rustProject(this.backend, [...this.folders.keys()]).catch(() => undefined);
+    return { linkedProjects: proj ? [proj] : [], checkOnSave: false, check: { workspace: false }, diagnostics: { experimental: { enable: true } }, cargo: { buildScripts: { enable: false }, sysroot: null }, procMacro: { enable: false } };
+  }
+  /** A folder joined or left a cargo-less rust-analyzer: its crates described again (workspace/configuration pulls them). */
+  private rustFoldersChanged(): void {
+    if (!this.rustSettings || this.state !== "running") return;
+    void this.rustConfig().then((c) => { this.rustSettings = c; this.client?.notify("workspace/didChangeConfiguration", { settings: {} }); });
   }
 
   /**
@@ -252,6 +284,7 @@ export class LspInstance {
   /** The document's diagnostics published after `seq`, waiting at most `ms` (then the newest known, or undefined). */
   async diagnostics(uri: string, seq: number, ms: number, signal?: AbortSignal): Promise<any[] | undefined> {
     const until = Date.now() + ms;
+    if (this.quiescent === false) { await this.settled(ms, signal); seq = Math.min(seq, this.publishSeq - 1); }
     for (;;) {
       const d = this.diags.get(uri);
       if (d && d.seq > seq) {
@@ -278,6 +311,7 @@ export class LspInstance {
   private wake(): void { for (const w of [...this.waiters]) w(); }
 
   private notified(method: string, params: any): void {
+    if (method === "experimental/serverStatus") { this.quiescent = params?.quiescent === true; this.wake(); return; }
     if (method === "textDocument/publishDiagnostics" && typeof params?.uri === "string") {
       this.diags.set(params.uri, { seq: ++this.publishSeq, diags: Array.isArray(params.diagnostics) ? params.diagnostics : [] });
       this.wake();
@@ -285,7 +319,7 @@ export class LspInstance {
   }
   /** What a minimal client answers to a server's requests. */
   private serverRequest(method: string, params: any): unknown {
-    if (method === "workspace/configuration") return (Array.isArray(params?.items) ? params.items : []).map(() => null);
+    if (method === "workspace/configuration") return (Array.isArray(params?.items) ? params.items : []).map((it: any) => (this.rustSettings && (it?.section === "rust-analyzer" || !it?.section) ? this.rustSettings : null));
     if (method === "workspace/workspaceFolders") return [...this.folders.keys()].map((f) => ({ uri: fileUri(f), name: f }));
     if (method === "client/registerCapability" || method === "client/unregisterCapability" || method === "window/workDoneProgress/create") return null;
     if (method === "window/showMessageRequest") return null;
@@ -293,9 +327,15 @@ export class LspInstance {
     throw new Error(`unsupported: ${method}`);
   }
 
-  /** A request to the running server (started if needed). */
+  /** Until a server that reports its status is done loading (at most `ms`); at once for one that never reports it. */
+  async settled(ms = LOAD_WAIT_MS, signal?: AbortSignal): Promise<void> {
+    const until = Date.now() + ms;
+    while (this.quiescent === false && Date.now() < until && !signal?.aborted && this.state === "running") await this.waitPublish(until - Date.now(), signal);
+  }
+  /** A request to the running server (started if needed, and done loading when it reports that). */
   async request<T = any>(method: string, params: unknown, ms?: number, signal?: AbortSignal): Promise<T> {
     const client = await this.ready();
+    await this.settled(LOAD_WAIT_MS, signal);
     return client.request<T>(method, params, ms, signal);
   }
 

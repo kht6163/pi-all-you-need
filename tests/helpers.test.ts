@@ -428,7 +428,8 @@ describe("parallel runs (Stage 3.0c)", () => {
     expect(NO_LSP).toEqual({ PIAYN_LSP_DIR: "off" });
     const sources = [...testSources(".ts"), ...readdirSync(join(ROOT, "tests", "helpers")).filter((f) => f.endsWith(".ts")).map((f) => `helpers/${f}`)];
     const where = sources.filter((f) => /PIAYN_LSP_DIR["']?\]?\s*[:=](?!=)/.test(readFileSync(join(ROOT, "tests", f), "utf8")));
-    expect(where.sort()).toEqual(["helpers/lsp.ts", "helpers/server.ts"]);
+    expect(where.sort()).toEqual(["helpers/lsp.ts", "helpers/server.ts"]);    // the rust-analyzer download (Stage 3.9s): a manifest only from tests/helpers/lsp.ts rustRelease (loopback; lsp.test.ts sets its value for the hash check)
+    expect(sources.filter((f) => /PIAYN_LSP_BIN_MANIFEST["']?\]?\s*[:=](?!=)/.test(readFileSync(join(ROOT, "tests", f), "utf8"))).sort()).toEqual(["helpers/lsp.ts", "lsp.test.ts"]);
   });
 
   test("package.json test: the bun that ran it, --parallel with tests/timings.json and no pinned port, then the *.serial.test.ts files on their own", () => {

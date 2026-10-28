@@ -5,6 +5,7 @@
 // host. Code that works on a project's files takes a ProjectBackend, never a sandbox or a host path check of its own, so
 // a remote project goes through the same lines. Types only here, plus Backends (the one place a project gets its backend).
 import { ProjectError, type Project } from "./projects.ts";
+import type { BinaryName } from "./lsp/binaries.ts";
 import type { LongProc, ProjectSandboxes, RunOptions, RunResult } from "./project-sandbox.ts";
 import type { SandboxFs } from "./sandbox.ts";
 import type { PathFlavor } from "./path-flavor.ts";
@@ -62,6 +63,11 @@ export interface ProjectBackend {
    * its helper's runtime and the installed archive, made on the first call). Absent: no shipped servers there.
    */
   lspHost?(): Promise<{ runtime: string; bundle: string; env?: Record<string, string> }>;
+  /**
+   * A native language server piayn installs on this backend's computer (Stage 3.9s, src/lsp/binaries.ts): its path
+   * there, downloaded / uploaded on first use. Absent: none can be installed.
+   */
+  lspBinary?(name: BinaryName): Promise<string>;
 }
 /** What replaces the server's bash scripts on a remote project's host (src/ssh/remote-fs.ts copyNew / appendExclude / countNew). */
 export type RemoteBatch = {

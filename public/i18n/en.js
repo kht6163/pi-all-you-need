@@ -718,7 +718,7 @@
     "ext.archify.title": "Archify diagrams",
     "ext.archify.desc": "Sessions can make checked, explorable HTML diagrams (architecture, workflow, sequence, ERD and more) and one-page explainers with the built-in Archify skill (MIT), only when you start a request with /skill:archify (the model never picks it by itself). It runs in the sandbox, with this machine's Chrome for its browser check. Off: the skill is not offered.",
     "ext.lsp.title": "Language servers (LSP)",
-    "ext.lsp.desc": "Agents ask a language server about code (definitions, references, types, symbols, errors) and rename symbols safely, and an edit gets the errors it added. One server per project and language (TypeScript / JavaScript and Python ship with piayn; Rust uses rust-analyzer where the project is), shared by its sessions, in the project's sandbox or on its SSH host. They take memory (a large TypeScript project: 1–2 GB); Settings > LSP shows them. Off: every server stops and agents have no lsp tool.",
+    "ext.lsp.desc": "Agents ask a language server about code (definitions, references, types, symbols, errors) and rename symbols safely, and an edit gets the errors it added. One server per project and language (TypeScript / JavaScript and Python ship with piayn; piayn downloads rust-analyzer (a pinned release from GitHub) and installs it where the project is), shared by its sessions, in the project's sandbox or on its SSH host. They take memory (a large TypeScript project: 1–2 GB); Settings > LSP shows them. Off: every server stops and agents have no lsp tool.",
     "settings.mcp": "MCP", // SHORT
     "mcp.open": "MCP servers",
     "mcp.title": "MCP servers",

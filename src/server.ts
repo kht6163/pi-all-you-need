@@ -21,6 +21,7 @@ import { FileCredentialStore, LoginError } from "./credentials.ts";
 import { LoginFlows } from "./login-flow.ts";
 import { preferredDefault, ProviderDirectory } from "./registry.ts";
 import { archifySkills } from "./archify.ts";
+import { setLspBinDir } from "./lsp/binaries.ts";
 import { LSP_EXTENSION } from "./lsp/tool.ts";
 import { createAgentDefs, projectPlace } from "./agent-defs.ts"; // agent definitions (Stage 3.9l, D174)
 import { Auth } from "./auth.ts";
@@ -508,6 +509,7 @@ export async function serve(opts: ServeOptions) {
   // Settings > Extensions (Stage 3.1a): the owner's switches, data/extensions.json (600); the agent reads them per request
   const extensions = extensionSettings({ file: join(paths.data, "extensions.json"), log });
   // The projects' language servers (Stage 3.9p, D176, src/features/lsp.ts): the lsp tools' target and Settings > LSP
+  setLspBinDir(join(paths.data, "lsp", "bin"), log); // rust-analyzer installed here (Stage 3.9s, src/lsp/binaries.ts)
   const lsp = lspService({ projects, backends, extensions, log, agent: () => agent });
   // Agent definitions (Stage 3.9l, D174, src/agent-defs.ts): $PIAYN_HOME/agents and each project's .piayn/agents (its backend)
   const agentDefs = createAgentDefs({

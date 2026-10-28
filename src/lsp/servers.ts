@@ -2,8 +2,8 @@
 // one serves and how it starts. TypeScript / JavaScript and Python run from the packages piayn ships (src/lsp/bundle.ts)
 // with the backend's runtime (a local sandbox's bun, an SSH host's helper runtime); TypeScript uses the project's own
 // typescript when it has one (node_modules/typescript/lib/tsserver.js at the root), else the shipped one. Rust runs the
-// rust-analyzer found on the PATH where the project is (the sandbox's /usr locally, the account's login PATH on an SSH
-// host): nothing ships it.
+// rust-analyzer piayn installs on the computer where the project is (Stage 3.9s, src/lsp/binaries.ts: a pinned release
+// downloaded by the server, bound into the sandbox or uploaded to the SSH host).
 
 export type LspServerId = "typescript" | "python" | "rust";
 export type LspStart = { argv: string[]; init?: unknown };
@@ -15,7 +15,9 @@ export type LspServerDef = {
   exts: Record<string, string>;
   /** whether it needs the shipped packages (lspHost) */
   bundled: boolean;
-  start(o: { runtime: string; bundle: string; projectTs?: string }): LspStart;
+  /** a native binary piayn installs where the project is (Stage 3.9s, src/lsp/binaries.ts; lspBinary) */
+  binary?: "rust-analyzer";
+  start(o: { runtime: string; bundle: string; projectTs?: string; binary?: string }): LspStart;
 };
 
 export const LSP_SERVERS: readonly LspServerDef[] = [
@@ -33,9 +35,9 @@ export const LSP_SERVERS: readonly LspServerDef[] = [
     start: (o) => ({ argv: [o.runtime, `${o.bundle}/basedpyright/langserver.index.js`, "--stdio"] }),
   },
   {
-    id: "rust", name: "rust-analyzer", bundled: false,
+    id: "rust", name: "rust-analyzer", bundled: false, binary: "rust-analyzer",
     exts: { ".rs": "rust" },
-    start: () => ({ argv: ["rust-analyzer"] }),
+    start: (o) => ({ argv: [o.binary ?? "rust-analyzer"] }),
   },
 ];
 

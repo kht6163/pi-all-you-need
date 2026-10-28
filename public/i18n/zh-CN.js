@@ -719,7 +719,7 @@
     "ext.archify.title": "Archify 图表",
     "ext.archify.desc": "会话可以用内置的 Archify 技能(MIT)制作经过检查、可探索的 HTML 图表(架构、工作流、时序、ERD 等)和单页讲解,仅在你用 /skill:archify 开始请求时使用(模型不会自行选用)。它在沙箱中运行,浏览器检查使用这台机器的 Chrome。关闭:不提供该技能。",
     "ext.lsp.title": "语言服务器 (LSP)",
-    "ext.lsp.desc": "代理向语言服务器查询代码(定义、引用、类型、符号、错误)并安全地重命名符号,编辑后会收到新增的错误。每个项目和语言一个服务器(TypeScript / JavaScript 和 Python 随 piayn 提供,Rust 使用项目所在处的 rust-analyzer),由其会话共用,在项目的沙箱或 SSH 主机上运行。会占用内存(大型 TypeScript 项目 1–2 GB),可在设置 > LSP 中查看。关闭:所有服务器停止,代理没有 lsp 工具。",
+    "ext.lsp.desc": "代理向语言服务器查询代码(定义、引用、类型、符号、错误)并安全地重命名符号,编辑后会收到新增的错误。每个项目和语言一个服务器(TypeScript / JavaScript 和 Python 随 piayn 提供,Rust 由 piayn 下载 rust-analyzer(GitHub 固定版本)并安装到项目所在的电脑),由其会话共用,在项目的沙箱或 SSH 主机上运行。会占用内存(大型 TypeScript 项目 1–2 GB),可在设置 > LSP 中查看。关闭:所有服务器停止,代理没有 lsp 工具。",
     "settings.mcp": "MCP", // SHORT
     "mcp.open": "MCP 服务器",
     "mcp.title": "MCP 服务器",

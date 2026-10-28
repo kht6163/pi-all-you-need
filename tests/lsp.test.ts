@@ -1,17 +1,18 @@
 // Language servers (Stage 3.9p, D176; the wiki's LSP design page): a test server whose shipped servers are the fake
 // one (tests/helpers/lsp.ts), a local git project — the lsp tool's reads, the edit check, lsp_rename, one server per
 // (project, language) running in the project's sandbox with the shipped package's path and the project's folders, a
-// worktree session's folder added and removed with the session, a second language, a server not found (rust-analyzer),
+// worktree session's folder added and removed with the session, a second language, rust-analyzer installed by piayn from a loopback release,
 // a crash and a person's restart, Settings > LSP's list, the switch, plan mode's rule, applyEdits.
 // Run:
 //   bun test tests/lsp.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, runTools, tool, type Client } from "./helpers/http.ts";
-import { lspEnv, lspFixture } from "./helpers/lsp.ts";
+import { lspEnv, lspFixture, rustRelease } from "./helpers/lsp.ts";
+import { ensureBinary, setLspBinDir } from "../src/lsp/binaries.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
 import { applyEdits } from "../src/lsp/tool.ts";
 import { readOnlyCall } from "../src/plan.ts";
@@ -19,6 +20,7 @@ import { readOnlyCall } from "../src/plan.ts";
 cleanEnv();
 const tmp = tmpHome("piayn-lsp-");
 let srv: Srv, c: Client, root = "", pid = "", sid = "";
+let rust: ReturnType<typeof rustRelease>;
 const git = (cwd: string, ...a: string[]) => spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main", ...a], { cwd, encoding: "utf8" });
 const servers = async () => (await c.get("/api/lsp")).j.servers as any[];
 const state = () => JSON.parse(readFileSync(join(root, ".fake-lsp-state.json"), "utf8"));
@@ -40,12 +42,13 @@ beforeAll(async () => {
   writeFileSync(join(root, ".gitignore"), ".fake-lsp-state.json\n");
   git(root, "init", "-q"); git(root, "add", "-A"); git(root, "commit", "-q", "-m", "first");
   root = realpathSync(root);
-  srv = await startServer({ home: join(tmp, "home"), env: lspEnv(lspFixture(tmp)) });
+  rust = rustRelease(tmp);
+  srv = await startServer({ home: join(tmp, "home"), env: { ...lspEnv(lspFixture(tmp)), ...rust.env } });
   c = client(srv.base);
   pid = (await c.post("/api/projects", { path: root })).j.id;
   sid = String((await c.post("/api/sessions", { projectId: pid })).j.id);
 }, 30_000);
-afterAll(async () => { await srv?.stop(); });
+afterAll(async () => { await srv?.stop(); rust?.close(); });
 
 describe("language servers", () => {
   test("the lsp tool: definition, references, hover, symbols, workspace symbols, diagnostics; the server in the project's sandbox", async () => {
@@ -103,14 +106,23 @@ describe("language servers", () => {
     await waitFor(() => !state().folders.includes(`file://${wpath}`), 5000, "the server's folders");
   }, 60_000);
 
-  test("another language is another server; one not found is unavailable; a crash, then a person's restart", async () => {
+  test("another language is another server; rust-analyzer installed by piayn (downloaded once, checked, bound into the sandbox); a crash, then a person's restart", async () => {
     writeFileSync(join(root, "m.py"), "def greet(n):\n    return n\nWARN = 1\n");
     expect((await tool(c, sid, "lsp", { action: "diagnostics", path: "m.py" })).output).toBe("m.py:3:1 warning: fake warning: WARN = 1 [fake W1]");
+    writeFileSync(join(root, "Cargo.toml"), '[package]\nname = "demo-app"\nedition = "2021"\n');
+    writeFileSync(join(root, "src", "main.rs"), "fn main() {}\n");
     writeFileSync(join(root, "x.rs"), "fn main() {}\n");
     const rs = await tool(c, sid, "lsp", { action: "symbols", path: "x.rs" });
-    expect([rs.status, rs.output]).toEqual(["error", expect.stringContaining("rust-analyzer was not found where the project is")]);
+    expect([rs.status, rs.output]).toEqual(["done", "function main  (line 1)"]);
+    const target = `${process.platform === "darwin" ? "darwin" : "linux"}-${process.arch === "arm64" ? "arm64" : "x64"}`;
+    expect(state().argv[0]).toBe(`/run/piayn/lsp-bin/rust-analyzer-test-1/${target}/rust-analyzer`);
+    // no cargo in the sandbox: piayn described the crate itself (src/lsp/rust-project.ts)
+    expect(state().init.options.linkedProjects).toEqual([{ crates: [expect.objectContaining({ display_name: "demo-app", root_module: join(root, "src", "main.rs"), edition: "2021" })] }]);
+    expect(existsSync(join(tmp, "home", "data", "lsp", "bin", "rust-analyzer-test-1", target, ".ok"))).toBe(true);
+    expect((await tool(c, sid, "lsp", { action: "diagnostics", path: "x.rs" })).status).toBe("done");
+    expect(rust.hits()).toBe(1);
     const byId = Object.fromEntries((await servers()).map((s) => [s.serverId, s]));
-    expect([byId.python?.state, byId.python?.server, byId.rust?.state]).toEqual(["running", "basedpyright", "unavailable"]);
+    expect([byId.python?.state, byId.python?.server, byId.rust?.state]).toEqual(["running", "basedpyright", "running"]);
     // a crash: the next use is refused while it backs off; Restart starts it at once
     writeFileSync(join(root, "boom.py"), "CRASH_NOW\n");
     expect((await tool(c, sid, "lsp", { action: "symbols", path: "boom.py" })).status).toBe("error");
@@ -133,6 +145,18 @@ describe("language servers", () => {
     expect((await c.post("/api/extensions", { id: "lsp", on: true })).status).toBe(200);
     expect((await tool(c, sid, "lsp", { action: "diagnostics", path: "src/a.ts" })).output).toContain("fake error: // ERROR note");
   }, 60_000);
+
+  test("a download whose sha256 differs is refused and leaves nothing installed", async () => {
+    const bad = rustRelease(tmp, { badHash: true });
+    const dir = join(tmp, "bins-bad");
+    const was = process.env.PIAYN_LSP_BIN_MANIFEST;
+    try {
+      process.env.PIAYN_LSP_BIN_MANIFEST = bad.env.PIAYN_LSP_BIN_MANIFEST;
+      setLspBinDir(dir);
+      await expect(ensureBinary("rust-analyzer", "linux-x64")).rejects.toThrow("sha256 does not match");
+      expect(existsSync(join(dir, "rust-analyzer-test-1", "linux-x64", "rust-analyzer"))).toBe(false);
+    } finally { if (was === undefined) delete process.env.PIAYN_LSP_BIN_MANIFEST; else process.env.PIAYN_LSP_BIN_MANIFEST = was; bad.close(); }
+  });
 
   test("plan mode allows lsp, not lsp_rename; applyEdits", () => {
     expect([readOnlyCall("lsp", { action: "references" }), readOnlyCall("lsp_rename", {})]).toEqual([true, false]);

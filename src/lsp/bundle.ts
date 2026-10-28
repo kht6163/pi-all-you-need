@@ -7,6 +7,7 @@
 // all (every test server unless it asks for one: tests/helpers/server.ts NO_LSP).
 import { existsSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { LSP_BIN_MOUNT, lspBinDir } from "./binaries.ts";
 
 /** Where a sandbox sees the packages (read-only). */
 export const LSP_MOUNT = "/run/piayn/lsp";
@@ -33,5 +34,8 @@ export function lspBinds(): string[] {
     const p = lspPackage(name);
     if (p) out.push("--ro-bind", p, `${LSP_MOUNT}/${name}`);
   }
+  // the binaries piayn downloaded (Stage 3.9s, src/lsp/binaries.ts), read-only
+  const bins = lspBinDir();
+  if (bins) out.push("--ro-bind-try", bins, LSP_BIN_MOUNT);
   return out;
 }

@@ -16,12 +16,13 @@ import { client, runTools, waitReply, type Client } from "./helpers/http.ts";
 import { SSH_PATHS } from "../src/ssh/types.ts";
 import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
 import { fakeSsh, sshEnv, type FakeSsh } from "./helpers/ssh.ts";
-import { lspEnv, lspFixture } from "./helpers/lsp.ts";
+import { lspEnv, lspFixture, rustRelease } from "./helpers/lsp.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-ssh-remote-");
 const home = join(tmp, "home");
 let srv: Srv, c: Client, f: FakeSsh;
+let rust: ReturnType<typeof rustRelease>;
 let hostId = "", pid = "", rhome = "", root = "";
 
 const waitFor = async <V>(fn: () => V | Promise<V>, ms = 15_000, what = "condition") => {
@@ -50,7 +51,8 @@ beforeAll(async () => {
   // a remote project whose host is not in hosts.json (removed by hand): listed, unavailable ssh_no_host
   mkdirSync(join(home, "data", "ssh"), { recursive: true, mode: 0o700 });
   writeFileSync(join(home, SSH_PATHS.projects), JSON.stringify({ v: 1, projects: [{ id: "pnohost0001", host: "hnosuchhost", path: "/home/u/p", name: "", color: null, createdAt: 2, lastUsed: 2 }] }), { mode: 0o600 });
-  srv = await startServer({ home, env: { ...sshEnv(f), ...lspEnv(lspFixture(tmp)) }, seedProject: true });
+  rust = rustRelease(tmp);
+  srv = await startServer({ home, env: { ...sshEnv(f), ...lspEnv(lspFixture(tmp)), ...rust.env }, seedProject: true });
   c = client(srv.base);
   expect((await c.post("/api/extensions", { id: "ssh", on: true })).status).toBe(200);
   const r = await c.post("/api/ssh/resolve", { dest: "devbox" });
@@ -60,7 +62,7 @@ beforeAll(async () => {
   hostId = add.j.id;
   await waitFor(async () => (await hostState()) === "ready", 30_000, "the host ready");
 }, 60_000);
-afterAll(async () => { await srv?.stop(); });
+afterAll(async () => { await srv?.stop(); rust?.close(); });
 
 describe("a remote project", () => {
   test("the picker browses the host; the project is added there (normalized, duplicate refused); its row", async () => {
@@ -207,7 +209,15 @@ describe("a remote project", () => {
     const srvs = (await c.get("/api/lsp")).j.servers.filter((x: any) => x.projectId === pid);
     expect(srvs).toEqual([expect.objectContaining({ serverId: "typescript", state: "running", host: hostId, folders: [root] })]);
     expect(srvs[0].memoryMB ?? (await Bun.sleep(5100), (await c.get("/api/lsp")).j.servers.find((x: any) => x.projectId === pid).memoryMB)).toBeGreaterThan(0);
-    rmSync(join(root, "r.ts")); rmSync(join(root, ".fake-lsp-state.json"));
+    // rust-analyzer (Stage 3.9s): downloaded here for the host's OS and CPU, uploaded once, run from the host's cache
+    writeFileSync(join(root, "m.rs"), "fn main() {}\n");
+    const rs = (await runTools(c, sid, `STUB_TOOL:lsp ${JSON.stringify({ action: "symbols", path: "m.rs" })}`))[0];
+    expect([rs.status, rs.output]).toEqual(["done", "function main  (line 1)"]);
+    const rst = JSON.parse(readFileSync(join(root, ".fake-lsp-state.json"), "utf8"));
+    expect(rst.argv[0]).toMatch(new RegExp(`^${rhome}/\\.cache/piayn/lsp/bin/rust-analyzer-test-1/linux-(x64|arm64)/rust-analyzer$`));
+    expect(existsSync(join(rst.argv[0], "..", ".ok"))).toBe(true);
+    expect(rust.hits()).toBe(1);
+    rmSync(join(root, "m.rs")); rmSync(join(root, "r.ts")); rmSync(join(root, ".fake-lsp-state.json"));
   }, 60_000);
 
   test("the host down: tool calls fail with the host's code, the row follows the host's state; back up: it works again", async () => {

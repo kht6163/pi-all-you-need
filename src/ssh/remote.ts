@@ -22,6 +22,7 @@ import { BackendError, type FsCalls, type Located, type PathKind, type ProjectBa
 import { ProjectError, type Project } from "../projects.ts";
 import type { LongProc, RunOptions, RunResult } from "../project-sandbox.ts";
 import { checkScript, installScript, lspArchive, LSP_REMOTE_DIR, memoryScript } from "../lsp/remote.ts";
+import { binaryRel, ensureBinary, hostBinaryScript, hostCheckScript, targetOf, type BinaryName } from "../lsp/binaries.ts";
 import { maskAll } from "../mask.ts";
 import { HelperStartError, type SandboxFs } from "../sandbox.ts";
 import { createRemoteEnv, type RemoteExec } from "./env.ts";
@@ -364,6 +365,37 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
       }
       return { runtime: i.runtime, bundle: `${await p}/${LSP_REMOTE_DIR}/${a.sha12}` };
     };
+    /**
+     * A native language server on the host (Stage 3.9s, src/lsp/binaries.ts): the release for the host's OS and CPU,
+     * downloaded and checked on this server, uploaded once (gzip on the run mode's stdin, unpacked by the host's gunzip)
+     * into ~/.cache/piayn/lsp/bin/<name>-<version>/<target>/; its path there.
+     */
+    const lspBinary = async (name: BinaryName): Promise<string> => {
+      const i = await ready(hostId, interactive);
+      if (i.family !== "posix") throw new Error("language servers need a Linux or macOS host");
+      const target = targetOf(i.platform.os, i.platform.arch);
+      if (!target) throw new Error(`no ${name} build for the host (${i.platform.os} ${i.platform.arch})`);
+      const bin = await ensureBinary(name, target);
+      const rel = binaryRel(name, bin.version, target);
+      const key = `${hostId}:bin:${rel}`;
+      let p = lspHomes.get(key);
+      if (!p) {
+        p = (async () => {
+          let out = (await run(["/bin/sh", "-c", hostCheckScript(rel)], { timeoutMs: 15_000 })).stdout.trim();
+          if (!out.startsWith("ok ")) {
+            o.log(`lsp: installing ${name} on ${nameOf(hostId)} (${target})`);
+            const r = await run(["/bin/sh", "-c", hostBinaryScript(rel, name)], { stdin: readFileSync(bin.gz), timeoutMs: 600_000 });
+            if (r.code !== 0) throw new Error(`could not install ${name} on the host: ${maskAll((r.stderr || r.stdout).trim().slice(-300))}`);
+            out = r.stdout.trim().split("\n").pop() ?? "";
+          }
+          if (!out.startsWith("ok /")) throw new Error("the host's home folder is not known");
+          return out.slice(3);
+        })();
+        lspHomes.set(key, p);
+        p.catch(() => lspHomes.delete(key));
+      }
+      return `${await p}/.cache/piayn/lsp/bin/${rel}/${name}`;
+    };
     const b: RemoteBackend = {
       kind: "ssh", envId: `ssh:${hostId}`, root, remote: { hostId, name: nameOf(hostId) },
       // the host's path flavor (Windows: win32), from its stored platform (§4.1: a flavor change latches config_changed)
@@ -390,6 +422,7 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
       shell,
       spawn,
       lspHost,
+      lspBinary,
       batch: {
         copyNew: async (co) => value(fs, "copyNew", co),
         appendExclude: async () => { await value(fs, "appendExclude", {}); },

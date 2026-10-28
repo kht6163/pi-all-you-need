@@ -740,7 +740,7 @@
     "ext.archify.title": "Archify 다이어그램",
     "ext.archify.desc": "세션이 내장 Archify 스킬(MIT)로 검증된 탐색형 HTML 다이어그램(아키텍처, 워크플로, 시퀀스, ERD 등)과 한 페이지 설명서를 만듭니다. /skill:archify로 요청을 시작했을 때만 쓰이고(모델이 스스로 고르지 않음), 샌드박스 안에서 돌며 브라우저 검사에는 이 컴퓨터의 Chrome을 씁니다. 끄면 스킬을 제공하지 않습니다.",
     "ext.lsp.title": "언어 서버 (LSP)",
-    "ext.lsp.desc": "에이전트가 언어 서버에 코드를 묻고(정의, 참조, 타입, 심볼, 오류) 심볼 이름을 안전하게 바꾸며, 편집하면 새로 생긴 오류를 받습니다. 서버는 프로젝트와 언어마다 하나(TypeScript / JavaScript와 Python은 piayn에 들어 있고, Rust는 프로젝트가 있는 곳의 rust-analyzer)이고, 그 세션들이 함께 쓰며, 프로젝트의 샌드박스나 SSH 호스트에서 돕니다. 메모리를 씁니다(큰 TypeScript 프로젝트는 1–2 GB). 설정 > LSP에서 볼 수 있습니다. 끄면 모든 서버가 멈추고 에이전트에게 lsp 도구가 없습니다.",
+    "ext.lsp.desc": "에이전트가 언어 서버에 코드를 묻고(정의, 참조, 타입, 심볼, 오류) 심볼 이름을 안전하게 바꾸며, 편집하면 새로 생긴 오류를 받습니다. 서버는 프로젝트와 언어마다 하나(TypeScript / JavaScript와 Python은 piayn에 들어 있고, Rust는 piayn이 rust-analyzer(GitHub 고정 릴리스)를 내려받아 프로젝트가 있는 컴퓨터에 설치)이고, 그 세션들이 함께 쓰며, 프로젝트의 샌드박스나 SSH 호스트에서 돕니다. 메모리를 씁니다(큰 TypeScript 프로젝트는 1–2 GB). 설정 > LSP에서 볼 수 있습니다. 끄면 모든 서버가 멈추고 에이전트에게 lsp 도구가 없습니다.",
     "settings.mcp": "MCP", // SHORT
     "mcp.open": "MCP 서버",
     "mcp.title": "MCP 서버",

@@ -11,6 +11,7 @@ import { dirname, isAbsolute, join, relative } from "node:path";
 import type { Subprocess } from "bun";
 import { BackendError, type Located, type PathKind, type ProjectBackend } from "./backend.ts";
 import { LSP_MOUNT } from "./lsp/bundle.ts";
+import { binaryRel, ensureBinary, LSP_BIN_MOUNT, targetOf } from "./lsp/binaries.ts";
 import { bwrapPath, commandBwrapArgs, cwdInside, FS_CALL_TIMEOUT_MS, FS_HELPER_MAX, HelperBudget, SandboxFs, SCRATCH_HOME, sandboxShellScript, toolEnv, workspaceConfiner, writeSandboxFiles, type SandboxLayout, type SandboxNet } from "./sandbox.ts";
 
 /** host: an SSH remote project's (Stage 3.9b3): it has no sandbox here, get() refuses it (its path is another machine's). */
@@ -55,6 +56,12 @@ function localSandbox(root: string, parts: Pick<ProjectSandbox, "layout" | "shel
     realpath: async (p) => { try { return realpathSync(p); } catch { return undefined; } },
     spawn: (argv, opts) => spawnLong(sb, argv, opts),
     lspHost: async () => ({ runtime: "/usr/local/bin/bun", bundle: LSP_MOUNT }),
+    lspBinary: async (name) => {
+      const target = targetOf(process.platform, process.arch);
+      if (!target) throw new Error(`no ${name} build for this computer (${process.platform} ${process.arch})`);
+      const b = await ensureBinary(name, target);
+      return `${LSP_BIN_MOUNT}/${binaryRel(name, b.version, target)}/${b.file}`;
+    },
   };
   return sb;
 }
