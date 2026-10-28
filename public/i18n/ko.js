@@ -1511,6 +1511,7 @@
     "prc.auto.team": "팀",
     "prc.auto.subagent": "하위 에이전트",
     "prc.auto.pip": "PiP",
+    "prc.auto.background": "백그라운드 작업",
     "prc.botsWarn": "게시하면 이 저장소의 댓글 봇과 워크플로가 당신의 권한으로 반응할 수 있어요.",
     "prc.links": "링크 {count}개: {hosts}",
     "prc.mentions": "멘션 {count}개: {names}",

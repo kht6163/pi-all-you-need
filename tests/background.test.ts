@@ -1,5 +1,6 @@
 // Background tasks (Stage 3.9v, D180; src/background.ts + src/features/background.ts + agent.ts's entry view): the
-// command check, durations, the texts, the text pipe (escapes, CR, masking, a secret split across chunks) and the log
+// command check, durations, the texts, the text pipe (escapes, CR, masking, a secret split across chunks), the quiet
+// hold (3.9z, D184: quietCut; BgOutput with a driven clock: a secret in pieces with long gaps never shown) and the log
 // on disk (segments, the cap, reads from an offset, reopened) as units; then over HTTP in a real project sandbox through
 // the stub model's tool calls: start / output / list / stop, the agent's "[background]" message and its card when a task
 // exits, the session's limit (the setting), plan mode's block, masking (output, tool reads, the message, the stream, the
@@ -7,11 +8,11 @@
 // list and counts, a deleted session's task killed, and a restart marking a running task lost.
 // Run: bun test tests/background.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { summarize } from "../src/agent.ts";
-import { BgRefused, BgTextPipe, bgCommand, bgDuration, bgMessage, bgOutcome, bgTail, MAX_BG_COMMAND, OutputLog, type BgRecord } from "../src/background.ts";
-import { registerSecret } from "../src/mask.ts";
+import { BG_QUIET_MS, BgOutput, BgRefused, BgTextPipe, bgCommand, bgDuration, bgMessage, bgOutcome, bgTail, MAX_BG_COMMAND, OutputLog, type BgRecord, type BgTimers } from "../src/background.ts";
+import { maskAll, quietCut, registerSecret, setTokenHashSource } from "../src/mask.ts";
 import { bwrapAvailable } from "../src/sandbox.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, type Client } from "./helpers/http.ts";
@@ -59,6 +60,69 @@ describe("src/background.ts", () => {
     p.push(e.subarray(1));
     p.flush();
     expect(out.join("")).toBe("green line\nprogress 1\nprogress 2\nkey [REDACTED] end\né\n");
+  });
+
+  // Stage 3.9z (D184): a quiet stream lets out only what cannot be a secret's start
+  test("quietCut: plain words, prompts and finished lines go; a word that may go on as a key, a URL's secret, Bearer, a known secret's start stay", () => {
+    const held = (t: string) => t.slice(quietCut(t));
+    expect([held("ready on port 3000\n"), held("Password: "), held("Continue? [y/N]"), held("50% done..."), held("완료"), held("")]).toEqual(["", "", "", "", "", ""]);
+    expect([held("listening\nkey sk-ant-api03-abc"), held("see https://bob:"), held("GET /x?token="), held("Authorization: Bearer "), held("Authorization: Bearer abc"), held("jwt eyJhbGc.")])
+      .toEqual(["sk-ant-api03-abc", "https://bob:", "/x?token=", "Bearer ", "Bearer abc", "eyJhbGc."]);
+    // a known secret's start, also one that does not end in a token character or crosses a space
+    registerSecret("pass phrase: 0123456789", "test");
+    expect([held(`x ${SECRET.slice(0, 3)}`), held("say pass phrase:"), held("say pass ")]).toEqual([SECRET.slice(0, 3), "pass phrase:", "pass "]);
+  });
+
+  test("a task's output (BgOutput, a driven clock): a secret printed in pieces with long gaps never shows in the log, the live stream, a read or the message; plain output shows once quiet", () => {
+    let now = 0, seq = 0;
+    const due = new Map<number, { at: number; fn: () => void }>();
+    const timers: BgTimers = { set: (fn, ms) => { due.set(++seq, { at: now + ms, fn }); return seq; }, clear: (h) => { due.delete(h as number); } };
+    const advance = (ms: number) => {
+      const end = now + ms;
+      for (;;) {
+        const next = [...due].filter(([, t]) => t.at <= end).sort((a, b) => a[1].at - b[1].at)[0];
+        if (!next) { now = end; return; }
+        due.delete(next[0]);
+        now = next[1].at;
+        next[1].fn();
+      }
+    };
+    const enc = (s: string) => new TextEncoder().encode(s);
+    const TOKEN = "tOkEn0123456789abcdefghijklmnopqrstuvwxyzAE"; // (43 base64url characters, ends in a token's last one)
+    setTokenHashSource(() => Bun.SHA256.hash(TOKEN) as Uint8Array);
+    try {
+      const run = (name: string, pieces: string[], tail: string) => {
+        const dir = join(tmp, `quiet-${name}`), log = new OutputLog(dir, "bgq1", 1 << 20), pushes: string[] = [];
+        // the session's live stream gets what the route sends: the pushed text display-masked
+        const out = new BgOutput(log, { push: (_f, _t, text) => pushes.push(maskAll(text)), fail: (e) => { throw e; } }, timers);
+        const disk = () => readdirSync(dir).sort((a, b) => Number(a.split(".")[1]) - Number(b.split(".")[1])).map((f) => readFileSync(join(dir, f), "utf8")).join("");
+        const shown = () => [disk(), pushes.join(""), log.read(0, 1 << 20).text];
+        out.write(enc("server ready\nkey "));
+        for (const p of pieces) {
+          out.write(enc(p));
+          advance(BG_QUIET_MS * 20); // a long quiet gap: the pipe settles, the batch goes to the stream
+          for (const s of shown()) for (const q of pieces) expect([name, s.includes(q)]).toEqual([name, false]);
+          // what came before the secret is shown while it waits
+          expect(shown().map((s) => s.startsWith("server ready\nkey "))).toEqual([true, true, true]);
+        }
+        out.write(enc(tail));
+        advance(BG_QUIET_MS * 20);
+        out.end();
+        const r: BgRecord = { id: "bgq1", sid: "1", command: "x", cwd: "/p", startedAt: 0, endedAt: 1000, status: "exited", code: 0, notify: true, readAt: 0 };
+        const all = [...shown(), bgMessage(r, log.read(0, 1 << 20).text)];
+        for (const s of all) {
+          expect([name, s.includes("[REDACTED]")]).toEqual([name, true]);
+          for (const q of pieces) expect([name, s.includes(q)]).toEqual([name, false]);
+        }
+        return all;
+      };
+      // a registered secret in three pieces, the line ending after it
+      const a = run("known", [SECRET.slice(0, 9), SECRET.slice(9, 20), SECRET.slice(20)], " ok\nnext line\n");
+      expect(a[0]).toBe("server ready\nkey [REDACTED] ok\nnext line\n");
+      // the login token in two pieces, the task ending right after it (no line end)
+      const b = run("token", [TOKEN.slice(0, 20), TOKEN.slice(20)], "");
+      expect(b[0]).toBe("server ready\nkey [REDACTED]");
+    } finally { setTokenHashSource(undefined); }
   });
 
   test("the log: segments, the cap (the oldest go whole, two stay), reads from an offset and the end, reopened", () => {

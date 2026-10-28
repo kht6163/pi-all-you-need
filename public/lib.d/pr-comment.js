@@ -9,7 +9,7 @@
   const I18N = () => root.PiaynI18n;
   const t = (key, params) => (I18N() ? I18N().t(key, params) : key);
   const STATUSES = ["pending", "posting", "posted", "rejected", "failed", "unknown"];
-  const AUTO = ["webhook", "pr-watch", "schedule", "team", "subagent", "pip"];
+  const AUTO = ["webhook", "pr-watch", "schedule", "team", "subagent", "pip", "background"];
   const CODE = /^[a-z][a-z_]{1,40}$/;
   const REPO = /^[A-Za-z0-9_.][A-Za-z0-9_.-]{0,99}\/[A-Za-z0-9_.][A-Za-z0-9_.-]{0,99}$/;
   /** Only a PR's own address on github.com, and a comment's on it, become links. */

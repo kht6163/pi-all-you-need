@@ -83,7 +83,7 @@ describe("lib.d/pr-comment.js", () => {
       expect([l, dicts[l]!["ext.pr-comment.desc"]!.includes("--auth off")]).toEqual([l, true]);
     }
     expect(dicts.en!["ext.pr-comment.desc"]).toContain("tailnet peers, local processes on this machine, enabled host MCP servers");
-    for (const s of ["webhook", "pr-watch", "schedule", "team", "subagent", "pip"]) for (const l of I18N_LOCALES) expect([l, s, typeof dicts[l]![`prc.auto.${s}`]]).toEqual([l, s, "string"]);
+    for (const s of ["webhook", "pr-watch", "schedule", "team", "subagent", "pip", "background"]) for (const l of I18N_LOCALES) expect([l, s, typeof dicts[l]![`prc.auto.${s}`]]).toEqual([l, s, "string"]);
     for (const s of ["pending", "posting", "posted", "rejected", "failed", "unknown", "missing"]) for (const l of I18N_LOCALES) expect([l, s, typeof dicts[l]![`prc.badge.${s}`]]).toEqual([l, s, "string"]);
   });
 });

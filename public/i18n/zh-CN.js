@@ -1490,6 +1490,7 @@
     "prc.auto.team": "团队",
     "prc.auto.subagent": "子代理",
     "prc.auto.pip": "PiP",
+    "prc.auto.background": "后台任务",
     "prc.botsWarn": "发布后，此仓库的评论机器人和工作流可能会以你的权限做出响应。",
     "prc.links": "{count} 个链接：{hosts}",
     "prc.mentions": "{count} 个提及：{names}",

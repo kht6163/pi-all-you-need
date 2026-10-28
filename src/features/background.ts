@@ -4,8 +4,8 @@
  * A task is `bash -c "exec 2>&1\n<command>"` in the session's project sandbox through the project's backend
  * (ProjectBackend.spawn = project-sandbox.ts spawnLong with the project's network: the bwrap layout, environment and
  * folder the agent's bash has; the session's worktree when it has one). Every process it starts lives in the sandbox's
- * pid namespace, so a stop (killSandbox) ends them all. Its output goes through BgTextPipe (escapes stripped, known
- * secrets masked) into an OutputLog of its own ($PIAYN_HOME/data/background/logs/<id>/, capped at BG_LOG_BYTES); one
+ * pid namespace, so a stop (killSandbox) ends them all. Its output goes through BgOutput (BgTextPipe: escapes
+ * stripped, known secrets masked; quiet output never lets out a secret's start, 3.9z) into an OutputLog of its own ($PIAYN_HOME/data/background/logs/<id>/, capped at BG_LOG_BYTES); one
  * that writes more than BG_RUNAWAY_BYTES within BG_RUNAWAY_MS is stopped ("runaway"). At most the setting's number
  * (default 10, $PIAYN_HOME/data/background.json) run at once per session.
  *
@@ -36,7 +36,7 @@
 import { mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { getSession, onSessionDeleted, QueueFull, SendRefused, sendMessage, SessionGone, sessionFolder, sessionProject, type Agent } from "../agent.ts";
-import { BACKGROUND_ENTRY_KIND, BACKGROUND_EXTENSION, BG_DISPLAY_TAIL, BG_KEEP_ENDED, BG_LOG_BYTES, BG_RUNAWAY_BYTES, BG_RUNAWAY_MS, BgRefused, BgTextPipe, bgEntryData, bgLive, bgMessage, DEFAULT_BG_LIMIT, MAX_BG_LIMIT, OutputLog, READ_CHARS, READ_LINES, TELL_CHARS, type BackgroundToolDeps, type BgRecord, type BgStatus, type BgView } from "../background.ts";
+import { BACKGROUND_ENTRY_KIND, BACKGROUND_EXTENSION, BG_DISPLAY_TAIL, BG_KEEP_ENDED, BG_LOG_BYTES, BG_RUNAWAY_BYTES, BG_RUNAWAY_MS, BgOutput, BgRefused, bgEntryData, bgLive, bgMessage, DEFAULT_BG_LIMIT, MAX_BG_LIMIT, OutputLog, READ_CHARS, READ_LINES, TELL_CHARS, type BackgroundToolDeps, type BgRecord, type BgStatus, type BgView } from "../background.ts";
 import { shellArgv, type Backends } from "../backend.ts";
 import { writeFileAtomic } from "../home.ts";
 import { maskAll, maskExec } from "../mask.ts";
@@ -46,22 +46,15 @@ import type { ExtensionSettings } from "./extensions.ts";
 import type { Json, Log, RouteFn, SessionRouteFn } from "./route.ts";
 import type { RefreshStateFn, RegisterStateFn } from "./state.ts";
 
-/** How long the pipe may hold the end of quiet output back (a dev server's "ready" line shows soon). */
-const IDLE_FLUSH_MS = 300;
-/** How often a running task's printed text goes to its session's streams (one event per task at most). */
-const PUSH_MS = 150;
-/** The most one `bg-output` event carries; past it the viewer reads the rest itself. */
-const PUSH_MAX = 64 * 1024;
 const TASK_ID = /^bg[a-z0-9]{1,20}$/;
 
 type Live = {
-  rec: BgRecord; proc: LongProc; log: OutputLog; pipe: BgTextPipe;
+  rec: BgRecord; proc: LongProc;
+  /** Its output: the masking pipe, the log, the viewers' batches (src/background.ts BgOutput). */
+  out: BgOutput;
   /** Why it is being ended by us ("stopped", "runaway", or the session going: "session"). */
   reason?: "stopped" | "runaway" | "session";
-  idle?: ReturnType<typeof setTimeout>;
   win: { at: number; bytes: number };
-  /** Text not pushed to the viewers yet: [from, to) of the log. */
-  push?: { from: number; to: number; text: string; timer: ReturnType<typeof setTimeout> };
   done: Promise<void>;
 };
 
@@ -120,7 +113,7 @@ export class BackgroundTasks {
     writeFileAtomic(this.settingsFile, JSON.stringify({ limit: n }));
   }
   enabled(): boolean { return this.deps.extensions.isEnabled(BACKGROUND_EXTENSION); }
-  private logOf(id: string): OutputLog { return this.live.get(id)?.log ?? new OutputLog(join(this.logsDir, id), id, this.logBytes); }
+  private logOf(id: string): OutputLog { return this.live.get(id)?.out.log ?? new OutputLog(join(this.logsDir, id), id, this.logBytes); }
   of(sid: string): BgRecord[] { return this.recs.filter((r) => r.sid === sid).sort((a, b) => a.startedAt - b.startedAt); }
   running(sid?: string): BgRecord[] { return this.recs.filter((r) => bgLive(r.status) && (sid === undefined || r.sid === sid)); }
   find(sid: string, id: string): BgRecord | undefined { return this.recs.find((r) => r.sid === sid && r.id === id); }
@@ -128,7 +121,7 @@ export class BackgroundTasks {
     const l = this.live.get(r.id);
     return {
       id: r.id, command: maskAll(r.command), status: r.status, code: r.code, startedAt: r.startedAt, ...(r.endedAt ? { endedAt: r.endedAt } : {}),
-      ...(r.pid ? { pid: r.pid } : {}), notify: r.notify, bytes: l ? l.log.end : r.bytes ?? 0, ...(r.error ? { error: maskAll(r.error) } : {}),
+      ...(r.pid ? { pid: r.pid } : {}), notify: r.notify, bytes: l ? l.out.log.end : r.bytes ?? 0, ...(r.error ? { error: maskAll(r.error) } : {}),
     };
   }
 
@@ -170,9 +163,12 @@ export class BackgroundTasks {
     proc.end(); // (stdin: nothing to read, as bash's /dev/null; a prompt never waits)
     const log = new OutputLog(join(this.logsDir, rec.id), rec.id, this.logBytes);
     let live!: Live;
-    const pipe = new BgTextPipe((text) => this.written(live, text));
+    const out = new BgOutput(log, {
+      push: (from, to, text) => this.onOutput(sid, rec.id, from, to, text),
+      fail: (e: any) => { if (!live.reason) { live.reason = "runaway"; this.deps.log(`background task ${rec.id}: its log cannot be written (${maskAll(String(e?.message ?? e))}): stopped`); live.proc.kill(); } },
+    });
     let ended!: () => void;
-    live = { rec, proc, log, pipe, win: { at: Date.now(), bytes: 0 }, done: new Promise<void>((r) => { ended = r; }) };
+    live = { rec, proc, out, win: { at: Date.now(), bytes: 0 }, done: new Promise<void>((r) => { ended = r; }) };
     this.live.set(rec.id, live);
     Object.assign(rec, { status: "running" as BgStatus, ...(proc.pid ? { pid: proc.pid } : {}) });
     this.save();
@@ -203,44 +199,17 @@ export class BackgroundTasks {
           live.proc.kill();
         }
         if (live.reason === "runaway") continue; // (drained, not kept)
-        live.pipe.push(value);
-        clearTimeout(live.idle);
-        live.idle = setTimeout(() => { if (live.pipe.held) live.pipe.flush(); }, IDLE_FLUSH_MS);
+        live.out.write(value);
       }
     } catch {} finally { try { reader.releaseLock(); } catch {} }
   }
-  /** Masked text the pipe let out: into the log, and soon to the session's viewers. */
-  private written(live: Live, text: string): void {
-    const from = live.log.end;
-    try { live.log.append(text); } catch (e: any) {
-      if (!live.reason) { live.reason = "runaway"; this.deps.log(`background task ${live.rec.id}: its log cannot be written (${maskAll(String(e?.message ?? e))}): stopped`); live.proc.kill(); }
-      return;
-    }
-    const to = live.log.end;
-    if (live.push && live.push.to === from && live.push.text.length < PUSH_MAX) { live.push.text += text; live.push.to = to; return; }
-    if (live.push) this.flushPush(live);
-    live.push = { from, to, text, timer: setTimeout(() => this.flushPush(live), PUSH_MS) };
-  }
-  private flushPush(live: Live): void {
-    const p = live.push;
-    if (!p) return;
-    clearTimeout(p.timer);
-    live.push = undefined;
-    // (a push larger than PUSH_MAX carries only its end; the viewer sees `from` past its own end and reads the gap)
-    const text = p.text.length > PUSH_MAX ? p.text.slice(-PUSH_MAX) : p.text;
-    const from = p.text.length > PUSH_MAX ? p.to - Buffer.byteLength(text) : p.from;
-    try { this.onOutput(live.rec.sid, live.rec.id, from, p.to, text); } catch {}
-  }
   private finish(live: Live, code: number | null): void {
-    clearTimeout(live.idle);
-    try { live.pipe.flush(); } catch {}
-    this.flushPush(live);
-    live.log.close();
+    live.out.end();
     this.live.delete(live.rec.id);
     const r = live.rec;
     if (this.closing || live.reason === "session") return; // (closing: marked lost already; a deleted session: its records go)
     const status: BgStatus = live.reason ?? (code === null ? "killed" : "exited");
-    Object.assign(r, { status, code: status === "exited" ? code : null, endedAt: Date.now(), bytes: live.log.end, told: !(r.notify && (status === "exited" || status === "runaway")) });
+    Object.assign(r, { status, code: status === "exited" ? code : null, endedAt: Date.now(), bytes: live.out.log.end, told: !(r.notify && (status === "exited" || status === "runaway")) });
     this.prune(r.sid);
     this.save();
     this.deps.log(`session ${r.sid} background task ${r.id} ${status === "exited" ? `exited with code ${code}` : status} after ${r.endedAt! - r.startedAt} ms`);
@@ -328,7 +297,7 @@ export class BackgroundTasks {
   close(): void {
     this.closing = true;
     const now = Date.now();
-    for (const l of this.live.values()) { clearTimeout(l.idle); if (l.push) clearTimeout(l.push.timer); Object.assign(l.rec, { status: "lost" as BgStatus, code: null, endedAt: now, bytes: l.log.end, told: true }); l.log.close(); }
+    for (const l of this.live.values()) { l.out.drop(); Object.assign(l.rec, { status: "lost" as BgStatus, code: null, endedAt: now, bytes: l.out.log.end, told: true }); }
     this.save();
   }
   /** The tool's side (src/background.ts createBackgroundTool). */

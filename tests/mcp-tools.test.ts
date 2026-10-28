@@ -274,6 +274,7 @@ describe("deferPlan, mcpOrigin, the section (§5.6, §5.7, §5.9)", () => {
     const rows: [unknown, any, string][] = [
       ["hook-abc", undefined, "webhook"], ["prwatch:1:2", undefined, "pr-watch"], ["schedule:7:3", undefined, "schedule"],
       ["team:9:x", undefined, "team"], ["subagent-reports:4", undefined, "subagent"], ["r1", { kind: "piayn.user", data: { via: "pip" } }, "pip"],
+      ["background:bgx1", undefined, "background"],
       ["r1", undefined, "person"], [undefined, undefined, "person"], [42, undefined, "person"],
     ];
     for (const [r, e, want] of rows) expect([r, mcpOrigin(r, e)]).toEqual([r, want]);

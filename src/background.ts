@@ -141,7 +141,8 @@ const clean = (s: string) => stripAnsi(s).replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "
  * bar's redraw) into "\n", strips terminal escapes (holding an escape cut at a chunk's end until it is whole, at most
  * 256 characters) and masks known secrets (StreamMasker: the text before the last whitespace; the rest is held until
  * more comes or flush()). Escapes go first, so one inside a secret cannot hide it from the exact match. `emit` gets
- * the masked text to keep, in order.
+ * the masked text to keep, in order. When the output goes quiet, settle() lets out only what cannot be the start of a
+ * secret any more (Stage 3.9z, D184: StreamMasker.settle); flush() (the end) lets out everything, masked whole.
  */
 export class BgTextPipe {
   private dec = new TextDecoder("utf-8", { fatal: false });
@@ -166,12 +167,82 @@ export class BgTextPipe {
     }
     if (s) this.masker.push(clean(s));
   }
-  /** Everything held goes out (the task ended, or it has been quiet). */
+  /**
+   * Quiet for a while: what is safe goes out; a word that may go on as a secret, an escape not whole yet and a
+   * character cut between chunks stay (bounded: the masker's cap, 256, 3 bytes).
+   */
+  settle(): void { this.masker.settle(); }
+  /** Everything held goes out (the task ended). */
   flush(): void {
     this.text(this.dec.decode());
     if (this.esc) { const e = this.esc; this.esc = ""; this.masker.push(clean(e)); }
     this.masker.flush();
   }
+}
+
+// ---- one task's output: the pipe, the log, the viewers -----------------------------------------------------------
+/** How long output must be quiet before the pipe lets out what it safely can (a dev server's "ready" line shows soon). */
+export const BG_QUIET_MS = 300;
+/** How often a running task's printed text goes to its session's streams (one event per task at most). */
+export const BG_PUSH_MS = 150;
+/** The most one `bg-output` event carries; past it the viewer reads the rest itself. */
+export const BG_PUSH_MAX = 64 * 1024;
+export type BgTimers = { set(fn: () => void, ms: number): unknown; clear(handle: unknown): void };
+const realTimers: BgTimers = { set: (fn, ms) => setTimeout(fn, ms), clear: (h) => clearTimeout(h as ReturnType<typeof setTimeout>) };
+/**
+ * A running task's output (Stage 3.9z, D184: one path for everything that shows it): bytes -> BgTextPipe (masked) ->
+ * the log on disk, which the agent's reads, the people's reads and the message when it ends all read; and the same
+ * masked text, batched, to `push` (the session's live stream). Quiet for BG_QUIET_MS: the pipe settles (never a
+ * secret's start). `timers`: tests drive the clock.
+ */
+export class BgOutput {
+  private pipe: BgTextPipe;
+  private idle: unknown;
+  private batch?: { from: number; to: number; text: string; timer: unknown };
+  private failed = false;
+  constructor(readonly log: OutputLog, private on: { push(from: number, to: number, text: string): void; fail(e: unknown): void }, private timers: BgTimers = realTimers) {
+    this.pipe = new BgTextPipe((text) => this.written(text));
+  }
+  /** Characters the pipe holds back now. */
+  get held(): number { return this.pipe.held; }
+  write(bytes: Uint8Array): void {
+    this.pipe.push(bytes);
+    if (this.idle !== undefined) this.timers.clear(this.idle);
+    this.idle = this.timers.set(() => { this.idle = undefined; if (this.pipe.held) this.pipe.settle(); }, BG_QUIET_MS);
+  }
+  private written(text: string): void {
+    if (this.failed) return;
+    const from = this.log.end;
+    try { this.log.append(text); } catch (e) { this.failed = true; this.on.fail(e); return; }
+    const to = this.log.end, b = this.batch;
+    if (b && b.to === from && b.text.length < BG_PUSH_MAX) { b.text += text; b.to = to; return; }
+    if (b) this.flushPush();
+    this.batch = { from, to, text, timer: this.timers.set(() => this.flushPush(), BG_PUSH_MS) };
+  }
+  private flushPush(): void {
+    const p = this.batch;
+    if (!p) return;
+    this.timers.clear(p.timer);
+    this.batch = undefined;
+    // (a push larger than BG_PUSH_MAX carries only its end; the viewer sees `from` past its own end and reads the gap)
+    const text = p.text.length > BG_PUSH_MAX ? p.text.slice(-BG_PUSH_MAX) : p.text;
+    const from = p.text.length > BG_PUSH_MAX ? p.to - Buffer.byteLength(text) : p.from;
+    try { this.on.push(from, p.to, text); } catch {}
+  }
+  /** It ended: everything held goes out (masked whole), the viewers get the rest, the file closes. */
+  end(): void {
+    this.stopTimers();
+    try { this.pipe.flush(); } catch {}
+    this.flushPush();
+    this.log.close();
+  }
+  /** The server stops: nothing more is written (what is held is not kept). */
+  drop(): void {
+    this.stopTimers();
+    if (this.batch) { this.timers.clear(this.batch.timer); this.batch = undefined; }
+    this.log.close();
+  }
+  private stopTimers(): void { if (this.idle !== undefined) { this.timers.clear(this.idle); this.idle = undefined; } }
 }
 
 // ---- the log on disk ------------------------------------------------------------------------------------------------

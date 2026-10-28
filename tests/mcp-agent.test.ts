@@ -468,6 +468,7 @@ describe("MCP tools in the agent: the unattended gate (Stage 3.7g)", () => {
       ["a webhook", "hook-h1-", undefined, "webhook"], ["a PR watch report", "prwatch:7-", undefined, "pr-watch"],
       ["a schedule", "schedule:t1-", undefined, "schedule"], ["a team message", "team:9", undefined, "team"],
       ["subagents' reports", "subagent-reports:c1:", undefined, "subagent"], ["PiP", "pip-", PIP, "pip"],
+      ["a background task's message", "background:bgt1-", undefined, "background"],
     ];
     for (const [what, rid, input, source] of sources) {
       const before = f.calls.length;

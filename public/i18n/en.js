@@ -1489,6 +1489,7 @@
     "prc.auto.team": "team",
     "prc.auto.subagent": "subagent",
     "prc.auto.pip": "PiP",
+    "prc.auto.background": "background task",
     "prc.botsWarn": "Once posted, this repository's comment bots and workflows may act on it with your rights.",
     "prc.links": "{count, plural, one {# link} other {# links}}: {hosts}",
     "prc.mentions": "{count, plural, one {# mention} other {# mentions}}: {names}",

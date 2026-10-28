@@ -31,7 +31,7 @@
  *   initialize instructions of servers with `instructions` on, fenced. tool_search (pi-durable) joins the extension when
  *   any tool is deferred (§5.7: over 20 tools or about 6000 tokens of definitions, for servers on "auto").
  * - The unattended gate (§5.9, Stage 3.7g, D141): a message a person did not send (mcpOrigin: a webhook, a PR watch
- *   report, a schedule, a team message, subagents' reports, a message PiP sends) sets the session's meta.mcpGate
+ *   report, a schedule, a team message, subagents' reports, a message PiP sends, a background task's: 3.9z) sets the session's meta.mcpGate
  *   (noteMcpOrigin, in src/agent.ts sendMessage's meta commit, before the message is queued); a person's message
  *   (src/agent.ts onPersonMessage notes it) opens it in its own send's meta commit once admitted (openMcpGate), unless a
  *   message that set it is still queued (its turn has not started). While it is set, only servers with `unattended` on
@@ -364,9 +364,9 @@ export function mcpOrigin(requestId: unknown, entry?: { kind?: string; data?: Re
   if (r.startsWith("schedule:")) return "schedule";
   if (r.startsWith("team:")) return "team";
   if (r.startsWith("subagent-reports:")) return "subagent";
-  // a background task's message (Stage 3.9v, src/features/background.ts): unattended, as a schedule's (McpOrigin, a
-  // contract in types.ts, has no value of its own for it)
-  if (r.startsWith("background:")) return "schedule";
+  // a background task's message when it ended (src/features/background.ts, requestId "background:<task>"): its own
+  // origin since Stage 3.9z (D184; 3.9v called it "schedule"), unattended as every one but "person"
+  if (r.startsWith("background:")) return "background";
   if (entry?.data?.via === "pip") return "pip";
   return "person";
 }

@@ -1489,6 +1489,7 @@
     "prc.auto.team": "チーム",
     "prc.auto.subagent": "サブエージェント",
     "prc.auto.pip": "PiP",
+    "prc.auto.background": "バックグラウンドタスク",
     "prc.botsWarn": "投稿すると、このリポジトリのコメントボットやワークフローがあなたの権限で反応することがあります。",
     "prc.links": "リンク {count} 件: {hosts}",
     "prc.mentions": "メンション {count} 件: {names}",
