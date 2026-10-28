@@ -13,6 +13,8 @@ import { BACKGROUND_ENTRY_KIND, BACKGROUND_EXTENSION, BG_STATUSES, createBackgro
 import { createLspTools, LSP_EXTENSION, type LspToolDeps } from "./lsp/tool.ts";
 import { createSafeBashTool } from "./bash-tool.ts";
 import { compactionPolicyFor, type CompactionSettings } from "./compaction.ts"; // when a model's context compacts (Stage 3.9x, D182)
+import { DESIGN_EXTENSION } from "./design/limits.ts"; // design mode's switch (Stage 4.0a, D189)
+import { createDesignTool, designCall, DESIGN_TOOL, type DesignToolDeps } from "./design/tool.ts"; // the design tool (Stage 4.0e, D189)
 import { callPath, CODEMODE_TOOL_NAME, codemodeCalls, countNested, createCodemodeRuntime, fixCodemodeResult, forgetNested, lockedTool, MAX_NESTED_CALLS, resolveCodeMode, type CodeMode, type CodemodeRuntime, type EffectiveCodeMode } from "./codemode.ts";
 import { transcriptMarkdown } from "./export.ts";
 import { containsKnownSecret, containsKnownSecretDeep, cutTail as cutTailOf, DISPLAY_MAX_CHARS, maskAll, maskAllClipped, maskDeep, maskExec, maskExecDeep, scanExhausted } from "./mask.ts";
@@ -292,6 +294,11 @@ export type AgentOptions = {
    * archify tool (Stage 3.8r: the tool alone knows it; no prompt section names it, D158). Absent (tests): no tool.
    */
   archifyJail?: ArchifyToolDeps["jail"];
+  /**
+   * Design mode's store and self-check (Stage 4.0e, src/design/tool.ts), for the design tool while the "design" switch
+   * is on (it runs only in a session with meta.design). Absent (tests): no tool.
+   */
+  design?: Omit<DesignToolDeps, "opened">;
   /**
    * Background tasks (Stage 3.9v, D180, src/features/background.ts): the background tool while the "background" switch
    * is on. Absent (tests of a bare agent): no tool.
@@ -1112,6 +1119,11 @@ export async function openAgent(opts: AgentOptions) {
   const syncArchifyTool = () => { if (!archifyExt) return; if (ext.isEnabled(ARCHIFY_ID)) registry.install(archifyExt); else registry.uninstall(archifyExt); };
   syncArchifyTool();
   ext.onChange?.((v) => { if (v.id === ARCHIFY_ID) syncArchifyTool(); });
+  /** The design tool (Stage 4.0e, src/design/tool.ts) follows the design switch the same way (it runs only where meta.design is set). */
+  const designExt = opts.design ? defineExtension({ name: "piayn-design", tools: [createDesignTool({ ...opts.design, opened: async (api: any) => (await api?.snapshot?.(SessionMeta, api.conversationId, context))?.design === true }) as any] }) : undefined;
+  const syncDesignTool = () => { if (!designExt) return; if (ext.isEnabled(DESIGN_EXTENSION)) registry.install(designExt); else registry.uninstall(designExt); };
+  syncDesignTool();
+  ext.onChange?.((v) => { if (v.id === DESIGN_EXTENSION) syncDesignTool(); });
   /** The language servers' tools (Stage 3.9p) follow the lsp switch the same way. */
   const lspExt = lspTools ? defineExtension({ name: "piayn-lsp", tools: [lockedTool(lspTools.lsp as any, "shared"), lockedTool(lspTools.rename as any, "exclusive")] }) : undefined;
   const syncLspTool = () => { if (!lspExt) return; if (ext.isEnabled(LSP_EXTENSION)) registry.install(lspExt); else registry.uninstall(lspExt); };
@@ -1138,6 +1150,7 @@ export async function openAgent(opts: AgentOptions) {
     ...(prWatch ? [prWatch.toolExtension] : []),
     ...(opts.teams ? [teams.toolExtension] : []),
     ...(archifyExt ? [archifyExt] : []),
+    ...(designExt ? [designExt] : []),
     ...(lspExt ? [lspExt] : []),
     ...(backgroundExt ? [backgroundExt] : []),
     ...(opts.extraExtensions ?? []),
@@ -1780,6 +1793,8 @@ export async function sendMessage(conv: any, text: string, requestId?: string, t
       if (!m.parent && isPipRelay(text, scheduled, input)) m.pipRelayed = true;
       // the user's /skill:archify (Stage 3.9h, D170): the archify tool runs in this session from this turn on
       if (command?.kind === "skill" && command.name === ARCHIFY_ID) m.archify = true;
+      // the user's /skill:design (Stage 4.0e, D189): the design tool runs in this session from this turn on (never PiP's)
+      if (command?.kind === "skill" && command.name === DESIGN_EXTENSION && !m.pip) m.design = true;
       return false;
     }, context);
     if (full) throw new QueueFull(`queue full: at most ${MAX_QUEUED} queued messages; wait or withdraw some`);
@@ -3328,7 +3343,10 @@ entryViews.register("pi.tool-result", {
     // archify (Stage 3.8q): a finalize call's outcome ({status, type, artifact?, gates, diagnostics}; its card's preview:
     // public/app.d/archify.js)
     const arc = tool?.name === ARCHIFY_TOOL ? archifyCall(message.details) : undefined;
-    if (tool) Object.assign(tool, { status, output }, diff, ids, mem ? { memory: mem } : {}, prc ? { prComment: prc } : {}, arc ? { archify: arc } : {}, mcpCardOf(tool.name, message.details), tool.name === CODEMODE_TOOL_NAME ? { __details: message.details ?? null } : {});
+    // design (Stage 4.0e): a save's or check's outcome ({action, design, name, version, added?, check?}; its card:
+    // public/app.d/design-tool.js)
+    const dsg = tool?.name === DESIGN_TOOL && !message.isError ? designCall(message.details) : undefined;
+    if (tool) Object.assign(tool, { status, output }, diff, ids, mem ? { memory: mem } : {}, prc ? { prComment: prc } : {}, arc ? { archify: arc } : {}, dsg ? { design: dsg } : {}, mcpCardOf(tool.name, message.details), tool.name === CODEMODE_TOOL_NAME ? { __details: message.details ?? null } : {});
   },
 });
 // the summary the model now sees in place of the older messages: shown folded under the note

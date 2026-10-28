@@ -30,17 +30,26 @@
  *   Only as a frame (Sec-Fetch-Dest: iframe, else 400 not_a_frame: not opened from the address bar) of this site
  *   (Sec-Fetch-Site, when sent, same-origin, else 403). A page holding a secret registered after it was saved: 422.
  * - GET  /design/<did>/v/<n>/source -> {text, lang: "html", candidate?: {text, lang: "json" | "md"}} (display-masked).
- * Later Stages add their verbs' subs here (check, edit, restore, comments: spec §7).
+ * - POST /design/open {design: <did>} (Stage 4.0e: the design tool card's Open in Design) -> {design, version}: marks
+ *   meta.design like the others; 404 no_such_design for a design the session does not have.
+ * - POST /design/<h-did>/check {version?, viewports?} (1 KB; Stage 4.0e) -> {version, check}: the version (default the
+ *   newest) checked again (src/design/check.ts) and stored with it; 409 design_off, 409 session_busy while the session
+ *   works (Q4: the model may be saving), 404 for an Archify diagram (its gates are Archify's own).
+ * - GET  /design/<did>/v/<n>/check -> its last check result (result.json, display-masked); /check/<w>x<h> -> that
+ *   screenshot (a PNG by signature, nosniff, no-store); 404 when not checked.
+ * Later Stages add their verbs' subs here (edit, restore, comments: spec §7).
  * Nothing here imports src/server.ts.
  */
 import { lstatSync } from "node:fs";
 import { basename, join } from "node:path";
-import { markDesignOpened, onSessionDeleted, SessionGone } from "../agent.ts";
+import { markDesignOpened, onSessionDeleted, SessionGone, sessionWorking } from "../agent.ts";
 import { ARCHIFY_TYPES } from "../archify-tool.ts";
+import type { DesignChecker } from "../design/check.ts";
 import { DESIGN_PAGE_HEADERS, withInspector } from "../design/inspector.ts";
-import { DESIGN_EXTENSION, DESIGN_VERSION_BYTES, designId, designNameOk, parseDesignId } from "../design/limits.ts";
+import { DESIGN_EXTENSION, DESIGN_VERSION_BYTES, designId, designNameOk, isViewport, parseDesignId, type Viewport } from "../design/limits.ts";
 import { DesignError, readInside, sha256Of, type CandidateFile, type Design, type DesignStore } from "../design/store.ts";
 import { containsKnownSecret, maskAll, maskDeep } from "../mask.ts";
+import { sniffImage } from "../upload.ts";
 import { htmlFileText, ViewError, type ViewTarget } from "../view.ts";
 import { registerExtension, type ExtensionSettings } from "./extensions.ts";
 import type { CodedError, Json, Log, SessionRouteFn } from "./route.ts";
@@ -48,8 +57,8 @@ import type { RegisterStateFn } from "./state.ts";
 
 registerExtension(DESIGN_EXTENSION, { order: 51, default: false });
 
-/** The trailing segments the design verb takes (Stage 4.0a). */
-export const DESIGN_SUB = /^(?:open|[ha]-[a-z0-9][a-z0-9._-]{0,99}\/v\/[1-9]\d{0,5}\/(?:page|source))$/;
+/** The trailing segments the design verb takes (Stage 4.0a; 4.0e: check, check/<w>x<h>, <did>/check). */
+export const DESIGN_SUB = /^(?:open|[ha]-[a-z0-9][a-z0-9._-]{0,99}\/v\/[1-9]\d{0,5}\/(?:page|source|check(?:\/(?:390x844|820x1180|1280x800))?)|h-[a-z0-9][a-z0-9._-]{0,99}\/check)$/;
 
 export type DesignRouteDeps = {
   sessionRoute: SessionRouteFn; json: Json; log: Log; codedError: CodedError;
@@ -61,6 +70,8 @@ export type DesignRouteDeps = {
   viewTarget: (conv: any) => Promise<ViewTarget>;
   /** The session's Archify folder on the server (src/features/archify.ts folderOf). */
   archifyFolder: (cid: string) => string;
+  /** An HTML design's self-check (Stage 4.0e, src/design/check.ts). Absent (tests): POST <did>/check is 404. */
+  checker?: Pick<DesignChecker, "check">;
 };
 
 /** What the list shows of a design (a version's ids stay on the server). */
@@ -135,11 +146,18 @@ export function registerDesignRoutes(deps: DesignRouteDeps): void {
         const { body, error } = await smallJson(4096);
         if (error) return error;
         if (body === null || typeof body !== "object" || Array.isArray(body)) return json(400, { error: "a JSON object is required", code: "bad_design" });
-        const hasA = body.archify !== undefined, hasP = body.path !== undefined;
-        if (hasA && hasP) return json(400, { error: "archify or path, not both", code: "bad_design" });
+        const hasA = body.archify !== undefined, hasP = body.path !== undefined, hasD = body.design !== undefined;
+        if (Number(hasA) + Number(hasP) + Number(hasD) > 1) return json(400, { error: "one of archify, path or design", code: "bad_design" });
+        if (hasD && !parseDesignId(body.design)) return json(400, { error: "design is a design id", code: "bad_design" });
         if (hasA && !designNameOk(body.archify)) return json(400, { error: "archify is an Archify request's name", code: "bad_design_name" });
         if (hasP && (typeof body.path !== "string" || !body.path)) return json(400, { error: "path is a file path", code: "bad_path" });
         await markDesignOpened(conv);
+        if (hasD) {
+          // (Stage 4.0e: a design tool card's Open in Design) a design of this session, its newest version
+          const d = await store.get(cid, body.design);
+          if (!d) return json(404, { error: "no such design", code: "no_such_design" });
+          return json(200, { design: d.id, version: d.versions.at(-1)?.n });
+        }
         if (hasA) {
           const art = archifyArtifact(deps.archifyFolder(cid), body.archify);
           if (!art) return json(404, { error: "no such Archify diagram in this session", code: "no_such_design" });
@@ -161,15 +179,45 @@ export function registerDesignRoutes(deps: DesignRouteDeps): void {
         const newest = (await store.list(cid))[0];
         return json(200, newest ? { design: newest.id, version: newest.versions.at(-1)?.n } : {});
       }
-      // <did>/v/<n>/page | source
+      // <did>/check {version?, viewports?} (Stage 4.0e): an HTML design's version checked again (a person's Check again)
+      if (/^h-[^/]+\/check$/.test(sub)) {
+        if (req.method !== "POST") return;
+        if (!on()) return json(409, { error: "design mode is turned off in Settings > Extensions", code: "design_off" });
+        const { body, error } = await smallJson(1024);
+        if (error) return error;
+        if (body === null || typeof body !== "object" || Array.isArray(body)) return json(400, { error: "a JSON object is required", code: "bad_design" });
+        if (body.version !== undefined && (!Number.isSafeInteger(body.version) || body.version < 1)) return json(400, { error: "version is a version number", code: "bad_design" });
+        if (body.viewports !== undefined && (!Array.isArray(body.viewports) || !body.viewports.length || !body.viewports.every(isViewport))) return json(400, { error: "viewports are phone, tablet or desktop", code: "bad_design" });
+        const did = sub.slice(0, -"/check".length);
+        const d = await store.get(cid, did);
+        const n = body.version ?? d?.versions.at(-1)?.n;
+        if (!d || !d.versions.some((v) => v.n === n) || !deps.checker) return json(404, { error: "no such design version", code: "no_such_design" });
+        // (Q4) not while the session works: the model may be saving the next version
+        if (await sessionWorking(conv)) return json(409, { error: "the session is working: check once it has answered", code: "session_busy" });
+        const r = await deps.checker.check(cid, did, n, body.viewports as Viewport[] | undefined);
+        if (!r) return json(404, { error: "no such design version", code: "no_such_design" });
+        log(`session ${id} design ${did} v${n}: checked by hand (${r.result.status})`);
+        return json(200, { version: n, check: await store.readCheck(cid, did, n) ?? r.result });
+      }
+      // <did>/v/<n>/page | source | check | check/<w>x<h>
       if (req.method !== "GET") return;
-      const [did, , nStr, what] = sub.split("/");
+      const [did, , nStr, what, shot] = sub.split("/");
       const parsed = parseDesignId(did);
       if (!parsed) return json(404, { error: "no such design", code: "no_such_design" });
       if (what === "page") {
         if (req.headers.get("sec-fetch-dest") !== "iframe") return json(400, { error: "a design page opens only in the canvas", code: "not_a_frame" });
         const sfs = req.headers.get("sec-fetch-site");
         if (sfs !== null && sfs !== "same-origin") return json(403, { error: "cross-site design request" });
+      }
+      if (what === "check") {
+        // a version's last check (Stage 4.0e): result.json, or one screenshot (a PNG by its signature)
+        if (!shot) {
+          const r = await store.readCheck(cid, did!, Number(nStr));
+          return r ? json(200, maskDeep(r)) : json(404, { error: "this version has not been checked", code: "no_such_design" });
+        }
+        const b = await store.readShot(cid, did!, Number(nStr), `${shot}.png`);
+        if (!b || sniffImage(b) !== "image/png") return json(404, { error: "no such screenshot", code: "no_such_design" });
+        return new Response(b, { status: 200, headers: { "content-type": "image/png", "x-content-type-options": "nosniff", "cache-control": "private, no-store", "cross-origin-resource-policy": "same-origin", "content-security-policy": "default-src 'none'" } });
       }
       const v = await store.readVersion(cid, did!, Number(nStr));
       if (!v) return json(404, { error: "no such design version", code: "no_such_design" });

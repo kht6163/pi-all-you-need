@@ -31,3 +31,11 @@ export function parseDesignId(id: unknown): { source: DesignSource; name: string
   if (!m || !designNameOk(m[2])) return undefined;
   return { source: m[1] === "h" ? "html" : "archify", name: m[2]! };
 }
+
+/** The sizes a self-check renders (Stage 4.0e, src/design/check.ts; spec §4: the canvas's device sizes). */
+export const VIEWPORTS = { phone: "390x844", tablet: "820x1180", desktop: "1280x800" } as const;
+export type Viewport = keyof typeof VIEWPORTS;
+export const DEFAULT_VIEWPORTS: readonly Viewport[] = ["phone", "desktop"];
+export const isViewport = (v: unknown): v is Viewport => typeof v === "string" && Object.hasOwn(VIEWPORTS, v);
+/** A check's screenshot names (<w>x<h>.png). */
+export const SHOT_NAMES: readonly string[] = Object.values(VIEWPORTS).map((s) => `${s}.png`);

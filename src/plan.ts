@@ -37,16 +37,16 @@ const ALWAYS_ALLOWED = new Set(["read", "codemode", "remember", "tool_search", "
 
 /**
  * More tools a person marked as changing nothing (Stage 3.7f, D140: an MCP tool in its server's tools.readOnly, src/mcp/
- * tools.ts userReadOnly; never a server's own annotations): `check(tool, meta)` with the session's meta, true to allow.
- * Returns the unregister.
+ * tools.ts userReadOnly; never a server's own annotations): `check(tool, meta, args)` with the session's meta and the
+ * call's arguments (Stage 4.0e: the design tool's action check, src/design/tool.ts), true to allow. Returns the unregister.
  */
-export type ReadOnlyCheck = (tool: string, meta: unknown) => boolean;
+export type ReadOnlyCheck = (tool: string, meta: unknown, args: Record<string, unknown>) => boolean;
 const readOnlyChecks = new Set<ReadOnlyCheck>();
 export function registerReadOnlyCheck(check: ReadOnlyCheck): () => void {
   readOnlyChecks.add(check);
   return () => readOnlyChecks.delete(check);
 }
-const markedReadOnly = (tool: string, meta: unknown) => [...readOnlyChecks].some((c) => { try { return c(tool, meta) === true; } catch { return false; } });
+const markedReadOnly = (tool: string, meta: unknown, args: Record<string, unknown>) => [...readOnlyChecks].some((c) => { try { return c(tool, meta, args ?? {}) === true; } catch { return false; } });
 
 type ArgsCheck = (args: readonly string[]) => boolean;
 const anyArgs: ArgsCheck = () => true;
@@ -175,7 +175,7 @@ export function readOnlyCommand(command: string): boolean {
  */
 export function readOnlyCall(tool: string, args: Record<string, unknown>, meta?: unknown): boolean {
   if (ALWAYS_ALLOWED.has(tool)) return true;
-  if (markedReadOnly(tool, meta)) return true;
+  if (markedReadOnly(tool, meta, args)) return true;
   return tool === "bash" && typeof args?.command === "string" && readOnlyCommand(args.command);
 }
 /** The subagent tool (src/subagents.ts SUBAGENT_TOOL; not imported: plan.ts imports nothing), which plan mode lets through. */

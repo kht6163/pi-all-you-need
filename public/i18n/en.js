@@ -587,6 +587,15 @@
     // ---- design
     "ext.design.title": "Design",
     "ext.design.desc": "A canvas beside the chat for HTML designs Pi makes and Archify diagrams: real device sizes, pinned comments you send to Pi, versions to compare and restore. Pages run sandboxed without network access; a session's designs are kept on this server and deleted with it. Opened explicitly only (/design-open, a card's or the file viewer's Open in Design). Off: nothing new is saved; designs made before can still be viewed.",
+    "design.card.saved": "v{n} saved",
+    "design.card.same": "Same as v{n}: not saved again",
+    "design.card.checked": "v{n} checked",
+    "design.card.pass": "check passed",
+    "design.card.fail": "check failed",
+    "design.card.skipped": "check skipped",
+    "design.card.issues": "Errors {errors} · blocked requests {blocked} · too wide {overflow}",
+    "design.card.open": "Open in Design", // SHORT
+    "design.card.noCanvas": "Design mode is open in this session. The canvas is not part of this version yet.",
     // ---- empty
     // empty state
     "empty.title": "What shall we do?",

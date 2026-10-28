@@ -1,0 +1,203 @@
+// Design mode's self-check runner (Stage 4.0e, D189; spec §12). Runs with bun inside the session's design sandbox
+// (src/design/check.ts: bwrap, no network, the session's design work/ folder its only writable path) and is given only
+// a copy of the page (the server put the canvas's CSP into it as a <meta>). No dependencies: Chrome is driven over
+// --remote-debugging-pipe (fd 3 / 4, as Archify's browser-check, vendor/archify/bin/visual-check.mjs).
+//
+//   bun /run/piayn/design/check-runner.mjs --page <run>/page.html --out <run>/out --viewports 390x844,1280x800
+//
+// Prints one JSON object: {status: "pass" | "fail" | "skipped", reason?, viewports: [{size, shot?, errors, blocked,
+// overflow, pids, duplicatePids, lowContrast, height}]}. pass: no console error or uncaught exception, no blocked
+// request, nothing wider than the viewport; fail otherwise; skipped: no browser (DESIGN_CHROME unset or missing) or the
+// browser could not run. Each viewport's screenshot (PNG, the page's full height up to 4000 px) goes to <out>/<size>.png.
+import { spawn } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+
+const MAX_HEIGHT = 4000;
+const LIST_MAX = 20;
+const TEXT_MAX = 300;
+
+function args(argv) {
+  const o = {};
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === "--page" || a === "--out" || a === "--viewports") o[a.slice(2)] = argv[++i];
+  }
+  return o;
+}
+const cut = (s) => String(s ?? "").replace(/\s+/g, " ").trim().slice(0, TEXT_MAX);
+const print = (o) => process.stdout.write(`${JSON.stringify(o)}\n`);
+
+class Cdp {
+  constructor(child) {
+    this.next = 1; this.pending = new Map(); this.buffer = ""; this.listeners = new Set(); this.dead = undefined;
+    this.w = child.stdio[3]; this.r = child.stdio[4];
+    this.r.setEncoding("utf8");
+    this.r.on("data", (c) => this.consume(c));
+    const fail = (e) => { this.dead ??= e; for (const p of this.pending.values()) { clearTimeout(p.timer); p.reject(e); } this.pending.clear(); };
+    this.r.on("error", fail); this.w.on("error", fail);
+    this.r.once("end", () => fail(new Error("the browser closed its pipe")));
+    child.once("exit", () => fail(new Error("the browser exited")));
+    child.once("error", fail);
+  }
+  consume(chunk) {
+    this.buffer += chunk;
+    let at;
+    while ((at = this.buffer.indexOf("\0")) >= 0) {
+      const raw = this.buffer.slice(0, at);
+      this.buffer = this.buffer.slice(at + 1);
+      if (!raw) continue;
+      let m;
+      try { m = JSON.parse(raw); } catch { continue; }
+      if (m.id) {
+        const p = this.pending.get(m.id);
+        if (!p) continue;
+        clearTimeout(p.timer); this.pending.delete(m.id);
+        if (m.error) p.reject(new Error(`${p.method}: ${m.error.message}`)); else p.resolve(m.result ?? {});
+      } else for (const l of this.listeners) l(m);
+    }
+  }
+  send(method, params = {}, sessionId, timeoutMs = 15000) {
+    if (this.dead) return Promise.reject(this.dead);
+    const id = this.next++;
+    return new Promise((res, rej) => {
+      const timer = setTimeout(() => { this.pending.delete(id); rej(new Error(`${method}: timed out`)); }, timeoutMs);
+      this.pending.set(id, { method, resolve: res, reject: rej, timer });
+      this.w.write(`${JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) })}\0`);
+    });
+  }
+  on(f) { this.listeners.add(f); return () => this.listeners.delete(f); }
+}
+
+// The page's measurements, evaluated in it (no page value is trusted beyond being shown as text).
+const MEASURE = `(() => {
+  const W = window.innerWidth, de = document.documentElement, body = document.body;
+  const desc = (el) => {
+    let s = el.tagName.toLowerCase();
+    const pid = el.getAttribute("data-pid");
+    if (pid) s += '[data-pid="' + pid.slice(0, 60) + '"]';
+    else if (el.id) s += "#" + el.id.slice(0, 60);
+    else if (typeof el.className === "string" && el.className.trim()) s += "." + el.className.trim().split(/\\s+/)[0].slice(0, 60);
+    return s;
+  };
+  const sw = Math.max(de.scrollWidth, body ? body.scrollWidth : 0);
+  const over = [];
+  if (sw > W + 1 && body) {
+    for (const el of body.querySelectorAll("*")) {
+      const r = el.getBoundingClientRect();
+      if (r.width > 0 && r.right > W + 1) {
+        // the outermost too-wide element of a chain, not each of its children
+        if (!over.some((o) => o.el.contains(el))) over.push({ el, right: Math.round(r.right) });
+        if (over.length >= 5) break;
+      }
+    }
+  }
+  const pids = new Map();
+  for (const el of document.querySelectorAll("[data-pid]")) { const p = el.getAttribute("data-pid"); pids.set(p, (pids.get(p) || 0) + 1); }
+  const rgb = (c) => { const m = /rgba?\\(([^)]+)\\)/.exec(c || ""); if (!m) return null; const v = m[1].split(/[ ,\\/]+/).filter(Boolean).map(Number); return { r: v[0], g: v[1], b: v[2], a: v.length > 3 ? v[3] : 1 }; };
+  const lum = (c) => { const f = (x) => { x /= 255; return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4); }; return 0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b); };
+  const bgOf = (el) => { for (let e = el; e; e = e.parentElement) { const c = rgb(getComputedStyle(e).backgroundColor); if (c && c.a > 0.5) return c; if (getComputedStyle(e).backgroundImage !== "none") return null; } return { r: 255, g: 255, b: 255, a: 1 }; };
+  let low = 0, seen = 0;
+  if (body) for (const el of body.querySelectorAll("*")) {
+    if (seen >= 2000) break;
+    if (![...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim())) continue;
+    const st = getComputedStyle(el);
+    if (st.visibility === "hidden" || st.display === "none") continue;
+    seen++;
+    const fg = rgb(st.color), bg = bgOf(el);
+    if (!fg || !bg) continue;
+    const a = lum(fg), b = lum(bg), ratio = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+    const size = parseFloat(st.fontSize) || 16, bold = Number(st.fontWeight) >= 700;
+    if (ratio < (size >= 24 || (bold && size >= 18.66) ? 3 : 4.5)) low++;
+  }
+  return {
+    width: W, scrollWidth: sw,
+    height: Math.max(de.scrollHeight, body ? body.scrollHeight : 0, window.innerHeight),
+    overflow: over.map((o) => desc(o.el) + " (right edge " + o.right + " px)"),
+    pids: pids.size, duplicatePids: [...pids].filter(([, n]) => n > 1).map(([p]) => p).slice(0, 20),
+    lowContrast: low,
+  };
+})()`;
+
+// (mobile: false — laid out as the canvas's frame of that width is, not as a phone's 980 px default viewport)
+async function checkViewport(cdp, url, size, out) {
+  const [w, h] = size.split("x").map(Number);
+  const { targetId } = await cdp.send("Target.createTarget", { url: "about:blank" });
+  const { sessionId } = await cdp.send("Target.attachToTarget", { targetId, flatten: true });
+  const errors = [], blocked = [], urls = new Map();
+  const add = (list, v) => { if (list.length < LIST_MAX) list.push(v); };
+  const off = cdp.on((m) => {
+    if (m.sessionId !== sessionId) return;
+    const p = m.params ?? {};
+    if (m.method === "Runtime.exceptionThrown") add(errors, `uncaught: ${cut(p.exceptionDetails?.exception?.description ?? p.exceptionDetails?.text)}`);
+    else if (m.method === "Runtime.consoleAPICalled" && (p.type === "error" || p.type === "assert")) add(errors, `console.${p.type}: ${cut((p.args ?? []).map((a) => a.value ?? a.description ?? "").join(" "))}`);
+    else if (m.method === "Log.entryAdded" && p.entry?.level === "error" && p.entry.source !== "network") {
+      // a CSP violation is a blocked load: the canvas blocks it the same way
+      // ("Fetch API cannot load …" repeats the CSP line before it)
+      if (/^Fetch API cannot load/.test(p.entry.text ?? "")) return;
+      if (/Content Security Policy/i.test(p.entry.text ?? "")) add(blocked, cut(p.entry.text)); else add(errors, cut(p.entry.text));
+    } else if (m.method === "Network.requestWillBeSent") urls.set(p.requestId, p.request?.url);
+    // (a load the CSP refused is already its Log line)
+    else if (m.method === "Network.loadingFailed" && !p.canceled && p.blockedReason !== "csp") add(blocked, cut(`${urls.get(p.requestId) ?? "a request"}: ${p.blockedReason ?? p.errorText ?? "failed"}`));
+  });
+  try {
+    for (const d of ["Page.enable", "Runtime.enable", "Log.enable", "Network.enable"]) await cdp.send(d, {}, sessionId);
+    await cdp.send("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: 1, mobile: false }, sessionId);
+    const loaded = new Promise((res) => { const o = cdp.on((m) => { if (m.sessionId === sessionId && m.method === "Page.loadEventFired") { o(); res(); } }); setTimeout(() => { o(); res(); }, 15000); });
+    await cdp.send("Page.navigate", { url }, sessionId);
+    await loaded;
+    await new Promise((r) => setTimeout(r, 300)); // (errors of the first timers)
+    const ev = await cdp.send("Runtime.evaluate", { expression: MEASURE, returnByValue: true }, sessionId);
+    const m = ev.result?.value ?? {};
+    const height = Math.min(MAX_HEIGHT, Math.max(h, Math.ceil(Number(m.height) || h)));
+    let shot;
+    try {
+      const png = await cdp.send("Page.captureScreenshot", { format: "png", captureBeyondViewport: true, clip: { x: 0, y: 0, width: w, height, scale: 1 } }, sessionId, 30000);
+      if (typeof png.data === "string") { shot = `${size}.png`; writeFileSync(join(out, shot), Buffer.from(png.data, "base64")); }
+    } catch (e) { add(errors, `screenshot: ${cut(e?.message)}`); }
+    return {
+      size, ...(shot ? { shot } : {}), errors, blocked,
+      overflow: Array.isArray(m.overflow) ? m.overflow.map(cut).slice(0, 5) : [],
+      pids: Number(m.pids) || 0, duplicatePids: Array.isArray(m.duplicatePids) ? m.duplicatePids.map(cut) : [],
+      lowContrast: Number(m.lowContrast) || 0, height,
+    };
+  } finally {
+    off();
+    await cdp.send("Target.closeTarget", { targetId }).catch(() => {});
+  }
+}
+
+async function main() {
+  const o = args(process.argv.slice(2));
+  const sizes = String(o.viewports ?? "").split(",").filter((s) => /^\d{2,4}x\d{2,4}$/.test(s));
+  if (!o.page || !o.out || !sizes.length) { print({ status: "skipped", reason: "bad arguments", viewports: [] }); process.exit(2); }
+  const page = resolve(o.page), out = resolve(o.out);
+  const chrome = process.env.DESIGN_CHROME;
+  if (!chrome || !existsSync(chrome)) { print({ status: "skipped", reason: "no browser", viewports: [] }); return; }
+  mkdirSync(out, { recursive: true });
+  const profile = mkdtempSync(join(tmpdir(), "piayn-design-check-"));
+  const flags = [
+    "--headless=new", "--remote-debugging-pipe", "--disable-gpu", "--hide-scrollbars", "--disable-background-networking",
+    "--disable-component-update", "--disable-default-apps", "--disable-sync", "--metrics-recording-only", "--no-first-run",
+    "--no-default-browser-check", "--disable-background-timer-throttling", "--disable-renderer-backgrounding",
+    "--force-device-scale-factor=1", `--user-data-dir=${profile}`, "about:blank",
+  ];
+  if (process.env.DESIGN_CHROME_NO_SANDBOX === "1") flags.unshift("--no-sandbox");
+  const child = spawn(chrome, flags, { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"] });
+  const cdp = new Cdp(child);
+  const viewports = [];
+  let reason;
+  try {
+    await cdp.send("Target.getTargets", {}, undefined, 30000);
+    for (const s of sizes) viewports.push(await checkViewport(cdp, `file://${page}`, s, out));
+  } catch (e) { reason = `the browser could not check the page: ${cut(e?.message)}`; }
+  try { await cdp.send("Browser.close", {}, undefined, 3000); } catch {}
+  try { child.kill("SIGKILL"); } catch {}
+  try { rmSync(profile, { recursive: true, force: true }); } catch {}
+  if (reason) { print({ status: "skipped", reason, viewports }); return; }
+  const bad = viewports.some((v) => v.errors.length || v.blocked.length || v.overflow.length);
+  print({ status: bad ? "fail" : "pass", viewports });
+}
+
+main().then(() => process.exit(0), (e) => { print({ status: "skipped", reason: cut(e?.message ?? e), viewports: [] }); process.exit(1); });

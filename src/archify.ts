@@ -28,8 +28,11 @@ registerExtension(ARCHIFY_ID, { order: 48, default: true });
 export const ARCHIFY_MOUNT = "/run/piayn/archify";
 /** The package on the host (PIAYN_ARCHIFY_DIR: another copy, tests). */
 export const archifyDir = (): string => resolve(process.env.PIAYN_ARCHIFY_DIR ?? join(import.meta.dir, "..", "vendor", "archify"));
-/** The host's Chrome, bound at the same path in the sandbox; PIAYN_ARCHIFY_CHROME: another folder ("" for none). */
-const chromeDir = (): string | undefined => {
+/**
+ * The host's Chrome, bound at the same path in the sandbox; PIAYN_ARCHIFY_CHROME: another folder ("" for none). Design
+ * mode's self-check (Stage 4.0e, src/design/check.ts) uses the same one.
+ */
+export const chromeDir = (): string | undefined => {
   const d = process.env.PIAYN_ARCHIFY_CHROME ?? "/opt/google/chrome";
   return d && existsSync(join(d, "chrome")) ? d : undefined;
 };

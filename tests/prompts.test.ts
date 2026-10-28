@@ -237,6 +237,11 @@ describe("templates and skills over HTTP", () => {
     ]);
     expect(r.t).not.toContain(SECRET);
     expect((await c.get("/api/sessions/99999/commands")).status).toBe(404);
+    // the built-in /skill:design (Stage 4.0e, src/design/mounts.ts) while its switch (off by default) is on: after Archify's
+    expect((await c.post("/api/extensions", { id: "design", on: true })).status).toBe(200);
+    const skills = (await c.get(`/api/sessions/${sid}/commands`)).j.commands.filter((x: any) => x.kind === "skill");
+    expect(skills.map((x: any) => [x.name, x.source])).toEqual([["skill:fixer", "project"], ["skill:quiet", "project"], ["skill:archify", "builtin"], ["skill:design", "builtin"], ["skill:globby", "global"]]);
+    expect((await c.post("/api/extensions", { id: "design", on: null })).status).toBe(200);
   }, 40000);
 
   test("a sent template is expanded: the model gets the filled text, the session is titled by what was typed, the item keeps the command", async () => {

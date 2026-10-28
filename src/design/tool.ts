@@ -1,0 +1,185 @@
+// The `design` tool (Stage 4.0e, D189; spec §11): Pi's side of design mode. One tool, two actions:
+//  - save: the page (`html`, or `htmlPath`: a file of the session's project read through its env, as the archify tool's
+//    candidatePath) becomes the next version of the HTML design `name` (src/design/store.ts, $PIAYN_HOME/data/design/
+//    <session>/, on the server), then the version is checked right away (src/design/check.ts: phone and desktop by
+//    default) and the answer carries the check (errors, blocked requests, overflow, data-pid and contrast notes, the
+//    outside addresses the canvas blocks) and the screenshots as images, so the model fixes what it found and saves
+//    again under the same name. The same page as the newest version is not saved again (replay-safe).
+//  - check: an already saved version checked again (the newest one by default).
+// details.design (designCall) is what the call's card shows (public/app.d/design-tool.js: "v2 saved · check passed" and
+// Open in Design).
+//
+// Explicit only (as archify, D158 / D170): installed in every session while the switch "design" is on (agent.ts; the
+// tool list, and with it every session's prompt-cache prefix, stays the same), with this fixed description (no
+// per-session value). It runs only in a session where design mode was opened (meta.design: /skill:design, or the
+// canvas's open, POST /design/open); elsewhere it refuses before anything is read, written or run (NOT_OPENED).
+// Plan mode and read-only sessions: save is blocked (a write), check is allowed (agent.ts registerReadOnlyCheck: it
+// changes nothing of the project).
+import { Type } from "@earendil-works/pi-ai";
+import { defineTool } from "@earendil-works/pi-durable";
+import { maskExec } from "../mask.ts";
+import { registerReadOnlyCheck } from "../plan.ts";
+import type { CheckRun, DesignChecker } from "./check.ts";
+import { scanHtml } from "./ids.ts";
+import { DEFAULT_VIEWPORTS, DESIGN_VERSION_BYTES, designId, designNameOk, isViewport, VIEWPORTS, type Viewport } from "./limits.ts";
+import { DesignError, type DesignStore } from "./store.ts";
+
+export const DESIGN_TOOL = "design";
+// plan mode / a read-only session: a check changes nothing of the project (a save is blocked as any write)
+registerReadOnlyCheck((tool, _meta, args) => tool === DESIGN_TOOL && args?.action === "check");
+/** Bytes of one screenshot the answer carries as an image (a bigger one is only stored). */
+const IMAGE_MAX = 4 * 1024 * 1024;
+
+const GUIDE = [
+  "Saves an HTML design to the design canvas beside the chat (design mode) and checks it in a real browser.",
+  "action save: one self-contained HTML file (html, or htmlPath for a project file) becomes the next version of the design",
+  "`name` (the same name again: the same design's next version); it is rendered right away at phone (390 px) and desktop",
+  "(1280 px) sizes and the answer lists console errors, blocked requests, anything wider than the screen and other notes,",
+  "with screenshots: fix what it found and save again with the same name. action check: check a saved version again.",
+  "The page: everything inline (CSS, script, images and fonts as data: URLs; the canvas has no network, any http(s)",
+  "address is blocked), a unique English kebab-case data-pid on every meaningful element, phone first.",
+  "Only in a session where the user opened design mode (/skill:design or /design-open): otherwise do not call it (put",
+  "the HTML in a code block or a project file).",
+].join(" ");
+/** The refusal in a session where design mode was never opened. */
+export const NOT_OPENED = "Not run: design mode runs only in a session where the user sent /skill:design or opened the design canvas (/design-open). Otherwise put the HTML in a code block or a project file, or tell the user to type /skill:design <request>.";
+
+/** What the card shows of a call (from details.design; anything else left out). */
+export type DesignCall = {
+  action: "save" | "check"; design: string; name: string; version: number; added?: boolean;
+  check?: { status: "pass" | "fail" | "skipped"; errors: number; blocked: number; overflow: number };
+};
+const n0 = (v: unknown) => Number.isSafeInteger(v) && (v as number) >= 0 ? (v as number) : 0;
+export function designCall(details: any): DesignCall | undefined {
+  const d = details?.design;
+  if (!d || typeof d !== "object") return undefined;
+  const action = d.action === "save" || d.action === "check" ? d.action : undefined;
+  const name = designNameOk(d.name) ? d.name : undefined;
+  const version = Number.isSafeInteger(d.version) && d.version > 0 ? d.version : undefined;
+  if (!action || !name || !version || d.design !== designId("html", name)) return undefined;
+  const c = d.check, status = c && (c.status === "pass" || c.status === "fail" || c.status === "skipped") ? c.status : undefined;
+  return {
+    action, design: d.design, name, version, ...(typeof d.added === "boolean" ? { added: d.added } : {}),
+    ...(status ? { check: { status, errors: n0(c.errors), blocked: n0(c.blocked), overflow: n0(c.overflow) } } : {}),
+  };
+}
+
+/** A path argument: 1–1024 characters, no NUL or newline, not an option. */
+const pathArg = (v: unknown) => typeof v === "string" && v.length > 0 && v.length <= 1024 && !/[\0\n\r]/.test(v) && !v.startsWith("-") ? v : undefined;
+const kb = (bytes: number) => bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toFixed(1)} KB`;
+const sizeName = (size: string) => (Object.entries(VIEWPORTS).find(([, s]) => s === size)?.[0] ?? "") + ` ${size}`;
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/** The check's lines of the answer. */
+export function checkText(run: CheckRun["result"]): string {
+  const sizes = run.viewports.map((v) => sizeName(v.size).trim()).join(", ");
+  if (run.status === "skipped") return `Check: skipped (${run.reason ?? "no browser"}). The page was not rendered; read it over for errors yourself.`;
+  const lines = [`Check (${sizes}): ${run.status}.`];
+  for (const v of run.viewports) {
+    const issues = [
+      v.errors.length ? plural(v.errors.length, "error") : "", v.blocked.length ? plural(v.blocked.length, "blocked request") : "",
+      v.overflow.length ? `wider than the screen: ${v.overflow.join(", ")}` : "",
+    ].filter(Boolean);
+    const notes = [
+      `data-pid: ${v.pids}${v.duplicatePids.length ? ` (duplicate: ${v.duplicatePids.join(", ")})` : ""}`,
+      v.lowContrast ? `low contrast: ${plural(v.lowContrast, "text element")}` : "",
+    ].filter(Boolean);
+    lines.push(`- ${sizeName(v.size).trim()}: ${issues.length ? issues.join("; ") : "ok"}. ${notes.join("; ")}.`);
+    for (const e of v.errors) lines.push(`  error: ${e}`);
+    for (const b of v.blocked) lines.push(`  blocked: ${b}`);
+  }
+  return lines.join("\n");
+}
+
+export type DesignToolDeps = {
+  store: DesignStore;
+  checker: Pick<DesignChecker, "check">;
+  /** Whether design mode was opened in the call's session (agent.ts: meta.design). */
+  opened: (api: any) => Promise<boolean>;
+};
+
+export function createDesignTool(deps: DesignToolDeps) {
+  const fail = (text: string) => ({ output: [{ type: "text" as const, text }], isError: true });
+  return defineTool({
+    name: DESIGN_TOOL,
+    description: GUIDE,
+    parameters: Type.Object({
+      action: Type.Union([Type.Literal("save"), Type.Literal("check")], { description: "save: a new version of the design (then checked); check: check a saved version again." }),
+      name: Type.String({ description: "The design's name: lower-case kebab (letters, digits, . _ -), e.g. pricing-landing; the same for its later versions." }),
+      title: Type.Optional(Type.String({ description: "save: a short title the canvas shows." })),
+      html: Type.Optional(Type.String({ description: "save: the whole page (one self-contained HTML file, at most 5 MiB)." })),
+      htmlPath: Type.Optional(Type.String({ description: "save, instead of html: an HTML file of the project (absolute, or relative to your working folder)." })),
+      version: Type.Optional(Type.Number({ description: "check: the version to check (default the newest)." })),
+      viewports: Type.Optional(Type.Array(Type.Union([Type.Literal("phone"), Type.Literal("tablet"), Type.Literal("desktop")]), { description: "The sizes to check (default phone and desktop)." })),
+    }),
+    replay: "safe",
+    callers: ["model"],
+    execute: async (args: any, api: any, context: any) => {
+      const action = args?.action === "save" || args?.action === "check" ? args.action as "save" | "check" : undefined;
+      if (!action) return fail("Not run: action is save or check.");
+      const name = designNameOk(args?.name) ? String(args.name) : undefined;
+      if (!name) return fail("Not run: name is lower-case letters, digits, . _ - (at most 100; e.g. pricing-landing).");
+      const viewports: Viewport[] = Array.isArray(args?.viewports) && args.viewports.length ? [...new Set<Viewport>(args.viewports.filter(isViewport))] : [...DEFAULT_VIEWPORTS];
+      if (!viewports.length) return fail("Not run: viewports are phone, tablet or desktop.");
+      const has = (v: unknown) => v !== undefined && v !== null && v !== "";
+      let html: string | undefined, given: string | undefined, version: number | undefined;
+      if (action === "save") {
+        if (has(args?.html) && has(args?.htmlPath)) return fail("Not run: pass html or htmlPath, not both.");
+        if (has(args?.html)) {
+          if (typeof args.html !== "string" || !args.html.trim() || args.html.length > DESIGN_VERSION_BYTES) return fail(`Not run: html is the whole page (not empty, at most ${DESIGN_VERSION_BYTES} characters).`);
+          html = args.html;
+        } else if (has(args?.htmlPath)) {
+          given = pathArg(args.htmlPath);
+          if (!given) return fail("Not run: htmlPath is a path (not starting with -).");
+        } else return fail("Not run: save needs html (the page) or htmlPath.");
+        if (has(args?.title) && (typeof args.title !== "string" || args.title.length > 200)) return fail("Not run: title is a short text (at most 200 characters).");
+      } else if (has(args?.version)) {
+        if (!Number.isSafeInteger(args.version) || args.version < 1) return fail("Not run: version is a version number (1, 2, …).");
+        version = args.version;
+      }
+      // explicit only (D170's rule): before anything is read, written or run
+      if (!(await deps.opened(api).catch(() => false))) return fail(NOT_OPENED);
+      const cid = String(api?.conversationId ?? "");
+      if (!/^\d+$/.test(cid)) return fail("Not run: no session.");
+      const did = designId("html", name);
+      const signal: AbortSignal | undefined = context?.abortSignal;
+      let head: string, added: boolean | undefined;
+      if (action === "save") {
+        if (given) {
+          const r = await Promise.resolve(api?.env?.readTextFile?.(given, context)).catch((e: any) => ({ ok: false, error: e }));
+          if (!r?.ok || typeof r.value !== "string") return fail(`Not run: htmlPath could not be read: ${maskExec(String(r?.error?.message ?? "no such file")).slice(0, 300)}`);
+          if (!r.value.trim() || r.value.length > DESIGN_VERSION_BYTES) return fail(`Not run: the file is empty or longer than ${DESIGN_VERSION_BYTES} characters.`);
+          html = r.value;
+        }
+        let saved: Awaited<ReturnType<DesignStore["addVersion"]>>;
+        try {
+          saved = await deps.store.addVersion(cid, { source: "html", name, origin: "pi", html: html!, ...(typeof args?.title === "string" && args.title.trim() ? { title: args.title } : {}) });
+        } catch (e: any) {
+          return fail(`Not saved: ${e instanceof DesignError ? e.message : maskExec(String(e?.message ?? e)).slice(0, 300)}.`);
+        }
+        version = saved.version.n;
+        added = saved.added;
+        head = added ? `Saved design "${name}" v${version} (${kb(saved.version.size)}).` : `The page is the same as v${version} of design "${name}": not saved again.`;
+      } else {
+        const d = await deps.store.get(cid, did);
+        const v = version !== undefined ? d?.versions.find((x) => x.n === version) : d?.versions.at(-1);
+        if (!d || !v) return fail(`Not run: no ${version !== undefined ? `version ${version} of the ` : ""}design "${name}" in this session (save it first).`);
+        version = v.n;
+        head = `Design "${name}" v${version}:`;
+      }
+      const read = await deps.store.readVersion(cid, did, version!);
+      const run = await deps.checker.check(cid, did, version!, viewports, signal).catch((e: any) => ({ result: { status: "skipped" as const, reason: maskExec(String(e?.message ?? e)).slice(0, 200), viewports: [] }, shots: [] }));
+      if (!run) return fail(`Not run: version ${version} of design "${name}" is not there any more.`);
+      const result = run.result;
+      const ext = read ? scanHtml(read.html).external : { count: 0, first: [] };
+      const parts = [head, checkText(result)];
+      if (ext.count) parts.push(`Outside addresses: ${ext.count} blocked in the canvas (${ext.first.join(", ")}). Put images and fonts in as data: URLs.`);
+      parts.push(result.status === "fail" ? `Next: fix what the check found and save again with name "${name}".`
+        : "The card shows the user the design with Open in Design; say briefly what you made.");
+      const sum = (k: "errors" | "blocked" | "overflow") => result.viewports.reduce((s, v) => s + v[k].length, 0);
+      const images = run.shots.filter((s) => s.bytes.length <= IMAGE_MAX).map((s) => ({ type: "image" as const, data: Buffer.from(s.bytes).toString("base64"), mimeType: "image/png" }));
+      const details = { design: { action, design: did, name, version, ...(added !== undefined ? { added } : {}), check: { status: result.status, errors: sum("errors"), blocked: sum("blocked"), overflow: sum("overflow") } } };
+      return { output: [{ type: "text" as const, text: maskExec(parts.join("\n")) }, ...images], details };
+    },
+  });
+}

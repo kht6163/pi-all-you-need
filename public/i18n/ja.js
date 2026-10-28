@@ -587,6 +587,15 @@
     // ---- design
     "ext.design.title": "デザイン",
     "ext.design.desc": "チャットの横のキャンバスで、Pi が作った HTML デザインと Archify 図を表示します: 実機サイズ、要素に付けたコメントを Pi に送る、バージョンの比較と復元。ページはネットワークのないサンドボックスで動き、セッションのデザインはこのサーバーに保存され、セッションと一緒に削除されます。明示的に開いたときだけ使われます(/design-open、カードやファイルビューアの「デザインで開く」)。オフ: 新しく保存しません。以前のデザインは表示できます。",
+    "design.card.saved": "v{n} を保存",
+    "design.card.same": "v{n} と同じ: 再保存しません",
+    "design.card.checked": "v{n} を点検",
+    "design.card.pass": "点検合格",
+    "design.card.fail": "点検不合格",
+    "design.card.skipped": "点検スキップ",
+    "design.card.issues": "エラー {errors} · ブロックされた要求 {blocked} · はみ出し {overflow}",
+    "design.card.open": "デザインで開く", // SHORT
+    "design.card.noCanvas": "このセッションでデザインモードを開きました。キャンバスはこのバージョンにはまだありません。",
     // ---- empty
     // empty state
     "empty.title": "何をしましょうか？",

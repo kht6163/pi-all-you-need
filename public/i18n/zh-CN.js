@@ -588,6 +588,15 @@
     // ---- design
     "ext.design.title": "设计",
     "ext.design.desc": "在聊天旁的画布中查看 Pi 制作的 HTML 设计和 Archify 图表:真实设备尺寸、给元素加评论并发送给 Pi、版本比较与还原。页面在无网络的沙盒中运行,会话的设计保存在此服务器上并随会话一起删除。仅在明确打开时使用(/design-open、卡片或文件查看器的“在设计中打开”)。关闭:不再保存新的,之前的设计仍可查看。",
+    "design.card.saved": "已保存 v{n}",
+    "design.card.same": "与 v{n} 相同:不再保存",
+    "design.card.checked": "已检查 v{n}",
+    "design.card.pass": "检查通过",
+    "design.card.fail": "检查未通过",
+    "design.card.skipped": "已跳过检查",
+    "design.card.issues": "错误 {errors} · 被拦截的请求 {blocked} · 超出宽度 {overflow}",
+    "design.card.open": "在设计中打开", // SHORT
+    "design.card.noCanvas": "已在此会话中打开设计模式。此版本尚未包含画布。",
     // ---- empty
     // empty state
     "empty.title": "要做点什么？",

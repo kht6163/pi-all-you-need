@@ -1997,6 +1997,137 @@
        "content": "x"
       }
      ]
+    },
+    {
+     "id": 340,
+     "kind": "pi.assistant",
+     "model": [
+      {
+       "role": "assistant",
+       "content": [
+        {
+         "type": "toolCall",
+         "id": "d1",
+         "name": "design",
+         "arguments": {
+          "action": "save",
+          "name": "plans",
+          "html": "<h1 data-pid=\"t\">Plans</h1>"
+         }
+        },
+        {
+         "type": "toolCall",
+         "id": "d2",
+         "name": "design",
+         "arguments": {
+          "action": "check",
+          "name": "plans"
+         }
+        },
+        {
+         "type": "toolCall",
+         "id": "d3",
+         "name": "design",
+         "arguments": {
+          "action": "save",
+          "name": "x"
+         }
+        }
+       ],
+       "stopReason": "toolUse",
+       "timestamp": 1760000090000
+      }
+     ]
+    },
+    {
+     "id": 341,
+     "kind": "pi.tool-result",
+     "model": [
+      {
+       "role": "toolResult",
+       "toolCallId": "d1",
+       "content": [
+        {
+         "type": "text",
+         "text": "Saved design \"plans\" v2 (1.2 KB)."
+        },
+        {
+         "type": "image",
+         "data": "iVBORw0KGgo=",
+         "mimeType": "image/png"
+        }
+       ],
+       "isError": false,
+       "details": {
+        "design": {
+         "action": "save",
+         "design": "h-plans",
+         "name": "plans",
+         "version": 2,
+         "added": true,
+         "check": {
+          "status": "pass",
+          "errors": 0,
+          "blocked": 0,
+          "overflow": 0
+         }
+        }
+       },
+       "timestamp": 1760000090341
+      }
+     ]
+    },
+    {
+     "id": 342,
+     "kind": "pi.tool-result",
+     "model": [
+      {
+       "role": "toolResult",
+       "toolCallId": "d2",
+       "content": [
+        {
+         "type": "text",
+         "text": "Design \"plans\" v9:"
+        }
+       ],
+       "isError": false,
+       "details": {
+        "design": {
+         "action": "check",
+         "design": "a-plans",
+         "name": "plans",
+         "version": 9
+        }
+       },
+       "timestamp": 1760000090342
+      }
+     ]
+    },
+    {
+     "id": 343,
+     "kind": "pi.tool-result",
+     "model": [
+      {
+       "role": "toolResult",
+       "toolCallId": "d3",
+       "content": [
+        {
+         "type": "text",
+         "text": "Not run: save needs html (the page) or htmlPath."
+        }
+       ],
+       "isError": true,
+       "details": {
+        "design": {
+         "action": "save",
+         "design": "h-x",
+         "name": "x",
+         "version": 1
+        }
+       },
+       "timestamp": 1760000090343
+      }
+     ]
     }
    ],
    "docs": {
@@ -3270,6 +3401,63 @@
     "text": "[background] Task bgab12c2",
     "entryId": 331,
     "at": 1760000082000
+   },
+   {
+    "type": "tool",
+    "id": "d1",
+    "name": "design",
+    "args": {
+     "action": "save",
+     "name": "plans",
+     "html": "<h1 data-pid=\"t\">Plans</h1>"
+    },
+    "status": "done",
+    "output": "Saved design \"plans\" v2 (1.2 KB).",
+    "entryId": 340,
+    "at": 1760000090000,
+    "resultEntryId": 341,
+    "images": 1,
+    "design": {
+     "action": "save",
+     "design": "h-plans",
+     "name": "plans",
+     "version": 2,
+     "added": true,
+     "check": {
+      "status": "pass",
+      "errors": 0,
+      "blocked": 0,
+      "overflow": 0
+     }
+    }
+   },
+   {
+    "type": "tool",
+    "id": "d2",
+    "name": "design",
+    "args": {
+     "action": "check",
+     "name": "plans"
+    },
+    "status": "done",
+    "output": "Design \"plans\" v9:",
+    "entryId": 340,
+    "at": 1760000090000,
+    "resultEntryId": 342
+   },
+   {
+    "type": "tool",
+    "id": "d3",
+    "name": "design",
+    "args": {
+     "action": "save",
+     "name": "x"
+    },
+    "status": "error",
+    "output": "Not run: save needs html (the page) or htmlPath.",
+    "entryId": 340,
+    "at": 1760000090000,
+    "resultEntryId": 343
    },
    {
     "type": "thinking",

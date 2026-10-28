@@ -16,6 +16,7 @@ import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { err, FileError, ok } from "@earendil-works/pi-durable/env";
 import { ARCHIFY_MOUNT, archifyBinds, archifyEnv, archifyReal } from "./archify.ts";
+import { designBinds } from "./design/mounts.ts";
 import { lspBinds } from "./lsp/bundle.ts";
 
 export const TOOL_ENV_ALLOWLIST = ["PATH", "HOME", "LANG", "TERM", "TZ"] as const;
@@ -178,6 +179,7 @@ export function commandBwrapArgs(runDir: string, l: SandboxLayout, chdir = l.wor
   const binds = [
     "--ro-bind", join(runDir, "entry.sh"), "/run/piayn/entry.sh",
     ...archifyBinds(), // the built-in Archify skill and Chrome, read-only (src/archify.ts)
+    ...designBinds(), // design mode's check runner and skill, read-only (Stage 4.0e, src/design/mounts.ts)
     ...lspBinds(), // the language servers piayn ships, read-only (Stage 3.9p, src/lsp/bundle.ts)
     ...(l.readOnly ?? []).flatMap((p) => ["--ro-bind", p, p]),
     ...(useProxy ? ["--ro-bind", join(runDir, "fwd.py"), "/run/piayn/fwd.py", "--ro-bind", join(runDir, "node-proxy.cjs"), "/run/piayn/node-proxy.cjs",
