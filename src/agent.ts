@@ -42,7 +42,7 @@ import { createPip, isPipRelay, PIP_EXTENSION, PIP_RELAY_NOTE, PIP_REPORT_KIND, 
 import { defsSection } from "./agent-defs.ts";
 import { createSubagents, REPORT_ENTRY_KIND, SUBAGENT_ENTRY_KIND, SubagentsDoc, SUBAGENTS_EXTENSION, type ChildRecord, type ReportStatus } from "./subagents.ts";
 import { hiddenLink, linkInstructions, linkKind, withoutLinkInstructions, type SessionLink } from "./links.ts";
-import type { LimitGate } from "./limit-gate.ts"; // waiting out provider limits (Stage 3.9u, D179)
+import { isLimitResend, type LimitGate } from "./limit-gate.ts"; // waiting out provider limits (Stage 3.9u, D179; 3.9y: no note for a waited request handed to the retry)
 import { linkedModelsSection, type LinkedModelDeps } from "./linked-models.ts"; // the models of linked sessions (Stage 3.4s)
 import { createTeams, MEMBER_ENTRY_KIND, MESSAGE_ENTRY_KIND, teamMessageBody, TeamDoc, TEAMS_EXTENSION, type TeamMember } from "./teams.ts";
 import { SHELL_ENTRY_KIND, SHELL_STATUSES, shellMessage, type ShellData, type ShellStatus } from "./shell.ts";
@@ -3224,7 +3224,7 @@ function viewItems(value: any, opts: SummarizeOptions): any[] {
     });
     // retryable: a stored answer's error / cut-off note offers Retry (POST /resend with the answer's entryId)
     const retry = src.entryId !== undefined ? { retryable: true } : {};
-    if (message.stopReason === "error" && message.errorMessage) items.push({ type: "note", code: "model_error", params: { message: message.errorMessage }, text: `Model error: ${message.errorMessage}`, ...src, ...retry });
+    if (message.stopReason === "error" && message.errorMessage && !isLimitResend(message)) items.push({ type: "note", code: "model_error", params: { message: message.errorMessage }, text: `Model error: ${message.errorMessage}`, ...src, ...retry });
     if (message.stopReason !== "aborted") return;
     if (why === "resumed") items.push({ type: "note", code: "resumed", text: "Answer was cut off by a server restart; it was requested again.", ...src });
     else if (why === "aborted") items.push({ type: "note", code: "aborted", text: "Stopped.", ...src });

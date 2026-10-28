@@ -590,7 +590,8 @@ function forwardPriced(inner: any, stamp: PriceStamp, cost?: Rates) {
 //                         (epoch ms): a provider limit, an error before any content, its response's status (json.status,
 //                         default 429) and headers (json.headers, default retry-after: the seconds left) given to the
 //                         request's onResponse, its text json.text (default "429 rate_limit_error: Too Many Requests");
-//                         from then on "stub reply: limit cleared"
+//                         from then on "stub reply: limit cleared" (json.words: then that many numbered words, " w1 w2 ...",
+//                         paced as STUB_LONG: a streamed answer after the wait, Stage 3.9y)
 //   anything else      -> "stub reply: <the input>"
 export const STUB_PROVIDER = "piayn-stub";
 const textOfMsg = (m: any) => typeof m?.content === "string" ? m.content : (m?.content ?? []).filter((p: any) => p.type === "text").map((p: any) => p.text).join("");
@@ -708,7 +709,8 @@ function stubReply(context: any, options?: any) {
     let o: any = {};
     try { o = JSON.parse(limit[1]!); } catch { /* a broken directive: no limit */ }
     const now = Date.now() + (Number(process.env.PIAYN_CLOCK_OFFSET_MS) || 0);
-    if (!(Number(o.until) > now)) return fauxAssistantMessage("stub reply: limit cleared");
+    const words = Math.min(Math.max(0, Math.floor(Number(o.words) || 0)), 2000);
+    if (!(Number(o.until) > now)) return fauxAssistantMessage(`stub reply: limit cleared${Array.from({ length: words }, (_, i) => ` w${i + 1}`).join("")}`);
     const status = Number(o.status) || 429;
     const headers = o.headers && typeof o.headers === "object" ? o.headers : { "retry-after": String(Math.ceil((Number(o.until) - now) / 1000)) };
     try { void options?.onResponse?.({ status, headers }, undefined); } catch { /* the stub's response is all the same */ }

@@ -10,10 +10,17 @@
 // durable sleep its retry backoffs use since 1.4), holding no invocation, and across a restart. When it wakes it asks
 // `fetchDeferred` (wrapped here): still closed -> deferred again (another sleep); its turn -> the request goes out again
 // with the request remembered from the first try (the canary: one request per gate finds out; the others follow once
-// it got content), or, after a restart (nothing remembered), an error the generation's own retry sends again at once.
+// it got content), or, after a restart (nothing remembered), the request rebuilt from the conversation (`rebuild`: its
+// model context now, which a busy conversation keeps as it was, its provider session, the remembered thinking level).
+// pi-durable's poll phase takes a whole message from fetchDeferred and commits no partials (only its request phase
+// does), so the answer's partials are written into the conversation's pi.live (`partial`, as the request phase writes
+// them, every 100 ms): the browser sees the answer stream as any other (Stage 3.9y, D183). Only when the request cannot
+// be rebuilt (its session unknown) does it end in an error the generation's own retry sends again, a note the
+// transcript hides (isLimitResend).
 // Stop / Interrupt abort the sleeping generation; its abort handler calls `cancelDeferred`, which forgets the wait.
 //
-// A sleep lasts at most `sliceMs` (Retry now moves the gate's time to now; the waiting run sees it at its next wake).
+// A sleep lasts at most `sliceMs` (Retry now moves the gate's time to now; the waiting run sees it at its next wake: a
+// sleeping pi-durable task wakes only when the Harness clock reaches its time, and 1.4 has no public way to move it).
 // It never switches model and never waits for what time does not clear: a window of days (Claude's 7-day, a weekly
 // Codex window, a daily/weekly/monthly plan limit), a reset beyond the owner's longest wait, billing, an expired sign-in
 // fail at once, the window's reset time in the message (worded so pi-durable does not retry it: "quota exceeded").
@@ -142,6 +149,10 @@ type Waiter = {
   told?: boolean;
   /** When its run last looked (a park or a poll). */
   seenAt: number;
+  /** The request's thinking level (a fixed word: the request is rebuilt with it after a restart). */
+  reasoning?: string;
+  /** seenAt as last written to the file (a poll that changes nothing else writes it at most every few minutes). */
+  savedSeen?: number;
 };
 
 /** The request a waiter sends again when it may (memory only: a restart forgets it). */
@@ -160,6 +171,16 @@ export type GateDeps = {
   changed?: (convs: string[]) => void;
   /** A wait of longWaitMs or more began for this session (told once per wait). */
   longWait?: (conv: string, view: WaitView) => void;
+  /**
+   * Show the answer's partial (a copy) as this session's running generation (pi.live), as pi-durable's request phase
+   * does; absent: the answer shows when it is done.
+   */
+  partial?: (conv: string, message: any) => Promise<void>;
+  /**
+   * The request a session's waiting generation would send, from the conversation (after a restart, when nothing is
+   * remembered): its model context and provider session. undefined: it cannot be found.
+   */
+  rebuild?: (conv: string) => Promise<{ context: any; sessionId?: string } | undefined>;
 };
 
 const ZERO_USAGE = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
@@ -207,7 +228,17 @@ export function refusalText(gate: { provider: string; what: LimitWhat }, why: st
   return `${describe(gate)}: quota exceeded. Not waiting: ${why}.`;
 }
 /** The text the generation's own retry sends again (pi-ai reads "retry delay" as retryable). */
-const AGAIN = (gate: { provider: string; what: LimitWhat } | undefined) => `${gate ? describe(gate) : "A provider limit"}: the wait is over (retry delay done); sending the request again.`;
+const AGAIN_TAIL = ": the wait is over (retry delay done); sending the request again.";
+const AGAIN = (gate: { provider: string; what: LimitWhat } | undefined) => `${gate ? describe(gate) : "A provider limit"}${AGAIN_TAIL}`;
+/** A stored error that only hands a waited request to the generation's own retry (the transcript shows no note for it). */
+export function isLimitResend(message: any): boolean {
+  return message?.stopReason === "error" && typeof message.errorMessage === "string" && message.errorMessage.endsWith(AGAIN_TAIL) && message.errorMessage.length < 120;
+}
+/** How often a streamed answer's partial is shown (pi-durable's default progress.partialIntervalMs). */
+const PARTIAL_MS = 100;
+/** A poll that changes nothing writes the file at most this often (seenAt only matters to the hour-long staleMs). */
+const SEEN_SAVE_MS = 5 * 60_000;
+const REASONING = /^[a-z]{1,16}$/;
 
 export class LimitGate {
   readonly #deps: GateDeps;
@@ -479,26 +510,81 @@ export class LimitGate {
     if (isAborted(options?.signal)) return message(model, now, "aborted", { errorMessage: "Request was aborted" });
     if (!w) return message(model, now, "error", { errorMessage: AGAIN(undefined) });
     w.seenAt = now;
-    const held = this.#held.get(w.id);
+    let held = this.#held.get(w.id);
     const gate = w.key === undefined ? undefined : this.#gates.get(w.key);
-    if (held && this.#hours > 0) {
-      const out = createAssistantMessageEventStream();
-      await this.#request(inner, held.model ?? model, held.context, { ...held.options, signal: options?.signal, telemetry: options?.telemetry }, out, w).catch((e) => this.#crash(out, model, e));
-      return out.result();
+    if (!held) {
+      // After a restart (nothing remembered). While closed it sleeps on; on its turn the request is rebuilt from the
+      // conversation and goes from here (it meets the gate due, and finds out).
+      if (gate?.state === "refusing") { this.#forget(w); return message(model, now, "error", { errorMessage: gate.refusal ?? refusalText(gate, "it did not clear") }); }
+      if (gate && this.#hours > 0) {
+        const stalled = gate.canary !== undefined && gate.canary !== w.id && now - (gate.canarySince ?? 0) >= this.#tuning.canaryStallMs;
+        if (gate.until > now || (gate.canary !== undefined && gate.canary !== w.id && !stalled)) { this.#seen(w); return this.#deferred(model, gate, w); }
+      }
+      const rebuilt = w.conv === undefined ? undefined : await this.#deps.rebuild?.(w.conv).catch((e) => { this.#deps.log("limits: the request was not rebuilt:", String((e as any)?.message ?? e)); return undefined; });
+      if (isAborted(options?.signal)) { this.#forget(w); return message(model, this.#now(), "aborted", { errorMessage: "Request was aborted" }); }
+      if (!rebuilt || !Array.isArray(rebuilt.context?.messages)) {
+        // the generation's own retry sends it again (a new request: it meets the gate due, and finds out)
+        this.#forget(w);
+        return message(model, now, "error", { errorMessage: AGAIN(gate) });
+      }
+      held = { model, context: rebuilt.context, options: { ...(rebuilt.sessionId === undefined ? {} : { sessionId: rebuilt.sessionId }), ...(w.reasoning === undefined ? {} : { reasoning: w.reasoning }) } };
+      this.#held.set(w.id, held);
     }
-    if (held) { // waiting was turned off: the remembered request goes as it is
+    const req = held;
+    const opts = { ...req.options, signal: options?.signal, telemetry: options?.telemetry };
+    const out = createAssistantMessageEventStream();
+    const sending = (async () => {
+      if (this.#hours > 0) return this.#request(inner, req.model ?? model, req.context, opts, out, w);
+      // waiting was turned off: the remembered request goes as it is
       this.#forget(w);
-      return inner.streamSimple(held.model ?? model, held.context, { ...held.options, signal: options?.signal, telemetry: options?.telemetry }).result();
+      return this.#pipe(inner.streamSimple(req.model ?? model, req.context, opts), out);
+    })();
+    const shown = this.#show(w, out, options?.signal);
+    await sending.catch((e) => this.#crash(out, model, e));
+    await shown;
+    return out.result();
+  }
+
+  /** A poll that changed nothing else: its look is written now and then (the file is not written every slice). */
+  #seen(w: Waiter): void {
+    if (w.savedSeen !== undefined && w.seenAt - w.savedSeen < SEEN_SAVE_MS) return;
+    this.#save();
+  }
+
+  /**
+   * Show the answer `out` streams as its session's running generation, as pi-durable's request phase does (at most every
+   * PARTIAL_MS, one write at a time); done once the last write landed, so none lands after the answer is stored.
+   */
+  async #show(w: Waiter, out: any, signal: AbortSignal | undefined): Promise<void> {
+    const write = this.#deps.partial;
+    let conv = w.conv;
+    let pending: any, timer: ReturnType<typeof setTimeout> | undefined, inFlight: Promise<void> | undefined, stopped = false;
+    const flush = () => {
+      timer = undefined;
+      const partial = pending;
+      pending = undefined;
+      if (partial === undefined || stopped || conv === undefined || !write || isAborted(signal)) return;
+      let copy: any;
+      try { copy = JSON.parse(JSON.stringify(partial)); } catch { return; }
+      inFlight = write(conv, copy)
+        .catch((e) => { if (!isAborted(signal)) this.#deps.log("limits: a partial was not shown:", String((e as any)?.message ?? e)); })
+        .finally(() => {
+          inFlight = undefined;
+          if (pending !== undefined && !stopped) timer = setTimeout(flush, PARTIAL_MS);
+        });
+    };
+    try {
+      for await (const event of out) {
+        if (event.type === "done" || event.type === "error" || !hasContent(event.partial)) continue;
+        if (conv === undefined && w.sessionId !== undefined && this.#deps.conversationOf) conv = await Promise.resolve(this.#deps.conversationOf(w.sessionId)).catch(() => undefined);
+        pending = event.partial;
+        if (timer === undefined && inFlight === undefined) timer = setTimeout(flush, PARTIAL_MS);
+      }
+    } finally {
+      stopped = true;
+      clearTimeout(timer);
+      await inFlight;
     }
-    // After a restart: nothing to send from here. While closed it sleeps on; on its turn the generation's own retry sends
-    // the request again (a new request: it meets the gate due, and finds out).
-    if (gate?.state === "refusing") { this.#forget(w); return message(model, now, "error", { errorMessage: gate.refusal ?? refusalText(gate, "it did not clear") }); }
-    if (gate && this.#hours > 0) {
-      const stalled = gate.canary !== undefined && gate.canary !== w.id && now - (gate.canarySince ?? 0) >= this.#tuning.canaryStallMs;
-      if (gate.until > now || (gate.canary !== undefined && gate.canary !== w.id && !stalled)) { this.#save(); return this.#deferred(model, gate, w); }
-    }
-    this.#forget(w);
-    return message(model, now, "error", { errorMessage: AGAIN(gate) });
   }
 
   /** Stop / Interrupt (the generation's abort handler): the wait is forgotten. */
@@ -520,6 +606,7 @@ export class LimitGate {
     w.since ??= gate.since;
     const { signal: _s, telemetry: _t, fetch: _f, onResponse: _o, ...options } = held.options ?? {};
     this.#held.set(w.id, { model: held.model, context: held.context, options });
+    if (typeof options.reasoning === "string" && REASONING.test(options.reasoning)) w.reasoning = options.reasoning;
     this.#waiters.set(w.id, w);
     if (gate.canary === w.id) this.#free(gate, w);
     this.#save();
@@ -732,7 +819,7 @@ export class LimitGate {
       key: g.key, scope: g.scope, provider: g.provider, modelId: g.modelId, kind: g.kind, what: g.what, since: g.since, until: g.until,
       resetAt: g.resetAt, source: g.source, subscription: g.subscription, tries: g.tries, state: g.state === "refusing" ? "refusing" : "waiting", refusal: g.refusal, manualAt: g.manualAt,
     }));
-    const waiters = [...this.#waiters.values()].map((w) => ({ id: w.id, key: w.key, conv: w.conv, since: w.since, tries: w.tries, told: w.told, seenAt: w.seenAt }));
+    const waiters = [...this.#waiters.values()].map((w) => { w.savedSeen = w.seenAt; return { id: w.id, key: w.key, conv: w.conv, since: w.since, tries: w.tries, told: w.told, seenAt: w.seenAt, reasoning: w.reasoning }; });
     try {
       writeFileSync(`${file}.tmp`, JSON.stringify({ version: 1, hours: this.#hours, gates, waiters }), { mode: 0o600 });
       renameSync(`${file}.tmp`, file);
@@ -779,9 +866,11 @@ export class LimitGate {
       const id = text(each?.id, 200), seenAt = num(each?.seenAt);
       if (id === undefined || !id.startsWith(LIMIT_HANDLE) || seenAt === undefined) continue;
       const key = text(each.key, 200), conv = text(each.conv, 40), since = num(each.since), tries = num(each.tries) ?? 0;
-      if (key === undefined || !this.#gates.has(key)) continue;
-      // the server was down meanwhile: its run looks again soon (pi-durable resumes its sleep), counted from now
-      this.#waiters.set(id, { id, key, ...(conv === undefined ? {} : { conv }), ...(since === undefined ? {} : { since }), tries, ...(each.told === true ? { told: true } : {}), seenAt: Math.max(seenAt, now) });
+      const reasoning = typeof each.reasoning === "string" && REASONING.test(each.reasoning) ? each.reasoning : undefined;
+      if (key === undefined) continue;
+      // the server was down meanwhile: its run looks again soon (pi-durable resumes its sleep), counted from now. A waiter
+      // whose gate is gone (it opened: its turn; its request may have been streaming) sends its request at that look.
+      this.#waiters.set(id, { id, key, ...(conv === undefined ? {} : { conv }), ...(since === undefined ? {} : { since }), tries, ...(each.told === true ? { told: true } : {}), seenAt: Math.max(seenAt, now), ...(reasoning === undefined ? {} : { reasoning }) });
     }
   }
 }

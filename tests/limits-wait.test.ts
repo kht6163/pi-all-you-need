@@ -3,6 +3,8 @@
 // waits shortened by PIAYN_LIMIT_TUNING) and continues by itself; /state shows the wait, the list row is limited, a
 // long wait is told once (event: limit); Retry now (once per 30 s), Stop (last: a stopped wait leaves its gate closed); a weekly window fails at once with its reset;
 // the wait survives a restart (the harness clock moved past the reset with PIAYN_CLOCK_OFFSET_MS); the setting.
+// Stage 3.9y (D183): the answer after the wait streams (live partial text before the run ends), also after a restart
+// (the request rebuilt from the conversation: no note, no generation retry); Retry now goes within a slice.
 //   bun test tests/limits-wait.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
@@ -14,7 +16,8 @@ import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
 cleanEnv();
 const tmp = tmpHome("piayn-limits-");
 const home = join(tmp, "home");
-const ENV = { PIAYN_LIMIT_TUNING: JSON.stringify({ resetJitterMs: [0, 0], minWaitMs: 200, sliceMs: 300, followMs: [50, 100], refuseMs: 300 }) };
+// (PIAYN_STUB_TPS: the stub streams slowly enough that a waited answer's words are seen while it streams)
+const ENV = { PIAYN_LIMIT_TUNING: JSON.stringify({ resetJitterMs: [0, 0], minWaitMs: 200, sliceMs: 300, followMs: [50, 100], refuseMs: 300 }), PIAYN_STUB_TPS: "150" };
 let s: Srv, c: Client;
 
 async function session(): Promise<string> {
@@ -33,6 +36,25 @@ async function until<T>(f: () => Promise<T | undefined | false>, ms = 10_000): P
   }
 }
 const stateOf = async (id: string) => (await c.get(`/api/sessions/${id}/state`)).j;
+/**
+ * Watch a session until its run ends: whether a part of the answer `want` showed live (a partial, the run still busy)
+ * before it ended, and whether a generation retry (an error handed to pi-durable's own retry) ever showed.
+ */
+async function watchAnswer(id: string, want: string, ms = 20_000): Promise<{ partial: string | undefined; retried: boolean; state: any }> {
+  let partial: string | undefined, retried = false;
+  const end = Date.now() + ms;
+  for (;;) {
+    const st = await stateOf(id);
+    if (st.live?.retry) retried = true;
+    const live = (st.items ?? []).find((x: any) => x.type === "assistant" && x.live && String(x.text).startsWith("stub reply: limit cleared"));
+    if (st.busy && live && partial === undefined && String(live.text).length < want.length) partial = String(live.text);
+    const last = [...(st.items ?? [])].reverse().find((x: any) => x.type === "assistant" || x.type === "note");
+    if (!st.busy && last?.text === want) return { partial, retried, state: st };
+    if (Date.now() > end) throw new Error(`no answer: ${JSON.stringify(st).slice(-400)}`);
+    await Bun.sleep(15);
+  }
+}
+const words = (n: number) => `stub reply: limit cleared${Array.from({ length: n }, (_, i) => ` w${i + 1}`).join("")}`;
 
 beforeAll(async () => {
   s = await startServer({ home, env: ENV, seedProject: true });
@@ -59,6 +81,31 @@ describe("waiting out a limit", () => {
     expect(JSON.parse(readFileSync(join(home, "data", "limits.json"), "utf8")).waiters).toEqual([]);
   }, 30_000);
 
+  test("the answer after the wait streams (partial text live before the run ends), with no note", async () => {
+    const id = await session();
+    await c.post(`/api/sessions/${id}/messages`, { text: limitMsg({ until: Date.now() + 600, words: 120 }) });
+    await until(async () => (await stateOf(id)).limit);
+    const got = await watchAnswer(id, words(120));
+    expect(got.partial).toBeDefined(); // seen while it streamed
+    expect(got.partial!.length).toBeGreaterThan("stub reply: limit cleared".length - 10);
+    expect(got.retried).toBe(false);
+    expect(got.state.items.filter((x: any) => x.type === "note")).toEqual([]);
+    expect(got.state.items.filter((x: any) => x.type === "assistant").length).toBe(1);
+  }, 30_000);
+
+  test("Retry now: the waiting run sends within a slice (not at the gate's time)", async () => {
+    const id = await session();
+    // the provider says 20 minutes, but it clears after 300 ms: only Retry now finds out early
+    await c.post(`/api/sessions/${id}/messages`, { text: limitMsg({ until: Date.now() + 300, headers: { "retry-after": "1200" } }) });
+    await until(async () => (await stateOf(id)).limit);
+    await Bun.sleep(350);
+    const at = Date.now();
+    expect((await c.post(`/api/sessions/${id}/limit`, {})).status).toBe(200);
+    await waitReply(c, id, "stub reply: limit cleared", 10_000);
+    // within the slice (300 ms here, 15 s by default) and the answer's streaming, not 20 minutes
+    expect(Date.now() - at).toBeLessThan(5_000);
+  }, 20_000);
+
   test("a weekly window fails at once, with its reset time; nothing waits", async () => {
     const id = await session();
     const reset = Math.floor(Date.now() / 1000) + 3 * 86400;
@@ -78,16 +125,20 @@ describe("waiting out a limit", () => {
     expect(JSON.parse(readFileSync(join(home, "data", "limits.json"), "utf8")).hours).toBe(12);
   });
 
-  test("a restart during a wait keeps it; once the harness clock passes the reset the run continues", async () => {
+  test("a restart during a wait keeps it; once the harness clock passes the reset the run continues, streamed, with no note and no retry", async () => {
     const id = await session();
-    await c.post(`/api/sessions/${id}/messages`, { text: limitMsg({ until: Date.now() + 60_000 }) });
+    await c.post(`/api/sessions/${id}/messages`, { text: limitMsg({ until: Date.now() + 60_000, words: 120 }) });
     await until(async () => (await stateOf(id)).limit);
     await s.stop();
     expect(existsSync(join(home, "data", "limits.json"))).toBe(true);
     s = await startServer({ home, env: { ...ENV, PIAYN_CLOCK_OFFSET_MS: "75000" } });
     c = client(s.base);
     expect((await c.get("/api/limits")).j.hours).toBe(12);
-    await waitReply(c, id, "stub reply: limit cleared", 20_000);
+    const got = await watchAnswer(id, words(120));
+    expect(got.partial).toBeDefined();
+    expect(got.retried).toBe(false); // the request was rebuilt from the conversation, not handed to pi-durable's retry
+    expect(got.state.items.filter((x: any) => x.type === "note")).toEqual([]);
+    expect(got.state.items.filter((x: any) => x.type === "assistant").length).toBe(1);
     expect((await stateOf(id)).limit).toBeUndefined();
   }, 60_000);
   test("Retry now sends at once (once per 30 s), a long wait is told once, Stop ends the wait", async () => {

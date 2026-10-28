@@ -13,8 +13,11 @@
  *   no wait: 409 limit_none). Stop and Interrupt end a wait as they end the run (pi-durable's abort -> cancelDeferred).
  * - GET /api/limits -> {hours, choices}; POST {hours} (0, 1, 6, 12 or 24) -> 200 {hours}; 400 bad_limit_hours.
  *   Settings > Providers' "Wait for a limit" card (public/app.d/limits.js).
+ * - (Stage 3.9y, D183) the answer of a waited request streams: its partials are written into the session's pi.live as
+ *   pi-durable's request phase writes them (the gate's `partial`), and after a restart the request is rebuilt from the
+ *   conversation (`rebuild`: its model context, its provider session).
  */
-import { ProviderDoc } from "@earendil-works/pi-durable";
+import { LiveDoc, ProviderDoc } from "@earendil-works/pi-durable";
 import { context, type Agent } from "../agent.ts";
 import { LIMIT_HOURS, LimitGate, type LimitTuning, type WaitView } from "../limit-gate.ts";
 import type { Json, Log, RouteFn, SessionRouteFn } from "./route.ts";
@@ -23,7 +26,10 @@ import type { RefreshStateFn, RegisterStateFn } from "./state.ts";
 /** The gate and what it calls back, bound once the agent and the streams exist (registerLimitRoutes). */
 export type Limits = {
   gate: LimitGate;
-  bind: (b: { conversationOf: (sessionId: string) => Promise<string | undefined>; changed: (convs: string[]) => void; longWait: (conv: string, view: WaitView) => void }) => void;
+  bind: (b: {
+    conversationOf: (sessionId: string) => Promise<string | undefined>; changed: (convs: string[]) => void; longWait: (conv: string, view: WaitView) => void;
+    partial: (conv: string, message: any) => Promise<void>; rebuild: (conv: string) => Promise<{ context: any; sessionId?: string } | undefined>;
+  }) => void;
 };
 
 /** The gate over `file` (tests shorten its waits with PIAYN_LIMIT_TUNING, a JSON object of LimitTuning fields). */
@@ -34,6 +40,8 @@ export function createLimits(o: { file: string; log: Log; now?: () => number; tu
     conversationOf: (s) => b?.conversationOf(s),
     changed: (convs) => b?.changed(convs),
     longWait: (conv, view) => b?.longWait(conv, view),
+    partial: async (conv, message) => { await b?.partial(conv, message); },
+    rebuild: async (conv) => b?.rebuild(conv),
   });
   return { gate, bind: (x) => { b = x; } };
 }
@@ -94,6 +102,27 @@ export function registerLimitRoutes({ route, sessionRoute, json, log, agent, lim
     longWait: (conv, v) => {
       log(`session ${conv} waits for ${v.name}'s limit until ${new Date(v.until).toISOString()}`);
       notify(JSON.stringify({ id: conv, provider: v.provider, name: v.name, what: v.what, since: v.since, until: v.until }), "limit");
+    },
+    // The waited answer's partial, as the running generation's (pi.live generation.message): only while that generation
+    // still runs (an abort or the stored answer removed it), and no longer marked as a wait.
+    partial: async (conv, message) => {
+      const c = await agent.harness.conversation(Number(conv) as any, context);
+      if (!c) return;
+      await c.commit(async (tx: any) => {
+        const live = await tx.doc(LiveDoc, c.id);
+        if (live.run === undefined || live.generation === undefined) return undefined;
+        live.generation = { attempt: live.generation.attempt ?? 1, message };
+        return undefined;
+      }, context);
+    },
+    // The request the waiting generation sends (pi-durable's request phase: the model context at its cutoff, which a busy
+    // conversation keeps, only display entries land meanwhile; options: the provider session id; no stream settings).
+    rebuild: async (conv) => {
+      const c = await agent.harness.conversation(Number(conv) as any, context);
+      if (!c) return undefined;
+      const view = await c.context(context);
+      const doc: any = await agent.harness.snapshot(ProviderDoc as any, c.id as any, context).catch(() => undefined);
+      return { context: { messages: [...view.messages] }, ...(typeof doc?.sessionId === "string" ? { sessionId: doc.sessionId } : {}) };
     },
   });
   syncRows(); // waits kept from before a restart

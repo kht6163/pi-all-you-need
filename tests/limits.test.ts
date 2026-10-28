@@ -2,13 +2,13 @@
 // pi-pocket's tests) and what the gate does with it (src/limit-gate.ts): wait (a deferred response, durable in
 // pi-durable's poll phase) or fail at once, Retry now, Stop, a restart from the file, Off.
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import { isRetryableAssistantError } from "@earendil-works/pi-ai/utils/retry";
 import { classify, responseFacts } from "../src/limits.ts";
-import { LIMIT_HANDLE, LimitGate, MANUAL_GAP_MS, refusalText, span } from "../src/limit-gate.ts";
+import { isLimitResend, LIMIT_HANDLE, LimitGate, MANUAL_GAP_MS, refusalText, span } from "../src/limit-gate.ts";
 import { limitTuning } from "../src/features/limits.ts";
 
 const now0 = Date.parse("2026-10-23T12:00:00Z");
@@ -67,7 +67,7 @@ describe("classify", () => {
 
 // ---- the gate --------------------------------------------------------------------------------------------------------
 
-type Reply = { error?: string; status?: number; headers?: Record<string, string>; text?: string };
+type Reply = { error?: string; status?: number; headers?: Record<string, string>; text?: string; words?: number };
 /** A fake Models: each streamSimple takes the next scripted reply (an error before content, or a text answer). */
 function fakeModels(replies: Reply[]) {
   const calls: any[] = [];
@@ -85,6 +85,18 @@ function fakeModels(replies: Reply[]) {
           const m = { ...base, content: [], stopReason: "error", errorMessage: r.error };
           s.push({ type: "error", reason: "error", error: m } as any);
           s.end(m as any);
+        } else if (r.words) {
+          // a streamed answer: one word every 40 ms (the gate shows partials at most every 100 ms)
+          const m: any = { ...base, content: [{ type: "text", text: "" }], stopReason: "stop" };
+          let i = 0;
+          const tick = () => {
+            if (options?.signal?.aborted) { const a = { ...m, stopReason: "aborted", errorMessage: "Request was aborted" }; s.push({ type: "error", reason: "aborted", error: a } as any); s.end(a); return; }
+            if (i === r.words) { s.push({ type: "done", reason: "stop", message: m } as any); s.end(m); return; }
+            m.content[0].text += `${i ? " " : ""}w${++i}`;
+            s.push({ type: "text_delta", contentIndex: 0, delta: "w", partial: m } as any);
+            setTimeout(tick, 40);
+          };
+          tick();
         } else {
           const m = { ...base, content: [{ type: "text", text: r.text ?? "ok" }], stopReason: "stop" };
           s.push({ type: "text_delta", contentIndex: 0, delta: m.content[0]!.text, partial: m } as any);
@@ -102,11 +114,11 @@ const MODEL = { provider: "anthropic", id: "claude", api: "faux" };
 const CTX = { messages: [{ role: "user", content: "hi", timestamp: 0 }] };
 const TUNING = { resetJitterMs: [0, 0] as [number, number], minWaitMs: 1000, sliceMs: 15_000, followMs: [2000, 2000] as [number, number] };
 
-function setup(replies: Reply[], o: { file?: string; hours?: number } = {}) {
+function setup(replies: Reply[], o: { file?: string; hours?: number; partial?: (conv: string, m: any) => Promise<void>; rebuild?: (conv: string) => Promise<any> } = {}) {
   let now = now0;
   const changed: string[][] = [], told: any[] = [];
   const inner = fakeModels(replies);
-  const gate = new LimitGate({ now: () => now, random: () => 0.5, log: () => {}, tuning: TUNING, ...(o.file ? { file: o.file } : {}), conversationOf: () => "7", changed: (c) => changed.push(c), longWait: (c, v) => told.push({ c, v }) });
+  const gate = new LimitGate({ now: () => now, random: () => 0.5, log: () => {}, tuning: TUNING, ...(o.file ? { file: o.file } : {}), conversationOf: () => "7", changed: (c) => changed.push(c), longWait: (c, v) => told.push({ c, v }), ...(o.partial ? { partial: o.partial } : {}), ...(o.rebuild ? { rebuild: o.rebuild } : {}) });
   if (o.hours !== undefined) gate.setHours(o.hours);
   const models: any = gate.wrap(inner);
   return { gate, inner, models, changed, told, clock: { get: () => now, set: (t: number) => { now = t; }, add: (ms: number) => { now += ms; } } };
@@ -209,7 +221,89 @@ describe("LimitGate", () => {
     expect((await run(g.models, ac.signal)).stopReason).toBe("aborted");
   });
 
-  test("a restart keeps the wait: the new gate shows it, sleeps on, then hands the request to the generation's retry", async () => {
+  test("the waited answer streams: its partials are shown (at most every 100 ms, the last before it is done); Stop mid-answer ends it", async () => {
+    const shown: { conv: string; text: string }[] = [];
+    let landed = 0;
+    const partial = async (conv: string, m: any) => { await Bun.sleep(5); landed++; shown.push({ conv, text: m.content[0].text }); };
+    const g = setup([{ error: "429", status: 429, headers: { "retry-after": "60" } }, { words: 8 }, { error: "429", status: 429, headers: { "retry-after": "60" } }, { words: 50 }], { partial });
+    const first = await run(g.models);
+    await settle();
+    g.clock.add(61_000);
+    let seenBeforeEnd = 0;
+    const p = g.models.fetchDeferred(MODEL, first.deferred, {}).then((m: any) => { seenBeforeEnd = landed; return m; });
+    const done = await p;
+    expect(done.stopReason).toBe("stop");
+    expect(done.content[0].text).toBe("w1 w2 w3 w4 w5 w6 w7 w8");
+    expect(shown.length).toBeGreaterThanOrEqual(2); // partials while it streamed (8 words over ~300 ms)
+    expect(shown.length).toBeLessThan(8); // throttled
+    expect(shown.every((x) => x.conv === "7")).toBe(true);
+    expect(seenBeforeEnd).toBe(landed); // every write landed before the answer was handed back
+    expect("w1 w2 w3 w4 w5 w6 w7 w8".startsWith(shown[0]!.text)).toBe(true);
+    // Stop while the answer streams: the request ends aborted, no write after it
+    const ac = new AbortController();
+    const second = await run(g.models);
+    await settle();
+    g.clock.add(61_000);
+    const going = g.models.fetchDeferred(MODEL, second.deferred, { signal: ac.signal });
+    await Bun.sleep(150);
+    ac.abort();
+    const stopped = await going;
+    expect(stopped.stopReason).toBe("aborted");
+    const after = landed;
+    await Bun.sleep(150);
+    expect(landed).toBe(after);
+    expect(g.gate.gates()).toEqual([]);
+  });
+
+  test("a restart keeps the wait: the new gate shows it, sleeps on, then sends the request rebuilt from the conversation, streamed", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "piayn-limits-"));
+    try {
+      const file = join(dir, "limits.json");
+      const g = setup([{ error: "429", status: 429, headers: { "retry-after": "60" } }], { file, hours: 12 });
+      const first = await g.models.streamSimple(MODEL, { messages: [{ role: "user", content: "SECRET-PROMPT", timestamp: 0 }] }, { sessionId: "s1", reasoning: "high" }).result();
+      await settle();
+      expect(readFileSync(file, "utf8")).not.toContain("SECRET-PROMPT"); // no request text in the file (the thinking level only)
+      const shown: string[] = [];
+      const rebuilt = { messages: [{ role: "user", content: "hi again", timestamp: 0 }] };
+      const asked: string[] = [];
+      const h = setup([{ words: 6 }], { file, partial: async (_c, m) => { shown.push(m.content[0].text); }, rebuild: async (conv) => { asked.push(conv); return { context: rebuilt, sessionId: "s1" }; } });
+      expect((await h.models.fetchDeferred(MODEL, first.deferred, {})).stopReason).toBe("deferred");
+      expect(asked).toEqual([]);
+      h.clock.add(61_000);
+      const back = await h.models.fetchDeferred(MODEL, first.deferred, {});
+      expect(back.stopReason).toBe("stop"); // no error note, no retry of the generation
+      expect(asked).toEqual(["7"]);
+      expect(h.inner.calls.length).toBe(1);
+      expect(h.inner.calls[0].context).toBe(rebuilt);
+      expect(h.inner.calls[0].options).toMatchObject({ sessionId: "s1", reasoning: "high" }); // the same thinking level, the same model
+      expect(h.inner.calls[0].model).toBe(MODEL);
+      expect(shown.length).toBeGreaterThan(0);
+      expect(h.gate.gates()).toEqual([]);
+      expect(JSON.parse(readFileSync(file, "utf8")).waiters).toEqual([]);
+      // a restart while that answer streamed (its gate already opened): the next look sends it once more, not twice
+      const k = setup([{ error: "429", status: 429, headers: { "retry-after": "1" } }, { words: 6 }], { file });
+      const third = await run(k.models);
+      await settle();
+      k.clock.add(2_000);
+      const streaming = k.models.fetchDeferred(MODEL, third.deferred, {});
+      await Bun.sleep(80); // content came: the gate opened, the waiter is still in the file
+      const file2 = join(dir, "limits2.json");
+      writeFileSync(file2, readFileSync(file));
+      expect(k.gate.gates()).toEqual([]);
+      await streaming;
+      const kept = JSON.parse(readFileSync(file2, "utf8"));
+      expect(kept.waiters.length).toBe(1);
+      expect(kept.gates).toEqual([]);
+      const m = setup([{ words: 2 }], { file: file2, rebuild: async () => ({ context: rebuilt }) });
+      m.clock.add(2_000);
+      expect((await m.models.fetchDeferred(MODEL, third.deferred, {})).stopReason).toBe("stop");
+      expect(m.inner.calls.length).toBe(1);
+      expect((await m.models.fetchDeferred(MODEL, third.deferred, {})).stopReason).toBe("error"); // a second look: nothing waits (pi-durable never asks twice)
+      expect(m.inner.calls.length).toBe(1);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  test("a restart keeps the wait; without a way to rebuild the request it hands it to the generation's retry (a note the transcript hides)", async () => {
     const dir = mkdtempSync(join(tmpdir(), "piayn-limits-"));
     try {
       const file = join(dir, "limits.json");
@@ -226,6 +320,8 @@ describe("LimitGate", () => {
       const back = await h.models.fetchDeferred(MODEL, first.deferred, {});
       expect(back.stopReason).toBe("error");
       expect(isRetryableAssistantError(back)).toBe(true);
+      expect(isLimitResend(back)).toBe(true);
+      expect(isLimitResend({ stopReason: "error", errorMessage: "429 rate_limit_error" })).toBe(false);
       expect(h.inner.calls.length).toBe(0);
       // the generation's retry sends it as a new request: the due gate lets it go, it answers, the gate opens
       expect((await run(h.models)).stopReason).toBe("stop");
