@@ -134,6 +134,10 @@ export const context = BACKGROUND_CONTEXT;
 //   skill command named archify, before its turn): the archify tool runs only then (src/archify-tool.ts). Never
 //   cleared; a fork or a resend that keeps history copies it (branchSession, as pipRelayed); a subagent or a team
 //   member starts without. Absent: the tool refuses.
+// - design: design mode was opened in the session (Stage 4.0a, D189: POST /api/sessions/:id/design/open, from
+//   /design-open, a card's or the viewer's "Open in Design"; Stage 4.0e: /skill:design too): the design tool runs only
+//   then. Never set on PiP's conversation (markDesignOpened); never cleared; a fork or a resend that keeps history copies
+//   it (branchSession, as archify; the design folder itself starts empty, Q2); a subagent or a team member starts without.
 export type OwnModel = { provider: string; modelId: string; thinkingLevel?: string };
 /**
  * shared: not the session's own but its parent's (a subagent working in its parent's worktree, Stage 3.2h); owner: then
@@ -141,7 +145,7 @@ export type OwnModel = { provider: string; modelId: string; thinkingLevel?: stri
  */
 export type SessionWorktree = { path: string; branch: string; source: string; shared?: true; owner?: string };
 export type ForkedFrom = { sessionId: string; entryId: number };
-export const SessionMeta = defineDoc<{ title: string; createdAt: number; updatedAt: number; archivedAt?: number; deletedAt?: number; titleSet?: boolean; modelSet?: boolean; ownModel?: OwnModel; projectId?: string; stoppedTasks?: number[]; worktree?: SessionWorktree; forkedFrom?: ForkedFrom; resends?: { requestId: string; id: string }[]; plan?: PlanState; goal?: GoalState; titleTried?: number; parent?: SessionLink; pip?: true; toolset?: "read-only"; mcpGate?: McpGate; pipRelayed?: true; tags?: string[]; archify?: true }>({
+export const SessionMeta = defineDoc<{ title: string; createdAt: number; updatedAt: number; archivedAt?: number; deletedAt?: number; titleSet?: boolean; modelSet?: boolean; ownModel?: OwnModel; projectId?: string; stoppedTasks?: number[]; worktree?: SessionWorktree; forkedFrom?: ForkedFrom; resends?: { requestId: string; id: string }[]; plan?: PlanState; goal?: GoalState; titleTried?: number; parent?: SessionLink; pip?: true; toolset?: "read-only"; mcpGate?: McpGate; pipRelayed?: true; tags?: string[]; archify?: true; design?: true }>({
   kind: "piayn.meta",
   version: 1,
   scope: "conversation",
@@ -1950,6 +1954,15 @@ export async function setSessionTags(conv: any, tags: readonly string[], agent?:
     if (tags.length) m.tags = [...tags]; else delete m.tags;
   }, agent?.projectOf, statusOf(agent));
 }
+/**
+ * Design mode opened in the session (Stage 4.0a, D189: meta.design, see SessionMeta): set once, kept; PiP's own
+ * conversation never gets it. Answers whether the session has it now. updatedAt is not touched.
+ */
+export async function markDesignOpened(conv: any): Promise<boolean> {
+  let on = false;
+  await changeMeta(conv, (m) => { if (!m.pip && m.design !== true) m.design = true; on = m.design === true; });
+  return on;
+}
 /** setSessionTags on a session that cannot have tags (PiP's): 409 tags_not_here. */
 export class TagsRefused extends Error { readonly code = "tags_not_here"; }
 
@@ -2558,6 +2571,7 @@ export async function branchSession(agent: Agent, src: any, at: number | undefin
       ...(at !== undefined && Array.isArray(meta.stoppedTasks) && meta.stoppedTasks.length ? { stoppedTasks: [...meta.stoppedTasks] } : {}),
       ...(at !== undefined && meta.pipRelayed === true ? { pipRelayed: true } : {}), // (its history may hold PiP's messages, Stage 3.7v)
       ...(at !== undefined && meta.archify === true ? { archify: true } : {}), // (its history may hold the /skill:archify request, Stage 3.9h)
+      ...(at !== undefined && meta.design === true ? { design: true } : {}), // (its history may hold design work, Stage 4.0a; the design folder starts empty)
       ...(Array.isArray(meta.tags) && meta.tags.length ? { tags: meta.tags.filter((x: unknown) => typeof x === "string") } : {}), // (Stage 3.8h: the same work's branch stays in a filtered list)
     });
     if (o.requestId !== undefined) {

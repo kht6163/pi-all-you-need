@@ -126,6 +126,16 @@ export async function viewFile(o: ViewTarget, path: unknown): Promise<FileView> 
  * text, display-masked like the viewer's text (served with HTML_PREVIEW_HEADERS); undefined for anything else.
  */
 export async function rawHtml(o: ViewTarget, path: unknown): Promise<string | undefined> {
+  const text = await htmlFileText(o, path);
+  return text === undefined ? undefined : maskAll(text);
+}
+
+/**
+ * rawHtml's file text as it is, not masked (Stage 4.0a: design mode's POST open copies a project's HTML file into a
+ * design version; it refuses a known secret instead, src/design/store.ts). Same checks: confined to the project root
+ * by realpath, read through the project's helper, an .html / .htm regular text file of at most RAW_MAX_BYTES.
+ */
+export async function htmlFileText(o: ViewTarget, path: unknown): Promise<string | undefined> {
   const { real } = await locate(o, path);
   if (!HTML_EXTS.has(extOf(real))) return undefined;
   const st = await info(o, real);
@@ -133,7 +143,7 @@ export async function rawHtml(o: ViewTarget, path: unknown): Promise<string | un
   const r = await o.sb.fs.call("readBinaryFile", [real]);
   const bytes = r?.ok ? b64Bytes(r.value) : undefined;
   if (!bytes || bytes.length > RAW_MAX_BYTES || !isText(bytes)) return undefined;
-  return maskAll(new TextDecoder().decode(bytes));
+  return new TextDecoder().decode(bytes);
 }
 
 /** An image's bytes for the raw route: png/jpeg/gif/webp by their magic number, never SVG; no known secret inside. */

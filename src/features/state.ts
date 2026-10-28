@@ -15,6 +15,7 @@
  *   plan 40 (src/features/plan.ts; hub).
  *   goal 50 (src/features/goals.ts; hub).
  *   schedules 60 (src/features/schedules.ts; hub).
+ *   design 61 (Stage 4.0a, src/features/design.ts; hub; only once the session has had a design).
  *   shell 64 (Stage 3.1c, src/features/shell.ts; hub).
  *   forkedFrom 70 (src/server.ts).
  *   prComments 78 (Stage 3.5b, src/features/pr-comment.ts; hub; only while the session has proposals).

@@ -29,6 +29,7 @@
  *   mcp 47 (src/mcp/manager.ts, Stage 3.7b; default off).
  *   archify 48 (src/archify.ts, Stage 3.8n; on by default).
  *   ssh 49 (src/features/ssh.ts, Stage 3.9c; default off).
+ *   design 51 (src/features/design.ts, Stage 4.0a; default off).
  * A feature that must act at once when its switch changes (not only at its next read: memory installs or removes its
  * tool) registers onChange(fn) on the settings (Stage 3.1b).
  *

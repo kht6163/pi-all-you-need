@@ -606,6 +606,9 @@
     "cxp.sec.codemode": "코드 모드",
     "cxp.sec.instructions": "이 세션의 지침",
     "cxp.sec.other": "그 밖",
+    // ---- design
+    "ext.design.title": "디자인",
+    "ext.design.desc": "채팅 옆 캔버스에서 Pi가 만든 HTML 디자인과 Archify 다이어그램을 봅니다: 실제 기기 크기, 요소에 단 댓글을 Pi에게 보내기, 버전 비교·되돌리기. 페이지는 네트워크 없는 샌드박스에서 돌고, 세션의 디자인은 이 서버에 저장되며 세션과 함께 지워집니다. 명시적으로 열 때만 쓰입니다(/design-open, 카드나 파일 뷰어의 디자인에서 열기). 끄면 새로 저장하지 않고, 전에 만든 디자인은 볼 수 있습니다.",
     // ---- empty
     // empty state
     "empty.title": "무엇을 할까?",

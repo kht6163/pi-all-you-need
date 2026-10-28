@@ -584,6 +584,9 @@
     "cxp.sec.codemode": "Code mode",
     "cxp.sec.instructions": "This session's instructions",
     "cxp.sec.other": "Other",
+    // ---- design
+    "ext.design.title": "Design",
+    "ext.design.desc": "A canvas beside the chat for HTML designs Pi makes and Archify diagrams: real device sizes, pinned comments you send to Pi, versions to compare and restore. Pages run sandboxed without network access; a session's designs are kept on this server and deleted with it. Opened explicitly only (/design-open, a card's or the file viewer's Open in Design). Off: nothing new is saved; designs made before can still be viewed.",
     // ---- empty
     // empty state
     "empty.title": "What shall we do?",

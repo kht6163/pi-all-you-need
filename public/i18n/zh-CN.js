@@ -585,6 +585,9 @@
     "cxp.sec.codemode": "代码模式",
     "cxp.sec.instructions": "本会话的指令",
     "cxp.sec.other": "其他",
+    // ---- design
+    "ext.design.title": "设计",
+    "ext.design.desc": "在聊天旁的画布中查看 Pi 制作的 HTML 设计和 Archify 图表:真实设备尺寸、给元素加评论并发送给 Pi、版本比较与还原。页面在无网络的沙盒中运行,会话的设计保存在此服务器上并随会话一起删除。仅在明确打开时使用(/design-open、卡片或文件查看器的“在设计中打开”)。关闭:不再保存新的,之前的设计仍可查看。",
     // ---- empty
     // empty state
     "empty.title": "要做点什么？",
