@@ -121,6 +121,21 @@ describe("lib.d/design.js: the bridge (Stage 4.0c)", () => {
   }));
 });
 
+describe("lib.d/design.js: compare (Stage 4.0d)", () => {
+  test("designTextDiff: changed, new and gone keys; own keys only", () => {
+    expect(UI.designTextDiff({ a: "1", b: "2", gone: "x" }, { b: "3", a: "1", fresh: "y" })).toEqual([{ key: "b", before: "2", after: "3" }, { key: "fresh", after: "y" }, { key: "gone", before: "x" }]);
+    expect(UI.designTextDiff(null, JSON.parse('{"__proto__": "p"}'))).toEqual([{ key: "__proto__", after: "p" }]);
+    expect(UI.designTextDiff({ toString: "t" }, {})).toEqual([{ key: "toString", before: "t" }]);
+  });
+  test("designLabels / designLabelDiff: meta.title and every top-level array's labels by id (else index)", () => {
+    const a = { meta: { title: "Order flow" }, nodes: [{ id: "pay", label: "Pay" }, { id: "ship", label: "Ship" }], edges: [{ from: "pay", to: "ship", label: "ok" }], other: 3 };
+    const b = { meta: { title: "Order flow" }, nodes: [{ id: "pay", label: "Pay approved" }, { id: "ship", label: "Ship" }], edges: [{ from: "pay", to: "ship" }] };
+    expect(UI.designLabels(a)).toEqual({ "meta.title": "Order flow", "nodes[pay].label": "Pay", "nodes[ship].label": "Ship", "edges[0].label": "ok" });
+    expect(UI.designLabelDiff(a, b)).toEqual([{ key: "nodes[pay].label", before: "Pay", after: "Pay approved" }, { key: "edges[0].label", before: "ok" }]);
+    expect([UI.designLabels(null), UI.designLabels([1]), UI.designLabels("x")]).toEqual([{}, {}, {}]);
+  });
+});
+
 describe("the fragment (app.d/design.js)", () => {
   const app = appSource();
   const frag = publicSource("app.d/design.js");
@@ -164,6 +179,14 @@ describe("the fragment (app.d/design.js)", () => {
     expect(frag).not.toMatch(/innerHTML|fillMarkdown|insertAdjacentHTML/);
   });
 
+  test("versions (Stage 4.0d): the compare overlay and its Back, Restore's request, sources parsed inertly", () => {
+    expect(overlayRegs(app).find((r) => r.name === "design-compare")).toMatchObject({ close: "() => dsnCompareOff(true)", closeOn: { login: 92 } });
+    expect(fnBody(app, "dsnCompareOn")).toContain('backStack.open("design-compare", () => dsnCompareOff(true));');
+    expect(fnBody(app, "dsnCompareOff")).toContain('backStack.close("design-compare");');
+    expect(fnBody(app, "dsnRestore")).toContain("api(`${designListUrl(sid)}/${encodeURIComponent(d.id)}/restore`, { method: \"POST\", body: JSON.stringify({ version: n }) })");
+    expect(fnBody(app, "dsnPidTexts")).toContain('new DOMParser().parseFromString(String(html || ""), "text/html")');
+  });
+
   test("the viewer's hook: emitted at the end of renderFileViewer with the view (null on an error) and the head", () => {
     expect(fnBody(app, "renderFileViewer")).toContain('App.emit("fileViewer", fv.error ? null : v, $("fv-panel").querySelector(".fv-head"));');
     expect(fnBody(app, "dsnViewerBtn")).toContain("v && v.preview && fv && dsnOn === true");
@@ -176,7 +199,8 @@ describe("the fragment (app.d/design.js)", () => {
     expect(render).toContain('frame.setAttribute("sandbox", dsnSandbox(d));');
     expect(render).toContain('frame.setAttribute("referrerpolicy", "no-referrer");');
     expect(render).toContain("frame.src = designPageUrl(dsn.sid, d.id, v.n);");
-    expect(frag.split(".src = ").length).toBe(2); // (no other address is ever put in a frame)
+    expect(frag.split(".src = ").length).toBe(3); // (no other address is ever put in a frame: the view's and the compare's)
+    expect(render).toContain("frame.src = designPageUrl(dsn.sid, d.id, n);");
   });
 
   test("CSP: no style writes; sizes as attributes, the split and the scale as data-* with one CSS rule per step", () => {

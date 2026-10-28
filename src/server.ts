@@ -54,7 +54,7 @@ import { backgroundService, registerBackgroundRoutes } from "./features/backgrou
 import { folderSharing, registerBranchRoutes, type BranchFolder } from "./features/branches.ts";
 import { registerContextUsageRoutes } from "./features/context-usage.ts";
 import { registerDebugRoutes } from "./features/debug.ts";
-import { registerDesignRoutes } from "./features/design.ts";
+import { designArchifyDelivered, registerDesignRoutes } from "./features/design.ts";
 import { extensionSettings, registerExtensionRoutes } from "./features/extensions.ts";
 import { registerFilesTreeRoutes } from "./features/files-tree.ts";
 import { registerGoalRoutes } from "./features/goals.ts";
@@ -544,6 +544,7 @@ export async function serve(opts: ServeOptions) {
   // openAgent's options: one option per line, alphabetical — parallel tracks insert at their slot (docs/coding-rules.md §4, server.ts format)
   const agent: Agent = await openAgent({
     agentDefs: (pid) => agentDefs.effective(pid || undefined), // the user's agent definitions (Stage 3.9l, D174)
+    archifyDelivered: designArchifyDelivered({ store: designs, extensions, archifyFolder: (cid) => archify.folderOf(cid), log }), // a delivered Archify diagram kept as a design version (Stage 4.0d, D189)
     archifyJail: (id) => archify.jail(id), // the session's Archify folder and its sandbox (Stage 3.9m, src/features/archify.ts)
     background: background.tool, // the background tool (Stage 3.9v, D180)
     commands,
@@ -1733,7 +1734,7 @@ export async function serve(opts: ServeOptions) {
   registerShellRoutes({ sessionRoute, json, log, agent, projects, backends, registerState: sessionState.register, refreshState }); // "!cmd" (Stage 3.1c)
   registerBackgroundRoutes({ route, sessionRoute, json, log, tasks: background.tasks, registerState: sessionState.register, refreshState, notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); }, notifySession: (sid, d, ev) => { for (const st of streams) if (st.sessionId !== undefined && String(Number(st.sessionId)) === sid) st.notify?.(d, ev); } }); // background tasks (Stage 3.9v, D180)
   registerSessionTagRoutes({ sessionRoute, json, log, agent, extensions, notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); } }); // session tags (Stage 3.8h, D151)
-  registerDesignRoutes({ sessionRoute, json, log, codedError, store: designs, checker: designCheck, extensions, registerState: sessionState.register, archifyFolder: (cid) => archify.folderOf(cid), viewTarget: async (conv) => { const p = projects.resolveFor({ conversationId: conv.id, projectId: (await sessionProject(agent, conv)) || null }); return { sb: backends.get(p), root: p.path, cwd: await sessionFolder(agent, conv, p.path, remotePaths(p)) }; } }); // design mode (Stage 4.0a, D189)
+  registerDesignRoutes({ sessionRoute, json, log, codedError, store: designs, checker: designCheck, extensions, registerState: sessionState.register, archifyFolder: (cid) => archify.folderOf(cid), archifyJail: (cid) => archify.jail(cid), viewTarget: async (conv) => { const p = projects.resolveFor({ conversationId: conv.id, projectId: (await sessionProject(agent, conv)) || null }); return { sb: backends.get(p), root: p.path, cwd: await sessionFolder(agent, conv, p.path, remotePaths(p)) }; } }); // design mode (Stage 4.0a, D189)
   registerContextUsageRoutes({ sessionRoute, json, agent }); // the meter's context detail (Stage 3.9i, D171)
   registerLimitRoutes({ route, sessionRoute, json, log, agent, limits, registerState: sessionState.register, refreshState, notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); } }); // waiting out provider limits (Stage 3.9u, D179)
   registerAgentDefRoutes({ route, sessionRoute, json, log, codedError, agent, defs: agentDefs, projects, extensions, globalWhere: (() => { const h = process.env.HOME || ""; return h && (paths.root === h || paths.root.startsWith(`${h}/`)) ? `~${paths.root.slice(h.length)}/agents` : join(paths.root, "agents"); })(), notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); } }); // Settings > Agent definitions, the @ list (Stage 3.9l, D174)

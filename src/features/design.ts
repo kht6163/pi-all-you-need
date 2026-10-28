@@ -41,13 +41,14 @@
  *   checked again: src/design/target.ts, 400 bad_target) -> {comment}; PATCH /comments/<id> {text?, resolved?, sent?:
  *   true} -> {comment}; DELETE /comments/<id> (Stage 4.0c). Writes 409 design_off while the switch is off; a comment of
  *   another design or session: 404 no_such_comment.
- * Later Stages add their verbs' subs here (edit, restore: spec §7).
+ * - POST /design/<did>/restore {version} -> {version, added} (Stage 4.0d): see the route.
+ * Later Stages add their verbs' subs here (edit: spec §7).
  * Nothing here imports src/server.ts.
  */
 import { lstatSync } from "node:fs";
 import { basename, join } from "node:path";
 import { markDesignOpened, onSessionDeleted, SessionGone, sessionWorking } from "../agent.ts";
-import { ARCHIFY_TYPES } from "../archify-tool.ts";
+import { ARCHIFY_TYPES, candidateFile, gateWords, runFinalize, writeCandidate, type ArchifyToolDeps } from "../archify-tool.ts";
 import type { DesignChecker } from "../design/check.ts";
 import { DESIGN_PAGE_HEADERS, withInspector } from "../design/inspector.ts";
 import { DESIGN_EXTENSION, DESIGN_VERSION_BYTES, designId, designNameOk, isViewport, parseDesignId, type Viewport } from "../design/limits.ts";
@@ -56,6 +57,7 @@ import { checkTarget } from "../design/target.ts";
 import { containsKnownSecret, maskAll, maskDeep } from "../mask.ts";
 import { sniffImage } from "../upload.ts";
 import { htmlFileText, ViewError, type ViewTarget } from "../view.ts";
+import type { ArchifyJail } from "./archify.ts";
 import { registerExtension, type ExtensionSettings } from "./extensions.ts";
 import type { CodedError, Json, Log, SessionRouteFn } from "./route.ts";
 import type { RegisterStateFn } from "./state.ts";
@@ -63,7 +65,7 @@ import type { RegisterStateFn } from "./state.ts";
 registerExtension(DESIGN_EXTENSION, { order: 51, default: false });
 
 /** The trailing segments the design verb takes (Stage 4.0a; 4.0e: check, check/<w>x<h>, <did>/check). */
-export const DESIGN_SUB = /^(?:open|[ha]-[a-z0-9][a-z0-9._-]{0,99}\/v\/[1-9]\d{0,5}\/(?:page|source|check(?:\/(?:390x844|820x1180|1280x800))?)|h-[a-z0-9][a-z0-9._-]{0,99}\/check|[ha]-[a-z0-9][a-z0-9._-]{0,99}\/comments(?:\/[1-9]\d{0,8})?)$/;
+export const DESIGN_SUB = /^(?:open|[ha]-[a-z0-9][a-z0-9._-]{0,99}\/v\/[1-9]\d{0,5}\/(?:page|source|check(?:\/(?:390x844|820x1180|1280x800))?)|h-[a-z0-9][a-z0-9._-]{0,99}\/check|[ha]-[a-z0-9][a-z0-9._-]{0,99}\/(?:comments(?:\/[1-9]\d{0,8})?|restore))$/;
 
 export type DesignRouteDeps = {
   sessionRoute: SessionRouteFn; json: Json; log: Log; codedError: CodedError;
@@ -77,6 +79,8 @@ export type DesignRouteDeps = {
   archifyFolder: (cid: string) => string;
   /** An HTML design's self-check (Stage 4.0e, src/design/check.ts). Absent (tests): POST <did>/check is 404. */
   checker?: Pick<DesignChecker, "check">;
+  /** The session's Archify folder and its sandbox (src/features/archify.ts jail): an Archify version's restore finalizes there (Stage 4.0d). */
+  archifyJail?: (cid: string) => Promise<ArchifyJail | undefined>;
 };
 
 /** What the list shows of a design (a version's ids stay on the server). */
@@ -115,6 +119,29 @@ export function archifyArtifact(folder: string, name: string): { html: string; c
   }
   const type = ARCHIFY_TYPES.find((t) => name.startsWith(`${t}-`));
   return { html, ...(type ? { type } : {}) };
+}
+
+/** A receipt's check mark for a version: pass when every gate it ran passed (skipped ones aside), else fail. */
+const receiptCheck = (gates: Record<string, string>, at: number) => {
+  const vals = Object.values(gates);
+  return { status: (vals.length && vals.every((g) => g === "pass" || g === "skipped") ? "pass" : "fail") as "pass" | "fail", at };
+};
+/**
+ * The archify tool's onDelivered (Stage 4.0d, D189 spec §10.3): while the design switch is on, every finalize that
+ * delivered its HTML keeps it as a version of the Archify design <name> (origin pi; its candidate and the receipt's
+ * summary with it; the check mark from the gates, a failed gate too: Q11), read on the host from the session's
+ * Archify folder (archifyArtifact: readInside). The same page as the newest version is not kept again. Off: nothing.
+ */
+export function designArchifyDelivered(deps: { store: DesignStore; extensions: Pick<ExtensionSettings, "isEnabled">; archifyFolder: (cid: string) => string; log: Log }): NonNullable<ArchifyToolDeps["onDelivered"]> {
+  return async (cid, d) => {
+    if (!deps.extensions.isEnabled(DESIGN_EXTENSION) || !designNameOk(d.name) || !/^\d{1,15}$/.test(cid)) return;
+    try {
+      const art = archifyArtifact(deps.archifyFolder(cid), d.name);
+      if (!art) return;
+      const r = await deps.store.addVersion(cid, { source: "archify", name: d.name, origin: "pi", html: art.html, ...(art.candidate ? { candidate: art.candidate } : {}), type: ARCHIFY_TYPES.includes(d.type as any) ? d.type : art.type, ...(art.title ? { title: art.title } : {}), receipt: d.receipt, check: receiptCheck(d.receipt.gates, Date.now()) });
+      if (r.added) deps.log(`session ${cid} design ${r.design.id}: finalize kept as v${r.version.n} (${d.receipt.status})`);
+    } catch (e: any) { deps.log(`session ${cid} design a-${d.name}: not kept: ${maskAll(String(e?.message ?? e))}`); }
+  };
 }
 
 export function registerDesignRoutes(deps: DesignRouteDeps): void {
@@ -217,6 +244,50 @@ export function registerDesignRoutes(deps: DesignRouteDeps): void {
         const c = await store.patchComment(cid, cmt!, p);
         if (!c) return json(404, { error: "no such comment", code: "no_such_comment" });
         return json(200, maskDeep({ comment: c }));
+      }
+      // <did>/restore {version} (Stage 4.0d; spec §10.3): a new version made from an older one (origin restore, from N). An
+      // HTML design: a copy of that page. An Archify diagram: that version's candidate written into the session's Archify
+      // folder and finalized again (runFinalize, no model), so the folder's candidate is what the picture shows; a
+      // finalize that delivers no HTML: 422 gate_failed {gate, diagnostic}, the folder's candidate put back.
+      // 409 session_busy while the session works (Q4), design_off while the switch is off.
+      if (/^[ha]-[^/]+\/restore$/.test(sub)) {
+        if (req.method !== "POST") return;
+        if (!on()) return json(409, { error: "design mode is turned off in Settings > Extensions", code: "design_off" });
+        const { body, error } = await smallJson(1024);
+        if (error) return error;
+        if (body === null || typeof body !== "object" || !Number.isSafeInteger(body.version) || body.version < 1) return json(400, { error: "version is a version number", code: "bad_design" });
+        const did = sub.slice(0, -"/restore".length);
+        const v = await store.readVersion(cid, did, body.version);
+        if (!v) return json(404, { error: "no such design version", code: "no_such_design" });
+        if (await sessionWorking(conv)) return json(409, { error: "the session is working: restore once it has answered", code: "session_busy" });
+        if (v.design.source === "html") {
+          const r = await store.addVersion(cid, { source: "html", name: v.design.name, origin: "restore", from: body.version, html: v.html });
+          log(`session ${id} design ${did}: v${body.version} restored ${r.added ? `as v${r.version.n}` : "(already the newest)"}`);
+          return json(200, { version: r.version.n, added: r.added });
+        }
+        const type = v.design.type && (ARCHIFY_TYPES as readonly string[]).includes(v.design.type) ? v.design.type : undefined;
+        const jail = deps.archifyJail ? await deps.archifyJail(cid).catch(() => undefined) : undefined;
+        if (!v.candidate || !type || !jail) return json(409, { error: "this version has no candidate to finalize again", code: "restore_unavailable" });
+        const name = v.design.name, file = candidateFile(type);
+        const before = readInside(jail.dir, join(jail.dir, name, file), DESIGN_VERSION_BYTES);
+        let quality: "showcase" | "standard" = "showcase";
+        try { if (JSON.parse(v.candidate.text)?.meta?.quality_profile === "standard") quality = "standard"; } catch {}
+        const wrote = await writeCandidate(jail, name, file, v.candidate.text);
+        if (wrote !== undefined) return json(500, { error: `the candidate could not be written: ${wrote}` });
+        const f = await runFinalize(jail, { type, name, quality }).catch(() => undefined);
+        // (only what this run delivered: the deliver gate passed — the folder still holds the last delivered page)
+        const art = f?.artifact && f.gates?.deliver === "pass" ? archifyArtifact(jail.dir, name) : undefined;
+        if (!f || !art) {
+          if (before !== undefined) await writeCandidate(jail, name, file, before);
+          const gates = f ? gateWords(f.gates) : {};
+          const gate = ["validate", "deliver", "check", "browser-check"].find((g) => gates[g] && gates[g] !== "pass" && gates[g] !== "skipped") ?? "finalize";
+          const diag = Array.isArray(f?.receipt?.diagnostics) && f.receipt.diagnostics[0] ? maskAll(JSON.stringify(f.receipt.diagnostics[0])).slice(0, 500) : "";
+          return json(422, { error: `finalize did not deliver (${gate})`, code: "gate_failed", params: { gate, diagnostic: diag } });
+        }
+        const gates = gateWords(f.gates);
+        const r = await store.addVersion(cid, { source: "archify", name, origin: "restore", from: body.version, html: art.html, ...(art.candidate ? { candidate: art.candidate } : {}), type, ...(art.title ? { title: art.title } : {}), receipt: { status: f.status, gates }, check: receiptCheck(gates, Date.now()) });
+        log(`session ${id} design ${did}: v${body.version} finalized again ${r.added ? `as v${r.version.n}` : "(already the newest)"} (${f.status})`);
+        return json(200, { version: r.version.n, added: r.added });
       }
       // <did>/check {version?, viewports?} (Stage 4.0e): an HTML design's version checked again (a person's Check again)
       if (/^h-[^/]+\/check$/.test(sub)) {

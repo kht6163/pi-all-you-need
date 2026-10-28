@@ -80,7 +80,46 @@ export type ArchifyToolDeps = {
   jail: (conversationId: string) => Promise<ArchifyJail | undefined>;
   /** Whether the user has sent /skill:archify in the call's session (agent.ts: meta.archify). */
   invoked: (api: any) => Promise<boolean>;
+  /**
+   * After a finalize that delivered the HTML (whatever its later gates said; Stage 4.0d, D189 Q11): design mode keeps
+   * it as a version (src/features/design.ts designArchifyDelivered; nothing while its switch is off). Its failure is
+   * logged by it and never fails the call.
+   */
+  onDelivered?: (conversationId: string, d: { type: string; name: string; dir: string; receipt: { status: string; gates: Record<string, string> } }) => Promise<void>;
 };
+
+export type FinalizeResult = { r: Awaited<ReturnType<ArchifyJail["run"]>>; receipt?: any; status: string; gates: Record<string, any>; artifact?: string; passed: boolean };
+/**
+ * Writes `text` as request `name`'s candidate (<name>/candidate.json, or candidate.archify.md for an explainer) inside
+ * the folder's sandbox (a link left in the folder reaches nothing outside it); undefined, or the error's text.
+ */
+export async function writeCandidate(jail: ArchifyJail, name: string, file: string, text: string, signal?: AbortSignal): Promise<string | undefined> {
+  const w = await jail.run(["/bin/bash", "-c", 'mkdir -p -- "$1" && cat > "$2"', "piayn-archify", name, `${name}/${file}`], { stdin: text, timeoutMs: 30_000, signal }).catch((e: any) => ({ code: 1, stderr: String(e?.message ?? e) }) as any);
+  return w.code === 0 ? undefined : maskExec(String(w.stderr ?? "")).slice(0, 300);
+}
+/** The candidate file of a type. */
+export const candidateFile = (type: string) => (type === "explainer" ? "candidate.archify.md" : "candidate.json");
+/**
+ * Archify's finalize of request `name` in the session's folder (Stage 4.0d: shared by the tool and design mode's restore
+ * and label edits): the same argv (bun /run/piayn/archify/bin/archify.mjs finalize <type> <candidate> <name>/<name>.html
+ * --quality <q> --json …) in the same sandbox, no model. Throws when the command cannot start.
+ */
+export async function runFinalize(jail: ArchifyJail, o: { type: string; name: string; quality: "showcase" | "standard"; extra?: string[]; signal?: AbortSignal; readOnly?: string[] }): Promise<FinalizeResult> {
+  const candidate = `${o.name}/${candidateFile(o.type)}`, output = `${o.name}/${o.name}.html`;
+  const argv = ["bun", `${ARCHIFY_MOUNT}/bin/archify.mjs`, "finalize", o.type, candidate, output, "--quality", o.quality, "--json", ...(o.extra ?? [])];
+  const r = await jail.run(argv, { timeoutMs: ARCHIFY_TIMEOUT_SEC * 1000, maxBytes: OUTPUT_MAX, signal: o.signal, ...(o.readOnly?.length ? { readOnly: o.readOnly } : {}) });
+  const out = r.stdout ?? "";
+  const at = out.indexOf("{");
+  let receipt: any;
+  try { receipt = at >= 0 ? JSON.parse(out.slice(at)) : undefined; } catch { receipt = undefined; }
+  if (!receipt || typeof receipt !== "object") return { r, status: "fail", gates: {}, passed: false };
+  const status = word(receipt.status) ?? (receipt.ok ? "pass" : "fail");
+  const gates = receipt.gates && typeof receipt.gates === "object" ? receipt.gates : {};
+  const artifact = typeof receipt.artifact?.path === "string" ? receipt.artifact.path : undefined;
+  return { r, receipt, status, gates, ...(artifact ? { artifact } : {}), passed: status === "pass" && r.code === 0 };
+}
+/** A receipt's gates as fixed words (the card's and a design version's). */
+export const gateWords = (gates: Record<string, any>) => Object.fromEntries(GATES.filter((g) => word(gates?.[g])).map((g) => [g, gates[g] as string]));
 
 export function createArchifyTool(deps: ArchifyToolDeps) {
   const fail = (text: string) => ({ output: [{ type: "text" as const, text }], isError: true });
@@ -135,8 +174,8 @@ export function createArchifyTool(deps: ArchifyToolDeps) {
       const jail = await deps.jail(String(api?.conversationId)).catch(() => undefined);
       if (!jail) return fail("Not run: the session's Archify folder could not be made (is the archify switch on?).");
       if (repoReal && !relative(repoReal, jail.dir).startsWith("..")) return fail("Not run: repoRoot holds piayn's own data folder: call again without it.");
-      const file = type === "explainer" ? "candidate.archify.md" : "candidate.json";
-      const candidate = `${name}/${file}`, candidateAbs = join(jail.dir, candidate), output = `${name}/${name}.html`;
+      const file = candidateFile(type);
+      const candidateAbs = join(jail.dir, `${name}/${file}`);
       let text0: string | undefined = typeof content === "string" ? content : undefined;
       if (given) {
         // the project's file, read as the session's file tools read it (its sandbox, or the SSH host)
@@ -148,33 +187,27 @@ export function createArchifyTool(deps: ArchifyToolDeps) {
       const signal: AbortSignal | undefined = context?.abortSignal;
       if (text0 !== undefined) {
         // written inside the folder's sandbox (a link left in the folder reaches nothing outside it)
-        const w = await jail.run(["/bin/bash", "-c", 'mkdir -p -- "$1" && cat > "$2"', "piayn-archify", name, candidate], { stdin: text0, timeoutMs: 30_000, signal }).catch((e: any) => ({ code: 1, stderr: String(e?.message ?? e) }) as any);
-        if (w.code !== 0) return fail(`Not run: the candidate could not be written: ${maskExec(String(w.stderr ?? "")).slice(0, 300)}`);
+        const err = await writeCandidate(jail, name, file, text0, signal);
+        if (err !== undefined) return fail(`Not run: the candidate could not be written: ${err}`);
       }
-      const argv = ["bun", `${ARCHIFY_MOUNT}/bin/archify.mjs`, "finalize", type, candidate, output, "--quality", quality, "--json", ...extra];
-      let r: Awaited<ReturnType<ArchifyJail["run"]>>;
-      try { r = await jail.run(argv, { timeoutMs: ARCHIFY_TIMEOUT_SEC * 1000, maxBytes: OUTPUT_MAX, signal, ...(repoReal ? { readOnly: [repoReal] } : {}) }); } catch (e: any) {
+      let f: FinalizeResult;
+      try { f = await runFinalize(jail, { type, name, quality, extra, signal, ...(repoReal ? { readOnly: [repoReal] } : {}) }); } catch (e: any) {
         return fail(`Not run: ${maskExec(String(e?.message ?? "the command could not start")).slice(0, 500)}`);
       }
+      const { r, receipt, status, gates, artifact, passed } = f;
       if (r.timedOut) return fail(`finalize did not finish in ${ARCHIFY_TIMEOUT_SEC} s (candidate ${candidateAbs}).`);
       if (r.code === null) return fail("Not run: stopped.");
-      const out = r.stdout;
-      const at = out.indexOf("{");
-      let receipt: any;
-      try { receipt = at >= 0 ? JSON.parse(out.slice(at)) : undefined; } catch { receipt = undefined; }
-      if (!receipt || typeof receipt !== "object") {
-        return fail(`finalize gave no receipt (exit ${r.code}; candidate ${candidateAbs}). Its output:\n${maskExec(out + (r.stderr ? `\n${r.stderr}` : "")).slice(-4000) || "(none)"}`);
+      if (!receipt) {
+        return fail(`finalize gave no receipt (exit ${r.code}; candidate ${candidateAbs}). Its output:\n${maskExec(r.stdout + (r.stderr ? `\n${r.stderr}` : "")).slice(-4000) || "(none)"}`);
       }
-      const status = word(receipt.status) ?? (receipt.ok ? "pass" : "fail");
-      const gates = receipt.gates && typeof receipt.gates === "object" ? receipt.gates : {};
-      const artifact = typeof receipt.artifact?.path === "string" ? receipt.artifact.path : undefined;
-      const passed = status === "pass" && r.code === 0;
+      // design mode keeps the delivered HTML as a version (Stage 4.0d; also when a later gate failed, Q11)
+      if (artifact && word(gates.deliver) === "pass" && deps.onDelivered) await deps.onDelivered(String(api?.conversationId), { type, name, dir: jail.dir, receipt: { status, gates: gateWords(gates) } }).catch(() => {});
       const line = `finalize ${type}: ${status} (${GATES.map((g) => `${g} ${word(gates[g]) ?? "-"}`).join(", ")}). Candidate: ${candidateAbs}.${artifact ? ` Artifact: ${artifact}.` : ""}`;
       const next = passed ? " The card shows the user a preview; link the artifact in your reply."
         : ` Repair: call again with name "${name}" and the corrected complete candidate.`;
       const body = maskExec(JSON.stringify(receipt));
       const text = `${line}${next}\n\nReceipt:\n${body.length > RECEIPT_MAX ? `${body.slice(0, RECEIPT_MAX)}… (cut)` : body}`;
-      const details = { archify: { status, type, ...(artifact ? { artifact } : {}), gates: Object.fromEntries(GATES.filter((g) => word(gates[g])).map((g) => [g, gates[g]])), diagnostics: Array.isArray(receipt.diagnostics) ? receipt.diagnostics.length : 0 } };
+      const details = { archify: { status, type, ...(artifact ? { artifact } : {}), gates: gateWords(gates), diagnostics: Array.isArray(receipt.diagnostics) ? receipt.diagnostics.length : 0 } };
       return { output: [{ type: "text" as const, text }], ...(passed ? {} : { isError: true }), details };
     },
   });

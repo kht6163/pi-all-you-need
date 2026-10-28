@@ -70,4 +70,40 @@ export default [
       }
     },
   },
+  {
+    name: "design-phone (Stage 4.0d): the sheet's Versions tab, and compare one over the other (Q8)",
+    timeout: 40000,
+    async run(ctx) {
+      const sid = await freshSession(ctx);
+      const { page } = ctx;
+      const file = join(await projectOf(ctx, sid), "phone-vers.html");
+      writeFileSync(file, `<!doctype html><h1 data-pid="t">One</h1>`);
+      try {
+        expect(await postFromPage(page, "/api/extensions", { id: "design", on: true })).toBe(200);
+        expect(await postFromPage(page, `/api/sessions/${sid}/design/open`, { path: file })).toBe(200);
+        writeFileSync(file, `<!doctype html><h1 data-pid="t">Two</h1>`);
+        await page.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+        await page.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
+        await page.until(`window.innerWidth === 390`, "390 px");
+        await page.eval(`App.design.open({ path: ${JSON.stringify(file)} })`);
+        await page.until(`${shown} && ${frame} && ${frame}.src.endsWith("/v/2/page")`, "v2 in the canvas");
+        // the version row is the sheet's tab here
+        expect(await page.eval(`document.querySelector("#design .dsn-versions").hidden`)).toBe(true);
+        await page.eval(`document.querySelector('#design [data-act="tab-versions"]').click()`);
+        await page.until(`document.querySelectorAll("#design .dsn-side .dsn-ver").length === 2`, "the Versions tab");
+        await page.eval(`document.querySelector("#design .dsn-cmp-btn").click()`);
+        await page.until(`document.querySelectorAll("#design .dsn-cmp-cell").length === 2 && ${layers(2)}`, "the compare");
+        const [a, b] = await page.eval<{ top: number; bottom: number; left: number }[]>(`[...document.querySelectorAll("#design .dsn-cmp-cell")].map((c) => { const r = c.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left }; })`);
+        expect([b!.top >= a!.bottom - 1, Math.abs(a!.left - b!.left) < 2]).toEqual([true, true]);
+        await page.eval(`history.back()`);
+        await page.until(`!document.querySelector("#design .dsn-cmp") && ${shown} && ${layers(1)}`, "Back left the compare");
+        expect(page.errors).toEqual([]);
+      } finally {
+        await page.send("Emulation.setTouchEmulationEnabled", { enabled: false });
+        await page.send("Emulation.clearDeviceMetricsOverride", {});
+        rmSync(file, { force: true });
+        await postFromPage(page, "/api/extensions", { id: "design", on: null });
+      }
+    },
+  },
 ] satisfies E2EStep[];

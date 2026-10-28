@@ -56,6 +56,8 @@ export type AddVersion = {
   candidate?: { file: CandidateFile; text: string };
   /** Archify only: the finalize receipt (a summary; Stage 4.0d's onDelivered). */
   receipt?: unknown;
+  /** The version's check mark when it is known at save (Stage 4.0d: an Archify version's gates). */
+  check?: { status: "pass" | "fail" | "skipped"; at: number };
 };
 export type VersionRead = { design: Design; version: DesignVersion; html: string; candidate?: { file: CandidateFile; text: string } };
 
@@ -252,6 +254,7 @@ export function designStore(deps: DesignStoreDeps) {
         if ("dir" in p && receipt) writeNew(join(p.dir!, "receipt.json"), receipt);
         const version: DesignVersion = {
           n, at: now, origin: a.origin, ...(Number.isSafeInteger(a.from) ? { from: a.from } : {}), sha256: sha, size, ids: scan.ids,
+          ...(a.check && ["pass", "fail", "skipped"].includes(a.check.status) && Number.isFinite(a.check.at) ? { check: { status: a.check.status, at: a.check.at } } : {}),
         };
         d.versions.push(version);
         d.touched = idx.rev + 1; // (writeIndex below makes it the index's rev)

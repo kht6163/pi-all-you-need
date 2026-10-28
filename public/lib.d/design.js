@@ -11,6 +11,7 @@
     design_off: "design.err.off", design_full: "design.err.full", no_such_design: "design.err.noSuch", bad_design: "design.err.bad",
     bad_design_name: "design.err.badName", not_a_frame: "design.err.notFrame", secret_in_file: "design.err.secret",
     bad_target: "design.err.badTarget", bad_comment: "design.err.badComment", no_such_comment: "design.err.noComment",
+    gate_failed: "design.err.gateFailed", restore_unavailable: "design.err.restoreUnavailable",
   });
   api.registerCommand({ name: "design-open", args: true, session: true }); // its runner: App.command("design-open", …) in app.d/design.js
 
@@ -206,9 +207,45 @@
     return `${head}\n${lines.join("\n")}\n\n${fence}json\n${json}\n${fence}`;
   }
 
+  // ---- compare (Stage 4.0d): what changed between two versions, as rows {key, before?, after?} (before only: gone;
+  // after only: new), in the order of the newer one, then the gone ones.
+  /** Two {key: text} maps' changes. */
+  function designTextDiff(a, b) {
+    const A = a && typeof a === "object" ? a : {}, B = b && typeof b === "object" ? b : {};
+    const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+    const rows = [];
+    for (const k of Object.keys(B)) {
+      if (!own(A, k)) rows.push({ key: k, after: String(B[k]) });
+      else if (String(A[k]) !== String(B[k])) rows.push({ key: k, before: String(A[k]), after: String(B[k]) });
+    }
+    for (const k of Object.keys(A)) if (!own(B, k)) rows.push({ key: k, before: String(A[k]) });
+    return rows;
+  }
+  const LABEL_FIELDS = ["label", "title", "name", "note"];
+  /**
+   * An Archify candidate's labels ({path: text}): meta.title, and in every top-level array of objects (components,
+   * nodes, edges, flows, messages, …) each element's label / title / name / note, keyed "<array>[<id or index>].<field>".
+   */
+  function designLabels(c) {
+    const out = {};
+    if (!c || typeof c !== "object" || Array.isArray(c)) return out;
+    if (c.meta && typeof c.meta === "object" && typeof c.meta.title === "string") out["meta.title"] = c.meta.title;
+    for (const key of Object.keys(c)) {
+      const arr = c[key];
+      if (!Array.isArray(arr) || key === "__proto__") continue;
+      arr.slice(0, 2000).forEach((x, i) => {
+        if (!x || typeof x !== "object") return;
+        const id = typeof x.id === "string" || typeof x.id === "number" ? String(x.id) : String(i);
+        for (const f of LABEL_FIELDS) if (typeof x[f] === "string") out[`${key}[${id}].${f}`] = x[f];
+      });
+    }
+    return out;
+  }
+  const designLabelDiff = (a, b) => designTextDiff(designLabels(a), designLabels(b));
+
   Object.assign(api, {
     DESIGN_SIZES, DESIGN_SPLIT, DESIGN_SCALE_MIN, designSizeKeys, designSizeChoice, designSplit, designSplitAt, designSplitKey, designFit,
     designPageUrl, designListUrl, designNameOf, designFind, designNewest, designArchifyName, designTime, designOrigin, designCheck, designVersionLine, designOptions,
-    DESIGN_NAME_RE, checkDesignTarget, checkDesignMessage, designPins, designPinMsg, designTargetLabel, designSendText,
+    DESIGN_NAME_RE, checkDesignTarget, checkDesignMessage, designPins, designPinMsg, designTargetLabel, designSendText, designTextDiff, designLabels, designLabelDiff,
   });
 })(typeof window !== "undefined" ? window : globalThis);

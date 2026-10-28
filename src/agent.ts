@@ -293,6 +293,8 @@ export type AgentOptions = {
    * The session's Archify folder on the server and its own sandbox (Stage 3.9m, src/features/archify.ts jail), for the
    * archify tool (Stage 3.8r: the tool alone knows it; no prompt section names it, D158). Absent (tests): no tool.
    */
+  /** After an archify call delivered its HTML (Stage 4.0d, D189): design mode keeps it as a version (src/features/design.ts designArchifyDelivered). */
+  archifyDelivered?: ArchifyToolDeps["onDelivered"];
   archifyJail?: ArchifyToolDeps["jail"];
   /**
    * Design mode's store and self-check (Stage 4.0e, src/design/tool.ts), for the design tool while the "design" switch
@@ -1115,7 +1117,7 @@ export async function openAgent(opts: AgentOptions) {
   syncPrCommentTool();
   ext.onChange?.((v) => { if (v.id === PR_COMMENT_EXTENSION) syncPrCommentTool(); });
   /** The archify tool (Stage 3.8q, src/archify-tool.ts: finalize in the session's Archify folder) follows the archify switch the same way. */
-  const archifyExt = opts.archifyJail ? defineExtension({ name: "piayn-archify", tools: [createArchifyTool({ jail: opts.archifyJail, invoked: async (api: any) => (await api?.snapshot?.(SessionMeta, api.conversationId, context))?.archify === true }) as any] }) : undefined;
+  const archifyExt = opts.archifyJail ? defineExtension({ name: "piayn-archify", tools: [createArchifyTool({ jail: opts.archifyJail, ...(opts.archifyDelivered ? { onDelivered: opts.archifyDelivered } : {}), invoked: async (api: any) => (await api?.snapshot?.(SessionMeta, api.conversationId, context))?.archify === true }) as any] }) : undefined;
   const syncArchifyTool = () => { if (!archifyExt) return; if (ext.isEnabled(ARCHIFY_ID)) registry.install(archifyExt); else registry.uninstall(archifyExt); };
   syncArchifyTool();
   ext.onChange?.((v) => { if (v.id === ARCHIFY_ID) syncArchifyTool(); });

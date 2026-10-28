@@ -181,4 +181,48 @@ export default [
       }
     },
   },
+  {
+    name: "design (Stage 4.0d): the version row, compare side by side with the changed texts, Back leaves the compare, Restore makes v3",
+    timeout: 40000,
+    async run(ctx) {
+      const sid = await freshSession(ctx);
+      const { page } = ctx;
+      const file = join(await projectOf(ctx, sid), "vers.html");
+      const pageOf = (h: string) => `<!doctype html><title>vers</title><body><h1 data-pid="hero-title">${h}</h1></body>`;
+      writeFileSync(file, pageOf("First title"));
+      try {
+        expect(await postFromPage(page, "/api/extensions", { id: "design", on: true })).toBe(200);
+        expect(await postFromPage(page, `/api/sessions/${sid}/design/open`, { path: file })).toBe(200);
+        writeFileSync(file, pageOf("Second title"));
+        await page.eval(`App.design.open({ path: ${JSON.stringify(file)} })`);
+        const chips = `[...document.querySelectorAll("#design .dsn-versions .dsn-ver")].map((b) => b.dataset.n + (b.getAttribute("aria-pressed") === "true" ? "*" : "") + (b.classList.contains("cmp") ? "c" : ""))`;
+        await page.until(`${canvasShown} && ${frame} && JSON.stringify(${chips}) === '["1","2*"]'`, "two versions, v2 shown");
+        expect(new URL(await page.eval<string>(`${frame}.src`)).pathname).toEndWith("/h-vers/v/2/page");
+        // a version picked: shown, with Restore
+        await page.eval(`document.querySelector('#design .dsn-ver[data-n="1"]').click()`);
+        await page.until(`${frame} && ${frame}.src.endsWith("/h-vers/v/1/page") && document.querySelector("#design .dsn-restore")`, "v1 shown, Restore offered");
+        await page.eval(`document.querySelector('#design .dsn-ver[data-n="2"]').click()`);
+        await page.until(`${frame} && ${frame}.src.endsWith("/h-vers/v/2/page") && !document.querySelector("#design .dsn-restore")`, "v2 again");
+        // compare: two frames, the older one dashed, the changed text listed; Back leaves the compare only
+        await page.eval(`document.querySelector("#design .dsn-cmp-btn").click()`);
+        await page.until(`document.querySelectorAll("#design .dsn-cmp iframe.dsn-frame").length === 2 && JSON.stringify(${chips}) === '["1c","2*"]' && ${layers(2)}`, "the compare");
+        expect(await page.eval(`[...document.querySelectorAll("#design .dsn-cmp iframe")].map((f) => [f.getAttribute("sandbox"), new URL(f.src).pathname.split("/").slice(-2, -1)[0]])`)).toEqual([["allow-scripts", "1"], ["allow-scripts", "2"]]);
+        await page.until(`document.querySelector("#design .dsn-diffs") && document.querySelector("#design .dsn-diffs").textContent === "hero-title- First title+ Second title"`, "the changed text");
+        await page.eval(`history.back()`);
+        await page.until(`${canvasShown} && !document.querySelector("#design .dsn-cmp") && ${frame} && ${layers(1)}`, "Back left the compare");
+        // compare again, Restore v1: a new version v3 (origin restore), shown
+        await page.eval(`document.querySelector("#design .dsn-cmp-btn").click()`);
+        await page.until(`document.querySelector("#design .dsn-restore") && ${layers(2)}`, "compare again");
+        expect(await page.eval(`document.querySelector("#design .dsn-restore").textContent`)).toBe(await tr(page, "design.restore", { n: 1, next: 3 }));
+        await page.eval(`document.querySelector("#design .dsn-restore").click()`);
+        await page.until(`JSON.stringify(${chips}) === '["1","2","3*"]' && ${frame} && ${frame}.src.endsWith("/h-vers/v/3/page") && ${layers(1)}`, "v3 made and shown");
+        const list = await (await fetch(`${ctx.fragSrv.base}/api/sessions/${sid}/design`)).json() as any;
+        expect(list.designs[0].versions.map((v: any) => [v.n, v.origin, v.from ?? null])).toEqual([[1, "import", null], [2, "import", null], [3, "restore", 1]]);
+        expect(page.errors).toEqual([]);
+      } finally {
+        rmSync(file, { force: true });
+        await postFromPage(page, "/api/extensions", { id: "design", on: null });
+      }
+    },
+  },
 ] satisfies E2EStep[];

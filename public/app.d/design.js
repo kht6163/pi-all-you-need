@@ -20,7 +20,7 @@
 // Registrations (the 4.0a allocation table): state 181, sessionOpen 181, sessionClose 181, sessionForget 61, relocalize
 // 281, sessionMenu 81, launcher 81, toolCard 49, deleteConfirm 32, fileViewer 11, SSE extensions 161 / open 171, overlay
 // design (login 91).
-const { DESIGN_SPLIT, checkDesignMessage, designPins, designPinMsg, designTargetLabel, designSendText, designSizeKeys, designSizeChoice, designSplit, designSplitAt, designSplitKey, designFit, designPageUrl, designListUrl, designFind, designNewest, designArchifyName, designTime, designVersionLine, designOptions, designCheck, DESIGN_NAME_RE } = window.PiaynLib;
+const { DESIGN_SPLIT, checkDesignMessage, designPins, designPinMsg, designTargetLabel, designSendText, designSizeKeys, designSizeChoice, designSplit, designSplitAt, designSplitKey, designFit, designPageUrl, designListUrl, designFind, designNewest, designArchifyName, designTime, designVersionLine, designOptions, designCheck, designOrigin, designTextDiff, designLabelDiff, DESIGN_NAME_RE } = window.PiaynLib;
 /** Per session: { open, did, n (a version, or null: the newest), want ({design} | {name} to find in the next list) }. */
 const dsnMem = new Map();
 /** Per session: its state's design {count, rev} (the pill's count, the list read again when rev grows). */
@@ -170,6 +170,7 @@ function dsnClose(refocus) {
   const m = dsnMem.get(sid);
   if (m) m.open = false;
   const box = $("design");
+  dsnCompareOff(false);
   dsnPortClose();
   box.hidden = true;
   box.replaceChildren();
@@ -217,9 +218,11 @@ function dsnSkeleton(box) {
   const off = el("p", "dsn-off-line");
   off.hidden = true;
   board.id = "dsn-board";
+  const strip = el("div", "dsn-versions");
+  strip.setAttribute("role", "toolbar");
   stage.append(off, board, side);
-  box.replaceChildren(top, tool, stage);
-  box.__sk = { top, tool, stage, board, side, off };
+  box.replaceChildren(top, tool, stage, strip);
+  box.__sk = { top, tool, stage, board, side, off, strip };
   return box.__sk;
 }
 /** Draws the canvas (the frame is kept while its page stays the same). */
@@ -254,13 +257,41 @@ function dsnRender() {
   scale.id = "dsn-scale";
   scale.hidden = true;
   tool.push(scale);
+  if (d && d.versions.length > 1) {
+    const cmp = dsnBtn(`btn btn-sm ${dsn.compare ? "btn-primary" : "btn-outline"} dsn-cmp-btn`, "", dsn.compare ? t("design.comparing", { a: dsn.compare.a, b: dsn.compare.b }) : t("design.compare"), "compare");
+    cmp.setAttribute("aria-pressed", String(!!dsn.compare));
+    tool.push(cmp);
+  }
   const bg = dsnBtn("icon-btn dsn-bg", dsnLight ? "moon" : "sun", "", "bg", t(dsnLight ? "design.bgDark" : "design.bgLight"));
   const panel = dsnBtn("icon-btn dsn-panel-btn", "panel", "", "panel", t(dsnPanelOff ? "design.panelShow" : "design.panelHide"));
   panel.setAttribute("aria-pressed", String(!dsnPanelOff));
   tool.push(bg, panel, dsnBtn("icon-btn dsn-close", "x", "", "close", t("design.close")));
   sk.tool.replaceChildren(...tool);
   // the board: the frame (made again only for another page), or a line
-  if (d && v) {
+  if (dsn.compare && (!d || !d.versions.some((x) => x.n === dsn.compare.a) || !d.versions.some((x) => x.n === dsn.compare.b))) dsnCompareOff(false);
+  if (d && v && dsn.compare) {
+    // two versions side by side (a phone: one over the other, Q8); no bridge in them
+    const key = `cmp/${dsn.sid}/${d.id}/${dsn.compare.a}/${dsn.compare.b}`;
+    if (dsn.frameKey !== key) {
+      dsnPortClose();
+      const grid = el("div", "dsn-cmp");
+      for (const n of [dsn.compare.a, dsn.compare.b]) {
+        const cell = el("div", "dsn-cmp-cell");
+        const label = el("div", "dsn-label dsn-cmp-label");
+        const frame = el("iframe", "dsn-frame");
+        frame.setAttribute("sandbox", dsnSandbox(d));
+        frame.setAttribute("referrerpolicy", "no-referrer");
+        frame.setAttribute("loading", "lazy");
+        frame.src = designPageUrl(dsn.sid, d.id, n);
+        frame.title = t("design.frameTitle", { name: d.title || d.name, n });
+        cell.dataset.n = String(n);
+        cell.append(label, frame);
+        grid.append(cell);
+      }
+      dsn.frameKey = key;
+      sk.board.replaceChildren(grid);
+    }
+  } else if (d && v) {
     const key = `${dsn.sid}/${d.id}/${v.n}`;
     let frame = dsn.frameKey === key ? sk.board.querySelector(":scope > iframe.dsn-frame") : null;
     if (!frame) {
@@ -303,7 +334,12 @@ function dsnRender() {
   tabs.setAttribute("role", "tablist");
   const rows = d && v ? dsnRows(d, v) : [];
   const openN = rows.filter((r) => r.here && !r.c.resolved).length;
-  for (const [k, label] of [["comments", `${t("design.tab.comments")}${openN ? ` ${openN}` : ""}`], ["info", t("design.tab.info")]]) {
+  const tabList = [["comments", `${t("design.tab.comments")}${openN ? ` ${openN}` : ""}`]];
+  if (dsn.compare) tabList.unshift(["changes", t("design.tab.changes")]);
+  if (mobile.matches && d) tabList.push(["versions", t("design.tab.versions", { count: d.versions.length })]);
+  tabList.push(["info", t("design.tab.info")]);
+  if (!tabList.some(([k]) => k === m.tab)) m.tab = dsn.compare ? "changes" : "comments";
+  for (const [k, label] of tabList) {
     const b = el("button", "dsn-tab", label);
     b.type = "button";
     b.dataset.act = `tab-${k}`;
@@ -311,7 +347,10 @@ function dsnRender() {
     b.setAttribute("aria-selected", String(m.tab === k));
     tabs.append(b);
   }
-  sk.side.replaceChildren(handle, tabs, m.tab === "info" ? dsnInfo(d, v) : dsnComments(d, v, rows));
+  sk.side.replaceChildren(handle, tabs, m.tab === "info" ? dsnInfo(d, v) : m.tab === "changes" ? dsnChanges(d) : m.tab === "versions" ? dsnVersions(d, v, true) : dsnComments(d, v, rows));
+  // the version row (from 900 px; the sheet's Versions tab below)
+  sk.strip.replaceChildren(...(d && v && !mobile.matches ? [dsnVersions(d, v, false)] : []));
+  sk.strip.hidden = !(d && v) || mobile.matches;
   if (keep) { const n = box.querySelector(keep); if (n) n.focus({ preventScroll: true }); }
   dsnFrameSync();
   dsnSyncPins();
@@ -348,6 +387,20 @@ function dsnInfo(d, v) {
 /** The frame's size and scale for the board as it is now (attributes and data-scale: no inline style). */
 function dsnFrameSync() {
   if (!dsn) return;
+  const cells = $("dsn-board") ? $("dsn-board").querySelectorAll(".dsn-cmp-cell") : [];
+  if (cells.length) {
+    const size = dsnSize();
+    for (const cell of cells) {
+      const fr = cell.querySelector("iframe.dsn-frame"), lb = cell.querySelector(".dsn-cmp-label");
+      const f = designFit(size, { w: cell.clientWidth, h: cell.clientHeight });
+      if (fr.getAttribute("width") !== String(f.w)) fr.setAttribute("width", String(f.w));
+      if (fr.getAttribute("height") !== String(f.h)) fr.setAttribute("height", String(f.h));
+      fr.dataset.scale = String(f.scale);
+      lb.textContent = `v${cell.dataset.n} · ${f.w} × ${f.h}${size === "fit" ? "" : ` · ${f.scale}%`}`;
+    }
+    if ($("dsn-scale")) $("dsn-scale").hidden = true;
+    return;
+  }
   const board = $("dsn-board"), frame = board && board.querySelector("iframe.dsn-frame");
   const scaleChip = $("dsn-scale"), label = $("dsn-label");
   if (!board || !frame) { if (scaleChip) scaleChip.hidden = true; return; }
@@ -372,7 +425,7 @@ function dsnClick(e) {
   else if (act === "bg") { dsnLight = !dsnLight; dsnWrite("piayn.design.bg", dsnLight ? "light" : "dark"); dsnRender(); }
   else if (act === "panel") { dsnPanelOff = !dsnPanelOff; dsnWrite("piayn.design.panel", dsnPanelOff ? "off" : "on"); dsnRender(); }
   else if (act === "sheet") { m.sheet = !m.sheet; dsnRender(); }
-  else if (act === "tab-comments" || act === "tab-info") { m.tab = act.slice(4); m.sheet = true; dsnRender(); }
+  else if (act.startsWith("tab-")) { m.tab = act.slice(4); m.sheet = true; dsnRender(); }
   else if (act === "switch") { dsnClose(false); openExtension("design"); }
   else if (act === "reload") { dsn.frameKey = ""; dsnRender(); }
   else if (act === "pin") dsnPin();
@@ -384,6 +437,9 @@ function dsnClick(e) {
   else if (act === "edit-cancel") { dsn.editing = null; dsnRender(); }
   else if (act === "delete") dsnDelete(cid);
   else if (act === "send") dsnSend();
+  else if (act === "ver") { const n = Number(b.dataset.n); if (dsn.compare) { if (n !== dsn.compare.b) dsn.compare = { a: n, b: dsn.compare.b }; } else { const { d } = dsnCurrent(); m.n = d && n === designNewest(d) ? null : n; dsn.draft = null; } dsnRender(); }
+  else if (act === "compare") { if (dsn.compare) dsnCompareOff(true); else dsnCompareOn(); }
+  else if (act === "restore") dsnRestore(Number(b.dataset.n));
   else if (act === "resolve-sent") dsnResolveSent();
   else if (act === "ask-later") { const { d } = dsnCurrent(); m.asked = d ? designNewest(d) : 0; dsnRender(); }
 }
@@ -621,6 +677,129 @@ function dsnSubmitted({ value }) {
   return false;
 }
 App.on("submit", dsnSubmitted, 61);
+
+// ---- versions, compare, restore (Stage 4.0d; spec §3 F8, §10.3): the version row (a phone: the sheet's Versions tab)
+// shows each version (vN, its time, who made it, its check), the one shown pressed; one picked shows that version (an
+// older one offers "Restore vN", which makes a new version: POST …/restore — an Archify diagram is finalized again from
+// that version's candidate, no model; 409 while the session works). Compare shows two versions side by side (a phone:
+// one over the other, Q8), the older picked in the row, and the Changes tab lists what changed: an HTML design's
+// data-pid texts (the pages' sources parsed with DOMParser: nothing runs), an Archify diagram's candidate labels
+// (lib.d designLabelDiff). Back closes the compare first (overlay design-compare).
+function dsnVersions(d, v, vertical) {
+  const box = el("div", `dsn-vlist${vertical ? " vertical" : ""}`);
+  box.append(el("span", "dsn-vlbl", t("design.versions")));
+  if (d.pruned) box.append(el("span", "dsn-vnote", t("design.pruned", { count: d.pruned })));
+  const now = Date.now();
+  for (const x of d.versions) {
+    const b = el("button", "dsn-ver");
+    b.type = "button";
+    b.dataset.act = "ver";
+    b.dataset.n = String(x.n);
+    const on = dsn.compare ? x.n === dsn.compare.b : x.n === v.n, cmp = dsn.compare && x.n === dsn.compare.a;
+    b.setAttribute("aria-pressed", String(!!on));
+    if (cmp) b.classList.add("cmp");
+    const chk = designCheck(x);
+    b.append(el("b", "", `v${x.n}`), el("small", "", designTime(x.at, now)), el("span", "dsn-vo", [designOrigin(x), chk ? chk.text : ""].filter(Boolean).join(" · ")));
+    b.title = designVersionLine(x, now);
+    box.append(b);
+  }
+  box.append(el("span", "dsn-grow"));
+  const back = dsn.compare ? dsn.compare.a : v.n !== designNewest(d) ? v.n : 0;
+  if (back) {
+    const r = dsnBtn("btn btn-sm btn-outline dsn-restore", "rotate-ccw", t("design.restore", { n: back, next: designNewest(d) + 1 }), "restore");
+    r.dataset.n = String(back);
+    box.append(r);
+  }
+  return box;
+}
+function dsnCompareOn() {
+  const { d, v } = dsnCurrent();
+  if (!d || d.versions.length < 2) return;
+  const i = d.versions.findIndex((x) => x.n === v.n);
+  const b = v.n, a = i > 0 ? d.versions[i - 1].n : d.versions[1].n;
+  dsn.compare = a < b ? { a, b } : { a: b, b: a };
+  dsn.diff = null;
+  dsnMemOf(dsn.sid).tab = "changes";
+  backStack.open("design-compare", () => dsnCompareOff(true));
+  dsnRender();
+  dsnLoadDiff();
+}
+function dsnCompareOff(render) {
+  if (!dsn || !dsn.compare) return;
+  dsn.compare = null;
+  dsn.diff = null;
+  dsn.frameKey = "";
+  backStack.close("design-compare");
+  if (render) dsnRender();
+}
+App.overlay("design-compare", { close: () => dsnCompareOff(true), closeOn: { login: 92 } });
+/** The pages' sources of the compared versions and what changed between them. */
+async function dsnLoadDiff() {
+  if (!dsn || !dsn.compare) return;
+  const { d } = dsnCurrent();
+  if (!d) return;
+  const { a, b } = dsn.compare, sid = dsn.sid, key = `${d.id}/${a}/${b}`;
+  dsn.diff = { key, rows: null, error: "" };
+  let sa, sb;
+  try { [sa, sb] = await Promise.all([a, b].map((n) => api(`${designListUrl(sid)}/${encodeURIComponent(d.id)}/v/${n}/source`))); }
+  catch (err) { if (dsn && dsn.diff && dsn.diff.key === key) { dsn.diff.error = dsnErrorText(err); dsnRender(); } return; }
+  if (!dsn || !dsn.diff || dsn.diff.key !== key) return;
+  let rows;
+  if (d.source === "archify") {
+    const j = (x) => { try { return x && x.candidate && x.candidate.lang === "json" ? JSON.parse(x.candidate.text) : null; } catch { return null; } };
+    rows = designLabelDiff(j(sa), j(sb));
+  } else rows = designTextDiff(dsnPidTexts(sa.text), dsnPidTexts(sb.text));
+  dsn.diff.rows = rows;
+  dsnRender();
+}
+/** An HTML page's data-pid texts ({id: text}), parsed inertly (DOMParser: no script runs, nothing loads). */
+function dsnPidTexts(html) {
+  const out = {};
+  let doc;
+  try { doc = new DOMParser().parseFromString(String(html || ""), "text/html"); } catch { return out; }
+  for (const n of doc.querySelectorAll("[data-pid]")) {
+    const id = n.getAttribute("data-pid");
+    if (!/^[A-Za-z0-9_.:-]{1,100}$/.test(id) || Object.prototype.hasOwnProperty.call(out, id)) continue;
+    out[id] = n.textContent.replace(/\s+/g, " ").trim().slice(0, 500);
+  }
+  return out;
+}
+function dsnChanges(d) {
+  const box = el("div", "dsn-changes");
+  if (!d || !dsn.compare) return box;
+  box.append(el("p", "dsn-hint", t("design.changesOf", { a: dsn.compare.a, b: dsn.compare.b })));
+  const df = dsn.diff;
+  if (!df || (!df.rows && !df.error)) { box.append(el("p", "dsn-hint", t("design.loading"))); return box; }
+  if (df.error) { box.append(el("p", "dsn-error", t("design.failed", { error: df.error }))); return box; }
+  if (!df.rows.length) { box.append(el("p", "dsn-hint", t(d.source === "archify" ? "design.noLabelChange" : "design.noTextChange"))); return box; }
+  const list = el("div", "dsn-diffs");
+  for (const r of df.rows.slice(0, 200)) {
+    const row = el("div", "dsn-diff");
+    row.append(el("div", "dsn-dk", r.key));
+    if (r.before !== undefined) row.append(el("div", "dsn-del", `- ${r.before}`));
+    if (r.after !== undefined) row.append(el("div", "dsn-add", `+ ${r.after}`));
+    list.append(row);
+  }
+  box.append(list);
+  return box;
+}
+async function dsnRestore(n) {
+  const { d } = dsnCurrent();
+  if (!d || !n) return;
+  const sid = dsn.sid;
+  dsn.restoring = true;
+  let r;
+  try { r = await api(`${designListUrl(sid)}/${encodeURIComponent(d.id)}/restore`, { method: "POST", body: JSON.stringify({ version: n }) }); }
+  catch (err) { dsn.restoring = false; if (!(err.message === "unauthorized" && !err.code)) notice(() => t("design.restoreFailed", { error: dsnErrorText(err) })); return; }
+  if (!dsn || dsn.sid !== sid) return;
+  dsn.restoring = false;
+  dsnCompareOff(false);
+  const m = dsnMemOf(sid);
+  m.n = null;
+  m.did = d.id;
+  notice(() => t("design.restored", { n, v: r.version }), "info");
+  await dsnLoad();
+}
 
 /** The header's Design pill: the switch on and the session has designs (or its canvas shows); a click opens / closes it. */
 function dsnPill() {
