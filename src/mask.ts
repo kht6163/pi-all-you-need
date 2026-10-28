@@ -394,35 +394,6 @@ function safeCut(text: string): number {
     return Math.max(0, cut);
 }
 
-/** Characters a key, token or encoded secret is made of (the end of a word that may go on as one). */
-const TOKEN_CHAR = new Uint8Array(128);
-for (const c of B64_ALPHABET + "+/=~%") TOKEN_CHAR[c.charCodeAt(0)] = 1;
-/**
- * Where a quiet stream's text may be cut so that nothing released can be the start of a secret still being printed
- * (Stage 3.9z, D184): before the last word when it ends in a token character (a login token's or a vendor key's
- * start, base64), or holds a JWT's `eyJ` (its parts end in dots), `://` or a `?key=`-like query (a URL's password or
- * token); before a trailing `Bearer ` / `Basic ` and its word; before the longest end of the text that is the start of a known secret (any
- * characters, whitespace too); never inside a base64url run or a known secret (safeSplit). The text after the cut stays
- * held. Plain words, punctuation, a prompt's `: ` and finished lines go out.
- */
-export function quietCut(text: string): number {
-    let w = text.length;
-    while (w > 0 && !isWsCode(text.charCodeAt(w - 1))) w--;
-    let cut = text.length;
-    if (w < text.length) {
-        const word = text.slice(w), c = word.charCodeAt(word.length - 1);
-        if ((c < 128 && TOKEN_CHAR[c]) || word.includes("eyJ") || word.includes("://") || /[?&][A-Za-z_]{1,20}=/.test(word)) cut = w;
-    }
-    const lo = Math.max(0, w - 40), b = /\b(?:Bearer|Basic)\s+$/.exec(text.slice(lo, w));
-    if (b) cut = Math.min(cut, lo + b.index);
-    for (const sec of known) {
-        for (let k = Math.min(sec.length - 1, text.length); k > 0 && text.length - k < cut; k--) {
-            if (text.endsWith(sec.slice(0, k))) { cut = text.length - k; break; }
-        }
-    }
-    return safeSplit(text, cut);
-}
-
 /** Most a stream holds without whitespace before StreamMasker.forcedFlush releases all but a safe tail. */
 export const STREAM_HOLD_MAX = 64 * 1024;
 const isWsCode = (c: number) => c === 32 || c === 10 || c === 9;
@@ -448,16 +419,6 @@ export class StreamMasker {
     }
     flush() {
         if (this.pending) { const out = this.pending; this.pending = ""; this.hasWs = false; this.emit(this.mask(out)); }
-    }
-    /**
-     * The stream went quiet (Stage 3.9z, D184: a background task's idle release): what can no longer become part of a
-     * secret goes out (quietCut), the rest stays held until more comes, the cap (push's forcedFlush) or flush(). A
-     * secret printed in pieces with long gaps between them is so masked whole, never shown in parts.
-     */
-    settle() {
-        if (!this.pending) return;
-        const cut = quietCut(this.pending);
-        if (cut > 0) this.release(cut);
     }
     private release(cut: number) {
         const out = this.pending.slice(0, cut);

@@ -141,8 +141,8 @@ const clean = (s: string) => stripAnsi(s).replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "
  * bar's redraw) into "\n", strips terminal escapes (holding an escape cut at a chunk's end until it is whole, at most
  * 256 characters) and masks known secrets (StreamMasker: the text before the last whitespace; the rest is held until
  * more comes or flush()). Escapes go first, so one inside a secret cannot hide it from the exact match. `emit` gets
- * the masked text to keep, in order. When the output goes quiet, settle() lets out only what cannot be the start of a
- * secret any more (Stage 3.9z, D184: StreamMasker.settle); flush() (the end) lets out everything, masked whole.
+ * the masked text to keep, in order. BgOutput lets everything out after each write (release(), Stage 3.9z3, D187);
+ * flush() (the end) lets out everything, masked whole.
  */
 export class BgTextPipe {
   private dec = new TextDecoder("utf-8", { fatal: false });
@@ -168,10 +168,15 @@ export class BgTextPipe {
     if (s) this.masker.push(clean(s));
   }
   /**
-   * Quiet for a while: what is safe goes out; a word that may go on as a secret, an escape not whole yet and a
-   * character cut between chunks stay (bounded: the masker's cap, 256, 3 bytes).
+   * Everything the masker holds goes out now, masked as it is (Stage 3.9z3, D187: a background task's output shows at
+   * once). An escape not whole yet and a character cut between chunks still wait for their next bytes.
    */
-  settle(): void { this.masker.settle(); }
+  release(): void { this.masker.flush(); }
+  /** Quiet: the held escape goes out too (as text), then everything the masker holds. */
+  releaseAll(): void {
+    if (this.esc) { const e = this.esc; this.esc = ""; this.masker.push(clean(e)); }
+    this.masker.flush();
+  }
   /** Everything held goes out (the task ended). */
   flush(): void {
     this.text(this.dec.decode());
@@ -181,7 +186,7 @@ export class BgTextPipe {
 }
 
 // ---- one task's output: the pipe, the log, the viewers -----------------------------------------------------------
-/** How long output must be quiet before the pipe lets out what it safely can (a dev server's "ready" line shows soon). */
+/** How long output must be quiet before the pipe lets out a held escape (an unfinished terminal sequence). */
 export const BG_QUIET_MS = 300;
 /** How often a running task's printed text goes to its session's streams (one event per task at most). */
 export const BG_PUSH_MS = 150;
@@ -192,8 +197,10 @@ const realTimers: BgTimers = { set: (fn, ms) => setTimeout(fn, ms), clear: (h) =
 /**
  * A running task's output (Stage 3.9z, D184: one path for everything that shows it): bytes -> BgTextPipe (masked) ->
  * the log on disk, which the agent's reads, the people's reads and the message when it ends all read; and the same
- * masked text, batched, to `push` (the session's live stream). Quiet for BG_QUIET_MS: the pipe settles (never a
- * secret's start). `timers`: tests drive the clock.
+ * masked text, batched, to `push` (the session's live stream). Stage 3.9z3 (D187, user decision 2026-10-28: output
+ * shows at once, a secret need not be hidden at the cost of delay): each write is masked and let out whole at once
+ * (BgTextPipe.release), so a known secret inside one write is masked but one split across writes may show; quiet for
+ * BG_QUIET_MS, a held escape goes out too. `timers`: tests drive the clock.
  */
 export class BgOutput {
   private pipe: BgTextPipe;
@@ -207,8 +214,9 @@ export class BgOutput {
   get held(): number { return this.pipe.held; }
   write(bytes: Uint8Array): void {
     this.pipe.push(bytes);
+    this.pipe.release();
     if (this.idle !== undefined) this.timers.clear(this.idle);
-    this.idle = this.timers.set(() => { this.idle = undefined; if (this.pipe.held) this.pipe.settle(); }, BG_QUIET_MS);
+    this.idle = this.timers.set(() => { this.idle = undefined; if (this.pipe.held) this.pipe.releaseAll(); }, BG_QUIET_MS);
   }
   private written(text: string): void {
     if (this.failed) return;

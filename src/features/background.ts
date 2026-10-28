@@ -5,7 +5,7 @@
  * (ProjectBackend.spawn = project-sandbox.ts spawnLong with the project's network: the bwrap layout, environment and
  * folder the agent's bash has; the session's worktree when it has one). Every process it starts lives in the sandbox's
  * pid namespace, so a stop (killSandbox) ends them all. Its output goes through BgOutput (BgTextPipe: escapes
- * stripped, known secrets masked; quiet output never lets out a secret's start, 3.9z) into an OutputLog of its own ($PIAYN_HOME/data/background/logs/<id>/, capped at BG_LOG_BYTES); one
+ * stripped, known secrets masked; each write shown at once, 3.9z3 — a secret split across writes may show) into an OutputLog of its own ($PIAYN_HOME/data/background/logs/<id>/, capped at BG_LOG_BYTES); one
  * that writes more than BG_RUNAWAY_BYTES within BG_RUNAWAY_MS is stopped ("runaway"). At most the setting's number
  * (default 10, $PIAYN_HOME/data/background.json) run at once per session.
  *
