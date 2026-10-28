@@ -152,7 +152,7 @@ describe("UI wiring (source checks)", () => {
     for (const s of ['el("div", "md")', "fillMarkdown(body, item.text, current)", "n.__text = item.text", '"ans-copy"', 'if (item.live) { if (bar) bar.remove(); return; }']) expect(ans).toContain(s);
     expect(app).toContain('const ok = await copyText(a.closest(".msg-assistant").__text || "");');
     const th = fnBody(app, "fillThinking");
-    for (const s of ["if (!n.dataset.user) n.open = !!item.open", '"thinking.live" : "thinking.label"', '"reasoning-text"']) expect(th).toContain(s);
+    for (const s of ["if (!n.dataset.user) n.open = thinkingShown(item.open, foldActivity)", '"thinking.live" : "thinking.label"', '"reasoning-text"']) expect(th).toContain(s);
     expect(app).toContain('\nApp.itemType("thinking", { make: makeFoldCard, fill: fillThinking });\n'); // a <details> like a tool card (Stage 3.0n)
     expect(fnBody(app, "render")).toContain("thinkingOpen(state.items, i)");
     expect(hookFns(app, "state")).toContain("syncJump");

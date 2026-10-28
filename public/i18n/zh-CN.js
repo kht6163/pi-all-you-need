@@ -362,6 +362,8 @@
     "settings.thinkingHint": "是否在对话中显示模型的思考过程。回答开始后会折叠。",
     "settings.thinkingShow": "显示", // SHORT
     "settings.thinkingHide": "隐藏", // SHORT
+    "settings.foldActivity": "保持活动折叠",
+    "settings.foldActivityHint": "思考和工具调用保持折叠为一行，直到你展开它们，代理工作时也一样。",
     "code.copyFailed": "复制失败", // SHORT
     "code.fold": "折叠", // SHORT
     "code.expand": "{count, plural, other {显示全部 # 行}}",

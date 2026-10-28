@@ -95,8 +95,11 @@
     interrupted: { icon: "triangle-alert", badge: "tool.badge.interrupted", tone: "warning" },
     aborted: { icon: "circle-stop", badge: "tool.badge.aborted", tone: "muted" },
   };
-  /** Cards start collapsed once completed; running ones and failures (error, interrupted) are expanded. */
-  const toolOpen = (status) => status === "running" || status === "error" || status === "interrupted";
+  /**
+   * Cards start collapsed once completed; running ones and failures (error, interrupted) are expanded. `fold`: Settings
+   * > General > Thinking's "Keep activity folded" (Stage 3.9z2, D185, foldActivityChoice): every card starts folded.
+   */
+  const toolOpen = (status, fold) => !fold && (status === "running" || status === "error" || status === "interrupted");
 
   /**
    * Line diff of one replacement: shared leading/trailing lines are context, the rest is removed/added.
@@ -441,8 +444,11 @@
     }
     return { items: out, keys: outKeys };
   }
-  /** Whether a group shows its calls: while it runs and in the newest turn, unless toggled by hand (`chosen`). */
-  const groupOpen = (group, chosen) => (typeof chosen === "boolean" ? chosen : !!(group && (group.live || group.recent)));
+  /**
+   * Whether a group shows its calls: while it runs and in the newest turn, unless toggled by hand (`chosen`); `fold`
+   * ("Keep activity folded", Stage 3.9z2): folded until opened by hand, also while it runs.
+   */
+  const groupOpen = (group, chosen, fold) => (typeof chosen === "boolean" ? chosen : !fold && !!(group && (group.live || group.recent)));
   Object.assign(api, { groupSummary, GROUP_MIN, groupItems, groupOpen });
 
   // ---- a long group's newest steps (Stage 3.8d, D147; adapted from pi-pocket (MIT) 0.20.0 transcript.js ActivityGroup
@@ -2282,7 +2288,15 @@
   const themeChoice = (stored) => (stored === "light" || stored === "system" ? stored : "dark");
   /** Settings > General > Thinking: shown unless "0" is stored (nothing stored, or junk: shown, the default). */
   const thinkingChoice = (stored) => stored !== "0";
-  Object.assign(api, { SETTINGS_TABS, registerSettingsTab, settingsRoute, themeChoice, thinkingChoice });
+  /**
+   * Settings > General > Thinking > Keep activity folded (Stage 3.9z2, D185; pi-pocket 0.26.0 #175): thinking, tool
+   * cards and tool groups stay on their one line until opened by hand, also while the agent works. Off unless "1" is
+   * stored (this browser: localStorage piayn.foldActivity).
+   */
+  const foldActivityChoice = (stored) => stored === "1";
+  /** Whether a thinking block shows open: `auto` (thinkingOpen: it streams with nothing after it) unless kept folded. */
+  const thinkingShown = (auto, fold) => !fold && !!auto;
+  Object.assign(api, { SETTINGS_TABS, registerSettingsTab, settingsRoute, themeChoice, thinkingChoice, foldActivityChoice, thinkingShown });
 
   // ---- reading conveniences (Stage 2.2f) ------------------------------------------------------------------------
   /**

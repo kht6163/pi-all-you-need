@@ -361,6 +361,8 @@
     "settings.thinkingHint": "モデルの思考過程を会話に表示するかどうかです。回答が始まると折りたたまれます。",
     "settings.thinkingShow": "表示", // SHORT
     "settings.thinkingHide": "非表示", // SHORT
+    "settings.foldActivity": "アクティビティを折りたたんだままにする",
+    "settings.foldActivityHint": "思考とツール呼び出しは、開くまで 1 行に折りたたんだままです。エージェントの作業中も同じです。",
     "code.copyFailed": "コピー失敗", // SHORT
     "code.fold": "折りたたむ", // SHORT
     "code.expand": "{count, plural, other {全#行を表示}}",

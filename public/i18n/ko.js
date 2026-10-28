@@ -383,6 +383,8 @@
     "settings.thinkingHint": "모델의 생각 과정을 대화에 보일지 정해요. 답변이 시작되면 접혀요.",
     "settings.thinkingShow": "보이기", // SHORT
     "settings.thinkingHide": "숨기기", // SHORT
+    "settings.foldActivity": "활동 접어 두기",
+    "settings.foldActivityHint": "생각과 도구 호출은 직접 열 때까지 한 줄로 접혀 있습니다. 에이전트가 작업하는 중에도 마찬가지입니다.",
     "code.copyFailed": "복사 실패", // SHORT
     "code.fold": "접기", // SHORT
     "code.expand": "{count, plural, other {전체 #줄 보기}}",

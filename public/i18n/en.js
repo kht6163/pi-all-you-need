@@ -361,6 +361,8 @@
     "settings.thinkingHint": "Whether the model's reasoning shows in the conversation. It is folded once the answer starts.",
     "settings.thinkingShow": "Show", // SHORT
     "settings.thinkingHide": "Hide", // SHORT
+    "settings.foldActivity": "Keep activity folded",
+    "settings.foldActivityHint": "Thinking and tool calls stay on their one line until you open them, also while the agent works.",
     "code.copyFailed": "Copy failed", // SHORT
     "code.fold": "Collapse", // SHORT
     "code.expand": "{count, plural, one {Show all # line} other {Show all # lines}}",

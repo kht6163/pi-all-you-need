@@ -337,6 +337,22 @@ function setShowThinking(on) {
   try { localStorage.setItem("piayn.showThinking", showThinking ? "1" : "0"); } catch {}
   syncSettingsGeneral();
 }
+// ---- settings > general > thinking > keep activity folded (Stage 3.9z2, D185; pi-pocket 0.26.0 #175, off by default,
+// this browser only: localStorage piayn.foldActivity): thinking, tool cards and tool groups stay on their one line until
+// opened by hand, also while the agent works (lib.js toolOpen / groupOpen / thinkingShown get it). A switch refolds or
+// reopens what the log already shows, except what the reader opened or closed by hand.
+let foldActivity = false;
+try { foldActivity = window.PiaynLib.foldActivityChoice(localStorage.getItem("piayn.foldActivity")); } catch {}
+function setFoldActivity(on) {
+  foldActivity = !!on;
+  try { localStorage.setItem("piayn.foldActivity", foldActivity ? "1" : "0"); } catch {}
+  for (const g of $("log").querySelectorAll(".tool-group")) if (g.__item) showGroup(g, groupOpen(g.__item, groupChoice.get(groupChoiceKey(g)), foldActivity));
+  for (const d of $("log").querySelectorAll("details.tool, details.reasoning")) {
+    if (d.dataset.user) continue;
+    if (d.classList.contains("tool")) { if (d.__item) d.open = toolOpen(d.__item.status, foldActivity); } else d.open = thinkingShown(d.__auto, foldActivity);
+  }
+  syncSettingsGeneral();
+}
 // ---- settings > general > appearance (Stage 2.5u): text size, content width, density as data-font / data-width /
 // data-density on <html> (app.css; no attribute = the default). theme.js applied the saved ones before the first paint;
 // a choice here is saved in this browser only (localStorage piayn.<kind>).
@@ -1559,7 +1575,7 @@ App.on("sessionClose", () => setView(true), 170);
 
 // #log is updated in place by item key (PiaynLib.itemKeys/reconcile): only items whose content changed are rebuilt, so
 // open tool cards, text selection and the reading position survive the full state the server sends on every change.
-const { itemKeys, reconcile, oldestEntryId, earlierView, mergeEarlier, toolSummary, adoptNodes, groupSummary, groupItems, groupOpen, groupCut, groupHides, toolHunks, toolOpen, renderMarkdown, carryFold, carryImages, setFold, appendSegs, diffDom, meterView, codeBlock, fmtDuration, liveClock, liveLine, speedView, CALL_STATUS, TOOL, thinkingOpen, atBottom, exportFileName, msgTime } = window.PiaynLib;
+const { itemKeys, reconcile, oldestEntryId, earlierView, mergeEarlier, toolSummary, adoptNodes, groupSummary, groupItems, groupOpen, groupCut, groupHides, toolHunks, toolOpen, thinkingShown, renderMarkdown, carryFold, carryImages, setFold, appendSegs, diffDom, meterView, codeBlock, fmtDuration, liveClock, liveLine, speedView, CALL_STATUS, TOOL, thinkingOpen, atBottom, exportFileName, msgTime } = window.PiaynLib;
 // A message's time (its item's at, Stage 2.3c): a small <time> with the full date and time as its tooltip, or null
 // without one. Built with the item, so it follows a language switch (the item's signature carries the locale).
 function timeNode(at) {
@@ -1824,10 +1840,12 @@ function fillAnswer(n, item) {
 }
 App.itemType("assistant", { fill: fillAnswer });
 // Reasoning: a <details> open while it streams with nothing after it yet (PiaynLib.thinkingOpen, as item.open), folded
-// once the answer starts, unless the user toggled it. Settings > General > Thinking hides it altogether (a root class).
+// once the answer starts, unless the user toggled it. Settings > General > Thinking hides it altogether (a root class),
+// or keeps it folded while it streams (Keep activity folded, 3.9z2).
 function fillThinking(n, item) {
   n.className = `reasoning${item.live ? " live" : ""}`;
-  if (!n.dataset.user) n.open = !!item.open;
+  n.__auto = !!item.open; // (a switch of Keep activity folded opens it again)
+  if (!n.dataset.user) n.open = thinkingShown(item.open, foldActivity);
   const s = n.querySelector("summary") || n.appendChild(el("summary"));
   const label = t(item.open ? "thinking.live" : "thinking.label");
   if (s.textContent !== label) s.replaceChildren(icon("chevron", "chev"), el("span", "", label));
@@ -2097,7 +2115,7 @@ function fillGroup(n, item, parent = n.parentNode) {
   parts.push(icon("chevron", "chev"));
   head.replaceChildren(...parts);
   head.title = sm.text;
-  showGroup(n, groupOpen(item, groupChoice.get(groupChoiceKey(n))));
+  showGroup(n, groupOpen(item, groupChoice.get(groupChoiceKey(n)), foldActivity));
   const loc = I18N.locale() + new Date().toDateString();
   // (a new group is not in the log yet: its reconcile passes the log as `parent`; the log's own reconcile then leaves
   // the moved nodes where they went)
@@ -2117,7 +2135,7 @@ function fillTool(n, item) {
   n.__item = item; // (a "Show full output" refills the card with it)
   n.className = "tool";
   n.dataset.status = item.status;
-  if (!n.dataset.user) n.open = toolOpen(item.status);
+  if (!n.dataset.user) n.open = toolOpen(item.status, foldActivity);
   const sm = toolSummary(item);
   const s = n.querySelector("summary") || n.appendChild(el("summary"));
   const target = el("code", "target", sm.target);
@@ -5285,6 +5303,7 @@ function syncSettingsGeneral() {
   for (const b of $("sg-theme").querySelectorAll("[data-theme-opt]")) setRadio(b, b.dataset.themeOpt === themePref);
   for (const b of $("sg-busy").querySelectorAll("[data-busy-opt]")) setRadio(b, b.dataset.busyOpt === busyMode);
   for (const b of $("sg-think").querySelectorAll("[data-think-opt]")) setRadio(b, (b.dataset.thinkOpt === "show") === showThinking);
+  $("sg-fold").checked = foldActivity;
   for (const k of Object.keys(APPEARANCE)) for (const b of $(`sg-${k}`).querySelectorAll(`[data-${k}-opt]`)) setRadio(b, b.getAttribute(`data-${k}-opt`) === appearance[k]);
 }
 radioGroup($("sg-theme"), (b) => setTheme(b.dataset.themeOpt));
@@ -5292,6 +5311,7 @@ for (const k of Object.keys(APPEARANCE)) radioGroup($(`sg-${k}`), (b) => setAppe
 $("sg-keys").onclick = () => openKeys();
 radioGroup($("sg-busy"), (b) => setBusyMode(b.dataset.busyOpt));
 radioGroup($("sg-think"), (b) => setShowThinking(b.dataset.thinkOpt === "show"));
+$("sg-fold").onchange = () => setFoldActivity($("sg-fold").checked);
 syncSettingsGeneral();
 
 // -- settings > general > about (Stage 2.5v): GET /api/version (package.json version, git commit, Bun), fetched the

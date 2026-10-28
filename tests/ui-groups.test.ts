@@ -134,6 +134,17 @@ describe("groupItems", () => {
     expect([UI.groupOpen({ live: true }), UI.groupOpen({ recent: true }), UI.groupOpen({ live: false, recent: false })]).toEqual([true, true, false]);
     expect([UI.groupOpen({ live: true }, false), UI.groupOpen({ recent: false }, true), UI.groupOpen(null)]).toEqual([false, true, false]);
   });
+
+  // Stage 3.9z2 (D185): Keep activity folded
+  test("Keep activity folded: groups, cards and thinking stay folded, also while running; a reader's choice still wins; off by default", () => {
+    expect([UI.groupOpen({ live: true }, undefined, true), UI.groupOpen({ recent: true }, undefined, true), UI.groupOpen({ live: true }, true, true), UI.groupOpen({ live: true }, undefined, false)]).toEqual([false, false, true, true]);
+    expect(["running", "error", "interrupted", "done"].map((s) => UI.toolOpen(s, true))).toEqual([false, false, false, false]);
+    expect(["running", "error", "done"].map((s) => UI.toolOpen(s, false))).toEqual([true, true, false]);
+    expect([UI.thinkingShown(true, true), UI.thinkingShown(true, false), UI.thinkingShown(false, false)]).toEqual([false, true, false]);
+    expect([UI.foldActivityChoice(null), UI.foldActivityChoice("0"), UI.foldActivityChoice("junk"), UI.foldActivityChoice("1")]).toEqual([false, false, false, true]);
+    const dicts = (globalThis as any).PiaynLocales;
+    for (const l of Object.keys(dicts)) for (const k of ["settings.foldActivity", "settings.foldActivityHint"]) expect([l, k, typeof dicts[l][k]]).toEqual([l, k, "string"]);
+  });
 });
 
 describe("tool-call group texts and wiring", () => {
@@ -153,7 +164,7 @@ describe("tool-call group texts and wiring", () => {
     expect(app).toContain("const shown = groupItems(items, keys);");
     expect(app).toContain("groupItems(items, v.keys, { recent: false })");
     expect(app).toContain("reconcile(n.lastChild, cut.keys, cut.members,");
-    expect(app).toContain("showGroup(n, groupOpen(item, groupChoice.get(groupChoiceKey(n))));");
+    expect(app).toContain("showGroup(n, groupOpen(item, groupChoice.get(groupChoiceKey(n)), foldActivity));");
     // the log's cards move into a group's body before it is reconciled (a new group: from the log passed to make)
     expect(app).toContain("function makeItem(item, key, parent) {");
     expect(app).toContain('\nApp.itemType("group", { make: makeGroup, fill: fillGroup });'); // (makeItem passes the parent on)

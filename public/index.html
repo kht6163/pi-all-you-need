@@ -605,6 +605,8 @@
                 <button type="button" class="seg-btn" role="radio" data-think-opt="show"><span data-i18n="settings.thinkingShow"></span></button>
                 <button type="button" class="seg-btn" role="radio" data-think-opt="hide"><span data-i18n="settings.thinkingHide"></span></button>
               </div>
+              <!-- Keep activity folded (Stage 3.9z2, D185): this browser only (localStorage piayn.foldActivity), off by default -->
+              <label class="ui-check sg-fold"><input id="sg-fold" class="ui-check-input" type="checkbox"><span class="ui-check-box" aria-hidden="true"><svg class="i ui-check-mark"><use href="#i-check"/></svg></span><span class="ui-check-text"><span class="ui-check-label" data-i18n="settings.foldActivity"></span><span class="field-hint" data-i18n="settings.foldActivityHint"></span></span></label>
             </section>
             <section class="card st-card" aria-labelledby="sg-busy-h">
               <h3 id="sg-busy-h" class="card-title" data-i18n="queue.groupLabel"></h3>
