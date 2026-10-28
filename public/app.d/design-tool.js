@@ -1,8 +1,8 @@
 "use strict";
 // ---- the design tool's card (Stage 4.0e, D189; src/design/tool.ts) -------------------------------------------------
 // A save's or check's card opens with its outcome, "v2 saved · check passed" (or what the check found), and Open in
-// Design, which opens the canvas on that design (the canvas's own App.design.open, Stage 4.0b; before it is there, the
-// session is marked as design mode's by POST /design/open {design} and a notice says so). From item.design ({action,
+// Design, which opens the canvas on that design (the canvas's App.design.open, Stage 4.0b: POST /design/open {design}
+// marks the session as design mode's). From item.design ({action,
 // design, name, version, added?, check?}: agent.ts, designCall); built again only when it changes. Every value is put
 // in as text.
 function dsgCallCard(n, item, body) {
@@ -23,20 +23,12 @@ function dsgCallCard(n, item, body) {
   if (c && c.status === "fail") parts.push(el("p", "dsg-issues", t("design.card.issues", { errors: c.errors, blocked: c.blocked, overflow: c.overflow })));
   const b = el("button", "btn btn-sm btn-primary dsg-open", t("design.card.open"));
   b.type = "button";
-  b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); void dsgOpen(d.design, d.version, b); };
+  b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); dsgOpen(d.design, d.version); };
   parts.push(b);
   box.replaceChildren(...parts);
 }
-/** Open in Design: the canvas when it is there (App.design.open), else the session marked and a notice. */
-async function dsgOpen(design, version, button) {
-  const sid = current;
-  if (!sid) return;
-  if (App.design && typeof App.design.open === "function") { App.design.open({ design, version }); return; }
-  button.disabled = true;
-  try {
-    await api(`/api/sessions/${sid}/design/open`, { method: "POST", body: JSON.stringify({ design }) });
-    if (App.design && typeof App.design.open === "function") App.design.open({ design, version });
-    else notice(t("design.card.noCanvas"));
-  } catch (err) { notice(requestErrorText(err.code, err.message, err.params), "error"); } finally { button.disabled = false; }
+/** Open in Design: the canvas on that design and version (App.design.open, app.d/design.js; it marks the session too). */
+function dsgOpen(design, version) {
+  if (current) App.design.open({ design, version });
 }
 App.on("toolCard", dsgCallCard, 51);

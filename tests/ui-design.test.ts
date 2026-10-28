@@ -1,0 +1,146 @@
+// Design mode's canvas in the UI (Stage 4.0b, D189): lib.d/design.js (the sizes and the fit, the split, the picker's rows,
+// a version's line, an Archify card's diagram name) under no DOM; the fragment's registrations (hooks at the 4.0a
+// allocation table's numbers, the overlay, SSE, /design-open, the viewer's new hook), the frame's sandbox (never
+// allow-same-origin) and CSP (attributes and data-* only, a CSS rule per split and scale step); its dictionary keys in every
+// locale. The browser flows: tests/e2e.d/design.ts (desktop) and design-phone.ts (390 px).
+// Run: bun test tests/ui-design.test.ts
+import { describe, expect, test } from "bun:test";
+import { I18N_LOCALES } from "../src/static.ts";
+import { appSource, commandRegs, cssSource, fnBody, hookFns, hooks, loadLib, overlayRegs, publicSource, sseRegs, withLocale } from "./helpers/source.ts";
+
+for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
+require("../public/i18n.js");
+const UI = loadLib();
+const I18N = (globalThis as any).PiaynI18n;
+
+describe("lib.d/design.js", () => {
+  test("sizes: the seg's choices (no desktop under 900 px), the stored choice or the default", () => {
+    expect(UI.designSizeKeys(false)).toEqual(["phone", "tablet", "desktop", "fit"]);
+    expect(UI.designSizeKeys(true)).toEqual(["phone", "tablet", "fit"]);
+    expect([UI.designSizeChoice(null, false), UI.designSizeChoice(null, true), UI.designSizeChoice("desktop", true), UI.designSizeChoice("tablet", true), UI.designSizeChoice("__proto__", false)]).toEqual(["phone", "fit", "fit", "tablet", "phone"]);
+    expect(UI.DESIGN_SIZES.phone).toEqual([390, 844]);
+    expect(Object.isFrozen(UI.DESIGN_SIZES)).toBe(true);
+  });
+
+  test("designFit: a device frame scaled to the board's width (whole %, 10–100), shortened to the board; fit is the board", () => {
+    // a wide board: the phone at 100 %, its whole height when it fits
+    expect(UI.designFit("phone", { w: 1000, h: 1000 })).toEqual({ w: 390, h: 844, scale: 100, short: false });
+    // a narrow board: 87 % (floor), the height what the board shows at that scale
+    const f = UI.designFit("phone", { w: 372, h: 600 });
+    expect([f.w, f.scale, f.short]).toEqual([390, 87, true]);
+    expect(f.h).toBe(Math.floor((600 - 32 - 22) / 0.87));
+    expect(UI.designFit("desktop", { w: 100, h: 100 }).scale).toBe(10); // (at least 10 %)
+    expect(UI.designFit("fit", { w: 600, h: 500 })).toEqual({ w: 568, h: 446, scale: 100, short: false });
+    expect(UI.designFit("constructor", { w: 600, h: 500 }).scale).toBe(100); // (not a device: the board)
+    expect(UI.designFit("phone", null)).toEqual({ w: 390, h: 844, scale: 100, short: false }); // (no board yet)
+  });
+
+  test("the split: whole percents 25–75, the default 38; a pointer and the grip's keys", () => {
+    expect([UI.designSplit(10), UI.designSplit(90), UI.designSplit("50"), UI.designSplit("5e1"), UI.designSplit(40.5), UI.designSplit(null)]).toEqual([25, 75, 50, 38, 38, 38]);
+    expect(UI.designSplitAt(500, 100, 1000)).toBe(40);
+    expect(UI.designSplitAt(500, 100, 0)).toBe(38);
+    const k = (key: string, o = {}) => ({ key, ...o });
+    expect([UI.designSplitKey(k("ArrowLeft"), 38), UI.designSplitKey(k("ArrowRight"), 74), UI.designSplitKey(k("Home"), 50), UI.designSplitKey(k("ArrowLeft", { ctrlKey: true }), 38), UI.designSplitKey(k("a"), 38), UI.designSplitKey(null, 38)])
+      .toEqual([36, 75, "reset", null, null, null]);
+  });
+
+  test("finding a design, the newest version, an Archify card's name, the page's address", () => {
+    const list = [{ id: "a-landing", versions: [{ n: 1 }] }, { id: "h-landing", versions: [{ n: 1 }, { n: 3 }] }, { id: "h-other", versions: [] }];
+    expect(UI.designFind(list, {}).id).toBe("a-landing");
+    expect(UI.designFind(list, { name: "landing" }).id).toBe("h-landing"); // (an HTML design first)
+    expect(UI.designFind(list, { design: "a-landing" }).id).toBe("a-landing");
+    expect(UI.designFind(list, { design: "h-none" })).toBeUndefined();
+    expect(UI.designFind(null, {})).toBeUndefined();
+    expect([UI.designNewest(list[1]), UI.designNewest(list[2]), UI.designNewest(undefined)]).toEqual([3, 0, 0]);
+    expect(UI.designArchifyName("/h/data/archify/7/workflow-x-20261028-101010/workflow-x-20261028-101010.html")).toBe("workflow-x-20261028-101010");
+    for (const bad of ["/x/a/b.html", "/x/../../..html", "/x/A/A.html", "x.html", 3, "/x/a/a.htm"]) expect([bad, UI.designArchifyName(bad)]).toEqual([bad, ""]);
+    expect(UI.designPageUrl("12", "h-landing", 3)).toBe("/api/sessions/12/design/h-landing/v/3/page");
+    expect(UI.designListUrl("12")).toBe("/api/sessions/12/design");
+    expect([UI.designNameOf("h-x.y"), UI.designNameOf("z-x"), UI.designNameOf(null)]).toEqual(["x.y", "", ""]);
+    expect(["landing", "a.b-c_1", "", "Big", "-x"].map((n) => UI.DESIGN_NAME_RE.test(n))).toEqual([true, true, false, false, false]);
+  });
+
+  test("a version's line, its check mark, the picker's rows (localized)", () => withLocale("en", () => {
+    const at = new Date(2026, 9, 28, 10, 41).getTime();
+    expect(UI.designVersionLine({ n: 2, at, origin: "pi" }, at)).toBe("v2 · 10:41 · Pi");
+    expect(UI.designVersionLine({ n: 4, at, origin: "restore", from: 2 }, at + 2 * 86400000)).toBe("v4 · 10/28 10:41 · Restore · from v2");
+    expect(UI.designVersionLine({ n: 1, at, origin: "<b>" }, at)).toBe("v1 · 10:41 · Pi"); // (an unknown origin: Pi)
+    expect([UI.designCheck({ check: { status: "pass" } }), UI.designCheck({ check: { status: "x" } }), UI.designCheck({})]).toEqual([{ status: "pass", text: "Check passed" }, null, null]);
+    expect(UI.designOptions([{ id: "h-l", source: "html", name: "l", title: "Landing", versions: [{ n: 2 }] }, { id: "a-w", source: "archify", name: "w", versions: [{ n: 1 }] }]))
+      .toEqual([{ value: "h-l", label: "Landing", hint: "HTML · v2", icon: "code" }, { value: "a-w", label: "w", hint: "Archify · v1", icon: "git-branch" }]);
+  }));
+
+  test("the request error codes and /design-open", () => withLocale("en", () => {
+    expect(UI.requestErrorText("design_off", "x")).toBe("Design mode is off (Settings > Extensions)");
+    expect(UI.requestErrorText("design_full", "x", { max: 50 })).toBe("This session holds as many designs as it can (at most 50)");
+    for (const c of ["no_such_design", "bad_design", "bad_design_name", "not_a_frame", "secret_in_file"]) expect(UI.requestErrorText(c, "server text")).not.toBe("server text");
+    expect(UI.COMMANDS.find((c: any) => c.name === "design-open")).toMatchObject({ name: "design-open", args: true, session: true });
+  }));
+});
+
+describe("the fragment (app.d/design.js)", () => {
+  const app = appSource();
+  const frag = publicSource("app.d/design.js");
+
+  test("hooks at the allocated numbers, the overlay, SSE, the command and the menus", () => {
+    const at = (hook: string, fn: string) => hooks(app, hook).find((h) => h.fn === fn)?.order;
+    expect(at("state", "dsnState")).toBe(181);
+    expect(at("sessionOpen", "(id) => { if (dsn && dsn.sid !== id) dsnClose(false); dsnSyncPill(); }")).toBe(181);
+    expect(at("sessionClose", "() => { dsnClose(false); dsnSyncPill(); }")).toBe(181);
+    expect(hookFns(app, "sessionClose").at(-1)).toBe("syncListFeed"); // (the list's feed still opens last)
+    expect(at("sessionForget", "(id) => { dsnMem.delete(id); dsnSeen.delete(id); }")).toBe(61);
+    expect(hooks(app, "relocalize").find((h) => h.fn.includes("dsnRender()"))?.order).toBe(281);
+    expect(at("toolCard", "dsnArchifyCard")).toBe(49);
+    expect(at("fileViewer", "dsnViewerBtn")).toBe(11);
+    expect(hooks(app, "sessionMenu").find((h) => h.fn.includes('act: "design"'))?.order).toBe(81);
+    expect(hooks(app, "launcher").find((h) => h.fn.includes("design.menuOpen"))?.order).toBe(81);
+    expect(hooks(app, "deleteConfirm").find((h) => h.fn.includes("design.deleteNote"))?.order).toBe(32);
+    expect(overlayRegs(app).find((r) => r.name === "design")).toMatchObject({ close: "() => dsnClose(false)", closeOn: { login: 91 } });
+    const sse = sseRegs(app).filter((r) => r.fn === "onDesignSwitch" || r.fn === "onDesignStreamOpen").map((r) => [r.event, r.fn, r.stream, r.order]);
+    expect(sse).toEqual([["extensions", "onDesignSwitch", "both", 161], ["open", "onDesignStreamOpen", "both", 171]]);
+    expect(commandRegs(app).map((c) => c.name)).toContain("design-open");
+    expect(fnBody(app, "dsnClose")).toContain('backStack.close("design")');
+    expect(fnBody(app, "dsnShow")).toContain('backStack.open("design", () => dsnClose(false))');
+    // the opening function for other features (Stage 4.0e's card): App.design.open
+    expect(frag).toContain('App.design = { open: (want, sid) => openDesign(sid || current, { ...(want && typeof want === "object" ? want : {}), mark: true }) };');
+    expect(fnBody(app, "dsgOpen")).toContain("App.design.open({ design, version });"); // (4.0e's card)
+  });
+
+  test("the viewer's hook: emitted at the end of renderFileViewer with the view (null on an error) and the head", () => {
+    expect(fnBody(app, "renderFileViewer")).toContain('App.emit("fileViewer", fv.error ? null : v, $("fv-panel").querySelector(".fv-head"));');
+    expect(fnBody(app, "dsnViewerBtn")).toContain("v && v.preview && fv && dsnOn === true");
+  });
+
+  test("the frame: the version's page route, sandbox allow-scripts (Archify: + allow-downloads), never allow-same-origin", () => {
+    expect(frag.replace(/\/\/.*$/gm, "")).not.toContain("allow-same-origin"); // (code, not the comments that say "never")
+    expect(frag).toContain('const dsnSandbox = (d) => (d && d.source === "archify" ? "allow-scripts allow-downloads" : "allow-scripts");');
+    const render = fnBody(app, "dsnRender");
+    expect(render).toContain('frame.setAttribute("sandbox", dsnSandbox(d));');
+    expect(render).toContain('frame.setAttribute("referrerpolicy", "no-referrer");');
+    expect(render).toContain("frame.src = designPageUrl(dsn.sid, d.id, v.n);");
+    expect(frag.split(".src = ").length).toBe(2); // (no other address is ever put in a frame)
+  });
+
+  test("CSP: no style writes; sizes as attributes, the split and the scale as data-* with one CSS rule per step", () => {
+    expect(frag).not.toMatch(/\.style\b|setAttribute\("style"|innerHTML|insertAdjacentHTML|adoptedStyleSheets|CSSStyleSheet/);
+    const css = cssSource();
+    for (let i = 25; i <= 75; i++) expect(css).toContain(`.main.dsn-open[data-dsn-split="${i}"]{--design-chat:${i}%}`);
+    for (let i = 10; i <= 100; i++) expect(css).toContain(`.dsn-frame[data-scale="${i}"]{scale:${i === 100 ? "1" : String(i / 100).replace(/^0/, "")}}`);
+    expect(css).toContain(".main.dsn-open{ display:grid; grid-template-columns:minmax(340px, var(--design-chat, 38%)) 6px minmax(0, 1fr);");
+    // the frame's width attribute is its page's viewport (the border outside it)
+    expect(css).toMatch(/\.dsn-frame\{[^}]*box-sizing:content-box/);
+  });
+
+  test("its keys in every locale (real translations)", () => {
+    const L = (globalThis as any).PiaynLocales;
+    const keys = Object.keys(L.ko).filter((k) => k.startsWith("design.") || k.startsWith("cmd.design-open"));
+    expect(keys.length).toBeGreaterThanOrEqual(60);
+    for (const l of I18N_LOCALES) expect([l, keys.filter((k) => !(k in L[l]))]).toEqual([l, []]);
+    const same = new Set(["design.src.html", "design.src.archify", "design.origin.pi", "design.frameTitle", "cmd.design-open.args"]);
+    for (const k of keys.filter((x) => !same.has(x))) {
+      const p = { count: 2, n: 3, pct: 50, error: "E", name: "n", max: 5, open: 1, total: 2 };
+      const by = Object.fromEntries(I18N_LOCALES.map((l: string) => [l, withLocale(l, () => I18N.t(k, p))]));
+      for (const l of ["ko", "ja", "zh-CN"]) expect([k, l, by[l] === by.en]).toEqual([k, l, false]);
+    }
+  });
+});

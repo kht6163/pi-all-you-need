@@ -74,6 +74,9 @@ export const postFromPage = (p: Page, path: string, body: unknown) => p.eval<num
 export async function freshSession(ctx: E2ECtx, server: Srv = ctx.fragSrv): Promise<string> {
   const { page } = ctx;
   await page.eval(`window.__e2eStale = true`);
+  // (Stage 4.0b) the session history starts empty: Chrome keeps at most 50 entries, and once a run of modules had
+  // filled them a pushed entry dropped the oldest, so a layer's Back landed on another module's page (webhooks, pip)
+  await page.send("Page.resetNavigationHistory", {});
   await page.send("Page.navigate", { url: `${server.base}/` });
   await page.until(`!window.__e2eStale && document.readyState === "complete" && !document.getElementById("app").hidden && window.PiaynLib && !document.getElementById("new").disabled`, `the app (${server.base}) loaded afresh`);
   const r = await fetch(`${server.base}/api/sessions?all=1`);

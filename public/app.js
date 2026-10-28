@@ -74,6 +74,9 @@ addEventListener("popstate", () => backStack.onPop());
 // Stage 3.9v (D180): Settings > Extensions' cards:
 // - "extCard" (row, card): extCard, after it built a switch's card: a feature adds its own setting to its card (checks
 //   row.id itself; background tasks: the running tasks per session)
+// Stage 4.0b (D189): the file viewer's head:
+// - "fileViewer" (v, head): renderFileViewer, at its end: v the FileView shown (null while loading or failed), head the
+//   viewer's .fv-head: a feature adds a button of its own there (design mode: Open in Design over an HTML preview)
 // The list: one name per line (a new hook takes its own line; JSON: no trailing comma, no comment inside).
 const App = window.PiaynLib.hookRegistry([
   "state",
@@ -96,7 +99,8 @@ const App = window.PiaynLib.hookRegistry([
   "sessionCreated",
   "pickerPlaces",
   "mentionItems",
-  "extCard"
+  "extCard",
+  "fileViewer"
 ]);
 // Log item types (Stage 3.0n; lib.js itemTypeRegistry): makeItem / fillItem build and fill a row through its type's
 // spec, registered next to the feature's code with App.itemType("<type>", { make, fill }) at the top level, on one line.
@@ -6223,6 +6227,7 @@ function renderFileViewer() {
   $("fv-copy").hidden = !v;
   $("fv-meta").textContent = fv.error ? "" : !v ? t("viewer.loading") : v.kind === "dir" ? t("viewer.items", { count: v.size }) : formatBytes(v.size);
   $("fv-body").replaceChildren(...(fv.error ? [el("p", "fv-error", fv.error())] : v ? fileViewBody(v) : []));
+  App.emit("fileViewer", fv.error ? null : v, $("fv-panel").querySelector(".fv-head")); // (Stage 4.0b) a feature's button in the head
 }
 App.on("relocalize", renderFileViewer, 220); // the open file viewer, if any
 $("fv-close").onclick = () => closeFileViewer();

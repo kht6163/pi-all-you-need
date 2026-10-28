@@ -1,0 +1,126 @@
+// Stage 4.0b (D189): design mode's canvas on a desktop (public/app.d/design.js). With the "design" switch on, the file
+// viewer's Open in Design copies a project's HTML file into the session's designs (POST …/design/open {path}) and opens
+// the canvas beside the chat: the frame is the version's page route with sandbox "allow-scripts" only (an opaque
+// origin: a probe page's script runs, its fetch is refused, no cookies, no parent DOM), the size seg sets the frame's
+// width (phone 390, tablet 820, desktop 1280, fit: the board), the grip's keys move the split, Back and Close close it
+// and the header's Design pill opens it again where it was; /design-open opens it too. The probe file, made in the new
+// session's project, is removed at the end; the switch goes back to its default (off).
+import { expect } from "bun:test";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { freshSession, layers, postFromPage, submit, tr, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
+
+async function projectOf(ctx: E2ECtx, sid: string): Promise<string> {
+  const base = ctx.fragSrv.base;
+  const s = ((await (await fetch(`${base}/api/sessions?all=1`)).json()) as { sessions: { id: string; projectId: string }[] }).sessions.find((x) => String(x.id) === sid);
+  const proj = ((await (await fetch(`${base}/api/projects`)).json()) as { projects: { id: string; path: string }[] }).projects.find((x) => x.id === s?.projectId);
+  if (!proj) throw new Error(`design: no project folder for session ${sid}`);
+  return proj.path;
+}
+
+const PROBE = `<!doctype html><title>landing</title><body><h1 data-pid="hero-title">Shopio</h1><p id="out">static</p><script>
+const out = document.getElementById("out");
+out.textContent = "script ran";
+let parentDom = "blocked"; try { parentDom = String(parent.document.title); } catch {}
+let cookies = "none"; try { cookies = "read:" + document.cookie; } catch {}
+fetch("/api/me").then(() => "fetched", () => "fetch refused").then((f) => { parent.postMessage({ dsnProbe: [f, cookies, parentDom, String(origin), out.textContent].join("|") }, "*"); });
+</script></body>`;
+
+const EXAMPLE = join(import.meta.dir, "..", "..", "vendor", "archify", "examples", "agent-tool-call.workflow.json");
+const frame = `document.querySelector("#design iframe.dsn-frame")`;
+const canvasShown = `(!!document.getElementById("design") && !document.getElementById("design").hidden)`;
+const canvasHidden = `(!document.getElementById("design") || document.getElementById("design").hidden)`;
+const width = `${frame}.getAttribute("width")`;
+const sizeBtn = (k: string) => `document.querySelector('#design [data-ui-key="dsn-size:${k}"]')`;
+
+export default [
+  {
+    name: "design (Stage 4.0b): the viewer's Open in Design shows an HTML file in a sandboxed frame beside the chat; the size seg, the grip, Back and the pill",
+    timeout: 40000,
+    async run(ctx) {
+      const sid = await freshSession(ctx);
+      const { page } = ctx;
+      const file = join(await projectOf(ctx, sid), "landing.html");
+      writeFileSync(file, PROBE);
+      try {
+        expect(await postFromPage(page, "/api/extensions", { id: "design", on: true })).toBe(200);
+        await page.eval(`(() => { window.__dsnProbe = []; window.addEventListener("message", (e) => { if (e.data && e.data.dsnProbe) window.__dsnProbe.push(e.data.dsnProbe); }); })()`);
+        await page.eval(`openFileViewer(${JSON.stringify(file)})`);
+        await page.until(`document.getElementById("fv-design") && !document.getElementById("fv-design").hidden && ${layers(1)}`, "the viewer's Open in Design");
+        expect(await page.eval(`document.getElementById("fv-design").textContent`)).toBe(await tr(page, "design.openIn"));
+        await page.eval(`document.getElementById("fv-design").click()`);
+        await page.until(`document.getElementById("viewer").hidden && ${canvasShown} && ${frame} && ${layers(1)}`, "the canvas with the frame");
+        // the frame: the version's page, an opaque origin (allow-scripts only), the board beside the chat
+        expect(await page.eval(`(() => { const f = ${frame}; const u = new URL(f.src); return [f.getAttribute("sandbox"), f.getAttribute("referrerpolicy"), u.pathname, document.querySelector(".main").classList.contains("dsn-open"), getComputedStyle(document.querySelector(".main")).display]; })()`))
+          .toEqual(["allow-scripts", "no-referrer", `/api/sessions/${sid}/design/h-landing/v/1/page`, true, "grid"]);
+        await page.until(`window.__dsnProbe.length > 0`, "the probe's message");
+        expect(await page.eval(`window.__dsnProbe[0]`)).toBe("fetch refused|none|blocked|null|script ran");
+        // beside the chat: the composer and the canvas side by side, the composer's send still reachable
+        expect(await page.eval(`(() => { const c = document.getElementById("design").getBoundingClientRect(), f = document.getElementById("form").getBoundingClientRect(); const s = document.getElementById("send").getBoundingClientRect(); return [f.right <= c.left + 1, document.getElementById("send").contains(document.elementFromPoint(s.left + s.width / 2, s.top + s.height / 2))]; })()`)).toEqual([true, true]);
+        // the size seg: phone by default on a desktop, then tablet, desktop, fit (the board's width less its padding)
+        expect(await page.eval(width)).toBe("390");
+        for (const [k, w] of [["tablet", "820"], ["desktop", "1280"]]) {
+          await page.eval(`${sizeBtn(k)}.click()`);
+          await page.until(`${width} === "${w}"`, `the ${k} width`);
+        }
+        const scale = await page.eval<number>(`Number(${frame}.dataset.scale)`);
+        expect(scale).toBeGreaterThanOrEqual(10);
+        expect(scale).toBeLessThan(100);
+        expect(await page.eval(`(() => { const r = ${frame}.getBoundingClientRect(), b = document.getElementById("dsn-board").getBoundingClientRect(); return [r.width <= b.width, document.getElementById("dsn-scale").textContent]; })()`)).toEqual([true, `${scale}%`]);
+        await page.eval(`${sizeBtn("fit")}.click()`);
+        await page.until(`${width} === String(document.getElementById("dsn-board").clientWidth - 32) && document.getElementById("dsn-scale").hidden`, "fit: the board's width");
+        await page.eval(`${sizeBtn("phone")}.click()`);
+        await page.until(`${width} === "390"`, "back to the phone");
+        // the grip: a key moves the split by 2 %, Home puts it back
+        await page.eval(`document.getElementById("design-grip").focus()`);
+        await page.key("ArrowRight", "ArrowRight", 39);
+        await page.until(`document.querySelector(".main").dataset.dsnSplit === "40"`, "the split at 40 %");
+        await page.key("Home", "Home", 36);
+        await page.until(`document.querySelector(".main").dataset.dsnSplit === "38"`, "the split back at 38 %");
+        // the pill: shown and pressed; Back closes the canvas, the pill opens it again on the same design
+        await page.until(`!document.getElementById("design-btn").hidden && document.getElementById("design-btn").getAttribute("aria-pressed") === "true"`, "the pressed pill");
+        await page.eval(`history.back()`);
+        await page.until(`${canvasHidden} && ${layers(0)} && document.getElementById("design-btn").getAttribute("aria-pressed") === "false" && !document.getElementById("design-btn").hidden`, "Back closed the canvas");
+        await page.eval(`document.getElementById("design-btn").click()`);
+        await page.until(`${canvasShown} && ${frame} && new URL(${frame}.src).pathname.endsWith("/h-landing/v/1/page") && ${layers(1)}`, "the pill opened it again");
+        // Close, then /design-open (a UI command: no message goes to the model)
+        await page.eval(`document.querySelector("#design .dsn-close").click()`);
+        await page.until(`${canvasHidden} && ${layers(0)}`, "closed");
+        await submit(page, "/design-open landing");
+        await page.until(`${canvasShown} && ${frame} && document.getElementById("text").value === ""`, "/design-open opened it");
+        expect(await page.eval(`document.querySelectorAll("#col .msg.user, #col [data-itype=user]").length`)).toBe(0);
+        await page.key("Escape", "Escape", 27);
+        await page.until(`${canvasHidden} && ${layers(0)}`, "Esc closed it");
+        expect(page.errors).toEqual([]);
+      } finally {
+        rmSync(file, { force: true });
+        await postFromPage(page, "/api/extensions", { id: "design", on: null });
+      }
+    },
+  },
+  {
+    name: "design (Stage 4.0b): an Archify card's Open in Design imports its diagram (sandbox allow-scripts allow-downloads) with its details; off: the button goes",
+    timeout: 90000,
+    async run(ctx) {
+      const sid = await freshSession(ctx);
+      const { page } = ctx;
+      try {
+        expect(await postFromPage(page, "/api/extensions", { id: "design", on: true })).toBe(200);
+        await submit(page, `/skill:archify STUB_TOOL:archify ${JSON.stringify({ type: "workflow", name: "workflow-dsn", candidate: readFileSync(EXAMPLE, "utf8") })}`);
+        await page.until(`document.querySelector("#col details.tool .arc-call .arc-design")`, "the card's Open in Design", 60000);
+        expect(await page.eval(`document.querySelector("#col .arc-call .arc-design").textContent`)).toBe(await tr(page, "design.openIn"));
+        await page.eval(`(() => { const d = document.querySelector("#col .arc-call").closest("details"); d.open = true; d.querySelector(".arc-design").click(); })()`);
+        await page.until(`${canvasShown} && ${frame} && ${layers(1)}`, "the diagram in the canvas");
+        expect(await page.eval(`(() => { const f = ${frame}; return [f.getAttribute("sandbox"), new URL(f.src).pathname]; })()`))
+          .toEqual(["allow-scripts allow-downloads", `/api/sessions/${sid}/design/a-workflow-dsn/v/1/page`]);
+        await page.until(`document.querySelector('#design .dsn-dl') && document.querySelector('#design .dsn-dl').textContent.includes("workflow")`, "its details");
+        // the switch off: the card's button goes (the canvas still shows what was made, and says it is off)
+        expect(await postFromPage(page, "/api/extensions", { id: "design", on: null })).toBe(200);
+        await page.until(`!document.querySelector("#col .arc-call .arc-design") && document.querySelector("#design .dsn-off-line")`, "the button gone, the off line");
+        expect(page.errors).toEqual([]);
+      } finally {
+        await postFromPage(page, "/api/extensions", { id: "design", on: null });
+      }
+    },
+  },
+] satisfies E2EStep[];
