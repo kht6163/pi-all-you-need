@@ -396,7 +396,7 @@ export type LongProc = {
   /** The process tree's resident memory (MB), when the backend can read it remotely (Stage 3.9q: an SSH host's ps). */
   memoryMB?(): Promise<number | undefined>;
 };
-export async function spawnLong(sb: ProjectSandbox, argv: readonly string[], opts: { cwd?: string; env?: Record<string, string> } = {}): Promise<LongProc> {
+export async function spawnLong(sb: ProjectSandbox, argv: readonly string[], opts: { cwd?: string; env?: Record<string, string>; net?: boolean } = {}): Promise<LongProc> {
   if (!Array.isArray(argv) || argv.length === 0 || argv.some((a) => typeof a !== "string" || hasNul(a)) || argv[0] === "" || argv[0]!.startsWith("-") || argv[0]!.includes("=")) throw new Error("invalid argv");
   const extraEnv = Object.entries(opts.env ?? {});
   for (const [k, v] of extraEnv) if (!ENV_NAME.test(k) || typeof v !== "string" || hasNul(v)) throw new Error(`invalid environment variable: ${k}`);
@@ -408,7 +408,8 @@ export async function spawnLong(sb: ProjectSandbox, argv: readonly string[], opt
   if (!isDir) throw new Error(`not a folder in the project: ${opts.cwd}`);
   const rel = relative(rootReal, real);
   const cwd = rel ? join(l.workspace, rel) : l.workspace;
-  const layout: SandboxLayout = { ...l, net: "off", proxySocket: undefined };
+  // (net: the project's network mode, as run() with net and the agent's bash have it; Stage 3.9v background tasks)
+  const layout: SandboxLayout = opts.net ? l : { ...l, net: "off", proxySocket: undefined };
   const env = extraEnv.length ? ["/usr/bin/env", ...extraEnv.map(([k, v]) => `${k}=${v}`)] : [];
   const cmd = ["/usr/bin/env", "-i", bwrapPath(), ...commandBwrapArgs(l.runDir, layout, cwd), "/bin/bash", "/run/piayn/entry.sh", "-c", 'exec "$@"', "piayn-long", ...env, ...argv];
   const proc = Bun.spawn(cmd, { stdin: "pipe", stdout: "pipe", stderr: "pipe", env: toolEnv(sb.homePath) });

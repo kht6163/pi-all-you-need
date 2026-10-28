@@ -1939,6 +1939,64 @@
        "timestamp": 1760000074000
       }
      ]
+    },
+    {
+     "id": 330,
+     "kind": "piayn.background",
+     "data": {
+      "task": "bgab12c1",
+      "command": "npm run dev",
+      "status": "exited",
+      "code": 1,
+      "ms": 600000,
+      "output": "ready\nerror: port in use",
+      "clipped": true,
+      "at": 1760000081000
+     },
+     "model": [
+      {
+       "role": "user",
+       "content": [
+        {
+         "type": "text",
+         "text": "[background] Task bgab12c1 exited with code 1 after 10m 00s.\nCommand: npm run dev\nThe end of its output:\n\n```\nready\nerror: port in use\n```"
+        }
+       ],
+       "timestamp": 1760000081000
+      }
+     ]
+    },
+    {
+     "id": 331,
+     "kind": "piayn.background",
+     "data": {
+      "task": "bgab12c2",
+      "command": "yes",
+      "status": "bogus",
+      "code": "x",
+      "ms": "n",
+      "output": 5
+     },
+     "model": [
+      {
+       "role": "user",
+       "content": "[background] Task bgab12c2",
+       "timestamp": 1760000082000
+      }
+     ]
+    },
+    {
+     "id": 332,
+     "kind": "piayn.background",
+     "data": {
+      "command": "no task"
+     },
+     "model": [
+      {
+       "role": "user",
+       "content": "x"
+      }
+     ]
     }
    ],
    "docs": {
@@ -3187,6 +3245,31 @@
     "via": "pip",
     "entryId": 224,
     "at": 1760000074000
+   },
+   {
+    "type": "background",
+    "task": "bgab12c1",
+    "command": "npm run dev",
+    "status": "exited",
+    "code": 1,
+    "ms": 600000,
+    "output": "ready\nerror: port in use",
+    "clipped": true,
+    "text": "[background] Task bgab12c1 exited with code 1 after 10m 00s.\nCommand: npm run dev\nThe end of its output:\n\n```\nready\nerror: port in use\n```",
+    "entryId": 330,
+    "at": 1760000081000
+   },
+   {
+    "type": "background",
+    "task": "bgab12c2",
+    "command": "yes",
+    "status": "exited",
+    "code": null,
+    "ms": 0,
+    "output": "",
+    "text": "[background] Task bgab12c2",
+    "entryId": 331,
+    "at": 1760000082000
    },
    {
     "type": "thinking",

@@ -60,6 +60,7 @@ function extCard(row) {
   radioGroup(seg, (b) => saveExtension(row.id, b.dataset.extOpt === "on"));
   card.appendChild(seg);
   card.appendChild(el("p", "field-hint se-note", extensionNote(row)));
+  App.emit("extCard", row, card); // a feature's own setting on its card (Stage 3.9v)
   return card;
 }
 function renderExtensions() {

@@ -175,6 +175,58 @@
     "upload.failed": "업로드 실패 ({detail})",
     "error.unknown": "알 수 없는 오류",
 
+    // ---- background
+    // background tasks (Stage 3.9v, D180): the pill under the composer, the panel and live output, the row mark, the card, the switch and its limit
+    "bg.pill": "백그라운드 {count}개",
+    "bg.pillTitle": "백그라운드 작업 보기",
+    "bg.rowMark": "백그라운드에서 {count}개 실행 중",
+    "bg.title": "백그라운드 작업",
+    "bg.viewSession": "이 세션", // SHORT
+    "bg.viewAll": "지금 실행 중", // SHORT
+    "bg.views": "볼 작업",
+    "bg.close": "닫기",
+    "bg.back": "목록으로",
+    "bg.stop": "중지", // SHORT
+    "bg.stopTitle": "{command} 중지",
+    "bg.jump": "끝으로", // SHORT
+    "bg.output": "출력",
+    "bg.status.running": "실행 중",
+    "bg.status.exited": "종료 코드 {code}",
+    "bg.status.stopped": "중지됨",
+    "bg.status.killed": "강제 종료됨",
+    "bg.status.lost": "재시작으로 끝남",
+    "bg.status.runaway": "출력이 너무 많음",
+    "bg.status.failed": "시작 못 함",
+    "bg.started": "{time} 시작",
+    "bg.runningFor": "{time}째 실행 중",
+    "bg.ranFor": "{time} 실행",
+    "bg.none": "이 세션에는 백그라운드 작업이 없어요. 에이전트가 background 도구로 시작해요(개발 서버, 감시, 긴 빌드).",
+    "bg.noneRunning": "지금 백그라운드에서 실행 중인 작업이 없어요.",
+    "bg.off": "백그라운드 작업이 꺼져 있어요(설정 > 확장).",
+    "bg.loadFailed": "불러오지 못했어요: {error}",
+    "bg.loading": "불러오는 중…",
+    "bg.noOutput": "(출력 없음)",
+    "bg.trimmed": "여기에는 마지막 {kb} KB만 보여요.",
+    "bg.stopped": "중지했어요.",
+    "bg.stopFailed": "중지하지 못했어요: {error}",
+    "bg.menu": "백그라운드 작업",
+    "bg.cardLabel": "백그라운드", // SHORT
+    "bg.cardEnd": "출력의 끝",
+    "bg.showOutput": "출력", // SHORT
+    "bg.copyOutput": "출력 복사",
+    "bg.limit": "세션당 실행 작업 수",
+    "bg.limitLess": "하나 줄이기",
+    "bg.limitMore": "하나 늘리기",
+    "bg.limitFailed": "한도를 저장하지 못했어요: {error}",
+    "ext.background.title": "백그라운드 작업",
+    "ext.background.desc": "에이전트가 기다리지 않는 명령(개발 서버, 파일 감시, 긴 빌드·테스트)을 시작하고, 출력을 읽고, 중지할 수 있어요. 끝나면 에이전트가 알림을 받아요. bash처럼 프로젝트 샌드박스에서 돌고, 서버가 재시작하면 끝나며, SSH 원격 프로젝트에서는 쓸 수 없어요. 입력창 아래 \"백그라운드 N개\"로 실시간으로 볼 수 있어요. 끄면: 새 작업이 시작되지 않아요.",
+    "err.bad_background": "잘못된 백그라운드 작업 요청이에요",
+    "err.background_limit": "이 세션에서 실행 중인 백그라운드 작업이 너무 많아요. 먼저 하나를 중지해 주세요",
+    "err.no_such_task": "그런 백그라운드 작업이 없어요",
+    "err.bad_background_limit": "한도는 1부터 {max}까지의 정수예요",
+    "err.background_off": "백그라운드 작업이 꺼져 있어요(설정 > 확장)",
+    "err.background_remote": "SSH 호스트의 프로젝트에서는 백그라운드 작업을 쓸 수 없어요",
+
     // ---- branches
     // branch picker (Stage 3.1e): the header's branch pill opens it; switches the session's folder or makes a branch
     "branch.menu": "브랜치 전환…",

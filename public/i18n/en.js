@@ -153,6 +153,58 @@
     "upload.failed": "Upload failed ({detail})",
     "error.unknown": "unknown error",
 
+    // ---- background
+    // background tasks (Stage 3.9v, D180): the pill under the composer, the panel and live output, the row mark, the card, the switch and its limit
+    "bg.pill": "{count} in background",
+    "bg.pillTitle": "Show the background tasks",
+    "bg.rowMark": "{count} running in the background",
+    "bg.title": "Background tasks",
+    "bg.viewSession": "This session", // SHORT
+    "bg.viewAll": "Running now", // SHORT
+    "bg.views": "Which tasks",
+    "bg.close": "Close",
+    "bg.back": "Back to the list",
+    "bg.stop": "Stop", // SHORT
+    "bg.stopTitle": "Stop {command}",
+    "bg.jump": "Jump to end", // SHORT
+    "bg.output": "Output",
+    "bg.status.running": "running",
+    "bg.status.exited": "exit {code}",
+    "bg.status.stopped": "stopped",
+    "bg.status.killed": "killed",
+    "bg.status.lost": "ended by a restart",
+    "bg.status.runaway": "too much output",
+    "bg.status.failed": "could not start",
+    "bg.started": "started {time}",
+    "bg.runningFor": "running {time}",
+    "bg.ranFor": "ran {time}",
+    "bg.none": "No background tasks in this session. The agent starts them with its background tool (a dev server, a watcher, a long build).",
+    "bg.noneRunning": "Nothing runs in the background now.",
+    "bg.off": "Background tasks are off (Settings > Extensions).",
+    "bg.loadFailed": "Could not load: {error}",
+    "bg.loading": "Loading…",
+    "bg.noOutput": "(no output)",
+    "bg.trimmed": "Only the last {kb} KB are shown here.",
+    "bg.stopped": "Stopped.",
+    "bg.stopFailed": "Could not stop it: {error}",
+    "bg.menu": "Background tasks",
+    "bg.cardLabel": "background", // SHORT
+    "bg.cardEnd": "The end of its output",
+    "bg.showOutput": "Output", // SHORT
+    "bg.copyOutput": "Copy the output",
+    "bg.limit": "Running tasks per session",
+    "bg.limitLess": "One fewer",
+    "bg.limitMore": "One more",
+    "bg.limitFailed": "The limit was not saved: {error}",
+    "ext.background.title": "Background tasks",
+    "ext.background.desc": "The agent can start commands it does not wait for (a dev server, a watcher, a long build or test run), read what they print, and stop them; it hears when one ends. They run in the project's sandbox like its bash, end when the server restarts, and are not available for SSH remote projects. \"N in background\" under the message box shows them live. Off: no new task starts.",
+    "err.bad_background": "Not a valid background task request",
+    "err.background_limit": "Too many background tasks run in this session: stop one first",
+    "err.no_such_task": "No such background task",
+    "err.bad_background_limit": "The limit is a whole number from 1 to {max}",
+    "err.background_off": "Background tasks are off (Settings > Extensions)",
+    "err.background_remote": "Background tasks are not available for a project on an SSH host",
+
     // ---- branches
     // branch picker (Stage 3.1e): the header's branch pill opens it; switches the session's folder or makes a branch
     "branch.menu": "Switch branch…",

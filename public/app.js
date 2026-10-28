@@ -71,6 +71,9 @@ addEventListener("popstate", () => backStack.onPop());
 //   items above the files (the same array for the same list and query, so a pick survives a caret move), each
 //   { key, label, fill(o), written }: fill(o) fills its option row, `written` is what a pick puts in place of the @
 //   (followed by a space); `label` heads their group. None: the files alone, as before
+// Stage 3.9v (D180): Settings > Extensions' cards:
+// - "extCard" (row, card): extCard, after it built a switch's card: a feature adds its own setting to its card (checks
+//   row.id itself; background tasks: the running tasks per session)
 // The list: one name per line (a new hook takes its own line; JSON: no trailing comma, no comment inside).
 const App = window.PiaynLib.hookRegistry([
   "state",
@@ -92,7 +95,8 @@ const App = window.PiaynLib.hookRegistry([
   "sessionFilter",
   "sessionCreated",
   "pickerPlaces",
-  "mentionItems"
+  "mentionItems",
+  "extCard"
 ]);
 // Log item types (Stage 3.0n; lib.js itemTypeRegistry): makeItem / fillItem build and fill a row through its type's
 // spec, registered next to the feature's code with App.itemType("<type>", { make, fill }) at the top level, on one line.

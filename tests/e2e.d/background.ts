@@ -1,0 +1,87 @@
+// Stage 3.9v (D180): background tasks in the browser (public/app.d/background.js). The stub model starts a task with the
+// background tool; "N in background" shows under the composer and the session row gets its mark; the pill opens the
+// panel, whose list shows the task; choosing it shows its output growing while the command prints (live: the session's
+// `bg-output` events), Stop ends it (the pill goes); "Running now" lists every session's running tasks; on a 360 px phone
+// the output takes the panel and Back returns to the list; a task that ends by itself is a card in the transcript. Runs
+// on the fragment server (its seeded project's sandbox); nothing it leaves runs on (every task is stopped or ends).
+import { expect } from "bun:test";
+import { freshSession, layers, submit, type E2EStep } from "../helpers/e2e.ts";
+
+const START = (command: string) => `STUB_TOOL:background ${JSON.stringify({ action: "start", command })}`;
+/** The ticks the output view shows now (the highest n of "tick<n>"). */
+const TICKS = `Math.max(0, ...[...(document.getElementById("bg-pre").textContent.matchAll(/tick(\\d+)/g))].map((m) => Number(m[1])))`;
+let sid = "";
+
+export default [
+  {
+    name: "background (Stage 3.9v): the pill, the panel's list, live output while it prints, Stop",
+    timeout: 60000,
+    async run(ctx) {
+      sid = await freshSession(ctx);
+      const { page } = ctx;
+      await submit(page, START("for i in $(seq 1 200); do echo tick$i; sleep 0.1; done"));
+      await page.until(`!document.getElementById("bg-pill").hidden && /1/.test(document.getElementById("bg-pill").textContent)`, "the pill", 20000);
+      await page.until(`document.querySelector('#sessions .s-row[data-id="${sid}"] .s-bg')`, "the row's mark");
+      await page.eval(`document.getElementById("bg-pill").click()`);
+      await page.until(`!document.getElementById("bg-panel").hidden && ${layers(1)} && document.querySelector("#bg-list .bg-row-main")`, "the panel with the task");
+      expect(await page.eval<string>(`document.querySelector("#bg-list .bg-row-cmd").textContent`)).toContain("echo tick$i");
+      expect(await page.eval<string>(`document.querySelector("#bg-list .bg-row").dataset.tone`)).toBe("running");
+      await page.eval(`document.querySelector("#bg-list .bg-row-main").click()`);
+      await page.until(`!document.getElementById("bg-out").hidden && ${TICKS} >= 2`, "the output");
+      const first = await page.eval<number>(TICKS);
+      // it grows while the command prints (the stream's pieces), with no reload of the view
+      await page.until(`${TICKS} >= ${first + 5}`, "more output, live", 15000);
+      // the view follows the end
+      expect(await page.eval<boolean>(`(() => { const p = document.getElementById("bg-pre"); return p.scrollTop + p.clientHeight >= p.scrollHeight - 30; })()`)).toBe(true);
+      // "Running now": every session's running tasks, this one among them
+      await page.eval(`document.querySelector('#bg-panel [data-bg-view="all"]').click()`);
+      await page.until(`document.querySelector('#bg-panel [data-bg-view="all"]').getAttribute("aria-pressed") === "true" && [...document.querySelectorAll("#bg-list .bg-row-cmd")].some((c) => c.textContent.includes("echo tick"))`, "Running now");
+      await page.eval(`document.querySelector('#bg-panel [data-bg-view="session"]').click()`);
+      await page.until(`!document.getElementById("bg-out").hidden`, "back to the session's view");
+      await page.eval(`document.getElementById("bg-out-stop").click()`);
+      await page.until(`document.querySelector("#bg-list .bg-row") && document.querySelector("#bg-list .bg-row").dataset.tone === "interrupted"`, "stopped");
+      await page.until(`document.getElementById("bg-pill").hidden`, "the pill gone");
+      await page.until(`!document.querySelector('#sessions .s-row[data-id="${sid}"] .s-bg')`, "the row's mark gone");
+      await page.key("Escape", "Escape", 27);
+      await page.until(`document.getElementById("bg-panel").hidden && ${layers(0)}`, "the panel closed");
+      expect(page.errors).toEqual([]);
+    },
+  },
+  {
+    name: "background (Stage 3.9v): on a 360 px phone the output takes the panel, Back returns; a task's end is a card",
+    timeout: 60000,
+    async run(ctx) {
+      const { page } = ctx;
+      await submit(page, START("echo card-line; sleep 1.5; exit 2"));
+      await page.until(`!document.getElementById("bg-pill").hidden`, "the pill");
+      try {
+        await page.send("Emulation.setDeviceMetricsOverride", { width: 360, height: 740, deviceScaleFactor: 1, mobile: true });
+        await page.eval(`document.getElementById("bg-pill").click()`);
+        await page.until(`!document.getElementById("bg-panel").hidden && document.querySelector("#bg-list .bg-row-main")`, "the panel");
+        // the panel fits the phone's width; the list shows, the output does not
+        expect(await page.eval<number[]>(`(() => { const r = document.querySelector("#bg-panel .bg-pnl").getBoundingClientRect(); return [Math.round(r.left), Math.round(r.right)]; })()`)).toEqual([0, 360]);
+        await page.eval(`[...document.querySelectorAll("#bg-list .bg-row-main")].find((b) => b.textContent.includes("card-line")).click()`);
+        await page.until(`getComputedStyle(document.getElementById("bg-list")).display === "none" && /card-line/.test(document.getElementById("bg-pre").textContent)`, "the output over the list");
+        expect(await page.eval<boolean>(`(() => { const b = document.querySelector("#bg-panel .bg-back").getBoundingClientRect(); return b.width > 0 && b.right <= 360; })()`)).toBe(true);
+        await page.eval(`document.querySelector("#bg-panel .bg-back").click()`);
+        await page.until(`getComputedStyle(document.getElementById("bg-list")).display !== "none" && document.getElementById("bg-out").hidden`, "the list again");
+        await page.key("Escape", "Escape", 27);
+        await page.until(`document.getElementById("bg-panel").hidden`, "closed");
+      } finally {
+        await page.send("Emulation.clearDeviceMetricsOverride", {});
+      }
+      // the agent's message when it ended: a card with how it ended and its output
+      await page.until(`document.querySelector("#col details.bg-card")`, "the card", 20000);
+      expect(await page.eval<string[]>(`(() => { const c = document.querySelector("#col details.bg-card"); return [c.dataset.status, c.querySelector(".badge").textContent, c.querySelector(".term").textContent]; })()`))
+        .toEqual(["error", await page.eval<string>(`PiaynI18n.t("bg.status.exited", { code: 2 })`), "card-line"]);
+      // its Output opens the panel at that task
+      await page.eval(`document.querySelector("#col details.bg-card .bg-card-open").click()`);
+      await page.until(`!document.getElementById("bg-out").hidden && /card-line/.test(document.getElementById("bg-pre").textContent)`, "the task's output from the card");
+      await page.key("Escape", "Escape", 27);
+      await page.until(`document.getElementById("bg-panel").hidden && ${layers(0)}`, "closed again");
+      // (nothing runs on: the server's list of running tasks has none of this session's)
+      expect(await page.eval<number>(`fetch("/api/background").then((r) => r.json()).then((j) => j.running.filter((t) => t.sessionId === ${JSON.stringify(sid)}).length)`)).toBe(0);
+      expect(page.errors).toEqual([]);
+    },
+  },
+] satisfies E2EStep[];

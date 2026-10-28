@@ -153,6 +153,58 @@
     "upload.failed": "アップロード失敗 ({detail})",
     "error.unknown": "不明なエラー",
 
+    // ---- background
+    // background tasks (Stage 3.9v, D180): the pill under the composer, the panel and live output, the row mark, the card, the switch and its limit
+    "bg.pill": "バックグラウンド {count} 件",
+    "bg.pillTitle": "バックグラウンドタスクを表示",
+    "bg.rowMark": "バックグラウンドで {count} 件実行中",
+    "bg.title": "バックグラウンドタスク",
+    "bg.viewSession": "このセッション", // SHORT
+    "bg.viewAll": "実行中のすべて", // SHORT
+    "bg.views": "表示するタスク",
+    "bg.close": "閉じる",
+    "bg.back": "一覧に戻る",
+    "bg.stop": "停止", // SHORT
+    "bg.stopTitle": "{command} を停止",
+    "bg.jump": "末尾へ", // SHORT
+    "bg.output": "出力",
+    "bg.status.running": "実行中",
+    "bg.status.exited": "終了コード {code}",
+    "bg.status.stopped": "停止済み",
+    "bg.status.killed": "強制終了",
+    "bg.status.lost": "再起動で終了",
+    "bg.status.runaway": "出力が多すぎます",
+    "bg.status.failed": "開始できません",
+    "bg.started": "{time} に開始",
+    "bg.runningFor": "{time} 実行中",
+    "bg.ranFor": "{time} 実行",
+    "bg.none": "このセッションにはバックグラウンドタスクがありません。エージェントが background ツールで開始します（開発サーバー、監視、長いビルド）。",
+    "bg.noneRunning": "いまバックグラウンドで実行中のものはありません。",
+    "bg.off": "バックグラウンドタスクはオフです（設定 > 拡張）。",
+    "bg.loadFailed": "読み込めませんでした: {error}",
+    "bg.loading": "読み込み中…",
+    "bg.noOutput": "（出力なし）",
+    "bg.trimmed": "ここには最後の {kb} KB だけを表示します。",
+    "bg.stopped": "停止しました。",
+    "bg.stopFailed": "停止できませんでした: {error}",
+    "bg.menu": "バックグラウンドタスク",
+    "bg.cardLabel": "バックグラウンド", // SHORT
+    "bg.cardEnd": "出力の末尾",
+    "bg.showOutput": "出力", // SHORT
+    "bg.copyOutput": "出力をコピー",
+    "bg.limit": "セッションごとの実行数",
+    "bg.limitLess": "1 つ減らす",
+    "bg.limitMore": "1 つ増やす",
+    "bg.limitFailed": "上限を保存できませんでした: {error}",
+    "ext.background.title": "バックグラウンドタスク",
+    "ext.background.desc": "エージェントが待たないコマンド（開発サーバー、監視、長いビルドやテスト）を開始し、出力を読み、停止できます。終了するとエージェントに通知されます。bash と同じくプロジェクトのサンドボックスで動き、サーバーの再起動で終了し、SSH リモートプロジェクトでは使えません。入力欄の下の「バックグラウンド N 件」でライブ表示できます。オフ: 新しいタスクは開始しません。",
+    "err.bad_background": "無効なバックグラウンドタスクの要求です",
+    "err.background_limit": "このセッションで実行中のバックグラウンドタスクが多すぎます。先に 1 つ停止してください",
+    "err.no_such_task": "そのバックグラウンドタスクはありません",
+    "err.bad_background_limit": "上限は 1 から {max} までの整数です",
+    "err.background_off": "バックグラウンドタスクはオフです（設定 > 拡張）",
+    "err.background_remote": "SSH ホストのプロジェクトではバックグラウンドタスクを使えません",
+
     // ---- branches
     // branch picker (Stage 3.1e): the header's branch pill opens it; switches the session's folder or makes a branch
     "branch.menu": "ブランチを切り替え…",

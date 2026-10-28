@@ -276,6 +276,7 @@ describe("app.js registrations", () => {
       sessionFilter: [""], sessionCreated: ["", "id", "sid"], // (Stage 3.8h)
       pickerPlaces: ["", "add"], // (Stage 3.9f)
       mentionItems: ["", "{ sid, m }"], // (Stage 3.9l)
+      extCard: ["", "row", "row, card"], // (Stage 3.9v)
     };
     const declared = JSON.parse(/const App = window\.PiaynLib\.hookRegistry\((\[[^\]]*\])\);/.exec(app)![1]!);
     expect(Object.keys(ok).sort()).toEqual([...declared].sort());

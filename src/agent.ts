@@ -9,6 +9,7 @@ import { CodingTools, type ImageProcessor } from "@earendil-works/pi-durable/too
 import { createNodePhotonImages } from "@earendil-works/pi-durable/images/node";
 import { ARCHIFY_ID } from "./archify.ts";
 import { ARCHIFY_TOOL, archifyCall, createArchifyTool, type ArchifyToolDeps } from "./archify-tool.ts";
+import { BACKGROUND_ENTRY_KIND, BACKGROUND_EXTENSION, BG_STATUSES, createBackgroundTool, type BackgroundToolDeps } from "./background.ts"; // background tasks (Stage 3.9v, D180)
 import { createLspTools, LSP_EXTENSION, type LspToolDeps } from "./lsp/tool.ts";
 import { createSafeBashTool } from "./bash-tool.ts";
 import { compactionPolicyFor, type CompactionSettings } from "./compaction.ts"; // when a model's context compacts (Stage 3.9x, D182)
@@ -281,6 +282,11 @@ export type AgentOptions = {
    * archify tool (Stage 3.8r: the tool alone knows it; no prompt section names it, D158). Absent (tests): no tool.
    */
   archifyJail?: ArchifyToolDeps["jail"];
+  /**
+   * Background tasks (Stage 3.9v, D180, src/features/background.ts): the background tool while the "background" switch
+   * is on. Absent (tests of a bare agent): no tool.
+   */
+  background?: BackgroundToolDeps;
   /**
    * The projects' language servers (Stage 3.9p, D176, src/lsp/): the lsp and lsp_rename tools while the lsp switch is
    * on, and the errors a write / edit added appended to its result. Absent (tests): neither.
@@ -1099,6 +1105,11 @@ export async function openAgent(opts: AgentOptions) {
   const syncLspTool = () => { if (!lspExt) return; if (ext.isEnabled(LSP_EXTENSION)) registry.install(lspExt); else registry.uninstall(lspExt); };
   syncLspTool();
   ext.onChange?.((v) => { if (v.id === LSP_EXTENSION) syncLspTool(); });
+  /** The background tool (Stage 3.9v, src/background.ts) follows the background switch the same way (its tasks run on in the server). */
+  const backgroundExt = opts.background ? defineExtension({ name: "piayn-background", tools: [createBackgroundTool(opts.background) as any] }) : undefined;
+  const syncBackgroundTool = () => { if (!backgroundExt) return; if (ext.isEnabled(BACKGROUND_EXTENSION)) registry.install(backgroundExt); else registry.uninstall(backgroundExt); };
+  syncBackgroundTool();
+  ext.onChange?.((v) => { if (v.id === BACKGROUND_EXTENSION) syncBackgroundTool(); });
   /** The team tool the same way (Stage 3.3g; no tasks: a message is sent by the call itself). */
   const syncTeamTool = () => { if (opts.teams && ext.isEnabled(TEAMS_EXTENSION)) registry.install(teams.toolExtension); else registry.uninstall(teams.toolExtension); };
   syncTeamTool();
@@ -1116,6 +1127,7 @@ export async function openAgent(opts: AgentOptions) {
     ...(opts.teams ? [teams.toolExtension] : []),
     ...(archifyExt ? [archifyExt] : []),
     ...(lspExt ? [lspExt] : []),
+    ...(backgroundExt ? [backgroundExt] : []),
     ...(opts.extraExtensions ?? []),
   ];
   const harness = await Harness.open(await openNodeSqliteStorage(opts.dbPath), {
@@ -2323,6 +2335,19 @@ entryViews.register(SHELL_ENTRY_KIND, {
       type: "shell", command: d.command, context: d.context === true, status, code: typeof d.code === "number" ? d.code : null,
       ms: Number(d.ms) || 0, output: typeof d.output === "string" ? d.output : "", ...(d.truncated ? { truncated: true } : {}),
       ...(typeof d.error === "string" && d.error ? { error: d.error } : {}), ...stamp(entry, message ?? d),
+    });
+  },
+});
+// Background tasks (Stage 3.9v, D180, src/background.ts): a task's message to the agent when it ended (item type
+// "background": the task, how it ended, how long it ran, the end of its output; the message's text folded under it).
+entryViews.register(BACKGROUND_ENTRY_KIND, {
+  view: (entry, { items, message, src }) => {
+    const d = entry.data;
+    if (!d || typeof d.task !== "string" || typeof d.command !== "string") return;
+    items.push({
+      type: "background", task: d.task.slice(0, 40), command: d.command, status: BG_STATUSES.includes(d.status) ? d.status : "exited",
+      code: typeof d.code === "number" ? d.code : null, ms: Number(d.ms) || 0, output: typeof d.output === "string" ? d.output : "",
+      ...(d.clipped ? { clipped: true } : {}), text: textOf(message?.content), ...src,
     });
   },
 });

@@ -154,6 +154,58 @@
     "upload.failed": "上传失败（{detail}）",
     "error.unknown": "未知错误",
 
+    // ---- background
+    // background tasks (Stage 3.9v, D180): the pill under the composer, the panel and live output, the row mark, the card, the switch and its limit
+    "bg.pill": "后台 {count} 个",
+    "bg.pillTitle": "显示后台任务",
+    "bg.rowMark": "后台有 {count} 个正在运行",
+    "bg.title": "后台任务",
+    "bg.viewSession": "此会话", // SHORT
+    "bg.viewAll": "正在运行", // SHORT
+    "bg.views": "显示哪些任务",
+    "bg.close": "关闭",
+    "bg.back": "返回列表",
+    "bg.stop": "停止", // SHORT
+    "bg.stopTitle": "停止 {command}",
+    "bg.jump": "跳到末尾", // SHORT
+    "bg.output": "输出",
+    "bg.status.running": "运行中",
+    "bg.status.exited": "退出码 {code}",
+    "bg.status.stopped": "已停止",
+    "bg.status.killed": "已被终止",
+    "bg.status.lost": "因重启结束",
+    "bg.status.runaway": "输出过多",
+    "bg.status.failed": "无法启动",
+    "bg.started": "{time}开始",
+    "bg.runningFor": "已运行 {time}",
+    "bg.ranFor": "运行了 {time}",
+    "bg.none": "此会话没有后台任务。代理会用 background 工具启动它们（开发服务器、监视、长时间构建）。",
+    "bg.noneRunning": "现在没有在后台运行的任务。",
+    "bg.off": "后台任务已关闭（设置 > 扩展）。",
+    "bg.loadFailed": "无法加载：{error}",
+    "bg.loading": "加载中…",
+    "bg.noOutput": "（无输出）",
+    "bg.trimmed": "这里只显示最后 {kb} KB。",
+    "bg.stopped": "已停止。",
+    "bg.stopFailed": "无法停止：{error}",
+    "bg.menu": "后台任务",
+    "bg.cardLabel": "后台", // SHORT
+    "bg.cardEnd": "输出的末尾",
+    "bg.showOutput": "输出", // SHORT
+    "bg.copyOutput": "复制输出",
+    "bg.limit": "每个会话的运行任务数",
+    "bg.limitLess": "减少一个",
+    "bg.limitMore": "增加一个",
+    "bg.limitFailed": "未能保存上限：{error}",
+    "ext.background.title": "后台任务",
+    "ext.background.desc": "代理可以启动无需等待的命令（开发服务器、文件监视、长时间构建或测试），读取其输出并停止它们；结束时代理会收到通知。它们像 bash 一样在项目的沙箱中运行，服务器重启时结束，SSH 远程项目不可用。消息框下方的“后台 N 个”可实时查看。关闭：不再启动新任务。",
+    "err.bad_background": "无效的后台任务请求",
+    "err.background_limit": "此会话中运行的后台任务太多：请先停止一个",
+    "err.no_such_task": "没有这个后台任务",
+    "err.bad_background_limit": "上限是 1 到 {max} 的整数",
+    "err.background_off": "后台任务已关闭（设置 > 扩展）",
+    "err.background_remote": "SSH 主机上的项目不能使用后台任务",
+
     // ---- branches
     // branch picker (Stage 3.1e): the header's branch pill opens it; switches the session's folder or makes a branch
     "branch.menu": "切换分支…",

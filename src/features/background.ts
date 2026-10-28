@@ -1,0 +1,418 @@
+/**
+ * Background tasks on the server side (Stage 3.9v, D180; src/background.ts has the log, the texts and the tool).
+ *
+ * A task is `bash -c "exec 2>&1\n<command>"` in the session's project sandbox through the project's backend
+ * (ProjectBackend.spawn = project-sandbox.ts spawnLong with the project's network: the bwrap layout, environment and
+ * folder the agent's bash has; the session's worktree when it has one). Every process it starts lives in the sandbox's
+ * pid namespace, so a stop (killSandbox) ends them all. Its output goes through BgTextPipe (escapes stripped, known
+ * secrets masked) into an OutputLog of its own ($PIAYN_HOME/data/background/logs/<id>/, capped at BG_LOG_BYTES); one
+ * that writes more than BG_RUNAWAY_BYTES within BG_RUNAWAY_MS is stopped ("runaway"). At most the setting's number
+ * (default 10, $PIAYN_HOME/data/background.json) run at once per session.
+ *
+ * When one ends by itself (or runs away) and its start asked for it (notify), the session gets a follow-up message
+ * ("[background] Task <id> exited with code 0 after 10m 00s." + the command and the end of its output; requestId
+ * "background:<id>", entry kind piayn.background: the transcript's card) through sendMessage, as webhooks and schedules
+ * send theirs: it waits for a "!" command, never interrupts. A stop (the agent's, a person's) sends nothing.
+ *
+ * The sandbox dies with the server (bwrap --die-with-parent): a server stop marks every running task "lost" at once,
+ * and a start finds the ones a crash left "running" and marks them so too (nothing pretends they still run). Records
+ * (tasks.json) and logs stay across a restart; a message not sent yet is sent after it.
+ *
+ * Refused: an SSH remote project's session (its processes would run on the host, outside piayn's sandbox and beyond its
+ * reach to stop them: background_remote), the switch off (background_off), the session's limit (background_limit). Plan
+ * mode and read-only sessions block the tool (plan.ts: it is not in ALWAYS_ALLOWED), as the other tool guards do.
+ *
+ * Routes:
+ *  - GET /api/sessions/<id>/background -> {enabled, limit, tasks: [view]}; GET .../background/<task>[?from=<byte>] -> the
+ *    output for people (display-masked): the end of it (BG_DISPLAY_TAIL, from a line) or from a byte on -> {task, from,
+ *    to, start, text, skipped}; POST .../background/stop {id} -> {ok, task} (a person's stop: no message to the agent).
+ *  - GET /api/background -> {enabled, limit, running: [view + sessionId]} (every session's running tasks: "Running now");
+ *    POST /api/background {limit} (1..MAX_BG_LIMIT) -> {ok, limit}.
+ *  - state (order 63, hub): {background: {running, tasks}} while the session has any; event `background` {id, running}
+ *    to every stream when a session's count changes; event `bg-output` {id, task, from, to, text} (display-masked,
+ *    batched ~150 ms) to the session's own streams while a task prints.
+ * The command text is never logged (its length and the outcome only).
+ */
+import { mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { getSession, onSessionDeleted, QueueFull, SendRefused, sendMessage, SessionGone, sessionFolder, sessionProject, type Agent } from "../agent.ts";
+import { BACKGROUND_ENTRY_KIND, BACKGROUND_EXTENSION, BG_DISPLAY_TAIL, BG_KEEP_ENDED, BG_LOG_BYTES, BG_RUNAWAY_BYTES, BG_RUNAWAY_MS, BgRefused, BgTextPipe, bgEntryData, bgLive, bgMessage, DEFAULT_BG_LIMIT, MAX_BG_LIMIT, OutputLog, READ_CHARS, READ_LINES, TELL_CHARS, type BackgroundToolDeps, type BgRecord, type BgStatus, type BgView } from "../background.ts";
+import { shellArgv, type Backends } from "../backend.ts";
+import { writeFileAtomic } from "../home.ts";
+import { maskAll, maskExec } from "../mask.ts";
+import type { LongProc } from "../project-sandbox.ts";
+import { ProjectError, type ProjectStore } from "../projects.ts";
+import type { ExtensionSettings } from "./extensions.ts";
+import type { Json, Log, RouteFn, SessionRouteFn } from "./route.ts";
+import type { RefreshStateFn, RegisterStateFn } from "./state.ts";
+
+/** How long the pipe may hold the end of quiet output back (a dev server's "ready" line shows soon). */
+const IDLE_FLUSH_MS = 300;
+/** How often a running task's printed text goes to its session's streams (one event per task at most). */
+const PUSH_MS = 150;
+/** The most one `bg-output` event carries; past it the viewer reads the rest itself. */
+const PUSH_MAX = 64 * 1024;
+const TASK_ID = /^bg[a-z0-9]{1,20}$/;
+
+type Live = {
+  rec: BgRecord; proc: LongProc; log: OutputLog; pipe: BgTextPipe;
+  /** Why it is being ended by us ("stopped", "runaway", or the session going: "session"). */
+  reason?: "stopped" | "runaway" | "session";
+  idle?: ReturnType<typeof setTimeout>;
+  win: { at: number; bytes: number };
+  /** Text not pushed to the viewers yet: [from, to) of the log. */
+  push?: { from: number; to: number; text: string; timer: ReturnType<typeof setTimeout> };
+  done: Promise<void>;
+};
+
+export type BackgroundDeps = {
+  projects: Pick<ProjectStore, "resolveChecked">; backends: Pick<Backends, "get">;
+  extensions: Pick<ExtensionSettings, "isEnabled">; log: Log; dataDir: string; agent: () => Agent;
+};
+
+export class BackgroundTasks {
+  private recs: BgRecord[] = [];
+  private live = new Map<string, Live>();
+  private seq = 0;
+  private closing = false;
+  limit = DEFAULT_BG_LIMIT;
+  readonly dir: string;
+  private readonly logsDir: string;
+  private readonly file: string;
+  private readonly settingsFile: string;
+  readonly logBytes: number;
+  readonly runawayBytes: number;
+  /** A session's tasks changed (state, counts); a task printed (the viewers). Set by the routes. */
+  onChange: (sid: string) => void = () => {};
+  onOutput: (sid: string, id: string, from: number, to: number, text: string) => void = () => {};
+
+  constructor(private deps: BackgroundDeps) {
+    this.dir = join(deps.dataDir, "background");
+    this.logsDir = join(this.dir, "logs");
+    this.file = join(this.dir, "tasks.json");
+    this.settingsFile = join(deps.dataDir, "background.json");
+    // (tests make them small: PIAYN_BG_LOG_BYTES, PIAYN_BG_RUNAWAY_BYTES)
+    this.logBytes = Number(process.env.PIAYN_BG_LOG_BYTES) > 0 ? Number(process.env.PIAYN_BG_LOG_BYTES) : BG_LOG_BYTES;
+    this.runawayBytes = Number(process.env.PIAYN_BG_RUNAWAY_BYTES) > 0 ? Number(process.env.PIAYN_BG_RUNAWAY_BYTES) : BG_RUNAWAY_BYTES;
+    mkdirSync(this.logsDir, { recursive: true, mode: 0o700 });
+    try { const s = JSON.parse(readFileSync(this.settingsFile, "utf8")); if (validLimit(s?.limit)) this.limit = s.limit; } catch {}
+    this.load();
+  }
+
+  /** The stored tasks; any a crash left starting or running is lost now (its sandbox died with the old process). */
+  private load(): void {
+    let list: unknown;
+    try { list = JSON.parse(readFileSync(this.file, "utf8")); } catch { list = []; }
+    const now = Date.now();
+    this.recs = (Array.isArray(list) ? list : []).filter((r: any) => r && typeof r.id === "string" && TASK_ID.test(r.id) && typeof r.sid === "string" && typeof r.command === "string");
+    let lost = 0;
+    for (const r of this.recs) if (bgLive(r.status)) { r.status = "lost"; r.code = null; r.endedAt = now; r.told = true; lost++; }
+    // logs no record names (a crash between a removal's two steps) go
+    const keep = new Set(this.recs.map((r) => r.id));
+    try { for (const d of readdirSync(this.logsDir)) if (!keep.has(d)) rmSync(join(this.logsDir, d), { recursive: true, force: true }); } catch {}
+    if (lost) { this.deps.log(`background: ${lost} task(s) that ran when the server stopped marked lost`); this.save(); }
+  }
+  private save(): void {
+    try { writeFileAtomic(this.file, JSON.stringify(this.recs)); } catch (e: any) { this.deps.log(`background: tasks not saved: ${maskAll(String(e?.message ?? e))}`); }
+  }
+  setLimit(n: number): void {
+    this.limit = n;
+    writeFileAtomic(this.settingsFile, JSON.stringify({ limit: n }));
+  }
+  enabled(): boolean { return this.deps.extensions.isEnabled(BACKGROUND_EXTENSION); }
+  private logOf(id: string): OutputLog { return this.live.get(id)?.log ?? new OutputLog(join(this.logsDir, id), id, this.logBytes); }
+  of(sid: string): BgRecord[] { return this.recs.filter((r) => r.sid === sid).sort((a, b) => a.startedAt - b.startedAt); }
+  running(sid?: string): BgRecord[] { return this.recs.filter((r) => bgLive(r.status) && (sid === undefined || r.sid === sid)); }
+  find(sid: string, id: string): BgRecord | undefined { return this.recs.find((r) => r.sid === sid && r.id === id); }
+  view(r: BgRecord): BgView {
+    const l = this.live.get(r.id);
+    return {
+      id: r.id, command: maskAll(r.command), status: r.status, code: r.code, startedAt: r.startedAt, ...(r.endedAt ? { endedAt: r.endedAt } : {}),
+      ...(r.pid ? { pid: r.pid } : {}), notify: r.notify, bytes: l ? l.log.end : r.bytes ?? 0, ...(r.error ? { error: maskAll(r.error) } : {}),
+    };
+  }
+
+  /** Starts `command` in the session's folder and sandbox (see the head comment); throws BgRefused when it cannot. */
+  async start(conversationId: string, command: string, notify: boolean): Promise<BgRecord> {
+    if (this.closing) throw new BgRefused("The server is stopping.", "background_off");
+    if (!this.enabled()) throw new BgRefused("Background tasks are off (Settings > Extensions).", "background_off");
+    const agent = this.deps.agent();
+    const sid = String(Number(conversationId));
+    const conv = await getSession(agent, sid);
+    if (!conv) throw new BgRefused("Background tasks run only in a piayn session.", "session_gone", 404);
+    const pid = await sessionProject(agent, conv);
+    if (!pid) throw new BgRefused("This session belongs to no project.", "no_project");
+    let p;
+    try { p = this.deps.projects.resolveChecked(pid); } catch (e) {
+      if (e instanceof ProjectError) throw new BgRefused(maskAll(e.message), e.code, e.status);
+      throw e;
+    }
+    if (p.host) throw new BgRefused("Background tasks are not available for a project on an SSH host: their processes would run on the host, outside piayn's sandbox. Run the command with bash instead (with a timeout), or start it on the host yourself.", "background_remote");
+    const b = this.deps.backends.get(p);
+    if (!b.spawn) throw new BgRefused("This project cannot run background tasks.", "background_remote");
+    const cwd = (await sessionFolder(agent, conv, p.path, false)) ?? p.path;
+    // (no await from the count to the record: two starts at once cannot both pass the limit)
+    if (this.running(sid).length >= this.limit) throw new BgRefused(`A session can run ${this.limit} background tasks at once. Stop one first.`, "background_limit", 409, { limit: this.limit });
+    const rec: BgRecord = { id: `bg${Date.now().toString(36).slice(-5)}${(++this.seq).toString(36)}`, sid, command: maskExec(command), cwd, startedAt: Date.now(), status: "starting", code: null, notify, readAt: 0 };
+    this.recs.push(rec);
+    this.save();
+    this.onChange(sid);
+    let proc: LongProc;
+    try {
+      proc = await b.spawn(shellArgv(b, command), { cwd, net: true });
+    } catch (e: any) {
+      Object.assign(rec, { status: "failed" as BgStatus, endedAt: Date.now(), told: true, error: maskExec(String(e?.message ?? e)).slice(0, 300) });
+      this.save();
+      this.onChange(sid);
+      this.deps.log(`session ${sid} background task ${rec.id} could not start`);
+      return rec;
+    }
+    proc.end(); // (stdin: nothing to read, as bash's /dev/null; a prompt never waits)
+    const log = new OutputLog(join(this.logsDir, rec.id), rec.id, this.logBytes);
+    let live!: Live;
+    const pipe = new BgTextPipe((text) => this.written(live, text));
+    let ended!: () => void;
+    live = { rec, proc, log, pipe, win: { at: Date.now(), bytes: 0 }, done: new Promise<void>((r) => { ended = r; }) };
+    this.live.set(rec.id, live);
+    Object.assign(rec, { status: "running" as BgStatus, ...(proc.pid ? { pid: proc.pid } : {}) });
+    this.save();
+    this.deps.log(`session ${sid} background task ${rec.id} started (${command.length} characters)`);
+    const pumps = Promise.all([this.pump(live, proc.stdout), this.pump(live, proc.stderr)]);
+    void proc.exited.then(async (code) => {
+      // the pipes end with the sandbox; one still held by something outside it is not waited for long
+      await Promise.race([pumps, Bun.sleep(1000)]);
+      this.finish(live, code);
+      ended();
+    });
+    this.onChange(sid);
+    return rec;
+  }
+  private async pump(live: Live, stream: ReadableStream<Uint8Array>): Promise<void> {
+    const reader = stream.getReader();
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value?.length) continue;
+        const now = Date.now();
+        if (now - live.win.at > BG_RUNAWAY_MS) live.win = { at: now, bytes: 0 };
+        live.win.bytes += value.length;
+        if (live.win.bytes > this.runawayBytes && !live.reason) {
+          live.reason = "runaway";
+          this.deps.log(`session ${live.rec.sid} background task ${live.rec.id} stopped: more than ${this.runawayBytes} bytes in ${BG_RUNAWAY_MS} ms`);
+          live.proc.kill();
+        }
+        if (live.reason === "runaway") continue; // (drained, not kept)
+        live.pipe.push(value);
+        clearTimeout(live.idle);
+        live.idle = setTimeout(() => { if (live.pipe.held) live.pipe.flush(); }, IDLE_FLUSH_MS);
+      }
+    } catch {} finally { try { reader.releaseLock(); } catch {} }
+  }
+  /** Masked text the pipe let out: into the log, and soon to the session's viewers. */
+  private written(live: Live, text: string): void {
+    const from = live.log.end;
+    try { live.log.append(text); } catch (e: any) {
+      if (!live.reason) { live.reason = "runaway"; this.deps.log(`background task ${live.rec.id}: its log cannot be written (${maskAll(String(e?.message ?? e))}): stopped`); live.proc.kill(); }
+      return;
+    }
+    const to = live.log.end;
+    if (live.push && live.push.to === from && live.push.text.length < PUSH_MAX) { live.push.text += text; live.push.to = to; return; }
+    if (live.push) this.flushPush(live);
+    live.push = { from, to, text, timer: setTimeout(() => this.flushPush(live), PUSH_MS) };
+  }
+  private flushPush(live: Live): void {
+    const p = live.push;
+    if (!p) return;
+    clearTimeout(p.timer);
+    live.push = undefined;
+    // (a push larger than PUSH_MAX carries only its end; the viewer sees `from` past its own end and reads the gap)
+    const text = p.text.length > PUSH_MAX ? p.text.slice(-PUSH_MAX) : p.text;
+    const from = p.text.length > PUSH_MAX ? p.to - Buffer.byteLength(text) : p.from;
+    try { this.onOutput(live.rec.sid, live.rec.id, from, p.to, text); } catch {}
+  }
+  private finish(live: Live, code: number | null): void {
+    clearTimeout(live.idle);
+    try { live.pipe.flush(); } catch {}
+    this.flushPush(live);
+    live.log.close();
+    this.live.delete(live.rec.id);
+    const r = live.rec;
+    if (this.closing || live.reason === "session") return; // (closing: marked lost already; a deleted session: its records go)
+    const status: BgStatus = live.reason ?? (code === null ? "killed" : "exited");
+    Object.assign(r, { status, code: status === "exited" ? code : null, endedAt: Date.now(), bytes: live.log.end, told: !(r.notify && (status === "exited" || status === "runaway")) });
+    this.prune(r.sid);
+    this.save();
+    this.deps.log(`session ${r.sid} background task ${r.id} ${status === "exited" ? `exited with code ${code}` : status} after ${r.endedAt! - r.startedAt} ms`);
+    this.onChange(r.sid);
+    if (!r.told) void this.tell(r);
+  }
+  /** Ended tasks past BG_KEEP_ENDED in the session go (the oldest first), with their logs. */
+  private prune(sid: string): void {
+    const ended = this.of(sid).filter((r) => !bgLive(r.status) && r.told !== false);
+    for (const r of ended.slice(0, Math.max(0, ended.length - BG_KEEP_ENDED))) this.drop(r);
+  }
+  private drop(r: BgRecord): void {
+    this.recs = this.recs.filter((x) => x !== r);
+    rmSync(join(this.logsDir, r.id), { recursive: true, force: true });
+  }
+
+  /** The session's message about `r` (a follow-up; waits for a "!" command or a full queue). Never throws. */
+  async tell(r: BgRecord): Promise<void> {
+    const agent = this.deps.agent();
+    const out = this.logOf(r.id).read(0, TELL_CHARS * 4).text;
+    const text = bgMessage(r, out), entry = { kind: BACKGROUND_ENTRY_KIND, data: bgEntryData(r, out) };
+    for (let tries = 0; tries < 60 && !this.closing; tries++) {
+      const conv = await getSession(agent, r.sid).catch(() => undefined);
+      if (!conv) break;
+      try {
+        await sendMessage(conv, text, `background:${r.id}`, undefined, "followUp", undefined, undefined, agent.chooseNext, undefined, undefined, entry);
+        break;
+      } catch (e: any) {
+        if (e instanceof SessionGone) break;
+        if (e instanceof SendRefused && e.until) { await Promise.race([e.until.catch(() => {}), Bun.sleep(10 * 60_000)]); continue; }
+        if (e instanceof SendRefused || e instanceof QueueFull) { await Bun.sleep(10_000); continue; }
+        this.deps.log(`session ${r.sid} background task ${r.id}: its message was not sent: ${maskAll(String(e?.message ?? e)).slice(0, 200)}`);
+        break;
+      }
+    }
+    if (this.closing) return; // (sent after the restart)
+    r.told = true;
+    this.prune(r.sid);
+    this.save();
+  }
+  /** Messages a stop or a crash kept from being sent (called once the server is up). */
+  resume(): void { for (const r of this.recs) if (!bgLive(r.status) && r.told === false) void this.tell(r); }
+
+  /** Stops `id` of the session (the agent's or a person's stop): resolves once it has ended (at most 5 s). */
+  async stop(sid: string, id: string): Promise<BgRecord | undefined> {
+    const r = this.find(sid, id);
+    if (!r) return undefined;
+    const l = this.live.get(id);
+    if (l) {
+      if (!l.reason) l.reason = "stopped";
+      l.proc.kill();
+      await Promise.race([l.done, Bun.sleep(5000)]);
+      this.deps.log(`session ${sid} background task ${id} stopped`);
+    }
+    return r;
+  }
+  /** What it printed since the agent last read (its end, READ_CHARS); moves the cursor. */
+  read(sid: string, id: string): { r: BgRecord; text: string; skipped: number } | undefined {
+    const r = this.find(sid, id);
+    if (!r) return undefined;
+    const got = this.logOf(id).read(r.readAt, READ_CHARS);
+    r.readAt = got.to;
+    this.save();
+    let { text, skipped } = got;
+    const lines = text.split("\n");
+    if (lines.length > READ_LINES + 1) { const cut = lines.slice(0, lines.length - READ_LINES - 1).join("\n") + "\n"; skipped += Buffer.byteLength(cut); text = text.slice(cut.length); }
+    return { r, text, skipped };
+  }
+  /** For people: the end of the output, or from a byte on (display-masked). */
+  output(r: BgRecord, from?: number): { from: number; to: number; start: number; text: string; skipped: number } {
+    const log = this.logOf(r.id);
+    const got = from === undefined ? log.read(0, BG_DISPLAY_TAIL, true) : log.read(from, 256 * 1024, false);
+    return { from: got.from, to: got.to, start: log.start, text: maskAll(got.text), skipped: got.skipped };
+  }
+  /** A deleted session: its tasks stopped (their processes gone before its worktree is removed), records and logs gone. */
+  async dropSession(sid: string): Promise<void> {
+    const ls = [...this.live.values()].filter((l) => l.rec.sid === sid);
+    for (const l of ls) { l.reason = "session"; l.proc.kill(); }
+    await Promise.race([Promise.all(ls.map((l) => l.done)), Bun.sleep(5000)]);
+    const had = this.recs.some((r) => r.sid === sid);
+    for (const r of this.recs.filter((x) => x.sid === sid)) this.drop(r);
+    if (had) { this.save(); this.onChange(sid); }
+  }
+  /** The server stops: every running task is lost (its sandbox stops right after); no message for them. */
+  close(): void {
+    this.closing = true;
+    const now = Date.now();
+    for (const l of this.live.values()) { clearTimeout(l.idle); if (l.push) clearTimeout(l.push.timer); Object.assign(l.rec, { status: "lost" as BgStatus, code: null, endedAt: now, bytes: l.log.end, told: true }); l.log.close(); }
+    this.save();
+  }
+  /** The tool's side (src/background.ts createBackgroundTool). */
+  toolDeps(): BackgroundToolDeps {
+    const sidOf = (cid: string) => String(Number(cid));
+    return {
+      start: (cid, command, notify) => this.start(cid, command, notify),
+      read: async (cid, id) => this.read(sidOf(cid), id),
+      list: async (cid) => this.of(sidOf(cid)),
+      stop: (cid, id) => this.stop(sidOf(cid), id),
+    };
+  }
+}
+const validLimit = (n: unknown): n is number => Number.isSafeInteger(n) && (n as number) >= 1 && (n as number) <= MAX_BG_LIMIT;
+
+/** The tasks and the tool's side, made before the agent (openAgent's `background`). */
+export function backgroundService(deps: BackgroundDeps) {
+  const tasks = new BackgroundTasks(deps);
+  onSessionDeleted((cid) => tasks.dropSession(String(Number(cid))));
+  return { tasks, tool: tasks.toolDeps(), close: () => tasks.close() };
+}
+
+export type BackgroundRouteDeps = {
+  route: RouteFn; sessionRoute: SessionRouteFn; json: Json; log: Log; tasks: BackgroundTasks;
+  registerState: RegisterStateFn; refreshState: RefreshStateFn;
+  /** To every open stream; to the open streams of one session. */
+  notify: (data: string, ev: string) => void; notifySession: (sid: string, data: string, ev: string) => void;
+};
+
+export function registerBackgroundRoutes({ route, sessionRoute, json, log, tasks, registerState, refreshState, notify, notifySession }: BackgroundRouteDeps): void {
+  const views = (sid: string) => tasks.of(sid).reverse().map((r) => tasks.view(r));
+  registerState("background", {
+    order: 63, hub: true,
+    load: async (conv) => {
+      const sid = String(conv.id), list = views(sid);
+      return list.length ? { background: { running: tasks.running(sid).length, limit: tasks.limit, tasks: list } } : {};
+    },
+  });
+  const counts = new Map<string, number>();
+  tasks.onChange = (sid) => {
+    refreshState(sid, "background").catch(() => {});
+    const n = tasks.running(sid).length;
+    if ((counts.get(sid) ?? 0) === n) return;
+    if (n) counts.set(sid, n); else counts.delete(sid);
+    notify(JSON.stringify({ id: sid, running: n }), "background");
+  };
+  tasks.onOutput = (sid, id, from, to, text) => notifySession(sid, JSON.stringify({ id: sid, task: id, from, to, text: maskAll(text) }), "bg-output");
+
+  sessionRoute("background", { sub: /^(?:stop|bg[a-z0-9]{1,20})$/ }, async ({ req, url, smallJson, conv, id, sub }) => {
+    const sid = String(conv.id);
+    if (req.method === "GET") {
+      if (sub === undefined) return json(200, { enabled: tasks.enabled(), limit: tasks.limit, tasks: views(sid) });
+      if (sub === "stop") return;
+      const r = tasks.find(sid, sub);
+      if (!r) return json(404, { error: "no such background task", code: "no_such_task" });
+      const f = url.searchParams.get("from");
+      if (f !== null && !/^\d{1,15}$/.test(f)) return json(400, { error: "from is a byte offset", code: "bad_background" });
+      return json(200, { task: tasks.view(r), ...tasks.output(r, f === null ? undefined : Number(f)) });
+    }
+    if (req.method !== "POST" || sub !== "stop") return;
+    const { body, error } = await smallJson(1024);
+    if (error) return error;
+    const want = body !== null && typeof body === "object" && !Array.isArray(body) ? body.id : undefined;
+    if (typeof want !== "string" || !TASK_ID.test(want)) return json(400, { error: "id is a background task's id", code: "bad_background" });
+    if (!tasks.find(sid, want)) return json(404, { error: "no such background task", code: "no_such_task" });
+    log(`session ${id} background task ${want}: a person's stop`);
+    const r = await tasks.stop(sid, want);
+    return json(200, { ok: true, task: r ? tasks.view(r) : null });
+  });
+
+  route("/api/background", {}, async ({ req, smallJson }) => {
+    if (req.method === "GET") {
+      const running = tasks.running().sort((a, b) => a.startedAt - b.startedAt).map((r) => ({ sessionId: r.sid, ...tasks.view(r) }));
+      return json(200, { enabled: tasks.enabled(), limit: tasks.limit, running });
+    }
+    if (req.method !== "POST") return json(405, { error: "method not allowed" });
+    const { body, error } = await smallJson(256);
+    if (error) return error;
+    const n = body?.limit;
+    if (!validLimit(n)) return json(400, { error: `limit is a whole number from 1 to ${MAX_BG_LIMIT}`, code: "bad_background_limit", params: { max: MAX_BG_LIMIT } });
+    tasks.setLimit(n);
+    log(`background: up to ${n} running tasks per session`);
+    return json(200, { ok: true, limit: n });
+  });
+  // messages a restart kept from being sent go now (the agent is up: this runs after openAgent)
+  setTimeout(() => tasks.resume(), 0);
+}
