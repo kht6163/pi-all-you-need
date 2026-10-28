@@ -12,6 +12,7 @@
     bad_design_name: "design.err.badName", not_a_frame: "design.err.notFrame", secret_in_file: "design.err.secret",
     bad_target: "design.err.badTarget", bad_comment: "design.err.badComment", no_such_comment: "design.err.noComment",
     gate_failed: "design.err.gateFailed", restore_unavailable: "design.err.restoreUnavailable",
+    bad_edit: "design.err.badEdit", edit_conflict: "design.err.editConflict", edit_unavailable: "design.err.editUnavailable",
   });
   api.registerCommand({ name: "design-open", args: true, session: true }); // its runner: App.command("design-open", …) in app.d/design.js
 

@@ -5,6 +5,7 @@
 // locale. The browser flows: tests/e2e.d/design.ts (desktop) and design-phone.ts (390 px).
 // Run: bun test tests/ui-design.test.ts
 import { describe, expect, test } from "bun:test";
+import { DESIGN_INSPECTOR } from "../src/design/inspector.ts";
 import { I18N_LOCALES } from "../src/static.ts";
 import { appSource, commandRegs, cssSource, fnBody, hookFns, hooks, loadLib, overlayRegs, publicSource, sseRegs, withLocale } from "./helpers/source.ts";
 
@@ -185,6 +186,26 @@ describe("the fragment (app.d/design.js)", () => {
     expect(fnBody(app, "dsnCompareOff")).toContain('backStack.close("design-compare");');
     expect(fnBody(app, "dsnRestore")).toContain("api(`${designListUrl(sid)}/${encodeURIComponent(d.id)}/restore`, { method: \"POST\", body: JSON.stringify({ version: n }) })");
     expect(fnBody(app, "dsnPidTexts")).toContain('new DOMParser().parseFromString(String(html || ""), "text/html")');
+  });
+
+  test("text edits (Stage 4.0f): Text mode (not for an explainer), edited taken only in it and only of the design's kind, Apply's request, Discard reloads; the inspector's edit mode", () => {
+    expect(frag).toContain('const DESIGN_MODES = ["view", "comment", "edit"];');
+    expect(frag).toContain('const dsnModes = (d) => (d && d.source === "archify" && d.type === "explainer" ? DESIGN_MODES.filter((k) => k !== "edit") : DESIGN_MODES);');
+    const from = fnBody(app, "dsnFromPage");
+    expect(from).toContain('if (m.mode !== "edit" || dsn.applying) return;');
+    expect(from).toContain('if (d.source === "archify" ? kind !== "node" && kind !== "edge" : kind !== "pid") return;');
+    expect(from).toContain("if (dsn.edits.size && m.n === null) m.n = v.n;");
+    expect(fnBody(app, "dsnApplyEdits")).toContain('api(`${designListUrl(sid)}/${encodeURIComponent(d.id)}/edit`, { method: "POST", body: JSON.stringify({ version: v.n, edits: [...dsn.edits.values()] }) })');
+    expect(fnBody(app, "dsnDiscardEdits")).toContain('dsn.frameKey = "";');
+    // a new frame starts with no edits (another version, another design, a discard)
+    expect(fnBody(app, "dsnRender")).toContain("dsn.edits = new Map();");
+    const ins = DESIGN_INSPECTOR;
+    expect(ins).toContain('d.mode==="edit"');
+    expect(ins).toContain('setAttribute("contenteditable","plaintext-only")');
+    expect(ins).toContain('say({type:"piayn-design-edited",');
+    expect(ins).toContain("replace(/\\s+/g,");
+    expect(ins).not.toContain("/s+/");
+    expect(() => new Function(ins)).not.toThrow();
   });
 
   test("the viewer's hook: emitted at the end of renderFileViewer with the view (null on an error) and the head", () => {

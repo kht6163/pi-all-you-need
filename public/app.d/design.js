@@ -19,7 +19,8 @@
 // pill opens it again where it was. Not a page (the route stays #<id>).
 // Registrations (the 4.0a allocation table): state 181, sessionOpen 181, sessionClose 181, sessionForget 61, relocalize
 // 281, sessionMenu 81, launcher 81, toolCard 49, deleteConfirm 32, fileViewer 11, SSE extensions 161 / open 171, overlay
-// design (login 91).
+// design (login 91); Stage 4.0c submit 61; 4.0d overlay design-compare (login 92). Stage 4.0f's Text mode draws in these
+// (the edit bar is part of dsnRender: state 181 and relocalize 281 draw it).
 const { DESIGN_SPLIT, checkDesignMessage, designPins, designPinMsg, designTargetLabel, designSendText, designSizeKeys, designSizeChoice, designSplit, designSplitAt, designSplitKey, designFit, designPageUrl, designListUrl, designFind, designNewest, designArchifyName, designTime, designVersionLine, designOptions, designCheck, designOrigin, designTextDiff, designLabelDiff, DESIGN_NAME_RE } = window.PiaynLib;
 /** Per session: { open, did, n (a version, or null: the newest), want ({design} | {name} to find in the next list) }. */
 const dsnMem = new Map();
@@ -149,7 +150,7 @@ function dsnShow(sid) {
   if (dsn && !again) dsnClose(false);
   if (!again) {
     App.closeOverlays("open:overlay");
-    dsn = { sid, list: null, error: "", loading: true, seq: 0, cseq: 0, rev: undefined, frameKey: "", comments: null, draft: null, editing: null, port: null, ready: null, navigated: false, quiet: false, quietTimer: 0 };
+    dsn = { sid, list: null, error: "", loading: true, seq: 0, cseq: 0, rev: undefined, frameKey: "", comments: null, draft: null, editing: null, port: null, ready: null, navigated: false, quiet: false, quietTimer: 0, edits: new Map(), applying: false };
     box.hidden = false;
     $("design-grip").hidden = false;
     document.querySelector(".main").classList.add("dsn-open");
@@ -220,9 +221,13 @@ function dsnSkeleton(box) {
   board.id = "dsn-board";
   const strip = el("div", "dsn-versions");
   strip.setAttribute("role", "toolbar");
+  const edits = el("div", "dsn-edits");
+  edits.id = "dsn-edits";
+  edits.setAttribute("role", "status");
+  edits.hidden = true;
   stage.append(off, board, side);
-  box.replaceChildren(top, tool, stage, strip);
-  box.__sk = { top, tool, stage, board, side, off, strip };
+  box.replaceChildren(top, tool, edits, stage, strip);
+  box.__sk = { top, tool, stage, board, side, off, strip, edits };
   return box.__sk;
 }
 /** Draws the canvas (the frame is kept while its page stays the same). */
@@ -249,7 +254,8 @@ function dsnRender() {
   if (list.length) tool.push(mcpSelect({ key: "dsn-pick", label: "", name: t("design.pick"), options: designOptions(list), value: d ? d.id : undefined, onPick: (id) => { m.did = id; m.n = null; m.want = null; dsn.draft = null; dsnRender(); dsnLoadComments(); } }));
   const keys = designSizeKeys(mobile.matches);
   tool.push(uiSeg("dsn-size", t("design.size"), keys.map((k) => [k, t(`design.size.${k}`)]), dsnSize(), (k) => { dsnWrite(dsnSizeKey(), k); dsnRender(); }, !d));
-  tool.push(uiSeg("dsn-mode", t("design.mode"), DESIGN_MODES.map((k) => [k, t(`design.mode.${k}`)]), m.mode, (k) => dsnSetMode(k), !d));
+  if (!dsnModes(d).includes(m.mode)) dsnSetMode("view", true);
+  tool.push(uiSeg("dsn-mode", t("design.mode"), dsnModes(d).map((k) => [k, t(`design.mode.${k}`)]), m.mode, (k) => dsnSetMode(k), !d));
   const chk = v ? designCheck(v) : null;
   if (chk) { const c = el("span", "dsn-chip dsn-check", chk.text); c.dataset.status = chk.status; tool.push(c); }
   tool.push(el("span", "dsn-grow"));
@@ -305,6 +311,8 @@ function dsnRender() {
       dsn.frameKey = key;
       dsn.navigated = false;
       dsn.quiet = false;
+      dsn.edits = new Map();
+      dsn.applying = false;
       const label = el("div", "dsn-label");
       label.id = "dsn-label";
       const note = el("div", "dsn-note");
@@ -326,6 +334,7 @@ function dsnRender() {
   }
   sk.off.hidden = !(dsn.list && dsn.list.on === false && d);
   sk.off.textContent = t("design.offLine");
+  dsnEditBar(sk.edits, d, v);
   // the panel: Comments / Details (a bottom sheet on a phone)
   sk.side.setAttribute("aria-label", t("design.panel"));
   const handle = dsnBtn("dsn-handle", "", "", "sheet", t(m.sheet ? "design.sheetClose" : "design.sheetOpen"));
@@ -377,6 +386,7 @@ function dsnInfo(d, v) {
     [t("design.info.size"), formatBytes(v.size)],
   ];
   if (d.pruned) rows.push([t("design.info.pruned"), String(d.pruned)]);
+  if (!dsnModes(d).includes("edit")) rows.push([t("design.info.text"), t("design.info.noEdit")]);
   const c = dsn && dsn.list && dsn.list.comments && dsn.list.comments[d.id];
   if (c && c.total) rows.push([t("design.info.comments"), t("design.info.commentsOf", { open: c.open, total: c.total })]);
   const dl = el("dl", "dsn-dl");
@@ -442,6 +452,8 @@ function dsnClick(e) {
   else if (act === "restore") dsnRestore(Number(b.dataset.n));
   else if (act === "resolve-sent") dsnResolveSent();
   else if (act === "ask-later") { const { d } = dsnCurrent(); m.asked = d ? designNewest(d) : 0; dsnRender(); }
+  else if (act === "txt-apply") dsnApplyEdits();
+  else if (act === "txt-discard") dsnDiscardEdits();
 }
 
 // ---- the page's bridge (Stage 4.0c; spec §8): on the frame's first load the app makes a MessageChannel and gives the
@@ -449,7 +461,9 @@ function dsnClick(e) {
 // messages), checks every message (lib.d checkDesignMessage) and takes a pick only in comment mode. A second load (the
 // page went elsewhere by itself) gets no port: "the page moved — reload". No ready within 1.5 s: the page's own CSP
 // kept the inspector from running (picking does not work there).
-const DESIGN_MODES = ["view", "comment"];
+const DESIGN_MODES = ["view", "comment", "edit"];
+/** The modes a design offers: an Archify explainer has no Text mode in phase 1 (Q9: comments only; its Details say so). */
+const dsnModes = (d) => (d && d.source === "archify" && d.type === "explainer" ? DESIGN_MODES.filter((k) => k !== "edit") : DESIGN_MODES);
 function dsnPortClose() {
   if (!dsn) return;
   clearTimeout(dsn.quietTimer);
@@ -490,14 +504,82 @@ function dsnFromPage(port, data) {
     dsnRender();
     const x = $("dsn-new-text");
     if (x) x.focus({ preventScroll: true });
+  } else if (msg.type === "piayn-design-edited") {
+    if (m.mode !== "edit" || dsn.applying) return;
+    const { d, v } = dsnCurrent();
+    if (!d || !v || !dsnModes(d).includes("edit")) return;
+    const kind = msg.target.kind;
+    if (d.source === "archify" ? kind !== "node" && kind !== "edge" : kind !== "pid") return;
+    const key = `${kind}:${msg.target.id}`;
+    if (msg.after === msg.before) dsn.edits.delete(key);
+    else if (dsn.edits.has(key) || dsn.edits.size < 50) dsn.edits.set(key, { kind, id: msg.target.id, before: msg.before, after: msg.after });
+    // (the edits belong to the version they were made on: a newer version from Pi does not swap the page under them)
+    if (dsn.edits.size && m.n === null) m.n = v.n;
+    dsnRender();
   }
 }
-function dsnSetMode(k) {
+function dsnSetMode(k, quiet) {
   if (!dsn || !DESIGN_MODES.includes(k)) return;
   const m = dsnMemOf(dsn.sid);
   m.mode = k;
   if (k !== "comment") dsn.draft = null;
   dsnPortSend({ type: "piayn-design-mode", mode: k });
+  if (!quiet) dsnRender();
+}
+
+// ---- text edits (Stage 4.0f; spec §3 F7, §10): Text mode makes the page's editable texts editable in place (the
+// inspector: an HTML design's data-pid elements holding text only, an Archify diagram's node and edge labels, each
+// in a dashed box); each change comes back as an edited message (checked: lib.d checkDesignMessage) and waits in the
+// bar over the page, "N edits · Apply · Discard". Apply: POST …/edit {version, edits} — a new version (origin edit;
+// an Archify diagram is finalized again without the model, a few seconds; a label that does not pass its gates makes
+// no version: the bar says which gate). Discard: the page loaded again as it is. The edits stay on their version (a
+// newer one from Pi does not replace the page under them) and go with another design or version.
+function dsnEditBar(bar, d, v) {
+  const m = dsnMemOf(dsn.sid);
+  const n = dsn.edits ? dsn.edits.size : 0;
+  const show = !!(d && v && !dsn.compare && (n || m.mode === "edit"));
+  bar.hidden = !show;
+  if (!show) { bar.replaceChildren(); return; }
+  const parts = [];
+  if (n) {
+    parts.push(el("span", "dsn-edits-n", t("design.edits", { count: n })));
+    const apply = dsnBtn("btn btn-sm btn-primary dsn-apply", "check", t(dsn.applying ? (d.source === "archify" ? "design.applyingArchify" : "design.applying") : "design.apply"), "txt-apply");
+    const discard = dsnBtn("btn btn-sm btn-outline dsn-discard", "", t("design.discard"), "txt-discard");
+    apply.disabled = discard.disabled = !!dsn.applying;
+    parts.push(apply, discard);
+  } else parts.push(el("span", "dsn-hint", t(d.source === "archify" ? "design.editHintArchify" : "design.editHint")));
+  if (v.n !== designNewest(d)) parts.push(el("span", "dsn-hint", t("design.editOlder", { n: v.n, newest: designNewest(d) })));
+  bar.replaceChildren(...parts);
+}
+async function dsnApplyEdits() {
+  const { d, v } = dsnCurrent();
+  if (!d || !v || !dsn.edits || !dsn.edits.size || dsn.applying) return;
+  const sid = dsn.sid, key = dsn.frameKey;
+  dsn.applying = true;
+  dsnRender();
+  let r;
+  try { r = await api(`${designListUrl(sid)}/${encodeURIComponent(d.id)}/edit`, { method: "POST", body: JSON.stringify({ version: v.n, edits: [...dsn.edits.values()] }) }); }
+  catch (err) {
+    if (dsn && dsn.sid === sid && dsn.frameKey === key) { dsn.applying = false; dsnRender(); }
+    if (!(err.message === "unauthorized" && !err.code)) notice(() => t("design.editFailed", { error: dsnErrorText(err) }));
+    return;
+  }
+  if (!dsn || dsn.sid !== sid) return;
+  dsn.applying = false;
+  if (dsn.edits) dsn.edits.clear();
+  const m = dsnMemOf(sid);
+  m.n = null;
+  m.did = d.id;
+  notice(() => t(r.added === false ? "design.editSame" : "design.editApplied", { v: r.version }), "info");
+  await dsnLoad();
+}
+function dsnDiscardEdits() {
+  if (!dsn || !dsn.edits || dsn.applying) return;
+  dsn.edits.clear();
+  const { d } = dsnCurrent(), m = dsnMemOf(dsn.sid);
+  if (d && m.n === designNewest(d)) m.n = null;
+  // (the page as it is: loaded again)
+  dsn.frameKey = "";
   dsnRender();
 }
 /** The line over the frame: the page moved by itself, or it keeps the bridge from running. */

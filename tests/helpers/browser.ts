@@ -37,8 +37,11 @@ export function findChrome(): string | null {
 }
 
 export type Page = {
-  /** A CDP command on the page; rejects with the protocol error. */
-  send: (method: string, params?: Record<string, unknown>) => Promise<any>;
+  /**
+   * A CDP command on the page; rejects with the protocol error. `sessionId` (Stage 4.0f): a target attached with
+   * Target.attachToTarget {flatten: true} instead, e.g. an out-of-process frame (a sandboxed design page).
+   */
+  send: (method: string, params?: Record<string, unknown>, sessionId?: string) => Promise<any>;
   /** Evaluates `expr` in the page (promises awaited) and returns its value; a thrown exception rejects. */
   eval: <T = any>(expr: string) => Promise<T>;
   /** Polls `expr` every 15 ms until it is truthy; rejects with `what` after `ms`. */
@@ -133,10 +136,10 @@ function connect(ws: WebSocket): Page {
     else if (d.method === "Log.entryAdded" && d.params.entry.level === "error") errors.push(`log (${d.params.entry.source}): ${d.params.entry.text} ${d.params.entry.url || ""}`.trim());
   };
   ws.onclose = () => { for (const p of pending.values()) p.rej(new Error(`${p.method}: devtools connection closed`)); pending.clear(); };
-  const send = (method: string, params: Record<string, unknown> = {}) => new Promise<any>((res, rej) => {
+  const send = (method: string, params: Record<string, unknown> = {}, sessionId?: string) => new Promise<any>((res, rej) => {
     const i = ++id;
     pending.set(i, { res, rej, method });
-    ws.send(JSON.stringify({ id: i, method, params }));
+    ws.send(JSON.stringify({ id: i, method, params, ...(sessionId ? { sessionId } : {}) }));
   });
   const evaluate = async (expr: string) => {
     const r = await send("Runtime.evaluate", { expression: expr, awaitPromise: true, returnByValue: true });

@@ -137,7 +137,7 @@ export default [
         await page.eval(`(() => { window.__dsnPage = 0; window.addEventListener("message", (e) => { if (e.data && e.data.dsnPageClick) window.__dsnPage++; }); })()`);
         await page.eval(`App.design.open({ path: ${JSON.stringify(file)} })`);
         await page.until(`${canvasShown} && ${frame} && dsn && dsn.ready && dsn.ready.pid.includes("hero-title")`, "the canvas with the bridge ready");
-        expect(await page.eval(`[...document.querySelectorAll('#design [data-ui-key^="dsn-mode:"]')].map((b) => b.dataset.value + (b.getAttribute("aria-checked") === "true" ? "*" : ""))`)).toEqual(["view*", "comment"]);
+        expect(await page.eval(`[...document.querySelectorAll('#design [data-ui-key^="dsn-mode:"]')].map((b) => b.dataset.value + (b.getAttribute("aria-checked") === "true" ? "*" : ""))`)).toEqual(["view*", "comment", "edit"]);
         // (the frame settles first: its scale follows the board once the panel and the list are drawn)
         const rectNow = `JSON.stringify(${frame}.getBoundingClientRect())`;
         for (let last = "", end = Date.now() + 5000; Date.now() < end; await Bun.sleep(150)) { const now = await page.eval<string>(rectNow); if (now === last) break; last = now; }

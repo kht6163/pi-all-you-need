@@ -71,6 +71,11 @@
 .cm-new{ border-color:var(--accent); }
 .dsn-foot{ display:flex; flex-direction:column; gap:6px; padding-top:var(--s-2); border-top:1px solid var(--border); }
 .dsn-send{ justify-content:center; }
+/* Text mode's bar: the edits waiting, Apply, Discard (Stage 4.0f) */
+.dsn-edits{ flex:none; display:flex; align-items:center; flex-wrap:wrap; gap:var(--s-2); padding:6px var(--s-3); border-bottom:1px solid var(--border); background:var(--surface-2); font-size:13px; }
+.dsn-edits[hidden]{ display:none; }
+.dsn-edits-n{ font-weight:600; }
+.dsn-edits .dsn-hint{ margin:0; }
 /* the version row, compare and its changes (Stage 4.0d) */
 .dsn-versions{ flex:none; border-top:1px solid var(--border); }
 .dsn-versions[hidden]{ display:none; }

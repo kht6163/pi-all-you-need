@@ -42,7 +42,10 @@
  *   true} -> {comment}; DELETE /comments/<id> (Stage 4.0c). Writes 409 design_off while the switch is off; a comment of
  *   another design or session: 404 no_such_comment.
  * - POST /design/<did>/restore {version} -> {version, added} (Stage 4.0d): see the route.
- * Later Stages add their verbs' subs here (edit: spec §7).
+ * - POST /design/<did>/edit {version, edits: [{kind, id, before, after}] (1–50)} (64 KB) -> {version, added} (Stage 4.0f):
+ *   see the route.
+ * Restore and edit of an Archify diagram share refinalize (one at a time per session: a second while one runs is 409
+ * session_busy).
  * Nothing here imports src/server.ts.
  */
 import { lstatSync } from "node:fs";
@@ -52,7 +55,9 @@ import { ARCHIFY_TYPES, candidateFile, gateWords, runFinalize, writeCandidate, t
 import type { DesignChecker } from "../design/check.ts";
 import { DESIGN_PAGE_HEADERS, withInspector } from "../design/inspector.ts";
 import { DESIGN_EXTENSION, DESIGN_VERSION_BYTES, designId, designNameOk, isViewport, parseDesignId, type Viewport } from "../design/limits.ts";
-import { DesignError, readInside, sha256Of, type CandidateFile, type Design, type DesignStore } from "../design/store.ts";
+import { applyLabelEdits, LABEL_MAX, type LabelEdit } from "../design/archify-edit.ts";
+import { applyTextEdits, type TextEdit } from "../design/html-edit.ts";
+import { DesignError, readInside, sha256Of, type CandidateFile, type Design, type DesignStore, type VersionRead } from "../design/store.ts";
 import { checkTarget } from "../design/target.ts";
 import { containsKnownSecret, maskAll, maskDeep } from "../mask.ts";
 import { sniffImage } from "../upload.ts";
@@ -65,7 +70,7 @@ import type { RegisterStateFn } from "./state.ts";
 registerExtension(DESIGN_EXTENSION, { order: 51, default: false });
 
 /** The trailing segments the design verb takes (Stage 4.0a; 4.0e: check, check/<w>x<h>, <did>/check). */
-export const DESIGN_SUB = /^(?:open|[ha]-[a-z0-9][a-z0-9._-]{0,99}\/v\/[1-9]\d{0,5}\/(?:page|source|check(?:\/(?:390x844|820x1180|1280x800))?)|h-[a-z0-9][a-z0-9._-]{0,99}\/check|[ha]-[a-z0-9][a-z0-9._-]{0,99}\/(?:comments(?:\/[1-9]\d{0,8})?|restore))$/;
+export const DESIGN_SUB = /^(?:open|[ha]-[a-z0-9][a-z0-9._-]{0,99}\/v\/[1-9]\d{0,5}\/(?:page|source|check(?:\/(?:390x844|820x1180|1280x800))?)|h-[a-z0-9][a-z0-9._-]{0,99}\/check|[ha]-[a-z0-9][a-z0-9._-]{0,99}\/(?:comments(?:\/[1-9]\d{0,8})?|restore|edit))$/;
 
 export type DesignRouteDeps = {
   sessionRoute: SessionRouteFn; json: Json; log: Log; codedError: CodedError;
@@ -121,6 +126,28 @@ export function archifyArtifact(folder: string, name: string): { html: string; c
   return { html, ...(type ? { type } : {}) };
 }
 
+/** Edits per request at most, and a text's characters (an Archify label: LABEL_MAX). */
+const EDITS_MAX = 50, EDIT_TEXT_MAX = 2000;
+const EDIT_ID = /^[A-Za-z0-9_.:-]{1,100}$/;
+/** The edit request's edits checked into new objects (kind pid for an HTML design, node / edge for Archify), or why not. */
+export function editsOf(body: any, archify: boolean): (TextEdit | LabelEdit)[] | string {
+  if (body === null || typeof body !== "object" || Array.isArray(body)) return "a JSON object is required";
+  if (!Number.isSafeInteger(body.version) || body.version < 1) return "version is a version number";
+  if (!Array.isArray(body.edits) || !body.edits.length || body.edits.length > EDITS_MAX) return `edits are 1–${EDITS_MAX} edits`;
+  const max = archify ? LABEL_MAX : EDIT_TEXT_MAX, seen = new Set<string>(), out: (TextEdit | LabelEdit)[] = [];
+  const text = (v: unknown) => typeof v === "string" && v.length <= max && !/[\u0000-\u0008\u000b-\u001f\u007f]/.test(v);
+  for (const e of body.edits) {
+    if (!e || typeof e !== "object" || Array.isArray(e)) return "an edit is {kind, id, before, after}";
+    if (archify ? e.kind !== "node" && e.kind !== "edge" : e.kind !== "pid") return archify ? "an Archify edit's kind is node or edge" : "an HTML edit's kind is pid";
+    if (typeof e.id !== "string" || !EDIT_ID.test(e.id)) return "an edit's id is an element's id";
+    if (!text(e.before) || !text(e.after)) return `before and after are texts of at most ${max} characters`;
+    if (seen.has(`${e.kind}:${e.id}`)) return "an element is edited once per request";
+    seen.add(`${e.kind}:${e.id}`);
+    out.push({ kind: e.kind, id: e.id, before: e.before, after: e.after });
+  }
+  return out;
+}
+
 /** A receipt's check mark for a version: pass when every gate it ran passed (skipped ones aside), else fail. */
 const receiptCheck = (gates: Record<string, string>, at: number) => {
   const vals = Object.values(gates);
@@ -158,6 +185,46 @@ export function registerDesignRoutes(deps: DesignRouteDeps): void {
   deps.registerState("design", { order: 61, hub: true, load: async (conv) => { const s = await store.summary(String(conv.id)); return s.count || s.rev ? { design: s } : {}; } });
   onSessionDeleted(async (cid) => { try { await store.removeSession(cid); } catch (e: any) { log(`design folder of session ${cid}: ${maskAll(String(e?.message ?? e))}`); } });
   store.sweep();
+
+  // An Archify version made again from candidate `text` (restore: an older version's; edit: one with changed labels):
+  // written into the session's Archify folder, finalized there (runFinalize: the tool's argv and sandbox, no model);
+  // kept as a new version (origin, from) only when this run's deliver gate passed, the receipt's gates as its check
+  // mark. Otherwise the folder's candidate is put back (Pi's next repair starts from what the picture shows) and the
+  // answer is 422 gate_failed {gate, diagnostic} (the first gate that did not pass, the first diagnostic). One at a
+  // time per session (`refinalizing`): a second is 409 session_busy.
+  const refinalizing = new Set<string>();
+  const refinalize = async (cid: string, v: VersionRead, text: string, origin: "restore" | "edit", from: number): Promise<Response> => {
+    const type = v.design.type && (ARCHIFY_TYPES as readonly string[]).includes(v.design.type) ? v.design.type : undefined;
+    const jail = type && deps.archifyJail ? await deps.archifyJail(cid).catch(() => undefined) : undefined;
+    if (!type || !jail) return json(409, { error: "this version has no candidate to finalize again", code: "restore_unavailable" });
+    if (refinalizing.has(cid)) return json(409, { error: "a finalize of this session is running: try again once it is done", code: "session_busy" });
+    refinalizing.add(cid);
+    try {
+      const name = v.design.name, file = candidateFile(type);
+      const before = readInside(jail.dir, join(jail.dir, name, file), DESIGN_VERSION_BYTES);
+      let quality: "showcase" | "standard" = "showcase";
+      try { if (JSON.parse(text)?.meta?.quality_profile === "standard") quality = "standard"; } catch {}
+      const wrote = await writeCandidate(jail, name, file, text);
+      if (wrote !== undefined) return json(500, { error: `the candidate could not be written: ${wrote}` });
+      const f = await runFinalize(jail, { type, name, quality }).catch(() => undefined);
+      // (only what this run delivered: the deliver gate passed — the folder still holds the last delivered page)
+      const art = f?.artifact && f.gates?.deliver === "pass" ? archifyArtifact(jail.dir, name) : undefined;
+      if (!f || !art) {
+        if (before !== undefined) await writeCandidate(jail, name, file, before);
+        const gates = f ? gateWords(f.gates) : {};
+        const gate = ["validate", "deliver", "check", "browser-check"].find((g) => gates[g] && gates[g] !== "pass" && gates[g] !== "skipped") ?? "finalize";
+        const diag = Array.isArray(f?.receipt?.diagnostics) && f.receipt.diagnostics[0] ? maskAll(JSON.stringify(f.receipt.diagnostics[0])).slice(0, 500) : "";
+        log(`session ${cid} design ${v.design.id}: ${origin} of v${from} did not deliver (${gate})`);
+        return json(422, { error: `finalize did not deliver (${gate})`, code: "gate_failed", params: { gate, diagnostic: diag } });
+      }
+      const gates = gateWords(f.gates);
+      let r: Awaited<ReturnType<DesignStore["addVersion"]>>;
+      try { r = await store.addVersion(cid, { source: "archify", name, origin, from, html: art.html, ...(art.candidate ? { candidate: art.candidate } : {}), type, ...(art.title ? { title: art.title } : {}), receipt: { status: f.status, gates }, check: receiptCheck(gates, Date.now()) }); }
+      catch (e) { if (before !== undefined) await writeCandidate(jail, name, file, before); throw e; } // (not kept, e.g. design_full: the folder as it was)
+      log(`session ${cid} design ${v.design.id}: v${from} ${origin === "edit" ? "edited and finalized" : "finalized again"} ${r.added ? `as v${r.version.n}` : "(already the newest)"} (${f.status})`);
+      return json(200, { version: r.version.n, added: r.added });
+    } finally { refinalizing.delete(cid); }
+  };
 
   sessionRoute("design", { sub: DESIGN_SUB }, async ({ req, smallJson, conv, id, sub, gone }) => {
     const cid = String(Number(conv.id));
@@ -265,29 +332,43 @@ export function registerDesignRoutes(deps: DesignRouteDeps): void {
           log(`session ${id} design ${did}: v${body.version} restored ${r.added ? `as v${r.version.n}` : "(already the newest)"}`);
           return json(200, { version: r.version.n, added: r.added });
         }
-        const type = v.design.type && (ARCHIFY_TYPES as readonly string[]).includes(v.design.type) ? v.design.type : undefined;
-        const jail = deps.archifyJail ? await deps.archifyJail(cid).catch(() => undefined) : undefined;
-        if (!v.candidate || !type || !jail) return json(409, { error: "this version has no candidate to finalize again", code: "restore_unavailable" });
-        const name = v.design.name, file = candidateFile(type);
-        const before = readInside(jail.dir, join(jail.dir, name, file), DESIGN_VERSION_BYTES);
-        let quality: "showcase" | "standard" = "showcase";
-        try { if (JSON.parse(v.candidate.text)?.meta?.quality_profile === "standard") quality = "standard"; } catch {}
-        const wrote = await writeCandidate(jail, name, file, v.candidate.text);
-        if (wrote !== undefined) return json(500, { error: `the candidate could not be written: ${wrote}` });
-        const f = await runFinalize(jail, { type, name, quality }).catch(() => undefined);
-        // (only what this run delivered: the deliver gate passed — the folder still holds the last delivered page)
-        const art = f?.artifact && f.gates?.deliver === "pass" ? archifyArtifact(jail.dir, name) : undefined;
-        if (!f || !art) {
-          if (before !== undefined) await writeCandidate(jail, name, file, before);
-          const gates = f ? gateWords(f.gates) : {};
-          const gate = ["validate", "deliver", "check", "browser-check"].find((g) => gates[g] && gates[g] !== "pass" && gates[g] !== "skipped") ?? "finalize";
-          const diag = Array.isArray(f?.receipt?.diagnostics) && f.receipt.diagnostics[0] ? maskAll(JSON.stringify(f.receipt.diagnostics[0])).slice(0, 500) : "";
-          return json(422, { error: `finalize did not deliver (${gate})`, code: "gate_failed", params: { gate, diagnostic: diag } });
+        if (!v.candidate) return json(409, { error: "this version has no candidate to finalize again", code: "restore_unavailable" });
+        return await refinalize(cid, v, v.candidate.text, "restore", body.version);
+      }
+      // <did>/edit {version, edits: [{kind, id, before, after}]} (Stage 4.0f; spec §10.1, §10.2): a person's text edits of
+      // a version, kept as a new version (origin edit, from that version); no model. An HTML design: kind pid, the
+      // elements' texts changed in a copy of the page (src/design/html-edit.ts applyTextEdits). An Archify diagram: kind
+      // node / edge, the labels changed in the version's candidate (src/design/archify-edit.ts applyLabelEdits) and
+      // finalized again (refinalize: no version unless it delivers, 422 gate_failed). An edit that no longer matches the
+      // page or the candidate (its id gone, the text not `before`, the element not text only): 409 edit_conflict {ids},
+      // nothing applied. An explainer: 409 edit_unavailable (Q9: comments only). 409 session_busy while the session
+      // works (Q4), design_off while the switch is off.
+      if (/^[ha]-[^/]+\/edit$/.test(sub)) {
+        if (req.method !== "POST") return;
+        if (!on()) return json(409, { error: "design mode is turned off in Settings > Extensions", code: "design_off" });
+        const { body, error } = await smallJson(65536);
+        if (error) return error;
+        const did = sub.slice(0, -"/edit".length);
+        const archify = did.startsWith("a-");
+        const edits = editsOf(body, archify);
+        if (typeof edits === "string") return json(400, { error: edits, code: "bad_edit" });
+        // (a known secret is never kept: refused before anything is written, the Archify folder's candidate too)
+        if (edits.some((e) => containsKnownSecret(e.after))) return json(422, { error: "an edit holds a known secret", code: "secret_in_file" });
+        const v = await store.readVersion(cid, did, body.version);
+        if (!v) return json(404, { error: "no such design version", code: "no_such_design" });
+        if (await sessionWorking(conv)) return json(409, { error: "the session is working: apply the edits once it has answered", code: "session_busy" });
+        if (!archify) {
+          const r = applyTextEdits(v.html, edits as TextEdit[]);
+          if ("conflict" in r) return json(409, { error: "the page changed under these edits", code: "edit_conflict", params: { ids: r.conflict } });
+          const a = await store.addVersion(cid, { source: "html", name: v.design.name, origin: "edit", from: body.version, html: r.html });
+          log(`session ${id} design ${did}: v${body.version} edited (${edits.length} ${edits.length === 1 ? "text" : "texts"}) ${a.added ? `as v${a.version.n}` : "(the same page as the newest)"}`);
+          return json(200, { version: a.version.n, added: a.added });
         }
-        const gates = gateWords(f.gates);
-        const r = await store.addVersion(cid, { source: "archify", name, origin: "restore", from: body.version, html: art.html, ...(art.candidate ? { candidate: art.candidate } : {}), type, ...(art.title ? { title: art.title } : {}), receipt: { status: f.status, gates }, check: receiptCheck(gates, Date.now()) });
-        log(`session ${id} design ${did}: v${body.version} finalized again ${r.added ? `as v${r.version.n}` : "(already the newest)"} (${f.status})`);
-        return json(200, { version: r.version.n, added: r.added });
+        if (v.design.type === "explainer" || !v.candidate || v.candidate.file !== "candidate.json") return json(409, { error: "this diagram's text is not edited here (an explainer: comments only)", code: "edit_unavailable" });
+        const r = applyLabelEdits(v.candidate.text, v.design.type ?? "", edits as LabelEdit[]);
+        if ("unavailable" in r) return json(409, { error: "this diagram's labels are not edited here", code: "edit_unavailable" });
+        if ("conflict" in r) return json(409, { error: "the diagram changed under these edits", code: "edit_conflict", params: { ids: r.conflict } });
+        return await refinalize(cid, v, r.text, "edit", body.version);
       }
       // <did>/check {version?, viewports?} (Stage 4.0e): an HTML design's version checked again (a person's Check again)
       if (/^h-[^/]+\/check$/.test(sub)) {
