@@ -139,6 +139,30 @@ describe("the design tool over HTTP", () => {
     expect((await c.post(`/api/sessions/${sid}/plan`, { on: false })).status).toBe(200);
   }, 120000);
 
+  test("the design system (Stage 4.2b, D200): action system reads .pi/design/ of the session's folder; a page linking ds/tokens.css gets its CSS when saved", async () => {
+    const none = await call(sid, { action: "system" });
+    expect([none.status, String(none.output)]).toEqual(["done", expect.stringContaining("No design system: .pi/design/tokens.json is not in this session's folder.")]);
+    const linked = GOOD.replace("<style>", '<link rel="stylesheet" href="ds/tokens.css"><style>').replace("color:#111", "color:var(--color-text)");
+    const refused = await call(sid, { action: "save", name: "themed", html: linked });
+    expect([refused.status, String(refused.output)]).toEqual(["error", expect.stringContaining("links ds/tokens.css, but .pi/design/tokens.json is not")]);
+    mkdirSync(join(P, ".pi", "design"), { recursive: true });
+    writeFileSync(join(P, ".pi", "design", "tokens.json"), JSON.stringify({ color: { $type: "color", text: { $value: "#111111" }, bg: { $value: "url(x)" } } }));
+    writeFileSync(join(P, ".pi", "design", "tokens.dark.json"), JSON.stringify({ color: { text: { $value: "#eeeeee" } } }));
+    const sys = await call(sid, { action: "system" });
+    expect(String(sys.output)).toStartWith("Design system (.pi/design/): 1 tokens; modes: default, dark.");
+    expect(String(sys.output)).toContain("- tokens.json color.bg: a color is");
+    expect(String(sys.output)).toContain("- --color-text (color) #111111 [dark: #eeeeee]");
+    const saved = await call(sid, { action: "save", name: "themed", html: linked });
+    expect([saved.status, String(saved.output).split("\n")[0]]).toEqual(["done", expect.stringContaining("ds/tokens.css: the design system's 1 tokens put in (1 errors in the system: call action system).")]);
+    const html = readFileSync(join(folderOf(sid), "html", "themed", "v1.html"), "utf8");
+    expect(html).toContain('<style data-ds="tokens">\n/* piayn design system: .pi/design/ (generated) */\n\n:root {\n  --color-text: #111111;\n}\n\n[data-theme="dark"] {\n  --color-text: #eeeeee;\n}');
+    expect(html).not.toContain("ds/tokens.css");
+    // plan mode: system runs (it changes nothing)
+    expect((await c.post(`/api/sessions/${sid}/plan`, { on: true })).status).toBe(200);
+    expect((await call(sid, { action: "system" })).status).toBe("done");
+    expect((await c.post(`/api/sessions/${sid}/plan`, { on: false })).status).toBe(200);
+  }, 120000);
+
   test("routes: POST <did>/check (off: 409), open {design} marks the session and answers the newest version", async () => {
     const r = await c.post(`/api/sessions/${sid}/design/h-plans/check`, { version: 1, viewports: ["phone"] });
     expect([r.status, r.j.version, r.j.check.status]).toEqual([200, 1, CHROME ? "pass" : "skipped"]);

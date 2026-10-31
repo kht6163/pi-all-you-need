@@ -1,0 +1,75 @@
+# The project's design system
+
+A project can keep its design system in `.pi/design/` of the project folder (pi-pocket's place, so a system made
+there works here). Read it before you design; designs then use its CSS variables instead of their own colors and sizes.
+
+## Read it
+
+`design({action: "system"})` checks the files and answers with the modes, the tokens as CSS variables with their values
+per mode, and every error (a token with an error is left out of the CSS). Read `.pi/design/guidelines.md` too when it
+is there.
+
+## Use it in a design
+
+Put `<link rel="stylesheet" href="ds/tokens.css">` in the page's `<head>` and use the variables:
+`background: var(--color-bg-surface); padding: var(--space-4);`. When you save, the tool puts the compiled CSS in place
+of the link, so the version stays self-contained. A mode is `data-theme="<mode>"` on `<html>` (a mode named `dark` also
+follows the device's dark setting while no `data-theme` is set). Do not copy a token's value into the page: use its
+variable, so a change of the system changes the design.
+
+## Files
+
+- `tokens.json` — the default mode, in W3C Design Tokens (DTCG) format: nested groups; a token is an object with
+  `$value`; `$type` on the token or on a group above it; `$description`; a value can be a reference to another token,
+  `"{color.blue.500}"` (the whole value). The variable's name is the path joined by `-`: `color.bg.surface` is
+  `--color-bg-surface`.
+- `tokens.<mode>.json` — another mode (`dark`, `high-contrast`, a brand): only the tokens whose value differs, each one
+  already in `tokens.json` with the same type. At most 8 modes.
+- `guidelines.md` — how to use the system, in words.
+
+Types and values:
+
+| `$type` | `$value` |
+| --- | --- |
+| `color` | `#1a73e8`, `#1a73e8cc`, `rgb()`, `hsl()`, `oklch()`, `lab()`, `color()`, a color name |
+| `dimension` | `16px`, `1.5rem`, `50%`, or `{ "value": 16, "unit": "px" }` |
+| `number` | `1.5` |
+| `fontFamily` | `"Inter"` or `["Inter", "system-ui", "sans-serif"]` |
+| `fontWeight` | `400`, `"bold"` |
+| `duration` | `"200ms"` or `{ "value": 200, "unit": "ms" }` |
+| `cubicBezier` | `[0.2, 0, 0, 1]` or `"ease-out"` |
+| `shadow` | `{ "color": "#0003", "offsetX": "0", "offsetY": "2px", "blur": "8px", "spread": "0" }` or a list of layers |
+
+Other types (`typography`, `border`, `gradient`, …) are left out with a warning: write their parts as tokens of the
+types above. Values that would load anything (`url()`, `image-set()`) or break the CSS are errors.
+
+Tiers that work well: primitives (`color.blue.500`, `space.4`), roles that refer to them (`color.bg.surface`,
+`color.text.default`, `color.border.subtle`), and component tokens that refer to roles (`button.bg`). A mode then
+changes the roles, and everything built on them follows.
+
+Contrast: a color token can declare the color it sits on; every mode is checked.
+
+```json
+{
+  "color": {
+    "$type": "color",
+    "blue": { "500": { "$value": "#1a73e8" } },
+    "bg": { "surface": { "$value": "#ffffff" } },
+    "text": {
+      "default": {
+        "$value": "#1f2328",
+        "$extensions": { "piayn": { "contrast": { "on": "{color.bg.surface}", "min": 4.5 } } }
+      }
+    }
+  },
+  "space": { "$type": "dimension", "2": { "$value": "8px" }, "4": { "$value": "16px" } }
+}
+```
+
+`"exempt": "disabled"` (or `"decorative"`) marks a pair that may stay below its minimum.
+
+## Make or change one
+
+Write the files with your file tools (they belong to the project), then call `design({action: "system"})` until it
+reports no errors. When the project has styles but no system, start the system from them: the colors, type sizes,
+spacing and radii its CSS already uses, as primitives and roles.

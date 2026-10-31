@@ -46,6 +46,9 @@
  *   see the route.
  * Restore and edit of an Archify diagram share refinalize (one at a time per session: a second while one runs is 409
  * session_busy).
+ * - GET  /design/system -> {system: null | DesignSystem} (Stage 4.2b, D200; src/design/system.ts: modes, tokens with
+ *   their CSS per mode, errors, warnings, the compiled css, guidelines; display-masked): .pi/design/ of the session's
+ *   folder read through its backend (confined to the project root by real path). Also while the switch is off.
  * Nothing here imports src/server.ts.
  */
 import { lstatSync } from "node:fs";
@@ -58,6 +61,7 @@ import { DESIGN_EXTENSION, DESIGN_VERSION_BYTES, designId, designNameOk, isViewp
 import { applyLabelEdits, LABEL_MAX, type LabelEdit } from "../design/archify-edit.ts";
 import { applyTextEdits, type TextEdit } from "../design/html-edit.ts";
 import { DesignError, readInside, sha256Of, type CandidateFile, type Design, type DesignStore, type VersionRead } from "../design/store.ts";
+import { loadSystem, SYSTEM_DIR, type SystemFs } from "../design/system.ts";
 import { checkTarget } from "../design/target.ts";
 import { containsKnownSecret, maskAll, maskDeep } from "../mask.ts";
 import { sniffImage } from "../upload.ts";
@@ -70,7 +74,7 @@ import type { RegisterStateFn } from "./state.ts";
 registerExtension(DESIGN_EXTENSION, { order: 51, default: false });
 
 /** The trailing segments the design verb takes (Stage 4.0a; 4.0e: check, check/<w>x<h>, <did>/check). */
-export const DESIGN_SUB = /^(?:open|[ha]-[a-z0-9][a-z0-9._-]{0,99}\/v\/[1-9]\d{0,5}\/(?:page|source|check(?:\/(?:390x844|820x1180|1280x800))?)|h-[a-z0-9][a-z0-9._-]{0,99}\/check|[ha]-[a-z0-9][a-z0-9._-]{0,99}\/(?:comments(?:\/[1-9]\d{0,8})?|restore|edit))$/;
+export const DESIGN_SUB = /^(?:open|system|[ha]-[a-z0-9][a-z0-9._-]{0,99}\/v\/[1-9]\d{0,5}\/(?:page|source|check(?:\/(?:390x844|820x1180|1280x800))?)|h-[a-z0-9][a-z0-9._-]{0,99}\/check|[ha]-[a-z0-9][a-z0-9._-]{0,99}\/(?:comments(?:\/[1-9]\d{0,8})?|restore|edit))$/;
 
 export type DesignRouteDeps = {
   sessionRoute: SessionRouteFn; json: Json; log: Log; codedError: CodedError;
@@ -87,6 +91,29 @@ export type DesignRouteDeps = {
   /** The session's Archify folder and its sandbox (src/features/archify.ts jail): an Archify version's restore finalizes there (Stage 4.0d). */
   archifyJail?: (cid: string) => Promise<ArchifyJail | undefined>;
 };
+
+/** The design system's files of a session's folder through its backend (view.ts's target: confined by real path). */
+export function targetSystemFs(t: ViewTarget): SystemFs {
+  const at = async (name?: string): Promise<string | undefined> => {
+    const loc = await t.sb.locate(t.cwd ? { cwd: t.cwd } : undefined);
+    const P = t.sb.path ?? { join: (...a: string[]) => a.join("/") };
+    try { return await loc.safe(P.join(loc.cwdReal, SYSTEM_DIR, ...(name ? [name] : []))); } catch { return undefined; }
+  };
+  return {
+    async read(name) {
+      const p = await at(name).catch(() => undefined);
+      if (!p) return undefined;
+      const r: any = await t.sb.fs.call("readTextFile", [p]).catch(() => undefined);
+      return r?.ok && typeof r.value === "string" ? r.value : undefined;
+    },
+    async list() {
+      const p = await at().catch(() => undefined);
+      if (!p) return undefined;
+      const r: any = await t.sb.fs.call("listDir", [p]).catch(() => undefined);
+      return r?.ok && Array.isArray(r.value) ? r.value.filter((e: any) => e?.kind === "file").map((e: any) => String(e?.name ?? "")) : undefined;
+    },
+  };
+}
 
 /** What the list shows of a design (a version's ids stay on the server). */
 const designView = (d: Design) => ({
@@ -238,6 +265,12 @@ export function registerDesignRoutes(deps: DesignRouteDeps): void {
           if (!c.resolved) s.open++;
         }
         return json(200, maskDeep({ designs: designs.map(designView), comments, on: on() }));
+      }
+      // (Stage 4.2b, D200) the project's design system: .pi/design/ of the session's folder through its backend
+      if (sub === "system") {
+        if (req.method !== "GET") return;
+        const sys = await loadSystem(targetSystemFs(await deps.viewTarget(conv)));
+        return json(200, maskDeep({ system: sys ?? null }));
       }
       if (sub === "open") {
         if (req.method !== "POST") return;

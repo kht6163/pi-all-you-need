@@ -153,4 +153,19 @@ describe("design routes", () => {
     expect(existsSync(dir)).toBe(false);
     expect(s.log()).toContain(`design folder of session ${id} removed (session deleted)`);
   }, 60000);
+  test("GET /design/system (Stage 4.2b, D200): null without .pi/design/tokens.json; the system of the project's folder, masked; a link out of the project is not followed", async () => {
+    const id = await newSession();
+    expect((await c.get(`/api/sessions/${id}/design/system`)).j).toEqual({ system: null });
+    const dir = join(P, ".pi", "design");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "tokens.json"), JSON.stringify({ color: { $type: "color", ink: { $value: "#111", $description: `the ${SECRET} one` } } }));
+    writeFileSync(join(dir, "tokens.dark.json"), JSON.stringify({ color: { ink: { $value: "#eee" } } }));
+    writeFileSync(join(OUT, "tokens.night.json"), JSON.stringify({ color: { ink: { $value: "#000" } } }));
+    symlinkSync(join(OUT, "tokens.night.json"), join(dir, "tokens.night.json"));
+    const r = (await c.get(`/api/sessions/${id}/design/system`)).j.system;
+    expect([r.modes, r.tokens.map((t: any) => [t.cssVar, t.modes.default.css, t.modes.dark.css]), r.errors]).toEqual([["default", "dark"], [["--color-ink", "#111", "#eee"]], []]);
+    expect(JSON.stringify(r)).not.toContain(SECRET);
+    expect(r.css).toContain("--color-ink: #111;");
+    expect((await c.post(`/api/sessions/${id}/design/system`, {})).status).toBe(405);
+  }, 60000);
 });
