@@ -340,6 +340,11 @@
     "queue.moveChanging": "队列一直在变化，请重试",
     "queue.moveNotMovable": "报告不能作为中断发送",
     "queue.moveBad": "这条消息不能这样移动",
+    "queue.edit": "编辑", // SHORT
+    "queue.editTitle": "从队列中取出，连同附件放回输入框以便修改",
+    "queue.editFailed": "无法取回：{error}",
+    "queue.editNotEditable": "只能编辑你自己输入的消息",
+    "queue.editMasked": "其中有被隐藏（[REDACTED]）的部分，无法放回输入框：请取消发送后重新输入",
     "code.copy": "复制", // SHORT
     "code.copyLabel": "复制代码",
     "code.copied": "已复制", // SHORT

@@ -361,6 +361,11 @@
     "queue.moveChanging": "대기열이 계속 바뀌고 있어요. 다시 해 보세요",
     "queue.moveNotMovable": "보고는 중단으로 보낼 수 없어요",
     "queue.moveBad": "이 메시지는 그렇게 옮길 수 없어요",
+    "queue.edit": "수정", // SHORT
+    "queue.editTitle": "대기열에서 빼서 첨부와 함께 입력창으로 되돌려 고칩니다",
+    "queue.editFailed": "되돌리지 못했습니다: {error}",
+    "queue.editNotEditable": "직접 입력한 메시지만 수정할 수 있습니다",
+    "queue.editMasked": "가려진([REDACTED]) 부분이 있어 입력창으로 되돌릴 수 없습니다. 보내기를 취소하고 다시 입력하세요",
     "code.copy": "복사", // SHORT
     "code.copyLabel": "코드 복사",
     "code.copied": "복사됨", // SHORT

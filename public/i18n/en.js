@@ -339,6 +339,11 @@
     "queue.moveChanging": "The queue keeps changing; try again",
     "queue.moveNotMovable": "Reports cannot be sent as an Interrupt",
     "queue.moveBad": "This message cannot be moved that way",
+    "queue.edit": "Edit", // SHORT
+    "queue.editTitle": "Take it out of the queue and back into the message box, with its files, to change it",
+    "queue.editFailed": "Could not take it back: {error}",
+    "queue.editNotEditable": "Only messages you typed can be edited",
+    "queue.editMasked": "It holds hidden ([REDACTED]) parts, so it cannot come back to the box: cancel it and type it again",
     "code.copy": "Copy", // SHORT
     "code.copyLabel": "Copy code",
     "code.copied": "Copied", // SHORT

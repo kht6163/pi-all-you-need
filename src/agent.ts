@@ -3022,6 +3022,36 @@ export async function withdrawQueued(conv: any, id?: number): Promise<number> {
   }, context);
 }
 
+/** What editQueued gives back: the message's words and its attached files (this session's uploads). */
+export type EditedQueued = { text: string; attachments: { name: string; display: string; size: number; mime: string; image: boolean }[] };
+/**
+ * Take a queued (not yet placed) message back to edit it (Stage 4.1g, D195; after pi-pocket (MIT) 0.27.0 #194 9a2ac92):
+ * in ONE commit it leaves the queue as withdrawQueued does (settled unanswered/aborted, its inbox item removed) and its
+ * words and attachments come back for the composer: what was typed (a template / skill: the typed "/name ...", not its
+ * expansion; a scheduled or PiP message: without the prefix the model got). Nothing changes when it cannot come back:
+ * "gone" (placed, withdrawn, another session's id, or a queued write), "not_editable" (not a person's message: a report
+ * batch or another entry kind; an attachment from another session's uploads), "masked" (its words hold a part the
+ * display masks: the box would get [REDACTED] in place of the real value, the same rule as resendText's text_masked).
+ */
+export async function editQueued(conv: any, id: number): Promise<EditedQueued | "gone" | "not_editable" | "masked"> {
+  return conv.commit(async (tx: any) => {
+    const items = (await tx.doc(InboxDoc, conv.id)).items;
+    const i = items.findIndex((it: any) => Number(it.id) === id && it.mode !== "write");
+    if (i < 0) return "gone";
+    const it = items[i], kind = it.entry?.kind;
+    if (kind !== undefined && kind !== ATTACH_ENTRY_KIND) return "not_editable";
+    const item: any = userItem(it.entry?.model?.[0]?.content ?? it.content, it.entry);
+    const text = String(item.command?.typed ?? item.text ?? "");
+    const own = String(conv.id);
+    const atts = (Array.isArray(item.attachments) ? item.attachments : []) as any[];
+    if (atts.some((a) => !a.name || (a.owner !== undefined && a.owner !== own))) return "not_editable";
+    if (maskAll(text) !== text) return "masked";
+    tx.settleSubmission(it.id, { status: "unanswered", reason: "aborted" });
+    items.splice(i, 1);
+    return { text, attachments: atts.map((a) => ({ name: a.name, display: a.display || a.name, size: a.size, mime: a.mime, image: a.image === true })) };
+  }, context);
+}
+
 /** The goal hook's next message (goalYield): one text part, never a typed message's plain string. */
 const isGoalContinue = (content: any) => Array.isArray(content) && content.length === 1 && content[0]?.type === "text" && typeof content[0].text === "string";
 const textOf = (content: any) => typeof content === "string" ? content

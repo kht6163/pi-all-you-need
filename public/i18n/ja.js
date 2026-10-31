@@ -339,6 +339,11 @@
     "queue.moveChanging": "キューが変わり続けています。もう一度お試しください",
     "queue.moveNotMovable": "報告は中断として送れません",
     "queue.moveBad": "このメッセージはその方法では移動できません",
+    "queue.edit": "編集", // SHORT
+    "queue.editTitle": "キューから取り出し、添付ファイルと一緒に入力欄に戻して直します",
+    "queue.editFailed": "戻せませんでした: {error}",
+    "queue.editNotEditable": "自分で入力したメッセージだけ編集できます",
+    "queue.editMasked": "隠された([REDACTED])部分があるため入力欄に戻せません。送信を取り消して入力し直してください",
     "code.copy": "コピー", // SHORT
     "code.copyLabel": "コードをコピー",
     "code.copied": "コピー済み", // SHORT

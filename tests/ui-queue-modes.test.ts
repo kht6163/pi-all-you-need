@@ -44,3 +44,31 @@ describe("a queued message's row (Stage 3.8c)", () => {
     expect(libSource()).toContain('queue_already_sent: "queue.moveGone", queue_changing: "queue.moveChanging", queue_not_movable: "queue.moveNotMovable", bad_queue_move: "queue.moveBad",');
   });
 });
+
+describe("Edit a queued message (Stage 4.1g, D195)", () => {
+  const app = appSource();
+  test("Edit leads the row; takeQueued posts mode edit, one request at a time, and puts the answer in the composer", () => {
+    const row = fnBody(app, "queuedActions");
+    expect(row).toContain('const ed = el("button", "q-act q-edit", t("queue.edit"));');
+    expect(row).toContain("row.append(ed, mv, it);");
+    expect(fnBody(app, "queuedAct")).toContain('if (to === "edit") { disarmQueued(); takeQueued(id); return; }');
+    const take = fnBody(app, "takeQueued");
+    expect(take).toContain("if (qMoving.has(id) || !current) return;");
+    expect(take).toContain('body: JSON.stringify({ mode: "edit" })');
+    expect(take).toContain("putInComposer(sid, { text: r.text, attachments: r.attachments });");
+  });
+  test("putInComposer: the words above the typed draft (a recall gives way), the caret after them; files as done chips, a name once, MAX_ATTACH; another session: its parked text and draft", () => {
+    const put = fnBody(app, "putInComposer");
+    expect(put).toContain("const join = (old) => (words && old ? `${words}\\n${old}` : words || old);");
+    expect(put).toContain("const base = composerDraft();");
+    expect(put).toContain("browsing = null;");
+    expect(put).toContain("text.setSelectionRange(words.length, words.length);");
+    expect(put).toContain('status: "done", progress: 1, name: a.name, image: a.image === true');
+    expect(put).toContain("list.some((b) => b.name === a.name)");
+    expect(put).toContain("if (list.length >= MAX_ATTACH)");
+    expect(put).toContain("writeDraft(store(), sid, v);");
+  });
+  test("its error codes have texts", () => {
+    expect(libSource()).toContain('queue_not_editable: "queue.editNotEditable", queue_text_masked: "queue.editMasked",');
+  });
+});

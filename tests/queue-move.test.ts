@@ -85,6 +85,37 @@ describe("POST /queue/<id>", () => {
   }, 30_000);
 });
 
+describe("POST /queue/<id> {mode: \"edit\"} (Stage 4.1g, D195)", () => {
+  test("gives back the words and files and leaves the queue in one go; a message gone or a report 409; a masked one stays queued", async () => {
+    const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    const id = await newSession();
+    expect((await c.post(`/api/sessions/${id}/uploads`, { name: "shot.png", data: PNG })).status).toBe(201);
+    await send(id, "STUB_LONG:300");
+    await until(id, streaming, "the run streams");
+    const a = await send(id, "first words", "followUp");
+    const r0 = await c.post(`/api/sessions/${id}/messages`, { text: "with a file", whenBusy: "followUp", requestId: `rq-${id}-file`, attachments: [{ name: "shot.png", display: "shot.png" }] });
+    expect(r0.status).toBe(202);
+    const b = String(r0.j.id);
+    const secret = `ghp_${"A1b2C3d4E5".repeat(4)}`;
+    const m = await send(id, `use ${secret} here`, "followUp");
+    const e1 = await move(id, a, "edit");
+    expect([e1.status, e1.j]).toEqual([200, { text: "first words", attachments: [] }]);
+    const e2 = await move(id, b, "edit");
+    expect(e2.status).toBe(200);
+    expect(e2.j.text).toBe("with a file");
+    expect(e2.j.attachments).toEqual([{ name: "shot.png", display: "shot.png", size: expect.any(Number), mime: "image/png", image: true }]);
+    const e3 = await move(id, m, "edit");
+    expect([e3.status, e3.j.code]).toEqual([409, "queue_text_masked"]);
+    expect(queued(await state(id)).length).toBe(1); // the masked one is still queued, the others left
+    const gone = await move(id, a, "edit");
+    expect([gone.status, gone.j.code]).toEqual([409, "queue_already_sent"]);
+    expect((await move(id, "99999", "edit")).j.code).toBe("queue_already_sent");
+    await c.post(`/api/sessions/${id}/abort`, {});
+    const st = await until(id, (x) => !x.busy, "stopped");
+    expect(placed(st)).toEqual(["STUB_LONG:300"]); // none of them was sent
+  }, 30_000);
+});
+
 describe("the interrupt task (in-process)", () => {
   test("its rerun (what a restart does) sends each message once and stops a later run no more", async () => {
     process.env.PIAYN_STUB_TPS = "20";

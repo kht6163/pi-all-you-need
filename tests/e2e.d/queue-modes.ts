@@ -1,6 +1,7 @@
 // Stage 3.8b (D145): the queue bar's Interrupt. Only while the agent works; chosen, it is pressed (red) and the
 // composer says so; a message sent with it stops the long answer at once and is answered; then the bar is back on the
-// remembered mode (never saved as it). An unused Interrupt goes back when the agent stops.
+// remembered mode (never saved as it). An unused Interrupt goes back when the agent stops. Stage 4.1g (D195): Edit
+// takes a queued message (and its file) back into the composer.
 import { expect } from "bun:test";
 import { freshSession, postFromPage, submit, tr, type E2EStep } from "../helpers/e2e.ts";
 
@@ -72,6 +73,37 @@ export default [
       await page.until(`!busy && [...document.querySelectorAll("#col .msg-assistant")].some((n) => n.textContent.includes("stub reply: m1"))`, "m2 then m1 answered", 20_000);
       const users = await page.eval<string[]>(`[...document.querySelectorAll("#col .msg-user:not(.queued) .bubble")].map((b) => b.textContent)`);
       expect(users.slice(-3)).toEqual(["STUB_LONG:3000", "m2", "m1"]);
+      expect(page.errors).toEqual([]);
+    },
+  },
+  {
+    name: "queue-modes (Stage 4.1g): Edit takes a queued message with its file back into the composer, above what is typed",
+    timeout: 30_000,
+    async run(ctx) {
+      const { page } = ctx;
+      const sid = await freshSession(ctx);
+      const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+      expect(await postFromPage(page, `/api/sessions/${sid}/uploads`, { name: "shot.png", data: PNG })).toBe(201);
+      await submit(page, "STUB_LONG:3000");
+      await page.until(`busy`, "working");
+      expect(await postFromPage(page, `/api/sessions/${sid}/messages`, { text: "fix the title", whenBusy: "followUp", requestId: `e2e-${sid}-edit`, attachments: [{ name: "shot.png", display: "shot.png" }] })).toBe(202);
+      const Q = `[...document.querySelectorAll("#col .msg-user.queued")].find((n) => n.querySelector(".bubble") && n.querySelector(".bubble").textContent === "fix the title")`;
+      await page.until(Q, "queued");
+      await page.eval(`(() => { const x = document.getElementById("text"); x.value = "typed meanwhile"; x.dispatchEvent(new Event("input")); })()`);
+      await page.eval(`${Q}.querySelector(".q-more").click()`);
+      await page.until(`${Q}.querySelector(".q-actions .q-edit")`, "the row with Edit");
+      expect(await page.eval<string>(`${Q}.querySelector(".q-actions").firstElementChild.textContent`)).toBe(await tr(page, "queue.edit")); // first
+      await page.eval(`${Q}.querySelector(".q-edit").click()`);
+      await page.until(`!(${Q}) && document.getElementById("text").value === "fix the title\\ntyped meanwhile"`, "out of the queue, the words above the typed text");
+      const chips = await page.eval<string[]>(`[...document.querySelectorAll("#attachments .att-chip")].map((li) => li.dataset.status + ":" + li.querySelector(".att-name").textContent + ":" + !!li.querySelector("img.att-thumb"))`);
+      expect(chips).toEqual(["done:shot.png:true"]);
+      expect(await page.eval<number[]>(`(() => { const x = document.getElementById("text"); return [x.selectionStart, x.selectionEnd, document.activeElement === x ? 1 : 0]; })()`)).toEqual([13, 13, 1]);
+      expect(await page.eval<boolean>(`document.getElementById("send").disabled`)).toBe(false);
+      expect(await postFromPage(page, `/api/sessions/${sid}/abort`, {})).toBe(200);
+      await page.until(`!busy`, "stopped");
+      // sent again as it is now: the file goes with it
+      await page.eval(`document.getElementById("form").requestSubmit()`);
+      await page.until(`[...document.querySelectorAll("#col .msg-user:not(.queued)")].some((n) => n.querySelector(".bubble") && n.querySelector(".bubble").textContent === "fix the title\\ntyped meanwhile" && n.querySelector("img"))`, "sent with its file");
       expect(page.errors).toEqual([]);
     },
   },

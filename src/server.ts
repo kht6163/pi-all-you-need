@@ -6,7 +6,7 @@ import { isIP } from "node:net";
 import { deviceId, ensureDirs, modelsJsonPath, resolvePaths } from "./home.ts";
 import type { CodeMode } from "./codemode.ts";
 import { COMPACTION_FILE, compactionReader } from "./compaction.ts"; // data/compaction.json (Stage 3.9x, D182)
-import { archiveSession, compactOutcome, compactSession, ContextRefused, resetSession, sessionInstructions, setSessionInstructions, context, createSession, deleteSession, deleteSessionLocked, exportSession, getSession, imageInput, listSessions, openAgent, projectSessions, renameSession, sendMessage, sessionModelInfo, sessionProject, sessionOccupied, sessionEdits, noteRevert, setSessionModel, runStartedAt, stoppedTasks, stopSession, summarize, historyItems, toolResultText, toolResultImage, MAX_HISTORY_LIMIT, searchSession, MAX_SEARCH_QUERY, withdrawQueued, clearGoal, forkPoint, forkSession, branchSession, resendPoint, resendText, resendFork, checkSendable, checkModelChoice, forkedFromInfo, isForkAncestor, ForkRefused, attachWorktree, detachWorktree, sessionWorktree, worktreeField, worktreeSharers, sessionFolder, withSessionLock, sessionRow, InputRejected, QueueFull, SessionGone, TitleInvalid, type Agent, type ThinkingLevel } from "./agent.ts";
+import { archiveSession, compactOutcome, compactSession, ContextRefused, resetSession, sessionInstructions, setSessionInstructions, context, createSession, deleteSession, deleteSessionLocked, exportSession, getSession, imageInput, listSessions, openAgent, projectSessions, renameSession, sendMessage, sessionModelInfo, sessionProject, sessionOccupied, sessionEdits, noteRevert, setSessionModel, runStartedAt, stoppedTasks, stopSession, summarize, historyItems, toolResultText, toolResultImage, MAX_HISTORY_LIMIT, searchSession, MAX_SEARCH_QUERY, withdrawQueued, editQueued, clearGoal, forkPoint, forkSession, branchSession, resendPoint, resendText, resendFork, checkSendable, checkModelChoice, forkedFromInfo, isForkAncestor, ForkRefused, attachWorktree, detachWorktree, sessionWorktree, worktreeField, worktreeSharers, sessionFolder, withSessionLock, sessionRow, InputRejected, QueueFull, SessionGone, TitleInvalid, type Agent, type ThinkingLevel } from "./agent.ts";
 import { PROJECT_ID, ProjectError, ProjectStore, within, type Project } from "./projects.ts";
 import { migrateLegacyDefault } from "./legacy.ts";
 import { ProjectSandboxes } from "./project-sandbox.ts";
@@ -1473,6 +1473,10 @@ export async function serve(opts: ServeOptions) {
   // was read), queue_not_movable (a report batch as an Interrupt); 400 bad_queue_move. Interrupt: the message and the
   // other queued ones leave the queue in one commit with a task that stops the run, sends it and queues the others again
   // (src/queue-move.ts). Only steer / followUp items move, as only those can be withdrawn.
+  // Edit (Stage 4.1g, D195): POST /queue/<submission id> {mode: "edit"} -> 200 {text, attachments: [{name, display, size,
+  // mime, image}]}: the message leaves the queue (as a withdraw) and its words and files come back for the composer, in
+  // one commit (agent.ts editQueued); 409 queue_already_sent, queue_not_editable (a report batch, another entry kind,
+  // another session's file), queue_text_masked (its words hold a part the display masks: nothing withdrawn).
   sessionRoute("queue", { sub: ID_SUB }, async ({ req, len, smallJson, conv, sub, id, gone }) => {
     if (req.method === "POST") {
       if (len > 1024) return json(413, { error: "request too large" });
@@ -1481,7 +1485,15 @@ export async function serve(opts: ServeOptions) {
       const { body, error } = await smallJson(1024);
       if (error) return error;
       const mode = body?.mode;
-      if (mode !== "steer" && mode !== "followUp" && mode !== "interrupt") return json(400, { error: 'mode must be "steer", "followUp" or "interrupt"', code: "bad_queue_move" });
+      if (mode === "edit") {
+        let r: Awaited<ReturnType<typeof editQueued>>;
+        try { r = await editQueued(conv, sid); } catch (e) { if (e instanceof SessionGone) return gone(); throw e; }
+        if (r === "gone") return json(409, { error: "that message has already gone to the agent", code: "queue_already_sent" });
+        if (r === "not_editable") return json(409, { error: "only your own queued messages can be edited", code: "queue_not_editable" });
+        if (r === "masked") return json(409, { error: "the message holds hidden ([REDACTED]) parts; cancel it and type it again", code: "queue_text_masked" });
+        return json(200, r);
+      }
+      if (mode !== "steer" && mode !== "followUp" && mode !== "interrupt") return json(400, { error: 'mode must be "steer", "followUp", "interrupt" or "edit"', code: "bad_queue_move" });
       let r: Awaited<ReturnType<Agent["moveQueued"]>>;
       try { r = await agent.moveQueued(conv, sid, mode); } catch (e) { if (e instanceof SessionGone) return gone(); throw e; }
       if (r === "gone") return json(409, { error: "that message has already gone to the agent", code: "queue_already_sent" });

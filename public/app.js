@@ -1933,19 +1933,22 @@ function queuedActions(item) {
   row.setAttribute("role", "group");
   row.setAttribute("aria-label", t("queue.actions"));
   const to = item.mode === "steer" ? "followUp" : "steer", busyNow = qMoving.has(item.id), armed = qArmed === item.id;
+  // Edit (Stage 4.1g, D195): out of the queue, its words and files back into the composer (takeQueued)
+  const ed = el("button", "q-act q-edit", t("queue.edit"));
+  ed.title = t("queue.editTitle");
   const mv = el("button", "q-act q-move", t(to === "steer" ? "queue.toSteer" : "queue.toFollowUp"));
   mv.title = t(to === "steer" ? "queue.steerTitle" : "queue.followUpTitle");
   const it = el("button", "q-act q-int", t(armed ? "queue.interruptConfirm" : "queue.interrupt"));
   it.title = t(armed ? "queue.interruptConfirmTitle" : "queue.interruptQueuedTitle");
   if (armed) it.dataset.armed = "1";
-  for (const [b, mode] of [[mv, to], [it, "interrupt"]]) {
+  for (const [b, mode] of [[ed, "edit"], [mv, to], [it, "interrupt"]]) {
     b.type = "button";
     b.dataset.qid = item.id;
     b.dataset.to = mode;
-    b.dataset.qkey = mode === "interrupt" ? "int" : "move";
+    b.dataset.qkey = mode === "interrupt" ? "int" : mode === "edit" ? "edit" : "move";
     if (busyNow) b.setAttribute("aria-disabled", "true"); // (not disabled: a disabled button would drop the focus)
   }
-  row.append(mv, it);
+  row.append(ed, mv, it);
   return row;
 }
 /** Redraws the open row (or none) on every queued bubble in the log. */
@@ -1983,9 +1986,31 @@ async function moveQueued(id, to) {
     syncQueuedActions();
   }
 }
+/**
+ * Edit a queued message (Stage 4.1g, D195): POST /queue/<id> {mode: "edit"} takes it out of the queue and gives back its
+ * words and files (as typed: never display-masked, a message holding a masked part is refused, queue_text_masked), which
+ * go into the composer above what is typed there (putInComposer). Refused: nothing changed, it says why.
+ */
+async function takeQueued(id) {
+  if (qMoving.has(id) || !current) return;
+  const sid = current;
+  qMoving.add(id);
+  syncQueuedActions();
+  try {
+    const r = await api(`/api/sessions/${sid}/queue/${id}`, { method: "POST", body: JSON.stringify({ mode: "edit" }) });
+    if (qOpen === id) qOpen = null; // it left the queue
+    putInComposer(sid, { text: r.text, attachments: r.attachments });
+  } catch (err) {
+    if (sid === current) notice(() => t("queue.editFailed", { error: requestErrorText(err.code, err.message, err.params) }));
+  } finally {
+    qMoving.delete(id);
+    syncQueuedActions();
+  }
+}
 function queuedAct(b) {
   const id = b.dataset.qid, to = b.dataset.to;
   if (b.getAttribute("aria-disabled") === "true") return;
+  if (to === "edit") { disarmQueued(); takeQueued(id); return; }
   if (to !== "interrupt") { disarmQueued(); moveQueued(id, to); return; }
   if (qArmed !== id) {
     // the first tap only asks: "Interrupt?" for 4 s
@@ -3737,6 +3762,39 @@ function chipFor(a) {
   li.append(x);
   a.li = li;
   return li;
+}
+/**
+ * Put words and attached files into session `sid`'s composer (Stage 4.1g, D195: a queued message taken back to edit;
+ * reused by 4.1h): the words above what is typed there, on a line of their own, the caret at their end; the files as
+ * done chips (already uploaded to `sid`: [{name, display, size, image}]) after the chips there, a name already there
+ * once, at most MAX_ATTACH. A history recall showing in the box gives way to the typed draft first. Another session
+ * than the open one: its parked text and stored draft get the words.
+ */
+function putInComposer(sid, { text: words = "", attachments = [] } = {}) {
+  words = String(words || "");
+  const list = drafts.get(sid) || [];
+  drafts.set(sid, list);
+  for (const a of Array.isArray(attachments) ? attachments : []) {
+    if (!a || typeof a.name !== "string" || list.some((b) => b.name === a.name)) continue;
+    if (list.length >= MAX_ATTACH) { notice(() => uploadErrorText("too_many_attachments")); break; }
+    const display = String(a.display || a.name);
+    list.push({ key: ++attKey, sid, file: null, uploadName: display, display, size: Number(a.size) || 0, status: "done", progress: 1, name: a.name, image: a.image === true });
+  }
+  const join = (old) => (words && old ? `${words}\n${old}` : words || old);
+  if (sid !== current) {
+    const v = join(texts.get(sid) ?? readDraft(store(), sid));
+    texts.set(sid, v);
+    writeDraft(store(), sid, v);
+    return;
+  }
+  const base = composerDraft();
+  browsing = null;
+  text.value = join(base);
+  text.setSelectionRange(words.length, words.length);
+  autosize();
+  renderAttachments(); // (syncComposer too)
+  scheduleDraft();
+  text.focus();
 }
 function renderAttachments() {
   const list = draft(), ul = $("attachments");
