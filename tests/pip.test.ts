@@ -16,7 +16,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync, renameSync, statSync, symlinkSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
-import { ago, CHECKED_FOR_MS, fenced, HourlyCap, limitsOf, lookedNow, lookedSince, named, oneLine, PIP_RELAY_NOTE, PIP_TOOL_EXT, quoted, readText, REPORT_HEAD, reportText, sessionRef, statusLine, VIA_PREFIX } from "../src/pip.ts";
+import { ago, ANSWER_CHARS, answerPart, CHECKED_FOR_MS, fenced, HourlyCap, limitsOf, lookedNow, lookedSince, named, oneLine, PIP_RELAY_NOTE, PIP_TOOL_EXT, quoted, lastAnswer, readText, REPORT_HEAD, reportText, sessionRef, statusLine, VIA_PREFIX } from "../src/pip.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, stubTools, type Client } from "./helpers/http.ts";
 import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
@@ -108,7 +108,9 @@ describe("the pure parts", () => {
     expect(reportText({ sessionId: "3", title: "T", status: "stopped" })).toBe(`${REPORT_HEAD}“T” (#3) was stopped before it answered.`);
     expect(reportText({ sessionId: "3", title: "T", status: "gone" })).toBe(`${REPORT_HEAD}“T” (#3) is gone (deleted).`);
     expect(reportText({ sessionId: "3", title: "T", status: "failed", why: "boom", modelFailed: true })).toStartWith(`${REPORT_HEAD}“T” (#3) failed: boom Its model or provider failed.`);
-    expect(reportText({ sessionId: "3", title: "T", status: "answered", answer: "y".repeat(4000) })).toContain("… (cut: the rest is in the session)");
+    // Stage 4.1a (D190): a long answer's first ANSWER_CHARS, the note after the fence
+    expect(reportText({ sessionId: "3", title: "T", status: "answered", answer: "y".repeat(4000) })).not.toContain("more characters");
+    expect(reportText({ sessionId: "3", title: "T", status: "answered", answer: "y".repeat(ANSWER_CHARS + 5) })).toEndWith(`${"y".repeat(ANSWER_CHARS)}\n</session-output>\n[… 5 more characters: read them with session_read, session 3, answerFrom ${ANSWER_CHARS}]`);
     let t = 0;
     const cap = new HourlyCap(2, () => t);
     expect([cap.take(), cap.take(), cap.take()]).toEqual([true, true, false]);
@@ -141,7 +143,7 @@ describe("the pure parts", () => {
     expect([lookedSince(l, "4", CHECKED_FOR_MS + 99), lookedSince(l, "4", CHECKED_FOR_MS + 100), lookedSince(l, "3", 1), lookedSince(l, "toString", 1)]).toEqual([true, false, false, false]);
   });
 
-  test("readText: who said what, the last answer in full, tools, notes, commands; thinking left out", () => {
+  test("readText: who said what, the last answer (its first part), tools, notes, commands; thinking left out", () => {
     const items = [
       { type: "user", text: "hello\nthere" }, { type: "thinking", text: "hmm" }, { type: "assistant", text: "first" },
       { type: "tool", name: "bash", args: { command: "ls -la" }, status: "error" }, { type: "user", text: "do it", via: "pip" },
@@ -149,6 +151,27 @@ describe("the pure parts", () => {
       { type: "assistant", text: "line1\nline2" }, { type: "user", text: "queued one", queued: true },
     ];
     expect(readText(items)).toBe(["▸ You: hello there", "Pi: first", "  · bash ls -la (failed)", "▸ PiP: do it", "▸ You (scheduled): later", "▸ PiP (scheduled): check", "[note] Stopped.", "$ make (exit 2)", "Pi: line1\nline2", "▸ You (waiting): queued one"].join("\n"));
+    // Stage 4.1a (D190): the last answer is all the text items of its entry, where its first stands; `answer` stands for it
+    const two = [{ type: "assistant", text: "old", entryId: 4 }, { type: "assistant", text: "a", entryId: 7 }, { type: "tool", name: "read", args: { path: "x" }, status: "done", entryId: 7 }, { type: "assistant", text: "b", entryId: 7 }];
+    expect(lastAnswer(two)).toEqual({ at: 1, entryId: 7, text: "ab" });
+    expect(readText(two)).toBe(["Pi: old", "Pi: ab", "  · read x"].join("\n"));
+    expect(readText(two, "part")).toBe(["Pi: old", "Pi: part", "  · read x"].join("\n"));
+    expect(lastAnswer([{ type: "user", text: "x" }])).toBe(undefined);
+  });
+
+  test("answerPart (4.1a, D190): parts of ANSWER_CHARS that make the whole, a note while some is left, no split pair", () => {
+    expect(answerPart("short", 0, "9")).toEqual({ text: "short" });
+    const whole = "x".repeat(2 * ANSWER_CHARS + 10);
+    const one = answerPart(whole, 0, "9");
+    expect(one).toEqual({ text: "x".repeat(ANSWER_CHARS), note: `[… ${ANSWER_CHARS + 10} more characters: read them with session_read, session 9, answerFrom ${ANSWER_CHARS}]` });
+    expect(answerPart(whole, 2 * ANSWER_CHARS, "9")).toEqual({ text: "x".repeat(10) });
+    expect(answerPart(whole, whole.length, "9")).toEqual({ text: "" });
+    // a surrogate pair across the cut stays whole in the next part
+    const pair = `${"a".repeat(ANSWER_CHARS - 1)}😀b`;
+    const first = answerPart(pair, 0, "9");
+    expect(first.text).toBe("a".repeat(ANSWER_CHARS - 1));
+    expect(first.note).toEndWith(`answerFrom ${ANSWER_CHARS - 1}]`);
+    expect(answerPart(pair, ANSWER_CHARS - 1, "9").text).toBe("😀b");
   });
 });
 

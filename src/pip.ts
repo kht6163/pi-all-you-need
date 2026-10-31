@@ -92,8 +92,9 @@ export const ACTIONS_PER_HOUR = 60;
 /** How long a read counts as "looked at" for acting on a session. */
 export const CHECKED_FOR_MS = 15 * 60_000;
 export const MAX_FOLLOWS = 50;
-/** The longest answer a report or a read shows in full (characters); other lines are cut at LINE_CHARS. */
-export const ANSWER_CHARS = 3000;
+/** The most of a session's last answer one report or read carries (characters; session_read's answerFrom gives the rest,
+ * in parts: Stage 4.1a, D190); other lines are cut at LINE_CHARS. */
+export const ANSWER_CHARS = 12_000;
 export const LINE_CHARS = 600;
 export const READ_DEFAULT = 40;
 export const READ_MAX = 200;
@@ -169,15 +170,47 @@ export function statusLine(id: string, s: { busy: boolean; queued: number; archi
 }
 /** Text from a session placed between the fence tags (a closing tag inside cannot end it). */
 export const fenced = (text: string) => `<${SESSION_FENCE}>\n${unfence(text, SESSION_FENCE)}\n</${SESSION_FENCE}>`;
-const cut = (text: string, max: number) => (text.length > max ? `${text.slice(0, max)}\n… (cut: the rest is in the session)` : text);
+
+/**
+ * A part of a session's answer for PiP (Stage 4.1a, D190, pi-pocket #196): at most ANSWER_CHARS characters from `from`
+ * (never splitting a surrogate pair), and, when some is left, the note that says how much and how to read it. The note
+ * is ours, so the caller puts it after the fence, never inside. `text` is the answer as PiP reads it everywhere (masked
+ * with maskAll: a report's, a follow's and session_read's offsets are the same).
+ */
+export function answerPart(text: string, from: number, sessionId: string): { text: string; note?: string } {
+  const start = Math.max(0, Math.min(text.length, Math.floor(from) || 0));
+  let end = Math.min(text.length, start + ANSWER_CHARS);
+  if (end < text.length && end > start && /[\uD800-\uDBFF]/.test(text.charAt(end - 1))) end -= 1;
+  const left = text.length - end;
+  return { text: text.slice(start, end), ...(left > 0 ? { note: `[… ${left} more characters: read them with session_read, session ${sessionId}, answerFrom ${end}]` } : {}) };
+}
+/** An answer fenced, with its note (if cut) after the fence. */
+const fencedPart = (part: { text: string; note?: string }, empty = "") => `${fenced(part.text || empty)}${part.note ? `\n${part.note}` : ""}`;
+
+/**
+ * The last answer among a session's view items: where its first text item is and all its text (the text items of the
+ * newest answer entry, joined as the model's content is: textOf), or undefined without one.
+ */
+export function lastAnswer(items: any[]): { at: number; entryId: unknown; text: string } | undefined {
+  let i = items.length - 1;
+  while (i >= 0 && items[i]?.type !== "assistant") i--;
+  if (i < 0) return undefined;
+  const entryId = items[i].entryId;
+  const same = (it: any) => it?.type === "assistant" && entryId !== undefined && it.entryId === entryId;
+  let at = i;
+  if (entryId !== undefined) for (let j = i - 1; j >= 0; j--) if (same(items[j])) at = j;
+  const text = entryId === undefined ? String(items[i].text ?? "") : items.filter(same).map((it) => String(it.text ?? "")).join("");
+  return { at, entryId, text };
+}
 
 /**
  * A session's view items (agent.ts historyItems: masked, clipped) as lines for PiP's model: "▸ You: …" (or "▸ PiP: …"
- * for a message PiP sent), "Pi: …" (the last answer at most ANSWER_CHARS, others LINE_CHARS), "  · tool target (failed)",
- * "[note] …", "$ command", subagents' cards and reports; thinking is left out.
+ * for a message PiP sent), "Pi: …" (the last answer, all its text in one line where it starts: `answer`, its part
+ * PiP reads, by default its first ANSWER_CHARS; others LINE_CHARS), "  · tool target (failed)", "[note] …",
+ * "$ command", subagents' cards and reports; thinking is left out.
  */
-export function readText(items: any[]): string {
-  const lastAnswer = (() => { for (let i = items.length - 1; i >= 0; i--) if (items[i]?.type === "assistant") return i; return -1; })();
+export function readText(items: any[], answer?: string): string {
+  const last = lastAnswer(items);
   const lines: string[] = [];
   items.forEach((it, i) => {
     const t = it?.type;
@@ -186,7 +219,8 @@ export function readText(items: any[]): string {
       const files = Array.isArray(it.attachments) && it.attachments.length ? ` [${it.attachments.length} attachment(s)]` : "";
       lines.push(`▸ ${who}${it.queued ? " (waiting)" : ""}: ${oneLine(it.command?.typed ?? it.text)}${files}`);
     } else if (t === "assistant") {
-      lines.push(i === lastAnswer ? `Pi: ${cut(String(it.text ?? ""), ANSWER_CHARS)}` : `Pi: ${oneLine(it.text)}`);
+      if (last && i === last.at) lines.push(`Pi: ${answer ?? answerPart(last.text, 0, "").text}`);
+      else if (!last || last.entryId === undefined || it.entryId !== last.entryId) lines.push(`Pi: ${oneLine(it.text)}`);
     } else if (t === "tool") {
       const a = it.args && typeof it.args === "object" ? it.args : {};
       const target = a.path ?? a.command ?? a.name ?? a.action ?? "";
@@ -210,7 +244,7 @@ export function reportText(r: { sessionId: string; title: string; status: PipRep
   const who = named(r.sessionId, r.title);
   if (r.status === "answered" || r.status === "finished") {
     const verb = r.status === "answered" ? "answered" : "finished its run";
-    return r.answer ? `${REPORT_HEAD}${who} ${verb}:\n${fenced(cut(maskExec(r.answer), ANSWER_CHARS))}` : `${REPORT_HEAD}${who} ${verb} without an answer.`;
+    return r.answer ? `${REPORT_HEAD}${who} ${verb}:\n${fencedPart(answerPart(maskAll(r.answer), 0, r.sessionId))}` : `${REPORT_HEAD}${who} ${verb} without an answer.`;
   }
   if (r.status === "stopped") return `${REPORT_HEAD}${who} was stopped before it answered.`;
   if (r.status === "gone") return `${REPORT_HEAD}${who} is gone (deleted).`;
@@ -717,10 +751,11 @@ export function createPip(deps: PipDeps) {
 
   const readTool: any = defineTool({
     name: "session_read",
-    description: "Read the newest part of a session: its state, project, branch, scheduled messages, subagents, and its last messages, with the agent's last answer in full.",
+    description: `Read the newest part of a session: its state, project, branch, scheduled messages, subagents, and its last messages. The agent's last answer comes in parts of up to ${ANSWER_CHARS} characters: when it is cut, a note after the text says how many characters are left, and answerFrom reads them.`,
     parameters: Type.Object({
       session: sessionParam,
       entries: Type.Optional(Type.Number({ description: `How many of the newest items to read (default ${READ_DEFAULT}, at most ${READ_MAX})` })),
+      answerFrom: Type.Optional(Type.Number({ description: "Read only the agent's last answer, from this character on (the number in the note of a cut answer)" })),
     }),
     replay: "safe",
     callers: ["model"],
@@ -738,9 +773,14 @@ export function createPip(deps: PipDeps) {
       const extra: string[] = [];
       for (const sc of r.schedules) extra.push(`scheduled ${sc.id}: ${sc.every ? `${describeRepeat(sc.every)}, next` : "at"} ${new Date(sc.next).toISOString()} · ${oneLine(sc.text, 200)}`);
       if (r.subagents.length) extra.push(`subagents: ${r.subagents.map((a) => `${oneLine(a.name, 40)} (#${a.id}, ${a.status})`).join(", ")}`);
-      const body = [...extra, ...(r.hasMore ? ["(earlier messages not shown)"] : []), readText(r.items) || "(no messages yet)"].join("\n");
+      // the last answer in parts (Stage 4.1a, D190): past its start, only that answer (the rest was in the first read)
+      const from = Math.max(0, Math.floor(Number(args?.answerFrom)) || 0);
+      const answer = lastAnswer(r.items)?.text ?? "";
+      if (from > answer.length) return reply(`The last answer of ${named(s.id, s.title)} has only ${answer.length} characters.`, true);
+      const part = answerPart(answer, from, s.id);
+      const body = from > 0 ? `Pi: ${part.text}` : [...extra, ...(r.hasMore ? ["(earlier messages not shown)"] : []), readText(r.items, part.text) || "(no messages yet)"].join("\n");
       await markLooked(api, s.id, context);
-      return reply(`${head}\n${fenced(body)}`, false, { action: "read", sessionId: s.id });
+      return reply(`${head}\n${fenced(body)}${part.note ? `\n${part.note}` : ""}`, false, { action: "read", sessionId: s.id });
     },
   });
 
@@ -832,7 +872,7 @@ export function createPip(deps: PipDeps) {
         const conv = await deps.harness().conversation(Number(s.id), context).catch(() => undefined);
         const words = conv ? await lastWords(conv, context) : "";
         await markLooked(api, s.id, context);
-        return reply(`${named(s.id, s.title)} is idle. ${words ? `Its last answer:\n${fenced(cut(words, ANSWER_CHARS))}` : "It has no answer yet."}`, false, { action: "follow", sessionId: s.id });
+        return reply(`${named(s.id, s.title)} is idle. ${words ? `Its last answer:\n${fencedPart(answerPart(maskAll(words), 0, s.id))}` : "It has no answer yet."}`, false, { action: "follow", sessionId: s.id });
       }
       if (!(await lookedLately(api, s.id, context))) return reply(notLooked(s), true);
       if (!(await takeCap(api, "actions", context))) return reply(tooMany("actions", actionsMax), true);
