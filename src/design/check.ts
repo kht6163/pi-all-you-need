@@ -50,6 +50,8 @@ export function withCheckCsp(html: string): string {
 export type ViewportCheck = {
   size: string; shot?: string; errors: string[]; blocked: string[]; overflow: string[];
   pids: number; duplicatePids: string[]; lowContrast: number; height?: number;
+  /** (Stage 4.2c, D202) a page carrying the project's design system: its colors, and the colors shown outside them. */
+  system?: { colors: number; offColors: number; first: string[] };
 };
 export type CheckResult = { status: "pass" | "fail" | "skipped"; reason?: string; viewports: ViewportCheck[] };
 export type CheckRun = { result: CheckResult; shots: { name: string; bytes: Uint8Array }[]; version?: DesignVersion };
@@ -73,6 +75,7 @@ export function readRunnerOutput(stdout: string, sizes: readonly string[], runDi
       errors: strList(v.errors, clean), blocked: strList(v.blocked, clean), overflow: strList(v.overflow, clean, 5),
       pids: count(v.pids), duplicatePids: strList(v.duplicatePids, clean), lowContrast: count(v.lowContrast),
       ...(count(v.height) ? { height: count(v.height) } : {}),
+      ...(v.system && typeof v.system === "object" ? { system: { colors: count(v.system.colors), offColors: count(v.system.offColors), first: strList(v.system.first, clean, 5) } } : {}),
     });
   }
   if (j.status === "skipped") return { status: "skipped", reason: typeof j.reason === "string" ? clean(j.reason) : "skipped", viewports };

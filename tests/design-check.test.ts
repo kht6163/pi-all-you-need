@@ -46,6 +46,9 @@ describe("the check's pieces", () => {
     expect(readRunnerOutput(JSON.stringify({ status: "pass", viewports: [{ size: "390x844", errors: [], blocked: [], overflow: [] }] }), ["390x844"], run)?.status).toBe("pass");
     // a size the runner did not report: fail
     expect(readRunnerOutput(JSON.stringify({ status: "pass", viewports: [] }), ["390x844"], run)?.status).toBe("fail");
+    // (Stage 4.2c) the design system's note: numbers and at most 5 cut lines; anything else of it dropped
+    const sys = readRunnerOutput(JSON.stringify({ status: "pass", viewports: [{ size: "390x844", errors: [], blocked: [], overflow: [], system: { colors: 3, offColors: -1, first: ["a", 7, "x".repeat(400), "b", "c", "d", "e", "f"], extra: 1 } }] }), ["390x844"], run)!;
+    expect(sys.viewports[0]!.system).toEqual({ colors: 3, offColors: 0, first: ["a", "x".repeat(300), "b", "c", "d"] });
     expect(readRunnerOutput(JSON.stringify({ status: "skipped", reason: "no browser", viewports: [] }), ["390x844"], run)).toEqual({ status: "skipped", reason: "no browser", viewports: [] });
     for (const bad of ["", "not json", JSON.stringify({ status: "great" }), "[1]"]) expect(readRunnerOutput(bad, ["390x844"], run)).toBeUndefined();
   });

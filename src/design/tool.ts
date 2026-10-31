@@ -90,10 +90,13 @@ export function checkText(run: CheckRun["result"]): string {
     const notes = [
       `data-pid: ${v.pids}${v.duplicatePids.length ? ` (duplicate: ${v.duplicatePids.join(", ")})` : ""}`,
       v.lowContrast ? `low contrast: ${plural(v.lowContrast, "text element")}` : "",
+      // (Stage 4.2c, D202) colors the design system does not have
+      v.system ? (v.system.offColors ? `outside the design system: ${plural(v.system.offColors, "color")}` : `colors: all from the design system (${v.system.colors})`) : "",
     ].filter(Boolean);
     lines.push(`- ${sizeName(v.size).trim()}: ${issues.length ? issues.join("; ") : "ok"}. ${notes.join("; ")}.`);
     for (const e of v.errors) lines.push(`  error: ${e}`);
     for (const b of v.blocked) lines.push(`  blocked: ${b}`);
+    for (const c of v.system?.first ?? []) lines.push(`  not a system color: ${c}`);
   }
   return lines.join("\n");
 }

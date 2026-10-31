@@ -13,7 +13,8 @@ is there.
 
 Put `<link rel="stylesheet" href="ds/tokens.css">` in the page's `<head>` and use the variables:
 `background: var(--color-bg-surface); padding: var(--space-4);`. When you save, the tool puts the compiled CSS in place
-of the link, so the version stays self-contained. A mode is `data-theme="<mode>"` on `<html>` (a mode named `dark` also
+of the link, so the version stays self-contained. The check then also lists the colors the page shows that are none of the system's
+("not a system color: …"): use the system's variables for them, or say why the page needs another color. A mode is `data-theme="<mode>"` on `<html>` (a mode named `dark` also
 follows the device's dark setting while no `data-theme` is set). Do not copy a token's value into the page: use its
 variable, so a change of the system changes the design.
 

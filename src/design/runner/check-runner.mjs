@@ -6,7 +6,8 @@
 //   bun /run/piayn/design/check-runner.mjs --page <run>/page.html --out <run>/out --viewports 390x844,1280x800
 //
 // Prints one JSON object: {status: "pass" | "fail" | "skipped", reason?, viewports: [{size, shot?, errors, blocked,
-// overflow, pids, duplicatePids, lowContrast, height}]}. pass: no console error or uncaught exception, no blocked
+// overflow, pids, duplicatePids, lowContrast, height, system?: {colors, offColors, first}}]} (system: Stage 4.2c, a page
+// that carries the project's design system: its color count and the colors shown that are none of them). pass: no console error or uncaught exception, no blocked
 // request, nothing wider than the viewport; fail otherwise; skipped: no browser (DESIGN_CHROME unset or missing) or the
 // browser could not run. Each viewport's screenshot (PNG, the page's full height up to 4000 px) goes to <out>/<size>.png.
 import { spawn } from "node:child_process";
@@ -111,8 +112,43 @@ const MEASURE = `(() => {
     const size = parseFloat(st.fontSize) || 16, bold = Number(st.fontWeight) >= 700;
     if (ratio < (size >= 24 || (bold && size >= 18.66) ? 3 : 4.5)) low++;
   }
+  // (Stage 4.2c, D202) a page that carries the project's design system (the save put it in as <style data-ds="tokens">):
+  // the colors its elements show that are none of the system's colors
+  let system = null;
+  const ds = document.querySelector('style[data-ds="tokens"]');
+  if (ds && body) {
+    const names = [...new Set((ds.textContent.match(/--[A-Za-z0-9_-]+(?=\s*:)/g) || []))].slice(0, 3000);
+    const a = document.createElement("div"), b = document.createElement("div"), pa = document.createElement("span"), pb = document.createElement("span");
+    a.style.color = "rgb(1, 2, 3)"; b.style.color = "rgb(4, 5, 6)"; a.append(pa); b.append(pb);
+    a.hidden = b.hidden = true; de.append(a, b);
+    const palette = new Set();
+    for (const n of names) {
+      pa.style.color = pb.style.color = "var(" + n + ")";
+      const x = getComputedStyle(pa).color, y = getComputedStyle(pb).color;
+      if (x === y) palette.add(x); // (an invalid or non-color value inherits the two different parents' colors)
+    }
+    a.remove(); b.remove();
+    const seenColors = new Map();
+    let n = 0;
+    for (const el of [body, ...body.querySelectorAll("*")]) {
+      if (n >= 2000) break;
+      const st = getComputedStyle(el);
+      if (st.display === "none" || st.visibility === "hidden") continue;
+      n++;
+      const text = [...el.childNodes].some((c) => c.nodeType === 3 && c.textContent.trim());
+      const props = [...(text ? ["color"] : []), "background-color", ...(parseFloat(st.borderTopWidth) > 0 ? ["border-top-color"] : [])];
+      for (const p of props) {
+        const v = st.getPropertyValue(p), c = rgb(v);
+        if (!c || c.a === 0 || palette.has(v)) continue;
+        if (!seenColors.has(v)) seenColors.set(v, { count: 0, at: desc(el) + " " + p });
+        seenColors.get(v).count++;
+      }
+    }
+    const list = [...seenColors].sort((x, y) => y[1].count - x[1].count);
+    system = { colors: palette.size, offColors: list.length, first: list.slice(0, 5).map(([v, o]) => v + " (" + o.count + "×, e.g. " + o.at + ")") };
+  }
   return {
-    width: W, scrollWidth: sw,
+    width: W, scrollWidth: sw, system,
     height: Math.max(de.scrollHeight, body ? body.scrollHeight : 0, window.innerHeight),
     overflow: over.map((o) => desc(o.el) + " (right edge " + o.right + " px)"),
     pids: pids.size, duplicatePids: [...pids].filter(([, n]) => n > 1).map(([p]) => p).slice(0, 20),
@@ -161,6 +197,7 @@ async function checkViewport(cdp, url, size, out) {
       overflow: Array.isArray(m.overflow) ? m.overflow.map(cut).slice(0, 5) : [],
       pids: Number(m.pids) || 0, duplicatePids: Array.isArray(m.duplicatePids) ? m.duplicatePids.map(cut) : [],
       lowContrast: Number(m.lowContrast) || 0, height,
+      ...(m.system && typeof m.system === "object" ? { system: { colors: Number(m.system.colors) || 0, offColors: Number(m.system.offColors) || 0, first: Array.isArray(m.system.first) ? m.system.first.map(cut).slice(0, 5) : [] } } : {}),
     };
   } finally {
     off();

@@ -163,6 +163,24 @@ describe("the design tool over HTTP", () => {
     expect((await c.post(`/api/sessions/${sid}/plan`, { on: false })).status).toBe(200);
   }, 120000);
 
+  test("the check against the design system (Stage 4.2c, D202): the colors a page shows that the system does not have", async () => {
+    // (the system of the step above: color.text #111111, dark #eeeeee)
+    const page = (bg: string) => `<!doctype html><html><head><meta charset="utf-8"><title>T</title><link rel="stylesheet" href="ds/tokens.css"><style>body{margin:0;font:16px sans-serif;color:var(--color-text);background:${bg}}.b{border:1px solid #ff0000}</style></head><body><h1 data-pid="t">Title</h1><p data-pid="p" class="b">Text</p></body></html>`;
+    const off = await call(sid, { action: "save", name: "themed-check", html: page("#ffffff"), viewports: ["phone"] });
+    const text = String(off.output);
+    if (!CHROME) { expect(text).toContain("Check: skipped"); return; }
+    expect(text).toContain("outside the design system: 2 colors");
+    expect(text).toContain("  not a system color: rgb(255, 255, 255) (1×, e.g. body background-color)");
+    expect(text).toContain('  not a system color: rgb(255, 0, 0) (1×, e.g. p[data-pid="p"] border-top-color)');
+    expect(off.design?.check?.status).toBe("pass"); // (a note, not a failure)
+    // a page whose colors are all the system's (here: only the text color, on a transparent ground)
+    const all = await call(sid, { action: "save", name: "themed-check", html: page("transparent").replace(".b{border:1px solid #ff0000}", ""), viewports: ["phone"] });
+    expect(String(all.output)).toContain("colors: all from the design system (1)");
+    // a page without the system: no such note
+    const plain = await call(sid, { action: "check", name: "plans", version: 1, viewports: ["phone"] });
+    expect(String(plain.output)).not.toContain("design system");
+  }, 120000);
+
   test("routes: POST <did>/check (off: 409), open {design} marks the session and answers the newest version", async () => {
     const r = await c.post(`/api/sessions/${sid}/design/h-plans/check`, { version: 1, viewports: ["phone"] });
     expect([r.status, r.j.version, r.j.check.status]).toEqual([200, 1, CHROME ? "pass" : "skipped"]);
