@@ -22,12 +22,15 @@ export const PUSH_DELAY_MS = 100;
 
 /** The row fields of one session: busy only while it works, endedAt once a run ended in this process; limited while
  * its run waits for a provider's limit (Stage 3.9u, src/limit-gate.ts). */
-export type RowStatus = { busy?: true; endedAt?: number; limited?: true; asking?: true };
+export type RowStatus = { busy?: true; endedAt?: number; limited?: true; asking?: true; failed?: string; failedAgents?: string[] };
 /** What a `sessions` event says: every working session, the endedAt of those that ended since the last one (all
  * recent ones in a stream's first event), the server's clock, and (Stage 3.9u) the sessions whose run waits for a
  * provider's limit (absent: none; every event names them all, as `busy`), and (Stage 4.1d) the sessions whose run waits
- * for the person's answer on an Ask card (src/ask.ts; absent: none). */
-export type ActivityEvent = { busy: string[]; ended: Record<string, number>; now: number; limited?: string[]; asking?: string[] };
+ * for the person's answer on an Ask card (src/ask.ts; absent: none); (Stage 4.1e, src/features/priority.ts) the sessions
+ * whose last run failed (why, cut short) and those with failed subagents (their names), all of them in every event. */
+export type ActivityEvent = { busy: string[]; ended: Record<string, number>; now: number; limited?: string[]; asking?: string[]; failed?: Record<string, string>; failedAgents?: Record<string, string[]> };
+/** How many failed sessions (and sessions with failed subagents) are kept: every event carries them all. */
+export const FAILED_KEEP = 200;
 
 /** The sessions a task graph shows working: conversations with a live non-background task that no task owns. */
 export function busyConversations(graph: Graph): Set<string> {
@@ -44,6 +47,8 @@ export class SessionActivity {
   private busy = new Set<string>();
   private limited = new Set<string>();
   private asking = new Set<string>();
+  private failed = new Map<string, string>();
+  private failedAgents = new Map<string, string[]>();
   private ended = new Map<string, number>();
   private pending: Record<string, number> = {};
   private listeners = new Set<(e: ActivityEvent) => void>();
@@ -102,13 +107,35 @@ export class SessionActivity {
     this.asking = next;
     if (this.listeners.size) this.timer ??= setTimeout(() => this.flush(), PUSH_DELAY_MS);
   }
-  private limitedField(): { limited?: string[]; asking?: string[] } {
-    return { ...(this.limited.size ? { limited: [...this.limited] } : {}), ...(this.asking.size ? { asking: [...this.asking] } : {}) };
+  /** (Stage 4.1e) A session's last run failed (`why`, a short fixed-size text) or did not (undefined): pushed when it changes. */
+  setFailed(id: string, why: string | undefined) {
+    if ((this.failed.get(id) ?? undefined) === why) return;
+    this.failed.delete(id);
+    if (why !== undefined) this.failed.set(id, why);
+    while (this.failed.size > FAILED_KEEP) this.failed.delete(this.failed.keys().next().value!);
+    this.kick();
+  }
+  /** (Stage 4.1e) A session's failed subagents by name ([]: none): pushed when it changes. */
+  setFailedAgents(id: string, names: string[]) {
+    const was = this.failedAgents.get(id) ?? [];
+    if (was.length === names.length && was.every((n, i) => n === names[i])) return;
+    this.failedAgents.delete(id);
+    if (names.length) this.failedAgents.set(id, [...names]);
+    while (this.failedAgents.size > FAILED_KEEP) this.failedAgents.delete(this.failedAgents.keys().next().value!);
+    this.kick();
+  }
+  private kick() { if (this.listeners.size) this.timer ??= setTimeout(() => this.flush(), PUSH_DELAY_MS); }
+  private limitedField(): Pick<ActivityEvent, "limited" | "asking" | "failed" | "failedAgents"> {
+    return {
+      ...(this.limited.size ? { limited: [...this.limited] } : {}), ...(this.asking.size ? { asking: [...this.asking] } : {}),
+      ...(this.failed.size ? { failed: Object.fromEntries(this.failed) } : {}), ...(this.failedAgents.size ? { failedAgents: Object.fromEntries(this.failedAgents) } : {}),
+    };
   }
   /** One session's row fields. */
   field(id: string): RowStatus {
     const at = this.ended.get(id);
-    return { ...(this.busy.has(id) ? { busy: true as const } : {}), ...(at !== undefined ? { endedAt: at } : {}), ...(this.limited.has(id) ? { limited: true as const } : {}), ...(this.asking.has(id) ? { asking: true as const } : {}) };
+    return { ...(this.busy.has(id) ? { busy: true as const } : {}), ...(at !== undefined ? { endedAt: at } : {}), ...(this.limited.has(id) ? { limited: true as const } : {}), ...(this.asking.has(id) ? { asking: true as const } : {}),
+      ...(this.failed.has(id) ? { failed: this.failed.get(id)! } : {}), ...(this.failedAgents.has(id) ? { failedAgents: [...this.failedAgents.get(id)!] } : {}) };
   }
   /** A stream's first event: every working session and the most recent endedAt. */
   snapshot(): ActivityEvent {

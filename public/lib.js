@@ -1495,7 +1495,7 @@
     return p.startsWith("/") ? [p, ...old].slice(0, max) : old.slice(0, max);
   }
   /** The sidebar view remembered in localStorage: "recent" or "projects" (Archived is never remembered). */
-  const sideViewChoice = (stored) => (stored === "projects" ? "projects" : "recent");
+  const sideViewChoice = (stored) => (stored === "projects" || stored === "priority" ? stored : "recent"); // (Stage 4.1e: priority)
   Object.assign(api, { PROJECT_COLORS, projectColor, displayPath, projectLabel, projectPlace, sessionProject, groupByProject, SESSION_LIST_MAX, sessionListFull,
     mergeSessionLists, projectEmptyState, newSessionTarget, projectAskReason, projectReasonText, pathCrumbs, pushRecent, sideViewChoice });
 
@@ -3120,6 +3120,9 @@
     const ended = (ev && ev.ended && typeof ev.ended === "object") ? ev.ended : {};
     const limited = new Set(ev && Array.isArray(ev.limited) ? ev.limited.map(String) : []); // (Stage 3.9u; absent: none)
     const asking = new Set(ev && Array.isArray(ev.asking) ? ev.asking.map(String) : []); // (Stage 4.1d; absent: none)
+    // (Stage 4.1e) failed runs {id: why} and failed subagents {id: [names]}: every event names them all (absent: none)
+    const failed = ev && ev.failed && typeof ev.failed === "object" ? ev.failed : {};
+    const failedAgents = ev && ev.failedAgents && typeof ev.failedAgents === "object" ? ev.failedAgents : {};
     const seenIds = new Set();
     let changed = false;
     for (const r of rows || []) {
@@ -3128,6 +3131,10 @@
       if (busy.has(r.id) !== !!r.busy) { if (busy.has(r.id)) r.busy = true; else delete r.busy; changed = true; }
       if (limited.has(r.id) !== !!r.limited) { if (limited.has(r.id)) r.limited = true; else delete r.limited; changed = true; }
       if (asking.has(r.id) !== !!r.asking) { if (asking.has(r.id)) r.asking = true; else delete r.asking; changed = true; }
+      const why = typeof failed[r.id] === "string" ? failed[r.id] : undefined;
+      if (why !== r.failed) { if (why !== undefined) r.failed = why; else delete r.failed; changed = true; }
+      const kids = Array.isArray(failedAgents[r.id]) ? failedAgents[r.id].filter((n) => typeof n === "string") : [];
+      if (kids.join("\u0000") !== (r.failedAgents || []).join("\u0000")) { if (kids.length) r.failedAgents = kids; else delete r.failedAgents; changed = true; }
       const at = ended[r.id];
       if (typeof at === "number" && !(r.endedAt >= at)) { r.endedAt = at; changed = true; }
     }

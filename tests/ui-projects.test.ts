@@ -107,12 +107,12 @@ describe("project UI wiring (index.html / app.js / app.css)", () => {
   const html = htmlSource();
   const app = appSource();
   const css = cssSource();
-  test("index.html: the view switch is a radio group of three, the old toggle is gone; chooser, chip, picker, settings pane", () => {
+  test("index.html: the view switch is a radio group of four (Stage 4.1e: priority), the old toggle is gone; chooser, chip, picker, settings pane", () => {
     expect(html).not.toContain("archived-toggle");
     const seg = html.slice(html.indexOf('<div id="side-view"'), html.indexOf("</div>", html.indexOf('<div id="side-view"')));
     expect(seg).toContain('role="radiogroup"');
-    expect([...seg.matchAll(/data-side="(\w+)"/g)].map((m) => m[1])).toEqual(["recent", "projects", "archived"]);
-    expect([...seg.matchAll(/role="radio"/g)].length).toBe(3);
+    expect([...seg.matchAll(/data-side="(\w+)"/g)].map((m) => m[1])).toEqual(["recent", "projects", "priority", "archived"]);
+    expect([...seg.matchAll(/role="radio"/g)].length).toBe(4);
     for (const id of ["new", "new-pick", "project-menu", "proj-chip", "proj-chip-name", "picker", "pk-places", "pk-crumbs", "pk-list", "pk-open", "pk-path", "pk-hidden", "pk-new", "st-tab-projects", "st-projects", "sp-list", "sp-add"]) expect(html).toContain(`id="${id}"`);
     expect(html.indexOf('id="proj-chip"')).toBeLessThan(html.indexOf('<h1 class="title">')); // the chip before the title
     const pk = html.slice(html.indexOf('<div id="picker"'));

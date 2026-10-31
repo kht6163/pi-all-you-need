@@ -1,0 +1,79 @@
+/**
+ * The session list's failures (Stage 4.1e, D193; adapted from pi-pocket (MIT) 0.27.0 app.ts #failed / failedSubagents,
+ * e45df854): what the Priority view's "Needs you" group shows besides a waiting Ask card (src/features/ask.ts).
+ *
+ * - failed: a session whose last run ended because the model or the provider failed (its last answer's stopReason
+ *   "error"; not Stop, not a request the limit gate handed back to be sent again), with why (display-masked, at most
+ *   FAILURE_TEXT characters). Cleared when the session's next run starts.
+ * - failedAgents: a session whose subagent's last run failed: the subagents' names (at most FAILED_AGENTS), cleared for
+ *   one when its next run starts. A team member is a row of its own (its failure is its row's).
+ *
+ * Both go through agent.activity (src/activity.ts): the list rows (listSessions), every `sessions` event (all of them, as
+ * `limited`) and the browser's applyActivity. Kept in this process only, as busy / endedAt: a restart forgets them.
+ * The check reads the ended session's meta and its last few entries once per run end (no per-row reads in the list).
+ */
+import { context, SessionMeta, type Agent } from "../agent.ts";
+import { isLimitResend } from "../limit-gate.ts";
+import { hiddenLink } from "../links.ts";
+import { maskAll } from "../mask.ts";
+import type { Log } from "./route.ts";
+
+/** How much of why a run failed each row carries (the list goes to every tab). */
+export const FAILURE_TEXT = 120;
+/** The most failed subagents a row names. */
+export const FAILED_AGENTS = 5;
+/** How many of a conversation's last entries are looked at for its last answer. */
+const LOOK_BACK = 8;
+
+/** Why a conversation's last run failed, from its newest entries (newest first): undefined when it did not. */
+export function lastRunFailure(entries: readonly any[]): string | undefined {
+  for (const e of entries) {
+    if (e?.kind !== "pi.assistant") continue;
+    const m = e.model?.[0];
+    if (m?.stopReason !== "error" || isLimitResend(m)) return undefined;
+    const why = maskAll(String(m.errorMessage || "the model failed")).replace(/\s+/g, " ").trim();
+    return why.length > FAILURE_TEXT ? `${why.slice(0, FAILURE_TEXT - 1)}…` : why;
+  }
+  return undefined;
+}
+
+export function registerPriority({ agent, log }: { agent: Agent; log: Log }): void {
+  /** A subagent's session -> its parent and name (learned when its run ended). */
+  const childOf = new Map<string, { parent: string; name: string }>();
+  /** A parent -> its failed subagents' names, in the order they failed. */
+  const failedKids = new Map<string, string[]>();
+  const setKid = (parent: string, name: string, failed: boolean) => {
+    const was = failedKids.get(parent) ?? [];
+    let next = was.filter((n) => n !== name);
+    if (failed) next = [...next, name].slice(-FAILED_AGENTS);
+    if (next.length) failedKids.set(parent, next); else failedKids.delete(parent);
+    agent.activity.setFailedAgents(parent, next);
+  };
+  const check = async (id: string) => {
+    const conv = await agent.harness.conversation(Number(id) as any, context).catch(() => undefined);
+    if (!conv) return;
+    const meta: any = await agent.harness.snapshot(SessionMeta, conv.id, context).catch(() => undefined);
+    if (agent.activity.field(id).busy) return; // a next run started meanwhile
+    const page: any = await conv.entries({}, LOOK_BACK, undefined, context).catch(() => undefined);
+    const why = lastRunFailure(page?.items ?? []);
+    const link = meta?.parent;
+    if (link && hiddenLink(link) && !link.ended && /^\d{1,15}$/.test(String(link.sessionId))) {
+      const parent = String(Number(link.sessionId)), name = maskAll(String(link.name ?? `#${id}`)).slice(0, 60);
+      childOf.set(id, { parent, name });
+      while (childOf.size > 2000) childOf.delete(childOf.keys().next().value!);
+      setKid(parent, name, why !== undefined);
+      return;
+    }
+    if (!meta?.createdAt || meta.deletedAt || meta.pip) return;
+    agent.activity.setFailed(id, why);
+    if (why) log(`session ${id}: its run failed`);
+  };
+  agent.activity.onChange((e) => {
+    for (const id of e.busy) {
+      if (agent.activity.field(id).failed !== undefined) agent.activity.setFailed(id, undefined);
+      const kid = childOf.get(id);
+      if (kid && failedKids.get(kid.parent)?.includes(kid.name)) setKid(kid.parent, kid.name, false);
+    }
+    for (const id of Object.keys(e.ended ?? {})) void check(id).catch(() => {});
+  });
+}

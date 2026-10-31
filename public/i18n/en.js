@@ -1809,6 +1809,23 @@
     "err.prw_session_full": "This session watches {max} PRs at most. Stop one first.",
     "err.prw_which": "This session watches several PRs ({numbers}). Say which one, e.g. /watch stop 12.",
 
+    // ---- priority
+    // the session list's Priority view (Stage 4.1e, D193; public/app.d/priority.js, lib.d/priority.js)
+    "priority.tab": "Priority",
+    "priority.tabCount": "Priority, {count} need you",
+    "priority.needs": "Needs you",
+    "priority.ready": "Ready to read",
+    "priority.working": "Working",
+    "priority.quiet": "Quiet",
+    "priority.markAll": "Mark all read",
+    "priority.answer": "Answer",
+    "priority.hide": "Hide",
+    "priority.loading": "Loading the questions…",
+    "priority.loadFailed": "Could not load the questions. Open the session to answer.",
+    "priority.failed": "The run failed: {why}",
+    "priority.agents": "{count, plural, one {A subagent failed} other {# subagents failed}}: {names}",
+    "priority.empty": "No sessions yet.",
+
     // ---- project-errors
     // projects: request errors (server codes) and why a stored project cannot be used (deny.<reason>)
     "err.no_such_project": "Project not found",

@@ -6,6 +6,7 @@
  *   Pushed again (refreshState) whenever the session's cards change.
  * - The session list: agent.activity's `asking` (the `sessions` event's `asking`, the row field `asking`): the tab title,
  *   the favicon and the row's mark (public/lib.js rowStatus "asking"), and Priority's "Needs you" (Stage 4.1e).
+ * - GET /api/sessions/:id/ask -> {asks} (the same cards; Stage 4.1e: a Priority row answers another session's card).
  * - POST /api/sessions/:id/ask {id, answers: [{picked: [labels], other?: text}]} -> 200 {ok: true}: the card's call goes
  *   on with the answer; {id, decline: true} -> 200 {ok: true}: with DECLINED. 400 bad_ask_answer (the answers do not fit
  *   the card: which question, never a value), 409 ask_gone (no such card waits: answered elsewhere, Stopped, or the
@@ -47,6 +48,8 @@ export function registerAskRoutes({ sessionRoute, json, log, agent, board, regis
   onSessionDeleted(async (cid) => { board.settleSession(String(cid), { kind: "declined" }); });
 
   sessionRoute("ask", {}, async ({ req, smallJson, conv, id }) => {
+    // (Stage 4.1e) the session's waiting cards, for a list row that answers them (the Priority view): {asks: [...]}
+    if (req.method === "GET") return json(200, { asks: board.list(String(conv.id)).map(cardView) });
     if (req.method !== "POST") return;
     const { body, error } = await smallJson(ASK_BODY_MAX);
     if (error) return error;

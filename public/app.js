@@ -106,7 +106,8 @@ const App = window.PiaynLib.hookRegistry([
   "mentionItems",
   "extCard",
   "fileViewer",
-  "composeText"
+  "composeText",
+  "sessionView"
 ]);
 // Log item types (Stage 3.0n; lib.js itemTypeRegistry): makeItem / fillItem build and fill a row through its type's
 // spec, registered next to the feature's code with App.itemType("<type>", { make, fill }) at the top level, on one line.
@@ -600,7 +601,13 @@ function renderSessions() {
   try { keep = App.first("sessionFilter"); } catch {}
   if (typeof keep !== "function") keep = null;
   if (sideView === "projects" && !q) nav.dataset.grouped = "1"; else delete nav.dataset.grouped; // (Stage 3.6g) rows hang under their project
-  if (sideView === "projects" && !q) {
+  // (Stage 4.1e) a feature's own view (hook "sessionView": Priority): the nodes it returns for the active list, else none
+  let custom = null;
+  if (!archived && !q && sideView !== "recent" && sideView !== "projects") {
+    try { custom = App.first("sessionView", sideView, { rows: keep ? sessionList.filter(keep) : sessionList, now, row: (s, depth = 0, tree = "") => sessionRow(s, now, depth, tree) }); } catch {}
+  }
+  if (Array.isArray(custom)) out.push(...custom);
+  else if (sideView === "projects" && !q) {
     // one group per project (projects without sessions too); a folded group shows only its header. While the global
     // list is full, an expanded group also shows its project's own (older) sessions, loaded on demand.
     const full = sessionListFull(sessionList);

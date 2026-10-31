@@ -1,0 +1,18 @@
+/* The Priority view of the session list (Stage 4.1e, D193; public/app.d/priority.js): the groups' heads with their
+   count and Mark all read, a Needs-you row's line (why, Answer) and its unfolded Ask cards (css.d/ask.css draws them),
+   the view tab's count and a failed row's mark. */
+.prio-group{ display:flex; align-items:center; gap:var(--s-2); }
+.prio-n{ font-weight:500; color:var(--fg-subtle); font-variant-numeric:tabular-nums; }
+.prio-read{ margin-left:auto; font-size:12px; font-weight:500; }
+.prio-sub{ display:flex; align-items:center; gap:var(--s-2); margin:-2px 0 var(--s-1); padding:2px var(--s-3) 2px calc(var(--s-3) + 4px); font-size:12px; color:var(--fg-muted); min-width:0; }
+.prio-sub > .i{ width:14px; height:14px; flex:none; color:var(--warning); }
+.prio-sub[data-need=ask] > .i{ color:var(--accent); }
+.prio-why{ flex:1 1 auto; min-width:0; overflow-wrap:anywhere; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; }
+.prio-answer{ flex:none; min-height:26px; padding:2px var(--s-2); font-size:12px; }
+.prio-ask{ padding:0 var(--s-2) var(--s-2); display:flex; flex-direction:column; gap:var(--s-2); }
+.prio-ask .ask-card{ box-shadow:none; padding:var(--s-2); }
+.prio-ask .ask-opts{ grid-template-columns:1fr; }
+.side-count{ display:inline-block; margin-left:4px; min-width:16px; padding:0 4px; border-radius:var(--r-full); background:var(--warning); color:var(--on-danger); font-size:11px; font-weight:600; line-height:16px; text-align:center; font-variant-numeric:tabular-nums; }
+.side-count[hidden]{ display:none; }
+.s-failed{ flex:none; width:13px; height:13px; color:var(--warning); }
+@media (hover: none), (pointer: coarse){ .prio-answer, .prio-read{ min-height:44px; } }

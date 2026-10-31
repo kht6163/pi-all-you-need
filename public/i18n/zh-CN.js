@@ -1809,6 +1809,22 @@
     "err.prw_session_full": "此会话最多监视 {max} 个 PR。请先停止一个。",
     "err.prw_which": "此会话在监视多个 PR({numbers})。请指明是哪一个,例如 /watch stop 12。",
 
+    // ---- priority
+    "priority.tab": "优先",
+    "priority.tabCount": "优先，{count} 个在等你",
+    "priority.needs": "等你处理",
+    "priority.ready": "待阅读",
+    "priority.working": "工作中",
+    "priority.quiet": "安静",
+    "priority.markAll": "全部标为已读",
+    "priority.answer": "回答",
+    "priority.hide": "收起",
+    "priority.loading": "正在加载问题…",
+    "priority.loadFailed": "无法加载问题。请打开会话回答。",
+    "priority.failed": "运行失败：{why}",
+    "priority.agents": "{count} 个子代理失败：{names}",
+    "priority.empty": "还没有会话。",
+
     // ---- project-errors
     // projects: request errors (server codes) and why a stored project cannot be used (deny.<reason>)
     "err.no_such_project": "找不到项目",

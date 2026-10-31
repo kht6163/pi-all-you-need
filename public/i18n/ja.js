@@ -1808,6 +1808,22 @@
     "err.prw_session_full": "このセッションで監視できる PR は {max} 件までです。先に 1 件止めてください。",
     "err.prw_which": "このセッションは複数の PR ({numbers}) を監視しています。どれかを指定してください(例: /watch stop 12)。",
 
+    // ---- priority
+    "priority.tab": "優先",
+    "priority.tabCount": "優先、{count} 件があなたを待っています",
+    "priority.needs": "あなたを待っています",
+    "priority.ready": "読むもの",
+    "priority.working": "作業中",
+    "priority.quiet": "静か",
+    "priority.markAll": "すべて既読にする",
+    "priority.answer": "答える",
+    "priority.hide": "閉じる",
+    "priority.loading": "質問を読み込み中…",
+    "priority.loadFailed": "質問を読み込めませんでした。セッションを開いて答えてください。",
+    "priority.failed": "実行に失敗: {why}",
+    "priority.agents": "サブエージェント {count} 件が失敗: {names}",
+    "priority.empty": "まだセッションがありません。",
+
     // ---- project-errors
     // projects: request errors (server codes) and why a stored project cannot be used (deny.<reason>)
     "err.no_such_project": "プロジェクトが見つかりません",

@@ -68,6 +68,7 @@ import { registerPlanRoutes } from "./features/plan.ts";
 import { registerPrCommentRoutes } from "./features/pr-comment.ts";
 import { githubRunners, prWatchOptions, registerPrWatchRoutes } from "./features/pr-watch.ts";
 import { createPriceBook, registerPriceRoutes } from "./features/prices.ts";
+import { registerPriority } from "./features/priority.ts";
 import { registerProjectRoutes } from "./features/projects.ts";
 import { registerProviderRoutes } from "./features/providers.ts";
 import { registerPushRoutes } from "./features/push.ts";
@@ -1768,6 +1769,7 @@ export async function serve(opts: ServeOptions) {
   registerDesignRoutes({ sessionRoute, json, log, codedError, store: designs, checker: designCheck, extensions, registerState: sessionState.register, archifyFolder: (cid) => archify.folderOf(cid), archifyJail: (cid) => archify.jail(cid), viewTarget: async (conv) => { const p = projects.resolveFor({ conversationId: conv.id, projectId: (await sessionProject(agent, conv)) || null }); return { sb: backends.get(p), root: p.path, cwd: await sessionFolder(agent, conv, p.path, remotePaths(p)) }; } }); // design mode (Stage 4.0a, D189)
   registerContextUsageRoutes({ sessionRoute, json, agent }); // the meter's context detail (Stage 3.9i, D171)
   registerAskRoutes({ sessionRoute, json, log, agent, board: askBoard, registerState: sessionState.register, refreshState }); // the Ask card (Stage 4.1d, D192)
+  registerPriority({ agent, log }); // the list rows' failed runs and failed subagents (Stage 4.1e, D193)
   registerLimitRoutes({ route, sessionRoute, json, log, agent, limits, registerState: sessionState.register, refreshState, notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); } }); // waiting out provider limits (Stage 3.9u, D179)
   registerAgentDefRoutes({ route, sessionRoute, json, log, codedError, agent, defs: agentDefs, projects, extensions, globalWhere: (() => { const h = process.env.HOME || ""; return h && (paths.root === h || paths.root.startsWith(`${h}/`)) ? `~${paths.root.slice(h.length)}/agents` : join(paths.root, "agents"); })(), notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); } }); // Settings > Agent definitions, the @ list (Stage 3.9l, D174)
   subagentsChanged = registerSubagentRoutes({ log, agent, closeStreamsOf, refreshState, registerState: sessionState.register }).changed; // subagents (Stage 3.2h)

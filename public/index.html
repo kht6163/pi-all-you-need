@@ -133,10 +133,12 @@
         <button id="launch-btn" class="launch-btn" type="button" aria-haspopup="dialog" aria-controls="launcher"><svg class="i"><use href="#i-command"/></svg><kbd id="search-kbd">Ctrl K</kbd></button>
       </div>
       <div id="tag-filter" class="tag-filter" role="group" hidden></div>
-      <!-- the list's view: Recent (day groups) | Projects (one group per project) | Archived (one flat list) -->
+      <!-- the list's view: Recent (day groups) | Projects (one group per project) | Priority (Stage 4.1e) | Archived (one flat list) -->
       <div id="side-view" class="seg side-seg" role="radiogroup" data-i18n-aria-label="sidebar.view">
         <button type="button" class="seg-btn" role="radio" data-side="recent" aria-checked="true" data-i18n="sidebar.recent"></button>
         <button type="button" class="seg-btn" role="radio" data-side="projects" aria-checked="false" tabindex="-1" data-i18n="sidebar.projects"></button>
+        <!-- (Stage 4.1e) Priority: what each session asks of you (public/app.d/priority.js); its count: what needs you -->
+        <button type="button" class="seg-btn" role="radio" data-side="priority" aria-checked="false" tabindex="-1"><span data-i18n="priority.tab"></span><span id="prio-count" class="side-count" hidden></span></button>
         <button type="button" class="seg-btn" role="radio" data-side="archived" aria-checked="false" tabindex="-1" data-i18n="sidebar.archived"></button>
       </div>
     </div>

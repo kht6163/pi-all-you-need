@@ -1831,6 +1831,23 @@
     "err.prw_session_full": "이 세션은 PR을 {max}개까지 감시할 수 있어요. 먼저 하나를 멈춰 주세요.",
     "err.prw_which": "이 세션은 PR 여러 개({numbers})를 감시 중이에요. 어느 것인지 말해 주세요(예: /watch stop 12).",
 
+    // ---- priority
+    // the session list's Priority view (Stage 4.1e, D193; public/app.d/priority.js, lib.d/priority.js)
+    "priority.tab": "우선순위",
+    "priority.tabCount": "우선순위, {count}개가 기다림",
+    "priority.needs": "나를 기다림",
+    "priority.ready": "읽을 것",
+    "priority.working": "일하는 중",
+    "priority.quiet": "조용함",
+    "priority.markAll": "모두 읽음으로",
+    "priority.answer": "답하기",
+    "priority.hide": "접기",
+    "priority.loading": "질문을 불러오는 중…",
+    "priority.loadFailed": "질문을 불러오지 못했습니다. 세션을 열어 답하세요.",
+    "priority.failed": "실행 실패: {why}",
+    "priority.agents": "서브에이전트 {count}개 실패: {names}",
+    "priority.empty": "아직 세션이 없습니다.",
+
     // ---- project-errors
     // projects: request errors (server codes) and why a stored project cannot be used (deny.<reason>)
     "err.no_such_project": "프로젝트를 찾을 수 없어요",
