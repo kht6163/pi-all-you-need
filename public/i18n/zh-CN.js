@@ -2120,6 +2120,13 @@
     "err.push_git_changed": "服务器启动后 git 已变更：请重启服务器。",
     "err.push_failed": "推送失败（原因见服务器日志）。",
 
+    // ---- quote
+    "quote.reply": "回复", // SHORT
+    "quote.replyTitle": "回复所选内容：它会以引用的形式放在消息开头",
+    "quote.label": "引用的内容",
+    "quote.remove": "移除引用",
+    "quote.noCommand": "引用不能和命令一起发送。要运行命令，请先移除引用。",
+
     // ---- resend
     // 重新发送 (Stage 2.3f)：在新会话中重新发送用户消息（编辑、换模型），从错误处重试
     "resend.edit": "编辑并重新发送",

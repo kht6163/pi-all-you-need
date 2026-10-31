@@ -362,10 +362,10 @@
     "queue.moveNotMovable": "보고는 중단으로 보낼 수 없어요",
     "queue.moveBad": "이 메시지는 그렇게 옮길 수 없어요",
     "queue.edit": "수정", // SHORT
-    "queue.editTitle": "대기열에서 빼서 첨부와 함께 입력창으로 되돌려 고칩니다",
-    "queue.editFailed": "되돌리지 못했습니다: {error}",
-    "queue.editNotEditable": "직접 입력한 메시지만 수정할 수 있습니다",
-    "queue.editMasked": "가려진([REDACTED]) 부분이 있어 입력창으로 되돌릴 수 없습니다. 보내기를 취소하고 다시 입력하세요",
+    "queue.editTitle": "대기열에서 빼서 첨부와 함께 입력창으로 되돌려 고쳐요",
+    "queue.editFailed": "되돌리지 못했어요: {error}",
+    "queue.editNotEditable": "직접 입력한 메시지만 수정할 수 있어요",
+    "queue.editMasked": "가려진([REDACTED]) 부분이 있어 입력창으로 되돌릴 수 없어요. 보내기를 취소하고 다시 입력하세요",
     "code.copy": "복사", // SHORT
     "code.copyLabel": "코드 복사",
     "code.copied": "복사됨", // SHORT
@@ -2141,6 +2141,13 @@
     "err.push_git_changed": "서버가 시작된 뒤 git이 바뀌었어요. 서버를 다시 시작하세요.",
     "err.push_failed": "push하지 못했어요(이유는 서버 로그에 있어요).",
 
+    // ---- quote
+    "quote.reply": "답장", // SHORT
+    "quote.replyTitle": "선택한 부분에 답장해요. 메시지 맨 앞에 인용으로 들어가요",
+    "quote.label": "인용한 부분",
+    "quote.remove": "인용 지우기",
+    "quote.noCommand": "인용은 명령과 함께 보낼 수 없어요. 명령을 실행하려면 인용을 지우세요.",
+
     // ---- resend
     // 재전송 (Stage 2.3f): 사용자 메시지를 새 세션에서 다시 보내기 (편집, 다른 모델), 오류에서 다시 시도
     "resend.edit": "편집해서 다시 보내기",
@@ -2270,9 +2277,9 @@
     "menu.copyPath": "폴더 경로 복사",
     "menu.markUnread": "안 읽음으로 표시",
     "menu.markRead": "읽음으로 표시",
-    "sessions.linkCopied": "세션 링크를 복사했습니다.",
-    "sessions.pathCopied": "폴더 경로를 복사했습니다.",
-    "sessions.copyFailed": "복사하지 못했습니다: {error}",
+    "sessions.linkCopied": "세션 링크를 복사했어요.",
+    "sessions.pathCopied": "폴더 경로를 복사했어요.",
+    "sessions.copyFailed": "복사하지 못했어요: {error}",
     "session.checkFailed": "세션 #{id} 상태를 확인하지 못했어요 ({error}). 다시 연결을 시도합니다.",
     "archived.loadFailed": "보관된 세션을 불러오지 못했어요: {error}",
     "rename.failed": "이름을 바꾸지 못했어요: {error}",

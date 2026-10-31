@@ -77,6 +77,11 @@ addEventListener("popstate", () => backStack.onPop());
 // Stage 4.0b (D189): the file viewer's head:
 // - "fileViewer" (v, head): renderFileViewer, at its end: v the FileView shown (null while loading or failed), head the
 //   viewer's .fv-head: a feature adds a button of its own there (design mode: Open in Design over an HTML preview)
+// Stage 4.1h (D196): the composer's words on their way:
+// - "composeText" (x): x.phase "send" (the form's submit, after the "submit" handlers let the message through, before
+//   the empty check: x.sid, x.text the message with its pastes put back, which a handler may change; x.sent, a list
+//   of functions run once the server accepted it) or "put" (putInComposer: x.sid, x.text the words going into the box,
+//   a handler may take part of them). A quote reply puts its passage first (app.d/quote-reply.js)
 // The list: one name per line (a new hook takes its own line; JSON: no trailing comma, no comment inside).
 const App = window.PiaynLib.hookRegistry([
   "state",
@@ -100,7 +105,8 @@ const App = window.PiaynLib.hookRegistry([
   "pickerPlaces",
   "mentionItems",
   "extCard",
-  "fileViewer"
+  "fileViewer",
+  "composeText"
 ]);
 // Log item types (Stage 3.0n; lib.js itemTypeRegistry): makeItem / fillItem build and fill a row through its type's
 // spec, registered next to the feature's code with App.itemType("<type>", { make, fill }) at the top level, on one line.
@@ -3591,8 +3597,11 @@ $("form").onsubmit = async (e) => {
   if (!current && creating) { try { await creating; } catch { /* ensureSession below tries again */ } }
   if (sending) return; // another submit went first while this one waited
   const value = text.value, atts = draft();
-  // what goes out: the box with its paste tokens replaced (read now: a new session takes the "new" pastes over below)
-  const full = expandPastes(value, pastesOf(current));
+  // what goes out: the box with its paste tokens replaced (read now: a new session takes the "new" pastes over below),
+  // then what the "composeText" handlers make of it (Stage 4.1h: a quote reply's passage first)
+  const cx = { phase: "send", sid: current, text: expandPastes(value, pastesOf(current)), sent: [] };
+  App.emit("composeText", cx);
+  const full = cx.text;
   if (atts.some((a) => a.status === "reading" || a.status === "uploading")) { notice(() => t("send.waitUpload")); return; }
   if (atts.some((a) => a.status === "error")) { notice(() => t("send.fixFailed")); return; }
   const done = atts.filter((a) => a.status === "done");
@@ -3621,6 +3630,7 @@ $("form").onsubmit = async (e) => {
     // exactly the sent attachments leave the draft (files added meanwhile stay)
     const sent = new Set(done.map((a) => a.key));
     if (done.length) { drafts.set(sid, (drafts.get(sid) || []).filter((a) => !sent.has(a.key))); renderAttachments(); }
+    for (const f of cx.sent) f(sid); // (Stage 4.1h) e.g. the quote strip empties
     if (res.images && res.images.skipped > 0 && !vision) notice(() => t("send.imagesSkipped"), "info");
     stick = true;
     if (sid === current) refreshSessionModel();
@@ -3771,7 +3781,9 @@ function chipFor(a) {
  * than the open one: its parked text and stored draft get the words.
  */
 function putInComposer(sid, { text: words = "", attachments = [] } = {}) {
-  words = String(words || "");
+  const x = { phase: "put", sid, text: String(words || "") };
+  App.emit("composeText", x); // (Stage 4.1h: a quote reply's passage back into its strip)
+  words = String(x.text || "");
   const list = drafts.get(sid) || [];
   drafts.set(sid, list);
   for (const a of Array.isArray(attachments) ? attachments : []) {

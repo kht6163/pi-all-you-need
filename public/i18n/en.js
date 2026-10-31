@@ -2119,6 +2119,13 @@
     "err.push_git_changed": "git changed since the server started: restart the server.",
     "err.push_failed": "The push failed (the server log says why).",
 
+    // ---- quote
+    "quote.reply": "Reply", // SHORT
+    "quote.replyTitle": "Reply to the selected passage: it goes first in your message, as a quote",
+    "quote.label": "Quoted passage",
+    "quote.remove": "Remove the quote",
+    "quote.noCommand": "A quote cannot go with a command. Remove the quote to run it.",
+
     // ---- resend
     // resend (Stage 2.3f): a user message sent again in a new session, edited or to another model; Retry on errors
     "resend.edit": "Edit and send again",

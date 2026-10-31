@@ -145,8 +145,9 @@ describe("i18n and app.js wiring", () => {
     expect(app.split("keepPastes(").length - 1).toBe(2); // its definition and the send
     const submit = app.slice(app.indexOf('$("form").onsubmit'), app.indexOf("\n};\n", app.indexOf('$("form").onsubmit')));
     expect(submit).toContain('App.first("submit", { value: text.value, full: expandPastes(text.value, pastesOf(current)) })'); // (a command: submitCommand parses `full`)
-    expect(submit).toContain("const full = expandPastes(value, pastesOf(current));");
-    expect(submit.indexOf("const full = expandPastes(")).toBeLessThan(submit.indexOf("await ensureSession("));
+    expect(submit).toContain('const cx = { phase: "send", sid: current, text: expandPastes(value, pastesOf(current)), sent: [] };'); // (Stage 4.1h: then composeText)
+    expect(submit).toContain("const full = cx.text;");
+    expect(submit.indexOf("const full = cx.text;")).toBeLessThan(submit.indexOf("await ensureSession("));
     expect(submit).toContain("const body = { text: full,");
     expect(submit).toContain("rawTitle(full.slice(0, 80))");
     expect(submit).toContain('keepPastes(sid, sid === current ? composerDraft() : texts.get(sid) || "");');
