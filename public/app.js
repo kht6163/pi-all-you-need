@@ -3132,6 +3132,7 @@ text.onkeydown = (e) => {
   if (commandKey(e)) return;
   if (mentionKey(e)) return;
   if (historyKey(e)) return;
+  if (window.PiaynLib.sendOtherKey(e)) { e.preventDefault(); sendOther = true; e.target.form.requestSubmit(); return; } // (Stage 4.1l)
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); e.target.form.requestSubmit(); }
 };
 
@@ -3606,8 +3607,12 @@ function submitCommand({ value, full }) {
 }
 App.on("submit", submitCommand, 100);
 
+/** The next submit came from Ctrl/⌘+Enter (Stage 4.1l, D199): it sends the other of Steer and Queue (lib otherMode). */
+let sendOther = false;
 $("form").onsubmit = async (e) => {
   e.preventDefault();
+  const other = sendOther; // (taken at once: a later Enter is a plain send)
+  sendOther = false;
   // A "submit" handler may take the text before it goes to the model (App.first: the first to return something truthy,
   // a promise awaited here; see the hook list at the top): value is the box's text, full the same with its paste tokens
   // put back. Slash commands are one (submitCommand); none took it: the message path below.
@@ -3640,7 +3645,7 @@ $("form").onsubmit = async (e) => {
     // (attachments imply an open session: addFiles created it). ensureSession, not an inline POST: a file dropped while
     // this create is in flight joins the same session.
     const sid = current || await ensureSession(rawTitle(full.slice(0, 80)));
-    const body = { text: full, requestId: uuid(), whenBusy: sendMode() };
+    const body = { text: full, requestId: uuid(), whenBusy: other ? window.PiaynLib.otherMode(sendMode()) : sendMode() };
     if (done.length) body.attachments = done.map((a) => ({ name: a.name, display: a.display }));
     const res = await api(`/api/sessions/${sid}/messages`, { method: "POST", body: JSON.stringify(body) });
     if (body.whenBusy === "interrupt") setInterrupt(false); // one use (Stage 3.8b)

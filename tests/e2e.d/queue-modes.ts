@@ -1,7 +1,7 @@
 // Stage 3.8b (D145): the queue bar's Interrupt. Only while the agent works; chosen, it is pressed (red) and the
 // composer says so; a message sent with it stops the long answer at once and is answered; then the bar is back on the
 // remembered mode (never saved as it). An unused Interrupt goes back when the agent stops. Stage 4.1g (D195): Edit
-// takes a queued message (and its file) back into the composer.
+// takes a queued message (and its file) back into the composer. Stage 4.1l (D199): Ctrl/⌘+Enter sends the other way.
 import { expect } from "bun:test";
 import { freshSession, postFromPage, submit, tr, type E2EStep } from "../helpers/e2e.ts";
 
@@ -104,6 +104,30 @@ export default [
       // sent again as it is now: the file goes with it
       await page.eval(`document.getElementById("form").requestSubmit()`);
       await page.until(`[...document.querySelectorAll("#col .msg-user:not(.queued)")].some((n) => n.querySelector(".bubble") && n.querySelector(".bubble").textContent === "fix the title\\ntyped meanwhile" && n.querySelector("img"))`, "sent with its file");
+      expect(page.errors).toEqual([]);
+    },
+  },
+  {
+    name: "queue-modes (Stage 4.1l): while it works, Ctrl+Enter sends the other way (Steer chosen: queued), the chip stays; Enter as chosen",
+    timeout: 30_000,
+    async run(ctx) {
+      const { page } = ctx;
+      const sid = await freshSession(ctx);
+      await submit(page, "STUB_LONG:3000");
+      await page.until(`busy`, "working");
+      await page.eval(`${BTN("steer")}.click()`);
+      const key = (text: string, ctrl: boolean) => page.eval(`(() => { const x = document.getElementById("text"); x.value = ${JSON.stringify(text)}; x.dispatchEvent(new Event("input")); x.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: ${ctrl}, bubbles: true, cancelable: true })); })()`);
+      const Q = (text: string) => `[...document.querySelectorAll("#col .msg-user.queued")].find((n) => n.querySelector(".bubble") && n.querySelector(".bubble").textContent === ${JSON.stringify(text)})`;
+      await key("by chord", true);
+      const queued = await tr(page, "queue.metaFollowUp");
+      await page.until(`${Q("by chord")} && ${Q("by chord")}.querySelector(".q-meta").textContent.includes(${JSON.stringify(queued)})`, "queued, though Steer is chosen");
+      expect(await page.eval<string>(PRESSED)).toBe("steer"); // the chip stays
+      await page.until(`document.getElementById("text").value === ""`, "the box emptied");
+      await key("by enter", false);
+      const steer = await tr(page, "queue.metaSteer");
+      await page.until(`${Q("by enter")} && ${Q("by enter")}.querySelector(".q-meta").textContent.includes(${JSON.stringify(steer)})`, "Enter steers as chosen");
+      expect(await postFromPage(page, `/api/sessions/${sid}/abort`, {})).toBe(200);
+      await page.until(`!busy`, "stopped");
       expect(page.errors).toEqual([]);
     },
   },

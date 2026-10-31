@@ -2415,6 +2415,7 @@
     "keys.find": "在会话中查找",
     "keys.send": "发送",
     "keys.newline": "换行",
+    "keys.sendOther": "工作时换一种方式发送：选了插入就排队，选了排队就插入",
     "keys.commands": "命令（在输入框开头）",
     "keys.mention": "提及文件或文件夹",
     "keys.history": "在空输入框中：之前发送的消息",

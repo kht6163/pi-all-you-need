@@ -2414,6 +2414,7 @@
     "keys.find": "セッション内を検索",
     "keys.send": "送信",
     "keys.newline": "改行",
+    "keys.sendOther": "作業中にもう一方で送信: 割り込みを選んでいればキューへ、キューなら割り込みで",
     "keys.commands": "コマンド (欄の先頭で)",
     "keys.mention": "ファイルやフォルダーを参照",
     "keys.history": "空の欄で: 以前に送ったメッセージ",

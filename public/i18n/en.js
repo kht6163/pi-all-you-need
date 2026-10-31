@@ -2416,6 +2416,7 @@
     "keys.find": "Find in session",
     "keys.send": "Send",
     "keys.newline": "New line",
+    "keys.sendOther": "While working, send the other way: queue when Steer is chosen, steer when Queue is",
     "keys.commands": "Commands (at the start of the box)",
     "keys.mention": "Mention a file or folder",
     "keys.history": "In an empty box: what you sent before",

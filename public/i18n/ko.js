@@ -2438,6 +2438,7 @@
     "keys.find": "세션에서 찾기",
     "keys.send": "보내기",
     "keys.newline": "줄 바꾸기",
+    "keys.sendOther": "작업 중 반대 방식으로 보내기: 끼어들기를 골랐으면 대기열로, 대기열을 골랐으면 끼어들기로",
     "keys.commands": "명령 (입력창 맨 앞에서)",
     "keys.mention": "파일이나 폴더 언급",
     "keys.history": "빈 입력창에서: 전에 보낸 메시지",

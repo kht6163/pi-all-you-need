@@ -14,7 +14,7 @@ describe("send modes (Stage 3.8b)", () => {
     expect(app).toContain('if (m === "steer" || m === "followUp") busyMode = m;');
   });
   test("one use: the send turns it off; idle and another session too", () => {
-    expect(app).toContain('whenBusy: sendMode() };');
+    expect(app).toContain("whenBusy: other ? window.PiaynLib.otherMode(sendMode()) : sendMode() };"); // (Ctrl/⌘+Enter swaps steer and followUp only, Stage 4.1l)
     expect(app).toContain('if (body.whenBusy === "interrupt") setInterrupt(false);');
     expect(fnBody(app, "syncBusy")).toContain("if (!busy) setInterrupt(false);");
     expect(app).toMatch(/App\.on\("sessionOpen", \(\) => \{[^\n]*setInterrupt\(false\);[^\n]*\}, 80\);/);
