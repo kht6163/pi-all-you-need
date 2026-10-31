@@ -239,7 +239,7 @@ describe("the fragment (app.d/design.js)", () => {
     const keys = Object.keys(L.ko).filter((k) => (k.startsWith("design.") && !k.startsWith("design.card.")) || k.startsWith("cmd.design-open"));
     expect(keys.length).toBeGreaterThanOrEqual(60);
     for (const l of I18N_LOCALES) expect([l, keys.filter((k) => !(k in L[l]))]).toEqual([l, []]);
-    const same = new Set(["design.reload.x", "design.src.html", "design.src.archify", "design.origin.pi", "design.frameTitle", "cmd.design-open.args"]);
+    const same = new Set(["design.reload.x", "design.src.html", "design.src.archify", "design.origin.pi", "design.frameTitle", "cmd.design-open.args", "design.sys.alias", "design.sys.pass"]);
     for (const k of keys.filter((x) => !same.has(x))) {
       const p = { count: 2, n: 3, pct: 50, error: "E", name: "n", max: 5, open: 1, total: 2, from: 1, target: "h1" };
       const by = Object.fromEntries(I18N_LOCALES.map((l: string) => [l, withLocale(l, () => I18N.t(k, p))]));

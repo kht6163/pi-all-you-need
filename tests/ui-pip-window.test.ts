@@ -201,11 +201,13 @@ describe("app.d/pip.js and css.d/pip.css: the window's geometry", () => {
     const sheet = fnBody(app, "pipGeoSheet");
     expect(app.split("function pipGeoSheet(").length).toBe(2);
     // every served file (each script with its fragments, the dictionaries, the stylesheet, the markup; comments too) but
-    // that one function: none of the sink's names
+    // that one function and the System view's dssSheet (Stage 4.2d; its own checks: tests/ui-design-system.test.ts): none
+    // of the sink's names
     const sink = /adoptedStyleSheets|replaceSync|insertRule|deleteRule|CSSStyleSheet/;
     const served = uiSources();
+    const dss = fnBody(app, "dssSheet");
     expect(served.map((f) => f.name)).toEqual(expect.arrayContaining(["app.js", "lib.js", "app.css", "index.html"]));
-    for (const { name, src } of served) expect([name, sink.test(name === "app.js" ? src.replace(sheet, "") : src)]).toEqual([name, false]);
+    for (const { name, src } of served) expect([name, sink.test(name === "app.js" ? src.replace(sheet, "").replace(dss, "") : src)]).toEqual([name, false]);
     expect(sink.test("root.PiaynLib.evil = () => { const s = new CSSStyleSheet(); }")).toBe(true); // (the check sees a planted one)
     expect(sheet).toContain("document.adoptedStyleSheets = [...document.adoptedStyleSheets, root, box];"); // (appended: another adopted sheet stays)
     expect(sheet).toContain("return { root: (text) => root.replaceSync(text), box: (text) => box.replaceSync(text) };");

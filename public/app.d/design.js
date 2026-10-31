@@ -20,7 +20,9 @@
 // Registrations (the 4.0a allocation table): state 181, sessionOpen 181, sessionClose 181, sessionForget 61, relocalize
 // 281, sessionMenu 81, launcher 81, toolCard 49, deleteConfirm 32, fileViewer 11, SSE extensions 161 / open 171, overlay
 // design (login 91); Stage 4.0c submit 61; 4.0d overlay design-compare (login 92). Stage 4.0f's Text mode draws in these
-// (the edit bar is part of dsnRender: state 181 and relocalize 281 draw it).
+// (the edit bar is part of dsnRender: state 181 and relocalize 281 draw it). Stage 4.2d's System view (app.d/design-system.js)
+// too: the picker's first row "Design system" (dssOptions; DESIGN_SYSTEM_ROW) or /design-open system sets the memory's sys,
+// and dsnRender then draws dssView in the board's place (no frame, panel or version row); dsnLoad reads the system too.
 const { DESIGN_SPLIT, checkDesignMessage, designPins, designPinMsg, designTargetLabel, designSendText, designSizeKeys, designSizeChoice, designSplit, designSplitAt, designSplitKey, designFit, designPageUrl, designListUrl, designFind, designNewest, designArchifyName, designTime, designVersionLine, designOptions, designCheck, designOrigin, designTextDiff, designLabelDiff, DESIGN_NAME_RE } = window.PiaynLib;
 /** Per session: { open, did, n (a version, or null: the newest), want ({design} | {name} to find in the next list) }. */
 const dsnMem = new Map();
@@ -37,7 +39,7 @@ const dsnWrite = (k, v) => { try { const s = dsnStore(); if (s) s.setItem(k, v);
 let dsnSplitNow = designSplit(dsnRead("piayn.design.split"));
 let dsnLight = dsnRead("piayn.design.bg") === "light";
 let dsnPanelOff = dsnRead("piayn.design.panel") === "off";
-const dsnMemOf = (sid) => { let m = dsnMem.get(sid); if (!m) { m = { open: false, did: null, n: null, want: null, sheet: false, mode: "view", tab: "comments", asked: 0 }; dsnMem.set(sid, m); } return m; };
+const dsnMemOf = (sid) => { let m = dsnMem.get(sid); if (!m) { m = { open: false, did: null, n: null, want: null, sheet: false, mode: "view", tab: "comments", asked: 0, sys: false, sysMode: "default" }; dsnMem.set(sid, m); } return m; };
 /** The size chosen (kept in this browser, one for under 900 px and one above: piayn.design.size.narrow / .wide). */
 const dsnSizeKey = () => `piayn.design.size.${mobile.matches ? "narrow" : "wide"}`;
 const dsnSize = () => designSizeChoice(dsnRead(dsnSizeKey()), mobile.matches);
@@ -133,6 +135,9 @@ async function openDesign(sid, want) {
   const m = dsnMemOf(sid);
   m.open = true;
   const v = Number.isInteger(w.version) && w.version > 0 ? w.version : null;
+  // (Stage 4.2d) the System view: {system: true}; any design asked for leaves it
+  if (w.system === true) m.sys = true;
+  else if (r.design || typeof w.design === "string" || typeof w.name === "string") m.sys = false;
   if (r && typeof r.design === "string") { m.did = r.design; m.n = r.added === false && Number.isInteger(r.version) ? r.version : v; m.want = null; }
   else if (typeof w.design === "string" || typeof w.name === "string") { m.want = { design: w.design, name: w.name }; m.n = v; }
   if (sid !== current) { openSession(sid); dsnShow(sid); return; }
@@ -150,7 +155,7 @@ function dsnShow(sid) {
   if (dsn && !again) dsnClose(false);
   if (!again) {
     App.closeOverlays("open:overlay");
-    dsn = { sid, list: null, error: "", loading: true, seq: 0, cseq: 0, rev: undefined, frameKey: "", comments: null, draft: null, editing: null, port: null, ready: null, navigated: false, quiet: false, quietTimer: 0, edits: new Map(), applying: false };
+    dsn = { sid, list: null, error: "", loading: true, seq: 0, cseq: 0, rev: undefined, frameKey: "", comments: null, draft: null, editing: null, port: null, ready: null, navigated: false, quiet: false, quietTimer: 0, edits: new Map(), applying: false, system: undefined, sseq: 0 };
     box.hidden = false;
     $("design-grip").hidden = false;
     document.querySelector(".main").classList.add("dsn-open");
@@ -173,6 +178,7 @@ function dsnClose(refocus) {
   const box = $("design");
   dsnCompareOff(false);
   dsnPortClose();
+  dssClear();
   box.hidden = true;
   box.replaceChildren();
   delete box.__sk;
@@ -187,6 +193,7 @@ App.overlay("design", { close: () => dsnClose(false), closeOn: { login: 91 } });
 async function dsnLoad() {
   if (!dsn) return;
   const sid = dsn.sid, seq = ++dsn.seq;
+  dssLoad(); // (Stage 4.2d: the folder's design system, read with the list)
   let r, error = "";
   try { r = await api(designListUrl(sid)); } catch (err) { if (err.message === "unauthorized" && !err.code) return; error = dsnErrorText(err); }
   if (!dsn || dsn.sid !== sid || dsn.seq !== seq) return;
@@ -236,8 +243,11 @@ function dsnRender() {
   if (!dsn || !box) return;
   const sk = dsnSkeleton(box);
   const m = dsnMemOf(dsn.sid);
-  const { d, v } = dsnCurrent();
+  // (Stage 4.2d) the System view in the board's place: no design, frame, panel or version row while it shows
+  const sysOn = !!(m.sys && dsn.system);
+  const { d, v } = sysOn ? {} : dsnCurrent();
   if (d) m.did = d.id;
+  box.dataset.sys = sysOn ? "on" : "off";
   box.dataset.bg = dsnLight ? "light" : "dark";
   box.dataset.panel = dsnPanelOff ? "off" : "on";
   box.dataset.sheet = m.sheet ? "open" : "closed";
@@ -247,15 +257,17 @@ function dsnRender() {
   // the phone's top row: back, the title, Chat
   const back = dsnBtn("icon-btn dsn-back", "arrow-left", "", "close", t("design.back"));
   const chat = dsnBtn("pill dsn-chat", "message", t("design.chat"), "close");
-  sk.top.replaceChildren(back, el("span", "dsn-top-title", d ? t("design.titleOf", { name: d.title || d.name }) : t("design.title")), chat);
+  sk.top.replaceChildren(back, el("span", "dsn-top-title", sysOn ? t("design.sys.title") : d ? t("design.titleOf", { name: d.title || d.name }) : t("design.title")), chat);
   // the tool row
   const tool = [];
   const list = dsn.list ? dsn.list.designs : [];
-  if (list.length) tool.push(mcpSelect({ key: "dsn-pick", label: "", name: t("design.pick"), options: designOptions(list), value: d ? d.id : undefined, onPick: (id) => { m.did = id; m.n = null; m.want = null; dsn.draft = null; dsnRender(); dsnLoadComments(); } }));
-  const keys = designSizeKeys(mobile.matches);
-  tool.push(uiSeg("dsn-size", t("design.size"), keys.map((k) => [k, t(`design.size.${k}`)]), dsnSize(), (k) => { dsnWrite(dsnSizeKey(), k); dsnRender(); }, !d));
-  if (!dsnModes(d).includes(m.mode)) dsnSetMode("view", true);
-  tool.push(uiSeg("dsn-mode", t("design.mode"), dsnModes(d).map((k) => [k, t(`design.mode.${k}`)]), m.mode, (k) => dsnSetMode(k), !d));
+  if (list.length || dsn.system) tool.push(mcpSelect({ key: "dsn-pick", label: "", name: t("design.pick"), options: dssOptions(list), value: sysOn ? DESIGN_SYSTEM_ROW : d ? d.id : undefined, onPick: (id) => { if (id === DESIGN_SYSTEM_ROW) m.sys = true; else { m.sys = false; m.did = id; m.n = null; m.want = null; } dsn.draft = null; dsnRender(); if (!m.sys) dsnLoadComments(); } }));
+  if (!sysOn) {
+    const keys = designSizeKeys(mobile.matches);
+    tool.push(uiSeg("dsn-size", t("design.size"), keys.map((k) => [k, t(`design.size.${k}`)]), dsnSize(), (k) => { dsnWrite(dsnSizeKey(), k); dsnRender(); }, !d));
+    if (!dsnModes(d).includes(m.mode)) dsnSetMode("view", true);
+    tool.push(uiSeg("dsn-mode", t("design.mode"), dsnModes(d).map((k) => [k, t(`design.mode.${k}`)]), m.mode, (k) => dsnSetMode(k), !d));
+  }
   const chk = v ? designCheck(v) : null;
   if (chk) { const c = el("span", "dsn-chip dsn-check", chk.text); c.dataset.status = chk.status; tool.push(c); }
   tool.push(el("span", "dsn-grow"));
@@ -271,11 +283,19 @@ function dsnRender() {
   const bg = dsnBtn("icon-btn dsn-bg", dsnLight ? "moon" : "sun", "", "bg", t(dsnLight ? "design.bgDark" : "design.bgLight"));
   const panel = dsnBtn("icon-btn dsn-panel-btn", "panel", "", "panel", t(dsnPanelOff ? "design.panelShow" : "design.panelHide"));
   panel.setAttribute("aria-pressed", String(!dsnPanelOff));
-  tool.push(bg, panel, dsnBtn("icon-btn dsn-close", "x", "", "close", t("design.close")));
+  tool.push(bg, ...(sysOn ? [] : [panel]), dsnBtn("icon-btn dsn-close", "x", "", "close", t("design.close")));
   sk.tool.replaceChildren(...tool);
   // the board: the frame (made again only for another page), or a line
   if (dsn.compare && (!d || !d.versions.some((x) => x.n === dsn.compare.a) || !d.versions.some((x) => x.n === dsn.compare.b))) dsnCompareOff(false);
-  if (d && v && dsn.compare) {
+  if (!sysOn) dssClear();
+  if (sysOn) {
+    dsnPortClose();
+    dsn.frameKey = "";
+    const old = sk.board.querySelector(":scope > .dss");
+    const view = dssView(dsn.system, m);
+    sk.board.replaceChildren(view);
+    if (old) view.scrollTop = old.scrollTop;
+  } else if (d && v && dsn.compare) {
     // two versions side by side (a phone: one over the other, Q8); no bridge in them
     const key = `cmp/${dsn.sid}/${d.id}/${dsn.compare.a}/${dsn.compare.b}`;
     if (dsn.frameKey !== key) {
@@ -960,7 +980,8 @@ App.onSse("open", onDesignStreamOpen, { stream: "both", order: 171 }); // (Stage
 App.command("design-open", async (arg, sid) => {
   const name = String(arg || "").trim();
   if (name && !DESIGN_NAME_RE.test(name)) return () => t("design.badName");
-  await openDesign(sid, name ? { name, mark: true } : { mark: true });
+  // (Stage 4.2d) /design-open system: the System view (a design named "system" stays in the picker)
+  await openDesign(sid, name === "system" ? { system: true, mark: true } : name ? { name, mark: true } : { mark: true });
 });
 App.on("sessionMenu", (menu, s) => menu.item({ act: "design", icon: "panel", label: "design.menuOpen", hidden: dsnOn !== true && !(dsnSeen.get(s.id) || {}).count, run: (s) => openDesign(s.id, { mark: true }) }), 81);
 App.on("launcher", (L) => { if (current && (dsnOn === true || (dsnSeen.get(current) || {}).count)) L.act(t("design.menuOpen"), "panel", () => { leaveSettings(); openDesign(current, { mark: true }); }, { keywords: "design canvas html archify" }); }, 81);
