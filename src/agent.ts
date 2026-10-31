@@ -9,6 +9,7 @@ import { CodingTools, type ImageProcessor } from "@earendil-works/pi-durable/too
 import { createNodePhotonImages } from "@earendil-works/pi-durable/images/node";
 import { ARCHIFY_ID } from "./archify.ts";
 import { ARCHIFY_TOOL, archifyCall, createArchifyTool, type ArchifyToolDeps } from "./archify-tool.ts";
+import { ASK_EXTENSION, ASK_TOOL, askCall, createAskTool, type AskBoard } from "./ask.ts"; // the Ask card (Stage 4.1d, D192)
 import { BACKGROUND_ENTRY_KIND, BACKGROUND_EXTENSION, BG_STATUSES, createBackgroundTool, type BackgroundToolDeps } from "./background.ts"; // background tasks (Stage 3.9v, D180)
 import { createLspTools, LSP_EXTENSION, type LspToolDeps } from "./lsp/tool.ts";
 import { createSafeBashTool } from "./bash-tool.ts";
@@ -296,6 +297,11 @@ export type AgentOptions = {
   /** After an archify call delivered its HTML (Stage 4.0d, D189): design mode keeps it as a version (src/features/design.ts designArchifyDelivered). */
   archifyDelivered?: ArchifyToolDeps["onDelivered"];
   archifyJail?: ArchifyToolDeps["jail"];
+  /**
+   * The Ask cards' board (Stage 4.1d, D192, src/ask.ts): the ask tool while the "ask" switch is on (a subagent or a
+   * team member never gets it). Absent (tests of a bare agent): no tool.
+   */
+  ask?: AskBoard;
   /**
    * Design mode's store and self-check (Stage 4.0e, src/design/tool.ts), for the design tool while the "design" switch
    * is on (it runs only in a session with meta.design). Absent (tests): no tool.
@@ -827,6 +833,10 @@ export async function openAgent(opts: AgentOptions) {
       projectOf: async (api: any) => memoryProject(await api?.snapshot?.(SessionMeta, api.conversationId, context).catch(() => undefined)),
     }) as any],
   }) : undefined;
+  // ---- the Ask card (Stage 4.1d, D192, src/ask.ts) ----
+  // The ask tool in an extension of its own (below: installed while the "ask" switch is on, as memory's tool). A subagent
+  // or a team member has it removed at its spawn / start (removeTools) and refused by execute (meta.parent).
+  const askTool = opts.ask ? createAskTool({ board: opts.ask, meta: (api: any) => api?.snapshot?.(SessionMeta, api.conversationId, context), ...(opts.now ? { now: opts.now } : {}) }) : undefined;
   // ---- subagents (Stage 3.2h, subagents.ts; adapted from pi-pocket (MIT) extensions/subagents.ts) ----
   // The `subagent` tool in an extension of its own (in the default selection, installed while the "subagents" switch is
   // on, as memory's tool); its reporter and courier tasks in another, always installed, so reports go on while the switch
@@ -867,7 +877,7 @@ export async function openAgent(opts: AgentOptions) {
     clampThinking: (ref, level) => clampThinking(ref, level), send: sendInto, harness: () => harnessRef,
     stop: async (id) => { const c = await harnessRef?.conversation(Number(id) as any, context).catch(() => undefined); if (c) await stopSession(c); },
     enabled: () => !!opts.subagents && ext.isEnabled(SUBAGENTS_EXTENSION), onChange: (id) => opts.onSubagents?.(id),
-    removeTools: () => (opts.teams ? [teams.tool] : []), // (a subagent never gets the team tool, Stage 3.3g)
+    removeTools: () => [...(opts.teams ? [teams.tool] : []), ...(askTool ? [askTool] : [])], // (a subagent never gets the team tool, Stage 3.3g, nor ask, 4.1d)
     models: linkedModelDeps, // (a spawn's model, Stage 3.4s)
     defs: opts.agentDefs, // (a spawn's agent definition, Stage 3.9l)
   });
@@ -912,7 +922,7 @@ export async function openAgent(opts: AgentOptions) {
     meta: SessionMeta, projectOf: (m) => projectOf(m, opts.legacyProject?.()), projectPath: opts.projectPath, folderIo: opts.projectIo, log: opts.log, levels: THINKING_LEVELS,
     clampThinking: (ref, level) => clampThinking(ref, level), send: sendInto,
     enabled: () => !!opts.teams && ext.isEnabled(TEAMS_EXTENSION), onChange: (id) => opts.onTeams?.(id),
-    removeTools: () => (opts.subagents ? [subagents.tool] : []), // (a member never starts subagents)
+    removeTools: () => [...(opts.subagents ? [subagents.tool] : []), ...(askTool ? [askTool] : [])], // (a member never starts subagents, nor asks the person: 4.1d)
     models: linkedModelDeps, // (a start's model, Stage 3.4t)
     defs: opts.agentDefs, // (a start's agent definition, Stage 3.9l)
   });
@@ -1126,6 +1136,11 @@ export async function openAgent(opts: AgentOptions) {
   const syncDesignTool = () => { if (!designExt) return; if (ext.isEnabled(DESIGN_EXTENSION)) registry.install(designExt); else registry.uninstall(designExt); };
   syncDesignTool();
   ext.onChange?.((v) => { if (v.id === DESIGN_EXTENSION) syncDesignTool(); });
+  /** The ask tool (Stage 4.1d, src/ask.ts) follows the ask switch the same way (a card waiting meanwhile still takes its answer). */
+  const askExt = askTool ? defineExtension({ name: "piayn-ask", tools: [askTool as any] }) : undefined;
+  const syncAskTool = () => { if (!askExt) return; if (ext.isEnabled(ASK_EXTENSION)) registry.install(askExt); else registry.uninstall(askExt); };
+  syncAskTool();
+  ext.onChange?.((v) => { if (v.id === ASK_EXTENSION) syncAskTool(); });
   /** The language servers' tools (Stage 3.9p) follow the lsp switch the same way. */
   const lspExt = lspTools ? defineExtension({ name: "piayn-lsp", tools: [lockedTool(lspTools.lsp as any, "shared"), lockedTool(lspTools.rename as any, "exclusive")] }) : undefined;
   const syncLspTool = () => { if (!lspExt) return; if (ext.isEnabled(LSP_EXTENSION)) registry.install(lspExt); else registry.uninstall(lspExt); };
@@ -1153,6 +1168,7 @@ export async function openAgent(opts: AgentOptions) {
     ...(opts.teams ? [teams.toolExtension] : []),
     ...(archifyExt ? [archifyExt] : []),
     ...(designExt ? [designExt] : []),
+    ...(askExt ? [askExt] : []),
     ...(lspExt ? [lspExt] : []),
     ...(backgroundExt ? [backgroundExt] : []),
     ...(opts.extraExtensions ?? []),
@@ -3378,7 +3394,9 @@ entryViews.register("pi.tool-result", {
     // design (Stage 4.0e): a save's or check's outcome ({action, design, name, version, added?, check?}; its card:
     // public/app.d/design-tool.js)
     const dsg = tool?.name === DESIGN_TOOL && !message.isError ? designCall(message.details) : undefined;
-    if (tool) Object.assign(tool, { status, output }, diff, ids, mem ? { memory: mem } : {}, prc ? { prComment: prc } : {}, arc ? { archify: arc } : {}, dsg ? { design: dsg } : {}, mcpCardOf(tool.name, message.details), tool.name === CODEMODE_TOOL_NAME ? { __details: message.details ?? null } : {});
+    // ask (Stage 4.1d): the answers a call got, or that it was declined ({answers} | {declined}; its card: public/app.d/ask.js)
+    const ask = tool?.name === ASK_TOOL && !message.isError ? askCall(message.details) : undefined;
+    if (tool) Object.assign(tool, { status, output }, diff, ids, mem ? { memory: mem } : {}, prc ? { prComment: prc } : {}, arc ? { archify: arc } : {}, dsg ? { design: dsg } : {}, ask ? { ask } : {}, mcpCardOf(tool.name, message.details), tool.name === CODEMODE_TOOL_NAME ? { __details: message.details ?? null } : {});
   },
 });
 // the summary the model now sees in place of the older messages: shown folded under the note

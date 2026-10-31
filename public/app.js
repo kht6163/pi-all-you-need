@@ -886,7 +886,7 @@ function syncRowStates() {
 App.on("sessionOpen", syncRowStates, 70); // opening a session sees its last answer
 function fillState(mark, st) {
   mark.className = st ? `s-state ${st}` : "s-state";
-  const label = st === "busy" ? t("sessions.working") : st === "limited" ? t("limits.row") : st === "unread" ? t("sessions.unread") : "";
+  const label = st === "busy" ? t("sessions.working") : st === "limited" ? t("limits.row") : st === "asking" ? t("ask.row") : st === "unread" ? t("sessions.unread") : "";
   mark.title = label;
   if (label) { mark.setAttribute("role", "img"); mark.setAttribute("aria-label", label); }
   else { mark.removeAttribute("role"); mark.removeAttribute("aria-label"); }

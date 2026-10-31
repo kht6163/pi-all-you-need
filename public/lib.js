@@ -3099,17 +3099,19 @@
       return stale.length;
     } catch { return 0; }
   }
-  /** A row's status: "busy" while it works ("limited" while its run waits for a provider's limit, Stage 3.9u), "unread"
-   * for a run that ended since it was last seen or one marked unread by hand (`marked`, a Set of ids), else "". */
+  /** A row's status: "asking" while its run waits for the person's answer on an Ask card (Stage 4.1d), "busy" while it
+   * works ("limited" while its run waits for a provider's limit, Stage 3.9u), "unread" for a run that ended since it was
+   * last seen or one marked unread by hand (`marked`, a Set of ids), else "". */
   function rowStatus(row, seen, since, marked) {
     if (!row) return "";
+    if (row.asking) return "asking";
     if (row.busy) return row.limited ? "limited" : "busy";
     if (marked && marked.has(String(row.id))) return "unread";
     const at = row.endedAt;
     return since !== null && since !== undefined && typeof at === "number" && at > Math.max(since, (seen && seen[row.id]) || 0) ? "unread" : "";
   }
   /**
-   * Apply a `sessions` event ({busy: [ids], ended: {id: endedAt}, limited?: [ids]}) to list rows (the same session may sit in more than one
+   * Apply a `sessions` event ({busy: [ids], ended: {id: endedAt}, limited?: [ids], asking?: [ids]}) to list rows (the same session may sit in more than one
    * list): busy set or dropped, endedAt raised. Returns { changed, unknown }: whether a row changed, and the working
    * ids no row holds (a session started elsewhere: the list is fetched again).
    */
@@ -3117,6 +3119,7 @@
     const busy = new Set(ev && Array.isArray(ev.busy) ? ev.busy.map(String) : []);
     const ended = (ev && ev.ended && typeof ev.ended === "object") ? ev.ended : {};
     const limited = new Set(ev && Array.isArray(ev.limited) ? ev.limited.map(String) : []); // (Stage 3.9u; absent: none)
+    const asking = new Set(ev && Array.isArray(ev.asking) ? ev.asking.map(String) : []); // (Stage 4.1d; absent: none)
     const seenIds = new Set();
     let changed = false;
     for (const r of rows || []) {
@@ -3124,28 +3127,30 @@
       seenIds.add(r.id);
       if (busy.has(r.id) !== !!r.busy) { if (busy.has(r.id)) r.busy = true; else delete r.busy; changed = true; }
       if (limited.has(r.id) !== !!r.limited) { if (limited.has(r.id)) r.limited = true; else delete r.limited; changed = true; }
+      if (asking.has(r.id) !== !!r.asking) { if (asking.has(r.id)) r.asking = true; else delete r.asking; changed = true; }
       const at = ended[r.id];
       if (typeof at === "number" && !(r.endedAt >= at)) { r.endedAt = at; changed = true; }
     }
     return { changed, unknown: [...busy].filter((id) => !seenIds.has(id)) };
   }
-  /** How many listed sessions work and how many are unread (each session once). */
+  /** How many listed sessions work, how many are unread and (Stage 4.1d) how many wait for an answer (each session once). */
   function activityCounts(rows, seen, since, marked) {
     const by = new Map();
     for (const r of rows || []) if (r && r.id && !by.has(r.id)) by.set(r.id, r);
-    let working = 0, unread = 0;
-    for (const r of by.values()) { const s = rowStatus(r, seen, since, marked); if (s === "busy" || s === "limited") working++; else if (s === "unread") unread++; }
-    return { working, unread };
+    let working = 0, unread = 0, asking = 0;
+    for (const r of by.values()) { const s = rowStatus(r, seen, since, marked); if (s === "busy" || s === "limited") working++; else if (s === "unread") unread++; else if (s === "asking") asking++; }
+    return { working, unread, asking };
   }
-  /** The tab's title: "(N) " for unread sessions, "● " while any works, then the open session's title (else piayn). */
+  /** The tab's title: "? " while Pi waits for an answer (Stage 4.1d), "(N) " for unread sessions, "● " while any works,
+   * then the open session's title (else piayn). */
   function tabTitle(title, counts) {
     const c = counts || {};
-    return `${c.unread > 0 ? `(${c.unread}) ` : ""}${c.working > 0 ? "● " : ""}${title || "piayn"}`;
+    return `${c.asking > 0 ? "? " : ""}${c.unread > 0 ? `(${c.unread}) ` : ""}${c.working > 0 ? "● " : ""}${title || "piayn"}`;
   }
-  /** The favicon: a dot for an unread answer (before working), another while a session works. */
+  /** The favicon: a dot for an unread answer or a question waiting (before working), another while a session works. */
   function faviconFor(counts) {
     const c = counts || {};
-    return c.unread > 0 ? "/favicon-unread.svg" : c.working > 0 ? "/favicon-busy.svg" : "/favicon.svg";
+    return c.unread > 0 || c.asking > 0 ? "/favicon-unread.svg" : c.working > 0 ? "/favicon-busy.svg" : "/favicon.svg";
   }
   Object.assign(api, { readSeen, seenSince, markSeen, readUnread, markUnread, pruneSeen, rowStatus, applyActivity, activityCounts, tabTitle, faviconFor });
 

@@ -123,6 +123,27 @@
     "archify.card.noBrowser": "The browser check was skipped (no Chrome)",
     "archify.card.preview": "Preview", // SHORT
 
+    // ---- ask
+    // the Ask card (Stage 4.1d, D192; public/app.d/ask.js, lib.d/ask.js)
+    "ext.ask.title": "Ask cards",
+    "ext.ask.desc": "Pi can ask you up to 4 questions on a card above the composer, each with 2 to 4 answers to tap or your own words, and waits for your answer (Send answer, Decline, or write in the chat instead; Stop ends the wait). Never in a turn no person started (a schedule, a webhook, a report), in a subagent or a team member. The card survives a server restart. Off: Pi cannot ask; a card already waiting still takes its answer.",
+    "ask.title": "Pi asks",
+    "ask.count": "{count, plural, one {# question} other {# questions}}",
+    "ask.pickOne": "Pick one, or write your own",
+    "ask.pickAny": "Pick any, and add your own words if you like",
+    "ask.otherPlaceholder": "Or type your own answer",
+    "ask.otherLabel": "Your own answer to {header}",
+    "ask.send": "Send answer",
+    "ask.decline": "Decline",
+    "ask.sending": "Sending…",
+    "ask.sent": "Sent. Pi goes on.",
+    "ask.waiting": "Waiting for your answer on the card above the composer.",
+    "ask.declined": "You declined to answer.",
+    "ask.inChat": "You answered in the chat instead.",
+    "ask.row": "Pi asks you a question",
+    "err.ask_gone": "That question is no longer waiting (answered elsewhere, stopped, or the server restarted: it shows again in a moment).",
+    "err.bad_ask_answer": "Answer every question with one of its answers or your own words.",
+
     // ---- attachments
     "att.label": "Attach files",
     "att.title": "Attach files (pasting and drag-and-drop work too)",

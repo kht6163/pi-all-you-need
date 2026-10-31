@@ -124,6 +124,26 @@
     "archify.card.noBrowser": "已跳过浏览器检查(没有 Chrome)",
     "archify.card.preview": "预览", // SHORT
 
+    // ---- ask
+    "ext.ask.title": "提问卡片",
+    "ext.ask.desc": "Pi 可以在输入框上方的卡片里问你最多 4 个问题，每个问题有 2 到 4 个可点选的答案，也可以自己填写，并等待你的回答（发送答案、拒绝，或改为在聊天中回复；停止会结束等待）。不是由人开始的轮次（定时、Webhook、报告）、子代理和团队成员中不会提问。卡片在服务器重启后仍会出现。关闭：Pi 无法提问；已在等待的卡片仍可回答。",
+    "ask.title": "Pi 的提问",
+    "ask.count": "{count} 个问题",
+    "ask.pickOne": "选一个，或自己填写",
+    "ask.pickAny": "可多选，也可以补充自己的话",
+    "ask.otherPlaceholder": "或输入你自己的答案",
+    "ask.otherLabel": "你对 {header} 的回答",
+    "ask.send": "发送答案",
+    "ask.decline": "拒绝",
+    "ask.sending": "正在发送…",
+    "ask.sent": "已发送。Pi 继续工作。",
+    "ask.waiting": "正在等待你在输入框上方的卡片中回答。",
+    "ask.declined": "你拒绝了回答。",
+    "ask.inChat": "你改为在聊天中回答。",
+    "ask.row": "Pi 正在向你提问",
+    "err.ask_gone": "这个问题已不再等待（已在别处回答、已停止，或服务器已重启：稍后会再次显示）。",
+    "err.bad_ask_answer": "请用选项之一或你自己的话回答每个问题。",
+
     // ---- attachments
     "att.label": "附加文件",
     "att.title": "附加文件（也可粘贴或拖放）",

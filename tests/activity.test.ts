@@ -135,7 +135,7 @@ describe("row status helpers (lib.js)", () => {
   test("activityCounts, tabTitle, faviconFor", () => {
     const rows = [{ id: "1", busy: true }, { id: "1", busy: true }, { id: "2", endedAt: 50 }, { id: "3", endedAt: 50 }, { id: "4" }];
     const c = UI.activityCounts(rows, { "3": 50 }, 0);
-    expect(c).toEqual({ working: 1, unread: 1 });
+    expect(c).toEqual({ working: 1, unread: 1, asking: 0 });
     expect(UI.tabTitle("Fix the build", c)).toBe("(1) ● Fix the build");
     expect(UI.tabTitle("", { working: 2, unread: 0 })).toBe("● piayn");
     expect(UI.tabTitle("", { working: 0, unread: 3 })).toBe("(3) piayn");
@@ -143,6 +143,17 @@ describe("row status helpers (lib.js)", () => {
     expect(UI.faviconFor(c)).toBe("/favicon-unread.svg");
     expect(UI.faviconFor({ working: 1, unread: 0 })).toBe("/favicon-busy.svg");
     expect(UI.faviconFor({ working: 0, unread: 0 })).toBe("/favicon.svg");
+    // (Stage 4.1d) a session whose run waits on an Ask card: "asking" before busy, counted apart, "? " and the dot
+    expect(UI.rowStatus({ id: "1", busy: true, asking: true }, {}, 0)).toBe("asking");
+    const k = UI.activityCounts([{ id: "1", busy: true, asking: true }, { id: "2", busy: true }], {}, 0);
+    expect(k).toEqual({ working: 1, unread: 0, asking: 1 });
+    expect(UI.tabTitle("x", k)).toBe("? ● x");
+    expect(UI.faviconFor(k)).toBe("/favicon-unread.svg");
+    const r: any = { id: "1", busy: true };
+    expect(UI.applyActivity([r], { busy: ["1"], ended: {}, asking: ["1"] }).changed).toBe(true);
+    expect(r.asking).toBe(true);
+    UI.applyActivity([r], { busy: ["1"], ended: {} });
+    expect(r.asking).toBeUndefined();
   });
   test("every language has the row status texts", () => {
     for (const l of I18N_LOCALES) for (const k of ["sessions.working", "sessions.unread"]) expect([l, k, typeof LOCALES[l][k] === "string" && LOCALES[l][k].length > 0]).toEqual([l, k, true]);

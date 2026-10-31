@@ -30,7 +30,7 @@ describe("unread by hand (lib.js)", () => {
     const seen = L.readSeen(st);
     expect(rows.map((r) => L.rowStatus(r, seen, 10, marked))).toEqual(["unread", "unread", "busy", "unread"]);
     expect(rows.map((r) => L.rowStatus(r, seen, 10))).toEqual(["", "", "busy", "unread"]); // (no marks: as before)
-    expect(L.activityCounts(rows, seen, 10, marked)).toEqual({ working: 1, unread: 3 });
+    expect(L.activityCounts(rows, seen, 10, marked)).toEqual({ working: 1, unread: 3, asking: 0 }); // (asking: Stage 4.1d)
     expect(L.rowStatus({ id: "9", busy: true }, seen, 10, marked)).toBe("busy"); // working wins
     expect(L.markUnread(st, marked, "9", false)).toBe(true);
     expect(st.getItem("piayn.unread.9")).toBeNull();

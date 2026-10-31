@@ -22,11 +22,12 @@ export const PUSH_DELAY_MS = 100;
 
 /** The row fields of one session: busy only while it works, endedAt once a run ended in this process; limited while
  * its run waits for a provider's limit (Stage 3.9u, src/limit-gate.ts). */
-export type RowStatus = { busy?: true; endedAt?: number; limited?: true };
+export type RowStatus = { busy?: true; endedAt?: number; limited?: true; asking?: true };
 /** What a `sessions` event says: every working session, the endedAt of those that ended since the last one (all
  * recent ones in a stream's first event), the server's clock, and (Stage 3.9u) the sessions whose run waits for a
- * provider's limit (absent: none; every event names them all, as `busy`). */
-export type ActivityEvent = { busy: string[]; ended: Record<string, number>; now: number; limited?: string[] };
+ * provider's limit (absent: none; every event names them all, as `busy`), and (Stage 4.1d) the sessions whose run waits
+ * for the person's answer on an Ask card (src/ask.ts; absent: none). */
+export type ActivityEvent = { busy: string[]; ended: Record<string, number>; now: number; limited?: string[]; asking?: string[] };
 
 /** The sessions a task graph shows working: conversations with a live non-background task that no task owns. */
 export function busyConversations(graph: Graph): Set<string> {
@@ -42,6 +43,7 @@ export function busyConversations(graph: Graph): Set<string> {
 export class SessionActivity {
   private busy = new Set<string>();
   private limited = new Set<string>();
+  private asking = new Set<string>();
   private ended = new Map<string, number>();
   private pending: Record<string, number> = {};
   private listeners = new Set<(e: ActivityEvent) => void>();
@@ -93,11 +95,20 @@ export class SessionActivity {
     this.limited = next;
     if (this.listeners.size) this.timer ??= setTimeout(() => this.flush(), PUSH_DELAY_MS);
   }
-  private limitedField(): { limited?: string[] } { return this.limited.size ? { limited: [...this.limited] } : {}; }
+  /** The sessions whose run waits for an answer on an Ask card now (Stage 4.1d): a change is pushed (coalesced). */
+  setAsking(ids: Iterable<string>) {
+    const next = new Set([...ids].map(String));
+    if (next.size === this.asking.size && [...next].every((id) => this.asking.has(id))) return;
+    this.asking = next;
+    if (this.listeners.size) this.timer ??= setTimeout(() => this.flush(), PUSH_DELAY_MS);
+  }
+  private limitedField(): { limited?: string[]; asking?: string[] } {
+    return { ...(this.limited.size ? { limited: [...this.limited] } : {}), ...(this.asking.size ? { asking: [...this.asking] } : {}) };
+  }
   /** One session's row fields. */
   field(id: string): RowStatus {
     const at = this.ended.get(id);
-    return { ...(this.busy.has(id) ? { busy: true as const } : {}), ...(at !== undefined ? { endedAt: at } : {}), ...(this.limited.has(id) ? { limited: true as const } : {}) };
+    return { ...(this.busy.has(id) ? { busy: true as const } : {}), ...(at !== undefined ? { endedAt: at } : {}), ...(this.limited.has(id) ? { limited: true as const } : {}), ...(this.asking.has(id) ? { asking: true as const } : {}) };
   }
   /** A stream's first event: every working session and the most recent endedAt. */
   snapshot(): ActivityEvent {

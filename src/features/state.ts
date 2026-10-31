@@ -17,6 +17,7 @@
  *   schedules 60 (src/features/schedules.ts; hub).
  *   design 61 (Stage 4.0a, src/features/design.ts; hub; only once the session has had a design).
  *   shell 64 (Stage 3.1c, src/features/shell.ts; hub).
+ *   asks 67 (Stage 4.1d, src/features/ask.ts; hub; only while an Ask card waits).
  *   forkedFrom 70 (src/server.ts).
  *   prComments 78 (Stage 3.5b, src/features/pr-comment.ts; hub; only while the session has proposals).
  *   memory 80 (Stage 3.1b, src/features/memory.ts; hub).

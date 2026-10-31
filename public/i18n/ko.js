@@ -145,6 +145,27 @@
     "archify.card.noBrowser": "브라우저 검사는 건너뛰었어요(Chrome 없음)",
     "archify.card.preview": "미리보기", // SHORT
 
+    // ---- ask
+    // the Ask card (Stage 4.1d, D192; public/app.d/ask.js, lib.d/ask.js)
+    "ext.ask.title": "질문 카드",
+    "ext.ask.desc": "Pi가 입력창 위 카드로 최대 4개의 질문을 묻고, 질문마다 고를 답 2–4개나 직접 쓴 답을 받을 때까지 기다립니다(답 보내기, 거절, 또는 대화창에 대신 쓰기; 중지하면 기다림이 끝남). 사람이 시작하지 않은 턴(예약, 웹훅, 보고)과 서브에이전트·팀원에서는 묻지 않습니다. 카드는 서버를 다시 시작해도 남습니다. 끄면 Pi가 묻지 못하며, 이미 기다리는 카드는 답을 받습니다.",
+    "ask.title": "Pi의 질문",
+    "ask.count": "질문 {count}개",
+    "ask.pickOne": "하나를 고르거나 직접 쓰세요",
+    "ask.pickAny": "여러 개를 고를 수 있고, 직접 쓴 말을 더할 수 있습니다",
+    "ask.otherPlaceholder": "또는 직접 답을 쓰세요",
+    "ask.otherLabel": "{header}에 대한 직접 쓴 답",
+    "ask.send": "답 보내기",
+    "ask.decline": "거절",
+    "ask.sending": "보내는 중…",
+    "ask.sent": "보냈습니다. Pi가 이어 갑니다.",
+    "ask.waiting": "입력창 위 카드에서 답을 기다립니다.",
+    "ask.declined": "답하지 않기로 했습니다.",
+    "ask.inChat": "카드 대신 대화창에 답했습니다.",
+    "ask.row": "Pi가 질문하고 있음",
+    "err.ask_gone": "그 질문은 더 이상 기다리지 않습니다(다른 곳에서 답했거나, 중지했거나, 서버가 다시 시작됨: 곧 다시 보입니다).",
+    "err.bad_ask_answer": "모든 질문에 보기 중 하나나 직접 쓴 답으로 답하세요.",
+
     // ---- attachments
     "att.label": "파일 첨부",
     "att.title": "파일 첨부 (붙여넣기·끌어다 놓기도 돼요)",
