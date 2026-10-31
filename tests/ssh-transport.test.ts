@@ -158,12 +158,12 @@ describe("with the fake ssh", () => {
     const f = fakeSsh(tmp, { config: "Host devbox\n  HostName 192.0.2.7\n" });
     const b = rig({}, { f });
     const hid = await b.add("devbox");
-    f.fail("drop_after=150");
-    await b.t.connect(hid);
+    // (dropped once it is ready: a drop after a fixed time could land in the probe under load, helper_failed)
+    expect((await b.t.connect(hid)).state).toBe("ready");
+    process.kill(JSON.parse(readFileSync(join(b.run, `${hid}.sock.fake`), "utf8")).pid, "SIGUSR1");
     await waitFor(() => b.t.state(hid)!.state === "failed", 5000, "the drop");
     const s = b.t.state(hid)!;
     expect([s.reason, s.retryAt! - s.since]).toEqual(["unreachable", 2000]);
-    f.fail("");
     expect(await refusedCode(b.t.channels.open(hid, { command: "true", kind: "short" }))).toBe("ssh_unreachable");
     expect((await b.t.connect(hid)).state).toBe("ready"); // [test] clears the backoff
   });

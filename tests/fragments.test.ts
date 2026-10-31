@@ -23,7 +23,7 @@ function publicCopy(name: string): string {
   for (const d of Object.values(FRAGMENT_DIRS)) rmSync(join(dir, d), { recursive: true, force: true });
   return dir;
 }
-/** The served asset for a public/ file name (loadStatic is slow: brotli at 11 over every asset, so one per state). */
+/** The served asset for a public/ file name (one loadStatic per state: it reads and hashes every asset). */
 async function served(serve: ReturnType<typeof loadStatic>, name: string, enc = "") {
   const page = await serve(new Request("http://x/"), "/")!.text();
   const dot = name.lastIndexOf(".");
@@ -88,8 +88,12 @@ describe("serving (src/static.ts)", () => {
     expect(plain.url).not.toContain(hash12(base));
     expect([plain.r.headers.get("etag"), plain.r.headers.get("cache-control")]).toEqual([`"${hash12(Buffer.from(want))}"`, "public, max-age=31536000, immutable"]);
     // the compressed bodies are the same bytes
-    const gz = await served(serve, "app.js", "gzip"), br = await served(serve, "app.js", "br");
+    const gz = await served(serve, "app.js", "gzip");
     expect([gz.r.headers.get("content-encoding"), gunzipSync(gz.bytes).toString("utf8")]).toEqual(["gzip", want]);
+    // (Stage 4.1k) br is made in the background on its first request, which gets gzip; then br
+    let br = await served(serve, "app.js", "gzip, br");
+    expect([br.r.headers.get("content-encoding"), br.r.headers.get("etag")]).toEqual(["gzip", `"${hash12(Buffer.from(want))}-gz"`]);
+    for (const until = Date.now() + 10_000; br.r.headers.get("content-encoding") !== "br" && Date.now() < until; await Bun.sleep(15)) br = await served(serve, "app.js", "gzip, br");
     expect([br.r.headers.get("content-encoding"), brotliDecompressSync(br.bytes).toString("utf8")]).toEqual(["br", want]);
     expect((await served(serve, "lib.js")).bytes.toString("utf8")).toBe(lib + "\n;\n// x\n");
     expect((await served(serve, "app.css")).bytes.toString("utf8")).toBe(readFileSync(join(dir, "app.css"), "utf8") + ".feature{color:red}\n");

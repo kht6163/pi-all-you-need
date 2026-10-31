@@ -3,14 +3,26 @@
 // manifest.webmanifest (no-cache). Strong ETags + 304. br (preferred)
 // or gzip only for JS/CSS (never HTML, SSE, or API responses); Vary: Accept-Encoding on everything compressible.
 // Note: browsers advertise br only over https, so plain-http clients get gzip.
+// The compressed forms are made when first asked for, then kept (Stage 4.1k: brotli at 11 over every asset at startup
+// cost about 3 s of CPU per server start, every test server's too): gzip (level 9, ~65 ms for all) at once; br in the
+// background (zlib's thread pool, never on the request path) while that client gets gzip, br once it is made.
 // app.js, lib.js and app.css are each served as one asset: the file followed by its fragment directory's files
 // (public/app.d/*.js, lib.d/*.js, css.d/*.css; Stage 3.0h, assetBody). No fragments: the asset is the file's bytes.
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { brotliCompressSync, constants as zc } from "node:zlib";
+import { brotliCompress, constants as zc } from "node:zlib";
 
-type Asset = { body: Uint8Array; gz?: Uint8Array; br?: Uint8Array; etag: string; type: string; cache: string };
+type Asset = { body: Uint8Array; zip?: boolean; gz?: Uint8Array; br?: Uint8Array; brMaking?: boolean; etag: string; type: string; cache: string };
+/** Is `a`'s br form made? Not yet: starts making it in the background (once; a failure leaves it gzip only). */
+function brReady(a: Asset): boolean {
+  if (a.br) return true;
+  if (!a.brMaking) {
+    a.brMaking = true;
+    brotliCompress(a.body, { params: { [zc.BROTLI_PARAM_QUALITY]: 11 } }, (err, out) => { if (!err) a.br = new Uint8Array(out); });
+  }
+  return false;
+}
 
 const SECURITY_HEADERS = {
   "x-content-type-options": "nosniff",
@@ -84,8 +96,7 @@ export function loadStatic(publicDir: string) {
     const dot = name.lastIndexOf(".");
     const url = `/assets/${name.slice(0, dot)}.${hash}${name.slice(dot)}`;
     hashed[name] = url;
-    const br = new Uint8Array(brotliCompressSync(body, { params: { [zc.BROTLI_PARAM_QUALITY]: 11 } }));
-    assets.set(url, { body, gz: Bun.gzipSync(body, { level: 9 }), br, etag: `"${hash}"`, type, cache: "public, max-age=31536000, immutable" });
+    assets.set(url, { body, zip: true, etag: `"${hash}"`, type, cache: "public, max-age=31536000, immutable" });
   }
   let html = readFileSync(join(publicDir, "index.html"), "utf8");
   for (const [name, url] of Object.entries(hashed)) html = html.replace(`{{${placeholder(name)}}}`, url);
@@ -119,14 +130,14 @@ export function loadStatic(publicDir: string) {
     const a = assets.get(pathname);
     if (!a || (req.method !== "GET" && req.method !== "HEAD")) return undefined;
     const ae = req.headers.get("accept-encoding") ?? "";
-    const enc = a.br !== undefined && /\bbr\b/.test(ae) ? "br" : a.gz !== undefined && /\bgzip\b/.test(ae) ? "gzip" : undefined;
+    const enc = a.zip && /\bbr\b/.test(ae) && brReady(a) ? "br" : a.zip && /\bgzip\b/.test(ae) ? "gzip" : undefined;
     const etag = enc ? `${a.etag.slice(0, -1)}-${enc === "br" ? "br" : "gz"}"` : a.etag;
     const headers: Record<string, string> = { ...SECURITY_HEADERS, etag, "cache-control": a.cache, "content-type": a.type };
-    if (a.gz) headers.vary = "Accept-Encoding";
+    if (a.zip) headers.vary = "Accept-Encoding";
     const inm = req.headers.get("if-none-match");
     if (inm && inm.split(",").map((s) => s.trim().replace(/^W\//, "")).includes(etag)) return new Response(null, { status: 304, headers });
     if (enc) headers["content-encoding"] = enc;
-    const body = enc === "br" ? a.br! : enc === "gzip" ? a.gz! : a.body;
+    const body = enc === "br" ? a.br! : enc === "gzip" ? (a.gz ??= Bun.gzipSync(a.body, { level: 9 })) : a.body;
     return new Response(req.method === "HEAD" ? null : body, { status: 200, headers });
   };
 }

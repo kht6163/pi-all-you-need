@@ -28,7 +28,8 @@
 // - FAKE_SSH_FAIL: items separated by commas, blanks or newlines: kind[=value][@host]. Kinds: dns, unreachable,
 //   timeout, closed, auth, hostkey_unknown, hostkey_changed, badconfig (connection failures, ssh's messages, exit 255);
 //   refuse_after=N (the master refuses a channel when N are open: "Session open refused by peer"), delay=ms (connect
-//   takes that long), drop_after=ms (the master's connection drops after that long), motd (a channel prints junk on
+//   takes that long), drop_after=ms (the master's connection drops after that long; SIGUSR1 to a master drops it at
+//   once), motd (a channel prints junk on
 //   stdout before the command, as a .bashrc may), rotate (the host's key is another one).
 // - FAKE_SSH_HOSTKEYS=check: check the host key against the UserKnownHostsFile list (as StrictHostKeyChecking says;
 //   accept-new appends to the first file). The key of host:port is a fixed ed25519 key derived from them.
@@ -358,7 +359,9 @@ async function master() {
   server.on("error", (e) => die(`unix_listener: cannot bind to path ${ctl}: ${e.message}`));
   server.listen(ctl, () => writeFileSync(`${ctl}.fake`, JSON.stringify({ pid: process.pid, ...st })));
   for (const s of ["SIGTERM", "SIGINT", "SIGHUP"]) process.on(s, () => cleanup(255));
-  if (drop) setTimeout(() => { out(2, `Connection to ${r.hostname} closed by remote host.\n`); cleanup(255); }, Number(drop.value) || 0);
+  const dropNow = () => { out(2, `Connection to ${r.hostname} closed by remote host.\n`); cleanup(255); };
+  if (drop) setTimeout(dropNow, Number(drop.value) || 0);
+  process.on("SIGUSR1", dropNow); // (a drop when the test says so, not after a time: tests/ssh-transport.test.ts)
   proxy?.on("exit", () => { out(2, "Connection closed by UNKNOWN port 65535\n"); cleanup(255); });
 }
 /** Connects to a master's socket and says `word`; resolves with {sock, reply} or null when no master answers. */

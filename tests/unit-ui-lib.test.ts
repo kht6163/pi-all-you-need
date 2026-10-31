@@ -194,7 +194,7 @@ describe("Stage 2.0 UI (public/lib.js)", () => {
     expect(UI.headerTitle(undefined, { items: [{ type: "user", text: "queued", queued: true }] }, undefined)).toBe("새 세션");
     // app.js wiring: header is synced from renderSessions() and render(state) (its "state" hook), not only from openSession()
     const app = appSource();
-    expect(app).toMatch(/nav\.replaceChildren\(\.\.\.out\);\s*syncHeader\(\);/);
+    expect(app).toMatch(/nav\.replaceChildren\(\.\.\.out\);\s*keepRowMenu\(menuKept\);\s*syncHeader\(\);/); // (Stage 4.1k: an open row menu moves to its new row first)
     expect(hookFns(app, "state")).toContain("syncHeader");
   });
   test("2.0c: GFM tables: alignment, optional outer pipes, escaped \\|, inline markdown, cell count normalization", () => {
@@ -295,10 +295,12 @@ describe("Stage 2.0 UI (public/lib.js)", () => {
     const usable = app.slice(app.indexOf("async function sessionUsable"), app.indexOf("async function refreshSessions"));
     expect(usable).toContain("if (r.state && !extraTitle[id]) extraTitle[id] = rawTitleFromState(r.state);");
     const render = app.slice(app.indexOf("function renderSessions()"), app.indexOf("function sessionRow"));
-    expect(render).toContain("closeRowMenu(); // its row is about to be replaced");
+    expect(render).toContain("const menuKept = closeRowMenu(); // its row is about to be replaced");
+    expect(render).toMatch(/nav\.replaceChildren\(\.\.\.out\);\n  keepRowMenu\(menuKept\);/); // (Stage 4.1k: a row's menu moves to its new row)
     expect(render).not.toContain("closeMenu(");
     const rowMenu = app.slice(app.indexOf("function closeRowMenu()"), app.indexOf("function menuOutside"));
-    expect(rowMenu).toContain('if (!m.hidden && m.__btn && m.__btn.isConnected && !$("sessions").contains(m.__btn)) closeHeadMenu(false); else closeMenu(false);'); // (a detached ⋯: its session went, the menu closes)
+    expect(rowMenu).toContain('if (!m.hidden && m.__btn && m.__btn.isConnected && !$("sessions").contains(m.__btn)) { closeHeadMenu(false); return ""; }'); // (a detached ⋯: its session went, the menu closes)
+    expect(rowMenu).toContain("if (!btn) { closeMenu(false); return; }"); // (keepRowMenu: no new row for it, it closes)
   });
   test("2.0c: bare URLs link at most 2048 characters after the scheme; long input stays linear and correct", () => {
     const md = (t: string) => UI.renderMarkdown(fakeDoc, t);

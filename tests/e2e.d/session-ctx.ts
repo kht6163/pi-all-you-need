@@ -19,9 +19,6 @@ export default [
       const { page } = ctx;
       const sid = await freshSession(ctx);
       await page.until(`${ROW(sid)}`, "the new session's row");
-      // a list refresh draws the rows again and closes a row's menu (closeRowMenu): let the ones the new session started land
-      await new Promise((ok) => setTimeout(ok, 400));
-      await page.eval(`refreshSessions().then(() => true)`);
       const r = await page.eval<Box>(box(`${ROW(sid)}.querySelector("a.session")`));
       const x = Math.round(r.x + 40), y = Math.round(r.y + r.h / 2);
       for (const type of ["mousePressed", "mouseReleased"]) await page.send("Input.dispatchMouseEvent", { type, x, y, button: "right", buttons: type === "mousePressed" ? 2 : 0, clickCount: 1 });
@@ -68,6 +65,10 @@ export default [
       await page.until(`!${MENU}.hidden`, "the ⋯ menu");
       const b = await page.eval<Box>(box(`${ROW(sid)}.querySelector(".s-more")`)), mm = await page.eval<Box>(box(MENU));
       expect(Math.abs(mm.right - b.right)).toBeLessThan(2); // (by its ⋯, as before: right edges aligned)
+      // (Stage 4.1k) a list refresh landing now draws the rows again: the menu stays open on the new row's ⋯, the focus in it
+      await page.eval(`(window.__e2eOldMore = ${ROW(sid)}.querySelector(".s-more"), refreshSessions().then(() => true))`);
+      await page.until(`${ROW(sid)}.querySelector(".s-more") !== window.__e2eOldMore`, "the rows drawn again");
+      expect(await page.eval(`[${MENU}.hidden, ${MENU}.contains(document.activeElement), ${ROW(sid)}.querySelector(".s-more").getAttribute("aria-expanded"), (delete window.__e2eOldMore)]`)).toEqual([false, true, "true", true]);
       await page.eval(`${ROW(sid)}.querySelector(".s-more").click()`);
       await page.until(`${MENU}.hidden`, "the ⋯ again closes it");
       expect(page.errors).toEqual([]);

@@ -592,7 +592,7 @@ function listRows(list, q, grouped) {
 function renderSessions() {
   if (renaming) return;
   seeOpen(); // the open session's last answer is seen before its row is drawn (Stage 2.5c)
-  closeRowMenu(); // its row is about to be replaced
+  const menuKept = closeRowMenu(); // its row is about to be replaced: the menu stays on the new one (keepRowMenu)
   const nav = $("sessions"), now = Date.now(), archived = sideView === "archived", q = $("search").value.trim();
   const base = archived ? archivedList : sessionList;
   const out = [];
@@ -642,6 +642,7 @@ function renderSessions() {
     else if (!out.length && archived) out.push(el("p", "s-empty", t("sessions.noArchived")));
   }
   nav.replaceChildren(...out);
+  keepRowMenu(menuKept);
   syncHeader();
 }
 App.on("relocalize", renderSessions, 70); // also syncs the header title of an open session
@@ -1240,15 +1241,34 @@ function closeMenu(refocus) {
   if (btn) { btn.setAttribute("aria-expanded", "false"); if (refocus && btn.isConnected) btn.focus(); }
 }
 /**
- * Before the sidebar's rows are replaced (renderSessions): the session menu closes if a row's ⋯ opened it; one opened
- * elsewhere (a subagent card's, the parent line's, a list row's ⋯: rowless, Stage 3.3e) stays open while that ⋯ is
- * still in the page (Stage 3.7n: a list refresh landing just then closed it under the user's click). Once its ⋯ is gone
- * (its session closed or deleted: sessionClose empties the parent line, a gone child's card goes) the refresh closes it,
- * as before. The project header menu closes either way.
+ * Before the sidebar's rows are replaced (renderSessions): a session menu opened elsewhere (a subagent card's, the
+ * parent line's, a list row's ⋯: rowless, Stage 3.3e) stays open while that ⋯ is still in the page (Stage 3.7n: a list
+ * refresh landing just then closed it under the user's click). One a row's ⋯ opened stays too: the id returned here goes
+ * to keepRowMenu once the new rows are in (Stage 4.1k: a refresh landing then - an SSE event, the session-tags switch
+ * read after a page load - closed it the same way). Once its ⋯ is gone (its session closed or deleted: sessionClose
+ * empties the parent line, a gone child's card goes) the refresh closes it, as before. The project header menu closes
+ * either way. Returns the row menu's session id, or "".
  */
 function closeRowMenu() {
   const m = $("session-menu");
-  if (!m.hidden && m.__btn && m.__btn.isConnected && !$("sessions").contains(m.__btn)) closeHeadMenu(false); else closeMenu(false);
+  if (!m.hidden && m.__btn && m.__btn.isConnected && !$("sessions").contains(m.__btn)) { closeHeadMenu(false); return ""; }
+  if (!m.hidden && m.__s && m.__btn && $("sessions").contains(m.__btn)) { closeHeadMenu(false); return String(m.__s.id); }
+  closeMenu(false);
+  return "";
+}
+/** After renderSessions (Stage 4.1k): the row menu of session `id` moves to its new row's ⋯ (the focus stays in it);
+ *  no such row any more (deleted, filtered, a folded group): it closes. */
+function keepRowMenu(id) {
+  if (!id) return;
+  const m = $("session-menu");
+  if (m.hidden) return;
+  const row = [...$("sessions").querySelectorAll(".s-row")].find((r) => r.dataset.id === id), btn = row && row.querySelector(".s-more");
+  if (!btn) { closeMenu(false); return; }
+  if (m.__btn && m.__btn !== btn) m.__btn.setAttribute("aria-expanded", "false");
+  m.__btn = btn;
+  m.__s = knownSessions().find((s) => s.id === id) || m.__s;
+  btn.setAttribute("aria-expanded", "true");
+  placeMenu(m, btn);
 }
 function menuOutside(e) { const m = $("session-menu"); if (!m.contains(e.target) && e.target !== m.__btn && !(m.__btn && m.__btn.contains(e.target))) closeMenu(false); }
 App.overlay("session-menu", { close: () => closeMenu(false), closeOn: { login: 15, "open:menu": 10, "open:overlay": 10, "open:ctx-dialog": 20, "open:launcher": 10, "open:picker": 20, "open:settings": 20, settings: 10 } }); // (the project header menu with it)

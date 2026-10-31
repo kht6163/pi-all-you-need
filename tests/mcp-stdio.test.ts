@@ -503,7 +503,8 @@ describe("lifecycle", () => {
     expect(text(await slow)).toBe("slept");
     await waitFor(() => t.m.instancesOf(s.id)[0]?.idleStopAt !== null || t.m.status().length === 0);
     await waitFor(() => t.m.status().length === 0, 5000, "the idle stop");
-    expect(alive(first)).toBe(false);
+    // (the instance leaves the status first; its process exits once the transport's close lands: under load not yet here)
+    await waitFor(() => !alive(first), 5000, "the idle-stopped process gone");
     await t.m.start(s.id);
     const second = readMarker("life").pid;
     await t.m.restart(s.id);
