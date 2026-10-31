@@ -28,7 +28,7 @@
  *   start), tools/call with the server's timeouts, never retried (§5.4: an interrupted call may have taken effect).
  *   replay "unsafe": a restart ends a running call as interrupted. Locked "shared" by the agent (src/codemode.ts).
  * - The prompt section `mcp` (order 77, src/agent.ts) says the results are data, lists the servers, and adds the
- *   initialize instructions of servers with `instructions` on, fenced. tool_search (pi-durable) joins the extension when
+ *   initialize instructions of servers with `instructions` on, fenced. tool_search (src/mcp/tool-search.ts over pi-durable's, Stage 4.1b) joins the extension when
  *   any tool is deferred (§5.7: over 20 tools or about 6000 tokens of definitions, for servers on "auto").
  * - The unattended gate (§5.9, Stage 3.7g, D141): a message a person did not send (mcpOrigin: a webhook, a PR watch
  *   report, a schedule, a team message, subagents' reports, a message PiP sends, a background task's: 3.9z) sets the session's meta.mcpGate
@@ -43,7 +43,7 @@
  */
 import { createHash } from "node:crypto";
 import { defineExtension } from "@earendil-works/pi-durable";
-import { createToolSearchTool, TOOL_SEARCH_TOOL_NAME } from "@earendil-works/pi-durable/tool-search";
+import { createMcpToolSearchTool, TOOL_SEARCH_TOOL_NAME } from "./tool-search.ts";
 import { Compile } from "typebox/compile";
 import { attribute, clip, oneLine, quoted, unfence } from "../fence.ts";
 import { containsKnownSecret, maskExec, maskExecDeep, maskSecrets } from "../mask.ts";
@@ -679,7 +679,9 @@ export function createMcpTools(o: {
       const reg = plan.deferred.has(b.reg.name) ? { ...b.reg, deferred: true as const } : b.reg;
       return o.wrap ? o.wrap(reg) : reg;
     });
-    if (plan.search) tools.push(createToolSearchTool() as any);
+    // (Stage 4.1b, D191) exact names first, and on a model that cannot take tool changes in the messages a script calls
+    // the match: the tools list stays (src/mcp/tool-search.ts)
+    if (plan.search) tools.push(createMcpToolSearchTool());
     st.ext = defineExtension({ name: mcpExtensionName(pid), tools });
     st.sig = sig;
     st.installs++;

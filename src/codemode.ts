@@ -42,6 +42,14 @@ export function resolveCodeMode(setting: unknown, model?: { toolMode?: unknown }
   return tm === "code_mode_only" ? "only" : tm === "code_mode" ? "on" : "off";
 }
 
+/** Most images of nested calls to tools the model is not offered that one script's result carries (Stage 4.1b). */
+export const MAX_NESTED_IMAGES = 4;
+/** The image blocks of a nested call's value for programs (pi-durable: one ImageContent, or a content list). */
+export function nestedImages(value: unknown): { type: "image"; data: string; mimeType: string }[] {
+  const isImage = (x: any) => !!x && typeof x === "object" && x.type === "image" && typeof x.data === "string" && typeof x.mimeType === "string";
+  if (isImage(value)) return [{ type: "image", data: (value as any).data, mimeType: (value as any).mimeType }];
+  return Array.isArray(value) ? value.filter(isImage).map((x: any) => ({ type: "image" as const, data: x.data, mimeType: x.mimeType })) : [];
+}
 /** Most nested calls one script may make (a runaway guard, counted in memory: a restart starts the count again). */
 export const MAX_NESTED_CALLS = 200;
 
@@ -89,9 +97,24 @@ export function createCodemodeRuntime(opts: { maxWorkers?: number; memoryMiB?: n
   // Output files (the full text of a cut output, image copies) are not kept (spec D9): the script's env refuses the temp
   // directory, so nothing is written anywhere and the result says the output was cut. Nested calls are untouched
   // (api.executeTool builds their env itself).
+  // (Stage 4.1b, D191, after pi-pocket fd3b468c) a nested call of a tool the model is not offered (a deferred MCP tool,
+  // which a script calls instead of loading it: src/mcp/tool-search.ts) reaches the model only through this result, and
+  // a script gets text only: its images (at most MAX_NESTED_IMAGES) are added after the script's output
   const tool = {
     ...tool0,
-    execute: (args: any, api: any, context: any) => tool0.execute(args, guardedApi(api, refusedArgs, opts.log), context),
+    execute: async (args: any, api: any, context: any) => {
+      const images: any[] = [];
+      let offered: Promise<Set<string>> | undefined;
+      const onNested = async (name: string, r: any) => {
+        const found = nestedImages(r?.structuredOutput);
+        if (!found.length || images.length >= MAX_NESTED_IMAGES) return;
+        offered ??= Promise.resolve(api.agent(context)).then((a: any) => new Set<string>((a?.tools ?? []).map((t: any) => String(t?.name))), () => new Set<string>());
+        if ((await offered).has(name)) return;
+        for (const img of found) if (images.length < MAX_NESTED_IMAGES) images.push(img);
+      };
+      const result = await tool0.execute(args, guardedApi(api, refusedArgs, opts.log, onNested), context);
+      return images.length && result && Array.isArray(result.output) ? { ...result, output: [...result.output, ...images] } : result;
+    },
   };
   const extension = { ...base, tools: [tool] };
   return { sandbox, guarded, extension, tool, stats: () => ({ workers: live, max }), close: () => sandbox.close() };
@@ -156,7 +179,7 @@ function maskOutcome(result: any) {
  * refused here, before pi-durable creates its task (whose stored input would hold the raw arguments): the same error
  * the beforeTool hook gives, logged the same way, deterministic on a resume.
  */
-function guardedApi(api: any, refusedArgs: WeakSet<object>, log?: (...a: unknown[]) => void) {
+function guardedApi(api: any, refusedArgs: WeakSet<object>, log?: (...a: unknown[]) => void, onNested?: (name: string, result: any) => Promise<void>) {
   const env = api?.env;
   const guarded = env && new Proxy(env, {
     get(t, p, r) {
@@ -170,7 +193,9 @@ function guardedApi(api: any, refusedArgs: WeakSet<object>, log?: (...a: unknown
       log?.(`tool call refused: ${String(name).slice(0, 40)} (nested in codemode) in session ${api?.conversationId ?? "?"}: arguments contain a secret value`);
       return refusedResult();
     }
-    return api.executeTool(name, args, ctx, o);
+    const r = await api.executeTool(name, args, ctx, o);
+    if (onNested) await onNested(name, r).catch(() => {});
+    return r;
   };
   return new Proxy(api, {
     get(t, p, r) {
