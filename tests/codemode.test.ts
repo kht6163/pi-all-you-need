@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { Type } from "typebox";
 import { defineExtension, defineTool } from "@earendil-works/pi-durable";
 import * as A from "../src/agent.ts";
-import { acquireToolLock, callPath, codemodeCalls, compactTarget, CODE_MODES, fixCodemodeResult, lockedTool, resolveCodeMode, toolLockCount } from "../src/codemode.ts";
+import { acquireToolLock, callPath, CODEMODE_ON_SECTION, codemodeCalls, compactTarget, CODE_MODES, createCodemodeRuntime, fixCodemodeResult, lockedTool, resolveCodeMode, toolLockCount } from "../src/codemode.ts";
 import { createConfinedEnv } from "../src/sandbox.ts";
 import { registerSecret } from "../src/mask.ts";
 import { tmpHome } from "./helpers/env.ts";
@@ -50,6 +50,22 @@ describe("code mode: setting and resolution", () => {
       ["off", "on", "only", "off"],
     ]);
     expect([resolveCodeMode(undefined), resolveCodeMode("junk", { toolMode: "code_mode_only" }), resolveCodeMode("auto", null)]).toEqual(["off", "off", "off"]);
+  });
+
+  test("the codemode section: code mode only lists every tool; on, one line plus the callable tools not offered (Stage 4.1i, D197)", async () => {
+    const rt = createCodemodeRuntime({ maxWorkers: 1 });
+    try {
+      const section: any = rt.extension.sections!.find((s: any) => s.key === "codemode");
+      const t = (name: string, extra: object = {}) => ({ name, description: `the ${name} tool`, parameters: Type.Object({ x: Type.String() }), ...extra });
+      const [read, bash, hidden, later, cm] = [t("read"), t("bash"), t("helper_only"), t("later", { deferred: true }), t("codemode")];
+      const render = (tools: any[], callable: any[]) => section.render({ agent: { tools, callable, extensions: [{ name: "codemode" }] } });
+      const only = await render([cm], [read, bash, hidden, later]);
+      expect([only.startsWith("Tools scripts can call"), only.includes("`read`"), only.includes("`helper_only`"), only.includes("`later`")]).toEqual([true, true, true, false]);
+      expect(await render([read, bash, cm], [read, bash, later])).toBe(CODEMODE_ON_SECTION); // offered directly: not again
+      const on = await render([read, bash, cm], [read, bash, hidden, later]);
+      expect([on.startsWith(`${CODEMODE_ON_SECTION}\n\nTools scripts can call`), on.includes("`helper_only`"), on.includes("`read`"), on.includes("`later`")]).toEqual([true, true, false, false]);
+      expect([await render([cm], []), await render([read, cm], [])]).toEqual([undefined, undefined]); // nothing a script can call (the codemode tool itself is not callable)
+    } finally { rt.close(); }
   });
 
   test("compactTarget and the result text fix", () => {

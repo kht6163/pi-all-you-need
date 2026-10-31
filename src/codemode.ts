@@ -116,8 +116,30 @@ export function createCodemodeRuntime(opts: { maxWorkers?: number; memoryMiB?: n
       return images.length && result && Array.isArray(result.output) ? { ...result, output: [...result.output, ...images] } : result;
     },
   };
-  const extension = { ...base, tools: [tool] };
+  const extension = { ...base, tools: [tool], sections: (base.sections ?? []).map((s: any) => (s?.key === "codemode" ? { ...s, render: (input: any) => codemodeSectionFor(s, input) } : s)) };
   return { sandbox, guarded, extension, tool, stats: () => ({ workers: live, max }), close: () => sandbox.close() };
+}
+
+/** The `codemode` section's opening line when code mode is on (Stage 4.1i, D197): the tools are offered directly too. */
+export const CODEMODE_ON_SECTION = "Scripts call the tools offered to you with the same arguments: `await tools.<name>(args)`. One resolves to its text, or to an object when its declaration (`await describeTool(name)`) gives an output schema.";
+
+/**
+ * The `codemode` section (Stage 4.1i, D197, after pi-pocket (MIT) 0.27.0's one-line section): pi-durable's lists every
+ * tool scripts can call as a TypeScript declaration (about 4,200 characters in a plain session). With code mode only,
+ * that list is how the model knows the tools: kept as it is. With code mode on, the same tools are offered to the model
+ * directly with their schemas, so the list said them twice: the section is one line instead, followed by pi-durable's
+ * list of the callable tools that are NOT offered directly (none in a plain session; deferred ones it leaves out itself).
+ */
+async function codemodeSectionFor(base: { render: (input: any) => unknown }, input: any): Promise<string | undefined> {
+  const offered: any[] = input?.agent?.tools ?? [];
+  const only = offered.every((t: any) => t?.name === CODEMODE_TOOL_NAME);
+  if (only) return (await base.render(input)) as string | undefined;
+  const names = new Set(offered.map((t: any) => String(t?.name)));
+  const callable: any[] = input?.agent?.callable ?? [];
+  if (!callable.some((t: any) => t?.name !== CODEMODE_TOOL_NAME)) return undefined;
+  const rest = callable.filter((t: any) => !names.has(String(t?.name)));
+  const more = rest.length ? ((await base.render({ ...input, agent: { ...input.agent, callable: rest } })) as string | undefined) : undefined;
+  return more ? `${CODEMODE_ON_SECTION}\n\n${more}` : CODEMODE_ON_SECTION;
 }
 
 /**

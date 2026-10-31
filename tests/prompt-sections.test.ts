@@ -12,6 +12,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { defineExtension, GenerationTask, hook } from "@earendil-works/pi-durable";
 import * as A from "../src/agent.ts";
+import { CODEMODE_ON_SECTION } from "../src/codemode.ts";
 import { extensionDefaults } from "../src/features/extensions.ts";
 import { sectionTable } from "../src/features/sections.ts";
 import { PIP_EXTENSION, PIP_RELAY_NOTE } from "../src/pip.ts";
@@ -55,7 +56,9 @@ const capture = defineExtension({
 });
 /** The system messages of a session's last request: [content, [key, text][]] each (the sections in their order). */
 const lastSystem = (c: any) => (seen.get(String(c.id))?.at(-1) ?? []).map((m: any) => [m.content, Object.entries(m.sections ?? {})]);
-/** The codemode section (codemode.ts, its own extension) is not piayn's assembly: its key and place are, its text is checked by its start. */
+/** The codemode section (codemode.ts, its own extension) is not piayn's assembly: its key and place are, its text is checked by its start
+ * (code mode only: pi-durable's list of the tools). With code mode on it is piayn's one line (Stage 4.1i, D197), checked whole. */
+const CODEMODE_ON = `<codemode>\n${CODEMODE_ON_SECTION}\n</codemode>`;
 const stripCodemode = (msgs: any[]) => msgs.map(([content, s]: any) => [content, s.map(([k, v]: [string, any]) => [k, k === "codemode" && v?.startsWith?.("<codemode>\nTools scripts can call (`await tools.<name>(args)`):\n") ? "<codemode …>" : v])]);
 
 async function turn(agent: Opened, c: any, text = "hello") {
@@ -146,9 +149,9 @@ describe("the system prompt's sections are byte-identical to the pre-registry as
     const only: any = await A.createSession(full, fullWs);
     await turn(full, only);
     mode = "on";
-    const rest = (preamble: string) => [["", [["preamble", preamble], ["project_context", projectContext(fullWs)], ["skills", skills(fullWs)], ["cwd", cwd(fullWs)], ["codemode", "<codemode …>"]]]];
-    expect(stripCodemode(lastSystem(on))).toEqual(rest(`${PRE}\n${CODEMODE_HINT}\n${NET}`));
-    expect(stripCodemode(lastSystem(only))).toEqual(rest(`${PRE}\nAll tool use goes through codemode. ${CODEMODE_HINT}\n${NET}`));
+    const rest = (preamble: string, codemode: string) => [["", [["preamble", preamble], ["project_context", projectContext(fullWs)], ["skills", skills(fullWs)], ["cwd", cwd(fullWs)], ["codemode", codemode]]]];
+    expect(stripCodemode(lastSystem(on))).toEqual(rest(`${PRE}\n${CODEMODE_HINT}\n${NET}`, CODEMODE_ON));
+    expect(stripCodemode(lastSystem(only))).toEqual(rest(`${PRE}\nAll tool use goes through codemode. ${CODEMODE_HINT}\n${NET}`, "<codemode …>"));
   });
 
   test("everything at once: every section in its order, codemode after cwd, instructions last", async () => {
@@ -167,7 +170,7 @@ describe("the system prompt's sections are byte-identical to the pre-registry as
       ["schedules", SCHEDULES],
       ["skills", skills(fullWs)],
       ["cwd", cwd(fullWs)],
-      ["codemode", "<codemode …>"],
+      ["codemode", CODEMODE_ON],
       ["instructions", INSTRUCTIONS],
     ]]]);
   });

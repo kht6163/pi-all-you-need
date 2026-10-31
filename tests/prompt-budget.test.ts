@@ -14,13 +14,14 @@ import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-prompt-budget-");
-/** Code mode off. Measured 2026-10-31 (Stage 4.1c, see the 4.1c log page): 11,443 characters (about 2,900
- * tokens): tools subagent 3,794, archify 2,312, lsp 1,431, remember 1,381, background 1,321, lsp_rename 783; sections
- * preamble 363, cwd 58. */
+/** Code mode off. Measured 2026-10-31 (Stage 4.1c): 11,443 characters (about 2,900 tokens): tools subagent 3,794,
+ * archify 2,312, lsp 1,431, remember 1,381, background 1,321, lsp_rename 783; sections preamble 363, cwd 58. Stage 4.1d's
+ * tool ask (1,032) made it 12,475. */
 const LIMIT_OFF = 12_500;
-/** Code mode on (the default). Measured then: 17,523 (about 4,400 tokens): the off case's tools, section codemode 4,196,
- * tool codemode 1,636, preamble 612, cwd 57. */
-const LIMIT_ON = 19_000;
+/** Code mode on (the default). Measured in 4.1c: 17,523 (about 4,400 tokens): the off case's tools, section codemode
+ * 4,196 (pi-durable's declarations of every tool scripts can call), tool codemode 1,636, preamble 612, cwd 57; 18,554
+ * with ask. Stage 4.1i (D197): the section is one line (230) when the tools are offered directly too: 14,588. */
+const LIMIT_ON = 15_000;
 const NOT_OURS = new Set(["read", "bash", "edit", "write", "project_context", "skills"]);
 const servers: Srv[] = [];
 afterAll(async () => { for (const s of servers) await s.stop(); });
