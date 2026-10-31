@@ -64,6 +64,9 @@ describe("the check's pieces", () => {
     expect(designSkills(() => false)).toEqual([]);
     expect(designSkills((id) => id === "design")).toEqual([{ dir: expect.stringMatching(/src\/design\/skill$/), mount: DESIGN_SKILL_MOUNT }]);
     expect(readFileSync(join(designSkills(() => true)[0]!.dir, "SKILL.md"), "utf8")).toContain("disable-model-invocation: true");
+    // (Stage 4.2a) start from what exists; a screen of the project is redesigned from itself, v1 as it is today
+    const skill = readFileSync(join(designSkills(() => true)[0]!.dir, "SKILL.md"), "utf8");
+    for (const s of ["2. Start from what exists", "## A screen that exists", "**Version 1 is the screen as it is today**", "save it under a new `name`"]) expect(skill).toContain(s);
     const was = process.env.PIAYN_ARCHIFY_CHROME;
     process.env.PIAYN_ARCHIFY_CHROME = "";
     try { expect(designChromeEnv()).toBeUndefined(); } finally { if (was === undefined) delete process.env.PIAYN_ARCHIFY_CHROME; else process.env.PIAYN_ARCHIFY_CHROME = was; }

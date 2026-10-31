@@ -14,13 +14,29 @@ sends them back to you.
 
 1. Read the request. Ask at most one short question when something essential is missing (who it is for, the main
    action); otherwise choose sensibly and say what you chose.
-2. Write the page: one file, `<!doctype html>`, `<meta charset="utf-8">`, `<meta name="viewport" content="width=device-width, initial-scale=1">`, a `<title>`.
-3. Save it: `design({action: "save", name: "<kebab-name>", title: "<short title>", html: "<the whole page>"})`
+2. Start from what exists: the project's screens, code and styles (below). Drawing from scratch is the last resort;
+   with nothing to start from and nothing given, ask for it rather than invent a look.
+3. Write the page: one file, `<!doctype html>`, `<meta charset="utf-8">`, `<meta name="viewport" content="width=device-width, initial-scale=1">`, a `<title>`.
+4. Save it: `design({action: "save", name: "<kebab-name>", title: "<short title>", html: "<the whole page>"})`
    (or `htmlPath` for a file of the project you wrote). The same `name` again makes the next version of the same design.
-4. Read the check in the tool's answer (console errors, blocked requests, anything wider than the screen, low contrast,
+5. Read the check in the tool's answer (console errors, blocked requests, anything wider than the screen, low contrast,
    duplicate `data-pid`) and the screenshots. Fix what it found and save again with the same name. Stop when it passes,
    or say why a remaining warning is fine.
-5. Answer briefly: what you made, the choices that matter, what to look at. The card under the call opens the canvas.
+6. Answer briefly: what you made, the choices that matter, what to look at. The card under the call opens the canvas.
+
+## A screen that exists
+
+A screen of the project (a page, a dialog, a component) is redesigned from itself:
+
+- Find its code first: the markup or component, its CSS, the data it shows and where that comes from, its states.
+  Read the source; do not work from memory.
+- **Version 1 is the screen as it is today**, rebuilt from that code: the same layout, sizes, density, copy and real
+  data. Say in your answer that v1 is today's screen. The product's own type sizes, spacing and density win over the
+  craft defaults below.
+- Then change it in new versions of the same design (same `name`), within what the code supports. A change that needs
+  new data, a new field or server work is marked as such in the page and named in your answer, so the user decides
+  before anyone builds it. Propose extra sections or features instead of adding them.
+- A different direction keeps the work so far: save it under a new `name`, not as a version over the last one.
 
 ## Rules of the file
 
