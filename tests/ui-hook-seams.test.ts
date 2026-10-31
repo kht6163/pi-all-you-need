@@ -33,7 +33,7 @@ describe("the hook list (Stage 3.4b)", () => {
 
 describe("sessionRow", () => {
   const env = (App: any) => ({
-    App, el, icon, t: (k: string, p: any = {}) => `${k}${p.title ? `:${p.title}` : ""}`, current: "2", seen: new Map(), since: 0,
+    App, el, icon, t: (k: string, p: any = {}) => `${k}${p.title ? `:${p.title}` : ""}`, current: "2", seen: new Map(), since: 0, marked: new Set(),
     sessionTitle: (x: string) => x || "untitled", projectOfSession: () => null, projectLabel: () => "", knownSessions: () => [],
     fullTime: () => "", projSq: () => el("span", "sq"), rowStatus: () => "", fillState: () => {}, relTime: () => "now",
     leaveSettings: () => {}, openSession: () => {}, setDrawer: () => {}, openMenu: () => {},

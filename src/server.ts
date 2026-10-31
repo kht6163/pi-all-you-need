@@ -1120,20 +1120,36 @@ export async function serve(opts: ServeOptions) {
   // The whole transcript as a Markdown download (src/export.ts; every entry, not the state's 400-item window,
   // display-masked). Like an upload's image, a request another site starts (Sec-Fetch-Site other than same-origin /
   // none) is refused: with auth off there is no cookie to stop a foreign page's link.
+  /** The session's folder as the export names it (and the session menu's Copy folder path, Stage 4.1f): its worktree or
+   * own folder (sessionFolder), else its project's root; an SSH remote project's "<host>:<path>" (Stage 3.9e2); with no
+   * project its worktree's, if any. */
+  const shownFolder = async (conv: any): Promise<string | undefined> => {
+    const p = projects.get(await sessionProject(agent, conv));
+    const folder = p ? (await sessionFolder(agent, conv, p.path, remotePaths(p))) ?? p.path : (await sessionWorktree(agent, conv))?.path;
+    return p?.host && folder !== undefined ? `${sshRemote?.hostName(p.host) ?? p.host}:${folder}` : folder;
+  };
   sessionRoute("export", {}, async ({ req, conv, id, gone }) => {
     if (req.method !== "GET") return;
     const sfs = req.headers.get("sec-fetch-site");
     if (sfs !== null && sfs !== "same-origin" && sfs !== "none") return json(403, { error: "cross-site export request" });
-    const p = projects.get(await sessionProject(agent, conv));
     let title: string, markdown: string;
-    // (an SSH remote project's folder named "<host>:<path>", Stage 3.9e2)
-    const folder = p ? (await sessionFolder(agent, conv, p.path, remotePaths(p))) ?? p.path : (await sessionWorktree(agent, conv))?.path;
-    try { ({ title, markdown } = await exportSession(agent, conv, p?.host && folder !== undefined ? `${sshRemote?.hostName(p.host) ?? p.host}:${folder}` : folder)); } catch (e) {
+    const folder = await shownFolder(conv);
+    try { ({ title, markdown } = await exportSession(agent, conv, folder)); } catch (e) {
       if (e instanceof SessionGone) return gone();
       throw e;
     }
     const name = exportFileName(title, id, true), utf8 = encodeURIComponent(exportFileName(title, id));
     return new Response(markdown, { status: 200, headers: { ...SECURITY_HEADERS, "content-type": "text/markdown; charset=utf-8", "cache-control": "private, no-store", "content-disposition": `attachment; filename="${name}"; filename*=UTF-8''${utf8}` } });
+  });
+  // The session's folder as text (Stage 4.1f, D194: the session menu's Copy folder path): GET /folder -> {path}
+  // (shownFolder, display-masked as every path the browser gets; "" for none). Read-only, nothing logged; a JSON GET,
+  // which another site's page cannot read (no CORS).
+  sessionRoute("folder", {}, async ({ req, conv, gone }) => {
+    if (req.method !== "GET") return;
+    try { return json(200, { path: maskAll((await shownFolder(conv)) ?? "") }); } catch (e) {
+      if (e instanceof SessionGone) return gone();
+      throw e;
+    }
   });
   // The file viewer (Stage 2.4a, src/view.ts): GET /view?path= -> a FileView of the session's file or folder (a
   // relative path from the session's folder, its worktree if any; confined to the project root by realpath; text

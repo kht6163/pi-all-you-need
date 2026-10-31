@@ -238,6 +238,8 @@ describe.skipIf(!bwrapAvailable() || !hasGit)("per-session worktrees over HTTP",
     expect(readFileSync(join(w, ".git"), "utf8")).toContain(join(P, ".git", "worktrees"));
     expect(branches()).toContain(`piayn/${sid}`);
     expect(hostGit(w, "rev-parse", "--abbrev-ref", "HEAD").trim()).toBe(`piayn/${sid}`);
+    // the session menu's Copy folder path (Stage 4.1f, D194): the worktree, not the project's root
+    expect((await c.get(`/api/sessions/${sid}/folder`)).j).toEqual({ path: w });
     expect(readFileSync(join(P, ".git", "info", "exclude"), "utf8").split("\n")).toContain("/.piayn/");
     // the main checkout's status does not list the worktrees; the source is untouched
     expect(hostGit(P, "status", "--porcelain")).not.toContain(".piayn");

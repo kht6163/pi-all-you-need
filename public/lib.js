@@ -3060,7 +3060,30 @@
     if (next > stored) { try { storage.setItem(SEEN_PREFIX + id, String(next)); } catch {} }
     return moved;
   }
-  /** Remove the marks of sessions not in `keepIds` (deleted ones); returns how many went. */
+  // Marked unread by hand (Stage 4.1f, D194: the session menu's Mark unread): piayn.unread.<id> = "1" in this browser,
+  // until the session is opened again or marked read. Unread whatever its runs say (a session with no ended run too).
+  const UNREAD_PREFIX = "piayn.unread.";
+  /** The sessions marked unread by hand: a Set of ids. */
+  function readUnread(storage) {
+    const out = new Set();
+    try {
+      if (!storage || typeof storage.key !== "function") return out;
+      for (let i = 0; i < storage.length; i++) {
+        const k = storage.key(i);
+        if (typeof k === "string" && k.startsWith(UNREAD_PREFIX) && k.length > UNREAD_PREFIX.length) out.add(k.slice(UNREAD_PREFIX.length));
+      }
+    } catch {}
+    return out;
+  }
+  /** Mark session `id` unread (`on`) or not, in `marked` and stored. Returns whether it changed. */
+  function markUnread(storage, marked, id, on) {
+    if (!id) return false;
+    const key = String(id), had = marked.has(key);
+    if (on) marked.add(key); else marked.delete(key);
+    try { if (on) storage.setItem(UNREAD_PREFIX + key, "1"); else storage.removeItem(UNREAD_PREFIX + key); } catch {}
+    return had !== !!on;
+  }
+  /** Remove the marks of sessions not in `keepIds` (deleted ones; the unread marks too); returns how many went. */
   function pruneSeen(storage, keepIds) {
     try {
       if (!storage || typeof storage.key !== "function") return 0;
@@ -3068,17 +3091,19 @@
       const stale = [];
       for (let i = 0; i < storage.length; i++) {
         const k = storage.key(i);
-        if (typeof k === "string" && k.startsWith(SEEN_PREFIX) && !keep.has(k.slice(SEEN_PREFIX.length))) stale.push(k);
+        const p = typeof k !== "string" ? "" : k.startsWith(SEEN_PREFIX) ? SEEN_PREFIX : k.startsWith(UNREAD_PREFIX) ? UNREAD_PREFIX : "";
+        if (p && !keep.has(k.slice(p.length))) stale.push(k);
       }
       for (const k of stale) storage.removeItem(k);
       return stale.length;
     } catch { return 0; }
   }
   /** A row's status: "busy" while it works ("limited" while its run waits for a provider's limit, Stage 3.9u), "unread"
-   * for a run that ended since it was last seen, else "". */
-  function rowStatus(row, seen, since) {
+   * for a run that ended since it was last seen or one marked unread by hand (`marked`, a Set of ids), else "". */
+  function rowStatus(row, seen, since, marked) {
     if (!row) return "";
     if (row.busy) return row.limited ? "limited" : "busy";
+    if (marked && marked.has(String(row.id))) return "unread";
     const at = row.endedAt;
     return since !== null && since !== undefined && typeof at === "number" && at > Math.max(since, (seen && seen[row.id]) || 0) ? "unread" : "";
   }
@@ -3104,11 +3129,11 @@
     return { changed, unknown: [...busy].filter((id) => !seenIds.has(id)) };
   }
   /** How many listed sessions work and how many are unread (each session once). */
-  function activityCounts(rows, seen, since) {
+  function activityCounts(rows, seen, since, marked) {
     const by = new Map();
     for (const r of rows || []) if (r && r.id && !by.has(r.id)) by.set(r.id, r);
     let working = 0, unread = 0;
-    for (const r of by.values()) { const s = rowStatus(r, seen, since); if (s === "busy" || s === "limited") working++; else if (s === "unread") unread++; }
+    for (const r of by.values()) { const s = rowStatus(r, seen, since, marked); if (s === "busy" || s === "limited") working++; else if (s === "unread") unread++; }
     return { working, unread };
   }
   /** The tab's title: "(N) " for unread sessions, "● " while any works, then the open session's title (else piayn). */
@@ -3121,7 +3146,7 @@
     const c = counts || {};
     return c.unread > 0 ? "/favicon-unread.svg" : c.working > 0 ? "/favicon-busy.svg" : "/favicon.svg";
   }
-  Object.assign(api, { readSeen, seenSince, markSeen, pruneSeen, rowStatus, applyActivity, activityCounts, tabTitle, faviconFor });
+  Object.assign(api, { readSeen, seenSince, markSeen, readUnread, markUnread, pruneSeen, rowStatus, applyActivity, activityCounts, tabTitle, faviconFor });
 
   // ---- find in session (Stage 2.5i; adapted from pi-pocket (MIT) web/sheets/find.js): the server finds the matches
   // in the whole history (GET /api/sessions/:id/search); these place them in the log and mark them.

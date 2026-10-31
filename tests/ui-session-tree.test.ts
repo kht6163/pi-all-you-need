@@ -143,7 +143,7 @@ const dayGroup = (ts: number) => (ts >= NOW - 12 * 3600e3 ? "Today" : "Yesterday
 function hub(App: any, view: string, list: any[], q = "") {
   const nav = el("nav");
   const env = {
-    App, el, icon, t: (k: string) => k, current: "", seen: new Map(), since: 0, sideView: view,
+    App, el, icon, t: (k: string) => k, current: "", seen: new Map(), since: 0, marked: new Set(), sideView: view,
     $: (id: string) => (id === "sessions" ? nav : id === "search" ? { value: q } : null),
     seeOpen: () => {}, closeMenu: () => {}, closeRowMenu: () => {}, syncHeader: () => {},
     sessionList: list, archivedList: list, projLists: {}, projects: [{ id: "p1", name: "P" }], closedProjects: new Set(),

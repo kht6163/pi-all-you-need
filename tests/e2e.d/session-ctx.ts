@@ -1,0 +1,124 @@
+// Stage 4.1f (D194): a session row's right-click / long-press menu (app.d/session-ctx.js). Desktop: a right-click on a
+// row opens the session menu at the pointer (its ⋯'s entries: Copy link, Copy folder path, Mark unread), Copy link puts
+// the session's #id address on the clipboard, Mark unread leaves the row's unread dot (Mark read takes it away), Esc
+// gives the focus to the row's ⋯; Shift+F10 on the focused row opens it under the row. 390 px with touch: a finger held
+// on another session's row opens the same menu there, inside the screen, and the press does not open that session.
+// The step puts the emulation back (touch off, the size cleared) in any case.
+import { expect } from "bun:test";
+import { freshSession, menuActs, tr, type E2EStep } from "../helpers/e2e.ts";
+
+const ROW = (id: string) => `document.querySelector('#sessions .s-row[data-id="${id}"]')`;
+const MENU = `document.getElementById("session-menu")`;
+const box = (expr: string) => `(() => { const r = ${expr}.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height, right: r.right, bottom: r.bottom }; })()`;
+type Box = { x: number; y: number; w: number; h: number; right: number; bottom: number };
+
+export default [
+  {
+    name: "session-ctx (Stage 4.1f): a right-click on a row opens its menu at the pointer: Copy link, Mark unread / read, Esc, Shift+F10",
+    async run(ctx) {
+      const { page } = ctx;
+      const sid = await freshSession(ctx);
+      await page.until(`${ROW(sid)}`, "the new session's row");
+      // a list refresh draws the rows again and closes a row's menu (closeRowMenu): let the ones the new session started land
+      await new Promise((ok) => setTimeout(ok, 400));
+      await page.eval(`refreshSessions().then(() => true)`);
+      const r = await page.eval<Box>(box(`${ROW(sid)}.querySelector("a.session")`));
+      const x = Math.round(r.x + 40), y = Math.round(r.y + r.h / 2);
+      for (const type of ["mousePressed", "mouseReleased"]) await page.send("Input.dispatchMouseEvent", { type, x, y, button: "right", buttons: type === "mousePressed" ? 2 : 0, clickCount: 1 });
+      await page.until(`!${MENU}.hidden`, "the menu opened");
+      const m = await page.eval<Box>(box(MENU));
+      // at the pointer: right of it (room there), below it, else above it, kept inside the window
+      const win = await page.eval<{ w: number; h: number }>(`({ w: innerWidth, h: innerHeight })`);
+      const top = Math.max(8, Math.min(y + m.h + 8 > win.h ? y - m.h : y, win.h - m.h - 8));
+      expect([Math.round(m.x), Math.round(m.y)]).toEqual([x, Math.round(top)]);
+      const acts = await page.eval<string[]>(menuActs("session-menu"));
+      for (const a of ["unread", "copy-link", "copy-path", "rename", "delete"]) expect(acts).toContain(a);
+      expect(await page.eval<boolean>(`location.hash === ${JSON.stringify(`#${sid}`)}`)).toBe(true);
+      // Copy link: the clipboard holds the session's address
+      const origin = await page.eval<string>(`location.origin`);
+      await page.send("Browser.grantPermissions", { origin, permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"] });
+      await page.eval(`${MENU}.querySelector('[data-act="copy-link"]').click()`);
+      const copied = await tr(page, "sessions.linkCopied");
+      await page.until(`document.getElementById("notice").textContent === ${JSON.stringify(copied)}`, "Copied the link");
+      expect(await page.eval<string>(`navigator.clipboard.readText()`)).toBe(`${origin}/#${sid}`);
+      expect(await page.eval<boolean>(`${MENU}.hidden`)).toBe(true);
+      // Mark unread (the open session too): its row's dot, the tab title counts it; Mark read takes it away
+      for (const type of ["mousePressed", "mouseReleased"]) await page.send("Input.dispatchMouseEvent", { type, x, y, button: "right", buttons: type === "mousePressed" ? 2 : 0, clickCount: 1 });
+      await page.until(`!${MENU}.hidden`, "open again");
+      expect(await page.eval<string>(`${MENU}.querySelector('[data-act="unread"]').textContent`)).toBe(await tr(page, "menu.markUnread"));
+      await page.eval(`${MENU}.querySelector('[data-act="unread"]').click()`);
+      await page.until(`${ROW(sid)}.dataset.state === "unread" && localStorage.getItem("piayn.unread.${sid}") === "1" && document.title.startsWith("(")`, "marked unread");
+      // Shift+F10 on the focused row: under the row; Esc gives the focus to its ⋯
+      await page.eval(`${ROW(sid)}.querySelector("a.session").focus()`);
+      for (const type of ["keyDown", "keyUp"]) await page.send("Input.dispatchKeyEvent", { type, key: "F10", code: "F10", windowsVirtualKeyCode: 121, nativeVirtualKeyCode: 121, modifiers: 8 });
+      await page.until(`!${MENU}.hidden && document.activeElement && document.activeElement.closest("#session-menu")`, "Shift+F10 opened it, the focus in it");
+      const k = await page.eval<Box>(box(MENU)), link = await page.eval<Box>(box(`${ROW(sid)}.querySelector("a.session")`));
+      const ky = Math.round(link.bottom), kTop = Math.max(8, Math.min(ky + k.h + 8 > win.h ? ky - k.h : ky, win.h - k.h - 8));
+      expect([Math.round(k.x), Math.round(k.y)]).toEqual([Math.round(link.x + 24), Math.round(kTop)]); // under the row (or above it)
+      expect(await page.eval<string>(`${MENU}.querySelector('[data-act="unread"]').textContent`)).toBe(await tr(page, "menu.markRead"));
+      await page.key("Escape", "Escape", 27);
+      await page.until(`${MENU}.hidden && document.activeElement === ${ROW(sid)}.querySelector(".s-more")`, "Esc: closed, focus on the row's ⋯");
+      // Mark read
+      for (const type of ["mousePressed", "mouseReleased"]) await page.send("Input.dispatchMouseEvent", { type, x, y, button: "right", buttons: type === "mousePressed" ? 2 : 0, clickCount: 1 });
+      await page.until(`!${MENU}.hidden`, "open once more");
+      await page.eval(`${MENU}.querySelector('[data-act="unread"]').click()`);
+      await page.until(`!${ROW(sid)}.dataset.state && localStorage.getItem("piayn.unread.${sid}") === null`, "read again");
+      // the ⋯ still toggles its own menu (no point)
+      await page.eval(`${ROW(sid)}.querySelector(".s-more").click()`);
+      await page.until(`!${MENU}.hidden`, "the ⋯ menu");
+      const b = await page.eval<Box>(box(`${ROW(sid)}.querySelector(".s-more")`)), mm = await page.eval<Box>(box(MENU));
+      expect(Math.abs(mm.right - b.right)).toBeLessThan(2); // (by its ⋯, as before: right edges aligned)
+      await page.eval(`${ROW(sid)}.querySelector(".s-more").click()`);
+      await page.until(`${MENU}.hidden`, "the ⋯ again closes it");
+      expect(page.errors).toEqual([]);
+    },
+  },
+  {
+    name: "session-ctx (Stage 4.1f): 390 px with touch: a finger held on another session's row opens its menu inside the screen, the session stays",
+    timeout: 30_000,
+    async run(ctx) {
+      const { page } = ctx;
+      const other = await freshSession(ctx);
+      const sid = await freshSession(ctx);
+      try {
+        await page.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+        await page.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
+        await page.until(`window.innerWidth === 390 && matchMedia("(pointer: coarse)").matches`, "390 px with touch");
+        await new Promise((ok) => setTimeout(ok, 400));
+        await page.eval(`refreshSessions().then(() => true)`); // (as in the step above)
+        // the drawer open (again, should the resize have closed it) and its slide-in over: the row stays put
+        const at = `(document.body.classList.contains("drawer-open") || (setDrawer(true), false)) && ${ROW(other)} && JSON.stringify(${box(`${ROW(other)}.querySelector("a.session")`)})`;
+        let r: Box | null = null;
+        for (let i = 0, last = ""; i < 100; i++) {
+          const now = await page.eval<string | false>(at);
+          if (now && now === last && JSON.parse(now).x >= 0) { r = JSON.parse(now); break; }
+          last = now || "";
+          await new Promise((ok) => setTimeout(ok, 50));
+        }
+        if (!r) throw new Error("the drawer did not settle with the other row");
+        const x = Math.round(r.x + 60), y = Math.round(r.y + r.h / 2); // (on the title: the row's ⋯ is its own button)
+        expect(await page.eval<boolean>(`!!document.elementFromPoint(${x}, ${y}).closest('.s-row[data-id="${other}"] a.session')`)).toBe(true);
+        await page.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+        await page.until(`!${MENU}.hidden`, "the long press opened the menu", 3000);
+        await page.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+        const m = await page.eval<Box>(box(MENU));
+        expect(m.x).toBeGreaterThanOrEqual(8);
+        expect(m.right).toBeLessThanOrEqual(390 - 8 + 0.5);
+        expect(m.bottom).toBeLessThanOrEqual(844 - 8 + 0.5);
+        await new Promise((ok) => setTimeout(ok, 200)); // (a click from the press would have opened the session by now)
+        expect(await page.eval<string>(`location.hash`)).toBe(`#${sid}`);
+        // its items are the other session's: Mark unread marks that one
+        await page.eval(`${MENU}.querySelector('[data-act="unread"]').click()`);
+        await page.until(`${ROW(other)}.dataset.state === "unread"`, "the other row marked unread");
+        // a short tap still opens the session (and opening it reads it)
+        await page.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+        await page.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+        await page.until(`location.hash === ${JSON.stringify(`#${other}`)} && !${ROW(other)}.dataset.state && localStorage.getItem("piayn.unread.${other}") === null`, "a tap opens it, unread no more");
+      } finally {
+        await page.send("Emulation.setTouchEmulationEnabled", { enabled: false });
+        await page.send("Emulation.clearDeviceMetricsOverride", {});
+      }
+      expect(page.errors).toEqual([]);
+    },
+  },
+] satisfies E2EStep[];

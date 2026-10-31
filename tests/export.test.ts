@@ -219,7 +219,7 @@ describe("GET /api/sessions/:id/export", () => {
     expect(md).toContain("STUB_THINK_PLAIN");
     expect(md).not.toContain("planning the next step"); // thinking left out
     expect(md).not.toContain(STUB_SECRET);
-  });
+  }, 30_000); // (a server start and three sandboxed runs: over 5 s under a parallel full run)
 
   test("a cross-site request is refused; an unknown session is 404; POST is not an export", async () => {
     expect((await fetch(`${base}/api/sessions/${sid}/export`, { headers: { "sec-fetch-site": "cross-site" } })).status).toBe(403);

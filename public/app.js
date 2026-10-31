@@ -661,7 +661,7 @@ function sessionRow(s, now, depth = 0, tree = "") {
   if (wt) line.append(icon("git-branch", "s-wt")); // (the branch is in the link's tooltip)
   App.emit("sessionRow", s, line, row); // (Stage 3.4b) a feature's own mark, before the status mark
   // the status mark (Stage 2.5c): a spinner while it works, a dot for an answer not seen yet (syncRowStates updates it)
-  const st = rowStatus(s, seen, since), mark = el("span", "s-state");
+  const st = rowStatus(s, seen, since, marked), mark = el("span", "s-state");
   fillState(mark, st);
   if (st) row.dataset.state = st;
   line.append(mark);
@@ -851,8 +851,9 @@ setInterval(refreshTimes, 60000);
 // open session's own state patches its row first. The seen marks (PiaynLib.readSeen / markSeen, localStorage) say which
 // finished runs this browser has looked at: the open session is seen while the tab is visible, so a run that ends while
 // the tab is hidden (or in another session) leaves a dot on its row, "(N)" in the tab title and a dot on the favicon.
-const { readSeen, seenSince, markSeen, pruneSeen, rowStatus, applyActivity, activityCounts, tabTitle, faviconFor } = window.PiaynLib;
+const { readSeen, seenSince, markSeen, readUnread, markUnread, pruneSeen, rowStatus, applyActivity, activityCounts, tabTitle, faviconFor } = window.PiaynLib;
 let seen = readSeen(store()), since = seenSince(store()); // since: null until the server's clock is known (first list)
+let marked = readUnread(store()); // (Stage 4.1f, D194) the sessions marked unread by hand (app.d/session-ctx.js)
 let seenPruned = false;
 const unknownBusy = new Set(); // working sessions no list held: fetched once each (a subagent never shows up)
 let unknownTimer = 0;
@@ -869,7 +870,7 @@ function syncRowStates() {
   const byId = new Map();
   for (const r of knownSessions()) if (!byId.has(r.id)) byId.set(r.id, r);
   for (const row of $("sessions").querySelectorAll(".s-row")) {
-    const st = rowStatus(byId.get(row.dataset.id), seen, since), mark = row.querySelector(".s-state");
+    const st = rowStatus(byId.get(row.dataset.id), seen, since, marked), mark = row.querySelector(".s-state");
     if ((row.dataset.state || "") === st || !mark) continue;
     if (st) row.dataset.state = st; else delete row.dataset.state;
     fillState(mark, st);
@@ -886,7 +887,7 @@ function fillState(mark, st) {
 }
 /** The tab title ("(N) ● title") and the favicon's dot. */
 function syncTab() {
-  const counts = activityCounts(knownSessions(), seen, since);
+  const counts = activityCounts(knownSessions(), seen, since, marked);
   const title = tabTitle(current ? $("title").textContent : "", counts);
   if (document.title !== title) document.title = title;
   const href = faviconFor(counts), link = $("favicon");
@@ -942,7 +943,7 @@ function syncListFeed() {
 App.onSse("logout", () => { if (listEvents) listEvents.close(); listEvents = null; showLogin(); }, { stream: "list", order: 40 }); // the server ended the feed: logged out or token rotated
 App.on("sessionClose", syncListFeed, 190); // its stream carried the list's events
 // another tab of this browser looked at a session (or the storage was cleared)
-addEventListener("storage", (e) => { if (e.key === null || e.key.startsWith("piayn.seen")) { seen = readSeen(store()); since = seenSince(store()) ?? since; syncRowStates(); } });
+addEventListener("storage", (e) => { if (e.key === null || e.key.startsWith("piayn.seen") || e.key.startsWith("piayn.unread.")) { seen = readSeen(store()); since = seenSince(store()) ?? since; marked = readUnread(store()); syncRowStates(); } });
 
 // The session search filters the list as typed. In the search box: Enter opens the first match, Esc clears it and returns
 // to the composer. (Cmd+K / Ctrl+K opens the launcher since Stage 2.5u; see "the launcher" below.)
@@ -1221,7 +1222,7 @@ function closeMenu(refocus) {
   m.hidden = true;
   backStack.close("session-menu");
   const btn = m.__btn;
-  m.__btn = m.__s = null;
+  m.__btn = m.__s = m.__at = null;
   removeEventListener("pointerdown", menuOutside, true);
   if (btn) { btn.setAttribute("aria-expanded", "false"); if (refocus && btn.isConnected) btn.focus(); }
 }
@@ -1241,21 +1242,33 @@ App.overlay("session-menu", { close: () => closeMenu(false), closeOn: { login: 1
 /**
  * The session menu `m` placed next to its ⋯ `btn`: position:fixed, kept inside the viewport (opens upwards when there is
  * no room below). Again when an entry shows or hides while it is open (Stage 3.7w: push's, once its switch is known).
+ * Opened at a point (Stage 4.1f, D194: a row's right-click or long press, m.__at {x, y}): there, to the left of it when
+ * there is no room right of it and above it when none below. offsetWidth / offsetHeight: the unscaled size (pi-pocket
+ * ab336ff: a size read during an opening scale animation is a little short).
  */
 function placeMenu(m, btn) {
-  const r = btn.getBoundingClientRect(), w = m.offsetWidth, h = m.offsetHeight;
-  const left = Math.max(8, Math.min(r.right - w, innerWidth - w - 8));
-  let top = r.bottom + 4;
-  if (top + h > innerHeight - 8) top = Math.max(8, r.top - h - 4);
+  const at = m.__at, w = m.offsetWidth, h = m.offsetHeight;
+  let left, top;
+  if (at) {
+    left = Math.max(8, Math.min(at.x + w + 8 > innerWidth ? at.x - w : at.x, innerWidth - w - 8));
+    top = Math.max(8, Math.min(at.y + h + 8 > innerHeight ? at.y - h : at.y, innerHeight - h - 8));
+  } else {
+    const r = btn.getBoundingClientRect();
+    left = Math.max(8, Math.min(r.right - w, innerWidth - w - 8));
+    top = r.bottom + 4;
+    if (top + h > innerHeight - 8) top = Math.max(8, r.top - h - 4);
+  }
   m.style.left = `${left}px`;
   m.style.top = `${top}px`;
 }
-function openMenu(s, btn) {
+/** `at` {x, y} (Stage 4.1f): opened at that point (a row's right-click or long press), not under `btn` (the row's ⋯, still
+ * its opener: Esc and Tab give it the focus back); never a toggle. */
+function openMenu(s, btn, at) {
   const m = $("session-menu");
-  if (!m.hidden && m.__btn === btn) { closeMenu(true); return; } // the same ⋯ again: toggle
+  if (!at && !m.hidden && m.__btn === btn && !m.__at) { closeMenu(true); return; } // the same ⋯ again: toggle
   closeMenu(false);
   fillMenu(m, "sessionMenu", s); // (its entries are registered next to each feature)
-  m.__btn = btn; m.__s = s;
+  m.__btn = btn; m.__s = s; m.__at = at || null;
   m.hidden = false;
   backStack.open("session-menu", () => closeMenu(false));
   placeMenu(m, btn);

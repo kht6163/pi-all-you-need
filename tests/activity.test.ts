@@ -152,7 +152,7 @@ describe("row status helpers (lib.js)", () => {
     const html = htmlSource();
     const css = cssSource();
     for (const stream of ["session", "list"] as const) expect(sseFns(app, stream, "sessions")).toContain("(ev) => { try { onActivity(JSON.parse(ev.data)); } catch {} }");
-    expect(app).toContain('const st = rowStatus(s, seen, since), mark = el("span", "s-state");');
+    expect(app).toContain('const st = rowStatus(s, seen, since, marked), mark = el("span", "s-state");');
     expect(hookFns(app, "state")).toContain("syncOwnRow");
     expect(app).toContain('document.addEventListener("visibilitychange", () => { if (!document.hidden) syncRowStates(); });');
     expect(app).toMatch(/if \(!current \|\| document\.hidden \|\| page === "settings"\) return false;/); // a hidden tab (or settings over the session) never marks seen
