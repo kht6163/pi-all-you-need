@@ -571,6 +571,9 @@ function forwardPriced(inner: any, stamp: PriceStamp, cost?: Rates) {
 //   "STUB_SECTION:<key>" -> "<key>=<the tagged section <key> in effect, or (none)>" (like STUB_PLAN, for any section)
 //   "STUB_SYSTEM"      -> "system=<sha256 of the whole system prompt in effect, 16 hex>" (Stage 3.8r: two sessions of a
 //                         project share it, the provider's prompt-cache prefix)
+//   "STUB_PROMPT_SIZES" -> "sizes=<JSON {system: the system prompt's characters, sections: {key: characters}, tools: {name: characters of {name, description,
+//                         parameters} as JSON}}>" (Stage 4.1c, tests/prompt-budget.test.ts: the request's sections, the last
+//                         patch winning, and its offered tools; sizes only, no text)
 //   "STUB_BIG:<text>"  -> "big <n>" (n = the message's length): a large message with a short answer (compaction tests)
 //   a compaction's summarization request (pi-durable's summarizer system prompt) -> "stub summary: focus=<the
 //   "Additional focus" of a manual compaction, or none>"
@@ -688,6 +691,20 @@ function stubReply(context: any, options?: any) {
       else { const f = /<plan_mode>\n([\s\S]*?)\n<\/plan_mode>/.exec(textOfMsg(m)); if (f) plan = f[1]; }
     }
     return fauxAssistantMessage(`plan=${plan ?? "(none)"}`);
+  }
+  if (input.trim() === "STUB_PROMPT_SIZES") {
+    // replayed as STUB_TOOLS does: sections replaced / removed, tools added / removed
+    const sections: Record<string, number> = {};
+    const tools: Record<string, number> = {};
+    const size = (t: any) => JSON.stringify({ name: t.name, description: t.description, parameters: t.parameters }).length;
+    for (const t of context.tools ?? []) tools[t.name] = size(t);
+    for (const m of all) {
+      if (m?.role !== "system") continue;
+      for (const [k, v] of Object.entries(m.sections ?? {})) { if (typeof v === "string") sections[k] = v.length; else delete sections[k]; }
+      for (const t of m.toolsRemoved ?? []) delete tools[typeof t === "string" ? t : t?.name];
+      for (const t of m.toolsAdded ?? []) tools[t.name] = size(t);
+    }
+    return fauxAssistantMessage(`sizes=${JSON.stringify({ system: String(context.systemPrompt ?? "").length, sections, tools })}`);
   }
   if (input.trim() === "STUB_SYSTEM") { // the system prompt as a provider without mid-conversation system messages gets it
     const text = `${String(context.systemPrompt ?? "")}\n${getCurrentSystemPrompt(all as any)}`;
