@@ -8,7 +8,11 @@ import { join } from "node:path";
 import { Type } from "typebox";
 import { defineExtension, defineTool } from "@earendil-works/pi-durable";
 import * as A from "../src/agent.ts";
-import { acquireToolLock, callPath, CODEMODE_ON_SECTION, codemodeCalls, compactTarget, CODE_MODES, createCodemodeRuntime, fixCodemodeResult, lockedTool, resolveCodeMode, toolLockCount } from "../src/codemode.ts";
+import { acquireToolLock, callPath, CODEMODE_ON_SECTION, codemodeCalls, compactTarget, CODE_MODES, createCodemodeRuntime, fixCodemodeResult, lockedTool, resolveCodeMode, SCRIPT_ONLY_HEAD, SCRIPT_ONLY_TOOLS, toolLockCount } from "../src/codemode.ts";
+import { offeredAsWanted, offeredFilter } from "../src/agent.ts";
+import { ARCHIFY_TOOL } from "../src/archify-tool.ts";
+import { BACKGROUND_TOOL } from "../src/background.ts";
+import { LSP_RENAME_TOOL, LSP_TOOL } from "../src/lsp/tool.ts";
 import { createConfinedEnv } from "../src/sandbox.ts";
 import { registerSecret } from "../src/mask.ts";
 import { tmpHome } from "./helpers/env.ts";
@@ -65,7 +69,28 @@ describe("code mode: setting and resolution", () => {
       const on = await render([read, bash, cm], [read, bash, hidden, later]);
       expect([on.startsWith(`${CODEMODE_ON_SECTION}\n\nTools scripts can call`), on.includes("`helper_only`"), on.includes("`read`"), on.includes("`later`")]).toEqual([true, true, false, false]);
       expect([await render([cm], []), await render([read, cm], [])]).toEqual([undefined, undefined]); // nothing a script can call (the codemode tool itself is not callable)
+      // (Stage 4.1j, D198) the tools "on" leaves to scripts: one line each, before pi-durable's list of the others
+      const [lsp, bg] = [t(LSP_TOOL), t(BACKGROUND_TOOL)];
+      expect(await render([read, cm], [read, bg, lsp])).toBe(`${CODEMODE_ON_SECTION}\n\n${SCRIPT_ONLY_HEAD}\n- tools.background: ${SCRIPT_ONLY_TOOLS.background}\n- tools.lsp: ${SCRIPT_ONLY_TOOLS.lsp}`);
+      const mixed = await render([read, cm], [read, lsp, hidden]);
+      expect([mixed.startsWith(`${CODEMODE_ON_SECTION}\n\n${SCRIPT_ONLY_HEAD}\n- tools.lsp: `), mixed.includes("\n\nTools scripts can call"), mixed.includes("`helper_only`"), mixed.includes("`lsp`")]).toEqual([true, true, true, false]);
+      const onlyAll = await render([cm], [read, lsp]); // only: pi-durable's declarations, lsp too
+      expect([onlyAll.includes("`lsp`"), onlyAll.includes(SCRIPT_ONLY_HEAD)]).toEqual([true, false]);
     } finally { rt.close(); }
+  });
+
+  test("the offered tools by mode (Stage 4.1j, D198): on leaves lsp, lsp_rename, background to scripts; archify loads after /skill:archify", () => {
+    expect(Object.keys(SCRIPT_ONLY_TOOLS).sort()).toEqual([BACKGROUND_TOOL, LSP_TOOL, LSP_RENAME_TOOL].sort());
+    const remove = [BACKGROUND_TOOL, LSP_TOOL, LSP_RENAME_TOOL].map((name) => ({ name })).sort((a, b) => a.name.localeCompare(b.name));
+    const sorted = (f: any) => ({ ...f, remove: [...f.remove].sort((a: any, b: any) => a.name.localeCompare(b.name)) });
+    const loaded = { tools: [{ name: "read" }, { name: "mcp__s__t", deferred: true }] };
+    expect([offeredFilter("off", undefined, false), offeredFilter("off", undefined, true), offeredFilter("off", loaded, false)])
+      .toEqual([null, { add: [{ name: ARCHIFY_TOOL }] }, { add: [{ name: "mcp__s__t" }] }]);
+    expect(sorted(offeredFilter("on", loaded, true))).toEqual({ remove, add: [{ name: "mcp__s__t" }, { name: ARCHIFY_TOOL }] });
+    const offering = (...n: string[]) => ({ tools: n.map((name) => ({ name })), deferred: [] as any[] });
+    expect([offeredAsWanted(offering("read", LSP_TOOL), "on", false), offeredAsWanted(offering("read", LSP_TOOL), "off", false), offeredAsWanted(offering("codemode"), "only", true)]).toEqual([false, true, true]);
+    const waiting = { tools: [{ name: "read" }], deferred: [{ name: ARCHIFY_TOOL }] };
+    expect([offeredAsWanted(waiting, "off", true), offeredAsWanted(waiting, "off", false), offeredAsWanted(offering("read", ARCHIFY_TOOL), "on", true), offeredAsWanted(offering("read"), "on", true)]).toEqual([false, true, true, true]);
   });
 
   test("compactTarget and the result text fix", () => {

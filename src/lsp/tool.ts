@@ -135,7 +135,7 @@ export function createLspTools(deps: LspToolDeps) {
       query: Type.Optional(Type.String({ description: "workspace_symbols: the name (or part of it) to look for." })),
     }),
     replay: "safe",
-    callers: ["model"],
+    // (Stage 4.1j, D198: scripts call it too; with code mode on it is for scripts only, src/codemode.ts SCRIPT_ONLY_TOOLS)
     execute: async (args: any, api: any, context: any) => {
       const action = (ACTIONS as readonly string[]).includes(args?.action) ? String(args.action) : undefined;
       if (!action) return fail(`action is one of ${ACTIONS.join(", ")}.`);
@@ -202,7 +202,7 @@ export function createLspTools(deps: LspToolDeps) {
       newName: Type.String({ description: "The new name." }),
     }),
     replay: "unsafe",
-    callers: ["model"],
+    // (Stage 4.1j, D198: scripts call it too, behind the same exclusive lock; plan mode checks nested calls one by one)
     execute: async (args: any, api: any, context: any) => {
       if (typeof args?.newName !== "string" || !args.newName.trim() || /[\r\n]/.test(args.newName)) return fail("newName is the new name (one line).");
       const r = await resolve(deps, api, args?.path);

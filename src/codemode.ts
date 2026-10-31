@@ -124,6 +124,20 @@ export function createCodemodeRuntime(opts: { maxWorkers?: number; memoryMiB?: n
 export const CODEMODE_ON_SECTION = "Scripts call the tools offered to you with the same arguments: `await tools.<name>(args)`. One resolves to its text, or to an object when its declaration (`await describeTool(name)`) gives an output schema.";
 
 /**
+ * Tools code mode "on" leaves to scripts (Stage 4.1j, D198): not offered to the model (agent.ts selectionChange's
+ * modelTools.remove), so their schemas are not in every request (about 3,500 characters), and named in the `codemode`
+ * section with one line each. Scripts call them as before (callable). Names: src/lsp/tool.ts LSP_TOOL, LSP_RENAME_TOOL,
+ * src/background.ts BACKGROUND_TOOL (tests/codemode.test.ts checks them).
+ */
+export const SCRIPT_ONLY_TOOLS: Readonly<Record<string, string>> = {
+  background: "start a long-running command (a server, a watcher) in the background; list, read its output or stop it later",
+  lsp: "ask the project's language server: definition, implementation, references, hover, symbols, diagnostics",
+  lsp_rename: "rename a symbol across the project through its language server",
+};
+/** The line before them. */
+export const SCRIPT_ONLY_HEAD = "These tools are for scripts only (`await describeTool(name)` gives a tool's arguments):";
+
+/**
  * The `codemode` section (Stage 4.1i, D197, after pi-pocket (MIT) 0.27.0's one-line section): pi-durable's lists every
  * tool scripts can call as a TypeScript declaration (about 4,200 characters in a plain session). With code mode only,
  * that list is how the model knows the tools: kept as it is. With code mode on, the same tools are offered to the model
@@ -138,8 +152,14 @@ async function codemodeSectionFor(base: { render: (input: any) => unknown }, inp
   const callable: any[] = input?.agent?.callable ?? [];
   if (!callable.some((t: any) => t?.name !== CODEMODE_TOOL_NAME)) return undefined;
   const rest = callable.filter((t: any) => !names.has(String(t?.name)));
-  const more = rest.length ? ((await base.render({ ...input, agent: { ...input.agent, callable: rest } })) as string | undefined) : undefined;
-  return more ? `${CODEMODE_ON_SECTION}\n\n${more}` : CODEMODE_ON_SECTION;
+  // (Stage 4.1j, D198) the tools "on" leaves to scripts: one line each, not their declarations
+  const short = rest.filter((t: any) => Object.hasOwn(SCRIPT_ONLY_TOOLS, String(t?.name)) && t?.deferred !== true);
+  const others = rest.filter((t: any) => !short.includes(t));
+  const more = others.length ? ((await base.render({ ...input, agent: { ...input.agent, callable: others } })) as string | undefined) : undefined;
+  const parts = [CODEMODE_ON_SECTION];
+  if (short.length) parts.push([SCRIPT_ONLY_HEAD, ...short.map((t: any) => `- tools.${t.name}: ${SCRIPT_ONLY_TOOLS[t.name]}`)].join("\n"));
+  if (more) parts.push(more);
+  return parts.join("\n\n");
 }
 
 /**

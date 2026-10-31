@@ -6,11 +6,12 @@
 // file again, candidatePath reads a project file as the file tools do, repoRoot binds a folder of the project
 // read-only; bad arguments are refused before anything runs or is written; archifyCall keeps only what the card may show.
 // Explicit only (Stage 3.9h, D170): the tool refuses in a session whose user has not sent /skill:archify (a fork that
-// keeps the history keeps it). Stub server, real sandbox (and Chrome when present).
+// keeps the history keeps it); since Stage 4.1j (D198) it is deferred: not offered to the model until then (the
+// tool's own refusal, NOT_INVOKED, stays behind that). Stub server, real sandbox (and Chrome when present).
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { archifyCall, NOT_INVOKED } from "../src/archify-tool.ts";
+import { archifyCall } from "../src/archify-tool.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, runTools, stubTools, waitReply } from "./helpers/http.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
@@ -45,25 +46,18 @@ describe("the archify tool over HTTP", () => {
   const tools = async () => { await c.post(`/api/sessions/${sid}/messages`, { text: "STUB_TOOLS" }); return stubTools((await waitReply(c, sid, "tools=")).text).names; };
   const call = async (args: unknown) => (await runTools(c, sid, `STUB_TOOL:archify ${JSON.stringify(args)}`, 120_000))[0];
 
-  test("offered while the switch is on, not while it is off", async () => {
-    expect(await tools()).toContain("archify");
-    expect((await c.post("/api/extensions", { id: "archify", on: false })).status).toBe(200);
-    expect(await tools()).not.toContain("archify");
-    expect((await c.post("/api/extensions", { id: "archify", on: null })).status).toBe(200);
-    expect(await tools()).toContain("archify");
-  }, 30000);
-
-  test("explicit only: refused until the user sends /skill:archify; a fork keeps it, another session has not got it", async () => {
+  test("explicit only: not offered and refused until the user sends /skill:archify; a fork keeps it, another session has not got it", async () => {
     const early = { type: "workflow", name: "early", candidate: "{}" };
+    expect(await tools()).not.toContain("archify"); // (deferred, D198)
     const refused = await call(early);
-    expect([refused.status, refused.output, refused.archify]).toEqual(["error", NOT_INVOKED, undefined]);
+    expect([refused.status, refused.output, refused.archify]).toEqual(["error", "<harness>\n[error] Tool archify is not available\n</harness>", undefined]);
     expect(existsSync(folder)).toBe(false); // (nothing made or written)
     const [t] = await runTools(c, sid, `/skill:archify STUB_TOOL:archify ${JSON.stringify(early)}`, 120_000);
     expect([t.status, String(t.output).split(" (")[0], existsSync(join(folder, "early", "candidate.json"))]).toEqual(["error", "finalize workflow: fail", true]);
     const other = String((await c.post("/api/sessions", { projectId: pid })).j.id);
-    expect((await runTools(c, other, `STUB_TOOL:archify ${JSON.stringify(early)}`))[0].output).toBe(NOT_INVOKED);
+    expect(await tools()).toContain("archify");
+    expect((await runTools(c, other, `STUB_TOOL:archify ${JSON.stringify(early)}`))[0].output).toContain("Tool archify is not available");
     // a fork at a later message (Resend): its history holds the /skill:archify request
-    await tools();
     const st = (await c.get(`/api/sessions/${sid}/state`)).j;
     const entryId = [...st.items].reverse().find((x: any) => x.type === "user" && x.text === "STUB_TOOLS").entryId;
     const f = await c.post(`/api/sessions/${sid}/resend`, { entryId });
@@ -72,6 +66,14 @@ describe("the archify tool over HTTP", () => {
     const [ft] = await runTools(c, String(f.j.id), `STUB_TOOL:archify ${JSON.stringify(early)}`, 120_000);
     expect(String(ft.output).split(" (")[0]).toBe("finalize workflow: fail");
   }, 200000);
+
+  test("offered (after /skill:archify) while the switch is on, not while it is off", async () => {
+    expect(await tools()).toContain("archify");
+    expect((await c.post("/api/extensions", { id: "archify", on: false })).status).toBe(200);
+    expect(await tools()).not.toContain("archify");
+    expect((await c.post("/api/extensions", { id: "archify", on: null })).status).toBe(200);
+    expect(await tools()).toContain("archify");
+  }, 30000);
 
   test(`a candidate passed in the call: written to <name>/candidate.json, finalize passes, the item's archify holds the card${CHROME ? " (browser check included)" : ""}`, async () => {
     const t = await call({ type: "workflow", name: "workflow-demo-20261025-120000", candidate: readFileSync(EXAMPLE, "utf8") });

@@ -9,19 +9,21 @@
 import { afterAll, expect, test } from "bun:test";
 import { join } from "node:path";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
-import { client } from "./helpers/http.ts";
+import { client, runTools } from "./helpers/http.ts";
 import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-prompt-budget-");
 /** Code mode off. Measured 2026-10-31 (Stage 4.1c): 11,443 characters (about 2,900 tokens): tools subagent 3,794,
  * archify 2,312, lsp 1,431, remember 1,381, background 1,321, lsp_rename 783; sections preamble 363, cwd 58. Stage 4.1d's
- * tool ask (1,032) made it 12,475. */
-const LIMIT_OFF = 12_500;
+ * tool ask (1,032) made it 12,475. Stage 4.1j (D198): archify deferred until /skill:archify: 10,163. */
+const LIMIT_OFF = 10_500;
 /** Code mode on (the default). Measured in 4.1c: 17,523 (about 4,400 tokens): the off case's tools, section codemode
  * 4,196 (pi-durable's declarations of every tool scripts can call), tool codemode 1,636, preamble 612, cwd 57; 18,554
- * with ask. Stage 4.1i (D197): the section is one line (230) when the tools are offered directly too: 14,588. */
-const LIMIT_ON = 15_000;
+ * with ask. Stage 4.1i (D197): the section is one line (230) when the tools are offered directly too: 14,588. Stage 4.1j
+ * (D198): lsp, lsp_rename and background for scripts only (a line each in the section, now 646) and archify deferred:
+ * 9,158 (tools subagent 3,794, codemode 1,636, remember 1,381, ask 1,032; sections codemode 646, preamble 612, cwd 57). */
+const LIMIT_ON = 9_500;
 const NOT_OURS = new Set(["read", "bash", "edit", "write", "project_context", "skills"]);
 const servers: Srv[] = [];
 afterAll(async () => { for (const s of servers) await s.stop(); });
@@ -52,6 +54,22 @@ test("a new session's sections and tool schemas fit the prompt budget: code mode
   expect([off.sizes.system, on.sizes.system]).toEqual([0, 0]); // (all of the prompt is in sections)
   expect(Object.keys(off.sizes.tools)).not.toContain("codemode");
   expect(Object.keys(on.sizes.tools)).toContain("codemode");
+  // (Stage 4.1j, D198) archify waits for /skill:archify; with code mode on, lsp, lsp_rename and background are for scripts
+  expect(["archify", "background", "lsp", "lsp_rename"].map((n) => [n in off.sizes.tools, n in on.sizes.tools])).toEqual([[false, false], [true, false], [true, false], [true, false]]);
   expect(off.total <= LIMIT_OFF ? "" : over("code mode off", off, LIMIT_OFF)).toBe("");
   expect(on.total <= LIMIT_ON ? "" : over("code mode on", on, LIMIT_ON)).toBe("");
+}, 60_000);
+
+test("code mode on: a script calls the tools left to scripts (background, lsp, lsp_rename), which the model is not offered (Stage 4.1j, D198)", async () => {
+  const srv = await startServer({ home: join(tmp, "script"), seedProject: true });
+  servers.push(srv);
+  const c = client(srv.base);
+  const id = String((await c.post("/api/sessions", { projectId: TEST_PROJECT })).j.id);
+  const [t] = await runTools(c, id, 'STUB_CODE:return await tools.background({ action: "list" })');
+  expect([t.name, t.status, String(t.output)]).toEqual(["codemode", "done", expect.stringContaining("No background tasks")]);
+  // the language server's tools too (not archify: the model's only, for its card)
+  const [k] = await runTools(c, id, "STUB_CODE:return JSON.stringify([typeof tools.lsp, typeof tools.lsp_rename])");
+  expect(String(k.output)).toContain('["function","function"]');
+  const [d] = await runTools(c, id, 'STUB_TOOL:background {"action":"list"}');
+  expect(String(d.output)).toContain("Tool background is not available");
 }, 60_000);

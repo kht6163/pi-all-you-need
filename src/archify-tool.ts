@@ -126,6 +126,9 @@ export function createArchifyTool(deps: ArchifyToolDeps) {
   return defineTool({
     name: ARCHIFY_TOOL,
     description: GUIDE,
+    // (Stage 4.1j, D198) not offered until the session sends /skill:archify (agent.ts offeredFilter loads it then): its
+    // schema stays out of every other request (about 2,300 characters); scripts can call it any time
+    deferred: true,
     parameters: Type.Object({
       type: Type.Union(ARCHIFY_TYPES.map((t) => Type.Literal(t)), { description: "The candidate's type (the skill's Type router), or explainer." }),
       name: Type.String({ description: "This request's folder: <type>-<slug>-<YYYYMMDD-HHMMSS> (lower case), chosen once and reused for its repairs." }),

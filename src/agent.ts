@@ -16,7 +16,7 @@ import { createSafeBashTool } from "./bash-tool.ts";
 import { compactionPolicyFor, type CompactionSettings } from "./compaction.ts"; // when a model's context compacts (Stage 3.9x, D182)
 import { DESIGN_EXTENSION } from "./design/limits.ts"; // design mode's switch (Stage 4.0a, D189)
 import { createDesignTool, designCall, DESIGN_TOOL, type DesignToolDeps } from "./design/tool.ts"; // the design tool (Stage 4.0e, D189)
-import { callPath, CODEMODE_TOOL_NAME, codemodeCalls, countNested, createCodemodeRuntime, fixCodemodeResult, forgetNested, lockedTool, MAX_NESTED_CALLS, resolveCodeMode, type CodeMode, type CodemodeRuntime, type EffectiveCodeMode } from "./codemode.ts";
+import { callPath, CODEMODE_TOOL_NAME, codemodeCalls, countNested, createCodemodeRuntime, fixCodemodeResult, forgetNested, lockedTool, MAX_NESTED_CALLS, resolveCodeMode, SCRIPT_ONLY_TOOLS, type CodeMode, type CodemodeRuntime, type EffectiveCodeMode } from "./codemode.ts";
 import { transcriptMarkdown } from "./export.ts";
 import { containsKnownSecret, containsKnownSecretDeep, cutTail as cutTailOf, DISPLAY_MAX_CHARS, maskAll, maskAllClipped, maskDeep, maskExec, maskExecDeep, scanExhausted } from "./mask.ts";
 import { createStubModels, DEFAULT_MODEL_ID, maskingModels, type ModelResult, observingModels, PROVIDER_ID, responseSpeed, SECRET_REFUSED, STUB_PROVIDER, stubThinkingOn, timingModels } from "./models.ts";
@@ -1237,13 +1237,18 @@ export async function openAgent(opts: AgentOptions) {
    * The agent change that sets `mode` and keeps the project's MCP extension selected (Stage 3.7f): extensions are the
    * default selection plus code mode and MCP; modelTools only codemode for "only". `modeChanged` false (only MCP to add):
    * no modelTools key, so the deferred tools tool_search loaded (modelTools.add) stay.
+   * The tools offered (Stage 4.1j, D198; `tools`, else modeChanged writes them): "on" leaves SCRIPT_ONLY_TOOLS to scripts
+   * (modelTools.remove); the deferred archify tool is loaded (modelTools.add) once the session has sent /skill:archify
+   * (`tools.archify`), with the deferred tools `tools.cur` offers now (tool_search's loads) kept.
    */
-  const selectionChange = (mode: EffectiveCodeMode, pid?: string, modeChanged = true): Record<string, unknown> => {
+  const selectionChange = (mode: EffectiveCodeMode, pid?: string, modeChanged = true, tools?: { cur?: any; archify?: boolean }): Record<string, unknown> => {
     const mcp = mcpSelection(pid);
     const add = [...(mode === "off" ? [] : [codemode.extension as any]), ...mcp];
-    if (!modeChanged) return { extensions: { add } };
-    if (mode === "off") return { extensions: mcp.length ? { add } : null, modelTools: null };
-    return { extensions: { add }, modelTools: mode === "only" ? [codemode.tool] : null };
+    if (!modeChanged && !tools) return { extensions: { add } };
+    if (mode === "only") return { extensions: { add }, modelTools: [codemode.tool] };
+    const modelTools = offeredFilter(mode, tools?.cur, tools?.archify === true);
+    if (mode === "off") return { extensions: mcp.length ? { add } : null, modelTools };
+    return { extensions: { add }, modelTools };
   };
   /**
    * What a send applies, under the session lock: the model and level (pickModel), and the code mode for that model,
@@ -1260,7 +1265,10 @@ export async function openAgent(opts: AgentOptions) {
     const pid = mcpTools && meta?.createdAt ? projectOf(meta, opts.legacyProject?.()) : undefined;
     const modeChanged = !!cur && currentCodeMode(cur) !== codeMode;
     const mcpMissing = !!cur && !!pid && mcpTools!.installed(pid) && !(cur.extensions ?? []).some((e: any) => e?.name === mcpExtensionName(pid));
-    if (modeChanged || mcpMissing) next.codeModeChange = selectionChange(codeMode, pid, modeChanged);
+    // (Stage 4.1j, D198) the offered tools as the mode and /skill:archify want them (an older session: once)
+    const archify = meta?.archify === true;
+    const toolsOff = !!cur && !modeChanged && !offeredAsWanted(cur, codeMode, archify);
+    if (modeChanged || mcpMissing || toolsOff) next.codeModeChange = selectionChange(codeMode, pid, modeChanged, modeChanged || toolsOff ? { cur, archify } : undefined);
     return next;
   };
   return {
@@ -1327,6 +1335,29 @@ export function currentCodeMode(cur: any): EffectiveCodeMode {
   if (!(cur?.extensions ?? []).some((e: any) => e?.name === "codemode")) return "off";
   const names = (cur?.tools ?? []).map((t: any) => t?.name);
   return names.length === 1 && names[0] === CODEMODE_TOOL_NAME ? "only" : "on";
+}
+/**
+ * The offered-tools filter (pi-durable modelTools) for code mode off / on (Stage 4.1j, D198): "on" removes
+ * SCRIPT_ONLY_TOOLS (scripts still call them); `add` keeps the deferred tools `cur` offers now (tool_search's loads) and
+ * loads archify once the session has sent /skill:archify. null: pi-durable's default (every tool but deferred ones).
+ */
+export function offeredFilter(mode: "off" | "on", cur: any, archify: boolean): { remove?: { name: string }[]; add: { name: string }[] } | null {
+  const add: { name: string }[] = (cur?.tools ?? []).filter((t: any) => t?.deferred === true && t?.name !== ARCHIFY_TOOL).map((t: any) => ({ name: String(t.name) }));
+  if (archify) add.push({ name: ARCHIFY_TOOL });
+  if (mode === "off") return add.length ? { add } : null;
+  return { remove: Object.keys(SCRIPT_ONLY_TOOLS).map((name) => ({ name })), add };
+}
+/**
+ * Whether `cur` offers its tools as offeredFilter would for `mode` ("only": always): "on" offers none of
+ * SCRIPT_ONLY_TOOLS, and a session that sent /skill:archify is offered archify when it is installed (not waiting in
+ * `deferred`).
+ */
+export function offeredAsWanted(cur: any, mode: EffectiveCodeMode, archify: boolean): boolean {
+  if (mode === "only") return true;
+  const offered = new Set<string>((cur?.tools ?? []).map((t: any) => String(t?.name)));
+  if (mode === "on" && Object.keys(SCRIPT_ONLY_TOOLS).some((n) => offered.has(n))) return false;
+  if (archify && (cur?.deferred ?? []).some((t: any) => t?.name === ARCHIFY_TOOL)) return false;
+  return true;
 }
 /** Whether the session runs an answer now (pi.live run): a code mode change waits for an idle session. */
 async function sessionBusy(conv: any): Promise<boolean> {
@@ -1714,13 +1745,13 @@ const ownOf = (m: any): OwnModel | undefined => {
  * when the session has its own model but no stored pick yet: done before a send may write a pin over the
  * conversation's model.
  */
-async function readModelChoice(conv: any, cur?: { model?: ModelRef; thinkingLevel?: string }): Promise<{ modelSet: boolean; own?: OwnModel; meta: { createdAt: number; projectId?: string; pip?: true } }> {
+async function readModelChoice(conv: any, cur?: { model?: ModelRef; thinkingLevel?: string }): Promise<{ modelSet: boolean; own?: OwnModel; meta: { createdAt: number; projectId?: string; pip?: true; archify?: true } }> {
   return conv.commit(async (tx: any) => {
     const m = await tx.doc(SessionMeta, conv.id);
     if (!m.createdAt || m.deletedAt) throw new SessionGone("no such session");
     const modelSet = m.modelSet === true;
     if (modelSet && !ownOf(m) && cur?.model) m.ownModel = { provider: cur.model.provider, modelId: cur.model.modelId, ...(cur.thinkingLevel ? { thinkingLevel: cur.thinkingLevel } : {}) };
-    return { modelSet, own: modelSet ? ownOf(m) : undefined, meta: { createdAt: m.createdAt, ...(m.projectId !== undefined ? { projectId: m.projectId } : {}), ...(m.pip ? { pip: true as const } : {}) } };
+    return { modelSet, own: modelSet ? ownOf(m) : undefined, meta: { createdAt: m.createdAt, ...(m.projectId !== undefined ? { projectId: m.projectId } : {}), ...(m.pip ? { pip: true as const } : {}), ...(m.archify === true ? { archify: true as const } : {}) } };
   }, context);
 }
 
@@ -1759,7 +1790,9 @@ export async function sendMessage(conv: any, text: string, requestId?: string, t
     // default, also ones created under an earlier setting: from this message on (a message steered into a running
     // answer: from the next request). A session with its own model (meta.modelSet, read here under the lock) keeps it.
     const cur = await conv.agent(context);
-    const { modelSet, own, meta } = await readModelChoice(conv, cur);
+    const { modelSet, own, meta: read } = await readModelChoice(conv, cur);
+    // (Stage 4.1j, D198) this send's /skill:archify loads the archify tool for its own turn (meta.archify is written below)
+    const meta = command?.kind === "skill" && command.name === ARCHIFY_ID ? { ...read, archify: true as const } : read;
     const want: NextChoice = choose ? choose(cur, modelSet, own, meta) : modelSet ? {} : { model, thinkingLevel };
     const change: { thinkingLevel?: ThinkingLevel; model?: ModelRef } = {};
     if (want.thinkingLevel && cur.thinkingLevel !== want.thinkingLevel) change.thinkingLevel = want.thinkingLevel as ThinkingLevel;
@@ -1920,7 +1953,7 @@ export async function setSessionModel(agent: Agent, conv: any, input: any, check
         if (!m.createdAt || m.deletedAt) throw new SessionGone("no such session");
         delete m.modelSet;
         delete m.ownModel;
-        return { createdAt: m.createdAt, projectId: m.projectId, ...(m.pip ? { pip: true } : {}) };
+        return { createdAt: m.createdAt, projectId: m.projectId, ...(m.pip ? { pip: true } : {}), ...(m.archify === true ? { archify: true } : {}) };
       }, context);
       const next = agent.chooseNext(await conv.agent(context), false, undefined, meta);
       const cm = next.codeModeChange && !(await sessionBusy(conv)) ? next.codeModeChange : {};
@@ -1939,7 +1972,8 @@ export async function setSessionModel(agent: Agent, conv: any, input: any, check
     const meta: any = await agent.harness.snapshot(SessionMeta, conv.id, context).catch(() => undefined);
     const pip = meta?.pip === true;
     // (the change keeps the project's MCP extension selected, Stage 3.7f)
-    const cm = !pip && currentCodeMode(cur) !== want && !(await sessionBusy(conv)) ? agent.selectionChange(want, meta?.createdAt ? agent.projectOf(meta) : undefined) : {};
+    const tools = { cur, archify: meta?.archify === true };
+    const cm = !pip && (currentCodeMode(cur) !== want || !offeredAsWanted(cur, want, tools.archify)) && !(await sessionBusy(conv)) ? agent.selectionChange(want, meta?.createdAt ? agent.projectOf(meta) : undefined, true, tools) : {};
     await conv.configure({ model: ref, thinkingLevel, ...cm }, context);
     await conv.commit(async (tx: any) => {
       const mm = await tx.doc(SessionMeta, conv.id);

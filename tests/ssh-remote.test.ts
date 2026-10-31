@@ -52,7 +52,8 @@ beforeAll(async () => {
   mkdirSync(join(home, "data", "ssh"), { recursive: true, mode: 0o700 });
   writeFileSync(join(home, SSH_PATHS.projects), JSON.stringify({ v: 1, projects: [{ id: "pnohost0001", host: "hnosuchhost", path: "/home/u/p", name: "", color: null, createdAt: 2, lastUsed: 2 }] }), { mode: 0o600 });
   rust = rustRelease(tmp);
-  srv = await startServer({ home, env: { ...sshEnv(f), ...lspEnv(lspFixture(tmp)), ...rust.env }, seedProject: true });
+  // code mode off: the stub model calls lsp directly (with code mode on, the default, it is for scripts only: Stage 4.1j, D198)
+  srv = await startServer({ home, env: { ...sshEnv(f), ...lspEnv(lspFixture(tmp)), ...rust.env }, seedProject: true, args: ["--code-mode", "off"] });
   c = client(srv.base);
   expect((await c.post("/api/extensions", { id: "ssh", on: true })).status).toBe(200);
   const r = await c.post("/api/ssh/resolve", { dest: "devbox" });

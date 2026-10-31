@@ -18,6 +18,8 @@ import { client, type Client } from "./helpers/http.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
+/** Code mode off: the stub model calls the tool directly (with code mode on, the default, it is for scripts only: Stage 4.1j, D198). */
+const CODE_OFF = ["--code-mode", "off"];
 const tmp = tmpHome("piayn-bg-");
 const SECRET = "bg-secret-value-0123456789abcdef";
 registerSecret(SECRET, "test");
@@ -140,7 +142,7 @@ describe.skipIf(!bwrapAvailable())("background tasks over HTTP (the project's sa
   const ENV = { PIAYN_STUB_SECRET: SECRET, PIAYN_BG_LOG_BYTES: "16384", PIAYN_BG_RUNAWAY_BYTES: "400000" };
   let s: Srv, c: Client, sid = "", pid = "";
   beforeAll(async () => {
-    s = await startServer({ home, env: ENV });
+    s = await startServer({ home, env: ENV, args: CODE_OFF });
     c = client(s.base);
     const p = await c.post("/api/projects", { path: P });
     pid = p.j.project?.id ?? p.j.id;
@@ -306,7 +308,7 @@ describe.skipIf(!bwrapAvailable())("background tasks over HTTP (the project's sa
     const tid = idOf(await call({ action: "start", command: "sleep 60" }, id));
     const pidOf = (await task(tid, id)).pid;
     await s.stop();
-    s = await startServer({ home, env: ENV });
+    s = await startServer({ home, env: ENV, args: CODE_OFF });
     c = client(s.base);
     expect(await task(tid, id)).toMatchObject({ status: "lost", code: null });
     expect(() => process.kill(pidOf, 0)).toThrow();

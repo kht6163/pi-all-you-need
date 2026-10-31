@@ -1,13 +1,14 @@
 // Stage 3.9v (D180): background tasks in the browser (public/app.d/background.js). The stub model starts a task with the
-// background tool; "N in background" shows under the composer and the session row gets its mark; the pill opens the
-// panel, whose list shows the task; choosing it shows its output growing while the command prints (live: the session's
+// background tool (from a codemode script, 4.1j); "N in background" shows under the composer and the session row gets
+// its mark; the pill opens the panel, whose list shows the task; choosing it shows its output growing while the command prints (live: the session's
 // `bg-output` events), Stop ends it (the pill goes); "Running now" lists every session's running tasks; on a 360 px phone
 // the output takes the panel and Back returns to the list; a task that ends by itself is a card in the transcript. Runs
 // on the fragment server (its seeded project's sandbox); nothing it leaves runs on (every task is stopped or ends).
 import { expect } from "bun:test";
 import { freshSession, layers, submit, type E2EStep } from "../helpers/e2e.ts";
 
-const START = (command: string) => `STUB_TOOL:background ${JSON.stringify({ action: "start", command })}`;
+// (Stage 4.1j, D198: with code mode on, the default, background is for scripts only: a codemode script starts it)
+const START = (command: string) => `STUB_CODE:return await tools.background(${JSON.stringify({ action: "start", command })})`;
 /** The ticks the output view shows now (the highest n of "tick<n>"). */
 const TICKS = `Math.max(0, ...[...(document.getElementById("bg-pre").textContent.matchAll(/tick(\\d+)/g))].map((m) => Number(m[1])))`;
 let sid = "";

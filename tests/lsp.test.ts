@@ -43,7 +43,9 @@ beforeAll(async () => {
   git(root, "init", "-q"); git(root, "add", "-A"); git(root, "commit", "-q", "-m", "first");
   root = realpathSync(root);
   rust = rustRelease(tmp);
-  srv = await startServer({ home: join(tmp, "home"), env: { ...lspEnv(lspFixture(tmp)), ...rust.env } });
+  // code mode off: the stub model calls lsp / lsp_rename directly (with code mode on, the default, they are for scripts
+  // only: Stage 4.1j, D198)
+  srv = await startServer({ home: join(tmp, "home"), env: { ...lspEnv(lspFixture(tmp)), ...rust.env }, args: ["--code-mode", "off"] });
   c = client(srv.base);
   pid = (await c.post("/api/projects", { path: root })).j.id;
   sid = String((await c.post("/api/sessions", { projectId: pid })).j.id);
