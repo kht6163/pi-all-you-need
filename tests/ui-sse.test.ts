@@ -81,7 +81,8 @@ describe("app.js registrations", () => {
     const o = fnBody(app, "openSession"), l = fnBody(app, "syncListFeed");
     expect(app).not.toMatch(/\b(events|listEvents)\.addEventListener\(/);
     // session stream: the state messages first, then the registry, then the list's feed closes (this stream carries it)
-    expect(o).toContain("events = new EventSource(`/api/sessions/${id}/events`);\n  events.onmessage = (ev) => render(JSON.parse(ev.data));\n  App.attachSse(events, \"session\");");
+    // (Stage 4.5c: what the tab kept goes in the URL, and "sessionStream"'s take sees each state first)
+    expect(o).toContain("events = new EventSource(`/api/sessions/${id}/events${have}`);\n  events.onmessage = (ev) => { const s = via ? via.take(JSON.parse(ev.data)) : JSON.parse(ev.data); if (s) render(s); };\n  App.attachSse(events, \"session\");");
     expect(o.indexOf('App.attachSse(events, "session");')).toBeLessThan(o.indexOf("  syncListFeed(); // (closes the list's own feed"));
     expect(o.indexOf("  syncListFeed(); // (closes the list's own feed")).toBeLessThan(o.indexOf("events.onerror = async () => {"));
     expect(o).toContain('setStatus("status.reconnecting", false);');

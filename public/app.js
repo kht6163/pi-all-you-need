@@ -82,6 +82,11 @@ addEventListener("popstate", () => backStack.onPop());
 //   the empty check: x.sid, x.text the message with its pastes put back, which a handler may change; x.sent, a list
 //   of functions run once the server accepted it) or "put" (putInComposer: x.sid, x.text the words going into the box,
 //   a handler may take part of them). A quote reply puts its passage first (app.d/quote-reply.js)
+// Stage 4.5c (D210): the session's stream:
+// - "sessionStream" (id): openSession, before it opens the session's stream, through App.first: a handler that returns
+//   { query, take } names what this tab kept of the session (query: the stream URL's search, "have=<cursor>", so the
+//   server sends only what is new) and takes each state the stream sends (take(state): the state to draw, or null for
+//   none now). None (or a throw): the stream as before (app.d/device-cache.js)
 // The list: one name per line (a new hook takes its own line; JSON: no trailing comma, no comment inside).
 const App = window.PiaynLib.hookRegistry([
   "state",
@@ -107,7 +112,8 @@ const App = window.PiaynLib.hookRegistry([
   "extCard",
   "fileViewer",
   "composeText",
-  "sessionView"
+  "sessionView",
+  "sessionStream"
 ]);
 // Log item types (Stage 3.0n; lib.js itemTypeRegistry): makeItem / fillItem build and fill a row through its type's
 // spec, registered next to the feature's code with App.itemType("<type>", { make, fill }) at the top level, on one line.
@@ -1585,8 +1591,12 @@ function openSession(id, title) {
   // desktop: the composer is ready to type in (a phone would pop its keyboard over the transcript)
   if (opened && desktop()) text.focus();
   // EventSource reconnects on its own, so a restarted server reappears here (cookie auth, no token in the URL).
-  events = new EventSource(`/api/sessions/${id}/events`);
-  events.onmessage = (ev) => render(JSON.parse(ev.data));
+  // "sessionStream" (Stage 4.5c): what this tab kept of the session, so the stream starts with only what is new
+  let via = null;
+  try { via = App.first("sessionStream", id) || null; } catch {}
+  const have = via && via.query ? `?${via.query}` : "";
+  events = new EventSource(`/api/sessions/${id}/events${have}`);
+  events.onmessage = (ev) => { const s = via ? via.take(JSON.parse(ev.data)) : JSON.parse(ev.data); if (s) render(s); };
   App.attachSse(events, "session"); // (App.onSse: sessions, providers, title, logout, gone, ...)
   syncListFeed(); // (closes the list's own feed: this stream carries its events)
   events.onerror = async () => {

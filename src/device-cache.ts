@@ -12,8 +12,9 @@
  * - device: false with PIAYN_SESSION_CACHE=off: tabs keep sessions in their memory only and drop what their browser
  *   stored on the device.
  *
- * The server checks nothing a tab kept: every session stream still starts with the full state (src/server.ts events),
- * which replaces what showed from the cache.
+ * A session stream starts with the full state (src/server.ts events), which replaces what showed from the cache, unless
+ * the tab names what it kept (Stage 4.5c, src/state-cursor.ts: `?have=`, a cursor whose hash also binds this build and
+ * owner): then, when the server finds the kept items unchanged, only what is new.
  */
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";

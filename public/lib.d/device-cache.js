@@ -88,8 +88,54 @@
     const items = state.items.filter((i) => i && typeof i === "object" && !i.queued);
     return { items, busy: false, compacting: false };
   }
+
+  // Only what is new (Stage 4.5c, D210; after pi-pocket (MIT) 2cf83526 web/store.js `have`): every state names a cursor
+  // for the start of its items that no longer changes (src/state-cursor.ts); a stream opened with a kept state's cursor
+  // starts with a state that leaves those items out when the server found them unchanged (`delta: {from, to}`).
+  /** A cursor as the server makes them (src/state-cursor.ts HAVE): `1.<entry id>.<count>.<32 hex>`. */
+  const DEVICE_CACHE_HAVE = /^1\.[1-9][0-9]{0,14}\.[1-9][0-9]{0,3}\.[0-9a-f]{32}$/;
+  /** Sessions the index of kept cursors names at most (the ones beyond are left out). */
+  const DEVICE_CACHE_INDEX_MAX = 2000;
+  /** A kept state's cursor (its `cursor`), or "" when it names none in the form. */
+  function deviceCacheHave(state) {
+    const c = state && typeof state === "object" ? state.cursor : undefined;
+    return typeof c === "string" && DEVICE_CACHE_HAVE.test(c) ? c : "";
+  }
+  /**
+   * The state a stream's message makes of the kept `base`: a full state (no `delta`) as it is; one with `delta` {from,
+   * to} takes base's items from..to before its own (the server checked they are the session's), without `delta`. null:
+   * it cannot (no base, a delta that does not fit it).
+   */
+  function deviceCacheMerge(base, msg) {
+    if (!msg || typeof msg !== "object" || msg.delta === undefined) return msg;
+    const d = msg.delta;
+    if (!base || typeof base !== "object" || !Array.isArray(base.items) || !Array.isArray(msg.items) || !d || typeof d !== "object") return null;
+    const { from, to } = d;
+    if (!Number.isSafeInteger(from) || !Number.isSafeInteger(to) || from < 0 || to <= from || to > base.items.length) return null;
+    const out = { ...msg, items: base.items.slice(from, to).concat(msg.items) };
+    delete out.delta;
+    return out;
+  }
+  /**
+   * The index of the cursors kept on the device (localStorage: a stream opens before the device answers), from its text:
+   * a Map session id -> cursor, only entries in the form, at most DEVICE_CACHE_INDEX_MAX.
+   */
+  function deviceCacheIndexRead(text) {
+    const out = new Map();
+    let o = null;
+    try { o = JSON.parse(text || "null"); } catch {}
+    if (!o || typeof o !== "object" || Array.isArray(o)) return out;
+    for (const [id, c] of Object.entries(o)) {
+      if (out.size >= DEVICE_CACHE_INDEX_MAX) break;
+      if (id.length <= 40 && typeof c === "string" && DEVICE_CACHE_HAVE.test(c)) out.set(id, c);
+    }
+    return out;
+  }
+  /** The index's text (deviceCacheIndexRead's input). */
+  function deviceCacheIndexText(map) { return JSON.stringify(Object.fromEntries(map)); }
   Object.assign(api, {
-    DEVICE_CACHE_V, DEVICE_CACHE_LIMIT, DEVICE_CACHE_RECORD_MAX, DEVICE_CACHE_MEMORY,
+    DEVICE_CACHE_V, DEVICE_CACHE_LIMIT, DEVICE_CACHE_RECORD_MAX, DEVICE_CACHE_MEMORY, DEVICE_CACHE_HAVE, DEVICE_CACHE_INDEX_MAX,
     deviceCacheCtx, deviceCacheUsable, deviceCacheStale, deviceCacheEvict, deviceCacheWarm, deviceCacheRemember, deviceCacheShown,
+    deviceCacheHave, deviceCacheMerge, deviceCacheIndexRead, deviceCacheIndexText,
   });
 })(typeof window !== "undefined" ? window : globalThis);

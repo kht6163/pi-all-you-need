@@ -3,6 +3,9 @@
 // cached view), the fragment run against a small in-memory IndexedDB (stored only for its owner and build, shown only
 // into an empty log of a listed session, evicted, cleared on a sign-out's 401 and with cache.device false), and its
 // registrations. In Chrome: tests/e2e.d/device-cache.ts. The server side: tests/device-cache.test.ts.
+// Stage 4.5c (D210): only what is new: a kept state's cursor, the delta merged into it (lib deviceCacheMerge), the index
+// of the device's cursors, and the fragment's "sessionStream" handler (the cursor from memory or the index, a delta that
+// waits for the device's state, the stream again without a cursor when it does not fit). Server: tests/state-cursor.test.ts.
 // Run: bun test tests/ui-device-cache.test.ts
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
@@ -12,6 +15,12 @@ import { appSource, fnBody, hookFns, loadLib, overlayRegs, sseRegs } from "./hel
 const L = loadLib();
 const B = "0123456789abcdef", O = "0123456789abcdef0123456789abcdef", O2 = "f".repeat(32);
 const me = (o: object = {}) => ({ ok: true, cache: { build: B, owner: O, device: true, ...o } });
+const CUR = `1.3.2.${"ab".repeat(16)}`, CUR2 = `1.3.2.${"cd".repeat(16)}`;
+/** A stand-in localStorage (one per browser, shared by its tabs as the stand-in IndexedDB is). */
+function fakeStorage() {
+  const m = new Map<string, string>();
+  return { m, getItem: (k: string) => (m.has(k) ? m.get(k)! : null), setItem: (k: string, v: string) => { m.set(k, String(v)); }, removeItem: (k: string) => { m.delete(k); } };
+}
 const FRAG = readFileSync(join(import.meta.dir, "../public/app.d/device-cache.js"), "utf8");
 
 describe("lib.d/device-cache.js", () => {
@@ -57,6 +66,33 @@ describe("lib.d/device-cache.js", () => {
     expect(L.deviceCacheShown(s)).toEqual({ items: [{ type: "user", text: "a" }], busy: false, compacting: false });
     expect([null, {}, { items: "x" }].map((x) => L.deviceCacheShown(x))).toEqual([null, null, null]);
   });
+  test("deviceCacheHave: a state's cursor in the server's form, else nothing", () => {
+    expect(L.deviceCacheHave({ items: [], cursor: CUR })).toBe(CUR);
+    for (const bad of [null, {}, { cursor: 1 }, { cursor: CUR.toUpperCase() }, { cursor: `${CUR}0` }, { cursor: CUR.replace(/^1/, "2") }, { cursor: "1.0.3." + "a".repeat(32) }]) expect(L.deviceCacheHave(bad)).toBe("");
+  });
+  test("deviceCacheMerge: a full state as it is; a delta takes the kept items from..to before its own; null when it cannot", () => {
+    const base = { items: [{ n: 1 }, { n: 2 }, { n: 3 }, { n: 4, queued: true }], busy: true, cursor: "old" };
+    const full = { items: [{ n: 9 }], busy: false };
+    expect(L.deviceCacheMerge(base, full)).toBe(full);
+    expect(L.deviceCacheMerge(null, full)).toBe(full);
+    const delta = { busy: false, items: [{ n: 5 }], cursor: "new", delta: { from: 1, to: 3 } };
+    expect(L.deviceCacheMerge(base, delta)).toEqual({ busy: false, items: [{ n: 2 }, { n: 3 }, { n: 5 }], cursor: "new" });
+    expect(Object.keys(L.deviceCacheMerge(base, delta))).toEqual(["busy", "items", "cursor"]); // (the server's key order)
+    for (const d of [{ from: 0, to: 0 }, { from: 2, to: 1 }, { from: -1, to: 2 }, { from: 0, to: 5 }, { from: 0.5, to: 2 }, { from: "0", to: 2 }, null, 3]) {
+      expect([d, L.deviceCacheMerge(base, { ...delta, delta: d })]).toEqual([d, null]);
+    }
+    expect(L.deviceCacheMerge(null, delta)).toBe(null);
+    expect(L.deviceCacheMerge({ items: "x" }, delta)).toBe(null);
+    expect(L.deviceCacheMerge(base, { ...delta, items: "x" })).toBe(null);
+  });
+  test("deviceCacheIndexRead / deviceCacheIndexText: id -> cursor, only entries in the form, at most DEVICE_CACHE_INDEX_MAX", () => {
+    const m = L.deviceCacheIndexRead(JSON.stringify({ 1: CUR, 2: "x", 3: 7, ["9".repeat(41)]: CUR, 4: CUR }));
+    expect([...m]).toEqual([["1", CUR], ["4", CUR]]);
+    expect(L.deviceCacheIndexRead(L.deviceCacheIndexText(m))).toEqual(m);
+    for (const bad of [null, "", "{", "[1]", "null", "7"]) expect(L.deviceCacheIndexRead(bad).size).toBe(0);
+    const many = Object.fromEntries(Array.from({ length: L.DEVICE_CACHE_INDEX_MAX + 5 }, (_, i) => [String(i + 1), CUR]));
+    expect(L.deviceCacheIndexRead(JSON.stringify(many)).size).toBe(L.DEVICE_CACHE_INDEX_MAX);
+  });
 });
 
 /** A small in-memory IndexedDB: open (with upgrade), object stores, get / put / delete / getAll, deleteDatabase. */
@@ -101,18 +137,19 @@ function fakeIdb() {
 }
 
 /** The fragment run with stand-ins for what it uses of app.js; `env` changes what it sees. */
-function runFragment(idb: any, lib: object = {}) {
-  const env: any = { lastMe: me(), current: null, lastState: null, known: [{ id: "1" }, { id: "2" }], painted: [] as any[], col: 0, status: 401, hooks: [] as any[] };
+function runFragment(idb: any, lib: object = {}, storage: any = fakeStorage()) {
+  const env: any = { lastMe: me(), current: null, lastState: null, known: [{ id: "1" }, { id: "2" }], painted: [] as any[], col: 0, status: 401, hooks: [] as any[], opened: [] as string[], closed: 0, storage };
   const el = () => ({ dataset: {} as Record<string, string>, scrollTop: 0, scrollHeight: 10, get childElementCount() { return env.col; } });
   const nodes: Record<string, any> = { log: el(), col: el() };
   const App = { on: (h: string, fn: any, o: number) => env.hooks.push([h, fn, o]), overlay: (n: string, o: any) => env.hooks.push(["overlay:" + n, o.close]), onSse: (e: string, fn: any) => env.hooks.push(["sse:" + e, fn]) };
-  const f = new Function("env", "window", "App", "indexedDB", "addEventListener", "document", "fetch", "requestIdleCallback", "$",
+  const f = new Function("env", "window", "App", "indexedDB", "addEventListener", "document", "fetch", "requestIdleCallback", "$", "localStorage",
     `let stick = true;
      const knownSessions = () => env.known, render = (v, cached) => { env.painted.push([env.current, v, cached]); env.col = v.items.length; }, setView = (e) => { env.view = e; };
+     const events = { close: () => { env.closed++; } }, openSession = (id) => { env.opened.push(id); };
      ${FRAG.replace(/\blastMe\b/g, "env.lastMe").replace(/\bcurrent\b/g, "env.current").replace(/\blastState\b/g, "env.lastState")}
-     return { dcShow, dcSaw, dcSignedOut, dcForget, dcFlushAll, dcCtx, dcMem };`);
+     return { dcShow, dcSaw, dcSignedOut, dcForget, dcFlushAll, dcCtx, dcMem, dcStream, dcNoHave, resumed: () => dcResumed };`);
   const api = f(env, { PiaynLib: { ...L, ...lib } }, App, idb, () => {}, { addEventListener: () => {}, hidden: false },
-    async () => ({ status: env.status }), (cb: () => void) => setTimeout(cb, 0), (id: string) => nodes[id]);
+    async () => ({ status: env.status }), (cb: () => void) => setTimeout(cb, 0), (id: string) => nodes[id], storage);
   return { env, api, nodes };
 }
 const tick = (ms = 20) => Bun.sleep(ms);
@@ -247,6 +284,118 @@ describe("app.d/device-cache.js (a stand-in IndexedDB)", () => {
   });
 });
 
+describe("app.d/device-cache.js: only what is new (Stage 4.5c)", () => {
+  const kept = { items: [{ type: "user", text: "a", entryId: 3 }, { type: "assistant", text: "b", entryId: 4 }, { type: "user", text: "q", queued: true }], busy: true, cursor: CUR };
+  const delta = { items: [{ type: "user", text: "c", entryId: 5 }], busy: false, cursor: CUR2, delta: { from: 0, to: 2 } };
+  const want = { items: [kept.items[0], kept.items[1], delta.items[0]], busy: false, cursor: CUR2 };
+  test("from memory: the kept state's cursor goes in the stream's URL, a delta is merged into it, a full state passes", () => {
+    const { env, api } = runFragment(fakeIdb());
+    env.current = "1";
+    api.dcSaw(kept);
+    const via = api.dcStream("1");
+    expect(via.query).toBe(`have=${encodeURIComponent(CUR)}`);
+    expect(via.take(delta)).toEqual(want);
+    expect(api.resumed()).toBe(1);
+    const full = { items: [], busy: false };
+    expect(via.take(full)).toBe(full);
+    // nothing kept with a cursor: no cursor (another session, a state without one, an unlisted one, no /api/me cache)
+    expect(api.dcStream("2")).toBeUndefined();
+    env.current = "2";
+    api.dcSaw({ items: [{ type: "user", text: "x" }] });
+    expect(api.dcStream("2")).toBeUndefined();
+    env.known = [{ id: "2" }];
+    expect(api.dcStream("1")).toBeUndefined();
+    env.known = [{ id: "1" }, { id: "2" }];
+    env.lastMe = { ok: true };
+    expect(api.dcStream("1")).toBeUndefined();
+  });
+  test("from the device after a reload: the index names the cursor, a delta before the device's state waits for it", async () => {
+    const idb = fakeIdb(), storage = fakeStorage();
+    const first = runFragment(idb, {}, storage);
+    first.env.current = "1";
+    first.api.dcSaw(kept);
+    first.api.dcFlushAll();
+    await tick();
+    expect(JSON.parse(storage.m.get("piayn.dcHave")!)).toEqual({ 1: CUR });
+    const { env, api } = runFragment(idb, {}, storage);
+    env.current = "1";
+    api.dcShow("1"); // (the device's state is on its way)
+    const via = api.dcStream("1");
+    expect(via.query).toBe(`have=${encodeURIComponent(CUR)}`);
+    expect(via.take(delta)).toBe(null);
+    const later = { items: [], busy: true };
+    expect(via.take(later)).toBe(null); // (after it, in order)
+    await tick();
+    expect(env.painted.map((p: any) => p[2] ? "cached" : p[1])).toEqual(["cached", want, later]);
+    expect(api.resumed()).toBe(1);
+    expect(via.take(delta)).toEqual(want); // (a reconnect with the same cursor: the same kept state)
+    // another session opened meanwhile: what waited is not drawn
+    const again = runFragment(idb, {}, storage);
+    again.env.current = "1";
+    again.api.dcShow("1");
+    const v2 = again.api.dcStream("1");
+    expect(v2.take(delta)).toBe(null);
+    again.env.current = "2";
+    await tick();
+    expect(again.env.painted.filter((p: any) => !p[2])).toEqual([]);
+  });
+  test("a delta that does not fit, or a device state the cursor did not name: the stream again without a cursor", async () => {
+    const idb = fakeIdb(), storage = fakeStorage();
+    const first = runFragment(idb, {}, storage);
+    first.env.current = "1";
+    first.api.dcSaw(kept);
+    first.api.dcFlushAll();
+    await tick();
+    // another tab stored a newer state meanwhile: the index names a cursor the device's state does not have
+    storage.setItem("piayn.dcHave", JSON.stringify({ 1: CUR2 }));
+    const { env, api } = runFragment(idb, {}, storage);
+    env.current = "1";
+    api.dcShow("1");
+    const via = api.dcStream("1");
+    expect(via.query).toBe(`have=${encodeURIComponent(CUR2)}`);
+    expect(via.take({ ...delta, cursor: CUR })).toBe(null);
+    await tick();
+    expect([env.closed, env.opened]).toEqual([1, ["1"]]);
+    expect(api.dcNoHave.has("1")).toBe(true);
+    expect(api.dcStream("1")).toBeUndefined(); // (until the session's next state)
+    api.dcSaw({ items: [], busy: false });
+    expect(api.dcNoHave.has("1")).toBe(false);
+    // from memory: a delta past the kept items
+    const m = runFragment(fakeIdb());
+    m.env.current = "1";
+    m.api.dcSaw(kept);
+    expect(m.api.dcStream("1").take({ ...delta, delta: { from: 0, to: 9 } })).toBe(null);
+    await tick();
+    expect(m.env.opened).toEqual(["1"]);
+    // a full state that came before the reopen: no reopen
+    const n = runFragment(fakeIdb());
+    n.env.current = "1";
+    n.api.dcSaw(kept);
+    const nv = n.api.dcStream("1");
+    expect(nv.take({ ...delta, delta: { from: 0, to: 9 } })).toBe(null);
+    n.api.dcSaw(nv.take({ items: [], busy: false }));
+    await tick();
+    expect(n.env.opened).toEqual([]);
+  });
+  test("the index follows the device: a deleted session's cursor goes, a sign-out's 401 clears it", async () => {
+    const idb = fakeIdb(), storage = fakeStorage();
+    const { env, api } = runFragment(idb, {}, storage);
+    for (const id of ["1", "2"]) { env.current = id; api.dcSaw({ ...kept, cursor: id === "1" ? CUR : CUR2 }); }
+    env.current = "3";
+    api.dcSaw({ items: [{ type: "user", text: "no cursor" }] });
+    env.known.push({ id: "3" });
+    api.dcFlushAll();
+    await tick();
+    expect(JSON.parse(storage.m.get("piayn.dcHave")!)).toEqual({ 1: CUR, 2: CUR2 });
+    api.dcForget("2");
+    await tick();
+    expect(JSON.parse(storage.m.get("piayn.dcHave")!)).toEqual({ 1: CUR });
+    api.dcSignedOut();
+    await tick();
+    expect(storage.m.has("piayn.dcHave")).toBe(false);
+  });
+});
+
 describe("registrations and app.js", () => {
   const app = appSource();
   test("hooks: shown after the empty view (sessionOpen 157), stored after the state (197), a deleted session (sessionForget 77)", () => {
@@ -258,14 +407,18 @@ describe("registrations and app.js", () => {
     expect(app).toContain('App.on("state", dcSaw, 197);');
     expect(overlayRegs(app).find((o) => o.name === "device-cache")).toMatchObject({ close: "dcSignedOut", closeOn: { login: 87 } });
     expect(sseRegs(app).find((r) => r.fn === "() => { dcCtx(); }")).toMatchObject({ event: "open", stream: "both", order: 137 });
+    expect(app).toContain('App.on("sessionStream", dcStream, 156);'); // (Stage 4.5c)
+    expect(hookFns(app, "sessionStream")).toEqual(["dcStream"]);
   });
   test("render(state, cached): a cached view reconciles the log and returns before the state hook", () => {
     const r = fnBody(app, "render");
     expect(r).toContain("function render(state, cached) {");
     expect(r.indexOf("if (cached) return;")).toBeGreaterThan(r.indexOf("reconcile("));
     expect(r.indexOf("if (cached) return;")).toBeLessThan(r.indexOf('App.emit("state", state);'));
-    // only the fragment draws a cached view; the stream's states render as before
-    expect(app).toContain("events.onmessage = (ev) => render(JSON.parse(ev.data));");
+    // only the fragment draws a cached view; the stream's states render as before, through "sessionStream"'s take when
+    // a handler named what the tab kept (Stage 4.5c)
+    expect(app).toContain("events.onmessage = (ev) => { const s = via ? via.take(JSON.parse(ev.data)) : JSON.parse(ev.data); if (s) render(s); };");
+    expect(fnBody(app, "openSession")).toContain('try { via = App.first("sessionStream", id) || null; } catch {}');
     expect([...app.matchAll(/render\([^()]*, true\)/g)].map((m) => m[0])).toEqual(["render(v, true)"]);
   });
 });

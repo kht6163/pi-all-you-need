@@ -26,6 +26,7 @@ import { designChecker } from "./design/check.ts"; // design mode's self-check (
 import { designSkills } from "./design/mounts.ts"; // the built-in /skill:design (Stage 4.0e, D189)
 import { designStore } from "./design/store.ts"; // design mode's store (Stage 4.0a, D189)
 import { deviceCacheInfo, deviceCacheOn } from "./device-cache.ts"; // the session cache on the device (Stage 4.3d, D206)
+import { cursorBind, cursorState, parseHave, type StateHave } from "./state-cursor.ts"; // only what is new for a tab that kept the session (Stage 4.5c, D210)
 import { setLspBinDir } from "./lsp/binaries.ts";
 import { LSP_EXTENSION } from "./lsp/tool.ts";
 import { createAgentDefs, projectPlace } from "./agent-defs.ts"; // agent definitions (Stage 3.9l, D174)
@@ -755,11 +756,20 @@ export async function serve(opts: ServeOptions) {
   const hubs = new Map<string, Promise<Hub>>();
   /** The `hub` state contributors, in order (src/features/state.ts). */
   const hubContributors = () => sessionState.list().filter((c) => c.hub);
-  /** A hub's state for its clients: the summary, the branch, then each `hub` contributor's fields in order. */
-  const hubState = (h: Hub) => {
-    const out: Record<string, unknown> = { ...summarize(h.view.value, summaryOpts(h.stopped, h.view.value, h.runStart, h.mcpCard)), ...branchField(h.head, h.headKnown) };
+  // /api/me's cache {build, owner, device} (Stage 4.3d); the build and the owner also bind a state's cursor (Stage 4.5c)
+  const deviceCache = deviceCacheInfo({ auth: authMode, tokenSha256: () => auth.currentTokenHash(), home: paths.root, device: deviceCacheOn() });
+  /**
+   * A hub's state for its clients: the summary, the branch, then each `hub` contributor's fields in order, and its cursor
+   * (Stage 4.5c, D210, src/state-cursor.ts). `have`: what a tab opening the stream kept (its first state): then only the
+   * items after the kept ones and `delta`, when the kept ones are the session's own now; else the full state.
+   */
+  const hubState = (h: Hub, have?: StateHave) => {
+    let all: any[] | undefined;
+    const opts = summaryOpts(h.stopped, h.view.value, h.runStart, h.mcpCard);
+    const out: Record<string, unknown> = { ...summarize(h.view.value, have ? { ...opts, unwindowed: (items) => { all = items; } } : opts), ...branchField(h.head, h.headKnown) };
     for (const c of hubContributors()) Object.assign(out, h.state[c.key]);
-    return JSON.stringify(out);
+    const { build, owner } = deviceCache();
+    return JSON.stringify(cursorState(out, cursorBind(String(h.conv.id), build, owner, h.view.value), have, all));
   };
   /**
    * Load state contributor `key` again for every open hub of a session (hubs are keyed by the URL's id: "07" and "7"
@@ -794,7 +804,7 @@ export async function serve(opts: ServeOptions) {
   };
   goalChanged = (id) => { void refreshState(id, "goal").catch(() => {}); };
   schedulesChanged = (id) => { void refreshState(id, "schedules").catch(() => {}); };
-  async function attach(id: string, conv: any, send: (s: string) => void) {
+  async function attach(id: string, conv: any, send: (s: string) => void, have?: StateHave) {
     let p = hubs.get(id);
     if (!p) {
       p = (async () => {
@@ -859,8 +869,9 @@ export async function serve(opts: ServeOptions) {
     const hub = await p;
     hub.clients.add(send);
     // a fresh summary, not hub.latest: that one carries live.now from the last view change, which can be seconds old
-    // during a backoff or a long tool run (the client takes live.now as the server's current time)
-    send(hubState(hub));
+    // during a backoff or a long tool run (the client takes live.now as the server's current time); with `have` only what
+    // is new when it matches (Stage 4.5c)
+    send(hubState(hub, have));
     let done = false;
     return () => {
       if (done) return;
@@ -1073,7 +1084,7 @@ export async function serve(opts: ServeOptions) {
   // fetch()'s own inline areas (INLINE_AREAS) cannot be registered, so a feature can never shadow them.
   const { route, find: findRoute } = routeTable(INLINE_AREAS);
   registerLspRoutes({ route, json, log, manager: lsp.manager, enabled: () => extensions.isEnabled(LSP_EXTENSION) }); // Settings > LSP (Stage 3.9p)
-  registerAboutRoutes({ route, json, log, agent, directory, provider, refState, defaultInfo, auth: authMode, supervised, boot: BOOT_ID, sandboxNet: net, stub: !!opts.stub, pinned: !!opts.modelId, restart: () => void shutdown("restart", RESTART_CODE), cache: deviceCacheInfo({ auth: authMode, tokenSha256: () => auth.currentTokenHash(), home: paths.root, device: deviceCacheOn() }) }); // /api/version, /api/me, /api/restart (Stage 3.4d); /api/me's cache (Stage 4.3d)
+  registerAboutRoutes({ route, json, log, agent, directory, provider, refState, defaultInfo, auth: authMode, supervised, boot: BOOT_ID, sandboxNet: net, stub: !!opts.stub, pinned: !!opts.modelId, restart: () => void shutdown("restart", RESTART_CODE), cache: deviceCache }); // /api/version, /api/me, /api/restart (Stage 3.4d); /api/me's cache (Stage 4.3d)
   registerDebugRoutes({ route, json, stub: !!opts.stub, streamCount: () => streams.size, hubStats, sandboxes, agent }); // /api/debug/streams, /api/debug/sandboxes, PIAYN_STUB only (Stage 3.4e)
   registerProviderRoutes({ route, json, log, codedError, agent, directory, flows, credentials, provider, defaultInfo, stub: !!opts.stub });
   registerProjectRoutes({ route, json, log, codedError, agent, directory, projects, commands, refState, purgeSessions, uploadsCache, sandboxes, backends, ssh: () => ssh.remote });
@@ -1349,8 +1360,11 @@ export async function serve(opts: ServeOptions) {
   // The session's project and fork source in /state (Stage 3.0w orders; branch, plan, goal, schedules: their own lines).
   sessionState.register("projectId", { order: 10, load: async (conv) => ({ projectId: await sessionProject(agent, conv) }) });
   sessionState.register("forkedFrom", { order: 70, load: async (conv) => { const forkedFrom = await forkedFromInfo(agent, conv); return forkedFrom ? { forkedFrom } : {}; } });
-  sessionRoute("events", {}, async ({ req, srv, isValid, conv, id }) => {
+  // ?have=<cursor> (Stage 4.5c, D210): what the tab kept of the session (the cursor of a state it was sent); the first
+  // state then leaves out what it kept when that is the session's own now (hubState). Bounded and checked by parseHave.
+  sessionRoute("events", {}, async ({ req, srv, url, isValid, conv, id }) => {
     if (req.method !== "GET") return;
+    const have = parseHave(url.searchParams.get("have"));
     srv.timeout(req, 0); // SSE: no idle timeout; we ping instead
     const enc = new TextEncoder();
     let cleanup: (() => void) | undefined;
@@ -1374,7 +1388,7 @@ export async function serve(opts: ServeOptions) {
         req.signal.addEventListener("abort", () => close(), { once: true }); // (not `close`: the Event would become ev)
         streams.add(entry);
         if (goneIds.has(id)) { close("gone"); return; }
-        const d = await attach(id, conv, send);
+        const d = await attach(id, conv, send, have);
         if (closed) { d(); return; } // the client went away while the view was opening
         detach = d;
         entry.notify!(JSON.stringify(agent.activity.snapshot())); // what the list may have missed while this stream was down

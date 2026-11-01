@@ -3195,6 +3195,9 @@ export type SummarizeOptions = {
    * only from its result.
    */
   mcpCard?: McpCardLookup;
+  /** (Stage 4.5c) Given every item of the view, masked and clipped, before the 400-item window (the hub checks a tab's
+   * cursor against them: src/state-cursor.ts stateDelta). */
+  unwindowed?: (items: any[]) => void;
 };
 /** The card of an exposed MCP tool name in one session's project (src/mcp/tools.ts McpTools.cardOf), or undefined. */
 export type McpCardLookup = (tool: string) => { mcp: McpCard } | undefined;
@@ -3503,6 +3506,7 @@ export function summarize(value: any, opts: SummarizeOptions = {}) {
   // reset's head marker, which view.js puts first): the UI offers "Load earlier messages" (GET /history). Only when true,
   // so a session without either sends what it sent before.
   if (masked.items.length > MAX_ITEMS || value.entries?.[0]?.head !== undefined) masked.earlier = true;
+  opts.unwindowed?.(masked.items);
   masked.items = windowItems(masked.items);
   return masked;
 }

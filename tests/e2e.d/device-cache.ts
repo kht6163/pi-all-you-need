@@ -4,6 +4,8 @@
 // /api/me answer of another build drops what is kept, and so does the login form once /api/me answers 401 (the
 // fragment server runs with auth off: the 401 comes from a stand-in fetch in the page, put back at the end). Nothing
 // is left behind: the module ends with the database deleted.
+// Stage 4.5c (D210): the reload's stream names the kept state's cursor (?have=, from the index in localStorage), so its
+// first state is only what is new (a delta: dcResumed), and what the log ends with is the server's full state.
 import { expect } from "bun:test";
 import type { Page } from "../helpers/browser.ts";
 import { freshSession, submit, type E2EStep } from "../helpers/e2e.ts";
@@ -31,6 +33,7 @@ export default [
       await page.until(answered, "answered");
       await page.eval(`dcFlushAll()`); // (as a hidden tab does; else 2 s after the last state)
       await settles(page, kept(sid), "stored on the device");
+      await page.until(`dcIndexRead().get(${JSON.stringify(sid)}) === dcMem.get(${JSON.stringify(sid)}).state.cursor && !!dcMem.get(${JSON.stringify(sid)}).state.cursor`, "its cursor in the index");
       // the stream is held back: what shows after the reload comes from the device
       await page.send("Fetch.enable", { patterns: [{ urlPattern: `*/api/sessions/${sid}/events*` }] });
       try {
@@ -44,6 +47,9 @@ export default [
       // the stream goes through: the server's state replaces it, the mark goes
       await page.until(`lastState && document.getElementById("log").dataset.cached === undefined && ${answered}`, "the server's state");
       expect(await page.eval<number>(`[...document.querySelectorAll("#col .msg-assistant")].length`)).toBe(1);
+      // (Stage 4.5c) it came as only what is new, merged into the device's state: the session's full items, as /state has them
+      expect(await page.eval<number>(`dcResumed`)).toBe(1);
+      expect(await page.eval<boolean>(`fetch("/api/sessions/${sid}/state").then((r) => r.json()).then((st) => JSON.stringify(st.items) === JSON.stringify(lastState.items) && !("delta" in lastState) && typeof lastState.cursor === "string")`)).toBe(true);
     },
   },
   {

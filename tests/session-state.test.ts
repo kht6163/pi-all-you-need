@@ -79,8 +79,8 @@ async function firstSseOnce(s: Srv, id: string): Promise<string> {
 }
 
 const TIMES = new Set(["at", "now", "createdAt", "next", "startedAt", "endedAt"]);
-/** The JSON with times as "<t>" and the project id as "<pid>" (key order kept). */
-const normal = (raw: string, pid: string) => JSON.parse(raw.split(pid).join("<pid>"), (k, v) => (TIMES.has(k) && typeof v === "number" ? "<t>" : v));
+/** The JSON with times as "<t>" and the project id as "<pid>" (key order kept); an SSE state's cursor (Stage 4.5c) as "<c>". */
+const normal = (raw: string, pid: string) => JSON.parse(raw.split(pid).join("<pid>"), (k, v) => (TIMES.has(k) && typeof v === "number" ? "<t>" : k === "cursor" && typeof v === "string" ? "<c>" : v));
 /** The contributor part of a state: everything after the summary's keys. */
 const SUMMARY_KEYS = ["busy", "model", "thinking", "items", "usage", "compacting", "instructions"];
 const tail = (st: any) => Object.fromEntries(Object.entries(st).filter(([k]) => !SUMMARY_KEYS.includes(k)));
@@ -132,8 +132,8 @@ describe.skipIf(!bwrapAvailable() || !hasGit)("GET /state and the SSE state: key
     expect(Object.keys(st)).toEqual([...SUMMARY_KEYS, "projectId", "branch"]);
     expect(JSON.stringify(tail(st))).toBe('{"projectId":"<pid>","branch":"main"}');
     const ev = normal(await firstSse(s, a), pid);
-    expect(Object.keys(ev)).toEqual([...SUMMARY_KEYS, "branch"]);
-    expect(JSON.stringify(tail(ev))).toBe('{"branch":"main"}');
+    expect(Object.keys(ev)).toEqual([...SUMMARY_KEYS, "branch", "cursor"]); // (the hub's cursor last, Stage 4.5c)
+    expect(JSON.stringify(tail(ev))).toBe('{"branch":"main","cursor":"<c>"}');
   }, 30_000);
 
   test("a worktree fork with plan mode, a goal and a schedule: every contributor, in the old order", async () => {
@@ -148,7 +148,7 @@ describe.skipIf(!bwrapAvailable() || !hasGit)("GET /state and the SSE state: key
       forkedFrom: { sessionId: a, entryId, title: "hello", gone: false },
     }));
     const ev = normal(await firstSse(s, fa), pid);
-    expect(Object.keys(ev)).toEqual([...SUMMARY_KEYS, "branch", "plan", "goal", "schedules"]);
+    expect(Object.keys(ev)).toEqual([...SUMMARY_KEYS, "branch", "plan", "goal", "schedules", "cursor"]);
     // the SSE state's contributor values are /state's, byte for byte (times included: the same stored values)
     const rawSt = JSON.parse(raw), rawEv = JSON.parse(await firstSse(s, fa));
     for (const k of ["branch", "plan", "goal", "schedules"]) expect([k, JSON.stringify(rawEv[k])]).toEqual([k, JSON.stringify(rawSt[k])]);
@@ -180,15 +180,15 @@ describe.skipIf(!bwrapAvailable() || !hasGit)("GET /state and the SSE state: key
     try {
       await until("the first state", (x) => !!x.plan && !!x.goal && !!x.schedules && "branch" in x);
       expect((await c.post(`/api/sessions/${fa}/plan`, { on: false })).status).toBe(200);
-      expect(Object.keys(await until("plan off", (x) => !("plan" in x)))).toEqual([...SUMMARY_KEYS, "branch", "goal", "schedules"]);
+      expect(Object.keys(await until("plan off", (x) => !("plan" in x)))).toEqual([...SUMMARY_KEYS, "branch", "goal", "schedules", "cursor"]);
       expect((await c.post(`/api/sessions/${fa}/goal`, { clear: true })).status).toBe(200);
-      expect(Object.keys(await until("goal cleared", (x) => !("goal" in x)))).toEqual([...SUMMARY_KEYS, "branch", "schedules"]);
+      expect(Object.keys(await until("goal cleared", (x) => !("goal" in x)))).toEqual([...SUMMARY_KEYS, "branch", "schedules", "cursor"]);
       expect((await c.call(`/api/sessions/${fa}/schedules/1`, { method: "DELETE", headers: { origin: s.base, "content-type": "application/json" } })).status).toBe(200);
-      expect(Object.keys(await until("schedule cancelled", (x) => !("schedules" in x)))).toEqual([...SUMMARY_KEYS, "branch"]);
+      expect(Object.keys(await until("schedule cancelled", (x) => !("schedules" in x)))).toEqual([...SUMMARY_KEYS, "branch", "cursor"]);
       expect((await c.post(`/api/sessions/${fa}/plan`, { on: true })).status).toBe(200);
       expect((await c.post(`/api/sessions/${fa}/goal`, { command: "exit 0" })).status).toBe(200);
       const back = await until("plan and goal back", (x) => !!x.plan && !!x.goal);
-      expect(Object.keys(back)).toEqual([...SUMMARY_KEYS, "branch", "plan", "goal"]);
+      expect(Object.keys(back)).toEqual([...SUMMARY_KEYS, "branch", "plan", "goal", "cursor"]);
       const st = (await c.get(`/api/sessions/${fa}/state`)).j;
       expect([JSON.stringify(back.plan), JSON.stringify(back.goal)]).toEqual([JSON.stringify(st.plan), JSON.stringify(st.goal)]);
     } finally { ac.abort(); }

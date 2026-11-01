@@ -7,12 +7,12 @@
 // a server restart with the same code keeps. What is stored is the state the server sent this tab (display-masked
 // there), nothing else. A kept state is drawn only into an empty log (render with cached: the log alone, no "state"
 // hook) for a listed session of the owner and build /api/me names now (lib deviceCacheCtx / deviceCacheUsable); the
-// session's stream then sends its full state as always, which replaces it (reconcile keeps the rows that did not change).
-// piayn's stream has no cursor, so the server sends the whole state, not only what is new.
+// session's stream then sends its state, which replaces it (reconcile keeps the rows that did not change): since Stage
+// 4.5c (D210) only what is new, when the server finds the kept items unchanged (see "only what is new" below).
 // After a load the sessions used last are read back into memory while idle, and records of another owner or build are
 // dropped (new code clears the cache). A sign-out (the login form, once /api/me answers 401) and a deleted session drop
 // theirs. /api/me cache.device false (PIAYN_SESSION_CACHE=off): memory only, and the database is deleted.
-const { deviceCacheCtx, deviceCacheUsable, deviceCacheStale, deviceCacheEvict, deviceCacheWarm, deviceCacheRemember, deviceCacheShown, DEVICE_CACHE_V, DEVICE_CACHE_LIMIT, DEVICE_CACHE_RECORD_MAX } = window.PiaynLib;
+const { deviceCacheCtx, deviceCacheUsable, deviceCacheStale, deviceCacheEvict, deviceCacheWarm, deviceCacheRemember, deviceCacheShown, deviceCacheHave, deviceCacheMerge, deviceCacheIndexRead, deviceCacheIndexText, DEVICE_CACHE_V, DEVICE_CACHE_LIMIT, DEVICE_CACHE_RECORD_MAX } = window.PiaynLib;
 const DC_DB = "piayn-sessions";
 const dcMem = new Map(); // session id -> { state, owner, build }, in use order (the newest last)
 const dcTimers = new Map(); // session id -> { timer, first }: its state waits a moment before it is stored
@@ -20,6 +20,10 @@ let dcSignedOutMe = null; // lastMe as it was at the last sign-out: no cache und
 let dcBooted = false; // this load's prune and warm-up started
 let dcGen = 0; // bumped by a sign-out: a write begun before it is not made
 let dcOpening = null; // the database being opened (a promise), or null
+let dcLoading = null; // { id, p }: the opening session's state on its way from the device (p: the state, or undefined)
+const dcNoHave = new Set(); // sessions whose stream opens again without a cursor (until their next state)
+let dcSeq = 0; // bumped by every session stream that opens: a state waiting for an older one's kept state is dropped
+let dcResumed = 0; // states made from only what was new (a delta), since the load
 /** What kept sessions are good for now (/api/me cache), or null. The first call of a load starts dcBoot. */
 function dcCtx() {
   const ctx = deviceCacheCtx(lastMe, dcSignedOutMe);
@@ -54,15 +58,18 @@ async function dcRead(id, touch) {
   await dcDone(tx);
   return info && typeof json === "string" ? { info, json } : undefined;
 }
-/** Keep a session's state, then drop the sessions used longest ago until all fits (lib deviceCacheEvict). */
-async function dcWrite(id, json, info, gen) {
+/** Keep a session's state (`have`: its cursor), then drop the sessions used longest ago until all fits (lib deviceCacheEvict). */
+async function dcWrite(id, json, info, gen, have) {
   const db = await dcOpen();
   if (gen !== dcGen) return; // signed out meanwhile
   const tx = db.transaction(["views", "info"], "readwrite"), all = tx.objectStore("info");
   tx.objectStore("views").put(json, id);
   all.put({ id, ...info, usedAt: Date.now() }, id);
-  for (const drop of deviceCacheEvict(await dcReq(all.getAll()), DEVICE_CACHE_LIMIT)) { all.delete(drop); tx.objectStore("views").delete(drop); }
+  const dropped = deviceCacheEvict(await dcReq(all.getAll()), DEVICE_CACHE_LIMIT);
+  for (const drop of dropped) { all.delete(drop); tx.objectStore("views").delete(drop); }
   await dcDone(tx);
+  if (gen !== dcGen) return;
+  dcIndexEdit((m) => { for (const d of dropped) m.delete(d); if (have && !dropped.includes(id)) m.set(id, have); else m.delete(id); });
 }
 /** Drop the kept sessions `ids`. */
 async function dcDrop(ids) {
@@ -70,13 +77,27 @@ async function dcDrop(ids) {
   const tx = (await dcOpen()).transaction(["views", "info"], "readwrite");
   for (const id of ids) { tx.objectStore("info").delete(id); tx.objectStore("views").delete(id); }
   await dcDone(tx);
+  dcIndexEdit((m) => { for (const id of ids) m.delete(id); });
 }
-/** Everything kept on the device goes: the database is deleted (other tabs let go of it, see dcOpen). */
+/** Everything kept on the device goes: the database is deleted (other tabs let go of it, see dcOpen), and its index. */
 function dcClear() {
+  dcIndexEdit((m) => m.clear());
   const idb = dcIdb();
   if (!idb) return;
   dcOpening = null;
   try { idb.deleteDatabase(DC_DB); } catch {}
+}
+// The cursors of the states kept on the device, by session (Stage 4.5c): in localStorage ("piayn.dcHave", lib
+// deviceCacheIndexRead), since a session's stream opens before the device gives its state. Every tab writes it (each
+// edit reads it first); what it names is checked against the state the device gives (dcTake).
+const DC_INDEX = "piayn.dcHave";
+function dcIndexRead() { try { return deviceCacheIndexRead(localStorage.getItem(DC_INDEX)); } catch { return new Map(); } }
+function dcIndexEdit(f) {
+  try {
+    const m = dcIndexRead();
+    f(m);
+    if (m.size) localStorage.setItem(DC_INDEX, deviceCacheIndexText(m)); else localStorage.removeItem(DC_INDEX);
+  } catch {}
 }
 /** A load's first context: records of another owner or build go, the sessions used last come back into memory. */
 async function dcBoot(ctx) {
@@ -86,6 +107,8 @@ async function dcBoot(ctx) {
     const infos = await dcReq((await dcOpen()).transaction("info").objectStore("info").getAll());
     const stale = deviceCacheStale(infos, ctx);
     await dcDrop(stale);
+    const kept = new Set(infos.filter((i) => i && !stale.includes(i.id)).map((i) => i.id));
+    dcIndexEdit((m) => { for (const id of [...m.keys()]) if (!kept.has(id)) m.delete(id); }); // (a record gone another way)
     for (const id of deviceCacheWarm(infos, ctx).reverse()) { // (oldest use first: the newest ends last in dcMem)
       if (dcMem.has(id)) continue;
       const r = await dcRead(id, false);
@@ -97,18 +120,21 @@ async function dcBoot(ctx) {
 function dcRemember(id, state, ctx) { deviceCacheRemember(dcMem, id, { state, owner: ctx.owner, build: ctx.build }); }
 /** A session opens: its kept state shows at once (memory), or as soon as the device gives it, until its own comes. */
 function dcShow(id) {
+  dcLoading = null;
   const ctx = dcCtx();
   if (!ctx || !knownSessions().some((s) => s.id === id)) return; // (a deleted or unlisted session: wait for the server)
   const m = dcMem.get(id);
   if (m && m.owner === ctx.owner && m.build === ctx.build) { dcRemember(id, m.state, ctx); dcPaint(id, m.state); return; }
   if (!ctx.device || !dcIdb()) return;
-  dcRead(id, true).then((r) => {
+  const p = dcRead(id, true).then((r) => {
     const now = deviceCacheCtx(lastMe, dcSignedOutMe);
-    if (!r || !deviceCacheUsable(r.info, now)) return;
+    if (!r || !deviceCacheUsable(r.info, now)) return undefined;
     const state = JSON.parse(r.json);
     if (!dcMem.has(id)) dcRemember(id, state, now);
     dcPaint(id, state);
-  }).catch(() => {});
+    return state;
+  }).catch(() => undefined);
+  dcLoading = { id, p }; // (the stream that opens next may name it: dcStream)
 }
 App.on("sessionOpen", dcShow, 157); // (after 150's empty view)
 /** Draw a kept state into the open session's empty log; #log[data-cached] says so until the server's state comes. */
@@ -125,12 +151,13 @@ function dcPaint(id, state) {
 function dcSaw(state) {
   delete $("log").dataset.cached;
   const id = current, ctx = dcCtx();
+  if (id) dcNoHave.delete(id);
   if (!id || !ctx || !state || !Array.isArray(state.items)) return;
   dcRemember(id, state, ctx);
   if (ctx.device && dcIdb()) dcLater(id);
 }
 App.on("state", dcSaw, 197);
-App.on("sessionClose", () => { delete $("log").dataset.cached; }, 187);
+App.on("sessionClose", () => { delete $("log").dataset.cached; dcLoading = null; }, 187);
 // A state is stored 2 s after the last one, and at least every 15 s while they keep coming (a run streaming), and
 // when the tab goes away or hides.
 function dcLater(id) {
@@ -148,7 +175,7 @@ function dcFlush(id) {
   let json;
   try { json = JSON.stringify(m.state); } catch { return; }
   if (json.length > DEVICE_CACHE_RECORD_MAX) return; // (kept in memory only)
-  dcWrite(id, json, { v: DEVICE_CACHE_V, owner: m.owner, build: m.build, size: json.length }, dcGen).catch(() => {});
+  dcWrite(id, json, { v: DEVICE_CACHE_V, owner: m.owner, build: m.build, size: json.length }, dcGen, deviceCacheHave(m.state)).catch(() => {});
 }
 function dcFlushAll() { for (const id of [...dcTimers.keys()]) dcFlush(id); }
 addEventListener("pagehide", dcFlushAll);
@@ -178,3 +205,62 @@ function dcSignedOut() {
 }
 App.overlay("device-cache", { close: dcSignedOut, closeOn: { login: 87 } }); // (not a layer: what the login form ends, as aux-streams)
 App.onSse("open", () => { dcCtx(); }, { stream: "both", order: 137 }); // a load's first stream: prune and warm up (or delete when off)
+
+// ---- only what is new (Stage 4.5c, D210; after pi-pocket (MIT) 2cf83526 web/store.js `have`) ----------------------
+// Every state names a cursor for the start of its items that no longer changes (src/state-cursor.ts). A session this
+// tab kept opens its stream with the kept state's cursor (hook "sessionStream": ?have=<cursor>); when the server finds
+// those items unchanged in the session now, the stream's first state carries only the items after them and delta
+// {from, to}: which of the kept items stay (lib deviceCacheMerge), so the tab ends with exactly the full state; on any
+// mismatch it is the full state, as before. The kept state is the one in memory (dcMem), or the one on its way from the
+// device (dcShow), whose cursor the index names (a stream opens before the device answers). A delta that comes before
+// that state waits for it; one that does not fit, or a state that is not the one the cursor named (another tab stored a
+// newer one meanwhile), opens the stream again without a cursor (dcAgain).
+/** The session's stream opens (openSession): what this tab kept of it, as {query, take}, or nothing. */
+function dcStream(id) {
+  const seq = ++dcSeq, ctx = dcCtx();
+  if (!ctx || dcNoHave.has(id) || !knownSessions().some((s) => s.id === id)) return undefined;
+  const m = dcMem.get(id), mine = !!m && m.owner === ctx.owner && m.build === ctx.build;
+  const have = mine ? deviceCacheHave(m.state) : dcLoading && dcLoading.id === id ? dcIndexRead().get(id) || "" : "";
+  if (!have) return undefined;
+  return { query: `have=${encodeURIComponent(have)}`, take: dcTake(id, seq, have, mine ? m.state : dcLoading.p) };
+}
+App.on("sessionStream", dcStream, 156);
+/**
+ * What takes the states of the stream opened with cursor `have` (`base`: the kept state, or the promise of it): a full
+ * state as it is; a delta merged into the kept state, which must be the one `have` names. A delta before the kept state
+ * waits for it, and the states after it wait too (in order).
+ */
+function dcTake(id, seq, have, base) {
+  let kept = base && typeof base.then === "function" ? undefined : base;
+  const waiting = [];
+  const one = (msg) => {
+    if (!msg || typeof msg !== "object" || msg.delta === undefined) return msg;
+    let s = null;
+    try { s = deviceCacheHave(kept) === have ? deviceCacheMerge(kept, msg) : null; } catch {}
+    if (s) dcResumed++;
+    else dcAgain(id, seq);
+    return s;
+  };
+  if (kept === undefined) base.then((s) => s, () => null).then((s) => {
+    kept = s || null;
+    for (const msg of waiting.splice(0)) {
+      if (current !== id || dcSeq !== seq) return; // (another stream now)
+      const s2 = one(msg);
+      if (!s2) return;
+      render(s2);
+    }
+  });
+  return (msg) => {
+    if (waiting.length || (kept === undefined && msg && msg.delta !== undefined)) { waiting.push(msg); return null; }
+    return one(msg);
+  };
+}
+/** A delta this tab cannot use: the session's stream again without a cursor, unless a full state came meanwhile. */
+function dcAgain(id, seq) {
+  dcNoHave.add(id);
+  setTimeout(() => {
+    if (current !== id || dcSeq !== seq || !dcNoHave.has(id)) return;
+    if (events) events.close();
+    openSession(id);
+  }, 0);
+}
