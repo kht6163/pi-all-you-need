@@ -13,7 +13,7 @@
 // - copyNew / appendExclude / countNew, which replace the server's bash scripts for a remote project.
 // Run: bun test tests/ssh-helper-os.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, win32 } from "node:path";
 import { confineWith, folderOf, win32Bad, WIN32, type ConfineIo } from "../src/ssh/confine.ts";
 import {
@@ -331,7 +331,10 @@ describe("copyNew, appendExclude, countNew (§7.7)", () => {
     mkdirSync(join(from, "dir"), { recursive: true });
     mkdirSync(into, { recursive: true });
     mkdirSync(join(a.home, "outside"));
-    writeFileSync(join(from, "dir", "new.sh"), "#!/bin/sh\n", { mode: 0o755 });
+    writeFileSync(join(from, "dir", "new.sh"), "#!/bin/sh\n");
+    // (Stage 4.6g) the mode by chmod, not by writeFileSync's mode: that one passes through the umask, and a file that ran
+    // the server's home setup in this process before (ensureDirs) left the worker at umask 077: the source was 0700
+    chmodSync(join(from, "dir", "new.sh"), 0o755);
     writeFileSync(join(from, "big.bin"), Buffer.alloc(2000));
     writeFileSync(join(from, "small.txt"), "s");
     symlinkSync("small.txt", join(from, "link"));
