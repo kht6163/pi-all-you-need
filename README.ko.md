@@ -187,7 +187,7 @@ UI는 `public/`에 있는 순수 HTML, CSS, JavaScript예요. 빌드 단계도, 
 실행하는 TypeScript예요(`bin/piayn.ts`, `src/`).
 
 ```bash
-bun run test                        # the whole suite in parallel (PIAYN_TEST_JOBS workers, default 6); no provider calls
+bun run test                        # the whole suite in parallel (PIAYN_TEST_JOBS workers, default 8); no provider calls
 bun test tests/<file>.test.ts       # one file; add -t '<name>' for one test
 bun test --parallel tests/e2e       # browser end-to-end tests with headless Chrome, four files side by side (skipped without Chrome; CHROME_BIN=…)
 bun test tests/e2e -t '<module>:'   # one browser module of tests/e2e.d/

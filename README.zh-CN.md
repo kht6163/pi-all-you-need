@@ -142,7 +142,7 @@ bun bin/piayn.ts serve --auth token --host <your Tailscale IP>  # paste the toke
 界面是 `public/` 中的纯 HTML、CSS 和 JavaScript，没有构建步骤、框架或 CDN。服务器是由 Bun 直接运行的 TypeScript（`bin/piayn.ts`、`src/`）。
 
 ```bash
-bun run test                        # the whole suite in parallel (PIAYN_TEST_JOBS workers, default 6); no provider calls
+bun run test                        # the whole suite in parallel (PIAYN_TEST_JOBS workers, default 8); no provider calls
 bun test tests/<file>.test.ts       # one file; add -t '<name>' for one test
 bun test --parallel tests/e2e       # browser end-to-end tests with headless Chrome, four files side by side (skipped without Chrome; CHROME_BIN=…)
 bun test tests/e2e -t '<module>:'   # one browser module of tests/e2e.d/

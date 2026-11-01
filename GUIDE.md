@@ -1541,7 +1541,7 @@ serves that purpose).
 
 ```bash
 bun run test                    # the whole suite, the usual way: every tests/*.test.ts with --parallel (PIAYN_TEST_JOBS
-                                # workers, default 6; slowest files first from tests/timings.json), then the
+                                # workers, default 8; slowest files first from tests/timings.json), then the
                                 # *.serial.test.ts files (wall-clock guards) on their own; no provider network calls.
                                 # Both halves run the bun that ran the script (${npm_execpath:-bun}), not the first
                                 # bun on PATH, and the parallel half clears PIAYN_TEST_PORT (a pinned port is for

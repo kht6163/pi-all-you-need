@@ -195,7 +195,7 @@ The UI is plain HTML, CSS and JavaScript in `public/`. There is no build step, f
 TypeScript run directly by Bun (`bin/piayn.ts`, `src/`).
 
 ```bash
-bun run test                        # the whole suite in parallel (PIAYN_TEST_JOBS workers, default 6); no provider calls
+bun run test                        # the whole suite in parallel (PIAYN_TEST_JOBS workers, default 8); no provider calls
 bun test tests/<file>.test.ts       # one file; add -t '<name>' for one test
 bun test --parallel tests/e2e       # browser end-to-end tests with headless Chrome, four files side by side (skipped without Chrome; CHROME_BIN=…)
 bun test tests/e2e -t '<module>:'   # one browser module of tests/e2e.d/
