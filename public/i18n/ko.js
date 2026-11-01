@@ -888,6 +888,26 @@
     "design.sys.edit.usedBy": "{name}은(는) {list}에서 쓰고 있습니다: 그쪽을 먼저 바꾸세요",
     "design.sys.edit.savedNames": "이름을 바꾸거나 지운 토큰의 변수를 쓰는 페이지는 고쳐야 합니다",
     "design.sys.err.inUse": "{token}을(를) 아직 다른 토큰이 쓰고 있습니다",
+    // the composites (Stage 4.6d, D215): the Borders section, a composite's member fields, a gradient's stops
+    "design.sys.borders": "테두리",
+    "design.sys.part.width": "너비",
+    "design.sys.part.style": "스타일",
+    "design.sys.part.color": "색",
+    "design.sys.part.duration": "길이",
+    "design.sys.part.timingFunction": "타이밍",
+    "design.sys.part.delay": "지연",
+    "design.sys.part.fontFamily": "글꼴",
+    "design.sys.part.fontSize": "크기",
+    "design.sys.part.fontWeight": "굵기",
+    "design.sys.part.lineHeight": "줄 높이",
+    "design.sys.part.letterSpacing": "자간",
+    "design.sys.part.stopColor": "정지점 {n} 색",
+    "design.sys.part.stopPosition": "정지점 {n} 위치 (0–1)",
+    "design.sys.part.optional": "선택",
+    "design.sys.edit.partValue": "{mode} 모드 {name}의 {part}",
+    "design.sys.edit.stopAdd": "정지점 추가",
+    "design.sys.edit.stopRemove": "마지막 정지점 지우기",
+    "design.sys.edit.stroke": "{name}의 선 스타일",
 
     // ---- empty
     // empty state

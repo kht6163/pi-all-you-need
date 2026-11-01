@@ -40,9 +40,18 @@ Types and values:
 | `duration` | `"200ms"` or `{ "value": 200, "unit": "ms" }` |
 | `cubicBezier` | `[0.2, 0, 0, 1]` or `"ease-out"` |
 | `shadow` | `{ "color": "#0003", "offsetX": "0", "offsetY": "2px", "blur": "8px", "spread": "0" }` or a list of layers |
+| `strokeStyle` | `"solid"`, `"dashed"`, `"dotted"`, … |
+| `border` | `{ "width": "1px", "style": "solid", "color": "{color.border.subtle}" }` (style optional) |
+| `transition` | `{ "duration": "200ms", "timingFunction": [0.2, 0, 0, 1], "delay": "0ms" }` (timingFunction, delay optional) |
+| `gradient` | `[{ "color": "{color.blue.500}", "position": 0 }, { "color": "#7c3aed", "position": 1 }]` (2–12 stops, drawn left to right), or `"linear-gradient(135deg, #1a73e8 0%, #7c3aed 100%)"` |
+| `typography` | `{ "fontFamily": "{font.body}", "fontSize": "16px", "fontWeight": 600, "lineHeight": 1.5, "letterSpacing": "0.01em" }` (weight, line height, letter spacing optional) |
 
-Other types (`typography`, `border`, `gradient`, …) are left out with a warning: write their parts as tokens of the
-types above. Values that would load anything (`url()`, `image-set()`) or break the CSS are errors.
+A member of a composite (`border`, `transition`, `gradient`, `typography`, `shadow`) is a value of its type or a
+reference to a token of that type (`"{color.border.subtle}"`). Its variable holds the CSS shorthand: `border:
+var(--border-subtle)`, `transition: opacity var(--motion-fade)`, `background-image: var(--gradient-brand)`, `font:
+var(--type-body)`; a typography token also has a variable per part (`--type-body-font-size`, `-line-height`,
+`-letter-spacing`, …; `font` does not set the letter spacing). Other types are left out with a warning. Values that
+would load anything (`url()`, `image-set()`, `var()` inside a gradient's CSS) or break the CSS are errors.
 
 Tiers that work well: primitives (`color.blue.500`, `space.4`), roles that refer to them (`color.bg.surface`,
 `color.text.default`, `color.border.subtle`), and component tokens that refer to roles (`button.bg`). A mode then

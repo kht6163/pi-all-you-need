@@ -337,6 +337,7 @@ export function asType(type: TokenType, raw: string): unknown {
     case "number": out = NUMBER.test(v) ? Number(v) : undefined; break;
     case "fontWeight": out = /^\d+$/.test(v) ? Number(v) : v.toLowerCase(); break;
     case "fontFamily": out = topCommas(v).map((n) => n.replace(/^(["'])(.*)\1$/, "$2").trim()); break;
+    case "gradient": out = v; break; // (Stage 4.6d: system.ts's gradient grammar decides)
     case "cubicBezier": {
       const m = /^cubic-bezier\(([^()]*)\)$/i.exec(v);
       out = m ? m[1]!.split(",").map((n) => (NUMBER.test(n.trim()) ? Number(n) : NaN)) : v;
@@ -369,6 +370,7 @@ export function inferType(name: string, raw: string): { type: TokenType; value: 
   if (/shadow|elevation/.test(n)) tries.push("shadow");
   if (/ease|easing|timing|bezier|curve/.test(n) || /^cubic-bezier\(/i.test(v) || EASE_WORD.test(v)) tries.push("cubicBezier");
   if (/^(?:\d+(?:\.\d+)?|\.\d+)m?s$/.test(v)) tries.push("duration");
+  if (/^(?:repeating-)?(?:linear|radial|conic)-gradient\(/i.test(v)) tries.push("gradient");
   if (/^#[0-9a-f]+$/i.test(v) || /^(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(/i.test(v) || NAMED_COLORS.has(v.toLowerCase())) tries.push("color");
   if (NUMBER.test(v)) tries.push("number");
   else if (/^-?(?:\d+(?:\.\d+)?|\.\d+)[a-z%]+$/i.test(v)) tries.push("dimension");
@@ -609,7 +611,7 @@ export function scanSummary(r: ScanResult, existing = false): string {
   const fs = top(f.fonts, 3);
   if (fs.length) lines.push(`Fonts: ${fs.map(useText).join("; ")}.`);
   const total = d.tokens.length;
-  lines.push(`Draft: ${total} tokens (${d.fromVars} from variables${d.suggested ? `, ${d.suggested} suggested from the most used literal values` : ""}); modes: ${d.modes.join(", ")}.${d.dropped.count ? ` Left out: ${d.dropped.count} (values the system does not take, such as calc() or gradients, or references to them).` : ""}${d.cut ? ` Truncated: ${d.cut} more tokens left out to keep this answer short.` : ""}`);
+  lines.push(`Draft: ${total} tokens (${d.fromVars} from variables${d.suggested ? `, ${d.suggested} suggested from the most used literal values` : ""}); modes: ${d.modes.join(", ")}.${d.dropped.count ? ` Left out: ${d.dropped.count} (values the system does not take, such as calc() or a gradient with var(), or references to them).` : ""}${d.cut ? ` Truncated: ${d.cut} more tokens left out to keep this answer short.` : ""}`);
   if (d.dropped.first.length) lines.push(...d.dropped.first.map((x) => `- left out: ${x}`));
   if (!total) { lines.push("Nothing in the styles makes a token. Ask the user for the colors, type and spacing they want."); return lines.join("\n"); }
   for (const [name, text] of Object.entries(d.files)) lines.push(`${SYSTEM_DIR}/${name}:`, "```json", text.trimEnd(), "```");

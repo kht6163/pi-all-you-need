@@ -99,6 +99,21 @@
 .dse-renaming{ flex:1 1 100%; display:flex; flex-wrap:wrap; align-items:center; gap:var(--s-2); min-width:0; }
 .dse-renaming .ui-input{ flex:1 1 180px; height:36px; min-width:0; }
 .dse-renaming p{ flex-basis:100%; margin:0; }
+/* Stage 4.6d (D215): the composites' samples (a gradient's wider swatch, a border's box, a stroke style's line) and a
+   composite's member fields (a grid that wraps; a gradient's stop buttons) */
+.dss-grad{ width:88px; }
+.dss-list > .dss-wide{ grid-column:1 / -1; }
+.dss-border{ flex:none; width:64px; height:44px; box-sizing:border-box; border:1px dashed var(--dss-line); border-radius:var(--r-md); }
+.dss-stroke{ flex:none; width:64px; height:0; border:0 solid var(--fg); border-top-width:3px; }
+.dss-list.dss-borders{ grid-template-columns:minmax(0, 1fr); }
+.dse-parts{ flex:1 1 100%; display:grid; grid-template-columns:repeat(auto-fill, minmax(150px, 1fr)); gap:var(--s-2); min-width:0; }
+.dse-parts[data-type=gradient]{ grid-template-columns:minmax(0, 2fr) minmax(0, 1fr); }
+.dse-part{ display:flex; flex-direction:column; gap:2px; min-width:0; }
+.dse-part-label{ font-size:11px; color:var(--dss-muted); overflow-wrap:anywhere; }
+.dse-part-line{ display:flex; align-items:center; gap:var(--s-2); min-width:0; }
+.dse-part-line .ui-input{ flex:1 1 80px; height:32px; min-width:0; }
+.dse-part-line .dse-color{ width:32px; height:32px; }
+.dse-stops{ grid-column:1 / -1; display:flex; flex-wrap:wrap; gap:var(--s-2); }
 @media (max-width: 899px){
   .dss{ padding:var(--s-3); gap:var(--s-3); }
   .dss-list{ grid-template-columns:minmax(0, 1fr); }
@@ -111,5 +126,7 @@
   .dse-color{ width:44px; height:44px; }
   .dse-revert{ min-width:44px; min-height:44px; }
   .dse-rename, .dse-remove, .dss-scan, .dse-add .btn, .dse-renaming .btn{ min-width:44px; min-height:44px; }
-  .dse-add-field .ui-input, .dse-renaming .ui-input{ height:44px; }
+  .dse-add-field .ui-input, .dse-renaming .ui-input, .dse-part-line .ui-input{ height:44px; }
+  .dse-part-line .dse-color{ width:44px; height:44px; }
+  .dse-stops .btn{ min-height:44px; }
 }

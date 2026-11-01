@@ -29,6 +29,9 @@
 //    composite's member, a contrast pair) written `{to}`.
 // Each op names a token of tokens.json as the ops before it left the file; a path that is not one, a new name that
 // already is a token or a group or sits under a token, is 400 bad_system_edit.
+// Composites (Stage 4.6d, D215: strokeStyle, border, transition, gradient, typography, as shadow before them) are edited
+// and added whole: the `$value` replaced by the new one on one line (jsonInline), each member's shape closed (shapeOk)
+// and the whole through system.ts's grammar (a member's reference to a token of another type: loadSystem's new error).
 import { createHash } from "node:crypto";
 import { MODE, SEGMENT, TOKEN_TYPES, valueCss, loadSystem, type DesignSystem, type Issue, type SystemFs, type TokenType } from "./system.ts";
 
@@ -193,6 +196,12 @@ function shapeOk(type: TokenType, v: unknown): boolean {
       const layer = (l: unknown) => isObj(l) && Object.entries(l).every(([k, x]) => (k === "inset" ? typeof x === "boolean" : ["color", "offsetX", "offsetY", "blur", "spread"].includes(k) && (k === "color" ? typeof x === "string" : dim(x))));
       return Array.isArray(v) ? v.length >= 1 && v.length <= 8 && v.every(layer) : layer(v);
     }
+    // (Stage 4.6d, D215) the composites: each member's shape (system.ts's grammar has the last word)
+    case "strokeStyle": return typeof v === "string" || (isObj(v) && Object.keys(v).length === 2 && Array.isArray(v.dashArray) && v.dashArray.every(dim) && typeof v.lineCap === "string");
+    case "border": return isObj(v) && Object.entries(v).every(([k, x]) => (k === "width" ? dim(x) : k === "style" ? typeof x === "string" || shapeOk("strokeStyle", x) : k === "color" && typeof x === "string"));
+    case "transition": return isObj(v) && Object.entries(v).every(([k, x]) => (k === "duration" || k === "delay" ? dim(x) : k === "timingFunction" && shapeOk("cubicBezier", x)));
+    case "gradient": return typeof v === "string" || (Array.isArray(v) && v.length >= 2 && v.length <= 12 && v.every((s) => isObj(s) && Object.keys(s).length === 2 && typeof s.color === "string" && typeof s.position === "number"));
+    case "typography": return isObj(v) && Object.entries(v).every(([k, x]) => (k === "fontFamily" ? shapeOk("fontFamily", x) : k === "fontSize" || k === "letterSpacing" ? dim(x) : k === "fontWeight" ? typeof x === "number" || typeof x === "string" : k === "lineHeight" && dim(x)));
   }
 }
 

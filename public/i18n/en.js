@@ -866,6 +866,26 @@
     "design.sys.edit.usedBy": "{name} is used by {list}: change them first",
     "design.sys.edit.savedNames": "Pages that use a renamed or removed token's variable need it changed",
     "design.sys.err.inUse": "{token} is still used by other tokens",
+    // the composites (Stage 4.6d, D215): the Borders section, a composite's member fields, a gradient's stops
+    "design.sys.borders": "Borders",
+    "design.sys.part.width": "Width",
+    "design.sys.part.style": "Style",
+    "design.sys.part.color": "Color",
+    "design.sys.part.duration": "Duration",
+    "design.sys.part.timingFunction": "Timing",
+    "design.sys.part.delay": "Delay",
+    "design.sys.part.fontFamily": "Font family",
+    "design.sys.part.fontSize": "Size",
+    "design.sys.part.fontWeight": "Weight",
+    "design.sys.part.lineHeight": "Line height",
+    "design.sys.part.letterSpacing": "Letter spacing",
+    "design.sys.part.stopColor": "Stop {n} color",
+    "design.sys.part.stopPosition": "Stop {n} position (0–1)",
+    "design.sys.part.optional": "optional",
+    "design.sys.edit.partValue": "{part} of {name} in {mode}",
+    "design.sys.edit.stopAdd": "Add a stop",
+    "design.sys.edit.stopRemove": "Remove the last stop",
+    "design.sys.edit.stroke": "Stroke style of {name}",
 
     // ---- empty
     // empty state

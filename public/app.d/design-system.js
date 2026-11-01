@@ -22,6 +22,12 @@
 // it was. Save sends {base, edits, ops} (lib.d designEditList / designEditOps). A folder without a system shows what
 // one is and Ask Pi to scan: a ready request in the composer (not sent) for the design tool's scan, which writes
 // nothing; Pi writes the draft once the person agrees (D207).
+// Stage 4.6d (D215): the composites. A Borders section (a border's box, a stroke style's line); a gradient's swatch in
+// Colors (a row of its own), a typography's sample in Type (the font shorthand), a transition's value in Motion; each
+// drawn through the same sheet (kinds gradient / font / border / stroke, values checked again). Editing one: a field per
+// member (border width, style, color; transition duration, timing, delay; typography family, size, weight, line height,
+// letter spacing; a gradient's stops' color and position, a stop added or removed), the value made again from all of
+// them at each keystroke; a stroke style from the list; a composite added with its CSS-like text (the form's example).
 // The samples under the app's CSP (style-src 'self': no style attribute, no inline style element): one constructable stylesheet,
 // adopted once and written only by dssPaint with lib.d designSystemSheet's text — each rule's selector from an integer
 // (data-dss-i), its one property fixed by the sample's kind, its value a token's value resolved and checked again
@@ -30,6 +36,7 @@
 const { DESIGN_SYSTEM_ROW, designSystemGroups, designSystemModes, designSystemMode, designTokenValue, designSystemSheet, designContrastBadge, designIssueText, designSystemOption } = window.PiaynLib;
 const { DESIGN_EDIT_WEIGHTS, designEditKey, designEditText, designEditValue, designEditValueOf, designEditPut, designEditUndo, designEditRevert, designEditList, designEditPreview, designEditRebase, designColorHex, designResolve } = window.PiaynLib;
 const { DESIGN_EDIT_TYPES, designEditPlan, designEditAdd, designEditOp, designEditOps, designEditCount, designEditName, designEditNameTaken, designEditUsers, designEditCss } = window.PiaynLib;
+const { DESIGN_EDIT_EXAMPLES, DESIGN_EDIT_STROKES, designEditParts, designEditJoin } = window.PiaynLib;
 const dssWrite = dssSheet();
 let dssLast = "";
 /** The view's constructable stylesheet, adopted once (appended: another adopted sheet stays); an old browser without
@@ -195,7 +202,8 @@ function dssValues(vals, sys, tok, mode, sec) {
   const v = designTokenValue(sys, tok, mode);
   const val = el("div", "dss-val");
   val.append(el("span", "dss-v", v.alias ? t("design.sys.alias", { name: v.alias }) : v.css));
-  if (v.alias && v.resolved) val.append(el("span", "dss-res", v.resolved));
+  // (the value with its references resolved: an alias's, a composite's with references inside, Stage 4.6d)
+  if (v.resolved && (v.alias || v.resolved !== v.css)) val.append(el("span", "dss-res", v.resolved));
   if (v.same) val.append(el("span", "dss-same", t("design.sys.same")));
   vals.replaceChildren(val);
   if (sec === "colors") {
@@ -212,7 +220,7 @@ function dssValues(vals, sys, tok, mode, sec) {
 /** One token's row: its sample (painted), its variable, its value in `mode` and what goes with it; editing: its field. */
 function dssToken(sys, tok, mode, sec, paint, edit) {
   const id = tok.id || tok.name;
-  const row = el("div", `dss-tok dss-t-${sec}`);
+  const row = el("div", `dss-tok dss-t-${sec}${tok.type === "gradient" ? " dss-wide" : ""}`);
   row.dataset.token = tok.name;
   const info = el("div", "dss-info"), vals = el("div", "dss-vals");
   const name = el("div", "dss-name");
@@ -226,14 +234,20 @@ function dssToken(sys, tok, mode, sec, paint, edit) {
   const v = dssValues(vals, sys, tok, mode, sec);
   if (tok.description) info.append(el("div", "dss-desc", tok.description));
   if (sec === "colors") {
-    const sw = el("div", "dss-sw"), color = el("div", "dss-swc");
+    // (Stage 4.6d: a gradient's swatch is wider)
+    const sw = el("div", tok.type === "gradient" ? "dss-sw dss-grad" : "dss-sw"), color = el("div", "dss-swc");
     sw.append(color);
-    paint(color, "swatch", v.resolved, id);
+    paint(color, tok.type === "gradient" ? "gradient" : "swatch", v.resolved, id);
     row.append(sw, info);
   } else if (sec === "type") {
     const sample = el("div", "dss-sample", t("design.sys.sample"));
-    paint(sample, tok.type === "fontWeight" ? "weight" : "family", v.resolved, id);
+    paint(sample, tok.type === "fontWeight" ? "weight" : tok.type === "typography" ? "font" : "family", v.resolved, id);
     row.append(sample, info);
+  } else if (sec === "borders") {
+    // (Stage 4.6d) a box with the border, or with a line in the stroke style
+    const box = el("div", tok.type === "border" ? "dss-border" : "dss-stroke");
+    paint(box, tok.type === "border" ? "border" : "stroke", v.resolved, id);
+    row.append(box, info);
   } else if (sec === "space") {
     row.append(info);
     if (tok.type === "dimension") {
@@ -330,7 +344,12 @@ function dssField(ed, tok, mode, sys) {
   // (a weight from the list; a reference stays text: {font.weight.bold})
   const ref = typeof now.value === "string" && /^\{.*\}$/.test(now.value);
   const weight = tok.type === "fontWeight" && !ref && !ed.text.has(key) && /^\d+$/.test(designResolve(sys, tok, mode));
-  if (weight) {
+  // (Stage 4.6d) a composite: a field per member; a stroke style from the list
+  const parts = ed.text.has(key) ? null : dssPartsNow(ed, key, tok.type, now.value);
+  const stroke = tok.type === "strokeStyle" && !ref && !ed.text.has(key) && DESIGN_EDIT_STROKES.includes(now.value);
+  if (parts) box.append(dssParts(ed, tok, mode, key, parts, gone, sys));
+  else if (stroke) box.append(mcpSelect({ key: `dse:${key}`, label: "", name: t("design.sys.edit.stroke", { name: tok.name }), options: DESIGN_EDIT_STROKES.map((x) => ({ value: x, label: x })), value: now.value, disabled: ed.saving || gone, onPick: (x) => { if (!DESIGN_EDIT_STROKES.includes(x)) return; designEditPut(ed, key, tok.type, x); ed.open = null; ed.bad.delete(key); ed.note = ""; dsnRender(); } }));
+  else if (weight) {
     // a weight from the list (the value it has first when it is none of them)
     const cur = Number(designResolve(sys, tok, mode));
     const opts = [...new Set([...(DESIGN_EDIT_WEIGHTS.includes(cur) ? [] : [cur]), ...DESIGN_EDIT_WEIGHTS])].filter(Number.isFinite).map((w) => ({ value: w, label: String(w) }));
@@ -356,6 +375,91 @@ function dssField(ed, tok, mode, sys) {
   revert.dataset.key = key;
   box.append(revert, el("span", "dse-err", t("design.sys.edit.invalid", { type: tok.type })));
   return { box, input, pick };
+}
+// ---- a composite's members (Stage 4.6d, D215): a field per member (lib.d designEditParts / designEditJoin), the texts
+// kept as "<mode>|<id>#<part>" in the edit's text, the value made again from all of them at each keystroke (one change
+// while the fields stay open); a gradient's stops can be added (a copy of the last, at 1) and removed (down to two)
+/** The member fields of a composite's value now (the texts typed so far over it; a gradient: as many stops as typed). */
+function dssPartsNow(ed, key, type, value) {
+  const pre = `${key}#`, typed = [...ed.text.keys()].filter((k) => k.startsWith(pre));
+  const stops = type === "gradient" && typed.some((k) => k.startsWith(`${pre}stops.`)) ? 1 + Math.max(...typed.map((k) => Number((/#stops\.(\d{1,2})\./.exec(k) || [0, -1])[1]))) : undefined;
+  const parts = designEditParts(type, value, stops);
+  return parts && parts.map((p) => (ed.text.has(pre + p.part) ? { ...p, text: ed.text.get(pre + p.part) } : p));
+}
+/** A member's label: its name, a gradient stop's number. */
+function dssPartLabel(part) {
+  const m = /^stops\.(\d{1,2})\.(color|position)$/.exec(part);
+  return m ? t(m[2] === "color" ? "design.sys.part.stopColor" : "design.sys.part.stopPosition", { n: Number(m[1]) + 1 }) : t(`design.sys.part.${part}`);
+}
+/** The member fields (a color's with the native color input); a gradient's stop buttons. */
+function dssParts(ed, tok, mode, key, parts, gone, sys) {
+  const box = el("div", "dse-parts");
+  box.dataset.type = tok.type;
+  for (const p of parts) {
+    const k = `${key}#${p.part}`, label = dssPartLabel(p.part);
+    const cell = el("div", "dse-part"), line = el("div", "dse-part-line");
+    let input = null;
+    const field = uiInput({ key: `dse:${k}`, value: p.text, oninput: (s) => dssPartInput(key, tok.type, p.part, s, input), mono: true, label: t("design.sys.edit.partValue", { part: label, name: tok.name, mode: dssModeName(mode) }), placeholder: p.optional ? t("design.sys.part.optional") : "", invalid: ed.bad.has(k), disabled: ed.saving || gone });
+    input = field.querySelector("input");
+    input.addEventListener("change", () => { if (ed.open === key) ed.open = null; });
+    if (p.type === "color") {
+      const pick = el("input", "dse-color");
+      pick.type = "color";
+      // (a reference: the color it resolves to)
+      const to = /^\{(.+)\}$/.exec(p.text.trim()), target = to && sys.tokens.find((x) => x.name === to[1]);
+      pick.value = designColorHex(target ? designResolve(sys, target, mode) : p.text) || "#000000";
+      pick.dataset.uiKey = `dsec:${k}`;
+      pick.setAttribute("aria-label", t("design.sys.edit.pick", { name: `${tok.name} · ${label}` }));
+      pick.disabled = !!(ed.saving || gone);
+      pick.addEventListener("input", () => { input.value = pick.value; dssPartInput(key, tok.type, p.part, pick.value, input); });
+      pick.addEventListener("change", () => { if (ed.open === key) ed.open = null; });
+      line.append(pick);
+    }
+    line.append(field);
+    cell.append(el("span", "dse-part-label", label), line);
+    box.append(cell);
+  }
+  if (tok.type === "gradient") {
+    const n = parts.length / 2, acts = el("div", "dse-stops");
+    const more = dsnBtn("btn btn-sm btn-ghost", "plus", t("design.sys.edit.stopAdd"), "dse-stop-add"), less = dsnBtn("btn btn-sm btn-ghost", "minus", t("design.sys.edit.stopRemove"), "dse-stop-remove");
+    more.dataset.key = less.dataset.key = key;
+    more.disabled = !!(ed.saving || gone) || n >= 12;
+    less.disabled = !!(ed.saving || gone) || n <= 2;
+    acts.append(more, less);
+    box.append(acts);
+  }
+  return box;
+}
+/** The composite made again from its member fields: a change when every member is one, else the members marked. */
+function dssPartsApply(ed, key, type) {
+  const parts = dssPartsNow(ed, key, type, designEditValueOf(ed, key).value) || [];
+  const r = designEditJoin(type, Object.fromEntries(parts.map((p) => [p.part, p.text])), designEditValueOf({ state: ed.state, changes: [] }, key).value);
+  for (const k of [...ed.bad]) if (k === key || k.startsWith(`${key}#`)) ed.bad.delete(k);
+  if (r.value !== undefined) designEditPut(ed, key, type, r.value);
+  else { ed.bad.add(key); for (const b of r.bad) ed.bad.add(`${key}#${b}`); }
+}
+/** A member field's text: kept, the composite made again; the view follows. */
+function dssPartInput(key, type, part, s, input) {
+  const ed = dsn && dsnMemOf(dsn.sid).sysEdit;
+  if (!ed || ed.saving) return;
+  ed.text.set(`${key}#${part}`, s);
+  ed.note = "";
+  dssPartsApply(ed, key, type);
+  if (input) { if (ed.bad.has(`${key}#${part}`)) input.setAttribute("aria-invalid", "true"); else input.removeAttribute("aria-invalid"); }
+  dssLive();
+}
+/** A gradient's stop added (a copy of the last, at 1) or the last one removed: every stop's text kept as typed. */
+function dssStops(ed, key, add) {
+  const parts = dssPartsNow(ed, key, "gradient", designEditValueOf(ed, key).value) || [];
+  const n = parts.length / 2;
+  if (add ? n >= 12 : n <= 2) return;
+  for (const p of parts) ed.text.set(`${key}#${p.part}`, p.text);
+  if (add) { ed.text.set(`${key}#stops.${n}.color`, parts[parts.length - 2].text); ed.text.set(`${key}#stops.${n}.position`, "1"); }
+  else for (const x of ["color", "position"]) { ed.text.delete(`${key}#stops.${n - 1}.${x}`); ed.bad.delete(`${key}#stops.${n - 1}.${x}`); }
+  ed.open = null;
+  dssPartsApply(ed, key, "gradient");
+  ed.open = null;
+  dsnRender();
 }
 /** A field's text: kept, parsed as the token's type (its file's form), a change when it is one; the view follows. */
 function dssInput(key, type, s) {
@@ -416,7 +520,7 @@ function dssAddForm(ed, from, shown) {
   form.append(top);
   const value = (mode) => {
     const k = `dse:add:v:${mode}`;
-    const field = uiInput({ key: k, value: a.text[mode] || "", oninput: (s) => { a.text[mode] = s; }, mono: true, label: t("design.sys.edit.value", { name: t("design.sys.edit.addTitle"), mode: dssModeName(mode) }), placeholder: a.type === "color" ? "#1a73e8" : "", disabled: ed.saving });
+    const field = uiInput({ key: k, value: a.text[mode] || "", oninput: (s) => { a.text[mode] = s; }, mono: true, label: t("design.sys.edit.value", { name: t("design.sys.edit.addTitle"), mode: dssModeName(mode) }), placeholder: DESIGN_EDIT_EXAMPLES[a.type] || "", disabled: ed.saving });
     const row = el("div", "dse-add-value");
     if (a.type === "color") {
       const input = field.querySelector("input");
@@ -574,6 +678,7 @@ function dssClick(e) {
   } else if (act === "dse-rename-ok") dssRenameApply();
   else if (act === "dse-rename-cancel") { const id = ed.renaming && ed.renaming.id; ed.renaming = null; dsnRender(); dssFocusTool("dse-rename", id); }
   else if (act === "dse-remove") dssRemove(ed, b.dataset.id);
+  else if (act === "dse-stop-add" || act === "dse-stop-remove") dssStops(ed, b.dataset.key, act === "dse-stop-add");
 }
 /**
  * Saves the edit (PUT …/design/system {base, edits, ops}). Saved: the view shows the new state (the edit goes on from

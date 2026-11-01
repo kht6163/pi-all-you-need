@@ -8,19 +8,23 @@
 // fixed property in a rule whose selector is built from an integer; anything else is left out (text only).
 // Stage 4.5d (D211): the Edit mode's pure part (designEdit*: a field's text and value, the edit's changes, the system
 // they make for the view, contrast measured again, the edits a save sends). public/app.d/design-system.js draws the view.
+// Stage 4.6c (D214): tokens added, removed and renamed (designEditPlan and its kin). Stage 4.6d (D215): the composites
+// (strokeStyle, border, transition, gradient, typography): their sections, the client's patterns, their samples, their
+// CSS-like text both ways, their member fields (designEditParts / designEditJoin).
 (function (root) {
   const api = root.PiaynLib;
   const t = (key, params) => (root.PiaynI18n ? root.PiaynI18n.t(key, params) : key);
 
   /** The picker's value of the "Design system" row (never a design id: those are h-<name> / a-<name>). */
   const DESIGN_SYSTEM_ROW = "@system";
-  /** The view's token sections, in order, and the types each shows. */
+  /** The view's token sections, in order, and the types each shows (Stage 4.6d: the composites with their kin, and Borders). */
   const DESIGN_SYSTEM_SECTIONS = Object.freeze([
-    Object.freeze({ key: "colors", types: Object.freeze(["color"]) }),
-    Object.freeze({ key: "type", types: Object.freeze(["fontFamily", "fontWeight"]) }),
+    Object.freeze({ key: "colors", types: Object.freeze(["color", "gradient"]) }),
+    Object.freeze({ key: "type", types: Object.freeze(["fontFamily", "fontWeight", "typography"]) }),
     Object.freeze({ key: "space", types: Object.freeze(["dimension", "number"]) }),
+    Object.freeze({ key: "borders", types: Object.freeze(["border", "strokeStyle"]) }),
     Object.freeze({ key: "shadows", types: Object.freeze(["shadow"]) }),
-    Object.freeze({ key: "motion", types: Object.freeze(["duration", "cubicBezier"]) }),
+    Object.freeze({ key: "motion", types: Object.freeze(["duration", "cubicBezier", "transition"]) }),
   ]);
   const tokensOf = (sys) => (sys && Array.isArray(sys.tokens) ? sys.tokens.filter((x) => x && typeof x === "object" && typeof x.type === "string" && x.modes && typeof x.modes === "object") : []);
   /** The sections with their tokens (in the system's order): [{key, tokens}], every section (an empty one too). */
@@ -90,6 +94,17 @@
     duration: /^(?:\d{1,6}(?:\.\d{1,6})?|\.\d{1,6})(?:ms|s)$/,
     cubicBezier: /^(?:linear|ease|ease-in|ease-out|ease-in-out|step-start|step-end|cubic-bezier\(-?[\d.]{1,12}, -?[\d.]{1,12}, -?[\d.]{1,12}, -?[\d.]{1,12}\))$/,
   };
+  // (Stage 4.6d, D215) the composites, as src/design/system.ts writes them: border "width style color", transition
+  // "<duration> <timing> [<delay>]", the typography's `font` shorthand "[<weight>] <size>[/<line height>] <families>", a
+  // gradient's function with plain characters and color functions only
+  const STROKE = "solid|dashed|dotted|double|groove|ridge|outset|inset|none|hidden";
+  const DUR = String.raw`(?:\d{1,6}(?:\.\d{1,6})?|\.\d{1,6})(?:ms|s)`;
+  const EASE = String.raw`linear|ease|ease-in|ease-out|ease-in-out|step-start|step-end|cubic-bezier\(-?[\d.]{1,12}, -?[\d.]{1,12}, -?[\d.]{1,12}, -?[\d.]{1,12}\)`;
+  PATTERNS.strokeStyle = new RegExp(`^(?:${STROKE})$`);
+  PATTERNS.border = new RegExp(`^(?:${DIM}) (?:${STROKE}) (?:${COLOR})$`);
+  PATTERNS.transition = new RegExp(`^${DUR} (?:${EASE})(?: ${DUR})?$`);
+  PATTERNS.typography = new RegExp(`^(?:(?:[1-9]\\d{0,2}|1000) )?(?:${DIM})(?:/(?:${DIM}))? (?:${FONT})(?:, (?:${FONT})){0,11}$`);
+  PATTERNS.gradient = /^(?:repeating-)?(?:linear|radial|conic)-gradient\((?:[A-Za-z0-9 .,%#/+-]|(?<![A-Za-z0-9-])(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\([A-Za-z0-9 .,%/+-]{1,120}\))+\)$/i;
   const SHADOW_LAYER = new RegExp(`^(?:inset )?(?:${DIM}) (?:${DIM}) (?:${DIM}) (?:${DIM}) (.{1,140})$`);
   /** The layers of a shadow (split at the commas outside parentheses); null when the parentheses do not pair. */
   function shadowLayers(s) {
@@ -114,7 +129,7 @@
     if (typeof css !== "string" || css.length === 0 || css.length > 300) return false;
     if (/[\u0000-\u001f\u007f-\u009f;{}<>\\@!`]/.test(css) || css.includes("/*") || css.includes("*/")) return false;
     if (/(?:url|image|image-set|cross-fade|element|paint|expression|src|attr|env|var)\s*\(/i.test(css)) return false;
-    if (type !== "fontFamily" && /["']/.test(css)) return false;
+    if (type !== "fontFamily" && type !== "typography" && /["']/.test(css)) return false;
     if (type === "shadow") {
       const layers = shadowLayers(css);
       if (!layers || !layers.length || layers.length > 8) return false;
@@ -136,6 +151,11 @@
     weight: Object.freeze({ prop: "font-weight", type: "fontWeight" }),
     bar: Object.freeze({ prop: "width", type: "dimension" }),
     shadow: Object.freeze({ prop: "box-shadow", type: "shadow" }),
+    // (Stage 4.6d) the composites' samples
+    gradient: Object.freeze({ prop: "background-image", type: "gradient" }),
+    font: Object.freeze({ prop: "font", type: "typography" }),
+    border: Object.freeze({ prop: "border", type: "border" }),
+    stroke: Object.freeze({ prop: "border-style", type: "strokeStyle" }),
   });
   /**
    * The view's stylesheet text for `rows` [{i (an integer 0–9999), kind (a DESIGN_SYSTEM_PAINT key), css}]: one rule
@@ -194,7 +214,7 @@
   /** The weights the fontWeight list offers. */
   const DESIGN_EDIT_WEIGHTS = Object.freeze([100, 200, 300, 400, 500, 600, 700, 800, 900]);
   /** The types a new token can have (Stage 4.6c; src/design/system.ts TOKEN_TYPES). */
-  const DESIGN_EDIT_TYPES = Object.freeze(["color", "dimension", "number", "fontFamily", "fontWeight", "duration", "cubicBezier", "shadow"]);
+  const DESIGN_EDIT_TYPES = Object.freeze(["color", "dimension", "number", "fontFamily", "fontWeight", "duration", "cubicBezier", "shadow", "strokeStyle", "border", "transition", "gradient", "typography"]);
   const WEIGHT_NAMES = ["thin", "hairline", "extra-light", "ultra-light", "light", "normal", "regular", "book", "medium", "semi-bold", "demi-bold", "bold", "extra-bold", "ultra-bold", "black", "heavy"];
   const EASE_WORDS = ["linear", "ease", "ease-in", "ease-out", "ease-in-out", "step-start", "step-end"];
   const FONT_NAME = /^[A-Za-z0-9 _.-]{1,60}$/;
@@ -222,9 +242,40 @@
         });
         return layers.length && layers.every((x) => x !== null) ? layers.join(", ") : none;
       }
+      // (Stage 4.6d) the composites as CSS-like text (designEditValue reads it back; a typography's letterSpacing is not
+      // in it: designEditValue keeps the old one, its own sub-field edits it)
+      case "strokeStyle": return isObj(v) && Array.isArray(v.dashArray) ? "dashed" : none;
+      case "border": {
+        if (!isObj(v)) return none;
+        // (a border's members by name: "style" is a DTCG member here, never an element's style)
+        const w = memberText("dimension", v.width), st = memberText("strokeStyle", v["style"]), c = memberText("color", v.color);
+        return w && c ? [w, st, c].filter(Boolean).join(" ") : none;
+      }
+      case "transition": {
+        const d = isObj(v) ? memberText("duration", v.duration) : "";
+        return d ? [d, memberText("cubicBezier", v.timingFunction), memberText("duration", v.delay)].filter(Boolean).join(" ") : none;
+      }
+      case "gradient": return Array.isArray(v) && v.length && v.every((s) => isObj(s) && typeof s.position === "number" && memberText("color", s.color)) ? v.map((s) => `${memberText("color", s.color)} ${Number((s.position * 100).toFixed(2))}%`).join(", ") : none;
+      case "typography": {
+        if (!isObj(v)) return none;
+        const f = memberText("fontFamily", v.fontFamily), sz = memberText("dimension", v.fontSize), w = memberText("fontWeight", v.fontWeight), lh = memberText("dimension", v.lineHeight);
+        return f && sz ? `${w ? `${w} ` : ""}${sz}${lh ? `/${lh}` : ""} ${f}` : none;
+      }
     }
     return none;
   }
+  /** A composite member's text ("" for none, or one not written here). */
+  const memberText = (type, x) => (x === undefined ? "" : designEditText(type, x, ""));
+  const STROKE_WORDS = STROKE.split("|");
+  /** The stroke styles (the strokeStyle list's choices). */
+  const DESIGN_EDIT_STROKES = Object.freeze([...STROKE_WORDS]);
+  /** `fresh`'s keys in the order `old` had them, then the rest in its own order (a composite's file form kept). */
+  const keepOrder = (old, fresh) => {
+    const out = {};
+    for (const k of isObj(old) ? Object.keys(old) : []) if (own(fresh, k)) out[k] = fresh[k];
+    for (const k of Object.keys(fresh)) if (!own(out, k)) out[k] = fresh[k];
+    return out;
+  };
   /**
    * A field's text as a `$value` of `type` ({value}), or null when it is not one: a reference {group.token}, or the
    * type's literal (the narrow forms the view checks; the server's grammar has the last word) — in the form `old` had
@@ -278,9 +329,126 @@
         }
         return { value: Array.isArray(old) || (!isObj(old) && out.length > 1) ? out : out.length === 1 ? out[0] : out };
       }
+      // (Stage 4.6d) the composites from designEditText's CSS-like text, each member read as its own type (a reference too)
+      case "strokeStyle": return STROKE_WORDS.includes(s.toLowerCase()) ? { value: s.toLowerCase() } : null;
+      case "border": {
+        const w = words(s), o = isObj(old) ? old : {};
+        if (w.length < 2 || w.length > 3) return null;
+        const width = designEditValue("dimension", w[0], o.width), color = designEditValue("color", w[w.length - 1]), style = w.length === 3 ? designEditValue("strokeStyle", w[1]) : null;
+        if (!width || !color || (w.length === 3 && !style)) return null;
+        return { value: keepOrder(old, { width: width.value, ...(style ? { style: style.value } : {}), color: color.value }) };
+      }
+      case "transition": {
+        const w = words(s), o = isObj(old) ? old : {};
+        if (w.length < 1 || w.length > 3) return null;
+        const d = designEditValue("duration", w[0], o.duration);
+        if (!d) return null;
+        const out = { duration: d.value };
+        let rest = w.slice(1);
+        // (a reference alone after the duration: a delay when that is what the old value had, else the timing)
+        const delayRef = rest.length === 1 && REF.test(rest[0]) && own(o, "delay") && !own(o, "timingFunction");
+        const e = rest.length && !delayRef ? designEditValue("cubicBezier", rest[0], o.timingFunction) : null;
+        if (e) { out.timingFunction = e.value; rest = rest.slice(1); }
+        if (rest.length > 1) return null;
+        if (rest.length) { const l = designEditValue("duration", rest[0], o.delay); if (!l) return null; out.delay = l.value; }
+        return { value: keepOrder(old, out) };
+      }
+      case "gradient": {
+        if (/^(?:repeating-)?(?:linear|radial|conic)-gradient\(/i.test(s)) return PATTERNS.gradient.test(s) && designCssValueOk("gradient", s) ? { value: s } : null;
+        const stops = shadowLayers(s); // (split at the commas outside parentheses)
+        if (!stops || stops.length < 2 || stops.length > 12) return null;
+        const out = [];
+        for (const x of stops) {
+          const w = words(x);
+          const c = w.length === 2 ? designEditValue("color", w[0]) : null, m = w.length === 2 ? /^(\d{1,3}(?:\.\d{1,4})?)%$/.exec(w[1]) : null;
+          const pos = m ? Number(m[1]) / 100 : w.length === 2 && NUMBER.test(w[1]) ? Number(w[1]) : NaN;
+          if (!c || !(pos >= 0 && pos <= 1)) return null;
+          out.push({ color: c.value, position: Math.round(pos * 1e6) / 1e6 });
+        }
+        return { value: out };
+      }
+      case "typography": {
+        const w = words(s), o = isObj(old) ? old : {};
+        const sizeLike = (x) => { const a = x.split("/")[0]; return REF.test(a) || DIM_PART.test(a); };
+        const weight = w.length >= 3 && sizeLike(w[1]) && (REF.test(w[0]) || /^\d{1,4}$/.test(w[0]) || WEIGHT_NAMES.includes(w[0])) ? designEditValue("fontWeight", w[0], o.fontWeight) : null;
+        const i = weight ? 1 : 0;
+        if (w.length < i + 2) return null;
+        const [sizeText, lhText = ""] = w[i].split("/");
+        const size = designEditValue("dimension", sizeText, o.fontSize);
+        const lh = lhText ? designEditValue("number", lhText, o.lineHeight) || designEditValue("dimension", lhText, o.lineHeight) : null;
+        const family = designEditValue("fontFamily", w.slice(i + 1).join(" "), o.fontFamily);
+        if (!size || !family || (lhText && !lh) || w[i].split("/").length > 2) return null;
+        return { value: keepOrder(old, { fontFamily: family.value, fontSize: size.value, ...(weight ? { fontWeight: weight.value } : {}), ...(lh ? { lineHeight: lh.value } : {}), ...(own(o, "letterSpacing") ? { letterSpacing: o.letterSpacing } : {}) }) };
+      }
     }
     return null;
   }
+  /**
+   * (Stage 4.6d, D215) A composite's sub-fields, as the editor shows them: [part, the part's type, optional?] (lineHeight
+   * takes a number or a dimension; a gradient's are its stops' color and position, designEditParts).
+   */
+  const DESIGN_EDIT_PARTS = Object.freeze({
+    border: Object.freeze([Object.freeze(["width", "dimension"]), Object.freeze(["style", "strokeStyle", true]), Object.freeze(["color", "color"])]),
+    transition: Object.freeze([Object.freeze(["duration", "duration"]), Object.freeze(["timingFunction", "cubicBezier", true]), Object.freeze(["delay", "duration", true])]),
+    typography: Object.freeze([Object.freeze(["fontFamily", "fontFamily"]), Object.freeze(["fontSize", "dimension"]), Object.freeze(["fontWeight", "fontWeight", true]), Object.freeze(["lineHeight", "lineHeight", true]), Object.freeze(["letterSpacing", "dimension", true])]),
+  });
+  /**
+   * The sub-fields of a composite value: [{part, type, optional, text}] (a gradient's: "stops.<i>.color" and
+   * "stops.<i>.position", 0–1, per stop), or null for a value edited as one text (a reference, a gradient's CSS text,
+   * a type without parts). `stops`: a gradient's stop count to show (its texts' own, after a stop added or removed).
+   */
+  function designEditParts(type, v, stops) {
+    if (typeof v === "string" && REF.test(v)) return null;
+    if (type === "gradient") {
+      if (typeof v === "string") return null;
+      const list = Array.isArray(v) ? v : [];
+      const n = Number.isInteger(stops) ? Math.max(2, Math.min(12, stops)) : Math.max(2, Math.min(12, list.length));
+      const out = [];
+      for (let i = 0; i < n; i++) {
+        const s = isObj(list[i]) ? list[i] : {};
+        out.push({ part: `stops.${i}.color`, type: "color", optional: false, text: memberText("color", s.color) }, { part: `stops.${i}.position`, type: "position", optional: false, text: typeof s.position === "number" ? String(s.position) : "" });
+      }
+      return out;
+    }
+    if (!own(DESIGN_EDIT_PARTS, type)) return null;
+    const o = isObj(v) ? v : {};
+    return DESIGN_EDIT_PARTS[type].map(([part, t, optional]) => ({ part, type: t, optional: !!optional, text: own(o, part) ? memberText(t === "lineHeight" ? "dimension" : t, o[part]) : "" }));
+  }
+  /**
+   * A composite value from its sub-fields' texts ({part: text}; `old`: the value they started from, whose key order is
+   * kept): {value}, or {bad: [the parts that are not one]} (an optional part may be empty: left out).
+   */
+  function designEditJoin(type, texts, old) {
+    const tx = isObj(texts) ? texts : {}, bad = [];
+    const read = (t, s, was) => {
+      if (t === "position") { const x = s.trim(); return NUMBER.test(x) && Number(x) >= 0 && Number(x) <= 1 ? { value: Number(x) } : null; }
+      if (t === "lineHeight") return designEditValue("number", s, was) || designEditValue("dimension", s, was);
+      return designEditValue(t, s, was);
+    };
+    if (type === "gradient") {
+      const n = Object.keys(tx).reduce((m, k) => { const x = /^stops\.(\d{1,2})\./.exec(k); return x ? Math.max(m, Number(x[1]) + 1) : m; }, 0);
+      const out = [];
+      for (let i = 0; i < n; i++) {
+        const c = read("color", String(tx[`stops.${i}.color`] ?? "")), p = read("position", String(tx[`stops.${i}.position`] ?? ""));
+        if (!c) bad.push(`stops.${i}.color`);
+        if (!p) bad.push(`stops.${i}.position`);
+        if (c && p) out.push({ color: c.value, position: p.value });
+      }
+      if (n < 2 || n > 12) bad.push("stops");
+      return bad.length ? { bad } : { value: out };
+    }
+    if (!own(DESIGN_EDIT_PARTS, type)) return { bad: [""] };
+    const o = isObj(old) ? old : {}, got = {};
+    for (const [part, t, optional] of DESIGN_EDIT_PARTS[type]) {
+      const s = String(tx[part] ?? "").trim();
+      if (!s) { if (!optional) bad.push(part); continue; }
+      const v = read(t, s, o[part]);
+      if (v) got[part] = v.value; else bad.push(part);
+    }
+    return bad.length ? { bad } : { value: keepOrder(old, got) };
+  }
+  /** An example value per type (the Add form's placeholder). */
+  const DESIGN_EDIT_EXAMPLES = Object.freeze({ color: "#1a73e8", dimension: "16px", number: "1.5", fontFamily: "Inter, sans-serif", fontWeight: "600", duration: "200ms", cubicBezier: "cubic-bezier(0.2, 0, 0, 1)", shadow: "0 2px 8px 0 #00000033", strokeStyle: "dashed", border: "1px solid #d0d7de", transition: "200ms ease-out", gradient: "#1a73e8 0%, #7c3aed 100%", typography: "600 16px/1.5 Inter, sans-serif" });
   /**
    * A `$value`'s CSS as the system holds it ({css, alias?}): a reference as var(--its-variable) with the alias, a
    * composite's references inside it the same way; "" for a value that does not resolve or is not CSS here.
@@ -290,6 +458,8 @@
     const ref = (s) => { const m = REF.exec(s); const to = m && byName.get(m[1]); return to ? `var(${to.cssVar})` : null; };
     if (typeof v === "string" && REF.test(v)) { const css = ref(v); return css ? { css, alias: REF.exec(v)[1] } : { css: "" }; }
     const part = (x) => (typeof x === "string" && REF.test(x) ? ref(x) : dimText(x));
+    // (a composite's member: a reference's var(), or its type's CSS; null when neither)
+    const mem = (t, x) => (typeof x === "string" && REF.test(x) ? ref(x) : designEditCss(sys, t, x).css || null);
     let css = null;
     switch (type) {
       case "color": css = typeof v === "string" ? v : isObj(v) && typeof v.hex === "string" ? v.hex : null; break;
@@ -306,6 +476,31 @@
           return xs.some((x) => x === null) || !c ? null : `${l.inset === true ? "inset " : ""}${xs.join(" ")} ${c}`;
         });
         css = ls.length && ls.every((x) => x !== null) ? ls.join(", ") : null;
+        break;
+      }
+      // (Stage 4.6d) the composites, as src/design/system.ts writes them (each member its type's CSS or a reference's var())
+      case "strokeStyle": css = typeof v === "string" && STROKE_WORDS.includes(v) ? v : isObj(v) && Array.isArray(v.dashArray) ? "dashed" : null; break;
+      case "border": {
+        const st = isObj(v) ? (v["style"] === undefined ? "solid" : mem("strokeStyle", v["style"])) : null;
+        const w = isObj(v) ? mem("dimension", v.width) : null, c = isObj(v) ? mem("color", v.color) : null;
+        css = w && st && c ? `${w} ${st} ${c}` : null;
+        break;
+      }
+      case "transition": {
+        const d = isObj(v) ? mem("duration", v.duration) : null, e = isObj(v) ? (v.timingFunction === undefined ? "ease" : mem("cubicBezier", v.timingFunction)) : null, l = isObj(v) && v.delay !== undefined ? mem("duration", v.delay) : "";
+        css = d && e && l !== null ? `${d} ${e}${l ? ` ${l}` : ""}` : null;
+        break;
+      }
+      case "gradient": {
+        if (typeof v === "string") { css = v; break; }
+        const st = Array.isArray(v) ? v.map((s) => { const c = isObj(s) ? mem("color", s.color) : null; return c && typeof s.position === "number" ? `${c} ${Number((s.position * 100).toFixed(2))}%` : null; }) : [];
+        css = st.length >= 2 && st.every(Boolean) ? `linear-gradient(to right, ${st.join(", ")})` : null;
+        break;
+      }
+      case "typography": {
+        if (!isObj(v)) break;
+        const f = mem("fontFamily", v.fontFamily), s = mem("dimension", v.fontSize), w = v.fontWeight === undefined ? "" : mem("fontWeight", v.fontWeight), lh = v.lineHeight === undefined ? "" : mem("dimension", v.lineHeight);
+        css = f && s && w !== null && lh !== null ? `${w ? `${w} ` : ""}${s}${lh ? `/${lh}` : ""} ${f}` : null;
         break;
       }
     }
@@ -386,10 +581,14 @@
     ed.problems = [];
     return ed;
   }
+  /** The key of a field's text or mark: "<mode>|<id>", or a composite's sub-field "<mode>|<id>#<part>" (Stage 4.6d). */
+  const keyOf = (k) => String(k).split("#")[0];
+  /** A key's texts and invalid marks gone, its sub-fields' too. */
+  const forgetKey = (ed, key) => { for (const set of [ed.text, ed.bad]) if (set) for (const k of [...set.keys()]) if (keyOf(k) === key) set.delete(k); };
   /** The text and invalid marks of tokens the actions no longer have (after an Undo, a revert, a rebase). */
   function designEditTidy(ed) {
     const p = designEditPlan(ed);
-    for (const set of [ed.text, ed.bad]) if (set) for (const k of [...set.keys()]) if (!p.toks.has(designEditSplit(k).path)) set.delete(k);
+    for (const set of [ed.text, ed.bad]) if (set) for (const k of [...set.keys()]) if (!p.toks.has(designEditSplit(keyOf(k)).path)) set.delete(k);
     return ed;
   }
   /** Undo: the last action goes (a value's field shows the value before it); a value's key, or null for an op. */
@@ -397,7 +596,7 @@
     const c = ed.changes.pop();
     ed.open = null;
     ed.problems = [];
-    if (c && typeof c.key === "string" && !c.op) { ed.text.delete(c.key); return c.key; }
+    if (c && typeof c.key === "string" && !c.op) { forgetKey(ed, c.key); return c.key; }
     designEditTidy(ed);
     return null;
   }
@@ -405,7 +604,7 @@
   function designEditRevert(ed, key) {
     const id = designEditSplit(key).path, added = ADDED_ID.test(id);
     ed.changes = ed.changes.filter((c) => (c.op ? c.id !== id : c.key !== key && !(added && designEditSplit(c.key).path === id)));
-    ed.text.delete(key);
+    forgetKey(ed, key);
     ed.open = null;
     ed.problems = [];
     designEditTidy(ed);
@@ -601,7 +800,7 @@
     const dropped = ed.changes.length - keep.length;
     ed.state = state;
     ed.changes = keep;
-    for (const k of [...ed.text.keys()]) if (!keep.some((c) => c.key === k)) ed.text.delete(k);
+    for (const k of [...ed.text.keys()]) if (!keep.some((c) => c.key === keyOf(k))) ed.text.delete(k);
     ed.open = null;
     ed.problems = [];
     return dropped;
@@ -613,5 +812,6 @@
     DESIGN_EDIT_WEIGHTS, designEditKey, designEditSplit, designEditText, designEditValue, designEditCss, designEditEffective, designEditValueOf, designEditPut,
     designEditUndo, designEditRevert, designEditList, designParseColor, designContrast, designColorHex, designEditPreview, designEditRebase,
     DESIGN_EDIT_TYPES, designEditPlan, designEditTidy, designEditAdd, designEditOp, designEditOps, designEditCount, designEditName, designEditNameTaken, designEditUsers,
+    DESIGN_EDIT_PARTS, DESIGN_EDIT_EXAMPLES, DESIGN_EDIT_STROKES, designEditParts, designEditJoin,
   });
 })(typeof window !== "undefined" ? window : globalThis);

@@ -114,6 +114,10 @@ const MEASURE = `(() => {
   }
   // (Stage 4.2c, D202) a page that carries the project's design system (the save put it in as <style data-ds="tokens">):
   // the colors its elements show that are none of the system's colors
+  // (Stage 4.6d, D215) the system's colors include those inside its composites (a border's color, a gradient's stops, a
+  // shadow's colors: each variable tried as border-top, background-image and box-shadow too), and a shown gradient's
+  // stops count as shown colors
+  const colorsIn = (v) => (v && v !== "none" ? v.match(/rgba?\\([^)]*\\)/g) || [] : []);
   let system = null;
   const ds = document.querySelector('style[data-ds="tokens"]');
   if (ds && body) {
@@ -122,10 +126,21 @@ const MEASURE = `(() => {
     a.style.color = "rgb(1, 2, 3)"; b.style.color = "rgb(4, 5, 6)"; a.append(pa); b.append(pb);
     a.hidden = b.hidden = true; de.append(a, b);
     const palette = new Set();
+    // (a value that is not one of the property's computes as the property's initial or inherited value: currentcolor or
+    // the two different parents' colors, so the two probes differ; a variable of another kind does the same)
+    const probe = (prop, read, n) => {
+      pa.style[prop] = pb.style[prop] = "var(" + n + ")";
+      const x = getComputedStyle(pa)[read], y = getComputedStyle(pb)[read];
+      pa.style[prop] = pb.style[prop] = "";
+      return x === y ? x : "";
+    };
     for (const n of names) {
-      pa.style.color = pb.style.color = "var(" + n + ")";
-      const x = getComputedStyle(pa).color, y = getComputedStyle(pb).color;
-      if (x === y) palette.add(x); // (an invalid or non-color value inherits the two different parents' colors)
+      const c = probe("color", "color", n);
+      if (c) { palette.add(c); continue; }
+      const bc = probe("borderTop", "borderTopColor", n);
+      if (bc) palette.add(bc);
+      for (const x of colorsIn(probe("backgroundImage", "backgroundImage", n))) palette.add(x);
+      for (const x of colorsIn(probe("boxShadow", "boxShadow", n))) palette.add(x);
     }
     a.remove(); b.remove();
     const seenColors = new Map();
@@ -137,8 +152,10 @@ const MEASURE = `(() => {
       n++;
       const text = [...el.childNodes].some((c) => c.nodeType === 3 && c.textContent.trim());
       const props = [...(text ? ["color"] : []), "background-color", ...(parseFloat(st.borderTopWidth) > 0 ? ["border-top-color"] : [])];
-      for (const p of props) {
-        const v = st.getPropertyValue(p), c = rgb(v);
+      const shown = props.map((p) => [p, st.getPropertyValue(p)]);
+      for (const v of colorsIn(st.backgroundImage)) shown.push(["background-image", v]);
+      for (const [p, v] of shown) {
+        const c = rgb(v);
         if (!c || c.a === 0 || palette.has(v)) continue;
         if (!seenColors.has(v)) seenColors.set(v, { count: 0, at: desc(el) + " " + p });
         seenColors.get(v).count++;

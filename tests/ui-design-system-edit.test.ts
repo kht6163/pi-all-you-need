@@ -6,7 +6,7 @@
 // textContent) and its CSS. The browser flow: tests/e2e.d/design-system.ts. Run: bun test tests/ui-design-system-edit.test.ts
 import { beforeAll, describe, expect, test } from "bun:test";
 import { readSystemState, memoryFs, type SystemState } from "../src/design/system-edit.ts";
-import { contrastRatio, parseColor } from "../src/design/system.ts";
+import { contrastRatio, parseColor, valueCss, type TokenType } from "../src/design/system.ts";
 import { I18N_LOCALES } from "../src/static.ts";
 import { cssSource, fnBody, loadLib, publicSource, withLocale } from "./helpers/source.ts";
 
@@ -204,6 +204,66 @@ describe("lib.d/design-system.js: tokens added, removed, renamed (Stage 4.6c, D2
   });
 });
 
+describe("lib.d/design-system.js: composites (Stage 4.6d, D215)", () => {
+  const VALUES: [string, unknown][] = [
+    ["strokeStyle", "dotted"],
+    ["border", { width: "1px", style: "dashed", color: "#000" }], ["border", { color: "{color.ink}", width: { value: 2, unit: "px" } }],
+    ["transition", { duration: "200ms", timingFunction: [0.2, 0, 0, 1], delay: "50ms" }], ["transition", { duration: "200ms", delay: "{motion.fast}" }],
+    ["gradient", [{ color: "#fff", position: 0 }, { color: "{color.ink}", position: 0.5 }, { color: "rgb(0 0 0 / 0.5)", position: 1 }]], ["gradient", "linear-gradient(45deg, #fff 0%, #000 100%)"],
+    ["typography", { fontFamily: ["Inter", "sans-serif"], fontSize: "16px", fontWeight: 600, lineHeight: 1.5, letterSpacing: "0.01em" }], ["typography", { fontSize: "{space.l}", fontFamily: "Open Sans", lineHeight: "24px" }],
+  ];
+  test("a composite's text and value both ways (its file's key order kept); the CSS it makes is the server's", () => {
+    for (const [type, v] of VALUES) {
+      const text = UI.designEditText(type, v, "?");
+      expect([type, text !== "?", UI.designEditValue(type, text, v)]).toEqual([type, true, { value: v }]);
+      // (the same CSS as src/design/system.ts valueCss, a reference as var())
+      expect([type, UI.designEditCss(st.system, type, v).css]).toEqual([type, valueCss(type as TokenType, v)]);
+    }
+    expect([UI.designEditText("border", { width: "1px", color: "#000" }), UI.designEditText("typography", { fontFamily: "Inter", fontSize: "1rem", fontWeight: "bold" }), UI.designEditText("gradient", [{ color: "#fff", position: 0.333 }, { color: "#000", position: 1 }])])
+      .toEqual(["1px #000", "bold 1rem Inter", "#fff 33.3%, #000 100%"]);
+    // the Add form's texts: no old value, the canonical member order
+    expect([UI.designEditValue("border", "2px {color.ink}"), UI.designEditValue("transition", "150ms ease-out"), UI.designEditValue("gradient", "#1a73e8 0%, #7c3aed 100%"), UI.designEditValue("typography", "600 16px/1.5 Inter, sans-serif")]).toEqual([
+      { value: { width: "2px", color: "{color.ink}" } }, { value: { duration: "150ms", timingFunction: "ease-out" } }, { value: [{ color: "#1a73e8", position: 0 }, { color: "#7c3aed", position: 1 }] }, { value: { fontFamily: ["Inter", "sans-serif"], fontSize: "16px", fontWeight: 600, lineHeight: 1.5 } },
+    ]);
+    for (const [type, s] of [["border", "1px"], ["border", "1px wavy #000"], ["border", "1px solid #000 x"], ["transition", "fast"], ["transition", "200ms ease 1px"], ["gradient", "#fff 0%"], ["gradient", "#fff 0%, #000 150%"], ["gradient", "linear-gradient(var(--x), red)"],
+      ["gradient", "linear-gradient(url(x), red)"], ["typography", "16px"], ["typography", "16px/1.5/2 Inter"], ["typography", "16px In;ter"], ["strokeStyle", "wavy"]] as const)
+      expect([type, s, UI.designEditValue(type, s)]).toEqual([type, s, null]);
+    expect(UI.DESIGN_EDIT_TYPES).toEqual(["color", "dimension", "number", "fontFamily", "fontWeight", "duration", "cubicBezier", "shadow", "strokeStyle", "border", "transition", "gradient", "typography"]);
+    for (const type of UI.DESIGN_EDIT_TYPES) expect([type, UI.designEditValue(type, UI.DESIGN_EDIT_EXAMPLES[type]) !== null]).toEqual([type, true]);
+  });
+
+  test("a composite's member fields: their texts, the value made again (optional members left out, the old key order kept), the members that are not one; a gradient's stops", () => {
+    expect(UI.designEditParts("border", { width: "1px", color: "{color.ink}" })).toEqual([
+      { part: "width", type: "dimension", optional: false, text: "1px" }, { part: "style", type: "strokeStyle", optional: true, text: "" }, { part: "color", type: "color", optional: false, text: "{color.ink}" },
+    ]);
+    expect([UI.designEditParts("border", "{border.x}"), UI.designEditParts("gradient", "linear-gradient(red, blue)"), UI.designEditParts("color", "#fff")]).toEqual([null, null, null]);
+    expect(UI.designEditParts("gradient", [{ color: "#fff", position: 0 }, { color: "#000", position: 1 }], 3).map((p: any) => [p.part, p.text])).toEqual([["stops.0.color", "#fff"], ["stops.0.position", "0"], ["stops.1.color", "#000"], ["stops.1.position", "1"], ["stops.2.color", ""], ["stops.2.position", ""]]);
+    const old = { lineHeight: 1.2, fontSize: "16px", fontFamily: "Inter" };
+    expect(UI.designEditJoin("typography", { fontFamily: "Geist, sans-serif", fontSize: "{space.l}", fontWeight: "", lineHeight: "20px", letterSpacing: "0.02em" }, old)).toEqual({ value: { lineHeight: "20px", fontSize: "{space.l}", fontFamily: "Geist, sans-serif", letterSpacing: "0.02em" } });
+    expect(UI.designEditJoin("typography", { fontFamily: "", fontSize: "big", lineHeight: "1.4" }, old)).toEqual({ bad: ["fontFamily", "fontSize"] });
+    expect(UI.designEditJoin("transition", { duration: "200ms", timingFunction: "ease-out", delay: "" }, undefined)).toEqual({ value: { duration: "200ms", timingFunction: "ease-out" } });
+    expect(UI.designEditJoin("gradient", { "stops.0.color": "#fff", "stops.0.position": "0", "stops.1.color": "{color.ink}", "stops.1.position": "1" })).toEqual({ value: [{ color: "#fff", position: 0 }, { color: "{color.ink}", position: 1 }] });
+    expect(UI.designEditJoin("gradient", { "stops.0.color": "#fff", "stops.0.position": "2", "stops.1.color": "url(x)", "stops.1.position": "1" })).toEqual({ bad: ["stops.0.position", "stops.1.color"] });
+    expect(UI.designEditJoin("gradient", { "stops.0.color": "#fff", "stops.0.position": "0" })).toEqual({ bad: ["stops"] });
+    expect(UI.DESIGN_EDIT_STROKES).toEqual(["solid", "dashed", "dotted", "double", "groove", "ridge", "outset", "inset", "none", "hidden"]);
+  });
+
+  test("the view's system with a composite's change: its CSS with the references resolved; a sub-field's text and mark go with Undo and a revert", () => {
+    const ed: any = edit();
+    const id = UI.designEditAdd(ed, "line.thin", "border", { default: { width: "1px", color: "{color.ink}" } });
+    const p = UI.designEditPreview(st.system, ed);
+    expect([UI.designResolve(p, tok(p, "line.thin"), "default"), UI.designResolve(p, tok(p, "line.thin"), "dark")]).toEqual(["1px solid #111111", "1px solid #f5f5f5"]);
+    UI.designEditPut(ed, `default|${id}`, "border", { width: "2px", color: "{color.ink}" });
+    ed.text.set(`default|${id}#width`, "2px");
+    ed.bad.add(`default|${id}#color`);
+    expect(UI.designEditUndo(ed)).toBe(`default|${id}`);
+    expect([ed.text.size, ed.bad.size]).toEqual([0, 0]);
+    ed.text.set(`default|${id}#width`, "3px");
+    UI.designEditRevert(ed, `default|${id}`);
+    expect([ed.changes, ed.text.size]).toEqual([[], 0]);
+  });
+});
+
 describe("the fragment (app.d/design-system.js): Edit mode", () => {
   test("the save: PUT …/design/system {base, edits}; 409 system_changed rebases, 422 system_invalid shows the problems; the saved state shown", () => {
     const save = fnBody(frag, "dssSave");
@@ -259,6 +319,28 @@ describe("the fragment (app.d/design-system.js): Edit mode", () => {
     expect(form).toContain('const form = el("div", "dse-add");');
     expect(form).toContain('mcpSelect({ key: "dse:add:type", label: "", name: t("design.sys.edit.type"), options: DESIGN_EDIT_TYPES.map((x) => ({ value: x, label: x }))');
     expect(form).toContain("uiCheck(`dse:add:also:${mode}`");
+  });
+
+  test("(Stage 4.6d) a composite's member fields: the value made again from all of them (one change while open), a gradient's stops, a stroke style from the list, the samples per type", () => {
+    const field = fnBody(frag, "dssField");
+    expect(field).toContain("const parts = ed.text.has(key) ? null : dssPartsNow(ed, key, tok.type, now.value);");
+    expect(field).toContain('options: DESIGN_EDIT_STROKES.map((x) => ({ value: x, label: x }))');
+    const apply = fnBody(frag, "dssPartsApply");
+    expect(apply).toContain("designEditJoin(type, Object.fromEntries(parts.map((p) => [p.part, p.text])), designEditValueOf({ state: ed.state, changes: [] }, key).value)");
+    expect(apply).toContain("if (r.value !== undefined) designEditPut(ed, key, type, r.value);");
+    expect(fnBody(frag, "dssPartInput")).toContain("ed.text.set(`${key}#${part}`, s);");
+    const stops = fnBody(frag, "dssStops");
+    expect(stops).toContain("if (add ? n >= 12 : n <= 2) return;");
+    const parts = fnBody(frag, "dssParts");
+    expect(parts).toContain("uiInput({ key: `dse:${k}`, value: p.text, oninput: (s) => dssPartInput(key, tok.type, p.part, s, input), mono: true");
+    expect(parts).toContain('el("span", "dse-part-label", label)');
+    const token = fnBody(frag, "dssToken");
+    for (const s of ['paint(sample, tok.type === "fontWeight" ? "weight" : tok.type === "typography" ? "font" : "family", v.resolved, id)', 'paint(box, tok.type === "border" ? "border" : "stroke", v.resolved, id)'])
+      expect([s, token.includes(s)]).toEqual([s, true]);
+    expect(fnBody(frag, "dssClick")).toContain('else if (act === "dse-stop-add" || act === "dse-stop-remove") dssStops(ed, b.dataset.key, act === "dse-stop-add");');
+    const css = cssSource();
+    for (const s of [".dss-list > .dss-wide{ grid-column:1 / -1; }", ".dse-parts{ flex:1 1 100%; display:grid;", ".dse-parts[data-type=gradient]{ grid-template-columns:minmax(0, 2fr) minmax(0, 1fr); }", ".dss-stroke{ flex:none; width:64px; height:0;"])
+      expect([s, css.includes(s)]).toEqual([s, true]);
   });
 
   test("CSS: the bar stays in sight, a changed row is marked, the fields wrap at 390 px; 44 px targets on touch", () => {

@@ -176,6 +176,18 @@ describe("the design tool over HTTP", () => {
     // a page whose colors are all the system's (here: only the text color, on a transparent ground)
     const all = await call(sid, { action: "save", name: "themed-check", html: page("transparent").replace(".b{border:1px solid #ff0000}", ""), viewports: ["phone"] });
     expect(String(all.output)).toContain("colors: all from the design system (1)");
+    // (Stage 4.6d, D215) the colors inside composites are the system's: a border's color, a gradient's stops (one through
+    // a reference); a gradient the page shows counts its stops
+    const tokensPath = join(P, ".pi", "design", "tokens.json"), kept = readFileSync(tokensPath, "utf8");
+    writeFileSync(tokensPath, JSON.stringify({ color: { $type: "color", text: { $value: "#111111" }, a: { $value: "#00ff00" } }, line: { thin: { $type: "border", $value: { width: "2px", color: "#0000ff" } } }, grad: { brand: { $type: "gradient", $value: [{ color: "{color.a}", position: 0 }, { color: "#ff00ff", position: 1 }] } } }));
+    try {
+      const comp = `<!doctype html><html><head><meta charset="utf-8"><title>T</title><link rel="stylesheet" href="ds/tokens.css"><style>body{margin:0;font:16px sans-serif;color:var(--color-text);background:transparent}.b{border:var(--line-thin)}.g{height:20px;background-image:var(--grad-brand)}.h{height:20px;background-image:linear-gradient(#ff0000, #ff00ff)}</style></head><body><p data-pid="p" class="b">Text</p><div data-pid="g" class="g"></div><div data-pid="h" class="h"></div></body></html>`;
+      const out = String((await call(sid, { action: "save", name: "composite-check", html: comp, viewports: ["phone"] })).output);
+      expect(out).toContain("outside the design system: 1 color");
+      expect(out).toContain('  not a system color: rgb(255, 0, 0) (1×, e.g. div[data-pid="h"] background-image)');
+      expect(out).not.toContain("rgb(0, 0, 255) ("); // (the border's color)
+      expect(out).not.toContain("rgb(255, 0, 255) ("); // (a stop of the system's gradient, shown in both)
+    } finally { writeFileSync(tokensPath, kept); }
     // a page without the system: no such note
     const plain = await call(sid, { action: "check", name: "plans", version: 1, viewports: ["phone"] });
     expect(String(plain.output)).not.toContain("design system");

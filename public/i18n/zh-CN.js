@@ -866,6 +866,26 @@
     "design.sys.edit.usedBy": "{name} 正被 {list} 使用:请先修改它们",
     "design.sys.edit.savedNames": "使用已重命名或已删除令牌变量的页面需要修改",
     "design.sys.err.inUse": "{token} 仍被其他令牌使用",
+    // the composites (Stage 4.6d, D215): the Borders section, a composite's member fields, a gradient's stops
+    "design.sys.borders": "边框",
+    "design.sys.part.width": "宽度",
+    "design.sys.part.style": "样式",
+    "design.sys.part.color": "颜色",
+    "design.sys.part.duration": "时长",
+    "design.sys.part.timingFunction": "缓动",
+    "design.sys.part.delay": "延迟",
+    "design.sys.part.fontFamily": "字体",
+    "design.sys.part.fontSize": "字号",
+    "design.sys.part.fontWeight": "字重",
+    "design.sys.part.lineHeight": "行高",
+    "design.sys.part.letterSpacing": "字间距",
+    "design.sys.part.stopColor": "色标 {n} 颜色",
+    "design.sys.part.stopPosition": "色标 {n} 位置(0–1)",
+    "design.sys.part.optional": "可选",
+    "design.sys.edit.partValue": "{mode} 模式下 {name} 的 {part}",
+    "design.sys.edit.stopAdd": "添加色标",
+    "design.sys.edit.stopRemove": "删除最后一个色标",
+    "design.sys.edit.stroke": "{name} 的线条样式",
 
     // ---- empty
     // empty state

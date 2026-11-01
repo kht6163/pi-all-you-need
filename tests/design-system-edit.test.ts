@@ -33,7 +33,7 @@ const BASE_TEXT = `{
   "font": { "body": { "$type": "fontFamily", "$value": ["Inter", "sans-serif"] }, "bold": { "$type": "fontWeight", "$value": "bold" } },
   "motion": { "ease": { "$type": "cubicBezier", "$value": [0.2, 0, 0, 1] }, "fast": { "$type": "duration", "$value": "120ms" } },
   "shadow": { "card": { "$type": "shadow", "$value": { "color": "{color.gray.900}", "offsetX": "0", "offsetY": "2px", "blur": "8px", "spread": "0" } } },
-  "odd": { "$type": "gradient", "$value": "x" },
+  "odd": { "$type": "spacing", "$value": "x" },
   "loose": { "$value": "{color.gray.50}" }
 }
 `;
@@ -139,7 +139,7 @@ describe("src/design/system-edit.ts", () => {
     expect(why("default", "color.gray", "#000")).toBe("400 bad_system_edit color.gray is not a token of tokens.json");
     expect(why("default", "color.gray.800", "#000")).toBe("400 bad_system_edit color.gray.800 is not a token of tokens.json");
     expect(why("default", "color.gray.900.x", "#000")).toBe("400 bad_system_edit color.gray.900.x is not a token of tokens.json");
-    expect(why("default", "odd", "y")).toBe("400 bad_system_edit odd is a gradient token, not edited here");
+    expect(why("default", "odd", "y")).toBe("400 bad_system_edit odd is a spacing token, not edited here");
     for (const [path, value] of [["color.gray.900", "red;}body{x"], ["color.gray.900", "url(x)"], ["color.gray.900", 5], ["color.gray.900", { hex: "#000", x: 1 }], ["space.s", "8 px"], ["space.s", { value: 8, unit: "px", x: 1 }], ["font.bold", "heavyish"], ["font.bold", 1001], ["motion.ease", [2, 0, 0, 1]], ["motion.fast", "fast"], ["font.body", 'a"b'], ["shadow.card", { color: "#000", offsetX: "0", offsetY: "0", blur: "0", spread: "0", glow: true }], ["shadow.card", "0 0 0 #000"], ["color.gray.900", "{not a ref}"]] as const)
       expect([path, value, why("default", path, value)]).toEqual([path, value, `400 bad_system_edit the value of ${path} is not a ${sys.tokens.find((t) => t.name === path)!.type}`]);
     // (an untyped reference takes its target's type: a color)
@@ -160,6 +160,31 @@ describe("src/design/system-edit.ts", () => {
     const lowSys = await sysOf(low);
     expect(lowSys.errors.map((x) => x.token)).toEqual(["color.text"]);
     expect(newErrors(lowSys, await loadSystem(memoryFs(new Map([...low, ...applySystemEdits(low, lowSys, [{ mode: "default", path: "color.gray.900", value: "#bbbbbb" }])]))))).toEqual([]);
+  });
+
+  test("(Stage 4.6d) a composite's value: replaced whole on one line, the file's other bytes kept; its shape and grammar checked (member references too)", async () => {
+    const text = `{\n  "color": { "$type": "color", "line": { "$value": "#d0d7de" }, "a": { "$value": "#ff0000" } },\n  "size": { "$type": "dimension", "hair": { "$value": "1px" } },\n  "border": { "thin": { "$type": "border", "$value": {\n    "width": "{size.hair}",\n    "color": "{color.line}"\n  } } },\n  "motion": { "fade": { "$type": "transition", "$value": { "duration": "200ms" } } },\n  "grad": { "brand": { "$type": "gradient", "$value": [{ "color": "{color.a}", "position": 0 }, { "color": "#fff", "position": 1 }] } },\n  "type": { "body": { "$type": "typography", "$value": { "fontFamily": "Inter", "fontSize": "16px" } } }\n}\n`;
+    const files = filesOf({ "tokens.json": text });
+    const sys = await sysOf(files);
+    expect(sys.errors).toEqual([]);
+    const out = applySystemEdits(files, sys, [
+      { mode: "default", path: "border.thin", value: { width: "2px", style: "dashed", color: "{color.a}" } },
+      { mode: "default", path: "motion.fade", value: { duration: "150ms", timingFunction: "ease-out", delay: "{motion.none}" } },
+      { mode: "default", path: "grad.brand", value: [{ color: "#000", position: 0 }, { color: "{color.line}", position: 0.5 }, { color: "#fff", position: 1 }] },
+      { mode: "default", path: "type.body", value: { fontFamily: ["Geist", "sans-serif"], fontSize: "{size.hair}", fontWeight: 600, lineHeight: 1.4, letterSpacing: "0.02em" } },
+    ]).get("tokens.json")!;
+    expect(out).toBe(text
+      .replace('{\n    "width": "{size.hair}",\n    "color": "{color.line}"\n  }', '{ "width": "2px", "style": "dashed", "color": "{color.a}" }')
+      .replace('{ "duration": "200ms" }', '{ "duration": "150ms", "timingFunction": "ease-out", "delay": "{motion.none}" }')
+      .replace('[{ "color": "{color.a}", "position": 0 }, { "color": "#fff", "position": 1 }]', '[{ "color": "#000", "position": 0 }, { "color": "{color.line}", "position": 0.5 }, { "color": "#fff", "position": 1 }]')
+      .replace('{ "fontFamily": "Inter", "fontSize": "16px" }', '{ "fontFamily": ["Geist", "sans-serif"], "fontSize": "{size.hair}", "fontWeight": 600, "lineHeight": 1.4, "letterSpacing": "0.02em" }'));
+    // (a reference to nothing inside a composite: the new error says so)
+    expect(newErrors(sys, await loadSystem(memoryFs(new Map([["tokens.json", out]])))).map((x) => [x.token, x.message])).toEqual([["motion.fade", "refers to motion.none, which is not a token"]]);
+    const why = (path: string, value: unknown) => { try { applySystemEdits(files, sys, [{ mode: "default", path, value }]); return "applied"; } catch (e) { return e instanceof SystemEditError ? `${e.status} ${e.code}` : String(e); } };
+    for (const [path, value] of [["border.thin", { width: "1px", color: "#000", radius: "1px" }], ["border.thin", "1px solid #000"], ["border.thin", { width: "1px", color: 5 }], ["motion.fade", { duration: "fast" }], ["motion.fade", { duration: "1s", timingFunction: [1, 2] }],
+      ["grad.brand", [{ color: "#000", position: "0" }, { color: "#fff", position: 1 }]], ["grad.brand", [{ color: "#000", position: 0 }]], ["grad.brand", "linear-gradient(var(--x), red)"], ["type.body", { fontFamily: "Inter" }], ["type.body", { fontFamily: "Inter", fontSize: "16px", lineHeight: true }]] as const)
+      expect([path, value, why(path, value)]).toEqual([path, value, "400 bad_system_edit"]);
+    expect(why("grad.brand", "linear-gradient(45deg, #fff 0%, oklch(0.5 0.1 200) 100%)")).toBe("applied");
   });
 
   // ---- Stage 4.6c (D214): ops

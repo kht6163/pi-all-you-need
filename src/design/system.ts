@@ -11,10 +11,28 @@
 // Contrast pairs: a color token's `$extensions.piayn.contrast` (or pi-pocket's `$extensions["com.pi-pocket"].contrast`)
 // `{ "on": "{color.bg.surface}", "min": 4.5, "exempt"?: "disabled" | "decorative" }`, checked in every mode.
 //
-// Types compiled: color, dimension, number, fontFamily, fontWeight, duration, cubicBezier, shadow; any other $type is a
-// warning and left out. Every value that reaches the CSS passes a closed grammar per type (cssSafe and the type's
-// pattern): no `;{}<>\@`, comments, quotes outside a font name, or url() / image-set() and other functions that load
-// anything, so a token file cannot break out of its declaration or make a design fetch an address.
+// Types compiled: color, dimension, number, fontFamily, fontWeight, duration, cubicBezier, shadow, and (Stage 4.6d, D215)
+// DTCG's other types strokeStyle, border, transition, gradient, typography; any other $type is a warning and left out.
+// Every value that reaches the CSS passes a closed grammar per type (cssSafe and the type's pattern): no `;{}<>\@`,
+// comments, quotes outside a font name, or url() / image-set() and other functions that load anything, so a token file
+// cannot break out of its declaration or make a design fetch an address.
+//
+// Composites (Stage 4.6d, D215; after pi-pocket (MIT) 0.28.0-beta.3 src/server/design/tokens-values.ts): each member is
+// a value of its own type or a reference {a.b} to a token of that type (a reference to another type is an error), and
+// the token's variable holds the CSS shorthand the members make, ready for the property it names:
+//  - shadow: {color, offsetX, offsetY, blur, spread, inset?} or a list of layers -> box-shadow's value;
+//  - strokeStyle: solid | dashed | dotted | double | groove | ridge | outset | inset | none | hidden, or {dashArray,
+//    lineCap} (CSS has no dash pattern: dashed) -> border-style's value;
+//  - border: {width, style?: a strokeStyle (default solid), color} -> `border: var(--x)` ("1px solid #d0d7de");
+//  - transition: {duration, timingFunction?: a cubicBezier (default ease), delay?} -> "200ms ease-out 0ms", for
+//    `transition: opacity var(--x)`;
+//  - gradient: 2-12 stops [{color, position 0-1}] -> "linear-gradient(to right, #fff 0%, #000 100%)", or the CSS text
+//    of a linear / radial / conic gradient (repeating- too) whose functions are color functions only;
+//  - typography: {fontFamily, fontSize, fontWeight?, lineHeight?: a number or a dimension, letterSpacing?} -> the `font`
+//    shorthand ("600 16px/1.5 \"Inter\", sans-serif"), and, as pi-pocket's, a variable per member beside it
+//    (--x-font-family, --x-font-size, --x-font-weight, --x-line-height, --x-letter-spacing: the ones it has; one that is
+//    another token's variable is left out with a warning) — `font` does not set letter-spacing.
+// The other composites have no member variables (pi-pocket's are for editors; a page uses the shorthand).
 //
 // The compiled CSS: `:root { --<path joined by -> : value }`, then `[data-theme="<mode>"]` per mode (the tokens it changes
 // and the ones that refer to them), and for a mode named dark `@media (prefers-color-scheme: dark) { :root:not([data-
@@ -31,13 +49,14 @@ const MAX_CHAIN = 32;
 const MAX_ISSUES = 100;
 export const MODE = /^[a-z0-9][a-z0-9-]{0,31}$/;
 export const SEGMENT = /^[A-Za-z0-9_-]{1,64}$/;
-export const TOKEN_TYPES = ["color", "dimension", "number", "fontFamily", "fontWeight", "duration", "cubicBezier", "shadow"] as const;
+export const TOKEN_TYPES = ["color", "dimension", "number", "fontFamily", "fontWeight", "duration", "cubicBezier", "shadow", "strokeStyle", "border", "transition", "gradient", "typography"] as const;
 export type TokenType = (typeof TOKEN_TYPES)[number];
 
 /** Reads the system's files: `read(name)` a file of SYSTEM_DIR (undefined: none), `list()` its file names. */
 export type SystemFs = { read(name: string): Promise<string | undefined>; list(): Promise<string[] | undefined> };
 export type Issue = { file: string; token?: string; message: string };
-export type ModeValue = { css: string; alias?: string; rgba?: [number, number, number, number]; refs?: string[] };
+/** A token's value in a mode: its CSS, the token it is an alias of, its color, the tokens a composite refers to, a typography's member CSS by property (Stage 4.6d). */
+export type ModeValue = { css: string; alias?: string; rgba?: [number, number, number, number]; refs?: string[]; parts?: Record<string, string> };
 export type Contrast = { on: string; min: number; exempt?: "disabled" | "decorative"; ratios: Record<string, number | null> };
 export type Token = { name: string; path: string[]; type: TokenType; cssVar: string; description?: string; modes: Record<string, ModeValue>; contrast?: Contrast };
 export type DesignSystem = {
@@ -73,10 +92,22 @@ const FONT_NAME = /^[A-Za-z0-9 _.-]{1,60}$/;
 
 const dimObj = (v: any, units: RegExp): string | undefined =>
   isObj(v) && typeof v.value === "number" && Number.isFinite(v.value) && typeof v.unit === "string" && units.test(v.unit) ? `${v.value}${v.unit}` : undefined;
+const BORDER_STYLES = new Set(["solid", "dashed", "dotted", "double", "groove", "ridge", "outset", "inset", "none", "hidden"]);
+/** A gradient's CSS text: its function, then plain characters and color functions only (no var(), url(), calc()). */
+const GRADIENT = /^(?:repeating-)?(?:linear|radial|conic)-gradient\((?:[A-Za-z0-9 .,%#/+-]|(?<![A-Za-z0-9-])(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\([A-Za-z0-9 .,%/+-]{1,120}\))+\)$/i;
+const only = (v: Record<string, unknown>, keys: readonly string[]) => Object.keys(v).every((k) => keys.includes(k));
+/** A reference inside a composite, as CSS: `name` a token of one of `types` (undefined: refused, the caller says why). */
+type RefCss = (name: string, types: readonly TokenType[]) => string | undefined;
 
-/** A literal value of `type` as CSS, or an error message. References are handled by the caller. */
-function literalCss(type: TokenType, v: unknown, ref: (r: string) => string | undefined): { css: string } | { error: string } {
+/** A literal value of `type` as CSS (a typography's member CSS too), or an error message. A whole-value reference is the caller's; one inside a composite goes to `ref`. */
+function literalCss(type: TokenType, v: unknown, ref: RefCss): { css: string; parts?: Record<string, string> } | { error: string } {
   const bad = (what: string) => ({ error: `${what} (got ${clip(JSON.stringify(v) ?? String(v), 50)})` });
+  // a composite's member: a reference to a token of one of `types`, or a literal of the first of them that takes it
+  const member = (types: readonly TokenType[], x: unknown): string | undefined => {
+    if (typeof x === "string" && REF.test(x)) return ref(REF.exec(x)![1]!, types);
+    for (const t of types) { const r = literalCss(t, x, ref); if ("css" in r) return r.css; }
+    return undefined;
+  };
   switch (type) {
     case "color": {
       if (isObj(v) && typeof v.hex === "string") v = v.hex;
@@ -124,17 +155,57 @@ function literalCss(type: TokenType, v: unknown, ref: (r: string) => string | un
       const out: string[] = [];
       for (const l of layers) {
         if (!isObj(l)) return bad("a shadow layer is { color, offsetX, offsetY, blur, spread, inset? }");
-        const part = (t: TokenType, x: unknown, dflt?: string): string | undefined => {
-          if (x === undefined && dflt !== undefined) return dflt;
-          if (typeof x === "string" && REF.test(x)) return ref(REF.exec(x)![1]!);
-          const r = literalCss(t, x, ref);
-          return "css" in r ? r.css : undefined;
-        };
+        const part = (t: TokenType, x: unknown, dflt?: string): string | undefined => (x === undefined && dflt !== undefined ? dflt : member([t], x));
         const bits = [part("dimension", l.offsetX, "0"), part("dimension", l.offsetY, "0"), part("dimension", l.blur, "0"), part("dimension", l.spread, "0"), part("color", l.color)];
         if (bits.some((b) => b === undefined)) return bad("a shadow layer's offsetX, offsetY, blur and spread are dimensions and color a color (or references)");
         out.push(`${l.inset === true ? "inset " : ""}${bits.join(" ")}`);
       }
       return { css: out.join(", ") };
+    }
+    // ---- Stage 4.6d (D215): DTCG's other types (see the head comment)
+    case "strokeStyle": {
+      if (typeof v === "string" && BORDER_STYLES.has(v.trim().toLowerCase())) return { css: v.trim().toLowerCase() };
+      // (CSS borders have no dash pattern: dashed is the nearest)
+      if (isObj(v) && only(v, ["dashArray", "lineCap"]) && Array.isArray(v.dashArray) && v.dashArray.length >= 1 && v.dashArray.length <= 8 && v.dashArray.every((x) => member(["dimension"], x) !== undefined) && ["round", "butt", "square"].includes(String(v.lineCap))) return { css: "dashed" };
+      return bad(`a strokeStyle is ${[...BORDER_STYLES].join(", ")}, or { "dashArray": [dimensions], "lineCap": "round" | "butt" | "square" }`);
+    }
+    case "border": {
+      if (!isObj(v) || !only(v, ["color", "width", "style"])) return bad('a border is { "width", "style"?, "color" }');
+      const w = member(["dimension"], v.width), s = v.style === undefined ? "solid" : member(["strokeStyle"], v.style), c = member(["color"], v.color);
+      if (w === undefined || s === undefined || c === undefined) return bad("a border's width is a dimension, its style a strokeStyle and its color a color (or references to such tokens)");
+      return { css: `${w} ${s} ${c}` };
+    }
+    case "transition": {
+      if (!isObj(v) || !only(v, ["duration", "timingFunction", "delay"])) return bad('a transition is { "duration", "timingFunction"?, "delay"? }');
+      const d = member(["duration"], v.duration), e = v.timingFunction === undefined ? "ease" : member(["cubicBezier"], v.timingFunction), l = v.delay === undefined ? "" : member(["duration"], v.delay);
+      if (d === undefined || e === undefined || l === undefined) return bad("a transition's duration and delay are durations and its timingFunction a cubicBezier (or references to such tokens)");
+      return { css: `${d} ${e}${l ? ` ${l}` : ""}` };
+    }
+    case "gradient": {
+      if (typeof v === "string") {
+        const s = v.trim();
+        if (s.length <= 300 && GRADIENT.test(s) && cssSafe(s) && !/(?:^|[^a-z0-9-])var\s*\(/i.test(s)) return { css: s };
+        return bad("a gradient's CSS is linear-gradient(…), radial-gradient(…) or conic-gradient(…) (repeating- too) with color functions only");
+      }
+      if (!Array.isArray(v) || v.length < 2 || v.length > 12) return bad('a gradient is 2 to 12 stops [{ "color", "position": 0 to 1 }]');
+      const stops: string[] = [];
+      for (const s of v) {
+        const c = isObj(s) && only(s, ["color", "position"]) ? member(["color"], s.color) : undefined;
+        const at = isObj(s) ? s.position : undefined;
+        if (c === undefined || typeof at !== "number" || !(at >= 0 && at <= 1)) return bad("a gradient stop is { \"color\": a color or a reference, \"position\": a number from 0 to 1 }");
+        stops.push(`${c} ${Number((at * 100).toFixed(2))}%`);
+      }
+      return { css: `linear-gradient(to right, ${stops.join(", ")})` };
+    }
+    case "typography": {
+      if (!isObj(v) || !only(v, ["fontFamily", "fontSize", "fontWeight", "lineHeight", "letterSpacing"])) return bad('a typography token is { "fontFamily", "fontSize", "fontWeight"?, "lineHeight"?, "letterSpacing"? }');
+      const f = member(["fontFamily"], v.fontFamily), s = member(["dimension"], v.fontSize);
+      const w = v.fontWeight === undefined ? "" : member(["fontWeight"], v.fontWeight);
+      const lh = v.lineHeight === undefined ? "" : member(["number", "dimension"], v.lineHeight);
+      const ls = v.letterSpacing === undefined ? "" : member(["dimension"], v.letterSpacing);
+      if (f === undefined || s === undefined || w === undefined || lh === undefined || ls === undefined) return bad("a typography's fontFamily is a font family, fontSize and letterSpacing dimensions, fontWeight a font weight and lineHeight a number or a dimension (or references to such tokens)");
+      const parts: Record<string, string> = { "font-family": f, "font-size": s, ...(w ? { "font-weight": w } : {}), ...(lh ? { "line-height": lh } : {}), ...(ls ? { "letter-spacing": ls } : {}) };
+      return { css: `${w ? `${w} ` : ""}${s}${lh ? `/${lh}` : ""} ${f}`, parts };
     }
   }
 }
@@ -142,7 +213,7 @@ function literalCss(type: TokenType, v: unknown, ref: (r: string) => string | un
 /** A literal `$value` of `type` as its CSS, or undefined when the type's grammar refuses it (references refused too). */
 export function tokenCss(type: TokenType, v: unknown): string | undefined {
   const r = literalCss(type, v, () => undefined);
-  return "css" in r && cssSafe(r.css) ? r.css : undefined;
+  return "css" in r && cssSafe(r.css) && Object.values(r.parts ?? {}).every(cssSafe) ? r.css : undefined;
 }
 /**
  * A `$value` of `type` as its CSS for an edit (Stage 4.5d, D211, src/design/system-edit.ts): a reference `{a.b}` (the
@@ -154,7 +225,7 @@ export function valueCss(type: TokenType, v: unknown): string | undefined {
   const varOf = (name: string) => `var(--${name.split(".").join("-")})`;
   if (typeof v === "string" && REF.test(v)) return varOf(REF.exec(v)![1]!);
   const r = literalCss(type, v, varOf);
-  return "css" in r && cssSafe(r.css) ? r.css : undefined;
+  return "css" in r && cssSafe(r.css) && Object.values(r.parts ?? {}).every(cssSafe) ? r.css : undefined;
 }
 
 // ---- colors (contrast) ---------------------------------------------------------------------------------------------------
@@ -296,22 +367,27 @@ export async function loadSystem(fs: SystemFs): Promise<DesignSystem | undefined
       if (typeOf(to) !== type) return { error: `refers to ${to}, a ${typeOf(to) ?? "token without a type"}, not a ${type}` };
       const t = valueIn(to, mode, [...chain, name]);
       if ("error" in t) return t;
-      return { css: `var(${cssVar(to)})`, alias: to, ...(t.rgba ? { rgba: t.rgba } : {}) };
+      // (an alias of a typography: its member variables are the target's)
+      const parts = t.parts ? Object.fromEntries(Object.keys(t.parts).map((p) => [p, `var(${cssVar(to)}-${p})`])) : undefined;
+      return { css: `var(${cssVar(to)})`, alias: to, ...(t.rgba ? { rgba: t.rgba } : {}), ...(parts ? { parts } : {}) };
     }
     let err: string | undefined;
     const refs: string[] = [];
-    const lit = literalCss(type, raw, (to) => {
-      if (!typed.has(to) || chain.includes(to)) { err = `refers to ${clip(to)}, which is not a token`; return undefined; }
+    // (Stage 4.6d) a reference inside a composite: to a token of the member's type
+    const lit = literalCss(type, raw, (to, types) => {
+      if (!typed.has(to) || chain.includes(to)) { err ??= `refers to ${clip(to)}, which is not a token`; return undefined; }
+      const tt = typeOf(to);
+      if (!tt || !types.includes(tt)) { err ??= `refers to ${clip(to)}, a ${tt ?? "token without a type"}, not a ${types.join(" or ")}`; return undefined; }
       const t = valueIn(to, mode, [...chain, name]);
-      if ("error" in t) { err = t.error; return undefined; }
+      if ("error" in t) { err ??= t.error; return undefined; }
       refs.push(to);
       return `var(${cssVar(to)})`;
     });
     if (err) return { error: err };
     if ("error" in lit) return lit;
-    if (!cssSafe(lit.css)) return { error: "a value that cannot go into CSS" };
+    if (!cssSafe(lit.css) || !Object.values(lit.parts ?? {}).every(cssSafe)) return { error: "a value that cannot go into CSS" };
     const rgba = type === "color" ? parseColor(lit.css) : undefined;
-    return { css: lit.css, ...(rgba ? { rgba } : {}), ...(refs.length ? { refs } : {}) };
+    return { css: lit.css, ...(rgba ? { rgba } : {}), ...(refs.length ? { refs: [...new Set(refs)] } : {}), ...(lit.parts ? { parts: lit.parts } : {}) };
   };
   for (const r of typed.values()) {
     const type = typeOf(r.name);
@@ -333,6 +409,14 @@ export async function loadSystem(fs: SystemFs): Promise<DesignSystem | undefined
     for (let i = tokens.length - 1; i >= 0; i--) {
       if (Object.values(tokens[i]!.modes).some((v) => uses(v).some((n) => bad.has(n)))) { bad.add(tokens[i]!.name); tokens.splice(i, 1); changed = true; }
     }
+  }
+
+  // (Stage 4.6d) a typography's member variable that is another token's variable is left out
+  const vars = new Set(tokens.map((t) => t.cssVar));
+  for (const t of tokens) {
+    const clash = new Set<string>();
+    for (const v of Object.values(t.modes)) for (const p of Object.keys(v.parts ?? {})) if (vars.has(`${t.cssVar}-${p}`)) { clash.add(`${t.cssVar}-${p}`); delete v.parts![p]; }
+    if (clash.size) warnings.push({ file: "tokens.json", token: t.name, message: `its member variable ${[...clash].join(", ")} is also a token's variable: left out` });
   }
 
   // contrast pairs
@@ -370,11 +454,14 @@ const uses = (v: ModeValue): string[] => (v.alias ? [v.alias] : v.refs ?? []);
 
 /** The CSS (see the head comment). */
 export function compileCss(modes: readonly string[], tokens: readonly Token[]): string {
-  const decls = (list: readonly Token[], mode: string) => list.map((t) => `  ${t.cssVar}: ${t.modes[mode]!.css};`).join("\n");
+  // (a typography's member variables after its own, Stage 4.6d)
+  const decl = (t: Token, mode: string) => { const v = t.modes[mode]!; return [`  ${t.cssVar}: ${v.css};`, ...Object.entries(v.parts ?? {}).map(([p, css]) => `  ${t.cssVar}-${p}: ${css};`)]; };
+  const decls = (list: readonly Token[], mode: string) => list.flatMap((t) => decl(t, mode)).join("\n");
+  const same = (a: ModeValue, b: ModeValue) => a.css === b.css && JSON.stringify(a.parts ?? {}) === JSON.stringify(b.parts ?? {});
   const out = [`/* piayn design system: ${SYSTEM_DIR}/ (generated) */`, `:root {\n${decls(tokens, "default")}\n}`];
   for (const mode of modes.slice(1)) {
     // the tokens the mode changes, and every token that refers to one of them (declared again in the mode's scope)
-    const changed = new Set(tokens.filter((t) => t.modes[mode]!.css !== t.modes.default!.css).map((t) => t.name));
+    const changed = new Set(tokens.filter((t) => !same(t.modes[mode]!, t.modes.default!)).map((t) => t.name));
     for (let more = true; more;) {
       more = false;
       for (const t of tokens) if (!changed.has(t.name) && Object.values(t.modes).some((v) => uses(v).some((n) => changed.has(n)))) { changed.add(t.name); more = true; }
@@ -398,6 +485,10 @@ export function systemSummary(s: DesignSystem, max = 120): string {
   if (s.errors.length) lines.push(`Errors (${s.errors.length}; those tokens are left out of the CSS):`, ...s.errors.slice(0, 30).map((e) => `- ${e.file}${e.token ? ` ${e.token}` : ""}: ${e.message}`));
   if (s.warnings.length) lines.push(`Warnings (${s.warnings.length}):`, ...s.warnings.slice(0, 20).map((e) => `- ${e.file}${e.token ? ` ${e.token}` : ""}: ${e.message}`));
   lines.push("Use it: put <link rel=\"stylesheet\" href=\"ds/tokens.css\"> in the page's <head> (the save puts the CSS in) and use the variables, e.g. var(--color-bg-surface); switch a mode with data-theme=\"<mode>\" on <html>.");
+  // (Stage 4.6d) what a composite's variable is for
+  const kinds = new Set(s.tokens.map((t) => t.type));
+  if (["border", "transition", "gradient", "typography", "strokeStyle"].some((k) => kinds.has(k as TokenType)))
+    lines.push("Composite variables hold the CSS shorthand: border: var(--border-x); transition: opacity var(--motion-x); background-image: var(--gradient-x); font: var(--type-x) (a typography token also has --type-x-font-size, -line-height, -letter-spacing, … per part: font does not set letter-spacing); border-style: var(--stroke-x).");
   lines.push(`Variables${s.tokens.length > max ? ` (the first ${max})` : ""}:`);
   for (const t of s.tokens.slice(0, max)) {
     const v = t.modes.default!;

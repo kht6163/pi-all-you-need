@@ -865,6 +865,26 @@
     "design.sys.edit.usedBy": "{name} は {list} で使われています: 先にそちらを変えてください",
     "design.sys.edit.savedNames": "名前を変えたトークンや削除したトークンの変数を使うページは直す必要があります",
     "design.sys.err.inUse": "{token} はまだほかのトークンが使っています",
+    // the composites (Stage 4.6d, D215): the Borders section, a composite's member fields, a gradient's stops
+    "design.sys.borders": "ボーダー",
+    "design.sys.part.width": "幅",
+    "design.sys.part.style": "スタイル",
+    "design.sys.part.color": "色",
+    "design.sys.part.duration": "時間",
+    "design.sys.part.timingFunction": "タイミング",
+    "design.sys.part.delay": "遅延",
+    "design.sys.part.fontFamily": "フォント",
+    "design.sys.part.fontSize": "サイズ",
+    "design.sys.part.fontWeight": "太さ",
+    "design.sys.part.lineHeight": "行の高さ",
+    "design.sys.part.letterSpacing": "字間",
+    "design.sys.part.stopColor": "ストップ {n} の色",
+    "design.sys.part.stopPosition": "ストップ {n} の位置 (0–1)",
+    "design.sys.part.optional": "省略可",
+    "design.sys.edit.partValue": "モード {mode} の {name} の {part}",
+    "design.sys.edit.stopAdd": "ストップを追加",
+    "design.sys.edit.stopRemove": "最後のストップを削除",
+    "design.sys.edit.stroke": "{name} の線のスタイル",
 
     // ---- empty
     // empty state

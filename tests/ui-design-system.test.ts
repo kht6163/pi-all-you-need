@@ -34,7 +34,7 @@ const FILES: Record<string, string> = {
     ratio: { $type: "number", $value: 1.5 },
     shadow: { card: { $type: "shadow", $value: { color: "{color.ink}", offsetX: "0", offsetY: "2px", blur: "8px", spread: "0" } } },
     motion: { fast: { $type: "duration", $value: "120ms" }, ease: { $type: "cubicBezier", $value: [0.2, 0, 0, 1] } },
-    odd: { $type: "gradient", $value: "x" },
+    odd: { $type: "spacing", $value: "x" },
   }),
   "tokens.dark.json": JSON.stringify({ color: { ink: { $value: "#f5f5f5" }, paper: { $value: "#121212" } } }),
   "guidelines.md": "# Rules\n<b>not markup</b>",
@@ -52,6 +52,7 @@ describe("lib.d/design-system.js", () => {
       ["colors", ["color.ink", "color.paper", "color.text", "color.muted", "color.brand"]],
       ["type", ["font.body", "font.bold"]],
       ["space", ["space.s", "space.l", "space.pct", "ratio"]],
+      ["borders", []],
       ["shadows", ["shadow.card"]],
       ["motion", ["motion.fast", "motion.ease"]],
     ]);
@@ -137,10 +138,41 @@ describe("lib.d/design-system.js", () => {
       for (const m of sys.modes) expect([t.name, m, UI.designCssValueOk(t.type, UI.designResolve(sys, t, m))]).toEqual([t.name, m, true]);
   });
 
+  test("(Stage 4.6d) composites: their sections, the client's patterns (the server's CSS of each passes; break-outs and loads do not), their samples' rules", async () => {
+    const files: Record<string, unknown> = {
+      "tokens.json": {
+        color: { $type: "color", a: { $value: "#ff0000" }, b: { $value: "rgb(0 0 255 / 0.5)" } },
+        font: { sans: { $type: "fontFamily", $value: ["Inter", "sans-serif"] } },
+        stroke: { dash: { $type: "strokeStyle", $value: "dashed" } },
+        border: { thin: { $type: "border", $value: { width: "1px", style: "{stroke.dash}", color: "{color.a}" } } },
+        motion: { fade: { $type: "transition", $value: { duration: "200ms", timingFunction: [0.2, 0, 0, 1], delay: "50ms" } } },
+        grad: { brand: { $type: "gradient", $value: [{ color: "{color.a}", position: 0 }, { color: "{color.b}", position: 1 }] }, css: { $type: "gradient", $value: "conic-gradient(from 90deg, oklch(0.6 0.2 250) 0%, #fff 100%)" } },
+        type: { body: { $type: "typography", $value: { fontFamily: "{font.sans}", fontSize: "16px", fontWeight: "bold", lineHeight: 1.5 } } },
+      },
+    };
+    const s = (await loadSystem({ read: async (n) => (n in files ? JSON.stringify(files[n]) : undefined), list: async () => Object.keys(files) }))!;
+    expect(s.errors).toEqual([]);
+    expect(UI.designSystemGroups(s).map((x: any) => [x.key, x.tokens.map((t: any) => t.name)])).toEqual([
+      ["colors", ["color.a", "color.b", "grad.brand", "grad.css"]], ["type", ["font.sans", "type.body"]], ["space", []], ["borders", ["stroke.dash", "border.thin"]], ["shadows", []], ["motion", ["motion.fade"]],
+    ]);
+    const res = (n: string) => UI.designResolve(s, s.tokens.find((t) => t.name === n), "default");
+    expect([res("border.thin"), res("grad.brand"), res("type.body"), res("motion.fade")]).toEqual(["1px dashed #ff0000", "linear-gradient(to right, #ff0000 0%, rgb(0 0 255 / 0.5) 100%)", '700 16px/1.5 "Inter", sans-serif', "200ms cubic-bezier(0.2, 0, 0, 1) 50ms"]);
+    for (const t of s.tokens) expect([t.name, UI.designCssValueOk(t.type, res(t.name))]).toEqual([t.name, true]);
+    for (const [type, v] of [["border", "1px solid red; color: blue"], ["border", "1px wavy red"], ["border", "1px solid url(x)"], ["transition", "200ms ease 1px"], ["transition", "fast ease"], ["gradient", "linear-gradient(url(x), red)"], ["gradient", "linear-gradient(var(--a), red)"],
+      ["gradient", "linear-gradient(calc(1px), red)"], ["gradient", "element(#x)"], ["typography", '700 16px "In"ter"'], ["typography", "16px"], ["typography", '16px "Inter"; color: red'], ["strokeStyle", "wavy"], ["strokeStyle", "dashed;"]] as const)
+      expect([type, v, UI.designCssValueOk(type, v)]).toEqual([type, v, false]);
+    expect(UI.designSystemSheet([{ i: 0, kind: "gradient", css: res("grad.brand") }, { i: 1, kind: "font", css: res("type.body") }, { i: 2, kind: "border", css: res("border.thin") }, { i: 3, kind: "stroke", css: "dashed" }, { i: 4, kind: "border", css: "1px solid red}x{" }, { i: 5, kind: "font", css: "16px x;" }])).toBe([
+      '.dss-p[data-dss-i="0"]{background-image:linear-gradient(to right, #ff0000 0%, rgb(0 0 255 / 0.5) 100%)}',
+      '.dss-p[data-dss-i="1"]{font:700 16px/1.5 "Inter", sans-serif}',
+      '.dss-p[data-dss-i="2"]{border:1px dashed #ff0000}',
+      '.dss-p[data-dss-i="3"]{border-style:dashed}',
+    ].join("\n"));
+  });
+
   test("the problems' lines and the picker's row", () => {
     expect(UI.designIssueText({ file: "tokens.json", token: "odd", message: "left out" })).toBe("tokens.json odd: left out");
     expect(UI.designIssueText({ file: "tokens.dark.json", message: "not JSON" })).toBe("tokens.dark.json: not JSON");
-    expect(sys.warnings.map(UI.designIssueText)).toContain("tokens.json odd: $type gradient is not compiled here: left out");
+    expect(sys.warnings.map(UI.designIssueText)).toContain("tokens.json odd: $type spacing is not compiled here: left out");
     withLocale("en", () => expect(UI.designSystemOption(sys)).toEqual({ value: "@system", label: "Design system", hint: `.pi/design · ${sys.tokens.length} tokens`, icon: "sparkle" }));
     expect(UI.DESIGN_SYSTEM_ROW).toBe("@system");
     expect(/^[ha]-/.test(UI.DESIGN_SYSTEM_ROW)).toBe(false); // (never a design id)
@@ -174,7 +206,7 @@ describe("the fragment (app.d/design-system.js) and its wiring", () => {
     expect(view).toContain('el("pre", "dss-guide", from.guidelines)');
     expect(view).toContain("dssPaint(rows);");
     // the token's strings go through el(tag, cls, text) (textContent) only
-    for (const s of ['el("code", "dss-var", tok.cssVar)', 'el("div", "dss-desc", tok.description)', 'paint(color, "swatch", v.resolved, id)', 'paint(bar, "bar", v.resolved, id)', 'paint(card, "shadow", v.resolved, id)'])
+    for (const s of ['el("code", "dss-var", tok.cssVar)', 'el("div", "dss-desc", tok.description)', 'paint(color, tok.type === "gradient" ? "gradient" : "swatch", v.resolved, id)', 'paint(bar, "bar", v.resolved, id)', 'paint(card, "shadow", v.resolved, id)'])
       expect([s, token.includes(s)]).toEqual([s, true]);
     for (const s of ['el("span", "dss-res", v.resolved)', 'el("span", "dss-v", v.alias ? t("design.sys.alias", { name: v.alias }) : v.css)', 'const b = el("span", "dss-badge", badge.text);'])
       expect([s, values.includes(s)]).toEqual([s, true]);

@@ -88,7 +88,7 @@ describe("collecting and inferring", () => {
       ["font-weight-bold", "700", { type: "fontWeight", value: 700 }], ["font-sans", "'Inter', system-ui, sans-serif", { type: "fontFamily", value: ["Inter", "system-ui", "sans-serif"] }],
       ["fast", "150ms", { type: "duration", value: "150ms" }], ["ease-out", "cubic-bezier(0.2, 0, 0, 1)", { type: "cubicBezier", value: [0.2, 0, 0, 1] }],
       ["shadow-md", "0 1px 2px rgba(0,0,0,.1), inset 0 0 0 1px #fff", { type: "shadow", value: [{ color: "rgba(0,0,0,.1)", offsetX: "0", offsetY: "1px", blur: "2px", spread: "0" }, { color: "#fff", offsetX: "0", offsetY: "0", blur: "0", spread: "1px", inset: true }] }],
-      ["gutter", "calc(1rem + 2px)", undefined], ["hero", "linear-gradient(red, blue)", undefined], ["bg", "url(x.png)", undefined],
+      ["gutter", "calc(1rem + 2px)", undefined], ["hero", "linear-gradient(red, blue)", { type: "gradient", value: "linear-gradient(red, blue)" }], ["hero-2", "linear-gradient(var(--a), blue)", undefined], // (Stage 4.6d) ["bg", "url(x.png)", undefined],
       ["solid", "solid", undefined], ["font-x", "a;b", undefined],
     ];
     for (const [name, value, want] of cases) expect([name, inferType(name, value)]).toEqual([name, want as any]);

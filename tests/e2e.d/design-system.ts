@@ -11,6 +11,9 @@
 // Stage 4.6c (D214): a folder without a system shows the way to one (Ask Pi to scan puts the request in the composer,
 // not sent); Edit adds a token with a dark value of its own, renames one (Enter), refuses to remove one others refer
 // to (saying which), removes another (struck until saved; Undo brings it back), and Save writes it all; 390 px.
+// Stage 4.6d (D215): composites — a Borders section (a border's box, a stroke style's line), a gradient's swatch and a
+// typography's sample drawn by the sheet; their member fields (a border's width, a gradient's stop and a stop added, a
+// typography's letter spacing, an invalid delay blocking Save), a border token added with its CSS-like text; Save.
 import { expect } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -36,7 +39,7 @@ const TOKENS = {
   space: { $type: "dimension", s: { $value: "8px" }, l: { $value: "2rem" } },
   shadow: { card: { $type: "shadow", $value: { color: "{color.ink}", offsetX: "0", offsetY: "2px", blur: "8px", spread: "0" } } },
   motion: { fast: { $type: "duration", $value: "120ms" } },
-  odd: { $type: "gradient", $value: "x" },
+  odd: { $type: "spacing", $value: "x" },
 };
 const DARK = { color: { ink: { $value: "#f5f5f5" }, paper: { $value: "#121212" } } };
 const GUIDE = "# Rules\n<b>plain text</b>";
@@ -79,7 +82,7 @@ export default [
         // in the board's place: no frame, no panel, no size seg
         expect(await page.eval(`[!!document.querySelector('#design [data-ui-key^="dsn-size:"]'), getComputedStyle(document.querySelector("#design .dsn-side")).display, document.querySelector('#design [data-ui-key="dsn-pick"] .smc-select-value').textContent]`))
           .toEqual([false, "none", "디자인 시스템"]);
-        // the sections with their counts (Problems: the gradient token left out is a warning)
+        // the sections with their counts (Problems: the token of a type not compiled, left out, is a warning)
         expect(await page.eval(`[...document.querySelectorAll("#dss .dss-sec")].map((s) => s.dataset.sec + ":" + (s.querySelector(".dss-n") ? s.querySelector(".dss-n").textContent : ""))`))
           .toEqual(["colors:4", "type:2", "space:2", "shadows:1", "motion:1", "problems:1", "guidelines:"]);
         // the swatches: colored by the view's sheet (the CSP lets it through); the alias and the badge
@@ -90,7 +93,7 @@ export default [
           .toEqual(["700", true, 32]);
         // the guidelines as text, not markup; the problem's line
         expect(await page.eval(`[document.querySelector("#dss .dss-guide").textContent, !!document.querySelector("#dss .dss-guide b"), document.querySelector("#dss .dss-issue.warning span").textContent]`))
-          .toEqual([GUIDE, false, "tokens.json odd: $type gradient is not compiled here: left out"]);
+          .toEqual([GUIDE, false, "tokens.json odd: $type spacing is not compiled here: left out"]);
         expect(await page.eval(`document.querySelectorAll("#dss .dss-same").length`)).toBe(0);
         // the mode seg: dark
         await page.eval(`document.querySelector('#dss [data-ui-key="dss-mode:dark"]').click()`);
@@ -307,6 +310,86 @@ export default [
         expect(page.errors).toEqual([]);
       } finally {
         await page.send("Emulation.clearDeviceMetricsOverride", {});
+        rmSync(hadPi ? dir : join(root, ".pi"), { recursive: true, force: true });
+        await postFromPage(page, "/api/extensions", { id: "design", on: null });
+      }
+    },
+  },
+  {
+    name: "design-system (Stage 4.6d): composites drawn (a border's box, a stroke style, a gradient, a typography sample); their member fields edited (a stop added, an invalid delay blocks Save); a border added; Save",
+    timeout: 60000,
+    async run(ctx) {
+      const sid = await freshSession(ctx);
+      const { page } = ctx;
+      const root = await projectOf(ctx, sid);
+      const dir = join(root, ".pi", "design"), hadPi = existsSync(join(root, ".pi"));
+      const tokens = {
+        ...TOKENS,
+        stroke: { dash: { $type: "strokeStyle", $value: "dashed" } },
+        line: { thin: { $type: "border", $value: { width: "1px", style: "{stroke.dash}", color: "{color.ink}" } } },
+        grad: { brand: { $type: "gradient", $value: [{ color: "{color.brand}", position: 0 }, { color: "#7c3aed", position: 1 }] } },
+        type: { body: { $type: "typography", $value: { fontFamily: "{font.body}", fontSize: "16px", fontWeight: 600, lineHeight: 1.5 } } },
+        anim: { fade: { $type: "transition", $value: { duration: "200ms", timingFunction: [0.2, 0, 0, 1] } } },
+      };
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, "tokens.json"), `${JSON.stringify(tokens, null, 2)}\n`);
+      writeFileSync(join(dir, "tokens.dark.json"), `${JSON.stringify(DARK, null, 2)}\n`);
+      const field = (key: string) => `document.querySelector('#dss [data-ui-key=${JSON.stringify(key)}]')`;
+      const typeIn = async (key: string, text: string) => { await page.eval(`(() => { const i = ${field(key)}; i.focus(); i.select(); })()`); await page.send("Input.insertText", { text }); };
+      const cs = (name: string, sel: string, prop: string) => `getComputedStyle(document.querySelector('#dss [data-token="${name}"] ${sel}')).${prop}`;
+      const save = `document.querySelector('#dse-bar [data-act="dse-save"]')`;
+      try {
+        expect(await postFromPage(page, "/api/extensions", { id: "design", on: true })).toBe(200);
+        await page.eval(`App.design.open({ system: true }, ${JSON.stringify(sid)})`);
+        await page.until(`${view} && !!document.querySelector('#dss [data-token="line.thin"]')`, "the System view with composites");
+        expect(await page.eval(`[...document.querySelectorAll("#dss .dss-sec")].map((s) => s.dataset.sec + ":" + (s.querySelector(".dss-n") ? s.querySelector(".dss-n").textContent : ""))`))
+          .toEqual(["colors:5", "type:3", "space:2", "borders:2", "shadows:1", "motion:2", "problems:1"]);
+        // drawn by the view's sheet: the border's box, the stroke's line, the gradient, the typography's font
+        expect(await page.eval(`[${cs("line.thin", ".dss-border", "borderTopStyle")}, ${cs("line.thin", ".dss-border", "borderTopColor")}, ${cs("line.thin", ".dss-border", "borderTopWidth")}, ${cs("stroke.dash", ".dss-stroke", "borderTopStyle")},
+          ${cs("grad.brand", ".dss-swc", "backgroundImage")}, ${cs("type.body", ".dss-sample", "fontWeight")}, ${cs("type.body", ".dss-sample", "fontSize")}, ${cs("type.body", ".dss-sample", "lineHeight")}]`))
+          .toEqual(["dashed", "rgb(17, 17, 17)", "1px", "dashed", "linear-gradient(to right, rgb(26, 115, 232) 0%, rgb(124, 58, 237) 100%)", "600", "16px", "24px"]);
+        expect(await page.eval(`document.querySelector('#dss [data-token="line.thin"] .dss-res').textContent`)).toBe("1px dashed #111111");
+        // Edit: a member field per member; the view follows
+        await page.eval(`document.querySelector('#dss [data-act="dse-edit"]').click()`);
+        await page.until(`${view}.dataset.edit === "on" && !!${field("dse:default|line.thin#width")}`, "the member fields");
+        expect(await page.eval(`["width", "style", "color"].map((p) => document.querySelector('#dss [data-ui-key="dse:default|line.thin#' + p + '"]').value)`)).toEqual(["1px", "{stroke.dash}", "{color.ink}"]);
+        await typeIn("dse:default|line.thin#width", "3px");
+        await page.until(`${cs("line.thin", ".dss-border", "borderTopWidth")} === "3px"`, "the border's width follows");
+        await typeIn("dse:default|grad.brand#stops.1.color", "#00ff00");
+        await page.until(`${cs("grad.brand", ".dss-swc", "backgroundImage")} === "linear-gradient(to right, rgb(26, 115, 232) 0%, rgb(0, 255, 0) 100%)"`, "the stop follows");
+        await page.eval(`document.querySelector('#dss [data-token="grad.brand"] [data-act="dse-stop-add"]').click()`);
+        await page.until(`!!${field("dse:default|grad.brand#stops.2.color")} && ${field("dse:default|grad.brand#stops.2.color")}.value === "#00ff00"`, "a stop added");
+        await typeIn("dse:default|grad.brand#stops.1.position", "0.5");
+        await typeIn("dse:default|type.body#letterSpacing", "0.02em");
+        // an invalid member: the row marked, Save off; then fixed
+        await typeIn("dse:default|anim.fade#delay", "soon");
+        await page.until(`document.querySelector('#dss [data-token="anim.fade"]').classList.contains("dse-bad") && ${save}.disabled && ${field("dse:default|anim.fade#delay")}.getAttribute("aria-invalid") === "true"`, "an invalid delay");
+        await typeIn("dse:default|anim.fade#delay", "50ms");
+        await page.until(`!document.querySelector('#dss [data-token="anim.fade"]').classList.contains("dse-bad") && !${save}.disabled`, "the delay fixed");
+        // a border added with its CSS-like text
+        await page.eval(`document.querySelector('#dse-bar [data-act="dse-add"]').click()`);
+        await page.until(`!!document.getElementById("dse-add")`, "the Add form");
+        await typeIn("dse:add:group", "line");
+        await typeIn("dse:add:name", "focus");
+        await page.eval(`document.querySelector('#dse-add [data-ui-key="dse:add:type"]').click()`);
+        await page.until(`!!document.querySelector('#dse-add .smc-listbox [role="option"][data-value="border"]')`, "the types");
+        await page.eval(`document.querySelector('#dse-add .smc-listbox [role="option"][data-value="border"]').click()`);
+        await page.until(`${field("dse:add:v:default")}.placeholder === "1px solid #d0d7de"`, "the border's example");
+        await typeIn("dse:add:v:default", "2px solid {color.brand}");
+        await page.eval(`document.querySelector('#dse-add [data-act="dse-add-ok"]').click()`);
+        await page.until(`!!document.querySelector('#dss [data-token="line.focus"]') && ${cs("line.focus", ".dss-border", "borderTopColor")} === "rgb(26, 115, 232)"`, "the border added");
+        // Save: the composites written whole, their members in the file's order
+        await page.eval(`${save}.click()`);
+        await page.until(`!!dsn.sysState && dsn.sysState.system.tokens.some((t) => t.name === "line.focus") && !document.querySelector('#dss .dse-chip')`, "saved");
+        const doc = JSON.parse(readFileSync(join(dir, "tokens.json"), "utf8"));
+        expect([doc.line, doc.grad.brand.$value, doc.type.body.$value, doc.anim.fade.$value]).toEqual([
+          { thin: { $type: "border", $value: { width: "3px", style: "{stroke.dash}", color: "{color.ink}" } }, focus: { $type: "border", $value: { width: "2px", style: "solid", color: "{color.brand}" } } },
+          [{ color: "{color.brand}", position: 0 }, { color: "#00ff00", position: 0.5 }, { color: "#00ff00", position: 1 }],
+          { fontFamily: "{font.body}", fontSize: "16px", fontWeight: 600, lineHeight: 1.5, letterSpacing: "0.02em" },
+          { duration: "200ms", timingFunction: [0.2, 0, 0, 1], delay: "50ms" },
+        ]);
+        expect(page.errors).toEqual([]);
+      } finally {
         rmSync(hadPi ? dir : join(root, ".pi"), { recursive: true, force: true });
         await postFromPage(page, "/api/extensions", { id: "design", on: null });
       }
