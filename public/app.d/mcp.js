@@ -70,6 +70,8 @@ function mcpSelect({ key, label, name, options, value, onPick, disabled, wide })
   b.appendChild(icon("chevron-down", "smc-select-chev"));
   b.setAttribute("aria-label", label || name ? `${label || name}: ${cur.label}` : cur.label);
   b.disabled = !!disabled;
+  // (what the listbox shows, on the trigger: a render that keeps an open listbox rebuilds it from the new trigger's)
+  b.__lb = { options, value: cur.value, onPick };
   const open = () => mcpListboxOpen({ key, wrap, button: b, options, value: cur.value, onPick });
   b.onclick = open;
   b.onkeydown = (e) => { if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); if (!mcpLb) open(); } };
@@ -80,6 +82,18 @@ function mcpListboxOpen({ key, wrap, button, options, value, onPick }) {
   if (mcpLb && mcpLb.key === key) { mcpListboxClose(true); return; }
   mcpListboxClose(false);
   App.closeOverlays("open:overlay");
+  const pop = mcpListboxPop({ key, button, options, value, onPick });
+  wrap.appendChild(pop);
+  mcpLb = { key, wrap, button, pop };
+  button.setAttribute("aria-expanded", "true");
+  button.setAttribute("aria-controls", pop.id);
+  backStack.open("mcp-listbox", () => mcpListboxClose(false));
+  addEventListener("pointerdown", mcpListboxOutside, true);
+  const on = pop.querySelector('[aria-selected="true"]') || pop.querySelector('[role="option"]');
+  if (on) on.focus();
+}
+/** The listbox's popup for a trigger: its option rows and its keys (a pick closes it, then calls onPick). */
+function mcpListboxPop({ key, button, options, value, onPick }) {
   const pop = el("div", "menu smc-listbox");
   pop.id = `smc-lb-${key}`;
   pop.setAttribute("role", "listbox");
@@ -124,14 +138,18 @@ function mcpListboxOpen({ key, wrap, button, options, value, onPick }) {
     const j = stepIndex(rows.length, rows.indexOf(document.activeElement), e.key);
     if (rows[j]) rows[j].focus();
   });
-  wrap.appendChild(pop);
-  mcpLb = { key, wrap, button, pop };
-  button.setAttribute("aria-expanded", "true");
-  button.setAttribute("aria-controls", pop.id);
-  backStack.open("mcp-listbox", () => mcpListboxClose(false));
-  addEventListener("pointerdown", mcpListboxOutside, true);
-  const on = pop.querySelector('[aria-selected="true"]') || pop.querySelector('[role="option"]');
-  if (on) on.focus();
+  return pop;
+}
+/** A render that rebuilds an open listbox's trigger: the listbox taken out first ({lb, focus}: the option that had
+    the focus), or null when none is open under `root`. Put back with mcpListboxKeep after the render. */
+function mcpListboxTake(root) {
+  const lb = mcpLb;
+  if (!lb || !root || !root.contains(lb.wrap)) return null;
+  const a = document.activeElement;
+  const focus = a && lb.pop.contains(a) && a.dataset ? a.dataset.value ?? null : null;
+  mcpLb = null;
+  lb.pop.remove();
+  return { lb, focus };
 }
 function mcpListboxClose(refocus) {
   if (!mcpLb) return;
@@ -190,14 +208,7 @@ function mcpRestoreFocus(k) {
 function renderMcp() {
   // an open listbox survives a render (an event, a catch-up, a language switch): taken out now, put back on its new
   // trigger after, with the option that had the focus focused again
-  const lb = mcpLb;
-  let lbFocus = null;
-  if (lb) {
-    const a = document.activeElement;
-    if (a && lb.pop.contains(a) && a.dataset) lbFocus = a.dataset.value ?? null;
-    mcpLb = null;
-    lb.pop.remove();
-  }
+  const taken = mcpListboxTake($("st-mcp"));
   const keep = mcpFocusKey() || mcpFocusWait;
   const pid = mcpScopeNow(), proj = pid ? projects.find((p) => p.id === pid) : null;
   const title = $("smc-title");
@@ -230,22 +241,26 @@ function renderMcp() {
   mcpRenderList(pid);
   setMcpMsg(mcpMsg && mcpMsg.fn, mcpMsg && mcpMsg.kind);
   mcpRestoreFocus(keep);
-  if (lb) mcpListboxKeep(lb, lbFocus);
+  mcpListboxKeep(taken, $("st-mcp"));
 }
-/** After a render: the open listbox on its rebuilt trigger (same key), or closed when that trigger is gone. */
-function mcpListboxKeep(lb, focusValue) {
-  const b = $("st-mcp").querySelector(`[data-ui-key="${CSS.escape(lb.key)}"]`);
+/** After a render: the listbox mcpListboxTake took out, on its rebuilt trigger under `root` (same key; its rows made
+    again from that trigger's options, so they follow the render), or closed when that trigger is gone. */
+function mcpListboxKeep(taken, root) {
+  if (!taken) return;
+  const { lb, focus: focusValue } = taken;
+  const b = root.querySelector(`[data-ui-key="${CSS.escape(lb.key)}"]`);
   if (!b || b.disabled || !b.parentNode) {
     backStack.close("mcp-listbox");
     removeEventListener("pointerdown", mcpListboxOutside, true);
     return;
   }
-  b.parentNode.appendChild(lb.pop);
-  mcpLb = { ...lb, button: b, wrap: b.parentNode };
+  const pop = b.__lb ? mcpListboxPop({ key: lb.key, button: b, ...b.__lb }) : lb.pop;
+  b.parentNode.appendChild(pop);
+  mcpLb = { ...lb, button: b, wrap: b.parentNode, pop };
   b.setAttribute("aria-expanded", "true");
-  b.setAttribute("aria-controls", lb.pop.id);
+  b.setAttribute("aria-controls", pop.id);
   if (focusValue !== null) {
-    const o = [...lb.pop.querySelectorAll('[role="option"]')].find((r) => r.dataset.value === focusValue);
+    const o = [...pop.querySelectorAll('[role="option"]')].find((r) => r.dataset.value === focusValue) || pop.querySelector('[aria-selected="true"]') || pop.querySelector('[role="option"]');
     if (o) o.focus();
   }
 }

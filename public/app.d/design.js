@@ -251,6 +251,8 @@ function dsnRender() {
   box.dataset.bg = dsnLight ? "light" : "dark";
   box.dataset.panel = dsnPanelOff ? "off" : "on";
   box.dataset.sheet = m.sheet ? "open" : "closed";
+  // (an open picker survives a redraw — the list, the system or the comments read after it opened: mcp.js's take / keep)
+  const picker = mcpListboxTake(sk.tool);
   // (the focus stays on the same control when only the content changes: by its data-act / data-ui-key)
   const a = document.activeElement;
   const keep = a && box.contains(a) && a !== box && !(a.tagName === "TEXTAREA") ? (a.dataset.act ? `[data-act="${CSS.escape(a.dataset.act)}"]${a.dataset.cid ? `[data-cid="${CSS.escape(a.dataset.cid)}"]` : ""}` : a.dataset.uiKey ? `[data-ui-key="${CSS.escape(a.dataset.uiKey)}"]` : "") : "";
@@ -285,6 +287,7 @@ function dsnRender() {
   panel.setAttribute("aria-pressed", String(!dsnPanelOff));
   tool.push(bg, ...(sysOn ? [] : [panel]), dsnBtn("icon-btn dsn-close", "x", "", "close", t("design.close")));
   sk.tool.replaceChildren(...tool);
+  mcpListboxKeep(picker, sk.tool);
   // the board: the frame (made again only for another page), or a line
   if (dsn.compare && (!d || !d.versions.some((x) => x.n === dsn.compare.a) || !d.versions.some((x) => x.n === dsn.compare.b))) dsnCompareOff(false);
   if (!sysOn) dssClear();
