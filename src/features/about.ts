@@ -5,6 +5,7 @@
  * src/server.ts route (global route table, src/features/route.ts). The deps are only read inside the handlers.
  */
 import type { Agent } from "../agent.ts";
+import type { DeviceCacheInfo } from "../device-cache.ts";
 import { maskDeep } from "../mask.ts";
 import type { ProviderStore } from "../provider.ts";
 import type { ProviderDirectory } from "../registry.ts";
@@ -27,9 +28,11 @@ export type AboutRouteDeps = {
   pinned: boolean;
   /** Shuts the server down with exit 75 (RESTART_CODE): a thunk, as src/server.ts shutdown is made after Bun.serve. */
   restart: () => void;
+  /** /api/me's `cache` (Stage 4.3d, D206; src/device-cache.ts): the build, the owner, whether tabs may keep sessions on the device. */
+  cache: () => DeviceCacheInfo;
 };
 
-export function registerAboutRoutes({ route, json, log, agent, directory, provider, refState, defaultInfo, auth, supervised, boot, sandboxNet, stub, pinned, restart }: AboutRouteDeps): void {
+export function registerAboutRoutes({ route, json, log, agent, directory, provider, refState, defaultInfo, auth, supervised, boot, sandboxNet, stub, pinned, restart, cache }: AboutRouteDeps): void {
   // Settings > General > About: package.json's version, the git commit, Bun's version (src/version.ts; no paths)
   route("/api/version", {}, async ({ req }) => {
     if (req.method !== "GET") return json(405, { error: "method not allowed" });
@@ -40,6 +43,7 @@ export function registerAboutRoutes({ route, json, log, agent, directory, provid
     // model: the next message's model ("" when no provider is configured). vision: it takes images (attached images
     // are then also sent as images, not only as paths). provider: whether sending works at all.
     // provider.configured: any provider is configured (CLIProxyAPI or a built-in); providers: counts for the badge.
+    // cache: what a tab's kept sessions are good for (Stage 4.3d: {build, owner, device}, src/device-cache.ts).
     const ref = agent.modelRef();
     let vision = false;
     try { vision = !!ref && !!(agent.models as any).getModel(ref.provider, ref.modelId)?.input?.includes("image"); } catch {}
@@ -53,6 +57,7 @@ export function registerAboutRoutes({ route, json, log, agent, directory, provid
         modelSource: stub && !provider.modelSource() ? "default" : provider.modelSource(), default: defaultInfo(),
       },
       providers: { configured: sum.configured, needsSignIn: sum.needsSignIn },
+      cache: cache(),
     }));
   });
   // Restart (Stage 2.5g): only under `serve --supervise` (else 409 not_supervised: nothing would start it again).

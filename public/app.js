@@ -3006,7 +3006,8 @@ function syncForked(state) {
 App.on("state", syncForked, 20);
 App.on("sessionOpen", () => syncForked(), 130); // (the new session's line, or none, until its state arrives)
 App.on("sessionClose", () => syncForked(), 100);
-function render(state) {
+// cached: a state kept on the device (Stage 4.3d, app.d/device-cache.js): only the log shows it, nothing follows it
+function render(state, cached) {
   queuedCount = state.items.filter((i) => i.queued && i.mode !== "write").length;
   // The "thinking" row goes before the queued bubbles (they wait for the work it stands for). summarize always puts
   // queued items last, so splitting at the first one is exact.
@@ -3031,6 +3032,7 @@ function render(state) {
   // tool calls in a row fold under one line (Stage 2.5h): the group keeps its members' keys for its own body
   const shown = groupItems(items, keys);
   reconcile($("col"), shown.keys, shown.items, shown.items.map((it) => loc + JSON.stringify(it)), makeItem, fillItem);
+  if (cached) return;
   // the rest of the page follows the state: each feature registers its part next to its own code (App.on("state", ...))
   App.emit("state", state);
 }

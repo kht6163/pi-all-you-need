@@ -57,7 +57,8 @@ export default [
       // (Stage 3.3b: and its history entry gone — a link clicked before the menu's Back has landed is undone by it)
       await page.until(`document.getElementById("session-menu").hidden && document.activeElement === document.querySelector("#sa-parent .sa-parent-more") && ${layers(0)}`, "the menu closed");
       await page.eval(`document.querySelector("#sa-parent .sa-parent-link").click()`);
-      await page.until(`location.hash === "#${psid}" && document.getElementById("sa-parent").hidden && document.querySelector("#col .sa-card")`, "back in the parent");
+      // (Stage 4.3d: the card shows from the tab's session cache at once; its ⋯ comes with the server's state)
+      await page.until(`location.hash === "#${psid}" && document.getElementById("sa-parent").hidden && document.querySelector("#col .sa-card .sa-more")`, "back in the parent");
       // the card's ⋯ → Delete → confirm: the child goes, its card says deleted (no Open, no ⋯), the pill goes
       await page.eval(`document.querySelector("#col .sa-card .sa-more").click()`);
       await page.until(`!document.getElementById("session-menu").hidden`, "the card's session menu");

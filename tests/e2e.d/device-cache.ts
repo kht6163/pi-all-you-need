@@ -1,0 +1,71 @@
+// Stage 4.3d (D206): the session cache on the device (app.d/device-cache.js). A session shown once is stored in the
+// browser's IndexedDB; after a reload it shows from there (#log[data-cached], the answer in the log) while its stream is
+// held back by the DevTools Fetch domain, and the server's own state replaces it once the stream goes through. An
+// /api/me answer of another build drops what is kept, and so does the login form once /api/me answers 401 (the
+// fragment server runs with auth off: the 401 comes from a stand-in fetch in the page, put back at the end). Nothing
+// is left behind: the module ends with the database deleted.
+import { expect } from "bun:test";
+import type { Page } from "../helpers/browser.ts";
+import { freshSession, submit, type E2EStep } from "../helpers/e2e.ts";
+
+const kept = (sid: string) => `dcRead(${JSON.stringify(sid)}, false).then((r) => !!r, () => false)`;
+const hasDb = `indexedDB.databases().then((l) => l.some((d) => d.name === "piayn-sessions"))`;
+/** Polls an expression whose value is a promise (page.until would take the promise itself as truthy). */
+async function settles(page: Page, expr: string, what: string, ms = 8000): Promise<void> {
+  const end = Date.now() + ms;
+  while (!(await page.eval<boolean>(expr))) {
+    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+    await Bun.sleep(15);
+  }
+}
+const answered = `!busy && [...document.querySelectorAll("#col .msg-assistant")].some((n) => n.textContent.includes("stub reply: keep me"))`;
+
+export default [
+  {
+    name: "device-cache (Stage 4.3d): a reload shows the session from the device before its stream, then the server's state",
+    timeout: 40_000,
+    async run(ctx) {
+      const { page } = ctx;
+      const sid = await freshSession(ctx);
+      await submit(page, "keep me");
+      await page.until(answered, "answered");
+      await page.eval(`dcFlushAll()`); // (as a hidden tab does; else 2 s after the last state)
+      await settles(page, kept(sid), "stored on the device");
+      // the stream is held back: what shows after the reload comes from the device
+      await page.send("Fetch.enable", { patterns: [{ urlPattern: `*/api/sessions/${sid}/events*` }] });
+      try {
+        await page.eval(`window.__e2eDcStale = true`);
+        await page.send("Page.reload", {});
+        await page.until(`!window.__e2eDcStale && document.readyState === "complete" && current === ${JSON.stringify(sid)} && document.getElementById("log").dataset.cached === "1" && ${answered.replace("!busy && ", "")}`, "the answer from the device");
+        expect(await page.eval<[unknown, string]>(`[lastState, document.documentElement.dataset.view]`)).toEqual([null, "chat"]);
+      } finally {
+        await page.send("Fetch.disable", {});
+      }
+      // the stream goes through: the server's state replaces it, the mark goes
+      await page.until(`lastState && document.getElementById("log").dataset.cached === undefined && ${answered}`, "the server's state");
+      expect(await page.eval<number>(`[...document.querySelectorAll("#col .msg-assistant")].length`)).toBe(1);
+    },
+  },
+  {
+    name: "device-cache (Stage 4.3d): another build drops what is kept; the login form with a 401 deletes the database",
+    async run(ctx) {
+      const { page } = ctx;
+      const sid = await page.eval<string>(`current`);
+      expect(await page.eval<boolean>(kept(sid))).toBe(true);
+      // the server answers with another build (new code): what is kept goes
+      await page.eval(`(() => { lastMe = { ...lastMe, cache: { ...lastMe.cache, build: "ffffffffffffffff" } }; dcBooted = false; dcCtx(); })()`);
+      await settles(page, `${kept(sid)}.then((k) => !k)`, "dropped for another build");
+      await page.eval(`dcSaw(lastState); dcFlushAll()`); // (stored again under the new build)
+      await settles(page, kept(sid), "stored again");
+      // the login form, and /api/me says 401: memory and the database go
+      await page.eval(`(() => { window.__e2eFetch = window.fetch; window.fetch = (u, o) => String(u) === "/api/me" ? Promise.resolve(new Response("{}", { status: 401 })) : window.__e2eFetch(u, o); showLogin(); })()`);
+      try {
+        await settles(page, `${hasDb}.then((h) => !h)`, "the database deleted");
+        expect(await page.eval<[number, boolean]>(`[dcMem.size, dcCtx() === null]`)).toEqual([0, true]);
+      } finally {
+        await page.eval(`window.fetch = window.__e2eFetch`);
+      }
+      expect(page.errors).toEqual([]);
+    },
+  },
+] satisfies E2EStep[];

@@ -34,7 +34,8 @@ Options:
 Signals: SIGINT, SIGTERM and SIGHUP stop the server gracefully (exit 0); SIGUSR2 restarts it under --supervise.
 Exit codes: 0 stopped, 1 error, 2 bad option, 3 the home is in use by another piayn, 4 the port is in use.
 Environment: PIAYN_ALLOWED_ORIGINS (extra Origins, comma-separated), PIAYN_MODELS_JSON (a models.json managed
-outside piayn).`;
+outside piayn), PIAYN_SESSION_CACHE=off (browsers keep opened sessions in each tab's memory only, not on the
+device, and delete what they stored there).`;
 
 const INIT = `piayn init [--import-pi [--force]]
   Create the home directory (700).
