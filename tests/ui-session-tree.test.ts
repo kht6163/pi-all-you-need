@@ -152,7 +152,7 @@ function hub(App: any, view: string, list: any[], q = "") {
     projectHead: (g: any) => el("div", "proj-head", g.project.id),
     filterSessions: (rows: any[], query: string) => (query ? rows.filter((s) => s.title.includes(query)) : rows), dayGroup,
     sessionTitle: (x: string) => x || "untitled", projectOfSession: () => null, projectLabel: () => "", knownSessions: () => list,
-    fullTime: () => "", projSq: () => el("span", "sq"), rowStatus: () => "", fillState: () => {}, relTime: () => "now",
+    fullTime: () => "", projSq: () => el("span", "sq"), rowStatus: () => "", rowMark: () => "", fillState: () => {}, relTime: () => "now",
     leaveSettings: () => {}, openSession: () => {}, setDrawer: () => {}, openMenu: () => {},
   };
   const render = load(["listRows", "renderSessions", "sessionRow"], env, "renderSessions", "let renaming = null;");

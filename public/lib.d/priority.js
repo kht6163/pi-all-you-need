@@ -4,7 +4,8 @@
 // priority.js draws it.
 //   needs    Needs you: an Ask card waits (first), the last run failed, a subagent failed
 //   ready    Ready to read: a run ended since this browser last looked (rowStatus "unread")
-//   working  Working: busy (or waiting for a provider's limit)
+//   working  Working: busy (or waiting for a provider's limit), or (Stage 4.3b, D204; after pi-pocket (MIT) 71416647)
+//            waiting for its linked sessions (subagents, team members) that work, at any depth (row.linkedBusy)
 //   quiet    Quiet: the rest
 (function (root) {
   const api = root.PiaynLib;
@@ -14,7 +15,7 @@
     if (!row) return "quiet";
     if (row.asking || typeof row.failed === "string" || (Array.isArray(row.failedAgents) && row.failedAgents.length)) return "needs";
     const st = api.rowStatus(row, seen, since, marked);
-    return st === "unread" ? "ready" : st === "busy" || st === "limited" ? "working" : "quiet";
+    return st === "unread" ? "ready" : st === "busy" || st === "limited" || row.linkedBusy ? "working" : "quiet";
   }
   /** Why a row needs the person, for its order and its line: ask, failed, agents (else ""). */
   function priorityNeed(row) {

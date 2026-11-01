@@ -2302,6 +2302,7 @@
     "sessions.noMatch": "没有匹配的会话",
     "sessions.noArchived": "没有已归档的会话",
     "sessions.working": "工作中",
+    "sessions.linked": "关联的会话正在工作",
     "sessions.unread": "新回答",
     "group.today": "今天",
     "group.yesterday": "昨天",

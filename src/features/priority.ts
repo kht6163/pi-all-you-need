@@ -11,6 +11,11 @@
  * Both go through agent.activity (src/activity.ts): the list rows (listSessions), every `sessions` event (all of them, as
  * `limited`) and the browser's applyActivity. Kept in this process only, as busy / endedAt: a restart forgets them.
  * The check reads the ended session's meta and its last few entries once per run end (no per-row reads in the list).
+ *
+ * - linkedBusy (Stage 4.3b, D204; after pi-pocket (MIT) 71416647, f48b175c): a session whose linked sessions (subagents,
+ *   which the list leaves out, and team members), at any depth, work. It waits for their reports while nothing runs in
+ *   it, so it counts as at work too: the Priority view's Working group and its row's mark in every view. Each working
+ *   session's parent is read from its meta once (kept, LINK_KEEP); the set is worked out again at every busy change.
  */
 import { context, SessionMeta, type Agent } from "../agent.ts";
 import { isLimitResend } from "../limit-gate.ts";
@@ -24,6 +29,27 @@ export const FAILURE_TEXT = 120;
 export const FAILED_AGENTS = 5;
 /** How many of a conversation's last entries are looked at for its last answer. */
 const LOOK_BACK = 8;
+
+/** How many sessions' parents (or none) are kept for linkedBusy. */
+export const LINK_KEEP = 5000;
+
+/** The session a link points to (its parent), "" for none: no link, a team whose lead was deleted (ended), a bad id. */
+export function linkParent(link: any): string {
+  return link && !link.ended && /^\d{1,15}$/.test(String(link.sessionId)) ? String(Number(link.sessionId)) : "";
+}
+
+/**
+ * The sessions whose linked sessions, at any depth, work: every ancestor of a working session (parentOf: a session's
+ * parent, or ""/undefined for none). A cycle or a long chain ends (each session once).
+ */
+export function linkedAtWork(busy: Iterable<string>, parentOf: (id: string) => string | undefined): Set<string> {
+  const team = new Set<string>();
+  for (const id of busy) {
+    let p = parentOf(String(id));
+    while (p && !team.has(p)) { team.add(p); p = parentOf(p); }
+  }
+  return team;
+}
 
 /** Why a conversation's last run failed, from its newest entries (newest first): undefined when it did not. */
 export function lastRunFailure(entries: readonly any[]): string | undefined {
@@ -68,7 +94,30 @@ export function registerPriority({ agent, log }: { agent: Agent; log: Log }): vo
     agent.activity.setFailed(id, why);
     if (why) log(`session ${id}: its run failed`);
   };
+  // (Stage 4.3b, D204) linkedBusy: each working session's parents, up its chain, read once each
+  const parentOf = new Map<string, string>();
+  let linkGen = 0;
+  const relink = async (busy: readonly string[]) => {
+    const gen = ++linkGen;
+    const todo = [...busy], looked = new Set<string>();
+    while (todo.length) {
+      const id = todo.pop()!;
+      if (looked.has(id)) continue;
+      looked.add(id);
+      if (!parentOf.has(id)) {
+        let meta: any;
+        try { meta = await agent.harness.snapshot(SessionMeta, Number(id) as any, context); } catch { continue; } // (read again next time)
+        parentOf.set(id, linkParent(meta?.parent));
+        while (parentOf.size > LINK_KEEP) parentOf.delete(parentOf.keys().next().value!);
+      }
+      const p = parentOf.get(id);
+      if (p) todo.push(p);
+    }
+    if (gen === linkGen) agent.activity.setLinkedBusy(linkedAtWork(busy, (id) => parentOf.get(id)));
+  };
+  void relink(agent.activity.snapshot().busy).catch(() => {});
   agent.activity.onChange((e) => {
+    void relink(e.busy).catch(() => {});
     for (const id of e.busy) {
       if (agent.activity.field(id).failed !== undefined) agent.activity.setFailed(id, undefined);
       const kid = childOf.get(id);

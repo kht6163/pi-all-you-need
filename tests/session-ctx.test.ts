@@ -79,7 +79,7 @@ describe("the menu at a point (app.js, app.d/session-ctx.js)", () => {
     expect(fnBody(app, "ctxSetUnread")).toContain("markSeen(store(), seen, s.id, r.endedAt)");
     expect(hooks(app, "sessionOpen").find((h) => h.order === 197)?.fn).toContain("markUnread(store(), marked, id, false)");
     // every status read passes the hand marks
-    const calls = app.split("\n").filter((l) => l.includes("rowStatus(") && !l.includes("function rowStatus("));
+    const calls = app.split("\n").filter((l) => /\b(rowStatus|rowMark)\(/.test(l) && !/function (rowStatus|rowMark)\(/.test(l)); // (Stage 4.3b: rowMark too)
     expect(calls.length).toBeGreaterThanOrEqual(3);
     for (const l of calls) expect(l).toContain("seen, since, marked)");
     expect(app).toContain("activityCounts(knownSessions(), seen, since, marked)");

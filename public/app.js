@@ -675,7 +675,7 @@ function sessionRow(s, now, depth = 0, tree = "") {
   if (wt) line.append(icon("git-branch", "s-wt")); // (the branch is in the link's tooltip)
   App.emit("sessionRow", s, line, row); // (Stage 3.4b) a feature's own mark, before the status mark
   // the status mark (Stage 2.5c): a spinner while it works, a dot for an answer not seen yet (syncRowStates updates it)
-  const st = rowStatus(s, seen, since, marked), mark = el("span", "s-state");
+  const st = rowMark(s, seen, since, marked), mark = el("span", "s-state");
   fillState(mark, st);
   if (st) row.dataset.state = st;
   line.append(mark);
@@ -865,7 +865,7 @@ setInterval(refreshTimes, 60000);
 // open session's own state patches its row first. The seen marks (PiaynLib.readSeen / markSeen, localStorage) say which
 // finished runs this browser has looked at: the open session is seen while the tab is visible, so a run that ends while
 // the tab is hidden (or in another session) leaves a dot on its row, "(N)" in the tab title and a dot on the favicon.
-const { readSeen, seenSince, markSeen, readUnread, markUnread, pruneSeen, rowStatus, applyActivity, activityCounts, tabTitle, faviconFor } = window.PiaynLib;
+const { readSeen, seenSince, markSeen, readUnread, markUnread, pruneSeen, rowStatus, rowMark, applyActivity, activityCounts, tabTitle, faviconFor } = window.PiaynLib;
 let seen = readSeen(store()), since = seenSince(store()); // since: null until the server's clock is known (first list)
 let marked = readUnread(store()); // (Stage 4.1f, D194) the sessions marked unread by hand (app.d/session-ctx.js)
 let seenPruned = false;
@@ -884,7 +884,7 @@ function syncRowStates() {
   const byId = new Map();
   for (const r of knownSessions()) if (!byId.has(r.id)) byId.set(r.id, r);
   for (const row of $("sessions").querySelectorAll(".s-row")) {
-    const st = rowStatus(byId.get(row.dataset.id), seen, since, marked), mark = row.querySelector(".s-state");
+    const st = rowMark(byId.get(row.dataset.id), seen, since, marked), mark = row.querySelector(".s-state");
     if ((row.dataset.state || "") === st || !mark) continue;
     if (st) row.dataset.state = st; else delete row.dataset.state;
     fillState(mark, st);
@@ -894,7 +894,7 @@ function syncRowStates() {
 App.on("sessionOpen", syncRowStates, 70); // opening a session sees its last answer
 function fillState(mark, st) {
   mark.className = st ? `s-state ${st}` : "s-state";
-  const label = st === "busy" ? t("sessions.working") : st === "limited" ? t("limits.row") : st === "asking" ? t("ask.row") : st === "unread" ? t("sessions.unread") : "";
+  const label = st === "busy" ? t("sessions.working") : st === "limited" ? t("limits.row") : st === "asking" ? t("ask.row") : st === "linked" ? t("sessions.linked") : st === "unread" ? t("sessions.unread") : "";
   mark.title = label;
   if (label) { mark.setAttribute("role", "img"); mark.setAttribute("aria-label", label); }
   else { mark.removeAttribute("role"); mark.removeAttribute("aria-label"); }

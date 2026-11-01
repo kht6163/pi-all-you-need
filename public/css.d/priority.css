@@ -14,5 +14,8 @@
 .prio-ask .ask-opts{ grid-template-columns:1fr; }
 .side-count{ display:inline-block; margin-left:4px; min-width:16px; padding:0 4px; border-radius:var(--r-full); background:var(--warning); color:var(--on-danger); font-size:11px; font-weight:600; line-height:16px; text-align:center; font-variant-numeric:tabular-nums; }
 .side-count[hidden]{ display:none; }
+/* (Stage 4.3b, D204) a row whose linked sessions work: a slow dotted ring (app.js fillState "linked", lib.js rowMark) */
+.s-state.linked{ display:block; width:10px; height:10px; border:2px dotted var(--accent); border-radius:50%; animation:spin 3s linear infinite; }
+@media (prefers-reduced-motion: reduce){ .s-state.linked{ animation:none; } }
 .s-failed{ flex:none; width:13px; height:13px; color:var(--warning); }
 @media (hover: none), (pointer: coarse){ .prio-answer, .prio-read{ min-height:44px; } }

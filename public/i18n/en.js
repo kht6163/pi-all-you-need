@@ -2303,6 +2303,7 @@
     "sessions.noMatch": "No matching sessions",
     "sessions.noArchived": "No archived sessions",
     "sessions.working": "Working",
+    "sessions.linked": "Its linked sessions are working",
     "sessions.unread": "New answer",
     "group.today": "Today",
     "group.yesterday": "Yesterday",

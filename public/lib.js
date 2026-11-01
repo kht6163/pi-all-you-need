@@ -3110,6 +3110,13 @@
     const at = row.endedAt;
     return since !== null && since !== undefined && typeof at === "number" && at > Math.max(since, (seen && seen[row.id]) || 0) ? "unread" : "";
   }
+  /** A row's status mark (Stage 4.3b, D204; after pi-pocket (MIT) 71416647): rowStatus, but "linked" over "unread" and
+   * "" while its linked sessions (subagents, team members), at any depth, work (row.linkedBusy, src/features/priority.ts):
+   * it waits for their reports. The counts (activityCounts) and the menu's read / unread stay rowStatus's. */
+  function rowMark(row, seen, since, marked) {
+    const st = rowStatus(row, seen, since, marked);
+    return (st === "" || st === "unread") && row && row.linkedBusy ? "linked" : st;
+  }
   /**
    * Apply a `sessions` event ({busy: [ids], ended: {id: endedAt}, limited?: [ids], asking?: [ids]}) to list rows (the same session may sit in more than one
    * list): busy set or dropped, endedAt raised. Returns { changed, unknown }: whether a row changed, and the working
@@ -3120,6 +3127,7 @@
     const ended = (ev && ev.ended && typeof ev.ended === "object") ? ev.ended : {};
     const limited = new Set(ev && Array.isArray(ev.limited) ? ev.limited.map(String) : []); // (Stage 3.9u; absent: none)
     const asking = new Set(ev && Array.isArray(ev.asking) ? ev.asking.map(String) : []); // (Stage 4.1d; absent: none)
+    const linked = new Set(ev && Array.isArray(ev.linkedBusy) ? ev.linkedBusy.map(String) : []); // (Stage 4.3b; absent: none)
     // (Stage 4.1e) failed runs {id: why} and failed subagents {id: [names]}: every event names them all (absent: none)
     const failed = ev && ev.failed && typeof ev.failed === "object" ? ev.failed : {};
     const failedAgents = ev && ev.failedAgents && typeof ev.failedAgents === "object" ? ev.failedAgents : {};
@@ -3131,6 +3139,7 @@
       if (busy.has(r.id) !== !!r.busy) { if (busy.has(r.id)) r.busy = true; else delete r.busy; changed = true; }
       if (limited.has(r.id) !== !!r.limited) { if (limited.has(r.id)) r.limited = true; else delete r.limited; changed = true; }
       if (asking.has(r.id) !== !!r.asking) { if (asking.has(r.id)) r.asking = true; else delete r.asking; changed = true; }
+      if (linked.has(r.id) !== !!r.linkedBusy) { if (linked.has(r.id)) r.linkedBusy = true; else delete r.linkedBusy; changed = true; }
       const why = typeof failed[r.id] === "string" ? failed[r.id] : undefined;
       if (why !== r.failed) { if (why !== undefined) r.failed = why; else delete r.failed; changed = true; }
       const kids = Array.isArray(failedAgents[r.id]) ? failedAgents[r.id].filter((n) => typeof n === "string") : [];
@@ -3159,7 +3168,7 @@
     const c = counts || {};
     return c.unread > 0 || c.asking > 0 ? "/favicon-unread.svg" : c.working > 0 ? "/favicon-busy.svg" : "/favicon.svg";
   }
-  Object.assign(api, { readSeen, seenSince, markSeen, readUnread, markUnread, pruneSeen, rowStatus, applyActivity, activityCounts, tabTitle, faviconFor });
+  Object.assign(api, { readSeen, seenSince, markSeen, readUnread, markUnread, pruneSeen, rowStatus, rowMark, applyActivity, activityCounts, tabTitle, faviconFor });
 
   // ---- find in session (Stage 2.5i; adapted from pi-pocket (MIT) web/sheets/find.js): the server finds the matches
   // in the whole history (GET /api/sessions/:id/search); these place them in the log and mark them.

@@ -2301,6 +2301,7 @@
     "sessions.noMatch": "一致するセッションはありません",
     "sessions.noArchived": "アーカイブ済みのセッションはありません",
     "sessions.working": "作業中",
+    "sessions.linked": "リンクしたセッションが作業中",
     "sessions.unread": "新しい回答",
     "group.today": "今日",
     "group.yesterday": "昨日",
