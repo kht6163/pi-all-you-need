@@ -16,7 +16,8 @@ sends them back to you.
    action); otherwise choose sensibly and say what you chose.
 2. Start from what exists: the project's design system when it has one (`design({action: "system"})`, see
    [references/design-system.md](references/design-system.md): link `ds/tokens.css` and use its variables), and its
-   screens, code and styles (below). Drawing from scratch is the last resort; with nothing to start from and nothing
+   screens, code and styles (below). No system but the project has styles: `design({action: "scan"})` drafts one
+   from them; show the draft and write `.pi/design/tokens.json` only when the user agrees. Drawing from scratch is the last resort; with nothing to start from and nothing
    given, ask for it rather than invent a look.
 3. Write the page: one file, `<!doctype html>`, `<meta charset="utf-8">`, `<meta name="viewport" content="width=device-width, initial-scale=1">`, a `<title>`.
 4. Save it: `design({action: "save", name: "<kebab-name>", title: "<short title>", html: "<the whole page>"})`

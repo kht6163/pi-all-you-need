@@ -181,6 +181,28 @@ describe("the design tool over HTTP", () => {
     expect(String(plain.output)).not.toContain("design system");
   }, 120000);
 
+  test("action scan (Stage 4.4a, D207): a draft from the project's stylesheets through the session's env, nothing written; plan mode allows it", async () => {
+    // (the folder: pages/good.html with its <style>, the system of the steps above, and a stylesheet with a dark mode)
+    mkdirSync(join(P, "src"), { recursive: true });
+    mkdirSync(join(P, "node_modules", "x"), { recursive: true });
+    writeFileSync(join(P, "src", "app.css"), ":root {\n  --color-surface: #fafafa;\n  --space-2: 8px;\n}\n[data-theme=dark] { --color-surface: #101010; }\n");
+    writeFileSync(join(P, "node_modules", "x", "a.css"), ":root { --vendor: #123456; }");
+    const before = readFileSync(join(P, ".pi", "design", "tokens.json"), "utf8");
+    expect((await c.post(`/api/sessions/${sid}/plan`, { on: true })).status).toBe(200);
+    const r = await call(sid, { action: "scan" });
+    expect((await c.post(`/api/sessions/${sid}/plan`, { on: false })).status).toBe(200);
+    const text = String(r.output);
+    expect(r.status).toBe("done");
+    expect(text).toContain("Read: 2 files (1 .css, 1 .html), ");
+    expect(text).toContain("Note: .pi/design/tokens.json already exists");
+    expect(text).toContain('    "surface": {"$type":"color","$value":"#fafafa"},');
+    expect(text).toContain('.pi/design/tokens.dark.json:\n```json\n{\n  "color": {\n    "surface": {"$value":"#101010"}\n  }\n}\n```');
+    expect(text).not.toContain("vendor");
+    // nothing written into the project
+    expect([readFileSync(join(P, ".pi", "design", "tokens.json"), "utf8"), existsSync(join(P, ".pi", "design", "tokens.dark.json")) && readFileSync(join(P, ".pi", "design", "tokens.dark.json"), "utf8")])
+      .toEqual([before, JSON.stringify({ color: { text: { $value: "#eeeeee" } } })]);
+  }, 120000);
+
   test("routes: POST <did>/check (off: 409), open {design} marks the session and answers the newest version", async () => {
     const r = await c.post(`/api/sessions/${sid}/design/h-plans/check`, { version: 1, viewports: ["phone"] });
     expect([r.status, r.j.version, r.j.check.status]).toEqual([200, 1, CHROME ? "pass" : "skipped"]);

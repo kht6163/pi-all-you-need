@@ -10,6 +10,8 @@
 //    read through its env) checked and summed up. A saved page that links ds/tokens.css gets the system's compiled CSS
 //    in place of the link (the version stays self-contained; a later change of the system makes a new version only
 //    when saved again).
+//  - scan (Stage 4.4a, D207): a draft system from the project's stylesheets (src/design/scan.ts: read through the env
+//    as system, parsed as text); the answer carries the draft, nothing is written (Pi writes it once the user agrees).
 // details.design (designCall) is what the call's card shows (public/app.d/design-tool.js: "v2 saved · check passed" and
 // Open in Design).
 //
@@ -27,11 +29,12 @@ import type { CheckRun, DesignChecker } from "./check.ts";
 import { scanHtml } from "./ids.ts";
 import { DEFAULT_VIEWPORTS, DESIGN_VERSION_BYTES, designId, designNameOk, isViewport, VIEWPORTS, type Viewport } from "./limits.ts";
 import { DesignError, type DesignStore } from "./store.ts";
+import { scanStyles, scanSummary, type ScanFs } from "./scan.ts";
 import { inlineSystem, linksSystem, loadSystem, SYSTEM_DIR, systemSummary, type DesignSystem, type SystemFs } from "./system.ts";
 
 export const DESIGN_TOOL = "design";
 // plan mode / a read-only session: a check changes nothing of the project (a save is blocked as any write)
-registerReadOnlyCheck((tool, _meta, args) => tool === DESIGN_TOOL && (args?.action === "check" || args?.action === "system"));
+registerReadOnlyCheck((tool, _meta, args) => tool === DESIGN_TOOL && (args?.action === "check" || args?.action === "system" || args?.action === "scan"));
 /** Bytes of one screenshot the answer carries as an image (a bigger one is only stored). */
 const IMAGE_MAX = 4 * 1024 * 1024;
 
@@ -42,7 +45,8 @@ const GUIDE = [
   "(1280 px) sizes and the answer lists console errors, blocked requests, anything wider than the screen and other notes,",
   "with screenshots: fix what it found and save again with the same name. action check: check a saved version again.",
   "action system: the project's design system (.pi/design/tokens.json, W3C design tokens) checked, with its CSS variables;",
-  "a page that links ds/tokens.css gets that CSS when saved.",
+  "a page that links ds/tokens.css gets that CSS when saved. action scan: a draft of that system from the project's",
+  "stylesheets (nothing is written).",
   "The page: everything inline (CSS, script, images and fonts as data: URLs; the canvas has no network, any http(s)",
   "address is blocked), a unique English kebab-case data-pid on every meaningful element, phone first.",
   "Only in a session where the user opened design mode (/skill:design or /design-open): otherwise do not call it (put",
@@ -116,6 +120,21 @@ export function systemFsOf(api: any, context: any): SystemFs {
   };
 }
 
+/** The session's folder for the scan (paths relative to it, from the names it lists: no ".."), through the call's env. */
+export function scanFsOf(api: any, context: any): ScanFs {
+  const env = api?.env;
+  return {
+    async list(dir) {
+      const r = await Promise.resolve(env?.listDir?.(dir || ".", context)).catch(() => undefined);
+      return r?.ok && Array.isArray(r.value) ? r.value.map((e: any) => ({ name: String(e?.name ?? ""), kind: String(e?.kind ?? ""), ...(typeof e?.size === "number" ? { size: e.size } : {}) })) : undefined;
+    },
+    async read(path) {
+      const r = await Promise.resolve(env?.readTextFile?.(path, context)).catch(() => undefined);
+      return r?.ok && typeof r.value === "string" ? r.value : undefined;
+    },
+  };
+}
+
 export type DesignToolDeps = {
   store: DesignStore;
   checker: Pick<DesignChecker, "check">;
@@ -129,7 +148,7 @@ export function createDesignTool(deps: DesignToolDeps) {
     name: DESIGN_TOOL,
     description: GUIDE,
     parameters: Type.Object({
-      action: Type.Union([Type.Literal("save"), Type.Literal("check"), Type.Literal("system")], { description: "save: a new version of the design (then checked); check: check a saved version again; system: the project's design system." }),
+      action: Type.Union([Type.Literal("save"), Type.Literal("check"), Type.Literal("system"), Type.Literal("scan")], { description: "save: a new version of the design (then checked); check: check a saved version again; system: the project's design system; scan: draft one from its styles." }),
       name: Type.Optional(Type.String({ description: "The design's name: lower-case kebab (letters, digits, . _ -), e.g. pricing-landing; the same for its later versions (not for system)." })),
       title: Type.Optional(Type.String({ description: "save: a short title the canvas shows." })),
       html: Type.Optional(Type.String({ description: "save: the whole page (one self-contained HTML file, at most 5 MiB)." })),
@@ -146,8 +165,14 @@ export function createDesignTool(deps: DesignToolDeps) {
         if (!sys) return { output: [{ type: "text" as const, text: `No design system: ${SYSTEM_DIR}/tokens.json is not in this session's folder. To make one, write it (W3C design tokens: groups, $type, $value, references like {color.blue.500}; see the design skill's references/design-system.md), then call system again.` }] };
         return { output: [{ type: "text" as const, text: maskExec(systemSummary(sys)) }], details: { designSystem: { tokens: sys.tokens.length, modes: sys.modes, errors: sys.errors.length } } };
       }
+      if (args?.action === "scan") {
+        if (!(await deps.opened(api).catch(() => false))) return fail(NOT_OPENED);
+        const r = await scanStyles(scanFsOf(api, context));
+        const existing = (await systemFsOf(api, context).read("tokens.json")) !== undefined;
+        return { output: [{ type: "text" as const, text: maskExec(scanSummary(r, existing)) }], details: { designScan: { files: r.read.files.length, tokens: r.draft.tokens.length, modes: r.draft.modes } } };
+      }
       const action = args?.action === "save" || args?.action === "check" ? args.action as "save" | "check" : undefined;
-      if (!action) return fail("Not run: action is save, check or system.");
+      if (!action) return fail("Not run: action is save, check, system or scan.");
       const name = designNameOk(args?.name) ? String(args.name) : undefined;
       if (!name) return fail("Not run: name is lower-case letters, digits, . _ - (at most 100; e.g. pricing-landing).");
       const viewports: Viewport[] = Array.isArray(args?.viewports) && args.viewports.length ? [...new Set<Viewport>(args.viewports.filter(isViewport))] : [...DEFAULT_VIEWPORTS];

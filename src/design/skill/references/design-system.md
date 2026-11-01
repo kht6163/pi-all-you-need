@@ -74,3 +74,17 @@ Contrast: a color token can declare the color it sits on; every mode is checked.
 Write the files with your file tools (they belong to the project), then call `design({action: "system"})` until it
 reports no errors. When the project has styles but no system, start the system from them: the colors, type sizes,
 spacing and radii its CSS already uses, as primitives and roles.
+
+`design({action: "scan"})` does the first part for you: it reads the project's `.css`, `.scss`, `.less` files and the
+`<style>` blocks of `.html`, `.vue`, `.svelte` (not `node_modules`, build output or hidden folders; a
+`tailwind.config.js` is only noted, Tailwind v4 `@theme` variables are read) and answers with what it found (custom
+properties and their dark values, the most used literal colors, fonts and sizes with file:line) and a draft
+`tokens.json` (and `tokens.dark.json`) that already passes action system. It writes nothing. Then:
+
+1. Show the user the draft in short: what it took, the modes, what was left out, and the names you would change
+   (suggested tokens have neutral names such as `color.c1`, `space.1`: name them by their role).
+2. Only when they agree, write the files with your file tools (keep the project's variable names: `--color-bg`
+   becomes `color.bg`, so its CSS variable stays `--color-bg`).
+3. Call `design({action: "system"})` and fix what it reports.
+
+When a system already exists, scan only to compare, and change the system only when the user asks.

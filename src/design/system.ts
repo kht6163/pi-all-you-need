@@ -30,7 +30,7 @@ const MAX_DEPTH = 12;
 const MAX_CHAIN = 32;
 const MAX_ISSUES = 100;
 export const MODE = /^[a-z0-9][a-z0-9-]{0,31}$/;
-const SEGMENT = /^[A-Za-z0-9_-]{1,64}$/;
+export const SEGMENT = /^[A-Za-z0-9_-]{1,64}$/;
 export const TOKEN_TYPES = ["color", "dimension", "number", "fontFamily", "fontWeight", "duration", "cubicBezier", "shadow"] as const;
 export type TokenType = (typeof TOKEN_TYPES)[number];
 
@@ -137,6 +137,12 @@ function literalCss(type: TokenType, v: unknown, ref: (r: string) => string | un
       return { css: out.join(", ") };
     }
   }
+}
+
+/** A literal `$value` of `type` as its CSS, or undefined when the type's grammar refuses it (references refused too). */
+export function tokenCss(type: TokenType, v: unknown): string | undefined {
+  const r = literalCss(type, v, () => undefined);
+  return "css" in r && cssSafe(r.css) ? r.css : undefined;
 }
 
 // ---- colors (contrast) ---------------------------------------------------------------------------------------------------
