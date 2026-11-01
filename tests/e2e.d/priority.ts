@@ -83,6 +83,10 @@ export default [
         // the parent's own run over, its child at work: the linked mark, "● " and the busy favicon (it is open: seen)
         await page.until(`${MARK} && ${TAB("● ", "busy")}`, "the linked mark, working in the tab", 15_000);
         expect(await page.eval<string>(`${ROW}.querySelector(".s-state").getAttribute("aria-label")`)).toBe(await tr(page, "sessions.linked"));
+        // (Stage 4.6g) the parent's run end seen while it is open: the open session's own idle state draws the mark, the
+        // list's event with its endedAt can land later (under load, seconds); left before that, the run counts unread
+        // and the Mark unread below would mark it read
+        await page.until(`knownSessions().some((r) => r.id === ${JSON.stringify(parent)} && typeof r.endedAt === "number" && seen[${JSON.stringify(parent)}] >= r.endedAt)`, "the parent's run end seen while it is open", 15_000);
         // another session open: the same; in Priority, Working
         await page.eval(`document.getElementById("new").click()`);
         await page.until(`location.hash.slice(1) !== ${JSON.stringify(parent)} && ${MARK} && ${TAB("● ", "busy")}`, "another session, the parent still counted");
