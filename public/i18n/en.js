@@ -1586,7 +1586,7 @@
     // ---- pip
     // PiP (Stage 3.3h): the owner's assistant over every session; the "pip" switch in Settings > Extensions (the panel: Stage 3.3i)
     "ext.pip.title": "PiP assistant",
-    "ext.pip.desc": "An assistant over every session (Pi in Pocket): it reads, starts, messages, follows, stops and archives sessions for you, and reports back when runs end. Off: PiP is hidden and takes no message; its reports and schedules wait.",
+    "ext.pip.desc": "An assistant over every session (Pi in Pocket): it reads, starts, messages, follows, stops and archives sessions for you, and reports back when runs end. Off: PiP is hidden and takes no message; its reports and schedules wait. Standing instructions for PiP (such as the language of its answers): write them in data/pip.md in piayn's folder (~/.piayn, or $PIAYN_HOME); it reads the file with each message.",
     "err.pip_off": "PiP is turned off in Settings > Extensions",
     "err.pip_images_only": "PiP takes images only (png, jpeg, gif, webp)",
     // the panel (Stage 3.3i): a floating window / bottom sheet, Alt+A, /pip, a session's ⋯

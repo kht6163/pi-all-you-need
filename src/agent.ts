@@ -196,6 +196,8 @@ export type AgentOptions = {
   onSubagents?: (parentId: string) => void;
   /** PiP's tools and tasks (Stage 3.3h, src/pip.ts; the server: on, then src/features/pip.ts attaches its part). */
   pip?: boolean;
+  /** The owner's standing instructions for PiP (Stage 4.3c, D205, src/pip.ts pipInstructions): $PIAYN_HOME/data/pip.md. */
+  pipInstructions?: string;
   /**
    * PR comment (Stage 3.5b, src/pr-comment.ts): the server's gh read runner (PR watch's: the same instance, one budget)
    * and its write runner (src/github-write.ts; tests: fakes). Absent (tests of a bare agent): no pr_comment tool. The
@@ -990,6 +992,7 @@ export async function openAgent(opts: AgentOptions) {
   };
   const pip: Pip | undefined = opts.pip ? createPip({
     meta: SessionMeta, log: opts.log, harness: () => harnessRef, send: sendPip, enabled: () => ext.isEnabled(PIP_EXTENSION), compaction: compactionNow,
+    ...(opts.pipInstructions ? { instructionsFile: opts.pipInstructions } : {}),
     ...(opts.now ? { now: opts.now } : {}), // the harness clock (PIAYN_CLOCK_OFFSET_MS in tests): caps, looks, follows
   }) : undefined;
   // what a "[via PiP] " message is (Stage 3.7v, user decision of 2026-10-23: the owner's request through PiP), in a

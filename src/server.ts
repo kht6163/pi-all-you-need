@@ -578,6 +578,7 @@ export async function serve(opts: ServeOptions) {
     onTeams: (id) => teamsChanged(id),
     onTitle: (id, title) => titleWritten(id, title),
     pip: true,
+    pipInstructions: join(paths.data, "pip.md"), // the owner's standing instructions for PiP (Stage 4.3c, D205)
     prComment: { gh: ghRunners.gh, ghWrite: ghRunners.ghWrite }, // PR comment (Stage 3.5b): the server's read runner (PR watch's) and its one write runner
     projectIo: (id) => folderIo(id), // a team start's cwd checked in the project's folder (Stage 3.9b3: its backend)
     projectModel: (id) => projects.get(id)?.defaultModel,

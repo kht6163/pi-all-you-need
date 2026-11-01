@@ -11,12 +11,13 @@
 // waits with the switch off (the report and PiP's own schedule wait, then arrive once; PiP's schedule into a session
 // fires marked); the caps and looks, kept in PipDoc (Stage 3.4l: a server with low ones keeps them through a restart; a
 // deleted PiP's successor starts afresh, its looks too); PiP's own uploads (Stage 3.5f, D118: images only, in
-// data/pip/uploads/<PiP>, a note without paths, its folder gone with it); the pure parts.
+// data/pip/uploads/<PiP>, a note without paths, its folder gone with it); the owner's standing instructions in
+// data/pip.md (Stage 4.3c, D205: the section pip_instructions, read again when the file changes, cut, masked); the pure parts.
 // Run: bun test tests/pip.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, readdirSync, readFileSync, renameSync, statSync, symlinkSync, unlinkSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { ago, ANSWER_CHARS, answerPart, CHECKED_FOR_MS, fenced, HourlyCap, limitsOf, lookedNow, lookedSince, named, oneLine, PIP_RELAY_NOTE, PIP_TOOL_EXT, quoted, lastAnswer, readText, REPORT_HEAD, reportText, sessionRef, statusLine, VIA_PREFIX } from "../src/pip.ts";
+import { ago, ANSWER_CHARS, answerPart, CHECKED_FOR_MS, fenced, HourlyCap, limitsOf, lookedNow, lookedSince, named, oneLine, PIP_INSTRUCTIONS_MAX, pipInstructions, PIP_RELAY_NOTE, PIP_TOOL_EXT, quoted, lastAnswer, readText, REPORT_HEAD, reportText, sessionRef, statusLine, VIA_PREFIX } from "../src/pip.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, stubTools, type Client } from "./helpers/http.ts";
 import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
@@ -88,6 +89,31 @@ async function busyRead(n = 3000, cl: Client = c, id = pip) {
 }
 
 describe("the pure parts", () => {
+  test("(4.3c) pipInstructions: none without a file; the text until the file changes; cut at a character; a directory logs once", () => {
+    const dir = join(tmp, "instr"), file = join(dir, "pip.md"), logs: string[] = [];
+    mkdirSync(dir, { recursive: true });
+    const get = pipInstructions(file, (l) => logs.push(l));
+    expect(get()).toBeUndefined();
+    writeFileSync(file, "  \n\n");
+    expect(get()).toBeUndefined(); // (empty)
+    writeFileSync(file, "Answer me in Korean. ghp_0123456789abcdefghijABCDEFGHIJ012345\n");
+    expect(get()).toBe(`Your person's standing instructions for you, from ${file}:\n\nAnswer me in Korean. [REDACTED]`); // (display-masked)
+    expect(get()).toBe(get()); // the same text request after request
+    writeFileSync(file, "Answer me in Japanese.\n");
+    utimesSync(file, new Date(), new Date(Date.now() + 5000)); // (a change within the same mtime tick is seen by its size too)
+    expect(get()).toContain("\n\nAnswer me in Japanese.");
+    writeFileSync(file, `${"a".repeat(PIP_INSTRUCTIONS_MAX - 1)}한${"b".repeat(100)}`);
+    const cut = get()!;
+    expect(cut).toContain(`\n\n${"a".repeat(PIP_INSTRUCTIONS_MAX - 1)}\n\n(Only the first ${PIP_INSTRUCTIONS_MAX} bytes of the file's ${PIP_INSTRUCTIONS_MAX + 102} are here.)`);
+    expect(cut).not.toContain("\uFFFD");
+    rmSync(file);
+    expect(get()).toBeUndefined();
+    mkdirSync(file);
+    expect([get(), get()]).toEqual([undefined, undefined]);
+    expect(logs).toEqual([`PiP instructions: cannot read ${file}: not a regular file`]);
+    rmSync(file, { recursive: true });
+    expect(get()).toBeUndefined();
+  });
   test("lines, quotes, ages, status lines, session refs, the fence, report texts, the hourly cap", () => {
     expect(oneLine("a\n b   c", 10)).toBe("a b c");
     expect(oneLine("x".repeat(20), 10)).toBe(`${"x".repeat(9)}…`);
@@ -197,6 +223,23 @@ describe("over HTTP (stub server)", () => {
     expect((await c.post("/api/pip", {})).status).toBe(405);
     expect((await c.get("/api/pip/open")).status).toBe(405);
     expect((await c.get("/api/pip/other")).status).toBe(404);
+  });
+
+  test("(4.3c) the owner's standing instructions in data/pip.md: a section of PiP's prompt, masked, the new text once it changes", async () => {
+    await ensurePip();
+    const file = join(home, "data", "pip.md");
+    const section = async () => { const n = answers(await state(pip)).length; await send(pip, "STUB_SECTION:pip_instructions"); return answers(await answered(pip, n)).at(-1)!; };
+    try {
+      expect(await section()).toContain("pip_instructions=(none)");
+      writeFileSync(file, `Answer me in Korean. ${STUB_SECRET}\n`);
+      let got = await section();
+      expect(got).toContain(`Your person's standing instructions for you, from ${file}:\n\nAnswer me in Korean.`);
+      expect(got).not.toContain(STUB_SECRET); // (the answer is masked anyway; pipInstructions masks the prompt text: the pure parts)
+      writeFileSync(file, "Answer me in Japanese, and keep it short.\n");
+      got = await section();
+      expect(got).toContain("\n\nAnswer me in Japanese, and keep it short.");
+    } finally { rmSync(file, { force: true }); }
+    expect(await section()).toContain("pip_instructions=(none)");
   });
 
   test("its prompt and tools: only piayn-pip (no piayn section, no coding tools), never code mode; no environment", async () => {

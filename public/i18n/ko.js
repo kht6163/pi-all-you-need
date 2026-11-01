@@ -1608,7 +1608,7 @@
     // ---- pip
     // PiP (Stage 3.3h): 모든 세션을 돌보는 비서; Settings > Extensions의 "pip" 스위치 (패널: Stage 3.3i)
     "ext.pip.title": "PiP 비서",
-    "ext.pip.desc": "모든 세션을 돌보는 비서예요 (Pi in Pocket). 세션을 읽고, 시작하고, 메시지를 보내고, 지켜보고, 멈추고, 보관해 주고, 실행이 끝나면 알려 줘요. 끄면 PiP가 숨겨지고 메시지를 받지 않아요. 보고와 예약은 기다려요.",
+    "ext.pip.desc": "모든 세션을 돌보는 비서예요 (Pi in Pocket). 세션을 읽고, 시작하고, 메시지를 보내고, 지켜보고, 멈추고, 보관해 주고, 실행이 끝나면 알려 줘요. 끄면 PiP가 숨겨지고 메시지를 받지 않아요. 보고와 예약은 기다려요. PiP에게 늘 줄 지시(답할 언어 등)는 piayn 폴더(~/.piayn 또는 $PIAYN_HOME)의 data/pip.md에 적어요. 메시지마다 그 파일을 읽어요.",
     "err.pip_off": "PiP가 설정 > 확장에서 꺼져 있어요",
     "err.pip_images_only": "PiP에는 이미지(png, jpeg, gif, webp)만 보낼 수 있어요",
     // 패널 (Stage 3.3i): 떠 있는 창 / bottom sheet, Alt+A, /pip, 세션 ⋯

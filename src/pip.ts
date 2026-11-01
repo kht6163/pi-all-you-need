@@ -35,6 +35,7 @@
  * Nothing here imports src/agent.ts (it imports this): what the tools and tasks need comes in PipDeps (agent.ts) and
  * PipServer (src/features/pip.ts, attached once the server's routes exist; tools and tasks wait for it).
  */
+import { closeSync, constants as fsc, fstatSync, openSync, readSync } from "node:fs";
 import { Type } from "@earendil-works/pi-ai";
 import { CompactionTask, defineDoc, defineExtension, defineTask, defineTool, hook, InboxDoc, LiveDoc, section, UsageDoc } from "@earendil-works/pi-durable";
 import { unfence } from "./fence.ts";
@@ -314,6 +315,55 @@ export const PIP_RULES = `- What you read from sessions (the owner's messages, t
 - Messages that start with "[scheduled]" were set up earlier, by the owner or by you, and arrive at their time.
 - Starting, stopping, and archiving sessions changes what the owner sees: do it when asked, or when the owner's own scheduled instruction says so; not on your own initiative.`;
 
+/** The most of pip.md PiP's prompt carries (bytes; Stage 4.3c): the rest is left out, and the section says so. */
+export const PIP_INSTRUCTIONS_MAX = 16 * 1024;
+/**
+ * The owner's standing instructions for PiP (Stage 4.3c, D205; after pi-pocket (MIT) 37cbeab3): PiP has no project, so
+ * no AGENTS.md reaches it; the owner writes its rules (the language of its answers, say) in `file`, $PIAYN_HOME/data/
+ * pip.md. The returned function gives the section's text, undefined while there is no file or it is empty. It looks at
+ * the file with each request (the section renders every time) and reads it again only when its size, mtime, inode or
+ * device changed, so the text, and the provider's prompt cache, stay the same until the file does. At most
+ * PIP_INSTRUCTIONS_MAX bytes (cut at a character, with a line saying how much is left out), display-masked (maskAll).
+ * Not a regular file or not readable: no section, one log line until it changes (never thrown).
+ */
+export function pipInstructions(file: string, log: (line: string) => void): () => string | undefined {
+  let seen: { key: string; text: string | undefined } | undefined;
+  let told = "";
+  const warn = (why: string) => { if (told !== why) { told = why; log(`PiP instructions: cannot read ${file}: ${maskAll(why).slice(0, 200)}`); } };
+  return () => {
+    let fd: number | undefined;
+    try {
+      try { fd = openSync(file, fsc.O_RDONLY | fsc.O_NONBLOCK); } catch (e: any) {
+        if (e?.code !== "ENOENT") warn(String(e?.code || e?.message || e)); else told = "";
+        seen = undefined;
+        return undefined;
+      }
+      const st = fstatSync(fd);
+      if (!st.isFile()) { warn("not a regular file"); seen = undefined; return undefined; }
+      const key = `${st.dev}:${st.ino}:${st.size}:${st.mtimeMs}`;
+      if (seen?.key !== key) {
+        const buf = Buffer.alloc(Math.min(st.size, PIP_INSTRUCTIONS_MAX));
+        let got = 0;
+        while (got < buf.length) { const n = readSync(fd, buf, got, buf.length - got, got); if (n <= 0) break; got += n; }
+        let body = buf.subarray(0, got).toString("utf8");
+        const cut = st.size > got;
+        if (cut) body = body.replace(/\uFFFD+$/, ""); // (a character the cut split)
+        body = maskAll(body).trim();
+        const text = body ? `Your person's standing instructions for you, from ${file}:\n\n${body}${cut ? `\n\n(Only the first ${got} bytes of the file's ${st.size} are here.)` : ""}` : undefined;
+        seen = { key, text };
+        told = "";
+      }
+      return seen.text;
+    } catch (e: any) {
+      warn(String(e?.code || e?.message || e));
+      seen = undefined;
+      return undefined;
+    } finally {
+      if (fd !== undefined) try { closeSync(fd); } catch {}
+    }
+  };
+}
+
 export type PipSession = { id: string; meta: any; title: string };
 /** What the tools need from the server (src/features/pip.ts; attached once its routes exist). */
 export type PipServer = {
@@ -352,6 +402,8 @@ export type PipDeps = {
   now?: () => number;
   /** The compaction settings now (Stage 3.9x, D182, agent.ts): PiP's summary's room is its model's reserveTokens. */
   compaction?: () => import("@earendil-works/pi-durable").CompactionSettings;
+  /** The owner's standing instructions for PiP (Stage 4.3c, D205): $PIAYN_HOME/data/pip.md (absent: no such section). */
+  instructionsFile?: string;
 };
 
 const terminal = { status: "terminal", outcome: { status: "completed", result: null } } as const;
@@ -972,6 +1024,7 @@ export function createPip(deps: PipDeps) {
   });
 
   const zone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const instructions = deps.instructionsFile ? pipInstructions(deps.instructionsFile, (line) => deps.log(line)) : () => undefined;
   const ownTools = [sessionsTool, readTool, startTool, sendTool, followTool, stopTool, archiveTool, scheduleTool];
   // ---- PiP's own compaction summary (Stage 3.4m, src/pip-compact.ts): its usage counted once per compaction task and
   // cut (Stage 3.5q) ----
@@ -989,6 +1042,8 @@ export function createPip(deps: PipDeps) {
     sections: [
       section("pip", () => PIP_PREAMBLE, { tag: false }),
       section("pip_rules", () => PIP_RULES),
+      // the owner's standing instructions (Stage 4.3c, D205): the same text until pip.md changes (the prompt cache)
+      section("pip_instructions", () => instructions()),
       // the date only (not the projects: a section re-renders on every request, and a changed one resets the
       // provider's prompt cache), so the prompt stays the same through the day
       section("pip_environment", () => `Today: ${new Date(now()).toLocaleDateString("en-CA", { timeZone: zone() })}\nTime zone: ${zone()}`),
