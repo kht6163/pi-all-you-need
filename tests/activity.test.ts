@@ -143,6 +143,8 @@ describe("row status helpers (lib.js)", () => {
     expect(UI.faviconFor(c)).toBe("/favicon-unread.svg");
     expect(UI.faviconFor({ working: 1, unread: 0 })).toBe("/favicon-busy.svg");
     expect(UI.faviconFor({ working: 0, unread: 0 })).toBe("/favicon.svg");
+    // (Stage 4.6e, D216) a session whose linked sessions work: working (its unread answer unread too; tests/priority.test.ts)
+    expect(UI.activityCounts([{ id: "4", linkedBusy: true }, { id: "3", endedAt: 50, linkedBusy: true }], { "3": 50 }, 0)).toEqual({ working: 2, unread: 0, asking: 0 });
     // (Stage 4.1d) a session whose run waits on an Ask card: "asking" before busy, counted apart, "? " and the dot
     expect(UI.rowStatus({ id: "1", busy: true, asking: true }, {}, 0)).toBe("asking");
     const k = UI.activityCounts([{ id: "1", busy: true, asking: true }, { id: "2", busy: true }], {}, 0);

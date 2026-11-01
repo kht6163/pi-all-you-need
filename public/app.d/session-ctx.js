@@ -85,7 +85,8 @@ async function ctxCopyFolder(s) {
   if (!path) { notice(() => t("sessions.copyFailed", { error: t("code.copyFailed") })); return; }
   await ctxCopy(path, "sessions.pathCopied");
 }
-/** Unread now (a finished run not seen, or marked by hand): the menu offers Mark read. */
+/** Unread now (a finished run not seen, or marked by hand): the menu offers Mark read. rowStatus, not rowMark (Stage
+ * 4.6e, D216): the marks are about the session's own answer, which its linked sessions at work do not change. */
 const ctxUnread = (s) => rowStatus(knownSessions().find((r) => r.id === s.id) || s, seen, since, marked) === "unread";
 /** Mark session `s` unread (by hand) or read (its last run seen and the hand mark gone). */
 function ctxSetUnread(s, on) {
@@ -96,6 +97,7 @@ function ctxSetUnread(s, on) {
     if (r && typeof r.endedAt === "number") markSeen(store(), seen, s.id, r.endedAt);
   }
   syncRowStates();
+  if (sideView === "priority") renderSessions(); // (Stage 4.6e) the row moves to or from Ready to read now, not at the next event
 }
 App.on("sessionMenu", (menu, s) => menu.item({ act: "unread", icon: ctxUnread(s) ? "eye" : "eye-off", text: t(ctxUnread(s) ? "menu.markRead" : "menu.markUnread"), hidden: !!s.rowless, run: (s) => ctxSetUnread(s, !ctxUnread(s)) }), 19); // (a card's ⋯ — no list row — has none)
 App.on("sessionMenu", (menu) => menu.item({ act: "copy-link", icon: "link", label: "menu.copyLink", run: (s) => ctxCopy(ctxLink(s), "sessions.linkCopied") }), 49);

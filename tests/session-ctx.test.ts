@@ -77,6 +77,7 @@ describe("the menu at a point (app.js, app.d/session-ctx.js)", () => {
     expect([orders.unread, orders["copy-link"], orders["copy-path"]]).toEqual([19, 49, 59]);
     expect(app).toContain("const ctxLink = (s) => `${location.origin}${location.pathname}#${s.id}`;");
     expect(fnBody(app, "ctxSetUnread")).toContain("markSeen(store(), seen, s.id, r.endedAt)");
+    expect(fnBody(app, "ctxSetUnread")).toContain('syncRowStates();\n  if (sideView === "priority") renderSessions();'); // (Stage 4.6e: Priority's groups follow)
     expect(hooks(app, "sessionOpen").find((h) => h.order === 197)?.fn).toContain("markUnread(store(), marked, id, false)");
     // every status read passes the hand marks
     const calls = app.split("\n").filter((l) => /\b(rowStatus|rowMark)\(/.test(l) && !/function (rowStatus|rowMark)\(/.test(l)); // (Stage 4.3b: rowMark too)

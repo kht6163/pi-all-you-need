@@ -3112,7 +3112,8 @@
   }
   /** A row's status mark (Stage 4.3b, D204; after pi-pocket (MIT) 71416647): rowStatus, but "linked" over "unread" and
    * "" while its linked sessions (subagents, team members), at any depth, work (row.linkedBusy, src/features/priority.ts):
-   * it waits for their reports. The counts (activityCounts) and the menu's read / unread stay rowStatus's. */
+   * it waits for their reports. The menu's read / unread stays rowStatus's (it is about the session's own answer); the
+   * counts (activityCounts) take linkedBusy as working since Stage 4.6e (D216). */
   function rowMark(row, seen, since, marked) {
     const st = rowStatus(row, seen, since, marked);
     return (st === "" || st === "unread") && row && row.linkedBusy ? "linked" : st;
@@ -3149,16 +3150,27 @@
     }
     return { changed, unknown: [...busy].filter((id) => !seenIds.has(id)) };
   }
-  /** How many listed sessions work, how many are unread and (Stage 4.1d) how many wait for an answer (each session once). */
+  /**
+   * How many listed sessions work, how many are unread and (Stage 4.1d) how many wait for an answer (each session once in
+   * each count). (Stage 4.6e, D216) A session whose linked sessions work (row.linkedBusy) works too, as its row's mark
+   * (rowMark "linked") and the Priority view's Working say; an unread answer of it stays unread as well, as the Priority
+   * view's Ready to read says: such a session is in both counts (the title's "(N)" and its "●"; the favicon's unread dot
+   * wins as before). One that asks is asking only, as its mark and Needs you.
+   */
   function activityCounts(rows, seen, since, marked) {
     const by = new Map();
     for (const r of rows || []) if (r && r.id && !by.has(r.id)) by.set(r.id, r);
     let working = 0, unread = 0, asking = 0;
-    for (const r of by.values()) { const s = rowStatus(r, seen, since, marked); if (s === "busy" || s === "limited") working++; else if (s === "unread") unread++; else if (s === "asking") asking++; }
+    for (const r of by.values()) {
+      const s = rowStatus(r, seen, since, marked);
+      if (s === "asking") { asking++; continue; }
+      if (s === "busy" || s === "limited" || r.linkedBusy) working++;
+      if (s === "unread") unread++;
+    }
     return { working, unread, asking };
   }
-  /** The tab's title: "? " while Pi waits for an answer (Stage 4.1d), "(N) " for unread sessions, "● " while any works,
-   * then the open session's title (else piayn). */
+  /** The tab's title: "? " while Pi waits for an answer (Stage 4.1d), "(N) " for unread sessions, "● " while any works
+   * (or, Stage 4.6e, its linked sessions do), then the open session's title (else piayn). */
   function tabTitle(title, counts) {
     const c = counts || {};
     return `${c.asking > 0 ? "? " : ""}${c.unread > 0 ? `(${c.unread}) ` : ""}${c.working > 0 ? "● " : ""}${title || "piayn"}`;

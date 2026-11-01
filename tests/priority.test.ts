@@ -2,7 +2,8 @@
 // read from its last answer, the groups and their order (an Ask card first, the open session held in its group), the
 // tab's count, the hook's registrations; over HTTP: a failed run in the list row and the `sessions` event, cleared by
 // the next run; an asking row's cards through GET /ask. (Stage 4.3b, D204) a session whose linked sessions work, at any
-// depth: linkedBusy in its row and the event, the Working group, its row's mark (rowMark) in every view.
+// depth: linkedBusy in its row and the event, the Working group, its row's mark (rowMark) in every view; (Stage 4.6e,
+// D216) the tab title's and the favicon's counts (activityCounts: working, and unread too when its answer is unread).
 // Run: bun test tests/priority.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { join } from "node:path";
@@ -69,7 +70,16 @@ describe("pure parts", () => {
     expect(L.priorityGroups(rows, {}, 0).map((x: any) => [x.group, x.rows.map((r: any) => r.id)])).toEqual([["ready", ["2"]], ["working", ["1", "3"]]]);
     expect(rows.map((r) => [L.rowMark(r, {}, 0), L.rowStatus(r, {}, 0)])).toEqual([["linked", ""], ["linked", "unread"], ["busy", "busy"]]);
     expect(L.rowMark({ id: "4", asking: true, linkedBusy: true }, {}, 0)).toBe("asking");
-    expect(L.activityCounts(rows, {}, 0)).toEqual({ working: 1, unread: 1, asking: 0 }); // (the counts stay rowStatus's)
+    // (Stage 4.6e, D216) the counts as the mark and the groups: every one works ("●", the busy favicon), the unread one
+    // is unread too ("(1)", the unread dot wins); one that asks is asking only; the menu's read / unread stays rowStatus's
+    const n = L.activityCounts(rows, {}, 0);
+    expect(n).toEqual({ working: 3, unread: 1, asking: 0 });
+    expect([L.tabTitle("t", n), L.faviconFor(n)]).toEqual(["(1) ● t", "/favicon-unread.svg"]);
+    const only = L.activityCounts([rows[0], rows[1]], { "2": 50 }, 0);
+    expect([only, L.tabTitle("t", only), L.faviconFor(only)]).toEqual([{ working: 2, unread: 0, asking: 0 }, "● t", "/favicon-busy.svg"]);
+    expect(L.activityCounts([rows[0]], {}, 0, new Set(["1"]))).toEqual({ working: 1, unread: 1, asking: 0 }); // (marked by hand)
+    expect(L.activityCounts([{ id: "4", busy: true, asking: true, linkedBusy: true }], {}, 0)).toEqual({ working: 0, unread: 0, asking: 1 });
+    expect(publicSource("app.d/session-ctx.js")).toContain("const ctxUnread = (s) => rowStatus(");
     L.applyActivity(rows, { busy: [], ended: {} });
     expect(rows.map((r) => r.linkedBusy)).toEqual([undefined, undefined, undefined]);
     const app = appSource();
