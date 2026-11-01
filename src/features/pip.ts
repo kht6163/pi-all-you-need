@@ -165,7 +165,7 @@ export function registerPipRoutes({ route, json, log, agent, file, extensions, p
     if (!plain) throw new ProjectError(409, "project_unavailable", "PiP's uploads folder is not a plain folder", { reason: "project_replaced" });
     const sb = sandboxes.get({ id: PIP_PROJECT, path: uploadsDir });
     if (uploadsHit && uploadsHit.fs === sb.fs) return uploadsHit.up;
-    const up = new Uploads({ fs: sb.fs, workspace: uploadsDir, prefix: "uploads", imagesOnly: true, noPaths: true, maxAttachments: MAX_MODEL_IMAGES, keep: PIP_UPLOADS_KEEP, images: agent.images, log: (l) => log(l) });
+    const up = new Uploads({ fs: sb.fs, workspace: uploadsDir, prefix: "uploads", imagesOnly: true, noPaths: true, maxAttachments: MAX_MODEL_IMAGES, keep: PIP_UPLOADS_KEEP, images: agent.images, prep: agent.modelImages, log: (l) => log(l) });
     uploadsHit = { fs: sb.fs, up };
     return up;
   };

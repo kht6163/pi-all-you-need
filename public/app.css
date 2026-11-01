@@ -458,6 +458,10 @@ kbd{ font:500 11px/1 var(--font-mono); color:var(--fg-subtle); border:1px solid 
 .att-meta{ color:var(--fg-muted); font-size:12px; font-variant-numeric:tabular-nums; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .att-chip[data-status=error] .att-meta{ color:var(--danger); }
 .att-chip .icon-btn{ width:28px; height:28px; flex:none; }
+/* a message on its way (Stage 4.6b, app.js syncComposer): what it says and the files it sends stay, dimmed and still,
+   until the server took it; a file added meanwhile is not dimmed (it stays for the next message) */
+.composer[data-sending] #text, .att-chip[data-going]{ opacity:.5; transition:opacity var(--dur) var(--ease); }
+.att-chip[data-going] .icon-btn{ pointer-events:none; }
 .attach{ margin-left:calc(-1 * var(--s-2)); }
 .composer.dragover{ outline:2px dashed var(--accent); outline-offset:-2px; background:var(--accent-soft); }
 /* busy input: steer / queue toggle, queued count, cancel all; the Esc-Esc hint */

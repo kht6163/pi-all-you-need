@@ -170,7 +170,7 @@ describe("composer drafts / history / focus in the page (source checks)", () => 
     expect(submit).toContain("rememberSent(store(), full)"); // the sent text, pastes expanded (Stage 2.5n)
     expect(submit).toContain("writeDraft(store(), sid,");
     expect(fnBody(app, "showNewDraft")).toContain("readDraft(store(), null)");
-    // attachments stay in memory: nothing about them goes to storage
+    // drafts are stored through lib.js only (Stage 4.6b: a finished upload's reference too, tests/ui-attached.test.ts)
     expect(app).not.toMatch(/localStorage\.setItem\([^)]*draft/i);
     expect(app).toContain('const coarse = matchMedia("(pointer: coarse)");');
   });

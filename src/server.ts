@@ -631,7 +631,7 @@ export async function serve(opts: ServeOptions) {
       const hit = uploadsCache.get(p.id);
       if (hit && hit.fs === b.fs) return hit.up;
       const up = new Uploads({
-        fs: b.fs, workspace: p.path, prefix: ".piayn/uploads", log: (l) => log(l), images: agent.images,
+        fs: b.fs, workspace: p.path, prefix: ".piayn/uploads", log: (l) => log(l), images: agent.images, prep: agent.modelImages,
         confiner: { rootReal: p.path, safe: async (x) => (await b.locate({ tilde: false })).safe(x) },
         exists: async (abs) => (await b.pathKind(abs, { follow: true })) !== "missing",
         ...(b.path ? { path: b.path } : {}),
@@ -642,7 +642,7 @@ export async function serve(opts: ServeOptions) {
     const sb = sandboxes.get(p);
     const hit = uploadsCache.get(p.id);
     if (hit && hit.fs === sb.fs) return hit.up;
-    const up = new Uploads({ fs: sb.fs, workspace: p.path, prefix: ".piayn/uploads", ...(p.legacy ? { legacyPrefix: "uploads" } : {}), log: (l) => log(l), images: agent.images });
+    const up = new Uploads({ fs: sb.fs, workspace: p.path, prefix: ".piayn/uploads", ...(p.legacy ? { legacyPrefix: "uploads" } : {}), log: (l) => log(l), images: agent.images, prep: agent.modelImages });
     uploadsCache.set(p.id, { fs: sb.fs, up });
     return up;
   };
@@ -2067,13 +2067,24 @@ export async function serve(opts: ServeOptions) {
             if (body.data.length > Math.ceil(UPLOAD_MAX_BYTES / 3) * 4) return json(413, { error: "file too large (max 10 MiB)", code: "too_large" });
             // strict base64 (Buffer.from would silently skip anything else); one linear regex
             if (body.data.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(body.data)) return json(400, { error: "data is not base64", code: "bad_data" });
-            const saved = await uploads.save(up[1], body.name, new Uint8Array(Buffer.from(body.data, "base64")));
+            const bytes = new Uint8Array(Buffer.from(body.data, "base64"));
+            const saved = await uploads.save(up[1], body.name, bytes);
             log(`upload in session ${up[1]}: ${saved.path} (${saved.size} bytes, ${saved.mime})`);
+            // (Stage 4.6b, D213) an image is made ready for the model of the session's next message while the person
+            // still writes (in the background; src/model-images.ts): the send then finds it made
+            if (saved.image) void modelGate(conv).then((g) => imageInput(agent, conv, g.next)).then((m) => uploads.prepareAhead(up[1], saved, bytes, m)).catch(() => {});
             return json(201, saved);
           } catch (e) {
             if (e instanceof UploadError) return json(e.status, { error: e.message, code: e.code });
             throw e;
           } finally { uploadsInFlight--; }
+        }
+        if (up[2] === undefined && req.method === "GET") {
+          // (Stage 4.6b, D213) ?names=a.png,b.txt (at most 10): which of a composer's kept attachments are still stored
+          // files here -> {files: [{name, size}]} (a reload puts back only those)
+          const names = (url.searchParams.get("names") ?? "").split(",").filter(Boolean);
+          try { return json(200, { files: await uploads.present(up[1], names) }); }
+          catch (e) { if (e instanceof UploadError) return json(e.status, { error: e.message, code: e.code }); throw e; }
         }
         if (up[2] !== undefined && req.method === "GET") {
           // An <img> GET carries no Origin: Sec-Fetch-Site, when the browser sends it, must say same-origin (or none: typed

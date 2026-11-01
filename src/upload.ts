@@ -8,10 +8,13 @@
 //    agent their paths in a note, and (for a model that declares image input) adds the images as ImageContent parts.
 // One Uploads per project (server.ts). Every operation goes through that project's sandbox file helper (SandboxFs:
 // createDir, listDir, fileInfo, readBinaryFile, createNewFile); the host only does the same realpath/lstat confinement the tools use.
+// Stage 4.6b (D213): an image upload is made ready for the model at once (prepareAhead, src/model-images.ts), and a
+// send makes the images it still needs side by side; GET /uploads?names= (present) says which stored files are still there.
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { DEFAULT_IMAGE_LIMITS, type ImageLimits, type ImageProcessor } from "@earendil-works/pi-durable/tools";
+import { DEFAULT_IMAGE_LIMITS, type ImageLimits, type ImageProcessor, type PreparedImage } from "@earendil-works/pi-durable/tools";
 import { checkSecrets, containsKnownSecret, maskAll } from "./mask.ts";
+import { fileStamp, ModelImages, type PrepSource } from "./model-images.ts";
 import { workspaceConfiner } from "./sandbox.ts";
 import { POSIX_PATHS, type PathFlavor } from "./path-flavor.ts";
 
@@ -138,6 +141,11 @@ export type UploadsOptions = {
   legacyPrefix?: string;
   /** The shared image processor (lazily started Photon worker, openAgent). */
   images: () => Promise<ImageProcessor>;
+  /**
+   * The server's preparations and prepared images (Stage 4.6b, openAgent's agent.modelImages, shared by every Uploads).
+   * Default: this Uploads' own, on `images` (tests).
+   */
+  prep?: ModelImages;
   /** Files per session directory (tests lower it). */
   perSession?: number;
   /**
@@ -166,8 +174,10 @@ export class Uploads {
   /** The root's path flavor: posix (node:path's join, === as always) unless the backend says otherwise. */
   private join: (...p: string[]) => string;
   private same: (a: string, b: string) => boolean;
+  private prep: ModelImages;
   constructor(private o: UploadsOptions) {
     this.conf = o.confiner ?? workspaceConfiner(o.workspace);
+    this.prep = o.prep ?? new ModelImages({ processor: o.images });
     const P = o.path ?? POSIX_PATHS;
     this.join = P === POSIX_PATHS ? join : (...p) => P.join(...p);
     this.same = P === POSIX_PATHS ? (a, b) => a === b : (a, b) => P.same(a, b);
@@ -329,8 +339,10 @@ export class Uploads {
       if (this.o.imagesOnly && !IMAGE_EXTS.has(a.name.includes(".") ? a.name.slice(a.name.lastIndexOf(".") + 1).toLowerCase() : "")) throw new UploadError(400, "pip_images_only", "PiP takes images only (png, jpeg, gif, webp)");
       seen.add(a.name);
     }
-    const refs: AttachmentRef[] = [], images: ImageContent[] = [], lines: string[] = [];
-    let skipped = 0;
+    const refs: AttachmentRef[] = [], whys: string[] = [], abss: string[] = [];
+    // the images that go to the model, in their order: the first maxImages hold their bytes; one after them is read
+    // again only when one before it could not be made (memory: at most maxImages images held, not every attachment)
+    const want: { i: number; abs: string; stamp: string; mime: ImageMime; bytes?: Uint8Array }[] = [];
     for (const a of atts) {
       const abs = await this.file(id, a.name);
       const info = abs && await this.o.fs.call("fileInfo", [abs]);
@@ -348,28 +360,94 @@ export class Uploads {
           if (containsKnownSecret(Buffer.from(bytes).toString("utf8"))) throw new UploadError(400, "secret", `attachment contains a secret value of this server: ${a.name}`);
           Object.assign(ref, { image: true, mime, size: bytes.length });
           if (!model.vision) why = "not shown: the current model does not take images";
-          else if (images.length >= model.maxImages) why = `not shown: at most ${model.maxImages} images per message`;
-          else {
-            // a processor that cannot start (no wasm, no worker) or cannot decode degrades to "not shown", never a 500
-            const p = await this.o.images().then((ip) => ip.prepare(bytes, mime, model.limits)).catch(() => undefined);
-            if (!p) why = "not shown: the image could not be prepared for the model";
-            else {
-              images.push({ type: "image", data: p.data, mimeType: p.mimeType });
-              ref.sent = true;
-              why = `shown to you as an image in this message${p.resized ? `, resized from ${p.resized.from.width}x${p.resized.from.height} to ${p.resized.to.width}x${p.resized.to.height}` : ""}`;
-            }
-          }
-          if (!ref.sent) skipped++;
+          else want.push({ i: refs.length, abs, stamp: fileStamp(info.value), mime, ...(want.length < model.maxImages ? { bytes } : {}) });
         }
       }
-      const kind = ref.mime ? `${ref.mime}, ` : "";
-      const orig = display !== a.name ? `; original name ${JSON.stringify(display)}` : "";
-      // (PiP: its name only, no path: PiP has no folder and nothing to read one with)
-      lines.push(this.o.noPaths ? `- ${JSON.stringify(display)} (${kind}${ref.size} bytes${why ? `; ${why}` : ""})` : `- ${absolute ? abs : path} (${kind}${ref.size} bytes${orig}${why ? `; ${why}` : ""})`);
-      refs.push(ref);
+      refs.push(ref); whys.push(why); abss.push(abs);
     }
+    // Stage 4.6b: the images are made side by side (ModelImages: at most PREP_AT_ONCE server-wide, a send's ahead of
+    // the uploads waiting), most already made at upload. One that cannot be made gives its place to the next image.
+    const made = new Map<number, PreparedImage>();
+    let next = 0;
+    while (made.size < model.maxImages && next < want.length) {
+      const batch = want.slice(next, next + model.maxImages - made.size);
+      next += batch.length;
+      const got = await Promise.all(batch.map(async (w) => {
+        const src = w.bytes ? { bytes: w.bytes, mime: w.mime, stamp: w.stamp } : await this.readAgain(w.abs, refs[w.i]!.name);
+        w.bytes = undefined;
+        // a processor that cannot start (no wasm, no worker) or cannot decode degrades to "not shown", never a 500
+        return src && this.prep.get({ session: id, path: w.abs, limits: model.limits }, src).catch(() => undefined);
+      }));
+      batch.forEach((w, k) => { if (got[k]) made.set(w.i, got[k]!); else whys[w.i] = "not shown: the image could not be prepared for the model"; });
+    }
+    for (const w of want.slice(next)) whys[w.i] = `not shown: at most ${model.maxImages} images per message`;
+    const images: ImageContent[] = [], lines: string[] = [];
+    let skipped = 0;
+    refs.forEach((ref, i) => {
+      const p = made.get(i);
+      if (p) {
+        images.push({ type: "image", data: p.data, mimeType: p.mimeType });
+        ref.sent = true;
+        whys[i] = `shown to you as an image in this message${p.resized ? `, resized from ${p.resized.from.width}x${p.resized.from.height} to ${p.resized.to.width}x${p.resized.to.height}` : ""}`;
+      } else if (ref.image) skipped++;
+      const why = whys[i], kind = ref.mime ? `${ref.mime}, ` : "";
+      const orig = ref.display !== ref.name ? `; original name ${JSON.stringify(ref.display)}` : "";
+      // (PiP: its name only, no path: PiP has no folder and nothing to read one with)
+      lines.push(this.o.noPaths ? `- ${JSON.stringify(ref.display)} (${kind}${ref.size} bytes${why ? `; ${why}` : ""})` : `- ${absolute ? abss[i] : ref.path} (${kind}${ref.size} bytes${orig}${why ? `; ${why}` : ""})`);
+    });
     const head = this.o.noPaths ? "[Attached images: the owner attached these to this message]" : "[Attached files: the user saved these in the project folder]";
     return { refs, images, skipped, note: `${head}\n${lines.join("\n")}` };
+  }
+  /** An image of a message read again (one after the first maxImages, needed after all): sniffed and checked again. */
+  private async readAgain(abs: string, name: string): Promise<PrepSource | undefined> {
+    const info = await this.o.fs.call("fileInfo", [abs]);
+    const bytes = info?.ok && info.value?.kind === "file" ? await this.readBytes(abs) : undefined;
+    const mime = bytes && sniffImage(bytes);
+    if (!bytes || !mime) return undefined;
+    if (containsKnownSecret(Buffer.from(bytes).toString("utf8"))) throw new UploadError(400, "secret", `attachment contains a secret value of this server: ${name}`);
+    return { bytes, mime, stamp: fileStamp(info.value) };
+  }
+
+  /**
+   * Stage 4.6b (D213): an image just stored (`saved`, its bytes) is made ready for the model the session's next message
+   * goes to (`model`, as forMessage will get it), in the background: the send then finds it made. Nothing for a model
+   * without image input, a file that is no image, or one gone already. Never throws.
+   */
+  async prepareAhead(id: string, saved: { name: string; image: boolean }, bytes: Uint8Array, model: ModelImageInput): Promise<void> {
+    if (!model.vision || model.maxImages < 1 || !saved.image) return;
+    try {
+      const mime = sniffImage(bytes);
+      const abs = mime && await this.file(id, saved.name);
+      if (!mime || !abs) return;
+      const stampNow = async () => { const r = await this.o.fs.call("fileInfo", [abs]); return r?.ok && r.value?.kind === "file" ? fileStamp(r.value) : undefined; };
+      const stamp = await stampNow();
+      if (!stamp) return;
+      // a turn that comes later reads the file again (its bytes are not held meanwhile); the send checks what it made
+      const read = async (): Promise<PrepSource | undefined> => {
+        const s = await stampNow();
+        const b = s ? await this.readBytes(abs) : undefined;
+        const m = b && sniffImage(b);
+        return b && m ? { bytes: b, mime: m, stamp: s! } : undefined;
+      };
+      this.prep.ahead({ session: id, path: abs, limits: model.limits }, { bytes, mime, stamp }, read);
+    } catch {}
+  }
+
+  /**
+   * Stage 4.6b (D213): which of `names` (a composer's kept attachments, at most MAX_ATTACHMENTS) are still stored files
+   * of the session's folder ({name, size}; a name not stored, not a plain file, or not a stored name: left out).
+   * GET /api/sessions/:id/uploads?names=a.png,b.txt. Throws UploadError 400 bad_attachment for a bad list.
+   */
+  async present(id: string, names: string[]): Promise<{ name: string; size: number }[]> {
+    if (!Array.isArray(names) || names.length > MAX_ATTACHMENTS) throw new UploadError(400, "bad_attachment", `at most ${MAX_ATTACHMENTS} names`);
+    const out: { name: string; size: number }[] = [];
+    for (const name of new Set(names)) {
+      if (typeof name !== "string" || !STORED_NAME.test(name) || unsafeName(name)) continue;
+      const abs = await this.file(id, name);
+      const info = abs && await this.o.fs.call("fileInfo", [abs]);
+      if (info?.ok && info.value?.kind === "file") out.push({ name, size: Number(info.value.size) || 0 });
+    }
+    return out;
   }
 }
 

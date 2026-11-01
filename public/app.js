@@ -176,13 +176,15 @@ const { formatBytes, uploadUrl, attachmentList, uploadErrorText, requestErrorTex
 let vision = true, meVision = true, uploadMax = 10 * 1024 * 1024, attKey = 0, uploadChain = Promise.resolve(), creating = null;
 const drafts = new Map(); // session id -> [{ key, sid, file, uploadName, display, size, status: reading|uploading|done|error, progress, name, image, code, detail, xhr }]
 const draft = () => (current && drafts.get(current)) || [];
+let sendHold = null; // (Stage 4.6b) a message on its way: { sid, going: the keys of its files }; that session's box holds still
 // The composer text is per session too (like the attachment chips): switching sessions parks the typed text with the
 // session it was typed in, so it is never sent to another session without its files. Text typed with no session open
 // moves into the session that opens next (the one the first attachment or message creates).
 const texts = new Map(); // session id -> unsent composer text
 // Stage 2.4e: the composer text is also mirrored to localStorage (piayn.draft.<sid>, "new" with no session open; see
 // "drafts and history" below), so a reload or a server restart keeps it. Memory stays the source of truth (storage lags
-// by the debounce and may refuse). Attachments are never stored: only the typed text.
+// by the debounce and may refuse). Attachments: since Stage 4.6b the references of finished uploads only (never bytes,
+// piayn.attached.<sid>; see the attachments section).
 const { readDraft, writeDraft, pruneDrafts, rememberSent, readSent, historyList, browseHistory } = window.PiaynLib;
 const store = () => { try { return localStorage; } catch { return null; } };
 let shownFor; // whose text the composer holds: a session id, null (no session open) or undefined (none yet since the load)
@@ -3074,6 +3076,14 @@ function syncComposer() {
   const pending = atts.some((a) => a.status === "reading" || a.status === "uploading"), failed = atts.some((a) => a.status === "error");
   const has = text.value.trim() !== "" || atts.some((a) => a.status === "done");
   $("send").disabled = sending || !has || pending || failed || !providerReady;
+  // (Stage 4.6b, D213; after pi-pocket (MIT) a02496d0) a message on its way: the box dims and holds still (read-only:
+  // its text stays until the server took it, and stays to edit when refused); the files going with it dim and take no
+  // clicks; a file pasted or dropped meanwhile does not dim (it stays for the next message)
+  const hold = !!sendHold && sendHold.sid === current;
+  if (text.readOnly !== hold) text.readOnly = hold;
+  $("form").toggleAttribute("data-sending", hold);
+  if (hold) $("form").setAttribute("aria-busy", "true"); else $("form").removeAttribute("aria-busy");
+  for (const a of atts) if (a.li) a.li.toggleAttribute("data-going", hold && sendHold.going.has(a.key));
   const blocked = providerReady ? "" : blockText();
   $("send").hidden = busy && !has && !pending && !failed; // while the agent works an empty composer shows Stop instead of Send
   $("attach").disabled = !providerReady;
@@ -3652,12 +3662,15 @@ $("form").onsubmit = async (e) => {
   const done = atts.filter((a) => a.status === "done");
   if (!value.trim() && !done.length) return;
   sending = true;
+  sendHold = { sid: current, going: new Set(done.map((a) => a.key)) }; // (Stage 4.6b) the box holds still until it is taken
   syncComposer();
   clearNotice();
   try {
     // (attachments imply an open session: addFiles created it). ensureSession, not an inline POST: a file dropped while
     // this create is in flight joins the same session.
     const sid = current || await ensureSession(rawTitle(full.slice(0, 80)));
+    sendHold.sid = sid;
+    syncComposer();
     const body = { text: full, requestId: uuid(), whenBusy: other ? window.PiaynLib.otherMode(sendMode()) : sendMode() };
     if (done.length) body.attachments = done.map((a) => ({ name: a.name, display: a.display }));
     const res = await api(`/api/sessions/${sid}/messages`, { method: "POST", body: JSON.stringify(body) });
@@ -3674,7 +3687,7 @@ $("form").onsubmit = async (e) => {
     rememberSent(store(), full);
     // exactly the sent attachments leave the draft (files added meanwhile stay)
     const sent = new Set(done.map((a) => a.key));
-    if (done.length) { drafts.set(sid, (drafts.get(sid) || []).filter((a) => !sent.has(a.key))); renderAttachments(); }
+    if (done.length) { drafts.set(sid, (drafts.get(sid) || []).filter((a) => !sent.has(a.key))); keepAttached(sid); renderAttachments(); }
     for (const f of cx.sent) f(sid); // (Stage 4.1h) e.g. the quote strip empties
     if (res.images && res.images.skipped > 0 && !vision) notice(() => t("send.imagesSkipped"), "info");
     stick = true;
@@ -3692,12 +3705,13 @@ $("form").onsubmit = async (e) => {
     } else notice(() => t("send.failed", { error: requestErrorText(err.code, err.message, err.params) }));
   } finally {
     sending = false;
+    sendHold = null;
     syncComposer();
   }
   refreshSessions().catch(() => {});
 };
 // empty state: a suggestion fills the composer (it is not sent until you press Enter)
-for (const b of document.querySelectorAll(".chip-btn")) b.onclick = () => { text.value = b.textContent; autosize(); syncComposer(); scheduleDraft(); text.focus(); };
+for (const b of document.querySelectorAll(".chip-btn")) b.onclick = () => { if (text.readOnly) return; text.value = b.textContent; autosize(); syncComposer(); scheduleDraft(); text.focus(); };
 
 // ---- drafts and history (Stage 2.4e). Drafts: the composer text is written to localStorage (lib.js writeDraft:
 // piayn.draft.<sid>, "new" with no session open) 400 ms after the last keystroke and at once on pagehide, a switch or a
@@ -3749,7 +3763,7 @@ function sessionSent() {
   return [...$("col").querySelectorAll(".msg-user:not(.queued)")].map((n) => n.__text || "");
 }
 function historyKey(e) {
-  if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return false;
+  if ((e.key !== "ArrowUp" && e.key !== "ArrowDown") || text.readOnly) return false; // (a message on its way: the box holds still)
   if (e.isComposing || e.keyCode === 229 || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return false;
   if (!$("mention").hidden || !$("cmd").hidden || text.selectionStart !== text.selectionEnd) return false;
   const list = browsing ? browsing.list : historyList(current ? sessionSent() : [], readSent(store()));
@@ -3806,11 +3820,13 @@ function chipFor(a) {
   x.setAttribute("aria-label", t("att.removeLabel", { name: a.display }));
   x.append(icon("x"));
   x.onclick = () => {
+    if (sendHold && sendHold.going.has(a.key)) return; // on its way with the message (Stage 4.6b)
     a.removed = true;
     if (a.xhr) a.xhr.abort();
     const list = drafts.get(a.sid) || [];
     const i = list.indexOf(a);
     if (i >= 0) list.splice(i, 1);
+    keepAttached(a.sid);
     renderAttachments();
     if (!mobile.matches) text.focus();
   };
@@ -3837,6 +3853,7 @@ function putInComposer(sid, { text: words = "", attachments = [] } = {}) {
     const display = String(a.display || a.name);
     list.push({ key: ++attKey, sid, file: null, uploadName: display, display, size: Number(a.size) || 0, status: "done", progress: 1, name: a.name, image: a.image === true });
   }
+  keepAttached(sid);
   const join = (old) => (words && old ? `${words}\n${old}` : words || old);
   if (sid !== current) {
     const v = join(texts.get(sid) ?? readDraft(store(), sid));
@@ -3863,7 +3880,42 @@ App.on("sessionOpen", renderAttachments, 100); // drafts are per session
 App.on("sessionClose", renderAttachments, 60);
 App.on("sessionForget", (id) => { for (const a of drafts.get(id) || []) { a.removed = true; if (a.xhr) a.xhr.abort(); } drafts.delete(id); }, 20); // its uploads (files stay in the project folder)
 App.on("relocalize", () => { for (const list of drafts.values()) for (const a of list) a.li = null; renderAttachments(); }, 90); // chips are rebuilt (their texts)
-const touched = (sid) => { if (sid === current) renderAttachments(); };
+const touched = (sid) => { keepAttached(sid); if (sid === current) renderAttachments(); };
+// Stage 4.6b (D213; after pi-pocket (MIT) a02496d0): a session's finished uploads are kept with its stored draft (lib.js
+// writeAttached: piayn.attached.<sid>, references only), so a reload (a phone dropping a background tab, an update)
+// keeps them; a file still uploading ends with the page. After a reload the session's first state puts them back:
+// only those the server still has (GET /uploads?names=) and that its messages do not show as sent or queued (a reload
+// while the message was on its way; lib.js attachedBack), before the chips added since. Until then a stored list read
+// at the first write stays stored with the new chips (keptWaiting).
+const { readAttached, writeAttached, attachedBack } = window.PiaynLib;
+const keptChecked = new Set(); // sessions whose stored references this load has put back (or had none)
+const keptWaiting = new Map(); // session id -> stored references read before they were put back
+function keepAttached(sid) {
+  if (!sid) return;
+  if (!keptChecked.has(sid) && !keptWaiting.has(sid)) keptWaiting.set(sid, readAttached(store(), sid));
+  const done = (drafts.get(sid) || []).filter((a) => a.status === "done"), names = new Set(done.map((a) => a.name));
+  writeAttached(store(), sid, [...(keptWaiting.get(sid) || []).filter((a) => !names.has(a.name)), ...done]);
+}
+async function restoreAttached(state) {
+  const sid = current;
+  if (!sid || keptChecked.has(sid)) return;
+  keptChecked.add(sid);
+  const kept = keptWaiting.get(sid) || readAttached(store(), sid);
+  if (!kept.length) { keptWaiting.delete(sid); return; }
+  keptWaiting.set(sid, kept); // (a chip added meanwhile is stored with them)
+  let files;
+  try { ({ files } = await api(`/api/sessions/${sid}/uploads?names=${kept.map((a) => a.name).join(",")}`)); }
+  catch { keptChecked.delete(sid); return; } // (the next state asks again; the stored list stays)
+  if (!keptWaiting.has(sid)) return; // forgotten meanwhile
+  keptWaiting.delete(sid);
+  const list = drafts.get(sid) || [];
+  drafts.set(sid, list);
+  const back = attachedBack(kept, state && state.items, files, sid).filter((a) => !list.some((b) => b.name === a.name));
+  list.unshift(...back.slice(0, Math.max(0, MAX_ATTACH - list.length)).map((a) => ({ key: ++attKey, sid, file: null, uploadName: a.display, display: a.display, size: a.size, status: "done", progress: 1, name: a.name, image: a.image })));
+  touched(sid);
+}
+App.on("state", restoreAttached, 184);
+App.on("sessionForget", (id) => { keptWaiting.delete(id); keptChecked.delete(id); writeAttached(store(), id, []); }, 24); // its kept references
 // One shared promise: files added before the first session exists all go into the one it creates.
 function ensureSession(title, ask) {
   if (current) return Promise.resolve(current);
@@ -3952,6 +4004,7 @@ text.addEventListener("paste", (e) => {
 });
 /** Put a long paste in as "[Pasted #n: …]" at the caret; the text is kept (pastesOf) until the message is sent. */
 function insertPaste(value) {
+  if (text.readOnly) return; // a message on its way (Stage 4.6b): the box holds still
   const have = pastesOf(current), n = nextPasteId(have);
   setPastes(current, { ...have, [n]: value });
   const label = pasteLabel(n, value);

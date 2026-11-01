@@ -414,6 +414,12 @@ describe("Feature 3: uploads", () => {
       const txt = await (await fetch(U, { method: "POST", headers: O, body: body("notes.txt", Buffer.from("hello\n").toString("base64")) })).json();
       expect(txt).toMatchObject({ name: "notes.txt", mime: "text/plain", image: false });
       expect(readFileSync(join(h, "workspace", ".piayn", "uploads", id, "file.png")).toString("base64")).toBe(PNG_1x1);
+      // (Stage 4.6b) GET ?names=: which of a composer's kept names are still stored here (a bad or unknown name: left out)
+      expect(await (await fetch(`${U}?names=file.png,notes.txt,nope.png,..%2Fx,file.png`)).json()).toEqual({ files: [{ name: "file.png", size: 70 }, { name: "notes.txt", size: 6 }] });
+      expect(await (await fetch(U)).json()).toEqual({ files: [] });
+      const many = await fetch(`${U}?names=${Array.from({ length: 11 }, (_, i) => `f${i}.txt`).join(",")}`);
+      expect([many.status, (await many.json()).code]).toEqual([400, "bad_attachment"]);
+      expect((await fetch(`${s.base}/api/sessions/99999/uploads?names=file.png`)).status).toBe(404);
       // a file holding the server's secret is refused
       const sec = await fetch(U, { method: "POST", headers: O, body: body("s.txt", Buffer.from("k=f3-server-secret-12345678").toString("base64")) });
       expect([sec.status, (await sec.json()).code]).toEqual([400, "secret"]);

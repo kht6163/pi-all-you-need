@@ -54,6 +54,7 @@ import { PUSH_ENTRY_KIND, pushNote } from "./push.ts"; // push's transcript note
 import { createPrComment, PR_COMMENT_ENTRY_KIND, PR_COMMENT_EXTENSION, PR_COMMENT_TOOL, prCommentCall, prCommentNote } from "./pr-comment.ts"; // PR comment (Stage 3.5b)
 import { createPrWatch, PR_REPORT_ENTRY_KIND, PR_WATCH_ENTRY_KIND, PR_WATCH_EXTENSION, prUrlParts, type PrWatchTiming, type SendResult } from "./pr-watch.ts";
 import { createQueueMove, type MoveMode, type MoveResult } from "./queue-move.ts";
+import { ModelImages } from "./model-images.ts"; // attached images made ready as they upload (Stage 4.6b, D213)
 import { SESSION_TAGS_EXTENSION, tagsField } from "./session-tags.ts"; // session tags (Stage 3.8h, D151)
 import type { Gh } from "./github.ts";
 import type { GhWrite } from "./github-write.ts";
@@ -1209,8 +1210,14 @@ export async function openAgent(opts: AgentOptions) {
   };
   // Attached images are prepared (oriented, resized, re-encoded when needed) by pi-durable's Photon processor, in a
   // worker thread started on the first image (it exits after 30 s idle). One promise, so concurrent sends share it.
+  // (Since Stage 4.6b the server's Uploads prepare through modelImages below; this one is an Uploads' fallback.)
   let imagesP: Promise<ImageProcessor> | undefined;
   const images = () => (imagesP ??= createNodePhotonImages().catch((e) => { imagesP = undefined; throw e; }));
+  // (Stage 4.6b, D213) attached images made ready as they upload, at most two at a time server-wide, each place on its
+  // own processor (a worker thread of its own, started on its first image, gone after 30 s idle); every Uploads of the
+  // server shares it (src/model-images.ts); a deleted session's prepared images go
+  const modelImages = new ModelImages({ processor: () => createNodePhotonImages() });
+  onSessionDeleted(async (cid) => { modelImages.forget(String(cid)); });
   /**
    * What a send applies, under the session lock (sendMessage's `choose`): with --model the pin (a session's own thinking
    * level is kept, clamped); a session with its own model keeps it and only a level it no longer supports is clamped;
@@ -1280,7 +1287,7 @@ export async function openAgent(opts: AgentOptions) {
     projectOf: (m: any): string => projectOf(m, opts.legacyProject?.()),
     /** The next message's model, with a placeholder when none is configured (new sessions get the real one on send). */
     get model(): ModelRef { return modelRef() ?? { provider: PROVIDER_ID, modelId: DEFAULT_MODEL_ID }; },
-    thinkingLevel, contextWindow, models, images,
+    thinkingLevel, contextWindow, models, images, modelImages,
     /** The compaction settings now (Stage 3.9x; {}: pi-durable's defaults): the top-bar meter's thresholds use them. */
     compaction: compactionNow,
     /** The unmasked live registry (provider directory, sign-in flows); requests go through `models`. */

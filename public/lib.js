@@ -2862,20 +2862,20 @@
     } catch { return false; }
   }
   /**
-   * Remove stored drafts (and their pastes, Stage 2.5n) of sessions not in `keepIds` (deleted elsewhere: another tab,
-   * browser or the CLI, while this page was closed), so piayn.draft.* / piayn.pastes.* keys do not pile up toward the
+   * Remove stored drafts (and their pastes, Stage 2.5n, and kept uploads, Stage 4.6b) of sessions not in `keepIds` (deleted elsewhere: another tab,
+   * browser or the CLI, while this page was closed), so piayn.draft.* / piayn.pastes.* / piayn.attached.* keys do not pile up toward the
    * quota. The caller passes complete lists only (neither list at the server's cap). The "new" ones always stay. Returns how many were removed.
    */
   function pruneDrafts(storage, keepIds) {
     try {
       if (!storage || typeof storage.key !== "function") return 0;
       const ids = [...(keepIds || [])].filter(Boolean);
-      const keep = new Set([...ids.map((id) => draftKey(id)), ...ids.map((id) => pastesKey(id))]);
+      const keep = new Set([...ids.map((id) => draftKey(id)), ...ids.map((id) => pastesKey(id)), ...ids.map((id) => attachedKey(id))]);
       keep.add(draftKey(null)); keep.add(pastesKey(null));
       const stale = [];
       for (let i = 0; i < storage.length; i++) {
         const k = storage.key(i);
-        if (typeof k === "string" && (k.startsWith("piayn.draft.") || k.startsWith("piayn.pastes.")) && !keep.has(k)) stale.push(k);
+        if (typeof k === "string" && (k.startsWith("piayn.draft.") || k.startsWith("piayn.pastes.") || k.startsWith("piayn.attached.")) && !keep.has(k)) stale.push(k);
       }
       for (const k of stale) storage.removeItem(k);
       return stale.length;
@@ -2928,8 +2928,66 @@
     const index = state.index - 1;
     return index < 0 ? { state: null, text: state.draft } : { state: { index, draft: state.draft }, text: list[index] };
   }
+  /**
+   * Stage 4.6b (D213; after pi-pocket (MIT) a02496d0): a session's finished uploads, kept with its stored draft so a
+   * reload keeps them (piayn.attached.<sid>; a session only: a file needs one). References only, never bytes:
+   * [{name, display, size, image}], at most ATTACHED_MAX (the composer's MAX_ATTACH).
+   */
+  const ATTACHED_MAX = 10;
+  function attachedKey(sid) { return `piayn.attached.${String(sid)}`; }
+  /** One kept reference as it may be stored: a stored upload name, a display (200 characters at most; else the name), a size. */
+  function attachedRef(a) {
+    if (!a || typeof a !== "object" || typeof a.name !== "string" || !STORED_NAME.test(a.name)) return undefined;
+    const display = typeof a.display === "string" && a.display && a.display.length <= 200 ? a.display : a.name;
+    const size = Number(a.size);
+    return { name: a.name, display, size: Number.isFinite(size) && size >= 0 ? size : 0, image: a.image === true };
+  }
+  /** A session's kept references, each checked (attachedRef; a name once); garbage, a missing key or no session: none. */
+  function readAttached(storage, sid) {
+    try {
+      if (!storage || !sid) return [];
+      const v = JSON.parse(storage.getItem(attachedKey(sid)) || "[]");
+      const out = [], seen = new Set();
+      for (const x of Array.isArray(v) ? v : []) {
+        const r = attachedRef(x);
+        if (!r || seen.has(r.name)) continue;
+        seen.add(r.name);
+        out.push(r);
+        if (out.length >= ATTACHED_MAX) break;
+      }
+      return out;
+    } catch { return []; }
+  }
+  /** Store a session's finished uploads (anything holding name / display / size / image; none removes the key). false: storage refused it. */
+  function writeAttached(storage, sid, list) {
+    try {
+      if (!storage || !sid) return false;
+      const refs = [], seen = new Set();
+      for (const x of Array.isArray(list) ? list : []) {
+        const r = attachedRef(x);
+        if (r && !seen.has(r.name) && refs.length < ATTACHED_MAX) { seen.add(r.name); refs.push(r); }
+      }
+      if (!refs.length) storage.removeItem(attachedKey(sid)); else storage.setItem(attachedKey(sid), JSON.stringify(refs));
+      return true;
+    } catch { return false; }
+  }
+  /**
+   * Of a reload's kept references, the ones to put back: not sent or queued already (a message the session's state
+   * shows with that file of its own folder: a reload while it was on its way) and still stored on the server
+   * (`present`: GET /uploads?names= {files: [{name, size}]}, its size taken).
+   */
+  function attachedBack(kept, items, present, sid) {
+    const sent = new Set();
+    for (const it of Array.isArray(items) ? items : []) {
+      if (!it || it.type !== "user" || !Array.isArray(it.attachments)) continue;
+      for (const a of it.attachments) if (a && typeof a.name === "string" && (a.owner === undefined || String(a.owner) === String(sid))) sent.add(a.name);
+    }
+    const there = new Map((Array.isArray(present) ? present : []).filter((f) => f && typeof f.name === "string").map((f) => [f.name, f]));
+    return (Array.isArray(kept) ? kept : []).filter((a) => a && !sent.has(a.name) && there.has(a.name))
+      .map((a) => ({ ...a, size: Number(there.get(a.name).size) >= 0 ? Number(there.get(a.name).size) : a.size }));
+  }
   Object.assign(api, { DRAFT_MAX, SENT_MAX, SENT_TEXT_MAX, draftKey, readDraft, writeDraft, pruneDrafts, readSent, rememberSent, historyList,
-    browseHistory });
+    browseHistory, ATTACHED_MAX, attachedKey, readAttached, writeAttached, attachedBack });
 
   // ---- long pastes and long messages (Stage 2.5n; adapted from pi-pocket (MIT) composer.js expandPastes and
   // transcript.js Collapsible). A paste over PASTE_LINES lines or PASTE_CHARS characters goes into the composer as a
