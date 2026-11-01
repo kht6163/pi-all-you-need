@@ -7,7 +7,7 @@
 // list and counts, a deleted session's task killed, and a restart marking a running task lost.
 // Run: bun test tests/background.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { summarize } from "../src/agent.ts";
 import { BG_PUSH_MS, BG_QUIET_MS, BgOutput, BgRefused, BgTextPipe, bgCommand, bgDuration, bgMessage, bgOutcome, bgTail, MAX_BG_COMMAND, OutputLog, type BgRecord, type BgTimers } from "../src/background.ts";
@@ -132,6 +132,15 @@ describe("src/background.ts", () => {
     const st = summarize({ entries: [{ id: 3, kind: "piayn.background", data: { task: "bga1", command: `echo x`, status: "runaway", code: null, ms: 1200, output: `token ${SECRET}` }, model: [{ role: "user", content: "[background] Task bga1", timestamp: 5 }] }] }, { full: true });
     expect(st.items).toEqual([{ type: "background", task: "bga1", command: "echo x", status: "runaway", code: null, ms: 1200, output: "token [REDACTED]", text: "[background] Task bga1", entryId: 3, at: 5 }]);
   });
+  test("the entry view: tasks that ended together (one message, Stage 4.3a) are a card each in one group, each with its part of the text", () => {
+    const a = { task: "bga1", command: "echo a", status: "exited", code: 0, ms: 10, output: "a" }, b = { task: "bgb2", command: "echo b", status: "exited", code: 2, ms: 20, output: `b ${SECRET}` };
+    const text = "[background] Task bga1 exited with code 0 after 0s.\nCommand: echo a\n\n[background] Task bgb2 exited with code 2 after 0s.\nCommand: echo b";
+    const st = summarize({ entries: [{ id: 4, kind: "piayn.background", data: { tasks: [a, b, { task: 1 }] }, model: [{ role: "user", content: text, timestamp: 6 }] }] }, { full: true });
+    expect(st.items).toEqual([
+      { type: "background", ...a, text: "[background] Task bga1 exited with code 0 after 0s.\nCommand: echo a", group: 2, gi: 0, entryId: 4, at: 6 },
+      { type: "background", ...b, output: "b [REDACTED]", text: "[background] Task bgb2 exited with code 2 after 0s.\nCommand: echo b", group: 2, gi: 1, entryId: 4, at: 6 },
+    ]);
+  });
 });
 
 describe.skipIf(!bwrapAvailable())("background tasks over HTTP (the project's sandbox)", () => {
@@ -139,7 +148,7 @@ describe.skipIf(!bwrapAvailable())("background tasks over HTTP (the project's sa
   const P = join(tmp, "proj");
   mkdirSync(P, { recursive: true });
   writeFileSync(join(P, "secret.txt"), `token ${SECRET}\n`);
-  const ENV = { PIAYN_STUB_SECRET: SECRET, PIAYN_BG_LOG_BYTES: "16384", PIAYN_BG_RUNAWAY_BYTES: "400000" };
+  const ENV = { PIAYN_STUB_SECRET: SECRET, PIAYN_BG_LOG_BYTES: "16384", PIAYN_BG_RUNAWAY_BYTES: "400000", PIAYN_BG_GATHER_MS: "800" };
   let s: Srv, c: Client, sid = "", pid = "";
   beforeAll(async () => {
     s = await startServer({ home, env: ENV, args: CODE_OFF });
@@ -174,7 +183,7 @@ describe.skipIf(!bwrapAvailable())("background tasks over HTTP (the project's sa
   const tasks = async (id = sid) => (await c.get(`/api/sessions/${id}/background`)).j.tasks as any[];
   const task = async (tid: string, id = sid) => (await tasks(id)).find((t: any) => t.id === tid);
 
-  test("start; it ends by itself: the agent's [background] message (a follow-up) and its card; output and list", async () => {
+  test("start; it ends by itself: the agent's [background] message and its card; output and list", async () => {
     const started = await call({ action: "start", command: "echo first; pwd; sleep 0.3; echo last; exit 3" });
     expect(started).toContain(`in ${P}`);
     const tid = idOf(started);
@@ -247,6 +256,47 @@ describe.skipIf(!bwrapAvailable())("background tasks over HTTP (the project's sa
       expect(JSON.stringify(await state(id))).not.toContain(SECRET);
       expect(s.log()).not.toContain(SECRET);
     } finally { ac.abort(); }
+  }, 40000);
+
+  test("tasks that end together: one message, a card each in one group, one turn (an idle session waits for the second); a stopped one is not told", async () => {
+    const id = await newSession();
+    const wait = (f: string) => `until [ -e ${f} ]; do sleep 0.05; done`;
+    const a = idOf(await call({ action: "start", command: `${wait("go-batch")}; echo one` }, id));
+    const b = idOf(await call({ action: "start", command: `${wait("go-batch")}; sleep 0.3; echo two; exit 2` }, id));
+    const stopped = idOf(await call({ action: "start", command: "sleep 30" }, id));
+    await call({ action: "stop", id: stopped }, id);
+    await idle(id);
+    writeFileSync(join(P, "go-batch"), "");
+    try {
+      const st = await until("the cards", () => state(id), (st: any) => (st.items ?? []).filter((i: any) => i.type === "background").length >= 2 && !st.busy);
+      const cards = st.items.filter((i: any) => i.type === "background");
+      expect(cards.map((i: any) => [i.task, i.status, i.code, i.group, i.gi])).toEqual([[a, "exited", 0, 2, 0], [b, "exited", 2, 2, 1]]);
+      expect(cards[0].entryId).toBe(cards[1].entryId);
+      expect(cards[0].text.startsWith(`[background] Task ${a} exited with code 0 after `)).toBe(true);
+      expect(cards[1].text.startsWith(`[background] Task ${b} exited with code 2 after `)).toBe(true);
+      // one turn for both, and nothing about the stopped task
+      expect(st.items.filter((i: any) => i.type === "assistant" && String(i.text).startsWith("stub reply: [background]")).length).toBe(1);
+      await Bun.sleep(300);
+      expect(JSON.stringify((await state(id)).items)).not.toContain(`Task ${stopped}`);
+      expect((await task(a, id)).status).toBe("exited");
+    } finally { rmSync(join(P, "go-batch"), { force: true }); }
+  }, 40000);
+
+  test("a busy session takes the message as a steer: inside the running answer, right after its tool call", async () => {
+    const id = await newSession();
+    const tid = idOf(await call({ action: "start", command: `until [ -e go-steer ]; do sleep 0.05; done; echo steered` }, id));
+    await idle(id);
+    try {
+      // the bash call ends the task, then runs on: the message waits for the call's end, not for the answer's
+      expect((await c.post(`/api/sessions/${id}/messages`, { text: "STUB_BASH:touch go-steer; sleep 2; echo slept" })).status).toBe(202);
+      const st = await until("the card", () => state(id), (st: any) => (st.items ?? []).some((i: any) => i.type === "background" && i.task === tid) && !st.busy);
+      const items = st.items.filter((i: any) => !i.queued), at = items.findIndex((i: any) => i.type === "background");
+      const bash = items.findLastIndex((i: any, n: number) => n < at && i.type === "tool" && i.name === "bash");
+      expect(bash).toBeGreaterThan(-1);
+      expect(String(items[bash].output)).toContain("slept");
+      // no answer between the call and the message: it was placed at the call's boundary
+      expect(items.slice(bash + 1, at).filter((i: any) => i.type === "assistant")).toEqual([]);
+    } finally { rmSync(join(P, "go-steer"), { force: true }); }
   }, 40000);
 
   test("the session's limit (the setting); a person's stop; bad requests", async () => {

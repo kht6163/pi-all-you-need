@@ -13,7 +13,8 @@
 //   header too (counted over its sessions); live from `event: background` {id, running} (SSE 153) and GET /api/background
 //   when a stream (re)opens (SSE 173).
 // - A task that ended by itself tells the agent; that message is a card in the transcript (item type "background": how it
-//   ended, how long it ran, the end of its output, Copy, "Show output" when the task is still kept).
+//   ended, how long it ran, the end of its output, Copy, "Show output" when the task is still kept). Tasks that ended
+//   together come as one message (Stage 4.3a, D203): a card each, drawn as one group (item.group / item.gi).
 // - Settings > Extensions: the background card holds the running tasks per session (1–50; hook extCard 13).
 // Server strings (commands, output) go in as text only. The launcher has "Background tasks" (launcher 73).
 const { bgBadge, bgDuration, bgRan, bgMerge, bgBound, bgCountsApply, bgCountsOf, BG_VIEW_MAX } = window.PiaynLib;
@@ -454,7 +455,7 @@ App.on("launcher", (L) => L.act(t("bg.menu"), "terminal", () => { leaveSettings(
 function fillBgCard(n, item) {
   n.__item = item;
   const badge = bgBadge(item);
-  n.className = "tool bg-card";
+  n.className = item.group > 1 ? `tool bg-card bg-grouped${item.gi ? "" : " bg-group-first"}${item.gi === item.group - 1 ? " bg-group-last" : ""}` : "tool bg-card";
   n.dataset.status = badge.tone;
   if (!n.dataset.user) n.open = true;
   const s = n.querySelector("summary") || n.appendChild(el("summary"));

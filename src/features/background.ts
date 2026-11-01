@@ -9,10 +9,14 @@
  * that writes more than BG_RUNAWAY_BYTES within BG_RUNAWAY_MS is stopped ("runaway"). At most the setting's number
  * (default 10, $PIAYN_HOME/data/background.json) run at once per session.
  *
- * When one ends by itself (or runs away) and its start asked for it (notify), the session gets a follow-up message
+ * When one ends by itself (or runs away) and its start asked for it (notify), the session gets a message
  * ("[background] Task <id> exited with code 0 after 10m 00s." + the command and the end of its output; requestId
- * "background:<id>", entry kind piayn.background: the transcript's card) through sendMessage, as webhooks and schedules
- * send theirs: it waits for a "!" command, never interrupts. A stop (the agent's, a person's) sends nothing.
+ * "background:<id>", entry kind piayn.background: the transcript's card) through sendMessage: it waits for a "!"
+ * command, never interrupts. Stage 4.3a (D203; after pi-pocket (MIT) 481787df): the tasks of a session that ended and
+ * were not told yet go as ONE message (their parts joined by a blank line; requestId "background:<id>+<id>...", entry
+ * data {tasks: [...]}: a card each, in one group), and as a steer: a task is the work of the run that started it, so a
+ * busy session takes it at its next pause instead of after the answer it is writing; an idle one waits BG_GATHER_MS for
+ * the tasks that end a moment after (one courier per session, tellSoon). A stop (the agent's, a person's) sends nothing.
  *
  * The sandbox dies with the server (bwrap --die-with-parent): a server stop marks every running task "lost" at once,
  * and a start finds the ones a crash left "running" and marks them so too (nothing pretends they still run). Records
@@ -35,8 +39,8 @@
  */
 import { mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { getSession, onSessionDeleted, QueueFull, SendRefused, sendMessage, SessionGone, sessionFolder, sessionProject, type Agent } from "../agent.ts";
-import { BACKGROUND_ENTRY_KIND, BACKGROUND_EXTENSION, BG_DISPLAY_TAIL, BG_KEEP_ENDED, BG_LOG_BYTES, BG_RUNAWAY_BYTES, BG_RUNAWAY_MS, BgOutput, BgRefused, bgEntryData, bgLive, bgMessage, DEFAULT_BG_LIMIT, MAX_BG_LIMIT, OutputLog, READ_CHARS, READ_LINES, TELL_CHARS, type BackgroundToolDeps, type BgRecord, type BgStatus, type BgView } from "../background.ts";
+import { getSession, onSessionDeleted, QueueFull, SendRefused, sendMessage, SessionGone, sessionFolder, sessionProject, sessionWorking, type Agent } from "../agent.ts";
+import { BACKGROUND_ENTRY_KIND, BACKGROUND_EXTENSION, BG_DISPLAY_TAIL, BG_GATHER_MS, BG_TELL_MAX, BG_KEEP_ENDED, BG_LOG_BYTES, BG_RUNAWAY_BYTES, BG_RUNAWAY_MS, BgOutput, BgRefused, bgEntryData, bgLive, bgMessage, DEFAULT_BG_LIMIT, MAX_BG_LIMIT, OutputLog, READ_CHARS, READ_LINES, TELL_CHARS, type BackgroundToolDeps, type BgRecord, type BgStatus, type BgView } from "../background.ts";
 import { shellArgv, type Backends } from "../backend.ts";
 import { writeFileAtomic } from "../home.ts";
 import { maskAll, maskExec } from "../mask.ts";
@@ -75,6 +79,9 @@ export class BackgroundTasks {
   private readonly settingsFile: string;
   readonly logBytes: number;
   readonly runawayBytes: number;
+  readonly gatherMs: number;
+  /** The sessions whose courier is on its way (tellSoon: one per session). */
+  private couriers = new Set<string>();
   /** A session's tasks changed (state, counts); a task printed (the viewers). Set by the routes. */
   onChange: (sid: string) => void = () => {};
   onOutput: (sid: string, id: string, from: number, to: number, text: string) => void = () => {};
@@ -87,6 +94,7 @@ export class BackgroundTasks {
     // (tests make them small: PIAYN_BG_LOG_BYTES, PIAYN_BG_RUNAWAY_BYTES)
     this.logBytes = Number(process.env.PIAYN_BG_LOG_BYTES) > 0 ? Number(process.env.PIAYN_BG_LOG_BYTES) : BG_LOG_BYTES;
     this.runawayBytes = Number(process.env.PIAYN_BG_RUNAWAY_BYTES) > 0 ? Number(process.env.PIAYN_BG_RUNAWAY_BYTES) : BG_RUNAWAY_BYTES;
+    this.gatherMs = Number(process.env.PIAYN_BG_GATHER_MS) >= 0 && process.env.PIAYN_BG_GATHER_MS ? Number(process.env.PIAYN_BG_GATHER_MS) : BG_GATHER_MS;
     mkdirSync(this.logsDir, { recursive: true, mode: 0o700 });
     try { const s = JSON.parse(readFileSync(this.settingsFile, "utf8")); if (validLimit(s?.limit)) this.limit = s.limit; } catch {}
     this.load();
@@ -214,7 +222,7 @@ export class BackgroundTasks {
     this.save();
     this.deps.log(`session ${r.sid} background task ${r.id} ${status === "exited" ? `exited with code ${code}` : status} after ${r.endedAt! - r.startedAt} ms`);
     this.onChange(r.sid);
-    if (!r.told) void this.tell(r);
+    if (!r.told) this.tellSoon(r.sid);
   }
   /** Ended tasks past BG_KEEP_ENDED in the session go (the oldest first), with their logs. */
   private prune(sid: string): void {
@@ -226,32 +234,72 @@ export class BackgroundTasks {
     rmSync(join(this.logsDir, r.id), { recursive: true, force: true });
   }
 
-  /** The session's message about `r` (a follow-up; waits for a "!" command or a full queue). Never throws. */
-  async tell(r: BgRecord): Promise<void> {
+  /** The session's ended tasks whose message is still to go, in the order they ended. */
+  private untold(sid: string): BgRecord[] {
+    return this.of(sid).filter((r) => !bgLive(r.status) && r.told === false).sort((a, b) => (a.endedAt ?? 0) - (b.endedAt ?? 0));
+  }
+  /**
+   * The session's courier (one at a time): an idle session waits gatherMs for the tasks that end a moment after this
+   * one (tasks started together often end a moment apart), then every untold task goes in one message (tell); tasks
+   * that end while it sends go in the next. A busy session does not wait: the steer joins its run at the next pause.
+   */
+  tellSoon(sid: string): void {
+    if (this.couriers.has(sid) || this.closing) return;
+    this.couriers.add(sid);
+    void this.courier(sid).catch(() => {}).finally(() => {
+      this.couriers.delete(sid);
+      // (one that ended between the courier's last look and here)
+      if (!this.closing && this.untold(sid).length) this.tellSoon(sid);
+    });
+  }
+  private async courier(sid: string): Promise<void> {
     const agent = this.deps.agent();
-    const out = this.logOf(r.id).read(0, TELL_CHARS * 4).text;
-    const text = bgMessage(r, out), entry = { kind: BACKGROUND_ENTRY_KIND, data: bgEntryData(r, out) };
+    while (!this.closing && this.untold(sid).length) {
+      const conv = await getSession(agent, sid).catch(() => undefined);
+      if (conv && this.gatherMs > 0 && !(await sessionWorking(conv))) await Bun.sleep(this.gatherMs);
+      if (this.closing) return;
+      const batch = this.untold(sid).slice(0, BG_TELL_MAX);
+      if (!batch.length) return;
+      await this.tell(batch);
+    }
+  }
+  /**
+   * The session's one message about the tasks in `batch` (a steer; waits for a "!" command or a full queue), then they
+   * are told. Under one request id for the batch, so a retry of it is placed once. A crash before they are marked sends
+   * them again after the restart (resume; under another id when the batch it makes then differs): an end said twice at
+   * worst, never none. Never throws.
+   */
+  async tell(batch: BgRecord[]): Promise<void> {
+    if (!batch.length) return;
+    const agent = this.deps.agent();
+    const sid = batch[0]!.sid;
+    const parts = batch.map((r) => { const out = this.logOf(r.id).read(0, TELL_CHARS * 4).text; return { text: bgMessage(r, out), data: bgEntryData(r, out) }; });
+    const text = parts.map((p) => p.text).join("\n\n");
+    // one task: the entry as before (Stage 3.9v); several: {tasks}
+    const entry = { kind: BACKGROUND_ENTRY_KIND, data: parts.length === 1 ? parts[0]!.data : { tasks: parts.map((p) => p.data) } };
+    const requestId = `background:${batch.map((r) => r.id).join("+")}`;
+    const ids = batch.map((r) => r.id).join(", ");
     for (let tries = 0; tries < 60 && !this.closing; tries++) {
-      const conv = await getSession(agent, r.sid).catch(() => undefined);
+      const conv = await getSession(agent, sid).catch(() => undefined);
       if (!conv) break;
       try {
-        await sendMessage(conv, text, `background:${r.id}`, undefined, "followUp", undefined, undefined, agent.chooseNext, undefined, undefined, entry);
+        await sendMessage(conv, text, requestId, undefined, "steer", undefined, undefined, agent.chooseNext, undefined, undefined, entry);
         break;
       } catch (e: any) {
         if (e instanceof SessionGone) break;
         if (e instanceof SendRefused && e.until) { await Promise.race([e.until.catch(() => {}), Bun.sleep(10 * 60_000)]); continue; }
         if (e instanceof SendRefused || e instanceof QueueFull) { await Bun.sleep(10_000); continue; }
-        this.deps.log(`session ${r.sid} background task ${r.id}: its message was not sent: ${maskAll(String(e?.message ?? e)).slice(0, 200)}`);
+        this.deps.log(`session ${sid} background task(s) ${ids}: their message was not sent: ${maskAll(String(e?.message ?? e)).slice(0, 200)}`);
         break;
       }
     }
     if (this.closing) return; // (sent after the restart)
-    r.told = true;
-    this.prune(r.sid);
+    for (const r of batch) r.told = true;
+    this.prune(sid);
     this.save();
   }
   /** Messages a stop or a crash kept from being sent (called once the server is up). */
-  resume(): void { for (const r of this.recs) if (!bgLive(r.status) && r.told === false) void this.tell(r); }
+  resume(): void { for (const sid of new Set(this.recs.filter((r) => !bgLive(r.status) && r.told === false).map((r) => r.sid))) this.tellSoon(sid); }
 
   /** Stops `id` of the session (the agent's or a person's stop): resolves once it has ended (at most 5 s). */
   async stop(sid: string, id: string): Promise<BgRecord | undefined> {

@@ -4,7 +4,8 @@
 // the same bwrap layout, the project's network, the allowlisted environment, the session's folder), its output goes
 // through the bash tool's masking (ANSI stripped, then StreamMasker: known secrets masked before anything is kept) into a
 // size-capped log on disk (OutputLog: segments, the oldest dropped whole), and when it ends by itself the agent gets a
-// "[background]" follow-up message with its exit code, how long it ran and the end of its output.
+// "[background]" message with its exit code, how long it ran and the end of its output (steered into the run in flight;
+// tasks that end together in one message, Stage 4.3a).
 // This file: the switch, the constants, the log, the text pipeline, the texts and the agent's tool (no process work).
 // The tasks themselves (start, stop, the store, the routes, the events): src/features/background.ts.
 import { closeSync, mkdirSync, openSync, readdirSync, readSync, rmSync, statSync, writeSync } from "node:fs";
@@ -33,6 +34,14 @@ export const READ_CHARS = 20_000;
 /** ... and at most this many lines of it (the tool's output limits below keep the whole answer). */
 export const READ_LINES = 1000;
 export const TELL_CHARS = 3000;
+/**
+ * Tasks that end together go to the agent as one message (Stage 4.3a, D203; after pi-pocket (MIT) 481787df): an idle
+ * session waits this long for the ones that end a moment after the first (PIAYN_BG_GATHER_MS in tests); a busy one
+ * takes the message as a steer at its next pause, without waiting. At most BG_TELL_MAX tasks in one message (the rest
+ * go in the next).
+ */
+export const BG_GATHER_MS = 1500;
+export const BG_TELL_MAX = 10;
 /** The log's cap on disk per task (bytes; at least two segments stay), and its segment size (cap / 4). */
 export const BG_LOG_BYTES = 8 * 1024 * 1024;
 /** A task that writes more than this within BG_RUNAWAY_MS is stopped (its log could not keep up anyway). */
@@ -127,7 +136,9 @@ export function bgMessage(r: BgRecord, output: string, now = Date.now()): string
   if (r.status === "exited") parts.push(`Read more with the background tool (action output, id ${r.id}).`);
   return parts.join("\n");
 }
-/** The card's data (the entry): what it shows without reading the log again. */
+/** Where the next task's part starts in a message of several (bgMessage's head line after a blank line). */
+export const BG_NEXT_PART = /\n\n(?=\[background\] Task bg[a-z0-9]{1,20} )/;
+/** The card's data (the entry): what it shows without reading the log again. A message of several: {tasks: [this, ...]}. */
 export function bgEntryData(r: BgRecord, output: string, now = Date.now()): Record<string, unknown> {
   const { text, clipped } = bgTail(output, TELL_CHARS);
   return { task: r.id, command: r.command, status: r.status, code: r.code, ms: Math.max(0, (r.endedAt ?? now) - r.startedAt), output: text, ...(clipped ? { clipped: true } : {}), at: r.endedAt ?? now };

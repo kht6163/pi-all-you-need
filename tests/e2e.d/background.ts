@@ -2,7 +2,8 @@
 // background tool (from a codemode script, 4.1j); "N in background" shows under the composer and the session row gets
 // its mark; the pill opens the panel, whose list shows the task; choosing it shows its output growing while the command prints (live: the session's
 // `bg-output` events), Stop ends it (the pill goes); "Running now" lists every session's running tasks; on a 360 px phone
-// the output takes the panel and Back returns to the list; a task that ends by itself is a card in the transcript. Runs
+// the output takes the panel and Back returns to the list; a task that ends by itself is a card in the transcript; two
+// that end together are one message, a card each in one group (Stage 4.3a). Runs
 // on the fragment server (its seeded project's sandbox); nothing it leaves runs on (every task is stopped or ends).
 import { expect } from "bun:test";
 import { freshSession, layers, submit, type E2EStep } from "../helpers/e2e.ts";
@@ -82,6 +83,23 @@ export default [
       await page.until(`document.getElementById("bg-panel").hidden && ${layers(0)}`, "closed again");
       // (nothing runs on: the server's list of running tasks has none of this session's)
       expect(await page.eval<number>(`fetch("/api/background").then((r) => r.json()).then((j) => j.running.filter((t) => t.sessionId === ${JSON.stringify(sid)}).length)`)).toBe(0);
+      expect(page.errors).toEqual([]);
+    },
+  },
+  {
+    name: "background (Stage 4.3a): tasks that end together are one message, a card each drawn as one group",
+    timeout: 60000,
+    async run(ctx) {
+      const { page } = ctx;
+      const two = `STUB_CODE:await tools.background(${JSON.stringify({ action: "start", command: "sleep 1; echo group-a" })}); return await tools.background(${JSON.stringify({ action: "start", command: "sleep 1.2; echo group-b; exit 1" })})`;
+      await submit(page, two);
+      await page.until(`document.querySelectorAll("#col details.bg-card.bg-grouped").length === 2`, "the group's two cards", 20000);
+      const got = await page.eval<any[]>(`[...document.querySelectorAll("#col details.bg-card.bg-grouped")].map((c) => [c.classList.contains("bg-group-first"), c.classList.contains("bg-group-last"), c.querySelector(".term").textContent, c.dataset.status])`);
+      expect(got).toEqual([[true, false, "group-a", "done"], [false, true, "group-b", "error"]]);
+      // the second sits close under the first (one group), the earlier lone card stays as it was
+      const gap = await page.eval<number>(`(() => { const [a, b] = document.querySelectorAll("#col details.bg-card.bg-grouped"); return Math.round(b.getBoundingClientRect().top - a.getBoundingClientRect().bottom); })()`);
+      expect(gap).toBeLessThanOrEqual(4);
+      expect(await page.eval<number>(`document.querySelectorAll("#col details.bg-card:not(.bg-grouped)").length`)).toBe(1);
       expect(page.errors).toEqual([]);
     },
   },

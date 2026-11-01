@@ -94,6 +94,9 @@
 .tool.bg-card .bg-card-copy .i, .tool.bg-card .bg-card-open .i{ width:14px; height:14px; }
 .bg-card-actions .msg-time{ font-size:12px; color:var(--fg-subtle); }
 .tool.bg-card .term{ overflow-x:auto; }
+/* tasks that ended together (one message, Stage 4.3a): their cards close together, joined by an accent edge */
+.tool.bg-card.bg-grouped{ border-left:3px solid var(--ring); }
+.tool.bg-card.bg-grouped:not(.bg-group-first){ margin-top:calc(var(--s-1) - var(--s-3)); }
 @media (max-width: 600px){ .tool.bg-card .bg-card-ms{ display:none; } }
 
 /* Settings > Extensions: the running tasks per session */

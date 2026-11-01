@@ -10,7 +10,7 @@ import { createNodePhotonImages } from "@earendil-works/pi-durable/images/node";
 import { ARCHIFY_ID } from "./archify.ts";
 import { ARCHIFY_TOOL, archifyCall, createArchifyTool, type ArchifyToolDeps } from "./archify-tool.ts";
 import { ASK_EXTENSION, ASK_TOOL, askCall, createAskTool, type AskBoard } from "./ask.ts"; // the Ask card (Stage 4.1d, D192)
-import { BACKGROUND_ENTRY_KIND, BACKGROUND_EXTENSION, BG_STATUSES, createBackgroundTool, type BackgroundToolDeps } from "./background.ts"; // background tasks (Stage 3.9v, D180)
+import { BACKGROUND_ENTRY_KIND, BACKGROUND_EXTENSION, BG_NEXT_PART, BG_STATUSES, BG_TELL_MAX, createBackgroundTool, type BackgroundToolDeps } from "./background.ts"; // background tasks (Stage 3.9v, D180)
 import { createLspTools, LSP_EXTENSION, type LspToolDeps } from "./lsp/tool.ts";
 import { createSafeBashTool } from "./bash-tool.ts";
 import { compactionPolicyFor, type CompactionSettings } from "./compaction.ts"; // when a model's context compacts (Stage 3.9x, D182)
@@ -2428,15 +2428,20 @@ entryViews.register(SHELL_ENTRY_KIND, {
 });
 // Background tasks (Stage 3.9v, D180, src/background.ts): a task's message to the agent when it ended (item type
 // "background": the task, how it ended, how long it ran, the end of its output; the message's text folded under it).
+// Stage 4.3a (D203): a message of several tasks that ended together (data {tasks}) is a card each, marked as one group
+// (group: how many, gi: its place), each with its own part of the message's text.
 entryViews.register(BACKGROUND_ENTRY_KIND, {
   view: (entry, { items, message, src }) => {
     const d = entry.data;
-    if (!d || typeof d.task !== "string" || typeof d.command !== "string") return;
-    items.push({
-      type: "background", task: d.task.slice(0, 40), command: d.command, status: BG_STATUSES.includes(d.status) ? d.status : "exited",
-      code: typeof d.code === "number" ? d.code : null, ms: Number(d.ms) || 0, output: typeof d.output === "string" ? d.output : "",
-      ...(d.clipped ? { clipped: true } : {}), text: textOf(message?.content), ...src,
-    });
+    const list = (Array.isArray(d?.tasks) ? d.tasks.slice(0, BG_TELL_MAX) : [d]).filter((x: any) => x && typeof x.task === "string" && typeof x.command === "string");
+    if (!list.length) return;
+    const whole = textOf(message?.content), cut = list.length > 1 ? whole.split(BG_NEXT_PART) : [whole];
+    list.forEach((x: any, i: number) => items.push({
+      type: "background", task: x.task.slice(0, 40), command: x.command, status: BG_STATUSES.includes(x.status) ? x.status : "exited",
+      code: typeof x.code === "number" ? x.code : null, ms: Number(x.ms) || 0, output: typeof x.output === "string" ? x.output : "",
+      ...(x.clipped ? { clipped: true } : {}), text: cut.length === list.length ? cut[i] : i ? "" : whole,
+      ...(list.length > 1 ? { group: list.length, gi: i } : {}), ...src,
+    }));
   },
 });
 // Subagents (Stage 3.2h, src/subagents.ts): a spawn's card in the parent (item type "subagent": the child's name and
