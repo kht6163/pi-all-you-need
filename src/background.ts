@@ -71,6 +71,11 @@ export type BgRecord = {
   bytes?: number;
   /** Its message to the agent was sent (or will never be). */
   told?: boolean;
+  /**
+   * (Stage 4.6f, D217) While its message goes out: that message's request id ("background:<id>+<id>..."), stored before
+   * the send, so a restart before it is marked told sends the same batch under the same id again (placed once).
+   */
+  tellId?: string;
   pid?: number;
   error?: string;
 };

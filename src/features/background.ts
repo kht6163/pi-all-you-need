@@ -20,7 +20,10 @@
  *
  * The sandbox dies with the server (bwrap --die-with-parent): a server stop marks every running task "lost" at once,
  * and a start finds the ones a crash left "running" and marks them so too (nothing pretends they still run). Records
- * (tasks.json) and logs stay across a restart; a message not sent yet is sent after it.
+ * (tasks.json) and logs stay across a restart; a message not sent yet is sent after it. Stage 4.6f (D217): a message's
+ * request id is stored with its tasks before it goes (tellId), so a restart between the send and the mark sends the same
+ * batch under the same id again, which the conversation places once (an admitted request id is an idempotent retry):
+ * an end is told once, never twice and never not at all.
  *
  * Refused: an SSH remote project's session (its processes would run on the host, outside piayn's sandbox and beyond its
  * reach to stop them: background_remote), the switch off (background_off), the session's limit (background_limit). Plan
@@ -258,16 +261,31 @@ export class BackgroundTasks {
       const conv = await getSession(agent, sid).catch(() => undefined);
       if (conv && this.gatherMs > 0 && !(await sessionWorking(conv))) await Bun.sleep(this.gatherMs);
       if (this.closing) return;
-      const batch = this.untold(sid).slice(0, BG_TELL_MAX);
+      const batch = this.nextBatch(sid);
       if (!batch.length) return;
       await this.tell(batch);
     }
   }
   /**
+   * The next message's tasks: a batch whose send a restart cut short (the tasks with its stored tellId, Stage 4.6f) as it
+   * was, so it goes under the same request id; else the first BG_TELL_MAX untold. A stored id that is not the one its
+   * tasks make (a hand-edited file) is dropped: they go afresh.
+   */
+  private nextBatch(sid: string): BgRecord[] {
+    const untold = this.untold(sid);
+    const first = untold.find((r) => r.tellId);
+    if (first) {
+      const batch = untold.filter((r) => r.tellId === first.tellId);
+      if (first.tellId === tellIdOf(batch)) return batch;
+      for (const r of batch) delete r.tellId;
+    }
+    return untold.slice(0, BG_TELL_MAX);
+  }
+  /**
    * The session's one message about the tasks in `batch` (a steer; waits for a "!" command or a full queue), then they
-   * are told. Under one request id for the batch, so a retry of it is placed once. A crash before they are marked sends
-   * them again after the restart (resume; under another id when the batch it makes then differs): an end said twice at
-   * worst, never none. Never throws.
+   * are told. Under one request id for the batch, so a retry of it is placed once. The id is stored with the tasks before
+   * the send (tellId, Stage 4.6f, D217): a crash before they are marked sends the same batch under it after the restart
+   * (resume, nextBatch), placed once whether the first send went out or not. Never throws.
    */
   async tell(batch: BgRecord[]): Promise<void> {
     if (!batch.length) return;
@@ -277,7 +295,9 @@ export class BackgroundTasks {
     const text = parts.map((p) => p.text).join("\n\n");
     // one task: the entry as before (Stage 3.9v); several: {tasks}
     const entry = { kind: BACKGROUND_ENTRY_KIND, data: parts.length === 1 ? parts[0]!.data : { tasks: parts.map((p) => p.data) } };
-    const requestId = `background:${batch.map((r) => r.id).join("+")}`;
+    const requestId = tellIdOf(batch);
+    for (const r of batch) r.tellId = requestId;
+    this.save(); // (before the send: a restart goes on with this batch under this id)
     const ids = batch.map((r) => r.id).join(", ");
     for (let tries = 0; tries < 60 && !this.closing; tries++) {
       const conv = await getSession(agent, sid).catch(() => undefined);
@@ -293,8 +313,8 @@ export class BackgroundTasks {
         break;
       }
     }
-    if (this.closing) return; // (sent after the restart)
-    for (const r of batch) r.told = true;
+    if (this.closing) return; // (sent after the restart, under the same id)
+    for (const r of batch) { r.told = true; delete r.tellId; }
     this.prune(sid);
     this.save();
   }
@@ -360,6 +380,8 @@ export class BackgroundTasks {
   }
 }
 const validLimit = (n: unknown): n is number => Number.isSafeInteger(n) && (n as number) >= 1 && (n as number) <= MAX_BG_LIMIT;
+/** The request id of the message about `batch` (its tasks in the order they ended). */
+const tellIdOf = (batch: BgRecord[]) => `background:${batch.map((r) => r.id).join("+")}`;
 
 /** The tasks and the tool's side, made before the agent (openAgent's `background`). */
 export function backgroundService(deps: BackgroundDeps) {

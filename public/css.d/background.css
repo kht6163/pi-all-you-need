@@ -97,6 +97,13 @@
 /* tasks that ended together (one message, Stage 4.3a): their cards close together, joined by an accent edge */
 .tool.bg-card.bg-grouped{ border-left:3px solid var(--ring); }
 .tool.bg-card.bg-grouped:not(.bg-group-first){ margin-top:calc(var(--s-1) - var(--s-3)); }
+/* (Stage 4.6f) the group's title line over its first card: the box is the log's row, the card in it */
+.bg-group{ display:flex; flex-direction:column; gap:var(--s-1); min-width:0; }
+.bg-group-head{ display:flex; align-items:center; gap:var(--s-2); min-width:0; padding-left:2px; font-size:12px; color:var(--fg-muted); }
+.bg-group-head .ti{ width:14px; height:14px; color:var(--fg-subtle); flex:none; }
+.bg-group-title{ min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.bg-group-head .badge{ flex:none; }
+.bg-group-head[hidden]{ display:none; }
 @media (max-width: 600px){ .tool.bg-card .bg-card-ms{ display:none; } }
 
 /* Settings > Extensions: the running tasks per session */

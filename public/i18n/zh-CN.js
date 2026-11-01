@@ -232,6 +232,8 @@
     "bg.menu": "后台任务",
     "bg.cardLabel": "后台", // SHORT
     "bg.cardEnd": "输出的末尾",
+    "bg.groupHead": "{count} 个后台任务已结束",
+    "bg.groupFailed": "{count} 个失败", // SHORT
     "bg.showOutput": "输出", // SHORT
     "bg.copyOutput": "复制输出",
     "bg.limit": "每个会话的运行任务数",

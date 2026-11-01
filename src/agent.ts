@@ -2432,18 +2432,21 @@ entryViews.register(SHELL_ENTRY_KIND, {
 // Background tasks (Stage 3.9v, D180, src/background.ts): a task's message to the agent when it ended (item type
 // "background": the task, how it ended, how long it ran, the end of its output; the message's text folded under it).
 // Stage 4.3a (D203): a message of several tasks that ended together (data {tasks}) is a card each, marked as one group
-// (group: how many, gi: its place), each with its own part of the message's text.
+// (group: how many, gi: its place), each with its own part of the message's text. Stage 4.6f (D217): and how many of
+// them did not exit with code 0 (groupFailed: the group's title line says so).
 entryViews.register(BACKGROUND_ENTRY_KIND, {
   view: (entry, { items, message, src }) => {
     const d = entry.data;
     const list = (Array.isArray(d?.tasks) ? d.tasks.slice(0, BG_TELL_MAX) : [d]).filter((x: any) => x && typeof x.task === "string" && typeof x.command === "string");
     if (!list.length) return;
     const whole = textOf(message?.content), cut = list.length > 1 ? whole.split(BG_NEXT_PART) : [whole];
+    const status = (x: any) => BG_STATUSES.includes(x.status) ? x.status : "exited", code = (x: any) => typeof x.code === "number" ? x.code : null;
+    const failed = list.filter((x: any) => !(status(x) === "exited" && code(x) === 0)).length;
     list.forEach((x: any, i: number) => items.push({
-      type: "background", task: x.task.slice(0, 40), command: x.command, status: BG_STATUSES.includes(x.status) ? x.status : "exited",
-      code: typeof x.code === "number" ? x.code : null, ms: Number(x.ms) || 0, output: typeof x.output === "string" ? x.output : "",
+      type: "background", task: x.task.slice(0, 40), command: x.command, status: status(x),
+      code: code(x), ms: Number(x.ms) || 0, output: typeof x.output === "string" ? x.output : "",
       ...(x.clipped ? { clipped: true } : {}), text: cut.length === list.length ? cut[i] : i ? "" : whole,
-      ...(list.length > 1 ? { group: list.length, gi: i } : {}), ...src,
+      ...(list.length > 1 ? { group: list.length, gi: i, groupFailed: failed } : {}), ...src,
     }));
   },
 });

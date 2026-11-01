@@ -232,6 +232,8 @@
     "bg.menu": "Background tasks",
     "bg.cardLabel": "background", // SHORT
     "bg.cardEnd": "The end of its output",
+    "bg.groupHead": "{count} background tasks ended",
+    "bg.groupFailed": "{count} failed", // SHORT
     "bg.showOutput": "Output", // SHORT
     "bg.copyOutput": "Copy the output",
     "bg.limit": "Running tasks per session",

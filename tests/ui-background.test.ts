@@ -1,10 +1,10 @@
-// Background tasks in the UI (Stage 3.9v, D180), browser-less: lib.d/background.js (the badge, the duration, the live
-// buffer's merge by byte offsets and its bound, the running counts) and its error texts; app.d/background.js's
-// registrations (the hooks, the SSE handlers, the overlay, the item type, the extCard hook emitted by Settings >
-// Extensions); the texts in every language. tests/e2e.d/background.ts runs it in Chrome. Run: bun test tests/ui-background.test.ts
+// Background tasks in the UI (Stage 3.9v, D180), browser-less: lib.d/background.js (the badge, a group's title line
+// (Stage 4.6f, D217), the duration, the live buffer's merge by byte offsets and its bound, the running counts) and its
+// error texts; app.d/background.js's registrations (the hooks, the SSE handlers, the overlay, the item type and its
+// group box, the extCard hook emitted by Settings > Extensions); the texts in every language. tests/e2e.d/background.ts runs it in Chrome. Run: bun test tests/ui-background.test.ts
 import { describe, expect, test } from "bun:test";
 import { I18N_LOCALES } from "../src/static.ts";
-import { appSource, hookFns, itemTypeRegs, loadLib, overlayRegs, sseRegs } from "./helpers/source.ts";
+import { appSource, fnBody, hookFns, itemTypeRegs, loadLib, overlayRegs, sseRegs, withLocale } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -18,6 +18,15 @@ describe("lib.d/background.js", () => {
     expect(UI.bgBadge({ status: "exited", code: 3 }).tone).toBe("error");
     expect(["runaway", "failed"].map((s) => UI.bgBadge({ status: s }).tone)).toEqual(["error", "error"]);
     expect(["stopped", "killed", "lost"].map((s) => UI.bgBadge({ status: s }).tone)).toEqual(["interrupted", "interrupted", "interrupted"]);
+  });
+
+  test("(4.6f, D217) bgGroupHead: the first card of a group has the title line's numbers; a lone or later card none", () => {
+    expect(UI.bgGroupHead({ group: 3, gi: 0, groupFailed: 1 })).toEqual({ count: 3, failed: 1 });
+    expect(UI.bgGroupHead({ group: 2, gi: 0 })).toEqual({ count: 2, failed: 0 }); // (no groupFailed: none said)
+    expect(UI.bgGroupHead({ group: 2, gi: 0, groupFailed: 9 })).toEqual({ count: 2, failed: 2 }); // (at most the group)
+    expect([UI.bgGroupHead({ group: 3, gi: 1, groupFailed: 1 }), UI.bgGroupHead({ task: "bga1" }), UI.bgGroupHead({ group: 1, gi: 0 }), UI.bgGroupHead(null), UI.bgGroupHead({ group: "3", gi: 0 })]).toEqual([null, null, null, null, null]);
+    const I18N = (globalThis as any).PiaynI18n;
+    expect(withLocale("en", () => [I18N.t("bg.groupHead", { count: 3 }), I18N.t("bg.groupFailed", { count: 1 })])).toEqual(["3 background tasks ended", "1 failed"]);
   });
 
   test("bgDuration as the server's texts; bgRan counts to now while it runs", () => {
@@ -68,7 +77,11 @@ describe("app.d/background.js", () => {
     const sse = sseRegs(app).filter((r) => ["background", "bg-output"].includes(r.event) || r.order === 173);
     expect(sse.map((r) => [r.event, r.stream, r.order])).toEqual([["background", "both", 153], ["open", "both", 173], ["bg-output", "session", 163]]);
     expect(overlayRegs(app).find((o) => o.name === "background")?.closeOn).toEqual({ login: 83, hashchange: 43, "open:overlay": 43, "open:launcher": 53, "open:settings": 63, settings: 53 });
-    expect(itemTypeRegs(app).some((r: any) => r.type === "background")).toBe(true);
+    expect(itemTypeRegs(app).find((r: any) => r.type === "background")).toMatchObject({ make: "makeBgCard", fill: "fillBgCard" });
+    // (Stage 4.6f) the first card of a group in a box with the title line; the box leaves the entry's marks to its card
+    expect(fnBody(app, "makeBgCard")).toContain('if (!bgGroupHead(item)) return card;');
+    expect(fnBody(app, "fillBgCard")).toContain('if (n.classList.contains("bg-group")) {');
+    expect(fnBody(app, "fillBgCard")).toContain("fillItem(n.lastElementChild, item);");
     // Settings > Extensions lets a feature add its own setting to its card
     expect(app).toContain(`App.emit("extCard", row, card);`);
   });

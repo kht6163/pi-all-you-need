@@ -3,10 +3,11 @@
 // its mark; the pill opens the panel, whose list shows the task; choosing it shows its output growing while the command prints (live: the session's
 // `bg-output` events), Stop ends it (the pill goes); "Running now" lists every session's running tasks; on a 360 px phone
 // the output takes the panel and Back returns to the list; a task that ends by itself is a card in the transcript; two
-// that end together are one message, a card each in one group (Stage 4.3a). Runs
-// on the fragment server (its seeded project's sandbox); nothing it leaves runs on (every task is stopped or ends).
+// that end together are one message, a card each in one group (Stage 4.3a), under a title line with how many ended and
+// a badge with how many failed (Stage 4.6f, D217; the first card in its box). Runs on the fragment server (its seeded
+// project's sandbox); nothing it leaves runs on (every task is stopped or ends).
 import { expect } from "bun:test";
-import { freshSession, layers, submit, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, layers, submit, tr, type E2EStep } from "../helpers/e2e.ts";
 
 // (Stage 4.1j, D198: with code mode on, the default, background is for scripts only: a codemode script starts it)
 const START = (command: string) => `STUB_CODE:return await tools.background(${JSON.stringify({ action: "start", command })})`;
@@ -87,7 +88,7 @@ export default [
     },
   },
   {
-    name: "background (Stage 4.3a): tasks that end together are one message, a card each drawn as one group",
+    name: "background (Stage 4.3a, 4.6f): tasks that end together are one message, a card each drawn as one group under a title line",
     timeout: 60000,
     async run(ctx) {
       const { page } = ctx;
@@ -100,6 +101,9 @@ export default [
       const gap = await page.eval<number>(`(() => { const [a, b] = document.querySelectorAll("#col details.bg-card.bg-grouped"); return Math.round(b.getBoundingClientRect().top - a.getBoundingClientRect().bottom); })()`);
       expect(gap).toBeLessThanOrEqual(4);
       expect(await page.eval<number>(`document.querySelectorAll("#col details.bg-card:not(.bg-grouped)").length`)).toBe(1);
+      // (Stage 4.6f) the title line over the group, in the first card's box (the log's row): two ended, one failed
+      const head = await page.eval<any>(`(() => { const box = document.querySelector("#col > .bg-group"), a = document.querySelector("#col details.bg-card.bg-group-first"); if (!box) return null; const h = box.querySelector(":scope > .bg-group-head"); return { inBox: box.lastElementChild === a, row: box.dataset.key !== undefined && !box.dataset.eid, title: h.querySelector(".bg-group-title").textContent, failed: (h.querySelector(".badge") || {}).textContent, above: h.getBoundingClientRect().height > 0 && h.getBoundingClientRect().bottom <= a.getBoundingClientRect().top, boxes: document.querySelectorAll("#col .bg-group").length }; })()`);
+      expect(head).toEqual({ inBox: true, row: true, title: await tr(page, "bg.groupHead", { count: 2 }), failed: await tr(page, "bg.groupFailed", { count: 1 }), above: true, boxes: 1 });
       expect(page.errors).toEqual([]);
     },
   },

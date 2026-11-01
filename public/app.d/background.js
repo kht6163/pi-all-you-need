@@ -14,10 +14,11 @@
 //   when a stream (re)opens (SSE 173).
 // - A task that ended by itself tells the agent; that message is a card in the transcript (item type "background": how it
 //   ended, how long it ran, the end of its output, Copy, "Show output" when the task is still kept). Tasks that ended
-//   together come as one message (Stage 4.3a, D203): a card each, drawn as one group (item.group / item.gi).
+//   together come as one message (Stage 4.3a, D203): a card each, drawn as one group (item.group / item.gi), with a
+//   title line over its first card (Stage 4.6f, D217): "3 background tasks ended" and a badge with how many failed.
 // - Settings > Extensions: the background card holds the running tasks per session (1–50; hook extCard 13).
 // Server strings (commands, output) go in as text only. The launcher has "Background tasks" (launcher 73).
-const { bgBadge, bgDuration, bgRan, bgMerge, bgBound, bgCountsApply, bgCountsOf, BG_VIEW_MAX } = window.PiaynLib;
+const { bgBadge, bgGroupHead, bgDuration, bgRan, bgMerge, bgBound, bgCountsApply, bgCountsOf, BG_VIEW_MAX } = window.PiaynLib;
 const bgPhone = matchMedia("(max-width: 699px)");
 /** Running tasks by session id (every session's, for the rows and the pill). */
 let bgCounts = {};
@@ -452,7 +453,35 @@ bgPhone.addEventListener("change", () => renderBg());
 App.on("launcher", (L) => L.act(t("bg.menu"), "terminal", () => { leaveSettings(); openBg(current ? "session" : "all"); }, { keywords: "background tasks running now dev server" }), 73);
 
 // ---- the transcript card ------------------------------------------------------------------------------------------------
+/**
+ * A card (a fold card like "!cmd"'s). The first card of tasks that ended together (Stage 4.6f, D217) comes in a box with
+ * the group's title line over it: the box is the log's row (its key), the card in it is as the group's other cards.
+ */
+function makeBgCard(item) {
+  const card = makeFoldCard(item);
+  if (!bgGroupHead(item)) return card;
+  const box = el("div", "bg-group");
+  box.append(el("div", "bg-group-head"), card);
+  bgFillHead(box.firstChild, item);
+  return box;
+}
+/** The title line: "3 background tasks ended" and, when some did not exit with code 0, a badge with how many. */
+function bgFillHead(head, item) {
+  const h = bgGroupHead(item);
+  head.hidden = !h;
+  if (!h) { head.replaceChildren(); return; }
+  const parts = [icon("terminal", "ti"), el("span", "bg-group-title", t("bg.groupHead", { count: h.count }))];
+  if (h.failed) parts.push(el("span", "badge badge-danger", t("bg.groupFailed", { count: h.failed })));
+  head.replaceChildren(...parts);
+}
 function fillBgCard(n, item) {
+  if (n.classList.contains("bg-group")) { // (the box: its line, then its card; the card names the entry, as the others)
+    delete n.dataset.eid;
+    delete n.dataset.itype;
+    bgFillHead(n.firstElementChild, item);
+    fillItem(n.lastElementChild, item);
+    return;
+  }
   n.__item = item;
   const badge = bgBadge(item);
   n.className = item.group > 1 ? `tool bg-card bg-grouped${item.gi ? "" : " bg-group-first"}${item.gi === item.group - 1 ? " bg-group-last" : ""}` : "tool bg-card";
@@ -480,7 +509,7 @@ function fillBgCard(n, item) {
   if (when) bar.append(when);
   body.replaceChildren(bar, el("pre", "term", item.output || t("bg.noOutput")));
 }
-App.itemType("background", { make: makeFoldCard, fill: fillBgCard });
+App.itemType("background", { make: makeBgCard, fill: fillBgCard });
 $("log").addEventListener("click", async (e) => {
   const copy = e.target.closest(".bg-card-copy"), open = e.target.closest(".bg-card-open");
   const card = (copy || open) && (copy || open).closest("details.bg-card"), item = card && card.__item;

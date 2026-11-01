@@ -1,7 +1,8 @@
 "use strict";
-// Background tasks (Stage 3.9v, D180; src/background.ts, src/features/background.ts): a task's badge and duration, the
-// live output buffer a viewer keeps (merging `event: bg-output` pieces by their byte offsets, bounded) and the running
-// counts by session. The pill, the panel, the row marks and the card: public/app.d/background.js.
+// Background tasks (Stage 3.9v, D180; src/background.ts, src/features/background.ts): a task's badge and duration, a
+// group's title line (Stage 4.6f), the live output buffer a viewer keeps (merging `event: bg-output` pieces by their
+// byte offsets, bounded) and the running counts by session. The pill, the panel, the row marks and the card:
+// public/app.d/background.js.
 (function (root) {
   const api = root.PiaynLib;
   /** Characters of output a viewer keeps (the oldest lines go first). */
@@ -17,6 +18,16 @@
     if (st === "runaway" || st === "failed") return { key: `bg.status.${st}`, params: {}, tone: "error" };
     if (st === "stopped" || st === "killed" || st === "lost") return { key: `bg.status.${st}`, params: {}, tone: "interrupted" };
     return { key: "bg.status.exited", params: { code: "?" }, tone: "error" };
+  }
+  /**
+   * The title line over tasks that ended together (Stage 4.6f, D217): on the first card of a group (item.group > 1,
+   * gi 0) {count, failed} (failed: the server's groupFailed, those that did not exit with code 0), else null: a lone
+   * card, or a later one of its group, has none.
+   */
+  function bgGroupHead(item) {
+    if (!item || !Number.isSafeInteger(item.group) || item.group < 2 || item.gi) return null;
+    const failed = Number.isSafeInteger(item.groupFailed) && item.groupFailed > 0 ? Math.min(item.groupFailed, item.group) : 0;
+    return { count: item.group, failed };
   }
   /** "7s", "2m 05s", "10m 00s", "1h 02m 03s" (as the server's texts; pi-pocket 0.26). */
   function bgDuration(ms) {
@@ -65,5 +76,5 @@
     bad_background: "err.bad_background", background_limit: "err.background_limit", no_such_task: "err.no_such_task",
     bad_background_limit: "err.bad_background_limit", background_off: "err.background_off", background_remote: "err.background_remote",
   });
-  Object.assign(api, { BG_VIEW_MAX, bgBadge, bgDuration, bgRan, bgBound, bgMerge, bgCountsApply, bgCountsOf });
+  Object.assign(api, { BG_VIEW_MAX, bgBadge, bgGroupHead, bgDuration, bgRan, bgBound, bgMerge, bgCountsApply, bgCountsOf });
 })(typeof window !== "undefined" ? window : globalThis);

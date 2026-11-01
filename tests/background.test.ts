@@ -137,9 +137,15 @@ describe("src/background.ts", () => {
     const text = "[background] Task bga1 exited with code 0 after 0s.\nCommand: echo a\n\n[background] Task bgb2 exited with code 2 after 0s.\nCommand: echo b";
     const st = summarize({ entries: [{ id: 4, kind: "piayn.background", data: { tasks: [a, b, { task: 1 }] }, model: [{ role: "user", content: text, timestamp: 6 }] }] }, { full: true });
     expect(st.items).toEqual([
-      { type: "background", ...a, text: "[background] Task bga1 exited with code 0 after 0s.\nCommand: echo a", group: 2, gi: 0, entryId: 4, at: 6 },
-      { type: "background", ...b, output: "b [REDACTED]", text: "[background] Task bgb2 exited with code 2 after 0s.\nCommand: echo b", group: 2, gi: 1, entryId: 4, at: 6 },
+      { type: "background", ...a, text: "[background] Task bga1 exited with code 0 after 0s.\nCommand: echo a", group: 2, gi: 0, groupFailed: 1, entryId: 4, at: 6 },
+      { type: "background", ...b, output: "b [REDACTED]", text: "[background] Task bgb2 exited with code 2 after 0s.\nCommand: echo b", group: 2, gi: 1, groupFailed: 1, entryId: 4, at: 6 },
     ]);
+    // (Stage 4.6f, D217) groupFailed: the group's tasks that did not exit with code 0 (a runaway one too)
+    const run = { task: "bgc3", command: "yes", status: "runaway", code: null, ms: 5, output: "y" };
+    const three = summarize({ entries: [{ id: 5, kind: "piayn.background", data: { tasks: [a, b, run] }, model: [{ role: "user", content: "x", timestamp: 7 }] }] }, { full: true });
+    expect(three.items.map((i: any) => [i.group, i.gi, i.groupFailed])).toEqual([[3, 0, 2], [3, 1, 2], [3, 2, 2]]);
+    const ok = summarize({ entries: [{ id: 6, kind: "piayn.background", data: { tasks: [a, { ...a, task: "bgd4" }] }, model: [{ role: "user", content: "x", timestamp: 8 }] }] }, { full: true });
+    expect(ok.items.map((i: any) => i.groupFailed)).toEqual([0, 0]);
   });
 });
 
@@ -270,7 +276,7 @@ describe.skipIf(!bwrapAvailable())("background tasks over HTTP (the project's sa
     try {
       const st = await until("the cards", () => state(id), (st: any) => (st.items ?? []).filter((i: any) => i.type === "background").length >= 2 && !st.busy);
       const cards = st.items.filter((i: any) => i.type === "background");
-      expect(cards.map((i: any) => [i.task, i.status, i.code, i.group, i.gi])).toEqual([[a, "exited", 0, 2, 0], [b, "exited", 2, 2, 1]]);
+      expect(cards.map((i: any) => [i.task, i.status, i.code, i.group, i.gi, i.groupFailed])).toEqual([[a, "exited", 0, 2, 0, 1], [b, "exited", 2, 2, 1, 1]]);
       expect(cards[0].entryId).toBe(cards[1].entryId);
       expect(cards[0].text.startsWith(`[background] Task ${a} exited with code 0 after `)).toBe(true);
       expect(cards[1].text.startsWith(`[background] Task ${b} exited with code 2 after `)).toBe(true);
@@ -364,5 +370,35 @@ describe.skipIf(!bwrapAvailable())("background tasks over HTTP (the project's sa
     expect(() => process.kill(pidOf, 0)).toThrow();
     expect((await c.get("/api/background")).j.running).toEqual([]);
     expect(await call({ action: "list" }, id)).toContain(`${tid}: ended when the piayn server stopped or restarted`);
+  }, 60000);
+
+  test("(4.6f, D217) a restart between a message's send and its mark: the same batch under its stored id again, placed once; a batch never sent goes once; a stored id its tasks do not make is dropped", async () => {
+    const id = await newSession();
+    const cardsOf = (st: any, task: string) => (st.items ?? []).filter((i: any) => i.type === "background" && i.task === task);
+    const tid = idOf(await call({ action: "start", command: "echo told-once" }, id));
+    await until("its card", () => state(id), (st: any) => cardsOf(st, tid).length === 1 && !st.busy);
+    const file = join(home, "data", "background", "tasks.json");
+    const stored = () => JSON.parse(readFileSync(file, "utf8")) as any[];
+    // told: the id it went under is not kept
+    expect(stored().find((x) => x.id === tid)).toMatchObject({ told: true });
+    expect("tellId" in stored().find((x) => x.id === tid)).toBe(false);
+    await s.stop();
+    // as a crash right after that send leaves it: not marked told, its batch's id stored (src/features/background.ts
+    // tell stores it before the send); three more ended untold: one whose batch was stored but never sent, one with an
+    // id its tasks do not make, one after them
+    const recs = stored(), r = recs.find((x) => x.id === tid);
+    Object.assign(r, { told: false, tellId: `background:${tid}` });
+    const rec = (task: string, dt: number, tellId?: string) => ({ id: task, sid: id, command: `echo ${task}`, cwd: r.cwd, startedAt: r.endedAt + dt - 10, endedAt: r.endedAt + dt, status: "exited", code: 0, notify: true, readAt: 0, bytes: 0, told: false, ...(tellId ? { tellId } : {}) });
+    recs.push(rec("bgunsent1", 1, "background:bgunsent1"), rec("bgodd1", 2, "background:bgodd1+bgnone1"), rec("bglater1", 3));
+    writeFileSync(file, JSON.stringify(recs));
+    s = await startServer({ home, env: ENV, args: CODE_OFF });
+    c = client(s.base);
+    const st = await until("the others told", () => state(id), (st: any) => ["bgunsent1", "bgodd1", "bglater1"].every((t) => cardsOf(st, t).length) && !st.busy);
+    // the sent batch again: placed once (no second card, no second turn about it); the unsent one alone under its id;
+    // the odd id dropped: that task went afresh with the later one, one message of two
+    expect([tid, "bgunsent1", "bgodd1", "bglater1"].map((t) => cardsOf(st, t).length)).toEqual([1, 1, 1, 1]);
+    expect(st.items.filter((i: any) => i.type === "assistant" && String(i.text).includes(`Task ${tid} `)).length).toBe(1);
+    expect([cardsOf(st, "bgunsent1")[0].group, cardsOf(st, "bgodd1")[0].group, cardsOf(st, "bglater1")[0].group]).toEqual([undefined, 2, 2]);
+    expect(stored().filter((x) => x.sid === id).map((x) => [x.id, x.told, "tellId" in x])).toEqual([[tid, true, false], ["bgunsent1", true, false], ["bgodd1", true, false], ["bglater1", true, false]]);
   }, 60000);
 });

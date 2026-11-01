@@ -254,6 +254,8 @@
     "bg.menu": "백그라운드 작업",
     "bg.cardLabel": "백그라운드", // SHORT
     "bg.cardEnd": "출력의 끝",
+    "bg.groupHead": "백그라운드 작업 {count}개가 끝났어요",
+    "bg.groupFailed": "{count}개 실패", // SHORT
     "bg.showOutput": "출력", // SHORT
     "bg.copyOutput": "출력 복사",
     "bg.limit": "세션당 실행 작업 수",

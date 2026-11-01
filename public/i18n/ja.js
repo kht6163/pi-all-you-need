@@ -231,6 +231,8 @@
     "bg.menu": "バックグラウンドタスク",
     "bg.cardLabel": "バックグラウンド", // SHORT
     "bg.cardEnd": "出力の末尾",
+    "bg.groupHead": "バックグラウンドタスク {count} 件が終了しました",
+    "bg.groupFailed": "{count} 件失敗", // SHORT
     "bg.showOutput": "出力", // SHORT
     "bg.copyOutput": "出力をコピー",
     "bg.limit": "セッションごとの実行数",
