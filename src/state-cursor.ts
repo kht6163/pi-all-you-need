@@ -15,8 +15,11 @@
  * (sha256, 128 bits) binds the session, the server's build and the tab's owner (src/device-cache.ts) and the view's head
  * marker (cursorBind), so another session's cursor never matches, not even a fork's whose items start the same. A cursor
  * reveals nothing the tab does not have: it is a hash of display-masked items the same state carries.
+ *
+ * Stage 4.6a (D212): every later state as only what changed, for a stream that asks for it (`?delta=1`, streamDeltas;
+ * see "every push" below).
  */
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 
 /** The longest `have` a stream takes (characters); a longer one, or one not in the form, is no cursor. */
 export const HAVE_MAX = 64;
@@ -95,4 +98,88 @@ export function cursorState(out: Record<string, any>, bind: string, have?: State
   if (cursor) out.cursor = cursor;
   const d = have && all ? stateDelta(have, all, items, bind) : undefined;
   return d ? { ...out, items: items.slice(d.rest), delta: { from: d.from, to: d.to } } : out;
+}
+
+// ---- every push (Stage 4.6a, D212) ----------------------------------------------------------------------------------
+// A stream that asks for it (`?delta=1`: a tab running this code, app.d/device-cache.js; one without the flag gets every
+// state whole, as before) gets each state after its first as only what changed since the state it got before, its
+// base: every state such a stream gets names itself (`rev`, last: `<the hub's token>.<n>`), and a later one that is
+// only what changed names the base it extends (`delta: {base, from, to}`): the tab keeps its base's items from..to,
+// then the state's items, and every other field is the state's own (always sent: they are small). The tab merges it
+// only into the state whose `rev` is `base` (lib deviceCachePush), else it opens the stream again, without the flag.
+// The hub (src/server.ts) makes each state once, as always (summarize: the same entry views, masking and cuts, its
+// cursor, the contributors), and only then cuts it (pushMessage): the kept items are those of the base equal to the
+// state's own as JSON (sameJson), so what a tab merges is, byte for byte, the state with its `rev`. The window moving on
+// is `from` (the items dropped first); a compaction or a reset (nothing kept in common), or a base this stream never
+// got, is the whole state. Clients of one hub share their base after each push, so one cut serves them all. `rev` and
+// `delta` are this protocol's keys: no state field (summarize, a state contributor) may be named so.
+
+/** Whether a stream asked for every later state as only what changed (`?delta=1`). */
+export function streamDeltas(text: string | null | undefined): boolean {
+  return text === "1";
+}
+/** A hub's token for its states' `rev` (a base from another hub, or from before a restart, never matches). */
+export function revToken(): string {
+  return randomBytes(4).toString("hex");
+}
+/** The state a stream that asked for deltas got last: its `rev` and items (summarize's objects: never changed after). */
+export type PushBase = { rev: string; items: readonly any[] };
+
+const plain = (o: object) => { const p = Object.getPrototypeOf(o); return p === Object.prototype || p === null; };
+/**
+ * Whether `a` and `b` are the same JSON (JSON.stringify gives the same text), without making it: plain objects key by key
+ * in their order, arrays item by item, primitives by value. Anything else (a typed array, a class instance) is compared
+ * as its JSON. Never true for two values whose JSON differs; false also for some that would give the same text (NaN, a
+ * key that is undefined in one and absent in the other): those only cost a bigger message.
+ */
+export function sameJson(a: any, b: any): boolean {
+  if (a === b) return true;
+  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) if (!sameJson(a[i], b[i])) return false;
+    return true;
+  }
+  if (!plain(a) || !plain(b)) return JSON.stringify(a) === JSON.stringify(b);
+  const ka = Object.keys(a), kb = Object.keys(b);
+  if (ka.length !== kb.length) return false;
+  for (let i = 0; i < ka.length; i++) if (ka[i] !== kb[i] || !sameJson(a[ka[i]!], b[ka[i]!])) return false;
+  return true;
+}
+/**
+ * Where `next` continues `prev`: next = prev[from..to) then next's items from (to - from) on. `from`: prev's first item
+ * equal to next's first (the window moved on by `from` items), `to`: the end of the run of equal items from there.
+ * undefined when no item of prev is next's first (a compaction, a reset, an empty list): the whole state goes.
+ */
+export function itemsDelta(prev: readonly any[], next: readonly any[]): { from: number; to: number } | undefined {
+  if (!next.length) return undefined;
+  for (let f = 0; f < prev.length; f++) {
+    if (!sameJson(prev[f], next[0])) continue;
+    let j = 1;
+    while (f + j < prev.length && j < next.length && sameJson(prev[f + j], next[j])) j++;
+    return { from: f, to: f + j };
+  }
+  return undefined;
+}
+/** A state's JSON `json` (an object) with `rev` added last: the text JSON.stringify({...state, rev}) gives. */
+export function withRev(json: string, rev: string): string {
+  return `${json.slice(0, -1)}${json.length > 2 ? "," : ""}"rev":${JSON.stringify(rev)}}`;
+}
+/**
+ * A stream's first state (cursorState's result: the whole state, or a `have` delta) for a stream that asked for deltas:
+ * with its `rev` (before the `have` delta's `delta`: what a tab merges ends with `rev`, as withRev).
+ */
+export function revState(state: Record<string, any>, rev: string): Record<string, any> {
+  const { delta, ...rest } = state;
+  return delta === undefined ? { ...rest, rev } : { ...rest, rev, delta };
+}
+/**
+ * The message a push sends to a stream that asked for deltas: state `out` (its JSON `json`, its cursor last) as
+ * `rev`, only what changed since `base` when its items continue base's (itemsDelta), else the whole state with `rev`.
+ */
+export function pushMessage(out: Record<string, any>, json: string, rev: string, base?: PushBase): string {
+  const items: any[] = Array.isArray(out.items) ? out.items : [];
+  const d = base ? itemsDelta(base.items, items) : undefined;
+  if (!d || !base) return withRev(json, rev);
+  return JSON.stringify({ ...out, items: items.slice(d.to - d.from), rev, delta: { base: base.rev, from: d.from, to: d.to } });
 }

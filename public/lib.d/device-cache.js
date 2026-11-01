@@ -133,9 +133,26 @@
   }
   /** The index's text (deviceCacheIndexRead's input). */
   function deviceCacheIndexText(map) { return JSON.stringify(Object.fromEntries(map)); }
+
+  // Every push (Stage 4.6a, D212; src/state-cursor.ts "every push"): a stream opened with `delta=1` names each state it
+  // sends (`rev`) and sends a later one as only what changed since the one before, its base (`delta: {base, from, to}`).
+  /** Whether a stream's message is a push's delta (its `delta` names a base), not a whole state or a `have` delta. */
+  function deviceCacheIsPush(msg) {
+    return !!msg && typeof msg === "object" && !!msg.delta && typeof msg.delta === "object" && msg.delta.base !== undefined;
+  }
+  /**
+   * The state a stream's message makes of `last`, the state its message before made: a message without `delta` as it is;
+   * a push's delta takes last's items from..to before its own, without `delta`, only when last is its base (last.rev).
+   * null: it cannot (no last, another base, a delta that does not fit, a `have` delta: that one is deviceCacheMerge's).
+   */
+  function deviceCachePush(last, msg) {
+    if (!msg || typeof msg !== "object" || msg.delta === undefined) return msg;
+    if (!deviceCacheIsPush(msg) || typeof msg.delta.base !== "string" || !last || typeof last !== "object" || last.rev !== msg.delta.base) return null;
+    return deviceCacheMerge(last, msg);
+  }
   Object.assign(api, {
     DEVICE_CACHE_V, DEVICE_CACHE_LIMIT, DEVICE_CACHE_RECORD_MAX, DEVICE_CACHE_MEMORY, DEVICE_CACHE_HAVE, DEVICE_CACHE_INDEX_MAX,
     deviceCacheCtx, deviceCacheUsable, deviceCacheStale, deviceCacheEvict, deviceCacheWarm, deviceCacheRemember, deviceCacheShown,
-    deviceCacheHave, deviceCacheMerge, deviceCacheIndexRead, deviceCacheIndexText,
+    deviceCacheHave, deviceCacheMerge, deviceCacheIndexRead, deviceCacheIndexText, deviceCacheIsPush, deviceCachePush,
   });
 })(typeof window !== "undefined" ? window : globalThis);

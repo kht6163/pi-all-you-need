@@ -5,13 +5,21 @@
 // full state; a fork's, an odd, or a pre-compaction cursor gets the full state; a restart with the same code keeps the
 // cursor good; after a git branch switch the reopen's merged state is the full state (the new branch, its note). The
 // browser side: tests/ui-device-cache.test.ts, tests/e2e.d/device-cache.ts.
+// Stage 4.6a (D212), every push (`?delta=1`): streamDeltas, withRev / revState, sameJson (never true for another JSON:
+// a table and a seeded fuzz), itemsDelta, and pushMessage as the hub pushes it, merged as a tab merges it (lib
+// deviceCachePush) into exactly the state with its rev, over sequences: a streaming answer, a tool call then its result,
+// a queued message, an interrupted call, a newly masked item, a git branch switch, a compaction, a reset, the window
+// moving on, a base of its own per stream; the sizes and costs of a 400-item session's pushes. Over HTTP: a plain
+// stream gets what it got before (no rev, no delta), a ?delta=1 stream's every push merged is the plain stream's state
+// with its rev (a streaming answer, a tool run, a queued message, a compaction; one more stream attached during the
+// answer), and a git branch switch.
 // Run: bun test tests/state-cursor.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import * as A from "../src/agent.ts";
 import { registerSecret } from "../src/mask.ts";
-import { cursorBind, cursorState, HAVE_COUNT_MAX, HAVE_MAX, parseHave, settledCount, stateCursor, stateDelta } from "../src/state-cursor.ts";
+import { cursorBind, cursorState, HAVE_COUNT_MAX, HAVE_MAX, itemsDelta, parseHave, pushMessage, revState, revToken, sameJson, settledCount, stateCursor, stateDelta, streamDeltas, withRev, type PushBase } from "../src/state-cursor.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, type Client } from "./helpers/http.ts";
 import { loadLib } from "./helpers/source.ts";
@@ -155,6 +163,221 @@ describe("the cursor (src/state-cursor.ts)", () => {
   });
 });
 
+// ---- every push (Stage 4.6a) ----
+const B16 = "b".repeat(16), O32 = "o".repeat(32), T0 = 1_760_000_100_000;
+/** A streaming answer of `n` words, `tools` running, `queued` waiting (pi.live, pi.inbox), as the view's docs hold them. */
+const docs = (o: { words?: number; tools?: any[]; queued?: string[] } = {}) => ({
+  ...(o.words !== undefined || o.tools ? { "pi.live": { run: { taskId: 9 }, ...(o.words !== undefined ? { generation: { message: { role: "assistant", content: [{ type: "text", text: Array.from({ length: o.words }, (_, i) => `w${i}`).join(" ") }], timestamp: T0 } } } : {}), ...(o.tools ? { tools: o.tools } : {}) } } : {}),
+  ...(o.queued ? { "pi.inbox": { items: o.queued.map((content, i) => ({ id: 70 + i, mode: "followUp", content })) } } : {}),
+});
+/**
+ * The hub's pushes to one ?delta=1 stream (src/server.ts push: the state made as always, sent only when it changed, cut
+ * against the stream's base) and the tab's merges (lib deviceCachePush, from the stream's first state on): every merged
+ * state must be the state with its rev, byte for byte. step: the push's `delta` (undefined: the whole state went).
+ */
+function pushes() {
+  let latest = "", n = 0, base: PushBase | undefined, tab: any = null;
+  const log: { delta?: any; items: number; bytes: number; full: number }[] = [];
+  const step = (value: any, extra: object = {}, now = T0) => {
+    const out: any = { ...A.summarize(value, { now: () => now }), ...extra };
+    cursorState(out, cursorBind("7", B16, O32, value));
+    const json = JSON.stringify(out);
+    if (json === latest) return "same";
+    latest = json;
+    const rev = `t.${++n}`;
+    const msg = pushMessage(out, json, rev, base);
+    base = { rev, items: out.items };
+    const got = JSON.parse(msg);
+    tab = UI.deviceCachePush(tab, got);
+    expect(JSON.stringify(tab)).toBe(withRev(json, rev));
+    log.push({ delta: got.delta, items: got.items.length, bytes: msg.length, full: json.length });
+    return got.delta;
+  };
+  return { step, log, state: () => tab };
+}
+const interrupted = (id: number, cid: string) => ({ id, kind: "pi.tool-result", data: { diagnostics: [{ code: "interrupted" }] }, model: [{ role: "toolResult", toolCallId: cid, content: [{ type: "text", text: "Tool execution was interrupted" }], isError: true }] });
+
+describe("every push (src/state-cursor.ts, Stage 4.6a)", () => {
+  test("streamDeltas: only delta=1; withRev / revState: the state's JSON with rev last (before a have delta's delta); revToken", () => {
+    expect([null, undefined, "", "0", "true", "1 ", "01", "yes"].map(streamDeltas)).toEqual(Array(8).fill(false));
+    expect(streamDeltas("1")).toBe(true);
+    for (const st of [{}, { a: 1 }, { items: [{ x: "}" }], cursor: "c" }]) expect(withRev(JSON.stringify(st), "ab.3")).toBe(JSON.stringify({ ...st, rev: "ab.3" }));
+    expect(Object.keys(revState({ items: [], cursor: "c" }, "r"))).toEqual(["items", "cursor", "rev"]);
+    expect(Object.keys(revState({ items: [], cursor: "c", delta: { from: 0, to: 1 } }, "r"))).toEqual(["items", "cursor", "rev", "delta"]);
+    expect(revToken()).toMatch(/^[0-9a-f]{8}$/);
+    expect(revToken()).not.toBe(revToken());
+  });
+
+  test("sameJson: true only when JSON.stringify gives the same text (key order counts); a seeded fuzz", () => {
+    const yes: [any, any][] = [[{ a: 1, b: [1, "x", null, true, { c: [] }] }, { a: 1, b: [1, "x", null, true, { c: [] }] }], [0, -0], ["", ""], [[], []], [new Uint8Array([1, 2]), new Uint8Array([1, 2])]];
+    const no: [any, any][] = [[{ a: 1, b: 2 }, { b: 2, a: 1 }], [[1, 2], [1, 2, 3]], [[1], { 0: 1 }], ["1", 1], [null, {}], [{ a: { b: "x" } }, { a: { b: "y" } }], [true, 1],
+      [new Uint8Array([1]), new Uint8Array([2])], [new Date(1), new Date(2)], [new Date(1), {}], [{ a: 1 }, { a: 1, b: 2 }]];
+    for (const [a, b] of yes) expect([a, b, sameJson(a, b)]).toEqual([a, b, true]);
+    for (const [a, b] of no) expect([a, b, sameJson(a, b)]).toEqual([a, b, false]);
+    // false where the text is the same is allowed (a bigger message), never true where it differs
+    expect(sameJson({ a: 1 }, { a: 1, b: undefined })).toBe(false);
+    expect(sameJson(NaN, NaN)).toBe(false);
+    let seed = 7; // (mulberry32)
+    const rnd = (n: number) => { seed = (seed + 0x6d2b79f5) | 0; let x = Math.imul(seed ^ (seed >>> 15), 1 | seed); x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x; return ((x ^ (x >>> 14)) >>> 0) % n; };
+    const gen = (d: number): any => {
+      const k = rnd(d > 2 ? 4 : 7);
+      if (k === 0) return rnd(3) - 1;
+      if (k === 1) return ["a", "b", "", "}"][rnd(4)];
+      if (k === 2) return [true, false, null][rnd(3)];
+      if (k === 3) return rnd(5) * 0.5;
+      if (k === 4) return Array.from({ length: rnd(4) }, () => gen(d + 1));
+      return Object.fromEntries(Array.from({ length: rnd(4) }, () => [["x", "y", "z", "__proto__"][rnd(4)], gen(d + 1)]));
+    };
+    const mutate = (v: any): any => {
+      if (Array.isArray(v) && v.length && rnd(2)) { const c = [...v]; const i = rnd(c.length); c[i] = mutate(c[i]); return c; }
+      if (v && typeof v === "object" && !Array.isArray(v) && Object.keys(v).length && rnd(2)) {
+        const ks = Object.keys(v), k = ks[rnd(ks.length)]!;
+        return rnd(3) ? Object.fromEntries(Object.entries(v).map(([x, y]) => [x, x === k ? mutate(y) : y])) : Object.fromEntries(Object.entries(v).reverse());
+      }
+      return gen(1);
+    };
+    let same = 0, diff = 0;
+    for (let i = 0; i < 3000; i++) {
+      const a = gen(0), b = rnd(2) ? mutate(a) : JSON.parse(JSON.stringify(a));
+      const want = JSON.stringify(a) === JSON.stringify(b);
+      expect([JSON.stringify(a), JSON.stringify(b), sameJson(a, b)]).toEqual([JSON.stringify(a), JSON.stringify(b), want]);
+      if (want) same++; else diff++;
+    }
+    expect(Math.min(same, diff)).toBeGreaterThan(300);
+    // a session's items: each the same as its own copy (a tab's), none as another
+    const { s } = sum({ entries: turns(1, 10), docs: {} });
+    const copy = JSON.parse(JSON.stringify(s.items));
+    s.items.forEach((it: any, i: number) => expect([i, sameJson(it, copy[i]), sameJson(it, copy[(i + 1) % copy.length])]).toEqual([i, true, false]));
+  });
+
+  test("itemsDelta: where the new items continue the old ones (the window moved on: from), else nothing", () => {
+    const it = (n: number) => ({ type: "x", n });
+    expect(itemsDelta([it(1), it(2), it(3)], [it(1), it(2), it(3), it(4)])).toEqual({ from: 0, to: 3 });
+    expect(itemsDelta([it(1), it(2), it(3)], [it(1), it(2), it(3)])).toEqual({ from: 0, to: 3 });
+    expect(itemsDelta([it(1), it(2), it(3)], [it(3), it(4)])).toEqual({ from: 2, to: 3 });
+    expect(itemsDelta([it(1), it(2), it(3)], [it(1), it(9), it(3)])).toEqual({ from: 0, to: 1 }); // (a changed item ends the run)
+    expect(itemsDelta([it(1), it(2), it(3)], [it(2)])).toEqual({ from: 1, to: 2 });
+    for (const [p, n] of [[[it(1), it(2)], [it(7)]], [[it(1)], []], [[], [it(1)]]] as any[][][]) expect(itemsDelta(p, n)).toBeUndefined();
+  });
+
+  test("pushMessage: the whole state with rev without a base or anything in common, else what changed with delta {base, from, to}", () => {
+    const out: any = { busy: true, items: [{ type: "user", text: "a", entryId: 1 }, { type: "assistant", text: "b", live: true }], cursor: "c" };
+    const json = JSON.stringify(out);
+    expect(pushMessage(out, json, "r.2")).toBe(withRev(json, "r.2"));
+    expect(pushMessage(out, json, "r.2", { rev: "r.1", items: [{ type: "note" }] })).toBe(withRev(json, "r.2"));
+    const m = pushMessage(out, json, "r.2", { rev: "r.1", items: [{ type: "user", text: "a", entryId: 1 }, { type: "assistant", text: "", live: true }] });
+    expect(JSON.parse(m)).toEqual({ busy: true, items: [out.items[1]], cursor: "c", rev: "r.2", delta: { base: "r.1", from: 0, to: 1 } });
+    expect(Object.keys(JSON.parse(m))).toEqual(["busy", "items", "cursor", "rev", "delta"]);
+  });
+
+  test("a sequence: a streaming answer, a tool call then its result, a queued message, an interrupted call, a newly masked item, a git branch switch, a compaction, a reset", () => {
+    const { step, log, state } = pushes();
+    const secret = "push-test-secret-41c9e07d2b6fa853";
+    let entries: any[] = [...turns(1, 3), user(13, `the token is ${secret}`), ...turns(14, 2)];
+    const branch = (b: string) => ({ branch: b });
+    expect(step({ entries, docs: {} }, branch("main"))).toBeUndefined(); // (the first: whole)
+    const n0 = log[0]!.items;
+    // a streaming answer: each tick only the answer (and the clock)
+    entries = [...entries, user(22, "stream an answer")];
+    for (let k = 1; k <= 6; k++) expect(step({ entries, docs: docs({ words: k * 40 }) }, branch("main"), T0 + k * 80)).toMatchObject({ from: 0, to: k === 1 ? n0 : n0 + 1 });
+    expect(step({ entries, docs: docs({ words: 240 }) }, branch("main"), T0 + 6 * 80)).toBe("same"); // (nothing changed: no push)
+    entries = [...entries, answer(23, "the answer")];
+    expect(step({ entries, docs: {} }, branch("main"))).toMatchObject({ from: 0, to: n0 + 1 });
+    // a tool call, its output while it runs, its result
+    entries = [...entries, user(24, "run it"), call(25, "c25", "make")];
+    expect(step({ entries, docs: docs({ tools: [{ callId: "c25", status: "running", output: "building" }] }) }, branch("main"))).toMatchObject({ from: 0, to: n0 + 2 });
+    expect(step({ entries, docs: docs({ tools: [{ callId: "c25", status: "running", output: "building\nlinking" }] }) }, branch("main"))).toMatchObject({ from: 0, to: n0 + 4 });
+    entries = [...entries, result(26, "c25", "built")];
+    expect(step({ entries, docs: docs({ words: 0 }) }, branch("main"))).toMatchObject({ from: 0, to: n0 + 4 });
+    // a message queued while it works, then taken in
+    expect(step({ entries, docs: docs({ words: 0, queued: ["and then this"] }) }, branch("main"))).toMatchObject({ from: 0, to: n0 + 5 });
+    entries = [...entries, user(27, "and then this"), answer(28, "done")];
+    expect(step({ entries, docs: {} }, branch("main"))).toMatchObject({ from: 0, to: n0 + 5 });
+    // an old call interrupted (a restart): its card changes in place, what follows it comes again
+    entries = [...entries, call(29, "c29", "sleep 100"), user(30, "still there?"), answer(31, "yes")];
+    expect(step({ entries, docs: {} }, branch("main"))).toMatchObject({ from: 0, to: n0 + 7 });
+    entries = [...entries, interrupted(32, "c29")];
+    expect(step({ entries, docs: {} }, branch("main"))).toMatchObject({ from: 0, to: n0 + 8 });
+    expect(log.at(-1)!.items).toBe(3); // (the call's card, the message and the answer after it)
+    // a secret the server learned since: the item showing it is masked now, it and what follows come again
+    expect(JSON.stringify(state())).toContain(secret);
+    registerSecret(secret, "state-cursor push test");
+    expect(step({ entries, docs: {} }, branch("main"))).toMatchObject({ from: 0, to: 12 });
+    expect(JSON.stringify(state())).not.toContain(secret);
+    // a git branch switch: its note and the new branch
+    entries = [...entries, { id: 33, kind: "piayn.branch", data: { from: "main", to: "dev" } }];
+    expect(step({ entries, docs: {} }, branch("dev"))).toMatchObject({ from: 0 });
+    expect(log.at(-1)!.items).toBe(1);
+    // a compaction: a head marker first, nothing in common with what the tab has (the whole state), then deltas again
+    entries = [{ id: 40, kind: "pi.compaction", head: 27, model: [{ role: "user", content: [{ type: "text", text: "the summary" }] }] }, ...entries.filter((e) => e.id >= 27)];
+    expect(step({ entries, docs: {} }, branch("dev"))).toBeUndefined();
+    entries = [...entries, user(41, "after")];
+    expect(step({ entries, docs: docs({ words: 3 }) }, branch("dev"))).toMatchObject({ from: 0 });
+    // a reset: a fresh context (the whole state), then deltas again
+    entries = [{ id: 50, kind: "pi.reset", head: 41, model: [{ role: "user", content: [{ type: "text", text: "carry on with the build" }] }] }];
+    expect(step({ entries, docs: {} }, branch("dev"))).toBeUndefined();
+    entries = [...entries, user(51, "go")];
+    expect(step({ entries, docs: {} }, branch("dev"))).toMatchObject({ from: 0, to: 1 });
+    expect(log.filter((l) => !l.delta).length).toBe(3);
+  });
+
+  test("the window moving on: past 400 items every new entry moves its start, the delta drops those items first (from)", () => {
+    const { step, log } = pushes();
+    let entries = turns(1, 110); // (440 items: the window holds the newest 400)
+    step({ entries, docs: {} });
+    expect([log[0]!.items, log[0]!.delta]).toEqual([400, undefined]);
+    for (let t = 0; t < 3; t++) {
+      // a question and the live answer in: the window drops the oldest turn's question, and its call's text and card
+      // (one entry: whole), the kept items run to the end of the tab's
+      entries = [...entries, user(441 + t * 4, `turn ${t}`)];
+      expect(step({ entries, docs: docs({ words: 20 }) }, {}, T0 + t)).toMatchObject({ from: 3, to: 400 });
+      // the call, its result and the stored answer in: that turn's answer out; the kept items up to the live answer
+      entries = [...entries, call(442 + t * 4, `k${t}`, "ls"), result(443 + t * 4, `k${t}`, "a b"), answer(444 + t * 4, "ok")];
+      expect(step({ entries, docs: {} }, {}, T0 + t)).toMatchObject({ from: 1, to: 398 });
+    }
+    expect(log.slice(1).every((l) => l.delta && l.delta.from > 0 && l.items < 6)).toBe(true);
+    expect(Math.max(...log.slice(1).map((l) => l.bytes)) * 40).toBeLessThan(log[0]!.full);
+  });
+
+  test("a base per stream: a tab that just attached (its own first state) and one that has the last push get their own cuts of one state", () => {
+    const v1 = { entries: [...turns(1, 4), user(17, "q")], docs: docs({ words: 10 }) };
+    const v2 = { entries: v1.entries, docs: docs({ words: 30 }) }, v3 = { entries: v1.entries, docs: docs({ words: 50 }) };
+    const state = (v: any, now: number) => { const out: any = { ...A.summarize(v, { now: () => now }) }; cursorState(out, BIND); return out; };
+    const [s1, s2, s3] = [state(v1, 1), state(v2, 2), state(v3, 3)];
+    const old = { rev: "x.1", items: s1.items }, fresh = { rev: "x.2", items: s2.items };
+    const j3 = JSON.stringify(s3);
+    for (const [b, kept] of [[old, s1], [fresh, s2]] as const) {
+      const msg = JSON.parse(pushMessage(s3, j3, "x.3", b));
+      expect(msg.delta).toEqual({ base: b.rev, from: 0, to: 17 });
+      expect(JSON.stringify(UI.deviceCachePush({ ...kept, rev: b.rev }, msg))).toBe(withRev(j3, "x.3"));
+      expect(UI.deviceCachePush({ ...kept, rev: b === old ? "x.2" : "x.1" }, msg)).toBe(null); // (not its base)
+    }
+  });
+
+  test("sizes and costs: a streaming answer in a 400-item session (140 turns, 9000-character outputs)", () => {
+    const entries = [...turns(1, 140, 9000), user(561, "a last question")];
+    const bind = cursorBind("7", B16, O32, { entries });
+    let base: PushBase | undefined, latest = "";
+    const full: number[] = [], delta: number[] = [], made: number[] = [], cut: number[] = [];
+    for (let k = 1; k <= 40; k++) {
+      const t0 = performance.now();
+      const out: any = { ...A.summarize({ entries, docs: docs({ words: k * 8 }) }, { now: () => T0 + k * 80 }), branch: "main" };
+      cursorState(out, bind);
+      const json = JSON.stringify(out);
+      const t1 = performance.now();
+      expect(json).not.toBe(latest);
+      latest = json;
+      const msg = pushMessage(out, json, `r.${k}`, base);
+      const t2 = performance.now();
+      base = { rev: `r.${k}`, items: out.items };
+      if (k > 1) { full.push(json.length); delta.push(msg.length); made.push(t1 - t0); cut.push(t2 - t1); }
+    }
+    const med = (a: number[]) => [...a].sort((x, y) => x - y)[a.length >> 1]!;
+    console.log(`every push (summarize, ${JSON.parse(latest).items.length} items, a streaming answer): whole state ${med(full)} B per push, as a delta ${med(delta)} B (max ${Math.max(...delta)}); making the state ${med(made).toFixed(2)} ms, the cut ${med(cut).toFixed(3)} ms per push`);
+    expect(Math.max(...delta) * 100).toBeLessThan(med(full));
+  });
+});
+
 // ---- over HTTP (a stub server on a random port, temp home) ----
 const testHome = join(tmp, "fake-home");
 mkdirSync(testHome, { recursive: true });
@@ -186,6 +409,47 @@ async function firstState(s: Srv, id: string, query = ""): Promise<string> {
   throw new Error("no SSE state");
 }
 const have = (raw: string) => `?have=${encodeURIComponent(JSON.parse(raw).cursor)}`;
+/** `id`'s stream opened with `query`: the raw `data:` of its states as they come (named events skipped); close() ends it. */
+function openStream(s: Srv, id: string, query = "") {
+  const ac = new AbortController();
+  const msgs: string[] = [];
+  const done = (async () => {
+    try {
+      const r = await fetch(`${s.base}/api/sessions/${id}/events${query}`, { signal: ac.signal });
+      const reader = (r.body as ReadableStream<Uint8Array>).getReader();
+      const dec = new TextDecoder();
+      let buf = "";
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        const parts = buf.split("\n\n");
+        buf = parts.pop() ?? "";
+        for (const p of parts) { if (/^event: /m.test(p)) continue; const m = /^data: (.*)$/m.exec(p); if (m) msgs.push(m[1]!); }
+      }
+    } catch {}
+  })();
+  return { msgs, close: async () => { ac.abort(); await done; } };
+}
+/** Until `ok()` (20 ms steps, 20 s cap). */
+async function until(what: string, ok: () => unknown) {
+  for (const end = Date.now() + 20_000; !ok(); await Bun.sleep(20)) if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+}
+/**
+ * A ?delta=1 stream's states merged one after another as a tab merges them (lib deviceCachePush), each without its rev
+ * (the last key): what a plain stream got of the same pushes.
+ */
+function mergedAll(msgs: string[]): string[] {
+  let last: any = null;
+  return msgs.map((m) => {
+    last = UI.deviceCachePush(last, JSON.parse(m));
+    expect(last).not.toBeNull();
+    expect(Object.keys(last).at(-1)).toBe("rev");
+    const { rev, ...rest } = last;
+    expect(typeof rev).toBe("string");
+    return JSON.stringify(rest);
+  });
+}
 
 describe("GET /api/sessions/<id>/events?have=", () => {
   const home = join(tmp, "home");
@@ -302,5 +566,63 @@ describe("GET /api/sessions/<id>/events?have=", () => {
     expect(d.branch).toBe("dev");
     expect(d.items.map((i: any) => i.code)).toEqual(["branch_switched"]);
     expect(JSON.stringify(UI.deviceCacheMerge(JSON.parse(full), d))).toBe(now);
+    // (Stage 4.6a) a ?delta=1 stream open during a switch back: its note and the branch only, merged the plain stream's state
+    const plain = openStream(s, g), deltas = openStream(s, g, "?delta=1");
+    await until("both first states", () => plain.msgs.length && deltas.msgs.length);
+    expect((await c.post(`/api/sessions/${g}/branches`, { name: "main" })).status).toBe(200);
+    await until("the switch back", () => {
+      const o = JSON.parse(plain.msgs.at(-1)!), n = o.items.at(-1);
+      return o.branch === "main" && n?.code === "branch_switched" && n.params?.to === "main" && deltas.msgs.length === plain.msgs.length;
+    });
+    await Promise.all([plain.close(), deltas.close()]);
+    expect(mergedAll(deltas.msgs).slice(1)).toEqual(plain.msgs.slice(1));
+    const pushed = deltas.msgs.slice(1).map((m) => JSON.parse(m));
+    expect(pushed.map((o) => o.delta?.from)).toEqual(pushed.map(() => 0));
+    expect(pushed.flatMap((o) => o.items.map((i: any) => i.code))).toEqual(["branch_switched"]);
   }, 60_000);
+
+  test("?delta=1: every push merged is the plain stream's state with its rev (a streaming answer, a queued message, a tool run, a compaction; one more stream attached during the answer); a plain stream as before", async () => {
+    const b = String((await c.post("/api/sessions", { projectId: pid })).j.id);
+    for (let i = 0; i < 10; i++) await send(b, `STUB_BIG:message ${i}: ${"words of a message long enough for a compaction to summarize. ".repeat(150)}`);
+    await send(b, "STUB_BASH:seq 1 30");
+    // only exactly "1" asks for it
+    for (const q of ["?delta=true", "?delta=0", "?delta=11", "?delta"]) expect([q, "rev" in JSON.parse(await firstState(s, b, q))]).toEqual([q, false]);
+    expect("rev" in JSON.parse(await firstState(s, b, "?delta=1"))).toBe(true);
+    const plain = openStream(s, b), deltas = openStream(s, b, "?delta=1");
+    await until("both first states", () => plain.msgs.length && deltas.msgs.length);
+    await Bun.sleep(150);
+    expect([plain.msgs.length, deltas.msgs.length]).toEqual([1, 1]);
+    // a streaming answer (one more stream opens during it), a message queued meanwhile and its tool run
+    expect((await c.post(`/api/sessions/${b}/messages`, { text: "STUB_LONG:400" })).status).toBe(202);
+    await until("the answer streaming", () => plain.msgs.length >= 3);
+    const late = openStream(s, b, "?delta=1");
+    await until("the late stream's first state", () => late.msgs.length);
+    expect((await c.post(`/api/sessions/${b}/messages`, { text: "STUB_BASH:seq 1 40", whenBusy: "followUp" })).status).toBe(202);
+    await idle(b);
+    // a compaction (nothing in common: the whole state), then deltas again
+    const k = await c.post(`/api/sessions/${b}/compact`, {});
+    expect(["done", "started"]).toContain(k.j.outcome);
+    let now: any = await idle(b);
+    for (let i = 0; i < 200 && (now.compacting || !now.items.some((x: any) => x.code === "compaction")); i++) { await Bun.sleep(25); now = await idle(b); }
+    await send(b, "after the compaction");
+    await until("the last push everywhere", () => deltas.msgs.length === plain.msgs.length && JSON.parse(plain.msgs.at(-1)!).items.some((i: any) => i.text === "stub reply: after the compaction"));
+    await Bun.sleep(200);
+    await Promise.all([plain.close(), deltas.close(), late.close()]);
+    // the plain stream: as before 4.6a
+    for (const m of plain.msgs) expect(Object.keys(JSON.parse(m)).filter((x) => x === "rev" || x === "delta")).toEqual([]);
+    // the ?delta=1 stream: the same states, byte for byte; deltas but for the compaction
+    expect(mergedAll(deltas.msgs)).toEqual(plain.msgs);
+    const kinds = deltas.msgs.map((m) => { const o = JSON.parse(m); return o.delta ? "delta" : o.items.some((i: any) => i.code === "compaction") ? "compaction" : "whole"; });
+    expect(kinds[0]).toBe("whole");
+    expect(kinds.slice(1).filter((x) => x === "whole")).toEqual([]);
+    expect(kinds).toContain("compaction");
+    expect(deltas.msgs.some((m) => JSON.parse(m).items.some((i: any) => i.queued))).toBe(true);
+    expect(deltas.msgs.some((m) => JSON.parse(m).items.some((i: any) => i.type === "tool" && i.status === "done" && i.output.includes("40")))).toBe(true);
+    // the late stream: its first push cut against its own first state, then the same pushes as the others
+    expect(JSON.parse(late.msgs[1]!).delta.base).toBe(JSON.parse(late.msgs[0]!).rev);
+    expect(mergedAll(late.msgs).slice(1)).toEqual(plain.msgs.slice(plain.msgs.length - (late.msgs.length - 1)));
+    const bytes = (a: string[]) => a.slice(1).reduce((n, m) => n + m.length, 0);
+    console.log(`every push (HTTP, ${JSON.parse(plain.msgs.at(-1)!).items.length} items): ${plain.msgs.length - 1} pushes, plain ${bytes(plain.msgs)} B, ?delta=1 ${bytes(deltas.msgs)} B`);
+    expect(bytes(deltas.msgs) * 5).toBeLessThan(bytes(plain.msgs));
+  }, 90_000);
 });

@@ -6,6 +6,10 @@
 // Stage 4.5c (D210): only what is new: a kept state's cursor, the delta merged into it (lib deviceCacheMerge), the index
 // of the device's cursors, and the fragment's "sessionStream" handler (the cursor from memory or the index, a delta that
 // waits for the device's state, the stream again without a cursor when it does not fit). Server: tests/state-cursor.test.ts.
+// Stage 4.6a (D212): every push: lib deviceCacheIsPush / deviceCachePush (merged only into its base), and the fragment's
+// stream asking for deltas (delta=1) for every session, also with the device cache off or nothing kept; a push merged
+// into the stream's last state, in order behind a delta that waits for the device; one that does not fit: the stream
+// again without a cursor or deltas.
 // Run: bun test tests/ui-device-cache.test.ts
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
@@ -85,6 +89,22 @@ describe("lib.d/device-cache.js", () => {
     expect(L.deviceCacheMerge({ items: "x" }, delta)).toBe(null);
     expect(L.deviceCacheMerge(base, { ...delta, items: "x" })).toBe(null);
   });
+  test("deviceCacheIsPush / deviceCachePush (Stage 4.6a): a whole state as it is; a push merged only into its base (rev), without delta", () => {
+    const last = { busy: true, items: [{ n: 1 }, { n: 2 }, { n: 3 }], cursor: CUR, rev: "ab.1" };
+    const push = { busy: true, items: [{ n: 4 }], cursor: CUR2, rev: "ab.2", delta: { base: "ab.1", from: 1, to: 3 } };
+    expect([L.deviceCacheIsPush(push), L.deviceCacheIsPush({ ...push, delta: { from: 1, to: 3 } }), L.deviceCacheIsPush({ items: [] }), L.deviceCacheIsPush(null)]).toEqual([true, false, false, false]);
+    const got = L.deviceCachePush(last, push);
+    expect(got).toEqual({ busy: true, items: [{ n: 2 }, { n: 3 }, { n: 4 }], cursor: CUR2, rev: "ab.2" });
+    expect(Object.keys(got)).toEqual(["busy", "items", "cursor", "rev"]);
+    expect(got.items[0]).toBe(last.items[1]); // (the tab's own items, kept)
+    const whole = { items: [], rev: "ab.3" };
+    expect(L.deviceCachePush(last, whole)).toBe(whole);
+    expect(L.deviceCachePush(null, whole)).toBe(whole);
+    // not its base, no base, a have delta, a base that is not a string, a delta that does not fit
+    for (const [b, m] of [[{ ...last, rev: "ab.0" }, push], [{ ...last, rev: undefined }, push], [null, push], [last, { ...push, delta: { from: 1, to: 3 } }],
+      [last, { ...push, delta: { base: 1, from: 1, to: 3 } }], [{ ...last, rev: 1 }, { ...push, delta: { base: 1, from: 1, to: 3 } }], [last, { ...push, delta: { base: "ab.1", from: 1, to: 4 } }],
+      [last, { ...push, delta: { base: "ab.1", from: 2, to: 2 } }], [last, { ...push, items: "x" }]] as any[][]) expect([b, m, L.deviceCachePush(b, m)]).toEqual([b, m, null]);
+  });
   test("deviceCacheIndexRead / deviceCacheIndexText: id -> cursor, only entries in the form, at most DEVICE_CACHE_INDEX_MAX", () => {
     const m = L.deviceCacheIndexRead(JSON.stringify({ 1: CUR, 2: "x", 3: 7, ["9".repeat(41)]: CUR, 4: CUR }));
     expect([...m]).toEqual([["1", CUR], ["4", CUR]]);
@@ -147,7 +167,7 @@ function runFragment(idb: any, lib: object = {}, storage: any = fakeStorage()) {
      const knownSessions = () => env.known, render = (v, cached) => { env.painted.push([env.current, v, cached]); env.col = v.items.length; }, setView = (e) => { env.view = e; };
      const events = { close: () => { env.closed++; } }, openSession = (id) => { env.opened.push(id); };
      ${FRAG.replace(/\blastMe\b/g, "env.lastMe").replace(/\bcurrent\b/g, "env.current").replace(/\blastState\b/g, "env.lastState")}
-     return { dcShow, dcSaw, dcSignedOut, dcForget, dcFlushAll, dcCtx, dcMem, dcStream, dcNoHave, resumed: () => dcResumed };`);
+     return { dcShow, dcSaw, dcSignedOut, dcForget, dcFlushAll, dcCtx, dcMem, dcStream, dcNoHave, resumed: () => dcResumed, pushed: () => dcPushed };`);
   const api = f(env, { PiaynLib: { ...L, ...lib } }, App, idb, () => {}, { addEventListener: () => {}, hidden: false },
     async () => ({ status: env.status }), (cb: () => void) => setTimeout(cb, 0), (id: string) => nodes[id], storage);
   return { env, api, nodes };
@@ -293,21 +313,61 @@ describe("app.d/device-cache.js: only what is new (Stage 4.5c)", () => {
     env.current = "1";
     api.dcSaw(kept);
     const via = api.dcStream("1");
-    expect(via.query).toBe(`have=${encodeURIComponent(CUR)}`);
+    expect(via.query).toBe(`have=${encodeURIComponent(CUR)}&delta=1`);
     expect(via.take(delta)).toEqual(want);
     expect(api.resumed()).toBe(1);
     const full = { items: [], busy: false };
     expect(via.take(full)).toBe(full);
-    // nothing kept with a cursor: no cursor (another session, a state without one, an unlisted one, no /api/me cache)
-    expect(api.dcStream("2")).toBeUndefined();
+    // nothing kept with a cursor: no cursor, only deltas (another session, a state without one, an unlisted one, no
+    // /api/me cache, the device cache off: Stage 4.6a)
+    expect(api.dcStream("2").query).toBe("delta=1");
     env.current = "2";
     api.dcSaw({ items: [{ type: "user", text: "x" }] });
-    expect(api.dcStream("2")).toBeUndefined();
+    expect(api.dcStream("2").query).toBe("delta=1");
     env.known = [{ id: "2" }];
-    expect(api.dcStream("1")).toBeUndefined();
+    expect(api.dcStream("1").query).toBe("delta=1");
     env.known = [{ id: "1" }, { id: "2" }];
+    env.lastMe = me({ device: false });
+    expect(api.dcStream("1").query).toBe(`have=${encodeURIComponent(CUR)}&delta=1`); // (memory only: still kept)
     env.lastMe = { ok: true };
-    expect(api.dcStream("1")).toBeUndefined();
+    expect(api.dcStream("1").query).toBe("delta=1");
+  });
+  test("every push (Stage 4.6a): merged into the stream's last state; one that does not fit: the stream again without a cursor or deltas, unless a whole state comes first", async () => {
+    const { env, api } = runFragment(fakeIdb());
+    env.current = "3";
+    env.known.push({ id: "3" });
+    const via = api.dcStream("3");
+    expect(via.query).toBe("delta=1");
+    const first = { busy: true, items: [{ type: "user", text: "go", entryId: 9 }, { type: "assistant", text: "w1", live: true }], rev: "r.1" };
+    expect(via.take(first)).toBe(first);
+    const p2 = { busy: true, items: [{ type: "assistant", text: "w1 w2", live: true }], rev: "r.2", delta: { base: "r.1", from: 0, to: 1 } };
+    const s2 = via.take(p2);
+    expect(s2).toEqual({ busy: true, items: [first.items[0], p2.items[0]], rev: "r.2" });
+    const p3 = { busy: false, items: [{ type: "assistant", text: "w1 w2 w3", entryId: 10 }], rev: "r.3", delta: { base: "r.2", from: 0, to: 1 } };
+    expect(via.take(p3)).toEqual({ busy: false, items: [first.items[0], p3.items[0]], rev: "r.3" });
+    expect([api.pushed(), api.resumed(), env.opened]).toEqual([2, 0, []]);
+    // a push of another base (one this tab never merged): nothing drawn, the stream again without a cursor or deltas
+    expect(via.take({ ...p3, rev: "r.5", delta: { base: "r.4", from: 0, to: 1 } })).toBe(null);
+    expect(api.dcNoHave.has("3")).toBe(true);
+    await tick();
+    expect([env.closed, env.opened]).toEqual([1, ["3"]]);
+    expect(api.dcStream("3")).toBeUndefined(); // (the stream as before 4.6a, until the session's next state)
+    api.dcSaw({ items: [], busy: false });
+    expect(api.dcStream("3").query).toBe("delta=1");
+    // a whole state right after one that did not fit: drawn, no reopen, and the next push merges into it
+    const v2 = api.dcStream("3");
+    v2.take(first);
+    expect(v2.take({ ...p2, delta: { base: "r.0", from: 0, to: 1 } })).toBe(null);
+    const whole = { busy: true, items: [{ type: "user", text: "go", entryId: 9 }], rev: "q.1" };
+    api.dcSaw(v2.take(whole));
+    expect(v2.take({ busy: true, items: [{ type: "note", code: "x" }], rev: "q.2", delta: { base: "q.1", from: 0, to: 1 } })).toEqual({ busy: true, items: [whole.items[0], { type: "note", code: "x" }], rev: "q.2" });
+    await tick();
+    expect(env.opened).toEqual(["3"]);
+    // a have delta on a stream opened without a cursor: it cannot be merged
+    const v3 = api.dcStream("3");
+    expect(v3.take({ items: [], delta: { from: 0, to: 1 } })).toBe(null);
+    await tick();
+    expect(env.opened).toEqual(["3", "3"]);
   });
   test("from the device after a reload: the index names the cursor, a delta before the device's state waits for it", async () => {
     const idb = fakeIdb(), storage = fakeStorage();
@@ -321,13 +381,13 @@ describe("app.d/device-cache.js: only what is new (Stage 4.5c)", () => {
     env.current = "1";
     api.dcShow("1"); // (the device's state is on its way)
     const via = api.dcStream("1");
-    expect(via.query).toBe(`have=${encodeURIComponent(CUR)}`);
-    expect(via.take(delta)).toBe(null);
-    const later = { items: [], busy: true };
+    expect(via.query).toBe(`have=${encodeURIComponent(CUR)}&delta=1`);
+    expect(via.take({ ...delta, rev: "r.1" })).toBe(null);
+    const later = { items: [], busy: true, cursor: CUR2, rev: "r.2", delta: { base: "r.1", from: 0, to: 3 } }; // (Stage 4.6a: a push after it)
     expect(via.take(later)).toBe(null); // (after it, in order)
     await tick();
-    expect(env.painted.map((p: any) => p[2] ? "cached" : p[1])).toEqual(["cached", want, later]);
-    expect(api.resumed()).toBe(1);
+    expect(env.painted.map((p: any) => p[2] ? "cached" : p[1])).toEqual(["cached", { ...want, rev: "r.1" }, { ...want, busy: true, rev: "r.2" }]);
+    expect([api.resumed(), api.pushed()]).toEqual([1, 1]);
     expect(via.take(delta)).toEqual(want); // (a reconnect with the same cursor: the same kept state)
     // another session opened meanwhile: what waited is not drawn
     const again = runFragment(idb, {}, storage);
@@ -352,7 +412,7 @@ describe("app.d/device-cache.js: only what is new (Stage 4.5c)", () => {
     env.current = "1";
     api.dcShow("1");
     const via = api.dcStream("1");
-    expect(via.query).toBe(`have=${encodeURIComponent(CUR2)}`);
+    expect(via.query).toBe(`have=${encodeURIComponent(CUR2)}&delta=1`);
     expect(via.take({ ...delta, cursor: CUR })).toBe(null);
     await tick();
     expect([env.closed, env.opened]).toEqual([1, ["1"]]);

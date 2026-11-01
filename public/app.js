@@ -85,8 +85,9 @@ addEventListener("popstate", () => backStack.onPop());
 // Stage 4.5c (D210): the session's stream:
 // - "sessionStream" (id): openSession, before it opens the session's stream, through App.first: a handler that returns
 //   { query, take } names what this tab kept of the session (query: the stream URL's search, "have=<cursor>", so the
-//   server sends only what is new) and takes each state the stream sends (take(state): the state to draw, or null for
-//   none now). None (or a throw): the stream as before (app.d/device-cache.js)
+//   server sends only what is new; Stage 4.6a: also "delta=1", every later state as only what changed) and takes each
+//   state the stream sends (take(state): the state to draw, or null for none now). None (or a throw): the stream as
+//   before (app.d/device-cache.js)
 // The list: one name per line (a new hook takes its own line; JSON: no trailing comma, no comment inside).
 const App = window.PiaynLib.hookRegistry([
   "state",
