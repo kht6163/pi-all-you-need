@@ -1597,7 +1597,10 @@ bun test tests/e2e.test.ts      # the browser end-to-end smoke: headless Chrome 
                                 # (first project from the folder picker, a session, a message and its stub answer, Esc and
                                 # Back closing overlays, ko -> en in settings, then a copy of public/ with a fragment in
                                 # app.d / lib.d / css.d (PIAYN_PUBLIC_DIR, tests only): boot runs after them, no console
-                                # errors); about 2 s; skipped when no Chrome is found (CHROME_BIN=/path/to/chrome picks one)
+                                # errors); about 6 s; skipped when no Chrome is found (CHROME_BIN=/path/to/chrome picks one)
+bun test --parallel tests/e2e   # that file and the feature modules of tests/e2e.d/, spread over tests/e2e-1..3.test.ts
+                                # (each on its own Chrome and stub servers, about 30 s side by side); one module:
+                                # bun test tests/e2e -t '<module>:' (only the file that has it starts Chrome)
 bun test tests/fragments.test.ts
                                 # the fragment directories: served bytes (none -> the file as is; byte order; newline
                                 # between parts), loadLib, and the guards (every page script parses, no top-level name

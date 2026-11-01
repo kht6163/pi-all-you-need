@@ -1,8 +1,9 @@
 // Browser e2e step modules (Stage 3.3b, D95): what tests/e2e.test.ts and its feature modules tests/e2e.d/<feature>.ts
-// share. A feature adds its browser steps as a new file in tests/e2e.d/ (rules: tests/e2e.d/README.md); the main file
-// loads every module (loadE2ESteps) and runs their steps after its own, before the console check, on its one Chrome and
-// its two servers. Loading this file has no side effects (no servers, no Chrome, no afterAll): the shape test in
-// tests/helpers.test.ts loads the modules on machines without Chrome too.
+// share. A feature adds its browser steps as a new file in tests/e2e.d/ (rules: tests/e2e.d/README.md); the module
+// files tests/e2e-<n>.test.ts (Stage 4.6g, tests/helpers/e2e-suite.ts) load every module (loadE2ESteps) and each runs
+// its share of their steps, then a console check, on its own Chrome and two servers. Loading this file has no side
+// effects (no servers, no Chrome, no afterAll): the shape test in tests/helpers.test.ts loads the modules on machines
+// without Chrome too.
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "./browser.ts";
@@ -12,14 +13,15 @@ import type { Srv } from "./server.ts";
 export const E2E_STEP_MS = 20000;
 
 /**
- * What a step sees. tests/e2e.test.ts fills it in its beforeAll (Object.assign) and its second step (sid): read the
+ * What a step sees. The module file (tests/helpers/e2e-suite.ts e2eModuleFile) fills it in its beforeAll: read the
  * fields inside run(), never when the module loads.
  */
 export type E2ECtx = {
-  /** The one shared page (CDP). page.errors accumulates for the whole file: the final step fails on any entry. */
+  /** The module file's one shared page (CDP). page.errors accumulates for the whole file: its final step fails on any
+   * entry. */
   page: Page;
-  /** The main server: an empty home whose first project was made in the picker at projDir (a git repo by the time the
-   * modules run); the page's origin there is in English. */
+  /** The main server: the seeded TEST_PROJECT at projDir (not a git repository), no fragments (a "!" text runs there);
+   * the page's origin there is in Korean. */
   srv: Srv;
   /** The fragment server: a copy of public/ with the zz-e2e fragments, the seeded TEST_PROJECT, every module's
    * serverEnv; the page's origin there is in Korean. A "!" text in its composer is taken by the zz-e2e submit handler. */
@@ -27,7 +29,7 @@ export type E2ECtx = {
   /** The file's temp root and the main server's project folder. */
   tmp: string;
   projDir: string;
-  /** The main server's first session (made in the picker). */
+  /** A session of the main server's project (made over HTTP before the first step). */
   sid: string;
 };
 /** One browser step: one bun test, named "<module>: <name>", with its own timeout (default E2E_STEP_MS). */

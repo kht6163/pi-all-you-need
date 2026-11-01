@@ -3,7 +3,8 @@
 // in bwrap, came after the file opened and its renderTree replaced every row, so the viewer's opener was a detached
 // row and the focus fell to <body>). Here the marks answer is held in the page until the viewer is open, so the redraw
 // comes after it every time. Runs on the fragment server (the tile asks for marks in any folder, a git repository or
-// not), so the module also runs alone (`-t 'files:'`: ctx.srv has a project only after the main file's picker steps);
+// not), so the module also runs alone (`-t 'files:'`: ctx.srv had a project only after the main file's picker steps
+// before Stage 4.6g);
 // its folder fdir-race, made in the new session's project folder, is removed at the end, and fetch is restored.
 import { expect } from "bun:test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";

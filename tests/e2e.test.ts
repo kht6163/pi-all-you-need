@@ -5,19 +5,21 @@
 // Back, the language ko -> en, settings, the files tile, the branch picker, a memory proposal, New before the lists
 // arrive); then on a second server that serves a copy of public/ with one fragment in each of app.d / lib.d / css.d
 // (PIAYN_PUBLIC_DIR, the seeded test project) the fragment registries run (hooks, menu entries, stream handlers,
-// overlays and their occasions, the login form, slash commands).
+// overlays and their occasions, the login form, slash commands); the last test fails on any console error.
 // Feature steps live in tests/e2e.d/<feature>.ts (Stage 3.3b, rules in tests/e2e.d/README.md, shared helpers in
-// tests/helpers/e2e.ts): they run after this file's steps, each module from a fresh session, and the last test fails on
-// any console error from any step. A feature adds its own module; it does not edit this file or this comment.
+// tests/helpers/e2e.ts). Since Stage 4.6g they do not run here: the module files tests/e2e-1.test.ts ..
+// tests/e2e-<E2E_FILES>.test.ts (tests/helpers/e2e-suite.ts) run them side by side, each module from a fresh session,
+// each file on its own Chrome and servers. A feature adds its own module; it does not edit this file or this comment.
 // Skipped when there is no Chrome (CHROME_BIN); the modules are then loaded only by tests/helpers.test.ts' shape check.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { cpSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
+import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
 import { missingFrom } from "./helpers/source.ts";
 import { findChrome, launchBrowser, type Browser, type Page } from "./helpers/browser.ts";
-import { E2E_STEP_MS, e2eServerEnv, headMenu, layers, listed, loadE2ESteps, menuActs, runStep, shown, submit, type E2ECtx } from "./helpers/e2e.ts";
+import { E2E_STEP_MS, headMenu, layers, listed, menuActs, shown, submit } from "./helpers/e2e.ts";
+import { fragmentPublic } from "./helpers/e2e-suite.ts";
 
 cleanEnv();
 const CHROME = findChrome();
@@ -29,9 +31,6 @@ if (!CHROME) {
   test.skip("browser e2e: no Chrome found (set CHROME_BIN)", () => {});
 } else describe("browser e2e (headless Chrome)", () => {
   let srv: Srv | undefined, fragSrv: Srv | undefined, browser: Browser | undefined, page: Page, sid = "";
-  // the feature modules (tests/e2e.d), loaded when the tests register; their steps see ctx, filled in beforeAll
-  const modules = loadE2ESteps();
-  const ctx = {} as E2ECtx;
   // registered before tmpHome's own afterAll (hooks run in registration order): Chrome and the server stop first,
   // then their folders go
   afterAll(async () => {
@@ -41,52 +40,22 @@ if (!CHROME) {
   const tmp = tmpHome("piayn-e2e-");
   const projDir = join(tmp, "e2e-proj");
 
-  // public/ with a fragment in each directory (fragment rules: public/app.d/README.md). The app.d one wraps fetch at
-  // load: boot's first request (/api/me) goes through it only when boot starts after the whole script has run.
+  // public/ with a fragment in each directory (tests/helpers/e2e-suite.ts E2E_FRAGMENTS; fragment rules:
+  // public/app.d/README.md)
   const fragPublic = join(tmp, "public");
-  const fragments: Record<string, string> = {
-    "lib.d/zz-e2e.js": '"use strict";\n(function (root) {\n  const api = root.PiaynLib;\n  Object.assign(api, { e2eLib: () => "lib.d" });\n  api.registerCommand({ name: "e2e-cmd", args: true, session: true });\n})(typeof window !== "undefined" ? window : globalThis);\n',
-    "app.d/zz-e2e.js": '"use strict";\nconst e2eFetches = [];\nconst e2eFetch = window.fetch;\nwindow.fetch = (url, init) => { e2eFetches.push(String(url)); return e2eFetch(url, init); };\n'
-      + "const e2eRan = [];\n"
-      + "const e2eSse = [];\n"
-      + "const e2eClosed = [];\n"
-      + "window.e2eFragment = { fetches: e2eFetches, lib: window.PiaynLib.e2eLib(), app: typeof showApp, ran: e2eRan, sse: e2eSse, closed: e2eClosed };\n"
-      // (Stage 3.0r: handlers of the streams' `sessions` event, which each stream sends first when it opens: one on both
-      // streams says which it ran on, one on each stream alone runs right after it there)
-      + 'App.onSse("sessions", (ev) => e2eSse.push(ev.target === events ? "session" : ev.target === listEvents ? "list" : "?"), { stream: "both", order: 15 });\n'
-      + 'App.onSse("sessions", () => e2eSse.push("list-only"), { stream: "list", order: 16 });\n'
-      + 'App.onSse("sessions", () => e2eSse.push("session-only"), { stream: "session", order: 17 });\n'
-      // (Stage 3.0o: a feature's entries from its own fragment, no app.js line touched)
-      + 'App.on("launcher", (L) => L.act("e2e launcher entry", "plus", () => e2eRan.push("launcher")), 115);\n'
-      + 'App.on("sessionMenu", (menu, s) => menu.item({ act: "e2e", icon: "plus", text: "e2e menu item", run: (s) => e2eRan.push(`menu:${s.id}`) }), 145);\n'
-      + 'App.on("headMenu", (menu, p) => menu.item({ act: "e2e", icon: "plus", text: "e2e head item", run: (p) => e2eRan.push(`head:${p.id}`) }), 25);\n'
-      + 'App.on("headMenu", (menu) => menu.item({ act: "e2e-hidden", icon: "plus", text: "e2e hidden item", hidden: true, run: () => e2eRan.push("hidden") }), 5);\n'
-      + 'App.on("submit", ({ value }) => value.startsWith("!") && e2eRan.push(`submit:${value}`) > 0, 50);\n'
-      // (Stage 3.0p: the session's end; current is already null in sessionClose's later handlers)
-      + 'App.on("sessionForget", (id) => e2eRan.push(`forget:${id}`), 45);\n'
-      + 'App.on("sessionClose", (id) => e2eRan.push(`close:${id}:${current}`), 185);\n'
-      // (Stage 3.0s: an overlay of the fragment's own, closed on the occasions it names: the login form (after the
-      // launcher, at 45), a hash change, an overlay opening; it records the hash and whether the launcher is closed)
-      + 'App.overlay("e2e", { close: () => e2eClosed.push(`${location.hash}:${document.getElementById("launcher").hidden}`), closeOn: { login: 45, hashchange: 15, "open:overlay": 5 } });\n'
-      // (Stage 3.2b: a slash command of the fragment's own: its entry from the lib.d fragment, its runner here)
-      + 'App.command("e2e-cmd", (arg, sid) => { e2eRan.push(`cmd:${arg}:${sid}`); });\n',
-    "css.d/zz-e2e.css": ':root{--e2e-fragment:"css.d"}\n',
-  };
 
   beforeAll(async () => {
     mkdirSync(projDir);
-    cpSync(join(ROOT, "public"), fragPublic, { recursive: true });
-    for (const [f, body] of Object.entries(fragments)) { mkdirSync(join(fragPublic, f.split("/")[0]!), { recursive: true }); writeFileSync(join(fragPublic, f), body); }
+    fragmentPublic(fragPublic);
     // all settle before a failure is thrown, so afterAll stops whichever did start
     const [s, f, b] = await Promise.allSettled([
       startServer({ home: join(tmp, "home") }).then((x) => (srv = x)),
-      startServer({ home: join(tmp, "frag-home"), env: { PIAYN_PUBLIC_DIR: fragPublic, ...e2eServerEnv(modules) }, seedProject: true }).then((x) => (fragSrv = x)),
+      startServer({ home: join(tmp, "frag-home"), env: { PIAYN_PUBLIC_DIR: fragPublic }, seedProject: true }).then((x) => (fragSrv = x)),
       // the browser's language is Korean: the app starts in ko (no stored choice in the fresh profile)
       launchBrowser(CHROME!, ["--lang=ko", "--accept-lang=ko"]).then((x) => (browser = x)),
     ]);
     for (const r of [s, f, b]) if (r.status === "rejected") throw r.reason;
     page = browser!.page;
-    Object.assign(ctx, { page, srv, fragSrv, tmp, projDir });
   }, T);
 
   // The steps wait on what a person could see (the DOM, the URL, the history): layers / shown / listed / menuActs /
@@ -116,7 +85,6 @@ if (!CHROME) {
     await page.until(`/^#\\d+$/.test(location.hash) && ${shown} === location.hash.slice(1)`, "the new session open, its row active");
     await page.until(`document.getElementById("picker").hidden && ${layers(0)}`, "the picker closed");
     sid = await page.eval(`location.hash.slice(1)`);
-    ctx.sid = sid;
     const projects = await (await fetch(`${srv!.base}/api/projects`)).json() as any;
     expect(projects.projects.map((p: any) => p.path)).toEqual([realpathSync(projDir)]);
   }, T);
@@ -596,11 +564,6 @@ if (!CHROME) {
     await page.until(`document.getElementById("text").value === ""`, "the box emptied");
     expect(await page.eval(`window.e2eFragment.fetches.some((u) => u.includes("/messages"))`)).toBe(false);
   }, T);
-
-  // the feature steps (tests/e2e.d/<feature>.ts, Stage 3.3b): every module's steps, modules in byte order of their file
-  // names, after the steps above and before the console check; each module starts in a fresh session (a failing step
-  // prints the page's and the servers' state: runStep, Stage 3.8r)
-  for (const m of modules) for (const s of m.steps) { const name = `${m.file.replace(/\.ts$/, "")}: ${s.name}`; test(name, () => runStep(ctx, name, s.run), s.timeout ?? T); }
 
   test("no console errors", () => {
     expect(page.errors).toEqual([]);

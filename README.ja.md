@@ -144,7 +144,8 @@ UI は `public/` にある素の HTML・CSS・JavaScript です。ビルド手�
 ```bash
 bun run test                        # the whole suite in parallel (PIAYN_TEST_JOBS workers, default 6); no provider calls
 bun test tests/<file>.test.ts       # one file; add -t '<name>' for one test
-bun test tests/e2e.test.ts          # browser end-to-end tests with headless Chrome (skipped without Chrome; CHROME_BIN=…)
+bun test --parallel tests/e2e       # browser end-to-end tests with headless Chrome, four files side by side (skipped without Chrome; CHROME_BIN=…)
+bun test tests/e2e -t '<module>:'   # one browser module of tests/e2e.d/
 ```
 
 テストはスタブのモデルと一時的なホームフォルダーを使うので、キーもネットワークも不要です。各テストファイルが何を扱うかは、ガイドの [テスト (英語)](GUIDE.md#tests) を参照してください。

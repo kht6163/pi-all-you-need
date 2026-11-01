@@ -144,7 +144,8 @@ bun bin/piayn.ts serve --auth token --host <your Tailscale IP>  # paste the toke
 ```bash
 bun run test                        # the whole suite in parallel (PIAYN_TEST_JOBS workers, default 6); no provider calls
 bun test tests/<file>.test.ts       # one file; add -t '<name>' for one test
-bun test tests/e2e.test.ts          # browser end-to-end tests with headless Chrome (skipped without Chrome; CHROME_BIN=…)
+bun test --parallel tests/e2e       # browser end-to-end tests with headless Chrome, four files side by side (skipped without Chrome; CHROME_BIN=…)
+bun test tests/e2e -t '<module>:'   # one browser module of tests/e2e.d/
 ```
 
 测试使用桩模型和临时 home 目录，因此不需要任何密钥，也不需要网络。各测试文件覆盖的内容见指南中的[测试](GUIDE.md#tests)（英文）一节。

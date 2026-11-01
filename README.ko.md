@@ -189,7 +189,8 @@ UI는 `public/`에 있는 순수 HTML, CSS, JavaScript예요. 빌드 단계도, 
 ```bash
 bun run test                        # the whole suite in parallel (PIAYN_TEST_JOBS workers, default 6); no provider calls
 bun test tests/<file>.test.ts       # one file; add -t '<name>' for one test
-bun test tests/e2e.test.ts          # browser end-to-end tests with headless Chrome (skipped without Chrome; CHROME_BIN=…)
+bun test --parallel tests/e2e       # browser end-to-end tests with headless Chrome, four files side by side (skipped without Chrome; CHROME_BIN=…)
+bun test tests/e2e -t '<module>:'   # one browser module of tests/e2e.d/
 ```
 
 테스트는 스텁 모델과 임시 홈 폴더를 쓰기 때문에 키도 네트워크도 필요 없어요. 파일마다 무엇을 다루는지는 가이드의

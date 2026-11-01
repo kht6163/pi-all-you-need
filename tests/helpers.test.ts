@@ -28,6 +28,7 @@ import { testSandbox } from "./helpers/sandbox.ts";
 import { FakeEl, fakeDoc, ser } from "./helpers/fakedom.ts";
 import { findChrome, launchBrowser, snapWrapped, type Browser } from "./helpers/browser.ts";
 import { E2E_DIR, E2E_MODULE_NAME, E2E_STEP_MS, e2eServerEnv, loadE2ESteps } from "./helpers/e2e.ts";
+import { E2E_FILES, E2E_FRAGMENTS, e2eShare } from "./helpers/e2e-suite.ts";
 
 cleanEnv();
 
@@ -609,6 +610,24 @@ describe("browser e2e step modules (Stage 3.3b)", () => {
     }
     expect(bad).toEqual([]);
     expect(e2eServerEnv(mods).PIAYN_SUBAGENT_GATHER_MS).toBe("50"); // subagents.ts asks it of the fragment server
+  });
+
+  test("the module files (Stage 4.6g): exactly tests/e2e-1..E2E_FILES.test.ts, each runs its own share and nothing else; the shares hold every module once; tests/e2e.test.ts runs none", () => {
+    const want = Array.from({ length: E2E_FILES }, (_, i) => `e2e-${i + 1}.test.ts`);
+    expect(readdirSync(join(ROOT, "tests")).filter((f) => /^e2e-.*\.test\.ts$/.test(f)).sort()).toEqual([...want].sort());
+    want.forEach((f, i) => {
+      const calls = [...codeText(readFileSync(join(ROOT, "tests", f), "utf8")).matchAll(/(?<![.\w$])(\w+)\s*\(([^)]*)\)/g)].map((m) => `${m[1]}(${m[2]})`);
+      expect([f, calls]).toEqual([f, [`e2eModuleFile(${i + 1})`]]);
+    });
+    // the main file keeps its own steps only (a module run there too would run twice)
+    expect(codeText(readFileSync(join(ROOT, "tests", "e2e.test.ts"), "utf8"))).not.toMatch(/loadE2ESteps|e2eModuleFile/);
+    const files = loadE2ESteps().map((m) => m.file);
+    const shares = want.map((_, i) => e2eShare(files, i + 1));
+    expect(shares.flat().sort()).toEqual([...files].sort());
+    expect(shares.map((s) => s.length > 0)).toEqual(want.map(() => true));
+    expect(e2eShare(["a", "b", "c", "d", "e"], 2, 3)).toEqual(["b", "e"]);
+    for (const bad of [0, E2E_FILES + 1, 1.5]) expect(() => e2eShare(files, bad)).toThrow("not one of 1..");
+    expect(Object.keys(E2E_FRAGMENTS).sort()).toEqual(["app.d/zz-e2e.js", "css.d/zz-e2e.css", "lib.d/zz-e2e.js"]);
   });
 
   test("loadE2ESteps: byte order, README and other names skipped, serverEnv merged; a bad module throws naming its file", () => {
