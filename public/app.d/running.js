@@ -1,0 +1,381 @@
+"use strict";
+// ---- the Running now board (Stage 4.5a, D208; after pi-pocket (MIT) 0.28.0-beta.2–3 web/running-board.js, 0ad80528
+// and its follow-ups a15227cd … 4dc9d650, a smaller part): every session at work and every scheduled message on one page
+// over the app, where the subagents board shows (a modal: #app inert, a back-stack layer — Esc, Back, the backdrop and
+// Close close it; no route of its own). The header counts the sessions at work (not those with only a schedule) and
+// the scheduled messages. "Coming up": a timeline of the next 24 hours, a lane per session with its scheduled messages
+// as pins (a repeat expanded RUNNING_TIMES times at most, lib.d/running.js runningTimes), the time on the schedule's
+// own clock with its zone's name when it is not this browser's, and what goes out next as a snippet. Under it a row per
+// session: those at work (its title opens it, its folder, the message its run works on as a snippet, Busy and a Stop
+// pill — POST /api/sessions/<id>/abort), then the idle ones that have schedules, each with its next three. Opened from
+// the launcher and the sidebar's button beside its close (its count: the listed sessions at work). Data: GET
+// /api/running (src/features/running.ts), asked again while it shows: on the `sessions` event, when a stream
+// (re)opens, and on a timer (5 s while one works, 15 s otherwise; none while the tab is hidden). Each request is
+// numbered: an answer a newer request passed is not shown, and the board kept for the next opening (shown at once
+// while it asks again) is the answer to the newest request (runningTake). A request with no answer after RN_STALE_MS
+// stops holding the next. Server strings go in as text only; pin places are data-x steps (no inline styles: CSP).
+const { runningView, runningRows, runningCounts, runningTimeline, runningSnippet, runningFolder, runningZoneName, runningClock, runningIn, runningTake } = window.PiaynLib;
+const rnPhone = matchMedia("(max-width: 699px)");
+/** How often the board asks again while one works / otherwise; how long an answer may take before the next ask goes anyway. */
+const RN_EVERY_MS = 5000, RN_IDLE_MS = 15000, RN_STALE_MS = 15000;
+/** This browser's time zone: a schedule in another one says its zone's name. */
+const rnHere = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch { return ""; } })();
+// while the board shows: { opener, view (lib runningView), offset (server - local ms), fresh (an answer since it
+// opened), error, timer, due, asked (the newest request's number), inflight (when it was sent; 0: none), again, sig, msg,
+// lit (a session picked on the timeline), stopping (ids whose Stop was sent), tick }
+let rn = null;
+/** Every request is numbered; the board kept for the next opening is the newest request's answer ({seq, value: {view, offset}}). */
+let rnSeq = 0, rnKept = null, rnCountQueued = false;
+
+function buildRunning() {
+  const box = el("div", "confirm rn-board");
+  box.id = "rn-board";
+  box.hidden = true;
+  const back = el("div", "cf-backdrop");
+  const panel = el("section", "cf-panel rn-panel");
+  panel.setAttribute("role", "dialog");
+  panel.setAttribute("aria-modal", "true");
+  panel.setAttribute("aria-labelledby", "rn-title");
+  panel.tabIndex = -1;
+  const head = el("div", "rn-head");
+  const titles = el("div", "rn-titles");
+  const title = el("h2", "cf-title rn-title");
+  title.id = "rn-title";
+  title.append(icon("activity"), el("span", "rn-title-text"));
+  const sub = el("p", "rn-sub");
+  sub.id = "rn-sub";
+  titles.append(title, sub);
+  const close = el("button", "icon-btn rn-close");
+  close.id = "rn-close";
+  close.type = "button";
+  close.append(icon("x"));
+  head.append(titles, close);
+  const body = el("div", "rn-body");
+  const tl = el("section", "rn-tl");
+  tl.id = "rn-tl";
+  tl.setAttribute("aria-labelledby", "rn-tl-title");
+  const mx = el("div", "rn-matrix");
+  mx.id = "rn-matrix";
+  mx.setAttribute("role", "list");
+  body.append(tl, mx);
+  // the outcome of a Stop that failed: one live region, written only when its text changes
+  const msg = el("p", "rn-msg");
+  msg.id = "rn-msg";
+  msg.setAttribute("role", "status");
+  panel.append(head, body, msg);
+  box.append(back, panel);
+  document.body.append(box);
+  back.onclick = () => closeRunning(true);
+  close.onclick = () => closeRunning(true);
+  box.addEventListener("keydown", rnKey);
+  box.addEventListener("click", rnClick);
+  // the sidebar's way in: beside its close button
+  const b = el("button", "icon-btn rn-btn");
+  b.id = "rn-btn";
+  b.type = "button";
+  b.setAttribute("aria-haspopup", "dialog");
+  const n = el("span", "rn-btn-count");
+  n.id = "rn-btn-count";
+  n.hidden = true;
+  n.setAttribute("aria-hidden", "true");
+  b.append(icon("activity"), n);
+  b.onclick = () => { leaveSettings(); openRunning(); };
+  $("side-close").before(b);
+}
+buildRunning();
+function labelRunning() {
+  document.querySelector("#rn-title .rn-title-text").textContent = t("rn.title");
+  $("rn-close").setAttribute("aria-label", t("rn.close"));
+  $("rn-close").title = t("rn.close");
+  $("rn-matrix").setAttribute("aria-label", t("rn.sessions"));
+  rnSyncCount(true);
+}
+labelRunning();
+
+/** The server's clock now (the answer's `now` moved by the local time since it came). */
+function rnNow() { return Date.now() + (rn ? rn.offset : 0); }
+/** "in 2 hours" (Intl.RelativeTimeFormat in the UI's language). */
+function rnIn(ms) { const [n, unit] = runningIn(ms); return I18N.relative(n, unit); }
+/** A schedule's time on its own clock, with its zone's name when that is not this browser's. */
+function rnWhen(at, zone, now) {
+  const z = runningZoneName(zone, at, rnHere);
+  return `${runningClock(at, zone, I18N.locale(), now)}${z ? ` ${z}` : ""}`;
+}
+/** A schedule's repeat in words (the schedules list's: sched.every* / sched.daily / …), or "once". */
+function rnRepeat(s) { const w = scheduleWhen(s, I18N.locale()); return w.repeat ? t(w.repeat.key, w.repeat.params) : t("rn.once"); }
+
+function renderRunning() {
+  if (!rn) return;
+  const view = rn.view, now = rnNow(), phone = rnPhone.matches;
+  const sig = I18N.locale() + JSON.stringify([view, rn.error, rn.fresh, phone, rn.msg, rn.lit, [...rn.stopping], Math.floor(now / 60000)]);
+  if (rn.sig === sig) return;
+  rn.sig = sig;
+  // the focus is kept by its key across the render
+  const fa = document.activeElement;
+  const key = fa && $("rn-board").contains(fa) && fa.dataset ? fa.dataset.rnKey : undefined;
+  const rows = view ? runningRows(view) : [];
+  const c = runningCounts(rows, view);
+  const sub = !view ? "" : [t("rn.sub", { work: c.work, scheduled: c.scheduled }), ...(view.more.sessions ? [t("rn.moreSessions", { count: view.more.sessions })] : []), ...(rn.fresh ? [] : [t("rn.refreshing")])].join(" · ");
+  if ($("rn-sub").textContent !== sub) $("rn-sub").textContent = sub;
+  $("rn-board").dataset.fresh = rn.fresh ? "1" : "0";
+  renderRunningTimeline(rows, now);
+  renderRunningMatrix(rows, now);
+  if ($("rn-msg").textContent !== rn.msg) $("rn-msg").textContent = rn.msg;
+  if (key) { const again = $("rn-board").querySelector(`[data-rn-key="${CSS.escape(key)}"]`); if (again) again.focus({ preventScroll: true }); }
+}
+/** "Coming up": what goes out next, the axis (now, the 3-hour ticks on this browser's clock), a lane per session. */
+function renderRunningTimeline(rows, now) {
+  const box = $("rn-tl");
+  if (!rn.view) { box.replaceChildren(); box.hidden = true; return; }
+  box.hidden = false;
+  const tl = runningTimeline(rows, now);
+  const head = el("div", "rn-tl-head");
+  const h = el("h3", "rn-tl-title", t("rn.timeline"));
+  h.id = "rn-tl-title";
+  const next = el("p", "rn-tl-next");
+  if (tl.next) {
+    next.append(el("span", "rn-tl-when", t("rn.next", { when: rnWhen(tl.next.at, tl.next.zone, now), in: rnIn(tl.next.at - now) })), el("span", "rn-tl-text", runningSnippet(tl.next.text, 120)));
+    next.title = tl.next.text;
+  } else next.textContent = t("rn.nextNone");
+  head.append(h, next);
+  const grid = el("div", "rn-tl-grid");
+  const axis = el("div", "rn-axis");
+  axis.setAttribute("aria-hidden", "true");
+  const nowMark = el("span", "rn-now", t("rn.now"));
+  nowMark.dataset.x = "0";
+  axis.append(nowMark);
+  for (const k of tl.ticks) {
+    const tick = el("span", "rn-tick", k.day ? I18N.dateTime(new Date(k.at), { weekday: "short" }) : I18N.dateTime(new Date(k.at), { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }));
+    tick.dataset.x = String(k.x);
+    if (k.day) tick.dataset.day = "1";
+    axis.append(tick);
+  }
+  grid.append(el("span", "rn-axis-name"), axis);
+  for (const lane of tl.lanes) {
+    const name = el("span", "rn-lane-name", sessionTitle(lane.title));
+    name.title = sessionTitle(lane.title);
+    const track = el("div", "rn-track");
+    track.dataset.sid = lane.id;
+    if (rn.lit === lane.id) track.dataset.lit = "1";
+    if (lane.more) { track.dataset.more = "1"; track.title = t("rn.goesOn"); }
+    for (const p of lane.pins) {
+      const pin = el("button", "rn-pin");
+      pin.type = "button";
+      pin.dataset.x = String(p.x);
+      pin.dataset.kind = p.repeat ? "repeat" : "once";
+      pin.dataset.pin = p.sid;
+      pin.dataset.rnKey = `pin:${p.key}:${p.x}`;
+      const when = `${rnWhen(p.at, p.zone, now)} · ${rnIn(p.at - now)}`;
+      const label = t("rn.pin", { text: runningSnippet(p.text, 80), when }) + (p.count > 1 ? ` (+${p.count - 1})` : "");
+      pin.setAttribute("aria-label", label);
+      pin.title = label;
+      if (p.count > 1) pin.append(el("span", "rn-pin-n", String(p.count)));
+      track.append(pin);
+    }
+    grid.append(name, track);
+  }
+  if (!tl.lanes.length) grid.append(el("p", "rn-tl-empty", t("rn.timelineEmpty")));
+  box.replaceChildren(head, grid);
+}
+/** A row per session: at work (its title, folder, the message its run works on, Busy and Stop), then idle with schedules. */
+function renderRunningMatrix(rows, now) {
+  const box = $("rn-matrix");
+  if (!rn.view) { box.replaceChildren(el("p", "rn-empty", rn.error ? t("rn.failed", { error: rn.error }) : t("rn.loading"))); return; }
+  const out = [];
+  if (rn.error) out.push(el("p", "rn-empty rn-stale", t("rn.failed", { error: rn.error })));
+  if (!rows.length) out.push(el("p", "rn-empty", t("rn.empty")));
+  for (const r of rows) {
+    const title = sessionTitle(r.title);
+    const row = el("div", "rn-row");
+    row.setAttribute("role", "listitem");
+    row.dataset.sid = r.id;
+    row.dataset.state = r.busy ? "busy" : r.linked ? "linked" : "idle";
+    if (rn.lit === r.id) row.dataset.lit = "1";
+    const who = el("div", "rn-who");
+    const link = el("a", "rn-name");
+    link.href = `#${r.id}`;
+    link.dataset.go = r.id;
+    link.dataset.rnKey = `go:${r.id}`;
+    link.title = t("rn.openSession", { title });
+    link.append(el("span", "rn-name-text", title));
+    who.append(link);
+    if (r.folder) { const f = el("span", "rn-folder", runningFolder(r.folder, 56)); f.title = r.folder; who.append(f); }
+    const pills = el("div", "rn-pills");
+    const pill = (kind, text) => { const p = el("span", "rn-pill", text); p.dataset.kind = kind; pills.append(p); };
+    if (r.busy) pill("busy", t("rn.busy"));
+    if (r.linked) pill("linked", t("rn.linked"));
+    if (r.limited) pill("limited", t("rn.limited"));
+    if (r.asking) pill("asking", t("rn.asking"));
+    if (!r.work) pill("idle", t("rn.idle"));
+    if (r.archived) pill("archived", t("rn.archived"));
+    if (r.busy) {
+      const stop = el("button", "rn-stop");
+      stop.type = "button";
+      stop.dataset.stop = r.id;
+      stop.dataset.rnKey = `stop:${r.id}`;
+      stop.disabled = rn.stopping.has(r.id);
+      stop.setAttribute("aria-label", t("rn.stopTitle", { title }));
+      stop.title = t("rn.stopTitle", { title });
+      stop.append(icon("circle-stop"), el("span", "", t("rn.stop")));
+      pills.append(stop);
+    }
+    who.append(pills);
+    row.append(who);
+    const work = el("div", "rn-work");
+    if (r.prompt && r.prompt.text) {
+      const p = el("p", "rn-prompt");
+      p.append(el("span", "rn-label", t("rn.workingOn")), el("span", "rn-prompt-text", runningSnippet(r.prompt.text, 160)));
+      p.title = r.prompt.text;
+      work.append(p);
+    } else if (r.linked) work.append(el("p", "rn-note", t("rn.linkedNote")));
+    if (work.childNodes.length) row.append(work);
+    if (r.schedules.length) {
+      const list = el("ul", "rn-scheds");
+      list.setAttribute("aria-label", t("rn.scheduled"));
+      for (const s of r.schedules.slice(0, 3)) {
+        const li = el("li", "rn-sched");
+        const w = el("span", "rn-when", rnWhen(s.next, s.zone, now));
+        w.title = `${s.zone} · ${rnIn(s.next - now)}`;
+        li.append(w, el("span", "rn-rep", rnRepeat(s)), el("span", "rn-text", runningSnippet(s.text, 100)));
+        li.title = s.text;
+        list.append(li);
+      }
+      if (r.schedules.length > 3) list.append(el("li", "rn-sched-more", t("rn.schedMore", { count: r.schedules.length - 3 })));
+      row.append(list);
+    }
+    out.push(row);
+  }
+  box.replaceChildren(...out);
+}
+
+/** A pin picked: its session's row is lit and brought into view. */
+function rnLight(sid) {
+  rn.lit = rn.lit === sid ? "" : sid;
+  renderRunning();
+  const row = $("rn-matrix").querySelector(`.rn-row[data-sid="${CSS.escape(sid)}"]`);
+  if (row && rn.lit) row.scrollIntoView({ block: "nearest" });
+}
+function rnClick(e) {
+  if (!rn) return;
+  const go = e.target.closest("a[data-go]");
+  if (go) { if (go.dataset.go === current) { e.preventDefault(); closeRunning(false); } return; } // (another: the link's hashchange)
+  const b = e.target.closest("button");
+  if (!b || !$("rn-board").contains(b)) return;
+  if (b.dataset.stop) rnStop(b.dataset.stop);
+  else if (b.dataset.pin) rnLight(b.dataset.pin);
+}
+function rnKey(e) {
+  if (!rn || e.isComposing || e.keyCode === 229) return;
+  if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeRunning(true); return; }
+  if (e.key === "Tab") { // the focus stays in the panel
+    const stops = [...document.querySelectorAll("#rn-board .rn-panel button:not([disabled]), #rn-board .rn-panel a[href]")].filter((n) => n.getClientRects().length);
+    if (!stops.length) return;
+    const i = stops.indexOf(document.activeElement);
+    if (e.shiftKey && i <= 0) { e.preventDefault(); stops[stops.length - 1].focus(); }
+    else if (!e.shiftKey && i === stops.length - 1) { e.preventDefault(); stops[0].focus(); }
+  }
+}
+/** Stop a session's run (its Stop pill); the board asks again soon. */
+async function rnStop(id) {
+  if (!rn || rn.stopping.has(id)) return;
+  const me = rn;
+  me.stopping.add(id);
+  me.msg = "";
+  renderRunning();
+  try { await api(`/api/sessions/${encodeURIComponent(id)}/abort`, { method: "POST" }); }
+  catch (err) { if (rn !== me) return; me.stopping.delete(id); me.msg = t("rn.stopFailed", { error: requestErrorText(err.code || "", err.message, err.params) }); renderRunning(); return; }
+  runningSoon();
+}
+
+/** Ask for the board (one request at a time, unless the one on its way is older than RN_STALE_MS), then again by the timer. */
+async function loadRunning() {
+  const me = rn;
+  if (!me) return;
+  if (me.inflight && Date.now() - me.inflight < RN_STALE_MS) { me.again = true; return; }
+  clearTimeout(me.timer);
+  me.due = 0;
+  // a hidden tab asks nothing (the next timer, or the tab shown again, asks)
+  if (document.hidden) { rnLater(me, RN_IDLE_MS); return; }
+  const seq = ++rnSeq;
+  me.asked = seq;
+  me.inflight = Date.now();
+  let view = null, failed = null;
+  try { view = runningView(await api("/api/running")); } catch (err) { failed = err; }
+  if (view) rnKept = runningTake(rnKept, seq, { view, offset: view.now ? view.now - Date.now() : 0 });
+  if (rn !== me || me.asked !== seq) return; // the board closed, or a newer request of it passed this one
+  me.inflight = 0;
+  if (view) {
+    me.view = view;
+    me.offset = view.now ? view.now - Date.now() : 0;
+    me.error = "";
+    me.fresh = true;
+    for (const id of [...me.stopping]) if (!view.sessions.some((s) => s.id === id && s.busy)) me.stopping.delete(id);
+  } else me.error = requestErrorText(failed.code || "", failed.message, failed.params);
+  renderRunning();
+  if (me.again) { me.again = false; loadRunning(); return; }
+  rnLater(me, me.view && me.view.sessions.some((s) => s.busy || s.linked) ? RN_EVERY_MS : RN_IDLE_MS);
+}
+function rnLater(me, ms) { clearTimeout(me.timer); me.due = Date.now() + ms; me.timer = setTimeout(loadRunning, ms); }
+/** Ask again soon (an event said something changed): one waiting ask, never put off by the next event. */
+function runningSoon() {
+  if (!rn) return;
+  const at = Date.now() + 400;
+  if (rn.due && rn.due <= at) return;
+  rnLater(rn, 400);
+}
+
+function openRunning() {
+  if (rn) return;
+  App.closeOverlays("open:overlay");
+  const a = document.activeElement;
+  if (document.body.classList.contains("drawer-open")) setDrawer(false);
+  // the last board shows at once while it asks again
+  const kept = rnKept && rnKept.value;
+  rn = { opener: a && a !== document.body ? a : null, view: kept ? kept.view : null, offset: kept ? kept.offset : 0, fresh: false, error: "", timer: 0, due: 0, asked: 0, inflight: 0, again: false, sig: "", msg: "", lit: "", stopping: new Set(), tick: setInterval(renderRunning, 15000) };
+  renderRunning();
+  $("rn-board").hidden = false;
+  backStack.open("running-now", () => closeRunning(true));
+  $("app").inert = true;
+  $("rn-close").focus();
+  loadRunning();
+}
+/** Closes it; refocus: the focus goes back to where it was opened from. The registry's close is the quiet one. */
+function closeRunning(refocus) {
+  if (!rn) return;
+  const { opener } = rn;
+  clearTimeout(rn.timer);
+  clearInterval(rn.tick);
+  rn = null;
+  backStack.close("running-now");
+  $("rn-board").hidden = true;
+  for (const id of ["rn-tl", "rn-matrix", "rn-msg"]) $(id).replaceChildren();
+  $("rn-sub").textContent = "";
+  $("app").inert = false;
+  syncInert();
+  if (refocus && opener && opener.isConnected && !opener.closest("[inert]") && opener.getClientRects().length) opener.focus();
+}
+/** The sidebar button's count: the listed sessions at work (a run of their own, or their linked sessions'); once per task. */
+function rnSyncCount(now) {
+  if (rnCountQueued && !now) return;
+  rnCountQueued = true;
+  const run = () => {
+    rnCountQueued = false;
+    const ids = new Set(knownSessions().filter((s) => s && !s.archived && (s.busy || s.linkedBusy)).map((s) => s.id));
+    const n = ids.size, c = $("rn-btn-count"), b = $("rn-btn");
+    c.hidden = n === 0;
+    if (c.textContent !== String(n)) c.textContent = String(n);
+    const label = n ? t("rn.openCount", { count: n }) : t("rn.open");
+    if (b.getAttribute("aria-label") !== label) { b.setAttribute("aria-label", label); b.title = label; }
+  };
+  if (now) run(); else queueMicrotask(run);
+}
+App.overlay("running-now", { close: () => closeRunning(), closeOn: { login: 82, hashchange: 42, "open:overlay": 42, "open:launcher": 52, "open:settings": 62, settings: 52 } });
+rnPhone.addEventListener("change", () => { if (rn) { rn.sig = ""; renderRunning(); } });
+document.addEventListener("visibilitychange", () => { if (rn && !document.hidden) runningSoon(); }); // (a hidden tab asked nothing)
+// a session started or stopped working, or a stream (re)opened: the button's count, and the board asks again soon
+function onRunningActivity() { rnSyncCount(); if (rn) runningSoon(); }
+App.onSse("sessions", onRunningActivity, { stream: "both", order: 132 }); // (Stage 4.5a) after onActivity (10) patched the rows
+App.onSse("open", onRunningActivity, { stream: "both", order: 142 }); // (Stage 4.5a: events may have been missed)
+App.on("sessionRow", () => rnSyncCount(), 22); // (the list drawn again: the rows it counts)
+App.on("relocalize", () => { labelRunning(); if (rn) { rn.sig = ""; renderRunning(); } }, 292);
+App.on("launcher", (L) => L.act(t("rn.menu"), "activity", () => { leaveSettings(); openRunning(); }, { keywords: "running now at work busy stop scheduled schedules timeline" }), 72);

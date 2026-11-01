@@ -75,6 +75,7 @@ import { registerProjectRoutes } from "./features/projects.ts";
 import { registerProviderRoutes } from "./features/providers.ts";
 import { registerPushRoutes } from "./features/push.ts";
 import { ID_SUB, routeTable, type SessionCtx, type SessionRoute, type SessionRouteFn } from "./features/route.ts";
+import { registerRunningRoutes } from "./features/running.ts";
 import { registerScheduleRoutes } from "./features/schedules.ts";
 import { registerSessionTagRoutes } from "./features/session-tags.ts";
 import { registerSettingsRoutes } from "./features/settings.ts";
@@ -1774,6 +1775,7 @@ export async function serve(opts: ServeOptions) {
   registerContextUsageRoutes({ sessionRoute, json, agent }); // the meter's context detail (Stage 3.9i, D171)
   registerAskRoutes({ sessionRoute, json, log, agent, board: askBoard, registerState: sessionState.register, refreshState }); // the Ask card (Stage 4.1d, D192)
   registerPriority({ agent, log }); // the list rows' failed runs and failed subagents (Stage 4.1e, D193)
+  registerRunningRoutes({ route, json, agent, folderOf: shownFolder }); // GET /api/running: the Running now board (Stage 4.5a, D208)
   registerLimitRoutes({ route, sessionRoute, json, log, agent, limits, registerState: sessionState.register, refreshState, notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); } }); // waiting out provider limits (Stage 3.9u, D179)
   registerAgentDefRoutes({ route, sessionRoute, json, log, codedError, agent, defs: agentDefs, projects, extensions, globalWhere: (() => { const h = process.env.HOME || ""; return h && (paths.root === h || paths.root.startsWith(`${h}/`)) ? `~${paths.root.slice(h.length)}/agents` : join(paths.root, "agents"); })(), notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); } }); // Settings > Agent definitions, the @ list (Stage 3.9l, D174)
   subagentsChanged = registerSubagentRoutes({ log, agent, closeStreamsOf, refreshState, registerState: sessionState.register }).changed; // subagents (Stage 3.2h)

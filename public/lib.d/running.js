@@ -1,0 +1,228 @@
+"use strict";
+// The Running now board's pure parts (Stage 4.5a, D208; after pi-pocket (MIT) 0.28.0-beta.2–3 web/running-board.js,
+// 0ad80528 and its follow-ups): GET /api/running read safely (runningView), the rows (runningRows: the sessions at work
+// first, a run of their own before only linked sessions at work, then the idle ones with schedules by the soonest),
+// the header's counts (runningCounts: at work = rows that run something, not those with only a schedule), a
+// schedule's times on the timeline (runningTimes: a repeat expanded RUNNING_TIMES times at most within the window, a
+// clock repeat on the wall clock of its own time zone, as src/when.ts sends it), the timeline (runningTimeline: one lane
+// per row with schedules, its pins at whole percents of the window, the 3-hour ticks, what goes out next), a snippet
+// (runningSnippet), a folder's end (runningFolder), a zone's short name (runningZoneName), a time on its own clock (runningClock), how far ahead
+// (runningIn), and the board kept for the next opening (runningTake: only the answer to a newer request replaces it).
+// public/app.d/running.js draws it.
+(function (root) {
+  const api = root.PiaynLib;
+  const MINUTE = 60000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
+  /** The timeline's window: from now, this far ahead. */
+  const RUNNING_SPAN_MS = DAY;
+  /** A repeat's times on the timeline, at most (an every-10-minutes repeat has 144 in a day). */
+  const RUNNING_TIMES = 24;
+  /** The step between the timeline's ticks. */
+  const RUNNING_TICK_MS = 3 * HOUR;
+  const ID = /^\d{1,15}$/;
+  const str = (v) => (typeof v === "string" ? v : "");
+  const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+  const count = (v) => (Number.isSafeInteger(v) && v > 0 ? v : 0);
+
+  /** A schedule's repeat as src/when.ts writes it: {minutes} or {at: "HH:MM", days?}; else null (it goes out once). */
+  function runningRepeat(e) {
+    if (!e || typeof e !== "object") return null;
+    if (Number.isSafeInteger(e.minutes) && e.minutes > 0) return { minutes: e.minutes };
+    if (typeof e.at === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(e.at)) {
+      const days = Array.isArray(e.days) ? [...new Set(e.days.filter((d) => Number.isInteger(d) && d >= 0 && d <= 6))].sort() : [];
+      return days.length ? { at: e.at, days } : { at: e.at };
+    }
+    return null;
+  }
+  /**
+   * The server's answer, read safely: {sessions: [{id, title, folder, archived, busy, linked, limited, asking, prompt
+   * ({text, at} | null)}], schedules: [{sid, id, text, next, every (runningRepeat), zone, runs}] (only of a listed
+   * session), now, more: {sessions, schedules}}. Each session once.
+   */
+  function runningView(data) {
+    const sessions = [], ids = new Set();
+    for (const s of Array.isArray(data && data.sessions) ? data.sessions : []) {
+      const id = s && String(s.id);
+      if (!s || !ID.test(id) || ids.has(id)) continue;
+      ids.add(id);
+      const p = s.prompt && typeof s.prompt.text === "string" ? { text: s.prompt.text, at: num(s.prompt.at) } : null;
+      sessions.push({ id, title: str(s.title), folder: str(s.folder), archived: s.archived === true, busy: s.busy === true, linked: s.linked === true && s.busy !== true, limited: s.limited === true, asking: s.asking === true, prompt: p });
+    }
+    const schedules = [];
+    for (const x of Array.isArray(data && data.schedules) ? data.schedules : []) {
+      if (!x || !ids.has(String(x.sid)) || !ID.test(String(x.id)) || !num(x.next)) continue;
+      schedules.push({ sid: String(x.sid), id: String(x.id), text: str(x.text), next: x.next, every: runningRepeat(x.every), zone: str(x.zone), runs: count(x.runs) });
+    }
+    const more = (data && data.more) || {};
+    return { sessions, schedules, now: num(data && data.now), more: { sessions: count(more.sessions), schedules: count(more.schedules) } };
+  }
+  /**
+   * The board's rows: each session with its schedules (soonest first) and `work` (busy, or its linked sessions work).
+   * At work first (a run of its own before only linked ones; the server's order, the most recently changed first),
+   * then the idle ones with schedules, the soonest first. An idle session with none is left out.
+   */
+  function runningRows(view) {
+    const rows = ((view && view.sessions) || []).map((s) => ({ ...s, work: s.busy || s.linked, schedules: [] }));
+    const by = new Map(rows.map((r) => [r.id, r]));
+    for (const x of [...((view && view.schedules) || [])].sort((a, b) => a.next - b.next)) { const r = by.get(x.sid); if (r) r.schedules.push(x); }
+    const soonest = (r) => (r.schedules.length ? r.schedules[0].next : Infinity);
+    return rows.filter((r) => r.work || r.schedules.length)
+      .sort((a, b) => Number(b.work) - Number(a.work) || Number(b.busy) - Number(a.busy) || (a.work ? 0 : soonest(a) - soonest(b)));
+  }
+  /** The header's counts: sessions at work (rows that run something), with a run of their own, and scheduled messages. */
+  function runningCounts(rows, view) {
+    const list = rows || [];
+    const scheduled = view ? view.schedules.length + view.more.schedules : list.reduce((n, r) => n + r.schedules.length, 0);
+    return { work: list.filter((r) => r.work).length, busy: list.filter((r) => r.busy).length, scheduled };
+  }
+
+  // ---- a time zone's wall clock (src/when.ts wallClock / zonedMoment, as the server computes a repeat's next time) ----
+  const formats = new Map();
+  /** One Intl.DateTimeFormat per locale and options (making one costs far more than using it). */
+  function fmt(locale, o) {
+    const k = `${locale || ""}|${JSON.stringify(o)}`;
+    let f = formats.get(k);
+    if (!f) {
+      f = new Intl.DateTimeFormat(locale || undefined, o);
+      if (formats.size > 200) formats.clear();
+      formats.set(k, f);
+    }
+    return f;
+  }
+  const DAY_NAMES = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+  function wall(at, zone) {
+    const parts = fmt("en-US", { timeZone: zone, hourCycle: "h23", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", second: "numeric", weekday: "short" }).formatToParts(new Date(at));
+    const part = (type) => (parts.find((p) => p.type === type) || {}).value || "";
+    return { year: Number(part("year")), month: Number(part("month")), day: Number(part("day")), hour: Number(part("hour")) % 24, minute: Number(part("minute")), second: Number(part("second")), weekday: DAY_NAMES.indexOf(part("weekday").toLowerCase().slice(0, 3)) };
+  }
+  const offsetAt = (m, zone) => { const c = wall(m, zone); return Date.UTC(c.year, c.month - 1, c.day, c.hour, c.minute, c.second) - Math.floor(m / 1000) * 1000; };
+  function zonedMoment(year, month, day, hour, minute, zone) {
+    const wanted = Date.UTC(year, month - 1, day, hour, minute);
+    const cands = [wanted - offsetAt(wanted - DAY / 2, zone), wanted - offsetAt(wanted + DAY / 2, zone)].sort((a, b) => a - b);
+    const shows = (m) => { const c = wall(m, zone); return Date.UTC(c.year, c.month - 1, c.day, c.hour, c.minute) === wanted; };
+    return cands.find(shows) ?? cands[1];
+  }
+  /** The first moment after `after` when the wall clock in `zone` shows `at` on one of `days` (all when absent). */
+  function nextClock(after, at, days, zone) {
+    const [hour, minute] = at.split(":").map(Number);
+    const today = wall(after, zone);
+    for (let ahead = 0; ahead <= 8; ahead++) {
+      const m = zonedMoment(today.year, today.month, today.day + ahead, hour, minute, zone);
+      if (m > after && (!days || days.includes(wall(m, zone).weekday))) return m;
+    }
+    return null;
+  }
+
+  /**
+   * A schedule's times within [from, to]: {times, more}. Once: its next time. Every N minutes: next, next + N, …; at a
+   * clock time: next, then that time on its next days in its own zone (a daylight saving change keeps the clock time).
+   * At most `max` (RUNNING_TIMES); more: the repeat goes on past the last one listed inside the window.
+   */
+  function runningTimes(s, from, to, max) {
+    const cap = Number.isSafeInteger(max) && max > 0 ? max : RUNNING_TIMES;
+    const times = [];
+    const next = Number(s && s.next);
+    if (!Number.isFinite(next) || next > to) return { times, more: false };
+    const e = runningRepeat(s.every);
+    if (!e) { if (next >= from) times.push(next); return { times, more: false }; }
+    if (e.minutes) {
+      const step = e.minutes * MINUTE;
+      for (let t = next < from ? next + Math.ceil((from - next) / step) * step : next; t <= to; t += step) {
+        if (times.length >= cap) return { times, more: true };
+        times.push(t);
+      }
+      return { times, more: false };
+    }
+    let t = next;
+    try {
+      for (let guard = 0; t !== null && t <= to && guard < 400; guard++) {
+        if (t >= from) { if (times.length >= cap) return { times, more: true }; times.push(t); }
+        t = nextClock(t, e.at, e.days, s.zone || undefined);
+      }
+    } catch { /* an unknown zone: the times found so far */ }
+    return { times, more: false };
+  }
+  /** Where a moment is on the window: a whole percent, 0–100 (data-x; one CSS rule per step). */
+  const xOf = (t, from, span) => Math.max(0, Math.min(100, Math.round(((t - from) / span) * 100)));
+  /**
+   * The timeline from `now` over `span` (RUNNING_SPAN_MS): {from, to, lanes, ticks, next}. A lane per row with a time in
+   * the window: {id, title, pins, more}; a pin per percent ({x, at, key "<sid>:<id>", sid, id, text, zone, repeat,
+   * count: the times at that percent}), the first time there wins its percent; more: a repeat goes on past its last
+   * pin. ticks: every RUNNING_TICK_MS on this browser's clock ({at, x, day: a midnight}), none at now's place or the end.
+   * next: the soonest time of all ({at, sid, id, text, zone}) or null.
+   */
+  function runningTimeline(rows, now, o) {
+    const span = (o && o.span) || RUNNING_SPAN_MS, from = now, to = now + span, max = (o && o.max) || RUNNING_TIMES;
+    const lanes = [];
+    let next = null;
+    for (const r of rows || []) {
+      const pins = new Map();
+      let more = false;
+      for (const s of r.schedules || []) {
+        const got = runningTimes(s, from, to, max);
+        more = more || got.more;
+        for (const at of got.times) {
+          if (!next || at < next.at) next = { at, sid: r.id, id: s.id, text: s.text, zone: s.zone };
+          const x = xOf(at, from, span), p = pins.get(x);
+          if (p && p.at <= at) { p.count++; continue; }
+          pins.set(x, { x, at, key: `${r.id}:${s.id}`, sid: r.id, id: s.id, text: s.text, zone: s.zone, repeat: !!s.every, count: (p ? p.count : 0) + 1 });
+        }
+      }
+      if (pins.size) lanes.push({ id: r.id, title: r.title, pins: [...pins.values()].sort((a, b) => a.x - b.x), more });
+    }
+    const ticks = [];
+    const d = new Date(from);
+    d.setMinutes(0, 0, 0);
+    const step = Math.round(RUNNING_TICK_MS / HOUR);
+    for (let guard = 0; guard < 48; guard++) {
+      d.setHours(d.getHours() + 1);
+      if (d.getHours() % step !== 0) continue;
+      const at = d.getTime();
+      if (at > to) break;
+      const x = xOf(at, from, span);
+      if (x > 3 && x < 97) ticks.push({ at, x, day: d.getHours() === 0 });
+    }
+    return { from, to, lanes, ticks, next };
+  }
+  /** One line of `text`, at most `max` characters (… at the cut; never half a character). */
+  function runningSnippet(text, max) {
+    const one = String(text || "").replace(/\s+/g, " ").trim(), n = Number.isSafeInteger(max) && max > 1 ? max : 80;
+    if (one.length <= n) return one;
+    const cut = one.slice(0, n - 1);
+    return `${/[\uD800-\uDBFF]$/.test(cut) ? cut.slice(0, -1) : cut}…`;
+  }
+  /** A folder in at most `max` characters: its end, from a "/" ("…/project/app"), the whole path being the tooltip. */
+  function runningFolder(path, max) {
+    const p = String(path || ""), n = Number.isSafeInteger(max) && max > 8 ? max : 48;
+    if (p.length <= n) return p;
+    const tail = p.slice(p.length - (n - 1));
+    const cut = tail.indexOf("/");
+    return `…${cut > 0 && cut < tail.length - 1 ? tail.slice(cut) : tail}`;
+  }
+  /** A time zone's short name at a moment ("UTC", "EST", "GMT+1"), "" when it is this browser's own (`here`); the zone itself when Intl has none. */
+  function runningZoneName(zone, at, here) {
+    if (!zone || zone === here) return "";
+    try { return (fmt("en-US", { timeZone: zone, timeZoneName: "short" }).formatToParts(new Date(at)).find((p) => p.type === "timeZoneName") || {}).value || zone; }
+    catch { return zone; }
+  }
+  /** A moment on its own zone's clock in `lang`: "14:50", with the weekday ("Mon 08:00") when it is not `now`'s day there. */
+  function runningClock(at, zone, lang, now) {
+    const o = { hour: "2-digit", minute: "2-digit", hourCycle: "h23" };
+    try {
+      const z = zone ? { timeZone: zone } : {};
+      const day = (m) => fmt("en-CA", { ...z, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(m));
+      return fmt(lang, { ...o, ...z, ...(day(at) === day(now) ? {} : { weekday: "short" }) }).format(new Date(at));
+    } catch { try { return fmt(lang, o).format(new Date(at)); } catch { return new Date(at).toISOString().slice(11, 16); } }
+  }
+  /** How far ahead `ms` is, for Intl.RelativeTimeFormat: [n, "minute" | "hour" | "day"] (at least one minute). */
+  function runningIn(ms) {
+    const m = Math.max(1, Math.round(Number(ms) / MINUTE) || 0);
+    if (m < 60) return [m, "minute"];
+    const h = Math.round(m / 60);
+    return h < 48 ? [h, "hour"] : [Math.round(h / 24), "day"];
+  }
+  /** The board kept for the next opening: replaced only by the answer to a newer request (`seq`), never by a late one. */
+  function runningTake(memo, seq, value) {
+    return !memo || seq > memo.seq ? { seq, value } : memo;
+  }
+  Object.assign(api, { RUNNING_SPAN_MS, RUNNING_TIMES, RUNNING_TICK_MS, runningRepeat, runningView, runningRows, runningCounts, runningTimes, runningTimeline, runningSnippet, runningFolder, runningZoneName, runningClock, runningIn, runningTake });
+})(typeof window !== "undefined" ? window : globalThis);
