@@ -100,6 +100,27 @@
     "err.agent_call_refused": "The agent could not be started",
     "err.agent_call_attachments": "An @agent call takes no attachments",
 
+    // ---- all-designs
+    // every design in every session (Stage 4.5b, D209): the launcher's All designs and /designs (public/app.d/all-designs.js)
+    "ad.menu": "All designs",
+    "ad.title": "All designs",
+    "ad.close": "Close",
+    "ad.search": "Find a design or session",
+    "ad.sub": "{count, plural, one {# design} other {# designs}} in {sessions, plural, one {# session} other {# sessions}}",
+    "ad.loading": "Loading designs…",
+    "ad.failed": "Could not load the designs: {error}",
+    "ad.empty": "No designs yet. Turn on Design in Settings > Extensions, then ask Pi with /skill:design, or open an HTML file or an Archify diagram in Design.",
+    "ad.emptyOn": "No designs yet. Ask Pi with /skill:design, or open an HTML file or an Archify diagram in Design.",
+    "ad.noMatch": "No design matches “{q}”.",
+    "ad.off": "Design is turned off in Settings > Extensions: these designs can be viewed, not changed.",
+    "ad.openSession": "Open {title}",
+    "ad.openComments": "{count, plural, one {# open comment} other {# open comments}}",
+    "ad.versionTitle": "Current version: {n} ({count, plural, one {# version} other {# versions}} kept)",
+    "ad.rowLabel": "{name}, {version}, {time}",
+    "ad.moreDesigns": "{count, plural, one {# more design in this session is not shown} other {# more designs in this session are not shown}}",
+    "ad.moreSessions": "{count, plural, one {# more session with designs is not shown} other {# more sessions with designs are not shown}}",
+    "cmd.designs": "List every design in every session",
+
     // ---- appearance
     // appearance (Stage 2.5u): settings > Appearance (text size, width, density)
     "settings.appearance": "Appearance",

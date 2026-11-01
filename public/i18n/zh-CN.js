@@ -101,6 +101,27 @@
     "err.agent_call_refused": "无法启动代理",
     "err.agent_call_attachments": "@代理调用不能带附件",
 
+    // ---- all-designs
+    // every design in every session (Stage 4.5b, D209): the launcher's All designs and /designs (public/app.d/all-designs.js)
+    "ad.menu": "所有设计",
+    "ad.title": "所有设计",
+    "ad.close": "关闭",
+    "ad.search": "查找设计或会话",
+    "ad.sub": "{sessions} 个会话中的 {count} 个设计",
+    "ad.loading": "正在加载设计…",
+    "ad.failed": "无法加载设计：{error}",
+    "ad.empty": "还没有设计。在设置 > 扩展中打开设计后，用 /skill:design 请 Pi 制作，或在设计中打开 HTML 文件或 Archify 图表。",
+    "ad.emptyOn": "还没有设计。用 /skill:design 请 Pi 制作，或在设计中打开 HTML 文件或 Archify 图表。",
+    "ad.noMatch": "没有与“{q}”匹配的设计。",
+    "ad.off": "设计已在设置 > 扩展中关闭：这些设计只能查看，不能修改。",
+    "ad.openSession": "打开 {title}",
+    "ad.openComments": "{count} 条未解决的评论",
+    "ad.versionTitle": "当前版本：{n}（保留 {count} 个版本）",
+    "ad.rowLabel": "{name}，{version}，{time}",
+    "ad.moreDesigns": "此会话还有 {count} 个设计未显示",
+    "ad.moreSessions": "还有 {count} 个有设计的会话未显示",
+    "cmd.designs": "列出所有会话中的所有设计",
+
     // ---- appearance
     // appearance (Stage 2.5u): settings > Appearance (text size, width, density)
     "settings.appearance": "外观",

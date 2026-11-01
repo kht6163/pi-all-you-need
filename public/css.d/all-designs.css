@@ -1,0 +1,59 @@
+/* ---- all designs (Stage 4.5b, D209; public/app.d/all-designs.js; after pi-pocket (MIT) 4a8dbaa8 and e70e46a3, whose
+   session cards got styles of their own: .overview-group / .overview-head / .overview-row): a modal over the app
+   (#confirm's scaffolding: .confirm, .cf-backdrop, .cf-panel), a card per session (a bordered frame, its head on the
+   surface color: the project's color square, the session and where it is, the time) with a row per design (its icon,
+   title and source, the open comments, the version pill over its time). The whole screen on a phone. */
+.ad-list{ place-items:center; }
+.ad-panel{ width:min(760px, 100%); height:min(88vh, 860px); max-height:100%; padding:0; gap:0; border-top-color:var(--accent); overflow:hidden; }
+.ad-panel:focus{ outline:none; }
+.ad-top{ display:flex; align-items:center; gap:var(--s-3); padding:var(--s-3) var(--s-3) var(--s-3) var(--s-4); border-bottom:1px solid var(--border); flex:none; }
+.ad-titles{ flex:1; min-width:0; }
+.ad-title{ display:flex; align-items:center; gap:var(--s-2); font-size:16px; }
+.ad-title .i{ color:var(--fg-muted); }
+.ad-sub{ margin:0; font-size:12px; color:var(--fg-muted); }
+.ad-search{ width:min(280px, 45%); }
+.ad-close{ flex:none; }
+.ad-body{ flex:1; min-height:0; overflow-y:auto; overscroll-behavior:contain; padding:var(--s-3) var(--s-4) var(--s-4); display:flex; flex-direction:column; gap:var(--s-3); }
+.ad-empty{ margin:var(--s-4) 0; color:var(--fg-muted); font-size:14px; }
+.ad-stale{ margin:0; color:var(--danger); font-size:13px; }
+.ad-note{ margin:0; font-size:13px; color:var(--fg-muted); }
+
+/* a session's card: its head, then a row per design */
+.ad-group{ flex:none; border:1px solid var(--border); border-radius:var(--r-lg); overflow:hidden; }
+.ad-head{ display:flex; align-items:center; gap:var(--s-2); padding:10px 12px 10px 14px; background:var(--surface); }
+.ad-head > .ad-sq{ width:8px; height:8px; border-radius:2px; }
+.ad-session{ display:flex; flex-direction:column; flex:1; min-width:0; color:var(--fg); text-decoration:none; border-radius:var(--r-sm); }
+.ad-session:hover .ad-session-name{ text-decoration:underline; }
+.ad-session-name{ font-weight:600; font-size:14px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; unicode-bidi:isolate; }
+.ad-where{ font-size:12px; color:var(--fg-muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; unicode-bidi:isolate; }
+.ad-when{ flex:none; font-size:12px; color:var(--fg-muted); }
+.ad-row{ display:flex; align-items:center; gap:10px; width:100%; min-width:0; padding:10px 14px; border-top:1px solid var(--border); background:var(--bg); color:var(--fg-muted); text-align:left; }
+.ad-row:hover{ background:var(--surface-2); }
+.ad-row:focus-visible, .ad-session:focus-visible{ outline:2px solid var(--accent); outline-offset:-2px; }
+.ad-icon{ flex:none; }
+.ad-main{ display:flex; flex-direction:column; gap:2px; flex:1; min-width:0; }
+.ad-name{ color:var(--fg); font-size:13.5px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; unicode-bidi:isolate; }
+.ad-what{ font:12px var(--font-mono); color:var(--fg-muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; unicode-bidi:isolate; }
+.ad-open{ display:inline-flex; align-items:center; gap:3px; flex:none; font:500 12px/1 var(--font-mono); color:var(--warning); }
+.ad-open .i{ width:14px; height:14px; }
+.ad-side{ display:flex; flex-direction:column; align-items:flex-end; gap:2px; flex:none; max-width:40%; }
+.ad-version{ padding:2px 9px; border-radius:var(--r-full); background:var(--accent-soft); color:var(--accent); font:12px/1.4 var(--font-mono); white-space:nowrap; }
+.ad-time{ max-width:100%; font-size:11px; color:var(--fg-muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.ad-more{ margin:0; padding:8px 14px; border-top:1px solid var(--border); font-size:12px; color:var(--fg-muted); }
+.ad-more-sessions{ padding:0; border-top:0; }
+
+/* a phone: the whole screen, the search under the title */
+@media (max-width: 699px){
+  .ad-list{ padding:0; }
+  .ad-panel{ width:100%; height:100%; border-radius:0; }
+  .ad-top{ flex-wrap:wrap; }
+  .ad-search{ order:3; width:100%; }
+  .ad-body{ padding:var(--s-2) var(--s-3) var(--s-3); }
+  .ad-row{ padding:10px 12px; }
+}
+/* a touch screen: 44 px targets */
+@media (pointer: coarse){
+  .ad-row, .ad-session{ min-height:44px; }
+  .ad-session{ justify-content:center; }
+  .ad-close{ width:44px; height:44px; }
+}

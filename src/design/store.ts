@@ -437,6 +437,28 @@ export function designStore(deps: DesignStoreDeps) {
         try { rmSync(join(top, n, "work"), { recursive: true, force: true }); } catch {}
       }
     },
+    /**
+     * The sessions with a design index (Stage 4.5b, D209: the list of every design, src/features/all-designs.ts): each
+     * one's id, a stamp that changes with every write of its designs.json (written by tmp + rename, and rewritten after
+     * every change of the designs or comments: a new inode, size and times) and that write's time; the newest write
+     * first. Only lstat: no file is read here (a caller reads a changed one with list and comments).
+     */
+    sessions(): { cid: string; stamp: string; at: number }[] {
+      let names: string[] = [];
+      try { const st = lstatSync(top); if (!st.isDirectory() || st.isSymbolicLink()) return []; names = readdirSync(top); } catch { return []; }
+      const out: { cid: string; stamp: string; at: number }[] = [];
+      for (const n of names) {
+        if (!/^[1-9]\d{0,14}$/.test(n)) continue;
+        try {
+          const d = lstatSync(join(top, n));
+          if (!d.isDirectory() || d.isSymbolicLink()) continue;
+          const st = lstatSync(indexPath(n));
+          if (!st.isFile()) continue; // (lstat: a link is not a file)
+          out.push({ cid: n, stamp: `${st.ino}:${st.size}:${st.mtimeMs}:${st.ctimeMs}`, at: st.mtimeMs });
+        } catch {}
+      }
+      return out.sort((a, b) => b.at - a.at || Number(b.cid) - Number(a.cid));
+    },
   };
   return store;
 }

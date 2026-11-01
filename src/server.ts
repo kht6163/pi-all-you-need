@@ -50,6 +50,7 @@ import { changesIn, ChangesError, diffOf, maskChanges, revertFile, type Changes 
 // Feature modules (src/features/<x>.ts): one import each, alphabetical by path — parallel tracks insert at their slot (docs/coding-rules.md §4, server.ts format)
 import { registerAboutRoutes } from "./features/about.ts";
 import { registerAgentDefRoutes } from "./features/agent-defs.ts";
+import { registerAllDesignsRoutes } from "./features/all-designs.ts";
 import { archifyFolders } from "./features/archify.ts";
 import { createAskBoard, registerAskRoutes } from "./features/ask.ts";
 import { backgroundService, registerBackgroundRoutes } from "./features/background.ts";
@@ -1084,6 +1085,7 @@ export async function serve(opts: ServeOptions) {
   sshRemote = ssh.remote; // (the agent's prompt side of remote projects, Stage 3.9e2)
   memoryChanged = registerMemoryRoutes({ route, json, log, store: memory, projects, enabled: () => extensions.isEnabled(MEMORY_EXTENSION), sessionProject: (conv) => sessionProject(agent, conv), refreshStateAll, registerState: sessionState.register }).changed;
   registerPriceRoutes({ route, json, log, agent, prices }); // estimated prices (Stage 3.4f): /api/prices, /api/prices/refresh
+  registerAllDesignsRoutes({ route, json, agent, store: designs, extensions }); // /api/design/all: every session's designs (Stage 4.5b, D209)
   // Webhooks (Stage 3.2g): Settings > Webhooks (/api/webhooks) and the posts of other services (/hook/..., fetch()'s one branch below)
   const webhooks = registerWebhookRoutes({ route, json, log, agent, file: join(paths.data, "webhooks.json"), extensions });
   const pipRoutes = registerPipRoutes({ route, json, log, agent, file: join(paths.data, "pip.json"), extensions, projects, newSession, stopRun, refreshState, registerState: sessionState.register, sandboxes, uploadsDir: join(paths.data, "pip") }); // PiP (Stage 3.3h; its uploads: Stage 3.5f)

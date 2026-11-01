@@ -100,6 +100,27 @@
     "err.agent_call_refused": "エージェントを開始できませんでした",
     "err.agent_call_attachments": "@エージェントの呼び出しには添付できません",
 
+    // ---- all-designs
+    // every design in every session (Stage 4.5b, D209): the launcher's All designs and /designs (public/app.d/all-designs.js)
+    "ad.menu": "すべてのデザイン",
+    "ad.title": "すべてのデザイン",
+    "ad.close": "閉じる",
+    "ad.search": "デザインやセッションを探す",
+    "ad.sub": "{sessions} セッションのデザイン {count} 件",
+    "ad.loading": "デザインを読み込み中…",
+    "ad.failed": "デザインを読み込めませんでした: {error}",
+    "ad.empty": "まだデザインはありません。設定 > 拡張機能でデザインをオンにしてから /skill:design で Pi に頼むか、HTML ファイルや Archify 図をデザインで開いてください。",
+    "ad.emptyOn": "まだデザインはありません。/skill:design で Pi に頼むか、HTML ファイルや Archify 図をデザインで開いてください。",
+    "ad.noMatch": "「{q}」に一致するデザインはありません。",
+    "ad.off": "設定 > 拡張機能でデザインがオフです: これらのデザインは見ることはできますが、変更できません。",
+    "ad.openSession": "{title} を開く",
+    "ad.openComments": "未解決のコメント {count} 件",
+    "ad.versionTitle": "現在のバージョン: {n}(保存されているバージョン {count} 件)",
+    "ad.rowLabel": "{name}、{version}、{time}",
+    "ad.moreDesigns": "このセッションのデザイン {count} 件は表示されていません",
+    "ad.moreSessions": "デザインのあるセッション {count} 件は表示されていません",
+    "cmd.designs": "すべてのセッションのデザインを一覧で見る",
+
     // ---- appearance
     // appearance (Stage 2.5u): settings > Appearance (text size, width, density)
     "settings.appearance": "表示",

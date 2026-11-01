@@ -122,6 +122,27 @@
     "err.agent_call_refused": "에이전트를 시작하지 못했어요",
     "err.agent_call_attachments": "@에이전트 호출에는 첨부를 붙일 수 없어요",
 
+    // ---- all-designs
+    // every design in every session (Stage 4.5b, D209): the launcher's All designs and /designs (public/app.d/all-designs.js)
+    "ad.menu": "모든 디자인",
+    "ad.title": "모든 디자인",
+    "ad.close": "닫기",
+    "ad.search": "디자인이나 세션 찾기",
+    "ad.sub": "세션 {sessions}개의 디자인 {count}개",
+    "ad.loading": "디자인을 불러오는 중…",
+    "ad.failed": "디자인을 불러오지 못했습니다: {error}",
+    "ad.empty": "아직 디자인이 없습니다. 설정 > 확장에서 디자인을 켠 뒤 /skill:design 으로 Pi에게 부탁하거나, HTML 파일이나 Archify 다이어그램을 디자인에서 열어 보세요.",
+    "ad.emptyOn": "아직 디자인이 없습니다. /skill:design 으로 Pi에게 부탁하거나, HTML 파일이나 Archify 다이어그램을 디자인에서 열어 보세요.",
+    "ad.noMatch": "“{q}”에 맞는 디자인이 없습니다.",
+    "ad.off": "설정 > 확장에서 디자인이 꺼져 있습니다: 이 디자인들은 볼 수만 있고 바꿀 수 없습니다.",
+    "ad.openSession": "{title} 열기",
+    "ad.openComments": "해결하지 않은 댓글 {count}개",
+    "ad.versionTitle": "현재 버전: {n} (버전 {count}개 보관)",
+    "ad.rowLabel": "{name}, {version}, {time}",
+    "ad.moreDesigns": "이 세션의 디자인 {count}개는 보이지 않습니다",
+    "ad.moreSessions": "디자인이 있는 세션 {count}개는 보이지 않습니다",
+    "cmd.designs": "모든 세션의 디자인을 한 목록으로 봅니다",
+
     // ---- appearance
     // appearance (Stage 2.5u): settings > Appearance (text size, width, density)
     "settings.appearance": "화면",
