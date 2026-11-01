@@ -8,6 +8,9 @@
 // Stage 4.5d (D211): Edit mode — a field per token for the chosen mode, the view following the typing (the field keeps
 // the focus), an alias following its target, Undo, an invalid value blocking Save, a mode given its own value, 390 px;
 // Save writes the files in place (every other byte kept) and a reload shows the saved values.
+// Stage 4.6c (D214): a folder without a system shows the way to one (Ask Pi to scan puts the request in the composer,
+// not sent); Edit adds a token with a dark value of its own, renames one (Enter), refuses to remove one others refer
+// to (saying which), removes another (struck until saved; Undo brings it back), and Save writes it all; 390 px.
 import { expect } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -205,6 +208,102 @@ export default [
         expect(await page.eval(`document.querySelector('#dss [data-token="space.l"] .dss-v').textContent`)).toBe("3rem");
         await page.eval(`document.querySelector('#dss [data-ui-key="dss-mode:dark"]').click()`);
         await page.until(`${view}.dataset.mode === "dark" && ${swatch("color.brand")} === "rgb(0, 255, 0)"`, "dark's saved value after the reload");
+        expect(page.errors).toEqual([]);
+      } finally {
+        await page.send("Emulation.clearDeviceMetricsOverride", {});
+        rmSync(hadPi ? dir : join(root, ".pi"), { recursive: true, force: true });
+        await postFromPage(page, "/api/extensions", { id: "design", on: null });
+      }
+    },
+  },
+  {
+    name: "design-system (Stage 4.6c): no system: Ask Pi to scan fills the composer; Edit adds a token (and its dark value), renames one, refuses a used one's removal, removes one; Save writes them; 390 px",
+    timeout: 60000,
+    async run(ctx) {
+      const sid = await freshSession(ctx);
+      const { page } = ctx;
+      const root = await projectOf(ctx, sid);
+      const dir = join(root, ".pi", "design"), hadPi = existsSync(join(root, ".pi"));
+      rmSync(dir, { recursive: true, force: true });
+      const field = (key: string) => `document.querySelector('#dss [data-ui-key=${JSON.stringify(key)}]')`;
+      const typeIn = async (key: string, text: string) => { await page.eval(`(() => { const i = ${field(key)}; i.focus(); i.select(); })()`); await page.send("Input.insertText", { text }); };
+      const row = (name: string) => `document.querySelector('#dss [data-token="${name}"]')`;
+      const click = (sel: string) => page.eval(`document.querySelector(${JSON.stringify(sel)}).click()`);
+      try {
+        expect(await postFromPage(page, "/api/extensions", { id: "design", on: true })).toBe(200);
+        // no system: the view says what one is and offers the scan
+        await page.eval(`App.design.open({ system: true }, ${JSON.stringify(sid)})`);
+        await page.until(`${view} && ${view}.classList.contains("dss-blank") && !!document.querySelector('#dss [data-act="dss-scan"]')`, "the way to a system");
+        expect(await page.eval(`[document.querySelector('#design [data-ui-key="dsn-pick"] .smc-select-value').textContent, document.querySelector("#dss .dss-empty-none").textContent]`))
+          .toEqual([await tr(page, "design.sys.row"), await tr(page, "design.sys.none")]);
+        await click('#dss [data-act="dss-scan"]');
+        const prompt = await tr(page, "design.sys.scan.prompt");
+        await page.until(`document.getElementById("text").value === ${JSON.stringify(prompt)} && document.activeElement === document.getElementById("text")`, "the request in the composer");
+        expect(prompt).toContain('design({action: "scan"})');
+        expect(await page.eval(shown)).toBe(true); // (the canvas stays; the request waits in the box: not sent)
+        await page.eval(`(() => { const x = document.getElementById("text"); x.value = ""; x.dispatchEvent(new Event("input")); })()`);
+        // a system: Edit, Add token with a dark value of its own
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(join(dir, "tokens.json"), `${JSON.stringify(TOKENS, null, 2)}\n`);
+        writeFileSync(join(dir, "tokens.dark.json"), `${JSON.stringify(DARK, null, 2)}\n`);
+        await page.eval(`dsnLoad()`);
+        await page.until(`${view} && !${view}.classList.contains("dss-blank") && !!document.querySelector('#dss [data-act="dse-edit"]')`, "the system and Edit");
+        await click('#dss [data-act="dse-edit"]');
+        await page.until(`${view}.dataset.edit === "on"`, "editing");
+        await click('#dse-bar [data-act="dse-add"]');
+        await page.until(`!!document.getElementById("dse-add") && document.activeElement === ${field("dse:add:group")}`, "the Add form");
+        await typeIn("dse:add:group", "color");
+        await typeIn("dse:add:name", "accent");
+        await typeIn("dse:add:v:default", "#ff8800");
+        await click('#dse-add [data-ui-key="dse:add:also:dark"]');
+        await page.until(`!!${field("dse:add:v:dark")}`, "dark's value field");
+        expect(await page.eval(`${field("dse:add:v:default")}.value`)).toBe("#ff8800"); // (kept through the redraw)
+        await typeIn("dse:add:v:dark", "#0088ff");
+        // a name taken first: said, nothing added
+        await typeIn("dse:add:name", "brand");
+        await click('#dse-add [data-act="dse-add-ok"]');
+        await page.until(`!document.querySelector("#dse-add .dse-add-err").hidden`, "the name taken");
+        expect(await page.eval(`document.querySelector("#dse-add .dse-add-err").textContent`)).toBe(await tr(page, "design.sys.edit.why.taken", { name: "color.brand" }));
+        await typeIn("dse:add:name", "accent");
+        await page.key("Enter", "Enter", 13, "\r");
+        await page.until(`!document.getElementById("dse-add") && !!${row("color.accent")} && ${swatch("color.accent")} === "rgb(255, 136, 0)"`, "the new token");
+        expect(await page.eval(`[${row("color.accent")}.classList.contains("dse-changed"), ${row("color.accent")}.querySelector(".dse-chip").textContent, document.activeElement === ${field("dse:default|+1")}]`)).toEqual([true, await tr(page, "design.sys.edit.added"), true]);
+        // a rename (Enter applies it)
+        await click('#dss [data-act="dse-rename"][data-id="color.brand"]');
+        await page.until(`document.activeElement === ${field("dse:ren:color.brand")}`, "the rename field");
+        await page.send("Input.insertText", { text: "color.primary" });
+        await page.key("Enter", "Enter", 13, "\r");
+        await page.until(`!!${row("color.primary")} && !${row("color.brand")}`, "renamed");
+        expect(await page.eval(`[${row("color.primary")}.querySelector(".dss-var").textContent, ${row("color.primary")}.querySelector(".dse-chip").textContent, ${swatch("color.primary")}]`))
+          .toEqual(["--color-primary", await tr(page, "design.sys.edit.was", { name: "color.brand" }), "rgb(26, 115, 232)"]);
+        // a token others refer to is not removed (the bar says by whom); another is, struck until saved; Undo brings it back
+        await click('#dss [data-act="dse-remove"][data-id="color.ink"]');
+        await page.until(`!!document.querySelector("#dse-bar .dse-note")`, "the note");
+        expect(await page.eval(`[document.querySelector("#dse-bar .dse-note").textContent, ${row("color.ink")}.classList.contains("dse-removed")]`)).toEqual([await tr(page, "design.sys.edit.usedBy", { name: "color.ink", list: "color.text, shadow.card" }), false]);
+        await click('#dss [data-act="dse-remove"][data-id="space.l"]');
+        await page.until(`${row("space.l")}.classList.contains("dse-removed") && !document.querySelector("#dse-bar .dse-note")`, "removed");
+        await click('#dse-bar [data-act="dse-undo"]');
+        await page.until(`!${row("space.l")}.classList.contains("dse-removed")`, "Undo");
+        await click('#dss [data-act="dse-remove"][data-id="space.l"]');
+        await page.until(`${row("space.l")}.classList.contains("dse-removed") && document.querySelector("#dse-bar .dse-status").textContent === ${JSON.stringify(await tr(page, "design.sys.edit.count", { count: 4 }))}`, "four changes");
+        // dark: the new token's own value
+        await page.eval(`document.querySelector('#dss [data-ui-key="dss-mode:dark"]').click()`);
+        await page.until(`${view}.dataset.mode === "dark" && ${swatch("color.accent")} === "rgb(0, 136, 255)"`, "dark's own value");
+        // 390 px: the form and the rows fit
+        await click('#dse-bar [data-act="dse-add"]');
+        await page.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+        await page.until(`window.innerWidth === 390 && document.getElementById("sidebar").inert && ${view} && ${view}.clientWidth <= 390 && !!document.getElementById("dse-add")`, "390 px");
+        expect(await page.eval(`(() => { const v = ${view};
+          const wide = [...v.querySelectorAll("*")].filter((n) => n.getBoundingClientRect().right > 391).map((n) => n.className);
+          return [document.documentElement.scrollWidth <= 390, v.scrollWidth <= v.clientWidth, wide]; })()`)).toEqual([true, true, []]);
+        await page.send("Emulation.clearDeviceMetricsOverride", {});
+        await page.until(`window.innerWidth > 900 && !document.getElementById("sidebar").inert && ${view}.dataset.edit === "on"`, "back to the desktop width");
+        await click('#dse-add [data-act="dse-add-cancel"]');
+        // Save: the files
+        await page.eval(`document.querySelector('#dse-bar [data-act="dse-save"]').click()`);
+        await page.until(`!!dsn.sysState && dsn.sysState.system.tokens.some((t) => t.name === "color.primary") && !document.querySelector('#dss .dse-chip')`, "saved");
+        const doc = JSON.parse(readFileSync(join(dir, "tokens.json"), "utf8")), dk = JSON.parse(readFileSync(join(dir, "tokens.dark.json"), "utf8"));
+        expect([Object.keys(doc.color), doc.color.accent, doc.color.primary, doc.space, dk.color.accent]).toEqual([["$type", "ink", "paper", "text", "primary", "accent"], { $value: "#ff8800" }, { $value: "#1a73e8" }, { $type: "dimension", s: { $value: "8px" } }, { $value: "#0088ff" }]);
         expect(page.errors).toEqual([]);
       } finally {
         await page.send("Emulation.clearDeviceMetricsOverride", {});

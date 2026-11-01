@@ -50,8 +50,9 @@
  *   tokens with their CSS per mode, errors, warnings, the compiled css, guidelines; Stage 4.5d, D211: base {<token file>:
  *   sha256} of the files it came from, raw {<mode>: {<token>: $value}} of each file; display-masked): .pi/design/ of the
  *   session's folder read through its backend (confined to the project root by real path). Also while the switch is off.
- * - PUT  /design/system {base, edits: [{mode, path, value}] (1–200)} (64 KB; Stage 4.5d, D211) -> {system, base, raw,
- *   saved: [<file>]}: see the route.
+ * - PUT  /design/system {base, edits?: [{mode, path, value}], ops?: [{op: "add", path, type, value} | {op: "remove",
+ *   path} | {op: "rename", path, to}] (0–50; edits and ops 1–200 together)} (64 KB; Stage 4.5d, D211; ops Stage 4.6c,
+ *   D214) -> {system, base, raw, saved: [<file>]}: see the route.
  * Nothing here imports src/server.ts.
  */
 import { randomBytes } from "node:crypto";
@@ -66,7 +67,7 @@ import { applyLabelEdits, LABEL_MAX, type LabelEdit } from "../design/archify-ed
 import { applyTextEdits, type TextEdit } from "../design/html-edit.ts";
 import { DesignError, readInside, sha256Of, type CandidateFile, type Design, type DesignStore, type VersionRead } from "../design/store.ts";
 import { loadSystem, SYSTEM_DIR, type SystemFs } from "../design/system.ts";
-import { applySystemEdits, memoryFs, newErrors, readSystemState, sameBase, SystemEditError, systemEditsOf, type SystemState } from "../design/system-edit.ts";
+import { applySystemEdits, applySystemOps, hasToken, memoryFs, newErrors, readSystemState, sameBase, SystemEditError, systemEditsOf, tokensReferring, type SystemState } from "../design/system-edit.ts";
 import { checkTarget } from "../design/target.ts";
 import { containsKnownSecret, containsKnownSecretDeep, maskAll, maskDeep } from "../mask.ts";
 import { pathsOf } from "../path-flavor.ts";
@@ -267,14 +268,16 @@ export function registerDesignRoutes(deps: DesignRouteDeps): void {
   // A person's edits of the design system's token values (Stage 4.5d, D211; PUT …/design/system, src/design/system-edit.ts):
   // under the session's lock, not while it works (sessionOccupied: an answer, queued messages or a "!" command — the
   // project's folder changes, as Changes' revert), one save per folder at a time; compare-and-swap on the sha256 of every
-  // token file the client read (409 system_changed {system, base, raw}: the state now); the edits applied to the files'
-  // text; the result loaded again in memory and refused when it has an error the files did not have (422 system_invalid
-  // {problems}); the changed files written atomically through the session's backend (systemTargets, writeSystemFile),
-  // each checked once more to hold what was read. Answers the new state, as GET does.
+  // token file the client read (409 system_changed {system, base, raw}: the state now); the ops (Stage 4.6c, D214: tokens
+  // added, removed, renamed with their references) and then the edits applied to the files' text; a removed token that a
+  // token of the result still refers to refused (422 system_token_in_use {token, by}); the result loaded again in memory
+  // and refused when it has an error the files did not have (422 system_invalid {problems}; a renamed token's old errors
+  // under its new name are not new); the changed files written atomically through the session's backend (systemTargets,
+  // writeSystemFile), each checked once more to hold what was read. Answers the new state, as GET does.
   const systemSaving = new Set<string>();
   const saveSystem = async (conv: any, id: string, body: unknown): Promise<Response> => {
-    const { base, edits } = systemEditsOf(body);
-    if (edits.some((e) => containsKnownSecretDeep(e.value))) return json(422, { error: "an edit holds a known secret", code: "secret_in_file" });
+    const { base, edits, ops } = systemEditsOf(body);
+    if (containsKnownSecretDeep([edits, ops])) return json(422, { error: "an edit holds a known secret", code: "secret_in_file" });
     return await withSessionLock(String(conv.id), async () => {
       if (await sessionOccupied(conv)) return json(409, { error: "the session is working: save once it has answered", code: "session_busy" });
       const t = await deps.viewTarget(conv);
@@ -285,11 +288,19 @@ export function registerDesignRoutes(deps: DesignRouteDeps): void {
         const fs = targetSystemFs(t), now = await readSystemState(fs);
         const changedSince = () => json(409, maskDeep({ error: "the design system's files changed since they were read", code: "system_changed", params: systemView(now) }));
         if (!now.system || !sameBase(now.base, base)) return changedSince();
-        const changed = applySystemEdits(now.files, now.system, edits);
-        const after = await loadSystem(memoryFs(new Map([...now.files, ...changed])));
-        const added = newErrors(now.system, after);
+        // the ops first (an edit names a token as they leave it), then the edits
+        const done = ops.length ? applySystemOps(now.files, now.system, ops) : { files: new Map(now.files), renamed: [], removed: [] };
+        const mid = ops.length ? await loadSystem(memoryFs(done.files)) : now.system;
+        const final = new Map([...done.files, ...(edits.length ? applySystemEdits(done.files, mid ?? now.system, edits) : [])]);
+        for (const name of done.removed) {
+          if (hasToken(final, name)) continue; // (added again under that name)
+          const by = tokensReferring(final, name);
+          if (by.length) return json(422, maskDeep({ error: `${name} is still used by ${by.length === 1 ? "a token" : `${by.length} tokens`}: change them first`, code: "system_token_in_use", params: { token: name, by: by.slice(0, 20) } }));
+        }
+        const after = await loadSystem(memoryFs(final));
+        const added = newErrors(now.system, after, done.renamed);
         if (added.length) return json(422, maskDeep({ error: `the edits would add ${added.length === 1 ? "a problem" : `${added.length} problems`} to the design system`, code: "system_invalid", params: { problems: added.slice(0, 20) } }));
-        const writes = [...changed].filter(([n, text]) => text !== now.files.get(n));
+        const writes = [...final].filter(([n, text]) => text !== now.files.get(n));
         const paths = await systemTargets(t, writes.map(([n]) => n));
         // (each file once more just before the writes: still what was read)
         for (const [n] of writes) {
@@ -297,7 +308,8 @@ export function registerDesignRoutes(deps: DesignRouteDeps): void {
           if (!r?.ok || r.value !== now.files.get(n)) return changedSince();
         }
         for (const [n, text] of writes) await writeSystemFile(t, n, paths.get(n)!, text);
-        log(`session ${id} design system: ${edits.length} ${edits.length === 1 ? "value" : "values"} saved (${writes.map(([n]) => n).join(", ") || "no file changed"})`);
+        const what = [...(edits.length ? [`${edits.length} ${edits.length === 1 ? "value" : "values"}`] : []), ...(ops.length ? [`${ops.length} token ${ops.length === 1 ? "change" : "changes"}`] : [])].join(" and ");
+        log(`session ${id} design system: ${what} saved (${writes.map(([n]) => n).join(", ") || "no file changed"})`);
         return json(200, maskDeep({ ...systemView(await readSystemState(fs)), saved: writes.map(([n]) => n) }));
       } finally { systemSaving.delete(key); }
     });

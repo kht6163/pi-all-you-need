@@ -118,16 +118,105 @@ describe("lib.d/design-system.js: Edit mode", () => {
   });
 });
 
+describe("lib.d/design-system.js: tokens added, removed, renamed (Stage 4.6c, D214)", () => {
+  test("the actions' plan: an add (its default with it, a mode's own value an edit), a rename (the add's name, an original's op, references typed before it), a remove; the ops in a safe order", () => {
+    const ed: any = edit();
+    // a value typed before a rename refers to the old name: it follows
+    UI.designEditPut(ed, "default|color.ink", "color", "{color.brand}");
+    ed.open = null;
+    const id = UI.designEditAdd(ed, "color.accent", "color", { default: "#ff0000", dark: "#00ff00" });
+    expect([id, UI.designEditAdd({ changes: [], next: 4 }, "x", "color", { default: "#000" })]).toEqual(["+1", "+5"]);
+    UI.designEditPut(ed, `default|${id}`, "color", "#ff1111");
+    ed.open = null;
+    UI.designEditOp(ed, "rename", id, "color.hot");
+    UI.designEditOp(ed, "rename", "color.brand", "color.primary");
+    UI.designEditOp(ed, "remove", "space.l");
+    expect(UI.designEditOps(ed)).toEqual([
+      { op: "remove", path: "space.l" },
+      { op: "rename", path: "color.brand", to: "color.primary" },
+      { op: "add", path: "color.hot", type: "color", value: "#ff1111" },
+    ]);
+    expect(UI.designEditList(ed)).toEqual([{ mode: "default", path: "color.ink", value: "{color.primary}" }, { mode: "dark", path: "color.hot", value: "#00ff00" }]);
+    expect(UI.designEditCount(ed)).toBe(5);
+    const p = UI.designEditPlan(ed);
+    expect([p.toks.get(id), p.toks.get("space.l").removed, p.moved]).toEqual([{ id: "+1", name: "color.hot", type: "color", orig: null, added: true, removed: false }, true, [["color.brand", "color.primary"]]]);
+    expect(UI.designEditPlan(ed)).toBe(p); // (kept while the actions stay the same)
+    expect([UI.designEditValueOf(ed, `dark|${id}`), UI.designEditValueOf(ed, `default|${id}`), UI.designEditValueOf(ed, "dark|color.brand")]).toEqual([{ has: true, value: "#00ff00" }, { has: true, value: "#ff1111" }, { has: true, value: "#1a73e8" }]);
+    // the files' references follow the renames (the server rewrites them): no edit for color.text's {color.ink}
+    const r = edit();
+    UI.designEditOp(r, "rename", "color.ink", "color.base");
+    expect([UI.designEditList(r), UI.designEditOps(r), UI.designEditValueOf(r, "default|color.text")]).toEqual([[], [{ op: "rename", path: "color.ink", to: "color.base" }], { has: true, value: "{color.base}" }]);
+    // a rename into a name another rename frees goes after that one; an add and its remove: nothing
+    const c = edit();
+    UI.designEditOp(c, "rename", "space.s", "space.l");
+    UI.designEditOp(c, "rename", "space.l", "space.xl");
+    const gone = UI.designEditAdd(c, "tmp.x", "number", { default: 1 });
+    UI.designEditOp(c, "remove", gone);
+    expect(UI.designEditOps(c)).toEqual([{ op: "rename", path: "space.l", to: "space.xl" }, { op: "rename", path: "space.s", to: "space.l" }]);
+    expect(UI.designEditList(c)).toEqual([]);
+  });
+
+  test("the view's system: renamed variables, aliases and contrast pairs under the new name; an added token in every mode; a removed one kept, marked", () => {
+    const ed: any = edit();
+    UI.designEditOp(ed, "rename", "color.ink", "color.base");
+    UI.designEditOp(ed, "rename", "color.paper", "color.bg");
+    const id = UI.designEditAdd(ed, "color.new", "color", { default: "{color.base}" });
+    UI.designEditOp(ed, "remove", "ratio");
+    const p = UI.designEditPreview(st.system, ed);
+    const base = tok(p, "color.base"), text = tok(p, "color.text"), added = tok(p, "color.new");
+    expect([base.id, base.cssVar, base.was, text.modes.default.css, text.modes.default.alias, text.contrast.on, tok(p, "shadow.card").modes.default.css]).toEqual(["color.ink", "--color-base", "color.ink", "var(--color-base)", "color.base", "color.bg", "0 2px 8px 0 var(--color-base)"]);
+    expect([UI.designResolve(p, text, "dark"), text.contrast.ratios, UI.designResolve(p, tok(p, "shadow.card"), "dark")]).toEqual(["#f5f5f5", tok(st.system, "color.text").contrast.ratios, "0 2px 8px 0 #f5f5f5"]);
+    expect([added.id, added.added, added.modes, UI.designResolve(p, added, "dark")]).toEqual([id, true, { default: { css: "var(--color-base)", alias: "color.base" }, dark: { css: "var(--color-base)", alias: "color.base" } }, "#f5f5f5"]);
+    expect([tok(p, "ratio").removed, tok(st.system, "color.ink").cssVar]).toEqual([true, "--color-ink"]); // (the system read stays as it was)
+    // who refers to a token (an alias, a composite, a contrast pair), never a removed one; a free name
+    expect([UI.designEditUsers(p, "color.base").sort(), UI.designEditUsers(p, "color.bg"), UI.designEditUsers(p, "color.brand"), UI.designEditUsers(p, "nope")]).toEqual([["color.new", "color.text", "shadow.card"], ["color.text"], [], []]);
+    expect([UI.designEditNameTaken(p, "color.base"), UI.designEditNameTaken(p, "color"), UI.designEditNameTaken(p, "color.base.x"), UI.designEditNameTaken(p, "ratio"), UI.designEditNameTaken(p, "color.base", "color.ink"), UI.designEditNameTaken(p, "color.ink")])
+      .toEqual([{ why: "taken" }, { why: "group" }, { why: "under", token: "color.base" }, null, null, null]);
+    expect([UI.designEditName(" color.brand-2 "), UI.designEditName("a..b"), UI.designEditName("a b"), UI.designEditName("$a"), UI.designEditName(""), UI.designEditName("x".repeat(65)), UI.designEditName(Array(14).fill("a").join("."))]).toEqual(["color.brand-2", null, null, null, null, null, null]);
+  });
+
+  test("Undo takes back an op; a row's revert drops its ops (an added token: everything about it); a rebase keeps the ops that still fit", () => {
+    const ed: any = edit();
+    const id = UI.designEditAdd(ed, "color.new", "color", { default: "#123456" });
+    UI.designEditPut(ed, `dark|${id}`, "color", "#654321");
+    ed.text.set(`dark|${id}`, "#654321");
+    ed.bad.add(`default|${id}`);
+    ed.open = null;
+    UI.designEditOp(ed, "rename", "color.brand", "color.primary");
+    UI.designEditPut(ed, "default|color.brand", "color", "#000000");
+    expect(UI.designEditUndo(ed)).toBe("default|color.brand");
+    expect(UI.designEditUndo(ed)).toBe(null);
+    expect(UI.designEditOps(ed).map((o: any) => o.op)).toEqual(["add"]);
+    UI.designEditOp(ed, "rename", "color.brand", "color.primary");
+    UI.designEditRevert(ed, "default|color.brand");
+    expect(UI.designEditOps(ed).map((o: any) => o.op)).toEqual(["add"]);
+    UI.designEditRevert(ed, `default|${id}`);
+    expect([ed.changes, ed.text.size, ed.bad.size]).toEqual([[], 0, 0]);
+    // a rebase: an add whose name the files now have goes; a rename of a token still there stays
+    const r: any = edit();
+    UI.designEditAdd(r, "color.brand2", "color", { default: "#000" });
+    UI.designEditAdd(r, "color.free", "color", { default: "#111", dark: "#222" });
+    UI.designEditOp(r, "rename", "color.brand", "color.primary");
+    UI.designEditOp(r, "remove", "motion.fast");
+    const now = { system: { ...st.system!, tokens: [...st.system!.tokens.filter((x) => x.name !== "motion.fast"), { ...tok(st.system, "color.brand"), name: "color.brand2", cssVar: "--color-brand2" }] }, base: {}, raw: st.raw };
+    expect(UI.designEditRebase(r, now)).toBe(2);
+    expect(UI.designEditOps(r)).toEqual([{ op: "rename", path: "color.brand", to: "color.primary" }, { op: "add", path: "color.free", type: "color", value: "#111" }]);
+  });
+});
+
 describe("the fragment (app.d/design-system.js): Edit mode", () => {
   test("the save: PUT …/design/system {base, edits}; 409 system_changed rebases, 422 system_invalid shows the problems; the saved state shown", () => {
     const save = fnBody(frag, "dssSave");
-    expect(save).toContain('api(`${designListUrl(sid)}/system`, { method: "PUT", body: JSON.stringify({ base: ed.state.base, edits }) })');
+    expect(save).toContain('api(`${designListUrl(sid)}/system`, { method: "PUT", body: JSON.stringify({ base: ed.state.base, edits, ops }) })');
+    expect(save).toContain("const edits = designEditList(ed), ops = designEditOps(ed);");
+    expect(save).toContain('err.code === "system_token_in_use" && err.params && typeof err.params.token === "string" && Array.isArray(err.params.by)');
     expect(save).toContain("const dropped = designEditRebase(ed, now);");
     expect(save).toContain('err.code === "system_invalid" && err.params && Array.isArray(err.params.problems)');
-    expect(save).toContain('notice(() => t("design.sys.edit.saved", { count: edits.length }), "info");');
+    expect(save).toContain('notice(() => t("design.sys.edit.saved", { count: edits.length + ops.length }) + (ops.some((o) => o.op !== "add") ? ` ${t("design.sys.edit.savedNames")}` : ""), "info");');
     expect(save).toContain("if (!ed || ed.saving || ed.bad.size) return;");
     // the edit starts from GET's base and raw values; the switch off: read-only
-    expect(fnBody(frag, "dssClick")).toContain("m.sysEdit = { state: dsn.sysState, changes: [], open: null, text: new Map(), bad: new Set(), problems: [], saving: false };");
+    expect(fnBody(frag, "dssClick")).toContain("m.sysEdit = dssNewEdit(dsn.sysState);");
+    expect(frag).toContain('const dssNewEdit = (state) => ({ state, changes: [], open: null, text: new Map(), bad: new Set(), problems: [], saving: false, adding: null, renaming: null, note: "", next: 0 });');
     expect(frag).toContain("const dssCanEdit = () => !!(dsn && dsn.sysState && dsn.sysState.base && (dsn.list ? dsn.list.on !== false : dsnOn !== false));");
     // the view while editing: the system the edit started from with its changes
     expect(fnBody(frag, "dssView")).toContain("const from = ed ? ed.state.system : sys, shown = ed ? designEditPreview(from, ed) : sys;");
@@ -135,31 +224,58 @@ describe("the fragment (app.d/design-system.js): Edit mode", () => {
 
   test("fields: app controls (uiInput, mcpSelect for a weight, the native color input), text as textContent; the live view only through dssPaint", () => {
     const field = fnBody(frag, "dssField");
-    expect(field).toContain('uiInput({ key: `dse:${key}`, value: text, oninput: (s) => dssInput(key, tok.type, s), mono: true, label, invalid: ed.bad.has(key), disabled: ed.saving })');
+    expect(field).toContain('uiInput({ key: `dse:${key}`, value: text, oninput: (s) => dssInput(key, tok.type, s), mono: true, label, invalid: ed.bad.has(key), disabled: ed.saving || gone })');
     expect(field).toContain("box.append(mcpSelect({ key: `dse:${key}`");
     expect(field).toContain("onPick: (w) => { const n = Number(w); if (!Number.isInteger(n)) return; designEditPut(ed, key, tok.type, n);"); // (the listbox gives its value as text)
     expect(field).toContain('pick.type = "color";');
     expect(field).toContain('el("span", "dse-err", t("design.sys.edit.invalid", { type: tok.type }))');
     const live = fnBody(frag, "dssLive");
-    expect(live).toContain("dssPaint(live.rows.map((r) => ({ i: r.i, kind: r.kind, css: byName.has(r.name) ? designResolve(sys, byName.get(r.name), live.mode) : \"\", name: r.name })));");
+    expect(live).toContain("dssPaint(live.rows.map((r) => ({ i: r.i, kind: r.kind, css: byId.has(r.id) ? designResolve(sys, byId.get(r.id), live.mode) : \"\", id: r.id })));");
     expect(fnBody(frag, "dssInput")).toContain("const v = designEditValue(type, s, designEditValueOf({ state: ed.state, changes: [] }, key).value);");
     for (const src of [frag, publicSource("lib.d/design-system.js")]) expect(src).not.toMatch(/\.style\b|setAttribute\("style"|cssText|setProperty|innerHTML|outerHTML|insertAdjacentHTML|fillMarkdown/);
     // the bar's status: a live region written only when its text changes
     expect(fnBody(frag, "dssBarSync")).toContain("if (status.textContent !== text) status.textContent = text;");
   });
 
+  test("(Stage 4.6c) no system: Ask Pi to scan puts the request in the composer (not sent); Add / rename / remove wiring; Enter and Escape in the form", () => {
+    const blank = fnBody(frag, "dssBlank"), scan = fnBody(frag, "dssScan");
+    expect(blank).toContain('if (dssOn()) card.append(dsnBtn("btn btn-primary dss-scan", "sparkle", t("design.sys.scan.ask"), "dss-scan")');
+    expect(blank).toContain('dsnBtn("btn btn-sm btn-outline", "puzzle", t("design.openSwitch"), "switch")'); // (the switch off: the way to turn it on)
+    expect(scan).toContain('putInComposer(dsn.sid, { text: t("design.sys.scan.prompt") });');
+    expect(scan).not.toMatch(/requestSubmit|api\(|method:/); // (never sent: the person sends it)
+    expect(fnBody(frag, "dssClick")).toContain('if (act === "dss-scan") { dssScan(); return; }');
+    // a remove: refused while another token refers to it (the bar says which); the add and rename checked as the server does
+    const remove = fnBody(frag, "dssRemove");
+    expect(remove.indexOf("designEditUsers(sys, tok.name)") < remove.indexOf('designEditOp(ed, "remove", id)')).toBe(true);
+    const add = fnBody(frag, "dssAddApply");
+    for (const s of ["designEditNameTaken(sys, path)", 'designEditValue(a.type, a.text[mode] || "", undefined)', "designEditAdd(ed, path, a.type, values)"]) expect([s, add.includes(s)]).toEqual([s, true]);
+    expect(fnBody(frag, "dssRenameApply")).toContain('designEditOp(ed, "rename", r.id, name);');
+    const key = fnBody(frag, "dssKey");
+    expect(key).toContain('if (e.key === "Enter") { e.preventDefault(); if (inAdd) dssAddApply(); else dssRenameApply(); }');
+    expect(key).toContain("e.stopPropagation();"); // (Escape closes the form, not the canvas)
+    // the row's tools by id; the form a <div> of app controls
+    expect(fnBody(frag, "dssTools")).toContain("rename.dataset.id = remove.dataset.id = id;");
+    const form = fnBody(frag, "dssAddForm");
+    expect(form).toContain('const form = el("div", "dse-add");');
+    expect(form).toContain('mcpSelect({ key: "dse:add:type", label: "", name: t("design.sys.edit.type"), options: DESIGN_EDIT_TYPES.map((x) => ({ value: x, label: x }))');
+    expect(form).toContain("uiCheck(`dse:add:also:${mode}`");
+  });
+
   test("CSS: the bar stays in sight, a changed row is marked, the fields wrap at 390 px; 44 px targets on touch", () => {
     const css = cssSource();
-    for (const s of [".dse-bar{ position:sticky; top:0;", ".dse-field{ flex:1 1 100%; display:flex; flex-wrap:wrap;", ".dss-tok:not(.dse-changed) .dse-revert{ display:none; }", ".dss-tok:not(.dse-bad) .dse-err{ display:none; }", ".dse-color{ width:44px; height:44px; }"])
+    for (const s of [".dse-bar{ position:sticky; top:0;", ".dse-field{ flex:1 1 100%; display:flex; flex-wrap:wrap;", ".dss-tok:not(.dse-changed) .dse-revert{ display:none; }", ".dss-tok:not(.dse-bad) .dse-err{ display:none; }", ".dse-color{ width:44px; height:44px; }",
+      ".dss-tok.dse-removed .dss-var, .dss-tok.dse-removed .dss-val{ text-decoration:line-through; }", ".dse-tools{ display:flex;", ".dse-add-row > .dse-add-field{ flex:1 1 160px; }", ".dse-rename, .dse-remove, .dss-scan, .dse-add .btn, .dse-renaming .btn{ min-width:44px; min-height:44px; }"])
       expect([s, css.includes(s)]).toEqual([s, true]);
   });
 
   test("the error codes and their texts in every locale", () => {
     const L = (globalThis as any).PiaynLocales;
     const ph = (s: string) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
-    for (const code of ["bad_system_edit", "system_changed", "system_invalid", "system_unwritable", "system_write_failed"]) {
-      for (const l of I18N_LOCALES) expect([code, l, withLocale(l, () => UI.requestErrorText(code, "x", { file: "tokens.json" })).includes("{")]).toEqual([code, l, false]);
+    for (const code of ["bad_system_edit", "system_changed", "system_invalid", "system_unwritable", "system_write_failed", "system_token_in_use"]) {
+      for (const l of I18N_LOCALES) expect([code, l, withLocale(l, () => UI.requestErrorText(code, "x", { file: "tokens.json", token: "color.x" })).includes("{")]).toEqual([code, l, false]);
     }
+    // (Stage 4.6c) the scan's request names the tool's action in every locale
+    for (const l of I18N_LOCALES) expect([l, L[l]["design.sys.scan.prompt"].includes('design({action: "scan"})')]).toEqual([l, true]);
     for (const l of I18N_LOCALES) for (const k of Object.keys(L.en).filter((x) => x.startsWith("design.sys.edit") || x.startsWith("design.sys.err")))
       expect([l, k, ph(L[l][k] ?? "").join()]).toEqual([l, k, ph(L.en[k]).join()]);
   });

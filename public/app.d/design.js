@@ -243,8 +243,9 @@ function dsnRender() {
   if (!dsn || !box) return;
   const sk = dsnSkeleton(box);
   const m = dsnMemOf(dsn.sid);
-  // (Stage 4.2d) the System view in the board's place: no design, frame, panel or version row while it shows
-  const sysOn = !!(m.sys && dsn.system);
+  // (Stage 4.2d) the System view in the board's place: no design, frame, panel or version row while it shows (Stage
+  // 4.6c: a folder without a system, once read, shows the way to one)
+  const sysOn = !!(m.sys && dsn.system !== undefined);
   const { d, v } = sysOn ? {} : dsnCurrent();
   if (d) m.did = d.id;
   box.dataset.sys = sysOn ? "on" : "off";
@@ -263,7 +264,7 @@ function dsnRender() {
   // the tool row
   const tool = [];
   const list = dsn.list ? dsn.list.designs : [];
-  if (list.length || dsn.system) tool.push(mcpSelect({ key: "dsn-pick", label: "", name: t("design.pick"), options: dssOptions(list), value: sysOn ? DESIGN_SYSTEM_ROW : d ? d.id : undefined, onPick: (id) => { if (id === DESIGN_SYSTEM_ROW) m.sys = true; else { m.sys = false; m.did = id; m.n = null; m.want = null; } dsn.draft = null; dsnRender(); if (!m.sys) dsnLoadComments(); } }));
+  if (list.length || dsn.system || sysOn) tool.push(mcpSelect({ key: "dsn-pick", label: "", name: t("design.pick"), options: dssOptions(list), value: sysOn ? DESIGN_SYSTEM_ROW : d ? d.id : undefined, onPick: (id) => { if (id === DESIGN_SYSTEM_ROW) m.sys = true; else { m.sys = false; m.did = id; m.n = null; m.want = null; } dsn.draft = null; dsnRender(); if (!m.sys) dsnLoadComments(); } }));
   if (!sysOn) {
     const keys = designSizeKeys(mobile.matches);
     tool.push(uiSeg("dsn-size", t("design.size"), keys.map((k) => [k, t(`design.size.${k}`)]), dsnSize(), (k) => { dsnWrite(dsnSizeKey(), k); dsnRender(); }, !d));
@@ -295,7 +296,7 @@ function dsnRender() {
     dsnPortClose();
     dsn.frameKey = "";
     const old = sk.board.querySelector(":scope > .dss");
-    const view = dssView(dsn.system, m);
+    const view = dsn.system ? dssView(dsn.system, m) : dssBlank();
     sk.board.replaceChildren(view);
     if (old) view.scrollTop = old.scrollTop;
   } else if (d && v && dsn.compare) {

@@ -185,7 +185,7 @@
   // (Map key -> what a field shows, an invalid one too), problems (a refused save's), saving}. A key is "<mode>|<path>".
   // The values are DTCG `$value`s as the files hold them (a field's text parsed by designEditValue, in the token's own
   // form where it had one: {value, unit}, a list of fonts, a list of layers); the server checks each again.
-  api.registerErrors({ bad_system_edit: "design.sys.err.bad", system_changed: "design.sys.err.changed", system_invalid: "design.sys.err.invalid", system_unwritable: "design.sys.err.unwritable", system_write_failed: "design.sys.err.writeFailed" });
+  api.registerErrors({ bad_system_edit: "design.sys.err.bad", system_changed: "design.sys.err.changed", system_invalid: "design.sys.err.invalid", system_unwritable: "design.sys.err.unwritable", system_write_failed: "design.sys.err.writeFailed", system_token_in_use: "design.sys.err.inUse" });
   const REF = /^\{([A-Za-z0-9_.-]{1,400})\}$/;
   const isObj = (v) => !!v && typeof v === "object" && !Array.isArray(v);
   const own = (o, k) => isObj(o) && Object.prototype.hasOwnProperty.call(o, k);
@@ -193,6 +193,8 @@
   const designEditSplit = (key) => { const i = String(key).indexOf("|"); return { mode: String(key).slice(0, i), path: String(key).slice(i + 1) }; };
   /** The weights the fontWeight list offers. */
   const DESIGN_EDIT_WEIGHTS = Object.freeze([100, 200, 300, 400, 500, 600, 700, 800, 900]);
+  /** The types a new token can have (Stage 4.6c; src/design/system.ts TOKEN_TYPES). */
+  const DESIGN_EDIT_TYPES = Object.freeze(["color", "dimension", "number", "fontFamily", "fontWeight", "duration", "cubicBezier", "shadow"]);
   const WEIGHT_NAMES = ["thin", "hairline", "extra-light", "ultra-light", "light", "normal", "regular", "book", "medium", "semi-bold", "demi-bold", "bold", "extra-bold", "ultra-bold", "black", "heavy"];
   const EASE_WORDS = ["linear", "ease", "ease-in", "ease-out", "ease-in-out", "step-start", "step-end"];
   const FONT_NAME = /^[A-Za-z0-9 _.-]{1,60}$/;
@@ -311,19 +313,69 @@
     if (type === "fontWeight" && css === null && typeof v === "string") { const w = { thin: 100, hairline: 100, "extra-light": 200, "ultra-light": 200, light: 300, normal: 400, regular: 400, book: 400, medium: 500, "semi-bold": 600, "demi-bold": 600, bold: 700, "extra-bold": 800, "ultra-bold": 800, black: 900, heavy: 900 }[v]; css = w ? String(w) : null; }
     return { css: css || "" };
   }
-  /** A raw value of the files: {has, value} (own keys only: a token named like an Object member is never inherited). */
-  const rawOf = (raw, mode, path) => (own(raw, mode) && own(raw[mode], path) ? { has: true, value: raw[mode][path] } : { has: false, value: undefined });
-  /** The last change of each key (Map key -> value). */
-  const designEditEffective = (ed) => { const m = new Map(); for (const c of ed && Array.isArray(ed.changes) ? ed.changes : []) m.set(c.key, c.value); return m; };
+  // ---- Stage 4.6c (D214): tokens added, removed and renamed. The edit's `changes` are its actions, in order: a value
+  // {key, type, value} (key "<mode>|<id>"), or an op {op: "add", id, path, type, values: {<mode>: value}} | {op:
+  // "remove", id} | {op: "rename", id, to}. A token's id is its name in the files it was read from, or "+<n>" for one
+  // added here (a name never starts with "+"): a change keeps its token through a rename, and Undo or a row's revert
+  // drops actions without re-keying any. designEditPlan says what they make: each token's name now, the values, and the
+  // files' values as the save's renames leave them (the server rewrites every {reference} in the files).
+  const ADDED_ID = /^\+\d{1,6}$/;
+  /** `v` with every string `{a}` whose `a` the map renames written `{b}` (a value, a composite's members). */
+  const mapRefs = (v, map) => {
+    if (typeof v === "string") { const m = REF.exec(v); return m && map.has(m[1]) ? `{${map.get(m[1])}}` : v; }
+    if (Array.isArray(v)) return v.map((x) => mapRefs(x, map));
+    if (isObj(v)) { const o = {}; for (const k of Object.keys(v)) o[k] = mapRefs(v[k], map); return o; }
+    return v;
+  };
+  const planCache = new WeakMap();
+  /**
+   * What the edit's actions make: {toks: Map id -> {id, name (now), type, orig (the files' name, null: added), added,
+   * removed}, in the system's order then the adds'; values: Map key -> value (the last of each, a rename's new name in
+   * the references made before it); moved: [[orig, name]] of the files' tokens renamed; rawOf(mode, tok): {has, value}
+   * of the token's file value as the renames leave it}. Kept per edit while its state and actions stay the same.
+   */
+  function designEditPlan(ed) {
+    const st = ed && ed.state ? ed.state : {}, changes = ed && Array.isArray(ed.changes) ? ed.changes : [];
+    const sig = JSON.stringify(changes), hit = ed && typeof ed === "object" ? planCache.get(ed) : null;
+    if (hit && hit.state === st && hit.sig === sig) return hit.plan;
+    const raw = isObj(st.raw) ? st.raw : {};
+    const toks = new Map();
+    for (const x of tokensOf(st.system)) toks.set(x.name, { id: x.name, name: x.name, type: x.type, orig: x.name, added: false, removed: false });
+    const values = new Map();
+    for (const c of changes) {
+      if (!c || typeof c !== "object") continue;
+      if (c.op === "add" && ADDED_ID.test(c.id) && !toks.has(c.id)) {
+        toks.set(c.id, { id: c.id, name: String(c.path), type: c.type, orig: null, added: true, removed: false });
+        for (const m of Object.keys(isObj(c.values) ? c.values : {})) values.set(designEditKey(m, c.id), c.values[m]);
+      } else if (c.op === "remove") { const x = toks.get(c.id); if (x) x.removed = true; }
+      else if (c.op === "rename") {
+        const x = toks.get(c.id);
+        if (!x || x.removed || typeof c.to !== "string") continue;
+        const one = new Map([[x.name, c.to]]);
+        for (const [k, v] of values) values.set(k, mapRefs(v, one));
+        x.name = c.to;
+      } else if (typeof c.key === "string" && !c.op) values.set(c.key, c.value);
+    }
+    const moved = [...toks.values()].filter((x) => x.orig !== null && !x.removed && x.name !== x.orig).map((x) => [x.orig, x.name]);
+    const map = new Map(moved);
+    const rawOf = (mode, x) => (x && x.orig !== null && own(raw, mode) && own(raw[mode], x.orig) ? { has: true, value: mapRefs(raw[mode][x.orig], map) } : { has: false, value: undefined });
+    const plan = { toks, values, moved, rawOf };
+    if (ed && typeof ed === "object") planCache.set(ed, { state: st, sig, plan });
+    return plan;
+  }
+  /** The last change of each key (Map key -> value): the plan's values. */
+  const designEditEffective = (ed) => designEditPlan(ed).values;
   /** A key's value now: its last change, else the file's; a mode without its own value: the default's (as the CSS does). */
   function designEditValueOf(ed, key) {
-    const eff = designEditEffective(ed), raw = ed && ed.state ? ed.state.raw : null;
-    if (eff.has(key)) return { has: true, value: eff.get(key) };
-    const { mode, path } = designEditSplit(key);
-    const r = rawOf(raw, mode, path);
+    const p = designEditPlan(ed);
+    if (p.values.has(key)) return { has: true, value: p.values.get(key) };
+    const { mode, path: id } = designEditSplit(key);
+    const x = p.toks.get(id);
+    if (!x) return { has: false, value: undefined };
+    const r = p.rawOf(mode, x);
     if (r.has || mode === "default") return r;
-    const dk = designEditKey("default", path);
-    return eff.has(dk) ? { has: true, value: eff.get(dk) } : rawOf(raw, "default", path);
+    const dk = designEditKey("default", id);
+    return p.values.has(dk) ? { has: true, value: p.values.get(dk) } : p.rawOf("default", x);
   }
   /** A field's new value for `key` (its keystrokes change one change while it stays open); the edit state, changed. */
   function designEditPut(ed, key, type, value) {
@@ -334,36 +386,113 @@
     ed.problems = [];
     return ed;
   }
-  /** Undo: the last change goes (its field shows the value before it); its key, or null. */
+  /** The text and invalid marks of tokens the actions no longer have (after an Undo, a revert, a rebase). */
+  function designEditTidy(ed) {
+    const p = designEditPlan(ed);
+    for (const set of [ed.text, ed.bad]) if (set) for (const k of [...set.keys()]) if (!p.toks.has(designEditSplit(k).path)) set.delete(k);
+    return ed;
+  }
+  /** Undo: the last action goes (a value's field shows the value before it); a value's key, or null for an op. */
   function designEditUndo(ed) {
     const c = ed.changes.pop();
     ed.open = null;
     ed.problems = [];
-    if (c) ed.text.delete(c.key);
-    return c ? c.key : null;
+    if (c && typeof c.key === "string" && !c.op) { ed.text.delete(c.key); return c.key; }
+    designEditTidy(ed);
+    return null;
   }
-  /** A token's changes in a mode, all gone. */
+  /** A token's changes in a mode and its ops (an added token: everything about it), all gone. */
   function designEditRevert(ed, key) {
-    ed.changes = ed.changes.filter((c) => c.key !== key);
+    const id = designEditSplit(key).path, added = ADDED_ID.test(id);
+    ed.changes = ed.changes.filter((c) => (c.op ? c.id !== id : c.key !== key && !(added && designEditSplit(c.key).path === id)));
     ed.text.delete(key);
+    ed.open = null;
+    ed.problems = [];
+    designEditTidy(ed);
+    return ed;
+  }
+  /** A new token (Stage 4.6c): its id ("+<n>"); `values` {default: value, <mode>?: value}. */
+  function designEditAdd(ed, path, type, values) {
+    ed.next = (Number.isInteger(ed.next) ? ed.next : 0) + 1;
+    const id = `+${ed.next}`;
+    ed.changes.push({ op: "add", id, path, type, values: { ...values } });
+    ed.open = null;
+    ed.problems = [];
+    return id;
+  }
+  /** A token removed or renamed (Stage 4.6c). */
+  function designEditOp(ed, op, id, to) {
+    ed.changes.push(op === "rename" ? { op, id, to } : { op: "remove", id });
     ed.open = null;
     ed.problems = [];
     return ed;
   }
   const sameValue = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   /**
-   * The edits a save sends ([{mode, path, value}], the changes' order): each key whose value now is not what its file
-   * holds; a mode's value the same as its default's, where the mode file has none, is no edit.
+   * The edits a save sends ([{mode, path, value}], the changes' order; a token by its name after the ops): each key
+   * whose value now is not what its file holds (as the renames leave it); a mode's value the same as its default's,
+   * where the mode file has none, is no edit; an added token's default goes with its add, a removed token's nowhere.
    */
   function designEditList(ed) {
-    const raw = ed && ed.state ? ed.state.raw : null, out = [];
-    for (const [key, value] of designEditEffective(ed)) {
-      const { mode, path } = designEditSplit(key);
-      const r = rawOf(raw, mode, path);
-      const was = r.has || mode === "default" ? r.value : designEditValueOf({ ...ed, changes: ed.changes.filter((c) => c.key !== key) }, key).value;
-      if (!sameValue(value, was)) out.push({ mode, path, value });
+    const p = designEditPlan(ed), out = [];
+    for (const [key, value] of p.values) {
+      const { mode, path: id } = designEditSplit(key);
+      const x = p.toks.get(id);
+      if (!x || x.removed || (x.added && mode === "default")) continue;
+      const r = p.rawOf(mode, x), dk = designEditKey("default", id);
+      const was = r.has || mode === "default" ? r.value : p.values.has(dk) ? p.values.get(dk) : p.rawOf("default", x).value;
+      if (!sameValue(value, was)) out.push({ mode, path: x.name, value });
     }
     return out;
+  }
+  /**
+   * The ops a save sends (Stage 4.6c; applied before the edits): the removes, the renames (one whose new name another
+   * rename frees after that one), the adds (with their default value now).
+   */
+  function designEditOps(ed) {
+    const p = designEditPlan(ed), removes = [], adds = [];
+    let renames = [];
+    for (const x of p.toks.values()) {
+      if (x.added) { if (!x.removed) adds.push({ op: "add", path: x.name, type: x.type, value: p.values.get(designEditKey("default", x.id)) }); }
+      else if (x.removed) removes.push({ op: "remove", path: x.orig });
+      else if (x.name !== x.orig) renames.push({ op: "rename", path: x.orig, to: x.name });
+    }
+    const ordered = [];
+    while (renames.length) {
+      const ready = renames.filter((r) => !renames.some((o) => o !== r && o.path === r.to));
+      const take = ready.length ? ready : renames;
+      ordered.push(...take);
+      renames = renames.filter((r) => !take.includes(r));
+    }
+    return [...removes, ...ordered, ...adds];
+  }
+  /** How many things a save would change: the edits and the ops. */
+  const designEditCount = (ed) => designEditList(ed).length + designEditOps(ed).length;
+  /** A token name as typed (segments of letters, digits, _ and - joined by ".", at most 13, 400 characters), or null. */
+  function designEditName(s) {
+    const n = typeof s === "string" ? s.trim() : "";
+    const segs = n.split(".");
+    return n && n.length <= 400 && segs.length <= 13 && segs.every((x) => /^[A-Za-z0-9_-]{1,64}$/.test(x)) ? n : null;
+  }
+  /**
+   * Why `name` cannot be a token of `sys` (the view's system, its removed tokens free): {why: "taken" | "group" |
+   * "under", token?}, or null when it can (`id`: the token being renamed).
+   */
+  function designEditNameTaken(sys, name, id) {
+    for (const x of tokensOf(sys)) {
+      if (x.removed || (id !== undefined && (x.id || x.name) === id)) continue;
+      if (x.name === name) return { why: "taken" };
+      if (x.name.startsWith(`${name}.`)) return { why: "group" };
+      if (name.startsWith(`${x.name}.`)) return { why: "under", token: x.name };
+    }
+    return null;
+  }
+  /** The tokens of `sys` (the view's) that refer to `name`: an alias, a reference in a composite, a contrast pair. */
+  function designEditUsers(sys, name) {
+    const list = tokensOf(sys), target = list.find((x) => x.name === name && !x.removed);
+    if (!target) return [];
+    const needle = `var(${target.cssVar})`;
+    return list.filter((x) => x !== target && !x.removed && (Object.values(x.modes).some((v) => v && (v.alias === name || (typeof v.css === "string" && v.css.includes(needle)))) || (x.contrast && x.contrast.on === name))).map((x) => x.name);
   }
   // ---- contrast, as src/design/system.ts measures it (sRGB: hex, rgb(), hsl(), a few names; others not measured)
   const NAMED = { black: [0, 0, 0, 1], white: [255, 255, 255, 1], transparent: [0, 0, 0, 0], red: [255, 0, 0, 1], green: [0, 128, 0, 1], blue: [0, 0, 255, 1], gray: [128, 128, 128, 1], grey: [128, 128, 128, 1] };
@@ -411,21 +540,38 @@
    * No edits: `sys` itself.
    */
   function designEditPreview(sys, ed) {
-    const eff = designEditEffective(ed);
-    if (!sys || !eff.size) return sys;
-    const raw = ed.state ? ed.state.raw : null;
-    const tokens = tokensOf(sys).map((x) => ({ ...x, modes: { ...x.modes } }));
-    const byName = new Map(tokens.map((x) => [x.name, x]));
+    if (!sys || !ed || !Array.isArray(ed.changes) || !ed.changes.length) return sys;
+    const p = designEditPlan(ed);
     const modes = designSystemModes(sys);
-    for (const [key, value] of eff) {
-      const { mode, path } = designEditSplit(key);
-      const tok = byName.get(path);
-      if (!tok || !modes.includes(mode)) continue;
-      const mv = designEditCss(sys, tok.type, value);
-      tok.modes[mode] = mv;
-      if (mode === "default") for (const m of modes) if (m !== "default" && !rawOf(raw, m, path).has && !eff.has(designEditKey(m, path))) tok.modes[m] = mv;
+    // (Stage 4.6c) each token by its id under its name now: a renamed one's variable, and every var() and alias of it,
+    // under the new name; an added one empty until its values; a removed one kept (marked: the view shows it struck)
+    const varOf = (name) => `--${String(name).split(".").join("-")}`;
+    const names = new Map(p.moved), vars = new Map(p.moved.map(([a, b]) => [varOf(a), varOf(b)]));
+    const swap = (css) => (typeof css === "string" && vars.size ? css.replace(VAR, (all, n) => (vars.has(n) ? `var(${vars.get(n)})` : all)) : css);
+    const src = new Map(tokensOf(sys).map((x) => [x.name, x]));
+    const byId = new Map(), tokens = [];
+    for (const x of p.toks.values()) {
+      const from = x.orig !== null ? src.get(x.orig) : null;
+      const modesNow = {};
+      if (from) for (const m of Object.keys(from.modes)) { const v = from.modes[m]; modesNow[m] = { ...v, css: swap(v.css), ...(typeof v.alias === "string" ? { alias: names.get(v.alias) || v.alias } : {}) }; }
+      const tok = { ...(from || {}), id: x.id, name: x.name, path: x.name.split("."), type: x.type, cssVar: varOf(x.name), modes: modesNow };
+      if (from && from.contrast) tok.contrast = { ...from.contrast, on: names.get(from.contrast.on) || from.contrast.on };
+      if (x.added) tok.added = true;
+      if (x.removed) tok.removed = true;
+      if (x.orig !== null && x.name !== x.orig) tok.was = x.orig;
+      byId.set(x.id, tok);
+      tokens.push(tok);
     }
     const out = { ...sys, tokens };
+    for (const [key, value] of p.values) {
+      const { mode, path: id } = designEditSplit(key);
+      const tok = byId.get(id), x = p.toks.get(id);
+      if (!tok || !modes.includes(mode)) continue;
+      const mv = designEditCss(out, tok.type, value);
+      tok.modes[mode] = mv;
+      if (mode === "default") for (const m of modes) if (m !== "default" && !p.rawOf(m, x).has && !p.values.has(designEditKey(m, id))) tok.modes[m] = mv;
+    }
+    const byName = new Map(tokens.map((x) => [x.name, x]));
     for (const x of tokens) {
       const c = x.contrast;
       const bg = c && typeof c === "object" ? byName.get(c.on) : null;
@@ -443,7 +589,15 @@
   function designEditRebase(ed, state) {
     const toks = new Map(tokensOf(state && state.system).map((x) => [x.name, x]));
     const modes = designSystemModes(state && state.system);
-    const keep = ed.changes.filter((c) => { const { mode, path } = designEditSplit(c.key); const x = toks.get(path); return !!x && x.type === c.type && modes.includes(mode); });
+    const before = designEditPlan(ed), adds = new Set();
+    // (a token of the files still there with its type; an added one whose add is kept: its name still free)
+    const keep = ed.changes.filter((c) => {
+      if (c.op === "add") { const ok = !toks.has(c.path) && Object.keys(c.values || {}).every((m) => modes.includes(m)); if (ok) adds.add(c.id); return ok; }
+      const id = c.op ? c.id : designEditSplit(c.key).path, was = before.toks.get(id);
+      if (ADDED_ID.test(id)) return adds.has(id) && (c.op || modes.includes(designEditSplit(c.key).mode));
+      const x = toks.get(id);
+      return !!x && !!was && x.type === was.type && (c.op ? true : x.type === c.type && modes.includes(designEditSplit(c.key).mode));
+    });
     const dropped = ed.changes.length - keep.length;
     ed.state = state;
     ed.changes = keep;
@@ -458,5 +612,6 @@
     designCssValueOk, designBarWidth, designSystemSheet, designContrastBadge, designIssueText, designSystemOption,
     DESIGN_EDIT_WEIGHTS, designEditKey, designEditSplit, designEditText, designEditValue, designEditCss, designEditEffective, designEditValueOf, designEditPut,
     designEditUndo, designEditRevert, designEditList, designParseColor, designContrast, designColorHex, designEditPreview, designEditRebase,
+    DESIGN_EDIT_TYPES, designEditPlan, designEditTidy, designEditAdd, designEditOp, designEditOps, designEditCount, designEditName, designEditNameTaken, designEditUsers,
   });
 })(typeof window !== "undefined" ? window : globalThis);

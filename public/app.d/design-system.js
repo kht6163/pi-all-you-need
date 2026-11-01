@@ -13,8 +13,15 @@
 // shows each change at once (lib.d designEditPreview: the samples, aliases, "same as default", contrast measured again;
 // every value checked again before it is painted), Undo takes back the last change, a changed row's ↺ its own, Discard
 // all every one, Save writes them (PUT …/design/system {base, edits}: the files' sha256 as read; src/design/system-edit.ts).
-// The edit lives in the session's canvas memory (m.sysEdit; lib.d's state), so closing the canvas keeps it. Tokens are
-// not added, removed or renamed here, nor modes or the guidelines (the hint says so: the files, or Pi).
+// The edit lives in the session's canvas memory (m.sysEdit; lib.d's state), so closing the canvas keeps it. Modes and
+// the guidelines are not changed here (the hint says so: the files, or Pi).
+// Stage 4.6c (D214): the edit also adds a token (Add token: group, name, type, the default's value and, per other mode,
+// whether it gets its own), removes one (refused while another refers to it: it says which) and renames one (every
+// reference follows: the server rewrites them); each is one action for Undo, and a row's ↺ takes back everything done
+// to that token in the mode shown (an added one goes). Removed rows stay, struck, until saved; a renamed row says what
+// it was. Save sends {base, edits, ops} (lib.d designEditList / designEditOps). A folder without a system shows what
+// one is and Ask Pi to scan: a ready request in the composer (not sent) for the design tool's scan, which writes
+// nothing; Pi writes the draft once the person agrees (D207).
 // The samples under the app's CSP (style-src 'self': no style attribute, no inline style element): one constructable stylesheet,
 // adopted once and written only by dssPaint with lib.d designSystemSheet's text — each rule's selector from an integer
 // (data-dss-i), its one property fixed by the sample's kind, its value a token's value resolved and checked again
@@ -22,6 +29,7 @@
 // No registrations of its own: design.js's (state 181, relocalize 281, …) redraw the canvas, and dsnRender calls dssView.
 const { DESIGN_SYSTEM_ROW, designSystemGroups, designSystemModes, designSystemMode, designTokenValue, designSystemSheet, designContrastBadge, designIssueText, designSystemOption } = window.PiaynLib;
 const { DESIGN_EDIT_WEIGHTS, designEditKey, designEditText, designEditValue, designEditValueOf, designEditPut, designEditUndo, designEditRevert, designEditList, designEditPreview, designEditRebase, designColorHex, designResolve } = window.PiaynLib;
+const { DESIGN_EDIT_TYPES, designEditPlan, designEditAdd, designEditOp, designEditOps, designEditCount, designEditName, designEditNameTaken, designEditUsers, designEditCss } = window.PiaynLib;
 const dssWrite = dssSheet();
 let dssLast = "";
 /** The view's constructable stylesheet, adopted once (appended: another adopted sheet stays); an old browser without
@@ -44,7 +52,12 @@ function dssPaint(rows) {
 }
 /** GET's answer as the view keeps it: {system, base, raw} (base and raw: what a save starts from), or null. */
 const dssStateOf = (r) => (r && r.system && typeof r.system === "object" && Array.isArray(r.system.tokens) ? { system: r.system, base: r.base && typeof r.base === "object" ? r.base : null, raw: r.raw && typeof r.raw === "object" ? r.raw : {} } : null);
-/** Reads the session's design system with its design list (the newest read wins); a gone system leaves the view. */
+/** A new edit of `state` (no change yet). */
+const dssNewEdit = (state) => ({ state, changes: [], open: null, text: new Map(), bad: new Set(), problems: [], saving: false, adding: null, renaming: null, note: "", next: 0 });
+/**
+ * Reads the session's design system with its design list (the newest read wins). A folder without one: the view (when
+ * chosen) shows the way to one (dssBlank, Stage 4.6c), an edit there goes.
+ */
 async function dssLoad() {
   if (!dsn) return;
   const sid = dsn.sid, seq = dsn.sseq = (dsn.sseq || 0) + 1;
@@ -55,19 +68,59 @@ async function dssLoad() {
   dsn.sysState = dssStateOf(r);
   dsn.system = dsn.sysState ? dsn.sysState.system : null;
   const m = dsnMemOf(sid);
-  if (m.sys && !dsn.system) { m.sys = false; m.sysEdit = null; notice(() => t("design.sys.none"), "info"); }
+  if (!dsn.system) m.sysEdit = null;
   // (an edit with no change yet follows the files; one with changes keeps what it started from: Save checks it)
   if (m.sysEdit && !m.sysEdit.changes.length && !m.sysEdit.saving && dsn.sysState && dsn.sysState.base) m.sysEdit.state = dsn.sysState;
   dsnRender();
 }
-/** The picker's rows: "Design system" first when the folder has one, then the designs. */
+/** The picker's rows: "Design system" first when the folder has one (or its view shows the way to one), then the designs. */
 function dssOptions(list) {
   const rows = designOptions(list);
-  return dsn && dsn.system ? [designSystemOption(dsn.system), ...(rows.length ? [{ sep: true }] : []), ...rows] : rows;
+  const blank = !!(dsn && dsn.system === null && dsnMemOf(dsn.sid).sys);
+  return dsn && (dsn.system || blank) ? [designSystemOption(dsn.system), ...(rows.length ? [{ sep: true }] : []), ...rows] : rows;
 }
 const dssModeName = (mode) => (mode === "default" ? t("design.sys.modeDefault") : mode);
+/** Whether the design switch is on (as the canvas last heard). */
+const dssOn = () => !!(dsn && (dsn.list ? dsn.list.on !== false : dsnOn !== false));
 /** Whether the view may edit: the design switch on and a read that gave its base. */
 const dssCanEdit = () => !!(dsn && dsn.sysState && dsn.sysState.base && (dsn.list ? dsn.list.on !== false : dsnOn !== false));
+/**
+ * (Stage 4.6c, D214) The System view of a folder without a design system: what one is and the way to one, the design
+ * tool's scan (Pi runs it; it reads the project's styles and writes nothing; Pi writes the draft only once the person
+ * agrees, D207): Ask Pi puts a ready request into the composer, not sent. The switch off: the way to turn it on.
+ */
+function dssBlank() {
+  dssPaint([]);
+  const box = el("div", "dss dss-blank");
+  box.id = "dss";
+  box.dataset.edit = "off";
+  const head = el("div", "dss-head"), title = el("div", "dss-title");
+  title.append(el("h2", "", t("design.sys.title")), el("span", "dss-sub", ".pi/design"));
+  head.append(title);
+  const card = el("div", "dss-empty");
+  card.append(icon("sparkle", "dss-empty-mark"), el("p", "dss-empty-none", t("design.sys.none")), el("p", "dsn-hint", t("design.sys.scan.hint")));
+  if (dssOn()) card.append(dsnBtn("btn btn-primary dss-scan", "sparkle", t("design.sys.scan.ask"), "dss-scan"), el("p", "dsn-hint", t("design.sys.scan.note")));
+  else card.append(el("p", "dsn-hint", t("design.sys.scan.off")), dsnBtn("btn btn-sm btn-outline", "puzzle", t("design.openSwitch"), "switch"));
+  box.append(head, card);
+  box.addEventListener("click", dssClick);
+  return box;
+}
+/** Ask Pi to scan: the request into the open session's composer (the person sends it); a phone shows the chat. */
+function dssScan() {
+  if (!dsn || current !== dsn.sid) return;
+  putInComposer(dsn.sid, { text: t("design.sys.scan.prompt") });
+  if (mobile.matches) dsnClose(false);
+}
+/** The view's changed marks: "<mode>|<id>" of each value a save would send, "op:<id>" of each token added, removed or renamed. */
+function dssDirty(ed) {
+  const p = designEditPlan(ed), ids = new Map(), out = new Set();
+  for (const x of p.toks.values()) {
+    if (!x.removed) ids.set(x.name, x.id);
+    if (x.added || x.removed || x.name !== x.orig) out.add(`op:${x.id}`);
+  }
+  for (const e of designEditList(ed)) out.add(designEditKey(e.mode, ids.get(e.path)));
+  return out;
+}
 /**
  * The System view of `sys` in the mode the session's memory `m` chose (its sheet written for that mode); while `m`'s
  * edit is on, of the system it started from with its changes (designEditPreview), a field under each token.
@@ -95,11 +148,14 @@ function dssView(sys, m) {
   if (!ed && dssCanEdit()) head.append(dsnBtn("btn btn-sm btn-outline dse-start", "pencil", t("design.sys.edit.start"), "dse-edit"));
   box.append(head);
   const live = { mode, rows: [], toks: [], bar: null };
-  if (ed) { live.bar = dssBar(ed, mode); box.append(live.bar, el("p", "dsn-hint dse-help", t("design.sys.edit.help", { mode: dssModeName(mode) }))); }
-  else box.append(el("p", "dsn-hint dss-ro", t(dssCanEdit() ? "design.sys.editHint" : "design.sys.readOnly")));
+  if (ed) {
+    live.bar = dssBar(ed, mode);
+    box.append(live.bar, el("p", "dsn-hint dse-help", t("design.sys.edit.help", { mode: dssModeName(mode) })));
+    if (ed.adding) box.append(dssAddForm(ed, from, shown));
+  } else box.append(el("p", "dsn-hint dss-ro", t(dssCanEdit() ? "design.sys.editHint" : "design.sys.readOnly")));
   const rows = live.rows;
-  const paint = (node, kind, css, name) => { node.classList.add("dss-p"); node.dataset.dssI = String(rows.length); rows.push({ i: rows.length, kind, css, name }); };
-  const dirty = ed ? new Set(designEditList(ed).map((x) => designEditKey(x.mode, x.path))) : new Set();
+  const paint = (node, kind, css, id) => { node.classList.add("dss-p"); node.dataset.dssI = String(rows.length); rows.push({ i: rows.length, kind, css, id }); };
+  const dirty = ed ? dssDirty(ed) : new Set();
   for (const g of designSystemGroups(shown)) {
     if (!g.tokens.length) continue;
     const list = el("div", `dss-list dss-${g.key}`);
@@ -122,6 +178,7 @@ function dssView(sys, m) {
   dssPaint(rows);
   box.__dse = live;
   box.addEventListener("click", dssClick);
+  box.addEventListener("keydown", dssKey);
   return box;
 }
 /** A section: its heading with the count, then its body. */
@@ -154,47 +211,57 @@ function dssValues(vals, sys, tok, mode, sec) {
 }
 /** One token's row: its sample (painted), its variable, its value in `mode` and what goes with it; editing: its field. */
 function dssToken(sys, tok, mode, sec, paint, edit) {
+  const id = tok.id || tok.name;
   const row = el("div", `dss-tok dss-t-${sec}`);
   row.dataset.token = tok.name;
   const info = el("div", "dss-info"), vals = el("div", "dss-vals");
-  info.append(el("code", "dss-var", tok.cssVar), vals);
+  const name = el("div", "dss-name");
+  name.append(el("code", "dss-var", tok.cssVar));
+  // (Stage 4.6c) what the edit did to it: added, removed, renamed from
+  if (tok.added) name.append(el("span", "dse-chip", t("design.sys.edit.added")));
+  if (tok.removed) name.append(el("span", "dse-chip dse-chip-gone", t("design.sys.edit.removed")));
+  if (tok.was) name.append(el("span", "dse-chip", t("design.sys.edit.was", { name: tok.was })));
+  if (edit && !tok.removed) name.append(dssTools(edit.ed, tok, id));
+  info.append(name, vals);
   const v = dssValues(vals, sys, tok, mode, sec);
   if (tok.description) info.append(el("div", "dss-desc", tok.description));
   if (sec === "colors") {
     const sw = el("div", "dss-sw"), color = el("div", "dss-swc");
     sw.append(color);
-    paint(color, "swatch", v.resolved, tok.name);
+    paint(color, "swatch", v.resolved, id);
     row.append(sw, info);
   } else if (sec === "type") {
     const sample = el("div", "dss-sample", t("design.sys.sample"));
-    paint(sample, tok.type === "fontWeight" ? "weight" : "family", v.resolved, tok.name);
+    paint(sample, tok.type === "fontWeight" ? "weight" : "family", v.resolved, id);
     row.append(sample, info);
   } else if (sec === "space") {
     row.append(info);
     if (tok.type === "dimension") {
       const track = el("div", "dss-track"), bar = el("div", "dss-bar");
-      paint(bar, "bar", v.resolved, tok.name);
+      paint(bar, "bar", v.resolved, id);
       track.append(bar);
       row.append(track);
     }
   } else if (sec === "shadows") {
     const card = el("div", "dss-shadow");
-    paint(card, "shadow", v.resolved, tok.name);
+    paint(card, "shadow", v.resolved, id);
     row.append(card, info);
   } else row.append(info);
   if (edit) {
-    const key = designEditKey(mode, tok.name);
+    const key = designEditKey(mode, id);
+    if (edit.ed.renaming && edit.ed.renaming.id === id && !tok.removed) row.append(dssRenameBox(edit.ed, tok));
     const f = dssField(edit.ed, tok, mode, sys);
     row.append(f.box);
-    row.classList.toggle("dse-changed", edit.dirty.has(key));
+    row.classList.toggle("dse-changed", edit.dirty.has(key) || edit.dirty.has(`op:${id}`));
     row.classList.toggle("dse-bad", edit.ed.bad.has(key));
-    edit.live.toks.push({ row, name: tok.name, sec, vals, input: f.input, pick: f.pick });
+    row.classList.toggle("dse-removed", !!tok.removed);
+    edit.live.toks.push({ row, id, sec, vals, input: f.input, pick: f.pick });
   }
   return row;
 }
 
 // ---- Edit mode (Stage 4.5d)
-/** The edit bar: how many changes, Undo, Discard all, Save, Done; a refused save's problems. Kept up by dssBarSync. */
+/** The edit bar: how many changes, Add token, Undo, Discard all, Save, Done; a note, a refused save's problems. Kept up by dssBarSync. */
 function dssBar(ed, mode) {
   const bar = el("div", "dse-bar");
   bar.id = "dse-bar";
@@ -204,12 +271,18 @@ function dssBar(ed, mode) {
   status.setAttribute("role", "status");
   const acts = el("div", "dse-acts");
   acts.append(
+    dsnBtn("btn btn-sm btn-outline dse-add-btn", "plus", t("design.sys.edit.add"), "dse-add"),
     dsnBtn("btn btn-sm btn-ghost dse-undo", "rotate-ccw", t("design.sys.edit.undo"), "dse-undo"),
     dsnBtn("btn btn-sm btn-ghost dse-discard", "x", t("design.sys.edit.discard"), "dse-discard"),
     dsnBtn("btn btn-sm btn-primary dse-save", "check", t(ed.saving ? "design.sys.edit.saving" : "design.sys.edit.save"), "dse-save"),
     dsnBtn("btn btn-sm btn-outline dse-done", "", t("design.sys.edit.done"), "dse-done"),
   );
   bar.append(status, acts);
+  if (ed.note) {
+    const n = el("p", "dse-note", ed.note);
+    n.setAttribute("role", "alert");
+    bar.append(n);
+  }
   if (ed.problems.length) {
     const p = el("div", "dse-problems");
     p.setAttribute("role", "alert");
@@ -224,19 +297,30 @@ function dssBar(ed, mode) {
 }
 /** The bar's count and buttons for the edit as it is now (texts written only when they change: a live region). */
 function dssBarSync(bar, ed) {
-  const n = designEditList(ed).length;
+  const n = designEditCount(ed);
   const status = bar.querySelector(".dse-status");
   const text = n ? t("design.sys.edit.count", { count: n }) : t("design.sys.edit.none", { mode: dssModeName(bar.__mode) });
   if (status.textContent !== text) status.textContent = text;
   const set = (act, off, title) => { const b = bar.querySelector(`[data-act="${act}"]`); b.disabled = off; if (title) { b.title = title; } else b.removeAttribute("title"); };
+  set("dse-add", !!ed.adding || ed.saving);
   set("dse-undo", !ed.changes.length || ed.saving);
   set("dse-discard", !ed.changes.length || ed.saving);
   set("dse-save", !n || ed.bad.size > 0 || ed.saving, ed.bad.size ? t("design.sys.edit.fix") : "");
   set("dse-done", n > 0 || ed.saving, n ? t("design.sys.edit.doneHint") : "");
 }
+/** (Stage 4.6c) A row's Rename and Remove, beside its variable. */
+function dssTools(ed, tok, id) {
+  const tools = el("span", "dse-tools");
+  const rename = dsnBtn("icon-btn dse-rename", "pencil", "", "dse-rename", t("design.sys.edit.rename", { name: tok.name }));
+  const remove = dsnBtn("icon-btn dse-remove", "trash", "", "dse-remove", t("design.sys.edit.remove", { name: tok.name }));
+  rename.dataset.id = remove.dataset.id = id;
+  rename.disabled = remove.disabled = !!ed.saving;
+  tools.append(rename, remove);
+  return tools;
+}
 /** A token's field for its value in `mode`: {box, input?, pick?} (a color: the text and the native color input). */
 function dssField(ed, tok, mode, sys) {
-  const key = designEditKey(mode, tok.name);
+  const id = tok.id || tok.name, key = designEditKey(mode, id), gone = !!tok.removed;
   const now = designEditValueOf(ed, key);
   const shown = (tok.modes[mode] || tok.modes.default || {}).css || "";
   const text = ed.text.has(key) ? ed.text.get(key) : designEditText(tok.type, now.value, shown);
@@ -250,9 +334,9 @@ function dssField(ed, tok, mode, sys) {
     // a weight from the list (the value it has first when it is none of them)
     const cur = Number(designResolve(sys, tok, mode));
     const opts = [...new Set([...(DESIGN_EDIT_WEIGHTS.includes(cur) ? [] : [cur]), ...DESIGN_EDIT_WEIGHTS])].filter(Number.isFinite).map((w) => ({ value: w, label: String(w) }));
-    box.append(mcpSelect({ key: `dse:${key}`, label: "", name: t("design.sys.edit.weight", { name: tok.name }), options: opts, value: cur, disabled: ed.saving, onPick: (w) => { const n = Number(w); if (!Number.isInteger(n)) return; designEditPut(ed, key, tok.type, n); ed.open = null; ed.text.delete(key); ed.bad.delete(key); dsnRender(); } }));
+    box.append(mcpSelect({ key: `dse:${key}`, label: "", name: t("design.sys.edit.weight", { name: tok.name }), options: opts, value: cur, disabled: ed.saving || gone, onPick: (w) => { const n = Number(w); if (!Number.isInteger(n)) return; designEditPut(ed, key, tok.type, n); ed.open = null; ed.text.delete(key); ed.bad.delete(key); ed.note = ""; dsnRender(); } }));
   } else {
-    const field = uiInput({ key: `dse:${key}`, value: text, oninput: (s) => dssInput(key, tok.type, s), mono: true, label, invalid: ed.bad.has(key), disabled: ed.saving });
+    const field = uiInput({ key: `dse:${key}`, value: text, oninput: (s) => dssInput(key, tok.type, s), mono: true, label, invalid: ed.bad.has(key), disabled: ed.saving || gone });
     input = field.querySelector("input");
     input.addEventListener("change", () => { if (ed.open === key) ed.open = null; });
     if (tok.type === "color") {
@@ -261,7 +345,7 @@ function dssField(ed, tok, mode, sys) {
       pick.value = designColorHex(designResolve(sys, tok, mode)) || "#000000";
       pick.dataset.uiKey = `dsec:${key}`;
       pick.setAttribute("aria-label", t("design.sys.edit.pick", { name: tok.name }));
-      pick.disabled = !!ed.saving;
+      pick.disabled = !!(ed.saving || gone);
       pick.addEventListener("input", () => { input.value = pick.value; dssInput(key, tok.type, pick.value); });
       pick.addEventListener("change", () => { if (ed.open === key) ed.open = null; });
       box.append(pick);
@@ -278,6 +362,7 @@ function dssInput(key, type, s) {
   const ed = dsn && dsnMemOf(dsn.sid).sysEdit;
   if (!ed || ed.saving) return;
   ed.text.set(key, s);
+  ed.note = "";
   const v = designEditValue(type, s, designEditValueOf({ state: ed.state, changes: [] }, key).value);
   if (v) { ed.bad.delete(key); designEditPut(ed, key, type, v.value); } else ed.bad.add(key);
   dssLive();
@@ -288,65 +373,235 @@ function dssLive() {
   const ed = dsn && dsnMemOf(dsn.sid).sysEdit;
   if (!live || !ed) return;
   const sys = designEditPreview(ed.state.system, ed);
-  const byName = new Map(sys.tokens.map((x) => [x.name, x]));
-  dssPaint(live.rows.map((r) => ({ i: r.i, kind: r.kind, css: byName.has(r.name) ? designResolve(sys, byName.get(r.name), live.mode) : "", name: r.name })));
-  const dirty = new Set(designEditList(ed).map((x) => designEditKey(x.mode, x.path)));
+  const byId = new Map(sys.tokens.map((x) => [x.id || x.name, x]));
+  dssPaint(live.rows.map((r) => ({ i: r.i, kind: r.kind, css: byId.has(r.id) ? designResolve(sys, byId.get(r.id), live.mode) : "", id: r.id })));
+  const dirty = dssDirty(ed);
   for (const r of live.toks) {
-    const tok = byName.get(r.name), key = designEditKey(live.mode, r.name);
+    const tok = byId.get(r.id), key = designEditKey(live.mode, r.id);
     if (!tok) continue;
     dssValues(r.vals, sys, tok, live.mode, r.sec);
-    r.row.classList.toggle("dse-changed", dirty.has(key));
+    r.row.classList.toggle("dse-changed", dirty.has(key) || dirty.has(`op:${r.id}`));
     r.row.classList.toggle("dse-bad", ed.bad.has(key));
     if (r.input) { if (ed.bad.has(key)) r.input.setAttribute("aria-invalid", "true"); else r.input.removeAttribute("aria-invalid"); }
     if (r.pick && document.activeElement !== r.pick) { const hex = designColorHex(designResolve(sys, tok, live.mode)); if (hex && r.pick.value !== hex) r.pick.value = hex; }
   }
   if (live.bar) dssBarSync(live.bar, ed);
 }
-/** The view's buttons (Edit, Undo, Discard all, Save, Done, a row's revert). */
+
+// ---- tokens added, removed, renamed (Stage 4.6c, D214)
+/** A labelled control of the Add form. */
+function dssLabeled(text, control) {
+  const f = el("div", "dse-add-field");
+  f.append(el("span", "dse-add-label", text), control);
+  return f;
+}
+/**
+ * The Add token form (`ed.adding`: {group, name, type, text: {<mode>: field text}, also: {<mode>: true}, error}): the
+ * group, the name, the type (the app's listbox), the default's value and, for each other mode, whether it gets a value
+ * of its own (else it uses the default's, as any token). A <div>, not a <form>: Enter in a field adds, Escape cancels.
+ */
+function dssAddForm(ed, from, shown) {
+  const a = ed.adding;
+  const form = el("div", "dse-add");
+  form.id = "dse-add";
+  form.setAttribute("role", "group");
+  form.setAttribute("aria-label", t("design.sys.edit.addTitle"));
+  form.append(el("h3", "dss-h", t("design.sys.edit.addTitle")));
+  const top = el("div", "dse-add-row");
+  top.append(
+    dssLabeled(t("design.sys.edit.group"), uiInput({ key: "dse:add:group", value: a.group, oninput: (s) => { a.group = s; }, mono: true, label: t("design.sys.edit.group"), placeholder: "color", disabled: ed.saving })),
+    dssLabeled(t("design.sys.edit.name"), uiInput({ key: "dse:add:name", value: a.name, oninput: (s) => { a.name = s; }, mono: true, label: t("design.sys.edit.name"), placeholder: "accent", disabled: ed.saving })),
+    dssLabeled(t("design.sys.edit.type"), mcpSelect({ key: "dse:add:type", label: "", name: t("design.sys.edit.type"), options: DESIGN_EDIT_TYPES.map((x) => ({ value: x, label: x })), value: a.type, disabled: ed.saving, onPick: (x) => { if (DESIGN_EDIT_TYPES.includes(x)) { a.type = x; a.error = ""; dsnRender(); } } })),
+  );
+  form.append(top);
+  const value = (mode) => {
+    const k = `dse:add:v:${mode}`;
+    const field = uiInput({ key: k, value: a.text[mode] || "", oninput: (s) => { a.text[mode] = s; }, mono: true, label: t("design.sys.edit.value", { name: t("design.sys.edit.addTitle"), mode: dssModeName(mode) }), placeholder: a.type === "color" ? "#1a73e8" : "", disabled: ed.saving });
+    const row = el("div", "dse-add-value");
+    if (a.type === "color") {
+      const input = field.querySelector("input");
+      const pick = el("input", "dse-color");
+      pick.type = "color";
+      pick.value = designColorHex(a.text[mode] || "") || "#000000";
+      pick.dataset.uiKey = `dsec:add:${mode}`;
+      pick.setAttribute("aria-label", t("design.sys.edit.pick", { name: dssModeName(mode) }));
+      pick.disabled = !!ed.saving;
+      pick.addEventListener("input", () => { input.value = pick.value; a.text[mode] = pick.value; });
+      row.append(pick);
+    }
+    row.append(field);
+    return dssLabeled(t("design.sys.edit.valueIn", { mode: dssModeName(mode) }), row);
+  };
+  form.append(value("default"));
+  for (const mode of designSystemModes(from).filter((x) => x !== "default")) {
+    const on = !!a.also[mode];
+    form.append(uiCheck(`dse:add:also:${mode}`, t("design.sys.edit.alsoIn", { mode }), on ? "" : t("design.sys.edit.alsoHint", { mode }), on, (c) => { a.also[mode] = c; dsnRender(); }, ed.saving));
+    if (on) form.append(value(mode));
+  }
+  const err = el("p", "dse-add-err", a.error || "");
+  err.setAttribute("role", "alert");
+  err.hidden = !a.error;
+  const acts = el("div", "dse-acts");
+  acts.append(dsnBtn("btn btn-sm btn-primary dse-add-ok", "plus", t("design.sys.edit.addOk"), "dse-add-ok"), dsnBtn("btn btn-sm btn-ghost dse-add-cancel", "", t("design.sys.edit.cancel"), "dse-add-cancel"));
+  form.append(err, acts);
+  form.__shown = shown;
+  return form;
+}
+/** Adds the token the form describes (checked here as the server will: a free name, a value of the type per mode). */
+function dssAddApply() {
+  const m = dsn && dsnMemOf(dsn.sid), ed = m && m.sysEdit, a = ed && ed.adding;
+  if (!a || ed.saving) return;
+  const sys = designEditPreview(ed.state.system, ed);
+  const group = String(a.group || "").trim().replace(/^\.+|\.+$/g, ""), leaf = String(a.name || "").trim();
+  const path = leaf ? designEditName(group ? `${group}.${leaf}` : leaf) : null;
+  const fail = (text, focusKey) => { a.error = text; dsnRender(); const f = document.querySelector(`#dse-add [data-ui-key="${focusKey}"]`); if (f) f.focus({ preventScroll: true }); };
+  if (!path) return fail(t("design.sys.edit.badName"), leaf ? "dse:add:group" : "dse:add:name");
+  const taken = designEditNameTaken(sys, path);
+  if (taken) return fail(t(`design.sys.edit.why.${taken.why}`, { name: path, token: taken.token || "" }), "dse:add:name");
+  const values = {};
+  for (const mode of ["default", ...designSystemModes(ed.state.system).filter((x) => x !== "default" && a.also[x])]) {
+    const v = designEditValue(a.type, a.text[mode] || "", undefined);
+    if (!v || !designEditCss(sys, a.type, v.value).css) return fail(t("design.sys.edit.badValue", { type: a.type, mode: dssModeName(mode) }), `dse:add:v:${mode}`);
+    values[mode] = v.value;
+  }
+  const id = designEditAdd(ed, path, a.type, values);
+  ed.adding = null;
+  ed.note = "";
+  dsnRender();
+  const f = document.querySelector(`#dss [data-ui-key="dse:${designEditKey(m.sysMode, id)}"]`);
+  if (f) { f.focus({ preventScroll: true }); f.scrollIntoView({ block: "nearest" }); }
+}
+/** The rename box on a row (`ed.renaming`: {id, text, error}): the new name, OK, Cancel; what a rename does to pages. */
+function dssRenameBox(ed, tok) {
+  const r = ed.renaming;
+  const box = el("div", "dse-renaming");
+  const field = uiInput({ key: `dse:ren:${r.id}`, value: r.text, oninput: (s) => { r.text = s; }, mono: true, label: t("design.sys.edit.renameLabel", { name: tok.name }), invalid: !!r.error, disabled: ed.saving });
+  const ok = dsnBtn("btn btn-sm btn-primary", "check", t("design.sys.edit.renameOk"), "dse-rename-ok");
+  const no = dsnBtn("btn btn-sm btn-ghost", "", t("design.sys.edit.cancel"), "dse-rename-cancel");
+  const note = el("p", r.error ? "dse-add-err" : "dsn-hint", r.error || t("design.sys.edit.renameNote"));
+  if (r.error) note.setAttribute("role", "alert");
+  box.append(field, ok, no, note);
+  return box;
+}
+/** Renames the token the box is open on (a free name; the same name: nothing). */
+function dssRenameApply() {
+  const m = dsn && dsnMemOf(dsn.sid), ed = m && m.sysEdit, r = ed && ed.renaming;
+  if (!r || ed.saving) return;
+  const sys = designEditPreview(ed.state.system, ed);
+  const tok = sys.tokens.find((x) => (x.id || x.name) === r.id);
+  const name = designEditName(r.text);
+  const again = () => { dsnRender(); const f = document.querySelector(`#dss [data-ui-key="dse:ren:${CSS.escape(r.id)}"]`); if (f) f.focus({ preventScroll: true }); };
+  if (!tok) { ed.renaming = null; dsnRender(); return; }
+  if (!name) { r.error = t("design.sys.edit.badName"); again(); return; }
+  if (name !== tok.name) {
+    const taken = designEditNameTaken(sys, name, r.id);
+    if (taken) { r.error = t(`design.sys.edit.why.${taken.why}`, { name, token: taken.token || "" }); again(); return; }
+    designEditOp(ed, "rename", r.id, name);
+  }
+  ed.renaming = null;
+  dsnRender();
+  dssFocusTool("dse-rename", r.id);
+}
+/** Focuses a row's tool button (after a redraw: the focus would go to the first row's). */
+function dssFocusTool(act, id) {
+  const b = [...document.querySelectorAll(`#dss [data-act="${act}"]`)].find((x) => x.dataset.id === id);
+  if (b) b.focus({ preventScroll: true });
+}
+/** Removes a token unless another refers to it (then the bar says which). */
+function dssRemove(ed, id) {
+  const sys = designEditPreview(ed.state.system, ed);
+  const tok = sys.tokens.find((x) => (x.id || x.name) === id);
+  if (!tok || tok.removed) return;
+  const users = designEditUsers(sys, tok.name);
+  if (users.length) { ed.note = t("design.sys.edit.usedBy", { name: tok.name, list: users.slice(0, 8).join(", ") + (users.length > 8 ? " …" : "") }); dsnRender(); dssFocusTool("dse-remove", id); return; }
+  if (ed.renaming && ed.renaming.id === id) ed.renaming = null;
+  ed.note = "";
+  designEditOp(ed, "remove", id);
+  dsnRender();
+  const b = document.querySelector(`#dss [data-act="dse-revert"][data-key="${CSS.escape(designEditKey(dsnMemOf(dsn.sid).sysMode, id))}"]`);
+  if (b) b.focus({ preventScroll: true });
+}
+/** Enter in the Add form or a rename box applies it, Escape cancels it (not the canvas). */
+function dssKey(e) {
+  const ed = dsn && dsnMemOf(dsn.sid).sysEdit;
+  if (!ed || !e.target || e.target.tagName !== "INPUT" || e.target.type === "checkbox" || e.target.type === "color") return;
+  const inAdd = !!e.target.closest("#dse-add"), inRen = !!e.target.closest(".dse-renaming");
+  if (!inAdd && !inRen) return;
+  if (e.key === "Enter") { e.preventDefault(); if (inAdd) dssAddApply(); else dssRenameApply(); }
+  else if (e.key === "Escape") {
+    e.preventDefault();
+    e.stopPropagation();
+    if (inAdd) { ed.adding = null; dsnRender(); const b = document.querySelector('#dse-bar [data-act="dse-add"]'); if (b) b.focus({ preventScroll: true }); }
+    else { const id = ed.renaming && ed.renaming.id; ed.renaming = null; dsnRender(); dssFocusTool("dse-rename", id); }
+  }
+}
+
+/** The view's buttons (Edit, Add token, Undo, Discard all, Save, Done, a row's revert, rename and remove; Ask Pi to scan). */
 function dssClick(e) {
-  const b = e.target.closest && e.target.closest("button[data-act^='dse-']");
+  const b = e.target.closest && e.target.closest("button[data-act^='dse-'], button[data-act^='dss-']");
   if (!b || b.disabled || !dsn) return;
   const m = dsnMemOf(dsn.sid), ed = m.sysEdit, act = b.dataset.act;
+  if (act === "dss-scan") { dssScan(); return; }
   if (act === "dse-edit") {
     if (!dssCanEdit()) return;
-    m.sysEdit = { state: dsn.sysState, changes: [], open: null, text: new Map(), bad: new Set(), problems: [], saving: false };
+    m.sysEdit = dssNewEdit(dsn.sysState);
     dsnRender();
     const f = document.querySelector("#dss .dse-field input, #dss .dse-field .smc-select");
     if (f) f.focus({ preventScroll: true });
     return;
   }
   if (!ed || ed.saving) return;
+  if (act !== "dse-remove") ed.note = "";
   if (act === "dse-undo") { const k = designEditUndo(ed); if (k) ed.bad.delete(k); dsnRender(); }
-  else if (act === "dse-discard") { ed.changes = []; ed.text.clear(); ed.bad.clear(); ed.open = null; ed.problems = []; dsnRender(); }
-  else if (act === "dse-revert") { designEditRevert(ed, b.dataset.key); ed.bad.delete(b.dataset.key); dsnRender(); }
-  else if (act === "dse-done") { if (!designEditList(ed).length) { m.sysEdit = null; dsnRender(); const s = document.querySelector('#dss [data-act="dse-edit"]'); if (s) s.focus({ preventScroll: true }); } }
+  else if (act === "dse-discard") { ed.changes = []; ed.text.clear(); ed.bad.clear(); ed.open = null; ed.problems = []; ed.adding = null; ed.renaming = null; dsnRender(); }
+  else if (act === "dse-revert") { designEditRevert(ed, b.dataset.key); ed.bad.delete(b.dataset.key); if (ed.renaming && ed.renaming.id === b.dataset.key.slice(b.dataset.key.indexOf("|") + 1)) ed.renaming = null; dsnRender(); }
+  else if (act === "dse-done") { if (!designEditCount(ed)) { m.sysEdit = null; dsnRender(); const s = document.querySelector('#dss [data-act="dse-edit"]'); if (s) s.focus({ preventScroll: true }); } }
   else if (act === "dse-save") dssSave();
+  else if (act === "dse-add") {
+    ed.adding = { group: "", name: "", type: "color", text: {}, also: {}, error: "" };
+    dsnRender();
+    const f = document.querySelector('#dse-add [data-ui-key="dse:add:group"]');
+    if (f) f.focus({ preventScroll: true });
+  } else if (act === "dse-add-ok") dssAddApply();
+  else if (act === "dse-add-cancel") { ed.adding = null; dsnRender(); const a = document.querySelector('#dse-bar [data-act="dse-add"]'); if (a) a.focus({ preventScroll: true }); }
+  else if (act === "dse-rename") {
+    const sys = designEditPreview(ed.state.system, ed), tok = sys.tokens.find((x) => (x.id || x.name) === b.dataset.id);
+    if (!tok) return;
+    ed.renaming = { id: b.dataset.id, text: tok.name, error: "" };
+    dsnRender();
+    const f = document.querySelector(`#dss [data-ui-key="dse:ren:${CSS.escape(b.dataset.id)}"]`);
+    if (f) { f.focus({ preventScroll: true }); f.select(); }
+  } else if (act === "dse-rename-ok") dssRenameApply();
+  else if (act === "dse-rename-cancel") { const id = ed.renaming && ed.renaming.id; ed.renaming = null; dsnRender(); dssFocusTool("dse-rename", id); }
+  else if (act === "dse-remove") dssRemove(ed, b.dataset.id);
 }
 /**
- * Saves the edit (PUT …/design/system {base, edits}). Saved: the view shows the new state (the edit goes on from it);
- * 409 system_changed: the edit moves onto the files as they are now (its changes that still fit) and says so; 422
- * system_invalid: the problems in the bar; anything else under the composer.
+ * Saves the edit (PUT …/design/system {base, edits, ops}). Saved: the view shows the new state (the edit goes on from
+ * it); 409 system_changed: the edit moves onto the files as they are now (its changes that still fit) and says so; 422
+ * system_invalid: the problems in the bar; 422 system_token_in_use: which tokens still refer to a removed one;
+ * anything else under the composer.
  */
 async function dssSave() {
   const m = dsn && dsnMemOf(dsn.sid), ed = m && m.sysEdit;
   if (!ed || ed.saving || ed.bad.size) return;
-  const edits = designEditList(ed);
-  if (!edits.length) return;
+  const edits = designEditList(ed), ops = designEditOps(ed);
+  if (!edits.length && !ops.length) return;
   const sid = dsn.sid;
   ed.saving = true;
   ed.problems = [];
+  ed.note = "";
   ed.open = null;
   dsnRender();
   let r = null;
-  try { r = await api(`${designListUrl(sid)}/system`, { method: "PUT", body: JSON.stringify({ base: ed.state.base, edits }) }); }
+  try { r = await api(`${designListUrl(sid)}/system`, { method: "PUT", body: JSON.stringify({ base: ed.state.base, edits, ops }) }); }
   catch (err) {
     ed.saving = false;
     if (err.message === "unauthorized" && !err.code) { dsnRender(); return; }
     const now = err.code === "system_changed" && err.params ? dssStateOf(err.params) : undefined;
     if (err.code === "system_changed" && err.params && !now) {
-      // (the system is gone from the folder)
+      // (the system is gone from the folder: the view shows the way to one)
       m.sysEdit = null;
-      if (dsn && dsn.sid === sid) { dsn.system = null; dsn.sysState = null; m.sys = false; }
+      if (dsn && dsn.sid === sid) { dsn.system = null; dsn.sysState = null; }
       notice(() => t("design.sys.none"), "info");
     } else if (now) {
       const dropped = designEditRebase(ed, now);
@@ -354,6 +609,7 @@ async function dssSave() {
       if (dsn && dsn.sid === sid) { dsn.sysState = now; dsn.system = now.system; }
       notice(() => t("design.sys.edit.rebased") + (dropped ? ` ${t("design.sys.edit.dropped", { count: dropped })}` : ""), "info");
     } else if (err.code === "system_invalid" && err.params && Array.isArray(err.params.problems)) ed.problems = err.params.problems.filter((x) => x && typeof x === "object");
+    else if (err.code === "system_token_in_use" && err.params && typeof err.params.token === "string" && Array.isArray(err.params.by)) ed.note = t("design.sys.edit.usedBy", { name: err.params.token, list: err.params.by.filter((x) => typeof x === "string").slice(0, 8).join(", ") });
     else notice(() => t("design.sys.edit.saveFailed", { error: dsnErrorText(err) }));
     if (dsn && dsn.sid === sid) dsnRender();
     return;
@@ -361,10 +617,10 @@ async function dssSave() {
   const now = dssStateOf(r);
   ed.saving = false;
   if (now) {
-    m.sysEdit = { state: now, changes: [], open: null, text: new Map(), bad: new Set(), problems: [], saving: false };
+    m.sysEdit = dssNewEdit(now);
     if (dsn && dsn.sid === sid) { dsn.sysState = now; dsn.system = now.system; }
   }
-  notice(() => t("design.sys.edit.saved", { count: edits.length }), "info");
+  notice(() => t("design.sys.edit.saved", { count: edits.length + ops.length }) + (ops.some((o) => o.op !== "add") ? ` ${t("design.sys.edit.savedNames")}` : ""), "info");
   if (dsn && dsn.sid === sid) dsnRender();
 }
 /** Leaves the System view: its sheet emptied. */

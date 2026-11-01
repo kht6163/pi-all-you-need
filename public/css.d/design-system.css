@@ -61,7 +61,7 @@
 .dss[data-edit=on] .dss-tok{ flex-wrap:wrap; }
 .dss-tok.dse-changed{ border-color:var(--accent); box-shadow:inset 3px 0 0 var(--accent); }
 .dse-field{ flex:1 1 100%; display:flex; flex-wrap:wrap; align-items:center; gap:var(--s-2); min-width:0; }
-.dse-field .ui-input{ flex:1 1 140px; height:36px; }
+.dse-field .ui-input{ flex:1 1 100px; height:36px; min-width:0; }
 .dse-field .smc-pick{ flex:0 1 auto; min-width:0; }
 .dse-color{ flex:none; width:40px; height:36px; padding:2px; border:1px solid var(--border-strong); border-radius:var(--r-md); background:var(--surface); cursor:pointer; }
 .dse-color::-webkit-color-swatch-wrapper{ padding:0; }
@@ -71,6 +71,34 @@
 .dss-tok:not(.dse-changed) .dse-revert{ display:none; }
 .dss-tok:not(.dse-bad) .dse-err{ display:none; }
 .dse-err{ flex-basis:100%; font-size:12px; color:var(--danger); }
+/* Stage 4.6c (D214): a folder without a system (what one is, Ask Pi to scan); Add token; a row's rename and remove; the
+   marks of a token added, removed (struck, until saved) or renamed */
+.dss-empty{ display:flex; flex-direction:column; align-items:flex-start; gap:var(--s-2); max-width:600px; padding:var(--s-4); border:1px dashed var(--dss-line); border-radius:var(--r-lg); background:var(--dss-card); }
+.dss-empty p{ margin:0; }
+.dss-empty-none{ font-weight:600; overflow-wrap:anywhere; }
+.dss-empty-mark{ width:28px; height:28px; color:var(--accent); }
+.dss-name{ display:flex; flex-wrap:wrap; align-items:center; gap:2px 8px; min-width:0; }
+.dse-tools{ display:flex; gap:2px; margin-left:auto; }
+.dse-tools .icon-btn{ width:30px; height:30px; }
+.dse-chip{ padding:0 6px; border-radius:var(--r-full); background:var(--accent-soft); color:var(--accent); font:600 11px var(--font-sans); overflow-wrap:anywhere; }
+.dse-chip-gone{ background:var(--surface-3); color:var(--danger); }
+.dss-tok.dse-removed .dss-var, .dss-tok.dse-removed .dss-val{ text-decoration:line-through; }
+.dss-tok.dse-removed .dss-p{ opacity:.4; }
+.dse-note{ flex-basis:100%; margin:0; font-size:12px; color:var(--danger); overflow-wrap:anywhere; }
+.dse-add{ display:flex; flex-direction:column; gap:var(--s-2); padding:var(--s-3); border:1px solid var(--accent); border-radius:var(--r-md); background:var(--dss-card); min-width:0; }
+.dse-add .dss-h{ margin:0; }
+.dse-add-row{ display:flex; flex-wrap:wrap; gap:var(--s-2) var(--s-3); min-width:0; }
+.dse-add-field{ display:flex; flex-direction:column; gap:4px; min-width:0; }
+.dse-add-row > .dse-add-field{ flex:1 1 160px; }
+.dse-add-label{ font-size:12px; color:var(--dss-muted); }
+.dse-add-field .ui-input{ height:36px; }
+.dse-add-field .smc-pick{ min-width:0; }
+.dse-add-value{ display:flex; align-items:center; gap:var(--s-2); min-width:0; }
+.dse-add-value .ui-input{ flex:1 1 140px; min-width:0; }
+.dse-add-err{ margin:0; font-size:12px; color:var(--danger); overflow-wrap:anywhere; }
+.dse-renaming{ flex:1 1 100%; display:flex; flex-wrap:wrap; align-items:center; gap:var(--s-2); min-width:0; }
+.dse-renaming .ui-input{ flex:1 1 180px; height:36px; min-width:0; }
+.dse-renaming p{ flex-basis:100%; margin:0; }
 @media (max-width: 899px){
   .dss{ padding:var(--s-3); gap:var(--s-3); }
   .dss-list{ grid-template-columns:minmax(0, 1fr); }
@@ -82,4 +110,6 @@
   .dse-field .ui-input{ height:44px; }
   .dse-color{ width:44px; height:44px; }
   .dse-revert{ min-width:44px; min-height:44px; }
+  .dse-rename, .dse-remove, .dss-scan, .dse-add .btn, .dse-renaming .btn{ min-width:44px; min-height:44px; }
+  .dse-add-field .ui-input, .dse-renaming .ui-input{ height:44px; }
 }

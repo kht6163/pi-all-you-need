@@ -5,10 +5,13 @@
 // HTTP (the route: the switch, Origin and 415, compare-and-swap on the files' sha256, a known secret, 422 for an error
 // the edits would add, links and folders outside the project refused, the session at work, the file written and the
 // new state answered). Stub server, real sandbox. Run: bun test tests/design-system-edit.test.ts
+// Stage 4.6c (D214): ops — a token added (under its groups, $type unless the group gives it), removed (from every
+// file, the groups it leaves empty pruned; refused while a token refers to it), renamed (in place within its group,
+// moved with its bytes across groups, $type kept, every {reference} in every token file rewritten), over HTTP too.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { applySystemEdits, jsonInline, memoryFs, newErrors, readSystemState, sameBase, sha256Text, SystemEditError, systemEditsOf } from "../src/design/system-edit.ts";
+import { applySystemEdits, applySystemOps, hasToken, jsonInline, memoryFs, newErrors, readSystemState, sameBase, sha256Text, SystemEditError, systemEditsOf, tokensReferring } from "../src/design/system-edit.ts";
 import { loadSystem } from "../src/design/system.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client } from "./helpers/http.ts";
@@ -41,7 +44,10 @@ const sysOf = async (files: Map<string, string>) => (await loadSystem(memoryFs(f
 describe("src/design/system-edit.ts", () => {
   test("systemEditsOf: base and edits checked into new objects; bad shapes 400 bad_system_edit", () => {
     const ok = systemEditsOf({ base: { "tokens.json": H("a") }, edits: [{ mode: "default", path: "color.gray.900", value: "#000000" }] });
-    expect(ok).toEqual({ base: { "tokens.json": H("a") }, edits: [{ mode: "default", path: "color.gray.900", value: "#000000" }] });
+    expect(ok).toEqual({ base: { "tokens.json": H("a") }, edits: [{ mode: "default", path: "color.gray.900", value: "#000000" }], ops: [] });
+    // (Stage 4.6c) ops alone, or with edits
+    const ops = [{ op: "add", path: "color.new", type: "color", value: "#123456" }, { op: "remove", path: "color.alias" }, { op: "rename", path: "space.s", to: "space.small" }];
+    expect(systemEditsOf({ base: { "tokens.json": H("a") }, ops })).toEqual({ base: { "tokens.json": H("a") }, edits: [], ops });
     const bad = (body: unknown) => { try { systemEditsOf(body); return "passed"; } catch (e) { return e instanceof SystemEditError ? `${e.status} ${e.code}` : String(e); } };
     const e1 = { mode: "default", path: "a.b", value: "#fff" };
     for (const [i, body] of [
@@ -52,6 +58,14 @@ describe("src/design/system-edit.ts", () => {
       { base: { "tokens.json": H("a") }, edits: [{ ...e1, extra: 1 }] }, { base: { "tokens.json": H("a") }, edits: [e1, e1] },
       { base: { "tokens.json": H("a") }, edits: [{ ...e1, value: "x".repeat(501) }] }, { base: { "tokens.json": H("a") }, edits: [{ ...e1, value: { a: { b: { c: { d: { e: 1 } } } } } }] },
       { base: { "tokens.json": H("a") }, edits: [{ ...e1, value: JSON.parse('{"__proto__": 1}') }] }, { base: { "tokens.json": H("a") }, edits: [{ ...e1, value: null }] },
+      // (Stage 4.6c) ops
+      { base: { "tokens.json": H("a") }, ops: [] }, { base: { "tokens.json": H("a") }, edits: [], ops: [] }, { base: { "tokens.json": H("a") }, ops: {} },
+      { base: { "tokens.json": H("a") }, ops: [{ op: "move", path: "a.b" }] }, { base: { "tokens.json": H("a") }, ops: [{ op: "remove", path: "a..b" }] },
+      { base: { "tokens.json": H("a") }, ops: [{ op: "remove", path: "a.b", to: "c" }] }, { base: { "tokens.json": H("a") }, ops: [{ op: "add", path: "a.b", type: "spacing", value: "x" }] },
+      { base: { "tokens.json": H("a") }, ops: [{ op: "add", path: "a.b", type: "color" }] }, { base: { "tokens.json": H("a") }, ops: [{ op: "add", path: "a.b", type: "color", value: "#fff", $type: "color" }] },
+      { base: { "tokens.json": H("a") }, ops: [{ op: "rename", path: "a.b", to: "a.b" }] }, { base: { "tokens.json": H("a") }, ops: [{ op: "rename", path: "a.b", to: "a/c" }] },
+      { base: { "tokens.json": H("a") }, ops: Array(51).fill({ op: "remove", path: "a.b" }) }, { base: { "tokens.json": H("a") }, edits: Array(160).fill(0).map((_, k) => ({ ...e1, path: `a.b${k}` })), ops: Array(41).fill({ op: "remove", path: "a.b" }) },
+      { base: { "tokens.json": H("a") }, edits: [e1], extra: 1 }, { base: { "tokens.json": H("a") }, ops: [{ op: "remove", path: "x".repeat(65) }] },
     ].entries()) expect([i, bad(body)]).toEqual([i, "400 bad_system_edit"]);
     expect(jsonInline({ value: 16, unit: "px" })).toBe('{ "value": 16, "unit": "px" }');
     expect(jsonInline([0.2, 0, 0, 1])).toBe("[0.2, 0, 0, 1]");
@@ -146,6 +160,96 @@ describe("src/design/system-edit.ts", () => {
     const lowSys = await sysOf(low);
     expect(lowSys.errors.map((x) => x.token)).toEqual(["color.text"]);
     expect(newErrors(lowSys, await loadSystem(memoryFs(new Map([...low, ...applySystemEdits(low, lowSys, [{ mode: "default", path: "color.gray.900", value: "#bbbbbb" }])]))))).toEqual([]);
+  });
+
+  // ---- Stage 4.6c (D214): ops
+  const opsOn = async (files: Map<string, string>, ops: any[]) => applySystemOps(files, await sysOf(files), ops);
+  const opWhy = async (files: Map<string, string>, ops: any[]) => { try { await opsOn(files, ops); return "applied"; } catch (e) { return e instanceof SystemEditError ? `${e.status} ${e.code} ${e.message}` : String(e); } };
+
+  test("add: under its group in the file's layout (a pretty group, the root with new groups, a one-line group), $type unless the group gives it; refusals", async () => {
+    const files = filesOf({ "tokens.json": BASE_TEXT, "tokens.dark.json": DARK_TEXT });
+    const r = await opsOn(files, [
+      { op: "add", path: "color.brand", type: "color", value: "#1a73e8" },
+      { op: "add", path: "radius.m", type: "dimension", value: "4px" },
+      { op: "add", path: "font.mono", type: "fontFamily", value: ["Menlo", "monospace"] },
+    ]);
+    expect(r.files.get("tokens.json")).toBe(BASE_TEXT
+      .replace('"alias": { "$value": "{color.gray.100}" }\n  },', '"alias": { "$value": "{color.gray.100}" },\n    "brand": {\n      "$value": "#1a73e8"\n    }\n  },')
+      .replace('"loose": { "$value": "{color.gray.50}" }\n}', '"loose": { "$value": "{color.gray.50}" },\n  "radius": {\n    "m": {\n      "$type": "dimension",\n      "$value": "4px"\n    }\n  }\n}')
+      .replace('"$type": "fontWeight", "$value": "bold" } }', '"$type": "fontWeight", "$value": "bold" }, "mono": { "$type": "fontFamily", "$value": ["Menlo", "monospace"] } }'));
+    expect([r.files.get("tokens.dark.json"), r.renamed, r.removed]).toEqual([DARK_TEXT, [], []]);
+    const after = await sysOf(r.files);
+    expect([newErrors(await sysOf(files), after), ["color.brand", "radius.m", "font.mono"].map((n) => after.tokens.find((t) => t.name === n)?.modes.default?.css)]).toEqual([[], ["#1a73e8", "4px", '"Menlo", monospace']]);
+    // (the mode gets its own value by an edit of the same request: added under its groups there)
+    expect(JSON.parse(applySystemEdits(r.files, after, [{ mode: "dark", path: "color.brand", value: "#8ab4f8" }]).get("tokens.dark.json")!).color).toEqual({ gray: { 900: { $value: "#f5f5f5" } }, brand: { $value: "#8ab4f8" } });
+    for (const [op, want] of [
+      [{ op: "add", path: "color.gray.100", type: "color", value: "#000" }, "400 bad_system_edit color.gray.100 is already a token"],
+      [{ op: "add", path: "color.gray", type: "color", value: "#000" }, "400 bad_system_edit color.gray is a group of tokens"],
+      [{ op: "add", path: "color.text.x", type: "color", value: "#000" }, "400 bad_system_edit color.text is a token: color.text.x cannot go under it"],
+      [{ op: "add", path: "color.new", type: "color", value: "red;}" }, "400 bad_system_edit the value of color.new is not a color"],
+      [{ op: "add", path: "space.m", type: "dimension", value: { value: 8, unit: "px", x: 1 } }, "400 bad_system_edit the value of space.m is not a dimension"],
+    ] as const) expect([op, await opWhy(files, [op])]).toEqual([op, want]);
+    // the same name twice in one request: the second is taken
+    expect(await opWhy(files, [{ op: "add", path: "color.x", type: "color", value: "#000" }, { op: "add", path: "color.x", type: "color", value: "#111" }])).toBe("400 bad_system_edit color.x is already a token");
+  });
+
+  test("remove: from tokens.json and every mode file, the groups it leaves empty pruned (one with a $description kept); who refers to a token", async () => {
+    const files = filesOf({ "tokens.json": BASE_TEXT, "tokens.dark.json": DARK_TEXT });
+    const r = await opsOn(files, [{ op: "remove", path: "color.gray.900" }, { op: "remove", path: "color.alias" }, { op: "remove", path: "space.s" }]);
+    expect(r.files.get("tokens.json")).toBe(BASE_TEXT
+      .replace(',\n      "900": { "$value": "#1f2328" }', "")
+      .replace(',\n    "alias": { "$value": "{color.gray.100}" }', "")
+      .replace('  "space": { "$type": "dimension", "s": { "$value": { "value": 8, "unit": "px" }, "$description": "small" } },\n', ""));
+    expect([r.files.get("tokens.dark.json"), r.removed]).toEqual(["{\n}\n", ["color.gray.900", "color.alias", "space.s"]]);
+    const one = filesOf({ "tokens.json": '{"a": {"$description": "keep", "b": {"$type": "number", "$value": 1}}, "c": {"$type": "number", "d": {"$value": 2}}}' });
+    expect((await opsOn(one, [{ op: "remove", path: "a.b" }, { op: "remove", path: "c.d" }])).files.get("tokens.json")).toBe('{"a": {"$description": "keep"}}');
+    expect(await opWhy(files, [{ op: "remove", path: "color.gray" }])).toBe("400 bad_system_edit color.gray is not a token of tokens.json");
+    expect(await opWhy(files, [{ op: "remove", path: "color.alias" }, { op: "remove", path: "color.alias" }])).toBe("400 bad_system_edit color.alias is not a token of tokens.json");
+    // who refers to a token: a value, a composite's member, a contrast pair's on (every token file)
+    expect([tokensReferring(files, "color.gray.900"), tokensReferring(files, "color.gray.50"), tokensReferring(files, "color.alias"), hasToken(files, "color.alias"), hasToken(r.files, "color.alias")])
+      .toEqual([["color.text", "shadow.card"], ["color.text", "loose"], [], true, false]);
+  });
+
+  test("rename: in place within its group (key order kept), moved with its bytes across groups ($type kept, indented again), in every file; every reference rewritten; refusals", async () => {
+    const files = filesOf({ "tokens.json": BASE_TEXT, "tokens.dark.json": DARK_TEXT });
+    const inPlace = await opsOn(files, [{ op: "rename", path: "color.gray.100", to: "color.gray.lightest" }]);
+    expect(inPlace.files.get("tokens.json")).toBe(BASE_TEXT.replace('"100": { "$value": "#f6f8fa" }', '"lightest": { "$value": "#f6f8fa" }').replace('"alias": { "$value": "{color.gray.100}" }', '"alias": { "$value": "{color.gray.lightest}" }'));
+    expect(inPlace.renamed).toEqual([["color.gray.100", "color.gray.lightest"]]);
+    // across groups: the group gives the same type; the mode file's value moves with it; references in values, a shadow's member
+    const moved = await opsOn(files, [{ op: "rename", path: "color.gray.900", to: "color.ink" }]);
+    expect(moved.files.get("tokens.json")).toBe(BASE_TEXT
+      .replace(',\n      "900": { "$value": "#1f2328" }', "")
+      .replace('"alias": { "$value": "{color.gray.100}" }\n  },', '"alias": { "$value": "{color.gray.100}" },\n    "ink": { "$value": "#1f2328" }\n  },')
+      .replaceAll("{color.gray.900}", "{color.ink}"));
+    expect(moved.files.get("tokens.dark.json")).toBe('{\n\t"color": {\n\t\t"ink": { "$value": "#f5f5f5" }\n\t}\n}\n');
+    const msys = await sysOf(moved.files);
+    expect([newErrors(await sysOf(files), msys), msys.tokens.find((t) => t.name === "color.ink")!.modes, msys.tokens.find((t) => t.name === "shadow.card")!.modes.default!.css])
+      .toEqual([[], { default: { css: "#1f2328", rgba: [31, 35, 40, 1] }, dark: { css: "#f5f5f5", rgba: [245, 245, 245, 1] } }, "0 2px 8px 0 var(--color-ink)"]);
+    // into a new group: the type it inherited written on it; the contrast pair's on rewritten
+    const out = await opsOn(files, [{ op: "rename", path: "color.alias", to: "brand.alias" }, { op: "rename", path: "color.gray.50", to: "color.paper" }]);
+    expect(out.files.get("tokens.json")).toBe(BASE_TEXT
+      .replace(',\n    "alias": { "$value": "{color.gray.100}" }', "")
+      .replace(',\n      "50": { "$value": "#ffffff" }', "")
+      .replace('"min": 4.5 } } } }\n  },', '"min": 4.5 } } } },\n    "paper": { "$value": "#ffffff" }\n  },')
+      .replace('"loose": { "$value": "{color.gray.50}" }\n}', '"loose": { "$value": "{color.gray.50}" },\n  "brand": {\n    "alias": { "$type": "color", "$value": "{color.gray.100}" }\n  }\n}')
+      .replaceAll("{color.gray.50}", "{color.paper}"));
+    expect(newErrors(await sysOf(files), await sysOf(out.files), out.renamed)).toEqual([]);
+    // a token on lines of its own moved to another depth: its lines indented again, the group it leaves pruned
+    const deep = filesOf({ "tokens.json": '{\n  "a": {\n    "$type": "color",\n    "x": {\n      "$value": "#000",\n      "$description": "d"\n    }\n  },\n  "b": {\n    "c": {\n      "$type": "color",\n      "y": { "$value": "#fff" }\n    }\n  }\n}\n' });
+    expect((await opsOn(deep, [{ op: "rename", path: "a.x", to: "b.c.x" }])).files.get("tokens.json"))
+      .toBe('{\n  "b": {\n    "c": {\n      "$type": "color",\n      "y": { "$value": "#fff" },\n      "x": {\n        "$value": "#000",\n        "$description": "d"\n      }\n    }\n  }\n}\n');
+    expect((await opsOn(deep, [{ op: "rename", path: "b.c.y", to: "z" }])).files.get("tokens.json")).toContain('"z": { "$type": "color", "$value": "#fff" }');
+    for (const [op, want] of [
+      [{ op: "rename", path: "color.gray.100", to: "color.gray.50" }, "400 bad_system_edit color.gray.50 is already a token"],
+      [{ op: "rename", path: "color.alias", to: "color.gray" }, "400 bad_system_edit color.gray is a group of tokens"],
+      [{ op: "rename", path: "color.alias", to: "color.text.x" }, "400 bad_system_edit color.text is a token: color.text.x cannot go under it"],
+      [{ op: "rename", path: "color.nope", to: "color.x" }, "400 bad_system_edit color.nope is not a token of tokens.json"],
+    ] as const) expect([op, await opWhy(files, [op])]).toEqual([op, want]);
+    // an error the token had is not new under its new name; renamed back and forth: the same file
+    const low = filesOf({ "tokens.json": BASE_TEXT.replace('"#1f2328"', '"#cccccc"') });
+    const lowSys = await sysOf(low), lr = await opsOn(low, [{ op: "rename", path: "color.text", to: "color.body" }]);
+    expect([newErrors(lowSys, await sysOf(lr.files), lr.renamed), newErrors(lowSys, await sysOf(lr.files)).map((x) => x.token)]).toEqual([[], ["color.body"]]);
+    expect((await opsOn(files, [{ op: "rename", path: "color.text", to: "color.body" }, { op: "rename", path: "color.body", to: "color.text" }])).files.get("tokens.json")).toBe(BASE_TEXT);
   });
 });
 
@@ -275,6 +379,42 @@ describe("PUT /api/sessions/<id>/design/system", () => {
     expect(readFileSync(join(OUT, "design", "tokens.json"), "utf8")).toBe(BASE_TEXT);
     rmSync(join(P, ".pi"));
     rmSync(join(P, "ds"), { recursive: true, force: true });
+  }, 60000);
+
+  test("(Stage 4.6c) ops: an add with a dark value; a remove refused while a token refers to it, saved with the referrer changed; a rename in both files; refusals", async () => {
+    await ext(true);
+    write({ "tokens.json": BASE_TEXT, "tokens.dark.json": DARK_TEXT });
+    let st = await get();
+    const put2 = (ops: unknown[], edits?: unknown[]) => put({ base: st.base, ops, ...(edits ? { edits } : {}) });
+    // an add and its dark value in one save
+    const a = await put2([{ op: "add", path: "color.brand", type: "color", value: "#1a73e8" }], [{ mode: "dark", path: "color.brand", value: "#8ab4f8" }]);
+    expect([a.status, a.j.saved, a.j.system.tokens.find((t: any) => t.name === "color.brand").modes]).toEqual([200, ["tokens.json", "tokens.dark.json"], { default: { css: "#1a73e8", rgba: [26, 115, 232, 1] }, dark: { css: "#8ab4f8", rgba: [138, 180, 248, 1] } }]);
+    expect(readFileSync(join(DIR, "tokens.json"), "utf8")).toBe(BASE_TEXT.replace('"alias": { "$value": "{color.gray.100}" }\n  },', '"alias": { "$value": "{color.gray.100}" },\n    "brand": {\n      "$value": "#1a73e8"\n    }\n  },'));
+    expect(s.log()).toContain(`session ${id} design system: 1 value and 1 token change saved (tokens.json, tokens.dark.json)`);
+    st = a.j;
+    // a remove while tokens refer to it: 422 with them, nothing written; with the referrer changed in the same save: done
+    const before = readFileSync(join(DIR, "tokens.json"), "utf8");
+    const used = await put2([{ op: "remove", path: "color.gray.50" }]);
+    expect([used.status, used.j.code, used.j.params]).toEqual([422, "system_token_in_use", { token: "color.gray.50", by: ["color.text", "loose"] }]);
+    expect(readFileSync(join(DIR, "tokens.json"), "utf8")).toBe(before);
+    const gone = await put2([{ op: "remove", path: "color.gray.100" }], [{ mode: "default", path: "color.alias", value: "#eeeeee" }]);
+    expect([gone.status, gone.j.saved, JSON.parse(readFileSync(join(DIR, "tokens.json"), "utf8")).color.gray]).toEqual([200, ["tokens.json"], { 50: { $value: "#ffffff" }, 900: { $value: "#1f2328" } }]);
+    st = gone.j;
+    // a rename: both files, every reference
+    const rn = await put2([{ op: "rename", path: "color.gray.900", to: "color.ink" }]);
+    expect([rn.status, rn.j.saved]).toEqual([200, ["tokens.json", "tokens.dark.json"]]);
+    const doc = JSON.parse(readFileSync(join(DIR, "tokens.json"), "utf8"));
+    expect([doc.color.ink, doc.color.text.$value, doc.shadow.card.$value.color, JSON.parse(readFileSync(join(DIR, "tokens.dark.json"), "utf8")).color]).toEqual([{ $value: "#1f2328" }, "{color.ink}", "{color.ink}", { brand: { $value: "#8ab4f8" }, ink: { $value: "#f5f5f5" } }]);
+    expect(rn.j.system.errors).toEqual(st.system.errors); // (the dark contrast error the files had, nothing new)
+    st = rn.j;
+    // refusals: a name taken, a token that is not there, a secret in an added value; nothing written
+    const now = readFileSync(join(DIR, "tokens.json"), "utf8");
+    expect([(await put2([{ op: "rename", path: "color.ink", to: "color.brand" }])).j.code, (await put2([{ op: "remove", path: "color.nope" }])).j.params, (await put2([{ op: "add", path: "color.k", type: "fontFamily", value: ["Inter", SECRET] }])).j.code])
+      .toEqual(["bad_system_edit", { token: "color.nope" }, "secret_in_file"]);
+    // an add that would add an error (a reference to nothing): 422 system_invalid
+    const inv = await put2([{ op: "add", path: "color.k", type: "color", value: "{color.none}" }]);
+    expect([inv.status, inv.j.code, inv.j.params.problems.map((x: any) => x.token)]).toEqual([422, "system_invalid", ["color.k"]]);
+    expect(readFileSync(join(DIR, "tokens.json"), "utf8")).toBe(now);
   }, 60000);
 
   test("409 session_busy while the session works; the save once it stopped", async () => {

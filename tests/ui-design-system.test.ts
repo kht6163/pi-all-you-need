@@ -170,11 +170,11 @@ describe("the fragment (app.d/design-system.js) and its wiring", () => {
 
   test("token text only as textContent; the samples' rows only through paint; guidelines in a <pre> as text", () => {
     const view = fnBody(frag, "dssView"), token = fnBody(frag, "dssToken"), values = fnBody(frag, "dssValues");
-    expect(view).toContain('const paint = (node, kind, css, name) => { node.classList.add("dss-p"); node.dataset.dssI = String(rows.length); rows.push({ i: rows.length, kind, css, name }); };');
+    expect(view).toContain('const paint = (node, kind, css, id) => { node.classList.add("dss-p"); node.dataset.dssI = String(rows.length); rows.push({ i: rows.length, kind, css, id }); };');
     expect(view).toContain('el("pre", "dss-guide", from.guidelines)');
     expect(view).toContain("dssPaint(rows);");
     // the token's strings go through el(tag, cls, text) (textContent) only
-    for (const s of ['el("code", "dss-var", tok.cssVar)', 'el("div", "dss-desc", tok.description)', 'paint(color, "swatch", v.resolved, tok.name)', 'paint(bar, "bar", v.resolved, tok.name)', 'paint(card, "shadow", v.resolved, tok.name)'])
+    for (const s of ['el("code", "dss-var", tok.cssVar)', 'el("div", "dss-desc", tok.description)', 'paint(color, "swatch", v.resolved, id)', 'paint(bar, "bar", v.resolved, id)', 'paint(card, "shadow", v.resolved, id)'])
       expect([s, token.includes(s)]).toEqual([s, true]);
     for (const s of ['el("span", "dss-res", v.resolved)', 'el("span", "dss-v", v.alias ? t("design.sys.alias", { name: v.alias }) : v.css)', 'const b = el("span", "dss-badge", badge.text);'])
       expect([s, values.includes(s)]).toEqual([s, true]);
@@ -183,11 +183,11 @@ describe("the fragment (app.d/design-system.js) and its wiring", () => {
 
   test("design.js: the picker's first row, the view in the board's place, the memory, /design-open system, the list read with the system", () => {
     const render = fnBody(dsn, "dsnRender");
-    expect(render).toContain("const sysOn = !!(m.sys && dsn.system);");
+    expect(render).toContain("const sysOn = !!(m.sys && dsn.system !== undefined);");
     expect(render).toContain("const { d, v } = sysOn ? {} : dsnCurrent();");
     expect(render).toContain("options: dssOptions(list), value: sysOn ? DESIGN_SYSTEM_ROW : d ? d.id : undefined");
     expect(render).toContain("if (id === DESIGN_SYSTEM_ROW) m.sys = true; else { m.sys = false;");
-    expect(render).toContain("const view = dssView(dsn.system, m);");
+    expect(render).toContain("const view = dsn.system ? dssView(dsn.system, m) : dssBlank();");
     expect(render).toContain("if (!sysOn) dssClear();");
     expect(fnBody(frag, "dssOptions")).toContain("[designSystemOption(dsn.system), ...(rows.length ? [{ sep: true }] : []), ...rows]");
     expect(fnBody(dsn, "dsnLoad")).toContain("dssLoad();");
@@ -200,7 +200,8 @@ describe("the fragment (app.d/design-system.js) and its wiring", () => {
     const load = fnBody(frag, "dssLoad");
     expect(load).toContain("api(`${designListUrl(sid)}/system`)");
     expect(load).toContain("if (!dsn || dsn.sid !== sid || dsn.sseq !== seq) return;");
-    expect(load).toContain('if (m.sys && !dsn.system) { m.sys = false; m.sysEdit = null; notice(() => t("design.sys.none"), "info"); }');
+    expect(load).toContain("if (!dsn.system) m.sysEdit = null;");
+    expect(load).not.toContain("m.sys = false"); // (Stage 4.6c: a folder without one keeps the view, which shows the way to one)
     // no registrations of its own
     expect(frag).not.toMatch(/App\.(?:on|onSse|overlay|command|itemType)\(/);
   });
