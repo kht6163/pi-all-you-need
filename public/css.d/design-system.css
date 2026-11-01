@@ -47,6 +47,30 @@
 .dss-issue.warning b{ color:var(--warning); }
 .dss-issue.none{ color:var(--dss-muted); }
 .dss-guide{ margin:0; padding:var(--s-3); border:1px solid var(--dss-line); border-radius:var(--r-md); background:var(--dss-card); font:12px/1.5 var(--font-mono); white-space:pre-wrap; overflow-wrap:anywhere; max-height:60vh; overflow:auto; }
+.dss-vals{ display:flex; flex-direction:column; gap:2px; min-width:0; }
+/* Edit mode (Stage 4.5d, D211): the bar (kept in sight at the top while the view scrolls), a field under each token,
+   a changed row's accent edge and its undo button, an invalid value's line */
+.dse-start{ margin-left:auto; }
+.dse-bar{ position:sticky; top:0; z-index:1; display:flex; flex-wrap:wrap; align-items:center; gap:var(--s-2) var(--s-3); padding:var(--s-2) var(--s-3); border:1px solid var(--dss-line); border-radius:var(--r-md); background:var(--dss-card); }
+.dse-status{ flex:1 1 160px; min-width:0; font-size:13px; }
+.dse-acts{ display:flex; flex-wrap:wrap; gap:var(--s-2); }
+.dse-problems{ flex-basis:100%; min-width:0; font-size:12px; color:var(--danger); overflow-wrap:anywhere; }
+.dse-problems p{ margin:0 0 4px; }
+.dse-problems ul{ margin:0; padding-left:18px; }
+.dse-help{ margin-top:calc(-1 * var(--s-2)); }
+.dss[data-edit=on] .dss-tok{ flex-wrap:wrap; }
+.dss-tok.dse-changed{ border-color:var(--accent); box-shadow:inset 3px 0 0 var(--accent); }
+.dse-field{ flex:1 1 100%; display:flex; flex-wrap:wrap; align-items:center; gap:var(--s-2); min-width:0; }
+.dse-field .ui-input{ flex:1 1 140px; height:36px; }
+.dse-field .smc-pick{ flex:0 1 auto; min-width:0; }
+.dse-color{ flex:none; width:40px; height:36px; padding:2px; border:1px solid var(--border-strong); border-radius:var(--r-md); background:var(--surface); cursor:pointer; }
+.dse-color::-webkit-color-swatch-wrapper{ padding:0; }
+.dse-color::-webkit-color-swatch{ border:none; border-radius:calc(var(--r-md) - 3px); }
+.dse-color::-moz-color-swatch{ border:none; border-radius:calc(var(--r-md) - 3px); }
+.dse-color:focus-visible{ outline:3px solid var(--ring); outline-offset:0; }
+.dss-tok:not(.dse-changed) .dse-revert{ display:none; }
+.dss-tok:not(.dse-bad) .dse-err{ display:none; }
+.dse-err{ flex-basis:100%; font-size:12px; color:var(--danger); }
 @media (max-width: 899px){
   .dss{ padding:var(--s-3); gap:var(--s-3); }
   .dss-list{ grid-template-columns:minmax(0, 1fr); }
@@ -54,4 +78,8 @@
 }
 @media (hover: none), (pointer: coarse){
   .dss-head .seg-btn{ min-height:44px; }
+  .dse-acts .btn, .dse-start{ min-height:44px; }
+  .dse-field .ui-input{ height:44px; }
+  .dse-color{ width:44px; height:44px; }
+  .dse-revert{ min-width:44px; min-height:44px; }
 }

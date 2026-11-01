@@ -144,6 +144,18 @@ export function tokenCss(type: TokenType, v: unknown): string | undefined {
   const r = literalCss(type, v, () => undefined);
   return "css" in r && cssSafe(r.css) ? r.css : undefined;
 }
+/**
+ * A `$value` of `type` as its CSS for an edit (Stage 4.5d, D211, src/design/system-edit.ts): a reference `{a.b}` (the
+ * whole value) as var(--a-b), a literal through the type's grammar with the references inside a composite (a shadow's
+ * color) as var(); undefined when the grammar refuses it. Whether a reference leads to a token of the type is
+ * loadSystem's to say.
+ */
+export function valueCss(type: TokenType, v: unknown): string | undefined {
+  const varOf = (name: string) => `var(--${name.split(".").join("-")})`;
+  if (typeof v === "string" && REF.test(v)) return varOf(REF.exec(v)![1]!);
+  const r = literalCss(type, v, varOf);
+  return "css" in r && cssSafe(r.css) ? r.css : undefined;
+}
 
 // ---- colors (contrast) ---------------------------------------------------------------------------------------------------
 

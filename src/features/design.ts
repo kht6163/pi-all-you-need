@@ -46,14 +46,18 @@
  *   see the route.
  * Restore and edit of an Archify diagram share refinalize (one at a time per session: a second while one runs is 409
  * session_busy).
- * - GET  /design/system -> {system: null | DesignSystem} (Stage 4.2b, D200; src/design/system.ts: modes, tokens with
- *   their CSS per mode, errors, warnings, the compiled css, guidelines; display-masked): .pi/design/ of the session's
- *   folder read through its backend (confined to the project root by real path). Also while the switch is off.
+ * - GET  /design/system -> {system: null} | {system: DesignSystem, base, raw} (Stage 4.2b, D200; src/design/system.ts: modes,
+ *   tokens with their CSS per mode, errors, warnings, the compiled css, guidelines; Stage 4.5d, D211: base {<token file>:
+ *   sha256} of the files it came from, raw {<mode>: {<token>: $value}} of each file; display-masked): .pi/design/ of the
+ *   session's folder read through its backend (confined to the project root by real path). Also while the switch is off.
+ * - PUT  /design/system {base, edits: [{mode, path, value}] (1–200)} (64 KB; Stage 4.5d, D211) -> {system, base, raw,
+ *   saved: [<file>]}: see the route.
  * Nothing here imports src/server.ts.
  */
+import { randomBytes } from "node:crypto";
 import { lstatSync } from "node:fs";
 import { basename, join } from "node:path";
-import { markDesignOpened, onSessionDeleted, SessionGone, sessionWorking } from "../agent.ts";
+import { markDesignOpened, onSessionDeleted, SessionGone, sessionOccupied, sessionWorking, withSessionLock } from "../agent.ts";
 import { ARCHIFY_TYPES, candidateFile, gateWords, runFinalize, writeCandidate, type ArchifyToolDeps } from "../archify-tool.ts";
 import type { DesignChecker } from "../design/check.ts";
 import { DESIGN_PAGE_HEADERS, withInspector } from "../design/inspector.ts";
@@ -62,8 +66,10 @@ import { applyLabelEdits, LABEL_MAX, type LabelEdit } from "../design/archify-ed
 import { applyTextEdits, type TextEdit } from "../design/html-edit.ts";
 import { DesignError, readInside, sha256Of, type CandidateFile, type Design, type DesignStore, type VersionRead } from "../design/store.ts";
 import { loadSystem, SYSTEM_DIR, type SystemFs } from "../design/system.ts";
+import { applySystemEdits, memoryFs, newErrors, readSystemState, sameBase, SystemEditError, systemEditsOf, type SystemState } from "../design/system-edit.ts";
 import { checkTarget } from "../design/target.ts";
-import { containsKnownSecret, maskAll, maskDeep } from "../mask.ts";
+import { containsKnownSecret, containsKnownSecretDeep, maskAll, maskDeep } from "../mask.ts";
+import { pathsOf } from "../path-flavor.ts";
 import { sniffImage } from "../upload.ts";
 import { htmlFileText, ViewError, type ViewTarget } from "../view.ts";
 import type { ArchifyJail } from "./archify.ts";
@@ -113,6 +119,50 @@ export function targetSystemFs(t: ViewTarget): SystemFs {
       return r?.ok && Array.isArray(r.value) ? r.value.filter((e: any) => e?.kind === "file").map((e: any) => String(e?.name ?? "")) : undefined;
     },
   };
+}
+
+/** What GET …/design/system (and a save) answers of a state: the system, the base and the raw values; {system: null} without one. */
+const systemView = (s: SystemState) => (s.system ? { system: s.system, base: s.base, raw: s.raw } : { system: null });
+
+/**
+ * The token files `names` of the session's .pi/design/ as they will be written (Stage 4.5d): confined to the project by
+ * real path (locate().safe, as targetSystemFs reads and agent-defs.ts writes a project's files), and plain — the folder's
+ * and each file's real path is the path itself (no link on the way, not even one inside the project), the file a regular
+ * one. Else SystemEditError 409 system_unwritable {file}.
+ */
+async function systemTargets(t: ViewTarget, names: readonly string[]): Promise<Map<string, string>> {
+  const loc = await t.sb.locate(t.cwd ? { cwd: t.cwd } : undefined);
+  const P = t.sb.path ?? pathsOf("posix");
+  const same = (a: string, b: string) => (P.same ? P.same(a, b) : a === b);
+  const refuse = (file: string, why: string) => new SystemEditError(409, "system_unwritable", `${SYSTEM_DIR}/${file}: ${why}: not written`, { file: file || SYSTEM_DIR });
+  const dir = P.join(loc.cwdReal, SYSTEM_DIR);
+  const real = await loc.safe(dir).catch(() => undefined);
+  if (real === undefined) throw refuse("", "not a folder inside the project");
+  if (!same(real, dir)) throw refuse("", "a link");
+  const out = new Map<string, string>();
+  for (const n of names) {
+    const p = P.join(dir, n);
+    const r = await loc.safe(p).catch(() => undefined);
+    if (r === undefined) throw refuse(n, "not inside the project");
+    if (!same(r, p)) throw refuse(n, "a link");
+    const info: any = await t.sb.fs.call("fileInfo", [p]).catch(() => undefined);
+    if (!info?.ok || info.value?.kind !== "file") throw refuse(n, "not a plain file");
+    out.set(n, p);
+  }
+  return out;
+}
+/**
+ * Writes `text` over a token file at `path` (a systemTargets path) through the session's backend, atomically: a new file
+ * beside it (createNewFile: O_EXCL | O_NOFOLLOW, never through a link) renamed over it, so a reader sees the old file
+ * or the new one. The temporary file is removed when the rename fails.
+ */
+async function writeSystemFile(t: ViewTarget, name: string, path: string, text: string): Promise<void> {
+  const tmp = `${path}.${randomBytes(6).toString("hex")}.tmp`;
+  const failed = (r: any) => new SystemEditError(500, "system_write_failed", `${name} could not be written: ${maskAll(String(r?.error?.message ?? r?.error?.code ?? "failed")).slice(0, 200)}`, { file: name });
+  const made: any = await t.sb.fs.call("createNewFile", [tmp, new TextEncoder().encode(text)]).catch((e: any) => ({ ok: false, error: { message: String(e?.message ?? e) } }));
+  if (!made?.ok) throw failed(made);
+  const moved: any = await t.sb.fs.call("renameFile", [tmp, path]).catch((e: any) => ({ ok: false, error: { message: String(e?.message ?? e) } }));
+  if (!moved?.ok) { await t.sb.fs.call("remove", [tmp, {}]).catch(() => {}); throw failed(moved); }
 }
 
 /** What the list shows of a design (a version's ids stay on the server). */
@@ -204,6 +254,7 @@ export function registerDesignRoutes(deps: DesignRouteDeps): void {
   const refused = (e: unknown, gone: () => Response): Response => {
     if (e instanceof DesignError) return json(e.status, { error: e.message, code: e.code, ...(e.params ? { params: e.params } : {}) });
     if (e instanceof ViewError) return json(e.status, { error: e.message, code: e.code });
+    if (e instanceof SystemEditError) return json(e.status, maskDeep({ error: e.message, code: e.code, ...(e.params ? { params: e.params } : {}) }));
     if (e instanceof SessionGone) return gone();
     return deps.codedError(e);
   };
@@ -212,6 +263,45 @@ export function registerDesignRoutes(deps: DesignRouteDeps): void {
   deps.registerState("design", { order: 61, hub: true, load: async (conv) => { const s = await store.summary(String(conv.id)); return s.count || s.rev ? { design: s } : {}; } });
   onSessionDeleted(async (cid) => { try { await store.removeSession(cid); } catch (e: any) { log(`design folder of session ${cid}: ${maskAll(String(e?.message ?? e))}`); } });
   store.sweep();
+
+  // A person's edits of the design system's token values (Stage 4.5d, D211; PUT …/design/system, src/design/system-edit.ts):
+  // under the session's lock, not while it works (sessionOccupied: an answer, queued messages or a "!" command — the
+  // project's folder changes, as Changes' revert), one save per folder at a time; compare-and-swap on the sha256 of every
+  // token file the client read (409 system_changed {system, base, raw}: the state now); the edits applied to the files'
+  // text; the result loaded again in memory and refused when it has an error the files did not have (422 system_invalid
+  // {problems}); the changed files written atomically through the session's backend (systemTargets, writeSystemFile),
+  // each checked once more to hold what was read. Answers the new state, as GET does.
+  const systemSaving = new Set<string>();
+  const saveSystem = async (conv: any, id: string, body: unknown): Promise<Response> => {
+    const { base, edits } = systemEditsOf(body);
+    if (edits.some((e) => containsKnownSecretDeep(e.value))) return json(422, { error: "an edit holds a known secret", code: "secret_in_file" });
+    return await withSessionLock(String(conv.id), async () => {
+      if (await sessionOccupied(conv)) return json(409, { error: "the session is working: save once it has answered", code: "session_busy" });
+      const t = await deps.viewTarget(conv);
+      const key = `${t.root}\0${t.cwd ?? ""}`;
+      if (systemSaving.has(key)) return json(409, { error: "a save of this folder's design system is running", code: "session_busy" });
+      systemSaving.add(key);
+      try {
+        const fs = targetSystemFs(t), now = await readSystemState(fs);
+        const changedSince = () => json(409, maskDeep({ error: "the design system's files changed since they were read", code: "system_changed", params: systemView(now) }));
+        if (!now.system || !sameBase(now.base, base)) return changedSince();
+        const changed = applySystemEdits(now.files, now.system, edits);
+        const after = await loadSystem(memoryFs(new Map([...now.files, ...changed])));
+        const added = newErrors(now.system, after);
+        if (added.length) return json(422, maskDeep({ error: `the edits would add ${added.length === 1 ? "a problem" : `${added.length} problems`} to the design system`, code: "system_invalid", params: { problems: added.slice(0, 20) } }));
+        const writes = [...changed].filter(([n, text]) => text !== now.files.get(n));
+        const paths = await systemTargets(t, writes.map(([n]) => n));
+        // (each file once more just before the writes: still what was read)
+        for (const [n] of writes) {
+          const r: any = await t.sb.fs.call("readTextFile", [paths.get(n)!]).catch(() => undefined);
+          if (!r?.ok || r.value !== now.files.get(n)) return changedSince();
+        }
+        for (const [n, text] of writes) await writeSystemFile(t, n, paths.get(n)!, text);
+        log(`session ${id} design system: ${edits.length} ${edits.length === 1 ? "value" : "values"} saved (${writes.map(([n]) => n).join(", ") || "no file changed"})`);
+        return json(200, maskDeep({ ...systemView(await readSystemState(fs)), saved: writes.map(([n]) => n) }));
+      } finally { systemSaving.delete(key); }
+    });
+  };
 
   // An Archify version made again from candidate `text` (restore: an older version's; edit: one with changed labels):
   // written into the session's Archify folder, finalized there (runFinalize: the tool's argv and sandbox, no model);
@@ -266,11 +356,15 @@ export function registerDesignRoutes(deps: DesignRouteDeps): void {
         }
         return json(200, maskDeep({ designs: designs.map(designView), comments, on: on() }));
       }
-      // (Stage 4.2b, D200) the project's design system: .pi/design/ of the session's folder through its backend
+      // (Stage 4.2b, D200) the project's design system: .pi/design/ of the session's folder through its backend; (Stage
+      // 4.5d, D211) with the base and raw values a save starts from, and the save of a person's edits (saveSystem)
       if (sub === "system") {
-        if (req.method !== "GET") return;
-        const sys = await loadSystem(targetSystemFs(await deps.viewTarget(conv)));
-        return json(200, maskDeep({ system: sys ?? null }));
+        if (req.method === "GET") return json(200, maskDeep(systemView(await readSystemState(targetSystemFs(await deps.viewTarget(conv))))));
+        if (req.method !== "PUT") return;
+        if (!on()) return json(409, { error: "design mode is turned off in Settings > Extensions", code: "design_off" });
+        const { body, error } = await smallJson(65536);
+        if (error) return error;
+        return await saveSystem(conv, id, body);
       }
       if (sub === "open") {
         if (req.method !== "POST") return;

@@ -169,13 +169,15 @@ describe("the fragment (app.d/design-system.js) and its wiring", () => {
   });
 
   test("token text only as textContent; the samples' rows only through paint; guidelines in a <pre> as text", () => {
-    const view = fnBody(frag, "dssView"), token = fnBody(frag, "dssToken");
-    expect(view).toContain('const paint = (node, kind, css) => { node.classList.add("dss-p"); node.dataset.dssI = String(rows.length); rows.push({ i: rows.length, kind, css }); };');
-    expect(view).toContain('el("pre", "dss-guide", sys.guidelines)');
+    const view = fnBody(frag, "dssView"), token = fnBody(frag, "dssToken"), values = fnBody(frag, "dssValues");
+    expect(view).toContain('const paint = (node, kind, css, name) => { node.classList.add("dss-p"); node.dataset.dssI = String(rows.length); rows.push({ i: rows.length, kind, css, name }); };');
+    expect(view).toContain('el("pre", "dss-guide", from.guidelines)');
     expect(view).toContain("dssPaint(rows);");
     // the token's strings go through el(tag, cls, text) (textContent) only
-    for (const s of ['el("code", "dss-var", tok.cssVar)', 'el("span", "dss-res", v.resolved)', 'el("div", "dss-desc", tok.description)', 'paint(color, "swatch", v.resolved)', 'paint(bar, "bar", v.resolved)', 'paint(card, "shadow", v.resolved)'])
+    for (const s of ['el("code", "dss-var", tok.cssVar)', 'el("div", "dss-desc", tok.description)', 'paint(color, "swatch", v.resolved, tok.name)', 'paint(bar, "bar", v.resolved, tok.name)', 'paint(card, "shadow", v.resolved, tok.name)'])
       expect([s, token.includes(s)]).toEqual([s, true]);
+    for (const s of ['el("span", "dss-res", v.resolved)', 'el("span", "dss-v", v.alias ? t("design.sys.alias", { name: v.alias }) : v.css)', 'const b = el("span", "dss-badge", badge.text);'])
+      expect([s, values.includes(s)]).toEqual([s, true]);
     expect(app).toMatch(/^function el\(tag, cls, text\) \{[^\n]*n\.textContent = text;/m);
   });
 
@@ -198,7 +200,7 @@ describe("the fragment (app.d/design-system.js) and its wiring", () => {
     const load = fnBody(frag, "dssLoad");
     expect(load).toContain("api(`${designListUrl(sid)}/system`)");
     expect(load).toContain("if (!dsn || dsn.sid !== sid || dsn.sseq !== seq) return;");
-    expect(load).toContain('if (m.sys && !dsn.system) { m.sys = false; notice(() => t("design.sys.none"), "info"); }');
+    expect(load).toContain('if (m.sys && !dsn.system) { m.sys = false; m.sysEdit = null; notice(() => t("design.sys.none"), "info"); }');
     // no registrations of its own
     expect(frag).not.toMatch(/App\.(?:on|onSse|overlay|command|itemType)\(/);
   });

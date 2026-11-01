@@ -5,10 +5,13 @@
 // problems, the guidelines as plain text; the mode seg switches the values; choosing the design brings its frame back,
 // /design-open system and the pill open the view again; at 390 px nothing overflows sideways. The files and the switch go
 // back in any case.
+// Stage 4.5d (D211): Edit mode — a field per token for the chosen mode, the view following the typing (the field keeps
+// the focus), an alias following its target, Undo, an invalid value blocking Save, a mode given its own value, 390 px;
+// Save writes the files in place (every other byte kept) and a reload shows the saved values.
 import { expect } from "bun:test";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { freshSession, layers, postFromPage, submit, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, layers, postFromPage, submit, tr, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
 
 async function projectOf(ctx: E2ECtx, sid: string): Promise<string> {
   const base = ctx.fragSrv.base;
@@ -114,6 +117,98 @@ export default [
         await page.send("Emulation.clearDeviceMetricsOverride", {});
         rmSync(hadPi ? dir : join(root, ".pi"), { recursive: true, force: true });
         rmSync(file, { force: true });
+        await postFromPage(page, "/api/extensions", { id: "design", on: null });
+      }
+    },
+  },
+  {
+    name: "design-system (Stage 4.5d): Edit a token's value per mode, the view following; Undo; an invalid value blocks Save; Save writes the files in place; a reload shows them; 390 px",
+    timeout: 60000,
+    async run(ctx) {
+      const sid = await freshSession(ctx);
+      const { page } = ctx;
+      const root = await projectOf(ctx, sid);
+      const dir = join(root, ".pi", "design"), hadPi = existsSync(join(root, ".pi"));
+      const base = `${JSON.stringify(TOKENS, null, 2)}\n`, dark = `${JSON.stringify(DARK, null, 2)}\n`;
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, "tokens.json"), base);
+      writeFileSync(join(dir, "tokens.dark.json"), dark);
+      const field = (key: string) => `document.querySelector('#dss [data-ui-key="dse:${key}"]')`;
+      const typeIn = async (key: string, text: string) => { await page.eval(`(() => { const i = ${field(key)}; i.focus(); i.select(); })()`); await page.send("Input.insertText", { text }); };
+      const status = `document.querySelector("#dse-bar .dse-status").textContent`;
+      const none = await tr(page, "design.sys.edit.none", { mode: await tr(page, "design.sys.modeDefault") });
+      try {
+        expect(await postFromPage(page, "/api/extensions", { id: "design", on: true })).toBe(200);
+        await page.eval(`App.design.open({ system: true }, ${JSON.stringify(sid)})`);
+        await page.until(`${view} && !!dsn.sysState && !!dsn.sysState.base && !!document.querySelector('#dss [data-act="dse-edit"]')`, "the System view with Edit");
+        await page.eval(`document.querySelector('#dss [data-act="dse-edit"]').click()`);
+        await page.until(`${view}.dataset.edit === "on" && !!${field("default|color.brand")}`, "the edit fields");
+        expect(await page.eval(`[${field("default|color.brand")}.value, ${field("default|space.s")}.value, ${field("default|color.text")}.value, document.querySelector('#dss [data-token="color.brand"] input[type=color]').value, !!document.querySelector('#dss [data-token="font.bold"] .smc-select'), ${status}]`))
+          .toEqual(["#1a73e8", "8px", "{color.ink}", "#1a73e8", true, none]);
+        // typing: the swatch follows at once, the field keeps the focus, the row and the count say it changed
+        await typeIn("default|color.brand", "#ff0000");
+        await page.until(`${swatch("color.brand")} === "rgb(255, 0, 0)"`, "the swatch follows the typing");
+        expect(await page.eval(`[document.activeElement === ${field("default|color.brand")}, ${status}, document.querySelector('#dss [data-token="color.brand"]').classList.contains("dse-changed")]`))
+          .toEqual([true, await tr(page, "design.sys.edit.count", { count: 1 }), true]);
+        // an alias follows its target; Undo takes back the last change
+        await typeIn("default|color.ink", "#333333");
+        await page.until(`${swatch("color.text")} === "rgb(51, 51, 51)"`, "the alias follows");
+        await page.eval(`document.querySelector('#dse-bar [data-act="dse-undo"]').click()`);
+        await page.until(`${swatch("color.text")} === "rgb(17, 17, 17)" && ${field("default|color.ink")}.value === "#111111" && ${swatch("color.brand")} === "rgb(255, 0, 0)"`, "Undo");
+        // a changed row's own undo; Discard all
+        await page.eval(`document.querySelector('#dss [data-token="color.brand"] [data-act="dse-revert"]').click()`);
+        await page.until(`${swatch("color.brand")} === "rgb(26, 115, 232)" && ${status} === ${JSON.stringify(none)}`, "the row's undo");
+        await typeIn("default|space.s", "9px");
+        await page.until(`${status} === ${JSON.stringify(await tr(page, "design.sys.edit.count", { count: 1 }))}`, "a change to discard");
+        await page.eval(`document.querySelector('#dse-bar [data-act="dse-discard"]').click()`);
+        await page.until(`${status} === ${JSON.stringify(none)} && ${field("default|space.s")}.value === "8px"`, "Discard all");
+        await typeIn("default|color.brand", "#ff0000");
+        await page.until(`${swatch("color.brand")} === "rgb(255, 0, 0)"`, "the brand again");
+        // a font weight from the list
+        await page.eval(`document.querySelector('#dss [data-token="font.bold"] .smc-select').click()`);
+        await page.until(`!!document.querySelector('#dss .smc-listbox [role="option"][data-value="600"]')`, "the weights");
+        await page.eval(`document.querySelector('#dss .smc-listbox [role="option"][data-value="600"]').click()`);
+        await page.until(`getComputedStyle(document.querySelector('#dss [data-token="font.bold"] .dss-sample')).fontWeight === "600"`, "the weight follows");
+        // an invalid value: marked, Save off; then a good one, the bar follows
+        await typeIn("default|space.l", "3 rem");
+        await page.until(`document.querySelector('#dss [data-token="space.l"]').classList.contains("dse-bad") && document.querySelector('#dse-bar [data-act="dse-save"]').disabled`, "an invalid value blocks Save");
+        await typeIn("default|space.l", "3rem");
+        await page.until(`!document.querySelector('#dss [data-token="space.l"]').classList.contains("dse-bad") && document.querySelector('#dss [data-token="space.l"] .dss-bar').getBoundingClientRect().width === 48 && !document.querySelector('#dse-bar [data-act="dse-save"]').disabled`, "the bar follows");
+        // dark: the edited default shows there; dark gets its own value of a token its file did not have
+        await page.eval(`document.querySelector('#dss [data-ui-key="dss-mode:dark"]').click()`);
+        await page.until(`${view}.dataset.mode === "dark" && ${field("dark|color.brand")}.value === "#ff0000"`, "dark shows the edited default");
+        // (the native color input: its text field follows it)
+        await page.eval(`(() => { const p = document.querySelector('#dss [data-token="color.brand"] input[type=color]'); p.value = "#00ff00"; p.dispatchEvent(new Event("input", { bubbles: true })); p.dispatchEvent(new Event("change", { bubbles: true })); })()`);
+        await page.until(`${swatch("color.brand")} === "rgb(0, 255, 0)" && ${field("dark|color.brand")}.value === "#00ff00"`, "dark's own value");
+        // 390 px: the bar and the fields fit
+        await page.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+        await page.until(`window.innerWidth === 390 && document.getElementById("sidebar").inert`, "390 px");
+        await page.until(`${view} && ${view}.clientWidth <= 390 && ${view}.dataset.edit === "on"`, "the edit at 390 px");
+        expect(await page.eval(`(() => { const v = ${view};
+          const wide = [...v.querySelectorAll("*")].filter((n) => n.getBoundingClientRect().right > 391).map((n) => n.className);
+          return [document.documentElement.scrollWidth <= 390, v.scrollWidth <= v.clientWidth, wide]; })()`)).toEqual([true, true, []]);
+        await page.send("Emulation.clearDeviceMetricsOverride", {});
+        await page.until(`window.innerWidth > 900 && !document.getElementById("sidebar").inert && ${view} && ${view}.dataset.edit === "on"`, "back to the desktop width");
+        // Save: the files in place (every other byte as it was), dark's token added under its groups; the bar empty again
+        await page.eval(`document.querySelector('#dse-bar [data-act="dse-save"]').click()`);
+        await page.until(`!!dsn.sysState && dsn.sysState.system.tokens.find((t) => t.name === "color.brand").modes.default.css === "#ff0000" && ${status} === ${JSON.stringify(await tr(page, "design.sys.edit.none", { mode: "dark" }))}`, "saved");
+        expect(readFileSync(join(dir, "tokens.json"), "utf8")).toBe(base.replace('"$value": "#1a73e8"', '"$value": "#ff0000"').replace('"$value": "2rem"', '"$value": "3rem"').replace('"$value": 700', '"$value": 600'));
+        expect(JSON.parse(readFileSync(join(dir, "tokens.dark.json"), "utf8")).color).toEqual({ ink: { $value: "#f5f5f5" }, paper: { $value: "#121212" }, brand: { $value: "#00ff00" } });
+        // Done leaves the edit (Edit comes back)
+        await page.eval(`document.querySelector('#dse-bar [data-act="dse-done"]').click()`);
+        await page.until(`${view}.dataset.edit === "off" && !!document.querySelector('#dss [data-act="dse-edit"]')`, "Done");
+        // a reload: the System view shows the saved values (default and dark)
+        await page.send("Page.reload", {});
+        await page.until(`document.readyState === "complete" && typeof current === "string" && current === ${JSON.stringify(sid)}`, "the session after the reload");
+        await page.eval(`App.design.open({ system: true }, ${JSON.stringify(sid)})`);
+        await page.until(`${view} && ${view}.dataset.edit === "off" && ${swatch("color.brand")} === "rgb(255, 0, 0)"`, "the saved value after the reload");
+        expect(await page.eval(`document.querySelector('#dss [data-token="space.l"] .dss-v').textContent`)).toBe("3rem");
+        await page.eval(`document.querySelector('#dss [data-ui-key="dss-mode:dark"]').click()`);
+        await page.until(`${view}.dataset.mode === "dark" && ${swatch("color.brand")} === "rgb(0, 255, 0)"`, "dark's saved value after the reload");
+        expect(page.errors).toEqual([]);
+      } finally {
+        await page.send("Emulation.clearDeviceMetricsOverride", {});
+        rmSync(hadPi ? dir : join(root, ".pi"), { recursive: true, force: true });
         await postFromPage(page, "/api/extensions", { id: "design", on: null });
       }
     },
