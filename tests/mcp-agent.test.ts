@@ -27,7 +27,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import * as A from "../src/agent.ts";
-import { CODEMODE_ON_SECTION } from "../src/codemode.ts";
+import { codemodeOnSection } from "../src/codemode.ts";
 import { effectiveServers } from "../src/mcp/config.ts";
 import { createToolCache } from "../src/mcp/tool-cache.ts";
 import { mcpGateText, type McpToolSource } from "../src/mcp/tools.ts";
@@ -221,8 +221,12 @@ describe("MCP tools in the agent: which sessions get what", () => {
       mode = "on";
       const on = stubTools(lastText(await run(c, "STUB_TOOLS")));
       expect([on.codemode, on.names.includes("codemode"), on.names.includes("mcp__cm__echo")]).toEqual([true, true, true]);
-      // on: the server's tool is offered directly, so the codemode section does not list it again (Stage 4.1i, D197)
-      expect(lastText(await run(c, "STUB_SECTION:codemode"))).toBe(`codemode=${CODEMODE_ON_SECTION}`);
+      // on: the server's tool is offered directly, so the codemode section does not list it again (Stage 4.1i, D197); its
+      // first line names the offered tools scripts can call, the server's too (Stage 4.7b, D219)
+      const callable = new Set((await c.agent(ctx)).callable.map((t: any) => t.name));
+      const named = on.names.filter((n: string) => n !== "codemode" && callable.has(n));
+      expect([named.includes("read"), named.includes("mcp__cm__echo")]).toEqual([true, true]);
+      expect(lastText(await run(c, "STUB_SECTION:codemode"))).toBe(`codemode=${codemodeOnSection(named)}`);
       mode = "only";
       expect(await tools(c)).toEqual(["codemode"]);
       // only: the codemode section groups the server's tools under its name (namespaces)

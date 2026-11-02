@@ -7,7 +7,7 @@
 // Bundled builds: piayn runs unbundled (`bun bin/piayn.ts`), so pi-codemode finds quickjs-wasi/quickjs.wasm and its
 // worker module itself. A future `bun build --compile` must pass `wasm` and `workerUrl` to CodemodeSandbox (as
 // pi-coding-agent does in its dist/config.js).
-import { CodemodeSandbox } from "@earendil-works/pi-codemode";
+import { CodemodeSandbox, toCodemodeIdentifier } from "@earendil-works/pi-codemode";
 import { CODEMODE_TOOL_NAME, createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
 import { containsKnownSecretDeep, maskExec, maskExecDeep } from "./mask.ts";
 
@@ -120,8 +120,21 @@ export function createCodemodeRuntime(opts: { maxWorkers?: number; memoryMiB?: n
   return { sandbox, guarded, extension, tool, stats: () => ({ workers: live, max }), close: () => sandbox.close() };
 }
 
-/** The `codemode` section's opening line when code mode is on (Stage 4.1i, D197): the tools are offered directly too. */
-export const CODEMODE_ON_SECTION = "Scripts call the tools offered to you with the same arguments: `await tools.<name>(args)`. One resolves to its text, or to an object when its declaration (`await describeTool(name)`) gives an output schema.";
+/**
+ * The `codemode` section's opening line when code mode is on (Stage 4.1i, D197): the tools are offered directly too.
+ * Stage 4.7b (D219): it names them as scripts call them (`names`: script identifiers), since the model may see them under
+ * other names — a proxy between piayn and the model can rename the tools a request offers (`mcp__x__shy_bash` for
+ * `bash`) but not the prompt's text, and scripts written with the offered names failed ("tools.shy_bash does not
+ * exist"). No names: the line as it was.
+ */
+export function codemodeOnSection(names: readonly string[]): string {
+  const call = names.length
+    ? `Scripts call the tools offered to you by these names, even where your tool list names them otherwise: ${names.map((n) => `tools.${n}`).join(", ")}. They take the same arguments`
+    : "Scripts call the tools offered to you with the same arguments";
+  return `${call}: \`await tools.<name>(args)\`. One resolves to its text, or to an object when its declaration (\`await describeTool(name)\`) gives an output schema.`;
+}
+/** pi-durable's reserved names of code mode's internal tools (its CODEMODE_INTERNAL_PREFIX, not exported): never named. */
+const INTERNAL_PREFIX = "pi.codemode.";
 
 /**
  * Tools code mode "on" leaves to scripts (Stage 4.1j, D198): not offered to the model (agent.ts selectionChange's
@@ -151,12 +164,15 @@ async function codemodeSectionFor(base: { render: (input: any) => unknown }, inp
   const names = new Set(offered.map((t: any) => String(t?.name)));
   const callable: any[] = input?.agent?.callable ?? [];
   if (!callable.some((t: any) => t?.name !== CODEMODE_TOOL_NAME)) return undefined;
+  // (Stage 4.7b, D219) the offered tools a script can call, in the order offered, by their script names
+  const callableNames = new Set(callable.map((t: any) => String(t?.name)));
+  const script = [...new Set([...names].filter((n) => n !== CODEMODE_TOOL_NAME && !n.startsWith(INTERNAL_PREFIX) && callableNames.has(n)).map(toCodemodeIdentifier))];
   const rest = callable.filter((t: any) => !names.has(String(t?.name)));
   // (Stage 4.1j, D198) the tools "on" leaves to scripts: one line each, not their declarations
   const short = rest.filter((t: any) => Object.hasOwn(SCRIPT_ONLY_TOOLS, String(t?.name)) && t?.deferred !== true);
   const others = rest.filter((t: any) => !short.includes(t));
   const more = others.length ? ((await base.render({ ...input, agent: { ...input.agent, callable: others } })) as string | undefined) : undefined;
-  const parts = [CODEMODE_ON_SECTION];
+  const parts = [codemodeOnSection(script)];
   if (short.length) parts.push([SCRIPT_ONLY_HEAD, ...short.map((t: any) => `- tools.${t.name}: ${SCRIPT_ONLY_TOOLS[t.name]}`)].join("\n"));
   if (more) parts.push(more);
   return parts.join("\n\n");

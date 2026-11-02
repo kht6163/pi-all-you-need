@@ -12,7 +12,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { defineExtension, GenerationTask, hook } from "@earendil-works/pi-durable";
 import * as A from "../src/agent.ts";
-import { CODEMODE_ON_SECTION } from "../src/codemode.ts";
+import { codemodeOnSection } from "../src/codemode.ts";
 import { extensionDefaults } from "../src/features/extensions.ts";
 import { sectionTable } from "../src/features/sections.ts";
 import { PIP_EXTENSION, PIP_RELAY_NOTE } from "../src/pip.ts";
@@ -57,8 +57,15 @@ const capture = defineExtension({
 /** The system messages of a session's last request: [content, [key, text][]] each (the sections in their order). */
 const lastSystem = (c: any) => (seen.get(String(c.id))?.at(-1) ?? []).map((m: any) => [m.content, Object.entries(m.sections ?? {})]);
 /** The codemode section (codemode.ts, its own extension) is not piayn's assembly: its key and place are, its text is checked by its start
- * (code mode only: pi-durable's list of the tools). With code mode on it is piayn's one line (Stage 4.1i, D197), checked whole. */
-const CODEMODE_ON = `<codemode>\n${CODEMODE_ON_SECTION}\n</codemode>`;
+ * (code mode only: pi-durable's list of the tools). With code mode on it is piayn's one line (Stage 4.1i, D197), checked whole:
+ * it names the session's offered tools scripts can call (Stage 4.7b, D219), read from the session (not a fixed list). */
+async function codemodeOn(c: any) {
+  const a = await c.agent(ctx);
+  const callable = new Set(a.callable.map((t: any) => t.name));
+  const names = a.tools.map((t: any) => t.name).filter((n: string) => n !== "codemode" && callable.has(n));
+  expect(names).toContain("read");
+  return `<codemode>\n${codemodeOnSection(names)}\n</codemode>`;
+}
 const stripCodemode = (msgs: any[]) => msgs.map(([content, s]: any) => [content, s.map(([k, v]: [string, any]) => [k, k === "codemode" && v?.startsWith?.("<codemode>\nTools scripts can call (`await tools.<name>(args)`):\n") ? "<codemode …>" : v])]);
 
 async function turn(agent: Opened, c: any, text = "hello") {
@@ -150,7 +157,7 @@ describe("the system prompt's sections are byte-identical to the pre-registry as
     await turn(full, only);
     mode = "on";
     const rest = (preamble: string, codemode: string) => [["", [["preamble", preamble], ["project_context", projectContext(fullWs)], ["skills", skills(fullWs)], ["cwd", cwd(fullWs)], ["codemode", codemode]]]];
-    expect(stripCodemode(lastSystem(on))).toEqual(rest(`${PRE}\n${CODEMODE_HINT}\n${NET}`, CODEMODE_ON));
+    expect(stripCodemode(lastSystem(on))).toEqual(rest(`${PRE}\n${CODEMODE_HINT}\n${NET}`, await codemodeOn(on)));
     expect(stripCodemode(lastSystem(only))).toEqual(rest(`${PRE}\nAll tool use goes through codemode. ${CODEMODE_HINT}\n${NET}`, "<codemode …>"));
   });
 
@@ -170,7 +177,7 @@ describe("the system prompt's sections are byte-identical to the pre-registry as
       ["schedules", SCHEDULES],
       ["skills", skills(fullWs)],
       ["cwd", cwd(fullWs)],
-      ["codemode", CODEMODE_ON],
+      ["codemode", await codemodeOn(c)],
       ["instructions", INSTRUCTIONS],
     ]]]);
   });
