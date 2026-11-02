@@ -269,15 +269,27 @@ describe("over HTTP", () => {
     expect([out.includes(OUR_PIDNS), out.includes("piayn-sandbox")]).toEqual([false, true]);
     const [w] = await runTools(c, sid, `STUB_TOOL:write ${JSON.stringify({ path: join(outside, "z.txt"), content: "no" })}`);
     expect([w.status, existsSync(join(outside, "z.txt"))]).toEqual(["error", false]);
+    // (Stage 4.7d) a project added while the switch is off is not set off
+    mkdirSync(join(outside, "while-off"), { recursive: true });
+    const added = await c.post("/api/projects", { path: join(outside, "while-off") });
+    expect([added.status, added.j.sandbox]).toEqual([201, { set: false, active: false, reason: "switch_off" }]);
+    expect((await c.post(`/api/projects/${added.j.id}/remove`, {})).status).toBe(200);
     expect((await c.post("/api/extensions", { id: "host-projects", on: true })).status).toBe(200);
     expect(await bash("readlink /proc/self/ns/pid")).toContain(OUR_PIDNS);
   });
 
-  test("a sandboxed project inside it (or holding it): this project runs sandboxed and may not be turned off (host_overlap)", async () => {
+  test("a project added while the switch is on starts without a sandbox (stored, logged); one inside it turned back on: this project runs sandboxed (host_overlap)", async () => {
     mkdirSync(join(ws(), "sub"), { recursive: true });
     const added = await c.post("/api/projects", { path: join(ws(), "sub") });
-    expect(added.status).toBe(201);
+    // (Stage 4.7d, D221) set off at once; both run on the host (no sandboxed project overlaps either)
+    expect([added.status, added.j.sandbox]).toEqual([201, { set: true, active: true }]);
+    const stored = JSON.parse(readFileSync(join(home, "data", "projects.json"), "utf8")).projects.find((x: any) => x.id === added.j.id);
+    expect(Number.isSafeInteger(stored.sandboxOff) && stored.sandboxOff > 0).toBe(true);
+    expect(srv.log()).toMatch(new RegExp(`project ${added.j.id} added without the sandbox .*from 127\\.0\\.0\\.1`));
+    expect((await row()).sandbox).toEqual({ set: true, active: true });
     try {
+      const on = await c.post(`/api/projects/${added.j.id}/sandbox`, { sandbox: true });
+      expect([on.status, on.j.sandbox]).toEqual([200, { set: false, active: false }]); // (it could be turned off again)
       expect((await row()).sandbox).toEqual({ set: true, active: false, reason: "overlap", project: "sub" });
       expect(await bash("hostname")).toContain("piayn-sandbox");
       const r = await sandboxOff({ sandbox: false, path: ws() });

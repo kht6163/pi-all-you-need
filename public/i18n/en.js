@@ -1021,7 +1021,7 @@
     // ---- host-mode
     // projects without a sandbox (Stage 4.7c, D220): the host-projects switch, Settings > Projects' sandbox line and its dialog
     "ext.host-projects.title": "Projects without a sandbox",
-    "ext.host-projects.desc": "Lets you turn off the sandbox of a project you pick in Settings > Projects. That project's bash, file tools, background tasks, !commands and language servers then run directly on this machine as the account running the server: they reach your real HOME (~/.ssh, git and gh sign-ins), the network and paths outside the project. With --auth off, anyone who can reach this server (tailnet peers, local processes on this machine) can run commands on this machine through such a project. Off: every project runs in its sandbox (their settings are kept).",
+    "ext.host-projects.desc": "While it is on, a local project you add starts without a sandbox, and Settings > Projects turns each project's sandbox off or back on (the projects you had before keep their own setting). A project without a sandbox runs its bash, file tools, background tasks, !commands and language servers directly on this machine as the account running the server: they reach your real HOME (~/.ssh, git and gh sign-ins), the network and paths outside the project. With --auth off, anyone who can reach this server (tailnet peers, local processes on this machine) can run commands on this machine through such a project. Off: every project runs in its sandbox (their settings are kept).",
     "hm.line.sandbox": "Runs in the sandbox",
     "hm.line.host": "Sandbox off: runs directly on this machine",
     "hm.line.switchOff": "Set to run without the sandbox; sandboxed for now (off in Settings > Extensions)",

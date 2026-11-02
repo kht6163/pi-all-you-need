@@ -12,7 +12,7 @@ function hmProjectRow(p, txt, acts) {
   const line = p && !p.host ? hostModeLine(p.sandbox) : null;
   if (!line) return;
   const n = el("span", `sp-sandbox ${line.tone}`, t(line.key, line.params));
-  if (line.tone !== "ok") n.prepend(icon(line.tone === "host" ? "terminal" : "triangle-alert"));
+  if (line.tone !== "ok") n.prepend(icon(line.tone === "host" ? "shield-off" : "triangle-alert"));
   txt.append(n);
   const a = hostModeAction(p.sandbox);
   if (!a) return;

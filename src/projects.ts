@@ -10,9 +10,9 @@
 //   default). Read with provider.ts readDefaultModel (a malformed one is dropped); POST /api/projects/:id/model checks
 //   the model before it is stored. An older binary drops it on its next write.
 // - sandboxOff (Stage 4.7c, D220, optional, local projects only): when the owner turned the project's sandbox off (ms);
-//   set only by POST /api/projects/:id/sandbox after a dialog; whether its tools really run on the host is
-//   src/host-mode.ts's decision (the host-projects switch, the $PIAYN_HOME guard). An older binary drops it on its next
-//   write (the project is sandboxed again: the safe side).
+//   set by POST /api/projects/:id/sandbox after a dialog, and by add() for a project added while the host-projects
+//   switch is on (Stage 4.7d, D221); whether its tools really run on the host is src/host-mode.ts's decision (the
+//   switch, the guards). An older binary drops it on its next write (the project is sandboxed again: the safe side).
 // - A project path is ANY existing host folder the server can read and enter (no deny list, user's decision): /, $HOME,
 //   $PIAYN_HOME and its data/, credential folders (~/.ssh, ...), system folders, a folder inside or containing another
 //   project. Only validity is checked: absolute, exists, a directory, readable + searchable (R_OK|X_OK); write access is
@@ -339,7 +339,7 @@ export class ProjectStore {
   }
 
   /** Adds a folder: normalize (any readable folder), duplicate check by realpath (409 project_exists {id}), cap. */
-  add(input: { path?: unknown; name?: unknown; color?: unknown }): Promise<Project> {
+  add(input: { path?: unknown; name?: unknown; color?: unknown; sandboxOff?: boolean }): Promise<Project> {
     return this.exclusive(async () => {
       this.writable();
       const name = input.name === undefined ? "" : normalizeProjectName(input.name);
@@ -351,7 +351,8 @@ export class ProjectStore {
       let id = newId();
       while (this.get(id)) id = newId();
       const now = this.now();
-      const p: Project = { id, path: real, name, color, createdAt: now, lastUsed: now, defaultModel: null };
+      // (sandboxOff: the project starts with its sandbox turned off — Stage 4.7d, the host-projects switch is on)
+      const p: Project = { id, path: real, name, color, createdAt: now, lastUsed: now, defaultModel: null, ...(input.sandboxOff === true ? { sandboxOff: Math.max(1, now) } : {}) };
       this.stored.push(p);
       try { this.save(); } catch (e) { this.stored.pop(); throw e; }
       return { ...p };

@@ -26,7 +26,7 @@ export type ProjectRouteDeps = {
   /** (Stage 3.9e1) the remote projects' pools (released with the project) and the SSH feature's remote side (the picker on a host) */
   backends?: { release(id: string): unknown };
   ssh?: () => Pick<SshRemote, "browse" | "prompt"> | undefined;
-  /** (Stage 4.7c, D220) the host-mode decision: rows show each local project's sandbox, POST .../sandbox changes it */
+  /** (Stage 4.7c, D220) the host-mode decision: rows show each local project's sandbox, POST .../sandbox changes it, a project added while the switch is on starts set off (4.7d) */
   hostModes?: HostModes;
 };
 
@@ -94,8 +94,11 @@ export function registerProjectRoutes({ route, json, log, codedError, agent, dir
         log(`project ${added.id} added: ${b.host}:${added.path}`);
         return json(201, maskDeep(projects.row(added)));
       }
-      const added = await projects.add({ path: b.path, name: b.name, color: b.color });
-      log(`project ${added.id} added: ${added.path}`);
+      // (Stage 4.7d, D221) while the host-projects switch is on, a local project starts with its sandbox off (the owner's
+      // decision: the switch means "the projects I add run on this computer"; Settings > Projects turns one back on)
+      const off = hostModes?.enabled() === true;
+      const added = await projects.add({ path: b.path, name: b.name, color: b.color, sandboxOff: off });
+      log(off ? `project ${added.id} added without the sandbox (host-projects is on): its tools run on this computer as the server's user (${added.path}; from ${peer ?? "?"})` : `project ${added.id} added: ${added.path}`);
       // (Stage 4.7c) a folder that keeps a project set off in its sandbox from now on (it holds piayn's data folder, the
       // HOME of host commands or that project's folder, or lies inside one): what runs on this computer for it now
       // stops too (its pool and commands; they start again sandboxed)

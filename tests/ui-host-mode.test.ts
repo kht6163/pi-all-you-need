@@ -24,6 +24,8 @@ describe("lib.d/host-mode.js", () => {
     // the button: off while not set off; on again once set; none while the switch is off and nothing is set
     expect([{ set: false }, { set: true, active: false }, undefined, { set: false, reason: "overlap" }].map((v) => UI.hostModeAction(v)?.act)).toEqual(["off", "on", "off", "off"]);
     expect([UI.hostModeAction({ set: false, active: false, reason: "switch_off" }), UI.hostModeAction({ set: true, active: false, reason: "switch_off" })?.act]).toEqual([null, "on"]);
+    // (Stage 4.7d) a shield with a slash to turn it off, a shield with a check to turn it on: never the shell's terminal
+    expect([UI.hostModeAction({ set: false })?.icon, UI.hostModeAction({ set: true })?.icon]).toEqual(["shield-off", "shield-check"]);
     const rows = UI.hostModeConfirmRows({ path: "/work/piayn" }, (k: string) => `<${k}>`);
     expect(rows).toEqual([["hm-path", "/work/piayn"], ["", "<hm.confirmWhat>"], ["", "<hm.confirmAuth>"], ["", "<hm.confirmBack>"]]);
     expect(UI.requestErrorText("host_unsafe_project", "x", { project: "home" })).toBe(I18N.t("err.host_unsafe_project", { project: "home" }));
@@ -36,6 +38,8 @@ describe("lib.d/host-mode.js", () => {
       for (const k of ["ext.host-projects.title", "ext.host-projects.desc", "hm.line.host", "hm.confirmTitle", "hm.confirmAuth", "hm.confirmOk", "err.host_unsafe_project"]) expect([l, k, typeof dicts[l]?.[k]]).toEqual([l, k, "string"]);
       expect([l, dicts[l]!["ext.host-projects.desc"]!.includes("--auth off"), dicts[l]!["hm.confirmAuth"]!.includes("--auth off"), dicts[l]!["hm.confirmTitle"]!.includes("{name}")]).toEqual([l, true, true, true]);
     }
+    // (Stage 4.7d) the switch's text says a project added while it is on starts without a sandbox
+    expect([dicts.ko!["ext.host-projects.desc"]!.includes("새로 추가하는 로컬 프로젝트는 샌드박스 없이 시작"), dicts.en!["ext.host-projects.desc"]!.includes("a local project you add starts without a sandbox")]).toEqual([true, true]);
   });
 });
 
@@ -56,5 +60,8 @@ describe("app.d/host-mode.js", () => {
     expect(fnBody(app, "hmProjectRow")).toContain('{ sandbox: true }');
     for (const f of ["hmProjectRow", "hmTurnOff", "hmSet"]) expect([f, /innerHTML|insertAdjacentHTML|outerHTML/.test(fnBody(app, f))]).toEqual([f, false]);
     expect(cssSource()).toContain(".sp-sandbox.host{");
+    // the host line's icon is the same shield with a slash (Stage 4.7d), in the sprite
+    expect(fnBody(app, "hmProjectRow")).toContain('icon(line.tone === "host" ? "shield-off" : "triangle-alert")');
+    expect(require("node:fs").readFileSync(new URL("../public/index.html", import.meta.url), "utf8")).toContain('<symbol id="i-shield-off" viewBox="0 0 24 24">');
   });
 });

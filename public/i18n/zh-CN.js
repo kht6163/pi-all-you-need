@@ -1021,7 +1021,7 @@
     // ---- host-mode
     // projects without a sandbox (Stage 4.7c, D220): the host-projects switch, Settings > Projects' sandbox line and its dialog
     "ext.host-projects.title": "无沙箱项目",
-    "ext.host-projects.desc": "允许在 设置 > 项目 中关闭所选项目的沙箱。该项目的 bash、文件工具、后台任务、!命令和语言服务器将以运行服务器的账户直接在本机运行：可访问真实的 HOME(~/.ssh、git 和 gh 登录)、网络以及项目之外的路径。在 --auth off 下，任何能访问此服务器的人(tailnet 对等方、本机的本地进程)都可以通过这样的项目在本机运行命令。关闭后，所有项目都在沙箱中运行(项目的设置会保留)。",
+    "ext.host-projects.desc": "开启期间，新添加的本地项目不带沙箱启动，并可在 设置 > 项目 中逐个关闭或重新开启项目的沙箱(已有项目保持各自的设置)。无沙箱项目的 bash、文件工具、后台任务、!命令和语言服务器将以运行服务器的账户直接在本机运行：可访问真实的 HOME(~/.ssh、git 和 gh 登录)、网络以及项目之外的路径。在 --auth off 下，任何能访问此服务器的人(tailnet 对等方、本机的本地进程)都可以通过这样的项目在本机运行命令。关闭后，所有项目都在沙箱中运行(项目的设置会保留)。",
     "hm.line.sandbox": "在沙箱中运行",
     "hm.line.host": "沙箱已关闭：直接在本机运行",
     "hm.line.switchOff": "已设为无沙箱，目前在沙箱中运行(在 设置 > 扩展 中已关闭)",

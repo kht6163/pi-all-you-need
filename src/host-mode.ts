@@ -9,8 +9,11 @@
 // src/project-sandbox.ts ProjectSandboxes.get):
 //   1. the switch "host-projects" (Settings > Extensions, default off): off, every project runs sandboxed whatever it is
 //      set to (the setting stays: it applies again once the switch is on);
-//   2. the project's own setting (projects.json sandboxOff, the time it was set), changed only through
-//      POST /api/projects/:id/sandbox after the owner confirms the project's folder in a dialog (src/features/projects.ts).
+//   2. the project's own setting (projects.json sandboxOff, the time it was set), changed through
+//      POST /api/projects/:id/sandbox after the owner confirms the project's folder in a dialog (src/features/projects.ts);
+//      and (Stage 4.7d, D221: the owner's decision) a local project ADDED while the switch is on starts with it set: the
+//      switch means "the projects I add run on this computer" (its description says so; the owner turns one back on
+//      in Settings > Projects). The projects there before keep their own setting.
 // And guards, so a SANDBOXED agent can never reach what a host-mode command runs or reads (it would leave its sandbox
 // through it: a .git/config filter the server's git status runs, a test file the host agent runs, ~/.gitconfig):
 //   - unsafe_project (every project): a local project holds piayn's data folder ($PIAYN_HOME/data: projects.json,
@@ -60,6 +63,8 @@ export function hostToolEnv(home: string, from: Record<string, string | undefine
 }
 
 export type HostModes = {
+  /** The switch now (on: a local project added now starts set off, Stage 4.7d). */
+  enabled(): boolean;
   /** The project's setting and whether it runs on the host now (and, not set, whether it may be set off now). */
   state(p: HostModeProject): HostModeState;
   /** Whether the project's tools run on the host now. */
@@ -126,7 +131,7 @@ export function createHostModes(o: { isEnabled: () => boolean; projects: () => r
     return s?.reason ? { reason: s.reason, ...(s.project ? { project: s.project } : {}) } : undefined;
   };
   // (active: asked on every sandbox the server hands out, so a project not set off answers at once)
-  return { state, active: (p) => typeof p.sandboxOff === "number" && !p.host && decide().all.get(p.id)?.active === true, blockedFor };
+  return { enabled: () => o.isEnabled(), state, active: (p) => typeof p.sandboxOff === "number" && !p.host && decide().all.get(p.id)?.active === true, blockedFor };
 }
 
 /** The UnsafeProject shape (re-exported for the route's error params). */

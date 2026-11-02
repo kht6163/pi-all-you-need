@@ -23,7 +23,7 @@
   function hostModeAction(sb) {
     if (sb && sb.set === true) return { act: "on", label: "hm.turnOn", icon: "shield-check" };
     if (sb && sb.reason === "switch_off") return null;
-    return { act: "off", label: "hm.turnOff", icon: "terminal" };
+    return { act: "off", label: "hm.turnOff", icon: "shield-off" };
   }
   /** The confirmation's lines ([class, text] each) with `t`: the folder, what runs where, the --auth off warning, the way back. */
   function hostModeConfirmRows(p, t) {

@@ -697,8 +697,10 @@ nothing on disk.
 ### Projects without a sandbox
 
 **Host mode** (Stage 4.7c, `src/host-mode.ts`; switch `host-projects`, off by default). With the switch on, settings >
-Projects shows each local project's sandbox and a button to turn it off; a confirmation names the folder (the server
-refuses one for another folder). Such a project's tools run **on this machine as the server's user, with no bwrap**:
+Projects shows each local project's sandbox and a button to turn it off (a shield with a slash) or back on; a
+confirmation names the folder (the server refuses one for another folder). While the switch is on, **a local project
+you add starts without a sandbox** (Stage 4.7d; the projects you had before keep their own setting; turn one back on in
+settings > Projects). Such a project's tools run **on this machine as the server's user, with no bwrap**:
 bash, the file tools (any path, relative ones in the session's folder, `~` your real `HOME`), background tasks,
 `!cmd`, goal checks, language servers and piayn's own git calls in its folder. Their environment is still built, not
 inherited: `PATH`, your real `HOME`, `LANG`, `TERM`, `TZ`, `USER`/`LOGNAME` and, when set, `XDG_RUNTIME_DIR`,
@@ -719,7 +721,8 @@ this one sandboxed (settings > Projects says which). Files other projects' agent
 before a host-mode agent runs them.
 > **WARNING:** with `--auth off`, anyone who can reach the server can run commands on this machine as you through a
 > project without a sandbox. A model that follows bad instructions (a web page, an MCP server's answer) can change
-> anything your account can. Every change of the setting is logged with the peer's address.
+> anything your account can. Every change of the setting, and every project added without a sandbox, is logged with the
+> peer's address.
 
 ### The bash sandbox
 
@@ -1302,7 +1305,7 @@ model request and reaches every open tab at once).
 | `pr-watch` | off | watches a session's GitHub pull requests with a read-only `gh` |
 | `push` | off | server-side GitHub push dialog (`/push`, session menu): previews commits, diffstat and warnings in a sandbox jail and pushes from a server mirror |
 | `pr-comment` | off | the `pr_comment` tool: the agent proposes a comment on the session's PR; only a comment you approve in the confirmation dialog is posted with `gh` |
-| `host-projects` | off | lets you turn off the sandbox of a project you pick (settings > Projects, after a confirmation): its tools then run on this machine as you (see [Projects without a sandbox](#projects-without-a-sandbox)) |
+| `host-projects` | off | a local project you add while it is on starts without a sandbox, and settings > Projects turns a project's sandbox off (after a confirmation) or back on: such a project's tools run on this machine as you (see [Projects without a sandbox](#projects-without-a-sandbox)) |
 | `mcp` | off | MCP servers (stdio on the host after approval in Settings > MCP, or remote Streamable HTTP), globally or per project |
 
 ### Shell commands (`!cmd`)
