@@ -42,16 +42,23 @@ describe("project helpers (lib.js)", () => {
     expect(UI.sessionProject({ projectId: "pabc" })).toBe("pabc");
   });
 
-  test("groupByProject: groups with sessions by newest session, empty ones by lastUsed then createdAt; unknown ids get a stand-in", () => {
+  test("groupByProject: the projects in list order whatever their sessions (Stage 4.7a, D218), sessions newest first; unknown ids get a stand-in after them", () => {
     const P = [proj({ id: "pw", lastUsed: 0, createdAt: 0 }), proj({ id: "pa", lastUsed: 50, createdAt: 5 }), proj({ id: "pb", lastUsed: 10, createdAt: 9 }), proj({ id: "pc", lastUsed: 10, createdAt: 20 }), proj({ id: "pd", lastUsed: 99 })];
     const S = [{ id: "1", projectId: "pw", updatedAt: 100 }, { id: "2", projectId: "pb", updatedAt: 300 }, { id: "3", projectId: "pb", updatedAt: 200 }, { id: "4", projectId: "pgone", updatedAt: 150 }, { id: "5", projectId: "pb", updatedAt: 400 }, { id: "6", projectId: "", updatedAt: 50 }];
+    const order = (s: any[]) => UI.groupByProject(s, P).map((x: any) => x.project.id);
     const g = UI.groupByProject(S, P);
-    expect(g.map((x: any) => x.project.id)).toEqual(["pb", "pgone", "pw", "", "pd", "pa", "pc"]);
-    expect(g[0].sessions.map((s: any) => s.id)).toEqual(["5", "2", "3"]);
-    expect(g[1].project.available).toBe(false);
-    expect(g[3].project).toMatchObject({ available: false, reason: "project_removed" }); // no project: a stand-in too
+    expect(g.map((x: any) => x.project.id)).toEqual(["pw", "pa", "pb", "pc", "pd", "pgone", ""]); // the stand-ins: newest session first
+    expect(g[2].sessions.map((s: any) => s.id)).toEqual(["5", "2", "3"]);
+    expect(g[5].project.available).toBe(false);
+    expect(g[6].project).toMatchObject({ available: false, reason: "project_removed" }); // no project: a stand-in too
     expect(g.some((x: any) => "isDefault" in x.project)).toBe(false);
     expect(g.find((x: any) => x.project.id === "pc").sessions).toEqual([]);
+    // a session deleted or archived (its project's newest, or its last one) or a newer one leaves the projects where they are
+    const listed = ["pw", "pa", "pb", "pc", "pd"];
+    expect(order(S.filter((s) => s.id !== "5")).slice(0, 5)).toEqual(listed);
+    expect(order(S.filter((s) => s.id !== "1")).slice(0, 5)).toEqual(listed);
+    expect(order([...S, { id: "7", projectId: "pd", updatedAt: 999 }]).slice(0, 5)).toEqual(listed);
+    expect(order([])).toEqual(listed);
     expect(UI.groupByProject([], [])).toEqual([]);
   });
 

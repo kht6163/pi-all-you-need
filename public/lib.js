@@ -1395,13 +1395,15 @@
   /** The session's project id ("" for a session that belongs to no project). */
   const sessionProject = (s) => (s && typeof s.projectId === "string" ? s.projectId : "");
   /**
-   * The Projects view: one group per project, [{project, sessions, last}]. Groups with sessions come first, newest
-   * session first (by updatedAt); projects without sessions follow by lastUsed, then createdAt (newest first). A session
-   * whose project is not in the list (removed meanwhile, or a stale list) gets a stand-in group, unavailable.
+   * The Projects view: one group per project, [{project, sessions, last}], in the order of `projects` (the server's list:
+   * the order they were added; Stage 4.7a, D218: a session made, sent to, deleted or archived never moves a project), a
+   * group's sessions newest first (by updatedAt). A session whose project is not in the list (removed meanwhile, or a
+   * stale list) gets a stand-in group, unavailable, after the listed projects (newest session first).
    */
   function groupByProject(sessions, projects) {
     const groups = new Map();
     for (const p of Array.isArray(projects) ? projects : []) if (p && p.id) groups.set(p.id, { project: p, sessions: [], last: 0 });
+    const listed = groups.size;
     for (const s of Array.isArray(sessions) ? sessions : []) {
       const id = sessionProject(s);
       let g = groups.get(id);
@@ -1410,13 +1412,8 @@
       g.last = Math.max(g.last, Number(s.updatedAt) || 0);
     }
     for (const g of groups.values()) g.sessions.sort((a, b) => (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0));
-    const num = (x) => Number(x) || 0;
-    return [...groups.values()].sort((a, b) => {
-      const as = a.sessions.length > 0, bs = b.sessions.length > 0;
-      if (as !== bs) return as ? -1 : 1;
-      if (as) return b.last - a.last;
-      return num(b.project.lastUsed) - num(a.project.lastUsed) || num(b.project.createdAt) - num(a.project.createdAt);
-    });
+    const all = [...groups.values()]; // (a Map keeps insertion order: the listed projects, then the stand-ins)
+    return [...all.slice(0, listed), ...all.slice(listed).sort((a, b) => b.last - a.last)];
   }
   /** The active list is capped at 200 rows on the server: a list this long may be missing older sessions. */
   const SESSION_LIST_MAX = 200;

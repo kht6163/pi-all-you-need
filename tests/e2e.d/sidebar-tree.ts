@@ -12,10 +12,12 @@ export default [
       const { page } = ctx;
       await freshSession(ctx);
       await page.eval(`document.querySelector('.seg-btn[data-side="projects"]').click()`);
-      await page.until(`document.getElementById("sessions").dataset.grouped === "1" && document.querySelector("#sessions .s-row[data-tree]")`, "the Projects view with tree lines");
+      await page.until(`document.getElementById("sessions").dataset.grouped === "1" && document.querySelector("#sessions .s-row.active[data-tree]")`, "the Projects view with tree lines");
       try {
         const m = await page.eval<{ first: string; children: string[]; foldX: number; lineX: number; lineW: number; img: string; sq: string; lastSize: string }>(`(() => {
-          const head = document.querySelector("#sessions .proj-head"), fold = head.querySelector(".proj-fold"), f = fold.getBoundingClientRect();
+          // the open session's project (the projects keep the order they were added in: Stage 4.7a, D218)
+          let head = document.querySelector("#sessions .s-row.active"); while (head && !head.classList.contains("proj-head")) head = head.previousElementSibling;
+          const fold = head.querySelector(".proj-fold"), f = fold.getBoundingClientRect();
           let row = head.nextElementSibling; while (row && !row.classList.contains("s-row")) row = row.nextElementSibling;
           const cs = getComputedStyle(row, "::before"), r = row.getBoundingClientRect();
           let last = row; for (let n = row.nextElementSibling; n && n.classList.contains("s-row"); n = n.nextElementSibling) if (!n.dataset.depth) last = n;
