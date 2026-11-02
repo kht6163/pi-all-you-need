@@ -15,7 +15,7 @@
 //   malformed frames, wrong ids / extra lines / bytes or paths where they do not belong in fs mode) is cut off.
 // Run: bun test tests/ssh-helper.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { SandboxFs } from "../src/sandbox.ts";
 import { encodeFrame, FrameDecoder, FrameError, FROM_HELPER, SyncStripper, TO_HELPER } from "../src/ssh/frames.ts";
@@ -443,6 +443,9 @@ describe("run mode (§6.5)", () => {
     const h = hostOf(main.c.open, BUN, bundle);
     const dir = join(main.home, ".cache", "piayn", "srv-test", "run");
     const params = runParams(root(), ["sleep", `76.${TAG}`], { timeoutMs: 60_000 }, { serverId: "srv-test" });
+    // the earlier runs' helpers have removed their pidfiles (under load one may still be ending: its file would count)
+    const jsons = () => (existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith(".json")) : []);
+    await waitFor(() => jsons().length === 0, 5000, "the earlier runs' pidfiles gone");
     const ch = await h.open({ command: helperCommand("posix", BUN, bundle.sha12, "run"), kind: "long" });
     const running = runStream(ch, params);
     const file = join(dir, `${params.nonce}.json`);
@@ -450,10 +453,12 @@ describe("run mode (§6.5)", () => {
     const rec = JSON.parse(readFileSync(file, "utf8"));
     const stat = readFileSync(`/proc/${rec.pid}/stat`, "utf8");
     expect([rec.pgid, rec.start, statSync(dir).mode & 0o777, statSync(file).mode & 0o777]).toEqual([rec.pid, stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19], 0o700, 0o600]);
-    // the helper dies without its cleanup (SIGKILL): the command and its pidfile stay
-    const helper = pidsOf(`${BUN} .cache/piayn/helper/${bundle.sha12}.mjs run`);
-    expect(helper.length).toBe(1);
-    process.kill(helper[0]!, "SIGKILL");
+    // the helper dies without its cleanup (SIGKILL): the command and its pidfile stay. The helper is the command's
+    // parent (Stage 4.7i: not every process with the helper's command line — another test file's, another checkout's
+    // run with the same bundle has the same one; a pgrep found two now and then and could kill the wrong one)
+    const helper = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[1]);
+    expect(readFileSync(`/proc/${helper}/cmdline`, "utf8").split("\0").filter(Boolean)).toEqual([BUN, `.cache/piayn/helper/${bundle.sha12}.mjs`, "run"]);
+    process.kill(helper, "SIGKILL");
     expect((await rejection(running)).code).toBe("ssh_helper_failed");
     expect([pidsOf(`sleep 76\\.${TAG}`).length, existsSync(file)]).toEqual([1, true]);
     // a live group leader recorded with another start time (a reused pid) is not touched; garbage is removed
