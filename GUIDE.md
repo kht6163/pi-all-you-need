@@ -700,7 +700,8 @@ nothing on disk.
 Projects shows each local project's sandbox and a button to turn it off (a shield with a slash) or back on; a
 confirmation names the folder (the server refuses one for another folder). While the switch is on, **a local project
 you add starts without a sandbox** (Stage 4.7d; the projects you had before keep their own setting; turn one back on in
-settings > Projects). Such a project's tools run **on this machine as the server's user, with no bwrap**:
+settings > Projects) — the folder picker says so before you add one. The topbar's project chip of a session whose
+project runs without a sandbox carries the same shield with a slash. Such a project's tools run **on this machine as the server's user, with no bwrap**:
 bash, the file tools (any path, relative ones in the session's folder, `~` your real `HOME`), background tasks,
 `!cmd`, goal checks, language servers and piayn's own git calls in its folder. Their environment is still built, not
 inherited: `PATH`, your real `HOME`, `LANG`, `TERM`, `TZ`, `USER`/`LOGNAME` and, when set, `XDG_RUNTIME_DIR`,

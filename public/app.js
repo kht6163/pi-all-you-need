@@ -92,6 +92,12 @@ addEventListener("popstate", () => backStack.onPop());
 // - "projectRow" (p, txt, acts): spRow, after it built a project's row: a feature adds a line of its own under the
 //   row's text (txt, its .sp-text) and a button among its actions (acts, .sp-actions; data-act of its own: the list's
 //   click handler leaves unknown ones alone, the focus comes back by it). Host-mode projects: app.d/host-mode.js
+// Stage 4.7g: the topbar's project chip and the folder picker's foot:
+// - "projectChip" (p, chip): syncProjectChip, after it filled the chip (p the project it shows, null while it is
+//   hidden): a feature adds a mark of its own to it and to its label (host mode: no sandbox). app.d/host-mode.js
+// - "pickerFoot" (tg, pk, why): syncPickerFoot, after the selected folder's line: tg the folder Open takes (null: none;
+//   tg.projectId when it is a project already), pk the picker (pk.host: an SSH host's folder), why the line's note
+//   (#pk-sel-why, refilled at every sync): a feature appends a note of its own (host mode: added without a sandbox)
 // The list: one name per line (a new hook takes its own line; JSON: no trailing comma, no comment inside).
 const App = window.PiaynLib.hookRegistry([
   "state",
@@ -119,7 +125,9 @@ const App = window.PiaynLib.hookRegistry([
   "composeText",
   "sessionView",
   "sessionStream",
-  "projectRow"
+  "projectRow",
+  "projectChip",
+  "pickerFoot"
 ]);
 // Log item types (Stage 3.0n; lib.js itemTypeRegistry): makeItem / fillItem build and fill a row through its type's
 // spec, registered next to the feature's code with App.itemType("<type>", { make, fill }) at the top level, on one line.
@@ -1090,7 +1098,7 @@ radioGroup($("side-view"), (b) => setSideView(b.dataset.side));
 function syncProjectChip() {
   const chip = $("proj-chip"), pid = current ? currentProjectId() : newTarget(), p = pid ? projectById(pid) : null;
   chip.hidden = !p;
-  if (!p) return;
+  if (!p) { App.emit("projectChip", null, chip); return; }
   const name = projectLabel(p), down = p.available === false;
   chip.querySelector(".proj-sq").dataset.color = projectColor(p);
   if ($("proj-chip-name").textContent !== name) $("proj-chip-name").textContent = name;
@@ -1098,6 +1106,7 @@ function syncProjectChip() {
   chip.title = `${label} · ${p.display || p.path}`;
   chip.setAttribute("aria-label", label);
   chip.classList.toggle("warn", down);
+  App.emit("projectChip", p, chip); // (Stage 4.7g) a feature's mark (host mode: no sandbox)
 }
 $("proj-chip").onclick = () => {
   const pid = current ? currentProjectId() : newTarget();
@@ -5836,6 +5845,7 @@ function syncPickerFoot() {
   if (proj) sq.dataset.color = projectColor(proj);
   const ok = !!tg;
   $("pk-sel-why").textContent = !tg ? "" : proj ? t("picker.isProject", { name: projectLabel(proj) }) : tg.writable === false ? t("picker.readOnly") : "";
+  App.emit("pickerFoot", tg, p, $("pk-sel-why")); // (Stage 4.7g) a feature's note (host mode: added without a sandbox)
   $("pk-open").disabled = !ok || !!(p && p.busy);
 }
 function pickerSelect(b) {

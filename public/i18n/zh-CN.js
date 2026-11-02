@@ -1037,6 +1037,7 @@
     "hm.cancel": "取消",
     "hm.savedOff": "已关闭“{name}”的沙箱",
     "hm.savedOn": "已重新开启“{name}”的沙箱",
+    "hm.pickerNote": "“无沙箱项目”已开启：此文件夹将不带沙箱添加，其工具直接在本机运行(可在 设置 > 项目 中重新开启沙箱)。",
     "err.host_projects_off": "“无沙箱项目”在 设置 > 扩展 中已关闭。",
     "err.sandbox_confirm": "确认的文件夹不是此项目的文件夹。请刷新列表后重试。",
     "err.bad_sandbox": "请求无效。",

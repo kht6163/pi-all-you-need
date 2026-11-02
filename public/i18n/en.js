@@ -1037,6 +1037,7 @@
     "hm.cancel": "Cancel",
     "hm.savedOff": "Turned off the sandbox of “{name}”",
     "hm.savedOn": "Turned the sandbox of “{name}” back on",
+    "hm.pickerNote": "“Projects without a sandbox” is on: this folder is added without a sandbox, its tools run directly on this machine (Settings > Projects turns it back on).",
     "err.host_projects_off": "“Projects without a sandbox” is off in Settings > Extensions.",
     "err.sandbox_confirm": "The folder you confirmed is not this project's folder. Reload the list and try again.",
     "err.bad_sandbox": "The request is not valid.",

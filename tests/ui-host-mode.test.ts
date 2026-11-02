@@ -60,6 +60,21 @@ describe("app.d/host-mode.js", () => {
     expect(fnBody(app, "hmProjectRow")).toContain('{ sandbox: true }');
     for (const f of ["hmProjectRow", "hmTurnOff", "hmSet"]) expect([f, /innerHTML|insertAdjacentHTML|outerHTML/.test(fnBody(app, f))]).toEqual([f, false]);
     expect(cssSource()).toContain(".sp-sandbox.host{");
+    // (Stage 4.7g) the topbar's project chip and the folder picker's foot: their hooks emitted, the fragment's handlers
+    const chip = fnBody(app, "syncProjectChip");
+    expect(chip.includes('App.emit("projectChip", null, chip); return;')).toBe(true);
+    expect(chip.indexOf('App.emit("projectChip", p, chip);')).toBeGreaterThan(chip.indexOf('chip.classList.toggle("warn", down);')); // after the label
+    const foot = fnBody(app, "syncPickerFoot");
+    expect(foot.indexOf('App.emit("pickerFoot", tg, p, $("pk-sel-why"))')).toBeGreaterThan(foot.indexOf('$("pk-sel-why").textContent ='));
+    expect([app.includes('App.on("projectChip", hmProjectChip, 17);'), app.includes('App.on("pickerFoot", hmPickerFoot, 17);'), app.includes('App.onSse("open", hmStreamOpen, { stream: "both", order: 177 });')]).toEqual([true, true, true]);
+    // the chip's mark only for a project on this computer now (the row's sandbox), the picker's note only for a local
+    // folder that is not a project yet while the switch is on
+    expect(fnBody(app, "hmProjectChip")).toContain('hostModeLine(p.sandbox)?.tone === "host"');
+    // a stream's open asks for the switch, except on Settings > Extensions (that tab's own GET is the one; e2e counts it)
+    expect(fnBody(app, "hmStreamOpen")).toMatch(/if \(page === "settings" && settingsTab === "extensions"\) return;[\s\S]*api\("\/api\/extensions"\)/);
+    expect(fnBody(app, "hmPickerFoot")).toContain("if (hmOn !== true || !tg || tg.projectId || (pk && pk.host)) return;");
+    for (const f of ["hmProjectChip", "hmPickerFoot"]) expect([f, /innerHTML|insertAdjacentHTML|outerHTML/.test(fnBody(app, f))]).toEqual([f, false]);
+    for (const l of I18N_LOCALES) expect([l, typeof dicts[l]?.["hm.pickerNote"]]).toEqual([l, "string"]);
     // the host line's icon is the same shield with a slash (Stage 4.7d), in the sprite
     expect(fnBody(app, "hmProjectRow")).toContain('icon(line.tone === "host" ? "shield-off" : "triangle-alert")');
     expect(require("node:fs").readFileSync(new URL("../public/index.html", import.meta.url), "utf8")).toContain('<symbol id="i-shield-off" viewBox="0 0 24 24">');
