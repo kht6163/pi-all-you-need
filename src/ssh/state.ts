@@ -39,11 +39,14 @@ export class HostStates {
     const s = this.ensure(id, state);
     if (state === "failed") s.failures++;
     if (state === "ready" || state === "off") s.failures = 0;
-    const retryAt = state === "failed" ? this.now() + backoffMs(s.failures) : undefined;
+    // one reading of the clock for both: retryAt - since is exactly the backoff (Stage 4.7f: two readings a
+    // millisecond apart made it 1999 ms now and then)
+    const now = this.now();
+    const retryAt = state === "failed" ? now + backoffMs(s.failures) : undefined;
     const same = s.state === state && s.reason === reason && s.retryAt === retryAt && JSON.stringify(s.params) === JSON.stringify(params);
     if (same) return s;
     s.state = state;
-    s.since = this.now();
+    s.since = now;
     if (reason === undefined) delete s.reason; else s.reason = reason;
     if (retryAt === undefined) delete s.retryAt; else s.retryAt = retryAt;
     if (params === undefined) delete s.params; else s.params = params;

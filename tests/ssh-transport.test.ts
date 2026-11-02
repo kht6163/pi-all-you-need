@@ -14,7 +14,7 @@ import { join } from "node:path";
 import { procStat } from "../src/mcp/procs.ts";
 import { SshHosts } from "../src/ssh/hosts.ts";
 import { pidFile } from "../src/ssh/master.ts";
-import { backoffMs } from "../src/ssh/state.ts";
+import { backoffMs, HostStates } from "../src/ssh/state.ts";
 import { createSshTransport, type SshTransport, type SshTransportOptions } from "../src/ssh/transport.ts";
 import { SSH_ENV, SSH_PATHS, type SshChannel } from "../src/ssh/types.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
@@ -217,6 +217,14 @@ describe("with the fake ssh", () => {
 });
 
 describe("failures (§5.5): classified from ssh's own words; failed ones back off, latched ones wait for the owner", () => {
+  test("a failed state's retryAt is since + the backoff exactly, however the clock moves between readings (Stage 4.7f)", () => {
+    let t = 1_000;
+    const states = new HostStates(() => t++); // a clock that moves at every reading
+    for (let n = 1; n <= 3; n++) {
+      const s = states.set("h", "failed", "unreachable");
+      expect([n, s.retryAt! - s.since]).toEqual([n, backoffMs(n)]);
+    }
+  });
   test("dns / unreachable / timeout / closed: failed with a retryAt that doubles (fake clock); no new master before it", async () => {
     const f = fakeSsh(tmp, { config: "Host devbox\n  HostName 192.0.2.10\n" });
     const b = rig({}, { f, clock: true });
