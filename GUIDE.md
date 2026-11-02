@@ -710,9 +710,9 @@ yours. The network is the host's (loopback included, no proxy). Each command lea
 `data/run/pgids/host/<project id>/`): Stop or a timeout kills its process group; turning the switch or the project's
 setting off, removing the project, a guard below and the next server start kill every process still in its session
 (a background child too); a child that starts a session of its own (`setsid`, a daemon, `systemd-run --user`) is not
-reached. The prompt says the project has no sandbox. Use it for a project whose own tests need what a sandbox cannot
-give (piayn developed inside piayn: Ubuntu's AppArmor `bwrap-userns-restrict` keeps a bwrap from starting inside a
-bwrap, and its worktrees live outside the project). Turning the switch off puts every such project back in its
+reached. The prompt says the project has no sandbox. Use it for a project whose own tools need what a sandbox cannot
+give: tests that start bwrap sandboxes themselves (on Ubuntu, AppArmor's `bwrap-userns-restrict` keeps a bwrap from
+starting inside a bwrap), services on this machine's loopback, your sign-ins. Turning the switch off puts every such project back in its
 sandbox at once (the setting stays); an SSH remote project has no such setting. Guards keep a project sandboxed while a
 sandboxed agent could reach what its host commands run or read (a `.git/config` filter piayn's own `git status` runs,
 a test file, your dotfiles): a project that holds or lies inside `$PIAYN_HOME/data`, or a sandboxed project that holds

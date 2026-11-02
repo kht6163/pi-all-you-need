@@ -2,8 +2,9 @@
 // D133's MCP servers and D159's SSH hosts): the owner turns the sandbox off for one local project, and that project's
 // tools (bash, the file tools, background tasks, "!cmd", goal checks, language servers, the server's own git calls in
 // its folder) run on this computer as the server's user, with the user's real HOME, the host's network and every path
-// the user can reach. Why: piayn developed inside piayn cannot run its own tests in a sandbox here (Ubuntu's AppArmor
-// bwrap-userns-restrict profile keeps a bwrap from starting inside a bwrap), and its worktrees live outside the project.
+// the user can reach. Why: a project whose own tools need what a sandbox cannot give — e.g. tests that start bwrap
+// sandboxes themselves (Ubuntu's AppArmor bwrap-userns-restrict profile keeps a bwrap from starting inside a bwrap),
+// services on the host's loopback, the user's sign-ins.
 //
 // Two gates, both needed (the effective mode is decided again for every sandbox the server hands out:
 // src/project-sandbox.ts ProjectSandboxes.get):
