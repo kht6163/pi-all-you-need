@@ -579,7 +579,7 @@ function childPids(pid: number): number[] {
  * written by the agent: nothing in them may run a program the server did not ask for, or wait for input.
  * - core.fsmonitor=false: no fsmonitor hook program; core.hooksPath=/dev/null: no hooks (pre-commit, post-checkout...).
  * - --no-pager: never a pager. GIT_TERMINAL_PROMPT=0 and stdin at /dev/null: never a credential prompt.
- * - GIT_CONFIG_NOSYSTEM=1: no /etc/gitconfig (the global one is the project's scratch HOME, never the host's).
+ * - GIT_CONFIG_NOSYSTEM=1: no /etc/gitconfig; on this computer no global config either (gitSafeEnv below).
  * - GIT_OPTIONAL_LOCKS=0: a read (status) does not take index.lock, so it never races the agent's own git.
  * - GIT_LITERAL_PATHSPECS=1: pathspecs are plain paths (they may come from the browser): no globs, no ":(...)" magic.
  * Not set here: --no-ext-diff / --no-textconv; a caller of diff, log -p, show or blame passes them. Network: none,
@@ -598,8 +598,23 @@ export const GIT_SAFE_ARGS: readonly string[] = [
   "--no-pager",
 ];
 export const GIT_SAFE_ENV: Record<string, string> = { GIT_TERMINAL_PROMPT: "0", GIT_CONFIG_NOSYSTEM: "1", GIT_OPTIONAL_LOCKS: "0", GIT_LITERAL_PATHSPECS: "1" };
+/**
+ * A local project's (Stage 4.7h, D220's remainder): GIT_CONFIG_GLOBAL=/dev/null, so the server's git reads no global
+ * config (~/.gitconfig nor ~/.config/git/config). In the sandbox that is the project's scratch HOME, the agent's to
+ * write like .git/config; a host-mode project's git has the user's real HOME, and a program its global config names (a
+ * filter or merge driver: git starts one when it reads a changed file for diff, stash or worktree add) would run on
+ * this computer whenever the server looks — written there by the user's tools, or by a sandboxed project inside
+ * ~/.config. The agent's own git (its bash) keeps the user's config; the global attributes and ignore files are still
+ * read (they name no program: drivers come from config). Not on an SSH host: the account's config is its own there
+ * (safe.directory on a shared machine) and nothing crosses a boundary (D159).
+ */
+export const GIT_LOCAL_ENV: Record<string, string> = { GIT_CONFIG_GLOBAL: "/dev/null" };
+/** GIT_SAFE_ENV, with GIT_LOCAL_ENV unless the backend is an SSH host's: the environment of every git the server runs. */
+export function gitSafeEnv(b: { kind?: ProjectBackend["kind"] }): Record<string, string> {
+  return b.kind === "ssh" ? GIT_SAFE_ENV : { ...GIT_SAFE_ENV, ...GIT_LOCAL_ENV };
+}
 
 /** git <GIT_SAFE_ARGS> <args> in the project's folder (its backend's run()), in cwd (inside the project; default the root). */
-export function git(b: Pick<ProjectBackend, "run">, cwd: string | undefined, args: readonly string[], opts: Omit<RunOptions, "cwd"> = {}): Promise<RunResult> {
-  return b.run(["git", ...GIT_SAFE_ARGS, ...args], { ...opts, cwd, env: { ...GIT_SAFE_ENV, ...(opts.env ?? {}) } });
+export function git(b: Pick<ProjectBackend, "run"> & { kind?: ProjectBackend["kind"] }, cwd: string | undefined, args: readonly string[], opts: Omit<RunOptions, "cwd"> = {}): Promise<RunResult> {
+  return b.run(["git", ...GIT_SAFE_ARGS, ...args], { ...opts, cwd, env: { ...gitSafeEnv(b), ...(opts.env ?? {}) } });
 }

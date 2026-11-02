@@ -1,18 +1,19 @@
 // Host-mode projects (Stage 4.7c, D220, src/host-mode.ts): a project whose sandbox the owner turned off runs its tools
 // on this computer. In-process: the decision (switch, setting, the $PIAYN_HOME guard), the host environment, a
 // ProjectSandboxes entry in host mode (run(), its process-group kill, spawnLong, the file helper and unconfined paths,
-// the mode switching back), and the sandboxed default unchanged. Over HTTP (one stub server): POST
+// the mode switching back, the server's git without the user's global config — Stage 4.7h), and the sandboxed default
+// unchanged. Over HTTP (one stub server): POST
 // /api/projects/:id/sandbox (switch, confirmation, remote, guard), the rows, the agent's bash and file tools, the
 // preamble, the switch as a kill switch. HOME of host-mode commands is always a temporary folder (PIAYN_HOST_HOME /
 // hostHome): no test runs anything with the developer's real HOME.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, runTools } from "./helpers/http.ts";
 import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
 import { createHostModes, HOST_PATH, hostToolEnv } from "../src/host-mode.ts";
-import { ProjectSandboxes } from "../src/project-sandbox.ts";
+import { git, gitSafeEnv, ProjectSandboxes } from "../src/project-sandbox.ts";
 import { ProjectStore } from "../src/projects.ts";
 import { buildFsHelper, createConfinedEnv, hostPidDir, hostShellScript, reapProcessGroups } from "../src/sandbox.ts";
 
@@ -194,6 +195,47 @@ describe("ProjectSandboxes in host mode", () => {
     writeFileSync(sh, hostShellScript(run, pgids, hostToolEnv(weird), "pweird00001"), { mode: 0o700 });
     const r = Bun.spawnSync([sh, "-c", 'printf %s "$HOME"'], { cwd: proj }); // (not detached: the script makes its own session)
     expect([r.exitCode, r.stdout.toString(), existsSync(join(proj, "PWNED")), existsSync(join(root, "PWNED"))]).toEqual([0, weird, false, false]);
+  });
+
+  test("the server's git reads no global config on this computer (Stage 4.7h): a driver in ~/.gitconfig or ~/.config/git/config runs for the agent's git, never for git(); an SSH host's git keeps its own", async () => {
+    const sb = sbs.get(p);
+    const repo = join(proj, "gitrepo"), xdg = join(hostHome, ".config", "git"), marks = [join(root, "drv-home"), join(root, "drv-xdg")];
+    const plain = (args: string[]) => {
+      const r = Bun.spawnSync(["git", ...args], { cwd: repo, env: { PATH: HOST_PATH, HOME: repo, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com" } });
+      if (r.exitCode !== 0) throw new Error(`git ${args[0]}: ${r.stderr}`);
+    };
+    mkdirSync(repo, { recursive: true });
+    mkdirSync(xdg, { recursive: true });
+    try {
+      plain(["init", "-q"]);
+      writeFileSync(join(repo, ".gitattributes"), "a.txt filter=pa\nb.txt filter=pb\n");
+      for (const f of ["a.txt", "b.txt"]) writeFileSync(join(repo, f), "one\n");
+      plain(["add", "-A"]);
+      plain(["commit", "-q", "-m", "one"]);
+      for (const f of ["a.txt", "b.txt"]) writeFileSync(join(repo, f), "one\ntwo\n");
+      // the user's global config, both places git reads it: a clean filter that leaves a mark when it runs
+      const filter = (name: string, mark: string) => `[filter "${name}"]\n\tclean = "touch '${mark}'; cat"\n`;
+      writeFileSync(join(hostHome, ".gitconfig"), filter("pa", marks[0]));
+      writeFileSync(join(xdg, "config"), filter("pb", marks[1]));
+      // the server's git: the diff reads both changed files (changes.ts numstat), sees no driver, runs nothing
+      const d = await git(sb, repo, ["diff", "--numstat", "--no-ext-diff", "--no-textconv"]);
+      expect([d.code, d.stdout.trim().split("\n").map((l) => l.split("\t").slice(0, 2).join(" ") + " " + l.split("\t")[2])]).toEqual([0, ["1 0 a.txt", "1 0 b.txt"]]);
+      expect((await git(sb, repo, ["config", "--get-regexp", "^filter\\."])).code).toBe(1); // (no such key: none read)
+      expect(marks.map(existsSync)).toEqual([false, false]);
+      // the agent's own git (its bash, the user's HOME): the user's config as it is — both drivers run
+      expect((await sb.run(["bash", "-c", "git diff --numstat >/dev/null"], { cwd: repo })).code).toBe(0);
+      expect(marks.map(existsSync)).toEqual([true, true]);
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+      rmSync(join(hostHome, ".gitconfig"), { force: true });
+      rmSync(join(hostHome, ".config"), { recursive: true, force: true });
+    }
+    // the environment by backend: every local git has it (the sandbox's too: the agent's scratch HOME), an SSH host's not
+    const seen: Record<string, string | undefined>[] = [];
+    const fake = (kind?: "local" | "ssh") => ({ ...(kind ? { kind } : {}), run: async (_a: readonly string[], o?: { env?: Record<string, string> }) => { seen.push(o?.env ?? {}); return { code: 0, stdout: "", stderr: "", truncated: false, timedOut: false }; } });
+    for (const k of ["local", "ssh", undefined] as const) await git(fake(k), undefined, ["status"], { env: { X: "1" } });
+    expect(seen.map((e) => [e.GIT_CONFIG_GLOBAL ?? null, e.GIT_CONFIG_NOSYSTEM, e.X])).toEqual([["/dev/null", "1", "1"], [null, "1", "1"], ["/dev/null", "1", "1"]]);
+    expect([gitSafeEnv({ kind: "local" }).GIT_CONFIG_GLOBAL, gitSafeEnv({ kind: "ssh" }).GIT_CONFIG_GLOBAL]).toEqual(["/dev/null", undefined]);
   });
 
   test("the mode changes: the entry is replaced (a long process of the old mode stops) and commands run sandboxed again", async () => {

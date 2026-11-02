@@ -15,7 +15,7 @@
 import { dirname, isAbsolute, relative, resolve } from "node:path";
 import { maskAll } from "./mask.ts";
 import type { ProjectBackend } from "./backend.ts";
-import { git, GIT_SAFE_ARGS, GIT_SAFE_ENV, type RunResult } from "./project-sandbox.ts";
+import { git, GIT_SAFE_ARGS, gitSafeEnv, type RunResult } from "./project-sandbox.ts";
 
 /** How git sees a change: M modified, A added (in the index, not in HEAD), D deleted, R renamed / copied, ?? untracked. */
 export type ChangeStatus = "M" | "A" | "D" | "R" | "??";
@@ -177,7 +177,7 @@ async function countNew(o: ChangesTarget, paths: string[]): Promise<Map<string, 
     'git "${a[@]}" diff --no-index --numstat -z ' + DIFF_FLAGS.join(" ") + ' -- /dev/null "$f"; done; exit 0';
   try {
     const r = await o.sb.run(["/bin/bash", "-c", script, "piayn-count", ...GIT_SAFE_ARGS, "--", ...paths],
-      { cwd: o.cwd ?? o.root, env: { ...GIT_SAFE_ENV, ...ceiling(o) }, timeoutMs: GIT_MS, maxBytes: LIST_BYTES });
+      { cwd: o.cwd ?? o.root, env: { ...gitSafeEnv(o.sb), ...ceiling(o) }, timeoutMs: GIT_MS, maxBytes: LIST_BYTES });
     return parseNumstat(records(r));
   } catch { return new Map(); }
 }

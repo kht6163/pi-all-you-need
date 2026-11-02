@@ -703,7 +703,9 @@ you add starts without a sandbox** (Stage 4.7d; the projects you had before keep
 settings > Projects) — the folder picker says so before you add one. The topbar's project chip of a session whose
 project runs without a sandbox carries the same shield with a slash. Such a project's tools run **on this machine as the server's user, with no bwrap**:
 bash, the file tools (any path, relative ones in the session's folder, `~` your real `HOME`), background tasks,
-`!cmd`, goal checks, language servers and piayn's own git calls in its folder. Their environment is still built, not
+`!cmd`, goal checks, language servers and piayn's own git calls in its folder (Stage 4.7h: piayn's own git — the
+changes panel, files, branches, worktrees — reads no global git config, `~/.gitconfig` nor `~/.config/git/config`,
+so no filter or merge driver set there runs when piayn looks; the agent's own git keeps your config). Their environment is still built, not
 inherited: `PATH`, your real `HOME`, `LANG`, `TERM`, `TZ`, `USER`/`LOGNAME` and, when set, `XDG_RUNTIME_DIR`,
 `DBUS_SESSION_BUS_ADDRESS` and `SSH_AUTH_SOCK` (so git, `gh` and ssh use your sign-ins); none of the server's other
 variables (provider keys, `PIAYN_*`) — though such an agent can read piayn's own files and keys like anything else of

@@ -13,7 +13,7 @@
 import { join } from "node:path";
 import type { ProjectBackend } from "./backend.ts";
 import { POSIX_PATHS, type PathFlavor } from "./path-flavor.ts";
-import { git, GIT_SAFE_ARGS, GIT_SAFE_ENV } from "./project-sandbox.ts";
+import { git, GIT_SAFE_ARGS, gitSafeEnv } from "./project-sandbox.ts";
 import { maskAll } from "./mask.ts";
 
 export type Worktree = {
@@ -98,7 +98,7 @@ async function copyNewFiles(sb: ProjectBackend, from: string, into: string, max 
     '[ -f "$f" ] && [ ! -L "$f" ] || continue; size=$(stat -c %s -- "$f") || continue; ' +
     'if [ $((total + size)) -gt "$max" ]; then printf "%s\\0" "$f"; continue; fi; ' +
     'case "$f" in */*) mkdir -p -- "$dst/${f%/*}" || exit 1;; esac; cp -p -- "$f" "$dst/$f" || exit 1; total=$((total + size)); done';
-  const r = await sb.run(["/bin/bash", "-c", script, "piayn-copy", into, String(max), ...GIT_SAFE_ARGS], { cwd: from, env: GIT_SAFE_ENV, timeoutMs: SLOW_MS });
+  const r = await sb.run(["/bin/bash", "-c", script, "piayn-copy", into, String(max), ...GIT_SAFE_ARGS], { cwd: from, env: gitSafeEnv(sb), timeoutMs: SLOW_MS });
   if (r.code !== 0) throw new Error(`could not copy the new files: ${why(r)}`);
   return r.stdout.split("\0").filter(Boolean);
 }
