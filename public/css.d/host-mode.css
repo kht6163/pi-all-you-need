@@ -1,0 +1,8 @@
+/* Host-mode projects (Stage 4.7c, D220; public/app.d/host-mode.js): a project row's sandbox line and button, and the
+   folder in the confirmation */
+.sp-sandbox{ display:inline-flex; align-items:center; gap:6px; font-size:12.5px; color:var(--fg-muted); overflow-wrap:anywhere; }
+.sp-sandbox .i{ width:14px; height:14px; flex:none; }
+.sp-sandbox.host{ color:var(--danger); font-weight:600; }
+.sp-sandbox.warn{ color:var(--warning); }
+.sp-sbx.on{ color:var(--danger); }
+#cf-body .hm-path{ font:12.5px/1.45 var(--font-mono); overflow-wrap:anywhere; }

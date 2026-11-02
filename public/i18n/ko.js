@@ -1040,6 +1040,32 @@
     "note.goal_cut_off": "서버 재시작으로 {command} 검사가 끊겼어요 ({max}번 중 {tries}번째). 다음 답 뒤에 다시 실행해요.",
     "note.goal_output": "출력 보기", // SHORT
 
+    // ---- host-mode
+    // projects without a sandbox (Stage 4.7c, D220): the host-projects switch, Settings > Projects' sandbox line and its dialog
+    "ext.host-projects.title": "샌드박스 없는 프로젝트",
+    "ext.host-projects.desc": "설정 > 프로젝트에서 고른 프로젝트의 샌드박스를 끌 수 있게 해요. 그 프로젝트의 bash, 파일 도구, 백그라운드 작업, !명령, 언어 서버는 이 컴퓨터에서 서버를 실행한 계정으로 바로 돌아요: 실제 HOME(~/.ssh, git·gh 로그인 포함), 네트워크, 프로젝트 밖 경로까지 닿아요. --auth off이면 이 서버에 닿는 누구나(tailnet peer, 이 기기의 로컬 프로세스) 그런 프로젝트로 이 컴퓨터에서 명령을 실행할 수 있어요. 끄면 모든 프로젝트가 샌드박스 안에서 돌아요(프로젝트의 설정은 남아요).",
+    "hm.line.sandbox": "샌드박스 안에서 실행",
+    "hm.line.host": "샌드박스 꺼짐: 이 컴퓨터에서 직접 실행",
+    "hm.line.switchOff": "샌드박스 꺼짐으로 설정됨, 지금은 샌드박스 안에서 실행(설정 > 확장에서 꺼져 있음)",
+    "hm.line.unsafe": "샌드박스 꺼짐으로 설정됨, 지금은 샌드박스 안에서 실행(프로젝트 “{project}”가 piayn 데이터 폴더나 HOME을 담음)",
+    "hm.line.overlap": "샌드박스 꺼짐으로 설정됨, 지금은 샌드박스 안에서 실행(샌드박스 프로젝트 “{project}”와 폴더가 겹침)",
+    "hm.turnOff": "샌드박스 끄기",
+    "hm.turnOn": "샌드박스 켜기",
+    "hm.confirmTitle": "“{name}”의 샌드박스를 끌까요?",
+    "hm.confirmWhat": "이 프로젝트의 bash, 파일 도구, 백그라운드 작업, !명령, 언어 서버가 이 컴퓨터에서 서버를 실행한 계정으로 바로 돌아요. 실제 HOME(~/.ssh, git·gh 로그인), piayn 자신의 키 파일, 네트워크, 프로젝트 밖 경로까지 닿아요. 모델이 잘못된 지시를 따르면 이 컴퓨터의 무엇이든 바꿀 수 있어요.",
+    "hm.confirmAuth": "--auth off이면 이 서버에 닿는 누구나 이 프로젝트로 이 컴퓨터에서 명령을 실행할 수 있어요.",
+    "hm.confirmBack": "언제든 여기서 다시 켤 수 있어요. 설정 > 확장의 ‘샌드박스 없는 프로젝트’를 끄면 모든 프로젝트가 바로 샌드박스로 돌아가요.",
+    "hm.confirmOk": "샌드박스 끄기",
+    "hm.cancel": "취소",
+    "hm.savedOff": "“{name}”의 샌드박스를 껐어요",
+    "hm.savedOn": "“{name}”의 샌드박스를 다시 켰어요",
+    "err.host_projects_off": "설정 > 확장에서 ‘샌드박스 없는 프로젝트’가 꺼져 있어요.",
+    "err.sandbox_confirm": "확인한 폴더가 이 프로젝트의 폴더와 달라요. 목록을 새로 고친 뒤 다시 해 주세요.",
+    "err.bad_sandbox": "요청이 올바르지 않아요.",
+    "err.host_unsafe_project": "프로젝트 “{project}”가 piayn의 데이터 폴더($PIAYN_HOME/data)나 샌드박스 없는 명령이 쓰는 HOME을 담고 있어서(또는 데이터 폴더 안에 있어서) 어떤 프로젝트도 샌드박스를 끌 수 없어요. 그 프로젝트를 목록에서 빼 주세요(폴더는 지워지지 않아요).",
+    "err.host_overlap": "샌드박스 안에서 도는 프로젝트 “{project}”가 이 프로젝트의 폴더를 담고 있거나 그 안에 있어서 샌드박스를 끌 수 없어요. 그 프로젝트를 목록에서 빼거나 그 프로젝트도 샌드박스를 끄세요.",
+    "err.host_remote_project": "SSH 원격 프로젝트에는 이 컴퓨터의 샌드박스가 없어요.",
+
     // ---- language
     "lang.name": "한국어",
     "lang.label": "언어",

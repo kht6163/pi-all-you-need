@@ -3,8 +3,9 @@
  * unchanged; registered by registerProjectRoutes with src/server.ts route (global route table, src/features/route.ts).
  */
 import { checkModelChoice, countByProject, type Agent } from "../agent.ts";
+import type { HostModes } from "../host-mode.ts";
 import { maskDeep } from "../mask.ts";
-import { browseDirs, makeDir, PROJECT_COLORS, PROJECT_ID, ProjectError, type ProjectRow, type ProjectStore } from "../projects.ts";
+import { browseDirs, makeDir, PROJECT_COLORS, PROJECT_ID, ProjectError, type Project, type ProjectRow, type ProjectStore } from "../projects.ts";
 import { commandRows, type createCommandSources } from "../prompts.ts";
 import { ProviderError } from "../provider.ts";
 import type { ProviderDirectory } from "../registry.ts";
@@ -25,6 +26,8 @@ export type ProjectRouteDeps = {
   /** (Stage 3.9e1) the remote projects' pools (released with the project) and the SSH feature's remote side (the picker on a host) */
   backends?: { release(id: string): unknown };
   ssh?: () => Pick<SshRemote, "browse" | "prompt"> | undefined;
+  /** (Stage 4.7c, D220) the host-mode decision: rows show each local project's sandbox, POST .../sandbox changes it */
+  hostModes?: HostModes;
 };
 
 const str = (v: unknown): v is string => typeof v === "string" && v.length <= 4096 && !v.includes("\0");
@@ -44,7 +47,7 @@ export function remoteBrowseResult(v: any, byPath: ReadonlyMap<string, string>, 
   return { path: v.path, display: v.display, parent: v.parent, home: v.home, writable: v.writable === true, ...(pid ? { projectId: pid } : {}), dirs, ...(v.truncated === true ? { truncated: true as const } : {}), host };
 }
 
-export function registerProjectRoutes({ route, json, log, codedError, agent, directory, projects, commands, refState, purgeSessions, uploadsCache, sandboxes, backends, ssh }: ProjectRouteDeps): void {
+export function registerProjectRoutes({ route, json, log, codedError, agent, directory, projects, commands, refState, purgeSessions, uploadsCache, sandboxes, backends, ssh, hostModes }: ProjectRouteDeps): void {
   /** The SSH feature's remote side for a request naming a host (none: SSH is off). */
   const remoteFor = (host: unknown) => {
     if (typeof host !== "string" || !/^h[a-z0-9]{10}$/.test(host)) throw new SshError("no_such_host", "no such host");
@@ -59,7 +62,12 @@ export function registerProjectRoutes({ route, json, log, codedError, agent, dir
    * model_unavailable: the registry does not know it, so its sessions follow the global default, agent.ts projectRef).
    */
   const withModelState = async (row: ProjectRow): Promise<ProjectRow & { defaultModelState?: string }> => row.defaultModel ? { ...row, defaultModelState: await refState(row.defaultModel) } : row;
-  async function projectRoutes({ req, url, smallJson }: RouteContext): Promise<Response> {
+  /** A project's row with its sandbox state (Stage 4.7c: a local project's; a remote one has none here). */
+  const rowOf = (x: Project, sessions?: { active: number; archived: number }): ProjectRow => {
+    const row = projects.row(x, sessions);
+    return x.host || !hostModes ? row : { ...row, sandbox: hostModes.state(x) };
+  };
+  async function projectRoutes({ req, url, smallJson, peer }: RouteContext): Promise<Response> {
     const p = url.pathname, method = req.method;
     const body = async (max: number) => {
       const r = await smallJson(max);
@@ -71,7 +79,7 @@ export function registerProjectRoutes({ route, json, log, codedError, agent, dir
         await projects.freshen(); // (Stage 3.9o: a remote row whose folder came back is listed available)
         const withCounts = url.searchParams.get("counts") === "1";
         const counts = withCounts ? await sessionCounts() : undefined;
-        const rows = await Promise.all(projects.listAll().map((x) => withModelState(projects.row(x, counts ? (counts.counts.get(x.id) ?? { active: 0, archived: 0 }) : undefined))));
+        const rows = await Promise.all(projects.listAll().map((x) => withModelState(rowOf(x, counts ? (counts.counts.get(x.id) ?? { active: 0, archived: 0 }) : undefined))));
         return json(200, maskDeep({ projects: rows, colors: PROJECT_COLORS, unreadable: projects.unreadable, ...(counts ? { countsComplete: counts.complete } : {}) }));
       }
       if (method !== "POST") return json(405, { error: "method not allowed" });
@@ -88,7 +96,11 @@ export function registerProjectRoutes({ route, json, log, codedError, agent, dir
       }
       const added = await projects.add({ path: b.path, name: b.name, color: b.color });
       log(`project ${added.id} added: ${added.path}`);
-      return json(201, maskDeep(projects.row(added)));
+      // (Stage 4.7c) a folder that keeps a project set off in its sandbox from now on (it holds piayn's data folder, the
+      // HOME of host commands or that project's folder, or lies inside one): what runs on this computer for it now
+      // stops too (its pool and commands; they start again sandboxed)
+      if (hostModes) for (const x of projects.list()) if (x.sandboxOff && !hostModes.active(x)) sandboxes.release(x.id);
+      return json(201, maskDeep(rowOf(added)));
     }
     // A project's prompt templates and skills (Stage 2.5e, prompts.ts), for the slash popup before a session exists (a
     // first message in the project): those of its root, as GET /api/sessions/:id/commands has them (display-masked).
@@ -101,7 +113,7 @@ export function registerProjectRoutes({ route, json, log, codedError, agent, dir
       const r = proj.host ? ssh?.() : undefined;
       return json(200, maskDeep({ commands: commandRows(proj.host ? (r ? await r.prompt(proj).commands(proj.path, proj.path) : commands.findGlobal()) : commands.find(proj.path, proj.path)) }));
     }
-    const act = /^\/api\/projects\/([^/]+)\/(rename|recolor|model|remove)$/.exec(p);
+    const act = /^\/api\/projects\/([^/]+)\/(rename|recolor|model|sandbox|remove)$/.exec(p);
     if (act) {
       if (!PROJECT_ID.test(act[1])) return json(404, { error: "no such project", code: "no_such_project" });
       if (method !== "POST") return json(405, { error: "method not allowed" });
@@ -109,13 +121,40 @@ export function registerProjectRoutes({ route, json, log, codedError, agent, dir
       if (act[2] === "rename") {
         const { body: b, error } = await body(4096);
         if (error) return error;
-        return json(200, maskDeep(projects.row(projects.rename(id, b.name))));
+        return json(200, maskDeep(rowOf(projects.rename(id, b.name))));
       }
       if (act[2] === "recolor") {
         const { body: b, error } = await body(1024);
         if (error) return error;
         if (!("color" in b)) throw new ProjectError(400, "bad_color", "color is required");
-        return json(200, maskDeep(projects.row(projects.recolor(id, b.color))));
+        return json(200, maskDeep(rowOf(projects.recolor(id, b.color))));
+      }
+      // The project's sandbox (Stage 4.7c, D220, src/host-mode.ts): {sandbox: false, path} turns it off — only while the
+      // host-projects switch is on (409 host_projects_off), for a local project (400 host_remote_project), with `path` the
+      // project's folder as the dialog showed it (400 sandbox_confirm: a confirmation of another folder never applies),
+      // and while no guard of src/host-mode.ts would keep it sandboxed (409 host_unsafe_project {project}: a project
+      // holds or lies inside $PIAYN_HOME/data, or holds the HOME of host commands; 409 host_overlap {project}: a
+      // sandboxed project holds this one or lies inside it); {sandbox: true} turns it on again, always. Applies from the
+      // project's next command (a change stops what runs for it now); logged with the peer's address.
+      if (act[2] === "sandbox") {
+        const { body: b, error } = await body(8192);
+        if (error) return error;
+        const cur = projects.get(id);
+        if (!cur) throw new ProjectError(404, "no_such_project", "no such project");
+        if (typeof b.sandbox !== "boolean") throw new ProjectError(400, "bad_sandbox", "send {sandbox: true} or {sandbox: false, path}");
+        if (cur.host) throw new ProjectError(400, "host_remote_project", "an SSH remote project has no sandbox on this computer");
+        if (!b.sandbox) {
+          if (!hostModes) throw new ProjectError(409, "host_projects_off", "projects without a sandbox are off");
+          if (b.path !== cur.path) throw new ProjectError(400, "sandbox_confirm", "the confirmation is not for this project's folder");
+          const why = hostModes.blockedFor(cur);
+          if (why?.reason === "switch_off") throw new ProjectError(409, "host_projects_off", "projects without a sandbox are off (Settings > Extensions)");
+          if (why?.reason === "unsafe_project") throw new ProjectError(409, "host_unsafe_project", "a project holds piayn's data folder or the HOME of host commands (or lies inside the data folder): no project may run without the sandbox", { project: why.project ?? "?" });
+          if (why) throw new ProjectError(409, "host_overlap", "a sandboxed project holds this project's folder or lies inside it", { project: why.project ?? "?" });
+        }
+        const next = projects.setSandboxOff(id, !b.sandbox);
+        log(b.sandbox ? `project ${id}: sandbox on again (from ${peer ?? "?"})` : `project ${id}: sandbox OFF — its tools run on this computer as the server's user (${next.path}; from ${peer ?? "?"})`);
+        if (!b.sandbox !== !!cur.sandboxOff) sandboxes.release(id); // (its next command starts in the new mode; the pool's commands in flight are killed)
+        return json(200, maskDeep(await withModelState(rowOf(next))));
       }
       // The project's default model (Stage 2.4d): {provider, modelId, thinkingLevel?} checked like a session's own pick
       // (checkModelChoice: model_pinned 409 under --model, unknown_model 400, bad_thinking 400, provider_unconfigured /
@@ -130,7 +169,7 @@ export function registerProjectRoutes({ route, json, log, codedError, agent, dir
           const { ref, thinkingLevel } = await checkModelChoice(agent, { provider: b.provider, modelId: b.modelId, thinkingLevel: b.thinkingLevel }, directory);
           next = { ...ref, ...(typeof b.thinkingLevel === "string" ? { thinkingLevel } : {}) };
         } else if (agent.pinnedRef()) throw new ProviderError("model_pinned", 409, "the model is pinned with --model / PIAYN_MODEL");
-        const row = await withModelState(projects.row(projects.setDefaultModel(id, next)));
+        const row = await withModelState(rowOf(projects.setDefaultModel(id, next)));
         log(`project ${id}: default model ${next ? `${next.provider}/${next.modelId}${next.thinkingLevel ? ` (thinking ${next.thinkingLevel})` : ""}` : "cleared (global default)"}`);
         return json(200, maskDeep(row));
       }

@@ -1,0 +1,318 @@
+// Host-mode projects (Stage 4.7c, D220, src/host-mode.ts): a project whose sandbox the owner turned off runs its tools
+// on this computer. In-process: the decision (switch, setting, the $PIAYN_HOME guard), the host environment, a
+// ProjectSandboxes entry in host mode (run(), its process-group kill, spawnLong, the file helper and unconfined paths,
+// the mode switching back), and the sandboxed default unchanged. Over HTTP (one stub server): POST
+// /api/projects/:id/sandbox (switch, confirmation, remote, guard), the rows, the agent's bash and file tools, the
+// preamble, the switch as a kill switch. HOME of host-mode commands is always a temporary folder (PIAYN_HOST_HOME /
+// hostHome): no test runs anything with the developer's real HOME.
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, writeFileSync } from "node:fs";
+import { basename, join } from "node:path";
+import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { client, runTools } from "./helpers/http.ts";
+import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
+import { createHostModes, HOST_PATH, hostToolEnv } from "../src/host-mode.ts";
+import { ProjectSandboxes } from "../src/project-sandbox.ts";
+import { ProjectStore } from "../src/projects.ts";
+import { buildFsHelper, createConfinedEnv, hostPidDir, hostShellScript, reapProcessGroups } from "../src/sandbox.ts";
+
+cleanEnv();
+const OUR_PIDNS = readlinkSync("/proc/self/ns/pid");
+const until = async (f: () => boolean, ms: number, what: string) => {
+  const end = Date.now() + ms;
+  while (!f()) { if (Date.now() > end) throw new Error(`timed out waiting for ${what}`); await Bun.sleep(15); }
+};
+const alive = (pid: number) => existsSync(`/proc/${pid}`) && !/^\S+ \S+ Z/.test((() => { try { return readFileSync(`/proc/${pid}/stat`, "utf8").replace(/\(.*\)/, "x"); } catch { return "1 x Z"; } })());
+
+describe("the decision and the environment", () => {
+  test("switch, setting, guards: active only with all; remote never; data folder, HOME and overlapping projects keep it sandboxed", () => {
+    let on = false;
+    const list: any[] = [{ id: "pa", path: "/work/a", name: "a", sandboxOff: 5 }, { id: "pb", path: "/work/b", name: "b" }];
+    const m = createHostModes({ isEnabled: () => on, projects: () => list, data: "/srv/piayn/data", home: "/home/u" });
+    expect([m.state(list[0]), m.state(list[1]), m.blockedFor(list[1])]).toEqual([{ set: true, active: false, reason: "switch_off" }, { set: false, active: false, reason: "switch_off" }, { reason: "switch_off" }]);
+    on = true;
+    expect([m.active(list[0]), m.active(list[1]), m.state(list[1]), m.blockedFor(list[1])]).toEqual([true, false, { set: false, active: false }, undefined]);
+    expect(m.active({ id: "pr", path: "/x", name: "", host: "habcdefghij", sandboxOff: 1 })).toBe(false); // an SSH remote project
+    // a local project that holds piayn's data folder, or lies inside it: every project runs sandboxed
+    for (const path of ["/srv", "/srv/piayn/data/run"]) {
+      list.push({ id: "pc", path, name: "c" });
+      expect([m.state(list[0]), m.blockedFor(list[1])]).toEqual([{ set: true, active: false, reason: "unsafe_project", project: "c" }, { reason: "unsafe_project", project: "c" }]);
+      list.pop();
+    }
+    list.push({ id: "pw", path: "/srv/piayn/workspace", name: "ws" }); // elsewhere in $PIAYN_HOME: fine
+    expect(m.active(list[0])).toBe(true);
+    list.pop();
+    // a sandboxed project that holds the HOME of host commands (its dotfiles): every project; one set off itself: fine
+    list.push({ id: "ph", path: "/home", name: "home" });
+    expect(m.state(list[0])).toEqual({ set: true, active: false, reason: "unsafe_project", project: "home" });
+    list[2].sandboxOff = 7;
+    expect([m.active(list[0]), m.active(list[2])]).toEqual([true, true]);
+    list.pop();
+    // a sandboxed project that holds a host-mode project's folder or lies inside it: that project only
+    for (const path of ["/work", "/work/a/sub"]) {
+      list.push({ id: "po", path, name: "o" });
+      expect([m.state(list[0]), m.blockedFor(list[0]), m.state(list[1])]).toEqual([{ set: true, active: false, reason: "overlap", project: "o" }, { reason: "overlap", project: "o" }, { set: false, active: false, ...(path === "/work" ? { reason: "overlap", project: "o" } : {}) }]);
+      list.pop();
+    }
+    // to a fixed point: a project set off that an overlap keeps sandboxed counts as sandboxed for one inside it
+    list.push({ id: "py", path: "/work/a/y", name: "y" }, { id: "pz", path: "/work/a/z", name: "z", sandboxOff: 2 });
+    expect([m.state(list[0]), m.state(list[3])]).toEqual([{ set: true, active: false, reason: "overlap", project: "y" }, { set: true, active: false, reason: "overlap", project: "a" }]);
+  });
+
+  test("hostToolEnv: the PATH, HOME, the session's D-Bus / runtime / ssh agent variables; nothing else of the server's", () => {
+    const env = hostToolEnv("/home/u", { PATH: "/evil", TZ: "UTC", XDG_RUNTIME_DIR: "/run/user/1", DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/1/bus", SSH_AUTH_SOCK: "bad\nvalue", PIAYN_KEY: "k", OPENAI_API_KEY: "s" });
+    expect(env).toMatchObject({ PATH: HOST_PATH, HOME: "/home/u", LANG: "C.UTF-8", TERM: "dumb", TZ: "UTC", XDG_RUNTIME_DIR: "/run/user/1", DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/1/bus" });
+    expect(Object.keys(env).filter((k) => !["PATH", "HOME", "LANG", "TERM", "TZ", "USER", "LOGNAME", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"].includes(k))).toEqual([]);
+  });
+});
+
+describe("the stored setting (projects.json sandboxOff)", () => {
+  const root = tmpHome("hostmode-store");
+  test("only a positive whole number is a setting; set and cleared atomically; an SSH remote project has none (400)", () => {
+    const ws = (n: string) => { const d = join(root, n); mkdirSync(d, { recursive: true }); return realpathSync(d); };
+    const file = join(root, "data", "projects.json"), remoteFile = join(root, "data", "ssh", "projects.json");
+    mkdirSync(join(root, "data", "ssh"), { recursive: true });
+    const row = (id: string, path: string, sandboxOff?: unknown) => ({ id, path, name: "", color: null, createdAt: 1, lastUsed: 1, ...(sandboxOff === undefined ? {} : { sandboxOff }) });
+    writeFileSync(file, JSON.stringify({ v: 1, projects: [row("paaaaaaaaaa", ws("a"), 5), row("pbbbbbbbbbb", ws("b"), "5"), row("pcccccccccc", ws("c"), -1), row("pdddddddddd", ws("d"), 1.5), row("peeeeeeeeee", ws("e"), true)] }));
+    writeFileSync(remoteFile, JSON.stringify({ v: 1, projects: [{ id: "prrrrrrrrrr", host: "habcdefghij", path: "/home/u/p", name: "", color: null, createdAt: 1, lastUsed: 1, sandboxOff: 9 }] }));
+    const s = new ProjectStore({ file, remoteFile });
+    s.load();
+    expect(s.listAll().map((p) => p.sandboxOff ?? null)).toEqual([5, null, null, null, null, null]);
+    s.setSandboxOff("pbbbbbbbbbb", true);
+    const set = s.get("pbbbbbbbbbb")!.sandboxOff!;
+    expect(Number.isSafeInteger(set) && set > 0).toBe(true);
+    s.setSandboxOff("paaaaaaaaaa", false);
+    const stored = JSON.parse(readFileSync(file, "utf8")).projects;
+    expect([stored[0].sandboxOff, stored[1].sandboxOff, "sandboxOff" in stored[2]]).toEqual([undefined, set, false]);
+    expect(() => s.setSandboxOff("prrrrrrrrrr", true)).toThrow("no sandbox on this computer");
+    expect(JSON.parse(readFileSync(remoteFile, "utf8")).projects[0].sandboxOff).toBeUndefined(); // (a remote row never keeps one)
+  });
+});
+
+describe("ProjectSandboxes in host mode", () => {
+  const root = tmpHome("hostmode-sb");
+  const run = join(root, "run"), pgids = join(run, "pgids"), proj = join(root, "proj"), outside = join(root, "outside"), hostHome = join(root, "hosthome");
+  for (const d of [pgids, proj, outside, hostHome]) mkdirSync(d, { recursive: true });
+  const p = { id: "phostmode01", path: realpathSync(proj) };
+  let host = true;
+  let sbs: ProjectSandboxes;
+  beforeAll(async () => {
+    const helperJs = join(run, "fs-helper.js");
+    await buildFsHelper(helperJs);
+    process.env.HOSTMODE_LEAK = "leaked"; // a server variable that must not reach a host-mode command
+    sbs = new ProjectSandboxes({ runDir: run, pgids, helperJs, net: "off", homesDir: join(root, "homes"), hostMode: () => host, hostHome });
+  });
+  afterAll(() => { sbs.stop(); delete process.env.HOSTMODE_LEAK; });
+
+  test("run(): on this computer (our pid namespace), in the folder, the host environment only, HOME the given one", async () => {
+    const sb = sbs.get(p);
+    expect(sb.unsandboxed?.env.HOME).toBe(hostHome);
+    const r = await sb.run(["bash", "-c", 'readlink /proc/self/ns/pid; pwd; echo "HOME=$HOME LEAK=${HOSTMODE_LEAK:-none} PIAYN=$(env | grep -c ^PIAYN_)"; hostname; umask'], { timeoutMs: 10_000 });
+    const [ns, pwd, vars, name, umask] = r.stdout.trim().split("\n");
+    expect([r.code, ns, pwd, vars, name === "piayn-sandbox", umask]).toEqual([0, OUR_PIDNS, p.path, `HOME=${hostHome} LEAK=none PIAYN=0`, false, "0022"]);
+    expect(readFileSync(sb.shellPath, "utf8")).not.toContain("bwrap");
+    expect((await sb.lspHost!()).bundle).not.toStartWith("/run/piayn"); // the packages' own folder: nothing is mounted
+  });
+
+  test("a timeout kills the whole process group, a background child too", async () => {
+    const sb = sbs.get(p);
+    const out = join(proj, "bgpid");
+    const t0 = Date.now();
+    const r = await sb.run(["bash", "-c", `sleep 30 & echo $! > ${out}; wait`], { timeoutMs: 600 });
+    expect([r.timedOut, r.code, Date.now() - t0 < 5000]).toEqual([true, null, true]);
+    const pid = Number(readFileSync(out, "utf8"));
+    await until(() => !alive(pid), 3000, "the background sleep to die");
+    expect(readdirSync(pgids).length).toBeGreaterThan(0); // its shell script's pidfile (the startup reaper's)
+  });
+
+  test("the file helper runs on the host; a host-mode env takes paths outside the root and \"~\", a sandboxed one refuses them", async () => {
+    const sb = sbs.get(p);
+    const env: any = createConfinedEnv(p.path, sb.shellPath, { fs: sb.fs, homePath: sb.homePath, unconfined: true });
+    expect(env.piaynHostMode).toBe(true);
+    const w = await env.writeFile(join(outside, "x.txt"), "outside", {});
+    expect([w.ok, readFileSync(join(outside, "x.txt"), "utf8")]).toEqual([true, "outside"]);
+    writeFileSync(join(hostHome, "h.txt"), "in home");
+    const rh = await env.readTextFile("~/h.txt", {});
+    expect([rh.ok, rh.value]).toEqual([true, "in home"]);
+    const confined: any = createConfinedEnv(p.path, sb.shellPath, { fs: sb.fs, homePath: sb.homePath });
+    expect([(await confined.writeFile(join(outside, "y.txt"), "no", {})).ok, existsSync(join(outside, "y.txt")), confined.piaynHostMode]).toEqual([false, false, false]);
+    // (the tools pass a context last: the env drops it)
+    // the bash tool's own shell (NodeExecutionEnv over the project's script) runs on the host too
+    let seen = "";
+    const ex = await env.exec("readlink /proc/self/ns/pid", { onOutput: (t: string) => { seen += t; } }, { abortSignal: new AbortController().signal });
+    expect([ex.ok, seen.trim()]).toEqual([true, OUR_PIDNS]);
+  });
+
+  test("release() (the kill switch) kills what the project's shell runs on this computer: the agent's bash and its background child", async () => {
+    const sb = sbs.get(p);
+    const env: any = createConfinedEnv(p.path, sb.shellPath, { fs: sb.fs, homePath: sb.homePath, unconfined: true });
+    const out = join(proj, "ks");
+    const pending = env.exec(`sleep 60 > /dev/null 2>&1 & echo $! > ${out}; wait`, {}, { abortSignal: new AbortController().signal });
+    await until(() => existsSync(out) && readFileSync(out, "utf8").trim() !== "", 5000, "the child's pid");
+    const child = Number(readFileSync(out, "utf8"));
+    expect(alive(child)).toBe(true);
+    sbs.release(p.id);
+    await until(() => !alive(child), 3000, "the background child killed");
+    await pending; // (the bash call ends: killed)
+  });
+
+  test("a session whose leader is gone: kept by the periodic prune, killed by the startup reaper; another process's pid is left alone", async () => {
+    const sb = sbs.get(p);
+    const out = join(proj, "orphan");
+    const r = await sb.run(["bash", "-c", `sleep 60 > /dev/null 2>&1 & echo $! > ${out}`]);
+    expect(r.code).toBe(0); // the leader is gone, its child is still in its session
+    const child = Number(readFileSync(out, "utf8"));
+    reapProcessGroups(pgids, true);
+    expect(alive(child)).toBe(true);
+    // a pidfile whose pid now belongs to another process (another start time): nothing is killed
+    const other = Bun.spawn(["sleep", "30"], { detached: true } as any);
+    writeFileSync(join(hostPidDir(pgids, p.id), String(other.pid)), `${other.pid} ${other.pid} 1\n`);
+    const reaped = reapProcessGroups(pgids);
+    expect(reaped.killed).toContain(child);
+    expect(reaped.killed).not.toContain(other.pid);
+    await until(() => !alive(child), 3000, "the orphan killed");
+    expect(alive(other.pid)).toBe(true);
+    other.kill(9);
+  });
+
+  test("spawnLong(): a kill ends its whole group; lspHost() names the packages' own folder", async () => {
+    const sb = sbs.get(p);
+    const out = join(proj, "long");
+    const long = await sb.spawn!(["bash", "-c", `sleep 30 & echo $! > ${out}; wait`]);
+    await until(() => existsSync(out) && readFileSync(out, "utf8").trim() !== "", 5000, "the child's pid");
+    const child = Number(readFileSync(out, "utf8"));
+    long.kill();
+    expect(await long.exited).toBeNull();
+    await until(() => !alive(child), 3000, "the child killed");
+  });
+
+  test("the shell script quotes its environment: a HOME with a quote, spaces and $(...) arrives as it is, nothing runs", () => {
+    const weird = join(root, "we'ird $(touch PWNED) home");
+    mkdirSync(weird, { recursive: true });
+    const sh = join(run, "sh-weird");
+    mkdirSync(hostPidDir(pgids, "pweird00001"), { recursive: true });
+    writeFileSync(sh, hostShellScript(run, pgids, hostToolEnv(weird), "pweird00001"), { mode: 0o700 });
+    const r = Bun.spawnSync([sh, "-c", 'printf %s "$HOME"'], { cwd: proj }); // (not detached: the script makes its own session)
+    expect([r.exitCode, r.stdout.toString(), existsSync(join(proj, "PWNED")), existsSync(join(root, "PWNED"))]).toEqual([0, weird, false, false]);
+  });
+
+  test("the mode changes: the entry is replaced (a long process of the old mode stops) and commands run sandboxed again", async () => {
+    const sb = sbs.get(p);
+    const long = await sb.spawn!(["sleep", "30"]);
+    expect(long.pid && alive(long.pid)).toBe(true);
+    host = false;
+    const sandboxed = sbs.get(p);
+    expect([sandboxed === sb, sandboxed.unsandboxed]).toEqual([false, undefined]);
+    expect(await long.exited).toBeNull();
+    const r = await sandboxed.run(["bash", "-c", "readlink /proc/self/ns/pid; hostname"]);
+    const [ns, name] = r.stdout.trim().split("\n");
+    expect([ns === OUR_PIDNS, name]).toEqual([false, "piayn-sandbox"]);
+    expect(readFileSync(sandboxed.shellPath, "utf8")).toContain("bwrap");
+    host = true;
+  });
+});
+
+describe("over HTTP", () => {
+  const root = tmpHome("hostmode-srv");
+  const home = join(root, "home"), hostHome = join(root, "hosthome"), outside = join(root, "outside");
+  let srv: Srv, c: ReturnType<typeof client>, sid: string;
+  beforeAll(async () => {
+    for (const d of [home, hostHome, outside]) mkdirSync(d, { recursive: true });
+    srv = await startServer({ home, seedProject: true, env: { PIAYN_HOST_HOME: hostHome } });
+    c = client(srv.base);
+    const s = await c.post("/api/sessions", { projectId: TEST_PROJECT });
+    expect(s.status).toBe(201);
+    sid = s.j.id;
+  });
+  afterAll(() => srv?.stop());
+  const ws = () => realpathSync(join(home, "workspace"));
+  const sandboxOff = (body: unknown) => c.post(`/api/projects/${TEST_PROJECT}/sandbox`, body);
+  const bash = async (command: string) => {
+    const [t] = await runTools(c, sid, `STUB_TOOL:bash ${JSON.stringify({ command })}`);
+    return String(t.output);
+  };
+  const row = async () => ((await c.get("/api/projects")).j.projects as any[]).find((x) => x.id === TEST_PROJECT);
+
+  test("refused while the switch is off, for a wrong confirmation or body; then on: stored, the row says so, logged", async () => {
+    expect((await row()).sandbox).toEqual({ set: false, active: false, reason: "switch_off" });
+    expect([(await sandboxOff({ sandbox: false, path: ws() })).j.code]).toEqual(["host_projects_off"]);
+    expect((await c.post("/api/extensions", { id: "host-projects", on: true })).status).toBe(200);
+    expect((await row()).sandbox).toEqual({ set: false, active: false });
+    const bad = await Promise.all([sandboxOff({ sandbox: false, path: `${ws()}/` }), sandboxOff({ sandbox: false }), sandboxOff({ sandbox: "no" })]);
+    expect(bad.map((r) => [r.status, r.j.code])).toEqual([[400, "sandbox_confirm"], [400, "sandbox_confirm"], [400, "bad_sandbox"]]);
+    const ok = await sandboxOff({ sandbox: false, path: ws() });
+    expect([ok.status, ok.j.sandbox]).toEqual([200, { set: true, active: true }]);
+    const stored = JSON.parse(readFileSync(join(home, "data", "projects.json"), "utf8")).projects.find((x: any) => x.id === TEST_PROJECT);
+    expect(Number.isSafeInteger(stored.sandboxOff) && stored.sandboxOff > 0).toBe(true);
+    expect((await row()).sandbox).toEqual({ set: true, active: true });
+    await until(() => srv.log().includes(`project ${TEST_PROJECT}: sandbox OFF`), 3000, "the log line");
+    expect(srv.log()).toMatch(/sandbox OFF .*from 127\.0\.0\.1/);
+  });
+
+  test("the agent's bash and file tools run on this computer; the preamble says there is no sandbox", async () => {
+    const out = await bash('readlink /proc/self/ns/pid; echo "HOME=$HOME"; hostname');
+    expect(out).toContain(OUR_PIDNS);
+    expect(out).toContain(`HOME=${hostHome}`);
+    expect(out).not.toContain("piayn-sandbox");
+    const [w] = await runTools(c, sid, `STUB_TOOL:write ${JSON.stringify({ path: join(outside, "w.txt"), content: "from the agent" })}`);
+    expect([w.status, readFileSync(join(outside, "w.txt"), "utf8")]).toEqual(["done", "from the agent"]);
+    const pre = await c.post(`/api/sessions/${sid}/messages`, { text: "STUB_SECTION:preamble" });
+    expect(pre.status).toBe(202);
+    const last = await lastText();
+    expect([last.includes("This project runs without a sandbox"), last.includes("bash runs in a sandbox")]).toEqual([true, false]);
+  });
+
+  test("the switch is a kill switch: off, the same project runs sandboxed (row reason switch_off); on again, on the host", async () => {
+    expect((await c.post("/api/extensions", { id: "host-projects", on: false })).status).toBe(200);
+    expect((await row()).sandbox).toEqual({ set: true, active: false, reason: "switch_off" });
+    const out = await bash("readlink /proc/self/ns/pid; hostname");
+    expect([out.includes(OUR_PIDNS), out.includes("piayn-sandbox")]).toEqual([false, true]);
+    const [w] = await runTools(c, sid, `STUB_TOOL:write ${JSON.stringify({ path: join(outside, "z.txt"), content: "no" })}`);
+    expect([w.status, existsSync(join(outside, "z.txt"))]).toEqual(["error", false]);
+    expect((await c.post("/api/extensions", { id: "host-projects", on: true })).status).toBe(200);
+    expect(await bash("readlink /proc/self/ns/pid")).toContain(OUR_PIDNS);
+  });
+
+  test("a sandboxed project inside it (or holding it): this project runs sandboxed and may not be turned off (host_overlap)", async () => {
+    mkdirSync(join(ws(), "sub"), { recursive: true });
+    const added = await c.post("/api/projects", { path: join(ws(), "sub") });
+    expect(added.status).toBe(201);
+    try {
+      expect((await row()).sandbox).toEqual({ set: true, active: false, reason: "overlap", project: "sub" });
+      expect(await bash("hostname")).toContain("piayn-sandbox");
+      const r = await sandboxOff({ sandbox: false, path: ws() });
+      expect([r.status, r.j.code, r.j.params?.project]).toEqual([409, "host_overlap", "sub"]);
+    } finally {
+      expect((await c.post(`/api/projects/${added.j.id}/remove`, {})).status).toBe(200);
+    }
+    expect((await row()).sandbox).toEqual({ set: true, active: true });
+  });
+
+  test("a project that holds piayn's data folder: every project runs sandboxed and none may turn it off; {sandbox: true} always works", async () => {
+    const added = await c.post("/api/projects", { path: root }); // (it holds the server's home)
+    expect(added.status).toBe(201);
+    try {
+      expect((await row()).sandbox).toEqual({ set: true, active: false, reason: "unsafe_project", project: basename(root) });
+      const r = await sandboxOff({ sandbox: false, path: ws() });
+      expect([r.status, r.j.code, typeof r.j.params?.project]).toEqual([409, "host_unsafe_project", "string"]);
+      expect(await bash("hostname")).toContain("piayn-sandbox");
+    } finally {
+      expect((await c.post(`/api/projects/${added.j.id}/remove`, {})).status).toBe(200);
+    }
+    expect((await row()).sandbox.active).toBe(true);
+    const back = await sandboxOff({ sandbox: true });
+    expect([back.status, back.j.sandbox]).toEqual([200, { set: false, active: false }]);
+    expect(await bash("hostname")).toContain("piayn-sandbox");
+  });
+
+  async function lastText(): Promise<string> {
+    const end = Date.now() + 10_000;
+    for (;;) {
+      const st = (await c.get(`/api/sessions/${sid}/state`)).j;
+      const last = [...(st.items ?? [])].reverse().find((x: any) => x.type === "assistant");
+      if (!st.busy && last && String(last.text).startsWith("preamble=")) return String(last.text);
+      if (Date.now() > end) throw new Error("no preamble answer");
+      await Bun.sleep(20);
+    }
+  }
+});

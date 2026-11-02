@@ -98,6 +98,12 @@ export const NO_PUSH = { PIAYN_PUSH_REMOTE: undefined } as const;
  * runs in a test.
  */
 export const NO_LSP = { PIAYN_LSP_DIR: "off" } as const;
+/**
+ * Every test server's HOME for host-mode projects unless the test gives its own (Stage 4.7c, D220): a folder that does
+ * not exist, never the developer's real HOME (the host-projects switch is off by default anyway; tests/host-mode.test.ts
+ * names a temporary folder).
+ */
+export const NO_HOST_HOME = { PIAYN_HOST_HOME: "/nonexistent/piayn-test-host-home" } as const;
 export const NO_SSH = {
   PIAYN_SSH: "/nonexistent/piayn-test-ssh",
   PIAYN_SFTP: "/nonexistent/piayn-test-sftp",
@@ -127,7 +133,7 @@ async function startOnce(o: ServerOptions, port: number): Promise<{ srv: Srv } |
   const host = o.host ?? "127.0.0.1";
   if (o.seedProject) seedTestProject(o.home);
   const e: Record<string, string> = {};
-  for (const [k, v] of Object.entries({ ...process.env, PIAYN_STUB: "1", ...NO_GH, ...NO_PRICES, ...NO_CACHE_KEEPER, ...NO_MCP, ...NO_PUSH, ...NO_SSH, ...NO_LSP, ...o.env })) if (v !== undefined) e[k] = v;
+  for (const [k, v] of Object.entries({ ...process.env, PIAYN_STUB: "1", ...NO_GH, ...NO_PRICES, ...NO_CACHE_KEEPER, ...NO_MCP, ...NO_PUSH, ...NO_SSH, ...NO_LSP, ...NO_HOST_HOME, ...o.env })) if (v !== undefined) e[k] = v;
   const p = Bun.spawn([o.bin ?? process.execPath, join(ROOT, "bin/piayn.ts"), "serve", "--home", o.home, "--host", host, "--port", String(port), ...(o.args ?? [])],
     { env: e, stdout: "pipe", stderr: "pipe" });
   let out = "";
@@ -171,7 +177,7 @@ export async function spawnServe(o: Omit<ServerOptions, "host" | "seedProject">)
   for (let attempt = 1; ; attempt++) {
     const port = o.port ?? (o.pickPort ?? freePort)();
     const e: Record<string, string> = {};
-    for (const [k, v] of Object.entries({ ...process.env, PIAYN_STUB: "1", ...NO_GH, ...NO_PRICES, ...NO_CACHE_KEEPER, ...NO_MCP, ...NO_PUSH, ...NO_SSH, ...NO_LSP, ...o.env })) if (v !== undefined) e[k] = v;
+    for (const [k, v] of Object.entries({ ...process.env, PIAYN_STUB: "1", ...NO_GH, ...NO_PRICES, ...NO_CACHE_KEEPER, ...NO_MCP, ...NO_PUSH, ...NO_SSH, ...NO_LSP, ...NO_HOST_HOME, ...o.env })) if (v !== undefined) e[k] = v;
     const p = Bun.spawn([o.bin ?? process.execPath, join(ROOT, "bin/piayn.ts"), "serve", "--home", o.home, "--host", "127.0.0.1", "--port", String(port), ...(o.args ?? [])],
       { env: e, stdout: "pipe", stderr: "pipe" });
     let out = "";

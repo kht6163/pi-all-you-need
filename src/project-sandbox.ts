@@ -6,22 +6,36 @@
 // the reaper and the proxy socket are the same for every project.
 // run() / git() (below) run one argv-based command in a project's sandbox for the server itself (git status, branch,
 // file lists): infrastructure for worktrees, the branch display and @ mentions.
+// A host-mode project (Stage 4.7c, D220, src/host-mode.ts: the owner turned its sandbox off and the switch is on) gets
+// the same object without bwrap: its shell script runs commands on this computer (sandbox.ts hostShellScript), its
+// file helpers are the same helper started on the host, run() / spawnLong() go through that script (its own process
+// group, killed as a whole), HOME is the user's. get() decides the mode on every call (hostMode) and replaces the
+// project's entry when it changed (as release() does): its helpers and its run() / spawnLong() commands in flight are
+// killed with the old entry (a language server or a background task stops); leaving host mode (and release(), the
+// kill switch) also kills every session its shell still runs on this computer, the agent's bash commands too
+// (sandbox.ts reapHostSessions).
 import { chmodSync, closeSync, existsSync, fchmodSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative } from "node:path";
 import type { Subprocess } from "bun";
 import { BackendError, type Located, type PathKind, type ProjectBackend } from "./backend.ts";
-import { LSP_MOUNT } from "./lsp/bundle.ts";
-import { binaryRel, ensureBinary, LSP_BIN_MOUNT, targetOf } from "./lsp/binaries.ts";
-import { bwrapPath, commandBwrapArgs, cwdInside, FS_CALL_TIMEOUT_MS, FS_HELPER_MAX, HelperBudget, SandboxFs, SCRATCH_HOME, sandboxShellScript, toolEnv, workspaceConfiner, writeSandboxFiles, type SandboxLayout, type SandboxNet } from "./sandbox.ts";
+import { hostToolEnv } from "./host-mode.ts";
+import { LSP_MOUNT, lspPackagesDir } from "./lsp/bundle.ts";
+import { binaryRel, ensureBinary, LSP_BIN_MOUNT, lspBinDir, targetOf } from "./lsp/binaries.ts";
+import { bwrapPath, commandBwrapArgs, cwdInside, FS_CALL_TIMEOUT_MS, FS_HELPER_MAX, groupHasMembers, HelperBudget, hostPidDir, hostShellScript, reapHostSessions, SandboxFs, SCRATCH_HOME, sandboxShellScript, toolEnv, workspaceConfiner, writeSandboxFiles, type HelperProc, type SandboxLayout, type SandboxNet } from "./sandbox.ts";
 
-/** host: an SSH remote project's (Stage 3.9b3): it has no sandbox here, get() refuses it (its path is another machine's). */
-export type SandboxProject = { id: string; path: string; host?: string };
+/**
+ * host: an SSH remote project's (Stage 3.9b3): it has no sandbox here, get() refuses it (its path is another machine's).
+ * sandboxOff: the owner's host-mode setting (Stage 4.7c; whether it applies is ProjectSandboxesOptions.hostMode's call).
+ */
+export type SandboxProject = { id: string; path: string; host?: string; sandboxOff?: number };
 /**
  * A local project's sandbox, which is also its ProjectBackend (src/backend.ts, Stage 3.9b2): run() in it, its helper
  * pool, the host's realpath checks of its root (localLocate, localPathKind, localRepoAbove — what the server did
  * before the seam). `running`: the kill functions of the run() commands in flight (killed when the sandbox goes).
+ * `unsandboxed` (Stage 4.7c): a host-mode project's, with the environment its commands get (host-mode.ts hostToolEnv).
  */
-export type ProjectSandbox = ProjectBackend & { kind: "local"; layout: SandboxLayout; shellPath: string; fs: SandboxFs; homePath: string; running: Set<() => void> };
+export type ProjectSandbox = ProjectBackend & { kind: "local"; layout: SandboxLayout; shellPath: string; fs: SandboxFs; homePath: string; running: Set<() => void>; unsandboxed?: { env: Record<string, string> } };
 
 /** A local project's root, its session folder and its confiner (the host realpath walk; src/sandbox.ts workspaceConfiner). */
 export async function localLocate(root: string, o: { cwd?: string; tilde?: boolean } = {}): Promise<Located> {
@@ -46,7 +60,8 @@ export async function localRepoAbove(root: string): Promise<boolean> {
   }
 }
 /** The sandbox object of a project, with its backend methods. */
-function localSandbox(root: string, parts: Pick<ProjectSandbox, "layout" | "shellPath" | "fs" | "homePath" | "running">): ProjectSandbox {
+function localSandbox(root: string, parts: Pick<ProjectSandbox, "layout" | "shellPath" | "fs" | "homePath" | "running" | "unsandboxed">): ProjectSandbox {
+  const host = parts.unsandboxed !== undefined;
   const sb: ProjectSandbox = {
     kind: "local", envId: "node:local", root, ...parts,
     run: (argv, opts) => run(sb, argv, opts),
@@ -55,21 +70,47 @@ function localSandbox(root: string, parts: Pick<ProjectSandbox, "layout" | "shel
     repoAbove: () => localRepoAbove(root),
     realpath: async (p) => { try { return realpathSync(p); } catch { return undefined; } },
     spawn: (argv, opts) => spawnLong(sb, argv, opts),
-    lspHost: async () => ({ runtime: "/usr/local/bin/bun", bundle: LSP_MOUNT }),
+    // (a host-mode project, Stage 4.7c: the folders themselves, nothing is mounted)
+    lspHost: async () => {
+      const bundle = host ? lspPackagesDir() : LSP_MOUNT;
+      if (!bundle) throw new Error("language servers are off (PIAYN_LSP_DIR=off)");
+      return { runtime: "/usr/local/bin/bun", bundle };
+    },
     lspBinary: async (name) => {
       const target = targetOf(process.platform, process.arch);
       if (!target) throw new Error(`no ${name} build for this computer (${process.platform} ${process.arch})`);
       const b = await ensureBinary(name, target);
-      return `${LSP_BIN_MOUNT}/${binaryRel(name, b.version, target)}/${b.file}`;
+      const dir = host ? lspBinDir() : LSP_BIN_MOUNT;
+      if (!dir) throw new Error(`no folder for ${name}`);
+      return `${dir}/${binaryRel(name, b.version, target)}/${b.file}`;
     },
   };
   return sb;
+}
+/**
+ * A host-mode project's file helper (Stage 4.7c): fs-helper.js started on this computer (no bwrap), with the host
+ * environment only (env -i), in the project's folder. It serves calls on any path: a host-mode project's file tools are
+ * not confined (sandbox.ts createConfinedEnv `unconfined`); it is still a helper so a FIFO or a huge file can only hang
+ * or fill it, never the server (the per-call timeout kills it).
+ */
+function hostHelper(helperJs: string, root: string, env: Record<string, string>): HelperProc {
+  return Bun.spawn(["/usr/bin/env", "-i", ...Object.entries(env).map(([k, v]) => `${k}=${v}`), process.execPath, helperJs, root], {
+    stdin: "pipe", stdout: "pipe", stderr: "ignore", cwd: root, env: {},
+  }) as unknown as HelperProc;
 }
 
 export type ProjectSandboxesOptions = {
   runDir: string; pgids: string; helperJs: string; net: SandboxNet; proxySocket?: string;
   /** $PIAYN_HOME/homes: the scratch HOME of each project (homes/<id>, 700, created on first use). */
   homesDir: string;
+  /**
+   * Stage 4.7c (D220): whether a project runs without the sandbox now (src/host-mode.ts createHostModes active; absent:
+   * never). Asked on every get(). `hostHome`: HOME of host-mode commands (default the user's, os.homedir(); tests: a
+   * temporary folder); `hostEnv`: their environment (default host-mode.ts hostToolEnv(hostHome)).
+   */
+  hostMode?: (p: SandboxProject) => boolean;
+  hostHome?: string;
+  hostEnv?: (home: string) => Record<string, string>;
   log?: (l: string) => void;
   /** Helpers across every pool (default FS_HELPER_MAX * 2 = 16). */
   budget?: number;
@@ -80,7 +121,7 @@ export type ProjectSandboxesOptions = {
   timeoutMs?: number;
 };
 
-type Entry = { path: string; sb: ProjectSandbox; script: string };
+type Entry = { path: string; host: boolean; sb: ProjectSandbox; script: string };
 
 export class ProjectSandboxes {
   private entries = new Map<string, Entry>();
@@ -101,8 +142,15 @@ export class ProjectSandboxes {
     if (this.stopped) throw new Error("sandboxes stopped");
     // fail-safe (D160): a remote project's path must never become a bwrap bind of this machine's folder of the same name
     if (p.host) throw new Error(`project ${p.id} is on an SSH host: it has no local sandbox`);
+    // (Stage 4.7c) the project's mode now: a change replaces its entry, as a moved path does
+    const host = this.o.hostMode?.(p) === true;
     const old = this.entries.get(p.id);
-    if (old && old.path !== p.path) { stopSandbox(old.sb); this.entries.delete(p.id); }
+    if (old && (old.path !== p.path || old.host !== host)) {
+      stopSandbox(old.sb);
+      this.entries.delete(p.id);
+      // (leaving host mode: what it still runs on this computer, the agent's bash too, goes with it)
+      if (old.host) { reapHostSessions(hostPidDir(this.o.pgids, p.id), { one: true }); this.o.log?.(`[${p.id}] runs in its sandbox again`); }
+    }
     let e = this.entries.get(p.id);
     if (!e) {
       if (this.entries.size >= (this.o.maxPools ?? 32)) this.evictOne();
@@ -110,14 +158,25 @@ export class ProjectSandboxes {
       mkdirSync(src, { recursive: true, mode: 0o700 });
       const home = { src, dst: SCRATCH_HOME };
       const layout: SandboxLayout = { workspace: p.path, net: this.o.net, proxySocket: this.o.net !== "off" ? this.o.proxySocket : undefined, runDir: this.o.runDir, home };
-      const fs = new SandboxFs(this.o.helperJs, layout, (l) => this.o.log?.(`[${p.id}] ${l}`), this.o.timeoutMs ?? FS_CALL_TIMEOUT_MS,
-        { max: this.o.poolMax ?? 4, maxIdle: this.o.poolIdle ?? 1, budget: this.budget });
-      e = { path: p.path, sb: localSandbox(p.path, { layout, shellPath: join(this.o.runDir, "sh", p.id), fs, homePath: SCRATCH_HOME, running: new Set() }), script: "" };
+      const log = (l: string) => this.o.log?.(`[${p.id}] ${l}`);
+      const pool = { max: this.o.poolMax ?? 4, maxIdle: this.o.poolIdle ?? 1, budget: this.budget };
+      const shellPath = join(this.o.runDir, "sh", p.id);
+      if (host) {
+        const hostHome = this.o.hostHome ?? homedir();
+        const env = (this.o.hostEnv ?? hostToolEnv)(hostHome);
+        const fs = new SandboxFs(this.o.helperJs, undefined, log, this.o.timeoutMs ?? FS_CALL_TIMEOUT_MS, { ...pool, spawn: async () => hostHelper(this.o.helperJs, p.path, env) });
+        mkdirSync(hostPidDir(this.o.pgids, p.id), { recursive: true, mode: 0o700 });
+        e = { path: p.path, host, sb: localSandbox(p.path, { layout, shellPath, fs, homePath: hostHome, running: new Set(), unsandboxed: { env } }), script: "" };
+        log("runs without the sandbox (host mode): its tools run on this computer");
+      } else {
+        const fs = new SandboxFs(this.o.helperJs, layout, log, this.o.timeoutMs ?? FS_CALL_TIMEOUT_MS, pool);
+        e = { path: p.path, host, sb: localSandbox(p.path, { layout, shellPath, fs, homePath: SCRATCH_HOME, running: new Set() }), script: "" };
+      }
       this.entries.set(p.id, e);
     }
     // (re)written when its content changes (e.g. the bwrap binary moved); compared with the file on disk, so a
     // script deleted or edited behind our back is restored
-    const script = sandboxShellScript(this.o.runDir, this.o.pgids, e.sb.layout);
+    const script = e.sb.unsandboxed ? hostShellScript(this.o.runDir, this.o.pgids, e.sb.unsandboxed.env, p.id) : sandboxShellScript(this.o.runDir, this.o.pgids, e.sb.layout);
     let onDisk = "";
     try { onDisk = e.script === script ? readFileSync(e.sb.shellPath, "utf8") : ""; } catch {}
     if (onDisk !== script) {
@@ -164,12 +223,15 @@ export class ProjectSandboxes {
   }
   /**
    * A removed project: its pool stops and its shell script goes. Its HOME directory (homes/<id>) stays on disk, like
-   * every other file a project leaves behind.
+   * every other file a project leaves behind. Also the host-mode kill switch (Stage 4.7c: the switch, the project's
+   * setting, a guard): every session its shell still runs on this computer is killed (the agent's bash commands and
+   * their children too, which the pool does not hold), even when its pool was already stopped for being idle.
    */
   release(id: string): void {
     const e = this.entries.get(id);
     if (e) { stopSandbox(e.sb); this.entries.delete(id); }
     rmSync(join(this.o.runDir, "sh", id), { force: true });
+    reapHostSessions(hostPidDir(this.o.pgids, id), { one: true });
   }
   get pools(): number { return this.entries.size; }
   /** Live helpers across every pool. */
@@ -180,12 +242,16 @@ export class ProjectSandboxes {
     clearInterval(this.timer);
     for (const e of this.entries.values()) stopSandbox(e.sb);
     this.entries.clear();
+    reapHostSessions(join(this.o.pgids, "host")); // (Stage 4.7c) as the sandboxes' commands end with the server
   }
   /** Whether a pool currently exists for the id (tests). */
   has(id: string): boolean { return this.entries.has(id); }
 }
 
-/** Stops a project's helper pool and kills its run() commands. */
+/**
+ * Stops a project's helper pool and kills its run() commands (an idle sweep too: a host-mode project's bash commands,
+ * not in the pool, keep running; the kill switch is release()).
+ */
 function stopSandbox(sb: ProjectSandbox): void {
   sb.fs.stop();
   for (const kill of [...sb.running]) kill();
@@ -274,10 +340,15 @@ export async function run(sb: ProjectSandbox, argv: readonly string[], opts: Run
   const env = extraEnv.length ? ["/usr/bin/env", ...extraEnv.map(([k, v]) => `${k}=${v}`)] : [];
   // env(1) reads NAME=VALUE operands up to the command: a command name containing "=" would be taken for one
   if (env.length && argv[0].includes("=")) throw new Error("invalid argv");
-  const cmd = [
-    "/usr/bin/env", "-i", bwrapPath(), ...commandBwrapArgs(l.runDir, layout, cwd),
-    "/bin/bash", "/run/piayn/entry.sh", "-c", 'exec "$@"', "piayn-run", ...env, ...argv,
-  ];
+  // a host-mode project (Stage 4.7c): its shell script (pidfile, env -i, entry-host.sh) in the real folder, its own
+  // process group (detached), the host's network whatever opts.net says
+  const host = sb.unsandboxed;
+  const cmd = host
+    ? [sb.shellPath, "-c", 'exec "$@"', "piayn-run", ...env, ...argv]
+    : [
+      "/usr/bin/env", "-i", bwrapPath(), ...commandBwrapArgs(l.runDir, layout, cwd),
+      "/bin/bash", "/run/piayn/entry.sh", "-c", 'exec "$@"', "piayn-run", ...env, ...argv,
+    ];
   const timeoutMs = opts.timeoutMs ?? RUN_TIMEOUT_MS;
   const maxBytes = Math.max(0, opts.maxBytes ?? RUN_MAX_BYTES);
   const sinkPath = opts.stdoutTo;
@@ -293,14 +364,16 @@ export async function run(sb: ProjectSandbox, argv: readonly string[], opts: Run
   let proc: Subprocess;
   try {
     if (sink !== undefined) fchmodSync(sink, 0o600); // whatever the umask
-    proc = Bun.spawn(cmd, { stdin, stdout: "pipe", stderr: "pipe", env: toolEnv(sb.homePath) });
+    proc = host
+      ? Bun.spawn(cmd, { stdin, stdout: "pipe", stderr: "pipe", env: host.env, cwd: real, detached: true })
+      : Bun.spawn(cmd, { stdin, stdout: "pipe", stderr: "pipe", env: toolEnv(sb.homePath) });
   } catch (e) {
     if (sink !== undefined) closeSync(sink);
     throw e;
   }
   let timedOut = false, killed = false, onKilled = () => {};
   const killedP = new Promise<void>((r) => { onKilled = r; });
-  const kill = () => { if (killed) return; killed = true; killSandbox(proc); onKilled(); };
+  const kill = () => { if (killed) return; killed = true; if (host) killGroup(proc); else killSandbox(proc); onKilled(); };
   sb.running.add(kill);
   const timer = setTimeout(() => { timedOut = true; kill(); }, timeoutMs);
   const onAbort = () => kill();
@@ -411,10 +484,14 @@ export async function spawnLong(sb: ProjectSandbox, argv: readonly string[], opt
   // (net: the project's network mode, as run() with net and the agent's bash have it; Stage 3.9v background tasks)
   const layout: SandboxLayout = opts.net ? l : { ...l, net: "off", proxySocket: undefined };
   const env = extraEnv.length ? ["/usr/bin/env", ...extraEnv.map(([k, v]) => `${k}=${v}`)] : [];
-  const cmd = ["/usr/bin/env", "-i", bwrapPath(), ...commandBwrapArgs(l.runDir, layout, cwd), "/bin/bash", "/run/piayn/entry.sh", "-c", 'exec "$@"', "piayn-long", ...env, ...argv];
-  const proc = Bun.spawn(cmd, { stdin: "pipe", stdout: "pipe", stderr: "pipe", env: toolEnv(sb.homePath) });
+  // a host-mode project (Stage 4.7c): as run() has it (its shell script, its own process group, the real folder)
+  const host = sb.unsandboxed;
+  const proc = host
+    ? Bun.spawn([sb.shellPath, "-c", 'exec "$@"', "piayn-long", ...env, ...argv], { stdin: "pipe", stdout: "pipe", stderr: "pipe", env: host.env, cwd: real, detached: true })
+    : Bun.spawn(["/usr/bin/env", "-i", bwrapPath(), ...commandBwrapArgs(l.runDir, layout, cwd), "/bin/bash", "/run/piayn/entry.sh", "-c", 'exec "$@"', "piayn-long", ...env, ...argv],
+      { stdin: "pipe", stdout: "pipe", stderr: "pipe", env: toolEnv(sb.homePath) });
   let killed = false;
-  const kill = () => { if (killed) return; killed = true; killSandbox(proc); };
+  const kill = () => { if (killed) return; killed = true; if (host) killGroup(proc); else killSandbox(proc); };
   sb.running.add(kill);
   const exited = proc.exited.then((c) => { sb.running.delete(kill); return killed ? null : c; });
   const stdin = proc.stdin as import("bun").FileSink;
@@ -452,6 +529,18 @@ export function killSandbox(proc: Subprocess): void {
     for (const pid of childPids(proc.pid)) { try { process.kill(pid, "SIGKILL"); } catch {} }
   }
   try { proc.kill("SIGKILL"); } catch {}
+}
+/**
+ * Kills a host-mode command (Stage 4.7c): its whole process group (it leads one: spawned detached, its shell script
+ * checks), also after the leader exited (a background child it left still holds the output pipes: a run's timeout
+ * then ends it), then the process itself in case the group signal could not be sent. A child that left the group
+ * (setsid, a daemon) is not reached.
+ */
+export function killGroup(proc: Subprocess): void {
+  // (a leader gone and its group empty: the number may lead an unrelated group by now; members keep it from reuse)
+  const exited = proc.exitCode !== null || proc.signalCode !== null;
+  if (!exited || groupHasMembers(proc.pid)) { try { process.kill(-proc.pid, "SIGKILL"); } catch {} }
+  if (!exited) { try { proc.kill("SIGKILL"); } catch {} }
 }
 /**
  * How long killSandbox() waits for the SIGSTOPped bwrap to stop before it reads the children anyway (blocking: the

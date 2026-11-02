@@ -1018,6 +1018,32 @@
     "note.goal_cut_off": "{command} 的检查被服务器重启中断（第 {tries}/{max} 次）；下次回答后会再次运行。",
     "note.goal_output": "查看输出", // SHORT
 
+    // ---- host-mode
+    // projects without a sandbox (Stage 4.7c, D220): the host-projects switch, Settings > Projects' sandbox line and its dialog
+    "ext.host-projects.title": "无沙箱项目",
+    "ext.host-projects.desc": "允许在 设置 > 项目 中关闭所选项目的沙箱。该项目的 bash、文件工具、后台任务、!命令和语言服务器将以运行服务器的账户直接在本机运行：可访问真实的 HOME(~/.ssh、git 和 gh 登录)、网络以及项目之外的路径。在 --auth off 下，任何能访问此服务器的人(tailnet 对等方、本机的本地进程)都可以通过这样的项目在本机运行命令。关闭后，所有项目都在沙箱中运行(项目的设置会保留)。",
+    "hm.line.sandbox": "在沙箱中运行",
+    "hm.line.host": "沙箱已关闭：直接在本机运行",
+    "hm.line.switchOff": "已设为无沙箱，目前在沙箱中运行(在 设置 > 扩展 中已关闭)",
+    "hm.line.unsafe": "已设为无沙箱，目前在沙箱中运行(项目“{project}”包含 piayn 的数据文件夹或 HOME)",
+    "hm.line.overlap": "已设为无沙箱，目前在沙箱中运行(文件夹与沙箱中的项目“{project}”重叠)",
+    "hm.turnOff": "关闭沙箱",
+    "hm.turnOn": "开启沙箱",
+    "hm.confirmTitle": "关闭“{name}”的沙箱？",
+    "hm.confirmWhat": "该项目的 bash、文件工具、后台任务、!命令和语言服务器将以运行服务器的账户直接在本机运行。可访问真实的 HOME(~/.ssh、git 和 gh 登录)、piayn 自己的密钥文件、网络以及项目之外的路径。模型如果听从了恶意指令，可以更改本机上的任何内容。",
+    "hm.confirmAuth": "在 --auth off 下，任何能访问此服务器的人都可以通过此项目在本机运行命令。",
+    "hm.confirmBack": "随时可以在这里重新开启。在 设置 > 扩展 中关闭“无沙箱项目”，所有项目会立即回到沙箱中。",
+    "hm.confirmOk": "关闭沙箱",
+    "hm.cancel": "取消",
+    "hm.savedOff": "已关闭“{name}”的沙箱",
+    "hm.savedOn": "已重新开启“{name}”的沙箱",
+    "err.host_projects_off": "“无沙箱项目”在 设置 > 扩展 中已关闭。",
+    "err.sandbox_confirm": "确认的文件夹不是此项目的文件夹。请刷新列表后重试。",
+    "err.bad_sandbox": "请求无效。",
+    "err.host_unsafe_project": "项目“{project}”包含 piayn 的数据文件夹($PIAYN_HOME/data)或无沙箱命令使用的 HOME(或位于数据文件夹中)，因此任何项目都不能关闭沙箱。请将该项目从列表中移除(文件夹会保留)。",
+    "err.host_overlap": "在沙箱中运行的项目“{project}”包含此项目的文件夹或位于其中，因此不能关闭此项目的沙箱。请将该项目从列表中移除，或也关闭它的沙箱。",
+    "err.host_remote_project": "SSH 远程项目在本机上没有沙箱。",
+
     // ---- language
     "lang.name": "简体中文",
     "lang.label": "语言",

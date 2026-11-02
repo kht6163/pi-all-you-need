@@ -39,6 +39,7 @@ overview, screenshots and a quick start, see the [README](README.md).
   - [CSRF](#csrf)
   - [Secrets and masking: two levels](#secrets-and-masking-two-levels)
   - [Projects and the sandbox](#projects-and-the-sandbox)
+  - [Projects without a sandbox](#projects-without-a-sandbox)
   - [The bash sandbox](#the-bash-sandbox)
   - [Sandbox network](#sandbox-network)
   - [File tools: read / write / edit](#file-tools-read--write--edit)
@@ -693,6 +694,33 @@ itself runs with 077. `HOME` is `/run/piayn/home` (`$PIAYN_HOME/homes/<id>`) in 
 `<project>/.piayn/uploads/<session id>/` (add `.piayn/` to its `.gitignore`); removing a project from the list deletes
 nothing on disk.
 
+### Projects without a sandbox
+
+**Host mode** (Stage 4.7c, `src/host-mode.ts`; switch `host-projects`, off by default). With the switch on, settings >
+Projects shows each local project's sandbox and a button to turn it off; a confirmation names the folder (the server
+refuses one for another folder). Such a project's tools run **on this machine as the server's user, with no bwrap**:
+bash, the file tools (any path, relative ones in the session's folder, `~` your real `HOME`), background tasks,
+`!cmd`, goal checks, language servers and piayn's own git calls in its folder. Their environment is still built, not
+inherited: `PATH`, your real `HOME`, `LANG`, `TERM`, `TZ`, `USER`/`LOGNAME` and, when set, `XDG_RUNTIME_DIR`,
+`DBUS_SESSION_BUS_ADDRESS` and `SSH_AUTH_SOCK` (so git, `gh` and ssh use your sign-ins); none of the server's other
+variables (provider keys, `PIAYN_*`) — though such an agent can read piayn's own files and keys like anything else of
+yours. The network is the host's (loopback included, no proxy). Each command leads its own session (a pidfile under
+`data/run/pgids/host/<project id>/`): Stop or a timeout kills its process group; turning the switch or the project's
+setting off, removing the project, a guard below and the next server start kill every process still in its session
+(a background child too); a child that starts a session of its own (`setsid`, a daemon, `systemd-run --user`) is not
+reached. The prompt says the project has no sandbox. Use it for a project whose own tests need what a sandbox cannot
+give (piayn developed inside piayn: Ubuntu's AppArmor `bwrap-userns-restrict` keeps a bwrap from starting inside a
+bwrap, and its worktrees live outside the project). Turning the switch off puts every such project back in its
+sandbox at once (the setting stays); an SSH remote project has no such setting. Guards keep a project sandboxed while a
+sandboxed agent could reach what its host commands run or read (a `.git/config` filter piayn's own `git status` runs,
+a test file, your dotfiles): a project that holds or lies inside `$PIAYN_HOME/data`, or a sandboxed project that holds
+your `HOME`, keeps every project sandboxed; a sandboxed project that holds this project's folder or lies inside it keeps
+this one sandboxed (settings > Projects says which). Files other projects' agents wrote elsewhere stay yours to check
+before a host-mode agent runs them.
+> **WARNING:** with `--auth off`, anyone who can reach the server can run commands on this machine as you through a
+> project without a sandbox. A model that follows bad instructions (a web page, an MCP server's answer) can change
+> anything your account can. Every change of the setting is logged with the peer's address.
+
 ### The bash sandbox
 
 **bash sandbox** (bubblewrap): only `/usr`, a few `/etc` files and the session's project folder are visible; private
@@ -1274,6 +1302,7 @@ model request and reaches every open tab at once).
 | `pr-watch` | off | watches a session's GitHub pull requests with a read-only `gh` |
 | `push` | off | server-side GitHub push dialog (`/push`, session menu): previews commits, diffstat and warnings in a sandbox jail and pushes from a server mirror |
 | `pr-comment` | off | the `pr_comment` tool: the agent proposes a comment on the session's PR; only a comment you approve in the confirmation dialog is posted with `gh` |
+| `host-projects` | off | lets you turn off the sandbox of a project you pick (settings > Projects, after a confirmation): its tools then run on this machine as you (see [Projects without a sandbox](#projects-without-a-sandbox)) |
 | `mcp` | off | MCP servers (stdio on the host after approval in Settings > MCP, or remote Streamable HTTP), globally or per project |
 
 ### Shell commands (`!cmd`)

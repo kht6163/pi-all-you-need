@@ -1,0 +1,60 @@
+// Host-mode projects in the UI, Stage 4.7c (D220): lib.d/host-mode.js (a row's sandbox line and button, the dialog's
+// lines, the route's error codes) and app.d/host-mode.js's part of Settings > Projects (its hook, the dialog's
+// arguments, the folder the confirmation sends), the projectRow hook in spRow, the four dictionaries. Browser-less;
+// tests/e2e.d/host-mode.ts turns a project's sandbox off and on in a real page.
+// Run: bun test tests/ui-host-mode.test.ts
+import { describe, expect, test } from "bun:test";
+import { I18N_LOCALES } from "../src/static.ts";
+import { appSource, cssSource, fnBody, hookFns, loadLib } from "./helpers/source.ts";
+
+for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
+require("../public/i18n.js");
+const I18N = (globalThis as any).PiaynI18n;
+const dicts = (globalThis as any).PiaynLocales as Record<string, Record<string, string>>;
+const UI = loadLib();
+
+describe("lib.d/host-mode.js", () => {
+  test("hostModeLine / hostModeAction by the row's sandbox; the dialog's lines; the error codes localized", () => {
+    expect([null, undefined, "x"].map((v) => UI.hostModeLine(v))).toEqual([null, null, null]);
+    expect(UI.hostModeLine({ set: false, active: false })).toEqual({ key: "hm.line.sandbox", params: {}, tone: "ok" });
+    expect(UI.hostModeLine({ set: true, active: true })).toEqual({ key: "hm.line.host", params: {}, tone: "host" });
+    expect(UI.hostModeLine({ set: true, active: false, reason: "switch_off" })).toEqual({ key: "hm.line.switchOff", params: { project: "?" }, tone: "warn" });
+    expect(UI.hostModeLine({ set: true, active: false, reason: "unsafe_project", project: "home" })).toEqual({ key: "hm.line.unsafe", params: { project: "home" }, tone: "warn" });
+    expect(UI.hostModeLine({ set: true, active: false, reason: "overlap", project: "sub" })).toEqual({ key: "hm.line.overlap", params: { project: "sub" }, tone: "warn" });
+    // the button: off while not set off; on again once set; none while the switch is off and nothing is set
+    expect([{ set: false }, { set: true, active: false }, undefined, { set: false, reason: "overlap" }].map((v) => UI.hostModeAction(v)?.act)).toEqual(["off", "on", "off", "off"]);
+    expect([UI.hostModeAction({ set: false, active: false, reason: "switch_off" }), UI.hostModeAction({ set: true, active: false, reason: "switch_off" })?.act]).toEqual([null, "on"]);
+    const rows = UI.hostModeConfirmRows({ path: "/work/piayn" }, (k: string) => `<${k}>`);
+    expect(rows).toEqual([["hm-path", "/work/piayn"], ["", "<hm.confirmWhat>"], ["", "<hm.confirmAuth>"], ["", "<hm.confirmBack>"]]);
+    expect(UI.requestErrorText("host_unsafe_project", "x", { project: "home" })).toBe(I18N.t("err.host_unsafe_project", { project: "home" }));
+    expect(UI.requestErrorText("host_overlap", "x", { project: "sub" })).toBe(I18N.t("err.host_overlap", { project: "sub" }));
+    for (const c of ["host_projects_off", "sandbox_confirm", "bad_sandbox", "host_remote_project"]) expect(UI.requestErrorText(c, "server words")).toBe(I18N.t(`err.${c}`));
+  });
+
+  test("every locale has the switch, the lines and the dialog; the switch's text and the dialog warn about --auth off", () => {
+    for (const l of I18N_LOCALES) {
+      for (const k of ["ext.host-projects.title", "ext.host-projects.desc", "hm.line.host", "hm.confirmTitle", "hm.confirmAuth", "hm.confirmOk", "err.host_unsafe_project"]) expect([l, k, typeof dicts[l]?.[k]]).toEqual([l, k, "string"]);
+      expect([l, dicts[l]!["ext.host-projects.desc"]!.includes("--auth off"), dicts[l]!["hm.confirmAuth"]!.includes("--auth off"), dicts[l]!["hm.confirmTitle"]!.includes("{name}")]).toEqual([l, true, true, true]);
+    }
+  });
+});
+
+describe("app.d/host-mode.js", () => {
+  const app = appSource();
+  test("spRow emits projectRow after its own actions; the handler is the fragment's at 17", () => {
+    const sp = fnBody(app, "spRow");
+    expect(sp.indexOf('App.emit("projectRow", p, txt, acts)')).toBeGreaterThan(sp.indexOf("acts.append(colorBtn, modelBtn, rename, remove)"));
+    expect(hookFns(app, "projectRow")).toContain("hmProjectRow");
+    expect(app).toContain('App.on("projectRow", hmProjectRow, 17);');
+    expect(app).toContain('App.onSse("extensions", hmSwitch, { stream: "both", order: 147 });'); // the switch changed: the rows again
+  });
+  test("off asks first (danger, every argument a function) and sends the folder it showed; on goes at once; server strings as text", () => {
+    const off = fnBody(app, "hmTurnOff");
+    expect(off).toMatch(/confirmDanger\(\{\s*title: \(\) =>[\s\S]*body: \(\) => hostModeConfirmRows\(p, t\)[\s\S]*ok: \(\) =>[\s\S]*cancel: \(\) =>/);
+    expect(off).not.toContain("plain");
+    expect(off).toContain("{ sandbox: false, path: p.path }");
+    expect(fnBody(app, "hmProjectRow")).toContain('{ sandbox: true }');
+    for (const f of ["hmProjectRow", "hmTurnOff", "hmSet"]) expect([f, /innerHTML|insertAdjacentHTML|outerHTML/.test(fnBody(app, f))]).toEqual([f, false]);
+    expect(cssSource()).toContain(".sp-sandbox.host{");
+  });
+});

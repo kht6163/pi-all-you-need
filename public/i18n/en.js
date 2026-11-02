@@ -1018,6 +1018,32 @@
     "note.goal_cut_off": "{command} was cut off by a server restart (check {tries} of {max}); it runs again after the next answer.",
     "note.goal_output": "Show the output", // SHORT
 
+    // ---- host-mode
+    // projects without a sandbox (Stage 4.7c, D220): the host-projects switch, Settings > Projects' sandbox line and its dialog
+    "ext.host-projects.title": "Projects without a sandbox",
+    "ext.host-projects.desc": "Lets you turn off the sandbox of a project you pick in Settings > Projects. That project's bash, file tools, background tasks, !commands and language servers then run directly on this machine as the account running the server: they reach your real HOME (~/.ssh, git and gh sign-ins), the network and paths outside the project. With --auth off, anyone who can reach this server (tailnet peers, local processes on this machine) can run commands on this machine through such a project. Off: every project runs in its sandbox (their settings are kept).",
+    "hm.line.sandbox": "Runs in the sandbox",
+    "hm.line.host": "Sandbox off: runs directly on this machine",
+    "hm.line.switchOff": "Set to run without the sandbox; sandboxed for now (off in Settings > Extensions)",
+    "hm.line.unsafe": "Set to run without the sandbox; sandboxed for now (project “{project}” holds piayn's data folder or the HOME)",
+    "hm.line.overlap": "Set to run without the sandbox; sandboxed for now (its folder overlaps sandboxed project “{project}”)",
+    "hm.turnOff": "Turn off sandbox",
+    "hm.turnOn": "Turn on sandbox",
+    "hm.confirmTitle": "Turn off the sandbox of “{name}”?",
+    "hm.confirmWhat": "This project's bash, file tools, background tasks, !commands and language servers will run directly on this machine as the account running the server. They reach your real HOME (~/.ssh, git and gh sign-ins), piayn's own key files, the network and paths outside the project. A model that follows bad instructions can change anything on this machine.",
+    "hm.confirmAuth": "With --auth off, anyone who can reach this server can run commands on this machine through this project.",
+    "hm.confirmBack": "You can turn it back on here at any time. Turning off “Projects without a sandbox” in Settings > Extensions puts every project back in its sandbox at once.",
+    "hm.confirmOk": "Turn off sandbox",
+    "hm.cancel": "Cancel",
+    "hm.savedOff": "Turned off the sandbox of “{name}”",
+    "hm.savedOn": "Turned the sandbox of “{name}” back on",
+    "err.host_projects_off": "“Projects without a sandbox” is off in Settings > Extensions.",
+    "err.sandbox_confirm": "The folder you confirmed is not this project's folder. Reload the list and try again.",
+    "err.bad_sandbox": "The request is not valid.",
+    "err.host_unsafe_project": "Project “{project}” holds piayn's data folder ($PIAYN_HOME/data) or the HOME that commands without a sandbox get (or lies inside the data folder), so no project may run without the sandbox. Remove that project from the list (its folder is kept).",
+    "err.host_overlap": "Project “{project}”, which runs in its sandbox, holds this project's folder or lies inside it, so this one may not run without the sandbox. Remove that project from the list or turn off its sandbox too.",
+    "err.host_remote_project": "An SSH remote project has no sandbox on this machine.",
+
     // ---- language
     "lang.name": "English",
     "lang.label": "Language",

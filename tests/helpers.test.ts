@@ -21,7 +21,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFil
 import { join } from "node:path";
 import { I18N_LOCALES, loadStatic, STATIC_ASSETS } from "../src/static.ts";
 import { cleanEnv, ROOT, TAG, tmpHome } from "./helpers/env.ts";
-import { freePort, NO_LSP, NO_MCP, NO_PRICES, NO_PUSH, NO_SSH, piaynCli, spawnServe, startServer } from "./helpers/server.ts";
+import { freePort, NO_HOST_HOME, NO_LSP, NO_MCP, NO_PRICES, NO_PUSH, NO_SSH, piaynCli, spawnServe, startServer } from "./helpers/server.ts";
 import { client, sseState, waitReply } from "./helpers/http.ts";
 import { appSource, between, commandRegs, commandRunner, cssSource, fnBody, htmlSource, libSource, loadLib, missingFrom, publicSource, withLocale } from "./helpers/source.ts";
 import { testSandbox } from "./helpers/sandbox.ts";
@@ -270,7 +270,7 @@ describe("parallel runs (Stage 3.0c)", () => {
   test("NO_PRICES (Stage 3.4f, 3.7o): every test server gets PIAYN_PRICES_URL=off unless the test names its own; a test names only off or a loopback http: URL written out in full", () => {
     expect(NO_PRICES).toEqual({ PIAYN_PRICES_URL: "off" });
     const helper = readFileSync(join(ROOT, "tests/helpers/server.ts"), "utf8");
-    expect(helper.match(/PIAYN_STUB: "1", \.\.\.NO_GH, \.\.\.NO_PRICES, \.\.\.NO_CACHE_KEEPER, \.\.\.NO_MCP, \.\.\.NO_PUSH, \.\.\.NO_SSH, \.\.\.NO_LSP, \.\.\.o\.env/g)?.length).toBe(2); // startServer and spawnServe, before the test's env
+    expect(helper.match(/PIAYN_STUB: "1", \.\.\.NO_GH, \.\.\.NO_PRICES, \.\.\.NO_CACHE_KEEPER, \.\.\.NO_MCP, \.\.\.NO_PUSH, \.\.\.NO_SSH, \.\.\.NO_LSP, \.\.\.NO_HOST_HOME, \.\.\.o\.env/g)?.length).toBe(2); // startServer and spawnServe, before the test's env
     // every value a test file or shared helper gives PIAYN_PRICES_URL (object key or assignment): "off" or a loopback http:
     // URL written out in full (http://127.0.0.1 / localhost / [::1], a template literal may put ${port} after the host; no
     // userinfo `@`; a variable such as fx.url is not read, write `http://127.0.0.1:${fx.port}/api.json`). Never undefined:
@@ -431,6 +431,13 @@ describe("parallel runs (Stage 3.0c)", () => {
     const where = sources.filter((f) => /PIAYN_LSP_DIR["']?\]?\s*[:=](?!=)/.test(readFileSync(join(ROOT, "tests", f), "utf8")));
     expect(where.sort()).toEqual(["helpers/lsp.ts", "helpers/server.ts"]);    // the rust-analyzer download (Stage 3.9s): a manifest only from tests/helpers/lsp.ts rustRelease (loopback; lsp.test.ts sets its value for the hash check)
     expect(sources.filter((f) => /PIAYN_LSP_BIN_MANIFEST["']?\]?\s*[:=](?!=)/.test(readFileSync(join(ROOT, "tests", f), "utf8"))).sort()).toEqual(["helpers/lsp.ts", "lsp.test.ts"]);
+  });
+
+  test("NO_HOST_HOME (Stage 4.7c, D220): a host-mode project's commands never get the developer's HOME; only tests/host-mode.test.ts names its own", () => {
+    expect(NO_HOST_HOME).toEqual({ PIAYN_HOST_HOME: "/nonexistent/piayn-test-host-home" });
+    const sources = [...testSources(".ts"), ...readdirSync(join(ROOT, "tests", "helpers")).filter((f) => f.endsWith(".ts")).map((f) => `helpers/${f}`)];
+    const where = sources.filter((f) => /PIAYN_HOST_HOME["']?\]?\s*[:=](?!=)/.test(readFileSync(join(ROOT, "tests", f), "utf8")));
+    expect(where.sort()).toEqual(["helpers/server.ts", "host-mode.test.ts"]);
   });
 
   test("package.json test: the bun that ran it, --parallel with tests/timings.json and no pinned port, then the *.serial.test.ts files on their own", () => {

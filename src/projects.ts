@@ -9,6 +9,10 @@
 //   sessions that follow the default (agent.ts pickModel: --model pin > the session's own model > this > the global
 //   default). Read with provider.ts readDefaultModel (a malformed one is dropped); POST /api/projects/:id/model checks
 //   the model before it is stored. An older binary drops it on its next write.
+// - sandboxOff (Stage 4.7c, D220, optional, local projects only): when the owner turned the project's sandbox off (ms);
+//   set only by POST /api/projects/:id/sandbox after a dialog; whether its tools really run on the host is
+//   src/host-mode.ts's decision (the host-projects switch, the $PIAYN_HOME guard). An older binary drops it on its next
+//   write (the project is sandboxed again: the safe side).
 // - A project path is ANY existing host folder the server can read and enter (no deny list, user's decision): /, $HOME,
 //   $PIAYN_HOME and its data/, credential folders (~/.ssh, ...), system folders, a folder inside or containing another
 //   project. Only validity is checked: absolute, exists, a directory, readable + searchable (R_OK|X_OK); write access is
@@ -63,7 +67,7 @@ export function normalizeColor(raw: unknown): ProjectColor | null {
  * host (Stage 3.9b3, D160): an SSH remote project's host id (src/ssh/types.ts SSH_HOST_ID); its path is a path on that
  * host. Absent: a folder on this machine.
  */
-export type Project = { id: string; path: string; name: string; color: ProjectColor | null; createdAt: number; lastUsed: number; legacy?: true; defaultModel: DefaultModel | null; host?: string };
+export type Project = { id: string; path: string; name: string; color: ProjectColor | null; createdAt: number; lastUsed: number; legacy?: true; defaultModel: DefaultModel | null; host?: string; sandboxOff?: number };
 /** A project whose folder was just checked (resolveFor / resolveChecked). */
 export type ResolvedProject = Project;
 export type ProjectRow = {
@@ -72,8 +76,10 @@ export type ProjectRow = {
   sessions?: { active: number; archived: number };
   /** an SSH remote project's host (Stage 3.9b3) */
   host?: { id: string; name: string };
+  /** (Stage 4.7c, D220) a local project's sandbox setting and whether it runs on the host now (the routes add it) */
+  sandbox?: { set: boolean; active: boolean; reason?: string };
 };
-type Stored = { id: string; path?: string; name?: string; color?: string | null; createdAt?: number; lastUsed?: number; legacy?: string; defaultModel?: unknown; host?: string };
+type Stored = { id: string; path?: string; name?: string; color?: string | null; createdAt?: number; lastUsed?: number; legacy?: string; defaultModel?: unknown; host?: string; sandboxOff?: unknown };
 
 /** An SSH remote project's checks, given by the SSH feature (3.9e): availability from its host's state, never a host fs call. */
 export type RemoteProjects = {
@@ -193,7 +199,9 @@ export class ProjectStore {
       // at most one project holds the old default's sessions (the first marked one)
       const legacy = s.legacy === LEGACY_DEFAULT_ID && !this.stored.some((x) => x.legacy);
       const defaultModel = readDefaultModel(s.defaultModel) ?? null;
-      this.stored.push({ id: s.id, path: s.path, name, color, createdAt: Number(s.createdAt) || 0, lastUsed: Number(s.lastUsed) || 0, ...(legacy ? { legacy: true as const } : {}), defaultModel });
+      // (Stage 4.7c) a positive whole number of ms only; anything else is no setting (sandboxed)
+      const sandboxOff = Number.isSafeInteger(s.sandboxOff) && (s.sandboxOff as number) > 0 ? s.sandboxOff as number : undefined;
+      this.stored.push({ id: s.id, path: s.path, name, color, createdAt: Number(s.createdAt) || 0, lastUsed: Number(s.lastUsed) || 0, ...(legacy ? { legacy: true as const } : {}), defaultModel, ...(sandboxOff ? { sandboxOff } : {}) });
     }
   }
 
@@ -204,7 +212,7 @@ export class ProjectStore {
   private save(): void {
     const local: Stored[] = [], remote: Stored[] = [];
     for (const p of this.stored) {
-      const row: Stored = { id: p.id, ...(p.host ? { host: p.host } : {}), path: p.path, name: p.name, color: p.color, createdAt: p.createdAt, lastUsed: p.lastUsed, ...(p.legacy ? { legacy: LEGACY_DEFAULT_ID } : {}), ...(p.defaultModel ? { defaultModel: { ...p.defaultModel } } : {}) };
+      const row: Stored = { id: p.id, ...(p.host ? { host: p.host } : {}), path: p.path, name: p.name, color: p.color, createdAt: p.createdAt, lastUsed: p.lastUsed, ...(p.legacy ? { legacy: LEGACY_DEFAULT_ID } : {}), ...(p.defaultModel ? { defaultModel: { ...p.defaultModel } } : {}), ...(!p.host && p.sandboxOff ? { sandboxOff: p.sandboxOff } : {}) };
       (p.host ? remote : local).push(row);
     }
     writeFileAtomic(this.o.file, `${JSON.stringify({ v: 1, projects: local }, null, 2)}\n`);
@@ -376,13 +384,14 @@ export class ProjectStore {
     });
   }
 
-  private mutate(id: string, fn: (p: { name: string; color: ProjectColor | null; defaultModel: DefaultModel | null }) => void): Project {
+  private mutate(id: string, fn: (p: { name: string; color: ProjectColor | null; defaultModel: DefaultModel | null; sandboxOff?: number }) => void): Project {
     this.writable();
     const p = PROJECT_ID.test(id) ? this.stored.find((x) => x.id === id) : undefined;
     if (!p) throw new ProjectError(404, "no_such_project", "no such project");
-    const before = { name: p.name, color: p.color, defaultModel: p.defaultModel };
+    const before = { name: p.name, color: p.color, defaultModel: p.defaultModel, sandboxOff: p.sandboxOff };
     fn(p);
-    try { this.save(); } catch (e) { Object.assign(p, before); throw e; }
+    if (p.sandboxOff === undefined) delete p.sandboxOff;
+    try { this.save(); } catch (e) { Object.assign(p, before); if (p.sandboxOff === undefined) delete p.sandboxOff; throw e; }
     return this.get(id)!;
   }
   rename(id: string, raw: unknown): Project { const name = normalizeProjectName(raw); return this.mutate(id, (p) => { p.name = name; }); }
@@ -395,6 +404,15 @@ export class ProjectStore {
     const d = model === null ? null : readDefaultModel(model);
     if (model !== null && (!d || (model.thinkingLevel !== undefined && d.thinkingLevel !== model.thinkingLevel))) throw new ProjectError(400, "bad_model", "the model is not valid");
     return this.mutate(id, (p) => { p.defaultModel = d ?? null; });
+  }
+  /**
+   * The project's sandbox setting (Stage 4.7c, D220): `off` true stores the time it was turned off (a local project
+   * only: 400 host_remote_project), false clears it. The route checks the switch, the confirmation and the guard first.
+   */
+  setSandboxOff(id: string, off: boolean): Project {
+    const cur = PROJECT_ID.test(id) ? this.stored.find((x) => x.id === id) : undefined;
+    if (cur?.host) throw new ProjectError(400, "host_remote_project", "an SSH remote project has no sandbox on this computer");
+    return this.mutate(id, (p) => { p.sandboxOff = off ? (p.sandboxOff ?? Math.max(1, this.now())) : undefined; });
   }
 
   /**

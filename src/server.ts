@@ -3,6 +3,7 @@
 import { chmodSync, existsSync, mkdirSync, rmSync, statSync, watch, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { isIP } from "node:net";
+import { homedir } from "node:os";
 import { deviceId, ensureDirs, modelsJsonPath, resolvePaths } from "./home.ts";
 import type { CodeMode } from "./codemode.ts";
 import { COMPACTION_FILE, compactionReader } from "./compaction.ts"; // data/compaction.json (Stage 3.9x, D182)
@@ -10,6 +11,7 @@ import { archiveSession, compactOutcome, compactSession, ContextRefused, resetSe
 import { PROJECT_ID, ProjectError, ProjectStore, within, type Project } from "./projects.ts";
 import { migrateLegacyDefault } from "./legacy.ts";
 import { ProjectSandboxes } from "./project-sandbox.ts";
+import { createHostModes, HOST_PROJECTS_EXTENSION, type HostModes } from "./host-mode.ts"; // host-mode projects: a project's sandbox off (Stage 4.7c, D220)
 import { Backends, shellArgv, type ProjectBackend } from "./backend.ts";
 import { SshError } from "./ssh/errors.ts";
 import type { SshRemote } from "./ssh/remote.ts";
@@ -427,7 +429,13 @@ export async function serve(opts: ServeOptions) {
   // script + helper pool) per project, created on first use (project-sandbox.ts).
   const helperJs = join(paths.run, "fs-helper.js");
   try { await buildFsHelper(helperJs); } catch (e) { lock.release(); throw e; }
-  const sandboxes = new ProjectSandboxes({ runDir: paths.run, pgids: paths.pgids, helperJs, net, proxySocket: net !== "off" ? proxySocket : undefined, homesDir: paths.homes, log: (l) => log(l) });
+  // (Stage 4.7c, D220) whether a project runs without the sandbox: decided from the stored project (never the object a
+  // caller passes), so a special sandbox (Archify, design, PiP) or a stale copy never flips a project's mode; set below,
+  // once the switches exist (no sandbox is handed out before)
+  let hostModes: HostModes | undefined;
+  const hostMode = (p: { id: string; path: string }) => { const cur = projects.get(p.id); return !!cur && !cur.host && cur.path === p.path && hostModes?.active(cur) === true; };
+  const hostHome = process.env.PIAYN_HOST_HOME || homedir(); // HOME of host-mode commands (PIAYN_HOST_HOME: another one, tests)
+  const sandboxes = new ProjectSandboxes({ runDir: paths.run, pgids: paths.pgids, helperJs, net, proxySocket: net !== "off" ? proxySocket : undefined, homesDir: paths.homes, log: (l) => log(l), hostMode, hostHome });
   // a project's folder (Stage 3.9b2, src/backend.ts): every local project's backend is its sandbox
   const backends = new Backends(sandboxes);
   let sshRemote: SshRemote | undefined; // the SSH feature's remote projects (Stage 3.9e; set where its routes are registered)
@@ -468,7 +476,7 @@ export async function serve(opts: ServeOptions) {
     const contextRoot = t.cwd !== undefined ? worktreeRootOf(p.path, t.cwd) : undefined;
     // a team member's folder inside a worktree that is gone (Stage 3.8f): the worktree's top, not the project root's checkout
     const cwd = t.cwd !== undefined && contextRoot !== undefined && t.cwd !== contextRoot && !isDir(t.cwd) && isDir(contextRoot) ? contextRoot : t.cwd;
-    return createConfinedEnv(p.path, sb.shellPath, { fs: sb.fs, spillDir: paths.spill, homePath: sb.homePath, cwd, ...(contextRoot ? { contextRoot } : {}) });
+    return createConfinedEnv(p.path, sb.shellPath, { fs: sb.fs, spillDir: paths.spill, homePath: sb.homePath, cwd, ...(contextRoot ? { contextRoot } : {}), ...(sb.unsandboxed ? { unconfined: true } : {}) });
   };
   /**
    * After a session is deleted: its worktree folder goes (forced; git prunes its record), its branch stays. Best effort:
@@ -525,6 +533,15 @@ export async function serve(opts: ServeOptions) {
   const scheduleTickMs = Number(process.env.PIAYN_SCHEDULE_TICK_MS) > 0 ? Number(process.env.PIAYN_SCHEDULE_TICK_MS) : undefined;
   // Settings > Extensions (Stage 3.1a): the owner's switches, data/extensions.json (600); the agent reads them per request
   const extensions = extensionSettings({ file: join(paths.data, "extensions.json"), log });
+  hostModes = createHostModes({ isEnabled: () => extensions.isEnabled(HOST_PROJECTS_EXTENSION), projects: () => projects.list(), data: paths.data, home: hostHome });
+  // the switch changed: every project set to run without the sandbox starts again in its new mode at once (its pool,
+  // its language servers, background tasks and the commands it runs on this computer, the agent's bash too, stop)
+  let hostSwitch = extensions.isEnabled(HOST_PROJECTS_EXTENSION);
+  extensions.onChange((v) => {
+    if (v.id !== HOST_PROJECTS_EXTENSION || v.on === hostSwitch) return;
+    hostSwitch = v.on;
+    for (const p of projects.list()) if (p.sandboxOff) sandboxes.release(p.id);
+  });
   // The projects' language servers (Stage 3.9p, D176, src/features/lsp.ts): the lsp tools' target and Settings > LSP
   setLspBinDir(join(paths.data, "lsp", "bin"), log); // rust-analyzer installed here (Stage 3.9s, src/lsp/binaries.ts)
   const lsp = lspService({ projects, backends, extensions, log, agent: () => agent });
@@ -583,6 +600,7 @@ export async function serve(opts: ServeOptions) {
     pip: true,
     pipInstructions: join(paths.data, "pip.md"), // the owner's standing instructions for PiP (Stage 4.3c, D205)
     prComment: { gh: ghRunners.gh, ghWrite: ghRunners.ghWrite }, // PR comment (Stage 3.5b): the server's read runner (PR watch's) and its one write runner
+    projectHostMode: (id) => { const p = projects.get(id); return !!p && hostModes!.active(p); }, // a host-mode project's preamble (Stage 4.7c, D220)
     projectIo: (id) => folderIo(id), // a team start's cwd checked in the project's folder (Stage 3.9b3: its backend)
     projectModel: (id) => projects.get(id)?.defaultModel,
     projectPath: (id) => projects.get(id)?.path, // a team member's cwd stays inside it (Stage 3.8f)
@@ -1112,7 +1130,7 @@ export async function serve(opts: ServeOptions) {
   registerAboutRoutes({ route, json, log, agent, directory, provider, refState, defaultInfo, auth: authMode, supervised, boot: BOOT_ID, sandboxNet: net, stub: !!opts.stub, pinned: !!opts.modelId, restart: () => void shutdown("restart", RESTART_CODE), cache: deviceCache }); // /api/version, /api/me, /api/restart (Stage 3.4d); /api/me's cache (Stage 4.3d)
   registerDebugRoutes({ route, json, stub: !!opts.stub, streamCount: () => streams.size, hubStats, sandboxes, agent }); // /api/debug/streams, /api/debug/sandboxes, PIAYN_STUB only (Stage 3.4e)
   registerProviderRoutes({ route, json, log, codedError, agent, directory, flows, credentials, provider, defaultInfo, stub: !!opts.stub });
-  registerProjectRoutes({ route, json, log, codedError, agent, directory, projects, commands, refState, purgeSessions, uploadsCache, sandboxes, backends, ssh: () => ssh.remote });
+  registerProjectRoutes({ route, json, log, codedError, agent, directory, projects, commands, refState, purgeSessions, uploadsCache, sandboxes, backends, ssh: () => ssh.remote, hostModes });
   registerSettingsRoutes({ route, json, codedError, provider });
   registerSubagentModelRoutes({ route, json, codedError, provider, agent }); // /api/settings/subagent-models (Stage 3.4r)
   registerSubagentBoardRoutes({ route, json, log, agent }); // /api/subagents/board, /api/subagents/dismiss (Stage 3.8i)

@@ -88,6 +88,10 @@ addEventListener("popstate", () => backStack.onPop());
 //   server sends only what is new; Stage 4.6a: also "delta=1", every later state as only what changed) and takes each
 //   state the stream sends (take(state): the state to draw, or null for none now). None (or a throw): the stream as
 //   before (app.d/device-cache.js)
+// Stage 4.7c (D220): Settings > Projects' rows:
+// - "projectRow" (p, txt, acts): spRow, after it built a project's row: a feature adds a line of its own under the
+//   row's text (txt, its .sp-text) and a button among its actions (acts, .sp-actions; data-act of its own: the list's
+//   click handler leaves unknown ones alone, the focus comes back by it). Host-mode projects: app.d/host-mode.js
 // The list: one name per line (a new hook takes its own line; JSON: no trailing comma, no comment inside).
 const App = window.PiaynLib.hookRegistry([
   "state",
@@ -114,7 +118,8 @@ const App = window.PiaynLib.hookRegistry([
   "fileViewer",
   "composeText",
   "sessionView",
-  "sessionStream"
+  "sessionStream",
+  "projectRow"
 ]);
 // Log item types (Stage 3.0n; lib.js itemTypeRegistry): makeItem / fillItem build and fill a row through its type's
 // spec, registered next to the feature's code with App.itemType("<type>", { make, fill }) at the top level, on one line.
@@ -6059,6 +6064,7 @@ function spRow(p) {
   const rename = spButton("icon-btn", "pencil", t("settings.projects.rename"), "rename");
   const remove = spButton("icon-btn sp-remove", "trash", t("project.delete"), "remove");
   acts.append(colorBtn, modelBtn, rename, remove);
+  App.emit("projectRow", p, txt, acts); // (Stage 4.7c) a feature's own line and button (host-mode projects: the sandbox)
   main.append(projSq(p, "sp-sq"), txt, acts);
   row.append(main);
   if (spColor === p.id) {
