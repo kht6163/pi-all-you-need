@@ -21,13 +21,13 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFil
 import { join } from "node:path";
 import { I18N_LOCALES, loadStatic, STATIC_ASSETS } from "../src/static.ts";
 import { cleanEnv, ROOT, TAG, tmpHome } from "./helpers/env.ts";
-import { freePort, NO_ENDPOINTS, NO_HOST_HOME, NO_LSP, NO_MCP, NO_PRICES, NO_PUSH, NO_SSH, piaynCli, spawnServe, startServer } from "./helpers/server.ts";
+import { freePort, NO_ENDPOINTS, NO_HOST_HOME, NO_LSP, NO_MCP, NO_PRICES, NO_PUSH, NO_SSH, piaynCli, spawnServe, startServer, TEST_PROJECT } from "./helpers/server.ts";
 import { client, sseState, waitReply } from "./helpers/http.ts";
 import { appSource, between, commandRegs, commandRunner, cssSource, fnBody, htmlSource, libSource, loadLib, missingFrom, publicSource, withLocale } from "./helpers/source.ts";
 import { testSandbox } from "./helpers/sandbox.ts";
 import { FakeEl, fakeDoc, ser } from "./helpers/fakedom.ts";
-import { findChrome, launchBrowser, snapWrapped, type Browser } from "./helpers/browser.ts";
-import { E2E_DIR, E2E_MODULE_NAME, E2E_STEP_MS, e2eServerEnv, loadE2ESteps } from "./helpers/e2e.ts";
+import { findChrome, launchBrowser, snapWrapped, type Browser, type Page } from "./helpers/browser.ts";
+import { E2E_DIR, E2E_MODULE_NAME, E2E_RECOVER_MS, E2E_STEP_MS, e2eServerEnv, guardPage, lagSummary, loadE2ESteps, recoverAfterFailure, runStep, serverActivity, type E2ECtx } from "./helpers/e2e.ts";
 import { E2E_FILES, E2E_FRAGMENTS, e2eShare } from "./helpers/e2e-suite.ts";
 
 cleanEnv();
@@ -562,6 +562,94 @@ describe("browser (Stage 3.0g)", () => {
     expect(await page.eval(`[document.getElementById("in").value, seen.join()]`)).toEqual(["a", "a,a,Enter,Enter,submit"]);
     expect(page.errors).toEqual([]);
   }, E2E_STEP_MS);
+  test.skipIf(!chrome)("page.events (Stage 4.8b): a crashed renderer is recorded with its time, and a navigation brings the page back (what runStep's report and clean-up rely on)", async () => {
+    const { page } = await shared();
+    const before = page.events.length;
+    void page.send("Page.crash").catch(() => {}); // (never answered: the renderer goes)
+    const end = Date.now() + 5000;
+    while (!page.events.slice(before).some((e) => e.endsWith("the page's renderer crashed")) && Date.now() < end) await Bun.sleep(20);
+    expect(page.events.slice(before).map((e) => e.replace(/^\S+ /, ""))).toContain("the page's renderer crashed");
+    expect(page.events.at(-1)).toMatch(/^\d{4}-\d\d-\d\dT[\d:.]+Z /);
+    await page.send("Page.navigate", { url: "about:blank" });
+    await page.until(`document.readyState === "complete"`, "the page back after the crash");
+    expect(await page.eval("1 + 1")).toBe(2);
+  }, E2E_STEP_MS);
+});
+
+describe("e2e step recovery (Stage 4.8b)", () => {
+  // a stand-in for the CDP page: records what it was sent
+  const fakePage = () => {
+    const sent: string[] = [];
+    const page: Page = {
+      errors: [], events: [],
+      send: async (method) => { sent.push(method); return {}; },
+      eval: async (expr) => (expr.startsWith("!!(") ? true : expr === "[location.href, document.readyState, (history.state && history.state.piaynLayers) || 0]" ? ["about:blank", "complete", 0] : 1),
+      until: async () => {},
+      key: async () => {},
+    };
+    return { page, sent };
+  };
+
+  test("guardPage: the page's calls pass until end(); then every call (until's loop too) refuses; errors and events are the page's", async () => {
+    const { page, sent } = fakePage();
+    const g = guardPage(page);
+    expect(g.page.errors).toBe(page.errors);
+    expect(g.page.events).toBe(page.events);
+    expect(await g.page.eval("x")).toBe(1);
+    await g.page.until("x", "x");
+    await g.page.send("Page.reload");
+    expect(sent).toEqual(["Page.reload"]);
+    g.end();
+    for (const call of [() => g.page.eval("x"), () => g.page.send("Page.reload"), () => g.page.key("a", "KeyA", 65), () => g.page.until("x", "x")]) await expect(call()).rejects.toThrow("a late page call refused");
+    expect(sent).toEqual(["Page.reload"]);
+  });
+
+  test("lagSummary: the lag probe's lines in a server log", () => {
+    expect(lagSummary("piayn listening\n")).toBe("no event-loop stall of 200 ms or more");
+    expect(lagSummary("piayn listening\npiayn-lag 250 ms at 2026-11-03T09:00:00.100Z\nx\npiayn-lag 1200 ms at 2026-11-03T09:00:05.250Z\n")).toBe("2 event-loop stalls of 200 ms or more, worst 1200 ms; last: 250 ms at 09:00:00.100, 1200 ms at 09:00:05.250");
+  });
+
+  test("a failed step's clean-up: a run left waiting for a provider's limit closes the stub model for every session (4.7v's cascade after limits); recoverAfterFailure stops it and drops the gate, and the next session is answered; runStep's own deadline ends a step that runs over and refuses its late page calls", async () => {
+    const s = await startServer({ home: join(tmp, "recover"), env: { HOME: testHome }, seedProject: true, lagProbe: true });
+    try {
+      const c = client(s.base);
+      const session = async () => String((await c.post("/api/sessions", { projectId: TEST_PROJECT })).j.id);
+      const a = await session();
+      expect((await c.post(`/api/sessions/${a}/messages`, { text: `STUB_LIMIT:${JSON.stringify({ until: Date.now() + 15 * 60_000 })}` })).status).toBe(202);
+      for (const end = Date.now() + 10_000; !(await serverActivity(s)).limited.includes(a);) { if (Date.now() > end) throw new Error("the run never waited"); await Bun.sleep(50); }
+      // the gate is the stub model's: another session's request parks behind it
+      const b = await session();
+      expect((await c.post(`/api/sessions/${b}/messages`, { text: "parked" })).status).toBe(202);
+      for (const end = Date.now() + 10_000; !(await serverActivity(s)).limited.includes(b);) { if (Date.now() > end) throw new Error("the second run never parked"); await Bun.sleep(50); }
+      const { page, sent } = fakePage();
+      const ctx = { page, srv: s, fragSrv: s, tmp, projDir: tmp, sid: a } as E2ECtx;
+      const said = await recoverAfterFailure(ctx);
+      expect(said).toContain("stopped");
+      expect(said).toContain("limit gates dropped");
+      expect(said).not.toContain("still going");
+      expect(sent).toEqual(["Emulation.clearDeviceMetricsOverride", "Emulation.setTouchEmulationEnabled", "Fetch.disable", "Page.navigate"]);
+      expect(await serverActivity(s)).toEqual({ busy: [], limited: [] });
+      expect((await c.get("/api/limits")).j.hours).toBe(6); // (back where it was)
+      const d = await session();
+      expect((await c.post(`/api/sessions/${d}/messages`, { text: "after" })).status).toBe(202);
+      expect((await waitReply(c, d, "stub reply: after")).text).toContain("stub reply: after");
+      expect(s.log()).toContain("piayn listening"); // (the probe's preload did not get in the way of the start)
+
+      // runStep: a step past its timeout fails at its own deadline (bun's is E2E_RECOVER_MS later), the report and the
+      // clean-up run, and the step's late page call is refused
+      let late: unknown;
+      const t0 = Date.now();
+      const quiet = console.error;
+      console.error = () => {};
+      try {
+        await expect(runStep(ctx, "x: a slow step", async (cx) => { await Bun.sleep(1500); try { await cx.page.eval("late"); late = "ran"; } catch (e: any) { late = e.message; } }, 1000)).rejects.toThrow("the step did not finish in 1000 ms");
+      } finally { console.error = quiet; }
+      expect(Date.now() - t0).toBeLessThan(1000 + E2E_RECOVER_MS);
+      for (const end = Date.now() + 3000; late === undefined && Date.now() < end;) await Bun.sleep(20);
+      expect(String(late)).toContain("a late page call refused");
+      await runStep(ctx, "x: a quick step", async (cx) => { expect(await cx.page.eval("y")).toBe(1); }, 1000);
+    } finally { await s.stop(); }
+  }, 60_000);
 });
 
 describe("browser e2e step modules (Stage 3.3b)", () => {

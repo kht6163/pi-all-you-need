@@ -42,6 +42,11 @@ export type ServerOptions = {
   timeoutMs?: number;
   /** How a port is picked when `port` is not given (default freePort; tests/helpers.test.ts hands out a busy one). */
   pickPort?: () => number;
+  /**
+   * (Stage 4.8b) Preload tests/helpers/lag-probe.ts: every event-loop stall of 200 ms or more is a `piayn-lag <ms> ms at
+   * <time>` line in log() (the browser e2e servers: a failing step says whether its server stalled).
+   */
+  lagProbe?: boolean;
 };
 
 const ATTEMPTS = 3;
@@ -140,7 +145,8 @@ async function startOnce(o: ServerOptions, port: number): Promise<{ srv: Srv } |
   if (o.seedProject) seedTestProject(o.home);
   const e: Record<string, string> = {};
   for (const [k, v] of Object.entries({ ...process.env, PIAYN_STUB: "1", ...NO_GH, ...NO_PRICES, ...NO_CACHE_KEEPER, ...NO_MCP, ...NO_PUSH, ...NO_SSH, ...NO_LSP, ...NO_HOST_HOME, ...NO_ENDPOINTS, ...o.env })) if (v !== undefined) e[k] = v;
-  const p = Bun.spawn([o.bin ?? process.execPath, join(ROOT, "bin/piayn.ts"), "serve", "--home", o.home, "--host", host, "--port", String(port), ...(o.args ?? [])],
+  const probe = o.lagProbe ? ["--preload", join(import.meta.dir, "lag-probe.ts")] : [];
+  const p = Bun.spawn([o.bin ?? process.execPath, ...probe, join(ROOT, "bin/piayn.ts"), "serve", "--home", o.home, "--host", host, "--port", String(port), ...(o.args ?? [])],
     { env: e, stdout: "pipe", stderr: "pipe" });
   let out = "";
   const dec = new TextDecoder();

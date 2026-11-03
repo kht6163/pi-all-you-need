@@ -22,7 +22,11 @@ export default [
       expect(await page.eval<string>(`${LINE}.querySelector(".live-limit-what").textContent`)).toBe(await tr(page, "limits.waitRate", { name: "piayn-stub" }));
       expect(await page.eval<boolean>(`${LINE}.parentNode.dataset.key === "working"`)).toBe(true);
       expect(await page.eval<string>(`${LINE}.querySelector(".live-limit-next").textContent`)).toContain(await page.eval<string>(`PiaynI18n.t("limits.next", { time: "@", left: "@" }).split("@")[0]`));
-      await page.until(`${ROW(sid)} && ${ROW(sid)}.dataset.state === "limited"`, "the list row is limited");
+      // (Stage 4.8b: 4.7v's cascade began with this wait timing out under load; on a timeout it says what the row knew)
+      await page.until(`${ROW(sid)} && ${ROW(sid)}.dataset.state === "limited"`, "the list row is limited").catch(async (e) => {
+        const knew = await page.eval<string>(`JSON.stringify((() => { const r = knownSessions().find((x) => x.id === "${sid}"); return { state: ${ROW(sid)} && ${ROW(sid)}.dataset.state, busy: r && r.busy, limited: r && r.limited, line: !!${LINE}, isBusy: busy }; })())`).catch((x) => `unknown: ${x}`);
+        throw new Error(`${e.message}; the row knew ${knew}`);
+      });
       expect(await page.eval<string>(`${ROW(sid)}.querySelector(".s-state").getAttribute("aria-label")`)).toBe(await tr(page, "limits.row"));
       await page.until(`!document.getElementById("notice").hidden && document.getElementById("notice").textContent.includes("piayn-stub")`, "the long wait is told", 10_000);
       // Retry now: pressed, it goes (the stub refuses again) and cannot be pressed again for 30 s

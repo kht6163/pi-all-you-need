@@ -10,7 +10,12 @@ with its own `no console errors`. A new feature adds a file here and touches no 
 not their header comments, not another module; it lands in a module file by its name.
 
 Each step is its own bun test, named `<module>: <step name>`, with its own timeout, so a failing step fails only its
-test and the later modules still run (each starts afresh). Without Chrome each e2e file registers one skip and runs no
+test and the later modules still run (each starts afresh). (Stage 4.8b) `runStep` (`tests/helpers/e2e.ts`) ends a step
+at its own timeout (bun's is `E2E_RECOVER_MS` later) and then refuses its late page calls, prints the page's and the
+servers' state (times, latencies, running and limit-waiting sessions, the servers' event-loop stalls from
+`tests/helpers/lag-probe.ts`, a crashed renderer or a dialog), and before the next module's first step
+`recoverAfterFailure` stops every run still going on both servers, drops the limit gates and resets the page (no device
+or touch emulation, no paused requests, `about:blank`): what one module left cannot fail the next. Without Chrome each e2e file registers one skip and runs no
 module; `tests/helpers.test.ts` still loads every module and checks its shape, so a broken module fails there too.
 
 ## A module

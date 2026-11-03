@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { cpSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { findChrome, launchBrowser, type Browser } from "./browser.ts";
-import { E2E_STEP_MS, e2eServerEnv, loadE2ESteps, runStep, type E2ECtx, type E2EModule } from "./e2e.ts";
+import { E2E_RECOVER_MS, E2E_STEP_MS, e2eServerEnv, loadE2ESteps, recoverAfterFailure, runStep, type E2ECtx, type E2EModule } from "./e2e.ts";
 import { cleanEnv, ROOT, tmpHome } from "./env.ts";
 import { startServer, TEST_PROJECT, type Srv } from "./server.ts";
 
@@ -102,8 +102,9 @@ export function e2eModuleFile(n: number): void {
       const pub = fragmentPublic(join(tmp, "public"));
       // all settle before a failure is thrown, so afterAll stops whichever did start
       const [s, f, b] = await Promise.allSettled([
-        startServer({ home: join(tmp, "home"), seedProject: true }).then((x) => (srv = x)),
-        startServer({ home: join(tmp, "frag-home"), env: { PIAYN_PUBLIC_DIR: pub, ...e2eServerEnv(all) }, seedProject: true }).then((x) => (fragSrv = x)),
+        // (Stage 4.8b) lagProbe: a failing step says whether its server's event loop stalled
+        startServer({ home: join(tmp, "home"), seedProject: true, lagProbe: true }).then((x) => (srv = x)),
+        startServer({ home: join(tmp, "frag-home"), env: { PIAYN_PUBLIC_DIR: pub, ...e2eServerEnv(all) }, seedProject: true, lagProbe: true }).then((x) => (fragSrv = x)),
         // the browser's language is Korean: the app starts in ko (no stored choice in the fresh profile)
         launchBrowser(chrome, ["--lang=ko", "--accept-lang=ko"]).then((x) => (browser = x)),
       ]);
@@ -115,7 +116,17 @@ export function e2eModuleFile(n: number): void {
     }, E2E_STEP_MS);
 
     // each module starts in a fresh session (README rule 2); a failing step prints the page's and the servers' state
-    for (const m of mine) for (const s of m.steps) { const name = `${m.file.replace(/\.ts$/, "")}: ${s.name}`; test(name, () => runStep(ctx, name, s.run), s.timeout ?? E2E_STEP_MS); }
+    // (runStep: its own deadline at the step's timeout, E2E_RECOVER_MS more for bun's), and what it left is undone before
+    // the next module's first step (Stage 4.8b: 4.7v's limits step left a run waiting for the stub model's limit, and
+    // the 17 steps after it that asked the stub model waited behind its gate), so a failure stays in its module
+    let dirty: string | undefined;
+    for (const m of mine) m.steps.forEach((s, i) => {
+      const name = `${m.file.replace(/\.ts$/, "")}: ${s.name}`, ms = s.timeout ?? E2E_STEP_MS;
+      test(name, async () => {
+        if (i === 0 && dirty !== undefined) { const after = dirty; dirty = undefined; console.error(`[e2e] before ${name}, after the failed ${after}: ${await recoverAfterFailure(ctx)}`); }
+        try { await runStep(ctx, name, s.run, ms); } catch (e) { dirty = name; throw e; }
+      }, ms + E2E_RECOVER_MS);
+    });
 
     test("no console errors", () => {
       expect(ctx.page.errors).toEqual([]);

@@ -5,6 +5,7 @@
 // effects (no servers, no Chrome, no afterAll): the shape test in tests/helpers.test.ts loads the modules on machines
 // without Chrome too.
 import { readdirSync } from "node:fs";
+import { loadavg } from "node:os";
 import { join } from "node:path";
 import type { Page } from "./browser.ts";
 import type { Srv } from "./server.ts";
@@ -90,20 +91,156 @@ export async function freshSession(ctx: E2ECtx, server: Srv = ctx.fragSrv): Prom
 }
 
 /**
- * Runs one module step; when it fails, prints what the shared page and the servers look like then (Stage 3.8r: a full
- * run once failed 28 steps in a row and left no clue): whether Chrome still answers, the page's URL and readyState, the
- * open layers, page.errors so far, and each server's /api/me status. The step's error is rethrown as it was.
+ * What a module step gets on top of its own timeout (runStep's deadline): bun's timeout of a module step is its timeout
+ * + this (tests/helpers/e2e-suite.ts), so a failed step's report (at most 3 s) ends before the next step starts, and a
+ * module's first step after a failure has the time for recoverAfterFailure before its own run.
  */
-export async function runStep(ctx: E2ECtx, name: string, run: (ctx: E2ECtx) => Promise<void>): Promise<void> {
-  try { await run(ctx); } catch (e) {
-    const within = <T>(p: Promise<T>, ms = 2000) => Promise.race([p, Bun.sleep(ms).then(() => { throw new Error(`no answer in ${ms} ms`); })]);
-    const said = async (f: () => Promise<unknown>) => { try { return JSON.stringify(await within(f())); } catch (x: any) { return `failed: ${String(x?.message ?? x).slice(0, 200)}`; } };
-    const page = await said(() => ctx.page.eval(`[location.href, document.readyState, (history.state && history.state.piaynLayers) || 0]`));
-    const srv = await said(async () => (await fetch(`${ctx.srv.base}/api/me`)).status);
-    const frag = await said(async () => (await fetch(`${ctx.fragSrv.base}/api/me`)).status);
-    console.error(`[e2e] step failed: ${name}\n[e2e]   page: ${page}\n[e2e]   errors so far (${ctx.page.errors.length}): ${JSON.stringify(ctx.page.errors.slice(-5)).slice(0, 1500)}\n[e2e]   /api/me main ${srv}, fragment ${frag}`);
+export const E2E_RECOVER_MS = 15000;
+
+/**
+ * The page as one step sees it (Stage 4.8b): the same page, and end() makes every later call of it throw. A step that
+ * runs out of time keeps running in the background (a promise cannot be cancelled); ended, it stops at its next page
+ * call instead of clicking and navigating in the steps after it. errors and events are the page's own arrays.
+ */
+export function guardPage(page: Page): { page: Page; end: () => void } {
+  let live = true;
+  const check = () => { if (!live) throw new Error("the step already ended (it failed or ran out of time): a late page call refused"); };
+  const guarded: Page = {
+    errors: page.errors, events: page.events,
+    send: async (method, params, sessionId) => { check(); return page.send(method, params, sessionId); },
+    eval: async (expr) => { check(); return page.eval(expr); },
+    key: async (key, code, keyCode, text) => { check(); return page.key(key, code, keyCode, text); },
+    // (page.until's loop, through the guarded eval: a late wait stops too)
+    async until(expr, what, ms = 8000) {
+      const end = Date.now() + ms;
+      for (;;) {
+        if (await guarded.eval(`!!(${expr})`)) return;
+        if (Date.now() > end) throw new Error(`timed out waiting for ${what} (${expr})`);
+        await Bun.sleep(15);
+      }
+    },
+  };
+  return { page: guarded, end: () => { live = false; } };
+}
+
+/** `p`, or a rejection after `ms`. */
+const within = <T>(p: Promise<T>, ms = 2000) => Promise.race([p, Bun.sleep(ms).then((): never => { throw new Error(`no answer in ${ms} ms`); })]);
+/** `f()` as JSON with how long it took, or why it failed. */
+const said = async (f: () => Promise<unknown>, ms = 2000) => {
+  const t0 = performance.now();
+  try { const v = await within(f(), ms); return `${JSON.stringify(v)} in ${Math.round(performance.now() - t0)} ms`; } catch (x: any) { return `failed after ${Math.round(performance.now() - t0)} ms: ${String(x?.message ?? x).slice(0, 200)}`; }
+};
+
+/**
+ * The server's activity as its list stream's first `sessions` event gives it (src/activity.ts snapshot): the sessions
+ * whose run is going and those waiting for a provider's limit.
+ */
+export async function serverActivity(srv: Srv, ms = 3000): Promise<{ busy: string[]; limited: string[] }> {
+  const ac = new AbortController(), timer = setTimeout(() => ac.abort(), ms);
+  try {
+    const r = await fetch(`${srv.base}/api/sessions/events`, { signal: ac.signal });
+    if (!r.ok || !r.body) throw new Error(`GET /api/sessions/events -> ${r.status}`);
+    const reader = r.body.getReader(), dec = new TextDecoder();
+    let buf = "";
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) throw new Error("the list stream ended before its first sessions event");
+      buf += dec.decode(value, { stream: true });
+      for (const block of buf.split("\n\n").slice(0, -1)) {
+        if (!/^event: sessions$/m.test(block)) continue;
+        const data = JSON.parse(block.split("\n").filter((l) => l.startsWith("data:")).map((l) => l.slice(5).trim()).join("\n"));
+        return { busy: (data.busy ?? []).map(String), limited: (data.limited ?? []).map(String) };
+      }
+    }
+  } finally { clearTimeout(timer); ac.abort(); }
+}
+
+/** The event-loop stalls tests/helpers/lag-probe.ts saw in a server's log (startServer's lagProbe): count, worst, last few. */
+export function lagSummary(log: string): string {
+  const lags = [...log.matchAll(/^piayn-lag (\d+) ms at (\S+)$/gm)].map((m) => ({ ms: Number(m[1]), at: m[2]! }));
+  if (!lags.length) return "no event-loop stall of 200 ms or more";
+  return `${lags.length} event-loop stalls of 200 ms or more, worst ${Math.max(...lags.map((l) => l.ms))} ms; last: ${lags.slice(-3).map((l) => `${l.ms} ms at ${l.at.slice(11, 23)}`).join(", ")}`;
+}
+
+/**
+ * After a failed step (Stage 4.8b): what the step left behind that would fail the modules after it is undone. Each
+ * server: every run still going is stopped (POST /abort; a run that waits for a provider's limit keeps retrying and
+ * closes the stub model's gate for every later session: 4.7v's 17 steps after limits), the limit gates dropped (the
+ * longest wait set to off and back); the page: no device emulation, no touch emulation, no paused requests (Fetch), and
+ * about:blank (its streams and timers gone; the next module's freshSession loads the app afresh). Returns what it did;
+ * the whole takes at most RECOVERY_MS.
+ */
+export async function recoverAfterFailure(ctx: E2ECtx): Promise<string> {
+  return within(recovery(ctx), RECOVERY_MS).catch((x) => `not in time: ${x?.message ?? x}`);
+}
+/** recoverAfterFailure's bound (< E2E_RECOVER_MS, the slack a module step's bun timeout has over its own). */
+const RECOVERY_MS = 11000;
+async function recovery(ctx: E2ECtx): Promise<string> {
+  const servers = async (srv: Srv, label: string) => {
+    const done: string[] = [];
+    try {
+      const { busy } = await serverActivity(srv);
+      const post = (path: string, body?: unknown) => within(fetch(`${srv.base}${path}`, { method: "POST", headers: { origin: srv.base, "content-type": "application/json" }, body: JSON.stringify(body ?? {}) }), 3000);
+      await Promise.all(busy.map((id) => post(`/api/sessions/${id}/abort`).catch(() => {})));
+      if (busy.length) {
+        const end = Date.now() + 5000;
+        let left = busy;
+        while (left.length && Date.now() < end) { await Bun.sleep(200); left = (await serverActivity(srv).catch(() => ({ busy: left }))).busy; }
+        done.push(`stopped ${busy.join(",")}${left.length ? ` (still going: ${left.join(",")})` : ""}`);
+      }
+      const hours = ((await (await within(fetch(`${srv.base}/api/limits`), 3000)).json()) as { hours: number }).hours;
+      if (hours) { await post("/api/limits", { hours: 0 }); await post("/api/limits", { hours }); done.push("limit gates dropped"); }
+    } catch (x: any) { done.push(`failed: ${String(x?.message ?? x).slice(0, 200)}`); }
+    return `${label}: ${done.join("; ") || "nothing to undo"}`;
+  };
+  const page = async () => {
+    const p = ctx.page, done: string[] = [];
+    for (const [method, params] of [["Emulation.clearDeviceMetricsOverride", {}], ["Emulation.setTouchEmulationEnabled", { enabled: false }], ["Fetch.disable", {}], ["Page.navigate", { url: "about:blank" }]] as const) {
+      try { await within(p.send(method, params), 3000); } catch (x: any) { done.push(`${method} failed: ${String(x?.message ?? x).slice(0, 120)}`); }
+    }
+    return `page: ${done.join("; ") || "reset, at about:blank"}`;
+  };
+  return (await Promise.all([servers(ctx.srv, "main"), servers(ctx.fragSrv, "fragment"), page()])).join("; ");
+}
+
+/**
+ * Runs one module step within `timeout` (its own deadline: a step that runs over is failed here, not only by bun, so its
+ * report ends before the next step starts). When it fails it is ended (guardPage: a late call of its page throws), and
+ * what the shared page and the servers look like is printed (Stage 3.8r: a full run once failed 28 steps in a row and
+ * left no clue; Stage 4.8b: with times, latencies and the causes seen so far): when the step started and how long it ran,
+ * the machine's load, whether Chrome still answers (and how fast), the page's URL, readyState and open layers, what
+ * happened to the page (a crashed renderer, a detached session, a dialog), page.errors so far, each server's /api/me
+ * status and latency, its running and limit-waiting sessions and its event-loop stalls (lag-probe). The step's error is
+ * rethrown as it was; the module file then runs recoverAfterFailure before the next module's first step (the rest of
+ * this module's steps see the page as the failure left it, as before).
+ */
+export async function runStep(ctx: E2ECtx, name: string, run: (ctx: E2ECtx) => Promise<void>, timeout = E2E_STEP_MS): Promise<void> {
+  const started = Date.now(), g = guardPage(ctx.page);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([run({ ...ctx, page: g.page }), new Promise<never>((_, rej) => { timer = setTimeout(() => rej(new Error(`the step did not finish in ${timeout} ms`)), timeout); })]);
+  } catch (e) {
+    g.end();
+    const ran = Date.now() - started;
+    const [page, srv, frag, srvAct, fragAct] = await Promise.all([
+      said(() => ctx.page.eval(`[location.href, document.readyState, (history.state && history.state.piaynLayers) || 0]`)),
+      said(async () => (await fetch(`${ctx.srv.base}/api/me`)).status),
+      said(async () => (await fetch(`${ctx.fragSrv.base}/api/me`)).status),
+      said(() => serverActivity(ctx.srv), 3000),
+      said(() => serverActivity(ctx.fragSrv), 3000),
+    ]);
+    console.error([
+      `[e2e] step failed: ${name}`,
+      `[e2e]   started ${new Date(started).toISOString()}, failed after ${ran} ms (its timeout ${timeout} ms); load average ${loadavg().map((x) => x.toFixed(1)).join(" ")}`,
+      `[e2e]   page: ${page}`,
+      `[e2e]   page events: ${ctx.page.events.length ? JSON.stringify(ctx.page.events.slice(-5)) : "none (no crash, detach or dialog)"}`,
+      `[e2e]   errors so far (${ctx.page.errors.length}): ${JSON.stringify(ctx.page.errors.slice(-5)).slice(0, 1500)}`,
+      `[e2e]   /api/me main ${srv}, fragment ${frag}`,
+      `[e2e]   activity main ${srvAct}, fragment ${fragAct}`,
+      `[e2e]   main server: ${lagSummary(ctx.srv.log())}; fragment server: ${lagSummary(ctx.fragSrv.log())}`,
+    ].join("\n"));
     throw e;
-  }
+  } finally { clearTimeout(timer); }
 }
 
 // ---- the loader

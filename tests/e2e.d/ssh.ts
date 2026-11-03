@@ -109,7 +109,10 @@ export default [
       await page.until(`document.getElementById("confirm").hidden && !!${card(id)} && ${card(id)}.dataset.tone === "ok" && (${statusText(id)} || "").startsWith(${JSON.stringify(ready)})`, "the card connected", 20_000);
       const c = await page.eval<any>(`(() => { const c = ${card(id)}; return { name: c.querySelector(".ssh-name").textContent, dest: c.querySelector(".ssh-dest").textContent, os: !!c.querySelector(".ssh-os"), warn: c.querySelector(".ssh-nosandbox").textContent, acts: [...c.querySelectorAll(".ssh-actions button")].map((b) => b.dataset.uiKey) }; })()`);
       expect(c).toEqual({ name: ALIAS, dest: ALIAS, os: true, warn: await tr(page, "ssh.noSandbox"), acts: [`disconnect:${id}`, `edit:${id}`, `remove:${id}`] });
-      expect(await page.eval(`document.getElementById("ssh-msg").textContent`)).toBe(await tr(page, "ssh.connected", { name: ALIAS }));
+      // (Stage 4.8b) waited for: the card follows event: ssh, which can come before the test call's answer and the list
+      // read after it (sshTest says "connected" only then; under load the line still said "trusted")
+      const connected = await tr(page, "ssh.connected", { name: ALIAS });
+      await page.until(`document.getElementById("ssh-msg").textContent === ${JSON.stringify(connected)}`, "the line says connected");
       // every remote command went over the master (never a direct connection of its own)
       expect(fake.calls().filter((x) => x.mode === "fallback")).toEqual([]);
       // 390 px: the tab does not scroll sideways, the card fits

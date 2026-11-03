@@ -47,7 +47,12 @@ export default [
         await page.send("Fetch.disable", {});
       }
       // the stream goes through: the server's state replaces it, the mark goes
-      await page.until(`lastState && document.getElementById("log").dataset.cached === undefined && ${answered}`, "the server's state");
+      // (Stage 4.8b: timed out once under load 33-63, the servers' worst stall 0.8 s; on a timeout it says what the page had:
+      // without load the state comes 15 ms after Fetch.disable, the held request goes on)
+      await page.until(`lastState && document.getElementById("log").dataset.cached === undefined && ${answered}`, "the server's state").catch(async (e) => {
+        const had = await page.eval<string>(`JSON.stringify({ lastState: !!lastState, cached: document.getElementById("log").dataset.cached, busy, answers: document.querySelectorAll("#col .msg-assistant").length, stream: typeof events !== "undefined" && events ? events.readyState : null })`).catch((x) => `unknown: ${x}`);
+        throw new Error(`${e.message}; the page had ${had}`);
+      });
       expect(await page.eval<number>(`[...document.querySelectorAll("#col .msg-assistant")].length`)).toBe(1);
       // (Stage 4.5c) it came as only what is new, merged into the device's state: the session's full items, as /state has them
       expect(await page.eval<number>(`dcResumed`)).toBe(1);

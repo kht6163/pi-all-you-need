@@ -54,6 +54,12 @@ export type Page = {
   key: (key: string, code: string, keyCode: number, text?: string) => Promise<void>;
   /** Uncaught exceptions, console.error / console.assert calls and error log entries (failed loads, CSP) so far. */
   errors: string[];
+  /**
+   * (Stage 4.8b) What happened to the page itself, with the time: its renderer crashed (Inspector.targetCrashed), the
+   * DevTools session detached (Inspector.detached) or closed, a JavaScript dialog opened (it blocks every evaluate until
+   * handled). A failing e2e step prints them (tests/helpers/e2e.ts runStep).
+   */
+  events: string[];
 };
 
 export type Browser = { page: Page; close: () => Promise<void> };
@@ -112,6 +118,7 @@ export async function launchBrowser(chrome: string, args: string[] = [], timeout
     await p.send("Runtime.enable");
     await p.send("Log.enable");
     await p.send("Page.enable");
+    await p.send("Inspector.enable");
     return { page: p, close };
   } catch (e) {
     await close();
@@ -122,7 +129,8 @@ export async function launchBrowser(chrome: string, args: string[] = [], timeout
 function connect(ws: WebSocket): Page {
   let id = 0;
   const pending = new Map<number, { res: (v: any) => void; rej: (e: Error) => void; method: string }>();
-  const errors: string[] = [];
+  const errors: string[] = [], events: string[] = [];
+  const event = (what: string) => { events.push(`${new Date().toISOString()} ${what}`); if (events.length > 50) events.shift(); };
   ws.onmessage = (m) => {
     const d = JSON.parse(String(m.data));
     if (d.id && pending.has(d.id)) {
@@ -134,8 +142,12 @@ function connect(ws: WebSocket): Page {
     if (d.method === "Runtime.exceptionThrown") { const x = d.params.exceptionDetails; errors.push(`exception: ${x.exception?.description || x.text}`); }
     else if (d.method === "Runtime.consoleAPICalled" && (d.params.type === "error" || d.params.type === "assert")) errors.push(`console.${d.params.type}: ${d.params.args.map((a: any) => a.value ?? a.description).join(" ")}`);
     else if (d.method === "Log.entryAdded" && d.params.entry.level === "error") errors.push(`log (${d.params.entry.source}): ${d.params.entry.text} ${d.params.entry.url || ""}`.trim());
+    else if (d.method === "Inspector.targetCrashed") event("the page's renderer crashed");
+    else if (d.method === "Inspector.detached") event(`devtools detached: ${d.params.reason}`);
+    else if (d.method === "Page.javascriptDialogOpening") event(`a ${d.params.type} dialog opened: ${String(d.params.message).slice(0, 200)}`);
   };
-  ws.onclose = () => { for (const p of pending.values()) p.rej(new Error(`${p.method}: devtools connection closed`)); pending.clear(); };
+  ws.onclose = () => {
+    event("devtools connection closed"); for (const p of pending.values()) p.rej(new Error(`${p.method}: devtools connection closed`)); pending.clear(); };
   const send = (method: string, params: Record<string, unknown> = {}, sessionId?: string) => new Promise<any>((res, rej) => {
     const i = ++id;
     pending.set(i, { res, rej, method });
@@ -147,7 +159,7 @@ function connect(ws: WebSocket): Page {
     return r.result.value;
   };
   return {
-    send, errors,
+    send, errors, events,
     eval: evaluate,
     async until(expr, what, ms = 8000) {
       const end = Date.now() + ms;
