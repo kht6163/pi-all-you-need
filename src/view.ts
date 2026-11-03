@@ -99,6 +99,8 @@ export async function viewFile(o: ViewTarget, path: unknown): Promise<FileView> 
   const base = { path: shown(real), display, size: st.size, lang: extOf(real) };
   if (st.kind === "directory") {
     const r = await o.sb.fs.call("listDir", [real]);
+    // a folder the server may not read: 403 folder_no_access, not "no such folder" (Stage 4.7r, D230; after pi-pocket (MIT) cd013d55)
+    if (r?.error?.code === "permission_denied") throw new ViewError(403, "folder_no_access", "the server cannot read this folder");
     if (!r?.ok || !Array.isArray(r.value)) throw new ViewError(404, "no_such_file", "cannot list the folder");
     const all: FileEntry[] = r.value.map((e: any) => ({ name: String(e?.name ?? ""), dir: e?.kind === "directory", link: e?.kind === "symlink" })).filter((e: FileEntry) => e.name && e.name !== "." && e.name !== "..");
     all.sort((a, b) => Number(b.dir) - Number(a.dir) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
@@ -114,6 +116,7 @@ export async function viewFile(o: ViewTarget, path: unknown): Promise<FileView> 
   const preview = HTML_EXTS.has(base.lang) && st.size <= RAW_MAX_BYTES ? { preview: true as const } : {};
   if (st.size > VIEW_BYTES) return { ...base, ...preview, kind: "too_large" };
   const r = await o.sb.fs.call("readBinaryFile", [real]); // the helper refuses FIFOs and devices (checked on its descriptor)
+  if (r?.error?.code === "permission_denied") throw new ViewError(403, "file_no_access", "the server cannot read this file");
   const bytes = r?.ok ? b64Bytes(r.value) : undefined;
   if (!bytes) throw new ViewError(404, "no_such_file", "cannot read the file");
   if (bytes.length > VIEW_BYTES) return { ...base, ...preview, size: bytes.length, kind: "too_large" }; // grew since fileInfo

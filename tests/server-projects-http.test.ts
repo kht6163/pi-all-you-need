@@ -6,7 +6,7 @@
 // port) with a temp PIAYN_HOME and HOME. Run:
 //   bun test tests/server-projects-http.test.ts
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, J, sh, tool, waitReply } from "./helpers/http.ts";
@@ -111,6 +111,16 @@ describe("projects over HTTP", () => {
     expect((await c.get(`/api/fs?path=${encodeURIComponent(testHome)}&hidden=1`)).j.dirs.map((d: any) => d.name)).toContain(".ssh");
     expect((await c.get(`/api/fs?path=${encodeURIComponent(join(testHome, ".ssh"))}`)).status).toBe(200);
     expect((await c.get(`/api/fs?path=${encodeURIComponent(join(tmp, "nope"))}`)).status).toBe(404);
+    // a folder the server cannot read is a 403 with its code, never a 500 (Stage 4.7r pins it: pi-pocket (MIT) cd013d55's
+    // fix; piayn's picker answered so since Stage 3.9b1, fs-browse.ts canOpen / pathError); root reads anything
+    if (process.getuid?.() !== 0) {
+      const locked = join(tmp, "locked-folder");
+      mkdirSync(locked, { mode: 0o000 });
+      try {
+        const l = await c.get(`/api/fs?path=${encodeURIComponent(locked)}`);
+        expect([l.status, l.j.code]).toEqual([403, "path_no_access"]);
+      } finally { chmodSync(locked, 0o700); }
+    }
     expect((await c.get("/api/fs?path=/")).j.parent).toBeNull();
     r = await c.post("/api/fs/mkdir", { path: join(tmp, "projC") });
     expect([r.status, r.j.path, r.j.writable]).toEqual([201, join(tmp, "projC"), true]);

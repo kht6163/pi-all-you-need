@@ -93,6 +93,9 @@ export async function listTree(o: TreeTarget, path: unknown, all = false): Promi
   if (!st?.ok) throw new TreeError(404, "no_such_file", "no such folder");
   if (st.value?.kind !== "directory") throw new TreeError(400, "not_a_folder", "not a folder");
   const r = await o.sb.fs.call("listDir", [at(real)]);
+  // a folder the server may not read (EACCES / EPERM: the helper's permission_denied) is a 403 with its own code, not a
+  // missing folder: the tree shows why instead of forgetting it (Stage 4.7r, D230; after pi-pocket (MIT) cd013d55)
+  if (r?.error?.code === "permission_denied") throw new TreeError(403, "folder_no_access", "the server cannot read this folder");
   if (!r?.ok || !Array.isArray(r.value)) throw new TreeError(404, "no_such_file", "cannot list the folder");
   let raw: TreeEntry[] = r.value.map((e: any) => ({ name: String(e?.name ?? ""), dir: e?.kind === "directory", link: e?.kind === "symlink" }))
     .filter((e: TreeEntry) => e.name && e.name !== "." && e.name !== ".." && !e.name.includes("/"));

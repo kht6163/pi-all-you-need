@@ -2391,6 +2391,8 @@
   const viewUrl = (sid, path, raw) => `/api/sessions/${encodeURIComponent(sid)}/${raw === "html" ? "html" : raw ? "raw" : "view"}?path=${encodeURIComponent(path)}`;
   // the file viewer (GET /api/sessions/:id/view; bad_path is the projects')
   registerErrors({ outside_project: "err.outside_project", no_such_file: "err.no_such_file" });
+  // a folder or file the server may not read (403, Stage 4.7r, D230): the Files tree and the viewer say so
+  registerErrors({ folder_no_access: "err.folder_no_access", file_no_access: "err.file_no_access" });
   Object.assign(api, { looksLikePath, markPath, splitLine, fromBase, dirOf, viewerLang, isMarkdown, viewUrl });
 
   // ---- the Changes view (Stage 2.5a; after pi-pocket (MIT) web/diff.js DiffReview) ---------------------------------

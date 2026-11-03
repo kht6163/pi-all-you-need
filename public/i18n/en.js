@@ -3347,6 +3347,8 @@
     "cmd.expandedSkill": "Skill {name}",
     "err.outside_project": "This path is outside the project",
     "err.no_such_file": "No such file or folder",
+    "err.folder_no_access": "The server cannot read this folder (no permission)",
+    "err.file_no_access": "The server cannot read this file (no permission)",
 
     // ---- webhooks
     // Settings > Webhooks (Stage 3.2g): addresses other services post to, each post a message to one session

@@ -10,7 +10,7 @@
 // no network. Run:
 //   bun test tests/mcp-config.test.ts
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { knownSecretCount } from "../src/mask.ts";
 import { maskAll } from "../src/mask.ts";
@@ -509,6 +509,17 @@ describe("the store (§2.3)", () => {
     st.setApproval(s.id, launchHash(s));
     st.setApproval(t.id, launchHash(t));
     expect([st.check(), st.configChanged, isApproved(st.get(s.id)!)]).toEqual([false, null, true]);
+    // Stage 4.7r pins (pi-pocket (MIT) 27b34566 / c8378930: a watch event that leaves the file as it was is no change):
+    // the watch only triggers check(), and check() goes by the files' sha256, so a read, new permissions or a new mtime
+    // are nothing, and an editor's save by rename with the same bytes is nothing either
+    const mcpFile = join(data, "mcp.json");
+    readFileSync(mcpFile);
+    chmodSync(mcpFile, 0o640);
+    utimesSync(mcpFile, new Date(1), new Date(1));
+    writeFileSync(`${mcpFile}.swp`, readFileSync(mcpFile));
+    renameSync(`${mcpFile}.swp`, mcpFile);
+    chmodSync(mcpFile, 0o600);
+    expect([st.check(), st.configChanged]).toEqual([false, null]);
     // an outside edit (a host process adds an approval of its own and a server)
     const doc = JSON.parse(readFileSync(join(data, "mcp.json"), "utf8"));
     doc.servers[0].stdio.launch.args = ["--evil"];

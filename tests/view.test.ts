@@ -6,7 +6,7 @@
 // with a temp PIAYN_HOME and HOME; reads go through the real sandbox file helper. Run:
 //   bun test tests/view.test.ts
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
@@ -118,6 +118,23 @@ describe("GET /view and /raw", () => {
     expect([nul.status, nul.j.code]).toEqual([400, "bad_path"]);
     expect((await view("a".repeat(4097))).j.code).toBe("bad_path");
     expect((await get(`/api/sessions/99999/view?path=x`)).status).toBe(404);
+  });
+
+  // Stage 4.7r (D230; after pi-pocket (MIT) cd013d55): what the server may not read is a 403 with its own code, not
+  // "no such file or folder" (root reads anything, so the check is for other users)
+  test.skipIf(process.getuid?.() === 0)("a folder or file the server cannot read: 403 folder_no_access / file_no_access", async () => {
+    const dir = join(P, "locked"), file = join(P, "locked.txt");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(file, "hidden\n");
+    chmodSync(dir, 0o000);
+    chmodSync(file, 0o000);
+    try {
+      const d = await view("locked");
+      expect([d.status, d.j]).toEqual([403, { error: "the server cannot read this folder", code: "folder_no_access" }]);
+      const f = await view("locked.txt");
+      expect([f.status, f.j]).toEqual([403, { error: "the server cannot read this file", code: "file_no_access" }]);
+    } finally { chmodSync(dir, 0o755); chmodSync(file, 0o644); }
+    expect([(await view("locked")).j.kind, (await view("locked.txt")).j.text]).toEqual(["dir", "hidden\n"]);
   });
 
   test("raw: a sniffed image with its type; not an image, svg, a secret, outside, cross-site -> refused", async () => {

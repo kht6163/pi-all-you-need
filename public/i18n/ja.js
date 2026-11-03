@@ -3344,6 +3344,8 @@
     "cmd.expandedSkill": "スキル {name}",
     "err.outside_project": "プロジェクト外のパスです",
     "err.no_such_file": "そのファイルやフォルダはありません",
+    "err.folder_no_access": "サーバーにこのフォルダを読む権限がありません",
+    "err.file_no_access": "サーバーにこのファイルを読む権限がありません",
 
     // ---- webhooks
     // Settings > Webhooks (Stage 3.2g): addresses other services post to, each post a message to one session

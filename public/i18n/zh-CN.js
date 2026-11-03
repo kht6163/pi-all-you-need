@@ -3345,6 +3345,8 @@
     "cmd.expandedSkill": "技能 {name}",
     "err.outside_project": "此路径在项目之外",
     "err.no_such_file": "没有这个文件或文件夹",
+    "err.folder_no_access": "服务器没有读取此文件夹的权限",
+    "err.file_no_access": "服务器没有读取此文件的权限",
 
     // ---- webhooks
     // Settings > Webhooks (Stage 3.2g): addresses other services post to, each post a message to one session

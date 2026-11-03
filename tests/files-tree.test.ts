@@ -6,7 +6,7 @@
 // port, temp PIAYN_HOME and HOME) for the file. Run:
 //   bun test tests/files-tree.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { TREE_ENTRIES, TreeError, treeMarks, treePath } from "../src/tree.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
@@ -114,6 +114,22 @@ describe("GET /tree", () => {
     expect([tilde.status, tilde.j.path, names(tilde.j)]).toEqual([200, "~notes", ["n.md"]]);
     expect((await get("99999", "")).status).toBe(404);
     expect((await fetch(`${s.base}/api/sessions/${sid}/tree`, { method: "POST", headers: J(), body: "{}" })).status).toBe(405);
+  }, 30000);
+
+  // Stage 4.7r (D230; after pi-pocket (MIT) cd013d55): a folder the server may not read is a 403 with its own code, not a
+  // missing folder (the tile showed nothing and forgot it); root reads anything, so the check is for other users
+  test.skipIf(process.getuid?.() === 0)("a folder the server cannot read: 403 folder_no_access (not 404), the folder still listed by its parent", async () => {
+    const sid = await session(join(tmp, "plain"));
+    const locked = join(tmp, "plain", "locked");
+    mkdirSync(locked, { recursive: true });
+    writeFileSync(join(locked, "inside.txt"), "x");
+    chmodSync(locked, 0o000);
+    try {
+      const r = await get(sid, "?path=locked");
+      expect([r.status, r.j]).toEqual([403, { error: "the server cannot read this folder", code: "folder_no_access" }]);
+      expect(names((await get(sid, "")).j)).toContain("locked/");
+    } finally { chmodSync(locked, 0o755); }
+    expect((await get(sid, "?path=locked")).status).toBe(200);
   }, 30000);
 
   test.skipIf(!hasGit)("in git: ignored entries and .git hidden (all=1 marks them); a worktree session's tree is its worktree, a link back to the project refused", async () => {

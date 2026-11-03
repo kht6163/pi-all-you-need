@@ -3368,6 +3368,8 @@
     "cmd.expandedSkill": "스킬 {name}",
     "err.outside_project": "프로젝트 밖의 경로예요",
     "err.no_such_file": "그런 파일이나 폴더가 없어요",
+    "err.folder_no_access": "서버가 이 폴더를 읽을 권한이 없어요",
+    "err.file_no_access": "서버가 이 파일을 읽을 권한이 없어요",
 
     // ---- webhooks
     // Settings > Webhooks (Stage 3.2g): addresses other services post to, each post a message to one session

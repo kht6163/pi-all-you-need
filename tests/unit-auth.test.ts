@@ -2,7 +2,7 @@
 // Run: bun test tests/unit-auth.test.ts (split out of unit.test.ts in Stage 3.0b; every unit-*.test.ts file
 // builds its own temp root, ports and sandbox).
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { maskExec } from "../src/mask.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
@@ -238,6 +238,37 @@ describe("Stage 1.8 (auth off by default; bind/peer/Host/Origin/Content-Type che
     const db = ["piayn.sqlite", "piayn.sqlite-wal"].map((f) => join(h, "data", f)).filter(existsSync).map((f) => readFileSync(f).toString("latin1")).join("");
     expect(db.includes(token)).toBe(false);
   }, 60000);
+
+  // Stage 4.7r pin (pi-pocket (MIT) 27b34566 / c8378930: a watch event that leaves a file as it was is no change, a save
+  // by rename is one even at the same size and time): server.ts's watch of data/ only calls auth.reload(), which goes by
+  // the file's inode, mtime and size; root reads anything, so the unreadable step is for other users
+  test("auth.json: a read or new permissions change nothing; a save by rename at the same size and mtime is a new token", async () => {
+    const { Auth } = await import("../src/auth.ts");
+    const { createHash } = await import("node:crypto");
+    const d = join(tmp, "s47r-auth");
+    mkdirSync(d, { recursive: true });
+    const f = join(d, "auth.json");
+    const body = (tok: string) => JSON.stringify({ tokenSha256: createHash("sha256").update(tok).digest("hex"), createdAt: 1 });
+    const tokA = "a".repeat(43), tokB = "b".repeat(43);
+    writeFileSync(f, body(tokA), { mode: 0o600 });
+    const auth = new Auth(d, 0);
+    const warnings: string[] = [];
+    auth.onWarn = (m) => warnings.push(m);
+    expect([auth.checkToken(tokA), auth.generation]).toEqual([true, 0]);
+    readFileSync(f);
+    chmodSync(f, process.getuid?.() === 0 ? 0o640 : 0o000); // an attribute event: not read again, so not "unreadable"
+    try { expect([auth.checkToken(tokA), auth.corrupt, warnings, auth.generation]).toEqual([true, false, [], 0]); } finally { chmodSync(f, 0o600); }
+    // a coarse clock: the file and its replacement share one whole second
+    const second = new Date(Math.floor(Date.now() / 1000) * 1000);
+    utimesSync(f, second, second);
+    expect(auth.checkToken(tokA)).toBe(true);
+    const g = auth.generation;
+    writeFileSync(`${f}.tmp`, body(tokB), { mode: 0o600 });
+    utimesSync(`${f}.tmp`, second, second);
+    expect([statSync(`${f}.tmp`).size, statSync(`${f}.tmp`).mtimeMs]).toEqual([statSync(f).size, statSync(f).mtimeMs]);
+    renameSync(`${f}.tmp`, f);
+    expect([auth.checkToken(tokB), auth.checkToken(tokA), auth.generation]).toEqual([true, false, g + 1]);
+  });
 
   test("--auth token: login required, cookie, Origin required even with Bearer, 429 lockout, rotation (as before)", async () => {
     const h = join(tmp, "s18-token");
