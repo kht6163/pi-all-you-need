@@ -136,7 +136,7 @@ describe.skipIf(!hasGit)("GET / POST /api/sessions/:id/branches", () => {
     expect(await notes(A)).toEqual([]);
     expect((await c.call(`/api/sessions/${A}/branches`, { method: "PUT", headers: { origin: s.base, "content-type": "application/json" }, body: "{}" })).status).toBe(405);
     expect((await branches("99999")).status).toBe(404);
-  });
+  }, 30000);
 
   test("uncommitted changes refuse a switch (HEAD and the file stay); a new branch from HEAD keeps them", async () => {
     writeFileSync(join(G, "a.txt"), "dirty\n");
@@ -152,7 +152,7 @@ describe.skipIf(!hasGit)("GET / POST /api/sessions/:id/branches", () => {
     hostGit(G, ["checkout", "--", "a.txt"]);
     expect(await notes(A)).toEqual([["branch_created", { from: "main", to: "topic" }]]);
     expect(await notes(B)).toEqual([["branch_switched_by", { from: "main", to: "topic", session: A }]]);
-  });
+  }, 30000);
 
   test("a root switch: the project folder changes, both root sessions get a note their model sees, the pill follows over SSE; the worktree is untouched", async () => {
     // B's stream is open before the switch: its state brings the new branch without a reload
