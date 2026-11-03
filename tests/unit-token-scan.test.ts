@@ -52,6 +52,37 @@ describe("Stage 1.6 (token scan fails closed)", () => {
       }
     } finally { M.setTokenHashSource(undefined); }
   }, 30000);
+  test("(4.7k) the mask memo gives maskDeep's result and masks again after a new secret or a new login token", async () => {
+    const M = await import("../src/mask.ts");
+    const tok = () => Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url").slice(0, 42) + "A";
+    let hash: Uint8Array | undefined;
+    M.setTokenHashSource(() => hash);
+    try {
+      const memo = M.createMaskMemo();
+      const secret = `memo-secret-${tok()}`;
+      const [t1, t2] = [tok(), tok()];
+      const pad = "output line with ordinary words in it\n".repeat(4);
+      const v = { a: `${pad} ${secret} end`, b: [`${pad} ${t1} x`, `${pad} ${t2} y`], short: "hi", n: 3 };
+      // nothing to mask yet: as maskDeep, again from the memo
+      expect(memo.deep(v)).toEqual(M.maskDeep(v));
+      expect(memo.deep(v)).toEqual(v);
+      expect(memo.size).toBe(3);
+      // a new known secret: masked although the strings were remembered
+      M.registerSecret(secret, "memo test");
+      expect(memo.deep(v).a).toBe(`${pad} [REDACTED] end`);
+      // a new login token (another hash, the set unchanged): masked too, t2 not
+      hash = Bun.SHA256.hash(t1) as Uint8Array;
+      const r = memo.deep(v);
+      expect(r.b).toEqual([`${pad} [REDACTED] x`, `${pad} ${t2} y`]);
+      expect(r).toEqual(M.maskDeep(v));
+      // and the next token: t1 stays masked (now a known value), t2 is masked
+      hash = Bun.SHA256.hash(t2) as Uint8Array;
+      expect(memo.deep(v).b).toEqual([`${pad} [REDACTED] x`, `${pad} [REDACTED] y`]);
+      // a string no longer given drops out
+      memo.deep({ a: v.a });
+      expect(memo.size).toBe(1);
+    } finally { M.setTokenHashSource(undefined); }
+  });
   test("R2: a token after 1.5 MB of 'A' padding: budget exhausted -> display/exec mask [UNSCANNED], tool call refused, input rejected, logged with lengths only", async () => {
     const { M, fresh } = await setup("t16-budget");
     const { sendMessage, InputRejected } = await import("../src/agent.ts");

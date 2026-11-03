@@ -18,7 +18,7 @@ import { DESIGN_EXTENSION } from "./design/limits.ts"; // design mode's switch (
 import { createDesignTool, designCall, DESIGN_TOOL, type DesignToolDeps } from "./design/tool.ts"; // the design tool (Stage 4.0e, D189)
 import { callPath, CODEMODE_TOOL_NAME, codemodeCalls, countNested, createCodemodeRuntime, fixCodemodeResult, forgetNested, lockedTool, MAX_NESTED_CALLS, resolveCodeMode, SCRIPT_ONLY_TOOLS, type CodeMode, type CodemodeRuntime, type EffectiveCodeMode } from "./codemode.ts";
 import { transcriptMarkdown } from "./export.ts";
-import { containsKnownSecret, containsKnownSecretDeep, cutTail as cutTailOf, DISPLAY_MAX_CHARS, maskAll, maskAllClipped, maskDeep, maskExec, maskExecDeep, scanExhausted } from "./mask.ts";
+import { containsKnownSecret, containsKnownSecretDeep, cutTail as cutTailOf, DISPLAY_MAX_CHARS, type MaskMemo, maskAll, maskAllClipped, maskDeep, maskExec, maskExecDeep, scanExhausted } from "./mask.ts";
 import { createStubModels, DEFAULT_MODEL_ID, maskingModels, type ModelResult, observingModels, PROVIDER_ID, responseSpeed, SECRET_REFUSED, STUB_PROVIDER, stubThinkingOn, timingModels } from "./models.ts";
 import { pricingModels, type PriceSource } from "./models.ts"; // estimated prices at request time (Stage 3.4f, src/prices.ts)
 import { CACHE_KEEPER_EXTENSION, createAgentCacheKeeper } from "./cache-keeper.ts"; // prompt cache warming (Stage 3.9w, D181)
@@ -3231,6 +3231,8 @@ export type SummarizeOptions = {
    * only from its result.
    */
   mcpCard?: McpCardLookup;
+  /** (Stage 4.7k, D223) The session stream's masking memo (mask.ts createMaskMemo): a tick masks only what is new. */
+  maskMemo?: MaskMemo;
   /** (Stage 4.5c) Given every item of the view, masked and clipped, before the 400-item window (the hub checks a tab's
    * cursor against them: src/state-cursor.ts stateDelta). */
   unwindowed?: (items: any[]) => void;
@@ -3542,7 +3544,7 @@ export function summarize(value: any, opts: SummarizeOptions = {}) {
     ...(speed ? { speed } : {}),
     ...(backoff ? { retry: { at: Number(backoff.at) || 0, attempt: (Number(backoff.attempt) || 0) + 1, what: backoff.what, error: String(backoff.error ?? "") } } : {}),
   } : undefined;
-  const masked = maskDeep({
+  const masked = (opts.maskMemo?.deep ?? maskDeep)({
     busy: live.run !== undefined, model: agent ? `${agent.provider}/${agent.modelId}` : "", thinking, items, usage: usageSummary(value, opts),
     compacting: (live.compactions ?? []).length > 0,
     ...(failure ? { compactionFailure: { taskId: Number(failure.taskId), reason: String(failure.trigger ?? failure.reason ?? ""), error: String(failure.error ?? "") } } : {}),

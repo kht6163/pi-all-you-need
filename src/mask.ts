@@ -333,6 +333,51 @@ export const maskDeep: <T>(value: T) => T = deep(maskAll);
 /** Deep execution-level masking. */
 export const maskExecDeep: <T>(value: T) => T = deep(maskExec);
 
+/** Shortest string a MaskMemo keeps (shorter ones are masked again: cheaper than the lookup). */
+export const MASK_MEMO_MIN = 64;
+/** maskDeep that remembers what it masked (createMaskMemo). */
+export type MaskMemo = { deep<T>(value: T): T; readonly size: number };
+/**
+ * maskDeep with a memo (Stage 4.7k, D223): a session stream's state is summarized again on every change of its view
+ * (80 ms ticks while an answer streams), and display-masking the same tool outputs, texts and thinking every tick was
+ * most of that cost. maskAll of a string depends only on the string, the known secrets and the login token's hash, so
+ * a result is reused while both are what they were (any change empties the memo: the set only grows; a new token).
+ * Each call keeps only the strings it used (a string no longer shown drops out at the next call). A result the token
+ * scan could not finish stays fail closed ([UNSCANNED]) when reused.
+ */
+export function createMaskMemo(): MaskMemo {
+    let cur = new Map<string, string>(), prev = new Map<string, string>(), epoch = "";
+    const epochNow = () => {
+        let h: Uint8Array | undefined;
+        try { h = tokenHash?.(); } catch { h = undefined; }
+        return `${known.size}:${h ? Buffer.from(h).toString("hex") : ""}`;
+    };
+    const one = (s: string) => {
+        if (s.length < MASK_MEMO_MIN) return maskAll(s);
+        let m = cur.get(s);
+        if (m !== undefined) return m;
+        m = prev.get(s);
+        if (m === undefined) m = maskAll(s);
+        cur.set(s, m);
+        return m;
+    };
+    const walk = deep(one);
+    return {
+        deep<T>(value: T): T {
+            const now = epochNow();
+            prev = now === epoch ? cur : new Map();
+            epoch = now;
+            cur = new Map();
+            const out = walk(value);
+            prev = new Map();
+            // masking may have learned a login token (maskKnown adds it to the known set): the next call starts over
+            if (epochNow() !== epoch) { epoch = ""; cur = new Map(); }
+            return out;
+        },
+        get size() { return cur.size; },
+    };
+}
+
 export const HOLD_BACK = 128;
 /**
  * The part of a growing text that is safe to show while it streams: everything up to the last whitespace at least

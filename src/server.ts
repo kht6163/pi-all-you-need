@@ -38,7 +38,7 @@ import { Auth } from "./auth.ts";
 import { acquireLock } from "./lock.ts";
 import { RESTART_CODE } from "./supervise.ts";
 import { versionInfo } from "./version.ts";
-import { maskAll, maskAllClipped, maskDeep, registerSecret, MIN_SECRET_LENGTH, setMaskLog, setTokenHashSource, takeShortSecretWarnings } from "./mask.ts";
+import { createMaskMemo, maskAll, maskAllClipped, maskDeep, type MaskMemo, registerSecret, MIN_SECRET_LENGTH, setMaskLog, setTokenHashSource, takeShortSecretWarnings } from "./mask.ts";
 import { type ModelResult, PROVIDER_ID, thinkingWarning } from "./models.ts";
 import { ProviderError, ProviderStore } from "./provider.ts";
 import { createAllowlist, startProxy } from "./netproxy.ts";
@@ -766,11 +766,13 @@ export async function serve(opts: ServeOptions) {
   // session the hub was opened for (refreshState loads with it).
   // mcpCard: the session project's MCP tool index (agent.ts mcpCardFor, Stage 3.7m), read once when the hub opens (a
   // session's project never changes); summarize puts an MCP call's badge on its card from the start with it.
+  // maskMemo: the hub's display-masking memo (Stage 4.7k, D223, mask.ts createMaskMemo): a tick masks only the strings
+  // that are new since the last one (most of a tick was masking the same tool outputs again).
   // clients: each stream's send; deltas: it asked for every later state as only what changed (Stage 4.6a, D212), base: the
   // state it got last (src/state-cursor.ts PushBase; after a push every such client shares the push's), revs: the hub's
   // token and count for its states' `rev`.
   type HubClient = { send: (s: string) => void; deltas: boolean; base?: PushBase };
-  type Hub = { view: any; conv: any; stopped: Set<number>; mcpCard?: McpCardLookup; state: Record<string, Record<string, unknown>>; push?: () => void; retrackHead?: () => void; runStart?: RunStart; head?: Head; headKnown: boolean; headSeq: number; clients: Set<HubClient>; latest: string; revs: { token: string; n: number }; timer?: ReturnType<typeof setTimeout>; headTimer?: ReturnType<typeof setTimeout>; unsubscribe?: () => void };
+  type Hub = { view: any; conv: any; stopped: Set<number>; mcpCard?: McpCardLookup; maskMemo: MaskMemo; state: Record<string, Record<string, unknown>>; push?: () => void; retrackHead?: () => void; runStart?: RunStart; head?: Head; headKnown: boolean; headSeq: number; clients: Set<HubClient>; latest: string; revs: { token: string; n: number }; timer?: ReturnType<typeof setTimeout>; headTimer?: ReturnType<typeof setTimeout>; unsubscribe?: () => void };
   const nextRev = (h: Hub) => `${h.revs.token}.${++h.revs.n}`;
   const runTaskOf = (value: any) => value?.docs?.["pi.live"]?.run?.taskId;
   const summaryOpts = (stopped: ReadonlySet<number>, value?: any, runStart?: RunStart, mcpCard?: McpCardLookup) => ({
@@ -789,7 +791,7 @@ export async function serve(opts: ServeOptions) {
    */
   const hubState = (h: Hub, have?: StateHave) => {
     let all: any[] | undefined;
-    const opts = summaryOpts(h.stopped, h.view.value, h.runStart, h.mcpCard);
+    const opts = { ...summaryOpts(h.stopped, h.view.value, h.runStart, h.mcpCard), maskMemo: h.maskMemo };
     const out: Record<string, any> = { ...summarize(h.view.value, have ? { ...opts, unwindowed: (items) => { all = items; } } : opts), ...branchField(h.head, h.headKnown) };
     for (const c of hubContributors()) Object.assign(out, h.state[c.key]);
     const { build, owner } = deviceCache();
@@ -840,7 +842,7 @@ export async function serve(opts: ServeOptions) {
         const view = await viewState(conv, context);
         const firstHead = headFor(conv);
         const first = await headWithin(firstHead);
-        const h: Hub = { view, conv, stopped, mcpCard, state, clients: new Set(), latest: "", revs: { token: revToken(), n: 0 }, head: first.head, headKnown: first.known, headSeq: 0 };
+        const h: Hub = { view, conv, stopped, mcpCard, maskMemo: createMaskMemo(), state, clients: new Set(), latest: "", revs: { token: revToken(), n: 0 }, head: first.head, headKnown: first.known, headSeq: 0 };
         // the state once for every client (sent only when it changed); a client that asked for deltas gets what changed
         // since its base (Stage 4.6a: one cut per base, and after a push they all share this one)
         const push = () => {
