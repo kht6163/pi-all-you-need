@@ -244,3 +244,23 @@ describe("Stage 3.5d (push: names, GitHub's and git's answers, src/push.ts, src/
     expect(slow).toEqual([]);
   }, 60_000);
 });
+
+describe("Stage 2.5 (code highlighting, public/lib.js highlight; from unit-ui-lib.test.ts in 4.7y)", () => {
+  test("pathological inputs highlight in < 50 ms each and < 200 ms together (no backtracking or rescans)", async () => {
+    const { loadLib } = await import("./helpers/source.ts");
+    const { HIGHLIGHT_PATHOLOGICAL } = await import("./helpers/highlight-cases.ts");
+    const UI = loadLib();
+    const slow: string[] = [];
+    let total = 0;
+    for (const [l, s] of HIGHLIGHT_PATHOLOGICAL) {
+      const t = cpuNow();
+      UI.highlight(l, s);
+      const ms = cpuNow() - t;
+      total += ms;
+      if (ms >= 50) slow.push(`${l}(${JSON.stringify(s.slice(0, 6))}…): ${ms.toFixed(1)} ms`);
+    }
+    console.log(`2.5 highlight, ${HIGHLIGHT_PATHOLOGICAL.length} pathological inputs: ${total.toFixed(1)} ms in all`);
+    expect(slow).toEqual([]);
+    expect(total).toBeLessThan(200);
+  });
+});

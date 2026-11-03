@@ -10,6 +10,7 @@ import { I18N_LOCALES, loadStatic, placeholder } from "../src/static.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
 import { appSource, cssSource, hookFns, htmlSource, loadLib, publicSource, serverFeatureFiles, uiCode, uiScripts, withLocale } from "./helpers/source.ts";
 import { FakeEl, FakeNode, fakeDoc, ser } from "./helpers/fakedom.ts";
+import { HIGHLIGHT_PATHOLOGICAL } from "./helpers/highlight-cases.ts";
 
 // Environment independence (tests/helpers/env.ts cleanEnv): only PIAYN_TEST_NET, PIAYN_TEST_PORT and PIAYN_BWRAP are taken
 // from the caller; ambient provider credentials are removed.
@@ -426,30 +427,13 @@ describe("Feature 5: highlighting, folding, usage meter", () => {
     expect(UI.TYPE_AHEAD_MS).toBe(800);
   });
 
-  test("highlight: pathological inputs stay linear and round-trip", () => {
-    const cases: [string, string][] = [
-      ["js", '"'.repeat(20000)], ["js", "/*".repeat(10000)], ["js", "`".repeat(20000)], ["py", "'''".repeat(6666)],
-      ["html", "<".repeat(20000)], ["html", "<a ".repeat(6666)], ["html", '<a "'.repeat(5000)], ["js", "9".repeat(20000)], ["js", "1.".repeat(10000)],
-      ["yaml", "a:".repeat(10000)], ["yaml", "a".repeat(19999) + ":"], ["yaml", ("a " + "b".repeat(50) + "\n").repeat(300)], ["yaml", "$".repeat(20000)],
-      ["yaml", "a b c d e f\n".repeat(999)], ["sh", "$".repeat(20000)], ["sh", "${".repeat(10000)], ["rust", "'".repeat(20000)],
-      ["css", "{".repeat(10000) + "a".repeat(10000)], ["css", "#".repeat(20000)], ["sql", "'".repeat(20000)], ["diff", "\n".repeat(999)],
-      ["json", '"a"' + " ".repeat(19990) + "x"], ["json", ('"a"' + " ".repeat(100)).repeat(190)], ["js", "a".repeat(20000)], ["py", "#".repeat(20000)],
-      // Stage 2.5p languages: line-start scans (C preprocessor, toml keys / tables, makefile targets) stop at the line's end
-      ["c", "#".repeat(20000)], ["c", ("#" + "a".repeat(18) + "\n").repeat(999)], ["toml", "[".repeat(20000)], ["toml", ("[" + "a".repeat(18) + "\n").repeat(999)], ["toml", "a".repeat(19999) + "="],
-      ["toml", ("a b ".repeat(4) + "\n").repeat(999)], ["toml", "'".repeat(20000)], ["makefile", "$(".repeat(10000)], ["makefile", "${".repeat(10000)], ["makefile", "a:".repeat(10000)],
-      ["makefile", ("a b ".repeat(4) + "\n").repeat(999)], ["makefile", "\t".repeat(19999) + "a"], ["makefile", ("\t".repeat(18) + "a\n").repeat(999)], ["lua", "--[[".repeat(5000)],
-      ["lua", "[[".repeat(10000)], ["lua", "-".repeat(20000)], ["dockerfile", "$".repeat(20000)], ["php", "$".repeat(20000)], ["ruby", "@".repeat(20000)],
-      ["swift", '"""'.repeat(6666)], ["kotlin", "@".repeat(20000)], ["java", '"'.repeat(20000)],
-    ];
-    let total = 0;
-    for (const [l, s] of cases) {
-      const t0 = performance.now();
+  test("highlight: pathological inputs round-trip", () => {
+    // (Stage 4.7y) their time is bounded in tests/timing.serial.test.ts ("highlight"), on CPU time with no other test
+    // workers running; here only that each round-trips
+    for (const [l, s] of HIGHLIGHT_PATHOLOGICAL) {
       const r = hl(l, s);
-      const ms = performance.now() - t0;
-      total += ms;
-      expect([l, s.slice(0, 6), r !== null && joined(r) === s, ms < 50]).toEqual([l, s.slice(0, 6), true, true]);
+      expect([l, s.slice(0, 6), r !== null && joined(r) === s]).toEqual([l, s.slice(0, 6), true]);
     }
-    expect(total).toBeLessThan(200);
     // a streaming open fence re-rendered on every tick: 20K characters of code in 200-character steps
     const code = appSource().slice(0, 20000);
     const t0 = performance.now();

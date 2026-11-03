@@ -256,7 +256,11 @@ export function mentionsAgent(text: string): boolean {
 
 /** A log as the agent reads it best: no colours, no gh job / step columns, no timestamps. */
 export function cleanLog(text: string): string {
-  return stripAnsi(text).split("\n").map((l) => l.replace(/^[^\t\n]{0,200}\t[^\t\n]{0,200}\t/, "").replace(/^\d{4}-\d\d-\d\dT[\d:.]{1,30}Z ?/, "")).join("\n").trim();
+  // (Stage 4.7y) one multiline pass instead of split + two regex calls per line + join: a log of a million empty lines
+  // took 60-100 ms, now a few (timing.serial "3.3j"). Same result: the optional groups are greedy and stay inside a line
+  // ([^\t\n], [\d:.]), so a tab prefix is cut first and a timestamp after it, as the per-line form did; lines start only
+  // after "\n" (a lookbehind, not the m flag, which would also start one after "\r", "\u2028", "\u2029").
+  return stripAnsi(text).replace(/(?<=^|\n)(?:[^\t\n]{0,200}\t[^\t\n]{0,200}\t)?(?:\d{4}-\d\d-\d\dT[\d:.]{1,30}Z ?)?/g, "").trim();
 }
 
 const B64 = /[A-Za-z0-9_-]/;

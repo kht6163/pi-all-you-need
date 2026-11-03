@@ -549,6 +549,10 @@ describe("what GitHub says, read", () => {
       expect([b, mentionsAgent(b)]).toEqual([b, want]);
     }
     expect(cleanLog("build\tRun tests\t2026-10-20T10:00:00.1234567Z \u001b[31merror\u001b[0m: x\n\u001b]0;title\u0007plain")).toBe("error: x\nplain");
+    // (Stage 4.7y) one pass over the text, the same lines as before: a line starts only after "\n" (not "\r" or "\u2028"),
+    // a timestamp right after a tab prefix goes too, one in the middle of a line stays, a prefix over 200 characters stays
+    expect(cleanLog("a\tb\t2026-10-20T10:00:00Z x\r2026-10-20T10:00:01Z y\u20282026-10-20T10:00:02Z z\n2026-10-20T10:00:03Z w 2026-10-20T10:00:04Z\n" + "q".repeat(201) + "\tr\ts"))
+      .toBe("x\r2026-10-20T10:00:01Z y\u20282026-10-20T10:00:02Z z\nw 2026-10-20T10:00:04Z\n" + "q".repeat(201) + "\tr\ts");
   });
 
   test("tailSafe / logText: the end of a log, masked, a token split at a cut never half shown, the fence's closers defused", () => {
