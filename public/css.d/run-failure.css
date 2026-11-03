@@ -1,0 +1,8 @@
+/* A run that ended without an answer (Stage 4.7l, D224; public/app.d/run-failure.js): the transcript's last line, why,
+   the masked detail under it, and Continue. */
+.note.run-failure{ display:flex; align-items:center; flex-wrap:wrap; gap:var(--s-1) var(--s-2); }
+.run-failure > .i{ width:14px; height:14px; flex:none; color:var(--warning); }
+.rf-text{ color:var(--fg); }
+.rf-detail{ flex:1 1 100%; min-width:0; font-size:12px; color:var(--fg-muted); overflow-wrap:anywhere; white-space:pre-wrap; }
+.rf-continue{ min-height:28px; padding:2px var(--s-2); font-size:13px; }
+@media (hover: none), (pointer: coarse){ .rf-continue{ min-height:44px; } }

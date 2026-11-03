@@ -1104,6 +1104,8 @@
     "limits.probing": "지금 시도하는 중…",
     "limits.retry": "지금 다시 시도",
     "limits.retryHint": "기다리지 않고 지금 요청을 보냅니다(30초에 한 번). 중지하면 기다림이 끝납니다.",
+    "limits.stop": "중지", // SHORT
+    "limits.stopHint": "실행을 멈춥니다. 기다림도 끝납니다.",
     "limits.retryIn": "{seconds}초 뒤에 다시 누를 수 있습니다",
     "limits.notice": "{title}: {what}, {time}쯤까지.",
     "limits.row": "제공자 한도를 기다리는 중",
@@ -2369,6 +2371,20 @@
     "err.text_masked": "메시지에 가려진([REDACTED]) 부분이 남아 있어요. 다시 입력하거나 지워 주세요",
     "err.bad_request_id": "잘못된 요청 ID예요",
 
+    // ---- run-failure
+    // a run that ended without an answer: the transcript's line and Continue (Stage 4.7l)
+    "runfail.model_error": "실행이 끝났어요: 모델이 오류를 돌려줬어요.",
+    "runfail.no_model": "실행이 끝났어요: 모델을 쓸 수 없어요.",
+    "runfail.faulted": "실행이 끝났어요: 내부 오류로 멈췄어요.",
+    "runfail.orphaned": "실행이 끝났어요: 이 서버에서 그 작업을 실행할 수 없어요.",
+    "runfail.interrupted": "실행이 끝났어요: 모델이 답하는 동안 서버가 너무 자주 멈췄어요.",
+    "runfail.restart_limit": "실행이 끝났어요: 재시작으로 너무 여러 번 끊겼어요.",
+    "runfail.turn_limit": "실행이 턴 한도에서 멈췄어요.",
+    "runfail.nothing_to_answer": "이어 갈 것이 없어요: 마지막 메시지에 이미 답이 있어요.",
+    "runfail.continue": "계속", // SHORT
+    "runfail.continueHint": "새 메시지 없이 끝난 곳부터 다시 실행합니다",
+    "runfail.failed": "계속하지 못했어요: {error}",
+    "err.not_continuable": "이어 갈 실패한 실행이 없어요",
     // ---- running
     // 지금 실행 중 보드 (Stage 4.5a): 모든 세션의 작업 중인 세션과 예약 메시지 (런처, 사이드바 버튼)
     "rn.title": "지금 실행 중",

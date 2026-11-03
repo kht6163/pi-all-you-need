@@ -125,8 +125,13 @@ function prioOnActivity() {
   for (const id of [...prioOpen]) { if (!asking.has(id)) { prioOpen.delete(id); prioCards.delete(id); } else void prioLoad(id); }
   for (const id of [...prioCards.keys()]) if (!asking.has(id)) prioCards.delete(id);
   prioSyncCount();
-  if (sideView === "priority" && !prioTyping()) renderSessions();
+  // (Stage 4.7l) a failed run's mark comes and goes in every view's row, not only with the next drawing of the list
+  const marks = JSON.stringify(knownSessions().filter((s) => typeof s.failed === "string" || (Array.isArray(s.failedAgents) && s.failedAgents.length)).map((s) => [s.id, s.failed, s.failedAgents]));
+  const moved = marks !== prioMarks;
+  prioMarks = marks;
+  if ((sideView === "priority" || moved) && !prioTyping()) renderSessions();
 }
+let prioMarks = "";
 App.onSse("sessions", prioOnActivity, { stream: "both", order: 157 }); // (Stage 4.1e) after onActivity (10) patched the rows
 App.on("sessionOpen", (id) => { prioHold = prioLast[id] && prioLast[id] !== "needs" ? { [id]: prioLast[id] } : {}; }, 167);
 App.on("relocalize", prioSyncCount, 277);

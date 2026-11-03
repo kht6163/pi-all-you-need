@@ -1,7 +1,8 @@
 // Waiting out provider limits (Stage 3.9u, D179; pi-pocket 0.21.0 / 0.24.0). A session whose run waits for a
 // provider's limit (state.limit, src/features/limits.ts) shows a waiting line under its working row: what it waits for
 // and when it tries again, with Retry now (POST /api/sessions/:id/limit, once every 30 s; the run's Stop / Interrupt end
-// the wait as they end the run). A wait of 10 minutes or more is told once in every open tab (event: limit -> a notice;
+// the wait as they end the run) and, beside it, Stop (Stage 4.7l, after pi-pocket (MIT) #252 732e2e3c: the composer's
+// Stop, app.js stop: POST /abort, the run and the wait end). A wait of 10 minutes or more is told once in every open tab (event: limit -> a notice;
 // piayn has no notification kinds to switch). Settings > Providers gets the "Wait for a limit" card (GET / POST
 // /api/limits: Off, 1, 6, 12 or 24 hours) and, under it, "Limits seen lately" (Stage 3.9u2, D188: GET /api/limits/seen,
 // the last few failed responses the gate looked at and what it decided). The list row's "limited" mark is app.js's
@@ -40,14 +41,20 @@ function limPaint() {
     b.type = "button";
     b.append(icon("rotate-ccw"), el("span", "", t("limits.retry")));
     b.onclick = () => void limRetry();
-    box.append(icon("clock"), what, next, b);
+    const s = el("button", "btn btn-outline live-retry live-stop");
+    s.type = "button";
+    s.append(icon("square"), el("span", "", t("limits.stop")));
+    s.onclick = () => stop();
+    box.append(icon("clock"), what, next, b, s);
     row.appendChild(box);
   }
-  const [, what, next, b] = box.children;
+  const [, what, next, b, s] = box.children;
   if (what.textContent !== v.what) what.textContent = v.what;
   if (next.textContent !== v.next) next.textContent = v.next;
   const label = b.lastChild;
   if (label.textContent !== t("limits.retry")) label.textContent = t("limits.retry");
+  if (s.lastChild.textContent !== t("limits.stop")) s.lastChild.textContent = t("limits.stop");
+  if (s.title !== t("limits.stopHint")) s.title = t("limits.stopHint");
   b.disabled = limBusy || v.probing || v.retryIn > 0;
   const title = v.retryIn > 0 ? t("limits.retryIn", { seconds: v.retryIn }) : t("limits.retryHint");
   if (b.title !== title) b.title = title;

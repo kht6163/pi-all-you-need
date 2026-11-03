@@ -1082,6 +1082,8 @@
     "limits.probing": "trying now…",
     "limits.retry": "Retry now",
     "limits.retryHint": "Send the request now instead of waiting (once every 30 seconds). Stop ends the wait.",
+    "limits.stop": "Stop", // SHORT
+    "limits.stopHint": "Stop the run: the wait ends too.",
     "limits.retryIn": "Retry now is possible again in {seconds} s",
     "limits.notice": "{title}: {what}, until about {time}.",
     "limits.row": "Waiting for a provider limit",
@@ -2347,6 +2349,20 @@
     "err.text_masked": "The message keeps hidden ([REDACTED]) parts: retype or remove them",
     "err.bad_request_id": "Invalid request id",
 
+    // ---- run-failure
+    // a run that ended without an answer: the transcript's line and Continue (Stage 4.7l)
+    "runfail.model_error": "The run ended: the model returned an error.",
+    "runfail.no_model": "The run ended: its model is not available.",
+    "runfail.faulted": "The run ended: an internal error stopped it.",
+    "runfail.orphaned": "The run ended: its task could not run on this server.",
+    "runfail.interrupted": "The run ended: the server stopped while the model was answering, too often.",
+    "runfail.restart_limit": "The run ended: restarts cut it off too many times.",
+    "runfail.turn_limit": "The run stopped at its turn limit.",
+    "runfail.nothing_to_answer": "Nothing to continue: the last message already has its answer.",
+    "runfail.continue": "Continue", // SHORT
+    "runfail.continueHint": "Run again from where it ended, without a new message",
+    "runfail.failed": "Could not continue: {error}",
+    "err.not_continuable": "There is no failed run to continue",
     // ---- running
     // The Running now board (Stage 4.5a): every session at work and every scheduled message (the launcher, the sidebar's button)
     "rn.title": "Running now",

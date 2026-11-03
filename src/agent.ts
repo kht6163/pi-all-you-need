@@ -2,7 +2,7 @@
 import { statSync } from "node:fs";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { AgentDoc, configure, createRegistry, defineDoc, defineExtension, GenerationTask, Harness, hook, InboxDoc, LiveDoc, ProviderDoc, ToolTask, type Extension } from "@earendil-works/pi-durable";
+import { AgentDoc, configure, ConversationBusy, createRegistry, defineDoc, defineExtension, GenerationTask, Harness, hook, InboxDoc, LiveDoc, ProviderDoc, ToolTask, type Extension } from "@earendil-works/pi-durable";
 import { calculateContextTokens, estimateMessageTokens } from "@earendil-works/pi-ai/utils/estimate";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { CodingTools, type ImageProcessor } from "@earendil-works/pi-durable/tools";
@@ -1224,7 +1224,7 @@ export async function openAgent(opts: AgentOptions) {
     // (Stage 3.9x: a function, read at each generation and compaction, so an edit of data/compaction.json applies to the next one)
     settings: () => ({ toolExecution: "sequential", extensions: defaultExtensions as any, ...(opts.compaction ? { compaction: compactionNow() } : {}) }),
     // (pi-durable 1.5: one Report, its kind and error)
-    onReport: (r: any) => { const e = r?.error ?? r; opts.log("pi-durable:", maskAll(`${r?.kind ? `${r.kind}: ` : ""}${String(e?.message ?? e)}`)); },
+    onReport: (r: any) => { opts.log("pi-durable:", reportLine(r)); },
     ...(opts.now ? { now: opts.now } : {}),
   }, context);
   harnessRef = harness;
@@ -2851,6 +2851,117 @@ export async function stopSession(conv: any, onRecorded?: (taskId: number) => un
   return true;
 }
 
+/**
+ * pi-durable's report as one log line (masked): its kind, the task it is about (its kind, id and session) with the
+ * reason and, for `task_interrupted` (Stage 4.7l, D224: crashes ended a tool call, a compaction or a generation; a run
+ * that ends so also leaves pi.live.runFailure, which the transcript and the list show), how often it was cut off; then
+ * the error's message.
+ */
+export function reportLine(r: any): string {
+  const e = r && typeof r === "object" && "error" in r ? r.error : r, task = r?.task;
+  const about = task && typeof task === "object" ? ` session ${String(task.conversationId)} ${String(task.kind)} task ${String(task.id)}` : "";
+  const why = typeof r?.reason === "string" ? ` (${r.reason}${typeof r.restarts === "number" ? `, cut off ${r.restarts} time${r.restarts === 1 ? "" : "s"}` : ""})` : "";
+  const msg = e === undefined || e === null ? "" : String(e?.message ?? e);
+  return maskAll(`${r?.kind ? `${r.kind}:` : ""}${about}${why}${msg ? `${about || why ? ": " : r?.kind ? " " : ""}${msg}` : ""}`);
+}
+
+/**
+ * Why a run ended without an answer (Stage 4.7l, D224; pi-durable 1.5 pi.live.runFailure; after pi-pocket (MIT) #248
+ * 223a03d8 / e55e001d / b704f214, whose failure line piayn gets from pi-durable's own record: kept with pi.live, so a
+ * restart keeps it, and removed by the commit that starts the next run). The reasons a Continue resumes
+ * (continueSession): every failure but a Stop (`aborted`: the transcript says "Stopped."), a reset (its note) and
+ * `nothing_to_answer` (a continue after an answer: nothing is owed).
+ */
+export const CONTINUABLE: ReadonlySet<string> = new Set(["model_error", "no_model", "faulted", "orphaned", "interrupted", "restart_limit", "turn_limit"]);
+/** The English line of each reason the transcript shows (the UI says it in its language: runfail.<reason>). */
+export const RUN_FAILURE_TEXT: Readonly<Record<string, string>> = {
+  model_error: "The run ended: the model returned an error.",
+  no_model: "The run ended: its model is not available.",
+  faulted: "The run ended: an internal error stopped it.",
+  orphaned: "The run ended: its task could not run on this server.",
+  interrupted: "The run ended: the server stopped while the model was answering, too often.",
+  restart_limit: "The run ended: restarts cut it off too many times.",
+  turn_limit: "The run stopped at its turn limit.",
+  nothing_to_answer: "Nothing to continue: the last message already has its answer.",
+};
+/** How much of a failure's detail the transcript line carries (after masking). */
+export const RUN_FAILURE_DETAIL = 300;
+/**
+ * The transcript's line for an idle conversation whose last run ended without an answer (`live`: its pi.live), NOT
+ * masked (summarize masks it): {type "run-failure", reason, detail?, continuable?, text}; undefined while a run goes,
+ * after a Stop or a reset, or when the last run answered. A model error's detail is left out (the answer's own note
+ * says it), unless that note is hidden (a request the limit gate handed back, isLimitResend).
+ */
+export function runFailureItem(live: any): Record<string, unknown> | undefined {
+  const rf = live?.runFailure;
+  if (live?.run !== undefined || !rf || typeof rf.reason !== "string" || !(rf.reason in RUN_FAILURE_TEXT)) return undefined;
+  const reason: string = rf.reason;
+  const raw = typeof rf.detail === "string" ? rf.detail.slice(0, 4000) : "";
+  const detail = reason === "model_error" && !isLimitResend({ stopReason: "error", errorMessage: raw }) ? "" : raw;
+  return { type: "run-failure", reason, ...(detail ? { detail } : {}), ...(CONTINUABLE.has(reason) ? { continuable: true } : {}), text: RUN_FAILURE_TEXT[reason] };
+}
+/**
+ * The session list's line for a failed run (agent.activity's `failed`, src/features/priority.ts), from pi.live's
+ * runFailure: undefined for none, a Stop, a reset, nothing to answer, and a handed-back limit request (as the transcript
+ * hides its note). Not masked, not cut: the caller does both.
+ */
+export function runFailureWhy(live: any): string | undefined {
+  const rf = live?.runFailure;
+  if (live?.run !== undefined || !rf || !CONTINUABLE.has(rf.reason)) return undefined;
+  const detail = typeof rf.detail === "string" ? rf.detail.slice(0, 4000) : "";
+  if (rf.reason === "model_error") return isLimitResend({ stopReason: "error", errorMessage: detail }) ? undefined : detail || "the model failed";
+  const line = RUN_FAILURE_TEXT[rf.reason]!.replace(/^The run (?:ended|stopped)(?:: | )/, "").replace(/\.$/, "");
+  return detail ? `${line}: ${detail}` : line;
+}
+
+/** Continue refused (POST /continue): {error, code} with `status` over HTTP. */
+export class ContinueRefused extends Error {
+  constructor(message: string, readonly code: string, readonly status = 409) { super(message); }
+}
+/**
+ * Continue (Stage 4.7l, D224; pi-durable 1.5 `submit({type: "continue"})`): a run that ended without an answer
+ * (pi.live.runFailure, a CONTINUABLE reason) runs again on the context as it is, without a message of the person's.
+ * Under the session lock, after the send gates (a "!" command, Spend's limits) as sendMessage: the session must not be
+ * deleted, must be idle (409 session_busy) and its last run must have failed (409 not_continuable). The model and the
+ * level are chosen as for a message (agent.chooseNext: a session that follows the default takes the default now, so a
+ * run that failed for a missing model goes on with the one set since). The session comes back from the archive and
+ * moves up as a message brings it. `requestId`: a repeat finds the continue its first request made (pi-durable keeps
+ * one submission per requestId) and is not refused for the run that one started.
+ */
+export async function continueSession(agent: Pick<Agent, "chooseNext">, conv: any, requestId?: string): Promise<{ id: string }> {
+  return withSessionLock(String(conv.id), async () => {
+    checkSendGates(String(conv.id));
+    const cur = await conv.agent(context);
+    const { modelSet, own, meta } = await readModelChoice(conv, cur); // SessionGone when deleted
+    const known = await conv.commit(async (tx: any) => {
+      const m = await tx.doc(SessionMeta, conv.id);
+      if (!m.createdAt || m.deletedAt) throw new SessionGone("no such session");
+      if (requestId !== undefined && await tx.submissionByRequest(conv.id, requestId)) return true;
+      const live = await tx.doc(LiveDoc, conv.id);
+      if (live.run !== undefined) throw new ContinueRefused("the session is working", "session_busy");
+      if (!live.runFailure || !CONTINUABLE.has(live.runFailure.reason)) throw new ContinueRefused("there is no failed run to continue", "not_continuable");
+      if (m.archivedAt) delete m.archivedAt;
+      m.updatedAt = Date.now();
+      return false;
+    }, context);
+    if (!known) {
+      const want = agent.chooseNext(cur, modelSet, own, meta);
+      const change: Record<string, unknown> = {};
+      if (want.thinkingLevel && cur.thinkingLevel !== want.thinkingLevel) change.thinkingLevel = want.thinkingLevel;
+      if (want.model && (cur.model?.provider !== want.model.provider || cur.model?.modelId !== want.model.modelId)) change.model = { provider: want.model.provider, modelId: want.model.modelId };
+      const cm = want.codeModeChange && !(await sessionBusy(conv)) ? want.codeModeChange : undefined;
+      if (change.thinkingLevel || change.model || cm) await conv.configure({ ...change, ...(cm ?? {}) }, context);
+    }
+    try {
+      const sub = await conv.submit({ type: "continue", ...(requestId !== undefined ? { requestId } : {}) }, context);
+      return { id: String(sub.id) };
+    } catch (e) {
+      if (e instanceof ConversationBusy) throw new ContinueRefused("the session is working", "session_busy");
+      throw e;
+    }
+  });
+}
+
 /** The generation tasks recorded as stopped (stopSession), for summarize's opts.stopped. */
 export async function stoppedTasks(agent: Agent, conv: any): Promise<Set<number>> {
   const meta: any = await agent.harness.snapshot(SessionMeta, conv.id, context).catch(() => undefined);
@@ -3521,6 +3632,10 @@ export function summarize(value: any, opts: SummarizeOptions = {}) {
   if (!opts.full && value?.entries !== undefined) value = { ...value, entries: activeEntries(value.entries) };
   const items = viewItems(value, opts);
   const live = value.docs?.["pi.live"] ?? {};
+  // (Stage 4.7l, D224) why the idle session's last run ended without an answer, after its entries (before the queue);
+  // the state only (not the export, the history or search)
+  const failed = opts.full ? undefined : runFailureItem(live);
+  if (failed) { const qi = items.findIndex((i) => i.queued); items.splice(qi < 0 ? items.length : qi, 0, failed); }
   const agent = value.docs?.["pi.agent"]?.model;
   const thinking = String(value.docs?.["pi.agent"]?.thinkingLevel ?? "off");
   // Mask first, then truncate: a cut must never split a secret so that the pattern no longer matches.
@@ -3554,6 +3669,7 @@ export function summarize(value: any, opts: SummarizeOptions = {}) {
   if (masked.compactionFailure) masked.compactionFailure.error = masked.compactionFailure.error.slice(0, 300);
   if (masked.live?.retry) masked.live.retry.error = masked.live.retry.error.slice(0, MAX_RETRY_ERROR);
   if (opts.full) return masked;
+  for (const it of masked.items) if (it.type === "run-failure" && typeof it.detail === "string") it.detail = it.detail.slice(0, RUN_FAILURE_DETAIL);
   clipItems(masked.items);
   // earlier: the conversation has entries this state does not show (cut by the window: MAX_ITEMS, or before the view's
   // window, pi-durable 1.5's `before`; or before a compaction's or a reset's head marker, which activeEntries puts

@@ -97,6 +97,7 @@ import { SendRefused } from "./agent.ts"; // (a send gate's refusal: 409 shell_r
 import { notePersonMessage } from "./agent.ts"; // (a person's message taken: Agent Teams' relay count, Stage 3.3g)
 import { modelProblem } from "./agent.ts"; // (why a linked session's model cannot be used now, Stage 3.4r)
 import { mcpCardFor, type McpCardLookup } from "./agent.ts"; // (an MCP call's card from its start: the session project's tool index, Stage 3.7m)
+import { continueSession, ContinueRefused } from "./agent.ts"; // (Continue a run that ended without an answer, Stage 4.7l)
 import { CHECK_MAX_BYTES } from "./goals.ts";
 import { createMcpManager } from "./mcp/manager.ts"; // (MCP servers, Stage 3.7b)
 import { MEMORY_EXTENSION, MemoryStore } from "./memory.ts";
@@ -1533,6 +1534,30 @@ export async function serve(opts: ServeOptions) {
     if (req.method !== "POST") return;
     await stopRun(conv, id);
     return json(200, { ok: true });
+  });
+  // Continue (Stage 4.7l, D224; pi-durable 1.5 submit({type: "continue"})): the idle session's last run, which ended
+  // without an answer (pi.live.runFailure, a reason agent.ts CONTINUABLE lists: the transcript's line offers it), runs
+  // again on the context as it is, without a message. The send gate as POST /messages (modelGate: a usable model), then
+  // agent.ts continueSession (the session lock, the send gates: a "!" command, Spend's limits). {requestId?} (1-100
+  // chars: a repeat finds the first one's continue) -> 202 {id}; 409 session_busy, not_continuable, the gates' codes.
+  sessionRoute("continue", {}, async ({ req, smallJson, conv, id, gone }) => {
+    if (req.method !== "POST") return;
+    const { body, error } = await smallJson(1024);
+    if (error) return error;
+    const rid = body && typeof body === "object" && !Array.isArray(body) ? (body as any).requestId : undefined;
+    if (rid !== undefined && (typeof rid !== "string" || !rid || rid.length > 100)) return json(400, { error: "invalid requestId", code: "bad_request_id" });
+    try {
+      const g = await modelGate(conv);
+      if (g.refuse) return g.refuse;
+      const r = await continueSession(agent, conv, rid);
+      log(`session ${id}: its failed run continues`);
+      return json(202, r);
+    } catch (e) {
+      if (e instanceof ContinueRefused) return json(e.status, { error: e.message, code: e.code });
+      if (e instanceof SendRefused) return json(e.status, { error: maskAll(e.message), code: e.code });
+      if (e instanceof SessionGone) return gone();
+      throw e;
+    }
   });
   // Withdraw queued messages: one (/queue/<submission id>) or all (/queue) -> {withdrawn: n}; 0 for one id means it
   // was already placed or withdrawn (not an error). DELETE is state-changing, so the global checks in fetch() apply

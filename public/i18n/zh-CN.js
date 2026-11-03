@@ -1082,6 +1082,8 @@
     "limits.probing": "正在尝试…",
     "limits.retry": "立即重试",
     "limits.retryHint": "不再等待，现在发送请求(每 30 秒一次)。停止会结束等待。",
+    "limits.stop": "停止", // SHORT
+    "limits.stopHint": "停止运行，等待也随之结束。",
     "limits.retryIn": "{seconds} 秒后可再次点击",
     "limits.notice": "{title}: {what}，大约到 {time}。",
     "limits.row": "正在等待提供方限额",
@@ -2346,6 +2348,20 @@
     "err.text_masked": "消息中仍有隐藏的（[REDACTED]）部分：请重新输入或删除",
     "err.bad_request_id": "无效的请求 ID",
 
+    // ---- run-failure
+    // a run that ended without an answer: the transcript's line and Continue (Stage 4.7l)
+    "runfail.model_error": "运行已结束：模型返回了错误。",
+    "runfail.no_model": "运行已结束：无法使用其模型。",
+    "runfail.faulted": "运行已结束：内部错误使其停止。",
+    "runfail.orphaned": "运行已结束：此服务器无法运行其任务。",
+    "runfail.interrupted": "运行已结束：模型回答时服务器停止的次数过多。",
+    "runfail.restart_limit": "运行已结束：重启中断它的次数过多。",
+    "runfail.turn_limit": "运行在轮次上限处停止。",
+    "runfail.nothing_to_answer": "没有可继续的内容：最后一条消息已有回答。",
+    "runfail.continue": "继续", // SHORT
+    "runfail.continueHint": "不发新消息，从结束处重新运行",
+    "runfail.failed": "无法继续：{error}",
+    "err.not_continuable": "没有可继续的失败运行",
     // ---- running
     // 正在运行看板 (Stage 4.5a): 所有会话中正在工作的会话和定时消息 (启动器、侧边栏按钮)
     "rn.title": "正在运行",

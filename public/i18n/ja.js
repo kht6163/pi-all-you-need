@@ -1081,6 +1081,8 @@
     "limits.probing": "試行中…",
     "limits.retry": "今すぐ再試行",
     "limits.retryHint": "待たずに今リクエストを送ります(30 秒に 1 回)。停止すると待機が終わります。",
+    "limits.stop": "停止", // SHORT
+    "limits.stopHint": "実行を止めます。待機も終わります。",
     "limits.retryIn": "{seconds} 秒後にもう一度押せます",
     "limits.notice": "{title}: {what}、{time} ごろまで。",
     "limits.row": "プロバイダーの上限を待っています",
@@ -2345,6 +2347,20 @@
     "err.text_masked": "メッセージに伏せられた（[REDACTED]）部分が残っています。入力し直すか削除してください",
     "err.bad_request_id": "無効なリクエスト ID です",
 
+    // ---- run-failure
+    // a run that ended without an answer: the transcript's line and Continue (Stage 4.7l)
+    "runfail.model_error": "実行が終わりました: モデルがエラーを返しました。",
+    "runfail.no_model": "実行が終わりました: モデルを使えません。",
+    "runfail.faulted": "実行が終わりました: 内部エラーで止まりました。",
+    "runfail.orphaned": "実行が終わりました: このサーバーではそのタスクを実行できません。",
+    "runfail.interrupted": "実行が終わりました: モデルの応答中にサーバーが何度も止まりました。",
+    "runfail.restart_limit": "実行が終わりました: 再起動で何度も中断されました。",
+    "runfail.turn_limit": "実行がターン上限で止まりました。",
+    "runfail.nothing_to_answer": "続けるものがありません: 最後のメッセージにはもう回答があります。",
+    "runfail.continue": "続ける", // SHORT
+    "runfail.continueHint": "新しいメッセージなしで、終わったところから実行し直します",
+    "runfail.failed": "続けられませんでした: {error}",
+    "err.not_continuable": "続ける失敗した実行がありません",
     // ---- running
     // 実行中ボード (Stage 4.5a): すべてのセッションの作業中のセッションと予約メッセージ (ランチャー、サイドバーのボタン)
     "rn.title": "実行中",

@@ -18,13 +18,19 @@ cleanEnv();
 const tmp = tmpHome("piayn-priority-");
 
 describe("pure parts", () => {
-  test("lastRunFailure: the newest answer's error (masked, cut); not a stop, not a resent limit", () => {
-    const a = (m: any) => ({ kind: "pi.assistant", model: [m] });
-    expect(lastRunFailure([{ kind: "pi.tool-result" }, a({ stopReason: "error", errorMessage: "500 boom\nagain" }), a({ stopReason: "stop" })])).toBe("500 boom again");
-    expect(lastRunFailure([a({ stopReason: "stop" }), a({ stopReason: "error", errorMessage: "x" })])).toBeUndefined();
-    expect(lastRunFailure([a({ stopReason: "aborted" })])).toBeUndefined();
-    expect(lastRunFailure([a({ stopReason: "error", errorMessage: "y".repeat(500) })])!.length).toBe(FAILURE_TEXT);
-    expect(lastRunFailure([])).toBeUndefined();
+  test("lastRunFailure (4.7l: pi.live.runFailure): why (masked, cut); not a stop, a reset, nothing to answer, a resent limit, a run going", () => {
+    const rf = (reason: string, detail?: string, run?: object) => ({ ...(run ? { run } : {}), runFailure: { taskId: 1, inputs: [], reason, ...(detail !== undefined ? { detail } : {}) } });
+    expect(lastRunFailure(rf("model_error", "500 boom\nagain"))).toBe("500 boom again");
+    expect(lastRunFailure(rf("model_error"))).toBe("the model failed");
+    expect(lastRunFailure(rf("interrupted", "the request, 3 times"))).toBe("the server stopped while the model was answering, too often: the request, 3 times");
+    expect(lastRunFailure(rf("turn_limit", "5 turns"))).toBe("at its turn limit: 5 turns");
+    expect(lastRunFailure(rf("restart_limit"))).toBe("restarts cut it off too many times");
+    for (const r of ["aborted", "reset", "nothing_to_answer", "bogus"]) expect(lastRunFailure(rf(r, "x"))).toBeUndefined();
+    expect(lastRunFailure(rf("model_error", "x", { taskId: 2, inputs: [], turns: 0 }))).toBeUndefined();
+    expect(lastRunFailure(rf("model_error", "A provider limit: the wait is over (retry delay done); sending the request again."))).toBeUndefined();
+    expect(lastRunFailure(rf("model_error", "y".repeat(500)))!.length).toBe(FAILURE_TEXT);
+    expect(lastRunFailure({})).toBeUndefined();
+    expect(lastRunFailure(undefined)).toBeUndefined();
   });
   test("groups: Needs you (ask, failed, agents), Ready to read, Working, Quiet; the open session held; the count", () => {
     const L = loadLib();

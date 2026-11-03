@@ -1,7 +1,7 @@
 // Stage 3.9u (D179): waiting out a provider limit. The stub answers "STUB_LIMIT:<json>" with a 429 and a retry-after
 // until json.until (src/models.ts): the session shows the waiting line under its working row (what it waits for, when
 // it tries again, Retry now: once every 30 s), its list row is "limited", the long wait (10 min or more) is told once in
-// a notice; Stop ends the wait; at a phone's width the line wraps inside the screen. Settings > Providers has the
+// a notice; Stop ends the wait (Stage 4.7l: the line's own Stop beside Retry now); at a phone's width the line wraps inside the screen. Settings > Providers has the
 // "Wait for a limit" card, with "Limits seen lately" under it (Stage 3.9u2). A stopped wait leaves its gate closed on the stub model: the last step turns waiting off and
 // on again (setHours(0) drops every gate), so the next modules reach the stub at once; the setting ends at 6 h.
 import { expect } from "bun:test";
@@ -12,7 +12,7 @@ const ROW = (sid: string) => `document.querySelector('#sessions .s-row[data-id="
 
 export default [
   {
-    name: "limits (Stage 3.9u): the waiting line, Retry now, the limited row and the notice; Stop ends the wait",
+    name: "limits (Stage 3.9u): the waiting line, Retry now, the limited row and the notice; the line's Stop ends the wait",
     timeout: 40_000,
     async run(ctx) {
       const { page } = ctx;
@@ -33,9 +33,11 @@ export default [
       await page.send("Emulation.setDeviceMetricsOverride", { width: 360, height: 740, deviceScaleFactor: 1, mobile: true });
       try {
         await page.until(`innerWidth === 360`, "phone width");
-        expect(await page.eval<boolean>(`${LINE}.querySelector(".live-retry").getBoundingClientRect().right <= innerWidth && ${LINE}.getBoundingClientRect().right <= innerWidth`)).toBe(true);
+        expect(await page.eval<boolean>(`${LINE}.querySelector(".live-retry").getBoundingClientRect().right <= innerWidth && ${LINE}.querySelector(".live-stop").getBoundingClientRect().right <= innerWidth && ${LINE}.getBoundingClientRect().right <= innerWidth`)).toBe(true);
       } finally { await page.send("Emulation.clearDeviceMetricsOverride", {}); }
-      await page.eval(`document.getElementById("stop").click()`);
+      // (Stage 4.7l) Stop beside Retry now: the composer's Stop, the run and the wait end
+      expect(await page.eval<string>(`${LINE}.querySelector(".live-stop").textContent`)).toBe(await tr(page, "limits.stop"));
+      await page.eval(`${LINE}.querySelector(".live-stop").click()`);
       await page.until(`!busy && !${LINE}`, "Stop ended the wait", 15_000);
       await page.until(`${ROW(sid)}.dataset.state !== "limited"`, "the row is no longer limited");
       expect(page.errors).toEqual([]);
