@@ -2,9 +2,12 @@
 // first request of a plain session stays small. A stub server (its default extensions) answers STUB_PROMPT_SIZES as a
 // new session's first message with the request's sections (the last patch winning) and offered tools ({name,
 // description, parameters} as JSON), in characters; Pi's own tools (read, bash, edit, write) and the owner's
-// project_context and skills do not count. Code mode off (--code-mode off) and the default (on: the codemode tool and
-// section). Over a limit it fails naming the 5 biggest. The limits sit a little above what was measured (4.1c log page);
+// project_context and skills do not count. Code mode off (--code-mode off), the default (on: the codemode tool and
+// section) and only (Stage 4.7o, D227). Over a limit it fails naming the 5 biggest. The limits sit a little above what was measured (4.1c log page);
 // raise one only on purpose, in the change that needs more.
+// Tokens (Stage 4.7o, D227, after pi-pocket (MIT) d623bff5): tool schemas and this prose run at about 2.75 characters a
+// real token (Anthropic's count_tokens, as pi-pocket measured), not 4 as the older notes below assumed; piayn's own part
+// of a plain session's prompt (off and on) stays within about 4,000 real tokens (TOKENS_MAX characters).
 // Run: bun test tests/prompt-budget.test.ts
 import { afterAll, expect, test } from "bun:test";
 import { join } from "node:path";
@@ -24,6 +27,18 @@ const LIMIT_OFF = 10_500;
  * (D198): lsp, lsp_rename and background for scripts only (a line each in the section, now 646) and archify deferred:
  * 9,158 (tools subagent 3,794, codemode 1,636, remember 1,381, ask 1,032; sections codemode 646, preamble 612, cwd 57). */
 const LIMIT_ON = 9_500;
+/**
+ * Code mode only. Measured 2026-11-03 (Stage 4.7o) before D227: 8,480 (section codemode 6,137: pi-durable's declarations,
+ * which hold Pi's own read / write / edit / bash too; tool codemode 1,636, preamble 648, cwd 59), but ask, remember and
+ * subagent could not be used at all. D227 keeps the tools scripts cannot call offered and adds the section's first line:
+ * 14,787 (section codemode 6,273, tools subagent 3,794, codemode 1,636, remember 1,381, ask 1,032; preamble 612, cwd 59),
+ * about 5,400 real tokens, of which about 1,000 are Pi's tools' declarations: over TOKENS_MAX on purpose (the on case
+ * offers the same tools, with Pi's own schemas not counted).
+ */
+const LIMIT_ONLY = 15_000;
+/** About 4,000 real tokens at 2.75 characters a token (pi-pocket's budget for its own part, d623bff5). */
+const TOKENS_MAX = 11_000;
+const tokens = (chars: number) => Math.round(chars / 2.75);
 const NOT_OURS = new Set(["read", "bash", "edit", "write", "project_context", "skills"]);
 const servers: Srv[] = [];
 afterAll(async () => { for (const s of servers) await s.stop(); });
@@ -48,9 +63,13 @@ async function measure(name: string, args: string[]) {
 const over = (what: string, m: { ours: readonly (readonly [string, number])[]; total: number }, limit: number) =>
   `piayn's prompt (${what}) is ${m.total} characters, over the budget of ${limit}. Biggest: ${m.ours.slice(0, 5).map(([l, n]) => `${l} ${n}`).join(", ")}. Make it smaller, or defer a tool; raise the limit only on purpose.`;
 
-test("a new session's sections and tool schemas fit the prompt budget: code mode off, and on (the default)", async () => {
-  const [off, on] = await Promise.all([measure("off", ["--code-mode", "off"]), measure("on", [])]);
-  console.log(`prompt budget: off ${off.total} / ${LIMIT_OFF}, on ${on.total} / ${LIMIT_ON}`);
+test("a new session's sections and tool schemas fit the prompt budget: code mode off, on (the default) and only", async () => {
+  const [off, on, only] = await Promise.all([measure("off", ["--code-mode", "off"]), measure("on", []), measure("only", ["--code-mode", "only"])]);
+  console.log(`prompt budget: off ${off.total} / ${LIMIT_OFF} (~${tokens(off.total)} tokens), on ${on.total} / ${LIMIT_ON} (~${tokens(on.total)}), only ${only.total} / ${LIMIT_ONLY} (~${tokens(only.total)})`);
+  expect(Math.max(LIMIT_OFF, LIMIT_ON)).toBeLessThanOrEqual(TOKENS_MAX);
+  // (Stage 4.7o, D227) only: codemode and the tools scripts cannot call, Pi's four tools for scripts alone
+  expect(Object.keys(only.sizes.tools).sort()).toEqual(["ask", "codemode", "remember", "subagent"]);
+  expect(only.total <= LIMIT_ONLY ? "" : over("code mode only", only, LIMIT_ONLY)).toBe("");
   expect([off.sizes.system, on.sizes.system]).toEqual([0, 0]); // (all of the prompt is in sections)
   expect(Object.keys(off.sizes.tools)).not.toContain("codemode");
   expect(Object.keys(on.sizes.tools)).toContain("codemode");

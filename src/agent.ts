@@ -16,7 +16,7 @@ import { createSafeBashTool } from "./bash-tool.ts";
 import { compactionPolicyFor, type CompactionSettings } from "./compaction.ts"; // when a model's context compacts (Stage 3.9x, D182)
 import { DESIGN_EXTENSION } from "./design/limits.ts"; // design mode's switch (Stage 4.0a, D189)
 import { createDesignTool, designCall, DESIGN_TOOL, type DesignToolDeps } from "./design/tool.ts"; // the design tool (Stage 4.0e, D189)
-import { callPath, CODEMODE_TOOL_NAME, codemodeCalls, countNested, createCodemodeRuntime, fixCodemodeResult, forgetNested, lockedTool, MAX_NESTED_CALLS, resolveCodeMode, SCRIPT_ONLY_TOOLS, type CodeMode, type CodemodeRuntime, type EffectiveCodeMode } from "./codemode.ts";
+import { callPath, CODEMODE_TOOL_NAME, codemodeCalls, countNested, createCodemodeRuntime, fixCodemodeResult, forgetNested, lockedTool, MAX_NESTED_CALLS, onlyOffered, resolveCodeMode, SCRIPT_ONLY_TOOLS, type CodeMode, type CodemodeRuntime, type EffectiveCodeMode } from "./codemode.ts";
 import { transcriptMarkdown } from "./export.ts";
 import { containsKnownSecret, containsKnownSecretDeep, cutTail as cutTailOf, DISPLAY_MAX_CHARS, type MaskMemo, maskAll, maskAllClipped, maskDeep, maskExec, maskExecDeep, scanExhausted } from "./mask.ts";
 import { createStubModels, DEFAULT_MODEL_ID, maskingModels, type ModelResult, observingModels, PROVIDER_ID, responseSpeed, SECRET_REFUSED, STUB_PROVIDER, stubThinkingOn, timingModels } from "./models.ts";
@@ -44,16 +44,16 @@ import { checkTail, CHECK_TIMEOUT_MS, COUNTED, CUT_OFF_TAIL, GOAL_ENTRY_KIND, GO
 import { createScheduleTask, MAX_SCHEDULES, SCHEDULE_ENTRY_KIND, SCHEDULE_GUIDE, ScheduleDoc, ScheduleRefused, scheduledContent, scheduleKind, schedulesField, scheduleNoteText, SCHEDULED_PREFIX, type ScheduleItem, type ScheduleRequest, type ScheduleView, type SendOutcome } from "./schedules.ts";
 import { createPip, isPipRelay, PIP_EXTENSION, PIP_RELAY_NOTE, PIP_REPORT_KIND, PIP_REPORT_STATUSES, VIA_PREFIX, type Pip, type PipDeps } from "./pip.ts";
 import { defsSection } from "./agent-defs.ts";
-import { createSubagents, REPORT_ENTRY_KIND, SUBAGENT_ENTRY_KIND, SubagentsDoc, SUBAGENTS_EXTENSION, type ChildRecord, type ReportStatus } from "./subagents.ts";
+import { createSubagents, REPORT_ENTRY_KIND, SUBAGENT_ENTRY_KIND, SUBAGENT_TOOL, SubagentsDoc, SUBAGENTS_EXTENSION, type ChildRecord, type ReportStatus } from "./subagents.ts";
 import { hiddenLink, linkInstructions, linkKind, withoutLinkInstructions, type SessionLink } from "./links.ts";
 import { isLimitResend, type LimitGate } from "./limit-gate.ts"; // waiting out provider limits (Stage 3.9u, D179; 3.9y: no note for a waited request handed to the retry)
 import { linkedModelsSection, type LinkedModelDeps } from "./linked-models.ts"; // the models of linked sessions (Stage 3.4s)
-import { createTeams, MEMBER_ENTRY_KIND, MESSAGE_ENTRY_KIND, teamMessageBody, TeamDoc, TEAMS_EXTENSION, type TeamMember } from "./teams.ts";
+import { createTeams, MEMBER_ENTRY_KIND, MESSAGE_ENTRY_KIND, TEAM_TOOL, teamMessageBody, TeamDoc, TEAMS_EXTENSION, type TeamMember } from "./teams.ts";
 import { SHELL_ENTRY_KIND, SHELL_STATUSES, shellMessage, type ShellData, type ShellStatus } from "./shell.ts";
 import { SPEND_ENTRY_KIND, spendStopText } from "./spend.ts"; // the token limits' stop note (Stage 3.4i)
 import { PUSH_ENTRY_KIND, pushNote } from "./push.ts"; // push's transcript note (Stage 3.5e, D116)
 import { createPrComment, PR_COMMENT_ENTRY_KIND, PR_COMMENT_EXTENSION, PR_COMMENT_TOOL, prCommentCall, prCommentNote } from "./pr-comment.ts"; // PR comment (Stage 3.5b)
-import { createPrWatch, PR_REPORT_ENTRY_KIND, PR_WATCH_ENTRY_KIND, PR_WATCH_EXTENSION, prUrlParts, type PrWatchTiming, type SendResult } from "./pr-watch.ts";
+import { createPrWatch, PR_REPORT_ENTRY_KIND, PR_WATCH_ENTRY_KIND, PR_WATCH_EXTENSION, PR_WATCH_TOOL, prUrlParts, type PrWatchTiming, type SendResult } from "./pr-watch.ts";
 import { createQueueMove, type MoveMode, type MoveResult } from "./queue-move.ts";
 import { ModelImages } from "./model-images.ts"; // attached images made ready as they upload (Stage 4.6b, D213)
 import { SESSION_TAGS_EXTENSION, tagsField } from "./session-tags.ts"; // session tags (Stage 3.8h, D151)
@@ -496,7 +496,7 @@ export async function openAgent(opts: AgentOptions) {
     tag: false,
     render: async (input: any) => {
       const cm = (input?.agent?.extensions ?? []).some((e: any) => e?.name === "codemode");
-      const only = cm && (input?.agent?.tools ?? []).every((t: any) => t?.name === CODEMODE_TOOL_NAME);
+      // ("only": the codemode section's first line says the tools scripts call are not offered, Stage 4.7o, D227)
       // an SSH remote project (Stage 3.9e2, §7.3): its own words (no sandbox there; the ssh_host section says where);
       // a local project's bytes are the ones below, unchanged
       if (await remoteOf(input)) {
@@ -504,7 +504,7 @@ export async function openAgent(opts: AgentOptions) {
           "You are piayn, a concise coding agent. Work in the project directory (the cwd section) on the SSH host the ssh_host section names.",
           "bash runs on that host as its user account. Never rerun a command that was interrupted unless asked.",
           ...(cm ? [
-            `${only ? "All tool use goes through codemode. " : ""}Prefer one codemode script that batches independent tool calls (\`await Promise.allSettled([...])\`) over many single calls; scripts call tools.read/write/edit/bash, which run on that host. In codemode scripts check \`exitCode\` of \`tools.bash\`.`,
+            `Prefer one codemode script that batches independent tool calls (\`await Promise.allSettled([...])\`) over many single calls; scripts call tools.read/write/edit/bash, which run on that host. In codemode scripts check \`exitCode\` of \`tools.bash\`.`,
           ] : []),
         ].join("\n");
       }
@@ -515,7 +515,7 @@ export async function openAgent(opts: AgentOptions) {
           "You are piayn, a concise coding agent. Work in the project directory (the cwd section).",
           "This project runs without a sandbox: bash and the file tools act on this computer as its user (the user's HOME, the network, paths outside the project too). Change nothing outside the project unless asked. Never rerun a command that was interrupted unless asked.",
           ...(cm ? [
-            `${only ? "All tool use goes through codemode. " : ""}Prefer one codemode script that batches independent tool calls (\`await Promise.allSettled([...])\`) over many single calls; scripts call tools.read/write/edit/bash, which run on this computer too. In codemode scripts check \`exitCode\` of \`tools.bash\`.`,
+            `Prefer one codemode script that batches independent tool calls (\`await Promise.allSettled([...])\`) over many single calls; scripts call tools.read/write/edit/bash, which run on this computer too. In codemode scripts check \`exitCode\` of \`tools.bash\`.`,
           ] : []),
         ].join("\n");
       }
@@ -523,7 +523,7 @@ export async function openAgent(opts: AgentOptions) {
         "You are piayn, a concise coding agent. Work in the project directory (the cwd section); tools cannot reach files outside it.",
         "bash runs in a sandbox with no network credentials. Never rerun a command that was interrupted unless asked.",
         ...(cm ? [
-          `${only ? "All tool use goes through codemode. " : ""}Prefer one codemode script that batches independent tool calls (\`await Promise.allSettled([...])\`) over many single calls; scripts call tools.read/write/edit/bash, which run in the same sandbox. In codemode scripts check \`exitCode\` of \`tools.bash\`.`,
+          `Prefer one codemode script that batches independent tool calls (\`await Promise.allSettled([...])\`) over many single calls; scripts call tools.read/write/edit/bash, which run in the same sandbox. In codemode scripts check \`exitCode\` of \`tools.bash\`.`,
         ] : []),
         opts.netNote ?? "",
       ].join("\n");
@@ -1050,7 +1050,7 @@ export async function openAgent(opts: AgentOptions) {
   prompt.register("mcp", { order: 77, render: async (input: any) => {
     if (!mcpTools) return undefined;
     const cm = (input?.agent?.extensions ?? []).some((e: any) => e?.name === "codemode");
-    const only = cm && (input?.agent?.tools ?? []).every((t: any) => t?.name === CODEMODE_TOOL_NAME);
+    const only = cm && onlyOffered(input?.agent?.tools);
     const selected = (input?.agent?.extensions ?? []).map((e: any) => String(e?.name));
     return mcpTools.promptSection(memoryProject(await sectionMeta(input)), { only, selected });
   } });
@@ -1270,7 +1270,8 @@ export async function openAgent(opts: AgentOptions) {
   const mcpSelection = (pid?: string): any[] => (mcpTools && pid && MCP_PROJECT.test(pid) ? [{ name: mcpExtensionName(pid) }] : []);
   /**
    * The agent change that sets `mode` and keeps the project's MCP extension selected (Stage 3.7f): extensions are the
-   * default selection plus code mode and MCP; modelTools only codemode for "only". `modeChanged` false (only MCP to add):
+   * default selection plus code mode and MCP; modelTools for "only": codemode and the tools scripts cannot call
+   * (onlyModelTools, Stage 4.7o, D227). `modeChanged` false (only MCP to add):
    * no modelTools key, so the deferred tools tool_search loaded (modelTools.add) stay.
    * The tools offered (Stage 4.1j, D198; `tools`, else modeChanged writes them): "on" leaves SCRIPT_ONLY_TOOLS to scripts
    * (modelTools.remove); the deferred archify tool is loaded (modelTools.add) once the session has sent /skill:archify
@@ -1280,7 +1281,7 @@ export async function openAgent(opts: AgentOptions) {
     const mcp = mcpSelection(pid);
     const add = [...(mode === "off" ? [] : [codemode.extension as any]), ...mcp];
     if (!modeChanged && !tools) return { extensions: { add } };
-    if (mode === "only") return { extensions: { add }, modelTools: [codemode.tool] };
+    if (mode === "only") return { extensions: { add }, modelTools: onlyModelTools(tools?.archify === true) };
     const modelTools = offeredFilter(mode, tools?.cur, tools?.archify === true);
     if (mode === "off") return { extensions: mcp.length ? { add } : null, modelTools };
     return { extensions: { add }, modelTools };
@@ -1365,11 +1366,22 @@ const GOAL_STARTED_MEMO = "piayn.goal-check-started";
 export type Agent = Awaited<ReturnType<typeof openAgent>>;
 
 /** A session's current code mode, from its resolved agent (conv.agent()): no codemode extension = off, only codemode
- * offered = only, else on. */
+ * and tools scripts cannot call offered = only (codemode.ts onlyOffered), else on. */
 export function currentCodeMode(cur: any): EffectiveCodeMode {
   if (!(cur?.extensions ?? []).some((e: any) => e?.name === "codemode")) return "off";
-  const names = (cur?.tools ?? []).map((t: any) => t?.name);
-  return names.length === 1 && names[0] === CODEMODE_TOOL_NAME ? "only" : "on";
+  return onlyOffered(cur?.tools) ? "only" : "on";
+}
+/**
+ * The tools code mode "only" keeps offered besides `codemode` (Stage 4.7o, D227, after pi-pocket (MIT) c9eb90cb, which
+ * keeps ask and memory): the tools scripts cannot call (callers ["model"]: their cards read the call's details, they wait
+ * for a person, or they start or message other sessions), so "only" does not lose them. A name not installed or not
+ * enabled (a switch off, a subagent's removed tools) offers nothing. archify waits for /skill:archify (onlyModelTools).
+ * tests/codemode.test.ts checks that every model-only tool in src/ is here.
+ */
+export const ONLY_KEPT_TOOLS: readonly string[] = [ASK_TOOL, REMEMBER_TOOL, SUBAGENT_TOOL, TEAM_TOOL, DESIGN_TOOL, PR_WATCH_TOOL, PR_COMMENT_TOOL];
+/** "only"'s pi-durable modelTools: exactly codemode and ONLY_KEPT_TOOLS, with archify once the session sent /skill:archify. */
+export function onlyModelTools(archify: boolean): { name: string }[] {
+  return [CODEMODE_TOOL_NAME, ...ONLY_KEPT_TOOLS, ...(archify ? [ARCHIFY_TOOL] : [])].map((name) => ({ name }));
 }
 /**
  * The offered-tools filter (pi-durable modelTools) for code mode off / on (Stage 4.1j, D198): "on" removes
@@ -1383,12 +1395,12 @@ export function offeredFilter(mode: "off" | "on", cur: any, archify: boolean): {
   return { remove: Object.keys(SCRIPT_ONLY_TOOLS).map((name) => ({ name })), add };
 }
 /**
- * Whether `cur` offers its tools as offeredFilter would for `mode` ("only": always): "on" offers none of
+ * Whether `cur` offers its tools as offeredFilter (onlyModelTools for "only") would for `mode`: "on" offers none of
  * SCRIPT_ONLY_TOOLS, and a session that sent /skill:archify is offered archify when it is installed (not waiting in
  * `deferred`).
  */
 export function offeredAsWanted(cur: any, mode: EffectiveCodeMode, archify: boolean): boolean {
-  if (mode === "only") return true;
+  if (mode === "only") return !(archify && (cur?.deferred ?? []).some((t: any) => t?.name === ARCHIFY_TOOL));
   const offered = new Set<string>((cur?.tools ?? []).map((t: any) => String(t?.name)));
   if (mode === "on" && Object.keys(SCRIPT_ONLY_TOOLS).some((n) => offered.has(n))) return false;
   if (archify && (cur?.deferred ?? []).some((t: any) => t?.name === ARCHIFY_TOOL)) return false;

@@ -210,7 +210,8 @@ logs a warning (the level would be silently ignored).
 **Code mode** (pi-coding-agent / OpenCode 2's "code mode"): the model may write one short JavaScript script that calls
 several tools (`tools.read/write/edit/bash`) in one step instead of calling them one by one. Set it in **settings > 모델 >
 코드 모드** (saved as `codeMode` in `data/provider.json`): `off` (the default: the model calls the tools directly), `on`
-(it also gets the `codemode` tool), `only` (it gets only `codemode`; scripts still call the four tools) or `auto` (per
+(it also gets the `codemode` tool), `only` (it gets `codemode` and the tools scripts cannot call, such as `ask`,
+`remember` and `subagent`; scripts call every other tool, the four included) or `auto` (per
 model: `only` for a model CLIProxyAPI marks `tool_mode: code_mode_only`, `on` for `code_mode`, else `off`; CLIProxyAPI
 marks every one of its models `code_mode_only`, so with CLIProxyAPI `auto` means `only`). `serve --code-mode
 off|on|only|auto` or `PIAYN_CODE_MODE` overrides the saved value for this process (precedence: flag > env > saved; any

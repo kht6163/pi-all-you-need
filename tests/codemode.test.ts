@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { Type } from "../src/schema.ts";
 import { defineExtension, defineTool } from "@earendil-works/pi-durable";
 import * as A from "../src/agent.ts";
-import { acquireToolLock, callPath, codemodeCalls, codemodeOnSection, compactTarget, CODE_MODES, createCodemodeRuntime, fixCodemodeResult, lockedTool, resolveCodeMode, SCRIPT_ONLY_HEAD, SCRIPT_ONLY_TOOLS, toolLockCount } from "../src/codemode.ts";
+import { acquireToolLock, callPath, codemodeCalls, codemodeOnSection, compactTarget, CODE_MODES, createCodemodeRuntime, fixCodemodeResult, lockedTool, ONLY_HEAD, ONLY_REST, onlyOffered, resolveCodeMode, SCRIPT_ONLY_HEAD, SCRIPT_ONLY_TOOLS, toolLockCount } from "../src/codemode.ts";
 import { offeredAsWanted, offeredFilter } from "../src/agent.ts";
 import { ARCHIFY_TOOL } from "../src/archify-tool.ts";
 import { BACKGROUND_TOOL } from "../src/background.ts";
@@ -65,7 +65,7 @@ describe("code mode: setting and resolution", () => {
       const [read, bash, hidden, later, cm] = [t("read"), t("bash"), t("helper_only"), t("later", { deferred: true }), t("codemode")];
       const render = (tools: any[], callable: any[]) => section.render({ agent: { tools, callable, extensions: [{ name: "codemode" }] } });
       const only = await render([cm], [read, bash, hidden, later]);
-      expect([only.startsWith("Tools scripts can call"), only.includes("`read`"), only.includes("`helper_only`"), only.includes("`later`")]).toEqual([true, true, true, false]);
+      expect([only.startsWith(`${ONLY_HEAD}\n\nTools scripts can call`), only.includes("`read`"), only.includes("`helper_only`"), only.includes("`later`")]).toEqual([true, true, true, false]);
       const ON = codemodeOnSection(["read", "bash"]);
       expect(await render([read, bash, cm], [read, bash, later])).toBe(ON); // offered directly: not again
       const on = await render([read, bash, cm], [read, bash, hidden, later]);
@@ -77,8 +77,57 @@ describe("code mode: setting and resolution", () => {
       const mixed = await render([read, cm], [read, lsp, hidden]);
       expect([mixed.startsWith(`${codemodeOnSection(["read"])}\n\n${SCRIPT_ONLY_HEAD}\n- tools.lsp: `), mixed.includes("\n\nTools scripts can call"), mixed.includes("`helper_only`"), mixed.includes("`lsp`")]).toEqual([true, true, true, false]);
       const onlyAll = await render([cm], [read, lsp]); // only: pi-durable's declarations, lsp too
-      expect([onlyAll.includes("`lsp`"), onlyAll.includes(SCRIPT_ONLY_HEAD)]).toEqual([true, false]);
+      expect([onlyAll.includes("`lsp`"), onlyAll.includes(SCRIPT_ONLY_HEAD), onlyAll.includes(ONLY_REST)]).toEqual([true, false, false]);
+      // (Stage 4.7o, D227) "only" with tools scripts cannot call offered beside codemode: still the "only" list
+      const ask = t("ask", { callers: ["model"] });
+      expect(await render([cm, ask], [read, bash])).toBe(await render([cm], [read, bash]));
     } finally { rt.close(); }
+  });
+
+  test("code mode only: the list within the inline budget, then the names of the rest (Stage 4.7o, D227, after pi-pocket f6fd8e8b)", async () => {
+    const rt = createCodemodeRuntime({ maxWorkers: 1 });
+    try {
+      const section: any = rt.extension.sections!.find((s: any) => s.key === "codemode");
+      // 1,500 characters of description each: 8,000 (the budget) holds five
+      const big = (name: string, extra: object = {}) => ({ name, description: `${name} `.repeat(1500 / (name.length + 1)), parameters: Type.Object({ x: Type.String() }), ...extra });
+      const tools = Array.from({ length: 8 }, (_, i) => big(`tool_${i}`));
+      const cm = { name: "codemode", description: "c", parameters: Type.Object({}) };
+      const text: string = await section.render({ agent: { tools: [cm], callable: [...tools, big("waits", { deferred: true }), big("mcp__s__get-it")], extensions: [{ name: "codemode" }] } });
+      const shown = [...text.matchAll(/^### `([^`]+)`/gm)].map((m) => m[1]);
+      expect(shown.length).toBeGreaterThanOrEqual(3);
+      expect(shown.length).toBeLessThan(9);
+      expect(text.startsWith(`${ONLY_HEAD}\n\nTools scripts can call`)).toBe(true);
+      expect(text).not.toContain("Some tools are not listed");
+      const last = text.split("\n\n").at(-1)!;
+      expect(last.startsWith(`${ONLY_REST} `)).toBe(true);
+      // every callable tool is either declared or named (by its script name), never both; not a deferred one
+      const named = last.slice(ONLY_REST.length + 1).split(", ").map((n) => n.replace(/^tools\./, ""));
+      expect([...shown, ...named].sort()).toEqual([...tools.map((x) => x.name), "mcp__s__get_it"].sort());
+      expect(text).not.toContain("waits");
+      // the predicate: codemode, and only tools scripts cannot call besides it
+      expect([onlyOffered([cm]), onlyOffered([cm, { name: "ask", callers: ["model"] }]), onlyOffered([cm, { name: "read" }]), onlyOffered([cm, { name: "x", callers: ["model", "tools"] }]), onlyOffered([]), onlyOffered([{ name: "ask", callers: ["model"] }])])
+        .toEqual([true, true, false, false, false, false]);
+    } finally { rt.close(); }
+  });
+
+  test("code mode only keeps every tool scripts cannot call offered (Stage 4.7o, D227): ONLY_KEPT_TOOLS names each model-only tool in src/", async () => {
+    // a tool registration with callers ["model"] (PiP's are PiP's own: its sessions never run code mode)
+    const src = join(import.meta.dir, "../src");
+    const found: string[] = [];
+    for (const f of new Bun.Glob("**/*.ts").scanSync(src)) {
+      if (f === "pip.ts") continue;
+      const text = readFileSync(join(src, f), "utf8");
+      for (const m of text.matchAll(/defineTool\(\{\s*name: ([A-Z_]+),[\s\S]*?callers: \["model"\]/g)) {
+        const def = new RegExp(`export const ${m[1]} = "([^"]+)"`).exec(text);
+        found.push(def ? def[1]! : m[1]!);
+      }
+    }
+    expect(found.length).toBeGreaterThanOrEqual(8);
+    expect(found.filter((n) => n !== ARCHIFY_TOOL).sort()).toEqual([...A.ONLY_KEPT_TOOLS].sort());
+    expect(A.onlyModelTools(false).map((t) => t.name)).toEqual(["codemode", ...A.ONLY_KEPT_TOOLS]);
+    expect(A.onlyModelTools(true).at(-1)).toEqual({ name: ARCHIFY_TOOL });
+    const waiting = { tools: [{ name: "codemode" }], deferred: [{ name: ARCHIFY_TOOL }] };
+    expect([offeredAsWanted(waiting, "only", true), offeredAsWanted(waiting, "only", false)]).toEqual([false, true]);
   });
 
   test("code mode on: the section's first line names the offered tools as scripts call them (Stage 4.7b, D219)", async () => {
@@ -185,6 +234,27 @@ describe("code mode: agent", () => {
       const s2 = await run(o.agent, c, `STUB_CODE:text("x")`);
       expect(lastTool(s2)).toMatchObject({ name: "codemode", status: "error" });
       expect(lastTool(s2).output).toContain("not available");
+    } finally { await o.close(); }
+  }, 60000);
+
+  test("code mode only offers codemode and the tools scripts cannot call, with the only section (Stage 4.7o, D227)", async () => {
+    let mode: any = "on";
+    const ask = defineTool({ name: "ask", description: "ask the person", parameters: Type.Object({}), callers: ["model"], execute: async () => ({ output: [{ type: "text" as const, text: "answered" }] }) });
+    const o = await open("only-kept", { codeMode: () => mode, extraExtensions: [defineExtension({ name: "t-ask", tools: [ask as any] }) as any] });
+    try {
+      const c: any = await A.createSession(o.agent, o.dir);
+      expect(lastText(await run(o.agent, c, "STUB_TOOLS"))).toBe("tools=read,write,edit,bash,ask,codemode codemode=yes");
+      mode = "only";
+      expect(lastText(await run(o.agent, c, "STUB_TOOLS"))).toBe("tools=codemode,ask codemode=yes");
+      const cur: any = await c.agent(ctx);
+      expect(A.currentCodeMode(cur)).toBe("only");
+      const sec: any = cur.sections.find((s: any) => s.key === "codemode");
+      expect(String(await sec.render({ agent: cur })).startsWith(`${ONLY_HEAD}\n\nTools scripts can call`)).toBe(true);
+      // the kept tool is the model's: a direct call works
+      const s = await run(o.agent, c, "STUB_TOOL:ask {}");
+      expect([lastTool(s).name, lastTool(s).status, String(lastTool(s).output)]).toEqual(["ask", "done", "answered"]);
+      mode = "on";
+      expect(lastText(await run(o.agent, c, "STUB_TOOLS"))).toBe("tools=read,write,edit,bash,ask,codemode codemode=yes");
     } finally { await o.close(); }
   }, 60000);
 

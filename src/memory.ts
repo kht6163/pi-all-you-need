@@ -36,9 +36,9 @@
  *   which agent.ts copies onto the tool card's item (`memory`); public/app.d/memory.js shows Approve / Edit / Reject
  *   under the call while it waits and what became of it after. A project file's `rev` counts its changes (the session
  *   state's memory.rev: every open client fetches the notes again after any change).
- * - Code mode "only" (the model is offered codemode alone) has no remember tool: it is the model's only (callers, so the
- *   codemode section's list of the tools scripts can call stays as it was), and "only" offers no other tool (D84). Such
- *   a session still gets the approved notes in its prompt.
+ * - Code mode "only": remember is the model's only (callers, so the codemode section's list of the tools scripts can call
+ *   stays as it was), and since Stage 4.7o (D227) "only" keeps it offered beside codemode (agent.ts ONLY_KEPT_TOOLS;
+ *   before, "only" offered codemode alone and had no remember tool, D84). Approved notes are in the prompt either way.
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";

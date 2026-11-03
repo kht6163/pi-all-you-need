@@ -2575,7 +2575,7 @@
     "settings.codeMode.auto": "모델 설정 따르기",
     "settings.codeMode.hint.off": "모델이 read, write, edit, bash를 하나씩 호출해요.",
     "settings.codeMode.hint.on": "모델이 여러 도구를 한 번에 호출하는 짧은 JavaScript 스크립트도 쓸 수 있어요. 도구는 그대로 프로젝트 샌드박스에서 같은 비밀값 검사를 거쳐 실행돼요.",
-    "settings.codeMode.hint.only": "모델에는 스크립트 도구만 주어지고 모든 도구 호출이 스크립트를 거쳐요. 이 방식에 맞춰진 모델(Codex 계열)에 가장 잘 맞아요. 이 모드에서는 모델이 이미지 파일을 볼 수 없어요.",
+    "settings.codeMode.hint.only": "모델에는 스크립트 도구와 스크립트가 부를 수 없는 도구(질문, 메모리, 서브에이전트 등)만 주어지고 나머지 도구 호출은 모두 스크립트를 거쳐요. 이 방식에 맞춰진 모델(Codex 계열)에 가장 잘 맞아요. 이 모드에서는 모델이 이미지 파일을 볼 수 없어요.",
     "settings.codeMode.hint.auto": "모델별 힌트를 따라요: 제공자가 코드 모드 전용으로 표시한 모델은 \"코드 모드만\", 코드 모드로 표시한 모델은 \"켜기\", 나머지는 끄기. CLIProxyAPI는 모든 모델을 코드 모드 전용으로 표시해요.",
     "settings.codeMode.modelHint": "이 모델의 제공자는 코드 모드 전용을 권장해요",
     "settings.codeMode.modelHintOn": "이 모델의 제공자는 코드 모드를 권장해요",

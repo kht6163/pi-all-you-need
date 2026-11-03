@@ -2552,7 +2552,7 @@
     "settings.codeMode.auto": "跟随模型设置",
     "settings.codeMode.hint.off": "模型逐个调用 read、write、edit 和 bash。",
     "settings.codeMode.hint.on": "模型还可以编写一段简短的 JavaScript 脚本，一步调用多个工具。工具仍在项目沙箱中运行，并经过同样的密钥检查。",
-    "settings.codeMode.hint.only": "模型只获得脚本工具，所有工具调用都经由脚本。最适合为此调优的模型 (Codex 系列)。此模式下模型无法查看图片文件。",
+    "settings.codeMode.hint.only": "模型只获得脚本工具和脚本无法调用的工具 (提问、记忆、子代理等)，其他工具调用都经由脚本。最适合为此调优的模型 (Codex 系列)。此模式下模型无法查看图片文件。",
     "settings.codeMode.hint.auto": "按各模型自身的提示：提供方标记为仅代码模式的模型使用“仅代码模式”，标记为代码模式的模型使用“开启”，其余关闭。CLIProxyAPI 将所有模型标记为仅代码模式。",
     "settings.codeMode.modelHint": "此模型的提供方建议仅使用代码模式",
     "settings.codeMode.modelHintOn": "此模型的提供方建议使用代码模式",

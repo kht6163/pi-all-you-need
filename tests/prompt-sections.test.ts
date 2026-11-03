@@ -12,7 +12,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { defineExtension, GenerationTask, hook } from "@earendil-works/pi-durable";
 import * as A from "../src/agent.ts";
-import { codemodeOnSection } from "../src/codemode.ts";
+import { codemodeOnSection, ONLY_HEAD } from "../src/codemode.ts";
 import { extensionDefaults } from "../src/features/extensions.ts";
 import { sectionTable } from "../src/features/sections.ts";
 import { PIP_EXTENSION, PIP_RELAY_NOTE } from "../src/pip.ts";
@@ -67,7 +67,7 @@ async function codemodeOn(c: any) {
   expect(names).toContain("read");
   return `<codemode>\n${codemodeOnSection(names)}\n</codemode>`;
 }
-const stripCodemode = (msgs: any[]) => msgs.map(([content, s]: any) => [content, s.map(([k, v]: [string, any]) => [k, k === "codemode" && v?.startsWith?.("<codemode>\nTools scripts can call (`await tools.<name>(args)`):\n") ? "<codemode …>" : v])]);
+const stripCodemode = (msgs: any[]) => msgs.map(([content, s]: any) => [content, s.map(([k, v]: [string, any]) => [k, k === "codemode" && v?.startsWith?.(`<codemode>\n${ONLY_HEAD}\n\nTools scripts can call (\`await tools.<name>(args)\`):\n`) ? "<codemode …>" : v])]);
 
 async function turn(agent: Opened, c: any, text = "hello") {
   await A.sendMessage(c, text, undefined, undefined, "steer", undefined, undefined, agent.chooseNext);
@@ -159,7 +159,8 @@ describe("the system prompt's sections are byte-identical to the pre-registry as
     mode = "on";
     const rest = (preamble: string, codemode: string) => [["", [["preamble", preamble], ["project_context", projectContext(fullWs)], ["skills", skills(fullWs)], ["cwd", cwd(fullWs)], ["codemode", codemode]]]];
     expect(stripCodemode(lastSystem(on))).toEqual(rest(`${PRE}\n${CODEMODE_HINT}\n${NET}`, await codemodeOn(on)));
-    expect(stripCodemode(lastSystem(only))).toEqual(rest(`${PRE}\nAll tool use goes through codemode. ${CODEMODE_HINT}\n${NET}`, "<codemode …>"));
+    // (Stage 4.7o, D227: the preamble's hint is the same in "only"; the codemode section's first line says the rest)
+    expect(stripCodemode(lastSystem(only))).toEqual(rest(`${PRE}\n${CODEMODE_HINT}\n${NET}`, "<codemode …>"));
   });
 
   test("everything at once: every section in its order, codemode after cwd, instructions last", async () => {

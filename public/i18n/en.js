@@ -2553,7 +2553,7 @@
     "settings.codeMode.auto": "Follow the model",
     "settings.codeMode.hint.off": "The model calls read, write, edit and bash one at a time.",
     "settings.codeMode.hint.on": "The model may also write a short JavaScript script that calls several tools in one step. Tools still run in the project sandbox with the same secret checks.",
-    "settings.codeMode.hint.only": "The model gets only the script tool; every tool call goes through a script. Works best with models tuned for it (Codex-style). The model can't look at image files in this mode.",
+    "settings.codeMode.hint.only": "The model gets the script tool and the tools scripts can't call (ask, memory, subagents, ...); every other tool call goes through a script. Works best with models tuned for it (Codex-style). The model can't look at image files in this mode.",
     "settings.codeMode.hint.auto": "Uses each model's own hint: \"only\" when its provider marks it code-mode-only, \"on\" when it marks it code-mode, otherwise off. CLIProxyAPI marks every model code-mode-only.",
     "settings.codeMode.modelHint": "This model's provider suggests code mode only",
     "settings.codeMode.modelHintOn": "This model's provider suggests code mode",

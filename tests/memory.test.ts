@@ -203,8 +203,9 @@ describe("prompt bytes with an empty store (openAgent)", () => {
       expect(without.prompt).not.toContain("memory");
       expect(without.prompt.length).toBeGreaterThan(200);
       // the request's tools: the same, with remember once, after piayn's four and before codemode (Stage 3.3c: other
-      // features' tools are not pinned); "only" offers codemode alone (no proposals there, D84)
-      if (mode === "only") expect([without.tools, withStore.tools]).toEqual([["codemode"], ["codemode"]]);
+      // features' tools are not pinned); "only" offers codemode, and remember too since Stage 4.7o (D227: before, codemode
+      // alone and no proposals there, D84)
+      if (mode === "only") expect([without.tools, withStore.tools]).toEqual([["codemode"], ["codemode", "remember"]]);
       else {
         expect(withStore.tools.filter((n: string) => n !== "remember")).toEqual(without.tools);
         expect(withStore.tools.filter((n: string) => n === "remember")).toEqual(["remember"]);

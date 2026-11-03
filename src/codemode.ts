@@ -92,6 +92,9 @@ export function createCodemodeRuntime(opts: { maxWorkers?: number; memoryMiB?: n
   // Argument objects of nested calls that held a known secret (marked in onCall, refused in executeTool).
   const refusedArgs = new WeakSet<object>();
   const guarded = guardedSandbox(sandbox, cap, refusedArgs);
+  // inlineBudget: pi-durable's estimated tokens (4 characters each) of the declarations the section lists, 8,000
+  // characters: about 2,900 real tokens (tool schemas and this prose run at about 2.75 characters a token; Stage 4.7o,
+  // D227, after pi-pocket (MIT) d623bff5), so the "only" list stays within pi's default of about 3,000 tokens
   const base = createCodemodeExtension({ sandbox: guarded, models: false, inlineBudget: 2000, get namespaces() { return opts.namespaces?.() ?? []; } });
   const tool0: any = base.tools!.find((t) => t.name === CODEMODE_TOOL_NAME)!;
   // Output files (the full text of a cut output, image copies) are not kept (spec D9): the script's env refuses the temp
@@ -136,6 +139,41 @@ export function codemodeOnSection(names: readonly string[]): string {
 /** pi-durable's reserved names of code mode's internal tools (its CODEMODE_INTERNAL_PREFIX, not exported): never named. */
 const INTERNAL_PREFIX = "pi.codemode.";
 
+/** A tool scripts cannot call (`callers` without "tools"): the model's only. */
+export const modelOnly = (t: any): boolean => Array.isArray(t?.callers) && !t.callers.includes("tools");
+/**
+ * Whether a request's offered tools are code mode "only"'s (Stage 4.7o, D227): `codemode`, and besides it only tools
+ * scripts cannot call (ask, remember, subagent, ...: agent.ts ONLY_KEPT_TOOLS), which "only" keeps offered. Before 4.7o
+ * "only" offered `codemode` alone, so those tools could not be used at all.
+ */
+export function onlyOffered(tools: readonly any[] | undefined): boolean {
+  const list = tools ?? [];
+  return list.some((t) => t?.name === CODEMODE_TOOL_NAME) && list.every((t) => t?.name === CODEMODE_TOOL_NAME || modelOnly(t));
+}
+/**
+ * The first line of the "only" section (Stage 4.7o, D227, after pi-pocket (MIT) f6fd8e8b / 9181570d): the tools it lists
+ * are not offered, also where another part of the prompt says to use one ("use read ...").
+ */
+export const ONLY_HEAD = "The tools scripts call are not offered to you directly: call them only from a codemode script, also where this prompt says to use one.";
+/** The line naming the callable tools the list leaves out (over the inline budget), after pi-pocket's "Also callable, not listed". */
+export const ONLY_REST = "Also callable, not listed (`await describeTool(name)` gives a tool's arguments):";
+/** pi-durable's line for the tools without a namespace it left out; "only" names them instead (ONLY_REST). */
+const DURABLE_NOT_LISTED = "\n\nSome tools are not listed: find them with `searchTools()`.";
+
+/**
+ * The "only" section (Stage 4.7o, D227): ONLY_HEAD, pi-durable's declarations of the tools scripts can call (smallest
+ * first within the inline budget, every namespace represented), then the script names of the callable tools it left out
+ * (not deferred ones: scripts find those with searchTools()), so the model knows every tool it has.
+ */
+async function onlySection(base: { render: (input: any) => unknown }, input: any): Promise<string | undefined> {
+  const listed = (await base.render(input)) as string | undefined;
+  if (!listed) return undefined;
+  const shown = new Set([...listed.matchAll(/^### `([^`]+)`/gm)].map((m) => m[1]!));
+  const callable: any[] = input?.agent?.callable ?? [];
+  const rest = [...new Set(callable.filter((t: any) => t?.name !== CODEMODE_TOOL_NAME && !String(t?.name).startsWith(INTERNAL_PREFIX) && t?.deferred !== true).map((t: any) => toCodemodeIdentifier(String(t.name))))].filter((id) => !shown.has(id));
+  return [ONLY_HEAD, listed.replace(DURABLE_NOT_LISTED, ""), ...(rest.length ? [`${ONLY_REST} ${rest.map((n) => `tools.${n}`).join(", ")}`] : [])].join("\n\n");
+}
+
 /**
  * Tools code mode "on" leaves to scripts (Stage 4.1j, D198): not offered to the model (agent.ts selectionChange's
  * modelTools.remove), so their schemas are not in every request (about 3,500 characters), and named in the `codemode`
@@ -153,14 +191,14 @@ export const SCRIPT_ONLY_HEAD = "These tools are for scripts only (`await descri
 /**
  * The `codemode` section (Stage 4.1i, D197, after pi-pocket (MIT) 0.27.0's one-line section): pi-durable's lists every
  * tool scripts can call as a TypeScript declaration (about 4,200 characters in a plain session). With code mode only,
- * that list is how the model knows the tools: kept as it is. With code mode on, the same tools are offered to the model
+ * that list is how the model knows the tools: kept, with a first line and the names of the tools it left out (Stage
+ * 4.7o, D227: onlySection). With code mode on, the same tools are offered to the model
  * directly with their schemas, so the list said them twice: the section is one line instead, followed by pi-durable's
  * list of the callable tools that are NOT offered directly (none in a plain session; deferred ones it leaves out itself).
  */
 async function codemodeSectionFor(base: { render: (input: any) => unknown }, input: any): Promise<string | undefined> {
   const offered: any[] = input?.agent?.tools ?? [];
-  const only = offered.every((t: any) => t?.name === CODEMODE_TOOL_NAME);
-  if (only) return (await base.render(input)) as string | undefined;
+  if (onlyOffered(offered)) return onlySection(base, input);
   const names = new Set(offered.map((t: any) => String(t?.name)));
   const callable: any[] = input?.agent?.callable ?? [];
   if (!callable.some((t: any) => t?.name !== CODEMODE_TOOL_NAME)) return undefined;
