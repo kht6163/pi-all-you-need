@@ -2408,6 +2408,13 @@
     "quote.remove": "Remove the quote",
     "quote.noCommand": "A quote cannot go with a command. Remove the quote to run it.",
 
+    // ---- render
+    // math and diagrams in answers: a drawn ```mermaid / ```math block's head button, the diagram's alt text (Stage 4.7p)
+    "render.showSource": "Code", // SHORT
+    "render.showDiagram": "Diagram", // SHORT
+    "render.showMath": "Math", // SHORT
+    "render.diagram": "Mermaid diagram",
+
     // ---- resend
     // resend (Stage 2.3f): a user message sent again in a new session, edited or to another model; Retry on errors
     "resend.edit": "Edit and send again",

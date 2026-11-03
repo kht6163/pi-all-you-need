@@ -2430,6 +2430,13 @@
     "quote.remove": "인용 지우기",
     "quote.noCommand": "인용은 명령과 함께 보낼 수 없어요. 명령을 실행하려면 인용을 지우세요.",
 
+    // ---- render
+    // math and diagrams in answers: a drawn ```mermaid / ```math block's head button, the diagram's alt text (Stage 4.7p)
+    "render.showSource": "코드", // SHORT
+    "render.showDiagram": "다이어그램", // SHORT
+    "render.showMath": "수식", // SHORT
+    "render.diagram": "Mermaid 다이어그램",
+
     // ---- resend
     // 재전송 (Stage 2.3f): 사용자 메시지를 새 세션에서 다시 보내기 (편집, 다른 모델), 오류에서 다시 시도
     "resend.edit": "편집해서 다시 보내기",

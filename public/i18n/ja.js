@@ -2406,6 +2406,13 @@
     "quote.remove": "引用を削除",
     "quote.noCommand": "引用はコマンドと一緒に送れません。コマンドを実行するには引用を削除してください。",
 
+    // ---- render
+    // math and diagrams in answers: a drawn ```mermaid / ```math block's head button, the diagram's alt text (Stage 4.7p)
+    "render.showSource": "コード", // SHORT
+    "render.showDiagram": "図", // SHORT
+    "render.showMath": "数式", // SHORT
+    "render.diagram": "Mermaid 図",
+
     // ---- resend
     // 再送信 (Stage 2.3f): ユーザーのメッセージを新しいセッションで再送信（編集、別のモデル）、エラーから再試行
     "resend.edit": "編集して再送信",

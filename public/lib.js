@@ -868,8 +868,14 @@
     // the newline and ")" from every "[" was quadratic on "[[[[…" (400K "[" took seconds).
     let closeAt = -2, nlAt = -2, parenAt = -2, openAt = -2;
     const ahead = (cached, needle, from) => (cached !== -1 && cached < from ? text.indexOf(needle, from) : cached);
+    const mathCache = {}; // (Stage 4.7p: where the next "\)" / "\]" is, lib.d/math.js mathAt)
     while (i < text.length) {
       const c = text[i];
+      // math (Stage 4.7p, D228): $…$, $$…$$, \(…\), \[…\] (lib.d/math.js mathAt), before "\(" is read as an escaped "("
+      if ((c === "$" || (c === "\\" && (text[i + 1] === "(" || text[i + 1] === "["))) && api.mathAt) {
+        const m = api.mathAt(text, i, mathCache);
+        if (m) { flush(); out.push(mathNode(doc, m.text, m.display, m.raw)); i += m.raw.length; continue; }
+      }
       if (c === "\\" && i + 1 < text.length && PUNCT.includes(text[i + 1])) { buf += text[i + 1]; i += 2; continue; }
       if (c === "`") {
         let n = 1; while (text[i + n] === "`") n++;
@@ -954,6 +960,19 @@
     }
     flush();
     return out;
+  }
+  /**
+   * Math in an answer (Stage 4.7p, D228): <span class="md-math" data-tex> (a <div> for display math on lines of its own,
+   * `block`) showing its source as written (`raw`) until app.d/render.js sets it with KaTeX; also what stays when it
+   * cannot.
+   */
+  function mathNode(doc, tex, display, raw, block) {
+    const n = doc.createElement(block ? "div" : "span");
+    n.className = display ? "md-math md-math-display" : "md-math";
+    n.setAttribute("data-tex", tex);
+    if (display) n.setAttribute("data-display", "1");
+    n.textContent = raw;
+    return n;
   }
   Object.assign(api, { icon, safeHref });
 
@@ -1181,9 +1200,18 @@
         const closed = j < lines.length;
         const src = lines.slice(i, closed ? j + 1 : j).join("\n") + (closed ? "" : "\u0000open");
         if (prev && prev[out.length] === src) out.push({ __src: src, __same: true });
-        else push(codeBlock(doc, m[2], body.join("\n"), !closed), src);
+        else {
+          const cb = codeBlock(doc, m[2], body.join("\n"), !closed);
+          // a closed ```mermaid / ```math fence (Stage 4.7p, D228) is drawn by app.d/render.js; it stays this code block
+          // while it streams, and when drawing it fails
+          const kind = closed && api.renderKind ? api.renderKind(m[2]) : "";
+          if (kind) cb.setAttribute("data-render", kind);
+          push(cb, src);
+        }
         i = closed ? j + 1 : j; continue;
       }
+      const bm = api.blockMath ? api.blockMath(lines, i) : null; // $$ … $$ / \[ … \] on lines of their own (Stage 4.7p)
+      if (bm) { push(mathNode(doc, bm.text, true, lines.slice(i, bm.end).join("\n"), true), lines.slice(i, bm.end).join("\n")); i = bm.end; continue; }
       if ((m = HEADING.exec(line)) && (m[2] !== undefined || /^ {0,3}#{1,6}\s*$/.test(line))) {
         const h = doc.createElement(`h${m[1].length}`);
         for (const k of inline(doc, (m[2] || "").trim())) h.appendChild(k);

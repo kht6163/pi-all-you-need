@@ -6,6 +6,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { assetBody, fragmentFiles, placeholder, STATIC_ASSETS } from "../../src/static.ts";
+import { VENDOR_PUBLIC } from "../../src/vendor.ts";
 import { ROOT } from "./env.ts";
 
 const PUBLIC = join(ROOT, "public");
@@ -81,11 +82,12 @@ export function pageScripts(publicDir = PUBLIC): string[] {
 }
 /**
  * The JS / CSS / HTML files under public/ (recursive; dot files and dot directories left out, as fragmentFiles leaves
- * them out) that the server never sends: neither a STATIC_ASSETS file, a fragment of one, nor index.html. Such a file
+ * them out) that the server never sends: neither a STATIC_ASSETS file, a fragment of one, index.html, nor a
+ * VENDOR_PUBLIC file (src/vendor.ts, served under /vendor/). Such a file
  * is in no check either; it must be added to STATIC_ASSETS (and index.html) or removed.
  */
 export function unservedPublicFiles(publicDir = PUBLIC): string[] {
-  const served = new Set<string>(["index.html"]);
+  const served = new Set<string>(["index.html", ...VENDOR_PUBLIC]); // (VENDOR_PUBLIC: the render frame under /vendor/render/, Stage 4.7p)
   for (const n of STATIC_ASSETS) { served.add(n); for (const f of fragmentFiles(publicDir, n)) served.add(f); }
   return (readdirSync(publicDir, { recursive: true }) as string[])
     .filter((f) => /\.(js|css|html)$/.test(f) && !f.split("/").some((part) => part.startsWith(".")) && !served.has(f)).sort();

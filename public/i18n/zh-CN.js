@@ -2407,6 +2407,13 @@
     "quote.remove": "移除引用",
     "quote.noCommand": "引用不能和命令一起发送。要运行命令，请先移除引用。",
 
+    // ---- render
+    // math and diagrams in answers: a drawn ```mermaid / ```math block's head button, the diagram's alt text (Stage 4.7p)
+    "render.showSource": "代码", // SHORT
+    "render.showDiagram": "图表", // SHORT
+    "render.showMath": "公式", // SHORT
+    "render.diagram": "Mermaid 图表",
+
     // ---- resend
     // 重新发送 (Stage 2.3f)：在新会话中重新发送用户消息（编辑、换模型），从错误处重试
     "resend.edit": "编辑并重新发送",

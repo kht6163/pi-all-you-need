@@ -1948,6 +1948,7 @@ function fillMarkdown(n, text, sid) {
     else if (old[i].__src !== b.__src) { carryFold(old[i], b); carryImages(old[i], b); old[i].replaceWith(b); }
   });
   for (const extra of old.slice(blocks.length)) extra.remove();
+  renderRich(n); // math and diagrams not drawn yet (Stage 4.7p, app.d/render.js)
 }
 
 // Copy: navigator.clipboard needs a secure context (https/localhost); over plain http (Tailscale IP) fall back to a
@@ -6404,6 +6405,7 @@ function fileViewBody(v) {
     // an image path in it is relative to the file's folder, like a path in it (the click handler below)
     const base = dirOf(v.path);
     md.append(...renderMarkdown(document, text, undefined, { image: (p) => viewUrl(fv.sid, fromBase(base, p), true) }));
+    renderRich(md); // (Stage 4.7p, app.d/render.js)
     return [md];
   }
   const pre = el("pre", "fv-code"), code = el("code");

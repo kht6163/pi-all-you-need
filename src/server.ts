@@ -49,6 +49,7 @@ import { exportFileName } from "./export.ts";
 import { loadStatic, SECURITY_HEADERS } from "./static.ts";
 import { MAX_UPLOAD_BODY, UPLOAD_CONCURRENCY, UPLOAD_MAX_BYTES, UploadError, Uploads } from "./upload.ts";
 import { HTML_PREVIEW_HEADERS, rawHtml, rawImage, viewFile, ViewError } from "./view.ts";
+import { loadVendor } from "./vendor.ts";
 import { FILES_QUERY_MAX, FileLists, filterFiles } from "./files.ts";
 import { commandRows, createCommandSources, expandCommand, ExpansionTooLarge, type Expanded } from "./prompts.ts";
 import { changesIn, ChangesError, diffOf, maskChanges, revertFile, type Changes } from "./changes.ts";
@@ -743,6 +744,7 @@ export async function serve(opts: ServeOptions) {
   const pruneTimer = setInterval(() => reapProcessGroups(paths.pgids, true), 60_000);
 
   const serveStatic = loadStatic(paths.public);
+  const serveVendor = loadVendor(paths.public); // (Stage 4.7p, D228: KaTeX, Mermaid and the render frame, src/vendor.ts)
   // Host allowlist (every request; DNS-rebinding guard) and Origin allowlist (state-changing requests, and any request
   // that carries an Origin): the bound host:port; with a loopback bind also localhost / 127.0.0.1 / [::1] on that port;
   // the --allowed-host / PIAYN_ALLOWED_HOSTS names (e.g. the MagicDNS name); hosts of PIAYN_ALLOWED_ORIGINS.
@@ -1963,6 +1965,10 @@ export async function serve(opts: ServeOptions) {
       //     peer checks and ahead of the browser-oriented ones (Origin, 413 / 415, login), which another service's post
       //     cannot pass. It has its own: the switch, a pre-check before any body is read (404 for anything unknown), a 1 MiB cap.
       if (url.pathname.startsWith("/hook/")) return webhooks.handle(req, url);
+      // 2c. The public library files under /vendor/ (Stage 4.7p, D228, src/vendor.ts): GET/HEAD of a fixed file list, any
+      //     Origin (the render frame's module scripts come from its opaque origin, "Origin: null"); no state, no credentials.
+      const vend = serveVendor(req, url.pathname);
+      if (vend) return vend;
       // 3. An Origin header, when present (GET and SSE too), must be ours; state-changing requests (anything but
       //    GET/HEAD/OPTIONS, and any Upgrade such as WebSocket) must carry one -> 403. No Referer fallback: a client
       //    that sends no Origin (curl without -H Origin) cannot change state.

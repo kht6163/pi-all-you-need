@@ -1,0 +1,18 @@
+/* math and diagrams in answers (Stage 4.7p, D228; public/app.d/render.js). KaTeX's own stylesheet loads with it
+   (/vendor/katex/katex.min.css). */
+.md .md-math-display{ display:block; margin:var(--s-2) 0; overflow-x:auto; overflow-y:hidden; text-align:center; }
+.md .md-math .katex{ font-size:1.1em; }
+.md .md-math-display .katex-display{ margin:0; }
+/* a drawn fence: the drawing in place of its source (the head's button switches; Copy still copies the source) */
+.codeblock[data-view=render] > pre,
+.codeblock[data-view=render] > .cb-fold{ display:none; }
+.codeblock[data-view=source] > .cb-render{ display:none; }
+.cb-render{ padding:var(--s-3); overflow-x:auto; text-align:center; background:var(--bg); }
+.md .cb-render.md-math-display{ margin:0; }
+.cb-render img{ max-width:100%; height:auto; vertical-align:top; }
+.cb-view{ display:inline-flex; align-items:center; gap:6px; height:28px; margin-left:auto; padding:0 var(--s-2); border-radius:var(--r-sm); font-size:12px; color:var(--fg-muted); }
+.cb-view:hover{ background:var(--surface-3); color:var(--fg); }
+.cb-view .i{ width:14px; height:14px; }
+/* the render frame (sandboxed, never seen): off screen, laid out (Mermaid measures its text there; not visibility:hidden or
+   display:none, which leave its SVG out of the render tree) */
+.render-frame{ position:fixed; left:-10000px; top:0; width:1200px; height:800px; border:0; pointer-events:none; }
