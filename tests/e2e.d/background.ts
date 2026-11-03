@@ -92,7 +92,10 @@ export default [
     timeout: 60000,
     async run(ctx) {
       const { page } = ctx;
-      const two = `STUB_CODE:await tools.background(${JSON.stringify({ action: "start", command: "sleep 1; echo group-a" })}); return await tools.background(${JSON.stringify({ action: "start", command: "sleep 1.2; echo group-b; exit 1" })})`;
+      // (Stage 4.7v) b ends right after a, by a's mark, not by sleeping 0.2 s longer: under load b's sleep could start
+      // that much sooner than a's, and the cards came in the other order (they go in the order the tasks ended)
+      const mark = `.e2e-bg-a-${Date.now()}`;
+      const two = `STUB_CODE:await tools.background(${JSON.stringify({ action: "start", command: `sleep 1; echo group-a; : > ${mark}` })}); return await tools.background(${JSON.stringify({ action: "start", command: `i=0; while [ ! -e ${mark} ] && [ $i -lt 400 ]; do sleep 0.05; i=$((i+1)); done; rm -f ${mark}; echo group-b; exit 1` })})`;
       await submit(page, two);
       await page.until(`document.querySelectorAll("#col details.bg-card.bg-grouped").length === 2`, "the group's two cards", 20000);
       const got = await page.eval<any[]>(`[...document.querySelectorAll("#col details.bg-card.bg-grouped")].map((c) => [c.classList.contains("bg-group-first"), c.classList.contains("bg-group-last"), c.querySelector(".term").textContent, c.dataset.status])`);

@@ -348,7 +348,9 @@ describe("over HTTP", () => {
     expect([added.status, added.j.sandbox]).toEqual([201, { set: true, active: true }]);
     const stored = JSON.parse(readFileSync(join(home, "data", "projects.json"), "utf8")).projects.find((x: any) => x.id === added.j.id);
     expect(Number.isSafeInteger(stored.sandboxOff) && stored.sandboxOff > 0).toBe(true);
-    expect(srv.log()).toMatch(new RegExp(`project ${added.j.id} added without the sandbox .*from 127\\.0\\.0\\.1`));
+    // (Stage 4.7v) the server's log comes through its stdout pipe: the line can land after the answer (under load it did)
+    const addedLine = new RegExp(`project ${added.j.id} added without the sandbox .*from 127\\.0\\.0\\.1`);
+    await until(() => addedLine.test(srv.log()), 10_000, "the added line in the log");
     expect((await row()).sandbox).toEqual({ set: true, active: true });
     try {
       const on = await c.post(`/api/projects/${added.j.id}/sandbox`, { sandbox: true });

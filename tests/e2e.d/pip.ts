@@ -80,6 +80,25 @@ async function geoReset(ctx: E2ECtx): Promise<void> {
     await ctx.page.eval(`(localStorage.removeItem("piayn.pip.geo"), localStorage.removeItem("piayn.pip.size"), dispatchEvent(new StorageEvent("storage", { key: null })), document.getElementById("pip") && !document.getElementById("pip").hidden && document.getElementById("pip-close").click())`);
   } catch {}
 }
+/**
+ * (Stage 4.7v) A page script recording each fetch of GET /changes or /files for PiP's id (a session page's requests,
+ * which PiP must never get) in window.__e2ePipHits: the URL, the call path, and the route, the open session, PiP's id
+ * as the page knew it and as this browser stored it then ("?": not declared yet, as at the document's start).
+ */
+const pipTrace = (pip: string) => `(() => {
+  if (window.__e2ePipTrace) return;
+  window.__e2ePipTrace = true;
+  window.__e2ePipHits = [];
+  const v = (f) => { try { return f(); } catch { return "?"; } };
+  const was = window.fetch;
+  window.fetch = function (u, o) {
+    try {
+      const s = String((u && u.url) || u);
+      if (/\\/api\\/sessions\\/${pip}\\/(changes|files)/.test(s)) window.__e2ePipHits.push({ url: s, at: Math.round(performance.now()), hash: location.hash, current: v(() => current), pip: v(() => pipNow.id), stored: v(() => localStorage.getItem("piayn.pip.id")), shown: v(() => pipShown ? 1 : 0), stack: String(new Error().stack).split("\\n").slice(2, 10).map((l) => l.trim()).join(" | ") });
+    } catch {}
+    return was.apply(this, arguments);
+  };
+})()`;
 /** PiP's id on the fragment server (made by the panel's first open). */
 async function pipId(ctx: E2ECtx): Promise<string> {
   const r = await (await fetch(`${ctx.fragSrv.base}/api/pip`)).json() as { id?: string };
@@ -223,43 +242,53 @@ export default [
       const { page } = ctx;
       const sid = await freshSession(ctx);
       const pip = await pipId(ctx);
-      // a reload on #<PiP's id> (this browser knows it): the panel, no page — and none of a page's requests (a 409 from
-      // GET /changes would be a page error)
-      await page.eval(`history.replaceState(history.state, "", "#${pip}"), window.__e2ePipStale = true`);
-      await page.send("Page.reload", {});
-      await page.until(`!window.__e2ePipStale && document.readyState === "complete" && document.getElementById("pip") && ${pipOpen} && location.hash !== "#${pip}" && ${shown} !== "${pip}"`, "the panel after a reload on PiP's id");
-      await page.eval(`document.getElementById("pip-close").click()`);
-      await page.until(pipClosed, "closed");
-      await page.eval(`location.hash = "#${pip}"`);
-      await page.until(`${pipOpen} && !location.hash.includes("${pip}") && ${shown} !== "${pip}" && !document.getElementById("col").textContent.includes("hello pip")`, "the panel instead of PiP's page");
-      await page.eval(`document.getElementById("pip-close").click()`);
-      await page.until(pipClosed, "closed");
-      await page.eval(`location.hash = "#${sid}"`);
-      await page.until(`${shown} === "${sid}"`, "back in the session");
-      // a phone: the bottom sheet over a scrim, a Back entry of its own
-      await page.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+      // (Stage 4.7v) seen once under load (4.7u), not since: 409s of GET /changes and /files for PiP's id (a page's
+      // requests), then this step's and the next ones' page.errors. Every such request is recorded with its call path
+      // and what the page knew then (in this document and in the reloaded one), and said when the step fails.
+      const { identifier } = await page.send("Page.addScriptToEvaluateOnNewDocument", { source: pipTrace(pip) }) as { identifier: string };
+      await page.eval(pipTrace(pip));
       try {
-        await page.until(`matchMedia("(max-width: 899px)").matches`, "a phone's width");
+        // a reload on #<PiP's id> (this browser knows it): the panel, no page — and none of a page's requests (a 409 from
+        // GET /changes would be a page error)
+        await page.eval(`history.replaceState(history.state, "", "#${pip}"), window.__e2ePipStale = true`);
+        await page.send("Page.reload", {});
+        await page.until(`!window.__e2ePipStale && document.readyState === "complete" && document.getElementById("pip") && ${pipOpen} && location.hash !== "#${pip}" && ${shown} !== "${pip}"`, "the panel after a reload on PiP's id");
+        await page.eval(`document.getElementById("pip-close").click()`);
+        await page.until(pipClosed, "closed");
+        await page.eval(`location.hash = "#${pip}"`);
+        await page.until(`${pipOpen} && !location.hash.includes("${pip}") && ${shown} !== "${pip}" && !document.getElementById("col").textContent.includes("hello pip")`, "the panel instead of PiP's page");
+        await page.eval(`document.getElementById("pip-close").click()`);
+        await page.until(pipClosed, "closed");
+        await page.eval(`location.hash = "#${sid}"`);
+        await page.until(`${shown} === "${sid}"`, "back in the session");
+        // a phone: the bottom sheet over a scrim, a Back entry of its own
+        await page.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+        try {
+          await page.until(`matchMedia("(max-width: 899px)").matches`, "a phone's width");
+          await page.eval(`document.getElementById("pip-btn").click()`);
+          await page.until(`${pipOpen} && document.getElementById("pip").dataset.form === "sheet" && !document.getElementById("pip-scrim").hidden && ${layers(1)}`, "the sheet");
+          const r = await page.eval<number[]>(`(() => { const b = document.getElementById("pip").getBoundingClientRect(); return [b.left, Math.round(b.right), document.documentElement.scrollWidth]; })()`);
+          expect(r).toEqual([0, 390, 390]);
+          await page.eval(`history.back()`);
+          await page.until(`${pipClosed} && document.getElementById("pip-scrim").hidden && ${layers(0)} && ${shown} === "${sid}"`, "Back closed the sheet, the session stays");
+          await page.eval(`document.getElementById("pip-btn").click()`);
+          await page.until(`${pipOpen} && ${layers(1)}`, "the sheet again");
+          await page.eval(`document.getElementById("pip-scrim").click()`);
+          await page.until(`${pipClosed} && ${layers(0)}`, "its scrim closed it");
+        } finally { await page.send("Emulation.clearDeviceMetricsOverride", {}); }
+        await page.until(`!matchMedia("(max-width: 899px)").matches`, "the desktop width again");
+        // the switch off: the panel closes and the button goes; on (its default) again: the button is back
         await page.eval(`document.getElementById("pip-btn").click()`);
-        await page.until(`${pipOpen} && document.getElementById("pip").dataset.form === "sheet" && !document.getElementById("pip-scrim").hidden && ${layers(1)}`, "the sheet");
-        const r = await page.eval<number[]>(`(() => { const b = document.getElementById("pip").getBoundingClientRect(); return [b.left, Math.round(b.right), document.documentElement.scrollWidth]; })()`);
-        expect(r).toEqual([0, 390, 390]);
-        await page.eval(`history.back()`);
-        await page.until(`${pipClosed} && document.getElementById("pip-scrim").hidden && ${layers(0)} && ${shown} === "${sid}"`, "Back closed the sheet, the session stays");
-        await page.eval(`document.getElementById("pip-btn").click()`);
-        await page.until(`${pipOpen} && ${layers(1)}`, "the sheet again");
-        await page.eval(`document.getElementById("pip-scrim").click()`);
-        await page.until(`${pipClosed} && ${layers(0)}`, "its scrim closed it");
-      } finally { await page.send("Emulation.clearDeviceMetricsOverride", {}); }
-      await page.until(`!matchMedia("(max-width: 899px)").matches`, "the desktop width again");
-      // the switch off: the panel closes and the button goes; on (its default) again: the button is back
-      await page.eval(`document.getElementById("pip-btn").click()`);
-      await page.until(pipOpen, "open");
-      expect(await postFromPage(page, "/api/extensions", { id: "pip", on: false })).toBe(200);
-      await page.until(`${pipClosed} && document.getElementById("pip-btn").hidden && sessionStorage.getItem("piayn.pip.open") === null`, "the switch off: no panel, no button");
-      expect(await postFromPage(page, "/api/extensions", { id: "pip", on: null })).toBe(200);
-      await page.until(`!document.getElementById("pip-btn").hidden && ${pipClosed}`, "the switch at its default (on): the button again");
-      expect(page.errors).toEqual([]);
+        await page.until(pipOpen, "open");
+        expect(await postFromPage(page, "/api/extensions", { id: "pip", on: false })).toBe(200);
+        await page.until(`${pipClosed} && document.getElementById("pip-btn").hidden && sessionStorage.getItem("piayn.pip.open") === null`, "the switch off: no panel, no button");
+        expect(await postFromPage(page, "/api/extensions", { id: "pip", on: null })).toBe(200);
+        await page.until(`!document.getElementById("pip-btn").hidden && ${pipClosed}`, "the switch at its default (on): the button again");
+        expect(page.errors).toEqual([]);
+      } catch (e) {
+        const hits = await page.eval<string>(`JSON.stringify(window.__e2ePipHits || null)`).catch((x) => `failed: ${String(x)}`);
+        throw new Error(`${(e as Error).message}\n  a page's requests for PiP's id (#${pip}): ${hits}`);
+      } finally { await page.send("Page.removeScriptToEvaluateOnNewDocument", { identifier }); }
     },
   },
   {

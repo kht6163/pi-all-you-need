@@ -457,6 +457,9 @@ describe("over HTTP (stub server)", () => {
     // a short command: the message waits for it and goes
     sh = await c.post(`/api/sessions/${m}/shell`, { command: `sleep 0.3${TAG}` });
     expect(sh.status).toBe(202);
+    // (Stage 4.7v) sent once it runs, as above: the sandbox's start is not inside the 1.5 s gate (under load the start and
+    // the 0.3 s took more than the gate once, and the send failed)
+    await until(m, (s) => s.shell?.running || s.items.some((x: any) => x.type === "shell" && String(x.command).startsWith("sleep 0.3")));
     t = await call(lead, { action: "send", to: "gated", message: "after it" });
     expect(failed(t)).toBe(false);
     const ms = await until(m, (s) => !s.busy && teamMsgs(s).some((x: any) => x.text === "after it") && s);

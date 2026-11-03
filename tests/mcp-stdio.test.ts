@@ -81,6 +81,13 @@ function rig(name: string, o: Partial<ManagerOptions> = {}) {
   managers.push(m);
   return { root, data, store, m, lines, projects, add, edit, mp: mcpPaths({ root, run: join(data, "run"), logs: join(root, "logs") }) };
 }
+/**
+ * (Stage 4.7v) The bound of a test that starts `n` fake servers (a bun process each, with the SDK loaded) and waits
+ * for their ends: under 3-4 full suites at once (load 30+ on 12 cores) one start and stop took over a second, so bun's
+ * 5 s default timed out tests that start 4-9 of them (4.7r: "a crash" 5040 ms, "a line over the message cap" 5001 ms).
+ * Idle, each of them takes 0.1-1.2 s; the bound only matters when the machine is that busy.
+ */
+const starts = (n: number) => 5_000 + n * 2_500;
 const fake = (name: string, flags: string[] = [], st: Record<string, any> = {}, rest: Record<string, any> = {}) => ({ name, stdio: { launch: fakeMcpLaunch(flags), ...st }, ...rest });
 
 describe("pure parts", () => {
@@ -342,7 +349,7 @@ describe("the host stdio transport through the manager", () => {
     expect(JSON.parse(readFileSync(join(r.mp.runs, runs[0]!), "utf8"))).toMatchObject({ id: s.id, pid: mk.pid });
     await r.m.stop(s.id);
     expect([alive(mk.pid), existsSync(join(r.mp.pgids, `mcp-${mk.pid}`)), readdirSync(r.mp.runs)]).toEqual([false, false, []]);
-  });
+  }, starts(1));
 
   test("a neutral cwd that is a link is refused (nothing spawned); ${project} and cwd \"project\" are the project's realpath", async () => {
     const s = r.add(fake("linkcwd", ["--marker", marker("link")]));
@@ -363,7 +370,7 @@ describe("the host stdio transport through the manager", () => {
     const warn = (x: McpServer, paths = r.projects.map((p) => p.path)) => warningsOf(r.store.get(x.id)!, paths, { project: null, env: SERVER_ENV, mp: r.mp });
     expect([warn(w), warn(s), warn(w, []), configWarnings(r.store.get(w.id)!)]).toEqual([["agent_writable_file", "shared_global"], ["shared_global"], ["shared_global"], ["shared_global"]]);
     r.projects.pop();
-  });
+  }, starts(2));
 
   test("stderr is masked in the ring and the log (logs/mcp/<id>.log); non-JSON stdout is dropped and noted; a secret in argv is never spawned", async () => {
     const s = r.add(fake("noisy", ["--stderr", "starting", "--stdout-junk", "3"]));
@@ -387,7 +394,7 @@ describe("the host stdio transport through the manager", () => {
     const listed = (await r.m.test(n.id)).tools.flatMap((x) => [x.name, x.original]);
     expect([listed.some((x) => x.includes(SECRET)), listed.some((x) => x.includes("leak_"))]).toEqual([false, true]);
     await r.m.stop(n.id);
-  });
+  }, starts(3));
 
   test("close: stdin, then SIGTERM, then SIGKILL to the group; a setsid'd grandchild goes with the nonce sweep; no file left", async () => {
     const pidfile = join(markers, "grandchild.pid");
@@ -400,7 +407,7 @@ describe("the host stdio transport through the manager", () => {
     await r.m.stop(s.id);
     await waitFor(() => !alive(gc) && !alive(leader));
     expect([existsSync(join(r.mp.pgids, `mcp-${leader}`)), readdirSync(r.mp.runs)]).toEqual([false, []]);
-  });
+  }, starts(1));
 
   test("pdeathsig: when the process that started a server dies (SIGKILL, no cleanup), the server goes too", async () => {
     const mpRoot = join(tmp, "pdeath");
@@ -423,9 +430,33 @@ describe("the host stdio transport through the manager", () => {
     const leader = Number(out.trim());
     strays.push(leader);
     expect(alive(leader)).toBe(true);
+    // (Stage 4.7v) setpriv sets the death signal and then execs the server: start() returns at the spawn, so the parent
+    // killed before setpriv got that far (under load, once in 12 runs) left a server with none, alive for good. Its
+    // exec (the command line is the server's) comes after the prctl.
+    await waitFor(() => { try { return readFileSync(`/proc/${leader}/cmdline`, "utf8").includes(FAKE_MCP); } catch { return false; } }, 10_000, "setpriv's exec of the server");
     process.kill(parent.pid, "SIGKILL");
     await waitFor(() => !alive(leader));
-  });
+  }, starts(3));
+
+  test("(4.7v) exitedWithin waits only for a process that is ending, and the host is told of the exit before it answers; a send then is mcp_exited", async () => {
+    const mpRoot = join(tmp, "ended");
+    const mp = mcpPaths({ root: mpRoot, run: join(mpRoot, "run"), logs: join(mpRoot, "logs") });
+    const exits: unknown[] = [];
+    const host = { env: {}, mp, setpriv: "", messageMax: 1 << 20, projectPaths: () => [], recheck() {}, stderr() {}, exited: (e: unknown) => exits.push(e), grace: () => ({ stdinMs: 100, termMs: 100 }), once() {} } as any;
+    const mk = (flags: string[]) => new HostStdioTransport({ id: "mended0001", argv: [MCP_TEST_BUN, FAKE_MCP, ...flags], cwd: "/", env: { PATH: "/usr/bin:/bin" }, nonce: newNonce() }, host);
+    const live = mk([]);
+    await live.start();
+    expect(await live.exitedWithin(5000)).toBe(false); // no sign of an end: answered at once, not after the bound
+    await live.close();
+    const t = mk(["--exit-before-init"]);
+    await t.start();
+    // (a write right after the end may still be taken by the pipe, or fail with EPIPE: send maps the failure to
+    // mcp_exited, which is what the start's catch then waits on; which one happens is the kernel's and Bun's timing)
+    await waitFor(() => t.exitedWithin(10_000), 10_000, "the fake's exit");
+    expect(exits).toEqual([{ code: 3, signal: null, reason: undefined }]); // told before exitedWithin answers
+    expect(await code(t.send({ jsonrpc: "2.0", id: 1, method: "ping" } as any))).toBe("mcp_exited");
+    await t.close();
+  }, starts(2));
 
   test("the guards on a running server: a project that now holds the home's config folder stops it at the next call; removed, it runs again", async () => {
     const s = r.add(fake("guarded", ["--marker", marker("guarded")]));
@@ -448,7 +479,7 @@ describe("the host stdio transport through the manager", () => {
     expect(await code(r.m.start(h.id))).toBe("mcp_unsafe_arg");
     r.edit(h.id, { stdio: { reachesHome: true } });
     expect(r.m.statusOf(r.store.get(h.id)!).config).toBe("ok");
-  });
+  }, starts(3));
 
   test("the guard without the attach's list: the store's in-memory project folders (projects.json only names them), else projects.json failing closed; the pin is taken at the approval of a server that is off", async () => {
     const t = rig("filed");
@@ -485,7 +516,7 @@ describe("the host stdio transport through the manager", () => {
     writeFileSync(script, `${readFileSync(FAKE_MCP, "utf8")}\n// changed\n`);
     t.store.replace({ ...t.store.get(s.id)!, enabled: true });
     expect([t.m.statusOf(t.store.get(s.id)!).config, await code(t.m.start(s.id))]).toEqual(["pin_changed", "mcp_pin_changed"]);
-  });
+  }, starts(1));
 });
 
 describe("lifecycle", () => {
@@ -516,7 +547,7 @@ describe("lifecycle", () => {
     const c = await t.m.acquire(s.id, { origin: "person" });
     expect(text(await c.callTool({ name: "env_has", arguments: { name: "EXTRA" } }))).toBe("yes");
     expect([readMarker("life").pid !== third, t.m.instancesOf(s.id).map((i) => i.stale)]).toEqual([true, [false]]);
-  });
+  }, starts(4));
 
   test("at the running cap the least recently used idle instance stops", async () => {
     const t = rig("cap", { maxRunning: 2, idleMs: 0 });
@@ -527,7 +558,7 @@ describe("lifecycle", () => {
     await t.m.acquire(c!.id, { origin: "person" });
     expect(t.m.status().map((i) => i.id).sort()).toEqual([a!.id, c!.id].sort());
     expect(t.lines.some((l) => l.startsWith(`mcp ${b!.id}: stopped (2 servers running`))).toBe(true);
-  });
+  }, starts(3));
 
   test("a crash: calls in flight fail with mcp_exited (its exit code in the view's params), then backoff; ends before initialize go broken; a person's Start tries again", async () => {
     const t = rig("crash", { backoffBaseMs: 30_000, idleMs: 0 });
@@ -550,7 +581,7 @@ describe("lifecycle", () => {
     expect(seen).toEqual(["mcp_exited", "mcp_exited", "mcp_exited", "mcp_exited", "mcp_exited", "mcp_broken"]);
     expect(t2.m.instancesOf(b.id).map((i) => [i.state, i.error?.code, i.error?.params])).toEqual([["broken", "mcp_exited", { code: 3 }]]);
     expect(await code(t2.m.start(b.id))).toBe("mcp_exited"); // a person's Start runs it again
-  });
+  }, starts(9));
 
   test("a line over the message cap kills the server (mcp_message_too_large); a slow initialize times out and leaves nothing running", async () => {
     const t = rig("limits", { messageMax: 64 * 1024, idleMs: 0 });
@@ -564,7 +595,7 @@ describe("lifecycle", () => {
     expect(readdirSync(t.mp.runs)).toEqual([]);
     const bad = t.add(fake("badinit", ["--fail-init"]));
     expect(await code(t.m.start(bad.id))).toBe("mcp_spawn_failed");
-  });
+  }, starts(4));
 
   test("(3.7j) a transport closed outside its exit path: the row is error (not ready), a call fails with it, the next use starts a new process", async () => {
     const t = rig("closed", { idleMs: 0 });
@@ -579,7 +610,7 @@ describe("lifecycle", () => {
     const c2 = await t.m.acquire(s.id, { origin: "person" });
     expect(text(await c2.callTool({ name: "echo", arguments: { text: "again" } }))).toBe("again");
     expect([readMarker("closer").pid !== first, t.m.instancesOf(s.id).map((i) => [i.state, i.error])]).toEqual([true, [["ready", null]]]);
-  });
+  }, starts(2));
 
   test("list_changed refreshes the tools cache and tells the listeners", async () => {
     const t = rig("listch", { idleMs: 0 });
@@ -596,7 +627,7 @@ describe("lifecycle", () => {
     const echo = t.m.toolsView(s.id).list.find((x) => x.original === "echo");
     expect([told, echo?.description, echo?.state]).toEqual([[s.id, s.id], "Echoes the text back (changed)", "changed"]);
     expect(statSync(join(t.mp.pkgs, s.id, "tools.json")).mode & 0o777).toBe(0o600);
-  });
+  }, starts(1));
 });
 
 describe("the server's wiring", () => {

@@ -12,7 +12,7 @@ const STATE = (n: number, think = false) => `(() => {
   const calls = []; for (let i = 0; i < ${n}; i++) calls.push({ type: "tool", id: "f" + i, name: "read", args: { path: "src/f" + i + ".ts" }, status: i === ${n} - 1 ? "running" : "done", output: "line " + i, entryId: 300 + i });
   const items = [{ type: "user", text: "first", entryId: 1 }, { type: "assistant", text: "done", entryId: 2 }, { type: "user", text: "second", entryId: 3 },
     ...calls, ...(${think} ? [{ type: "assistant", text: "so far", entryId: 400 }, { type: "thinking", text: "pondering", live: true, entryId: 401 }] : [])];
-  render({ ...lastState, items, busy: true, live: null });
+  render({ ...lastState, items, busy: true, live: null, e2eFold: true });
 })()`;
 /** The log's activity: [group open?, single card open?, thinking open?] (null: not shown). */
 const READ = `(() => {
@@ -29,6 +29,12 @@ export default [
       const { page } = ctx;
       await freshSession(ctx);
       await page.until(`!!lastState && !!current`, "the session's state");
+      // (Stage 4.7v) only the step's made-up states are drawn from here on: under load a state of the session's own that
+      // came late (the stream's next ones, or ones the device cache held back until its read: they reach render() by
+      // another path than the stream's handler) drew the real, empty log over a STATE(...) — "a single card", "the group
+      // and the thinking" timed out, or READ saw [null, false, null]'s card gone (4.7u: 14 of them under load). A
+      // re-render of the made-up state (a language switch, the day timer) still draws; the next step loads the page afresh.
+      await page.eval(`(() => { const real = render; render = function (state, cached) { if (state && state.e2eFold) return real(state, cached); window.__e2eFoldDropped = (window.__e2eFoldDropped || 0) + 1; }; })()`);
       expect(await page.eval<boolean>(`${BOX}.checked`)).toBe(false);
       // off: a running group, a single running card and live thinking show open
       await page.eval(STATE(3, true));

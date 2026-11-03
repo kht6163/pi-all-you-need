@@ -1,4 +1,4 @@
-// Wall-clock guards that only hold on an unloaded machine (Stage 3.0c). `bun run test` runs the suite with --parallel
+// Time guards that only hold on an unloaded machine (Stage 3.0c; since 4.7v on the process's CPU time, cpuNow). `bun run test` runs the suite with --parallel
 // first, then every *.serial.test.ts file on its own (package.json "test"), so these bounds are measured without other
 // test workers competing for the CPU; they are not widened for the parallel run. A plain `bun test` (one process, files
 // one after another) runs them too. Put a guard here only when it fails under the parallel run, and keep it
@@ -9,6 +9,15 @@ import { cleanEnv } from "./helpers/env.ts";
 
 cleanEnv();
 
+/**
+ * (Stage 4.7v) This process's CPU time in ms (user + system). The bounds here are on the work's own CPU time: what they
+ * guard against (backtracking, quadratic scans) shows in it as in wall-clock time, but a busy machine (other worktrees'
+ * full suites at once, load 30+) stretched the wall-clock time by the waits for a CPU (StreamingPrefix 760 ms of a 1 s
+ * bound, a PR watch pattern 133 ms and a comment body 273 ms of 100 ms, on inputs that take 20-40 ms alone). Every
+ * measured piece is synchronous, so no other work of this process runs inside it (GC threads may add a little).
+ */
+const cpuNow = () => { const u = process.cpuUsage(); return (u.user + u.system) / 1000; };
+
 describe("Stage 1.9 (from unit-mask-streams.test.ts)", () => {
   test("1 MiB of prose in 64-character chunks streams in < 1 s (StreamMasker and StreamingPrefix, exec and display masks)", async () => {
     const { maskExec, maskAll, registerSecret, StreamMasker, StreamingPrefix } = await import("../src/mask.ts");
@@ -16,15 +25,15 @@ describe("Stage 1.9 (from unit-mask-streams.test.ts)", () => {
     const prose = "the quick brown fox jumps over the lazy dog, then naps in the sun for a while\n".repeat(Math.ceil((1 << 20) / 80));
     const out: string[] = [];
     for (const mask of [maskExec, maskAll]) {
-      let t = performance.now();
+      let t = cpuNow();
       const sm = new StreamMasker(() => {}, mask);
       for (let i = 0; i < prose.length; i += 64) sm.push(prose.slice(i, i + 64));
       sm.flush();
-      const a = performance.now() - t;
-      t = performance.now();
+      const a = cpuNow() - t;
+      t = cpuNow();
       const sp = new StreamingPrefix(mask);
       for (let i = 64; i <= prose.length; i += 64) sp.get(prose.slice(0, i));
-      const b = performance.now() - t;
+      const b = cpuNow() - t;
       out.push(`${mask === maskExec ? "exec" : "all"}: StreamMasker ${a.toFixed(0)}ms, StreamingPrefix ${b.toFixed(0)}ms`);
       expect(a).toBeLessThan(1000);
       expect(b).toBeLessThan(1000);
@@ -40,12 +49,12 @@ describe("Stage 3.2g (fence linearity, src/fence.ts)", () => {
     const inputs = ["<" + " ".repeat(1e6), "<" + "​".repeat(1e6), "< /" + " ".repeat(1e6), ("<" + " ".repeat(100)).repeat(10_000)];
     const out: string[] = [];
     for (const s of inputs) {
-      let t = performance.now();
+      let t = cpuNow();
       unfence(s, "webhook-payload");
-      const a = performance.now() - t;
-      t = performance.now();
+      const a = cpuNow() - t;
+      t = cpuNow();
       payloadText({ raw: s });
-      const b = performance.now() - t;
+      const b = cpuNow() - t;
       out.push(`${a.toFixed(1)}/${b.toFixed(1)}ms`);
       expect(a).toBeLessThan(100);
       expect(b).toBeLessThan(100);
@@ -87,9 +96,9 @@ describe("Stage 3.3j (PR watch: what GitHub says, read; src/pr-watch.ts, src/git
     let worst = 0;
     for (const [fname, f] of fns) {
       for (const [iname, s] of inputs) {
-        const t = performance.now();
+        const t = cpuNow();
         f(s);
-        const ms = performance.now() - t;
+        const ms = cpuNow() - t;
         worst = Math.max(worst, ms);
         if (ms >= 100) slow.push(`${fname}(${iname}): ${ms.toFixed(1)} ms`);
       }
@@ -115,9 +124,9 @@ describe("Stage 3.4m (PiP's summary source, src/pip-compact.ts)", () => {
     let worst = 0;
     for (const [fname, f] of fns) {
       for (const [iname, s] of inputs) {
-        const t = performance.now();
+        const t = cpuNow();
         f(s);
-        const ms = performance.now() - t;
+        const ms = cpuNow() - t;
         worst = Math.max(worst, ms);
         if (ms >= 100) slow.push(`${fname}(${iname}): ${ms.toFixed(1)} ms`);
       }
@@ -139,9 +148,9 @@ describe("Stage 3.7f (MCP tool schemas, src/mcp/tools.ts acceptSchema)", () => {
     expect(v.ok).toBe(true);
     if (!v.ok) return;
     const evil = `${"a".repeat(5000)}!`;
-    const t = performance.now();
+    const t = cpuNow();
     const args: any = validateToolArguments({ name: "x", description: "", parameters: v.schema } as any, { type: "toolCall", id: "1", name: "x", arguments: { s: evil, e: evil, k: { [evil]: 1 }, [evil]: "x" } } as any);
-    const ms = performance.now() - t;
+    const ms = cpuNow() - t;
     console.log(`3.7f adversarial MCP schema validation: ${ms.toFixed(1)}ms`);
     expect(args.s).toBe(evil);
     expect(ms).toBeLessThan(100);
@@ -160,9 +169,9 @@ describe("Stage 3.7f (MCP tool schemas, src/mcp/tools.ts acceptSchema)", () => {
       const v = acceptSchema(raw);
       expect(v.ok).toBe(true);
       if (!v.ok) continue;
-      const t = performance.now();
+      const t = cpuNow();
       const args: any = validateToolArguments({ name: "x", description: "", parameters: v.schema } as any, { type: "toolCall", id: "1", name: "x", arguments: { s: Array(20).fill(input) } } as any);
-      const ms = performance.now() - t;
+      const ms = cpuNow() - t;
       console.log(`3.7f adversarial MCP schema $ref validation: ${ms.toFixed(1)}ms`);
       expect(args.s.length).toBe(20);
       expect(ms).toBeLessThan(100);
@@ -190,11 +199,11 @@ describe("Stage 3.5a (a PR comment's body, src/github-write.ts)", () => {
     const slow: string[] = [];
     let worst = 0;
     for (const [name, text] of inputs) {
-      const t = performance.now();
+      const t = cpuNow();
       commentBodyRefusal(text);
       commentWarnings(text);
       checkCommentBody(text);
-      const ms = performance.now() - t;
+      const ms = cpuNow() - t;
       worst = Math.max(worst, ms);
       if (ms >= 100) slow.push(`${name}: ${ms.toFixed(0)}ms`);
     }
@@ -219,7 +228,7 @@ describe("Stage 3.5d (push: names, GitHub's and git's answers, src/push.ts, src/
     const slow: string[] = [];
     let worst = 0;
     for (const [name, text] of inputs) {
-      const t = performance.now();
+      const t = cpuNow();
       isPushBranch(text);
       PUSH_GUARDED_BRANCHES.test(text);
       GITHUB_TOKEN_SHAPE.test(text);
@@ -227,7 +236,7 @@ describe("Stage 3.5d (push: names, GitHub's and git's answers, src/push.ts, src/
       lsRemoteHeads(text, ["main", "a".repeat(1000)]);
       parseDiffstat(text);
       porcelainFor(text, "main");
-      const ms = performance.now() - t;
+      const ms = cpuNow() - t;
       worst = Math.max(worst, ms);
       if (ms >= 100) slow.push(`${name}: ${ms.toFixed(0)}ms`);
     }

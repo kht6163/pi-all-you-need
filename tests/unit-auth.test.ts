@@ -27,6 +27,15 @@ const cli = (args: string[], env: Record<string, string | undefined> = {}) => {
   const r = Bun.spawnSync([BUN, join(ROOT, "bin/piayn.ts"), ...args], { env: e, cwd: tmp });
   return { code: r.exitCode, out: r.stdout.toString() + r.stderr.toString() };
 };
+/** cli, not blocking: several refusals start at once (Stage 4.7v: one after another, ten CLI starts under load took the
+ *  whole 5 s of a test; each loads the server's modules before it refuses). */
+const cliAsync = async (args: string[], env: Record<string, string | undefined> = {}) => {
+  const e: Record<string, string> = {};
+  for (const [k, v] of Object.entries({ ...process.env, ...env })) if (v !== undefined) e[k] = v;
+  const p = Bun.spawn([BUN, join(ROOT, "bin/piayn.ts"), ...args], { env: e, cwd: tmp, stdout: "pipe", stderr: "pipe" });
+  const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+  return { code, out: out + err };
+};
 // Every server test home gets TEST_PROJECT (startServer seedProject) and sessions are created in it (PJ).
 const PJ = JSON.stringify({ projectId: TEST_PROJECT });
 const J = { "content-type": "application/json" };
@@ -89,18 +98,20 @@ describe("Stage 1.8 (auth off by default; bind/peer/Host/Origin/Content-Type che
     expect(bindRefusal("::", "token", "")).toContain("binds all interfaces");
   });
 
-  test("serve refuses 0.0.0.0 / :: / LAN / public / non-Tailscale / hostnames with auth off (exit != 0, clear reason)", () => {
+  // (Stage 4.7v) ten CLI starts, at once; bounded for that work (one start under 3-4 full suites took over a second)
+  test("serve refuses 0.0.0.0 / :: / LAN / public / non-Tailscale / hostnames with auth off (exit != 0, clear reason)", async () => {
     const h = join(tmp, "bind-cli");
-    for (const [host, why] of [["0.0.0.0", "binds all interfaces"], ["::", "binds all interfaces"], ["192.168.1.10", "private LAN"], ["10.1.2.3", "private LAN"], ["8.8.8.8", "public"], ["100.128.0.1", "public"], ["fd7a:115c:a1e1::1", "unique-local"], ["my-box.example-tailnet.ts.net", "a hostname"]] as const) {
-      const r = cli(["serve", "--home", h, "--host", host, "--port", String(PORT)], { PIAYN_STUB: "1" });
-      expect([host, r.code !== 0, r.out.includes(why), r.out.includes("    at ")]).toEqual([host, true, true, false]);
-    }
-    const env = cli(["serve", "--home", h, "--host", "192.168.1.10", "--port", String(PORT)], { PIAYN_STUB: "1", PIAYN_AUTH: "none", PIAYN_ALLOW_HOST: "192.168.1.10" });
-    expect([env.code !== 0, env.out.includes("without login (auth off)")]).toEqual([true, true]);
-    // token mode with a LAN IP: allowed only through PIAYN_ALLOW_HOST (as in 1.7); without it, refused
-    const tok = cli(["serve", "--home", h, "--host", "192.168.1.10", "--port", String(PORT), "--auth", "token"], { PIAYN_STUB: "1" });
-    expect([tok.code !== 0, tok.out.includes("PIAYN_ALLOW_HOST")]).toEqual([true, true]);
-  });
+    const hosts = [["0.0.0.0", "binds all interfaces"], ["::", "binds all interfaces"], ["192.168.1.10", "private LAN"], ["10.1.2.3", "private LAN"], ["8.8.8.8", "public"], ["100.128.0.1", "public"], ["fd7a:115c:a1e1::1", "unique-local"], ["my-box.example-tailnet.ts.net", "a hostname"]] as const;
+    const [env, tok, ...each] = await Promise.all([
+      cliAsync(["serve", "--home", h, "--host", "192.168.1.10", "--port", String(PORT)], { PIAYN_STUB: "1", PIAYN_AUTH: "none", PIAYN_ALLOW_HOST: "192.168.1.10" }),
+      // token mode with a LAN IP: allowed only through PIAYN_ALLOW_HOST (as in 1.7); without it, refused
+      cliAsync(["serve", "--home", h, "--host", "192.168.1.10", "--port", String(PORT), "--auth", "token"], { PIAYN_STUB: "1" }),
+      ...hosts.map(([host]) => cliAsync(["serve", "--home", h, "--host", host, "--port", String(PORT)], { PIAYN_STUB: "1" })),
+    ]);
+    expect(hosts.map(([host], i) => [host, each[i]!.code !== 0, each[i]!.out.includes(hosts[i]![1]), each[i]!.out.includes("    at ")])).toEqual(hosts.map(([host]) => [host, true, true, false]));
+    expect([env!.code !== 0, env!.out.includes("without login (auth off)")]).toEqual([true, true]);
+    expect([tok!.code !== 0, tok!.out.includes("PIAYN_ALLOW_HOST")]).toEqual([true, true]);
+  }, 30_000);
 
   test("auth off: opens without login (no token ever created), no cookie, no lockout; Host/Origin/Content-Type checks", async () => {
     const h = join(tmp, "s18-off");

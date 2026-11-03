@@ -238,6 +238,12 @@ describe("the store and the checks", () => {
   });
 });
 
+/**
+ * (Stage 4.7v) The bound of a test over HTTP that waits for 2-4 stub model turns (a post, its message, the stub's answer:
+ * waitReply waits up to 10 s for each): under 3-4 full suites at once a turn took over a second, and four of these
+ * timed out at bun's 5 s default (4.7s). Idle, each takes 0.3-1.2 s.
+ */
+const TURNS_MS = 20_000;
 describe("over HTTP (stub server, auth off)", () => {
   const home = join(tmp, "home");
   const SECRET = "stub-secret-webhooks-0123456789abcdef";
@@ -248,7 +254,7 @@ describe("over HTTP (stub server, auth off)", () => {
     sid = (await c.post("/api/sessions", { projectId: TEST_PROJECT })).j.id;
     sid2 = (await c.post("/api/sessions", { projectId: TEST_PROJECT })).j.id;
     sid3 = (await c.post("/api/sessions", { projectId: TEST_PROJECT })).j.id;
-  });
+  }, 30_000); // (startServer waits up to 30 s for the server; bun's 5 s default for a hook was less than that)
   afterAll(async () => { await srv?.stop(); });
   const sw = (on: boolean) => c.post("/api/extensions", { id: "webhooks", on });
   /** A post to `path` (no Origin, as a service sends it). */
@@ -327,7 +333,7 @@ describe("over HTTP (stub server, auth off)", () => {
     ];
     expect(bad.map((x) => x.status)).toEqual(Array(bad.length).fill(404));
     expect(new Set(bad.map((x) => JSON.stringify(x.j))).size).toBe(1); // indistinguishable
-  });
+  }, TURNS_MS);
 
   test("GitHub: signature right -> 202 (JSON and form-encoded); wrong, missing, malformed -> 404; ping -> 200, no message", async () => {
     const before = (await users(sid)).length;
@@ -352,7 +358,7 @@ describe("over HTTP (stub server, auth off)", () => {
     expect((await users(sid)).length).toBe(before + 2);
     const listed = (await c.get("/api/webhooks")).j.hooks.find((h: any) => h.id === gh.id);
     expect([listed.count, listed.lastAt > 0]).toEqual([2, true]);
-  });
+  }, TURNS_MS);
 
   test("idempotency: the same delivery id / Idempotency-Key again is 200 without a second message", async () => {
     const push = JSON.stringify({ ref: "refs/heads/dev", head_commit: { message: "same delivery" } });
@@ -367,7 +373,7 @@ describe("over HTTP (stub server, auth off)", () => {
     await waitReply(c, sid, "idem-1");
     expect((await hook(gen.path, body, { "idempotency-key": "k-1" })).status).toBe(200);
     expect((await users(sid)).length).toBe(n + 1);
-  });
+  }, TURNS_MS);
 
   test("an edit (Stage 3.4x): name, instructions, session change; the address, secret and counts stay; refusals; the log", async () => {
     // a hook of its own (the others' names and sessions are pinned by the tests around), deleted at the end
@@ -411,7 +417,7 @@ describe("over HTTP (stub server, auth off)", () => {
     expect(srv.log()).toContain(`webhook ${id} edited (instructions)`);
     for (const x of ["edited sample", "STUB_EDITED", secret]) expect([x, srv.log().includes(x)]).toEqual([x, false]);
     expect((await c.call(`/api/webhooks/${id}`, { method: "DELETE", headers: { origin: srv.base, "content-type": "application/json" } })).status).toBe(200);
-  });
+  }, TURNS_MS);
 
   test("an edit or a create racing its session's delete (Stage 3.4x review): never a hook left for a gone session", async () => {
     // the write is under the session's lock with the session checked again inside it (underSession): the delete either
@@ -501,7 +507,7 @@ describe("over HTTP (stub server, auth off)", () => {
       `webhook ${id}: GitHub (no event) ignored (not among its events)`, `webhook ${id}: GitHub Push ignored`, `webhook ${id} edited (events)`]) expect([x, srv.log().includes(x)]).toEqual([x, true]);
     for (const x of ["filter sample", "filter issue", "filter no event", "filter narrowed", secret]) expect([x, srv.log().includes(x)]).toEqual([x, false]);
     for (const h of [id, gen2]) expect((await c.call(`/api/webhooks/${h}`, { method: "DELETE", headers: { origin: srv.base, "content-type": "application/json" } })).status).toBe(200);
-  });
+  }, TURNS_MS);
 
   test("a busy session queues the post (follow-up); a running \"!\" command is waited for (send gate)", async () => {
     // an answer streams: the post is queued and goes after it
@@ -527,7 +533,7 @@ describe("over HTTP (stub server, auth off)", () => {
     expect(both.map((x) => x.status).sort()).toEqual([200, 202]);
     await waitReply(c, sid, "copies of one delivery");
     expect((await users(sid)).length).toBe(n + 1);
-  });
+  }, TURNS_MS);
 
   test("before the body is read: a declared 8 MB post with a wrong secret / no signature is 404 at once; the size cap; the switch after the read", async () => {
     const shaped = `X-Hub-Signature-256: sha256=${"0".repeat(64)}\r\n`;
@@ -619,5 +625,5 @@ describe("over HTTP (stub server, auth off)", () => {
     const rate = (await c.get("/api/webhooks")).j;
     expect([rate.enabled, rate.hooks.length]).toEqual([false, 1]);
     expect((await hook(ratePath, '{"i":"off"}')).status).toBe(404);
-  });
+  }, TURNS_MS);
 });

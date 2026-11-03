@@ -100,11 +100,29 @@ export class HostStdioTransport implements Transport {
   private junk = 0;
   private notRpc = 0;
   private stdinOpen = true;
+  /** Signs that the process is ending though its exit has not landed yet: stdout reached its end, or a write failed (EPIPE). */
+  private outEnded = false;
+  private writeFailed = false;
   constructor(private s: StdioSpawn, private h: HostContext, private messageMax = MCP_LIMITS.stdioMessageBytes) {}
 
   /** Number of non-JSON stdout lines dropped. */
   get junkLines(): number { return this.junk; }
   get processId(): number { return this.pid; }
+
+  /**
+   * (Stage 4.7v) Whether the process ended, waiting at most `ms` for its exit when it is already ending (stdout at its
+   * end or a write that failed): a server that exits before initialize can fail the connect with EPIPE or a closed
+   * connection before Bun reaps it (under load, often), and the manager names the failure from the exit (mcp_exited
+   * with its code), not from that first symptom. A process with no such sign is not waited for (false at once). When it
+   * is true, the exit handler (start()'s, registered first) has already told the host.
+   */
+  async exitedWithin(ms: number): Promise<boolean> {
+    const p = this.proc;
+    if (!p) return false;
+    if (this.exitedFlag) return true;
+    if (!this.outEnded && !this.writeFailed) return false;
+    return Promise.race([p.exited.then(() => true), Bun.sleep(ms).then(() => this.exitedFlag)]);
+  }
 
   async start(): Promise<void> {
     const mp = this.h.mp;
@@ -159,6 +177,7 @@ export class HostStdioTransport implements Transport {
         for (const line of lines) this.line(line);
       }
     } catch {}
+    this.outEnded = true;
   }
   private line(line: string): void {
     if (!line.trim()) return;
@@ -206,8 +225,14 @@ export class HostStdioTransport implements Transport {
     if (Buffer.byteLength(text) > SEND_MAX) throw refuse("mcp_message_too_large", `a message over ${SEND_MAX} bytes was not sent`);
     const stdin = this.proc?.stdin as any;
     if (!stdin || this.exitedFlag || !this.stdinOpen) throw refuse("mcp_exited", "the MCP server is not running");
-    stdin.write(text);
-    await stdin.flush();
+    try {
+      stdin.write(text);
+      await stdin.flush();
+    } catch {
+      // the pipe's reader is gone (EPIPE): the process ended or is ending; its exit names the failure (exitedWithin)
+      this.writeFailed = true;
+      throw refuse("mcp_exited", "the MCP server is not running");
+    }
   }
 
   /** Stops the server (see the module comment); once: later calls share the first. */

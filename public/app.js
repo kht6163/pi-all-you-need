@@ -663,9 +663,30 @@ function renderSessions() {
     else if (!out.length && base.length) out.push(el("p", "s-empty", t("sessions.noMatch")));
     else if (!out.length && archived) out.push(el("p", "s-empty", t("sessions.noArchived")));
   }
+  const focusKept = listFocusKey(nav);
   nav.replaceChildren(...out);
   keepRowMenu(menuKept);
   syncHeader();
+  keepListFocus(nav, focusKept);
+}
+/**
+ * (Stage 4.7v, D235) The focused control of a row or a project header in the list, as a selector that finds the same
+ * control after the list is drawn again (renderSessions replaces every row: a list event, a title, a subagent's status
+ * while a row's ⋯ held the focus left it on <body>, e.g. right after a confirmation gave it back). null: none.
+ */
+function listFocusKey(nav) {
+  const a = document.activeElement;
+  if (!a || a === nav || !nav.contains(a) || !a.classList.length) return null;
+  const holder = a.closest(".s-row[data-id], .proj-head[data-project]");
+  if (!holder) return null;
+  const own = holder.matches(".s-row") ? `.s-row[data-id="${CSS.escape(holder.dataset.id)}"]` : `.proj-head[data-project="${CSS.escape(holder.dataset.project)}"]`;
+  return a === holder ? own : `${own} .${CSS.escape(a.classList[0])}`;
+}
+/** The control listFocusKey named gets the focus back when drawing the list left it on <body> (none else moved it). */
+function keepListFocus(nav, key) {
+  if (!key || (document.activeElement && document.activeElement !== document.body)) return;
+  const f = nav.querySelector(key);
+  if (f) f.focus({ preventScroll: true });
 }
 App.on("relocalize", renderSessions, 70); // also syncs the header title of an open session
 App.on("sessionClose", renderSessions, 180);

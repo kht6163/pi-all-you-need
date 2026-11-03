@@ -22,7 +22,11 @@ async function openEditor(ctx: any, id: string) {
   await page.until(`!!${row(id)}`, "the row");
   await page.eval(`${row(id)}.querySelector(".s-more").click()`);
   const entry = `document.querySelector('#session-menu [data-act="tags"]')`;
-  await page.until(`!document.getElementById("session-menu").hidden && !!${entry} && !${entry}.hidden`, "Edit tags in the menu");
+  // (Stage 4.7v: seen once under load, the entry not there in 8 s, then the module's next steps; on a timeout the menu's
+  // state says why: open or not, for which row, its entries, the switch and the row as the fragment sees them)
+  const why = `JSON.stringify({ open: !document.getElementById("session-menu").hidden, for: (document.getElementById("session-menu").__s || {}).id, btnInList: !!(document.getElementById("session-menu").__btn && document.getElementById("sessions").contains(document.getElementById("session-menu").__btn)), acts: [...document.querySelectorAll("#session-menu [data-act]")].map((n) => n.dataset.act + (n.hidden ? ":hidden" : "")), tagsOn, known: !!tagRowOf(${JSON.stringify(id)}), row: !!${row(id)}, active: document.activeElement && (document.activeElement.id || document.activeElement.className) })`;
+  try { await page.until(`!document.getElementById("session-menu").hidden && !!${entry} && !${entry}.hidden`, "Edit tags in the menu"); }
+  catch (e) { throw new Error(`${(e as Error).message}\n  the menu: ${await page.eval<string>(why).catch((x) => String(x))}`); }
   await page.eval(`${entry}.click()`);
   await page.until(`!document.getElementById("ctx-dialog").hidden && document.activeElement === document.getElementById("cx-text")`, "the tag editor");
 }

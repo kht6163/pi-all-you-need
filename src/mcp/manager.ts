@@ -288,6 +288,8 @@ function errorParams(err: McpRefused): { params?: Record<string, unknown> } {
 /** An instance's error from a refusal: its code, the masked message (300) and its params (GET only; event: mcp sends the code). */
 const errorOf = (err: McpRefused, at = Date.now()): NonNullable<McpInstanceView["error"]> =>
   ({ code: err.code, text: maskAll(String(err.message)).slice(0, 300), at, ...errorParams(err) });
+/** How long a failed start waits for the exit of a process that is already ending (see the start's catch). */
+const EXIT_SETTLE_MS = 2000;
 /** The stderr ring (§3.2): 400 lines / 128 KiB; the log tail (§2.9): 40 lines / 8 KiB. */
 const RING_LINES = 400, RING_BYTES = 128 * 1024, TAIL_LINES = 40, TAIL_BYTES = 8 * 1024;
 
@@ -1051,6 +1053,12 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
         scheduleIdle(inst);
         void listInst(inst); // the tools into the cache (Stage 3.7f; a call does not wait for it)
       } catch (e: any) {
+        // (Stage 4.7v) a process that ended before initialize can fail the connect (EPIPE, a closed connection) before
+        // its exit lands: wait for that exit (bounded; only when the transport sees it ending) so the failure is
+        // mcp_exited with its code, not mcp_spawn_failed from the first symptom
+        if (spawned && !inst.stopped && !inst.crashed) {
+          try { await (inst.transport as { exitedWithin?(ms: number): Promise<boolean> } | undefined)?.exitedWithin?.(EXIT_SETTLE_MS); } catch {}
+        }
         const err: McpRefused = inst.stopped ? stoppedMeanwhile() : inst.crashed ? exitedError(inst.crashed) : e instanceof McpRefused ? e : refuse("mcp_spawn_failed", String(e?.message ?? e));
         inst.state = "error";
         inst.error = errorOf(err);

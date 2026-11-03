@@ -54,6 +54,12 @@ const waitFor = async <V>(f: () => V | Promise<V>, ms = 10_000, what = "conditio
     await Bun.sleep(20);
   }
 };
+/**
+ * (Stage 4.7v) The bound of a test that starts `n` helpers (each run, fs or reap channel is a bun process loading the
+ * bundle behind a login shell) and waits for their ends: under 3-4 full suites at once one start took over a second, so
+ * bun's 5 s default timed out the watchdog (four helpers and a 0.8 s run; 4.7r: 5003 ms) and the reaper (4.7s).
+ */
+const helpers = (n: number) => 5_000 + n * 2_500;
 const pidsOf = (pattern: string) => Bun.spawnSync(["pgrep", "-xf", pattern]).stdout.toString().split("\n").filter(Boolean).map(Number);
 const enc = (s: string) => new TextEncoder().encode(s);
 const rejection = async (p: Promise<unknown>): Promise<any> => { try { await p; } catch (e) { return e; } throw new Error("expected a rejection"); };
@@ -354,7 +360,7 @@ describe("run mode (§6.5)", () => {
     expect(await run(["no-such-command-piayn"], { maxBytes: 5 }, rt)).toEqual({ code: 127, stdout: "", stderr: "piayn", truncated: true, timedOut: false }); // its message within the caps too
       const bad = await rejection(run(["pwd"], { cwd: "link-out" }, rt));
       expect([bad.code, bad.message]).toEqual(["bad_cwd", "not a folder in the project: link-out"]);
-    });
+    }, helpers(9));
   }
 
   test("refusals before anything runs: argv as run() checks it, stdoutTo, a project root that is gone", async () => {
@@ -371,10 +377,10 @@ describe("run mode (§6.5)", () => {
     const t = await run(["sh", "-c", "seq 1 100000; echo tail-end"], { maxBytes: 9, keepTail: true });
     expect([t.stdout, t.truncated]).toEqual(["tail-end\n", true]);
     expect(await run(["sh", "-c", "echo small"], { maxBytes: 100, keepTail: true })).toMatchObject({ stdout: "small\n", truncated: false });
-    const t0 = Date.now();
+    // (killed by the timeout: code null and timedOut; the sleep's own end would be code 0. Stage 4.7v: no wall-clock bound
+    // here, the helper's own start under load took most of the old 3 s)
     expect(await run(["sleep", "5"], { timeoutMs: 300 })).toEqual({ code: null, stdout: "", stderr: "", truncated: false, timedOut: true });
-    expect(Date.now() - t0).toBeLessThan(3000);
-  });
+  }, helpers(4));
 
   test("the window (the bash tool's): only the tail crosses, every skipped byte and line counted, the exact tail kept", async () => {
     const h = hostOf(main.c.open, BUN, bundle);
@@ -405,15 +411,15 @@ describe("run mode (§6.5)", () => {
     expect(windowCut("ab", 3, 100)).toBe(0);
     expect(windowCut("x한글", 4, 100)).toBe(1); // "한글" is 6 bytes: cut before 한, not inside it
     expect(windowCut("x😀😀", 5, 100)).toBe(1);
-  });
+  }, helpers(1));
 
   test("the end: after the command exits, what it left in its group (`cmd &`) is killed within the exit grace", async () => {
-    const t0 = Date.now();
     const r = await run(["sh", "-c", `sleep 71.${TAG} & sleep 72.${TAG} >/dev/null 2>&1 & echo started`], { timeoutMs: 20_000 });
-    expect([r.code, r.stdout]).toEqual([0, "started\n"]);
-    expect(Date.now() - t0).toBeLessThan(5000); // not the 20 s timeout: the backgrounded sleep held stdout
+    // not the 20 s timeout (the backgrounded sleep holding stdout would end there: code null, timedOut; Stage 4.7v: said
+    // by the result, not by a wall-clock bound that the helper's start under load nearly filled)
+    expect([r.code, r.stdout, r.timedOut]).toEqual([0, "started\n", false]);
     await waitFor(() => pidsOf(`sleep 7[12]\\.${TAG}`).length === 0, 5000, "the group's end");
-  });
+  }, helpers(1));
 
   test("the watchdog: a client gone (its stdin ends) or a heartbeat lost kills the command; heartbeats keep it", async () => {
     const h = hostOf(main.c.open, BUN, bundle);
@@ -437,7 +443,7 @@ describe("run mode (§6.5)", () => {
     ac.abort();
     expect(await aborted).toMatchObject({ code: null, timedOut: false });
     expect(pidsOf(`sleep 75\\.${TAG}`).length).toBe(0);
-  });
+  }, helpers(4));
 
   test("the pidfile while a run lives; the reaper kills the group of a helper that died, by pid and start time only", async () => {
     const h = hostOf(main.c.open, BUN, bundle);
@@ -472,7 +478,7 @@ describe("run mode (§6.5)", () => {
     expect(pidsOf(`sleep 77\\.${TAG}`).length).toBe(1);
     expect(existsSync(file)).toBe(false);
     other.kill(9);
-  });
+  }, helpers(3));
 });
 
 // ---- browse and env -------------------------------------------------------------------------------------------------
@@ -518,23 +524,25 @@ describe("browse and env (§6.7, §6.8)", () => {
 
 describe("a hostile helper is cut off, never trusted (§6.3, review S8)", () => {
   const hostile = (mode: string): HelperOpen => (req) => main.c.open({ ...req, command: `exec ${BUN} ${HOSTILE} ${mode}` });
-  const params = (o: Partial<Parameters<typeof runParams>[3]> = {}, opts: Parameters<typeof runParams>[2] = {}) => runParams("/nonexistent", ["true"], { timeoutMs: 1000, maxBytes: 64, ...opts }, { serverId: "s", ...o });
+  const params = (o: Partial<Parameters<typeof runParams>[3]> = {}, opts: Parameters<typeof runParams>[2] = {}) => runParams("/nonexistent", ["true"], { timeoutMs: 10_000, maxBytes: 64, ...opts }, { serverId: "s", ...o });
 
   test("run mode: junk without a sync line, unknown types, a frame over the cap, ignored caps, misplaced or malformed frames, no exit", async () => {
     for (const mode of ["junk", "type", "huge", "caps", "skip", "exit", "early", "noexit"]) {
       const ch = await hostile(mode)({ command: "", kind: "short" });
-      const t0 = Date.now();
+      // cut off at once: a rejection (the run's timeout, 10 s so that a slow start never meets it, would end it as a
+      // timedOut result instead, as "silent" below).
+      // (Stage 4.7v: no wall-clock bound on it, and the channel's end waited for longer: under load the hostile bun's own
+      // start filled the old 2 s and its exit could take over the old 1 s)
       const e = await rejection(runStream(ch, params()));
       expect([mode, e?.code]).toEqual([mode, "ssh_helper_failed"]);
-      expect([mode, Date.now() - t0 < 2000]).toEqual([mode, true]); // at once: not after a timeout
-      expect([mode, await Promise.race([ch.exited.then(() => "closed"), Bun.sleep(1000).then(() => "open")])]).toEqual([mode, "closed"]);
+      expect([mode, await Promise.race([ch.exited.then(() => "closed"), Bun.sleep(10_000).then(() => "open")])]).toEqual([mode, "closed"]);
     }
     const w = await hostile("window")({ command: "", kind: "short" });
     expect((await rejection(runStream(w, params({ window: { maxBytes: 100, maxLines: 10, minIntervalMs: 0 } })))).code).toBe("ssh_helper_failed");
     // a helper that goes silent and ignores k: cut off graceMs after its timeout, reported as a killed command
     const s = await hostile("silent")({ command: "", kind: "short" });
     expect(await runStream(s, params({}, { timeoutMs: 200 }), { graceMs: 200 })).toEqual({ code: null, signal: null, truncated: false, timedOut: true });
-  });
+  }, helpers(10));
 
   test("frame modes (browse...): a frame that is not the answer, junk", async () => {
     for (const mode of ["early", "junk"]) {
@@ -612,6 +620,6 @@ describe("over a master and its channels (the fake ssh)", () => {
     await waitFor(() => pidsOf(`sleep 78\\.${TAG}`).length === 0, 5000, "the watchdog");
     expect(f.calls().filter((c) => c.mode === "fallback")).toEqual([]);
     m.kill("SIGTERM");
-  });
+  }, helpers(6));
 });
 
