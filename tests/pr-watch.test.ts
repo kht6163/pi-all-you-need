@@ -33,6 +33,7 @@ import { attribute, clip, oneLine, quoted, unfence } from "../src/fence.ts";
 import { allowedGhArgs, argvHost, createGhRunner, ghArgs, ghEnv, GhError, ghErrorKind, ghHostListed, ghPath, holds, isBranch, isHost, LOGIN, parsePr, parseRemote, prUrl, prUrlParts, refName, sameRef, sameRepo, sensitiveHostPaths, unsafeError, unsafeProject, type Gh, type GuardedProject } from "../src/github.ts";
 import { defineDoc, SessionFailed, StorageRequestError } from "@earendil-works/pi-durable";
 import { maskAll, registerSecret } from "../src/mask.ts";
+import { viewState } from "../src/durable-views.ts";
 import {
   checkOf, cleanLog, composeReport, createPrWatch, describeWatch, describeWatches, ENDED_KEPT, FOREIGN_LOG, headSafe, logText, MAX_PER_SESSION, MAX_SENT, MAX_WATCHES, mentionsAgent, migratePrWatchDoc, PR_WATCH_EXTENSION, PR_WATCH_PREFIX, PR_WATCH_TASK,
   PrWatchDoc, prWatchesField, PrWatchRefused, prunePrWatchDoc, PR_WATCH_TIMING, refusalOf, safeLine, shortTiming, tailSafe, watchKey, type Look, type PrWatch, type SessionRemotes,
@@ -934,7 +935,7 @@ describe("the watch in an agent (stub model, fake gh, harness clock)", () => {
     return c;
   };
   const commit = (c: any) => (fn: (tx: any) => unknown) => c.commit(fn, ctx);
-  const items = async (c: any) => { const v = await c.viewState(ctx); const s = A.summarize(v.value); v.dispose?.(); return s; };
+  const items = async (c: any) => { const v = await viewState(c, ctx); const s = A.summarize(v.value); v.dispose?.(); return s; };
   const watch = (c: any) => agent.prWatch!.get(String(c.id));
   const looks = (repo: string, n: number) => fake.calls.filter((a) => a[0] === "pr" && a[1] === "view" && a[4] === repo && a[2] === String(n)).length;
   const start = (c: any, pr?: string, by: "user" | "agent" = "user") => agent.prWatch!.start(String(c.id), { pr, by }, commit(c));

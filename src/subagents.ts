@@ -28,10 +28,11 @@
  * Nothing here imports src/agent.ts (it imports this): what the tool and tasks need from it comes in SubagentDeps.
  */
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { Type } from "@earendil-works/pi-ai";
+import { Type } from "./schema.ts";
 import { configure, defineDoc, defineExtension, defineTask, defineTool, LiveDoc, InboxDoc } from "@earendil-works/pi-durable";
 import { registerExtension } from "./features/extensions.ts";
 import { chooseLinkedModel, keyOf, type LinkedModelDeps } from "./linked-models.ts";
+import { onDocValue } from "./durable-views.ts";
 import { LINK_NAME, linkKind, registerLinkKind, type SessionLink } from "./links.ts";
 import { maskAll, maskExec } from "./mask.ts";
 import { applyDef, withDefInstructions, type FoundDef } from "./agent-defs.ts";
@@ -243,7 +244,7 @@ export function createSubagents(deps: SubagentDeps) {
     if (!watch || !queued(watch.value)) { await watch?.stop(); return; }
     try {
       await new Promise<void>((resolve, reject) => {
-        watch.start(async (v: any) => { if (!queued(v)) resolve(); });
+        watch.start(onDocValue((v: any) => { if (!queued(v)) resolve(); }));
         void watch.closed.then(() => reject(new Error("the queue's watch ended")), reject);
       });
     } finally { await watch.stop(); }
@@ -353,7 +354,7 @@ export function createSubagents(deps: SubagentDeps) {
                   }
                 };
                 await strand(watch.value);
-                watch.start(strand);
+                watch.start(onDocValue(strand));
               }
               settled = await sub.wait(context);
             } finally {

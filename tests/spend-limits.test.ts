@@ -28,6 +28,7 @@ import { createSpendLedger, localDate, SpendDoc } from "../src/spend.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, waitReply, type Client } from "./helpers/http.ts";
 import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
+import { viewState } from "../src/durable-views.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-spend-limits-");
@@ -77,7 +78,7 @@ describe("registerSendGate {occupies: false} (the stub agent) and the limits", (
   const start = (c: any, text: string) => A.sendMessage(c, text, undefined, undefined, "steer", undefined, undefined, agent.chooseNext);
   const running = (c: any) => c.commit(async (tx: any) => (await tx.doc(LiveDoc, c.id)).run !== undefined, A.context) as Promise<boolean>;
   /** The transcript as the browser gets it (summarize). */
-  const itemsOf = async (c: any) => { const v = await c.viewState(A.context); try { return A.summarize(v.value).items as any[]; } finally { v.dispose?.(); } };
+  const itemsOf = async (c: any) => { const v = await viewState(c, A.context); try { return A.summarize(v.value).items as any[]; } finally { v.dispose?.(); } };
   const spendNotes = async (c: any) => (await itemsOf(c)).filter((i) => i.type === "note" && String(i.code).startsWith("spend_"));
   const refused = (c: any) => A.sendMessage(c, "refused?", undefined, undefined, "steer", undefined, undefined, agent.chooseNext).then(() => undefined, (e) => e);
   const req = (method: string) => new Request("http://x/", { method });

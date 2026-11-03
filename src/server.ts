@@ -28,6 +28,7 @@ import { designChecker } from "./design/check.ts"; // design mode's self-check (
 import { designSkills } from "./design/mounts.ts"; // the built-in /skill:design (Stage 4.0e, D189)
 import { designStore } from "./design/store.ts"; // design mode's store (Stage 4.0a, D189)
 import { deviceCacheInfo, deviceCacheOn } from "./device-cache.ts"; // the session cache on the device (Stage 4.3d, D206)
+import { taskGraphState, viewOnce, viewState } from "./durable-views.ts"; // pi-durable 1.5 watches as followed values (Stage 4.7j)
 import { cursorBind, cursorState, parseHave, pushMessage, revState, revToken, streamDeltas, type PushBase, type StateHave } from "./state-cursor.ts"; // only what is new for a tab that kept the session (Stage 4.5c, D210), and every push (Stage 4.6a, D212)
 import { setLspBinDir } from "./lsp/binaries.ts";
 import { LSP_EXTENSION } from "./lsp/tool.ts";
@@ -730,7 +731,7 @@ export async function serve(opts: ServeOptions) {
   // the agent's MCP tools sync every registered project then, so a run resumed after a restart has piayn-mcp:<pid> from
   // its first request (the attach starts no server and loads no SDK; with the switch off the extension is empty)
   // The sidebar's row status (Stage 2.5c, src/activity.ts): one observer of the task graph for every session.
-  agent.activity.follow(await agent.harness.taskGraph(context));
+  agent.activity.follow(await taskGraphState(agent.harness, context));
   const pruneTimer = setInterval(() => reapProcessGroups(paths.pgids, true), 60_000);
 
   const serveStatic = loadStatic(paths.public);
@@ -836,7 +837,7 @@ export async function serve(opts: ServeOptions) {
         const state: Hub["state"] = {};
         for (const c of hubContributors()) state[c.key] = await c.load(conv);
         const mcpCard = await mcpCardFor(agent, conv);
-        const view = await conv.viewState(context);
+        const view = await viewState(conv, context);
         const firstHead = headFor(conv);
         const first = await headWithin(firstHead);
         const h: Hub = { view, conv, stopped, mcpCard, state, clients: new Set(), latest: "", revs: { token: revToken(), n: 0 }, head: first.head, headKnown: first.known, headSeq: 0 };
@@ -1367,9 +1368,7 @@ export async function serve(opts: ServeOptions) {
     if (b !== null && !/^[1-9]\d{0,14}$/.test(b)) return json(400, { error: "invalid before", code: "bad_before" });
     if (l !== null && !(/^\d{1,3}$/.test(l) && Number(l) >= 1 && Number(l) <= MAX_HISTORY_LIMIT)) return json(400, { error: "invalid limit", code: "bad_limit" });
     const stopped = await stoppedTasks(agent, conv);
-    const view = await conv.viewState(context);
-    const live = view.value?.docs?.["pi.live"];
-    view.dispose?.();
+    const live = (await viewOnce(conv, context))?.docs?.["pi.live"];
     return json(200, await historyItems(conv, b === null ? undefined : Number(b), l === null ? undefined : Number(l), stopped, live, await mcpCardFor(agent, conv)));
   });
   // Find in session (Stage 2.5i, agent.ts searchSession): ?q= (1..200 characters once trimmed) over the session's whole
@@ -1395,9 +1394,8 @@ export async function serve(opts: ServeOptions) {
   sessionRoute("state", {}, async ({ req, conv }) => {
     if (req.method !== "GET") return;
     const stopped = await stoppedTasks(agent, conv);
-    const view = await conv.viewState(context);
-    const s = summarize(view.value, { ...summaryOpts(stopped, undefined, undefined, await mcpCardFor(agent, conv)), runStartedAt: await runStartedAt(agent, view.value) });
-    view.dispose?.();
+    const view = await viewOnce(conv, context);
+    const s = summarize(view, { ...summaryOpts(stopped, undefined, undefined, await mcpCardFor(agent, conv)), runStartedAt: await runStartedAt(agent, view) });
     return json(200, { ...s, ...await sessionState.load(conv) });
   });
   // The session's project and fork source in /state (Stage 3.0w orders; branch, plan, goal, schedules: their own lines).

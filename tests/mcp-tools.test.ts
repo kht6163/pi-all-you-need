@@ -17,7 +17,8 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { toCodemodeIdentifier } from "@earendil-works/pi-codemode/portable";
-import { Compile } from "typebox/compile";
+import { compile } from "@earendil-works/pi-schema";
+import { formats } from "@earendil-works/pi-schema/formats";
 import { buildServer, launchHash, McpStore } from "../src/mcp/config.ts";
 import { createMcpManager } from "../src/mcp/manager.ts";
 import { createToolCache } from "../src/mcp/tool-cache.ts";
@@ -76,6 +77,8 @@ describe("exposed names (§5.2)", () => {
 });
 
 describe("acceptSchema (§5.3)", () => {
+  // the validator pi-ai builds for a tool's parameters (utils/validation.js getValidator)
+  const check = (schema: unknown) => compile(schema as any, { formats, coerce: true, unresolvedRefs: "reject" }).check;
   test("$defs refs, oneOf, additionalProperties and the url format work; the result is frozen", () => {
     const v = acceptSchema({
       type: "object", $defs: { N: { type: "number" } }, additionalProperties: false, required: ["n"],
@@ -83,8 +86,8 @@ describe("acceptSchema (§5.3)", () => {
     });
     expect(v.ok).toBe(true);
     if (!v.ok) return;
-    const c = Compile(v.schema as any);
-    expect([c.Check({ n: 1 }), c.Check({ n: "x" }), c.Check({ n: 1, extra: 1 }), c.Check({ n: 1, u: "not a url" }), c.Check({ n: 1, u: "https://x.test/" }), c.Check({ n: 1, k: true }), c.Check({ n: 1, k: 3 })])
+    const c = check(v.schema);
+    expect([c({ n: 1 }), c({ n: "x" }), c({ n: 1, extra: 1 }), c({ n: 1, u: "not a url" }), c({ n: 1, u: "https://x.test/" }), c({ n: 1, k: true }), c({ n: 1, k: 3 })])
       .toEqual([true, false, false, false, true, true, false]);
     expect(Object.isFrozen(v.schema) && Object.isFrozen((v.schema as any).properties.n)).toBe(true);
   });
@@ -103,8 +106,8 @@ describe("acceptSchema (§5.3)", () => {
     const text = JSON.stringify(v.schema);
     expect(text).not.toMatch(/"pattern":"|patternProperties|"format":"email"/);
     expect(Object.keys((v.schema as any).properties)).toContain("pattern"); // a property named "pattern" stays
-    expect(Compile(v.schema as any).Check({ pattern: "a".repeat(40) + "!", mail: "not mail" })).toBe(true);
-    // a pattern that does not even compile is taken out before Compile sees it
+    expect(check(v.schema)({ pattern: "a".repeat(40) + "!", mail: "not mail" })).toBe(true);
+    // a pattern that does not even compile is taken out before compile sees it
     expect(acceptSchema({ type: "object", properties: { a: { type: "string", pattern: "(" } } }).ok).toBe(true);
   });
 
@@ -120,7 +123,7 @@ describe("acceptSchema (§5.3)", () => {
     cyc.properties.self = cyc;
     expect(why(cyc)).toMatch(/not JSON/);
     expect(why({ type: "object", properties: { a: { $ref: "#" } } })).toBe("ok"); // the root itself
-    // a base or an anchor below the root would make typebox resolve `#/...` elsewhere; escaped pointers are refused
+    // a base or an anchor below the root would make pi-schema resolve `#/...` elsewhere; escaped pointers are refused
     expect(why({ type: "object", properties: { s: { $id: "http://e/x", "x-e": { type: "string" }, $ref: "#/x-e" } }, "x-e": { type: "string" } })).toMatch(/\$id below its root/);
     expect(why({ type: "object", $defs: { a: { $anchor: "a", type: "string" } } })).toMatch(/\$anchor below its root/);
     expect(why({ type: "object", properties: { s: { $ref: "#/a%2Fb" } }, "a/b": { type: "string" } })).toMatch(/does not resolve/);

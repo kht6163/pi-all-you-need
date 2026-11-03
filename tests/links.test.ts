@@ -14,6 +14,7 @@ import { hiddenLink, LINK_NAME, linkInstructions, linkKind, registerLinkKind, wi
 import { childInstructions, SUBAGENT_NAME, SubagentsDoc } from "../src/subagents.ts";
 import { memberInstructions } from "../src/teams.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { viewState } from "../src/durable-views.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-links-");
@@ -73,7 +74,7 @@ describe("a team link in the 3.2h code (in-process agent)", () => {
       await A.sendMessage(c, `STUB_TOOL:subagent ${JSON.stringify({ action: "list" })}`);
       const end = Date.now() + 15_000;
       for (;;) {
-        const v = await c.viewState(A.context);
+        const v = await viewState(c, A.context);
         const item = A.summarize(v.value).items.find((x: any) => x.type === "tool" && x.name === "subagent" && x.status !== "pending" && x.status !== "running");
         v.dispose?.();
         if (item) return String(item.output);

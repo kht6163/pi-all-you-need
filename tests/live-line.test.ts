@@ -10,6 +10,7 @@ import { registerSecret } from "../src/mask.ts";
 import { I18N_LOCALES } from "../src/static.ts";
 import { tmpHome } from "./helpers/env.ts";
 import { appSource, cssSource, fnBody, hookFns, loadLib, withLocale } from "./helpers/source.ts";
+import { viewState } from "../src/durable-views.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -68,7 +69,7 @@ describe("runStartedAt: the run task's start", () => {
     agent.harness.resume();
     try {
       const c = await A.createSession(agent, tmp);
-      const value = async () => { const v = await c.viewState(ctx); const x = v.value; v.dispose?.(); return x; };
+      const value = async () => { const v = await viewState(c, ctx); const x = v.value; v.dispose?.(); return x; };
       expect(await A.runStartedAt(agent, await value())).toBeUndefined();
       const before = Date.now();
       await A.sendMessage(c, "STUB_LONG:400", undefined, undefined, "steer", undefined, undefined, agent.chooseNext);

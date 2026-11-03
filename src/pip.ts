@@ -36,8 +36,9 @@
  * PipServer (src/features/pip.ts, attached once the server's routes exist; tools and tasks wait for it).
  */
 import { closeSync, constants as fsc, fstatSync, openSync, readSync } from "node:fs";
-import { Type } from "@earendil-works/pi-ai";
+import { Type } from "./schema.ts";
 import { CompactionTask, defineDoc, defineExtension, defineTask, defineTool, hook, InboxDoc, LiveDoc, section, UsageDoc } from "@earendil-works/pi-durable";
+import { onDocValue } from "./durable-views.ts";
 import { unfence } from "./fence.ts";
 import { registerExtension } from "./features/extensions.ts";
 import { maskAll, maskExec } from "./mask.ts";
@@ -509,7 +510,7 @@ export function createPip(deps: PipDeps) {
     if (!watch || !queued(watch.value)) { await watch?.stop(); return; }
     try {
       await new Promise<void>((resolve, reject) => {
-        watch.start(async (v: any) => { if (!queued(v)) resolve(); });
+        watch.start(onDocValue((v: any) => { if (!queued(v)) resolve(); }));
         void watch.closed.then(() => reject(new Error("the queue's watch ended")), reject);
       });
     } finally { await watch.stop(); }
@@ -608,7 +609,7 @@ export function createPip(deps: PipDeps) {
           }
         };
         await strand(watch.value);
-        watch.start(strand);
+        watch.start(onDocValue(strand));
       }
       settled = await sub.wait(context);
     } finally {

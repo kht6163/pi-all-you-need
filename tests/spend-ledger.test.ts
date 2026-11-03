@@ -1,5 +1,5 @@
 // Spend ledger (Stage 3.4g, D106): src/spend.ts (the piayn.spend doc, booking pi.usage increases per day / model /
-// conversation from harness.subscribeCommits, the first-start baseline, the restart and switch-off gap, decreases that
+// conversation from harness.observeCommits, the first-start baseline, the restart and switch-off gap, decreases that
 // never subtract, forks at zero, subagents folded into their session, pruning) and src/features/spend.ts (GET /api/spend,
 // GET /api/sessions/:id/spend, the "spend" switch, which also stops the price book). Stub model, no prices (NO_PRICES):
 // a response's tokens are "unpriced"; the priced booking (cost.total in pi.usage) is committed to pi.usage directly here,
@@ -19,6 +19,7 @@ import { CHECKPOINT_EVERY, createSpendLedger, daysBefore, KEEP_DAYS, KEEP_DETAIL
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, waitReply, type Client } from "./helpers/http.ts";
 import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
+import { viewState } from "../src/durable-views.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-spend-");
@@ -56,7 +57,7 @@ describe("helpers", () => {
     book.close();
   });
   test(`a view lists at most ${MAX_ROWS} rows, the rest one "other" row (by model and by session; the sums stay whole)`, () => {
-    const ledger = createSpendLedger({ harness: { subscribeCommits: () => () => {} }, meta: A.SessionMeta, log: () => {} });
+    const ledger = createSpendLedger({ harness: { observeCommits: () => ({ detach: () => {} }) }, meta: A.SessionMeta, log: () => {} });
     const day: { m: Record<string, Row>; c: Record<string, Row> } = { m: {}, c: {} };
     for (let i = 1; i <= MAX_ROWS + 1; i++) { day.m[`p/m${i}`] = [i, 1, 0, 0, i, 0]; day.c[String(i)] = [i, 1, 0, 0, i, 0]; }
     (ledger.state() as any).days[localDate(Date.now())] = day;
@@ -178,7 +179,7 @@ describe("the ledger (stub agent)", () => {
 
   test("a fork starts at zero; a subagent folds into its session; a team member and PiP are rows of their own; totals agree by model, session and project", async () => {
     const t0 = day();
-    const fork: any = await A.forkSession(agent, s1, (await s1.viewState(A.context)).value.entries.at(-1).id, { id: "pa", path: dir });
+    const fork: any = await A.forkSession(agent, s1, (await viewState(s1, A.context)).value.entries.at(-1).id, { id: "pa", path: dir });
     expect(await usage(fork)).toBe(0); // pi.usage is fork: "initial"
     await send(fork, "in the fork");
     const sub: any = await sessionIn("pa");
@@ -227,14 +228,15 @@ describe("the ledger (stub agent)", () => {
     await ledger!.flush();
     const t0 = day(), c0 = day(s1.id);
     // input and the cache counts go down, output up by 5: only the 5 is booked
-    let out = 0;
-    await s1.commit(async (tx: any) => { const u = (await tx.doc(UsageDoc, s1.id)).models[KEY]; u.input = 1; out = u.output += 5; u.cacheRead = 0; u.cacheWrite = 0; }, A.context);
+    // (pi-ai 1.5's stub can report input 0, all of it cached: input then stays 0)
+    let out = 0, inp = 0;
+    await s1.commit(async (tx: any) => { const u = (await tx.doc(UsageDoc, s1.id)).models[KEY]; inp = u.input = Math.min(u.input, 1); out = u.output += 5; u.cacheRead = 0; u.cacheWrite = 0; }, A.context);
     await ledger!.flush();
     expect([day() - t0, day(s1.id) - c0]).toEqual([5, 5]);
-    expect(rowTokens(ledger!.state().counted[String(s1.id)]![KEY]!)).toBe(1 + out);
+    expect(rowTokens(ledger!.state().counted[String(s1.id)]![KEY]!)).toBe(inp + out);
     await send(s1, "after the reset");
     await ledger!.flush();
-    expect(day(s1.id) - c0).toBe(5 + (await usage(s1)) - (1 + out));
+    expect(day(s1.id) - c0).toBe(5 + (await usage(s1)) - (inp + out));
     // retired (a null value): nothing subtracted, counted emptied; a new ledger then counts from zero
     const c1 = day(s1.id);
     await s1.commit(async (tx: any) => { await tx.retireDoc(UsageDoc, s1.id); }, A.context);

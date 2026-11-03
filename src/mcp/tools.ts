@@ -16,8 +16,9 @@
  *   that still collides, or a tool listed twice, is left out (`duplicate`). The code mode identifier of a name is the
  *   name itself (toCodemodeIdentifier keeps [A-Za-z0-9_]).
  * - Schemas (§5.3, acceptSchema): an object root; only plain local `#/...` refs that resolve (no `$id` or anchor below
- *   the root, so typebox resolves them the same way); at most 64 KiB; `pattern`, `patternProperties` and every `format`
- *   but `url` (typebox checks the others with regular expressions) taken out of every node typebox can reach, ref
+ *   the root, so pi-schema, pi-ai's validator since Stage 4.7j, resolves them the same way); at most 64 KiB; `pattern`,
+ *   `patternProperties` and every `format` but `url` (pi-ai checks the others with regular expressions) taken out of
+ *   every node the validator can reach, ref
  *   targets included (ReDoS: validation runs on the server's main thread; the MCP server validates its arguments again); then it must
  *   compile. A refused schema leaves its tool out (`schema_rejected`), never loosened to `{type: "object"}`.
  * - Results (§5.5, convertResult): text, checked images, notes for what is left out; the text of a call the model made
@@ -44,7 +45,8 @@
 import { createHash } from "node:crypto";
 import { defineExtension } from "@earendil-works/pi-durable";
 import { createMcpToolSearchTool, TOOL_SEARCH_TOOL_NAME } from "./tool-search.ts";
-import { Compile } from "typebox/compile";
+import { compile } from "@earendil-works/pi-schema";
+import { formats } from "@earendil-works/pi-schema/formats";
 import { attribute, clip, oneLine, quoted, unfence } from "../fence.ts";
 import { containsKnownSecret, maskExec, maskExecDeep, maskSecrets } from "../mask.ts";
 import { sniffImage, UPLOAD_MAX_BYTES } from "../upload.ts";
@@ -136,7 +138,7 @@ const ONE_KEYS = ["additionalProperties", "additionalItems", "contains", "not", 
 const LIST_KEYS = ["allOf", "anyOf", "oneOf", "prefixItems"];
 const isObj = (x: unknown): x is Record<string, any> => !!x && typeof x === "object" && !Array.isArray(x);
 /**
- * A plain local JSON pointer `#/a/b` (no `~` or `%` escapes: the key is the text, as typebox reads it too) resolved
+ * A plain local JSON pointer `#/a/b` (no `~` or `%` escapes: the key is the text, as pi-schema reads it too) resolved
  * against the root, or undefined.
  */
 const PLAIN_REF = /^#(?:\/[A-Za-z0-9_.$@+-]+)*$/;
@@ -149,7 +151,7 @@ function resolvePointer(root: unknown, ref: string): unknown {
   }
   return cur;
 }
-/** Keys that change what a `#/...` reference means to typebox (a new base, an anchor): refused below the root. */
+/** Keys that change what a `#/...` reference means to pi-schema (a new base, an anchor): refused below the root. */
 const BASE_KEYS = ["$id", "$anchor", "$dynamicAnchor", "$recursiveAnchor"];
 const deepFreeze = <T>(v: T): T => {
   if (v && typeof v === "object") { for (const x of Object.values(v)) deepFreeze(x); Object.freeze(v); }
@@ -157,7 +159,7 @@ const deepFreeze = <T>(v: T): T => {
 };
 /**
  * An MCP tool's JSON Schema as the agent's tool parameters, or why not: see the module comment. The result is a frozen
- * copy (pi-ai caches compiled validators by schema object: callers keep one object per definition). Every node typebox
+ * copy (pi-ai caches compiled validators by schema object: callers keep one object per definition). Every node pi-schema
  * can reach is walked (the schema keywords, and the target of each `$ref`, wherever it sits: `x-*`, `examples`,
  * `default`), so no regular expression is left in one (§5.3, T14); an own `__proto__` key is dropped (a copy would make it
  * a prototype); the object compiled is the one returned.
@@ -185,7 +187,7 @@ export function acceptSchema(raw: unknown): SchemaVerdict {
         if (typeof ref !== "string" || !ref.startsWith("#")) { why = "the schema refers to another document"; return; }
         const target = resolvePointer(schema, ref);
         if (!isObj(target) && typeof target !== "boolean") { why = `the schema's reference ${ref.slice(0, 80)} does not resolve`; return; }
-        walk(target); // a target typebox follows is a schema too, wherever it sits
+        walk(target); // a target pi-schema follows is a schema too, wherever it sits
       }
       for (const k of MAP_KEYS) if (isObj(node[k])) for (const v of Object.values(node[k])) walk(v);
       for (const k of ONE_KEYS) walk(node[k]);
@@ -195,7 +197,7 @@ export function acceptSchema(raw: unknown): SchemaVerdict {
     };
     walk(schema, true);
     if (why) return { ok: false, reason: why };
-    try { Compile(schema as any); } catch (e: any) { return { ok: false, reason: `the schema does not compile (${oneLine(maskExec(String(e?.message ?? e)), 120)})` }; }
+    try { compile(schema as any, { formats, coerce: true, unresolvedRefs: "reject" }); } catch (e: any) { return { ok: false, reason: `the schema does not compile (${oneLine(maskExec(String(e?.message ?? e)), 120)})` }; }
     return { ok: true, schema: deepFreeze(schema) };
   } catch (e: any) {
     if (e instanceof RangeError) return { ok: false, reason: "the schema is nested too deeply" };

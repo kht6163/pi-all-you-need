@@ -10,6 +10,7 @@ import * as A from "../src/agent.ts";
 import { blockedInPlanMode, commandWords, PLAN_APPROVED, PLANNING, planField, readOnlyCommand } from "../src/plan.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
+import { viewState } from "../src/durable-views.ts";
 
 cleanEnv();
 
@@ -63,7 +64,7 @@ describe("plan.ts: what may run in plan mode", () => {
 describe("plan mode in the agent (beforeTool, the plan_mode section, the meta)", () => {
   type Opened = Awaited<ReturnType<typeof A.openAgent>>;
   const send = (agent: Opened, c: any, text: string) => A.sendMessage(c, text, undefined, undefined, "steer", undefined, undefined, agent.chooseNext);
-  async function state(c: any) { const v = await c.viewState(ctx); const s = A.summarize(v.value); v.dispose?.(); return s; }
+  async function state(c: any) { const v = await viewState(c, ctx); const s = A.summarize(v.value); v.dispose?.(); return s; }
   async function run(agent: Opened, c: any, text: string) { await send(agent, c, text); await c.waitForIdle(ctx); return state(c); }
   const lastTool = (s: any) => [...s.items].reverse().find((i: any) => i.type === "tool");
   const lastText = (s: any) => [...s.items].reverse().find((i: any) => i.type === "assistant")?.text;

@@ -14,6 +14,7 @@ import { toolGuardTable } from "../src/features/tool-guards.ts";
 import { blockedInPlanMode, blockedReadOnly } from "../src/plan.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { between } from "./helpers/source.ts";
+import { viewState } from "../src/durable-views.ts";
 
 cleanEnv();
 
@@ -25,7 +26,7 @@ registerSecret(SECRET, "tool guards test secret");
 describe("beforeTool: texts, log lines and the order of the checks", () => {
   type Opened = Awaited<ReturnType<typeof A.openAgent>>;
   const send = (agent: Opened, c: any, text: string) => A.sendMessage(c, text, undefined, undefined, "steer", undefined, undefined, agent.chooseNext);
-  async function state(c: any) { const v = await c.viewState(ctx); const s = A.summarize(v.value); v.dispose?.(); return s; }
+  async function state(c: any) { const v = await viewState(c, ctx); const s = A.summarize(v.value); v.dispose?.(); return s; }
   async function run(agent: Opened, c: any, text: string) { await send(agent, c, text); await c.waitForIdle(ctx); return state(c); }
   const lastTool = (s: any) => [...s.items].reverse().find((i: any) => i.type === "tool");
   const js = (s: string) => JSON.stringify(s);

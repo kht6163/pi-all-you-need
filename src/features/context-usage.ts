@@ -9,6 +9,7 @@
  * Nothing here imports src/server.ts.
  */
 import { context, mcpCardFor, SessionGone, usageSummary, type Agent } from "../agent.ts";
+import { viewOnce } from "../durable-views.ts";
 import { contextBreakdown } from "../context-usage.ts";
 import { maskAll } from "../mask.ts";
 import type { Json, SessionRouteFn } from "./route.ts";
@@ -25,12 +26,9 @@ export function registerContextUsageRoutes({ sessionRoute, json, agent }: Contex
     }
   });
   async function read(conv: any): Promise<Response> {
-    const view = await conv.viewState(context);
-    let meter, model = "";
-    try {
-      meter = usageSummary(view.value, { contextWindow: agent.contextWindow, compaction: agent.compaction });
-      model = String(view.value?.docs?.["pi.agent"]?.model?.modelId ?? "");
-    } finally { view.dispose?.(); }
+    const view = await viewOnce(conv, context);
+    const meter = usageSummary(view, { contextWindow: agent.contextWindow, compaction: agent.compaction });
+    const model = String(view?.docs?.["pi.agent"]?.model?.modelId ?? "");
     const [ctx, card] = await Promise.all([conv.context(context), mcpCardFor(agent, conv)]);
     const out = contextBreakdown(ctx, meter, (tool) => card?.(tool)?.mcp?.server);
     return json(200, { model: maskAll(model).slice(0, 200), ...out });

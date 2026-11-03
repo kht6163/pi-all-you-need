@@ -11,7 +11,7 @@
  *   JSON Schema, and the tools list never changes. Without code mode the match is loaded as before (the only way to
  *   call it; the cache prefix is written again once). The tool's name, description and parameters are fixed.
  */
-import { Type } from "@earendil-works/pi-ai";
+import { Type } from "../schema.ts";
 import { toCodemodeIdentifier } from "@earendil-works/pi-codemode/declarations";
 import { CODEMODE_TOOL_NAME } from "@earendil-works/pi-durable/codemode";
 import { createToolSearchTool, TOOL_SEARCH_TOOL_NAME } from "@earendil-works/pi-durable/tool-search";

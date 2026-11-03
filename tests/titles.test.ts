@@ -16,6 +16,7 @@ import { I18N_LOCALES } from "../src/static.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
 import { appSource, htmlSource, loadLib, publicSource, sseFns } from "./helpers/source.ts";
+import { viewState } from "../src/durable-views.ts";
 
 cleanEnv();
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -173,7 +174,7 @@ describe("the title request in the agent", () => {
       o.on = false;
       await run(agent, c, LONG);
       o.on = true;
-      const v = await c.viewState(ctx); const s = A.summarize(v.value); v.dispose?.();
+      const v = await viewState(c, ctx); const s = A.summarize(v.value); v.dispose?.();
       const fork: any = await A.forkSession(agent, c, s.items.at(-1).entryId, { id: "", path: join(tmp, "fork") });
       await run(agent, fork, "a long message in the fork that would want a title of its own");
       expect((await meta(agent, fork)).title).toBe(A.forkTitle(LONG));

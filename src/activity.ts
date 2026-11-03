@@ -1,6 +1,6 @@
 // Which sessions are working, and when each last finished (Stage 2.5c): the sidebar's row status (a spinner while a
 // session works, a dot for an answer that ended since this browser last looked) and the tab title / favicon. One
-// observer of pi-durable's task graph (harness.taskGraph: every live task of the store, with its conversation) for the
+// observer of pi-durable's task graph (harness.watchTaskGraph, src/durable-views.ts: every live task of the store, with its conversation) for the
 // whole server: a session works while one of its non-background tasks lives (its run, a manual compaction, their tool
 // calls); conversations owned by a task (subagents) are not sessions and are left out. When a session leaves that set,
 // the server's clock is its endedAt (adapted from pi-pocket (MIT) src/server/app.ts #endedAt): kept in this process
@@ -10,7 +10,7 @@
 /** The parts of TaskGraph (pi-durable harness/task-graph.d.ts) read here. */
 type GraphNode = { conversationId: unknown; background?: boolean; conversations?: readonly unknown[] };
 type Graph = { tasks?: Readonly<Record<string, GraphNode>> } | undefined;
-/** A disposable read-only Chord state (harness.taskGraph): the hub drives conv.viewState the same way. */
+/** A followed task graph (src/durable-views.ts taskGraphState): the hub follows a conversation view the same way. */
 type GraphState = { value: Graph; subscribe(fn: () => void): (() => void) | unknown; dispose?(): void };
 
 /** How many sessions' endedAt are kept (oldest dropped first). */
@@ -60,7 +60,7 @@ export class SessionActivity {
   private unsubscribe: (() => void) | undefined;
   constructor(private now: () => number = Date.now) {}
 
-  /** Follow a task graph state (harness.taskGraph(context)); its current value counts at once (runs resumed at start). */
+  /** Follow the task graph (taskGraphState); its current value counts at once (runs resumed at start). */
   follow(state: GraphState) {
     this.state = state;
     this.update(state.value);

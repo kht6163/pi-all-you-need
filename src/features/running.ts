@@ -26,6 +26,7 @@
  * entries up to the newest one seen last time count as read, so a long run keeps its message (PROMPT_SCAN bounds a read).
  */
 import { context, SessionMeta, sessionSchedules, type Agent } from "../agent.ts";
+import { taskGraphOnce } from "../durable-views.ts";
 import { hiddenLink } from "../links.ts";
 import { maskAll } from "../mask.ts";
 import { VIA_PREFIX } from "../pip.ts";
@@ -206,8 +207,7 @@ export function registerRunningRoutes({ route, json, agent, folderOf }: RunningR
     field: (id) => agent.activity.field(id),
     atWork: () => { const s = agent.activity.snapshot(); return [...s.busy, ...(s.linkedBusy ?? [])]; },
     scheduled: async () => {
-      const g: any = await agent.harness.taskGraph(context);
-      try { return scheduledSessions(g?.value); } finally { g?.dispose?.(); }
+      return scheduledSessions(await taskGraphOnce(agent.harness, context));
     },
   });
   route("/api/running", {}, async ({ req }) => {

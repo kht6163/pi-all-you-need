@@ -28,7 +28,7 @@
 import { realpathSync, statSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { Type } from "@earendil-works/pi-ai";
+import { Type } from "./schema.ts";
 import { configure, defineDoc, defineExtension, defineTool, LiveDoc } from "@earendil-works/pi-durable";
 import { registerExtension } from "./features/extensions.ts";
 import { unfence } from "./fence.ts";

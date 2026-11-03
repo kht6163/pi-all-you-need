@@ -8,6 +8,7 @@ import { join } from "node:path";
 import * as A from "../src/agent.ts";
 import { registerSecret } from "../src/mask.ts";
 import { tmpHome } from "./helpers/env.ts";
+import { viewState } from "../src/durable-views.ts";
 
 const ctx = A.context;
 const tmp = tmpHome("piayn-ctxops-");
@@ -23,7 +24,7 @@ async function open(name: string): Promise<{ agent: Opened; close: () => Promise
   return { agent, close: async () => { await agent.harness.close(ctx).catch(() => {}); await agent.codemode.close().catch(() => {}); } };
 }
 const send = (agent: Opened, c: any, text: string) => A.sendMessage(c, text, undefined, undefined, "steer", undefined, undefined, agent.chooseNext);
-async function state(c: any) { const v = await c.viewState(ctx); const s = A.summarize(v.value); v.dispose?.(); return s; }
+async function state(c: any) { const v = await viewState(c, ctx); const s = A.summarize(v.value); v.dispose?.(); return s; }
 async function run(agent: Opened, c: any, text: string) { await send(agent, c, text); await c.waitForIdle(ctx); return state(c); }
 const lastText = (s: any) => [...s.items].reverse().find((i: any) => i.type === "assistant")?.text;
 async function refused(p: Promise<unknown>) { try { await p; } catch (e: any) { return { code: e.code, status: e.status, params: e.params, gone: e instanceof A.SessionGone }; } return null; }

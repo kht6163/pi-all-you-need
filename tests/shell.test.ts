@@ -20,6 +20,7 @@ import { registerShellRoutes } from "../src/features/shell.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, type Client } from "./helpers/http.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
+import { viewState } from "../src/durable-views.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-shell-");
@@ -106,7 +107,7 @@ describe("the send gate (agent.ts registerSendGate) with a scheduled message", (
     let release!: () => void;
     const until = new Promise<void>((r) => { release = r; });
     let held = true, conv: any, off = () => {};
-    const st = async () => { const v = await conv.viewState(A.context); const x = summarize(v.value); v.dispose?.(); return x; };
+    const st = async () => { const v = await viewState(conv, A.context); const x = summarize(v.value); v.dispose?.(); return x; };
     const scheduled = (x: any) => x.items.filter((i: any) => i.type === "user" && i.scheduled);
     try {
       conv = await A.createSession(agent, dir);

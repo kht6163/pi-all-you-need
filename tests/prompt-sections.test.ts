@@ -20,6 +20,7 @@ import { PLANNING } from "../src/plan.ts";
 import { createCommandSources } from "../src/prompts.ts";
 import { SCHEDULE_GUIDE } from "../src/schedules.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
+import { viewState } from "../src/durable-views.ts";
 
 cleanEnv();
 
@@ -212,7 +213,7 @@ describe("pip_relay: the section in a session PiP has sent a message", () => {
     const meta = async (c: any) => (await plain.harness.snapshot(A.SessionMeta, c.id, ctx)).pipRelayed;
     expect(await Promise.all([relayed, sched, typed, other].map(meta))).toEqual([true, true, undefined, undefined]);
     // a fork that keeps the history keeps the flag (its transcript holds PiP's message)
-    const fork: any = await A.forkSession(plain, relayed, (await relayed.viewState(ctx)).value.entries.at(-1).id, { id: "", path: plainWs });
+    const fork: any = await A.forkSession(plain, relayed, (await viewState(relayed, ctx)).value.entries.at(-1).id, { id: "", path: plainWs });
     expect(await meta(fork)).toBe(true);
   });
 

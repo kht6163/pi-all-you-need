@@ -56,11 +56,11 @@ export function settledCount(items: readonly any[]): number {
 
 /**
  * What a cursor's hash binds besides the items: the session (its conversation id), the server's build, the tab's owner
- * and the view's head marker (a compaction or a reset puts a new one first: view.js), or "-" without one.
+ * and the view's newest head marker (a compaction or a reset writes a new one), or "-" without one in the view.
  */
 export function cursorBind(session: string, build: string, owner: string, value: any): string {
-  const first = Array.isArray(value?.entries) ? value.entries[0] : undefined;
-  return `${session}\0${build}\0${owner}\0${first?.head !== undefined ? String(first.id) : "-"}`;
+  const marker = Array.isArray(value?.entries) ? value.entries.findLast((e: any) => e?.head !== undefined) : undefined;
+  return `${session}\0${build}\0${owner}\0${marker !== undefined ? String(marker.id) : "-"}`;
 }
 
 function prefixKey(bind: string, items: readonly any[], from: number, count: number): string {

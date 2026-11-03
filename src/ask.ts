@@ -21,7 +21,7 @@
 // The tool is offered to the model only (callers: model): a codemode script has a time cap, and a card waits for hours.
 // Its description is fixed (no per-session value, D158: every session's prompt-cache prefix stays the same); no prompt
 // section. Switch "ask" (Settings > Extensions, order 57, on by default).
-import { Type } from "@earendil-works/pi-ai";
+import { Type } from "./schema.ts";
 import { defineTool } from "@earendil-works/pi-durable";
 import { registerExtension } from "./features/extensions.ts";
 import { maskAll, maskExec } from "./mask.ts";

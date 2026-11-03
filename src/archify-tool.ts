@@ -22,7 +22,7 @@
 // disable-model-invocation), and the tool, always installed while the switch is on (the tool list, and with it every
 // session's prompt-cache prefix, stays the same), runs only in a session the user has sent /skill:archify
 // (meta.archify, set by sendMessage; deps.invoked); elsewhere it refuses before anything is written or run.
-import { Type } from "@earendil-works/pi-ai";
+import { Type } from "./schema.ts";
 import { defineTool } from "@earendil-works/pi-durable";
 import { realpathSync, statSync } from "node:fs";
 import { isAbsolute, join, relative } from "node:path";

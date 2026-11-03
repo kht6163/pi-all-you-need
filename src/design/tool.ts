@@ -21,7 +21,7 @@
 // canvas's open, POST /design/open); elsewhere it refuses before anything is read, written or run (NOT_OPENED).
 // Plan mode and read-only sessions: save is blocked (a write), check is allowed (agent.ts registerReadOnlyCheck: it
 // changes nothing of the project).
-import { Type } from "@earendil-works/pi-ai";
+import { Type } from "../schema.ts";
 import { defineTool } from "@earendil-works/pi-durable";
 import { maskExec } from "../mask.ts";
 import { registerReadOnlyCheck } from "../plan.ts";

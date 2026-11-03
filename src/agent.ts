@@ -37,6 +37,7 @@ import { toolGuardTable } from "./features/tool-guards.ts"; // beforeTool's guar
 import type { CommandSources, Expanded } from "./prompts.ts";
 import { cleanTitle, titleRequest, TITLE_MAX_TOKENS, TITLE_TIMEOUT_MS, wantsTitle } from "./titles.ts";
 import { SessionActivity, type RowStatus } from "./activity.ts";
+import { viewOnce } from "./durable-views.ts"; // a view read once (pi-durable 1.5: no viewState, Stage 4.7j)
 import { blockedInPlanMode, blockedReadOnly, PLANNING, planField, READ_ONLY, registerReadOnlyCheck, type PlanState } from "./plan.ts";
 import { createMcpTools, GATE_UNREADABLE, gateOf, gatePending, MCP_PROJECT, mcpCardOf, mcpExtensionName, mcpOrigin, noteMcpOrigin, openMcpGate, type McpCard, type McpGate, type McpTools, type McpToolSource } from "./mcp/tools.ts"; // MCP servers' tools (Stage 3.7f; the unattended gate, 3.7g)
 import { checkTail, CHECK_TIMEOUT_MS, COUNTED, CUT_OFF_TAIL, GOAL_ENTRY_KIND, GOAL_PREFIX, GOAL_CHECK_NOTES, GOAL_EVENTS, goalCheckNote, goalContinue, goalEntryText, goalField, GoalRefused, goalSection, MAX_CHECKS, type GoalCheck, type GoalEvent, type GoalState, type GoalView } from "./goals.ts";
@@ -1222,7 +1223,8 @@ export async function openAgent(opts: AgentOptions) {
     // The default selection leaves code mode out: "off" is a session without a stored selection.
     // (Stage 3.9x: a function, read at each generation and compaction, so an edit of data/compaction.json applies to the next one)
     settings: () => ({ toolExecution: "sequential", extensions: defaultExtensions as any, ...(opts.compaction ? { compaction: compactionNow() } : {}) }),
-    onReport: (e: any) => opts.log("pi-durable:", maskAll(String(e?.message ?? e))),
+    // (pi-durable 1.5: one Report, its kind and error)
+    onReport: (r: any) => { const e = r?.error ?? r; opts.log("pi-durable:", maskAll(`${r?.kind ? `${r.kind}: ` : ""}${String(e?.message ?? e)}`)); },
     ...(opts.now ? { now: opts.now } : {}),
   }, context);
   harnessRef = harness;
@@ -1742,15 +1744,20 @@ export function cutTail(call: any, result: any) {
   if (call?.name !== "read" || !t?.firstLineExceedsLimit || !Array.isArray(result.output)) return result;
   const out = [...result.output];
   let removed = "";
-  for (let i = out.length - 1; i >= 0; i--) if (out[i]?.type === "text") { const c = cutTailOf(out[i].text); removed = c.removed; out[i] = { ...out[i], text: c.text }; break; }
+  let cutText: { from: string; to: string } | undefined;
+  for (let i = out.length - 1; i >= 0; i--) if (out[i]?.type === "text") { const c = cutTailOf(out[i].text); removed = c.removed; if (removed) cutText = { from: out[i].text, to: c.text }; out[i] = { ...out[i], text: c.text }; break; }
   if (!removed) return result;
+  // (pi-durable 1.5, Stage 4.7j) read's structuredOutput is its text again (what a script's tools.read returns): the
+  // same cut; any other string there is cut on its own
+  const so = result.structuredOutput;
+  const structured = typeof so !== "string" ? {} : { structuredOutput: so === cutText?.from ? cutText.to : cutTailOf(so).text };
   const bytes = Buffer.byteLength(removed, "utf8");
   const diagnostics = Array.isArray(result.diagnostics)
     ? result.diagnostics.map((d: any) => typeof d?.message === "string" && /tail -c \+\d+/.test(d.message)
       ? { ...d, message: `${d.message.replace(/tail -c \+(\d+)/, (_m: string, n: string) => `tail -c +${Number(n) - bytes}`)} (the last ${bytes} bytes shown were masked as [CUT-REDACTED]; this offset starts at them)` }
       : d)
     : result.diagnostics;
-  return { ...result, output: out, diagnostics };
+  return { ...result, output: out, ...structured, diagnostics };
 }
 
 /** What the upload layer adds to a message (Uploads.forMessage): references, image parts, the note for the model. */
@@ -2855,8 +2862,8 @@ const EXPORT_PAGE = 256;
 /**
  * The whole session as Markdown (GET /api/sessions/:id/export, src/export.ts): summarize with opts.full (every entry,
  * masked, no cuts), then transcriptMarkdown. The entries are the conversation's whole history (Conversation.entries,
- * paged oldest first, as pi-pocket's allEntries), not the view's: viewState's entries start at the last head marker, so
- * after a compaction or a reset the view no longer holds the earlier messages. The docs (live run, model, inbox) still
+ * paged oldest first, as pi-pocket's allEntries), not the view's: the view holds a window of the newest entries
+ * (src/durable-views.ts VIEW_WINDOW). The docs (live run, model, inbox) still
  * come from the view; compaction and reset entries become inline notes. cwd: the session's folder as the caller knows
  * it (its project's path), else the conversation's own.
  */
@@ -2865,14 +2872,12 @@ export async function exportSession(agent: Agent, conv: any, cwd?: string, now =
   // deleted since the route found it: SessionGone (404), as the other session actions
   if (!meta?.createdAt || meta.deletedAt) throw new SessionGone("no such session");
   const stopped = await stoppedTasks(agent, conv);
-  const view = await conv.viewState(context);
-  try {
-    const entries = await allEntries(conv);
-    const s = summarize({ ...view.value, entries }, { stopped, full: true, mcpCard: await mcpCardFor(agent, conv) });
-    const title = maskAll(String(meta?.title ?? ""));
-    const folder = cwd ?? String(view.value?.docs?.["pi.agent"]?.cwd ?? "");
-    return { title, markdown: transcriptMarkdown({ title, cwd: folder, model: s.model, exportedAt: now, items: s.items }) };
-  } finally { view.dispose?.(); }
+  const view = await viewOnce(conv, context);
+  const entries = await allEntries(conv);
+  const s = summarize({ ...view, entries }, { stopped, full: true, mcpCard: await mcpCardFor(agent, conv) });
+  const title = maskAll(String(meta?.title ?? ""));
+  const folder = cwd ?? String(view?.docs?.["pi.agent"]?.cwd ?? "");
+  return { title, markdown: transcriptMarkdown({ title, cwd: folder, model: s.model, exportedAt: now, items: s.items }) };
 }
 
 // ---- find in session (Stage 2.5i; adapted from pi-pocket (MIT) web/sheets/find.js searchText): the browser's find
@@ -2950,10 +2955,8 @@ export async function searchSession(agent: Agent, conv: any, query: string, max 
   const meta: any = await agent.harness.snapshot(SessionMeta, conv.id, context).catch(() => undefined);
   if (!meta?.createdAt || meta.deletedAt) throw new SessionGone("no such session");
   const stopped = await stoppedTasks(agent, conv);
-  const view = await conv.viewState(context);
-  try {
-    return searchItems(summarize({ ...view.value, entries: await allEntries(conv) }, { stopped, full: true, mcpCard: await mcpCardFor(agent, conv) }).items, query, max);
-  } finally { view.dispose?.(); }
+  const view = await viewOnce(conv, context);
+  return searchItems(summarize({ ...view, entries: await allEntries(conv) }, { stopped, full: true, mcpCard: await mcpCardFor(agent, conv) }).items, query, max);
 }
 
 // ---- the session's context by hand (Stage 2.2d; adapted from pi-pocket (MIT) commands.ts compact / reset /
@@ -3272,11 +3275,24 @@ export const MAX_RETRY_ERROR = 200;
 const n0 = (x: unknown) => (typeof x === "number" && Number.isFinite(x) && x > 0 ? x : 0);
 const estimate = (m: any) => { try { return m && typeof m.role === "string" ? estimateMessageTokens(m) : 0; } catch { return 0; } };
 /**
+ * The active transcript of a view's entries (Stage 4.7j), as pi-durable 1.4's view held it: the newest head marker (a
+ * compaction's summary, a reset) first, then the entries from its head on (a compaction's kept entries, older ids, and
+ * everything after it), older markers left out; without a marker, the entries as they are. pi-durable 1.5's view is a
+ * window over the whole transcript in id order with the markers where they were written (src/durable-views.ts).
+ */
+export function activeEntries(entries: unknown): any[] {
+  const all: any[] = Array.isArray(entries) ? entries : [];
+  const hm = all.findLastIndex((e) => e?.head !== undefined);
+  if (hm < 0) return all;
+  const marker = all[hm], from = marker.head === "self" ? Number(marker.id) : Number(marker.head);
+  return [marker, ...all.filter((e, i) => i !== hm && e?.head === undefined && Number(e?.id) >= from)];
+}
+/**
  * Numbers for the top-bar meter (state is resent on every change: numbers only, never texts). Totals are the session's
  * pi.usage ledger, both buckets (models: every assistant response and compaction summary; tools: nested usage reported
  * by tools, none today); per-model keys are not sent. Context fullness is pi-durable's own measure (compaction.js
  * estimateContext): the newest stored assistant response with usage appended AFTER the head marker, plus estimates of
- * every message after it. After a compaction value.entries is [head marker (new, high id), the kept entries (older,
+ * every message after it. After a compaction the context is [head marker (new, high id), the kept entries (older,
  * lower ids, often including the last pre-compaction responses, whose usage measured the full old context), newer
  * entries]: like estimateContext, responses with id <= the marker's id are never the measure (only estimated), so the
  * meter drops right after a compaction instead of waiting for the next response. A live (still streaming)
@@ -3293,8 +3309,8 @@ export function usageSummary(value: any, opts: SummarizeOptions = {}) {
     t.cost += n0(u?.cost?.total);
     if (!(n0(u?.cost?.total) > 0)) unpriced += n0(u?.input) + n0(u?.output) + n0(u?.cacheRead) + n0(u?.cacheWrite);
   }
-  const entries: any[] = Array.isArray(value?.entries) ? value.entries : [];
-  // the head marker is always entries[0] (view.js advance puts it in front); without one every response may measure
+  const entries = activeEntries(value?.entries);
+  // the head marker is entries[0] (activeEntries puts it in front); without one every response may measure
   const head = entries[0]?.head !== undefined ? Number(entries[0].id) : undefined;
   let context = 0, k = entries.length - 1;
   for (; k >= 0; k--) {
@@ -3499,6 +3515,8 @@ entryViews.register("pi.reset", {
  * appear, also not split across chunks) and get the same display masking as finished ones.
  */
 export function summarize(value: any, opts: SummarizeOptions = {}) {
+  // the state shows the active transcript (activeEntries); the export, search and history (opts.full) all they are given
+  if (!opts.full && value?.entries !== undefined) value = { ...value, entries: activeEntries(value.entries) };
   const items = viewItems(value, opts);
   const live = value.docs?.["pi.live"] ?? {};
   const agent = value.docs?.["pi.agent"]?.model;
@@ -3527,7 +3545,7 @@ export function summarize(value: any, opts: SummarizeOptions = {}) {
   const masked = maskDeep({
     busy: live.run !== undefined, model: agent ? `${agent.provider}/${agent.modelId}` : "", thinking, items, usage: usageSummary(value, opts),
     compacting: (live.compactions ?? []).length > 0,
-    ...(failure ? { compactionFailure: { taskId: Number(failure.taskId), reason: String(failure.reason ?? ""), error: String(failure.error ?? "") } } : {}),
+    ...(failure ? { compactionFailure: { taskId: Number(failure.taskId), reason: String(failure.trigger ?? failure.reason ?? ""), error: String(failure.error ?? "") } } : {}),
     instructions: typeof value.docs?.["pi.agent"]?.instructions === "string" && value.docs["pi.agent"].instructions !== "",
     ...(liveLine ? { live: liveLine } : {}),
   });
@@ -3535,10 +3553,11 @@ export function summarize(value: any, opts: SummarizeOptions = {}) {
   if (masked.live?.retry) masked.live.retry.error = masked.live.retry.error.slice(0, MAX_RETRY_ERROR);
   if (opts.full) return masked;
   clipItems(masked.items);
-  // earlier: the conversation has entries this view does not show (cut by the window, or before a compaction's or a
-  // reset's head marker, which view.js puts first): the UI offers "Load earlier messages" (GET /history). Only when true,
-  // so a session without either sends what it sent before.
-  if (masked.items.length > MAX_ITEMS || value.entries?.[0]?.head !== undefined) masked.earlier = true;
+  // earlier: the conversation has entries this state does not show (cut by the window: MAX_ITEMS, or before the view's
+  // window, pi-durable 1.5's `before`; or before a compaction's or a reset's head marker, which activeEntries puts
+  // first): the UI offers "Load earlier messages" (GET /history). Only when true, so a session without either sends what
+  // it sent before.
+  if (masked.items.length > MAX_ITEMS || value.before !== undefined || value.entries?.[0]?.head !== undefined) masked.earlier = true;
   opts.unwindowed?.(masked.items);
   masked.items = windowItems(masked.items);
   return masked;

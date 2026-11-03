@@ -14,6 +14,7 @@ import { createAssistantMessageEventStream } from "@earendil-works/pi-ai/utils/e
 import { I18N_LOCALES } from "../src/static.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { appSource, cssSource, loadLib, withLocale } from "./helpers/source.ts";
+import { viewState } from "../src/durable-views.ts";
 
 cleanEnv();
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -148,7 +149,7 @@ describe("the stub model: a real run stores the timing", () => {
       const c: any = await A.createSession(agent, dir);
       await A.sendMessage(c, "STUB_LONG:300", undefined, undefined, "steer", undefined, undefined, agent.chooseNext);
       await c.waitForIdle(ctx);
-      const v = await c.viewState(ctx);
+      const v = await viewState(c, ctx);
       const stored = v.value.entries.filter((e: any) => e.kind === "pi.assistant").at(-1);
       const t = stored.model[0][TIMING_FIELD];
       expect(t.startedAt).toBeLessThanOrEqual(t.firstTokenAt);
@@ -164,7 +165,7 @@ describe("the stub model: a real run stores the timing", () => {
       await A.sendMessage(c, "STUB_BASH:sleep 1", undefined, undefined, "steer", undefined, undefined, agent.chooseNext);
       let live: any;
       for (const end = Date.now() + 10000; Date.now() < end && !live; await Bun.sleep(20)) {
-        const w = await c.viewState(ctx);
+        const w = await viewState(c, ctx);
         const st: any = A.summarize(w.value);
         w.dispose?.();
         if (st.busy && st.live?.speed) live = st.live;

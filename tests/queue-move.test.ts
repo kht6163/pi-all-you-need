@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, type Client } from "./helpers/http.ts";
 import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
+import { viewState } from "../src/durable-views.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-qmove-");
@@ -127,7 +128,7 @@ describe("the interrupt task (in-process)", () => {
     delete process.env.PIAYN_STUB_TPS;
     const h: any = agent.harness;
     h.resume();
-    const view = async (conv: any) => { const v = await conv.viewState(context); const r = summarize(v.value, { stopped: await stoppedTasks(agent, conv) }); v.dispose?.(); return r; };
+    const view = async (conv: any) => { const v = await viewState(conv, context); const r = summarize(v.value, { stopped: await stoppedTasks(agent, conv) }); v.dispose?.(); return r; };
     try {
       const conv: any = await createSession(agent, dir);
       await sendMessage(conv, "STUB_LONG:300", "a-0");

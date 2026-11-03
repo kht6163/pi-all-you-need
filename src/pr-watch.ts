@@ -32,7 +32,7 @@
  * Nothing here imports src/agent.ts (it imports this): what the task and the tool need comes in PrWatchDeps.
  */
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { Type } from "@earendil-works/pi-ai";
+import { Type } from "./schema.ts";
 import { defineDoc, defineExtension, defineTask, defineTool, SessionFailed, StorageRequestError, type TaskRuntime } from "@earendil-works/pi-durable";
 import { registerExtension } from "./features/extensions.ts";
 import { attribute, clip, oneLine, quoted, unfence } from "./fence.ts";

@@ -5,7 +5,7 @@
  *
  * Source: pi-durable's per-conversation ledger `pi.usage` ({models, tools}: cumulative Usage per "provider/model" and per
  * tool; every response adds its usage in the commit that records it). It has no time axis, so the ledger follows its
- * commits (harness.subscribeCommits: the listener only queues) and books each increase on the day it is seen:
+ * commits (harness.observeCommits: the observer only queues) and books each increase on the day it is seen:
  *   - `counted[cid][key]`: what pi.usage held when last booked (a mirror; the next increase is new - counted). An increase
  *     goes to `days[today].m[key]` (per model, kept 400 days) and `days[today].c[cid]` (per conversation, kept 35 days).
  *     A decrease (a retired or reset ledger) never subtracts: counted takes the lower value and later growth counts.
@@ -158,7 +158,7 @@ type ConvInfo = {
 };
 
 export type SpendLedgerOptions = {
-  /** The harness (pi-durable Harness: subscribeCommits, commit, snapshot). */
+  /** The harness (pi-durable Harness: observeCommits, commit, snapshot). */
   harness: any;
   /** The session meta doc token (src/agent.ts SessionMeta). */
   meta: any;
@@ -348,18 +348,20 @@ export function createSpendLedger(o: SpendLedgerOptions) {
       if (ch.type !== "document" || ch.conversationId === undefined) continue;
       const cid = String(ch.conversationId);
       const kind = ch.record?.kind;
-      if (kind === metaKind) { if (ch.value) noteMeta(cid, ch.value); }
+      if (kind === metaKind) { if (ch.kind !== "retire" && ch.value) noteMeta(cid, ch.value); }
       else if (kind === UsageDoc.definition.kind) {
         if (syncing) touched.add(cid);
         else if (phase === "ready" && enabled()) {
-          queue.push([cid, ch.value]);
+          queue.push([cid, ch.kind === "retire" ? null : ch.value]); // (pi-durable 1.5: a retirement is kind "retire", no value)
           drainTimer ??= setTimeout(drain, 0);
         }
         // not loaded, or switched off: the next scan books it (pi.usage - counted)
       }
     }
   };
-  const unsubscribe: () => void = h.subscribeCommits(onCommit);
+  // (pi-durable 1.5, Stage 4.7j: subscribeCommits became observeCommits, an observer with advance and end)
+  const observation = h.observeCommits({ advance: onCommit, end: () => {} });
+  const unsubscribe = () => observation?.detach?.();
 
   const scanAll = async (each: (rec: any) => Promise<void>) => {
     let cursor: any;

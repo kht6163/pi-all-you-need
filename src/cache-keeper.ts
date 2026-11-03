@@ -173,6 +173,8 @@ export type KeeperDeps = {
 type Entry = {
   model: any; context: any; options: any;
   promptTokens: number; ttlMs: number; delay: number; payloadHash: string;
+  /** The real request's payload was replaced by an onPayload hook (pi-durable's beforeProviderRequest chain). */
+  replaced: boolean;
   conversationId: string; runId: string;
   /** When the real request ended: the age cap counts from here. */
   endedAt: number;
@@ -237,12 +239,13 @@ export class CacheKeeper {
     if (!eligible) { this.#requests.delete(key); return under(model, ctx, options); }
     const request = {};
     this.#requests.set(key, request);
-    let fingerprint: string | undefined;
+    let fingerprint: string | undefined, replaced = false;
     const orig = options?.onPayload;
     const observed = {
       ...options,
       onPayload: async (payload: unknown, m: any) => {
         const shaped = await orig?.(payload, m);
+        replaced = shaped !== undefined && shaped !== payload; // (pi-durable 1.5 hands back the same object when no hook replaced it)
         try { fingerprint = payloadHash(shaped === undefined ? payload : shaped); } catch { fingerprint = undefined; } // never warmed
         return shaped;
       },
@@ -254,12 +257,12 @@ export class CacheKeeper {
       const w = await who;
       if (this.#requests.get(key) !== request) return;
       this.#requests.delete(key);
-      if (w?.run !== undefined) this.#settled(key, model, ctx, options, message, fingerprint, ttlMs, delay!, w.cid, w.run);
+      if (w?.run !== undefined) this.#settled(key, model, ctx, options, message, fingerprint, replaced, ttlMs, delay!, w.cid, w.run);
     }, () => { if (this.#requests.get(key) === request) this.#requests.delete(key); });
     return stream;
   }
 
-  #settled(key: string, model: any, ctx: any, options: any, message: any, fingerprint: string | undefined, ttlMs: number, delay: number, cid: string, run: string): void {
+  #settled(key: string, model: any, ctx: any, options: any, message: any, fingerprint: string | undefined, replaced: boolean, ttlMs: number, delay: number, cid: string, run: string): void {
     // only a request that ended in a tool call is followed by another one soon
     if (message?.stopReason !== "toolUse" || fingerprint === undefined || !this.#on()) return;
     const u = cleanUsage(message.usage);
@@ -268,7 +271,7 @@ export class CacheKeeper {
     const rates = ratesFor(model, this.#d.prices, promptTokens);
     if (!rates || decide({ promptTokens, rates, hazard: TOOL_HAZARD }).action === "stop") return;
     const now = this.#d.now();
-    const entry: Entry = { model, context: ctx, options, promptTokens, ttlMs, delay, payloadHash: fingerprint, conversationId: cid, runId: run, endedAt: now, dueAt: now + delay, warms: 0, spent: 0 };
+    const entry: Entry = { model, context: ctx, options, promptTokens, ttlMs, delay, payloadHash: fingerprint, replaced, conversationId: cid, runId: run, endedAt: now, dueAt: now + delay, warms: 0, spent: 0 };
     this.#entries.set(key, entry);
     this.#schedule(key, entry);
   }
@@ -308,7 +311,12 @@ export class CacheKeeper {
       signal: abort.signal,
       onPayload: async (payload: unknown, m: any) => {
         abort.signal.throwIfAborted();
-        const shaped = await orig?.(payload, m);
+        // (Stage 4.7j) pi-durable 1.5's own onPayload runs the run's beforeProviderRequest hooks through the request's
+        // task invocation, which has ended by now ("Task N invocation has ended"): when that hook chain left the real
+        // request's payload as it was, the refresh's is used as it is (the hash below still compares it); when it had
+        // replaced it, it cannot be replaced again and the refresh is refused (fail closed)
+        let shaped: unknown;
+        try { shaped = await orig?.(payload, m); } catch (e) { if (entry.replaced) throw e; shaped = undefined; }
         let same = false;
         try { same = payloadHash(shaped === undefined ? payload : shaped) === entry.payloadHash; } catch { /* fail closed */ }
         if (!same) {

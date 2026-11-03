@@ -27,6 +27,7 @@ import { BOOT, createPrComment, PR_COMMENT_EXTENSION, PrCommentDoc, prCommentHas
 import type { SessionRemotes } from "../src/pr-watch.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { stubTools } from "./helpers/http.ts";
+import { viewState } from "../src/durable-views.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-prcomment-");
@@ -134,7 +135,7 @@ describe("the tool and the owner's decision in a bare agent", () => {
     remotes.set(String(c.id), { remotes: [{ name: "origin", repo }], branch: "feat-x" });
     return c;
   };
-  const items = async (c: any) => { const v = await c.viewState(ctx); const s = A.summarize(v.value); v.dispose?.(); return s; };
+  const items = async (c: any) => { const v = await viewState(c, ctx); const s = A.summarize(v.value); v.dispose?.(); return s; };
   /** One pr_comment call (requestId: a webhook's "hook-…" makes a turn a person did not start). */
   const call = async (c: any, args: unknown, requestId?: string) => {
     await A.sendMessage(c, `STUB_TOOL:pr_comment ${JSON.stringify(args)}`, requestId, undefined, "steer", undefined, undefined, agent.chooseNext);

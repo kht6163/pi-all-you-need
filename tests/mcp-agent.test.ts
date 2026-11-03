@@ -39,6 +39,7 @@ import { waitFor } from "./helpers/mcp.ts";
 import { missingFrom } from "./helpers/source.ts";
 import { fakeMcpServer, type FakeOptions, type FakeTool } from "./fixtures/fake-mcp.ts";
 import { ATTACH_ENTRY_KIND } from "../src/upload.ts";
+import { viewState } from "../src/durable-views.ts";
 
 cleanEnv();
 const ctx = A.context;
@@ -146,9 +147,9 @@ afterAll(async () => {
   await fx.close();
 });
 const session = (p?: string, a: Opened = agent) => A.createSession(a, p ? { id: p, path: dir } : dir);
-async function state(c: any) { const v = await c.viewState(ctx); const s = A.summarize(v.value); v.dispose?.(); return s; }
+async function state(c: any) { const v = await viewState(c, ctx); const s = A.summarize(v.value); v.dispose?.(); return s; }
 /** (Stage 3.7m) The state as the server's hub summarizes it: with the session project's MCP tool index (mcpCardFor). */
-async function hubState(c: any, a: Opened = agent) { const v = await c.viewState(ctx); const s = A.summarize(v.value, { mcpCard: await A.mcpCardFor(a, c) }); v.dispose?.(); return s; }
+async function hubState(c: any, a: Opened = agent) { const v = await viewState(c, ctx); const s = A.summarize(v.value, { mcpCard: await A.mcpCardFor(a, c) }); v.dispose?.(); return s; }
 async function run(c: any, text: string, a: Opened = agent) { await A.sendMessage(c, text, undefined, undefined, "steer", undefined, undefined, a.chooseNext); await c.waitForIdle(ctx); return state(c); }
 const lastText = (s: any) => [...s.items].reverse().find((i: any) => i.type === "assistant")?.text as string;
 const lastTool = (s: any) => [...s.items].reverse().find((i: any) => i.type === "tool");

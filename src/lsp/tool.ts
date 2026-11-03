@@ -8,7 +8,7 @@
 // A position is a 1-based line and the symbol's text on it (the column is found here: models miscount columns).
 // Results name paths relative to the session's folder; a location outside the project shows its path only (never read).
 import { defineTool } from "@earendil-works/pi-durable";
-import { Type } from "@earendil-works/pi-ai";
+import { Type } from "../schema.ts";
 import { relative } from "node:path";
 import { registerExtension } from "../features/extensions.ts";
 import { LspError } from "./client.ts";

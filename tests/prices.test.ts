@@ -14,6 +14,7 @@ import { candidates, createPriceBook, extractPrices, indexTable, matchPrice, MAX
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
 import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
 import { client, waitReply, type Client } from "./helpers/http.ts";
+import { viewState } from "../src/durable-views.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-prices-");
@@ -240,7 +241,7 @@ describe("pi-durable stores the priced usage.cost (stub model)", () => {
       id = c.id;
       await A.sendMessage(c, "STUB_LONG:40", undefined, undefined, "steer", undefined, undefined, agent.chooseNext);
       await c.waitForIdle(A.context);
-      const v = await c.viewState(A.context);
+      const v = await viewState(c, A.context);
       const stored = v.value.entries.filter((e: any) => e.kind === "pi.assistant").at(-1).model[0];
       const ledger = v.value.docs["pi.usage"].models["piayn-stub/stub"];
       const summary: any = A.usageSummary(v.value);
@@ -263,12 +264,12 @@ describe("pi-durable stores the priced usage.cost (stub model)", () => {
     agent.harness.resume();
     try {
       const c: any = await A.getSession(agent, id);
-      let v = await c.viewState(A.context);
+      let v = await viewState(c, A.context);
       expect(v.value.docs["pi.usage"].models["piayn-stub/stub"].cost.total).toBe(cost);
       v.dispose?.();
       await A.sendMessage(c, "again", undefined, undefined, "steer", undefined, undefined, agent.chooseNext);
       await c.waitForIdle(A.context);
-      v = await c.viewState(A.context);
+      v = await viewState(c, A.context);
       const last = v.value.entries.filter((e: any) => e.kind === "pi.assistant").at(-1).model[0];
       expect([PRICE_FIELD in last, last.usage.cost.total]).toEqual([false, 0]);
       expect(v.value.docs["pi.usage"].models["piayn-stub/stub"].cost.total).toBe(cost);

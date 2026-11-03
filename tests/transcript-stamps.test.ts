@@ -37,7 +37,7 @@ describe("summarize: entryId and at on items", () => {
       { id: 12, kind: WORKTREE_ENTRY_KIND, data: { event: "removed", branch: "piayn/1" } }, // written before Stage 2.3c
       { id: 13, kind: "pi.assistant", byTaskId: 2, model: [{ role: "assistant", timestamp: T0 + 8000, stopReason: "aborted", content: [{ type: "text", text: "par" }] }] },
     ];
-    const s: any = summarize({ entries, docs: {} });
+    const s: any = summarize({ entries, docs: {} }, { full: true }); // (every entry: the state itself shows only the active transcript, activeEntries)
     expect(pick(s)).toEqual([
       ["user", null, 3, T0],
       ["thinking", null, 4, T0 + 1000], ["assistant", null, 4, T0 + 1000], ["tool", null, 4, T0 + 1000],

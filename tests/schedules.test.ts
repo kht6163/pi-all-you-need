@@ -15,6 +15,7 @@ import { registerSecret } from "../src/mask.ts";
 import { transcriptMarkdown } from "../src/export.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
+import { viewState } from "../src/durable-views.ts";
 
 cleanEnv();
 
@@ -93,7 +94,7 @@ describe("schedules.ts", () => {
 
 describe("the schedule task in the agent (harness clock moved ahead)", () => {
   type Opened = Awaited<ReturnType<typeof A.openAgent>>;
-  async function state(c: any) { const v = await c.viewState(ctx); const s = A.summarize(v.value); v.dispose?.(); return s; }
+  async function state(c: any) { const v = await viewState(c, ctx); const s = A.summarize(v.value); v.dispose?.(); return s; }
   const scheduledUsers = (s: any) => s.items.filter((i: any) => i.type === "user" && i.scheduled);
   async function until<T>(f: () => Promise<T | undefined | false>, ms = 10000): Promise<T> {
     const end = Date.now() + ms;

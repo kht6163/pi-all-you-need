@@ -11,6 +11,7 @@ import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { startServer, TEST_PROJECT } from "./helpers/server.ts";
 import { appSource, fnBody, htmlSource, loadLib, sseFns } from "./helpers/source.ts";
 import { fakeDoc } from "./helpers/fakedom.ts";
+import { viewState } from "../src/durable-views.ts";
 
 // Environment independence (tests/helpers/env.ts cleanEnv): only PIAYN_TEST_NET, PIAYN_TEST_PORT and PIAYN_BWRAP are taken
 // from the caller; ambient provider credentials are removed.
@@ -102,7 +103,7 @@ describe("Stage 2.1 queue (steer / followUp / withdraw)", () => {
       expect(await withdrawQueued(a, w.id)).toBe(0);
       expect(await withdrawQueued(a)).toBe(2);
       expect((await inbox(a)).map((i) => i.mode)).toEqual(["write"]);
-      expect(summarize((await a.viewState(context)).value).items.filter((i: any) => i.queued).map((i: any) => i.mode)).toEqual(["write"]);
+      expect(summarize((await viewState(a, context)).value).items.filter((i: any) => i.queued).map((i: any) => i.mode)).toEqual(["write"]);
       // (f) cap: 10 queued inputs (the write does not count), the 11th is refused without touching the meta; a retry of
       // an admitted requestId is not refused and returns the same submission
       const ids: string[] = [];
@@ -121,7 +122,7 @@ describe("Stage 2.1 queue (steer / followUp / withdraw)", () => {
       await sendMessage(g, "follow-c", undefined, undefined, "followUp");
       expect(await withdrawQueued(g, Number(gb.id))).toBe(1);
       await g.waitForIdle(context);
-      const v = await g.viewState(context);
+      const v = await viewState(g, context);
       expect(summarize(v.value).items.filter((i: any) => i.type === "user").map((i: any) => i.text)).toEqual(["STUB_LONG:300", "follow-a", "follow-c"]);
       v.dispose?.();
     } finally { await h.close(context).catch(() => {}); }
@@ -157,7 +158,7 @@ describe("Stage 2.1 sessions: rename / archive / delete", () => {
     let h: any = agent.harness;
     h.resume();
     const row = async (id: string, archived = false) => (await listSessions(agent, { archived })).find((s) => s.id === id);
-    const state = async (c: any) => { const v = await c.viewState(context); const s = summarize(v.value); v.dispose?.(); return s; };
+    const state = async (c: any) => { const v = await viewState(c, context); const s = summarize(v.value); v.dispose?.(); return s; };
     try {
       // (1) version 1; a meta without the new fields lists as archived:false
       expect((SessionMeta as any).definition.version).toBe(1);
@@ -381,7 +382,7 @@ describe("Stage 2.2a: Stop vs restart wording for cut-off answers", () => {
     let agent = await open();
     let h: any = agent.harness;
     h.resume();
-    const state = async (c: any) => { const stopped = await stoppedTasks(agent, c); const v = await c.viewState(context); const s = summarize(v.value, { stopped }); v.dispose?.(); return s; };
+    const state = async (c: any) => { const stopped = await stoppedTasks(agent, c); const v = await viewState(c, context); const s = summarize(v.value, { stopped }); v.dispose?.(); return s; };
     try {
       const s: any = await createSession(agent, dir);
       await sendMessage(s, "STUB_LONG:300");

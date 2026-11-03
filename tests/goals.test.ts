@@ -12,6 +12,7 @@ import { checkTail, CUT_OFF_TAIL, GOAL_PREFIX, goalCheckNote, goalCommand, goalC
 import { registerSecret } from "../src/mask.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
+import { viewState } from "../src/durable-views.ts";
 
 cleanEnv();
 
@@ -61,7 +62,7 @@ describe("goals.ts", () => {
 describe("the goal hook in the agent", () => {
   type Opened = Awaited<ReturnType<typeof A.openAgent>>;
   const send = (agent: Opened, c: any, text: string) => A.sendMessage(c, text, undefined, undefined, "steer", undefined, undefined, agent.chooseNext);
-  async function state(c: any) { const v = await c.viewState(ctx); const s = A.summarize(v.value); v.dispose?.(); return s; }
+  async function state(c: any) { const v = await viewState(c, ctx); const s = A.summarize(v.value); v.dispose?.(); return s; }
   async function run(agent: Opened, c: any, text: string) { await send(agent, c, text); await c.waitForIdle(ctx); return state(c); }
   const notes = (s: any) => s.items.filter((i: any) => i.type === "note" && String(i.code).startsWith("goal_"));
 
@@ -237,7 +238,7 @@ describe("a restart during a check", () => {
     try {
       const c: any = await A.getSession(agent, id);
       await c.waitForIdle(ctx);
-      const v = await c.viewState(ctx); const s = A.summarize(v.value); v.dispose?.();
+      const v = await viewState(c, ctx); const s = A.summarize(v.value); v.dispose?.();
       const codes = s.items.filter((i: any) => i.type === "note" && String(i.code).startsWith("goal_")).map((i: any) => i.code);
       // the cut-off check counted as check 1; the next answer's check passed
       expect(calls).toEqual(["check", "check"]);

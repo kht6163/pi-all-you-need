@@ -28,7 +28,7 @@
  */
 import { createHash, randomBytes } from "node:crypto";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { Type } from "@earendil-works/pi-ai";
+import { Type } from "./schema.ts";
 import { defineDoc, defineExtension, defineTool } from "@earendil-works/pi-durable";
 import { registerExtension } from "./features/extensions.ts";
 import { ghArgs, GhError, isPrNumber, isRepo, LOGIN, sameRepo, type Gh } from "./github.ts";

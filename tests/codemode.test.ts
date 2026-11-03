@@ -5,7 +5,7 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { Type } from "typebox";
+import { Type } from "../src/schema.ts";
 import { defineExtension, defineTool } from "@earendil-works/pi-durable";
 import * as A from "../src/agent.ts";
 import { acquireToolLock, callPath, codemodeCalls, codemodeOnSection, compactTarget, CODE_MODES, createCodemodeRuntime, fixCodemodeResult, lockedTool, resolveCodeMode, SCRIPT_ONLY_HEAD, SCRIPT_ONLY_TOOLS, toolLockCount } from "../src/codemode.ts";
@@ -17,6 +17,7 @@ import { createConfinedEnv } from "../src/sandbox.ts";
 import { registerSecret } from "../src/mask.ts";
 import { tmpHome } from "./helpers/env.ts";
 import { loadLib } from "./helpers/source.ts";
+import { viewState } from "../src/durable-views.ts";
 
 const ctx = A.context;
 const tmp = tmpHome("piayn-cm-");
@@ -32,7 +33,7 @@ async function open(name: string, extra: Partial<Parameters<typeof A.openAgent>[
   return { agent, dir, close: async () => { await agent.harness.close(ctx).catch(() => {}); await agent.codemode.close().catch(() => {}); } };
 }
 const send = (agent: Opened, c: any, text: string) => A.sendMessage(c, text, undefined, undefined, "steer", undefined, undefined, agent.chooseNext);
-async function state(c: any) { const v = await c.viewState(ctx); const s = A.summarize(v.value); v.dispose?.(); return s; }
+async function state(c: any) { const v = await viewState(c, ctx); const s = A.summarize(v.value); v.dispose?.(); return s; }
 async function run(agent: Opened, c: any, text: string) { await send(agent, c, text); await c.waitForIdle(ctx); return state(c); }
 const lastTool = (s: any) => [...s.items].reverse().find((i: any) => i.type === "tool");
 const lastText = (s: any) => [...s.items].reverse().find((i: any) => i.type === "assistant")?.text;
@@ -252,7 +253,7 @@ text("bash: " + b.exitCode);`);
       expect(t.status).toBe("done");
       expect(t.output).toContain("[REDACTED]");
       expect(JSON.stringify(s)).not.toContain(SECRET);
-      const v = await c.viewState(ctx);
+      const v = await viewState(c, ctx);
       expect(JSON.stringify(v.value.entries)).not.toContain(SECRET);
       v.dispose?.();
       // a script whose code holds the secret: refused before any VM starts
@@ -292,7 +293,7 @@ text("out " + v + " / " + e);`);
       expect(t.calls[0].error).toContain("refused: arguments contain a secret value");
       expect(t.output).toContain("out [REDACTED] / Tool call blocked: refused: arguments contain a secret value");
       expect(logs.filter((l) => l.includes("(nested in codemode)") && l.includes("refused")).length).toBe(1);
-      const v = await c.viewState(ctx);
+      const v = await viewState(c, ctx);
       const view = JSON.stringify(s) + JSON.stringify(v.value.entries);
       v.dispose?.();
       for (const p of prefixes) expect(view).not.toContain(p);

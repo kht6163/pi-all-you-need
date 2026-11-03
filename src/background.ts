@@ -10,7 +10,7 @@
 // The tasks themselves (start, stop, the store, the routes, the events): src/features/background.ts.
 import { closeSync, mkdirSync, openSync, readdirSync, readSync, rmSync, statSync, writeSync } from "node:fs";
 import { join } from "node:path";
-import { Type } from "@earendil-works/pi-ai";
+import { Type } from "./schema.ts";
 import { defineTool } from "@earendil-works/pi-durable";
 import { fence } from "./export.ts";
 import { registerExtension } from "./features/extensions.ts";
