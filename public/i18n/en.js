@@ -1095,6 +1095,10 @@
     "note.goal_cut_off": "{command} was cut off by a server restart (check {tries} of {max}); it runs again after the next answer.",
     "note.goal_output": "Show the output", // SHORT
 
+    // ---- home-menu
+    // the top bar's menu button with no session open (Stage 4.7s): opens the launcher
+    "home.menu": "Actions and settings ({keys})",
+
     // ---- host-mode
     // projects without a sandbox (Stage 4.7c, D220): the host-projects switch, Settings > Projects' sandbox line and its dialog
     "ext.host-projects.title": "Projects without a sandbox",

@@ -1094,6 +1094,10 @@
     "note.goal_cut_off": "サーバーの再起動で {command} のチェックが中断されました ({max} 回中 {tries} 回目)。次の回答の後にもう一度実行します。",
     "note.goal_output": "出力を表示", // SHORT
 
+    // ---- home-menu
+    // the top bar's menu button with no session open (Stage 4.7s): opens the launcher
+    "home.menu": "操作と設定 ({keys})",
+
     // ---- host-mode
     // projects without a sandbox (Stage 4.7c, D220): the host-projects switch, Settings > Projects' sandbox line and its dialog
     "ext.host-projects.title": "サンドボックスなしのプロジェクト",

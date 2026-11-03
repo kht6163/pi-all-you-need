@@ -1,0 +1,7 @@
+/* home menu (Stage 4.7s, D231; app.d/home-menu.js): the top bar's ⋯ that opens the launcher, only while no session is
+   open (#title-btn is disabled exactly then), at the bar's right end; on a phone on the first row with ☰ and + */
+.topbar:not(:has(#title-btn:disabled)) > .home-menu{ display:none; }
+.home-menu:focus-visible{ outline:2px solid var(--ring); outline-offset:1px; }
+@media (max-width: 899px){ .topbar > .home-menu{ order:-2; } }
+/* a finger needs 44 px: the button keeps its 36 px look and grows its touch area */
+@media (hover: none), (pointer: coarse){ .home-menu{ position:relative; } .home-menu::before{ content:""; position:absolute; inset:-4px; } }

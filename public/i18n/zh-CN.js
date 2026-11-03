@@ -1095,6 +1095,10 @@
     "note.goal_cut_off": "{command} 的检查被服务器重启中断（第 {tries}/{max} 次）；下次回答后会再次运行。",
     "note.goal_output": "查看输出", // SHORT
 
+    // ---- home-menu
+    // the top bar's menu button with no session open (Stage 4.7s): opens the launcher
+    "home.menu": "操作和设置 ({keys})",
+
     // ---- host-mode
     // projects without a sandbox (Stage 4.7c, D220): the host-projects switch, Settings > Projects' sandbox line and its dialog
     "ext.host-projects.title": "无沙箱项目",

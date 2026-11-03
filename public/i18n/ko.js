@@ -1117,6 +1117,10 @@
     "note.goal_cut_off": "서버 재시작으로 {command} 검사가 끊겼어요 ({max}번 중 {tries}번째). 다음 답 뒤에 다시 실행해요.",
     "note.goal_output": "출력 보기", // SHORT
 
+    // ---- home-menu
+    // the top bar's menu button with no session open (Stage 4.7s): opens the launcher
+    "home.menu": "동작·설정 ({keys})",
+
     // ---- host-mode
     // projects without a sandbox (Stage 4.7c, D220): the host-projects switch, Settings > Projects' sandbox line and its dialog
     "ext.host-projects.title": "샌드박스 없는 프로젝트",
