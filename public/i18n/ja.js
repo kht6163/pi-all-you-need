@@ -610,6 +610,7 @@
     "cxp.u.cacheWrite": "キャッシュ書き込み",
     "cxp.u.cacheHit": "キャッシュヒット",
     "cxp.u.cost": "推定コスト",
+    "cxp.u.billed": "請求額",
     "cxp.costHint": "コストは定価ベースの推定で、サブスクリプションの料金とは異なります。",
     "cxp.compact": "今すぐ要約…",
     "cxp.reset": "新しいコンテキスト…",
@@ -1658,6 +1659,8 @@
     "meter.detail": "入力 {input} · 出力 {output} · キャッシュ読み取り {cacheRead} · キャッシュ書き込み {cacheWrite}",
     "meter.cost": "推定コスト ≈{cost}（定価ベースの推定で、サブスクリプションの支払額ではありません）",
     "meter.unpriced": "単価不明の {tokens} トークンは推定に含まれていません",
+    "meter.billed": "請求額 {cost}（プロバイダーが報告した実際の金額）",
+    "meter.billedPart": "一部はプロバイダーが報告した請求額です",
     "meter.cacheHit": "キャッシュヒット {pct}（全入力トークン中のキャッシュ読み取り）",
     "meter.clickDetail": "クリックするとコンテキストの中身を確認できます",
 
@@ -2700,6 +2703,9 @@
     "spend.unpriced": "+ 価格不明のトークン {tokens}（推定に含まない）",
     "spend.noEstimate": "推定なし：これらのモデルの価格は不明です。",
     "spend.partial": "価格不明のトークン {tokens} を含みません",
+    "spend.billed": "請求", // SHORT
+    "spend.billedHint": "プロバイダー（OpenRouter など）が応答ごとに報告した実際の請求額です。",
+    "spend.billedPart": "うち {cost} はプロバイダーが報告した請求額です",
     "spend.before": "ほかに集計開始（{date}）より前に使ったトークン {tokens}",
     "spend.counting": "セッションの使用量をまだ読み込み中…",
     "spend.perDay": "日ごとのトークン",

@@ -34,6 +34,13 @@ describe("lib.d/spend.js", () => {
     expect(UI.spendCost({ tokens: 10, costMicro: 420_000, unpriced: 4 })).toEqual({ text: "≈$0.42", kind: "partial" });
     expect(UI.spendCost({ tokens: 10, costMicro: 0, unpriced: 10 })).toEqual({ text: "—", kind: "none" });
     expect([UI.spendCost({ tokens: 0, costMicro: 0 }), UI.spendCost(null)]).toEqual([{ text: "", kind: "zero" }, { text: "", kind: "zero" }]);
+    // (Stage 4.7m, D225) the provider billed all of it: "$…" without "≈"; part of it: still the estimate, marked
+    expect(UI.spendCost({ tokens: 10, costMicro: 420_000, unpriced: 0, billedMicro: 420_000 })).toEqual({ text: "$0.42", kind: "billed" });
+    expect(UI.spendCost({ tokens: 10, costMicro: 420_000, unpriced: 0, billedMicro: 20_000 })).toEqual({ text: "≈$0.42", kind: "est", partBilled: true });
+    expect(UI.spendCost({ tokens: 10, costMicro: 420_000, unpriced: 3, billedMicro: 420_000 })).toEqual({ text: "≈$0.42", kind: "partial", partBilled: true });
+    expect([UI.fmtBilled(420_000), UI.fmtBilled(1), UI.fmtBilled(1_234_567_890), UI.fmtBilled(0)]).toEqual(["$0.42", "<$0.01", "$1,235", ""]);
+    expect([UI.allBilled({ costMicro: 5, billedMicro: 5 }), UI.allBilled({ costMicro: 5, billedMicro: 4 }), UI.allBilled({ costMicro: 0, billedMicro: 0 })]).toEqual([true, false, false]);
+    expect(UI.priceSourceText("openrouter/x", new Map(), { kind: "billed" })).toBe(I18N.t("spend.billedHint"));
   });
 
   test("pctBucket: steps of 5, at least 5 for anything, 0 for nothing", () => {
@@ -313,9 +320,9 @@ describe("a row on a fake DOM", () => {
   }
   const doc = { ...fakeDoc, createElement: (t: string) => new El(t.toUpperCase()) };
   const el = (tag: string, cls?: string, text?: string) => { const n = doc.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; };
-  const make = (prices: unknown) => new Function("el", "t", "spendCount", "spendCost", "spendRowLabel", "priceSourceText", "ssp", "window",
+  const make = (prices: unknown) => new Function("el", "t", "spendCount", "spendCost", "spendRowLabel", "priceSourceText", "ssp", "window", "fmtBilled",
     `"use strict";\nconst fmtTok = (n) => window.PiaynLib.fmtTokens(n);\n${fnBody(app, "spendTokNode")}\n}\n${fnBody(app, "spendCostNode")}\n}\n${fnBody(app, "spendRowNode")}\n}\nreturn spendRowNode;`)(
-    el, (k: string, p?: object) => I18N.t(k, p), UI.spendCount, UI.spendCost, UI.spendRowLabel, UI.priceSourceText, { prices }, { PiaynLib: UI });
+    el, (k: string, p?: object) => I18N.t(k, p), UI.spendCount, UI.spendCost, UI.spendRowLabel, UI.priceSourceText, { prices }, { PiaynLib: UI }, UI.fmtBilled);
 
   test("a session row: its link, marks, tokens, \"—\" with its tooltip, the bar's bucket; a deleted one is no link", () => {
     withLocale("en", () => {

@@ -10,7 +10,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { UsageDoc } from "@earendil-works/pi-durable";
+import { AssistantEntry, UsageDoc } from "@earendil-works/pi-durable";
 import * as A from "../src/agent.ts";
 import { extensions } from "../src/features/extensions.ts";
 import { spendQuery } from "../src/features/spend.ts";
@@ -325,6 +325,44 @@ describe("the ledger (stub agent)", () => {
     expect([r[1] - r0[1]!, r[4] - r0[4]!, r[5] - r0[5]!, k[5] - k0[5]!]).toEqual([14, 123, 4, 4]);
     const row = ledger!.summary({ days: 1, by: "session" }).rows.find((x: any) => x.key === String(s1.id)) as any;
     expect(row.costMicro).toBeGreaterThanOrEqual(123);
+  }, 30000);
+
+  test("a cost the provider billed (pi-ai usage.cost.totalFromProvider on the response's entry) is booked as billed (Stage 4.7m)", async () => {
+    const sb = await sessionIn("pbilled");
+    const cid = String(sb.id);
+    // a response as pi-durable records it: pi.usage grows and its pi.assistant entry is appended in the same commit
+    const respond = (out: number, cost: number, fromProvider?: boolean) => sb.commit(async (tx: any) => {
+      const doc = await tx.doc(UsageDoc, sb.id);
+      doc.models[KEY] ??= { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
+      const u = doc.models[KEY]; // (the draft's, so the changes below are recorded)
+      u.output += out; u.totalTokens += out; u.cost = { ...u.cost, total: u.cost.total + cost };
+      const usageOf = { input: 0, output: out, cacheRead: 0, cacheWrite: 0, totalTokens: out, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: cost, ...(fromProvider === undefined ? {} : { totalFromProvider: fromProvider }) } };
+      await tx.appendEntry(AssistantEntry, sb.id, { model: [{ role: "assistant", content: [{ type: "text", text: "x" }], api: "a", provider: "piayn-stub", model: "stub", usage: usageOf, stopReason: "stop", timestamp: 1 } as any] });
+    }, A.context);
+    await respond(10, 0.0002, true);
+    await ledger!.flush();
+    const own = () => ledger!.state().days[today()]!.c![cid]!;
+    expect([own()[4], own()[6]]).toEqual([200, 200]);
+    expect(ledger!.costOf(cid)).toEqual({ costMicro: 200, billedMicro: 200 });
+    expect(ledger!.summary({ days: 1, by: "session" }).rows.find((r: any) => r.key === cid)).toMatchObject({ costMicro: 200, billedMicro: 200 });
+    // an estimate (false, or no flag: an older pi-ai) adds cost, not billed: part of it is billed now
+    await respond(5, 0.0001, false);
+    await respond(5, 0.00005);
+    await ledger!.flush();
+    expect([own()[4], own()[6]]).toEqual([350, 200]);
+    expect(ledger!.costOf(cid)).toEqual({ costMicro: 350, billedMicro: 200 });
+    expect(ledger!.session(cid).models.find((r: any) => r.key === KEY)).toMatchObject({ costMicro: 350, billedMicro: 200 });
+    // the meter's mark (agent.ts usageSummary with the ledger's costOf)
+    const view = { docs: { "pi.usage": await agent.harness.snapshot(UsageDoc, sb.id, A.context) }, entries: [] };
+    expect(A.usageSummary(view, { billed: () => ledger!.costOf(cid) }).billed).toBe("part");
+    expect(A.usageSummary(view, { billed: () => ({ costMicro: 350, billedMicro: 350 }) }).billed).toBe("all");
+    expect("billed" in A.usageSummary(view, {})).toBe(false);
+    // an increase whose commit has no billed response entry (a compaction's, a tool's, PiP's summary) stays an estimate
+    await sb.commit(async (tx: any) => { const u = (await tx.doc(UsageDoc, sb.id)).models[KEY]; u.output += 1; u.cost = { ...u.cost, total: u.cost.total + 0.00001 }; }, A.context);
+    await ledger!.flush();
+    expect([own()[4], own()[6]]).toEqual([360, 200]);
+    // the stored rows: a 7th number only where something was billed (rows written before Stage 4.7m have six)
+    expect(ledger!.state().counted[String(s0.id)]?.[KEY]?.length ?? 6).toBe(6);
   }, 30000);
 
   test("a failed write keeps the changes owed: the next write stores them", async () => {

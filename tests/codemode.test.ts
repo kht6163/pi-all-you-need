@@ -278,6 +278,41 @@ describe("code mode: agent", () => {
     } finally { await o.close(); }
   }, 60000);
 
+  test("a pending mode change: the admission decides busy or idle (whenIdle reject, Stage 4.7m)", async () => {
+    let mode: any = "on";
+    const o = await open("when-idle", { codeMode: () => mode });
+    try {
+      const c: any = await A.createSession(o.agent, o.dir);
+      const drafts: any[] = [];
+      let configures = 0;
+      const sub = c.submit.bind(c), conf = c.configure.bind(c);
+      c.submit = async (a: any, b: any) => {
+        const d = b && typeof b === "object" && "type" in b ? b : a;
+        try { const r = await sub(a, b); drafts.push([d.whenIdle ?? "-", "ok"]); return r; }
+        catch (e: any) { drafts.push([d.whenIdle ?? "-", e?.name ?? "error"]); throw e; }
+      };
+      c.configure = (...a: any[]) => { configures++; return conf(...a); };
+      await run(o.agent, c, "STUB_TOOLS"); // (on: applied by the first send)
+      configures = 0;
+      // busy: the message joins the running work with whenIdle "reject"; nothing is configured
+      await send(o.agent, c, `STUB_CODE:await tools.bash({command: "sleep 1.2"}); text("slept");`);
+      expect(await until(() => o.agent.codemode.stats().workers === 1)).toBe(true);
+      mode = "off";
+      drafts.length = 0;
+      await send(o.agent, c, "STUB_TOOLS");
+      expect([drafts, configures]).toEqual([[["reject", "ok"]], 0]);
+      await c.waitForIdle(ctx);
+      // idle: refused with ConversationIdle (nothing written), configured, then admitted and run with the new tools
+      drafts.length = 0;
+      expect(lastText(await run(o.agent, c, "STUB_TOOLS"))).toBe("tools=read,write,edit,bash codemode=no");
+      expect([drafts, configures]).toEqual([[["reject", "ConversationIdle"], ["-", "ok"]], 1]);
+      // no change pending: one plain admission
+      drafts.length = 0;
+      await run(o.agent, c, "STUB_TOOLS");
+      expect([drafts, configures]).toEqual([[["-", "ok"]], 1]);
+    } finally { await o.close(); }
+  }, 60000);
+
   test("nested calls run in the session's project (two projects)", async () => {
     const pa = join(tmp, "proj-a"), pb = join(tmp, "proj-b");
     mkdirSync(pa, { recursive: true }); mkdirSync(pb, { recursive: true });

@@ -205,6 +205,11 @@ describe("browser: speedView, the working line, the meter's cache rate", () => {
     expect(UI.meterView({ ...u, input: 0, cacheRead: 0, cacheWrite: 0 }).title).not.toContain("Cache hit");
     expect(UI.meterView({ ...u, input: 1, cacheRead: 100000, cacheWrite: 0 }).title).toContain("Cache hit >99%");
     expect(UI.meterView({ ...u, input: 100000, cacheRead: 1, cacheWrite: 0 }).title).toContain("Cache hit <1%");
+    // (Stage 4.7m, D225) the cost: an estimate "≈", billed by the provider without; a part billed says so
+    expect(UI.meterView({ ...u, cost: 1.5 }).text).toContain("≈$1.50");
+    const billed = UI.meterView({ ...u, cost: 1.5, billed: "all" });
+    expect([billed.text.includes("≈"), billed.text.includes("$1.50"), billed.title.includes(I18N.t("meter.billed", { cost: "$1.50" }))]).toEqual([false, true, true]);
+    expect(UI.meterView({ ...u, cost: 1.5, billed: "part" }).title).toContain(I18N.t("meter.billedPart"));
   }));
   test("every locale has the keys", () => {
     for (const l of ["ko", "en", "ja", "zh-CN"]) withLocale(l, () => {

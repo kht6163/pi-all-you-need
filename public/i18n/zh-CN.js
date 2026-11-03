@@ -611,6 +611,7 @@
     "cxp.u.cacheWrite": "缓存写入",
     "cxp.u.cacheHit": "缓存命中",
     "cxp.u.cost": "预计费用",
+    "cxp.u.billed": "实际计费",
     "cxp.costHint": "费用按标价估算，与订阅计费不同。",
     "cxp.compact": "立即压缩…",
     "cxp.reset": "新上下文…",
@@ -1659,6 +1660,8 @@
     "meter.detail": "输入 {input} · 输出 {output} · 缓存读取 {cacheRead} · 缓存写入 {cacheWrite}",
     "meter.cost": "估算费用 ≈{cost}（按标价估算，并非订阅实际支付）",
     "meter.unpriced": "{tokens} 个单价未知的 token 未计入估算",
+    "meter.billed": "实际计费 {cost}（由服务商报告）",
+    "meter.billedPart": "其中一部分是服务商报告的实际计费",
     "meter.cacheHit": "缓存命中 {pct}（缓存读取 / 全部输入 token）",
     "meter.clickDetail": "点击查看上下文里有什么",
 
@@ -2701,6 +2704,9 @@
     "spend.unpriced": "+ 价格未知的 token {tokens}（不计入估算）",
     "spend.noEstimate": "无估算：这些模型的价格未知。",
     "spend.partial": "未计入价格未知的 {tokens} token",
+    "spend.billed": "计费", // SHORT
+    "spend.billedHint": "服务商（如 OpenRouter）为每次响应报告的实际计费金额。",
+    "spend.billedPart": "其中 {cost} 为服务商报告的实际计费",
     "spend.before": "另有统计开始（{date}）前使用的 {tokens} token",
     "spend.counting": "仍在读取各会话的用量…",
     "spend.perDay": "每日 token",

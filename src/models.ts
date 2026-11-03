@@ -481,7 +481,8 @@ export function zeroCost(cost: any): boolean {
  * timingModels stamps) gets pi-ai calculateCost over the found rates (tiers included) on a COPY of its usage (faux shares
  * one usage object between messages), and PRICE_FIELD. pi-durable then stores that message and adds its usage to
  * pi.usage, so the estimate is frozen per call (a later price change does not move history). Aborted and failed
- * responses with tokens are priced too (the tokens were spent). A model with its own price is left alone. Wraps outside
+ * responses with tokens are priced too (the tokens were spent). A model with its own price is left alone; a total the
+ * provider billed (usage.cost.totalFromProvider, Stage 4.7m) stays the total, only its parts are estimated. Wraps outside
  * timingModels (its terminal message always comes) and inside maskingModels. Off (book.isOn()): untouched.
  * The verbs: stream / streamSimple (run steps), and complete / completeSimple (Stage 3.5o: pi-durable's compaction
  * summary, PiP's summary, src/agent.ts title requests - whose reply nothing stores). pi-ai's completeSimple is
@@ -523,7 +524,11 @@ export function priceMessage(m: any, stamp: PriceStamp, cost?: Rates): any {
   const u = m.usage;
   if (cost && u && typeof u === "object" && finiteTokens(u) && u.input + u.output + u.cacheRead + u.cacheWrite > 0) {
     const usage = { ...u, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0, ...(u.cost && typeof u.cost === "object" ? u.cost : {}) } };
+    // (Stage 4.7m, D225) a total the provider billed (pi-ai 1.5 usage.cost.totalFromProvider: OpenRouter's reported cost)
+    // is kept: only the parts get the list-price estimate (pi-ai's own parts are catalog estimates too)
+    const billed = u.cost?.totalFromProvider === true && typeof u.cost.total === "number" && Number.isFinite(u.cost.total) && u.cost.total >= 0 ? u.cost.total : undefined;
     calculateCost({ cost } as any, usage);
+    if (billed !== undefined) { usage.cost.total = billed; usage.cost.totalFromProvider = true; }
     m.usage = usage;
   }
   m[PRICE_FIELD] = stamp;

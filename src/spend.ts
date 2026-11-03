@@ -11,6 +11,12 @@
  *     A decrease (a retired or reset ledger) never subtracts: counted takes the lower value and later growth counts.
  *   - Costs in integer micro-dollars (cost.total x 1e6, rounded per cumulative value: no float drift), plus the tokens
  *     whose increase came with no cost (`unpriced`: an unknown price, or a free model).
+ *   - (Stage 4.7m, D225) Of that cost, what the provider billed (`billed`, micro-dollars: pi-ai 1.5's
+ *     usage.cost.totalFromProvider, OpenRouter's reported cost): pi.usage sums every response's cost.total but keeps no
+ *     such flag for the sum (pi-durable copies the first response's usage and adds only the numbers), so it is read from
+ *     the pi.assistant entries the same commit appends (each one's message usage; billedOf). An increase the commit's
+ *     billed responses cover is billed; the rest (a catalog or models.dev estimate, a compaction or a tool's usage, one
+ *     booked by a scan: no entries seen) stays an estimate. A row carries it as a 7th number only when it is > 0.
  *   - The first start that counts (`since` is 0: no doc yet, or none whose first scan finished): `since` = now, counted =
  *     every conversation's ledger as it is, `baseline` = their sum per key (usage from before tracking: nobody's day; the
  *     "before" row of the All range). Nothing is written while a scan runs, so a stop during that first scan leaves no
@@ -64,8 +70,8 @@ export const RANGES = [1, 7, 30, 0] as const;
 export const GROUPS = ["model", "session", "project"] as const;
 export type Group = (typeof GROUPS)[number];
 
-/** [input, output, cacheRead, cacheWrite, costMicro, unpricedTokens]. */
-export type Row = [number, number, number, number, number, number];
+/** [input, output, cacheRead, cacheWrite, costMicro, unpricedTokens, billedMicro?] (billed: Stage 4.7m, only when > 0). */
+export type Row = [number, number, number, number, number, number, number?];
 export type DayTotals = { m: Record<string, Row>; c?: Record<string, Row> };
 export type SpendState = {
   v: 1;
@@ -108,7 +114,7 @@ export const SpendDoc = defineDoc<SpendState>({
 const zero = (): Row => [0, 0, 0, 0, 0, 0];
 /** Tokens of a row: input + output + cache read + cache write (pi-ai totalTokens, what the meter shows). */
 export const rowTokens = (r: Row): number => r[0] + r[1] + r[2] + r[3];
-const addRow = (to: Row, r: Row): Row => { for (let i = 0; i < 6; i++) to[i] = to[i]! + r[i]!; return to; };
+const addRow = (to: Row, r: Row): Row => { for (let i = 0; i < 6; i++) to[i] = to[i]! + r[i]!; if (r[6]) to[6] = (to[6] ?? 0) + r[6]; return to; };
 const num = (x: unknown): number => (typeof x === "number" && Number.isFinite(x) && x > 0 ? x : 0);
 const int = (x: unknown): number => Math.round(num(x));
 /** Object keys from stored data: never one that would set a prototype. */
@@ -136,6 +142,26 @@ export function usageRows(usage: any): Record<string, Row> {
       if (!safeKey(key) || !u || typeof u !== "object") continue;
       out[key] = [int(u.input), int(u.output), int(u.cacheRead), int(u.cacheWrite), int(num(u.cost?.total) * 1e6), 0];
     }
+  }
+  return out;
+}
+
+/**
+ * (Stage 4.7m) The billed cost (micro-dollars) per pi.usage key of the responses in one commit's entry changes: a
+ * pi.assistant entry's message whose usage.cost.totalFromProvider is true (its key "provider/model", as pi-durable's
+ * recordUsage). Undefined when none.
+ */
+export function billedOf(changes: readonly any[]): Map<string, Map<string, number>> | undefined {
+  let out: Map<string, Map<string, number>> | undefined;
+  for (const ch of changes) {
+    if (ch?.type !== "entry" || ch.value?.kind !== "pi.assistant") continue;
+    const m = ch.value.model?.[0];
+    if (m?.usage?.cost?.totalFromProvider !== true) continue;
+    const key = `${m.provider}/${m.model}`, micro = int(num(m.usage.cost.total) * 1e6);
+    if (!safeKey(key) || micro <= 0) continue;
+    const cid = String(ch.value.conversationId);
+    const per = (out ??= new Map()).get(cid) ?? (out.set(cid, new Map()), out.get(cid)!);
+    per.set(key, (per.get(key) ?? 0) + micro);
   }
   return out;
 }
@@ -171,9 +197,13 @@ export type SpendLedgerOptions = {
   onBooked?: (cids: string[]) => void;
 };
 
-/** A row in a view: the four counts, tokens, the estimate (micro-dollars) and the tokens at no known price. */
-export type ViewRow = { key: string; input: number; output: number; cacheRead: number; cacheWrite: number; tokens: number; costMicro: number; unpriced: number };
-const viewRow = (key: string, r: Row): ViewRow => ({ key, input: r[0], output: r[1], cacheRead: r[2], cacheWrite: r[3], tokens: rowTokens(r), costMicro: r[4], unpriced: r[5] });
+/**
+ * A row in a view: the four counts, tokens, the cost (micro-dollars), the tokens at no known price, and (Stage 4.7m,
+ * only when > 0) the part of the cost the provider billed: all of it (billedMicro >= costMicro) is a billed cost, else
+ * an estimate.
+ */
+export type ViewRow = { key: string; input: number; output: number; cacheRead: number; cacheWrite: number; tokens: number; costMicro: number; unpriced: number; billedMicro?: number };
+const viewRow = (key: string, r: Row): ViewRow => ({ key, input: r[0], output: r[1], cacheRead: r[2], cacheWrite: r[3], tokens: rowTokens(r), costMicro: r[4], unpriced: r[5], ...(r[6] ? { billedMicro: Math.min(r[6], r[4]) } : {}) });
 const totalsOf = (r: Row) => { const { key: _k, ...rest } = viewRow("", r); return rest; };
 
 export type SpendQuery = { days: number; by: Group };
@@ -192,7 +222,7 @@ export function createSpendLedger(o: SpendLedgerOptions) {
   let syncing = false;
   const touched = new Set<string>();
   /** Ledger values in commit order, booked by drain (after a scan; the switch on). */
-  const queue: [string, any][] = [];
+  const queue: [string, any, Map<string, number>?][] = [];
   let drainTimer: ReturnType<typeof setTimeout> | undefined;
   let writeTimer: ReturnType<typeof setTimeout> | undefined;
   let writing: Promise<void> | undefined;
@@ -236,8 +266,11 @@ export function createSpendLedger(o: SpendLedgerOptions) {
   const today = () => localDate(now());
   const markHead = () => { dirtyHead = true; };
 
-  /** Books `value` (the conversation's pi.usage now; null: retired) against counted, increases to `date`. */
-  const book = (cid: string, value: any, date: string): number => {
+  /**
+   * Books `value` (the conversation's pi.usage now; null: retired) against counted, increases to `date`. `billed`: the
+   * billed cost per key of the responses that made this increase (billedOf; none from a scan).
+   */
+  const book = (cid: string, value: any, date: string, billed?: Map<string, number>): number => {
     const prev = st.counted[cid] ?? {};
     const cur = value ? usageRows(value) : {};
     const day = (st.days[date] ??= { m: {} });
@@ -249,6 +282,11 @@ export function createSpendLedger(o: SpendLedgerOptions) {
       const t = rowTokens(d);
       if (t > 0 && d[4] === 0) d[5] = t;
       r[5] = old[5] + d[5]; // counted keeps the unpriced tokens it booked (the session view shows them)
+      // billed (Stage 4.7m): the increase's cost as far as billed responses cover it (within a micro-dollar of rounding:
+      // the cost is rounded per cumulative value, a response's billed cost on its own)
+      const b = Math.min(d[4], billed?.get(key) ?? 0);
+      if (b > 0) d[6] = d[4] - b <= 1 ? d[4] : b;
+      if (old[6] || d[6]) r[6] = (old[6] ?? 0) + (d[6] ?? 0); // (and the billed part, for the session view and the meter)
       if (t > 0 || d[4] > 0) {
         addRow((day.m[key] ??= zero()), d);
         addRow(((day.c ??= {})[cid] ??= zero()), d);
@@ -336,13 +374,14 @@ export function createSpendLedger(o: SpendLedgerOptions) {
     if (phase !== "ready" || syncing || !queue.length) return;
     const date = today();
     prune();
-    for (const [cid, value] of queue.splice(0)) book(cid, value, date);
+    for (const [cid, value, billed] of queue.splice(0)) book(cid, value, date, billed);
     scheduleWrite();
     tellBooked();
   };
 
   const onCommit = (pub: any) => {
     if (phase === "closed") return;
+    let billed: ReturnType<typeof billedOf> | null = null; // (read once, when the commit changed a pi.usage)
     for (const ch of pub?.changes ?? []) {
       if (ch.type === "conversation") { noteOwner(String(ch.value?.id), ch.value); continue; }
       if (ch.type !== "document" || ch.conversationId === undefined) continue;
@@ -352,7 +391,9 @@ export function createSpendLedger(o: SpendLedgerOptions) {
       else if (kind === UsageDoc.definition.kind) {
         if (syncing) touched.add(cid);
         else if (phase === "ready" && enabled()) {
-          queue.push([cid, ch.kind === "retire" ? null : ch.value]); // (pi-durable 1.5: a retirement is kind "retire", no value)
+          if (billed === null) billed = billedOf(pub.changes);
+          const b = billed?.get(cid);
+          queue.push(b ? [cid, ch.kind === "retire" ? null : ch.value, b] : [cid, ch.kind === "retire" ? null : ch.value]); // (pi-durable 1.5: a retirement is kind "retire", no value)
           drainTimer ??= setTimeout(drain, 0);
         }
         // not loaded, or switched off: the next scan books it (pi.usage - counted)
@@ -584,7 +625,7 @@ export function createSpendLedger(o: SpendLedgerOptions) {
     const rows = [...m].map(([k, r]) => ({ ...viewRow(k, r), ...label?.(k) })).sort((a, b) => b.tokens - a.tokens || b.costMicro - a.costMicro || (a.key < b.key ? -1 : 1));
     if (rows.length <= MAX_ROWS) return rows;
     const rest = zero();
-    for (const r of rows.slice(MAX_ROWS - 1)) addRow(rest, [r.input, r.output, r.cacheRead, r.cacheWrite, r.costMicro, r.unpriced]);
+    for (const r of rows.slice(MAX_ROWS - 1)) addRow(rest, [r.input, r.output, r.cacheRead, r.cacheWrite, r.costMicro, r.unpriced, r.billedMicro]);
     return [...rows.slice(0, MAX_ROWS - 1), { ...viewRow("other", rest), other: rows.length - (MAX_ROWS - 1) }];
   };
 
@@ -603,7 +644,7 @@ export function createSpendLedger(o: SpendLedgerOptions) {
   const summary = (q: SpendQuery, p: { projectOf?: (meta: { projectId?: string }) => string; projectName?: (id: string) => string | undefined } = {}) => {
     const { from, to, dates } = rangeDates(q.days);
     const total = zero();
-    const series: { date: string; tokens: number; costMicro: number }[] = [];
+    const series: { date: string; tokens: number; costMicro: number; billedMicro?: number }[] = [];
     const byModel = new Map<string, Row>();
     const byConv = new Map<string, Row>();
     for (const date of dates) {
@@ -612,7 +653,7 @@ export function createSpendLedger(o: SpendLedgerOptions) {
       for (const [k, r] of Object.entries(day?.m ?? {})) { addRow(dayTotal, r); addRow(byModel.get(k) ?? (byModel.set(k, zero()), byModel.get(k)!), r); }
       if (q.days > 0) for (const [cid, r] of Object.entries(day?.c ?? {})) addRow(byConv.get(cid) ?? (byConv.set(cid, zero()), byConv.get(cid)!), r);
       addRow(total, dayTotal);
-      series.push({ date, tokens: rowTokens(dayTotal), costMicro: dayTotal[4] });
+      series.push({ date, tokens: rowTokens(dayTotal), costMicro: dayTotal[4], ...(dayTotal[6] ? { billedMicro: Math.min(dayTotal[6], dayTotal[4]) } : {}) });
     }
     let before: ReturnType<typeof totalsOf> & { since: number } | undefined;
     if (q.days === 0) {
@@ -698,6 +739,17 @@ export function createSpendLedger(o: SpendLedgerOptions) {
     limits: (): { daily?: number; sessions: Readonly<Record<string, number>> } => limits(),
     cacheReads,
     limitsFor, todayUsed, limitSharers,
+    /**
+     * (Stage 4.7m) A conversation's own booked cost and the part of it the provider billed (micro-dollars; its counted
+     * rows: the usage meter's "billed" / "estimated"). Undefined before the first scan counted it.
+     */
+    costOf: (cid: string): { costMicro: number; billedMicro: number } | undefined => {
+      const rows = st.counted[cid];
+      if (!rows) return undefined;
+      let costMicro = 0, billedMicro = 0;
+      for (const r of Object.values(rows)) { costMicro += r[4]; billedMicro += Math.min(r[6] ?? 0, r[4]); }
+      return { costMicro, billedMicro };
+    },
     /** A conversation's lifetime tokens toward its limit (its folded conversations' included). */
     usedBy: (cid: string): number => usedOf(new Set([cid])).get(cid) ?? 0,
     /** Sets (a number) or removes (null) a session's limit; written at once. */

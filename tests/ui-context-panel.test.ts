@@ -65,6 +65,9 @@ describe("ctxView / ctxUsage (lib.d/context-panel.js)", () => {
       ["Input", "1,204,880"], ["Output", "48,210"], ["Cache read", "9,812,400"], ["Cache write", "640,112"], ["Cache hit", "84%"], ["Estimated cost", "≈$4.12"],
     ]);
     expect(UI.ctxUsage({ input: 10, output: 5 }).map((p: string[]) => p[0])).toEqual(["Input", "Output", "Cache read", "Cache write", "Cache hit"]);
+    // (Stage 4.7m) billed by the provider: its own label, no "≈"; part of it: the estimate
+    expect(UI.ctxUsage({ input: 10, output: 5, cost: 4.12, billed: "all" }).at(-1)).toEqual(["Billed cost", "$4.12"]);
+    expect(UI.ctxUsage({ input: 10, output: 5, cost: 4.12, billed: "part" }).at(-1)).toEqual(["Estimated cost", "≈$4.12"]);
     expect(UI.ctxUsage({ input: 0, output: 0 })).toEqual([]);
     expect(UI.ctxUsage(undefined)).toEqual([]);
   }));

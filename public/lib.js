@@ -1595,7 +1595,7 @@
     const input = num(u.input), output = num(u.output), cacheRead = num(u.cacheRead), cacheWrite = num(u.cacheWrite), cost = num(u.cost);
     const context = num(u.context), win = num(u.contextWindow), compactAt = num(u.compactAt), compactBackgroundAt = num(u.compactBackgroundAt);
     if (input + output + cacheRead + cacheWrite === 0 && !context) return null;
-    const text = t("meter.text", { input: fmtTokens(input), output: fmtTokens(output) }) + (cacheRead > 0 ? ` · ${t("meter.cache", { tokens: fmtTokens(cacheRead) })}` : "") + (cost > 0 ? ` · ≈${fmtCost(cost)}` : "");
+    const text = t("meter.text", { input: fmtTokens(input), output: fmtTokens(output) }) + (cacheRead > 0 ? ` · ${t("meter.cache", { tokens: fmtTokens(cacheRead) })}` : "") + (cost > 0 ? ` · ${u.billed === "all" ? "" : "≈"}${fmtCost(cost)}` : "");
     const pct = win > 0 ? Math.min(100, Math.round((context * 100) / win)) : null;
     const pctText = pct === 0 && context > 0 ? "<1%" : `${pct}%`;
     const level = compactAt && context >= compactAt ? "high" : compactBackgroundAt && context >= compactBackgroundAt ? "warn" : "";
@@ -1612,7 +1612,9 @@
       title += `\n${t("meter.cacheHit", { pct: hit > 0 && r === 0 ? "<1%" : hit < 100 && r === 100 ? ">99%" : `${r}%` })}`;
     }
     // an estimate at list prices (Stage 3.4f: models.dev prices, src/prices.ts), and the tokens it leaves out
-    if (cost > 0) title += `\n${t("meter.cost", { cost: fmtCost(cost) })}`;
+    // (Stage 4.7m, D225) billed: the provider reported the cost (OpenRouter), "all" of it or a "part"
+    if (cost > 0) title += `\n${t(u.billed === "all" ? "meter.billed" : "meter.cost", { cost: fmtCost(cost) })}`;
+    if (cost > 0 && u.billed === "part") title += `\n${t("meter.billedPart")}`;
     if (cost > 0 && num(u.unpriced) > 0) title += `\n${t("meter.unpriced", { tokens: group(u.unpriced) })}`;
     return { text, pct, pctText, level, title };
   }

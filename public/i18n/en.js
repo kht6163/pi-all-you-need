@@ -611,6 +611,7 @@
     "cxp.u.cacheWrite": "Cache write",
     "cxp.u.cacheHit": "Cache hit",
     "cxp.u.cost": "Estimated cost",
+    "cxp.u.billed": "Billed cost",
     "cxp.costHint": "The cost is an estimate at list prices; a subscription bills differently.",
     "cxp.compact": "Compact now…",
     "cxp.reset": "New context…",
@@ -1659,6 +1660,8 @@
     "meter.detail": "Input {input} · Output {output} · Cache read {cacheRead} · Cache write {cacheWrite}",
     "meter.cost": "Estimated cost ≈{cost} at list prices (not what a subscription pays)",
     "meter.unpriced": "{tokens} tokens at an unknown price are not in the estimate",
+    "meter.billed": "Billed cost {cost}, as the provider reported it",
+    "meter.billedPart": "Part of it is the cost the provider billed",
     "meter.cacheHit": "Cache hit {pct} (cache reads / all input tokens)",
     "meter.clickDetail": "Click to see what fills the context",
 
@@ -2702,6 +2705,9 @@
     "spend.unpriced": "+ {tokens} tokens at an unknown price (not in the estimate)",
     "spend.noEstimate": "No estimate: the price of these models is unknown.",
     "spend.partial": "Leaves out {tokens} tokens at an unknown price",
+    "spend.billed": "billed", // SHORT
+    "spend.billedHint": "The cost the provider (OpenRouter, for example) reported billing for each response.",
+    "spend.billedPart": "Of which {cost} as the provider billed it",
     "spend.before": "Plus {tokens} tokens used before counting started ({date})",
     "spend.counting": "Still reading the sessions' usage…",
     "spend.perDay": "Tokens per day",

@@ -19,7 +19,7 @@
 // limit (Set; Raise, prefilled half again, once reached; No limit), the tab the daily limit and whether cache reads
 // count. "/spend 2m" sets the open session's limit, "/spend off" removes it. A field being typed in is never redrawn
 // under the cursor (the loads on focus and on new usage wait). Refused sends show the server's code (err.spend_*).
-const { SPEND_RANGES, SPEND_GROUPS, spendCount, fmtEst, spendCost, spendRowLabel, spendView, spendSessionView, priceStatusView, priceErrorText, priceList, priceSourceText, parseTokenLimit, limitState, raiseLimit, spendLimitView } = window.PiaynLib;
+const { SPEND_RANGES, SPEND_GROUPS, spendCount, fmtEst, fmtBilled, allBilled, spendCost, spendRowLabel, spendView, spendSessionView, priceStatusView, priceErrorText, priceList, priceSourceText, parseTokenLimit, limitState, raiseLimit, spendLimitView } = window.PiaynLib;
 let spendOn = null; // the "spend" switch as last seen (null: not known yet)
 let spendSig = ""; // the open session's usage, as last seen (syncSpend)
 let spendTimer = 0;
@@ -60,6 +60,8 @@ function spendCostNode(row, tip) {
   if (tip) s.title = tip;
   else if (c.kind === "none") s.title = t("spend.priceNone");
   else if (c.kind === "partial") s.title = t("spend.partial", { tokens: fmtTok(row.unpriced) });
+  else if (c.kind === "billed") s.title = t("spend.billedHint");
+  if (c.partBilled) s.title = `${s.title ? `${s.title}\n` : ""}${t("spend.billedPart", { cost: fmtBilled(row.billedMicro) })}`; // (Stage 4.7m)
   return s;
 }
 /** The totals block: tokens first (big), the four kinds, then the estimate with its label and what it leaves out. */
@@ -70,10 +72,14 @@ function spendTotalsNodes(tot) {
   split.title = t("spend.split", { input: spendCount(tot.input), output: spendCount(tot.output), cacheRead: spendCount(tot.cacheRead), cacheWrite: spendCount(tot.cacheWrite) });
   const out = [big, split];
   if (tot.costMicro) {
+    // (Stage 4.7m, D225) all of it billed by the provider (OpenRouter's reported cost): "$… billed"; else the estimate,
+    // with the part that was billed
+    const billed = allBilled(tot) && !tot.unpriced;
     const est = el("p", "ssp-est");
-    est.append(el("span", "ssp-est-n", fmtEst(tot.costMicro)), el("span", "ssp-tag", t("spend.estimate")));
-    est.title = t("spend.estimateHint");
+    est.append(el("span", "ssp-est-n", billed ? fmtBilled(tot.costMicro) : fmtEst(tot.costMicro)), el("span", "ssp-tag", t(billed ? "spend.billed" : "spend.estimate")));
+    est.title = t(billed ? "spend.billedHint" : "spend.estimateHint");
     out.push(est);
+    if (!billed && tot.billedMicro) out.push(el("p", "ssp-unpriced", t("spend.billedPart", { cost: fmtBilled(tot.billedMicro) })));
     if (tot.unpriced) out.push(el("p", "ssp-unpriced", t("spend.unpriced", { tokens: fmtTok(tot.unpriced) })));
   } else if (tot.tokens) out.push(el("p", "ssp-unpriced", t("spend.noEstimate")));
   return out;
@@ -164,7 +170,7 @@ function renderSpendTab() {
       for (const d of v.series) {
         const li = el("li", "ssp-day"), col = el("span", "ssp-col");
         col.dataset.pct = String(d.pct || 0);
-        const est = fmtEst(d.costMicro);
+        const est = allBilled(d) ? fmtBilled(d.costMicro) : fmtEst(d.costMicro);
         li.title = t(est ? "spend.dayCost" : "spend.day", { date: spendDate(d.date), tokens: fmtTok(d.tokens), cost: est });
         li.setAttribute("aria-label", li.title);
         li.append(col);

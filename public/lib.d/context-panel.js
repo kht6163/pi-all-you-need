@@ -74,7 +74,8 @@
     const out = [[t("cxp.u.input"), group(input)], [t("cxp.u.output"), group(output)], [t("cxp.u.cacheRead"), group(cr)], [t("cxp.u.cacheWrite"), group(cw)]];
     const prompt = input + cr + cw;
     if (prompt > 0) { const hit = (cr * 100) / prompt, r = Math.round(hit); out.push([t("cxp.u.cacheHit"), hit > 0 && r === 0 ? "<1%" : hit < 100 && r === 100 ? ">99%" : `${r}%`]); }
-    if (cost > 0) out.push([t("cxp.u.cost"), `≈${api.fmtCost(cost)}`]);
+    // (Stage 4.7m) the provider billed all of it: "Billed cost", no "≈"
+    if (cost > 0) out.push(u.billed === "all" ? [t("cxp.u.billed"), api.fmtCost(cost)] : [t("cxp.u.cost"), `≈${api.fmtCost(cost)}`]);
     return out;
   }
   Object.assign(api, { ctxSectionLabel, ctxView, ctxUsage });

@@ -186,6 +186,15 @@ describe("pricingModels: a zero-cost model's response priced at request time", (
     expect(priceMessage(answer({ input: "9", output: 1, cacheRead: 0, cacheWrite: 0 }), { src: "none" }, { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 }).usage.cost).toBeUndefined();
     expect([zeroCost(undefined), zeroCost({ input: 0, output: 0 }), zeroCost({ input: 0, output: 0, tiers: [{ input: 1 }] }), zeroCost({ input: 0.1 })]).toEqual([true, true, false, false]);
   });
+  test("a total the provider billed (totalFromProvider, pi-ai 1.5) stays the total; only the parts are estimated (Stage 4.7m)", async () => {
+    const billed = { ...tokens(1_000_000, 0), cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0.25, totalFromProvider: true } };
+    const r = (await run(pricingModels(fakeModels(() => answer(billed)), book()), { provider: "piayn-stub", id: "stub" })).result;
+    expect([r.usage.cost.total, r.usage.cost.totalFromProvider, r.usage.cost.input]).toEqual([0.25, true, 1]); // ($1 / Mtok input: the part)
+    expect(billed.cost.total).toBe(0.25); // (the provider's object is not touched)
+    // an estimate (false or absent) is priced as before
+    const est = (await run(pricingModels(fakeModels(() => answer({ ...tokens(1_000_000, 0), cost: { ...tokens(0, 0).cost, total: 0.25, totalFromProvider: false } })), book()), { provider: "piayn-stub", id: "stub" })).result;
+    expect([est.usage.cost.total, est.usage.cost.totalFromProvider]).toEqual([1, false]);
+  });
   test("complete / completeSimple (PiP's and pi-durable's compaction summaries) are priced once; off: untouched (Stage 3.5o)", async () => {
     const stub = { provider: "piayn-stub", id: "stub" }; // zero cost: $1 / Mtok input in the fixture
     // the book is asked once per call: the complete trap prices, the inner stream verbs (this = the target) do not

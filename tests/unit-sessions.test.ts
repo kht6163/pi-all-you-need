@@ -112,6 +112,21 @@ describe("Stage 2.1 queue (steer / followUp / withdraw)", () => {
       expect(await sendMessage(b, "q3", "req-3", undefined, "steer")).toEqual({ id: ids[3] });
       expect((await inbox(b)).length).toBe(MAX_QUEUED);
       expect(await withdrawQueued(b)).toBe(MAX_QUEUED);
+      // (f2, Stage 4.7m) the admission is in the meta's commit (Conversation.submit(tx, draft)): one that fails writes
+      // neither (no title, no updatedAt for a message that never went in)
+      const { SessionMeta } = await import("../src/agent.ts");
+      const t = await createSession(agent, dir);
+      const meta0: any = await h.snapshot(SessionMeta, t.id, context);
+      const sub = t.submit.bind(t);
+      (t as any).submit = async (x: any, d: any) => { if (d && typeof d === "object" && "type" in d) { await sub(x, d); throw new Error("failed after the admission"); } return sub(x, d); };
+      await expect(sendMessage(t, "never titled", "req-atomic")).rejects.toThrow("failed after the admission");
+      const meta1: any = await h.snapshot(SessionMeta, t.id, context);
+      expect([meta1.title ?? "", meta1.updatedAt]).toEqual([meta0.title ?? "", meta0.updatedAt]);
+      expect(await t.commit(async (tx: any) => tx.submissionByRequest(t.id, "req-atomic"), context)).toBeUndefined();
+      (t as any).submit = sub;
+      await sendMessage(t, "titled now", "req-atomic");
+      expect((await h.snapshot(SessionMeta, t.id, context)).title).toBe("titled now");
+      await t.abort(context);
       await b.abort(context);
       await a.abort(context);
       // (g) withdrawn follow-ups never run; the others do, one per turn in order

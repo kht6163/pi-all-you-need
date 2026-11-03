@@ -2,7 +2,7 @@
 import { statSync } from "node:fs";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { AgentDoc, configure, ConversationBusy, createRegistry, defineDoc, defineExtension, GenerationTask, Harness, hook, InboxDoc, LiveDoc, ProviderDoc, ToolTask, type Extension } from "@earendil-works/pi-durable";
+import { AgentDoc, configure, ConversationBusy, ConversationIdle, createRegistry, defineDoc, defineExtension, GenerationTask, Harness, hook, InboxDoc, LiveDoc, ProviderDoc, ToolTask, type Extension } from "@earendil-works/pi-durable";
 import { calculateContextTokens, estimateMessageTokens } from "@earendil-works/pi-ai/utils/estimate";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { CodingTools, type ImageProcessor } from "@earendil-works/pi-durable/tools";
@@ -1852,56 +1852,12 @@ export async function sendMessage(conv: any, text: string, requestId?: string, t
     // Code mode (tools and the system prompt) changes only between answers: a running one keeps its tools (a script it
     // runs, also one resumed after a restart, needs the codemode tool until it settles). A send while busy leaves it
     // for a later send. Only when the mode differs: every change restarts the provider's prompt cache.
-    const cm = want.codeModeChange && !(await sessionBusy(conv)) ? want.codeModeChange : undefined;
-    if (change.thinkingLevel || change.model || cm) await conv.configure({ ...change, ...(cm ?? {}) }, context);
-    let stop = false;
-    const full = await conv.commit(async (tx: any) => {
-      // Deleted meanwhile: refused before anything else (a throw rolls the whole commit back).
-      const m = await tx.doc(SessionMeta, conv.id);
-      if (!m.createdAt || m.deletedAt) throw new SessionGone("no such session");
-      // Queue cap, checked before the meta write (reads before writes, as pi-durable's admitSubmission does). A full queue
-      // returns before touching the meta, so title and updatedAt stay as they were. A requestId that was already admitted
-      // is an idempotent retry (submit returns that same submission and writes nothing), so it is never refused. Not
-      // atomic with the submit below (a separate commit): two concurrent sends can exceed the cap by one. Acceptable,
-      // since the cap bounds the display size of the state, it is not a security bound. Queued writes (compaction
-      // summary, reset) are not the user's messages and do not count.
-      const known = requestId !== undefined && await tx.submissionByRequest(conv.id, requestId);
-      const queued = (await tx.doc(InboxDoc, conv.id)).items.filter((i: any) => i.mode !== "write").length;
-      // an Interrupt (how.interrupt) stops a working session first: its queue is withdrawn, so no cap
-      stop = !!how.interrupt && !known && (queued > 0 || (await tx.doc(LiveDoc, conv.id)).run !== undefined);
-      if (!known && !stop && queued >= MAX_QUEUED) return true;
-      // a person's message opens the unattended gate (Stage 3.7g), but not ahead of a message that set it and is still
-      // queued (its own turn has not started): those stay pending (reads, before the writes below); an Interrupt
-      // withdraws them all
-      let stillQueued: string[] | undefined;
-      if (personNoted && gateOf(m)) {
-        stillQueued = [];
-        if (!stop) for (const rid of gatePending(gateOf(m))) {
-          if (rid === "" ? queued > 0 : (await tx.submissionByRequest(conv.id, rid))?.status === "queued") stillQueued.push(rid);
-        }
-      }
-      // a title the user set (rename) is never replaced by the first message
-      // (an attachment-only message is titled by its file names)
-      const titleSrc = command ? command.typed : text.trim() ? text : refs.map((r) => r.display).join(", ");
-      if (!m.title && !m.titleSet) m.title = maskAll(titleSrc).replace(/\s+/g, " ").trim().slice(0, TITLE_MAX);
-      if (m.archivedAt) delete m.archivedAt; // a new message brings an archived session back to the list
-      m.updatedAt = Date.now();
-      // the unattended gate (Stage 3.7g, D141): a message a person did not send sets it before it is queued (this commit
-      // runs before the submit below), so its turn never runs ahead of the gate; one the cap above refused sets nothing
-      if (stillQueued) openMcpGate(m, stillQueued);
-      else noteMcpOrigin(m, requestId, input);
-      // a message PiP relayed (Stage 3.7v): the pip_relay section from this turn on (who sent it; the gate is as above).
-      // Not in a linked session (meta.parent): its parent's raw messages could carry the prefix, and a fork, which
-      // drops the link but copies the flag, would read them as the owner's
-      if (!m.parent && isPipRelay(text, scheduled, input)) m.pipRelayed = true;
-      // the user's /skill:archify (Stage 3.9h, D170): the archify tool runs in this session from this turn on
-      if (command?.kind === "skill" && command.name === ARCHIFY_ID) m.archify = true;
-      // the user's /skill:design (Stage 4.0e, D189): the design tool runs in this session from this turn on (never PiP's)
-      if (command?.kind === "skill" && command.name === DESIGN_EXTENSION && !m.pip) m.design = true;
-      return false;
-    }, context);
-    if (full) throw new QueueFull(`queue full: at most ${MAX_QUEUED} queued messages; wait or withdraw some`);
-    if (stop) await how.interrupt!();
+    // (Stage 4.7m, D225) Busy or idle is decided by the admission itself, not by a check before it that a run's end could
+    // overtake: with a mode change pending, the message first goes in with whenIdle "reject" (pi-durable 1.5: it steers
+    // or queues into the running work, or is refused with ConversationIdle and writes nothing); refused, the session is
+    // idle, so the mode is configured and the message goes in again, now starting its run with the new tools.
+    const cmWanted = want.codeModeChange;
+    if (change.thinkingLevel || change.model) await conv.configure(change, context);
     // User input is masked (execution level) before it is stored and before the model sees it. With attachments the
     // content is parts: the text (if any), the note listing the paths, then the image parts. Image base64 is NOT masked:
     // it must stay byte-exact, and forMessage refused images holding a known secret. The entry records only the
@@ -1913,8 +1869,64 @@ export async function sendMessage(conv: any, text: string, requestId?: string, t
     const sched = scheduled ? { scheduled: { id: String(scheduled.id) } } : {};
     // `input`: an entry of a feature's own kind (Stage 3.2h: a subagent report), its text the content
     const entry = input ? { entry: { kind: input.kind, data: input.data } } : refs.length || command || scheduled ? { entry: { kind: ATTACH_ENTRY_KIND, data: { userText: text.trim() ? 1 : 0, attachments: refs, ...cmd, ...sched } } } : {};
-    const sub = await conv.submit({ type: "input", content, requestId, whenBusy, ...entry }, context);
-    return { id: String(sub.id) };
+    const draft = { type: "input", content, requestId, whenBusy, ...entry };
+    // One commit admits the message together with piayn's own meta writes (Stage 4.7m, D225: pi-durable 1.5's
+    // Conversation.submit(tx, draft)), so a crash or a refusal leaves neither: no title, unattended gate or tool flag
+    // without the message they were written for, and the queue cap is checked in the commit that queues.
+    let mayStop = !!how.interrupt, idleOnly = !!cmWanted;
+    for (;;) {
+      const r: { stop: true } | { full: true } | { idle: true } | { id: unknown } = await conv.commit(async (tx: any) => {
+        // Deleted meanwhile: refused before anything else (a throw rolls the whole commit back).
+        const m = await tx.doc(SessionMeta, conv.id);
+        if (!m.createdAt || m.deletedAt) throw new SessionGone("no such session");
+        // Queue cap, read before the admission (table reads come before the commit's first table write, which the
+        // admission is). A full queue returns before touching the meta, so title and updatedAt stay as they were. A
+        // requestId that was already admitted is an idempotent retry (the admission returns that same submission and
+        // writes nothing), so it is never refused. The cap bounds the display size of the state, not a security bound.
+        // Queued writes (compaction summary, reset) are not the user's messages and do not count.
+        const known = requestId !== undefined && await tx.submissionByRequest(conv.id, requestId);
+        const queued = (await tx.doc(InboxDoc, conv.id)).items.filter((i: any) => i.mode !== "write").length;
+        // an Interrupt (how.interrupt) stops a working session first, outside this commit: nothing is written now, and
+        // the message comes back here once the queue is withdrawn (so no cap)
+        if (mayStop && !known && (queued > 0 || (await tx.doc(LiveDoc, conv.id)).run !== undefined)) return { stop: true };
+        if (!known && queued >= MAX_QUEUED) return { full: true };
+        // a person's message opens the unattended gate (Stage 3.7g), but not ahead of a message that set it and is still
+        // queued (its own turn has not started): those stay pending
+        let stillQueued: string[] | undefined;
+        if (personNoted && gateOf(m)) {
+          stillQueued = [];
+          for (const rid of gatePending(gateOf(m))) {
+            if (rid === "" ? queued > 0 : (await tx.submissionByRequest(conv.id, rid))?.status === "queued") stillQueued.push(rid);
+          }
+        }
+        let id: unknown;
+        try { id = await conv.submit(tx, idleOnly ? { ...draft, whenIdle: "reject" } : draft); }
+        catch (e) { if (idleOnly && e instanceof ConversationIdle) return { idle: true }; throw e; }
+        // a title the user set (rename) is never replaced by the first message
+        // (an attachment-only message is titled by its file names)
+        const titleSrc = command ? command.typed : text.trim() ? text : refs.map((r) => r.display).join(", ");
+        if (!m.title && !m.titleSet) m.title = maskAll(titleSrc).replace(/\s+/g, " ").trim().slice(0, TITLE_MAX);
+        if (m.archivedAt) delete m.archivedAt; // a new message brings an archived session back to the list
+        m.updatedAt = Date.now();
+        // the unattended gate (Stage 3.7g, D141): a message a person did not send sets it in the commit that queues it,
+        // so its turn never runs ahead of the gate; one the cap above refused sets nothing
+        if (stillQueued) openMcpGate(m, stillQueued);
+        else noteMcpOrigin(m, requestId, input);
+        // a message PiP relayed (Stage 3.7v): the pip_relay section from this turn on (who sent it; the gate is as above).
+        // Not in a linked session (meta.parent): its parent's raw messages could carry the prefix, and a fork, which
+        // drops the link but copies the flag, would read them as the owner's
+        if (!m.parent && isPipRelay(text, scheduled, input)) m.pipRelayed = true;
+        // the user's /skill:archify (Stage 3.9h, D170): the archify tool runs in this session from this turn on
+        if (command?.kind === "skill" && command.name === ARCHIFY_ID) m.archify = true;
+        // the user's /skill:design (Stage 4.0e, D189): the design tool runs in this session from this turn on (never PiP's)
+        if (command?.kind === "skill" && command.name === DESIGN_EXTENSION && !m.pip) m.design = true;
+        return { id };
+      }, context);
+      if ("full" in r) throw new QueueFull(`queue full: at most ${MAX_QUEUED} queued messages; wait or withdraw some`);
+      if ("stop" in r) { mayStop = false; await how.interrupt!(); continue; }
+      if ("idle" in r) { idleOnly = false; await conv.configure(cmWanted, context); continue; }
+      return { id: String(r.id) };
+    }
   });
 }
 
@@ -3356,6 +3368,11 @@ export type SummarizeOptions = {
   mcpCard?: McpCardLookup;
   /** (Stage 4.7k, D223) The session stream's masking memo (mask.ts createMaskMemo): a tick masks only what is new. */
   maskMemo?: MaskMemo;
+  /**
+   * (Stage 4.7m, D225) This conversation's booked cost and the part of it the provider billed (the spend ledger's
+   * costOf, micro-dollars): the meter's usage.billed. Absent (or undefined: the ledger off, not counted yet): an estimate.
+   */
+  billed?: () => { costMicro: number; billedMicro: number } | undefined;
   /** (Stage 4.5c) Given every item of the view, masked and clipped, before the 400-item window (the hub checks a tab's
    * cursor against them: src/state-cursor.ts stateDelta). */
   unwindowed?: (items: any[]) => void;
@@ -3425,6 +3442,13 @@ export function activeEntries(entries: unknown): any[] {
  * The estimate covers only the current tool round (each round ends in a measured assistant entry), so this stays cheap
  * on the 80 ms ticks.
  */
+/** usageSummary's `billed` (Stage 4.7m): "all" when every booked micro-dollar was billed, "part" when some was. */
+function billedMark(billed: SummarizeOptions["billed"]): { billed?: "all" | "part" } {
+  let c: { costMicro: number; billedMicro: number } | undefined;
+  try { c = billed?.(); } catch { c = undefined; }
+  if (!c || !(c.billedMicro > 0)) return {};
+  return { billed: c.billedMicro >= c.costMicro ? "all" : "part" };
+}
 export function usageSummary(value: any, opts: SummarizeOptions = {}) {
   const doc = value?.docs?.["pi.usage"];
   const t = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 };
@@ -3461,6 +3485,8 @@ export function usageSummary(value: any, opts: SummarizeOptions = {}) {
     context: Math.round(context), contextWindow: win, compactAt, compactBackgroundAt,
     // only beside an estimate (some cost known): the meter then says how many tokens it leaves out
     ...(t.cost > 0 && unpriced > 0 ? { unpriced } : {}),
+    // (Stage 4.7m) "all": the provider billed the whole booked cost (the meter shows "billed", no "≈"); "part": some of it
+    ...(t.cost > 0 ? billedMark(opts.billed) : {}),
   };
 }
 

@@ -776,8 +776,11 @@ export async function serve(opts: ServeOptions) {
   type Hub = { view: any; conv: any; stopped: Set<number>; mcpCard?: McpCardLookup; maskMemo: MaskMemo; state: Record<string, Record<string, unknown>>; push?: () => void; retrackHead?: () => void; runStart?: RunStart; head?: Head; headKnown: boolean; headSeq: number; clients: Set<HubClient>; latest: string; revs: { token: string; n: number }; timer?: ReturnType<typeof setTimeout>; headTimer?: ReturnType<typeof setTimeout>; unsubscribe?: () => void };
   const nextRev = (h: Hub) => `${h.revs.token}.${++h.revs.n}`;
   const runTaskOf = (value: any) => value?.docs?.["pi.live"]?.run?.taskId;
-  const summaryOpts = (stopped: ReadonlySet<number>, value?: any, runStart?: RunStart, mcpCard?: McpCardLookup) => ({
+  // billed (Stage 4.7m, D225): the conversation's booked cost and its billed part, for the meter's "billed" / "estimated"
+  // (the spend ledger, while its switch is on)
+  const summaryOpts = (stopped: ReadonlySet<number>, value?: any, runStart?: RunStart, mcpCard?: McpCardLookup, cid?: string) => ({
     contextWindow: agent.contextWindow, compaction: agent.compaction, stopped, mcpCard,
+    ...(cid !== undefined ? { billed: () => (extensions.isEnabled(SPEND_EXTENSION) ? spend.ledger.costOf(cid) : undefined) } : {}),
     runStartedAt: runStart && runStart.taskId === runTaskOf(value) ? runStart.at : undefined,
   });
   const hubs = new Map<string, Promise<Hub>>();
@@ -792,7 +795,7 @@ export async function serve(opts: ServeOptions) {
    */
   const hubState = (h: Hub, have?: StateHave) => {
     let all: any[] | undefined;
-    const opts = { ...summaryOpts(h.stopped, h.view.value, h.runStart, h.mcpCard), maskMemo: h.maskMemo };
+    const opts = { ...summaryOpts(h.stopped, h.view.value, h.runStart, h.mcpCard, String(h.conv.id)), maskMemo: h.maskMemo };
     const out: Record<string, any> = { ...summarize(h.view.value, have ? { ...opts, unwindowed: (items) => { all = items; } } : opts), ...branchField(h.head, h.headKnown) };
     for (const c of hubContributors()) Object.assign(out, h.state[c.key]);
     const { build, owner } = deviceCache();
@@ -1398,7 +1401,7 @@ export async function serve(opts: ServeOptions) {
     if (req.method !== "GET") return;
     const stopped = await stoppedTasks(agent, conv);
     const view = await viewOnce(conv, context);
-    const s = summarize(view, { ...summaryOpts(stopped, undefined, undefined, await mcpCardFor(agent, conv)), runStartedAt: await runStartedAt(agent, view) });
+    const s = summarize(view, { ...summaryOpts(stopped, undefined, undefined, await mcpCardFor(agent, conv), String(conv.id)), runStartedAt: await runStartedAt(agent, view) });
     return json(200, { ...s, ...await sessionState.load(conv) });
   });
   // The session's project and fork source in /state (Stage 3.0w orders; branch, plan, goal, schedules: their own lines).

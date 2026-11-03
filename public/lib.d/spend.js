@@ -28,21 +28,27 @@
    * An estimated cost from micro-dollars: "≈$0.42", "≈$1,234", "<$0.01" below a cent; "" for none (0: nothing priced —
    * never "$0", which would read as free).
    */
-  function fmtEst(micro) {
-    const m = n0(micro);
+  function fmtEst(micro, billed) {
+    const m = n0(micro), at = billed ? "$" : "≈$";
     if (!m) return "";
     const d = m / 1e6;
     if (d < 0.01) return "<$0.01";
-    if (d >= 1000) return `≈$${spendCount(Math.round(d))}`;
-    return `≈$${d.toFixed(2)}`;
+    if (d >= 1000) return `${at}${spendCount(Math.round(d))}`;
+    return `${at}${d.toFixed(2)}`;
   }
+  /** (Stage 4.7m, D225) A cost the provider billed, from micro-dollars: as fmtEst without "≈" ("$0.42"). */
+  const fmtBilled = (micro) => fmtEst(micro, true);
+  /** (Stage 4.7m) Whether the provider billed all of a row's cost (`billedMicro`, src/spend.ts ViewRow). */
+  const allBilled = (row) => { const m = n0(row && row.costMicro); return !!m && n0(row && row.billedMicro) >= m; };
   /**
-   * What the cost column of a row (or a total) shows: {text, kind}. "est": the estimate; "partial": an estimate that
-   * leaves tokens at an unknown price out (`unpriced` > 0); "none": tokens but no known price ("—"); "zero": no tokens.
+   * What the cost column of a row (or a total) shows: {text, kind}. "billed" (Stage 4.7m): the provider billed all of it
+   * ("$…"); "est": the estimate; "partial": an estimate that leaves tokens at an unknown price out (`unpriced` > 0);
+   * "none": tokens but no known price ("—"); "zero": no tokens. `partBilled`: an estimate some of which was billed.
    */
   function spendCost(row) {
     const micro = n0(row && row.costMicro), tokens = n0(row && row.tokens), unpriced = n0(row && row.unpriced);
-    if (micro) return { text: fmtEst(micro), kind: unpriced ? "partial" : "est" };
+    if (micro && allBilled(row) && !unpriced) return { text: fmtBilled(micro), kind: "billed" };
+    if (micro) return { text: fmtEst(micro), kind: unpriced ? "partial" : "est", ...(n0(row.billedMicro) ? { partBilled: true } : {}) };
     if (tokens) return { text: "—", kind: "none" };
     return { text: "", kind: "zero" };
   }
@@ -52,7 +58,7 @@
     if (!v || !m) return 0;
     return Math.min(100, Math.max(5, Math.round((v / m) * 20) * 5));
   }
-  const nums = (r) => ({ input: n0(r && r.input), output: n0(r && r.output), cacheRead: n0(r && r.cacheRead), cacheWrite: n0(r && r.cacheWrite), tokens: n0(r && r.tokens), costMicro: n0(r && r.costMicro), unpriced: n0(r && r.unpriced) });
+  const nums = (r) => ({ input: n0(r && r.input), output: n0(r && r.output), cacheRead: n0(r && r.cacheRead), cacheWrite: n0(r && r.cacheWrite), tokens: n0(r && r.tokens), costMicro: n0(r && r.costMicro), unpriced: n0(r && r.unpriced), ...(n0(r && r.billedMicro) ? { billedMicro: n0(r.billedMicro) } : {}) });
   /** A session id that may become a link (`#<id>`): the app's ids are digits. */
   const sessionLinkId = (id) => (typeof id === "string" && /^\d{1,20}$/.test(id) ? id : "");
   /**
@@ -93,7 +99,7 @@
     const top = rows.reduce((m, r) => Math.max(m, r.tokens), 0);
     for (const r of rows) r.pct = pctBucket(r.tokens, top);
     const series = (Array.isArray(b.series) ? b.series : []).filter((d) => d && typeof d.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d.date)).slice(-400)
-      .map((d) => ({ date: d.date, tokens: n0(d.tokens), costMicro: n0(d.costMicro) }));
+      .map((d) => ({ date: d.date, tokens: n0(d.tokens), costMicro: n0(d.costMicro), ...(n0(d.billedMicro) ? { billedMicro: n0(d.billedMicro) } : {}) }));
     const peak = series.reduce((m, d) => Math.max(m, d.tokens), 0);
     for (const d of series) d.pct = pctBucket(d.tokens, peak);
     const before = b.before && typeof b.before === "object" && n0(b.before.tokens) ? { ...nums(b.before), since: n0(b.before.since) } : null;
@@ -160,6 +166,7 @@
   }
   /** The tooltip of a model row's cost: where its price came from (`of`: priceList's map; absent: the model is not listed now). */
   function priceSourceText(key, of, cost) {
+    if (cost && cost.kind === "billed") return t("spend.billedHint"); // (Stage 4.7m: the provider's own figure, no list price)
     const p = of && of.get(key);
     if (p && p.src === "models.dev") return t("spend.priceFrom", { key: p.key || key, how: p.how || "exact" });
     if (p && p.src === "catalog") return t("spend.priceCatalog");
@@ -211,5 +218,5 @@
   }
   Object.assign(api, { SPEND_MAX_LIMIT, parseTokenLimit, limitState, raiseLimit, spendLimitView });
 
-  Object.assign(api, { SPEND_RANGES, SPEND_GROUPS, spendCount, fmtEst, spendCost, pctBucket, spendRowLabel, spendView, spendSessionView, priceStatusView, priceErrorText, priceList, priceSourceText });
+  Object.assign(api, { SPEND_RANGES, SPEND_GROUPS, spendCount, fmtEst, fmtBilled, allBilled, spendCost, pctBucket, spendRowLabel, spendView, spendSessionView, priceStatusView, priceErrorText, priceList, priceSourceText });
 })(typeof window !== "undefined" ? window : globalThis);
