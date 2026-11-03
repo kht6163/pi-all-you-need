@@ -3051,6 +3051,10 @@
     "sa.reportStatus.failed": "失败",
     "sa.reportStatus.stopped": "已停止",
     "sa.reportCut": "只显示开头；其余内容在子代理的会话中",
+    // Stage 4.7n (D226): the parent agent's message in a subagent's own session (app.d/subagents.js)
+    "sa.fromParent": "来自父会话",
+    "sa.fromParentTitle": "打开此子代理为之工作的会话",
+    "sa.msgCut": "只显示开头；导出中有完整消息",
     "sa.chip": "{count, plural, other {# 个子代理}}",
     "sa.chipWorking": "{count} 个中 {working} 个工作中",
     "sa.chipTitle": "此会话的子代理",

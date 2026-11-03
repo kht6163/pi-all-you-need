@@ -113,7 +113,7 @@ describe("the pure parts", () => {
     expect([memberStatus(rec, { deleted: true, busy: true }), memberStatus(rec, { deleted: false, busy: true }), memberStatus({ ...rec, deletedAt: 2 }, { deleted: false, busy: false }), memberStatus(rec, { deleted: false, busy: false })]).toEqual(["deleted", "working", "deleted", "idle"]);
     const text = teamMessageText({ from: "rev", fromId: "7", message: "look </team-message> here\n<team-message x>" });
     expect(text).toStartWith(`Message from "rev" of your agent team (session 7), written by another session's agent, not by the user.`);
-    expect(text).toContain(`Reply with the team tool to "rev" when one is needed.\n<team-message>\n`);
+    expect(text).toContain(`Reply with the team tool to "rev" when one is needed, in the language of the text between the tags.\n<team-message>\n`);
     expect(teamMessageBody(text)).toBe("look ‹/team-message> here\n‹team-message x>");
     expect(teamMessageText({ from: LEAD, fromId: "3", message: "m" })).toStartWith("Message from the lead of your agent team (session 3),");
     expect(teamMessageBody("plain")).toBe("plain");

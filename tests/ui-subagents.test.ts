@@ -281,4 +281,23 @@ describe("the card and the reports on a fake DOM", () => {
     expect(s).toContain('<summary><svg class="i sparkle ti"></svg><span class="sa-report-title">2 reports</span><span class="chip sa-report-who">a · answered</span><span class="chip sa-report-who">b · failed</span><svg class="i chevron chev"></svg></summary>');
     expect(s).toContain('<pre class="term sa-report-text">[subagent a answered] ok</pre><p class="sa-cut">start only</p>');
   });
+
+  // (Stage 4.7n, D226; after pi-pocket (MIT) 10303069) the parent agent's message in the child: its card, not a user bubble
+  test("the parent's message in a child: from the parent session (a link), the message as Markdown, the cut note", () => {
+    const filled: any[] = [];
+    const tx: Record<string, string> = { "sa.fromParent": "From the parent", "sa.fromParentTitle": "Open parent", "sa.msgCut": "start only" };
+    const f = new Function("el", "icon", "t", "I18N", "timeNode", "fillMarkdown", "current", `"use strict";\n${fnBody(app, "fillSubagentMessage")}\n}\nreturn fillSubagentMessage;`)(
+      el, icon, (k: string) => tx[k] ?? k, { locale: () => "en" }, () => null, (n: any, text: string, sid: string) => { filled.push([text, sid]); n.textContent = text; }, "9");
+    const n = el("div");
+    f(n, { type: "subagent-message", fromId: "4", text: "**check** a.txt", clipped: true, at: 1 });
+    expect([n.className, n.dataset.from]).toEqual(["tm-msg sa-msg", "subagent"]);
+    expect(ser(n)).toContain('<div class="tm-head"><svg class="i sparkle"></svg><a class="tm-from">From the parent</a></div><div class="md tm-body">**check** a.txt</div><p class="tm-cut">start only</p>');
+    expect([(n.querySelector(".tm-from") as any).href, (n.querySelector(".tm-from") as any).title, filled]).toEqual(["#4", "Open parent", [["**check** a.txt", "9"]]]);
+    const m = el("div");
+    f(m, { type: "subagent-message", fromId: "", text: "go" });
+    expect(ser(m)).toContain('<span class="tm-from">From the parent</span>');
+    const reg = itemTypeRegs(app).find((r) => r.type === "subagent-message");
+    expect(reg).toMatchObject({ fill: "fillSubagentMessage" });
+    for (const l of ["en", "ko", "ja", "zh-CN"]) for (const k of Object.keys(tx)) expect([l, k, typeof (globalThis as any).PiaynLocales?.[l]?.[k]]).toEqual([l, k, "string"]);
+  });
 });

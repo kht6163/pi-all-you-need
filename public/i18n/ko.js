@@ -3074,6 +3074,10 @@
     "sa.reportStatus.failed": "실패",
     "sa.reportStatus.stopped": "중지됨",
     "sa.reportCut": "앞부분만 보여요. 나머지는 서브에이전트의 세션에 있어요",
+    // Stage 4.7n (D226): the parent agent's message in a subagent's own session (app.d/subagents.js)
+    "sa.fromParent": "보낸 쪽: 상위 세션",
+    "sa.fromParentTitle": "이 서브에이전트가 일하는 세션 열기",
+    "sa.msgCut": "앞부분만 보여요. 내보내기에 메시지 전체가 있어요",
     "sa.chip": "{count, plural, other {서브에이전트 #개}}",
     "sa.chipWorking": "{count}개 중 {working}개 작업 중",
     "sa.chipTitle": "이 세션의 서브에이전트",

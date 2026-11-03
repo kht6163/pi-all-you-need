@@ -119,7 +119,8 @@ describe("over HTTP (stub server)", () => {
     // the child: a session of the same project, linked to its parent, on its model, thinking as asked (high, above the parent's off: Stage 3.9x), no worktree
     const cs = await state(child);
     expect([cs.projectId, cs.model, cs.thinking, cs.worktree, cs.subagentOf]).toEqual([TEST_PROJECT, "piayn-stub/stub", "high", undefined, { sessionId: parent, name: "helper", title: expect.any(String), ownTitle: "helper", gone: false }]);
-    expect(cs.items.find((x: any) => x.type === "user").text).toBe("STUB_CWD");
+    // (Stage 4.7n, D226) the parent agent's brief: the parent's card in the child, not a user message
+    expect([cs.items.some((x: any) => x.type === "user"), cs.items.find((x: any) => x.type === "subagent-message")]).toEqual([false, expect.objectContaining({ fromId: parent, text: "STUB_CWD" })]);
     expect((await c.get(`/api/sessions/${child}/model`)).j).toMatchObject({ model: { provider: "piayn-stub", modelId: "stub" }, modelSet: true });
     expect((await c.get(`/api/sessions/${child}/instructions`)).j.text).toContain('You are the subagent "helper"');
     // a report is no message of the user's: not offered for a resend, and no row of its own
@@ -276,7 +277,7 @@ describe("over HTTP (stub server)", () => {
     const parent = await newSession();
     const child = await spawn(parent, "forkme", "hello there");
     const cs = await until(child, (s) => !s.busy && s.items.some((x: any) => x.type === "assistant") && s);
-    const answer = cs.items.find((x: any) => x.type === "assistant").entryId, first = cs.items.find((x: any) => x.type === "user").entryId;
+    const answer = cs.items.find((x: any) => x.type === "assistant").entryId, first = cs.items.find((x: any) => x.type === "subagent-message").entryId;
     const fork = await c.post(`/api/sessions/${child}/fork`, { entryId: answer });
     expect(fork.status).toBe(201);
     const resend = await c.post(`/api/sessions/${child}/resend`, { entryId: first });

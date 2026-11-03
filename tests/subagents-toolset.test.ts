@@ -240,7 +240,7 @@ describe("message {followUp}", () => {
     const cs = await until(child, (s) => !s.busy && s);
     const at = (pick: (x: any) => boolean) => cs.items.findIndex(pick);
     const firstAnswer = at((x: any) => x.type === "assistant" && String(x.text ?? "").includes("first-done"));
-    const second = at((x: any) => x.type === "user" && x.text === "second job");
+    const second = at((x: any) => x.type === "subagent-message" && x.text === "second job");
     expect([firstAnswer > -1, second > firstAnswer]).toEqual([true, true]);
   }, 60_000);
 });

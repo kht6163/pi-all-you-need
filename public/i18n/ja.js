@@ -3050,6 +3050,10 @@
     "sa.reportStatus.failed": "失敗",
     "sa.reportStatus.stopped": "停止",
     "sa.reportCut": "冒頭だけを表示しています。残りはサブエージェントのセッションにあります",
+    // Stage 4.7n (D226): the parent agent's message in a subagent's own session (app.d/subagents.js)
+    "sa.fromParent": "親セッションから",
+    "sa.fromParentTitle": "このサブエージェントが働くセッションを開く",
+    "sa.msgCut": "冒頭だけを表示しています。エクスポートにメッセージ全体があります",
     "sa.chip": "{count, plural, other {サブエージェント # 件}}",
     "sa.chipWorking": "{count} 件中 {working} 件が作業中",
     "sa.chipTitle": "このセッションのサブエージェント",

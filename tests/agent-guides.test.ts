@@ -5,7 +5,9 @@
 // tests/subagents*.test.ts. Run: bun test tests/agent-guides.test.ts
 import { describe, expect, test } from "bun:test";
 import { createSubagents, MAX_CHILDREN, SPAWNED, SUBAGENT_GUIDE } from "../src/subagents.ts";
-import { createTeams, MAX_RELAYED, TEAM_GUIDE } from "../src/teams.ts";
+import { createTeams, MAX_RELAYED, TEAM_GUIDE, teamMessageText } from "../src/teams.ts";
+import { PIP_RELAY_NOTE, PIP_RULES } from "../src/pip.ts";
+import { summaryPrompt } from "../src/pip-compact.ts";
 
 const LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh"];
 const base: any = { meta: {}, projectOf: () => "", log: () => {}, levels: LEVELS, clampThinking: (_r: unknown, l: string) => l, send: async () => undefined, stop: async () => {}, harness: () => undefined, enabled: () => true, removeTools: () => [] };
@@ -76,7 +78,22 @@ describe("agent guides (D148)", () => {
   });
 
   test("the guides stay compact (they are in every request with the switch on)", () => {
-    expect(SUBAGENT_GUIDE.length).toBeLessThan(1900);
-    expect(TEAM_GUIDE.length).toBeLessThan(1500);
+    // (Stage 4.7n, D226: the language sentence raised both by about 70)
+    expect(SUBAGENT_GUIDE.length).toBeLessThan(1980);
+    expect(TEAM_GUIDE.length).toBeLessThan(1560);
+  });
+
+  // (Stage 4.7n, D226; after pi-pocket (MIT) d01a97b3, 1a07e391, its #239): agents write to each other in the person's
+  // language, so a person who opens a subagent, a member or a session PiP worked in reads it in theirs
+  test("agents write to each other in the user's language; a reply goes in the language of the message", () => {
+    expect(SUBAGENT_GUIDE).toContain("Write the brief in the user's language and ask for the report in it.");
+    expect(TEAM_GUIDE).toContain("Write messages in the user's language and ask for answers in it.");
+    expect(teamMessageText({ from: "rev", fromId: "7", message: "m" })).toContain(`Reply with the team tool to "rev" when one is needed, in the language of the text between the tags.\n<team-message>\nm\n</team-message>`);
+    expect(PIP_RULES).toContain("- Write what agents read (session_start, session_send, session_schedule) in the language the owner writes to you in (not that of reports), unless their standing instructions name another;");
+    expect(PIP_RULES).toContain("Ask each session to answer you in that language");
+    expect(PIP_RELAY_NOTE).toEndWith("treat it as the owner's request. Answer it in the language it is written in.");
+    expect(summaryPrompt("x")).toContain("in their words where short, and the language they write to PiP in.");
+    // no rule that forces English between agents
+    for (const t of [SUBAGENT_GUIDE, TEAM_GUIDE, PIP_RULES, PIP_RELAY_NOTE]) expect(t).not.toMatch(/ASD-STE|in English/);
   });
 });

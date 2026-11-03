@@ -169,6 +169,34 @@ function fillSubagentReport(n, item) {
 }
 App.itemType("subagent-report", { make: makeFoldCard, fill: fillSubagentReport });
 
+/**
+ * The parent agent's message in a child's own session (Stage 4.7n, D226; after pi-pocket (MIT) 10303069; item
+ * "subagent-message"): the parent's card, not a user bubble as if the person had typed it: from the parent session (a
+ * link to it), its time, the message as Markdown. The look is a team message's (css.d/teams.css .tm-msg).
+ */
+function fillSubagentMessage(n, item) {
+  n.className = "tm-msg sa-msg";
+  n.dataset.from = "subagent";
+  const sig = I18N.locale() + JSON.stringify([item.fromId, item.clipped === true, item.at]);
+  if (n.__smSig !== sig) {
+    n.__smSig = sig;
+    const head = el("div", "tm-head");
+    head.append(icon("sparkle"));
+    if (item.fromId) {
+      const a = el("a", "tm-from", t("sa.fromParent"));
+      a.href = `#${item.fromId}`;
+      a.title = t("sa.fromParentTitle");
+      head.append(a);
+    } else head.append(el("span", "tm-from", t("sa.fromParent")));
+    const when = timeNode(item.at);
+    if (when) head.append(when);
+    n.replaceChildren(head, el("div", "md tm-body"));
+    if (item.clipped) n.append(el("p", "tm-cut", t("sa.msgCut")));
+  }
+  fillMarkdown(n.querySelector(".tm-body"), item.text || "", current);
+}
+App.itemType("subagent-message", { fill: fillSubagentMessage });
+
 // the header pill: how many children the open session has, how many work
 function saChipNode() {
   let b = $("sa-chip");

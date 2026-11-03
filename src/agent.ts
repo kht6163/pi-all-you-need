@@ -44,7 +44,7 @@ import { checkTail, CHECK_TIMEOUT_MS, COUNTED, CUT_OFF_TAIL, GOAL_ENTRY_KIND, GO
 import { createScheduleTask, MAX_SCHEDULES, SCHEDULE_ENTRY_KIND, SCHEDULE_GUIDE, ScheduleDoc, ScheduleRefused, scheduledContent, scheduleKind, schedulesField, scheduleNoteText, SCHEDULED_PREFIX, type ScheduleItem, type ScheduleRequest, type ScheduleView, type SendOutcome } from "./schedules.ts";
 import { createPip, isPipRelay, PIP_EXTENSION, PIP_RELAY_NOTE, PIP_REPORT_KIND, PIP_REPORT_STATUSES, VIA_PREFIX, type Pip, type PipDeps } from "./pip.ts";
 import { defsSection } from "./agent-defs.ts";
-import { createSubagents, REPORT_ENTRY_KIND, SUBAGENT_ENTRY_KIND, SUBAGENT_TOOL, SubagentsDoc, SUBAGENTS_EXTENSION, type ChildRecord, type ReportStatus } from "./subagents.ts";
+import { createSubagents, REPORT_ENTRY_KIND, SUBAGENT_ENTRY_KIND, SUBAGENT_MESSAGE_KIND, SUBAGENT_TOOL, SubagentsDoc, SUBAGENTS_EXTENSION, type ChildRecord, type ReportStatus } from "./subagents.ts";
 import { hiddenLink, linkInstructions, linkKind, withoutLinkInstructions, type SessionLink } from "./links.ts";
 import { isLimitResend, type LimitGate } from "./limit-gate.ts"; // waiting out provider limits (Stage 3.9u, D179; 3.9y: no note for a waited request handed to the retry)
 import { linkedModelsSection, type LinkedModelDeps } from "./linked-models.ts"; // the models of linked sessions (Stage 3.4s)
@@ -2538,6 +2538,14 @@ entryViews.register(REPORT_ENTRY_KIND, {
     items.push({ type: "subagent-report", reports, text: textOf(message?.content), ...src });
   },
 });
+// the parent agent's message in a subagent (Stage 4.7n, D226; after pi-pocket (MIT) 10303069): the parent's card (item
+// "subagent-message": its session, the message as sent), not a user bubble as if the person had typed it
+entryViews.register(SUBAGENT_MESSAGE_KIND, {
+  view: (entry, { items, message, src }) => {
+    const fromId = String(entry.data?.fromId ?? "");
+    items.push({ type: "subagent-message", fromId: /^\d{1,15}$/.test(fromId) ? fromId : "", text: textOf(message?.content), ...src });
+  },
+});
 // PiP's reports (Stage 3.3h, src/pip.ts): the batched report message in PiP's conversation (item "pip-report": which
 // sessions reported how, the message's text folded under it)
 entryViews.register(PIP_REPORT_KIND, {
@@ -2755,6 +2763,8 @@ export async function resendFork(agent: Agent, src: any, requestId: string): Pro
 export type ResendCommand = { kind: "template" | "skill"; name: string; typed: string };
 export type ResendPoint = { entryId: number; at?: number; text: string; attachments: { name: string; display: string }[]; owner?: string; command?: ResendCommand };
 const isUserEntry = (e: any) => e?.kind === "pi.user" || e?.kind === ATTACH_ENTRY_KIND;
+/** What a resend sends again: a user message, or a parent agent's message in a subagent (Stage 4.7n: its card; the fork is the person's). */
+const isResendable = (e: any) => isUserEntry(e) || e?.kind === SUBAGENT_MESSAGE_KIND;
 /**
  * The user message a resend sends again (Stage 2.3f; adapted from pi-pocket (MIT) commands.ts resend): entry
  * `entryId` when it is one (pi.user, or piayn.user with attachments); for an answer (pi.assistant: Retry on its model
@@ -2773,13 +2783,13 @@ export async function resendPoint(conv: any, entryId: number): Promise<ResendPoi
     let cursor: unknown, seen = 0, found: any;
     do {
       const p = await conv.entries({ maxEntryId: entryId - 1 }, HISTORY_PAGE, cursor, context);
-      found = (p.items ?? []).find(isUserEntry);
+      found = (p.items ?? []).find(isResendable);
       seen += (p.items ?? []).length;
       cursor = p.next;
     } while (!found && cursor !== undefined && seen < HISTORY_SCAN);
     if (!found) throw new ForkRefused("no message of yours before this answer", "not_resendable", 400);
     entry = found;
-  } else if (!isUserEntry(entry)) throw new ForkRefused("send one of your messages again", "not_resendable", 400);
+  } else if (!isResendable(entry)) throw new ForkRefused("send one of your messages again", "not_resendable", 400);
   const id = Number(entry.id);
   const prev = (await conv.entries({ maxEntryId: id - 1 }, 1, undefined, context)).items?.[0];
   const item: any = userItem(entry.model?.[0]?.content, entry);
@@ -3044,6 +3054,7 @@ export function searchText(item: any): string {
   if (item?.type === "pip-report") return s(item.text); // (Stage 3.3h)
   if (item?.type === "pr-event") return s(item.text); // (Stage 3.3j)
   if (item?.type === "team-message") return s(item.text); // (Stage 3.3g)
+  if (item?.type === "subagent-message") return s(item.text); // (Stage 4.7n)
   return "";
 }
 export type SearchMatch = { entryId: number; type: string; n: number; snippet: string; from: number; len: number; at?: number; name?: string };
@@ -3786,6 +3797,8 @@ export function clipItems(items: any[]) {
     else if (item.type === "pr-event" && typeof item.text === "string" && item.text.length > MAX_TOOL_OUTPUT) { item.text = `${item.text.slice(0, MAX_TOOL_OUTPUT)}…`; item.clipped = true; }
     // a team message (Stage 3.3g) the same way: the sender's tool call and the target's session hold all of it
     else if (item.type === "team-message" && typeof item.text === "string" && item.text.length > MAX_TOOL_OUTPUT) { item.text = `${item.text.slice(0, MAX_TOOL_OUTPUT)}…`; item.clipped = true; }
+    // a parent's message in a subagent (Stage 4.7n) the same way: the parent's tool call holds all of it
+    else if (item.type === "subagent-message" && typeof item.text === "string" && item.text.length > MAX_TOOL_OUTPUT) { item.text = `${item.text.slice(0, MAX_TOOL_OUTPUT)}…`; item.clipped = true; }
     else if (item.type === "note" && typeof item.handoff === "string" && item.handoff.length > 4000) item.handoff = `${item.handoff.slice(0, 4000)}…`;
     else if (item.type === "note" && typeof item.summary === "string" && item.summary.length > MAX_SUMMARY_SHOWN) item.summary = `${item.summary.slice(0, MAX_SUMMARY_SHOWN)}…`;
     // up to 10 queued messages of up to 200 KB each would otherwise go out in full on every state change

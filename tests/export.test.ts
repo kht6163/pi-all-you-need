@@ -79,6 +79,12 @@ describe("src/export.ts", () => {
     expect(md.endsWith("\n")).toBe(true);
   });
 
+  test("transcriptMarkdown: a parent agent's message in a subagent (Stage 4.7n) is its own section, not the user's", () => {
+    const md = transcriptMarkdown({ title: "t", cwd: "/w", exportedAt: new Date(0), items: [{ type: "subagent-message", fromId: "4", text: "check a.txt" }] } as any);
+    expect(md).toContain("**Message from the parent session** _(session 4)_\n\n```\ncheck a.txt\n```");
+    expect(md).not.toContain("**You**");
+  });
+
   test("exportFileName: unsafe characters replaced, trimmed, capped; an ASCII form for the header; a fallback", () => {
     expect(exportFileName('a/b: "c"?', "7")).toBe("a-b- -c.md");
     expect(exportFileName("  ..  ", "7")).toBe("session-7.md");

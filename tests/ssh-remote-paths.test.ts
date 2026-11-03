@@ -13,6 +13,10 @@ import type { Located, PathKind, ProjectBackend } from "../src/backend.ts";
 import { listFiles } from "../src/files.ts";
 import { POSIX_PATHS, WIN32_PATHS } from "../src/path-flavor.ts";
 import { createRemoteFiles, sshHostSection } from "../src/ssh/remote-files.ts";
+import type { CommandSet } from "../src/prompts.ts";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { tmpHome } from "./helpers/env.ts";
 import type { SshPlatform } from "../src/ssh/types.ts";
 import { listTree } from "../src/tree.ts";
 import { Uploads } from "../src/upload.ts";
@@ -138,8 +142,9 @@ describe("the ssh_host section (§7.6)", () => {
 });
 
 describe("the remote prompt files (§7.5)", () => {
+  const LOCAL = tmpHome("piayn-remote-local-");
   /** A host's helper for scanContext / readCapped / scanCommands over an in-memory tree; `down` fails every call. */
-  function fakeHost() {
+  function fakeHost(global: CommandSet = { templates: [], skills: [] }) {
     const files = new Map<string, { text: string; mtimeMs: number }>();
     const state = { down: false, reads: 0 };
     const ans = (value: unknown) => ({ ok: true, value });
@@ -161,7 +166,7 @@ describe("the remote prompt files (§7.5)", () => {
       openReader: async () => ({ ok: false, error: { code: "not_supported" } }),
     } as any;
     const logs: string[] = [];
-    const rf = createRemoteFiles({ fs: () => fs, flavor: () => "posix", global: () => ({ templates: [], skills: [] }), log: (l) => logs.push(l), hostName: () => "devbox" });
+    const rf = createRemoteFiles({ fs: () => fs, flavor: () => "posix", global: () => global, log: (l) => logs.push(l), hostName: () => "devbox" });
     return { files, state, rf, logs };
   }
 
@@ -198,5 +203,32 @@ describe("the remote prompt files (§7.5)", () => {
     expect(await h.rf.skillsSection("/r", "/r")).toContain("<location>/r/.pi/skills/s1/SKILL.md</location>");
     h.state.down = true;
     expect((await h.rf.commands("/r", "/r")).skills.map((x) => x.name)).toEqual(["s1"]);
+  });
+
+  // (Stage 4.7n, D226; pi-pocket (MIT) ff123131 kept this machine's AGENTS.md and skills out of a remote session's
+  // prompt; piayn already read them on the host since 3.9e2, this pins it)
+  test("this machine's files never reach a remote prompt: not the local folder of the same path, not the global skills", async () => {
+    const local = LOCAL;
+    writeFileSync(join(local, "AGENTS.md"), "LOCAL rules\n");
+    mkdirSync(join(local, ".pi", "skills", "loc"), { recursive: true });
+    writeFileSync(join(local, ".pi", "skills", "loc", "SKILL.md"), "---\nname: loc\ndescription: a local skill\n---\nLOCAL\n");
+    mkdirSync(join(local, ".pi", "prompts"), { recursive: true });
+    writeFileSync(join(local, ".pi", "prompts", "loct.md"), "LOCAL template\n");
+    const g: CommandSet = {
+      templates: [{ name: "gt", description: "global template", content: "G", path: "/piayn-home/prompts/gt.md", source: "global" }],
+      skills: [{ name: "gs", description: "a global skill", path: "/piayn-home/skills/gs/SKILL.md", baseDir: "/piayn-home/skills/gs", body: "G", source: "global" }],
+    };
+    const h = fakeHost(g);
+    // the host has nothing at that path: no section, though this machine's folder of the same path has files
+    expect(await h.rf.context(local, local)).toBeUndefined();
+    expect(await h.rf.skillsSection(local, local)).toBeUndefined();
+    const set = await h.rf.commands(local, local);
+    // the server's own ones stay slash commands (/gt, /skill:gs: their text is sent), never listed in the prompt
+    expect([set.templates.map((x) => x.name), set.skills.map((x) => x.name)]).toEqual([["gt"], ["gs"]]);
+    // the host's file: only it
+    h.files.set(`${local}/AGENTS.md`, { text: "HOST rules\n", mtimeMs: 1 });
+    h.files.set(`${local}/.pi/skills/hs/SKILL.md`, { text: "---\nname: hs\ndescription: a host skill\n---\nH\n", mtimeMs: 1 });
+    const ctx = (await h.rf.context(local, local))!, sk = (await h.rf.skillsSection(local, local))!;
+    expect([ctx.includes("HOST rules"), ctx.includes("LOCAL"), sk.includes("a host skill"), sk.includes("local skill"), sk.includes("global skill")]).toEqual([true, false, true, false, false]);
   });
 });

@@ -109,6 +109,11 @@ function teamMessageMarkdown(item: any): string {
   return [`**Team message from ${from}**${item.fromId ? ` _(session ${String(item.fromId)})_` : ""}`, "", fence(String(item.text ?? ""))].join("\n");
 }
 
+/** The parent agent's message in a subagent (Stage 4.7n, item type "subagent-message"): from whom, then the message. */
+function subagentMessageMarkdown(item: any): string {
+  return [`**Message from the parent session**${item.fromId ? ` _(session ${String(item.fromId)})_` : ""}`, "", fence(String(item.text ?? ""))].join("\n");
+}
+
 export function transcriptMarkdown(input: ExportInput): string {
   const when = input.exportedAt.toISOString().slice(0, 16).replace("T", " ");
   const sections: string[] = [
@@ -130,6 +135,7 @@ export function transcriptMarkdown(input: ExportInput): string {
     else if (item?.type === "shell") sections.push(shellMarkdown(item));
     else if (item?.type === "subagent-report") sections.push(reportMarkdown(item));
     else if (item?.type === "team-message") sections.push(teamMessageMarkdown(item));
+    else if (item?.type === "subagent-message") sections.push(subagentMessageMarkdown(item));
     else if (item?.type === "note") {
       // notes about the answer (an error, a cut-off) stay under its heading
       sections.push(noteMarkdown(item));

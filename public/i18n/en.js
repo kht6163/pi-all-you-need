@@ -3053,6 +3053,10 @@
     "sa.reportStatus.failed": "failed",
     "sa.reportStatus.stopped": "stopped",
     "sa.reportCut": "Only the start is shown; the subagents' sessions have the rest",
+    // Stage 4.7n (D226): the parent agent's message in a subagent's own session (app.d/subagents.js)
+    "sa.fromParent": "From the parent session",
+    "sa.fromParentTitle": "Open the session this subagent works for",
+    "sa.msgCut": "Only the start is shown; Export has the whole message",
     "sa.chip": "{count, plural, one {# subagent} other {# subagents}}",
     "sa.chipWorking": "{working} of {count} working",
     "sa.chipTitle": "This session's subagents",
