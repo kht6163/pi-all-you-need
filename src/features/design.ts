@@ -53,6 +53,11 @@
  * - PUT  /design/system {base, edits?: [{mode, path, value}], ops?: [{op: "add", path, type, value} | {op: "remove",
  *   path} | {op: "rename", path, to}] (0–50; edits and ops 1–200 together)} (64 KB; Stage 4.5d, D211; ops Stage 4.6c,
  *   D214) -> {system, base, raw, saved: [<file>]}: see the route.
+ * - POST /design/system/resync {} (Stage 4.7t, D232) -> {system: null} | {plan, base, read: {files, figs: [{path, line?,
+ *   error?}]}}: the design tool's scan (src/design/scan.ts: stylesheets and Figma files, read through the session's
+ *   backend confined by real path) laid over the system (src/design/resync.ts planResync); nothing is written: the
+ *   System view saves plan.ops / plan.edits with PUT …/design/system {base}. 409 design_off, 409 session_busy while
+ *   another resync of the session runs.
  * Nothing here imports src/server.ts.
  */
 import { randomBytes } from "node:crypto";
@@ -67,11 +72,13 @@ import { applyLabelEdits, LABEL_MAX, type LabelEdit } from "../design/archify-ed
 import { applyTextEdits, type TextEdit } from "../design/html-edit.ts";
 import { DesignError, readInside, sha256Of, type CandidateFile, type Design, type DesignStore, type VersionRead } from "../design/store.ts";
 import { loadSystem, SYSTEM_DIR, type SystemFs } from "../design/system.ts";
+import { planResync } from "../design/resync.ts";
+import { scanStyles, type ScanFs } from "../design/scan.ts";
 import { applySystemEdits, applySystemOps, hasToken, memoryFs, newErrors, readSystemState, sameBase, SystemEditError, systemEditsOf, tokensReferring, type SystemState } from "../design/system-edit.ts";
 import { checkTarget } from "../design/target.ts";
 import { containsKnownSecret, containsKnownSecretDeep, maskAll, maskDeep } from "../mask.ts";
 import { pathsOf } from "../path-flavor.ts";
-import { sniffImage } from "../upload.ts";
+import { b64Bytes, sniffImage } from "../upload.ts";
 import { htmlFileText, ViewError, type ViewTarget } from "../view.ts";
 import type { ArchifyJail } from "./archify.ts";
 import { registerExtension, type ExtensionSettings } from "./extensions.ts";
@@ -81,7 +88,7 @@ import type { RegisterStateFn } from "./state.ts";
 registerExtension(DESIGN_EXTENSION, { order: 51, default: false });
 
 /** The trailing segments the design verb takes (Stage 4.0a; 4.0e: check, check/<w>x<h>, <did>/check). */
-export const DESIGN_SUB = /^(?:open|system|[ha]-[a-z0-9][a-z0-9._-]{0,99}\/v\/[1-9]\d{0,5}\/(?:page|source|check(?:\/(?:390x844|820x1180|1280x800))?)|h-[a-z0-9][a-z0-9._-]{0,99}\/check|[ha]-[a-z0-9][a-z0-9._-]{0,99}\/(?:comments(?:\/[1-9]\d{0,8})?|restore|edit))$/;
+export const DESIGN_SUB = /^(?:open|system(?:\/resync)?|[ha]-[a-z0-9][a-z0-9._-]{0,99}\/v\/[1-9]\d{0,5}\/(?:page|source|check(?:\/(?:390x844|820x1180|1280x800))?)|h-[a-z0-9][a-z0-9._-]{0,99}\/check|[ha]-[a-z0-9][a-z0-9._-]{0,99}\/(?:comments(?:\/[1-9]\d{0,8})?|restore|edit))$/;
 
 export type DesignRouteDeps = {
   sessionRoute: SessionRouteFn; json: Json; log: Log; codedError: CodedError;
@@ -118,6 +125,39 @@ export function targetSystemFs(t: ViewTarget): SystemFs {
       if (!p) return undefined;
       const r: any = await t.sb.fs.call("listDir", [p]).catch(() => undefined);
       return r?.ok && Array.isArray(r.value) ? r.value.filter((e: any) => e?.kind === "file").map((e: any) => String(e?.name ?? "")) : undefined;
+    },
+  };
+}
+
+/**
+ * The session's folder for the scan (Stage 4.7t; src/design/scan.ts ScanFs: paths relative to it, from the names it
+ * lists) through its backend, each path confined to the project by real path (locate().safe, as targetSystemFs): text
+ * and bytes by the helper's whole-file reads (at most 10 MiB, FIFOs and devices refused on the descriptor).
+ */
+export function targetScanFs(t: ViewTarget): ScanFs {
+  const at = async (rel: string): Promise<string | undefined> => {
+    const loc = await t.sb.locate(t.cwd ? { cwd: t.cwd } : undefined);
+    const P = t.sb.path ?? { join: (...a: string[]) => a.join("/") };
+    try { return await loc.safe(rel ? P.join(loc.cwdReal, ...rel.split("/")) : loc.cwdReal); } catch { return undefined; }
+  };
+  return {
+    async list(dir) {
+      const p = await at(dir).catch(() => undefined);
+      if (!p) return undefined;
+      const r: any = await t.sb.fs.call("listDir", [p]).catch(() => undefined);
+      return r?.ok && Array.isArray(r.value) ? r.value.map((e: any) => ({ name: String(e?.name ?? ""), kind: String(e?.kind ?? ""), ...(typeof e?.size === "number" ? { size: e.size } : {}) })) : undefined;
+    },
+    async read(path) {
+      const p = await at(path).catch(() => undefined);
+      if (!p) return undefined;
+      const r: any = await t.sb.fs.call("readTextFile", [p]).catch(() => undefined);
+      return r?.ok && typeof r.value === "string" ? r.value : undefined;
+    },
+    async readBytes(path) {
+      const p = await at(path).catch(() => undefined);
+      if (!p) return undefined;
+      const r: any = await t.sb.fs.call("readBinaryFile", [p]).catch(() => undefined);
+      return r?.ok ? b64Bytes(r.value) : undefined;
     },
   };
 }
@@ -275,6 +315,22 @@ export function registerDesignRoutes(deps: DesignRouteDeps): void {
   // under its new name are not new); the changed files written atomically through the session's backend (systemTargets,
   // writeSystemFile), each checked once more to hold what was read. Answers the new state, as GET does.
   const systemSaving = new Set<string>();
+  // (Stage 4.7t, D232) a resync's plan: the scan of the session's folder laid over its system; one per session at a time
+  const resyncing = new Set<string>();
+  const resyncSystem = async (conv: any, id: string): Promise<Response> => {
+    const cid = String(conv.id);
+    if (resyncing.has(cid)) return json(409, { error: "a resync of this session is running", code: "session_busy" });
+    resyncing.add(cid);
+    try {
+      const t = await deps.viewTarget(conv);
+      const state = await readSystemState(targetSystemFs(t));
+      if (!state.system) return json(200, { system: null });
+      const r = await scanStyles(targetScanFs(t));
+      const plan = await planResync(state.system, r.draft);
+      log(`session ${id} design system resync: ${r.read.files.length} style files, ${r.figs.length} Figma files, ${plan.added.length + plan.more} to add, ${plan.differ.length} differ`);
+      return json(200, maskDeep({ plan, base: state.base, read: { files: r.read.files.length, figs: r.figs.map((f) => ({ path: f.path, ...(f.line ? { line: f.line } : {}), ...(f.error ? { error: f.error } : {}) })) } }));
+    } finally { resyncing.delete(cid); }
+  };
   const saveSystem = async (conv: any, id: string, body: unknown): Promise<Response> => {
     const { base, edits, ops } = systemEditsOf(body);
     if (containsKnownSecretDeep([edits, ops])) return json(422, { error: "an edit holds a known secret", code: "secret_in_file" });
@@ -377,6 +433,13 @@ export function registerDesignRoutes(deps: DesignRouteDeps): void {
         const { body, error } = await smallJson(65536);
         if (error) return error;
         return await saveSystem(conv, id, body);
+      }
+      if (sub === "system/resync") {
+        if (req.method !== "POST") return;
+        if (!on()) return json(409, { error: "design mode is turned off in Settings > Extensions", code: "design_off" });
+        const { error } = await smallJson(1024);
+        if (error) return error;
+        return await resyncSystem(conv, id);
       }
       if (sub === "open") {
         if (req.method !== "POST") return;

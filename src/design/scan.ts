@@ -25,11 +25,25 @@
 // names (color.text, color.bg, color.border, color.c1…, font.sans/serif/mono, font.weight-700, font.size-1…, space.1…,
 // radius.1…, shadow.1…, motion.duration-1…). The draft is then loaded by system.ts's loadSystem from memory and every
 // token it reports an error for is left out (counted), so what the answer offers passes action system.
+//
+// Figma files (Stage 4.7t, D232; after pi-pocket (MIT) #212 1b91a7ba): the walk also finds *.fig (at most FIG_COUNT,
+// nearest first, each at most FIG_LIMITS.file bytes), read as bytes through the same env (ScanFs.readBytes) and decoded
+// here by src/design/fig.ts (bounded, nothing run) into tokens by src/design/scan-fig.ts: variables (collections, modes,
+// aliases) and text / effect / paint styles, with their own paths (color.brand.primary: deeper than a variable's two
+// segments). A Figma file is the design itself: its tokens come first (their names win over a stylesheet's), and with
+// any of them no literal is suggested. A file that cannot be read is a note, never an error of the scan.
+import { decodeFig, FigError, FIG_LIMITS } from "./fig.ts";
+import { figTokens, type FigTokens } from "./scan-fig.ts";
 import { loadSystem, SEGMENT, SYSTEM_DIR, tokenCss, MODE, MAX_MODES, type TokenType } from "./system.ts";
 
 export type ScanEntry = { name: string; kind: string; size?: number };
-/** The session's folder: `list(dir)` its entries ("" the folder itself), `read(path)` a text file (paths relative). */
-export type ScanFs = { list(dir: string): Promise<ScanEntry[] | undefined>; read(path: string): Promise<string | undefined> };
+/**
+ * The session's folder: `list(dir)` its entries ("" the folder itself), `read(path)` a text file, `readBytes(path)` a
+ * file's bytes (a .fig; absent: .fig files are noted, not read); paths relative.
+ */
+export type ScanFs = { list(dir: string): Promise<ScanEntry[] | undefined>; read(path: string): Promise<string | undefined>; readBytes?(path: string): Promise<Uint8Array | undefined> };
+/** Figma files read in one scan at most (each is decoded: only a few). */
+export const FIG_COUNT = 4;
 
 export const SCAN_LIMITS = { files: 200, fileBytes: 512 * 1024, totalBytes: 4 * 1024 * 1024, depth: 8, dirs: 1000, ms: 20_000, out: 24 * 1024 };
 export type ScanLimits = typeof SCAN_LIMITS;
@@ -48,7 +62,11 @@ const okName = (n: string) => !!n && n !== "." && n !== ".." && !/[\\/\0\n\r]/.t
 // ---- reading -------------------------------------------------------------------------------------------------------------
 
 export type StyleFile = { path: string; text: string };
-export type ReadResult = { files: StyleFile[]; bytes: number; configs: string[]; capped: string[]; tooBig: number; failed: number };
+export type ReadResult = {
+  files: StyleFile[]; bytes: number; configs: string[]; capped: string[]; tooBig: number; failed: number;
+  /** The .fig files found (nearest first, at most FIG_COUNT; read by scanStyles), and how many more there were. */
+  figs: { path: string; size?: number }[]; figsOver: number;
+};
 
 /** The style sources of the folder (see the head comment), within `limits`; what was capped is named in `capped`. */
 export async function readStyles(fs: ScanFs, limits: ScanLimits = SCAN_LIMITS): Promise<ReadResult> {
@@ -56,6 +74,8 @@ export async function readStyles(fs: ScanFs, limits: ScanLimits = SCAN_LIMITS): 
   const capped = new Set<string>();
   const found: { path: string; size?: number; markup: boolean }[] = [];
   const configs: string[] = [];
+  const figs: { path: string; size?: number }[] = [];
+  let figsOver = 0;
   const queue: { dir: string; depth: number }[] = [{ dir: "", depth: 0 }];
   for (let i = 0; i < queue.length; i++) {
     if (i >= limits.dirs) { capped.add(`folders (at most ${limits.dirs})`); break; }
@@ -72,6 +92,7 @@ export async function readStyles(fs: ScanFs, limits: ScanLimits = SCAN_LIMITS): 
         queue.push({ dir: path, depth: depth + 1 });
       } else if (e.kind === "file") {
         if (TAILWIND_CONFIG.test(e.name)) configs.push(path);
+        else if (/\.fig$/i.test(e.name)) { if (figs.length < FIG_COUNT) figs.push({ path, ...(typeof e.size === "number" ? { size: e.size } : {}) }); else figsOver++; }
         else if (STYLE_EXT.test(e.name) && !/\.min\.css$/i.test(e.name)) found.push({ path, ...(typeof e.size === "number" ? { size: e.size } : {}), markup: false });
         else if (MARKUP_EXT.test(e.name)) found.push({ path, ...(typeof e.size === "number" ? { size: e.size } : {}), markup: true });
       }
@@ -93,7 +114,7 @@ export async function readStyles(fs: ScanFs, limits: ScanLimits = SCAN_LIMITS): 
     bytes += text.length;
     files.push({ path: f.path, text });
   }
-  return { files, bytes, configs, capped: [...capped], tooBig, failed };
+  return { files, bytes, configs, capped: [...capped], tooBig, failed, figs, figsOver };
 }
 
 // ---- parsing -------------------------------------------------------------------------------------------------------------
@@ -396,6 +417,8 @@ export type Draft = {
   files: Record<string, string>;
   modes: string[];
   fromVars: number; suggested: number;
+  /** Tokens from Figma files (Stage 4.7t). */
+  fromFig: number;
   dropped: { count: number; first: string[] };
   /** Tokens left out to keep the answer within its size. */
   cut: number;
@@ -404,28 +427,45 @@ export type Draft = {
 const REF_CSS = /^var\(\s*--([A-Za-z0-9_-]+)\s*\)$/;
 const REF_PRE = /^[$@]([A-Za-z_][\w-]*)$/;
 
-/** The draft from the facts (see the head comment). */
-export async function inferDraft(facts: Facts, outMax = SCAN_LIMITS.out): Promise<Draft> {
+/** The draft from the facts and the Figma files' tokens (see the head comment). */
+export async function inferDraft(facts: Facts, outMax = SCAN_LIMITS.out, figs: readonly FigTokens[] = []): Promise<Draft> {
   const dropped = { count: 0, first: [] as string[] };
   const drop = (what: string) => { dropped.count++; if (dropped.first.length < 6) dropped.first.push(clip(what, 90)); };
   const tokens: DraftToken[] = [];
   const byKey = new Map<string, DraftToken>(); // `${kind}:${name}` → token
   const taken = new Set<string>(); // the cssVar names (path joined by "-")
-  const groups = new Set<string>(), leaves = new Set<string>();
+  const groups = new Set<string>(), leaves = new Set<string>(); // dotted: every group (each prefix of a token) and token
+  const leafAbove = (path: string[]) => { for (let i = 1; i < path.length; i++) { const p = path.slice(0, i).join("."); if (leaves.has(p)) return p; } return undefined; };
   const claim = (path: string[]) => {
-    const flat = path.join("-");
-    if (taken.has(flat)) return false;
-    if (path.length === 1 ? groups.has(path[0]!) : leaves.has(path[0]!)) return false;
+    const flat = path.join("-"), dotted = path.join(".");
+    if (taken.has(flat) || groups.has(dotted) || leafAbove(path)) return false;
     taken.add(flat);
-    (path.length === 1 ? leaves : groups).add(path[0]!);
+    leaves.add(dotted);
+    for (let i = 1; i < path.length; i++) groups.add(path.slice(0, i).join("."));
     return true;
   };
   const clash = (path: string[]) => taken.has(path.join("-")) ? "the name is taken"
-    : `clashes with ${path.length === 1 ? `the group ${path[0]}` : `the token ${path[0]}`} (a token cannot also be a group)`;
+    : groups.has(path.join(".")) ? `clashes with the group ${path.join(".")} (a token cannot also be a group)`
+    : `clashes with the token ${leafAbove(path)} (a token cannot also be a group)`;
+  const modeCount = new Map<string, number>();
+  // (Stage 4.7t) the Figma files' tokens first: the design's own names
+  for (const f of figs) for (const t of f.tokens) {
+    const shown = `${t.path.join(".")} (${clip(t.from, 60)})`;
+    if (!t.path.length || t.path.length > 13 || !t.path.every((s) => SEGMENT.test(s))) { drop(`${shown}: a name the system does not take`); continue; }
+    if (!claim(t.path)) { drop(`${shown}: ${clash(t.path)}`); continue; }
+    const modes: Record<string, unknown> = { default: t.modes.default };
+    for (const [m, v] of Object.entries(t.modes)) {
+      if (m === "default") continue;
+      if (!MODE.test(m)) { drop(`${t.path.join(".")} in mode ${clip(m, 30)}: not a mode name`); continue; }
+      modes[m] = v;
+      modeCount.set(m, (modeCount.get(m) ?? 0) + 1);
+    }
+    tokens.push({ path: t.path, type: t.type, from: t.from, modes });
+  }
+  const fromFig = tokens.length;
   // custom properties first, then SCSS / Less variables whose name is not taken
   const vars = [...facts.vars.values()].sort((a, b) => (a.kind === "css" ? 0 : 1) - (b.kind === "css" ? 0 : 1));
   const aliases: { v: VarFact; path: string[]; to: string }[] = [];
-  const modeCount = new Map<string, number>();
   for (const v of vars) {
     const shown = `${v.kind === "css" ? "--" : v.kind === "scss" ? "$" : "@"}${v.name}`;
     const d = v.values.default;
@@ -477,9 +517,9 @@ export async function inferDraft(facts: Facts, outMax = SCAN_LIMITS.out): Promis
   }
   const fromVars = tokens.length;
 
-  // few variables: the most used literals as suggestions
+  // few variables: the most used literals as suggestions (not with a Figma file's tokens: they are the design)
   let suggested = 0;
-  if (fromVars < FEW) {
+  if (fromVars - fromFig < FEW && !fromFig) {
     // a value some token already has is not suggested again
     const sig = (type: TokenType, value: unknown) => { const css = tokenCss(type, value) ?? ""; return `${type}:${type === "color" ? normColor(css) : css.toLowerCase()}`; };
     const known = new Set(tokens.map((t) => sig(t.type, t.modes.default)));
@@ -542,28 +582,34 @@ export async function inferDraft(facts: Facts, outMax = SCAN_LIMITS.out): Promis
     if (bad.size) { cut += bad.size; kept = kept.filter((t) => !bad.has(t.path.join("."))); files = render(kept, modes); }
   }
   const usedModes = modes.filter((m) => m === "default" || files[`tokens.${m}.json`]);
-  return { tokens: kept, files, modes: usedModes, fromVars: kept.filter((t) => tokens.indexOf(t) < fromVars).length, suggested: kept.filter((t) => tokens.indexOf(t) >= fromVars).length, dropped, cut };
+  const idx = (t: DraftToken) => tokens.indexOf(t);
+  return {
+    tokens: kept, files, modes: usedModes, fromFig: kept.filter((t) => idx(t) < fromFig).length,
+    fromVars: kept.filter((t) => idx(t) >= fromFig && idx(t) < fromVars).length, suggested: kept.filter((t) => idx(t) >= fromVars).length, dropped, cut,
+  };
 }
 
-/** The draft's files: groups over several lines, one token per line. */
+type Tree = Map<string, Tree | string>;
+/** The draft's files: groups over several lines (each level indented two more), one token per line. */
 function render(tokens: readonly DraftToken[], modes: readonly string[]): Record<string, string> {
   const files: Record<string, string> = {};
   for (const mode of modes) {
     const list = tokens.filter((t) => mode === "default" || t.modes[mode] !== undefined);
     if (!list.length) continue;
-    const tree = new Map<string, Map<string, string> | string>();
+    const tree: Tree = new Map();
     for (const t of list) {
       const tok = JSON.stringify(mode === "default" ? { $type: t.type, $value: t.modes.default } : { $value: t.modes[mode] });
-      if (t.path.length === 1) tree.set(t.path[0]!, tok);
-      else {
-        let g = tree.get(t.path[0]!);
-        if (typeof g !== "object") { g = new Map(); tree.set(t.path[0]!, g); }
-        g.set(t.path[1]!, tok);
+      let at = tree;
+      for (const seg of t.path.slice(0, -1)) {
+        let g = at.get(seg);
+        if (typeof g !== "object") { g = new Map(); at.set(seg, g); }
+        at = g;
       }
+      at.set(t.path.at(-1)!, tok);
     }
-    const lines = [...tree].map(([k, v]) => typeof v === "string" ? `  ${JSON.stringify(k)}: ${v}`
-      : `  ${JSON.stringify(k)}: {\n${[...v].map(([k2, t]) => `    ${JSON.stringify(k2)}: ${t}`).join(",\n")}\n  }`);
-    files[mode === "default" ? "tokens.json" : `tokens.${mode}.json`] = `{\n${lines.join(",\n")}\n}\n`;
+    const write = (t: Tree, pad: string): string => [...t].map(([k, v]) => typeof v === "string" ? `${pad}${JSON.stringify(k)}: ${v}`
+      : `${pad}${JSON.stringify(k)}: {\n${write(v, `${pad}  `)}\n${pad}}`).join(",\n");
+    files[mode === "default" ? "tokens.json" : `tokens.${mode}.json`] = `{\n${write(tree, "  ")}\n}\n`;
   }
   return files;
 }
@@ -578,12 +624,34 @@ async function problems(files: Record<string, string>): Promise<Map<string, stri
 
 // ---- the answer ----------------------------------------------------------------------------------------------------------
 
-export type ScanResult = { read: ReadResult; facts: Facts; draft: Draft };
+/** A Figma file the scan found: its line for the answer, or why it could not be read. */
+export type FigRead = { path: string; line?: string; error?: string; tokens: number };
+export type ScanResult = { read: ReadResult; facts: Facts; draft: Draft; figs: FigRead[] };
+
+/** The .fig files of `read` through `fs.readBytes`, decoded (src/design/fig.ts; one at a time, each bounded). */
+export async function readFigs(fs: ScanFs, read: ReadResult, limits = FIG_LIMITS): Promise<{ figs: FigRead[]; tokens: FigTokens[] }> {
+  const figs: FigRead[] = [], tokens: FigTokens[] = [];
+  for (const f of read.figs) {
+    if (f.size !== undefined && f.size > limits.file) { figs.push({ path: f.path, error: `it is ${f.size} bytes, more than the ${limits.file} the scan reads`, tokens: 0 }); continue; }
+    if (!fs.readBytes) { figs.push({ path: f.path, error: "not read here", tokens: 0 }); continue; }
+    const bytes = await fs.readBytes(f.path).catch(() => undefined);
+    if (!bytes) { figs.push({ path: f.path, error: "it could not be read", tokens: 0 }); continue; }
+    try {
+      const t = figTokens(decodeFig(bytes, limits), f.path);
+      tokens.push(t);
+      figs.push({ path: f.path, line: t.line, tokens: t.tokens.length });
+    } catch (e: any) {
+      figs.push({ path: f.path, error: e instanceof FigError ? e.message : clip(String(e?.message ?? e).replace(/\s+/g, " "), 160), tokens: 0 });
+    }
+  }
+  return { figs, tokens };
+}
 
 export async function scanStyles(fs: ScanFs, limits: ScanLimits = SCAN_LIMITS): Promise<ScanResult> {
   const read = await readStyles(fs, limits);
   const facts = collect(read.files);
-  return { read, facts, draft: await inferDraft(facts, limits.out) };
+  const { figs, tokens } = await readFigs(fs, read);
+  return { read, facts, figs, draft: await inferDraft(facts, limits.out, tokens) };
 }
 
 const top = (m: Map<string, Use>, n: number) => [...m.values()].sort((a, b) => b.count - a.count || (a.value < b.value ? -1 : 1)).slice(0, n);
@@ -601,8 +669,10 @@ export function scanSummary(r: ScanResult, existing = false): string {
   const lines = [`Design system draft from the project's styles (a static read of the files; nothing was written).`];
   if (existing) lines.push(`Note: ${SYSTEM_DIR}/tokens.json already exists; this draft is for comparison. Do not replace it without the user's word.`);
   lines.push(`Read: ${read.files.length} files${kinds.size ? ` (${[...kinds].map(([k, n]) => `${n} .${k}`).join(", ")})` : ""}, ${kb(read.bytes)}.${read.capped.length ? ` Capped: ${read.capped.join(", ")} — the rest was not read.` : ""}${read.tooBig ? ` ${read.tooBig} larger than ${SCAN_LIMITS.fileBytes / 1024} KiB skipped.` : ""}${read.failed ? ` ${read.failed} could not be read.` : ""}`);
+  for (const f of r.figs ?? []) lines.push(f.line ?? `Figma: ${f.path} could not be read: ${f.error}.`);
+  if (read.figsOver) lines.push(`Figma: ${read.figsOver} more .fig files not read (at most ${FIG_COUNT}, nearest first).`);
   if (read.configs.length) lines.push(`Tailwind config (not read: a JS config is not run): ${read.configs.slice(0, 5).join(", ")}. Its theme is in the draft only where a stylesheet declares it (Tailwind v4 @theme).`);
-  if (!read.files.length) { lines.push("No stylesheets (.css, .scss, .less) or <style> blocks (.html, .vue, .svelte) were found: there is nothing to draft from. Ask the user for the colors, type and spacing they want, or write the system from the design skill's references/design-system.md."); return lines.join("\n"); }
+  if (!read.files.length && !d.tokens.length) { lines.push("No stylesheets (.css, .scss, .less), <style> blocks (.html, .vue, .svelte) or Figma files with tokens (.fig) were found: there is nothing to draft from. Ask the user for the colors, type and spacing they want, or write the system from the design skill's references/design-system.md."); return lines.join("\n"); }
   const vd = f.varDecls;
   const modeDecls = Object.entries(vd.modes).map(([m, n]) => `${m} ${n}`).join(", ");
   lines.push(`Found: ${f.vars.size} variables (${vd.global} global declarations, ${vd.scoped} under other selectors, not taken${modeDecls ? `; in modes: ${modeDecls}` : ""}); literal values: ${f.colors.size} colors, ${f.fonts.size} font families, ${f.weights.size} weights, ${f.fontSizes.size} font sizes, ${f.spaces.size} spacings, ${f.radii.size} radii, ${f.shadows.size} shadows, ${f.durations.size} durations${f.modeColors ? ` (and ${f.modeColors} colors in other modes)` : ""}.`);
@@ -611,7 +681,7 @@ export function scanSummary(r: ScanResult, existing = false): string {
   const fs = top(f.fonts, 3);
   if (fs.length) lines.push(`Fonts: ${fs.map(useText).join("; ")}.`);
   const total = d.tokens.length;
-  lines.push(`Draft: ${total} tokens (${d.fromVars} from variables${d.suggested ? `, ${d.suggested} suggested from the most used literal values` : ""}); modes: ${d.modes.join(", ")}.${d.dropped.count ? ` Left out: ${d.dropped.count} (values the system does not take, such as calc() or a gradient with var(), or references to them).` : ""}${d.cut ? ` Truncated: ${d.cut} more tokens left out to keep this answer short.` : ""}`);
+  lines.push(`Draft: ${total} tokens (${d.fromFig ? `${d.fromFig} from Figma, ` : ""}${d.fromVars} from variables${d.suggested ? `, ${d.suggested} suggested from the most used literal values` : ""}); modes: ${d.modes.join(", ")}.${d.dropped.count ? ` Left out: ${d.dropped.count} (values the system does not take, such as calc() or a gradient with var(), or references to them).` : ""}${d.cut ? ` Truncated: ${d.cut} more tokens left out to keep this answer short.` : ""}`);
   if (d.dropped.first.length) lines.push(...d.dropped.first.map((x) => `- left out: ${x}`));
   if (!total) { lines.push("Nothing in the styles makes a token. Ask the user for the colors, type and spacing they want."); return lines.join("\n"); }
   for (const [name, text] of Object.entries(d.files)) lines.push(`${SYSTEM_DIR}/${name}:`, "```json", text.trimEnd(), "```");

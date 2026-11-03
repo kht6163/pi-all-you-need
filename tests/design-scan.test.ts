@@ -182,7 +182,7 @@ describe("the answer", () => {
     expect(text).not.toContain("already exists");
     expect(scanSummary(r, true)).toContain("Note: .pi/design/tokens.json already exists");
     const none = scanSummary(await scanStyles(memFs({ "README.md": "" })));
-    expect(none).toContain("No stylesheets (.css, .scss, .less) or <style> blocks (.html, .vue, .svelte) were found");
+    expect(none).toContain("No stylesheets (.css, .scss, .less), <style> blocks (.html, .vue, .svelte) or Figma files with tokens (.fig) were found");
     expect(none).not.toContain("```");
   });
 

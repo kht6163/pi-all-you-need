@@ -32,6 +32,12 @@
 // adopted once and written only by dssPaint with lib.d designSystemSheet's text — each rule's selector from an integer
 // (data-dss-i), its one property fixed by the sample's kind, its value a token's value resolved and checked again
 // (designCssValueOk). Every token's text reaches the DOM as textContent (el(), uiSeg, uiInput, mcpSelect), never as markup.
+// Stage 4.7t (D232): Resync (with the switch on, not while editing) asks the server for a new scan of the project laid
+// over the system (POST …/design/system/resync: stylesheets and Figma .fig files; src/design/resync.ts) and shows it in
+// a panel under the head: what it would add, the values that differ (the system's kept), the tokens the code does not
+// define (kept), what cannot be added, the modes the system lacks, what it read. Add saves the plan's batch through the
+// edit route (PUT …/design/system {base, ops, edits}: the same checks as a person's edit), then resyncs again (the next
+// batch, or nothing to add). The panel lives in the session's canvas memory (m.sysResync); every name and value is text.
 // No registrations of its own: design.js's (state 181, relocalize 281, …) redraw the canvas, and dsnRender calls dssView.
 const { DESIGN_SYSTEM_ROW, designSystemGroups, designSystemModes, designSystemMode, designTokenValue, designSystemSheet, designContrastBadge, designIssueText, designSystemOption } = window.PiaynLib;
 const { DESIGN_EDIT_WEIGHTS, designEditKey, designEditText, designEditValue, designEditValueOf, designEditPut, designEditUndo, designEditRevert, designEditList, designEditPreview, designEditRebase, designColorHex, designResolve } = window.PiaynLib;
@@ -152,8 +158,10 @@ function dssView(sys, m) {
   title.append(el("h2", "", t("design.sys.title")), el("span", "dss-sub", t("design.sys.sub", { count: from.tokens.length, modes: modes.length })));
   head.append(title);
   if (modes.length > 1) head.append(uiSeg("dss-mode", t("design.sys.mode"), modes.map((k) => [k, dssModeName(k)]), mode, (k) => { m.sysMode = k; if (m.sysEdit) m.sysEdit.open = null; dsnRender(); }));
-  if (!ed && dssCanEdit()) head.append(dsnBtn("btn btn-sm btn-outline dse-start", "pencil", t("design.sys.edit.start"), "dse-edit"));
+  if (!ed && dssCanEdit()) head.append(dsnBtn("btn btn-sm btn-outline dse-start", "pencil", t("design.sys.edit.start"), "dse-edit"), dsnBtn("btn btn-sm btn-outline dss-resync-btn", "rotate-ccw", t("design.sys.resync.start"), "dss-resync", t("design.sys.resync.hint")));
   box.append(head);
+  if (ed || !dssCanEdit()) m.sysResync = null;
+  if (m.sysResync) box.append(dssResync(m.sysResync));
   const live = { mode, rows: [], toks: [], bar: null };
   if (ed) {
     live.bar = dssBar(ed, mode);
@@ -187,6 +195,110 @@ function dssView(sys, m) {
   box.addEventListener("click", dssClick);
   box.addEventListener("keydown", dssKey);
   return box;
+}
+/** (Stage 4.7t) The resync panel of `r` ({busy, saving, error, plan, read, base}): the counts, the lists, Add and Close. */
+function dssResync(r) {
+  const box = el("section", "dss-rs");
+  box.id = "dss-rs";
+  box.setAttribute("aria-label", t("design.sys.resync.title"));
+  box.setAttribute("aria-busy", r.busy || r.saving ? "true" : "false");
+  box.append(el("h3", "dss-h", t("design.sys.resync.title")));
+  if (r.busy) { box.append(el("p", "dsn-hint", t("design.sys.resync.reading"))); return box; }
+  if (r.error) box.append(el("p", "dse-add-err", r.error));
+  const p = r.plan;
+  if (p) {
+    const add = p.added.length + (p.more || 0);
+    box.append(el("p", "dss-rs-sum", t("design.sys.resync.summary", { add, differ: p.differ.length, missing: p.missing.length })));
+    const figs = r.read && Array.isArray(r.read.figs) ? r.read.figs : [];
+    box.append(el("p", "dsn-hint", t("design.sys.resync.read", { files: r.read ? Number(r.read.files) || 0 : 0, figs: figs.filter((f) => f && f.line).length })));
+    for (const f of figs) if (f && typeof f.path === "string") box.append(el("p", "dsn-hint dss-rs-fig", typeof f.line === "string" ? f.line : t("design.sys.resync.figError", { path: f.path, error: String(f.error || "") })));
+    const list = (title, items, cls) => {
+      if (!items.length) return;
+      const ul = el("ul", `dss-rs-list ${cls}`);
+      for (const x of items.slice(0, 40)) ul.append(el("li", "", x));
+      if (items.length > 40) ul.append(el("li", "dsn-hint", `… +${items.length - 40}`));
+      box.append(el("h4", "dss-rs-h", title), ul);
+    };
+    list(t("design.sys.resync.added"), p.added.map((a) => `${a.name} (${a.type}) ${a.css}`), "dss-rs-add");
+    list(t("design.sys.resync.differ"), p.differ.map((d) => t("design.sys.resync.differRow", { name: d.name, mode: d.mode === "default" ? "" : ` · ${d.mode}`, system: d.system, code: d.code })), "dss-rs-differ");
+    list(t("design.sys.resync.missing"), p.missing, "dss-rs-missing");
+    list(t("design.sys.resync.notAdded"), p.notAdded.map((x) => `${x.name}: ${x.why}`), "dss-rs-not");
+    if (p.modes.length) box.append(el("p", "dsn-hint", t("design.sys.resync.modes", { list: p.modes.join(", ") })));
+    if (p.more) box.append(el("p", "dsn-hint", t("design.sys.resync.more", { count: p.more })));
+    box.append(el("p", "dsn-hint", t("design.sys.resync.note")));
+  }
+  const acts = el("div", "dse-acts");
+  if (p && p.ops.length) { const b = dsnBtn("btn btn-sm btn-primary dss-resync-add", "plus", t("design.sys.resync.add", { count: p.ops.length }), "dss-resync-add"); b.disabled = !!r.saving; acts.append(b); }
+  const close = dsnBtn("btn btn-sm btn-ghost dss-resync-close", "", t("design.sys.resync.close"), "dss-resync-close");
+  close.disabled = !!r.saving;
+  acts.append(close);
+  box.append(acts);
+  return box;
+}
+/** A plan as the panel keeps it (shapes checked: lists of strings and objects), or null. */
+function dssPlanOf(j) {
+  const p = j && j.plan;
+  if (!p || typeof p !== "object") return null;
+  const arr = (x) => (Array.isArray(x) ? x : []);
+  const str = (x) => (typeof x === "string" ? x : String(x == null ? "" : x));
+  return {
+    added: arr(p.added).filter((a) => a && typeof a.name === "string").map((a) => ({ name: a.name, type: str(a.type), css: str(a.css) })),
+    differ: arr(p.differ).filter((d) => d && typeof d.name === "string").map((d) => ({ name: d.name, mode: str(d.mode), system: str(d.system), code: str(d.code) })),
+    missing: arr(p.missing).filter((x) => typeof x === "string"),
+    notAdded: arr(p.notAdded).filter((x) => x && typeof x.name === "string").map((x) => ({ name: x.name, why: str(x.why) })),
+    modes: arr(p.modes).filter((x) => typeof x === "string"),
+    ops: arr(p.ops).filter((o) => o && typeof o === "object"), edits: arr(p.edits).filter((e) => e && typeof e === "object"),
+    more: Number.isSafeInteger(p.more) && p.more > 0 ? p.more : 0,
+  };
+}
+/** Resync: the plan from the server (the panel says it is reading meanwhile); a folder without a system shows the way to one. */
+async function dssResyncRun(note) {
+  if (!dsn) return;
+  const sid = dsn.sid, m = dsnMemOf(sid);
+  const r = m.sysResync = { busy: true, saving: false, error: note || "", plan: null, read: null, base: null };
+  dsnRender();
+  let j = null;
+  try { j = await api(`${designListUrl(sid)}/system/resync`, { method: "POST", body: "{}" }); }
+  catch (err) {
+    if (m.sysResync !== r) return;
+    r.busy = false;
+    if (err.message === "unauthorized" && !err.code) { m.sysResync = null; } else r.error = t("design.sys.resync.failed", { error: dsnErrorText(err) });
+    if (dsn && dsn.sid === sid) dsnRender();
+    return;
+  }
+  if (m.sysResync !== r) return;
+  r.busy = false;
+  if (j && j.system === null) { m.sysResync = null; dssLoad(); return; }
+  r.plan = dssPlanOf(j);
+  r.read = j && j.read && typeof j.read === "object" ? j.read : null;
+  r.base = j && j.base && typeof j.base === "object" ? j.base : null;
+  if (!r.plan) r.error = t("design.sys.resync.failed", { error: "?" });
+  if (dsn && dsn.sid === sid) dsnRender();
+}
+/** Add: the plan's batch saved through the edit route; then the view shows the new state and resyncs again. */
+async function dssResyncAdd() {
+  if (!dsn) return;
+  const sid = dsn.sid, m = dsnMemOf(sid), r = m.sysResync;
+  if (!r || !r.plan || !r.plan.ops.length || r.saving || !r.base) return;
+  r.saving = true;
+  r.error = "";
+  dsnRender();
+  let j = null;
+  try { j = await api(`${designListUrl(sid)}/system`, { method: "PUT", body: JSON.stringify({ base: r.base, ops: r.plan.ops, edits: r.plan.edits }) }); }
+  catch (err) {
+    r.saving = false;
+    if (err.message === "unauthorized" && !err.code) { dsnRender(); return; }
+    // (the files changed since the plan was read: a new plan from them)
+    if (err.code === "system_changed") { dssResyncRun(t("design.sys.err.changed")); return; }
+    r.error = t("design.sys.edit.saveFailed", { error: dsnErrorText(err) });
+    if (dsn && dsn.sid === sid) dsnRender();
+    return;
+  }
+  const now = dssStateOf(j);
+  if (now && dsn && dsn.sid === sid) { dsn.sysState = now; dsn.system = now.system; }
+  const n = r.plan.ops.length;
+  notice(() => t("design.sys.resync.saved", { count: n }), "info");
+  if (dsn && dsn.sid === sid) dssResyncRun();
 }
 /** A section: its heading with the count, then its body. */
 function dssSection(key, count, body) {
@@ -646,9 +758,13 @@ function dssClick(e) {
   if (!b || b.disabled || !dsn) return;
   const m = dsnMemOf(dsn.sid), ed = m.sysEdit, act = b.dataset.act;
   if (act === "dss-scan") { dssScan(); return; }
+  if (act === "dss-resync") { if (dssCanEdit() && !ed) dssResyncRun(); return; }
+  if (act === "dss-resync-add") { dssResyncAdd(); return; }
+  if (act === "dss-resync-close") { m.sysResync = null; dsnRender(); const s = document.querySelector('#dss [data-act="dss-resync"]'); if (s) s.focus({ preventScroll: true }); return; }
   if (act === "dse-edit") {
     if (!dssCanEdit()) return;
     m.sysEdit = dssNewEdit(dsn.sysState);
+    m.sysResync = null;
     dsnRender();
     const f = document.querySelector("#dss .dse-field input, #dss .dse-field .smc-select");
     if (f) f.focus({ preventScroll: true });

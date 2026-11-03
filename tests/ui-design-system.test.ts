@@ -213,6 +213,20 @@ describe("the fragment (app.d/design-system.js) and its wiring", () => {
     expect(app).toMatch(/^function el\(tag, cls, text\) \{[^\n]*n\.textContent = text;/m);
   });
 
+  test("(Stage 4.7t) Resync: the panel's text only through el(), the plan's shapes checked, the route, Add through the edit route and again", () => {
+    const panel = fnBody(frag, "dssResync"), run = fnBody(frag, "dssResyncRun"), add = fnBody(frag, "dssResyncAdd"), view = fnBody(frag, "dssView");
+    expect(panel).not.toMatch(/innerHTML|insertAdjacentHTML|outerHTML/);
+    expect(panel).toContain('for (const x of items.slice(0, 40)) ul.append(el("li", "", x));');
+    expect(fnBody(frag, "dssPlanOf")).toContain('missing: arr(p.missing).filter((x) => typeof x === "string"),');
+    expect(run).toContain('api(`${designListUrl(sid)}/system/resync`, { method: "POST", body: "{}" })');
+    expect(add).toContain('api(`${designListUrl(sid)}/system`, { method: "PUT", body: JSON.stringify({ base: r.base, ops: r.plan.ops, edits: r.plan.edits }) })');
+    expect(add).toContain('if (err.code === "system_changed") { dssResyncRun(t("design.sys.err.changed")); return; }');
+    expect(add).toContain("if (dsn && dsn.sid === sid) dssResyncRun();");
+    // shown only while the view may edit and no edit is on
+    expect(view).toContain("if (ed || !dssCanEdit()) m.sysResync = null;");
+    expect(fnBody(frag, "dssClick")).toContain('if (act === "dss-resync") { if (dssCanEdit() && !ed) dssResyncRun(); return; }');
+  });
+
   test("design.js: the picker's first row, the view in the board's place, the memory, /design-open system, the list read with the system", () => {
     const render = fnBody(dsn, "dsnRender");
     expect(render).toContain("const sysOn = !!(m.sys && dsn.system !== undefined);");
