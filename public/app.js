@@ -859,10 +859,17 @@ async function sessionUsable(id) {
  * changed, it drew the list without that row - an open row menu closed with it - or with the old tags). The refresh
  * still draws the lists as they are now. asked / taken: the newest request started, and the newest whose answer was used.
  */
-const listOrder = { asked: 0, taken: 0, archivedAsked: 0, archivedTaken: 0 };
+const listOrder = { asked: 0, taken: 0, archivedAsked: 0, archivedTaken: 0, events: 0 };
+/**
+ * (Stage 4.8d, D240) The newest `sessions` event (onActivity; listOrder.events counts them). A list answer the server
+ * made before an event that landed while the list was on its way would take back what the event said (4.7v: the row's
+ * "limited" lost to freshSession's list, and nothing pushes again while a run waits): that event is applied to the lists
+ * again once they are taken. A change after the event has its own push on the way, so this is never older than a moment.
+ */
+let lastActivity = null;
 async function refreshSessions() {
   const pl = loadProjects().catch(() => {}); // in parallel; the list renders with whatever projects are known
-  const ask = ++listOrder.asked;
+  const ask = ++listOrder.asked, heard = listOrder.events;
   const lp = api("/api/sessions");
   if (!sessionsLoaded) sessionsLoading = lp; // targetReady waits for it
   const listed = await lp;
@@ -898,6 +905,7 @@ async function refreshSessions() {
     setPastes(null, pastesOf(checked)); setPastes(checked, {}); // its pastes go with the text (Stage 2.5n)
     syncHash(); // (written once the back stack's own go(-n) has landed, if one is under way)
   }
+  if (lastActivity && listOrder.events > heard) applyActivity(knownSessions(), lastActivity); // (an event newer than the ask)
   renderSessions();
   syncForked(); // the lineage line follows the lists (a source deleted meanwhile: /state is asked, see syncForked)
   pruneStaleDrafts().catch(() => {}); // not awaited: the first open does not wait for the archived list
@@ -975,6 +983,7 @@ function syncTab() {
 }
 /** A `sessions` event: rows patched; a working session no list holds brings the list again (once per id). */
 function onActivity(ev) {
+  lastActivity = ev; listOrder.events++;
   const r = applyActivity(knownSessions(), ev);
   if (since === null && ev && typeof ev.now === "number") since = seenSince(store(), ev.now);
   const fresh = r.unknown.filter((id) => !unknownBusy.has(id));
