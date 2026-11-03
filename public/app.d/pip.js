@@ -8,7 +8,8 @@
 // has an unread answer), Alt+A (again: closes), the launcher, a session's ⋯ "Ask PiP about this" (its #id in PiP's box)
 // and "/pip <text>" (opens it and sends the text). Esc and file drops inside it stay in it (the main Esc-Esc stop and
 // the main composer's drop never see them). The "pip" switch off: the button and the panel go. PiP is never shown as
-// a page: #<PiP's id> opens the panel instead (pipRoute; pipNotAPage after a reload on it). Messages PiP sent to a
+// a page: #<PiP's id> opens the panel instead (pipRoute; the "notAPage" hook, Stage 4.7z: before any of a page's
+// requests, by the server's /state when this browser does not know PiP's id yet; pipNotAPage as the last net). Messages PiP sent to a
 // session show "via PiP" above their bubble in the main log (the userCard hook). The window's geometry (Stage 3.6b,
 // D126; 3.4n's steps before): its head moves it, its edges, corners and the top-left grip resize it in px (the arrow
 // keys, Shift+arrows, Home on the grip), docked bottom-right by default (the main column keeps clear of it) or floating
@@ -196,7 +197,7 @@ function pipGeoSync(e) {
 // microtask queued by app.js; the fragments' top level comes first), so the address drops it here (syncHash: nothing is
 // open yet) and the panel opens once GET /api/pip has answered (pipSync, as after a reload with the panel open): no
 // session view and none of its project requests (GET /changes: 409) start for PiP. A browser that has not seen PiP's id
-// yet: pipNotAPage closes the view after the fact.
+// yet (or keeps another one): the route's /state check says it is PiP (pipElsewhere, below) before anything opens.
 if (pipGet("local", "piayn.pip.id") && location.hash === `#${pipGet("local", "piayn.pip.id")}`) { pipPut("session", "piayn.pip.open", "1"); syncHash(); }
 /** PiP's answers this browser has seen: its endedAt when the panel last showed it. */
 function pipSeeNow() {
@@ -1257,8 +1258,26 @@ function pipRoute() {
   openPip();
 }
 App.overlay("pip-route", { close: pipRoute, closeOn: { hashchange: 24 } }); // (not a layer: the route's guard)
-/** PiP's own session opened as a page another way (a reload on #<its id>, before its id was known): the main view
- *  closes and the panel opens instead. */
+/** PiP's project id in its /state (src/pip.ts PIP_PROJECT; a project's own ids are p + 10 characters: never this). */
+const PIP_PROJECT_ID = "pip";
+/**
+ * (Stage 4.7z, D236) The "notAPage" hook: is session `id` PiP? Then it opens no page (no stream, none of a page's
+ * requests: GET /changes and /files answer 409 for PiP) and the panel shows it instead. `state`: the /state a route read
+ * for an id outside the lists (a reload on #<id>, a hash change: app.js sessionUsable), the server's word, so it holds
+ * while this page does not know PiP's id yet (none or another one stored, GET /api/pip not answered: the races that
+ * opened PiP as a page before) — the panel then opens once GET /api/pip has answered (pipSync, as after a reload with it
+ * open). No state (openSession itself): PiP's id as this page knows it. The switch off: no panel, still no page.
+ */
+function pipElsewhere(id, state) {
+  const sid = String(id);
+  if (!(state ? state.projectId === PIP_PROJECT_ID : !!pipNow.id && sid === pipNow.id)) return false;
+  if (pipNow.id === sid) { if (pipNow.enabled) openPip(); }
+  else { pipPut("session", "piayn.pip.open", "1"); pipSync(); }
+  return true;
+}
+App.on("notAPage", pipElsewhere, 41);
+/** PiP's own session opened as a page another way all the same (its /state not read: a failed check lets a route
+ *  open the id): the main view closes and the panel opens instead. */
 function pipNotAPage(id) {
   if (!pipNow.id || String(id) !== pipNow.id) return;
   queueMicrotask(() => {

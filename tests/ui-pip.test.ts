@@ -276,6 +276,15 @@ describe("the page", () => {
     expect(fnBody(frag, "pipRoute")).toContain("syncHash();"); // (a route write goes through syncHash: tests/ui-back.test.ts)
     const hc = app.slice(app.indexOf('addEventListener("hashchange", () => {'));
     expect(hc.indexOf('App.closeOverlays("hashchange");')).toBeLessThan(hc.indexOf("const h = location.hash.slice(1)"));
+    // (Stage 4.7z, D236) PiP is never a page, also while this page does not know its id: the "notAPage" hook takes it in
+    // openSession (first thing, before any of a page's requests) and in sessionUsable (the /state a route read: its
+    // project id); a taken id is "elsewhere" (a reload drops it as a missing one, a hash change puts the address back).
+    // The browser proof: tests/e2e.d/pip.ts, the 4.7z step (GET /api/pip held, none stored).
+    expect(hooks(frag, "notAPage").map((h) => [h.fn, h.order])).toEqual([["pipElsewhere", 41]]);
+    expect(fnBody(frag, "pipElsewhere")).toContain("state ? state.projectId === PIP_PROJECT_ID : !!pipNow.id && sid === pipNow.id");
+    expect(fnBody(app, "openSession")).toMatch(/^function openSession\(id, title\) \{\n  id = String\(id\);\n(  \/\/.*\n)*  if \(App\.first\("notAPage", id\)\) \{ syncHash\(\); return; \}\n/);
+    expect(fnBody(app, "sessionUsable")).toContain('if (r.state && App.first("notAPage", id, r.state)) return "elsewhere";');
+    expect(hc).toContain('else if (r === "elsewhere") syncHash();');
     const sse = sseRegs(frag).map((r) => [r.event, r.fn, r.stream, r.order]);
     expect(sse).toEqual([["open", "() => { pipSync(); }", "both", 94], ["extensions", "onPipSwitch", "both", 104], ["sessions", "onPipActivity", "both", 114]]);
     expect(frag).toMatch(/^App\.auxStream\("pip", \{ state: pipStreamState, open: \(\) => pipMark\(""\), down: \(\) => pipMark\("reconnecting"\), closed: pipStreamClosed \}\);$/m);

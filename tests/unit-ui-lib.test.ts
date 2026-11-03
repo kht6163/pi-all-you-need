@@ -284,7 +284,7 @@ describe("Stage 2.0 UI (public/lib.js)", () => {
     expect(usable).toContain('if (r.status === "login") { showLogin(); return "login"; }');
     expect(usable).not.toContain("replaceState");
     const refresh = app.slice(app.indexOf("async function refreshSessions"), app.indexOf("function refreshTimes"));
-    expect(refresh).toMatch(/if \(usable === "login"\) return;[\s\S]*if \(usable === "missing" && current === checked\) \{[\s\S]*syncHash\(\);/); // (the dropped #id: through syncHash, Stage 2.5t)
+    expect(refresh).toMatch(/if \(usable === "login"\) return;[\s\S]*if \(\(usable === "missing" \|\| usable === "elsewhere"\) && current === checked\) \{[\s\S]*syncHash\(\);/); // (the dropped #id: through syncHash, Stage 2.5t; Stage 4.7z: also one another view shows)
     const handler = app.slice(app.indexOf('addEventListener("hashchange"'), app.indexOf("async function newSession"));
     expect(handler).toMatch(/else if \(r === "login"\) current = h;/);
     expect(handler).toMatch(/else if \(r === "missing" && current\) syncHash\(\);/); // (#current again, through syncHash: Stage 2.5t)

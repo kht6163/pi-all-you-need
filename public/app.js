@@ -98,6 +98,11 @@ addEventListener("popstate", () => backStack.onPop());
 // - "pickerFoot" (tg, pk, why): syncPickerFoot, after the selected folder's line: tg the folder Open takes (null: none;
 //   tg.projectId when it is a project already), pk the picker (pk.host: an SSH host's folder), why the line's note
 //   (#pk-sel-why, refilled at every sync): a feature appends a note of its own (host mode: added without a sandbox)
+// Stage 4.7z (D236): a session that is not a page:
+// - "notAPage" (id, state): through App.first, before a session opens as a page: a handler that returns true takes the
+//   id (its own view shows it, e.g. PiP's panel) and nothing opens. From openSession (no state: what the page knows)
+//   and from sessionUsable (state: the /state a route read for an id outside the lists, the server's word); a taken id
+//   is "elsewhere": a reload drops it as a missing one, a hash change puts the address back. app.d/pip.js
 // The list: one name per line (a new hook takes its own line; JSON: no trailing comma, no comment inside).
 const App = window.PiaynLib.hookRegistry([
   "state",
@@ -127,7 +132,8 @@ const App = window.PiaynLib.hookRegistry([
   "sessionStream",
   "projectRow",
   "projectChip",
-  "pickerFoot"
+  "pickerFoot",
+  "notAPage"
 ]);
 // Log item types (Stage 3.0n; lib.js itemTypeRegistry): makeItem / fillItem build and fill a row through its type's
 // spec, registered next to the feature's code with App.itemType("<type>", { make, fill }) at the top level, on one line.
@@ -839,6 +845,8 @@ async function sessionUsable(id) {
   const r = await checkSession(id, knownSessions(), fetchState); // a known archived session needs no request
   if (r.status === "login") { showLogin(); return "login"; }
   if (r.status === "missing") return "missing";
+  // (Stage 4.7z, D236) a session another view shows (PiP: the panel), by the server's word: never opened as a page
+  if (r.state && App.first("notAPage", id, r.state)) return "elsewhere";
   if (r.status === "error") notice(() => t("session.checkFailed", { id, error: r.error }));
   if (r.state && !extraTitle[id]) extraTitle[id] = rawTitleFromState(r.state); // (a title kept already wins: see extraTitle)
   if (r.state && typeof r.state.projectId === "string") sessionProjects[id] = r.state.projectId; // the topbar chip
@@ -864,7 +872,8 @@ async function refreshSessions() {
   // dead stream. A session merely older than the list (200 most recent) is kept.
   const checked = current, usable = current ? await sessionUsable(current) : "ok";
   if (usable === "login") return; // signed out: keep the #id and current; showApp() reopens it after the login
-  if (usable === "missing" && current === checked) {
+  // missing, or shown elsewhere ("notAPage": dropped as a missing one is, without a notice; its view opened it)
+  if ((usable === "missing" || usable === "elsewhere") && current === checked) {
     if (events) events.close();
     events = null; current = null;
     // as forgetSession: the composer's text is now the no-session one (else the next open parks it under the dead id)
@@ -1053,6 +1062,7 @@ addEventListener("hashchange", () => {
     if (r === "ok") openSession(h, "");
     else if (r === "login") current = h; // login form shown, hash kept: opened after signing in
     else if (r === "missing" && current) syncHash(); // no such session (404): stay (#current, once our go(-n) has landed)
+    else if (r === "elsewhere") syncHash(); // another view shows it (PiP's panel, "notAPage"): the address back to what is open
   }).catch(() => {});
 });
 let newWaiting = false; // newSession: a call with no project named is waiting for the lists (targetReady)
@@ -1606,6 +1616,9 @@ App.on("sessionClose", () => { busy = false; compacting = false; queuedCount = 0
 
 function openSession(id, title) {
   id = String(id);
+  // (Stage 4.7z, D236) a session another view shows ("notAPage": PiP's id as this page knows it) is never a page: no
+  // stream, none of a page's requests; what is open stays, its address too
+  if (App.first("notAPage", id)) { syncHash(); return; }
   if (!title) { const s = knownSessions().find((x) => x.id === id); title = s ? sessionTitle(s.title) : extraTitle[id] || ""; }
   $("title").textContent = title || `#${id}`;
   $("title").title = `#${id}`;

@@ -5,7 +5,9 @@
 // reload keeps it open. Then a long code block's fold and copy in an answer, Stop and Start fresh, /pip <text>, a
 // session's ⋯ "Ask PiP about this", and a message PiP sends to a session showing "via PiP" there. Last, a reload on and
 // a visit to #<PiP's id> open the panel and not a page (no page requests), the phone's bottom sheet closes by Back and
-// by its scrim, and the "pip" switch off hides the button and closes the panel. Stage 3.6b (D126): the head moves the
+// by its scrim, and the "pip" switch off hides the button and closes the panel. Stage 4.7z (D236): the same while the page
+// does not know PiP's id (none stored, GET /api/pip held): a reload on #<its id> and a hash change to it open no page
+// and make none of its requests, and the panel opens once PiP's state is known. Stage 3.6b (D126): the head moves the
 // window and its edges resize it in px (docked: only its free sides; a drag where it is capped keeps the stored size),
 // Esc during a drag cancels it, a double click on the head or the dock button puts it back and one on the grip gives
 // the default size, the grip's keys (arrows, Shift+arrows, Home), 3.4n's stored steps migrated, remembered across a
@@ -97,6 +99,20 @@ const pipTrace = (pip: string) => `(() => {
       if (/\\/api\\/sessions\\/${pip}\\/(changes|files)/.test(s)) window.__e2ePipHits.push({ url: s, at: Math.round(performance.now()), hash: location.hash, current: v(() => current), pip: v(() => pipNow.id), stored: v(() => localStorage.getItem("piayn.pip.id")), shown: v(() => pipShown ? 1 : 0), stack: String(new Error().stack).split("\\n").slice(2, 10).map((l) => l.trim()).join(" | ") });
     } catch {}
     return was.apply(this, arguments);
+  };
+})()`;
+/**
+ * (Stage 4.7z) A page script that holds every GET /api/pip of a document started while sessionStorage e2e.pipHold is
+ * "1", until the step sets window.__e2ePipGo: the page does not know PiP's id (pipNow.id null) for as long as the step
+ * wants, the race that opened #<PiP's id> as a page when it met a route (D236).
+ */
+const pipHold = `(() => {
+  if (sessionStorage.getItem("e2e.pipHold") !== "1") return;
+  const was = window.fetch;
+  window.fetch = function (u, o) {
+    const s = String((u && u.url) || u).split("?")[0], self = this, args = arguments;
+    if (!/\\/api\\/pip$/.test(s)) return was.apply(self, args);
+    return new Promise((res) => { const t = setInterval(() => { if (window.__e2ePipGo) { clearInterval(t); res(); } }, 10); }).then(() => was.apply(self, args));
   };
 })()`;
 /** PiP's id on the fragment server (made by the panel's first open). */
@@ -256,7 +272,7 @@ export default [
         await page.eval(`document.getElementById("pip-close").click()`);
         await page.until(pipClosed, "closed");
         await page.eval(`location.hash = "#${pip}"`);
-        await page.until(`${pipOpen} && !location.hash.includes("${pip}") && ${shown} !== "${pip}" && !document.getElementById("col").textContent.includes("hello pip")`, "the panel instead of PiP's page");
+        await page.until(`${pipOpen} && location.hash !== "#${pip}" && ${shown} !== "${pip}" && !document.getElementById("col").textContent.includes("hello pip")`, "the panel instead of PiP's page"); // (!== : a session #171 holds PiP's "17")
         await page.eval(`document.getElementById("pip-close").click()`);
         await page.until(pipClosed, "closed");
         await page.eval(`location.hash = "#${sid}"`);
@@ -289,6 +305,53 @@ export default [
         const hits = await page.eval<string>(`JSON.stringify(window.__e2ePipHits || null)`).catch((x) => `failed: ${String(x)}`);
         throw new Error(`${(e as Error).message}\n  a page's requests for PiP's id (#${pip}): ${hits}`);
       } finally { await page.send("Page.removeScriptToEvaluateOnNewDocument", { identifier }); }
+    },
+  },
+  {
+    name: "pip (Stage 4.7z): #<PiP's id> while the page does not know PiP's id (none stored, GET /api/pip held): no page and none of its requests; the panel once PiP's state is known",
+    timeout: 40000,
+    async run(ctx) {
+      const { page } = ctx;
+      const sid = await freshSession(ctx);
+      const pip = await pipId(ctx);
+      // the races that opened PiP as a page (4.7u's one 409, D236), forced: GET /api/pip held by pipHold, so the page does
+      // not know PiP's id when a route names it; before 4.7z both opened a page (GET /changes and /files: 409)
+      const ids: string[] = [];
+      for (const source of [pipTrace(pip), pipHold]) ids.push(((await page.send("Page.addScriptToEvaluateOnNewDocument", { source })) as { identifier: string }).identifier);
+      const hits = `JSON.stringify(window.__e2ePipHits)`;
+      try {
+        // (1) a reload on #<PiP's id> in a browser that has not stored it (another device, cleared storage; a stale id
+        // is the same): its /state says it is PiP, so the newest session opens instead and the panel waits for PiP's state
+        await page.eval(`sessionStorage.setItem("e2e.pipHold", "1"), localStorage.removeItem("piayn.pip.id"), history.replaceState(history.state, "", "#${pip}"), window.__e2ePipStale = true`);
+        await page.send("Page.reload", {});
+        await page.until(`!window.__e2ePipStale && document.readyState === "complete" && window.__e2ePipHits && location.hash === "#${sid}" && ${shown} === "${sid}" && pipNow.id === null`, "the newest session open instead, PiP's id still unknown");
+        expect(await page.eval<string>(hits)).toBe("[]");
+        expect(await page.eval(`[!!document.getElementById("pip") && !document.getElementById("pip").hidden, sessionStorage.getItem("piayn.pip.open")]`)).toEqual([false, "1"]);
+        await page.eval(`window.__e2ePipGo = true`);
+        await page.until(`document.getElementById("pip") && ${pipOpen} && pipNow.id === "${pip}" && localStorage.getItem("piayn.pip.id") === "${pip}" && location.hash === "#${sid}"`, "the panel once GET /api/pip answered");
+        await page.eval(`document.getElementById("pip-close").click()`);
+        await page.until(pipClosed, "closed");
+        // (2) a hash change to #<PiP's id> before GET /api/pip has answered (pipRoute does not know the id yet)
+        await page.eval(`window.__e2ePipStale = true`);
+        await page.send("Page.reload", {});
+        await page.until(`!window.__e2ePipStale && document.readyState === "complete" && window.__e2ePipHits && ${shown} === "${sid}" && pipNow.id === null`, "the session again, PiP's id unknown");
+        await page.eval(`location.hash = "#${pip}"`);
+        await page.until(`location.hash === "#${sid}" && sessionStorage.getItem("piayn.pip.open") === "1"`, "the address back, the panel asked for");
+        expect(await page.eval<string>(`[${shown}, current, ${hits}].join(" ")`)).toBe(`${sid} ${sid} []`);
+        await page.eval(`window.__e2ePipGo = true`);
+        await page.until(`document.getElementById("pip") && ${pipOpen} && pipNow.id === "${pip}" && location.hash === "#${sid}" && ${shown} === "${sid}"`, "the panel beside the session");
+        expect(await page.eval<string>(hits)).toBe("[]");
+        await page.eval(`document.getElementById("pip-close").click()`);
+        await page.until(pipClosed, "closed");
+        expect(page.errors).toEqual([]);
+      } catch (e) {
+        const h = await page.eval<string>(`JSON.stringify(window.__e2ePipHits || null)`).catch((x) => `failed: ${String(x)}`);
+        throw new Error(`${(e as Error).message}\n  a page's requests for PiP's id (#${pip}): ${h}`);
+      } finally {
+        for (const identifier of ids) await page.send("Page.removeScriptToEvaluateOnNewDocument", { identifier }).catch(() => {});
+        // (a failure leaves no hold, no panel and no reopen-on-load for the next steps)
+        await page.eval(`sessionStorage.removeItem("e2e.pipHold"), window.__e2ePipGo = true, document.getElementById("pip") && !document.getElementById("pip").hidden && document.getElementById("pip-close").click(), sessionStorage.removeItem("piayn.pip.open")`).catch(() => {});
+      }
     },
   },
   {
