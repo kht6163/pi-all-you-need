@@ -344,6 +344,15 @@ describe("Stage 2.1 sessions: rename / archive / delete", () => {
     expect(html).toMatch(/<span id="title"><\/span>/); // filled by app.js (t("session.new") until a session has a title)
     expect(app).toContain('$("title").textContent = t("session.new")');
   });
+
+  test("4.8a (D237): refreshSessions takes the lists' answers in the order their requests started", () => {
+    // (the browser proof: tests/e2e.d/session-tags.ts step 2, an older list held until b's row and menu are there)
+    const app = appSource(), refresh = app.slice(app.indexOf("async function refreshSessions"), app.indexOf("function refreshTimes"));
+    expect(refresh).toMatch(/const ask = \+\+listOrder\.asked;\n  const lp = api\("\/api\/sessions"\);/); // (asked before the request goes)
+    expect(refresh).toMatch(/if \(ask > listOrder\.taken\) \{[^}]*listOrder\.taken = ask;\n    sessionList = listed\.sessions; sessionsLoaded = true;/);
+    expect(refresh).toMatch(/const aask = \+\+listOrder\.archivedAsked, arch = await api\("\/api\/sessions\?archived=1"\);\n    if \(aask > listOrder\.archivedTaken\) \{ listOrder\.archivedTaken = aask; archivedList = arch\.sessions; \}/);
+    expect(refresh.indexOf("if (ask > listOrder.taken)")).toBeLessThan(refresh.indexOf("renderSessions();")); // (the refresh still draws the lists as they are)
+  });
 });
 
 

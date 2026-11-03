@@ -853,21 +853,35 @@ async function sessionUsable(id) {
   if (r.state) { if (r.state.worktree) sessionWorktrees[id] = r.state.worktree; else delete sessionWorktrees[id]; } // the branch pill
   return "ok";
 }
+/**
+ * (Stage 4.8a, D237) The lists' answers are taken in the order their requests started: a refresh's answer that lands
+ * after a newer refresh's was taken is left out (its list is older: e.g. asked before a session was made or its tags
+ * changed, it drew the list without that row - an open row menu closed with it - or with the old tags). The refresh
+ * still draws the lists as they are now. asked / taken: the newest request started, and the newest whose answer was used.
+ */
+const listOrder = { asked: 0, taken: 0, archivedAsked: 0, archivedTaken: 0 };
 async function refreshSessions() {
   const pl = loadProjects().catch(() => {}); // in parallel; the list renders with whatever projects are known
+  const ask = ++listOrder.asked;
   const lp = api("/api/sessions");
   if (!sessionsLoaded) sessionsLoading = lp; // targetReady waits for it
   const listed = await lp;
-  sessionList = listed.sessions; sessionsLoaded = true;
-  if (since === null && typeof listed.now === "number") since = seenSince(store(), listed.now); // (rows render with it)
-  if (sessionListFull(sessionList)) projListGen++; else projLists = {}; // see ensureProjectList
+  if (ask > listOrder.taken) { // (else a newer refresh's list was taken already: it stays)
+    listOrder.taken = ask;
+    sessionList = listed.sessions; sessionsLoaded = true;
+    if (since === null && typeof listed.now === "number") since = seenSince(store(), listed.now); // (rows render with it)
+    if (sessionListFull(sessionList)) projListGen++; else projLists = {}; // see ensureProjectList
+  }
   await pl;
   // The archived list is loaded while it is shown, and also when the open session is in neither list (e.g. a reload on
   // the #id of an archived session): then its user-set title and the archived pill are known, and no /state check is needed.
   // Once per opened session: one outside both lists (older than the 200 most recent) does not reload it on every refresh.
   const lookup = current && current !== archivedLookup && !knownSessions().some((s) => s.id === current);
   if (lookup) archivedLookup = current;
-  if (sideView === "archived" || lookup) ({ sessions: archivedList } = await api("/api/sessions?archived=1"));
+  if (sideView === "archived" || lookup) {
+    const aask = ++listOrder.archivedAsked, arch = await api("/api/sessions?archived=1");
+    if (aask > listOrder.archivedTaken) { listOrder.archivedTaken = aask; archivedList = arch.sessions; } // (the same order)
+  }
   // a #hash naming a session that does not exist (deleted, another home, typo: 404): drop it instead of opening a
   // dead stream. A session merely older than the list (200 most recent) is kept.
   const checked = current, usable = current ? await sessionUsable(current) : "ok";
