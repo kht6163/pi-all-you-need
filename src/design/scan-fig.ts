@@ -167,6 +167,9 @@ function paintOf(node: Obj): unknown {
   return color;
 }
 
+/** Tokens taken from one file at most (Stage 4.7x; a design system has hundreds, the draft keeps fewer). */
+export const FIG_TOKENS = 4000;
+
 /** The draft tokens of a decoded .fig, with its line for the answer. */
 export function figTokens(decoded: FigDecoded, file: string): FigTokens {
   const nodes = decoded.nodes;
@@ -197,7 +200,18 @@ export function figTokens(decoded: FigDecoded, file: string): FigTokens {
   // every variable's path first (an alias names another's path)
   const named = new Map<string, Named & { type: TokenType }>();
   const taken = new Set<string>();
-  const unique = (p: string[]) => { let q = p; for (let i = 2; taken.has(q.join(".")); i++) q = [...p.slice(0, -1), `${p.at(-1)}-${i}`]; taken.add(q.join(".")); return q; };
+  // (Stage 4.7x) a name met again goes on from the last suffix it got: the same answer as counting from -2 each time,
+  // without the count growing with every repeat (20,000 variables of one name blocked for 100 s)
+  const nextOf = new Map<string, number>();
+  const unique = (p: string[]) => {
+    const key = p.join(".");
+    if (!taken.has(key)) { taken.add(key); return p; }
+    let i = nextOf.get(key) ?? 2, q = p;
+    for (;; i++) { q = [...p.slice(0, -1), `${p.at(-1)}-${i}`]; if (!taken.has(q.join("."))) break; }
+    nextOf.set(key, i + 1);
+    taken.add(q.join("."));
+    return q;
+  };
   for (const v of vars) {
     if (v.resolved === "STRING") tally.text++;
     else if (v.resolved === "BOOLEAN") tally.switches++;
@@ -208,7 +222,6 @@ export function figTokens(decoded: FigDecoded, file: string): FigTokens {
     named.set(v.id, { measure: shape.measure, path: unique(shape.path), type: typeFor(v.resolved, shape.measure, first?.kind === "number" ? first.value : undefined) });
   }
   // a token that is also another token's group moves to <path>.base
-  const isPrefix = (a: string[], b: string[]) => a.length < b.length && a.every((s, i) => b[i] === s);
   const styles: { kind: string; path: string[]; type: TokenType; value: unknown; name: string }[] = [];
   for (const n of nodes) {
     if (enumText(n.type) !== "STYLE") continue;
@@ -219,8 +232,10 @@ export function figTokens(decoded: FigDecoded, file: string): FigTokens {
     if (shape.path.length < 2) shape.path.push("base");
     styles.push({ kind, path: unique(shape.path), type: kind === "TEXT" ? "typography" : kind === "EFFECT" ? "shadow" : "color", value, name: asText(n.name) });
   }
-  const all = [...[...named.values()].map((x) => x.path), ...styles.map((s) => s.path)];
-  const moved = (p: string[]) => (all.some((q) => isPrefix(p, q)) ? [...p, "base"] : p);
+  // (every shorter prefix of every path, looked up once per path, Stage 4.7x: was a scan of all paths for each)
+  const groupsOf = new Set<string>();
+  for (const q of [...[...named.values()].map((x) => x.path), ...styles.map((s) => s.path)]) for (let i = 1; i < q.length; i++) groupsOf.add(q.slice(0, i).join("."));
+  const moved = (p: string[]) => (groupsOf.has(p.join(".")) ? [...p, "base"] : p);
   for (const x of named.values()) x.path = moved(x.path);
   for (const s of styles) s.path = moved(s.path);
 
@@ -265,6 +280,9 @@ export function figTokens(decoded: FigDecoded, file: string): FigTokens {
     if (s.kind === "TEXT") tally.typography++; else if (s.kind === "EFFECT") tally.shadows++; else tally.paints++;
   }
 
+  // (Stage 4.7x) at most FIG_TOKENS, in the order met: the draft keeps far fewer, and they cross from the reader's worker
+  const over = Math.max(0, tokens.length - FIG_TOKENS);
+  if (over) tokens.length = FIG_TOKENS;
   const kinds = (pairs: [number, string][]) => { const s = pairs.filter(([n]) => n > 0).map(([n, w]) => plural(n, w)); return s.length ? ` (${s.join(", ")})` : ""; };
   const notes = [`Figma: read ${file}: ${plural(collections.size, "collection")}, ${plural(vars.length, "variable")}${kinds([[tally.colors, "color"], [tally.numbers, "number"], [tally.text, "text"]])}, ${plural(styles.length, "style")}${kinds([[tally.typography, "typography"], [tally.shadows, "shadow"], [tally.paints, "color"]])}.`];
   const modeNames = [...new Set([...collections.values()].flatMap((ms) => ms.map((m) => m.name)))].filter(Boolean);
@@ -278,6 +296,7 @@ export function figTokens(decoded: FigDecoded, file: string): FigTokens {
   if (tally.text + tally.switches - families > 0) notes.push(`${plural(tally.text + tally.switches - families, "text or boolean variable")} made no token (only a font's name makes a family).`);
   if (tally.sameAsDefault) notes.push(`${plural(tally.sameAsDefault, "mode value")} left out: its mode has a default mode's name.`);
   if (tally.missing) notes.push(`${plural(tally.missing, "variable")} had no value the system takes in the default mode (or named a variable not in the file).`);
+  if (over) notes.push(`${plural(over, "more token")} left out (at most ${FIG_TOKENS} from one file).`);
   for (const [k, n] of styleLeft) notes.push(`${plural(n, `${k} style`)} made no token (no solid color, shadow or font).`);
   return { file, tokens, modes, line: notes.join(" ").slice(0, 1200) };
 }

@@ -28,12 +28,14 @@
 //
 // Figma files (Stage 4.7t, D232; after pi-pocket (MIT) #212 1b91a7ba): the walk also finds *.fig (at most FIG_COUNT,
 // nearest first, each at most FIG_LIMITS.file bytes), read as bytes through the same env (ScanFs.readBytes) and decoded
-// here by src/design/fig.ts (bounded, nothing run) into tokens by src/design/scan-fig.ts: variables (collections, modes,
+// by src/design/fig.ts (bounded, nothing run; in a Bun Worker with a hard deadline, src/design/fig-run.ts, Stage 4.7x,
+// D234) into tokens by src/design/scan-fig.ts: variables (collections, modes,
 // aliases) and text / effect / paint styles, with their own paths (color.brand.primary: deeper than a variable's two
 // segments). A Figma file is the design itself: its tokens come first (their names win over a stylesheet's), and with
 // any of them no literal is suggested. A file that cannot be read is a note, never an error of the scan.
-import { decodeFig, FigError, FIG_LIMITS } from "./fig.ts";
-import { figTokens, type FigTokens } from "./scan-fig.ts";
+import { FigError, FIG_LIMITS } from "./fig.ts";
+import { readFigIsolated } from "./fig-run.ts";
+import type { FigTokens } from "./scan-fig.ts";
 import { loadSystem, SEGMENT, SYSTEM_DIR, tokenCss, MODE, MAX_MODES, type TokenType } from "./system.ts";
 
 export type ScanEntry = { name: string; kind: string; size?: number };
@@ -628,7 +630,10 @@ async function problems(files: Record<string, string>): Promise<Map<string, stri
 export type FigRead = { path: string; line?: string; error?: string; tokens: number };
 export type ScanResult = { read: ReadResult; facts: Facts; draft: Draft; figs: FigRead[] };
 
-/** The .fig files of `read` through `fs.readBytes`, decoded (src/design/fig.ts; one at a time, each bounded). */
+/**
+ * The .fig files of `read` through `fs.readBytes`, decoded (src/design/fig.ts; one at a time, each bounded) in a worker
+ * with a hard deadline (src/design/fig-run.ts, Stage 4.7x): the server's main thread never runs the decoder.
+ */
 export async function readFigs(fs: ScanFs, read: ReadResult, limits = FIG_LIMITS): Promise<{ figs: FigRead[]; tokens: FigTokens[] }> {
   const figs: FigRead[] = [], tokens: FigTokens[] = [];
   for (const f of read.figs) {
@@ -637,7 +642,7 @@ export async function readFigs(fs: ScanFs, read: ReadResult, limits = FIG_LIMITS
     const bytes = await fs.readBytes(f.path).catch(() => undefined);
     if (!bytes) { figs.push({ path: f.path, error: "it could not be read", tokens: 0 }); continue; }
     try {
-      const t = figTokens(decodeFig(bytes, limits), f.path);
+      const t = await readFigIsolated(bytes, f.path, limits);
       tokens.push(t);
       figs.push({ path: f.path, line: t.line, tokens: t.tokens.length });
     } catch (e: any) {

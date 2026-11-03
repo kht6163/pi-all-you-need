@@ -13,7 +13,8 @@
 // the definitions and fields of the schema; the values decoded (every field, list element and byte list counts); a
 // list's length; a string's length; the nesting; the time (checked as values are read). Decoded objects have no
 // prototype (a field named __proto__ is a plain key). A file that cannot be read throws FigError with a reason for a
-// person; the scan turns it into a note.
+// person; the scan turns it into a note. The scan runs this in a Bun Worker with a hard deadline (src/design/fig-run.ts,
+// Stage 4.7x, D234): the limit on time here gives the reason, the worker's deadline makes it hard.
 //
 // pi-pocket reads an enum field as its number; here it is its name from the schema's enum (Figma's own files hold
 // node types, style types and units as enums), a number only when the enum has no such value.
