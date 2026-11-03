@@ -129,7 +129,8 @@ export default [
       // the main composer's Send and Stop stay reachable beside the window (from 1200px the chat makes room)
       await page.until(`document.body.classList.contains("pip-window") && !document.getElementById("send").hidden && ${reachable("send")}`, "Send not under the window");
       // a's long answer runs; Esc in the window closes it and is not the first press of the main Esc-Esc stop
-      await submit(page, "STUB_LONG:300");
+      // (long enough to be still streaming at the Esc below, which checks Stop is still shown; it is stopped after that)
+      await submit(page, "STUB_LONG:3000");
       await page.until(`!document.getElementById("stop").hidden && ${reachable("stop")}`, "the session works; Stop not under the window");
       // narrower (900-1199px): the window sits above the composer instead
       await page.send("Emulation.setDeviceMetricsOverride", { width: 1024, height: 768, deviceScaleFactor: 1, mobile: false });
@@ -182,17 +183,21 @@ export default [
       await page.eval(`document.querySelector("#pip-log .codeblock .cb-copy").click()`);
       const copied = [await tr(page, "code.copied"), await tr(page, "code.copyFailed")];
       await page.until(`${JSON.stringify(copied)}.includes(document.querySelector("#pip-log .codeblock .cb-copy span").textContent)`, "its copy button answered");
-      // Stop: a long answer in PiP stops
-      await page.eval(`(() => { const x = document.getElementById("pip-text"); x.value = "STUB_LONG:300"; x.dispatchEvent(new Event("input")); document.getElementById("pip-form").requestSubmit(); })()`);
+      // Stop: a long answer in PiP stops (long enough to be still streaming when Stop is pressed, on an idle machine too)
+      await page.eval(`(() => { const x = document.getElementById("pip-text"); x.value = "STUB_LONG:3000"; x.dispatchEvent(new Event("input")); document.getElementById("pip-form").requestSubmit(); })()`);
       await page.until(`!document.getElementById("pip-stop").hidden && document.querySelector("#pip-log .pip-working")`, "PiP works: Stop and the working row");
       await page.eval(`document.getElementById("pip-stop").click()`);
       await page.until(`document.getElementById("pip-stop").hidden && !document.querySelector("#pip-log .pip-working")`, "PiP stopped");
-      // Start fresh: a confirmation, then PiP's context is new (a note says so)
-      const notes = await page.eval<number>(`document.querySelectorAll("#pip-log .pip-note").length`);
+      // Start fresh: a confirmation, then PiP's context is new (its note says so). The reset note itself is waited for, not
+      // a count of notes: the panel shows the active transcript, so after the reset only that note is left, and the
+      // stopped answer's "Stopped." note (there or not when the count was read, as far as the answer had got under the
+      // machine's load) is gone with the old context.
+      const resetNotes = `[...document.querySelectorAll("#pip-log .pip-note")].filter((n) => n.textContent === ${JSON.stringify(await tr(page, "note.reset"))}).length`;
+      expect(await page.eval<number>(resetNotes)).toBe(0);
       await page.eval(`document.getElementById("pip-fresh").click()`);
       await page.until(`!document.getElementById("confirm").hidden`, "the confirmation");
       await page.eval(`document.getElementById("cf-ok").click()`);
-      await page.until(`document.getElementById("confirm").hidden && document.querySelectorAll("#pip-log .pip-note").length > ${notes} && ${pipOpen}`, "a new context");
+      await page.until(`document.getElementById("confirm").hidden && ${resetNotes} === 1 && ${pipOpen}`, "a new context");
       // a session's ⋯ → Ask PiP about this: its #id in PiP's box, the focus there
       await page.eval(`(() => { const x = document.getElementById("pip-text"); x.value = ""; x.dispatchEvent(new Event("input")); })()`);
       await page.eval(`document.querySelector('#sessions .s-row.active .s-more').click()`);
@@ -295,7 +300,7 @@ export default [
         }
         await page.until(`innerWidth === ${iw} && ${pipOpen}`, "the usual width again");
         await page.until(`!document.getElementById("send").hidden && ${reachable("send")}`, "Send not under the docked window");
-        await submit(page, "STUB_LONG:300");
+        await submit(page, "STUB_LONG:3000"); // (stopped below: long enough to be still streaming then)
         await page.until(`!document.getElementById("stop").hidden && ${reachable("stop")}`, "Stop not under the docked window");
         await page.eval(`document.getElementById("stop").click()`);
         await page.until(`document.getElementById("stop").hidden`, "the session stopped");

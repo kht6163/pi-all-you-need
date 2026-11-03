@@ -104,10 +104,14 @@ describe("file tools run in the sandbox helper (TOCTOU)", () => {
     writeFileSync(dying, `process.stdout.write(JSON.stringify({ready:true})+"\\n"); process.stdin.on("data", () => process.exit(3));`);
     const d = new SandboxFs(dying, layout, () => {}, 5000);
     const times: number[] = [];
-    for (let i = 0; i < 4; i++) { const t = Date.now(); const r = await d.call("exists", [ws]); times.push(Date.now() - t); expect(r.ok).toBe(false); }
+    const waits: number[] = [];
+    for (let i = 0; i < 4; i++) { waits.push(d.backoffMs()); const t = performance.now(); const r = await d.call("exists", [ws]); times.push(Math.round(performance.now() - t)); expect(r.ok).toBe(false); }
     console.log(`backoff: call durations ${JSON.stringify(times)}ms, restarts=${d.restarts}, next delay=${d.backoffMs()}ms`);
     expect(d.restarts).toBe(4);
-    expect(times[3]! - times[0]!).toBeGreaterThanOrEqual(350); // 4th start waited ~400 ms
+    // each start waited its delay first: lower bounds only (a loaded machine makes a call longer, never shorter; the old
+    // times[3] - times[0] >= 350 failed under load when the first start, with no delay, was itself slow)
+    expect(waits).toEqual([0, 100, 200, 400]);
+    for (let i = 1; i < 4; i++) expect(times[i]!).toBeGreaterThanOrEqual(waits[i]! - 5); // (a timer may fire a ms early)
     expect(d.backoffMs()).toBe(800);
     expect(d.backoffMs(Date.now() + 61_000)).toBe(0); // forgotten after a minute
     d.stop();

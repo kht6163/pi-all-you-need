@@ -123,8 +123,11 @@ export default [
         // [Change] under the current default (a column), the link fits
         expect(await page.eval(`(() => { const c = document.querySelector("#st-models .pv-current").getBoundingClientRect(), b = document.getElementById("sm-change").getBoundingClientRect(); return b.top >= c.bottom - 0.5; })()`)).toBe(true);
         // the tab itself: a long gone key (page-only) wraps inside its chip
-        await page.eval(`document.getElementById("st-tab-agent-models").click()`);
-        await page.until(`!document.getElementById("st-agent-models").hidden && document.querySelectorAll("#sml-chips .sml-chip").length === 1`, "the tab at 390 px with its chip");
+        // (the tab's own load (smlLoad) puts a new smlState from the server: waited for, else it can land after the
+        // page-only key below and take it away again — under load it did)
+        await page.eval(`window.__e2eSml = smlState; document.getElementById("st-tab-agent-models").click()`);
+        await page.until(`smlState !== window.__e2eSml && !document.getElementById("st-agent-models").hidden && document.querySelectorAll("#sml-chips .sml-chip").length === 1`, "the tab at 390 px with its chip, loaded");
+        await page.eval(`delete window.__e2eSml`);
         expect(await page.eval(`(() => { const b = document.getElementById("sml-badge"); return [getComputedStyle(b).fontSize, b.getBoundingClientRect().width > 8]; })()`)).toEqual(["11px", true]); // (the chosen tab shows its name and the number)
         await page.eval(`smlState = { ...smlState, list: [...smlState.list, "piayn-stub/" + "x".repeat(200)] }; smlRender()`);
         await page.until(`document.querySelectorAll("#sml-chips .sml-chip.gone").length === 1`, "the long gone chip drawn");

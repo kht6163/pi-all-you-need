@@ -104,8 +104,12 @@ export default [
       await page.eval(`document.getElementById("launch-btn").click()`);
       await page.until(`!document.getElementById("launcher").hidden && ${layers(1)}`, "the launcher");
       await page.eval(`(() => { const x = document.getElementById("ln-q"); x.value = "@bug"; x.dispatchEvent(new Event("input")); })()`);
-      await page.until(`ln && ln.rows.some((r) => r.item.kind === "session" && r.item.detail.includes("#${a}"))`, "session a found by its tag");
-      expect(await page.eval<boolean>(`ln.rows.some((r) => r.item.detail.includes("#${b}"))`)).toBe(false);
+      // (seen once under load, 4.7m, not again in the 4.7u stress runs: on a timeout the launcher's state says why — its
+      // rows come from a snapshot of the lists taken when it opened, so session a's row then, with or without its tag)
+      const why = `JSON.stringify({ ln: !!ln, q: document.getElementById("ln-q").value, a: ln && ln.items.filter((x) => x.kind === "session" && x.detail.endsWith("#${a}")).map((x) => x.keywords), rows: ln && ln.rows.map((r) => r.item.detail), aNow: knownSessions().filter((s) => s.id === ${JSON.stringify(a)}).map((s) => s.tags), layers: history.state && history.state.piaynLayers, current })`;
+      try { await page.until(`ln && ln.rows.some((r) => r.item.kind === "session" && r.item.detail.endsWith("#${a}"))`, "session a found by its tag"); }
+      catch (e) { throw new Error(`${(e as Error).message}\n  the launcher: ${await page.eval<string>(why).catch((x) => String(x))}`); }
+      expect(await page.eval<boolean>(`ln.rows.some((r) => r.item.detail.endsWith("#${b}"))`)).toBe(false);
       const label = await tr(page, "tags.launcher");
       await page.eval(`(() => { const x = document.getElementById("ln-q"); x.value = ${JSON.stringify(`>${label}`)}; x.dispatchEvent(new Event("input")); })()`);
       await page.until(`ln && ln.rows.length > 0 && ln.rows[0].item.label === ${JSON.stringify(label)}`, "the launcher's Edit this session's tags");
