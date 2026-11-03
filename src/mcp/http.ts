@@ -173,6 +173,9 @@ function providerBases(o: { root: string; data: string; env: Record<string, stri
   const read = (f: string) => { try { return JSON.parse(readFileSync(f, "utf8")); } catch { return undefined; } };
   const prov = read(join(o.data, "provider.json"));
   if (typeof prov?.baseUrl === "string") out.push(prov.baseUrl);
+  // the OpenAI-compatible endpoints of Settings > Providers (Stage 4.7q, src/endpoints.ts)
+  const eps = read(join(o.data, "endpoints.json"));
+  for (const e of Array.isArray(eps?.endpoints) ? eps.endpoints : []) if (typeof e?.baseUrl === "string") out.push(e.baseUrl);
   const models = read(o.env.PIAYN_MODELS_JSON ? resolve(expand(o.env.PIAYN_MODELS_JSON)) : join(o.root, "models.json"));
   const providers = models && typeof models === "object" ? models.providers : undefined;
   if (providers && typeof providers === "object") {
@@ -188,7 +191,7 @@ function providerBases(o: { root: string; data: string; env: Record<string, stri
  * and running --remote-debugging-port, docker 2375/2376 — and hosts refused on every port (SERVICE_HOSTS).
  */
 export function selfTargets(o: { root: string; data: string; env?: Record<string, string | undefined> }): SelfTargets {
-  const ports = new Set<number>([...ownListenPorts(), ...CDP_PORTS, ...devtoolsPorts(), ...DOCKER_PORTS]);
+  const ports = new Set<number>(serviceTargets().ports);
   for (const b of providerBases({ ...o, env: o.env ?? process.env })) {
     try {
       const u = new URL(b);
@@ -198,6 +201,13 @@ export function selfTargets(o: { root: string; data: string; env?: Record<string
     } catch {}
   }
   return { ports, hosts: new Set(SERVICE_HOSTS.map(normIp)) };
+}
+/**
+ * selfTargets without the provider ports: piayn's listening ports, DevTools, docker, and the service hosts. The
+ * OpenAI-compatible endpoints refuse these (Stage 4.7q, src/endpoints.ts: a local model server is a provider port).
+ */
+export function serviceTargets(): SelfTargets {
+  return { ports: new Set<number>([...ownListenPorts(), ...CDP_PORTS, ...devtoolsPorts(), ...DOCKER_PORTS]), hosts: new Set(SERVICE_HOSTS.map(normIp)) };
 }
 export function isSelfTarget(ip: string, port: number, t: SelfTargets): boolean {
   const n = normIp(ip);

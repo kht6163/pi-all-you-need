@@ -1,0 +1,217 @@
+// OpenAI-compatible endpoints (Stage 4.7q, D229, src/endpoints.ts, src/features/endpoints.ts): the URL and model rules,
+// the address policy (classes, never, loopback-only tests, self targets, a name that moved class), Find models (the key
+// only to the saved origin, no key sends none, redirects / size / JSON), the files (600, the key never in
+// endpoints.json, never answered), the provider in a pi-ai registry answering through the fake server, and the routes
+// on a stub server (a message answered by an endpoint model). Only a fake OpenAI server on 127.0.0.1.
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { createModels } from "@earendil-works/pi-ai/models";
+import { classifyEndpoint, endpointFetch, endpointIdFor, EndpointStore, modelsOf, normalizeEndpointUrl, parseModelList } from "../src/endpoints.ts";
+import { isEndpointId } from "../src/registry.ts";
+import { maskAll } from "../src/mask.ts";
+import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { fakeOpenAI, type FakeOpenAI } from "./helpers/fake-openai.ts";
+import { client, waitReply } from "./helpers/http.ts";
+import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
+
+cleanEnv();
+const tmp = tmpHome("piayn-endpoints-");
+const KEY = "sk-fake-endpoint-key-0123456789abcdef";
+const noSelf = () => ({ ports: new Set<number>(), hosts: new Set<string>() });
+const code = async (p: Promise<unknown>) => { try { await p; return "ok"; } catch (e: any) { return e?.code ?? String(e); } };
+const codeSync = (f: () => unknown) => { try { f(); return "ok"; } catch (e: any) { return e?.code ?? String(e); } };
+
+let fake: FakeOpenAI, open: FakeOpenAI;
+beforeAll(() => { fake = fakeOpenAI({ key: KEY }); open = fakeOpenAI(); });
+afterAll(() => { fake.stop(); open.stop(); });
+
+describe("endpoint rules", () => {
+  test("base URLs: http(s), no userinfo / query / fragment, the path kept without a trailing slash", () => {
+    expect(normalizeEndpointUrl(" http://127.0.0.1:11434/v1/ ")).toBe("http://127.0.0.1:11434/v1");
+    expect(normalizeEndpointUrl("https://api.example.com/openai/v1")).toBe("https://api.example.com/openai/v1");
+    expect(codeSync(() => normalizeEndpointUrl("ftp://h/v1"))).toBe("ep_url_scheme");
+    expect(codeSync(() => normalizeEndpointUrl("http://u:p@h/v1"))).toBe("ep_url_userinfo");
+    expect(codeSync(() => normalizeEndpointUrl("http://h/v1?x=1"))).toBe("ep_bad_url");
+    expect(codeSync(() => normalizeEndpointUrl("http://h/v1#f"))).toBe("ep_bad_url");
+    expect(codeSync(() => normalizeEndpointUrl("not a url"))).toBe("ep_bad_url");
+    expect(codeSync(() => normalizeEndpointUrl(42))).toBe("ep_bad_url");
+  });
+  test("models: ids once, context windows from the list, limits; ids from names", () => {
+    expect(parseModelList({ data: [{ id: "b", max_model_len: 4096 }, { id: "a", context_length: 8192.7 }, { id: "a" }, { id: "has space" }, { id: 7 }] })).toEqual([{ id: "a", contextWindow: 8192 }, { id: "b", contextWindow: 4096 }]);
+    expect(codeSync(() => parseModelList({ models: [] }))).toBe("ep_bad_shape");
+    expect(modelsOf(["x", { id: "x", contextWindow: 100 }, " y "])).toEqual([{ id: "x", contextWindow: 100 }, { id: "y" }]);
+    expect(codeSync(() => modelsOf("x"))).toBe("ep_bad_models");
+    expect(codeSync(() => modelsOf([""]))).toBe("ep_bad_models");
+    expect(codeSync(() => modelsOf(Array.from({ length: 501 }, (_, i) => `m${i}`)))).toBe("ep_bad_models");
+    const taken = new Set(["ep-local-llm"]);
+    expect(endpointIdFor("Local LLM", (id) => taken.has(id))).toBe("ep-local-llm-2");
+    expect(endpointIdFor("한국어", () => false)).toBe("ep-endpoint");
+    expect(isEndpointId("ep-local-llm-2")).toBe(true);
+    expect(isEndpointId("openai")).toBe(false);
+    expect(isEndpointId("ep-")).toBe(false);
+  });
+  test("address classes: never refused, non-public names checked, public needs https, the test limit", async () => {
+    const env = {};
+    expect(await classifyEndpoint("http://127.0.0.1:1/v1", { env })).toBe("loopback");
+    expect(await code(classifyEndpoint("http://169.254.169.254/v1", { env }))).toBe("ep_address_denied");
+    expect(await code(classifyEndpoint("http://[::ffff:127.0.0.1]/v1", { env }))).toBe("ep_address_denied");
+    expect(await classifyEndpoint("http://10.1.2.3/v1", { env })).toBe("private");
+    expect(await classifyEndpoint("http://100.70.1.2/v1", { env })).toBe("tailnet");
+    const lookup = (addrs: string[]) => (async () => addrs.map((address) => ({ address, family: address.includes(":") ? 6 : 4 }))) as any;
+    expect(await code(classifyEndpoint("http://api.example.test/v1", { env, lookup: lookup(["93.184.216.34"]) }))).toBe("ep_url_scheme");
+    expect(await classifyEndpoint("https://api.example.test/v1", { env, lookup: lookup(["93.184.216.34"]) })).toBe("public");
+    expect(await code(classifyEndpoint("https://api.example.test/v1", { env, lookup: lookup(["93.184.216.34", "10.0.0.1"]) }))).toBe("ep_address_mixed");
+    expect(await code(classifyEndpoint("https://api.example.test/v1", { env, lookup: (async () => { throw new Error("nx"); }) as any }))).toBe("ep_dns_failed");
+    expect(await code(classifyEndpoint("http://10.1.2.3/v1", { env: { PIAYN_ENDPOINT_NET: "loopback" } }))).toBe("ep_address_denied");
+  });
+  test("endpointFetch: the saved origin only, the checked IP, a moved class or self target refused, redirects never followed", async () => {
+    const calls: string[] = [];
+    const spy = async (u: string, init: any) => { calls.push(`${u} host=${init.headers.get("host")} redirect=${init.redirect} auth=${init.headers.get("authorization")}`); return new Response("{}"); };
+    const lookup = (async () => [{ address: "127.0.0.1", family: 4 }]) as any;
+    const f = endpointFetch({ baseUrl: "http://llm.localhost:9999/v1", net: "loopback" }, { env: {}, lookup, baseFetch: spy, self: noSelf });
+    await f("http://llm.localhost:9999/v1/chat/completions", { method: "POST", headers: { authorization: "Bearer k", cookie: "c=1" }, body: "{}" });
+    expect(calls).toEqual(["http://127.0.0.1:9999/v1/chat/completions host=llm.localhost:9999 redirect=manual auth=Bearer k"]);
+    expect(await code(f("http://other.localhost:9999/v1/models"))).toBe("ep_cross_origin");
+    // the name now resolves to a LAN address (DNS rebinding): refused before any connection
+    const moved = endpointFetch({ baseUrl: "http://llm.localhost:9999/v1", net: "loopback" }, { env: {}, lookup: (async () => [{ address: "10.0.0.5", family: 4 }]) as any, baseFetch: spy, self: noSelf });
+    expect(await code(moved("http://llm.localhost:9999/v1/models"))).toBe("ep_address_changed");
+    const meta = endpointFetch({ baseUrl: "http://llm.localhost:9999/v1", net: "loopback" }, { env: {}, lookup: (async () => [{ address: "169.254.169.254", family: 4 }]) as any, baseFetch: spy, self: noSelf });
+    expect(await code(meta("http://llm.localhost:9999/v1/models"))).toBe("ep_address_denied");
+    const self = endpointFetch({ baseUrl: "http://127.0.0.1:9999/v1", net: "loopback" }, { env: {}, baseFetch: spy, self: () => ({ ports: new Set([9999]), hosts: new Set<string>() }) });
+    expect(await code(self("http://127.0.0.1:9999/v1/models"))).toBe("ep_self_target");
+    const nokey = endpointFetch({ baseUrl: "http://127.0.0.1:9999/v1", net: "loopback", noKey: true }, { env: {}, baseFetch: spy, self: noSelf });
+    await nokey("http://127.0.0.1:9999/v1/models", { headers: { authorization: "Bearer none" } });
+    expect(calls.at(-1)).toEndWith("auth=null");
+    expect(calls).toHaveLength(2); // the refused ones never connected
+    const real = endpointFetch({ baseUrl: `${open.base}/redir`, net: "loopback" }, { env: {}, self: noSelf });
+    expect(await code(real(`${open.base}/redir/models`))).toBe("ep_redirect");
+  });
+});
+
+describe("the store", () => {
+  const dataDir = join(tmp, "data");
+  let store: EndpointStore;
+  const log: string[] = [];
+  const reg = createModels();
+  beforeAll(() => {
+    require("node:fs").mkdirSync(dataDir, { recursive: true });
+    store = new EndpointStore({ dataDir, log: (...a) => log.push(a.join(" ")), deps: { env: {}, self: noSelf } });
+    store.load();
+    store.attach(reg as any);
+  });
+
+  test("Find models: a local address is confirmed first; the key typed; a wrong key, a redirect, too large, not JSON", async () => {
+    const base = `${fake.base}/v1`;
+    expect(await code(store.discover({ baseUrl: base, apiKey: KEY }))).toBe("ep_confirm_local");
+    const r = await store.discover({ baseUrl: base, apiKey: KEY, allowLocal: true });
+    expect(r).toEqual({ net: "loopback", models: [{ id: "fake-large", contextWindow: 32768 }, { id: "fake-small" }] });
+    expect(fake.seen.at(-1)).toEqual({ method: "GET", path: "/v1/models", auth: `Bearer ${KEY}` });
+    expect(maskAll(`x ${KEY} y`)).not.toContain(KEY); // accepted: registered for masking
+    expect(await code(store.discover({ baseUrl: base, apiKey: "sk-wrong-key-00000000000000", allowLocal: true }))).toBe("ep_unauthorized");
+    expect(maskAll("sk-wrong-key-00000000000000")).toBe("sk-wrong-key-00000000000000"); // a refused key is not added to the mask set
+    expect(await code(store.discover({ baseUrl: `${open.base}/redir`, noKey: true, allowLocal: true }))).toBe("ep_redirect");
+    expect(await code(store.discover({ baseUrl: `${open.base}/big`, noKey: true, allowLocal: true }))).toBe("ep_too_large");
+    expect(await code(store.discover({ baseUrl: `${open.base}/notjson`, noKey: true, allowLocal: true }))).toBe("ep_bad_json");
+    expect(await code(store.discover({ baseUrl: `${open.base}/nothing`, noKey: true, allowLocal: true }))).toBe("ep_http_error");
+    expect(await code(store.discover({ baseUrl: "http://127.0.0.1:1/v1", noKey: true, allowLocal: true }))).toBe("ep_unreachable");
+  });
+
+  test("add: the key in its own 600 file, never in endpoints.json or the view; the provider answers through the fake server", async () => {
+    expect(await code(store.create({ name: "Fake", baseUrl: `${fake.base}/v1`, models: ["fake-small"], allowLocal: true }))).toBe("ep_key_required");
+    expect(await code(store.create({ name: "Fake", baseUrl: `${fake.base}/v1`, apiKey: KEY, models: [], allowLocal: true }))).toBe("ep_no_models");
+    expect(await code(store.create({ name: "Fake", baseUrl: `${fake.base}/v1`, apiKey: KEY, models: ["fake-small"] }))).toBe("ep_confirm_local");
+    const r = await store.create({ name: "Fake LLM", baseUrl: `${fake.base}/v1`, apiKey: KEY, models: [{ id: "fake-small" }, { id: "fake-large", contextWindow: 32768 }], allowLocal: true });
+    expect(r.endpoint).toEqual({ id: "ep-fake-llm", name: "Fake LLM", baseUrl: `${fake.base}/v1`, net: "loopback", key: "set", models: [{ id: "fake-small" }, { id: "fake-large", contextWindow: 32768 }] });
+    for (const f of [store.file, store.keyFile]) expect(statSync(f).mode & 0o777).toBe(0o600);
+    expect(readFileSync(store.file, "utf8")).not.toContain(KEY);
+    expect(JSON.parse(readFileSync(store.keyFile, "utf8")).keys["ep-fake-llm"]).toEqual({ origin: fake.base, apiKey: KEY });
+    expect(JSON.stringify(store.list())).not.toContain(KEY);
+    expect(log.join("\n")).not.toContain(KEY);
+    // the live registry: the provider, its models, configured, and an answer from the fake server with the key
+    expect(reg.getModel("ep-fake-llm", "fake-large")?.contextWindow).toBe(32768);
+    expect(!!(await reg.checkAuth("ep-fake-llm"))).toBe(true);
+    const msg = await reg.completeSimple(reg.getModel("ep-fake-llm", "fake-small")!, { messages: [{ role: "user", content: "hello endpoint", timestamp: Date.now() }] } as any);
+    expect(msg.stopReason).toBe("stop");
+    expect(msg.content.map((p: any) => p.text).join("")).toBe("fake reply: hello endpoint");
+    expect(fake.seen.at(-1)).toEqual({ method: "POST", path: "/v1/chat/completions", auth: `Bearer ${KEY}` });
+    // a second store reads both files back (the key registered for masking again)
+    const again = new EndpointStore({ dataDir, log: () => {}, deps: { env: {}, self: noSelf } });
+    again.load();
+    expect(again.list()).toEqual(store.list());
+  });
+
+  test("edit: the saved key only for its own origin; Find models with no key sends none; models keep their windows", async () => {
+    const id = "ep-fake-llm";
+    expect(await code(store.update(id, { baseUrl: `${open.base}/v1`, allowLocal: true }))).toBe("ep_key_required");
+    expect(await code(store.discover({ id, baseUrl: `${open.base}/v1`, allowLocal: true }))).toBe("ep_key_required");
+    const before = fake.seen.length;
+    expect((await store.discover({ id, baseUrl: `${fake.base}/v1` })).models).toHaveLength(2); // its own origin: the saved key, no confirmation again
+    expect(fake.seen.slice(before)).toEqual([{ method: "GET", path: "/v1/models", auth: `Bearer ${KEY}` }]);
+    expect(await code(store.discover({ id, baseUrl: `${fake.base}/v1`, noKey: true }))).toBe("ep_unauthorized");
+    expect(fake.seen.at(-1)!.auth).toBeNull();
+    const r = await store.update(id, { name: "Fake two", models: ["fake-large", "typed-model"] });
+    expect(r.endpoint.models).toEqual([{ id: "fake-large", contextWindow: 32768 }, { id: "typed-model" }]);
+    expect(reg.getModel(id, "fake-small")).toBeUndefined();
+    expect(reg.getModel(id, "typed-model")).toBeDefined();
+    // moved to an open server with No key: the key is dropped
+    const moved = await store.update(id, { baseUrl: `${open.base}/v1`, noKey: true, allowLocal: true });
+    expect(moved.endpoint.key).toBe("none");
+    expect(JSON.parse(readFileSync(store.keyFile, "utf8")).keys).toEqual({});
+    const msg = await reg.completeSimple(reg.getModel(id, "typed-model")!, { messages: [{ role: "user", content: "no key", timestamp: Date.now() }] } as any);
+    expect(msg.content.map((p: any) => p.text).join("")).toBe("fake reply: no key");
+    expect(open.seen.at(-1)).toEqual({ method: "POST", path: "/v1/chat/completions", auth: null });
+    expect(await code(store.update("ep-nope", { name: "x" }))).toBe("ep_not_found");
+  });
+
+  test("remove: the provider leaves the registry; a self target is refused at save", async () => {
+    const self = new EndpointStore({ dataDir: join(tmp, "self"), log: () => {}, deps: { env: {}, self: () => ({ ports: new Set([fake.port]), hosts: new Set<string>() }) } });
+    require("node:fs").mkdirSync(join(tmp, "self"), { recursive: true });
+    self.load();
+    expect(await code(self.create({ name: "loop", baseUrl: `${fake.base}/v1`, apiKey: KEY, models: ["m"], allowLocal: true }))).toBe("ep_self_target");
+    await store.remove("ep-fake-llm");
+    expect(reg.getProvider("ep-fake-llm")).toBeUndefined();
+    expect(store.list()).toEqual([]);
+    expect(await code(store.remove("ep-fake-llm"))).toBe("ep_not_found");
+  });
+});
+
+describe("routes (stub server)", () => {
+  let srv: Srv;
+  beforeAll(async () => { srv = await startServer({ home: join(tmp, "home"), seedProject: true }); }, 30_000);
+  afterAll(async () => { await srv?.stop(); });
+
+  test("add, list, providers row, models, a message answered by the endpoint, remove; the key never answered", async () => {
+    const c = client(srv.base);
+    expect((await c.post("/api/endpoints/check", { baseUrl: `${fake.base}/v1/` })).j).toEqual({ ok: true, net: "loopback", confirm: true });
+    expect((await c.post("/api/endpoints/check", { baseUrl: "http://169.254.169.254/v1" })).j.code).toBe("ep_address_denied");
+    expect(fake.seen.filter((s) => s.method === "GET" && s.path === "/v1/")).toEqual([]); // the check sends nothing to the endpoint
+    expect((await c.post("/api/endpoints/discover", { baseUrl: `${fake.base}/v1`, apiKey: KEY })).j.code).toBe("ep_confirm_local");
+    const d = await c.post("/api/endpoints/discover", { baseUrl: `${fake.base}/v1`, apiKey: KEY, allowLocal: true });
+    expect(d.status).toBe(200);
+    expect(d.j.models.map((m: any) => m.id)).toEqual(["fake-large", "fake-small"]);
+    const a = await c.post("/api/endpoints", { name: "Route fake", baseUrl: `${fake.base}/v1`, apiKey: KEY, models: d.j.models, allowLocal: true });
+    expect([a.status, a.j.endpoint?.id, a.j.endpoint?.key]).toEqual([200, "ep-route-fake", "set"]);
+    expect((await c.post("/api/endpoints/check", { baseUrl: `${fake.base}/v1`, id: "ep-route-fake" })).j.confirm).toBe(false); // its own saved origin and class
+    const list = await c.get("/api/endpoints");
+    expect(list.j.endpoints.map((e: any) => [e.id, e.key, e.net])).toEqual([["ep-route-fake", "set", "loopback"]]);
+    const row = (await c.get("/api/providers")).j.providers.find((r: any) => r.id === "ep-route-fake");
+    expect([row?.kind, row?.configured, row?.modelCount]).toEqual(["endpoint", true, 2]);
+    expect((await c.get("/api/models")).j.models.some((m: any) => m.provider === "ep-route-fake" && m.id === "fake-small")).toBe(true);
+    const sid = String((await c.post("/api/sessions", { projectId: TEST_PROJECT })).j.id);
+    expect((await c.post(`/api/sessions/${sid}/model`, { provider: "ep-route-fake", modelId: "fake-small", thinkingLevel: "off" })).status).toBe(200);
+    expect((await c.post(`/api/sessions/${sid}/messages`, { text: "routed hello" })).status).toBe(202);
+    expect((await waitReply(c, sid, "fake reply: routed hello", 15_000)).text).toBe("fake reply: routed hello");
+    // not found, a bad id shape, wrong method
+    expect((await c.post("/api/endpoints/ep-nope", { name: "x" })).status).toBe(404);
+    expect((await c.get("/api/endpoints/ep-route-fake")).status).toBe(405);
+    expect((await c.post("/api/endpoints/delete-me", {})).status).toBe(404);
+    // a public address is refused on a test server (PIAYN_ENDPOINT_NET=loopback)
+    expect((await c.post("/api/endpoints/discover", { baseUrl: "https://93.184.216.34/v1", noKey: true })).j.code).toBe("ep_address_denied");
+    expect((await c.post("/api/endpoints/ep-route-fake/delete", {})).status).toBe(200);
+    expect((await c.get("/api/endpoints")).j.endpoints).toEqual([]);
+    expect(c.bodies.join("\n")).not.toContain(KEY);
+    expect(srv.log()).not.toContain(KEY);
+    expect(srv.log()).toContain("endpoint added: ep-route-fake");
+  }, 30_000);
+});

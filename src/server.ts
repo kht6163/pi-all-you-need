@@ -23,6 +23,7 @@ import { ModelsError } from "@earendil-works/pi-ai/models";
 import { FileCredentialStore, LoginError } from "./credentials.ts";
 import { LoginFlows } from "./login-flow.ts";
 import { preferredDefault, ProviderDirectory } from "./registry.ts";
+import { EndpointStore } from "./endpoints.ts"; // OpenAI-compatible endpoints (Stage 4.7q, D229)
 import { archifySkills } from "./archify.ts";
 import { designChecker } from "./design/check.ts"; // design mode's self-check (Stage 4.0e, D189)
 import { designSkills } from "./design/mounts.ts"; // the built-in /skill:design (Stage 4.0e, D189)
@@ -62,6 +63,7 @@ import { folderSharing, registerBranchRoutes, type BranchFolder } from "./featur
 import { registerContextUsageRoutes } from "./features/context-usage.ts";
 import { registerDebugRoutes } from "./features/debug.ts";
 import { designArchifyDelivered, registerDesignRoutes } from "./features/design.ts";
+import { registerEndpointRoutes } from "./features/endpoints.ts";
 import { extensionSettings, registerExtensionRoutes } from "./features/extensions.ts";
 import { registerFilesTreeRoutes } from "./features/files-tree.ts";
 import { registerGoalRoutes } from "./features/goals.ts";
@@ -623,6 +625,11 @@ export async function serve(opts: ServeOptions) {
   try { await migrateLegacyDefault(agent, projects, { folder: paths.legacyWorkspace, log: (l) => log(l) }); } finally { migrated(); }
   // Status rows, the expired-sign-in sweep and model rows (registry.ts); sign-in flows (login-flow.ts).
   const directory = new ProviderDirectory({ models: agent.registry, store: credentials, log });
+  // OpenAI-compatible endpoints (Stage 4.7q, D229, src/endpoints.ts): data/endpoints.json + endpoint-keys.json (600), set
+  // into the live registry as providers "ep-<name>"; requests only to each saved origin (endpointFetch)
+  const endpoints = new EndpointStore({ dataDir: paths.data, log });
+  endpoints.load();
+  endpoints.attach(agent.registry as any);
   // Expired sign-ins found by runs (Stage 2.5l; adapted from pi-pocket (MIT) app.ts runFailed / runAnswered): a request
   // that failed because a provider's sign-in could not be renewed asks that provider again (marked only on a refusal);
   // one that was answered asks a marked provider again (a stale mark clears). Cancelled requests are neither.
@@ -1137,6 +1144,7 @@ export async function serve(opts: ServeOptions) {
   registerAboutRoutes({ route, json, log, agent, directory, provider, refState, defaultInfo, auth: authMode, supervised, boot: BOOT_ID, sandboxNet: net, stub: !!opts.stub, pinned: !!opts.modelId, restart: () => void shutdown("restart", RESTART_CODE), cache: deviceCache }); // /api/version, /api/me, /api/restart (Stage 3.4d); /api/me's cache (Stage 4.3d)
   registerDebugRoutes({ route, json, stub: !!opts.stub, streamCount: () => streams.size, hubStats, sandboxes, agent }); // /api/debug/streams, /api/debug/sandboxes, PIAYN_STUB only (Stage 3.4e)
   registerProviderRoutes({ route, json, log, codedError, agent, directory, flows, credentials, provider, defaultInfo, stub: !!opts.stub });
+  registerEndpointRoutes({ route, json, log, endpoints, directory }); // OpenAI-compatible endpoints of Settings > Providers (Stage 4.7q, D229)
   registerProjectRoutes({ route, json, log, codedError, agent, directory, projects, commands, refState, purgeSessions, uploadsCache, sandboxes, backends, ssh: () => ssh.remote, hostModes });
   registerSettingsRoutes({ route, json, codedError, provider });
   registerSubagentModelRoutes({ route, json, codedError, provider, agent }); // /api/settings/subagent-models (Stage 3.4r)

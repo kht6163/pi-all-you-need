@@ -4644,7 +4644,8 @@ function renderProvRows() {
   const q = $("prov-q").value, shown = filterProviders(sortProviders(provRows), q);
   $("pv-card").hidden = !!custom && !shown.includes(custom);
   const focused = flow && flow.el && flow.el.contains(document.activeElement) ? document.activeElement : null;
-  const builtins = shown.filter((r) => r.kind !== "custom"), legacy = builtins.filter((r) => r.legacy);
+  // (Stage 4.7q) the OpenAI-compatible endpoints (kind "endpoint") have their own card (app.d/endpoints.js)
+  const builtins = shown.filter((r) => r.kind !== "custom" && r.kind !== "endpoint"), legacy = builtins.filter((r) => r.legacy);
   const kids = builtins.filter((r) => !r.legacy).map(provRow);
   if (legacy.length) {
     const d = el("details", "prov-legacy");

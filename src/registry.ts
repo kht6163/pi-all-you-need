@@ -29,6 +29,10 @@ export const THINKING_LEVELS_ALL: readonly ThinkingLevel[] = ["off", "minimal", 
 export const HIDDEN_PROVIDERS: readonly string[] = ["typesafe", "radius"];
 /** OAuth-only provider kept under a "legacy" fold. */
 export const LEGACY_PROVIDERS: readonly string[] = ["openai-codex"];
+/** The id prefix of the OpenAI-compatible endpoints the owner adds (Stage 4.7q, D229, src/endpoints.ts): no built-in id has it. */
+export const ENDPOINT_PREFIX = "ep-";
+/** An endpoint's provider id: "ep-" and lowercase words joined by "-" (at most 64 characters, a provider ref). */
+export const isEndpointId = (id: unknown): id is string => typeof id === "string" && /^ep-[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id) && id.length <= 64;
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Answer / field validation (section 1.4)
@@ -268,7 +272,8 @@ export function resolveThinking(models: { getModel(p: string, id: string): any }
 // Provider directory
 
 export type ProviderRow = {
-  id: string; name: string; kind: "builtin" | "custom"; configured: boolean;
+  /** custom: CLIProxyAPI; endpoint: an OpenAI-compatible endpoint (Stage 4.7q, its own card); builtin: pi-ai's. */
+  id: string; name: string; kind: "builtin" | "custom" | "endpoint"; configured: boolean;
   source: "stored" | "env" | "ambient" | null;
   /** An env var NAME, "OAuth", "stored credential" or an ambient label (e.g. "AWS_PROFILE", "AWS access keys"). Never a value. */
   sourceLabel: string | null;
@@ -452,7 +457,7 @@ export class ProviderDirectory {
     let modelCount = 0;
     try { modelCount = p.getModels().length; } catch {}
     return {
-      id: p.id, name: p.name, kind: "builtin", configured: !!auth, source, sourceLabel: sourceLabel === null ? null : maskAll(sourceLabel),
+      id: p.id, name: p.name, kind: isEndpointId(p.id) ? "endpoint" : "builtin", configured: !!auth, source, sourceLabel: sourceLabel === null ? null : maskAll(sourceLabel),
       authType: stored?.type ?? auth?.type ?? null,
       apiKeyLogin: !!p.auth.apiKey?.login,
       oauth: oauth ? { label: oauth.loginLabel ?? oauth.name, subscription: oauth.isSubscription === true } : null,

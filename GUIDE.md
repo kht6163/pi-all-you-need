@@ -266,6 +266,16 @@ the row: an **로그인 페이지 열기** link, a device code to type on the pr
 cancels it. One sign-in runs at a time per server (another tab gets "다른 로그인이 진행 중이에요"); it ends after 10
 minutes, or 2 minutes after the page stopped asking for it.
 
+### OpenAI-compatible endpoints
+
+Under the CLIProxyAPI card, **OpenAI 호환 엔드포인트** adds servers that speak the OpenAI API (Ollama, LM Studio, vLLM,
+SGLang, a hosted proxy, …): a name, the base URL (the address before `/chat/completions` and `/models`, usually
+`…/v1`), an API key or **키 없음**, then **모델 찾기** (the server asks `GET <base URL>/models`) or model ids typed by
+hand. Each endpoint becomes a provider `ep-<name>` whose models appear in every model menu (text only, 128K context
+unless the list names one). The key is kept in `data/endpoint-keys.json` (600) with the address it was saved for and is
+never shown again; `models.json` (yours or Pi's) is not touched. A local, LAN or tailnet address is asked about first.
+At most 20 endpoints of 500 models each.
+
 ### Signing in when piayn runs on another machine
 
 **Signing in when piayn runs on another machine** (e.g. over Tailscale): subscription sign-ins redirect the browser to
@@ -330,6 +340,7 @@ error). The path is normalized at startup (`~` expanded, relative paths resolved
 | `$PIAYN_HOME/data/provider-key` | the CLIProxyAPI key entered on the provider page, with the address it belongs to: `{"v":1,"baseUrl","apiKey"}` (600, atomic write). The only file that holds it. Not visible to tools of a project outside `$PIAYN_HOME`, but readable by a project that contains it (there are no path rules) |
 | `$PIAYN_HOME/data/provider.json` | provider settings without the key: CLIProxyAPI address, last fetch time and count, the default model `defaultModel: {provider, modelId, thinkingLevel?}` (600). For a CLIProxyAPI default the old `model` string is written too, so an older piayn still reads it |
 | `$PIAYN_HOME/data/credentials.json` | built-in provider sign-ins and API keys, in Pi's `auth.json` format (`{providerId: {type: "api_key", key, env?} \| {type: "oauth", access, refresh, expires, …}}`; 600, atomic writes, ≤ 1 MiB). Every value is registered for masking when loaded or written (OAuth refreshes included). A file that does not parse is never overwritten (sign-ins fail with `credentials_corrupt` until you fix or remove it); an entry with a bad shape is skipped and logged by provider id only |
+| `$PIAYN_HOME/data/endpoints.json`, `endpoint-keys.json` | the OpenAI-compatible endpoints (`{v: 1, endpoints: [{id, name, baseUrl, net, noKey?, models, createdAt, updatedAt}]}`, 600) and their keys with the origin each was saved for (`{v: 1, keys: {<id>: {origin, apiKey}}}`, 600; the only file that holds them, every key registered for masking when loaded or saved). A file that does not parse is logged and ignored until the next save |
 | `$PIAYN_HOME/data/device-id` | a random id (600) some subscription sign-ins (ChatGPT) send as the device id |
 | `$PIAYN_HOME/data/piayn.sqlite` (+`-wal`/`-shm`) | all sessions (600), including deleted ones (see "Deleting sessions" below) |
 | `$PIAYN_HOME/data/auth.json`, `sessions.json` | SHA-256 of the login token and of browser session cookies (600). Still piayn's login token, not a provider file (provider sign-ins are in `credentials.json`) |
@@ -445,6 +456,22 @@ ports answer (only the code comes back, never a body). Large fields (`base_instr
 `models.json` is written. The stored key is registered as a known secret (masked everywhere) at startup and on every
 successful save (a typed key the fetch did not accept is not registered); a replaced key stays masked until the server restarts. Keys shorter than 16 characters are accepted but cannot
 be masked by exact match (the save answer says so).
+
+### OpenAI-compatible endpoints (what is sent where)
+
+**OpenAI-compatible endpoints** (Stage 4.7q, `src/endpoints.ts`). With `--auth off` any allowed peer can add one, as it
+can change the CLIProxyAPI address; the server logs each change with the peer, never a key. The server sends requests
+only to a saved endpoint's own origin: `GET <base URL>/models` when **모델 찾기** is pressed, and the model requests of its
+models. Every request (both kinds) goes through one fetch that checks the origin, resolves the name (5 s) and requires
+every address to be in the class the endpoint was saved with (public, loopback, tailnet, private, as remote MCP:
+`netproxy.ts addressClass`; a link-local / metadata / reserved / mapped address is never allowed, a non-public class only
+after the owner confirmed it), refuses piayn's own ports, DevTools, docker and the clouds' service addresses, connects to
+exactly the checked IP (no DNS rebinding between the check and the connection), never follows a redirect, sends no
+cookies and no proxy, and requires https for a public address. **모델 찾기** has 10 s and 5 MiB; its errors are fixed
+codes, never the endpoint's text. The key goes only to the origin it was saved for (another address needs it typed
+again: **400** `ep_key_required`), **키 없음** sends no `Authorization` at all, and a key is registered for masking when it
+is saved or loaded (a typed key **모델 찾기** saw refused is not). Like the CLIProxyAPI page, the form can be used to
+probe which local ports answer (only a code comes back).
 
 ### Built-in providers and sign-ins
 
@@ -1466,7 +1493,13 @@ API and SSE responses are `Cache-Control: private, no-store`; SSE is never compr
 | `POST /api/provider` `{baseUrl, apiKey?}` | save the address (+ key) and fetch the models; nothing is written unless the fetch succeeds. Without `apiKey` the stored one is reused for the **same** address only. Body ≤ 4 KB. **200** `{ok, …state, warning?, warningCode?, warningParams?}` (`short_key` `{min}`); **400** `invalid_url` / `bad_key` / `key_required` / invalid JSON; **409** `busy` / `managed_externally`; **502** `unreachable` / `unauthorized` / `redirect` / `http_error` / `too_large` / `bad_json` / `bad_shape` / `empty`; **504** `timeout` (each with an English `error`, never upstream text, and `params` where the UI text needs values: `http_error` `{status}`, `timeout` `{seconds}`, `key_required` `{baseChanged}`, `model_pinned` `{model}`). A failed fetch keeps the last good list (`lastError`) |
 | `POST /api/provider/refresh` `{}` | fetch again with the saved address and key (body ≤ 1 KB); 400 `unconfigured`, otherwise as above. Both this and `POST /api/provider` add `added` / `removed` (model ids new in / gone from the list in use; absent on a first save), shown after the loaded line as "2 added, 1 removed" or "no changes" |
 | `POST /api/provider/model` `{model}` | default model for the next message of every session (`null`: automatic). Body ≤ 1 KB. **200** `{ok, model, warning?, warningCode?, warningParams?}` (`thinking_unused` `{level}`); 400 `unknown_model`; 409 `model_pinned` (`--model` / `PIAYN_MODEL`) / `managed_externally` |
-| `GET /api/providers` | `{providers: [{id, name, kind: "custom"\|"builtin", configured, source: "stored"\|"env"\|"ambient"\|null, sourceLabel (an env var NAME at most), authType, apiKeyLogin, oauth: {label, subscription}\|null, needsSignIn, modelCount, legacy, extra: "azure"\|"cloudflare"\|"bedrock"\|"vertex"\|null}], sweep: {at, running}, anyConfigured}`; CLIProxyAPI first. Starts a background sign-in check when the last one is over 10 minutes old |
+| `GET /api/endpoints` | the OpenAI-compatible endpoints, never a key: `{endpoints: [{id, name, baseUrl, net: "public"\|"loopback"\|"tailnet"\|"private", key: "set"\|"none"\|"missing", models: [{id, contextWindow?}]}], max, maxModels}` |
+| `POST /api/endpoints/check` `{baseUrl, id?}` | the address class (DNS only, nothing sent to the endpoint) and whether the owner must confirm it: `{ok, net, confirm}` (`confirm`: not public, and not the saved endpoint's own origin and class) |
+| `POST /api/endpoints/discover` `{baseUrl, apiKey? \| noKey?, id?, allowLocal?}` | Find models: `GET <baseUrl>/models` with the typed key, the saved endpoint's own key (its own origin only) or none; nothing is saved. **200** `{ok, models: [{id, contextWindow?}], net}`; **400** `ep_bad_url` / `ep_url_scheme` / `ep_url_userinfo` / `ep_bad_key` / `ep_key_required` `{baseChanged}` / `ep_address_denied` / `ep_address_mixed` / `ep_self_target`; **409** `ep_confirm_local` `{net}`; **502** `ep_unreachable` / `ep_unauthorized` `{status}` / `ep_http_error` `{status}` / `ep_redirect` `{status}` / `ep_too_large` / `ep_bad_json` / `ep_bad_shape` / `ep_dns_failed`; **504** `ep_timeout` `{seconds}` |
+| `POST /api/endpoints` `{name, baseUrl, apiKey \| noKey, models, allowLocal?}` | add one (body ≤ 256 KiB): **200** `{ok, endpoint, warning?, warningCode?, warningParams?}` (`short_key` `{min}`); the codes above and `ep_bad_name` / `ep_bad_models` / `ep_no_models`, **409** `ep_too_many` `{max}`, **500** `fs` |
+| `POST /api/endpoints/<id>` `{name?, baseUrl?, apiKey? \| noKey?, models?, allowLocal?}` | change one (a kept model keeps its context window); a new origin needs the key again; 404 `ep_not_found` |
+| `POST /api/endpoints/<id>/delete` `{}` | remove one and its key: `{ok}`; 404 `ep_not_found` |
+| `GET /api/providers` | `{providers: [{id, name, kind: "custom"\|"builtin"\|"endpoint", configured, source: "stored"\|"env"\|"ambient"\|null, sourceLabel (an env var NAME at most), authType, apiKeyLogin, oauth: {label, subscription}\|null, needsSignIn, modelCount, legacy, extra: "azure"\|"cloudflare"\|"bedrock"\|"vertex"\|null}], sweep: {at, running}, anyConfigured}`; CLIProxyAPI first. Starts a background sign-in check when the last one is over 10 minutes old |
 | `POST /api/providers/check` `{}` | checks the stored subscription sign-ins now (20 s budget; `sweep.timedOut` when some are still running), then the same body |
 | `POST /api/providers/:id/login` `{type: "api_key"\|"oauth"}` | starts a sign-in: **202** `{flowId}`; 404 `unknown_provider`; 400 `login_unsupported`; 409 `login_busy` (one at a time per server) |
 | `GET /api/providers/login/:flowId?after=N` | long poll (≤ 25 s) for events after `seq` N: `{flowId, state: "running"\|"done"\|"failed", provider, type, seq, events, pending?, error?: {code, detail}, defaultSet?, default?, warnings?}`. Events: prompts `{kind: "prompt", promptId, type: "secret"\|"text"\|"select"\|"manual_code", message, placeholder?, options?, recommended?}` and notices `{kind: "event", type: "auth_url"\|"device_code"\|"info"\|"progress", …}` (URLs are https, or the loopback note, checked to hold no known secret; other text is display-masked; no answer is ever echoed). Failure codes: `login_cancelled`, `login_timeout`, `oauth_port_in_use`, `login_failed`, `bad_answer`, `bad_field`, `credentials_corrupt`, `credentials_fs`. 404 `flow_gone` |
