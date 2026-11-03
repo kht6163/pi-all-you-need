@@ -119,6 +119,10 @@ describe("the file viewer in the page (source checks)", () => {
     const body = fnBody(app, "fileViewBody");
     for (const s of ["renderMarkdown(document, text, undefined, { image: (p) => viewUrl(fv.sid, fromBase(base, p), true) })", "highlightFile(viewerLang(v.lang, v.path), text)", "viewUrl(fv.sid, v.path, true)", "b.dataset.path = `${v.path.replace(/\\/+$/, \"\")}/${e.name}`"]) expect(body).toContain(s);
     expect(app).toContain("openFileViewer(fromBase(dirOf(fv.view.path), path), line)");
+    // (Stage 4.7w, D233) the image's error and a frame /view did not read ask the route why: the access codes as text
+    expect(body).toContain("const code = await fvFailCode(img.src);");
+    expect(body).toContain('if (v.kind === "text") frame.src = src;\n    else fvFailCode(`${src}&check=1`).then((code) => {');
+    expect(app).toContain('const FV_ACCESS = new Set(["file_no_access", "folder_no_access"]);');
     // an entry whose name came masked (view.ts): disabled, no path to open
     expect(body).toContain('if (e.masked) { b.disabled = true; b.title = t("viewer.maskedName"); }');
     // Tab stays in the panel, links of a viewed Markdown file included; Back (hashchange) closes the viewer first

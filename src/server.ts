@@ -1236,7 +1236,9 @@ export async function serve(opts: ServeOptions) {
   // display-masked); GET /raw?path= -> an image's bytes (sniffed png/jpeg/gif/webp, never SVG), which an <img> loads:
   // like an upload's thumbnail, a request another site starts (Sec-Fetch-Site) is refused. GET /html?path= (Stage
   // 3.8o) -> an .html/.htm file's display-masked text for the viewer's preview <iframe>, as a sandboxed document with
-  // an opaque origin and no network (view.ts HTML_PREVIEW_HEADERS); same-site only, like /raw.
+  // an opaque origin and no network (view.ts HTML_PREVIEW_HEADERS); same-site only, like /raw. ?check=1 (Stage 4.7w,
+  // D233): the same checks and read, 204 without the page (the viewer cannot read its sandboxed frame's answer, so it
+  // asks this way why a frame stays blank). A file the server may not read: 403 file_no_access on /raw and /html too.
   // An absolute path inside the session's Archify folder on the server (Stage 3.9m) is read there instead, through that
   // folder's own sandbox (src/features/archify.ts viewTarget), whatever the project (an SSH host's too).
   sessionRoute(["view", "raw", "html"], {}, async ({ req, url, conv, id, verb, gone }) => {
@@ -1255,6 +1257,7 @@ export async function serve(opts: ServeOptions) {
       if (verb === "html") {
         const page = await rawHtml(target, path);
         if (page === undefined) return json(404, { error: "no such page", code: "no_such_file" });
+        if (url.searchParams.get("check") === "1") return new Response(null, { status: 204, headers: { ...SECURITY_HEADERS, "cache-control": "private, no-store" } });
         return new Response(page, { status: 200, headers: HTML_PREVIEW_HEADERS });
       }
       const img = await rawImage(target, path, (l) => log(`session ${id}: ${l}`));

@@ -8,7 +8,7 @@
 // Run:
 //   bun test tests/ssh-remote.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
@@ -124,6 +124,28 @@ describe("a remote project", () => {
     expect(up.status).toBe(201);
     expect(readFileSync(join(root, ".piayn", "uploads", sid, "note.txt"), "utf8")).toBe("uploaded");
   }, 60_000);
+
+  // Stage 4.7w (D233): the host's helper says permission_denied for what its account may not read, so the routes answer
+  // the same 403 as for a local project (D230)
+  test.skipIf(process.getuid?.() === 0)("what the host's account cannot read: /tree and /view 403 folder_no_access, /view, /raw and /html 403 file_no_access", async () => {
+    const dir = join(root, "locked"), file = join(root, "locked.txt"), png = join(root, "locked.png"), page = join(root, "locked.html");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(file, "hidden\n");
+    writeFileSync(png, Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64"));
+    writeFileSync(page, "<p>page</p>");
+    for (const p of [dir, file, png, page]) chmodSync(p, 0o000);
+    const q = (verb: string, p: string) => c.get(`/api/sessions/${sid}/${verb}?path=${encodeURIComponent(p)}`);
+    const NO_DIR = { error: "the server cannot read this folder", code: "folder_no_access" }, NO_FILE = { error: "the server cannot read this file", code: "file_no_access" };
+    try {
+      const got = await Promise.all([q("tree", "locked"), q("view", "locked"), q("view", "locked.txt"), q("raw", "locked.png"), q("html", "locked.html")]);
+      expect(got.map((r) => [r.status, r.j])).toEqual([[403, NO_DIR], [403, NO_DIR], [403, NO_FILE], [403, NO_FILE], [403, NO_FILE]]);
+      expect([(await q("view", "nope.txt")).status, (await q("view", "nope.txt")).j.code]).toEqual([404, "no_such_file"]);
+    } finally {
+      for (const p of [dir, file, png, page]) chmodSync(p, 0o755);
+    }
+    expect([(await q("view", "locked.txt")).j.text, (await q("raw", "locked.png")).status]).toEqual(["hidden\n", 200]);
+    for (const p of [dir, file, png, page]) rmSync(p, { recursive: true, force: true });
+  }, 30_000);
 
   test("a worktree session: made on the host by its git and the helper's copy, its tools work there", async () => {
     writeFileSync(join(root, "new.txt"), "untracked\n");

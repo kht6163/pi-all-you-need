@@ -6361,6 +6361,17 @@ function closeFileViewer() {
   if (opener && opener.isConnected && !opener.closest("[inert]") && opener.getClientRects().length) opener.focus();
 }
 App.overlay("viewer", { close: closeFileViewer, closeOn: { login: 60, hashchange: 20 } });
+/** The access codes (Stage 4.7r / 4.7w, D230 / D233) the image and the frame show as text; other failures stay as they were. */
+const FV_ACCESS = new Set(["file_no_access", "folder_no_access"]);
+/** The error code of a GET of the raw / html route, "" when it worked or said none. */
+async function fvFailCode(url) {
+  try {
+    const r = await fetch(url, { credentials: "same-origin" });
+    if (r.ok) { r.body?.cancel(); return ""; }
+    const j = await r.json().catch(() => ({}));
+    return typeof j.code === "string" ? j.code : "";
+  } catch { return ""; }
+}
 /** The FileView's body: built again on every render (a language switch, the Markdown toggle). */
 function fileViewBody(v) {
   if (v.kind === "dir") {
@@ -6383,7 +6394,11 @@ function fileViewBody(v) {
     const img = el("img", "fv-img");
     img.alt = v.display;
     img.src = viewUrl(fv.sid, v.path, true);
-    img.onerror = () => img.replaceWith(el("p", "fv-note", t("viewer.badImage")));
+    // (Stage 4.7w, D233) an <img> does not say why: asked again, a file the server may not read says so
+    img.onerror = async () => {
+      const code = await fvFailCode(img.src);
+      if (img.isConnected) img.replaceWith(FV_ACCESS.has(code) ? el("p", "fv-error", t("viewer.failed", { error: requestErrorText(code) })) : el("p", "fv-note", t("viewer.badImage")));
+    };
     return [img];
   }
   // an HTML file (Stage 3.8o: an Archify diagram): a sandboxed frame of the html route (an opaque origin, no network;
@@ -6393,7 +6408,16 @@ function fileViewBody(v) {
     frame.setAttribute("sandbox", "allow-scripts allow-downloads");
     frame.setAttribute("referrerpolicy", "no-referrer");
     frame.title = v.display;
-    frame.src = viewUrl(fv.sid, v.path, "html");
+    const src = viewUrl(fv.sid, v.path, "html");
+    // (Stage 4.7w, D233) a sandboxed frame's answer cannot be read here (and an error answer may not be framed): a page
+    // /view did not read (too large to show as text) is checked by the html route first (?check=1, no page); a file the
+    // server may not read replaces the frame with the error's text
+    if (v.kind === "text") frame.src = src;
+    else fvFailCode(`${src}&check=1`).then((code) => {
+      if (!frame.isConnected) return;
+      if (FV_ACCESS.has(code)) frame.replaceWith(el("p", "fv-error", t("viewer.failed", { error: requestErrorText(code) })));
+      else frame.src = src;
+    });
     return [frame];
   }
   if (v.kind === "binary") return [el("p", "fv-note", t("viewer.binary", { size: formatBytes(v.size) }))];

@@ -88,6 +88,17 @@ async function info(o: ViewTarget, real: string): Promise<{ kind: string; size: 
   if (r?.error?.code === "invalid") return { kind: "other", size: 0 }; // a FIFO, socket or device: never opened
   return undefined;
 }
+/**
+ * The file's bytes through the helper (it refuses FIFOs and devices, checked on its descriptor), undefined when it
+ * cannot be read; a file the server may not read (the helper's permission_denied: EACCES / EPERM, locally, in host mode
+ * and on an SSH host alike) is ViewError 403 file_no_access, for the viewer, the raw and html routes and design's open
+ * (Stage 4.7r / 4.7w, D230 / D233).
+ */
+async function readBytes(o: ViewTarget, real: string): Promise<Uint8Array | undefined> {
+  const r = await o.sb.fs.call("readBinaryFile", [real]);
+  if (r?.error?.code === "permission_denied") throw new ViewError(403, "file_no_access", "the server cannot read this file");
+  return r?.ok ? b64Bytes(r.value) : undefined;
+}
 
 /** What the viewer shows of `path` (see FileView). Raw text: the route masks the whole answer. */
 export async function viewFile(o: ViewTarget, path: unknown): Promise<FileView> {
@@ -115,9 +126,7 @@ export async function viewFile(o: ViewTarget, path: unknown): Promise<FileView> 
   if (IMAGE_EXTS.has(base.lang)) return { ...base, kind: st.size > RAW_MAX_BYTES ? "too_large" : "image" };
   const preview = HTML_EXTS.has(base.lang) && st.size <= RAW_MAX_BYTES ? { preview: true as const } : {};
   if (st.size > VIEW_BYTES) return { ...base, ...preview, kind: "too_large" };
-  const r = await o.sb.fs.call("readBinaryFile", [real]); // the helper refuses FIFOs and devices (checked on its descriptor)
-  if (r?.error?.code === "permission_denied") throw new ViewError(403, "file_no_access", "the server cannot read this file");
-  const bytes = r?.ok ? b64Bytes(r.value) : undefined;
+  const bytes = await readBytes(o, real);
   if (!bytes) throw new ViewError(404, "no_such_file", "cannot read the file");
   if (bytes.length > VIEW_BYTES) return { ...base, ...preview, size: bytes.length, kind: "too_large" }; // grew since fileInfo
   if (!isText(bytes)) return { ...base, size: bytes.length, kind: "binary" };
@@ -126,7 +135,8 @@ export async function viewFile(o: ViewTarget, path: unknown): Promise<FileView> 
 
 /**
  * An HTML file's text for the html route (Stage 3.8o): an .html / .htm regular file of at most RAW_MAX_BYTES that is
- * text, display-masked like the viewer's text (served with HTML_PREVIEW_HEADERS); undefined for anything else.
+ * text, display-masked like the viewer's text (served with HTML_PREVIEW_HEADERS); undefined for anything else; one the
+ * server may not read: ViewError 403 file_no_access (Stage 4.7w, D233).
  */
 export async function rawHtml(o: ViewTarget, path: unknown): Promise<string | undefined> {
   const text = await htmlFileText(o, path);
@@ -136,26 +146,28 @@ export async function rawHtml(o: ViewTarget, path: unknown): Promise<string | un
 /**
  * rawHtml's file text as it is, not masked (Stage 4.0a: design mode's POST open copies a project's HTML file into a
  * design version; it refuses a known secret instead, src/design/store.ts). Same checks: confined to the project root
- * by realpath, read through the project's helper, an .html / .htm regular text file of at most RAW_MAX_BYTES.
+ * by realpath, read through the project's helper, an .html / .htm regular text file of at most RAW_MAX_BYTES; 403
+ * file_no_access when the server may not read it.
  */
 export async function htmlFileText(o: ViewTarget, path: unknown): Promise<string | undefined> {
   const { real } = await locate(o, path);
   if (!HTML_EXTS.has(extOf(real))) return undefined;
   const st = await info(o, real);
   if (!st || st.kind !== "file" || st.size > RAW_MAX_BYTES) return undefined;
-  const r = await o.sb.fs.call("readBinaryFile", [real]);
-  const bytes = r?.ok ? b64Bytes(r.value) : undefined;
+  const bytes = await readBytes(o, real);
   if (!bytes || bytes.length > RAW_MAX_BYTES || !isText(bytes)) return undefined;
   return new TextDecoder().decode(bytes);
 }
 
-/** An image's bytes for the raw route: png/jpeg/gif/webp by their magic number, never SVG; no known secret inside. */
+/**
+ * An image's bytes for the raw route: png/jpeg/gif/webp by their magic number, never SVG; no known secret inside.
+ * One the server may not read: ViewError 403 file_no_access (Stage 4.7w, D233).
+ */
 export async function rawImage(o: ViewTarget, path: unknown, log?: (l: string) => void): Promise<{ bytes: Uint8Array; mime: ImageMime } | undefined> {
   const { real } = await locate(o, path);
   const st = await info(o, real);
   if (!st || st.kind !== "file" || st.size > RAW_MAX_BYTES) return undefined;
-  const r = await o.sb.fs.call("readBinaryFile", [real]);
-  const bytes = r?.ok ? b64Bytes(r.value) : undefined;
+  const bytes = await readBytes(o, real);
   const mime = bytes && sniffImage(bytes);
   if (!bytes || !mime) return undefined;
   if (containsKnownSecret(Buffer.from(bytes).toString("utf8"))) {

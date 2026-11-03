@@ -122,19 +122,33 @@ describe("GET /view and /raw", () => {
 
   // Stage 4.7r (D230; after pi-pocket (MIT) cd013d55): what the server may not read is a 403 with its own code, not
   // "no such file or folder" (root reads anything, so the check is for other users)
-  test.skipIf(process.getuid?.() === 0)("a folder or file the server cannot read: 403 folder_no_access / file_no_access", async () => {
-    const dir = join(P, "locked"), file = join(P, "locked.txt");
+  // Stage 4.7w (D233): /raw and /html (and its ?check=1) answer the same 403 file_no_access; /view of an image or an
+  // HTML file too large to show as text does not read it (its kind, the preview flag)
+  test.skipIf(process.getuid?.() === 0)("a folder or file the server cannot read: 403 folder_no_access / file_no_access (view, raw, html)", async () => {
+    const dir = join(P, "locked"), file = join(P, "locked.txt"), png = join(P, "locked.png"), page = join(P, "locked.html");
     mkdirSync(dir, { recursive: true });
     writeFileSync(file, "hidden\n");
-    chmodSync(dir, 0o000);
-    chmodSync(file, 0o000);
+    writeFileSync(png, PNG);
+    writeFileSync(page, `<p>${"x".repeat(512 * 1024)}</p>`);
+    for (const p of [dir, file, png, page]) chmodSync(p, 0o000);
+    const html = (path: string, q = "") => get(`/api/sessions/${sid}/html?path=${encodeURIComponent(path)}${q}`);
+    const NO_FILE = { error: "the server cannot read this file", code: "file_no_access" };
     try {
       const d = await view("locked");
       expect([d.status, d.j]).toEqual([403, { error: "the server cannot read this folder", code: "folder_no_access" }]);
       const f = await view("locked.txt");
-      expect([f.status, f.j]).toEqual([403, { error: "the server cannot read this file", code: "file_no_access" }]);
-    } finally { chmodSync(dir, 0o755); chmodSync(file, 0o644); }
+      expect([f.status, f.j]).toEqual([403, NO_FILE]);
+      expect([(await view("locked.png")).j.kind, (await view("locked.html")).j]).toEqual(["image", expect.objectContaining({ kind: "too_large", preview: true })]);
+      for (const r of [await raw("locked.png"), await html("locked.html"), await html("locked.html", "&check=1")]) expect([r.status, r.j]).toEqual([403, NO_FILE]);
+      // not a file: as before
+      expect([(await raw("locked")).status, (await raw("locked")).j.code, (await html("locked")).status]).toEqual([404, "no_such_file", 404]);
+    } finally { chmodSync(dir, 0o755); for (const p of [file, png, page]) chmodSync(p, 0o644); }
     expect([(await view("locked")).j.kind, (await view("locked.txt")).j.text]).toEqual(["dir", "hidden\n"]);
+    const ok = await raw("locked.png");
+    expect([ok.status, ok.type]).toEqual([200, "image/png"]);
+    const chk = await html("locked.html", "&check=1");
+    expect([chk.status, chk.buf.length, (await html("locked.html")).buf.length]).toEqual([204, 0, 512 * 1024 + 7]);
+    expect((await html("locked.txt", "&check=1")).j.code).toBe("no_such_file");
   });
 
   test("raw: a sniffed image with its type; not an image, svg, a secret, outside, cross-site -> refused", async () => {

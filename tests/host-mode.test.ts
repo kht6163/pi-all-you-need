@@ -7,7 +7,7 @@
 // preamble, the switch as a kill switch. HOME of host-mode commands is always a temporary folder (PIAYN_HOST_HOME /
 // hostHome): no test runs anything with the developer's real HOME.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, runTools } from "./helpers/http.ts";
@@ -302,6 +302,27 @@ describe("over HTTP", () => {
     expect(pre.status).toBe(202);
     const last = await lastText();
     expect([last.includes("This project runs without a sandbox"), last.includes("bash runs in a sandbox")]).toEqual([true, false]);
+  });
+
+  // Stage 4.7w (D233): the host-mode file helper says permission_denied as the sandboxed one does (D230)
+  test.skipIf(process.getuid?.() === 0)("what the server's account cannot read: /tree and /view 403 folder_no_access, /view, /raw and /html 403 file_no_access", async () => {
+    const dir = join(ws(), "locked"), file = join(ws(), "locked.txt"), png = join(ws(), "locked.png"), page = join(ws(), "locked.html");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(file, "hidden\n");
+    writeFileSync(png, Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64"));
+    writeFileSync(page, "<p>page</p>");
+    for (const p of [dir, file, png, page]) chmodSync(p, 0o000);
+    const q = (verb: string, p: string) => c.get(`/api/sessions/${sid}/${verb}?path=${encodeURIComponent(p)}`);
+    const NO_DIR = { error: "the server cannot read this folder", code: "folder_no_access" }, NO_FILE = { error: "the server cannot read this file", code: "file_no_access" };
+    try {
+      expect((await row()).sandbox).toEqual({ set: true, active: true });
+      const got = await Promise.all([q("tree", "locked"), q("view", "locked"), q("view", "locked.txt"), q("raw", "locked.png"), q("html", "locked.html")]);
+      expect(got.map((r) => [r.status, r.j])).toEqual([[403, NO_DIR], [403, NO_DIR], [403, NO_FILE], [403, NO_FILE], [403, NO_FILE]]);
+    } finally {
+      for (const p of [dir, file, png, page]) chmodSync(p, 0o755);
+    }
+    expect([(await q("view", "locked.txt")).j.text, (await q("raw", "locked.png")).status]).toEqual(["hidden\n", 200]);
+    for (const p of [dir, file, png, page]) rmSync(p, { recursive: true, force: true });
   });
 
   test("the switch is a kill switch: off, the same project runs sandboxed (row reason switch_off); on again, on the host", async () => {

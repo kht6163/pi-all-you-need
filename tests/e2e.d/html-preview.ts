@@ -4,7 +4,7 @@
 // page posts that its script runs while it cannot reach the app (fetch refused, no cookies, no parent DOM). Runs on the fragment server like files.ts; its folders, made in the new session's project, are removed at the end;
 // the last step leaves the page on the diagram (the next module loads the app again).
 import { expect } from "bun:test";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { freshSession, layers, tr, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
 
@@ -55,6 +55,42 @@ export default [
     },
   },
   {
+    // Stage 4.7w (D233): the image and a frame /view did not read (too large to show as text) are asked again; a file
+    // the server may not read shows the error's text in place of the broken image and of the blank frame
+    name: "html-preview (Stage 4.7w): an image and a large HTML file the server cannot read show file_no_access's text",
+    async run(ctx) {
+      if (process.getuid?.() === 0) return; // root reads anything
+      const sid = await freshSession(ctx);
+      const { page } = ctx;
+      const dir = join(await projectOf(ctx, sid), "hp-locked");
+      mkdirSync(dir, { recursive: true });
+      const png = join(dir, "l.png"), big = join(dir, "big.html");
+      writeFileSync(png, Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64"));
+      writeFileSync(big, `<p>${"x".repeat(512 * 1024)}</p>`);
+      chmodSync(png, 0o000);
+      chmodSync(big, 0o000);
+      const before = page.errors.length;
+      try {
+        const want = await page.eval<string>(`t("viewer.failed", { error: window.PiaynLib.requestErrorText("file_no_access") })`);
+        expect(want).toContain(await tr(page, "err.file_no_access"));
+        for (const p of [png, big]) {
+          await page.eval(`openFileViewer(${JSON.stringify(p)})`);
+          await page.until(`(() => { const e = document.querySelector("#fv-body .fv-error"); return !!e && e.textContent === ${JSON.stringify(want)} && !document.querySelector("#fv-body img, #fv-body iframe"); })()`, `the error text for ${p}`);
+        }
+        await page.key("Escape", "Escape", 27);
+        await page.until(`document.getElementById("viewer").hidden && ${layers(0)}`, "the viewer closed");
+        // the 403 answers this step asks for are the browser's network log entries, not the app's errors: only those are dropped
+        const mine = page.errors.splice(before);
+        expect(mine.filter((e) => !/^log \(network\): Failed to load resource: the server responded with a status of 403\b/.test(e))).toEqual([]);
+        expect(page.errors).toEqual([]);
+      } finally {
+        chmodSync(png, 0o644);
+        chmodSync(big, 0o644);
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  },
+  {
     name: "html-preview (Stage 3.8o): an Archify diagram (larger than the text view's cap) draws in the preview without a CSP error",
     async run(ctx) {
       const sid = await freshSession(ctx);
@@ -67,7 +103,8 @@ export default [
           { cwd: dir, env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: dir, ARCHIFY_UPDATE_CHECK_DISABLED: "1" } });
         expect(r.exitCode).toBe(0);
         await page.eval(`openFileViewer(${JSON.stringify(join(dir, "d.html"))})`);
-        await page.until(`document.querySelector("#fv-body iframe.fv-frame") && ${layers(1)}`, "the preview frame");
+        // (Stage 4.7w) too large to show as text: the frame gets its src once the html route's check passed
+        await page.until(`document.querySelector("#fv-body iframe.fv-frame")?.getAttribute("src") && ${layers(1)}`, "the preview frame");
         expect(page.errors).toEqual([]);
         // the frame runs in its own process, out of this page's reach (its console too): the same response, opened as
         // the page itself, is just as sandboxed (the CSP header) and shows its DOM and its CSP errors here
