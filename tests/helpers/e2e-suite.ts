@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { cpSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { findChrome, launchBrowser, type Browser } from "./browser.ts";
-import { E2E_RECOVER_MS, E2E_STEP_MS, e2eServerEnv, loadE2ESteps, recoverAfterFailure, runStep, type E2ECtx, type E2EModule } from "./e2e.ts";
+import { E2E_RECOVER_MS, E2E_STEP_MS, e2eServerEnv, loadE2ESteps, recoverAfterFailure, runStep, takeErrors, type E2ECtx, type E2EModule } from "./e2e.ts";
 import { cleanEnv, ROOT, tmpHome } from "./env.ts";
 import { startServer, TEST_PROJECT, type Srv } from "./server.ts";
 
@@ -123,11 +123,18 @@ export function e2eModuleFile(n: number): void {
     for (const m of mine) m.steps.forEach((s, i) => {
       const name = `${m.file.replace(/\.ts$/, "")}: ${s.name}`, ms = s.timeout ?? E2E_STEP_MS;
       test(name, async () => {
-        if (i === 0 && dirty !== undefined) { const after = dirty; dirty = undefined; console.error(`[e2e] before ${name}, after the failed ${after}: ${await recoverAfterFailure(ctx)}`); }
+        if (i === 0 && dirty !== undefined) {
+          const after = dirty; dirty = undefined;
+          const did = await recoverAfterFailure(ctx);
+          // (Stage 4.8f) what the failure and the reset left in page.errors is its, not this module's
+          const left = takeErrors(ctx.page, `${after} (its recovery)`);
+          console.error(`[e2e] before ${name}, after the failed ${after}: ${did}${left.length ? `; ${left.length} page error(s) since it taken: ${JSON.stringify(left).slice(0, 600)}` : ""}`);
+        }
         try { await runStep(ctx, name, s.run, ms); } catch (e) { dirty = name; throw e; }
       }, ms + E2E_RECOVER_MS);
     });
 
+    // (Stage 4.8f) each step fails on its own page errors (runStep) and takes them; this sees those after the last step
     test("no console errors", () => {
       expect(ctx.page.errors).toEqual([]);
     });

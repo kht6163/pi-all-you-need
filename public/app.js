@@ -544,10 +544,10 @@ let projLists = {}, projListGen = 0;
 function ensureProjectList(pid) {
   const e = projLists[pid];
   if (e && (e.loading || e.gen === projListGen)) return;
-  const gen = projListGen;
+  const gen = projListGen, mark = forgotten.length;
   projLists[pid] = { gen: e ? e.gen : -1, rows: e ? e.rows : null, loading: true, failed: false, error: "" };
   api(`/api/sessions?project=${encodeURIComponent(pid)}`).then((r) => {
-    projLists[pid] = { gen, rows: Array.isArray(r.sessions) ? r.sessions : [], loading: false, failed: false, error: "" };
+    projLists[pid] = { gen, rows: Array.isArray(r.sessions) ? unforgotten(r.sessions, mark) : [], loading: false, failed: false, error: "" };
   }, (err) => {
     // a removed project (404) has no sessions to show; any other failure is shown in its group (retried next refresh)
     const gone = err.code === "no_such_project";
@@ -877,15 +877,25 @@ const listOrder = { asked: 0, taken: 0, archivedAsked: 0, archivedTaken: 0, even
  * again once they are taken. A change after the event has its own push on the way, so this is never older than a moment.
  */
 let lastActivity = null;
+/**
+ * (Stage 4.8f, D242) The sessions this tab has forgotten (forgetSession: deleted here or elsewhere; a #id the server
+ * does not know), in order. A list asked before one was forgotten may still hold its row (the server made the answer
+ * before the delete, and under load it lands after the session's `gone`): `unforgotten` leaves such rows out. Taken as
+ * it was, the newest list put the deleted session back and refreshSessions opened its first row - the deleted session -
+ * again: its stream, /state, /changes, /model... answered 404 (console errors; 4.8c's e2e push step under load 75).
+ */
+const forgotten = [];
+/** `rows` without the sessions forgotten since `mark` (forgotten.length when their list was asked). */
+const unforgotten = (rows, mark) => { if (mark >= forgotten.length || !Array.isArray(rows)) return rows; const gone = new Set(forgotten.slice(mark)); return rows.filter((s) => !gone.has(s.id)); };
 async function refreshSessions() {
   const pl = loadProjects().catch(() => {}); // in parallel; the list renders with whatever projects are known
-  const ask = ++listOrder.asked, heard = listOrder.events;
+  const ask = ++listOrder.asked, heard = listOrder.events, mark = forgotten.length;
   const lp = api("/api/sessions");
   if (!sessionsLoaded) sessionsLoading = lp; // targetReady waits for it
   const listed = await lp;
   if (ask > listOrder.taken) { // (else a newer refresh's list was taken already: it stays)
     listOrder.taken = ask;
-    sessionList = listed.sessions; sessionsLoaded = true;
+    sessionList = unforgotten(listed.sessions, mark); sessionsLoaded = true;
     if (since === null && typeof listed.now === "number") since = seenSince(store(), listed.now); // (rows render with it)
     if (sessionListFull(sessionList)) projListGen++; else projLists = {}; // see ensureProjectList
   }
@@ -896,8 +906,8 @@ async function refreshSessions() {
   const lookup = current && current !== archivedLookup && !knownSessions().some((s) => s.id === current);
   if (lookup) archivedLookup = current;
   if (sideView === "archived" || lookup) {
-    const aask = ++listOrder.archivedAsked, arch = await api("/api/sessions?archived=1");
-    if (aask > listOrder.archivedTaken) { listOrder.archivedTaken = aask; archivedList = arch.sessions; } // (the same order)
+    const aask = ++listOrder.archivedAsked, amark = forgotten.length, arch = await api("/api/sessions?archived=1");
+    if (aask > listOrder.archivedTaken) { listOrder.archivedTaken = aask; archivedList = unforgotten(arch.sessions, amark); } // (the same order)
   }
   // a #hash naming a session that does not exist (deleted, another home, typo: 404): drop it instead of opening a
   // dead stream. A session merely older than the list (200 most recent) is kept.
@@ -905,6 +915,7 @@ async function refreshSessions() {
   if (usable === "login") return; // signed out: keep the #id and current; showApp() reopens it after the login
   // missing, or shown elsewhere ("notAPage": dropped as a missing one is, without a notice; its view opened it)
   if ((usable === "missing" || usable === "elsewhere") && current === checked) {
+    if (usable === "missing") forgotten.push(checked); // (an older list that still has it: left out, as a deleted one)
     if (events) events.close();
     events = null; current = null;
     // as forgetSession: the composer's text is now the no-session one (else the next open parks it under the dead id)
@@ -1644,6 +1655,7 @@ function forgetSession(id, render = true) {
   App.emit("sessionClose", id);
 }
 App.on("sessionForget", (id) => { sessionList = sessionList.filter((x) => x.id !== id); archivedList = archivedList.filter((x) => x.id !== id); patchProjLists(id); delete extraTitle[id]; }, 10);
+App.on("sessionForget", (id) => { forgotten.push(id); }, 11); // (Stage 4.8f) an older list that still has it leaves it out (unforgotten)
 App.on("sessionClose", () => { if (events) events.close(); events = null; current = null; lastState = null; shownFor = null; }, 10); // what was typed there stays in the composer, now the new-session one
 App.on("sessionClose", () => { busy = false; compacting = false; queuedCount = 0; }, 30);
 
@@ -6615,13 +6627,15 @@ function refreshChangeCount(sid) {
   if (ch && ch.sid === sid && !ch.file) { loadChanges(); return; }
   const under = changeLooks.get(sid);
   if (under) { under.again = true; return; } // a run that ended while the last look ran: its files may be newer
-  const look = { again: false };
+  const look = { again: false, gone: false };
   changeLooks.set(sid, look);
-  api(changesUrl(sid)).then((c) => setChangeCount(sid, changeCount(c)), () => {}).finally(() => {
-    changeLooks.delete(sid);
-    if (look.again) refreshChangeCount(sid);
+  api(changesUrl(sid)).then((c) => { if (!look.gone) setChangeCount(sid, changeCount(c)); }, () => {}).finally(() => {
+    if (changeLooks.get(sid) === look) changeLooks.delete(sid);
+    if (look.again && !look.gone) refreshChangeCount(sid);
   });
 }
+// (Stage 4.8f, D242) a deleted session: its look under way asks nothing again (a 404) and counts nothing; its panel closes
+App.on("sessionForget", (id) => { const look = changeLooks.get(id); if (look) { look.gone = true; changeLooks.delete(id); } changeCounts.delete(id); if (ch && ch.sid === id) closeChanges(); }, 41);
 App.on("sessionOpen", (id) => { if (ch && ch.sid !== id) closeChanges(); changesSeen = null; changesBusy = false; syncChangesBtn(); refreshChangeCount(id); }, 40); // another session's changes; the badge: this one's changed files
 App.on("sessionClose", (id) => { changeCounts.delete(id); if (ch && ch.sid === id) closeChanges(); syncChangesBtn(); }, 160);
 function openChanges(sid = current) {

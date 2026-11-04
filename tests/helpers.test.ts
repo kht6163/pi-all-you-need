@@ -21,13 +21,13 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFil
 import { join } from "node:path";
 import { I18N_LOCALES, loadStatic, STATIC_ASSETS } from "../src/static.ts";
 import { cleanEnv, ROOT, TAG, tmpHome } from "./helpers/env.ts";
-import { freePort, NO_ENDPOINTS, NO_HOST_HOME, NO_LSP, NO_MCP, NO_PRICES, NO_PUSH, NO_SSH, piaynCli, spawnServe, startServer, TEST_PROJECT } from "./helpers/server.ts";
+import { freePort, NO_ENDPOINTS, NO_HOST_HOME, NO_LSP, NO_MCP, NO_PRICES, NO_PUSH, NO_SSH, piaynCli, spawnServe, startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
 import { client, sseState, waitReply } from "./helpers/http.ts";
 import { appSource, between, commandRegs, commandRunner, cssSource, fnBody, htmlSource, libSource, loadLib, missingFrom, publicSource, withLocale } from "./helpers/source.ts";
 import { testSandbox } from "./helpers/sandbox.ts";
 import { FakeEl, fakeDoc, ser } from "./helpers/fakedom.ts";
 import { findChrome, holdRequests, launchBrowser, snapWrapped, type Browser, type Page } from "./helpers/browser.ts";
-import { E2E_DIR, E2E_MODULE_NAME, E2E_RECOVER_MS, E2E_STEP_MS, e2eServerEnv, guardPage, lagSummary, loadE2ESteps, recoverAfterFailure, runStep, serverActivity, type E2ECtx } from "./helpers/e2e.ts";
+import { E2E_DIR, E2E_MODULE_NAME, E2E_RECOVER_MS, E2E_STEP_MS, e2eServerEnv, guardPage, lagSummary, loadE2ESteps, recoverAfterFailure, reportedErrors, runStep, serverActivity, takeErrors, type E2ECtx } from "./helpers/e2e.ts";
 import { E2E_FILES, E2E_FRAGMENTS, e2eShare } from "./helpers/e2e-suite.ts";
 
 cleanEnv();
@@ -632,6 +632,32 @@ describe("e2e step recovery (Stage 4.8b)", () => {
     g.end();
     for (const call of [() => g.page.eval("x"), () => g.page.send("Page.reload"), () => g.page.key("a", "KeyA", 65), () => g.page.until("x", "x")]) await expect(call()).rejects.toThrow("a late page call refused");
     expect(sent).toEqual(["Page.reload"]);
+  });
+
+  test("runStep's page errors (Stage 4.8f): an error fails the step it came in (a late one: the step under way), once; the steps after it start with none", async () => {
+    const { page } = fakePage();
+    const none = { base: "http://127.0.0.1:1", log: () => "" } as unknown as Srv; // (the report's server checks fail at once)
+    const ctx = { page, srv: none, fragSrv: none, tmp, projDir: tmp, sid: "1" } as E2ECtx;
+    const quiet = console.error;
+    console.error = () => {};
+    try {
+      await runStep(ctx, "a: clean", async () => {}, 1000);
+      // an error that comes in during a step that checks nothing fails that step
+      await expect(runStep(ctx, "a: stray", async (cx) => { cx.page.errors.push("log (network): 404 /api/sessions/9/changes"); }, 1000)).rejects.toThrow("page errors during this step (1)");
+      expect(page.errors).toEqual([]);
+      // the steps after it: their own checks see none, and they pass
+      await runStep(ctx, "b: checks", async (cx) => { expect(cx.page.errors).toEqual([]); }, 1000);
+      // one that came in between two steps lands on the next; a step that fails on its own takes its errors too
+      page.errors.push("late");
+      await expect(runStep(ctx, "b: fails", async () => { throw new Error("its own"); }, 1000)).rejects.toThrow("its own");
+      expect(page.errors).toEqual([]);
+      // (the recovery's own, taken at the module boundary)
+      page.errors.push("aborted by the reset");
+      expect(takeErrors(page, "b: fails (its recovery)")).toEqual(["aborted by the reset"]);
+      await runStep(ctx, "c: clean", async (cx) => { expect(cx.page.errors).toEqual([]); }, 1000);
+      expect(reportedErrors(page)).toEqual(["a: stray: log (network): 404 /api/sessions/9/changes", "b: fails: late", "b: fails (its recovery): aborted by the reset"]);
+      expect(reportedErrors(guardPage(page).page)).toBe(reportedErrors(page)); // (a step's guarded page: the same record)
+    } finally { console.error = quiet; }
   });
 
   test("lagSummary: the lag probe's lines in a server log", () => {

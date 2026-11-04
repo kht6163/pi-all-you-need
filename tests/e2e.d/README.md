@@ -15,7 +15,10 @@ at its own timeout (bun's is `E2E_RECOVER_MS` later) and then refuses its late p
 servers' state (times, latencies, running and limit-waiting sessions, the servers' event-loop stalls from
 `tests/helpers/lag-probe.ts`, a crashed renderer or a dialog), and before the next module's first step
 `recoverAfterFailure` stops every run still going on both servers, drops the limit gates and resets the page (no device
-or touch emulation, no paused requests, `about:blank`): what one module left cannot fail the next. Without Chrome each e2e file registers one skip and runs no
+or touch emulation, no paused requests, `about:blank`): what one module left cannot fail the next. (Stage 4.8f) A page
+error fails the step it came in (`runStep` checks `page.errors` at every step's end, so one that comes late lands on
+the step under way) and is then taken out of `page.errors` (`takeErrors`, kept in `reportedErrors`), as are those that
+came during a failure's recovery: reported once, it does not fail every later step that checks `page.errors`. Without Chrome each e2e file registers one skip and runs no
 module; `tests/helpers.test.ts` still loads every module and checks its shape, so a broken module fails there too.
 
 ## A module
@@ -38,7 +41,7 @@ export default [
       const sid = await freshSession(ctx);
       const { page } = ctx;
       // ...
-      expect(page.errors).toEqual([]); // optional: blames this step for an error rather than the final check
+      expect(page.errors).toEqual([]); // optional (runStep checks at the step's end anyway): fails at this point
     },
   },
 ] satisfies E2EStep[];

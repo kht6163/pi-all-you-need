@@ -370,7 +370,7 @@ describe("no default project: a new session needs a project (askForProject)", ()
     expect(tr).toContain("Promise.allSettled([projectsLoaded ? null : loadProjects(), sessionsLoaded ? null : sessionsLoading])");
     const rs = fnBody(app, "refreshSessions");
     expect(rs).toContain("if (!sessionsLoaded) sessionsLoading = lp;");
-    expect(rs).toContain("sessionList = listed.sessions; sessionsLoaded = true;");
+    expect(rs).toContain("sessionList = unforgotten(listed.sessions, mark); sessionsLoaded = true;");
     expect(rs.indexOf("sessionsLoading = lp")).toBeLessThan(rs.indexOf("await lp"));
     // newSession with no project named (the buttons, Alt N, the launcher's "New session") waits before newTarget();
     // a named project does not wait; a 401 meanwhile (login shown) opens no picker

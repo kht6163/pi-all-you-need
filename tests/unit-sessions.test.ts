@@ -349,21 +349,35 @@ describe("Stage 2.1 sessions: rename / archive / delete", () => {
     // (the browser proof: tests/e2e.d/session-tags.ts step 2, an older list held until b's row and menu are there)
     const app = appSource(), refresh = app.slice(app.indexOf("async function refreshSessions"), app.indexOf("function refreshTimes"));
     expect(refresh).toMatch(/const ask = \+\+listOrder\.asked[^;\n]*;\n  const lp = api\("\/api\/sessions"\);/); // (asked before the request goes)
-    expect(refresh).toMatch(/if \(ask > listOrder\.taken\) \{[^}]*listOrder\.taken = ask;\n    sessionList = listed\.sessions; sessionsLoaded = true;/);
-    expect(refresh).toMatch(/const aask = \+\+listOrder\.archivedAsked, arch = await api\("\/api\/sessions\?archived=1"\);\n    if \(aask > listOrder\.archivedTaken\) \{ listOrder\.archivedTaken = aask; archivedList = arch\.sessions; \}/);
+    expect(refresh).toMatch(/if \(ask > listOrder\.taken\) \{[^}]*listOrder\.taken = ask;\n    sessionList = unforgotten\(listed\.sessions, mark\); sessionsLoaded = true;/);
+    expect(refresh).toMatch(/const aask = \+\+listOrder\.archivedAsked, amark = forgotten\.length, arch = await api\("\/api\/sessions\?archived=1"\);\n    if \(aask > listOrder\.archivedTaken\) \{ listOrder\.archivedTaken = aask; archivedList = unforgotten\(arch\.sessions, amark\); \}/);
     expect(refresh.indexOf("if (ask > listOrder.taken)")).toBeLessThan(refresh.indexOf("renderSessions();")); // (the refresh still draws the lists as they are)
   });
 
   test("4.8d (D240): a `sessions` event that landed while a list was on its way is applied to the lists again once taken", () => {
     // (the browser proof: tests/e2e.d/limits.ts step 1, a list made before the wait held until the event said limited)
     const app = appSource(), refresh = app.slice(app.indexOf("async function refreshSessions"), app.indexOf("function refreshTimes"));
-    expect(refresh).toContain("const ask = ++listOrder.asked, heard = listOrder.events;"); // (counted when the request goes)
+    expect(refresh).toContain("const ask = ++listOrder.asked, heard = listOrder.events, mark = forgotten.length;"); // (counted when the request goes)
     const again = refresh.indexOf("if (lastActivity && listOrder.events > heard) applyActivity(knownSessions(), lastActivity);");
     expect(again).toBeGreaterThan(refresh.indexOf("if (ask > listOrder.taken)"));
-    expect(again).toBeGreaterThan(refresh.indexOf("archivedList = arch.sessions"));
+    expect(again).toBeGreaterThan(refresh.indexOf("archivedList = unforgotten(arch.sessions"));
     expect(again).toBeLessThan(refresh.lastIndexOf("renderSessions();"));
     const on = app.slice(app.indexOf("function onActivity(ev)"));
     expect(on.slice(0, on.indexOf("applyActivity("))).toContain("lastActivity = ev; listOrder.events++;");
+  });
+
+  test("4.8f (D242): a list asked before a session was forgotten leaves its row out; a deleted session's changes look asks nothing again", () => {
+    // (the browser proof: tests/e2e.d/session-gone.ts, a list held until the deleted session is forgotten; a held look)
+    const app = appSource(), refresh = app.slice(app.indexOf("async function refreshSessions"), app.indexOf("function refreshTimes"));
+    expect(app).toContain("App.on(\"sessionForget\", (id) => { forgotten.push(id); }, 11);");
+    expect(refresh.indexOf("mark = forgotten.length;")).toBeLessThan(refresh.indexOf('api("/api/sessions")')); // (marked when the request goes)
+    for (const take of ["sessionList = unforgotten(listed.sessions, mark)", "archivedList = unforgotten(arch.sessions, amark)"]) expect(refresh).toContain(take);
+    expect(refresh).toContain('if (usable === "missing") forgotten.push(checked);');
+    const proj = app.slice(app.indexOf("function ensureProjectList"), app.indexOf("function patchProjLists"));
+    expect(proj).toContain("rows: Array.isArray(r.sessions) ? unforgotten(r.sessions, mark) : []");
+    const look = app.slice(app.indexOf("function refreshChangeCount"));
+    expect(look.slice(0, look.indexOf("\n}\n"))).toContain("if (look.again && !look.gone) refreshChangeCount(sid);");
+    expect(app).toMatch(/App\.on\("sessionForget", \(id\) => \{ const look = changeLooks\.get\(id\); if \(look\) \{ look\.gone = true;[^\n]*\}, 41\);/);
   });
 
   test("4.8e (D241): the menus that close on a window resize close only when its size changed", () => {

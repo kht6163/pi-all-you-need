@@ -18,8 +18,8 @@ export const E2E_STEP_MS = 20000;
  * fields inside run(), never when the module loads.
  */
 export type E2ECtx = {
-  /** The module file's one shared page (CDP). page.errors accumulates for the whole file: its final step fails on any
-   * entry. */
+  /** The module file's one shared page (CDP). page.errors holds the errors of the step under way (Stage 4.8f: runStep
+   * takes them at the step's end, failing it on any, into reportedErrors); the file's final check fails on any left. */
   page: Page;
   /** The main server: the seeded TEST_PROJECT at projDir (not a git repository), no fragments (a "!" text runs there);
    * the page's origin there is in Korean. */
@@ -210,16 +210,22 @@ async function recovery(ctx: E2ECtx): Promise<string> {
  * what the shared page and the servers look like is printed (Stage 3.8r: a full run once failed 28 steps in a row and
  * left no clue; Stage 4.8b: with times, latencies and the causes seen so far): when the step started and how long it ran,
  * the machine's load, whether Chrome still answers (and how fast), the page's URL, readyState and open layers, what
- * happened to the page (a crashed renderer, a detached session, a dialog), page.errors so far, each server's /api/me
+ * happened to the page (a crashed renderer, a detached session, a dialog), the step's page errors, each server's /api/me
  * status and latency, its running and limit-waiting sessions and its event-loop stalls (lag-probe). The step's error is
  * rethrown as it was; the module file then runs recoverAfterFailure before the next module's first step (the rest of
- * this module's steps see the page as the failure left it, as before).
+ * this module's steps see the page as the failure left it, as before). (Stage 4.8f) A step that ran through fails when
+ * page.errors is not empty at its end (an error that came in during it, or since the step before ended); a failed step's
+ * page errors are taken (takeErrors): each is reported once, and the steps after it start with none.
  */
 export async function runStep(ctx: E2ECtx, name: string, run: (ctx: E2ECtx) => Promise<void>, timeout = E2E_STEP_MS): Promise<void> {
   const started = Date.now(), g = guardPage(ctx.page);
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     await Promise.race([run({ ...ctx, page: g.page }), new Promise<never>((_, rej) => { timer = setTimeout(() => rej(new Error(`the step did not finish in ${timeout} ms`)), timeout); })]);
+    // (Stage 4.8f) the errors of this step (those since the last step ended included: a late one lands here) fail it,
+    // once: the failure below takes them, and the steps after it start with none
+    const mine = ctx.page.errors;
+    if (mine.length) throw new Error(`page errors during this step (${mine.length}): ${JSON.stringify(mine).slice(0, 1500)}`);
   } catch (e) {
     g.end();
     const ran = Date.now() - started;
@@ -235,13 +241,35 @@ export async function runStep(ctx: E2ECtx, name: string, run: (ctx: E2ECtx) => P
       `[e2e]   started ${new Date(started).toISOString()}, failed after ${ran} ms (its timeout ${timeout} ms); load average ${loadavg().map((x) => x.toFixed(1)).join(" ")}`,
       `[e2e]   page: ${page}`,
       `[e2e]   page events: ${ctx.page.events.length ? JSON.stringify(ctx.page.events.slice(-5)) : "none (no crash, detach or dialog)"}`,
-      `[e2e]   errors so far (${ctx.page.errors.length}): ${JSON.stringify(ctx.page.errors.slice(-5)).slice(0, 1500)}`,
+      `[e2e]   errors in this step (${ctx.page.errors.length}): ${JSON.stringify(ctx.page.errors.slice(-5)).slice(0, 1500)}; reported by earlier steps: ${reportedErrors(ctx.page).length}`,
       `[e2e]   /api/me main ${srv}, fragment ${frag}`,
       `[e2e]   activity main ${srvAct}, fragment ${fragAct}`,
       `[e2e]   main server: ${lagSummary(ctx.srv.log())}; fragment server: ${lagSummary(ctx.fragSrv.log())}`,
     ].join("\n"));
+    takeErrors(ctx.page, name); // (this failure reports them: the next steps start with none)
     throw e;
   } finally { clearTimeout(timer); }
+}
+
+/**
+ * (Stage 4.8f) The page errors steps have reported so far, each with the step it failed ("<step>: <error>"). One stray
+ * error used to stay in page.errors for the rest of the file: every later step that checks `expect(page.errors)` failed
+ * on it (4.8c: a late 404 in e2e-3's push step, then 30 fails). Now runStep takes a step's errors when it ends, so an
+ * error is reported once, by the step it came in, and recoverAfterFailure's own (a page reset mid-request) are taken
+ * at the module boundary (takeErrors).
+ */
+export function reportedErrors(page: Page): string[] {
+  let r = REPORTED.get(page.errors);
+  if (!r) REPORTED.set(page.errors, (r = []));
+  return r;
+}
+/** (keyed by the page's own errors array: a guarded page shares it) */
+const REPORTED = new WeakMap<string[], string[]>();
+/** Takes page.errors (empties it) into reportedErrors under `step`; returns what it took. */
+export function takeErrors(page: Page, step: string): string[] {
+  const took = page.errors.splice(0);
+  reportedErrors(page).push(...took.map((x) => `${step}: ${x}`));
+  return took;
 }
 
 // ---- the loader
