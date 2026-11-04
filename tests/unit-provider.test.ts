@@ -278,12 +278,16 @@ describe("Stage 2.2 provider", () => {
     const { fetchCatalog } = await import("../src/provider.ts");
     const a = fake("A", [{ id: "fa-1", owned_by: "test" }]);
     try {
-      a.mode = "rich-hang"; a.listDelayMs = 300;
+      // (Stage 4.8h) a lower bound, not a tight wall-clock one: with a deadline per request the rich request could only
+      // be cut T after it started, i.e. no sooner than D + T after the call (timers never fire early) — so took < D + T
+      // proves one shared deadline, with D (1.5 s) of room for a loaded machine (was: < 950 ms of a 700 ms deadline)
+      const D = 1500, T = 2000;
+      a.mode = "rich-hang"; a.listDelayMs = D;
       const t0 = performance.now();
-      const r = await fetchCatalog(a.url, DUMMY, { timeoutMs: 700 });
+      const r = await fetchCatalog(a.url, DUMMY, { timeoutMs: T });
       const took = performance.now() - t0;
       expect([r.plain.data.length, r.rich, r.richError]).toEqual([1, undefined, "timeout"]);
-      expect(took).toBeLessThan(950); // separate deadlines: 300 + 300 + 700 = 1300
+      expect(took).toBeLessThan(D + T);
     } finally { a.stop(); }
   }, 15000);
 

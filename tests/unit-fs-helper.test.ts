@@ -137,8 +137,11 @@ describe("file tools run in the sandbox helper (TOCTOU)", () => {
     b.stop();
   });
   test("size cap (10 MiB): whole-file reads of big files fail fast via fstat, before any content is read", async () => {
+    // (Stage 4.8h) the big file is a 64 GiB sparse file: reading its content (into one string / buffer) could not finish
+    // in this test's time, so a refusal at all proves fstat came first. This replaced a wall-clock bound (< 1000 ms on a
+    // 300 MiB file), which a loaded machine could break while the helper did the right thing.
     const big = join(ws, "big-sparse.txt");
-    const fd = require("node:fs").openSync(big, "w"); require("node:fs").ftruncateSync(fd, 300 * 1024 * 1024); require("node:fs").closeSync(fd);
+    const fd = require("node:fs").openSync(big, "w"); require("node:fs").ftruncateSync(fd, 64 * 1024 * 1024 * 1024); require("node:fs").closeSync(fd);
     writeFileSync(join(ws, "eleven.txt"), "a".repeat(11 * 1024 * 1024));
     writeFileSync(join(ws, "nine.txt"), "b".repeat(9 * 1024 * 1024));
     const t0 = Date.now();
@@ -147,10 +150,9 @@ describe("file tools run in the sandbox helper (TOCTOU)", () => {
     const r3 = await sfs.call("readTextLines", [big]);
     const elapsed = Date.now() - t0;
     const ok9 = await sfs.call("readTextFile", [join(ws, "nine.txt")]);
-    console.log(`size cap: 300MB/11MB refused in ${elapsed}ms: ${r1.error?.code} "${String(r1.error?.message).replace(ws, "<ws>")}"; 9MB ok=${ok9.ok}`);
+    console.log(`size cap: 64GiB/11MB refused in ${elapsed}ms: ${r1.error?.code} "${String(r1.error?.message).replace(ws, "<ws>")}"; 9MB ok=${ok9.ok}`);
     for (const r of [r1, r2, r3]) { expect(r.ok).toBe(false); expect(r.error.code).toBe("file_too_large"); }
-    expect(r1.error.message).toContain("300.0 MiB, over the 10.0 MiB limit");
-    expect(elapsed).toBeLessThan(1000);
+    expect(r1.error.message).toContain(", over the 10.0 MiB limit");
     expect(ok9.ok && ok9.value.length).toBe(9 * 1024 * 1024);
     // the edit tool goes through readTextFile: same refusal, through ConfinedEnv
     const env: any = createConfinedEnv(ws, sh, { fs: sfs });
