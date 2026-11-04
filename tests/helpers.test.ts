@@ -26,7 +26,7 @@ import { client, sseState, waitReply } from "./helpers/http.ts";
 import { appSource, between, commandRegs, commandRunner, cssSource, fnBody, htmlSource, libSource, loadLib, missingFrom, publicSource, withLocale } from "./helpers/source.ts";
 import { testSandbox } from "./helpers/sandbox.ts";
 import { FakeEl, fakeDoc, ser } from "./helpers/fakedom.ts";
-import { findChrome, launchBrowser, snapWrapped, type Browser, type Page } from "./helpers/browser.ts";
+import { findChrome, holdRequests, launchBrowser, snapWrapped, type Browser, type Page } from "./helpers/browser.ts";
 import { E2E_DIR, E2E_MODULE_NAME, E2E_RECOVER_MS, E2E_STEP_MS, e2eServerEnv, guardPage, lagSummary, loadE2ESteps, recoverAfterFailure, runStep, serverActivity, type E2ECtx } from "./helpers/e2e.ts";
 import { E2E_FILES, E2E_FRAGMENTS, e2eShare } from "./helpers/e2e-suite.ts";
 
@@ -574,6 +574,35 @@ describe("browser (Stage 3.0g)", () => {
     await page.until(`document.readyState === "complete"`, "the page back after the crash");
     expect(await page.eval("1 + 1")).toBe(2);
   }, E2E_STEP_MS);
+  test.skipIf(!chrome)("holdRequests (Stage 4.8c): a held stream let go right as its request starts still opens, load after load (Fetch.disable at that moment left some hung for good)", async () => {
+    const { page } = await shared();
+    // a page that opens an event stream at once; the stream says "hi" and ends (no reconnect for 10 minutes: a stream
+    // left open would hold one of Chrome's 6 connections to the host after the page has gone, a continued request is not
+    // ended by the next navigation at once)
+    const srv = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: (req) => new URL(req.url).pathname === "/sse"
+      ? new Response("retry: 600000\ndata: hi\n\n", { headers: { "content-type": "text/event-stream" } })
+      : new Response(`<script>new EventSource("/sse?" + location.search.slice(1)).onmessage = (e) => { window.got = e.data; };</script>`, { headers: { "content-type": "text/html" } }) });
+    let hold: Awaited<ReturnType<typeof holdRequests>> | null = null, released: Promise<void> | null = null;
+    // the release goes out the moment the stream's request starts: before Chrome has paused it, most loads
+    const off = page.on("Network.requestWillBeSent", (p) => { if (p.request.url.includes("/sse?") && hold) released ??= hold.release(); });
+    await page.send("Network.enable", {});
+    try {
+      for (let i = 0; i < 15; i++) {
+        hold = await holdRequests(page, "*/sse?*");
+        released = null;
+        await page.send("Page.navigate", { url: `http://127.0.0.1:${srv.port}/?${i}` });
+        await page.until(`window.got === "hi" && location.search === "?${i}"`, `load ${i}'s stream`, 4000);
+        await released;
+        expect(hold.ids.length).toBe(1);
+      }
+    } finally {
+      off();
+      await page.send("Network.disable", {});
+      await page.send("Fetch.disable", {});
+      srv.stop(true);
+    }
+    expect(page.errors).toEqual([]);
+  }, 60_000);
 });
 
 describe("e2e step recovery (Stage 4.8b)", () => {
@@ -586,6 +615,7 @@ describe("e2e step recovery (Stage 4.8b)", () => {
       eval: async (expr) => (expr.startsWith("!!(") ? true : expr === "[location.href, document.readyState, (history.state && history.state.piaynLayers) || 0]" ? ["about:blank", "complete", 0] : 1),
       until: async () => {},
       key: async () => {},
+      on: () => () => {},
     };
     return { page, sent };
   };

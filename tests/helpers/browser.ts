@@ -60,9 +60,59 @@ export type Page = {
    * handled). A failing e2e step prints them (tests/helpers/e2e.ts runStep).
    */
   events: string[];
+  /** A listener for a CDP event `method` (e.g. Fetch.requestPaused) on this page's session; returns its removal. */
+  on: (method: string, f: (params: any) => void) => () => void;
 };
 
 export type Browser = { page: Page; close: () => Promise<void> };
+
+/** The page's requests that holdRequests holds back. */
+export type Hold = {
+  /** The ids of the requests paused so far (Fetch.requestPaused), in order. */
+  ids: string[];
+  /** Waits until `n` requests are paused (default 1); rejects after `ms`. */
+  paused: (n?: number, ms?: number) => Promise<void>;
+  /**
+   * Lets them go: waits until `n` requests are paused (default: those paused so far, at least one), continues each one
+   * (Fetch.continueRequest), then turns the Fetch domain off. Never call Fetch.disable for it on a request that may not
+   * be paused yet.
+   */
+  release: (n?: number, ms?: number) => Promise<void>;
+};
+
+/**
+ * Holds back the page's requests whose URL matches `urlPattern` (DevTools Fetch, the request stage) until release().
+ * Stage 4.8c: a held request is let go only once it is paused, by its id. Fetch.disable alone (what device-cache's step
+ * did when the device's state showed) lets a request paused before it go on, but one that has started and is not paused
+ * yet when the domain goes off hangs for good in Chrome 143: no pause, no response (forced: Fetch.disable sent on the
+ * request's Network.requestWillBeSent leaves 1 load in 4-10 stuck; the step's reload under load hit the same window
+ * once, its stream never opened).
+ */
+export async function holdRequests(page: Page, urlPattern: string): Promise<Hold> {
+  const ids: string[] = [];
+  const off = page.on("Fetch.requestPaused", (p) => { ids.push(p.requestId); });
+  await page.send("Fetch.enable", { patterns: [{ urlPattern, requestStage: "Request" }] });
+  const paused = async (n = 1, ms = 8000) => {
+    const end = Date.now() + ms;
+    while (ids.length < n) {
+      if (Date.now() > end) throw new Error(`timed out waiting for ${n} request(s) to ${urlPattern} held back (${ids.length} so far)`);
+      await Bun.sleep(5);
+    }
+  };
+  let done = false;
+  return {
+    ids, paused,
+    async release(n = Math.max(1, ids.length), ms = 8000) {
+      if (done) return;
+      try { await paused(n, ms); } finally {
+        done = true;
+        off();
+        for (const requestId of ids) await page.send("Fetch.continueRequest", { requestId }).catch(() => {}); // (one the page dropped meanwhile: gone)
+        await page.send("Fetch.disable", {});
+      }
+    },
+  };
+}
 
 /**
  * Starts headless Chrome with its own profile (a fresh temp dir, removed by close()) at a desktop window size and
@@ -131,6 +181,7 @@ function connect(ws: WebSocket): Page {
   const pending = new Map<number, { res: (v: any) => void; rej: (e: Error) => void; method: string }>();
   const errors: string[] = [], events: string[] = [];
   const event = (what: string) => { events.push(`${new Date().toISOString()} ${what}`); if (events.length > 50) events.shift(); };
+  const listeners = new Set<{ method: string; f: (params: any) => void }>();
   ws.onmessage = (m) => {
     const d = JSON.parse(String(m.data));
     if (d.id && pending.has(d.id)) {
@@ -139,6 +190,7 @@ function connect(ws: WebSocket): Page {
       if (d.error) p.rej(new Error(`${p.method}: ${d.error.message}`)); else p.res(d.result);
       return;
     }
+    if (d.method && !d.sessionId) for (const l of [...listeners]) if (l.method === d.method) { try { l.f(d.params); } catch {} }
     if (d.method === "Runtime.exceptionThrown") { const x = d.params.exceptionDetails; errors.push(`exception: ${x.exception?.description || x.text}`); }
     else if (d.method === "Runtime.consoleAPICalled" && (d.params.type === "error" || d.params.type === "assert")) errors.push(`console.${d.params.type}: ${d.params.args.map((a: any) => a.value ?? a.description).join(" ")}`);
     else if (d.method === "Log.entryAdded" && d.params.entry.level === "error") errors.push(`log (${d.params.entry.source}): ${d.params.entry.text} ${d.params.entry.url || ""}`.trim());
@@ -160,6 +212,7 @@ function connect(ws: WebSocket): Page {
   };
   return {
     send, errors, events,
+    on(method, f) { const l = { method, f }; listeners.add(l); return () => { listeners.delete(l); }; },
     eval: evaluate,
     async until(expr, what, ms = 8000) {
       const end = Date.now() + ms;

@@ -8,8 +8,10 @@
 // first state is only what is new (a delta: dcResumed), and what the log ends with is the server's full state.
 // Stage 4.6a (D212): the stream also asks for every later state as only what changed (&delta=1): a streaming answer's
 // pushes come as deltas (dcPushed), merged into the stream's last state, and the log ends with the server's full state.
+// Stage 4.8c (D239): the stream is held with holdRequests (tests/helpers/browser.ts): paused for sure before the page is
+// judged, let go by its id (a bare Fetch.disable can leave a request Chrome has not paused yet hung for good).
 import { expect } from "bun:test";
-import type { Page } from "../helpers/browser.ts";
+import { holdRequests, type Page } from "../helpers/browser.ts";
 import { freshSession, submit, type E2EStep } from "../helpers/e2e.ts";
 
 const kept = (sid: string) => `dcRead(${JSON.stringify(sid)}, false).then((r) => !!r, () => false)`;
@@ -37,20 +39,23 @@ export default [
       await settles(page, kept(sid), "stored on the device");
       await page.until(`dcIndexRead().get(${JSON.stringify(sid)}) === dcMem.get(${JSON.stringify(sid)}).state.cursor && !!dcMem.get(${JSON.stringify(sid)}).state.cursor`, "its cursor in the index");
       // the stream is held back: what shows after the reload comes from the device
-      await page.send("Fetch.enable", { patterns: [{ urlPattern: `*/api/sessions/${sid}/events*` }] });
+      // (Stage 4.8c, holdRequests: the stream's request paused before the page is judged, and let go by its id; the step's
+      // Fetch.disable used to go out as soon as the device's state showed, and under load (33-63) once before Chrome had
+      // paused the request: that request hung for good, the server's state never came)
+      const hold = await holdRequests(page, `*/api/sessions/${sid}/events*`);
       try {
         await page.eval(`window.__e2eDcStale = true`);
         await page.send("Page.reload", {});
+        await hold.paused();
         await page.until(`!window.__e2eDcStale && document.readyState === "complete" && current === ${JSON.stringify(sid)} && document.getElementById("log").dataset.cached === "1" && ${answered.replace("!busy && ", "")}`, "the answer from the device");
         expect(await page.eval<[unknown, string]>(`[lastState, document.documentElement.dataset.view]`)).toEqual([null, "chat"]);
       } finally {
-        await page.send("Fetch.disable", {});
+        await hold.release();
       }
-      // the stream goes through: the server's state replaces it, the mark goes
-      // (Stage 4.8b: timed out once under load 33-63, the servers' worst stall 0.8 s; on a timeout it says what the page had:
-      // without load the state comes 15 ms after Fetch.disable, the held request goes on)
+      expect(hold.ids.length).toBe(1); // (one stream: held once, no reconnect while held)
+      // the stream goes through: the server's state replaces it, the mark goes (on a timeout: what the page had)
       await page.until(`lastState && document.getElementById("log").dataset.cached === undefined && ${answered}`, "the server's state").catch(async (e) => {
-        const had = await page.eval<string>(`JSON.stringify({ lastState: !!lastState, cached: document.getElementById("log").dataset.cached, busy, answers: document.querySelectorAll("#col .msg-assistant").length, stream: typeof events !== "undefined" && events ? events.readyState : null })`).catch((x) => `unknown: ${x}`);
+        const had = await page.eval<string>(`JSON.stringify({ lastState: !!lastState, cached: document.getElementById("log").dataset.cached, busy, answers: document.querySelectorAll("#col .msg-assistant").length, stream: typeof events !== "undefined" && events ? events.readyState : null, app: !document.getElementById("app").hidden, current, noHave: [...dcNoHave], resumed: dcResumed })`).catch((x) => `unknown: ${x}`);
         throw new Error(`${e.message}; the page had ${had}`);
       });
       expect(await page.eval<number>(`[...document.querySelectorAll("#col .msg-assistant")].length`)).toBe(1);

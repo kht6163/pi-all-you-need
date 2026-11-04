@@ -107,6 +107,7 @@ export function guardPage(page: Page): { page: Page; end: () => void } {
   const check = () => { if (!live) throw new Error("the step already ended (it failed or ran out of time): a late page call refused"); };
   const guarded: Page = {
     errors: page.errors, events: page.events,
+    on: (method, f) => { check(); return page.on(method, f); },
     send: async (method, params, sessionId) => { check(); return page.send(method, params, sessionId); },
     eval: async (expr) => { check(); return page.eval(expr); },
     key: async (key, code, keyCode, text) => { check(); return page.key(key, code, keyCode, text); },

@@ -111,6 +111,11 @@ Checked by `tests/helpers.test.ts` ("browser e2e step modules") unless marked *(
     `innerWidth` is new at once, but the app's media query listeners run at the next rendering update (app.js `mobile`
     "change" closes the drawer). Wait for what the listener does (at 390 px: `#sidebar` inert), and measure a panel
     that slides in once `getAnimations()` on it is empty. Example: `teams.ts` (Stage 3.6c).
+13. **A request held back with DevTools goes through `holdRequests`** *(by hand)*. `holdRequests(page, pattern)`
+    (`tests/helpers/browser.ts`) turns the Fetch domain on; wait for `hold.paused()` before judging what the page shows
+    without the request, and let it go with `hold.release()` (it continues each paused request by its id, then turns
+    Fetch off). Never a bare `Fetch.disable` for it: a request that has started but that Chrome has not paused yet hangs
+    for good when the domain goes off (Stage 4.8c: device-cache's stream under load). Example: `device-cache.ts`.
 
 Run: `bun test --parallel tests/e2e` (the main file and the module files side by side, about 30 s;
 `CHROME_BIN=/path/to/chrome` when Chrome is not on PATH), `bun test tests/e2e -t '<module>:'` for one module (only the

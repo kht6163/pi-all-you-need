@@ -173,6 +173,9 @@ function runFragment(idb: any, lib: object = {}, storage: any = fakeStorage()) {
   return { env, api, nodes };
 }
 const tick = (ms = 20) => Bun.sleep(ms);
+/** (Stage 4.8c) Polls `ok` until it holds (a fixed tick was too short under load: the stand-in device's answer and the
+ * reopen's setTimeout came after 20 ms once in a full run); then the step's own expects say what is wrong. */
+const until = async (ok: () => boolean, ms = 3000) => { const end = Date.now() + ms; while (!ok() && Date.now() < end) await Bun.sleep(5); };
 
 describe("app.d/device-cache.js (a stand-in IndexedDB)", () => {
   test("a state is kept in memory and on the device for its owner and build, shown into an empty log at the next open", async () => {
@@ -414,7 +417,7 @@ describe("app.d/device-cache.js: only what is new (Stage 4.5c)", () => {
     const via = api.dcStream("1");
     expect(via.query).toBe(`have=${encodeURIComponent(CUR2)}&delta=1`);
     expect(via.take({ ...delta, cursor: CUR })).toBe(null);
-    await tick();
+    await until(() => env.opened.length > 0);
     expect([env.closed, env.opened]).toEqual([1, ["1"]]);
     expect(api.dcNoHave.has("1")).toBe(true);
     expect(api.dcStream("1")).toBeUndefined(); // (until the session's next state)
@@ -425,7 +428,7 @@ describe("app.d/device-cache.js: only what is new (Stage 4.5c)", () => {
     m.env.current = "1";
     m.api.dcSaw(kept);
     expect(m.api.dcStream("1").take({ ...delta, delta: { from: 0, to: 9 } })).toBe(null);
-    await tick();
+    await until(() => m.env.opened.length > 0);
     expect(m.env.opened).toEqual(["1"]);
     // a full state that came before the reopen: no reopen
     const n = runFragment(fakeIdb());
