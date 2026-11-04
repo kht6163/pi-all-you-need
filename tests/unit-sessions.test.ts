@@ -365,6 +365,14 @@ describe("Stage 2.1 sessions: rename / archive / delete", () => {
     const on = app.slice(app.indexOf("function onActivity(ev)"));
     expect(on.slice(0, on.indexOf("applyActivity("))).toContain("lastActivity = ev; listOrder.events++;");
   });
+
+  test("4.8e (D241): the menus that close on a window resize close only when its size changed", () => {
+    // (the browser proof: tests/e2e.d/core-menus.ts 4.8e step; 4.7v's session-tags row menu closed by a same-size resize)
+    const app = appSource();
+    expect(app).toMatch(/function onViewportResize\(fn\) \{\n  let was = `\$\{innerWidth\}x\$\{innerHeight\}`;\n  addEventListener\("resize", \(\) => \{ const now = `\$\{innerWidth\}x\$\{innerHeight\}`; if \(now === was\) return; was = now; fn\(\); \}\);\n\}/);
+    for (const close of ["closeProjectMenu", "closeMenu", "closeForkMenu"]) expect(app).toContain(`onViewportResize(() => ${close}(false));`);
+    expect(app).not.toMatch(/addEventListener\("resize", \(\) => close/); // (none closes on any resize)
+  });
 });
 
 

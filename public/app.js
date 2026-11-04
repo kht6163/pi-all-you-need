@@ -431,6 +431,16 @@ I18N.onChange(relocalize);
 // ---- sidebar: a drawer below 900px (menu button + scrim; Esc closes), collapsible on desktop
 const mobile = matchMedia("(max-width: 899px)");
 const coarse = matchMedia("(pointer: coarse)");
+/**
+ * (Stage 4.8e, D241) `fn` on each window `resize` that changed the window's size. Chrome also fires one with the size as
+ * it was: it re-sends a page's sizes late (a document loaded right after device emulation ended got one 0.4-1 s after it
+ * loaded, under load), and the menus that close on a resize (their place would be stale) closed under the user's click
+ * then (e2e session-tags' row menu: 4.7v's "Edit tags in the menu"). Each listener keeps its own last size.
+ */
+function onViewportResize(fn) {
+  let was = `${innerWidth}x${innerHeight}`;
+  addEventListener("resize", () => { const now = `${innerWidth}x${innerHeight}`; if (now === was) return; was = now; fn(); });
+}
 const desktop = () => !mobile.matches && !coarse.matches; // (a touch screen at any width counts as a phone)
 function setDrawer(open) {
   closeMenu(false);
@@ -1267,7 +1277,7 @@ $("project-menu").addEventListener("click", (e) => {
   newSession(b.dataset.project);
 });
 $("sessions").addEventListener("scroll", () => closeProjectMenu(false), { passive: true });
-addEventListener("resize", () => closeProjectMenu(false));
+onViewportResize(() => closeProjectMenu(false));
 
 // A shared menu's entries (Stage 3.0o): openMenu / openHeadMenu rebuild #session-menu / #project-head-menu from their
 // hook each time they open; every feature registers its entry next to its own code, one line at column 0:
@@ -1408,7 +1418,7 @@ $("session-menu").addEventListener("click", (e) => {
 App.on("sessionMenu", (menu) => menu.sep(), 70);
 App.on("sessionMenu", (menu) => menu.sep(), 140);
 $("sessions").addEventListener("scroll", () => closeMenu(false), { passive: true });
-addEventListener("resize", () => closeMenu(false));
+onViewportResize(() => closeMenu(false));
 
 // One shared menu for the project headers of the Projects view (their ⋯): the project's default model (shown; opens
 // settings > projects with its model list), project settings, delete project. The same
@@ -2893,7 +2903,7 @@ $("fork-menu").addEventListener("click", (e) => {
   }
 });
 $("log").addEventListener("scroll", () => closeForkMenu(false), { passive: true });
-addEventListener("resize", () => closeForkMenu(false));
+onViewportResize(() => closeForkMenu(false));
 /**
  * Fork session `sid` at its answer `entryId` and open the fork. With the worktree option, a project that cannot have a
  * worktree (400 worktree_unavailable) gets a fork without one instead, and an info notice says why (as postSession).

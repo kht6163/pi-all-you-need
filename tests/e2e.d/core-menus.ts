@@ -7,8 +7,10 @@
 // Stage 3.5h: a destructive confirmation opened from a row's ⋯ (Delete) or a project header's ⋯ (Delete project) gives
 // the focus back to that ⋯ after Esc although the list was drawn again while it was open (renderSessions, a locale
 // switch): the new button of the same row / header. Every case only cancels; nothing is deleted. The locale is back.
+// Stage 4.8e (D241): a window resize that leaves its size as it was (Chrome sends one late after a load that followed
+// device emulation) closes neither a row's session menu nor the project header menu; a real size change closes them.
 import { expect } from "bun:test";
-import { freshSession, layers, shown, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, headMenu, layers, shown, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
 
 /** A real click (CDP mouse pressed + released) at the centre of the first element `sel` matches. */
 async function clickAt(ctx: E2ECtx, sel: string): Promise<void> {
@@ -138,6 +140,48 @@ export default [
       await page.until(`document.querySelector("#sessions .proj-head .proj-more")`, "the Projects view");
       const pid = await page.eval<string>(`document.querySelector("#sessions .proj-head .proj-more").closest(".proj-head").dataset.project`);
       await cancelAfterRedraw(ctx, "project-head-menu", `.proj-head[data-project="${pid}"] .proj-more`, "renderSessions()");
+      await page.eval(`document.querySelector('#side-view [data-side="recent"]').click()`);
+      await page.until(`document.querySelector('#side-view [data-side="recent"]').getAttribute("aria-checked") === "true" && document.querySelector("#sessions .s-row.active")`, "the Recent view again");
+      expect(page.errors).toEqual([]);
+    },
+  },
+  {
+    name: "core-menus (Stage 4.8e): a resize that leaves the window's size as it was closes neither the row's session menu nor the project header menu; one that changes it closes them",
+    async run(ctx) {
+      // (D241) Chrome fires such a resize when it sends a page's sizes again late: a document loaded right after a
+      // module's phone emulation ended (activity-fold, then session-tags' load) got one 0.4-1 s after it loaded under
+      // load, and the row menu open by then closed (4.7v's "Edit tags in the menu": each of the 23 such failures in
+      // 4.8e's traced runs). Here the same event (the window's size unchanged) comes while each menu is open.
+      const { page } = ctx;
+      await freshSession(ctx);
+      const sameSize = `(dispatchEvent(new Event("resize")), [innerWidth, innerHeight].join("x"))`;
+      /** `change` makes the window's size change; waits until its resize event has come (after the app's listeners). */
+      const resized = async (change: () => Promise<unknown>, until: string, what: string) => {
+        await page.eval(`window.__e2eResized = 0, window.__e2eOnResize ??= () => window.__e2eResized++, addEventListener("resize", window.__e2eOnResize)`);
+        await change();
+        await page.until(`window.__e2eResized > 0 && ${until}`, what);
+      };
+      const menus: [string, () => Promise<void>][] = [
+        ["session-menu", async () => {
+          await page.eval(`document.querySelector("#sessions .s-row.active .s-more").click()`);
+          await page.until(`!document.getElementById("session-menu").hidden && ${layers(1)}`, "the row's session menu");
+        }],
+        ["project-head-menu", () => headMenu(page)],
+      ];
+      try {
+        for (const [id, open] of menus) {
+          await open();
+          expect(await page.eval<string>(sameSize)).toBe(await page.eval<string>(`[innerWidth, innerHeight].join("x")`));
+          await Bun.sleep(100); // (a close would have been at once: the listener runs inside dispatchEvent)
+          expect([id, await page.eval<boolean>(`!document.getElementById("${id}").hidden`)]).toEqual([id, true]);
+          // the window's size changed: it closes (its place would be stale); then the window's own size again
+          await resized(() => page.send("Emulation.setDeviceMetricsOverride", { width: 1100, height: 760, deviceScaleFactor: 1, mobile: false }), `innerWidth === 1100 && document.getElementById("${id}").hidden && ${layers(0)}`, `${id} closed by a real resize`);
+          await resized(() => page.send("Emulation.clearDeviceMetricsOverride", {}), `innerWidth !== 1100`, "the window's own size again");
+        }
+      } finally {
+        await page.send("Emulation.clearDeviceMetricsOverride", {});
+        await page.eval(`window.__e2eOnResize && removeEventListener("resize", window.__e2eOnResize)`).catch(() => {});
+      }
       await page.eval(`document.querySelector('#side-view [data-side="recent"]').click()`);
       await page.until(`document.querySelector('#side-view [data-side="recent"]').getAttribute("aria-checked") === "true" && document.querySelector("#sessions .s-row.active")`, "the Recent view again");
       expect(page.errors).toEqual([]);
