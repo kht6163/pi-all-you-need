@@ -219,9 +219,7 @@ describe("Stage 1.8 (auth off by default; bind/peer/Host/Origin/Content-Type che
     setTokenHashSource(() => auth.currentTokenHash());
     try {
       const huge = "A".repeat(43 * 200_000); // 8.6 MB base64url run: far past the scan budget when a token exists
-      let t = performance.now();
-      expect(scanExhausted(huge)).toBe(false); // no stored token: no scan at all, nothing unscanned, nothing refused
-      expect(performance.now() - t).toBeLessThan(200);
+      expect(scanExhausted(huge)).toBe(false); // no stored token: no scan at all, nothing unscanned, nothing refused (a scan would exhaust the budget; the time: tests/timing.serial.test.ts)
       const tok = createToken(d);
       expect(scanExhausted(huge)).toBe(true); // a stored token: the fail-closed scan is back
       expect(mx(`x ${tok} y`) === "x [REDACTED] y").toBe(true);

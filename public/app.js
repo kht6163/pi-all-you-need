@@ -541,14 +541,22 @@ const projectById = (id) => projects.find((p) => p.id === id);
 // older never claims "No sessions". projLists: project id -> { gen, rows (null until loaded), loading, failed, error };
 // projListGen grows with every list refresh, so each loaded list is fetched again once per refresh.
 let projLists = {}, projListGen = 0;
+// (Stage 4.8g, D243) As the active list (refreshSessions, D240): the events heard while a project's list was on its way
+// are applied to its rows again once taken (the answer the server made before them would take back a row's busy,
+// limited, title or tags), and an answer whose slot a newer request or a refresh took meanwhile is left out.
 function ensureProjectList(pid) {
   const e = projLists[pid];
   if (e && (e.loading || e.gen === projListGen)) return;
-  const gen = projListGen, mark = forgotten.length;
-  projLists[pid] = { gen: e ? e.gen : -1, rows: e ? e.rows : null, loading: true, failed: false, error: "" };
+  const gen = projListGen, heard = listOrder.events, rowsHeard = rowHeardN, mark = forgotten.length;
+  const slot = projLists[pid] = { gen: e ? e.gen : -1, rows: e ? e.rows : null, loading: true, failed: false, error: "" };
   api(`/api/sessions?project=${encodeURIComponent(pid)}`).then((r) => {
-    projLists[pid] = { gen, rows: Array.isArray(r.sessions) ? unforgotten(r.sessions, mark) : [], loading: false, failed: false, error: "" };
+    if (projLists[pid] !== slot) return;
+    const rows = Array.isArray(r.sessions) ? unforgotten(r.sessions, mark) : [];
+    if (lastActivity && listOrder.events > heard) applyActivity(rows, lastActivity); // (an event newer than the ask)
+    replayRows(rows, rowsHeard);
+    projLists[pid] = { gen, rows, loading: false, failed: false, error: "" };
   }, (err) => {
+    if (projLists[pid] !== slot) return;
     // a removed project (404) has no sessions to show; any other failure is shown in its group (retried next refresh)
     const gone = err.code === "no_such_project";
     projLists[pid] = { gen, rows: gone ? [] : (e && e.rows) || null, loading: false, failed: !gone, error: requestErrorText(err.code || "", err.message, err.params) };
@@ -887,9 +895,20 @@ let lastActivity = null;
 const forgotten = [];
 /** `rows` without the sessions forgotten since `mark` (forgotten.length when their list was asked). */
 const unforgotten = (rows, mark) => { if (mark >= forgotten.length || !Array.isArray(rows)) return rows; const gone = new Set(forgotten.slice(mark)); return rows.filter((s) => !gone.has(s.id)); };
+/**
+ * (Stage 4.8g, D243) The other events that patch list rows in place (`title`; `tags`, app.d/session-tags.js), each kept as
+ * its patch, numbered (rowHeardN): a list taken from a request asked before one of them was heard gets it again
+ * (replayRows), as lastActivity above — else the answer the server made before the event takes back the row's
+ * model-written title or new tags until the next event. Only the newest ROW_HEARD_MAX are kept (far more than are heard
+ * while a list is on its way).
+ */
+const ROW_HEARD_MAX = 100, rowHeard = [];
+let rowHeardN = 0;
+function heardRows(patch) { rowHeard.push({ n: ++rowHeardN, patch }); if (rowHeard.length > ROW_HEARD_MAX) rowHeard.shift(); }
+function replayRows(rows, since) { for (const h of rowHeard) if (h.n > since) h.patch(rows); }
 async function refreshSessions() {
   const pl = loadProjects().catch(() => {}); // in parallel; the list renders with whatever projects are known
-  const ask = ++listOrder.asked, heard = listOrder.events, mark = forgotten.length;
+  const ask = ++listOrder.asked, heard = listOrder.events, rowsHeard = rowHeardN, mark = forgotten.length;
   const lp = api("/api/sessions");
   if (!sessionsLoaded) sessionsLoading = lp; // targetReady waits for it
   const listed = await lp;
@@ -927,6 +946,7 @@ async function refreshSessions() {
     syncHash(); // (written once the back stack's own go(-n) has landed, if one is under way)
   }
   if (lastActivity && listOrder.events > heard) applyActivity(knownSessions(), lastActivity); // (an event newer than the ask)
+  replayRows(knownSessions(), rowsHeard); // (Stage 4.8g, D243: a title or tags event newer than the ask)
   renderSessions();
   syncForked(); // the lineage line follows the lists (a source deleted meanwhile: /state is asked, see syncForked)
   pruneStaleDrafts().catch(() => {}); // not awaited: the first open does not wait for the archived list
@@ -1020,6 +1040,7 @@ App.onSse("sessions", (ev) => { try { onActivity(JSON.parse(ev.data)); } catch {
 function onTitleEvent(data) {
   let ev;
   try { ev = JSON.parse(data); } catch { return; }
+  if (ev && typeof ev.id === "string") heardRows((rows) => window.PiaynLib.applyTitle([rows], ev)); // (Stage 4.8g, D243)
   if (window.PiaynLib.applyTitle([knownSessions()], ev)) { renderSessions(); return; } // (also the open session's header)
   if (ev && ev.id === current && typeof ev.title === "string" && ev.title && !knownSessions().some((s) => s.id === current)) {
     extraTitle[current] = rawTitle(ev.title);

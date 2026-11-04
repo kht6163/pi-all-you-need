@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { SECURITY_HEADERS } from "../src/static.ts";
 import { EXCLUDED_CHUNK, FRAME_CSP, loadVendor, VENDOR_PUBLIC, vendorPackages } from "../src/vendor.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
+import { MD_LINEAR } from "./helpers/markdown-cases.ts";
 import { fakeDoc, ser } from "./helpers/fakedom.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
 import { appSource, fnBody, loadLib, publicSource } from "./helpers/source.ts";
@@ -47,11 +48,10 @@ describe("lib.d/math.js: where math starts and ends", () => {
   test("renderKind: mermaid and math fences (any case), nothing else", () => {
     expect(["mermaid", "Mermaid", "math", "MATH", "latex", "tex", "", "js"].map((l) => UI.renderKind(l))).toEqual(["mermaid", "mermaid", "math", "math", "", "", "", ""]);
   });
-  test("scanning stays linear: many unclosed \\( and \\[, lines of $ amounts (each < 500 ms)", () => {
-    for (const s of ["\\(".repeat(200_000), "\\[a ".repeat(100_000), "$5 ".repeat(200_000), "$a".repeat(200_000), "$$a$".repeat(50_000)]) {
-      const t0 = performance.now();
-      UI.renderMarkdown(fakeDoc, s);
-      expect(performance.now() - t0).toBeLessThan(500);
+  test("many unclosed \\( and \\[, lines of $ amounts render (their time: tests/timing.serial.test.ts, Stage 4.8g)", () => {
+    for (const name of ["\\( x 200K", "\\[a x 100K", "$5 x 200K", "$a x 200K", "$$a$ x 50K"]) {
+      const text = MD_LINEAR[name]!();
+      expect([name, UI.renderMarkdown(fakeDoc, text).map((n: any) => n.textContent).join("").length > 0]).toEqual([name, true]);
     }
   });
 });

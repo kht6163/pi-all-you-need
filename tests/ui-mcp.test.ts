@@ -778,6 +778,20 @@ describe("app.d/mcp.js on a fake DOM", () => {
     expect(h.calls.length).toBe(2);
   });
 
+  test("(Stage 4.8g, D243) an `mcp` event heard while GET /api/mcp is on its way is merged into its answer (the same revision)", async () => {
+    const body = () => list([view({ enabled: true, status: { config: "ok" }, approval: { state: "approved", hash12: "x" }, tools: { list: [], at: 1 } })]);
+    let held: (() => void)[] | null = null;
+    const h = harness(() => (held ? new Promise((go) => held!.push(() => go(body()))) : body()));
+    await h.loadMcp();
+    held = [];
+    const p = h.loadMcp();
+    await flush();
+    h.onMcpEvent({ data: JSON.stringify({ rev: 5, boot: "b1", config: false, instances: [{ id: ID, project: null, state: "ready", tools: 3, error: null }], install: [] }) });
+    held.shift()!(); // the answer the server made before the server was running
+    await p;
+    withLocale("ko", () => expect(ser(h.$("smc-list"))).toContain(`${I18N.t("mcp.st.running")} · ${I18N.t("mcp.tools", { count: 3 })}`)); // (the old code: not running)
+  });
+
   test("event: mcp — the same revision updates a card's state with no request; a newer one loads the list; the switch event follows", async () => {
     const h = harness(() => list([view({ enabled: true, status: { config: "ok" }, approval: { state: "approved", hash12: "x" }, tools: { list: [], at: 1 } })])); // (listed: Stage 3.7u)
     await h.loadMcp();

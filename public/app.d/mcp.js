@@ -1148,21 +1148,29 @@ async function loadMcp() {
   await mcpFetch();
 }
 /** GET the list now (after a change of this tab's own, or a switch of view: a draft and the add card are drawn again from what they hold). */
+// (Stage 4.8g, D243) The `mcp` events heard while it was on its way (mcpHeard: the newest request's) are merged into the
+// answer again: one the server made before them would take back a server's state (the same rev: a state change does not
+// move it) until the next event; one that needs the list brings it again.
+let mcpHeard = null;
 async function mcpFetch() {
   const seq = ++mcpSeq;
   const pid = mcpScopeNow();
+  const heard = mcpHeard = [];
+  let again = false;
   try {
     const r = await api(`/api/mcp${pid ? `?project=${encodeURIComponent(pid)}` : ""}`);
     if (seq !== mcpSeq) return;
     mcpData = mcpView(r);
+    for (const ev of heard) { const m = mcpMerge(mcpData, ev); if (m.reload) again = true; else mcpData = m.view; }
     mcpLoadFailed = false;
   } catch (err) {
     if (err.message === "unauthorized" || seq !== mcpSeq) return;
     mcpLoadFailed = true;
     mcpData = null;
-  }
+  } finally { if (mcpHeard === heard) mcpHeard = null; }
   renderMcp();
   mcpReloadOpenLogs(); // (Stage 3.7r) after a change, a test, an install or a reload: the open log boxes too
+  if (again && mcpShown()) void loadMcp();
 }
 App.settingsPane("mcp", { load: loadMcp }); // (a catch-up on focus too: nothing while something is typed or in flight)
 /**
@@ -1275,6 +1283,7 @@ App.on("relocalize", mcpRelocalized, 287);
  * tab shows (else its next showing does); an instance event updates the cards' states in place, with no request.
  */
 function onMcpEvent(ev) {
+  if (mcpHeard) mcpHeard.push(ev.data); // (Stage 4.8g, D243: merged into the answer on its way)
   if (!mcpData) return;
   const m = mcpMerge(mcpData, ev.data);
   if (m.reload) { if (mcpShown()) void loadMcp(); return; }

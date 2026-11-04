@@ -252,7 +252,8 @@ describe("app.d/pip.js and css.d/pip.css: the window's geometry", () => {
     for (const line of ['d.grip.setAttribute("aria-label", t("pip.resize"));', 'd.grip.title = t("pip.resizeHelp");', 'label(d.dock, "pip.dock");']) expect([line, texts.includes(line)]).toEqual([line, true]);
     expect(fnBody(frag, "closePip")).toContain("pipGeoCancel();");
     expect(frag).toMatch(/^pipGeoApply\(true\);$/m);
-    expect(frag).toMatch(/^addEventListener\("resize", pipGeoStop\);$/m);
+    expect(frag).toMatch(/^onViewportResize\(pipGeoStop\);/m); // (Stage 4.8g: a resize that changed the size; see the test below)
+    expect(frag).not.toMatch(/addEventListener\("resize"/);
     expect(frag).toMatch(/^addEventListener\("storage", pipGeoSync\);/m);
     expect(frag).toMatch(/^let pipGeoRest = pipGeoRead\(pipGet\("local", PIP_GEO_KEY\), pipGet\("local", "piayn\.pip\.size"\)\);$/m);
     // 3.4n's key migrated once: the new key from it unless there is one, the old one removed
@@ -529,5 +530,26 @@ describe("the geometry on a fake DOM", () => {
     expect(w.prevented).toBe(before); // (not taken: Esc closes the panel, Alt+Left is the browser's Back)
     h.pipGeoKeyDown(w.key("Home"));
     expect([w.store.has("piayn.pip.geo"), h.rest, w.boxes.at(-1), w.roots.at(-1), w.body.dataset.pipAx]).toEqual([false, {}, "", "", undefined]);
+  });
+});
+
+describe("Stage 4.8g: a drag ends on a resize that changed the window's size only", () => {
+  test("the top-level resize registration, as served, with app.js's onViewportResize: a same-size resize leaves the drag on", () => {
+    // Chrome also sends a resize with the window's size as it was (D241, app.js onViewportResize): it ended a drag under the finger
+    const line = frag.split("\n").find((l) => /^\S.*\bpipGeoStop\b/.test(l) && /resize|Resize/.test(l));
+    expect(line).toBeDefined();
+    const listeners: (() => void)[] = [];
+    const win = { innerWidth: 1280, innerHeight: 800 };
+    let stops = 0;
+    const env = { addEventListener: (type: string, f: () => void) => { if (type === "resize") listeners.push(f); }, pipGeoStop: () => { stops++; }, win };
+    new Function("env", `with (env.win) { with (env) {\n${fnBody(app, "onViewportResize")}\n}\n${line}\n} }`)(env);
+    const resize = (w: number, h: number) => { win.innerWidth = w; win.innerHeight = h; for (const f of listeners) f(); };
+    resize(1280, 800);
+    expect(stops).toBe(0); // (the old `addEventListener("resize", pipGeoStop)`: 1)
+    resize(1100, 800);
+    expect(stops).toBe(1);
+    resize(1100, 800);
+    resize(1100, 760);
+    expect(stops).toBe(2);
   });
 });

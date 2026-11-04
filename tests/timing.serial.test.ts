@@ -5,6 +5,7 @@
 // self-contained (its own imports and setup). Run:
 //   bun test tests/timing.serial.test.ts
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { cleanEnv } from "./helpers/env.ts";
 
 cleanEnv();
@@ -16,7 +17,13 @@ cleanEnv();
  * bound, a PR watch pattern 133 ms and a comment body 273 ms of 100 ms, on inputs that take 20-40 ms alone). Every
  * measured piece is synchronous, so no other work of this process runs inside it (GC threads may add a little).
  */
-const cpuNow = () => { const u = process.cpuUsage(); return (u.user + u.system) / 1000; };
+// (Stage 4.8g) The calling thread's CPU time where Linux gives it (/proc/thread-self/schedstat, ns): an allocating piece
+// (100K table rows) has the GC's helper threads add as much again to the process's time (414 ms of process CPU for a
+// 150 ms render); elsewhere the process's.
+const threadCpu = (() => { try { readFileSync("/proc/thread-self/schedstat", "utf8"); return true; } catch { return false; } })();
+const cpuNow = threadCpu
+  ? () => Number(readFileSync("/proc/thread-self/schedstat", "utf8").split(" ")[0]) / 1e6
+  : () => { const u = process.cpuUsage(); return (u.user + u.system) / 1000; };
 
 describe("Stage 1.9 (from unit-mask-streams.test.ts)", () => {
   test("1 MiB of prose in 64-character chunks streams in < 1 s (StreamMasker and StreamingPrefix, exec and display masks)", async () => {
@@ -263,4 +270,91 @@ describe("Stage 2.5 (code highlighting, public/lib.js highlight; from unit-ui-li
     expect(slow).toEqual([]);
     expect(total).toBeLessThan(200);
   });
+});
+
+describe("Stage 2.0b–2.0c, 4.7p (markdown, public/lib.js renderMarkdown, lib.d/math.js; from unit-ui-lib.test.ts and render.test.ts in 4.8g)", () => {
+  test("pathological markdown renders in < 500 ms each: closers after a URL, open brackets, big tables and pipe rows, bare URLs, math openers", async () => {
+    const { loadLib } = await import("./helpers/source.ts");
+    const { fakeDoc } = await import("./helpers/fakedom.ts");
+    const { MD_LINEAR } = await import("./helpers/markdown-cases.ts");
+    const UI = loadLib();
+    const slow: string[] = [], out: string[] = [];
+    for (const [name, make] of Object.entries(MD_LINEAR)) {
+      const text = make();
+      Bun.gc(true); // (the garbage of the one before is not this one's)
+      const t = cpuNow();
+      UI.renderMarkdown(fakeDoc, text);
+      const ms = cpuNow() - t;
+      out.push(`${name} ${ms.toFixed(0)}`);
+      if (ms >= 500) slow.push(`${name}: ${ms.toFixed(0)} ms`);
+    }
+    console.log(`markdown, ${out.length} pathological inputs (ms): ${out.join(", ")}`);
+    expect(slow).toEqual([]);
+  }, 60_000);
+});
+
+describe("Stage 4.8g (from unit-sessions, unit-uploads, unit-auth, unit-mask)", () => {
+  test("normalizeTitle on 1e6 blanks, sniffImage on a 10 MiB buffer (x1000), upload names of 1e6 characters: well under their bounds", async () => {
+    const { loadLib } = await import("./helpers/source.ts");
+    const { sniffImage, slugName, displayName } = await import("../src/upload.ts");
+    const { UPLOAD_EVIL_NAMES } = await import("./helpers/timing-cases.ts");
+    const UI = loadLib();
+    let t = cpuNow();
+    UI.normalizeTitle(" \t".repeat(500000) + "x");
+    const title = cpuNow() - t;
+    const big = new Uint8Array(10 * 1024 * 1024);
+    big.set(new Uint8Array(Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==", "base64")).slice(0, 16));
+    t = cpuNow();
+    for (let i = 0; i < 1000; i++) sniffImage(big);
+    const sniff = cpuNow() - t;
+    const names: string[] = [];
+    for (const evil of UPLOAD_EVIL_NAMES) {
+      t = cpuNow();
+      slugName(evil);
+      const a = cpuNow() - t;
+      t = cpuNow();
+      displayName(evil, "f");
+      const b = cpuNow() - t;
+      names.push(`${a.toFixed(1)}/${b.toFixed(1)}`);
+      expect(a).toBeLessThan(200);
+      expect(b).toBeLessThan(200);
+    }
+    console.log(`4.8g: normalizeTitle ${title.toFixed(1)} ms, sniffImage x1000 ${sniff.toFixed(1)} ms, slugName/displayName ${names.join(", ")} ms`);
+    expect(title).toBeLessThan(100);
+    expect(sniff).toBeLessThan(50);
+  });
+
+  test("with no login token stored, scanExhausted on 8.6 MB does no scan (< 200 ms); the token scan's 10 MiB worst cases stop at the budget (< 1 s each, maskExec < 1.5 s)", async () => {
+    const { setTokenHashSource, scanExhausted, scanLoginTokens, maskExec, setMaskLog } = await import("../src/mask.ts");
+    const { tokenScanWorst } = await import("./helpers/timing-cases.ts");
+    const { randomBytes, createHash } = await import("node:crypto");
+    setMaskLog(() => {});
+    try {
+      setTokenHashSource(() => undefined);
+      const huge = "A".repeat(43 * 200_000);
+      let t = cpuNow();
+      expect(scanExhausted(huge)).toBe(false);
+      const none = cpuNow() - t;
+      const hash = createHash("sha256").update(randomBytes(32).toString("base64url")).digest(); // a token that never appears
+      setTokenHashSource(() => hash);
+      const worst = tokenScanWorst(), res: string[] = [];
+      for (const [label, text] of worst) {
+        t = cpuNow();
+        const r = scanLoginTokens(text);
+        const ms = cpuNow() - t;
+        res.push(`${label} ${ms.toFixed(0)}`);
+        expect(r.unscannedFrom).toBeGreaterThan(0);
+        expect(ms).toBeLessThan(1000);
+      }
+      t = cpuNow();
+      maskExec(worst[2]![1]);
+      const mask = cpuNow() - t;
+      console.log(`4.8g: scanExhausted (no token) ${none.toFixed(1)} ms; token scan ${res.join(", ")} ms; maskExec(10MiB adversarial) ${mask.toFixed(0)} ms`);
+      expect(none).toBeLessThan(200);
+      expect(mask).toBeLessThan(1500);
+    } finally {
+      setTokenHashSource(undefined);
+      setMaskLog(undefined);
+    }
+  }, 60_000);
 });

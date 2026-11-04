@@ -11,6 +11,7 @@ import { startServer, TEST_PROJECT } from "./helpers/server.ts";
 import { fakeDoc, ser } from "./helpers/fakedom.ts";
 import { testSandbox } from "./helpers/sandbox.ts";
 import { loadLib } from "./helpers/source.ts";
+import { UPLOAD_EVIL_NAMES } from "./helpers/timing-cases.ts";
 
 // Environment independence (tests/helpers/env.ts cleanEnv): only PIAYN_TEST_NET, PIAYN_TEST_PORT and PIAYN_BWRAP are taken
 // from the caller; ambient provider credentials are removed.
@@ -100,9 +101,7 @@ describe("Feature 3: uploads", () => {
     expect(sniffImage(b("<svg xmlns='http://www.w3.org/2000/svg'/>"))).toBeUndefined();
     for (let n = 0; n <= 16; n++) { expect(() => sniffImage(png.slice(0, n))).not.toThrow(); if (n < 16) expect(sniffImage(png.slice(0, n))).toBeUndefined(); }
     const big = new Uint8Array(10 * 1024 * 1024); big.set(png.slice(0, 16));
-    const t0 = performance.now();
-    for (let i = 0; i < 1000; i++) sniffImage(big);
-    expect(performance.now() - t0).toBeLessThan(50);
+    expect(sniffImage(big)).toBe(sniffImage(png)); // (a 10 MiB buffer is read only at its head; the time: tests/timing.serial.test.ts, Stage 4.8g)
   });
 
   test("slugName / candidateName / displayName / isText; linear on pathological names", async () => {
@@ -119,15 +118,10 @@ describe("Feature 3: uploads", () => {
     expect(displayName("\u200b\u0000", "fallback")).toBe("fallback");
     expect(Array.from(displayName("가".repeat(500), "f")).length).toBe(200);
     expect([isText(new TextEncoder().encode("héllo")), isText(new Uint8Array([104, 0, 105])), isText(new Uint8Array([0xff, 0xfe]))]).toEqual([true, false, false]);
-    // INVARIANT 3: linear and bounded on 1e6-character pathological names
-    for (const evil of ["._-".repeat(333_334), "a.".repeat(500_000), "._-".repeat(333_334) + "x", "-".repeat(1e6) + ".png", "\u202e".repeat(1e6)]) {
-      let t = performance.now();
-      const s = slugName(evil);
-      expect(performance.now() - t).toBeLessThan(200);
-      expect(STORED_NAME.test(s)).toBe(true);
-      t = performance.now();
-      displayName(evil, "f");
-      expect(performance.now() - t).toBeLessThan(200);
+    // INVARIANT 3: bounded on 1e6-character pathological names (linear: their time in tests/timing.serial.test.ts, Stage 4.8g)
+    for (const evil of UPLOAD_EVIL_NAMES) {
+      expect(STORED_NAME.test(slugName(evil))).toBe(true);
+      expect(Array.from(displayName(evil, "f")).length).toBeLessThanOrEqual(200);
     }
   });
 

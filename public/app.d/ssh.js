@@ -276,13 +276,20 @@ async function loadSsh() {
   await sshFetch();
 }
 /** GET the list now; then the tab, the session chip, the open picker's places and the projects tab's line follow. */
+// (Stage 4.8g, D243) The `ssh` events heard while it was on its way (sshHeard) are merged into the answer again: one the
+// server made before them would take back a host's state (its rev is the same: a state change does not move it) until
+// the next event; one that says the list changed brings the list again.
+const sshHeard = [];
 async function sshFetch() {
   const seq = ++sshSeq;
   sshLoading = true;
+  sshHeard.length = 0;
+  let again = false;
   try {
     const r = await api("/api/ssh");
     if (seq !== sshSeq) return;
     sshData = sshView(r);
+    for (const ev of sshHeard.splice(0)) { const m = sshMerge(sshData, ev); if (m.reload) again = true; else sshData = m.view; }
     sshSwitchOn = sshData.enabled;
     sshLoadFailed = false;
     sshFailedAt = 0;
@@ -293,6 +300,7 @@ async function sshFetch() {
     sshFailedAt = Date.now();
   } finally { if (seq === sshSeq) sshLoading = false; }
   sshAfterChange([]);
+  if (again) void sshFetch();
 }
 /**
  * The host list for what shows outside the tab (the picker's group, the projects tab's line, the session chip), loaded
@@ -666,6 +674,7 @@ App.onSse("ssh-auth", onSshAuth, { stream: "both", order: 189 }); // a login que
  * the next use does.
  */
 function onSshEvent(ev) {
+  if (sshLoading) sshHeard.push(ev.data); // (Stage 4.8g, D243: merged into the answer on its way)
   if (!sshData) return;
   const m = sshMerge(sshData, ev.data);
   if (m.reload) {

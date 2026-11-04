@@ -311,13 +311,11 @@ describe("Stage 2.1 sessions: rename / archive / delete", () => {
     } finally { await s.stop(); }
   }, 90000);
 
-  test("lib.js: normalizeTitle (server rule), isArchived; linear on pathological whitespace", () => {
+  test("lib.js: normalizeTitle (server rule), isArchived; pathological whitespace", () => {
     expect([UI.TITLE_MAX, UI.normalizeTitle(""), UI.normalizeTitle(" \n\t "), UI.normalizeTitle(" a \n  b "), UI.normalizeTitle(null)]).toEqual([80, "", "", "a b", ""]);
     expect([UI.normalizeTitle("x".repeat(80)), UI.normalizeTitle("x".repeat(81)), UI.normalizeTitle(` ${"x".repeat(80)}  `)]).toEqual(["x".repeat(80), "", "x".repeat(80)]);
     expect([UI.isArchived({ archived: true }), UI.isArchived({ archived: false }), UI.isArchived(undefined)]).toEqual([true, false, false]);
-    const t0 = performance.now();
-    expect(UI.normalizeTitle(" \t".repeat(500000) + "x")).toBe("x");
-    expect(performance.now() - t0).toBeLessThan(100);
+    expect(UI.normalizeTitle(" \t".repeat(500000) + "x")).toBe("x"); // (its time: tests/timing.serial.test.ts, Stage 4.8g)
   });
 
   test("UI wiring: rows, menu, archived list, gone event, delete confirm, auto-open only active sessions", () => {
@@ -357,7 +355,7 @@ describe("Stage 2.1 sessions: rename / archive / delete", () => {
   test("4.8d (D240): a `sessions` event that landed while a list was on its way is applied to the lists again once taken", () => {
     // (the browser proof: tests/e2e.d/limits.ts step 1, a list made before the wait held until the event said limited)
     const app = appSource(), refresh = app.slice(app.indexOf("async function refreshSessions"), app.indexOf("function refreshTimes"));
-    expect(refresh).toContain("const ask = ++listOrder.asked, heard = listOrder.events, mark = forgotten.length;"); // (counted when the request goes)
+    expect(refresh).toMatch(/const ask = \+\+listOrder\.asked, heard = listOrder\.events[,;]/); // (counted when the request goes)
     const again = refresh.indexOf("if (lastActivity && listOrder.events > heard) applyActivity(knownSessions(), lastActivity);");
     expect(again).toBeGreaterThan(refresh.indexOf("if (ask > listOrder.taken)"));
     expect(again).toBeGreaterThan(refresh.indexOf("archivedList = unforgotten(arch.sessions"));
@@ -374,7 +372,7 @@ describe("Stage 2.1 sessions: rename / archive / delete", () => {
     for (const take of ["sessionList = unforgotten(listed.sessions, mark)", "archivedList = unforgotten(arch.sessions, amark)"]) expect(refresh).toContain(take);
     expect(refresh).toContain('if (usable === "missing") forgotten.push(checked);');
     const proj = app.slice(app.indexOf("function ensureProjectList"), app.indexOf("function patchProjLists"));
-    expect(proj).toContain("rows: Array.isArray(r.sessions) ? unforgotten(r.sessions, mark) : []");
+    expect(proj).toMatch(/rows(: | = )Array\.isArray\(r\.sessions\) \? unforgotten\(r\.sessions, mark\) : \[\]/); // (4.8g: `const rows = …`)
     const look = app.slice(app.indexOf("function refreshChangeCount"));
     expect(look.slice(0, look.indexOf("\n}\n"))).toContain("if (look.again && !look.gone) refreshChangeCount(sid);");
     expect(app).toMatch(/App\.on\("sessionForget", \(id\) => \{ const look = changeLooks\.get\(id\); if \(look\) \{ look\.gone = true;[^\n]*\}, 41\);/);

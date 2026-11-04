@@ -443,6 +443,7 @@ async function loadBoard() {
   }
   renderBoard();
   if (sb.again) { sb.again = false; loadBoard(); return; }
+  if (sb.due) return; // (Stage 4.8g, D243) an event's ask set while this one was on its way stays (boardSoon; its answer may be older)
   const working = !!sb.view && sb.view.sessions.some((s) => s.agents.some((a) => a.state === "working"));
   sb.due = Date.now() + (working ? 3000 : 15000);
   sb.timer = setTimeout(loadBoard, working ? 3000 : 15000);

@@ -160,7 +160,7 @@ function pipGeoCancel() {
   pipGeoLive = pipGeoRest;
   pipGeoApply(true);
 }
-addEventListener("resize", pipGeoStop);
+onViewportResize(pipGeoStop); // (Stage 4.8g: only a resize that changed the window's size, app.js D241 — Chrome also sends ones that do not)
 addEventListener("storage", pipGeoSync); // another tab moved or resized it (null: that tab cleared its storage)
 /** The grip's keys (lib.d pipGeoKey): arrows move the free edge, Shift+arrows the window, Home all back. Esc goes on to the panel. */
 function pipGeoKeyDown(e) {
@@ -231,9 +231,17 @@ function pipSyncButton() {
   b.setAttribute("aria-label", label);
 }
 /** GET /api/pip: whether PiP is on and, once it exists, its id (a stream opened or came back: events may be missed). */
+// (Stage 4.8g, D243) The answers are taken in the order asked (pipSyncSeq), and what the events said while one was on its
+// way stays: the newest `sessions` event's busy / end for PiP (app.js lastActivity, listOrder.events) and the switch's
+// `extensions` event (pipSwitchN) — else an answer the server made before them takes the button's dot or the switch back.
+let pipSyncSeq = 0, pipSwitchN = 0;
 async function pipSync() {
+  const seq = ++pipSyncSeq, heard = listOrder.events, sw = pipSwitchN;
   let r;
   try { r = pipInfo(await api("/api/pip")); } catch { return; }
+  if (seq !== pipSyncSeq) return; // (a newer answer is coming)
+  if (r.id && lastActivity && listOrder.events > heard) r = pipActivity(r, lastActivity);
+  if (pipSwitchN > sw) r = { ...r, enabled: pipNow.enabled };
   const was = pipNow.id;
   pipNow = r; // (no id: none yet, or deleted elsewhere; an open in flight is pipConnect's, guarded by pipSeq)
   pipRemember(pipNow.id);
@@ -250,20 +258,26 @@ App.onSse("open", () => { pipSync(); }, { stream: "both", order: 94 }); // a str
 function onPipSwitch(ev) {
   let on;
   try { on = pipSwitch(JSON.parse(ev.data)); } catch { return; }
-  if (on === undefined || on === pipNow.enabled) return;
+  if (on === undefined) return;
+  pipSwitchN++;
+  if (on === pipNow.enabled) return;
   pipNow = { ...pipNow, enabled: on };
   if (!on) { closePip(false); pipPut("session", "piayn.pip.open", null); }
   pipSyncButton();
 }
 App.onSse("extensions", onPipSwitch, { stream: "both", order: 104 }); // the "pip" switch (Stage 3.3i)
 /** `event: sessions`: PiP works / its last run's end, for the button's dot while the panel is closed. */
+/** `now` (pipNow's shape, with an id) as a `sessions` event `a` says: PiP's busy and its last run's end. */
+function pipActivity(now, a) {
+  const busy = !!a && Array.isArray(a.busy) && a.busy.map(String).includes(now.id);
+  const at = a && a.ended && typeof a.ended[now.id] === "number" ? a.ended[now.id] : undefined;
+  return { ...now, busy, ...(at !== undefined && !(now.endedAt >= at) ? { endedAt: at } : {}) };
+}
 function onPipActivity(ev) {
   if (!pipNow.id) return;
   let a;
   try { a = JSON.parse(ev.data); } catch { return; }
-  const busy = Array.isArray(a.busy) && a.busy.map(String).includes(pipNow.id);
-  const at = a.ended && typeof a.ended[pipNow.id] === "number" ? a.ended[pipNow.id] : undefined;
-  pipNow = { ...pipNow, busy, ...(at !== undefined && !(pipNow.endedAt >= at) ? { endedAt: at } : {}) };
+  pipNow = pipActivity(pipNow, a);
   pipSeeNow();
   pipSyncButton();
 }

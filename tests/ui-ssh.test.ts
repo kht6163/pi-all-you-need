@@ -494,6 +494,26 @@ describe("app.d/ssh.js on a fake DOM", () => {
     expect([g.sshAsk, g.sshMsg.kind]).toEqual([null, "warn"]);
   });
 
+  test("(Stage 4.8g, D243) an event heard while GET /api/ssh is on its way is merged into its answer; one heard before it was asked is not", async () => {
+    let hold: ((v: unknown) => void)[] | null = null;
+    const h = harness((path) => (path === "/api/ssh" ? (hold ? new Promise((go) => hold!.push(() => go(list([host({ state: "connecting" })])))) : list([host({ state: "connecting" })])) : {}));
+    await h.loadSsh();
+    hold = [];
+    const p = h.sshFetch(); // (a stream reopened)
+    await flush();
+    h.onSshEvent({ data: JSON.stringify({ hosts: [{ id: HID, state: "ready", since: 5 }], rev: 4, boot: "b1" }) });
+    hold.shift()!(null); // the answer the server made before the host was ready
+    await p;
+    expect(h.sshData.hosts[0].state).toBe("ready"); // (the old code: "connecting" until the next event)
+    // an event from before the request (heard, then the request asked) is not merged into the newer answer
+    h.onSshEvent({ data: JSON.stringify({ hosts: [{ id: HID, state: "failed", reason: "unreachable", since: 6 }], rev: 4, boot: "b1" }) });
+    const q = h.sshFetch();
+    await flush();
+    hold.shift()!(null);
+    await q;
+    expect(h.sshData.hosts[0].state).toBe("connecting");
+  });
+
   test("events: the same revision updates a card with no request, a newer one loads; the switch follows; a host this tab added opens its key check", async () => {
     let keys = [{ host: "devbox:22", type: "ssh-ed25519", sha256: "SHA256:k1", known: "no" }];
     const h = harness((path) => {

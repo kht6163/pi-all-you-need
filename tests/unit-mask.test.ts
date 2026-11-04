@@ -11,6 +11,7 @@ import { maskMessage, maskingModels, needsThinkingOff, resolveHeaders } from "..
 import { createConfinedEnv } from "../src/sandbox.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
 import { testSandbox } from "./helpers/sandbox.ts";
+import { tokenScanWorst } from "./helpers/timing-cases.ts";
 
 // Environment independence (tests/helpers/env.ts cleanEnv): only PIAYN_TEST_NET, PIAYN_TEST_PORT and PIAYN_BWRAP are taken
 // from the caller; ambient provider credentials are removed.
@@ -345,23 +346,17 @@ describe("masking", () => {
       const corpusMs = performance.now() - t0;
       // worst cases at 10 MiB: (a) one random run, (b) random 8 KB runs, (c) runs made only of prefilter-passing
       // characters (every window hashed). The budget bounds each call; past it the scan reports where it stopped.
-      const ten = 10 * 1024 * 1024;
+      // (their time: tests/timing.serial.test.ts, Stage 4.8g; the cases: tests/helpers/timing-cases.ts)
       const timed = (label: string, text: string) => { const t = performance.now(); const r = scanLoginTokens(text); const ms = performance.now() - t; return { label, ms: Math.round(ms), found: r.found.length, unscannedFrom: r.unscannedFrom }; };
-      const bigRun = randomBytes(Math.ceil(ten * 0.75)).toString("base64url").slice(0, ten);
-      const capRuns: string[] = []; let n = 0;
-      while (n < ten) { const r = randomBytes(6147).toString("base64url").slice(0, 8192); capRuns.push(r); n += r.length + 1; }
-      const adv: string[] = []; n = 0;
-      const alpha = "AEQgw048"; // all can end a token: every window is hashed
-      while (n < ten) { let r = ""; for (let i = 0; i < 8192; i++) r += alpha[(i * 7 + (n % 13)) & 3]; adv.push(r); n += r.length + 1; }
-      const res = [timed("10MiB single run", bigRun), timed("10MiB random 8K runs", capRuns.join(" ")), timed("10MiB adversarial 8K runs", adv.join(" "))];
+      const worst = tokenScanWorst(), adv = worst[2]![1];
+      const res = worst.map(([label, text]) => timed(label, text));
       t0 = performance.now();
-      const masked = maskExec(adv.join(" "));
+      const masked = maskExec(adv);
       const maskMs = Math.round(performance.now() - t0);
       console.log(`token scan: no run cap, budget=${TOKEN_SCAN_BUDGET}; random corpus ${(corpus.length / 1048576).toFixed(1)} MiB, ${windows} windows, false positives=${fp}, ${Math.round(corpusMs)} ms (${(corpus.length / 1048576 / (corpusMs / 1000)).toFixed(0)} MiB/s); ${JSON.stringify(res)}; maskExec(10MiB adversarial)=${maskMs} ms, ${masked.split(UNSCANNED).length - 1} runs [UNSCANNED]`);
       expect(fp).toBe(0);
-      for (const r of res) { expect(r.found).toBe(0); expect(r.ms).toBeLessThan(1000); expect(r.unscannedFrom).toBeGreaterThan(0); } // all exceed the budget
-      expect(maskMs).toBeLessThan(1500);
-      expect(masked.startsWith(adv[0]!)).toBe(true); // scanned part kept as is; the rest is fail-closed
+      for (const r of res) { expect(r.found).toBe(0); expect(r.unscannedFrom).toBeGreaterThan(0); } // all exceed the budget
+      expect(masked.startsWith(adv.slice(0, 8192))).toBe(true); // scanned part kept as is; the rest is fail-closed
       expect(masked).toContain(UNSCANNED);
     } finally {
       setTokenHashSource(undefined);

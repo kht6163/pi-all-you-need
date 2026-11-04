@@ -313,6 +313,9 @@ async function loadRunning() {
   } else me.error = requestErrorText(failed.code || "", failed.message, failed.params);
   renderRunning();
   if (me.again) { me.again = false; loadRunning(); return; }
+  // (Stage 4.8g, D243) an ask an event set while this request was on its way (runningSoon) stays: this answer may be
+  // from before that event (the board showed a session at work that had stopped until the next timer, 5-15 s)
+  if (me.due) return;
   rnLater(me, me.view && me.view.sessions.some((s) => s.busy || s.linked) ? RN_EVERY_MS : RN_IDLE_MS);
 }
 function rnLater(me, ms) { clearTimeout(me.timer); me.due = Date.now() + ms; me.timer = setTimeout(loadRunning, ms); }

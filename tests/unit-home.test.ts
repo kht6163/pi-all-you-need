@@ -180,15 +180,16 @@ describe("misc", () => {
     let unhandled = 0;
     const onUnhandled = () => { unhandled++; };
     process.on("unhandledRejection", onUnhandled);
-    const late = (ok: boolean) => () => new Promise<any>((res, rej) => setTimeout(() => (ok ? res([{ address: "93.184.215.14", family: 4 }]) : rej(new Error("late"))), 300));
-    // each lookup gives up at its 100 ms timeout, before the late (300 ms) answer: timed one by one, so a loaded
-    // machine (parallel test workers) only eats into each call's own margin
+    const settled: string[] = [];
+    const late = (host: string, ok: boolean) => () => new Promise<any>((res, rej) => setTimeout(() => { settled.push(host); if (ok) res([{ address: "93.184.215.14", family: 4 }]); else rej(new Error("late")); }, 300));
+    // each lookup gives up at its 100 ms timeout, before its late (300 ms) answer: told by the order, not the clock
+    // (Stage 4.8g: a 290 ms wall-clock bound could fail under load; a 100 ms timer always fires before a 300 ms one set first)
     for (const [host, ok] of [["slow.example", true], ["slow2.example", false]] as const) {
-      const t0 = Date.now();
-      expect(await resolveChecked(host, late(ok), 100)).toEqual({ ok: false, reason: "dns timeout" });
-      expect(Date.now() - t0).toBeLessThan(290);
+      expect(await resolveChecked(host, late(host, ok), 100)).toEqual({ ok: false, reason: "dns timeout" });
+      expect(settled.includes(host)).toBe(false); // (its late answer has not come yet)
     }
     await Bun.sleep(400);
+    expect(settled.sort()).toEqual(["slow.example", "slow2.example"]); // (and both came after)
     process.off("unhandledRejection", onUnhandled);
     expect(unhandled).toBe(0);
     expect(await resolveChecked("fast.example", async () => [{ address: "93.184.215.14", family: 4 }] as any, 100)).toEqual({ ok: true, ip: "93.184.215.14", family: 4 });

@@ -117,9 +117,27 @@ function bgCountsChanged() {
   renderSessions();
   if (bgp && bgp.view === "all") bgLoadAll();
 }
+/**
+ * (Stage 4.8g, D243) GET /api/background (bgLoadCounts, bgLoadAll) answers in the order asked (bgAsked / bgTaken: an
+ * answer older than one taken is left out), and the `background` events heard while it was on its way are applied to its
+ * counts again (bgHeard: the newest event per session, numbered), as the open session's own state: the answer the server
+ * made before them would take back a task that started or ended meanwhile until the next event.
+ */
+let bgAsked = 0, bgTaken = 0, bgHeardN = 0;
+const bgHeard = new Map(); // session id -> { n, d }
+/** The counts of an answer to request `ask` (asked when bgHeardN was `heard`), or null: a newer answer was taken. */
+function bgCountsTaken(r, ask, heard) {
+  if (ask < bgTaken) return null;
+  bgTaken = ask;
+  let next = bgCountsOf(r.running);
+  for (const { n, d } of bgHeard.values()) if (n > heard) next = bgCountsApply(next, d);
+  if (current && bgSession) next = bgCountsApply(next, { id: current, running: bgSession.running || 0 });
+  return next;
+}
 function onBgEvent(ev) {
   let d;
   try { d = JSON.parse(ev.data); } catch { return; }
+  if (d && typeof d.id === "string") bgHeard.set(d.id, { n: ++bgHeardN, d });
   const next = bgCountsApply(bgCounts, d);
   if (next === bgCounts || (next[d.id] || 0) === (bgCounts[d.id] || 0)) return;
   bgCounts = next;
@@ -127,10 +145,12 @@ function onBgEvent(ev) {
 }
 App.onSse("background", onBgEvent, { stream: "both", order: 153 }); // a session's running tasks changed (Stage 3.9v)
 async function bgLoadCounts() {
+  const ask = ++bgAsked, heard = bgHeardN;
   try {
     const r = await api("/api/background");
+    const next = bgCountsTaken(r, ask, heard);
+    if (!next) return;
     bgInfo = { enabled: r.enabled === true, limit: r.limit };
-    const next = bgCountsOf(r.running);
     const same = JSON.stringify(next) === JSON.stringify(bgCounts);
     bgCounts = next;
     if (bgp && bgp.view === "all") { bgp.all = Array.isArray(r.running) ? r.running : []; renderBg(); }
@@ -280,12 +300,14 @@ async function bgLoadSession() {
   } catch (err) { if (bgp && (err.message !== "unauthorized" || err.code)) bgSay(() => t("bg.loadFailed", { error: requestErrorText(err.code, err.message, err.params) })); }
 }
 async function bgLoadAll() {
+  const ask = ++bgAsked, heard = bgHeardN;
   try {
     const r = await api("/api/background");
     if (!bgp) return;
+    const next = bgCountsTaken(r, ask, heard);
+    if (!next) return; // (a newer answer is shown)
     bgp.all = Array.isArray(r.running) ? r.running : [];
     bgInfo = { enabled: r.enabled === true, limit: r.limit };
-    const next = bgCountsOf(r.running);
     if (JSON.stringify(next) !== JSON.stringify(bgCounts)) { bgCounts = next; syncBgPill(); renderSessions(); }
     renderBg();
   } catch (err) { if (bgp && (err.message !== "unauthorized" || err.code)) bgSay(() => t("bg.loadFailed", { error: requestErrorText(err.code, err.message, err.params) })); }

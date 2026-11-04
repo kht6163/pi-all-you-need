@@ -11,6 +11,7 @@ import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
 import { appSource, cssSource, hookFns, htmlSource, loadLib, publicSource, serverFeatureFiles, uiCode, uiScripts, withLocale } from "./helpers/source.ts";
 import { FakeEl, FakeNode, fakeDoc, ser } from "./helpers/fakedom.ts";
 import { HIGHLIGHT_PATHOLOGICAL } from "./helpers/highlight-cases.ts";
+import { MD_LINEAR } from "./helpers/markdown-cases.ts";
 
 // Environment independence (tests/helpers/env.ts cleanEnv): only PIAYN_TEST_NET, PIAYN_TEST_PORT and PIAYN_BWRAP are taken
 // from the caller; ambient provider credentials are removed.
@@ -166,17 +167,14 @@ describe("Stage 2.0 UI (public/lib.js)", () => {
     expect(await UI.checkSession("3", list, async () => { throw new Error("Failed to fetch"); })).toEqual({ status: "error", error: "Failed to fetch" });
     expect([UI.titleFromState(st), UI.titleFromState({ items: [] }), UI.titleFromState(null)]).toEqual(["오래된 세션 질문", "새 세션", "새 세션"]);
   });
-  test("2.0b R1: markdown stays linear on ')' x 80K after a URL and '[' x 400K (each < 500 ms, output correct)", () => {
-    const time = (t: string) => { const t0 = performance.now(); const b = UI.renderMarkdown(fakeDoc, t); return [performance.now() - t0, b] as const; };
-    const [ms1, b1] = time("see https://example.com/a" + ")".repeat(80000));
-    expect(ms1).toBeLessThan(500);
+  test("2.0b R1: ')' x 80K after a URL and '[' x 400K render correctly (their time: tests/timing.serial.test.ts)", () => {
+    const case_ = (name: string) => UI.renderMarkdown(fakeDoc, MD_LINEAR[name]!());
+    const b1 = case_("parens after a URL");
     const a = (b1[0] as FakeEl).childNodes[1] as FakeEl; // "see " then the link (no closing parens in it), then the rest as text
     expect([a.nodeName, a.attrs.href, (b1[0] as FakeNode).textContent.length]).toEqual(["A", "https://example.com/a", 25 + 80000]);
-    const [ms2, b2] = time("[".repeat(400000));
-    expect(ms2).toBeLessThan(500);
+    const b2 = case_("[ x 400K");
     expect([b2.length, (b2[0] as FakeNode).textContent === "[".repeat(400000)]).toEqual([1, true]);
-    const [ms3, b3] = time("[".repeat(200000) + "x](https://e.example/)"); // only the innermost "[x](…)" is a link
-    expect(ms3).toBeLessThan(500);
+    const b3 = case_("[ x 200K then a link"); // only the innermost "[x](…)" is a link
     const p3 = b3[0] as FakeEl, last = p3.childNodes[p3.childNodes.length - 1] as FakeEl;
     expect([p3.textContent === "[".repeat(199999) + "x", last.nodeName, last.attrs.href]).toEqual([true, "A", "https://e.example/"]);
     // balanced / unbalanced parentheses in bare URLs and normal links behave as before
@@ -229,26 +227,17 @@ describe("Stage 2.0 UI (public/lib.js)", () => {
     expect(at("| 항목 | 값 |\n|:--|--:|\n| **a")).toBe('<div class="table-wrap"><table><thead><tr><th class="ta-left">항목</th><th class="ta-right">값</th></tr></thead><tbody><tr><td class="ta-left">**a</td><td class="ta-right"></td></tr></tbody></table></div>');
     expect(at(full)).toContain('<tr><td class="ta-left">b</td><td class="ta-right"><code>2</code></td></tr></tbody></table></div><p>끝.</p>');
   });
-  test("2.0c: tables stay linear: 100K rows, a 1 MB row of pipes, many |/- lines without a delimiter (each < 500 ms)", () => {
-    const time = (t: string) => { const t0 = performance.now(); const b = UI.renderMarkdown(fakeDoc, t); return [performance.now() - t0, b] as const; };
-    const rows = "| a | b |\n|---|---|\n" + Array.from({ length: 100000 }, (_, i) => `| ${i} | x |`).join("\n");
-    const [ms1, b1] = time(rows);
-    expect(ms1).toBeLessThan(500);
+  test("2.0c: tables: 100K rows, a 1 MB row of pipes, many |/- lines without a delimiter render correctly (their time: tests/timing.serial.test.ts)", () => {
+    const md = (name: string) => UI.renderMarkdown(fakeDoc, MD_LINEAR[name]!());
+    const b1 = md("a table of 100K rows");
     const tb = ((b1[0] as FakeEl).childNodes[0] as FakeEl).childNodes[1] as FakeEl;
     expect([b1.length, tb.nodeName, tb.childNodes.length, tb.childNodes[99999].textContent]).toEqual([1, "TBODY", 100000, "99999x"]);
-    const pipes = "|".repeat(1 << 20);
-    for (const t of [pipes, pipes + "\n|---|---|", "| a | b |\n|---|---|\n" + pipes, pipes + "\n" + "|-".repeat(1 << 19)]) {
-      const [ms, b] = time(t);
-      expect(ms).toBeLessThan(500);
-      expect(b.map((n: FakeNode) => n.textContent).join("").length).toBeGreaterThan(0);
+    for (const name of ["1 MiB of pipes", "1 MiB of pipes, a delimiter row", "a header, a delimiter, 1 MiB of pipes", "1 MiB of pipes, 1 MiB of |-"]) {
+      expect([name, md(name).map((n: FakeNode) => n.textContent).join("").length > 0]).toEqual([name, true]);
     }
-    const noDelim = Array.from({ length: 50000 }, (_, i) => (i % 2 ? "|-|-|-|-|x" : "| a | b | c |")).join("\n");
-    const [ms3, b3] = time(noDelim);
-    expect(ms3).toBeLessThan(500);
+    const b3 = md("50K |/- lines without a delimiter");
     expect([b3.length, (b3[0] as FakeEl).nodeName]).toEqual([1, "P"]);
-    const dashes = Array.from({ length: 50000 }, (_, i) => (i % 2 ? "-|-|-|- -x" : "|||||||||")).join("\n");
-    const [ms4] = time(dashes);
-    expect(ms4).toBeLessThan(500);
+    expect(md("50K -|/||| lines").map((n: FakeNode) => n.textContent).join("").length).toBeGreaterThan(0);
   });
   test("2.0c: a fast double hash change never opens the earlier session (out-of-order list/state responses)", async () => {
     let hash = "";
@@ -303,16 +292,15 @@ describe("Stage 2.0 UI (public/lib.js)", () => {
     expect(rowMenu).toContain('if (!m.hidden && m.__btn && m.__btn.isConnected && !$("sessions").contains(m.__btn)) { closeHeadMenu(false); return ""; }'); // (a detached ⋯: its session went, the menu closes)
     expect(rowMenu).toContain("if (!btn) { closeMenu(false); return; }"); // (keepRowMenu: no new row for it, it closes)
   });
-  test("2.0c: bare URLs link at most 2048 characters after the scheme; long input stays linear and correct", () => {
+  test("2.0c: bare URLs link at most 2048 characters after the scheme; long input stays correct (its time: tests/timing.serial.test.ts)", () => {
     const md = (t: string) => UI.renderMarkdown(fakeDoc, t);
     const long = "https://e.example/" + "a".repeat(200000);
-    const t0 = performance.now(); const b = md("x " + long + " y"); const ms = performance.now() - t0;
-    expect(ms).toBeLessThan(500);
+    expect(MD_LINEAR["a 200K-character bare URL"]!()).toBe("x " + long + " y");
+    const b = md("x " + long + " y");
     const p = b[0] as FakeEl, link = p.childNodes[1] as FakeEl;
     expect([link.nodeName, link.attrs.href.length, link.attrs.href === long.slice(0, 8 + 2048), p.textContent === "x " + long + " y"]).toEqual(["A", 8 + 2048, true, true]); // "https://" + at most 2048
-    const many = ("https://" + "b".repeat(3000) + " ").repeat(300) + ("http://".repeat(100000));
-    const t1 = performance.now(); const b2 = md(many); const ms2 = performance.now() - t1;
-    expect(ms2).toBeLessThan(500);
+    const many = MD_LINEAR["300 long bare URLs, 100K schemes"]!();
+    const b2 = md(many);
     expect((b2[0] as FakeNode).textContent).toBe(many.trimEnd());
     // normal URLs unchanged; a quote ends a bare URL
     const ser1 = (t: string) => md(t).map(ser).join("");

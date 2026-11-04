@@ -162,7 +162,11 @@ App.on("sessionCreated", tagNewSession, 13);
 function onTagsEvent(ev) {
   let d;
   try { d = JSON.parse(ev.data); } catch { return; }
-  if (tagsOn === true && d && typeof d.id === "string" && Array.isArray(d.tags)) takeTags(d.id, d.tags.filter((x) => typeof x === "string"));
+  if (!(tagsOn === true && d && typeof d.id === "string" && Array.isArray(d.tags))) return;
+  const id = d.id, tags = d.tags.filter((x) => typeof x === "string");
+  // (Stage 4.8g, D243) a list asked before this event and taken after it gets the tags again (app.js replayRows)
+  heardRows((rows) => { for (const s of rows) if (s.id === id) { if (tags.length) s.tags = [...tags]; else delete s.tags; } });
+  takeTags(id, tags);
 }
 App.onSse("tags", onTagsEvent, { stream: "both", order: 143 }); // a session's tags changed (Stage 3.8h)
 
