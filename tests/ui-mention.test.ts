@@ -107,7 +107,7 @@ describe("@ mentions in the page (source checks)", () => {
     expect(i).toBeGreaterThan(html.indexOf('<div class="composer-wrap">'));
     expect(i).toBeLessThan(html.indexOf('<form id="form"'));
     expect(html).toContain('<div id="mention" class="mention-menu" role="listbox" data-i18n-aria-label="mention.label" hidden></div>');
-    expect(html).toContain('<textarea id="text" rows="1" role="combobox" data-i18n-aria-label="composer.label" aria-autocomplete="list" aria-controls="mention" aria-expanded="false">');
+    expect(html).toContain('<textarea id="text" rows="1" enterkeyhint="enter" role="combobox" data-i18n-aria-label="composer.label" aria-autocomplete="list" aria-controls="mention" aria-expanded="false">');
   });
 
   test("app.js: the popup's keys come before Enter sends; the list from /files with ?since=; a click picks; closed on a switch; one list kept", () => {

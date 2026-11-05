@@ -313,7 +313,7 @@ function pipBuild() {
   text.id = "pip-text";
   text.rows = 1;
   text.maxLength = 100000;
-  text.setAttribute("enterkeyhint", "send");
+  text.setAttribute("enterkeyhint", "enter"); // (Stage 4.8j: the return key is a new line)
   const stop = btn("pip-stop", "circle-stop"), send = btn("pip-send", "arrow-up");
   stop.hidden = true;
   send.type = "submit";
@@ -401,7 +401,9 @@ function pipBuild() {
   file.onchange = () => { const files = [...file.files]; file.value = ""; pipAddFiles(files, false); };
   form.onsubmit = (e) => { e.preventDefault(); pipSend(); };
   text.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); pipSend(); }
+    // (Stage 4.8j, D245) as the session's composer: Enter is a new line, ⌘/Ctrl+Enter sends (with Shift too: PiP has no
+    // Steer / Queue to swap), a touch screen sends only with the button
+    if (window.PiaynLib.sendKey(e, { mac: isMac, touch: coarse.matches })) { e.preventDefault(); pipSend(); }
   });
   text.addEventListener("input", () => { pipPut("local", "piayn.pip.draft", text.value || null); pipSyncForm(); });
   // a pasted image (a screenshot) is attached; another file gets the line (any text pasted with it goes in)

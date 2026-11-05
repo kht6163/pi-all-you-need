@@ -542,7 +542,7 @@
     "composer.placeholder": "メッセージを入力",
     "composer.label": "メッセージ",
     "composer.attachments": "添付ファイル",
-    "composer.hint": "Enter で送信 · Shift+Enter で改行",
+    "composer.hint": "Ctrl+Enter(Mac は ⌘+Enter)で送信 · Enter で改行",
     "composer.busySteer": "作業中 · 送信すると次のステップに反映されます",
     "composer.busyFollowUp": "作業中 · 送信すると完了後に実行されます",
     "composer.busyInterrupt": "作業中 · 送信すると作業を止めてすぐ送ります",
@@ -2681,7 +2681,7 @@
     "theme.light": "ライト", // SHORT
     "theme.dark": "ダーク", // SHORT
     "theme.system": "システム", // SHORT
-    "settings.busyHint": "エージェントの作業中に Enter で送ったメッセージの渡し方です。入力欄の上の切り替えボタンと同じ設定です。",
+    "settings.busyHint": "エージェントの作業中に送ったメッセージの渡し方です。入力欄の上の切り替えボタンと同じ設定です。",
     "settings.restart": "サーバーを再起動",
     "settings.restart.hint": "piayn サーバーのプロセスを再起動します。サーバーのファイルを更新したあとに使います。作成中の回答はいったん中断され、新しいプロセスで続きます。このページはサーバーが戻ると再読み込みされます。ほかのタブや端末で開いているページは手動で再読み込みしてください。",
     "settings.about": "このアプリについて",

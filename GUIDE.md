@@ -1251,7 +1251,10 @@ one flush; every figure in the tooltip), and the working line shows the current 
 
 **Working state**: a "생각 중…" shimmer while the agent is busy without streaming text or a running tool (placed
 above any queued messages); a suggestion screen for an empty session; Stop shows while the agent works (in place of
-Send while the composer is empty) (Enter sends, Shift+Enter is a new line, IME composition never sends).
+Send while the composer is empty). **Send keys**: Enter (and Shift+Enter) is a new line; **⌘+Enter** on a Mac,
+**Ctrl+Enter** elsewhere sends; IME composition never sends. On a touch screen (a phone or a tablet, even with a
+hardware keyboard) no key sends: only the Send button. The PiP panel's composer works the same way. There is no
+setting for this.
 
 ### Attachments
 
@@ -1281,8 +1284,9 @@ expands. A sent message over 600 characters or 15 lines shows folded to its firs
 
 **Busy input**: while the agent works (or something is queued) a 끼어들기 / 대기열 toggle shows above the composer
 (remembered in `localStorage` `piayn-busy-mode`; default 끼어들기, the old behavior; also set in settings > general).
-Enter sends in the selected
-mode: 끼어들기 (`steer`) is placed right after the current tool round, inside the running answer; 대기열
+A message sends in the selected
+mode (⌘/Ctrl+Shift+Enter sends one the other way: queued when 끼어들기 is selected, steered when 대기열 is;
+a send that interrupts is never swapped): 끼어들기 (`steer`) is placed right after the current tool round, inside the running answer; 대기열
 (`followUp`) runs after the answer ends, one per turn, in send order. Queued bubbles are dimmed with their mode
 (끼어들기 대기 / 대기열) and an x that withdraws one; 모두 취소 withdraws all (a message already placed cannot be
 withdrawn: a soft notice says so). Withdrawn text is not put back into the composer (the bubble shows display-masked

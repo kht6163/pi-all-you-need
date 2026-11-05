@@ -3270,8 +3270,10 @@ text.onkeydown = (e) => {
   if (commandKey(e)) return;
   if (mentionKey(e)) return;
   if (historyKey(e)) return;
-  if (window.PiaynLib.sendOtherKey(e)) { e.preventDefault(); sendOther = true; e.target.form.requestSubmit(); return; } // (Stage 4.1l)
-  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); e.target.form.requestSubmit(); }
+  // (Stage 4.8j, D245) Enter is a new line; ⌘/Ctrl+Enter sends, with Shift the other way (Stage 4.1l); a touch screen
+  // sends only with the button (lib.d/send-other.js sendKey)
+  const send = window.PiaynLib.sendKey(e, { mac: isMac, touch: coarse.matches });
+  if (send) { e.preventDefault(); sendOther = send === "other"; e.target.form.requestSubmit(); }
 };
 
 // ---- @ file mentions (Stage 2.4c): typing @ in the composer suggests the open session's files (its worktree or project
@@ -3745,11 +3747,11 @@ function submitCommand({ value, full }) {
 }
 App.on("submit", submitCommand, 100);
 
-/** The next submit came from Ctrl/⌘+Enter (Stage 4.1l, D199): it sends the other of Steer and Queue (lib otherMode). */
+/** The next submit came from Ctrl/⌘+Shift+Enter (Stage 4.1l, D199; 4.8j): it sends the other of Steer and Queue (lib otherMode). */
 let sendOther = false;
 $("form").onsubmit = async (e) => {
   e.preventDefault();
-  const other = sendOther; // (taken at once: a later Enter is a plain send)
+  const other = sendOther; // (taken at once: a later send is a plain one)
   sendOther = false;
   // A "submit" handler may take the text before it goes to the model (App.first: the first to return something truthy,
   // a promise awaited here; see the hook list at the top): value is the box's text, full the same with its paste tokens

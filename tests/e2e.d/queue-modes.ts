@@ -1,11 +1,17 @@
 // Stage 3.8b (D145): the queue bar's Interrupt. Only while the agent works; chosen, it is pressed (red) and the
 // composer says so; a message sent with it stops the long answer at once and is answered; then the bar is back on the
 // remembered mode (never saved as it). An unused Interrupt goes back when the agent stops. Stage 4.1g (D195): Edit
-// takes a queued message (and its file) back into the composer. Stage 4.1l (D199): Ctrl/⌘+Enter sends the other way.
+// takes a queued message (and its file) back into the composer. Stage 4.1l (D199): Ctrl/⌘+Shift+Enter (4.8j) sends the other
+// way. Stage 4.8j (D245): Enter is a new line, Ctrl+Enter sends; on a touch screen only the button sends.
 import { expect } from "bun:test";
-import { freshSession, postFromPage, submit, tr, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, postFromPage, submit, tr, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
 
 const BTN = (mode: string) => `document.querySelector('#queue-bar [data-mode="${mode}"]')`;
+// a real Enter key press (CDP modifiers: Ctrl 2, Meta 4, Shift 8); `text` "\\r" is what a plain Enter types
+const CTRL = 2, META = 4, SHIFT = 8;
+const press = async (page: E2ECtx["page"], modifiers: number, text?: string) => {
+  for (const type of ["keyDown", "keyUp"]) await page.send("Input.dispatchKeyEvent", { type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13, modifiers, ...(type === "keyDown" && text !== undefined ? { text } : {}) });
+};
 const PRESSED = `[...document.querySelectorAll("#queue-bar .seg-btn")].filter((b) => b.getAttribute("aria-pressed") === "true").map((b) => b.dataset.mode).join()`;
 
 export default [
@@ -108,7 +114,7 @@ export default [
     },
   },
   {
-    name: "queue-modes (Stage 4.1l): while it works, Ctrl+Enter sends the other way (Steer chosen: queued), the chip stays; Enter as chosen",
+    name: "queue-modes (Stage 4.1l, 4.8j): while it works, Ctrl+Shift+Enter sends the other way (Steer chosen: queued), the chip stays; Ctrl+Enter as chosen",
     timeout: 30_000,
     async run(ctx) {
       const { page } = ctx;
@@ -116,18 +122,65 @@ export default [
       await submit(page, "STUB_LONG:3000");
       await page.until(`busy`, "working");
       await page.eval(`${BTN("steer")}.click()`);
-      const key = (text: string, ctrl: boolean) => page.eval(`(() => { const x = document.getElementById("text"); x.value = ${JSON.stringify(text)}; x.dispatchEvent(new Event("input")); x.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: ${ctrl}, bubbles: true, cancelable: true })); })()`);
+      const key = async (text: string, modifiers: number) => {
+        await page.eval(`(() => { const x = document.getElementById("text"); x.value = ${JSON.stringify(text)}; x.dispatchEvent(new Event("input")); x.focus(); })()`);
+        await press(page, modifiers);
+      };
       const Q = (text: string) => `[...document.querySelectorAll("#col .msg-user.queued")].find((n) => n.querySelector(".bubble") && n.querySelector(".bubble").textContent === ${JSON.stringify(text)})`;
-      await key("by chord", true);
+      await key("by chord", CTRL | SHIFT);
       const queued = await tr(page, "queue.metaFollowUp");
       await page.until(`${Q("by chord")} && ${Q("by chord")}.querySelector(".q-meta").textContent.includes(${JSON.stringify(queued)})`, "queued, though Steer is chosen");
       expect(await page.eval<string>(PRESSED)).toBe("steer"); // the chip stays
       await page.until(`document.getElementById("text").value === ""`, "the box emptied");
-      await key("by enter", false);
+      await key("by send", CTRL);
       const steer = await tr(page, "queue.metaSteer");
-      await page.until(`${Q("by enter")} && ${Q("by enter")}.querySelector(".q-meta").textContent.includes(${JSON.stringify(steer)})`, "Enter steers as chosen");
+      await page.until(`${Q("by send")} && ${Q("by send")}.querySelector(".q-meta").textContent.includes(${JSON.stringify(steer)})`, "Ctrl+Enter steers as chosen");
       expect(await postFromPage(page, `/api/sessions/${sid}/abort`, {})).toBe(200);
       await page.until(`!busy`, "stopped");
+      expect(page.errors).toEqual([]);
+    },
+  },
+  {
+    name: "queue-modes (Stage 4.8j): Enter is a new line and never sends, Ctrl+Enter sends (⌘+Enter does nothing off a Mac); on a touch screen only the button sends",
+    timeout: 30_000,
+    async run(ctx) {
+      const { page } = ctx;
+      await freshSession(ctx);
+      const users = `document.querySelectorAll("#col .msg-user").length`;
+      const bubble = (text: string) => `[...document.querySelectorAll("#col .msg-user .bubble")].some((n) => n.textContent === ${JSON.stringify(text)})`;
+      const answered = (text: string) => `!busy && [...document.querySelectorAll("#col .msg-assistant")].some((n) => n.textContent.includes(${JSON.stringify(text)}))`;
+      const type = (text: string) => page.send("Input.insertText", { text });
+      await page.eval(`(() => { const x = document.getElementById("text"); x.value = ""; x.dispatchEvent(new Event("input")); x.focus(); })()`);
+      await type("line one");
+      await press(page, 0, "\r"); // a real Enter: the textarea's own new line
+      await press(page, SHIFT, "\r");
+      await press(page, META); // not this platform's modifier
+      await type("line two");
+      expect(await page.eval<string>(`document.getElementById("text").value`)).toBe("line one\n\nline two");
+      expect(await page.eval<number>(users)).toBe(0);
+      await press(page, CTRL);
+      await page.until(`${bubble("line one\n\nline two")} && ${users} === 1 && document.getElementById("text").value === ""`, "Ctrl+Enter sent the lines as one message");
+      await page.until(answered("stub reply: line one"), "answered");
+      try {
+        await page.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+        await page.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
+        await page.until(`matchMedia("(pointer: coarse)").matches`, "a touch screen");
+        expect(await page.eval<string | null>(`document.getElementById("text").getAttribute("enterkeyhint")`)).toBe("enter");
+        await page.eval(`document.getElementById("text").focus()`);
+        await type("touch one");
+        await press(page, 0, "\r");
+        await press(page, CTRL); // a hardware keyboard's chord: nothing either
+        await press(page, CTRL | SHIFT);
+        await type("touch two");
+        expect(await page.eval<string>(`document.getElementById("text").value`)).toBe("touch one\ntouch two");
+        expect(await page.eval<number>(users)).toBe(1);
+        await page.eval(`document.getElementById("send").click()`);
+        await page.until(`${bubble("touch one\ntouch two")} && ${users} === 2`, "the button sent it");
+        await page.until(answered("stub reply: touch one"), "answered on touch");
+      } finally {
+        await page.send("Emulation.setTouchEmulationEnabled", { enabled: false });
+        await page.send("Emulation.clearDeviceMetricsOverride", {});
+      }
       expect(page.errors).toEqual([]);
     },
   },

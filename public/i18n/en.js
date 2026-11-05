@@ -543,7 +543,7 @@
     "composer.placeholder": "Type a message",
     "composer.label": "Message",
     "composer.attachments": "Attachments",
-    "composer.hint": "Enter to send · Shift+Enter for a new line",
+    "composer.hint": "Ctrl+Enter (⌘+Enter on a Mac) to send · Enter for a new line",
     "composer.busySteer": "Working · a message now goes into the next step",
     "composer.busyFollowUp": "Working · a message now runs when this one ends",
     "composer.busyInterrupt": "Working · a message now stops the work, then goes",
@@ -2683,7 +2683,7 @@
     "theme.light": "Light", // SHORT
     "theme.dark": "Dark", // SHORT
     "theme.system": "System", // SHORT
-    "settings.busyHint": "How a message sent with Enter while the agent works is delivered. Same setting as the toggle above the composer.",
+    "settings.busyHint": "How a message sent while the agent works is delivered. Same setting as the toggle above the composer.",
     "settings.restart": "Restart server",
     "settings.restart.hint": "Restarts the piayn server process, for example after its files were updated. An answer being written is interrupted and continues in the new process; this page reloads once it is back; reload other open pages and devices by hand.",
     "settings.about": "About",

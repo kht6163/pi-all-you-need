@@ -565,7 +565,7 @@
     "composer.placeholder": "메시지를 입력하세요",
     "composer.label": "메시지",
     "composer.attachments": "첨부 파일",
-    "composer.hint": "Enter 전송 · Shift+Enter 줄바꿈",
+    "composer.hint": "Ctrl+Enter(맥은 ⌘+Enter) 전송 · Enter 줄바꿈",
     "composer.busySteer": "작업 중 · 보내면 다음 단계에 반영돼요",
     "composer.busyFollowUp": "작업 중 · 보내면 끝난 뒤 실행돼요",
     "composer.busyInterrupt": "작업 중 · 보내면 작업을 멈추고 바로 보내요",
@@ -2705,7 +2705,7 @@
     "theme.light": "라이트", // SHORT
     "theme.dark": "다크", // SHORT
     "theme.system": "시스템", // SHORT
-    "settings.busyHint": "에이전트가 일하는 동안 Enter로 보낸 메시지를 어떻게 전달할지 정해요. 입력창 위의 전환 버튼과 같은 설정이에요.",
+    "settings.busyHint": "에이전트가 일하는 동안 보낸 메시지를 어떻게 전달할지 정해요. 입력창 위의 전환 버튼과 같은 설정이에요.",
     "settings.restart": "서버 다시 시작",
     "settings.restart.hint": "piayn 서버 프로세스를 다시 시작해요. 서버 파일을 고친 뒤에 쓰세요. 작성 중인 답변은 잠깐 끊겼다가 새 서버에서 이어지고, 이 화면은 서버가 돌아오면 다시 불러오고, 다른 탭이나 기기에서 열린 화면은 직접 새로 고치세요.",
     "settings.about": "정보",

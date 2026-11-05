@@ -543,7 +543,7 @@
     "composer.placeholder": "输入消息",
     "composer.label": "消息",
     "composer.attachments": "附件",
-    "composer.hint": "Enter 发送 · Shift+Enter 换行",
+    "composer.hint": "Ctrl+Enter（Mac 上为 ⌘+Enter）发送 · Enter 换行",
     "composer.busySteer": "运行中 · 发送后将在下一步生效",
     "composer.busyFollowUp": "运行中 · 发送后将在完成后执行",
     "composer.busyInterrupt": "运行中 · 发送后将立即停止当前任务再发送",
@@ -2682,7 +2682,7 @@
     "theme.light": "浅色", // SHORT
     "theme.dark": "深色", // SHORT
     "theme.system": "跟随系统", // SHORT
-    "settings.busyHint": "代理工作时按 Enter 发送的消息如何送达。与输入框上方的切换按钮是同一项设置。",
+    "settings.busyHint": "代理工作时发送的消息如何送达。与输入框上方的切换按钮是同一项设置。",
     "settings.restart": "重启服务器",
     "settings.restart.hint": "重启 piayn 服务器进程，例如在更新其文件之后。正在生成的回答会短暂中断，并在新进程中继续；服务器恢复后，本页面会重新加载；其他标签页或设备上打开的页面请手动刷新。",
     "settings.about": "关于",

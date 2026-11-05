@@ -201,7 +201,7 @@ describe("Stage 2.5u: global shortcuts", () => {
     expect(missingFrom(rows(UI.SHORTCUTS), rows([
       ["keys.general", [["Mod K", "keys.launcher"], ["?", "keys.help"], ["Esc", "keys.close"]]],
       ["keys.sessions", [["Alt 1 … Alt 9", "keys.jump"], ["Alt N", "keys.new"], ["Mod F", "keys.find"]]],
-      ["keys.composer", [["Enter", "keys.send"], ["Shift Enter", "keys.newline"], ["/", "keys.commands"], ["@", "keys.mention"], ["↑", "keys.history"], ["Esc Esc", "keys.stop"]]],
+      ["keys.composer", [["Mod Enter", "keys.send"], ["Enter", "keys.newline"], ["/", "keys.commands"], ["@", "keys.mention"], ["↑", "keys.history"], ["Esc Esc", "keys.stop"]]],
     ]))).toEqual([]);
     // the shape every entry keeps: [section key, [[keys, text key], ...]], one section per key
     const secs = UI.SHORTCUTS.map(([sec]: any) => sec);
