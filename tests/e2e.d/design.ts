@@ -5,6 +5,8 @@
 // width (phone 390, tablet 820, desktop 1280, fit: the board), the grip's keys move the split, Back and Close close it
 // and the header's Design pill opens it again where it was; /design-open opens it too. The probe file, made in the new
 // session's project, is removed at the end; the switch goes back to its default (off).
+// Stage 4.9g: a grip drag whose pointer capture is lost (releasePointerCapture during a CDP mouse drag) ends: no
+// dsn-dragging left, the split stored.
 import { expect } from "bun:test";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -77,6 +79,23 @@ export default [
         await page.until(`document.querySelector(".main").dataset.dsnSplit === "40"`, "the split at 40 %");
         await page.key("Home", "Home", 36);
         await page.until(`document.querySelector(".main").dataset.dsnSplit === "38"`, "the split back at 38 %");
+        // (Stage 4.9g; after pi-pocket (MIT) 71f52db6) a drag whose pointer capture is lost (the button let go outside
+        // the page, another window, the system) ends: no dsn-dragging left over the canvas, the split kept
+        const g = await page.eval<{ x: number; y: number }>(`(() => { const r = document.getElementById("design-grip").getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+        await page.eval(`(() => { window.__e2eGripIds = []; document.getElementById("design-grip").addEventListener("pointerdown", (e) => window.__e2eGripIds.push(e.pointerId)); })()`);
+        await page.send("Input.dispatchMouseEvent", { type: "mousePressed", x: g.x, y: g.y, button: "left", buttons: 1, clickCount: 1 });
+        try {
+          await page.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: g.x + 80, y: g.y, button: "left", buttons: 1 });
+          await page.until(`document.querySelector(".main").classList.contains("dsn-dragging") && document.querySelector(".main").dataset.dsnSplit !== "38" && window.__e2eGripIds.length === 1`, "a drag under way");
+          await page.eval(`document.getElementById("design-grip").releasePointerCapture(window.__e2eGripIds[0])`);
+          await page.until(`!document.querySelector(".main").classList.contains("dsn-dragging")`, "the drag ended with its capture", 3000);
+          expect(await page.eval<boolean>(`localStorage.getItem("piayn.design.split") === document.querySelector(".main").dataset.dsnSplit`)).toBe(true);
+        } finally {
+          await page.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: g.x + 80, y: g.y, button: "left", buttons: 0, clickCount: 1 });
+        }
+        await page.eval(`document.getElementById("design-grip").focus()`);
+        await page.key("Home", "Home", 36);
+        await page.until(`document.querySelector(".main").dataset.dsnSplit === "38"`, "the split back at 38 % again");
         // the pill: shown and pressed; Back closes the canvas, the pill opens it again on the same design
         await page.until(`!document.getElementById("design-btn").hidden && document.getElementById("design-btn").getAttribute("aria-pressed") === "true"`, "the pressed pill");
         await page.eval(`history.back()`);

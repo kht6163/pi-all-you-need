@@ -95,19 +95,34 @@ function dsnGripDown(e) {
   if (e.button !== 0 || mobile.matches) return;
   e.preventDefault();
   const grip = e.currentTarget, main = document.querySelector(".main");
-  grip.setPointerCapture(e.pointerId);
+  const id = e.pointerId;
+  grip.setPointerCapture(id);
   main.classList.add("dsn-dragging");
-  const move = (ev) => { const r = main.getBoundingClientRect(); dsnSetSplit(designSplitAt(ev.clientX, r.left, r.width), false); };
+  // (Stage 4.9g; after pi-pocket (MIT) 71f52db6, as PiP's drags) the drag also ends when the grip loses the capture (a
+  // button let go outside the page or in another window, the system taking the pointer), a move comes with no button
+  // held, or the window loses the focus: before, only pointerup / pointercancel ended it, and dsn-dragging (no pointer
+  // events on the canvas) stayed, the split following the mouse with no button down. Another pointer is not this drag.
+  let done = false;
+  const move = (ev) => {
+    if (ev.pointerId !== id) return;
+    if (ev.buttons === 0) { up(); return; }
+    const r = main.getBoundingClientRect();
+    dsnSetSplit(designSplitAt(ev.clientX, r.left, r.width), false);
+  };
+  const end = (ev) => { if (ev.pointerId === id) up(); };
   const up = () => {
+    if (done) return;
+    done = true;
     grip.removeEventListener("pointermove", move);
-    grip.removeEventListener("pointerup", up);
-    grip.removeEventListener("pointercancel", up);
+    for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) grip.removeEventListener(type, end);
+    removeEventListener("blur", up);
+    if (grip.hasPointerCapture(id)) grip.releasePointerCapture(id);
     main.classList.remove("dsn-dragging");
     dsnSetSplit(dsnSplitNow, true);
   };
   grip.addEventListener("pointermove", move);
-  grip.addEventListener("pointerup", up);
-  grip.addEventListener("pointercancel", up);
+  for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) grip.addEventListener(type, end);
+  addEventListener("blur", up);
 }
 
 /**
