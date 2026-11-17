@@ -591,15 +591,15 @@ describe("rendered on a fake DOM", () => {
     const names = ["pipImagesOnly", "pipImagesOnlyText", "pipAddFiles", "pipAttsTick", "pipAttsRender", "pipAttsClear", "pipAttMeta", "pipAttChip", "pipSend"];
     const timers: (() => void)[] = [];
     let model: any = { id: "77", vision: false };
-    const g = new Function("el", "icon", "t", "pipDom", "pipImageFiles", "PIP_MAX_IMAGES", "enqueueUpload", "uploadUrl", "requestErrorText", "attMeta", "RETRYABLE", "pasteName", "api", "lines", "setInterval", "clearInterval", "mobile", "modelInfo",
+    const g = new Function("el", "icon", "t", "pipDom", "pipImageFiles", "PIP_MAX_IMAGES", "enqueueUpload", "uploadUrl", "requestErrorText", "attMeta", "RETRYABLE", "pasteName", "api", "lines", "setInterval", "clearInterval", "mobile", "modelInfo", "window",
       `"use strict";
-let pipAtts = [], pipAttsTimer = 0, pipErr = null, pipSending = false, attKey = 0, busyMode = "steer";
-const uploadMax = 100, pipNow = { id: "77" }, uuid = () => "u", pipBuild = () => pipDom, pipCompactCmd = () => null, pipCompact = async () => null, pipConnect = async () => {}, pipSyncForm = () => {}, pipPut = () => {}, pipModelNow = () => modelInfo();
+let pipAtts = [], pipAttsTimer = 0, pipErr = null, pipSending = false, pipBoxGoing = false, attKey = 0, busyMode = "steer";
+const uploadMax = 100, pipStore = () => null, pipNow = { id: "77" }, uuid = () => "u", pipBuild = () => pipDom, pipCompactCmd = () => null, pipCompact = async () => null, pipConnect = async () => {}, pipSyncForm = () => {}, pipPut = () => {}, pipModelNow = () => modelInfo();
 function pipSetErr(fn, kind) { pipErr = fn; if (fn) lines.push((kind || "error") + ":" + fn()); }
 ${names.map((n) => `${fnBody(frag, n)}\n}\n`).join("")}return { ${names.join(", ")}, atts: () => pipAtts, timer: () => pipAttsTimer };`)(
       el, icon, t, pipDom, UI.pipImageFiles, UI.PIP_MAX_IMAGES, (sid: string, a: any) => queued.push([sid, a]), UI.uploadUrl, (code: string) => `E:${code}`,
       (a: any) => (a.status === "done" ? `${a.size} B` : a.status), UI.RETRYABLE, (_n: string, type: string) => `paste.${type.split("/")[1]}`,
-      async (url: string, o: any) => { posts.push([url, JSON.parse(o.body)]); return answer; }, lines, (fn: () => void) => { timers.push(fn); return timers.length; }, () => {}, { matches: true }, () => model);
+      async (url: string, o: any) => { posts.push([url, JSON.parse(o.body)]); return answer; }, lines, (fn: () => void) => { timers.push(fn); return timers.length; }, () => {}, { matches: true }, () => model, { PiaynLib: UI });
     const file = (name: string, type: string, size = 10) => ({ name, type, size });
     // a text file: the line; five images: four chips queued, the line says four at most
     await g.pipAddFiles([file("a.txt", "text/plain")], false);

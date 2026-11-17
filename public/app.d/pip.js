@@ -42,6 +42,8 @@ let pipConn = ""; // "" or "reconnecting" (the stream is down)
 let pipErr = null; // the panel's error line: a function giving its text, or null
 let pipErrKind = ""; // "" (an error) or "info" (a compaction's outcome: not an alert)
 let pipSeq = 0, pipSending = false, pipRemadeAt = 0;
+// (Stage 4.9d, D248) the box's own words on their way (not "/pip <text>"): the box holds still until the send ended
+let pipBoxGoing = false;
 // the images attached to PiP's next message (Stage 3.5f; this tab's memory only), each app.js upload()'s entry:
 // { key, sid, file, uploadName, display, size, status: reading | uploading | done | error, progress, name, image, code, detail, xhr, removed, li, meta }
 let pipAtts = [];
@@ -405,7 +407,7 @@ function pipBuild() {
     // Steer / Queue to swap), a touch screen sends only with the button
     if (window.PiaynLib.sendKey(e, { mac: isMac, touch: coarse.matches })) { e.preventDefault(); pipSend(); }
   });
-  text.addEventListener("input", () => { pipPut("local", "piayn.pip.draft", text.value || null); pipSyncForm(); });
+  text.addEventListener("input", () => { pipPut("local", "piayn.pip.draft", text.value || null); pipSyncForm(); if (pipNow.id) window.PiaynLib.sendIdDrop(pipStore("local"), pipNow.id); }); // (Stage 4.9d: edited words end a kept request id)
   // a pasted image (a screenshot) is attached; another file gets the line (any text pasted with it goes in)
   text.addEventListener("paste", (e) => { const files = [...((e.clipboardData && e.clipboardData.files) || [])]; if (!files.length) return; if (pipImageFiles(files).images.length && ![...(e.clipboardData.types || [])].includes("text/plain")) e.preventDefault(); pipAddFiles(files, true); });
   log.addEventListener("click", (e) => {
@@ -731,6 +733,10 @@ function pipSyncForm() {
   const busy = !!(pipLast && (pipLast.busy || pipLast.compacting));
   pipDom.stop.hidden = !busy;
   pipDom.send.disabled = pipSending || (!pipDom.text.value.trim() && !pipAtts.some((a) => a.status === "done"));
+  // (Stage 4.9d, D248; after pi-pocket (MIT) 923676c8) a send of the box's own words: read-only until it ended, as the
+  // composer's (4.6b), so words typed meanwhile are not wiped by the send's end
+  if (pipDom.text.readOnly !== pipBoxGoing) pipDom.text.readOnly = pipBoxGoing;
+  pipDom.form.toggleAttribute("data-sending", pipBoxGoing);
 }
 /** Draws the open panel from the last state (the rows reconciled by key: an opened report stays open). */
 function pipRender() {
@@ -1211,26 +1217,34 @@ async function pipSend(textIn) {
   if (!pipNow.id) await pipConnect();
   if (!pipNow.id) return false;
   pipSending = true;
+  pipBoxGoing = textIn === undefined;
   pipSetErr(null);
   pipSyncForm();
   try {
     if (cmd) { const err = await pipCompact(cmd.focus); if (err) throw err; }
     else {
-      const body = { text: value, requestId: uuid(), whenBusy: busyMode };
+      const sid = pipNow.id;
+      const body = { text: value, whenBusy: busyMode };
       if (done.length) body.attachments = done.map((a) => ({ name: a.name, display: a.display }));
+      // (Stage 4.9d, D248) one request id per message until it is known taken (lib.d/send-id.js), as the composer's
+      body.requestId = window.PiaynLib.sendIdFor(pipStore("local"), sid, window.PiaynLib.sendFingerprint(["pip", body.text, body.attachments || [], body.whenBusy]), uuid);
       const res = await api(`/api/sessions/${pipNow.id}/messages`, { method: "POST", body: JSON.stringify(body) });
+      window.PiaynLib.sendIdDrop(pipStore("local"), sid, body.requestId);
       // exactly the sent ones leave (one added meanwhile stays); PiP's model that sees none: the line says so (as the
       // composer's: only then; one that sees images skips one past its own limit or one it could not prepare)
       if (done.length) { pipAtts = pipAtts.filter((a) => !done.includes(a)); pipAttsTick(); }
       const info = pipModelNow();
       if (res && res.images && res.images.skipped > 0 && info && info.vision === false) pipSetErr(() => t("pip.imagesSkipped"), "info");
     }
-    if (textIn === undefined || d.text.value.trim() === value) { d.text.value = ""; pipPut("local", "piayn.pip.draft", null); }
+    // the sent words leave the box (only they: a session's #id that "Ask PiP about this" added meanwhile stays)
+    const now = d.text.value.trim();
+    if (now === value) { d.text.value = ""; pipPut("local", "piayn.pip.draft", null); }
+    else if (textIn === undefined && now.startsWith(value)) { d.text.value = now.slice(value.length).trimStart(); pipPut("local", "piayn.pip.draft", d.text.value || null); }
     return true;
   } catch (err) {
     if (err.message !== "unauthorized" || err.code) pipSetErr(() => requestErrorText(err.code, err.message, err.params));
     return false;
-  } finally { pipSending = false; pipSyncForm(); }
+  } finally { pipSending = false; pipBoxGoing = false; pipSyncForm(); }
 }
 /** Stop: PiP's run ends (its queued messages withdrawn, as the main Stop), and a compaction still summarizing with it. */
 async function pipStop() {

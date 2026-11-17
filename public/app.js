@@ -196,6 +196,9 @@ let vision = true, meVision = true, uploadMax = 10 * 1024 * 1024, attKey = 0, up
 const drafts = new Map(); // session id -> [{ key, sid, file, uploadName, display, size, status: reading|uploading|done|error, progress, name, image, code, detail, xhr }]
 const draft = () => (current && drafts.get(current)) || [];
 let sendHold = null; // (Stage 4.6b) a message on its way: { sid, going: the keys of its files }; that session's box holds still
+// (Stage 4.9d, D248) what putInComposer was given for the session of a message on its way: put once that send ended, in
+// order ([{ sid, put }]), so the sent words leave the box first and are never joined to what is put there
+const putsWaiting = [];
 // The composer text is per session too (like the attachment chips): switching sessions parks the typed text with the
 // session it was typed in, so it is never sent to another session without its files. Text typed with no session open
 // moves into the session that opens next (the one the first attachment or message creates).
@@ -3266,6 +3269,8 @@ function notice(msg, kind, action) {
 App.on("relocalize", () => { if (noticeMsg) notice(noticeMsg, noticeKind, noticeAction); }, 270); // shown once: re-rendered from its text function
 // (browsing ends before the popups are updated: a recalled "/name" being edited offers commands again)
 text.addEventListener("input", () => { autosize(); syncComposer(); browsing = null; updateMention(); scheduleDraft(); });
+// (Stage 4.9d, D248) words edited: a request id kept for a send whose answer was lost ends (lib.d sendIdDrop)
+text.addEventListener("input", () => { if (current) window.PiaynLib.sendIdDrop(store(), current); });
 text.onkeydown = (e) => {
   if (commandKey(e)) return;
   if (mentionKey(e)) return;
@@ -3788,9 +3793,14 @@ $("form").onsubmit = async (e) => {
     const sid = current || await ensureSession(rawTitle(full.slice(0, 80)));
     sendHold.sid = sid;
     syncComposer();
-    const body = { text: full, requestId: uuid(), whenBusy: other ? window.PiaynLib.otherMode(sendMode()) : sendMode() };
+    const body = { text: full, whenBusy: other ? window.PiaynLib.otherMode(sendMode()) : sendMode() };
     if (done.length) body.attachments = done.map((a) => ({ name: a.name, display: a.display }));
+    // (Stage 4.9d, D248) one request id per message until it is known taken: the same message sent again after a lost
+    // answer goes with the same id, which the server admits once (agent.ts sendMessage's submissionByRequest)
+    const fp = window.PiaynLib.sendFingerprint(["messages", body.text, body.attachments || [], body.whenBusy]);
+    body.requestId = window.PiaynLib.sendIdFor(store(), sid, fp, uuid);
     const res = await api(`/api/sessions/${sid}/messages`, { method: "POST", body: JSON.stringify(body) });
+    window.PiaynLib.sendIdDrop(store(), sid, body.requestId); // taken (a refusal or no answer keeps it: see lib.d/send-id.js)
     if (body.whenBusy === "interrupt") setInterrupt(false); // one use (Stage 3.8b)
     if (text.value === value) { text.value = ""; autosize(); browsing = null; } // clear only after the server accepted it
     else if (texts.get(sid) === value) texts.delete(sid); // switched away meanwhile: the parked copy was sent, drop it
@@ -3824,6 +3834,8 @@ $("form").onsubmit = async (e) => {
     sending = false;
     sendHold = null;
     syncComposer();
+    // (Stage 4.9d) what was put into its box meanwhile goes in now: after the sent words left it, or above the kept ones
+    for (const w of putsWaiting.splice(0)) putInComposer(w.sid, w.put);
   }
   refreshSessions().catch(() => {});
 };
@@ -3958,7 +3970,12 @@ function chipFor(a) {
  * once, at most MAX_ATTACH. A history recall showing in the box gives way to the typed draft first. Another session
  * than the open one: its parked text and stored draft get the words.
  */
-function putInComposer(sid, { text: words = "", attachments = [] } = {}) {
+function putInComposer(sid, put = {}) {
+  // (Stage 4.9d, D248; after pi-pocket (MIT) a6053e8c / c86c6378) a message of that session on its way: the box holds
+  // still (4.6b) and the send clears it only when it still holds the sent words, so what comes now waits for that send
+  // (the form's submit puts it, in order, once the send ended)
+  if (sendHold && sendHold.sid === sid) { putsWaiting.push({ sid, put }); return; }
+  let { text: words = "", attachments = [] } = put || {};
   const x = { phase: "put", sid, text: String(words || "") };
   App.emit("composeText", x); // (Stage 4.1h: a quote reply's passage back into its strip)
   words = String(x.text || "");

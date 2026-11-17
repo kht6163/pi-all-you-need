@@ -41,7 +41,7 @@ describe("the fragment (app.d/quote-reply.js) and its seams", () => {
   const app = appSource();
   test("the new hook composeText: send (the form's submit, before the body is made; x.sent after the server took it) and put (putInComposer)", () => {
     expect(app).toContain('const cx = { phase: "send", sid: current, text: expandPastes(value, pastesOf(current)), sent: [] };');
-    expect(app.indexOf('App.emit("composeText", cx);')).toBeLessThan(app.indexOf("const body = { text: full, requestId: uuid(), whenBusy: other ? window.PiaynLib.otherMode(sendMode()) : sendMode() };"));
+    expect(app.indexOf('App.emit("composeText", cx);')).toBeLessThan(app.indexOf("const body = { text: full, whenBusy: other ? window.PiaynLib.otherMode(sendMode()) : sendMode() };"));
     expect(app).toContain("for (const f of cx.sent) f(sid);");
     expect(fnBody(app, "putInComposer")).toContain('App.emit("composeText", x);');
     expect(hooks(app, "composeText").map((h) => [h.order, h.fn])).toEqual([[19, "qrCompose"]]);
