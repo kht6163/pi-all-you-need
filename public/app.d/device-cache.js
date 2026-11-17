@@ -35,18 +35,26 @@ function dcCtx() {
 function dcIdle(f) { if (typeof requestIdleCallback === "function") requestIdleCallback(() => f(), { timeout: 3000 }); else setTimeout(f, 200); }
 function dcIdb() { try { return typeof indexedDB === "undefined" ? null : indexedDB; } catch { return null; } }
 // IndexedDB, as pi-pocket's session-cache.js: every call may fail (a private window, storage full or refused), which
-// counts as nothing kept.
+// counts as nothing kept. (Stage 4.9e; after pi-pocket (MIT) 567aeaa3) So does an open that has not answered in
+// DC_OPEN_MS: some browsers never answer (old WebKit, storage being deleted), and a session whose stream named a kept
+// cursor waited for the device's state for good (dcTake), its log empty. One that answers later is closed unused, and
+// the next call opens it again.
+const DC_OPEN_MS = 1000;
 function dcOpen() {
   dcOpening ??= new Promise((resolve, reject) => {
     const req = dcIdb().open(DC_DB, 1);
+    let late = false;
+    const timer = setTimeout(() => { late = true; reject(new Error("the session cache did not open")); }, DC_OPEN_MS);
     req.onupgradeneeded = () => { req.result.createObjectStore("views"); req.result.createObjectStore("info"); };
     req.onsuccess = () => {
+      clearTimeout(timer);
       const db = req.result;
+      if (late) { db.close(); return; } // (given up on: nothing uses it)
       db.onversionchange = () => { db.close(); dcOpening = null; }; // another tab deletes it: let go
       resolve(db);
     };
-    req.onerror = () => reject(req.error);
-    req.onblocked = () => reject(new Error("the session cache is open in an older tab"));
+    req.onerror = () => { clearTimeout(timer); reject(req.error); };
+    req.onblocked = () => { clearTimeout(timer); reject(new Error("the session cache is open in an older tab")); };
   }).catch((e) => { dcOpening = null; throw e; });
   return dcOpening;
 }

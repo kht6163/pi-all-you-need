@@ -10,6 +10,10 @@
 // pushes come as deltas (dcPushed), merged into the stream's last state, and the log ends with the server's full state.
 // Stage 4.8c (D239): the stream is held with holdRequests (tests/helpers/browser.ts): paused for sure before the page is
 // judged, let go by its id (a bare Fetch.disable can leave a request Chrome has not paused yet hung for good).
+// Stage 4.9e: an IndexedDB open that never answers (every open of a reloaded document stubbed to a request that never
+// fires) counts as nothing kept after app.d/device-cache.js DC_OPEN_MS: the stream that named the kept cursor opens
+// again without it and the server's state shows (before, the log stayed empty for good). The stub is taken away and
+// the page reloaded at the end of that step.
 import { expect } from "bun:test";
 import { holdRequests, type Page } from "../helpers/browser.ts";
 import { freshSession, submit, type E2EStep } from "../helpers/e2e.ts";
@@ -77,6 +81,38 @@ export default [
       expect(await page.eval<number>(`dcPushed`)).toBeGreaterThan(before + 2);
       expect(await page.eval<boolean>(`fetch("/api/sessions/${sid}/state").then((r) => r.json()).then((st) => JSON.stringify(st.items) === JSON.stringify(lastState.items) && !("delta" in lastState) && typeof lastState.rev === "string" && !dcNoHave.has(current))`)).toBe(true);
       expect(await page.eval<number>(`[...document.querySelectorAll("#col .msg-assistant")].length`)).toBe(2);
+      expect(page.errors).toEqual([]);
+    },
+  },
+  {
+    name: "device-cache (Stage 4.9e): a database open that never answers counts as nothing kept: the session shows the server's state",
+    timeout: 30_000,
+    async run(ctx) {
+      const { page } = ctx;
+      const sid = await page.eval<string>(`current`);
+      await page.eval(`dcFlushAll()`);
+      await settles(page, kept(sid), "stored on the device");
+      await page.until(`dcIndexRead().get(${JSON.stringify(sid)}) === dcMem.get(${JSON.stringify(sid)}).state.cursor`, "its cursor in the index");
+      // (after pi-pocket (MIT) 567aeaa3) some browsers never answer an IndexedDB open (old WebKit, storage being deleted):
+      // here every open of the next document returns a request that never fires. The stream names the kept cursor, its
+      // first state is only what is new and waits for the device's state, which never came: the log stayed empty
+      const { identifier } = (await page.send("Page.addScriptToEvaluateOnNewDocument", { source: `indexedDB.open = function () { window.__e2eIdbOpens = (window.__e2eIdbOpens || 0) + 1; return {}; };` })) as { identifier: string };
+      try {
+        await page.eval(`window.__e2eDcStale = true`);
+        await page.send("Page.reload", {});
+        await page.until(`!window.__e2eDcStale && document.readyState === "complete" && current === ${JSON.stringify(sid)} && window.__e2eIdbOpens > 0`, "the page again, the open asked");
+        await page.until(`lastState && document.getElementById("log").dataset.cached === undefined && document.querySelectorAll("#col .msg-assistant").length === 2`, "the server's state, without the device", 10_000).catch(async (e) => {
+          const had = await page.eval<string>(`JSON.stringify({ lastState: !!lastState, answers: document.querySelectorAll("#col .msg-assistant").length, noHave: [...dcNoHave], resumed: dcResumed, url: events && events.url })`).catch((x) => `unknown: ${x}`);
+          throw new Error(`${e.message}; the page had ${had}`);
+        });
+      } finally {
+        await page.send("Page.removeScriptToEvaluateOnNewDocument", { identifier });
+      }
+      // the device as usual again (the next step reads it)
+      await page.eval(`window.__e2eDcStale = true`);
+      await page.send("Page.reload", {});
+      await page.until(`!window.__e2eDcStale && document.readyState === "complete" && current === ${JSON.stringify(sid)} && lastState && !window.__e2eIdbOpens`, "the page with its own IndexedDB");
+      await settles(page, kept(sid), "kept on the device");
       expect(page.errors).toEqual([]);
     },
   },
