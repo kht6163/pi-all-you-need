@@ -42,7 +42,9 @@ describe("buildRegistry", () => {
     expect(ids).not.toContain("radius");
     expect(ids).toContain("anthropic");
     expect(ids).toContain("azure");
-    expect(ids.length).toBe(40);
+    // not an exact count: each Pi release may add built-in providers (1.5.1: qwen-token-plan-individual-cn)
+    expect(ids.length).toBeGreaterThanOrEqual(40);
+    expect(new Set(ids).size).toBe(ids.length);
     expect(m.getModels().length).toBeGreaterThan(1000);
   });
 

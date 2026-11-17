@@ -222,7 +222,8 @@ export function createPipCompaction(deps: PipCompactionDeps) {
             { role: "system", content: SUMMARY_SYSTEM, timestamp: at },
             { role: "user", content: [{ type: "text", text: summaryPrompt(summarySource(compaction.messages ?? [], deps.ownTools), compaction.instructions) }], timestamp: at },
           ],
-        }, { maxTokens, cacheRetention: "none", ...(signal ? { signal } : {}), ...(typeof sessionId === "string" ? { sessionId } : {}) });
+        // (Stage 4.9a) disableContinuation: a side request stays out of the session's Anthropic thread (Pi 1.5.1)
+        }, { maxTokens, cacheRetention: "none", disableContinuation: true, ...(signal ? { signal } : {}), ...(typeof sessionId === "string" ? { sessionId } : {}) });
       } catch (e: any) {
         throw new Error(`PiP's summary failed: ${String(e?.message ?? e)}`);
       }

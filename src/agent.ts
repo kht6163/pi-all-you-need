@@ -767,7 +767,9 @@ export async function openAgent(opts: AgentOptions) {
     let reply: any;
     try {
       reply = await (models as any).completeSimple(model, { messages: [{ role: "user", content: [{ type: "text", text: titleRequest(first.text, first.answer) }], timestamp: Date.now() }] },
-        { maxTokens: Math.min(TITLE_MAX_TOKENS, Number(model.maxTokens) || TITLE_MAX_TOKENS), cacheRetention: "none", signal: ac.signal, ...(typeof sessionId === "string" ? { sessionId } : {}) });
+        // (Stage 4.9a) disableContinuation: Pi 1.5.1 continues Anthropic conversations as threads under this session; a
+        // side request that joined it would reset it (after pi-pocket (MIT) 0.28.2 e8d2b314, its cache warms)
+        { maxTokens: Math.min(TITLE_MAX_TOKENS, Number(model.maxTokens) || TITLE_MAX_TOKENS), cacheRetention: "none", disableContinuation: true, signal: ac.signal, ...(typeof sessionId === "string" ? { sessionId } : {}) });
     } finally { clearTimeout(timer); titleAborts.delete(ac); }
     if (titlesClosing) return;
     // only a reply that ended by itself: one cut off at the token limit is a model that went on, not a title

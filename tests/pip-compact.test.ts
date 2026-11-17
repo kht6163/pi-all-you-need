@@ -150,7 +150,8 @@ describe("the hook (fake api)", () => {
     expect(String(calls[0].ctx.messages[0].content).startsWith("You write the notes PiP")).toBe(true);
     expect(calls[0].ctx.messages[1].content[0].text).toContain("[Message to PiP]: hi");
     expect(calls[0].ctx.messages[1].content[0].text).toContain("keep this in mind: focus here");
-    expect(calls[0].opts).toMatchObject({ maxTokens: 4000, cacheRetention: "none", sessionId: "sid-1" });
+    // (Stage 4.9a) a side request with the conversation's provider session stays out of its Anthropic thread (Pi 1.5.1)
+    expect(calls[0].opts).toMatchObject({ maxTokens: 4000, cacheRetention: "none", sessionId: "sid-1", disableContinuation: true });
     expect(counted.map((x) => x[0])).toEqual(["1:1", "1:1"]);
     expect(models["p/m"]).toMatchObject({ input: 3, output: 1 }); // the memo's reuse is not counted again
     expect(pc.last()).toBeUndefined();

@@ -308,6 +308,9 @@ export class CacheKeeper {
       ...rest,
       maxTokens: 1,
       maxRetries: 0,
+      // (Stage 4.9a, after pi-pocket (MIT) 0.28.2 e8d2b314) Pi 1.5.1 continues Anthropic conversations as message
+      // threads: a refresh that joined the thread would reset it, so the next real request would start a new one
+      disableContinuation: true,
       signal: abort.signal,
       onPayload: async (payload: unknown, m: any) => {
         abort.signal.throwIfAborted();

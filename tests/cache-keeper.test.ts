@@ -183,6 +183,8 @@ describe("the keeper (fake clock, fake model)", () => {
     expect(s.fm.warms().length).toBe(1);
     const w = s.fm.warms()[0]!;
     expect([w.options.maxTokens, w.options.maxRetries, w.options.sessionId, w.options.signal instanceof AbortSignal]).toEqual([1, 0, "sess-1", true]);
+    // (Stage 4.9a) Pi 1.5.1 continues Anthropic conversations as threads: a warm stays out of the thread
+    expect([s.fm.calls[0]!.options?.disableContinuation, w.options.disableContinuation]).toEqual([undefined, true]);
     expect(payloadHash(w.payload)).toBe(payloadHash(s.fm.calls[0]!.payload)); // only max_tokens differs
     expect(s.recorded).toEqual([["7", 100_001]]);
     await s.clock.advance(270_000);

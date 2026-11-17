@@ -11,7 +11,7 @@
  * (absent: the window starts the transcript). VIEW_WINDOW sizes it: summarize (src/agent.ts) shows its newest MAX_ITEMS
  * items and GET /history pages the rest.
  */
-import type { Context } from "@earendil-works/chord";
+import type { Context } from "@earendil-works/chord/context";
 
 /** A followed value: the newest revision, listeners for its changes, and the watch's stop. */
 export type Followed<T> = { readonly value: T; subscribe(fn: () => void): () => void; dispose(): void };
