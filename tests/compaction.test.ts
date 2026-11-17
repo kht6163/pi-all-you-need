@@ -7,8 +7,8 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DEFAULT_COMPACTION_POLICY } from "@earendil-works/pi-durable";
-import { usageSummary } from "../src/agent.ts";
-import { COMPACTION_FILE, compactionPolicyFor, compactionReader, compactionSettings } from "../src/compaction.ts";
+import { context as ctx, openAgent, usageSummary } from "../src/agent.ts";
+import { COMPACTION_FILE, compactionPolicyFor, compactionReader, compactionSettings, RESERVE_LIMIT, reservingReader, summaryReserve } from "../src/compaction.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, type Client } from "./helpers/http.ts";
 import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
@@ -82,6 +82,45 @@ describe("compactionReader", () => {
     const compaction = () => ({ reserveTokens: 50_000, backgroundTokens: 100_000, modelOverrides: { "a/big": { reserveTokens: 400_000 } } });
     expect(usageSummary(value, { contextWindow, compaction })).toMatchObject({ contextWindow: 1_000_000, compactAt: 600_000, compactBackgroundAt: 500_000 });
     expect(usageSummary(value, { contextWindow, compaction: () => ({ enabled: false }) })).toMatchObject({ compactAt: 0, compactBackgroundAt: 0 });
+  });
+});
+
+// (Stage 4.9b, D247; after pi-pocket (MIT) 0.28.1 #307 a58fde47) pi-durable writes a summary in at most 0.8 x
+// reserveTokens, thinking included: its default 16384 left 13107, too little for a long session's summary
+describe("each model's room for its summary (no reserveTokens set)", () => {
+  test("summaryReserve: its whole output up to 32768 and a quarter of its window, never below pi-durable's default", () => {
+    const r = (maxTokens: number, contextWindow: number) => summaryReserve({ provider: "p", id: "m", maxTokens, contextWindow });
+    expect(RESERVE_LIMIT).toBe(32_768);
+    expect([r(8_000, 200_000), r(16_000, 128_000), r(64_000, 1_000_000), r(128_000, 200_000), r(64_000, 100_000), r(0, 1_000_000), r(0, 0), r(4_000, 8_000)])
+      .toEqual([D.reserveTokens, 20_000, 32_768, 32_768, 25_000, 32_768, D.reserveTokens, D.reserveTokens]);
+  });
+
+  test("reservingReader: every model gets its reserve; the owner's general or model value wins", () => {
+    const models = [{ provider: "a", id: "big", maxTokens: 64_000, contextWindow: 1_000_000 }, { provider: "b", id: "small", maxTokens: 8_000, contextWindow: 32_000 }, { provider: "c", id: "own", maxTokens: 64_000, contextWindow: 1_000_000 }];
+    let file: any = { keepRecentTokens: 1000, modelOverrides: { "c/own": { reserveTokens: 40_000 }, "a/big": { enabled: false } } };
+    const read = reservingReader(() => file, () => models);
+    const s = read();
+    expect(s).toEqual({ keepRecentTokens: 1000, modelOverrides: { "a/big": { enabled: false, reserveTokens: 32_768 }, "b/small": { reserveTokens: D.reserveTokens }, "c/own": { reserveTokens: 40_000 } } });
+    expect(file.modelOverrides["a/big"]).toEqual({ enabled: false }); // the reader's value is not changed
+    expect(compactionPolicyFor(s, { provider: "a", modelId: "big" })).toMatchObject({ reserveTokens: 32_768, keepRecentTokens: 1000, enabled: false });
+    file = { reserveTokens: 20_000 };
+    expect(read()).toEqual({ reserveTokens: 20_000 });
+  });
+
+  test("openAgent: the settings pi-durable and the meter read have each known model's reserve", async () => {
+    const dir = join(tmp, "agent");
+    mkdirSync(dir, { recursive: true });
+    const agent = await openAgent({ stub: true, dbPath: join(dir, "a.sqlite"), workspace: dir, shellPath: "/bin/sh", modelId: "x", log: () => {}, compaction: () => ({}) });
+    try {
+      const o: Record<string, any> = agent.compaction().modelOverrides ?? {};
+      expect(o["piayn-stub/stub"]).toEqual({ reserveTokens: D.reserveTokens }); // 8000 out: the default
+      expect(Object.values(o).some((v) => v.reserveTokens === RESERVE_LIMIT)).toBe(true); // a model with a large output
+      const value = { docs: { "pi.agent": { model: { provider: "a", modelId: "big" } } } };
+      expect(usageSummary(value, { contextWindow: () => 1_000_000, compaction: reservingReader(() => ({}), () => [{ provider: "a", id: "big", maxTokens: 64_000, contextWindow: 1_000_000 }]) })).toMatchObject({ compactAt: 1_000_000 - RESERVE_LIMIT });
+    } finally {
+      await agent.harness.close(ctx).catch(() => {});
+      await agent.codemode.close().catch(() => {});
+    }
   });
 });
 

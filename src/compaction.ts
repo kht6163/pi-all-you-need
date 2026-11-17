@@ -9,6 +9,8 @@
  * Every field is optional; one left out keeps pi-durable's default (DEFAULT_COMPACTION_POLICY), and a model of
  * `modelOverrides` (keyed by the exact "provider/modelId") takes the general value for each field it leaves out, so a
  * model with a large window can compact at its own point. piayn reads no Pi settings file (its data is its own).
+ * (Stage 4.9b, D247) With no general reserveTokens, each model's own default is room for its summary (summaryReserve,
+ * reservingReader), not pi-durable's 16384.
  *
  * Read afresh when the file changes (its mtime and size, checked at each use: pi-durable reads its settings at each
  * generation and compaction, agent.ts openAgent). A value that is not valid is left out on its own, with one log line
@@ -93,4 +95,51 @@ export function compactionPolicyFor(settings: CompactionSettings | undefined, re
   const { modelOverrides, ...general } = settings ?? {};
   const own = ref ? modelOverrides?.[`${ref.provider}/${ref.modelId}`] : undefined;
   return { ...DEFAULT_COMPACTION_POLICY, ...general, ...own };
+}
+
+/** What summaryReserve reads of a model (pi-ai's Model). */
+export type ReserveModel = { readonly provider: string; readonly id: string; readonly contextWindow?: number; readonly maxTokens?: number };
+
+/**
+ * (Stage 4.9b, D247) The most free context kept by default: pi-durable's summary budget is then 26214 tokens, room for a
+ * long session's summary without compacting much earlier than before (after pi-pocket (MIT) 0.28.1 #307 a58fde47).
+ */
+export const RESERVE_LIMIT = 32_768;
+
+/**
+ * The free context kept for a model when compaction.json gives no general reserveTokens (Stage 4.9b, D247; after
+ * pi-pocket (MIT) 0.28.1 a58fde47). pi-durable writes a summary in at most 0.8 x reserveTokens, thinking included; its
+ * default 16384 gives 13107, and a long session's summary grows past that (each folds in the one before): it stops at
+ * "length", the compaction fails, and every run after fails too. This keeps room for all the output the model can
+ * write, up to RESERVE_LIMIT and a quarter of its context window, and never less than pi-durable's default.
+ */
+export function summaryReserve(model: ReserveModel): number {
+  const fallback = DEFAULT_COMPACTION_POLICY.reserveTokens;
+  const max = Number(model.maxTokens), win = Number(model.contextWindow);
+  const output = max > 0 ? Math.ceil(max / 0.8) : RESERVE_LIMIT;
+  const quarter = win > 0 ? Math.floor(win / 4) : fallback;
+  return Math.max(fallback, Math.min(output, RESERVE_LIMIT, quarter));
+}
+
+/**
+ * `read` (compactionReader) with each of `models` given its summaryReserve in modelOverrides, unless the owner set a
+ * general reserveTokens (then as it is) or one for that model (it keeps it). pi-durable resolves a model's policy from
+ * its modelOverrides entry and does not say which model it asks for, so every known model gets one (about 1600: well
+ * under a millisecond at each read). The reader's value is not changed.
+ */
+export function reservingReader(read: () => CompactionSettings, models: () => Iterable<ReserveModel>): () => CompactionSettings {
+  return () => {
+    const raw = read();
+    if (raw.reserveTokens !== undefined) return raw;
+    let list: ReserveModel[];
+    try { list = [...models()]; } catch { list = []; }
+    const modelOverrides: Record<string, Partial<CompactionPolicy>> = { ...raw.modelOverrides };
+    for (const m of list) {
+      if (typeof m?.provider !== "string" || typeof m.id !== "string") continue;
+      const key = `${m.provider}/${m.id}`;
+      const own = modelOverrides[key];
+      if (own?.reserveTokens === undefined) modelOverrides[key] = { ...own, reserveTokens: summaryReserve(m) };
+    }
+    return Object.keys(modelOverrides).length ? { ...raw, modelOverrides } : raw;
+  };
 }

@@ -62,9 +62,10 @@ const tools = (st: any) => (st.items ?? []).filter((x: any) => x.type === "tool"
 const answers = (st: any) => (st.items ?? []).filter((x: any) => x.type === "assistant").map((x: any) => String(x.text));
 /** One PiP tool call (STUB_TOOL) and its card once done (the run idle). */
 async function call(name: string, args: unknown, cl: Client = c, id = pip) {
-  const before = tools(await state(id, cl)).length;
+  // the newest tool item's id, not the count: the state holds the newest items only ("earlier"), so a long PiP's count stops growing
+  const before = tools(await state(id, cl)).at(-1)?.id;
   await send(id, `STUB_TOOL:${name} ${JSON.stringify(args)}`, cl);
-  return until(id, (st) => { const t = tools(st); return !st.busy && t.length > before && !["pending", "running"].includes(t.at(-1).status) ? t.at(-1) : undefined; }, 15_000, cl);
+  return until(id, (st) => { const t = tools(st).at(-1); return !st.busy && t && t.id !== before && !["pending", "running"].includes(t.status) ? t : undefined; }, 15_000, cl);
 }
 /** Waits until `id` is idle with its answers grown past `n`. */
 const answered = (id: string, n: number, cl: Client = c) => until(id, (st) => !st.busy && answers(st).length > n && st, 15_000, cl);
@@ -490,6 +491,24 @@ describe("over HTTP (stub server)", () => {
     await call("session_read", { session: f });
     expect((await call("session_archive", { session: f })).output).toBe(`Archived “archive me” (#${f}).`);
     expect((await c.get("/api/sessions?archived=1")).j.sessions.some((x: any) => x.id === f)).toBe(true);
+  }, 40_000);
+
+  // (Stage 4.9b, D247; after pi-pocket (MIT) 0.28.1 be7d9853) a run that failed with no answer of its own left the answer
+  // before it as the last: a follow without a message of PiP's reported "finished" with that answer
+  test("a run that fails with no answer of its own: the follow reports the failure, not the answer before; idle too", async () => {
+    await ensurePip();
+    const z = await newSession();
+    await send(z, "STUB_LONG:300");
+    await until(z, (s) => s.busy && s);
+    const fail = `STUB_LIMIT:${JSON.stringify({ until: Date.now() + 86_400_000, status: 400, text: "400 invalid_request_error: the stub refuses" })}`;
+    expect((await c.post(`/api/sessions/${z}/messages`, { text: fail, whenBusy: "followUp" })).status).toBe(202);
+    await call("session_read", { session: z });
+    expect((await call("session_follow", { session: z })).output).toStartWith("Following ");
+    const r = await reportOn(z);
+    expect([r.status, r.text.includes(`(#${z}) failed: `), r.text.includes("the stub refuses"), r.text.includes("w1 w2")]).toEqual(["failed", true, true, false]);
+    const idle = (await call("session_follow", { session: z })).output;
+    expect(idle).toStartWith(`“STUB_LONG:300” (#${z}) is idle. Its last run failed: `);
+    expect([idle.includes("the stub refuses"), idle.includes("w1 w2")]).toEqual([true, false]);
   }, 40_000);
 
   test("session_schedule: add / list / cancel on a session (marked) and on itself", async () => {

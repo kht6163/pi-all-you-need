@@ -411,6 +411,11 @@ export type PipDeps = {
   compaction?: () => import("@earendil-works/pi-durable").CompactionSettings;
   /** The owner's standing instructions for PiP (Stage 4.3c, D205): $PIAYN_HOME/data/pip.md (absent: no such section). */
   instructionsFile?: string;
+  /**
+   * (Stage 4.9b, D247) Why an idle session's last run failed, from its pi.live (agent.ts runFailureWhy: not masked, not
+   * cut), or undefined: a follow and an idle session_follow report it instead of the answer before. Absent: never.
+   */
+  runFailure?: (live: any) => string | undefined;
 };
 
 const terminal = { status: "terminal", outcome: { status: "completed", result: null } } as const;
@@ -488,6 +493,14 @@ export function createPip(deps: PipDeps) {
     const live: any = await read.snapshot(LiveDoc, Number(id), context).catch(() => undefined);
     const inbox: any = await read.snapshot(InboxDoc, Number(id), context).catch(() => undefined);
     return { busy: live?.run !== undefined && live?.run !== null, queued: (inbox?.items ?? []).filter((i: any) => i?.mode !== "write").length };
+  };
+  /** (Stage 4.9b) Why idle session `id`'s last run failed (deps.runFailure; masked, one line, cut), or undefined. */
+  const failureOf = async (read: any, id: string, context: any): Promise<string | undefined> => {
+    if (!deps.runFailure) return undefined;
+    const live: any = await read.snapshot(LiveDoc, Number(id), context).catch(() => undefined);
+    let why: string | undefined;
+    try { why = deps.runFailure(live); } catch { why = undefined; }
+    return why === undefined ? undefined : maskAll(why).replace(/\s+/g, " ").trim().slice(0, 300) || "the run failed";
   };
   /** The session's newest answer text (masked), or "" (and whether its last run was stopped). */
   const lastWords = async (conv: any, context: any): Promise<string> => {
@@ -654,8 +667,11 @@ export function createPip(deps: PipDeps) {
           else if (submissionId !== undefined) out = await awaitAnswer(runtime, sessionId, submissionId, context);
           else {
             await conv.waitForIdle(context);
-            const words = await lastWords(conv, context);
-            out = { status: "finished", ...(words ? { answer: words } : {}) };
+            // (Stage 4.9b, D247; after pi-pocket (MIT) 0.28.1 be7d9853) a run that failed with no answer of its own (a
+            // compaction that could not be written) left the answer before it as the last: the failure is what came of it
+            const failed = await failureOf(runtime, sessionId, context);
+            const words = failed === undefined ? await lastWords(conv, context) : "";
+            out = failed !== undefined ? { status: "failed", why: failed } : { status: "finished", ...(words ? { answer: words } : {}) };
           }
           const m: any = await metaOf(runtime, sessionId, context);
           if (!m?.createdAt || m.deletedAt) out = { status: "gone" };
@@ -929,8 +945,10 @@ export function createPip(deps: PipDeps) {
       const live = await liveOf(api, s.id, context);
       if (!live.busy && !live.queued) {
         const conv = await deps.harness().conversation(Number(s.id), context).catch(() => undefined);
-        const words = conv ? await lastWords(conv, context) : "";
+        const failed = conv ? await failureOf(api, s.id, context) : undefined; // (Stage 4.9b) the failure, not the answer before
+        const words = conv && failed === undefined ? await lastWords(conv, context) : "";
         await markLooked(api, s.id, context);
+        if (failed !== undefined) return reply(`${named(s.id, s.title)} is idle. Its last run failed: ${failed}`, false, { action: "follow", sessionId: s.id });
         return reply(`${named(s.id, s.title)} is idle. ${words ? `Its last answer:\n${fencedPart(answerPart(maskAll(words), 0, s.id))}` : "It has no answer yet."}`, false, { action: "follow", sessionId: s.id });
       }
       if (!(await lookedLately(api, s.id, context))) return reply(notLooked(s), true);

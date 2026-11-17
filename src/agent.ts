@@ -13,7 +13,7 @@ import { ASK_EXTENSION, ASK_TOOL, askCall, createAskTool, type AskBoard } from "
 import { BACKGROUND_ENTRY_KIND, BACKGROUND_EXTENSION, BG_NEXT_PART, BG_STATUSES, BG_TELL_MAX, createBackgroundTool, type BackgroundToolDeps } from "./background.ts"; // background tasks (Stage 3.9v, D180)
 import { createLspTools, LSP_EXTENSION, type LspToolDeps } from "./lsp/tool.ts";
 import { createSafeBashTool } from "./bash-tool.ts";
-import { compactionPolicyFor, type CompactionSettings } from "./compaction.ts"; // when a model's context compacts (Stage 3.9x, D182)
+import { compactionPolicyFor, reservingReader, type CompactionSettings } from "./compaction.ts"; // when a model's context compacts (Stage 3.9x, D182)
 import { DESIGN_EXTENSION } from "./design/limits.ts"; // design mode's switch (Stage 4.0a, D189)
 import { createDesignTool, designCall, DESIGN_TOOL, type DesignToolDeps } from "./design/tool.ts"; // the design tool (Stage 4.0e, D189)
 import { callPath, CODEMODE_TOOL_NAME, codemodeCalls, countNested, createCodemodeRuntime, fixCodemodeResult, forgetNested, lockedTool, MAX_NESTED_CALLS, onlyOffered, resolveCodeMode, SCRIPT_ONLY_TOOLS, type CodeMode, type CodemodeRuntime, type EffectiveCodeMode } from "./codemode.ts";
@@ -401,8 +401,10 @@ export async function openAgent(opts: AgentOptions) {
    */
   const modelRef = (): ModelRef | undefined => (opts.provider ? opts.provider.modelRef() : opts.modelId && !opts.stub ? { provider: PROVIDER_ID, modelId: opts.modelId } : undefined) ?? (opts.stub ? STUB_REF : undefined);
   const thinkingLevel = opts.thinkingLevel ?? ("off" as ThinkingLevel);
+  // (Stage 4.9b, D247) with a reader, each model the registry knows gets room for its summary unless the owner set a reserve
+  const compactionRead = opts.compaction ? reservingReader(opts.compaction, () => base.getModels()) : undefined;
   /** The compaction settings now (Stage 3.9x, D182; src/compaction.ts): {} without a reader (pi-durable's defaults). */
-  const compactionNow = (): CompactionSettings => { try { return opts.compaction?.() ?? {}; } catch { return {}; } };
+  const compactionNow = (): CompactionSettings => { try { return compactionRead?.() ?? {}; } catch { return {}; } };
   /** The level a request to `ref` uses for the wanted level: clampThinkingLevel (as given for an unknown model). */
   const clampThinking = (ref: ModelRef | undefined, level: string): string => {
     if (!ref) return level;
@@ -1018,7 +1020,7 @@ export async function openAgent(opts: AgentOptions) {
     }
   };
   const pip: Pip | undefined = opts.pip ? createPip({
-    meta: SessionMeta, log: opts.log, harness: () => harnessRef, send: sendPip, enabled: () => ext.isEnabled(PIP_EXTENSION), compaction: compactionNow,
+    meta: SessionMeta, log: opts.log, harness: () => harnessRef, send: sendPip, enabled: () => ext.isEnabled(PIP_EXTENSION), compaction: compactionNow, runFailure: runFailureWhy,
     ...(opts.pipInstructions ? { instructionsFile: opts.pipInstructions } : {}),
     ...(opts.now ? { now: opts.now } : {}), // the harness clock (PIAYN_CLOCK_OFFSET_MS in tests): caps, looks, follows
   }) : undefined;
