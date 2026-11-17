@@ -9,7 +9,7 @@ import { describe, expect, test } from "bun:test";
 import { deflateRawSync, zstdCompressSync } from "node:zlib";
 import { decodeFig, FigError, FIG_LIMITS, type FigLimits } from "../src/design/fig.ts";
 import { figTokens, modeNameOf, nameFor, slug } from "../src/design/scan-fig.ts";
-import { scanStyles, scanSummary, type ScanFs } from "../src/design/scan.ts";
+import { inferDraft, newFacts, scanStyles, scanSummary, type ScanFs } from "../src/design/scan.ts";
 import { loadSystem } from "../src/design/system.ts";
 import { color, DEFS, designNodes, guid, kiwiFile, messageBytes, schemaBytes, zipFile, type Def } from "./helpers/fig.ts";
 
@@ -132,15 +132,127 @@ describe("tokens from the file", () => {
       v(5, "Colors/Gone", "COLOR", { alias: { guid: guid(9, 9) } }),
     ])), "x.fig");
     expect(t.tokens.map((x) => [x.path.join("."), x.type, x.modes])).toEqual([
-      ["color.brand.base", "color", { default: "#111111" }],
+      // (Stage 4.9h) a dark-first file: Dark is the default; a mode named Default is kept as a mode of its own, numbered
+      ["color.brand.base", "color", { default: "#111111", "default-2": "#222222" }],
       ["color.brand.hover", "color", { default: "#333333" }],
       ["color.brand.hover-2", "color", { default: "#444444" }],
       ["font-weight.bold", "fontWeight", { default: 700 }],
     ]);
-    // a mode named "default" is the default mode's: left out; a dark-first file says so
-    expect(t.line).toContain("1 mode value left out");
+    // a dark-first file says so
+    expect(t.modes).toEqual(["default-2"]);
     expect(t.line).toContain("The file's default modes are dark");
     expect(t.line).toContain("1 variable had no value the system takes in the default mode");
+  });
+});
+
+// (Stage 4.9h) values a file's modes, names and aliases must not lose: each case after pi-pocket (MIT) 0.28.x
+// test/design-fig.test.ts (eb5da82a, d9973142, 10186558, 30fe38a9, 184b214c, 9292a0f8, f0a5a9f6, 6c4cafa1), read
+// through the draft and loaded as the system the person would save
+describe("no value lost: modes, names, aliases", () => {
+  type G = ReturnType<typeof guid>;
+  const COLORS = guid(10, 1), [LIGHT, DARK, HC, M4] = [guid(10, 2), guid(10, 3), guid(10, 4), guid(10, 5)];
+  const modeSet = (id: G, modes: [G, string][]) => ({ guid: id, type: "VARIABLE_SET", name: "Set", variableSetModes: modes.map(([m, name]) => ({ id: m, name })) });
+  const variable = (id: G, name: string, resolved: string, values: [G, Record<string, unknown>][], set: G = COLORS) => ({
+    guid: id, type: "VARIABLE", name, variableSetID: { guid: set }, variableResolvedType: resolved,
+    variableDataValues: { entries: values.map(([modeID, value]) => ({ modeID, variableData: { value } })) },
+  });
+  const paint = (hex: string) => ({ colorValue: color(hex) });
+  /** The system the draft of `nodes` loads as: a token's CSS in a mode, through its references. */
+  async function systemOf(...nodes: Record<string, unknown>[]) {
+    const draft = await inferDraft(newFacts(), undefined, [figTokens(decodeFig(kiwiFile(nodes)), "t.fig")]);
+    const sys = (await sysOf(draft.files))!;
+    const value = (name: string, mode = "default"): string | undefined => {
+      const v = sys.tokens.find((t) => t.name === name)?.modes[mode];
+      return v?.alias ? value(v.alias, mode) : v?.css;
+    };
+    return { draft, sys, value, names: sys.tokens.map((t) => t.name) };
+  }
+
+  test("a variable named like a group takes a free name, not another variable's (eb5da82a); a name is taken by its CSS variable (10186558, 9292a0f8)", async () => {
+    const brand = guid(1, 2);
+    const a = await systemOf(
+      modeSet(COLORS, [[LIGHT, "Light"]]),
+      variable(brand, "Colors/Brand", "COLOR", [[LIGHT, paint("#111111")]]),
+      variable(guid(1, 3), "Colors/Brand/Default", "COLOR", [[LIGHT, paint("#222222")]]),
+      variable(guid(1, 4), "Colors/Brand/Base", "COLOR", [[LIGHT, paint("#333333")]]),
+      variable(guid(1, 5), "Colors/Text", "COLOR", [[LIGHT, { alias: { guid: brand } }]]),
+    );
+    expect([a.sys.errors, a.draft.dropped.count]).toEqual([[], 0]);
+    expect(a.names.filter((n) => n.startsWith("color.brand")).map((n) => a.value(n)).sort()).toEqual(["#111111", "#222222", "#333333"]);
+    expect(a.value("color.text")).toBe("#111111");
+    // color.brand.primary and color.brand-primary are both --color-brand-primary; color.brand moved down is not color.brand-base's
+    const b = await systemOf(
+      modeSet(COLORS, [[LIGHT, "Light"]]),
+      variable(guid(1, 2), "Colors/Brand/Primary", "COLOR", [[LIGHT, paint("#333333")]]),
+      variable(guid(1, 3), "Colors/Brand-Primary", "COLOR", [[LIGHT, paint("#444444")]]),
+      variable(guid(1, 4), "Colors/Ink", "COLOR", [[LIGHT, paint("#111111")]]),
+      variable(guid(1, 5), "Colors/Ink/X", "COLOR", [[LIGHT, paint("#222222")]]),
+      variable(guid(1, 6), "Colors/Ink-Base", "COLOR", [[LIGHT, paint("#555555")]]),
+    );
+    expect([b.sys.errors, b.draft.dropped.count]).toEqual([[], 0]);
+    expect(b.names.map((n) => b.value(n)).sort()).toEqual(["#111111", "#222222", "#333333", "#444444", "#555555"]);
+  });
+
+  test("a mode keeps its values when another collection's first mode has its name (d9973142)", async () => {
+    const sizes = guid(11, 1), [desk, mob] = [guid(11, 2), guid(11, 3)];
+    const s = await systemOf(
+      modeSet(sizes, [[desk, "Desktop"], [mob, "Mobile"]]),
+      modeSet(COLORS, [[LIGHT, "Mobile"]]),
+      variable(guid(1, 2), "Colors/Paper", "COLOR", [[LIGHT, paint("#ffffff")]]),
+      variable(guid(2, 1), "Spacing/Base", "FLOAT", [[desk, { floatValue: 8 }], [mob, { floatValue: 4 }]], sizes),
+    );
+    expect([s.value("space.base"), s.value("space.base", "mobile")]).toEqual(["8px", "4px"]);
+  });
+
+  test("the plain Dark is the dark mode and another dark-named mode one of its own, in any order, light first or dark first (30fe38a9, 184b214c, 9292a0f8)", async () => {
+    const paper = (...modes: [G, string][]) => systemOf(modeSet(COLORS, modes),
+      variable(guid(1, 2), "Colors/Paper", "COLOR", [[LIGHT, paint("#ffffff")], [DARK, paint("#1a1b26")], [HC, paint("#000000")]]));
+    const high: [G, string] = [HC, "Dark high contrast"];
+    const at = async (p: ReturnType<typeof paper>) => { const s = await p; return ["default", "dark", "light", "dark-high-contrast"].map((m) => s.sys.modes.includes(m) ? s.value("color.paper", m) : undefined); };
+    // light first: Light is the default
+    expect(await at(paper([LIGHT, "Light"], [DARK, "Dark"], high))).toEqual(["#ffffff", "#1a1b26", undefined, "#000000"]);
+    expect(await at(paper([LIGHT, "Light"], high, [DARK, "Dark"]))).toEqual(["#ffffff", "#1a1b26", undefined, "#000000"]);
+    // dark first: the plain Dark is the default (tokens.json holds the dark values), Light a mode of its own
+    expect(await at(paper([DARK, "Dark"], [LIGHT, "Light"], high))).toEqual(["#1a1b26", undefined, "#ffffff", "#000000"]);
+    expect(await at(paper(high, [DARK, "Dark"], [LIGHT, "Light"]))).toEqual(["#1a1b26", undefined, "#ffffff", "#000000"]);
+  });
+
+  test("a collection's Light mode is the default and its Dark mode dark, whatever their order (9292a0f8)", async () => {
+    const night = guid(12, 1), [bd, bl] = [guid(12, 2), guid(12, 3)];
+    const s = await systemOf(
+      modeSet(COLORS, [[LIGHT, "Light"], [DARK, "Dark"]]),
+      modeSet(night, [[bd, "Brand Dark"], [bl, "Brand Light"]]),
+      variable(guid(1, 2), "Colors/Ink", "COLOR", [[bd, paint("#eeeeee")], [bl, paint("#111111")]], night),
+    );
+    expect([s.value("color.ink"), s.value("color.ink", "dark")]).toEqual(["#111111", "#eeeeee"]);
+  });
+
+  test("two modes of one name in a collection stay two modes, and a long mode name is cut whole (9292a0f8)", async () => {
+    const s = await systemOf(
+      modeSet(COLORS, [[LIGHT, "Default"], [DARK, "Mobile"], [HC, "mobile"], [M4, `${"a".repeat(31)} b`]]),
+      variable(guid(1, 2), "Colors/Ink", "COLOR", [[LIGHT, paint("#111111")], [DARK, paint("#222222")], [HC, paint("#333333")], [M4, paint("#444444")]]),
+    );
+    expect([s.value("color.ink"), s.value("color.ink", "mobile"), s.value("color.ink", "mobile-2"), s.value("color.ink", "a".repeat(31))]).toEqual(["#111111", "#222222", "#333333", "#444444"]);
+  });
+
+  test("an alias to a variable of another type copies its value, in each mode, through other collections (9292a0f8, f0a5a9f6, 6c4cafa1)", async () => {
+    const numbers = guid(13, 1), [nl, nd] = [guid(13, 2), guid(13, 3)], scale = guid(14, 1), one = guid(14, 2);
+    const four = guid(3, 1), gap = guid(3, 2);
+    const s = await systemOf(
+      modeSet(COLORS, [[LIGHT, "Light"], [DARK, "Dark"]]),
+      modeSet(numbers, [[nl, "Light"], [nd, "Dark"]]),
+      modeSet(scale, [[one, "Value"]]),
+      variable(four, "Primitives/4", "FLOAT", [[nl, { floatValue: 4 }], [nd, { floatValue: 8 }]], numbers),
+      variable(guid(3, 3), "Spacing/Small", "FLOAT", [[LIGHT, { alias: { guid: four } }], [DARK, { alias: { guid: four } }]]),
+      // through a collection of one mode, and from one: the dark mode of what they read
+      variable(gap, "Scale/Gap", "FLOAT", [[one, { alias: { guid: four } }]], scale),
+      variable(guid(3, 4), "Spacing/Gap", "FLOAT", [[LIGHT, { alias: { guid: gap } }], [DARK, { alias: { guid: gap } }]]),
+      variable(guid(3, 5), "Radius/Small", "FLOAT", [[one, { alias: { guid: four } }]], scale),
+    );
+    expect(s.sys.errors).toEqual([]);
+    for (const name of ["space.small", "space.gap", "radius.small"]) expect([name, s.value(name), s.value(name, "dark")]).toEqual([name, "4px", "8px"]);
+    // a reference of one type stays a reference
+    expect(s.sys.tokens.find((t) => t.name === "number.scale.gap")?.modes.default?.alias).toBe("number.primitives.4");
   });
 });
 

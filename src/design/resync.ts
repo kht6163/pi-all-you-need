@@ -144,6 +144,11 @@ export async function planResync(system: DesignSystem, draft: Draft): Promise<Re
 export function resyncSummary(plan: ResyncPlan, read: { files: number; figs: number }, scanSummaryLines: string[] = []): string {
   const n = (k: number, w: string) => `${k} ${w}${k === 1 ? "" : "s"}`;
   const head = `Resync of the design system with the project's code (a static read of ${n(read.files, "style file")}${read.figs ? ` and ${n(read.figs, "Figma file")}` : ""}; nothing was written).`;
+  // (Stage 4.9h, after pi-pocket (MIT) 41bd3877) no style file read: nothing to compare, and not "up to date" (every token
+  // of the system would be listed as not in the code)
+  if (!read.files && !read.figs) return [head, ...scanSummaryLines,
+    "The scan read no style files (.css, .scss, .less, <style> blocks of .html, .vue, .svelte) and no Figma file it could read in this session's folder, so there is nothing to compare: the system was not checked against the code.",
+    "Next: tell the user the resync read no style files, and check the folder: the session must work in the project's folder, where its styles (or its .fig files) are."].join("\n");
   const lines = [head, ...scanSummaryLines,
     `The scan has ${n(plan.scanned, "token")}: ${plan.added.length + plan.more ? `${n(plan.added.length, "token")} to add` : "nothing to add"}, ${n(plan.differ.length, "value")} that differ${plan.differ.length === 1 ? "s" : ""}, ${n(plan.missing.length, "system token")} the code does not define (kept), ${n(plan.notAdded.length, "token")} not added.`];
   const list = (title: string, items: string[]) => { if (items.length) lines.push(`${title}:`, ...items.slice(0, 40).map((x) => `- ${x}`), ...(items.length > 40 ? [`- … ${items.length - 40} more`] : [])); };

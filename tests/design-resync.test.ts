@@ -136,6 +136,21 @@ describe("the design tool's action resync", () => {
     expect((await run(tool(), env({ "app.css": ":root{}" }))).output[0].text).toContain("there is no design system to resync");
     expect((await run(tool(false), e)).output[0].text).toBe(NOT_OPENED);
   });
+
+  test("(Stage 4.9h) a folder where the scan reads no style file: said so, never 'up to date' (after pi-pocket (MIT) 41bd3877)", async () => {
+    for (const extra of [{}, { "bad.fig": new Uint8Array(Buffer.from("not a figma file")) }]) {
+      const text = (await run(tool(), env({ ".pi/design/tokens.json": SYSTEM, "notes.md": "nothing to scan here", ...extra }))).output[0].text as string;
+      expect(text).toContain("a static read of 0 style files; nothing was written");
+      expect(text).toContain("The scan read no style files");
+      expect(text).not.toContain("up to date");
+      // (every system token would be "not in the code": not listed as such)
+      expect(text).not.toContain("Not in the code (kept)");
+      if ("bad.fig" in extra) expect(text).toContain("Figma: bad.fig could not be read: it is not a Figma file");
+    }
+    // with a style file, the answer is as before
+    const plan = await planResync(await sysOf(files({ "tokens.json": SYSTEM })), await draftOf(":root { --space-sm: 8px; }"));
+    expect(resyncSummary(plan, { files: 1, figs: 0 })).toContain("Not in the code (kept)");
+  });
 });
 
 cleanEnv();

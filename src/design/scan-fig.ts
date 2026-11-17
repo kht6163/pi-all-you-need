@@ -1,9 +1,13 @@
 // What a Figma `.fig` file says about a design system, as the scan's draft tokens (Stage 4.7t, D232; adapted from
 // pi-pocket (MIT) release/0.28.0 #212 1b91a7ba, src/server/design/scan-fig.ts and scan-fig-nodes.ts): the variables of
-// its collections (the first mode of a collection is the default; a mode named for dark is "dark"; any other mode is a
-// mode of its own, by its name made a mode name), the aliases between them (a reference {a.b}), and its text, effect
-// and paint styles (typography, shadow, color). A name Figma nests with slashes becomes a path of safe segments:
-// "Colors/Brand/Primary" is color.brand.primary. Layers, frames, components and images are not imported (the note says
+// its collections (Stage 4.9h, after pi-pocket (MIT) 0.28.x 30fe38a9, 184b214c, 9292a0f8: a collection's default is its
+// mode named Light — Dark when every themed collection starts dark, a dark-first file — or else its first; its dark mode
+// is the one named just Dark, or else its first named with dark; any other mode is a mode of its own, by its name made a
+// mode name, numbered when its collection has that name already), the aliases between them (a reference {a.b}; to a
+// variable of another type, the value it reads copied, each mode through the whole chain — f0a5a9f6, 6c4cafa1), and its
+// text, effect and paint styles (typography, shadow, color). A name Figma nests with slashes becomes a path of safe
+// segments: "Colors/Brand/Primary" is color.brand.primary; two paths of one CSS variable (color.brand.primary and
+// color.brand-primary) get a number (10186558). Layers, frames, components and images are not imported (the note says
 // how many there were). Everything read is untrusted: a name is made a segment (SEGMENT), a value that the token
 // grammar cannot hold makes no token, and the draft is checked by system.ts's loadSystem afterwards (scan.ts).
 import type { FigDecoded, Obj } from "./fig.ts";
@@ -49,7 +53,10 @@ export function modeNameOf(name: string): string {
   const m = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 32).replace(/-+$/, "");
   return m || "mode";
 }
-const isDark = (name: string) => /(?:^|[^a-z])dark(?:[^a-z]|$)/i.test(name);
+const isNamed = (name: string, word: string) => new RegExp(`(?:^|[^a-z])${word}(?:[^a-z]|$)`, "i").test(name);
+const isDark = (name: string) => isNamed(name, "dark");
+/** `name` numbered `i`, within a mode name's 32 characters. */
+const numberedMode = (name: string, i: number) => `${name.slice(0, 31 - String(i).length).replace(/-+$/, "")}-${i}`;
 
 // ---- names -------------------------------------------------------------------------------------------------------------
 
@@ -116,6 +123,8 @@ function weightOf(style: string): number | undefined {
 
 type FigValue = { kind: "color"; value: string } | { kind: "number"; value: number } | { kind: "text"; value: string } | { kind: "alias"; target: string };
 type FigVariable = { id: string; name: string; resolved: string; collection: string; values: Map<string, FigValue> };
+/** A collection's modes as the system names them (Stage 4.9h): its default, and each other mode's name. */
+type Modes = { base: string; nameOf: Map<string, string>; idOf: Map<string, string> };
 
 function valuesOf(node: Obj): Map<string, FigValue> {
   const out = new Map<string, FigValue>();
@@ -173,7 +182,7 @@ export const FIG_TOKENS = 4000;
 /** The draft tokens of a decoded .fig, with its line for the answer. */
 export function figTokens(decoded: FigDecoded, file: string): FigTokens {
   const nodes = decoded.nodes;
-  // collections: their modes in order (the first is the default)
+  // collections: their modes in order
   const collections = new Map<string, { id: string; name: string }[]>();
   for (const n of nodes) {
     const id = guidOf(n.guid);
@@ -181,7 +190,7 @@ export function figTokens(decoded: FigDecoded, file: string): FigTokens {
     collections.set(id, asList(n.variableSetModes).flatMap((m) => { const e = asObj(m), mid = guidOf(e?.id); return mid ? [{ id: mid, name: asText(e?.name) }] : []; }));
   }
   const vars: FigVariable[] = [], byKey = new Map<string, string>();
-  const tally = { frames: 0, components: 0, instances: 0, layers: 0, text: 0, switches: 0, missing: 0, sameAsDefault: 0, colors: 0, numbers: 0, alias: 0, typography: 0, shadows: 0, paints: 0, unknown: 0 };
+  const tally = { frames: 0, components: 0, instances: 0, layers: 0, text: 0, switches: 0, missing: 0, colors: 0, numbers: 0, alias: 0, copies: 0, typography: 0, shadows: 0, paints: 0, unknown: 0 };
   const styleLeft = new Map<string, number>();
   for (const n of nodes) {
     const type = enumText(n.type);
@@ -203,13 +212,16 @@ export function figTokens(decoded: FigDecoded, file: string): FigTokens {
   // (Stage 4.7x) a name met again goes on from the last suffix it got: the same answer as counting from -2 each time,
   // without the count growing with every repeat (20,000 variables of one name blocked for 100 s)
   const nextOf = new Map<string, number>();
+  // (Stage 4.9h, after pi-pocket (MIT) 10186558) a path is taken by its CSS variable, the path joined by "-":
+  // color.brand.primary and color.brand-primary are one variable, and the draft would drop one (scan.ts claim)
+  const flat = (p: string[]) => p.join("-");
   const unique = (p: string[]) => {
-    const key = p.join(".");
+    const key = flat(p);
     if (!taken.has(key)) { taken.add(key); return p; }
     let i = nextOf.get(key) ?? 2, q = p;
-    for (;; i++) { q = [...p.slice(0, -1), `${p.at(-1)}-${i}`]; if (!taken.has(q.join("."))) break; }
+    for (;; i++) { q = [...p.slice(0, -1), `${p.at(-1)}-${i}`]; if (!taken.has(flat(q))) break; }
     nextOf.set(key, i + 1);
-    taken.add(q.join("."));
+    taken.add(flat(q));
     return q;
   };
   for (const v of vars) {
@@ -235,46 +247,115 @@ export function figTokens(decoded: FigDecoded, file: string): FigTokens {
   // (every shorter prefix of every path, looked up once per path, Stage 4.7x: was a scan of all paths for each)
   const groupsOf = new Set<string>();
   for (const q of [...[...named.values()].map((x) => x.path), ...styles.map((s) => s.path)]) for (let i = 1; i < q.length; i++) groupsOf.add(q.slice(0, i).join("."));
-  const moved = (p: string[]) => (groupsOf.has(p.join(".")) ? [...p, "base"] : p);
+  // (Stage 4.9h, after pi-pocket (MIT) eb5da82a) to the first free end — base, default, base-2, … — that is neither a
+  // token's variable nor a group: Colors/Brand beside Colors/Brand/Base took that variable's place
+  const moved = (p: string[]) => {
+    const at = p.join(".");
+    if (!groupsOf.has(at)) return p;
+    const free = (end: string) => !taken.has(flat([...p, end])) && !groupsOf.has(`${at}.${end}`);
+    let end = free("base") ? "base" : "default";
+    for (let i = 2; !free(end); i++) end = `base-${i}`;
+    taken.add(flat([...p, end]));
+    return [...p, end];
+  };
   for (const x of named.values()) x.path = moved(x.path);
   for (const s of styles) s.path = moved(s.path);
 
+  // (Stage 4.9h, after pi-pocket (MIT) d9973142, 30fe38a9, 184b214c, 9292a0f8) each collection's default and the names of
+  // its other modes: a mode is left out nowhere (another collection's first mode of its name, a second dark-named mode, a
+  // name met twice, all lost values); "default", "resolved" (names the system refuses), "dark" and the default's own
+  // name are taken in each collection, so another mode of those names gets a number
+  const themed = [...collections.values()].filter((ms) => ms.some((m) => isDark(m.name)));
+  const darkFirst = themed.length > 0 && themed.every((ms) => isDark(ms[0]?.name ?? ""));
+  const home = darkFirst ? "dark" : "light";
+  const modesOf = new Map<string, Modes>();
+  for (const [cid, ms] of collections) {
+    const first = ms[0];
+    if (!first) continue;
+    const base = ms.find((m) => modeNameOf(m.name) === home) ?? (!darkFirst && isDark(first.name) ? ms.find((m) => isNamed(m.name, "light")) : undefined) ?? first;
+    const others = ms.filter((m) => m !== base);
+    const darkMode = darkFirst ? undefined : others.find((m) => modeNameOf(m.name) === "dark") ?? others.find((m) => isDark(m.name));
+    const used = new Set(["default", "resolved", "dark", home]);
+    const next = new Map<string, number>(); // (a name met again goes on from its last number, as unique() does)
+    const out: Modes = { base: base.id, nameOf: new Map(), idOf: new Map() };
+    for (const m of others) {
+      if (out.nameOf.has(m.id) || m.id === base.id) continue; // (one id listed twice: its first name)
+      const plain = modeNameOf(m.name);
+      let name = m === darkMode ? "dark" : plain, i = next.get(plain) ?? 2;
+      for (; m !== darkMode && used.has(name); i++) name = numberedMode(plain, i);
+      if (name !== plain) next.set(plain, i);
+      used.add(name);
+      out.nameOf.set(m.id, name);
+      out.idOf.set(name, m.id);
+    }
+    modesOf.set(cid, out);
+  }
+  const baseOf = (v: FigVariable) => modesOf.get(v.collection)?.base ?? [...v.values.keys()][0] ?? "";
+  /** The mode of `v` that the system's mode `name` reads: its mode of that name, or its default (as a reference reads). */
+  const modeIn = (v: FigVariable, name: string | undefined) => {
+    const id = name === undefined ? undefined : modesOf.get(v.collection)?.idOf.get(name);
+    return id !== undefined && v.values.has(id) ? id : baseOf(v);
+  };
+  const byId = new Map(vars.map((v) => [v.id, v]));
+  /** What `v` holds in `mode`, through aliases, each hop read in the system's mode `name` (after 6c4cafa1). */
+  const literalOf = (v: FigVariable, mode: string, name: string | undefined, depth = 0): FigValue | undefined => {
+    const f = v.values.get(mode);
+    if (f?.kind !== "alias") return f;
+    const to = byId.get(byKey.get(f.target) ?? f.target);
+    return !to || depth >= 8 ? undefined : literalOf(to, modeIn(to, name), name, depth + 1);
+  };
   const aliasTarget = (t: string) => { const id = byKey.get(t) ?? t; return named.has(id) ? id : undefined; };
-  const valueOf = (v: FigVariable, mode: string): unknown => {
-    const f = v.values.get(mode), shape = named.get(v.id);
+  /** `v`'s value in `mode` (whose name in the system is `name`; none for the default). */
+  const valueOf = (v: FigVariable, mode: string, name?: string): unknown => {
+    let f = v.values.get(mode);
+    const shape = named.get(v.id);
     if (!f || !shape) return undefined;
-    if (f.kind === "alias") { const id = aliasTarget(f.target); const to = id ? named.get(id) : undefined; return to && to.type === shape.type ? `{${to.path.join(".")}}` : undefined; }
+    if (f.kind === "alias") {
+      const id = aliasTarget(f.target), to = id ? named.get(id) : undefined;
+      if (!to) return undefined;
+      if (to.type === shape.type) return `{${to.path.join(".")}}`;
+      // (Stage 4.9h, after 9292a0f8) the system refuses a reference to another type (a spacing to a number): the value
+      f = literalOf(v, mode, name);
+      if (!f || f.kind === "alias") return undefined;
+    }
     if (f.kind === "color") return shape.type === "color" ? f.value : undefined;
     if (f.kind === "number") return shape.type === "fontWeight" ? (Number.isInteger(f.value) && f.value >= 1 && f.value <= 1000 ? f.value : undefined) : shape.type === "color" || shape.type === "fontFamily" ? undefined : numberValue(f.value, shape.measure);
     return shape.type === "fontFamily" ? ((s) => (s ? [s] : undefined))(familyOf(f.value)) : undefined;
   };
 
-  const firstNames = new Set([...collections.values()].map((ms) => (ms[0] ? modeNameOf(ms[0].name) : "")).filter(Boolean));
   const tokens: FigToken[] = [];
   const modes: string[] = [];
-  let dark = false;
+  const copies: { v: FigVariable; tok: FigToken }[] = [];
   for (const v of vars) {
     const shape = named.get(v.id);
     if (!shape) continue;
-    const ms = collections.get(v.collection);
-    const first = ms?.[0]?.id ?? [...v.values.keys()][0] ?? "";
-    const value = valueOf(v, first);
+    const own = modesOf.get(v.collection);
+    const base = baseOf(v);
+    const value = valueOf(v, base);
     if (value === undefined) { tally.missing++; continue; }
     if (v.resolved === "COLOR") tally.colors++; else if (v.resolved === "FLOAT") tally.numbers++;
-    if (v.values.get(first)?.kind === "alias") tally.alias++;
     const tok: FigToken = { path: shape.path, type: shape.type, from: `${file}: ${v.name.slice(0, 80)}`, modes: { default: value } };
-    for (const m of ms?.slice(1) ?? []) {
-      const mv = valueOf(v, m.id);
+    if (v.values.get(base)?.kind === "alias") {
+      if (typeof value === "string" && value.startsWith("{")) tally.alias++;
+      else { tally.copies++; copies.push({ v, tok }); }
+    }
+    for (const [id, name] of own?.nameOf ?? []) {
+      const mv = valueOf(v, id, name);
       if (mv === undefined || JSON.stringify(mv) === JSON.stringify(value)) continue;
-      const name = isDark(m.name) ? "dark" : modeNameOf(m.name);
-      // a mode named as a default mode (or "default") is that mode: its file would be refused
-      if (name === "default" || (name !== "dark" && firstNames.has(name))) { tally.sameAsDefault++; continue; }
-      if (name === "dark") dark = true;
-      tok.modes[name] ??= mv;
+      tok.modes[name] = mv;
       if (!modes.includes(name)) modes.push(name);
     }
     tokens.push(tok);
   }
+  // (Stage 4.9h, after 6c4cafa1) a copy changes in each mode of what it reads, as a reference does, though its own
+  // collection lacks that mode (at most 16 modes, dark first: the draft keeps fewer)
+  const copyModes = [...modes].sort((a, b) => Number(b === "dark") - Number(a === "dark")).slice(0, 16);
+  for (const { v, tok } of copies) for (const name of copyModes) {
+    if (tok.modes[name] !== undefined) continue;
+    const mv = valueOf(v, modeIn(v, name), name);
+    if (mv !== undefined && JSON.stringify(mv) !== JSON.stringify(tok.modes.default)) tok.modes[name] = mv;
+  }
+  const dark = modes.includes("dark");
   for (const s of styles) {
     tokens.push({ path: s.path, type: s.type, from: `${file}: ${s.name.slice(0, 80)} (style)`, modes: { default: s.value } });
     if (s.kind === "TEXT") tally.typography++; else if (s.kind === "EFFECT") tally.shadows++; else tally.paints++;
@@ -285,16 +366,17 @@ export function figTokens(decoded: FigDecoded, file: string): FigTokens {
   if (over) tokens.length = FIG_TOKENS;
   const kinds = (pairs: [number, string][]) => { const s = pairs.filter(([n]) => n > 0).map(([n, w]) => plural(n, w)); return s.length ? ` (${s.join(", ")})` : ""; };
   const notes = [`Figma: read ${file}: ${plural(collections.size, "collection")}, ${plural(vars.length, "variable")}${kinds([[tally.colors, "color"], [tally.numbers, "number"], [tally.text, "text"]])}, ${plural(styles.length, "style")}${kinds([[tally.typography, "typography"], [tally.shadows, "shadow"], [tally.paints, "color"]])}.`];
+  const own = modes.filter((m) => m !== "dark");
   const modeNames = [...new Set([...collections.values()].flatMap((ms) => ms.map((m) => m.name)))].filter(Boolean);
-  if (modeNames.length) notes.push(`Modes: ${modeNames.slice(0, 6).map((n) => n.slice(0, 30)).join(", ")}${modeNames.length > 6 ? ", …" : ""}; the first mode of each collection is the default${dark ? ", a mode named for dark is dark" : ""}${modes.filter((m) => m !== "dark").length ? `; ${modes.filter((m) => m !== "dark").join(", ")} as modes of their own` : ""}.`);
-  if (collections.size && [...collections.values()].every((ms) => isDark(ms[0]?.name ?? ""))) notes.push("The file's default modes are dark: tokens.json holds the dark values.");
+  if (modeNames.length) notes.push(`Modes: ${modeNames.slice(0, 6).map((n) => n.slice(0, 30)).join(", ")}${modeNames.length > 6 ? ", …" : ""}; each collection's ${darkFirst ? "Dark" : "Light"} mode (or else its first) is the default${dark ? ", its Dark mode is dark" : ""}${own.length ? `; ${own.slice(0, 8).join(", ")}${own.length > 8 ? ", …" : ""} as modes of their own` : ""}.`);
+  if (darkFirst) notes.push("The file's default modes are dark: tokens.json holds the dark values.");
   const images = decoded.entries.filter((e) => e.startsWith("images/")).length;
   const parts = [tally.frames ? plural(tally.frames, "frame") : "", tally.components ? plural(tally.components, "component") : "", tally.instances ? plural(tally.instances, "instance") : ""].filter(Boolean);
   notes.push(`Not imported: ${plural(tally.layers, "layer")}${parts.length ? ` (${parts.join(", ")})` : ""} and ${images ? plural(images, "image") : "no images"}.`);
   if (tally.alias) notes.push(`${plural(tally.alias, "token")} ${tally.alias === 1 ? "is a reference" : "are references"} to another variable.`);
   const families = [...named.values()].filter((x) => x.type === "fontFamily").length;
   if (tally.text + tally.switches - families > 0) notes.push(`${plural(tally.text + tally.switches - families, "text or boolean variable")} made no token (only a font's name makes a family).`);
-  if (tally.sameAsDefault) notes.push(`${plural(tally.sameAsDefault, "mode value")} left out: its mode has a default mode's name.`);
+  if (tally.copies) notes.push(`${plural(tally.copies, "token")} ${tally.copies === 1 ? "copies the value of a variable" : "copy the values of variables"} of another type (a reference keeps its type).`);
   if (tally.missing) notes.push(`${plural(tally.missing, "variable")} had no value the system takes in the default mode (or named a variable not in the file).`);
   if (over) notes.push(`${plural(over, "more token")} left out (at most ${FIG_TOKENS} from one file).`);
   for (const [k, n] of styleLeft) notes.push(`${plural(n, `${k} style`)} made no token (no solid color, shadow or font).`);
