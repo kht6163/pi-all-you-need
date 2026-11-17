@@ -41,6 +41,13 @@ export function follow<T>(watch: Handle<T>): Followed<T> {
 export async function viewState(conv: any, context: Context): Promise<Followed<any>> {
   return follow(await conv.watch(context, VIEW_WINDOW));
 }
+/**
+ * (Stage 4.9c; after pi-pocket (MIT) ca9fe5ac) `build` given a followed value it owns from then on: when it throws, the
+ * value is disposed, so its watch does not stay on, followed by nobody.
+ */
+export async function owning<V extends { dispose(): void }, T>(followed: V, build: () => Promise<T>): Promise<T> {
+  try { return await build(); } catch (e) { followed.dispose(); throw e; }
+}
 /** The view's value now (a route's one read): the watch is stopped at once. */
 export async function viewOnce(conv: any, context: Context): Promise<any> {
   const w = await conv.watch(context, VIEW_WINDOW);

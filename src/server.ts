@@ -29,7 +29,7 @@ import { designChecker } from "./design/check.ts"; // design mode's self-check (
 import { designSkills } from "./design/mounts.ts"; // the built-in /skill:design (Stage 4.0e, D189)
 import { designStore } from "./design/store.ts"; // design mode's store (Stage 4.0a, D189)
 import { deviceCacheInfo, deviceCacheOn } from "./device-cache.ts"; // the session cache on the device (Stage 4.3d, D206)
-import { taskGraphState, viewOnce, viewState } from "./durable-views.ts"; // pi-durable 1.5 watches as followed values (Stage 4.7j)
+import { owning, taskGraphState, viewOnce, viewState } from "./durable-views.ts"; // pi-durable 1.5 watches as followed values (Stage 4.7j)
 import { cursorBind, cursorState, parseHave, pushMessage, revState, revToken, streamDeltas, type PushBase, type StateHave } from "./state-cursor.ts"; // only what is new for a tab that kept the session (Stage 4.5c, D210), and every push (Stage 4.6a, D212)
 import { setLspBinDir } from "./lsp/binaries.ts";
 import { LSP_EXTENSION } from "./lsp/tool.ts";
@@ -853,67 +853,70 @@ export async function serve(opts: ServeOptions) {
         for (const c of hubContributors()) state[c.key] = await c.load(conv);
         const mcpCard = await mcpCardFor(agent, conv);
         const view = await viewState(conv, context);
-        const firstHead = headFor(conv);
-        const first = await headWithin(firstHead);
-        const h: Hub = { view, conv, stopped, mcpCard, maskMemo: createMaskMemo(), state, clients: new Set(), latest: "", revs: { token: revToken(), n: 0 }, head: first.head, headKnown: first.known, headSeq: 0 };
-        // the state once for every client (sent only when it changed); a client that asked for deltas gets what changed
-        // since its base (Stage 4.6a: one cut per base, and after a push they all share this one)
-        const push = () => {
-          const { out } = hubState(h);
-          const next = JSON.stringify(out);
-          if (next === h.latest) return;
-          h.latest = next;
-          let snap: PushBase | undefined;
-          const cuts = new Map<PushBase | undefined, string>();
-          for (const c of h.clients) {
-            if (!c.deltas) { c.send(next); continue; }
-            snap ??= { rev: nextRev(h), items: out.items };
-            let m = cuts.get(c.base);
-            if (m === undefined) cuts.set(c.base, (m = pushMessage(out, next, snap.rev, c.base)));
-            c.base = snap;
-            c.send(m);
-          }
-        };
-        h.push = push;
-        const trackRun = (): Promise<void> | undefined => {
-          const task = runTaskOf(h.view.value);
-          if (task === undefined) { h.runStart = undefined; return; }
-          const rs = h.runStart;
-          if (rs && rs.taskId === task && (rs.at !== undefined || rs.pending || Date.now() - rs.tried < 1000)) return;
-          const next: RunStart = { taskId: task, pending: true, tried: Date.now() };
-          h.runStart = next;
-          return runStartedAt(agent, h.view.value).then((at) => {
-            next.pending = false;
-            next.at = at;
-            if (h.runStart === next && at !== undefined && h.timer === undefined) push();
+        // (Stage 4.9c) a throw after the view's watch started (the head, the run's start, the first state) disposes it
+        return owning(view, async () => {
+          const firstHead = headFor(conv);
+          const first = await headWithin(firstHead);
+          const h: Hub = { view, conv, stopped, mcpCard, maskMemo: createMaskMemo(), state, clients: new Set(), latest: "", revs: { token: revToken(), n: 0 }, head: first.head, headKnown: first.known, headSeq: 0 };
+          // the state once for every client (sent only when it changed); a client that asked for deltas gets what changed
+          // since its base (Stage 4.6a: one cut per base, and after a push they all share this one)
+          const push = () => {
+            const { out } = hubState(h);
+            const next = JSON.stringify(out);
+            if (next === h.latest) return;
+            h.latest = next;
+            let snap: PushBase | undefined;
+            const cuts = new Map<PushBase | undefined, string>();
+            for (const c of h.clients) {
+              if (!c.deltas) { c.send(next); continue; }
+              snap ??= { rev: nextRev(h), items: out.items };
+              let m = cuts.get(c.base);
+              if (m === undefined) cuts.set(c.base, (m = pushMessage(out, next, snap.rev, c.base)));
+              c.base = snap;
+              c.send(m);
+            }
+          };
+          h.push = push;
+          const trackRun = (): Promise<void> | undefined => {
+            const task = runTaskOf(h.view.value);
+            if (task === undefined) { h.runStart = undefined; return; }
+            const rs = h.runStart;
+            if (rs && rs.taskId === task && (rs.at !== undefined || rs.pending || Date.now() - rs.tried < 1000)) return;
+            const next: RunStart = { taskId: task, pending: true, tried: Date.now() };
+            h.runStart = next;
+            return runStartedAt(agent, h.view.value).then((at) => {
+              next.pending = false;
+              next.at = at;
+              if (h.runStart === next && at !== undefined && h.timer === undefined) push();
+            });
+          };
+          const setHead = (head: Head | undefined) => {
+            if (h.headKnown && sameHead(head, h.head)) return;
+            h.head = head;
+            h.headKnown = true;
+            if (h.timer === undefined) push();
+          };
+          const trackHead = () => {
+            const seq = ++h.headSeq;
+            return headFor(conv).then((head) => { if (seq === h.headSeq) setHead(head); });
+          };
+          h.retrackHead = () => { void trackHead(); }; // headsChanged (a branch switch, Stage 3.1e)
+          void firstHead.then((head) => { if (h.headSeq === 0) setHead(head); });
+          await trackRun();
+          h.latest = JSON.stringify(hubState(h).out);
+          const unsub = view.subscribe(() => {
+            h.timer ??= setTimeout(() => {
+              h.timer = undefined;
+              void trackRun();
+              void trackHead();
+              push();
+            }, 80);
+            clearTimeout(h.headTimer);
+            h.headTimer = setTimeout(() => { h.headTimer = undefined; void trackHead(); }, HEAD_FRESH_MS + 100);
           });
-        };
-        const setHead = (head: Head | undefined) => {
-          if (h.headKnown && sameHead(head, h.head)) return;
-          h.head = head;
-          h.headKnown = true;
-          if (h.timer === undefined) push();
-        };
-        const trackHead = () => {
-          const seq = ++h.headSeq;
-          return headFor(conv).then((head) => { if (seq === h.headSeq) setHead(head); });
-        };
-        h.retrackHead = () => { void trackHead(); }; // headsChanged (a branch switch, Stage 3.1e)
-        void firstHead.then((head) => { if (h.headSeq === 0) setHead(head); });
-        await trackRun();
-        h.latest = JSON.stringify(hubState(h).out);
-        const unsub = view.subscribe(() => {
-          h.timer ??= setTimeout(() => {
-            h.timer = undefined;
-            void trackRun();
-            void trackHead();
-            push();
-          }, 80);
-          clearTimeout(h.headTimer);
-          h.headTimer = setTimeout(() => { h.headTimer = undefined; void trackHead(); }, HEAD_FRESH_MS + 100);
+          h.unsubscribe = typeof unsub === "function" ? unsub : undefined;
+          return h;
         });
-        h.unsubscribe = typeof unsub === "function" ? unsub : undefined;
-        return h;
       })();
       hubs.set(id, p);
       p.catch(() => hubs.delete(id));
@@ -921,18 +924,8 @@ export async function serve(opts: ServeOptions) {
     const hub = await p;
     const client: HubClient = { send, deltas };
     hub.clients.add(client);
-    // a fresh summary, not hub.latest: that one carries live.now from the last view change, which can be seconds old
-    // during a backoff or a long tool run (the client takes live.now as the server's current time); with `have` only what
-    // is new when it matches (Stage 4.5c); with `deltas` it names itself (rev) and is the base of the next push (Stage 4.6a)
-    const { out, first } = hubState(hub, have);
-    if (!deltas) send(JSON.stringify(first));
-    else {
-      const rev = nextRev(hub);
-      client.base = { rev, items: out.items };
-      send(JSON.stringify(revState(first, rev)));
-    }
     let done = false;
-    return () => {
+    const detach = () => {
       if (done) return;
       done = true;
       hub.clients.delete(client);
@@ -944,6 +937,23 @@ export async function serve(opts: ServeOptions) {
         hubs.delete(id);
       }
     };
+    // a fresh summary, not hub.latest: that one carries live.now from the last view change, which can be seconds old
+    // during a backoff or a long tool run (the client takes live.now as the server's current time); with `have` only what
+    // is new when it matches (Stage 4.5c); with `deltas` it names itself (rev) and is the base of the next push (Stage 4.6a)
+    try {
+      const { out, first } = hubState(hub, have);
+      if (!deltas) send(JSON.stringify(first));
+      else {
+        const rev = nextRev(hub);
+        client.base = { rev, items: out.items };
+        send(JSON.stringify(revState(first, rev)));
+      }
+    } catch (e) {
+      // (Stage 4.9c) the client that could not get its first state leaves at once (the last one closes the hub's watch)
+      detach();
+      throw e;
+    }
+    return detach;
   }
   const hubStats = () => ({ hubs: hubs.size });
 

@@ -56,6 +56,18 @@ describe("helpers", () => {
     expect(await book.refresh().catch((e) => [e.code, e.status])).toEqual(["prices_off", 409]);
     book.close();
   });
+  // (Stage 4.9c; after pi-pocket (MIT) 27ab7ce3) pi-durable 1.5 detaches an observer that throws for good: one bad commit
+  // must not end the ledger's bookings
+  test("a commit the observer cannot read is logged, not thrown (the observer stays attached)", () => {
+    let advance: ((pub: any) => void) | undefined;
+    const logs: string[] = [];
+    const ledger = createSpendLedger({ harness: { observeCommits: (o: any) => { advance = o.advance; return { detach: () => {} }; } }, meta: A.SessionMeta, log: (l: string) => logs.push(l) });
+    expect(() => advance!({ changes: 5 })).not.toThrow();
+    expect(() => advance!({ changes: [null] })).not.toThrow();
+    expect(logs.length).toBe(2);
+    expect(logs[0]).toStartWith("spend: a commit was not read (");
+    ledger.close?.();
+  });
   test(`a view lists at most ${MAX_ROWS} rows, the rest one "other" row (by model and by session; the sums stay whole)`, () => {
     const ledger = createSpendLedger({ harness: { observeCommits: () => ({ detach: () => {} }) }, meta: A.SessionMeta, log: () => {} });
     const day: { m: Record<string, Row>; c: Record<string, Row> } = { m: {}, c: {} };

@@ -379,7 +379,7 @@ export function createSpendLedger(o: SpendLedgerOptions) {
     tellBooked();
   };
 
-  const onCommit = (pub: any) => {
+  const readCommit = (pub: any) => {
     if (phase === "closed") return;
     let billed: ReturnType<typeof billedOf> | null = null; // (read once, when the commit changed a pi.usage)
     for (const ch of pub?.changes ?? []) {
@@ -399,6 +399,12 @@ export function createSpendLedger(o: SpendLedgerOptions) {
         // not loaded, or switched off: the next scan books it (pi.usage - counted)
       }
     }
+  };
+  // (Stage 4.9c; after pi-pocket (MIT) 27ab7ce3) pi-durable 1.5 detaches an observer that throws for good, so the ledger
+  // would book nothing more until a restart: what one commit throws is logged (the first few) and the next is read
+  let unread = 0;
+  const onCommit = (pub: any) => {
+    try { readCommit(pub); } catch (e: any) { if (++unread <= 20) o.log(`spend: a commit was not read (${String(e?.message ?? e).slice(0, 160)})`); }
   };
   // (pi-durable 1.5, Stage 4.7j: subscribeCommits became observeCommits, an observer with advance and end)
   const observation = h.observeCommits({ advance: onCommit, end: () => {} });
