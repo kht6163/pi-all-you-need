@@ -237,6 +237,26 @@ function saParentNode() {
   return box;
 }
 let saOwn = ""; // the child's own title the header took last ("<id>\n<title>"): a cached state never undoes a rename
+/**
+ * The parent line's link (a subagent's parent, a member's lead) goes up, not forward (Stage 4.9f, D249; after pi-pocket
+ * (MIT) #302 9e8f80f9): a pushed #<parent> left main → child → main in history, and Back from the parent opened the
+ * child again. When the entry under this one is the parent's (the child was opened from it: its card, the list, a
+ * link), Back to it; reached another way (the sidebar, a reload's address, a notification), the parent takes the
+ * child's entry (location.replace). The entry under is read from the Navigation API (no such API, or a layer open over
+ * the route: replace). A click with a modifier (a new tab or window) is the browser's.
+ */
+function saGoUp(e, id) {
+  if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+  e.preventDefault();
+  const want = `#${id}`;
+  let under = null;
+  try {
+    const nav = window.navigation, cur = nav && nav.currentEntry;
+    if (cur && cur.index > 0 && backStack.size() === 0 && backStack.idle()) under = nav.entries()[cur.index - 1].url;
+  } catch {}
+  if (under === location.href.split("#")[0] + want) history.back(); // (hashchange opens it, as the browser's Back)
+  else location.replace(want);
+}
 function saSyncParent(state) {
   // a subagent's parent, or a team member's lead (Stage 3.3g: kind "team", with the other members)
   const p = current ? subagentParent(state) || teamParent(state) : null, box = saParentNode();
@@ -259,6 +279,7 @@ function saSyncParent(state) {
   else {
     const a = el("a", "forked-link sa-parent-link", t(team ? "team.parent" : "sa.parent", { name: p.name, title: p.title ? sessionTitle(p.title) : `#${p.sessionId}` }));
     a.href = `#${p.sessionId}`;
+    a.addEventListener("click", (e) => saGoUp(e, p.sessionId));
     line.append(a);
   }
   if (p.toolset === "read-only") line.append(saReadOnlyChip()); // (a read-only subagent, Stage 3.4v)

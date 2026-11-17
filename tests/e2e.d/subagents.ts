@@ -15,6 +15,8 @@
 // Stage 3.7n: the flaky "the other child's parent line" (and, under load, the child's title / its menus in the first two
 // steps) was the app's: a list refresh landing while a child was open put its first message back in the header and
 // closed a session menu opened from its card or parent line. The third step now refreshes the list itself.
+// Stage 4.9f (D249): the parent line's link goes up: opened from the parent, it goes back to the parent's entry (the
+// Navigation API's index back where it was, the child's entry ahead); reached another way, the parent replaces it.
 import { expect } from "bun:test";
 import { freshSession, layers, menuActs, postFromPage, type E2EStep } from "../helpers/e2e.ts";
 
@@ -165,6 +167,36 @@ export default [
         // the owner's list empty again (the server's default): the later modules' spawns may pick no other model
         await postFromPage(page, "/api/settings/subagent-models", { subagentModels: [] });
       }
+    },
+  },
+  {
+    name: "subagents (Stage 4.9f): the parent line goes up: Back to the parent's entry when the child was opened from it, else the parent in the child's place",
+    async run(ctx) {
+      const { page } = ctx;
+      const psid = await freshSession(ctx);
+      const body = JSON.stringify({ text: `STUB_TOOL:subagent ${JSON.stringify({ action: "spawn", name: "e2e-up", message: "hi" })}` });
+      expect(await page.eval(`fetch("/api/sessions/${psid}/messages", { method: "POST", headers: { "content-type": "application/json" }, body: ${JSON.stringify(body)} }).then((r) => r.status)`)).toBe(202);
+      await page.until(`document.querySelector('#col .sa-card[data-status="idle"] .sa-open')`, "the spawn card");
+      const child = await page.eval<string>(`document.querySelector("#col .sa-card").dataset.sid`);
+      const at = `navigation.currentEntry.index`;
+      const start = await page.eval<number>(at);
+      const inChild = `location.hash === "#${child}" && !document.getElementById("sa-parent").hidden && document.querySelector('#sa-parent .sa-parent-link[href="#${psid}"]') && ${layers(0)}`;
+      const inParent = `location.hash === "#${psid}" && current === "${psid}" && document.getElementById("sa-parent").hidden`;
+      // opened from the parent (its card's Open: an entry over the parent's), then up: back to the parent's entry, so
+      // Back from the parent no longer opens the child again (before: main -> child -> main)
+      await page.eval(`document.querySelector("#col .sa-card .sa-open").click()`);
+      await page.until(inChild, "the child, its parent line");
+      expect(await page.eval<number>(at)).toBe(start + 1);
+      await page.eval(`document.querySelector("#sa-parent .sa-parent-link").click()`);
+      await page.until(inParent, "back in the parent");
+      expect(await page.eval<[number, boolean]>(`[${at}, navigation.canGoForward]`)).toEqual([start, true]);
+      // reached another way (the address replaced: no parent's entry under it): the parent takes the child's entry
+      await page.eval(`location.replace("#${child}")`);
+      await page.until(inChild, "the child again, in the parent's entry");
+      await page.eval(`document.querySelector("#sa-parent .sa-parent-link").click()`);
+      await page.until(inParent, "the parent in the child's place");
+      expect(await page.eval<number>(at)).toBe(start);
+      expect(page.errors).toEqual([]);
     },
   },
 ] satisfies E2EStep[];
