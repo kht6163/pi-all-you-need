@@ -32,6 +32,9 @@ describe("lib.d/running.js", () => {
       { id: "2", title: "", folder: "", archived: true, busy: false, linked: true, limited: false, asking: true, prompt: null },
     ]);
     expect(v.schedules.map((s: any) => [s.id, s.every, s.zone, s.runs, s.skipped])).toEqual([["1", { minutes: 30 }, "UTC", 2, 3], ["2", { at: "08:00", days: [1, 5] }, "", 0, 0], ["3", null, "", 0, 0]]);
+    // (Stage 4.9n) a window as when.ts writes it; one that does not read so is left out (the repeat stays)
+    expect([UI.runningRepeat({ minutes: 30, window: { from: "09:00", to: "17:00", days: [5, 1, 1, 9] } }), UI.runningRepeat({ minutes: 30, window: { from: "09:00", to: "09:00" } }), UI.runningRepeat({ minutes: 30, window: { from: "9", to: "17:00" } })])
+      .toEqual([{ minutes: 30, window: { from: "09:00", to: "17:00", days: [1, 5] } }, { minutes: 30 }, { minutes: 30 }]);
     expect([v.now, v.more]).toEqual([5, { sessions: 2, schedules: 0 }]);
     expect([UI.runningView(null), UI.runningView({ sessions: "x" })]).toEqual([{ sessions: [], schedules: [], now: 0, more: { sessions: 0, schedules: 0 } }, { sessions: [], schedules: [], now: 0, more: { sessions: 0, schedules: 0 } }]);
   });
@@ -61,6 +64,12 @@ describe("lib.d/running.js", () => {
     expect(dst.times.map((t: number) => new Date(t).toISOString())).toEqual(["2026-10-31T13:00:00.000Z", "2026-11-01T14:00:00.000Z"]);
     // an unknown zone: its next time only
     expect(UI.runningTimes({ next: NOW + H, every: { at: "08:00" }, zone: "Nowhere/Here" }, NOW, NOW + 72 * H).times).toEqual([NOW + H]);
+    // (Stage 4.9n) every 2h between 9:00 and 13:00 on weekdays in UTC: 9, 11 on Mon and Tue (not 13: the end is out)
+    const win = UI.runningTimes({ next: Date.UTC(2026, 10, 2, 11), every: { minutes: 120, window: { from: "09:00", to: "13:00", days: [1, 2, 3, 4, 5] } }, zone: "UTC" }, NOW, Date.UTC(2026, 10, 3, 23));
+    expect(win.times.map((t: number) => new Date(t).toISOString().slice(5, 13))).toEqual(["11-02T11", "11-03T09", "11-03T11"]);
+    // a night window over a weekend's start (Fri 22:00 to 02:00): Fri 22, 23, Sat 0, 1, then the next Friday
+    const night = UI.runningTimes({ next: Date.UTC(2026, 10, 6, 22), every: { minutes: 60, window: { from: "22:00", to: "02:00", days: [5] } }, zone: "UTC" }, NOW, NOW + 14 * 24 * H);
+    expect(night.times.map((t: number) => new Date(t).toISOString().slice(8, 13))).toEqual(["06T22", "06T23", "07T00", "07T01", "13T22", "13T23", "14T00", "14T01"]);
   });
 
   test("runningTimeline: a lane per row with times, whole-percent pins (the first time wins its percent, the rest counted), ticks, the next one", () => {

@@ -23,12 +23,22 @@
   const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
   const count = (v) => (Number.isSafeInteger(v) && v > 0 ? v : 0);
 
-  /** A schedule's repeat as src/when.ts writes it: {minutes} or {at: "HH:MM", days?}; else null (it goes out once). */
+  const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
+  const dayList = (d) => (Array.isArray(d) ? [...new Set(d.filter((x) => Number.isInteger(x) && x >= 0 && x <= 6))].sort() : []);
+  /**
+   * A schedule's repeat as src/when.ts writes it: {minutes, window?: {from, to, days?}} (Stage 4.9n: a window of two
+   * different HH:MM times; one that does not read so is left out) or {at: "HH:MM", days?}; else null (it goes out once).
+   */
   function runningRepeat(e) {
     if (!e || typeof e !== "object") return null;
-    if (Number.isSafeInteger(e.minutes) && e.minutes > 0) return { minutes: e.minutes };
-    if (typeof e.at === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(e.at)) {
-      const days = Array.isArray(e.days) ? [...new Set(e.days.filter((d) => Number.isInteger(d) && d >= 0 && d <= 6))].sort() : [];
+    if (Number.isSafeInteger(e.minutes) && e.minutes > 0) {
+      const w = e.window;
+      if (!w || typeof w !== "object" || !HHMM.test(String(w.from)) || !HHMM.test(String(w.to)) || w.from === w.to) return { minutes: e.minutes };
+      const days = dayList(w.days);
+      return { minutes: e.minutes, window: days.length ? { from: w.from, to: w.to, days } : { from: w.from, to: w.to } };
+    }
+    if (typeof e.at === "string" && HHMM.test(e.at)) {
+      const days = dayList(e.days);
       return days.length ? { at: e.at, days } : { at: e.at };
     }
     return null;
@@ -112,9 +122,31 @@
     return null;
   }
 
+  /** When a window that opens on a wall-clock day opens and closes (src/when.ts windowOn); null on a day it stays shut. */
+  function windowOn(w, year, month, day, zone) {
+    const weekday = new Date(Date.UTC(year, month - 1, day)).getUTCDay();
+    if (w.days && !w.days.includes(weekday)) return null;
+    const [fh, fm] = w.from.split(":").map(Number), [th, tm] = w.to.split(":").map(Number);
+    return { start: zonedMoment(year, month, day, fh, fm, zone), end: zonedMoment(year, month, day + (w.to <= w.from ? 1 : 0), th, tm, zone) };
+  }
+  /** A windowed repeat's first run after `after` (src/when.ts nextInWindow): its window's start, then every `minutes` before its end. */
+  function nextInWindow(minutes, w, after, zone) {
+    const today = wall(after, zone), step = minutes * MINUTE;
+    let best = null;
+    for (let ahead = -1; ahead <= 8; ahead++) {
+      const open = windowOn(w, today.year, today.month, today.day + ahead, zone);
+      if (!open) continue;
+      if (best !== null && open.start >= best) break;
+      const run = open.start > after ? open.start : open.start + (Math.floor((after - open.start) / step) + 1) * step;
+      if (run < open.end && (best === null || run < best)) best = run;
+    }
+    return best;
+  }
+
   /**
    * A schedule's times within [from, to]: {times, more}. Once: its next time. Every N minutes: next, next + N, …; at a
    * clock time: next, then that time on its next days in its own zone (a daylight saving change keeps the clock time).
+   * A repeat with a time window (Stage 4.9n): only its runs inside it (src/when.ts nextInWindow).
    * At most `max` (RUNNING_TIMES); more: the repeat goes on past the last one listed inside the window.
    */
   function runningTimes(s, from, to, max) {
@@ -124,6 +156,17 @@
     if (!Number.isFinite(next) || next > to) return { times, more: false };
     const e = runningRepeat(s.every);
     if (!e) { if (next >= from) times.push(next); return { times, more: false }; }
+    if (e.minutes && e.window) {
+      // (Stage 4.9n) only inside its window, as the server sends it
+      let t = next;
+      try {
+        for (let guard = 0; t !== null && t <= to && guard < 400; guard++) {
+          if (t >= from) { if (times.length >= cap) return { times, more: true }; times.push(t); }
+          t = nextInWindow(e.minutes, e.window, t, s.zone || undefined);
+        }
+      } catch { /* an unknown zone: the times found so far */ }
+      return { times, more: false };
+    }
     if (e.minutes) {
       const step = e.minutes * MINUTE;
       for (let t = next < from ? next + Math.ceil((from - next) / step) * step : next; t <= to; t += step) {

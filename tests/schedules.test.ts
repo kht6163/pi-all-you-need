@@ -112,8 +112,9 @@ describe("the schedule task in the agent (harness clock moved ahead)", () => {
   }
   const req = (when: string, zone = "UTC") => scheduleRequest({ when, zone }, Date.now() + offset);
   let offset = 0;
+  const logged: string[] = [];
   const open = (dir: string, changed: string[] = []) => A.openAgent({
-    stub: true, dbPath: join(dir, "a.sqlite"), workspace: dir, shellPath: "/bin/sh", modelId: "x", log: () => {},
+    stub: true, dbPath: join(dir, "a.sqlite"), workspace: dir, shellPath: "/bin/sh", modelId: "x", log: (l: string) => { logged.push(l); },
     now: () => Date.now() + offset, scheduleTickMs: 25, onSchedule: (id) => changed.push(id),
   });
   async function withAgent(name: string, fn: (agent: Opened, c: any, changed: string[]) => Promise<void>) {
@@ -204,7 +205,9 @@ describe("the schedule task in the agent (harness clock moved ahead)", () => {
   test("a repeat skips while its last message waits; the skip lines fold; a free queue sends again", async () => {
     await withAgent("skip", async (agent, c, changed) => {
       await A.sendMessage(c, "STUB_BASH:sleep 30", undefined, undefined, "steer", undefined, undefined, agent.chooseNext);
-      await until(async () => (await state(c)).busy);
+      // its answer (the bash call's card) is in before the skips, so nothing comes between their lines (under load it
+      // could land between them and part the fold)
+      await until(async () => { const x = await state(c); return x.busy && x.items.some((i: any) => i.type === "tool" && i.entryId !== undefined); });
       await A.addSchedule(agent, c, req(`every 10m ping ${SECRET} and a long tail that goes past sixty characters of text`));
       await A.addSchedule(agent, c, req("in 15m once only"));
       offset = 11 * MIN;
@@ -225,6 +228,9 @@ describe("the schedule task in the agent (harness clock moved ahead)", () => {
       expect(notes[0].params.text.length).toBeLessThanOrEqual(60);
       expect(JSON.stringify(st)).not.toContain(SECRET);
       expect(changed.length).toBeGreaterThan(0);
+      // the log says it with ids only (4.9n: the line was lost before, the item a revoked draft)
+      expect(logged.filter((l) => /scheduled message 1 skipped \(every 10 minutes\): its last one still waits in the queue \(\d skipped\)/.test(l)).length).toBe(2);
+      expect(logged.join("\n")).not.toContain("ping");
       // the queue is freed (a Stop withdraws it): the next turn sends; skipped stays as it was (D257: it adds up)
       await A.stopSession(c);
       await c.waitForIdle(ctx);

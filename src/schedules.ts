@@ -19,9 +19,14 @@
  * run of them into one). Whether one waits is read from the queue itself (pi.inbox, an item whose entry marks this
  * schedule), not from the last turn's request id as pi-pocket does: a queued message moved by an Interrupt
  * (queue-move.ts) goes in again under another request id and must still count.
+ *
+ * (Stage 4.9n, D258; after pi-pocket (MIT) 0.29.0 #324 64b30ca8, 5b1478d1, f23f6240) A repeat with a time window
+ * (when.ts RepeatWindow) runs only inside it. One that comes due late past its window's end (the server was down, a "!"
+ * command held the send) does not go: it moves on to its next run in a window, with a log line only (no chat note).
+ * The commit that sends checks the window once more (sendMessage's `scheduled.due`; ScheduleLate rolls it back).
  */
 import { defineDoc, defineTask, InboxDoc, type TaskRuntime } from "@earendil-works/pi-durable";
-import { describeRepeat, knownZone, nextRepeat, parseWhen, WhenError, type Repeat } from "./when.ts";
+import { describeRepeat, knownZone, nextRepeat, outsideWindow, parseWhen, WhenError, type Repeat } from "./when.ts";
 import { maskAll, maskExec } from "./mask.ts";
 
 /** How a scheduled message starts, so the agent (and the transcript) know it was set up earlier. */
@@ -120,9 +125,15 @@ export function scheduleSkipText(text: string, count: number): string {
 
 /**
  * What a sending did: "sent" (admitted, or found admitted with the same request id), "gone" (the session was deleted:
- * the schedule ends), {failed: code} (refused: the schedule moves on, a note says so).
+ * the schedule ends), "late" (Stage 4.9n: its window shut before the commit that sends; it moves on to the next run,
+ * runs as it was), {failed: code} (refused: the schedule moves on, a note says so).
  */
-export type SendOutcome = "sent" | "gone" | { failed: string };
+export type SendOutcome = "sent" | "gone" | "late" | { failed: string };
+/**
+ * (Stage 4.9n, D258; after pi-pocket (MIT) f23f6240) Thrown in the commit that would send a windowed repeat's message
+ * once its window is shut (sendMessage's `scheduled.due`): the commit rolls back, nothing is admitted.
+ */
+export class ScheduleLate extends Error {}
 export type ScheduleTaskDeps = {
   /** Send the schedule's message into its session (agent.ts: sendMessage as a follow-up). */
   send: (conversationId: string, item: ScheduleItem, requestId: string, signal?: AbortSignal) => Promise<SendOutcome>;
@@ -130,6 +141,8 @@ export type ScheduleTaskDeps = {
   onChange?: (conversationId: string) => void;
   /** A repeat skipped its turn (Stage 4.9m): the server logs it (never the text). */
   onSkip?: (conversationId: string, item: ScheduleItem) => void;
+  /** A windowed repeat came due late past its window's end and waits for the next run (Stage 4.9n): the server logs it. */
+  onLate?: (conversationId: string, item: ScheduleItem) => void;
   /** How often a sleeping schedule looks again (default SCHEDULE_TICK_MS). */
   tickMs?: number;
 };
@@ -165,29 +178,38 @@ export function createScheduleTask(deps: ScheduleTaskDeps) {
         const item = await stored(runtime, id, context);
         if (item === undefined) return runtime.commit(() => finished, context);
         const requestId = `schedule:${item.taskId}-${item.runs}`;
-        // (Stage 4.9m, D257) a repeat whose last message still waits skips this turn, decided in one commit: when this
-        // turn's own request is in already (a rerun after a crash between the send and the commit below), it counts as
-        // sent; otherwise a queued message of this schedule means skip (any request id: also one an Interrupt moved)
-        if (item.every !== undefined && item.runs > 0) {
-          let skip: ScheduleItem | undefined, ended = false;
+        // A repeat decides in one commit whether this turn goes (in this order): (1) its own request is in already (a
+        // rerun after a crash between the send and the commit below): it counts as sent, so it goes on to that commit
+        // (were the late check first, the next window's send would reuse this request id and be swallowed as a retry);
+        // (2) (Stage 4.9n, D258) due in its window but late past its end (the server was down, a "!" command held it):
+        // no send, the next run in a window, a log line only; (3) (Stage 4.9m, D257) its last message still waits in the
+        // queue (any request id: also one an Interrupt moved): this turn is skipped
+        if (item.every !== undefined) {
+          let skip: ScheduleItem | undefined, late: ScheduleItem | undefined, ended = false;
           await runtime.commit(async (tx) => {
             const doc = await tx.doc(ScheduleDoc, runtime.conversationId);
             const own = await tx.submissionByRequest(runtime.conversationId, requestId);
             const inbox = await tx.doc(InboxDoc, runtime.conversationId);
             const cur = doc.items[id];
             if (cur === undefined) { ended = true; return finished; }
-            if (own !== undefined || cur.every === undefined || !inbox.items.some(waitsFor(id))) return undefined;
+            if (own !== undefined || cur.every === undefined) return undefined;
             const now = runtime.now();
+            if (outsideWindow(cur.every as Repeat, now, cur.zone)) {
+              cur.next = nextRepeat(cur.every as Repeat, now, cur.zone);
+              late = JSON.parse(JSON.stringify(cur)) as ScheduleItem;
+              return { status: "running", checkpoint: { phase: "wait" } };
+            }
+            if (!(cur.runs > 0) || !inbox.items.some(waitsFor(id))) return undefined;
             cur.skipped = (Number(cur.skipped) || 0) + 1;
             cur.skippedAt = now;
             cur.next = nextRepeat(cur.every as Repeat, now, cur.zone);
             await tx.appendEntry(runtime.conversationId, { kind: SCHEDULE_ENTRY_KIND, data: { event: "skipped", id, text: maskAll(String(cur.text ?? "")).slice(0, SKIP_TEXT), at: now } });
-            skip = { ...cur } as ScheduleItem;
+            skip = JSON.parse(JSON.stringify(cur)) as ScheduleItem;
             return { status: "running", checkpoint: { phase: "wait" } };
           }, context);
           if (ended) return;
-          if (skip !== undefined) {
-            try { deps.onSkip?.(String(runtime.conversationId), skip); } catch {}
+          if (skip !== undefined || late !== undefined) {
+            try { if (skip) deps.onSkip?.(String(runtime.conversationId), skip); else deps.onLate?.(String(runtime.conversationId), late!); } catch {}
             changed(runtime);
             return;
           }
@@ -204,7 +226,8 @@ export function createScheduleTask(deps: ScheduleTaskDeps) {
           const cur = doc.items[id];
           if (cur === undefined) return finished;
           if (outcome === "gone" || cur.every === undefined) { delete doc.items[id]; return finished; }
-          cur.runs += 1;
+          // (Stage 4.9n) "late": the commit that sends found it past its window's end (rolled back): the next window, same runs
+          if (outcome !== "late") cur.runs += 1;
           cur.next = nextRepeat(cur.every as Repeat, runtime.now(), cur.zone);
           return { status: "running", checkpoint: { phase: "wait" } };
         }, context);

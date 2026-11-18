@@ -92,7 +92,7 @@ describe("the reader (a fake harness)", () => {
     fields["6"] = { busy: true };
     fields["7"] = { busy: true };
     fields["9"] = { busy: true, asking: true };
-    docs["3"] = { items: { 1: sched("1", now + 5 * 3_600_000, { every: { minutes: 120 }, skipped: 4, skippedAt: 7, text: `every two ${SECRET} ${"z".repeat(400)}` }), 2: sched("2", now + 9 * 3_600_000, { every: { at: "08:00", days: [1, 9, 2] } }) } };
+    docs["3"] = { items: { 1: sched("1", now + 5 * 3_600_000, { every: { minutes: 120, window: { from: "09:00", to: "17:00", days: [1, 9] } }, skipped: 4, skippedAt: 7, text: `every two ${SECRET} ${"z".repeat(400)}` }), 2: sched("2", now + 9 * 3_600_000, { every: { at: "08:00", days: [1, 9, 2] } }) } };
     docs["4"] = { items: { 1: sched("1", now + 3_600_000, { every: { at: "8am" } }) } };
     docs["5"] = { items: { 1: sched("1", now + 1000) } };
     docs["8"] = { items: { 1: sched("1", now + 2 * 3_600_000) } };
@@ -113,7 +113,7 @@ describe("the reader (a fake harness)", () => {
     expect([by["3"].archived, by["4"].busy, by["8"].title]).toEqual([true, undefined, "A subagent with a schedule"]);
     expect(b.schedules.map((s) => [s.sid, s.id])).toEqual([["4", "1"], ["8", "1"], ["3", "1"], ["3", "2"]]);
     const s3 = b.schedules.find((s) => s.sid === "3" && s.id === "1")!;
-    expect([s3.text.startsWith("every two [REDACTED] z"), s3.text.length, s3.every, s3.zone, s3.next]).toEqual([true, RUNNING_TEXT, { minutes: 120 }, "UTC", now + 5 * 3_600_000]);
+    expect([s3.text.startsWith("every two [REDACTED] z"), s3.text.length, s3.every, s3.zone, s3.next]).toEqual([true, RUNNING_TEXT, { minutes: 120, window: { from: "09:00", to: "17:00", days: [1] } }, "UTC", now + 5 * 3_600_000]);
     expect(b.schedules.find((s) => s.sid === "3" && s.id === "2")!.every).toEqual({ at: "08:00", days: [1, 2] });
     // (Stage 4.9m) the turns a repeat skipped; none: no field
     expect([s3.skipped, "skipped" in b.schedules.find((s) => s.sid === "3" && s.id === "2")!]).toEqual([4, false]);

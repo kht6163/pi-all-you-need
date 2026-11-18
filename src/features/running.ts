@@ -32,7 +32,7 @@ import { maskAll } from "../mask.ts";
 import { VIA_PREFIX } from "../pip.ts";
 import { SCHEDULED_PREFIX } from "../schedules.ts";
 import { ATTACH_ENTRY_KIND } from "../upload.ts";
-import type { Repeat } from "../when.ts";
+import type { Repeat, RepeatWindow } from "../when.ts";
 import type { Json, RouteFn } from "./route.ts";
 
 /** The most sessions in one answer. */
@@ -98,12 +98,20 @@ export function promptOf(entries: readonly any[]): RunningPrompt | undefined {
 
 /** A schedule's repeat as the browser may read it: {minutes} or {at: "HH:MM", days?}; else nothing. */
 function repeatField(e: any): { every?: Repeat } {
-  if (e && typeof e === "object" && Number.isSafeInteger(e.minutes) && e.minutes > 0) return { every: { minutes: e.minutes } };
+  // (Stage 4.9n, D258) a repeat's window, when it reads as when.ts writes it (else the repeat without it)
+  if (e && typeof e === "object" && Number.isSafeInteger(e.minutes) && e.minutes > 0) return { every: { minutes: e.minutes, ...windowField(e.window) } };
   if (e && typeof e === "object" && typeof e.at === "string" && /^\d{2}:\d{2}$/.test(e.at)) {
     const days = Array.isArray(e.days) ? e.days.filter((d: unknown) => Number.isInteger(d) && (d as number) >= 0 && (d as number) <= 6) : undefined;
     return { every: { at: e.at, ...(days && days.length ? { days } : {}) } };
   }
   return {};
+}
+
+const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
+function windowField(w: any): { window?: RepeatWindow } {
+  if (!w || typeof w !== "object" || typeof w.from !== "string" || typeof w.to !== "string" || !HHMM.test(w.from) || !HHMM.test(w.to) || w.from === w.to) return {};
+  const days = Array.isArray(w.days) ? w.days.filter((d: unknown) => Number.isInteger(d) && (d as number) >= 0 && (d as number) <= 6) : undefined;
+  return { window: { from: w.from, to: w.to, ...(days && days.length ? { days } : {}) } };
 }
 
 export type RunningDeps = {

@@ -2770,7 +2770,8 @@
   }
   /**
    * How a schedule reads in the list: `next` (when it goes out next, in its time zone and `lang`: weekday, date, time)
-   * and, for a repeat, `repeat` {key, params} (sched.every* / sched.daily / sched.weekdays / sched.weekends / sched.days);
+   * and, for a repeat, `repeat` {key, params} (sched.every* / sched.daily / sched.weekdays / sched.weekends / sched.days;
+   * one with a time window, Stage 4.9n: sched.windowed {repeat, window});
    * once a repeat skipped turns (Stage 4.9m, D257: its last message still waited), `skipped` {count, at} (at: the last
    * skip, formatted as `next`).
    */
@@ -2792,7 +2793,13 @@
     if (typeof e.minutes === "number") {
       const m = e.minutes;
       const repeat = m % 1440 === 0 ? { key: "sched.everyDays", params: { count: m / 1440 } } : m % 60 === 0 ? { key: "sched.everyHours", params: { count: m / 60 } } : { key: "sched.everyMinutes", params: { count: m } };
-      return { next, repeat };
+      // (Stage 4.9n, D258) only inside a time window: sched.windowed {repeat, window} (both worded in the UI language now)
+      const w = e.window;
+      if (!w || typeof w !== "object" || typeof w.from !== "string" || typeof w.to !== "string") return { next, repeat };
+      const p = { from: w.from, to: w.to }, wd = Array.isArray(w.days) ? w.days : undefined;
+      const win = !wd ? t("sched.window", p) : wd.join() === "1,2,3,4,5" ? t("sched.windowWeekdays", p) : wd.join() === "0,6" ? t("sched.windowWeekends", p)
+        : t("sched.windowDays", { ...p, days: wd.map((d) => dayNames(lang)[d] || String(d)).join(", ") });
+      return { next, repeat: { key: "sched.windowed", params: { repeat: t(repeat.key, repeat.params), window: win } } };
     }
     const at = String(e.at || "");
     const days = Array.isArray(e.days) ? e.days : undefined;
@@ -2812,6 +2819,9 @@
     bad_schedule: "err.bad_schedule", bad_zone: "err.bad_zone", bad_when: "err.bad_when", when_too_often: "err.when_too_often", when_too_far: "err.when_too_far",
     when_passed: "err.when_passed", when_ambiguous: "err.when_ambiguous", schedule_text_required: "err.schedule_text_required",
     too_many_schedules: "err.too_many_schedules", no_such_schedule: "err.no_such_schedule",
+    // (Stage 4.9n) a time window
+    when_window_bad: "err.when_window_bad", when_window_same: "err.when_window_same", when_window_days: "err.when_window_days",
+    when_window_clock: "err.when_window_clock", when_window_long: "err.when_window_long",
   });
   Object.assign(api, { scheduleWhen, scheduleCount });
   /**

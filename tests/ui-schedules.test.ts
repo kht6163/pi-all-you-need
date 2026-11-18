@@ -35,6 +35,12 @@ describe("lib.js schedule helpers", () => {
     expect([rep({ at: "08:00" }), rep({ at: "08:00", days: [1, 2, 3, 4, 5] }), rep({ at: "10:30", days: [0, 6] })]).toEqual([
       { key: "sched.daily", params: { at: "08:00" } }, { key: "sched.weekdays", params: { at: "08:00" } }, { key: "sched.weekends", params: { at: "10:30" } }]);
     expect(rep({ at: "09:00", days: [1, 4] })).toEqual({ key: "sched.days", params: { days: "Mon, Thu", at: "09:00" } });
+    // (Stage 4.9n, D258) only inside a time window: the repeat and the window worded in the UI language
+    const win = (w: any) => UI.scheduleWhen({ next, zone: "UTC", every: { minutes: 30, window: w } }, "en").repeat;
+    expect(withLocale("en", () => [win({ from: "09:00", to: "17:00", days: [1, 2, 3, 4, 5] }), win({ from: "22:00", to: "02:00" }), win({ from: "09:00", to: "17:00", days: [1, 4] })]))
+      .toEqual([{ key: "sched.windowed", params: { repeat: "every 30 minutes", window: "09:00 to 17:00 on weekdays" } }, { key: "sched.windowed", params: { repeat: "every 30 minutes", window: "22:00 to 02:00" } },
+        { key: "sched.windowed", params: { repeat: "every 30 minutes", window: "09:00 to 17:00 on Mon, Thu" } }]);
+    expect(withLocale("ko", () => I18N.t("sched.windowed", win({ from: "09:00", to: "17:00", days: [0, 6] }).params))).toBe("주말 09:00–17:00에 30분마다");
     // (Stage 4.9m, D257) a repeat that skipped turns: how many and the last one's time; none (or a one-time one): no field
     const sk = UI.scheduleWhen({ next, zone: "Asia/Seoul", every: { minutes: 30 }, skipped: 2, skippedAt: next - 30 * 60_000 }, "en");
     expect([sk.repeat.key, sk.skipped.count, sk.skipped.at.includes("07:30")]).toEqual(["sched.everyMinutes", 2, true]);
@@ -52,7 +58,8 @@ describe("lib.js schedule helpers", () => {
   test("/schedule is a session command with an argument; the refusals have texts", () => {
     expect(UI.COMMANDS.find((c: any) => c.name === "schedule")).toEqual({ name: "schedule", args: true, session: true });
     expect(UI.parseCommand("/schedule in 30m check the build")).toMatchObject({ name: "schedule", arg: "in 30m check the build" });
-    for (const code of ["bad_schedule", "bad_zone", "bad_when", "when_too_often", "when_too_far", "when_passed", "when_ambiguous", "schedule_text_required", "too_many_schedules", "no_such_schedule"]) {
+    for (const code of ["bad_schedule", "bad_zone", "bad_when", "when_too_often", "when_too_far", "when_passed", "when_ambiguous", "schedule_text_required", "too_many_schedules", "no_such_schedule",
+      "when_window_bad", "when_window_same", "when_window_days", "when_window_clock", "when_window_long"]) {
       expect([code, UI.requestErrorText(code, "x", { min: 10, max: 50, at: "07:00" })]).not.toEqual([code, "x"]);
     }
     expect(withLocale("en", () => UI.requestErrorText("when_too_often", "x", { min: 10 }))).toBe("A schedule can repeat at most every 10 minutes");

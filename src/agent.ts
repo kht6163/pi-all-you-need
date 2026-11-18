@@ -41,7 +41,8 @@ import { viewOnce } from "./durable-views.ts"; // a view read once (pi-durable 1
 import { blockedInPlanMode, blockedReadOnly, PLANNING, planField, READ_ONLY, registerReadOnlyCheck, type PlanState } from "./plan.ts";
 import { createMcpTools, GATE_UNREADABLE, gateOf, gatePending, MCP_PROJECT, mcpCardOf, mcpExtensionName, mcpOrigin, noteMcpOrigin, openMcpGate, type McpCard, type McpGate, type McpTools, type McpToolSource } from "./mcp/tools.ts"; // MCP servers' tools (Stage 3.7f; the unattended gate, 3.7g)
 import { checkTail, CHECK_TIMEOUT_MS, COUNTED, CUT_OFF_TAIL, GOAL_ENTRY_KIND, GOAL_PREFIX, GOAL_CHECK_NOTES, GOAL_EVENTS, goalCheckNote, goalContinue, goalEntryText, goalField, GoalRefused, goalSection, MAX_CHECKS, type GoalCheck, type GoalEvent, type GoalState, type GoalView } from "./goals.ts";
-import { createScheduleTask, MAX_SCHEDULES, SCHEDULE_ENTRY_KIND, SCHEDULE_GUIDE, ScheduleDoc, ScheduleRefused, scheduledContent, scheduleKind, schedulesField, scheduleNoteText, scheduleSkipText, SCHEDULED_PREFIX, SKIP_TEXT, type ScheduleItem, type ScheduleRequest, type ScheduleView, type SendOutcome } from "./schedules.ts";
+import { createScheduleTask, MAX_SCHEDULES, SCHEDULE_ENTRY_KIND, SCHEDULE_GUIDE, ScheduleDoc, ScheduleRefused, scheduledContent, scheduleKind, schedulesField, scheduleNoteText, scheduleSkipText, SCHEDULED_PREFIX, ScheduleLate, SKIP_TEXT, type ScheduleItem, type ScheduleRequest, type ScheduleView, type SendOutcome } from "./schedules.ts";
+import { outsideWindow } from "./when.ts"; // a windowed repeat (Stage 4.9n)
 import { createPip, isPipRelay, PIP_EXTENSION, PIP_RELAY_NOTE, PIP_REPORT_KIND, PIP_REPORT_STATUSES, VIA_PREFIX, type Pip, type PipDeps } from "./pip.ts";
 import { defsSection } from "./agent-defs.ts";
 import { createSubagents, REPORT_ENTRY_KIND, SUBAGENT_ENTRY_KIND, SUBAGENT_MESSAGE_KIND, SUBAGENT_TOOL, SubagentsDoc, SUBAGENTS_EXTENSION, type ChildRecord, type ReportStatus } from "./subagents.ts";
@@ -810,9 +811,13 @@ export async function openAgent(opts: AgentOptions) {
     const conv = await harnessRef?.conversation(Number(cid) as any, context).catch(() => undefined);
     const meta: any = conv ? await harnessRef.snapshot(SessionMeta, conv.id, context).catch(() => undefined) : undefined;
     if (!conv || !meta?.createdAt || meta.deletedAt) return "gone";
+    // (Stage 4.9n, D258) a windowed repeat goes only while its window is open, checked again in the commit that sends
+    // (waiting for a "!" command can pass its end)
+    const every = item.every;
+    const due = every && "minutes" in every && every.window ? () => !outsideWindow(every, (opts.now ?? Date.now)(), item.zone) : undefined;
     try {
       for (;;) {
-        try { await sendMessage(conv, item.text, requestId, undefined, "followUp", undefined, undefined, chooseNext, undefined, { id: item.id }); break; }
+        try { await sendMessage(conv, item.text, requestId, undefined, "followUp", undefined, undefined, chooseNext, undefined, { id: item.id, ...(due ? { due } : {}) }); break; }
         catch (e) {
           // a "!" command runs in the session (Stage 3.1c, registerSendGate): the message waits for it, as it waits for
           // a running answer (bounded by the command's timeout; a closing harness ends the wait)
@@ -829,6 +834,7 @@ export async function openAgent(opts: AgentOptions) {
       return "sent";
     } catch (e: any) {
       if (e instanceof SessionGone) return "gone";
+      if (e instanceof ScheduleLate) { opts.log(`session ${cid} scheduled message ${item.id} not sent: late past its window (${scheduleKind(item)})`); return "late"; }
       if (signal?.aborted) throw e; // the harness closes: the phase runs again after the restart, with the same request id
       const code = e instanceof QueueFull ? "queue_full" : e instanceof InputRejected ? "input_unscannable" : "send_failed";
       opts.log(`session ${cid} scheduled message ${item.id} not sent (${code}): ${maskAll(String(e?.message ?? e)).slice(0, 200)}`);
@@ -840,6 +846,8 @@ export async function openAgent(opts: AgentOptions) {
     send: sendScheduled, onChange: (id) => opts.onSchedule?.(id), tickMs: opts.scheduleTickMs,
     // (Stage 4.9m, D257) a repeat skipped its turn: its last message still waits (ids and the count, never the text)
     onSkip: (cid, item) => opts.log(`session ${cid} scheduled message ${item.id} skipped (${scheduleKind(item)}): its last one still waits in the queue (${item.skipped} skipped)`),
+    // (Stage 4.9n, D258) a windowed repeat due late past its window's end: the next window, a log line only (no chat note)
+    onLate: (cid, item) => opts.log(`session ${cid} scheduled message ${item.id} not sent: late past its window (${scheduleKind(item)}); next run in a window`),
   });
   // a queued message moved to Steer / Queue or sent now as an Interrupt (Stage 3.8c, D146; src/queue-move.ts): its task
   // in the piayn extension (always installed, so one made before a restart resumes)
@@ -1842,7 +1850,8 @@ export function checkSendable(text: string): void {
  * session is titled by what was typed, and the entry (piayn.user) keeps it, so the transcript shows the command with
  * its expansion folded (userItem's `command`).
  * `scheduled`: a scheduled message going out (Stage 2.5k, schedules.ts): the model gets the text after SCHEDULED_PREFIX,
- * the entry (piayn.user) marks it, so the transcript shows the text alone with a "scheduled" mark (userItem).
+ * the entry (piayn.user) marks it, so the transcript shows the text alone with a "scheduled" mark (userItem). Its
+ * `due` (Stage 4.9n: a windowed repeat): false in the commit that would admit it throws ScheduleLate, nothing written.
  * `input`: the input's entry kind and data instead (Stage 3.2h: subagents' reports to their parent, subagents.ts).
  * `how.interrupt` (Stage 3.8b, D145: POST /messages whenBusy "interrupt", a person's message only): once every refusal
  * of this send has passed (send gates, a deleted session), and when the session works (a run, or queued messages) and
@@ -1850,7 +1859,7 @@ export function checkSendable(text: string): void {
  * session lock before the submit: the server's Stop (stopRun with `locked`: the queue is withdrawn, so the queue cap
  * does not apply). The message then goes to the idle session.
  */
-export async function sendMessage(conv: any, text: string, requestId?: string, thinkingLevel?: ThinkingLevel, whenBusy: WhenBusy = "steer", attachments?: MessageAttachments, model?: ModelRef, choose?: ChooseNext, command?: Expanded, scheduled?: { id: string }, input?: { kind: string; data: Record<string, unknown> }, how: { interrupt?: () => Promise<unknown> } = {}) {
+export async function sendMessage(conv: any, text: string, requestId?: string, thinkingLevel?: ThinkingLevel, whenBusy: WhenBusy = "steer", attachments?: MessageAttachments, model?: ModelRef, choose?: ChooseNext, command?: Expanded, scheduled?: { id: string; due?: () => boolean }, input?: { kind: string; data: Record<string, unknown> }, how: { interrupt?: () => Promise<unknown> } = {}) {
   // a person's message noted by onPersonMessage (the unattended gate, Stage 3.7g): taken now, so one refused below
   // (InputRejected, SendRefused, QueueFull) opens nothing; only a send that looks like a person's takes the note
   const personNoted = mcpOrigin(requestId, input) === "person" && mcpPersonNoted.delete(String(conv?.id));
@@ -1907,6 +1916,9 @@ export async function sendMessage(conv: any, text: string, requestId?: string, t
         // Queued writes (compaction summary, reset) are not the user's messages and do not count.
         const known = requestId !== undefined && await tx.submissionByRequest(conv.id, requestId);
         const queued = (await tx.doc(InboxDoc, conv.id)).items.filter((i: any) => i.mode !== "write").length;
+        // (Stage 4.9n, D258; after pi-pocket (MIT) f23f6240) a windowed repeat whose window shut meanwhile: rolled back
+        // (a retry of an admitted request id still goes through: it writes nothing)
+        if (!known && scheduled?.due && !scheduled.due()) throw new ScheduleLate("its window is shut");
         // an Interrupt (how.interrupt) stops a working session first, outside this commit: nothing is written now, and
         // the message comes back here once the queue is withdrawn (so no cap)
         if (mayStop && !known && (queued > 0 || (await tx.doc(LiveDoc, conv.id)).run !== undefined)) return { stop: true };
