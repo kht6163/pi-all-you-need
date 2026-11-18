@@ -35,6 +35,7 @@ import { setLspBinDir } from "./lsp/binaries.ts";
 import { LSP_EXTENSION } from "./lsp/tool.ts";
 import { createAgentDefs, projectPlace } from "./agent-defs.ts"; // agent definitions (Stage 3.9l, D174)
 import { spendAllows } from "./cache-keeper.ts"; // prompt cache warming (Stage 3.9w, D181)
+import { stallSettings } from "./stall.ts"; // when a linked session at work counts as stalled (Stage 4.9i, D254)
 import { Auth } from "./auth.ts";
 import { acquireLock } from "./lock.ts";
 import { RESTART_CODE } from "./supervise.ts";
@@ -552,6 +553,8 @@ export async function serve(opts: ServeOptions) {
   const lsp = lspService({ projects, backends, extensions, log, agent: () => agent });
   // Background tasks (Stage 3.9v, D180, src/features/background.ts): the background tool's tasks in the projects' sandboxes
   const background = backgroundService({ projects, backends, extensions, log, dataDir: paths.data, agent: () => agent });
+  // When a subagent at work counts as stalled (Stage 4.9i, D254, src/stall.ts): data/stall.json, Settings > Extensions
+  const stall = stallSettings(paths.data);
   // Agent definitions (Stage 3.9l, D174, src/agent-defs.ts): $PIAYN_HOME/agents and each project's .piayn/agents (its backend)
   const agentDefs = createAgentDefs({
     globalDir: join(paths.root, "agents"),
@@ -616,6 +619,7 @@ export async function serve(opts: ServeOptions) {
     runGoalCheck,
     scheduleTickMs,
     spillDir: paths.spill,
+    stall, // list's stalled mark for subagents (Stage 4.9i, D254)
     stopRun: (conv, id, only) => stopRun(conv, id, { only }), // a queued message's Interrupt (Stage 3.8c): Stop of that run only
     stub: opts.stub,
     stubProviders: opts.stubProviders,
@@ -1160,7 +1164,7 @@ export async function serve(opts: ServeOptions) {
   registerProjectRoutes({ route, json, log, codedError, agent, directory, projects, commands, refState, purgeSessions, uploadsCache, sandboxes, backends, ssh: () => ssh.remote, hostModes });
   registerSettingsRoutes({ route, json, codedError, provider });
   registerSubagentModelRoutes({ route, json, codedError, provider, agent }); // /api/settings/subagent-models (Stage 3.4r)
-  registerSubagentBoardRoutes({ route, json, log, agent }); // /api/subagents/board, /api/subagents/dismiss (Stage 3.8i)
+  registerSubagentBoardRoutes({ route, json, log, agent, stall }); // /api/subagents/board, /api/subagents/dismiss (Stage 3.8i), /api/subagents/settings (Stage 4.9i)
   registerExtensionRoutes({ route, json, log, settings: extensions, notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); } });
   registerMcpRoutes({ route, json, log, paths, extensions, projects, auth: authMode, manager: mcp, notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); } }); // Settings > MCP, approvals, event: mcp (Stage 3.7b)
   const ssh = registerSshRoutes({ route, json, log, home: paths.root, extensions, projects, backends, spillDir: paths.spill, globalCommands: () => commands.findGlobal(), auth: authMode, notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); } }); // SSH hosts, the transport, event: ssh (Stage 3.9c)

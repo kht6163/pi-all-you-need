@@ -79,7 +79,8 @@ describe("agent guides (D148)", () => {
 
   test("the guides stay compact (they are in every request with the switch on)", () => {
     // (Stage 4.7n, D226: the language sentence raised both by about 70)
-    expect(SUBAGENT_GUIDE.length).toBeLessThan(1980);
+    // (Stage 4.9i, D254: list's name / "all" / those at work raised it by about 80, within the wave's +120)
+    expect(SUBAGENT_GUIDE.length).toBeLessThan(2060);
     expect(TEAM_GUIDE.length).toBeLessThan(1560);
   });
 

@@ -27,8 +27,10 @@
 import { LiveDoc } from "@earendil-works/pi-durable";
 import { context, SessionMeta, type Agent } from "../agent.ts";
 import { LINK_NAME, linkKind } from "../links.ts";
+import { boardNow, callArgsIn, type BoardNow } from "../live-now.ts";
 import { maskAll } from "../mask.ts";
 import { childStatus, SubagentsDoc, type ChildRecord } from "../subagents.ts";
+import { MAX_STALLED_MINUTES, validStalledMinutes, type StallSettings } from "../stall.ts";
 import type { Json, Log, RouteFn } from "./route.ts";
 
 /** The finished children a session keeps on the board (pi-pocket BOARD_FINISHED): the newest; older ones are counted. */
@@ -43,11 +45,11 @@ export const BOARD_SCAN = 1000;
 export const SCAN_TTL_MS = 60_000;
 /** The characters of asked / error / now kept (after masking). */
 const TEXT = 200;
-const NOW_TEXT = 120;
 const ID = /^\d{1,15}$/;
 
 export type BoardState = "working" | "failed" | "stopped" | "done";
-export type BoardNow = { tool: string; arg?: string } | { text: string } | { thinking: true } | { compacting: true } | { limited: true };
+// (Stage 4.9i: what a working session does now lives in src/live-now.ts, which src/subagents.ts reads too)
+export { argLine, boardNow, type BoardNow } from "../live-now.ts";
 export type BoardAgent = {
   name: string; id: string; state: BoardState; asked?: string; askedAt?: number; answeredAt?: number; error?: string;
   dismissed?: true; now?: BoardNow;
@@ -61,54 +63,10 @@ export type Board = { sessions: BoardSession[]; finishedCap: number; now: number
 const clip = (s: unknown, n: number): string => maskAll(String(s ?? "")).replace(/\s+/g, " ").trim().slice(0, n);
 const own = (o: Record<string, any>, k: string) => (Object.hasOwn(o, k) ? o[k] : undefined);
 
-/** The argument a call line shows: the command, path, pattern, ... it names, else its first string; "" when none. */
-export function argLine(args: unknown): string {
-  if (!args || typeof args !== "object" || Array.isArray(args)) return "";
-  const a = args as Record<string, unknown>;
-  for (const k of ["command", "path", "file_path", "pattern", "query", "url", "name", "action"]) if (typeof a[k] === "string" && a[k]) return clip(a[k], NOW_TEXT);
-  for (const v of Object.values(a)) if (typeof v === "string" && v) return clip(v, NOW_TEXT);
-  return "";
-}
-
-/**
- * What a working session does this moment, from its pi.live doc (pi-durable LiveState): a nested call that runs
- * (codemode's), the call of the round that runs (or waits first), the answer it streams (its last words, or the call it
- * is writing), a compaction, else thinking. `findArgs(callId)`: a model-issued call's arguments (in its assistant entry,
- * not in pi.live). undefined: nothing runs.
- */
-export async function boardNow(live: any, findArgs: (callId: string) => Promise<unknown>): Promise<BoardNow | undefined> {
-  if (!live || typeof live !== "object") return undefined;
-  const nested: any[] = Array.isArray(live.nestedTools) ? live.nestedTools : [];
-  const inner = [...nested].reverse().find((s) => s?.status === "running" && typeof s.name === "string");
-  if (inner) return withArg(clip(inner.name, 60), argLine(inner.arguments));
-  const tools: any[] = Array.isArray(live.tools) ? live.tools : [];
-  const slot = tools.find((s) => s?.status === "running" && typeof s.name === "string") ?? tools.find((s) => s?.status === "pending" && typeof s.name === "string");
-  if (slot) return withArg(clip(slot.name, 60), typeof slot.callId === "string" ? argLine(await findArgs(slot.callId).catch(() => undefined)) : "");
-  if (Array.isArray(live.compactions) && live.compactions.length) return { compacting: true };
-  if (live.run === undefined) return undefined;
-  // its request waits for a provider's limit (Stage 3.9u: piayn's only deferred responses are the limit gate's waits)
-  if (live.generation?.deferred) return { limited: true };
-  const parts: any[] = Array.isArray(live.generation?.message?.content) ? live.generation.message.content : [];
-  const last = parts[parts.length - 1];
-  if (last?.type === "toolCall" && typeof last.name === "string") return withArg(clip(last.name, 60), argLine(last.arguments));
-  if (last?.type === "text" && typeof last.text === "string") {
-    // the end of what it writes: masked whole first (a cut must not split a secret), then its last characters
-    const words = maskAll(last.text).replace(/\s+/g, " ").trim();
-    if (words) return { text: words.length > NOW_TEXT ? `…${words.slice(-NOW_TEXT)}` : words };
-  }
-  return { thinking: true };
-}
-const withArg = (tool: string, arg: string): BoardNow => (arg ? { tool, arg } : { tool });
-
 /** The arguments of call `callId` in the newest entries of `conv` (the round's assistant entry is among the last). */
 async function callArgs(conv: any, callId: string): Promise<unknown> {
   const page = await conv.entries({ order: "descending" }, 16, undefined, context);
-  for (const e of page?.items ?? []) {
-    const m = e?.model?.[0];
-    if (m?.role !== "assistant") continue;
-    for (const p of m.content ?? []) if (p?.type === "toolCall" && p.id === callId) return p.arguments;
-  }
-  return undefined;
+  return callArgsIn(page?.items, callId);
 }
 
 const finished = (a: BoardAgent) => a.state === "done" || a.state === "stopped" || (a.state === "failed" && a.dismissed === true);
@@ -191,9 +149,9 @@ export async function dismissFailure(agent: Pick<Agent, "harness">, parent: stri
   }, context);
 }
 
-export type SubagentBoardDeps = { route: RouteFn; json: Json; log: Log; agent: Agent };
+export type SubagentBoardDeps = { route: RouteFn; json: Json; log: Log; agent: Agent; stall?: StallSettings };
 
-export function registerSubagentBoardRoutes({ route, json, log, agent }: SubagentBoardDeps): void {
+export function registerSubagentBoardRoutes({ route, json, log, agent, stall }: SubagentBoardDeps): void {
   const parents = new Set<string>();
   let scannedAt = 0;
   let scanning: Promise<void> | undefined;
@@ -253,5 +211,18 @@ export function registerSubagentBoardRoutes({ route, json, log, agent }: Subagen
     if (r === "not_failed") return json(409, { error: "the subagent did not fail", code: "subagent_not_failed" });
     if (r === "ok") log(`session ${Number(parent)}: subagent ${name}'s failure dismissed`);
     return json(200, r === "ok" ? { dismissed: true } : { dismissed: false, newer: true });
+  });
+
+  // (Stage 4.9i, D254, src/stall.ts) when a subagent at work counts as stalled: data/stall.json
+  if (stall) route("/api/subagents/settings", {}, async ({ req, smallJson }) => {
+    if (req.method === "GET") return json(200, { stalledMinutes: stall.minutes() });
+    if (req.method !== "POST") return json(405, { error: "method not allowed" });
+    const { body, error } = await smallJson(4 * 1024);
+    if (error) return error;
+    const n = body?.stalledMinutes;
+    if (!validStalledMinutes(n)) return json(400, { error: `stalledMinutes is a whole number from 1 to ${MAX_STALLED_MINUTES}`, code: "bad_stall_setting", params: { max: MAX_STALLED_MINUTES } });
+    stall.set(n);
+    log(`subagents: stalled after ${n} min`);
+    return json(200, { stalledMinutes: n });
   });
 }

@@ -10,9 +10,10 @@
 // work in it, a fork or resend of a child being a top-level session, and the pure helpers. Run:
 //   bun test tests/subagents.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { childStatus, MAX_CHILDREN, MAX_REPORT, modelFailure, MODEL_FAILED, reportText, SUBAGENT_NAME, whyUnanswered } from "../src/subagents.ts";
+import { childLine, childStatus, MAX_CHILDREN, MAX_REPORT, modelFailure, MODEL_FAILED, queueNote, reportText, SUBAGENT_MESSAGE_KIND, SUBAGENT_NAME, whyUnanswered } from "../src/subagents.ts";
+import { lastProgressAt, span, stallSettings, STALLED_MINUTES } from "../src/stall.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { client, stubTools, type Client } from "./helpers/http.ts";
 import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
@@ -23,7 +24,8 @@ const tmp = tmpHome("piayn-subagents-");
 const fakeHome = join(tmp, "fake-home");
 mkdirSync(fakeHome, { recursive: true });
 const STUB_SECRET = "subagent-stub-secret-value-0123456789abcdef";
-const ENV = { HOME: fakeHome, PIAYN_SUBAGENT_GATHER_MS: "60", PIAYN_STUB_SECRET: STUB_SECRET };
+// (Stage 4.9i: a child at work counts as stalled after 2 s here)
+const ENV = { HOME: fakeHome, PIAYN_SUBAGENT_GATHER_MS: "60", PIAYN_STUB_SECRET: STUB_SECRET, PIAYN_SUBAGENT_STALLED_MS: "2000" };
 const home = join(tmp, "home");
 let srv: Srv, c: Client;
 beforeAll(async () => {
@@ -97,6 +99,51 @@ describe("the pure parts", () => {
     expect([modelFailure("no_model", undefined), modelFailure("model_error", "401 Unauthorized"), modelFailure("model_error", "context too long"), modelFailure("aborted", "quota")]).toEqual([true, true, false, false]);
     expect(MAX_CHILDREN).toBe(8);
   });
+
+  test("(4.9i) a child's list line: what it does, its last activity and the stalled mark, what waits in its queue", () => {
+    const rec = { sessionId: "12", reported: [], spawnedAt: 1 };
+    const TOKEN = `ghp_${"b".repeat(36)}`; // (a shape the display masks: this process registers no secret)
+    const o = { parentId: "3", at: 100 * 60_000, stalledMs: 30 * 60_000 };
+    const run = { run: { taskId: 1, inputs: [], turns: 0 } };
+    const line = (v: any) => childLine({ name: "one", rec, deleted: false, ...v }, o);
+    // at work, running a call, quiet for 34 min: stalled
+    expect(line({ live: run, now: { tool: "bash", arg: "npm test" }, lastAt: 66 * 60_000 })).toBe("one (session 12): working; running bash (npm test); last activity 34 min ago: stalled, nothing new for 30 min or more");
+    expect(line({ live: run, now: { text: "x" }, lastAt: 90 * 60_000 })).toBe("one (session 12): working; writing its answer; last activity 10 min ago");
+    // a provider's limit it waits for is no stall, however long
+    expect(line({ live: { ...run, generation: { attempt: 1, deferred: { pollAt: 1 } } }, now: { limited: true }, lastAt: 0 })).toBe("one (session 12): working; waiting for its provider's usage limit; last activity 2 h ago");
+    // a model request it retries (masked, one line)
+    expect(line({ live: { ...run, generation: { attempt: 2, retry: { at: 1, error: `overloaded\n key ${TOKEN}` } } }, now: { thinking: true } })).toBe("one (session 12): working; retrying its model request (overloaded key [REDACTED])");
+    // not at work: its status, as before; read-only in its head
+    expect(childLine({ name: "two", rec: { ...rec, status: "failed", error: "boom", toolset: "read-only" }, deleted: false }, o)).toBe("two (session 12, read-only): failed (boom)");
+    // the queue: the parent's own words (masked, 60 characters), a person's message without them, writes are none
+    const mine = { id: 7, mode: "steer", content: [{ type: "text", text: `also check ${TOKEN} ${"x".repeat(80)}` }], entry: { kind: SUBAGENT_MESSAGE_KIND, data: { fromId: "3" } } };
+    const theirs = { id: 8, mode: "followUp", content: "a private note from the person" };
+    const other = { ...mine, id: 9, entry: { kind: SUBAGENT_MESSAGE_KIND, data: { fromId: "4" } } };
+    const note = queueNote([mine, theirs, other, { id: 10, mode: "write", entry: {} }], "3");
+    expect(note).toBe(`; 3 messages wait in its queue (yours, a steer, taken at its next pause: "also check [REDACTED] ${"x".repeat(59 - "also check [REDACTED] ".length)}…"; a message from a person, a follow-up, taken when its current work ends; a message from a person, a steer, taken at its next pause)`);
+    expect(note).not.toContain("private note");
+    expect([queueNote([], "3"), queueNote(undefined, "3")]).toEqual(["", ""]);
+    expect(line({ queue: [theirs] })).toBe("one (session 12): idle; 1 message waits in its queue (a message from a person, a follow-up, taken when its current work ends)");
+    expect(childLine({ name: "gone", rec, deleted: true, queue: [theirs] }, o)).toBe("gone (session 12): deleted");
+    // the transcript's last activity: the newest model timestamp of its newest entries
+    expect([lastProgressAt([{ model: [{ timestamp: 5 }, { timestamp: 9 }] }, { model: [{ timestamp: 7 }] }, {}]), lastProgressAt([{ kind: "x" }]), lastProgressAt(undefined)]).toEqual([9, undefined, undefined]);
+    expect([span(40_000), span(12 * 60_000), span(3 * 3_600_000), span(72 * 3_600_000)]).toEqual(["40 s", "12 min", "3 h", "3 d"]);
+  });
+
+  test("(4.9i) the stalled setting: data/stall.json, 1..10080 minutes, a wrong file reads as the default", () => {
+    const dir = join(tmp, "stall");
+    mkdirSync(dir, { recursive: true });
+    const a = stallSettings(dir);
+    expect(a.minutes()).toBe(STALLED_MINUTES);
+    a.set(45);
+    expect([a.minutes(), stallSettings(dir).minutes(), JSON.parse(readFileSync(join(dir, "stall.json"), "utf8"))]).toEqual([45, 45, { stalledMinutes: 45 }]);
+    expect(() => a.set(0)).toThrow();
+    expect(() => a.set(10081)).toThrow();
+    writeFileSync(join(dir, "stall.json"), JSON.stringify({ stalledMinutes: 1.5 }));
+    expect(stallSettings(dir).minutes()).toBe(STALLED_MINUTES);
+    writeFileSync(join(dir, "stall.json"), "{");
+    expect(stallSettings(dir).minutes()).toBe(STALLED_MINUTES);
+  });
 });
 
 describe("over HTTP (stub server)", () => {
@@ -159,9 +206,13 @@ describe("over HTTP (stub server)", () => {
     expect(reports(after)[0].text).toContain("[subagent one answered, no reply needed] stub reply: first job");
     expect(reports(after)[0].text).toContain("[subagent two answered, no reply needed] stub reply: second job");
     expect(st.subagents.map((s: any) => s.name)).toEqual(["one", "two"]);
-    // list
+    // list: without a name, the idle ones counted (Stage 4.9i); "all" or a name lists them
     let t = await call(parent, { action: "list" });
+    expect(t.output).toBe('None at work: 2 idle. list with name "all" lists every one.');
+    t = await call(parent, { action: "list", name: "all" });
     expect(t.output).toMatch(/^one \(session \d+\): idle\ntwo \(session \d+\): idle$/);
+    expect((await call(parent, { action: "list", name: "two" })).output).toMatch(/^two \(session \d+\): idle$/);
+    expect((await call(parent, { action: "list", name: "nobody" })).output).toBe("No subagent named nobody.");
     // message: more work, reported again
     t = await call(parent, { action: "message", name: "one", message: "more work" });
     expect(t.output).toBe("Sent to one. Its answer comes back to you as a message; do not poll.");
@@ -171,6 +222,7 @@ describe("over HTTP (stub server)", () => {
     expect((await call(parent, { action: "spawn", name: "one", message: "x" })).output).toBe("one exists already; use message to give it more work.");
     expect((await call(parent, { action: "spawn", name: "Bad Name", message: "x" })).output).toStartWith("spawn needs a name");
     expect((await call(parent, { action: "spawn", name: "three", message: "  " })).output).toBe("spawn needs a message.");
+    expect((await call(parent, { action: "spawn", name: "all", message: "x" })).output).toBe(`"all" is the list action's word for every subagent: pick another name.`);
     // stop: a child at work is stopped; the parent hears it did not answer
     const one = st.subagents[0].id;
     t = await call(parent, { action: "message", name: "one", message: `STUB_BASH:sleep 30.${TAG}` });
@@ -182,6 +234,43 @@ describe("over HTTP (stub server)", () => {
     expect((await state(one)).busy).toBe(false);
     expect(lastTool(await state(one))).toMatchObject({ name: "bash", status: "aborted" }); // its command was stopped
     expect((await state(parent)).subagents[0].status).toBe("stopped");
+  }, 60_000);
+
+  test("(4.9i) list says what a child at work does and when it stalls; a message to it is queued, and list shows it", async () => {
+    const parent = await newSession();
+    const slow = await spawn(parent, "slow", `STUB_BASH:sleep 30.${TAG}`);
+    await until(slow, (s) => s.busy && lastTool(s)?.status === "running");
+    let t = await call(parent, { action: "list" });
+    expect(t.output).toMatch(new RegExp(`^slow \\(session ${slow}\\): working; running bash \\(sleep 30\\.${TAG}\\); last activity \\d+ s ago`));
+    // nothing new for 2 s (this file's setting): stalled
+    for (const end = Date.now() + 15_000; !(t.output as string).includes("stalled"); ) {
+      if (Date.now() > end) throw new Error(t.output);
+      await Bun.sleep(300);
+      t = await call(parent, { action: "list", name: "slow" });
+    }
+    expect(t.output).toContain("stalled, nothing new for 2 s or more");
+    // a message to it while it works waits: the parent is told so, and list shows the message (its own words)
+    t = await call(parent, { action: "message", name: "slow", message: "also check the logs, please" });
+    expect(t.output).toBe("Queued for slow: it is at work and takes the message at its next pause (after its current tool call, or when its work ends). list shows what waits. Its answer comes back to you as a message; do not poll.");
+    t = await call(parent, { action: "message", name: "slow", message: "then this", followUp: true });
+    expect(t.output).toStartWith("Queued for slow: it is at work and takes the message only when its current work ends; until then it works on what it had.");
+    t = await call(parent, { action: "list" });
+    expect(t.output).toContain(`; 2 messages wait in its queue (yours, a steer, taken at its next pause: "also check the logs, please"; yours, a follow-up, taken when its current work ends: "then this")`);
+    // an idle child: sent
+    await call(parent, { action: "stop", name: "slow" });
+    // (what waited may run first once it stops: idle with nothing queued, three looks in a row)
+    let calm = 0;
+    await until(slow, (s) => (calm = !s.busy && !s.items.some((x: any) => x.queued) ? calm + 1 : 0) >= 3, 20_000);
+    t = await call(parent, { action: "message", name: "slow", message: "one more" });
+    expect(t.output).toBe("Sent to slow. Its answer comes back to you as a message; do not poll.");
+    // the setting's route
+    expect((await c.get("/api/subagents/settings")).j).toEqual({ stalledMinutes: 30 });
+    let r = await c.post("/api/subagents/settings", { stalledMinutes: 0 });
+    expect([r.status, r.j.code]).toEqual([400, "bad_stall_setting"]);
+    r = await c.post("/api/subagents/settings", { stalledMinutes: 60 });
+    expect([r.status, r.j, (await c.get("/api/subagents/settings")).j]).toEqual([200, { stalledMinutes: 60 }, { stalledMinutes: 60 }]);
+    expect(JSON.parse(readFileSync(join(home, "data", "stall.json"), "utf8"))).toEqual({ stalledMinutes: 60 });
+    await c.post("/api/subagents/settings", { stalledMinutes: 30 });
   }, 60_000);
 
   test("at most 8 live children; a deleted one frees its place (and its name)", async () => {

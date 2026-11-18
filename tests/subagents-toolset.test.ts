@@ -131,7 +131,7 @@ describe("a read-only subagent", () => {
     expect(st.subagents.map((s: any) => [s.name, s.toolset])).toEqual([["looker", "read-only"], ["doer", undefined]]);
     expect((await state(ro)).subagentOf).toMatchObject({ sessionId: parent, name: "looker", toolset: "read-only" });
     expect((await state(rw)).subagentOf.toolset).toBeUndefined();
-    t = await call(parent, { action: "list" });
+    t = await call(parent, { action: "list", name: "all" });
     expect(t.output).toMatch(new RegExp(`^looker \\(session ${ro}, read-only\\): idle\\ndoer \\(session ${rw}\\): idle$`));
     // the toolset is the spawn's: a message asking for another is refused before anything is sent (the same one passes)
     t = await call(parent, { action: "message", name: "looker", message: "now write", toolset: "all" });
@@ -204,7 +204,7 @@ describe("plan mode (Stage 3.9x, D182)", () => {
     expect(t.status).toBe("done");
     // the message keeps its level above the parent's (off): no longer lowered
     expect((await state(scout)).thinking).toBe("high");
-    expect((await call(parent, { action: "list" })).output).toContain(`scout (session ${scout}, read-only)`);
+    expect((await call(parent, { action: "list", name: "scout" })).output).toContain(`scout (session ${scout}, read-only)`);
     expect((await call(parent, { action: "stop", name: "doer" })).status).toBe("done");
     // (the team tool stays blocked by the plan guard: the policy table above; the switch is off here)
     // off: a spawn has every tool again; the read-only child stays so
@@ -227,7 +227,8 @@ describe("message {followUp}", () => {
     const child = spawned(t);
     await until(child, (s) => s.busy);
     t = await call(parent, { action: "message", name: "worker", message: "second job", followUp: true });
-    expect(t.output).toBe("Sent to worker (after its current work). Its answer comes back to you as a message; do not poll.");
+    // (Stage 4.9i: the parent is told it waits)
+    expect(t.output).toBe("Queued for worker: it is at work and takes the message only when its current work ends; until then it works on what it had. list shows what waits. Its answer comes back to you as a message; do not poll.");
     expect((await state(child)).busy).toBe(true);
     const st = await until(parent, (s) => !s.busy && reports(s).flatMap((r: any) => r.reports).length >= 2 && s);
     const sent = reports(st).flatMap((r: any) => r.reports);

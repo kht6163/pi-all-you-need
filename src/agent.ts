@@ -188,6 +188,8 @@ export type AgentOptions = {
   onMemory?: (projectId: string) => void;
   /** The `subagent` tool and its tasks (Stage 3.2h; the server: on). Absent (tests of a bare agent): neither. */
   subagents?: boolean;
+  /** (Stage 4.9i, D254, src/stall.ts) when a linked session at work counts as stalled (data/stall.json). Absent: 30 min. */
+  stall?: { ms: () => number };
   /**
    * The models linked sessions (subagent spawn, team start) may run on besides their session's own (Stage 3.4r, D111:
    * the owner's list, data/provider.json subagentModels, read on every use) and why one cannot be used now (undefined:
@@ -925,6 +927,7 @@ export async function openAgent(opts: AgentOptions) {
     removeTools: () => [...(opts.teams ? [teams.tool] : []), ...(askTool ? [askTool] : [])], // (a subagent never gets the team tool, Stage 3.3g, nor ask, 4.1d)
     models: linkedModelDeps, // (a spawn's model, Stage 3.4s)
     defs: opts.agentDefs, // (a spawn's agent definition, Stage 3.9l)
+    ...(opts.stall ? { stalledMs: opts.stall.ms } : {}), // (list's stalled mark, Stage 4.9i)
   });
   // the parent's live children by name (none: no section, so a session without children keeps its prompt bytes)
   prompt.register("subagents", { order: 60, render: subagents.section });
