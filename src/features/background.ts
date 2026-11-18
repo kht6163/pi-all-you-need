@@ -18,7 +18,8 @@
  * were not told yet go as ONE message (their parts joined by a blank line; requestId "background:<id>+<id>...", entry
  * data {tasks: [...]}: a card each, in one group), and as a steer: a task is the work of the run that started it, so a
  * busy session takes it at its next pause instead of after the answer it is writing; an idle one waits BG_GATHER_MS for
- * the tasks that end a moment after (one courier per session, tellSoon). A stop (the agent's, a person's) sends nothing.
+ * the tasks that end a moment after (one courier per session, tellSoon). The agent's own stop sends nothing; a person's
+ * stop of a notify task is told (Stage 4.9l, D256: the agent may be waiting for it; record `by: "person"`).
  *
  * The sandbox dies with the server (bwrap --die-with-parent): a server stop marks every running task "lost" at once,
  * and a start finds the ones a crash left "running" and marks them so too (nothing pretends they still run). Records
@@ -34,7 +35,8 @@
  * Routes:
  *  - GET /api/sessions/<id>/background -> {enabled, limit, tasks: [view]}; GET .../background/<task>[?from=<byte>] -> the
  *    output for people (display-masked): the end of it (BG_DISPLAY_TAIL, from a line) or from a byte on -> {task, from,
- *    to, start, text, skipped}; POST .../background/stop {id} -> {ok, task} (a person's stop: no message to the agent).
+ *    to, start, text, skipped}; POST .../background/stop {id} -> {ok, task} (a person's stop: Stage 4.9l, D256, the
+ *    agent is told "was stopped by a person" when the task was started with notify; the tool's stop tells nothing).
  *  - GET /api/background -> {enabled, limit, running: [view + sessionId]} (every session's running tasks: "Running now");
  *    POST /api/background {limit?, quietMinutes?} (1..MAX_BG_LIMIT; Stage 4.9k: 0..MAX_BG_QUIET_MINUTES) -> {ok, limit,
  *    quietMinutes} (400 bad_background_limit, bad_background_quiet); GET also says quietMinutes.
@@ -66,6 +68,8 @@ type Live = {
   reason?: "stopped" | "runaway" | "quiet" | "session";
   /** (Stage 4.9k) its quiet limit's watch (none: no limit). */
   quiet?: QuietWatch;
+  /** (Stage 4.9l) the stop was a person's. */
+  by?: "person";
   win: { at: number; bytes: number };
   done: Promise<void>;
 };
@@ -149,7 +153,7 @@ export class BackgroundTasks {
     const l = this.live.get(r.id);
     return {
       id: r.id, command: maskAll(r.command), status: r.status, code: r.code, startedAt: r.startedAt, ...(r.endedAt ? { endedAt: r.endedAt } : {}),
-      ...(r.pid ? { pid: r.pid } : {}), notify: r.notify, bytes: l ? l.out.log.end : r.bytes ?? 0, ...(r.error ? { error: maskAll(r.error) } : {}),
+      ...(r.pid ? { pid: r.pid } : {}), notify: r.notify, bytes: l ? l.out.log.end : r.bytes ?? 0, ...(r.error ? { error: maskAll(r.error) } : {}), ...(r.by ? { by: r.by } : {}),
     };
   }
 
@@ -248,7 +252,9 @@ export class BackgroundTasks {
     const r = live.rec;
     if (this.closing || live.reason === "session") return; // (closing: marked lost already; a deleted session: its records go)
     const status: BgStatus = live.reason ?? (code === null ? "killed" : "exited");
-    Object.assign(r, { status, code: status === "exited" ? code : null, endedAt: Date.now(), bytes: live.out.log.end, told: !(r.notify && (status === "exited" || status === "runaway" || status === "quiet")) });
+    // (Stage 4.9l, D256) a person's stop of a notify task is told too: the agent may wait for it; its own stop is not
+    const byPerson = status === "stopped" && live.by === "person";
+    Object.assign(r, { status, ...(byPerson ? { by: "person" as const } : {}), code: status === "exited" ? code : null, endedAt: Date.now(), bytes: live.out.log.end, told: !(r.notify && (status === "exited" || status === "runaway" || status === "quiet" || byPerson)) });
     this.prune(r.sid);
     this.save();
     this.deps.log(`session ${r.sid} background task ${r.id} ${status === "exited" ? `exited with code ${code}` : status} after ${r.endedAt! - r.startedAt} ms`);
@@ -349,13 +355,16 @@ export class BackgroundTasks {
   /** Messages a stop or a crash kept from being sent (called once the server is up). */
   resume(): void { for (const sid of new Set(this.recs.filter((r) => !bgLive(r.status) && r.told === false).map((r) => r.sid))) this.tellSoon(sid); }
 
-  /** Stops `id` of the session (the agent's or a person's stop): resolves once it has ended (at most 5 s). */
-  async stop(sid: string, id: string): Promise<BgRecord | undefined> {
+  /**
+   * Stops `id` of the session: resolves once it has ended (at most 5 s). `by` (Stage 4.9l, D256): "person" from the
+   * session's panel and Running now (a notify task's agent is told), "agent" from the tool (not told).
+   */
+  async stop(sid: string, id: string, by: "agent" | "person" = "agent"): Promise<BgRecord | undefined> {
     const r = this.find(sid, id);
     if (!r) return undefined;
     const l = this.live.get(id);
     if (l) {
-      if (!l.reason) l.reason = "stopped";
+      if (!l.reason) { l.reason = "stopped"; if (by === "person") l.by = "person"; }
       l.proc.kill();
       await Promise.race([l.done, Bun.sleep(5000)]);
       this.deps.log(`session ${sid} background task ${id} stopped`);
@@ -462,7 +471,7 @@ export function registerBackgroundRoutes({ route, sessionRoute, json, log, tasks
     if (typeof want !== "string" || !TASK_ID.test(want)) return json(400, { error: "id is a background task's id", code: "bad_background" });
     if (!tasks.find(sid, want)) return json(404, { error: "no such background task", code: "no_such_task" });
     log(`session ${id} background task ${want}: a person's stop`);
-    const r = await tasks.stop(sid, want);
+    const r = await tasks.stop(sid, want, "person");
     return json(200, { ok: true, task: r ? tasks.view(r) : null });
   });
 

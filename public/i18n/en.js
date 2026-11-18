@@ -213,6 +213,7 @@
     "bg.status.running": "running",
     "bg.status.exited": "exit {code}",
     "bg.status.stopped": "stopped",
+    "bg.status.stoppedByPerson": "stopped by a person",
     "bg.status.killed": "killed",
     "bg.status.lost": "ended by a restart",
     "bg.status.runaway": "too much output",

@@ -1377,8 +1377,9 @@ Extensions > Background sets how many may run at once per session (default 10) a
 before it is stopped (default 60 minutes, or never; `data/background.json` `{limit, quietMinutes}`, `GET`/`POST
 /api/background`). A start may give its own `quietMinutes` (0: never, for a server or watcher that can be quiet); the
 start's answer says the value it got. A task that ends by itself, writes too much or is stopped for its silence sends
-the agent one `[background]` message (tasks that end together share one) unless it was started with `notify: false`.
-Tasks end when the server restarts.
+the agent one `[background]` message (tasks that end together share one) unless it was started with `notify: false`;
+so does one you stop in the Background panel or Running now ("was stopped by a person": the agent may be waiting for
+it), while the agent's own stop sends nothing. Tasks end when the server restarts.
 
 ### Subagents and teams
 

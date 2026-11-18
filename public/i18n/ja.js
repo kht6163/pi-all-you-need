@@ -212,6 +212,7 @@
     "bg.status.running": "実行中",
     "bg.status.exited": "終了コード {code}",
     "bg.status.stopped": "停止済み",
+    "bg.status.stoppedByPerson": "人が停止",
     "bg.status.killed": "強制終了",
     "bg.status.lost": "再起動で終了",
     "bg.status.runaway": "出力が多すぎます",

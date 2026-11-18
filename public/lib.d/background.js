@@ -16,6 +16,8 @@
       return { key: "bg.status.exited", params: { code: code === null ? "?" : code }, tone: code === 0 ? "done" : "error" };
     }
     if (st === "runaway" || st === "failed") return { key: `bg.status.${st}`, params: {}, tone: "error" };
+    // (Stage 4.9l: a person's stop says so)
+    if (st === "stopped" && task.by === "person") return { key: "bg.status.stoppedByPerson", params: {}, tone: "interrupted" };
     // (Stage 4.9k: quiet, stopped for printing nothing for its quiet limit)
     if (st === "stopped" || st === "killed" || st === "lost" || st === "quiet") return { key: `bg.status.${st}`, params: {}, tone: "interrupted" };
     return { key: "bg.status.exited", params: { code: "?" }, tone: "error" };

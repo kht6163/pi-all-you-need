@@ -213,6 +213,7 @@
     "bg.status.running": "运行中",
     "bg.status.exited": "退出码 {code}",
     "bg.status.stopped": "已停止",
+    "bg.status.stoppedByPerson": "已被人停止",
     "bg.status.killed": "已被终止",
     "bg.status.lost": "因重启结束",
     "bg.status.runaway": "输出过多",

@@ -19,6 +19,8 @@ describe("lib.d/background.js", () => {
     expect(["runaway", "failed"].map((s) => UI.bgBadge({ status: s }).tone)).toEqual(["error", "error"]);
     // (Stage 4.9k) stopped for printing nothing; the quiet limit's choices (the saved one too)
     expect(UI.bgBadge({ status: "quiet" })).toEqual({ key: "bg.status.quiet", params: {}, tone: "interrupted" });
+    // (Stage 4.9l) a person's stop says so; the agent's is plain "stopped"
+    expect([UI.bgBadge({ status: "stopped", by: "person" }).key, UI.bgBadge({ status: "stopped" }).key]).toEqual(["bg.status.stoppedByPerson", "bg.status.stopped"]);
     expect([UI.bgQuietChoices(60), UI.bgQuietChoices(45), UI.bgQuietChoices(-1)]).toEqual([[0, 15, 30, 60, 120, 240, 480], [0, 15, 30, 45, 60, 120, 240, 480], [0, 15, 30, 60, 120, 240, 480]]);
     expect(hookFns(appSource(), "extCard")).toEqual(expect.arrayContaining(["bgLimitCard"]));
     expect(fnBody(appSource(), "bgLimitCard")).toContain('mcpSelect({ key: "bg-quiet"');

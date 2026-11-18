@@ -235,6 +235,7 @@
     "bg.status.running": "실행 중",
     "bg.status.exited": "종료 코드 {code}",
     "bg.status.stopped": "중지됨",
+    "bg.status.stoppedByPerson": "사람이 중지함",
     "bg.status.killed": "강제 종료됨",
     "bg.status.lost": "재시작으로 끝남",
     "bg.status.runaway": "출력이 너무 많음",

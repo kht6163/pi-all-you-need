@@ -2558,7 +2558,7 @@ entryViews.register(BACKGROUND_ENTRY_KIND, {
     const status = (x: any) => BG_STATUSES.includes(x.status) ? x.status : "exited", code = (x: any) => typeof x.code === "number" ? x.code : null;
     const failed = list.filter((x: any) => !(status(x) === "exited" && code(x) === 0)).length;
     list.forEach((x: any, i: number) => items.push({
-      type: "background", task: x.task.slice(0, 40), command: x.command, status: status(x),
+      type: "background", task: x.task.slice(0, 40), command: x.command, status: status(x), ...(x.by === "person" ? { by: "person" } : {}), // (a person's stop, Stage 4.9l)
       code: code(x), ms: Number(x.ms) || 0, output: typeof x.output === "string" ? x.output : "",
       ...(x.clipped ? { clipped: true } : {}), text: cut.length === list.length ? cut[i] : i ? "" : whole,
       ...(list.length > 1 ? { group: list.length, gi: i, groupFailed: failed } : {}), ...src,

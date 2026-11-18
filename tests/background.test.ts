@@ -74,6 +74,7 @@ describe("src/background.ts", () => {
     expect(fired).toBe(1);
     const r: BgRecord = { id: "bgq1", sid: "1", command: "npm test", cwd: "/p", startedAt: 0, endedAt: 3_600_000, status: "quiet", code: null, notify: true, readAt: 0, quietMs: 3_600_000, quietMinutes: 60 };
     expect(bgOutcome(r)).toBe("was stopped: it printed nothing for 1h 00m 00s, its quiet limit");
+    expect([bgOutcome({ status: "stopped", code: null }), bgOutcome({ status: "stopped", code: null, by: "person" })]).toEqual(["was stopped", "was stopped by a person"]); // (4.9l)
     expect(bgMessage(r, "hi\n")).toStartWith("[background] Task bgq1 was stopped: it printed nothing for 1h 00m 00s, its quiet limit after 1h 00m 00s.");
     expect(bgMessage(r, "hi\n")).toEndWith("If it is a server or watcher that can be quiet, start it again with quietMinutes 0.");
   });
@@ -386,6 +387,25 @@ describe.skipIf(!bwrapAvailable())("background tasks over HTTP (the project's sa
     expect(await call({ action: "start", command: "true", quietMinutes: -1 }, id)).toContain("quietMinutes: expected >= 0"); // (the schema's)
     const bad = await c.post("/api/background", { quietMinutes: 1.5 });
     expect([bad.status, bad.j.code]).toEqual([400, "bad_background_quiet"]);
+  }, 40000);
+
+  test("(4.9l) a person's stop of a notify task tells the agent (one turn, the card says so); of a notify: false one, nothing; the tool's stop, nothing", async () => {
+    const id = await newSession();
+    const told = idOf(await call({ action: "start", command: "echo before; sleep 30" }, id));
+    const quietOne = idOf(await call({ action: "start", command: "sleep 30", notify: false }, id));
+    const own = idOf(await call({ action: "start", command: "sleep 30" }, id));
+    await until("all three running", () => tasks(id), (l: any[]) => l.filter((t) => t.status === "running").length === 3);
+    for (const t of [told, quietOne]) expect((await c.post(`/api/sessions/${id}/background/stop`, { id: t })).j.task).toMatchObject({ status: "stopped", by: "person" });
+    expect(await call({ action: "stop", id: own }, id)).toBe(`Stopped ${own}.`);
+    const st = await until("the person's stop told", () => state(id), (st: any) => (st.items ?? []).some((i: any) => i.type === "background" && i.task === told) && !st.busy);
+    const card = st.items.find((i: any) => i.type === "background" && i.task === told);
+    expect([card.status, card.by, card.output]).toEqual(["stopped", "person", "before"]);
+    expect(card.text).toStartWith(`[background] Task ${told} was stopped by a person after `);
+    expect(st.items.filter((i: any) => i.type === "assistant" && String(i.text).startsWith("stub reply: [background]")).length).toBe(1);
+    await Bun.sleep(300);
+    const after = JSON.stringify((await state(id)).items);
+    expect([after.includes(`Task ${quietOne}`), after.includes(`Task ${own}`)]).toEqual([false, false]);
+    expect([(await task(own, id)).by, (await task(own, id)).status]).toEqual([undefined, "stopped"]);
   }, 40000);
 
   test("plan mode blocks the tool", async () => {

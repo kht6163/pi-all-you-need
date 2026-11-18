@@ -91,9 +91,11 @@ export type BgRecord = {
   /** (Stage 4.9k) its quiet limit (ms; 0: none) and in minutes, fixed at its start; absent: a task from before 4.9k (none). */
   quietMs?: number;
   quietMinutes?: number;
+  /** (Stage 4.9l, D256) a person stopped it (the session's panel, Running now): told when it was started with notify. */
+  by?: "person";
 };
 /** What the browser gets of a task (command display-masked by the caller). */
-export type BgView = { id: string; command: string; status: BgStatus; code: number | null; startedAt: number; endedAt?: number; pid?: number; notify: boolean; bytes: number; error?: string };
+export type BgView = { id: string; command: string; status: BgStatus; code: number | null; startedAt: number; endedAt?: number; pid?: number; notify: boolean; bytes: number; error?: string; by?: "person" };
 
 /** A refused start or call (the tool's text; a route's code and status). */
 export class BgRefused extends Error {
@@ -120,12 +122,12 @@ export function bgDuration(ms: number): string {
   return `${Math.floor(s / 3600)}h ${p2(Math.floor(s / 60) % 60)}m ${p2(s % 60)}s`;
 }
 /** How a task stands, in words (the tool's texts and the agent's message). */
-export function bgOutcome(r: Pick<BgRecord, "status" | "code" | "error"> & { quietMs?: number }): string {
+export function bgOutcome(r: Pick<BgRecord, "status" | "code" | "error"> & { quietMs?: number; by?: "person" }): string {
   switch (r.status) {
     case "starting": return "starting";
     case "running": return "running";
     case "exited": return `exited with code ${r.code ?? "?"}`;
-    case "stopped": return "was stopped";
+    case "stopped": return r.by === "person" ? "was stopped by a person" : "was stopped";
     case "killed": return "was killed (its project's sandbox stopped)";
     case "runaway": return "was stopped: it wrote more output than its log can keep";
     case "quiet": return `was stopped: it printed nothing for ${bgDuration(r.quietMs ?? 0)}, its quiet limit`;
@@ -161,7 +163,7 @@ export const BG_NEXT_PART = /\n\n(?=\[background\] Task bg[a-z0-9]{1,20} )/;
 /** The card's data (the entry): what it shows without reading the log again. A message of several: {tasks: [this, ...]}. */
 export function bgEntryData(r: BgRecord, output: string, now = Date.now()): Record<string, unknown> {
   const { text, clipped } = bgTail(output, TELL_CHARS);
-  return { task: r.id, command: r.command, status: r.status, code: r.code, ms: Math.max(0, (r.endedAt ?? now) - r.startedAt), output: text, ...(clipped ? { clipped: true } : {}), at: r.endedAt ?? now };
+  return { task: r.id, command: r.command, status: r.status, ...(r.by ? { by: r.by } : {}), code: r.code, ms: Math.max(0, (r.endedAt ?? now) - r.startedAt), output: text, ...(clipped ? { clipped: true } : {}), at: r.endedAt ?? now };
 }
 
 // ---- the text pipeline: bytes -> text without terminal escapes -> exec-masked text kept ------------------------------

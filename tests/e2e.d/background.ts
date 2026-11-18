@@ -47,6 +47,9 @@ export default [
       await page.until(`!document.querySelector('#sessions .s-row[data-id="${sid}"] .s-bg')`, "the row's mark gone");
       await page.key("Escape", "Escape", 27);
       await page.until(`document.getElementById("bg-panel").hidden && ${layers(0)}`, "the panel closed");
+      // (Stage 4.9l, D256) a person's stop of a notify task is told to the agent: its card says who stopped it
+      const byPerson = await tr(page, "bg.status.stoppedByPerson");
+      await page.until(`[...document.querySelectorAll("#col details.bg-card")].some((c) => c.querySelector(".badge").textContent === ${JSON.stringify(byPerson)})`, "the person's stop told", 20000);
       expect(page.errors).toEqual([]);
     },
   },
@@ -74,11 +77,13 @@ export default [
         await page.send("Emulation.clearDeviceMetricsOverride", {});
       }
       // the agent's message when it ended: a card with how it ended and its output
-      await page.until(`document.querySelector("#col details.bg-card")`, "the card", 20000);
-      expect(await page.eval<string[]>(`(() => { const c = document.querySelector("#col details.bg-card"); return [c.dataset.status, c.querySelector(".badge").textContent, c.querySelector(".term").textContent]; })()`))
+      // (the step before's person-stop card is above it: Stage 4.9l)
+      const card = `[...document.querySelectorAll("#col details.bg-card")].find((c) => c.querySelector(".term") && c.querySelector(".term").textContent === "card-line")`;
+      await page.until(card, "the card", 20000);
+      expect(await page.eval<string[]>(`(() => { const c = ${card}; return [c.dataset.status, c.querySelector(".badge").textContent, c.querySelector(".term").textContent]; })()`))
         .toEqual(["error", await page.eval<string>(`PiaynI18n.t("bg.status.exited", { code: 2 })`), "card-line"]);
       // its Output opens the panel at that task
-      await page.eval(`document.querySelector("#col details.bg-card .bg-card-open").click()`);
+      await page.eval(`${card}.querySelector(".bg-card-open").click()`);
       await page.until(`!document.getElementById("bg-out").hidden && /card-line/.test(document.getElementById("bg-pre").textContent)`, "the task's output from the card");
       await page.key("Escape", "Escape", 27);
       await page.until(`document.getElementById("bg-panel").hidden && ${layers(0)}`, "closed again");
@@ -100,10 +105,10 @@ export default [
       await page.until(`document.querySelectorAll("#col details.bg-card.bg-grouped").length === 2`, "the group's two cards", 20000);
       const got = await page.eval<any[]>(`[...document.querySelectorAll("#col details.bg-card.bg-grouped")].map((c) => [c.classList.contains("bg-group-first"), c.classList.contains("bg-group-last"), c.querySelector(".term").textContent, c.dataset.status])`);
       expect(got).toEqual([[true, false, "group-a", "done"], [false, true, "group-b", "error"]]);
-      // the second sits close under the first (one group), the earlier lone card stays as it was
+      // the second sits close under the first (one group), the earlier lone cards stay as they were
       const gap = await page.eval<number>(`(() => { const [a, b] = document.querySelectorAll("#col details.bg-card.bg-grouped"); return Math.round(b.getBoundingClientRect().top - a.getBoundingClientRect().bottom); })()`);
       expect(gap).toBeLessThanOrEqual(4);
-      expect(await page.eval<number>(`document.querySelectorAll("#col details.bg-card:not(.bg-grouped)").length`)).toBe(1);
+      expect(await page.eval<number>(`document.querySelectorAll("#col details.bg-card:not(.bg-grouped)").length`)).toBe(2); // (the person's stop, Stage 4.9l, and the exit)
       // (Stage 4.6f) the title line over the group, in the first card's box (the log's row): two ended, one failed
       const head = await page.eval<any>(`(() => { const box = document.querySelector("#col > .bg-group"), a = document.querySelector("#col details.bg-card.bg-group-first"); if (!box) return null; const h = box.querySelector(":scope > .bg-group-head"); return { inBox: box.lastElementChild === a, row: box.dataset.key !== undefined && !box.dataset.eid, title: h.querySelector(".bg-group-title").textContent, failed: (h.querySelector(".badge") || {}).textContent, above: h.getBoundingClientRect().height > 0 && h.getBoundingClientRect().bottom <= a.getBoundingClientRect().top, boxes: document.querySelectorAll("#col .bg-group").length }; })()`);
       expect(head).toEqual({ inBox: true, row: true, title: await tr(page, "bg.groupHead", { count: 2 }), failed: await tr(page, "bg.groupFailed", { count: 1 }), above: true, boxes: 1 });
