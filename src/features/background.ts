@@ -6,8 +6,10 @@
  * folder the agent's bash has; the session's worktree when it has one). Every process it starts lives in the sandbox's
  * pid namespace, so a stop (killSandbox) ends them all. Its output goes through BgOutput (BgTextPipe: escapes
  * stripped, known secrets masked; each write shown at once, 3.9z3 — a secret split across writes may show) into an OutputLog of its own ($PIAYN_HOME/data/background/logs/<id>/, capped at BG_LOG_BYTES); one
- * that writes more than BG_RUNAWAY_BYTES within BG_RUNAWAY_MS is stopped ("runaway"). At most the setting's number
- * (default 10, $PIAYN_HOME/data/background.json) run at once per session.
+ * that writes more than BG_RUNAWAY_BYTES within BG_RUNAWAY_MS is stopped ("runaway"); Stage 4.9k (D255) one that prints
+ * nothing for its quiet limit (the start's quietMinutes, else the setting's, default 60, 0: none; src/background.ts
+ * QuietWatch, a monotonic clock) is stopped too ("quiet"), and told as an end. At most the setting's number
+ * (default 10, $PIAYN_HOME/data/background.json {limit, quietMinutes}) run at once per session.
  *
  * When one ends by itself (or runs away) and its start asked for it (notify), the session gets a message
  * ("[background] Task <id> exited with code 0 after 10m 00s." + the command and the end of its output; requestId
@@ -34,7 +36,8 @@
  *    output for people (display-masked): the end of it (BG_DISPLAY_TAIL, from a line) or from a byte on -> {task, from,
  *    to, start, text, skipped}; POST .../background/stop {id} -> {ok, task} (a person's stop: no message to the agent).
  *  - GET /api/background -> {enabled, limit, running: [view + sessionId]} (every session's running tasks: "Running now");
- *    POST /api/background {limit} (1..MAX_BG_LIMIT) -> {ok, limit}.
+ *    POST /api/background {limit?, quietMinutes?} (1..MAX_BG_LIMIT; Stage 4.9k: 0..MAX_BG_QUIET_MINUTES) -> {ok, limit,
+ *    quietMinutes} (400 bad_background_limit, bad_background_quiet); GET also says quietMinutes.
  *  - state (order 63, hub): {background: {running, tasks}} while the session has any; event `background` {id, running}
  *    to every stream when a session's count changes; event `bg-output` {id, task, from, to, text} (display-masked,
  *    batched ~150 ms) to the session's own streams while a task prints.
@@ -43,7 +46,7 @@
 import { mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { getSession, onSessionDeleted, QueueFull, SendRefused, sendMessage, SessionGone, sessionFolder, sessionProject, sessionWorking, type Agent } from "../agent.ts";
-import { BACKGROUND_ENTRY_KIND, BACKGROUND_EXTENSION, BG_DISPLAY_TAIL, BG_GATHER_MS, BG_TELL_MAX, BG_KEEP_ENDED, BG_LOG_BYTES, BG_RUNAWAY_BYTES, BG_RUNAWAY_MS, BgOutput, BgRefused, bgEntryData, bgLive, bgMessage, DEFAULT_BG_LIMIT, MAX_BG_LIMIT, OutputLog, READ_CHARS, READ_LINES, TELL_CHARS, type BackgroundToolDeps, type BgRecord, type BgStatus, type BgView } from "../background.ts";
+import { BACKGROUND_ENTRY_KIND, BACKGROUND_EXTENSION, BG_DISPLAY_TAIL, BG_GATHER_MS, BG_TELL_MAX, BG_KEEP_ENDED, BG_LOG_BYTES, BG_RUNAWAY_BYTES, BG_RUNAWAY_MS, BgOutput, BgRefused, bgEntryData, bgLive, bgMessage, DEFAULT_BG_LIMIT, DEFAULT_BG_QUIET_MINUTES, MAX_BG_LIMIT, MAX_BG_QUIET_MINUTES, OutputLog, QuietWatch, validQuietMinutes, READ_CHARS, READ_LINES, TELL_CHARS, type BackgroundToolDeps, type BgRecord, type BgStatus, type BgView } from "../background.ts";
 import { shellArgv, type Backends } from "../backend.ts";
 import { writeFileAtomic } from "../home.ts";
 import { maskAll, maskExec } from "../mask.ts";
@@ -59,8 +62,10 @@ type Live = {
   rec: BgRecord; proc: LongProc;
   /** Its output: the masking pipe, the log, the viewers' batches (src/background.ts BgOutput). */
   out: BgOutput;
-  /** Why it is being ended by us ("stopped", "runaway", or the session going: "session"). */
-  reason?: "stopped" | "runaway" | "session";
+  /** Why it is being ended by us ("stopped", "runaway", "quiet", or the session going: "session"). */
+  reason?: "stopped" | "runaway" | "quiet" | "session";
+  /** (Stage 4.9k) its quiet limit's watch (none: no limit). */
+  quiet?: QuietWatch;
   win: { at: number; bytes: number };
   done: Promise<void>;
 };
@@ -76,6 +81,10 @@ export class BackgroundTasks {
   private seq = 0;
   private closing = false;
   limit = DEFAULT_BG_LIMIT;
+  /** (Stage 4.9k, D255) the quiet limit a start without its own gets (minutes; 0: none). */
+  quietMinutes = DEFAULT_BG_QUIET_MINUTES;
+  /** A minute's ms (PIAYN_BG_QUIET_UNIT_MS in tests). */
+  readonly quietUnitMs: number;
   readonly dir: string;
   private readonly logsDir: string;
   private readonly file: string;
@@ -98,8 +107,13 @@ export class BackgroundTasks {
     this.logBytes = Number(process.env.PIAYN_BG_LOG_BYTES) > 0 ? Number(process.env.PIAYN_BG_LOG_BYTES) : BG_LOG_BYTES;
     this.runawayBytes = Number(process.env.PIAYN_BG_RUNAWAY_BYTES) > 0 ? Number(process.env.PIAYN_BG_RUNAWAY_BYTES) : BG_RUNAWAY_BYTES;
     this.gatherMs = Number(process.env.PIAYN_BG_GATHER_MS) >= 0 && process.env.PIAYN_BG_GATHER_MS ? Number(process.env.PIAYN_BG_GATHER_MS) : BG_GATHER_MS;
+    this.quietUnitMs = Number(process.env.PIAYN_BG_QUIET_UNIT_MS) > 0 ? Number(process.env.PIAYN_BG_QUIET_UNIT_MS) : 60_000;
     mkdirSync(this.logsDir, { recursive: true, mode: 0o700 });
-    try { const s = JSON.parse(readFileSync(this.settingsFile, "utf8")); if (validLimit(s?.limit)) this.limit = s.limit; } catch {}
+    try {
+      const s = JSON.parse(readFileSync(this.settingsFile, "utf8"));
+      if (validLimit(s?.limit)) this.limit = s.limit;
+      if (validQuietMinutes(s?.quietMinutes)) this.quietMinutes = s.quietMinutes;
+    } catch {}
     this.load();
   }
 
@@ -119,9 +133,12 @@ export class BackgroundTasks {
   private save(): void {
     try { writeFileAtomic(this.file, JSON.stringify(this.recs)); } catch (e: any) { this.deps.log(`background: tasks not saved: ${maskAll(String(e?.message ?? e))}`); }
   }
-  setLimit(n: number): void {
-    this.limit = n;
-    writeFileAtomic(this.settingsFile, JSON.stringify({ limit: n }));
+  /** The settings (data/background.json): what is not given stays. */
+  setSettings(o: { limit?: number; quietMinutes?: number }): void {
+    const next = { limit: o.limit ?? this.limit, quietMinutes: o.quietMinutes ?? this.quietMinutes };
+    writeFileAtomic(this.settingsFile, JSON.stringify(next));
+    this.limit = next.limit;
+    this.quietMinutes = next.quietMinutes;
   }
   enabled(): boolean { return this.deps.extensions.isEnabled(BACKGROUND_EXTENSION); }
   private logOf(id: string): OutputLog { return this.live.get(id)?.out.log ?? new OutputLog(join(this.logsDir, id), id, this.logBytes); }
@@ -137,7 +154,7 @@ export class BackgroundTasks {
   }
 
   /** Starts `command` in the session's folder and sandbox (see the head comment); throws BgRefused when it cannot. */
-  async start(conversationId: string, command: string, notify: boolean): Promise<BgRecord> {
+  async start(conversationId: string, command: string, notify: boolean, quietMinutes?: number): Promise<BgRecord> {
     if (this.closing) throw new BgRefused("The server is stopping.", "background_off");
     if (!this.enabled()) throw new BgRefused("Background tasks are off (Settings > Extensions).", "background_off");
     const agent = this.deps.agent();
@@ -157,7 +174,9 @@ export class BackgroundTasks {
     const cwd = (await sessionFolder(agent, conv, p.path, false)) ?? p.path;
     // (no await from the count to the record: two starts at once cannot both pass the limit)
     if (this.running(sid).length >= this.limit) throw new BgRefused(`A session can run ${this.limit} background tasks at once. Stop one first.`, "background_limit", 409, { limit: this.limit });
-    const rec: BgRecord = { id: `bg${Date.now().toString(36).slice(-5)}${(++this.seq).toString(36)}`, sid, command: maskExec(command), cwd, startedAt: Date.now(), status: "starting", code: null, notify, readAt: 0 };
+    // (Stage 4.9k) its quiet limit: the start's, else the setting's now, fixed for the task
+    const quiet = quietMinutes !== undefined && validQuietMinutes(quietMinutes) ? quietMinutes : this.quietMinutes;
+    const rec: BgRecord = { id: `bg${Date.now().toString(36).slice(-5)}${(++this.seq).toString(36)}`, sid, command: maskExec(command), cwd, startedAt: Date.now(), status: "starting", code: null, notify, readAt: 0, quietMinutes: quiet, quietMs: quiet * this.quietUnitMs };
     this.recs.push(rec);
     this.save();
     this.onChange(sid);
@@ -180,6 +199,13 @@ export class BackgroundTasks {
     });
     let ended!: () => void;
     live = { rec, proc, out, win: { at: Date.now(), bytes: 0 }, done: new Promise<void>((r) => { ended = r; }) };
+    // (Stage 4.9k, D255) nothing printed for its quiet limit: stopped like a runaway (the sandbox's whole pid namespace)
+    if (rec.quietMs) live.quiet = new QuietWatch(rec.quietMs, () => {
+      if (live.reason) return;
+      live.reason = "quiet";
+      this.deps.log(`session ${sid} background task ${rec.id} stopped: no output for ${quiet} min, its quiet limit`);
+      live.proc.kill();
+    });
     this.live.set(rec.id, live);
     Object.assign(rec, { status: "running" as BgStatus, ...(proc.pid ? { pid: proc.pid } : {}) });
     this.save();
@@ -201,6 +227,7 @@ export class BackgroundTasks {
         const { done, value } = await reader.read();
         if (done) break;
         if (!value?.length) continue;
+        live.quiet?.grew(); // (every byte counts, kept or drained)
         const now = Date.now();
         if (now - live.win.at > BG_RUNAWAY_MS) live.win = { at: now, bytes: 0 };
         live.win.bytes += value.length;
@@ -215,12 +242,13 @@ export class BackgroundTasks {
     } catch {} finally { try { reader.releaseLock(); } catch {} }
   }
   private finish(live: Live, code: number | null): void {
+    live.quiet?.stop();
     live.out.end();
     this.live.delete(live.rec.id);
     const r = live.rec;
     if (this.closing || live.reason === "session") return; // (closing: marked lost already; a deleted session: its records go)
     const status: BgStatus = live.reason ?? (code === null ? "killed" : "exited");
-    Object.assign(r, { status, code: status === "exited" ? code : null, endedAt: Date.now(), bytes: live.out.log.end, told: !(r.notify && (status === "exited" || status === "runaway")) });
+    Object.assign(r, { status, code: status === "exited" ? code : null, endedAt: Date.now(), bytes: live.out.log.end, told: !(r.notify && (status === "exited" || status === "runaway" || status === "quiet")) });
     this.prune(r.sid);
     this.save();
     this.deps.log(`session ${r.sid} background task ${r.id} ${status === "exited" ? `exited with code ${code}` : status} after ${r.endedAt! - r.startedAt} ms`);
@@ -365,14 +393,14 @@ export class BackgroundTasks {
   close(): void {
     this.closing = true;
     const now = Date.now();
-    for (const l of this.live.values()) { l.out.drop(); Object.assign(l.rec, { status: "lost" as BgStatus, code: null, endedAt: now, bytes: l.out.log.end, told: true }); }
+    for (const l of this.live.values()) { l.quiet?.stop(); l.out.drop(); Object.assign(l.rec, { status: "lost" as BgStatus, code: null, endedAt: now, bytes: l.out.log.end, told: true }); }
     this.save();
   }
   /** The tool's side (src/background.ts createBackgroundTool). */
   toolDeps(): BackgroundToolDeps {
     const sidOf = (cid: string) => String(Number(cid));
     return {
-      start: (cid, command, notify) => this.start(cid, command, notify),
+      start: (cid, command, notify, quietMinutes) => this.start(cid, command, notify, quietMinutes),
       read: async (cid, id) => this.read(sidOf(cid), id),
       list: async (cid) => this.of(sidOf(cid)),
       stop: (cid, id) => this.stop(sidOf(cid), id),
@@ -441,16 +469,20 @@ export function registerBackgroundRoutes({ route, sessionRoute, json, log, tasks
   route("/api/background", {}, async ({ req, smallJson }) => {
     if (req.method === "GET") {
       const running = tasks.running().sort((a, b) => a.startedAt - b.startedAt).map((r) => ({ sessionId: r.sid, ...tasks.view(r) }));
-      return json(200, { enabled: tasks.enabled(), limit: tasks.limit, running });
+      return json(200, { enabled: tasks.enabled(), limit: tasks.limit, quietMinutes: tasks.quietMinutes, running });
     }
     if (req.method !== "POST") return json(405, { error: "method not allowed" });
     const { body, error } = await smallJson(256);
     if (error) return error;
-    const n = body?.limit;
-    if (!validLimit(n)) return json(400, { error: `limit is a whole number from 1 to ${MAX_BG_LIMIT}`, code: "bad_background_limit", params: { max: MAX_BG_LIMIT } });
-    tasks.setLimit(n);
-    log(`background: up to ${n} running tasks per session`);
-    return json(200, { ok: true, limit: n });
+    // {limit} and / or (Stage 4.9k) {quietMinutes}
+    const has = (k: string) => body !== null && typeof body === "object" && !Array.isArray(body) && Object.hasOwn(body, k);
+    const n = body?.limit, q = body?.quietMinutes;
+    if ((has("limit") || !has("quietMinutes")) && !validLimit(n)) return json(400, { error: `limit is a whole number from 1 to ${MAX_BG_LIMIT}`, code: "bad_background_limit", params: { max: MAX_BG_LIMIT } });
+    if (has("quietMinutes") && !validQuietMinutes(q)) return json(400, { error: `quietMinutes is a whole number from 0 (never) to ${MAX_BG_QUIET_MINUTES}`, code: "bad_background_quiet", params: { max: MAX_BG_QUIET_MINUTES } });
+    tasks.setSettings({ ...(has("limit") ? { limit: n } : {}), ...(has("quietMinutes") ? { quietMinutes: q } : {}) });
+    if (has("limit")) log(`background: up to ${n} running tasks per session`);
+    if (has("quietMinutes")) log(`background: a task with no output for ${q} min is stopped${q ? "" : " (never)"}`);
+    return json(200, { ok: true, limit: tasks.limit, quietMinutes: tasks.quietMinutes });
   });
   // messages a restart kept from being sent go now (the agent is up: this runs after openAgent)
   setTimeout(() => tasks.resume(), 0);

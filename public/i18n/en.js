@@ -217,6 +217,7 @@
     "bg.status.lost": "ended by a restart",
     "bg.status.runaway": "too much output",
     "bg.status.failed": "could not start",
+    "bg.status.quiet": "stopped: no output",
     "bg.started": "started {time}",
     "bg.runningFor": "running {time}",
     "bg.ranFor": "ran {time}",
@@ -246,6 +247,14 @@
     "err.background_limit": "Too many background tasks run in this session: stop one first",
     "err.no_such_task": "No such background task",
     "err.bad_background_limit": "The limit is a whole number from 1 to {max}",
+    // Stage 4.9k: Settings > Extensions > Background, the quiet limit
+    "bg.quiet": "Stop after no output for",
+    "bg.quietHint": "A task that prints nothing for this long is stopped and the agent is told (a hung test, a command waiting for input). The agent can give a task its own (quietMinutes).",
+    "bg.quietNever": "Never",
+    "bg.quietMinutes": "{count} min", // SHORT
+    "bg.quietHours": "{count} h", // SHORT
+    "bg.quietFailed": "The quiet limit was not saved: {error}",
+    "err.bad_background_quiet": "The quiet limit is a whole number of minutes from 0 (never) to {max}",
     "err.background_off": "Background tasks are off (Settings > Extensions)",
     "err.background_remote": "Background tasks are not available for a project on an SSH host",
 

@@ -16,7 +16,8 @@
       return { key: "bg.status.exited", params: { code: code === null ? "?" : code }, tone: code === 0 ? "done" : "error" };
     }
     if (st === "runaway" || st === "failed") return { key: `bg.status.${st}`, params: {}, tone: "error" };
-    if (st === "stopped" || st === "killed" || st === "lost") return { key: `bg.status.${st}`, params: {}, tone: "interrupted" };
+    // (Stage 4.9k: quiet, stopped for printing nothing for its quiet limit)
+    if (st === "stopped" || st === "killed" || st === "lost" || st === "quiet") return { key: `bg.status.${st}`, params: {}, tone: "interrupted" };
     return { key: "bg.status.exited", params: { code: "?" }, tone: "error" };
   }
   /**
@@ -74,7 +75,13 @@
   }
   api.registerErrors({
     bad_background: "err.bad_background", background_limit: "err.background_limit", no_such_task: "err.no_such_task",
-    bad_background_limit: "err.bad_background_limit", background_off: "err.background_off", background_remote: "err.background_remote",
+    bad_background_limit: "err.bad_background_limit", bad_background_quiet: "err.bad_background_quiet", background_off: "err.background_off", background_remote: "err.background_remote",
   });
-  Object.assign(api, { BG_VIEW_MAX, bgBadge, bgGroupHead, bgDuration, bgRan, bgBound, bgMerge, bgCountsApply, bgCountsOf });
+  /** (Stage 4.9k, D255) Settings > Extensions > Background "stopped after no output for" (minutes; 0: never), the saved one too. */
+  const BG_QUIET_CHOICES = [0, 15, 30, 60, 120, 240, 480];
+  function bgQuietChoices(saved) {
+    const n = Number(saved);
+    return Number.isSafeInteger(n) && n >= 0 && n <= 10080 && !BG_QUIET_CHOICES.includes(n) ? [...BG_QUIET_CHOICES, n].sort((a, b) => a - b) : BG_QUIET_CHOICES.slice();
+  }
+  Object.assign(api, { BG_QUIET_CHOICES, bgQuietChoices, BG_VIEW_MAX, bgBadge, bgGroupHead, bgDuration, bgRan, bgBound, bgMerge, bgCountsApply, bgCountsOf });
 })(typeof window !== "undefined" ? window : globalThis);

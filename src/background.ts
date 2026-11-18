@@ -47,6 +47,15 @@ export const BG_LOG_BYTES = 8 * 1024 * 1024;
 /** A task that writes more than this within BG_RUNAWAY_MS is stopped (its log could not keep up anyway). */
 export const BG_RUNAWAY_BYTES = 64 * 1024 * 1024;
 export const BG_RUNAWAY_MS = 10_000;
+/**
+ * (Stage 4.9k, D255; after pi-pocket (MIT) 10961c67, 8845510a) A task that prints nothing for this long is stopped
+ * ("quiet"): a hung test run, a command that waits for input. The default of the setting (data/background.json
+ * quietMinutes, 0..MAX_BG_QUIET_MINUTES, 0: never); a start may give its own (quietMinutes). The minute is
+ * PIAYN_BG_QUIET_UNIT_MS in tests.
+ */
+export const DEFAULT_BG_QUIET_MINUTES = 60;
+export const MAX_BG_QUIET_MINUTES = 10080;
+export const validQuietMinutes = (n: unknown): n is number => Number.isSafeInteger(n) && (n as number) >= 0 && (n as number) <= MAX_BG_QUIET_MINUTES;
 /** Ended tasks kept per session (their records and logs); older ones go. */
 export const BG_KEEP_ENDED = 20;
 /** What a viewer's first look gets: the end of the log. */
@@ -54,11 +63,12 @@ export const BG_DISPLAY_TAIL = 64 * 1024;
 
 /**
  * starting: being spawned; running; exited: ended by itself (code); stopped: by the agent or a person; killed: its
- * sandbox stopped under it (the project went, code null); runaway: stopped for writing too much; lost: the server
- * stopped or restarted while it ran (its sandbox dies with the server); failed: it could not start.
+ * sandbox stopped under it (the project went, code null); runaway: stopped for writing too much; quiet (Stage 4.9k):
+ * stopped for printing nothing for its quiet limit; lost: the server stopped or restarted while it ran (its sandbox
+ * dies with the server); failed: it could not start.
  */
-export type BgStatus = "starting" | "running" | "exited" | "stopped" | "killed" | "runaway" | "lost" | "failed";
-export const BG_STATUSES: readonly BgStatus[] = ["starting", "running", "exited", "stopped", "killed", "runaway", "lost", "failed"];
+export type BgStatus = "starting" | "running" | "exited" | "stopped" | "killed" | "runaway" | "quiet" | "lost" | "failed";
+export const BG_STATUSES: readonly BgStatus[] = ["starting", "running", "exited", "stopped", "killed", "runaway", "quiet", "lost", "failed"];
 export const bgLive = (s: BgStatus) => s === "starting" || s === "running";
 
 /** A task as stored ($PIAYN_HOME/data/background/tasks.json): `command` and `error` exec-masked. */
@@ -78,6 +88,9 @@ export type BgRecord = {
   tellId?: string;
   pid?: number;
   error?: string;
+  /** (Stage 4.9k) its quiet limit (ms; 0: none) and in minutes, fixed at its start; absent: a task from before 4.9k (none). */
+  quietMs?: number;
+  quietMinutes?: number;
 };
 /** What the browser gets of a task (command display-masked by the caller). */
 export type BgView = { id: string; command: string; status: BgStatus; code: number | null; startedAt: number; endedAt?: number; pid?: number; notify: boolean; bytes: number; error?: string };
@@ -107,7 +120,7 @@ export function bgDuration(ms: number): string {
   return `${Math.floor(s / 3600)}h ${p2(Math.floor(s / 60) % 60)}m ${p2(s % 60)}s`;
 }
 /** How a task stands, in words (the tool's texts and the agent's message). */
-export function bgOutcome(r: Pick<BgRecord, "status" | "code" | "error">): string {
+export function bgOutcome(r: Pick<BgRecord, "status" | "code" | "error"> & { quietMs?: number }): string {
   switch (r.status) {
     case "starting": return "starting";
     case "running": return "running";
@@ -115,6 +128,7 @@ export function bgOutcome(r: Pick<BgRecord, "status" | "code" | "error">): strin
     case "stopped": return "was stopped";
     case "killed": return "was killed (its project's sandbox stopped)";
     case "runaway": return "was stopped: it wrote more output than its log can keep";
+    case "quiet": return `was stopped: it printed nothing for ${bgDuration(r.quietMs ?? 0)}, its quiet limit`;
     case "lost": return "ended when the piayn server stopped or restarted";
     case "failed": return `could not start${r.error ? `: ${r.error}` : ""}`;
   }
@@ -139,6 +153,7 @@ export function bgMessage(r: BgRecord, output: string, now = Date.now()): string
   const parts = [`${BACKGROUND_PREFIX}Task ${r.id} ${bgOutcome(r)} after ${ranFor(r, now)}.`, `Command: ${r.command.replace(/\s*\n\s*/g, " ").slice(0, 300)}`];
   parts.push(text ? `${clipped ? "The end of its output" : "Its output"}:\n\n${fence(text)}` : "It printed nothing.");
   if (r.status === "exited") parts.push(`Read more with the background tool (action output, id ${r.id}).`);
+  if (r.status === "quiet") parts.push("If it is a server or watcher that can be quiet, start it again with quietMinutes 0.");
   return parts.join("\n");
 }
 /** Where the next task's part starts in a message of several (bgMessage's head line after a blank line). */
@@ -269,6 +284,36 @@ export class BgOutput {
   private stopTimers(): void { if (this.idle !== undefined) { this.timers.clear(this.idle); this.idle = undefined; } }
 }
 
+// ---- the quiet limit (Stage 4.9k, D255) ---------------------------------------------------------------------------
+/**
+ * Calls `onQuiet` once when nothing `grew()` for `limitMs` (after pi-pocket (MIT) 10961c67 / 8845510a: a monotonic
+ * clock, performance.now(), so a wall clock that jumps neither stops a task early nor keeps it). It looks every
+ * max(50, min(limit / 4, 15 s)) ms (an unref'd timer: it keeps no process alive); `check()` is that look (tests call it
+ * with their own `mono`). `stop()` ends it.
+ */
+export class QuietWatch {
+  private last: number;
+  private timer: ReturnType<typeof setInterval> | undefined;
+  private done = false;
+  private readonly mono: () => number;
+  constructor(readonly limitMs: number, private onQuiet: () => void, o: { mono?: () => number; timer?: boolean } = {}) {
+    this.mono = o.mono ?? (() => performance.now());
+    this.last = this.mono();
+    if (o.timer !== false) {
+      this.timer = setInterval(() => this.check(), Math.max(50, Math.min(limitMs / 4, 15_000)));
+      (this.timer as any).unref?.();
+    }
+  }
+  /** Something came (bytes, kept or not): it counts again from now. */
+  grew(): void { this.last = this.mono(); }
+  check(): void {
+    if (this.done || this.mono() - this.last < this.limitMs) return;
+    this.stop();
+    try { this.onQuiet(); } catch {}
+  }
+  stop(): void { this.done = true; if (this.timer !== undefined) { clearInterval(this.timer); this.timer = undefined; } }
+}
+
 // ---- the log on disk ------------------------------------------------------------------------------------------------
 /**
  * A task's output on disk: segment files `<id>.<offset>` in a server-owned folder (700; files 600), where offset is
@@ -369,7 +414,8 @@ export class OutputLog {
 // ---- the agent's tool ------------------------------------------------------------------------------------------------
 /** What the tool needs from the server's tasks (src/features/background.ts). */
 export type BackgroundToolDeps = {
-  start(conversationId: string, command: string, notify: boolean): Promise<BgRecord>;
+  /** `quietMinutes` (Stage 4.9k): the start's own quiet limit; absent: the setting's. */
+  start(conversationId: string, command: string, notify: boolean, quietMinutes?: number): Promise<BgRecord>;
   /** What it printed since the agent last read (moves the cursor); undefined: no such task in the session. */
   read(conversationId: string, id: string): Promise<{ r: BgRecord; text: string; skipped: number } | undefined>;
   list(conversationId: string): Promise<BgRecord[]>;
@@ -393,6 +439,8 @@ export function createBackgroundTool(deps: BackgroundToolDeps) {
       action: Type.Union([Type.Literal("start"), Type.Literal("output"), Type.Literal("list"), Type.Literal("stop")]),
       command: Type.Optional(Type.String({ description: "start: the bash command to run" })),
       notify: Type.Optional(Type.Boolean({ description: "start: get a message when it ends (default true)" })),
+      // (Stage 4.9k: no setting's value here: the tool's bytes stay as they are when the owner changes it)
+      quietMinutes: Type.Optional(Type.Integer({ minimum: 0, maximum: MAX_BG_QUIET_MINUTES, description: "start: minutes with no output before it is stopped (default: the setting); 0: never, for a quiet server" })),
       id: Type.Optional(Type.String({ description: "output, stop: the task's id, from start or list" })),
     }),
     // (a read is at most READ_CHARS / READ_LINES plus two lines: never cut by the harness)
@@ -406,10 +454,14 @@ export function createBackgroundTool(deps: BackgroundToolDeps) {
           return ok(all.length ? all.map((r) => line(r, now)).join("\n") : "No background tasks in this session.");
         }
         if (args?.action === "start") {
-          const r = await deps.start(cid, bgCommand(args?.command), args?.notify !== false);
+          const q = args?.quietMinutes;
+          if (q !== undefined && !validQuietMinutes(q)) return fail(`quietMinutes is a whole number from 0 (never) to ${MAX_BG_QUIET_MINUTES}.`);
+          const r = await deps.start(cid, bgCommand(args?.command), args?.notify !== false, q);
           if (r.status === "failed") return fail(`${r.id} ${bgOutcome(r)}.`);
           if (!bgLive(r.status)) return ok(`${r.id} started and has since ${bgOutcome(r)}. Read it with action output.`);
-          return ok(`Started ${r.id} in ${r.cwd}. ${r.notify ? "You get a message when it ends." : "You get no message when it ends: check it with list."} Read what it prints with action output, id ${r.id}.`);
+          // (the real value, the setting's or the start's)
+          const quiet = r.quietMinutes ? ` It is stopped if it prints nothing for ${r.quietMinutes} minutes (quietMinutes 0: never).` : "";
+          return ok(`Started ${r.id} in ${r.cwd}. ${r.notify ? "You get a message when it ends." : "You get no message when it ends: check it with list."}${quiet} Read what it prints with action output, id ${r.id}.`);
         }
         if (args?.action !== "output" && args?.action !== "stop") return fail("action is one of start, output, list, stop.");
         const id = typeof args?.id === "string" ? args.id.trim() : "";

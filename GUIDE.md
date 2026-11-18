@@ -79,6 +79,7 @@ overview, screenshots and a quick start, see the [README](README.md).
 - [Agents, automation and extensions](#agents-automation-and-extensions)
   - [Shell commands (`!cmd`)](#shell-commands-cmd)
   - [Files tile](#files-tile)
+  - [Background tasks](#background-tasks)
   - [Subagents and teams](#subagents-and-teams)
   - [PiP](#pip)
   - [PR watch](#pr-watch)
@@ -1363,6 +1364,18 @@ same way but only you see it.
 A tree of the session's folder (its worktree if it has one), loaded one folder at a time, with **Go to file**, the same
 change marks as the Changes view and a dot on folders holding changes. **Alt+E** opens it; a file opens in the file
 viewer.
+
+### Background tasks
+
+With `background` on, the agent's `background` tool starts commands it does not wait for (a dev server, a watcher, a
+long build or test run) in the session's folder and project sandbox, reads their output, lists and stops them; they
+cannot run in a project on an SSH host. "Background N" under the composer shows them live, and settings >
+Extensions > Background sets how many may run at once per session (default 10) and how long a task may print nothing
+before it is stopped (default 60 minutes, or never; `data/background.json` `{limit, quietMinutes}`, `GET`/`POST
+/api/background`). A start may give its own `quietMinutes` (0: never, for a server or watcher that can be quiet); the
+start's answer says the value it got. A task that ends by itself, writes too much or is stopped for its silence sends
+the agent one `[background]` message (tasks that end together share one) unless it was started with `notify: false`.
+Tasks end when the server restarts.
 
 ### Subagents and teams
 

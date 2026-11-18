@@ -217,6 +217,7 @@
     "bg.status.lost": "因重启结束",
     "bg.status.runaway": "输出过多",
     "bg.status.failed": "无法启动",
+    "bg.status.quiet": "无输出已停止",
     "bg.started": "{time}开始",
     "bg.runningFor": "已运行 {time}",
     "bg.ranFor": "运行了 {time}",
@@ -246,6 +247,14 @@
     "err.background_limit": "此会话中运行的后台任务太多：请先停止一个",
     "err.no_such_task": "没有这个后台任务",
     "err.bad_background_limit": "上限是 1 到 {max} 的整数",
+    // Stage 4.9k: Settings > Extensions > Background, the quiet limit
+    "bg.quiet": "无输出多久后停止",
+    "bg.quietHint": "在这段时间内没有任何输出的任务会被停止，并通知代理（卡住的测试、等待输入的命令）。代理可以为每个任务指定自己的值（quietMinutes）。",
+    "bg.quietNever": "从不",
+    "bg.quietMinutes": "{count} 分钟", // SHORT
+    "bg.quietHours": "{count} 小时", // SHORT
+    "bg.quietFailed": "未能保存无输出上限：{error}",
+    "err.bad_background_quiet": "无输出上限是 0（从不）到 {max} 之间的整数分钟",
     "err.background_off": "后台任务已关闭（设置 > 扩展）",
     "err.background_remote": "SSH 主机上的项目不能使用后台任务",
 

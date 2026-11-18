@@ -10,7 +10,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { summarize } from "../src/agent.ts";
-import { BG_PUSH_MS, BG_QUIET_MS, BgOutput, BgRefused, BgTextPipe, bgCommand, bgDuration, bgMessage, bgOutcome, bgTail, MAX_BG_COMMAND, OutputLog, type BgRecord, type BgTimers } from "../src/background.ts";
+import { BG_PUSH_MS, BG_QUIET_MS, BgOutput, BgRefused, BgTextPipe, bgCommand, bgDuration, bgMessage, bgOutcome, bgTail, MAX_BG_COMMAND, OutputLog, QuietWatch, type BgRecord, type BgTimers } from "../src/background.ts";
 import { maskAll, registerSecret } from "../src/mask.ts";
 import { bwrapAvailable } from "../src/sandbox.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
@@ -45,6 +45,37 @@ describe("src/background.ts", () => {
     expect(m.startsWith("[background] Task bgx1 exited with code 1 after 10m 00s.\nCommand: npm run dev\nIts output:\n\n````\nready ``` x\nerror: port in use\n````")).toBe(true);
     expect(bgMessage(r, "")).toContain("It printed nothing.");
     expect(bgMessage(r, `${"x".repeat(50)}\n`.repeat(200))).toContain("The end of its output");
+  });
+
+  test("(4.9k) the quiet limit: QuietWatch on a monotonic clock; the quiet outcome and its message", async () => {
+    let t = 0;
+    const calls: number[] = [];
+    const w = new QuietWatch(1000, () => calls.push(t), { mono: () => t, timer: false });
+    t = 999; w.check();
+    expect(calls).toEqual([]); // (one short of its limit)
+    w.grew(); t = 1998; w.check();
+    expect(calls).toEqual([]); // (output came: it counts again)
+    t = 1999; w.check(); t = 9000; w.check();
+    expect(calls).toEqual([1999]); // (once)
+    const stopped = new QuietWatch(1000, () => calls.push(-1), { mono: () => t, timer: false });
+    stopped.stop(); t += 5000; stopped.check();
+    expect(calls).toEqual([1999]);
+    // the wall clock an hour on: not quiet (performance.now)
+    const real = Date.now;
+    let fired = 0;
+    const wall = new QuietWatch(60_000, () => fired++, { timer: false });
+    Date.now = () => real() + 3_600_000;
+    try { wall.check(); } finally { Date.now = real; }
+    expect(fired).toBe(0);
+    // its own timer looks (unref'd)
+    const timed = new QuietWatch(60, () => fired++);
+    for (const end = real() + 5000; !fired && real() < end; ) await Bun.sleep(20);
+    timed.stop();
+    expect(fired).toBe(1);
+    const r: BgRecord = { id: "bgq1", sid: "1", command: "npm test", cwd: "/p", startedAt: 0, endedAt: 3_600_000, status: "quiet", code: null, notify: true, readAt: 0, quietMs: 3_600_000, quietMinutes: 60 };
+    expect(bgOutcome(r)).toBe("was stopped: it printed nothing for 1h 00m 00s, its quiet limit");
+    expect(bgMessage(r, "hi\n")).toStartWith("[background] Task bgq1 was stopped: it printed nothing for 1h 00m 00s, its quiet limit after 1h 00m 00s.");
+    expect(bgMessage(r, "hi\n")).toEndWith("If it is a server or watcher that can be quiet, start it again with quietMinutes 0.");
   });
 
   test("the text pipe: escapes (also one cut between chunks), CR, control characters, secrets (also split across chunks)", () => {
@@ -154,7 +185,8 @@ describe.skipIf(!bwrapAvailable())("background tasks over HTTP (the project's sa
   const P = join(tmp, "proj");
   mkdirSync(P, { recursive: true });
   writeFileSync(join(P, "secret.txt"), `token ${SECRET}\n`);
-  const ENV = { PIAYN_STUB_SECRET: SECRET, PIAYN_BG_LOG_BYTES: "16384", PIAYN_BG_RUNAWAY_BYTES: "400000", PIAYN_BG_GATHER_MS: "800" };
+  // (Stage 4.9k: a quiet-limit "minute" is 100 ms here; the setting is 0 (none) but in the quiet test)
+  const ENV = { PIAYN_STUB_SECRET: SECRET, PIAYN_BG_LOG_BYTES: "16384", PIAYN_BG_RUNAWAY_BYTES: "400000", PIAYN_BG_GATHER_MS: "800", PIAYN_BG_QUIET_UNIT_MS: "100" };
   let s: Srv, c: Client, sid = "", pid = "";
   beforeAll(async () => {
     s = await startServer({ home, env: ENV, args: CODE_OFF });
@@ -162,6 +194,8 @@ describe.skipIf(!bwrapAvailable())("background tasks over HTTP (the project's sa
     const p = await c.post("/api/projects", { path: P });
     pid = p.j.project?.id ?? p.j.id;
     sid = await newSession();
+    expect((await c.get("/api/background")).j.quietMinutes).toBe(60); // (the default)
+    expect((await c.post("/api/background", { quietMinutes: 0 })).j).toEqual({ ok: true, limit: 10, quietMinutes: 0 });
   }, 40000);
   afterAll(async () => { await s?.stop(); });
   const newSession = async () => String((await c.post("/api/sessions", { projectId: pid })).j.id);
@@ -309,7 +343,7 @@ describe.skipIf(!bwrapAvailable())("background tasks over HTTP (the project's sa
     const id = await newSession();
     expect((await c.post("/api/background", { limit: 0 })).j.code).toBe("bad_background_limit");
     expect((await c.post("/api/background", { limit: 51 })).status).toBe(400);
-    expect((await c.post("/api/background", { limit: 1 })).j).toEqual({ ok: true, limit: 1 });
+    expect((await c.post("/api/background", { limit: 1 })).j).toEqual({ ok: true, limit: 1, quietMinutes: 0 });
     try {
       const tid = idOf(await call({ action: "start", command: "sleep 30" }, id));
       expect(await call({ action: "start", command: "sleep 30" }, id)).toContain("A session can run 1 background tasks at once. Stop one first.");
@@ -321,6 +355,37 @@ describe.skipIf(!bwrapAvailable())("background tasks over HTTP (the project's sa
       expect(s.log()).toContain(`background task ${tid}: a person's stop`);
     } finally { await c.post("/api/background", { limit: 10 }); }
     expect((await c.get("/api/background")).j.limit).toBe(10);
+  }, 40000);
+
+  test("(4.9k) a task that prints nothing for its quiet limit is stopped and told (one turn); output keeps it; 0 never; no quietMinutes: the setting's", async () => {
+    const id = await newSession();
+    const started = await call({ action: "start", command: "echo hi; sleep 30", quietMinutes: 3 }, id);
+    expect(started).toContain("It is stopped if it prints nothing for 3 minutes (quietMinutes 0: never).");
+    const q = idOf(started);
+    const st = await until("the quiet card", () => state(id), (st: any) => (st.items ?? []).some((i: any) => i.type === "background" && i.task === q) && !st.busy);
+    const card = st.items.find((i: any) => i.type === "background" && i.task === q);
+    expect([card.status, card.output]).toEqual(["quiet", "hi"]);
+    expect(card.text).toContain(`[background] Task ${q} was stopped: it printed nothing for `);
+    expect(card.text).toContain("start it again with quietMinutes 0.");
+    expect(st.items.filter((i: any) => i.type === "assistant" && String(i.text).startsWith(`stub reply: [background] Task ${q}`)).length).toBe(1);
+    expect(await task(q, id)).toMatchObject({ status: "quiet", code: null });
+    expect(s.log()).toContain(`background task ${q} stopped: no output for 3 min, its quiet limit`);
+    // printing every 50 ms keeps it (a 1 s limit), 0 is never, and a start without one gets the setting of the moment
+    const ticks = idOf(await call({ action: "start", command: "for i in $(seq 1 40); do echo t$i; sleep 0.05; done", quietMinutes: 10, notify: false }, id));
+    const never = idOf(await call({ action: "start", command: "sleep 1.5; echo woke", quietMinutes: 0, notify: false }, id));
+    expect((await c.post("/api/background", { quietMinutes: 3 })).j).toEqual({ ok: true, limit: 10, quietMinutes: 3 });
+    let set = "";
+    try {
+      set = await call({ action: "start", command: "sleep 30", notify: false }, id);
+      expect(set).toContain("It is stopped if it prints nothing for 3 minutes");
+    } finally { await c.post("/api/background", { quietMinutes: 0 }); }
+    expect(JSON.parse(readFileSync(join(home, "data", "background.json"), "utf8"))).toEqual({ limit: 10, quietMinutes: 0 });
+    await until("the setting's limit", () => task(idOf(set), id), (t: any) => t?.status === "quiet");
+    expect([(await until("ticks", () => task(ticks, id), (t: any) => !["running", "starting"].includes(t?.status))).status, (await until("never", () => task(never, id), (t: any) => !["running", "starting"].includes(t?.status))).status]).toEqual(["exited", "exited"]);
+    // refusals
+    expect(await call({ action: "start", command: "true", quietMinutes: -1 }, id)).toContain("quietMinutes: expected >= 0"); // (the schema's)
+    const bad = await c.post("/api/background", { quietMinutes: 1.5 });
+    expect([bad.status, bad.j.code]).toEqual([400, "bad_background_quiet"]);
   }, 40000);
 
   test("plan mode blocks the tool", async () => {

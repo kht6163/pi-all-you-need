@@ -216,6 +216,7 @@
     "bg.status.lost": "再起動で終了",
     "bg.status.runaway": "出力が多すぎます",
     "bg.status.failed": "開始できません",
+    "bg.status.quiet": "出力なしで停止",
     "bg.started": "{time} に開始",
     "bg.runningFor": "{time} 実行中",
     "bg.ranFor": "{time} 実行",
@@ -245,6 +246,14 @@
     "err.background_limit": "このセッションで実行中のバックグラウンドタスクが多すぎます。先に 1 つ停止してください",
     "err.no_such_task": "そのバックグラウンドタスクはありません",
     "err.bad_background_limit": "上限は 1 から {max} までの整数です",
+    // Stage 4.9k: Settings > Extensions > Background, the quiet limit
+    "bg.quiet": "出力なしで止めるまで",
+    "bg.quietHint": "この時間何も出力しないタスクは止めて、エージェントに知らせます（固まったテスト、入力を待つコマンド）。エージェントはタスクごとに別の値（quietMinutes）を指定できます。",
+    "bg.quietNever": "止めない",
+    "bg.quietMinutes": "{count}分", // SHORT
+    "bg.quietHours": "{count}時間", // SHORT
+    "bg.quietFailed": "出力なしの上限を保存できませんでした: {error}",
+    "err.bad_background_quiet": "出力なしの上限は 0（止めない）から {max} 分までの整数です",
     "err.background_off": "バックグラウンドタスクはオフです（設定 > 拡張）",
     "err.background_remote": "SSH ホストのプロジェクトではバックグラウンドタスクを使えません",
 

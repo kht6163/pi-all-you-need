@@ -239,6 +239,7 @@
     "bg.status.lost": "재시작으로 끝남",
     "bg.status.runaway": "출력이 너무 많음",
     "bg.status.failed": "시작 못 함",
+    "bg.status.quiet": "출력 없어 멈춤",
     "bg.started": "{time} 시작",
     "bg.runningFor": "{time}째 실행 중",
     "bg.ranFor": "{time} 실행",
@@ -268,6 +269,14 @@
     "err.background_limit": "이 세션에서 실행 중인 백그라운드 작업이 너무 많아요. 먼저 하나를 중지해 주세요",
     "err.no_such_task": "그런 백그라운드 작업이 없어요",
     "err.bad_background_limit": "한도는 1부터 {max}까지의 정수예요",
+    // Stage 4.9k: Settings > Extensions > Background, the quiet limit
+    "bg.quiet": "출력 없이 멈출 때까지",
+    "bg.quietHint": "이 시간 동안 아무것도 출력하지 않은 작업은 멈추고 에이전트에게 알려요(걸린 테스트, 입력을 기다리는 명령). 에이전트는 작업마다 다른 값(quietMinutes)을 줄 수 있어요.",
+    "bg.quietNever": "멈추지 않음",
+    "bg.quietMinutes": "{count}분", // SHORT
+    "bg.quietHours": "{count}시간", // SHORT
+    "bg.quietFailed": "출력 없음 한도를 저장하지 못했어요: {error}",
+    "err.bad_background_quiet": "출력 없음 한도는 0(멈추지 않음)부터 {max}분까지의 정수예요",
     "err.background_off": "백그라운드 작업이 꺼져 있어요(설정 > 확장)",
     "err.background_remote": "SSH 호스트의 프로젝트에서는 백그라운드 작업을 쓸 수 없어요",
 
