@@ -556,7 +556,10 @@ is a 404, logged with lengths only), and served with the sniffed type, `nosniff`
 `Cross-Origin-Resource-Policy: same-origin`, `no-store`, and refused (403) when `Sec-Fetch-Site` says another site.
 Images go to the **model** only when it declares image input (models.json `"input": ["text", "image"]`; the stub
 does), prepared by pi-durable's Photon processor in a worker thread (at most 2000 px per side, 2 MiB of base64, 4
-per message, or the model's `inputLimits.images` when lower). They are then stored in SQLite with the message (and
+per message, or the model's `inputLimits.images` when lower). The agent's `read` of an image goes through the same
+processor on the server (`src/read-images.ts`): a larger one is resized (with a note of the original size and the
+coordinate scale), a BMP becomes a PNG; an image whose header claims over 64 megapixels is refused before it is
+decoded, one at a time, 30 s each, 2 MiB of base64. Attached images are then stored in SQLite with the message (and
 in the `pi.inbox` document while a steered or queued message waits) and resent on every turn. **EXIF / location
 metadata is NOT removed** when an image passes through unchanged (only resized, rotated or converted images are
 re-encoded); the project copy is always the original file. The UI state and SSE carry only references (name,

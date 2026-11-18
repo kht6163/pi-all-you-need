@@ -5,7 +5,7 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { AgentDoc, configure, ConversationBusy, ConversationIdle, createRegistry, defineDoc, defineExtension, GenerationTask, Harness, hook, InboxDoc, LiveDoc, ProviderDoc, ToolTask, type Extension } from "@earendil-works/pi-durable";
 import { calculateContextTokens, estimateMessageTokens } from "@earendil-works/pi-ai/utils/estimate";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
-import { CodingTools, type ImageProcessor } from "@earendil-works/pi-durable/tools";
+import { type ImageProcessor } from "@earendil-works/pi-durable/tools";
 import { createNodePhotonImages } from "@earendil-works/pi-durable/images/node";
 import { ARCHIFY_ID } from "./archify.ts";
 import { ARCHIFY_TOOL, archifyCall, createArchifyTool, type ArchifyToolDeps } from "./archify-tool.ts";
@@ -56,6 +56,7 @@ import { PUSH_ENTRY_KIND, pushNote } from "./push.ts"; // push's transcript note
 import { createPrComment, PR_COMMENT_ENTRY_KIND, PR_COMMENT_EXTENSION, PR_COMMENT_TOOL, prCommentCall, prCommentNote } from "./pr-comment.ts"; // PR comment (Stage 3.5b)
 import { createPrWatch, PR_REPORT_ENTRY_KIND, PR_WATCH_ENTRY_KIND, PR_WATCH_EXTENSION, PR_WATCH_TOOL, prUrlParts, type PrWatchTiming, type SendResult } from "./pr-watch.ts";
 import { createQueueMove, type MoveMode, type MoveResult } from "./queue-move.ts";
+import { readCodingTools } from "./read-images.ts"; // read's images resized and converted (Stage 4.9q, D261)
 import { ModelImages } from "./model-images.ts"; // attached images made ready as they upload (Stage 4.6b, D213)
 import { SESSION_TAGS_EXTENSION, tagsField } from "./session-tags.ts"; // session tags (Stage 3.8h, D151)
 import type { Gh } from "./github.ts";
@@ -260,6 +261,11 @@ export type AgentOptions = {
   ready?: Promise<unknown>;
   dbPath: string; shellPath?: string; log: (...a: unknown[]) => void;
   /**
+   * The read tool's image processor (Stage 4.9q, D261, src/read-images.ts readCodingTools): absent, Photon's when it is
+   * installed; tests may give one (still bounded) or false (none: read refuses images over the model's limits and BMP).
+   */
+  readImages?: ImageProcessor | false;
+  /**
    * Builds the tools' environment for one conversation (the server: its project's sandbox, checked on every call;
    * throws when the project is unavailable, which ends that tool call with a clean error). Without it (tests), every
    * conversation runs in its cwd (else `workspace`) with `shellPath` / `fs`.
@@ -449,14 +455,16 @@ export async function openAgent(opts: AgentOptions) {
     return ref ? { model: ref, thinkingLevel: defaultThinking(ref), source: "global" } : {};
   };
   const registry = createRegistry();
-  registry.install(CodingTools); // read, write, edit, bash
+  // read, write, edit, bash; read prepares images (resize, BMP to PNG) with Photon (Stage 4.9q, D261, src/read-images.ts)
+  const codingTools = readCodingTools({ images: opts.readImages, log: (l) => opts.log(l) });
+  registry.install(codingTools);
   // Code mode (codemode.ts): one sandbox per process; its extension is installed last but NOT in the default selection
   // (settings.extensions below), so a session runs without it until a send applies "on" / "only" (selectionChange).
   // (namespaces: the MCP servers' tool groups for scripts, Stage 3.7f; read at each section render and script start)
   let mcpTools: McpTools | undefined;
   const codemode = createCodemodeRuntime({ ...opts.codemode, log: opts.log, namespaces: () => mcpTools?.namespaces() ?? [] });
   const maxNested = opts.codemode?.maxNestedCalls ?? MAX_NESTED_CALLS;
-  const ct = new Map<string, any>(CodingTools.tools!.map((t: any) => [t.name, t]));
+  const ct = new Map<string, any>(codingTools.tools!.map((t: any) => [t.name, t]));
   const contextFiles = createContextFiles();
   // the extension switches (Stage 3.1a, Settings > Extensions); none given (tests): every switch at its default
   const ext = opts.extensions ?? extensionDefaults;
@@ -1216,7 +1224,7 @@ export async function openAgent(opts: AgentOptions) {
   registry.install(codemode.extension as any);
   // one per line — parallel tracks insert their own line (docs/coding-rules.md §4, agent.ts format)
   const defaultExtensions = [
-    CodingTools,
+    codingTools,
     piayn,
     ...(memoryExt ? [memoryExt] : []),
     ...(opts.subagents ? [subagents.toolExtension] : []),
