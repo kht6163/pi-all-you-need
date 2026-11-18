@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { AskBoard, askCall, ASK_MEMO, checkAnswers, CHAT, createAskTool, DECLINED, LINKED, normalizeQuestions, NOT_A_SESSION, replyOf, UNATTENDED, type AskCard } from "../src/ask.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, stubTools, waitReply } from "./helpers/http.ts";
-import { appSource, hooks, loadLib, publicSource } from "./helpers/source.ts";
+import { appSource, fnBody, hooks, loadLib, publicSource } from "./helpers/source.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
@@ -140,6 +140,80 @@ describe("the card's UI (lib.d/ask.js, app.d/ask.js)", () => {
     expect(frag).not.toContain("innerHTML");
     expect(frag).not.toContain("fillMarkdown");
     expect(frag).not.toContain(".style.");
+  });
+  // (Stage 4.9p, D260) the answer not sent yet is kept in localStorage piayn.ask.<sid>
+  const fakeStorage = () => {
+    const m = new Map<string, string>();
+    return { m, get length() { return m.size; }, key: (i: number) => [...m.keys()][i] ?? null, getItem: (k: string) => (m.has(k) ? m.get(k)! : null), setItem: (k: string, v: string) => { m.set(k, String(v)); }, removeItem: (k: string) => { m.delete(k); } };
+  };
+  const kc = { ...card, callId: "1" };
+  test("kept answers: written, read back as the card's draft, an empty draft forgotten, the newest 8 per session", () => {
+    const s = fakeStorage(), now = 1_000_000;
+    let d = L.askPick(kc, L.askDraft(kc), 0, "SQLite");
+    d = L.askOther(kc, L.askPick(kc, d, 1, "Redis"), 1, "and docs");
+    expect(L.askStoreWrite(s, "5", kc, d, now)).toBe(true);
+    expect(JSON.parse(s.getItem("piayn.ask.5")!)).toEqual({ v: 1, cards: { "t:1": { callId: "1", picked: [["SQLite"], ["Redis"]], other: ["", "and docs"], at: now } } });
+    expect(L.askKept(kc, L.askStoreRead(s, "5", now)["t:1"])).toEqual(d);
+    // an empty draft: the card is forgotten, and with it the key
+    L.askStoreWrite(s, "5", kc, L.askDraft(kc), now);
+    expect(s.getItem("piayn.ask.5")).toBe(null);
+    for (let i = 0; i < 10; i++) L.askStoreWrite(s, "5", { ...kc, id: `t:${i}`, callId: String(i) }, d, now + i);
+    expect(Object.keys(L.askStoreRead(s, "5", now + 10)).sort()).toEqual(["t:2", "t:3", "t:4", "t:5", "t:6", "t:7", "t:8", "t:9"]);
+    expect(L.ASK_KEEP_CARDS).toBe(8);
+    // another version, broken JSON, a blocked storage: nothing kept, nothing thrown
+    s.setItem("piayn.ask.6", JSON.stringify({ v: 2, cards: { "t:1": { at: now } } }));
+    s.setItem("piayn.ask.7", "{");
+    expect([L.askStoreRead(s, "6", now), L.askStoreRead(s, "7", now), L.askStoreRead(null, "5", now)]).toEqual([{}, {}, {}]);
+    const blocked = { getItem: () => { throw new Error("no"); }, setItem: () => { throw new Error("no"); }, removeItem: () => { throw new Error("no"); } };
+    expect([L.askStoreWrite(blocked, "5", kc, d, now), L.askStoreDrop(blocked, "5")]).toEqual([false, false]);
+  });
+  test("askKept: a kept answer that does not fit the card as it is now is dropped", () => {
+    const ok = { callId: "1", picked: [["SQLite"], ["Redis", "Postgres"]], other: ["", "x"], at: 1 };
+    expect(L.askKept(kc, ok)).toEqual({ picked: ok.picked, other: ok.other });
+    const bad = [
+      { ...ok, callId: "2" }, // another call
+      { ...ok, picked: [["SQLite"]], other: [""] }, // another number of questions
+      { ...ok, picked: [["MySQL"], []] }, // a label the card does not offer
+      { ...ok, picked: [["SQLite", "Postgres"], []] }, // two picks of a single choice
+      { ...ok, other: ["mine", ""] }, // a single choice's pick and own words
+      { ...ok, picked: [[], ["Redis", "Redis"]] }, // twice
+      { ...ok, other: ["", "y".repeat(L.ASK_OTHER_MAX + 1)] }, // too long
+      { ...ok, other: ["", 5] }, null, "x", { ...ok, picked: "SQLite" },
+    ];
+    for (const b of bad) expect(L.askKept(kc, b)).toBe(null);
+  });
+  test("askStorePrune: the call's tool item ended (in the server's state), or 7 days: forgotten; running, pending, absent: kept", () => {
+    const s = fakeStorage(), now = Date.now(), d = L.askPick(kc, L.askDraft(kc), 0, "SQLite");
+    for (const [id, callId] of [["t:a", "a"], ["t:b", "b"], ["t:c", "c"], ["t:d", "d"]]) L.askStoreWrite(s, "5", { ...kc, id, callId }, d, now);
+    L.askStoreWrite(s, "5", { ...kc, id: "t:old", callId: "old" }, d, now - L.ASK_KEEP_MS);
+    const items = [{ type: "tool", id: "a", status: "done" }, { type: "tool", id: "b", status: "running" }, { type: "tool", id: "c", status: "pending" }, { type: "assistant", id: "d" }];
+    expect(L.askStorePrune(s, "5", items, now)).toBe(2); // a (ended) and old (7 days)
+    expect(Object.keys(L.askStoreRead(s, "5", now)).sort()).toEqual(["t:b", "t:c", "t:d"]);
+    expect(L.askStorePrune(s, "5", [], now)).toBe(0);
+    expect(L.askStorePrune(s, "9", items, now)).toBe(0);
+    expect(L.ASK_KEEP_MS).toBe(7 * 24 * 60 * 60 * 1000);
+    // one card or the session's all
+    expect(L.askStoreDrop(s, "5", "t:b")).toBe(true);
+    expect(Object.keys(L.askStoreRead(s, "5", now)).sort()).toEqual(["t:c", "t:d"]);
+    L.askStoreDrop(s, "5");
+    expect(s.getItem("piayn.ask.5")).toBe(null);
+  });
+  test("pruneDrafts forgets the kept answers of sessions no longer listed", () => {
+    const s = fakeStorage(), d = L.askPick(kc, L.askDraft(kc), 0, "SQLite");
+    for (const sid of ["1", "2"]) L.askStoreWrite(s, sid, kc, d, Date.now());
+    expect(L.pruneDrafts(s, ["1"])).toBe(1);
+    expect([s.getItem("piayn.ask.1") !== null, s.getItem("piayn.ask.2")]).toEqual([true, null]);
+  });
+  test("the page keeps, restores and forgets (a send, the session gone); only the server's state prunes (not the device cache)", () => {
+    const app = appSource();
+    expect(fnBody(app, "askState")).toContain("askStorePrune(store(), current, state.items, Date.now())");
+    // askStorePrune is called from askState alone, which runs on the state hook: render(state, cached) returns before
+    // emitting it, so a page drawn from the device cache never forgets an answer (after pi-pocket f8b1fd22)
+    expect(app.split("askStorePrune(").length - 1).toBe(1);
+    expect(fnBody(app, "render")).toMatch(/if \(cached\) return;\n\s*\/\/[^\n]*\n\s*App\.emit\("state", state\);/);
+    expect(fnBody(app, "askCardNode")).toContain("askKept(card, askStoreRead(store(), sid)[card.id]) || askDraft(card)");
+    expect(fnBody(app, "askSend")).toMatch(/askSent\.add\(key\);\n\s*askStoreDrop\(store\(\), sid, card\.id\);/);
+    expect(hooks(app, "sessionForget").find((h) => h.fn.includes("askDrafts"))?.fn).toContain("askStoreDrop(store(), id)");
   });
 });
 

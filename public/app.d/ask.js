@@ -5,10 +5,13 @@
 // for the person's own words, Send answer (once every question has one) and Decline. Writing a message in the chat
 // instead declines the card on the server (the message comes next). The call's tool card shows "Waiting for your
 // answer" and then the answers (item.ask). A card's picks are kept per session and card in this tab (a state push, a
-// language switch, another session opened and back do not lose them). The open session's row is "asking" at once
+// language switch, another session opened and back do not lose them), and in this browser's localStorage (Stage 4.9p,
+// D260, lib.d askStore*): a reload, the tab opened again or a server restart keep them until they are sent, the call
+// ends in the server's state (askState only: a page drawn from the device cache runs no state hook), 7 days pass or the
+// session goes. The open session's row is "asking" at once
 // (lib.js rowStatus); every other row through the `sessions` event. Every model text is put in as text.
 // askCardNode(sid, card) is the card for any session (the Priority view, Stage 4.1e, answers in its row with it).
-const { askDraft, askPick, askOther, askReady, askAnswers } = window.PiaynLib;
+const { askDraft, askPick, askOther, askReady, askAnswers, askKept, askStoreRead, askStoreWrite, askStoreDrop, askStorePrune } = window.PiaynLib;
 let askCards = []; // the open session's waiting cards (state.asks)
 const askDrafts = new Map(); // `${sid}\0${card id}` -> draft (lib.d askDraft)
 const askSending = new Set(), askSent = new Set(); // keys being sent / answered (until the card leaves the state)
@@ -18,6 +21,8 @@ function askState(state) {
   askCards = state && Array.isArray(state.asks) ? state.asks.filter((c) => c && typeof c.id === "string" && Array.isArray(c.questions)) : [];
   const live = new Set(askCards.map((c) => askKey(current, c.id)));
   for (const k of [...askSent]) if (k.startsWith(`${current}\u0000`) && !live.has(k)) { askSent.delete(k); askDrafts.delete(k); }
+  // (Stage 4.9p) a kept answer whose call ended goes; one whose card is not waiting yet (after a restart) stays
+  if (current && state) askStorePrune(store(), current, state.items, Date.now());
   askPaint();
   const on = askCards.length > 0;
   let moved = false;
@@ -27,7 +32,7 @@ function askState(state) {
 App.on("state", askState, 187);
 App.on("sessionOpen", () => { askCards = []; askPaint(); }, 187);
 App.on("sessionClose", () => { askCards = []; askPaint(); }, 177);
-App.on("sessionForget", (id) => { for (const m of [askDrafts, askSending, askSent]) for (const k of [...m.keys()]) if (k.startsWith(`${id}\u0000`)) m.delete(k); }, 67);
+App.on("sessionForget", (id) => { for (const m of [askDrafts, askSending, askSent]) for (const k of [...m.keys()]) if (k.startsWith(`${id}\u0000`)) m.delete(k); askStoreDrop(store(), id); }, 67);
 App.on("relocalize", () => askPaint(true), 257);
 /** The dock above the composer: the open session's cards, each made once (a push keeps the focus in its words). */
 function askPaint(again) {
@@ -47,7 +52,7 @@ function askPaint(again) {
 /** One card of session `sid` (made from its draft; askSync keeps it current). */
 function askCardNode(sid, card) {
   const key = askKey(sid, card.id);
-  if (!askDrafts.has(key)) askDrafts.set(key, askDraft(card));
+  if (!askDrafts.has(key)) askDrafts.set(key, askKept(card, askStoreRead(store(), sid)[card.id]) || askDraft(card));
   const box = el("section", "ask-card");
   box.dataset.key = key;
   box.__ask = { sid, card };
@@ -80,12 +85,12 @@ function askCardNode(sid, card) {
       words.append(el("span", "ask-label", o.label));
       if (o.description) words.append(el("span", "ask-desc", o.description));
       b.append(mark, words);
-      b.onclick = () => { const k = box.__ask; askDrafts.set(key, askPick(k.card, askDrafts.get(key), qi, o.label)); askSync(box); };
+      b.onclick = () => { const k = box.__ask; askDrafts.set(key, askPick(k.card, askDrafts.get(key), qi, o.label)); askKeep(sid, k.card); askSync(box); };
       opts.append(b);
     }
     const other = uiInput({
       key: `ask-other-${qi}`, value: askDrafts.get(key).other[qi], placeholder: t("ask.otherPlaceholder"), label: t("ask.otherLabel", { header: q.header }),
-      oninput: (v) => { askDrafts.set(key, askOther(card, askDrafts.get(key), qi, v)); askSync(box, qi); },
+      oninput: (v) => { askDrafts.set(key, askOther(card, askDrafts.get(key), qi, v)); askKeep(sid, card); askSync(box, qi); },
     });
     other.classList.add("ask-other");
     const inp = other.querySelector("input");
@@ -109,6 +114,8 @@ function askCardNode(sid, card) {
   askSync(box);
   return box;
 }
+/** Keep a card's draft in this browser (Stage 4.9p): what the person picked and wrote, until it is sent. */
+function askKeep(sid, card) { askStoreWrite(store(), sid, card, askDrafts.get(askKey(sid, card.id)), Date.now()); }
 /** A card's buttons and words from its draft (`typed`: the question whose words are being typed: its input is left). */
 function askSync(box, typed) {
   const { sid, card } = box.__ask, key = askKey(sid, card.id), d = askDrafts.get(key) || askDraft(card);
@@ -141,6 +148,7 @@ async function askSend(box, decline) {
   try {
     await api(`/api/sessions/${encodeURIComponent(sid)}/ask`, { method: "POST", body: JSON.stringify(decline ? { id: card.id, decline: true } : { id: card.id, answers: askAnswers(card, d) }) });
     askSent.add(key);
+    askStoreDrop(store(), sid, card.id);
   } catch (err) {
     if (!(err.message === "unauthorized" && !err.code)) notice(() => window.PiaynLib.requestErrorText(err.code, err.message, err.params), "info");
   } finally {

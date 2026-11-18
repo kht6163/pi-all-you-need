@@ -85,4 +85,33 @@ export default [
       expect(page.errors).toEqual([]);
     },
   },
+  {
+    // (Stage 4.9p, D260) before, a reload showed the card empty again (the picks were in this tab's memory only)
+    name: "ask (Stage 4.9p): picks and own words not sent yet survive a reload; Send answer forgets them",
+    timeout: 40_000,
+    async run(ctx) {
+      const { page } = ctx;
+      const sid = await freshSession(ctx);
+      const KEPT = `JSON.parse(localStorage.getItem("piayn.ask.${sid}") || "null")`;
+      await submit(page, ASK);
+      await page.until(`${CARD} && ${CARD}.querySelectorAll(".ask-q").length === 2`, "the card shows", 15_000);
+      await page.eval(`${OPT(0, "Postgres")}.click(); ${OPT(1, "CLI")}.click()`);
+      await page.eval(`(() => { const i = ${CARD}.querySelector('.ask-q[data-q="1"] .ask-other input'); i.focus(); i.value = "and the tests"; i.dispatchEvent(new Event("input")); })()`);
+      const kept = await page.eval<any>(KEPT);
+      expect([kept?.v, Object.values(kept?.cards ?? {}).map((c: any) => [c.picked, c.other])]).toEqual([1, [[[["Postgres"], ["CLI"]], ["", "and the tests"]]]]);
+      await page.eval(`window.__e2eAskReload = true`);
+      await page.send("Page.reload", {});
+      await page.until(`!window.__e2eAskReload && document.readyState === "complete" && current === ${JSON.stringify(sid)} && ${CARD} && ${CARD}.querySelectorAll(".ask-q").length === 2`, "the card again after the reload", 15_000);
+      const pressed = `[...${CARD}.querySelectorAll('.ask-opt[aria-pressed="true"]')].map((b) => b.dataset.label)`;
+      await page.until(`${pressed}.join() === "Postgres,CLI"`, "the picks are back");
+      expect(await page.eval<string>(`${CARD}.querySelector('.ask-q[data-q="1"] .ask-other input').value`)).toBe("and the tests");
+      const send = `${CARD}.querySelector(".ask-send")`;
+      expect(await page.eval<boolean>(`${send}.disabled`)).toBe(false);
+      await page.eval(`${send}.click()`);
+      await page.until(`!${CARD}`, "the card leaves", 15_000);
+      await page.until(`${KEPT} === null`, "nothing kept after the send");
+      await page.until(`[...document.querySelectorAll("#col .ask-call[data-state=answered] dd")].map((n) => n.textContent).join("|") === 'Postgres|CLI; Other: "and the tests"'`, "the call lists the answers", 15_000);
+      expect(page.errors).toEqual([]);
+    },
+  },
 ] satisfies E2EStep[];

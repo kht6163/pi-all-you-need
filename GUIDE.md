@@ -1273,6 +1273,10 @@ attachments only. The agent gets the paths in a note (with the original names); 
 model takes them, otherwise a gray notice says only the paths were sent (the paperclip tooltip says so too). Sent
 messages show image thumbnails (a link opens the full image) and file chips above the bubble.
 
+An Ask card's picks and own words not sent yet are kept in this browser's `localStorage` (`piayn.ask.<session id>`, the
+newest 8 cards of a session, 7 days), so a reload, the tab opened again or a server restart shows them again; they are
+forgotten once the answer is sent, the call ends or the session is deleted (own words are kept unmasked, as drafts are).
+
 ### Long pastes and long messages
 
 **Long pastes and long messages**: pasted text over 1000 characters or 20 lines goes into the composer as a
