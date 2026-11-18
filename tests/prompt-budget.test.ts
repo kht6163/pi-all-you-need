@@ -5,6 +5,9 @@
 // project_context and skills do not count. Code mode off (--code-mode off), the default (on: the codemode tool and
 // section) and only (Stage 4.7o, D227). Over a limit it fails naming the 5 biggest. The limits sit a little above what was measured (4.1c log page);
 // raise one only on purpose, in the change that needs more.
+// A guard against a prompt that grows by accident, not a squeeze (Stage 4.9o, D259; after pi-pocket (MIT) 66821341,
+// which raised its own limit for the same line): a rule that makes the work better is worth its tokens, and the change
+// that needs more raises the limit, with what it measured.
 // Tokens (Stage 4.7o, D227, after pi-pocket (MIT) d623bff5): tool schemas and this prose run at about 2.75 characters a
 // real token (Anthropic's count_tokens, as pi-pocket measured), not 4 as the older notes below assumed; piayn's own part
 // of a plain session's prompt (off and on) stays within about 4,000 real tokens (TOKENS_MAX characters).
@@ -19,14 +22,20 @@ cleanEnv();
 const tmp = tmpHome("piayn-prompt-budget-");
 /** Code mode off. Measured 2026-10-31 (Stage 4.1c): 11,443 characters (about 2,900 tokens): tools subagent 3,794,
  * archify 2,312, lsp 1,431, remember 1,381, background 1,321, lsp_rename 783; sections preamble 363, cwd 58. Stage 4.1d's
- * tool ask (1,032) made it 12,475. Stage 4.1j (D198): archify deferred until /skill:archify: 10,163. */
-const LIMIT_OFF = 10_500;
+ * tool ask (1,032) made it 12,475. Stage 4.1j (D198): archify deferred until /skill:archify: 10,163.
+ * Stage 4.9o (D259), measured again 2026-11-18 before the change: 10,232 (the waves since); its preamble line
+ * DONE_CHECK (163, in all three cases) makes it 10,395. The limits were raised on purpose for wave 4.9's planned
+ * additions: #11 DONE_CHECK +163, #9 the subagent tool's list / message words about +120, #14 the background tool's
+ * quiet limit about +200 (offered directly only here), #10 read's description +5: about 10,720 here. */
+const LIMIT_OFF = 10_900;
 /** Code mode on (the default). Measured in 4.1c: 17,523 (about 4,400 tokens): the off case's tools, section codemode
  * 4,196 (pi-durable's declarations of every tool scripts can call), tool codemode 1,636, preamble 612, cwd 57; 18,554
  * with ask. Stage 4.1i (D197): the section is one line (230) when the tools are offered directly too: 14,588. Stage 4.1j
  * (D198): lsp, lsp_rename and background for scripts only (a line each in the section, now 646) and archify deferred:
- * 9,158 (tools subagent 3,794, codemode 1,636, remember 1,381, ask 1,032; sections codemode 646, preamble 612, cwd 57). */
-const LIMIT_ON = 9_500;
+ * 9,158 (tools subagent 3,794, codemode 1,636, remember 1,381, ask 1,032; sections codemode 646, preamble 612, cwd 57).
+ * Stage 4.9o (D259): 9,345 measured before, 9,508 with DONE_CHECK; with wave 4.9's #9 (+120) and #10 (+5), about 9,633
+ * (background is for scripts here, a line in the codemode section). */
+const LIMIT_ON = 9_700;
 /**
  * Code mode only. Measured 2026-11-03 (Stage 4.7o) before D227: 8,480 (section codemode 6,137: pi-durable's declarations,
  * which hold Pi's own read / write / edit / bash too; tool codemode 1,636, preamble 648, cwd 59), but ask, remember and
@@ -34,8 +43,9 @@ const LIMIT_ON = 9_500;
  * 14,787 (section codemode 6,273, tools subagent 3,794, codemode 1,636, remember 1,381, ask 1,032; preamble 612, cwd 59),
  * about 5,400 real tokens, of which about 1,000 are Pi's tools' declarations: over TOKENS_MAX on purpose (the on case
  * offers the same tools, with Pi's own schemas not counted).
+ * Stage 4.9o (D259): 14,856 measured before, 15,019 with DONE_CHECK; with wave 4.9's #9 (+120) and #10 (+5), about 15,144.
  */
-const LIMIT_ONLY = 15_000;
+const LIMIT_ONLY = 15_300;
 /** About 4,000 real tokens at 2.75 characters a token (pi-pocket's budget for its own part, d623bff5). */
 const TOKENS_MAX = 11_000;
 const tokens = (chars: number) => Math.round(chars / 2.75);
@@ -61,7 +71,7 @@ async function measure(name: string, args: string[]) {
   return { ours, total: ours.reduce((s, [, n]) => s + n, 0), sizes };
 }
 const over = (what: string, m: { ours: readonly (readonly [string, number])[]; total: number }, limit: number) =>
-  `piayn's prompt (${what}) is ${m.total} characters, over the budget of ${limit}. Biggest: ${m.ours.slice(0, 5).map(([l, n]) => `${l} ${n}`).join(", ")}. Make it smaller, or defer a tool; raise the limit only on purpose.`;
+  `piayn's prompt (${what}) is ${m.total} characters, over the budget of ${limit}. Biggest: ${m.ours.slice(0, 5).map(([l, n]) => `${l} ${n}`).join(", ")}. Make it smaller, defer a tool, or raise the limit on purpose in the change that needs it.`;
 
 test("a new session's sections and tool schemas fit the prompt budget: code mode off, on (the default) and only", async () => {
   const [off, on, only] = await Promise.all([measure("off", ["--code-mode", "off"]), measure("on", []), measure("only", ["--code-mode", "only"])]);

@@ -302,6 +302,8 @@ describe("over HTTP", () => {
     expect(pre.status).toBe(202);
     const last = await lastText();
     expect([last.includes("This project runs without a sandbox"), last.includes("bash runs in a sandbox")]).toEqual([true, false]);
+    // (Stage 4.9o, D259) the same check-before-done line as a sandboxed project's preamble
+    expect(last).toContain("\nBefore you say work is done, check it: run its tests, build, or app, and read the result. Say plainly what you did not check; never claim a check you did not run.");
   });
 
   // Stage 4.7w (D233): the host-mode file helper says permission_denied as the sandboxed one does (D230)

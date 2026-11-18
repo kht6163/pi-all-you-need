@@ -373,6 +373,12 @@ export type AgentOptions = {
  */
 export const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
 export type ThinkingLevel = (typeof THINKING_LEVELS)[number];
+/**
+ * The preamble's third line (Stage 4.9o, D259; after pi-pocket (MIT) 66821341, its words): work is checked before the
+ * agent calls it done, and what was not checked is said. The same bytes for every project kind (local, SSH, host mode),
+ * so subagents and team members get it too; PiP has its own section.
+ */
+export const DONE_CHECK = "Before you say work is done, check it: run its tests, build, or app, and read the result. Say plainly what you did not check; never claim a check you did not run.";
 
 export async function openAgent(opts: AgentOptions) {
   // Every model output is masked before pi-durable stores it (see maskingModels in models.ts).
@@ -493,6 +499,7 @@ export async function openAgent(opts: AgentOptions) {
   // An SSH remote project's host (Stage 3.9e2, §7.6, order 79): where its tools run (the host's name and stored
   // platform only: the same text for every session of the project, D158); a local project has none
   prompt.register("ssh_host", { order: 79, render: async (input: any) => (await remoteOf(input))?.section?.() });
+  // (Stage 4.9o, D259) the third line of each kind's preamble below is DONE_CHECK
   prompt.register("preamble", {
     order: 0,
     tag: false,
@@ -505,6 +512,7 @@ export async function openAgent(opts: AgentOptions) {
         return [
           "You are piayn, a concise coding agent. Work in the project directory (the cwd section) on the SSH host the ssh_host section names.",
           "bash runs on that host as its user account. Never rerun a command that was interrupted unless asked.",
+          DONE_CHECK,
           ...(cm ? [
             `Prefer one codemode script that batches independent tool calls (\`await Promise.allSettled([...])\`) over many single calls; scripts call tools.read/write/edit/bash, which run on that host. In codemode scripts check \`exitCode\` of \`tools.bash\`.`,
           ] : []),
@@ -516,6 +524,7 @@ export async function openAgent(opts: AgentOptions) {
         return [
           "You are piayn, a concise coding agent. Work in the project directory (the cwd section).",
           "This project runs without a sandbox: bash and the file tools act on this computer as its user (the user's HOME, the network, paths outside the project too). Change nothing outside the project unless asked. Never rerun a command that was interrupted unless asked.",
+          DONE_CHECK,
           ...(cm ? [
             `Prefer one codemode script that batches independent tool calls (\`await Promise.allSettled([...])\`) over many single calls; scripts call tools.read/write/edit/bash, which run on this computer too. In codemode scripts check \`exitCode\` of \`tools.bash\`.`,
           ] : []),
@@ -524,6 +533,7 @@ export async function openAgent(opts: AgentOptions) {
       return [
         "You are piayn, a concise coding agent. Work in the project directory (the cwd section); tools cannot reach files outside it.",
         "bash runs in a sandbox with no network credentials. Never rerun a command that was interrupted unless asked.",
+        DONE_CHECK,
         ...(cm ? [
           `Prefer one codemode script that batches independent tool calls (\`await Promise.allSettled([...])\`) over many single calls; scripts call tools.read/write/edit/bash, which run in the same sandbox. In codemode scripts check \`exitCode\` of \`tools.bash\`.`,
         ] : []),
