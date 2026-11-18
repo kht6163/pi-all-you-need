@@ -4098,5 +4098,148 @@
     "retryable": true
    }
   ]
+ },
+ {
+  "name": "a repeat's skips: one line per run of one schedule's skips (Stage 4.9m)",
+  "value": {
+   "entries": [
+    {
+     "id": 1,
+     "kind": "piayn.schedule",
+     "data": {
+      "event": "skipped",
+      "id": "3",
+      "text": "check the build",
+      "at": 1760000100000
+     }
+    },
+    {
+     "id": 2,
+     "kind": "piayn.schedule",
+     "data": {
+      "event": "skipped",
+      "id": "3",
+      "text": "check the build",
+      "at": 1760000700000
+     }
+    },
+    {
+     "id": 3,
+     "kind": "piayn.schedule",
+     "data": {
+      "event": "sent"
+     }
+    },
+    {
+     "id": 4,
+     "kind": "piayn.schedule",
+     "data": {
+      "event": "skipped",
+      "id": "3",
+      "text": "check the build",
+      "at": 1760001300000
+     }
+    },
+    {
+     "id": 5,
+     "kind": "piayn.schedule",
+     "data": {
+      "event": "skipped",
+      "id": "4",
+      "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "at": 1760001400000
+     }
+    },
+    {
+     "id": 6,
+     "kind": "piayn.schedule",
+     "data": {
+      "event": "skipped",
+      "id": "3",
+      "text": "check the build",
+      "at": 1760001900000
+     }
+    },
+    {
+     "id": 7,
+     "kind": "piayn.schedule",
+     "data": {
+      "event": "failed",
+      "code": "queue_full",
+      "at": 1760002000000
+     }
+    },
+    {
+     "id": 8,
+     "kind": "piayn.schedule",
+     "data": {
+      "event": "skipped",
+      "id": "3",
+      "at": 1760002500000
+     }
+    }
+   ]
+  },
+  "opts": {},
+  "items": [
+   {
+    "type": "note",
+    "code": "schedule_skipped",
+    "params": {
+     "id": "3",
+     "text": "check the build",
+     "count": 3
+    },
+    "text": "The scheduled message \"check the build\" was skipped 3 times: its last one still waits in the queue.",
+    "entryId": 1,
+    "at": 1760000100000
+   },
+   {
+    "type": "note",
+    "code": "schedule_skipped",
+    "params": {
+     "id": "4",
+     "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+     "count": 1
+    },
+    "text": "The scheduled message \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\" was skipped once: its last one still waits in the queue.",
+    "entryId": 5,
+    "at": 1760001400000
+   },
+   {
+    "type": "note",
+    "code": "schedule_skipped",
+    "params": {
+     "id": "3",
+     "text": "check the build",
+     "count": 1
+    },
+    "text": "The scheduled message \"check the build\" was skipped once: its last one still waits in the queue.",
+    "entryId": 6,
+    "at": 1760001900000
+   },
+   {
+    "type": "note",
+    "code": "schedule_queue_full",
+    "params": {
+     "reason": "queue_full"
+    },
+    "text": "A scheduled message could not be sent (queue_full).",
+    "entryId": 7,
+    "at": 1760002000000
+   },
+   {
+    "type": "note",
+    "code": "schedule_skipped",
+    "params": {
+     "id": "3",
+     "text": "",
+     "count": 1
+    },
+    "text": "The scheduled message \"\" was skipped once: its last one still waits in the queue.",
+    "entryId": 8,
+    "at": 1760002500000
+   }
+  ]
  }
 ]

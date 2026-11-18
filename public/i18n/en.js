@@ -2509,6 +2509,7 @@
     "rn.scheduled": "Scheduled messages",
     "rn.once": "once",
     "rn.schedMore": "{count} more scheduled",
+    "rn.skipped": "skipped {count}", // SHORT
 
     // ---- schedules
     // scheduled messages (Stage 2.5k): POST /api/sessions/:id/schedules, #sched-chip, /schedule, the list in #ctx-dialog
@@ -2539,6 +2540,8 @@
     "sched.weekdays": "weekdays at {at}",
     "sched.weekends": "weekends at {at}",
     "sched.days": "{days} at {at}",
+    "sched.skipped": "Skipped {count, plural, one {# time} other {# times}} · last {at}",
+    "sched.skippedWhy": "While its last message still waits in the queue, a turn is skipped instead of queueing another.",
     "err.bad_schedule": "Say when, then the message: in 30m check the build",
     "err.bad_zone": "Your browser's time zone is not known to the server",
     "err.bad_when": "Say when first: in 30m, 7:00, tomorrow 9:00, fri 17:30, every 2h, every weekday 8:00",
@@ -2551,6 +2554,7 @@
     "err.no_such_schedule": "That scheduled message is gone (sent or cancelled)",
     "note.schedule_failed": "A scheduled message could not be sent.",
     "note.schedule_queue_full": "A scheduled message could not be sent: the queue was full.",
+    "note.schedule_skipped": "Skipped the scheduled message \"{text}\" {count, plural, one {# time} other {# times}}: its last one still waits in the queue.",
 
     // ---- session-tags
     // session tags (Stage 3.8h, D151; public/app.d/session-tags.js): the switch, the editor, the filter

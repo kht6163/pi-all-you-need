@@ -23,7 +23,7 @@ describe("lib.d/running.js", () => {
       now: 5, more: { sessions: 2, schedules: -1 },
       sessions: [{ id: "1", title: "A", busy: true, linked: true, prompt: { text: "do", at: 9 }, folder: "/w" }, { id: "1", title: "again" }, { id: "x" }, null, { id: "2", title: 3, linked: true, archived: true, asking: true, prompt: { text: 1 } }],
       schedules: [
-        { sid: "2", id: "1", text: "t", next: 50, every: { minutes: 30 }, zone: "UTC", runs: 2 }, { sid: "2", id: "2", next: 60, every: { at: "08:00", days: [5, 1, 1, 9] } },
+        { sid: "2", id: "1", text: "t", next: 50, every: { minutes: 30 }, zone: "UTC", runs: 2, skipped: 3 }, { sid: "2", id: "2", next: 60, every: { at: "08:00", days: [5, 1, 1, 9] }, skipped: -1 },
         { sid: "2", id: "3", next: 70, every: { at: "25:00" } }, { sid: "9", id: "1", next: 1 }, { sid: "1", id: "x", next: 1 }, { sid: "1", id: "4", next: "soon" },
       ],
     });
@@ -31,7 +31,7 @@ describe("lib.d/running.js", () => {
       { id: "1", title: "A", folder: "/w", archived: false, busy: true, linked: false, limited: false, asking: false, prompt: { text: "do", at: 9 } },
       { id: "2", title: "", folder: "", archived: true, busy: false, linked: true, limited: false, asking: true, prompt: null },
     ]);
-    expect(v.schedules.map((s: any) => [s.id, s.every, s.zone, s.runs])).toEqual([["1", { minutes: 30 }, "UTC", 2], ["2", { at: "08:00", days: [1, 5] }, "", 0], ["3", null, "", 0]]);
+    expect(v.schedules.map((s: any) => [s.id, s.every, s.zone, s.runs, s.skipped])).toEqual([["1", { minutes: 30 }, "UTC", 2, 3], ["2", { at: "08:00", days: [1, 5] }, "", 0, 0], ["3", null, "", 0, 0]]);
     expect([v.now, v.more]).toEqual([5, { sessions: 2, schedules: 0 }]);
     expect([UI.runningView(null), UI.runningView({ sessions: "x" })]).toEqual([{ sessions: [], schedules: [], now: 0, more: { sessions: 0, schedules: 0 } }, { sessions: [], schedules: [], now: 0, more: { sessions: 0, schedules: 0 } }]);
   });

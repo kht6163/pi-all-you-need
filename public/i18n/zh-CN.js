@@ -2508,6 +2508,7 @@
     "rn.scheduled": "定时消息",
     "rn.once": "一次",
     "rn.schedMore": "另有 {count} 条定时消息",
+    "rn.skipped": "已跳过 {count}", // SHORT
 
     // ---- schedules
     // scheduled messages (Stage 2.5k): POST /api/sessions/:id/schedules, #sched-chip, /schedule, the list in #ctx-dialog
@@ -2538,6 +2539,8 @@
     "sched.weekdays": "工作日 {at}",
     "sched.weekends": "周末 {at}",
     "sched.days": "{days} {at}",
+    "sched.skipped": "已跳过 {count} 次 · 最近 {at}",
+    "sched.skippedWhy": "上一条消息仍在队列中等待时，这一轮不发送而是跳过。",
     "err.bad_schedule": "先写时间，再写消息：in 30m check the build",
     "err.bad_zone": "服务器不认识浏览器的时区",
     "err.bad_when": "先写时间：in 30m, 7:00, tomorrow 9:00, fri 17:30, every 2h, every weekday 8:00",
@@ -2550,6 +2553,7 @@
     "err.no_such_schedule": "该定时消息已不存在（已发送或已取消）",
     "note.schedule_failed": "定时消息未能发送。",
     "note.schedule_queue_full": "定时消息未能发送：队列已满。",
+    "note.schedule_skipped": "定时消息“{text}”已跳过 {count} 次：上一条仍在队列中等待。",
 
     // ---- session-tags
     // session tags (Stage 3.8h, D151; public/app.d/session-tags.js): the switch, the editor, the filter

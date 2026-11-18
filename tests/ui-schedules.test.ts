@@ -35,6 +35,12 @@ describe("lib.js schedule helpers", () => {
     expect([rep({ at: "08:00" }), rep({ at: "08:00", days: [1, 2, 3, 4, 5] }), rep({ at: "10:30", days: [0, 6] })]).toEqual([
       { key: "sched.daily", params: { at: "08:00" } }, { key: "sched.weekdays", params: { at: "08:00" } }, { key: "sched.weekends", params: { at: "10:30" } }]);
     expect(rep({ at: "09:00", days: [1, 4] })).toEqual({ key: "sched.days", params: { days: "Mon, Thu", at: "09:00" } });
+    // (Stage 4.9m, D257) a repeat that skipped turns: how many and the last one's time; none (or a one-time one): no field
+    const sk = UI.scheduleWhen({ next, zone: "Asia/Seoul", every: { minutes: 30 }, skipped: 2, skippedAt: next - 30 * 60_000 }, "en");
+    expect([sk.repeat.key, sk.skipped.count, sk.skipped.at.includes("07:30")]).toEqual(["sched.everyMinutes", 2, true]);
+    expect([UI.scheduleWhen({ next, zone: "UTC", every: { minutes: 30 }, skipped: 0 }, "en").skipped, UI.scheduleWhen({ next, zone: "UTC", skipped: 2 }, "en").skipped]).toEqual([undefined, undefined]);
+    expect(withLocale("en", () => [I18N.t("sched.skipped", { count: 1, at: "x" }), I18N.t("note.schedule_skipped", { count: 3, text: "ping" })]))
+      .toEqual(["Skipped 1 time · last x", 'Skipped the scheduled message "ping" 3 times: its last one still waits in the queue.']);
   });
 
   test("scheduleCount; the repeat texts read well", () => {
@@ -86,6 +92,7 @@ describe("scheduled messages in the page", () => {
     expect(app).toContain("if (!String(arg ?? \"\").trim()) { editSchedules(sid); return; }");
     expect(fnBody(app, "postSchedule")).toContain("JSON.stringify({ when: text, ...(zone ? { zone } : {}) })");
     expect(fnBody(app, "scheduleRow")).toContain('{ method: "DELETE" }');
+    expect(fnBody(app, "scheduleRow")).toContain('t("sched.skipped", w.skipped)'); // (Stage 4.9m)
     expect(hookFns(app, "state")).toContain("syncSchedules");
     // the list follows the stream's state while open; a language switch re-renders it (signature includes the locale)
     expect(fnBody(app, "syncSchedules")).toContain("cx.o.schedulesOf === current");

@@ -12,8 +12,15 @@
  * over; collaboration (by, requestedBy), PiP, spend limits, the extension switch and the agent's own schedule tool are
  * left out. The wait phase looks at its schedule again every tickMs (a cancel or a delete ends it even without the
  * abort, and a clock that jumps, as after a suspend or in tests, is noticed).
+ *
+ * (Stage 4.9m, D257; after pi-pocket (MIT) 0.28.1 #307 a58fde47, 9983ea0f) A repeat whose last message still waits in
+ * the session's queue skips its turn instead of queueing one more: skipped counts up (it is never reset), the turn's
+ * time moves on, and the transcript gets a display-only line (SCHEDULE_ENTRY_KIND event "skipped"; agent.ts folds a
+ * run of them into one). Whether one waits is read from the queue itself (pi.inbox, an item whose entry marks this
+ * schedule), not from the last turn's request id as pi-pocket does: a queued message moved by an Interrupt
+ * (queue-move.ts) goes in again under another request id and must still count.
  */
-import { defineDoc, defineTask, type TaskRuntime } from "@earendil-works/pi-durable";
+import { defineDoc, defineTask, InboxDoc, type TaskRuntime } from "@earendil-works/pi-durable";
 import { describeRepeat, knownZone, nextRepeat, parseWhen, WhenError, type Repeat } from "./when.ts";
 import { maskAll, maskExec } from "./mask.ts";
 
@@ -25,7 +32,10 @@ export const MAX_SCHEDULES = 50;
 export const MAX_SCHEDULE_TEXT = 4000;
 /** How often a sleeping schedule looks at itself again (a cancel, a delete, a clock jump). */
 export const SCHEDULE_TICK_MS = 60_000;
-/** The transcript entry of a scheduled message that could not be sent (agent.ts registers its entry view: a note). */
+/**
+ * The transcript entry of a scheduled message that could not be sent (event "failed"), or of a repeat's skipped turn
+ * (event "skipped", Stage 4.9m): agent.ts registers its entry view (a note; consecutive skips of one schedule: one).
+ */
 export const SCHEDULE_ENTRY_KIND = "piayn.schedule";
 /** The schedules prompt section (pi-pocket's GUIDE): present once the session has had a schedule. */
 export const SCHEDULE_GUIDE = `Messages that start with "${SCHEDULED_PREFIX.trim()}" were set up earlier by the user and arrive at their time. Nobody may be watching when one arrives: do the work, then end with a short summary that stands on its own.`;
@@ -33,11 +43,14 @@ export const SCHEDULE_GUIDE = `Messages that start with "${SCHEDULED_PREFIX.trim
 /**
  * One schedule: its id in the session (a number as text: DELETE /schedules/<id>), the message (execution-masked, as a
  * sent message is stored), when it goes out next, its repeat, the time zone its clock times mean, when it was set up,
- * how many times it went out, and its task.
+ * how many times it went out, and its task. skipped / skippedAt (Stage 4.9m): how many turns a repeat skipped because
+ * its last message still waited, and when the last one was (absent: none).
  */
-export type ScheduleItem = { id: string; text: string; next: number; every?: Repeat; zone: string; createdAt: number; runs: number; taskId: number };
+export type ScheduleItem = { id: string; text: string; next: number; every?: Repeat; zone: string; createdAt: number; runs: number; taskId: number; skipped?: number; skippedAt?: number };
 /** The browser's view of it: the text display-masked, no task id. */
-export type ScheduleView = { id: string; text: string; next: number; every?: Repeat; zone: string; createdAt: number; runs: number };
+export type ScheduleView = { id: string; text: string; next: number; every?: Repeat; zone: string; createdAt: number; runs: number; skipped?: number; skippedAt?: number };
+/** The characters of a schedule's text a skip line keeps (display-masked first). */
+export const SKIP_TEXT = 60;
 
 /** A session's schedules by id; nextId: the next one's id (above 1: the session has had schedules, so the guide is on). */
 export const ScheduleDoc = defineDoc<{ items: Record<string, ScheduleItem>; nextId: number }>({
@@ -83,8 +96,12 @@ export function scheduleRequest(body: any, now: number, serverZone = Intl.DateTi
 export function schedulesField(doc: any): { schedules?: ScheduleView[] } {
   const items: ScheduleItem[] = Object.values(doc?.items ?? {});
   if (!items.length) return {};
-  return { schedules: items.sort((a, b) => a.next - b.next || Number(a.id) - Number(b.id)).map((s) => ({ id: String(s.id), text: maskAll(String(s.text ?? "")), next: Number(s.next) || 0, ...(s.every ? { every: s.every } : {}), zone: String(s.zone ?? ""), createdAt: Number(s.createdAt) || 0, runs: Number(s.runs) || 0 })) };
+  return { schedules: items.sort((a, b) => a.next - b.next || Number(a.id) - Number(b.id)).map((s) => ({ id: String(s.id), text: maskAll(String(s.text ?? "")), next: Number(s.next) || 0, ...(s.every ? { every: s.every } : {}), zone: String(s.zone ?? ""), createdAt: Number(s.createdAt) || 0, runs: Number(s.runs) || 0, ...skipField(s) })) };
 }
+/** A schedule's skips for the browser: {skipped, skippedAt} once it skipped a turn (Stage 4.9m). */
+const skipField = (s: any): { skipped?: number; skippedAt?: number } => Number.isSafeInteger(s?.skipped) && s.skipped > 0 ? { skipped: s.skipped, ...(Number(s.skippedAt) > 0 ? { skippedAt: Number(s.skippedAt) } : {}) } : {};
+/** Whether a queued (pi.inbox) item is a message of schedule `id` (its entry marks it: sendMessage's `scheduled`). */
+export const waitsFor = (id: string) => (it: any) => it?.mode !== "write" && it?.entry?.data?.scheduled !== undefined && String(it.entry.data.scheduled.id) === id;
 
 /** A schedule in words for the server's log: "every 2 hours" / "once" (never its text). */
 export const scheduleKind = (s: Pick<ScheduleItem, "every">) => s.every ? describeRepeat(s.every) : "once";
@@ -95,6 +112,10 @@ export const scheduledContent = (text: string) => `${SCHEDULED_PREFIX}${maskExec
 /** A failed sending's note (SCHEDULE_ENTRY_KIND, event "failed"): what the transcript says. */
 export function scheduleNoteText(code: string): string {
   return `A scheduled message could not be sent (${code}).`;
+}
+/** A repeat's skip line (event "skipped", `count` of them in a row folded): what the transcript says. */
+export function scheduleSkipText(text: string, count: number): string {
+  return `The scheduled message "${text}" was skipped ${count === 1 ? "once" : `${count} times`}: its last one still waits in the queue.`;
 }
 
 /**
@@ -107,6 +128,8 @@ export type ScheduleTaskDeps = {
   send: (conversationId: string, item: ScheduleItem, requestId: string, signal?: AbortSignal) => Promise<SendOutcome>;
   /** A schedule changed (sent, moved on, ended): the server pushes the session's new state. */
   onChange?: (conversationId: string) => void;
+  /** A repeat skipped its turn (Stage 4.9m): the server logs it (never the text). */
+  onSkip?: (conversationId: string, item: ScheduleItem) => void;
   /** How often a sleeping schedule looks again (default SCHEDULE_TICK_MS). */
   tickMs?: number;
 };
@@ -142,6 +165,33 @@ export function createScheduleTask(deps: ScheduleTaskDeps) {
         const item = await stored(runtime, id, context);
         if (item === undefined) return runtime.commit(() => finished, context);
         const requestId = `schedule:${item.taskId}-${item.runs}`;
+        // (Stage 4.9m, D257) a repeat whose last message still waits skips this turn, decided in one commit: when this
+        // turn's own request is in already (a rerun after a crash between the send and the commit below), it counts as
+        // sent; otherwise a queued message of this schedule means skip (any request id: also one an Interrupt moved)
+        if (item.every !== undefined && item.runs > 0) {
+          let skip: ScheduleItem | undefined, ended = false;
+          await runtime.commit(async (tx) => {
+            const doc = await tx.doc(ScheduleDoc, runtime.conversationId);
+            const own = await tx.submissionByRequest(runtime.conversationId, requestId);
+            const inbox = await tx.doc(InboxDoc, runtime.conversationId);
+            const cur = doc.items[id];
+            if (cur === undefined) { ended = true; return finished; }
+            if (own !== undefined || cur.every === undefined || !inbox.items.some(waitsFor(id))) return undefined;
+            const now = runtime.now();
+            cur.skipped = (Number(cur.skipped) || 0) + 1;
+            cur.skippedAt = now;
+            cur.next = nextRepeat(cur.every as Repeat, now, cur.zone);
+            await tx.appendEntry(runtime.conversationId, { kind: SCHEDULE_ENTRY_KIND, data: { event: "skipped", id, text: maskAll(String(cur.text ?? "")).slice(0, SKIP_TEXT), at: now } });
+            skip = { ...cur } as ScheduleItem;
+            return { status: "running", checkpoint: { phase: "wait" } };
+          }, context);
+          if (ended) return;
+          if (skip !== undefined) {
+            try { deps.onSkip?.(String(runtime.conversationId), skip); } catch {}
+            changed(runtime);
+            return;
+          }
+        }
         let outcome: SendOutcome;
         try { outcome = await deps.send(String(runtime.conversationId), item, requestId, (context as any)?.abortSignal); } catch (e) {
           // the harness closes (or the task is aborted): left as it is, the phase runs again after the restart (same request id)

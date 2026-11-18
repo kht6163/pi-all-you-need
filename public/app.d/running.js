@@ -236,7 +236,10 @@ function renderRunningMatrix(rows, now) {
         const li = el("li", "rn-sched");
         const w = el("span", "rn-when", rnWhen(s.next, s.zone, now));
         w.title = `${s.zone} · ${rnIn(s.next - now)}`;
-        li.append(w, el("span", "rn-rep", rnRepeat(s)), el("span", "rn-text", runningSnippet(s.text, 100)));
+        li.append(w, el("span", "rn-rep", rnRepeat(s)));
+        // (Stage 4.9m, D257) a repeat that skipped turns while its last message waited
+        if (s.skipped) { const k = el("span", "rn-skip", t("rn.skipped", { count: s.skipped })); k.title = t("sched.skippedWhy"); li.append(k); }
+        li.append(el("span", "rn-text", runningSnippet(s.text, 100)));
         li.title = s.text;
         list.append(li);
       }

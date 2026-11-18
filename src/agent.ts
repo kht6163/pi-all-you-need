@@ -41,7 +41,7 @@ import { viewOnce } from "./durable-views.ts"; // a view read once (pi-durable 1
 import { blockedInPlanMode, blockedReadOnly, PLANNING, planField, READ_ONLY, registerReadOnlyCheck, type PlanState } from "./plan.ts";
 import { createMcpTools, GATE_UNREADABLE, gateOf, gatePending, MCP_PROJECT, mcpCardOf, mcpExtensionName, mcpOrigin, noteMcpOrigin, openMcpGate, type McpCard, type McpGate, type McpTools, type McpToolSource } from "./mcp/tools.ts"; // MCP servers' tools (Stage 3.7f; the unattended gate, 3.7g)
 import { checkTail, CHECK_TIMEOUT_MS, COUNTED, CUT_OFF_TAIL, GOAL_ENTRY_KIND, GOAL_PREFIX, GOAL_CHECK_NOTES, GOAL_EVENTS, goalCheckNote, goalContinue, goalEntryText, goalField, GoalRefused, goalSection, MAX_CHECKS, type GoalCheck, type GoalEvent, type GoalState, type GoalView } from "./goals.ts";
-import { createScheduleTask, MAX_SCHEDULES, SCHEDULE_ENTRY_KIND, SCHEDULE_GUIDE, ScheduleDoc, ScheduleRefused, scheduledContent, scheduleKind, schedulesField, scheduleNoteText, SCHEDULED_PREFIX, type ScheduleItem, type ScheduleRequest, type ScheduleView, type SendOutcome } from "./schedules.ts";
+import { createScheduleTask, MAX_SCHEDULES, SCHEDULE_ENTRY_KIND, SCHEDULE_GUIDE, ScheduleDoc, ScheduleRefused, scheduledContent, scheduleKind, schedulesField, scheduleNoteText, scheduleSkipText, SCHEDULED_PREFIX, SKIP_TEXT, type ScheduleItem, type ScheduleRequest, type ScheduleView, type SendOutcome } from "./schedules.ts";
 import { createPip, isPipRelay, PIP_EXTENSION, PIP_RELAY_NOTE, PIP_REPORT_KIND, PIP_REPORT_STATUSES, VIA_PREFIX, type Pip, type PipDeps } from "./pip.ts";
 import { defsSection } from "./agent-defs.ts";
 import { createSubagents, REPORT_ENTRY_KIND, SUBAGENT_ENTRY_KIND, SUBAGENT_MESSAGE_KIND, SUBAGENT_TOOL, SubagentsDoc, SUBAGENTS_EXTENSION, type ChildRecord, type ReportStatus } from "./subagents.ts";
@@ -834,7 +834,11 @@ export async function openAgent(opts: AgentOptions) {
       return { failed: code };
     }
   };
-  const scheduleTask = createScheduleTask({ send: sendScheduled, onChange: (id) => opts.onSchedule?.(id), tickMs: opts.scheduleTickMs });
+  const scheduleTask = createScheduleTask({
+    send: sendScheduled, onChange: (id) => opts.onSchedule?.(id), tickMs: opts.scheduleTickMs,
+    // (Stage 4.9m, D257) a repeat skipped its turn: its last message still waits (ids and the count, never the text)
+    onSkip: (cid, item) => opts.log(`session ${cid} scheduled message ${item.id} skipped (${scheduleKind(item)}): its last one still waits in the queue (${item.skipped} skipped)`),
+  });
   // a queued message moved to Steer / Queue or sent now as an Interrupt (Stage 3.8c, D146; src/queue-move.ts): its task
   // in the piayn extension (always installed, so one made before a restart resumes)
   const queueMove = createQueueMove({
@@ -2182,10 +2186,23 @@ export async function cancelSchedule(agent: Pick<Agent, "harness">, conv: any, i
   await conv.commit(async (tx: any) => { delete (await tx.doc(ScheduleDoc, conv.id)).items[id]; }, context);
   return true;
 }
-// A scheduled message that could not be sent (Stage 2.5k): a note with the reason's code
+// A scheduled message that could not be sent (Stage 2.5k): a note with the reason's code. A repeat's skipped turn
+// (Stage 4.9m, D257): a note with its text (display-masked, SKIP_TEXT characters) and how many; the skips of one
+// schedule right after each other (nothing shown between them) fold into the first one's line, counted.
 entryViews.register(SCHEDULE_ENTRY_KIND, {
-  notes: ["schedule_queue_full", "schedule_failed"],
+  notes: ["schedule_queue_full", "schedule_failed", "schedule_skipped"],
   view: (entry, { items, message }) => {
+    if (entry.data?.event === "skipped") {
+      const id = String(entry.data.id ?? ""), text = String(entry.data.text ?? "").slice(0, SKIP_TEXT);
+      const last = items[items.length - 1];
+      if (last?.type === "note" && last.code === "schedule_skipped" && last.params?.id === id) {
+        last.params.count += 1;
+        last.text = scheduleSkipText(last.params.text, last.params.count);
+        return;
+      }
+      items.push({ type: "note", code: "schedule_skipped", params: { id, text, count: 1 }, text: scheduleSkipText(text, 1), ...stamp(entry, entry.data) });
+      return;
+    }
     if (entry.data?.event !== "failed") return;
     const code = String(entry.data.code ?? "send_failed");
     items.push({ type: "note", code: code === "queue_full" ? "schedule_queue_full" : "schedule_failed", params: { reason: code }, text: scheduleNoteText(code), ...stamp(entry, message ?? entry.data) });

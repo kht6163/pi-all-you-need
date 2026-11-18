@@ -2507,6 +2507,7 @@
     "rn.scheduled": "予約メッセージ",
     "rn.once": "1 回",
     "rn.schedMore": "ほかに予約 {count} 件",
+    "rn.skipped": "スキップ {count}", // SHORT
 
     // ---- schedules
     // scheduled messages (Stage 2.5k): POST /api/sessions/:id/schedules, #sched-chip, /schedule, the list in #ctx-dialog
@@ -2537,6 +2538,8 @@
     "sched.weekdays": "平日 {at}",
     "sched.weekends": "週末 {at}",
     "sched.days": "{days} {at}",
+    "sched.skipped": "{count} 回スキップ · 最後 {at}",
+    "sched.skippedWhy": "前のメッセージがまだキューで待っている間は、その回を送らずにスキップします。",
     "err.bad_schedule": "時刻、続けてメッセージを書いてください: in 30m check the build",
     "err.bad_zone": "ブラウザのタイムゾーンをサーバーが認識できません",
     "err.bad_when": "時刻を先に書いてください: in 30m, 7:00, tomorrow 9:00, fri 17:30, every 2h, every weekday 8:00",
@@ -2549,6 +2552,7 @@
     "err.no_such_schedule": "その予約メッセージはありません (送信済みか取り消し済み)",
     "note.schedule_failed": "予約メッセージを送れませんでした。",
     "note.schedule_queue_full": "予約メッセージを送れませんでした: キューがいっぱいでした。",
+    "note.schedule_skipped": "予約メッセージ「{text}」を {count} 回スキップしました: 前のメッセージがまだキューで待っています。",
 
     // ---- session-tags
     // session tags (Stage 3.8h, D151; public/app.d/session-tags.js): the switch, the editor, the filter

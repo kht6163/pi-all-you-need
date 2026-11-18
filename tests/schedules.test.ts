@@ -16,6 +16,7 @@ import { transcriptMarkdown } from "../src/export.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
 import { viewState } from "../src/durable-views.ts";
+import { skippedNote } from "../src/pip.ts";
 
 cleanEnv();
 
@@ -89,6 +90,10 @@ describe("schedules.ts", () => {
       { id: "1", text: "a", next: 30, every: { minutes: 60 }, zone: "UTC", createdAt: 1, runs: 2 },
     ] });
     expect([schedulesField(undefined), schedulesField({ items: {} })]).toEqual([{}, {}]);
+    // (Stage 4.9m) the turns a repeat skipped, and when the last one was; PiP's schedule lines say it
+    expect(schedulesField({ items: { 1: { id: "1", text: "a", next: 1, every: { minutes: 10 }, zone: "UTC", createdAt: 1, runs: 1, taskId: 2, skipped: 2, skippedAt: 9 } } }).schedules![0])
+      .toMatchObject({ skipped: 2, skippedAt: 9 });
+    expect([skippedNote({ skipped: 2 }), skippedNote({}), skippedNote({ skipped: 0 })]).toEqual([", skipped 2 (its last message waited)", "", ""]);
   });
 });
 
@@ -187,6 +192,74 @@ describe("the schedule task in the agent (harness clock moved ahead)", () => {
       const st = await until(async () => { const x = await state(c); return !x.busy && !x.items.some((i: any) => i.queued) && scheduledUsers(x).length ? x : undefined; });
       const kinds = st.items.map((i: any) => i.type === "user" ? (i.scheduled ? "scheduled" : "user") : i.type);
       expect(kinds.indexOf("scheduled")).toBeGreaterThan(kinds.indexOf("user"));
+    });
+  }, 30000);
+
+  // (Stage 4.9m, D257; after pi-pocket (MIT) #307 a58fde47, 9983ea0f) a repeat whose last message still waits in the
+  // queue skips its turn: skipped counts up, the transcript's skip lines fold into one, and once the queue is free it
+  // sends again. Before, every turn queued one more.
+  const queuedScheduled = (s: any) => s.items.filter((i: any) => i.queued && i.scheduled);
+  const skipNotes = (s: any) => s.items.filter((i: any) => i.type === "note" && i.code === "schedule_skipped");
+  const sched1 = async (agent: Opened, c: any) => (await A.sessionSchedules(agent, c)).schedules?.find((x) => x.id === "1") as any;
+  test("a repeat skips while its last message waits; the skip lines fold; a free queue sends again", async () => {
+    await withAgent("skip", async (agent, c, changed) => {
+      await A.sendMessage(c, "STUB_BASH:sleep 30", undefined, undefined, "steer", undefined, undefined, agent.chooseNext);
+      await until(async () => (await state(c)).busy);
+      await A.addSchedule(agent, c, req(`every 10m ping ${SECRET} and a long tail that goes past sixty characters of text`));
+      await A.addSchedule(agent, c, req("in 15m once only"));
+      offset = 11 * MIN;
+      await until(async () => (await sched1(agent, c))?.runs === 1);
+      await until(async () => queuedScheduled(await state(c)).length === 1);
+      offset = 22 * MIN;
+      const s1 = await until(async () => { const s = await sched1(agent, c); return s?.skipped === 1 ? s : undefined; });
+      expect([s1.runs, typeof s1.skippedAt]).toEqual([1, "number"]);
+      // the one-time message still goes (a skip is a repeat's only)
+      await until(async () => queuedScheduled(await state(c)).length === 2);
+      offset = 33 * MIN;
+      await until(async () => (await sched1(agent, c))?.skipped === 2);
+      const st = await until(async () => { const x = await state(c); return skipNotes(x)[0]?.params?.count === 2 ? x : undefined; });
+      expect(queuedScheduled(st).map((i: any) => i.text).filter((t: string) => t.startsWith("ping")).length).toBe(1);
+      const notes = skipNotes(st);
+      expect(notes.length).toBe(1);
+      expect(notes[0].params.text.startsWith("ping [REDACTED] and a long tail")).toBe(true);
+      expect(notes[0].params.text.length).toBeLessThanOrEqual(60);
+      expect(JSON.stringify(st)).not.toContain(SECRET);
+      expect(changed.length).toBeGreaterThan(0);
+      // the queue is freed (a Stop withdraws it): the next turn sends; skipped stays as it was (D257: it adds up)
+      await A.stopSession(c);
+      await c.waitForIdle(ctx);
+      offset = 44 * MIN;
+      const s2 = await until(async () => { const s = await sched1(agent, c); return s?.runs === 2 ? s : undefined; });
+      expect(s2.skipped).toBe(2);
+      await until(async () => { const x = await state(c); return !x.busy && scheduledUsers(x).some((i: any) => !i.queued && i.text.startsWith("ping")); });
+    });
+  }, 30000);
+
+  test("a skip looks at the queue itself: the turn's own request already in (a crash rerun) sends; one moved by an Interrupt still waits", async () => {
+    await withAgent("skip-rerun", async (agent, c) => {
+      await A.sendMessage(c, "STUB_BASH:sleep 30", undefined, undefined, "steer", undefined, undefined, agent.chooseNext);
+      await until(async () => (await state(c)).busy);
+      await A.addSchedule(agent, c, req("every 10m ping"));
+      offset = 11 * MIN;
+      await until(async () => (await sched1(agent, c))?.runs === 1);
+      // the second turn's message was admitted before a crash (its request id is in): the rerun sends it (the same id,
+      // nothing new) and moves on, no skip
+      const taskId = ((await agent.harness.snapshot(ScheduleDoc, c.id, ctx)) as any).items["1"].taskId;
+      await A.withdrawQueued(c);
+      await A.sendMessage(c, "ping", `schedule:${taskId}-1`, undefined, "followUp", undefined, undefined, agent.chooseNext, undefined, { id: "1" });
+      offset = 22 * MIN;
+      const s = await until(async () => { const x = await sched1(agent, c); return x?.runs === 2 ? x : undefined; });
+      expect(s.skipped ?? 0).toBe(0);
+      expect(queuedScheduled(await state(c)).length).toBe(1);
+      // an Interrupt moves the queued message (it goes in again under a `~<id>` request id): it still waits, so a skip
+      const x = await A.sendMessage(c, "STUB_BASH:sleep 30", "interrupter", undefined, "followUp", undefined, undefined, agent.chooseNext);
+      expect(await agent.moveQueued(c, Number(x.id), "interrupt")).toBe("moved");
+      await until(async () => { const st = await state(c); return st.busy && !st.items.some((i: any) => i.queued && !i.scheduled) && queuedScheduled(st).length === 1; });
+      offset = 33 * MIN;
+      await until(async () => (await sched1(agent, c))?.skipped === 1);
+      expect(queuedScheduled(await state(c)).length).toBe(1);
+      expect((await sched1(agent, c)).runs).toBe(2);
+      await A.stopSession(c);
     });
   }, 30000);
 

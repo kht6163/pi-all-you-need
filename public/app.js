@@ -7054,7 +7054,10 @@ function scheduleRow(sid, s) {
   const li = el("li");
   const w = scheduleWhen(s, I18N.locale());
   const body = el("div", "sched-body");
-  body.append(el("div", "sched-when", w.repeat ? t("sched.whenRepeat", { repeat: t(w.repeat.key, w.repeat.params), next: w.next }) : t("sched.whenOnce", { next: w.next })), el("div", "sched-text", s.text));
+  body.append(el("div", "sched-when", w.repeat ? t("sched.whenRepeat", { repeat: t(w.repeat.key, w.repeat.params), next: w.next }) : t("sched.whenOnce", { next: w.next })));
+  // (Stage 4.9m, D257) a repeat that skipped turns while its last message waited: how many, and the last one
+  if (w.skipped) { const k = el("div", "sched-when sched-skipped", t("sched.skipped", w.skipped)); k.title = t("sched.skippedWhy"); body.append(k); }
+  body.append(el("div", "sched-text", s.text));
   const x = el("button", "btn btn-outline btn-sm sched-cancel", t("sched.cancel"));
   x.type = "button";
   x.setAttribute("aria-label", t("sched.cancelOne", { text: s.text.slice(0, 80) }));

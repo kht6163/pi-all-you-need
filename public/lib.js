@@ -2770,15 +2770,25 @@
   }
   /**
    * How a schedule reads in the list: `next` (when it goes out next, in its time zone and `lang`: weekday, date, time)
-   * and, for a repeat, `repeat` {key, params} (sched.every* / sched.daily / sched.weekdays / sched.weekends / sched.days).
+   * and, for a repeat, `repeat` {key, params} (sched.every* / sched.daily / sched.weekdays / sched.weekends / sched.days);
+   * once a repeat skipped turns (Stage 4.9m, D257: its last message still waited), `skipped` {count, at} (at: the last
+   * skip, formatted as `next`).
    */
   function scheduleWhen(s, lang) {
-    let next = "";
     const o = { weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" };
-    try { next = new Intl.DateTimeFormat(lang, { ...o, timeZone: s.zone || undefined }).format(new Date(s.next)); }
-    catch { try { next = new Intl.DateTimeFormat(lang, o).format(new Date(s.next)); } catch { const d = new Date(s.next); next = Number.isFinite(d.getTime()) ? d.toISOString() : String(s.next); } }
+    const when = (at) => {
+      try { return new Intl.DateTimeFormat(lang, { ...o, timeZone: s.zone || undefined }).format(new Date(at)); }
+      catch { try { return new Intl.DateTimeFormat(lang, o).format(new Date(at)); } catch { const d = new Date(at); return Number.isFinite(d.getTime()) ? d.toISOString() : String(at); } }
+    };
+    const next = when(s.next);
     const e = s && s.every;
     if (!e || typeof e !== "object") return { next };
+    const n = s.skipped;
+    if (Number.isSafeInteger(n) && n > 0) return { ...scheduleRepeat(e, lang, next), skipped: { count: n, at: typeof s.skippedAt === "number" && s.skippedAt > 0 ? when(s.skippedAt) : "" } };
+    return scheduleRepeat(e, lang, next);
+  }
+  /** scheduleWhen's {next, repeat} of a repeat `e`. */
+  function scheduleRepeat(e, lang, next) {
     if (typeof e.minutes === "number") {
       const m = e.minutes;
       const repeat = m % 1440 === 0 ? { key: "sched.everyDays", params: { count: m / 1440 } } : m % 60 === 0 ? { key: "sched.everyHours", params: { count: m / 60 } } : { key: "sched.everyMinutes", params: { count: m } };

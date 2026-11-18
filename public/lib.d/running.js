@@ -35,7 +35,7 @@
   }
   /**
    * The server's answer, read safely: {sessions: [{id, title, folder, archived, busy, linked, limited, asking, prompt
-   * ({text, at} | null)}], schedules: [{sid, id, text, next, every (runningRepeat), zone, runs}] (only of a listed
+   * ({text, at} | null)}], schedules: [{sid, id, text, next, every (runningRepeat), zone, runs, skipped (Stage 4.9m: turns a repeat skipped, 0: none)}] (only of a listed
    * session), now, more: {sessions, schedules}}. Each session once.
    */
   function runningView(data) {
@@ -50,7 +50,7 @@
     const schedules = [];
     for (const x of Array.isArray(data && data.schedules) ? data.schedules : []) {
       if (!x || !ids.has(String(x.sid)) || !ID.test(String(x.id)) || !num(x.next)) continue;
-      schedules.push({ sid: String(x.sid), id: String(x.id), text: str(x.text), next: x.next, every: runningRepeat(x.every), zone: str(x.zone), runs: count(x.runs) });
+      schedules.push({ sid: String(x.sid), id: String(x.id), text: str(x.text), next: x.next, every: runningRepeat(x.every), zone: str(x.zone), runs: count(x.runs), skipped: count(x.skipped) });
     }
     const more = (data && data.more) || {};
     return { sessions, schedules, now: num(data && data.now), more: { sessions: count(more.sessions), schedules: count(more.schedules) } };

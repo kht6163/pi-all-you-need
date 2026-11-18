@@ -2531,6 +2531,7 @@
     "rn.scheduled": "예약 메시지",
     "rn.once": "한 번",
     "rn.schedMore": "예약 {count}개 더",
+    "rn.skipped": "건너뜀 {count}", // SHORT
 
     // ---- schedules
     // scheduled messages (Stage 2.5k): POST /api/sessions/:id/schedules, #sched-chip, /schedule, the list in #ctx-dialog
@@ -2561,6 +2562,8 @@
     "sched.weekdays": "평일 {at}",
     "sched.weekends": "주말 {at}",
     "sched.days": "{days} {at}",
+    "sched.skipped": "{count}번 건너뜀 · 마지막 {at}",
+    "sched.skippedWhy": "지난 메시지가 아직 대기열에 있으면 그 회차는 보내지 않고 건너뛰어요.",
     "err.bad_schedule": "시각, 그다음 메시지를 쓰세요: in 30m check the build",
     "err.bad_zone": "서버가 브라우저의 시간대를 몰라요",
     "err.bad_when": "시각을 먼저 쓰세요: in 30m, 7:00, tomorrow 9:00, fri 17:30, every 2h, every weekday 8:00",
@@ -2573,6 +2576,7 @@
     "err.no_such_schedule": "그 예약 메시지는 없어요(보냈거나 취소됨)",
     "note.schedule_failed": "예약 메시지를 보내지 못했어요.",
     "note.schedule_queue_full": "예약 메시지를 보내지 못했어요: 대기열이 가득 찼어요.",
+    "note.schedule_skipped": "예약 메시지 \"{text}\"를 {count}번 건너뛰었어요: 지난 메시지가 아직 대기열에 있어요.",
 
     // ---- session-tags
     // session tags (Stage 3.8h, D151; public/app.d/session-tags.js): the switch, the editor, the filter
