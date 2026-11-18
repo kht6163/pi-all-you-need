@@ -585,6 +585,7 @@
     "chat.showLess": "접기",
     "send": "전송",
     "send.waitUpload": "업로드가 끝나면 보낼 수 있어요",
+    "send.stillSending": "앞 메시지를 보내는 중이라 보내지 않았어요. 다시 보내 주세요",
     "send.fixFailed": "실패한 첨부를 빼거나 다시 시도하세요",
     "send.noProvider": "프로바이더가 설정되지 않아 보낼 수 없어요",
     "send.kept": "{message} (입력한 내용은 그대로 있어요)",

@@ -2,8 +2,10 @@
 // composer says so; a message sent with it stops the long answer at once and is answered; then the bar is back on the
 // remembered mode (never saved as it). An unused Interrupt goes back when the agent stops. Stage 4.1g (D195): Edit
 // takes a queued message (and its file) back into the composer. Stage 4.1l (D199): Ctrl/⌘+Shift+Enter (4.8j) sends the other
-// way. Stage 4.8j (D245): Enter is a new line, Ctrl+Enter sends; on a touch screen only the button sends.
+// way. Stage 4.8j (D245): Enter is a new line, Ctrl+Enter sends; on a touch screen only the button sends. Stage 4.9r: a
+// submit while the message before is still on its way is not sent and says so (the POST held with holdRequests).
 import { expect } from "bun:test";
+import { holdRequests } from "../helpers/browser.ts";
 import { freshSession, postFromPage, submit, tr, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
 
 const BTN = (mode: string) => `document.querySelector('#queue-bar [data-mode="${mode}"]')`;
@@ -12,6 +14,9 @@ const CTRL = 2, META = 4, SHIFT = 8;
 const press = async (page: E2ECtx["page"], modifiers: number, text?: string) => {
   for (const type of ["keyDown", "keyUp"]) await page.send("Input.dispatchKeyEvent", { type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13, modifiers, ...(type === "keyDown" && text !== undefined ? { text } : {}) });
 };
+// (Stage 4.9r) working, and the page's own send answered: until then (sending) the next submit is not sent. The
+// session's busy event can come before the POST's answer (the server is busy as the run starts).
+const WORKING = "busy && !sending";
 const PRESSED = `[...document.querySelectorAll("#queue-bar .seg-btn")].filter((b) => b.getAttribute("aria-pressed") === "true").map((b) => b.dataset.mode).join()`;
 
 export default [
@@ -23,7 +28,7 @@ export default [
       const sid = await freshSession(ctx);
       expect(await page.eval<boolean>(`${BTN("interrupt")}.hidden`)).toBe(true);
       await submit(page, "STUB_LONG:3000");
-      await page.until(`busy && !${BTN("interrupt")}.hidden`, "Interrupt shows while it works");
+      await page.until(`${WORKING} && !${BTN("interrupt")}.hidden`, "Interrupt shows while it works");
       const saved = await page.eval<string | null>(`localStorage.getItem("piayn-busy-mode")`);
       await page.eval(`${BTN("interrupt")}.click()`);
       expect(await page.eval<string>(PRESSED)).toBe("interrupt");
@@ -35,7 +40,7 @@ export default [
       expect(await page.eval<boolean>(`${BTN("interrupt")}.hidden`)).toBe(true);
       // chosen but unused: back when the agent stops
       await submit(page, "STUB_LONG:3000");
-      await page.until(`busy && !${BTN("interrupt")}.hidden`, "working again");
+      await page.until(`${WORKING} && !${BTN("interrupt")}.hidden`, "working again");
       await page.eval(`${BTN("interrupt")}.click()`);
       expect(await page.eval<string>(PRESSED)).toBe("interrupt");
       expect(await postFromPage(page, `/api/sessions/${sid}/abort`, {})).toBe(200);
@@ -50,7 +55,7 @@ export default [
       const { page } = ctx;
       const sid = await freshSession(ctx);
       await submit(page, "STUB_LONG:3000");
-      await page.until(`busy`, "working");
+      await page.until(WORKING, "working");
       for (const [text, whenBusy] of [["m1", "followUp"], ["m2", "followUp"]]) {
         expect(await postFromPage(page, `/api/sessions/${sid}/messages`, { text, whenBusy, requestId: `e2e-${sid}-${text}` })).toBe(202);
       }
@@ -91,7 +96,7 @@ export default [
       const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
       expect(await postFromPage(page, `/api/sessions/${sid}/uploads`, { name: "shot.png", data: PNG })).toBe(201);
       await submit(page, "STUB_LONG:3000");
-      await page.until(`busy`, "working");
+      await page.until(WORKING, "working");
       expect(await postFromPage(page, `/api/sessions/${sid}/messages`, { text: "fix the title", whenBusy: "followUp", requestId: `e2e-${sid}-edit`, attachments: [{ name: "shot.png", display: "shot.png" }] })).toBe(202);
       const Q = `[...document.querySelectorAll("#col .msg-user.queued")].find((n) => n.querySelector(".bubble") && n.querySelector(".bubble").textContent === "fix the title")`;
       await page.until(Q, "queued");
@@ -120,7 +125,7 @@ export default [
       const { page } = ctx;
       const sid = await freshSession(ctx);
       await submit(page, "STUB_LONG:3000");
-      await page.until(`busy`, "working");
+      await page.until(WORKING, "working");
       await page.eval(`${BTN("steer")}.click()`);
       const key = async (text: string, modifiers: number) => {
         await page.eval(`(() => { const x = document.getElementById("text"); x.value = ${JSON.stringify(text)}; x.dispatchEvent(new Event("input")); x.focus(); })()`);
@@ -137,6 +142,29 @@ export default [
       await page.until(`${Q("by send")} && ${Q("by send")}.querySelector(".q-meta").textContent.includes(${JSON.stringify(steer)})`, "Ctrl+Enter steers as chosen");
       expect(await postFromPage(page, `/api/sessions/${sid}/abort`, {})).toBe(200);
       await page.until(`!busy`, "stopped");
+      expect(page.errors).toEqual([]);
+    },
+  },
+  {
+    name: "queue-modes (Stage 4.9r): a send while the one before is still on its way is not sent and says so until that one is gone",
+    timeout: 30_000,
+    async run(ctx) {
+      const { page } = ctx;
+      const sid = await freshSession(ctx);
+      const hold = await holdRequests(page, `*/api/sessions/${sid}/messages*`);
+      try {
+        await submit(page, "held one");
+        await hold.paused();
+        expect(await page.eval<boolean>(`sending && document.getElementById("notice").hidden`)).toBe(true);
+        await page.eval(`document.getElementById("form").requestSubmit()`); // (Ctrl+Enter again on the held text)
+        await page.until(`!document.getElementById("notice").hidden && document.getElementById("notice").textContent === PiaynI18n.t("send.stillSending")`, "it says the one before is still being sent");
+        expect(await page.eval<string>(`document.getElementById("text").value`)).toBe("held one");
+        expect(hold.ids.length).toBe(1); // not sent a second time
+      } finally { await hold.release(); }
+      await page.until(`!busy && !sending && [...document.querySelectorAll("#col .msg-assistant")].some((n) => n.textContent.includes("stub reply: held one"))`, "the first one answered");
+      expect(await page.eval<string[]>(`[...document.querySelectorAll("#col .msg-user:not(.queued) .bubble")].map((b) => b.textContent)`)).toEqual(["held one"]);
+      expect(await page.eval<string>(`document.getElementById("text").value`)).toBe("");
+      expect(await page.eval<boolean>(`document.getElementById("notice").hidden`)).toBe(true); // it was the same text: nothing to send again
       expect(page.errors).toEqual([]);
     },
   },

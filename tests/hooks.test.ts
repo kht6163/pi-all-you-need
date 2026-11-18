@@ -215,7 +215,7 @@ describe("app.js registrations", () => {
   test("submit (Stage 3.0o): the composer asks the handlers first; slash commands are one; none took it: the message", () => {
     const sub = between(app, '$("form").onsubmit = async (e) => {', "\n};\n");
     expect(sub).toContain('const took = App.first("submit", { value: text.value, full: expandPastes(text.value, pastesOf(current)) });\n  if (took) { await took; return; }');
-    expect(sub.indexOf("App.first(")).toBeLessThan(sub.indexOf("if (sending) return;")); // (/stop while a message is on its way)
+    expect(sub.indexOf("App.first(")).toBeLessThan(sub.indexOf("if (sending) { notice(stillSendingText, \"info\"); return; }")); // (/stop while a message is on its way)
     expect(hookFns(app, "submit")).toContain("submitCommand");
     expect(fnBody(app, "submitCommand")).toContain("return command ? runCommand(command, value) : false;");
   });

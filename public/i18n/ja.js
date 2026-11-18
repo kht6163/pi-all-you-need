@@ -562,6 +562,7 @@
     "chat.showLess": "折りたたむ",
     "send": "送信",
     "send.waitUpload": "アップロードが終わると送信できます",
+    "send.stillSending": "前のメッセージの送信中だったため送信しませんでした。もう一度送ってください",
     "send.fixFailed": "失敗した添付を外すか、再試行してください",
     "send.noProvider": "プロバイダーが設定されていないため送信できません",
     "send.kept": "{message} (入力内容はそのまま残っています)",

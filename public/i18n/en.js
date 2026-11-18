@@ -563,6 +563,7 @@
     "chat.showLess": "Show less",
     "send": "Send",
     "send.waitUpload": "You can send once the uploads finish",
+    "send.stillSending": "Not sent: the message before was still being sent. Send it again",
     "send.fixFailed": "Remove or retry the failed attachments",
     "send.noProvider": "No provider is set up, so messages cannot be sent",
     "send.kept": "{message} (what you typed is kept)",

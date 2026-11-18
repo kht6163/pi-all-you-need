@@ -124,22 +124,46 @@ export function summaryReserve(model: ReserveModel): number {
 /**
  * `read` (compactionReader) with each of `models` given its summaryReserve in modelOverrides, unless the owner set a
  * general reserveTokens (then as it is) or one for that model (it keeps it). pi-durable resolves a model's policy from
- * its modelOverrides entry and does not say which model it asks for, so every known model gets one (about 1600: well
- * under a millisecond at each read). The reader's value is not changed.
+ * its modelOverrides entry and does not say which model it asks for, so every known model gets one (about 1600:
+ * about 0.45 ms to make). The reader's value is not changed.
+ *
+ * (Stage 4.9r) The value made is kept and given again while the reader's value (the same object, or one of the same
+ * JSON) and the models (each one's provider, id, maxTokens and contextWindow, in order) are as before: pi-durable reads
+ * the settings several times as a run starts, and making about 1600 entries each time held the event loop for tens of
+ * milliseconds there. The value given is shared: it is not to be changed.
  */
 export function reservingReader(read: () => CompactionSettings, models: () => Iterable<ReserveModel>): () => CompactionSettings {
+  let seenRaw: CompactionSettings | undefined, seenJson = "", seenModels: unknown[] = [], made: CompactionSettings | undefined;
   return () => {
     const raw = read();
     if (raw.reserveTokens !== undefined) return raw;
     let list: ReserveModel[];
     try { list = [...models()]; } catch { list = []; }
-    const modelOverrides: Record<string, Partial<CompactionPolicy>> = { ...raw.modelOverrides };
-    for (const m of list) {
-      if (typeof m?.provider !== "string" || typeof m.id !== "string") continue;
-      const key = `${m.provider}/${m.id}`;
-      const own = modelOverrides[key];
-      if (own?.reserveTokens === undefined) modelOverrides[key] = { ...own, reserveTokens: summaryReserve(m) };
+    const keys: unknown[] = new Array(list.length * 4);
+    let same = made !== undefined && seenModels.length === keys.length;
+    for (let i = 0; i < list.length; i++) {
+      const m = list[i], k = i * 4;
+      keys[k] = m?.provider; keys[k + 1] = m?.id; keys[k + 2] = m?.maxTokens; keys[k + 3] = m?.contextWindow;
+      if (same && (keys[k] !== seenModels[k] || keys[k + 1] !== seenModels[k + 1] || keys[k + 2] !== seenModels[k + 2] || keys[k + 3] !== seenModels[k + 3])) same = false;
     }
-    return Object.keys(modelOverrides).length ? { ...raw, modelOverrides } : raw;
+    if (same && raw !== seenRaw) {
+      const json = JSON.stringify(raw);
+      if (json === seenJson) seenRaw = raw; else same = false;
+    }
+    if (same) return made!;
+    seenRaw = raw; seenJson = JSON.stringify(raw); seenModels = keys;
+    return (made = withReserves(raw, list));
   };
+}
+
+/** raw with each of list given its summaryReserve in modelOverrides, the owner's own values kept (reservingReader). */
+function withReserves(raw: CompactionSettings, list: ReserveModel[]): CompactionSettings {
+  const modelOverrides: Record<string, Partial<CompactionPolicy>> = { ...raw.modelOverrides };
+  for (const m of list) {
+    if (typeof m?.provider !== "string" || typeof m.id !== "string") continue;
+    const key = `${m.provider}/${m.id}`;
+    const own = modelOverrides[key];
+    if (own?.reserveTokens === undefined) modelOverrides[key] = { ...own, reserveTokens: summaryReserve(m) };
+  }
+  return Object.keys(modelOverrides).length ? { ...raw, modelOverrides } : raw;
 }

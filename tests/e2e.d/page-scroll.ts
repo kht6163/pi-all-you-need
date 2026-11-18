@@ -56,9 +56,10 @@ export default [
           // a session with long messages: its log scrolls, the page does not
           for (let i = 0; i < 3; i++) {
             await submit(page, `long message ${i}\n${"a line of text\n".repeat(30)}`);
-            await page.until(`!document.getElementById("send").hidden || !document.getElementById("text").value`, "sent");
+            // (Stage 4.9r) taken: the next submit while this one is on its way would not be sent (and would say so)
+            await page.until(`!sending && !document.getElementById("text").value`, "sent");
           }
-          await page.until(`(() => { const l = document.getElementById("log"); return l.scrollHeight > 2 * l.clientHeight; })()`, "a log taller than two screens", 15000);
+          await page.until(`!busy && (() => { const l = document.getElementById("log"); return l.scrollHeight > 2 * l.clientHeight; })()`, "all answered, a log taller than two screens", 15000);
           await flat(page, `${w}x${h} long session`);
           await page.eval(`(() => { const x = document.getElementById("text"); x.focus(); x.value = ${JSON.stringify("typing\n".repeat(14))}; x.dispatchEvent(new Event("input")); })()`);
           await flat(page, `${w}x${h} long session, many lines typed`);

@@ -107,6 +107,44 @@ describe("each model's room for its summary (no reserveTokens set)", () => {
     expect(read()).toEqual({ reserveTokens: 20_000 });
   });
 
+  // (Stage 4.9r) pi-durable reads the settings several times as a run starts: the same reader value and the same models
+  // (the registry gives a new array of the same model objects each time) give back the value made before, unmade
+  test("reservingReader: the same settings and models give the same value back; a changed file or model list a new one", () => {
+    const a = { provider: "a", id: "big", maxTokens: 64_000, contextWindow: 1_000_000 };
+    const b = { provider: "b", id: "small", maxTokens: 8_000, contextWindow: 32_000 };
+    let list = [a, b];
+    const dir = join(tmp, "reserve-cache");
+    mkdirSync(dir, { recursive: true });
+    const path = join(dir, COMPACTION_FILE);
+    writeFileSync(path, JSON.stringify({ keepRecentTokens: 1000 }));
+    const read = reservingReader(compactionReader(path, () => {}), () => [...list]);
+    const first = read();
+    expect(read()).toBe(first); // not made again
+    expect(first.modelOverrides?.["a/big"]).toEqual({ reserveTokens: RESERVE_LIMIT });
+    // a provider added: its model gets one
+    const c = { provider: "c", id: "new", maxTokens: 16_000, contextWindow: 200_000 };
+    list = [a, b, c];
+    const added = read();
+    expect(added).not.toBe(first);
+    expect(added.modelOverrides?.["c/new"]).toEqual({ reserveTokens: 20_000 });
+    expect(read()).toBe(added);
+    // the same number of models, one replaced
+    list = [a, b, { ...c, maxTokens: 8_000 }];
+    expect(read().modelOverrides?.["c/new"]).toEqual({ reserveTokens: D.reserveTokens });
+    // compaction.json changed: the owner's model value wins, then a general reserve as it is
+    writeFileSync(path, JSON.stringify({ keepRecentTokens: 2000, modelOverrides: { "a/big": { reserveTokens: 40_000 } } }));
+    utimesSync(path, new Date(), new Date(Date.now() + 5000));
+    const changed = read();
+    expect(changed).toMatchObject({ keepRecentTokens: 2000, modelOverrides: { "a/big": { reserveTokens: 40_000 }, "b/small": { reserveTokens: D.reserveTokens } } });
+    expect(read()).toBe(changed);
+    writeFileSync(path, JSON.stringify({ reserveTokens: 20_000 }));
+    utimesSync(path, new Date(), new Date(Date.now() + 10_000));
+    expect(read()).toEqual({ reserveTokens: 20_000 });
+    // a reader that makes an equal value each time (openAgent's `() => ({})` in tests) is not made again either
+    const fresh = reservingReader(() => ({ keepRecentTokens: 1000 }), () => [a]);
+    expect(fresh()).toBe(fresh());
+  });
+
   test("openAgent: the settings pi-durable and the meter read have each known model's reserve", async () => {
     const dir = join(tmp, "agent");
     mkdirSync(dir, { recursive: true });

@@ -184,7 +184,7 @@ describe("slash command wiring (source checks)", () => {
     // a template typed out is a message: the popup closes as it is sent (the box is emptied without an input event)
     const submit = app.slice(app.indexOf("$(\"form\").onsubmit"));
     expect(submit.indexOf("closeCommands();")).toBeGreaterThan(submit.indexOf("if (took) { await took; return; }"));
-    expect(submit.indexOf("closeCommands();")).toBeLessThan(submit.indexOf("if (sending) return;"));
+    expect(submit.indexOf("closeCommands();")).toBeLessThan(submit.indexOf("if (sending) { notice(stillSendingText, \"info\"); return; }"));
   });
   test("keys: the command popup before the @ popup and the history; history leaves an open popup alone", () => {
     const keys = app.slice(app.indexOf("text.onkeydown = (e) => {"));
@@ -230,7 +230,7 @@ describe("slash command wiring (source checks)", () => {
   });
   test("while a message is being sent: commands are parsed first, /stop runs, the others say why they wait", () => {
     const sub = app.slice(app.indexOf('$("form").onsubmit = async (e) => {'));
-    expect(sub.indexOf('App.first("submit"')).toBeLessThan(sub.indexOf("if (sending) return;")); // (submitCommand parses it)
+    expect(sub.indexOf('App.first("submit"')).toBeLessThan(sub.indexOf("if (sending) { notice(stillSendingText, \"info\"); return; }")); // (submitCommand parses it)
     const rc = app.slice(app.indexOf("async function runCommand("), app.indexOf("function clearCommandText("));
     expect(rc).toContain('if (cmd.name !== "stop") { notice(() => t("cmd.busy", { name: cmd.name }), "info"); return; }');
     expect(rc.indexOf("if (sending) {")).toBeLessThan(rc.indexOf("sending = true;"));

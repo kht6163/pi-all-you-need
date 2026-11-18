@@ -563,6 +563,7 @@
     "chat.showLess": "收起",
     "send": "发送",
     "send.waitUpload": "上传完成后才能发送",
+    "send.stillSending": "上一条消息仍在发送中，因此未发送。请再发送一次",
     "send.fixFailed": "请移除或重试失败的附件",
     "send.noProvider": "尚未设置提供商，无法发送",
     "send.kept": "{message}（已输入的内容会保留）",

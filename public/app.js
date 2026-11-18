@@ -3754,6 +3754,11 @@ App.on("submit", submitCommand, 100);
 
 /** The next submit came from Ctrl/⌘+Shift+Enter (Stage 4.1l, D199; 4.8j): it sends the other of Steer and Queue (lib otherMode). */
 let sendOther = false;
+/**
+ * (Stage 4.9r) A submit while a message is still on its way is not sent (the box keeps it): this notice says so, instead
+ * of nothing. It goes when that send ends with nothing left in the box (it was the same text, pressed again).
+ */
+const stillSendingText = () => t("send.stillSending");
 $("form").onsubmit = async (e) => {
   e.preventDefault();
   const other = sendOther; // (taken at once: a later send is a plain one)
@@ -3764,7 +3769,7 @@ $("form").onsubmit = async (e) => {
   const took = App.first("submit", { value: text.value, full: expandPastes(text.value, pastesOf(current)) });
   if (took) { await took; return; }
   closeCommands(); // a template / skill typed out ("/review"): it is a message, sent as typed (the server expands it)
-  if (sending) return;
+  if (sending) { notice(stillSendingText, "info"); return; } // (Stage 4.9r) not sent: say so (the box keeps it)
   if (!providerReady) {
     await refreshMe().catch(() => {}); // another tab or device may have configured it since
     if (!providerReady) { notice(() => blockText(), "info"); return; }
@@ -3772,7 +3777,7 @@ $("form").onsubmit = async (e) => {
   // The first attachment may be creating the session right now (ensureSession's shared promise): wait for it, so the
   // text and the files go to that one session instead of a second one made here. Read the draft only after that.
   if (!current && creating) { try { await creating; } catch { /* ensureSession below tries again */ } }
-  if (sending) return; // another submit went first while this one waited
+  if (sending) { notice(stillSendingText, "info"); return; } // another submit went first while this one waited
   const value = text.value, atts = draft();
   // what goes out: the box with its paste tokens replaced (read now: a new session takes the "new" pastes over below),
   // then what the "composeText" handlers make of it (Stage 4.1h: a quote reply's passage first)
@@ -3834,6 +3839,7 @@ $("form").onsubmit = async (e) => {
     sending = false;
     sendHold = null;
     syncComposer();
+    if (noticeMsg === stillSendingText && !text.value.trim()) notice("");
     // (Stage 4.9d) what was put into its box meanwhile goes in now: after the sent words left it, or above the kept ones
     for (const w of putsWaiting.splice(0)) putInComposer(w.sid, w.put);
   }
