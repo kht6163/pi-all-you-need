@@ -3203,6 +3203,13 @@
     "err.subagents_in_worktree": "{count, plural, other {이 세션의 서브에이전트·팀원 #개가}} 워크트리에서 일하고 있어요. 먼저 삭제해 주세요",
     "ext.subagents.title": "서브에이전트",
     "ext.subagents.desc": "에이전트가 subagent 도구로 같은 프로젝트에 백그라운드 도우미 세션을 시작할 수 있어요. 답은 에이전트에게 돌아가요. 끄면 도구가 빠져요 (실행 중인 서브에이전트는 계속 보고해요).",
+    // Stage 4.9j: Settings > Extensions > Subagents, when one at work counts as stalled (data/stall.json)
+    "ext.subagents.stalled": "멈춘 것으로 볼 시간",
+    "ext.subagents.stalledHint": "작업 중인 서브에이전트의 대화 기록에 이 시간 동안 새 메시지·도구 호출·결과가 없으면 에이전트와 보드에 \"멈춘 듯\"으로 보여요. 멈추지는 않아요.",
+    "ext.subagents.minutes": "{count}분", // SHORT
+    "ext.subagents.hours": "{count}시간", // SHORT
+    "ext.subagents.stalledFailed": "멈춤 시간을 저장하지 못했어요: {error}",
+    "err.bad_stall_setting": "멈춤 시간은 1분에서 {max}분 사이의 정수예요",
     // Stage 3.4s: a child on another model than the session's (the chip's tooltip on its card and list row)
     "sa.modelTitle": "이 세션과 다른 모델로 돌아요: {model}",
     // Stage 3.4v: a read-only subagent's chip (its card, its list row, its own parent line)
@@ -3264,6 +3271,14 @@
     "sb.dismissFailed": "확인 표시를 하지 못했어요: {error}",
     "err.no_such_subagent": "그 서브에이전트는 없어요",
     "err.subagent_not_failed": "그 서브에이전트는 실패하지 않았어요",
+    // Stage 4.9j: when one at work last did something, a stalled mark, its waiting messages
+    "sb.lastActivity": "마지막 활동 {when}",
+    "sb.last": "마지막 활동",
+    "sb.stalled": "멈춘 듯", // SHORT
+    "sb.stalledTitle": "한동안 대화 기록에 새 메시지·도구 호출·결과가 없어요 (시간은 설정 > 확장 > 서브에이전트)",
+    "sb.queued": "대기 {count}", // SHORT
+    "sb.waiting": "대기",
+    "sb.queuedTitle": "메시지 {count}개가 대기열에서 기다려요",
 
     // ---- teams
     // Agent Teams (Stage 3.3g): a team member's start card, the linked-session pill and list, a member's line under the

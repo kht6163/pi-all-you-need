@@ -35,6 +35,8 @@
         agents.push({
           name: a.name, id: String(a.id), sid: String(s.id), state: a.state, asked: str(a.asked), askedAt: num(a.askedAt), answeredAt: num(a.answeredAt),
           error: a.state === "failed" ? str(a.error) : "", dismissed: a.state === "failed" && a.dismissed === true, ...(now ? { now } : {}),
+          // (Stage 4.9j, D254) its waiting messages; a working one's last activity and stalled mark
+          queued: num(a.queued), ...(a.state === "working" && num(a.lastAt) ? { lastAt: num(a.lastAt) } : {}), stalled: a.state === "working" && a.stalled === true,
         });
       }
       const o = s.older || {};
@@ -128,6 +130,12 @@
     return String(e.code || "") === "KeyB";
   }
   api.registerShortcut("keys.general", "Alt B", "sb.keys");
-  api.registerErrors({ no_such_subagent: "err.no_such_subagent", subagent_not_failed: "err.subagent_not_failed" });
-  Object.assign(api, { BOARD_STATES, BOARD_TILES, BOARD_TILES_PHONE, boardView, boardNeeds, boardNowText, boardMatches, boardRows, boardCounts, boardNeedsList, boardTiles, boardGrid, boardMove, boardBar, boardShortcut });
+  api.registerErrors({ no_such_subagent: "err.no_such_subagent", subagent_not_failed: "err.subagent_not_failed", bad_stall_setting: "err.bad_stall_setting" });
+  /** (Stage 4.9j, D254) The choices of Settings > Extensions > Subagents "stalled after" (minutes), the saved one too. */
+  const STALL_CHOICES = [10, 15, 30, 60, 120, 240];
+  function stallChoices(saved) {
+    const n = Number(saved);
+    return Number.isSafeInteger(n) && n >= 1 && n <= 10080 && !STALL_CHOICES.includes(n) ? [...STALL_CHOICES, n].sort((a, b) => a - b) : STALL_CHOICES.slice();
+  }
+  Object.assign(api, { STALL_CHOICES, stallChoices, BOARD_STATES, BOARD_TILES, BOARD_TILES_PHONE, boardView, boardNeeds, boardNowText, boardMatches, boardRows, boardCounts, boardNeedsList, boardTiles, boardGrid, boardMove, boardBar, boardShortcut });
 })(typeof window !== "undefined" ? window : globalThis);

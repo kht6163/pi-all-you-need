@@ -6,10 +6,12 @@
 // search (name, task, what it does now, error); "Needs you" (failures nobody dismissed); the selected one's card
 // (session, time, task, now, error) with Open, Stop and, for a failure, Dismiss. Arrows move between the squares, Enter
 // opens one. Opened from the launcher, Alt+B, the open session's menu (while it has subagents or is one) and the
-// subagents list. Data: GET /api/subagents/board (src/features/subagents-board.ts), fetched again while it shows: on
+// subagents list. Stage 4.9j (D254): a sub-tile and the card say when one at work last did something, "stalled" past
+// Settings > Extensions > Subagents' time (its listbox: extCard 12, /api/subagents/settings), and its waiting messages.
+// Data: GET /api/subagents/board (src/features/subagents-board.ts), fetched again while it shows: on
 // the `sessions` event (a session started or stopped working), when a stream (re)opens, and on a timer (3 s while one
 // works: what it does now changes without an event; 15 s otherwise). Server strings go in as text only.
-const { boardView, boardNeeds, boardNowText, boardMatches, boardRows, boardCounts, boardNeedsList, boardTiles, boardGrid, boardMove, boardBar, boardShortcut, fmtElapsed: sbElapsed } = window.PiaynLib;
+const { stallChoices, boardView, boardNeeds, boardNowText, boardMatches, boardRows, boardCounts, boardNeedsList, boardTiles, boardGrid, boardMove, boardBar, boardShortcut, fmtElapsed: sbElapsed } = window.PiaynLib;
 const sbPhone = matchMedia("(max-width: 699px)");
 /** Two clicks (or taps) on the same square or sub-tile this close together open it (pi-pocket DOUBLE_MS). */
 const SB_DOUBLE_MS = 350;
@@ -96,6 +98,20 @@ function sbServerNow() { return Date.now() + (sb ? sb.offset : 0); }
 function sbWhen(a) {
   if (a.state === "working") return a.askedAt ? sbElapsed(sbServerNow() - a.askedAt) : "";
   return a.answeredAt ? relTime(a.answeredAt - (sb ? sb.offset : 0)) : "";
+}
+/** (Stage 4.9j) When its transcript last got something ("12 min ago"), by the server's clock. */
+function sbLast(a) { return a.lastAt ? relTime(a.lastAt - (sb ? sb.offset : 0)) : ""; }
+/** A sub-tile's last line: its last activity and its waiting messages; "" when neither. */
+function sbMeta(a) {
+  const parts = [];
+  if (a.lastAt) parts.push(t("sb.lastActivity", { when: sbLast(a) }));
+  if (a.queued) parts.push(t("sb.queued", { count: a.queued }));
+  return parts.join(" · ");
+}
+function sbStalledChip() {
+  const c = el("span", "chip sb-stalled", t("sb.stalled"));
+  c.title = t("sb.stalledTitle");
+  return c;
 }
 function sbMark(state, needs) {
   const m = el("span", "sb-mark", needs ? "!" : "");
@@ -224,7 +240,10 @@ function renderBoardMain(rows, phone) {
         tile.title = `${a.name}: ${now}`;
         const th = el("span", "sb-tile-head");
         th.append(sbMark("working", false), el("span", "sb-tile-name", a.name), el("span", "sb-tile-state", t("sb.state.working")));
+        if (a.stalled) th.append(sbStalledChip());
         tile.append(th, el("span", "sb-tile-now", now));
+        const meta = sbMeta(a);
+        if (meta) tile.append(el("span", "sb-tile-meta", meta));
         live.append(tile);
       }
       if (folds) {
@@ -298,6 +317,12 @@ function renderBoardDetail(rows) {
   fact(a.state === "working" ? "sb.running" : "sb.ended", when);
   if (a.asked) fact("sb.asked", el("dd", "sb-asked", a.asked));
   if (a.state === "working") fact("sb.now", el("dd", "sb-now", sbNow(a)));
+  if (a.lastAt) {
+    const dd = el("dd", "sb-last", sbLast(a));
+    if (a.stalled) dd.append(" ", sbStalledChip());
+    fact("sb.last", dd);
+  }
+  if (a.queued) fact("sb.waiting", el("dd", "sb-queued", t("sb.queuedTitle", { count: a.queued })));
   if (a.state === "failed" && a.error) fact("sb.error", el("dd", "sb-error", a.error));
   const acts = el("div", "sb-actions");
   const open = el("a", "btn btn-primary sb-open", t("sb.openOne"));
@@ -507,3 +532,36 @@ addEventListener("keydown", (e) => {
   leaveSettings();
   openBoard();
 });
+
+// ---- Settings > Extensions > Subagents: when one at work counts as stalled (Stage 4.9j, D254; data/stall.json) ----
+let sbStallMin = null, sbStallLoading = false, sbStallBusy = false;
+const sbMinutes = (m) => (m % 60 === 0 ? t("ext.subagents.hours", { count: m / 60 }) : t("ext.subagents.minutes", { count: m }));
+function sbStallCard(row, card) {
+  if (row.id !== "subagents") return;
+  const box = el("div", "sb-stall");
+  const cur = sbStallMin;
+  const options = cur === null ? [{ value: "", label: "…", icon: "clock" }] : stallChoices(cur).map((m) => ({ value: String(m), label: sbMinutes(m), icon: "clock" }));
+  box.append(el("span", "sb-stall-label", t("ext.subagents.stalled")), mcpSelect({ key: "sb-stall", label: "", name: t("ext.subagents.stalled"), options, value: cur === null ? "" : String(cur), onPick: (v) => sbSaveStall(Number(v)), disabled: cur === null || sbStallBusy }));
+  card.append(box, el("p", "field-hint sb-stall-hint", t("ext.subagents.stalledHint")));
+  if (cur === null && !sbStallLoading) {
+    sbStallLoading = true;
+    api("/api/subagents/settings").then((r) => { if (Number.isSafeInteger(r.stalledMinutes)) sbStallMin = r.stalledMinutes; }).catch(() => {}).finally(() => {
+      sbStallLoading = false;
+      if (sbStallMin !== null && typeof renderExtensions === "function" && page === "settings" && settingsTab === "extensions") renderExtensions();
+    });
+  }
+}
+App.on("extCard", sbStallCard, 12);
+async function sbSaveStall(n) {
+  if (!Number.isSafeInteger(n) || n === sbStallMin) return;
+  sbStallBusy = true;
+  try {
+    const r = await api("/api/subagents/settings", { method: "POST", body: JSON.stringify({ stalledMinutes: n }) });
+    sbStallMin = r.stalledMinutes;
+  } catch (err) { if (err.message !== "unauthorized" || err.code) notice(() => t("ext.subagents.stalledFailed", { error: requestErrorText(err.code, err.message, err.params) })); }
+  sbStallBusy = false;
+  if (typeof renderExtensions === "function" && page === "settings" && settingsTab === "extensions") {
+    renderExtensions();
+    document.querySelector('#se-list [data-ui-key="sb-stall"]')?.focus();
+  }
+}

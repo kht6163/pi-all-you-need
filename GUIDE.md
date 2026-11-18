@@ -1372,8 +1372,10 @@ level unless the agent names another, higher or lower: a level its model lacks b
 else its lowest. In plan mode the agent may still start subagents to explore, but each one is read-only (whatever
 toolset it asks for, and for good), and it can give work only to read-only subagents; the `team` tool stays blocked.
 The tool's `list` tells the agent what each subagent at work does, when its transcript last got something ("stalled"
-after 30 minutes with nothing new, `data/stall.json` `stalledMinutes`, `GET`/`POST /api/subagents/settings`) and what
-waits in its queue; a message to one at work is answered "Queued for …", since it takes the message only at its next pause.
+after 30 minutes with nothing new: settings > Extensions > Subagents, `data/stall.json` `stalledMinutes`,
+`GET`/`POST /api/subagents/settings`) and what waits in its queue; a message to one at work is answered "Queued for …",
+since it takes the message only at its next pause. The subagents board shows the same last activity, stalled mark and
+waiting messages.
 
 ### PiP
 

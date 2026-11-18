@@ -3180,6 +3180,13 @@
     "err.subagents_in_worktree": "{count, plural, other {此会话的 # 个子代理或团队成员}}正在其工作树中工作：请先删除它们",
     "ext.subagents.title": "子代理",
     "ext.subagents.desc": "代理可以用 subagent 工具在同一项目中启动后台辅助会话；它们的回答会返回给代理。关闭后工具会被移除（正在运行的子代理仍会报告）。",
+    // Stage 4.9j: Settings > Extensions > Subagents, when one at work counts as stalled (data/stall.json)
+    "ext.subagents.stalled": "视为停滞的时间",
+    "ext.subagents.stalledHint": "工作中的子代理的对话记录在这段时间内没有新的消息、工具调用或结果时，会向代理和看板显示为“可能停滞”。不会停止它。",
+    "ext.subagents.minutes": "{count} 分钟", // SHORT
+    "ext.subagents.hours": "{count} 小时", // SHORT
+    "ext.subagents.stalledFailed": "无法保存停滞时间：{error}",
+    "err.bad_stall_setting": "停滞时间是 1 到 {max} 之间的整数分钟",
     // Stage 3.4s: a child on another model than the session's (the chip's tooltip on its card and list row)
     "sa.modelTitle": "使用与此会话不同的模型运行：{model}",
     // Stage 3.4v: a read-only subagent's chip (its card, its list row, its own parent line)
@@ -3241,6 +3248,14 @@
     "sb.dismissFailed": "无法标记: {error}",
     "err.no_such_subagent": "该子代理已不存在",
     "err.subagent_not_failed": "该子代理没有失败",
+    // Stage 4.9j: when one at work last did something, a stalled mark, its waiting messages
+    "sb.lastActivity": "最近活动 {when}",
+    "sb.last": "最近活动",
+    "sb.stalled": "可能停滞", // SHORT
+    "sb.stalledTitle": "对话记录有一阵没有新的消息、工具调用或结果（时间：设置 > 扩展 > 子代理）",
+    "sb.queued": "等待 {count}", // SHORT
+    "sb.waiting": "等待",
+    "sb.queuedTitle": "队列中有 {count} 条消息在等待",
 
     // ---- teams
     // Agent Teams (Stage 3.3g): a team member's start card, the linked-session pill and list, a member's line under the

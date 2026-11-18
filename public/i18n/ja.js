@@ -3179,6 +3179,13 @@
     "err.subagents_in_worktree": "{count, plural, other {このセッションのサブエージェント・チームメンバー # 件}}がワークツリーで作業しています。先に削除してください",
     "ext.subagents.title": "サブエージェント",
     "ext.subagents.desc": "エージェントが subagent ツールで同じプロジェクトにバックグラウンドの補助セッションを始められます。回答はエージェントに戻ります。オフにするとツールが外れます（実行中のサブエージェントは報告を続けます）。",
+    // Stage 4.9j: Settings > Extensions > Subagents, when one at work counts as stalled (data/stall.json)
+    "ext.subagents.stalled": "停止とみなす時間",
+    "ext.subagents.stalledHint": "作業中のサブエージェントの会話記録にこの時間、新しいメッセージ・ツール呼び出し・結果がないと、エージェントとボードに「停止？」と表示されます。止めはしません。",
+    "ext.subagents.minutes": "{count}分", // SHORT
+    "ext.subagents.hours": "{count}時間", // SHORT
+    "ext.subagents.stalledFailed": "停止時間を保存できませんでした: {error}",
+    "err.bad_stall_setting": "停止時間は 1〜{max} 分の整数です",
     // Stage 3.4s: a child on another model than the session's (the chip's tooltip on its card and list row)
     "sa.modelTitle": "このセッションとは別のモデルで動きます: {model}",
     // Stage 3.4v: a read-only subagent's chip (its card, its list row, its own parent line)
@@ -3240,6 +3247,14 @@
     "sb.dismissFailed": "確認済みにできませんでした: {error}",
     "err.no_such_subagent": "そのサブエージェントはありません",
     "err.subagent_not_failed": "そのサブエージェントは失敗していません",
+    // Stage 4.9j: when one at work last did something, a stalled mark, its waiting messages
+    "sb.lastActivity": "最終活動 {when}",
+    "sb.last": "最終活動",
+    "sb.stalled": "停止？", // SHORT
+    "sb.stalledTitle": "しばらく会話記録に新しいメッセージ・ツール呼び出し・結果がありません（時間は 設定 > 拡張 > サブエージェント）",
+    "sb.queued": "待機 {count}", // SHORT
+    "sb.waiting": "待機",
+    "sb.queuedTitle": "{count} 件のメッセージがキューで待っています",
 
     // ---- teams
     // Agent Teams (Stage 3.3g): a team member's start card, the linked-session pill and list, a member's line under the

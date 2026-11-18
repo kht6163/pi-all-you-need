@@ -5,14 +5,18 @@
  * GET /api/subagents/board -> {sessions: [{id, title, archived, projectId, agents: [...], older: {done, stopped, failed}}],
  *   finishedCap, now}. One entry per parent session (a session that started subagents: kind "subagent" links only, not
  *   a team's members), read from its SubagentsDoc (src/subagents.ts); a child is {name, id, state, asked?, askedAt?,
- *   answeredAt?, error?, dismissed?, now?}: state working | failed | stopped | done (a child that answered and went
+ *   answeredAt?, error?, dismissed?, now?, queued?, lastAt?, stalled?}: state working | failed | stopped | done (a child that answered and went
  *   idle); deleted children are left out. `now` (a working child only): what it does this moment, from its pi.live doc
  *   — {tool, arg} for the call it runs (a nested codemode call before its script), {text} for the answer it writes (its
- *   last characters), {thinking: true} before either, {compacting: true}. Every string is display-masked (maskAll)
+ *   last characters), {thinking: true} before either, {compacting: true}. Stage 4.9j (D254): `queued` its waiting
+ *   messages; `lastAt` (a working child with `now` read) its transcript's last activity, `stalled` once that is
+ *   data/stall.json's time ago (src/stall.ts; not while it waits for a provider's limit). Every string is display-masked (maskAll)
  *   before it is cut. Bounded: a session keeps its BOARD_FINISHED newest finished children (done, stopped, a failure
  *   someone dismissed), the older ones only counted in `older`; a failure nobody dismissed always shows. An archived
  *   parent is listed only while one of its children works. At most BOARD_SESSIONS sessions (those with work or a
  *   failure first, then the most recent), and the `now` of at most BOARD_NOW children per answer.
+ * GET / POST /api/subagents/settings {stalledMinutes} (Stage 4.9i, D254): when a child at work counts as stalled
+ *   (1..10080 minutes, data/stall.json; 400 bad_stall_setting).
  * POST /api/subagents/dismiss {parent, name, at} -> {dismissed: true} | {dismissed: false, newer: true}: a failure
  *   someone dealt with. Stored durably in the parent's record (ChildRecord.dismissed = the failure's answeredAt), so it
  *   holds after a restart, and a newer failure (another answeredAt) needs someone again by itself. 404
@@ -24,13 +28,13 @@
  * done again after SCAN_TTL_MS. Live updates: the browser refetches while the board shows, on the `sessions` event
  * (which already names every working session, children included) and on a timer; no stream of its own.
  */
-import { LiveDoc } from "@earendil-works/pi-durable";
+import { InboxDoc, LiveDoc } from "@earendil-works/pi-durable";
 import { context, SessionMeta, type Agent } from "../agent.ts";
 import { LINK_NAME, linkKind } from "../links.ts";
 import { boardNow, callArgsIn, type BoardNow } from "../live-now.ts";
 import { maskAll } from "../mask.ts";
 import { childStatus, SubagentsDoc, type ChildRecord } from "../subagents.ts";
-import { MAX_STALLED_MINUTES, validStalledMinutes, type StallSettings } from "../stall.ts";
+import { ACTIVITY_ENTRIES, lastProgressAt, MAX_STALLED_MINUTES, STALLED_MINUTES, validStalledMinutes, type StallSettings } from "../stall.ts";
 import type { Json, Log, RouteFn } from "./route.ts";
 
 /** The finished children a session keeps on the board (pi-pocket BOARD_FINISHED): the newest; older ones are counted. */
@@ -53,6 +57,9 @@ export { argLine, boardNow, type BoardNow } from "../live-now.ts";
 export type BoardAgent = {
   name: string; id: string; state: BoardState; asked?: string; askedAt?: number; answeredAt?: number; error?: string;
   dismissed?: true; now?: BoardNow;
+  /** (Stage 4.9j, D254) its queued messages (any state); a working one's last activity (its transcript's newest model
+   * timestamp) and whether that is `stalledMs` ago or more (never while it waits for a provider's limit). */
+  queued?: number; lastAt?: number; stalled?: true;
 };
 export type BoardSession = {
   id: string; title: string; archived: boolean; projectId: string; agents: BoardAgent[];
@@ -63,11 +70,6 @@ export type Board = { sessions: BoardSession[]; finishedCap: number; now: number
 const clip = (s: unknown, n: number): string => maskAll(String(s ?? "")).replace(/\s+/g, " ").trim().slice(0, n);
 const own = (o: Record<string, any>, k: string) => (Object.hasOwn(o, k) ? o[k] : undefined);
 
-/** The arguments of call `callId` in the newest entries of `conv` (the round's assistant entry is among the last). */
-async function callArgs(conv: any, callId: string): Promise<unknown> {
-  const page = await conv.entries({ order: "descending" }, 16, undefined, context);
-  return callArgsIn(page?.items, callId);
-}
 
 const finished = (a: BoardAgent) => a.state === "done" || a.state === "stopped" || (a.state === "failed" && a.dismissed === true);
 const lastAt = (a: BoardAgent) => Math.max(a.answeredAt ?? 0, a.askedAt ?? 0);
@@ -77,7 +79,7 @@ const lastAt = (a: BoardAgent) => Math.max(a.answeredAt ?? 0, a.askedAt ?? 0);
  * parent's meta and SubagentsDoc, each child's meta, and the pi.live doc (with a page of entries) of at most BOARD_NOW
  * working children.
  */
-export async function subagentsBoard(agent: Pick<Agent, "harness" | "projectOf">, parents: Iterable<string>, busy: (id: string) => boolean, now: () => number = Date.now): Promise<Board> {
+export async function subagentsBoard(agent: Pick<Agent, "harness" | "projectOf">, parents: Iterable<string>, busy: (id: string) => boolean, now: () => number = Date.now, stalledMs: number = STALLED_MINUTES * 60_000): Promise<Board> {
   const snap = (doc: any, id: unknown): Promise<any> => agent.harness.snapshot(doc, Number(id) as any, context).catch(() => undefined);
   const sessions: BoardSession[] = [];
   for (const pid of new Set(parents)) {
@@ -94,12 +96,14 @@ export async function subagentsBoard(agent: Pick<Agent, "harness" | "projectOf">
       const id = String(Number(r.sessionId));
       const st = childStatus(r, { deleted: false, busy: busy(id) });
       const state: BoardState = st === "working" || st === "failed" || st === "stopped" ? st : "done";
+      const queued = (((await snap(InboxDoc, id))?.items ?? []) as any[]).filter((it) => it?.mode !== "write").length;
       agents.push({
         name: clip(name, 60), id, state,
         ...(typeof r.asked === "string" && r.asked ? { asked: clip(r.asked, TEXT) } : {}),
         ...(r.askedAt ? { askedAt: r.askedAt } : {}), ...(r.answeredAt ? { answeredAt: r.answeredAt } : {}),
         ...(state === "failed" && r.error ? { error: clip(r.error, TEXT) } : {}),
         ...(state === "failed" && r.dismissed !== undefined && r.dismissed === r.answeredAt ? { dismissed: true as const } : {}),
+        ...(queued ? { queued } : {}),
       });
     }
     if (!agents.length) continue;
@@ -118,15 +122,21 @@ export async function subagentsBoard(agent: Pick<Agent, "harness" | "projectOf">
   sessions.length = Math.min(sessions.length, BOARD_SESSIONS);
   // what the working ones do now: the most recently asked first, at most BOARD_NOW
   const working = sessions.flatMap((s) => s.agents).filter((a) => a.state === "working").sort((a, b) => (b.askedAt ?? 0) - (a.askedAt ?? 0)).slice(0, BOARD_NOW);
+  const at = now();
   for (const a of working) {
     const live = await snap(LiveDoc, a.id);
-    const n = await boardNow(live, async (callId) => {
-      const conv = await agent.harness.conversation(Number(a.id) as any, context);
-      return callArgs(conv, callId);
-    }).catch(() => undefined);
+    // one page of its newest entries: the arguments of the call it runs, and its last activity (Stage 4.9j)
+    const conv: any = await agent.harness.conversation(Number(a.id) as any, context).catch(() => undefined);
+    const items: any[] = conv ? ((await conv.entries({ order: "descending" }, ACTIVITY_ENTRIES, undefined, context).catch(() => undefined))?.items ?? []) : [];
+    const n = await boardNow(live, async (callId) => callArgsIn(items, callId)).catch(() => undefined);
     if (n) a.now = n;
+    const last = lastProgressAt(items);
+    if (last !== undefined) {
+      a.lastAt = last;
+      if (!(n && "limited" in n) && at - last >= stalledMs) a.stalled = true;
+    }
   }
-  return { sessions, finishedCap: BOARD_FINISHED, now: now() };
+  return { sessions, finishedCap: BOARD_FINISHED, now: at };
 }
 
 /**
@@ -197,7 +207,7 @@ export function registerSubagentBoardRoutes({ route, json, log, agent, stall }: 
   route("/api/subagents/board", {}, async ({ req }) => {
     if (req.method !== "GET") return json(405, { error: "method not allowed" });
     await ensure();
-    return json(200, await subagentsBoard(agent, parents, (id) => agent.activity.field(id).busy === true));
+    return json(200, await subagentsBoard(agent, parents, (id) => agent.activity.field(id).busy === true, Date.now, stall?.ms()));
   });
 
   route("/api/subagents/dismiss", {}, async ({ req, smallJson }) => {

@@ -3182,6 +3182,13 @@
     "err.subagents_in_worktree": "{count, plural, one {# subagent or team member of this session works} other {# subagents or team members of this session work}} in its worktree: delete them first",
     "ext.subagents.title": "Subagents",
     "ext.subagents.desc": "The agent can start background helper sessions in the same project with the subagent tool; their answers come back to it. Off: the tool is taken away (running subagents still report).",
+    // Stage 4.9j: Settings > Extensions > Subagents, when one at work counts as stalled (data/stall.json)
+    "ext.subagents.stalled": "Stalled after",
+    "ext.subagents.stalledHint": "A subagent at work whose transcript gets no new message, tool call or result for this long is shown as \"stalled\" to the agent and on the board. Nothing is stopped.",
+    "ext.subagents.minutes": "{count, plural, one {# minute} other {# minutes}}", // SHORT
+    "ext.subagents.hours": "{count, plural, one {# hour} other {# hours}}", // SHORT
+    "ext.subagents.stalledFailed": "Could not save the stalled time: {error}",
+    "err.bad_stall_setting": "The stalled time is a whole number of minutes from 1 to {max}",
     // Stage 3.4s: a child on another model than the session's (the chip's tooltip on its card and list row)
     "sa.modelTitle": "Runs on another model than this session: {model}",
     // Stage 3.4v: a read-only subagent's chip (its card, its list row, its own parent line)
@@ -3243,6 +3250,14 @@
     "sb.dismissFailed": "Could not dismiss it: {error}",
     "err.no_such_subagent": "That subagent is gone",
     "err.subagent_not_failed": "That subagent did not fail",
+    // Stage 4.9j: when one at work last did something, a stalled mark, its waiting messages
+    "sb.lastActivity": "last activity {when}",
+    "sb.last": "Last activity",
+    "sb.stalled": "Stalled?", // SHORT
+    "sb.stalledTitle": "No new message, tool call or result in its transcript for a while (the time: Settings > Extensions > Subagents)",
+    "sb.queued": "{count} waiting", // SHORT
+    "sb.waiting": "Waiting",
+    "sb.queuedTitle": "{count, plural, one {# message waits} other {# messages wait}} in its queue",
 
     // ---- teams
     // Agent Teams (Stage 3.3g): a team member's start card, the linked-session pill and list, a member's line under the

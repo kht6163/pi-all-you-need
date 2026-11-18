@@ -40,6 +40,8 @@ export default [
       // the working one's sub-tile: what it runs now (the board refetches while one works)
       const tile = `document.querySelector('#sb-main .sb-tile[data-id="${sleeper}"]')`;
       await page.until(`${tile} && ${tile}.querySelector(".sb-tile-now").textContent === "bash sleep 30"`, "the sub-tile says what it runs", 15000);
+      // (Stage 4.9j) and when it last did something
+      await page.until(`${tile}.querySelector(".sb-tile-meta") && ${tile}.querySelector(".sb-tile-meta").textContent.length > 0`, "the sub-tile's last activity", 15000);
       expect(await page.eval(`${row}.querySelectorAll(".sb-tile").length`)).toBe(1);
       // the filter pills: Working dims the done square; again: all
       await page.eval(`document.querySelector('#sb-summary .sb-filter[data-filter="working"]').click()`);
@@ -108,6 +110,33 @@ export default [
       } finally {
         await page.send("Emulation.clearDeviceMetricsOverride", {});
       }
+      expect(page.errors).toEqual([]);
+    },
+  },
+  {
+    name: "subagents-board (Stage 4.9j): Settings > Extensions > Subagents' stalled time is a listbox; a pick saves it",
+    async run(ctx) {
+      const { page } = ctx;
+      await freshSession(ctx);
+      const trigger = `document.querySelector('#se-list [data-ext="subagents"] [data-ui-key="sb-stall"]')`;
+      let reset = 0;
+      try {
+        await page.eval(`openSettings("extensions")`);
+        await page.until(`!document.getElementById("settings").hidden && ${trigger} && !${trigger}.disabled`, "the subagents card's listbox, loaded");
+        const halfHour = await tr(page, "ext.subagents.minutes", { count: 30 }), hour = await tr(page, "ext.subagents.hours", { count: 1 });
+        expect(await page.eval(`${trigger}.querySelector(".smc-select-value").textContent`)).toBe(halfHour);
+        await page.eval(`${trigger}.click()`);
+        await page.until(`document.querySelector('#se-list .smc-listbox [role="option"][data-value="60"]')`, "the listbox open");
+        expect(await page.eval(`[...document.querySelectorAll('#se-list .smc-listbox [role="option"]')].map((o) => o.dataset.value)`)).toEqual(["10", "15", "30", "60", "120", "240"]);
+        await page.eval(`document.querySelector('#se-list .smc-listbox [role="option"][data-value="60"]').click()`);
+        await page.until(`${trigger} && ${trigger}.querySelector(".smc-select-value").textContent === ${JSON.stringify(hour)} && !document.querySelector('#se-list .smc-listbox')`, "saved: one hour");
+        expect(await page.eval(`fetch("/api/subagents/settings").then((r) => r.json())`)).toEqual({ stalledMinutes: 60 });
+      } finally {
+        reset = await page.eval<number>(`fetch("/api/subagents/settings", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ stalledMinutes: 30 }) }).then((r) => r.status)`).catch(() => 0);
+        await page.eval(`document.getElementById("st-close").click()`).catch(() => {});
+      }
+      expect(reset).toBe(200);
+      await page.until(`document.getElementById("settings").hidden && ${layers(0)}`, "settings closed");
       expect(page.errors).toEqual([]);
     },
   },

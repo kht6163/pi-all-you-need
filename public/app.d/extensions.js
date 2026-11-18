@@ -65,14 +65,18 @@ function extCard(row) {
 }
 function renderExtensions() {
   const list = $("se-list"), focused = list.contains(document.activeElement) ? document.activeElement.closest("[data-ext]") : null;
+  let taken = null;
   if (!extList) {
     list.replaceChildren(el("p", "field-hint", t(extLoadFailed ? "ext.loadFailed" : "ext.loading")));
   } else {
     // (texts again on a language switch: the rows keep the server's values, extensionRows only adds the texts)
     extList = extensionRows({ extensions: extList });
+    // (a feature's listbox on its card stays open across the render: app.d/mcp.js, Stage 4.9j)
+    taken = mcpListboxTake(list);
     list.replaceChildren(...(extList.length ? extList.map(extCard) : [el("p", "field-hint", t("ext.none"))]));
   }
   if (focused) list.querySelector(`[data-ext="${CSS.escape(focused.dataset.ext)}"] [aria-checked="true"]`)?.focus();
+  mcpListboxKeep(taken, list);
   if (extWant && extList) {
     const card = list.querySelector(`[data-ext="${CSS.escape(extWant)}"]`);
     extWant = null;

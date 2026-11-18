@@ -29,13 +29,19 @@ describe("lib.d/subagents-board.js", () => {
   test("boardView: only well-formed sessions and subagents; error, dismissed and now only where they mean something", () => {
     const v = UI.boardView({ now: 7, sessions: [{ id: "5", title: 3, agents: [ag("6", "working", { now: { tool: "read", arg: "a.ts", x: 1 }, error: "e", dismissed: true }), ag("7", "weird"), { id: "8", state: "done" }, ag("x9", "done"), ag("10", "done", { now: { tool: "bash" }, askedAt: -1 }), ag("11", "failed", { error: "boom", dismissed: true })], older: { done: 2.5, stopped: 3 } }] });
     expect(v).toEqual({ now: 7, sessions: [{ id: "5", title: "", archived: false, older: { done: 0, stopped: 3, failed: 0 }, agents: [
-      { name: "n6", id: "6", sid: "5", state: "working", asked: "", askedAt: 0, answeredAt: 0, error: "", dismissed: false, now: { tool: "read", arg: "a.ts" } },
-      { name: "n10", id: "10", sid: "5", state: "done", asked: "", askedAt: 0, answeredAt: 0, error: "", dismissed: false },
-      { name: "n11", id: "11", sid: "5", state: "failed", asked: "", askedAt: 0, answeredAt: 0, error: "boom", dismissed: true },
+      { name: "n6", id: "6", sid: "5", state: "working", asked: "", askedAt: 0, answeredAt: 0, error: "", dismissed: false, now: { tool: "read", arg: "a.ts" }, queued: 0, stalled: false },
+      { name: "n10", id: "10", sid: "5", state: "done", asked: "", askedAt: 0, answeredAt: 0, error: "", dismissed: false, queued: 0, stalled: false },
+      { name: "n11", id: "11", sid: "5", state: "failed", asked: "", askedAt: 0, answeredAt: 0, error: "boom", dismissed: true, queued: 0, stalled: false },
     ] }] });
     expect([UI.boardView(null), UI.boardView({ sessions: "x" })]).toEqual([{ sessions: [], now: 0 }, { sessions: [], now: 0 }]);
     expect([{ thinking: true }, { compacting: true }, { text: "t" }, { tool: "" }, {}].map((n) => UI.boardView({ sessions: [{ id: "1", agents: [ag("2", "working", { now: n })] }] }).sessions[0].agents[0].now))
       .toEqual([{ thinking: true }, { compacting: true }, { text: "t" }, undefined, undefined]);
+  });
+
+  test("(4.9i) boardView keeps waiting messages, and a working one's last activity and stalled mark; the stalled time's choices", () => {
+    const v = UI.boardView({ sessions: [{ id: "1", agents: [ag("2", "working", { queued: 2, lastAt: 50, stalled: true }), ag("3", "done", { queued: 1, lastAt: 50, stalled: true }), ag("4", "working", { queued: -1, lastAt: "x", stalled: "yes" })] }] });
+    expect(v.sessions[0].agents.map((a: any) => [a.queued, a.lastAt, a.stalled])).toEqual([[2, 50, true], [1, undefined, false], [0, undefined, false]]);
+    expect([UI.stallChoices(30), UI.stallChoices(45), UI.stallChoices(0), UI.stallChoices(undefined)]).toEqual([[10, 15, 30, 60, 120, 240], [10, 15, 30, 45, 60, 120, 240], [10, 15, 30, 60, 120, 240], [10, 15, 30, 60, 120, 240]]);
   });
 
   test("boardRows: needs first, then the most at work, then the most recent; squares by state, the newest first; counts with the older ones", () => {

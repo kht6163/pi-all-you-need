@@ -9,7 +9,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { LiveDoc } from "@earendil-works/pi-durable";
+import { InboxDoc, LiveDoc } from "@earendil-works/pi-durable";
 import { argLine, BOARD_FINISHED, boardNow, dismissFailure, registerSubagentBoardRoutes, subagentsBoard } from "../src/features/subagents-board.ts";
 import { SubagentsDoc } from "../src/subagents.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
@@ -142,6 +142,28 @@ describe("the board over several parents (in-process agent)", () => {
     }
     // no run: nothing said (it may just have finished)
     expect(session(await board(), "p1").agents[0].now).toBeUndefined();
+  });
+
+  test("(4.9i) a working child's last activity and stalled mark (not while it waits for a provider's limit); waiting messages", async () => {
+    const w = await agent.harness.conversation(Number(ids.worker), A.context);
+    await w.commit(async (tx: any) => {
+      await tx.appendEntry(w.id, { kind: "pi.user", model: [{ role: "user", content: "hi", timestamp: 1000 }] });
+      const l = await tx.doc(LiveDoc, w.id); l.run = { taskId: 78, inputs: [] }; l.generation = { attempt: 0 };
+    }, A.context);
+    const at = (stalledMs: number) => subagentsBoard(agent, [ids.p1], isBusy, () => 1000 + 60_000, stalledMs).then((b) => b.sessions[0].agents.find((a: any) => a.name === "worker"));
+    try {
+      expect([await at(30 * 60_000), await at(60_000)].map((a: any) => [a.lastAt, a.stalled])).toEqual([[1000, undefined], [1000, true]]);
+      await w.commit(async (tx: any) => { (await tx.doc(LiveDoc, w.id)).generation = { attempt: 0, deferred: { pollAt: 1 } }; }, A.context);
+      expect([(await at(60_000)).stalled, (await at(60_000)).now]).toEqual([undefined, { limited: true }]);
+      // a message waits in its queue (and in an idle one's too)
+      const f: any = await agent.harness.conversation(Number(ids.fine), A.context);
+      await f.commit(async (tx: any) => { (await tx.doc(InboxDoc, f.id)).items.push({ id: 999001, mode: "steer", content: "later" }, { id: 999002, mode: "write", entry: {} }); }, A.context);
+      const b = await subagentsBoard(agent, [ids.p1], isBusy);
+      expect(b.sessions[0].agents.map((a: any) => [a.name, a.queued])).toEqual([["worker", undefined], ["broke", undefined], ["halted", undefined], ["fine", 1]]);
+      await f.commit(async (tx: any) => { (await tx.doc(InboxDoc, f.id)).items.splice(0); }, A.context);
+    } finally {
+      await w.commit(async (tx: any) => { const l = await tx.doc(LiveDoc, w.id); delete l.run; delete l.generation; }, A.context);
+    }
   });
 
   test("the routes: the scan finds the parents; a session that starts working after it is looked at; dismiss refusals", async () => {
