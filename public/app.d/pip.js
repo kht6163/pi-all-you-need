@@ -47,6 +47,9 @@ let pipBoxGoing = false;
 // the images attached to PiP's next message (Stage 3.5f; this tab's memory only), each app.js upload()'s entry:
 // { key, sid, file, uploadName, display, size, status: reading | uploading | done | error, progress, name, image, code, detail, xhr, removed, li, meta }
 let pipAtts = [];
+// (Stage 5.0r) the chips on their way with the message being sent: their ✕ does nothing until the send ended (a retry
+// after a failure must carry the same files, so its fingerprint and request id are the same: D248, as app.js sendHold)
+let pipGoing = new Set();
 let pipAttsTimer = 0; // while one reads or uploads: the chips follow it every 250 ms (upload() redraws only the open session's)
 const pipStore = (kind) => { try { return kind === "session" ? sessionStorage : localStorage; } catch { return null; } };
 const pipGet = (kind, key) => { try { return pipStore(kind)?.getItem(key) ?? null; } catch { return null; } };
@@ -568,6 +571,7 @@ function pipAttChip(a) {
   x.setAttribute("aria-label", t("att.removeLabel", { name: a.display }));
   x.append(icon("x"));
   x.onclick = () => {
+    if (pipGoing.has(a)) return; // on its way with the message (Stage 5.0r)
     a.removed = true;
     if (a.xhr) a.xhr.abort();
     pipAtts = pipAtts.filter((b) => b !== a);
@@ -737,6 +741,7 @@ function pipSyncForm() {
   // composer's (4.6b), so words typed meanwhile are not wiped by the send's end
   if (pipDom.text.readOnly !== pipBoxGoing) pipDom.text.readOnly = pipBoxGoing;
   pipDom.form.toggleAttribute("data-sending", pipBoxGoing);
+  for (const a of pipAtts) if (a.li) a.li.toggleAttribute("data-going", pipGoing.has(a)); // (Stage 5.0r; app.css dims it)
 }
 /** Draws the open panel from the last state (the rows reconciled by key: an opened report stays open). */
 function pipRender() {
@@ -1218,6 +1223,7 @@ async function pipSend(textIn) {
   if (!pipNow.id) return false;
   pipSending = true;
   pipBoxGoing = textIn === undefined;
+  pipGoing = new Set(done);
   pipSetErr(null);
   pipSyncForm();
   try {
@@ -1244,7 +1250,7 @@ async function pipSend(textIn) {
   } catch (err) {
     if (err.message !== "unauthorized" || err.code) pipSetErr(() => requestErrorText(err.code, err.message, err.params));
     return false;
-  } finally { pipSending = false; pipBoxGoing = false; pipSyncForm(); }
+  } finally { pipSending = false; pipBoxGoing = false; pipGoing = new Set(); pipSyncForm(); }
 }
 /** Stop: PiP's run ends (its queued messages withdrawn, as the main Stop), and a compaction still summarizing with it. */
 async function pipStop() {

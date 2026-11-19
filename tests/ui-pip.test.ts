@@ -380,6 +380,19 @@ describe("the page", () => {
     expect(pcss).not.toContain(".pip-atts + .pip-form");
   });
 
+  test("(5.0r) the chips going with a send: their ✕ does nothing and they dim until it ended (a retry carries the same files)", () => {
+    const send = fnBody(frag, "pipSend");
+    // the box's own send's done chips are the ones going; none once it ended, failed or not
+    expect(send).toContain("pipBoxGoing = textIn === undefined;\n  pipGoing = new Set(done);");
+    expect(send).toContain("} finally { pipSending = false; pipBoxGoing = false; pipGoing = new Set(); pipSyncForm(); }");
+    // the ✕ checks first, before it marks the chip removed
+    const chip = fnBody(frag, "pipAttChip");
+    expect(chip).toContain("x.onclick = () => {\n    if (pipGoing.has(a)) return;");
+    // the form marks them (app.css: .att-chip[data-going] dims, its buttons take no pointer)
+    expect(fnBody(frag, "pipSyncForm")).toContain('for (const a of pipAtts) if (a.li) a.li.toggleAttribute("data-going", pipGoing.has(a));');
+    expect(css).toContain(".att-chip[data-going] .icon-btn{ pointer-events:none; }");
+  });
+
   test("PiP's model (Stage 3.4o): a chip in the foot, its own menu in the panel on PiP's /model; the overlay; Esc closes the menu first", () => {
     const build = fnBody(frag, "pipBuild");
     expect(build).toContain('const foot = el("div", "pip-foot"), model = el("button", "pip-model")');
@@ -593,7 +606,7 @@ describe("rendered on a fake DOM", () => {
     let model: any = { id: "77", vision: false };
     const g = new Function("el", "icon", "t", "pipDom", "pipImageFiles", "PIP_MAX_IMAGES", "enqueueUpload", "uploadUrl", "requestErrorText", "attMeta", "RETRYABLE", "pasteName", "api", "lines", "setInterval", "clearInterval", "mobile", "modelInfo", "window",
       `"use strict";
-let pipAtts = [], pipAttsTimer = 0, pipErr = null, pipSending = false, pipBoxGoing = false, attKey = 0, busyMode = "steer";
+let pipAtts = [], pipAttsTimer = 0, pipErr = null, pipSending = false, pipBoxGoing = false, pipGoing = new Set(), attKey = 0, busyMode = "steer";
 const uploadMax = 100, pipStore = () => null, pipNow = { id: "77" }, uuid = () => "u", pipBuild = () => pipDom, pipCompactCmd = () => null, pipCompact = async () => null, pipConnect = async () => {}, pipSyncForm = () => {}, pipPut = () => {}, pipModelNow = () => modelInfo();
 function pipSetErr(fn, kind) { pipErr = fn; if (fn) lines.push((kind || "error") + ":" + fn()); }
 ${names.map((n) => `${fnBody(frag, n)}\n}\n`).join("")}return { ${names.join(", ")}, atts: () => pipAtts, timer: () => pipAttsTimer };`)(
@@ -668,6 +681,23 @@ ${names.map((n) => `${fnBody(frag, n)}\n}\n`).join("")}return { ${names.join(", 
     answer = { images: { sent: 1, skipped: 0 } };
     expect(await g.pipSend()).toBe(true);
     expect([posts.at(-1)[1].text, posts.at(-1)[1].attachments]).toEqual(["", [{ name: "paste.png", display: "paste.png" }]]);
+    // (Stage 5.0r) while a send carries a chip its ✕ does nothing; once that send failed, the ✕ removes it
+    await g.pipAddFiles([file("y.png", "image/png")], false);
+    const y = g.atts()[0];
+    Object.assign(y, { status: "done", name: "y.png", image: true });
+    g.pipAttsTick();
+    let fail: (e: Error) => void = () => {};
+    answer = new Promise((_, rej) => { fail = rej; });
+    pipDom.text.value = "hold";
+    const held = g.pipSend();
+    await Bun.sleep(0);
+    (y.li.children.at(-1) as El).onclick();
+    expect([g.atts().includes(y), y.removed]).toEqual([true, undefined]);
+    fail(Object.assign(new Error("x"), { code: "boom" }));
+    expect(await held).toBe(false);
+    (y.li.children.at(-1) as El).onclick();
+    expect([g.atts().includes(y), y.removed]).toEqual([false, true]);
+    answer = { images: { sent: 1, skipped: 0 } };
     // PiP changed: every one called off and gone
     await g.pipAddFiles([file("z.png", "image/png")], false);
     const z = g.atts()[0];
