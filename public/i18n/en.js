@@ -3361,6 +3361,11 @@
     "team.from": "From {name}",
     "team.fromLead": "From the lead",
     "team.to": "to {name}",
+    // Stage 5.0h: the end of a member's run, told to its lead by itself
+    "team.note.answer": "Final answer",
+    "team.note.failed": "Run failed",
+    "team.note.stopped": "Stopped",
+    "team.noteTitle": "Sent by itself when the member's run that took the lead's message ended",
     "team.lead": "the lead",
     "team.cut": "Only the start is shown; Export has the whole message",
     "team.paused": "The team sent {max} messages without you and is paused. Write in any of its sessions, or continue.",

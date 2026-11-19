@@ -726,7 +726,9 @@ function stubReply(context: any, options?: any) {
     }
     return fauxAssistantMessage(`${key}=${v ?? "(none)"}`);
   }
-  const limit = /^STUB_LIMIT:(\{[\s\S]*\})$/.exec(input.trim());
+  // (Stage 5.0h: also as the text of a team message, so a member's run on a lead's message can fail)
+  const teamText = /\n<team-message>\n([\s\S]*)\n<\/team-message>$/.exec(typed)?.[1];
+  const limit = /^STUB_LIMIT:(\{[\s\S]*\})$/.exec(input.trim()) ?? (teamText !== undefined ? /^STUB_LIMIT:(\{[\s\S]*\})$/.exec(teamText.trim()) : null);
   if (limit) {
     let o: any = {};
     try { o = JSON.parse(limit[1]!); } catch { /* a broken directive: no limit */ }

@@ -53,8 +53,11 @@ export default [
       // the member sends to the lead; the line's link back to the lead shows the member's message as a card
       expect(await page.eval(post(member, toolCall({ action: "send", to: "lead", message: "done, **see** a.txt" })))).toBe(202);
       await page.eval(`document.querySelector("#sa-parent .sa-parent-link").click()`);
-      await page.until(`location.hash === "#${lead}" && document.getElementById("sa-parent").hidden && document.querySelector('#col .tm-msg .tm-from[href="#${member}"]')`, "the member's message in the lead");
-      expect(await page.eval(`document.querySelector('#col .tm-msg .tm-body strong') && document.querySelector('#col .tm-msg .tm-body strong').textContent`)).toBe("see");
+      await page.until(`location.hash === "#${lead}" && document.getElementById("sa-parent").hidden && document.querySelector('#col .tm-msg:not(:has(.tm-note)) .tm-from[href="#${member}"]')`, "the member's message in the lead");
+      expect(await page.eval(`document.querySelector('#col .tm-msg:not(:has(.tm-note)) .tm-body strong') && document.querySelector('#col .tm-msg:not(:has(.tm-note)) .tm-body strong').textContent`)).toBe("see");
+      // (Stage 5.0h, D266) its first run's final answer came back by itself: a card with the note
+      await page.until(`document.querySelector('#col .tm-msg .tm-note[data-note="answer"]')`, "the member's answer in the lead");
+      expect(await page.eval(`[document.querySelector('#col .tm-msg:has(.tm-note) .tm-from').getAttribute("href"), document.querySelector('#col .tm-msg .tm-note').textContent]`)).toEqual([`#${member}`, await page.eval(`PiaynI18n.t("team.note.answer")`)]);
       expect(page.errors).toEqual([]);
     },
   },

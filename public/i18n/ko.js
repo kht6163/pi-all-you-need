@@ -3382,6 +3382,11 @@
     "team.from": "보낸 쪽: {name}",
     "team.fromLead": "보낸 쪽: 리더",
     "team.to": "받는 쪽: {name}",
+    // Stage 5.0h: the end of a member's run, told to its lead by itself
+    "team.note.answer": "최종 답",
+    "team.note.failed": "실행 실패",
+    "team.note.stopped": "멈춤",
+    "team.noteTitle": "리더의 메시지를 받은 팀원의 실행이 끝나서 저절로 온 메시지예요",
     "team.lead": "리더",
     "team.cut": "앞부분만 보여요. 내보내기에 메시지 전체가 있어요",
     "team.paused": "팀이 사람 없이 메시지 {max}개를 보내서 멈췄어요. 팀의 아무 세션에나 쓰거나 계속을 눌러 주세요.",

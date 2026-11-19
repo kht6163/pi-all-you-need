@@ -103,12 +103,13 @@ describe("team start {model}", () => {
     expect([st.team, cards(st)]).toEqual([undefined, 0]);
     // a member on the lead's model (left out, or named as the lead's own): no model in the state
     t = await call(c, lead, { action: "start", name: "local", message: "hi" });
-    expect([t.status, t.output]).toEqual(["done", expect.stringContaining(" on piayn-stub/stub. Nothing comes back by itself")]);
+    expect([t.status, t.output]).toEqual(["done", expect.stringContaining(" on piayn-stub/stub. Its final answer comes back to you by itself")]);
     const local = sidOf(t);
     t = await call(c, lead, { action: "start", name: "same", message: "hi", model: "piayn-stub/stub" });
     expect(t.status).toBe("done");
     st = await state(c, lead);
-    expect([members(st), st.team.relay.sent, cards(st)]).toEqual([[["local", undefined], ["same", undefined]], 1, 2]);
+    // (Stage 5.0h: their answers, which come back by themselves, count too, before or after the person's message)
+    expect([members(st), st.team.relay.sent >= 1, cards(st)]).toEqual([[["local", undefined], ["same", undefined]], true, 2]);
 
     // the owner allows one: the section names team members too (both switches on), a start may name it
     expect(await setList(c, KEY, true)).toEqual([KEY]);
@@ -116,12 +117,13 @@ describe("team start {model}", () => {
     t = await call(c, lead, { action: "start", name: "remote", message: "hello there", model: KEY });
     expect(t.status).toBe("done");
     const remote = sidOf(t);
-    expect(t.output).toBe(`Started remote (session ${remote}) on ${KEY}. Nothing comes back by itself: ask it to send you what it finds.`);
+    expect(t.output).toBe(`Started remote (session ${remote}) on ${KEY}. Its final answer comes back to you by itself when its run ends; do not ask it to report, and do not poll. Send to it only for more work or a question.`);
     // the member really runs on it: its own model (set), and the stub-key provider's answer to the first message
     const mm = (await c.get(`/api/sessions/${remote}/model`)).j;
     expect([mm.modelSet, mm.model]).toEqual([true, STUB_KEY_MODEL]);
     await until(c, remote, (s) => !s.busy && answers(s).some((a) => a.startsWith("stub-key reply: Message from the lead of your agent team")));
-    st = await until(c, lead, (s) => s.team?.members?.length === 3 && s);
+    // (Stage 5.0h) the three answers back in the lead, so none comes late below
+    st = await until(c, lead, (s) => !s.busy && s.team?.members?.length === 3 && (s.items ?? []).filter((x: any) => x.type === "team-message" && x.note === "answer").length === 3 && s);
     expect(members(st)).toEqual([["local", undefined], ["same", undefined], ["remote", STUB_KEY_MODEL]]);
     // a member's own state names no models; its instructions have no section (it cannot start)
     const ms = await state(c, local);
@@ -140,6 +142,7 @@ describe("team start {model}", () => {
     // the refused name is free: a start without a model takes it
     t = await call(c, lead, { action: "start", name: "texty", message: "hi" });
     expect(t.status).toBe("done");
+    await until(c, lead, (s) => !s.busy && (s.items ?? []).filter((x: any) => x.type === "team-message" && x.note === "answer").length === 4); // (its answer, Stage 5.0h)
 
     // the "subagents" switch off: the section names team members only; "teams" off: none
     expect((await c.post("/api/extensions", { id: "subagents", on: false })).status).toBe(200);

@@ -106,7 +106,9 @@ function reportMarkdown(item: any): string {
  */
 function teamMessageMarkdown(item: any): string {
   const from = String(item.from ?? "") || "?";
-  return [`**Team message from ${from}**${item.fromId ? ` _(session ${String(item.fromId)})_` : ""}`, "", fence(String(item.text ?? ""))].join("\n");
+  // (Stage 5.0h, D266) the end of a member's run told to its lead by itself
+  const note = item.note === "answer" ? " _(its final answer)_" : item.note === "failed" ? " _(its run failed)_" : item.note === "stopped" ? " _(it was stopped)_" : "";
+  return [`**Team message from ${from}**${item.fromId ? ` _(session ${String(item.fromId)})_` : ""}${note}`, "", fence(String(item.text ?? ""))].join("\n");
 }
 
 /** The parent agent's message in a subagent (Stage 4.7n, item type "subagent-message"): from whom, then the message. */

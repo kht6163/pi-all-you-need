@@ -3359,6 +3359,11 @@
     "team.from": "来自 {name}",
     "team.fromLead": "来自负责人",
     "team.to": "发给 {name}",
+    // Stage 5.0h: the end of a member's run, told to its lead by itself
+    "team.note.answer": "最终回答",
+    "team.note.failed": "运行失败",
+    "team.note.stopped": "已停止",
+    "team.noteTitle": "接收了负责人消息的成员运行结束后自动发来的消息",
     "team.lead": "负责人",
     "team.cut": "只显示开头；导出中有完整消息",
     "team.paused": "团队在无人参与的情况下发送了 {max} 条消息，已暂停。请在团队的任一会话中写入，或继续。",

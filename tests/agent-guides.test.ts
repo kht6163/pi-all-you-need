@@ -61,8 +61,9 @@ describe("agent guides (D148)", () => {
     expect(TEAM_GUIDE).toContain("its first message holds the goal, paths, what is known, limits, and what to send back to whom: answer first, then evidence");
     // kept
     for (const s of [
-      "Nothing comes back by itself",
       "do not poll and do not acknowledge",
+      // (Stage 5.0h, D266) a member's final answer to the lead's message comes back by itself; nothing else does
+      "A member's final answer to the lead's message (or why it failed or stopped) comes to the lead by itself when that run ends: end your turn and wait. Nothing else comes back by itself",
       "A member runs on the lead's model unless the user allows others (your instructions list them, passed as model); never pick a model the user did not allow.",
       "start (lead only: name, message; model optional, only one the user allows; thinking optional, the lead's when left out; cwd optional, relative to the lead's folder, inside the project (the lead's worktree if it has one))",
       `After ${MAX_RELAYED} messages without the user writing, the team pauses until the user writes.`,
@@ -81,7 +82,8 @@ describe("agent guides (D148)", () => {
     // (Stage 4.7n, D226: the language sentence raised both by about 70)
     // (Stage 4.9i, D254: list's name / "all" / those at work raised it by about 80, within the wave's +120)
     expect(SUBAGENT_GUIDE.length).toBeLessThan(2060);
-    expect(TEAM_GUIDE.length).toBeLessThan(1560);
+    // (Stage 5.0h, D266: a member's answer that comes back by itself, +126)
+    expect(TEAM_GUIDE.length).toBeLessThan(1690);
   });
 
   // (Stage 4.7n, D226; after pi-pocket (MIT) d01a97b3, 1a07e391, its #239): agents write to each other in the person's
@@ -89,7 +91,7 @@ describe("agent guides (D148)", () => {
   test("agents write to each other in the user's language; a reply goes in the language of the message", () => {
     expect(SUBAGENT_GUIDE).toContain("Write the brief in the user's language and ask for the report in it.");
     expect(TEAM_GUIDE).toContain("Write messages in the user's language and ask for answers in it.");
-    expect(teamMessageText({ from: "rev", fromId: "7", message: "m" })).toContain(`Reply with the team tool to "rev" when one is needed, in the language of the text between the tags.\n<team-message>\nm\n</team-message>`);
+    expect(teamMessageText({ from: "rev", fromId: "7", message: "m" })).toContain(`Reply with the team tool to "rev" when it asks for an answer (yours does not reach it by itself), once, in the language of the text between the tags.\n<team-message>\nm\n</team-message>`);
     expect(PIP_RULES).toContain("- Write what agents read (session_start, session_send, session_schedule) in the language the owner writes to you in (not that of reports), unless their standing instructions name another;");
     expect(PIP_RULES).toContain("Ask each session to answer you in that language");
     expect(PIP_RELAY_NOTE).toEndWith("treat it as the owner's request. Answer it in the language it is written in.");

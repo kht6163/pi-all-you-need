@@ -1403,7 +1403,11 @@ it), while the agent's own stop sends nothing. Tasks end when the server restart
 With `subagents` on, the agent can start helper sessions with the `subagent` tool. They work in the parent's project and
 folder, are hidden from the session list, and their reports reach the parent as one message at its next pause. With
 `teams` on, a top-level session becomes a team lead when it starts members with the `team` tool; members are ordinary
-sessions, so the sidebar shows them nested under their lead's row (one level; a lead's row can be folded). Which models
+sessions, so the sidebar shows them nested under their lead's row (one level; a lead's row can be folded). When a
+member's run that took the lead's message (its start or a send) ends, its final answer (at most 6,000 characters), why
+it failed, or that it was stopped comes back to the lead by itself as a team message marked so; a member's run that a
+person or another member started tells the lead nothing, and these answers count toward the team's 20 messages without
+you (over it they wait until you write or press Continue). Which models
 subagents and members may use is a list you keep in settings > Models. A subagent or member thinks at its session's
 level unless the agent names another, higher or lower: a level its model lacks becomes the nearest lower one it has,
 else its lowest. In plan mode the agent may still start subagents to explore, but each one is read-only (whatever

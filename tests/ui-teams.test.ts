@@ -128,7 +128,7 @@ describe("on a fake DOM", () => {
   }
   const doc = { ...fakeDoc, createElement: (t: string) => new El(t.toUpperCase()) };
   const el = (tag: string, cls?: string, text?: string) => { const n = doc.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; };
-  const texts: Record<string, string> = { "team.card": "Team member {name}", "sa.open": "Open", "team.openTitle": "Open it", "team.status.working": "Working", "team.status.idle": "Idle", "team.from": "From {name}", "team.fromLead": "From the lead", "team.to": "to {name}", "team.lead": "the lead", "team.cut": "start only", "team.resume": "Continue", "team.resumeTitle": "Again", "team.paused": "Paused after {max}", "team.parent": "Member {name} of {title}", "team.more": "+{count}", "team.peers": "Others" };
+  const texts: Record<string, string> = { "team.card": "Team member {name}", "sa.open": "Open", "team.openTitle": "Open it", "team.status.working": "Working", "team.status.idle": "Idle", "team.from": "From {name}", "team.fromLead": "From the lead", "team.to": "to {name}", "team.lead": "the lead", "team.cut": "start only", "team.resume": "Continue", "team.resumeTitle": "Again", "team.paused": "Paused after {max}", "team.parent": "Member {name} of {title}", "team.more": "+{count}", "team.peers": "Others", "team.note.failed": "Run failed", "team.noteTitle": "By itself" };
   const t = (k: string, p: any = {}) => (texts[k] ?? k).replace(/\{(\w+)\}/g, (_m, n) => String(p[n]));
   const icon = (name: string, cls?: string) => el("svg", `i ${name}${cls ? ` ${cls}` : ""}`);
   const filled: any[] = [];
@@ -175,6 +175,14 @@ describe("on a fake DOM", () => {
     const l = el("div");
     f.fillTeamMessage(l, { type: "team-message", from: "lead", fromId: "", to: "rev", text: "go" });
     expect(ser(l)).toContain('<span class="tm-from">From the lead</span><span class="tm-to">to rev</span>');
+    // (Stage 5.0h, D266) the end of a member's run, told to its lead: a note badge; another note is none
+    const a = el("div");
+    f.fillTeamMessage(a, { type: "team-message", from: "rev", fromId: "16", to: "lead", note: "failed", text: "why" });
+    expect(ser(a)).toContain('<span class="tm-to">to the lead</span><span class="tm-note">Run failed</span>');
+    expect([(a.querySelector(".tm-note") as any).dataset.note, (a.querySelector(".tm-note") as any).title]).toEqual(["failed", "By itself"]);
+    const x = el("div");
+    f.fillTeamMessage(x, { type: "team-message", from: "rev", fromId: "16", to: "lead", note: "<b>", text: "y" });
+    expect(ser(x)).not.toContain("tm-note");
   });
 
   test("Continue: a button that resumes; the paused bar's text", () => {

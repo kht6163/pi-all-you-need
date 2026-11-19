@@ -50,7 +50,7 @@ import { createSubagents, REPORT_ENTRY_KIND, SUBAGENT_ENTRY_KIND, SUBAGENT_MESSA
 import { hiddenLink, linkInstructions, linkKind, withoutLinkInstructions, type SessionLink } from "./links.ts";
 import { isLimitResend, type LimitGate } from "./limit-gate.ts"; // waiting out provider limits (Stage 3.9u, D179; 3.9y: no note for a waited request handed to the retry)
 import { linkedModelsSection, type LinkedModelDeps } from "./linked-models.ts"; // the models of linked sessions (Stage 3.4s)
-import { createTeams, MEMBER_ENTRY_KIND, MESSAGE_ENTRY_KIND, TEAM_TOOL, teamMessageBody, TeamDoc, TEAMS_EXTENSION, type TeamMember } from "./teams.ts";
+import { createTeams, MEMBER_ENTRY_KIND, MESSAGE_ENTRY_KIND, TEAM_NOTES, TEAM_TOOL, teamMessageBody, TeamDoc, TEAMS_EXTENSION, type TeamMember } from "./teams.ts";
 import { SHELL_ENTRY_KIND, SHELL_STATUSES, shellMessage, type ShellData, type ShellStatus } from "./shell.ts";
 import { SPEND_ENTRY_KIND, spendStopText } from "./spend.ts"; // the token limits' stop note (Stage 3.4i)
 import { PUSH_ENTRY_KIND, pushNote } from "./push.ts"; // push's transcript note (Stage 3.5e, D116)
@@ -989,6 +989,7 @@ export async function openAgent(opts: AgentOptions) {
     removeTools: () => [...(opts.subagents ? [subagents.tool] : []), ...(askTool ? [askTool] : [])], // (a member never starts subagents, nor asks the person: 4.1d)
     models: linkedModelDeps, // (a start's model, Stage 3.4t)
     defs: opts.agentDefs, // (a start's agent definition, Stage 3.9l)
+    harness: () => harnessRef, // (the team reporter, Stage 5.0h)
   });
   // the lead's members, or a member's lead and peers, by name (no team: no section, the prompt bytes stay)
   prompt.register("team", { order: 72, render: teams.section });
@@ -1217,6 +1218,8 @@ export async function openAgent(opts: AgentOptions) {
   syncBackgroundTool();
   ext.onChange?.((v) => { if (v.id === BACKGROUND_EXTENSION) syncBackgroundTool(); });
   /** The team tool the same way (Stage 3.3g; no tasks: a message is sent by the call itself). */
+  /** (Stage 5.0h, D266) the team reporter: installed with the teams feature, whatever the switch, so answers keep coming. */
+  if (opts.teams) registry.install(teams.taskExtension);
   const syncTeamTool = () => { if (opts.teams && ext.isEnabled(TEAMS_EXTENSION)) registry.install(teams.toolExtension); else registry.uninstall(teams.toolExtension); };
   syncTeamTool();
   ext.onChange?.((v) => { if (v.id === TEAMS_EXTENSION) syncTeamTool(); });
@@ -2785,7 +2788,9 @@ entryViews.register(MESSAGE_ENTRY_KIND, {
   view: (entry, { items, message, src }) => {
     const d = entry.data ?? {};
     const str = (v: unknown) => (typeof v === "string" ? v.slice(0, 80) : "");
-    items.push({ type: "team-message", from: str(d.from), fromId: /^\d{1,15}$/.test(String(d.fromId ?? "")) ? String(d.fromId) : "", to: str(d.to), text: teamMessageBody(textOf(message?.content)), ...src });
+    // (Stage 5.0h, D266) note: the end of a member's run told to its lead (its answer, a failure, a stop)
+    const note = TEAM_NOTES.includes(d.note) ? { note: d.note } : {};
+    items.push({ type: "team-message", from: str(d.from), fromId: /^\d{1,15}$/.test(String(d.fromId ?? "")) ? String(d.fromId) : "", to: str(d.to), ...note, text: teamMessageBody(textOf(message?.content)), ...src });
   },
 });
 // Spend's token limits (Stage 3.4i, src/features/spend.ts): a run that crossed a limit was stopped (a note, display-only:

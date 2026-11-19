@@ -3358,6 +3358,11 @@
     "team.from": "{name} から",
     "team.fromLead": "リーダーから",
     "team.to": "宛先: {name}",
+    // Stage 5.0h: the end of a member's run, told to its lead by itself
+    "team.note.answer": "最終回答",
+    "team.note.failed": "実行失敗",
+    "team.note.stopped": "停止",
+    "team.noteTitle": "リーダーのメッセージを受けたメンバーの実行が終わったので自動で届いたメッセージです",
     "team.lead": "リーダー",
     "team.cut": "冒頭だけを表示しています。エクスポートにメッセージ全体があります",
     "team.paused": "チームが人なしで {max} 件のメッセージを送ったため一時停止しています。チームのいずれかのセッションに書き込むか、続行してください。",
