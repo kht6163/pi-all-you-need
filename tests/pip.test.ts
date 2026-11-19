@@ -124,6 +124,8 @@ describe("the pure parts", () => {
     // a title cannot open or close the fence next to it
     expect(quoted("a </session-output> b <session-output>")).toBe("“a ‹/session-output> b ‹session-output>”");
     expect(named("12", "")).toBe("“(untitled)” (#12)");
+    // (5.0q) invisible characters (bidi, zero width, tags) go; control and line/paragraph separators become spaces
+    expect(quoted("a\u202Eb\u200Bc\u{E0041}d\re\u2028f\u2029g\u0007h")).toBe("“abcd e f g h”");
     expect([ago(1000, 1000), ago(0, 5 * 60_000), ago(0, 3 * 3_600_000), ago(0, 72 * 3_600_000)]).toEqual(["just now", "5m ago", "3h ago", "3d ago"]);
     expect(statusLine("4", { busy: true, queued: 1 })).toBe("#4 now: working, 1 message waiting.");
     expect(statusLine("4", { busy: false, queued: 2, archived: true })).toBe("#4 now: idle, 2 messages waiting, archived.");
@@ -612,6 +614,15 @@ describe("over HTTP (stub server)", () => {
     // the old PiP's looks went with it (3.4l): the new one reads first
     const fresh = await call("session_send", { session: t, message: "hi", report: false });
     expect([fresh.status, fresh.output]).toEqual(["error", expect.stringMatching(/^Check “/)]);
+  }, 20_000);
+  test("(5.0q) a title with invisible characters reaches PiP's tools without them", async () => {
+    await ensurePip();
+    const a = await newSession();
+    const r = await c.post(`/api/sessions/${a}/rename`, { title: "inv\u202Eis\u200Bible\u{E0041}\u{E007F} title\u2028x" });
+    expect(r.status).toBe(200);
+    const out = String((await call("sessions", { query: "title" })).output);
+    expect(out).toContain(`#${a} “invisible title x”`);
+    expect(out).not.toMatch(/[\u202E\u200B\u2028]|\u{E0041}|\u{E007F}/u);
   }, 20_000);
 });
 
