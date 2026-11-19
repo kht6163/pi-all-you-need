@@ -9,7 +9,7 @@
 // it had when it was opened (reading it does not move it under the finger) unless it then needs the person. Rows move
 // between groups when a `sessions` event changes them, not while the focus is in an unfolded card. Every row and group
 // stays a flat child of #sessions (session-tree rule). Failed runs and subagents also get a mark in every view's row.
-const { priorityGroups, priorityNeed, priorityCount, askSummary } = window.PiaynLib;
+const { priorityGroups, priorityNeed, priorityStalled, priorityCount, askSummary } = window.PiaynLib;
 let prioHold = {}; // the open session -> the group it had when opened
 let prioLast = {}; // id -> its group in the last drawing
 const prioOpen = new Set(); // asking rows whose cards are unfolded
@@ -70,8 +70,26 @@ function prioNeedNodes(s) {
     sub.append(icon("triangle-alert"), el("span", "prio-why", t("priority.failed", { why: s.failed })));
   } else if (need === "agents") {
     sub.append(icon("triangle-alert"), el("span", "prio-why", t("priority.agents", { names: s.failedAgents.join(", "), count: s.failedAgents.length })));
+  } else if (need === "stalled") {
+    sub.append(icon("triangle-alert"), el("span", "prio-why", prioStalledText(s)));
   }
   return nodes;
+}
+/** (Stage 5.0j, D265) What the stall watch says of a row: no progress since …, its subagents with none. */
+function prioStalledText(s) {
+  const own = typeof s.stalled === "number" && s.stalled > 0 ? t("priority.stalled", { time: new Date(s.stalled).toLocaleTimeString(I18N.locale(), { hour: "2-digit", minute: "2-digit" }) }) : "";
+  const kids = Array.isArray(s.stalledAgents) && s.stalledAgents.length ? t("priority.stalledAgents", { names: s.stalledAgents.join(", "), count: s.stalledAgents.length }) : "";
+  return [own, kids].filter(Boolean).join(" · ");
+}
+/** (Stage 5.0j) A `sessions` event's stalled sessions {id: since} and parents' stalled subagents {id: [names]} onto the rows (every event names them all). */
+function prioApplyStalled(ev) {
+  const own = ev && ev.stalled && typeof ev.stalled === "object" ? ev.stalled : {}, kids = ev && ev.stalledAgents && typeof ev.stalledAgents === "object" ? ev.stalledAgents : {};
+  for (const r of knownSessions()) {
+    const at = Object.hasOwn(own, r.id) && typeof own[r.id] === "number" ? own[r.id] : undefined;
+    if (at !== undefined) r.stalled = at; else delete r.stalled;
+    const names = Object.hasOwn(kids, r.id) && Array.isArray(kids[r.id]) ? kids[r.id].filter((n) => typeof n === "string") : [];
+    if (names.length) r.stalledAgents = names; else delete r.stalledAgents;
+  }
 }
 /** An asking row's cards (GET /ask): only the newest request's answer is kept; drawn again when it lands. */
 async function prioLoad(id) {
@@ -120,13 +138,14 @@ function prioSyncCount() {
   });
 }
 /** A `sessions` event: rows may change group; unfolded asking rows look at their cards again; the tab's count. */
-function prioOnActivity() {
+function prioOnActivity(e) {
+  try { prioApplyStalled(JSON.parse(e.data)); } catch {}
   const asking = new Set(knownSessions().filter((s) => s.asking).map((s) => s.id));
   for (const id of [...prioOpen]) { if (!asking.has(id)) { prioOpen.delete(id); prioCards.delete(id); } else void prioLoad(id); }
   for (const id of [...prioCards.keys()]) if (!asking.has(id)) prioCards.delete(id);
   prioSyncCount();
   // (Stage 4.7l) a failed run's mark comes and goes in every view's row, not only with the next drawing of the list
-  const marks = JSON.stringify(knownSessions().filter((s) => typeof s.failed === "string" || (Array.isArray(s.failedAgents) && s.failedAgents.length)).map((s) => [s.id, s.failed, s.failedAgents]));
+  const marks = JSON.stringify(knownSessions().filter((s) => typeof s.failed === "string" || (Array.isArray(s.failedAgents) && s.failedAgents.length) || priorityStalled(s)).map((s) => [s.id, s.failed, s.failedAgents, s.stalled, s.stalledAgents]));
   const moved = marks !== prioMarks;
   prioMarks = marks;
   if ((sideView === "priority" || moved) && !prioTyping()) renderSessions();
@@ -135,5 +154,17 @@ let prioMarks = "";
 App.onSse("sessions", prioOnActivity, { stream: "both", order: 157 }); // (Stage 4.1e) after onActivity (10) patched the rows
 App.on("sessionOpen", (id) => { prioHold = prioLast[id] && prioLast[id] !== "needs" ? { [id]: prioLast[id] } : {}; }, 167);
 App.on("relocalize", prioSyncCount, 277);
-// a failed run or failed subagents: a mark in the row, in every view (the Priority view says why under it)
-App.on("sessionRow", (s, line) => { prioSyncCount(); if (typeof s.failed === "string" || (Array.isArray(s.failedAgents) && s.failedAgents.length)) { const m = icon("triangle-alert", "s-failed"); m.setAttribute("role", "img"); const l = typeof s.failed === "string" ? t("priority.failed", { why: s.failed }) : t("priority.agents", { names: s.failedAgents.join(", "), count: s.failedAgents.length }); m.setAttribute("aria-label", l); m.title = l; line.append(m); } }, 17);
+// a failed run or failed subagents: a mark in the row, in every view (the Priority view says why under it); (Stage 5.0j)
+// so is the stall watch's word (a team member's own row, a parent's for its subagents)
+function prioRowMark(s, line) {
+  prioSyncCount();
+  const failed = typeof s.failed === "string" || (Array.isArray(s.failedAgents) && s.failedAgents.length);
+  if (!failed && !priorityStalled(s)) return;
+  const m = icon("triangle-alert", failed ? "s-failed" : "s-failed s-stalled");
+  m.setAttribute("role", "img");
+  const l = typeof s.failed === "string" ? t("priority.failed", { why: s.failed }) : failed ? t("priority.agents", { names: s.failedAgents.join(", "), count: s.failedAgents.length }) : prioStalledText(s);
+  m.setAttribute("aria-label", l);
+  m.title = l;
+  line.append(m);
+}
+App.on("sessionRow", prioRowMark, 17);

@@ -21,15 +21,16 @@ describe("lib.d/running.js", () => {
   test("runningView: only well-formed sessions (once) and schedules of a listed session; repeats as when.ts writes them", () => {
     const v = UI.runningView({
       now: 5, more: { sessions: 2, schedules: -1 },
-      sessions: [{ id: "1", title: "A", busy: true, linked: true, prompt: { text: "do", at: 9 }, folder: "/w" }, { id: "1", title: "again" }, { id: "x" }, null, { id: "2", title: 3, linked: true, archived: true, asking: true, prompt: { text: 1 } }],
+      sessions: [{ id: "1", title: "A", busy: true, linked: true, prompt: { text: "do", at: 9 }, folder: "/w", stalled: 7 }, { id: "1", title: "again" }, { id: "x" }, null, { id: "2", title: 3, linked: true, archived: true, asking: true, prompt: { text: 1 }, stalled: 8, stalledAgents: ["kid", 3, ""] }],
       schedules: [
         { sid: "2", id: "1", text: "t", next: 50, every: { minutes: 30 }, zone: "UTC", runs: 2, skipped: 3 }, { sid: "2", id: "2", next: 60, every: { at: "08:00", days: [5, 1, 1, 9] }, skipped: -1 },
         { sid: "2", id: "3", next: 70, every: { at: "25:00" } }, { sid: "9", id: "1", next: 1 }, { sid: "1", id: "x", next: 1 }, { sid: "1", id: "4", next: "soon" },
       ],
     });
     expect(v.sessions).toEqual([
-      { id: "1", title: "A", folder: "/w", archived: false, busy: true, linked: false, limited: false, asking: false, prompt: { text: "do", at: 9 } },
-      { id: "2", title: "", folder: "", archived: true, busy: false, linked: true, limited: false, asking: true, prompt: null },
+      { id: "1", title: "A", folder: "/w", archived: false, busy: true, linked: false, limited: false, asking: false, stalled: 7, stalledAgents: [], prompt: { text: "do", at: 9 } },
+      // (Stage 5.0j) its own stall only while it works; its subagents' names, strings only
+      { id: "2", title: "", folder: "", archived: true, busy: false, linked: true, limited: false, asking: true, stalled: 0, stalledAgents: ["kid"], prompt: null },
     ]);
     expect(v.schedules.map((s: any) => [s.id, s.every, s.zone, s.runs, s.skipped])).toEqual([["1", { minutes: 30 }, "UTC", 2, 3], ["2", { at: "08:00", days: [1, 5] }, "", 0, 0], ["3", null, "", 0, 0]]);
     // (Stage 4.9n) a window as when.ts writes it; one that does not read so is left out (the repeat stays)

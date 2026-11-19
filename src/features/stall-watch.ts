@@ -13,6 +13,9 @@
  * over (ChildRecord.askedAt, TeamMember.askedAt). A team member's news goes to its lead (agent.tellTeamStalled -> teams.ts
  * tellStalled: the mark, then a team message from it, note "stalled", not counted toward the relay count).
  *
+ * Each look also gives agent.activity the sessions stalled now (Stage 5.0j: the rows' and Running now's marks, the
+ * Priority view's Needs you), which it drops at once when one stops working.
+ *
  * Tests: PIAYN_STALL_LOOK_MS (a look every that many ms), PIAYN_SUBAGENT_STALLED_MS (src/stall.ts).
  */
 import { LiveDoc } from "@earendil-works/pi-durable";
@@ -32,11 +35,11 @@ type Watched = StallItem & { kind: "subagent" | "team"; parent: string; name: st
 
 export type StallWatchDeps = { agent: Agent; log: Log; stall: StallSettings; lookMs?: number };
 
-export function registerStallWatch({ agent, log, stall, lookMs }: StallWatchDeps): { look: () => Promise<void>; marks: () => readonly string[] } {
+export function registerStallWatch({ agent, log, stall, lookMs }: StallWatchDeps): { look: () => Promise<void>; marks: () => readonly { key: string; since: number }[] } {
   const every = lookMs ?? (Number(process.env.PIAYN_STALL_LOOK_MS) > 0 ? Number(process.env.PIAYN_STALL_LOOK_MS) : STALL_LOOK_MS);
   const snap = (doc: any, id: unknown): Promise<any> => agent.harness.snapshot(doc, Number(id) as any, context).catch(() => undefined);
   let seen: StallSeen = {};
-  let marks: string[] = [];
+  let marks: { key: string; since: number }[] = [];
   let failures = 0;
 
   /** A linked session at work, read for the look; undefined: not one the watch looks at. */
@@ -76,6 +79,9 @@ export function registerStallWatch({ agent, log, stall, lookMs }: StallWatchDeps
     const step = stallStep(seen, watched, Date.now(), stall.ms());
     seen = step.seen;
     marks = step.marks;
+    // (Stage 5.0j) the rows' marks: each stalled session's own (a team member's row is listed), and a subagent's on its
+    // parent's row (the list leaves subagents out); the lead's row names nobody
+    agent.activity.setStalled(marks.map((m) => { const w = watched.find((x) => x.key === m.key)!; return { id: m.key, since: m.since, ...(w.kind === "subagent" ? { parent: w.parent, name: maskAll(w.name).slice(0, 60) } : {}) }; }));
     if (!step.tell.length) return;
     // one commit per parent (a subagent's) or lead (a team member's): its news in one batch
     const byParent = new Map<string, { kind: Watched["kind"]; parent: string; news: StallNews[] }>();

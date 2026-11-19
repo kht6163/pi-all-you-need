@@ -27,11 +27,11 @@ describe("the pure core", () => {
     expect(s.tell).toEqual([]);
     s = stallStep(s.seen, [item()], 31 * MIN, SOFT);
     expect(s.tell).toEqual([{ key: "7", since: 0, quiet: 31 * MIN, mark: { since: 0, told: true, print: "p" } }]);
-    expect(s.marks).toEqual(["7"]);
+    expect(s.marks).toEqual([{ key: "7", since: 0 }]);
     // the mark stored (the watch writes it with the news): not told again, still marked
     const stored = s.tell[0]!.mark;
     s = stallStep(s.seen, [item({ stored })], 50 * MIN, SOFT);
-    expect([s.tell, s.marks]).toEqual([[], ["7"]]);
+    expect([s.tell, s.marks]).toEqual([[], [{ key: "7", since: 0 }]]);
     // progress (another print): a new spell from now, told again 30 min later
     s = stallStep(s.seen, [item({ stored, print: "q" })], 51 * MIN, SOFT);
     expect([s.tell, s.marks]).toEqual([[], []]);
@@ -68,7 +68,7 @@ describe("the pure core", () => {
   test("after a restart (nothing seen yet) a stored mark with the same print goes on: not told twice", () => {
     const stored = { since: 5 * MIN, told: true as const, print: "p" };
     const s = stallStep({}, [item({ stored })], 90 * MIN, SOFT);
-    expect([s.tell, s.marks, s.seen]).toEqual([[], ["7"], { "7": { print: "p", at: 5 * MIN } }]);
+    expect([s.tell, s.marks, s.seen]).toEqual([[], [{ key: "7", since: 5 * MIN }], { "7": { print: "p", at: 5 * MIN } }]);
     // another print (it moved on before the restart): a new spell from now
     const t = stallStep({}, [item({ stored, print: "x" })], 90 * MIN, SOFT);
     expect([t.tell, t.marks]).toEqual([[], []]);
@@ -144,10 +144,18 @@ describe("over HTTP (stub server)", () => {
     // nothing was stopped: both still work
     const kids = (after.subagents ?? []).map((s: any) => s.status);
     expect(kids).toEqual(["working", "working"]);
+    // (Stage 5.0j) the parent's list row and its Running now row name the stalled subagents
+    const row = async () => (await c.get("/api/sessions")).j.sessions.find((r: any) => r.id === parent);
+    expect([...(await row()).stalledAgents].sort()).toEqual(["sleeper", "talker"]);
+    expect((await row()).stalled).toBeUndefined();
+    const rn = (await c.get("/api/running")).j.sessions.find((r: any) => r.id === parent);
+    expect([[...rn.stalledAgents].sort(), rn.linked]).toEqual([["sleeper", "talker"], true]);
     for (const name of ["sleeper", "talker"]) {
       await c.post(`/api/sessions/${parent}/messages`, { text: `STUB_TOOL:subagent ${JSON.stringify({ action: "stop", name })}` });
       await until(parent, (s) => !s.busy && (s.subagents ?? []).find((x: any) => x.name === name)?.status === "stopped");
     }
+    // stopped: the marks go at once
+    expect((await row()).stalledAgents).toBeUndefined();
   }, 60_000);
 
   test("(5.0i) a stalled team member is told to its lead once, as a team message from it; the relay count stays", async () => {
@@ -168,6 +176,11 @@ describe("over HTTP (stub server)", () => {
     const after = await state(lead);
     expect([stalls(after).length, after.team.relay.sent]).toEqual([1, relay]);
     expect(srv.log()).toContain(`session ${lead}: team member mate stalled (no progress), its lead told`);
+    // (Stage 5.0j) the member's own row says since when; its lead's row names nobody (one place, not counted twice)
+    const rows = (await c.get("/api/sessions")).j.sessions;
+    const mrow = rows.find((r: any) => r.id === mate), lrow = rows.find((r: any) => r.id === lead);
+    expect([typeof mrow.stalled, mrow.stalled <= Date.now(), lrow.stalled, lrow.stalledAgents]).toEqual(["number", true, undefined, undefined]);
+    expect((await c.get("/api/running")).j.sessions.find((r: any) => r.id === mate).stalled).toBe(mrow.stalled);
     expect((await c.post(`/api/sessions/${mate}/abort`, {})).status).toBe(200);
   }, 60_000);
 });

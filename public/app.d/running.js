@@ -201,11 +201,16 @@ function renderRunningMatrix(rows, now) {
     who.append(link);
     if (r.folder) { const f = el("span", "rn-folder", runningFolder(r.folder, 56)); f.title = r.folder; who.append(f); }
     const pills = el("div", "rn-pills");
-    const pill = (kind, text) => { const p = el("span", "rn-pill", text); p.dataset.kind = kind; pills.append(p); };
+    const pill = (kind, text) => { const p = el("span", "rn-pill", text); p.dataset.kind = kind; pills.append(p); return p; };
     if (r.busy) pill("busy", t("rn.busy"));
     if (r.linked) pill("linked", t("rn.linked"));
     if (r.limited) pill("limited", t("rn.limited"));
     if (r.asking) pill("asking", t("rn.asking"));
+    // (Stage 5.0j, D265) the stall watch's word: no progress since …, or its stalled subagents
+    if (r.stalled || r.stalledAgents.length) {
+      const why = [r.stalled ? t("rn.stalledSince", { time: runningClock(r.stalled, "", I18N.locale(), now) }) : "", r.stalledAgents.length ? t("rn.stalledAgents", { names: r.stalledAgents.join(", "), count: r.stalledAgents.length }) : ""].filter(Boolean).join(" · ");
+      pill("stalled", t("rn.stalled")).title = why;
+    }
     if (!r.work) pill("idle", t("rn.idle"));
     if (r.archived) pill("archived", t("rn.archived"));
     if (r.busy) {

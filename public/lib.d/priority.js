@@ -2,7 +2,8 @@
 // The Priority view of the session list (Stage 4.1e, D193; adapted from pi-pocket (MIT) 0.27.0 web/sessions.js Priority
 // mode, e45df854 / 931d6c89 / 3602a3a2): each session in the group of what it asks of the person. public/app.d/
 // priority.js draws it.
-//   needs    Needs you: an Ask card waits (first), the last run failed, a subagent failed
+//   needs    Needs you: an Ask card waits (first), the last run failed, a subagent failed, (Stage 5.0j, D265) it or its
+//            subagents made no progress for a while (the stall watch: row.stalled, a team member's own row; row.stalledAgents)
 //   ready    Ready to read: a run ended since this browser last looked (rowStatus "unread")
 //   working  Working: busy (or waiting for a provider's limit), or (Stage 4.3b, D204; after pi-pocket (MIT) 71416647)
 //            waiting for its linked sessions (subagents, team members) that work, at any depth (row.linkedBusy)
@@ -13,18 +14,23 @@
   /** A row's group (rowStatus for the seen marks). */
   function priorityGroup(row, seen, since, marked) {
     if (!row) return "quiet";
-    if (row.asking || typeof row.failed === "string" || (Array.isArray(row.failedAgents) && row.failedAgents.length)) return "needs";
+    if (row.asking || typeof row.failed === "string" || (Array.isArray(row.failedAgents) && row.failedAgents.length) || priorityStalled(row)) return "needs";
     const st = api.rowStatus(row, seen, since, marked);
     return st === "unread" ? "ready" : st === "busy" || st === "limited" || row.linkedBusy ? "working" : "quiet";
   }
-  /** Why a row needs the person, for its order and its line: ask, failed, agents (else ""). */
+  /** (Stage 5.0j) Whether the stall watch calls a row's session, or one of its subagents, stalled. */
+  function priorityStalled(row) {
+    return !!row && ((typeof row.stalled === "number" && row.stalled > 0) || (Array.isArray(row.stalledAgents) && row.stalledAgents.length > 0));
+  }
+  /** Why a row needs the person, for its order and its line: ask, failed, agents, stalled (else ""). */
   function priorityNeed(row) {
     if (!row) return "";
     if (row.asking) return "ask";
     if (typeof row.failed === "string") return "failed";
-    return Array.isArray(row.failedAgents) && row.failedAgents.length ? "agents" : "";
+    if (Array.isArray(row.failedAgents) && row.failedAgents.length) return "agents";
+    return priorityStalled(row) ? "stalled" : "";
   }
-  const NEED_RANK = { ask: 0, failed: 1, agents: 2, "": 3 };
+  const NEED_RANK = { ask: 0, failed: 1, agents: 2, stalled: 3, "": 4 };
   /**
    * The rows in their groups, in order: [{group, rows}] for every group with rows. `hold` ({id: group}): a row kept in
    * the group it had (the open session: reading it does not move it out under the person's finger), unless it now needs
@@ -54,5 +60,5 @@
     for (const r of rows || []) if (r && r.id && priorityGroup(r, seen, since, marked) === "needs") ids.add(r.id);
     return ids.size;
   }
-  Object.assign(api, { PRIORITY_GROUPS, priorityGroup, priorityNeed, priorityGroups, priorityCount });
+  Object.assign(api, { PRIORITY_GROUPS, priorityGroup, priorityNeed, priorityStalled, priorityGroups, priorityCount });
 })(typeof window !== "undefined" ? window : globalThis);

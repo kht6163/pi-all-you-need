@@ -55,7 +55,9 @@
       if (!s || !ID.test(id) || ids.has(id)) continue;
       ids.add(id);
       const p = s.prompt && typeof s.prompt.text === "string" ? { text: s.prompt.text, at: num(s.prompt.at) } : null;
-      sessions.push({ id, title: str(s.title), folder: str(s.folder), archived: s.archived === true, busy: s.busy === true, linked: s.linked === true && s.busy !== true, limited: s.limited === true, asking: s.asking === true, prompt: p });
+      // (Stage 5.0j) stalled: since when it made no progress (0: not); stalledAgents: its stalled subagents' names
+      const stalledAgents = Array.isArray(s.stalledAgents) ? s.stalledAgents.filter((n) => typeof n === "string" && n).slice(0, 5) : [];
+      sessions.push({ id, title: str(s.title), folder: str(s.folder), archived: s.archived === true, busy: s.busy === true, linked: s.linked === true && s.busy !== true, limited: s.limited === true, asking: s.asking === true, stalled: s.busy === true ? num(s.stalled) : 0, stalledAgents, prompt: p });
     }
     const schedules = [];
     for (const x of Array.isArray(data && data.schedules) ? data.schedules : []) {

@@ -2166,6 +2166,9 @@
     "priority.loadFailed": "질문을 불러오지 못했습니다. 세션을 열어 답하세요.",
     "priority.failed": "실행 실패: {why}",
     "priority.agents": "서브에이전트 {count}개 실패: {names}",
+    // Stage 5.0j: the stall watch's marks
+    "priority.stalled": "{time}부터 진행 없음",
+    "priority.stalledAgents": "서브에이전트 {count}개 진행 없음: {names}",
     "priority.empty": "아직 세션이 없습니다.",
 
     // ---- project-errors
@@ -2577,6 +2580,10 @@
     "rn.linkedNote": "서브에이전트나 팀원이 작업 중이라 그 보고를 기다려요.",
     "rn.limited": "제공자 한도 대기 중",
     "rn.asking": "답을 기다리는 중",
+    // Stage 5.0j: the stall watch's marks
+    "rn.stalled": "진행 없음",
+    "rn.stalledSince": "{time}부터 진행 없음",
+    "rn.stalledAgents": "서브에이전트 {count}개 진행 없음: {names}",
     "rn.idle": "대기",
     "rn.archived": "보관됨",
     "rn.stop": "중지",
@@ -3301,6 +3308,8 @@
     "sa.reportStatus.answered": "답함",
     "sa.reportStatus.failed": "실패",
     "sa.reportStatus.stopped": "중지됨",
+    // Stage 5.0j: the stall watch's marks
+    "sa.reportStatus.stalled": "진행 없음",
     "sa.reportCut": "앞부분만 보여요. 나머지는 서브에이전트의 세션에 있어요",
     // Stage 4.7n (D226): the parent agent's message in a subagent's own session (app.d/subagents.js)
     "sa.fromParent": "보낸 쪽: 상위 세션",

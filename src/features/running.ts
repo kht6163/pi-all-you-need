@@ -8,7 +8,8 @@
  * cannot read it).
  * - sessions: the sessions at work (busy: a run of its own; linked: only its subagents or team members work, Stage
  *   4.3b's linkedBusy) and the idle ones that have scheduled messages. {id, title, archived?, folder?, busy?, linked?,
- *   limited?, asking?, prompt?: {text, at?}}: busy / limited / asking from agent.activity (the list rows' fields), the
+ *   limited?, asking?, stalled?, stalledAgents?, prompt?: {text, at?}}: busy / limited / asking (and, Stage 5.0j, the
+ *   stall watch's stalled: since when; stalledAgents: a parent's stalled subagents) from agent.activity (the list rows' fields), the
  *   folder as the session menu's Copy folder path shows it (`folderOf`, src/server.ts shownFolder), prompt: the message
  *   the run works on (a busy session only): its newest message from a person, a schedule, PiP or the server (a
  *   goal-check message left out), display-masked whole, then cut to RUNNING_TEXT characters, and its time. Those at
@@ -54,6 +55,8 @@ export type RunningPrompt = { text: string; at?: number };
 export type RunningSession = {
   id: string; title: string; archived?: true; folder?: string;
   busy?: true; linked?: true; limited?: true; asking?: true; prompt?: RunningPrompt;
+  /** (Stage 5.0j, D265) since when it made no progress (the stall watch), and its stalled subagents' names. */
+  stalled?: number; stalledAgents?: string[];
 };
 export type RunningSchedule = { sid: string; id: string; text: string; next: number; every?: Repeat; zone: string; runs: number; skipped?: number; paused?: number };
 export type RunningBoard = { sessions: RunningSession[]; schedules: RunningSchedule[]; now: number; more?: { sessions?: number; schedules?: number } };
@@ -117,7 +120,7 @@ function windowField(w: any): { window?: RepeatWindow } {
 export type RunningDeps = {
   agent: Pick<Agent, "harness">;
   /** The sessions' row fields now (agent.activity.field). */
-  field: (id: string) => { busy?: true; limited?: true; asking?: true; linkedBusy?: true };
+  field: (id: string) => { busy?: true; limited?: true; asking?: true; linkedBusy?: true; stalled?: number; stalledAgents?: string[] };
   /** The sessions at work now: those with a run, and those whose linked sessions work (agent.activity.snapshot). */
   atWork: () => string[];
   /** The sessions with schedules now (scheduledSessions over the task graph). */
@@ -161,7 +164,7 @@ export function runningReader(d: RunningDeps): { board: () => Promise<RunningBoa
   const board = async (): Promise<RunningBoard> => {
     const work = new Set(d.atWork().filter((id) => ID.test(id)).map((id) => String(Number(id))));
     const sched = new Set([...await d.scheduled()].filter((id) => ID.test(id)).map((id) => String(Number(id))).sort((a, b) => Number(b) - Number(a)).slice(0, RUNNING_SCAN));
-    type Cand = { id: string; meta: any; busy: boolean; linked: boolean; limited: boolean; asking: boolean; schedules: RunningSchedule[] };
+    type Cand = { id: string; meta: any; busy: boolean; linked: boolean; limited: boolean; asking: boolean; stalled?: number; stalledAgents?: string[]; schedules: RunningSchedule[] };
     const cands: Cand[] = [];
     for (const id of new Set([...work, ...sched])) {
       const meta = await snap(SessionMeta, id);
@@ -177,7 +180,7 @@ export function runningReader(d: RunningDeps): { board: () => Promise<RunningBoa
         schedules = list.map((s: any) => ({ sid: id, id: String(s.id), text: clipText(s.text), next: Number(s.next) || 0, ...repeatField(s.every), zone: String(s.zone ?? ""), runs: Number(s.runs) || 0, ...(Number(s.skipped) > 0 ? { skipped: Number(s.skipped) } : {}), ...(Number(s.paused) > 0 ? { paused: Number(s.paused) } : {}) }));
       }
       if (!busy && !linked && !schedules.length) continue;
-      cands.push({ id, meta, busy, linked, limited: f.limited === true, asking: f.asking === true, schedules });
+      cands.push({ id, meta, busy, linked, limited: f.limited === true, asking: f.asking === true, ...(busy && typeof f.stalled === "number" ? { stalled: f.stalled } : {}), ...(f.stalledAgents?.length ? { stalledAgents: f.stalledAgents.map((n) => maskAll(String(n)).slice(0, 60)) } : {}), schedules });
     }
     const soonest = (c: Cand) => Math.min(Infinity, ...c.schedules.map((s) => s.next));
     const atWork = (c: Cand) => c.busy || c.linked;
@@ -194,6 +197,7 @@ export function runningReader(d: RunningDeps): { board: () => Promise<RunningBoa
         ...(c.meta.archivedAt ? { archived: true as const } : {}), ...(folder ? { folder: maskAll(folder) } : {}),
         ...(c.busy ? { busy: true as const } : {}), ...(c.linked ? { linked: true as const } : {}),
         ...(c.limited ? { limited: true as const } : {}), ...(c.asking ? { asking: true as const } : {}),
+        ...(c.stalled !== undefined ? { stalled: c.stalled } : {}), ...(c.stalledAgents ? { stalledAgents: c.stalledAgents } : {}),
         ...(prompt ? { prompt } : {}),
       });
     }

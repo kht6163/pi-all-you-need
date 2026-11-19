@@ -88,10 +88,10 @@ describe("the reader (a fake harness)", () => {
     metas["9"] = meta("Busy too", { updatedAt: 7 });
     metas["10"] = meta("");
     fields["1"] = { busy: true, limited: true };
-    fields["2"] = { linkedBusy: true };
     fields["6"] = { busy: true };
     fields["7"] = { busy: true };
-    fields["9"] = { busy: true, asking: true };
+    fields["9"] = { busy: true, asking: true, stalled: 1234 }; // (Stage 5.0j: the stall watch's word)
+    fields["2"] = { linkedBusy: true, stalledAgents: ["kid", `k ${SECRET}`] };
     docs["3"] = { items: { 1: sched("1", now + 5 * 3_600_000, { every: { minutes: 120, window: { from: "09:00", to: "17:00", days: [1, 9] } }, skipped: 4, skippedAt: 7, text: `every two ${SECRET} ${"z".repeat(400)}` }), 2: sched("2", now + 9 * 3_600_000, { every: { at: "08:00", days: [1, 9, 2] } }) } };
     docs["4"] = { items: { 1: sched("1", now + 3_600_000, { every: { at: "8am" } }) } };
     docs["5"] = { items: { 1: sched("1", now + 1000) } };
@@ -108,8 +108,8 @@ describe("the reader (a fake harness)", () => {
     expect(b.sessions.map((s) => s.id)).toEqual(["9", "1", "2", "4", "8", "3"]);
     const by = Object.fromEntries(b.sessions.map((s) => [s.id, s]));
     expect(by["1"]).toEqual({ id: "1", title: "Busy [REDACTED]", folder: "/work/1/[REDACTED]", busy: true, limited: true, prompt: { text: "do the thing [REDACTED]", at: 4242 } });
-    expect(by["9"]).toEqual({ id: "9", title: "Busy too", folder: "/work/9/[REDACTED]", busy: true, asking: true }); // (no message among its 120 entries)
-    expect(by["2"]).toEqual({ id: "2", title: "Linked", folder: "/work/2/[REDACTED]", linked: true });
+    expect(by["9"]).toEqual({ id: "9", title: "Busy too", folder: "/work/9/[REDACTED]", busy: true, asking: true, stalled: 1234 }); // (no message among its 120 entries)
+    expect(by["2"]).toEqual({ id: "2", title: "Linked", folder: "/work/2/[REDACTED]", linked: true, stalledAgents: ["kid", "k [REDACTED]"] });
     expect([by["3"].archived, by["4"].busy, by["8"].title]).toEqual([true, undefined, "A subagent with a schedule"]);
     expect(b.schedules.map((s) => [s.sid, s.id])).toEqual([["4", "1"], ["8", "1"], ["3", "1"], ["3", "2"]]);
     const s3 = b.schedules.find((s) => s.sid === "3" && s.id === "1")!;

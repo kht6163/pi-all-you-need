@@ -2144,6 +2144,9 @@
     "priority.loadFailed": "Could not load the questions. Open the session to answer.",
     "priority.failed": "The run failed: {why}",
     "priority.agents": "{count, plural, one {A subagent failed} other {# subagents failed}}: {names}",
+    // Stage 5.0j: the stall watch's marks
+    "priority.stalled": "No progress since {time}",
+    "priority.stalledAgents": "{count, plural, one {A subagent made} other {# subagents made}} no progress: {names}",
     "priority.empty": "No sessions yet.",
 
     // ---- project-errors
@@ -2555,6 +2558,10 @@
     "rn.linkedNote": "Its subagents or team members are working; it waits for their reports.",
     "rn.limited": "Waiting for a provider limit",
     "rn.asking": "Waiting for your answer",
+    // Stage 5.0j: the stall watch's marks
+    "rn.stalled": "No progress",
+    "rn.stalledSince": "No progress since {time}",
+    "rn.stalledAgents": "{count, plural, one {A subagent made} other {# subagents made}} no progress: {names}",
     "rn.idle": "Idle",
     "rn.archived": "Archived",
     "rn.stop": "Stop",
@@ -3280,6 +3287,8 @@
     "sa.reportStatus.answered": "answered",
     "sa.reportStatus.failed": "failed",
     "sa.reportStatus.stopped": "stopped",
+    // Stage 5.0j: the stall watch's marks
+    "sa.reportStatus.stalled": "no progress",
     "sa.reportCut": "Only the start is shown; the subagents' sessions have the rest",
     // Stage 4.7n (D226): the parent agent's message in a subagent's own session (app.d/subagents.js)
     "sa.fromParent": "From the parent session",

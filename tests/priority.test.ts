@@ -48,6 +48,10 @@ describe("pure parts", () => {
     // (Stage 4.1f) a row marked unread by hand is Ready to read
     expect(L.priorityGroups(rows, { "7": 60 }, 0, {}, new Set(["1"])).find((x: any) => x.group === "ready").rows.map((r: any) => r.id)).toEqual(["3", "1"]);
     expect(L.priorityNeed(rows[4])).toBe("ask");
+    // (Stage 5.0j) the stall watch's word: Needs you, after failed subagents; a team member's own row, a parent's
+    const st = [{ id: "s1", stalled: 5, busy: true, updatedAt: 20 }, { id: "s2", stalledAgents: ["kid"], linkedBusy: true, updatedAt: 21 }, { id: "f", failedAgents: ["x"], updatedAt: 1 }, { id: "n", stalled: 0, busy: true }];
+    expect(L.priorityGroups(st, {}, 0).map((x: any) => [x.group, x.rows.map((r: any) => r.id)])).toEqual([["needs", ["f", "s2", "s1"]], ["working", ["n"]]]);
+    expect([L.priorityNeed(st[0]), L.priorityNeed(st[1]), L.priorityNeed({ id: "z", stalledAgents: [] }), L.priorityCount(st, {}, 0)]).toEqual(["stalled", "stalled", "", 3]);
     expect(L.sideViewChoice("priority")).toBe("priority");
     const r: any = { id: "9" };
     L.applyActivity([r], { busy: [], ended: {}, failed: { "9": "why" }, failedAgents: { "9": ["kid"] } });
@@ -97,7 +101,7 @@ describe("pure parts", () => {
     const app = appSource(), frag = publicSource("app.d/priority.js");
     const at = (hook: string, f: (fn: string) => boolean) => hooks(app, hook).find((h) => f(h.fn))?.order;
     expect(at("sessionView", (f) => f === "prioView")).toBe(17);
-    expect(at("sessionRow", (f) => f.includes("s-failed"))).toBe(17);
+    expect(at("sessionRow", (f) => f === "prioRowMark")).toBe(17); // (a failed run's mark, Stage 5.0j: and a stall's)
     expect(at("relocalize", (f) => f === "prioSyncCount")).toBe(277);
     expect(at("sessionOpen", (f) => f.includes("prioHold"))).toBe(167);
     expect(frag).toContain('App.onSse("sessions", prioOnActivity, { stream: "both", order: 157 })');

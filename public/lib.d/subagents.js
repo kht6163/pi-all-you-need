@@ -4,7 +4,7 @@
 (function (root) {
   const api = root.PiaynLib;
   const STATUSES = ["working", "idle", "failed", "stopped", "deleted"];
-  const REPORTS = ["answered", "failed", "stopped"];
+  const REPORTS = ["answered", "failed", "stopped", "stalled"]; // ("stalled": the stall watch's word, Stage 5.0j)
   /**
    * The open session's children from its state (`subagents`), each {name, id, status, asked?, error?, model?, toolset?};
    * [] when none. model (Stage 3.4s): {provider, modelId} of a child on another model than the session's; toolset

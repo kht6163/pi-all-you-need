@@ -2142,6 +2142,9 @@
     "priority.loadFailed": "質問を読み込めませんでした。セッションを開いて答えてください。",
     "priority.failed": "実行に失敗: {why}",
     "priority.agents": "サブエージェント {count} 件が失敗: {names}",
+    // Stage 5.0j: the stall watch's marks
+    "priority.stalled": "{time} から進捗なし",
+    "priority.stalledAgents": "サブエージェント {count} 件が進捗なし: {names}",
     "priority.empty": "まだセッションがありません。",
 
     // ---- project-errors
@@ -2553,6 +2556,10 @@
     "rn.linkedNote": "サブエージェントやチームメンバーが作業中で、その報告を待っています。",
     "rn.limited": "プロバイダーの上限待ち",
     "rn.asking": "あなたの回答待ち",
+    // Stage 5.0j: the stall watch's marks
+    "rn.stalled": "進捗なし",
+    "rn.stalledSince": "{time} から進捗なし",
+    "rn.stalledAgents": "サブエージェント {count} 件が進捗なし: {names}",
     "rn.idle": "待機",
     "rn.archived": "アーカイブ済み",
     "rn.stop": "停止",
@@ -3277,6 +3284,8 @@
     "sa.reportStatus.answered": "回答",
     "sa.reportStatus.failed": "失敗",
     "sa.reportStatus.stopped": "停止",
+    // Stage 5.0j: the stall watch's marks
+    "sa.reportStatus.stalled": "進捗なし",
     "sa.reportCut": "冒頭だけを表示しています。残りはサブエージェントのセッションにあります",
     // Stage 4.7n (D226): the parent agent's message in a subagent's own session (app.d/subagents.js)
     "sa.fromParent": "親セッションから",

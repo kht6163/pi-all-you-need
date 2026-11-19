@@ -2143,6 +2143,9 @@
     "priority.loadFailed": "无法加载问题。请打开会话回答。",
     "priority.failed": "运行失败：{why}",
     "priority.agents": "{count} 个子代理失败：{names}",
+    // Stage 5.0j: the stall watch's marks
+    "priority.stalled": "自 {time} 起没有进展",
+    "priority.stalledAgents": "{count} 个子代理没有进展：{names}",
     "priority.empty": "还没有会话。",
 
     // ---- project-errors
@@ -2554,6 +2557,10 @@
     "rn.linkedNote": "它的子代理或团队成员正在工作，它在等待他们的报告。",
     "rn.limited": "正在等待提供方限额",
     "rn.asking": "正在等待你的回答",
+    // Stage 5.0j: the stall watch's marks
+    "rn.stalled": "没有进展",
+    "rn.stalledSince": "自 {time} 起没有进展",
+    "rn.stalledAgents": "{count} 个子代理没有进展：{names}",
     "rn.idle": "空闲",
     "rn.archived": "已归档",
     "rn.stop": "停止",
@@ -3278,6 +3285,8 @@
     "sa.reportStatus.answered": "已回答",
     "sa.reportStatus.failed": "失败",
     "sa.reportStatus.stopped": "已停止",
+    // Stage 5.0j: the stall watch's marks
+    "sa.reportStatus.stalled": "没有进展",
     "sa.reportCut": "只显示开头；其余内容在子代理的会话中",
     // Stage 4.7n (D226): the parent agent's message in a subagent's own session (app.d/subagents.js)
     "sa.fromParent": "来自父会话",

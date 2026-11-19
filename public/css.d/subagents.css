@@ -18,7 +18,7 @@
 .tool.sa-report .sa-report-title{ flex:none; }
 .tool.sa-report .sa-report-who{ font-family:inherit; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .tool.sa-report .sa-report-who[data-status=failed]{ color:var(--danger); }
-.tool.sa-report .sa-report-who[data-status=stopped]{ color:var(--warning); }
+.tool.sa-report .sa-report-who[data-status=stopped], .tool.sa-report .sa-report-who[data-status=stalled]{ color:var(--warning); }
 .tool.sa-report .tool-body .msg-time{ display:block; padding:2px var(--s-2); font-size:12px; color:var(--fg-subtle); text-align:right; }
 .tool.sa-report .sa-report-text{ white-space:pre-wrap; overflow-wrap:anywhere; }
 .sa-cut{ margin:0; padding:var(--s-2) var(--s-3); font-size:12px; color:var(--fg-muted); }

@@ -125,11 +125,11 @@ export type StallTell = { key: string; since: number; quiet: number; mark: Stall
  * to it; one quiet for `softMs` (or its running call's own timeout, if longer) is told once a spell (`tell`, with the
  * mark to store). A paused one (Ask, a provider's limit) is never told and its spell starts again when the wait ends. A
  * stored mark whose print is the one seen now (a restart: nothing seen yet) continues its spell, so it is not told
- * twice. `marks`: the sessions stalled now (told or not). Sessions not at work leave `seen`.
+ * twice. `marks`: the sessions stalled now (told or not) and since when. Sessions not at work leave `seen`.
  */
-export function stallStep(seen: StallSeen, items: readonly StallItem[], now: number, softMs: number): { seen: StallSeen; tell: StallTell[]; marks: string[] } {
+export function stallStep(seen: StallSeen, items: readonly StallItem[], now: number, softMs: number): { seen: StallSeen; tell: StallTell[]; marks: { key: string; since: number }[] } {
   const next: StallSeen = {};
-  const tell: StallTell[] = [], marks: string[] = [];
+  const tell: StallTell[] = [], marks: { key: string; since: number }[] = [];
   for (const it of items) {
     const prev = Object.hasOwn(seen, it.key) ? seen[it.key] : undefined;
     let at: number;
@@ -140,7 +140,7 @@ export function stallStep(seen: StallSeen, items: readonly StallItem[], now: num
     const since = Math.max(it.lastAt ?? 0, at, it.askedAt ?? 0);
     const quiet = now - since;
     if (quiet < Math.max(softMs, it.timeoutMs ?? 0)) continue;
-    marks.push(it.key);
+    marks.push({ key: it.key, since });
     if (it.stored?.told && it.stored.since === since) continue;
     tell.push({ key: it.key, since, quiet, mark: { since, told: true, print: it.print } });
   }

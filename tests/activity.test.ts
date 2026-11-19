@@ -83,6 +83,36 @@ describe("activity.ts", () => {
     a.close();
     expect([listener, disposed]).toEqual([undefined, true]);
   });
+
+  test("(5.0j) stalled sessions: their own row and a parent's for its subagents, in every event; gone at once when one stops working", async () => {
+    const a = new SessionActivity(() => 1000);
+    let listener: (() => void) | undefined;
+    const st: any = { value: graph(node(3), node(4), node(5)), subscribe: (fn: () => void) => { listener = fn; return () => {}; } };
+    a.follow(st);
+    const events: any[] = [];
+    a.onChange((e) => events.push(e));
+    // 3 a team member (its own row), 4 and 5 subagents of 9; 7 does not work: left out
+    a.setStalled([{ id: "3", since: 100 }, { id: "4", since: 200, parent: "9", name: "kid" }, { id: "5", since: 300, parent: "9", name: "other" }, { id: "7", since: 1 }]);
+    expect([a.field("3"), a.field("4").stalled, a.field("9")]).toEqual([{ busy: true, stalled: 100 }, 200, { stalledAgents: ["kid", "other"] }]);
+    await Bun.sleep(PUSH_DELAY_MS + 50);
+    expect(events.at(-1)).toMatchObject({ stalled: { "3": 100, "4": 200, "5": 300 }, stalledAgents: { "9": ["kid", "other"] } });
+    expect(a.snapshot()).toMatchObject({ stalled: { "3": 100, "4": 200, "5": 300 } });
+    // the same set again: nothing pushed
+    const n = events.length;
+    a.setStalled([{ id: "5", since: 300, parent: "9", name: "other" }, { id: "3", since: 100 }, { id: "4", since: 200, parent: "9", name: "kid" }]);
+    await Bun.sleep(PUSH_DELAY_MS + 50);
+    expect(events.length).toBe(n);
+    // 4 stops working: no longer stalled, at once (not at the watch's next look)
+    st.value = graph(node(3), node(5));
+    listener!();
+    expect([a.field("4").stalled, a.field("9")]).toEqual([undefined, { stalledAgents: ["other"] }]);
+    await Bun.sleep(PUSH_DELAY_MS + 50);
+    expect(events.at(-1)).toMatchObject({ stalled: { "3": 100, "5": 300 }, stalledAgents: { "9": ["other"] } });
+    a.setStalled([]);
+    await Bun.sleep(PUSH_DELAY_MS + 50);
+    expect([events.at(-1).stalled, events.at(-1).stalledAgents, a.field("3")]).toEqual([undefined, undefined, { busy: true }]);
+    a.close();
+  });
 });
 
 describe("row status helpers (lib.js)", () => {

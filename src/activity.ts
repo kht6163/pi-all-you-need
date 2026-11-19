@@ -22,7 +22,7 @@ export const PUSH_DELAY_MS = 100;
 
 /** The row fields of one session: busy only while it works, endedAt once a run ended in this process; limited while
  * its run waits for a provider's limit (Stage 3.9u, src/limit-gate.ts). */
-export type RowStatus = { busy?: true; endedAt?: number; limited?: true; asking?: true; failed?: string; failedAgents?: string[]; linkedBusy?: true };
+export type RowStatus = { busy?: true; endedAt?: number; limited?: true; asking?: true; failed?: string; failedAgents?: string[]; linkedBusy?: true; stalled?: number; stalledAgents?: string[] };
 /** What a `sessions` event says: every working session, the endedAt of those that ended since the last one (all
  * recent ones in a stream's first event), the server's clock, and (Stage 3.9u) the sessions whose run waits for a
  * provider's limit (absent: none; every event names them all, as `busy`), and (Stage 4.1d) the sessions whose run waits
@@ -30,7 +30,15 @@ export type RowStatus = { busy?: true; endedAt?: number; limited?: true; asking?
  * whose last run failed (why, cut short) and those with failed subagents (their names), all of them in every event;
  * (Stage 4.3b, D204, src/features/priority.ts) the sessions whose linked sessions (subagents, team members), at any
  * depth, work: they wait for their reports, so they count as at work too (absent: none; every event names them all). */
-export type ActivityEvent = { busy: string[]; ended: Record<string, number>; now: number; limited?: string[]; asking?: string[]; failed?: Record<string, string>; failedAgents?: Record<string, string[]>; linkedBusy?: string[] };
+export type ActivityEvent = { busy: string[]; ended: Record<string, number>; now: number; limited?: string[]; asking?: string[]; failed?: Record<string, string>; failedAgents?: Record<string, string[]>; linkedBusy?: string[]; stalled?: Record<string, number>; stalledAgents?: Record<string, string[]> };
+/**
+ * (Stage 5.0j, D265) A session at work the stall watch (src/features/stall-watch.ts) calls stalled: since when it made no
+ * progress, and for a subagent its parent and name (the parent's row names it: stalledAgents; a team member's own row
+ * is listed, so its lead's row names nobody).
+ */
+export type StalledSession = { id: string; since: number; parent?: string; name?: string };
+/** The most subagents a parent's row names as stalled. */
+export const STALLED_AGENTS = 5;
 /** How many failed sessions (and sessions with failed subagents) are kept: every event carries them all. */
 export const FAILED_KEEP = 200;
 
@@ -52,6 +60,7 @@ export class SessionActivity {
   private linkedBusy = new Set<string>();
   private failed = new Map<string, string>();
   private failedAgents = new Map<string, string[]>();
+  private stalled = new Map<string, StalledSession>();
   private ended = new Map<string, number>();
   private pending: Record<string, number> = {};
   private listeners = new Set<(e: ActivityEvent) => void>();
@@ -85,6 +94,7 @@ export class SessionActivity {
     for (const id of this.busy) {
       if (next.has(id)) continue;
       changed = true;
+      this.stalled.delete(id); // (Stage 5.0j) a session that stops working is no longer stalled, at once
       this.ended.delete(id); // re-inserted last: the Map's order is the drop order
       this.ended.set(id, at);
       this.pending[id] = at;
@@ -134,9 +144,27 @@ export class SessionActivity {
     while (this.failedAgents.size > FAILED_KEEP) this.failedAgents.delete(this.failedAgents.keys().next().value!);
     this.kick();
   }
+  /** (Stage 5.0j) The sessions stalled now (the watch's look, every one): a change is pushed (coalesced). */
+  setStalled(list: readonly StalledSession[]) {
+    const next = new Map<string, StalledSession>();
+    for (const s of list) if (this.busy.has(String(s.id))) next.set(String(s.id), { id: String(s.id), since: s.since, ...(s.parent ? { parent: String(s.parent), name: String(s.name ?? "") } : {}) });
+    const key = (m: Map<string, StalledSession>) => JSON.stringify([...m.values()].sort((a, b) => a.id.localeCompare(b.id)));
+    if (key(next) === key(this.stalled)) return;
+    this.stalled = next;
+    this.kick();
+  }
+  /** A parent's stalled subagents by name (the newest STALLED_AGENTS). */
+  private stalledAgentsMap(): Map<string, string[]> {
+    const m = new Map<string, string[]>();
+    for (const s of this.stalled.values()) if (s.parent) m.set(s.parent, [...(m.get(s.parent) ?? []), s.name ?? ""].slice(-STALLED_AGENTS));
+    return m;
+  }
   private kick() { if (this.listeners.size) this.timer ??= setTimeout(() => this.flush(), PUSH_DELAY_MS); }
-  private limitedField(): Pick<ActivityEvent, "limited" | "asking" | "failed" | "failedAgents" | "linkedBusy"> {
+  private limitedField(): Pick<ActivityEvent, "limited" | "asking" | "failed" | "failedAgents" | "linkedBusy" | "stalled" | "stalledAgents"> {
+    const agents = this.stalledAgentsMap();
     return {
+      ...(this.stalled.size ? { stalled: Object.fromEntries([...this.stalled.values()].map((s) => [s.id, s.since])) } : {}),
+      ...(agents.size ? { stalledAgents: Object.fromEntries(agents) } : {}),
       ...(this.limited.size ? { limited: [...this.limited] } : {}), ...(this.asking.size ? { asking: [...this.asking] } : {}),
       ...(this.linkedBusy.size ? { linkedBusy: [...this.linkedBusy] } : {}),
       ...(this.failed.size ? { failed: Object.fromEntries(this.failed) } : {}), ...(this.failedAgents.size ? { failedAgents: Object.fromEntries(this.failedAgents) } : {}),
@@ -145,7 +173,9 @@ export class SessionActivity {
   /** One session's row fields. */
   field(id: string): RowStatus {
     const at = this.ended.get(id);
-    return { ...(this.busy.has(id) ? { busy: true as const } : {}), ...(at !== undefined ? { endedAt: at } : {}), ...(this.limited.has(id) ? { limited: true as const } : {}), ...(this.asking.has(id) ? { asking: true as const } : {}),
+    const st = this.stalled.get(id), kids = this.stalled.size ? this.stalledAgentsMap().get(id) : undefined;
+    return {
+      ...(st ? { stalled: st.since } : {}), ...(kids?.length ? { stalledAgents: kids } : {}), ...(this.busy.has(id) ? { busy: true as const } : {}), ...(at !== undefined ? { endedAt: at } : {}), ...(this.limited.has(id) ? { limited: true as const } : {}), ...(this.asking.has(id) ? { asking: true as const } : {}),
       ...(this.linkedBusy.has(id) ? { linkedBusy: true as const } : {}),
       ...(this.failed.has(id) ? { failed: this.failed.get(id)! } : {}), ...(this.failedAgents.has(id) ? { failedAgents: [...this.failedAgents.get(id)!] } : {}) };
   }

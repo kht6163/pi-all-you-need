@@ -1443,7 +1443,9 @@ waiting messages. A subagent at work that makes no progress for that long (no ne
 wait for a provider's limit does not count, nor time before its call's own `timeout`) is also reported to its parent
 once, as a "stalled" report that wakes an idle parent; nothing is stopped, and it is told again only after it made
 progress and stalled once more. A team member at work (whoever started its run) is watched the same way: its lead gets
-one team message from it, marked "no progress", which does not count toward the team's 20 messages.
+one team message from it, marked "no progress", which does not count toward the team's 20 messages. While one is
+stalled, Running now shows a "No progress" pill (its own row for a team member, its parent's row for a subagent), and
+the Priority view lists that row under Needs you with a warning mark in every view; both go as soon as it stops working.
 
 ### PiP
 
