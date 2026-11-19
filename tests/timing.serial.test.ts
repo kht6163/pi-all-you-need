@@ -358,3 +358,24 @@ describe("Stage 4.8g (from unit-sessions, unit-uploads, unit-auth, unit-mask)", 
     }
   }, 60_000);
 });
+
+describe("Stage 5.0c (exact known values by one regular expression, src/mask.ts)", () => {
+  test("with 1000 known values, maskExec of 100 KB takes well under half the old loop's time", async () => {
+    let values0 = 0;
+    const { maskExec, registerSecret, containsKnownSecret } = await import("../src/mask.ts");
+    const { randomBytes } = await import("node:crypto");
+    const values = Array.from({ length: 1000 }, () => randomBytes(18 + (values0++ % 12)).toString("base64url")); // (tokens: no shared prefix)
+    for (const v of values) registerSecret(v);
+    const text = ("Some ordinary output of a tool, with paths /usr/lib/x and numbers 12345 in it. ".repeat(1300) + values[777]).slice(-100_000);
+    const oldLoop = (t: string) => { let out = t; for (const s of values) if (out.includes(s)) out = out.split(s).join("[REDACTED]"); return out; };
+    expect(maskExec(text)).toBe(oldLoop(text)); // (and the regular expression is made once, before the timing)
+    // (a new string each call: the engine may keep the last result of the same string and expression; 40 calls a
+    // sample: the thread's CPU clock moves in scheduler ticks, coarser than one call)
+    const texts = Array.from({ length: 40 }, (_, k) => `${k} ${text}`);
+    const best = (f: (t: string) => unknown) => { let m = Infinity; for (let k = 0; k < 5; k++) { const t = cpuNow(); for (const x of texts) f(x); m = Math.min(m, cpuNow() - t); } return m / texts.length; };
+    const before = best(oldLoop), now = best(maskExec), has = best(containsKnownSecret);
+    console.log(`5.0c: K=1000, 100 KB, a call: the old loop ${before.toFixed(2)} ms, maskExec ${now.toFixed(2)} ms, containsKnownSecret ${has.toFixed(2)} ms`);
+    expect(now).toBeLessThan(before / 2);
+  }, 30000);
+});
+

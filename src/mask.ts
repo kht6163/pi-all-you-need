@@ -190,9 +190,48 @@ export function scanExhausted(text: string): boolean {
     return scanLoginTokens(text).unscannedFrom >= 0;
 }
 
+/**
+ * The exact known values as one regular expression (Stage 5.0c, D223 supplement; after pi-pocket (MIT) 944f5e2c, which
+ * indexes its stream cut instead): escaped, the longest first, remade when the set grew (it only grows: registerSecret,
+ * a login token found by the scan). One pass over the text instead of one per value: with 1000 values (OAuth tokens
+ * accumulate over weeks of rotation, MCP's derived forms too) a 100 KB text took 4.5 ms by the loop, 0.6 ms so. At
+ * each place the longest value that starts there is replaced (the loop's result depended on the values' order: a value
+ * found inside or across a longer one masked only its own part and left the rest of the longer one). Expressions of at
+ * most EXACT_SOURCE_MAX characters each (one is "too large" past about 1 MB, and a big one takes long to compile), used
+ * in turn, the longest values first (a group no expression can hold, one huge value: the loop).
+ */
+const EXACT_SOURCE_MAX = 64 * 1024;
+type ExactGroup = { vals: string[]; any?: RegExp; all?: RegExp };
+let exact: { size: number; groups: ExactGroup[]; longest: number } = { size: -1, groups: [], longest: 0 };
+const exactGroup = (vals: string[], src: string[]): ExactGroup => {
+    try { return { vals, any: new RegExp(src.join("|")), all: new RegExp(src.join("|"), "g") }; } catch { return { vals }; }
+};
+const exactValues = () => {
+    if (exact.size !== known.size) {
+        const vals = [...known].sort((a, b) => b.length - a.length);
+        const groups: ExactGroup[] = [];
+        let cur: string[] = [], src: string[] = [], len = 0;
+        for (const v of vals) {
+            const e = v.replace(/[.*+?^${}()|[\]\\/-]/g, "\\$&");
+            if (cur.length && len + e.length + 1 > EXACT_SOURCE_MAX) { groups.push(exactGroup(cur, src)); cur = []; src = []; len = 0; }
+            cur.push(v);
+            src.push(e);
+            len += e.length + 1;
+        }
+        if (cur.length) groups.push(exactGroup(cur, src));
+        exact = { size: known.size, groups, longest: vals[0]?.length ?? 0 };
+    }
+    return exact;
+};
+/** Whether `text` holds an exact known value. */
+const hasExact = (text: string): boolean => exactValues().groups.some((g) => (g.any ? g.any.test(text) : g.vals.some((v) => text.includes(v))));
+
 const maskKnown = (text: string) => {
     let out = text;
-    for (const s of known) if (out.includes(s)) out = out.split(s).join("[REDACTED]");
+    for (const g of exactValues().groups) {
+        if (g.all) out = out.replace(g.all, "[REDACTED]");
+        else for (const v of g.vals) if (out.includes(v)) out = out.split(v).join("[REDACTED]");
+    }
     if (!tokenHash || out.length < TOKEN_LENGTH) return out;
     const { found, unscannedFrom } = scanLoginTokens(out);
     for (const [a, b] of found) known.add(out.slice(a, b)); // memory only: from now on an exact known value
@@ -216,7 +255,7 @@ const maskKnown = (text: string) => {
 
 /** True if the text contains an exact registered secret value or the login token (by hash); true if not scannable. */
 export function containsKnownSecret(text: string): boolean {
-    for (const s of known) if (text.includes(s)) return true;
+    if (hasExact(text)) return true;
     if (!tokenHash || text.length < TOKEN_LENGTH) return false;
     const { found, unscannedFrom } = scanLoginTokens(text);
     if (unscannedFrom >= 0) { logExhausted(text.length, unscannedFrom); return true; } // fail closed: refuse
@@ -233,15 +272,13 @@ export function checkSecrets(text: string): "ok" | "secret" | "unscannable" {
     const { found, unscannedFrom } = scanLoginTokens(text);
     if (unscannedFrom >= 0) { logExhausted(text.length, unscannedFrom); return "unscannable"; }
     if (found.length > 0) return "secret";
-    for (const s of known) if (text.includes(s)) return "secret";
+    if (hasExact(text)) return "secret";
     return "ok";
 }
 
 /** Longest registered exact value (streaming hold-back must keep at least that much minus one). */
 export function longestKnownSecret(): number {
-    let n = 0;
-    for (const s of known) if (s.length > n) n = s.length;
-    return n;
+    return exactValues().longest;
 }
 
 /** Execution level: exact known secret values only (no patterns, no heuristics). */
