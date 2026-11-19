@@ -146,7 +146,7 @@ function hub(App: any, view: string, list: any[], q = "") {
     App, el, icon, t: (k: string) => k, current: "", seen: new Map(), since: 0, marked: new Set(), sideView: view,
     $: (id: string) => (id === "sessions" ? nav : id === "search" ? { value: q } : null),
     seeOpen: () => {}, closeMenu: () => {}, closeRowMenu: () => "", keepRowMenu: () => {}, syncHeader: () => {}, listFocusKey: () => null, keepListFocus: () => {},
-    sessionList: list, archivedList: list, projLists: {}, projects: [{ id: "p1", name: "P" }], closedProjects: new Set(),
+    sessionList: list, archivedList: list, sessionMore: false, projLists: {}, projects: [{ id: "p1", name: "P" }], closedProjects: new Set(),
     sessionListFull: () => false, mergeSessionLists: UI.mergeSessionLists, groupByProject: UI.groupByProject,
     projectById: () => null, ensureProjectList: () => {}, projectEmptyState: UI.projectEmptyState,
     projectHead: (g: any) => el("div", "proj-head", g.project.id),

@@ -1443,9 +1443,11 @@
     const all = [...groups.values()]; // (a Map keeps insertion order: the listed projects, then the stand-ins)
     return [...all.slice(0, listed), ...all.slice(listed).sort((a, b) => b.last - a.last)];
   }
-  /** The active list is capped at 200 rows on the server: a list this long may be missing older sessions. */
+  /** The active list is capped at 200 rows on the server: a list this long may be missing older sessions. `more`
+   * (Stage 5.0b, GET /api/sessions): the server's own word, which wins — its scan cap can stop a list short of 200 rows
+   * (many subagent, archived or deleted conversations); without it (an older server) the rows are counted. */
   const SESSION_LIST_MAX = 200;
-  const sessionListFull = (list) => Array.isArray(list) && list.length >= SESSION_LIST_MAX;
+  const sessionListFull = (list, more) => (typeof more === "boolean" ? more : Array.isArray(list) && list.length >= SESSION_LIST_MAX);
   /**
    * The Projects view's rows: the global list plus every loaded per-project list (?project=<id>, loaded when the global
    * list is full), one row per id, the global list's row winning (it is the fresher one).

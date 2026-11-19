@@ -503,6 +503,9 @@ const { sessionTitle, rawTitle, rawTitleFromState, fullTime, relTime, dayGroup, 
 // sessionList: the server's active sessions (GET /api/sessions); archivedList: its archived ones (?archived=1), loaded
 // only while the Archived view is shown (and kept afterwards as a cache for titles and the archived pill).
 let sessionList = [], archivedList = [], archivedLookup = null;
+// (Stage 5.0b) the server's word on whether each list stopped short (GET /api/sessions `more`: its scan cap or 200 rows;
+// undefined from an older server: sessionListFull counts the rows as before)
+let sessionMore, archivedMore;
 // (projLists: the Projects view's per-project lists, loaded while the active list is full; see ensureProjectList)
 const knownSessions = () => [...sessionList, ...archivedList, ...Object.values(projLists).flatMap((e) => (Array.isArray(e.rows) ? e.rows : []))];
 // Projects (GET /api/projects, refreshed with the session list). Every session belongs to one (rows and /state carry
@@ -659,7 +662,7 @@ function renderSessions() {
   else if (sideView === "projects" && !q) {
     // one group per project (projects without sessions too); a folded group shows only its header. While the global
     // list is full, an expanded group also shows its project's own (older) sessions, loaded on demand.
-    const full = sessionListFull(sessionList);
+    const full = sessionListFull(sessionList, sessionMore);
     const all = full ? mergeSessionLists(sessionList, Object.values(projLists).map((e) => e.rows)) : sessionList;
     const rows = keep ? all.filter(keep) : all;
     for (const g of groupByProject(rows, projects)) {
@@ -918,8 +921,9 @@ async function refreshSessions() {
   if (ask > listOrder.taken) { // (else a newer refresh's list was taken already: it stays)
     listOrder.taken = ask;
     sessionList = unforgotten(listed.sessions, mark); sessionsLoaded = true;
+    sessionMore = listed.more; // (Stage 5.0b: the server's word that the list stopped short)
     if (since === null && typeof listed.now === "number") since = seenSince(store(), listed.now); // (rows render with it)
-    if (sessionListFull(sessionList)) projListGen++; else projLists = {}; // see ensureProjectList
+    if (sessionListFull(sessionList, sessionMore)) projListGen++; else projLists = {}; // see ensureProjectList
   }
   await pl;
   // The archived list is loaded while it is shown, and also when the open session is in neither list (e.g. a reload on
@@ -929,7 +933,7 @@ async function refreshSessions() {
   if (lookup) archivedLookup = current;
   if (sideView === "archived" || lookup) {
     const aask = ++listOrder.archivedAsked, amark = forgotten.length, arch = await api("/api/sessions?archived=1");
-    if (aask > listOrder.archivedTaken) { listOrder.archivedTaken = aask; archivedList = unforgotten(arch.sessions, amark); } // (the same order)
+    if (aask > listOrder.archivedTaken) { listOrder.archivedTaken = aask; archivedList = unforgotten(arch.sessions, amark); archivedMore = arch.more; } // (the same order)
   }
   // a #hash naming a session that does not exist (deleted, another home, typo: 404): drop it instead of opening a
   // dead stream. A session merely older than the list (200 most recent) is kept.
@@ -3876,15 +3880,16 @@ function showNewDraft() {
 /**
  * Once per load, remove stored drafts of sessions that no longer exist (deleted from another tab, browser or the CLI
  * while this page was closed: only forgetSession here removes one). Only with complete lists: neither the active nor the
- * archived list at the server's cap (the archived one is fetched for this if it was not loaded). The open and parked
- * sessions' drafts always stay.
+ * archived list stopped short at the server (its `more`, Stage 5.0b: a scan cap reached by subagent, archived or deleted
+ * conversations leaves fewer than 200 rows that are still not all; the archived one is fetched for this if it was not
+ * loaded). The open and parked sessions' drafts always stay.
  */
 async function pruneStaleDrafts() {
-  if (draftsPruned || sessionListFull(sessionList)) return;
+  if (draftsPruned || sessionListFull(sessionList, sessionMore)) return;
   draftsPruned = true;
-  let archived = archivedList;
-  if (sideView !== "archived") { try { ({ sessions: archived } = await api("/api/sessions?archived=1")); } catch { return; } }
-  if (!Array.isArray(archived) || sessionListFull(archived)) return;
+  let archived = archivedList, more = archivedMore;
+  if (sideView !== "archived") { try { ({ sessions: archived, more } = await api("/api/sessions?archived=1")); } catch { return; } }
+  if (!Array.isArray(archived) || sessionListFull(archived, more)) return;
   pruneDrafts(store(), [...sessionList, ...archived].map((s) => s.id).concat(current, shownFor, draftFor, [...texts.keys()]));
   if (!seenPruned) { seenPruned = true; pruneSeen(store(), [...sessionList, ...archived].map((s) => s.id).concat(current)); } // (row status marks too)
 }

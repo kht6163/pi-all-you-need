@@ -164,8 +164,8 @@ describe("composer drafts / history / focus in the page (source checks)", () => 
     expect(missing).toContain('writeDraft(store(), checked, "")');
     expect(refresh).toContain("pruneStaleDrafts()");
     const prune = fnBody(app, "pruneStaleDrafts");
-    expect(prune).toContain("sessionListFull(sessionList)");
-    expect(prune).toContain("sessionListFull(archived)");
+    expect(prune).toContain("sessionListFull(sessionList, sessionMore)");
+    expect(prune).toContain("sessionListFull(archived, more)");
     const submit = app.slice(app.indexOf('$("form").onsubmit'), app.indexOf("\n};\n", app.indexOf('$("form").onsubmit')));
     expect(submit).toContain("rememberSent(store(), full)"); // the sent text, pastes expanded (Stage 2.5n)
     expect(submit).toContain("writeDraft(store(), sid,");

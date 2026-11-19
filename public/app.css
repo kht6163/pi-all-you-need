@@ -124,6 +124,11 @@ kbd{ font:500 11px/1 var(--font-mono); color:var(--fg-subtle); border:1px solid 
 .search-row{ display:flex; gap:var(--s-2); align-items:center; }
 .search-row .search{ flex:1; min-width:0; }
 .s-row{ position:relative; display:flex; align-items:center; border-radius:var(--r-md); }
+/* (Stage 5.0b) rows out of view skip layout and paint: renderSessions of 200 rows took about 45 ms with the layout, 7 ms
+   with this (1000 rows: 357 / 33 ms; headless Chrome, a loaded host). Paint containment clips at the row's box, so the
+   link's focus ring is drawn inside it. */
+.s-row{ content-visibility:auto; contain-intrinsic-size:auto 52px; }
+.s-row .session:focus-visible{ outline-offset:-2px; }
 .s-row .session{ flex:1; min-width:0; }
 .s-more{ position:absolute; right:4px; top:50%; transform:translateY(-50%); width:28px; height:28px; display:grid; place-items:center; border-radius:var(--r-sm); color:var(--fg-muted); opacity:0; }
 .s-row:hover .s-more, .s-row:focus-within .s-more, .s-row.active .s-more, .s-more[aria-expanded=true]{ opacity:1; }

@@ -107,7 +107,7 @@ describe("the session lists (app.js)", () => {
     const h = holder();
     const env: Record<string, any> = {
       lastActivity: null, listOrder: { asked: 0, taken: 0, archivedAsked: 0, archivedTaken: 0, events: 0 }, rowHeardN: 0,
-      api: h.api, loadProjects: async () => {}, sessionsLoaded: true, sessionsLoading: null, sessionList: [], archivedList: [], projLists: {}, projListGen: 0,
+      api: h.api, loadProjects: async () => {}, sessionsLoaded: true, sessionsLoading: null, sessionList: [], archivedList: [], sessionMore: undefined, archivedMore: undefined, projLists: {}, projListGen: 0,
       since: 0, seenSince: () => 0, store: () => null, sessionListFull: () => false, current: "9", archivedLookup: "9", sideView: "recent",
       sessionUsable: async () => "ok", applyActivity: UI.applyActivity, renderSessions: () => {}, syncForked: () => {}, pruneStaleDrafts: async () => {},
       openSession: () => {}, window: { PiaynLib: UI }, tagsOn: true, takeTags: () => {}, forgotten: [], unforgotten: (rows: any[]) => rows,

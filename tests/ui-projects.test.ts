@@ -177,6 +177,9 @@ describe("review fixes: older project sessions, picker vs login / Back, name res
     expect(UI.SESSION_LIST_MAX).toBe(200);
     expect(UI.sessionListFull(Array.from({ length: 199 }, (_, i) => row(String(i + 1))))).toBe(false);
     expect(UI.sessionListFull(Array.from({ length: 200 }, (_, i) => row(String(i + 1))))).toBe(true);
+    // (Stage 5.0b) the server's `more` wins: a list its scan cap stopped short of 200 rows is not every session
+    expect(UI.sessionListFull(Array.from({ length: 166 }, (_, i) => row(String(i + 1))), true)).toBe(true);
+    expect(UI.sessionListFull(Array.from({ length: 200 }, (_, i) => row(String(i + 1))), false)).toBe(false);
     const fresh = { ...row("5"), title: "fresh" };
     expect(UI.mergeSessionLists([fresh, row("6")], [[row("5"), row("1", "pA")], null, [row("1", "pA"), row("2", "pB")]]).map((s: any) => [s.id, s.title]))
       .toEqual([["5", "fresh"], ["6", "6"], ["1", "1"], ["2", "2"]]);
@@ -188,7 +191,7 @@ describe("review fixes: older project sessions, picker vs login / Back, name res
     expect(UI.projectEmptyState(true, { rows: [], loading: true })).toBe("none"); // an earlier load stays shown while refreshing
     // the Projects view loads ?project= per expanded group while the list is full, and the new texts exist everywhere
     const render = fnBody(app, "renderSessions");
-    expect(render).toContain("sessionListFull(sessionList)");
+    expect(render).toContain("sessionListFull(sessionList, sessionMore)");
     expect(render).toContain("ensureProjectList(");
     expect(render).toContain("projectEmptyState(");
     expect(fnBody(app, "ensureProjectList")).toContain("/api/sessions?project=");
@@ -561,3 +564,32 @@ describe("folder picker keys (Stage 2.5p): Ctrl+Enter, Alt+Up, type-ahead", () =
     for (const loc of I18N_LOCALES) expect([loc, L[loc]["picker.hint"].includes("Ctrl+Enter"), L[loc]["picker.hint"].includes("Alt+↑")]).toEqual([loc, true, true]);
   });
 });
+
+describe("Stage 5.0b: a list the server stopped short keeps the older sessions' drafts", () => {
+  test("pruneStaleDrafts prunes only when neither list says `more`, whatever their length", async () => {
+    const app = appSource();
+    const code = `${fnBody(app, "pruneStaleDrafts")}\n}\n`;
+    const rows = (n: number, from = 1) => Array.from({ length: n }, (_, i) => ({ id: String(from + i) }));
+    const attempt = async (more: boolean, archived: { sessions: any[]; more?: boolean }) => {
+      const pruned: string[][] = [];
+      const env: Record<string, any> = {
+        draftsPruned: false, seenPruned: true, sessionList: rows(166), sessionMore: more, archivedList: [], archivedMore: undefined, sideView: "recent",
+        api: async () => archived, sessionListFull: UI.sessionListFull, store: () => null, current: null, shownFor: null, draftFor: undefined, texts: new Map(),
+        pruneDrafts: (_s: any, keep: string[]) => { pruned.push(keep); }, pruneSeen: () => {},
+      };
+      await new Function("env", `with (env) { return (() => {\n${code}\nreturn pruneStaleDrafts;\n})(); }`)(env)();
+      return pruned.length;
+    };
+    // 166 rows the server's scan cap stopped at (300 sessions with five subagents each): nothing pruned
+    expect(await attempt(true, { sessions: [], more: false })).toBe(0);
+    expect(await attempt(false, { sessions: rows(3, 500), more: true })).toBe(0);
+    expect(await attempt(false, { sessions: rows(3, 500), more: false })).toBe(1);
+  });
+
+  test("rows out of view skip layout (measured: 200 rows 45 -> 7 ms, 1000 rows 357 -> 33 ms), the focus ring inside the row", () => {
+    const css = cssSource();
+    expect(css).toContain(".s-row{ content-visibility:auto; contain-intrinsic-size:auto 52px; }");
+    expect(css).toContain(".s-row .session:focus-visible{ outline-offset:-2px; }");
+  });
+});
+

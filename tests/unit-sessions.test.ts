@@ -348,7 +348,7 @@ describe("Stage 2.1 sessions: rename / archive / delete", () => {
     const app = appSource(), refresh = app.slice(app.indexOf("async function refreshSessions"), app.indexOf("function refreshTimes"));
     expect(refresh).toMatch(/const ask = \+\+listOrder\.asked[^;\n]*;\n  const lp = api\("\/api\/sessions"\);/); // (asked before the request goes)
     expect(refresh).toMatch(/if \(ask > listOrder\.taken\) \{[^}]*listOrder\.taken = ask;\n    sessionList = unforgotten\(listed\.sessions, mark\); sessionsLoaded = true;/);
-    expect(refresh).toMatch(/const aask = \+\+listOrder\.archivedAsked, amark = forgotten\.length, arch = await api\("\/api\/sessions\?archived=1"\);\n    if \(aask > listOrder\.archivedTaken\) \{ listOrder\.archivedTaken = aask; archivedList = unforgotten\(arch\.sessions, amark\); \}/);
+    expect(refresh).toMatch(/const aask = \+\+listOrder\.archivedAsked, amark = forgotten\.length, arch = await api\("\/api\/sessions\?archived=1"\);\n    if \(aask > listOrder\.archivedTaken\) \{ listOrder\.archivedTaken = aask; archivedList = unforgotten\(arch\.sessions, amark\);[^}\n]* \}/); // (5.0b: its \`more\` with it)
     expect(refresh.indexOf("if (ask > listOrder.taken)")).toBeLessThan(refresh.indexOf("renderSessions();")); // (the refresh still draws the lists as they are)
   });
 
@@ -499,5 +499,35 @@ describe("Stage 2.2a: Stop vs restart wording for cut-off answers", () => {
       ctl.abort();
       await pump;
     } finally { ctl.abort(); await s.stop(); }
+  }, 60000);
+});
+
+// Stage 5.0b: the list says when it stopped short (`more`): its scan cap counts the conversations it skips (subagents,
+// archived, deleted, PiP), so a home with many of them gets fewer than 200 rows that are still not every session; the
+// page counted rows and took such a list for all of them (pruned the older sessions' drafts, never loaded their projects).
+describe("Stage 5.0b: GET /api/sessions `more`", () => {
+  test("a scan the cap stopped short of 200 rows says more; a complete one does not; the route carries it", async () => {
+    const A = await import("../src/agent.ts");
+    const dir = join(tmp, "s50b");
+    mkdirSync(dir, { recursive: true });
+    const agent = await A.openAgent({ stub: true, dbPath: join(dir, "s.sqlite"), workspace: dir, shellPath: "/bin/sh", modelId: "x", log() {} });
+    const h: any = agent.harness;
+    h.resume();
+    try {
+      const made: any[] = [];
+      for (let i = 0; i < 8; i++) made.push(await A.createSession(agent, dir));
+      for (const c of made.slice(3)) await A.archiveSession(c, true); // the newest five take the scan's first slots
+      const capped = await A.listSessionPage(agent, { scanMax: 5 });
+      expect([capped.rows.length, capped.more]).toEqual([0, true]);
+      const page = await A.listSessionPage(agent);
+      expect([page.rows.length, page.more]).toEqual([3, false]);
+      expect((await A.listSessionPage(agent, { archived: true })).more).toBe(false);
+      expect((await A.listSessions(agent)).map((r: any) => r.id)).toEqual(page.rows.map((r: any) => r.id));
+    } finally { await h.close(A.context).catch(() => {}); }
+    const s = await startServer({ home: join(tmp, "s50b-srv"), host: "127.0.0.1", seedProject: true });
+    try {
+      const r = await fetch(`${s.base}/api/sessions`).then((x) => x.json());
+      expect(r.more).toBe(false);
+    } finally { await s.stop(); }
   }, 60000);
 });

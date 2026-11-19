@@ -1647,23 +1647,28 @@ export const isLegacySession = (m: any): boolean => !(typeof m?.projectId === "s
 export const projectOf = (m: any, legacy?: string): string => (isLegacySession(m) ? legacy ?? "" : m.projectId);
 
 // The list holds the 200 most recent matching sessions. Conversations are scanned newest first in pages of 200 until
-// 200 rows match, the scan ends, or 1000 conversations were looked at: archived and deleted sessions (and subagent
+// 200 rows match, the scan ends, or 5000 conversations were looked at: archived and deleted sessions (and subagent
 // conversations) no longer take the active list's slots, and the cap bounds the cost (one snapshot per conversation;
-// qa.sh checks /api/sessions stays under 0.5 s). A per-project list (?project=, the sidebar's Projects view when the
-// global list is full) scans without the cap: otherwise a project whose sessions are older than 1000 conversations
-// would look empty.
-const LIST_MAX = 200, SCAN_MAX = 1000;
-/** `all`: also subagents (meta.parent, Stage 3.2h; links.ts hiddenLink: every link but a team member's), which the list leaves out by default (their parent shows them). */
-export async function listSessions(agent: Agent, opts: { archived?: boolean; projectId?: string; all?: boolean } = {}) {
-  const out = [];
-  let cursor: any, scanned = 0;
+// measured with a warm cache: 5000 in about 1 ms; qa.sh checks /api/sessions stays under 0.5 s). A per-project list
+// (?project=, the sidebar's Projects view when the global list stopped short) scans without the cap: otherwise a project
+// whose sessions are older than the cap would look empty. `more` (Stage 5.0b): the list stopped short (200 rows, or the
+// cap) — the page must not take it for every session (it counted rows before: 300 sessions with 5 subagents each gave
+// 166 rows at the old cap of 1000, so the older sessions' drafts were pruned and their projects never loaded).
+const LIST_MAX = 200, SCAN_MAX = 5000;
+/** `all`: also subagents (meta.parent, Stage 3.2h; links.ts hiddenLink: every link but a team member's), which the list
+ * leaves out by default (their parent shows them). {rows, more}: see above (GET /api/sessions). */
+export async function listSessionPage(agent: Agent, opts: { archived?: boolean; projectId?: string; all?: boolean; scanMax?: number } = {}): Promise<{ rows: ReturnType<typeof rowOf>[]; more: boolean }> {
+  const out: ReturnType<typeof rowOf>[] = [];
+  let cursor: any, scanned = 0, more = false;
   const status = statusOf(agent);
-  const cap = opts.projectId !== undefined ? Infinity : SCAN_MAX;
-  while (out.length < LIST_MAX && scanned < cap) {
+  const cap = opts.projectId !== undefined ? Infinity : opts.scanMax ?? SCAN_MAX; // (scanMax: tests)
+  scan: for (;;) {
+    if (out.length >= LIST_MAX || scanned >= cap) { more = true; break; }
     const c0 = cursor;
     const page: any = await agent.harness.commit((tx: any) => tx.scanConversations({ order: "descending" }, LIST_MAX, c0), context);
     for (const c of page.items as any[]) {
-      if (++scanned > cap || out.length >= LIST_MAX) break;
+      if (scanned >= cap || out.length >= LIST_MAX) { more = true; break scan; }
+      scanned++;
       if (c.owner) continue; // subagent conversations are not top-level sessions
       const meta = await agent.harness.snapshot(SessionMeta, c.id, context);
       // not created through piayn (getSession 404s these), deleted, or in the other list
@@ -1676,7 +1681,11 @@ export async function listSessions(agent: Agent, opts: { archived?: boolean; pro
     if (!page.next) break;
     cursor = page.next;
   }
-  return out.sort((a, b) => b.updatedAt - a.updatedAt || Number(b.id) - Number(a.id));
+  return { rows: out.sort((a, b) => b.updatedAt - a.updatedAt || Number(b.id) - Number(a.id)), more };
+}
+/** listSessionPage's rows alone (PiP's sessions tool, Priority, tests). */
+export async function listSessions(agent: Agent, opts: { archived?: boolean; projectId?: string; all?: boolean } = {}) {
+  return (await listSessionPage(agent, opts)).rows;
 }
 
 /**

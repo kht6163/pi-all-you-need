@@ -104,6 +104,7 @@ import { modelProblem } from "./agent.ts"; // (why a linked session's model cann
 import { mcpCardFor, type McpCardLookup } from "./agent.ts"; // (an MCP call's card from its start: the session project's tool index, Stage 3.7m)
 import { continueSession, ContinueRefused } from "./agent.ts"; // (Continue a run that ended without an answer, Stage 4.7l)
 import { InterruptNotSent, QueueChanging } from "./agent.ts"; // (the composer's Interrupt keeps the queue: 409s, Stage 5.0a)
+import { listSessionPage } from "./agent.ts"; // (GET /api/sessions with `more`: the list stopped short, Stage 5.0b)
 import { CHECK_MAX_BYTES } from "./goals.ts";
 import { createMcpManager } from "./mcp/manager.ts"; // (MCP servers, Stage 3.7b)
 import { MEMORY_EXTENSION, MemoryStore } from "./memory.ts";
@@ -2073,7 +2074,8 @@ export async function serve(opts: ServeOptions) {
         const pid = url.searchParams.get("project");
         if (pid !== null && (!PROJECT_ID.test(pid) || !projects.get(pid))) return json(404, { error: "no such project", code: "no_such_project" });
         // ?all=1: subagents too (Stage 3.2h; left out by default: their parent shows them)
-        return json(200, { sessions: await listSessions(agent, { archived: url.searchParams.get("archived") === "1", all: url.searchParams.get("all") === "1", ...(pid !== null ? { projectId: pid } : {}) }), now: Date.now() });
+        const page = await listSessionPage(agent, { archived: url.searchParams.get("archived") === "1", all: url.searchParams.get("all") === "1", ...(pid !== null ? { projectId: pid } : {}) });
+        return json(200, { sessions: page.rows, more: page.more, now: Date.now() }); // (more: Stage 5.0b)
       }
       // The list's own feed (Stage 2.5c): only `event: sessions` (first the current activity, then each change), for a
       // tab with no session open (no session stream carries them then). Ends with `event: logout` as the session streams.
