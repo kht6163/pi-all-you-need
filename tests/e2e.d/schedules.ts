@@ -4,7 +4,8 @@
 // in place (PUT: the server's revision 1, the same id); the card's Pause marks it paused (badge, the server's paused);
 // New makes a repeat every 2 hours from the editor (POST with the time as data); Esc leaves the editor, then the sheet;
 // the chip opens it again and Back closes it. At 390 and 320 px the sheet sits at the bottom, full width, and nothing in
-// it (a card, the open editor) is wider than the screen. The schedules are cancelled at the end.
+// it (a card, the open editor) is wider than the screen. The schedules are cancelled at the end. (Stage 5.0n) The chip and
+// the cards count down (the value moves); with every schedule paused the chip says so and counts nothing.
 import { expect } from "bun:test";
 import { freshSession, layers, tr, type E2EStep } from "../helpers/e2e.ts";
 
@@ -33,6 +34,11 @@ export default [
       await page.eval(type("#sch-quick-text", "in 30m e2e first check"));
       await page.eval(`document.getElementById("sch-add").click()`);
       await page.until(`${card("1")} && ${card("1")}.querySelector(".sch-text").textContent === "e2e first check" && !document.getElementById("sched-chip").hidden && document.getElementById("sch-quick-text").value === ""`, "the card and the chip");
+      // (Stage 5.0n) the chip and the card count down (the value changes; its exact value is not checked)
+      const cd = `document.getElementById("sched-chip-count")`;
+      await page.until(`!${cd}.hidden && /^\\d+:\\d\\d$/.test(${cd}.textContent) && /^\\d+:\\d\\d$/.test(${card("1")}.querySelector(".sch-count").textContent)`, "a countdown on the chip and the card");
+      const first = await page.eval<string>(`${cd}.textContent`);
+      await page.until(`${cd}.textContent !== ${JSON.stringify(first)}`, "the chip's countdown moved", 5000);
       // the card opens its editor in its place: the text, Once pressed, a preview
       await page.eval(`${card("1")}.querySelector(".sch-card-main").click()`);
       await page.until(`${editor} && ${editor}.querySelector(".sch-ed-text").value === "e2e first check" && document.activeElement === ${editor}.querySelector(".sch-ed-text") && ${editor}.querySelector('[data-ui-key="sch-kind:once"]').getAttribute("aria-pressed") === "true" && ${editor}.querySelector(".sch-ed-preview").textContent.length > 0`, "the editor in the card's place");
@@ -48,6 +54,8 @@ export default [
       const paused = await tr(page, "sched.paused");
       await page.until(`${card("1")}.hasAttribute("data-paused") && ${card("1")}.querySelector(".sch-badge") && ${card("1")}.querySelector(".sch-badge").textContent === ${JSON.stringify(paused)}`, "the paused badge");
       expect(typeof (await schedules(fragSrv.base))[0].paused).toBe("number");
+      // (Stage 5.0n) every schedule paused: the chip says so and counts nothing down
+      await page.until(`document.getElementById("sched-chip-count").hidden && document.getElementById("sched-chip-text").textContent === ${JSON.stringify(await tr(page, "sched.chipPaused", { count: 1 }))} && !${card("1")}.querySelector(".sch-count")`, "the chip: 1 paused");
       // New: every 2 hours from the editor (the time as data)
       await page.eval(`document.getElementById("sch-new").click()`);
       await page.until(`${editor} && !${editor}.dataset.id`, "a new card's editor at the top");

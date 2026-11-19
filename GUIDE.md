@@ -970,7 +970,10 @@ it meanwhile, the editor says so and does not save over it. Paused, a schedule s
 across restarts; resumed, a repeat goes on from its next run still to come, and a one-time message whose time passed
 goes out at once (the card says so beside Resume). An edit or a pause never sends a message twice nor in its old words,
 even right when it was due. Only people pause and edit (PiP and agents can add, list and cancel). Running now shows a
-paused one as paused. Deleting the session ends them; a fork starts with none. A Stop also withdraws one that is queued. A repeat whose last message still waits in
+paused one as paused. The header's clock chip counts down to the next one that is not paused ("2 scheduled · 12:04",
+minutes and seconds under an hour, then hours and minutes; on a phone the countdown only), as do the cards, by the
+server's clock (a device whose clock is off still counts right); with every schedule paused it says "2 paused".
+Deleting the session ends them; a fork starts with none. A Stop also withdraws one that is queued. A repeat whose last message still waits in
 the queue skips its turn instead of queueing another (one chat line counts the skips in a row; the list and Running now
 show how many it skipped). A repeat every so many minutes may run only inside a time window: `every 30m between 9:00
 and 17:00 on weekdays` (`on weekends`, `on mon,wed`; the end is not in it; `22:00 and 2:00` runs over midnight; not on a

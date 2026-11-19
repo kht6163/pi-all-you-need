@@ -2530,6 +2530,10 @@
     "sched.mark": "予約", // SHORT
     "sched.chip": "予約 {count}", // SHORT
     "sched.chipTitle": "予約メッセージが {count} 件待っています。クリックで表示・取り消し。",
+    "sched.chipPaused": "一時停止 {count}", // SHORT
+    "sched.cd.hours": "{h}時間{m}分", // SHORT
+    "sched.cd.days": "{d}日{h}時間", // SHORT
+    "sched.countTitle": "送信までの残り時間",
     "sched.title": "予約メッセージ — {title}",
     "sched.lead": "指定した時刻に、このセッションの次のメッセージとして送ります (エージェントの作業中はキューに入ります)。ブラウザを閉じていても、サーバーが再起動しても送ります。",
     "sched.help": "時刻を先に英語で書きます: in 30m, 7:00, 7pm, tomorrow 9:00, fri 17:30, または every 2h, every day 8:00, every weekday 8:00, every mon,thu 9:00, every 30m between 9:00 and 17:00 on weekdays。時刻はあなたのタイムゾーンです。",

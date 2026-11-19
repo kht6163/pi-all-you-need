@@ -4,7 +4,9 @@
 .sched-chip{ display:inline-flex; align-items:center; gap:4px; flex:none; cursor:pointer; }
 .sched-chip .i{ width:12px; height:12px; flex:none; }
 .sched-chip:hover, .sched-chip:focus-visible{ color:var(--fg); }
-@media (max-width: 599px){ .sched-chip-text{ display:none; } .sched-chip{ padding:4px 6px; } }
+.sched-chip-count{ font:500 12px/1 var(--font-mono); font-variant-numeric:tabular-nums; }
+.sched-chip-text + .sched-chip-count:not([hidden])::before{ content:"\00B7"; margin-right:4px; font-family:var(--font-sans); color:var(--fg-subtle); }
+@media (max-width: 599px){ .sched-chip-text{ display:none; } .sched-chip{ padding:4px 6px; } .sched-chip-text + .sched-chip-count:not([hidden])::before{ content:none; } } /* Stage 5.0n: a phone, the countdown only */
 .sched-mark{ display:inline-flex; align-items:center; gap:4px; align-self:flex-end; font-size:12px; color:var(--fg-muted); }
 .sched-mark .i{ width:12px; height:12px; }
 
@@ -35,7 +37,7 @@
 .sch-card-main:hover{ background:var(--surface-2); }
 .sch-when-line{ display:flex; flex-wrap:wrap; align-items:center; gap:4px var(--s-2); min-width:0; }
 .sch-when{ font-size:12px; color:var(--fg-muted); overflow-wrap:anywhere; min-width:0; }
-.sch-count{ font:500 12px/1.4 var(--font-mono); color:var(--accent); white-space:nowrap; }
+.sch-count{ font:500 12px/1.4 var(--font-mono); font-variant-numeric:tabular-nums; color:var(--accent); white-space:nowrap; }
 .sch-badge{ padding:0 6px; border:1px solid var(--warning); border-radius:var(--r-full); color:var(--warning); font-size:11px; line-height:18px; white-space:nowrap; }
 .sch-skipped{ font-size:12px; color:var(--warning); overflow-wrap:anywhere; } /* Stage 4.9m: turns a repeat skipped */
 .sch-text{ font-size:14px; white-space:pre-wrap; overflow-wrap:anywhere; max-height:6em; overflow:hidden; }

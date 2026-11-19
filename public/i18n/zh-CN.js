@@ -2531,6 +2531,10 @@
     "sched.mark": "定时", // SHORT
     "sched.chip": "定时 {count}", // SHORT
     "sched.chipTitle": "有 {count} 条定时消息在等待。点击查看或取消。",
+    "sched.chipPaused": "已暂停 {count}", // SHORT
+    "sched.cd.hours": "{h}小时{m}分", // SHORT
+    "sched.cd.days": "{d}天{h}小时", // SHORT
+    "sched.countTitle": "距发送还剩",
     "sched.title": "定时消息 — {title}",
     "sched.lead": "到时间后，消息会作为此会话的下一条消息发送（代理工作时进入队列）。即使关闭浏览器或服务器重启也会发送。",
     "sched.help": "先用英文写时间：in 30m, 7:00, 7pm, tomorrow 9:00, fri 17:30，或 every 2h, every day 8:00, every weekday 8:00, every mon,thu 9:00, every 30m between 9:00 and 17:00 on weekdays。时间按你的时区计算。",

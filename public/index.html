@@ -180,8 +180,8 @@
       <button id="instr-chip" class="pill instr-chip" type="button" data-i18n="pill.instructions" data-i18n-title="ctx.instructionsEdit" hidden></button>
       <!-- the session's "done when" goal (Stage 2.5j): its command and checks; opens the goal editor (#ctx-dialog) -->
       <button id="goal-chip" class="pill goal-chip" type="button" aria-haspopup="dialog" hidden><svg class="i"><use href="#i-target"/></svg><span id="goal-chip-text" class="goal-chip-text"></span></button>
-      <!-- the session's scheduled messages (Stage 2.5k): how many wait; opens their sheet (Stage 5.0m, app.d/schedules.js) -->
-      <button id="sched-chip" class="pill sched-chip" type="button" aria-haspopup="dialog" hidden><svg class="i"><use href="#i-clock"/></svg><span id="sched-chip-text" class="sched-chip-text"></span></button>
+      <!-- the session's scheduled messages (Stage 2.5k): how many wait and (Stage 5.0n) how long until the next; opens their sheet (Stage 5.0m, app.d/schedules.js) -->
+      <button id="sched-chip" class="pill sched-chip" type="button" aria-haspopup="dialog" hidden><svg class="i"><use href="#i-clock"/></svg><span id="sched-chip-text" class="sched-chip-text"></span><span id="sched-chip-count" class="sched-chip-count" hidden></span></button>
       <!-- the usage meter is a button: a click opens what fills the context (app.d/context-panel.js, Stage 3.9i) -->
       <button id="meter" class="meter" type="button" aria-haspopup="dialog" aria-expanded="false" hidden><span id="meter-tokens" class="meter-tokens hide-mobile"></span><span id="meter-ctx" class="meter-ctx"><span class="meter-bar" aria-hidden="true"><span id="meter-fill" class="meter-fill"></span></span><span id="meter-pct" class="meter-pct"></span></span></button>
       <!-- the open session's Changes (Stage 2.5a): its count of changed files as a badge; opens #changes -->

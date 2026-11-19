@@ -17,6 +17,7 @@
   /** Longest text (src/schedules.ts MAX_SCHEDULE_TEXT) and the editor's rows. */
   const SCHED_TEXT_MAX = 4000;
   const pad = (n) => String(n).padStart(2, "0");
+  const t = (key, params) => (root.PiaynI18n ? root.PiaynI18n.t(key, params) : key);
   /** A moment as this browser's date and time ("YYYY-MM-DD", "HH:MM"). */
   function localParts(at) {
     const d = new Date(at);
@@ -110,7 +111,28 @@
     const d = new Date(now);
     return new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1, 9, 0).getTime();
   }
+  /**
+   * (Stage 5.0n; after pi-pocket (MIT) d92fc3da) How long until a moment, for the header chip and the cards: under an hour
+   * "12:04" (minutes:seconds), under a day sched.cd.hours {h, m} ("2h 15m"), else sched.cd.days {d, h}; "0:00" when due.
+   */
+  function schedCountdown(ms) {
+    const s = Math.max(0, Math.ceil(Number(ms) / 1000) || 0);
+    if (s < 3600) return `${Math.floor(s / 60)}:${pad(s % 60)}`;
+    const m = Math.floor(s / 60);
+    if (m < 1440) return t("sched.cd.hours", { h: Math.floor(m / 60), m: m % 60 });
+    return t("sched.cd.days", { d: Math.floor(m / 1440), h: Math.floor((m % 1440) / 60) });
+  }
+  /** The soonest time of the schedules that are not paused (the chip counts down to it); null when all are paused (or none). */
+  function schedSoonest(list) {
+    let best = null;
+    for (const s of Array.isArray(list) ? list : []) {
+      const n = Number(s && s.next);
+      if (!s || Number(s.paused) > 0 || !Number.isFinite(n)) continue;
+      if (best === null || n < best) best = n;
+    }
+    return best;
+  }
   /** A quick chip's moment as a draft's date and time. */
   const schedQuickParts = (which, now) => localParts(schedQuick(which, now));
-  Object.assign(api, { SCHED_UNITS, SCHED_TEXT_MAX, schedDraft, schedDraftTime, schedTimeKey, schedPreview, schedQuick, schedQuickParts });
+  Object.assign(api, { SCHED_UNITS, SCHED_TEXT_MAX, schedDraft, schedDraftTime, schedTimeKey, schedPreview, schedQuick, schedQuickParts, schedCountdown, schedSoonest });
 })(typeof window !== "undefined" ? window : globalThis);

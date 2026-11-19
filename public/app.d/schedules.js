@@ -12,28 +12,53 @@
 // browser's zone) is sent only when it changed. A phone gets the sheet at the bottom, full width.
 const SCHED_MAX = 4100; // schedules.ts MAX_SCHEDULE_TEXT, plus the time in front (quick add)
 const browserZone = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || undefined; } catch { return undefined; } };
-const { schedDraft, schedDraftTime, schedTimeKey, schedPreview, schedQuickParts, SCHED_TEXT_MAX } = window.PiaynLib;
+const { schedDraft, schedDraftTime, schedTimeKey, schedPreview, schedQuickParts, schedCountdown, schedSoonest, SCHED_TEXT_MAX } = window.PiaynLib;
 /** The open sheet: {sid, items, opener, edit: {id ("" for a new one), base, draft, key0, node, busy, del, msg, state, cur} | null, msg}. */
 let sch = null;
-/** The server's clock minus this browser's (Stage 5.0n sets it from the lists' `now`; 0 until then). */
+/** The server's clock minus this browser's (Stage 5.0n, noteServerClock: from the lists' `now`; 0 until then). */
 let schClockOffset = 0;
 const serverNow = () => Date.now() + schClockOffset;
 
+/**
+ * (Stage 5.0n; after pi-pocket (MIT) d92fc3da, 1c008285, a53da81e) The server's clock: the session list's and the
+ * `sessions` events' `now` (app.js refreshSessions / onActivity) against this browser's, so a countdown is right on a
+ * device whose clock is off.
+ */
+function noteServerClock(at) { if (typeof at === "number" && Number.isFinite(at) && at > 0) schClockOffset = at - Date.now(); }
+/** The open session's schedules the chip counts down for; the one timer (a second) while something counts down and the tab shows. */
+let schChipList = [], schTimer = 0;
 /** The schedule chip for the open session's state; an open sheet of this session follows the state. */
 function syncSchedules(state) {
   const n = current ? scheduleCount(state) : 0, chip = $("sched-chip");
+  schChipList = n ? state.schedules : [];
   chip.hidden = !n;
   if (n) {
-    const txt = t("sched.chip", { count: n });
+    // (Stage 5.0n) "3 scheduled · 12:04" to the soonest one not paused; all paused: "3 paused" (a phone: the countdown only)
+    const txt = t(schedSoonest(schChipList) === null ? "sched.chipPaused" : "sched.chip", { count: n });
     if ($("sched-chip-text").textContent !== txt) $("sched-chip-text").textContent = txt;
     chip.title = t("sched.chipTitle", { count: n });
     chip.setAttribute("aria-label", chip.title);
   }
   if (sch && sch.sid === current) { sch.items = (state && state.schedules) || []; schRender(); }
+  schTick();
 }
 App.on("state", syncSchedules, 150);
 App.on("sessionOpen", () => { $("sched-chip").hidden = true; }, 190);
 App.on("sessionClose", () => { $("sched-chip").hidden = true; }, 150);
+/** The countdowns now (the chip's, the open sheet's cards'), and the timer on or off. */
+function schTick() {
+  const now = serverNow();
+  // a hidden chip (no session, another one opening) counts nothing down: the timer stops with it
+  const soon = $("sched-chip").hidden ? null : schedSoonest(schChipList), cd = $("sched-chip-count");
+  cd.hidden = soon === null;
+  if (soon !== null) { const v = schedCountdown(soon - now); if (cd.textContent !== v) cd.textContent = v; }
+  const cards = sch ? [...$("sch-list").querySelectorAll(".sch-count[data-next]")] : [];
+  for (const c of cards) { const v = schedCountdown(Number(c.dataset.next) - now); if (c.textContent !== v) c.textContent = v; }
+  const want = (soon !== null || cards.length > 0) && !document.hidden;
+  if (want && !schTimer) schTimer = setInterval(schTick, 1000);
+  else if (!want && schTimer) { clearInterval(schTimer); schTimer = 0; }
+}
+document.addEventListener("visibilitychange", () => schTick());
 /** A route's answer {schedules?}: the open session's state and an open sheet take it until the stream's state brings it. */
 function takeSchedules(sid, list) {
   const items = Array.isArray(list) ? list : [];
@@ -164,6 +189,7 @@ function closeSchedules(refocus) {
   backStack.close("schedules");
   $("sched-sheet").hidden = true;
   $("sch-list").replaceChildren();
+  schTick();
   $("app").inert = false;
   syncInert();
   if (refocus && opener && opener.isConnected && !opener.closest("[inert]") && opener.getClientRects().length) opener.focus();
@@ -209,6 +235,7 @@ function schRender() {
   const keep = document.activeElement && list.contains(document.activeElement) ? document.activeElement : null;
   list.replaceChildren(...out);
   if (keep && keep.isConnected) keep.focus();
+  schTick();
 }
 /** One card: when (and how it repeats), skipped, Paused, the message; Pause / Resume beside it. */
 function schCard(s, sig) {
@@ -224,6 +251,7 @@ function schCard(s, sig) {
   const top = el("span", "sch-when-line");
   top.append(el("span", "sch-when", w.repeat ? t("sched.whenRepeat", { repeat: t(w.repeat.key, w.repeat.params), next: w.next }) : t("sched.whenOnce", { next: w.next })));
   if (s.paused) top.append(el("span", "sch-badge", t("sched.paused")));
+  else { const c = el("span", "sch-count", schedCountdown(Number(s.next) - serverNow())); c.dataset.next = String(Number(s.next) || 0); c.title = t("sched.countTitle"); top.append(c); } // (Stage 5.0n)
   main.append(top);
   // (D268, plan #11) a paused one-time message whose time passed goes out as soon as it is resumed: said beside Resume
   const late = s.paused && !s.every && Number(s.next) <= serverNow();

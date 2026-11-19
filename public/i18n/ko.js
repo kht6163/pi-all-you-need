@@ -2554,6 +2554,10 @@
     "sched.mark": "예약됨", // SHORT
     "sched.chip": "예약 {count}", // SHORT
     "sched.chipTitle": "예약 메시지 {count}개가 기다리고 있어요. 눌러서 보거나 취소하세요.",
+    "sched.chipPaused": "멈춤 {count}", // SHORT
+    "sched.cd.hours": "{h}시간 {m}분", // SHORT
+    "sched.cd.days": "{d}일 {h}시간", // SHORT
+    "sched.countTitle": "보낼 때까지 남은 시간",
     "sched.title": "예약 메시지 — {title}",
     "sched.lead": "정한 시각에 이 세션의 다음 메시지로 보내요(에이전트가 작업 중이면 대기열에 넣어요). 브라우저를 닫아도, 서버가 다시 시작돼도 보내요.",
     "sched.help": "시각을 먼저 영어로 쓰세요: in 30m, 7:00, 7pm, tomorrow 9:00, fri 17:30, 또는 every 2h, every day 8:00, every weekday 8:00, every mon,thu 9:00, every 30m between 9:00 and 17:00 on weekdays. 시각은 내 시간대 기준이에요.",

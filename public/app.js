@@ -918,6 +918,7 @@ async function refreshSessions() {
   const lp = api("/api/sessions");
   if (!sessionsLoaded) sessionsLoading = lp; // targetReady waits for it
   const listed = await lp;
+  noteServerClock(listed && listed.now); // (Stage 5.0n: the server's clock, app.d/schedules.js)
   if (ask > listOrder.taken) { // (else a newer refresh's list was taken already: it stays)
     listOrder.taken = ask;
     sessionList = unforgotten(listed.sessions, mark); sessionsLoaded = true;
@@ -1032,6 +1033,7 @@ function syncTab() {
 /** A `sessions` event: rows patched; a working session no list holds brings the list again (once per id). */
 function onActivity(ev) {
   lastActivity = ev; listOrder.events++;
+  noteServerClock(ev && ev.now); // (Stage 5.0n)
   const r = applyActivity(knownSessions(), ev);
   if (since === null && ev && typeof ev.now === "number") since = seenSince(store(), ev.now);
   const fresh = r.unknown.filter((id) => !unknownBusy.has(id));

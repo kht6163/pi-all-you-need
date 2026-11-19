@@ -123,6 +123,12 @@ describe("scheduled messages in the page", () => {
     expect(fnBody(app, "schRender")).toContain("e.id === String(s.id)) { out.push(e.node); continue; }");
     expect(fnBody(app, "schEditorSync")).toContain('e.state === "changed" ? t("sched.ed.changed")');
     expect(fnBody(app, "schDelete")).toContain("if (!e.del) { e.del = true;");
+    // (Stage 5.0n) the server's clock from the session list and the sessions events; one timer, only while something counts down and the tab shows
+    expect(fnBody(app, "refreshSessions")).toContain("noteServerClock(listed && listed.now);");
+    expect(fnBody(app, "onActivity")).toContain("noteServerClock(ev && ev.now);");
+    expect(fnBody(app, "schTick")).toContain("&& !document.hidden");
+    expect(fnBody(app, "syncSchedules")).toContain('"sched.chipPaused" : "sched.chip"');
+    expect(html).toContain('<span id="sched-chip-count" class="sched-chip-count" hidden></span>');
     // a scheduled message's bubble has the mark
     expect(fnBody(app, "fillUser")).toContain('if (item.scheduled) { const mk = el("div", "sched-mark");');
     // the chip is hidden when a session is left or another opened
@@ -171,6 +177,10 @@ describe("lib.d/schedules.js (Stage 5.0m): the editor's draft and its time", () 
     expect([UI.schedQuick("in30m", now), UI.schedQuick("in2h", now), UI.schedQuick("tomorrow9", now)]).toEqual([now + 30 * 60_000, now + 120 * 60_000, local(2026, 10, 5, 9, 0)]);
     expect(UI.schedQuickParts("tomorrow9", now)).toEqual({ date: "2026-10-05", time: "09:00" });
     expect(UI.runningTimes({ next: now + 60_000, paused: now }, now, now + 3_600_000, 3)).toEqual({ times: [], more: false });
+    // (Stage 5.0n) the countdown: minutes:seconds under an hour, then hours and minutes, then days and hours
+    expect(withLocale("en", () => [UI.schedCountdown(-5), UI.schedCountdown(724_000), UI.schedCountdown(3_599_000), UI.schedCountdown(2 * 3_600_000 + 15 * 60_000), UI.schedCountdown(3 * 86_400_000 + 4 * 3_600_000)]))
+      .toEqual(["0:00", "12:04", "59:59", "2h 15m", "3d 4h"]);
+    expect([UI.schedSoonest([{ next: 5 }, { next: 3, paused: 1 }, { next: 4 }]), UI.schedSoonest([{ next: 3, paused: 1 }]), UI.schedSoonest(null)]).toEqual([4, null, null]);
     expect(UI.runningView({ sessions: [{ id: "1" }], schedules: [{ sid: "1", id: "2", next: 5, paused: 9 }] }).schedules[0].paused).toBe(9);
   });
 });

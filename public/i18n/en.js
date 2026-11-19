@@ -2532,6 +2532,10 @@
     "sched.mark": "Scheduled", // SHORT
     "sched.chip": "{count} scheduled", // SHORT
     "sched.chipTitle": "{count, plural, one {# scheduled message waits} other {# scheduled messages wait}}. Click to see or cancel them.",
+    "sched.chipPaused": "{count} paused", // SHORT
+    "sched.cd.hours": "{h}h {m}m", // SHORT
+    "sched.cd.days": "{d}d {h}h", // SHORT
+    "sched.countTitle": "Until it goes out",
     "sched.title": "Scheduled messages — {title}",
     "sched.lead": "At its time, the message goes to this session as your next message (queued while the agent works), also with the browser closed and after a server restart.",
     "sched.help": "Say when first: in 30m, 7:00, 7pm, tomorrow 9:00, fri 17:30, or every 2h, every day 8:00, every weekday 8:00, every mon,thu 9:00, every 30m between 9:00 and 17:00 on weekdays. Times are in your time zone.",
