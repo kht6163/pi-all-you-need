@@ -9,6 +9,7 @@ import { beforeAll, describe, expect, test } from "bun:test";
 import { loadSystem, type DesignSystem } from "../src/design/system.ts";
 import { I18N_LOCALES } from "../src/static.ts";
 import { appSource, cssSource, fnBody, loadLib, publicSource, uiSources, withLocale } from "./helpers/source.ts";
+import { fakeDoc } from "./helpers/fakedom.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -225,6 +226,30 @@ describe("the fragment (app.d/design-system.js) and its wiring", () => {
     // shown only while the view may edit and no edit is on
     expect(view).toContain("if (ed || !dssCanEdit()) m.sysResync = null;");
     expect(fnBody(frag, "dssClick")).toContain('if (act === "dss-resync") { if (dssCanEdit() && !ed) dssResyncRun(); return; }');
+  });
+
+  test("(Stage 5.0o) a resync that read nothing, or no token, says so in one line instead of listing every token as not in the code", () => {
+    // the panel run with a fake DOM: el / t / dsnBtn as the app's, PiaynLib the real lib
+    const run = (r: any) => {
+      const mk = (tag: string, cls?: string, text?: string) => { const n: any = fakeDoc.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; };
+      const code = `${fnBody(frag, "dssResync")}\n}\n${fnBody(frag, "dssResyncActs")}\n}\nreturn dssResync(r);`;
+      const env = { el: mk, t: (k: string) => k, dsnBtn: (cls: string, _i: string, text: string) => mk("button", cls, text), PiaynLib: UI };
+      const box = new Function("env", "r", `with (env) { ${code} }`)(env, r);
+      const all: any[] = [];
+      const walk = (n: any) => { for (const c of n.children ?? []) { all.push(c); walk(c); } };
+      walk(box);
+      return { lists: all.filter((n) => /dss-rs-list/.test(n.className)).length, none: all.filter((n) => n.className === "dss-rs-none").map((n) => n.textContent), sum: all.some((n) => n.className === "dss-rs-sum") };
+    };
+    const missing = Array.from({ length: 30 }, (_, i) => `--color-${i}`);
+    const plan = (scanned: number) => ({ scanned, added: [], differ: [], missing, notAdded: [], modes: [], ops: [], edits: [], more: 0 });
+    expect(run({ plan: plan(0), read: { files: 0, figs: [] } })).toEqual({ lists: 0, none: ["design.sys.resync.none"], sum: false });
+    expect(run({ plan: plan(0), read: { files: 3, figs: [] } })).toEqual({ lists: 0, none: ["design.sys.resync.noTokens"], sum: false });
+    expect(run({ plan: plan(4), read: { files: 3, figs: [] } })).toEqual({ lists: 1, none: [], sum: true });
+    // a Figma file read counts as read; one that failed does not
+    expect([UI.designResyncEmpty({ files: 0, figs: [{ path: "a.fig", line: "a.fig: 3 tokens" }] }, { scanned: 3 }), UI.designResyncEmpty({ files: 0, figs: [{ path: "a.fig", error: "x" }] }, { scanned: 0 }), UI.designResyncEmpty(null, null)])
+      .toEqual([null, "none", "none"]);
+    // the plan keeps the scan's count
+    expect(fnBody(frag, "dssPlanOf")).toContain("{ scanned: p.scanned }");
   });
 
   test("design.js: the picker's first row, the view in the board's place, the memory, /design-open system, the list read with the system", () => {

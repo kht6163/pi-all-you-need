@@ -872,6 +872,8 @@
     "design.sys.resync.close": "閉じる",
     "design.sys.resync.saved": "{count, plural, other {.pi/design/ にトークン # 個を追加しました。}}",
     "design.sys.resync.failed": "再同期できませんでした: {error}",
+    "design.sys.resync.none": "このセッションのフォルダーでスタイルファイル (.css、.scss、.less、.html・.vue・.svelte の style ブロック) と読み取れる Figma ファイルが見つからなかったため、比較していません。セッションがスタイルのあるプロジェクトのフォルダーで作業しているか確認してください。",
+    "design.sys.resync.noTokens": "読み取ったファイルにトークン (カスタムプロパティやテーマの値) がないため、比較していません。システムはそのままです。",
     "design.sys.edit.add": "トークンを追加",
     "design.sys.edit.addTitle": "新しいトークン",
     "design.sys.edit.group": "グループ",

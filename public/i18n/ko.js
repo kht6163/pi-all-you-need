@@ -895,6 +895,8 @@
     "design.sys.resync.close": "닫기",
     "design.sys.resync.saved": "{count, plural, other {.pi/design/에 토큰 #개를 더했습니다.}}",
     "design.sys.resync.failed": "다시 맞추지 못했습니다: {error}",
+    "design.sys.resync.none": "이 세션 폴더에서 스타일 파일(.css, .scss, .less, .html·.vue·.svelte의 style 블록)과 읽을 수 있는 Figma 파일을 찾지 못해 비교하지 않았습니다. 세션이 스타일이 있는 프로젝트 폴더에서 작업하는지 확인하세요.",
+    "design.sys.resync.noTokens": "읽은 파일에 토큰(사용자 정의 속성이나 테마 값)이 없어 비교하지 않았습니다. 시스템은 그대로입니다.",
     "design.sys.edit.add": "토큰 추가",
     "design.sys.edit.addTitle": "새 토큰",
     "design.sys.edit.group": "그룹",

@@ -873,6 +873,8 @@
     "design.sys.resync.close": "Close",
     "design.sys.resync.saved": "{count, plural, one {Added # token to .pi/design/.} other {Added # tokens to .pi/design/.}}",
     "design.sys.resync.failed": "Could not resync: {error}",
+    "design.sys.resync.none": "The resync found no style file (.css, .scss, .less, or a style block of .html, .vue, .svelte) and no Figma file it could read in this session's folder, so it compared nothing. Check that the session works in the project's folder, where its styles are.",
+    "design.sys.resync.noTokens": "The files it read define no tokens (no custom properties or theme values), so it compared nothing; the system is kept as it is.",
     "design.sys.edit.add": "Add token",
     "design.sys.edit.addTitle": "New token",
     "design.sys.edit.group": "Group",

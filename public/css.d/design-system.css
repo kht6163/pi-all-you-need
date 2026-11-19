@@ -134,5 +134,6 @@
 .dss-rs{ display:flex; flex-direction:column; gap:var(--s-2); min-width:0; padding:var(--s-3); border:1px solid var(--dss-line); border-radius:var(--r-md); background:var(--dss-card); }
 .dss-rs p{ margin:0; overflow-wrap:anywhere; }
 .dss-rs-sum{ font-weight:600; }
+.dss-rs-none{ font-weight:600; overflow-wrap:anywhere; } /* Stage 5.0o: nothing was compared */
 .dss-rs-h{ margin:var(--s-1) 0 0; font-size:12px; color:var(--dss-muted); }
 .dss-rs-list{ margin:0; padding-left:18px; font:12px/1.5 var(--font-mono); overflow-wrap:anywhere; max-height:30vh; overflow:auto; }

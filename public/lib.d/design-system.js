@@ -806,7 +806,21 @@
     return dropped;
   }
 
+  /**
+   * (Stage 5.0o; 4.9h's remainder, D250) A resync that compared nothing, as the panel says it instead of its lists: "none"
+   * (no style file and no Figma file it could read in the session's folder: every system token would show as "not in
+   * the code"), "noTokens" (files read, but no token found in them), else null. `read` {files, figs: [{line?}]}, `plan`
+   * {scanned}, as POST …/design/system/resync answers.
+   */
+  function designResyncEmpty(read, plan) {
+    const files = read ? Number(read.files) || 0 : 0;
+    const figs = read && Array.isArray(read.figs) ? read.figs.filter((f) => f && typeof f.line === "string").length : 0;
+    if (!files && !figs) return "none";
+    return plan && plan.scanned === 0 ? "noTokens" : null;
+  }
+
   Object.assign(api, {
+    designResyncEmpty,
     DESIGN_SYSTEM_ROW, DESIGN_SYSTEM_SECTIONS, DESIGN_SYSTEM_PAINT, designSystemGroups, designSystemModes, designSystemMode, designResolve, designTokenValue,
     designCssValueOk, designBarWidth, designSystemSheet, designContrastBadge, designIssueText, designSystemOption,
     DESIGN_EDIT_WEIGHTS, designEditKey, designEditSplit, designEditText, designEditValue, designEditCss, designEditEffective, designEditValueOf, designEditPut,

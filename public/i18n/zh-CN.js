@@ -873,6 +873,8 @@
     "design.sys.resync.close": "关闭",
     "design.sys.resync.saved": "{count, plural, other {已向 .pi/design/ 添加 # 个令牌。}}",
     "design.sys.resync.failed": "无法重新同步:{error}",
+    "design.sys.resync.none": "在此会话的文件夹中没有找到样式文件（.css、.scss、.less，以及 .html、.vue、.svelte 中的 style 块），也没有可读取的 Figma 文件，因此没有进行比较。请确认会话在包含样式的项目文件夹中工作。",
+    "design.sys.resync.noTokens": "读取的文件中没有定义令牌（自定义属性或主题值），因此没有进行比较；系统保持不变。",
     "design.sys.edit.add": "添加令牌",
     "design.sys.edit.addTitle": "新令牌",
     "design.sys.edit.group": "分组",

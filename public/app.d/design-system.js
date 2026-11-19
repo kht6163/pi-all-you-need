@@ -207,11 +207,15 @@ function dssResync(r) {
   if (r.error) box.append(el("p", "dse-add-err", r.error));
   const p = r.plan;
   if (p) {
-    const add = p.added.length + (p.more || 0);
-    box.append(el("p", "dss-rs-sum", t("design.sys.resync.summary", { add, differ: p.differ.length, missing: p.missing.length })));
+    // (Stage 5.0o) nothing read, or no token in what was read: nothing was compared, so one line instead of the counts
+    // and the lists (which would list every system token as "not in the code"); what was read and the Figma files' lines stay
+    const empty = PiaynLib.designResyncEmpty(r.read, p);
+    if (empty) box.append(el("p", "dss-rs-none", t(empty === "none" ? "design.sys.resync.none" : "design.sys.resync.noTokens")));
+    else box.append(el("p", "dss-rs-sum", t("design.sys.resync.summary", { add: p.added.length + (p.more || 0), differ: p.differ.length, missing: p.missing.length })));
     const figs = r.read && Array.isArray(r.read.figs) ? r.read.figs : [];
     box.append(el("p", "dsn-hint", t("design.sys.resync.read", { files: r.read ? Number(r.read.files) || 0 : 0, figs: figs.filter((f) => f && f.line).length })));
     for (const f of figs) if (f && typeof f.path === "string") box.append(el("p", "dsn-hint dss-rs-fig", typeof f.line === "string" ? f.line : t("design.sys.resync.figError", { path: f.path, error: String(f.error || "") })));
+    if (empty) { box.append(dssResyncActs(r, null)); return box; }
     const list = (title, items, cls) => {
       if (!items.length) return;
       const ul = el("ul", `dss-rs-list ${cls}`);
@@ -227,13 +231,17 @@ function dssResync(r) {
     if (p.more) box.append(el("p", "dsn-hint", t("design.sys.resync.more", { count: p.more })));
     box.append(el("p", "dsn-hint", t("design.sys.resync.note")));
   }
+  box.append(dssResyncActs(r, p));
+  return box;
+}
+/** The resync panel's buttons: Add (a plan with a batch), Close. */
+function dssResyncActs(r, p) {
   const acts = el("div", "dse-acts");
   if (p && p.ops.length) { const b = dsnBtn("btn btn-sm btn-primary dss-resync-add", "plus", t("design.sys.resync.add", { count: p.ops.length }), "dss-resync-add"); b.disabled = !!r.saving; acts.append(b); }
   const close = dsnBtn("btn btn-sm btn-ghost dss-resync-close", "", t("design.sys.resync.close"), "dss-resync-close");
   close.disabled = !!r.saving;
   acts.append(close);
-  box.append(acts);
-  return box;
+  return acts;
 }
 /** A plan as the panel keeps it (shapes checked: lists of strings and objects), or null. */
 function dssPlanOf(j) {
@@ -249,6 +257,8 @@ function dssPlanOf(j) {
     modes: arr(p.modes).filter((x) => typeof x === "string"),
     ops: arr(p.ops).filter((o) => o && typeof o === "object"), edits: arr(p.edits).filter((e) => e && typeof e === "object"),
     more: Number.isSafeInteger(p.more) && p.more > 0 ? p.more : 0,
+    // (Stage 5.0o) the tokens the scan found (0: nothing to compare with)
+    ...(Number.isSafeInteger(p.scanned) && p.scanned >= 0 ? { scanned: p.scanned } : {}),
   };
 }
 /** Resync: the plan from the server (the panel says it is reading meanwhile); a folder without a system shows the way to one. */
