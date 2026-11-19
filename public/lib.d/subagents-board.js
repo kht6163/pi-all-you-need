@@ -37,12 +37,24 @@
           error: a.state === "failed" ? str(a.error) : "", dismissed: a.state === "failed" && a.dismissed === true, ...(now ? { now } : {}),
           // (Stage 4.9j, D254) its waiting messages; a working one's last activity and stalled mark
           queued: num(a.queued), ...(a.state === "working" && num(a.lastAt) ? { lastAt: num(a.lastAt) } : {}), stalled: a.state === "working" && a.stalled === true,
+          // (Stage 5.0k, D267) the model it runs on now, when the server knows it
+          ...(boardModel(a.model) ? { model: boardModel(a.model) } : {}),
         });
       }
       const o = s.older || {};
       sessions.push({ id: String(s.id), title: str(s.title), archived: s.archived === true, agents, older: { done: num(o.done), stopped: num(o.stopped), failed: num(o.failed) } });
     }
     return { sessions, now: num(data && data.now) };
+  }
+  /** (Stage 5.0k) A subagent's model as the server sent it: {provider, modelId, thinking ("" for none), other}, or null. */
+  function boardModel(m) {
+    if (!m || typeof m !== "object" || typeof m.provider !== "string" || !m.provider || typeof m.modelId !== "string" || !m.modelId) return null;
+    return { provider: m.provider, modelId: m.modelId, thinking: typeof m.thinking === "string" && m.thinking !== "off" ? m.thinking : "", other: m.other === true };
+  }
+  /** Its model in a few words: "modelId" (", thinking"), the short name a tile shows; the card shows provider/modelId. */
+  function boardModelText(m, full) {
+    if (!m) return "";
+    return `${full ? `${m.provider}/` : ""}${m.modelId}${m.thinking ? ` · ${m.thinking}` : ""}`;
   }
   /** Whether a subagent needs you: it failed and nobody dismissed it (piayn has no approvals, D152). */
   function boardNeeds(a) { return !!a && a.state === "failed" && !a.dismissed; }
@@ -58,7 +70,7 @@
     if (filter && filter !== "all" && a.state !== filter) return false;
     const q = String(query || "").trim().toLowerCase();
     if (!q) return true;
-    return `${a.name}\n${a.asked}\n${boardNowText(a)}\n${a.error}`.toLowerCase().includes(q);
+    return `${a.name}\n${a.asked}\n${boardNowText(a)}\n${a.error}\n${a.model ? `${a.model.provider}/${a.model.modelId}` : ""}`.toLowerCase().includes(q);
   }
   const lastAt = (a) => Math.max(a.answeredAt || 0, a.askedAt || 0);
   /**
@@ -137,5 +149,5 @@
     const n = Number(saved);
     return Number.isSafeInteger(n) && n >= 1 && n <= 10080 && !STALL_CHOICES.includes(n) ? [...STALL_CHOICES, n].sort((a, b) => a - b) : STALL_CHOICES.slice();
   }
-  Object.assign(api, { STALL_CHOICES, stallChoices, BOARD_STATES, BOARD_TILES, BOARD_TILES_PHONE, boardView, boardNeeds, boardNowText, boardMatches, boardRows, boardCounts, boardNeedsList, boardTiles, boardGrid, boardMove, boardBar, boardShortcut });
+  Object.assign(api, { boardModel, boardModelText, STALL_CHOICES, stallChoices, BOARD_STATES, BOARD_TILES, BOARD_TILES_PHONE, boardView, boardNeeds, boardNowText, boardMatches, boardRows, boardCounts, boardNeedsList, boardTiles, boardGrid, boardMove, boardBar, boardShortcut });
 })(typeof window !== "undefined" ? window : globalThis);

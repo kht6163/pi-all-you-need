@@ -3365,6 +3365,9 @@
     "sb.running": "Running",
     "sb.ended": "Ended",
     "sb.asked": "Asked",
+    // Stage 5.0k: the model it runs on now
+    "sb.model": "Model",
+    "sb.modelOther": "Not its parent's model",
     "sb.now": "Now",
     "sb.error": "Error",
     "sb.openOne": "Open",

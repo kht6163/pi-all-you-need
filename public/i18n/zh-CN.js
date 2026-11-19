@@ -3363,6 +3363,9 @@
     "sb.running": "运行时间",
     "sb.ended": "结束",
     "sb.asked": "任务",
+    // Stage 5.0k: the model it runs on now
+    "sb.model": "模型",
+    "sb.modelOther": "与父会话不同的模型",
     "sb.now": "现在",
     "sb.error": "错误",
     "sb.openOne": "打开",

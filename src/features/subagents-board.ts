@@ -5,12 +5,14 @@
  * GET /api/subagents/board -> {sessions: [{id, title, archived, projectId, agents: [...], older: {done, stopped, failed}}],
  *   finishedCap, now}. One entry per parent session (a session that started subagents: kind "subagent" links only, not
  *   a team's members), read from its SubagentsDoc (src/subagents.ts); a child is {name, id, state, asked?, askedAt?,
- *   answeredAt?, error?, dismissed?, now?, queued?, lastAt?, stalled?}: state working | failed | stopped | done (a child that answered and went
+ *   answeredAt?, error?, dismissed?, now?, queued?, lastAt?, stalled?, model?}: state working | failed | stopped | done (a child that answered and went
  *   idle); deleted children are left out. `now` (a working child only): what it does this moment, from its pi.live doc
  *   — {tool, arg} for the call it runs (a nested codemode call before its script), {text} for the answer it writes (its
  *   last characters), {thinking: true} before either, {compacting: true}. Stage 4.9j (D254): `queued` its waiting
  *   messages; `lastAt` (a working child with `now` read) its transcript's last activity, `stalled` once that is
- *   data/stall.json's time ago (src/stall.ts; not while it waits for a provider's limit). Every string is display-masked (maskAll)
+ *   data/stall.json's time ago (src/stall.ts; not while it waits for a provider's limit). Stage 5.0k (D267): `model`
+ *   {provider, modelId, thinking?, other?} the model it runs on now, always (not only when it differs: the session bar's
+ *   chip keeps D111's "only when other"). Every string is display-masked (maskAll)
  *   before it is cut. Bounded: a session keeps its BOARD_FINISHED newest finished children (done, stopped, a failure
  *   someone dismissed), the older ones only counted in `older`; a failure nobody dismissed always shows. An archived
  *   parent is listed only while one of its children works. At most BOARD_SESSIONS sessions (those with work or a
@@ -60,7 +62,11 @@ export type BoardAgent = {
   /** (Stage 4.9j, D254) its queued messages (any state); a working one's last activity (its transcript's newest model
    * timestamp) and whether that is `stalledMs` ago or more (never while it waits for a provider's limit). */
   queued?: number; lastAt?: number; stalled?: true;
+  /** (Stage 5.0k, D267; after pi-pocket (MIT) a3783634) the model it runs on now and its thinking level ("off" left out),
+   * other: not its parent's; absent when unknown. Display-masked. */
+  model?: BoardModel;
 };
+export type BoardModel = { provider: string; modelId: string; thinking?: string; other?: true };
 export type BoardSession = {
   id: string; title: string; archived: boolean; projectId: string; agents: BoardAgent[];
   older: { done: number; stopped: number; failed: number };
@@ -79,8 +85,32 @@ const lastAt = (a: BoardAgent) => Math.max(a.answeredAt ?? 0, a.askedAt ?? 0);
  * parent's meta and SubagentsDoc, each child's meta, and the pi.live doc (with a page of entries) of at most BOARD_NOW
  * working children.
  */
-export async function subagentsBoard(agent: Pick<Agent, "harness" | "projectOf">, parents: Iterable<string>, busy: (id: string) => boolean, now: () => number = Date.now, stalledMs: number = STALLED_MINUTES * 60_000): Promise<Board> {
+export async function subagentsBoard(agent: Pick<Agent, "harness" | "projectOf"> & Partial<Pick<Agent, "pinnedRef" | "clampThinking">>, parents: Iterable<string>, busy: (id: string) => boolean, now: () => number = Date.now, stalledMs: number = STALLED_MINUTES * 60_000): Promise<Board> {
   const snap = (doc: any, id: unknown): Promise<any> => agent.harness.snapshot(doc, Number(id) as any, context).catch(() => undefined);
+  /**
+   * (Stage 5.0k, D267) The model a session runs on now: the server's --model pin (every session runs on it, at its level
+   * clamped), else its meta's ownModel (every subagent's since its spawn, Stage 3.2h), else its agent document; undefined
+   * when none says.
+   */
+  const modelOf = async (id: string, meta: any): Promise<{ provider: string; modelId: string; thinking: string } | undefined> => {
+    const own = meta?.ownModel;
+    let ref: { provider: string; modelId: string } | undefined, thinking = typeof own?.thinkingLevel === "string" ? own.thinkingLevel : "";
+    if (own && typeof own.provider === "string" && typeof own.modelId === "string") ref = { provider: own.provider, modelId: own.modelId };
+    if (!ref || !thinking) {
+      const conv: any = await agent.harness.conversation(Number(id) as any, context).catch(() => undefined);
+      const doc: any = conv ? await conv.agent(context).catch(() => undefined) : undefined;
+      if (!ref && typeof doc?.model?.provider === "string" && typeof doc?.model?.modelId === "string") ref = { provider: doc.model.provider, modelId: doc.model.modelId };
+      if (!thinking && typeof doc?.thinkingLevel === "string") thinking = doc.thinkingLevel;
+    }
+    const pin = agent.pinnedRef?.();
+    if (pin) return { provider: pin.provider, modelId: pin.modelId, thinking: thinking && agent.clampThinking ? agent.clampThinking(pin, thinking) : thinking };
+    return ref ? { ...ref, thinking } : undefined;
+  };
+  const boardModel = (m: { provider: string; modelId: string; thinking: string } | undefined, parent: { provider: string; modelId: string } | undefined): BoardModel | undefined => {
+    if (!m) return undefined;
+    const other = !!parent && (parent.provider !== m.provider || parent.modelId !== m.modelId);
+    return { provider: clip(m.provider, 100), modelId: clip(m.modelId, 200), ...(m.thinking && m.thinking !== "off" ? { thinking: clip(m.thinking, 20) } : {}), ...(other ? { other: true as const } : {}) };
+  };
   const sessions: BoardSession[] = [];
   for (const pid of new Set(parents)) {
     if (!ID.test(pid)) continue;
@@ -89,6 +119,7 @@ export async function subagentsBoard(agent: Pick<Agent, "harness" | "projectOf">
     const doc = await snap(SubagentsDoc, pid);
     const recs = Object.entries((doc?.agents ?? {}) as Record<string, ChildRecord>).sort((a, b) => (a[1].spawnedAt ?? 0) - (b[1].spawnedAt ?? 0));
     const agents: BoardAgent[] = [];
+    let parentModel: { provider: string; modelId: string } | undefined | null = null; // (read once, when a child is shown)
     for (const [name, r] of recs) {
       if (r.deletedAt || !ID.test(String(r.sessionId))) continue;
       const cm = await snap(SessionMeta, r.sessionId);
@@ -97,13 +128,15 @@ export async function subagentsBoard(agent: Pick<Agent, "harness" | "projectOf">
       const st = childStatus(r, { deleted: false, busy: busy(id) });
       const state: BoardState = st === "working" || st === "failed" || st === "stopped" ? st : "done";
       const queued = (((await snap(InboxDoc, id))?.items ?? []) as any[]).filter((it) => it?.mode !== "write").length;
+      if (parentModel === null) parentModel = await modelOf(String(Number(pid)), pm);
+      const model = boardModel(await modelOf(id, cm), parentModel);
       agents.push({
         name: clip(name, 60), id, state,
         ...(typeof r.asked === "string" && r.asked ? { asked: clip(r.asked, TEXT) } : {}),
         ...(r.askedAt ? { askedAt: r.askedAt } : {}), ...(r.answeredAt ? { answeredAt: r.answeredAt } : {}),
         ...(state === "failed" && r.error ? { error: clip(r.error, TEXT) } : {}),
         ...(state === "failed" && r.dismissed !== undefined && r.dismissed === r.answeredAt ? { dismissed: true as const } : {}),
-        ...(queued ? { queued } : {}),
+        ...(queued ? { queued } : {}), ...(model ? { model } : {}),
       });
     }
     if (!agents.length) continue;

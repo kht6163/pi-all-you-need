@@ -3386,6 +3386,9 @@
     "sb.running": "실행 시간",
     "sb.ended": "끝남",
     "sb.asked": "요청",
+    // Stage 5.0k: the model it runs on now
+    "sb.model": "모델",
+    "sb.modelOther": "부모와 다른 모델",
     "sb.now": "지금",
     "sb.error": "오류",
     "sb.openOne": "열기",

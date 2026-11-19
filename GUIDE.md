@@ -1439,7 +1439,7 @@ The tool's `list` tells the agent what each subagent at work does, when its tran
 after 30 minutes with nothing new: settings > Extensions > Subagents, `data/stall.json` `stalledMinutes`,
 `GET`/`POST /api/subagents/settings`) and what waits in its queue; a message to one at work is answered "Queued for …",
 since it takes the message only at its next pause. The subagents board shows the same last activity, stalled mark and
-waiting messages. A subagent at work that makes no progress for that long (no new message, call, result or output; a
+waiting messages, and each subagent's model and thinking level (↗ when it is not its parent's model). A subagent at work that makes no progress for that long (no new message, call, result or output; a
 wait for a provider's limit does not count, nor time before its call's own `timeout`) is also reported to its parent
 once, as a "stalled" report that wakes an idle parent; nothing is stopped, and it is told again only after it made
 progress and stalled once more. A team member at work (whoever started its run) is watched the same way: its lead gets

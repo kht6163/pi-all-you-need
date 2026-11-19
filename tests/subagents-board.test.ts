@@ -166,6 +166,31 @@ describe("the board over several parents (in-process agent)", () => {
     }
   });
 
+  test("(5.0k, D267) every child's model, always: the agent document, a model of its own (not the parent's: other), the --model pin (thinking clamped), masked", async () => {
+    const agentOf = async (key: string) => (await (await agent.harness.conversation(Number(ids[key]), A.context)).agent(A.context));
+    const doc = await agentOf("worker");
+    const base = { provider: doc.model.provider, modelId: doc.model.modelId, ...(doc.thinkingLevel && doc.thinkingLevel !== "off" ? { thinking: doc.thinkingLevel } : {}) };
+    // the same model as its parent's (from its agent document: no ownModel here): the field all the same, no other
+    let b = await board();
+    const kid = (name: string) => session(b, "p1").agents.find((a: any) => a.name === name);
+    expect(kid("worker").model).toEqual(base);
+    // a model of its own (its meta's ownModel, as every spawn writes it), not its parent's: other; its thinking; masked
+    const fine = await agent.harness.conversation(Number(ids.fine), A.context);
+    await fine.commit(async (tx: any) => { (await tx.doc(A.SessionMeta, fine.id)).ownModel = { provider: "piayn-stub", modelId: `big-${SECRET}`, thinkingLevel: "high" }; }, A.context);
+    b = await board();
+    expect(kid("fine").model).toEqual({ provider: "piayn-stub", modelId: "big-[REDACTED]", thinking: "high", other: true });
+    // thinking off is left out
+    await fine.commit(async (tx: any) => { (await tx.doc(A.SessionMeta, fine.id)).ownModel = { provider: doc.model.provider, modelId: doc.model.modelId, thinkingLevel: "off" }; }, A.context);
+    b = await board();
+    expect(kid("fine").model).toEqual({ provider: doc.model.provider, modelId: doc.model.modelId });
+    // the server's --model pin: every session runs on it, at its level clamped to what the pin has
+    await fine.commit(async (tx: any) => { (await tx.doc(A.SessionMeta, fine.id)).ownModel = { provider: "piayn-stub", modelId: "big", thinkingLevel: "high" }; }, A.context);
+    const pinned = { ...agent, harness: agent.harness, projectOf: agent.projectOf, pinnedRef: () => ({ provider: "pin-p", modelId: "pin-m" }), clampThinking: (_r: any, l: string) => (l === "high" ? "medium" : l) };
+    b = await subagentsBoard(pinned, [ids.p1], isBusy, () => 42);
+    expect(kid("fine").model).toEqual({ provider: "pin-p", modelId: "pin-m", thinking: "medium" });
+    await fine.commit(async (tx: any) => { delete (await tx.doc(A.SessionMeta, fine.id)).ownModel; }, A.context);
+  });
+
   test("the routes: the scan finds the parents; a session that starts working after it is looked at; dismiss refusals", async () => {
     const routes = new Map<string, (c: any) => Promise<Response>>();
     const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });

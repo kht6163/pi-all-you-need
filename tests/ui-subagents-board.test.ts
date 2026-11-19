@@ -44,6 +44,14 @@ describe("lib.d/subagents-board.js", () => {
     expect([UI.stallChoices(30), UI.stallChoices(45), UI.stallChoices(0), UI.stallChoices(undefined)]).toEqual([[10, 15, 30, 60, 120, 240], [10, 15, 30, 45, 60, 120, 240], [10, 15, 30, 60, 120, 240], [10, 15, 30, 60, 120, 240]]);
   });
 
+  test("(5.0k, D267) boardView keeps a well-formed model (thinking off left out), the search finds it, its words", () => {
+    const v = UI.boardView({ sessions: [{ id: "1", agents: [ag("2", "working", { model: { provider: "p", modelId: "big", thinking: "high", other: true } }), ag("3", "done", { model: { provider: "p", modelId: "small", thinking: "off" } }), ag("4", "done", { model: { provider: "", modelId: "x" } }), ag("5", "done", { model: "p/x" })] }] });
+    const [a, b, c, d] = v.sessions[0].agents;
+    expect([a.model, b.model, c.model, d.model]).toEqual([{ provider: "p", modelId: "big", thinking: "high", other: true }, { provider: "p", modelId: "small", thinking: "", other: false }, undefined, undefined]);
+    expect([UI.boardMatches(a, "all", "p/big"), UI.boardMatches(b, "all", "big")]).toEqual([true, false]);
+    expect([UI.boardModelText(a.model, true), UI.boardModelText(a.model, false), UI.boardModelText(b.model, false), UI.boardModelText(undefined, true)]).toEqual(["p/big · high", "big · high", "small", ""]);
+  });
+
   test("boardRows: needs first, then the most at work, then the most recent; squares by state, the newest first; counts with the older ones", () => {
     const rows = UI.boardRows(UI.boardView(answer));
     expect(rows.map((r: any) => r.id)).toEqual(["3", "2", "1"]);

@@ -3362,6 +3362,9 @@
     "sb.running": "実行時間",
     "sb.ended": "終了",
     "sb.asked": "依頼",
+    // Stage 5.0k: the model it runs on now
+    "sb.model": "モデル",
+    "sb.modelOther": "親と違うモデル",
     "sb.now": "現在",
     "sb.error": "エラー",
     "sb.openOne": "開く",

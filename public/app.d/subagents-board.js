@@ -11,7 +11,7 @@
 // Data: GET /api/subagents/board (src/features/subagents-board.ts), fetched again while it shows: on
 // the `sessions` event (a session started or stopped working), when a stream (re)opens, and on a timer (3 s while one
 // works: what it does now changes without an event; 15 s otherwise). Server strings go in as text only.
-const { stallChoices, boardView, boardNeeds, boardNowText, boardMatches, boardRows, boardCounts, boardNeedsList, boardTiles, boardGrid, boardMove, boardBar, boardShortcut, fmtElapsed: sbElapsed } = window.PiaynLib;
+const { stallChoices, boardView, boardNeeds, boardNowText, boardModelText, boardMatches, boardRows, boardCounts, boardNeedsList, boardTiles, boardGrid, boardMove, boardBar, boardShortcut, fmtElapsed: sbElapsed } = window.PiaynLib;
 const sbPhone = matchMedia("(max-width: 699px)");
 /** Two clicks (or taps) on the same square or sub-tile this close together open it (pi-pocket DOUBLE_MS). */
 const SB_DOUBLE_MS = 350;
@@ -104,6 +104,7 @@ function sbLast(a) { return a.lastAt ? relTime(a.lastAt - (sb ? sb.offset : 0)) 
 /** A sub-tile's last line: its last activity and its waiting messages; "" when neither. */
 function sbMeta(a) {
   const parts = [];
+  if (a.model) parts.push(`${boardModelText(a.model, false)}${a.model.other ? " ↗" : ""}`); // (Stage 5.0k, D267)
   if (a.lastAt) parts.push(t("sb.lastActivity", { when: sbLast(a) }));
   if (a.queued) parts.push(t("sb.queued", { count: a.queued }));
   return parts.join(" · ");
@@ -316,6 +317,12 @@ function renderBoardDetail(rows) {
   if (a.state === "working" && a.askedAt) when.dataset.at = String(a.askedAt);
   fact(a.state === "working" ? "sb.running" : "sb.ended", when);
   if (a.asked) fact("sb.asked", el("dd", "sb-asked", a.asked));
+  // (Stage 5.0k, D267; after pi-pocket (MIT) a3783634) the model it runs on now, ↗ when not its parent's
+  if (a.model) {
+    const dd = el("dd", "sb-model", boardModelText(a.model, true));
+    if (a.model.other) { const o = el("span", "sb-model-other", " ↗"); o.title = t("sb.modelOther"); dd.append(o); }
+    fact("sb.model", dd);
+  }
   if (a.state === "working") fact("sb.now", el("dd", "sb-now", sbNow(a)));
   if (a.lastAt) {
     const dd = el("dd", "sb-last", sbLast(a));
