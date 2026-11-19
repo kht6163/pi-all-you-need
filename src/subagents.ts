@@ -37,7 +37,7 @@ import { LINK_NAME, linkKind, registerLinkKind, type SessionLink } from "./links
 import { maskAll, maskExec } from "./mask.ts";
 import { applyDef, withDefInstructions, type FoundDef } from "./agent-defs.ts";
 import { boardNow, callArgsIn, type BoardNow } from "./live-now.ts";
-import { ACTIVITY_ENTRIES, lastProgressAt, span, STALLED_MINUTES } from "./stall.ts";
+import { ACTIVITY_ENTRIES, clock, lastProgressAt, span, STALLED_MINUTES, type StallMark } from "./stall.ts";
 
 /** The switch (Settings > Extensions; src/features/extensions.ts orders: context-files 10, memory 20, subagents 40). */
 export const SUBAGENTS_EXTENSION = "subagents";
@@ -75,7 +75,8 @@ export const SUBAGENT_MESSAGE_KIND = "piayn.subagent-message";
 
 /** How a session links to the one it works for: src/links.ts (kind "subagent" here, "team" for Agent Teams). */
 export type { SessionLink } from "./links.ts";
-export type ReportStatus = "answered" | "failed" | "stopped";
+/** (Stage 5.0g, D265) "stalled": the stall watch's word that one at work made no progress (src/features/stall-watch.ts). */
+export type ReportStatus = "answered" | "failed" | "stopped" | "stalled";
 export type PendingReport = { name: string; sessionId: string; status: ReportStatus; text: string };
 /**
  * One child as its parent keeps it. `reported`: the child's answer entries already reported (a rerun reports none twice).
@@ -91,6 +92,8 @@ export type ChildRecord = {
   model?: string; toolset?: "read-only"; dismissed?: number;
   /** (Stage 3.9l, D174) the agent definition it was started from. */
   agent?: string;
+  /** (Stage 5.0g, D265) the stall the watch told its parent last (src/stall.ts stallStep): not told twice, a restart too. */
+  stall?: StallMark;
 };
 /** The parent's subagents: its children by name, the reports that wait, the batch on its way, the courier. */
 export type SubagentsState = {
@@ -143,6 +146,15 @@ export function reportText(r: { name: string; status: ReportStatus; why?: string
 }
 /** Why a report says its child went idle: its run ended without taking the message. */
 const IDLE = "it went idle without taking the message; send it again";
+/**
+ * What the stall watch tells the parent of a child at work with no progress (Stage 5.0g, D265; after pi-pocket (MIT)
+ * e3aa23d1, without its stop): how long, on what, since when; nothing was stopped.
+ */
+export function stalledText(name: string, quietMs: number, on: string, since: number): string {
+  return `${REPORT_PREFIX}${name} stalled: no progress for ${span(quietMs)}, waiting on ${on} since ${clock(since)}. Nothing was stopped and its report still comes by itself: wait, message it, or stop it]`;
+}
+/** One stall the watch tells a parent (src/features/stall-watch.ts). */
+export type StallNews = { name: string; sessionId: string; quiet: number; on: string; mark: StallMark };
 /** The end of a spawn's answer (Stage 3.8e, D148): the agent goes on with its own work instead of waiting. */
 export const SPAWNED = "Its answer comes back to you by itself: carry on with your own part, or finish your reply; do not poll.";
 
@@ -449,11 +461,8 @@ export function createSubagents(deps: SubagentDeps) {
         }
         if (report.status === "failed") deps.log(`session ${runtime.conversationId}: subagent ${name} (session ${sessionId}) failed: ${maskAll(report.why ?? "").slice(0, 200)}`);
         await runtime.commit(async (tx: any) => {
-          // reads first (the courier's task record is a table read)
           const state: SubagentsState = await tx.doc(SubagentsDoc, runtime.conversationId);
           const meta = await tx.doc(deps.meta, runtime.conversationId);
-          const courierTask = state.courier !== undefined ? await tx.task(state.courier) : undefined;
-          const queued = state.sending ? await tx.submissionByRequest(runtime.conversationId, state.sending.request) : undefined;
           if (!meta.createdAt || meta.deletedAt) return terminal; // the parent is gone
           const rec = own(state.agents, name) as ChildRecord | undefined;
           const mine = rec !== undefined && rec.sessionId === sessionId;
@@ -464,20 +473,7 @@ export function createSubagents(deps: SubagentDeps) {
             if (report.answerId !== undefined) rec!.reported = [...rec!.reported, report.answerId].slice(-50);
             if (report.status === "failed") rec!.error = report.why; else delete rec!.error;
           }
-          // a batch still waiting in the parent's queue takes this one too: taken back out (as a withdrawal) and sent
-          // again with it, so the queue holds one message of reports, with all of them (pi-pocket's unqueue)
-          let taken: PendingReport[] = [];
-          if (queued?.status === "queued" && state.sending) {
-            const items = (await tx.doc(InboxDoc, runtime.conversationId)).items;
-            const at = items.findIndex((it: any) => it.id === queued.id);
-            if (at !== -1) items.splice(at, 1);
-            tx.settleSubmission(queued.id, { status: "unanswered", reason: "merged" });
-            taken = state.sending.reports;
-            delete state.sending;
-          }
-          state.outbox = [...taken, ...(state.outbox ?? []), { name, sessionId, status: report.status, text: reportText({ name, ...report }) }];
-          const st = courierTask?.state?.status;
-          if (!(st === "pending" || st === "running" || st === "waiting")) state.courier = Number(await tx.createTask(Courier, null, BACKGROUND(runtime.conversationId)));
+          await putReports(tx, runtime.conversationId, [{ name, sessionId, status: report.status, text: reportText({ name, ...report }) }]);
           return terminal;
         }, context);
         changed(runtime.conversationId);
@@ -485,6 +481,58 @@ export function createSubagents(deps: SubagentDeps) {
     },
     abort: (_r, runtime, context) => runtime.commit(() => ({ status: "terminal", outcome: { status: "aborted" } }), context),
   });
+
+  /**
+   * Puts `reports` in parent `parentId`'s outbox inside commit `tx` and makes sure a courier carries them (Stage 5.0g,
+   * D265: the Reporter's merge, shared with the stall watch; pi-pocket (MIT) 512abf78's putReports). It reads the
+   * courier's task and the batch's submission (table reads), so the caller writes no table before it. A batch still
+   * waiting in the parent's queue takes these too: taken back out (as a withdrawal) and sent again with them, so the
+   * queue holds one message of reports, with all of them (pi-pocket's unqueue).
+   */
+  const putReports = async (tx: any, parentId: any, reports: PendingReport[]): Promise<void> => {
+    const state: SubagentsState = await tx.doc(SubagentsDoc, parentId);
+    const courierTask = state.courier !== undefined ? await tx.task(state.courier) : undefined;
+    const queued = state.sending ? await tx.submissionByRequest(parentId, state.sending.request) : undefined;
+    let taken: PendingReport[] = [];
+    if (queued?.status === "queued" && state.sending) {
+      const items = (await tx.doc(InboxDoc, parentId)).items;
+      const at = items.findIndex((it: any) => it.id === queued.id);
+      if (at !== -1) items.splice(at, 1);
+      tx.settleSubmission(queued.id, { status: "unanswered", reason: "merged" });
+      taken = state.sending.reports;
+      delete state.sending;
+    }
+    state.outbox = [...taken, ...(state.outbox ?? []), ...reports];
+    const st = courierTask?.state?.status;
+    if (!(st === "pending" || st === "running" || st === "waiting")) state.courier = Number(await tx.createTask(Courier, null, BACKGROUND(parentId)));
+  };
+
+  /**
+   * The stall watch's news for parent `parentId` (Stage 5.0g, D265; src/features/stall-watch.ts): in one commit each
+   * child's mark is stored and its report put in the outbox (one batch for one look), so a restart never tells it twice.
+   * A child that is gone, another session under that name, or a spell told already is left out. The names told.
+   */
+  const tellStalled = async (parentId: string, news: readonly StallNews[], context: any): Promise<string[]> => {
+    const conv: any = await deps.harness()?.conversation(Number(parentId), context).catch(() => undefined);
+    if (!conv || !news.length) return [];
+    const told: string[] = await conv.commit(async (tx: any) => {
+      const state: SubagentsState = await tx.doc(SubagentsDoc, conv.id);
+      const meta = await tx.doc(deps.meta, conv.id);
+      if (!meta.createdAt || meta.deletedAt) return [];
+      const out: PendingReport[] = [];
+      for (const n of news) {
+        const rec = own(state.agents, n.name) as ChildRecord | undefined;
+        if (!rec || rec.deletedAt || rec.sessionId !== n.sessionId) continue;
+        if (rec.stall?.told && rec.stall.since === n.mark.since) continue;
+        rec.stall = { ...n.mark };
+        out.push({ name: n.name, sessionId: n.sessionId, status: "stalled", text: stalledText(n.name, n.quiet, n.on, n.mark.since) });
+      }
+      if (out.length) await putReports(tx, conv.id, out);
+      return out.map((r) => r.name);
+    }, context);
+    if (told.length) changed(parentId);
+    return told;
+  };
 
   // ---- the tool ----
   const reply = (text: string, isError = false, details?: Record<string, unknown>) => ({ output: [{ type: "text" as const, text }], ...(isError ? { isError: true } : {}), ...(details ? { details } : {}) });
@@ -748,5 +796,5 @@ export function createSubagents(deps: SubagentDeps) {
     }
     return names.length ? `Your subagents (the subagent tool's list action says which work now): ${names.join(", ")}.` : undefined;
   };
-  return { tool, toolExtension, taskExtension, section, Reporter, Courier, spawnByPerson };
+  return { tool, toolExtension, taskExtension, section, Reporter, Courier, spawnByPerson, tellStalled };
 }

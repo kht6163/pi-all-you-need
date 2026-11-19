@@ -3204,7 +3204,7 @@
     "ext.subagents.desc": "エージェントが subagent ツールで同じプロジェクトにバックグラウンドの補助セッションを始められます。回答はエージェントに戻ります。オフにするとツールが外れます（実行中のサブエージェントは報告を続けます）。",
     // Stage 4.9j: Settings > Extensions > Subagents, when one at work counts as stalled (data/stall.json)
     "ext.subagents.stalled": "停止とみなす時間",
-    "ext.subagents.stalledHint": "作業中のサブエージェントの会話記録にこの時間、新しいメッセージ・ツール呼び出し・結果がないと、エージェントとボードに「停止？」と表示されます。止めはしません。",
+    "ext.subagents.stalledHint": "作業中のサブエージェントの会話記録にこの時間、新しいメッセージ・ツール呼び出し・結果がないと、エージェントとボードに「停止？」と表示され、それを始めたエージェントに一度だけ知らせます（休んでいても）。止めはしません。",
     "ext.subagents.minutes": "{count}分", // SHORT
     "ext.subagents.hours": "{count}時間", // SHORT
     "ext.subagents.stalledFailed": "停止時間を保存できませんでした: {error}",

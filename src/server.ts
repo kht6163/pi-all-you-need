@@ -90,6 +90,7 @@ import { registerSettingsRoutes } from "./features/settings.ts";
 import { registerShellRoutes } from "./features/shell.ts";
 import { registerSpendRoutes, SPEND_EXTENSION } from "./features/spend.ts";
 import { registerSshRoutes } from "./features/ssh.ts";
+import { registerStallWatch } from "./features/stall-watch.ts";
 import { stateTable, type RefreshStateFn } from "./features/state.ts";
 import { registerSubagentModelRoutes } from "./features/subagent-models.ts";
 import { registerSubagentBoardRoutes } from "./features/subagents-board.ts";
@@ -1896,6 +1897,7 @@ export async function serve(opts: ServeOptions) {
   registerAskRoutes({ sessionRoute, json, log, agent, board: askBoard, registerState: sessionState.register, refreshState }); // the Ask card (Stage 4.1d, D192)
   registerPriority({ agent, log }); // the list rows' failed runs and failed subagents (Stage 4.1e, D193)
   registerRunningRoutes({ route, json, agent, folderOf: shownFolder }); // GET /api/running: the Running now board (Stage 4.5a, D208)
+  registerStallWatch({ agent, log, stall }); // a linked session at work with no progress: its parent told once (Stage 5.0g, D265)
   registerLimitRoutes({ route, sessionRoute, json, log, agent, limits, registerState: sessionState.register, refreshState, notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); } }); // waiting out provider limits (Stage 3.9u, D179)
   registerAgentDefRoutes({ route, sessionRoute, json, log, codedError, agent, defs: agentDefs, projects, extensions, globalWhere: (() => { const h = process.env.HOME || ""; return h && (paths.root === h || paths.root.startsWith(`${h}/`)) ? `~${paths.root.slice(h.length)}/agents` : join(paths.root, "agents"); })(), notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); } }); // Settings > Agent definitions, the @ list (Stage 3.9l, D174)
   subagentsChanged = registerSubagentRoutes({ log, agent, closeStreamsOf, refreshState, registerState: sessionState.register }).changed; // subagents (Stage 3.2h)

@@ -3205,7 +3205,7 @@
     "ext.subagents.desc": "代理可以用 subagent 工具在同一项目中启动后台辅助会话；它们的回答会返回给代理。关闭后工具会被移除（正在运行的子代理仍会报告）。",
     // Stage 4.9j: Settings > Extensions > Subagents, when one at work counts as stalled (data/stall.json)
     "ext.subagents.stalled": "视为停滞的时间",
-    "ext.subagents.stalledHint": "工作中的子代理的对话记录在这段时间内没有新的消息、工具调用或结果时，会向代理和看板显示为“可能停滞”。不会停止它。",
+    "ext.subagents.stalledHint": "工作中的子代理的对话记录在这段时间内没有新的消息、工具调用或结果时，会向代理和看板显示为“可能停滞”，并通知启动它的代理一次（即使它空闲）。不会停止它。",
     "ext.subagents.minutes": "{count} 分钟", // SHORT
     "ext.subagents.hours": "{count} 小时", // SHORT
     "ext.subagents.stalledFailed": "无法保存停滞时间：{error}",

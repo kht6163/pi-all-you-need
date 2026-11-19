@@ -3228,7 +3228,7 @@
     "ext.subagents.desc": "에이전트가 subagent 도구로 같은 프로젝트에 백그라운드 도우미 세션을 시작할 수 있어요. 답은 에이전트에게 돌아가요. 끄면 도구가 빠져요 (실행 중인 서브에이전트는 계속 보고해요).",
     // Stage 4.9j: Settings > Extensions > Subagents, when one at work counts as stalled (data/stall.json)
     "ext.subagents.stalled": "멈춘 것으로 볼 시간",
-    "ext.subagents.stalledHint": "작업 중인 서브에이전트의 대화 기록에 이 시간 동안 새 메시지·도구 호출·결과가 없으면 에이전트와 보드에 \"멈춘 듯\"으로 보여요. 멈추지는 않아요.",
+    "ext.subagents.stalledHint": "작업 중인 서브에이전트의 대화 기록에 이 시간 동안 새 메시지·도구 호출·결과가 없으면 에이전트와 보드에 \"멈춘 듯\"으로 보이고, 그것을 시작한 에이전트가 한 번 알림을 받아요(쉬고 있어도). 멈추지는 않아요.",
     "ext.subagents.minutes": "{count}분", // SHORT
     "ext.subagents.hours": "{count}시간", // SHORT
     "ext.subagents.stalledFailed": "멈춤 시간을 저장하지 못했어요: {error}",

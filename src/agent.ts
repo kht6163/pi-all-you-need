@@ -46,7 +46,7 @@ import { nextRepeat } from "./when.ts"; // a resumed repeat's next run (Stage 5.
 import { editTime, handOff, noSuchSchedule, ownItem, ScheduleStale, type ScheduleEdit } from "./schedules.ts"; // edit, pause (Stage 5.0l)
 import { createPip, isPipRelay, PIP_EXTENSION, PIP_RELAY_NOTE, PIP_REPORT_KIND, PIP_REPORT_STATUSES, VIA_PREFIX, type Pip, type PipDeps } from "./pip.ts";
 import { defsSection } from "./agent-defs.ts";
-import { createSubagents, REPORT_ENTRY_KIND, SUBAGENT_ENTRY_KIND, SUBAGENT_MESSAGE_KIND, SUBAGENT_TOOL, SubagentsDoc, SUBAGENTS_EXTENSION, type ChildRecord, type ReportStatus } from "./subagents.ts";
+import { createSubagents, REPORT_ENTRY_KIND, SUBAGENT_ENTRY_KIND, SUBAGENT_MESSAGE_KIND, SUBAGENT_TOOL, SubagentsDoc, SUBAGENTS_EXTENSION, type ChildRecord, type ReportStatus, type StallNews } from "./subagents.ts";
 import { hiddenLink, linkInstructions, linkKind, withoutLinkInstructions, type SessionLink } from "./links.ts";
 import { isLimitResend, type LimitGate } from "./limit-gate.ts"; // waiting out provider limits (Stage 3.9u, D179; 3.9y: no note for a waited request handed to the retry)
 import { linkedModelsSection, type LinkedModelDeps } from "./linked-models.ts"; // the models of linked sessions (Stage 3.4s)
@@ -1373,6 +1373,8 @@ export async function openAgent(opts: AgentOptions) {
      * in `conv` at once; {name, sessionId} or {refuse} (nothing made). `text`: what the person wrote, for its card.
      */
     callAgent: (conv: any, agentName: string, message: string, text: string, requestId: string) => subagents.spawnByPerson(conv, context, agentName, message, text, requestId),
+    /** The stall watch's news for a subagent's parent (Stage 5.0g, D265, src/features/stall-watch.ts; subagents.ts tellStalled). */
+    tellSubagentsStalled: (parentId: string, news: readonly StallNews[]) => subagents.tellStalled(parentId, news, context),
     moveQueued: (conv: any, sid: number, mode: MoveMode): Promise<MoveResult> => withSessionLock(String(conv.id), () => queueMove.move(conv, sid, mode)),
     /** The durable task a queued message's Interrupt makes (moveQueued; tests rerun it as a restart would). */
     queueInterruptTask: queueMove.task,
@@ -2679,7 +2681,7 @@ entryViews.register(BACKGROUND_ENTRY_KIND, {
 // Subagents (Stage 3.2h, src/subagents.ts): a spawn's card in the parent (item type "subagent": the child's name and
 // session; its status comes with the state's `subagents`), display-only, so its time is the data's own; and the parent's
 // batched report message (item "subagent-report": who reported what, the message's text folded under it).
-const REPORT_STATUSES: readonly ReportStatus[] = ["answered", "failed", "stopped"];
+const REPORT_STATUSES: readonly ReportStatus[] = ["answered", "failed", "stopped", "stalled"]; // ("stalled": the stall watch, Stage 5.0g)
 /** A card's agent definition (Stage 3.9l, src/subagents.ts CardAgent), checked; undefined when there is none. */
 function cardAgent(a: any): { name: string; scope: "global" | "project"; over?: string[]; by?: "person" } | undefined {
   if (!a || typeof a.name !== "string" || !/^[a-z0-9][a-z0-9-]{0,39}$/.test(a.name)) return undefined;

@@ -3207,7 +3207,7 @@
     "ext.subagents.desc": "The agent can start background helper sessions in the same project with the subagent tool; their answers come back to it. Off: the tool is taken away (running subagents still report).",
     // Stage 4.9j: Settings > Extensions > Subagents, when one at work counts as stalled (data/stall.json)
     "ext.subagents.stalled": "Stalled after",
-    "ext.subagents.stalledHint": "A subagent at work whose transcript gets no new message, tool call or result for this long is shown as \"stalled\" to the agent and on the board. Nothing is stopped.",
+    "ext.subagents.stalledHint": "A subagent at work whose transcript gets no new message, tool call or result for this long is shown as \"stalled\" to the agent and on the board, and the agent that started it is told once (also when it is idle). Nothing is stopped.",
     "ext.subagents.minutes": "{count, plural, one {# minute} other {# minutes}}", // SHORT
     "ext.subagents.hours": "{count, plural, one {# hour} other {# hours}}", // SHORT
     "ext.subagents.stalledFailed": "Could not save the stalled time: {error}",

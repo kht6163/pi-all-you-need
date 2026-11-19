@@ -24,8 +24,9 @@ const tmp = tmpHome("piayn-subagents-");
 const fakeHome = join(tmp, "fake-home");
 mkdirSync(fakeHome, { recursive: true });
 const STUB_SECRET = "subagent-stub-secret-value-0123456789abcdef";
-// (Stage 4.9i: a child at work counts as stalled after 2 s here)
-const ENV = { HOME: fakeHome, PIAYN_SUBAGENT_GATHER_MS: "60", PIAYN_STUB_SECRET: STUB_SECRET, PIAYN_SUBAGENT_STALLED_MS: "2000" };
+// (Stage 4.9i: a child at work counts as stalled after 2 s here; Stage 5.0g: the stall watch, which would report it to
+// its parent, looks only once an hour here — tests/stall-watch.test.ts tests it)
+const ENV = { HOME: fakeHome, PIAYN_SUBAGENT_GATHER_MS: "60", PIAYN_STUB_SECRET: STUB_SECRET, PIAYN_SUBAGENT_STALLED_MS: "2000", PIAYN_STALL_LOOK_MS: "3600000" };
 const home = join(tmp, "home");
 let srv: Srv, c: Client;
 beforeAll(async () => {
