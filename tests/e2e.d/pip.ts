@@ -933,6 +933,9 @@ export default [
       // the window ends above the composer's form (its textarea and Send reachable)
       const clear = `(() => { const p = document.getElementById("pip").getBoundingClientRect(), f = document.getElementById("form").getBoundingClientRect(); return p.bottom <= f.top; })()`;
       const bottom = async () => { const [, t, , h] = await rectOf(ctx, "pip"); return t! + h!; };
+      // the lift written is the composer's as it is now (its top's px from the bottom in 8 px steps): nothing left from
+      // the size or the draft before (the observer and the resize measure a frame later)
+      const settled = `(() => { const w = document.querySelector(".main > .composer-wrap").getBoundingClientRect(); return getComputedStyle(document.documentElement).getPropertyValue("--pip-rise").trim() === Math.ceil(Math.ceil(innerHeight - w.top) / 8) * 8 + "px"; })()`;
       try {
         await page.eval(`document.getElementById("pip-btn").click()`);
         await page.until(`${pipOpen} && document.getElementById("pip").dataset.form === "window"`, "the window");
@@ -945,13 +948,13 @@ export default [
               await page.until(`document.body.classList.contains("files-open") && ${pipOpen}`, "the Files tile");
             }
             await page.eval(draft(0));
-            await page.until(clear, `clear of the empty composer at ${w} x ${h}`);
+            await page.until(`${settled} && ${clear}`, `clear of the empty composer at ${w} x ${h}`);
             const low = await bottom();
             await page.eval(draft(12));
-            await page.until(`document.getElementById("text").getBoundingClientRect().height > 150 && ${clear} && ${reachable("text")} && ${reachable("send")}`, `above the grown composer at ${w} x ${h}`);
+            await page.until(`document.getElementById("text").getBoundingClientRect().height > 150 && ${settled} && ${clear} && ${reachable("text")} && ${reachable("send")}`, `above the grown composer at ${w} x ${h}`);
             expect([w, (await bottom()) < low]).toEqual([w, true]);
             await page.eval(draft(0));
-            await page.until(`(() => { const p = document.getElementById("pip").getBoundingClientRect(); return Math.abs(p.bottom - ${low}) <= 1; })()`, `back down at ${w} x ${h}`);
+            await page.until(`${settled} && (() => { const p = document.getElementById("pip").getBoundingClientRect(); return Math.abs(p.bottom - ${low}) <= 1; })()`, `back down at ${w} x ${h}`);
             if (files) {
               await page.eval(`closeFiles(false)`);
               await page.until(`!document.body.classList.contains("files-open")`, "the Files tile closed");
