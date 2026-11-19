@@ -3220,7 +3220,7 @@ function syncComposer() {
   if ($("send").title !== sendLabel) $("send").title = sendLabel;
   if ($("send").getAttribute("aria-label") !== t("send")) $("send").setAttribute("aria-label", t("send"));
   $("stop").hidden = !(busy || compacting); // Stop also cancels a compaction (stop)
-  // Stop also withdraws every queued message (pi-durable's abort): say so while there are some.
+  // Stop holds every queued message for the person to send (Stage 5.0d, app.d/held.js): say so while there are some.
   const stopLabel = t(queuedCount ? "stop.withQueue" : "stop");
   if ($("stop").title !== stopLabel) { $("stop").title = stopLabel; $("stop").setAttribute("aria-label", stopLabel); }
   $("queue-bar").hidden = !busy && queuedCount === 0;
@@ -3228,7 +3228,7 @@ function syncComposer() {
   $("withdraw-all").hidden = queuedCount === 0;
   $("paste-hint").hidden = !hasPastes(text.value, pastesOf(current)); // Stage 2.5n
   text.placeholder = !providerReady ? blocked : busy ? t(sendInterrupt ? "composer.busyInterrupt" : busyMode === "steer" ? "composer.busySteer" : "composer.busyFollowUp") : t("composer.placeholder");
-  // Interrupt: only while the agent works; like Stop it withdraws the queue (its title says so while there is one)
+  // Interrupt: only while the agent works; the queue stays behind its message (Stage 5.0a; its title says so while there is one)
   const ib = $("queue-bar").querySelector('[data-mode="interrupt"]'), it = t(queuedCount ? "queue.interruptTitleQueue" : "queue.interruptTitle");
   ib.hidden = !busy;
   if (ib.title !== it) ib.title = it;

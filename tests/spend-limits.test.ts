@@ -461,6 +461,8 @@ describe("over HTTP: the refusals, the bodies, the state key, a run stopped at i
     expect((await c.post(`/api/sessions/${a}/messages`, { text: "STUB_BASH:sleep 60" })).status).toBe(202);
     await until(async () => (await c.get(`/api/sessions/${a}/state`)).j.items.some((i: any) => i.type === "tool" && i.name === "bash" && i.status !== "pending"), "the command runs", 15000);
     await until(async () => { const j = (await c.get("/api/spend")).j; return j.limits.todayUsed > 0 && (await spendOf(a)).used > 0; }, "a's first answer booked");
+    // (Stage 5.0d, D263) a's queued message is held by the limit's Stop, not withdrawn
+    expect((await c.post(`/api/sessions/${a}/messages`, { text: "after the limit", whenBusy: "followUp" })).status).toBe(202);
     const today = (await c.get("/api/spend")).j.limits.todayUsed;
     expect((await c.post("/api/spend/settings", { daily: today + 1 })).status).toBe(200);
     // b's answer crosses it
@@ -469,6 +471,7 @@ describe("over HTTP: the refusals, the bodies, the state key, a run stopped at i
     await until(async () => { st = (await c.get(`/api/sessions/${a}/state`)).j; return !st.busy && st.items.some((i: any) => i.code === "spend_daily_stopped"); }, "a stopped with its note", 15000);
     expect(st.items.find((i: any) => i.type === "tool" && i.name === "bash")?.status).toBe("aborted");
     expect(st.items.filter((i: any) => String(i.code).startsWith("spend_"))).toEqual([expect.objectContaining({ code: "spend_daily_stopped", params: { limit: today + 1, used: expect.any(Number) } })]);
+    expect([st.held?.map((h: any) => h.text), st.items.some((i: any) => i.queued)]).toEqual([["after the limit"], false]);
     expect(srv.log()).toContain(`session ${a}: stopped at the daily token limit`);
     expect((await c.post("/api/spend/settings", { daily: null })).j.limits.daily).toBe(null);
   }, 30000);

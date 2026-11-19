@@ -1129,6 +1129,37 @@
     "note.goal_cut_off": "{command} was cut off by a server restart (check {tries} of {max}); it runs again after the next answer.",
     "note.goal_output": "Show the output", // SHORT
 
+    // ---- held
+    // what a Stop held (Stage 5.0d, D263; app.d/held.js): the bar above the queue bar, its list, the route's errors
+    "held.region": "Held messages",
+    "held.count": "{count, plural, one {# message held} other {# messages held}}",
+    "held.view": "View", // SHORT
+    "held.hide": "Hide", // SHORT
+    "held.sendAll": "Send all", // SHORT
+    "held.sendAllTitle": "Send every held message now, in its order, as it was queued",
+    "held.send": "Send", // SHORT
+    "held.sendTitle": "Send this message now, as it was queued",
+    "held.edit": "Edit", // SHORT
+    "held.editTitle": "Put this message back into the message box",
+    "held.drop": "Withdraw this message",
+    "held.mode.steer": "steer", // SHORT
+    "held.mode.followUp": "queue", // SHORT
+    "held.from.person": "You",
+    "held.from.team": "Team member",
+    "held.from.schedule": "Schedule",
+    "held.from.webhook": "Webhook",
+    "held.from.subagent": "Subagent reports",
+    "held.from.pip": "PiP",
+    "held.from.background": "Background task",
+    "held.from.prWatch": "PR watch",
+    "held.from.agent": "Parent agent",
+    "held.failed": "Could not do that: {error}",
+    "held.err.gone": "That message is no longer held",
+    "held.err.notEditable": "Only your own messages can be edited",
+    "held.err.masked": "The message holds hidden ([REDACTED]) parts; withdraw it and type it again",
+    "held.err.full": "The queue would pass {max} messages; wait or withdraw some",
+    "held.err.bad": "That is not something held messages can do",
+
     // ---- home-menu
     // the top bar's menu button with no session open (Stage 4.7s): opens the launcher
     "home.menu": "Actions and settings ({keys})",
@@ -1817,7 +1848,7 @@
     "note.reset_handoff": "Started a fresh context. Handoff note:",
     "note.compaction_summary": "Show the summary",
     "stop": "Stop",
-    "stop.withQueue": "Stop (queued messages are canceled too)",
+    "stop.withQueue": "Stop (queued messages are held for you to send)",
     "stop.failed": "Could not stop: {error}",
     "queue.groupLabel": "When sending while it works",
     "queue.steer": "Steer", // SHORT
@@ -1830,7 +1861,7 @@
     "queue.cancelAll": "Cancel all", // SHORT
     "queue.count": "{count, plural, one {# queued} other {# queued}}",
     "esc.hint": "Press Esc again to stop",
-    "esc.hintQueue": "{count, plural, one {Press Esc again to stop (the queued message is canceled too)} other {Press Esc again to stop (the # queued messages are canceled too)}}",
+    "esc.hintQueue": "{count, plural, one {Press Esc again to stop (the queued message is held for you to send)} other {Press Esc again to stop (the # queued messages are held for you to send)}}",
     "setup.bar": "No provider is set up, so messages cannot be sent.",
     "setup.link": "Set up", // SHORT
 

@@ -69,6 +69,7 @@ import { registerEndpointRoutes } from "./features/endpoints.ts";
 import { extensionSettings, registerExtensionRoutes } from "./features/extensions.ts";
 import { registerFilesTreeRoutes } from "./features/files-tree.ts";
 import { registerGoalRoutes } from "./features/goals.ts";
+import { registerHeldRoutes } from "./features/held.ts";
 import { createLimits, limitTuning, registerLimitRoutes } from "./features/limits.ts";
 import { lspService, registerLspRoutes } from "./features/lsp.ts";
 import { registerMcpRoutes } from "./features/mcp.ts";
@@ -105,6 +106,7 @@ import { mcpCardFor, type McpCardLookup } from "./agent.ts"; // (an MCP call's c
 import { continueSession, ContinueRefused } from "./agent.ts"; // (Continue a run that ended without an answer, Stage 4.7l)
 import { InterruptNotSent, QueueChanging } from "./agent.ts"; // (the composer's Interrupt keeps the queue: 409s, Stage 5.0a)
 import { listSessionPage } from "./agent.ts"; // (GET /api/sessions with `more`: the list stopped short, Stage 5.0b)
+import { MAX_QUEUED } from "./agent.ts"; // (a Send of held messages passes no queue cap, Stage 5.0d)
 import { CHECK_MAX_BYTES } from "./goals.ts";
 import { createMcpManager } from "./mcp/manager.ts"; // (MCP servers, Stage 3.7b)
 import { MEMORY_EXTENSION, MemoryStore } from "./memory.ts";
@@ -1131,9 +1133,11 @@ export async function serve(opts: ServeOptions) {
     return { conv, made };
   };
   /**
-   * Stop (POST /abort; PiP's session_stop, Stage 3.3h). pi-durable's Conversation.abort also withdraws every queued
-   * message (steer and followUp; queued writes stay), so Stop discards the queue too; the UI says so. stopSession records
-   * the stopped task first (note "Stopped."). A Stop of a run also ends its goal loop (Stage 2.5j): a running check is
+   * Stop (POST /abort; PiP's session_stop, Stage 3.3h; a spend limit's stop, 3.4i). pi-durable's Conversation.abort also
+   * withdraws every queued message (steer and followUp; queued writes stay), so a person's Stop first holds them (Stage
+   * 5.0d, D263; agent.held.hold, src/queue-hold.ts: in one commit out of the queue into HeldDoc, until a person sends,
+   * edits or drops them; PiP's own conversation is not held). An Interrupt's stop (`only`) holds nothing: its task puts
+   * the queue back. stopSession records the stopped task first (note "Stopped."). A Stop of a run also ends its goal loop (Stage 2.5j): a running check is
    * killed and the goal dropped (with a note). `id`: the session id as the caller spelled it (logs, refreshState).
    * `o.locked`: the caller holds the session lock (Stage 3.8b, D145's message Interrupt inside sendMessage; since Stage
    * 5.0a the Interrupt task stops with `only`, outside the lock).
@@ -1141,6 +1145,10 @@ export async function serve(opts: ServeOptions) {
    * (or none) is left alone.
    */
   const stopRun = async (conv: any, id: string, o: { locked?: boolean; only?: number } = {}): Promise<boolean> => {
+    if (o.only === undefined) {
+      const held = await agent.held.hold(conv).catch((e: any) => { log(`session ${id}: the queue was not held (${maskAll(String(e?.message ?? e)).slice(0, 200)})`); return 0; });
+      if (held) { log(`session ${id}: ${held} queued message${held === 1 ? "" : "s"} held by a Stop`); await refreshState(id, "held"); }
+    }
     // (every hub of this session: hubs are keyed by the URL's id, and "07" opens the same session as "7")
     let ran = false;
     await stopSession(conv, async (task) => {
@@ -1601,11 +1609,11 @@ export async function serve(opts: ServeOptions) {
       throw e;
     }
   });
-  // Stop (stopRun, above: the queue withdrawn too, the goal loop ended).
+  // Stop (stopRun, above: the queue held, Stage 5.0d; the goal loop ended) -> {ok, held: how many wait held now}.
   sessionRoute("abort", {}, async ({ req, conv, id }) => {
     if (req.method !== "POST") return;
     await stopRun(conv, id);
-    return json(200, { ok: true });
+    return json(200, { ok: true, held: (await agent.held.view(agent.harness, conv.id)).length });
   });
   // Continue (Stage 4.7l, D224; pi-durable 1.5 submit({type: "continue"})): the idle session's last run, which ended
   // without an answer (pi.live.runFailure, a reason agent.ts CONTINUABLE lists: the transcript's line offers it), runs
@@ -1921,6 +1929,7 @@ export async function serve(opts: ServeOptions) {
   // Plan mode, the "done when" goal and scheduled messages: src/features/{plan,goals,schedules}.ts (Stage 3.0m).
   registerPlanRoutes({ sessionRoute, json, log, agent, modelGate, registerState: sessionState.register, refreshState });
   registerGoalRoutes({ sessionRoute, json, log, agent, registerState: sessionState.register, refreshState });
+  registerHeldRoutes({ sessionRoute, json, log, agent, registerState: sessionState.register, refreshState, modelGate, maxQueued: MAX_QUEUED }); // what a person's Stop held (Stage 5.0d)
   registerScheduleRoutes({ sessionRoute, json, log, agent, registerState: sessionState.register, refreshState });
   registerPrWatchRoutes({ sessionRoute, json, log, agent, extensions, folderOf, registerState: sessionState.register, refreshState }); // PR watch (Stage 3.3j)
   registerPrCommentRoutes({ sessionRoute, json, log, agent, extensions, folderOf, projects, dataDir: paths.data, registerState: sessionState.register, refreshState }); // PR comment (Stage 3.5b)

@@ -38,6 +38,7 @@ import { maskAll, maskExec } from "./mask.ts";
 import { applyDef, withDefInstructions, type FoundDef } from "./agent-defs.ts";
 import { boardNow, callArgsIn, type BoardNow } from "./live-now.ts";
 import { ACTIVITY_ENTRIES, clock, lastProgressAt, span, STALLED_MINUTES, type StallMark } from "./stall.ts";
+import { HeldDoc, heldCount, type HeldItem } from "./held.ts";
 
 /** The switch (Settings > Extensions; src/features/extensions.ts orders: context-files 10, memory 20, subagents 40). */
 export const SUBAGENTS_EXTENSION = "subagents";
@@ -135,12 +136,15 @@ export function modelFailure(reason: string, detail: unknown): boolean {
 /** What a report of a child whose model failed tells the parent (pi-pocket MODEL_FAILED). */
 export const MODEL_FAILED = "Its model or provider failed. Do not start it again on another model, and do not work around it: stop, and tell the user what failed and why. Only the user chooses models, and signs in again.";
 /** A report's text: its head line, then the answer. */
-export function reportText(r: { name: string; status: ReportStatus; why?: string; answer?: string; modelFailed?: boolean }): string {
+export function reportText(r: { name: string; status: ReportStatus; why?: string; answer?: string; modelFailed?: boolean; heldAs?: "waits" | "withdrawn" }): string {
   if (r.status === "answered") {
     let a = r.answer ?? "";
     if (a.length > MAX_REPORT) a = `${a.slice(0, MAX_REPORT)}\n… (cut: the rest is in its session)`;
     return `${REPORT_PREFIX}${r.name} answered, no reply needed] ${a}`;
   }
+  // (Stage 5.0d, D263) a person's Stop held the message: it waits there; or the person withdrew it
+  if (r.status === "stopped" && r.heldAs === "waits") return `${REPORT_PREFIX}${r.name} was stopped by the user; your message waits there, held, until the user sends or withdraws it; its answer then comes by itself]`;
+  if (r.status === "stopped" && r.heldAs === "withdrawn") return `${REPORT_PREFIX}${r.name} was stopped by the user, who withdrew your message]`;
   if (r.status === "stopped") return `${REPORT_PREFIX}${r.name} was stopped and did not answer]`;
   return `${REPORT_PREFIX}${r.name} failed: ${r.why ?? "unknown"}]${r.modelFailed ? ` ${MODEL_FAILED}` : ""}`;
 }
@@ -264,7 +268,7 @@ export function queueNote(items: readonly any[] | undefined, parentId: string): 
   return `; ${each.length === 1 ? "1 message waits" : `${each.length} messages wait`} in its queue (${each.join("; ")})`;
 }
 /** What one child looks like to the list action: its record, whether it is gone, its pi.live doc, and the rest read for it. */
-export type ChildView = { name: string; rec: ChildRecord; deleted: boolean; live?: any; now?: BoardNow; lastAt?: number; queue?: readonly any[] };
+export type ChildView = { name: string; rec: ChildRecord; deleted: boolean; live?: any; now?: BoardNow; lastAt?: number; queue?: readonly any[]; held?: number };
 /**
  * One child's line for the list action (Stage 4.9i, D254; after pi-pocket (MIT) #320 e683fb7c statusLine). At work:
  * what it does (the call it runs, its answer, a compaction, a provider's limit it waits for, a model request it retries)
@@ -275,7 +279,8 @@ export function childLine(c: ChildView, o: { parentId: string; at: number; stall
   const head = `${c.name} (session ${c.rec.sessionId}${c.rec.toolset === "read-only" ? ", read-only" : ""})`;
   const busy = !c.deleted && c.live?.run !== undefined;
   const st = childStatus(c.rec, { deleted: c.deleted, busy });
-  const queue = c.deleted ? "" : queueNote(c.queue, o.parentId);
+  // (Stage 5.0d) what a person's Stop holds there: it goes only when the person sends it
+  const queue = c.deleted ? "" : `${queueNote(c.queue, o.parentId)}${c.held ? `; ${c.held} held there by the user's Stop` : ""}`;
   if (st !== "working") return `${head}: ${st}${st === "failed" && c.rec.error ? ` (${c.rec.error})` : ""}${queue}`;
   const parts = ["working"];
   const n: any = c.now;
@@ -402,7 +407,103 @@ export function createSubagents(deps: SubagentDeps) {
   // fromAgent (Stage 4.7n): the parent's agent wrote the message (the tool's spawn and message), so it goes in as
   // SUBAGENT_MESSAGE_KIND; absent (a person's "@<agent>", a task made before it): a plain user message
   type ReporterInput = { name: string; sessionId: string; message: string; requestId: string; followUp?: true; fromAgent?: true };
-  const Reporter = defineTask<ReporterInput, { phase: "deliver" }, null>({
+  // (Stage 5.0d, D263; after pi-pocket (MIT) e3aa23d1, eb847968) "follow": a person's Stop of the child held the message
+  // (src/queue-hold.ts: key = its submission id there, request = the request id it goes out with when sent); the parent
+  // was told at once, and the reporter waits until the held message leaves the held list: sent (its answer is reported
+  // as any other) or withdrawn (reported so). The task's version stays: a task made before has no "follow" phase to run.
+  type ReporterState = { phase: "deliver" } | { phase: "follow"; key: string; request: string };
+  type Report = { status: ReportStatus; why?: string; answer?: string; answerId?: number; modelFailed?: boolean; heldAs?: "waits" | "withdrawn" };
+  /** Waits until child `sid`'s held list no longer has `key` (sent, edited or dropped); at once when it is not there. */
+  const whileHeld = async (runtime: any, sid: number, key: string, context: any) => {
+    const has = (v: any) => (v?.items ?? []).some((it: HeldItem) => it.key === key);
+    const watch = await runtime.watchDoc(HeldDoc, sid, context);
+    if (!watch || !has(watch.value)) { await watch?.stop(); return; }
+    try {
+      await new Promise<void>((resolve, reject) => {
+        watch.start(onDocValue((v: any) => { if (!has(v)) resolve(); }));
+        void watch.closed.then(() => reject(new Error("the held list's watch ended")), reject);
+      });
+    } finally { await watch.stop(); }
+  };
+  /** How submission `subId` of child `sessionId` ended: a report, or held by a person's Stop (the held item). */
+  const outcomeOf = async (runtime: any, context: any, sessionId: string, subId: number): Promise<Report | { held: HeldItem }> => {
+    const sub = await deps.harness().submission(subId, context);
+    // pi-durable leaves a failed run's inbox alone: a message still queued once the child is idle would wait for
+    // a boundary that never comes, so it is withdrawn (pi-pocket's reporter does the same)
+    const watch: any = await runtime.watchDoc(LiveDoc, Number(sessionId) as any, context);
+    let withdrawn = false, withdrawing: Promise<unknown> = Promise.resolve();
+    let settled: any;
+    try {
+      if (watch) {
+        const strand = async (live: any) => {
+          if (live !== null && live?.run === undefined) {
+            const abort = sub.abort(context);
+            withdrawing = abort;
+            if ((await abort) === "aborted") withdrawn = true;
+          }
+        };
+        await strand(watch.value);
+        watch.start(onDocValue(strand));
+      }
+      settled = await sub.wait(context);
+    } finally {
+      await watch?.stop();
+      await withdrawing.catch(() => {});
+    }
+    if (settled.status === "unanswered") {
+      if (!withdrawn && settled.reason === "aborted") {
+        // (Stage 5.0d) a person's Stop took it out of the queue to hold it, not to drop it
+        const held = ((await runtime.snapshot(HeldDoc, Number(sessionId), context).catch(() => undefined)) as any)?.items?.find((it: HeldItem) => it.key === String(subId));
+        if (held) return { held: JSON.parse(JSON.stringify(held)) };
+      }
+      const failed = !withdrawn && modelFailure(settled.reason, settled.detail);
+      const report: Report = withdrawn ? { status: "failed", why: IDLE } : settled.reason === "aborted" ? { status: "stopped" } : { status: "failed", why: whyUnanswered(settled.reason, settled.detail), modelFailed: failed };
+      if (failed) {
+        const c: any = await deps.harness().conversation(Number(sessionId), context).catch(() => undefined);
+        const ran: any = c ? await c.agent(context).catch(() => undefined) : undefined;
+        if (ran?.model) report.why = `${ran.model.provider}/${ran.model.modelId}: ${report.why}`;
+      }
+      return report;
+    }
+    const conv = await deps.harness().conversation(Number(sessionId), context);
+    const page = await conv.entries({ minEntryId: settled.answer, maxEntryId: settled.answer }, 1, undefined, context);
+    return { status: "answered", answer: maskExec(textOf(page.items?.[0]?.model?.[0]?.content)), answerId: Number(settled.answer) };
+  };
+  /** A reporter's error as a report (the harness closing throws on: the phase runs again after the restart). */
+  const errorReport = (e: any, signal: AbortSignal | undefined): Report => {
+    if (signal?.aborted) throw e;
+    const code = typeof e?.code === "string" ? e.code : "";
+    // (shell_running: a fallback; deps.send waits for a send gate that says when it is done, as a "!" command's does)
+    return { status: "failed", why: code === "queue_full" ? "its queue of messages is full; wait for it" : code === "shell_running" ? "a command runs in its session" : whyUnanswered("error", String(e?.message ?? e)) };
+  };
+  /** The report into the parent's outbox and the child's record, in one commit; `next`: the checkpoint then (else the end). */
+  const finish = async (runtime: any, context: any, name: string, sessionId: string, report: Report, next?: ReporterState) => {
+    if (report.status === "failed") deps.log(`session ${runtime.conversationId}: subagent ${name} (session ${sessionId}) failed: ${maskAll(report.why ?? "").slice(0, 200)}`);
+    const end = next ? { status: "running", checkpoint: next } : terminal;
+    await runtime.commit(async (tx: any) => {
+      const state: SubagentsState = await tx.doc(SubagentsDoc, runtime.conversationId);
+      const meta = await tx.doc(deps.meta, runtime.conversationId);
+      if (!meta.createdAt || meta.deletedAt) return terminal; // the parent is gone
+      const rec = own(state.agents, name) as ChildRecord | undefined;
+      const mine = rec !== undefined && rec.sessionId === sessionId;
+      if (report.answerId !== undefined && mine && rec!.reported.includes(report.answerId)) return terminal; // reported already
+      if (mine) {
+        rec!.answeredAt = Date.now();
+        rec!.status = report.status;
+        if (report.answerId !== undefined) rec!.reported = [...rec!.reported, report.answerId].slice(-50);
+        if (report.status === "failed") rec!.error = report.why; else delete rec!.error;
+      }
+      await putReports(tx, runtime.conversationId, [{ name, sessionId, status: report.status, text: reportText({ name, ...report }) }]);
+      return end;
+    }, context);
+    changed(runtime.conversationId);
+  };
+  /** A submission's outcome reported; held: the parent told now, and the reporter follows it (phase "follow"). */
+  const report = async (runtime: any, context: any, name: string, sessionId: string, o: Report | { held: HeldItem }) => {
+    if ("held" in o) return finish(runtime, context, name, sessionId, { status: "stopped", heldAs: "waits" }, { phase: "follow", key: String(o.held.key), request: String(o.held.requestId) });
+    return finish(runtime, context, name, sessionId, o);
+  };
+  const Reporter = defineTask<ReporterInput, ReporterState, null>({
     name: "piayn.subagent-reporter",
     version: 1,
     initial: () => ({ phase: "deliver" }),
@@ -410,73 +511,28 @@ export function createSubagents(deps: SubagentDeps) {
       deliver: async (reporter, runtime, context) => {
         const { name, sessionId, message, requestId, followUp, fromAgent } = reporter.input;
         const signal = signalOf(runtime, context);
-        let report: { status: ReportStatus; why?: string; answer?: string; answerId?: number; modelFailed?: boolean };
+        let o: Report | { held: HeldItem };
         try {
           const entry = fromAgent ? { kind: SUBAGENT_MESSAGE_KIND, data: { fromId: String(runtime.conversationId) } } : undefined;
           const subId = await deps.send(sessionId, message, requestId, signal, entry, followUp ? { whenBusy: "followUp" } : undefined);
-          if (subId === undefined) report = { status: "stopped" }; // the child was deleted
-          else {
-            const sub = await deps.harness().submission(Number(subId), context);
-            // pi-durable leaves a failed run's inbox alone: a message still queued once the child is idle would wait for
-            // a boundary that never comes, so it is withdrawn (pi-pocket's reporter does the same)
-            const watch: any = await runtime.watchDoc(LiveDoc, Number(sessionId) as any, context);
-            let withdrawn = false, withdrawing: Promise<unknown> = Promise.resolve();
-            let settled: any;
-            try {
-              if (watch) {
-                const strand = async (live: any) => {
-                  if (live !== null && live?.run === undefined) {
-                    const abort = sub.abort(context);
-                    withdrawing = abort;
-                    if ((await abort) === "aborted") withdrawn = true;
-                  }
-                };
-                await strand(watch.value);
-                watch.start(onDocValue(strand));
-              }
-              settled = await sub.wait(context);
-            } finally {
-              await watch?.stop();
-              await withdrawing.catch(() => {});
-            }
-            if (settled.status === "unanswered") {
-              const failed = !withdrawn && modelFailure(settled.reason, settled.detail);
-              report = withdrawn ? { status: "failed", why: IDLE } : settled.reason === "aborted" ? { status: "stopped" } : { status: "failed", why: whyUnanswered(settled.reason, settled.detail), modelFailed: failed };
-              if (failed) {
-                const c: any = await deps.harness().conversation(Number(sessionId), context).catch(() => undefined);
-                const ran: any = c ? await c.agent(context).catch(() => undefined) : undefined;
-                if (ran?.model) report.why = `${ran.model.provider}/${ran.model.modelId}: ${report.why}`;
-              }
-            } else {
-              const conv = await deps.harness().conversation(Number(sessionId), context);
-              const page = await conv.entries({ minEntryId: settled.answer, maxEntryId: settled.answer }, 1, undefined, context);
-              report = { status: "answered", answer: maskExec(textOf(page.items?.[0]?.model?.[0]?.content)), answerId: Number(settled.answer) };
-            }
-          }
-        } catch (e: any) {
-          if (signal?.aborted) throw e; // the harness closes: the phase runs again after the restart (same request id)
-          const code = typeof e?.code === "string" ? e.code : "";
-          // (shell_running: a fallback; deps.send waits for a send gate that says when it is done, as a "!" command's does)
-          report = { status: "failed", why: code === "queue_full" ? "its queue of messages is full; wait for it" : code === "shell_running" ? "a command runs in its session" : whyUnanswered("error", String(e?.message ?? e)) };
-        }
-        if (report.status === "failed") deps.log(`session ${runtime.conversationId}: subagent ${name} (session ${sessionId}) failed: ${maskAll(report.why ?? "").slice(0, 200)}`);
-        await runtime.commit(async (tx: any) => {
-          const state: SubagentsState = await tx.doc(SubagentsDoc, runtime.conversationId);
-          const meta = await tx.doc(deps.meta, runtime.conversationId);
-          if (!meta.createdAt || meta.deletedAt) return terminal; // the parent is gone
-          const rec = own(state.agents, name) as ChildRecord | undefined;
-          const mine = rec !== undefined && rec.sessionId === sessionId;
-          if (report.answerId !== undefined && mine && rec!.reported.includes(report.answerId)) return terminal; // reported already
-          if (mine) {
-            rec!.answeredAt = Date.now();
-            rec!.status = report.status;
-            if (report.answerId !== undefined) rec!.reported = [...rec!.reported, report.answerId].slice(-50);
-            if (report.status === "failed") rec!.error = report.why; else delete rec!.error;
-          }
-          await putReports(tx, runtime.conversationId, [{ name, sessionId, status: report.status, text: reportText({ name, ...report }) }]);
-          return terminal;
-        }, context);
-        changed(runtime.conversationId);
+          o = subId === undefined ? { status: "stopped" } : await outcomeOf(runtime, context, sessionId, Number(subId)); // (undefined: the child was deleted)
+        } catch (e: any) { o = errorReport(e, signal); }
+        await report(runtime, context, name, sessionId, o);
+      },
+      follow: async (reporter, runtime, context) => {
+        const { name, sessionId } = reporter.input;
+        const { key, request } = reporter.state.checkpoint as { key: string; request: string };
+        const signal = signalOf(runtime, context);
+        let o: Report | { held: HeldItem };
+        try {
+          await whileHeld(runtime, Number(sessionId), String(key), context);
+          const m: any = await runtime.snapshot(deps.meta, Number(sessionId), context).catch(() => undefined);
+          if (!m?.createdAt || m.deletedAt) { await report(runtime, context, name, sessionId, { status: "stopped" }); return; } // (deleted: its held list went with it)
+          const c: any = await deps.harness().conversation(Number(sessionId), context).catch(() => undefined);
+          const sent: any = c ? await c.commit((tx: any) => tx.submissionByRequest(c.id, String(request)), context).catch(() => undefined) : undefined;
+          o = sent === undefined ? { status: "stopped", heldAs: "withdrawn" } : await outcomeOf(runtime, context, sessionId, Number(sent.id));
+        } catch (e: any) { o = errorReport(e, signal); }
+        await report(runtime, context, name, sessionId, o);
       },
     },
     abort: (_r, runtime, context) => runtime.commit(() => ({ status: "terminal", outcome: { status: "aborted" } }), context),
@@ -700,9 +756,10 @@ export function createSubagents(deps: SubagentDeps) {
           const sid = Number(rec.sessionId);
           const live: any = deleted ? undefined : await api.snapshot(LiveDoc, sid, context).catch(() => undefined);
           const queue: any[] = deleted ? [] : (((await api.snapshot(InboxDoc, sid, context).catch(() => undefined)) as any)?.items ?? []).filter((it: any) => it?.mode !== "write");
+          const held = deleted ? 0 : await heldCount(api, sid, context);
           const busy = live?.run !== undefined;
-          if (!want && !busy && !queue.length) { const st = childStatus(rec, { deleted, busy: false }); rest[st] = (rest[st] ?? 0) + 1; continue; }
-          const view: ChildView = { name, rec, deleted, live, queue };
+          if (!want && !busy && !queue.length && !held) { const st = childStatus(rec, { deleted, busy: false }); rest[st] = (rest[st] ?? 0) + 1; continue; }
+          const view: ChildView = { name, rec, deleted, live, queue, held };
           if (busy) {
             // one page of its newest entries: its last activity, and the arguments of the call it runs
             const conv: any = await deps.harness()?.conversation(sid, context).catch(() => undefined);

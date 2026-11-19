@@ -231,12 +231,18 @@ describe("the schedule task in the agent (harness clock moved ahead)", () => {
       // the log says it with ids only (4.9n: the line was lost before, the item a revoked draft)
       expect(logged.filter((l) => /scheduled message 1 skipped \(every 10 minutes\): its last one still waits in the queue \(\d skipped\)/.test(l)).length).toBe(2);
       expect(logged.join("\n")).not.toContain("ping");
-      // the queue is freed (a Stop withdraws it): the next turn sends; skipped stays as it was (D257: it adds up)
+      // (Stage 5.0d, D263) a person's Stop holds the queue: the held message still waits, so the next turn skips too
+      expect(await agent.held.hold(c)).toBe(2);
       await A.stopSession(c);
       await c.waitForIdle(ctx);
       offset = 44 * MIN;
+      await until(async () => (await sched1(agent, c))?.skipped === 3);
+      expect((await sched1(agent, c)).runs).toBe(1);
+      // the held ones dropped: the next turn sends; skipped stays as it was (D257: it adds up)
+      for (const h of await agent.held.view(agent.harness, c.id)) await agent.held.drop(c, h.key);
+      offset = 55 * MIN;
       const s2 = await until(async () => { const s = await sched1(agent, c); return s?.runs === 2 ? s : undefined; });
-      expect(s2.skipped).toBe(2);
+      expect(s2.skipped).toBe(3);
       await until(async () => { const x = await state(c); return !x.busy && scheduledUsers(x).some((i: any) => !i.queued && i.text.startsWith("ping")); });
     });
   }, 30000);

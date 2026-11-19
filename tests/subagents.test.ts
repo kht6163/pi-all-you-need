@@ -274,6 +274,32 @@ describe("over HTTP (stub server)", () => {
     await c.post("/api/subagents/settings", { stalledMinutes: 30 });
   }, 60_000);
 
+  test("(5.0d) a person's Stop of a child holds the parent's message: the parent is told, then gets its answer once sent, or hears it was withdrawn", async () => {
+    const parent = await newSession();
+    const kid = await spawn(parent, "holdee", `STUB_BASH:sleep 30.${TAG}`);
+    await until(kid, (s) => s.busy && lastTool(s)?.status === "running");
+    let t = await call(parent, { action: "message", name: "holdee", message: "first follow-up", followUp: true });
+    expect(t.output).toStartWith("Queued for holdee");
+    const told = (st: any, re: RegExp) => reports(st).some((r: any) => re.test(String(r.text ?? "")));
+    // a person stops the child: its queue is held, the parent hears at once that its message waits there
+    expect((await c.post(`/api/sessions/${kid}/abort`, {})).j.held).toBe(1);
+    await until(parent, (st) => told(st, /holdee was stopped by the user; your message waits there, held/));
+    t = await call(parent, { action: "list", name: "holdee" });
+    expect(t.output).toContain("; 1 held there by the user's Stop");
+    // dropped: the parent hears it was withdrawn
+    const key = (await state(kid)).held[0].key;
+    expect((await c.call(`/api/sessions/${kid}/held/${key}`, { method: "DELETE", headers: { origin: srv.base, "content-type": "application/json" } })).j).toEqual({ dropped: true });
+    await until(parent, (st) => !st.busy && told(st, /holdee was stopped by the user, who withdrew your message/));
+    // busy again, a second message held by a second Stop, then sent: its answer comes to the parent
+    await call(parent, { action: "message", name: "holdee", message: `STUB_BASH:sleep 31.${TAG}` });
+    await until(kid, (s) => s.busy && lastTool(s)?.status === "running");
+    await call(parent, { action: "message", name: "holdee", message: "second follow-up", followUp: true });
+    expect((await c.post(`/api/sessions/${kid}/abort`, {})).j.held).toBe(1);
+    await until(kid, (s) => !s.busy);
+    expect((await c.post(`/api/sessions/${kid}/held`, { action: "send" })).j).toEqual({ sent: 1 });
+    await until(parent, (st) => !st.busy && told(st, /holdee answered, no reply needed\] stub reply: second follow-up/));
+  }, 60_000);
+
   test("at most 8 live children; a deleted one frees its place (and its name)", async () => {
     const parent = await newSession();
     const names = Array.from({ length: MAX_CHILDREN + 1 }, (_, i) => `c${i}`);

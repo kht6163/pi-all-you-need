@@ -1151,6 +1151,37 @@
     "note.goal_cut_off": "서버 재시작으로 {command} 검사가 끊겼어요 ({max}번 중 {tries}번째). 다음 답 뒤에 다시 실행해요.",
     "note.goal_output": "출력 보기", // SHORT
 
+    // ---- held
+    // what a Stop held (Stage 5.0d, D263; app.d/held.js): the bar above the queue bar, its list, the route's errors
+    "held.region": "보류된 메시지",
+    "held.count": "{count, plural, other {메시지 #개 보류됨}}",
+    "held.view": "보기", // SHORT
+    "held.hide": "접기", // SHORT
+    "held.sendAll": "모두 보내기", // SHORT
+    "held.sendAllTitle": "보류된 메시지를 모두 지금, 원래 순서와 방식대로 보내요",
+    "held.send": "보내기", // SHORT
+    "held.sendTitle": "이 메시지를 지금, 원래 방식대로 보내요",
+    "held.edit": "수정", // SHORT
+    "held.editTitle": "이 메시지를 입력창으로 되돌려요",
+    "held.drop": "이 메시지 철회",
+    "held.mode.steer": "끼어들기", // SHORT
+    "held.mode.followUp": "대기열", // SHORT
+    "held.from.person": "나",
+    "held.from.team": "팀원",
+    "held.from.schedule": "예약",
+    "held.from.webhook": "웹훅",
+    "held.from.subagent": "서브에이전트 보고",
+    "held.from.pip": "PiP",
+    "held.from.background": "백그라운드 작업",
+    "held.from.prWatch": "PR 감시",
+    "held.from.agent": "상위 에이전트",
+    "held.failed": "하지 못했어요: {error}",
+    "held.err.gone": "그 메시지는 더 이상 보류되어 있지 않아요",
+    "held.err.notEditable": "내가 쓴 메시지만 수정할 수 있어요",
+    "held.err.masked": "메시지에 가려진([REDACTED]) 부분이 있어요. 철회하고 다시 입력해 주세요",
+    "held.err.full": "대기열이 {max}개를 넘게 돼요. 기다리거나 몇 개를 철회해 주세요",
+    "held.err.bad": "보류된 메시지에 할 수 없는 동작이에요",
+
     // ---- home-menu
     // the top bar's menu button with no session open (Stage 4.7s): opens the launcher
     "home.menu": "동작·설정 ({keys})",
@@ -1839,7 +1870,7 @@
     "note.reset_handoff": "새 컨텍스트로 시작했어요. 이어받은 메모:",
     "note.compaction_summary": "요약 보기",
     "stop": "정지",
-    "stop.withQueue": "정지 (대기 중인 메시지도 취소돼요)",
+    "stop.withQueue": "정지 (대기 중인 메시지는 보류돼 직접 보낼 수 있어요)",
     "stop.failed": "정지 실패: {error}",
     "queue.groupLabel": "작업 중에 보낼 때",
     "queue.steer": "끼어들기", // SHORT
@@ -1852,7 +1883,7 @@
     "queue.cancelAll": "모두 취소", // SHORT
     "queue.count": "{count, plural, other {대기 중 #개}}",
     "esc.hint": "Esc를 한 번 더 누르면 정지",
-    "esc.hintQueue": "{count, plural, other {Esc를 한 번 더 누르면 정지 (대기 중인 메시지 #개도 취소돼요)}}",
+    "esc.hintQueue": "{count, plural, other {Esc를 한 번 더 누르면 정지 (대기 중인 메시지 #개는 보류돼요)}}",
     "setup.bar": "프로바이더가 설정되지 않아 메시지를 보낼 수 없어요.",
     "setup.link": "설정하기", // SHORT
 

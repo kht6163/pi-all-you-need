@@ -71,6 +71,16 @@ export type QueueMoveDeps = {
   gone: () => Error;
 };
 
+/** Request ids of `conv`'s queued inputs into `into` (a commit cannot read a submission by its id): read before the
+ * commit that takes them (the Interrupts here, src/queue-hold.ts's hold). */
+export async function queuedRequestIds(h: any, conv: any, into: Map<number, string | undefined>): Promise<void> {
+  const items: any[] = (await h.snapshot(InboxDoc, conv.id, context))?.items ?? [];
+  for (const it of items) {
+    if (it.mode === "write" || into.has(Number(it.id))) continue;
+    const rec = await (await h.submission(it.id, context))?.status(context);
+    into.set(Number(it.id), rec?.requestId);
+  }
+}
 /** What `takeQueued` took: the others to queue again (in order) and their request ids old -> new. */
 export type Taken = { others: Requeue[]; renamed: Map<string, string> };
 /** The composer's Interrupt in sendMessage's commit (Stage 5.0a, D262): see `interrupter` in createQueueMove. */
@@ -180,16 +190,7 @@ export function createQueueMove(deps: QueueMoveDeps) {
     }, ctx),
   });
 
-  /** Request ids of the queued inputs (a commit cannot read a submission by its id): read before the commit. */
-  const requestIds = async (conv: any, into: Map<number, string | undefined>) => {
-    const h = deps.harness();
-    const items: any[] = (await h.snapshot(InboxDoc, conv.id, context))?.items ?? [];
-    for (const it of items) {
-      if (it.mode === "write" || into.has(Number(it.id))) continue;
-      const rec = await (await h.submission(it.id, context))?.status(context);
-      into.set(Number(it.id), rec?.requestId);
-    }
-  };
+  const requestIds = (conv: any, into: Map<number, string | undefined>) => queuedRequestIds(deps.harness(), conv, into);
 
   /**
    * Move queued message `sid` of `conv` (the caller holds the session lock). steer / followUp: the item's mode; interrupt:

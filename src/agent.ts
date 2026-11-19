@@ -57,6 +57,8 @@ import { PUSH_ENTRY_KIND, pushNote } from "./push.ts"; // push's transcript note
 import { createPrComment, PR_COMMENT_ENTRY_KIND, PR_COMMENT_EXTENSION, PR_COMMENT_TOOL, prCommentCall, prCommentNote } from "./pr-comment.ts"; // PR comment (Stage 3.5b)
 import { createPrWatch, PR_REPORT_ENTRY_KIND, PR_WATCH_ENTRY_KIND, PR_WATCH_EXTENSION, PR_WATCH_TOOL, prUrlParts, type PrWatchTiming, type SendResult } from "./pr-watch.ts";
 import { createQueueMove, type Interrupter, type MoveMode, type MoveResult } from "./queue-move.ts";
+import { createQueueHold } from "./queue-hold.ts";
+import { HeldDoc } from "./held.ts";
 import { readCodingTools } from "./read-images.ts"; // read's images resized and converted (Stage 4.9q, D261)
 import { ModelImages } from "./model-images.ts"; // attached images made ready as they upload (Stage 4.6b, D213)
 import { SESSION_TAGS_EXTENSION, tagsField } from "./session-tags.ts"; // session tags (Stage 3.8h, D151)
@@ -863,6 +865,12 @@ export async function openAgent(opts: AgentOptions) {
     meta: SessionMeta, harness: () => harnessRef, log: opts.log, gone: () => new SessionGone("no such session"),
     stop: (conv, cid, run) => (opts.stopRun ? opts.stopRun(conv, cid, run) : stopSession(conv, undefined, run)),
   });
+  // what a person's Stop held (Stage 5.0d, D263; src/queue-hold.ts): the server's stopRun holds, the held routes send,
+  // edit and drop (src/features/held.ts)
+  const queueHold = createQueueHold({
+    meta: SessionMeta, harness: () => harnessRef, log: opts.log, gone: () => new SessionGone("no such session"), maxQueued: MAX_QUEUED,
+    textOf: (content, entry) => String((userItem(content, entry) as any).text ?? ""), edit: queuedEdit, agentMessageKind: SUBAGENT_MESSAGE_KIND,
+  });
   // ---- project memory (Stage 3.1b, memory.ts; adapted from pi-pocket (MIT) extensions/memory.ts) ----
   // The approved notes of the session's project (opts.memory), fenced as the owner's approved background (memorySection).
   // None approved, no store, a session without a project, or the "memory" switch off: no section (a patch removes it),
@@ -1385,6 +1393,8 @@ export async function openAgent(opts: AgentOptions) {
     queueInterruptTask: queueMove.task,
     /** The composer's Interrupt (Stage 5.0a, D262): sendMessage's how.interrupt (src/queue-move.ts interrupter). */
     interrupter: queueMove.interrupter,
+    /** What a person's Stop held (Stage 5.0d, D263; src/queue-hold.ts): hold, send, edit, drop, view. */
+    held: queueHold,
     /** PR watch (Stage 3.3j, src/pr-watch.ts): start / stop / stopAll / get / list / view, attach (the server); undefined without opts.prWatch. */
     prWatch,
     /** PR comment (Stage 3.5b, src/pr-comment.ts): list / post / reject / field, attach (the server); undefined without opts.prComment. */
@@ -2439,6 +2449,9 @@ export async function deleteSessionLocked(conv: any): Promise<void> {
     // its schedules end (Stage 2.5k): each task finds its schedule gone at its next look (schedules.ts SCHEDULE_TICK_MS)
     const sched = await tx.doc(ScheduleDoc, conv.id);
     for (const k of Object.keys(sched.items)) delete sched.items[k];
+    // what a Stop held goes with it (Stage 5.0d): a reporter following one hears it withdrawn
+    const held = await tx.doc(HeldDoc, conv.id);
+    if (held.items.length) held.items = [];
   }, context);
   for (const hook of deleteHooks) await hook(String(conv.id)).catch(() => {});
   // The session's uploads are kept on purpose (<project>/.piayn/uploads/<id>; workspace/uploads/<id> for sessions of the
@@ -3464,18 +3477,37 @@ export async function editQueued(conv: any, id: number): Promise<EditedQueued | 
     const items = (await tx.doc(InboxDoc, conv.id)).items;
     const i = items.findIndex((it: any) => Number(it.id) === id && it.mode !== "write");
     if (i < 0) return "gone";
-    const it = items[i], kind = it.entry?.kind;
-    if (kind !== undefined && kind !== ATTACH_ENTRY_KIND) return "not_editable";
-    const item: any = userItem(it.entry?.model?.[0]?.content ?? it.content, it.entry);
-    const text = String(item.command?.typed ?? item.text ?? "");
-    const own = String(conv.id);
-    const atts = (Array.isArray(item.attachments) ? item.attachments : []) as any[];
-    if (atts.some((a) => !a.name || (a.owner !== undefined && a.owner !== own))) return "not_editable";
-    if (maskAll(text) !== text) return "masked";
+    const it = items[i];
+    const r = queuedEdit(it.entry?.model?.[0]?.content ?? it.content, it.entry, String(conv.id));
+    if (typeof r === "string") return r;
     tx.settleSubmission(it.id, { status: "unanswered", reason: "aborted" });
     items.splice(i, 1);
-    return { text, attachments: atts.map((a) => ({ name: a.name, display: a.display || a.name, size: a.size, mime: a.mime, image: a.image === true })) };
+    return r;
   }, context);
+}
+/**
+ * Send what a person's Stop held (Stage 5.0d, D263; src/queue-hold.ts send): under the session lock and its send gates
+ * (SendRefused: a "!" command, a spend limit), all in their order or the one `key`. The count; "gone"; "full".
+ */
+export async function sendHeld(agent: Agent, conv: any, key?: string): Promise<number | "gone" | "full"> {
+  return withSessionLock(String(conv.id), async () => {
+    checkSendGates(String(conv.id));
+    return agent.held.send(conv, key);
+  });
+}
+/**
+ * Whether a queued (or held, Stage 5.0d) input can come back to the composer, and what comes (editQueued's rule): only a
+ * plain or attachment message (no other entry kind), only this session's uploads, and not words the display masks.
+ */
+export function queuedEdit(content: unknown, entry: any, convId: string): EditedQueued | "not_editable" | "masked" {
+  const kind = entry?.kind;
+  if (kind !== undefined && kind !== ATTACH_ENTRY_KIND) return "not_editable";
+  const item: any = userItem(content, entry);
+  const text = String(item.command?.typed ?? item.text ?? "");
+  const atts = (Array.isArray(item.attachments) ? item.attachments : []) as any[];
+  if (atts.some((a) => !a.name || (a.owner !== undefined && a.owner !== convId))) return "not_editable";
+  if (maskAll(text) !== text) return "masked";
+  return { text, attachments: atts.map((a) => ({ name: a.name, display: a.display || a.name, size: a.size, mime: a.mime, image: a.image === true })) };
 }
 
 /** The goal hook's next message (goalYield): one text part, never a typed message's plain string. */

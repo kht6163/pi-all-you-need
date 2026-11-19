@@ -39,6 +39,7 @@
 import { defineDoc, defineTask, InboxDoc, type TaskRuntime } from "@earendil-works/pi-durable";
 import { checkMoment, checkRepeat, describeRepeat, knownZone, nextRepeat, outsideWindow, parseWhen, WhenError, type Repeat } from "./when.ts";
 import { maskAll, maskExec } from "./mask.ts";
+import { HeldDoc } from "./held.ts";
 
 /** How a scheduled message starts, so the agent (and the transcript) know it was set up earlier. */
 export const SCHEDULED_PREFIX = "[scheduled] ";
@@ -319,13 +320,14 @@ export function createScheduleTask(deps: ScheduleTaskDeps) {
         // (were the late check first, the next window's send would reuse this request id and be swallowed as a retry);
         // (2) (Stage 4.9n, D258) due in its window but late past its end (the server was down, a "!" command held it):
         // no send, the next run in a window, a log line only; (3) (Stage 4.9m, D257) its last message still waits in the
-        // queue (any request id: also one an Interrupt moved): this turn is skipped
+        // queue (any request id: also one an Interrupt moved) or held by a Stop (Stage 5.0d): this turn is skipped
         if (item.every !== undefined) {
           let skip: ScheduleItem | undefined, late: ScheduleItem | undefined, ended = false;
           await runtime.commit(async (tx) => {
             const doc = await tx.doc(ScheduleDoc, runtime.conversationId);
             const own = await tx.submissionByRequest(runtime.conversationId, requestId);
             const inbox = await tx.doc(InboxDoc, runtime.conversationId);
+            const held = await tx.doc(HeldDoc, runtime.conversationId); // (Stage 5.0d: a Stop held it: it still waits)
             const cur = ownItem(doc.items, id);
             if (!owned(cur, runtime)) { ended = true; return finished; }
             if (cur.paused !== undefined) { ended = true; return { status: "running", checkpoint: { phase: "wait" } }; }
@@ -336,7 +338,7 @@ export function createScheduleTask(deps: ScheduleTaskDeps) {
               late = JSON.parse(JSON.stringify(cur)) as ScheduleItem;
               return { status: "running", checkpoint: { phase: "wait" } };
             }
-            if (!(cur.runs > 0) || !inbox.items.some(waitsFor(id))) return undefined;
+            if (!(cur.runs > 0) || !(inbox.items.some(waitsFor(id)) || held.items.some(waitsFor(id)))) return undefined;
             cur.skipped = (Number(cur.skipped) || 0) + 1;
             cur.skippedAt = now;
             cur.next = nextRepeat(cur.every as Repeat, now, cur.zone);

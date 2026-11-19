@@ -1128,6 +1128,37 @@
     "note.goal_cut_off": "サーバーの再起動で {command} のチェックが中断されました ({max} 回中 {tries} 回目)。次の回答の後にもう一度実行します。",
     "note.goal_output": "出力を表示", // SHORT
 
+    // ---- held
+    // what a Stop held (Stage 5.0d, D263; app.d/held.js): the bar above the queue bar, its list, the route's errors
+    "held.region": "保留中のメッセージ",
+    "held.count": "{count, plural, other {#件のメッセージを保留中}}",
+    "held.view": "表示", // SHORT
+    "held.hide": "閉じる", // SHORT
+    "held.sendAll": "すべて送信", // SHORT
+    "held.sendAllTitle": "保留中のメッセージをすべて今、元の順番と方法で送ります",
+    "held.send": "送信", // SHORT
+    "held.sendTitle": "このメッセージを今、元の方法で送ります",
+    "held.edit": "編集", // SHORT
+    "held.editTitle": "このメッセージを入力欄に戻します",
+    "held.drop": "このメッセージを取り消す",
+    "held.mode.steer": "割り込み待ち", // SHORT
+    "held.mode.followUp": "キュー", // SHORT
+    "held.from.person": "自分",
+    "held.from.team": "チームメンバー",
+    "held.from.schedule": "予約",
+    "held.from.webhook": "Webhook",
+    "held.from.subagent": "サブエージェントの報告",
+    "held.from.pip": "PiP",
+    "held.from.background": "バックグラウンドタスク",
+    "held.from.prWatch": "PR 監視",
+    "held.from.agent": "親エージェント",
+    "held.failed": "できませんでした: {error}",
+    "held.err.gone": "そのメッセージはもう保留されていません",
+    "held.err.notEditable": "自分のメッセージだけ編集できます",
+    "held.err.masked": "メッセージに隠された([REDACTED])部分があります。取り消して入力し直してください",
+    "held.err.full": "キューが{max}件を超えます。待つか、いくつか取り消してください",
+    "held.err.bad": "保留中のメッセージにはできない操作です",
+
     // ---- home-menu
     // the top bar's menu button with no session open (Stage 4.7s): opens the launcher
     "home.menu": "操作と設定 ({keys})",
@@ -1816,7 +1847,7 @@
     "note.reset_handoff": "新しいコンテキストで開始しました。引き継ぎメモ:",
     "note.compaction_summary": "要約を表示",
     "stop": "停止",
-    "stop.withQueue": "停止 (待機中のメッセージも取り消されます)",
+    "stop.withQueue": "停止 (待機中のメッセージは保留され、あとで送れます)",
     "stop.failed": "停止に失敗: {error}",
     "queue.groupLabel": "作業中に送信するとき",
     "queue.steer": "割り込み", // SHORT
@@ -1829,7 +1860,7 @@
     "queue.cancelAll": "すべて取消", // SHORT
     "queue.count": "{count, plural, other {待機中 #件}}",
     "esc.hint": "もう一度 Esc を押すと停止",
-    "esc.hintQueue": "{count, plural, other {もう一度 Esc を押すと停止 (待機中のメッセージ#件も取り消されます)}}",
+    "esc.hintQueue": "{count, plural, other {もう一度 Esc で停止(待機中のメッセージ#件は保留されます)}}",
     "setup.bar": "プロバイダーが設定されていないため、メッセージを送信できません。",
     "setup.link": "設定する", // SHORT
 

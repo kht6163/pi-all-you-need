@@ -231,12 +231,12 @@ export function registerSpendRoutes({ route, sessionRoute, json, log, agent, ext
     try {
       const conv = await agent.harness.conversation(Number(cid) as any, context).catch(() => undefined);
       if (!conv || closed) return;
-      // a run or queued messages (the abort withdraws them); fail closed as sessionWorking: a failed read tries the stop
+      // a run or queued messages (Stage 5.0d: the Stop holds them for the person); fail closed as sessionWorking: a failed read tries the stop
       const w = await conv.commit(async (tx: any) => ({ run: (await tx.doc(LiveDoc, conv.id)).run !== undefined, queued: (await tx.doc(InboxDoc, conv.id)).items.some((i: any) => i.mode !== "write") }), context)
         .catch(() => ({ run: true, queued: false }));
       if ((!w.run && !w.queued) || closed) return;
       // the note only when something was stopped: a run (it may end on its own between the read and the stop), or the
-      // queued messages the abort withdrew
+      // queued messages the Stop held
       if (!(await stopRun(conv, cid)) && !w.queued) return;
       log(`session ${cid}: stopped at the ${scope} token limit (${used} of ${limit} tokens)`);
       await conv.submit({ type: "write", entry: { kind: SPEND_ENTRY_KIND, data: { event: "stopped", scope, limit, used, at: agent.now() } } }, context);

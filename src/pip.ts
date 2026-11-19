@@ -45,6 +45,7 @@ import { maskAll, maskExec } from "./mask.ts";
 import { ABOUT_TAG, countOnce, createPipCompaction, type Made } from "./pip-compact.ts";
 import { modelFailure, MODEL_FAILED, whyUnanswered } from "./subagents.ts";
 import { describeRepeat, WHEN_HELP } from "./when.ts";
+import { heldCount } from "./held.ts";
 
 /** The switch (Settings > Extensions; src/features/extensions.ts orders): on by default. Off: the panel is hidden and
  * PiP's conversation takes no message (send gate pip_off), so reports and its own schedules wait. */
@@ -178,9 +179,10 @@ export function ago(at: number, now: number): string {
   return h < 48 ? `${h}h ago` : `${Math.floor(h / 24)}d ago`;
 }
 /** The line after an action: "#12 now: working, 1 message waiting." */
-export function statusLine(id: string, s: { busy: boolean; queued: number; archived?: boolean }): string {
+export function statusLine(id: string, s: { busy: boolean; queued: number; held?: number; archived?: boolean }): string {
   const parts = [s.busy ? "working" : "idle"];
   if (s.queued) parts.push(`${s.queued} message${s.queued === 1 ? "" : "s"} waiting`);
+  if (s.held) parts.push(`${s.held} held for the user`); // (Stage 5.0d: what a Stop held)
   if (s.archived) parts.push("archived");
   return `#${id} now: ${parts.join(", ")}.`;
 }
@@ -504,10 +506,10 @@ export function createPip(deps: PipDeps) {
   };
 
   /** Whether session `id` runs now and how many messages wait in its queue. */
-  const liveOf = async (read: any, id: string, context: any): Promise<{ busy: boolean; queued: number }> => {
+  const liveOf = async (read: any, id: string, context: any): Promise<{ busy: boolean; queued: number; held: number }> => {
     const live: any = await read.snapshot(LiveDoc, Number(id), context).catch(() => undefined);
     const inbox: any = await read.snapshot(InboxDoc, Number(id), context).catch(() => undefined);
-    return { busy: live?.run !== undefined && live?.run !== null, queued: (inbox?.items ?? []).filter((i: any) => i?.mode !== "write").length };
+    return { busy: live?.run !== undefined && live?.run !== null, queued: (inbox?.items ?? []).filter((i: any) => i?.mode !== "write").length, held: await heldCount(read, id, context) };
   };
   /** (Stage 4.9b) Why idle session `id`'s last run failed (deps.runFailure; masked, one line, cut), or undefined. */
   const failureOf = async (read: any, id: string, context: any): Promise<string | undefined> => {
@@ -976,7 +978,7 @@ export function createPip(deps: PipDeps) {
 
   const stopTool: any = defineTool({
     name: "session_stop",
-    description: "Stop the run in a session, and withdraw what waits in its queue.",
+    description: "Stop the run in a session; what waits in its queue is held for the user.",
     parameters: Type.Object({ session: sessionParam }),
     replay: "unsafe",
     callers: ["model"],
@@ -989,7 +991,7 @@ export function createPip(deps: PipDeps) {
       const server = await serverP;
       const ran = await server.stop(s.id);
       deps.log(`PiP session ${api.conversationId}: stopped session ${s.id}`);
-      return reply(`${ran ? `Stopped ${named(s.id, s.title)}.` : `${named(s.id, s.title)} was not working; its queue is cleared.`}\n${await status(api, s, context)}`, false, { action: "stop", sessionId: s.id });
+      return reply(`${ran ? `Stopped ${named(s.id, s.title)}.` : `${named(s.id, s.title)} was not working; its queue is held for the user.`}\n${await status(api, s, context)}`, false, { action: "stop", sessionId: s.id });
     },
   });
 

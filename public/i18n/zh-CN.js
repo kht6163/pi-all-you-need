@@ -1129,6 +1129,37 @@
     "note.goal_cut_off": "{command} 的检查被服务器重启中断（第 {tries}/{max} 次）；下次回答后会再次运行。",
     "note.goal_output": "查看输出", // SHORT
 
+    // ---- held
+    // what a Stop held (Stage 5.0d, D263; app.d/held.js): the bar above the queue bar, its list, the route's errors
+    "held.region": "已保留的消息",
+    "held.count": "{count, plural, other {已保留 # 条消息}}",
+    "held.view": "查看", // SHORT
+    "held.hide": "收起", // SHORT
+    "held.sendAll": "全部发送", // SHORT
+    "held.sendAllTitle": "现在按原来的顺序和方式发送所有保留的消息",
+    "held.send": "发送", // SHORT
+    "held.sendTitle": "现在按原来的方式发送这条消息",
+    "held.edit": "编辑", // SHORT
+    "held.editTitle": "把这条消息放回输入框",
+    "held.drop": "撤回这条消息",
+    "held.mode.steer": "插话", // SHORT
+    "held.mode.followUp": "排队", // SHORT
+    "held.from.person": "我",
+    "held.from.team": "团队成员",
+    "held.from.schedule": "计划",
+    "held.from.webhook": "Webhook",
+    "held.from.subagent": "子代理报告",
+    "held.from.pip": "PiP",
+    "held.from.background": "后台任务",
+    "held.from.prWatch": "PR 监视",
+    "held.from.agent": "上级代理",
+    "held.failed": "未能完成：{error}",
+    "held.err.gone": "这条消息已不再保留",
+    "held.err.notEditable": "只能编辑自己的消息",
+    "held.err.masked": "消息中有被隐藏（[REDACTED]）的部分；请撤回后重新输入",
+    "held.err.full": "队列将超过 {max} 条；请等待或撤回一些",
+    "held.err.bad": "不能对保留的消息这样操作",
+
     // ---- home-menu
     // the top bar's menu button with no session open (Stage 4.7s): opens the launcher
     "home.menu": "操作和设置 ({keys})",
@@ -1817,7 +1848,7 @@
     "note.reset_handoff": "已开始新的上下文。交接说明：",
     "note.compaction_summary": "查看总结",
     "stop": "停止",
-    "stop.withQueue": "停止（排队中的消息也会取消）",
+    "stop.withQueue": "停止（排队中的消息会被保留，可稍后发送）",
     "stop.failed": "停止失败：{error}",
     "queue.groupLabel": "运行中发送时",
     "queue.steer": "插入", // SHORT
@@ -1830,7 +1861,7 @@
     "queue.cancelAll": "全部取消", // SHORT
     "queue.count": "{count, plural, other {# 条排队中}}",
     "esc.hint": "再按一次 Esc 停止",
-    "esc.hintQueue": "{count, plural, other {再按一次 Esc 停止（排队中的 # 条消息也会取消）}}",
+    "esc.hintQueue": "{count, plural, other {再按一次 Esc 停止（排队中的 # 条消息会被保留）}}",
     "setup.bar": "尚未设置提供商，无法发送消息。",
     "setup.link": "去设置", // SHORT
 

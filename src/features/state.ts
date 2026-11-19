@@ -19,6 +19,7 @@
  *   shell 64 (Stage 3.1c, src/features/shell.ts; hub).
  *   asks 67 (Stage 4.1d, src/features/ask.ts; hub; only while an Ask card waits).
  *   forkedFrom 70 (src/server.ts).
+ *   held 71 (Stage 5.0d, src/features/held.ts; hub; only while a Stop holds some).
  *   prComments 78 (Stage 3.5b, src/features/pr-comment.ts; hub; only while the session has proposals).
  *   memory 80 (Stage 3.1b, src/features/memory.ts; hub).
  *   team 82 (Stage 3.3g, src/features/teams.ts; hub).

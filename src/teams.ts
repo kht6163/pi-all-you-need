@@ -41,6 +41,7 @@ import { applyDef, withDefInstructions, type FoundDef } from "./agent-defs.ts";
 import { freeName, modelFailure, MODEL_FAILED, whyUnanswered, type CardAgent, type StallNews } from "./subagents.ts";
 import { clock, span, type StallMark } from "./stall.ts";
 import { within } from "./projects.ts";
+import { heldCount } from "./held.ts";
 
 /** The switch (Settings > Extensions; src/features/extensions.ts orders: subagents 40, teams 42). Off by default: it lets
  * one session start runs in others. */
@@ -479,7 +480,8 @@ export function createTeams(deps: TeamDeps) {
         for (const [name, rec] of Object.entries(doc.members)) {
           const live = await isLive(rec);
           if (!live) { gone++; continue; }
-          lines.push(`${name} (session ${rec.sessionId}${rec.folder ? `, in ${rec.folder}` : ""}): ${memberStatus(rec, { deleted: false, busy: await busy(rec.sessionId) })}${rec.sessionId === callerId ? " (you)" : ""}`);
+          const held = await heldCount(api, rec.sessionId, context); // (Stage 5.0d: what a person's Stop holds there)
+          lines.push(`${name} (session ${rec.sessionId}${rec.folder ? `, in ${rec.folder}` : ""}): ${memberStatus(rec, { deleted: false, busy: await busy(rec.sessionId) })}${held ? `, held ${held}` : ""}${rec.sessionId === callerId ? " (you)" : ""}`);
         }
         if (!lines.length && !gone) return reply("No team yet: start a member.");
         if (gone) lines.push(`Deleted members: ${gone} (their names can be used again).`);

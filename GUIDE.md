@@ -976,8 +976,8 @@ even right when it was due. Only people pause and edit (PiP and agents can add, 
 paused one as paused. The header's clock chip counts down to the next one that is not paused ("2 scheduled · 12:04",
 minutes and seconds under an hour, then hours and minutes; on a phone the countdown only), as do the cards, by the
 server's clock (a device whose clock is off still counts right); with every schedule paused it says "2 paused".
-Deleting the session ends them; a fork starts with none. A Stop also withdraws one that is queued. A repeat whose last message still waits in
-the queue skips its turn instead of queueing another (one chat line counts the skips in a row; the list and Running now
+Deleting the session ends them; a fork starts with none. A Stop holds one that is queued (with the rest of the queue,
+below). A repeat whose last message still waits in the queue, or is held after a Stop, skips its turn instead of queueing another (one chat line counts the skips in a row; the list and Running now
 show how many it skipped). A repeat every so many minutes may run only inside a time window: `every 30m between 9:00
 and 17:00 on weekdays` (`on weekends`, `on mon,wed`; the end is not in it; `22:00 and 2:00` runs over midnight; not on a
 clock-time repeat or one of a day or more). One that comes due late past its window's end (the server was down) waits
@@ -1331,8 +1331,18 @@ withdrawn: a soft notice says so). Withdrawn text is not put back into the compo
 text). Queued text is shown up to 4000 characters; at most 10 messages can wait (the 11th send is refused, the text
 stays in the composer). **Esc twice within 1 s** stops the run: not during IME composition, not on key auto-repeat,
 not while idle; the Esc that closes the drawer or clears the search box does not count; the first press shows a hint.
-**Stop and Esc Esc also discard every queued message** (pi-durable's abort withdraws them); the hint and the Stop
-tooltip say so while some are queued.
+**Stop and Esc Esc hold the queued messages** instead of dropping them (also a Stop by PiP's `session_stop` and a
+spend limit's stop; the hint and the Stop tooltip say so while some are queued): a bar above the queue bar says how
+many wait, with **View** (each one's start, who it is from: you, a team member, a schedule, a webhook, subagent
+reports, PiP, a background task, PR watch or the parent agent, and its mode) and **Send all**; in the list each one has
+**Send**, **Edit** (your own messages only: back into the message box, its files too) and **×** (withdraw it). Sending
+goes in their order, each as it was queued (its mode; a webhook's or a team's message keeps its author, so MCP servers
+that do not run unattended still do not run for it), and only when the queue has room for them. Held messages stay
+across a restart; nothing else sends them. A message that comes meanwhile (yours, a report, a schedule) goes as usual
+and the held ones go after it when sent. The goal loop ends with the Stop and is not brought back by Send. PiP's own
+conversation, an Interrupt's stop and an agent stopping or deleting its subagent still withdraw the queue. A subagent
+whose parent's message is held tells the parent at once; once you send it, its answer comes back as any other (if you
+withdraw it, the parent hears that).
 
 ### Adding or translating a language
 
@@ -1638,7 +1648,8 @@ their bodies are never logged; responses are display-masked. Every id in a path 
 | `DELETE /api/sessions/:id/queue` | withdraw every queued message: `{withdrawn: n}`. Queued compaction/reset writes are never withdrawn. Both queue routes read no body (413 over 1 KB); the global Origin and JSON content-type checks apply |
 | `POST /api/sessions/:id/uploads` `{name, data}` | upload one file (`data` = standard base64, ≤ 10 MiB decoded; JSON body ≤ 14 MiB): **201** `{name, display, path, size, mime, image}` (`path` is relative to the session's project: `.piayn/uploads/<id>/<name>`). Errors carry a `code`: 413 `too_large`, 400 `bad_data` / `secret` / `unscannable`, 409 `too_many` / `not_plain` / `exists` / `project_unavailable` `{reason}`, 429 `busy` |
 | `GET /api/sessions/:id/uploads/:name[?from=<id>]` | a stored **image** (PNG/JPEG/GIF/WebP by magic number, checked on every request) with its sniffed content type; 404 for anything else (also text files and symlinks); 403 for a cross-site `Sec-Fetch-Site`. `from`: a session this one was forked from (a fork's inherited messages show the source's files; state attachments carry `owner`), else 404 |
-| `POST /api/sessions/:id/abort` | stop; also withdraws every queued message (pi-durable `Conversation.abort`) |
+| `POST /api/sessions/:id/abort` | stop; the queued messages are held (not in PiP's own session): `{ok, held}` (how many wait held now) |
+| `POST /api/sessions/:id/held` `{action: "send"}` / `POST /api/sessions/:id/held/:key` `{mode: "send" \| "edit"}` / `DELETE /api/sessions/:id/held/:key` | what a Stop held (state `held: [{key, mode, text, from, editable}]`): send all in their order or one (`{sent}`; the model and send gates as a message's; **409** `held_queue_full` `{max}` when the queue would pass its cap, nothing sent), edit one of your own back (`{text, attachments}`; **409** `held_not_editable`, `held_text_masked`), drop one (`{dropped: true}`); **409** `held_gone`, **400** `bad_held_action` |
 | `POST /api/sessions/:id/compact` `{instructions?}` | summarize the older part of the context now (pi-durable `Conversation.compact`; `instructions`: an optional focus for the summary, ≤ 8000 characters). The same model gate as `/messages` (**409** `provider_unconfigured` / `model_unavailable` / `needs_sign_in`); the session's next model is applied first. Waits up to 2.5 s: **200** `{ok, outcome: "done" \| "nothing" \| "failed" \| "aborted", error?}`, else **202** `{ok, outcome: "started", task}` (the state's `compacting` / `compactionFailure` follow it; a failure's `compactionFailure.taskId` is `task`). **409** `compacting` while one runs. Allowed while the session works (the summary is placed at the next boundary); Stop aborts it |
 | `POST /api/sessions/:id/reset` `{handoff?}` | start a new context: the model no longer sees earlier messages (they stay stored, but the view shows the active context only); `handoff` (≤ 20000 characters) becomes the new context's first message and shows under the note. While the session works it is placed at the next boundary. `{ok: true}` |
 | `GET` / `POST /api/sessions/:id/instructions` `{text}` | the session's instructions for the model, sent after piayn's own prompt sections in every request: GET `{text, masked}` (display-masked; `masked`: parts of the stored text are hidden, e.g. a URL password); POST stores `text` trimmed (≤ 8000 characters; `""` clears them; a known secret is stored as `[REDACTED]`) and answers `{ok, text}`; unchanged text, or GET's text sent back unchanged, writes nothing (hidden values are kept); an edit that keeps a hidden part is refused with **400** `instructions_masked` (retype or remove it). They apply from the next request, also mid-answer |

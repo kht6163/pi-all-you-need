@@ -470,9 +470,12 @@ describe("over HTTP (stub server)", () => {
     // stop: a running session
     await send(e, "STUB_LONG:3000");
     await until(e, (s) => s.busy && s);
+    // (Stage 5.0d, D263) what waits in its queue is held for the user, not withdrawn
+    expect((await c.post(`/api/sessions/${e}/messages`, { text: "kept for later", whenBusy: "followUp" })).status).toBe(202);
     const stop = await call("session_stop", { session: e });
-    expect(stop.output).toStartWith(`Stopped “STUB_LONG:300” (#${e}).\n#${e} now: idle`);
-    expect((await state(e)).busy).toBe(false);
+    expect(stop.output).toStartWith(`Stopped “STUB_LONG:300” (#${e}).\n#${e} now: idle, 1 held for the user.`);
+    expect([(await state(e)).busy, (await state(e)).held?.map((h: any) => h.text)]).toEqual([false, ["kept for later"]]);
+    await c.call(`/api/sessions/${e}/held/${(await state(e)).held[0].key}`, { method: "DELETE", headers: { origin: srv.base, "content-type": "application/json" } });
     // a target stopped before it answered PiP's message, and one deleted while followed: their reports say so
     const [x, y] = [await busyRead(), await busyRead()];
     expect((await call("session_send", { session: x, message: "after that" })).output).toStartWith(`Sent to “STUB_LONG:3000” (#${x})`);

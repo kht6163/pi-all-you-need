@@ -149,7 +149,7 @@ describe("Stage 2.1 queue (steer / followUp / withdraw)", () => {
     expect(app).toMatch(/e\.defaultPrevented \|\| e\.isComposing \|\| e\.keyCode === 229 \|\| e\.repeat/);
     expect(app).toMatch(/drawer-open"\)\) \{ e\.preventDefault\(\); setDrawer\(false\)/);
     expect(app).toContain('t(queuedCount ? "stop.withQueue" : "stop")');
-    expect(I18N.t("stop.withQueue")).toBe("정지 (대기 중인 메시지도 취소돼요)");
+    expect(I18N.t("stop.withQueue")).toBe("정지 (대기 중인 메시지는 보류돼 직접 보낼 수 있어요)"); // (Stage 5.0d: held, not canceled)
     const html = htmlSource();
     expect((html.match(/id="i-x"/g) ?? []).length).toBe(1);
     expect(html).toContain('data-mode="followUp"');
