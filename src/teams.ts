@@ -38,7 +38,8 @@ import { chooseLinkedModel, keyOf, type LinkedModelDeps } from "./linked-models.
 import { LINK_NAME, linkKind, registerLinkKind, type SessionLink } from "./links.ts";
 import { maskAll, maskExec } from "./mask.ts";
 import { applyDef, withDefInstructions, type FoundDef } from "./agent-defs.ts";
-import { freeName, modelFailure, MODEL_FAILED, whyUnanswered, type CardAgent } from "./subagents.ts";
+import { freeName, modelFailure, MODEL_FAILED, whyUnanswered, type CardAgent, type StallNews } from "./subagents.ts";
+import { clock, span, type StallMark } from "./stall.ts";
 import { within } from "./projects.ts";
 
 /** The switch (Settings > Extensions; src/features/extensions.ts orders: subagents 40, teams 42). Off by default: it lets
@@ -79,6 +80,8 @@ export type TeamMember = {
   sessionId: string; startedAt: number; asked?: string; askedAt?: number; deletedAt?: number; model?: string; folder?: string; agent?: string;
   /** (Stage 5.0h, D266) the runs whose end the team reporter told the lead (keys: "a<answer entry>", "r<run task>", "s<submission>"; the newest 50). */
   reported?: string[];
+  /** (Stage 5.0i, D265) the stall the watch told the lead last (src/stall.ts stallStep): not told twice, a restart too. */
+  stall?: StallMark;
 };
 /** The lead's team: its members by name, and the messages sent since a person last wrote (`at`: the last one). */
 export type TeamState = { members: Record<string, TeamMember>; relay: { sent: number; at?: number } };
@@ -117,8 +120,15 @@ export function teamMessageBody(text: string): string {
 /** Longest final answer a member's run reports to its lead (Stage 5.0h, D266; pi-pocket MAX_REPORT): the rest is in its session. */
 export const MAX_TEAM_ANSWER = 6_000;
 /** What a team message is besides a message (Stage 5.0h: the end of a member's run, told to its lead by itself). */
-export type TeamNote = "answer" | "failed" | "stopped";
-export const TEAM_NOTES: readonly TeamNote[] = ["answer", "failed", "stopped"];
+export type TeamNote = "answer" | "failed" | "stopped" | "stalled";
+export const TEAM_NOTES: readonly TeamNote[] = ["answer", "failed", "stopped", "stalled"];
+/**
+ * What the stall watch tells the lead of a member at work with no progress (Stage 5.0i, D265; after pi-pocket (MIT)
+ * 512abf78, without its stop): how long, on what, since when; nothing was stopped.
+ */
+export function teamStalledText(name: string, sessionId: string, quietMs: number, on: string, since: number): string {
+  return `Team member "${name}" (session ${sessionId}) stalled: no progress for ${span(quietMs)}, waiting on ${on} since ${clock(since)}. Nothing was stopped: wait, send to it, or tell the user.`;
+}
 /**
  * What the lead reads when a member's run that took its message ended (Stage 5.0h, D266; after pi-pocket (MIT) 856401c2,
  * f5dc13bd): its final answer (at most MAX_TEAM_ANSWER characters), why it failed, or that it was stopped; the answer
@@ -626,7 +636,40 @@ export function createTeams(deps: TeamDeps) {
     if (!link) return names.length ? `Your agent team (the team tool; you are "${LEAD}"; a member's final answer to your message comes back by itself): ${names.join(", ")}. Their messages arrive as team messages.` : undefined;
     return `You are "${link.name}" in the agent team led by session ${leadId} ("${LEAD}"). The other members: ${names.length ? names.join(", ") : "none"}. Send with the team tool; their messages arrive as team messages.`;
   };
+  /**
+   * The stall watch's news for lead `leadId` (Stage 5.0i, D265; src/features/stall-watch.ts): each member's mark stored in
+   * one commit, then a team message from it (note "stalled") under "team:stall:<member>:<since>", which pi-durable takes
+   * once, so a restart between the two sends it once. Not counted toward MAX_RELAYED (no tool call sent it). A member
+   * that is gone, another session under that name, or a spell told already is left out. The names told.
+   */
+  const tellStalled = async (leadId: string, news: readonly StallNews[], context: any): Promise<string[]> => {
+    const conv: any = await deps.harness?.()?.conversation(Number(leadId), context).catch(() => undefined);
+    if (!conv || !news.length) return [];
+    const marked: StallNews[] = await conv.commit(async (tx: any) => {
+      const meta = await tx.doc(deps.meta, conv.id);
+      if (!meta.createdAt || meta.deletedAt) return [];
+      const state: TeamState = await tx.doc(TeamDoc, conv.id);
+      const out: StallNews[] = [];
+      for (const n of news) {
+        const rec = own(state.members, n.name) as TeamMember | undefined;
+        if (!rec || rec.deletedAt || rec.sessionId !== n.sessionId) continue;
+        if (rec.stall?.told && rec.stall.since === n.mark.since) continue;
+        rec.stall = { ...n.mark };
+        out.push({ ...n, mark: { ...n.mark } });
+      }
+      return out;
+    }, context);
+    const told: string[] = [];
+    for (const n of marked) {
+      try {
+        const sub = await deps.send(leadId, teamStalledText(n.name, n.sessionId, n.quiet, n.on, n.mark.since), `team:stall:${n.sessionId}:${n.mark.since}`, undefined, { kind: MESSAGE_ENTRY_KIND, data: { from: n.name, fromId: n.sessionId, to: LEAD, note: "stalled" } }, { whenBusy: "steer", waitMs: waitMs });
+        if (sub !== undefined) told.push(n.name);
+      } catch (e: any) { deps.log(`session ${leadId}: team member ${n.name}'s stall not told: ${maskAll(String(e?.message ?? e)).slice(0, 200)}`); }
+    }
+    if (marked.length) changed(leadId);
+    return told;
+  };
   /** (Stage 5.0h) The team reporter, in an extension of its own: always installed (not selected), so answers keep coming while the switch is off. */
   const taskExtension = defineExtension({ name: "piayn-team-tasks", tasks: [TeamReporter as any] });
-  return { tool, toolExtension, taskExtension, section, TeamReporter };
+  return { tool, toolExtension, taskExtension, section, TeamReporter, tellStalled };
 }

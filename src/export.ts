@@ -107,7 +107,7 @@ function reportMarkdown(item: any): string {
 function teamMessageMarkdown(item: any): string {
   const from = String(item.from ?? "") || "?";
   // (Stage 5.0h, D266) the end of a member's run told to its lead by itself
-  const note = item.note === "answer" ? " _(its final answer)_" : item.note === "failed" ? " _(its run failed)_" : item.note === "stopped" ? " _(it was stopped)_" : "";
+  const note = item.note === "answer" ? " _(its final answer)_" : item.note === "failed" ? " _(its run failed)_" : item.note === "stopped" ? " _(it was stopped)_" : item.note === "stalled" ? " _(no progress)_" : "";
   return [`**Team message from ${from}**${item.fromId ? ` _(session ${String(item.fromId)})_` : ""}${note}`, "", fence(String(item.text ?? ""))].join("\n");
 }
 

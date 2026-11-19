@@ -9,6 +9,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { callTimeoutMs, clock, progressPrint, stallStep, waitingOn, type StallItem } from "../src/stall.ts";
 import { stalledText } from "../src/subagents.ts";
+import { teamStalledText } from "../src/teams.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { client, type Client } from "./helpers/http.ts";
 import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
@@ -87,6 +88,7 @@ describe("the pure core", () => {
     const entries = [{ model: [{ role: "assistant", content: [{ type: "toolCall", id: "c1", name: "bash", arguments: { command: "x", timeout: 3600 } }, { type: "toolCall", id: "c2", name: "bash", arguments: { command: "y" } }] }] }];
     expect([callTimeoutMs(entries, "c1"), callTimeoutMs(entries, "c2"), callTimeoutMs(entries, undefined), callTimeoutMs(undefined, "c1")]).toEqual([3_600_000, undefined, undefined, undefined]);
     expect(clock(Date.UTC(2026, 0, 1, 14, 5))).toBe("14:05 UTC");
+    expect(teamStalledText("rev", "9", 31 * MIN, "its bash call", Date.UTC(2026, 0, 1, 14, 5))).toBe('Team member "rev" (session 9) stalled: no progress for 31 min, waiting on its bash call since 14:05 UTC. Nothing was stopped: wait, send to it, or tell the user.');
     expect(stalledText("tests", 31 * MIN, "its bash call", Date.UTC(2026, 0, 1, 14, 5))).toBe("[subagent tests stalled: no progress for 31 min, waiting on its bash call since 14:05 UTC. Nothing was stopped and its report still comes by itself: wait, message it, or stop it]");
   });
 });
@@ -102,6 +104,7 @@ describe("over HTTP (stub server)", () => {
   beforeAll(async () => {
     srv = await startServer({ home: join(tmp, "home"), seedProject: true, env: ENV });
     c = client(srv.base);
+    expect((await c.post("/api/extensions", { id: "teams", on: true })).status).toBe(200);
   }, 30_000);
   afterAll(async () => { await srv?.stop(); });
   const state = async (id: string) => (await c.get(`/api/sessions/${id}/state`)).j;
@@ -145,5 +148,26 @@ describe("over HTTP (stub server)", () => {
       await c.post(`/api/sessions/${parent}/messages`, { text: `STUB_TOOL:subagent ${JSON.stringify({ action: "stop", name })}` });
       await until(parent, (s) => !s.busy && (s.subagents ?? []).find((x: any) => x.name === name)?.status === "stopped");
     }
+  }, 60_000);
+
+  test("(5.0i) a stalled team member is told to its lead once, as a team message from it; the relay count stays", async () => {
+    const r = await c.post("/api/sessions", { projectId: TEST_PROJECT });
+    const lead = String(r.j.id);
+    expect((await c.post(`/api/sessions/${lead}/messages`, { text: `STUB_TOOL:team ${JSON.stringify({ action: "start", name: "mate", message: "hi" })}` })).status).toBe(202);
+    const mate = await until(lead, (s) => !s.busy && (s.items ?? []).some((x: any) => x.type === "team-message" && x.note === "answer") && s.team?.members?.[0]?.id);
+    // a person's command in the member (whoever starts its run, it is watched): no output, no progress; (a person
+    // wrote: the relay count is 0, and the stall's message leaves it so)
+    expect((await c.post(`/api/sessions/${mate}/messages`, { text: bash(`sleep 30.${TAG}`) })).status).toBe(202);
+    const relay = (await state(lead)).team.relay.sent;
+    expect(relay).toBe(0);
+    const stalls = (st: any) => (st.items ?? []).filter((x: any) => x.type === "team-message" && x.note === "stalled");
+    const st = await until(lead, (s) => !s.busy && stalls(s).length === 1 && s, 30_000);
+    expect(stalls(st)[0]).toMatchObject({ from: "mate", fromId: mate, to: "lead" });
+    expect(stalls(st)[0].text).toMatch(new RegExp(`^Team member "mate" \\(session ${mate}\\) stalled: no progress for \\d+ s, waiting on its bash call since \\d\\d:\\d\\d UTC\\. Nothing was stopped: wait, send to it, or tell the user\\.$`));
+    await Bun.sleep(1500);
+    const after = await state(lead);
+    expect([stalls(after).length, after.team.relay.sent]).toEqual([1, relay]);
+    expect(srv.log()).toContain(`session ${lead}: team member mate stalled (no progress), its lead told`);
+    expect((await c.post(`/api/sessions/${mate}/abort`, {})).status).toBe(200);
   }, 60_000);
 });

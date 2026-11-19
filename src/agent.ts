@@ -1378,6 +1378,8 @@ export async function openAgent(opts: AgentOptions) {
     callAgent: (conv: any, agentName: string, message: string, text: string, requestId: string) => subagents.spawnByPerson(conv, context, agentName, message, text, requestId),
     /** The stall watch's news for a subagent's parent (Stage 5.0g, D265, src/features/stall-watch.ts; subagents.ts tellStalled). */
     tellSubagentsStalled: (parentId: string, news: readonly StallNews[]) => subagents.tellStalled(parentId, news, context),
+    /** The stall watch's news for a team's lead (Stage 5.0i, D265; teams.ts tellStalled). */
+    tellTeamStalled: (leadId: string, news: readonly StallNews[]) => teams.tellStalled(leadId, news, context),
     moveQueued: (conv: any, sid: number, mode: MoveMode): Promise<MoveResult> => withSessionLock(String(conv.id), () => queueMove.move(conv, sid, mode)),
     /** The durable task a queued message's Interrupt makes (moveQueued; tests rerun it as a restart would). */
     queueInterruptTask: queueMove.task,

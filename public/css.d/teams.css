@@ -9,7 +9,7 @@ a.tm-from:hover, a.tm-from:focus-visible{ color:var(--accent); }
 .tm-to{ overflow-wrap:anywhere; }
 .tm-note{ padding:0 6px; border:1px solid var(--border); border-radius:var(--r-sm); font-size:12px; color:var(--fg-muted); }
 .tm-note[data-note=failed]{ color:var(--danger); border-color:var(--danger); }
-.tm-note[data-note=stopped]{ color:var(--warning); border-color:var(--warning); }
+.tm-note[data-note=stopped], .tm-note[data-note=stalled]{ color:var(--warning); border-color:var(--warning); }
 .tm-head .msg-time{ margin-left:auto; font-size:12px; color:var(--fg-subtle); }
 .tm-body{ min-width:0; overflow-wrap:anywhere; }
 .tm-cut{ margin:0; font-size:12px; color:var(--fg-muted); }

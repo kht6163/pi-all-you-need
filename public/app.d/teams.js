@@ -29,7 +29,7 @@ function fillTeamMessage(n, item) {
   n.className = "tm-msg";
   n.dataset.from = "team";
   n.__tmItem = item;
-  const note = ["answer", "failed", "stopped"].includes(item.note) ? item.note : "";
+  const note = ["answer", "failed", "stopped", "stalled"].includes(item.note) ? item.note : "";
   const sig = I18N.locale() + JSON.stringify([item.from, item.fromId, item.to, item.clipped === true, item.at, note]);
   if (n.__tmSig !== sig) {
     n.__tmSig = sig;
@@ -43,7 +43,8 @@ function fillTeamMessage(n, item) {
       head.append(a);
     } else head.append(el("span", "tm-from", who));
     if (item.to) head.append(el("span", "tm-to", t("team.to", { name: item.to === "lead" ? t("team.lead") : item.to })));
-    // (Stage 5.0h, D266) the end of a member's run, told to its lead by itself: its answer, a failure, a stop
+    // (Stage 5.0h, D266) the end of a member's run, told to its lead by itself: its answer, a failure, a stop; (5.0i) the
+    // stall watch's word that it made no progress
     if (note) { const b = el("span", "tm-note", t(`team.note.${note}`)); b.dataset.note = note; b.title = t("team.noteTitle"); head.append(b); }
     const when = timeNode(item.at);
     if (when) head.append(when);
