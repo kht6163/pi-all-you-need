@@ -15,6 +15,10 @@
 // Stage 3.7n: the flaky "the other child's parent line" (and, under load, the child's title / its menus in the first two
 // steps) was the app's: a list refresh landing while a child was open put its first message back in the header and
 // closed a session menu opened from its card or parent line. The third step now refreshes the list itself.
+// Stage 5.0x: the flaky "the card's menu closed" (3.3e) was the app's too: saSyncCard redrew the card's head with
+// replaceChildren on every change of the child's state, and the ⋯ moved into the new head lost the focus (to the body).
+// The step now waits for the child's run to end (its report) before it opens the menu, and redraws the card (and the
+// parent line, saSyncParent) itself with the focus on its ⋯: the focus stays there.
 // Stage 4.9f (D249): the parent line's link goes up: opened from the parent, it goes back to the parent's entry (the
 // Navigation API's index back where it was, the child's entry ahead); reached another way, the parent replaces it.
 import { expect } from "bun:test";
@@ -78,7 +82,8 @@ export default [
       const psid = await freshSession(ctx);
       const body = JSON.stringify({ text: `STUB_TOOL:subagent ${JSON.stringify({ action: "spawn", name: "e2e-rowmenu", message: "hi" })}` });
       expect(await page.eval(`fetch("/api/sessions/${psid}/messages", { method: "POST", headers: { "content-type": "application/json" }, body: ${JSON.stringify(body)} }).then((r) => r.status)`)).toBe(202);
-      await page.until(`document.querySelector('#col .sa-card[data-status="idle"] .sa-more') && !document.getElementById("sa-chip").hidden`, "the spawn card and the pill");
+      // (Stage 5.0x: idle comes before the child's run too; its report says the run ended, so no redraw races the menu)
+      await page.until(`document.querySelector('#col .sa-card[data-status="idle"] .sa-more') && document.querySelector("#col details.sa-report") && !document.getElementById("sa-chip").hidden`, "the spawn card, the report and the pill");
       const child = await page.eval(`document.querySelector("#col .sa-card").dataset.sid`) as string;
       // the card's ⋯: the child's menu, Rename hidden (it is in no list; its name is the tool's address)
       await page.eval(`document.querySelector("#col .sa-card .sa-more").click()`);
@@ -87,6 +92,8 @@ export default [
       expect([acts.includes("rename:hidden"), acts.includes("delete")]).toEqual([true, true]);
       await page.key("Escape", "Escape", 27);
       await page.until(`document.getElementById("session-menu").hidden && ${layers(0)} && document.activeElement === document.querySelector("#col .sa-card .sa-more")`, "the card's menu closed");
+      // (Stage 5.0x) the child's state changes (working, then idle again) and the card is redrawn: the focus stays on its ⋯
+      expect(await page.eval(`(() => { const n = document.querySelector("#col .sa-card"), s = saChildren.find((x) => x.id === n.dataset.sid), was = s.status; s.status = "working"; saSyncCards(); const mid = n.dataset.status === "working" && document.activeElement === n.querySelector(".sa-more"); s.status = was; saSyncCards(); return [mid, n.dataset.status === was, document.activeElement === n.querySelector(".sa-more")]; })()`)).toEqual([true, true, true]);
       // the list's row ⋯: the list closes, the menu opens at the pill; Esc puts the focus back on the pill
       await page.eval(`document.getElementById("sa-chip").click()`);
       await page.until(`!document.getElementById("sa-list").hidden && ${layers(1)} && document.querySelector("#sa-rows .sa-row .sa-row-more")`, "the list, its row's ⋯");
@@ -99,6 +106,8 @@ export default [
       // the child's parent line: its ⋯'s Rename edits the header's title (Esc keeps it)
       await page.eval(`document.querySelector("#col .sa-card .sa-open").click()`);
       await page.until(`location.hash === "#${child}" && !document.getElementById("sa-parent").hidden && document.getElementById("title").textContent === "e2e-rowmenu" && ${layers(0)}`, "the child's session");
+      // (Stage 5.0x) the parent line redrawn with the focus on its ⋯ (another parent title, then back): the focus stays there
+      expect(await page.eval(`(() => { const box = document.getElementById("sa-parent"), b = box.querySelector(".sa-parent-more"); b.focus(); saSyncParent({ ...lastState, subagentOf: { ...lastState.subagentOf, title: "e2e other title" } }); const mid = box.textContent.includes("e2e other title") && document.activeElement === b; saSyncParent(lastState); return [mid, !box.textContent.includes("e2e other title"), document.activeElement === b]; })()`)).toEqual([true, true, true]);
       await page.eval(`document.querySelector("#sa-parent .sa-parent-more").click()`);
       await page.until(`!document.getElementById("session-menu").hidden && ${layers(1)} && !document.querySelector('#session-menu [data-act="rename"]').hidden`, "the parent line's menu, Rename shown");
       await page.eval(`document.querySelector('#session-menu [data-act="rename"]').click()`);

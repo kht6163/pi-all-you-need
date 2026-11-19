@@ -133,14 +133,14 @@ describe("on a fake DOM", () => {
   const icon = (name: string, cls?: string) => el("svg", `i ${name}${cls ? ` ${cls}` : ""}`);
   const filled: any[] = [];
   texts["sa.modelTitle"] = "Other model: {model}";
-  const env = { el, icon, t, I18N: { locale: () => "en" }, timeNode: () => null, modelRefLabel: UI.modelRefLabel, modelRows: null, fillMarkdown: (n: any, text: string, sid: string) => { filled.push([text, sid]); n.textContent = text; }, current: "9", openMenu: () => {}, subagentStatusKey: UI.subagentStatusKey, teamStatusKey: UI.teamStatusKey };
+  const env = { el, icon, t, I18N: { locale: () => "en" }, timeNode: () => null, modelRefLabel: UI.modelRefLabel, modelRows: null, fillMarkdown: (n: any, text: string, sid: string) => { filled.push([text, sid]); n.textContent = text; }, current: "9", openMenu: () => {}, subagentStatusKey: UI.subagentStatusKey, teamStatusKey: UI.teamStatusKey, document: { activeElement: null } };
   const make = (names: string[], extra: string, children: any[] = []) => {
     const keys = Object.keys(env);
     return new Function(...keys, "children", `"use strict";\nlet saChildren = children;\nconst teamResume = () => {};\n${names.map((f) => `${fnBody(app, f)}\n}\n`).join("")}${extra}`)(...keys.map((k) => (env as any)[k]), children);
   };
 
   test("the start card of a team member: the users icon (Stage 3.4w), its name, its live status, Open; no status when the state does not list it", () => {
-    const f = make(["saTeam", "saIcon", "saBadge", "saMoreButton", "saLabelMore", "agCardLines", "saSyncCard", "fillSubagentCard"], "return { fillSubagentCard };", [{ kind: "team", name: "rev", id: "16", status: "working", asked: "review it" }, { name: "rev", id: "17", status: "idle" }]);
+    const f = make(["saTeam", "saIcon", "saBadge", "saMoreButton", "saLabelMore", "agCardLines", "saFocusIn", "saFocusBack", "saSyncCard", "fillSubagentCard"], "return { fillSubagentCard };", [{ kind: "team", name: "rev", id: "16", status: "working", asked: "review it" }, { name: "rev", id: "17", status: "idle" }]);
     const n = el("div");
     f.fillSubagentCard(n, { type: "team-member", name: "rev", sessionId: "16" });
     expect([n.className, n.dataset.kind, n.dataset.status]).toEqual(["sa-card", "team", "working"]);
@@ -153,7 +153,7 @@ describe("on a fake DOM", () => {
   });
 
   test("a member on another model than the lead's (Stage 3.4t): the subagents' chip after its name, the key in its title", () => {
-    const f = make(["saTeam", "saIcon", "saBadge", "saMoreButton", "saLabelMore", "saModelChip", "agCardLines", "saSyncCard", "fillSubagentCard"], "return { fillSubagentCard };", [{ kind: "team", name: "rev", id: "16", status: "idle", model: { provider: "stub-key", modelId: "stub-key-model" } }, { kind: "team", name: "same", id: "17", status: "idle" }]);
+    const f = make(["saTeam", "saIcon", "saBadge", "saMoreButton", "saLabelMore", "saModelChip", "agCardLines", "saFocusIn", "saFocusBack", "saSyncCard", "fillSubagentCard"], "return { fillSubagentCard };", [{ kind: "team", name: "rev", id: "16", status: "idle", model: { provider: "stub-key", modelId: "stub-key-model" } }, { kind: "team", name: "same", id: "17", status: "idle" }]);
     const n = el("div");
     f.fillSubagentCard(n, { type: "team-member", name: "rev", sessionId: "16" });
     expect(ser(n)).toContain('<span class="sa-label">Team member rev</span><span class="chip sa-model">stub-key-model</span><span class="badge sa-badge">Idle</span>');

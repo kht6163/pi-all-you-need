@@ -64,6 +64,24 @@ function saLabelMore(b, title) {
   b.setAttribute("aria-label", t("menu.rowLabel", { title }));
 }
 /**
+ * A redraw by replaceChildren keeps the focus (Stage 5.0x): a node moved into the new children (a ⋯, the same node
+ * every time) loses it to the body while it is detached, so a keyboard user's place was gone whenever a child's state
+ * changed. saFocusIn notes the focused node inside `box` before the redraw starts (before a reused node is appended
+ * anywhere); saFocusBack puts the focus back on it after, or on the new node of the same tag, first class and link (a
+ * link drawn again), without scrolling.
+ */
+function saFocusIn(box) {
+  const a = document.activeElement;
+  if (!a || a === box || !box.contains(a)) return null;
+  const cls = a.classList[0], href = a.getAttribute("href");
+  return { node: a, sel: cls ? `${a.tagName.toLowerCase()}.${CSS.escape(cls)}${href ? `[href="${CSS.escape(href)}"]` : ""}` : "" };
+}
+function saFocusBack(box, f) {
+  if (!f || (document.activeElement === f.node && f.node.isConnected)) return;
+  const n = box.contains(f.node) ? f.node : f.sel ? box.querySelector(f.sel) : null;
+  if (n && typeof n.focus === "function") n.focus({ preventScroll: true });
+}
+/**
  * A spawn's card (a team member's start: item "team-member", Stage 3.3g, the same card): built by fill, its status line
  * kept current by saSyncCards (the item itself never changes). A card whose session is not in this session's list (a
  * fork of the parent copies the cards, not the children nor the team) claims no status.
@@ -106,6 +124,7 @@ function saSyncCard(n) {
   const sig = I18N.locale() + JSON.stringify([n.dataset.name, status, s ? s.asked || "" : "", s ? s.error || "" : "", model ? [model.provider, model.modelId, modelRefLabel(model, modelRows)] : "", ro, n.__agent || ""]);
   if (n.__saSig === sig) return;
   n.__saSig = sig;
+  const f = saFocusIn(n); // (before the ⋯ moves into the new head, which takes its focus)
   if (status) n.dataset.status = status; else delete n.dataset.status;
   const head = el("div", "sa-head");
   const label = el("span", "sa-label", t(team ? "team.card" : "sa.card", { name: n.dataset.name }));
@@ -129,6 +148,7 @@ function saSyncCard(n) {
   if (s && s.asked) kids.push(el("p", "sa-asked", t("sa.asked", { text: s.asked })));
   if (s && s.status === "failed" && s.error) kids.push(el("p", "sa-error", s.error));
   n.replaceChildren(...kids);
+  saFocusBack(n, f);
 }
 /** (Stage 3.9l, D174; app.d/agent-defs.js) a card's line for the agent definition it came from: which, where, who called; what the call replaced. */
 function agCardLines(a) {
@@ -264,6 +284,7 @@ function saSyncParent(state) {
   const sig = I18N.locale() + JSON.stringify(p);
   if (box.__sig === sig && !box.hidden) return;
   box.__sig = sig;
+  const f = saFocusIn(box); // (before the ⋯ moves into the new line, which takes its focus)
   // its header: its own title (children are in no list, so it would show its first message)
   const own = `${current}\n${p.ownTitle}`;
   if (p.ownTitle && saOwn !== own && !knownSessions().some((s) => s.id === current)) {
@@ -303,6 +324,7 @@ function saSyncParent(state) {
   line.append(more);
   box.replaceChildren(line);
   box.hidden = false;
+  saFocusBack(box, f);
 }
 
 // the list: the open session's children, each a link to its session
