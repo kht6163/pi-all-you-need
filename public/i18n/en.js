@@ -1839,6 +1839,9 @@
     "ext.pip.title": "PiP assistant",
     "ext.pip.desc": "An assistant over every session (Pi in Pocket): it reads, starts, messages, follows, stops and archives sessions for you, and reports back when runs end. Off: PiP is hidden and takes no message; its reports and schedules wait. Standing instructions for PiP (such as the language of its answers): write them in data/pip.md in piayn's folder (~/.piayn, or $PIAYN_HOME); it reads the file with each message.",
     "err.pip_off": "PiP is turned off in Settings > Extensions",
+    "err.bad_about": "The question about a quote could not be sent: its source is not one session.",
+    "err.about_not_pip": "Only PiP can be asked about a quote.",
+    "err.no_such_session": "That session is gone.",
     "err.pip_images_only": "PiP takes images only (png, jpeg, gif, webp)",
     // the panel (Stage 3.3i): a floating window / bottom sheet, Alt+A, /pip, a session's ⋯
     "pip.title": "PiP",
@@ -1847,6 +1850,9 @@
     "pip.working": "working",
     "pip.unread": "new answer",
     "pip.ask": "Ask PiP…",
+    "pip.askQuote": "Ask PiP", // SHORT
+    "pip.quoteFrom": "From #{id} “{title}”",
+    "pip.quoteRemove": "Remove the quote",
     "pip.send": "Send",
     "pip.stop": "Stop PiP",
     "pip.fresh": "Start fresh",

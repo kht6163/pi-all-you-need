@@ -63,9 +63,13 @@ type Block = { type: string; text?: string; name?: string; arguments?: unknown }
 /** A model message as the compaction hook gets it (pi-ai Message; only what is read here). */
 export type SourceMessage = { role: string; content?: string | readonly Block[]; toolName?: string; isError?: boolean };
 
+/** (Stage 5.0u, D271) The tag of the part a message to PiP about a quoted passage carries (src/pip.ts aboutContext):
+ * for that one message only, so the notes leave it out. */
+export const ABOUT_TAG = "piayn-context";
+const aboutPart = (text: string) => text.startsWith(`<${ABOUT_TAG} `);
 const textOf = (content: SourceMessage["content"]): string =>
   typeof content === "string" ? content
-    : (content ?? []).map((b) => (b?.type === "text" ? String(b.text ?? "") : b?.type === "image" ? "[image]" : "")).join("\n");
+    : (content ?? []).filter((b) => !(b?.type === "text" && aboutPart(String(b.text ?? "")))).map((b) => (b?.type === "text" ? String(b.text ?? "") : b?.type === "image" ? "[image]" : "")).join("\n");
 
 /**
  * The conversation the summary is written from: the owner's messages (reports and scheduled messages too, as PiP got

@@ -31,6 +31,9 @@ function qrMake() {
   offer.addEventListener("pointerdown", (e) => e.preventDefault());
   offer.addEventListener("mousedown", (e) => e.preventDefault());
   offer.onclick = () => qrTake();
+  // (Stage 5.0u) the pill's row: other features' offers sit beside it (hook quoteOffer: app.d/pip.js's Ask PiP)
+  const offers = el("div", "qr-offers");
+  offers.append(offer);
   const strips = el("div", "qr-strips");
   strips.hidden = true;
   strips.setAttribute("role", "group");
@@ -38,9 +41,9 @@ function qrMake() {
   clear.type = "button";
   clear.hidden = true;
   clear.onclick = () => { if (current && !qrGoing()) qrSet(current, []); text.focus(); };
-  box.append(offer, strips, clear);
+  box.append(offers, strips, clear);
   $("form").insertBefore(box, $("attachments"));
-  return { box, offer, strips, clear };
+  return { box, offers, offer, strips, clear };
 }
 const qrUi = qrMake();
 /** Texts that follow the language. */
@@ -113,10 +116,11 @@ function qrLook() {
   qrLookTimer = setTimeout(() => {
     qrSel = qrSelected();
     qrUi.offer.hidden = !qrSel;
+    App.emit("quoteOffer", qrUi.offers, qrSel); // (Stage 5.0u: "" when nothing is offered)
   }, 160);
 }
 document.addEventListener("selectionchange", qrLook);
-App.on("sessionOpen", () => { qrSel = ""; qrUi.offer.hidden = true; }, 209);
+App.on("sessionOpen", () => { qrSel = ""; qrUi.offer.hidden = true; App.emit("quoteOffer", qrUi.offers, ""); }, 209);
 /** Reply: the selected passage into a new strip after the others (the same one again: nothing; QUOTES_MAX there: a
  * notice), the selection let go; the box gets the focus (not on a phone: the keyboard would cover the strip just made). */
 function qrTake() {
@@ -124,11 +128,16 @@ function qrTake() {
   const r = addQuote(qrGet(current), qrSel);
   if (r.why === "full") notice(() => t("quote.full", { n: QUOTES_MAX }), "info");
   else if (!r.why) qrSet(current, r.list);
+  qrLetGo();
+  if (!QR_COARSE.matches) text.focus();
+}
+/** The selection taken (Reply, or another offer: Ask PiP): the pills go, the selection is let go. */
+function qrLetGo() {
   qrSel = "";
   qrUi.offer.hidden = true;
+  App.emit("quoteOffer", qrUi.offers, "");
   const sel = getSelection();
   if (sel) sel.removeAllRanges();
-  if (!QR_COARSE.matches) text.focus();
 }
 
 /** The words on their way: the passages first, in order ("send"; once the server took them they leave the strips);

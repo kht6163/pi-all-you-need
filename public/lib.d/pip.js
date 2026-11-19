@@ -369,8 +369,20 @@
     if (types.length) return types.some((x) => x === "" || PIP_IMAGE_TYPES.includes(x)) ? "images" : "other";
     return Array.from(dt.types || []).includes("Files") ? "images" : null;
   }
+  /**
+   * (Stage 5.0u, #17, D271) The passage waiting in PiP's quote strip (sessionStorage piayn.pip.quote, this tab), read
+   * safely: { sid (1-15 digits, no leading 0), title (one line, 200 at most), text (trimmed, not blank) }, else null.
+   */
+  function pipQuoteRead(raw) {
+    let v = null;
+    try { v = typeof raw === "string" ? JSON.parse(raw) : null; } catch { v = null; }
+    if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+    const sid = v.sid, text = typeof v.text === "string" ? v.text.trim() : "";
+    if (typeof sid !== "string" || !/^[1-9]\d{0,14}$/.test(sid) || !text) return null;
+    return { sid, title: typeof v.title === "string" ? v.title.replace(/\s+/g, " ").trim().slice(0, 200) : "", text };
+  }
   api.registerShortcut("keys.general", "Alt A", "keys.pip");
-  api.registerErrors({ pip_off: "err.pip_off", pip_images_only: "err.pip_images_only" });
+  api.registerErrors({ pip_off: "err.pip_off", pip_images_only: "err.pip_images_only", bad_about: "err.bad_about", about_not_pip: "err.about_not_pip", no_such_session: "err.no_such_session" });
   api.registerCommand({ name: "pip", args: true }); // its runner: App.command("pip", …) in app.d/pip.js (no session needed)
-  Object.assign(api, { PIP_ROWS, PIP_TOOLS, PIP_IMAGE_TYPES, PIP_MAX_IMAGES, pipImageFiles, pipDragKind, pipToolKey, pipRows, pipRefs, pipUnread, pipInfo, pipSwitch, pipShortcut, PIP_GEO, pipGeoRead, pipGeoText, pipGeoCss, pipRiseCss, pipGeoDrag, pipGeoPlace, pipGeoKey, pipModelLabel, pipModelOptions, pipCompactCmd, pipCompactFailure, pipCompactNews });
+  Object.assign(api, { PIP_ROWS, PIP_TOOLS, PIP_IMAGE_TYPES, PIP_MAX_IMAGES, pipImageFiles, pipDragKind, pipToolKey, pipRows, pipRefs, pipUnread, pipInfo, pipSwitch, pipShortcut, PIP_GEO, pipGeoRead, pipGeoText, pipGeoCss, pipRiseCss, pipGeoDrag, pipGeoPlace, pipGeoKey, pipModelLabel, pipModelOptions, pipCompactCmd, pipCompactFailure, pipCompactNews, pipQuoteRead });
 })(typeof window !== "undefined" ? window : globalThis);

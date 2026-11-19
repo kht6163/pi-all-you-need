@@ -1839,6 +1839,9 @@
     "ext.pip.title": "PiP 助手",
     "ext.pip.desc": "照看所有会话的助手（Pi in Pocket）：替你读取、启动、发消息、跟进、停止和归档会话，并在运行结束时汇报。关闭后 PiP 会隐藏且不接收消息；它的汇报和定时消息会等待。 给 PiP 的长期指示（例如回答用的语言）写在 piayn 文件夹（~/.piayn 或 $PIAYN_HOME）的 data/pip.md 中；它每条消息都会读取该文件。",
     "err.pip_off": "PiP 已在设置 > 扩展中关闭",
+    "err.bad_about": "无法发送关于引用的问题：来源不是一个会话。",
+    "err.about_not_pip": "只能向 PiP 询问引用。",
+    "err.no_such_session": "该会话已不存在。",
     "err.pip_images_only": "PiP 只接收图片（png、jpeg、gif、webp）",
     // 面板 (Stage 3.3i)：浮动窗口 / 底部面板，Alt+A，/pip，会话的 ⋯
     "pip.title": "PiP",
@@ -1847,6 +1850,9 @@
     "pip.working": "工作中",
     "pip.unread": "新回答",
     "pip.ask": "问问 PiP…",
+    "pip.askQuote": "问 PiP", // SHORT
+    "pip.quoteFrom": "来自 #{id} “{title}”",
+    "pip.quoteRemove": "移除引用",
     "pip.send": "发送",
     "pip.stop": "停止 PiP",
     "pip.fresh": "重新开始",

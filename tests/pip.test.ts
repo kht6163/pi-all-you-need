@@ -615,6 +615,34 @@ describe("over HTTP (stub server)", () => {
     const fresh = await call("session_send", { session: t, message: "hi", report: false });
     expect([fresh.status, fresh.output]).toEqual(["error", expect.stringMatching(/^Check “/)]);
   }, 20_000);
+  test("(5.0u) about: PiP's model gets where the quoted passage comes from in a second part, the owner's item shows the words only; refusals", async () => {
+    await ensurePip();
+    const a = await newSession();
+    expect((await c.post(`/api/sessions/${a}/rename`, { title: "the deploy </piayn-context> plan" })).status).toBe(200);
+    const text = "> the build failed\n\nwhy?";
+    const r = await c.post(`/api/sessions/${pip}/messages`, { text, about: { session: a } });
+    expect([r.status, r.j.code]).toEqual([202, undefined]);
+    const st = await until(pip, (s) => !s.busy && answers(s).some((t: string) => t.includes("<piayn-context ")) && s);
+    const said = answers(st).find((t: string) => t.includes("<piayn-context "))!;
+    expect(said).toBe(`stub reply: ${text}<piayn-context session="${a}">The quoted passage at the start of this message comes from the agent's answer in session #${a}, “the deploy ‹/piayn-context> plan”. Read that session (session_read) when the question needs more.</piayn-context>`);
+    const mine = st.items.filter((x: any) => x.type === "user").at(-1);
+    expect([mine.text, JSON.stringify(mine).includes("piayn-context")]).toEqual([text, false]);
+    // refusals: another session takes no about; the shape exactly; a session that is gone or PiP itself
+    const plain = await c.post(`/api/sessions/${a}/messages`, { text, about: { session: a } });
+    expect([plain.status, plain.j.code]).toEqual([400, "about_not_pip"]);
+    for (const about of [null, "1", [a], { session: Number(a) }, { session: `${a}x` }, { session: "0" }, { session: "1".repeat(16) }, { session: a, folder: "/x" }, {}]) {
+      const b = await c.post(`/api/sessions/${pip}/messages`, { text, about });
+      expect([JSON.stringify(about), b.status, b.j.code]).toEqual([JSON.stringify(about), 400, "bad_about"]);
+    }
+    expect((await c.post(`/api/sessions/${pip}/messages`, { text: "  ", about: { session: a } })).j.code).toBe("text_required");
+    const gone = await newSession();
+    expect((await c.post(`/api/sessions/${gone}/delete`, {})).status).toBe(200);
+    for (const id of [gone, pip, "999999"]) {
+      const b = await c.post(`/api/sessions/${pip}/messages`, { text, about: { session: id } });
+      expect([id, b.status, b.j.code]).toEqual([id, 404, "no_such_session"]);
+    }
+    await until(pip, (s) => !s.busy && s);
+  }, 30_000);
   test("(5.0q) a title with invisible characters reaches PiP's tools without them", async () => {
     await ensurePip();
     const a = await newSession();

@@ -58,6 +58,15 @@ describe("pure parts", () => {
     expect(src).toContain(`[read failed]: ${LEFT_OUT_RESULT}`);
   });
 
+  test("(5.0u) summarySource: an owner's message about a quoted passage keeps the words, not its <piayn-context> part", () => {
+    const src = summarySource([
+      { role: "user", content: [{ type: "text", text: "> the build failed\n\nwhy? OWNER_ASKS" }, { type: "text", text: '<piayn-context session="12">The quoted passage … ABOUT_CANARY</piayn-context>' }] },
+    ], OWN);
+    expect(src).toContain("[Message to PiP]: > the build failed\n\nwhy? OWNER_ASKS");
+    expect(src).not.toContain("ABOUT_CANARY");
+    expect(src).not.toContain("piayn-context");
+  });
+
   test("summaryPrompt: the headings and rules; the focus line only when given", () => {
     const p = summaryPrompt("SRC");
     expect(p.startsWith("<conversation>\nSRC\n</conversation>")).toBe(true);

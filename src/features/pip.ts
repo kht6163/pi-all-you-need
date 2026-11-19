@@ -30,7 +30,7 @@ import { configure } from "@earendil-works/pi-durable";
 import { addSchedule, archiveSession, cancelSchedule, context, getSession, historyItems, listSessions, mcpCardFor, onSessionDeleted, registerSendGate, renameSession, SendRefused, SessionMeta, sessionSchedules, sessionWorktree, stoppedTasks, TITLE_MAX, type Agent } from "../agent.ts";
 import { writeFileAtomic } from "../home.ts";
 import { maskAll } from "../mask.ts";
-import { PIP_EXTENSION, PIP_PROJECT, PIP_TITLE, PIP_TOOL_EXT, PIP_UPLOADS_KEEP, type PipServer } from "../pip.ts";
+import { aboutContext, PIP_EXTENSION, PIP_PROJECT, PIP_TITLE, PIP_TOOL_EXT, PIP_UPLOADS_KEEP, type PipServer } from "../pip.ts";
 import type { ProjectSandboxes } from "../project-sandbox.ts";
 import { ProjectError, type ProjectStore } from "../projects.ts";
 import { scheduleRequest } from "../schedules.ts";
@@ -58,7 +58,7 @@ export type PipRouteDeps = {
   uploadsDir: string;
 };
 
-export function registerPipRoutes({ route, json, log, agent, file, extensions, projects, newSession, stopRun, refreshState, registerState, sandboxes, uploadsDir }: PipRouteDeps): { pipId: () => string | undefined; uploadsFor: (pid: string | undefined) => Uploads | undefined } {
+export function registerPipRoutes({ route, json, log, agent, file, extensions, projects, newSession, stopRun, refreshState, registerState, sandboxes, uploadsDir }: PipRouteDeps): { pipId: () => string | undefined; uploadsFor: (pid: string | undefined) => Uploads | undefined; about: (conv: any, raw: any, text: string) => Promise<{ part: string } | { refuse: Response }> } {
   const pip = agent.pip;
   if (!pip) throw new Error("registerPipRoutes: the agent has no PiP (openAgent pip: true)");
   const enabled = () => extensions.isEnabled(PIP_EXTENSION);
@@ -253,5 +253,20 @@ export function registerPipRoutes({ route, json, log, agent, file, extensions, p
     }
     return json(404, { error: "not found" });
   });
-  return { pipId: () => pipId, uploadsFor };
+  /**
+   * (Stage 5.0u, #17, D271) POST /messages' `about: {session: "<id>"}`: the owner asks PiP about a passage of that
+   * session's answer (quoted at the start of `text`). Only PiP's conversation takes it (400 about_not_pip); the shape is
+   * exactly that, 1-15 digits, with words to send (400 bad_about); the session lives and is not PiP (404
+   * no_such_session). Gives the part to send after the text (src/pip.ts aboutContext: the number and the title).
+   */
+  const about = async (conv: any, raw: any, text: string): Promise<{ part: string } | { refuse: Response }> => {
+    const shaped = !!raw && typeof raw === "object" && !Array.isArray(raw) && Object.keys(raw).length === 1 && typeof raw.session === "string" && /^[1-9]\d{0,14}$/.test(raw.session);
+    if (!shaped || !text.trim()) return { refuse: json(400, { error: 'about must be {"session": "<id>"} with a message', code: "bad_about" }) };
+    const self: any = await agent.harness.snapshot(SessionMeta, conv.id, context).catch(() => undefined);
+    if (self?.pip !== true) return { refuse: json(400, { error: "only PiP's messages take about", code: "about_not_pip" }) };
+    const m: any = await agent.harness.snapshot(SessionMeta, Number(raw.session), context).catch(() => undefined);
+    if (!m?.createdAt || m.deletedAt || m.pip) return { refuse: json(404, { error: "no such session", code: "no_such_session" }) };
+    return { part: aboutContext(raw.session, maskAll(String(m.title ?? ""))) };
+  };
+  return { pipId: () => pipId, uploadsFor, about };
 }

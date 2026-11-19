@@ -27,7 +27,9 @@
 // with PiP's next message (the stub's answer echoes a note naming no path) and shows in PiP's bubble; a pasted one and
 // its ✕; the phone's sheet keeps chips and thumbnails inside its width. Stage 5.0s (#22): a long draft grows the main
 // composer and the docked window rises above it (1024 x 768, 920 x 600, 1600 x 900 with the Files tile), down again
-// once the draft is gone. The module leaves the switch at its default (on), the panel closed, its sessionStorage key and its size gone, PiP
+// once the draft is gone. Stage 5.0u (#17, D271): a passage of a session's answer asked about through Ask PiP beside
+// Reply: the strip over PiP's box names the session, the message goes with the quote first, PiP's model reads where it
+// comes from (a part the bubble does not show), the strip goes once sent. The module leaves the switch at its default (on), the panel closed, its sessionStorage key and its size gone, PiP
 // following the default model. PiP itself (one
 // per server) stays on the fragment server with what these steps said to it.
 import { expect } from "bun:test";
@@ -965,6 +967,40 @@ export default [
       } finally {
         try { await page.eval(`(() => { ${draft(0)}; if (document.body.classList.contains("files-open")) closeFiles(false); const p = document.getElementById("pip"); if (p && !p.hidden) document.getElementById("pip-close").click(); })()`); } catch {}
       }
+    },
+  },
+  {
+    name: "pip (Stage 5.0u, #17): a passage of an answer asked about: Ask PiP beside Reply puts it over PiP's box with its session; sent with it first, PiP's model told where it comes from, the bubble without that",
+    timeout: 40000,
+    async run(ctx) {
+      const { page } = ctx;
+      const sid = await freshSession(ctx);
+      await page.until(`document.getElementById("pip-btn") && !document.getElementById("pip-btn").hidden`, "the PiP button");
+      await submit(page, "ask about this 5.0u");
+      await page.until(`!busy && !sending && [...document.querySelectorAll("#col .msg-assistant")].some((n) => n.textContent.includes("stub reply: ask about this 5.0u"))`, "answered");
+      const title = await page.eval<string>(`document.getElementById("title").textContent`);
+      // select the answer's text: Reply and Ask PiP offered side by side
+      const passage = (await page.eval<string>(`(() => { const a = [...document.querySelectorAll("#col .msg-assistant")].at(-1), m = a.querySelector(".md") || a; const r = document.createRange(); r.setStart(m.firstChild || m, 0); r.setEnd(m, m.childNodes.length); const s = getSelection(); s.removeAllRanges(); s.addRange(r); return s.toString(); })()`)).trim();
+      const ASK = `document.querySelector(".qr-offers .pip-ask")`;
+      await page.until(`!document.querySelector(".qr-offer").hidden && ${ASK} && !${ASK}.hidden`, "Ask PiP offered");
+      expect(await page.eval<string>(`${ASK}.textContent`)).toBe(await tr(page, "pip.askQuote"));
+      await page.eval(`${ASK}.click()`);
+      const QUOTE = `document.querySelector("#pip .pip-quote")`;
+      await page.until(`${pipOpen} && ${QUOTE} && !${QUOTE}.hidden && ${ASK}.hidden && document.querySelector(".qr-offer").hidden && getSelection().isCollapsed`, "the strip over PiP's box");
+      expect(await page.eval<string[]>(`[${QUOTE}.querySelector(".pip-quote-from").textContent, ${QUOTE}.querySelector(".pip-quote-text").textContent]`)).toEqual([await tr(page, "pip.quoteFrom", { id: sid, title }), passage]);
+      // sent: the quote first, PiP's model got where it comes from (the stub echoes every part), the bubble shows the words
+      await page.eval(`(() => { const x = document.getElementById("pip-text"); x.value = "why 5.0u?"; x.dispatchEvent(new Event("input")); document.getElementById("pip-send").click(); })()`);
+      const answer = `[...document.querySelectorAll("#pip-log .pip-answer")].find((n) => (n.__text || "").includes("why 5.0u?"))`;
+      await page.until(`(${answer}) && document.getElementById("pip-stop").hidden && ${QUOTE}.hidden`, "PiP's answer, the strip gone");
+      const said = await page.eval<string>(`(${answer}).__text`);
+      expect(said.startsWith(`stub reply: > ${passage.split("\n")[0]}`)).toBe(true);
+      expect(said).toContain(`<piayn-context session="${sid}">`);
+      const bubble = await page.eval<string>(`[...document.querySelectorAll("#pip-log .pip-user")].find((n) => n.textContent.includes("why 5.0u?")).textContent`);
+      expect([bubble.includes("piayn-context"), bubble.includes(passage.split("\n")[0]!)]).toEqual([false, true]);
+      expect(await page.eval(`sessionStorage.getItem("piayn.pip.quote")`)).toBeNull();
+      await page.eval(`document.getElementById("pip-close").click()`);
+      await page.until(pipClosed, "closed");
+      expect(page.errors).toEqual([]);
     },
   },
 ] satisfies E2EStep[];

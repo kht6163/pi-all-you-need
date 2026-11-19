@@ -1861,6 +1861,9 @@
     "ext.pip.title": "PiP 비서",
     "ext.pip.desc": "모든 세션을 돌보는 비서예요 (Pi in Pocket). 세션을 읽고, 시작하고, 메시지를 보내고, 지켜보고, 멈추고, 보관해 주고, 실행이 끝나면 알려 줘요. 끄면 PiP가 숨겨지고 메시지를 받지 않아요. 보고와 예약은 기다려요. PiP에게 늘 줄 지시(답할 언어 등)는 piayn 폴더(~/.piayn 또는 $PIAYN_HOME)의 data/pip.md에 적어요. 메시지마다 그 파일을 읽어요.",
     "err.pip_off": "PiP가 설정 > 확장에서 꺼져 있어요",
+    "err.bad_about": "인용에 대한 질문을 보낼 수 없어요: 출처가 세션 하나가 아니에요.",
+    "err.about_not_pip": "인용에 대해서는 PiP에게만 물을 수 있어요.",
+    "err.no_such_session": "그 세션은 없어졌어요.",
     "err.pip_images_only": "PiP에는 이미지(png, jpeg, gif, webp)만 보낼 수 있어요",
     // 패널 (Stage 3.3i): 떠 있는 창 / bottom sheet, Alt+A, /pip, 세션 ⋯
     "pip.title": "PiP",
@@ -1869,6 +1872,9 @@
     "pip.working": "일하는 중",
     "pip.unread": "새 답",
     "pip.ask": "PiP에게 물어보세요…",
+    "pip.askQuote": "PiP에게 묻기", // SHORT
+    "pip.quoteFrom": "#{id} “{title}”에서",
+    "pip.quoteRemove": "인용 지우기",
     "pip.send": "보내기",
     "pip.stop": "PiP 멈추기",
     "pip.fresh": "새로 시작",

@@ -29,7 +29,7 @@
 // in its box; at most 4 a message): uploaded at once through app.js's own enqueueUpload / upload (one at a time per tab)
 // into PiP's folder on the server, shown as the composer's chips (.att-chip) under PiP's log, sent with the next
 // message, then thumbnails in PiP's bubble; any other file gets a line (PiP takes images only).
-const { pipRows, pipRefs, pipUnread, pipInfo, pipSwitch, pipShortcut, pipToolKey, PIP_GEO, pipGeoRead, pipGeoText, pipGeoCss, pipRiseCss, pipGeoDrag, pipGeoKey, pipModelLabel, pipModelOptions, pipCompactCmd, pipCompactNews, PIP_MAX_IMAGES, pipImageFiles, pipDragKind } = window.PiaynLib;
+const { pipRows, pipRefs, pipUnread, pipInfo, pipSwitch, pipShortcut, pipToolKey, PIP_GEO, pipGeoRead, pipGeoText, pipGeoCss, pipRiseCss, pipGeoDrag, pipGeoKey, pipModelLabel, pipModelOptions, pipCompactCmd, pipCompactNews, PIP_MAX_IMAGES, pipImageFiles, pipDragKind, pipQuoteRead } = window.PiaynLib;
 /** Waits this long after a `gone` before making a new PiP again (no loop if a new one goes at once). */
 const PIP_REMAKE_MS = 5000;
 // what the server said about PiP (GET /api/pip, the `extensions` and `sessions` events): { enabled, id, busy, endedAt? }
@@ -50,6 +50,11 @@ let pipAtts = [];
 // (Stage 5.0r) the chips on their way with the message being sent: their ✕ does nothing until the send ended (a retry
 // after a failure must carry the same files, so its fingerprint and request id are the same: D248, as app.js sendHold)
 let pipGoing = new Set();
+// (Stage 5.0u) Ask PiP about a passage (below pipQuoteOffer): the stored quote's key, the pill, its passage, the strip
+const PIP_QUOTE_KEY = "piayn.pip.quote";
+let pipAsk = null; // the pill, made on the first offer
+let pipAskText = ""; // the passage it offers now
+let pipQuoteDom = null; // the strip over PiP's box, made on first use
 let pipAttsTimer = 0; // while one reads or uploads: the chips follow it every 250 ms (upload() redraws only the open session's)
 const pipStore = (kind) => { try { return kind === "session" ? sessionStorage : localStorage; } catch { return null; } };
 const pipGet = (kind, key) => { try { return pipStore(kind)?.getItem(key) ?? null; } catch { return null; } };
@@ -769,6 +774,7 @@ function pipSyncForm() {
   // composer's (4.6b), so words typed meanwhile are not wiped by the send's end
   if (pipDom.text.readOnly !== pipBoxGoing) pipDom.text.readOnly = pipBoxGoing;
   pipDom.form.toggleAttribute("data-sending", pipBoxGoing);
+  pipQuoteShow(); // (Stage 5.0u: its x off while sending)
   for (const a of pipAtts) if (a.li) a.li.toggleAttribute("data-going", pipGoing.has(a)); // (Stage 5.0r; app.css dims it)
 }
 /** Draws the open panel from the last state (the rows reconciled by key: an opened report stays open). */
@@ -1246,7 +1252,9 @@ async function pipSend(textIn) {
   if (atts.some((a) => a.status === "reading" || a.status === "uploading")) { pipSetErr(() => t("send.waitUpload"), "info"); return false; }
   if (atts.some((a) => a.status === "error")) { pipSetErr(() => t("send.fixFailed"), "info"); return false; }
   const done = atts.filter((a) => a.status === "done");
-  if (!value && !done.length) return false;
+  if (!value && !done.length) return false; // (a quote alone is not sent: Stage 5.0u, as the composer's)
+  // (Stage 5.0u) the box's own message takes the quote waiting over it (not "/pip <text>", not "/compact")
+  const quoteRaw = textIn === undefined && !cmd ? pipGet("session", PIP_QUOTE_KEY) : null, quote = pipQuoteRead(quoteRaw);
   if (!pipNow.id) await pipConnect();
   if (!pipNow.id) return false;
   pipSending = true;
@@ -1258,12 +1266,15 @@ async function pipSend(textIn) {
     if (cmd) { const err = await pipCompact(cmd.focus); if (err) throw err; }
     else {
       const sid = pipNow.id;
-      const body = { text: value, whenBusy: busyMode };
+      const body = { text: quote ? window.PiaynLib.withQuote(quote.text, value) : value, whenBusy: busyMode };
       if (done.length) body.attachments = done.map((a) => ({ name: a.name, display: a.display }));
+      if (quote) body.about = { session: quote.sid }; // (Stage 5.0u: the server tells PiP's model where it comes from)
       // (Stage 4.9d, D248) one request id per message until it is known taken (lib.d/send-id.js), as the composer's
-      body.requestId = window.PiaynLib.sendIdFor(pipStore("local"), sid, window.PiaynLib.sendFingerprint(["pip", body.text, body.attachments || [], body.whenBusy]), uuid);
+      // (Stage 5.0u: a quote's session too: the same words about another session are another message)
+      body.requestId = window.PiaynLib.sendIdFor(pipStore("local"), sid, window.PiaynLib.sendFingerprint(["pip", body.text, body.attachments || [], body.whenBusy, ...(quote ? [quote.sid] : [])]), uuid);
       const res = await api(`/api/sessions/${pipNow.id}/messages`, { method: "POST", body: JSON.stringify(body) });
       window.PiaynLib.sendIdDrop(pipStore("local"), sid, body.requestId);
+      if (quote && pipGet("session", PIP_QUOTE_KEY) === quoteRaw) pipPut("session", PIP_QUOTE_KEY, null); // (that very one: a newer one stays)
       // exactly the sent ones leave (one added meanwhile stays); PiP's model that sees none: the line says so (as the
       // composer's: only then; one that sees images skips one past its own limit or one it could not prepare)
       if (done.length) { pipAtts = pipAtts.filter((a) => !done.includes(a)); pipAttsTick(); }
@@ -1310,6 +1321,62 @@ async function pipAskAbout(s) {
   pipSyncForm();
   d.text.focus();
   d.text.setSelectionRange(d.text.value.length, d.text.value.length);
+}
+// ---- Ask PiP about a passage (Stage 5.0u, #17, D271; after pi-pocket (MIT) ea30b5df, 19eb0aa9, 1d0a82da, 4a66b474):
+// a pill beside Reply (hook quoteOffer) while PiP is on and the open session is not PiP (PiP's own answers are in its
+// panel, never offered); it puts the passage in a strip over PiP's box (this tab's sessionStorage piayn.pip.quote: one, a
+// new one takes its place; "#12 “title”", its x off while sending) and opens PiP (a phone's keyboard stays down). The
+// box's next message goes with it first as a quote and about {session}: the server gives PiP's model where it comes
+// from (src/pip.ts aboutContext; the number and the title, no folder); once taken, that very quote leaves.
+/** The quoteOffer hook: the pill in the row (once), shown for a passage. */
+function pipQuoteOffer(row, passage) {
+  if (!pipAsk) {
+    pipAsk = el("button", "qr-offer pip-ask");
+    pipAsk.type = "button";
+    pipAsk.append(icon("message"), el("span", "qr-offer-text", t("pip.askQuote")));
+    // pressing it must not take the selection away before the click reads it (as Reply)
+    pipAsk.addEventListener("pointerdown", (e) => e.preventDefault());
+    pipAsk.addEventListener("mousedown", (e) => e.preventDefault());
+    pipAsk.onclick = () => pipAskQuote();
+  }
+  if (pipAsk.parentNode !== row) row.append(pipAsk);
+  pipAsk.querySelector(".qr-offer-text").textContent = t("pip.askQuote");
+  pipAskText = String(passage || "");
+  pipAsk.hidden = !pipAskText || !pipNow.enabled || !current || current === pipNow.id;
+}
+App.on("quoteOffer", pipQuoteOffer, 4);
+/** Ask PiP: the passage over PiP's box (with the open session's number and title), the selection let go, PiP open. */
+function pipAskQuote() {
+  if (!pipAskText || !current || current === pipNow.id || !pipNow.enabled) return;
+  pipPut("session", PIP_QUOTE_KEY, JSON.stringify({ sid: String(current), title: $("title").textContent || "", text: pipAskText }));
+  qrLetGo();
+  pipQuoteShow();
+  openPip({ focus: !coarse.matches });
+}
+/** The strip over PiP's box follows the stored quote (none: hidden). */
+function pipQuoteShow() {
+  if (!pipDom) return;
+  const q = pipQuoteRead(pipGet("session", PIP_QUOTE_KEY));
+  if (!pipQuoteDom) {
+    if (!q) return;
+    const box = el("div", "pip-quote"), head = el("div", "pip-quote-head"), from = el("span", "pip-quote-from"), txt = el("div", "pip-quote-text"), x = el("button", "icon-btn pip-quote-x");
+    box.setAttribute("role", "group");
+    x.type = "button";
+    x.append(icon("x"));
+    x.onclick = () => { if (pipSending) return; pipPut("session", PIP_QUOTE_KEY, null); pipQuoteShow(); if (!mobile.matches) pipDom.text.focus(); };
+    head.append(icon("message", "pip-quote-icon"), from, x);
+    box.append(head, txt);
+    pipDom.box.insertBefore(box, pipDom.atts);
+    pipQuoteDom = { box, from, txt, x };
+  }
+  const d = pipQuoteDom;
+  d.box.hidden = !q;
+  if (!q) return;
+  const from = t("pip.quoteFrom", { id: q.sid, title: q.title || t("session.new") }), label = t("pip.quoteRemove");
+  if (d.from.textContent !== from) d.from.textContent = from;
+  if (d.txt.textContent !== q.text) { d.txt.textContent = q.text; d.box.title = q.text; }
+  if (d.x.title !== label) { d.x.title = label; d.x.setAttribute("aria-label", label); d.box.setAttribute("aria-label", from); }
+  d.x.disabled = pipSending;
 }
 /**
  * PiP's id as the route (a typed or followed #<its id>): PiP is not a page. Runs first in the app's hashchange (its

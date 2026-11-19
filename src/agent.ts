@@ -1900,7 +1900,7 @@ export function checkSendable(text: string): void {
  * InterruptNotSent (409 interrupt_not_sent) when the task sent nothing. A code mode change waiting for this send
  * applies from the next one (as for a send while busy).
  */
-export async function sendMessage(conv: any, text: string, requestId?: string, thinkingLevel?: ThinkingLevel, whenBusy: WhenBusy = "steer", attachments?: MessageAttachments, model?: ModelRef, choose?: ChooseNext, command?: Expanded, scheduled?: { id: string; check?: (tx: any) => Promise<"ok" | "late" | "stale"> }, input?: { kind: string; data: Record<string, unknown> }, how: { interrupt?: Interrupter } = {}) {
+export async function sendMessage(conv: any, text: string, requestId?: string, thinkingLevel?: ThinkingLevel, whenBusy: WhenBusy = "steer", attachments?: MessageAttachments, model?: ModelRef, choose?: ChooseNext, command?: Expanded, scheduled?: { id: string; check?: (tx: any) => Promise<"ok" | "late" | "stale"> }, input?: { kind: string; data: Record<string, unknown> }, how: { interrupt?: Interrupter; context?: string } = {}) {
   // a person's message noted by onPersonMessage (the unattended gate, Stage 3.7g): taken now, so one refused below
   // (InputRejected, SendRefused, QueueFull) opens nothing; only a send that looks like a person's takes the note
   // (an Interrupt keeps a receipt by its request id: one without gets its own, a person's as before)
@@ -1935,13 +1935,16 @@ export async function sendMessage(conv: any, text: string, requestId?: string, t
     // content is parts: the text (if any), the note listing the paths, then the image parts. Image base64 is NOT masked:
     // it must stay byte-exact, and forMessage refused images holding a known secret. The entry records only the
     // references (summarize shows them; the note and the image parts never reach the UI state).
+    // (Stage 5.0u, D271) how.context: a part for the model after the typed text (PiP's message about a quoted passage:
+    // where it comes from, src/pip.ts aboutContext); the entry's userText shows the first part only (userItem)
+    const about = how.context ? [{ type: "text", text: maskExec(how.context) }] : [];
     const content = refs.length
-      ? [...(text.trim() ? [{ type: "text", text: maskExec(text) }] : []), { type: "text", text: maskExec(attachments!.note) }, ...attachments!.images]
-      : scheduled ? scheduledContent(text) : maskExec(text);
+      ? [...(text.trim() ? [{ type: "text", text: maskExec(text) }] : []), ...about, { type: "text", text: maskExec(attachments!.note) }, ...attachments!.images]
+      : scheduled ? scheduledContent(text) : about.length ? [{ type: "text", text: maskExec(text) }, ...about] : maskExec(text);
     const cmd = command ? { command: { kind: command.kind, name: command.name, typed: maskExec(command.typed) } } : {};
     const sched = scheduled ? { scheduled: { id: String(scheduled.id) } } : {};
     // `input`: an entry of a feature's own kind (Stage 3.2h: a subagent report), its text the content
-    const entry = input ? { entry: { kind: input.kind, data: input.data } } : refs.length || command || scheduled ? { entry: { kind: ATTACH_ENTRY_KIND, data: { userText: text.trim() ? 1 : 0, attachments: refs, ...cmd, ...sched } } } : {};
+    const entry = input ? { entry: { kind: input.kind, data: input.data } } : refs.length || command || scheduled || about.length ? { entry: { kind: ATTACH_ENTRY_KIND, data: { userText: text.trim() ? 1 : 0, attachments: refs, ...cmd, ...sched } } } : {};
     const draft = { type: "input", content, requestId, whenBusy, ...entry };
     // One commit admits the message together with piayn's own meta writes (Stage 4.7m, D225: pi-durable 1.5's
     // Conversation.submit(tx, draft)), so a crash or a refusal leaves neither: no title, unattended gate or tool flag

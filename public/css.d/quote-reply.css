@@ -1,8 +1,11 @@
 /* quote reply (Stage 4.1h, D196; app.d/quote-reply.js): the Reply pill and the quote strip above the composer's chips,
    and a user message's quote block */
 .qr-box{ display:flex; flex-direction:column; align-items:flex-start; gap:var(--s-2); flex-basis:100%; min-width:0; }
-.qr-box:has(> .qr-offer[hidden]):has(> .qr-strips[hidden]){ display:none; }
-.qr-box:not(:has(> .qr-strips[hidden])), .qr-box:not(:has(> .qr-offer[hidden])){ margin-bottom:var(--s-2); }
+.qr-box:has(> .qr-offers > .qr-offer[hidden]):has(> .qr-strips[hidden]){ display:none; }
+.qr-box:not(:has(> .qr-strips[hidden])), .qr-box:not(:has(> .qr-offers > .qr-offer[hidden])){ margin-bottom:var(--s-2); }
+/* (Stage 5.0u) the pills' row: Reply and the offers beside it (Ask PiP), shown with Reply */
+.qr-offers{ display:flex; flex-wrap:wrap; gap:var(--s-2); }
+.qr-offers:has(> .qr-offer[hidden]:first-child){ display:none; }
 /* (Stage 5.0t) the strips stacked, scrolling past a few; "Remove all" under them from two on */
 .qr-strips{ display:flex; flex-direction:column; gap:4px; width:100%; min-width:0; max-height:min(176px, 30vh); overflow-y:auto; }
 .qr-strips[hidden], .qr-clear[hidden]{ display:none; }

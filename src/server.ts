@@ -1506,6 +1506,13 @@ export async function serve(opts: ServeOptions) {
     const whenBusy = body.whenBusy ?? "steer";
     if (whenBusy !== "steer" && whenBusy !== "followUp" && whenBusy !== "interrupt") return json(400, { error: 'whenBusy must be "steer", "followUp" or "interrupt"' });
     const interrupt = whenBusy === "interrupt" ? agent.interrupter : undefined;
+    // (Stage 5.0u, #17, D271) about: {session}: the owner asks PiP about a quoted passage of that session (features/pip.ts)
+    let about: string | undefined;
+    if (body.about !== undefined) {
+      const a = await pipRoutes.about(conv, body.about, body.text);
+      if ("refuse" in a) return a.refuse;
+      about = a.part;
+    }
     // "@<agent> <work>" (Stage 3.9l, D174): a person calls one of the agent definitions at once (src/subagents.ts
     // spawnByPerson): its subagent starts with the rest as its work, nothing goes to this session's model now (the report
     // comes back to it as any child's). Only a name that is a definition this session may call: anything else ("@file",
@@ -1552,7 +1559,7 @@ export async function serve(opts: ServeOptions) {
       // a typed prompt template or skill is sent as the text it expands to (expandFor)
       expanded = await expandFor(conv, body.text);
       await notePersonMessage(String(conv.id)); // a person writes (agent.ts onPersonMessage, Stage 3.3g: Agent Teams' relay count)
-      const sent = await sendMessage(conv, expanded?.text ?? body.text, requestId, agent.thinkingLevel, interrupt ? "steer" : whenBusy, prepared, next, agent.chooseNext, expanded, undefined, undefined, { interrupt });
+      const sent = await sendMessage(conv, expanded?.text ?? body.text, requestId, agent.thinkingLevel, interrupt ? "steer" : whenBusy, prepared, next, agent.chooseNext, expanded, undefined, undefined, { interrupt, context: about });
       return json(202, { ...sent, images: { sent: prepared?.images.length ?? 0, skipped: prepared?.skipped ?? 0 } });
     } catch (e) {
       if (e instanceof UploadError) return json(e.status, { error: e.message, code: e.code });

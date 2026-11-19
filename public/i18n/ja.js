@@ -1838,6 +1838,9 @@
     "ext.pip.title": "PiP アシスタント",
     "ext.pip.desc": "すべてのセッションを見るアシスタント（Pi in Pocket）です。セッションを読み、始め、メッセージを送り、見守り、止め、アーカイブし、実行が終わると報告します。オフにすると PiP は隠れ、メッセージを受け付けません。報告と予約は待ちます。 PiP への常設の指示（回答の言語など）は piayn のフォルダー（~/.piayn または $PIAYN_HOME）の data/pip.md に書きます。メッセージごとにそのファイルを読みます。",
     "err.pip_off": "PiP は設定 > 拡張機能でオフになっています",
+    "err.bad_about": "引用についての質問を送れません: 出典が 1 つのセッションではありません。",
+    "err.about_not_pip": "引用について聞けるのは PiP だけです。",
+    "err.no_such_session": "そのセッションはもうありません。",
     "err.pip_images_only": "PiP に送れるのは画像（png、jpeg、gif、webp）だけです",
     // パネル (Stage 3.3i): フローティングウィンドウ / ボトムシート, Alt+A, /pip, セッションの ⋯
     "pip.title": "PiP",
@@ -1846,6 +1849,9 @@
     "pip.working": "作業中",
     "pip.unread": "新しい回答",
     "pip.ask": "PiP に聞く…",
+    "pip.askQuote": "PiP に聞く", // SHORT
+    "pip.quoteFrom": "#{id} “{title}” から",
+    "pip.quoteRemove": "引用を削除",
     "pip.send": "送信",
     "pip.stop": "PiP を止める",
     "pip.fresh": "新しく始める",

@@ -103,6 +103,10 @@ addEventListener("popstate", () => backStack.onPop());
 //   id (its own view shows it, e.g. PiP's panel) and nothing opens. From openSession (no state: what the page knows)
 //   and from sessionUsable (state: the /state a route read for an id outside the lists, the server's word); a taken id
 //   is "elsewhere": a reload drops it as a missing one, a hash change puts the address back. app.d/pip.js
+// Stage 5.0u (D271):
+// - "quoteOffer" (row, passage): app.d/quote-reply.js qrLook, each time the Reply pill follows the selection: row the
+//   pills' row over the composer, passage the selected passage of one answer ("": none, the pills hidden); a feature
+//   puts its own pill in the row once and shows it for a passage (app.d/pip.js: Ask PiP)
 // The list: one name per line (a new hook takes its own line; JSON: no trailing comma, no comment inside).
 const App = window.PiaynLib.hookRegistry([
   "state",
@@ -133,7 +137,8 @@ const App = window.PiaynLib.hookRegistry([
   "projectRow",
   "projectChip",
   "pickerFoot",
-  "notAPage"
+  "notAPage",
+  "quoteOffer"
 ]);
 // Log item types (Stage 3.0n; lib.js itemTypeRegistry): makeItem / fillItem build and fill a row through its type's
 // spec, registered next to the feature's code with App.itemType("<type>", { make, fill }) at the top level, on one line.

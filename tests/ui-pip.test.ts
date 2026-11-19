@@ -380,6 +380,26 @@ describe("the page", () => {
     expect(pcss).not.toContain(".pip-atts + .pip-form");
   });
 
+  test("(5.0u) Ask PiP about a passage: the quoteOffer hook (emitted by quote-reply's qrLook, order 4 here), the stored quote read safely, the strip's x off while sending, the errors", () => {
+    expect(hooks(app, "quoteOffer").map((h) => [h.order, h.fn])).toEqual([[4, "pipQuoteOffer"]]);
+    expect(fnBody(app, "qrLook")).toContain('App.emit("quoteOffer", qrUi.offers, qrSel);');
+    expect(fnBody(app, "qrLetGo")).toContain('App.emit("quoteOffer", qrUi.offers, "");');
+    // offered only while PiP is on and for a session that is not PiP; a phone's keyboard stays down
+    expect(fnBody(frag, "pipQuoteOffer")).toContain("pipAsk.hidden = !pipAskText || !pipNow.enabled || !current || current === pipNow.id;");
+    const ask = fnBody(frag, "pipAskQuote");
+    expect(ask).toContain('pipPut("session", PIP_QUOTE_KEY, JSON.stringify({ sid: String(current), title: $("title").textContent || "", text: pipAskText }));');
+    expect(ask).toContain("openPip({ focus: !coarse.matches });");
+    const show = fnBody(frag, "pipQuoteShow");
+    expect(show).toContain("d.x.disabled = pipSending;");
+    expect(show).not.toMatch(/innerHTML|fillMarkdown/); // (the passage and the title: textContent)
+    expect(fnBody(frag, "pipSyncForm")).toContain("pipQuoteShow();");
+    const R = UI.pipQuoteRead;
+    expect(R(JSON.stringify({ sid: "12", title: " a\n b ", text: " x " }))).toEqual({ sid: "12", title: "a b", text: "x" });
+    expect(R(JSON.stringify({ sid: "12", title: "t".repeat(300), text: "x" }))!.title.length).toBe(200);
+    for (const raw of [null, "", "{", "[]", JSON.stringify({ sid: 12, text: "x" }), JSON.stringify({ sid: "012", text: "x" }), JSON.stringify({ sid: "1".repeat(16), text: "x" }), JSON.stringify({ sid: "12", text: "  " }), JSON.stringify({ sid: "12x", text: "x" })]) expect([raw, R(raw)]).toEqual([raw, null]);
+    for (const code of ["bad_about", "about_not_pip", "no_such_session"]) expect(UI.requestErrorText(code, "x")).not.toBe("x");
+  });
+
   test("(5.0r) the chips going with a send: their ✕ does nothing and they dim until it ended (a retry carries the same files)", () => {
     const send = fnBody(frag, "pipSend");
     // the box's own send's done chips are the ones going; none once it ended, failed or not
@@ -598,22 +618,22 @@ describe("rendered on a fake DOM", () => {
   });
 
   test("images for PiP (Stage 3.5f): chips through app.js's upload queue (4 at most, others a line), remove calls off, the send carries the uploaded ones", async () => {
-    const lines: string[] = [], queued: any[] = [], posts: any[] = [];
+    const lines: string[] = [], queued: any[] = [], posts: any[] = [], quoteBox: { v: string | null } = { v: null };
     let answer: any = { images: { sent: 1, skipped: 0 } };
     const focus = () => {};
     const pipDom = { atts: el("ul"), text: Object.assign(el("textarea"), { value: "", focus }) };
     const names = ["pipImagesOnly", "pipImagesOnlyText", "pipAddFiles", "pipAttsTick", "pipAttsRender", "pipAttsClear", "pipAttMeta", "pipAttChip", "pipSend"];
     const timers: (() => void)[] = [];
     let model: any = { id: "77", vision: false };
-    const g = new Function("el", "icon", "t", "pipDom", "pipImageFiles", "PIP_MAX_IMAGES", "enqueueUpload", "uploadUrl", "requestErrorText", "attMeta", "RETRYABLE", "pasteName", "api", "lines", "setInterval", "clearInterval", "mobile", "modelInfo", "window",
+    const g = new Function("el", "icon", "t", "pipDom", "pipImageFiles", "PIP_MAX_IMAGES", "enqueueUpload", "uploadUrl", "requestErrorText", "attMeta", "RETRYABLE", "pasteName", "api", "lines", "setInterval", "clearInterval", "mobile", "modelInfo", "window", "quoteBox",
       `"use strict";
 let pipAtts = [], pipAttsTimer = 0, pipErr = null, pipSending = false, pipBoxGoing = false, pipGoing = new Set(), attKey = 0, busyMode = "steer";
-const uploadMax = 100, pipStore = () => null, pipNow = { id: "77" }, uuid = () => "u", pipBuild = () => pipDom, pipCompactCmd = () => null, pipCompact = async () => null, pipConnect = async () => {}, pipSyncForm = () => {}, pipPut = () => {}, pipModelNow = () => modelInfo();
+const uploadMax = 100, pipStore = () => null, pipNow = { id: "77" }, uuid = () => "u", pipBuild = () => pipDom, pipCompactCmd = () => null, pipCompact = async () => null, pipConnect = async () => {}, pipSyncForm = () => {}, pipPut = (_k, key, v) => { if (key === PIP_QUOTE_KEY) quoteBox.v = v; }, pipModelNow = () => modelInfo(), pipGet = (_k, key) => (key === PIP_QUOTE_KEY ? quoteBox.v : null), PIP_QUOTE_KEY = "piayn.pip.quote", pipQuoteRead = window.PiaynLib.pipQuoteRead;
 function pipSetErr(fn, kind) { pipErr = fn; if (fn) lines.push((kind || "error") + ":" + fn()); }
 ${names.map((n) => `${fnBody(frag, n)}\n}\n`).join("")}return { ${names.join(", ")}, atts: () => pipAtts, timer: () => pipAttsTimer };`)(
       el, icon, t, pipDom, UI.pipImageFiles, UI.PIP_MAX_IMAGES, (sid: string, a: any) => queued.push([sid, a]), UI.uploadUrl, (code: string) => `E:${code}`,
       (a: any) => (a.status === "done" ? `${a.size} B` : a.status), UI.RETRYABLE, (_n: string, type: string) => `paste.${type.split("/")[1]}`,
-      async (url: string, o: any) => { posts.push([url, JSON.parse(o.body)]); return answer; }, lines, (fn: () => void) => { timers.push(fn); return timers.length; }, () => {}, { matches: true }, () => model, { PiaynLib: UI });
+      async (url: string, o: any) => { posts.push([url, JSON.parse(o.body)]); return answer; }, lines, (fn: () => void) => { timers.push(fn); return timers.length; }, () => {}, { matches: true }, () => model, { PiaynLib: UI }, quoteBox);
     const file = (name: string, type: string, size = 10) => ({ name, type, size });
     // a text file: the line; five images: four chips queued, the line says four at most
     await g.pipAddFiles([file("a.txt", "text/plain")], false);
@@ -698,6 +718,31 @@ ${names.map((n) => `${fnBody(frag, n)}\n}\n`).join("")}return { ${names.join(", 
     expect(await held).toBe(false);
     (y.li.children.at(-1) as El).onclick();
     expect([g.atts().includes(y), y.removed]).toEqual([false, true]);
+    // (Stage 5.0u) a quote waiting over the box: the box's message goes with it first and about its session; a quote
+    // alone sends nothing; "/pip <text>" leaves it; once taken that very one goes (one stored meanwhile stays)
+    answer = { images: { sent: 1, skipped: 0 } };
+    const q = JSON.stringify({ sid: "12", title: "the build", text: "it failed" });
+    quoteBox.v = q;
+    pipDom.text.value = "";
+    const sentBefore = posts.length;
+    expect([await g.pipSend(), posts.length]).toEqual([false, sentBefore]);
+    expect(await g.pipSend("from the command")).toBe(true);
+    expect([posts.at(-1)[1].text, posts.at(-1)[1].about, quoteBox.v]).toEqual(["from the command", undefined, q]);
+    pipDom.text.value = "why?";
+    expect(await g.pipSend()).toBe(true);
+    expect([posts.at(-1)[1].text, posts.at(-1)[1].about, quoteBox.v]).toEqual(["> it failed\n\nwhy?", { session: "12" }, null]);
+    quoteBox.v = q;
+    pipDom.text.value = "and now?";
+    let later: (v: unknown) => void = () => {};
+    answer = new Promise((ok) => { later = ok; });
+    const going = g.pipSend();
+    await Bun.sleep(0);
+    const newer = JSON.stringify({ sid: "13", title: "", text: "another" });
+    quoteBox.v = newer;
+    later({ images: { sent: 0, skipped: 0 } });
+    expect([await going, posts.at(-1)[1].about, quoteBox.v]).toEqual([true, { session: "12" }, newer]);
+    quoteBox.v = null;
+    answer = { images: { sent: 1, skipped: 0 } };
     answer = { images: { sent: 1, skipped: 0 } };
     // PiP changed: every one called off and gone
     await g.pipAddFiles([file("z.png", "image/png")], false);
