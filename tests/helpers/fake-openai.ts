@@ -4,11 +4,13 @@
 //   GET  /redir/models         302 to another origin (never followed)
 //   GET  /big/models           a 6 MiB body (over the discovery cap)
 //   GET  /notjson/models       text that is not JSON
-// `seen` records every request's method, path and authorization header (to check which key went where).
-export type FakeOpenAI = { base: string; port: number; seen: { method: string; path: string; auth: string | null }[]; stop: () => void };
+// `seen` records every request's method, path and authorization header (to check which key went where); `bodies` each
+// chat request's JSON body (Stage 5.0e: what a model's meta sends, reasoning_effort, image parts).
+export type FakeOpenAI = { base: string; port: number; seen: { method: string; path: string; auth: string | null }[]; bodies: any[]; stop: () => void };
 
 export function fakeOpenAI(o: { key?: string; models?: unknown[] } = {}): FakeOpenAI {
   const seen: FakeOpenAI["seen"] = [];
+  const bodies: any[] = [];
   const models = o.models ?? [{ id: "fake-small", object: "model", owned_by: "fake" }, { id: "fake-large", object: "model", max_model_len: 32768 }];
   const server = Bun.serve({
     hostname: "127.0.0.1",
@@ -24,6 +26,7 @@ export function fakeOpenAI(o: { key?: string; models?: unknown[] } = {}): FakeOp
       if (req.method === "GET" && url.pathname === "/notjson/models") return new Response("hello, not json");
       if (req.method === "POST" && url.pathname === "/v1/chat/completions") {
         const body: any = await req.json().catch(() => ({}));
+        bodies.push(body);
         const last = [...(body.messages ?? [])].reverse().find((m: any) => m?.role === "user");
         const text = typeof last?.content === "string" ? last.content : (last?.content ?? []).map((p: any) => p?.text ?? "").join("");
         const chunk = (delta: unknown, finish: string | null) => `data: ${JSON.stringify({ id: "fake-1", object: "chat.completion.chunk", created: 1, model: body.model, choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
@@ -35,5 +38,5 @@ export function fakeOpenAI(o: { key?: string; models?: unknown[] } = {}): FakeOp
     },
   });
   const port = server.port!;
-  return { base: `http://127.0.0.1:${port}`, port, seen, stop: () => server.stop(true) };
+  return { base: `http://127.0.0.1:${port}`, port, seen, bodies, stop: () => server.stop(true) };
 }

@@ -1004,6 +1004,7 @@
     "ep.err.ep_bad_json": "応答が JSON ではありません。モデル ID を入力してください。",
     "ep.err.ep_bad_shape": "応答にモデル一覧がありません。モデル ID を入力してください。",
     "ep.err.ep_invalid": "このエンドポイントを読み込めません。",
+    "ep.err.ep_bad_model_meta": "{model}: {field} の値が正しくありません(ウィンドウ 1024〜1000万トークン、出力 256〜ウィンドウ、thinking の段階は各1回、価格 0〜10000 $/M)。",
     "ep.err.ep_confirm_local": "このアドレスは {net} のアドレスです。接続を許可してください。",
     "ep.err.ep_protocol": "このリクエストは送信できません。",
 

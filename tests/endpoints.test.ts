@@ -40,7 +40,7 @@ describe("endpoint rules", () => {
   test("models: ids once, context windows from the list, limits; ids from names", () => {
     expect(parseModelList({ data: [{ id: "b", max_model_len: 4096 }, { id: "a", context_length: 8192.7 }, { id: "a" }, { id: "has space" }, { id: 7 }] })).toEqual([{ id: "a", contextWindow: 8192 }, { id: "b", contextWindow: 4096 }]);
     expect(codeSync(() => parseModelList({ models: [] }))).toBe("ep_bad_shape");
-    expect(modelsOf(["x", { id: "x", contextWindow: 100 }, " y "])).toEqual([{ id: "x", contextWindow: 100 }, { id: "y" }]);
+    expect(modelsOf(["x", { id: "x", contextWindow: 2048 }, " y "])).toEqual([{ id: "x", contextWindow: 2048 }, { id: "y" }]);
     expect(codeSync(() => modelsOf("x"))).toBe("ep_bad_models");
     expect(codeSync(() => modelsOf([""]))).toBe("ep_bad_models");
     expect(codeSync(() => modelsOf(Array.from({ length: 501 }, (_, i) => `m${i}`)))).toBe("ep_bad_models");
@@ -173,6 +173,78 @@ describe("the store", () => {
     expect(reg.getProvider("ep-fake-llm")).toBeUndefined();
     expect(store.list()).toEqual([]);
     expect(await code(store.remove("ep-fake-llm"))).toBe("ep_not_found");
+  });
+});
+
+// (Stage 5.0e, D264; after pi-pocket (MIT) #287 c25b59c4) a model's meta: images, thinking levels (each one's value),
+// window, output and price or "free"; out of range refused; an update keeps what it leaves out, null takes it away
+describe("model meta (Stage 5.0e)", () => {
+  const dataDir = join(tmp, "meta");
+  let store: EndpointStore;
+  const reg = createModels();
+  beforeAll(() => {
+    require("node:fs").mkdirSync(dataDir, { recursive: true });
+    store = new EndpointStore({ dataDir, log: () => {}, deps: { env: {}, self: noSelf } });
+    store.load();
+    store.attach(reg as any);
+  });
+  const meta = (id: string, m: Record<string, unknown>) => ({ id, ...m });
+  const bad = (m: Record<string, unknown>) => { try { modelsOf([meta("m1", m)]); return "ok"; } catch (e: any) { return `${e.code} ${e.params?.model}/${e.params?.field}`; } };
+
+  test("the bounds: window 1024..10M, output 256..window, thinking each level once with a safe value, price 0..10000 or free", () => {
+    expect([bad({ contextWindow: 1023 }), bad({ contextWindow: 10_000_001 }), bad({ contextWindow: 2048.5 }), bad({ contextWindow: "8k" })]).toEqual(Array(4).fill("ep_bad_model_meta m1/contextWindow"));
+    expect([bad({ maxTokens: 255 }), bad({ contextWindow: 4096, maxTokens: 8192 }), bad({ maxTokens: 200_000 })]).toEqual(Array(3).fill("ep_bad_model_meta m1/maxTokens"));
+    expect([bad({ thinking: [] }), bad({ thinking: [{ level: "low", value: "a" }, { level: "low", value: "b" }] }), bad({ thinking: [{ level: "low", value: "" }] }), bad({ thinking: [{ level: "huge", value: "x" }] }), bad({ thinking: [{ level: "high", value: "a b" }] }), bad({ thinking: [{ level: "high", value: "x".repeat(65) }] })]).toEqual(Array(6).fill("ep_bad_model_meta m1/thinking"));
+    expect([bad({ price: { input: 1 } }), bad({ price: { input: -1, output: 1 } }), bad({ price: { input: 1, output: 10_001 } }), bad({ price: "gratis" }), bad({ price: { input: 1, output: 1, cacheRead: "0" } })]).toEqual(Array(5).fill("ep_bad_model_meta m1/price"));
+    expect(bad({ images: "yes" })).toBe("ep_bad_model_meta m1/images");
+    expect(modelsOf([meta("m1", { contextWindow: 1024, maxTokens: 256, images: true, thinking: [{ level: "high", value: "high" }, { level: "off", value: "" }, { level: "low", value: "low" }], price: { input: 0.5, output: 10_000 } })])).toEqual([
+      { id: "m1", contextWindow: 1024, maxTokens: 256, images: true, thinking: [{ level: "off", value: "" }, { level: "low", value: "low" }, { level: "high", value: "high" }], price: { input: 0.5, output: 10_000 } },
+    ]);
+    expect(modelsOf([meta("m1", { price: "free", images: false })])).toEqual([{ id: "m1", price: "free" }]);
+  });
+
+  test("the registry model: images, reasoning and its level map, output, price; free is marked; the request sends the level's value", async () => {
+    const r = await store.create({ name: "Meta", baseUrl: `${open.base}/v1`, noKey: true, allowLocal: true, models: [
+      meta("think", { contextWindow: 32_000, maxTokens: 4_000, images: true, thinking: [{ level: "off", value: "" }, { level: "low", value: "lo" }, { level: "high", value: "hi" }], price: { input: 0.5, output: 1.5, cacheRead: 0.1 } }),
+      meta("plain", { price: "free" }),
+    ] });
+    expect([r.warningCode, r.warningParams]).toEqual(["low_max_tokens", { max: 4_000, min: 8192 }]);
+    const m: any = reg.getModel("ep-meta", "think");
+    expect([m.input, m.reasoning, m.contextWindow, m.maxTokens, m.cost]).toEqual([["text", "image"], true, 32_000, 4_000, { input: 0.5, output: 1.5, cacheRead: 0.1, cacheWrite: 0 }]);
+    expect(m.thinkingLevelMap).toEqual({ minimal: null, low: "lo", medium: null, high: "hi", xhigh: null, max: null });
+    const p: any = reg.getModel("ep-meta", "plain");
+    expect([p.input, p.reasoning, p.piaynFree, p.maxTokens]).toEqual([["text"], false, true, 16_000]);
+    const before = open.bodies.length;
+    await reg.completeSimple(m, { messages: [{ role: "user", content: "think hard", timestamp: Date.now() }] } as any, { reasoning: "high" } as any);
+    expect(open.bodies.slice(before).map((b) => b.reasoning_effort)).toEqual(["hi"]);
+  });
+
+  test("an update keeps the meta a model leaves out, null takes it away; the file of before 5.0e reads as before", async () => {
+    let r = await store.update("ep-meta", { models: [{ id: "think", contextWindow: 64_000 }, "plain"] });
+    expect(r.endpoint.models[0]).toEqual({ id: "think", contextWindow: 64_000, maxTokens: 4_000, images: true, thinking: [{ level: "off", value: "" }, { level: "low", value: "lo" }, { level: "high", value: "hi" }], price: { input: 0.5, output: 1.5, cacheRead: 0.1 } });
+    expect(r.endpoint.models[1]).toEqual({ id: "plain", price: "free" });
+    r = await store.update("ep-meta", { models: [{ id: "think", thinking: null, price: null, images: null, maxTokens: null }] });
+    expect(r.endpoint.models).toEqual([{ id: "think", contextWindow: 64_000 }]);
+    expect((reg.getModel("ep-meta", "think") as any).reasoning).toBe(false);
+    // an old file: {id, contextWindow} only, a window out of the new bounds read as before, a broken field left out
+    const old = join(tmp, "meta-old");
+    require("node:fs").mkdirSync(old, { recursive: true });
+    require("node:fs").writeFileSync(join(old, "endpoints.json"), JSON.stringify({ v: 1, endpoints: [{ id: "ep-old", name: "Old", baseUrl: `${open.base}/v1`, net: "loopback", noKey: true, models: [{ id: "a", contextWindow: 512 }, { id: "b", thinking: "nonsense" }], createdAt: 1, updatedAt: 1 }] }));
+    const o = new EndpointStore({ dataDir: old, log: () => {}, deps: { env: {}, self: noSelf } });
+    o.load();
+    expect(o.list()[0]!.models).toEqual([{ id: "a", contextWindow: 512 }, { id: "b" }]);
+  });
+
+  test("a provider that cannot be built is refused (ep_invalid) and nothing is saved (the build ran before no save)", async () => {
+    const file = readFileSync(store.file, "utf8");
+    const real = store.buildProvider.bind(store);
+    (store as any).buildProvider = () => { throw new Error("no"); };
+    try {
+      expect(await code(store.create({ name: "Broken", baseUrl: `${open.base}/v1`, noKey: true, allowLocal: true, models: ["x"] }))).toBe("ep_invalid");
+      expect(await code(store.update("ep-meta", { name: "Renamed" }))).toBe("ep_invalid");
+    } finally { (store as any).buildProvider = real; }
+    expect(readFileSync(store.file, "utf8")).toBe(file);
+    await store.remove("ep-meta");
   });
 });
 

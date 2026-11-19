@@ -16,8 +16,8 @@ import type { Json, Log, RouteFn } from "./route.ts";
 
 export type EndpointRouteDeps = { route: RouteFn; json: Json; log: Log; endpoints: EndpointStore; directory: ProviderDirectory };
 
-/** Body caps: a create / update carries up to 500 model ids. */
-const BODY_MAX = 256 * 1024, SMALL_MAX = 16 * 1024;
+/** Body caps: a create / update carries up to 500 models, each with its meta (Stage 5.0e: 1 MiB). */
+const BODY_MAX = 1024 * 1024, SMALL_MAX = 16 * 1024;
 
 export function registerEndpointRoutes({ route, json, endpoints, directory }: EndpointRouteDeps): void {
   const fail = (e: unknown) => {

@@ -273,7 +273,7 @@ Under the CLIProxyAPI card, **OpenAI 호환 엔드포인트** adds servers that 
 SGLang, a hosted proxy, …): a name, the base URL (the address before `/chat/completions` and `/models`, usually
 `…/v1`), an API key or **키 없음**, then **모델 찾기** (the server asks `GET <base URL>/models`) or model ids typed by
 hand. Each endpoint becomes a provider `ep-<name>` whose models appear in every model menu (text only, 128K context
-unless the list names one). The key is kept in `data/endpoint-keys.json` (600) with the address it was saved for and is
+unless the list names one; what each model can do and costs: below). The key is kept in `data/endpoint-keys.json` (600) with the address it was saved for and is
 never shown again; `models.json` (yours or Pi's) is not touched. A local, LAN or tailnet address is asked about first.
 At most 20 endpoints of 500 models each.
 
@@ -472,7 +472,8 @@ cookies and no proxy, and requires https for a public address. **모델 찾기**
 codes, never the endpoint's text. The key goes only to the origin it was saved for (another address needs it typed
 again: **400** `ep_key_required`), **키 없음** sends no `Authorization` at all, and a key is registered for masking when it
 is saved or loaded (a typed key **모델 찾기** saw refused is not). Like the CLIProxyAPI page, the form can be used to
-probe which local ports answer (only a code comes back).
+probe which local ports answer (only a code comes back). A model marked as taking images sends the images of a
+message or a `read` to that same endpoint (its text goes there already); nothing else is sent anywhere new.
 
 ### Built-in providers and sign-ins
 
@@ -1258,7 +1259,9 @@ The tooltip also gives the cache hit rate: cache reads among all input tokens (u
 **When a context compacts** (`$PIAYN_HOME/data/compaction.json`, optional; no settings page): pi-durable's compaction
 settings in the shape of Pi's `compaction` settings. `reserveTokens` (room kept free: compaction blocks above the
 model's window minus it, default 16384), `keepRecentTokens` (what a summary keeps verbatim, default 20000),
-`backgroundTokens` (compaction starts in the background this far below that, 0 = never, default 32768) and `enabled`
+`backgroundTokens` (compaction starts in the background this far below that, 0 = never, default 32768; without a
+general `reserveTokens` each model keeps room for its summary: its whole output up to 32768 and a quarter of its window,
+at least 16384 — but a model with a window under 65536 keeps a quarter of it, so a small window still has room left) and `enabled`
 apply to every model; `modelOverrides`, keyed by the exact `provider/modelId`, gives one model its own values (the
 fields it leaves out are the general ones), e.g. to compact a model with a large window much earlier:
 
@@ -1576,11 +1579,11 @@ API and SSE responses are `Cache-Control: private, no-store`; SSE is never compr
 | `POST /api/provider` `{baseUrl, apiKey?}` | save the address (+ key) and fetch the models; nothing is written unless the fetch succeeds. Without `apiKey` the stored one is reused for the **same** address only. Body ≤ 4 KB. **200** `{ok, …state, warning?, warningCode?, warningParams?}` (`short_key` `{min}`); **400** `invalid_url` / `bad_key` / `key_required` / invalid JSON; **409** `busy` / `managed_externally`; **502** `unreachable` / `unauthorized` / `redirect` / `http_error` / `too_large` / `bad_json` / `bad_shape` / `empty`; **504** `timeout` (each with an English `error`, never upstream text, and `params` where the UI text needs values: `http_error` `{status}`, `timeout` `{seconds}`, `key_required` `{baseChanged}`, `model_pinned` `{model}`). A failed fetch keeps the last good list (`lastError`) |
 | `POST /api/provider/refresh` `{}` | fetch again with the saved address and key (body ≤ 1 KB); 400 `unconfigured`, otherwise as above. Both this and `POST /api/provider` add `added` / `removed` (model ids new in / gone from the list in use; absent on a first save), shown after the loaded line as "2 added, 1 removed" or "no changes" |
 | `POST /api/provider/model` `{model}` | default model for the next message of every session (`null`: automatic). Body ≤ 1 KB. **200** `{ok, model, warning?, warningCode?, warningParams?}` (`thinking_unused` `{level}`); 400 `unknown_model`; 409 `model_pinned` (`--model` / `PIAYN_MODEL`) / `managed_externally` |
-| `GET /api/endpoints` | the OpenAI-compatible endpoints, never a key: `{endpoints: [{id, name, baseUrl, net: "public"\|"loopback"\|"tailnet"\|"private", key: "set"\|"none"\|"missing", models: [{id, contextWindow?}]}], max, maxModels}` |
+| `GET /api/endpoints` | the OpenAI-compatible endpoints, never a key: `{endpoints: [{id, name, baseUrl, net: "public"\|"loopback"\|"tailnet"\|"private", key: "set"\|"none"\|"missing", models: [{id, contextWindow?, maxTokens?, images?: true, thinking?: [{level, value}], price?: {input, output, cacheRead?, cacheWrite?} \| "free"}]}], max, maxModels}` |
 | `POST /api/endpoints/check` `{baseUrl, id?}` | the address class (DNS only, nothing sent to the endpoint) and whether the owner must confirm it: `{ok, net, confirm}` (`confirm`: not public, and not the saved endpoint's own origin and class) |
 | `POST /api/endpoints/discover` `{baseUrl, apiKey? \| noKey?, id?, allowLocal?}` | Find models: `GET <baseUrl>/models` with the typed key, the saved endpoint's own key (its own origin only) or none; nothing is saved. **200** `{ok, models: [{id, contextWindow?}], net}`; **400** `ep_bad_url` / `ep_url_scheme` / `ep_url_userinfo` / `ep_bad_key` / `ep_key_required` `{baseChanged}` / `ep_address_denied` / `ep_address_mixed` / `ep_self_target`; **409** `ep_confirm_local` `{net}`; **502** `ep_unreachable` / `ep_unauthorized` `{status}` / `ep_http_error` `{status}` / `ep_redirect` `{status}` / `ep_too_large` / `ep_bad_json` / `ep_bad_shape` / `ep_dns_failed`; **504** `ep_timeout` `{seconds}` |
-| `POST /api/endpoints` `{name, baseUrl, apiKey \| noKey, models, allowLocal?}` | add one (body ≤ 256 KiB): **200** `{ok, endpoint, warning?, warningCode?, warningParams?}` (`short_key` `{min}`); the codes above and `ep_bad_name` / `ep_bad_models` / `ep_no_models`, **409** `ep_too_many` `{max}`, **500** `fs` |
-| `POST /api/endpoints/<id>` `{name?, baseUrl?, apiKey? \| noKey?, models?, allowLocal?}` | change one (a kept model keeps its context window); a new origin needs the key again; 404 `ep_not_found` |
+| `POST /api/endpoints` `{name, baseUrl, apiKey \| noKey, models, allowLocal?}` | add one (body ≤ 1 MiB): **200** `{ok, endpoint, warning?, warningCode?, warningParams?}` (`short_key` `{min}`, else `low_max_tokens` `{max, min: 8192}`: a model answers so little that a session's summary is cut too); a model is an id or `{id, contextWindow?, maxTokens?, images?, thinking?, price?}`: window 1024–10,000,000 tokens, output 256 up to the window, `images: true` (images go to the endpoint too), `thinking` each of off/minimal/low/medium/high/xhigh/max at most once with the value sent as `reasoning_effort` (`[A-Za-z0-9._:-]`, 1–64; off may be `""`: nothing sent), `price` $ per million tokens 0–10,000 (input and output required) or `"free"` (no models.dev estimate); **400** `ep_bad_model_meta` `{model, field}`, `ep_invalid` (the provider could not be built: nothing saved); the codes above and `ep_bad_name` / `ep_bad_models` / `ep_no_models`, **409** `ep_too_many` `{max}`, **500** `fs` |
+| `POST /api/endpoints/<id>` `{name?, baseUrl?, apiKey? \| noKey?, models?, allowLocal?}` | change one (a kept model keeps every field it leaves out; `null` takes one away); a new origin needs the key again; 404 `ep_not_found` |
 | `POST /api/endpoints/<id>/delete` `{}` | remove one and its key: `{ok}`; 404 `ep_not_found` |
 | `GET /api/providers` | `{providers: [{id, name, kind: "custom"\|"builtin"\|"endpoint", configured, source: "stored"\|"env"\|"ambient"\|null, sourceLabel (an env var NAME at most), authType, apiKeyLogin, oauth: {label, subscription}\|null, needsSignIn, modelCount, legacy, extra: "azure"\|"cloudflare"\|"bedrock"\|"vertex"\|null}], sweep: {at, running}, anyConfigured}`; CLIProxyAPI first. Starts a background sign-in check when the last one is over 10 minutes old |
 | `POST /api/providers/check` `{}` | checks the stored subscription sign-ins now (20 s budget; `sweep.timedOut` when some are still running), then the same body |

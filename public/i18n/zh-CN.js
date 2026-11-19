@@ -1005,6 +1005,7 @@
     "ep.err.ep_bad_json": "响应不是 JSON:请手动输入模型 ID。",
     "ep.err.ep_bad_shape": "响应中没有模型列表:请手动输入模型 ID。",
     "ep.err.ep_invalid": "无法加载此端点。",
+    "ep.err.ep_bad_model_meta": "{model}：{field} 的值无效（窗口 1024–1000 万 token，输出 256 至窗口大小，thinking 级别各一次，价格 0–10000 $/M）。",
     "ep.err.ep_confirm_local": "此地址是 {net} 地址:请先允许连接。",
     "ep.err.ep_protocol": "无法发送此请求。",
 

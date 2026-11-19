@@ -172,6 +172,9 @@ describe("pricingModels: a zero-cost model's response priced at request time", (
     expect([priced.usage.cost.total, priced[PRICE_FIELD]]).toEqual([2, { src: "catalog" }]);
     const unknown = (await run(pricingModels(fakeModels(() => answer(tokens(10, 10))), book()), { provider: "cliproxyapi", id: "devin/swe-1-7", cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } })).result;
     expect([unknown.usage.cost.total, unknown[PRICE_FIELD]]).toEqual([0, { src: "none" }]);
+    // (Stage 5.0e, D264) an endpoint model the owner marked free: no models.dev estimate even when the book knows one
+    const free = (await run(pricingModels(fakeModels(() => answer(tokens(1000, 1000))), book()), { provider: "cliproxyapi", id: "claude-sonnet-5-5", cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, piaynFree: true })).result;
+    expect([free.usage.cost.total, free[PRICE_FIELD]]).toEqual([0, { src: "catalog" }]);
     const aborted = await run(pricingModels(fakeModels(() => answer(tokens(1_000_000, 0), { stopReason: "aborted" }), "error"), book()), { provider: "piayn-stub", id: "stub" });
     expect(aborted.events.at(-1).error.usage.cost.total).toBeCloseTo(1, 9); // $1 / Mtok input
     expect(aborted.result[PRICE_FIELD]).toEqual({ src: "models.dev", key: "piayn-stub/stub", how: "exact" });

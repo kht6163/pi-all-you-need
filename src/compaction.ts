@@ -111,15 +111,21 @@ export const RESERVE_LIMIT = 32_768;
  * pi-pocket (MIT) 0.28.1 a58fde47). pi-durable writes a summary in at most 0.8 x reserveTokens, thinking included; its
  * default 16384 gives 13107, and a long session's summary grows past that (each folds in the one before): it stops at
  * "length", the compaction fails, and every run after fails too. This keeps room for all the output the model can
- * write, up to RESERVE_LIMIT and a quarter of its context window, and never less than pi-durable's default.
+ * write, up to RESERVE_LIMIT and a quarter of its context window, and never less than pi-durable's default — but for a
+ * window under SMALL_WINDOW a quarter of it wins (Stage 5.0e).
  */
 export function summaryReserve(model: ReserveModel): number {
   const fallback = DEFAULT_COMPACTION_POLICY.reserveTokens;
   const max = Number(model.maxTokens), win = Number(model.contextWindow);
   const output = max > 0 ? Math.ceil(max / 0.8) : RESERVE_LIMIT;
   const quarter = win > 0 ? Math.floor(win / 4) : fallback;
+  // (Stage 5.0e, D264; D247 supplement) a small window (an endpoint's 8192, a vLLM max_model_len): a quarter of it, even
+  // under pi-durable's default — 16384 kept free of 8192 leaves less than nothing, so every turn tried to compact
+  if (win > 0 && win < SMALL_WINDOW) return Math.min(output, quarter);
   return Math.max(fallback, Math.min(output, RESERVE_LIMIT, quarter));
 }
+/** (Stage 5.0e) Below this context window a model's reserve is a quarter of it, not pi-durable's 16384 at least. */
+export const SMALL_WINDOW = 65_536;
 
 /**
  * `read` (compactionReader) with each of `models` given its summaryReserve in modelOverrides, unless the owner set a

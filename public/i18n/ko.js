@@ -1027,6 +1027,7 @@
     "ep.err.ep_bad_json": "답이 JSON이 아니에요. 모델 ID를 직접 입력하세요.",
     "ep.err.ep_bad_shape": "답에 모델 목록이 없어요. 모델 ID를 직접 입력하세요.",
     "ep.err.ep_invalid": "이 엔드포인트를 불러올 수 없어요.",
+    "ep.err.ep_bad_model_meta": "{model}: {field} 값이 올바르지 않아요 (창 1024–1천만 토큰, 출력 256–창 크기, thinking 단계는 하나씩, 가격 0–10000 $/M).",
     "ep.err.ep_confirm_local": "이 주소는 {net} 주소예요. 연결을 허용해야 해요.",
     "ep.err.ep_protocol": "이 요청은 보낼 수 없어요.",
 

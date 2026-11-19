@@ -1005,6 +1005,7 @@
     "ep.err.ep_bad_json": "The answer is not JSON: type the model ids.",
     "ep.err.ep_bad_shape": "The answer has no model list: type the model ids.",
     "ep.err.ep_invalid": "This endpoint could not be loaded.",
+    "ep.err.ep_bad_model_meta": "{model}: the {field} is not valid (window 1024 to 10M tokens, output 256 up to the window, thinking levels each once, prices 0 to 10000 $/M).",
     "ep.err.ep_confirm_local": "This address is {net}: allow the connection first.",
     "ep.err.ep_protocol": "This request cannot be sent.",
 

@@ -91,8 +91,12 @@ describe("each model's room for its summary (no reserveTokens set)", () => {
   test("summaryReserve: its whole output up to 32768 and a quarter of its window, never below pi-durable's default", () => {
     const r = (maxTokens: number, contextWindow: number) => summaryReserve({ provider: "p", id: "m", maxTokens, contextWindow });
     expect(RESERVE_LIMIT).toBe(32_768);
-    expect([r(8_000, 200_000), r(16_000, 128_000), r(64_000, 1_000_000), r(128_000, 200_000), r(64_000, 100_000), r(0, 1_000_000), r(0, 0), r(4_000, 8_000)])
+    expect([r(8_000, 200_000), r(16_000, 128_000), r(64_000, 1_000_000), r(128_000, 200_000), r(64_000, 100_000), r(0, 1_000_000), r(0, 0), r(16_000, 65_536)])
       .toEqual([D.reserveTokens, 20_000, 32_768, 32_768, 25_000, 32_768, D.reserveTokens, D.reserveTokens]);
+    // (Stage 5.0e, D264) a window under 65536: a quarter of it, below pi-durable's default too (16384 of 8192 left less
+    // than nothing: a summary attempt every turn)
+    expect([r(4_000, 8_000), r(8_192, 8_192), r(0, 8_192), r(8_000, 32_000), r(1_000, 32_000), r(16_000, 65_535)]).toEqual([2_000, 2_048, 2_048, 8_000, 1_250, 16_383]);
+    expect(r(8_192, 8_192)).toBeLessThan(8_192);
   });
 
   test("reservingReader: every model gets its reserve; the owner's general or model value wins", () => {
@@ -100,7 +104,7 @@ describe("each model's room for its summary (no reserveTokens set)", () => {
     let file: any = { keepRecentTokens: 1000, modelOverrides: { "c/own": { reserveTokens: 40_000 }, "a/big": { enabled: false } } };
     const read = reservingReader(() => file, () => models);
     const s = read();
-    expect(s).toEqual({ keepRecentTokens: 1000, modelOverrides: { "a/big": { enabled: false, reserveTokens: 32_768 }, "b/small": { reserveTokens: D.reserveTokens }, "c/own": { reserveTokens: 40_000 } } });
+    expect(s).toEqual({ keepRecentTokens: 1000, modelOverrides: { "a/big": { enabled: false, reserveTokens: 32_768 }, "b/small": { reserveTokens: 8_000 }, "c/own": { reserveTokens: 40_000 } } });
     expect(file.modelOverrides["a/big"]).toEqual({ enabled: false }); // the reader's value is not changed
     expect(compactionPolicyFor(s, { provider: "a", modelId: "big" })).toMatchObject({ reserveTokens: 32_768, keepRecentTokens: 1000, enabled: false });
     file = { reserveTokens: 20_000 };
@@ -135,7 +139,7 @@ describe("each model's room for its summary (no reserveTokens set)", () => {
     writeFileSync(path, JSON.stringify({ keepRecentTokens: 2000, modelOverrides: { "a/big": { reserveTokens: 40_000 } } }));
     utimesSync(path, new Date(), new Date(Date.now() + 5000));
     const changed = read();
-    expect(changed).toMatchObject({ keepRecentTokens: 2000, modelOverrides: { "a/big": { reserveTokens: 40_000 }, "b/small": { reserveTokens: D.reserveTokens } } });
+    expect(changed).toMatchObject({ keepRecentTokens: 2000, modelOverrides: { "a/big": { reserveTokens: 40_000 }, "b/small": { reserveTokens: 8_000 } } });
     expect(read()).toBe(changed);
     writeFileSync(path, JSON.stringify({ reserveTokens: 20_000 }));
     utimesSync(path, new Date(), new Date(Date.now() + 10_000));

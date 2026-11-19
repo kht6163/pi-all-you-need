@@ -493,7 +493,8 @@ export function pricingModels<M extends object>(models: M, book?: PriceSource): 
   if (!book) return models;
   /** The stamp and the rates for a request to `model` (rates only for a zero-cost model the book knows). */
   const rate = (model: any): [PriceStamp, Rates | undefined] => {
-    if (!zeroCost(model?.cost)) return [{ src: "catalog" }, undefined];
+    // (Stage 5.0e, D264) the owner's own price, or "free" (an endpoint's model: piaynFree): no models.dev estimate
+    if (!zeroCost(model?.cost) || model?.piaynFree === true) return [{ src: "catalog" }, undefined];
     const m = book.priceFor(String(model?.provider ?? ""), String(model?.id ?? ""));
     return [m ? { src: "models.dev", key: m.key, how: m.how } : { src: "none" }, m?.cost];
   };

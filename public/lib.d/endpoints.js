@@ -12,6 +12,7 @@
     ep_redirect: "ep.err.ep_redirect", ep_unreachable: "ep.err.ep_unreachable", ep_timeout: "ep.err.ep_timeout", ep_unauthorized: "ep.err.ep_unauthorized",
     ep_http_error: "ep.err.ep_http_error", ep_too_large: "ep.err.ep_too_large", ep_bad_json: "ep.err.ep_bad_json", ep_bad_shape: "ep.err.ep_bad_shape",
     ep_invalid: "ep.err.ep_invalid", ep_confirm_local: "ep.err.ep_confirm_local", ep_protocol: "ep.err.ep_protocol",
+    ep_bad_model_meta: "ep.err.ep_bad_model_meta", // (Stage 5.0e: a model's window, output, thinking or price)
   });
 
   /** Most model ids one endpoint takes (the server's ENDPOINT_LIMITS.models). */
