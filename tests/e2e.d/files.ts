@@ -8,6 +8,8 @@
 // its folder fdir-race, made in the new session's project folder, is removed at the end, and fetch is restored.
 // (Stage 5.0p) The viewer's Download: in its head (at 390 px too), the press asks with ?check=1 first, the link's bytes are
 // the file's; a folder has none (fdir-dl, removed at the end; the browser's downloads denied meanwhile).
+// Stage 5.0w (D272): the tile comes back with the session it was open in (A open, B with no record keeps it, closed in
+// B, A open again, after a reload too); at 390 px it does not open by itself. The records are removed at the end.
 import { expect } from "bun:test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -111,6 +113,49 @@ export default [
         await page.send("Emulation.clearDeviceMetricsOverride", {});
         await page.send("Browser.setDownloadBehavior", { behavior: "default" }).catch(() => {});
         rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  },
+  {
+    name: "files (Stage 5.0w): the tile comes back with the session it was open in: A open, B (no record) keeps it, closed in B, back in A open again, a reload too; 390 px opens nothing",
+    timeout: 40000,
+    async run(ctx) {
+      const { page } = ctx;
+      const a = await freshSession(ctx), b = await freshSession(ctx);
+      const open = `document.body.classList.contains("files-open")`;
+      const go = async (id: string) => { await page.eval(`openSession(${JSON.stringify(id)})`); await page.until(`current === ${JSON.stringify(id)}`, `session ${id}`); };
+      try {
+        await page.eval(`(sessionStorage.removeItem("piayn.panels"), localStorage.removeItem("piayn.panels"))`);
+        await go(a);
+        await altE(ctx);
+        await page.until(`${open} && ${layers(1)}`, "the tile in A");
+        await go(b);
+        expect(await page.eval(open)).toBe(true); // (no record for B: what shows stays, D86)
+        await altE(ctx);
+        await page.until(`!${open}`, "closed in B");
+        await go(a);
+        await page.until(open, "open again in A");
+        expect(await page.eval(`document.getElementById("files").contains(document.activeElement)`)).toBe(false); // (put back without the focus)
+        await go(b);
+        await page.until(`!${open}`, "closed again in B (its record)");
+        await go(a);
+        await page.until(open, "open in A");
+        // a reload on A: open again
+        await page.eval(`window.__e2ePnl = 1`);
+        await page.send("Page.reload", {});
+        await page.until(`!window.__e2ePnl && document.readyState === "complete" && typeof current !== "undefined" && current === ${JSON.stringify(a)} && ${open}`, "open in A after the reload");
+        // 390 px: B closes it, A does not open it (it would cover the chat); its record stays
+        await page.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+        try {
+          await page.until(`innerWidth === 390`, "390 px");
+          await go(b);
+          await page.until(`!${open}`, "closed in B at 390 px");
+          expect(await page.eval(`(openSession(${JSON.stringify(a)}), [current, ${open}])`)).toEqual([a, false]);
+          expect(await page.eval(`PiaynLib.panelsGet(sessionStorage.getItem("piayn.panels"), null, ${JSON.stringify(a)})`)).toEqual({ f: 1 });
+        } finally { await page.send("Emulation.clearDeviceMetricsOverride", {}); }
+        expect(page.errors).toEqual([]);
+      } finally {
+        try { await page.eval(`(() => { if (document.body.classList.contains("files-open")) closeFiles(false); sessionStorage.removeItem("piayn.panels"); localStorage.removeItem("piayn.panels"); })()`); } catch {}
       }
     },
   },

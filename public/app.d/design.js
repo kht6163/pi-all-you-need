@@ -155,16 +155,17 @@ async function openDesign(sid, want) {
   else if (r.design || typeof w.design === "string" || typeof w.name === "string") m.sys = false;
   if (r && typeof r.design === "string") { m.did = r.design; m.n = r.added === false && Number.isInteger(r.version) ? r.version : v; m.want = null; }
   else if (typeof w.design === "string" || typeof w.name === "string") { m.want = { design: w.design, name: w.name }; m.n = v; }
-  if (sid !== current) { openSession(sid); dsnShow(sid); return; }
-  dsnShow(sid);
+  if (sid !== current) { openSession(sid); dsnShow(sid, w.quiet === true); return; }
+  dsnShow(sid, w.quiet === true);
 }
 /**
  * The opening function for other features (Stage 4.0e's design tool card): App.design.open(want, sid?) — `want` as
  * openDesign's ({design, version} for a card), the session the open one unless given; it also marks the session (Q7).
  */
 App.design = { open: (want, sid) => openDesign(sid || current, { ...(want && typeof want === "object" ? want : {}), mark: true }) };
-/** Shows the canvas of the open session `sid` (its list read again); its layer goes on the back stack. */
-function dsnShow(sid) {
+/** Shows the canvas of the open session `sid` (its list read again); its layer goes on the back stack. `quiet` (Stage
+ * 5.0w: a session's panels put back, app.d/panels.js): no focus and nothing recorded; else a person opened it (pnlNote). */
+function dsnShow(sid, quiet) {
   const box = dsnEls();
   const again = dsn && dsn.sid === sid;
   if (dsn && !again) dsnClose(false);
@@ -175,18 +176,20 @@ function dsnShow(sid) {
     $("design-grip").hidden = false;
     document.querySelector(".main").classList.add("dsn-open");
     dsnSetSplit(dsnSplitNow, false);
-    backStack.open("design", () => dsnClose(false));
+    backStack.open("design", () => { pnlNote(sid, "d", 0); dsnClose(false); }); // (Back: a person closed it, Stage 5.0w)
+    if (!quiet) pnlNote(sid, "d", dsnMemOf(sid).sys ? "sys" : 1);
   }
   dsnMemOf(sid).open = true;
   dsnSyncPill();
   dsnRender();
-  if (mobile.matches || !again) box.focus({ preventScroll: true });
+  if (!quiet && (mobile.matches || !again)) box.focus({ preventScroll: true });
   dsnLoad();
 }
 /** Closes the canvas (what it showed stays in the session's memory for the pill). */
 function dsnClose(refocus) {
   if (!dsn) return;
   const sid = dsn.sid;
+  if (refocus) pnlNote(sid, "d", 0); // (a person closed it: Esc, Close, the pill; Stage 5.0w)
   dsn = null;
   const m = dsnMem.get(sid);
   if (m) m.open = false;

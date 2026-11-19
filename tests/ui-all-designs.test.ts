@@ -133,7 +133,7 @@ describe("app.d/all-designs.js", () => {
     // openDesign without `mark` posts nothing (no write: the switch may be off), and opens another session first
     const od = fnBody(app, "openDesign");
     expect(od).toContain(": w.mark ? {} : null;");
-    expect(od).toContain("if (sid !== current) { openSession(sid); dsnShow(sid); return; }");
+    expect(od).toContain("if (sid !== current) { openSession(sid); dsnShow(sid, w.quiet === true); return; }"); // (Stage 5.0w: quiet, a session's panels put back)
     expect(fnBody(app, "adLoad")).toContain('await api("/api/design/all")');
     expect(fnBody(app, "adBuild")).toContain("document.body.append(box);");
     expect(frag).not.toMatch(/\.style\b|style=|setProperty|innerHTML|insertAdjacentHTML|fillMarkdown/);

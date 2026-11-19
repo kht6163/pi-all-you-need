@@ -133,11 +133,12 @@ function filesDom() {
   });
   return ftDom;
 }
-/** Opens the tile on the open session's folder (already open: the focus goes to it). */
-function openFiles() {
+/** Opens the tile on the open session's folder (already open: the focus goes to it). `quiet` (Stage 5.0w: a session's
+ * panels put back, app.d/panels.js): no focus and nothing recorded; else a person opened it (pnlNote). */
+function openFiles({ quiet = false } = {}) {
   if (!current) return;
   const d = filesDom();
-  if (ft && ft.sid === current && !d.box.hidden) { focusFiles(); return; }
+  if (ft && ft.sid === current && !d.box.hidden) { if (!quiet) focusFiles(); return; }
   const a = document.activeElement;
   App.closeOverlays("open:overlay"); // the session and project menus
   ft = ftState(current, a && a !== document.body && !d.box.contains(a) ? a : null);
@@ -148,7 +149,9 @@ function openFiles() {
   backStack.open("files", () => closeFiles(true));
   renderFiles();
   ftLoad();
+  if (quiet) return;
   focusFiles();
+  pnlNote(current, "f", 1);
 }
 function focusFiles() {
   const d = filesDom();
@@ -159,6 +162,7 @@ function focusFiles() {
 function closeFiles(refocus) {
   if (!ft) return;
   const { opener } = ft;
+  if (refocus === true) pnlNote(ft.sid, "f", 0); // (a person closed it: Esc, Back, the close button, Alt+E; Stage 5.0w)
   ft = null;
   backStack.close("files");
   const d = filesDom();

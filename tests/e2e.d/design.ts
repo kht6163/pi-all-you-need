@@ -7,6 +7,8 @@
 // session's project, is removed at the end; the switch goes back to its default (off).
 // Stage 4.9g: a grip drag whose pointer capture is lost (releasePointerCapture during a CDP mouse drag) ends: no
 // dsn-dragging left, the split stored.
+// Stage 5.0w (D272): the canvas comes back with the session it was open in (closed by a switch away, open again back
+// in A and after a reload; not by itself at 390 px; Esc there forgets it). The records are removed at the end.
 import { expect } from "bun:test";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -188,10 +190,10 @@ export default [
           if (j.comments[0]?.sentAt) break;
         }
         expect(((await (await fetch(`${ctx.fragSrv.base}/api/sessions/${sid}/design/h-pins/comments`)).json()) as any).comments[0].sentAt).toBeGreaterThan(0);
-        // a reload keeps it (the files are the truth): the pill opens the canvas, the comment is there, marked sent
+        // a reload keeps it (the files are the truth): the canvas comes back with the session (Stage 5.0w: it was open),
+        // the comment is there, marked sent
         await page.send("Page.reload", {});
-        await page.until(`document.readyState === "complete" && document.getElementById("design-btn") && !document.getElementById("design-btn").hidden`, "the pill after the reload");
-        await page.eval(`document.getElementById("design-btn").click()`);
+        await page.until(`document.readyState === "complete" && document.getElementById("design-btn") && !document.getElementById("design-btn").hidden && ${canvasShown}`, "the canvas back after the reload");
         await page.until(`document.querySelectorAll("#design .cm-list .cm").length === 1 && document.querySelector("#design .cm-list .cm").textContent.includes(${JSON.stringify(await tr(page, "design.sent"))})`, "the comment after the reload");
         expect(page.errors).toEqual([]);
       } finally {
@@ -240,6 +242,56 @@ export default [
         expect(page.errors).toEqual([]);
       } finally {
         rmSync(file, { force: true });
+        await postFromPage(page, "/api/extensions", { id: "design", on: null });
+      }
+    },
+  },
+  {
+    name: "design (Stage 5.0w): the canvas comes back with the session it was open in (a switch away closes it, back in A it opens, a reload too); Esc there forgets it; 390 px opens nothing",
+    timeout: 40000,
+    async run(ctx) {
+      const { page } = ctx;
+      const a = await freshSession(ctx), b = await freshSession(ctx);
+      const go = async (id: string) => { await page.eval(`openSession(${JSON.stringify(id)})`); await page.until(`current === ${JSON.stringify(id)}`, `session ${id}`); };
+      try {
+        expect(await postFromPage(page, "/api/extensions", { id: "design", on: true })).toBe(200);
+        await page.eval(`(sessionStorage.removeItem("piayn.panels"), localStorage.removeItem("piayn.panels"))`);
+        await go(a);
+        await page.until(`dsnOn === true`, "the switch known");
+        await page.eval(`openDesign(current, {})`);
+        await page.until(`${canvasShown} && dsn && dsn.sid === ${JSON.stringify(a)}`, "the canvas in A");
+        await go(b);
+        await page.until(canvasHidden, "closed in B");
+        await go(a);
+        await page.until(`${canvasShown} && dsn && dsn.sid === ${JSON.stringify(a)}`, "open again in A");
+        expect(await page.eval(`document.getElementById("design").contains(document.activeElement)`)).toBe(false); // (put back without the focus)
+        // a reload on A: open again (once the switch is known)
+        await page.eval(`window.__e2ePnl = 1`);
+        await page.send("Page.reload", {});
+        await page.until(`!window.__e2ePnl && document.readyState === "complete" && typeof current !== "undefined" && current === ${JSON.stringify(a)} && ${canvasShown}`, "open in A after the reload");
+        // 390 px: not by itself (it would cover the chat)
+        await page.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+        try {
+          await page.until(`innerWidth === 390`, "390 px");
+          await go(b);
+          await page.until(canvasHidden, "closed in B at 390 px");
+          await go(a);
+          expect(await page.eval(canvasHidden)).toBe(true);
+        } finally { await page.send("Emulation.clearDeviceMetricsOverride", {}); }
+        await page.until(`innerWidth > 900`, "the desktop again");
+        await go(b);
+        await go(a);
+        await page.until(canvasShown, "open in A again");
+        // Esc on the canvas: a person closed it, A keeps it closed
+        await page.eval(`document.getElementById("design").focus()`);
+        await page.key("Escape", "Escape", 27);
+        await page.until(canvasHidden, "closed by Esc");
+        await go(b);
+        await go(a);
+        expect(await page.eval(canvasHidden)).toBe(true);
+        expect(page.errors).toEqual([]);
+      } finally {
+        try { await page.eval(`(() => { if (typeof dsnClose === "function") dsnClose(false); sessionStorage.removeItem("piayn.panels"); localStorage.removeItem("piayn.panels"); })()`); } catch {}
         await postFromPage(page, "/api/extensions", { id: "design", on: null });
       }
     },

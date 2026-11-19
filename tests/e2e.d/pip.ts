@@ -946,7 +946,7 @@ export default [
           try {
             await page.until(`innerWidth === ${w} && innerHeight === ${h} && ${pipOpen}`, `${w} x ${h}`);
             if (files) {
-              await page.eval(`openFiles()`);
+              await page.eval(`openFiles({ quiet: true })`); // (Stage 5.0w: put there, not a person's open: no record for the session)
               await page.until(`document.body.classList.contains("files-open") && ${pipOpen}`, "the Files tile");
             }
             await page.eval(draft(0));

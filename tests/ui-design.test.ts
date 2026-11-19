@@ -159,7 +159,7 @@ describe("the fragment (app.d/design.js)", () => {
     expect(sse).toEqual([["extensions", "onDesignSwitch", "both", 161], ["open", "onDesignStreamOpen", "both", 171]]);
     expect(commandRegs(app).map((c) => c.name)).toContain("design-open");
     expect(fnBody(app, "dsnClose")).toContain('backStack.close("design")');
-    expect(fnBody(app, "dsnShow")).toContain('backStack.open("design", () => dsnClose(false))');
+    expect(fnBody(app, "dsnShow")).toContain('backStack.open("design", () => { pnlNote(sid, "d", 0); dsnClose(false); })'); // (Stage 5.0w: Back is a person's close, recorded)
     // the opening function for other features (Stage 4.0e's card): App.design.open
     expect(frag).toContain('App.design = { open: (want, sid) => openDesign(sid || current, { ...(want && typeof want === "object" ? want : {}), mark: true }) };');
     expect(fnBody(app, "dsgOpen")).toContain("App.design.open({ design, version });"); // (4.0e's card)

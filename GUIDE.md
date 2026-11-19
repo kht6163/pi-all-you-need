@@ -1406,7 +1406,9 @@ A tree of the session's folder (its worktree if it has one), loaded one folder a
 change marks as the Changes view and a dot on folders holding changes. **Alt+E** opens it; a file opens in the file
 viewer. The viewer's **Download** (in its head) saves the file to this device as it is, any kind (text, an image, a
 binary, one too large to show) up to 512 MiB, straight to disk (not held in the browser's memory); at most two
-downloads per project at once. It is not masked (see Secrets and masking).
+downloads per project at once. It is not masked (see Secrets and masking). Each session remembers whether you left the Files tile and the Design canvas open in it (this tab first, then
+this browser): going back to it, or reloading, puts them back as they were (the tile from 600 px wide, the canvas from
+900 px). A session where you never opened or closed them keeps what is showing.
 
 ### Background tasks
 
