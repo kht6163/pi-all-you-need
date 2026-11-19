@@ -23,10 +23,21 @@
  * (Stage 4.9n, D258; after pi-pocket (MIT) 0.29.0 #324 64b30ca8, 5b1478d1, f23f6240) A repeat with a time window
  * (when.ts RepeatWindow) runs only inside it. One that comes due late past its window's end (the server was down, a "!"
  * command held the send) does not go: it moves on to its next run in a window, with a log line only (no chat note).
- * The commit that sends checks the window once more (sendMessage's `scheduled.due`; ScheduleLate rolls it back).
+ * The commit that sends checks the window once more (sendMessage's `scheduled.check`; ScheduleLate rolls it back).
+ *
+ * (Stage 5.0l, D268; after pi-pocket (MIT) 297bfa2a, 3ba2feaa, 38e83028, 2cca5517, 7546264c) A schedule is edited in
+ * place (text, time, repeat, window: updateSchedule, its `revision` counts the edits) and paused or resumed
+ * (pauseSchedule, `paused` = when). Both hand the schedule to a new task in the commit that changes it (handOff: the
+ * item's taskId is the new task's), and the old task is aborted after that commit. Every phase and the abort act only
+ * on a schedule that is their own (owned): the old one, aborted or not (a crash between the commit and the abort),
+ * finds it someone else's and ends without sending or removing it. The commit that sends checks it once more
+ * (scheduleCheck: still its own, not paused, its window open), so an edit between the read and the send never lets the
+ * old text out. One sent just before an edit (its request admitted, the schedule not yet moved on): a repeat moves on
+ * in the edit's commit (runs + 1, its next run), a one-time one is gone (409 no_such_schedule). A paused one's task
+ * looks again every tick and sends nothing. Cancel reads and removes in one commit, then aborts the task it had.
  */
 import { defineDoc, defineTask, InboxDoc, type TaskRuntime } from "@earendil-works/pi-durable";
-import { describeRepeat, knownZone, nextRepeat, outsideWindow, parseWhen, WhenError, type Repeat } from "./when.ts";
+import { checkMoment, checkRepeat, describeRepeat, knownZone, nextRepeat, outsideWindow, parseWhen, WhenError, type Repeat } from "./when.ts";
 import { maskAll, maskExec } from "./mask.ts";
 
 /** How a scheduled message starts, so the agent (and the transcript) know it was set up earlier. */
@@ -49,11 +60,12 @@ export const SCHEDULE_GUIDE = `Messages that start with "${SCHEDULED_PREFIX.trim
  * One schedule: its id in the session (a number as text: DELETE /schedules/<id>), the message (execution-masked, as a
  * sent message is stored), when it goes out next, its repeat, the time zone its clock times mean, when it was set up,
  * how many times it went out, and its task. skipped / skippedAt (Stage 4.9m): how many turns a repeat skipped because
- * its last message still waited, and when the last one was (absent: none).
+ * its last message still waited, and when the last one was (absent: none). paused (Stage 5.0l): when a person paused
+ * it (absent: it runs); revision: how many times it was edited (absent: never).
  */
-export type ScheduleItem = { id: string; text: string; next: number; every?: Repeat; zone: string; createdAt: number; runs: number; taskId: number; skipped?: number; skippedAt?: number };
+export type ScheduleItem = { id: string; text: string; next: number; every?: Repeat; zone: string; createdAt: number; runs: number; taskId: number; skipped?: number; skippedAt?: number; paused?: number; revision?: number };
 /** The browser's view of it: the text display-masked, no task id. */
-export type ScheduleView = { id: string; text: string; next: number; every?: Repeat; zone: string; createdAt: number; runs: number; skipped?: number; skippedAt?: number };
+export type ScheduleView = { id: string; text: string; next: number; every?: Repeat; zone: string; createdAt: number; runs: number; skipped?: number; skippedAt?: number; paused?: number; revision?: number };
 /** The characters of a schedule's text a skip line keeps (display-masked first). */
 export const SKIP_TEXT = 60;
 
@@ -75,34 +87,142 @@ export class ScheduleRefused extends Error {
 
 /** What POST /schedules asks for, read and checked (scheduleRequest). */
 export type ScheduleRequest = { next: number; every?: Repeat; zone: string; text: string };
-/**
- * POST /schedules' body {when, text?, zone?}: `when` starts with the time (when.ts), followed by the message unless
- * `text` is given. `zone`: the browser's time zone (default: the server's). Refused: bad_schedule (not text), bad_zone,
- * a WhenError's code (400, its params), schedule_text_required (no message), text_too_long (413, params.max).
- */
-export function scheduleRequest(body: any, now: number, serverZone = Intl.DateTimeFormat().resolvedOptions().timeZone): ScheduleRequest {
-  if (typeof body?.when !== "string" || !body.when.trim() || body.when.length > MAX_SCHEDULE_TEXT + 200) throw new ScheduleRefused("say when, then the message: in 30m check the build", "bad_schedule", 400);
-  if (body.text !== undefined && typeof body.text !== "string") throw new ScheduleRefused("text must be text", "bad_schedule", 400);
-  if (body.zone !== undefined && (typeof body.zone !== "string" || body.zone.length > 100 || !knownZone(body.zone))) throw new ScheduleRefused("unknown time zone", "bad_zone", 400);
-  const zone = body.zone ?? serverZone;
-  let parsed: ReturnType<typeof parseWhen>;
-  try { parsed = parseWhen(body.when, now, zone); } catch (e) {
+/** A WhenError as the refusal the routes answer with (400, its code and params). */
+function whenRefused<T>(f: () => T): T {
+  try { return f(); } catch (e) {
     if (e instanceof WhenError) throw new ScheduleRefused(e.message, e.code, 400, e.params);
     throw e;
   }
-  if (body.text !== undefined && parsed.rest !== "") throw new ScheduleRefused(`"${maskAll(parsed.rest).slice(0, 200)}" is not part of a time`, "bad_when", 400);
-  const text = (body.text ?? parsed.rest).trim();
+}
+const zoneOf = (body: any): string | undefined => {
+  if (body.zone !== undefined && (typeof body.zone !== "string" || body.zone.length > 100 || !knownZone(body.zone))) throw new ScheduleRefused("unknown time zone", "bad_zone", 400);
+  return body.zone;
+};
+/** A schedule's message checked: text, not empty (schedule_text_required), at most MAX_SCHEDULE_TEXT (413 text_too_long). */
+function textOf(given: unknown): string {
+  if (typeof given !== "string") throw new ScheduleRefused("text must be text", "bad_schedule", 400);
+  const text = given.trim();
   if (text === "") throw new ScheduleRefused("say what the agent should get, after when", "schedule_text_required", 400);
   if (text.length > MAX_SCHEDULE_TEXT) throw new ScheduleRefused(`scheduled messages are limited to ${MAX_SCHEDULE_TEXT} characters`, "text_too_long", 413, { max: MAX_SCHEDULE_TEXT });
+  return text;
+}
+/** A time given as data (Stage 5.0l): {next?, every?} with `every` checked (when.ts checkRepeat); `next` a number when given. */
+export type ScheduleTimeData = { next?: number; every?: Repeat };
+function timeData(body: any): ScheduleTimeData {
+  if (body.next !== undefined && (typeof body.next !== "number" || !Number.isFinite(body.next))) throw new ScheduleRefused("next must be a moment (ms)", "bad_when", 400);
+  const every = body.every === undefined ? undefined : whenRefused(() => checkRepeat(body.every));
+  if (every === undefined && body.next === undefined) throw new ScheduleRefused("say when", "bad_when", 400);
+  return { ...(body.next !== undefined ? { next: body.next } : {}), ...(every ? { every } : {}) };
+}
+/**
+ * (Stage 5.0l; after pi-pocket (MIT) 297bfa2a #timeOf) When a time given as data goes out first: `next` for one that goes
+ * out once (checkMoment), or for a repeat every so many minutes without a window when given; else the repeat's next
+ * run after `now`. Refused as the words are (400 with when.ts's codes).
+ */
+export function timeOfData(at: ScheduleTimeData, now: number, zone: string): { next: number; every?: Repeat } {
+  return whenRefused(() => {
+    if (at.every === undefined) return { next: checkMoment(at.next, now, zone) };
+    const next = at.next !== undefined && "minutes" in at.every && at.every.window === undefined ? checkMoment(at.next, now, zone) : nextRepeat(at.every, now, zone);
+    return { next, every: at.every };
+  });
+}
+/**
+ * POST /schedules' body {when, text?, zone?}: `when` starts with the time (when.ts), followed by the message unless
+ * `text` is given. `zone`: the browser's time zone (default: the server's). Or (Stage 5.0l) the time as data instead of
+ * `when`: {text, next?, every?, zone?} (timeOfData). Refused: bad_schedule (not text), bad_zone, a WhenError's code (400,
+ * its params), schedule_text_required (no message), text_too_long (413, params.max).
+ */
+export function scheduleRequest(body: any, now: number, serverZone = Intl.DateTimeFormat().resolvedOptions().timeZone): ScheduleRequest {
+  if (body && typeof body === "object" && body.when === undefined && (body.next !== undefined || body.every !== undefined)) {
+    const zone = zoneOf(body) ?? serverZone;
+    const text = textOf(body.text);
+    return { ...timeOfData(timeData(body), now, zone), zone, text };
+  }
+  if (typeof body?.when !== "string" || !body.when.trim() || body.when.length > MAX_SCHEDULE_TEXT + 200) throw new ScheduleRefused("say when, then the message: in 30m check the build", "bad_schedule", 400);
+  if (body.text !== undefined && typeof body.text !== "string") throw new ScheduleRefused("text must be text", "bad_schedule", 400);
+  const zone = zoneOf(body) ?? serverZone;
+  const parsed = whenRefused(() => parseWhen(body.when, now, zone));
+  if (body.text !== undefined && parsed.rest !== "") throw new ScheduleRefused(`"${maskAll(parsed.rest).slice(0, 200)}" is not part of a time`, "bad_when", 400);
+  const text = textOf(body.text ?? parsed.rest);
   return { next: parsed.next, ...(parsed.every ? { every: parsed.every } : {}), zone, text };
+}
+
+/**
+ * (Stage 5.0l) What PUT /schedules/<id> asks for, read and checked (scheduleEdit): a new text, and/or a new time (in
+ * words: `when` alone, `in 2h`, `every weekday 8:00`; or as data: next?, every?), the zone that time means (default:
+ * the schedule's own), and the revision the edit was made from (another edit since: 409 schedule_changed).
+ */
+export type ScheduleEdit = { text?: string; time?: { when: string } | ScheduleTimeData; zone?: string; revision?: number };
+/** PUT /schedules/<id>'s body {text?, when? | next?, every?, zone?, revision?}, checked (nothing to change: bad_schedule). */
+export function scheduleEdit(body: any): ScheduleEdit {
+  if (body === null || typeof body !== "object" || Array.isArray(body)) throw new ScheduleRefused("a JSON object is required", "bad_schedule", 400);
+  const text = body.text === undefined ? undefined : textOf(body.text);
+  if (body.revision !== undefined && !(Number.isSafeInteger(body.revision) && body.revision >= 0)) throw new ScheduleRefused("revision must be a whole number", "bad_schedule", 400);
+  const zone = zoneOf(body);
+  let time: ScheduleEdit["time"];
+  if (body.when !== undefined) {
+    if (typeof body.when !== "string" || !body.when.trim() || body.when.length > 200 || body.next !== undefined || body.every !== undefined) throw new ScheduleRefused("say when, as words (when) or as data (next, every), not both", "bad_schedule", 400);
+    time = { when: body.when };
+  } else if (body.next !== undefined || body.every !== undefined) time = timeData(body);
+  if (text === undefined && time === undefined) throw new ScheduleRefused("say what changes: text, or when", "bad_schedule", 400);
+  return { ...(text !== undefined ? { text } : {}), ...(time ? { time } : {}), ...(zone !== undefined ? { zone } : {}), ...(body.revision !== undefined ? { revision: body.revision } : {}) };
+}
+/** An edit's new time in `zone` at `now`: the words (nothing may follow the time: bad_when) or the data (timeOfData). */
+export function editTime(time: NonNullable<ScheduleEdit["time"]>, now: number, zone: string): { next: number; every?: Repeat } {
+  if ("when" in time) {
+    const parsed = whenRefused(() => parseWhen(time.when, now, zone));
+    if (parsed.rest !== "") throw new ScheduleRefused(`"${maskAll(parsed.rest).slice(0, 200)}" is not part of a time`, "bad_when", 400);
+    return { next: parsed.next, ...(parsed.every ? { every: parsed.every } : {}) };
+  }
+  return timeOfData(time, now, zone);
+}
+/** A schedule by the id someone gave: only one of its own, never an object's built-in (`__proto__`, `constructor`). */
+export const ownItem = (items: Record<string, ScheduleItem>, id: string): ScheduleItem | undefined => Object.hasOwn(items, id) ? items[id] : undefined;
+/** The refusal for an id the session has no schedule of (404), or one sent just now that goes out once (409). */
+export const noSuchSchedule = (status = 404) => new ScheduleRefused("no such scheduled message", "no_such_schedule", status);
+
+/** A schedule's request id for its sending number `runs` by task `taskId`: one per sending, so a rerun sends once. */
+export const sendingRequest = (taskId: number | string, runs: number) => `schedule:${taskId}-${runs}`;
+/**
+ * (Stage 5.0l, D268) Hand a schedule to a new task, in the commit that edits, pauses or resumes it: the item's taskId
+ * becomes the new task's, and the old task's id is returned (the caller aborts it after the commit; until then, or for
+ * ever after a crash, it finds the schedule no longer its own and ends without sending). Its current sending already in
+ * (admitted, the old task not yet moved on): a repeat counts it and moves on to its next run now, a one-time one is gone
+ * (409 no_such_schedule; nothing is written). `tx`: the conversation's commit; read before any write of it.
+ */
+export async function handOff(tx: any, conversationId: unknown, item: ScheduleItem, task: unknown, now: number): Promise<number> {
+  const sent = await tx.submissionByRequest(conversationId, sendingRequest(item.taskId, item.runs));
+  if (sent !== undefined) {
+    if (item.every === undefined) throw noSuchSchedule(409);
+    item.runs += 1;
+    item.next = nextRepeat(item.every, now, item.zone);
+  }
+  const old = Number(item.taskId);
+  item.taskId = Number(await tx.createTask(task, { scheduleId: item.id }, { ownership: { kind: "conversation" }, background: true, conversationId }));
+  return old;
+}
+/**
+ * (Stage 5.0l, D268) The check in the commit that sends a schedule's message (sendMessage's `scheduled.check`): "stale"
+ * when it is gone, someone else's (handed off) or paused (nothing goes; ScheduleStale rolls the commit back), "late"
+ * when a windowed repeat's window is shut (ScheduleLate, Stage 4.9n), else "ok". Reads through the commit's `tx`.
+ */
+export async function scheduleCheck(tx: any, conversationId: unknown, id: string, taskId: unknown, now: number): Promise<"ok" | "late" | "stale"> {
+  const cur = ownItem((await tx.doc(ScheduleDoc, conversationId)).items, id);
+  if (cur === undefined || String(cur.taskId) !== String(taskId) || cur.paused !== undefined) return "stale";
+  return cur.every !== undefined && outsideWindow(cur.every as Repeat, now, cur.zone) ? "late" : "ok";
 }
 
 /** The browser's view of a session's schedules (soonest first), from the stored doc: {schedules} while there are some. */
 export function schedulesField(doc: any): { schedules?: ScheduleView[] } {
   const items: ScheduleItem[] = Object.values(doc?.items ?? {});
   if (!items.length) return {};
-  return { schedules: items.sort((a, b) => a.next - b.next || Number(a.id) - Number(b.id)).map((s) => ({ id: String(s.id), text: maskAll(String(s.text ?? "")), next: Number(s.next) || 0, ...(s.every ? { every: s.every } : {}), zone: String(s.zone ?? ""), createdAt: Number(s.createdAt) || 0, runs: Number(s.runs) || 0, ...skipField(s) })) };
+  return { schedules: items.sort((a, b) => a.next - b.next || Number(a.id) - Number(b.id)).map((s) => ({ id: String(s.id), text: maskAll(String(s.text ?? "")), next: Number(s.next) || 0, ...(s.every ? { every: s.every } : {}), zone: String(s.zone ?? ""), createdAt: Number(s.createdAt) || 0, runs: Number(s.runs) || 0, ...skipField(s), ...editField(s) })) };
 }
+/** A schedule's pause and edits for the browser (Stage 5.0l): {paused} while paused, {revision} once edited. */
+const editField = (s: any): { paused?: number; revision?: number } => ({
+  ...(Number(s?.paused) > 0 ? { paused: Number(s.paused) } : {}),
+  ...(Number.isSafeInteger(s?.revision) && s.revision > 0 ? { revision: s.revision } : {}),
+});
 /** A schedule's skips for the browser: {skipped, skippedAt} once it skipped a turn (Stage 4.9m). */
 const skipField = (s: any): { skipped?: number; skippedAt?: number } => Number.isSafeInteger(s?.skipped) && s.skipped > 0 ? { skipped: s.skipped, ...(Number(s.skippedAt) > 0 ? { skippedAt: Number(s.skippedAt) } : {}) } : {};
 /** Whether a queued (pi.inbox) item is a message of schedule `id` (its entry marks it: sendMessage's `scheduled`). */
@@ -126,17 +246,26 @@ export function scheduleSkipText(text: string, count: number): string {
 /**
  * What a sending did: "sent" (admitted, or found admitted with the same request id), "gone" (the session was deleted:
  * the schedule ends), "late" (Stage 4.9n: its window shut before the commit that sends; it moves on to the next run,
- * runs as it was), {failed: code} (refused: the schedule moves on, a note says so).
+ * runs as it was), "stale" (Stage 5.0l: no longer this task's, or paused: nothing sent), {failed: code} (refused: the
+ * schedule moves on, a note says so).
  */
-export type SendOutcome = "sent" | "gone" | "late" | { failed: string };
+export type SendOutcome = "sent" | "gone" | "late" | "stale" | { failed: string };
 /**
  * (Stage 4.9n, D258; after pi-pocket (MIT) f23f6240) Thrown in the commit that would send a windowed repeat's message
  * once its window is shut (sendMessage's `scheduled.due`): the commit rolls back, nothing is admitted.
  */
 export class ScheduleLate extends Error {}
+/**
+ * (Stage 5.0l, D268) Thrown in the commit that would send a schedule's message once it is no longer the sending task's
+ * (edited, paused or cancelled meanwhile: scheduleCheck "stale"): the commit rolls back, nothing is admitted.
+ */
+export class ScheduleStale extends Error {}
 export type ScheduleTaskDeps = {
-  /** Send the schedule's message into its session (agent.ts: sendMessage as a follow-up). */
-  send: (conversationId: string, item: ScheduleItem, requestId: string, signal?: AbortSignal) => Promise<SendOutcome>;
+  /**
+   * Send the schedule's message into its session (agent.ts: sendMessage as a follow-up). `check`: run in the commit that
+   * would admit it (sendMessage's `scheduled.check`, scheduleCheck for this task).
+   */
+  send: (conversationId: string, item: ScheduleItem, requestId: string, signal: AbortSignal | undefined, check: (tx: any) => Promise<"ok" | "late" | "stale">) => Promise<SendOutcome>;
   /** A schedule changed (sent, moved on, ended): the server pushes the session's new state. */
   onChange?: (conversationId: string) => void;
   /** A repeat skipped its turn (Stage 4.9m): the server logs it (never the text). */
@@ -152,9 +281,13 @@ type State = { phase: "wait" } | { phase: "send" };
 type Runtime = TaskRuntime<Input, State, null, object>;
 const finished = { status: "terminal", outcome: { status: "completed", result: null } } as const;
 
-/** The schedule as stored now; undefined once it was cancelled (or its session deleted). */
+/** Whether `runtime`'s task is the one that sends `item` now (Stage 5.0l: an edit or a pause hands it to a new task). */
+const owned = (item: ScheduleItem | undefined, runtime: Runtime): item is ScheduleItem => item !== undefined && String(item.taskId) === String(runtime.taskId);
+/** The schedule as stored now, while it is this task's; undefined once it was cancelled (or its session deleted) or handed off. */
 async function stored(runtime: Runtime, id: string, context: any): Promise<ScheduleItem | undefined> {
-  return ((await runtime.snapshot(ScheduleDoc, runtime.conversationId, context)) as any)?.items?.[id];
+  const items = ((await runtime.snapshot(ScheduleDoc, runtime.conversationId, context)) as any)?.items;
+  const item = items ? ownItem(items, id) : undefined;
+  return owned(item, runtime) ? item : undefined;
 }
 
 /** The durable task behind every schedule (pi-pocket's pocket.schedule): wait until its time, send, repeat or end. */
@@ -170,6 +303,8 @@ export function createScheduleTask(deps: ScheduleTaskDeps) {
       wait: async (task, runtime, context) => {
         const item = await stored(runtime, task.input.scheduleId, context);
         if (item === undefined) return runtime.commit(() => finished, context);
+        // (Stage 5.0l) paused: nothing goes; a resume hands it to a new task, so this one only looks again each tick
+        if (item.paused !== undefined) return runtime.sleepUntil(runtime.now() + tick, { phase: "wait" }, context);
         if (runtime.now() >= item.next) return runtime.commit(() => ({ status: "running", checkpoint: { phase: "send" } }), context);
         return runtime.sleepUntil(Math.min(item.next, runtime.now() + tick), { phase: "wait" }, context);
       },
@@ -177,7 +312,8 @@ export function createScheduleTask(deps: ScheduleTaskDeps) {
         const id = task.input.scheduleId;
         const item = await stored(runtime, id, context);
         if (item === undefined) return runtime.commit(() => finished, context);
-        const requestId = `schedule:${item.taskId}-${item.runs}`;
+        if (item.paused !== undefined) return runtime.commit(() => ({ status: "running", checkpoint: { phase: "wait" } }), context);
+        const requestId = sendingRequest(item.taskId, item.runs);
         // A repeat decides in one commit whether this turn goes (in this order): (1) its own request is in already (a
         // rerun after a crash between the send and the commit below): it counts as sent, so it goes on to that commit
         // (were the late check first, the next window's send would reuse this request id and be swallowed as a retry);
@@ -190,8 +326,9 @@ export function createScheduleTask(deps: ScheduleTaskDeps) {
             const doc = await tx.doc(ScheduleDoc, runtime.conversationId);
             const own = await tx.submissionByRequest(runtime.conversationId, requestId);
             const inbox = await tx.doc(InboxDoc, runtime.conversationId);
-            const cur = doc.items[id];
-            if (cur === undefined) { ended = true; return finished; }
+            const cur = ownItem(doc.items, id);
+            if (!owned(cur, runtime)) { ended = true; return finished; }
+            if (cur.paused !== undefined) { ended = true; return { status: "running", checkpoint: { phase: "wait" } }; }
             if (own !== undefined || cur.every === undefined) return undefined;
             const now = runtime.now();
             if (outsideWindow(cur.every as Repeat, now, cur.zone)) {
@@ -215,7 +352,8 @@ export function createScheduleTask(deps: ScheduleTaskDeps) {
           }
         }
         let outcome: SendOutcome;
-        try { outcome = await deps.send(String(runtime.conversationId), item, requestId, (context as any)?.abortSignal); } catch (e) {
+        const check = (tx: any) => scheduleCheck(tx, runtime.conversationId, id, runtime.taskId, runtime.now());
+        try { outcome = await deps.send(String(runtime.conversationId), item, requestId, (context as any)?.abortSignal, check); } catch (e) {
           // the harness closes (or the task is aborted): left as it is, the phase runs again after the restart (same request id)
           if ((context as any)?.abortSignal?.aborted) throw e;
           runtime.report(e);
@@ -223,9 +361,13 @@ export function createScheduleTask(deps: ScheduleTaskDeps) {
         }
         await runtime.commit(async (tx) => {
           const doc = await tx.doc(ScheduleDoc, runtime.conversationId);
-          const cur = doc.items[id];
-          if (cur === undefined) return finished;
-          if (outcome === "gone" || cur.every === undefined) { delete doc.items[id]; return finished; }
+          const cur = ownItem(doc.items, id);
+          // (Stage 5.0l) handed off meanwhile (an edit, a pause): the new task's now, this one ends and leaves it
+          if (!owned(cur, runtime)) return finished;
+          if (outcome === "gone") { delete doc.items[id]; return finished; }
+          // "stale" while still its own: paused meanwhile; it waits (a resume hands it on)
+          if (outcome === "stale") return { status: "running", checkpoint: { phase: "wait" } };
+          if (cur.every === undefined) { delete doc.items[id]; return finished; }
           // (Stage 4.9n) "late": the commit that sends found it past its window's end (rolled back): the next window, same runs
           if (outcome !== "late") cur.runs += 1;
           cur.next = nextRepeat(cur.every as Repeat, runtime.now(), cur.zone);
@@ -236,7 +378,9 @@ export function createScheduleTask(deps: ScheduleTaskDeps) {
     },
     abort: async (task, runtime, context) => {
       await runtime.commit(async (tx) => {
-        delete (await tx.doc(ScheduleDoc, runtime.conversationId)).items[task.input.scheduleId];
+        const doc = await tx.doc(ScheduleDoc, runtime.conversationId);
+        // (Stage 5.0l) handed off by an edit or a pause: the schedule is the new task's, and stays
+        if (owned(ownItem(doc.items, task.input.scheduleId), runtime)) delete doc.items[task.input.scheduleId];
         return { status: "terminal", outcome: { status: "aborted" } };
       }, context);
       changed(runtime);

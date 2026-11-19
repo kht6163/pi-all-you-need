@@ -42,7 +42,8 @@ import { blockedInPlanMode, blockedReadOnly, PLANNING, planField, READ_ONLY, reg
 import { createMcpTools, GATE_UNREADABLE, gateOf, gatePending, MCP_PROJECT, mcpCardOf, mcpExtensionName, mcpOrigin, noteMcpOrigin, openMcpGate, type McpCard, type McpGate, type McpTools, type McpToolSource } from "./mcp/tools.ts"; // MCP servers' tools (Stage 3.7f; the unattended gate, 3.7g)
 import { checkTail, CHECK_TIMEOUT_MS, COUNTED, CUT_OFF_TAIL, GOAL_ENTRY_KIND, GOAL_PREFIX, GOAL_CHECK_NOTES, GOAL_EVENTS, goalCheckNote, goalContinue, goalEntryText, goalField, GoalRefused, goalSection, MAX_CHECKS, type GoalCheck, type GoalEvent, type GoalState, type GoalView } from "./goals.ts";
 import { createScheduleTask, MAX_SCHEDULES, SCHEDULE_ENTRY_KIND, SCHEDULE_GUIDE, ScheduleDoc, ScheduleRefused, scheduledContent, scheduleKind, schedulesField, scheduleNoteText, scheduleSkipText, SCHEDULED_PREFIX, ScheduleLate, SKIP_TEXT, type ScheduleItem, type ScheduleRequest, type ScheduleView, type SendOutcome } from "./schedules.ts";
-import { outsideWindow } from "./when.ts"; // a windowed repeat (Stage 4.9n)
+import { nextRepeat } from "./when.ts"; // a resumed repeat's next run (Stage 5.0l)
+import { editTime, handOff, noSuchSchedule, ownItem, ScheduleStale, type ScheduleEdit } from "./schedules.ts"; // edit, pause (Stage 5.0l)
 import { createPip, isPipRelay, PIP_EXTENSION, PIP_RELAY_NOTE, PIP_REPORT_KIND, PIP_REPORT_STATUSES, VIA_PREFIX, type Pip, type PipDeps } from "./pip.ts";
 import { defsSection } from "./agent-defs.ts";
 import { createSubagents, REPORT_ENTRY_KIND, SUBAGENT_ENTRY_KIND, SUBAGENT_MESSAGE_KIND, SUBAGENT_TOOL, SubagentsDoc, SUBAGENTS_EXTENSION, type ChildRecord, type ReportStatus } from "./subagents.ts";
@@ -815,17 +816,15 @@ export async function openAgent(opts: AgentOptions) {
   // A schedule's message goes out as the session's next message, queued as a follow-up while it works (sendMessage with
   // the session's model choice, as a typed one would; its entry marks it scheduled). Not under a run: the session lock
   // is free unless a send or a meta change holds it for a moment. A refused sending (a full queue) leaves a note.
-  const sendScheduled = async (cid: string, item: ScheduleItem, requestId: string, signal?: AbortSignal): Promise<SendOutcome> => {
+  const sendScheduled = async (cid: string, item: ScheduleItem, requestId: string, signal: AbortSignal | undefined, check: (tx: any) => Promise<"ok" | "late" | "stale">): Promise<SendOutcome> => {
     const conv = await harnessRef?.conversation(Number(cid) as any, context).catch(() => undefined);
     const meta: any = conv ? await harnessRef.snapshot(SessionMeta, conv.id, context).catch(() => undefined) : undefined;
     if (!conv || !meta?.createdAt || meta.deletedAt) return "gone";
-    // (Stage 4.9n, D258) a windowed repeat goes only while its window is open, checked again in the commit that sends
-    // (waiting for a "!" command can pass its end)
-    const every = item.every;
-    const due = every && "minutes" in every && every.window ? () => !outsideWindow(every, (opts.now ?? Date.now)(), item.zone) : undefined;
+    // (Stage 4.9n, D258; Stage 5.0l, D268) checked again in the commit that sends (schedules.ts scheduleCheck): still this
+    // task's and not paused (an edit or a pause may come while a "!" command holds it), a windowed repeat's window open
     try {
       for (;;) {
-        try { await sendMessage(conv, item.text, requestId, undefined, "followUp", undefined, undefined, chooseNext, undefined, { id: item.id, ...(due ? { due } : {}) }); break; }
+        try { await sendMessage(conv, item.text, requestId, undefined, "followUp", undefined, undefined, chooseNext, undefined, { id: item.id, check }); break; }
         catch (e) {
           // a "!" command runs in the session (Stage 3.1c, registerSendGate): the message waits for it, as it waits for
           // a running answer (bounded by the command's timeout; a closing harness ends the wait)
@@ -843,6 +842,7 @@ export async function openAgent(opts: AgentOptions) {
     } catch (e: any) {
       if (e instanceof SessionGone) return "gone";
       if (e instanceof ScheduleLate) { opts.log(`session ${cid} scheduled message ${item.id} not sent: late past its window (${scheduleKind(item)})`); return "late"; }
+      if (e instanceof ScheduleStale) { opts.log(`session ${cid} scheduled message ${item.id} not sent: changed, paused or cancelled meanwhile`); return "stale"; }
       if (signal?.aborted) throw e; // the harness closes: the phase runs again after the restart, with the same request id
       const code = e instanceof QueueFull ? "queue_full" : e instanceof InputRejected ? "input_unscannable" : "send_failed";
       opts.log(`session ${cid} scheduled message ${item.id} not sent (${code}): ${maskAll(String(e?.message ?? e)).slice(0, 200)}`);
@@ -1859,7 +1859,9 @@ export function checkSendable(text: string): void {
  * its expansion folded (userItem's `command`).
  * `scheduled`: a scheduled message going out (Stage 2.5k, schedules.ts): the model gets the text after SCHEDULED_PREFIX,
  * the entry (piayn.user) marks it, so the transcript shows the text alone with a "scheduled" mark (userItem). Its
- * `due` (Stage 4.9n: a windowed repeat): false in the commit that would admit it throws ScheduleLate, nothing written.
+ * `check` (Stage 4.9n; Stage 5.0l, D268: schedules.ts scheduleCheck) runs in the commit that would admit it (not for a
+ * retry of an admitted request id): "late" throws ScheduleLate, "stale" (edited, paused, cancelled) ScheduleStale, and
+ * nothing is written.
  * `input`: the input's entry kind and data instead (Stage 3.2h: subagents' reports to their parent, subagents.ts).
  * `how.interrupt` (Stage 3.8b, D145: POST /messages whenBusy "interrupt", a person's message only): once every refusal
  * of this send has passed (send gates, a deleted session), and when the session works (a run, or queued messages) and
@@ -1867,7 +1869,7 @@ export function checkSendable(text: string): void {
  * session lock before the submit: the server's Stop (stopRun with `locked`: the queue is withdrawn, so the queue cap
  * does not apply). The message then goes to the idle session.
  */
-export async function sendMessage(conv: any, text: string, requestId?: string, thinkingLevel?: ThinkingLevel, whenBusy: WhenBusy = "steer", attachments?: MessageAttachments, model?: ModelRef, choose?: ChooseNext, command?: Expanded, scheduled?: { id: string; due?: () => boolean }, input?: { kind: string; data: Record<string, unknown> }, how: { interrupt?: () => Promise<unknown> } = {}) {
+export async function sendMessage(conv: any, text: string, requestId?: string, thinkingLevel?: ThinkingLevel, whenBusy: WhenBusy = "steer", attachments?: MessageAttachments, model?: ModelRef, choose?: ChooseNext, command?: Expanded, scheduled?: { id: string; check?: (tx: any) => Promise<"ok" | "late" | "stale"> }, input?: { kind: string; data: Record<string, unknown> }, how: { interrupt?: () => Promise<unknown> } = {}) {
   // a person's message noted by onPersonMessage (the unattended gate, Stage 3.7g): taken now, so one refused below
   // (InputRejected, SendRefused, QueueFull) opens nothing; only a send that looks like a person's takes the note
   const personNoted = mcpOrigin(requestId, input) === "person" && mcpPersonNoted.delete(String(conv?.id));
@@ -1926,7 +1928,13 @@ export async function sendMessage(conv: any, text: string, requestId?: string, t
         const queued = (await tx.doc(InboxDoc, conv.id)).items.filter((i: any) => i.mode !== "write").length;
         // (Stage 4.9n, D258; after pi-pocket (MIT) f23f6240) a windowed repeat whose window shut meanwhile: rolled back
         // (a retry of an admitted request id still goes through: it writes nothing)
-        if (!known && scheduled?.due && !scheduled.due()) throw new ScheduleLate("its window is shut");
+        // (Stage 5.0l, D268) and one no longer its task's, or paused, the same way: an edit between the task's read and
+        // this commit never lets the old text out
+        if (!known && scheduled?.check) {
+          const v = await scheduled.check(tx);
+          if (v === "late") throw new ScheduleLate("its window is shut");
+          if (v === "stale") throw new ScheduleStale("the schedule changed");
+        }
         // an Interrupt (how.interrupt) stops a working session first, outside this commit: nothing is written now, and
         // the message comes back here once the queue is withdrawn (so no cap)
         if (mayStop && !known && (queued > 0 || (await tx.doc(LiveDoc, conv.id)).run !== undefined)) return { stop: true };
@@ -2199,15 +2207,83 @@ export async function addSchedule(agent: Pick<Agent, "scheduleTask" | "now">, co
     return schedulesField({ items: { [id]: item } }).schedules![0];
   }, context));
 }
-/** Cancel a scheduled message: its task is aborted and it is removed. false when the session has no such schedule. */
+/**
+ * Cancel a scheduled message: it is removed and its task aborted. false when the session has no such schedule.
+ * (Stage 5.0l, D268; after pi-pocket (MIT) 3ba2feaa) Read and removed in one commit, so an edit that hands it to a new
+ * task in between cannot leave that task behind: the task aborted is the one it had when it was removed (and any task,
+ * finding it gone, sends nothing more).
+ */
 export async function cancelSchedule(agent: Pick<Agent, "harness">, conv: any, id: string): Promise<boolean> {
-  const doc: any = await agent.harness.snapshot(ScheduleDoc, conv.id, context).catch(() => undefined);
-  const item: ScheduleItem | undefined = doc?.items?.[id];
-  if (!item) return false;
-  // the task's abort removes it; one already gone (or ending) is removed here
-  await agent.harness.abortTask(item.taskId as any, context).catch(() => undefined);
-  await conv.commit(async (tx: any) => { delete (await tx.doc(ScheduleDoc, conv.id)).items[id]; }, context);
+  const taskId: number | undefined = await conv.commit(async (tx: any) => {
+    const doc = await tx.doc(ScheduleDoc, conv.id);
+    const item = ownItem(doc.items, id);
+    if (item === undefined) return undefined;
+    delete doc.items[id];
+    return Number(item.taskId);
+  }, context);
+  if (taskId === undefined) return false;
+  await agent.harness.abortTask(taskId as any, context).catch(() => undefined);
   return true;
+}
+/** A schedule as the browser sees it, from a commit's item (a deep copy: the draft is gone after the commit). */
+const scheduleView = (item: ScheduleItem): ScheduleView => schedulesField({ items: { [item.id]: JSON.parse(JSON.stringify(item)) } }).schedules![0];
+/**
+ * (Stage 5.0l, D268; after pi-pocket (MIT) 297bfa2a, 38e83028) Edit a scheduled message in place (`edit` checked by
+ * schedules.ts scheduleEdit): its text (execution-masked, as stored), and/or its time (in `edit.zone`, default its own;
+ * the zone changes only with the time). runs, skipped and a pause stay; revision counts the edit. One commit hands it to
+ * a new task (schedules.ts handOff), the old task is aborted after it (`keepOld`: tests only, a crash between the two).
+ * Refused: ScheduleRefused no_such_schedule (404; 409 for a one-time message sent just now), schedule_changed (409: the
+ * edit was made from another revision), a time's 400, InputRejected, SessionGone. Under the session lock.
+ */
+export async function updateSchedule(agent: Pick<Agent, "scheduleTask" | "now" | "harness">, conv: any, id: string, edit: ScheduleEdit, opts: { keepOld?: boolean } = {}): Promise<ScheduleView> {
+  if (edit.text !== undefined) checkSendable(edit.text);
+  const r = await withSessionLock(String(conv.id), () => conv.commit(async (tx: any) => {
+    const m = await tx.doc(SessionMeta, conv.id);
+    if (!m.createdAt || m.deletedAt) throw new SessionGone("no such session");
+    const item = ownItem((await tx.doc(ScheduleDoc, conv.id)).items, id);
+    if (item === undefined) throw noSuchSchedule();
+    if (edit.revision !== undefined && edit.revision !== (Number(item.revision) || 0)) throw new ScheduleRefused("this scheduled message was changed meanwhile", "schedule_changed", 409, { revision: Number(item.revision) || 0 });
+    const now = agent.now();
+    const zone = edit.zone ?? item.zone;
+    const time = edit.time ? editTime(edit.time, now, zone) : undefined;
+    const old = await handOff(tx, conv.id, item, agent.scheduleTask, now);
+    item.revision = (Number(item.revision) || 0) + 1;
+    if (edit.text !== undefined) item.text = maskExec(edit.text);
+    if (time) {
+      item.next = time.next;
+      if (time.every) item.every = time.every; else delete item.every;
+      item.zone = zone;
+    }
+    return { old, view: scheduleView(item) };
+  }, context));
+  if (!opts.keepOld) await agent.harness.abortTask(r.old as any, context).catch(() => undefined);
+  return r.view;
+}
+/**
+ * (Stage 5.0l, D268; after pi-pocket (MIT) 2cca5517, 7546264c) Pause a scheduled message, or resume it. Paused, it sends
+ * nothing and keeps its place (paused = when). Resumed, a repeat goes on from its next run still to come; a one-time
+ * one whose time passed while paused goes out now. A change hands it to a new task (as an edit), so a sending under
+ * way when it was paused is the last. `changed`: whether this call changed it (decided in the commit). Refused as
+ * updateSchedule (no_such_schedule, SessionGone). Under the session lock.
+ */
+export async function pauseSchedule(agent: Pick<Agent, "scheduleTask" | "now" | "harness">, conv: any, id: string, paused: boolean): Promise<{ schedule: ScheduleView; changed: boolean }> {
+  const r = await withSessionLock(String(conv.id), () => conv.commit(async (tx: any) => {
+    const m = await tx.doc(SessionMeta, conv.id);
+    if (!m.createdAt || m.deletedAt) throw new SessionGone("no such session");
+    const item = ownItem((await tx.doc(ScheduleDoc, conv.id)).items, id);
+    if (item === undefined) throw noSuchSchedule();
+    if ((item.paused !== undefined) === paused) return { old: undefined as number | undefined, view: scheduleView(item) };
+    const now = agent.now();
+    const old = await handOff(tx, conv.id, item, agent.scheduleTask, now);
+    if (paused) item.paused = now;
+    else {
+      delete item.paused;
+      if (item.every !== undefined && item.next <= now) item.next = nextRepeat(item.every, now, item.zone);
+    }
+    return { old, view: scheduleView(item) };
+  }, context));
+  if (r.old !== undefined) await agent.harness.abortTask(r.old as any, context).catch(() => undefined);
+  return { schedule: r.view, changed: r.old !== undefined };
 }
 // A scheduled message that could not be sent (Stage 2.5k): a note with the reason's code. A repeat's skipped turn
 // (Stage 4.9m, D257): a note with its text (display-masked, SKIP_TEXT characters) and how many; the skips of one

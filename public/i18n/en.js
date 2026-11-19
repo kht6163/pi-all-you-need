@@ -2573,6 +2573,7 @@
     "err.schedule_text_required": "Say what the agent should get, after when",
     "err.too_many_schedules": "A session can have {max} scheduled messages at most",
     "err.no_such_schedule": "That scheduled message is gone (sent or cancelled)",
+    "err.schedule_changed": "Someone changed this scheduled message meanwhile. Open it again to edit it",
     "note.schedule_failed": "A scheduled message could not be sent.",
     "note.schedule_queue_full": "A scheduled message could not be sent: the queue was full.",
     "note.schedule_skipped": "Skipped the scheduled message \"{text}\" {count, plural, one {# time} other {# times}}: its last one still waits in the queue.",

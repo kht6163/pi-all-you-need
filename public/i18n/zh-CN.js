@@ -2572,6 +2572,7 @@
     "err.schedule_text_required": "请在时间后写上要发给代理的消息",
     "err.too_many_schedules": "每个会话最多 {max} 条定时消息",
     "err.no_such_schedule": "该定时消息已不存在（已发送或已取消）",
+    "err.schedule_changed": "该定时消息已在别处被修改。请重新打开后再编辑",
     "note.schedule_failed": "定时消息未能发送。",
     "note.schedule_queue_full": "定时消息未能发送：队列已满。",
     "note.schedule_skipped": "定时消息“{text}”已跳过 {count} 次：上一条仍在队列中等待。",

@@ -273,6 +273,60 @@ export function parseWhen(text: string, now: number, zone: string): When & { res
   return { next: nextClockTime(now, at, undefined, zone), rest: rest(1) };
 }
 
+/**
+ * (Stage 5.0l, D268; after pi-pocket (MIT) 297bfa2a checkMoment) A one-time moment given as data (the Schedules sheet's
+ * editor), checked: a number, in the future (when_passed {at: its HH:MM in `zone`}), at most MAX_AHEAD_MS ahead
+ * (when_too_far). Returns it rounded to a whole millisecond.
+ */
+export function checkMoment(given: unknown, now: number, zone: string): number {
+  if (typeof given !== "number" || !Number.isFinite(given)) throw new WhenError("Say when it goes out.", "bad_when");
+  if (given <= now) {
+    const c = wallClock(given, zone);
+    throw new WhenError("That time has passed.", "when_passed", { at: `${String(c.hour).padStart(2, "0")}:${String(c.minute).padStart(2, "0")}` });
+  }
+  if (given - now > MAX_AHEAD_MS) throw new WhenError("A message can be scheduled up to a year ahead.", "when_too_far");
+  return Math.round(given);
+}
+
+/** `HH:MM` given as data (`9:05` too), as clockTime writes it; undefined for anything else. */
+const givenTime = (given: unknown): string | undefined => typeof given === "string" && /^\d{1,2}:\d{2}$/.test(given) ? clockTime(given) : undefined;
+/** Days of the week given as data: a non-empty list of 0..6, sorted, once each; undefined for all seven. Throws `code` otherwise. */
+function givenDays(days: unknown, code: string, message: string): number[] | undefined {
+  if (!Array.isArray(days) || !days.length || days.length > 7 || !days.every((d) => Number.isInteger(d) && d >= 0 && d <= 6)) throw new WhenError(message, code);
+  const sorted = [...new Set(days as number[])].sort((a, b) => a - b);
+  return sorted.length === 7 ? undefined : sorted;
+}
+
+/**
+ * (Stage 5.0l, D268; after pi-pocket (MIT) 297bfa2a, 64b30ca8 checkRepeat) A repeat given as data, checked by the rules
+ * the words have (parseWhen): whole minutes no shorter than MIN_INTERVAL_MINUTES (when_too_often {min}) and at most a
+ * year (when_too_far), maybe with a window (when_window_bad / _same / _days, when_window_long on a day or more), or a
+ * clock time `HH:MM` on some days (a window there: when_window_clock). Anything else: bad_when. Returns it as when.ts
+ * writes it (no other keys).
+ */
+export function checkRepeat(given: unknown): Repeat {
+  const value = (typeof given === "object" && given !== null && !Array.isArray(given) ? given : {}) as Record<string, unknown>;
+  if ("minutes" in value) {
+    const minutes = value.minutes;
+    if (typeof minutes !== "number" || !Number.isSafeInteger(minutes) || minutes < 1) throw new WhenError("A repeat needs a whole number of minutes.", "bad_when");
+    if (minutes < MIN_INTERVAL_MINUTES) throw new WhenError(`A schedule can repeat at most every ${MIN_INTERVAL_MINUTES} minutes.`, "when_too_often", { min: MIN_INTERVAL_MINUTES });
+    if (minutes * 60_000 > MAX_AHEAD_MS) throw new WhenError("A message can be scheduled up to a year ahead.", "when_too_far");
+    if (value.window === undefined || value.window === null) return { minutes };
+    const w = (typeof value.window === "object" && !Array.isArray(value.window) ? value.window : {}) as Record<string, unknown>;
+    const from = givenTime(w.from), to = givenTime(w.to);
+    if (from === undefined || to === undefined) throw new WhenError("A window needs a start and an end time, such as 09:00 and 17:00.", "when_window_bad");
+    if (from === to) throw new WhenError("A window must end at another time than it starts.", "when_window_same");
+    if (minutes >= 1440) throw new WhenError("A window is for repeats under a day; say a clock time instead: every day 9:00.", "when_window_long");
+    const days = w.days === undefined ? undefined : givenDays(w.days, "when_window_days", "Pick at least one day for the window.");
+    return { minutes, window: days === undefined ? { from, to } : { from, to, days } };
+  }
+  if (value.window !== undefined && value.window !== null) throw new WhenError("Only a repeat every so many minutes has a window: every 30m between 9:00 and 17:00.", "when_window_clock");
+  const at = givenTime(value.at);
+  if (at === undefined) throw new WhenError("A repeat needs a time of day, such as 08:00.", "bad_when");
+  const days = value.days === undefined ? undefined : givenDays(value.days, "bad_when", "Pick at least one day for the repeat.");
+  return days === undefined ? { at } : { at, days };
+}
+
 /** Some days of the week in words: "weekdays", "weekends", "mon, thu". */
 function daysText(days: readonly number[]): string {
   if (days.join() === WEEKDAYS.join()) return "weekdays";

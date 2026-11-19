@@ -2595,6 +2595,7 @@
     "err.schedule_text_required": "시각 뒤에 에이전트에게 보낼 메시지를 쓰세요",
     "err.too_many_schedules": "세션 하나에 예약 메시지는 최대 {max}개예요",
     "err.no_such_schedule": "그 예약 메시지는 없어요(보냈거나 취소됨)",
+    "err.schedule_changed": "다른 곳에서 이 예약 메시지를 바꿨어요. 다시 열어 고쳐 주세요",
     "note.schedule_failed": "예약 메시지를 보내지 못했어요.",
     "note.schedule_queue_full": "예약 메시지를 보내지 못했어요: 대기열이 가득 찼어요.",
     "note.schedule_skipped": "예약 메시지 \"{text}\"를 {count}번 건너뛰었어요: 지난 메시지가 아직 대기열에 있어요.",

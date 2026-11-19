@@ -85,7 +85,7 @@ describe("session routes by verb (Stage 3.0f)", () => {
 
   test("a method (or method and segment) the verb does not take: 405; the ones it takes still answer", async () => {
     const cases: [string, string][] = [
-      ["PUT", "state"], ["GET", "abort"], ["POST", "state"], ["GET", "queue"], ["POST", "schedules/5"], ["DELETE", "schedules"],
+      ["PUT", "state"], ["GET", "abort"], ["POST", "state"], ["GET", "queue"], ["GET", "schedules/5"], ["DELETE", "schedules"],
       ["GET", "changes/revert"], ["POST", "changes"], ["POST", "changes/diff"], ["DELETE", "model"], ["GET", "compact"], ["DELETE", "instructions"],
       ["GET", "rename"], ["POST", "entry/1"], ["POST", "view"], ["GET", "fork"],
     ];

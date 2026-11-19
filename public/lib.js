@@ -2818,7 +2818,7 @@
   registerErrors({
     bad_schedule: "err.bad_schedule", bad_zone: "err.bad_zone", bad_when: "err.bad_when", when_too_often: "err.when_too_often", when_too_far: "err.when_too_far",
     when_passed: "err.when_passed", when_ambiguous: "err.when_ambiguous", schedule_text_required: "err.schedule_text_required",
-    too_many_schedules: "err.too_many_schedules", no_such_schedule: "err.no_such_schedule",
+    too_many_schedules: "err.too_many_schedules", no_such_schedule: "err.no_such_schedule", schedule_changed: "err.schedule_changed",
     // (Stage 4.9n) a time window
     when_window_bad: "err.when_window_bad", when_window_same: "err.when_window_same", when_window_days: "err.when_window_days",
     when_window_clock: "err.when_window_clock", when_window_long: "err.when_window_long",

@@ -1,7 +1,7 @@
 // A repeat every so many minutes that runs only inside a time window (Stage 4.9n, D258): `every 30m between 9:00 and
 // 17:00 on weekdays` (src/when.ts RepeatWindow, nextInWindow, outsideWindow), and the schedule task that keeps to it
 // (src/schedules.ts: a run late past its window's end waits for the next window, logged only; agent.ts sendMessage's
-// `scheduled.due`, checked again in the commit that sends). The when.ts cases are pi-pocket's (MIT)
+// `scheduled.check`, checked again in the commit that sends). The when.ts cases are pi-pocket's (MIT)
 // test/schedule-window.test.ts (64b30ca8, 5b1478d1), with piayn's refusal codes. Run:
 //   bun test tests/schedule-window.test.ts
 import { describe, expect, test } from "bun:test";
@@ -125,7 +125,7 @@ describe("the schedule task keeps to its window (harness clock moved ahead)", ()
     } finally { await close(agent); }
   }, 30000);
 
-  test("sendMessage's scheduled.due: false in the commit that sends rolls it back (ScheduleLate), nothing admitted", async () => {
+  test("sendMessage's scheduled.check: \"late\" in the commit that sends rolls it back (ScheduleLate), nothing admitted", async () => {
     const dir = join(tmp, "due");
     mkdirSync(dir, { recursive: true });
     offset = 0;
@@ -133,14 +133,14 @@ describe("the schedule task keeps to its window (harness clock moved ahead)", ()
     agent.harness.resume();
     try {
       const c: any = await A.createSession(agent, dir);
-      const refused = await A.sendMessage(c, "late one", "schedule:1-0", undefined, "followUp", undefined, undefined, agent.chooseNext, undefined, { id: "1", due: () => false }).then(() => undefined, (e) => e);
+      const refused = await A.sendMessage(c, "late one", "schedule:1-0", undefined, "followUp", undefined, undefined, agent.chooseNext, undefined, { id: "1", check: async () => "late" }).then(() => undefined, (e) => e);
       expect(refused).toBeInstanceOf(ScheduleLate);
       expect(await c.commit((tx: any) => tx.submissionByRequest(c.id, "schedule:1-0"), ctx)).toBeUndefined();
       expect((await users(c)).length).toBe(0);
       expect((await A.sessionRow(agent, c)).title).not.toContain("late one");
-      // due() true: it goes; a retry of an admitted request id is not refused even when no longer due
-      await A.sendMessage(c, "on time", "schedule:1-1", undefined, "followUp", undefined, undefined, agent.chooseNext, undefined, { id: "1", due: () => true });
-      await A.sendMessage(c, "on time", "schedule:1-1", undefined, "followUp", undefined, undefined, agent.chooseNext, undefined, { id: "1", due: () => false });
+      // "ok": it goes; a retry of an admitted request id is not refused even when no longer due
+      await A.sendMessage(c, "on time", "schedule:1-1", undefined, "followUp", undefined, undefined, agent.chooseNext, undefined, { id: "1", check: async () => "ok" });
+      await A.sendMessage(c, "on time", "schedule:1-1", undefined, "followUp", undefined, undefined, agent.chooseNext, undefined, { id: "1", check: async () => "late" });
       await c.waitForIdle(ctx);
       expect((await users(c)).map((i: any) => i.text)).toEqual(["on time"]);
     } finally { await close(agent); }

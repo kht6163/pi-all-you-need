@@ -16,7 +16,7 @@
  *   RUNNING_SESSIONS (the rest counted in more.sessions). Sessions the list leaves out stay out: deleted, PiP's own,
  *   a subagent (its parent shows linked) unless it has schedules of its own.
  * - schedules: every scheduled message of those sessions, soonest first, at most RUNNING_SCHEDULES (the rest counted
- *   in more.schedules): {sid, id, text, next, every?, zone, runs, skipped?} (skipped: Stage 4.9m), the text display-masked (sessionSchedules) and cut to
+ *   in more.schedules): {sid, id, text, next, every?, zone, runs, skipped?, paused?} (skipped: Stage 4.9m; paused: Stage 5.0l), the text display-masked (sessionSchedules) and cut to
  *   RUNNING_TEXT. The browser lays a repeat's next times on its 24-hour timeline itself (lib.d/running.js runningTimes).
  *
  * Which sessions have schedules: each schedule is a live `piayn.schedule` task of its session (src/schedules.ts), so
@@ -55,7 +55,7 @@ export type RunningSession = {
   id: string; title: string; archived?: true; folder?: string;
   busy?: true; linked?: true; limited?: true; asking?: true; prompt?: RunningPrompt;
 };
-export type RunningSchedule = { sid: string; id: string; text: string; next: number; every?: Repeat; zone: string; runs: number; skipped?: number };
+export type RunningSchedule = { sid: string; id: string; text: string; next: number; every?: Repeat; zone: string; runs: number; skipped?: number; paused?: number };
 export type RunningBoard = { sessions: RunningSession[]; schedules: RunningSchedule[]; now: number; more?: { sessions?: number; schedules?: number } };
 
 /** Masked whole, then one line, cut to `n` characters (… at the cut). */
@@ -174,7 +174,7 @@ export function runningReader(d: RunningDeps): { board: () => Promise<RunningBoa
       if (sched.has(id)) {
         const conv = await d.agent.harness.conversation(Number(id) as any, context).catch(() => undefined);
         const list = conv ? (await sessionSchedules(d.agent, conv).catch(() => ({}) as any)).schedules ?? [] : [];
-        schedules = list.map((s: any) => ({ sid: id, id: String(s.id), text: clipText(s.text), next: Number(s.next) || 0, ...repeatField(s.every), zone: String(s.zone ?? ""), runs: Number(s.runs) || 0, ...(Number(s.skipped) > 0 ? { skipped: Number(s.skipped) } : {}) }));
+        schedules = list.map((s: any) => ({ sid: id, id: String(s.id), text: clipText(s.text), next: Number(s.next) || 0, ...repeatField(s.every), zone: String(s.zone ?? ""), runs: Number(s.runs) || 0, ...(Number(s.skipped) > 0 ? { skipped: Number(s.skipped) } : {}), ...(Number(s.paused) > 0 ? { paused: Number(s.paused) } : {}) }));
       }
       if (!busy && !linked && !schedules.length) continue;
       cands.push({ id, meta, busy, linked, limited: f.limited === true, asking: f.asking === true, schedules });

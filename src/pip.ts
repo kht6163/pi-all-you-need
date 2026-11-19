@@ -158,6 +158,8 @@ export function quoted(text: unknown, max = 120): string {
 }
 /** A repeat's skipped turns in PiP's schedule lines (Stage 4.9m, D257): ", skipped 3 (its last message waited)", or nothing. */
 export const skippedNote = (s: { skipped?: unknown }) => Number.isSafeInteger(s.skipped) && (s.skipped as number) > 0 ? `, skipped ${s.skipped} (its last message waited)` : "";
+/** A paused schedule in PiP's schedule lines (Stage 5.0l, D268: people pause and resume; PiP only sees it): ", paused", or nothing. */
+export const pausedNote = (s: { paused?: unknown }) => Number(s.paused) > 0 ? ", paused" : "";
 /** A session as PiP names it: “title” (#12). */
 export const named = (id: string, title: unknown) => `${quoted(title || "(untitled)")} (#${id})`;
 /** "3m ago", "2h ago", "4d ago" ("just now" under a minute). */
@@ -384,7 +386,7 @@ export type PipServer = {
   /** The projects: id, display name (display-masked), whether the folder can be used now. */
   projects(): { id: string; name: string; available: boolean }[];
   /** A session's newest `n` view items (historyItems), its worktree branch, schedules and subagents. */
-  read(id: string, n: number): Promise<{ items: any[]; hasMore: boolean; branch?: string; schedules: { id: string; text: string; next: number; every?: any; skipped?: number }[]; subagents: { name: string; id: string; status: string }[] } | undefined>;
+  read(id: string, n: number): Promise<{ items: any[]; hasMore: boolean; branch?: string; schedules: { id: string; text: string; next: number; every?: any; skipped?: number; paused?: number }[]; subagents: { name: string; id: string; status: string }[] } | undefined>;
   /** POST /api/sessions' body (server.ts newSession): {id, branch?}; throws a coded error. */
   newSession(projectId: string, o: { worktree?: boolean }): Promise<{ id: string; branch?: string }>;
   /** Sets the title (cut to the longest a title may be); the title as stored. Throws when it cannot be set. */
@@ -393,7 +395,7 @@ export type PipServer = {
   stop(id: string): Promise<boolean>;
   archive(id: string, archived: boolean): Promise<void>;
   scheduleAdd(id: string, when: string, text: string): Promise<{ id: string; next: number; every?: any }>;
-  scheduleList(id: string): Promise<{ id: string; text: string; next: number; every?: any; skipped?: number }[]>;
+  scheduleList(id: string): Promise<{ id: string; text: string; next: number; every?: any; skipped?: number; paused?: number }[]>;
   scheduleCancel(id: string, scheduleId: string): Promise<boolean>;
 };
 export type PipDeps = {
@@ -851,7 +853,7 @@ export function createPip(deps: PipDeps) {
       const head = [named(s.id, s.title), live.busy ? "working" : "idle", ...(live.queued ? [`${live.queued} message(s) waiting`] : []),
         `project ${quoted(pname, 60)}`, ...(r.branch ? [`worktree ⎇ ${quoted(r.branch, 80)}`] : []), ...(s.meta.archivedAt ? ["archived"] : [])].join(" · ");
       const extra: string[] = [];
-      for (const sc of r.schedules) extra.push(`scheduled ${sc.id}: ${sc.every ? `${describeRepeat(sc.every)}, next` : "at"} ${new Date(sc.next).toISOString()}${skippedNote(sc)} · ${oneLine(sc.text, 200)}`);
+      for (const sc of r.schedules) extra.push(`scheduled ${sc.id}: ${sc.every ? `${describeRepeat(sc.every)}, next` : "at"} ${new Date(sc.next).toISOString()}${skippedNote(sc)}${pausedNote(sc)} · ${oneLine(sc.text, 200)}`);
       if (r.subagents.length) extra.push(`subagents: ${r.subagents.map((a) => `${oneLine(a.name, 40)} (#${a.id}, ${a.status})`).join(", ")}`);
       // the last answer in parts (Stage 4.1a, D190): past its start, only that answer (the rest was in the first read)
       const from = Math.max(0, Math.floor(Number(args?.answerFrom)) || 0);
@@ -1027,7 +1029,7 @@ export function createPip(deps: PipDeps) {
       const action = String(args?.action ?? "");
       if (action === "list") {
         const items = await server.scheduleList(s.id);
-        return reply(items.length ? items.map((x) => `${x.id}: ${x.every ? `${describeRepeat(x.every)}, next` : "at"} ${new Date(x.next).toISOString()}${skippedNote(x)} · ${quoted(x.text, 200)}`).join("\n") : `Nothing is scheduled for ${who}.`);
+        return reply(items.length ? items.map((x) => `${x.id}: ${x.every ? `${describeRepeat(x.every)}, next` : "at"} ${new Date(x.next).toISOString()}${skippedNote(x)}${pausedNote(x)} · ${quoted(x.text, 200)}`).join("\n") : `Nothing is scheduled for ${who}.`);
       }
       if (action !== "add" && action !== "cancel") return reply(`Unknown action ${oneLine(action, 20)}: add, list or cancel.`, true);
       const off = offNow();

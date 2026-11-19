@@ -2571,6 +2571,7 @@
     "err.schedule_text_required": "時刻の後にエージェントへのメッセージを書いてください",
     "err.too_many_schedules": "1 つのセッションの予約は最大 {max} 件です",
     "err.no_such_schedule": "その予約メッセージはありません (送信済みか取り消し済み)",
+    "err.schedule_changed": "この予約メッセージは別の場所で変更されました。開き直して編集してください",
     "note.schedule_failed": "予約メッセージを送れませんでした。",
     "note.schedule_queue_full": "予約メッセージを送れませんでした: キューがいっぱいでした。",
     "note.schedule_skipped": "予約メッセージ「{text}」を {count} 回スキップしました: 前のメッセージがまだキューで待っています。",
