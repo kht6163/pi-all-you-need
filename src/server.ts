@@ -46,10 +46,10 @@ import { ProviderError, ProviderStore } from "./provider.ts";
 import { createAllowlist, startProxy } from "./netproxy.ts";
 import { rotatingLog } from "./logfile.ts";
 import { buildFsHelper, bwrapAvailable, createConfinedEnv, DEFAULT_SANDBOX_NET, reapProcessGroups, type SandboxNet } from "./sandbox.ts";
-import { exportFileName } from "./export.ts";
+import { attachmentDisposition, exportFileName } from "./export.ts";
 import { loadStatic, SECURITY_HEADERS } from "./static.ts";
 import { MAX_UPLOAD_BODY, UPLOAD_CONCURRENCY, UPLOAD_MAX_BYTES, UploadError, Uploads } from "./upload.ts";
-import { HTML_PREVIEW_HEADERS, rawHtml, rawImage, viewFile, ViewError } from "./view.ts";
+import { DOWNLOADS_PER_PROJECT, HTML_PREVIEW_HEADERS, openDownload, rawHtml, rawImage, viewFile, ViewError } from "./view.ts";
 import { loadVendor } from "./vendor.ts";
 import { FILES_QUERY_MAX, FileLists, filterFiles } from "./files.ts";
 import { commandRows, createCommandSources, expandCommand, ExpansionTooLarge, type Expanded } from "./prompts.ts";
@@ -1237,8 +1237,8 @@ export async function serve(opts: ServeOptions) {
       if (e instanceof SessionGone) return gone();
       throw e;
     }
-    const name = exportFileName(title, id, true), utf8 = encodeURIComponent(exportFileName(title, id));
-    return new Response(markdown, { status: 200, headers: { ...SECURITY_HEADERS, "content-type": "text/markdown; charset=utf-8", "cache-control": "private, no-store", "content-disposition": `attachment; filename="${name}"; filename*=UTF-8''${utf8}` } });
+    // (Stage 5.0p, D269) filename* percent-encodes ' ( ) * too (RFC 5987; encodeURIComponent left them)
+    return new Response(markdown, { status: 200, headers: { ...SECURITY_HEADERS, "content-type": "text/markdown; charset=utf-8", "cache-control": "private, no-store", "content-disposition": attachmentDisposition(exportFileName(title, id), exportFileName(title, id, true)) } });
   });
   // The session's folder as text (Stage 4.1f, D194: the session menu's Copy folder path): GET /folder -> {path}
   // (shownFolder, display-masked as every path the browser gets; "" for none). Read-only, nothing logged; a JSON GET,
@@ -1260,9 +1260,17 @@ export async function serve(opts: ServeOptions) {
   // asks this way why a frame stays blank). A file the server may not read: 403 file_no_access on /raw and /html too.
   // An absolute path inside the session's Archify folder on the server (Stage 3.9m) is read there instead, through that
   // folder's own sandbox (src/features/archify.ts viewTarget), whatever the project (an SSH host's too).
-  sessionRoute(["view", "raw", "html"], {}, async ({ req, url, conv, id, verb, gone }) => {
+  /** Downloads under way per project (Stage 5.0p): at most DOWNLOADS_PER_PROJECT each. */
+  const downloads = new Map<string, number>();
+  // GET /download?path= (Stage 5.0p, D269; after pi-pocket (MIT) c94cbcf4, a698f7bb): a regular file's bytes as they
+  // are (never masked: a person's own file, as opening the session's folder gives it; the inline /raw still refuses a
+  // file holding a secret), read through the project's backend reader and streamed (view.ts openDownload: 404
+  // not_a_file, 413 download_too_large over 512 MiB, 403 file_no_access), as an attachment named by its masked last part
+  // (filename* RFC 5987). Same-site only, like /raw; ?check=1: the checks and the open, 204. At most DOWNLOADS_PER_PROJECT
+  // at once per project (429 download_busy: the helpers left for the tools). Logged: the byte count only, no path.
+  sessionRoute(["view", "raw", "html", "download"], {}, async ({ req, url, conv, id, verb, gone }) => {
     if (req.method !== "GET") return;
-    if (verb === "raw" || verb === "html") {
+    if (verb === "raw" || verb === "html" || verb === "download") {
       const sfs = req.headers.get("sec-fetch-site");
       if (sfs !== null && sfs !== "same-origin" && sfs !== "none") return json(403, { error: "cross-site image request" });
     }
@@ -1273,6 +1281,26 @@ export async function serve(opts: ServeOptions) {
       const p = own ? undefined : projects.resolveFor({ conversationId: conv.id, projectId: (await sessionProject(agent, conv)) || null });
       const target = own ?? { sb: backends.get(p!), root: p!.path, cwd: await sessionFolder(agent, conv, p!.path, remotePaths(p!)) };
       if (verb === "view") return json(200, maskDeep(await viewFile(target, path)));
+      if (verb === "download") {
+        const key = own ? `archify:${conv.id}` : `project:${p!.id}`;
+        const check = url.searchParams.get("check") === "1";
+        if (!check && (downloads.get(key) ?? 0) >= DOWNLOADS_PER_PROJECT) return json(429, { error: `at most ${DOWNLOADS_PER_PROJECT} downloads at once per project`, code: "download_busy" });
+        if (!check) downloads.set(key, (downloads.get(key) ?? 0) + 1);
+        let held = !check;
+        const free = () => { if (!held) return; held = false; const n = (downloads.get(key) ?? 1) - 1; if (n > 0) downloads.set(key, n); else downloads.delete(key); };
+        try {
+          const d = await openDownload(target, path, check);
+          if (check || !d.body) return new Response(null, { status: 204, headers: { ...SECURITY_HEADERS, "cache-control": "private, no-store" } });
+          log(`session ${id}: file download (${d.size} bytes)`);
+          // the slot is held until the stream ends, fails or the client goes
+          const reader = d.body.getReader();
+          const body = new ReadableStream<Uint8Array>({
+            async pull(c) { try { const r = await reader.read(); if (r.done) { free(); c.close(); } else c.enqueue(r.value); } catch (e) { free(); c.error(e); } },
+            async cancel(why) { free(); await reader.cancel(why).catch(() => {}); },
+          }, { highWaterMark: 0 });
+          return new Response(body, { status: 200, headers: { ...SECURITY_HEADERS, "content-type": "application/octet-stream", "content-length": String(d.size), "cache-control": "private, no-store", "cross-origin-resource-policy": "same-origin", "content-disposition": attachmentDisposition(maskAll(d.name)) } });
+        } catch (e) { free(); throw e; }
+      }
       if (verb === "html") {
         const page = await rawHtml(target, path);
         if (page === undefined) return json(404, { error: "no such page", code: "no_such_file" });

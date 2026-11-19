@@ -3427,6 +3427,8 @@
     "viewer.copyPath": "Copy path",
     "viewer.copied": "Path copied",
     "viewer.copyFailed": "Couldn't copy",
+    "viewer.download": "Download", // SHORT
+    "viewer.downloadFailed": "Could not download: {error}",
     "viewer.up": "Parent folder",
     "viewer.loading": "Loading…",
     "viewer.failed": "Couldn't open it: {error}",
@@ -3479,6 +3481,9 @@
     "err.no_such_file": "No such file or folder",
     "err.folder_no_access": "The server cannot read this folder (no permission)",
     "err.file_no_access": "The server cannot read this file (no permission)",
+    "err.not_a_file": "Only a file can be downloaded (not a folder or a special file)",
+    "err.download_too_large": "Files of up to 512 MiB can be downloaded",
+    "err.download_busy": "Two downloads from this project are under way; try again when one ends",
 
     // ---- webhooks
     // Settings > Webhooks (Stage 3.2g): addresses other services post to, each post a message to one session

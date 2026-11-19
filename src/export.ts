@@ -151,6 +151,20 @@ export function transcriptMarkdown(input: ExportInput): string {
 }
 
 /**
+ * (Stage 5.0p, D269) A file name as RFC 5987's ext-value (`filename*=UTF-8''<this>`): percent-encoded UTF-8, also the
+ * ' ( ) * that encodeURIComponent leaves (a ' in it would end the value early for a strict reader).
+ */
+export const rfc5987 = (name: string) => encodeURIComponent(name).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+/**
+ * (Stage 5.0p) An attachment's Content-Disposition: `filename` the ASCII fallback (anything else, and the quote and
+ * backslash, as "_"; "download" when empty), `filename*` the whole name (rfc5987).
+ */
+export function attachmentDisposition(name: string, ascii?: string): string {
+  const plain = (ascii ?? name).replace(/[^\x20-\x7e]|["\\]/g, "_").trim() || "download";
+  return `attachment; filename="${plain}"; filename*=UTF-8''${rfc5987(name)}`;
+}
+
+/**
  * The download's file name: the title with characters no file system takes (and control characters) turned into
  * "-", at most 80 characters, then ".md"; "session-<id>.md" for an empty title. ASCII-only for the header form.
  */

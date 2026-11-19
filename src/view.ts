@@ -47,11 +47,12 @@ export const HTML_PREVIEW_HEADERS = {
  * agent's tools name it.
  * `lang`: the file's extension (lower case, "" without one): the browser picks the highlighter.
  * `preview`: an HTML file the html route serves (HTML_EXTS, at most RAW_MAX_BYTES; Stage 3.8o), also when too large to show as text.
+ * `download` (Stage 5.0p, D269): a regular file of at most DOWNLOAD_MAX_BYTES the download route serves as its bytes.
  */
 export type FileEntry = { name: string; dir: boolean; link: boolean; masked?: true };
 export type FileView =
-  | { kind: "text"; path: string; display: string; size: number; lang: string; text: string; preview?: true }
-  | { kind: "image" | "binary" | "too_large"; path: string; display: string; size: number; lang: string; preview?: true }
+  | { kind: "text"; path: string; display: string; size: number; lang: string; text: string; preview?: true; download?: true }
+  | { kind: "image" | "binary" | "too_large"; path: string; display: string; size: number; lang: string; preview?: true; download?: true }
   | { kind: "dir"; path: string; display: string; size: number; lang: string; entries: FileEntry[]; truncated: boolean; parent: string | null };
 
 export class ViewError extends Error {
@@ -122,15 +123,17 @@ export async function viewFile(o: ViewTarget, path: unknown): Promise<FileView> 
     return { ...base, kind: "dir", size: all.length, lang: "", entries: all.slice(0, VIEW_ENTRIES), truncated: all.length > VIEW_ENTRIES, parent };
   }
   if (st.kind !== "file") return { ...base, kind: "binary" };
+  // (Stage 5.0p, D269) a regular file the download route serves: its bytes as they are, any kind, also one too large to show
+  const dl = st.size <= DOWNLOAD_MAX_BYTES ? { download: true as const } : {};
   // an image by its name; the raw route sniffs the bytes on every request (a .png that is not one shows as broken)
-  if (IMAGE_EXTS.has(base.lang)) return { ...base, kind: st.size > RAW_MAX_BYTES ? "too_large" : "image" };
+  if (IMAGE_EXTS.has(base.lang)) return { ...base, ...dl, kind: st.size > RAW_MAX_BYTES ? "too_large" : "image" };
   const preview = HTML_EXTS.has(base.lang) && st.size <= RAW_MAX_BYTES ? { preview: true as const } : {};
-  if (st.size > VIEW_BYTES) return { ...base, ...preview, kind: "too_large" };
+  if (st.size > VIEW_BYTES) return { ...base, ...preview, ...dl, kind: "too_large" };
   const bytes = await readBytes(o, real);
   if (!bytes) throw new ViewError(404, "no_such_file", "cannot read the file");
-  if (bytes.length > VIEW_BYTES) return { ...base, ...preview, size: bytes.length, kind: "too_large" }; // grew since fileInfo
-  if (!isText(bytes)) return { ...base, size: bytes.length, kind: "binary" };
-  return { ...base, ...preview, size: bytes.length, kind: "text", text: maskAll(new TextDecoder().decode(bytes)) };
+  if (bytes.length > VIEW_BYTES) return { ...base, ...preview, ...dl, size: bytes.length, kind: "too_large" }; // grew since fileInfo
+  if (!isText(bytes)) return { ...base, ...dl, size: bytes.length, kind: "binary" };
+  return { ...base, ...preview, ...dl, size: bytes.length, kind: "text", text: maskAll(new TextDecoder().decode(bytes)) };
 }
 
 /**
@@ -157,6 +160,74 @@ export async function htmlFileText(o: ViewTarget, path: unknown): Promise<string
   const bytes = await readBytes(o, real);
   if (!bytes || bytes.length > RAW_MAX_BYTES || !isText(bytes)) return undefined;
   return new TextDecoder().decode(bytes);
+}
+
+/** The largest file the download route serves (Stage 5.0p, D269; plan 6 #14). */
+export const DOWNLOAD_MAX_BYTES = 512 * 1024 * 1024;
+/** Downloads at once per project (Stage 5.0p; plan 6 #14): each holds one of the project's file helpers until it ends. */
+export const DOWNLOADS_PER_PROJECT = 2;
+/** How much one read of a download takes from the project's file helper (its own cap per read is 10 MiB). */
+export const DOWNLOAD_CHUNK = 1024 * 1024;
+/** A download: the file's name (its last path part, not masked: the route masks it for the header), its size, and its bytes (absent for a check). */
+export type Download = { name: string; size: number; body?: ReadableStream<Uint8Array> };
+
+/**
+ * (Stage 5.0p, D269; after pi-pocket (MIT) c94cbcf4, a698f7bb) A session's file as its bytes for the download route:
+ * confined to the project root as the viewer is (locate: 400 bad_path, 403 outside_project, 404 no_such_file), read
+ * through the project's backend (`sb.fs.openReader`: the sandbox helper, the host-mode helper or an SSH host's alike) on
+ * a reader opened without following a final link. Anything but a regular file (a folder, a FIFO, a device): 404
+ * not_a_file; over DOWNLOAD_MAX_BYTES: 413 download_too_large; one the server may not read: 403 file_no_access. Never
+ * masked (a person's own file, as opening the session's folder would give it). The size is the opened file's: exactly
+ * that many bytes go out (a file that grows sends its first `size` bytes; one that shrinks ends the stream with an
+ * error), DOWNLOAD_CHUNK at a time as the client takes them; the reader is closed at the end, on an error and when the
+ * client goes. `check`: the checks and the open only (the reader closed at once, no body).
+ */
+export async function openDownload(o: ViewTarget, path: unknown, check = false): Promise<Download> {
+  const { real } = await locate(o, path);
+  const name = real.slice(Math.max(real.lastIndexOf("/"), real.lastIndexOf("\\")) + 1) || "download";
+  const st = await info(o, real);
+  if (!st) throw new ViewError(404, "no_such_file", "no such file");
+  if (st.kind !== "file") throw new ViewError(404, "not_a_file", "only a regular file can be downloaded");
+  if (st.size > DOWNLOAD_MAX_BYTES) throw new ViewError(413, "download_too_large", `files of up to ${DOWNLOAD_MAX_BYTES / 1024 / 1024} MiB can be downloaded`);
+  const r = await o.sb.fs.openReader(real, { noFollow: true });
+  if (!r?.ok) {
+    const code = r?.error?.code;
+    if (code === "permission_denied") throw new ViewError(403, "file_no_access", "the server cannot read this file");
+    if (code === "invalid" || code === "is_directory") throw new ViewError(404, "not_a_file", "only a regular file can be downloaded");
+    throw new ViewError(404, "no_such_file", "cannot read the file");
+  }
+  const lease = r.lease;
+  let closed = false;
+  const done = async () => { if (closed) return; closed = true; await lease.close().catch(() => {}); };
+  try {
+    const i = await lease.call("r.info", [lease.handle]);
+    if (!i?.ok) throw new ViewError(404, "no_such_file", "cannot read the file");
+    if (i.value?.kind !== undefined && i.value.kind !== "file") throw new ViewError(404, "not_a_file", "only a regular file can be downloaded");
+    const size = Number(i.value?.size);
+    if (!Number.isSafeInteger(size) || size < 0) throw new ViewError(404, "no_such_file", "cannot read the file");
+    if (size > DOWNLOAD_MAX_BYTES) throw new ViewError(413, "download_too_large", `files of up to ${DOWNLOAD_MAX_BYTES / 1024 / 1024} MiB can be downloaded`);
+    if (check) { await done(); return { name, size }; }
+    let offset = 0;
+    const body = new ReadableStream<Uint8Array>({
+      async pull(c) {
+        try {
+          if (offset >= size) { await done(); c.close(); return; }
+          const want = Math.min(DOWNLOAD_CHUNK, size - offset);
+          const got = await lease.call("r.read", [lease.handle, offset, want]);
+          const bytes = got?.ok ? b64Bytes(got.value) : undefined;
+          if (got?.error?.code === "permission_denied") throw new Error("the server cannot read this file");
+          // a file that got shorter than it was when opened: the stream ends with an error (never a short file shown as whole)
+          if (!bytes || bytes.length === 0) throw new Error("the file got shorter while it was downloaded");
+          const part = bytes.length > want ? bytes.subarray(0, want) : bytes;
+          offset += part.length;
+          c.enqueue(part);
+          if (offset >= size) { await done(); c.close(); }
+        } catch (e) { await done(); c.error(e); }
+      },
+      async cancel() { await done(); },
+    }, { highWaterMark: 0 });
+    return { name, size, body };
+  } catch (e) { await done(); throw e; }
 }
 
 /**

@@ -41,6 +41,7 @@ describe("file paths and the viewer (lib.js)", () => {
     expect(UI.viewUrl("7", "src/a b&c.ts")).toBe("/api/sessions/7/view?path=src%2Fa%20b%26c.ts");
     expect(UI.viewUrl("7", "/p/x.png", true)).toBe("/api/sessions/7/raw?path=%2Fp%2Fx.png");
     expect(UI.viewUrl("7", "/p/d.html", "html")).toBe("/api/sessions/7/html?path=%2Fp%2Fd.html"); // Stage 3.8o preview frame
+    expect(UI.viewUrl("7", "/p/r #1.zip", "download")).toBe("/api/sessions/7/download?path=%2Fp%2Fr%20%231.zip"); // Stage 5.0p
   });
   test("highlightFile: a viewed file past a chat block's caps is highlighted; past the viewer's budget, its first lines", () => {
     const line = "const a = 1; // c\n";
@@ -94,6 +95,13 @@ describe("the file viewer in the page (source checks)", () => {
     expect(d).toContain('class="confirm viewer" hidden');
     expect(d).toContain('role="dialog" aria-modal="true" aria-labelledby="fv-title"');
     for (const id of ["fv-backdrop", "fv-panel", "fv-up", "fv-title", "fv-mode", "fv-copy", "fv-close", "fv-meta", "fv-body"]) expect(d).toContain(`id="${id}"`);
+    // (Stage 5.0p, D269) Download: a link the browser downloads (no blob), hidden until a file that can be
+    expect(d).toContain('<a id="fv-download" class="icon-btn" download hidden data-i18n-aria-label="viewer.download" data-i18n-title="viewer.download"><svg class="i"><use href="#i-download"/></svg></a>');
+    const render = fnBody(app, "renderFileViewer");
+    expect(render).toContain('dl.hidden = !(v && v.download);');
+    expect(render).toContain('const href = viewUrl(fv.sid, v.path, "download");');
+    expect(app).toContain('const r = await fetch(`${href}&check=1`, { credentials: "same-origin" });');
+    expect(app).not.toMatch(/fv-download[^\n]*createObjectURL/);
     for (const k of ["viewer.up", "viewer.copyPath", "viewer.close", "viewer.label"]) expect(d).toContain(`"${k}"`);
   });
 

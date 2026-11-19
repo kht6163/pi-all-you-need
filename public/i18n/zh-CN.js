@@ -3425,6 +3425,8 @@
     "viewer.copyPath": "复制路径",
     "viewer.copied": "已复制路径",
     "viewer.copyFailed": "无法复制",
+    "viewer.download": "下载", // SHORT
+    "viewer.downloadFailed": "无法下载：{error}",
     "viewer.up": "上级文件夹",
     "viewer.loading": "加载中…",
     "viewer.failed": "无法打开：{error}",
@@ -3477,6 +3479,9 @@
     "err.no_such_file": "没有这个文件或文件夹",
     "err.folder_no_access": "服务器没有读取此文件夹的权限",
     "err.file_no_access": "服务器没有读取此文件的权限",
+    "err.not_a_file": "只能下载文件（不能下载文件夹或特殊文件）",
+    "err.download_too_large": "只能下载 512 MiB 以内的文件",
+    "err.download_busy": "此项目已有两个下载正在进行；请在其中一个完成后再试",
 
     // ---- webhooks
     // Settings > Webhooks (Stage 3.2g): addresses other services post to, each post a message to one session

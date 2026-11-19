@@ -6581,6 +6581,10 @@ function renderFileViewer() {
   $("fv-body").classList.toggle("framed", !!v && !!v.preview && !fv.source);
   if (md) $("fv-mode").textContent = t(fv.source ? "viewer.rendered" : "viewer.source");
   $("fv-copy").hidden = !v;
+  // (Stage 5.0p, D269) Download: a regular file of up to 512 MiB (FileView.download), its bytes as they are
+  const dl = $("fv-download");
+  dl.hidden = !(v && v.download);
+  if (v && v.download) { const href = viewUrl(fv.sid, v.path, "download"); if (dl.getAttribute("href") !== href) dl.setAttribute("href", href); } else dl.removeAttribute("href");
   $("fv-meta").textContent = fv.error ? "" : !v ? t("viewer.loading") : v.kind === "dir" ? t("viewer.items", { count: v.size }) : formatBytes(v.size);
   $("fv-body").replaceChildren(...(fv.error ? [el("p", "fv-error", fv.error())] : v ? fileViewBody(v) : []));
   App.emit("fileViewer", fv.error ? null : v, $("fv-panel").querySelector(".fv-head")); // (Stage 4.0b) a feature's button in the head
@@ -6598,6 +6602,21 @@ $("fv-copy").onclick = async () => {
   b.title = t(ok ? "viewer.copied" : "viewer.copyFailed");
   clearTimeout(b.__t);
   b.__t = setTimeout(() => { b.replaceChildren(icon("copy")); b.title = t("viewer.copyPath"); }, 1500);
+};
+// (Stage 5.0p) Download asks first (?check=1: a refusal shows as a notice, not as a failed download), then follows the link
+$("fv-download").onclick = async (e) => {
+  const a = $("fv-download"), href = a.getAttribute("href");
+  if (!href || a.dataset.checked === href) { delete a.dataset.checked; return; }
+  e.preventDefault();
+  if (a.dataset.busy) return;
+  a.dataset.busy = "1";
+  try {
+    const r = await fetch(`${href}&check=1`, { credentials: "same-origin" });
+    if (r.status === 204) { if (a.isConnected && a.getAttribute("href") === href) { a.dataset.checked = href; a.click(); } return; }
+    const j = await r.json().catch(() => ({}));
+    notice(() => t("viewer.downloadFailed", { error: requestErrorText(j.code, j.error || String(r.status), j.params) }));
+  } catch (err) { notice(() => t("viewer.downloadFailed", { error: String(err && err.message || err) })); }
+  finally { delete a.dataset.busy; }
 };
 // an entry of a folder, or a path in a viewed Markdown file (relative to that file's folder; a link stays a link)
 $("fv-body").addEventListener("click", (e) => {

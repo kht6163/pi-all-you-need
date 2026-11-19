@@ -3424,6 +3424,8 @@
     "viewer.copyPath": "パスをコピー",
     "viewer.copied": "パスをコピーしました",
     "viewer.copyFailed": "コピーできませんでした",
+    "viewer.download": "ダウンロード", // SHORT
+    "viewer.downloadFailed": "ダウンロードできませんでした: {error}",
     "viewer.up": "親フォルダ",
     "viewer.loading": "読み込み中…",
     "viewer.failed": "開けませんでした: {error}",
@@ -3476,6 +3478,9 @@
     "err.no_such_file": "そのファイルやフォルダはありません",
     "err.folder_no_access": "サーバーにこのフォルダを読む権限がありません",
     "err.file_no_access": "サーバーにこのファイルを読む権限がありません",
+    "err.not_a_file": "ダウンロードできるのはファイルだけです (フォルダーや特殊ファイルは不可)",
+    "err.download_too_large": "ダウンロードできるのは 512 MiB までのファイルです",
+    "err.download_busy": "このプロジェクトのダウンロードが 2 件進行中です。1 件終わってから再度お試しください",
 
     // ---- webhooks
     // Settings > Webhooks (Stage 3.2g): addresses other services post to, each post a message to one session

@@ -6,7 +6,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import * as A from "../src/agent.ts";
-import { clipped, EXPORT_MAX_OUTPUT, exportFileName, fence, transcriptMarkdown } from "../src/export.ts";
+import { attachmentDisposition, clipped, EXPORT_MAX_OUTPUT, exportFileName, fence, rfc5987, transcriptMarkdown } from "../src/export.ts";
 import { registerSecret } from "../src/mask.ts";
 import { I18N_LOCALES } from "../src/static.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
@@ -83,6 +83,14 @@ describe("src/export.ts", () => {
     const md = transcriptMarkdown({ title: "t", cwd: "/w", exportedAt: new Date(0), items: [{ type: "subagent-message", fromId: "4", text: "check a.txt" }] } as any);
     expect(md).toContain("**Message from the parent session** _(session 4)_\n\n```\ncheck a.txt\n```");
     expect(md).not.toContain("**You**");
+  });
+
+  test("(Stage 5.0p, D269) Content-Disposition: filename* as RFC 5987 (' ( ) * too), an ASCII fallback without quote or backslash", () => {
+    expect(rfc5987("it's (1)*.md")).toBe("it%27s%20%281%29%2A.md");
+    expect(rfc5987(`résumé #1 "draft".zip`)).toBe("r%C3%A9sum%C3%A9%20%231%20%22draft%22.zip");
+    expect(attachmentDisposition(`résumé #1 "draft".zip`)).toBe(`attachment; filename="r_sum_ #1 _draft_.zip"; filename*=UTF-8''r%C3%A9sum%C3%A9%20%231%20%22draft%22.zip`);
+    expect(attachmentDisposition("빌드.md", "fix.md")).toBe(`attachment; filename="fix.md"; filename*=UTF-8''%EB%B9%8C%EB%93%9C.md`);
+    expect(attachmentDisposition("한", "")).toBe(`attachment; filename="download"; filename*=UTF-8''%ED%95%9C`);
   });
 
   test("exportFileName: unsafe characters replaced, trimmed, capped; an ASCII form for the header; a fallback", () => {
@@ -232,6 +240,12 @@ describe("GET /api/sessions/:id/export", () => {
     expect((await fetch(`${base}/api/sessions/${sid}/export`, { headers: { "sec-fetch-site": "same-origin" } })).status).toBe(200);
     expect((await fetch(`${base}/api/sessions/999999/export`)).status).toBe(404);
     expect((await post(`/api/sessions/${sid}/export`, {})).status).not.toBe(200);
+    // (Stage 5.0p, D269) a title with ' ( ) *: filename* encodes them (encodeURIComponent alone left them)
+    const was = (await (await fetch(`${base}/api/sessions/${sid}/state`)).json() as any).title;
+    expect((await post(`/api/sessions/${sid}/rename`, { title: "it's (draft)*" })).status).toBe(200);
+    const cd = (await fetch(`${base}/api/sessions/${sid}/export`)).headers.get("content-disposition");
+    expect(cd).toBe(`attachment; filename="it's (draft).md"; filename*=UTF-8''it%27s%20%28draft%29.md`);
+    if (typeof was === "string" && was) await post(`/api/sessions/${sid}/rename`, { title: was });
   });
 
   test("after a compaction and a reset the export still holds the earlier messages, with both as inline notes", async () => {

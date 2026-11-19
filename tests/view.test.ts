@@ -1,12 +1,13 @@
 // The file viewer over HTTP (Stage 2.4a, src/view.ts): GET /api/sessions/:id/view?path= (kinds text / image / dir /
 // binary / too_large, masking, confinement to the project root by realpath: "..", absolute paths, symlinks out, "~"),
 // GET /api/sessions/:id/raw?path= (sniffed images only, never SVG; cross-site refused; known secrets refused), GET /html
-// (Stage 3.8o: an HTML file as a sandboxed document; the preview flag), and a
+// (Stage 3.8o: an HTML file as a sandboxed document; the preview flag), GET /download (Stage 5.0p: a file's bytes as an
+// attachment), and a
 // worktree session resolving relative paths in its worktree. Servers run with PIAYN_STUB=1 on 127.0.0.1 (random port)
 // with a temp PIAYN_HOME and HOME; reads go through the real sandbox file helper. Run:
 //   bun test tests/view.test.ts
 import { describe, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
@@ -73,7 +74,7 @@ describe("GET /view and /raw", () => {
 
   test("text: the file, its absolute path, a relative display, the extension as lang; masked", async () => {
     let r = await view("src/app.ts");
-    expect([r.status, r.j]).toEqual([200, { kind: "text", path: join(P, "src/app.ts"), display: "src/app.ts", size: 20, lang: "ts", text: "export const x = 1;\n" }]);
+    expect([r.status, r.j]).toEqual([200, { kind: "text", path: join(P, "src/app.ts"), display: "src/app.ts", size: 20, lang: "ts", text: "export const x = 1;\n", download: true }]);
     r = await view(join(P, "README.md")); // absolute, inside the root
     expect([r.j.kind, r.j.display, r.j.lang]).toEqual(["text", "README.md", "md"]);
     r = await view("./src/../secret.txt");
@@ -99,7 +100,7 @@ describe("GET /view and /raw", () => {
   });
 
   test("binary, too_large, image kinds; svg is text, never an image", async () => {
-    expect((await view("blob.bin")).j).toEqual({ kind: "binary", path: join(P, "blob.bin"), display: "blob.bin", size: 5, lang: "bin" });
+    expect((await view("blob.bin")).j).toEqual({ kind: "binary", path: join(P, "blob.bin"), display: "blob.bin", size: 5, lang: "bin", download: true });
     expect((await view("big.log")).j).toMatchObject({ kind: "too_large", size: 512 * 1024 + 1 });
     expect((await view("pic.png")).j).toMatchObject({ kind: "image", size: PNG.length, lang: "png" });
     const svg = await view("logo.svg");
@@ -194,6 +195,66 @@ describe("GET /view and /raw", () => {
     expect((await view("web/note.txt")).j.preview).toBeUndefined();
     expect(s.log()).not.toContain(SECRET);
   });
+
+  test("download (Stage 5.0p, D269): the bytes as they are, both name forms, 1 MiB steps and past the helper's 10 MiB, a secret unmasked; refusals; at most two at once", async () => {
+    mkdirSync(join(P, "dl"), { recursive: true });
+    const rnd = (n: number) => { const b = Buffer.alloc(n); for (let i = 0; i + 4 <= n; i += 4093) b.writeUInt32LE((i * 2654435761) >>> 0, i); b[n - 1] = 0xa5; return b; };
+    const zip = Buffer.concat([Buffer.from("PK\x03\x04"), rnd(70_000)]);
+    const weird = `résumé #1 "draft".zip`, quote = "it's (1)*.txt";
+    writeFileSync(join(P, "dl", weird), zip);
+    writeFileSync(join(P, "dl", quote), "q\n");
+    const MIB = 1024 * 1024;
+    for (const [n, size] of [["one.bin", MIB], ["one-plus.bin", MIB + 1], ["eleven.bin", 11 * MIB]] as const) writeFileSync(join(P, "dl", n), rnd(size));
+    writeFileSync(join(P, "dl", "env.txt"), `TOKEN=${SECRET}\n`);
+    writeFileSync(join(P, "dl", "huge.bin"), ""); truncateSync(join(P, "dl", "huge.bin"), 512 * MIB + 1); // sparse: no 512 MiB written
+    const fifo = Bun.spawnSync(["mkfifo", join(P, "dl", "pipe")]).exitCode === 0;
+    const dl = (path: string, headers: Record<string, string> = {}, q = "") => fetch(`${s.base}/api/sessions/${sid}/download?path=${encodeURIComponent(path)}${q}`, { headers });
+    const bytes = async (r: Response) => Buffer.from(await r.arrayBuffer());
+    // the bytes, identical; Content-Disposition in both forms (an ASCII fallback, filename* RFC 5987); no-store, nosniff
+    let r = await dl(`dl/${weird}`);
+    // (Bun 1.4.3 sends a body it streams chunked: the route's Content-Length does not go out; the bytes are the opened size)
+    expect([r.status, r.headers.get("content-type"), r.headers.get("cache-control"), r.headers.get("x-content-type-options"), r.headers.get("cross-origin-resource-policy")])
+      .toEqual([200, "application/octet-stream", "private, no-store", "nosniff", "same-origin"]);
+    expect(r.headers.get("content-disposition")).toBe(`attachment; filename="r_sum_ #1 _draft_.zip"; filename*=UTF-8''r%C3%A9sum%C3%A9%20%231%20%22draft%22.zip`);
+    expect((await bytes(r)).equals(zip)).toBe(true);
+    expect((await dl(`dl/${quote}`)).headers.get("content-disposition")).toEndWith(`filename*=UTF-8''it%27s%20%281%29%2A.txt`);
+    for (const n of ["one.bin", "one-plus.bin", "eleven.bin"]) {
+      const got = await bytes(await dl(`dl/${n}`));
+      expect([n, got.length, got.equals(readFileSync(join(P, "dl", n)))]).toEqual([n, readFileSync(join(P, "dl", n)).length, true]);
+    }
+    // never masked (as opening the folder gives it); the viewer still masks the same file's text
+    expect((await bytes(await dl("dl/env.txt"))).toString()).toBe(`TOKEN=${SECRET}\n`);
+    expect((await view("dl/env.txt")).j).toMatchObject({ text: "TOKEN=[REDACTED]\n", download: true });
+    // /view says which files can be downloaded: any regular file up to 512 MiB (an image, a binary, one too large to show)
+    expect([(await view("big.log")).j.download, (await view("pic.png")).j.download, (await view("blob.bin")).j.download, (await view("dl/huge.bin")).j.download, (await view("dl")).j.download]).toEqual([true, true, true, undefined, undefined]);
+    // refusals: a folder and a FIFO (not a file), over 512 MiB, outside, cross-site, missing; ?check=1 answers without the bytes
+    const code = async (r: Response) => [r.status, ((await r.json().catch(() => ({}))) as any).code];
+    expect(await code(await dl("dl"))).toEqual([404, "not_a_file"]);
+    if (fifo) expect(await code(await dl("dl/pipe"))).toEqual([404, "not_a_file"]);
+    expect(await code(await dl("dl/huge.bin"))).toEqual([413, "download_too_large"]);
+    expect(await code(await dl("dl/huge.bin", {}, "&check=1"))).toEqual([413, "download_too_large"]);
+    expect(await code(await dl("../outside/passwd"))).toEqual([403, "outside_project"]);
+    expect(await code(await dl("link-out"))).toEqual([403, "outside_project"]);
+    expect((await dl(`dl/${weird}`, { "sec-fetch-site": "cross-site" })).status).toBe(403);
+    expect(await code(await dl("dl/nope.bin"))).toEqual([404, "no_such_file"]);
+    r = await dl("dl/eleven.bin", {}, "&check=1");
+    expect([r.status, (await r.arrayBuffer()).byteLength]).toEqual([204, 0]);
+    // two at once per project: a third waits for one to end (429 download_busy); a client that goes frees its slot
+    const open = await Promise.all([dl("dl/eleven.bin"), dl("dl/eleven.bin")]);
+    const readers = open.map((x) => x.body!.getReader());
+    for (const rd of readers) expect((await rd.read()).done).toBe(false);
+    expect(await code(await dl("dl/one.bin"))).toEqual([429, "download_busy"]);
+    expect((await dl("dl/one.bin", {}, "&check=1")).status).toBe(204); // a check holds no slot
+    for (const rd of readers) await rd.cancel();
+    let after = 0;
+    for (let i = 0; i < 200 && after !== 200; i++) { const x = await dl("dl/one.bin"); after = x.status; await x.arrayBuffer().catch(() => {}); if (after !== 200) await Bun.sleep(25); }
+    expect(after).toBe(200);
+    // the log: byte counts, no path, no name
+    await Bun.sleep(50);
+    expect(s.log()).toContain(`file download (${zip.length} bytes)`);
+    expect(s.log()).not.toContain("résumé");
+    expect(s.log()).not.toContain("eleven");
+  }, 60000);
 
   test.skipIf(!hasGit)("a worktree session: relative paths in its worktree, the root's files still reachable", async () => {
     const G = join(tmp, "gitproj");

@@ -318,12 +318,15 @@ describe("over HTTP", () => {
     const NO_DIR = { error: "the server cannot read this folder", code: "folder_no_access" }, NO_FILE = { error: "the server cannot read this file", code: "file_no_access" };
     try {
       expect((await row()).sandbox).toEqual({ set: true, active: true });
-      const got = await Promise.all([q("tree", "locked"), q("view", "locked"), q("view", "locked.txt"), q("raw", "locked.png"), q("html", "locked.html")]);
-      expect(got.map((r) => [r.status, r.j])).toEqual([[403, NO_DIR], [403, NO_DIR], [403, NO_FILE], [403, NO_FILE], [403, NO_FILE]]);
+      const got = await Promise.all([q("tree", "locked"), q("view", "locked"), q("view", "locked.txt"), q("raw", "locked.png"), q("html", "locked.html"), q("download", "locked.txt")]);
+      expect(got.map((r) => [r.status, r.j])).toEqual([[403, NO_DIR], [403, NO_DIR], [403, NO_FILE], [403, NO_FILE], [403, NO_FILE], [403, NO_FILE]]);
     } finally {
       for (const p of [dir, file, png, page]) chmodSync(p, 0o755);
     }
     expect([(await q("view", "locked.txt")).j.text, (await q("raw", "locked.png")).status]).toEqual(["hidden\n", 200]);
+    // (Stage 5.0p) the download reads through the host-mode helper too: the bytes as they are (a locked file: 403 above's code)
+    const dl = await fetch(`${srv.base}/api/sessions/${sid}/download?path=locked.png`);
+    expect([dl.status, Buffer.from(await dl.arrayBuffer()).equals(readFileSync(png))]).toEqual([200, true]);
     for (const p of [dir, file, png, page]) rmSync(p, { recursive: true, force: true });
   });
 

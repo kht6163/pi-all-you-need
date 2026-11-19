@@ -672,6 +672,9 @@ logs a warning naming where it came from (never the value).
   anywhere since 1.9). Correct code and working edits were chosen over
   pattern-guessing on the execution path. Keep real third-party credentials out of the work folder, or register
   them as known secrets, or use `--sandbox-net allowlist` (below).
+- **The file viewer's Download is not masked** (Stage 5.0p): it saves a file's bytes as they are, a `.env` with its
+  values too, the same access as opening the session's folder. The viewer's text, inline images (`/raw`, refused when
+  they hold a known secret) and HTML previews stay masked.
 
 ### Projects and the sandbox
 
@@ -1388,7 +1391,9 @@ same way but only you see it.
 
 A tree of the session's folder (its worktree if it has one), loaded one folder at a time, with **Go to file**, the same
 change marks as the Changes view and a dot on folders holding changes. **Alt+E** opens it; a file opens in the file
-viewer.
+viewer. The viewer's **Download** (in its head) saves the file to this device as it is, any kind (text, an image, a
+binary, one too large to show) up to 512 MiB, straight to disk (not held in the browser's memory); at most two
+downloads per project at once. It is not masked (see Secrets and masking).
 
 ### Background tasks
 
@@ -1642,6 +1647,7 @@ their bodies are never logged; responses are display-masked. Every id in a path 
 | `GET /api/sessions/:id/search?q=<text>` | find in the session (Stage 2.5i): the query (1–200 characters once trimmed; white space runs as one space, case ignored) over the session's whole stored history (earlier history and messages before a compaction or a new context included): user messages, answers, thinking, tool calls' targets (path, command, pattern, …) and outputs, compaction summaries and handoff notes. Searched after display masking, so a secret is never found nor shown. **200** `{matches: [{entryId, type, n, snippet, from, len, at?, name?}], total}`: newest first, one per item, at most 100 (`total` counts all); `n` is the item's place among its entry's items, `from`/`len` the hit in the snippet. 400 `bad_find_query {max}`. The query is never logged |
 | `GET /api/sessions/:id/export` | the whole transcript as a Markdown download (`text/markdown`, `content-disposition: attachment`): every message of the session's whole history (not only the 400 items the state carries, and including the messages before a compaction or a new context), tool calls folded into `<details>` with their command and result (long output keeps its start and end), notes, compaction summaries; the model's thinking and queued inputs are left out; display-masked. **403** when the browser says another site started the request (`Sec-Fetch-Site`) |
 | `GET /api/sessions/:id/view?path=` | the file viewer: a file or folder of the session (a relative `path` from the session's folder, its worktree if it has one; `""` is that folder), confined to the project root by realpath (symlinks followed; no name-based rules) and read through the project's sandbox file helper. `{kind, path, display, size, lang}` with `kind` one of `text` (`text`: at most 512 KiB, display-masked), `image` (by extension; load it from `/raw`), `dir` (`entries [{name, dir, link}]` dirs first, at most 1000, `truncated`, `parent` or null at the root), `binary`, `too_large`. `path` is absolute (send it back to open an entry), `display` relative. **400** `bad_path`, **403** `outside_project`, **404** `no_such_file` |
+| `GET /api/sessions/:id/download?path=` | the viewer's Download (Stage 5.0p): a regular file's bytes as they are (never masked), streamed through the project's file reader, as `application/octet-stream` and `attachment` with `filename` (ASCII) and `filename*` (RFC 5987) of its masked name; `private, no-store`. `/view` says `download: true` for a file that can be. `?check=1`: the same checks and open, **204** without the bytes. Same path rules as `/view`. **404** `not_a_file` (a folder, a FIFO, a device), **413** `download_too_large` (over 512 MiB), **429** `download_busy` (two downloads of the project under way), **403** `file_no_access`, `outside_project` or a request another site starts. Logged: the byte count only. The export's `filename*` encodes `' ( ) *` too |
 | `GET /api/sessions/:id/raw?path=` | an image of the session's files for the viewer and for image paths in answers (`![alt](shots/a.png)`, `<img>`): png/jpeg/gif/webp by their bytes (never SVG), at most 10 MiB, refused when it holds a known secret; same path rules as `/view`. **403** for a request another site starts (`Sec-Fetch-Site`), **404** otherwise |
 | `GET /api/sessions/:id/image/<entryId>/<n>` | the `n`-th image a tool returned (a `read` of a png): the image parts of this session's stored tool result `entryId` (the tool card's `resultEntryId`; state tool items carry the count as `images`). png/jpeg/gif/webp by their bytes (never SVG, whatever type the part claims), at most 10 MiB, refused when it holds a known secret; `private, no-store`. **403** for a request another site starts (`Sec-Fetch-Site`), **404** for anything else (another session's entry, not a tool result, no such image), **405** for other methods |
 | `GET /api/sessions/:id/files` | the session folder's files for `@` mentions in the composer (its worktree if it has one, else the project root): `git ls-files --cached --others --exclude-standard` in the project's sandbox, or outside git a capped walk (hidden and dependency folders skipped). `{files, truncated, version, source}`; paths are relative, `.piayn/` and paths holding a known secret are left out; kept a few seconds per folder. `?since=<version>` answers `{same: true, version}` while unchanged; `?q=` keeps only the paths holding it (any case). **400** `bad_query` |

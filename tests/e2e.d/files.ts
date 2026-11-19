@@ -6,6 +6,8 @@
 // not), so the module also runs alone (`-t 'files:'`: ctx.srv had a project only after the main file's picker steps
 // before Stage 4.6g);
 // its folder fdir-race, made in the new session's project folder, is removed at the end, and fetch is restored.
+// (Stage 5.0p) The viewer's Download: in its head (at 390 px too), the press asks with ?check=1 first, the link's bytes are
+// the file's; a folder has none (fdir-dl, removed at the end; the browser's downloads denied meanwhile).
 import { expect } from "bun:test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -62,6 +64,52 @@ export default [
         expect(page.errors).toEqual([]);
       } finally {
         await page.eval(`(() => { if (window.__ftRelease) window.__ftRelease(); if (window.__ftRealFetch) window.fetch = window.__ftRealFetch; })()`);
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  },
+  {
+    name: "files (Stage 5.0p): the viewer's Download in its head (also at 390 px), asked first (?check=1), the bytes as they are; a folder has none",
+    async run(ctx) {
+      const sid = await freshSession(ctx);
+      const { page } = ctx, base = ctx.fragSrv.base;
+      const s = ((await (await fetch(`${base}/api/sessions?all=1`)).json()) as { sessions: { id: string; projectId: string }[] }).sessions.find((x) => String(x.id) === sid);
+      const proj = ((await (await fetch(`${base}/api/projects`)).json()) as { projects: { id: string; path: string }[] }).projects.find((x) => x.id === s?.projectId);
+      if (!proj) throw new Error(`files: no project folder for session ${sid}`);
+      const dir = join(proj.path, "fdir-dl");
+      mkdirSync(dir, { recursive: true });
+      const bytes = Buffer.from([0, 1, 2, 250, 251, 0x50, 0x4b, 3, 4, 255]);
+      writeFileSync(join(dir, "résumé #1.zip"), bytes);
+      try {
+        await page.send("Browser.setDownloadBehavior", { behavior: "deny" }).catch(() => {});
+        for (const width of [1200, 390]) {
+          if (width !== 1200) {
+            await page.send("Emulation.setDeviceMetricsOverride", { width, height: 800, deviceScaleFactor: 1, mobile: true });
+            await page.until(`window.innerWidth === ${width}`, `${width} px`);
+          }
+          await page.eval(`openFileViewer(${JSON.stringify(`fdir-dl/résumé #1.zip`)})`);
+          await page.until(`!document.getElementById("viewer").hidden && !document.getElementById("fv-download").hidden && document.getElementById("fv-download").getAttribute("href")`, "the viewer with Download");
+          const m = await page.eval<any>(`(() => { const a = document.getElementById("fv-download"), r = a.getBoundingClientRect(), h = document.querySelector("#fv-panel .fv-head").getBoundingClientRect(); return { href: a.getAttribute("href"), inside: r.left >= h.left - 1 && r.right <= Math.min(h.right, window.innerWidth) + 1 && r.width > 0, download: a.hasAttribute("download") }; })()`);
+          expect([m.inside, m.download, m.href.includes("/download?path=")]).toEqual([true, true, true]);
+          // the bytes as they are, through the link's own URL
+          const got = await page.eval<number[]>(`fetch(document.getElementById("fv-download").getAttribute("href")).then((r) => r.arrayBuffer()).then((b) => [...new Uint8Array(b)])`);
+          expect(got).toEqual([...bytes]);
+          // a press asks first (?check=1), then follows the link (the download itself is denied here)
+          await page.eval(`(() => { const real = window.fetch; window.__dlAsked = []; window.fetch = (u, i) => { window.__dlAsked.push(String(u)); return real(u, i); }; window.__dlReal = real; })()`);
+          await page.eval(`document.getElementById("fv-download").click()`);
+          await page.until(`window.__dlAsked.some((u) => u.endsWith("&check=1")) && !document.getElementById("fv-download").dataset.busy`, "the check");
+          await page.eval(`window.fetch = window.__dlReal`);
+          await page.key("Escape", "Escape", 27);
+          await page.until(`document.getElementById("viewer").hidden`, "the viewer closed");
+        }
+        // a folder: no Download
+        await page.eval(`openFileViewer("fdir-dl")`);
+        await page.until(`!document.getElementById("viewer").hidden && document.querySelector("#fv-body .fv-list") && document.getElementById("fv-download").hidden`, "a folder without Download");
+        await page.key("Escape", "Escape", 27);
+        expect(page.errors).toEqual([]);
+      } finally {
+        await page.send("Emulation.clearDeviceMetricsOverride", {});
+        await page.send("Browser.setDownloadBehavior", { behavior: "default" }).catch(() => {});
         rmSync(dir, { recursive: true, force: true });
       }
     },

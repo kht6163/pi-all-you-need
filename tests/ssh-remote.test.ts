@@ -114,6 +114,9 @@ describe("a remote project", () => {
     expect([done.status, done.output]).toEqual(["done", `bang-42\n${root}\n`]);
     const v = await c.get(`/api/sessions/${sid}/view?path=a.txt`);
     expect([v.status, v.j.text]).toEqual([200, "remote file\n"]);
+    // (Stage 5.0p) the viewer's download reads the host's file through its reader, the bytes as they are
+    const dl = await fetch(`${srv.base}/api/sessions/${sid}/download?path=a.txt`);
+    expect([dl.status, await dl.text()]).toEqual([200, "remote file\n"]);
     const tr = await c.get(`/api/sessions/${sid}/tree?path=`);
     expect([tr.status, tr.j.entries?.map((x: any) => x.name)]).toEqual([200, expect.arrayContaining(["a.txt", "sub", "w.txt"])]);
     const fl = await c.get(`/api/sessions/${sid}/files?q=a.t`);

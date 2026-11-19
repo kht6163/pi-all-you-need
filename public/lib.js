@@ -2391,11 +2391,14 @@
   const isMarkdown = (lang) => lang === "md" || lang === "markdown" || lang === "mdx";
   /** The viewer's GET /view and /raw URLs for a path. */
   // raw: true -> an image's bytes (/raw); "html" -> an HTML file for the sandboxed preview frame (/html, Stage 3.8o)
-  const viewUrl = (sid, path, raw) => `/api/sessions/${encodeURIComponent(sid)}/${raw === "html" ? "html" : raw ? "raw" : "view"}?path=${encodeURIComponent(path)}`;
+  // (Stage 5.0p) "download" -> the file's bytes as an attachment (/download, D269)
+  const viewUrl = (sid, path, raw) => `/api/sessions/${encodeURIComponent(sid)}/${raw === "html" ? "html" : raw === "download" ? "download" : raw ? "raw" : "view"}?path=${encodeURIComponent(path)}`;
   // the file viewer (GET /api/sessions/:id/view; bad_path is the projects')
   registerErrors({ outside_project: "err.outside_project", no_such_file: "err.no_such_file" });
   // a folder or file the server may not read (403, Stage 4.7r, D230): the Files tree and the viewer say so
   registerErrors({ folder_no_access: "err.folder_no_access", file_no_access: "err.file_no_access" });
+  // the viewer's Download (Stage 5.0p, D269): not a regular file, over 512 MiB, two downloads of the project under way
+  registerErrors({ not_a_file: "err.not_a_file", download_too_large: "err.download_too_large", download_busy: "err.download_busy" });
   Object.assign(api, { looksLikePath, markPath, splitLine, fromBase, dirOf, viewerLang, isMarkdown, viewUrl });
 
   // ---- the Changes view (Stage 2.5a; after pi-pocket (MIT) web/diff.js DiffReview) ---------------------------------

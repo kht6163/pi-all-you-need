@@ -3448,6 +3448,8 @@
     "viewer.copyPath": "경로 복사",
     "viewer.copied": "경로를 복사했어요",
     "viewer.copyFailed": "복사하지 못했어요",
+    "viewer.download": "다운로드", // SHORT
+    "viewer.downloadFailed": "다운로드하지 못했어요: {error}",
     "viewer.up": "상위 폴더",
     "viewer.loading": "불러오는 중…",
     "viewer.failed": "열지 못했어요: {error}",
@@ -3500,6 +3502,9 @@
     "err.no_such_file": "그런 파일이나 폴더가 없어요",
     "err.folder_no_access": "서버가 이 폴더를 읽을 권한이 없어요",
     "err.file_no_access": "서버가 이 파일을 읽을 권한이 없어요",
+    "err.not_a_file": "파일만 다운로드할 수 있어요(폴더나 특수 파일은 안 돼요)",
+    "err.download_too_large": "512 MiB까지의 파일만 다운로드할 수 있어요",
+    "err.download_busy": "이 프로젝트에서 다운로드 두 개가 진행 중이에요. 하나가 끝나면 다시 해 보세요",
 
     // ---- webhooks
     // Settings > Webhooks (Stage 3.2g): addresses other services post to, each post a message to one session
