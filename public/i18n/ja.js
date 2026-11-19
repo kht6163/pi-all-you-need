@@ -973,6 +973,33 @@
     "ep.key.missing": "キーが必要です(編集で入力)",
     "ep.modelsN": "{count, plural, other {モデル # 個}}",
     "ep.ctx": "コンテキスト {k}",
+    // a model's meta (Stage 5.0f, D264): what it can do and costs, under its row
+    "ep.meta.more": "詳細", // SHORT
+    "ep.meta.sumNone": "設定なし",
+    "ep.meta.sumImages": "画像", // SHORT
+    "ep.meta.sumThinking": "{count, plural, other {thinking #段階}}",
+    "ep.meta.sumFree": "無料", // SHORT
+    "ep.meta.images": "画像を受け付ける",
+    "ep.meta.imagesHint": "メッセージや read の画像もこのエンドポイントに送ります",
+    "ep.meta.thinking": "思考 (thinking)",
+    "ep.meta.thinkingHint": "オンの段階ごとにその値を reasoning_effort として送ります",
+    "ep.meta.value": "{level} で送る値",
+    "ep.meta.offNothing": "送らない",
+    "ep.meta.window": "コンテキストウィンドウ(トークン)",
+    "ep.meta.maxTokens": "最大出力(トークン)",
+    "ep.meta.free": "無料", // SHORT
+    "ep.meta.freeHint": "このモデルは価格を推定しません(models.dev)",
+    "ep.meta.priceIn": "入力 $/M",
+    "ep.meta.priceOut": "出力 $/M",
+    "ep.meta.priceCacheRead": "キャッシュ読み取り $/M",
+    "ep.meta.priceCacheWrite": "キャッシュ書き込み $/M",
+    "ep.meta.priceHint": "100万トークンあたりのドル。空欄: models.dev が知っているモデルは推定します",
+    "ep.meta.lowMaxTokens": "最大 {max} トークンしか答えません: セッションの要約もそこで切れます({min} 未満)",
+    "ep.meta.field.contextWindow": "コンテキストウィンドウ",
+    "ep.meta.field.maxTokens": "最大出力",
+    "ep.meta.field.images": "画像の設定",
+    "ep.meta.field.thinking": "thinking の段階",
+    "ep.meta.field.price": "価格",
     "ep.saved": "{name} を保存しました",
     "ep.shortKey": "キーが {min} 文字より短いため、出力とログで伏せられません",
     "ep.removeTitle": "{name} を削除",

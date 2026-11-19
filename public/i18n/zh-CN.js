@@ -974,6 +974,33 @@
     "ep.key.missing": "需要密钥:请在编辑中输入",
     "ep.modelsN": "{count, plural, other {# 个模型}}",
     "ep.ctx": "上下文 {k}",
+    // a model's meta (Stage 5.0f, D264): what it can do and costs, under its row
+    "ep.meta.more": "更多", // SHORT
+    "ep.meta.sumNone": "无设置",
+    "ep.meta.sumImages": "图像", // SHORT
+    "ep.meta.sumThinking": "{count, plural, other {thinking # 级}}",
+    "ep.meta.sumFree": "免费", // SHORT
+    "ep.meta.images": "接受图像",
+    "ep.meta.imagesHint": "消息或 read 中的图像也发送到此端点",
+    "ep.meta.thinking": "思考 (thinking)",
+    "ep.meta.thinkingHint": "每个开启的级别以 reasoning_effort 发送其值",
+    "ep.meta.value": "{level} 发送的值",
+    "ep.meta.offNothing": "不发送",
+    "ep.meta.window": "上下文窗口（token）",
+    "ep.meta.maxTokens": "最长回答（token）",
+    "ep.meta.free": "免费", // SHORT
+    "ep.meta.freeHint": "此模型不估算价格（models.dev）",
+    "ep.meta.priceIn": "输入 $/M",
+    "ep.meta.priceOut": "输出 $/M",
+    "ep.meta.priceCacheRead": "缓存读取 $/M",
+    "ep.meta.priceCacheWrite": "缓存写入 $/M",
+    "ep.meta.priceHint": "每百万 token 的美元；留空：models.dev 认识的模型会估算",
+    "ep.meta.lowMaxTokens": "最多只回答 {max} 个 token：会话摘要也会在此截断（低于 {min}）",
+    "ep.meta.field.contextWindow": "上下文窗口",
+    "ep.meta.field.maxTokens": "最长回答",
+    "ep.meta.field.images": "图像设置",
+    "ep.meta.field.thinking": "thinking 级别",
+    "ep.meta.field.price": "价格",
     "ep.saved": "已保存 {name}",
     "ep.shortKey": "密钥短于 {min} 个字符,因此不会在输出和日志中被遮盖",
     "ep.removeTitle": "删除 {name}",

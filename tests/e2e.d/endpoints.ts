@@ -56,6 +56,26 @@ export default [
         expect(await page.eval<string>(`${input("ep-url")}.value`)).toBe(`${fake.base}/v1`);
         await page.eval(`${CARD}.querySelector(".ep-cancel").click()`);
         await page.until(`!${CARD}.querySelector(".ep-form") && ${CARD}.querySelector('.ep-row[data-id="ep-e2e-fake"]')`, "cancelled");
+        // (Stage 5.0f, D264) a model's meta: More opens under its row; images, thinking (the default levels), a short
+        // longest answer and Free; Save says the answer limit cuts summaries; the server keeps it all
+        await page.eval(`${CARD}.querySelector('[data-ui-key="ep-edit:ep-e2e-fake"]').click()`);
+        const META = (m: string) => `[...${CARD}.querySelectorAll(".ep-meta")].find((n) => n.closest(".ep-model").querySelector('input[data-ui-key="ep-m:${m}"]'))`;
+        await page.until(`${META("fake-large")} && !${META("fake-large")}.open`, "the edit form, More folded");
+        expect(await page.eval<string>(`${META("fake-large")}.querySelector(".ep-meta-line").textContent`)).toBe("33K / —");
+        await page.eval(`${META("fake-large")}.querySelector("summary").click()`);
+        await page.until(`${input("ep-meta:fake-large:images")}`, "More open");
+        await page.eval(`${input("ep-meta:fake-large:images")}.click()`);
+        await page.eval(`${input("ep-meta:fake-large:thinking")}.click()`);
+        await page.until(`${input("ep-meta:fake-large:lvv:high")} && ${input("ep-meta:fake-large:lvv:high")}.value === "high"`, "the default levels");
+        expect(await page.eval<boolean[]>(`PiaynLib.ENDPOINT_LEVELS.map((l) => ${CARD}.querySelector('input[data-ui-key="ep-meta:fake-large:lv:' + l + '"]').checked)`)).toEqual([true, true, true, true, true, false, false]);
+        await page.eval(type("ep-meta:fake-large:max", "4096"));
+        await page.eval(`${input("ep-meta:fake-large:free")}.click()`);
+        await page.until(`!${input("ep-meta:fake-large:p:input")}`, "Free hides the price");
+        expect(await page.eval<string>(`${META("fake-large")}.querySelector(".ep-meta-line").textContent`)).toBe([await tr(page, "ep.meta.sumImages"), await tr(page, "ep.meta.sumThinking", { count: 5 }), "33K / 4K", await tr(page, "ep.meta.sumFree")].join(" · "));
+        await page.eval(`${CARD}.querySelector(".ep-save").click()`);
+        await page.until(`!${CARD}.querySelector(".ep-form") && ${CARD}.querySelector(".ep-msg").textContent.includes(PiaynI18n.t("ep.meta.lowMaxTokens", { max: 4096, min: 8192 }))`, "saved, the answer limit warned");
+        const saved = await page.eval<any>(`fetch("/api/endpoints").then((r) => r.json()).then((j) => j.endpoints[0].models.find((m) => m.id === "fake-large"))`);
+        expect(saved).toEqual({ id: "fake-large", contextWindow: 32768, maxTokens: 4096, images: true, thinking: ["off", "minimal", "low", "medium", "high"].map((l) => ({ level: l, value: l === "off" ? "" : l })), price: "free" });
         // Remove, confirmed
         await page.eval(`${CARD}.querySelector('[data-ui-key="ep-remove:ep-e2e-fake"]').click()`);
         await page.until(`!document.getElementById("confirm").hidden`, "the remove question");

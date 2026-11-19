@@ -25,19 +25,73 @@
   }
   /**
    * The models a save sends: the picked ones of the list (with their context window), then the typed ones not in it.
-   * `found`: [{id, contextWindow?}], `picked`: a Set of ids.
+   * `found`: [{id, contextWindow?}], `picked`: a Set of ids. `metas` (Stage 5.0e/5.0f): a Map of id -> the form's meta
+   * draft (endpointMetaDraft): such a model goes with every field, a cleared one as null (the server keeps what a model
+   * leaves out, null takes it away).
    */
-  function endpointModels(found, picked, typed) {
-    const list = (Array.isArray(found) ? found : []).filter((m) => m && picked && picked.has(m.id)).map((m) => (m.contextWindow ? { id: m.id, contextWindow: m.contextWindow } : { id: m.id }));
+  function endpointModels(found, picked, typed, metas) {
+    const list = (Array.isArray(found) ? found : []).filter((m) => m && picked && picked.has(m.id)).map((m) => {
+      const d = metas && metas.get ? metas.get(m.id) : undefined;
+      if (d) return { id: m.id, ...endpointMetaOf(d) };
+      return m.contextWindow ? { id: m.id, contextWindow: m.contextWindow } : { id: m.id };
+    });
     for (const id of endpointTypedIds(typed)) if (!list.some((m) => m.id === id)) list.push({ id });
     return list;
+  }
+
+  // ---- a model's meta (Stage 5.0f; the server's rules: src/endpoints.ts modelsOf, Stage 5.0e, D264) ----
+  /** Pi's thinking levels in order; turning thinking on picks these, each sending its own name (off: nothing). */
+  const ENDPOINT_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+  const ENDPOINT_DEFAULT_LEVELS = ["off", "minimal", "low", "medium", "high"];
+  const numText = (n) => (typeof n === "number" && Number.isFinite(n) ? String(n) : "");
+  /** The form's draft of a model's meta (strings for the boxes) from what the server keeps of it. */
+  function endpointMetaDraft(m) {
+    const tiers = {};
+    const given = Array.isArray(m && m.thinking) ? m.thinking : [];
+    for (const l of ENDPOINT_LEVELS) { const g = given.find((x) => x && x.level === l); tiers[l] = { on: !!g, value: g ? String(g.value) : l === "off" ? "" : l }; }
+    const p = m && m.price && typeof m.price === "object" ? m.price : {};
+    return {
+      images: !!(m && m.images), thinking: given.length > 0, tiers,
+      window: numText(m && m.contextWindow), maxTokens: numText(m && m.maxTokens),
+      free: !!(m && m.price === "free"),
+      price: { input: numText(p.input), output: numText(p.output), cacheRead: numText(p.cacheRead), cacheWrite: numText(p.cacheWrite) },
+    };
+  }
+  /** Thinking turned on: the default levels (pi-pocket (MIT) cda8d3f5), each sending its name, off sending nothing. */
+  function endpointThinkingOn(d) {
+    for (const l of ENDPOINT_LEVELS) d.tiers[l] = { on: ENDPOINT_DEFAULT_LEVELS.includes(l), value: l === "off" ? "" : l };
+    d.thinking = true;
+    return d;
+  }
+  /** A box's number: its digits as a number, "" as null; anything else as it is (the server says what is wrong). */
+  const numOf = (s) => { const t = String(s == null ? "" : s).trim(); if (!t) return null; const n = Number(t); return Number.isFinite(n) ? n : t; };
+  /** What a save sends of a model's meta draft: every field, a cleared one null. */
+  function endpointMetaOf(d) {
+    const tiers = d.thinking ? ENDPOINT_LEVELS.filter((l) => d.tiers[l] && d.tiers[l].on).map((level) => ({ level, value: String(d.tiers[level].value || "").trim() })) : [];
+    const p = d.price || {};
+    const anyPrice = ["input", "output", "cacheRead", "cacheWrite"].some((k) => String(p[k] || "").trim());
+    const price = d.free ? "free" : anyPrice ? Object.fromEntries(["input", "output", "cacheRead", "cacheWrite"].filter((k) => k === "input" || k === "output" || String(p[k] || "").trim()).map((k) => [k, numOf(p[k])])) : null;
+    return { contextWindow: numOf(d.window), maxTokens: numOf(d.maxTokens), images: !!d.images, thinking: tiers.length ? tiers : null, price };
+  }
+  /** "images · thinking 5 · 32K / 8K · $0.5/$1.5" (or "free"): a model's meta in a line; "" when it has none. */
+  function endpointMetaSummary(d) {
+    const parts = [];
+    if (d.images) parts.push(t("ep.meta.sumImages"));
+    const levels = d.thinking ? ENDPOINT_LEVELS.filter((l) => d.tiers[l] && d.tiers[l].on).length : 0;
+    if (levels) parts.push(t("ep.meta.sumThinking", { count: levels }));
+    const k = (s) => { const n = Number(String(s || "").trim()); return String(s || "").trim() && Number.isFinite(n) ? (n >= 1000 ? `${Math.round(n / 1000)}K` : String(n)) : ""; };
+    const w = k(d.window), o = k(d.maxTokens);
+    if (w || o) parts.push(`${w || "—"} / ${o || "—"}`);
+    if (d.free) parts.push(t("ep.meta.sumFree"));
+    else if (String(d.price.input || "").trim() || String(d.price.output || "").trim()) parts.push(`$${String(d.price.input || "0").trim()}/$${String(d.price.output || "0").trim()}`);
+    return parts.join(" · ");
   }
   /**
    * The body of a save (POST /api/endpoints or /api/endpoints/<id>) from the form's draft: the key only when one was
    * typed, noKey when chosen, allowLocal once the owner confirmed a local address.
    */
   function endpointBody(d) {
-    const body = { name: String(d.name || "").trim(), baseUrl: String(d.baseUrl || "").trim(), models: endpointModels(d.found, d.picked, d.typed) };
+    const body = { name: String(d.name || "").trim(), baseUrl: String(d.baseUrl || "").trim(), models: endpointModels(d.found, d.picked, d.typed, d.metas) };
     if (d.noKey) body.noKey = true;
     else if (String(d.apiKey || "").trim()) body.apiKey = String(d.apiKey).trim();
     if (d.allowLocal) body.allowLocal = true;
@@ -64,4 +118,5 @@
     return Number.isFinite(n) && n > 0 ? t("ep.ctx", { k: n >= 1000 ? `${Math.round(n / 1000)}K` : String(n) }) : "";
   }
   Object.assign(api, { ENDPOINT_MAX_MODELS, endpointTypedIds, endpointModels, endpointBody, endpointDiscoverBody, endpointStatus, endpointWindow });
+  Object.assign(api, { ENDPOINT_LEVELS, endpointMetaDraft, endpointThinkingOn, endpointMetaOf, endpointMetaSummary });
 })(typeof window !== "undefined" ? window : globalThis);

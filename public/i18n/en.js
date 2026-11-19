@@ -974,6 +974,33 @@
     "ep.key.missing": "Key needed: enter it in Edit",
     "ep.modelsN": "{count, plural, one {# model} other {# models}}",
     "ep.ctx": "{k} context",
+    // a model's meta (Stage 5.0f, D264): what it can do and costs, under its row
+    "ep.meta.more": "More", // SHORT
+    "ep.meta.sumNone": "no details",
+    "ep.meta.sumImages": "images", // SHORT
+    "ep.meta.sumThinking": "{count, plural, one {thinking # level} other {thinking # levels}}",
+    "ep.meta.sumFree": "free", // SHORT
+    "ep.meta.images": "Takes images",
+    "ep.meta.imagesHint": "Images in a message or a read go to this endpoint too",
+    "ep.meta.thinking": "Thinking",
+    "ep.meta.thinkingHint": "Each level on sends its value as reasoning_effort",
+    "ep.meta.value": "Value sent for {level}",
+    "ep.meta.offNothing": "nothing sent",
+    "ep.meta.window": "Context window (tokens)",
+    "ep.meta.maxTokens": "Longest answer (tokens)",
+    "ep.meta.free": "Free", // SHORT
+    "ep.meta.freeHint": "No price estimate (models.dev) for this model",
+    "ep.meta.priceIn": "Input $/M",
+    "ep.meta.priceOut": "Output $/M",
+    "ep.meta.priceCacheRead": "Cache read $/M",
+    "ep.meta.priceCacheWrite": "Cache write $/M",
+    "ep.meta.priceHint": "Dollars per million tokens; empty: estimated from models.dev when it knows the model",
+    "ep.meta.lowMaxTokens": "answers at most {max} tokens: a session summary is cut there too (below {min})",
+    "ep.meta.field.contextWindow": "context window",
+    "ep.meta.field.maxTokens": "longest answer",
+    "ep.meta.field.images": "image setting",
+    "ep.meta.field.thinking": "thinking levels",
+    "ep.meta.field.price": "price",
     "ep.saved": "{name} saved",
     "ep.shortKey": "the key is shorter than {min} characters, so it is not masked in output and logs",
     "ep.removeTitle": "Remove {name}",

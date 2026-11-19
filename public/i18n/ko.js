@@ -996,6 +996,33 @@
     "ep.key.missing": "키 필요 — 편집에서 다시 입력",
     "ep.modelsN": "{count, plural, other {모델 #개}}",
     "ep.ctx": "컨텍스트 {k}",
+    // a model's meta (Stage 5.0f, D264): what it can do and costs, under its row
+    "ep.meta.more": "더 보기", // SHORT
+    "ep.meta.sumNone": "설정 없음",
+    "ep.meta.sumImages": "이미지", // SHORT
+    "ep.meta.sumThinking": "{count, plural, other {thinking #단계}}",
+    "ep.meta.sumFree": "무료", // SHORT
+    "ep.meta.images": "이미지 입력",
+    "ep.meta.imagesHint": "메시지나 read의 이미지도 이 엔드포인트로 보내요",
+    "ep.meta.thinking": "Thinking",
+    "ep.meta.thinkingHint": "켠 단계마다 그 값을 reasoning_effort로 보내요",
+    "ep.meta.value": "{level}에 보낼 값",
+    "ep.meta.offNothing": "보내지 않음",
+    "ep.meta.window": "컨텍스트 창(토큰)",
+    "ep.meta.maxTokens": "최대 출력(토큰)",
+    "ep.meta.free": "무료", // SHORT
+    "ep.meta.freeHint": "이 모델은 가격을 추정하지 않아요(models.dev)",
+    "ep.meta.priceIn": "입력 $/M",
+    "ep.meta.priceOut": "출력 $/M",
+    "ep.meta.priceCacheRead": "캐시 읽기 $/M",
+    "ep.meta.priceCacheWrite": "캐시 쓰기 $/M",
+    "ep.meta.priceHint": "100만 토큰당 달러; 비우면 models.dev가 아는 모델은 추정해요",
+    "ep.meta.lowMaxTokens": "최대 {max}토큰만 답해요: 세션 요약도 거기서 잘려요({min} 미만)",
+    "ep.meta.field.contextWindow": "컨텍스트 창",
+    "ep.meta.field.maxTokens": "최대 출력",
+    "ep.meta.field.images": "이미지 설정",
+    "ep.meta.field.thinking": "thinking 단계",
+    "ep.meta.field.price": "가격",
     "ep.saved": "{name} 저장됨",
     "ep.shortKey": "키가 {min}자보다 짧아 출력과 로그에서 가려지지 않아요",
     "ep.removeTitle": "{name} 삭제",

@@ -53,6 +53,28 @@ describe("lib.d/endpoints.js", () => {
   });
 });
 
+describe("a model's meta in the form (Stage 5.0f, D264)", () => {
+  test("the draft from the server's model, thinking on picks off..high, what a save sends (cleared fields null), the line", () => {
+    const d = UI.endpointMetaDraft({ id: "m", contextWindow: 32768, maxTokens: 8192, images: true, thinking: [{ level: "low", value: "lo" }], price: { input: 0.5, output: 1.5 } });
+    expect([d.images, d.thinking, d.tiers.low, d.tiers.high, d.window, d.maxTokens, d.free, d.price]).toEqual([true, true, { on: true, value: "lo" }, { on: false, value: "high" }, "32768", "8192", false, { input: "0.5", output: "1.5", cacheRead: "", cacheWrite: "" }]);
+    expect(UI.endpointMetaOf(d)).toEqual({ contextWindow: 32768, maxTokens: 8192, images: true, thinking: [{ level: "low", value: "lo" }], price: { input: 0.5, output: 1.5 } });
+    withLocale("en", () => expect(UI.endpointMetaSummary(d)).toBe("images · thinking 1 level · 33K / 8K · $0.5/$1.5"));
+    UI.endpointThinkingOn(d);
+    expect(UI.endpointMetaOf(d).thinking).toEqual([{ level: "off", value: "" }, { level: "minimal", value: "minimal" }, { level: "low", value: "low" }, { level: "medium", value: "medium" }, { level: "high", value: "high" }]);
+    // cleared: null (the server takes it away); free wins over the price boxes
+    const e = UI.endpointMetaDraft({ id: "m" });
+    e.free = true;
+    e.price.input = "3";
+    expect(UI.endpointMetaOf(e)).toEqual({ contextWindow: null, maxTokens: null, images: false, thinking: null, price: "free" });
+    withLocale("en", () => expect(UI.endpointMetaSummary(UI.endpointMetaDraft({ id: "m" }))).toBe(""));
+    // a save's models: a model with a draft goes with its meta, one without as before
+    const metas = new Map([["a", UI.endpointMetaDraft({ id: "a", images: true })]]);
+    expect(UI.endpointModels([{ id: "a" }, { id: "b", contextWindow: 4096 }], new Set(["a", "b"]), "c", metas)).toEqual([
+      { id: "a", contextWindow: null, maxTokens: null, images: true, thinking: null, price: null }, { id: "b", contextWindow: 4096 }, { id: "c" },
+    ]);
+  });
+});
+
 describe("app.d/endpoints.js", () => {
   const src = publicSource("app.d/endpoints.js");
   test("registrations: the providers tab loads the card, a language switch redraws it", () => {

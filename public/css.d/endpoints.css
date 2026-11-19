@@ -8,3 +8,16 @@
 .ep-models{ display:flex; flex-direction:column; gap:var(--s-1); max-height:320px; overflow:auto; }
 .ep-models:empty{ display:none; }
 .ep-find, .ep-add{ align-self:flex-start; }
+/* (Stage 5.0f, D264) a model's meta under its row: folded to one line, open as checks, level rows and number boxes */
+.ep-models{ max-height:60vh; }
+.ep-model{ display:flex; flex-direction:column; gap:2px; }
+.ep-meta{ margin-left:28px; font-size:12.5px; color:var(--fg-muted); }
+.ep-meta-sum{ display:flex; gap:var(--s-2); align-items:baseline; cursor:pointer; list-style:none; }
+.ep-meta-sum::-webkit-details-marker{ display:none; }
+.ep-meta-more{ text-decoration:underline; }
+.ep-meta-line{ overflow-wrap:anywhere; }
+.ep-meta-body{ display:flex; flex-direction:column; gap:var(--s-2); padding:var(--s-2) 0; }
+.ep-meta-levels{ display:flex; flex-direction:column; gap:var(--s-1); }
+.ep-meta-level{ display:grid; grid-template-columns:120px minmax(0, 1fr); align-items:center; gap:var(--s-2); }
+.ep-meta-grid{ display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:var(--s-2); }
+@media (max-width: 480px){ .ep-meta{ margin-left:0; } .ep-meta-grid{ grid-template-columns:minmax(0, 1fr); } .ep-meta-level{ grid-template-columns:minmax(0, 1fr); } }

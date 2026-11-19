@@ -275,7 +275,14 @@ SGLang, a hosted proxy, …): a name, the base URL (the address before `/chat/co
 hand. Each endpoint becomes a provider `ep-<name>` whose models appear in every model menu (text only, 128K context
 unless the list names one; what each model can do and costs: below). The key is kept in `data/endpoint-keys.json` (600) with the address it was saved for and is
 never shown again; `models.json` (yours or Pi's) is not touched. A local, LAN or tailnet address is asked about first.
-At most 20 endpoints of 500 models each.
+At most 20 endpoints of 500 models each. Under each model **더 보기** (More) says what it can do and costs, and its
+folded line says it in short ("이미지 · thinking 5단계 · 33K / 8K · $0.5/$1.5"): **이미지 입력** (images in a message or
+`read` go to it), **Thinking** (each of off, minimal, low, medium, high, xhigh, max on or off, with the value sent as
+`reasoning_effort`; turning it on picks off to high, each sending its own name, off sending nothing: the model menus then
+offer those levels), the **context window** and **longest answer** (an answer limit under 8192 tokens is warned about:
+the session's summary is cut there too), and the **price** in $ per million tokens (input, output, cache read, cache
+write) or **무료** (Free: no models.dev estimate, so Spend and the limits count it $0). Left empty, a field is as before
+(128K, 16K, text only, no thinking, models.dev's estimate when it knows the model).
 
 ### Signing in when piayn runs on another machine
 

@@ -5,7 +5,10 @@
 // the models found as checkboxes and ids typed by hand. A local, LAN or tailnet address is asked about first
 // (ep_confirm_local -> a confirmation, then the same request with allowLocal). The typed key stays in the form's input
 // and the draft only until the save answers; it is never shown again (the server answers key: "set").
-const { endpointBody, endpointDiscoverBody, endpointStatus, endpointWindow, ENDPOINT_MAX_MODELS } = window.PiaynLib;
+// (Stage 5.0f, D264) Under each model found, a folded "More" says what it can do and costs: images, thinking (each
+// level on or off and the value it sends), its context window and longest answer, its price or Free; its line says it
+// in short ("images · thinking 5 · 32K / 8K · $0.5/$1.5"). Only the app's own controls (uiCheck, uiInput).
+const { endpointBody, endpointDiscoverBody, endpointStatus, endpointWindow, ENDPOINT_MAX_MODELS, ENDPOINT_LEVELS, endpointMetaDraft, endpointThinkingOn, endpointMetaSummary } = window.PiaynLib;
 let epRows = null, epDraft = null, epBusy = false, epMsg = null, epLoading = null;
 
 /** The card, made once right under the CLIProxyAPI card. */
@@ -40,7 +43,8 @@ function epPaintMsg() {
   m.className = `pv-meta ep-msg ${epMsg ? epMsg.kind : ""}`.trim();
   if (m.textContent !== txt) m.textContent = txt;
 }
-const epErr = (err) => window.PiaynLib.requestErrorText(err.code, err.message, err.params);
+// (Stage 5.0f) ep_bad_model_meta names the field in the page's language
+const epErr = (err) => window.PiaynLib.requestErrorText(err.code, err.message, err.code === "ep_bad_model_meta" && err.params ? { ...err.params, field: t(`ep.meta.field.${["contextWindow", "maxTokens", "images", "thinking", "price"].includes(err.params.field) ? err.params.field : "contextWindow"}`) } : err.params);
 
 function epRender() {
   const card = epCard();
@@ -84,8 +88,8 @@ function epRow(r) {
 /** The form: a new endpoint (r null) or an edit of r (its models picked, its key kept unless one is typed). */
 function epOpen(r) {
   epDraft = r
-    ? { id: r.id, name: r.name, baseUrl: r.baseUrl, apiKey: "", noKey: r.key === "none", keyState: r.key, found: r.models.map((m) => ({ ...m })), picked: new Set(r.models.map((m) => m.id)), typed: "", allowLocal: false }
-    : { id: null, name: "", baseUrl: "", apiKey: "", noKey: false, keyState: null, found: [], picked: new Set(), typed: "", allowLocal: false };
+    ? { id: r.id, name: r.name, baseUrl: r.baseUrl, apiKey: "", noKey: r.key === "none", keyState: r.key, found: r.models.map((m) => ({ ...m })), picked: new Set(r.models.map((m) => m.id)), typed: "", allowLocal: false, metas: new Map(r.models.map((m) => [m.id, endpointMetaDraft(m)])), metaOpen: new Set() }
+    : { id: null, name: "", baseUrl: "", apiKey: "", noKey: false, keyState: null, found: [], picked: new Set(), typed: "", allowLocal: false, metas: new Map(), metaOpen: new Set() };
   epSetMsg(null);
   epRender();
   const n = $("ep-card").querySelector('[data-ui-key="ep-name"] input, input[data-ui-key="ep-name"]');
@@ -97,6 +101,53 @@ function epField(labelKey, control, hintKey) {
   f.append(el("span", "field-label", t(labelKey)), control);
   if (hintKey) f.append(el("span", "field-hint", t(hintKey)));
   return f;
+}
+/** A model's meta under its row (Stage 5.0f): folded, its line saying it in short; open, the controls. */
+function epMeta(d, m) {
+  if (!d.metas.has(m.id)) d.metas.set(m.id, endpointMetaDraft(m));
+  const x = d.metas.get(m.id), k = (s) => `ep-meta:${m.id}:${s}`;
+  const box = el("details", "ep-meta");
+  box.open = d.metaOpen.has(m.id);
+  // (its controls are made only while it is open: the form stays small with hundreds of models)
+  box.addEventListener("toggle", () => { const was = d.metaOpen.has(m.id); if (box.open) d.metaOpen.add(m.id); else d.metaOpen.delete(m.id); if (was !== box.open) epRender(); });
+  const sum = el("summary", "ep-meta-sum");
+  const line = el("span", "ep-meta-line");
+  const paintLine = () => { line.textContent = endpointMetaSummary(x) || t("ep.meta.sumNone"); };
+  paintLine();
+  sum.append(el("span", "ep-meta-more", t("ep.meta.more")), line);
+  sum.dataset.uiKey = k("sum");
+  box.append(sum);
+  if (!box.open) return box;
+  const body = el("div", "ep-meta-body");
+  const redraw = () => epRender();
+  body.append(uiCheck(k("images"), t("ep.meta.images"), t("ep.meta.imagesHint"), x.images, (on) => { x.images = on; paintLine(); }, epBusy));
+  body.append(uiCheck(k("thinking"), t("ep.meta.thinking"), t("ep.meta.thinkingHint"), x.thinking, (on) => { if (on) endpointThinkingOn(x); else x.thinking = false; redraw(); }, epBusy));
+  if (x.thinking) {
+    const levels = el("div", "ep-meta-levels");
+    levels.setAttribute("role", "group");
+    levels.setAttribute("aria-label", t("ep.meta.thinking"));
+    for (const l of ENDPOINT_LEVELS) {
+      const tier = x.tiers[l];
+      const lrow = el("div", "ep-meta-level");
+      lrow.append(uiCheck(k(`lv:${l}`), l, "", tier.on, (on) => { tier.on = on; redraw(); }, epBusy));
+      if (tier.on) lrow.append(uiInput({ key: k(`lvv:${l}`), value: tier.value, oninput: (v) => { tier.value = v; }, placeholder: l === "off" ? t("ep.meta.offNothing") : l, label: t("ep.meta.value", { level: l }), mono: true, disabled: epBusy }));
+      levels.append(lrow);
+    }
+    body.append(levels);
+  }
+  const nums = el("div", "ep-meta-grid");
+  const num = (key, label, field, ph) => epField(label, uiInput({ key: k(key), value: x[field], oninput: (v) => { x[field] = v; paintLine(); }, placeholder: ph, label: t(label), mono: true, disabled: epBusy }));
+  nums.append(num("window", "ep.meta.window", "window", "128000"), num("max", "ep.meta.maxTokens", "maxTokens", "16000"));
+  body.append(nums);
+  body.append(uiCheck(k("free"), t("ep.meta.free"), t("ep.meta.freeHint"), x.free, (on) => { x.free = on; redraw(); }, epBusy));
+  if (!x.free) {
+    const prices = el("div", "ep-meta-grid ep-meta-prices");
+    const price = (f, label) => epField(label, uiInput({ key: k(`p:${f}`), value: x.price[f], oninput: (v) => { x.price[f] = v; paintLine(); }, placeholder: "0", label: t(label), mono: true, disabled: epBusy }));
+    prices.append(price("input", "ep.meta.priceIn"), price("output", "ep.meta.priceOut"), price("cacheRead", "ep.meta.priceCacheRead"), price("cacheWrite", "ep.meta.priceCacheWrite"));
+    body.append(prices, el("span", "field-hint", t("ep.meta.priceHint")));
+  }
+  box.append(body);
+  return box;
 }
 function epEditor() {
   const d = epDraft;
@@ -121,7 +172,11 @@ function epEditor() {
   models.setAttribute("aria-label", t("ep.models"));
   if (d.found.length) {
     models.append(el("span", "field-label", t("ep.models")));
-    for (const m of d.found.slice(0, ENDPOINT_MAX_MODELS)) models.append(uiCheck(`ep-m:${m.id}`, m.id, endpointWindow(m.contextWindow), d.picked.has(m.id), (on) => { if (on) d.picked.add(m.id); else d.picked.delete(m.id); }, epBusy));
+    for (const m of d.found.slice(0, ENDPOINT_MAX_MODELS)) {
+      const row = el("div", "ep-model");
+      row.append(uiCheck(`ep-m:${m.id}`, m.id, endpointWindow(m.contextWindow), d.picked.has(m.id), (on) => { if (on) d.picked.add(m.id); else d.picked.delete(m.id); }, epBusy), epMeta(d, m));
+      models.append(row);
+    }
   }
   box.append(models);
   box.append(epField("ep.typed", uiInput({ key: "ep-typed", value: d.typed, oninput: changed("typed"), placeholder: t("ep.typedPh"), label: t("ep.typed"), mono: true, disabled: epBusy }), "ep.typedHint"));
@@ -199,6 +254,8 @@ async function epFind() {
     if (r && epDraft === d) {
       const had = new Set(d.found.map((m) => m.id));
       d.found = Array.isArray(r.models) ? r.models : [];
+      // (Stage 5.0f) a model found again keeps its meta draft; a new one starts from what the list says (its window)
+      for (const m of d.found) if (!d.metas.has(m.id)) d.metas.set(m.id, endpointMetaDraft(m));
       // a first list picks everything; a list found again keeps the choice and picks what is new
       for (const m of d.found) if (!had.size || !had.has(m.id)) d.picked.add(m.id);
       epSetMsg(() => (d.found.length ? t("ep.found", { count: d.found.length }) : t("ep.foundNone")), d.found.length ? "ok" : "warn");
@@ -219,7 +276,8 @@ async function epSave() {
       const name = r.endpoint.name;
       d.apiKey = ""; // the key is gone from the page once the server has it
       epDraft = null;
-      const warn = r.warningCode === "short_key" ? ` · ${t("ep.shortKey", { min: r.warningParams && r.warningParams.min })}` : "";
+      const wp = r.warningParams || {};
+      const warn = r.warningCode === "short_key" ? ` · ${t("ep.shortKey", { min: wp.min })}` : r.warningCode === "low_max_tokens" ? ` · ${t("ep.meta.lowMaxTokens", { max: wp.max, min: wp.min })}` : "";
       epSetMsg(() => t("ep.saved", { name }) + warn, warn ? "warn" : "ok");
       await epLoad();
       afterProviderChange();
