@@ -274,7 +274,7 @@ function el(tag, cls, text) { const n = document.createElement(tag); if (cls) n.
 const icon = (name, cls) => window.PiaynLib.icon(document, name, cls); // Lucide icon from the inline sprite
 const { prepareFiles, mentionAt, insertMention, suggestFiles, markedText } = window.PiaynLib;
 const { COMMANDS, parseCommand, commandQuery, suggestCommands, commandText, serverCommands, commandTyped, commandOfItem, matchModels, thinkingFor, thinkingArgQuery, thinkingOptions, reasoningModels } = window.PiaynLib;
-const { planToggle, planProposed, latestAnswerAt, restartedServer, goalChip, scheduleWhen, scheduleCount } = window.PiaynLib;
+const { planToggle, planProposed, latestAnswerAt, restartedServer, goalChip, scheduleWhen, scheduleCount } = window.PiaynLib; // (scheduleCount: app.d/schedules.js, Stage 5.0m)
 
 // ---- form controls (user rule 2026-10-22: no native select, no native-looking checkbox, no plain input): a radio
 // segment, a checkbox and a text input in the app's look, shared by the settings fragments (first Settings > MCP, Stage
@@ -3684,11 +3684,6 @@ App.command("until", async (arg, sid) => {
   if (!String(arg ?? "").trim()) { editGoal(sid); return; }
   await postGoal(sid, { command: arg });
 });
-// /schedule <when> <message>: set one up; /schedule alone opens the session's list of scheduled messages
-App.command("schedule", async (arg, sid) => {
-  if (!String(arg ?? "").trim()) { editSchedules(sid); return; }
-  await postSchedule(sid, arg);
-});
 App.command("export", (arg, sid) => exportSession(knownSessions().find((s) => s.id === sid) || { id: sid, title: rawTitleFromState(lastState) || "" }));
 // the popup lists them all, with what they do (without a session too: those needing one are marked off)
 App.command("help", () => { cmdClosedFor = null; cmdAll = !current; fillCommand({ name: "" }); });
@@ -7032,97 +7027,7 @@ App.on("sessionMenu", (menu) => menu.item({ act: "goal", icon: "target", label: 
 const GOAL_MAX = 2000; // goals.ts MAX_GOAL_COMMAND
 $("goal-chip").onclick = () => { if (current) editGoal(current); };
 
-// ---- scheduled messages (Stage 2.5k; POST /api/sessions/:id/schedules {when, zone}, DELETE /schedules/<id>,
-// src/schedules.ts). The state's schedules [{id, text, next, every?, zone, createdAt, runs}] (absent: none) come with
-// /state and the SSE state. At its time the server sends the message as the session's next one (queued while it works);
-// the transcript marks it (item.scheduled). The header's #sched-chip shows how many wait and opens their list (#ctx-dialog
-// with a list: each with Cancel, and a field for a new one: "<when> <message>"), as do the session ⋯ menu and
-// /schedule [when message]. Times are read in the browser's time zone (sent as zone).
-const SCHED_MAX = 4100; // schedules.ts MAX_SCHEDULE_TEXT, plus the time in front
-const browserZone = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || undefined; } catch { return undefined; } };
-/** The schedule chip for the open session's state; an open list of this session follows the state. */
-function syncSchedules(state) {
-  const n = current ? scheduleCount(state) : 0, chip = $("sched-chip");
-  chip.hidden = !n;
-  if (n) {
-    const txt = t("sched.chip", { count: n });
-    if ($("sched-chip-text").textContent !== txt) $("sched-chip-text").textContent = txt;
-    chip.title = t("sched.chipTitle", { count: n });
-    chip.setAttribute("aria-label", chip.title);
-  }
-  if (cx && cx.o.schedulesOf === current) { cx.o.items = (state && state.schedules) || []; renderCtxDialog(); }
-}
-App.on("state", syncSchedules, 150);
-App.on("sessionOpen", () => { $("sched-chip").hidden = true; }, 190);
-App.on("sessionClose", () => { $("sched-chip").hidden = true; }, 150);
-/** One row of the list: when (and how it repeats), the message, Cancel. */
-function scheduleRow(sid, s) {
-  const li = el("li");
-  const w = scheduleWhen(s, I18N.locale());
-  const body = el("div", "sched-body");
-  body.append(el("div", "sched-when", w.repeat ? t("sched.whenRepeat", { repeat: t(w.repeat.key, w.repeat.params), next: w.next }) : t("sched.whenOnce", { next: w.next })));
-  // (Stage 4.9m, D257) a repeat that skipped turns while its last message waited: how many, and the last one
-  if (w.skipped) { const k = el("div", "sched-when sched-skipped", t("sched.skipped", w.skipped)); k.title = t("sched.skippedWhy"); body.append(k); }
-  body.append(el("div", "sched-text", s.text));
-  const x = el("button", "btn btn-outline btn-sm sched-cancel", t("sched.cancel"));
-  x.type = "button";
-  x.setAttribute("aria-label", t("sched.cancelOne", { text: s.text.slice(0, 80) }));
-  x.onclick = async () => {
-    if (x.disabled) return;
-    x.disabled = true;
-    try {
-      const r = await api(`/api/sessions/${sid}/schedules/${encodeURIComponent(s.id)}`, { method: "DELETE" });
-      takeSchedules(sid, r.schedules);
-      notice(() => t("sched.cancelled"), "info");
-      if (cx) { cx.msg = null; $("cx-msg").textContent = ""; $("cx-text").focus(); }
-    } catch (err) { x.disabled = false; if (cx) { cx.msg = cxFailed(err); $("cx-msg").textContent = cx.msg(); } }
-  };
-  li.append(body, x);
-  return li;
-}
-/** A route's answer {schedules?}: the open session's state and an open list take it until the stream's state brings it. */
-function takeSchedules(sid, list) {
-  const items = Array.isArray(list) ? list : [];
-  if (sid === current && lastState) { lastState = { ...lastState }; if (items.length) lastState.schedules = items; else delete lastState.schedules; syncSchedules(lastState); }
-  else if (cx && cx.o.schedulesOf === sid) { cx.o.items = items; renderCtxDialog(); }
-}
-/** Set up `text` ("<when> <message>") in session `sid`; a notice says when it goes out. Throws the request's error. */
-async function postSchedule(sid, text) {
-  const zone = browserZone();
-  const r = await api(`/api/sessions/${sid}/schedules`, { method: "POST", body: JSON.stringify({ when: text, ...(zone ? { zone } : {}) }) });
-  takeSchedules(sid, r.schedules);
-  const s = r.schedule;
-  if (s) notice(() => { const w = scheduleWhen(s, I18N.locale()); return w.repeat ? t("sched.addedRepeat", { repeat: t(w.repeat.key, w.repeat.params), next: w.next }) : t("sched.added", { next: w.next }); }, "info");
-  return r;
-}
-/** The list of session `id`'s scheduled messages (the open one's from its state, another's fetched first: GET /state). */
-async function editSchedules(id) {
-  let items = [];
-  if (id === current && lastState) items = lastState.schedules || [];
-  else {
-    try { items = (await api(`/api/sessions/${id}/state`)).schedules || []; }
-    catch (err) { if (err.message !== "unauthorized" || err.code) notice(() => t("ctx.loadFailed", { error: requestErrorText(err.code, err.message, err.params) })); return; }
-  }
-  const name = sessionName(id);
-  const o = {
-    schedulesOf: id, items,
-    title: () => t("sched.title", { title: name }),
-    lead: () => [["", t("sched.lead")], ["cf-note", t("sched.help")]],
-    list: () => o.items.length ? o.items.map((s) => scheduleRow(id, s)) : [el("li", "sched-empty", t("sched.none"))],
-    listSig: () => o.items,
-    label: () => t("sched.label"),
-    placeholder: () => t("sched.placeholder"),
-    ok: () => t("sched.add"),
-    max: SCHED_MAX, text: "",
-    submit: async (text) => {
-      if (!text.trim()) return () => t("err.bad_schedule");
-      try { await postSchedule(id, text.trim()); } catch (err) { return cxFailed(err); }
-    },
-  };
-  openCtxDialog(o);
-}
-App.on("sessionMenu", (menu) => menu.item({ act: "schedules", icon: "clock", label: "menu.schedules", run: (s) => editSchedules(s.id) }), 110);
-$("sched-chip").onclick = () => { if (current) editSchedules(current); };
+// ---- scheduled messages: public/app.d/schedules.js (Stage 5.0m; Stage 2.5k's list in #ctx-dialog became its sheet)
 
 // ---- the session's context by hand (Stage 2.2d): instructions, compact, a new context (POST /api/sessions/:id/
 // instructions | compact | reset). Opened from the session ⋯ menu, the usage meter's context panel (app.d/context-panel.js,

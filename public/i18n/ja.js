@@ -2520,6 +2520,7 @@
     "rn.once": "1 回",
     "rn.schedMore": "ほかに予約 {count} 件",
     "rn.skipped": "スキップ {count}", // SHORT
+    "rn.paused": "一時停止中", // SHORT
 
     // ---- schedules
     // scheduled messages (Stage 2.5k): POST /api/sessions/:id/schedules, #sched-chip, /schedule, the list in #ctx-dialog
@@ -2536,8 +2537,6 @@
     "sched.label": "新規: 時刻、続けてメッセージ",
     "sched.placeholder": "in 30m check the build",
     "sched.add": "予約", // SHORT
-    "sched.cancel": "削除", // SHORT
-    "sched.cancelOne": "予約メッセージを取り消す: {text}",
     "sched.cancelled": "予約メッセージを取り消しました",
     "sched.added": "{next} に予約しました",
     "sched.addedRepeat": "{repeat} で予約しました。初回は {next}",
@@ -2557,6 +2556,54 @@
     "sched.windowDays": "{days} {from}〜{to}",
     "sched.skipped": "{count} 回スキップ · 最後 {at}",
     "sched.skippedWhy": "前のメッセージがまだキューで待っている間は、その回を送らずにスキップします。",
+    "sched.new": "新規", // SHORT
+    "sched.close": "閉じる",
+    "sched.launcher": "予約メッセージ",
+    "sched.editOne": "予約メッセージを編集: {text}",
+    "sched.paused": "一時停止中", // SHORT
+    "sched.pause": "一時停止", // SHORT
+    "sched.resume": "再開", // SHORT
+    "sched.resumeSendsNow": "時刻を過ぎているため、再開するとすぐに送ります。",
+    "sched.pausedNote": "予約メッセージを一時停止しました",
+    "sched.resumedNote": "予約メッセージを再開しました",
+    "sched.resumedNow": "再開しました。時刻を過ぎていたのですぐに送ります",
+    "sched.saved": "予約メッセージを保存しました",
+    "sched.created": "予約メッセージを作成しました",
+    "sched.ed.text": "メッセージ",
+    "sched.ed.textPlaceholder": "その時刻にエージェントが受け取るメッセージ",
+    "sched.ed.when": "いつ", // SHORT
+    "sched.ed.kind.once": "1回", // SHORT
+    "sched.ed.kind.days": "曜日ごと", // SHORT
+    "sched.ed.kind.every": "間隔ごと", // SHORT
+    "sched.ed.dayList": "曜日",
+    "sched.ed.date": "日付",
+    "sched.ed.time": "時刻",
+    "sched.ed.in30m": "30分後", // SHORT
+    "sched.ed.in2h": "2時間後", // SHORT
+    "sched.ed.tomorrow9": "明日 9:00", // SHORT
+    "sched.ed.every": "毎", // SHORT
+    "sched.ed.amount": "数",
+    "sched.ed.unit": "単位",
+    "sched.ed.unit.minutes": "分", // SHORT
+    "sched.ed.unit.hours": "時間", // SHORT
+    "sched.ed.unit.days": "日", // SHORT
+    "sched.ed.between": "この時間帯のみ",
+    "sched.ed.betweenHint": "選んだ曜日のこの時間帯にだけ送ります。",
+    "sched.ed.from": "開始",
+    "sched.ed.to": "終了",
+    "sched.ed.preview": "次回: {times}",
+    "sched.ed.previewNone": "送信されません。これからの時刻を選んでください。",
+    "sched.ed.badTime": "日付と時刻を選んでください。",
+    "sched.ed.noDays": "曜日を1つ以上選んでください。",
+    "sched.ed.badAmount": "間隔を整数で入力してください。",
+    "sched.ed.badWindow": "開始と異なる終了時刻が必要です。",
+    "sched.ed.gone": "この予約メッセージはもうありません (送信済みか取り消し済み)。",
+    "sched.ed.changed": "その間に別の場所で変更されました。キャンセルして開き直してください。",
+    "sched.ed.pausedNote": "一時停止中: 再開するまで送りません。",
+    "sched.ed.save": "保存", // SHORT
+    "sched.ed.cancel": "キャンセル", // SHORT
+    "sched.ed.delete": "削除", // SHORT
+    "sched.ed.deleteSure": "削除しますか?", // SHORT
     "err.bad_schedule": "時刻、続けてメッセージを書いてください: in 30m check the build",
     "err.bad_zone": "ブラウザのタイムゾーンをサーバーが認識できません",
     "err.bad_when": "時刻を先に書いてください: in 30m, 7:00, tomorrow 9:00, fri 17:30, every 2h, every weekday 8:00",

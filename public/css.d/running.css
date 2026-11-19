@@ -90,6 +90,7 @@
 .rn-when{ font:500 12px/1.4 var(--font-mono); white-space:nowrap; }
 .rn-rep{ color:var(--fg-muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; line-height:1.4; }
 .rn-skip{ color:var(--warning); white-space:nowrap; line-height:1.4; } /* Stage 4.9m: turns a repeat skipped */
+.rn-paused{ color:var(--warning); white-space:nowrap; line-height:1.4; } /* Stage 5.0l: paused by a person */
 .rn-text{ grid-column:1 / -1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .rn-sched-more{ font-size:12px; color:var(--fg-muted); }
 

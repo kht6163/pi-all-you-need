@@ -1,10 +1,12 @@
 // Scheduled messages in the UI (Stage 2.5k): lib.js scheduleWhen / scheduleCount, /schedule in the command registry,
 // the sched.* / err.* / note.schedule_* texts in every language, and source checks of index.html / app.js / app.css
-// (#sched-chip, the session ⋯ menu entry, the list in #ctx-dialog, the mark on a scheduled message). Browser-less.
+// (#sched-chip, the session ⋯ menu entry, the mark on a scheduled message), and (Stage 5.0m) the sheet and its card editor
+// (app.d / lib.d / css.d schedules). Browser-less.
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
-import { appSource, cssSource, fnBody, hookFns, htmlSource, loadLib, menuEntries, menuEntry, withLocale } from "./helpers/source.ts";
+import { readFileSync } from "node:fs";
+import { appSource, cssSource, fnBody, hookFns, htmlSource, loadLib, menuEntries, menuEntry, overlayRegs, withLocale } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -82,31 +84,93 @@ describe("scheduled messages in the page", () => {
   const app = appSource();
   const css = cssSource();
 
-  test("index.html: the header chip, the menu entry after the goal, the list in #ctx-dialog", () => {
+  test("index.html: the header chip; the menu entry after the goal; the CSS in css.d/schedules.css", () => {
     expect(html).toContain('<button id="sched-chip" class="pill sched-chip" type="button" aria-haspopup="dialog" hidden>');
     // the session menu's entry, after the goal's (Stage 3.0o: an App.on("sessionMenu", ...) line, built when the menu opens)
     const acts = menuEntries(app, "sessionMenu").map((e) => e.act);
     expect(acts.indexOf("schedules")).toBeGreaterThan(acts.indexOf("goal"));
-    const dlg = html.slice(html.indexOf('<div id="ctx-dialog"'), html.indexOf("</form>", html.indexOf('<div id="ctx-dialog"')));
-    expect(dlg).toContain('<ul id="cx-list" class="cx-list" hidden></ul>');
-    expect(css).toContain(".cx-list[hidden]{ display:none; }");
+    const own = readFileSync(join(ROOT, "public/css.d/schedules.css"), "utf8");
+    for (const rule of [".sched-chip{", ".sched-mark{", ".sch-pnl{", ".sch-editing{", "@media (max-width: 599px){\n  .sch-board{ place-items:end stretch;"]) expect([rule, own.includes(rule)]).toEqual([rule, true]);
     expect(css).toContain(".sched-mark{");
+    // (Stage 5.0l) Running now says paused
+    expect(css).toContain(".rn-paused{");
   });
 
-  test("app.js: the menu, the chip and /schedule open the list; it posts the browser's zone; Cancel deletes", () => {
+  test("app.d/schedules.js (Stage 5.0m): the menu, the chip, the launcher and /schedule open the sheet; quick add posts the browser's zone; the card editor", () => {
     expect(menuEntry(app, "sessionMenu", "schedules")).toBe('(menu) => menu.item({ act: "schedules", icon: "clock", label: "menu.schedules", run: (s) => editSchedules(s.id) })');
     expect(app).toContain('$("sched-chip").onclick = () => { if (current) editSchedules(current); };');
     expect(app).toContain("if (!String(arg ?? \"\").trim()) { editSchedules(sid); return; }");
+    expect(fnBody(app, "editSchedules")).toContain("openSchedules(String(id))");
     expect(fnBody(app, "postSchedule")).toContain("JSON.stringify({ when: text, ...(zone ? { zone } : {}) })");
-    expect(fnBody(app, "scheduleRow")).toContain('{ method: "DELETE" }');
-    expect(fnBody(app, "scheduleRow")).toContain('t("sched.skipped", w.skipped)'); // (Stage 4.9m)
     expect(hookFns(app, "state")).toContain("syncSchedules");
-    // the list follows the stream's state while open; a language switch re-renders it (signature includes the locale)
-    expect(fnBody(app, "syncSchedules")).toContain("cx.o.schedulesOf === current");
-    expect(fnBody(app, "renderCtxDialog")).toContain("I18N.locale()");
+    expect(hookFns(app, "launcher").some((f) => f.includes("editSchedules(current)"))).toBe(true);
+    expect(fnBody(app, "syncSchedules")).toContain("sch.sid === current");
+    // the sheet is an overlay: Back closes it, a login / another route / another overlay closes it
+    expect(overlayRegs(app).find((r) => r.name === "schedules")).toBeDefined();
+    expect(fnBody(app, "openSchedules")).toContain('backStack.open("schedules"');
+    expect(fnBody(app, "closeSchedules")).toContain('backStack.close("schedules")');
+    // a card: when, skipped, Paused, Pause / Resume; a paused one-time message past its time says Resume sends it now
+    const card = fnBody(app, "schCard");
+    for (const k of ['t("sched.skipped", w.skipped)', 't("sched.paused")', '"sched.resume" : "sched.pause"', 't("sched.resumeSendsNow")']) expect([k, card.includes(k)]).toEqual([k, true]);
+    expect(fnBody(app, "schPause")).toContain("JSON.stringify({ paused })");
+    // the editor: a 6-row message, When as aria-pressed buttons, the preview; Save sends the time (and the zone) only
+    // when it changed, the revision it was opened from; the draft is not rebuilt by a state push (schRender keeps its node)
+    const fill = fnBody(app, "schEditorFill");
+    for (const k of ["ta.rows = 6;", "sched.ed.kind.${k}", "schDays(", 'uiCheck("sch-win"', "sch-q:${q}"]) expect([k, fill.includes(k)]).toEqual([k, true]);
+    expect(fnBody(app, "schToggle")).toContain('b.setAttribute("aria-pressed", String(!!pressed));');
+    const save = fnBody(app, "schSave");
+    for (const k of ["schedTimeKey(d) !== e.key0", "revision: Number(e.base.revision) || 0", '{ method: "PUT", body: JSON.stringify(body) }', "zone ? { zone } : {}"]) expect([k, save.includes(k)]).toEqual([k, true]);
+    expect(fnBody(app, "schRender")).toContain("e.id === String(s.id)) { out.push(e.node); continue; }");
+    expect(fnBody(app, "schEditorSync")).toContain('e.state === "changed" ? t("sched.ed.changed")');
+    expect(fnBody(app, "schDelete")).toContain("if (!e.del) { e.del = true;");
     // a scheduled message's bubble has the mark
     expect(fnBody(app, "fillUser")).toContain('if (item.scheduled) { const mk = el("div", "sched-mark");');
     // the chip is hidden when a session is left or another opened
     expect(app.match(/\$\("sched-chip"\)\.hidden = true;/g)?.length).toBe(2);
+  });
+});
+
+describe("lib.d/schedules.js (Stage 5.0m): the editor's draft and its time", () => {
+  // Sunday, October 4, 2026, 10:17 on this machine's clock
+  const now = new Date(2026, 9, 4, 10, 17).getTime();
+  const local = (y: number, m: number, d: number, h: number, mi: number) => new Date(y, m - 1, d, h, mi).getTime();
+  test("schedDraft: a new one (once, the next whole hour) and each kind from a schedule", () => {
+    expect(UI.schedDraft(undefined, now)).toMatchObject({ text: "", kind: "once", date: "2026-10-04", time: "11:00", days: [1, 2, 3, 4, 5], amount: 1, unit: "hours", win: false });
+    expect(UI.schedDraft({ text: "x", next: local(2026, 10, 5, 8, 30), zone: "UTC" }, now)).toMatchObject({ text: "x", kind: "once", date: "2026-10-05", time: "08:30" });
+    expect(UI.schedDraft({ text: "x", next: now, every: { at: "09:15", days: [1, 3] }, zone: "UTC" }, now)).toMatchObject({ kind: "days", time: "09:15", days: [1, 3] });
+    expect(UI.schedDraft({ text: "x", next: now, every: { at: "09:15" }, zone: "UTC" }, now).days).toEqual([0, 1, 2, 3, 4, 5, 6]);
+    expect(UI.schedDraft({ text: "x", next: now, every: { minutes: 90 } }, now)).toMatchObject({ kind: "every", amount: 90, unit: "minutes", win: false });
+    expect(UI.schedDraft({ text: "x", next: now, every: { minutes: 2880, window: undefined } }, now)).toMatchObject({ amount: 2, unit: "days" });
+    expect(UI.schedDraft({ text: "x", next: now, every: { minutes: 120, window: { from: "09:00", to: "17:00", days: [1, 2, 3, 4, 5] } } }, now)).toMatchObject({ amount: 2, unit: "hours", win: true, from: "09:00", to: "17:00", wdays: [1, 2, 3, 4, 5] });
+  });
+
+  test("schedDraftTime: the data the routes take, or an error key; schedTimeKey changes only with the time", () => {
+    const d = UI.schedDraft(undefined, now);
+    expect(UI.schedDraftTime({ ...d, date: "2026-10-05", time: "07:05" })).toEqual({ next: local(2026, 10, 5, 7, 5) });
+    expect([UI.schedDraftTime({ ...d, date: "2026-13-05" }).error, UI.schedDraftTime({ ...d, time: "25:00" }).error]).toEqual(["sched.ed.badTime", "sched.ed.badTime"]);
+    expect(UI.schedDraftTime({ ...d, kind: "days", time: "08:00", days: [5, 1, 1] })).toEqual({ every: { at: "08:00", days: [1, 5] } });
+    expect(UI.schedDraftTime({ ...d, kind: "days", time: "08:00", days: [0, 1, 2, 3, 4, 5, 6] })).toEqual({ every: { at: "08:00" } });
+    expect(UI.schedDraftTime({ ...d, kind: "days", time: "08:00", days: [] }).error).toBe("sched.ed.noDays");
+    expect(UI.schedDraftTime({ ...d, kind: "every", amount: 3, unit: "hours" })).toEqual({ every: { minutes: 180 } });
+    expect(UI.schedDraftTime({ ...d, kind: "every", amount: 30, unit: "minutes", win: true, from: "22:00", to: "02:00", wdays: [5] })).toEqual({ every: { minutes: 30, window: { from: "22:00", to: "02:00", days: [5] } } });
+    expect([UI.schedDraftTime({ ...d, kind: "every", amount: 0 }).error, UI.schedDraftTime({ ...d, kind: "every", amount: 1.5 }).error, UI.schedDraftTime({ ...d, kind: "every", amount: 1, win: true, from: "09:00", to: "09:00" }).error])
+      .toEqual(["sched.ed.badAmount", "sched.ed.badAmount", "sched.ed.badWindow"]);
+    const base = UI.schedDraft({ text: "a", next: now, every: { at: "08:00", days: [1] } }, now);
+    expect(UI.schedTimeKey({ ...base, text: "b" })).toBe(UI.schedTimeKey(base));
+    expect(UI.schedTimeKey({ ...base, days: [1, 2] })).not.toBe(UI.schedTimeKey(base));
+    expect(UI.schedTimeKey({ ...base, date: "2030-01-01" })).toBe(UI.schedTimeKey(base)); // a date does not belong to "on days"
+  });
+
+  test("schedPreview: the next times as the server would send them; a quick chip's moment; a paused schedule has no times", () => {
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    expect(UI.schedPreview({ next: now + 60_000 }, now, zone)).toEqual([now + 60_000]);
+    expect(UI.schedPreview({ next: now - 1 }, now, zone)).toEqual([]);
+    expect(UI.schedPreview({ every: { minutes: 30 } }, now, zone)).toEqual([now + 30 * 60_000, now + 60 * 60_000, now + 90 * 60_000]);
+    expect(UI.schedPreview({ every: { at: "08:00" } }, now, zone, 2)).toEqual([local(2026, 10, 5, 8, 0), local(2026, 10, 6, 8, 0)]);
+    expect(UI.schedPreview({ error: "sched.ed.badTime" }, now, zone)).toEqual([]);
+    expect([UI.schedQuick("in30m", now), UI.schedQuick("in2h", now), UI.schedQuick("tomorrow9", now)]).toEqual([now + 30 * 60_000, now + 120 * 60_000, local(2026, 10, 5, 9, 0)]);
+    expect(UI.schedQuickParts("tomorrow9", now)).toEqual({ date: "2026-10-05", time: "09:00" });
+    expect(UI.runningTimes({ next: now + 60_000, paused: now }, now, now + 3_600_000, 3)).toEqual({ times: [], more: false });
+    expect(UI.runningView({ sessions: [{ id: "1" }], schedules: [{ sid: "1", id: "2", next: 5, paused: 9 }] }).schedules[0].paused).toBe(9);
   });
 });

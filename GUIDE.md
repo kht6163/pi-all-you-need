@@ -959,8 +959,18 @@ header's clock chip set up a message that goes to the session later or on repeat
 in the browser's time zone, repeats at most every 10 minutes, a year ahead at most, 50 per session). At its time it is
 sent as the session's next message (queued as a follow-up while the agent works), marked "Scheduled", also with no
 browser open; each is a durable task, so a server restart keeps it, and one whose time passed while the server was
-down goes out at once (never twice). The list shows when each goes out next, with Delete. Deleting the session ends
-them; a fork starts with none. A Stop also withdraws one that is queued. A repeat whose last message still waits in
+down goes out at once (never twice). The chip, the menu entry, the launcher's "Scheduled messages" and `/schedule`
+alone open the session's schedules sheet (at the bottom, full width, on a phone): quick add in the same words at the
+top, New, and a card per schedule with when it goes out next, how many turns it skipped, a Paused badge and Pause /
+Resume. A card opens its editor in its place: the message, When (Once on a date and time with quick chips "in 30m",
+"in 2h", "tomorrow 9:00"; On days at a time; Every so many minutes, hours or days, maybe "Only between" two times on
+picked days), the next times it would go out, Save, Cancel, Pause / Resume and Delete (asked once more). Saving edits it
+in place (runs and skips stay); the time zone becomes this browser's only when you changed the time. If someone changed
+it meanwhile, the editor says so and does not save over it. Paused, a schedule sends nothing, also past its time and
+across restarts; resumed, a repeat goes on from its next run still to come, and a one-time message whose time passed
+goes out at once (the card says so beside Resume). An edit or a pause never sends a message twice nor in its old words,
+even right when it was due. Only people pause and edit (PiP and agents can add, list and cancel). Running now shows a
+paused one as paused. Deleting the session ends them; a fork starts with none. A Stop also withdraws one that is queued. A repeat whose last message still waits in
 the queue skips its turn instead of queueing another (one chat line counts the skips in a row; the list and Running now
 show how many it skipped). A repeat every so many minutes may run only inside a time window: `every 30m between 9:00
 and 17:00 on weekdays` (`on weekends`, `on mon,wed`; the end is not in it; `22:00 and 2:00` runs over midnight; not on a

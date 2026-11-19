@@ -1,0 +1,78 @@
+/* ---- scheduled messages (Stage 2.5k; Stage 5.0m, D268; public/app.d/schedules.js): the header chip, the mark on a sent
+   one, and the sheet (#confirm's scaffolding: .confirm, .cf-backdrop, .cf-panel) with its cards and the card editor. A
+   phone gets the sheet at the bottom, full width. No inline styles (CSP): states are data-* / aria-pressed. */
+.sched-chip{ display:inline-flex; align-items:center; gap:4px; flex:none; cursor:pointer; }
+.sched-chip .i{ width:12px; height:12px; flex:none; }
+.sched-chip:hover, .sched-chip:focus-visible{ color:var(--fg); }
+@media (max-width: 599px){ .sched-chip-text{ display:none; } .sched-chip{ padding:4px 6px; } }
+.sched-mark{ display:inline-flex; align-items:center; gap:4px; align-self:flex-end; font-size:12px; color:var(--fg-muted); }
+.sched-mark .i{ width:12px; height:12px; }
+
+/* the sheet */
+.sch-pnl{ width:min(640px, 100%); max-height:min(88vh, 900px); padding:var(--s-4); gap:var(--s-2); border-top-color:var(--accent); }
+.sch-pnl:focus{ outline:none; }
+.sch-head{ display:flex; align-items:center; gap:var(--s-2); }
+.sch-title{ display:flex; align-items:center; gap:var(--s-2); flex:1; min-width:0; margin:0; font-size:16px; }
+.sch-title .i{ color:var(--fg-muted); flex:none; }
+.sch-title-text{ overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.sch-close{ flex:none; }
+.sch-lead, .sch-help{ margin:0; font-size:12px; color:var(--fg-muted); overflow-wrap:anywhere; }
+.sch-quick{ display:flex; gap:var(--s-2); min-width:0; }
+.sch-quick-input{ flex:1; min-width:0; }
+.sch-add{ flex:none; }
+.sch-tools{ display:flex; justify-content:flex-end; }
+.sch-new{ display:inline-flex; align-items:center; gap:6px; }
+.sch-new .i{ width:13px; height:13px; }
+.sch-msg{ margin:0; font-size:13px; color:var(--danger); overflow-wrap:anywhere; }
+.sch-msg:empty{ display:none; }
+.sch-list{ list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:var(--s-2); min-height:0; }
+.sch-empty{ padding:var(--s-3); border:1px dashed var(--border); border-radius:var(--r-md); color:var(--fg-muted); font-size:13px; }
+
+/* a card */
+.sch-card{ display:flex; align-items:flex-start; gap:var(--s-2); padding:var(--s-2); border:1px solid var(--border); border-radius:var(--r-md); background:var(--surface); min-width:0; }
+.sch-card[data-paused]{ border-style:dashed; }
+.sch-card-main{ flex:1; min-width:0; display:flex; flex-direction:column; gap:2px; padding:4px; border:0; border-radius:var(--r-sm); background:none; color:var(--fg); text-align:left; cursor:pointer; min-height:44px; }
+.sch-card-main:hover{ background:var(--surface-2); }
+.sch-when-line{ display:flex; flex-wrap:wrap; align-items:center; gap:4px var(--s-2); min-width:0; }
+.sch-when{ font-size:12px; color:var(--fg-muted); overflow-wrap:anywhere; min-width:0; }
+.sch-count{ font:500 12px/1.4 var(--font-mono); color:var(--accent); white-space:nowrap; }
+.sch-badge{ padding:0 6px; border:1px solid var(--warning); border-radius:var(--r-full); color:var(--warning); font-size:11px; line-height:18px; white-space:nowrap; }
+.sch-skipped{ font-size:12px; color:var(--warning); overflow-wrap:anywhere; } /* Stage 4.9m: turns a repeat skipped */
+.sch-text{ font-size:14px; white-space:pre-wrap; overflow-wrap:anywhere; max-height:6em; overflow:hidden; }
+.sch-card[data-paused] .sch-text{ color:var(--fg-muted); }
+.sch-card-acts{ flex:none; display:flex; flex-direction:column; align-items:flex-end; gap:4px; max-width:40%; }
+.sch-late{ font-size:11px; color:var(--fg-muted); text-align:right; overflow-wrap:anywhere; }
+
+/* the editor, in its card's place */
+.sch-editing{ flex-direction:column; align-items:stretch; gap:var(--s-2); border-color:var(--accent); background:var(--bg); padding:var(--s-3); }
+.sch-ed-text{ width:100%; height:auto; min-height:calc(6 * 1.5em + 2 * var(--s-2)); padding:var(--s-2) var(--s-3); resize:vertical; font:14px/1.5 var(--font-sans); }
+.sch-ed-row, .sch-ed-fields{ display:flex; flex-wrap:wrap; align-items:center; gap:var(--s-2); min-width:0; }
+.sch-ed-label{ font-size:13px; color:var(--fg-muted); }
+.sch-ed-time{ display:flex; flex-direction:column; gap:var(--s-2); min-width:0; }
+.sch-kind, .sch-units, .sch-days{ flex-wrap:wrap; max-width:100%; align-self:flex-start; }
+.sch-days .seg-btn{ padding:4px 8px; min-width:36px; }
+.sch-field{ flex:0 1 auto; min-width:0; }
+.sch-field-date{ width:11em; }
+.sch-field-time{ width:8em; }
+.sch-field-number{ width:6em; }
+.sch-ed-dash{ color:var(--fg-muted); }
+.sch-chips{ display:flex; flex-wrap:wrap; gap:6px; }
+.sch-ed-preview{ margin:0; font-size:12px; color:var(--fg-muted); overflow-wrap:anywhere; }
+.sch-ed-preview.bad{ color:var(--warning); }
+.sch-ed-warn{ margin:0; font-size:12px; color:var(--warning); overflow-wrap:anywhere; }
+.sch-ed-warn[hidden]{ display:none; }
+.sch-ed-acts{ display:flex; flex-wrap:wrap; align-items:center; gap:var(--s-2); }
+.sch-ed-gap{ flex:1; }
+.sch-danger{ border-color:var(--danger); color:var(--danger); }
+.sch-ed-msg{ margin:0; font-size:13px; color:var(--danger); overflow-wrap:anywhere; }
+.sch-ed-msg:empty{ display:none; }
+
+/* a phone: the sheet at the bottom, full width */
+@media (max-width: 599px){
+  .sch-board{ place-items:end stretch; padding:0; }
+  .sch-pnl{ width:100%; max-height:92dvh; border-radius:var(--r-xl) var(--r-xl) 0 0; padding:var(--s-3); }
+  .sch-card{ flex-wrap:wrap; }
+  .sch-card-acts{ max-width:100%; flex-direction:row; flex-wrap:wrap; justify-content:flex-end; width:100%; }
+  .sch-late{ text-align:left; flex:1; min-width:0; }
+}
+@media (hover: none), (pointer: coarse){ .sch-days .seg-btn, .sch-kind .seg-btn, .sch-units .seg-btn{ min-height:44px; } }

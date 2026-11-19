@@ -2544,6 +2544,7 @@
     "rn.once": "한 번",
     "rn.schedMore": "예약 {count}개 더",
     "rn.skipped": "건너뜀 {count}", // SHORT
+    "rn.paused": "멈춤", // SHORT
 
     // ---- schedules
     // scheduled messages (Stage 2.5k): POST /api/sessions/:id/schedules, #sched-chip, /schedule, the list in #ctx-dialog
@@ -2560,8 +2561,6 @@
     "sched.label": "새 예약: 시각, 그다음 메시지",
     "sched.placeholder": "in 30m check the build",
     "sched.add": "예약", // SHORT
-    "sched.cancel": "삭제", // SHORT
-    "sched.cancelOne": "예약 메시지 취소: {text}",
     "sched.cancelled": "예약 메시지를 취소했어요",
     "sched.added": "{next}에 보내도록 예약했어요",
     "sched.addedRepeat": "{repeat} 보내도록 예약했어요. 처음은 {next}",
@@ -2581,6 +2580,54 @@
     "sched.windowDays": "{days} {from}–{to}",
     "sched.skipped": "{count}번 건너뜀 · 마지막 {at}",
     "sched.skippedWhy": "지난 메시지가 아직 대기열에 있으면 그 회차는 보내지 않고 건너뛰어요.",
+    "sched.new": "새 예약", // SHORT
+    "sched.close": "닫기",
+    "sched.launcher": "예약 메시지",
+    "sched.editOne": "예약 메시지 고치기: {text}",
+    "sched.paused": "멈춤", // SHORT
+    "sched.pause": "멈추기", // SHORT
+    "sched.resume": "다시 시작", // SHORT
+    "sched.resumeSendsNow": "시각이 지나서 다시 시작하면 바로 보내요.",
+    "sched.pausedNote": "예약 메시지를 멈췄어요",
+    "sched.resumedNote": "예약 메시지를 다시 시작했어요",
+    "sched.resumedNow": "다시 시작했어요. 시각이 지나서 바로 보내요",
+    "sched.saved": "예약 메시지를 저장했어요",
+    "sched.created": "예약 메시지를 만들었어요",
+    "sched.ed.text": "메시지",
+    "sched.ed.textPlaceholder": "그 시각에 에이전트가 받을 메시지",
+    "sched.ed.when": "언제", // SHORT
+    "sched.ed.kind.once": "한 번", // SHORT
+    "sched.ed.kind.days": "요일마다", // SHORT
+    "sched.ed.kind.every": "간격마다", // SHORT
+    "sched.ed.dayList": "요일",
+    "sched.ed.date": "날짜",
+    "sched.ed.time": "시각",
+    "sched.ed.in30m": "30분 뒤", // SHORT
+    "sched.ed.in2h": "2시간 뒤", // SHORT
+    "sched.ed.tomorrow9": "내일 9:00", // SHORT
+    "sched.ed.every": "매", // SHORT
+    "sched.ed.amount": "몇",
+    "sched.ed.unit": "단위",
+    "sched.ed.unit.minutes": "분", // SHORT
+    "sched.ed.unit.hours": "시간", // SHORT
+    "sched.ed.unit.days": "일", // SHORT
+    "sched.ed.between": "이 시간에만",
+    "sched.ed.betweenHint": "고른 요일의 이 시간 안에서만 보내요.",
+    "sched.ed.from": "시작",
+    "sched.ed.to": "끝",
+    "sched.ed.preview": "다음: {times}",
+    "sched.ed.previewNone": "보낼 시각이 없어요. 아직 오지 않은 시각을 고르세요.",
+    "sched.ed.badTime": "날짜와 시각을 고르세요.",
+    "sched.ed.noDays": "요일을 하나 이상 고르세요.",
+    "sched.ed.badAmount": "간격을 정수로 적으세요.",
+    "sched.ed.badWindow": "시작과 다른 끝 시각이 필요해요.",
+    "sched.ed.gone": "이 예약 메시지는 없어요(보냈거나 취소됨).",
+    "sched.ed.changed": "그 사이 다른 곳에서 바뀌었어요. 취소하고 다시 열어 고치세요.",
+    "sched.ed.pausedNote": "멈춤: 다시 시작할 때까지 보내지 않아요.",
+    "sched.ed.save": "저장", // SHORT
+    "sched.ed.cancel": "취소", // SHORT
+    "sched.ed.delete": "삭제", // SHORT
+    "sched.ed.deleteSure": "삭제할까요?", // SHORT
     "err.bad_schedule": "시각, 그다음 메시지를 쓰세요: in 30m check the build",
     "err.bad_zone": "서버가 브라우저의 시간대를 몰라요",
     "err.bad_when": "시각을 먼저 쓰세요: in 30m, 7:00, tomorrow 9:00, fri 17:30, every 2h, every weekday 8:00",

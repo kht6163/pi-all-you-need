@@ -2522,6 +2522,7 @@
     "rn.once": "once",
     "rn.schedMore": "{count} more scheduled",
     "rn.skipped": "skipped {count}", // SHORT
+    "rn.paused": "paused", // SHORT
 
     // ---- schedules
     // scheduled messages (Stage 2.5k): POST /api/sessions/:id/schedules, #sched-chip, /schedule, the list in #ctx-dialog
@@ -2538,8 +2539,6 @@
     "sched.label": "New: when, then the message",
     "sched.placeholder": "in 30m check the build",
     "sched.add": "Schedule", // SHORT
-    "sched.cancel": "Delete", // SHORT
-    "sched.cancelOne": "Cancel the scheduled message: {text}",
     "sched.cancelled": "Scheduled message cancelled",
     "sched.added": "Scheduled for {next}",
     "sched.addedRepeat": "Scheduled {repeat}; first on {next}",
@@ -2559,6 +2558,54 @@
     "sched.windowDays": "{from} to {to} on {days}",
     "sched.skipped": "Skipped {count, plural, one {# time} other {# times}} · last {at}",
     "sched.skippedWhy": "While its last message still waits in the queue, a turn is skipped instead of queueing another.",
+    "sched.new": "New", // SHORT
+    "sched.close": "Close",
+    "sched.launcher": "Scheduled messages",
+    "sched.editOne": "Edit the scheduled message: {text}",
+    "sched.paused": "Paused", // SHORT
+    "sched.pause": "Pause", // SHORT
+    "sched.resume": "Resume", // SHORT
+    "sched.resumeSendsNow": "Its time has passed: Resume sends it now.",
+    "sched.pausedNote": "Scheduled message paused",
+    "sched.resumedNote": "Scheduled message resumed",
+    "sched.resumedNow": "Resumed: its time had passed, so it goes out now",
+    "sched.saved": "Scheduled message saved",
+    "sched.created": "Scheduled message created",
+    "sched.ed.text": "Message",
+    "sched.ed.textPlaceholder": "What the agent gets at that time",
+    "sched.ed.when": "When", // SHORT
+    "sched.ed.kind.once": "Once", // SHORT
+    "sched.ed.kind.days": "On days", // SHORT
+    "sched.ed.kind.every": "Every", // SHORT
+    "sched.ed.dayList": "Days",
+    "sched.ed.date": "Date",
+    "sched.ed.time": "Time",
+    "sched.ed.in30m": "in 30m", // SHORT
+    "sched.ed.in2h": "in 2h", // SHORT
+    "sched.ed.tomorrow9": "tomorrow 9:00", // SHORT
+    "sched.ed.every": "Every", // SHORT
+    "sched.ed.amount": "How many",
+    "sched.ed.unit": "Unit",
+    "sched.ed.unit.minutes": "minutes", // SHORT
+    "sched.ed.unit.hours": "hours", // SHORT
+    "sched.ed.unit.days": "days", // SHORT
+    "sched.ed.between": "Only between",
+    "sched.ed.betweenHint": "It runs only inside these hours, on the days picked.",
+    "sched.ed.from": "From",
+    "sched.ed.to": "To",
+    "sched.ed.preview": "Next: {times}",
+    "sched.ed.previewNone": "It would not go out: pick a time still to come.",
+    "sched.ed.badTime": "Pick a date and a time.",
+    "sched.ed.noDays": "Pick at least one day.",
+    "sched.ed.badAmount": "Say how often, as a whole number.",
+    "sched.ed.badWindow": "The hours need a start and a different end.",
+    "sched.ed.gone": "This scheduled message is gone (sent or cancelled).",
+    "sched.ed.changed": "It was changed elsewhere meanwhile. Cancel and open it again to edit it.",
+    "sched.ed.pausedNote": "Paused: it sends nothing until resumed.",
+    "sched.ed.save": "Save", // SHORT
+    "sched.ed.cancel": "Cancel", // SHORT
+    "sched.ed.delete": "Delete", // SHORT
+    "sched.ed.deleteSure": "Delete it?", // SHORT
     "err.bad_schedule": "Say when, then the message: in 30m check the build",
     "err.bad_zone": "Your browser's time zone is not known to the server",
     "err.bad_when": "Say when first: in 30m, 7:00, tomorrow 9:00, fri 17:30, every 2h, every weekday 8:00",

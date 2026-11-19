@@ -60,7 +60,7 @@
     const schedules = [];
     for (const x of Array.isArray(data && data.schedules) ? data.schedules : []) {
       if (!x || !ids.has(String(x.sid)) || !ID.test(String(x.id)) || !num(x.next)) continue;
-      schedules.push({ sid: String(x.sid), id: String(x.id), text: str(x.text), next: x.next, every: runningRepeat(x.every), zone: str(x.zone), runs: count(x.runs), skipped: count(x.skipped) });
+      schedules.push({ sid: String(x.sid), id: String(x.id), text: str(x.text), next: x.next, every: runningRepeat(x.every), zone: str(x.zone), runs: count(x.runs), skipped: count(x.skipped), paused: count(x.paused) });
     }
     const more = (data && data.more) || {};
     return { sessions, schedules, now: num(data && data.now), more: { sessions: count(more.sessions), schedules: count(more.schedules) } };
@@ -152,6 +152,8 @@
   function runningTimes(s, from, to, max) {
     const cap = Number.isSafeInteger(max) && max > 0 ? max : RUNNING_TIMES;
     const times = [];
+    // (Stage 5.0l, D268) a paused one sends nothing: no times
+    if (s && Number(s.paused) > 0) return { times, more: false };
     const next = Number(s && s.next);
     if (!Number.isFinite(next) || next > to) return { times, more: false };
     const e = runningRepeat(s.every);
@@ -183,6 +185,19 @@
       }
     } catch { /* an unknown zone: the times found so far */ }
     return { times, more: false };
+  }
+  /**
+   * (Stage 5.0m) A repeat's first run after `after` in `zone`, as the server computes it (src/when.ts nextRepeat): every N
+   * minutes: after + N (inside its window when it has one), a clock time: its next day; null when none is found.
+   */
+  function runningNext(every, after, zone) {
+    const e = runningRepeat(every);
+    if (!e) return null;
+    try {
+      if (e.minutes && e.window) return nextInWindow(e.minutes, e.window, after, zone || undefined);
+      if (e.minutes) return after + e.minutes * MINUTE;
+      return nextClock(after, e.at, e.days, zone || undefined);
+    } catch { return null; }
   }
   /** Where a moment is on the window: a whole percent, 0–100 (data-x; one CSS rule per step). */
   const xOf = (t, from, span) => Math.max(0, Math.min(100, Math.round(((t - from) / span) * 100)));
@@ -267,5 +282,5 @@
   function runningTake(memo, seq, value) {
     return !memo || seq > memo.seq ? { seq, value } : memo;
   }
-  Object.assign(api, { RUNNING_SPAN_MS, RUNNING_TIMES, RUNNING_TICK_MS, runningRepeat, runningView, runningRows, runningCounts, runningTimes, runningTimeline, runningSnippet, runningFolder, runningZoneName, runningClock, runningIn, runningTake });
+  Object.assign(api, { RUNNING_SPAN_MS, RUNNING_TIMES, RUNNING_TICK_MS, runningNext, runningRepeat, runningView, runningRows, runningCounts, runningTimes, runningTimeline, runningSnippet, runningFolder, runningZoneName, runningClock, runningIn, runningTake });
 })(typeof window !== "undefined" ? window : globalThis);

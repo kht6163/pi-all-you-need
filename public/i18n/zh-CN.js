@@ -2521,6 +2521,7 @@
     "rn.once": "一次",
     "rn.schedMore": "另有 {count} 条定时消息",
     "rn.skipped": "已跳过 {count}", // SHORT
+    "rn.paused": "已暂停", // SHORT
 
     // ---- schedules
     // scheduled messages (Stage 2.5k): POST /api/sessions/:id/schedules, #sched-chip, /schedule, the list in #ctx-dialog
@@ -2537,8 +2538,6 @@
     "sched.label": "新建：时间，然后是消息",
     "sched.placeholder": "in 30m check the build",
     "sched.add": "定时", // SHORT
-    "sched.cancel": "删除", // SHORT
-    "sched.cancelOne": "取消定时消息：{text}",
     "sched.cancelled": "已取消定时消息",
     "sched.added": "已定时于 {next}",
     "sched.addedRepeat": "已定时：{repeat}；首次 {next}",
@@ -2558,6 +2557,54 @@
     "sched.windowDays": "{days} {from}–{to}",
     "sched.skipped": "已跳过 {count} 次 · 最近 {at}",
     "sched.skippedWhy": "上一条消息仍在队列中等待时，这一轮不发送而是跳过。",
+    "sched.new": "新建", // SHORT
+    "sched.close": "关闭",
+    "sched.launcher": "定时消息",
+    "sched.editOne": "编辑定时消息：{text}",
+    "sched.paused": "已暂停", // SHORT
+    "sched.pause": "暂停", // SHORT
+    "sched.resume": "继续", // SHORT
+    "sched.resumeSendsNow": "时间已过：继续后会立即发送。",
+    "sched.pausedNote": "已暂停定时消息",
+    "sched.resumedNote": "已继续定时消息",
+    "sched.resumedNow": "已继续：时间已过，现在发送",
+    "sched.saved": "已保存定时消息",
+    "sched.created": "已创建定时消息",
+    "sched.ed.text": "消息",
+    "sched.ed.textPlaceholder": "到时代理收到的消息",
+    "sched.ed.when": "时间", // SHORT
+    "sched.ed.kind.once": "一次", // SHORT
+    "sched.ed.kind.days": "按星期", // SHORT
+    "sched.ed.kind.every": "每隔", // SHORT
+    "sched.ed.dayList": "星期",
+    "sched.ed.date": "日期",
+    "sched.ed.time": "时间",
+    "sched.ed.in30m": "30分钟后", // SHORT
+    "sched.ed.in2h": "2小时后", // SHORT
+    "sched.ed.tomorrow9": "明天 9:00", // SHORT
+    "sched.ed.every": "每", // SHORT
+    "sched.ed.amount": "数量",
+    "sched.ed.unit": "单位",
+    "sched.ed.unit.minutes": "分钟", // SHORT
+    "sched.ed.unit.hours": "小时", // SHORT
+    "sched.ed.unit.days": "天", // SHORT
+    "sched.ed.between": "仅在此时段",
+    "sched.ed.betweenHint": "仅在所选星期的这个时段内发送。",
+    "sched.ed.from": "开始",
+    "sched.ed.to": "结束",
+    "sched.ed.preview": "下次：{times}",
+    "sched.ed.previewNone": "不会发送：请选择一个未来的时间。",
+    "sched.ed.badTime": "请选择日期和时间。",
+    "sched.ed.noDays": "请至少选择一天。",
+    "sched.ed.badAmount": "请用整数填写间隔。",
+    "sched.ed.badWindow": "需要开始时间和不同的结束时间。",
+    "sched.ed.gone": "该定时消息已不存在（已发送或已取消）。",
+    "sched.ed.changed": "其间已在别处被修改。请取消后重新打开再编辑。",
+    "sched.ed.pausedNote": "已暂停：继续之前不会发送。",
+    "sched.ed.save": "保存", // SHORT
+    "sched.ed.cancel": "取消", // SHORT
+    "sched.ed.delete": "删除", // SHORT
+    "sched.ed.deleteSure": "确定删除？", // SHORT
     "err.bad_schedule": "先写时间，再写消息：in 30m check the build",
     "err.bad_zone": "服务器不认识浏览器的时区",
     "err.bad_when": "先写时间：in 30m, 7:00, tomorrow 9:00, fri 17:30, every 2h, every weekday 8:00",
