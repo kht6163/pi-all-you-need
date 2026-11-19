@@ -2443,6 +2443,9 @@
     "quote.label": "引用した部分",
     "quote.remove": "引用を削除",
     "quote.noCommand": "引用はコマンドと一緒に送れません。コマンドを実行するには引用を削除してください。",
+    "quote.removeN": "引用 {n} を削除",
+    "quote.clearAll": "引用をすべて削除",
+    "quote.full": "1 つのメッセージに付けられる引用は {n} 個までです。",
 
     // ---- render
     // math and diagrams in answers: a drawn ```mermaid / ```math block's head button, the diagram's alt text (Stage 4.7p)

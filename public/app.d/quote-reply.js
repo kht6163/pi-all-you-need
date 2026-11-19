@@ -9,12 +9,18 @@
 // quote block, then the words (hook userCard; textContent only). ↑ history and Edit / Resend see the message as sent,
 // "> " lines included. A queued message taken back to edit (putInComposer, Stage 4.1g) gives its passage back to the
 // strip (phase "put").
-const { withQuote, splitQuote, quoteBlocks } = window.PiaynLib;
-const qrQuotes = new Map(); // session id -> the passage waiting in its strip
+// Stage 5.0t (#16, D270, D196 in part reversed; after pi-pocket (MIT) ab058457 "Separate"): Reply again adds another
+// strip (each its own x, "Remove all" from two on; the same passage once, QUOTES_MAX at most: a notice); they are kept
+// per session in localStorage (piayn.quotes.<id>: a reload keeps them; pruneDrafts and sessionForget clear them) and go
+// out in order as quote blocks (lib.d withQuotes); while the message is on its way (the form's data-sending) the x and
+// "Remove all" are disabled, and once the server took it the sent ones leave only when they are still the first (one
+// added meanwhile stays). A queued message taken back gives its passages back in front of those waiting.
+const { withQuotes, splitQuotes, quoteBlocks, quoteCut, readQuotes, writeQuotes, addQuote, quotesAfterSend, cleanQuotes, QUOTES_MAX } = window.PiaynLib;
+const qrQuotes = new Map(); // session id -> its waiting passages (read from localStorage on first use)
 let qrSel = "", qrLookTimer = 0;
 const QR_COARSE = matchMedia("(pointer: coarse)");
 
-/** The strip and the Reply pill, above the attachment chips in the composer (built once). */
+/** The strips and the Reply pill, above the attachment chips in the composer (built once). */
 function qrMake() {
   const box = el("div", "qr-box");
   const offer = el("button", "qr-offer");
@@ -25,43 +31,65 @@ function qrMake() {
   offer.addEventListener("pointerdown", (e) => e.preventDefault());
   offer.addEventListener("mousedown", (e) => e.preventDefault());
   offer.onclick = () => qrTake();
-  const strip = el("div", "qr-strip");
-  strip.hidden = true;
-  strip.setAttribute("role", "group");
-  const x = el("button", "icon-btn qr-remove");
-  x.type = "button";
-  x.append(icon("x"));
-  x.onclick = () => { if (current) qrSet(current, ""); text.focus(); };
-  strip.append(icon("message", "qr-icon"), el("span", "qr-text"), x);
-  box.append(offer, strip);
+  const strips = el("div", "qr-strips");
+  strips.hidden = true;
+  strips.setAttribute("role", "group");
+  const clear = el("button", "qr-clear");
+  clear.type = "button";
+  clear.hidden = true;
+  clear.onclick = () => { if (current && !qrGoing()) qrSet(current, []); text.focus(); };
+  box.append(offer, strips, clear);
   $("form").insertBefore(box, $("attachments"));
-  return { box, offer, strip, x };
+  return { box, offer, strips, clear };
 }
 const qrUi = qrMake();
 /** Texts that follow the language. */
 function qrTexts() {
   qrUi.offer.title = t("quote.replyTitle");
   qrUi.offer.querySelector(".qr-offer-text").textContent = t("quote.reply");
-  qrUi.strip.setAttribute("aria-label", t("quote.label"));
-  qrUi.x.title = t("quote.remove");
-  qrUi.x.setAttribute("aria-label", t("quote.remove"));
+  qrUi.strips.setAttribute("aria-label", t("quote.label"));
+  qrUi.clear.textContent = t("quote.clearAll");
+  qrShow();
+}
+App.on("relocalize", qrTexts, 289);
+/** A message is on its way from the composer (app.js syncComposer's data-sending): its quotes stay as they are. */
+const qrGoing = () => $("form").hasAttribute("data-sending");
+/** Session `sid`'s waiting passages (this tab's copy, read from localStorage the first time). */
+function qrGet(sid) {
+  if (!qrQuotes.has(sid)) qrQuotes.set(sid, readQuotes(store(), sid));
+  return qrQuotes.get(sid);
+}
+/** The open session's strips as they are now (one per passage, in order; their x and "Remove all" off while sending). */
+function qrShow() {
+  const list = current ? qrGet(current) : [], going = qrGoing();
+  qrUi.strips.hidden = !list.length;
+  qrUi.strips.replaceChildren(...list.map((q, i) => {
+    const strip = el("div", "qr-strip");
+    strip.title = q;
+    const x = el("button", "icon-btn qr-remove");
+    x.type = "button";
+    x.disabled = going;
+    x.title = t("quote.remove");
+    x.setAttribute("aria-label", t("quote.removeN", { n: i + 1 }));
+    x.append(icon("x"));
+    x.onclick = () => { if (!current || qrGoing()) return; qrSet(current, qrGet(current).filter((p) => p !== q)); text.focus(); };
+    strip.append(icon("message", "qr-icon"), el("span", "qr-text", q), x);
+    return strip;
+  }));
+  qrUi.clear.hidden = list.length < 2;
+  qrUi.clear.disabled = going;
 }
 qrTexts();
-App.on("relocalize", qrTexts, 289);
-/** The open session's strip as it is now. */
-function qrShow() {
-  const q = (current && qrQuotes.get(current)) || "";
-  qrUi.strip.hidden = !q;
-  qrUi.strip.querySelector(".qr-text").textContent = q;
-  qrUi.strip.title = q;
-}
 App.on("sessionOpen", qrShow, 179);
 App.on("sessionClose", qrShow, 179);
-App.on("sessionForget", (id) => { qrQuotes.delete(id); }, 69);
-/** Session `sid`'s waiting passage ("" removes it). */
-function qrSet(sid, passage) {
-  const p = String(passage || "").trim();
-  if (p) qrQuotes.set(sid, p); else qrQuotes.delete(sid);
+App.on("sessionForget", (id) => { qrQuotes.delete(id); writeQuotes(store(), id, []); }, 69);
+// the form's data-sending comes and goes with a send (app.js syncComposer): the x follow it
+new MutationObserver(qrShow).observe($("form"), { attributes: true, attributeFilter: ["data-sending"] });
+/** Session `sid`'s waiting passages are now `list` (kept in this tab and in localStorage). */
+function qrSet(sid, list) {
+  const c = cleanQuotes(list);
+  qrQuotes.set(sid, c);
+  writeQuotes(store(), sid, c);
   if (sid === current) qrShow();
 }
 
@@ -89,11 +117,13 @@ function qrLook() {
 }
 document.addEventListener("selectionchange", qrLook);
 App.on("sessionOpen", () => { qrSel = ""; qrUi.offer.hidden = true; }, 209);
-/** Reply: the selected passage into the strip, the selection let go; the box gets the focus (not on a phone: the
- * keyboard would cover the strip just made). */
+/** Reply: the selected passage into a new strip after the others (the same one again: nothing; QUOTES_MAX there: a
+ * notice), the selection let go; the box gets the focus (not on a phone: the keyboard would cover the strip just made). */
 function qrTake() {
   if (!current || !qrSel) return;
-  qrSet(current, qrSel);
+  const r = addQuote(qrGet(current), qrSel);
+  if (r.why === "full") notice(() => t("quote.full", { n: QUOTES_MAX }), "info");
+  else if (!r.why) qrSet(current, r.list);
   qrSel = "";
   qrUi.offer.hidden = true;
   const sel = getSelection();
@@ -101,35 +131,40 @@ function qrTake() {
   if (!QR_COARSE.matches) text.focus();
 }
 
-/** The words on their way: the passage first ("send"); a message that comes back with one gives it to the strip ("put"). */
+/** The words on their way: the passages first, in order ("send"; once the server took them they leave the strips);
+ * a message that comes back with some gives them back in front of those waiting ("put"; more than QUOTES_MAX together:
+ * the message comes back whole, its quote lines in the box). */
 function qrCompose(x) {
   if (!x || !x.sid) return;
   if (x.phase === "send") {
-    const q = qrQuotes.get(x.sid);
-    if (!q) return;
-    x.text = withQuote(q, x.text);
-    x.sent.push((sid) => { if (qrQuotes.get(sid) === q) qrSet(sid, ""); });
-  } else if (x.phase === "put" && !qrQuotes.has(x.sid)) {
-    const parts = splitQuote(x.text);
-    if (parts && parts.passage.trim()) { qrSet(x.sid, parts.passage); x.text = parts.rest; }
+    const sent = [...qrGet(x.sid)];
+    if (!sent.length) return;
+    x.text = withQuotes(sent, x.text);
+    x.sent.push((sid) => qrSet(sid, quotesAfterSend(qrGet(sid), sent)));
+  } else if (x.phase === "put") {
+    const parts = splitQuotes(x.text);
+    if (!parts) return;
+    const all = [...parts.passages.map(quoteCut), ...qrGet(x.sid)].filter(Boolean), list = all.filter((p, i) => all.indexOf(p) === i);
+    if (!list.length || list.length > QUOTES_MAX) return;
+    qrSet(x.sid, list);
+    x.text = parts.rest;
   }
 }
 App.on("composeText", qrCompose, 19);
 /** A command with a quote waiting: not run, not sent; the quote and the text stay. */
 function qrSubmit({ value, full }) {
-  if (!current || !qrQuotes.get(current) || !quoteBlocks(full ?? value)) return false;
+  if (!current || !qrGet(current).length || !quoteBlocks(full ?? value)) return false;
   notice(() => t("quote.noCommand"), "info");
   return true;
 }
 App.on("submit", qrSubmit, 49);
 
-/** A user message that starts with quote lines: the passage as a quote block over the words (textContent only). */
+/** A user message that starts with quote lines: each passage a quote block over the words (textContent only). */
 function qrUserCard(n, item) {
   const b = n.querySelector(":scope > .bubble");
-  const parts = b && typeof item.text === "string" ? splitQuote(item.text) : null;
+  const parts = b && typeof item.text === "string" ? splitQuotes(item.text) : null;
   if (!parts) return;
-  const q = el("div", "qr-quote", parts.passage);
-  b.replaceChildren(q);
+  b.replaceChildren(...parts.passages.map((p) => el("div", "qr-quote", p)));
   if (parts.rest) b.append(el("div", "qr-rest", parts.rest));
 }
 App.on("userCard", qrUserCard, 19);

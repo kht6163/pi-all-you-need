@@ -2467,6 +2467,9 @@
     "quote.label": "인용한 부분",
     "quote.remove": "인용 지우기",
     "quote.noCommand": "인용은 명령과 함께 보낼 수 없어요. 명령을 실행하려면 인용을 지우세요.",
+    "quote.removeN": "인용 {n} 지우기",
+    "quote.clearAll": "인용 모두 지우기",
+    "quote.full": "메시지 하나에 인용은 {n}개까지 붙일 수 있어요.",
 
     // ---- render
     // math and diagrams in answers: a drawn ```mermaid / ```math block's head button, the diagram's alt text (Stage 4.7p)

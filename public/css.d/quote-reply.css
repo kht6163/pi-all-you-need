@@ -1,19 +1,25 @@
 /* quote reply (Stage 4.1h, D196; app.d/quote-reply.js): the Reply pill and the quote strip above the composer's chips,
    and a user message's quote block */
 .qr-box{ display:flex; flex-direction:column; align-items:flex-start; gap:var(--s-2); flex-basis:100%; min-width:0; }
-.qr-box:has(> .qr-offer[hidden]):has(> .qr-strip[hidden]){ display:none; }
-.qr-box:not(:has(> .qr-strip[hidden])), .qr-box:not(:has(> .qr-offer[hidden])){ margin-bottom:var(--s-2); }
+.qr-box:has(> .qr-offer[hidden]):has(> .qr-strips[hidden]){ display:none; }
+.qr-box:not(:has(> .qr-strips[hidden])), .qr-box:not(:has(> .qr-offer[hidden])){ margin-bottom:var(--s-2); }
+/* (Stage 5.0t) the strips stacked, scrolling past a few; "Remove all" under them from two on */
+.qr-strips{ display:flex; flex-direction:column; gap:4px; width:100%; min-width:0; max-height:min(176px, 30vh); overflow-y:auto; }
+.qr-strips[hidden], .qr-clear[hidden]{ display:none; }
+.qr-clear{ align-self:flex-end; min-height:24px; padding:2px 8px; border:0; border-radius:var(--r-sm); background:none; color:var(--fg-muted); font-size:12px; }
+.qr-clear:hover:not(:disabled){ color:var(--fg); background:var(--surface-2); }
+.qr-clear:disabled, .qr-remove:disabled{ opacity:.5; }
 .qr-offer{ display:inline-flex; align-items:center; gap:6px; min-height:28px; padding:4px 12px; border:1px solid var(--border-strong); border-radius:var(--r-full); background:var(--surface-2); color:var(--fg); font-size:12.5px; }
 .qr-offer:hover{ background:var(--surface); }
 /* (Stage 4.7s; after pi-pocket (MIT) #263 aa8385b7) the icon muted, the accent on hover and press, as the app's popovers */
 .qr-offer .i{ color:var(--fg-muted); }
 .qr-offer:active{ background:var(--surface); }
 .qr-offer:active .i, .qr-offer:hover .i{ color:var(--accent); }
-.qr-offer:focus-visible, .qr-remove:focus-visible{ outline:2px solid var(--ring); outline-offset:1px; }
-.qr-strip{ display:flex; align-items:flex-start; gap:var(--s-2); width:100%; min-width:0; padding:6px 4px 6px 10px; border-left:3px solid var(--border-strong); border-radius:var(--r-sm); background:var(--surface-2); color:var(--fg-muted); font-size:13px; }
+.qr-offer:focus-visible, .qr-remove:focus-visible, .qr-clear:focus-visible{ outline:2px solid var(--ring); outline-offset:1px; }
+.qr-strip{ flex:none; display:flex; align-items:flex-start; gap:var(--s-2); width:100%; min-width:0; padding:6px 4px 6px 10px; border-left:3px solid var(--border-strong); border-radius:var(--r-sm); background:var(--surface-2); color:var(--fg-muted); font-size:13px; }
 .qr-strip .qr-icon{ flex:none; margin-top:2px; }
 .qr-text{ flex:1; min-width:0; white-space:pre-wrap; overflow-wrap:anywhere; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; line-clamp:2; overflow:hidden; }
 .qr-remove{ flex:none; width:24px; height:24px; }
 .bubble .qr-quote{ margin:0 0 6px; padding:2px 0 2px 10px; border-left:3px solid var(--border-strong); color:var(--fg-muted); white-space:pre-wrap; overflow-wrap:anywhere; }
 .bubble .qr-rest{ white-space:pre-wrap; }
-@media (hover: none), (pointer: coarse){ .qr-offer{ min-height:44px; padding:6px 16px; } .qr-remove{ width:44px; height:44px; } }
+@media (hover: none), (pointer: coarse){ .qr-offer{ min-height:44px; padding:6px 16px; } .qr-remove{ width:44px; height:44px; } .qr-clear{ min-height:44px; padding:6px 12px; } }

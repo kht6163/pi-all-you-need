@@ -2914,7 +2914,7 @@
     } catch { return false; }
   }
   /**
-   * Remove stored drafts (and their pastes, Stage 2.5n, kept uploads, Stage 4.6b, and Ask cards' kept answers, Stage 4.9p, lib.d askStoreKey) of sessions not in `keepIds` (deleted elsewhere: another tab,
+   * Remove stored drafts (and their pastes, Stage 2.5n, kept uploads, Stage 4.6b, Ask cards' kept answers, Stage 4.9p, lib.d askStoreKey, and waiting quotes, Stage 5.0t, lib.d quotesKey) of sessions not in `keepIds` (deleted elsewhere: another tab,
    * browser or the CLI, while this page was closed), so piayn.draft.* / piayn.pastes.* / piayn.attached.* keys do not pile up toward the
    * quota. The caller passes complete lists only (neither list at the server's cap). The "new" ones always stay. Returns how many were removed.
    */
@@ -2922,12 +2922,12 @@
     try {
       if (!storage || typeof storage.key !== "function") return 0;
       const ids = [...(keepIds || [])].filter(Boolean);
-      const keep = new Set([...ids.map((id) => draftKey(id)), ...ids.map((id) => pastesKey(id)), ...ids.map((id) => attachedKey(id)), ...ids.map((id) => `piayn.ask.${id}`)]);
+      const keep = new Set([...ids.map((id) => draftKey(id)), ...ids.map((id) => pastesKey(id)), ...ids.map((id) => attachedKey(id)), ...ids.map((id) => `piayn.ask.${id}`), ...ids.map((id) => `piayn.quotes.${id}`)]);
       keep.add(draftKey(null)); keep.add(pastesKey(null));
       const stale = [];
       for (let i = 0; i < storage.length; i++) {
         const k = storage.key(i);
-        if (typeof k === "string" && (k.startsWith("piayn.draft.") || k.startsWith("piayn.pastes.") || k.startsWith("piayn.attached.") || k.startsWith("piayn.ask.")) && !keep.has(k)) stale.push(k);
+        if (typeof k === "string" && (k.startsWith("piayn.draft.") || k.startsWith("piayn.pastes.") || k.startsWith("piayn.attached.") || k.startsWith("piayn.ask.") || k.startsWith("piayn.quotes.")) && !keep.has(k)) stale.push(k);
       }
       for (const k of stale) storage.removeItem(k);
       return stale.length;

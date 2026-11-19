@@ -2444,6 +2444,9 @@
     "quote.label": "引用的内容",
     "quote.remove": "移除引用",
     "quote.noCommand": "引用不能和命令一起发送。要运行命令，请先移除引用。",
+    "quote.removeN": "移除引用 {n}",
+    "quote.clearAll": "移除全部引用",
+    "quote.full": "一条消息最多可以带 {n} 段引用。",
 
     // ---- render
     // math and diagrams in answers: a drawn ```mermaid / ```math block's head button, the diagram's alt text (Stage 4.7p)

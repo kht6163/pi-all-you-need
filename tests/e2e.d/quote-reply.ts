@@ -3,12 +3,16 @@
 // a quote block; a command with a quote waiting is not sent (a notice; the quote and the text stay); x removes the
 // quote; a selection over two answers offers nothing; a queued quote reply taken back to edit gives its passage back to
 // the strip. 390 px with touch: the pill is inside the screen above the box and a tap on it makes the strip (no focus
-// move). The step puts the emulation back (touch off, the size cleared) in any case.
+// move). The step puts the emulation back (touch off, the size cleared) in any case. Stage 5.0t (D270): Reply twice
+// stacks two strips (the same passage once), a reload keeps them, the message goes out with both as quote blocks in
+// order and its card shows two; while it is on its way (the POST held) the x and "Remove all" are disabled.
 import { expect } from "bun:test";
+import { holdRequests } from "../helpers/browser.ts";
 import { freshSession, postFromPage, submit, tr, type E2EStep } from "../helpers/e2e.ts";
 
 const OFFER = `document.querySelector(".qr-offer")`;
-const STRIP = `document.querySelector(".qr-strip")`;
+const STRIP = `document.querySelector(".qr-strips")`; // (Stage 5.0t: the strips' box, hidden with none)
+const STRIPS = `[...document.querySelectorAll(".qr-strips .qr-strip")]`;
 /** Select the text of answer `i` (the i-th .msg-assistant's answer text; -1: the last), or from answer i to answer j. */
 const select = (i: number, j = i) => `(() => { const as = [...document.querySelectorAll("#col .msg-assistant")]; const pick = (k) => as.at(k).querySelector(".md") || as.at(k);
   const r = document.createRange(); r.setStart(pick(${i}).firstChild || pick(${i}), 0); const end = pick(${j}); r.setEnd(end, end.childNodes.length);
@@ -55,7 +59,7 @@ export default [
       await page.until(`!${OFFER}.hidden`, "Reply offered again");
       await page.eval(`${OFFER}.click()`);
       await page.until(`!${STRIP}.hidden`, "the strip again");
-      await page.eval(`${STRIP}.querySelector(".qr-remove").click()`);
+      await page.eval(`${STRIP}.querySelector(".qr-remove").click()`); // (the one strip's x)
       await page.until(`${STRIP}.hidden`, "removed");
       // a queued quote reply taken back to edit: the passage to the strip, the words to the box
       await submit(page, "STUB_LONG:3000");
@@ -103,6 +107,51 @@ export default [
         await page.send("Emulation.setTouchEmulationEnabled", { enabled: false });
         await page.send("Emulation.clearDeviceMetricsOverride", {});
       }
+      expect(page.errors).toEqual([]);
+    },
+  },
+  {
+    name: "quote-reply (Stage 5.0t): two replies stack two strips (the same passage once), a reload keeps them, the message carries both in order; x disabled while it goes",
+    timeout: 40_000,
+    async run(ctx) {
+      const { page } = ctx;
+      const sid = await freshSession(ctx);
+      await submit(page, "alpha");
+      await page.until(answered("stub reply: alpha"), "answered");
+      await submit(page, "beta");
+      await page.until(answered("stub reply: beta"), "answered again");
+      const reply = async (i: number, n: number) => {
+        await page.eval(select(i));
+        await page.until(`!${OFFER}.hidden`, "Reply offered");
+        await page.eval(`${OFFER}.click()`);
+        await page.until(`${OFFER}.hidden && ${STRIPS}.length === ${n}`, `${n} strip(s)`);
+      };
+      await reply(-2, 1);
+      await reply(-1, 2);
+      await reply(-1, 2); // (the same passage again: still two)
+      const texts = await page.eval<string[]>(`${STRIPS}.map((s) => s.querySelector(".qr-text").textContent)`);
+      expect([texts.length, texts[0]!.includes("alpha"), texts[1]!.includes("beta")]).toEqual([2, true, true]);
+      expect(await page.eval<boolean>(`!document.querySelector(".qr-clear").hidden`)).toBe(true);
+      // a reload keeps them (localStorage piayn.quotes.<id>)
+      await page.eval(`window.__e2eQr = 1`);
+      await page.send("Page.reload", {});
+      await page.until(`!window.__e2eQr && document.readyState === "complete" && typeof current !== "undefined" && current === ${JSON.stringify(sid)} && ${STRIPS}.length === 2`, "two strips after the reload");
+      // on its way (the POST held): the x and "Remove all" disabled; once taken, both leave and the card shows two blocks
+      const hold = await holdRequests(page, `*/api/sessions/${sid}/messages*`);
+      try {
+        await page.eval(`(() => { const x = document.getElementById("text"); x.value = "both?"; x.dispatchEvent(new Event("input", { bubbles: true })); document.getElementById("form").requestSubmit(); })()`);
+        await hold.paused();
+        await page.until(`${STRIPS}.length === 2 && ${STRIPS}.every((s) => s.querySelector(".qr-remove").disabled) && document.querySelector(".qr-clear").disabled`, "disabled while it goes");
+        await page.eval(`${STRIPS}[0].querySelector(".qr-remove").click()`);
+        expect(await page.eval<number>(`${STRIPS}.length`)).toBe(2);
+      } finally { await hold.release(); }
+      await page.until(`${STRIP}.hidden && localStorage.getItem("piayn.quotes.${sid}") === null`, "sent: the strips gone");
+      const card = `[...document.querySelectorAll("#col .msg-user .bubble")].at(-1)`;
+      await page.until(`(${card}) && (${card}).querySelectorAll(".qr-quote").length === 2`, "the card's two blocks");
+      expect(await page.eval<string[]>(`[...(${card}).querySelectorAll(".qr-quote")].map((q) => q.textContent).concat((${card}).querySelector(".qr-rest").textContent)`)).toEqual([...texts, "both?"]);
+      const st = await page.eval<any>(`fetch("/api/sessions/${sid}/state").then((r) => r.json())`);
+      expect(st.items.filter((i: any) => i.type === "user").at(-1).text).toBe(`${texts.map((t) => `> ${t.split("\n").join("\n> ").replace(/^> $/gm, ">")}`).join("\n\n")}\n\nboth?`);
+      await page.until(`!busy && !sending`, "answered");
       expect(page.errors).toEqual([]);
     },
   },

@@ -2445,6 +2445,9 @@
     "quote.label": "Quoted passage",
     "quote.remove": "Remove the quote",
     "quote.noCommand": "A quote cannot go with a command. Remove the quote to run it.",
+    "quote.removeN": "Remove quote {n}",
+    "quote.clearAll": "Remove all quotes",
+    "quote.full": "Up to {n} quotes can wait for one message.",
 
     // ---- render
     // math and diagrams in answers: a drawn ```mermaid / ```math block's head button, the diagram's alt text (Stage 4.7p)

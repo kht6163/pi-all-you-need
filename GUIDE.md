@@ -1193,6 +1193,11 @@ scroll position survive the full state the server sends on every change; auto-sc
 
 ### Answers
 
+**Reply to a passage**: select text inside one answer and press **Reply** over the composer; the passage waits in a
+strip above the box and goes first in your next message as a `> ` quote. Reply again to stack more (up to 10, each
+with its own ×, "Remove all" from two on; they stay through a reload, in this browser per session); they go out in
+order, one quote block each. A quote cannot go with a `/command` or `!command`.
+
 **Answers** are rendered as a small markdown subset (headings, lists, quotes, bold/italic/strike, inline code, fenced
 code blocks, links, hr, GFM tables) built only with `createElement`/text nodes, never by parsing HTML; links are http(s) only and
 open with `rel="noopener noreferrer"`. Tables: a header row plus a `---` / `:---` / `---:` / `:---:` delimiter row
