@@ -357,6 +357,26 @@ describe("!cmd over HTTP (the project's sandbox)", () => {
     expect(shells(st)[0]).toMatchObject({ status: "done", code: 0, output: `${join(R, ".piayn", "worktrees", wid)}\none\n` });
   }, 40000);
 
+  test("(5.0v) a retry with the same requestId runs the command once: while it runs (202 repeat), once it ended (200 repeat); bad ids refused", async () => {
+    const cards = async (cmd: string) => shells(await state()).filter((i: any) => i.command === cmd).length;
+    const r1 = await c.post(`/api/sessions/${sid}/shell`, { command: "sleep 0.6; echo rid-once", requestId: "rid-5.0v" });
+    expect(r1.status).toBe(202);
+    const again = await c.post(`/api/sessions/${sid}/shell`, { command: "sleep 0.6; echo rid-once", requestId: "rid-5.0v" });
+    expect([again.status, again.j.repeat, again.j.run?.id]).toEqual([202, true, r1.j.run.id]);
+    await until("its card", state, (st: any) => !st.shell && shells(st).some((i: any) => i.command === "sleep 0.6; echo rid-once"));
+    const late = await c.post(`/api/sessions/${sid}/shell`, { command: "sleep 0.6; echo rid-once", requestId: "rid-5.0v" });
+    expect([late.status, late.j]).toEqual([200, { ok: true, repeat: true }]);
+    expect(await state().then((st: any) => !!st.shell)).toBe(false);
+    expect(await cards("sleep 0.6; echo rid-once")).toBe(1);
+    // another id: run again
+    expect((await c.post(`/api/sessions/${sid}/shell`, { command: "sleep 0.6; echo rid-once", requestId: "rid-5.0v-2" })).status).toBe(202);
+    await until("its second card", state, async (st: any) => !st.shell && shells(st).filter((i: any) => i.command === "sleep 0.6; echo rid-once").length === 2);
+    for (const requestId of ["", "x".repeat(101), 5, null]) {
+      const b = await c.post(`/api/sessions/${sid}/shell`, { command: "true", requestId });
+      expect([JSON.stringify(requestId).slice(0, 10), b.status, b.j.code]).toEqual([JSON.stringify(requestId).slice(0, 10), 400, "bad_request_id"]);
+    }
+  }, 40000);
+
   test("after a restart: the cards, the history, the export, find in session, a fork", async () => {
     await s.stop();
     s = await startServer({ home, env: SERVER_ENV });
@@ -382,6 +402,10 @@ describe("!cmd over HTTP (the project's sandbox)", () => {
     const fst = await state(String(f.j.id));
     expect(shells(fst).map((i: any) => i.command)).toEqual(cards.filter((i: any) => i.entryId < answer.entryId).map((i: any) => i.command));
     expect(shells(fst).length).toBe(4);
+    // (Stage 5.0v) the memory is gone, the outcome entry's submission is not: a retry of an ended command runs nothing
+    const late = await c.post(`/api/sessions/${sid}/shell`, { command: "sleep 0.6; echo rid-once", requestId: "rid-5.0v" });
+    expect([late.status, late.j]).toEqual([200, { ok: true, repeat: true }]);
+    expect(shells(await state()).length).toBe(cards.length);
   }, 60000);
 
   test("a deleted session: 404", async () => {

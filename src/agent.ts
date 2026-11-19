@@ -2833,10 +2833,11 @@ entryViews.register(PUSH_ENTRY_KIND, {
     items.push({ type: "note", code: "push_done", params: n.params, text: n.text, ...stamp(entry, entry.data) });
   },
 });
-/** Records a command's outcome (src/features/shell.ts): a write entry, with the agent's message when `context`. */
-export async function noteShell(conv: any, d: ShellData, timeoutMs?: number): Promise<void> {
+/** Records a command's outcome (src/features/shell.ts): a write entry, with the agent's message when `context`;
+ * `requestId` (Stage 5.0v: "shell:<the request's id>") lets a retry after a restart find it (submissionByRequest). */
+export async function noteShell(conv: any, d: ShellData, timeoutMs?: number, requestId?: string): Promise<void> {
   const model = d.context ? { model: [{ role: "user", content: [{ type: "text", text: shellMessage(d, timeoutMs) }], timestamp: d.at }] } : {};
-  await conv.submit({ type: "write", entry: { kind: SHELL_ENTRY_KIND, data: d, ...model } }, context);
+  await conv.submit({ type: "write", entry: { kind: SHELL_ENTRY_KIND, data: d, ...model }, ...(requestId !== undefined ? { requestId } : {}) }, context);
 }
 /**
  * The whole stored output of one command entry (GET /api/sessions/:id/shell/<entryId>), display-masked; undefined for

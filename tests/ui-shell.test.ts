@@ -64,7 +64,10 @@ describe("the page", () => {
     const run = fnBody(app, "runShell");
     expect(run).toContain('if (!sh.command) { notice(() => t("shell.empty"), "info"); return; }');
     expect(run).toContain("sid = current || await ensureSession(rawTitle(full.slice(0, 80)));");
-    expect(run).toContain("body: JSON.stringify({ command: sh.command, context: sh.context })");
+    expect(run).toContain("body: JSON.stringify({ command: sh.command, context: sh.context, requestId })");
+    // (Stage 5.0v) its own request id slot beside the messages', kept until the server took it (a refusal or no answer keeps it)
+    expect(run).toContain('const slot = `${sid}:shell`, requestId = window.PiaynLib.sendIdFor(store(), slot, window.PiaynLib.sendFingerprint(["shell", sh.command, sh.context]), uuid);');
+    expect(run.indexOf("window.PiaynLib.sendIdDrop(store(), slot, requestId);")).toBeGreaterThan(run.indexOf("await api(`/api/sessions/${sid}/shell`"));
     // cleared only after the server took it: the box and its draft (clearCommandText), the history ring
     expect(run.indexOf("clearCommandText(sid, typed);")).toBeGreaterThan(run.indexOf("await api(`/api/sessions/${sid}/shell`"));
     expect(run).toContain("rememberSent(store(), full);");

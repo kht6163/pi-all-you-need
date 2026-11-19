@@ -19,8 +19,12 @@
  * truncated}; 404 when that is not one of the session's command entries.
  * State (/state and the SSE state, order 64, hub): {shell: {running: {id, command, context, at}}} while one runs.
  * The command text is never logged (only its length and the outcome).
+ * requestId (Stage 5.0v, D248 in addition; 1-100 characters, else 400 bad_request_id): a retry of the same command whose
+ * answer was lost runs it once: still running -> 202 {ok, repeat: true, run}; already ended -> 200 {ok, repeat: true}
+ * (the session's last SHELL_REQUESTS ids in memory, and after a restart its outcome entry's own submission, written
+ * with "shell:<requestId>": pi-durable submissionByRequest).
  */
-import { getSession, noteShell, onSessionDeleted, registerSendGate, SendRefused, sessionFolder, sessionProject, sessionWorking, shellEntryOutput, SessionGone, withSessionLock, type Agent } from "../agent.ts";
+import { context, getSession, noteShell, onSessionDeleted, registerSendGate, SendRefused, sessionFolder, sessionProject, sessionWorking, shellEntryOutput, SessionGone, withSessionLock, type Agent } from "../agent.ts";
 import { maskAll, maskDeep, maskExec } from "../mask.ts";
 import { shellArgv, type Backends } from "../backend.ts";
 import { ProjectError, type ProjectStore } from "../projects.ts";
@@ -34,9 +38,14 @@ export type ShellRouteDeps = {
   registerState: RegisterStateFn; refreshState: RefreshStateFn;
 };
 
+/** (Stage 5.0v) The request ids of a session's commands kept in memory to answer a retry (the newest ones). */
+export const SHELL_REQUESTS = 8;
+/** A command's request id as its outcome entry's submission carries it (apart from the messages' ids). */
+export const shellRequest = (rid: string) => `shell:${rid}`;
+
 /** A command running in a session (in memory: a restart kills it with the sandbox and writes no entry). */
 type Running = {
-  id: string; command: string; context: boolean; at: number; ac: AbortController; stopped: boolean;
+  id: string; command: string; context: boolean; at: number; ac: AbortController; stopped: boolean; requestId?: string;
   /** Settles once it has ended and its outcome is recorded (or dropped); `ended` settles it. */
   done: Promise<void>; ended: () => void;
 };
@@ -45,6 +54,14 @@ export function registerShellRoutes({ sessionRoute, json, log, agent, projects, 
   const timeoutMs = Number(process.env.PIAYN_SHELL_TIMEOUT_MS) > 0 ? Number(process.env.PIAYN_SHELL_TIMEOUT_MS) : SHELL_TIMEOUT_MS;
   /** By the conversation's numeric id ("07" and "7" are one session). */
   const running = new Map<string, Running>();
+  /** (Stage 5.0v) By session: the request ids of its commands that ended, the newest last (SHELL_REQUESTS at most). */
+  const endedIds = new Map<string, string[]>();
+  const remember = (key: string, rid: string | undefined) => {
+    if (rid === undefined) return;
+    const list = (endedIds.get(key) ?? []).filter((x) => x !== rid);
+    list.push(rid);
+    endedIds.set(key, list.slice(-SHELL_REQUESTS));
+  };
   let seq = 0;
   registerState("shell", {
     order: 64, hub: true,
@@ -69,6 +86,7 @@ export function registerShellRoutes({ sessionRoute, json, log, agent, projects, 
   // a deleted session's command is killed, and has ended (its sandbox process gone) before the worktree is removed
   onSessionDeleted(async (cid) => {
     const key = String(Number(cid)), r = running.get(key);
+    endedIds.delete(key);
     if (!r) return;
     if (stop(r)) log(`session ${key} command stopped (session deleted)`);
     await Promise.race([r.done, Bun.sleep(5000)]);
@@ -116,6 +134,8 @@ export function registerShellRoutes({ sessionRoute, json, log, agent, projects, 
     if (error) return error;
     if (body === null || typeof body !== "object" || Array.isArray(body)) return json(400, { error: "a JSON object is required", code: "bad_shell" });
     if (body.context !== undefined && typeof body.context !== "boolean") return json(400, { error: "context must be true or false", code: "bad_shell" });
+    if (body.requestId !== undefined && (typeof body.requestId !== "string" || body.requestId.length < 1 || body.requestId.length > 100)) return json(400, { error: "requestId must be 1-100 characters", code: "bad_request_id" });
+    const rid: string | undefined = body.requestId;
     let command: string;
     try { command = shellCommand(body.command); } catch (e) {
       if (e instanceof ShellRefused) return json(e.status, { error: e.message, code: e.code, ...(e.params ? { params: e.params } : {}) });
@@ -126,8 +146,14 @@ export function registerShellRoutes({ sessionRoute, json, log, agent, projects, 
     // holds too (its send gate refuses while a command runs): neither can slip in between the other's check and start.
     let ended!: () => void;
     const done = new Promise<void>((resolve) => { ended = resolve; });
-    const r: Running = { id: `${Date.now().toString(36)}${(++seq).toString(36)}`, command, context: body.context !== false, at: Date.now(), ac: new AbortController(), stopped: false, done, ended };
+    const r: Running = { id: `${Date.now().toString(36)}${(++seq).toString(36)}`, command, context: body.context !== false, at: Date.now(), ac: new AbortController(), stopped: false, done, ended, ...(rid !== undefined ? { requestId: rid } : {}) };
     const refused = await withSessionLock(key, async () => {
+      // (Stage 5.0v) the same request again (its answer lost): the command is not run twice
+      if (rid !== undefined) {
+        const now = running.get(key);
+        if (now && now.requestId === rid) return json(202, { ok: true, repeat: true, run: { id: now.id, command: maskAll(now.command), context: now.context, at: now.at } });
+        if (endedIds.get(key)?.includes(rid) || await conv.commit((tx: any) => tx.submissionByRequest(conv.id, shellRequest(rid)), context).catch(() => undefined)) return json(200, { ok: true, repeat: true });
+      }
       if (running.has(key)) return json(409, { error: "a command already runs in this session: stop it first", code: "shell_running" });
       if (!(await getSession(agent, key))) return gone(); // (deleted meanwhile: the delete held the lock)
       if (await sessionWorking(conv)) return json(409, { error: "the session is working: stop it first", code: "session_busy" });
@@ -144,10 +170,10 @@ export function registerShellRoutes({ sessionRoute, json, log, agent, projects, 
     log(`session ${id} command started (${command.length} characters${r.context ? "" : ", not in context"})`);
     void (async () => {
       const d = await execute(conv, r);
-      try { await noteShell(conv, d, timeoutMs); }
+      try { await noteShell(conv, d, timeoutMs, rid !== undefined ? shellRequest(rid) : undefined); }
       catch (e: any) { if (!(e instanceof SessionGone)) log(`session ${id} command outcome not recorded: ${maskAll(String(e?.message ?? e))}`); }
       finally {
-        if (running.get(key) === r) running.delete(key);
+        if (running.get(key) === r) { running.delete(key); remember(key, rid); }
         r.ended();
         await push(id);
       }

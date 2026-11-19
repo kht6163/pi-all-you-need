@@ -34,7 +34,11 @@ async function runShell(sh, typed, full) {
   try {
     sid = current || await ensureSession(rawTitle(full.slice(0, 80)));
     // (the bar comes with the state: a fast command may be done before this answer arrives)
-    await api(`/api/sessions/${sid}/shell`, { method: "POST", body: JSON.stringify({ command: sh.command, context: sh.context }) });
+    // (Stage 5.0v, D248 in addition) one request id per command until it is known taken (lib.d/send-id.js, its own slot
+    // "<sid>:shell" beside the messages'): the same command pressed again after a lost answer runs once
+    const slot = `${sid}:shell`, requestId = window.PiaynLib.sendIdFor(store(), slot, window.PiaynLib.sendFingerprint(["shell", sh.command, sh.context]), uuid);
+    await api(`/api/sessions/${sid}/shell`, { method: "POST", body: JSON.stringify({ command: sh.command, context: sh.context, requestId }) });
+    window.PiaynLib.sendIdDrop(store(), slot, requestId);
   } catch (err) {
     // (a 401 shows the login form; a missing project opens the picker and the text stays for after it)
     if (!askedForProject(err) && (err.message !== "unauthorized" || err.code)) notice(() => t("shell.runFailed", { error: requestErrorText(err.code, err.message, err.params) }));
