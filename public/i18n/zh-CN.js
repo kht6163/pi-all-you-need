@@ -391,6 +391,7 @@
     "queue.moveFailed": "无法移动：{error}",
     "queue.moveGone": "已发送给智能体",
     "queue.moveChanging": "队列一直在变化，请重试",
+    "queue.interruptNotSent": "插话消息未能发送，请重试",
     "queue.moveNotMovable": "报告不能作为中断发送",
     "queue.moveBad": "这条消息不能这样移动",
     "queue.edit": "编辑", // SHORT
@@ -1822,8 +1823,8 @@
     "queue.followUp": "排队", // SHORT
     "queue.followUpTitle": "在当前任务结束后依次执行",
     "queue.interrupt": "中断", // SHORT
-    "queue.interruptTitle": "立即停止当前任务（包括正在运行的工具，与停止相同），然后发送消息。仅一次",
-    "queue.interruptTitleQueue": "立即停止当前任务（包括正在运行的工具，与停止相同；排队中的消息也会取消），然后发送消息。仅一次",
+    "queue.interruptTitle": "立即停止当前任务（包括正在运行的工具），然后发送消息。仅一次",
+    "queue.interruptTitleQueue": "立即停止当前任务（包括正在运行的工具），然后发送消息；排队中的消息保留在它之后。仅一次",
     "queue.cancelAll": "全部取消", // SHORT
     "queue.count": "{count, plural, other {# 条排队中}}",
     "esc.hint": "再按一次 Esc 停止",

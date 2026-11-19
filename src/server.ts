@@ -102,6 +102,7 @@ import { notePersonMessage } from "./agent.ts"; // (a person's message taken: Ag
 import { modelProblem } from "./agent.ts"; // (why a linked session's model cannot be used now, Stage 3.4r)
 import { mcpCardFor, type McpCardLookup } from "./agent.ts"; // (an MCP call's card from its start: the session project's tool index, Stage 3.7m)
 import { continueSession, ContinueRefused } from "./agent.ts"; // (Continue a run that ended without an answer, Stage 4.7l)
+import { InterruptNotSent, QueueChanging } from "./agent.ts"; // (the composer's Interrupt keeps the queue: 409s, Stage 5.0a)
 import { CHECK_MAX_BYTES } from "./goals.ts";
 import { createMcpManager } from "./mcp/manager.ts"; // (MCP servers, Stage 3.7b)
 import { MEMORY_EXTENSION, MemoryStore } from "./memory.ts";
@@ -1132,8 +1133,10 @@ export async function serve(opts: ServeOptions) {
    * message (steer and followUp; queued writes stay), so Stop discards the queue too; the UI says so. stopSession records
    * the stopped task first (note "Stopped."). A Stop of a run also ends its goal loop (Stage 2.5j): a running check is
    * killed and the goal dropped (with a note). `id`: the session id as the caller spelled it (logs, refreshState).
-   * `o.locked` (Stage 3.8b, D145: a message's Interrupt, inside sendMessage): the caller holds the session lock.
-   * `o.only` (Stage 3.8c, D146: a queued message's Interrupt task): only that run; another one (or none) is left alone.
+   * `o.locked`: the caller holds the session lock (Stage 3.8b, D145's message Interrupt inside sendMessage; since Stage
+   * 5.0a the Interrupt task stops with `only`, outside the lock).
+   * `o.only` (Stage 3.8c, D146: the Interrupt task, a queued message's or the composer's): only that run; another one
+   * (or none) is left alone.
    */
   const stopRun = async (conv: any, id: string, o: { locked?: boolean; only?: number } = {}): Promise<boolean> => {
     // (every hub of this session: hubs are keyed by the URL's id, and "07" opens the same session as "7")
@@ -1494,12 +1497,13 @@ export async function serve(opts: ServeOptions) {
     const requestId = typeof body.requestId === "string" && body.requestId.length <= 100 ? body.requestId : undefined;
     // What happens when the session is busy (see WhenBusy in agent.ts). The default keeps the old behavior for every
     // existing client (QA, curl); an idle session ignores it. "interrupt" (Stage 3.8b, D145; HTTP only, a person's
-    // message): once nothing refuses the message (model gate, uploads, expansion, send gates), a working session is
-    // stopped as POST /abort stops it (stopRun: the queue withdrawn, the goal loop ended, "Stopped.") and the message
-    // goes to the idle session; a retried requestId stops nothing (sendMessage's how.interrupt).
+    // message; Stage 5.0a, D262: the queue stays): once nothing refuses the message (model gate, uploads, expansion,
+    // send gates), a working session's queue leaves with a task that stops the run (as POST /abort: the goal loop ended,
+    // "Stopped."), sends the message, then queues the others again; the answer waits for that task (sendMessage's
+    // how.interrupt, src/queue-move.ts). A retried requestId stops nothing; 409 interrupt_not_sent: the task sent nothing.
     const whenBusy = body.whenBusy ?? "steer";
     if (whenBusy !== "steer" && whenBusy !== "followUp" && whenBusy !== "interrupt") return json(400, { error: 'whenBusy must be "steer", "followUp" or "interrupt"' });
-    const interrupt = whenBusy === "interrupt" ? async () => { log(`session ${id} interrupted by a message`); await stopRun(conv, id, { locked: true }); } : undefined;
+    const interrupt = whenBusy === "interrupt" ? agent.interrupter : undefined;
     // "@<agent> <work>" (Stage 3.9l, D174): a person calls one of the agent definitions at once (src/subagents.ts
     // spawnByPerson): its subagent starts with the rest as its work, nothing goes to this session's model now (the report
     // comes back to it as any child's). Only a name that is a definition this session may call: anything else ("@file",
@@ -1554,6 +1558,7 @@ export async function serve(opts: ServeOptions) {
       if (e instanceof ProjectError) return codedError(e);
       if (e instanceof InputRejected) { log(`message rejected in session ${conv.id}: ${(expanded?.text ?? body.text).length} chars not fully scannable`); return json(400, { error: e.message, code: e.code }); }
       if (e instanceof QueueFull) return json(409, { error: e.message, code: e.code, params: e.params });
+      if (e instanceof QueueChanging || e instanceof InterruptNotSent) return json(409, { error: e.message, code: e.code });
       if (e instanceof SendRefused) return json(e.status, { error: e.message, code: e.code });
       if (e instanceof SessionGone) return gone();
       throw e;

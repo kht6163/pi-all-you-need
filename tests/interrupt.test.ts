@@ -1,8 +1,9 @@
-// The composer's Interrupt (Stage 3.8b, D145; adapted from pi-pocket (MIT) 0.20.0 1923035 / c40be26): POST /messages
-// with whenBusy "interrupt" stops the running answer as POST /abort does (the queue withdrawn, the goal dropped,
-// "Stopped."), then the message is answered; a retried requestId does not stop the run its first submission started;
-// a refused message stops nothing; an idle session gets a plain send. The stub model streams STUB_LONG slowly
-// (PIAYN_STUB_TPS 20). Run: bun test tests/interrupt.test.ts
+// The composer's Interrupt (Stage 3.8b, D145; adapted from pi-pocket (MIT) 0.20.0 1923035 / c40be26; Stage 5.0a, D262
+// after a60b9594): POST /messages with whenBusy "interrupt" stops the running answer (the goal dropped, "Stopped."),
+// the message goes first and the queued messages stay queued behind it in their order and modes; a retried requestId
+// (also two POSTs at the same moment) stops nothing more and sends once; a refused message stops nothing; an idle
+// session gets a plain send. The stub model streams STUB_LONG slowly (PIAYN_STUB_TPS 20). The report batch and the
+// origin prefixes: tests/queue-move.test.ts (in-process). Run: bun test tests/interrupt.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, waitReply, type Client } from "./helpers/http.ts";
@@ -36,23 +37,40 @@ const notes = (st: any) => st.items.filter((i: any) => i.type === "note").map((i
 const userTexts = (st: any) => st.items.filter((i: any) => i.type === "user" && !i.queued).map((i: any) => i.text);
 
 describe("Interrupt (whenBusy interrupt)", () => {
-  test("stops a streaming run at once, withdraws the queue and drops the goal; then the message is answered", async () => {
+  test("stops a streaming run at once and drops the goal; the message goes first, the queued ones stay behind it in order", async () => {
     const id = await newSession();
     expect((await c.post(`/api/sessions/${id}/goal`, { command: "false" })).status).toBe(200);
     expect((await send(id, "STUB_LONG:300", undefined, "i-1")).status).toBe(202);
     await until(id, streaming, "the long answer streams");
-    expect((await send(id, "queued one", "followUp", "i-2")).status).toBe(202);
-    expect((await send(id, "steered one", "steer", "i-3")).status).toBe(202);
+    expect((await send(id, "steered one", "steer", "i-2")).status).toBe(202);
+    expect((await send(id, "queued one", "followUp", "i-3")).status).toBe(202);
     const started = Date.now();
-    const r = await send(id, "never mind", "interrupt", "i-4");
+    const r = await send(id, "STUB_LONG:60", "interrupt", "i-4");
     expect(r.status).toBe(202);
-    const { state: st } = await waitReply(c, id, "stub reply: never mind");
-    expect(Date.now() - started).toBeLessThan(5000); // (the long answer would take 15 s)
-    expect(userTexts(st)).toEqual(["STUB_LONG:300", "never mind"]); // the queued ones were withdrawn, never placed
-    expect(st.items.some((i: any) => i.queued)).toBe(false);
-    expect(notes(st)).toContain("aborted"); // "Stopped." as after Stop
+    // the answer comes once the message went: the others are queued again behind it, with their modes
+    const mid = await state(id);
+    expect(mid.items.filter((i: any) => i.queued).map((i: any) => `${i.text}:${i.mode}`)).toEqual(["steered one:steer", "queued one:followUp"]);
+    expect(userTexts(mid)).toEqual(["STUB_LONG:300", "STUB_LONG:60"]);
+    const st = await until(id, (x) => !x.busy && userTexts(x).includes("queued one"), "the others answered", 20_000);
+    expect(Date.now() - started).toBeLessThan(14_000); // (the long answer would take 15 s)
+    expect(userTexts(st)).toEqual(["STUB_LONG:300", "STUB_LONG:60", "steered one", "queued one"]);
+    expect(notes(st).filter((n: string) => n === "aborted")).toEqual(["aborted"]); // "Stopped." as after Stop, once
+    expect(notes(st)).toContain("goal_dropped");
     expect(st.goal).toBeUndefined(); // the goal loop ended as Stop ends it
     expect(s.log()).toContain(`session ${id} interrupted by a message`);
+  }, 40_000);
+
+  test("two POSTs of one request at the same moment stop the run once and send the message once", async () => {
+    const id = await newSession();
+    expect((await send(id, "STUB_LONG:300", undefined, "d-1")).status).toBe(202);
+    await until(id, streaming, "the run streams");
+    expect((await send(id, "kept", "followUp", "d-2")).status).toBe(202);
+    const [a, b] = await Promise.all([send(id, "now this", "interrupt", "d-3"), send(id, "now this", "interrupt", "d-3")]);
+    expect([a.status, b.status, a.j.id]).toEqual([202, 202, b.j.id]);
+    const st = await until(id, (x) => !x.busy && userTexts(x).includes("kept"), "both answered", 15_000);
+    expect(userTexts(st)).toEqual(["STUB_LONG:300", "now this", "kept"]);
+    expect(notes(st)).toEqual(["aborted"]);
+    expect(s.log().split(`session ${id} interrupted by a message`).length - 1).toBe(1);
   }, 30_000);
 
   test("a retried request id does not stop the run that its first submission started", async () => {

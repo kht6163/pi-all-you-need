@@ -390,6 +390,7 @@
     "queue.moveFailed": "移動できませんでした: {error}",
     "queue.moveGone": "すでにエージェントに渡されています",
     "queue.moveChanging": "キューが変わり続けています。もう一度お試しください",
+    "queue.interruptNotSent": "割り込みメッセージを送れませんでした。もう一度お試しください",
     "queue.moveNotMovable": "報告は中断として送れません",
     "queue.moveBad": "このメッセージはその方法では移動できません",
     "queue.edit": "編集", // SHORT
@@ -1821,8 +1822,8 @@
     "queue.followUp": "キュー", // SHORT
     "queue.followUpTitle": "現在の作業が終わった後、順番に実行します",
     "queue.interrupt": "中断", // SHORT
-    "queue.interruptTitle": "現在の作業をすぐに止め(実行中のツールも、停止と同じく)、メッセージを送ります。1回だけ",
-    "queue.interruptTitleQueue": "現在の作業をすぐに止め(実行中のツールも、停止と同じく。待機中のメッセージも取り消されます)、メッセージを送ります。1回だけ",
+    "queue.interruptTitle": "現在の作業をすぐに止め(実行中のツールも)、メッセージを送ります。1回だけ",
+    "queue.interruptTitleQueue": "現在の作業をすぐに止め(実行中のツールも)、メッセージを送ります。待機中のメッセージはその後ろにそのまま残ります。1回だけ",
     "queue.cancelAll": "すべて取消", // SHORT
     "queue.count": "{count, plural, other {待機中 #件}}",
     "esc.hint": "もう一度 Esc を押すと停止",

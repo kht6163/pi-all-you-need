@@ -170,4 +170,82 @@ describe("the interrupt task (in-process)", () => {
       expect(st.items.filter((i: any) => i.type === "note").map((i: any) => i.code)).toEqual(["aborted"]);
     } finally { await h.close(context).catch(() => {}); }
   }, 30_000);
+
+  test("the composer's Interrupt (Stage 5.0a): a report batch, a webhook's and a schedule's message stay behind it with their origins; a moved one keeps a report too; a handoff that sent nothing leaves no receipt", async () => {
+    process.env.PIAYN_STUB_TPS = "20";
+    const { openAgent, createSession, sendMessage, summarize, stoppedTasks, context, SessionMeta } = await import("../src/agent.ts");
+    const { REPORT_ENTRY_KIND } = await import("../src/subagents.ts");
+    const { InterruptsDoc } = await import("../src/queue-move.ts");
+    const { mcpOrigin } = await import("../src/mcp/tools.ts");
+    const dir = join(tmp, "inproc-composer");
+    mkdirSync(dir, { recursive: true });
+    const agent = await openAgent({ stub: true, dbPath: join(dir, "q.sqlite"), workspace: dir, shellPath: "/bin/sh", modelId: "x", log() {} });
+    delete process.env.PIAYN_STUB_TPS;
+    const h: any = agent.harness;
+    h.resume();
+    const view = async (conv: any) => { const v = await viewState(conv, context); const r = summarize(v.value, { stopped: await stoppedTasks(agent, conv) }); v.dispose?.(); return r; };
+    const live = async (conv: any) => { for (let i = 0; i < 200 && !(await view(conv)).items.some((x: any) => x.type === "assistant" && x.live); i++) await Bun.sleep(20); };
+    const placedOf = (st: any) => st.items.filter((i: any) => (i.type === "user" || i.type === "subagent-report") && !i.queued).map((i: any) => i.type === "subagent-report" ? `report:${i.reports.map((r: any) => r.name).join(",")}` : i.text);
+    const rec = async (conv: any, rid: string) => conv.commit((tx: any) => tx.submissionByRequest(conv.id, rid), context);
+    const report = (name: string) => ({ kind: REPORT_ENTRY_KIND, data: { reports: [{ name, sessionId: "99", status: "answered" }] } });
+    const how = { interrupt: agent.interrupter };
+    try {
+      // the composer's Interrupt with a report batch, a webhook's and a schedule's message queued
+      const conv: any = await createSession(agent, dir);
+      await sendMessage(conv, "STUB_LONG:300", "c-0");
+      await live(conv);
+      const rep = await sendMessage(conv, "[subagent kid] done", "subagent-reports:7:1", undefined, "followUp", undefined, undefined, undefined, undefined, undefined, report("kid"));
+      const hook = await sendMessage(conv, "from a webhook", "hook-w1", undefined, "followUp");
+      const sch = await sendMessage(conv, "scheduled one", "schedule:3:1", undefined, "followUp");
+      // the unattended gate waits for the webhook's message (set by its send): it follows the new request id
+      expect((await h.snapshot(SessionMeta, conv.id, context)).mcpGate.pending).toEqual(["subagent-reports:7:1", "hook-w1", "schedule:3:1"]);
+      const sent = await sendMessage(conv, "now this", "c-1", undefined, "steer", undefined, undefined, undefined, undefined, undefined, undefined, how);
+      expect(typeof sent.id).toBe("string");
+      expect((await rec(conv, "c-1"))?.id).toBe(Number(sent.id));
+      expect((await h.snapshot(InterruptsDoc, conv.id, context))?.pending ?? {}).toEqual({}); // the receipt went with the send
+      const rids = [`subagent-reports:7:1~${rep.id}`, `hook-w1~${hook.id}`, `schedule:3:1~${sch.id}`];
+      expect(rids.map((r) => mcpOrigin(r))).toEqual(["subagent", "webhook", "schedule"]);
+      for (const r of rids) expect((await rec(conv, r))?.status).toBeDefined();
+      expect((await h.snapshot(SessionMeta, conv.id, context)).mcpGate.pending).toEqual(rids);
+      for (let i = 0; i < 300 && !placedOf(await view(conv)).includes("scheduled one"); i++) await Bun.sleep(20);
+      await conv.waitForIdle(context);
+      const st = await view(conv);
+      // the report reached the parent (before 5.0a: withdrawn by the stop and dropped by its courier)
+      expect(placedOf(st)).toEqual(["STUB_LONG:300", "now this", "report:kid", "from a webhook", "scheduled one"]);
+      expect(st.items.filter((i: any) => i.type === "note").map((i: any) => i.code)).toEqual(["aborted"]);
+
+      // a queued message's Interrupt keeps a report batch too
+      const c2: any = await createSession(agent, dir);
+      await sendMessage(c2, "STUB_LONG:300", "m-0");
+      await live(c2);
+      await sendMessage(c2, "[subagent pal] done", "subagent-reports:8:1", undefined, "followUp", undefined, undefined, undefined, undefined, undefined, report("pal"));
+      const mv = await sendMessage(c2, "moved one", "m-1", undefined, "followUp");
+      expect(await agent.moveQueued(c2, Number(mv.id), "interrupt")).toBe("moved");
+      for (let i = 0; i < 300 && !placedOf(await view(c2)).includes("report:pal"); i++) await Bun.sleep(20);
+      await c2.waitForIdle(context);
+      expect(placedOf(await view(c2))).toEqual(["STUB_LONG:300", "moved one", "report:pal"]);
+
+      // a handoff whose message could not be sent leaves no receipt (pi-pocket 5da1c7e1): a retry of it is sent
+      const c3: any = await createSession(agent, dir);
+      await sendMessage(c3, "STUB_LONG:300", "z-0");
+      await live(c3);
+      // (sent nothing: the session looked deleted when it ran; it is back after)
+      const t = await c3.commit(async (tx: any) => {
+        const receipts = await tx.doc(InterruptsDoc, c3.id);
+        const meta = await tx.doc(SessionMeta, c3.id);
+        const task = await tx.createTask(agent.queueInterruptTask, { content: "lost", requestId: "z-1", others: [] }, { ownership: { kind: "conversation" }, background: true, conversationId: c3.id });
+        receipts.pending["z-1"] = Number(task);
+        meta.deletedAt = 1;
+        return task;
+      }, context);
+      for (let i = 0; i < 300 && (await h.getTask(t, context))?.state?.status !== "terminal"; i++) await Bun.sleep(20);
+      await c3.commit(async (tx: any) => { delete (await tx.doc(SessionMeta, c3.id)).deletedAt; }, context);
+      expect(await rec(c3, "z-1")).toBeUndefined();
+      expect((await h.snapshot(InterruptsDoc, c3.id, context))?.pending ?? {}).toEqual({});
+      const again = await sendMessage(c3, "sent at last", "z-1", undefined, "steer", undefined, undefined, undefined, undefined, undefined, undefined, how);
+      expect((await rec(c3, "z-1"))?.id).toBe(Number(again.id));
+      await c3.waitForIdle(context);
+      expect(placedOf(await view(c3))).toEqual(["STUB_LONG:300", "sent at last"]);
+    } finally { await h.close(context).catch(() => {}); }
+  }, 60_000);
 });

@@ -413,6 +413,7 @@
     "queue.moveFailed": "옮기지 못했어요: {error}",
     "queue.moveGone": "이미 에이전트에 전달된 메시지예요",
     "queue.moveChanging": "대기열이 계속 바뀌고 있어요. 다시 해 보세요",
+    "queue.interruptNotSent": "끼어들기 메시지를 보내지 못했어요. 다시 해 보세요",
     "queue.moveNotMovable": "보고는 중단으로 보낼 수 없어요",
     "queue.moveBad": "이 메시지는 그렇게 옮길 수 없어요",
     "queue.edit": "수정", // SHORT
@@ -1844,8 +1845,8 @@
     "queue.followUp": "대기열", // SHORT
     "queue.followUpTitle": "지금 작업이 끝난 뒤 차례대로 실행해요",
     "queue.interrupt": "중단", // SHORT
-    "queue.interruptTitle": "지금 작업을 바로 멈추고(실행 중인 도구도, 정지처럼) 메시지를 보내요. 한 번만 적용돼요",
-    "queue.interruptTitleQueue": "지금 작업을 바로 멈추고(실행 중인 도구도, 정지처럼; 대기 중인 메시지도 취소돼요) 메시지를 보내요. 한 번만 적용돼요",
+    "queue.interruptTitle": "지금 작업을 바로 멈추고(실행 중인 도구도) 메시지를 보내요. 한 번만 적용돼요",
+    "queue.interruptTitleQueue": "지금 작업을 바로 멈추고(실행 중인 도구도) 메시지를 보내요. 대기 중인 메시지는 그 뒤에 그대로 남아요. 한 번만 적용돼요",
     "queue.cancelAll": "모두 취소", // SHORT
     "queue.count": "{count, plural, other {대기 중 #개}}",
     "esc.hint": "Esc를 한 번 더 누르면 정지",

@@ -56,7 +56,7 @@ import { SPEND_ENTRY_KIND, spendStopText } from "./spend.ts"; // the token limit
 import { PUSH_ENTRY_KIND, pushNote } from "./push.ts"; // push's transcript note (Stage 3.5e, D116)
 import { createPrComment, PR_COMMENT_ENTRY_KIND, PR_COMMENT_EXTENSION, PR_COMMENT_TOOL, prCommentCall, prCommentNote } from "./pr-comment.ts"; // PR comment (Stage 3.5b)
 import { createPrWatch, PR_REPORT_ENTRY_KIND, PR_WATCH_ENTRY_KIND, PR_WATCH_EXTENSION, PR_WATCH_TOOL, prUrlParts, type PrWatchTiming, type SendResult } from "./pr-watch.ts";
-import { createQueueMove, type MoveMode, type MoveResult } from "./queue-move.ts";
+import { createQueueMove, type Interrupter, type MoveMode, type MoveResult } from "./queue-move.ts";
 import { readCodingTools } from "./read-images.ts"; // read's images resized and converted (Stage 4.9q, D261)
 import { ModelImages } from "./model-images.ts"; // attached images made ready as they upload (Stage 4.6b, D213)
 import { SESSION_TAGS_EXTENSION, tagsField } from "./session-tags.ts"; // session tags (Stage 3.8h, D151)
@@ -1376,6 +1376,8 @@ export async function openAgent(opts: AgentOptions) {
     moveQueued: (conv: any, sid: number, mode: MoveMode): Promise<MoveResult> => withSessionLock(String(conv.id), () => queueMove.move(conv, sid, mode)),
     /** The durable task a queued message's Interrupt makes (moveQueued; tests rerun it as a restart would). */
     queueInterruptTask: queueMove.task,
+    /** The composer's Interrupt (Stage 5.0a, D262): sendMessage's how.interrupt (src/queue-move.ts interrupter). */
+    interrupter: queueMove.interrupter,
     /** PR watch (Stage 3.3j, src/pr-watch.ts): start / stop / stopAll / get / list / view, attach (the server); undefined without opts.prWatch. */
     prWatch,
     /** PR comment (Stage 3.5b, src/pr-comment.ts): list / post / reject / field, attach (the server); undefined without opts.prComment. */
@@ -1782,6 +1784,14 @@ export class QueueFull extends Error {
   readonly code = "queue_full";
   readonly params = { max: MAX_QUEUED };
 }
+/** The composer's Interrupt (Stage 5.0a, D262): the queue kept changing while its request ids were read (409). */
+export class QueueChanging extends Error {
+  readonly code = "queue_changing";
+}
+/** The composer's Interrupt (Stage 5.0a, D262): its task ended without sending the message (409; a retry makes a new one). */
+export class InterruptNotSent extends Error {
+  readonly code = "interrupt_not_sent";
+}
 
 // The read tool cuts a line longer than its byte limit (50KB) mid-line: a base64url run ending at that cut may be the
 // start of a token whose rest was cut off (no hash can recognize a prefix), so the run's last (up to) 42 characters are
@@ -1863,20 +1873,27 @@ export function checkSendable(text: string): void {
  * retry of an admitted request id): "late" throws ScheduleLate, "stale" (edited, paused, cancelled) ScheduleStale, and
  * nothing is written.
  * `input`: the input's entry kind and data instead (Stage 3.2h: subagents' reports to their parent, subagents.ts).
- * `how.interrupt` (Stage 3.8b, D145: POST /messages whenBusy "interrupt", a person's message only): once every refusal
- * of this send has passed (send gates, a deleted session), and when the session works (a run, or queued messages) and
- * `requestId` is not admitted yet (a retry must not stop the run its first submission started), it is called under the
- * session lock before the submit: the server's Stop (stopRun with `locked`: the queue is withdrawn, so the queue cap
- * does not apply). The message then goes to the idle session.
+ * `how.interrupt` (Stage 3.8b, D145: POST /messages whenBusy "interrupt", a person's message only; Stage 5.0a, D262:
+ * the queue stays): once every refusal of this send has passed (send gates, a deleted session), and when the session
+ * works (a run, or queued messages) and `requestId` is not admitted yet (a retry must not stop the run its first
+ * submission started), the commit that would admit the message instead takes the queue out and makes the interrupt task
+ * with a receipt (src/queue-move.ts interrupter; the meta writes below in that commit too): the task stops only the run
+ * seen now, sends the message, then queues the others again in their order with their modes. No queue cap (the others
+ * leave the queue). A receipt already there (a retry, a second POST at the same moment, one after a restart) waits for
+ * that task. The wait is outside the session lock (the task's stop takes it); the message's submission id then, or
+ * InterruptNotSent (409 interrupt_not_sent) when the task sent nothing. A code mode change waiting for this send
+ * applies from the next one (as for a send while busy).
  */
-export async function sendMessage(conv: any, text: string, requestId?: string, thinkingLevel?: ThinkingLevel, whenBusy: WhenBusy = "steer", attachments?: MessageAttachments, model?: ModelRef, choose?: ChooseNext, command?: Expanded, scheduled?: { id: string; check?: (tx: any) => Promise<"ok" | "late" | "stale"> }, input?: { kind: string; data: Record<string, unknown> }, how: { interrupt?: () => Promise<unknown> } = {}) {
+export async function sendMessage(conv: any, text: string, requestId?: string, thinkingLevel?: ThinkingLevel, whenBusy: WhenBusy = "steer", attachments?: MessageAttachments, model?: ModelRef, choose?: ChooseNext, command?: Expanded, scheduled?: { id: string; check?: (tx: any) => Promise<"ok" | "late" | "stale"> }, input?: { kind: string; data: Record<string, unknown> }, how: { interrupt?: Interrupter } = {}) {
   // a person's message noted by onPersonMessage (the unattended gate, Stage 3.7g): taken now, so one refused below
   // (InputRejected, SendRefused, QueueFull) opens nothing; only a send that looks like a person's takes the note
+  // (an Interrupt keeps a receipt by its request id: one without gets its own, a person's as before)
+  if (how.interrupt && requestId === undefined) requestId = `interrupt:${crypto.randomUUID()}`;
   const personNoted = mcpOrigin(requestId, input) === "person" && mcpPersonNoted.delete(String(conv?.id));
   const refs = attachments?.refs ?? [];
   checkSendable(text);
   // Under the session lock: a delete of this session runs entirely before or after this send (see withSessionLock).
-  return withSessionLock(String(conv.id), async () => {
+  const out = await withSessionLock(String(conv.id), async (): Promise<{ id: string } | { task: number; started: boolean }> => {
     checkSendGates(String(conv.id)); // (SendRefused: a "!" command runs in the session, Stage 3.1c)
     // The server's thinking level and default model (saved default / --model) apply to every session that follows the
     // default, also ones created under an earlier setting: from this message on (a message steered into a running
@@ -1913,9 +1930,11 @@ export async function sendMessage(conv: any, text: string, requestId?: string, t
     // One commit admits the message together with piayn's own meta writes (Stage 4.7m, D225: pi-durable 1.5's
     // Conversation.submit(tx, draft)), so a crash or a refusal leaves neither: no title, unattended gate or tool flag
     // without the message they were written for, and the queue cap is checked in the commit that queues.
-    let mayStop = !!how.interrupt, idleOnly = !!cmWanted;
-    for (;;) {
-      const r: { stop: true } | { full: true } | { idle: true } | { id: unknown } = await conv.commit(async (tx: any) => {
+    const interrupter = how.interrupt, requests = new Map<number, string | undefined>();
+    let idleOnly = !!cmWanted;
+    for (let attempt = 0; ; attempt++) {
+      if (interrupter && requestId !== undefined) await interrupter.requestIds(conv, requests);
+      const r: { again: true } | { full: true } | { idle: true } | { id: unknown } | { task: number; started: boolean } = await conv.commit(async (tx: any) => {
         // Deleted meanwhile: refused before anything else (a throw rolls the whole commit back).
         const m = await tx.doc(SessionMeta, conv.id);
         if (!m.createdAt || m.deletedAt) throw new SessionGone("no such session");
@@ -1935,10 +1954,13 @@ export async function sendMessage(conv: any, text: string, requestId?: string, t
           if (v === "late") throw new ScheduleLate("its window is shut");
           if (v === "stale") throw new ScheduleStale("the schedule changed");
         }
-        // an Interrupt (how.interrupt) stops a working session first, outside this commit: nothing is written now, and
-        // the message comes back here once the queue is withdrawn (so no cap)
-        if (mayStop && !known && (queued > 0 || (await tx.doc(LiveDoc, conv.id)).run !== undefined)) return { stop: true };
-        if (!known && queued >= MAX_QUEUED) return { full: true };
+        // an Interrupt (how.interrupt, Stage 5.0a): an earlier POST's task that has not sent yet is waited for; a working
+        // session gets a new one below (the queue leaves with it, so no cap)
+        const receipt = interrupter && !known && requestId !== undefined ? await interrupter.receipt(tx, conv, requestId) : undefined;
+        if (receipt !== undefined) return { task: receipt, started: false };
+        const run = interrupter && !known && requestId !== undefined ? (await tx.doc(LiveDoc, conv.id)).run?.taskId : undefined;
+        const interrupting = interrupter && !known && requestId !== undefined && (queued > 0 || run !== undefined);
+        if (!interrupting && !known && queued >= MAX_QUEUED) return { full: true };
         // a person's message opens the unattended gate (Stage 3.7g), but not ahead of a message that set it and is still
         // queued (its own turn has not started): those stay pending
         let stillQueued: string[] | undefined;
@@ -1948,9 +1970,17 @@ export async function sendMessage(conv: any, text: string, requestId?: string, t
             if (rid === "" ? queued > 0 : (await tx.submissionByRequest(conv.id, rid))?.status === "queued") stillQueued.push(rid);
           }
         }
-        let id: unknown;
-        try { id = await conv.submit(tx, idleOnly ? { ...draft, whenIdle: "reject" } : draft); }
-        catch (e) { if (idleOnly && e instanceof ConversationIdle) return { idle: true }; throw e; }
+        let id: unknown, task: number | undefined;
+        if (interrupting) {
+          const made = await interrupter!.begin(tx, conv, m, { content, requestId: requestId!, ...(draft.entry ? { entry: draft.entry } : {}) }, requests, run === undefined ? undefined : Number(run));
+          if (made === "again") return { again: true };
+          task = made.task;
+          // the gate's pending messages left the queue with the others and come back behind this one, renamed
+          if (stillQueued) stillQueued = stillQueued.flatMap((rid) => (rid === "" ? (made.taken.others.length ? [""] : []) : made.taken.renamed.has(rid) ? [made.taken.renamed.get(rid)!] : []));
+        } else {
+          try { id = await conv.submit(tx, idleOnly ? { ...draft, whenIdle: "reject" } : draft); }
+          catch (e) { if (idleOnly && e instanceof ConversationIdle) return { idle: true }; throw e; }
+        }
         // a title the user set (rename) is never replaced by the first message
         // (an attachment-only message is titled by its file names)
         const titleSrc = command ? command.typed : text.trim() ? text : refs.map((r) => r.display).join(", ");
@@ -1969,14 +1999,19 @@ export async function sendMessage(conv: any, text: string, requestId?: string, t
         if (command?.kind === "skill" && command.name === ARCHIFY_ID) m.archify = true;
         // the user's /skill:design (Stage 4.0e, D189): the design tool runs in this session from this turn on (never PiP's)
         if (command?.kind === "skill" && command.name === DESIGN_EXTENSION && !m.pip) m.design = true;
-        return { id };
+        return task !== undefined ? { task, started: true } : { id };
       }, context);
       if ("full" in r) throw new QueueFull(`queue full: at most ${MAX_QUEUED} queued messages; wait or withdraw some`);
-      if ("stop" in r) { mayStop = false; await how.interrupt!(); continue; }
+      if ("again" in r) { if (attempt >= 3) throw new QueueChanging("the queue keeps changing; try again"); continue; }
       if ("idle" in r) { idleOnly = false; await conv.configure(cmWanted, context); continue; }
+      if ("task" in r) return r;
       return { id: String(r.id) };
     }
   });
+  if ("id" in out) return out;
+  const sent = await how.interrupt!.wait(conv, out.task, requestId!, out.started);
+  if (sent === undefined) throw new InterruptNotSent("the Interrupt message could not be sent; try again");
+  return { id: sent };
 }
 
 /** What a model check needs from the provider directory (server.ts passes ProviderDirectory). */

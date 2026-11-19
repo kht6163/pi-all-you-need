@@ -391,6 +391,7 @@
     "queue.moveFailed": "Could not move it: {error}",
     "queue.moveGone": "Already delivered to the agent",
     "queue.moveChanging": "The queue keeps changing; try again",
+    "queue.interruptNotSent": "The Interrupt message could not be sent; try again",
     "queue.moveNotMovable": "Reports cannot be sent as an Interrupt",
     "queue.moveBad": "This message cannot be moved that way",
     "queue.edit": "Edit", // SHORT
@@ -1822,8 +1823,8 @@
     "queue.followUp": "Queue", // SHORT
     "queue.followUpTitle": "Runs in order after the current task ends",
     "queue.interrupt": "Interrupt", // SHORT
-    "queue.interruptTitle": "Stops the current task right away (its tool run too, as Stop does), then sends the message. Once only",
-    "queue.interruptTitleQueue": "Stops the current task right away (its tool run too, as Stop does; queued messages are canceled too), then sends the message. Once only",
+    "queue.interruptTitle": "Stops the current task right away (its tool run too), then sends the message. Once only",
+    "queue.interruptTitleQueue": "Stops the current task right away (its tool run too), then sends the message; the queued messages stay queued after it. Once only",
     "queue.cancelAll": "Cancel all", // SHORT
     "queue.count": "{count, plural, one {# queued} other {# queued}}",
     "esc.hint": "Press Esc again to stop",

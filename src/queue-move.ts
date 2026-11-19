@@ -1,22 +1,29 @@
 /**
  * Moving a queued message (Stage 3.8c, D146; adapted from pi-pocket (MIT) 0.20.0 src/server/commands.ts moveQueued and
  * src/server/resend.ts InterruptTask): a queued steer goes to the queue (followUp) or back, or the message is sent now
- * as an Interrupt.
+ * as an Interrupt. The composer's Interrupt (Stage 5.0a, D262; after pi-pocket (MIT) a60b9594, 5da1c7e1) is the same
+ * handoff with a message that was never queued.
  *
  * - steer / followUp: the inbox item's mode changes in one commit (pi-durable places items by their mode at the next
  *   boundary). Only what the UI may withdraw moves (agent.ts withdrawQueued's rule: a steer or followUp item; a queued
  *   write never).
- * - interrupt: in ONE commit the message leaves the queue together with the other queued messages (not writes, not a
- *   subagent's or PiP's report batch: those stay, so the stop below treats them as Stop does), each settled
- *   unanswered/aborted, and a background task is created carrying the message, the live run's task id at that moment
- *   and the others (content, mode, request id, entry). The task stops only that run (when it still runs: Stop's record
- *   for the "Stopped." note, the goal loop ended, as POST /abort; `deps.stop`), sends the message, then queues the
- *   others again in their order with their modes. Every one goes under a request id derived from its first one
- *   (`<first>~<moved id>`: its origin prefix stays, so the MCP unattended gate classifies it as before, src/mcp/tools.ts
- *   mcpOrigin), so a restart at any point sends each once (pi-durable keeps one submission per request id).
+ * - interrupt: in ONE commit the message leaves the queue together with every other queued message but writes (a
+ *   subagent's or PiP's report batch too, Stage 5.0a: left in the queue, the stop withdrew it and its courier dropped
+ *   it as withdrawn), each settled unanswered/aborted (`takeQueued`), and a background task is created carrying the
+ *   message, the live run's task id at that moment and the others (content, mode, request id, entry). The task stops
+ *   only that run (when it still runs: Stop's record for the "Stopped." note, the goal loop ended, as POST /abort;
+ *   `deps.stop`), sends the message, then queues the others again in their order with their modes. Every one goes under
+ *   a request id derived from its first one (`<first>~<n>`: its origin prefix stays, so the MCP unattended gate
+ *   classifies it as before, src/mcp/tools.ts mcpOrigin, and a report batch's copy is still "subagent"), so a restart at
+ *   any point sends each once (pi-durable keeps one submission per request id).
+ * - the composer's Interrupt (`interrupter`, agent.ts sendMessage's how.interrupt): the commit that admits the person's
+ *   message makes that task instead when the session works, with a receipt (InterruptsDoc: request id -> task) so a
+ *   retry, a second POST at the same moment or one after a restart waits for the same task rather than stopping a newer
+ *   run; the task's send removes the receipt in the commit that submits, and its last commit removes it too (a task
+ *   that sent nothing leaves none: a retry makes a new handoff).
  */
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { defineTask, InboxDoc, LiveDoc } from "@earendil-works/pi-durable";
+import { defineDoc, defineTask, InboxDoc, LiveDoc } from "@earendil-works/pi-durable";
 import { gatePending, gateOf } from "./mcp/tools.ts";
 import { maskAll } from "./mask.ts";
 import { PIP_REPORT_KIND } from "./pip.ts";
@@ -26,17 +33,29 @@ import { REPORT_ENTRY_KIND } from "./subagents.ts";
 export type Requeue = { content: unknown; mode: "steer" | "followUp"; requestId: string; entry?: { kind: string; data: unknown } };
 /** The interrupt task's input: the moved message, the run it stops (none: nothing ran), the others in their order. */
 export type InterruptInput = { content: unknown; requestId: string; entry?: { kind: string; data: unknown }; run?: number; others: Requeue[] };
+/** The composer's Interrupts not yet admitted as messages (Stage 5.0a, D262; pi-pocket (MIT) a60b9594 InterruptsDoc):
+ * request id -> the task carrying it. A retry finds the same task, also after a restart. */
+export const InterruptsDoc = defineDoc<{ pending: Record<string, number> }>({
+  kind: "piayn.interrupts",
+  version: 1,
+  scope: "conversation",
+  history: "latest",
+  checkpointWhen: () => false,
+  fork: "initial",
+  initial: () => ({ pending: {} }),
+});
 export type MoveMode = "steer" | "followUp" | "interrupt";
 /** What a move came to: moved; gone (already went to the agent, withdrawn, or a write); changing (the queue kept
- * changing while its request ids were read); not_movable (a report batch cannot be sent as an Interrupt). */
+ * changing while its request ids were read); not_movable (a report batch itself cannot be sent as an Interrupt). */
 export type MoveResult = "moved" | "gone" | "changing" | "not_movable";
 
-/** Report batches a courier sends (src/subagents.ts, src/pip.ts): they stay in the queue on an Interrupt. */
+/** Report batches a courier sends (src/subagents.ts, src/pip.ts): not sent as an Interrupt themselves (they go with the others). */
 const REPORT_KINDS = new Set([REPORT_ENTRY_KIND, PIP_REPORT_KIND]);
 const isReports = (item: any) => typeof item?.entry?.kind === "string" && REPORT_KINDS.has(item.entry.kind);
 const finished = { status: "terminal", outcome: { status: "completed", result: null } } as const;
 const context = BACKGROUND_CONTEXT;
-/** The request id an item goes out with again: its first one without earlier moves' suffixes, then `~<moved id>`. */
+/** The request id an item goes out with again: its first one without earlier moves' suffixes, then `~<moved id>`
+ * (a queued message's Interrupt: that message's submission id; the composer's: each item's own). */
 export const movedRequestId = (first: string | undefined, moved: number, at: number): string =>
   first === undefined ? `queue-move:${moved}:${at}` : `${first.replace(/(~\d+)+$/, "")}~${moved}`;
 const plain = (x: unknown) => (x === undefined ? undefined : JSON.parse(JSON.stringify(x)));
@@ -51,6 +70,53 @@ export type QueueMoveDeps = {
   /** Thrown when the session is gone (agent.ts SessionGone). */
   gone: () => Error;
 };
+
+/** What `takeQueued` took: the others to queue again (in order) and their request ids old -> new. */
+export type Taken = { others: Requeue[]; renamed: Map<string, string> };
+/** The composer's Interrupt in sendMessage's commit (Stage 5.0a, D262): see `interrupter` in createQueueMove. */
+export type Interrupter = {
+  /** Request ids of the queued inputs, read before the commit (a commit cannot read a submission by its id). */
+  requestIds: (conv: any, into: Map<number, string | undefined>) => Promise<void>;
+  /** In the commit, before its first write: the task an earlier POST of `requestId` made, if it has not sent yet. */
+  receipt: (tx: any, conv: any, requestId: string) => Promise<number | undefined>;
+  /** In the commit, after every read: the queue taken (`takeQueued`), the task made and its receipt written. "again":
+   * an input came since the request ids were read (nothing written). */
+  begin: (tx: any, conv: any, meta: any, message: { content: unknown; requestId: string; entry?: { kind: string; data: unknown } }, requests: Map<number, string | undefined>, run: number | undefined) => Promise<{ task: number; taken: Taken } | "again">;
+  /** Outside the session lock (the task's stop takes it): waits for the task, then the message's submission id, if any.
+   * `started`: this POST made the task (the log line). */
+  wait: (conv: any, task: number, requestId: string, started: boolean) => Promise<string | undefined>;
+};
+
+/**
+ * In a commit that has read everything it reads (the caller holds the session lock): every queued input but writes and
+ * `except` leaves the queue, settled unanswered/aborted, so a stop's withdrawal cannot reach them; what to queue again
+ * comes back in their order with their modes and entries (a report batch's copy keeps its kind and request id prefix:
+ * still its courier's "subagent" / PiP's report, D146 supplement). Each goes under `movedRequestId(first, tag ?? its own
+ * id)`; the MCP unattended gate's pending ids follow (`meta`, a draft of this commit). "again": an input queued since
+ * `requests` was read (nothing written).
+ */
+export function takeQueued(tx: any, items: any[], meta: any, requests: Map<number, string | undefined>, o: { except?: number; tag?: number } = {}): Taken | "again" {
+  const others: Requeue[] = [];
+  const taken: number[] = [];
+  const renamed = new Map<string, string>();
+  for (const it of items) {
+    const n = Number(it.id);
+    if (n === o.except || it.mode === "write") continue;
+    if (!requests.has(n)) return "again"; // queued since the request ids were read
+    const first = requests.get(n);
+    const rid = movedRequestId(first, o.tag ?? n, others.length);
+    if (first !== undefined) renamed.set(first, rid);
+    taken.push(n);
+    others.push({ content: plain(it.content), mode: it.mode, requestId: rid, ...(it.entry ? { entry: plain(it.entry) } : {}) });
+  }
+  // writes: the MCP unattended gate keeps waiting for the same messages under their new request ids
+  const gate = gateOf(meta);
+  if (gate && gatePending(gate).some((p) => renamed.has(p))) meta.mcpGate = { ...gate, pending: gatePending(gate).map((p) => renamed.get(p) ?? p) };
+  for (let i = items.length - 1; i >= 0; i--) {
+    if (taken.includes(Number(items[i].id))) { tx.settleSubmission(items[i].id, { status: "unanswered", reason: "aborted" }); items.splice(i, 1); }
+  }
+  return { others, renamed };
+}
 
 export function createQueueMove(deps: QueueMoveDeps) {
   const InterruptTask = defineTask<InterruptInput, { phase: "send" }, null>({
@@ -74,30 +140,44 @@ export function createQueueMove(deps: QueueMoveDeps) {
         }, ctx);
         const conv = gone ? undefined : await deps.harness()?.conversation(id, context).catch(() => undefined);
         const aborted = () => !!(runtime.signal?.aborted || ctx?.abortSignal?.aborted);
-        const submit = async (what: string, sub: Record<string, unknown>) => {
-          try { await conv?.submit(sub, context); } catch (e: any) {
-            if (aborted()) throw e;
-            deps.log(`session ${cid}: ${what} (${maskAll(String(e?.message ?? e)).slice(0, 200)})`);
-          }
+        const failed = (what: string, e: any) => {
+          if (aborted()) throw e;
+          deps.log(`session ${cid}: ${what} (${maskAll(String(e?.message ?? e)).slice(0, 200)})`);
         };
         if (conv && !sent) {
           if (running) {
-            try { await deps.stop(conv, cid, run!); } catch (e: any) {
-              if (aborted()) throw e;
-              deps.log(`session ${cid}: the run was not stopped for a queued message's Interrupt (${maskAll(String(e?.message ?? e)).slice(0, 200)})`);
-            }
+            try { await deps.stop(conv, cid, run!); } catch (e: any) { failed("the run was not stopped for an Interrupt", e); }
           }
-          await submit("a queued message moved to Interrupt was not sent", { type: "input", content, requestId, whenBusy: "steer", ...(entry ? { entry } : {}) });
+          // the message and its receipt's end in one commit (Stage 5.0a): a retry then finds the submission
+          try {
+            await runtime.commit(async (tx: any) => {
+              const receipts = await tx.doc(InterruptsDoc, id);
+              await conv.submit(tx, { type: "input", content, requestId, whenBusy: "steer", ...(entry ? { entry } : {}) });
+              delete receipts.pending[requestId];
+              return undefined;
+            }, ctx);
+          } catch (e: any) { failed("an Interrupt's message was not sent", e); }
         }
         // in their order, behind it: a request id already admitted finds its submission (nothing is sent twice)
         for (const o of others ?? []) {
           if (!conv) break;
-          await submit("a queued message was not queued again after an Interrupt", { type: "input", content: o.content, requestId: o.requestId, whenBusy: o.mode, ...(o.entry ? { entry: o.entry } : {}) });
+          try { await conv.submit({ type: "input", content: o.content, requestId: o.requestId, whenBusy: o.mode, ...(o.entry ? { entry: o.entry } : {}) }, context); }
+          catch (e: any) { failed("a queued message was not queued again after an Interrupt", e); }
         }
-        await runtime.commit(() => finished, ctx);
+        // a message that was not sent leaves no receipt: a retry of its request makes a new handoff (pi-pocket 5da1c7e1)
+        await runtime.commit(async (tx: any) => {
+          const receipts = await tx.doc(InterruptsDoc, id);
+          if (requestId in receipts.pending) delete receipts.pending[requestId];
+          return finished;
+        }, ctx);
       },
     },
-    abort: (_task: any, runtime: any, ctx: any) => runtime.commit(() => ({ status: "terminal", outcome: { status: "aborted" } }), ctx),
+    abort: (_task: any, runtime: any, ctx: any) => runtime.commit(async (tx: any) => {
+      const receipts = await tx.doc(InterruptsDoc, runtime.conversationId);
+      const rid = (_task as any)?.input?.requestId;
+      if (typeof rid === "string" && rid in receipts.pending) delete receipts.pending[rid];
+      return { status: "terminal", outcome: { status: "aborted" } };
+    }, ctx),
   });
 
   /** Request ids of the queued inputs (a commit cannot read a submission by its id): read before the commit. */
@@ -129,33 +209,20 @@ export function createQueueMove(deps: QueueMoveDeps) {
         if (mode !== "interrupt") { if (item.mode !== mode) item.mode = mode; return "moved"; }
         if (isReports(item)) return "not_movable";
         const live = await tx.doc(LiveDoc, conv.id);
-        const others: Requeue[] = [];
-        const taken: number[] = [];
-        const renamed = new Map<string, string>();
-        for (const o of items) {
-          const oid = Number(o.id);
-          if (oid === sid || o.mode === "write" || isReports(o)) continue;
-          if (!requests.has(oid)) return "again"; // queued since the request ids were read
-          const first = requests.get(oid);
-          const rid = movedRequestId(first, sid, others.length);
-          if (first !== undefined) renamed.set(first, rid);
-          taken.push(oid);
-          others.push({ content: plain(o.content), mode: o.mode, requestId: rid, ...(o.entry ? { entry: plain(o.entry) } : {}) });
-        }
         if (!requests.has(sid)) return "again";
+        if (items.some((o: any) => o.mode !== "write" && !requests.has(Number(o.id)))) return "again";
         const first = requests.get(sid);
-        const requestId = movedRequestId(first, sid, others.length);
-        if (first !== undefined) renamed.set(first, requestId);
         const run = live.run?.taskId === undefined ? undefined : Number(live.run.taskId);
-        // writes: the MCP unattended gate keeps waiting for the same messages under their new request ids
+        // writes: the others (and the gate's pending ids), then the message itself
+        const taken = takeQueued(tx, items, meta, requests, { except: sid, tag: sid });
+        if (taken === "again") return "again";
+        const requestId = movedRequestId(first, sid, taken.others.length);
         const gate = gateOf(meta);
-        if (gate && gatePending(gate).some((p) => renamed.has(p))) meta.mcpGate = { ...gate, pending: gatePending(gate).map((p) => renamed.get(p) ?? p) };
-        // out of the queue here, so the stop's withdrawal cannot reach them: the task puts the others back
-        for (let i = items.length - 1; i >= 0; i--) {
-          const n = Number(items[i].id);
-          if (n === sid || taken.includes(n)) { tx.settleSubmission(items[i].id, { status: "unanswered", reason: "aborted" }); items.splice(i, 1); }
-        }
-        const input: InterruptInput = { content: plain(item.content), requestId, ...(item.entry ? { entry: plain(item.entry) } : {}), ...(run !== undefined ? { run } : {}), others };
+        if (first !== undefined && gate && gatePending(gate).includes(first)) meta.mcpGate = { ...gate, pending: gatePending(gate).map((p) => (p === first ? requestId : p)) };
+        const at = items.findIndex((it: any) => Number(it.id) === sid);
+        tx.settleSubmission(items[at].id, { status: "unanswered", reason: "aborted" });
+        items.splice(at, 1);
+        const input: InterruptInput = { content: plain(item.content), requestId, ...(item.entry ? { entry: plain(item.entry) } : {}), ...(run !== undefined ? { run } : {}), others: taken.others };
         await tx.createTask(InterruptTask, input, { ownership: { kind: "conversation" }, background: true, conversationId: conv.id });
         return "moved";
       }, context);
@@ -164,5 +231,31 @@ export function createQueueMove(deps: QueueMoveDeps) {
     }
   }
 
-  return { task: InterruptTask, move };
+  const interrupter: Interrupter = {
+    requestIds,
+    receipt: async (tx, conv, requestId) => {
+      const n = (await tx.doc(InterruptsDoc, conv.id)).pending[requestId];
+      return typeof n === "number" ? n : undefined;
+    },
+    begin: async (tx, conv, meta, message, requests, run) => {
+      const items = (await tx.doc(InboxDoc, conv.id)).items;
+      const receipts = await tx.doc(InterruptsDoc, conv.id);
+      if (items.some((o: any) => o.mode !== "write" && !requests.has(Number(o.id)))) return "again";
+      const taken = takeQueued(tx, items, meta, requests);
+      if (taken === "again") return "again";
+      const input: InterruptInput = { content: message.content, requestId: message.requestId, ...(message.entry ? { entry: message.entry } : {}), ...(run !== undefined ? { run } : {}), others: taken.others };
+      const task = Number(await tx.createTask(InterruptTask, input, { ownership: { kind: "conversation" }, background: true, conversationId: conv.id }));
+      receipts.pending[message.requestId] = task;
+      return { task, taken };
+    },
+    wait: async (conv, task, requestId, started) => {
+      if (started) deps.log(`session ${conv.id} interrupted by a message`);
+      const h = deps.harness();
+      await h.waitForTask(task, context).catch(() => undefined);
+      const sub = await conv.commit((tx: any) => tx.submissionByRequest(conv.id, requestId), context);
+      return sub === undefined ? undefined : String(sub.id);
+    },
+  };
+
+  return { task: InterruptTask, move, interrupter };
 }
