@@ -1402,7 +1402,8 @@ waiting messages.
 PiP is one real session per server (stored in `data/pip.json`) with tools to look into and steer the other sessions.
 It opens as a floating window on wide screens and as a bottom sheet below 900px: the header button, **Alt+A**, the
 launcher, a session's ⋯ menu ("ask PiP about this session") or `/pip [text]`. The window moves by its head and can be
-resized. You can attach, drop or paste images in the PiP panel (up to 4 per message, 10 MiB each; the 50 newest are
+resized. Where it is docked (bottom-right) it stays above the main composer, rising as a long draft makes the composer
+taller. You can attach, drop or paste images in the PiP panel (up to 4 per message, 10 MiB each; the 50 newest are
 kept in `data/pip/uploads/<PiP id>/` through PiP's own bwrap file-helper pool and deleted when PiP is reset). A session
 that receives a `[via PiP]` message from PiP gets a system-prompt note (`pip_relay`) telling the model that `[via PiP]`
 messages were relayed by the owner's assistant at the owner's request (the unattended MCP gate below still applies).

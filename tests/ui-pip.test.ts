@@ -479,7 +479,9 @@ describe("the page", () => {
     for (const sel of [".pip[hidden], .pip-scrim[hidden]{ display:none; }", ".pip[data-form=sheet]{", ".pip-btn[data-state=unread] .pip-dot{", ".pip-btn[data-state=busy] .pip-dot{", ".pip-via{"]) expect([sel, pcss.includes(sel)]).toEqual([sel, true]);
     expect(pcss).not.toMatch(/#[0-9a-f]{3,8}\b/i); // (colors from the theme's tokens: light and dark)
     // the window clear of the main composer: above it, or from 1200px (no docked Files tile) the chat makes room
-    expect(pcss).toContain(".pip[data-form=window]{ bottom:calc(140px + env(safe-area-inset-bottom));");
+    // (Stage 5.0s) and above a composer grown taller: 8px over its top (--pip-rise), the height shrinking with it
+    expect(pcss).toContain(".pip[data-form=window]{ --pip-up:max(calc(140px + env(safe-area-inset-bottom)), calc(var(--pip-rise, 0px) + 8px)); bottom:var(--pip-up);");
+    expect(pcss.split("max(160px, calc(100vh - var(--topbar) - var(--pip-up) - var(--s-2)))").length).toBe(3);
     // the size (Stage 3.4n; Stage 3.6b): a docked window takes --pip-w / --pip-h within --pip-max, the room beside it its
     // committed width (--pip-pw), only while docked or a drag from docked lasts
     expect(pcss).toContain("width:min(var(--pip-w, 400px), var(--pip-max));");
@@ -487,8 +489,7 @@ describe("the page", () => {
     expect(pcss.split("height:min(var(--pip-h, 600px), ").length).toBe(4); // (above the composer, above an empty session's higher one; from 1200px at the bottom)
     // an empty session's composer has max(18vh, --s-6) under it instead of --s-4 (app.css): the window rises as much
     expect(css).toContain(":root[data-view=empty] .composer-wrap{ background:none; padding-bottom:max(18vh, var(--s-6)); }");
-    expect(pcss).toContain(":root[data-view=empty] .pip[data-form=window]{ bottom:calc(140px - var(--s-4) + max(18vh, var(--s-6)) + env(safe-area-inset-bottom));");
-    expect(pcss).toContain("calc(100vh - var(--topbar) - 140px + var(--s-4) - max(18vh, var(--s-6)) - var(--s-2))");
+    expect(pcss).toContain(":root[data-view=empty] .pip[data-form=window]{ --pip-up:max(calc(140px - var(--s-4) + max(18vh, var(--s-6)) + env(safe-area-inset-bottom)), calc(var(--pip-rise, 0px) + 8px));");
     expect(pcss).toContain(":root{ --pip-max:calc(100vw - 2 * var(--s-4)); }");
     expect(pcss).toContain("@media (min-width: 1200px){ :root{ --pip-max:max(320px, calc(100vw - 800px)); } }"); // (800px for the sidebar and the main column)
     // the stored size is the window's only: the --pip-* variables appear in no sheet rule, and the sheet hides the handles

@@ -18,14 +18,16 @@
 .pip[hidden], .pip-scrim[hidden]{ display:none; }
 /* the window keeps clear of the main composer (its Send and Stop) while it shows (body.pip-window, app.d/pip.js): from
    1200px the chat makes room beside it, as beside the docked Files tile; narrower, or with that tile docked, it sits
-   above the composer (its usual height and a line of the queue bar or a notice) and below the top bar instead */
-.pip[data-form=window]{ bottom:calc(140px + env(safe-area-inset-bottom)); width:min(var(--pip-w, 400px), var(--pip-max));
-  height:min(var(--pip-h, 600px), calc(100vh - var(--topbar) - 140px - var(--s-2))); }
+   above the composer (its usual height and a line of the queue bar or a notice) and below the top bar instead; a
+   composer grown taller (a long draft: --pip-rise, its top's px from the viewport's bottom, app.d/pip.js pipRiseMeasure,
+   Stage 5.0s) lifts it higher, 8px above that top (--pip-up), the height shrinking with it (160px at least) */
+.pip[data-form=window]{ --pip-up:max(calc(140px + env(safe-area-inset-bottom)), calc(var(--pip-rise, 0px) + 8px)); bottom:var(--pip-up); width:min(var(--pip-w, 400px), var(--pip-max));
+  height:min(var(--pip-h, 600px), max(160px, calc(100vh - var(--topbar) - var(--pip-up) - var(--s-2)))); }
 /* an empty session's composer sits higher (app.css :root[data-view=empty] .composer-wrap: max(18vh, --s-6) under it
    instead of --s-4): the window rises by the same amount (Stage 3.4n). From 1200px without the Files tile the rule
    below (more specific) keeps the window in its own column at the bottom instead. */
-:root[data-view=empty] .pip[data-form=window]{ bottom:calc(140px - var(--s-4) + max(18vh, var(--s-6)) + env(safe-area-inset-bottom));
-  height:min(var(--pip-h, 600px), calc(100vh - var(--topbar) - 140px + var(--s-4) - max(18vh, var(--s-6)) - var(--s-2))); }
+:root[data-view=empty] .pip[data-form=window]{ --pip-up:max(calc(140px - var(--s-4) + max(18vh, var(--s-6)) + env(safe-area-inset-bottom)), calc(var(--pip-rise, 0px) + 8px));
+  height:min(var(--pip-h, 600px), max(160px, calc(100vh - var(--topbar) - var(--pip-up) - var(--s-2)))); }
 @media (min-width: 1200px){
   body.pip-window:not(.files-open):is(:not([data-pip-ax]), .pip-hold) .main > :is(.find-bar, .log, .empty, .composer-wrap){ padding-right:calc(min(var(--pip-pw, 400px), var(--pip-max)) + var(--s-4) + var(--s-3)); }
   body.pip-window:not(.files-open):not([data-pip-ax]) .pip[data-form=window]{ bottom:var(--s-4); height:min(var(--pip-h, 600px), calc(100vh - 2 * var(--s-6))); }

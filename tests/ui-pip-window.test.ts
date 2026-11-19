@@ -105,6 +105,12 @@ describe("lib.d/pip.js: the window's geometry", () => {
     expect(c(evil[7]).box).toBe(".pip{--pip-w:999px;--pip-h:400px;}");
   });
 
+  test("(5.0s) pipRiseCss, the same sink: an integer 0-4000 px rounded up to 8 px steps; anything else nothing", () => {
+    const r = UI.pipRiseCss;
+    expect([r(0), r(1), r(8), r(9), r(141), r(4000)]).toEqual([":root{--pip-rise:0px}", ":root{--pip-rise:8px}", ":root{--pip-rise:8px}", ":root{--pip-rise:16px}", ":root{--pip-rise:144px}", ":root{--pip-rise:4000px}"]);
+    for (const v of [-1, 4001, 1.5, NaN, Infinity, "100", "1px}#app{display:none", null, undefined, {}, [8], { valueOf: () => 8 }]) expect([v, r(v)]).toEqual([v, ""]);
+  });
+
   test("pipGeoPlace: the corner nearest the centre and the px from it; the exact middle is left / top; rounded, never below 0", () => {
     const v = { w: 1000, h: 800 };
     expect(UI.pipGeoPlace({ left: 10, top: 20, width: 100, height: 100 }, v)).toEqual({ x: 10, y: 20, ax: "l", ay: "t" });
@@ -222,7 +228,7 @@ describe("app.d/pip.js and css.d/pip.css: the window's geometry", () => {
     expect(writes).toBe(apply.split("pipGeoWrite").length - 1 + 1);
     expect(apply).toContain("const css = pipGeoCss(pipGeoLive), b = document.body.dataset;");
     expect(apply).toContain("pipGeoWrite.box(css.box);");
-    expect(apply).toContain("if (commit) pipGeoWrite.root(pipGeoCss(pipGeoRest).root);");
+    expect(apply).toContain("if (commit) pipGeoWrite.root(pipGeoCss(pipGeoRest).root + pipRiseCss(pipRise));"); // (Stage 5.0s: the composer's lift with the room)
     expect(apply.split("pipGeoWrite.").length).toBe(3);
     // <body>'s corner only from pipGeoCss's checked letters
     expect(apply).toContain("if (css.ax) { b.pipAx = css.ax; b.pipAy = css.ay; } else { delete b.pipAx; delete b.pipAy; }");
@@ -269,7 +275,10 @@ describe("app.d/pip.js and css.d/pip.css: the window's geometry", () => {
       expect([fn, /\bbuttons\b/.test(body)]).toEqual([fn, false]); // (CDP moves carry no buttons: the capture marks the drag)
       expect([fn, body.includes("getBoundingClientRect")]).toEqual([fn, fn === "pipGeoDown" || fn === "pipGeoKeyDown"]);
     }
-    expect(frag.split("getBoundingClientRect").length - 1).toBe(2);
+    // (and the composer's top in pipRiseMeasure, Stage 5.0s: never the window's)
+    expect(frag.split("getBoundingClientRect").length - 1).toBe(3);
+    expect(fnBody(frag, "pipRiseMeasure")).toContain('document.querySelector(".main > .composer-wrap")');
+    expect(fnBody(frag, "pipRiseMeasure")).toContain("Math.ceil(innerHeight - w.getBoundingClientRect().top)");
     expect(fnBody(frag, "pipGeoDown")).toContain("try { node.setPointerCapture(e.pointerId); } catch {}");
     expect(frag).not.toMatch(/box\.setPointerCapture|pipDom\.box\.setPointerCapture/); // (a capture on the box sends click and dblclick to the box: no reset fires)
     for (const fn of ["pipGeoStop", "pipGeoCancel"]) expect([fn, fnBody(frag, fn).includes("const g = pipGeoGrab;\n  if (!g) return;\n  pipGeoGrab = null;")]).toEqual([fn, true]);
@@ -342,10 +351,10 @@ describe("the geometry on a fake DOM", () => {
     const pipPut = (_k: string, key: string, v: string | null) => { puts.push([key, v]); if (v === null) store.delete(key); else store.set(key, v); };
     world.doc = doc;
     world.log = [];
-    const h = new Function("PIP_GEO", "pipGeoRead", "pipGeoText", "pipGeoCss", "pipGeoDrag", "pipGeoKey", "document", "pipDom", "pipGet", "pipPut", "pipGeoWrite", "innerWidth", "innerHeight", "requestAnimationFrame", "cancelAnimationFrame",
-      `"use strict";\nconst PIP_GEO_KEY = "piayn.pip.geo";\nlet pipShown = { sheet: false }, pipGeoRest = {}, pipGeoLive = pipGeoRest, pipGeoGrab = null, pipGeoQueued = 0;\n${geoFns.map((n) => `${fnBody(frag, n)}\n}\n`).join("")}` +
+    const h = new Function("PIP_GEO", "pipGeoRead", "pipGeoText", "pipGeoCss", "pipRiseCss", "pipGeoDrag", "pipGeoKey", "document", "pipDom", "pipGet", "pipPut", "pipGeoWrite", "innerWidth", "innerHeight", "requestAnimationFrame", "cancelAnimationFrame",
+      `"use strict";\nconst PIP_GEO_KEY = "piayn.pip.geo";\nlet pipShown = { sheet: false }, pipGeoRest = {}, pipGeoLive = pipGeoRest, pipGeoGrab = null, pipGeoQueued = 0, pipRise = null;\n${geoFns.map((n) => `${fnBody(frag, n)}\n}\n`).join("")}` +
       `const up = ${handler};\nreturn { up, pipGeoDown, pipGeoMove, pipGeoStop, pipGeoCancel, pipGeoKeyDown, pipGeoDbl, pipGeoDock, pipGeoSync, set(g) { pipGeoRest = pipGeoLive = g; }, get rest() { return pipGeoRest; }, get live() { return pipGeoLive; }, get grab() { return pipGeoGrab; }, sheet(s) { pipShown = s ? { sheet: true } : { sheet: false }; } };`)(
-      UI.PIP_GEO, UI.pipGeoRead, UI.pipGeoText, UI.pipGeoCss, UI.pipGeoDrag, UI.pipGeoKey, doc, { box, text, grip }, pipGet, pipPut,
+      UI.PIP_GEO, UI.pipGeoRead, UI.pipGeoText, UI.pipGeoCss, UI.pipRiseCss, UI.pipGeoDrag, UI.pipGeoKey, doc, { box, text, grip }, pipGet, pipPut,
       { root: (t: string) => roots.push(t), box: (t: string) => boxes.push(t) }, VIEW.w, VIEW.h,
       (f: () => void) => (frames.push(f), frames.length), () => { frames.length = 0; });
     world.lost = (e: object) => h.up(e);

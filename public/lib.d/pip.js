@@ -195,6 +195,15 @@
     if (placed) box += `--pip-x:${x}px;--pip-y:${y}px;`;
     return { root: w !== null ? `:root{--pip-pw:${w}px}` : "", box: box ? `.pip{${box}}` : "", ax: placed ? ax : null, ay: placed ? ay : null };
   }
+  /**
+   * (Stage 5.0s, #22; after pi-pocket (MIT) 83fb4e14) The docked window's lift above a grown composer, for the panel's
+   * root stylesheet (the same sink as pipGeoCss): `:root{--pip-rise:Npx}` for an integer px in [0, 4000], rounded up to
+   * an 8 px step (typing does not shake the window a pixel at a time); anything else "".
+   */
+  function pipRiseCss(px) {
+    if (!Number.isInteger(px) || px < 0 || px > 4000) return "";
+    return `:root{--pip-rise:${Math.ceil(px / 8) * 8}px}`;
+  }
   /** A drawn rect's place: the corner nearest its centre (exactly in the middle: left / top) and the px from it. */
   function pipGeoPlace(rect, view) {
     const ax = rect.left + rect.width / 2 > view.w / 2 ? "r" : "l";
@@ -363,5 +372,5 @@
   api.registerShortcut("keys.general", "Alt A", "keys.pip");
   api.registerErrors({ pip_off: "err.pip_off", pip_images_only: "err.pip_images_only" });
   api.registerCommand({ name: "pip", args: true }); // its runner: App.command("pip", …) in app.d/pip.js (no session needed)
-  Object.assign(api, { PIP_ROWS, PIP_TOOLS, PIP_IMAGE_TYPES, PIP_MAX_IMAGES, pipImageFiles, pipDragKind, pipToolKey, pipRows, pipRefs, pipUnread, pipInfo, pipSwitch, pipShortcut, PIP_GEO, pipGeoRead, pipGeoText, pipGeoCss, pipGeoDrag, pipGeoPlace, pipGeoKey, pipModelLabel, pipModelOptions, pipCompactCmd, pipCompactFailure, pipCompactNews });
+  Object.assign(api, { PIP_ROWS, PIP_TOOLS, PIP_IMAGE_TYPES, PIP_MAX_IMAGES, pipImageFiles, pipDragKind, pipToolKey, pipRows, pipRefs, pipUnread, pipInfo, pipSwitch, pipShortcut, PIP_GEO, pipGeoRead, pipGeoText, pipGeoCss, pipRiseCss, pipGeoDrag, pipGeoPlace, pipGeoKey, pipModelLabel, pipModelOptions, pipCompactCmd, pipCompactFailure, pipCompactNews });
 })(typeof window !== "undefined" ? window : globalThis);

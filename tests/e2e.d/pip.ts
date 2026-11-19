@@ -25,7 +25,9 @@
 // when nothing matches, Esc clears it and then closes the menu only, Enter picks the first model. Stage 3.5f (D118): an
 // image dragged onto the panel (a CDP drag of a PNG the step writes) becomes a chip there (never the composer's), goes
 // with PiP's next message (the stub's answer echoes a note naming no path) and shows in PiP's bubble; a pasted one and
-// its ✕; the phone's sheet keeps chips and thumbnails inside its width. The module leaves the switch at its default (on), the panel closed, its sessionStorage key and its size gone, PiP
+// its ✕; the phone's sheet keeps chips and thumbnails inside its width. Stage 5.0s (#22): a long draft grows the main
+// composer and the docked window rises above it (1024 x 768, 920 x 600, 1600 x 900 with the Files tile), down again
+// once the draft is gone. The module leaves the switch at its default (on), the panel closed, its sessionStorage key and its size gone, PiP
 // following the default model. PiP itself (one
 // per server) stays on the fragment server with what these steps said to it.
 import { expect } from "bun:test";
@@ -918,6 +920,48 @@ export default [
       } finally { await page.send("Emulation.clearDeviceMetricsOverride", {}); }
       await page.until(`!matchMedia("(max-width: 899px)").matches`, "the desktop width again");
       expect(page.errors).toEqual([]);
+    },
+  },
+  {
+    name: "pip (Stage 5.0s, #22): the docked window stays above a composer a long draft grew (1024 x 768, 920 x 600, 1600 x 900 with the Files tile), and comes down again once the draft is gone",
+    timeout: 40000,
+    async run(ctx) {
+      const { page } = ctx;
+      await freshSession(ctx);
+      await page.until(`document.getElementById("pip-btn") && !document.getElementById("pip-btn").hidden`, "the PiP button");
+      const draft = (lines: number) => `(() => { const x = document.getElementById("text"); x.value = Array.from({ length: ${lines} }, (_, i) => "draft line " + (i + 1)).join("\\n"); x.dispatchEvent(new Event("input", { bubbles: true })); })()`;
+      // the window ends above the composer's form (its textarea and Send reachable)
+      const clear = `(() => { const p = document.getElementById("pip").getBoundingClientRect(), f = document.getElementById("form").getBoundingClientRect(); return p.bottom <= f.top; })()`;
+      const bottom = async () => { const [, t, , h] = await rectOf(ctx, "pip"); return t! + h!; };
+      try {
+        await page.eval(`document.getElementById("pip-btn").click()`);
+        await page.until(`${pipOpen} && document.getElementById("pip").dataset.form === "window"`, "the window");
+        for (const [w, h, files] of [[1024, 768, false], [920, 600, false], [1600, 900, true]] as const) {
+          await page.send("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: 1, mobile: false });
+          try {
+            await page.until(`innerWidth === ${w} && innerHeight === ${h} && ${pipOpen}`, `${w} x ${h}`);
+            if (files) {
+              await page.eval(`openFiles()`);
+              await page.until(`document.body.classList.contains("files-open") && ${pipOpen}`, "the Files tile");
+            }
+            await page.eval(draft(0));
+            await page.until(clear, `clear of the empty composer at ${w} x ${h}`);
+            const low = await bottom();
+            await page.eval(draft(12));
+            await page.until(`document.getElementById("text").getBoundingClientRect().height > 150 && ${clear} && ${reachable("text")} && ${reachable("send")}`, `above the grown composer at ${w} x ${h}`);
+            expect([w, (await bottom()) < low]).toEqual([w, true]);
+            await page.eval(draft(0));
+            await page.until(`(() => { const p = document.getElementById("pip").getBoundingClientRect(); return Math.abs(p.bottom - ${low}) <= 1; })()`, `back down at ${w} x ${h}`);
+            if (files) {
+              await page.eval(`closeFiles(false)`);
+              await page.until(`!document.body.classList.contains("files-open")`, "the Files tile closed");
+            }
+          } finally { await page.send("Emulation.clearDeviceMetricsOverride", {}); }
+        }
+        expect(page.errors).toEqual([]);
+      } finally {
+        try { await page.eval(`(() => { ${draft(0)}; if (document.body.classList.contains("files-open")) closeFiles(false); const p = document.getElementById("pip"); if (p && !p.hidden) document.getElementById("pip-close").click(); })()`); } catch {}
+      }
     },
   },
 ] satisfies E2EStep[];

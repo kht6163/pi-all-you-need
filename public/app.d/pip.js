@@ -29,7 +29,7 @@
 // in its box; at most 4 a message): uploaded at once through app.js's own enqueueUpload / upload (one at a time per tab)
 // into PiP's folder on the server, shown as the composer's chips (.att-chip) under PiP's log, sent with the next
 // message, then thumbnails in PiP's bubble; any other file gets a line (PiP takes images only).
-const { pipRows, pipRefs, pipUnread, pipInfo, pipSwitch, pipShortcut, pipToolKey, PIP_GEO, pipGeoRead, pipGeoText, pipGeoCss, pipGeoDrag, pipGeoKey, pipModelLabel, pipModelOptions, pipCompactCmd, pipCompactNews, PIP_MAX_IMAGES, pipImageFiles, pipDragKind } = window.PiaynLib;
+const { pipRows, pipRefs, pipUnread, pipInfo, pipSwitch, pipShortcut, pipToolKey, PIP_GEO, pipGeoRead, pipGeoText, pipGeoCss, pipRiseCss, pipGeoDrag, pipGeoKey, pipModelLabel, pipModelOptions, pipCompactCmd, pipCompactNews, PIP_MAX_IMAGES, pipImageFiles, pipDragKind } = window.PiaynLib;
 /** Waits this long after a `gone` before making a new PiP again (no loop if a new one goes at once). */
 const PIP_REMAKE_MS = 5000;
 // what the server said about PiP (GET /api/pip, the `extensions` and `sessions` events): { enabled, id, busy, endedAt? }
@@ -66,6 +66,10 @@ let pipGeoRest = pipGeoRead(pipGet("local", PIP_GEO_KEY), pipGet("local", "piayn
 let pipGeoLive = pipGeoRest;
 let pipGeoGrab = null; // while a handle is held: { id (the pointer), node (the handle it captured), kind, x, y, rect (drawn at the press), geo (pipGeoRest then), docked, moved }
 let pipGeoQueued = 0; // a frame asked for (one sheet write per frame)
+// (Stage 5.0s, #22) while the window shows: the px from the main composer's top to the viewport's bottom (null: none
+// measured), written with the main column's room as --pip-rise (lib.d pipRiseCss); css.d/pip.css keeps a docked window
+// above it (a floating one is where a person put it)
+let pipRise = null, pipRiseObs = null, pipRiseQueued = 0;
 const pipGeoWrite = pipGeoSheet();
 /** The panel's two constructable stylesheets, adopted once (appended: another adopted sheet stays); an old browser
     without them gets writers that do nothing (the docked default). No other place adopts or rewrites a stylesheet. */
@@ -84,8 +88,29 @@ function pipGeoApply(commit) {
   if (css.ax) { b.pipAx = css.ax; b.pipAy = css.ay; } else { delete b.pipAx; delete b.pipAy; }
   try {
     pipGeoWrite.box(css.box);
-    if (commit) pipGeoWrite.root(pipGeoCss(pipGeoRest).root);
+    if (commit) pipGeoWrite.root(pipGeoCss(pipGeoRest).root + pipRiseCss(pipRise));
   } catch {}
+}
+/** (Stage 5.0s; after pi-pocket (MIT) 83fb4e14) The composer's height from the viewport's bottom, measured: the root
+ *  sheet written again only when its 8 px step changed (so typing rewrites nothing until the box grows a step). */
+function pipRiseMeasure() {
+  const w = pipShown && !pipShown.sheet ? document.querySelector(".main > .composer-wrap") : null;
+  const next = w && w.getClientRects().length ? Math.max(0, Math.min(4000, Math.ceil(innerHeight - w.getBoundingClientRect().top))) : null;
+  if (pipRiseCss(next) === pipRiseCss(pipRise)) { pipRise = next; return; }
+  pipRise = next;
+  pipGeoApply(true);
+}
+/** One measure per frame (the observer and a resize may both ask). */
+function pipRiseFrame() {
+  if (pipRiseQueued) return;
+  pipRiseQueued = requestAnimationFrame(() => { pipRiseQueued = 0; pipRiseMeasure(); });
+}
+/** While the window shows (`on`), the composer is watched (its size: a draft grows or shrinks it); off: the lift goes. */
+function pipRiseWatch(on) {
+  if (pipRiseObs) { pipRiseObs.disconnect(); pipRiseObs = null; }
+  const w = on ? document.querySelector(".main > .composer-wrap") : null;
+  if (w && typeof ResizeObserver === "function") { pipRiseObs = new ResizeObserver(pipRiseFrame); pipRiseObs.observe(w); }
+  pipRiseMeasure();
 }
 pipGeoApply(true);
 if (pipGet("local", "piayn.pip.size") !== null) { // (3.4n's steps, once: the new key from them unless there is one)
@@ -166,6 +191,7 @@ function pipGeoCancel() {
   pipGeoApply(true);
 }
 onViewportResize(pipGeoStop); // (Stage 4.8g: only a resize that changed the window's size, app.js D241 — Chrome also sends ones that do not)
+onViewportResize(() => { if (pipRiseObs) pipRiseFrame(); }); // (Stage 5.0s: the composer's top moves with the viewport's height)
 addEventListener("storage", pipGeoSync); // another tab moved or resized it (null: that tab cleared its storage)
 /** The grip's keys (lib.d pipGeoKey): arrows move the free edge, Shift+arrows the window, Home all back. Esc goes on to the panel. */
 function pipGeoKeyDown(e) {
@@ -626,6 +652,7 @@ async function openPip({ focus = true } = {}) {
   d.scrim.hidden = !sheet;
   if (sheet && document.body.classList.contains("drawer-open")) setDrawer(false); // (a row's ⋯ in the drawer opened it)
   if (sheet) backStack.open("pip", () => closePip(true));
+  pipRiseWatch(!sheet);
   pipPut("session", "piayn.pip.open", "1");
   pipSeeNow();
   pipSetErr(null);
@@ -675,6 +702,7 @@ function closePip(refocus) {
   d.box.hidden = true;
   d.scrim.hidden = true;
   document.body.classList.remove("pip-window");
+  pipRiseWatch(false);
   pipPut("session", "piayn.pip.open", null);
   pipConn = "";
   const done = backStack.close("pip");
