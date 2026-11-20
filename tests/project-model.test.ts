@@ -45,6 +45,15 @@ function client(base: string) {
     post: (path: string, body: unknown) => call(path, { method: "POST", headers: { origin: base, "content-type": "application/json" }, body: JSON.stringify(body) }),
   };
 }
+/**
+ * (Stage 5.1i) The server's log line `line`: its stdout is a pipe the test reads on its own, so a line logged before an
+ * HTTP answer can come after it (coding rules §1) — polled, at most 10 s.
+ */
+async function logged(s: { log: () => string }, line: string) {
+  const end = Date.now() + 10_000;
+  while (!s.log().includes(line) && Date.now() < end) await Bun.sleep(20);
+  expect(s.log()).toContain(line);
+}
 async function waitReply(c: ReturnType<typeof client>, id: string, want: string) {
   let st: any = {};
   for (let i = 0; i < 100; i++) {
@@ -86,7 +95,7 @@ describe("per-project default model", () => {
       const ok = await set(P1, { ...KEY, thinkingLevel: "max" });
       expect([ok.status, ok.j.id, ok.j.defaultModel, ok.j.defaultModelState]).toEqual([200, P1, { ...KEY, thinkingLevel: "high" }, "ok"]);
       expect(JSON.parse(readFileSync(join(h, "data", "projects.json"), "utf8")).projects.find((p: any) => p.id === P1).defaultModel).toEqual({ ...KEY, thinkingLevel: "high" });
-      expect(s.log()).toContain(`project ${P1}: default model stub-key/stub-key-model (thinking high)`);
+      await logged(s, `project ${P1}: default model stub-key/stub-key-model (thinking high)`);
 
       // the existing session follows it from its next message; a new session starts with it; P2 keeps the global one
       expect((await c.get(`/api/sessions/${s1}/model`)).j).toMatchObject({ model: KEY, thinkingLevel: "high", modelSet: false, follows: "project" });
