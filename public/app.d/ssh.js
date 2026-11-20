@@ -280,21 +280,29 @@ async function loadSsh() {
 // server made before them would take back a host's state (its rev is the same: a state change does not move it) until
 // the next event; one that says the list changed brings the list again.
 const sshHeard = [];
-async function sshFetch() {
+// (Stage 5.1p) A load that a newer one overtook (its answer dropped) ends when the newest has its answer: the caller that
+// awaited it reads the list next (sshTest's "connected" line, after the probe's event loaded the list again).
+let sshLatest = Promise.resolve();
+function sshFetch() {
+  const p = sshLoad();
+  sshLatest = p;
+  return p;
+}
+async function sshLoad() {
   const seq = ++sshSeq;
   sshLoading = true;
   sshHeard.length = 0;
   let again = false;
   try {
     const r = await api("/api/ssh");
-    if (seq !== sshSeq) return;
+    if (seq !== sshSeq) return sshLatest;
     sshData = sshView(r);
     for (const ev of sshHeard.splice(0)) { const m = sshMerge(sshData, ev); if (m.reload) again = true; else sshData = m.view; }
     sshSwitchOn = sshData.enabled;
     sshLoadFailed = false;
     sshFailedAt = 0;
   } catch (err) {
-    if (seq !== sshSeq) return;
+    if (seq !== sshSeq) return sshLatest;
     if (err.message === "unauthorized" && !err.code) return;
     sshLoadFailed = true;
     sshFailedAt = Date.now();

@@ -514,6 +514,31 @@ describe("app.d/ssh.js on a fake DOM", () => {
     expect(h.sshData.hosts[0].state).toBe("connecting");
   });
 
+  test("(Stage 5.1p) a load that a newer one overtook ends with the newer answer: Connect's line says connected when the host's probe moved the revision meanwhile", async () => {
+    let hold: ((v: unknown) => void)[] | null = null;
+    const states = ["connecting", "ready"];
+    const h = harness((path) => {
+      if (path !== "/api/ssh") return { ok: true };
+      if (!hold) return list([host({ state: "connecting" })]);
+      const [state, rev] = [states.shift()!, 5 - states.length]; // the test's own load (rev 4), then the event's (rev 5)
+      return new Promise((go) => hold!.push(() => go(list([host({ state, since: 2 })], { rev }))));
+    });
+    await h.loadSsh();
+    hold = [];
+    const tested = h.sshTest(h.sshData.hosts[0]); // POST .../test answered; its GET /api/ssh on its way
+    await flush();
+    // the probe saved the host's platform: a newer revision, the tab loads again (that load overtakes the test's)
+    h.onSshEvent({ data: JSON.stringify({ hosts: [{ id: HID, state: "ready", since: 2 }], rev: 5, boot: "b1" }) });
+    await flush();
+    expect(hold.length).toBe(2);
+    hold.shift()!(null); // the test's load answers first (made before the host was ready): dropped, the newer one kept
+    await flush();
+    hold.shift()!(null);
+    await tested;
+    expect(h.sshData.hosts[0].state).toBe("ready");
+    withLocale("en", () => expect(h.sshMsg && h.sshMsg.fn()).toBe(I18N.t("ssh.connected", { name: "devbox" }))); // (the old code: nothing)
+  });
+
   test("events: the same revision updates a card with no request, a newer one loads; the switch follows; a host this tab added opens its key check", async () => {
     let keys = [{ host: "devbox:22", type: "ssh-ed25519", sha256: "SHA256:k1", known: "no" }];
     const h = harness((path) => {

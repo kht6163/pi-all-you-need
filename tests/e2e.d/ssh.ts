@@ -110,7 +110,8 @@ export default [
       const c = await page.eval<any>(`(() => { const c = ${card(id)}; return { name: c.querySelector(".ssh-name").textContent, dest: c.querySelector(".ssh-dest").textContent, os: !!c.querySelector(".ssh-os"), warn: c.querySelector(".ssh-nosandbox").textContent, acts: [...c.querySelectorAll(".ssh-actions button")].map((b) => b.dataset.uiKey) }; })()`);
       expect(c).toEqual({ name: ALIAS, dest: ALIAS, os: true, warn: await tr(page, "ssh.noSandbox"), acts: [`disconnect:${id}`, `edit:${id}`, `remove:${id}`] });
       // (Stage 4.8b) waited for: the card follows event: ssh, which can come before the test call's answer and the list
-      // read after it (sshTest says "connected" only then; under load the line still said "trusted")
+      // read after it (sshTest says "connected" only then; under load the line still said "trusted"). (Stage 5.1p) It
+      // never said it when the probe's event loaded the list again over sshTest's own load: an app bug, fixed there
       const connected = await tr(page, "ssh.connected", { name: ALIAS });
       await page.until(`document.getElementById("ssh-msg").textContent === ${JSON.stringify(connected)}`, "the line says connected");
       // every remote command went over the master (never a direct connection of its own)
