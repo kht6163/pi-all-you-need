@@ -8,7 +8,8 @@
     "serve": "bun bin/piayn.ts serve",
     "token": "bun bin/piayn.ts token",
     "smoke": "bun scripts/smoke.ts",
-    "qa": "bash scripts/qa.sh"
+    "qa": "bash scripts/qa.sh",
+    "orders": "bun scripts/orders.ts"
   },
   "dependencies": {
     "@earendil-works/chord": "1.5.2",
