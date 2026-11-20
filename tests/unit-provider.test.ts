@@ -402,14 +402,23 @@ describe("Stage 2.2 provider", () => {
       // the upstream echoes the key: stored and shown masked
       const echoed = await reply(id, "ECHO_KEY", "the key is");
       expect([echoed.includes("[REDACTED]"), echoed.includes(DUMMY2)]).toEqual([true, false]);
-      // SSE carries the same masked state
+      // SSE carries the same masked state. (Stage 5.1j) Read up to the state (its `data:` event): a `sessions` event can
+      // come first (the stream hears every session's activity from its start, the run that just ended included).
       const ctl = new AbortController();
       const ev = await fetch(`${s.base}/api/sessions/${id}/events`, { signal: ctl.signal });
-      const rd = ev.body!.getReader();
-      const first = new TextDecoder().decode((await rd.read()).value);
+      const rd = ev.body!.getReader(), dec = new TextDecoder();
+      let seen = "";
+      const end = Date.now() + 10_000;
+      while (!/(^|\n\n)data: [^\n]*\n\n/.test(seen) && Date.now() < end) {
+        const got = await Promise.race([rd.read(), Bun.sleep(Math.max(0, end - Date.now())).then(() => null)]);
+        if (!got || got.done) break;
+        const { value } = got;
+        seen += dec.decode(value, { stream: true });
+      }
       ctl.abort();
-      bodies.push(first);
-      expect(first).toContain("[REDACTED]");
+      bodies.push(seen);
+      const firstState = /(?:^|\n\n)data: ([^\n]*)\n\n/.exec(seen)?.[1] ?? "";
+      expect(firstState || `no state event in: ${seen}`).toContain("[REDACTED]");
       await call("/api/provider");
       await call("/api/me");
       // leak sweep: responses, SSE, logs and every file under PIAYN_HOME except the key file
