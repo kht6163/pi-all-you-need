@@ -148,15 +148,23 @@ const STRICT = /^(?:\s*\/\/[^\n]*\n)*\s*"use strict";/;
  * declared twice (all scripts up to it in one function body: JSC names the duplicate); a function declared twice
  * (that parses: the later one silently wins), found by the declarations at column 0 (the code's style for top-level
  * functions); a top-level var (it could shadow a function silently too); a lib.d fragment with a top-level declaration.
+ * (Stage 5.1n) The scripts are parsed together once; only when that fails is every prefix parsed to name the unit: a
+ * prefix for each unit is quadratic (about 165 MB of parsing for the page's 2.7 MB at 96 units, 1.6 s alone and past
+ * bun's 5 s under load). `parse` is for the test that counts the work.
  */
-function problems(units: Unit[]): string[] {
+function problems(units: Unit[], parse: (src: string) => unknown = (src) => new Function(src)): string[] {
   const out: string[] = [];
+  const joined = (u: Unit) => u.src + (u.src.endsWith("\n") ? "" : "\n") + ";\n"; // joined as assetBody joins them
+  const alone = units.map((u) => { try { parse(u.src); return null; } catch (e: any) { return e.message as string; } });
+  // a duplicate declaration fails every prefix that holds both: when the whole parses, every prefix does
+  let together = true;
+  try { parse(units.filter((_, i) => alone[i] === null).map(joined).join("")); } catch { together = false; }
   let acc = "";
   const seen = new Map<string, string>();
-  for (const u of units) {
-    try { new Function(u.src); } catch (e: any) { out.push(`${u.name}: ${e.message}`); continue; }
-    try { new Function(acc + u.src); } catch (e: any) { out.push(`${u.name}: ${e.message} (with the scripts before it)`); }
-    acc += u.src + (u.src.endsWith("\n") ? "" : "\n") + ";\n"; // joined as assetBody joins them
+  for (const [i, u] of units.entries()) {
+    if (alone[i] !== null) { out.push(`${u.name}: ${alone[i]}`); continue; }
+    if (!together) try { parse(acc + u.src); } catch (e: any) { out.push(`${u.name}: ${e.message} (with the scripts before it)`); }
+    acc += joined(u);
     for (const m of u.src.matchAll(FUNCTION)) {
       const other = seen.get(m[1]!);
       if (other !== undefined) out.push(`${u.name}: function ${m[1]} is declared in ${other} too`);
@@ -208,5 +216,20 @@ describe("guards", () => {
     expect(problems([{ name: "lib.d/x.js", src: iife }])).toEqual(['lib.d/x.js: no "use strict" at the top (loadLib would run it sloppy)']);
     expect(problems([app, { name: "app.d/v.js", src: "var render;\n" }])).toEqual(["app.d/v.js: a top-level var"]);
     expect(problems([app, { name: "app.d/bad.js", src: "function (\n" }])[0]).toStartWith("app.d/bad.js: ");
+    // a duplicate after a script that does not parse: still named, the broken one left out of the prefix
+    expect(problems([app, { name: "app.d/bad.js", src: "function (\n" }, { name: "app.d/x.js", src: "let current;\n" }]).slice(1))
+      .toEqual(["app.d/x.js: Cannot declare a let variable twice: 'current'. (with the scripts before it)"]);
+  });
+
+  test("problems(): the parsing grows with the page, not with its square (Stage 5.1n: the public/ guard ran past 5 s under load)", () => {
+    const units: Unit[] = Array.from({ length: 100 }, (_, i) => ({ name: `app.d/f${i}.js`, src: `function f${i}() { return ${"1 + ".repeat(200)}1; }\n` }));
+    const total = units.reduce((n, u) => n + u.src.length, 0);
+    let parsed = 0;
+    const counting = (src: string) => { parsed += src.length; return new Function(src); };
+    expect(problems(units, counting)).toEqual([]);
+    expect(parsed / total).toBeLessThan(3); // each alone, then all together once (a prefix per unit: about 50 times)
+    // a duplicate still costs the prefixes, and is named
+    parsed = 0;
+    expect(problems([...units, { name: "app.d/dup.js", src: "function g() {}\nlet f0;\n" }], counting)).toEqual(["app.d/dup.js: Cannot declare a let variable twice: 'f0'. (with the scripts before it)"]);
   });
 });
