@@ -89,7 +89,13 @@ export default [
         try {
           await page.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: g.x + 80, y: g.y, button: "left", buttons: 1 });
           await page.until(`document.querySelector(".main").classList.contains("dsn-dragging") && document.querySelector(".main").dataset.dsnSplit !== "38" && window.__e2eGripIds.length === 1`, "a drag under way");
+          // (Stage 5.1e) a script's releasePointerCapture takes effect (lostpointercapture) only when Chrome next handles a
+          // pointer: before, the step relied on Chrome doing so about a frame after the drag's move, and when that came
+          // before the release (a slow round trip under load) the event never came ("the drag ended" timed out). Now
+          // the step lets two frames pass first (that chance always gone) and moves the mouse itself, the button held.
+          await page.eval(`new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(1))))`);
           await page.eval(`document.getElementById("design-grip").releasePointerCapture(window.__e2eGripIds[0])`);
+          await page.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: g.x + 82, y: g.y, button: "left", buttons: 1 });
           await page.until(`!document.querySelector(".main").classList.contains("dsn-dragging")`, "the drag ended with its capture", 3000);
           expect(await page.eval<boolean>(`localStorage.getItem("piayn.design.split") === document.querySelector(".main").dataset.dsnSplit`)).toBe(true);
         } finally {
