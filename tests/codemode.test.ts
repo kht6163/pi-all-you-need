@@ -313,6 +313,25 @@ describe("code mode: agent", () => {
     } finally { await o.close(); }
   }, 60000);
 
+  test("an Interrupt applies a pending mode change from the message it sends, as a send to an idle session (Stage 5.1a)", async () => {
+    let mode: any = "on";
+    const o = await open("interrupt-mode", { codeMode: () => mode });
+    try {
+      const c: any = await A.createSession(o.agent, o.dir);
+      await run(o.agent, c, "STUB_TOOLS"); // (on: applied by the first send)
+      await send(o.agent, c, `STUB_CODE:await tools.bash({command: "sleep 5"}); text("slept");`);
+      expect(await until(() => o.agent.codemode.stats().workers === 1)).toBe(true);
+      mode = "off";
+      const how = { interrupt: o.agent.interrupter };
+      await A.sendMessage(c, "STUB_TOOLS", "i-mode", undefined, "steer", undefined, undefined, o.agent.chooseNext, undefined, undefined, undefined, how);
+      await c.waitForIdle(ctx);
+      const s = await state(c);
+      expect(s.items.some((i: any) => i.type === "assistant" && i.text === "slept")).toBe(false); // the script was stopped
+      expect(lastText(s)).toBe("tools=read,write,edit,bash codemode=no");
+      expect(A.currentCodeMode(await c.agent(ctx))).toBe("off");
+    } finally { await o.close(); }
+  }, 60000);
+
   test("nested calls run in the session's project (two projects)", async () => {
     const pa = join(tmp, "proj-a"), pb = join(tmp, "proj-b");
     mkdirSync(pa, { recursive: true }); mkdirSync(pb, { recursive: true });

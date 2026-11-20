@@ -1334,7 +1334,7 @@ a send that interrupts is never swapped): 끼어들기 (`steer`) is placed right
 (`followUp`) runs after the answer ends, one per turn, in send order. The third choice, Interrupt (`interrupt`), stops
 the running answer at once (its tool run too, "Stopped.", a goal loop ends as on Stop) and sends the message first; the
 messages already queued (yours, a team's, a schedule's, a webhook's, subagent reports) stay queued behind it in their
-order and modes. The send answers once the message went (a retry of the same send stops nothing more); if it could
+order and modes; a code mode change made meanwhile applies from that message, as for a send to an idle session. The send answers once the message went (a retry of the same send stops nothing more); if it could
 not go, the composer says so and keeps the text. Queued bubbles are dimmed with their mode
 (끼어들기 대기 / 대기열) and an x that withdraws one; 모두 취소 withdraws all (a message already placed cannot be
 withdrawn: a soft notice says so). Withdrawn text is not put back into the composer (the bubble shows display-masked

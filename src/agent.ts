@@ -864,6 +864,12 @@ export async function openAgent(opts: AgentOptions) {
   const queueMove = createQueueMove({
     meta: SessionMeta, harness: () => harnessRef, log: opts.log, gone: () => new SessionGone("no such session"),
     stop: (conv, cid, run) => (opts.stopRun ? opts.stopRun(conv, cid, run) : stopSession(conv, undefined, run)),
+    // (Stage 5.1a) the code mode change a send would apply now: the Interrupt's message applies it after the stop
+    codeModeChange: async (conv) => {
+      const cur = await conv.agent(context);
+      const { modelSet, own, meta } = await readModelChoice(conv, cur);
+      return chooseNext(cur, modelSet, own, meta).codeModeChange;
+    },
   });
   // what a person's Stop held (Stage 5.0d, D263; src/queue-hold.ts): the server's stopRun holds, the held routes send,
   // edit and drop (src/features/held.ts)
@@ -1908,7 +1914,7 @@ export function checkSendable(text: string): void {
  * leave the queue). A receipt already there (a retry, a second POST at the same moment, one after a restart) waits for
  * that task. The wait is outside the session lock (the task's stop takes it); the message's submission id then, or
  * InterruptNotSent (409 interrupt_not_sent) when the task sent nothing. A code mode change waiting for this send
- * applies from the next one (as for a send while busy).
+ * applies from this message (Stage 5.1a: the task configures it after the stop, as for a send to an idle session).
  */
 export async function sendMessage(conv: any, text: string, requestId?: string, thinkingLevel?: ThinkingLevel, whenBusy: WhenBusy = "steer", attachments?: MessageAttachments, model?: ModelRef, choose?: ChooseNext, command?: Expanded, scheduled?: { id: string; check?: (tx: any) => Promise<"ok" | "late" | "stale"> }, input?: { kind: string; data: Record<string, unknown> }, how: { interrupt?: Interrupter; context?: string } = {}) {
   // a person's message noted by onPersonMessage (the unattended gate, Stage 3.7g): taken now, so one refused below

@@ -15,7 +15,11 @@
  *   `deps.stop`), sends the message, then queues the others again in their order with their modes. Every one goes under
  *   a request id derived from its first one (`<first>~<n>`: its origin prefix stays, so the MCP unattended gate
  *   classifies it as before, src/mcp/tools.ts mcpOrigin, and a report batch's copy is still "subagent"), so a restart at
- *   any point sends each once (pi-durable keeps one submission per request id).
+ *   any point sends each once (pi-durable keeps one submission per request id). A code mode change waiting then
+ *   (Stage 5.1a; `deps.codeModeChange`) applies from the message, as for a send to an idle session (agent.ts
+ *   sendMessage, D225): the message goes in with whenIdle "reject"; refused (the stop left the session idle), the
+ *   mode is configured and it goes in again, starting its run with the new tools. Joined to work that came meanwhile,
+ *   the change waits for a later send.
  * - the composer's Interrupt (`interrupter`, agent.ts sendMessage's how.interrupt): the commit that admits the person's
  *   message makes that task instead when the session works, with a receipt (InterruptsDoc: request id -> task) so a
  *   retry, a second POST at the same moment or one after a restart waits for the same task rather than stopping a newer
@@ -23,7 +27,7 @@
  *   that sent nothing leaves none: a retry makes a new handoff).
  */
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { defineDoc, defineTask, InboxDoc, LiveDoc } from "@earendil-works/pi-durable";
+import { ConversationIdle, defineDoc, defineTask, InboxDoc, LiveDoc } from "@earendil-works/pi-durable";
 import { gatePending, gateOf } from "./mcp/tools.ts";
 import { maskAll } from "./mask.ts";
 import { PIP_REPORT_KIND } from "./pip.ts";
@@ -66,6 +70,8 @@ export type QueueMoveDeps = {
   harness: () => any;
   /** Stop the run `run` of session `cid` as POST /abort does (server.ts stopRun with `only`); nothing when it ended. */
   stop: (conv: any, cid: string, run: number) => Promise<unknown>;
+  /** The code mode change a send to `conv` would apply now (agent.ts chooseNext's codeModeChange), if any (Stage 5.1a). */
+  codeModeChange?: (conv: any) => Promise<Record<string, unknown> | undefined>;
   log: (line: string) => void;
   /** Thrown when the session is gone (agent.ts SessionGone). */
   gone: () => Error;
@@ -158,15 +164,26 @@ export function createQueueMove(deps: QueueMoveDeps) {
           if (running) {
             try { await deps.stop(conv, cid, run!); } catch (e: any) { failed("the run was not stopped for an Interrupt", e); }
           }
-          // the message and its receipt's end in one commit (Stage 5.0a): a retry then finds the submission
-          try {
-            await runtime.commit(async (tx: any) => {
-              const receipts = await tx.doc(InterruptsDoc, id);
-              await conv.submit(tx, { type: "input", content, requestId, whenBusy: "steer", ...(entry ? { entry } : {}) });
-              delete receipts.pending[requestId];
-              return undefined;
-            }, ctx);
-          } catch (e: any) { failed("an Interrupt's message was not sent", e); }
+          // the message and its receipt's end in one commit (Stage 5.0a): a retry then finds the submission; a pending
+          // code mode change first refused by an idle session, configured, then sent again (Stage 5.1a)
+          let cm: Record<string, unknown> | undefined;
+          try { cm = await deps.codeModeChange?.(conv); } catch (e: any) { failed("the code mode for an Interrupt was not read", e); }
+          for (;;) {
+            let idle = false;
+            try {
+              await runtime.commit(async (tx: any) => {
+                const receipts = await tx.doc(InterruptsDoc, id);
+                try { await conv.submit(tx, { type: "input", content, requestId, whenBusy: "steer", ...(cm ? { whenIdle: "reject" } : {}), ...(entry ? { entry } : {}) }); }
+                catch (e) { if (cm && e instanceof ConversationIdle) { idle = true; return undefined; } throw e; }
+                delete receipts.pending[requestId];
+                return undefined;
+              }, ctx);
+            } catch (e: any) { failed("an Interrupt's message was not sent", e); }
+            if (!idle) break;
+            const change = cm!;
+            cm = undefined;
+            try { await conv.configure(change, context); } catch (e: any) { failed("the code mode was not changed for an Interrupt", e); }
+          }
         }
         // in their order, behind it: a request id already admitted finds its submission (nothing is sent twice)
         for (const o of others ?? []) {
