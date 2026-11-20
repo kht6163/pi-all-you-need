@@ -5,7 +5,7 @@
 // Settings > General button (lib.js restartedServer, texts in every language, index.html / app.js source checks). Run:
 //   bun test tests/supervise.test.ts
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { childArgs, MAX_BACKOFF_MS, nextStep, RESTART_CODE, STABLE_MS, supervise, type SuperviseState } from "../src/supervise.ts";
 import { I18N_LOCALES } from "../src/static.ts";
@@ -87,6 +87,32 @@ setTimeout(() => process.exit(n === 2 ? 1 : 0), 50);
     expect(lines[1]).toMatch(/^the server stopped \(code 1\); starting it again in 0\.3 s$/);
     expect(lines.at(-1)).toMatch(/^the server stopped \(code 0\); exiting$/);
     expect(Date.now() - t0).toBeGreaterThanOrEqual(300);
+  });
+
+  test("SIGUSR2 while the child starts waits for its ready (Stage 5.1o: it used to kill the child before its handler, and a first start that dies ends supervision)", async () => {
+    // run 1 says ready (and takes SIGUSR2) only after 300 ms: a SIGUSR2 before that would end it (no handler yet)
+    const child = join(tmp, "slow.ts");
+    writeFileSync(child, `
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+const [f, mark] = process.argv.slice(2);
+const n = (existsSync(f) ? Number(readFileSync(f, "utf8")) : 0) + 1;
+writeFileSync(f, String(n));
+writeFileSync(mark + n, "");
+setTimeout(() => {
+  process.on("SIGUSR2", () => process.exit(75));
+  process.send?.({ type: "ready" });
+  if (n === 2) setTimeout(() => process.exit(0), 50);
+}, n === 1 ? 300 : 0);
+setTimeout(() => {}, 10000);
+`);
+    const counter = join(tmp, "count-slow");
+    const mark = join(tmp, "started-");
+    const lines: string[] = [];
+    const run = supervise({ cmd: [BUN, child, counter, mark], base: 10, log: (l) => lines.push(l) });
+    await waitFor("the first child", () => existsSync(mark + 1), 10000);
+    process.kill(process.pid, "SIGUSR2"); // to the supervisor (this process), which passes it on
+    expect([await run, readFileSync(counter, "utf8")]).toEqual([0, "2"]);
+    expect(lines.map((l) => l.replace(/pid \d+/, "pid N"))).toEqual(["restarting the server", "server up again (pid N)", "the server stopped (code 0); exiting"]);
   });
 
   test("a child that fails before it was ever up ends supervision with its code", async () => {

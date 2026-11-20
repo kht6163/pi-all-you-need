@@ -7,6 +7,9 @@
 // in use by another program, Stage 2.5v), or fails before
 // it was ever up (the "ready" IPC message after "piayn listening"): those do not fix themselves. SIGINT / SIGTERM /
 // SIGHUP are passed on to the child (SIGHUP as SIGTERM; the child also stops gracefully on SIGHUP of its own) and this process exits once it has (0); a second one kills the child (SIGKILL).
+// SIGUSR2 is passed on only to a child that said ready (Stage 5.1o): the server takes SIGUSR2 from "piayn listening"
+// on, and before that the signal's default action ends it — a first start that dies so ended supervision for good.
+// One that comes earlier (or between runs) waits and goes to the next child that says ready.
 // The child stops on its own when this process goes away (IPC "disconnect", see serve in server.ts).
 // Modelled on pi-pocket's launcher (src/launcher/main.ts startServer / restartServer, MIT); no code copied.
 import type { Subprocess } from "bun";
@@ -46,6 +49,8 @@ export function supervise(opts: Opts): Promise<number> {
   let child: Subprocess | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let signals = 0;
+  let ready: Subprocess | undefined; // the child that said ready (it takes SIGUSR2)
+  let restartAsked = false; // a SIGUSR2 before that
   let finish!: (code: number) => void;
   const done = new Promise<number>((r) => (finish = r));
   const handlers: [NodeJS.Signals, () => void][] = [];
@@ -65,6 +70,8 @@ export function supervise(opts: Opts): Promise<number> {
         if (msg?.type !== "ready" || child !== proc) return;
         if (st.everReady) log(`server up again (pid ${proc.pid})`);
         st.everReady = true;
+        ready = proc;
+        if (restartAsked) { restartAsked = false; try { proc.kill("SIGUSR2"); } catch {} }
       },
     });
     child = proc;
@@ -94,7 +101,10 @@ export function supervise(opts: Opts): Promise<number> {
   };
   for (const s of ["SIGINT", "SIGTERM", "SIGHUP"] as const) handlers.push([s, () => stop(s)]);
   // a restart from outside (kill -USR2 <supervisor pid>): the server exits 75 and comes back
-  handlers.push(["SIGUSR2", () => { try { child?.kill("SIGUSR2"); } catch {} }]);
+  handlers.push(["SIGUSR2", () => {
+    if (st.quitting) return;
+    if (child && ready === child) { try { child.kill("SIGUSR2"); } catch {} } else restartAsked = true;
+  }]);
   for (const [s, h] of handlers) process.on(s, h);
   start();
   return done;
