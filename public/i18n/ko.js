@@ -2660,7 +2660,7 @@
     "sched.windowWeekends": "주말 {from}–{to}",
     "sched.windowDays": "{days} {from}–{to}",
     "sched.skipped": "{count}번 건너뜀 · 마지막 {at}",
-    "sched.skippedWhy": "지난 메시지가 아직 대기열에 있으면 그 회차는 보내지 않고 건너뛰어요.",
+    "sched.skippedWhy": "지난 메시지가 아직 대기열에 있거나 중지로 보류돼 있으면 그 회차는 보내지 않고 건너뛰어요.",
     "sched.new": "새 예약", // SHORT
     "sched.close": "닫기",
     "sched.launcher": "예약 메시지",
@@ -2728,6 +2728,7 @@
     "note.schedule_failed": "예약 메시지를 보내지 못했어요.",
     "note.schedule_queue_full": "예약 메시지를 보내지 못했어요: 대기열이 가득 찼어요.",
     "note.schedule_skipped": "예약 메시지 \"{text}\"를 {count}번 건너뛰었어요: 지난 메시지가 아직 대기열에 있어요.",
+    "note.schedule_skipped_held": "예약 메시지 \"{text}\"를 {count}번 건너뛰었어요: 지난 메시지가 중지로 보류돼 있어요.",
 
     // ---- session-tags
     // session tags (Stage 3.8h, D151; public/app.d/session-tags.js): the switch, the editor, the filter

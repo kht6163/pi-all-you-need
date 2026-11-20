@@ -2636,7 +2636,7 @@
     "sched.windowWeekends": "週末 {from}〜{to}",
     "sched.windowDays": "{days} {from}〜{to}",
     "sched.skipped": "{count} 回スキップ · 最後 {at}",
-    "sched.skippedWhy": "前のメッセージがまだキューで待っている間は、その回を送らずにスキップします。",
+    "sched.skippedWhy": "前のメッセージがまだキューで待っているか停止で保留されている間は、その回を送らずにスキップします。",
     "sched.new": "新規", // SHORT
     "sched.close": "閉じる",
     "sched.launcher": "予約メッセージ",
@@ -2704,6 +2704,7 @@
     "note.schedule_failed": "予約メッセージを送れませんでした。",
     "note.schedule_queue_full": "予約メッセージを送れませんでした: キューがいっぱいでした。",
     "note.schedule_skipped": "予約メッセージ「{text}」を {count} 回スキップしました: 前のメッセージがまだキューで待っています。",
+    "note.schedule_skipped_held": "予約メッセージ「{text}」を {count} 回スキップしました: 前のメッセージが停止で保留されています。",
 
     // ---- session-tags
     // session tags (Stage 3.8h, D151; public/app.d/session-tags.js): the switch, the editor, the filter

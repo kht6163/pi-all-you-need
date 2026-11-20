@@ -855,7 +855,8 @@ export async function openAgent(opts: AgentOptions) {
   const scheduleTask = createScheduleTask({
     send: sendScheduled, onChange: (id) => opts.onSchedule?.(id), tickMs: opts.scheduleTickMs,
     // (Stage 4.9m, D257) a repeat skipped its turn: its last message still waits (ids and the count, never the text)
-    onSkip: (cid, item) => opts.log(`session ${cid} scheduled message ${item.id} skipped (${scheduleKind(item)}): its last one still waits in the queue (${item.skipped} skipped)`),
+    // (Stage 5.1b) one a person's Stop held says so
+    onSkip: (cid, item, held) => opts.log(`session ${cid} scheduled message ${item.id} skipped (${scheduleKind(item)}): ${held ? "its last one is held by a Stop" : "its last one still waits in the queue"} (${item.skipped} skipped)`),
     // (Stage 4.9n, D258) a windowed repeat due late past its window's end: the next window, a log line only (no chat note)
     onLate: (cid, item) => opts.log(`session ${cid} scheduled message ${item.id} not sent: late past its window (${scheduleKind(item)}); next run in a window`),
   });
@@ -2357,19 +2358,21 @@ export async function pauseSchedule(agent: Pick<Agent, "scheduleTask" | "now" | 
 }
 // A scheduled message that could not be sent (Stage 2.5k): a note with the reason's code. A repeat's skipped turn
 // (Stage 4.9m, D257): a note with its text (display-masked, SKIP_TEXT characters) and how many; the skips of one
-// schedule right after each other (nothing shown between them) fold into the first one's line, counted.
+// schedule right after each other (nothing shown between them) fold into the first one's line, counted. (Stage 5.1b)
+// A skip because a Stop held its last message (`held`): its own code and line, folded with the same kind only.
 entryViews.register(SCHEDULE_ENTRY_KIND, {
-  notes: ["schedule_queue_full", "schedule_failed", "schedule_skipped"],
+  notes: ["schedule_queue_full", "schedule_failed", "schedule_skipped", "schedule_skipped_held"],
   view: (entry, { items, message }) => {
     if (entry.data?.event === "skipped") {
       const id = String(entry.data.id ?? ""), text = String(entry.data.text ?? "").slice(0, SKIP_TEXT);
+      const held = entry.data.held === true, code = held ? "schedule_skipped_held" : "schedule_skipped";
       const last = items[items.length - 1];
-      if (last?.type === "note" && last.code === "schedule_skipped" && last.params?.id === id) {
+      if (last?.type === "note" && last.code === code && last.params?.id === id) {
         last.params.count += 1;
-        last.text = scheduleSkipText(last.params.text, last.params.count);
+        last.text = scheduleSkipText(last.params.text, last.params.count, held);
         return;
       }
-      items.push({ type: "note", code: "schedule_skipped", params: { id, text, count: 1 }, text: scheduleSkipText(text, 1), ...stamp(entry, entry.data) });
+      items.push({ type: "note", code, params: { id, text, count: 1 }, text: scheduleSkipText(text, 1, held), ...stamp(entry, entry.data) });
       return;
     }
     if (entry.data?.event !== "failed") return;

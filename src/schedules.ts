@@ -18,7 +18,9 @@
  * time moves on, and the transcript gets a display-only line (SCHEDULE_ENTRY_KIND event "skipped"; agent.ts folds a
  * run of them into one). Whether one waits is read from the queue itself (pi.inbox, an item whose entry marks this
  * schedule), not from the last turn's request id as pi-pocket does: a queued message moved by an Interrupt
- * (queue-move.ts) goes in again under another request id and must still count.
+ * (queue-move.ts) goes in again under another request id and must still count. (Stage 5.1b) One a person's
+ * Stop held (Stage 5.0d, held.ts) counts too; the line and the log then say it is held, not queued (the
+ * entry's `held: true`; agent.ts's note code schedule_skipped_held).
  *
  * (Stage 4.9n, D258; after pi-pocket (MIT) 0.29.0 #324 64b30ca8, 5b1478d1, f23f6240) A repeat with a time window
  * (when.ts RepeatWindow) runs only inside it. One that comes due late past its window's end (the server was down, a "!"
@@ -239,9 +241,10 @@ export const scheduledContent = (text: string) => `${SCHEDULED_PREFIX}${maskExec
 export function scheduleNoteText(code: string): string {
   return `A scheduled message could not be sent (${code}).`;
 }
-/** A repeat's skip line (event "skipped", `count` of them in a row folded): what the transcript says. */
-export function scheduleSkipText(text: string, count: number): string {
-  return `The scheduled message "${text}" was skipped ${count === 1 ? "once" : `${count} times`}: its last one still waits in the queue.`;
+/** A repeat's skip line (event "skipped", `count` of them in a row folded): what the transcript says. `held` (Stage
+ * 5.1b): its last one was held by a Stop, not queued. */
+export function scheduleSkipText(text: string, count: number, held = false): string {
+  return `The scheduled message "${text}" was skipped ${count === 1 ? "once" : `${count} times`}: ${held ? "its last one is held by a Stop" : "its last one still waits in the queue"}.`;
 }
 
 /**
@@ -270,7 +273,7 @@ export type ScheduleTaskDeps = {
   /** A schedule changed (sent, moved on, ended): the server pushes the session's new state. */
   onChange?: (conversationId: string) => void;
   /** A repeat skipped its turn (Stage 4.9m): the server logs it (never the text). */
-  onSkip?: (conversationId: string, item: ScheduleItem) => void;
+  onSkip?: (conversationId: string, item: ScheduleItem, held: boolean) => void;
   /** A windowed repeat came due late past its window's end and waits for the next run (Stage 4.9n): the server logs it. */
   onLate?: (conversationId: string, item: ScheduleItem) => void;
   /** How often a sleeping schedule looks again (default SCHEDULE_TICK_MS). */
@@ -322,7 +325,7 @@ export function createScheduleTask(deps: ScheduleTaskDeps) {
         // no send, the next run in a window, a log line only; (3) (Stage 4.9m, D257) its last message still waits in the
         // queue (any request id: also one an Interrupt moved) or held by a Stop (Stage 5.0d): this turn is skipped
         if (item.every !== undefined) {
-          let skip: ScheduleItem | undefined, late: ScheduleItem | undefined, ended = false;
+          let skip: ScheduleItem | undefined, late: ScheduleItem | undefined, ended = false, skipHeld = false;
           await runtime.commit(async (tx) => {
             const doc = await tx.doc(ScheduleDoc, runtime.conversationId);
             const own = await tx.submissionByRequest(runtime.conversationId, requestId);
@@ -338,17 +341,21 @@ export function createScheduleTask(deps: ScheduleTaskDeps) {
               late = JSON.parse(JSON.stringify(cur)) as ScheduleItem;
               return { status: "running", checkpoint: { phase: "wait" } };
             }
-            if (!(cur.runs > 0) || !(inbox.items.some(waitsFor(id)) || held.items.some(waitsFor(id)))) return undefined;
+            if (!(cur.runs > 0)) return undefined;
+            // (Stage 5.1b) held only when the queue has none: the line says why (held by a Stop, or queued)
+            const queued = inbox.items.some(waitsFor(id));
+            if (!queued && !held.items.some(waitsFor(id))) return undefined;
+            skipHeld = !queued;
             cur.skipped = (Number(cur.skipped) || 0) + 1;
             cur.skippedAt = now;
             cur.next = nextRepeat(cur.every as Repeat, now, cur.zone);
-            await tx.appendEntry(runtime.conversationId, { kind: SCHEDULE_ENTRY_KIND, data: { event: "skipped", id, text: maskAll(String(cur.text ?? "")).slice(0, SKIP_TEXT), at: now } });
+            await tx.appendEntry(runtime.conversationId, { kind: SCHEDULE_ENTRY_KIND, data: { event: "skipped", id, text: maskAll(String(cur.text ?? "")).slice(0, SKIP_TEXT), ...(skipHeld ? { held: true } : {}), at: now } });
             skip = JSON.parse(JSON.stringify(cur)) as ScheduleItem;
             return { status: "running", checkpoint: { phase: "wait" } };
           }, context);
           if (ended) return;
           if (skip !== undefined || late !== undefined) {
-            try { if (skip) deps.onSkip?.(String(runtime.conversationId), skip); else deps.onLate?.(String(runtime.conversationId), late!); } catch {}
+            try { if (skip) deps.onSkip?.(String(runtime.conversationId), skip, skipHeld); else deps.onLate?.(String(runtime.conversationId), late!); } catch {}
             changed(runtime);
             return;
           }

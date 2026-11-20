@@ -2637,7 +2637,7 @@
     "sched.windowWeekends": "周末 {from}–{to}",
     "sched.windowDays": "{days} {from}–{to}",
     "sched.skipped": "已跳过 {count} 次 · 最近 {at}",
-    "sched.skippedWhy": "上一条消息仍在队列中等待时，这一轮不发送而是跳过。",
+    "sched.skippedWhy": "上一条消息仍在队列中等待或因停止而被保留时，这一轮不发送而是跳过。",
     "sched.new": "新建", // SHORT
     "sched.close": "关闭",
     "sched.launcher": "定时消息",
@@ -2705,6 +2705,7 @@
     "note.schedule_failed": "定时消息未能发送。",
     "note.schedule_queue_full": "定时消息未能发送：队列已满。",
     "note.schedule_skipped": "定时消息“{text}”已跳过 {count} 次：上一条仍在队列中等待。",
+    "note.schedule_skipped_held": "定时消息“{text}”已跳过 {count} 次：上一条因停止而被保留。",
 
     // ---- session-tags
     // session tags (Stage 3.8h, D151; public/app.d/session-tags.js): the switch, the editor, the filter

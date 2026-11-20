@@ -4100,7 +4100,7 @@
   ]
  },
  {
-  "name": "a repeat's skips: one line per run of one schedule's skips (Stage 4.9m)",
+  "name": "a repeat's skips: one line per run of one schedule's skips (Stage 4.9m); held by a Stop: its own line (Stage 5.1b)",
   "value": {
    "entries": [
     {
@@ -4177,6 +4177,28 @@
       "id": "3",
       "at": 1760002500000
      }
+    },
+    {
+     "id": 9,
+     "kind": "piayn.schedule",
+     "data": {
+      "event": "skipped",
+      "id": "3",
+      "text": "check the build",
+      "held": true,
+      "at": 1760003100000
+     }
+    },
+    {
+     "id": 10,
+     "kind": "piayn.schedule",
+     "data": {
+      "event": "skipped",
+      "id": "3",
+      "text": "check the build",
+      "held": true,
+      "at": 1760003700000
+     }
     }
    ]
   },
@@ -4239,6 +4261,18 @@
     "text": "The scheduled message \"\" was skipped once: its last one still waits in the queue.",
     "entryId": 8,
     "at": 1760002500000
+   },
+   {
+    "type": "note",
+    "code": "schedule_skipped_held",
+    "params": {
+     "id": "3",
+     "text": "check the build",
+     "count": 2
+    },
+    "text": "The scheduled message \"check the build\" was skipped 2 times: its last one is held by a Stop.",
+    "entryId": 9,
+    "at": 1760003100000
    }
   ]
  }

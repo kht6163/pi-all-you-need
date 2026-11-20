@@ -2638,7 +2638,7 @@
     "sched.windowWeekends": "{from} to {to} on weekends",
     "sched.windowDays": "{from} to {to} on {days}",
     "sched.skipped": "Skipped {count, plural, one {# time} other {# times}} · last {at}",
-    "sched.skippedWhy": "While its last message still waits in the queue, a turn is skipped instead of queueing another.",
+    "sched.skippedWhy": "While its last message still waits in the queue or is held by a Stop, a turn is skipped instead of queueing another.",
     "sched.new": "New", // SHORT
     "sched.close": "Close",
     "sched.launcher": "Scheduled messages",
@@ -2706,6 +2706,7 @@
     "note.schedule_failed": "A scheduled message could not be sent.",
     "note.schedule_queue_full": "A scheduled message could not be sent: the queue was full.",
     "note.schedule_skipped": "Skipped the scheduled message \"{text}\" {count, plural, one {# time} other {# times}}: its last one still waits in the queue.",
+    "note.schedule_skipped_held": "Skipped the scheduled message \"{text}\" {count, plural, one {# time} other {# times}}: its last one is held by a Stop.",
 
     // ---- session-tags
     // session tags (Stage 3.8h, D151; public/app.d/session-tags.js): the switch, the editor, the filter

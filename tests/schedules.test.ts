@@ -238,6 +238,10 @@ describe("the schedule task in the agent (harness clock moved ahead)", () => {
       offset = 44 * MIN;
       await until(async () => (await sched1(agent, c))?.skipped === 3);
       expect((await sched1(agent, c)).runs).toBe(1);
+      // (Stage 5.1b) that skip says the Stop held it (its own line and log line), not that it is queued
+      const heldNotes = await until(async () => { const x = (await state(c)).items.filter((i: any) => i.code === "schedule_skipped_held"); return x.length ? x : undefined; });
+      expect([heldNotes.map((n: any) => n.params.count), skipNotes(await state(c)).length]).toEqual([[1], 1]);
+      expect(logged.filter((l) => /scheduled message 1 skipped \(every 10 minutes\): its last one is held by a Stop \(3 skipped\)/.test(l)).length).toBe(1);
       // the held ones dropped: the next turn sends; skipped stays as it was (D257: it adds up)
       for (const h of await agent.held.view(agent.harness, c.id)) await agent.held.drop(c, h.key);
       offset = 55 * MIN;
