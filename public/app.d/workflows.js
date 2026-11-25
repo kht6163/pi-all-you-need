@@ -157,6 +157,18 @@ function wfToolCard(n, item, body) {
   const args = body.querySelector(":scope > .args");
   if (args) args.hidden = true;
 }
+/**
+ * (Stage 5.2l) The subagents list's workflow groups: each run of the open session with a node among `children`: its
+ * head ("Workflow auth · wave 2/4 · 3/8 done, …") and its nodes' session ids, in the run's order.
+ */
+function wfListGroups(children) {
+  const L = window.PiaynLib, have = new Set((children || []).map((c) => c.id)), out = [];
+  for (const run of wfRunsNow) {
+    const ids = run.nodes.map((x) => x.sessionId).filter((id) => id && have.has(id));
+    if (ids.length) out.push({ head: `${run.name ? t("wf.card", { name: run.name }) : t("wf.cardRun", { run: run.id })} · ${L.wfHead(run)}`, ids });
+  }
+  return out;
+}
 App.on("toolCard", wfToolCard, 63);
 App.on("state", wfState, 183);
 App.on("sessionOpen", () => { wfRunsNow = []; wfProg = {}; wfWhole.clear(); wfAsking.clear(); if (wfTicker) { clearInterval(wfTicker); wfTicker = 0; } }, 173);

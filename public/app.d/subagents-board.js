@@ -101,6 +101,7 @@ function sbLast(a) { return a.lastAt ? relTime(a.lastAt - (sb ? sb.offset : 0)) 
 /** A sub-tile's last line: its last activity and its waiting messages; "" when neither. */
 function sbMeta(a) {
   const parts = [];
+  if (a.workflow) parts.push(t("wf.boardNode", { run: a.workflow.run, node: a.workflow.node })); // (Stage 5.2l)
   // (Stage 5.2c, D273) how far its run has come: "turn 4 (12 tools)"
   const turn = a.progress ? window.PiaynLib.subagentProgressText(a.progress, NaN).find((p) => p.kind === "turn") : null;
   if (turn) parts.push(turn.text);
@@ -323,6 +324,7 @@ function renderBoardDetail(rows) {
     if (a.model.other) { const o = el("span", "sb-model-other", " ↗"); o.title = t("sb.modelOther"); dd.append(o); }
     fact("sb.model", dd);
   }
+  if (a.workflow) fact("wf.boardFactLabel", el("dd", "sb-wf", t("wf.boardFact", { run: a.workflow.run, node: a.workflow.node, attempt: a.workflow.attempt }))); // (Stage 5.2l)
   if (a.state === "working") fact("sb.now", el("dd", "sb-now", sbNow(a)));
   if (a.lastAt) {
     const dd = el("dd", "sb-last", sbLast(a));
@@ -432,7 +434,8 @@ function sbKey(e) {
 async function boardStop() {
   const a = sbChosen(boardRows(sb.view));
   if (!a || a.state !== "working") return;
-  try { await api(`/api/sessions/${a.id}/abort`, { method: "POST" }); sb.msg = ""; }
+  // (Stage 5.2l, D276) a workflow node's Stop cancels the node (its run follows), not only its current work
+  try { await (a.workflow ? api(`/api/sessions/${a.sid}/workflows/${a.workflow.run}/cancel`, { method: "POST", body: JSON.stringify({ nodes: [a.workflow.node] }) }) : api(`/api/sessions/${a.id}/abort`, { method: "POST" })); sb.msg = ""; }
   catch (err) { if (!sb) return; sb.msg = t("sb.stopFailed", { error: requestErrorText(err.code || "", err.message, err.params) }); renderBoard(); return; }
   loadBoard();
 }

@@ -30,3 +30,7 @@
 .wf-foot{ display:flex; flex-wrap:wrap; gap:var(--s-2); }
 .wf-sr{ position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); clip-path:inset(50%); white-space:nowrap; }
 @media (max-width: 599px){ .wf-card{ padding:var(--s-2); } .wf-line-now{ display:none; } }
+/* (Stage 5.2l) a node's parent line chip, the subagents list's run group, Running now's run line */
+.wf-parent{ flex:none; }
+.sa-group.wf-group{ overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.rn-wf{ margin:0; color:var(--fg-muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-variant-numeric:tabular-nums; }

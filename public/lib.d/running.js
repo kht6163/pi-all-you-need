@@ -48,6 +48,8 @@
    * ({text, at} | null)}], schedules: [{sid, id, text, next, every (runningRepeat), zone, runs, skipped (Stage 4.9m: turns a repeat skipped, 0: none)}] (only of a listed
    * session), now, more: {sessions, schedules}}. Each session once.
    */
+  /** (Stage 5.2l, D276) a session's workflows under way (lib.d/workflows.js runningWorkflows), only when it has some. */
+  const workflowsField = (w) => { const v = api.runningWorkflows ? api.runningWorkflows(w) : []; return v.length ? { workflows: v } : {}; };
   /** (Stage 5.2d, D274) a session's plan progress, its checklist (lib.d/progress.js progressRunning), only when it has one. */
   const checklistField = (p) => { const v = api.progressRunning(p); return v ? { checklist: v } : {}; };
   /** (Stage 5.2c) A row's `agents` ({working, queued, done, failed, stopped} counts) in the groups' order: [{status, count}]. */
@@ -67,7 +69,7 @@
       // (Stage 5.2c, D273) its subagents and members by state ([{status, count}]), a busy one's run so far: only when sent
       const agents = runningAgents(s.agents);
       const progress = s.busy === true && api.subagentProgress ? api.subagentProgress(s.progress) : null;
-      sessions.push({ id, title: str(s.title), folder: str(s.folder), archived: s.archived === true, busy: s.busy === true, linked: s.linked === true && s.busy !== true, limited: s.limited === true, asking: s.asking === true, stalled: s.busy === true ? num(s.stalled) : 0, stalledAgents, prompt: p, ...(agents.length ? { agents } : {}), ...(progress ? { progress } : {}), ...checklistField(s.checklist) });
+      sessions.push({ id, title: str(s.title), folder: str(s.folder), archived: s.archived === true, busy: s.busy === true, linked: s.linked === true && s.busy !== true, limited: s.limited === true, asking: s.asking === true, stalled: s.busy === true ? num(s.stalled) : 0, stalledAgents, prompt: p, ...(agents.length ? { agents } : {}), ...(progress ? { progress } : {}), ...checklistField(s.checklist), ...workflowsField(s.workflows) });
     }
     const schedules = [];
     for (const x of Array.isArray(data && data.schedules) ? data.schedules : []) {

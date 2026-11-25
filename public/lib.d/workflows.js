@@ -118,6 +118,23 @@
   /** Whether a run is over (its card folds to its head and its failed rows). */
   const wfEnded = (run) => ["completed", "failed", "cancelled"].includes(run && run.status);
 
+  /** (Stage 5.2l) A Running now row's workflows as the server sent them: [{run, name, wave, waves, done, total, running, failed}]. */
+  function runningWorkflows(list) {
+    const n = (v) => (Number.isSafeInteger(v) && v >= 0 ? v : 0);
+    return (Array.isArray(list) ? list : []).filter((w) => w && typeof w.run === "string" && /^wf\d{1,9}$/.test(w.run)).slice(0, 3)
+      .map((w) => ({ run: w.run, name: str(w.name, 80), wave: Math.max(1, n(w.wave)), waves: Math.max(1, n(w.waves)), done: n(w.done), total: n(w.total), running: n(w.running), failed: n(w.failed) }));
+  }
+  /** Its line: "Workflow auth · wave 2/4 · 3/8 done, 2 running, 1 failed". */
+  function runningWorkflowText(w) {
+    const parts = [tr("wf.done", { done: w.done, total: w.total })];
+    if (w.running) parts.push(tr("wf.running", { count: w.running }));
+    if (w.failed) parts.push(tr("wf.failed", { count: w.failed }));
+    return `${w.name ? tr("wf.card", { name: w.name }) : tr("wf.cardRun", { run: w.run })} · ${tr("wf.wave", { current: Math.min(w.wave, w.waves), total: w.waves })} · ${parts.join(", ")}`;
+  }
+  /** (Stage 5.2l) A board subagent's workflow node ({run, node, attempt}), or null. */
+  function boardWorkflow(w) {
+    return w && typeof w.run === "string" && /^wf\d{1,9}$/.test(w.run) && typeof w.node === "string" && ID.test(w.node) ? { run: w.run, node: w.node, attempt: Number.isSafeInteger(w.attempt) && w.attempt > 0 ? w.attempt : 1 } : null;
+  }
   api.registerErrors({ no_such_workflow: "err.no_such_workflow", no_such_node: "err.no_such_node", node_not_retryable: "err.node_not_retryable", workflow_ended: "err.workflow_ended", bad_workflow: "err.bad_workflow" });
-  Object.assign(api, { workflowRuns, wfCounts, wfHead, wfOrder, wfRows, wfNodeLine, wfAttempt, wfEnded, WF_ROWS, WF_SYMBOL });
+  Object.assign(api, { runningWorkflows, runningWorkflowText, boardWorkflow, workflowRuns, wfCounts, wfHead, wfOrder, wfRows, wfNodeLine, wfAttempt, wfEnded, WF_ROWS, WF_SYMBOL });
 })(typeof window !== "undefined" ? window : globalThis);

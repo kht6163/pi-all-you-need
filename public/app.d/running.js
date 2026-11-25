@@ -250,6 +250,8 @@ function renderRunningMatrix(rows, now) {
       a.append(el("span", "rn-label", t("rn.agents")), el("span", "rn-agents-text", window.PiaynLib.subagentGroupText(r.agents)));
       work.append(a);
     }
+    // (Stage 5.2l, D276) its workflows under way: "Workflow auth · wave 2/4 · 3/8 done, 2 running"
+    for (const w of r.workflows || []) work.append(el("p", "rn-wf", window.PiaynLib.runningWorkflowText(w)));
     if (work.childNodes.length) row.append(work);
     if (r.schedules.length) {
       const list = el("ul", "rn-scheds");

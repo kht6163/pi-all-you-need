@@ -430,6 +430,34 @@ describe("Stage 5.2j: the guide on demand", () => {
   }, 60_000);
 });
 
+describe("Stage 5.2l: Running now, the board, Priority", () => {
+  test("Running now has the run's line, the board its nodes' run; a failed node needs someone only once its run is over", async () => {
+    const parent = await newSession();
+    await call(parent, wf("start", { name: "board run", nodes: [
+      { id: "slow", brief: `STUB_BASH:sleep 3.${TAG}`, writes: ["scratch/**"] },
+      { id: "bad", brief: "STUB_FAIL:it broke", toolset: "read-only" },
+    ] }));
+    const slow = await until(parent, (s) => kid(s, "wf1-slow")?.id);
+    await until(slow, (s) => s.busy);
+    await until(parent, (s) => s.workflows?.[0]?.nodes.find((n: any) => n.id === "bad")?.state === "failed");
+    // under way: Running now's line, the board's node, and no need yet for the failed node
+    const rn = (await c.get("/api/running")).j.sessions.find((x: any) => x.id === parent);
+    expect(rn.workflows).toEqual([{ run: "wf1", name: "board run", wave: 1, waves: 1, done: 0, total: 2, running: 1, failed: 1, status: "running" }]);
+    const board = (await c.get("/api/subagents/board")).j.sessions.find((x: any) => x.id === parent);
+    expect(board.agents.find((a: any) => a.name === "wf1-slow").workflow).toEqual({ run: "wf1", node: "slow", attempt: 1 });
+    const row = async () => (await c.get("/api/sessions")).j.sessions.find((x: any) => x.id === parent);
+    expect((await row()).failedAgents).toBeUndefined();
+    // over: the failed node needs someone; a retry takes that back
+    await until(parent, (s) => !s.busy && wfReports(s).length === 1, 30_000);
+    for (const end = Date.now() + 10_000; !((await row()).failedAgents ?? []).includes("wf1-bad"); ) { if (Date.now() > end) throw new Error(JSON.stringify(await row())); await Bun.sleep(50); }
+    expect((await c.get("/api/running")).j.sessions.find((x: any) => x.id === parent)?.workflows).toBeUndefined();
+    // amended so it works: it runs again, and once it completed it needs nobody
+    await call(parent, wf("amend", { run: "wf1", nodes: [{ id: "slow", brief: `STUB_BASH:sleep 3.${TAG}`, writes: ["scratch/**"] }, { id: "bad", brief: "fine now", toolset: "read-only" }] }));
+    await until(parent, (s) => !s.busy && wfReports(s).length === 2, 30_000);
+    for (const end = Date.now() + 10_000; ((await row()).failedAgents ?? []).includes("wf1-bad"); ) { if (Date.now() > end) throw new Error("still needed"); await Bun.sleep(50); }
+  }, 60_000);
+});
+
 describe("a restart while a node works", () => {
   test("the run goes on after the restart: each node once, one report", async () => {
     const h2 = join(tmp, "home-restart");

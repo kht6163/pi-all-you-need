@@ -8,7 +8,9 @@
  *   (display-masked, at most FAILURE_TEXT characters). Cleared when the session's next run starts. (Before 4.7l: its
  *   last answer's stopReason "error" only.)
  * - failedAgents: a session whose subagent's last run failed: the subagents' names (at most FAILED_AGENTS), cleared for
- *   one when its next run starts. A team member is a row of its own (its failure is its row's).
+ *   one when its next run starts. A team member is a row of its own (its failure is its row's). A workflow's node
+ *   (Stage 5.2l, D276) counts only once its run is over or paused (the agent deals with failures while it runs): its
+ *   failed nodes then, from the run's state, cleared when a retry or an amendment starts it again.
  *
  * Both go through agent.activity (src/activity.ts): the list rows (listSessions), every `sessions` event (all of them, as
  * `limited`) and the browser's applyActivity. Kept in this process, as busy / endedAt; `failed` comes back after a
@@ -25,6 +27,8 @@ import { LiveDoc } from "@earendil-works/pi-durable";
 import { context, listSessions, runFailureWhy, SessionMeta, type Agent } from "../agent.ts";
 import { hiddenLink } from "../links.ts";
 import { maskAll } from "../mask.ts";
+import { runActive, WorkflowDoc } from "../workflows.ts";
+import { onWorkflowsChanged } from "./workflows.ts";
 import type { Log } from "./route.ts";
 
 /** How much of why a run failed each row carries (the list goes to every tab). */
@@ -82,6 +86,7 @@ export function registerPriority({ agent, log }: { agent: Agent; log: Log }): vo
     if (!live || agent.activity.field(id).busy) return;
     const why = lastRunFailure(live);
     const link = meta?.parent;
+    if (meta?.workflow) return; // (Stage 5.2l: a node's failure is its run's, below)
     if (link && hiddenLink(link) && !link.ended && /^\d{1,15}$/.test(String(link.sessionId))) {
       const parent = String(Number(link.sessionId)), name = maskAll(String(link.name ?? `#${id}`)).slice(0, 60);
       childOf.set(id, { parent, name });
@@ -128,6 +133,21 @@ export function registerPriority({ agent, log }: { agent: Agent; log: Log }): vo
     }
   };
   void recover().catch((e) => log(`run failures not read: ${maskAll(String(e?.message ?? e))}`));
+  // (Stage 5.2l) a parent's workflow moved on: its nodes that failed in a run that is over or paused need someone
+  onWorkflowsChanged((parent) => {
+    void (async () => {
+      const doc: any = await agent.harness.snapshot(WorkflowDoc, Number(parent) as any, context).catch(() => undefined);
+      for (const [rid, run] of Object.entries((doc?.runs ?? {}) as Record<string, any>)) {
+        const settled = !runActive(run) || run.status === "paused";
+        for (const [node, n] of Object.entries((run?.nodes ?? {}) as Record<string, any>)) {
+          if (!n?.sessionId) continue;
+          const name = maskAll(`${rid}-${node}`).slice(0, 60);
+          const failed = settled && n.state === "failed";
+          if (failed !== (failedKids.get(parent)?.includes(name) ?? false)) setKid(parent, name, failed);
+        }
+      }
+    })().catch(() => {});
+  });
   agent.activity.onChange((e) => {
     void relink(e.busy).catch(() => {});
     for (const id of e.busy) {

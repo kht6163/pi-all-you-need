@@ -1075,3 +1075,13 @@ export function workflowCall(details: any): { op: string; run?: string; code?: s
   if (!w || typeof w.op !== "string" || !["guide", "start", "status", "send", "retry", "cancel", "amend"].includes(w.op)) return undefined;
   return { op: w.op, ...(typeof w.run === "string" && /^wf\d{1,9}$/.test(w.run) ? { run: w.run } : {}), ...(typeof w.code === "string" && /^[a-z_]{1,40}$/.test(w.code) ? { code: w.code } : {}) };
 }
+
+/** A session's runs not over, for Running now (Stage 5.2l): at most `max`, newest last; names display-masked. */
+export type RunLine = { run: string; name?: string; wave: number; waves: number; done: number; total: number; running: number; failed: number; status: RunStatus };
+export function runLines(doc: WorkflowsState | undefined, max = 3): RunLine[] {
+  const ids = runOrder(Object.keys(doc?.runs ?? {})).filter((id) => runActive(doc!.runs[id]!));
+  return ids.slice(-max).map((id) => {
+    const r = doc!.runs[id]!, c = nodeCounts(r);
+    return { run: id, ...(r.name ? { name: maskAll(r.name).slice(0, 80) } : {}), wave: currentWave(r), waves: r.waves, done: c.completed, total: c.total, running: c.running + c.held, failed: c.failed + c.stopped, status: r.status };
+  });
+}

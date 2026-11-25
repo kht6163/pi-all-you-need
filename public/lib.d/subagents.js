@@ -38,7 +38,8 @@
   function subagentParent(state) {
     const p = state && state.subagentOf;
     if (!p || typeof p.sessionId !== "string" || !/^\d{1,15}$/.test(p.sessionId)) return null;
-    return { sessionId: p.sessionId, name: String(p.name || ""), title: String(p.title || ""), ownTitle: String(p.ownTitle || ""), gone: p.gone === true, ...(p.toolset === "read-only" ? { toolset: "read-only" } : {}) };
+    return { sessionId: p.sessionId, name: String(p.name || ""), title: String(p.title || ""), ownTitle: String(p.ownTitle || ""), gone: p.gone === true, ...(p.toolset === "read-only" ? { toolset: "read-only" } : {}),
+      ...(p.workflow && typeof p.workflow.run === "string" && /^wf\d{1,9}$/.test(p.workflow.run) && typeof p.workflow.node === "string" ? { workflow: { run: p.workflow.run, node: p.workflow.node.slice(0, 30) } } : {}) }; // (Stage 5.2l: a workflow node's)
   }
   // ---- (Stage 5.2c, D273; idea from oh-my-openagent's status line) how far a linked session's run has come
   const I18N = () => root.PiaynI18n;

@@ -378,6 +378,7 @@ function saSyncParent(state) {
     line.append(a);
   }
   if (p.toolset === "read-only") line.append(saReadOnlyChip()); // (a read-only subagent, Stage 3.4v)
+  if (p.workflow) line.append(el("span", "chip wf-parent", t("wf.parentNode", { run: p.workflow.run, node: p.workflow.node }))); // (Stage 5.2l: a workflow node)
   // a member's other members (at most 3, then "+N"), each a link to its session
   if (team && p.peers.length) {
     const peers = el("span", "tm-peers");
@@ -470,7 +471,8 @@ function renderSubagents() {
   if (!saOpen) return;
   // only when what it shows changed (states stream while a session works): the focused row stays where it is
   const relay = saTeamRelay();
-  const sig = I18N.locale() + JSON.stringify([saChildren, relay]);
+  const wfg = typeof wfListGroups === "function" ? wfListGroups(saChildren) : []; // (Stage 5.2l: a workflow's nodes, grouped by run; app.d/workflows.js)
+  const sig = I18N.locale() + JSON.stringify([saChildren, relay, wfg.map((g) => [g.head, g.ids])]);
   if (saOpen.sig === sig) return;
   saOpen.sig = sig;
   labelSubagents();
@@ -495,11 +497,14 @@ function renderSubagents() {
     }
     return li;
   };
-  const subs = saChildren.filter((s) => !saTeam(s)), team = saChildren.filter(saTeam);
+  const inRun = new Set(wfg.flatMap((g) => g.ids));
+  const subs = saChildren.filter((s) => !saTeam(s) && !inRun.has(s.id)), team = saChildren.filter(saTeam);
   const rows = [];
   // one group per kind when both are there (Stage 3.3g); the team's head says how many messages went without a person
   if (subs.length && team.length) rows.push(el("li", "sa-group", t("sa.group")));
+  else if (subs.length && wfg.length) rows.push(el("li", "sa-group", t("sa.group"))); // (Stage 5.2l)
   rows.push(...subs.map(row));
+  for (const g of wfg) rows.push(el("li", "sa-group wf-group", g.head), ...saChildren.filter((s) => g.ids.includes(s.id)).map(row));
   if (team.length) {
     const head = el("li", "sa-group tm-group");
     head.append(el("span", "", t("team.group")));

@@ -1511,7 +1511,11 @@ card: "Workflow <name>", its status, "wave 2/4 · 3/8 done, 2 running, 1 failed"
 each with a working subagent's progress line; at most 12 rows besides those at work, "+N more" for the rest), what a
 waiting node waits for ("waiting for a", "after a (same files)", "for a free slot"), why one failed, `x2` from a second
 attempt, Open (its session) and Retry; under it Retry failed and Cancel run (asked first). An ended run's card keeps
-its failed rows ("Show all nodes"). The guide call's card reads "Read the workflow guide".
+its failed rows ("Show all nodes"). The guide call's card reads "Read the workflow guide". The subagents list groups a
+run's nodes under its head line, a node's own session says "workflow wf1 · node a" by its parent link, the subagents
+board marks a node's tile with its run and node (its Stop cancels that node), Running now shows a session's runs under
+way ("Workflow auth · wave 2/4 · 3/8 done, 2 running"), and the Priority view lists a failed node under Needs you only
+once its run is over or paused (while it runs, the agent deals with it).
 
 ### PiP
 

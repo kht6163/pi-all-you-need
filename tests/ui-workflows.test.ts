@@ -69,3 +69,19 @@ describe("app.d/workflows.js", () => {
     for (const l of ["ko", "en", "ja", "zh-CN"]) for (const k of ["wf.card", "wf.guideCard", "wf.cancelBody", "wf.state.skipped", "err.no_such_workflow"]) expect([l, k, typeof dicts[l][k]]).toEqual([l, k, "string"]);
   });
 });
+
+describe("Stage 5.2l: Running now's line, the board's node, the parent line", () => {
+  test("runningWorkflows and their text, boardWorkflow, subagentParent's workflow", () => {
+    withLocale("en", () => {
+      const list = UI.runningWorkflows([{ run: "wf1", name: "auth", wave: 2, waves: 4, done: 3, total: 8, running: 2, failed: 1 }, { run: "x" }, null]);
+      expect(list).toEqual([{ run: "wf1", name: "auth", wave: 2, waves: 4, done: 3, total: 8, running: 2, failed: 1 }]);
+      expect(UI.runningWorkflowText(list[0])).toBe("Workflow auth · wave 2/4 · 3/8 done, 2 running, 1 failed");
+      expect(UI.runningWorkflowText({ run: "wf2", name: "", wave: 1, waves: 1, done: 0, total: 1, running: 0, failed: 0 })).toBe("Workflow wf2 · wave 1/1 · 0/1 done");
+      expect(UI.runningView({ sessions: [{ id: "3", title: "t", busy: true, workflows: [{ run: "wf1", wave: 1, waves: 1, done: 0, total: 1, running: 1, failed: 0 }] }] }).sessions[0].workflows).toEqual([{ run: "wf1", name: "", wave: 1, waves: 1, done: 0, total: 1, running: 1, failed: 0 }]);
+    });
+    expect([UI.boardWorkflow({ run: "wf3", node: "a", attempt: 2 }), UI.boardWorkflow({ run: "wf3", node: "A" }), UI.boardWorkflow(null)]).toEqual([{ run: "wf3", node: "a", attempt: 2 }, null, null]);
+    expect(UI.boardView({ sessions: [{ id: "1", agents: [{ id: "2", name: "wf3-a", state: "done", workflow: { run: "wf3", node: "a", attempt: 1 } }] }] }).sessions[0].agents[0].workflow).toEqual({ run: "wf3", node: "a", attempt: 1 });
+    expect(UI.subagentParent({ subagentOf: { sessionId: "4", name: "wf1-a", workflow: { run: "wf1", node: "a" } } }).workflow).toEqual({ run: "wf1", node: "a" });
+  });
+});
+

@@ -30,10 +30,16 @@ export type WorkflowRouteDeps = {
 };
 
 const RUN_SUB = /^wf\d{1,9}(?:\/(?:retry|cancel))?$/;
+const listeners: ((parentId: string) => void)[] = [];
+/** (Stage 5.2l) Called whenever a session's workflows moved on (src/features/priority.ts: failed nodes once a run is over). */
+export function onWorkflowsChanged(fn: (parentId: string) => void): void { listeners.push(fn); }
 const MAX_BRIEF_SHOWN = 4000;
 
 export function registerWorkflowRoutes({ sessionRoute, json, log, agent, registerState, refreshState, closeStreamsOf }: WorkflowRouteDeps): { changed: (parentId: string) => void } {
-  const changed = (parentId: string) => { void refreshState(String(Number(parentId)), "workflows").catch(() => {}); };
+  const changed = (parentId: string) => {
+    void refreshState(String(Number(parentId)), "workflows").catch(() => {});
+    for (const fn of listeners) { try { fn(String(Number(parentId))); } catch {} }
+  };
   const docs = async (id: any) => ({
     doc: (await agent.harness.snapshot(WorkflowDoc, id, context).catch(() => undefined)) as any,
     defs: (await agent.harness.snapshot(WorkflowDefsDoc, id, context).catch(() => undefined)) as any,

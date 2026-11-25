@@ -23,6 +23,7 @@
  * Stage 5.2b (D273): `agents` {working?, queued?, done?, failed?, stopped?} a session's subagents and team members by
  * state (from its SubagentsDoc and TeamDoc and the activity; deleted ones left out, zero counts too), for the rows shown;
  * `progress` a busy session's own run so far (src/live-now.ts runProgress: turns, tools, more?, since?, now?).
+ * Stage 5.2l (D276): `workflows` [{run, name?, wave, waves, done, total, running, failed, status}] its runs not over (at most 3).
  *
  * Which sessions have schedules: each schedule is a live `piayn.schedule` task of its session (src/schedules.ts), so
  * one read of pi-durable's task graph names them; only those sessions' schedule docs are read (RUNNING_SCAN at most,
@@ -41,6 +42,7 @@ import { VIA_PREFIX } from "../pip.ts";
 import { SCHEDULED_PREFIX } from "../schedules.ts";
 import { childQueued, childStatus, SubagentsDoc, type ChildRecord } from "../subagents.ts";
 import { TeamDoc, type TeamMember } from "../teams.ts";
+import { runLines, WorkflowDoc, type RunLine } from "../workflows.ts";
 import { ATTACH_ENTRY_KIND } from "../upload.ts";
 import type { Repeat, RepeatWindow } from "../when.ts";
 import type { Json, RouteFn } from "./route.ts";
@@ -70,6 +72,8 @@ export type RunningSession = {
   agents?: RunningAgents; progress?: RunProgress;
   /** (Stage 5.2d, D274) its plan progress (src/progress.ts): the checklist's numbers and the step now, masked and cut. */
   checklist?: RunningProgress;
+  /** (Stage 5.2l, D276) its workflows not over (at most 3): wave, done of all, at work, failed (src/workflows.ts runLines). */
+  workflows?: RunLine[];
 };
 export type RunningAgents = { working?: number; queued?: number; done?: number; failed?: number; stopped?: number };
 export type RunningSchedule = { sid: string; id: string; text: string; next: number; every?: Repeat; zone: string; runs: number; skipped?: number; paused?: number };
@@ -227,6 +231,7 @@ export function runningReader(d: RunningDeps): { board: () => Promise<RunningBoa
       const agents = linkedCounts(await snap(SubagentsDoc, c.id), await snap(TeamDoc, c.id), (cid) => d.field(cid).busy === true);
       const progress = c.busy ? await runProgress(d.agent.harness, c.id, await snap(LiveDoc, c.id), context).catch(() => undefined) : undefined;
       const checklist = runningProgress(await snap(ProgressDoc, c.id)); // (Stage 5.2d) its plan progress
+      const workflows = runLines(await snap(WorkflowDoc, c.id)); // (Stage 5.2l) its workflows under way
       sessions.push({
         id: c.id, title: maskAll(String(c.meta.title || "")) || "(untitled)",
         ...(c.meta.archivedAt ? { archived: true as const } : {}), ...(folder ? { folder: maskAll(folder) } : {}),
@@ -234,6 +239,7 @@ export function runningReader(d: RunningDeps): { board: () => Promise<RunningBoa
         ...(c.limited ? { limited: true as const } : {}), ...(c.asking ? { asking: true as const } : {}),
         ...(c.stalled !== undefined ? { stalled: c.stalled } : {}), ...(c.stalledAgents ? { stalledAgents: c.stalledAgents } : {}),
         ...(prompt ? { prompt } : {}), ...(agents ? { agents } : {}), ...(progress ? { progress } : {}), ...(checklist ? { checklist } : {}),
+        ...(workflows.length ? { workflows } : {}),
       });
     }
     // sessions no longer at work keep no message

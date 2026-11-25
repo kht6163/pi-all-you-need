@@ -70,6 +70,8 @@ export type BoardAgent = {
   model?: BoardModel;
   /** (Stage 5.2b, D273) a working one's run so far: turns, tools, more, since (its start; the elapsed time counts from it). */
   progress?: Omit<RunProgress, "now">;
+  /** (Stage 5.2l, D276) a workflow node's child: its run, node and attempt (its Stop cancels the node). */
+  workflow?: { run: string; node: string; attempt: number };
 };
 export type BoardModel = { provider: string; modelId: string; thinking?: string; other?: true };
 export type BoardSession = {
@@ -142,6 +144,7 @@ export async function subagentsBoard(agent: Pick<Agent, "harness" | "projectOf">
         ...(state === "failed" && r.error ? { error: clip(r.error, TEXT) } : {}),
         ...(state === "failed" && r.dismissed !== undefined && r.dismissed === r.answeredAt ? { dismissed: true as const } : {}),
         ...(queued ? { queued } : {}), ...(model ? { model } : {}),
+        ...(r.workflow && /^wf\d{1,9}$/.test(r.workflow.run) ? { workflow: { run: r.workflow.run, node: clip(r.workflow.node, 30), attempt: Number(r.workflow.attempt) || 1 } } : {}),
       });
     }
     if (!agents.length) continue;

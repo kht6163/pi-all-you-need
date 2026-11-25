@@ -42,6 +42,8 @@
           ...(boardModel(a.model) ? { model: boardModel(a.model) } : {}),
           // (Stage 5.2b, D273) a working one's run so far; its `since` is when the run started
           ...(a.state === "working" && boardProgress(a.progress) ? { progress: boardProgress(a.progress) } : {}),
+          // (Stage 5.2l, D276) a workflow node's child: its run and node (lib.d/workflows.js boardWorkflow)
+          ...(api.boardWorkflow && api.boardWorkflow(a.workflow) ? { workflow: api.boardWorkflow(a.workflow) } : {}),
         });
       }
       const o = s.older || {};
