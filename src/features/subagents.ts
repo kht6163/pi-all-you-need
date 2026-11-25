@@ -8,9 +8,9 @@
  *   model (Stage 3.4s): {provider, modelId} of a live child whose own model is not the parent's current one, none under
  *   a --model pin; toolset (Stage 3.4v): "read-only" for a live child spawned so, from its meta), in spawn order; absent
  *   for a session that never had one.
- * - a child: {subagentOf: {sessionId, name, title, ownTitle, gone, toolset?}} (title: the parent's, display-masked;
+ * - a child: {subagentOf: {sessionId, name, title, ownTitle, gone, toolset?, workflow?}} (title: the parent's, display-masked;
  *   ownTitle: the child's own, its name until a rename, which the header shows: children are in no list; gone: the
- *   parent deleted; toolset: "read-only" when it is, Stage 3.4v).
+ *   parent deleted; toolset: "read-only" when it is, Stage 3.4v; workflow: {run, node} of a workflow node's child, Stage 5.2h).
  * Pushed again when a child is spawned, messaged, stopped or reports (src/agent.ts onSubagents), when a person changes
  * the parent's or a child's model (src/agent.ts onModelChanged, Stage 3.5u), and when one starts or stops working
  * (agent.activity: only for children a load has seen, so other sessions' activity costs nothing).
@@ -64,7 +64,7 @@ export function registerSubagentRoutes({ log, agent, registerState, refreshState
       if (link && linkKind(link) === "subagent" && typeof link.sessionId === "string") {
         const pm = await metaOf(link.sessionId);
         const gone = !pm?.createdAt || !!pm.deletedAt;
-        return { subagentOf: { sessionId: link.sessionId, name: String(link.name ?? ""), title: gone ? "" : maskAll(String(pm.title ?? "")), ownTitle: maskAll(String(meta.title ?? "")), gone, ...(meta.toolset === "read-only" ? { toolset: "read-only" } : {}) } };
+        return { subagentOf: { sessionId: link.sessionId, name: String(link.name ?? ""), title: gone ? "" : maskAll(String(pm.title ?? "")), ownTitle: maskAll(String(meta.title ?? "")), gone, ...(meta.toolset === "read-only" ? { toolset: "read-only" } : {}), ...(typeof meta.workflow?.run === "string" && typeof meta.workflow?.node === "string" ? { workflow: { run: meta.workflow.run, node: meta.workflow.node } } : {}) } };
       }
       const doc: any = await agent.harness.snapshot(SubagentsDoc, conv.id, context).catch(() => undefined);
       const recs = Object.entries((doc?.agents ?? {}) as Record<string, ChildRecord>).sort((a, b) => (a[1].spawnedAt ?? 0) - (b[1].spawnedAt ?? 0));

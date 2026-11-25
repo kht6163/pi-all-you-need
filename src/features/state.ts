@@ -25,6 +25,7 @@
  *   memory 80 (Stage 3.1b, src/features/memory.ts; hub).
  *   linkedProgress 81 (Stage 5.2b, src/features/subagents.ts; hub; only while a subagent or team member works).
  *   team 82 (Stage 3.3g, src/features/teams.ts; hub).
+ *   workflows 83 (Stage 5.2h, src/features/workflows.ts; hub; only once the session started one).
  *   pipCompact 84 (Stage 3.4m, src/features/pip.ts; hub; PiP's session only, while its newest own summary failed).
  *   spend 85 (Stage 3.4i, src/features/spend.ts; hub; only while a token limit applies).
  *   prWatches 86 (Stage 3.3j, src/features/pr-watch.ts; hub; Stage 3.4k: was prWatch).

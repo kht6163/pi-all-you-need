@@ -203,6 +203,96 @@ describe("over HTTP (stub server)", () => {
   }, 60_000);
 });
 
+describe("Stage 5.2h: amend, retry, send, cancel; the routes and the state", () => {
+  const post = (path: string, body: unknown) => c.post(path, body);
+  test("amend reruns what changed and what is after it; a missing file fails the node after it (handoff_missing)", async () => {
+    const parent = await newSession();
+    const def = [{ id: "a", brief: "first", toolset: "read-only" }, { id: "b", brief: "second", dependsOn: ["a"], toolset: "read-only" }, { id: "c", brief: "third", toolset: "read-only" }];
+    await call(parent, wf("start", { nodes: def }));
+    let st = await until(parent, (s) => !s.busy && wfReports(s).length === 1 && s, 30_000);
+    const ids = (s: any) => Object.fromEntries(["a", "b", "c"].map((n) => [n, kid(s, `wf1-${n}`)?.id]));
+    const before = ids(st);
+    const t = await call(parent, wf("amend", { run: "wf1", nodes: [def[0], def[1], { ...def[2], brief: "third, better" }] }));
+    expect(t.output).toBe("Amended wf1: c runs again; 2 unchanged nodes keep their state. The report comes by itself; do not poll.");
+    st = await until(parent, (s) => !s.busy && wfReports(s).length === 2 && s, 30_000);
+    const after = ids(st);
+    expect([after.a, after.b]).toEqual([before.a, before.b]);
+    expect(after.c).not.toBe(before.c);
+    expect(wfReports(st)[1]).toContain("- c: stub reply: third, better");
+    // b's dependency file gone: amending b reruns it, and it fails before it starts
+    const { rmSync } = await import("node:fs");
+    rmSync(join(folder(), ".piayn/workflows/wf1/a.md"));
+    await call(parent, wf("amend", { run: "wf1", nodes: [def[0], { ...def[1], brief: "second again" }, { ...def[2], brief: "third, better" }] }));
+    st = await until(parent, (s) => !s.busy && wfReports(s).length === 3 && s, 30_000);
+    expect(wfReports(st)[2]).toContain("- b failed: handoff_missing: .piayn/workflows/wf1/a.md is not there");
+    // the state: the run as the browser gets it
+    const run = st.workflows.find((r: any) => r.id === "wf1");
+    expect(run).toMatchObject({ status: "failed", gen: 3, waves: { total: 2, current: 2 }, counts: { completed: 2, failed: 1, total: 3 } });
+    expect(run.nodes.map((n: any) => [n.id, n.state, n.attempt, !!n.retryable])).toEqual([["a", "completed", 1, false], ["b", "failed", 2, true], ["c", "completed", 2, false]]);
+  }, 90_000);
+
+  test("a person's cancel and retry (the routes): the node is stopped, those after it skipped; the retry brings them back; the reports say who did it", async () => {
+    const parent = await newSession();
+    await call(parent, wf("start", { name: "again", nodes: [{ id: "a", brief: `STUB_BASH:sleep 2.${TAG}`, writes: ["scratch/**"] }, { id: "b", brief: "after a", dependsOn: ["a"], toolset: "read-only" }] }));
+    const a1 = await until(parent, (s) => kid(s, "wf1-a")?.id);
+    await until(a1, (s) => s.busy);
+    // the routes' refusals
+    expect([(await c.get(`/api/sessions/${parent}/workflows/wf9`)).j.code, (await post(`/api/sessions/${parent}/workflows/wf1/cancel`, { nodes: ["zz"] })).j.code, (await post(`/api/sessions/${parent}/workflows/wf1/retry`, { nodes: "a" })).status]).toEqual(["no_such_workflow", "no_such_node", 400]);
+    expect((await post(`/api/sessions/${parent}/workflows/wf1/retry`, { nodes: ["a"] })).j).toMatchObject({ code: "node_not_retryable" });
+    const got = (await c.get(`/api/sessions/${parent}/workflows/wf1`)).j;
+    expect([got.run.id, got.run.name, got.briefs]).toEqual(["wf1", "again", { a: `STUB_BASH:sleep 2.${TAG}`, b: "after a" }]);
+    let r = await post(`/api/sessions/${parent}/workflows/wf1/cancel`, { nodes: ["a"] });
+    expect([r.status, r.j.ok]).toEqual([200, true]);
+    let st = await until(parent, (s) => !s.busy && wfReports(s).length === 1 && s, 30_000);
+    expect(wfReports(st)[0].split("\n")).toEqual([
+      '[workflow wf1 "again" ended with failures: 1 cancelled, 1 skipped] Results: .piayn/workflows/wf1/<node>.md',
+      "- a cancelled", "- b skipped (needs a)", "(cancelled by the user: a)", "Retry the nodes, or amend the definition.",
+    ]);
+    expect((await state(a1)).busy).toBe(false);
+    expect((await post(`/api/sessions/${parent}/workflows/wf1/cancel`, {})).j.code).toBe("workflow_ended");
+    r = await post(`/api/sessions/${parent}/workflows/wf1/retry`, {});
+    expect([r.status, r.j.ok]).toEqual([200, true]);
+    st = await until(parent, (s) => !s.busy && wfReports(s).length === 2 && s, 30_000);
+    expect(wfReports(st)[1]).toStartWith('[workflow wf1 "again" completed: 2/2 nodes');
+    expect(wfReports(st)[1]).toContain("(retried by the user: a)");
+    // a's retry ran in a new session; the old one stays
+    expect(kid(st, "wf1-a").id).not.toBe(a1);
+    expect((await state(a1)).subagentOf).toMatchObject({ sessionId: parent, workflow: { run: "wf1", node: "a" } });
+  }, 90_000);
+
+  test("send: steers a node at work, revives a finished one in its session, refuses one whose result is in use; cancel the whole run", async () => {
+    const parent = await newSession();
+    await call(parent, wf("start", { nodes: [{ id: "a", brief: `STUB_BASH:sleep 2.${TAG}`, writes: ["scratch/**"] }, { id: "b", brief: "after", dependsOn: ["a"], toolset: "read-only" }, { id: "solo", brief: "alone", toolset: "read-only" }] }));
+    const a = await until(parent, (s) => kid(s, "wf1-a")?.id);
+    await until(a, (s) => s.busy);
+    let t = await call(parent, wf("send", { run: "wf1", node: "a", message: "also say hi" }));
+    expect(t.output).toBe("Sent to node a of wf1: it takes it at its next pause. Its answer stays the node's; the run's report comes by itself.");
+    let st = await until(parent, (s) => !s.busy && wfReports(s).length === 1 && s, 30_000);
+    expect((await state(a)).items.some((x: any) => x.type === "subagent-message" && x.text === "also say hi")).toBe(true);
+    // a's result is in use by b: no revive; solo has none after it: revived in its own session
+    expect((await call(parent, wf("send", { run: "wf1", node: "a", message: "again" }))).output).toStartWith("node_has_dependents");
+    const solo = kid(st, "wf1-solo").id;
+    t = await call(parent, wf("send", { run: "wf1", node: "solo", message: "one more thing" }));
+    expect(t.output).toBe(`Node solo of wf1 starts again in its session (session ${solo}) with your message as its work. The run's report comes by itself.`);
+    st = await until(parent, (s) => !s.busy && wfReports(s).length === 2 && s, 30_000);
+    expect(wfReports(st)[1]).toContain("- solo: stub reply: one more thing");
+    expect(kid(st, "wf1-solo").id).toBe(solo);
+    // cancel all: the node at work stops, one report
+    await call(parent, wf("start", { nodes: [{ id: "long", brief: `STUB_BASH:sleep 20.${TAG}`, writes: ["scratch/**"] }, { id: "then", brief: "x", dependsOn: ["long"], toolset: "read-only" }] }));
+    const long = await until(parent, (s) => kid(s, "wf2-long")?.id);
+    await until(long, (s) => s.busy);
+    // amend refused while what it changes is at work
+    expect((await call(parent, wf("amend", { run: "wf2", nodes: [{ id: "long", brief: "shorter", toolset: "read-only" }] }))).output).toStartWith("amend_running_node: long is at work");
+    t = await call(parent, wf("cancel", { run: "wf2" }));
+    expect(t.output).toBe("Cancelled workflow wf2; 1 node at work stopped. Finished nodes keep their results; the report comes by itself.");
+    st = await until(parent, (s) => !s.busy && wfReports(s).length === 3 && s, 30_000);
+    expect(wfReports(st)[2]).toStartWith("[workflow wf2 cancelled: 2 cancelled]");
+    await until(long, (s) => !s.busy);
+    await Bun.sleep(300);
+    expect(wfReports(await state(parent)).length).toBe(3);
+  }, 90_000);
+});
+
 describe("a restart while a node works", () => {
   test("the run goes on after the restart: each node once, one report", async () => {
     const h2 = join(tmp, "home-restart");
@@ -212,8 +302,11 @@ describe("a restart while a node works", () => {
       const st2 = async (id: string) => (await c2.get(`/api/sessions/${id}/state`)).j;
       const r = await c2.post("/api/sessions", { projectId: TEST_PROJECT });
       const parent = String(r.j.id);
-      await c2.post(`/api/sessions/${parent}/messages`, { text: toolMsg(wf("start", { nodes: [{ id: "slow", brief: `STUB_BASH:sleep 2.${TAG}`, toolset: "read-only" }, { id: "next", brief: "after", dependsOn: ["slow"], toolset: "read-only" }] })) });
-      for (const end = Date.now() + 20_000; !kid(await st2(parent), "wf1-slow"); ) { if (Date.now() > end) throw new Error("no node"); await Bun.sleep(25); }
+      await c2.post(`/api/sessions/${parent}/messages`, { text: toolMsg(wf("start", { nodes: [{ id: "slow", brief: `STUB_BASH:sleep 2.${TAG}`, writes: ["scratch/**"] }, { id: "next", brief: "after", dependsOn: ["slow"], toolset: "read-only" }] })) });
+      let slow: string | undefined;
+      for (const end = Date.now() + 20_000; !(slow = kid(await st2(parent), "wf1-slow")?.id); ) { if (Date.now() > end) throw new Error("no node"); await Bun.sleep(25); }
+      // its sleep runs when the server stops
+      for (const end = Date.now() + 20_000; !(await st2(slow!)).items?.some((x: any) => x.type === "tool" && x.status === "running"); ) { if (Date.now() > end) throw new Error("not at work"); await Bun.sleep(25); }
       await s2.stop();
       s2 = await startServer({ home: h2, env: ENV });
       const c3 = client(s2.base);

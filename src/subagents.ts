@@ -213,6 +213,8 @@ export type SubagentDeps = {
   stalledMs?: () => number;
   /** (Stage 5.2g, D276) a project's backend, where workflows write their handoff files (absent: none are written). */
   files?: (projectId: string) => ProjectBackend | undefined;
+  /** (Stage 5.2h) a parent's workflows changed (a run or node moved on): the server pushes its state's workflows. */
+  onWorkflows?: (parentId: string) => void;
 };
 
 const terminal = { status: "terminal", outcome: { status: "completed", result: null } } as const;
@@ -594,10 +596,10 @@ export function createSubagents(deps: SubagentDeps) {
   const workflows = createWorkflows({
     meta: deps.meta, subagentsDoc: SubagentsDoc, log: deps.log, harness: deps.harness, projectOf: deps.projectOf,
     levels: deps.levels, models, maxChildren: MAX_CHILDREN, messageKind: SUBAGENT_MESSAGE_KIND, childInstructions,
-    removeTools: () => [tool, ...(deps.removeTools?.() ?? [])], send: (id, text, requestId, signal, entry) => deps.send(id, text, requestId, signal, entry),
+    removeTools: () => [tool, ...(deps.removeTools?.() ?? [])], send: (id, text, requestId, signal, entry) => deps.send(id, text, requestId, signal, entry), stop: deps.stop,
     outcomeOf: (runtime, context, sid, subId) => outcomeOf(runtime, context, sid, subId) as any, whileHeld,
     errorOutcome: (e, signal) => errorReport(e, signal) as any, putReports, modelFailed: MODEL_FAILED,
-    ...(deps.files ? { files: deps.files } : {}), onChange: (id) => changed(id),
+    ...(deps.files ? { files: deps.files } : {}), onChange: (id) => { changed(id); try { deps.onWorkflows?.(id); } catch {} },
   });
 
   /**
@@ -897,5 +899,5 @@ export function createSubagents(deps: SubagentDeps) {
     }
     return names.length ? `Your subagents (the subagent tool's list action says which work now): ${names.join(", ")}.` : undefined;
   };
-  return { tool, toolExtension, taskExtension, section, Reporter, Courier, spawnByPerson, tellStalled };
+  return { tool, toolExtension, taskExtension, section, Reporter, Courier, spawnByPerson, tellStalled, workflows: workflows.byPerson };
 }

@@ -99,6 +99,7 @@ import { registerSubagentBoardRoutes } from "./features/subagents-board.ts";
 import { registerSubagentRoutes } from "./features/subagents.ts";
 import { registerTeamRoutes } from "./features/teams.ts";
 import { registerWebhookRoutes } from "./features/webhooks.ts";
+import { registerWorkflowRoutes } from "./features/workflows.ts";
 // core-module imports that came with features (Stage 3.1b/3.1c), alphabetical by path
 import { SendRefused } from "./agent.ts"; // (a send gate's refusal: 409 shell_running while a "!" command runs, Stage 3.1c)
 import { notePersonMessage } from "./agent.ts"; // (a person's message taken: Agent Teams' relay count, Stage 3.3g)
@@ -572,6 +573,7 @@ export async function serve(opts: ServeOptions) {
   const memory = new MemoryStore({ dir: join(paths.data, "memory"), log: (l) => log(l) });
   let memoryChanged = (_pid: string) => {};
   let subagentsChanged = (_id: string) => {}; // a session's subagents changed (Stage 3.2h): set once the hubs exist
+  let workflowsChanged = (_id: string) => {}; // a session's workflows moved on (Stage 5.2h): set once the hubs exist
   let teamsChanged = (_id: string) => {}; // a lead's team changed (Stage 3.3g): set once the hubs exist
   // Estimated prices (Stage 3.4f, src/prices.ts): models.dev's list in data/prices.json (600), fetched after listen
   const prices = createPriceBook({ file: join(paths.data, "prices.json"), log, stub: !!opts.stub, url: process.env.PIAYN_PRICES_URL, active: () => extensions.isEnabled(SPEND_EXTENSION) });
@@ -614,6 +616,7 @@ export async function serve(opts: ServeOptions) {
     onSubagents: (id) => subagentsChanged(id),
     onTeams: (id) => teamsChanged(id),
     onTitle: (id, title) => titleWritten(id, title),
+    onWorkflows: (id) => workflowsChanged(id),
     pip: true,
     pipInstructions: join(paths.data, "pip.md"), // the owner's standing instructions for PiP (Stage 4.3c, D205)
     prComment: { gh: ghRunners.gh, ghWrite: ghRunners.ghWrite }, // PR comment (Stage 3.5b): the server's read runner (PR watch's) and its one write runner
@@ -1953,6 +1956,7 @@ export async function serve(opts: ServeOptions) {
   registerLimitRoutes({ route, sessionRoute, json, log, agent, limits, registerState: sessionState.register, refreshState, notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); } }); // waiting out provider limits (Stage 3.9u, D179)
   registerAgentDefRoutes({ route, sessionRoute, json, log, codedError, agent, defs: agentDefs, projects, extensions, globalWhere: (() => { const h = process.env.HOME || ""; return h && (paths.root === h || paths.root.startsWith(`${h}/`)) ? `~${paths.root.slice(h.length)}/agents` : join(paths.root, "agents"); })(), notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); } }); // Settings > Agent definitions, the @ list (Stage 3.9l, D174)
   subagentsChanged = registerSubagentRoutes({ log, agent, closeStreamsOf, refreshState, registerState: sessionState.register }).changed; // subagents (Stage 3.2h)
+  workflowsChanged = registerWorkflowRoutes({ sessionRoute, json, log, agent, refreshState, registerState: sessionState.register }).changed; // workflows' state, a person's retry and cancel (Stage 5.2h, D276)
   teamsChanged = registerTeamRoutes({ sessionRoute, json, log, agent, closeStreamsOf, refreshState, registerState: sessionState.register }).changed; // agent teams (Stage 3.3g)
   const spend = registerSpendRoutes({ route, sessionRoute, json, log, agent, extensions, prices, projects, registerState: sessionState.register, refreshState, refreshStateAll, stopRun }); // spend ledger (Stage 3.4g) and token limits (3.4i): /api/spend, /api/spend/settings, /api/sessions/:id/spend
   agent.cacheKeeper.setAllowed(spendAllows(spend.ledger, () => extensions.isEnabled(SPEND_EXTENSION))); // (Stage 3.9w) no prompt cache refresh past a token limit

@@ -1,0 +1,65 @@
+/**
+ * Workflows in the server (Stage 5.2h, D276; src/workflows.ts): the session state's field and a person's retry and
+ * cancel. Registered by registerWorkflowRoutes with src/server.ts sessionRoute / registerState / refreshState.
+ *
+ * - state `workflows` (order 83, hub; a session that started one): its runs, oldest first, as src/workflows.ts
+ *   workflowsView makes them ({id, name?, status, pauseWhy?, gen, createdAt, endedAt?, counts, waves {total, current},
+ *   nodes [{id, state, wave, dependsOn, writes, toolset?, attempt, sessionId?, waitsFor?, scopeWith?, queuedAt?,
+ *   startedAt?, endedAt?, error?, output?, skippedFor?, modelFailed?, retryable?}]}; names, writes, errors and answers
+ *   display-masked). Pushed again whenever a run or a node moves on (src/agent.ts onWorkflows).
+ * - GET /api/sessions/<id>/workflows/<run> -> 200 {run: <the state's run>, briefs: {<node>: <brief, display-masked,
+ *   at most 4000 characters>}}; 404 no_such_workflow.
+ * - POST /api/sessions/<id>/workflows/<run>/retry {nodes?: [ids]} -> 200 {ok, text}: those nodes (none: every failed,
+ *   stopped and cancelled one) start again; 404 no_such_workflow / no_such_node, 409 node_not_retryable, 400 bad_workflow.
+ * - POST /api/sessions/<id>/workflows/<run>/cancel {nodes?: [ids]} -> 200 {ok, text}: those nodes (none: the run);
+ *   404 no_such_workflow / no_such_node, 409 workflow_ended, 400 bad_workflow.
+ * A person's retry and cancel are told in the run's next report ("retried by the user: lint"). Sending more to a node is
+ * done in its own session (Open), not here.
+ */
+import { context, type Agent } from "../agent.ts";
+import { maskAll } from "../mask.ts";
+import { WorkflowDefsDoc, WorkflowDoc, workflowsView } from "../workflows.ts";
+import type { Json, Log, SessionRouteFn } from "./route.ts";
+import type { RefreshStateFn, RegisterStateFn } from "./state.ts";
+
+export type WorkflowRouteDeps = {
+  sessionRoute: SessionRouteFn; json: Json; log: Log; agent: Agent;
+  registerState: RegisterStateFn; refreshState: RefreshStateFn;
+};
+
+const RUN_SUB = /^wf\d{1,9}(?:\/(?:retry|cancel))?$/;
+const MAX_BRIEF_SHOWN = 4000;
+
+export function registerWorkflowRoutes({ sessionRoute, json, agent, registerState, refreshState }: WorkflowRouteDeps): { changed: (parentId: string) => void } {
+  const changed = (parentId: string) => { void refreshState(String(Number(parentId)), "workflows").catch(() => {}); };
+  const docs = async (id: any) => ({
+    doc: (await agent.harness.snapshot(WorkflowDoc, id, context).catch(() => undefined)) as any,
+    defs: (await agent.harness.snapshot(WorkflowDefsDoc, id, context).catch(() => undefined)) as any,
+  });
+  registerState("workflows", {
+    order: 83, hub: true,
+    load: async (conv) => {
+      const { doc, defs } = await docs(conv.id);
+      const workflows = workflowsView(doc, defs);
+      return workflows.length ? { workflows } : {};
+    },
+  });
+  sessionRoute("workflows", { sub: RUN_SUB, subRequired: true }, async ({ req, smallJson, conv, sub }) => {
+    const [rid, verb] = String(sub).split("/") as [string, string | undefined];
+    if (req.method === "GET" && verb === undefined) {
+      const { doc, defs } = await docs(conv.id);
+      const run = workflowsView(doc, defs).find((r) => r.id === rid);
+      if (!run) return json(404, { error: `no workflow ${rid}`, code: "no_such_workflow" });
+      const briefs: Record<string, string> = {};
+      for (const n of defs?.runs?.[rid]?.def?.nodes ?? []) briefs[n.id] = maskAll(String(n.brief ?? "")).slice(0, MAX_BRIEF_SHOWN);
+      return json(200, { run, briefs });
+    }
+    if (req.method !== "POST" || verb === undefined) return undefined;
+    const { body, error } = await smallJson(8192);
+    if (error) return error;
+    const r = verb === "retry" ? await agent.workflows.retry(conv, rid, body?.nodes) : await agent.workflows.cancel(conv, rid, body?.nodes);
+    if (!r.ok) return json(r.status, { error: maskAll(r.text), code: r.code });
+    return json(200, { ok: true, text: r.text });
+  });
+  return { changed };
+}

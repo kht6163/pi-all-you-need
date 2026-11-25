@@ -204,6 +204,8 @@ export type AgentOptions = {
   linkedModels?: { allowed: () => readonly string[]; problem: (ref: ModelRef) => Promise<string | undefined> };
   /** A session's subagents changed (Stage 3.2h, subagents.ts: spawned, messaged, stopped, reported): the server pushes its state. */
   onSubagents?: (parentId: string) => void;
+  /** A session's workflows changed (Stage 5.2h, src/workflows.ts): the server pushes its state's workflows. */
+  onWorkflows?: (parentId: string) => void;
   /** PiP's tools and tasks (Stage 3.3h, src/pip.ts; the server: on, then src/features/pip.ts attaches its part). */
   pip?: boolean;
   /** The owner's standing instructions for PiP (Stage 4.3c, D205, src/pip.ts pipInstructions): $PIAYN_HOME/data/pip.md. */
@@ -1040,6 +1042,7 @@ export async function openAgent(opts: AgentOptions) {
     defs: opts.agentDefs, // (a spawn's agent definition, Stage 3.9l)
     ...(opts.stall ? { stalledMs: opts.stall.ms } : {}), // (list's stalled mark, Stage 4.9i)
     ...(opts.projectBackend ? { files: opts.projectBackend } : {}), // (workflows' handoff files, Stage 5.2g)
+    onWorkflows: (id) => opts.onWorkflows?.(id), // (Stage 5.2h)
   });
   // the parent's live children by name (none: no section, so a session without children keeps its prompt bytes)
   prompt.register("subagents", { order: 60, render: subagents.section });
@@ -1480,6 +1483,8 @@ export async function openAgent(opts: AgentOptions) {
     callAgent: (conv: any, agentName: string, message: string, text: string, requestId: string) => subagents.spawnByPerson(conv, context, agentName, message, text, requestId),
     /** The stall watch's news for a subagent's parent (Stage 5.0g, D265, src/features/stall-watch.ts; subagents.ts tellStalled). */
     tellSubagentsStalled: (parentId: string, news: readonly StallNews[]) => subagents.tellStalled(parentId, news, context),
+    /** A person's retry and cancel of a workflow (Stage 5.2h, D276, src/features/workflows.ts; src/workflows.ts). */
+    workflows: { retry: (conv: any, run: string, nodes: unknown) => subagents.workflows.retry(conv, context, run, nodes), cancel: (conv: any, run: string, nodes: unknown) => subagents.workflows.cancel(conv, context, run, nodes) },
     /** The stall watch's news for a team's lead (Stage 5.0i, D265; teams.ts tellStalled). */
     tellTeamStalled: (leadId: string, news: readonly StallNews[]) => teams.tellStalled(leadId, news, context),
     moveQueued: (conv: any, sid: number, mode: MoveMode): Promise<MoveResult> => withSessionLock(String(conv.id), () => queueMove.move(conv, sid, mode)),
