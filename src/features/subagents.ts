@@ -14,6 +14,12 @@
  * Pushed again when a child is spawned, messaged, stopped or reports (src/agent.ts onSubagents), when a person changes
  * the parent's or a child's model (src/agent.ts onModelChanged, Stage 3.5u), and when one starts or stops working
  * (agent.activity: only for children a load has seen, so other sessions' activity costs nothing).
+ * Stage 5.2b (D273): a child asked and not yet at work has status `queued` (src/subagents.ts childQueued; childStatus
+ * says idle). State linkedProgress (order 81, hub): {linkedProgress: {[childId]: RunProgress}} (src/live-now.ts
+ * runProgress: turns, tools, more?, since?, now?) for the session's subagents and team members at work now (a lead's:
+ * its members'); absent when none works. Loaded again every PROGRESS_MS (PIAYN_SUBAGENT_PROGRESS_MS in tests) for the
+ * parents and leads of the linked sessions at work, once more when they stop: refreshState loads only for open hubs,
+ * and pushes only what changed.
  * Deleting a parent deletes its children (onSessionDeleted `after`: once the parent's lock is released and it is aborted,
  * before its delete returns, so its worktree folder goes only after them; a child's lock is never taken while the
  * parent's is held; each child's open streams end with `event: gone`); deleting a child marks it deleted in its parent's
@@ -21,10 +27,13 @@
  * (agent.ts listSessions). Only links of kind "subagent" are children here (src/links.ts linkKind, Stage 3.3f): a team
  * member (kind "team") gets no subagentOf, is in no SubagentsDoc and has no subagents of its own (Agent Teams).
  */
+import { LiveDoc } from "@earendil-works/pi-durable";
 import { context, deleteSession, getSession, onModelChanged, onSessionDeleted, SessionGone, SessionMeta, type Agent } from "../agent.ts";
 import { linkKind } from "../links.ts";
+import { runProgress, type RunProgress } from "../live-now.ts";
 import { maskAll } from "../mask.ts";
-import { childStatus, SubagentsDoc, type ChildRecord } from "../subagents.ts";
+import { childQueued, childStatus, SubagentsDoc, type ChildRecord } from "../subagents.ts";
+import { TeamDoc, type TeamMember } from "../teams.ts";
 import type { Log } from "./route.ts";
 import type { RefreshStateFn, RegisterStateFn } from "./state.ts";
 
@@ -36,6 +45,9 @@ export type SubagentRouteDeps = {
 };
 
 const MAX_ASKED = 300;
+/** How often the progress of linked sessions at work is loaded again for their parents' open streams (Stage 5.2b). */
+export const PROGRESS_MS = 3000;
+const ID = /^\d{1,15}$/;
 
 export function registerSubagentRoutes({ log, agent, registerState, refreshState, closeStreamsOf }: SubagentRouteDeps): { changed: (parentId: string) => void } {
   /** Children a load has seen, by id: their parent's id (activity changes push only those parents). */
@@ -65,8 +77,10 @@ export function registerSubagentRoutes({ log, agent, registerState, refreshState
         const m = await metaOf(r.sessionId);
         const deleted = !m?.createdAt || !!m.deletedAt;
         if (!deleted) parents.set(String(r.sessionId), String(conv.id));
+        const busy = !deleted && agent.activity.field(String(r.sessionId)).busy === true;
+        const status = childStatus(r, { deleted, busy });
         subagents.push({
-          name, id: String(r.sessionId), status: childStatus(r, { deleted, busy: !deleted && agent.activity.field(String(r.sessionId)).busy === true }),
+          name, id: String(r.sessionId), status: status === "idle" && childQueued(r, busy) ? "queued" : status,
           ...(typeof r.asked === "string" ? { asked: maskAll(r.asked).slice(0, MAX_ASKED) } : {}),
           ...(r.askedAt ? { askedAt: r.askedAt } : {}), ...(r.answeredAt ? { answeredAt: r.answeredAt } : {}),
           ...(r.status === "failed" && r.error ? { error: maskAll(r.error).slice(0, 300) } : {}),
@@ -78,8 +92,58 @@ export function registerSubagentRoutes({ log, agent, registerState, refreshState
     },
   });
 
+  // (Stage 5.2b, D273) how far the linked sessions at work have come: a parent's subagents, a lead's members
+  registerState("linkedProgress", {
+    order: 81, hub: true,
+    load: async (conv) => {
+      const meta = await metaOf(conv.id);
+      if (!meta?.createdAt || meta.deletedAt || meta.parent) return {};
+      const ids: string[] = [];
+      const sub: any = await agent.harness.snapshot(SubagentsDoc, conv.id, context).catch(() => undefined);
+      for (const r of Object.values((sub?.agents ?? {}) as Record<string, ChildRecord>)) if (!r.deletedAt) ids.push(String(r.sessionId));
+      const team: any = await agent.harness.snapshot(TeamDoc, conv.id, context).catch(() => undefined);
+      for (const r of Object.values((team?.members ?? {}) as Record<string, TeamMember>)) if (!r.deletedAt) ids.push(String(r.sessionId));
+      const out: Record<string, RunProgress> = {};
+      for (const id of ids) {
+        if (!ID.test(id) || agent.activity.field(id).busy !== true) continue;
+        const live = await agent.harness.snapshot(LiveDoc, Number(id) as any, context).catch(() => undefined);
+        const p = await runProgress(agent.harness, String(Number(id)), live, context).catch(() => undefined);
+        if (p) out[String(Number(id))] = p;
+      }
+      return Object.keys(out).length ? { linkedProgress: out } : {};
+    },
+  });
+  // every PROGRESS_MS while a linked session works: its parent's (or lead's) progress again; once more when it stops
+  const progressMs = Number(process.env.PIAYN_SUBAGENT_PROGRESS_MS) > 0 ? Number(process.env.PIAYN_SUBAGENT_PROGRESS_MS) : PROGRESS_MS;
+  /** A session's parent or lead (meta.parent), or null: kept for the sessions seen at work (bounded). */
+  const linkOf = new Map<string, string | null>();
+  let progressTimer: ReturnType<typeof setInterval> | undefined;
+  let workedBefore = new Set<string>();
+  const tick = async () => {
+    const working = new Set<string>();
+    for (const id of agent.activity.snapshot().busy) {
+      if (!linkOf.has(id)) {
+        if (linkOf.size > 5000) linkOf.clear();
+        const link = (await metaOf(id))?.parent;
+        linkOf.set(id, link && (linkKind(link) === "subagent" || linkKind(link) === "team") && ID.test(String(link.sessionId)) ? String(Number(link.sessionId)) : null);
+      }
+      const p = linkOf.get(id);
+      if (p) working.add(p);
+    }
+    for (const p of new Set([...working, ...workedBefore])) await refreshState(p, "linkedProgress").catch(() => {});
+    workedBefore = working;
+    if (!working.size && progressTimer) { clearInterval(progressTimer); progressTimer = undefined; }
+  };
+  let ticking = false;
+  const startProgress = () => {
+    if (progressTimer) return;
+    progressTimer = setInterval(() => { if (ticking) return; ticking = true; void tick().catch(() => {}).finally(() => { ticking = false; }); }, progressMs);
+    (progressTimer as any).unref?.();
+  };
+
   // a child started or stopped working: its parent's cards and list follow
   agent.activity.onChange((e) => {
+    if (e.busy.length) startProgress();
     const busy = new Set(e.busy.filter((id) => parents.has(id)));
     const touched = new Set<string>();
     for (const id of busy) if (!busyBefore.has(id)) touched.add(parents.get(id)!);

@@ -20,18 +20,26 @@
  *   in more.schedules): {sid, id, text, next, every?, zone, runs, skipped?, paused?} (skipped: Stage 4.9m; paused: Stage 5.0l), the text display-masked (sessionSchedules) and cut to
  *   RUNNING_TEXT. The browser lays a repeat's next times on its 24-hour timeline itself (lib.d/running.js runningTimes).
  *
+ * Stage 5.2b (D273): `agents` {working?, queued?, done?, failed?, stopped?} a session's subagents and team members by
+ * state (from its SubagentsDoc and TeamDoc and the activity; deleted ones left out, zero counts too), for the rows shown;
+ * `progress` a busy session's own run so far (src/live-now.ts runProgress: turns, tools, more?, since?, now?).
+ *
  * Which sessions have schedules: each schedule is a live `piayn.schedule` task of its session (src/schedules.ts), so
  * one read of pi-durable's task graph names them; only those sessions' schedule docs are read (RUNNING_SCAN at most,
  * the newest sessions first). The last message of a
  * busy session is kept while its newest entry stays the same (the board asks every few seconds while it shows), and the
  * entries up to the newest one seen last time count as read, so a long run keeps its message (PROMPT_SCAN bounds a read).
  */
+import { LiveDoc } from "@earendil-works/pi-durable";
 import { context, SessionMeta, sessionSchedules, type Agent } from "../agent.ts";
 import { taskGraphOnce } from "../durable-views.ts";
 import { hiddenLink } from "../links.ts";
+import { runProgress, type RunProgress } from "../live-now.ts";
 import { maskAll } from "../mask.ts";
 import { VIA_PREFIX } from "../pip.ts";
 import { SCHEDULED_PREFIX } from "../schedules.ts";
+import { childQueued, childStatus, SubagentsDoc, type ChildRecord } from "../subagents.ts";
+import { TeamDoc, type TeamMember } from "../teams.ts";
 import { ATTACH_ENTRY_KIND } from "../upload.ts";
 import type { Repeat, RepeatWindow } from "../when.ts";
 import type { Json, RouteFn } from "./route.ts";
@@ -57,7 +65,10 @@ export type RunningSession = {
   busy?: true; linked?: true; limited?: true; asking?: true; prompt?: RunningPrompt;
   /** (Stage 5.0j, D265) since when it made no progress (the stall watch), and its stalled subagents' names. */
   stalled?: number; stalledAgents?: string[];
+  /** (Stage 5.2b, D273) its subagents and team members by state (zero counts left out); a busy one's own run so far. */
+  agents?: RunningAgents; progress?: RunProgress;
 };
+export type RunningAgents = { working?: number; queued?: number; done?: number; failed?: number; stopped?: number };
 export type RunningSchedule = { sid: string; id: string; text: string; next: number; every?: Repeat; zone: string; runs: number; skipped?: number; paused?: number };
 export type RunningBoard = { sessions: RunningSession[]; schedules: RunningSchedule[]; now: number; more?: { sessions?: number; schedules?: number } };
 
@@ -97,6 +108,23 @@ export function promptOf(entries: readonly any[]): RunningPrompt | undefined {
     return { text: clipText(text), ...(typeof at === "number" && Number.isFinite(at) && at > 0 ? { at } : {}) };
   }
   return undefined;
+}
+
+/**
+ * (Stage 5.2b) A session's subagents (SubagentsDoc records) and team members (TeamDoc) by state: working (`busy`),
+ * queued (childQueued), failed, stopped, else done; deleted ones left out. undefined when it has none.
+ */
+export function linkedCounts(sub: any, team: any, busy: (id: string) => boolean): RunningAgents | undefined {
+  const out: Record<string, number> = {};
+  const add = (k: string) => { out[k] = (out[k] ?? 0) + 1; };
+  for (const r of Object.values((sub?.agents ?? {}) as Record<string, ChildRecord>)) {
+    if (!r || r.deletedAt) continue;
+    const b = busy(String(r.sessionId));
+    const st = childStatus(r, { deleted: false, busy: b });
+    add(st === "working" || st === "failed" || st === "stopped" ? st : childQueued(r, b) ? "queued" : "done");
+  }
+  for (const r of Object.values((team?.members ?? {}) as Record<string, TeamMember>)) if (r && !r.deletedAt) add(busy(String(r.sessionId)) ? "working" : "done");
+  return Object.keys(out).length ? out : undefined;
 }
 
 /** A schedule's repeat as the browser may read it: {minutes} or {at: "HH:MM", days?}; else nothing. */
@@ -192,13 +220,16 @@ export function runningReader(d: RunningDeps): { board: () => Promise<RunningBoa
       const conv = await d.agent.harness.conversation(Number(c.id) as any, context).catch(() => undefined);
       const folder = conv ? await d.folderOf(conv).catch(() => undefined) : undefined;
       const prompt = conv && c.busy ? await lastPrompt(conv, c.id).catch(() => undefined) : undefined;
+      // (Stage 5.2b) its subagents and members by state; a busy one's run so far
+      const agents = linkedCounts(await snap(SubagentsDoc, c.id), await snap(TeamDoc, c.id), (cid) => d.field(cid).busy === true);
+      const progress = c.busy ? await runProgress(d.agent.harness, c.id, await snap(LiveDoc, c.id), context).catch(() => undefined) : undefined;
       sessions.push({
         id: c.id, title: maskAll(String(c.meta.title || "")) || "(untitled)",
         ...(c.meta.archivedAt ? { archived: true as const } : {}), ...(folder ? { folder: maskAll(folder) } : {}),
         ...(c.busy ? { busy: true as const } : {}), ...(c.linked ? { linked: true as const } : {}),
         ...(c.limited ? { limited: true as const } : {}), ...(c.asking ? { asking: true as const } : {}),
         ...(c.stalled !== undefined ? { stalled: c.stalled } : {}), ...(c.stalledAgents ? { stalledAgents: c.stalledAgents } : {}),
-        ...(prompt ? { prompt } : {}),
+        ...(prompt ? { prompt } : {}), ...(agents ? { agents } : {}), ...(progress ? { progress } : {}),
       });
     }
     // sessions no longer at work keep no message

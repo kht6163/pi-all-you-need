@@ -744,4 +744,16 @@ describe("(Stage 5.0h, D266) the end of a member's run comes back to the lead by
     expect((await c.post(`/api/sessions/${lead}/delete`, {})).status).toBe(200);
     for (const id of [b, cc]) expect((await c.post(`/api/sessions/${id}/abort`, {})).status).toBe(200);
   }, 60_000);
+
+  // (Stage 5.2b, D273) a member at work is in its lead's linkedProgress, as a subagent is in its parent's
+  test("(5.2b) a lead's state: its member at work's progress (turns, tools, since, now); none once it stops; none in the member's own", async () => {
+    const lead = await newSession();
+    const m = await start(lead, "progressy", "hi");
+    await busyWith(m, 30);
+    const p = await until(lead, (st) => st.linkedProgress?.[m]?.turns >= 1 && st.linkedProgress[m]);
+    expect(p).toEqual({ turns: 1, tools: 1, since: expect.any(Number), now: { tool: "bash", arg: `sleep 30.${TAG}` } });
+    expect((await state(m)).linkedProgress).toBeUndefined();
+    expect((await c.post(`/api/sessions/${m}/abort`, {})).status).toBe(200);
+    await until(lead, (st) => !st.linkedProgress);
+  }, 60_000);
 });

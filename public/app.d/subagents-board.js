@@ -94,9 +94,11 @@ function sbNow(a) {
 }
 /** The server's clock now (the answer's `now` moved by the local time since it came). */
 function sbServerNow() { return Date.now() + (sb ? sb.offset : 0); }
+/** When its run started (Stage 5.2b, D273: the run's first entry, which a steer does not move; else when it was asked). */
+function sbSince(a) { return (a.progress && a.progress.since) || a.askedAt; }
 /** How long it has worked, or when it ended. */
 function sbWhen(a) {
-  if (a.state === "working") return a.askedAt ? sbElapsed(sbServerNow() - a.askedAt) : "";
+  if (a.state === "working") return sbSince(a) ? sbElapsed(sbServerNow() - sbSince(a)) : "";
   return a.answeredAt ? relTime(a.answeredAt - (sb ? sb.offset : 0)) : "";
 }
 /** (Stage 4.9j) When its transcript last got something ("12 min ago"), by the server's clock. */
@@ -314,7 +316,7 @@ function renderBoardDetail(rows) {
   sdd.append(session);
   fact("sb.session", sdd);
   const when = el("dd", "sb-when", sbWhen(a) || "—");
-  if (a.state === "working" && a.askedAt) when.dataset.at = String(a.askedAt);
+  if (a.state === "working" && sbSince(a)) when.dataset.at = String(sbSince(a));
   fact(a.state === "working" ? "sb.running" : "sb.ended", when);
   if (a.asked) fact("sb.asked", el("dd", "sb-asked", a.asked));
   // (Stage 5.0k, D267; after pi-pocket (MIT) a3783634) the model it runs on now, ↗ when not its parent's

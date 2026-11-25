@@ -22,6 +22,7 @@
  *   held 71 (Stage 5.0d, src/features/held.ts; hub; only while a Stop holds some).
  *   prComments 78 (Stage 3.5b, src/features/pr-comment.ts; hub; only while the session has proposals).
  *   memory 80 (Stage 3.1b, src/features/memory.ts; hub).
+ *   linkedProgress 81 (Stage 5.2b, src/features/subagents.ts; hub; only while a subagent or team member works).
  *   team 82 (Stage 3.3g, src/features/teams.ts; hub).
  *   pipCompact 84 (Stage 3.4m, src/features/pip.ts; hub; PiP's session only, while its newest own summary failed).
  *   spend 85 (Stage 3.4i, src/features/spend.ts; hub; only while a token limit applies).

@@ -36,7 +36,7 @@ import { onDocValue } from "./durable-views.ts";
 import { LINK_NAME, linkKind, registerLinkKind, type SessionLink } from "./links.ts";
 import { maskAll, maskExec } from "./mask.ts";
 import { applyDef, withDefInstructions, type FoundDef } from "./agent-defs.ts";
-import { boardNow, callArgsIn, type BoardNow } from "./live-now.ts";
+import { boardNow, callArgsIn, runProgress, type BoardNow, type RunProgress } from "./live-now.ts";
 import { ACTIVITY_ENTRIES, clock, lastProgressAt, span, STALLED_MINUTES, type StallMark } from "./stall.ts";
 import { HeldDoc, heldCount, type HeldItem } from "./held.ts";
 
@@ -250,6 +250,16 @@ export function childStatus(rec: ChildRecord, live: { deleted: boolean; busy: bo
   return "idle";
 }
 
+/**
+ * (Stage 5.2b, D273) Whether a child waits to start: not at work, its last run did not fail or stop, and it was asked
+ * after its last answer (or never answered): spawned and not started yet, or messaged and not taken yet. From its record
+ * only (no reads). The browser shows it as status "queued"; childStatus stays as it was ("idle").
+ */
+export function childQueued(rec: ChildRecord, busy: boolean): boolean {
+  if (busy || rec.deletedAt || rec.status === "failed" || rec.status === "stopped") return false;
+  return !rec.answeredAt || (rec.askedAt ?? 0) > rec.answeredAt;
+}
+
 /** The start of a queued message, on one line, display-masked, at most 60 characters (pi-pocket opening). */
 function opening(content: unknown): string {
   const flat = maskAll(textOf(content)).replace(/\s+/g, " ").trim();
@@ -270,12 +280,13 @@ export function queueNote(items: readonly any[] | undefined, parentId: string): 
   return `; ${each.length === 1 ? "1 message waits" : `${each.length} messages wait`} in its queue (${each.join("; ")})`;
 }
 /** What one child looks like to the list action: its record, whether it is gone, its pi.live doc, and the rest read for it. */
-export type ChildView = { name: string; rec: ChildRecord; deleted: boolean; live?: any; now?: BoardNow; lastAt?: number; queue?: readonly any[]; held?: number };
+export type ChildView = { name: string; rec: ChildRecord; deleted: boolean; live?: any; now?: BoardNow; lastAt?: number; queue?: readonly any[]; held?: number; progress?: RunProgress };
 /**
  * One child's line for the list action (Stage 4.9i, D254; after pi-pocket (MIT) #320 e683fb7c statusLine). At work:
  * what it does (the call it runs, its answer, a compaction, a provider's limit it waits for, a model request it retries)
  * and how long ago its transcript last got something, called stalled from `stalledMs` on (never while it waits for a
- * provider's limit: that wait is the limit gate's, Stage 3.9u). Then what waits in its queue.
+ * provider's limit: that wait is the limit gate's, Stage 3.9u). Then what waits in its queue. Stage 5.2b (D273): at work,
+ * how far its run has come first (`progress`, src/live-now.ts runProgress): "turn 4 (12 tools), for 3 min".
  */
 export function childLine(c: ChildView, o: { parentId: string; at: number; stalledMs: number }): string {
   const head = `${c.name} (session ${c.rec.sessionId}${c.rec.toolset === "read-only" ? ", read-only" : ""})`;
@@ -285,6 +296,13 @@ export function childLine(c: ChildView, o: { parentId: string; at: number; stall
   const queue = c.deleted ? "" : `${queueNote(c.queue, o.parentId)}${c.held ? `; ${c.held} held there by the user's Stop` : ""}`;
   if (st !== "working") return `${head}: ${st}${st === "failed" && c.rec.error ? ` (${c.rec.error})` : ""}${queue}`;
   const parts = ["working"];
+  // (Stage 5.2b, D273) how far its run has come: "turn 4 (12 tools), for 3 min" (none of it when unknown)
+  const p = c.progress;
+  if (p) {
+    const more = p.more ? "+" : "";
+    const run = [...(p.turns || p.tools ? [`turn ${p.turns}${more} (${p.tools}${more} ${p.tools === 1 && !more ? "tool" : "tools"})`] : []), ...(p.since !== undefined ? [`for ${span(Math.max(0, o.at - p.since))}`] : [])];
+    if (run.length) parts.push(run.join(", "));
+  }
   const n: any = c.now;
   const retry = c.live?.generation?.retry;
   if (n?.tool) parts.push(`running ${n.tool}${n.arg ? ` (${n.arg})` : ""}`);
@@ -768,6 +786,8 @@ export function createSubagents(deps: SubagentDeps) {
             const items: any[] = conv ? ((await conv.entries({ order: "descending" }, ACTIVITY_ENTRIES, undefined, context).catch(() => undefined))?.items ?? []) : [];
             view.lastAt = lastProgressAt(items);
             view.now = await boardNow(live, async (callId) => callArgsIn(items, callId)).catch(() => undefined);
+            const h = deps.harness();
+            if (h) view.progress = await runProgress(h, String(sid), live, context).catch(() => undefined);
           }
           lines.push(childLine(view, { parentId, at, stalledMs }));
         }

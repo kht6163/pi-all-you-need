@@ -52,6 +52,8 @@
 .sb-cell[data-state="failed"], .sb-mark[data-state="failed"], .sb-seg[data-state="failed"]{ background:var(--danger); }
 .sb-cell[data-state="working"], .sb-mark[data-state="working"], .sb-seg[data-state="working"]{ background:var(--accent); }
 .sb-cell[data-state="stopped"], .sb-mark[data-state="stopped"], .sb-seg[data-state="stopped"]{ background:var(--warning); }
+/* (Stage 5.2b, D273) asked, not yet at work */
+.sb-cell[data-state="queued"], .sb-mark[data-state="queued"], .sb-seg[data-state="queued"]{ background:var(--fg-muted); }
 .sb-cell[data-state="done"], .sb-mark[data-state="done"], .sb-seg[data-state="done"]{ background:var(--success); }
 .sb-cell[data-state="failed"]:not([data-needs]){ opacity:.55; }
 .sb-cell[data-state="failed"]:not([data-needs])[data-dim]{ opacity:.2; }

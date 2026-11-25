@@ -12,7 +12,9 @@
  *   messages; `lastAt` (a working child with `now` read) its transcript's last activity, `stalled` once that is
  *   data/stall.json's time ago (src/stall.ts; not while it waits for a provider's limit). Stage 5.0k (D267): `model`
  *   {provider, modelId, thinking?, other?} the model it runs on now, always (not only when it differs: the session bar's
- *   chip keeps D111's "only when other"). Every string is display-masked (maskAll)
+ *   chip keeps D111's "only when other"). Stage 5.2b (D273): state `queued` (asked, not yet at work: src/subagents.ts
+ *   childQueued), and a working child's `progress` {turns, tools, more?, since?} (src/live-now.ts runProgress: its run so
+ *   far; `since` its start, which a steer does not move as it moves askedAt). Every string is display-masked (maskAll)
  *   before it is cut. Bounded: a session keeps its BOARD_FINISHED newest finished children (done, stopped, a failure
  *   someone dismissed), the older ones only counted in `older`; a failure nobody dismissed always shows. An archived
  *   parent is listed only while one of its children works. At most BOARD_SESSIONS sessions (those with work or a
@@ -33,9 +35,9 @@
 import { InboxDoc, LiveDoc } from "@earendil-works/pi-durable";
 import { context, SessionMeta, type Agent } from "../agent.ts";
 import { LINK_NAME, linkKind } from "../links.ts";
-import { boardNow, callArgsIn, type BoardNow } from "../live-now.ts";
+import { boardNow, callArgsIn, runProgress, type BoardNow, type RunProgress } from "../live-now.ts";
 import { maskAll } from "../mask.ts";
-import { childStatus, SubagentsDoc, type ChildRecord } from "../subagents.ts";
+import { childQueued, childStatus, SubagentsDoc, type ChildRecord } from "../subagents.ts";
 import { ACTIVITY_ENTRIES, lastProgressAt, MAX_STALLED_MINUTES, STALLED_MINUTES, validStalledMinutes, type StallSettings } from "../stall.ts";
 import type { Json, Log, RouteFn } from "./route.ts";
 
@@ -53,7 +55,8 @@ export const SCAN_TTL_MS = 60_000;
 const TEXT = 200;
 const ID = /^\d{1,15}$/;
 
-export type BoardState = "working" | "failed" | "stopped" | "done";
+/** (Stage 5.2b, D273) queued: asked and not yet at work (src/subagents.ts childQueued). */
+export type BoardState = "working" | "queued" | "failed" | "stopped" | "done";
 // (Stage 4.9i: what a working session does now lives in src/live-now.ts, which src/subagents.ts reads too)
 export { argLine, boardNow, type BoardNow } from "../live-now.ts";
 export type BoardAgent = {
@@ -65,6 +68,8 @@ export type BoardAgent = {
   /** (Stage 5.0k, D267; after pi-pocket (MIT) a3783634) the model it runs on now and its thinking level ("off" left out),
    * other: not its parent's; absent when unknown. Display-masked. */
   model?: BoardModel;
+  /** (Stage 5.2b, D273) a working one's run so far: turns, tools, more, since (its start; the elapsed time counts from it). */
+  progress?: Omit<RunProgress, "now">;
 };
 export type BoardModel = { provider: string; modelId: string; thinking?: string; other?: true };
 export type BoardSession = {
@@ -126,7 +131,7 @@ export async function subagentsBoard(agent: Pick<Agent, "harness" | "projectOf">
       if (!cm?.createdAt || cm.deletedAt) continue;
       const id = String(Number(r.sessionId));
       const st = childStatus(r, { deleted: false, busy: busy(id) });
-      const state: BoardState = st === "working" || st === "failed" || st === "stopped" ? st : "done";
+      const state: BoardState = st === "working" || st === "failed" || st === "stopped" ? st : childQueued(r, busy(id)) ? "queued" : "done";
       const queued = (((await snap(InboxDoc, id))?.items ?? []) as any[]).filter((it) => it?.mode !== "write").length;
       if (parentModel === null) parentModel = await modelOf(String(Number(pid)), pm);
       const model = boardModel(await modelOf(id, cm), parentModel);
@@ -163,6 +168,9 @@ export async function subagentsBoard(agent: Pick<Agent, "harness" | "projectOf">
     const items: any[] = conv ? ((await conv.entries({ order: "descending" }, ACTIVITY_ENTRIES, undefined, context).catch(() => undefined))?.items ?? []) : [];
     const n = await boardNow(live, async (callId) => callArgsIn(items, callId)).catch(() => undefined);
     if (n) a.now = n;
+    // (Stage 5.2b) how far its run has come; the elapsed time counts from its start (not from askedAt: a steer moves that)
+    const p = await runProgress(agent.harness, a.id, live).catch(() => undefined);
+    if (p) { const { now: _now, ...rest } = p; a.progress = rest; }
     const last = lastProgressAt(items);
     if (last !== undefined) {
       a.lastAt = last;

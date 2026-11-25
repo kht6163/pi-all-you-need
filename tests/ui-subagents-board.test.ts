@@ -52,16 +52,32 @@ describe("lib.d/subagents-board.js", () => {
     expect([UI.boardModelText(a.model, true), UI.boardModelText(a.model, false), UI.boardModelText(b.model, false), UI.boardModelText(undefined, true)]).toEqual(["p/big · high", "big · high", "small", ""]);
   });
 
+  // (Stage 5.2b, D273) queued: asked, not yet at work; a working one's run so far, its elapsed time from the run's start
+  test("(5.2b) a queued subagent: its own state after working (squares, counts, bar, filter); a working one's progress (since: the run's start)", () => {
+    const v = UI.boardView({ sessions: [{ id: "1", agents: [ag("2", "queued", { askedAt: 9, progress: { turns: 1 } }), ag("3", "working", { askedAt: 900, progress: { turns: 4, tools: 12, since: 500, now: { x: 1 } } }), ag("4", "working", { progress: { turns: -1, tools: "x", more: true } }), ag("5", "done", { progress: { turns: 1 } })] }] });
+    const [q, w, odd, d] = v.sessions[0].agents;
+    expect([q.state, q.progress, w.progress, odd.progress, d.progress]).toEqual(["queued", undefined, { turns: 4, tools: 12, more: false, since: 500 }, { turns: 0, tools: 0, more: true, since: 0 }, undefined]);
+    const rows = UI.boardRows(v);
+    expect([rows[0].agents.map((a: any) => a.id), rows[0].counts]).toEqual([["3", "4", "2", "5"], { failed: 0, working: 2, queued: 1, stopped: 0, done: 1 }]);
+    expect(UI.boardBar(UI.boardCounts(rows)).map((s: any) => s.state)).toEqual(["working", "queued", "done"]);
+    expect(rows[0].agents.filter((a: any) => UI.boardMatches(a, "queued", "")).map((a: any) => a.id)).toEqual(["2"]);
+    // the elapsed time and its tick count from the run's start (a steer moves askedAt, not that)
+    expect(fnBody(frag, "sbSince")).toContain("return (a.progress && a.progress.since) || a.askedAt;");
+    expect(fnBody(frag, "sbWhen")).toContain('if (a.state === "working") return sbSince(a) ? sbElapsed(sbServerNow() - sbSince(a)) : "";');
+    expect(frag).toContain('if (a.state === "working" && sbSince(a)) when.dataset.at = String(sbSince(a));');
+    expect(cssSource()).toContain('.sb-cell[data-state="queued"], .sb-mark[data-state="queued"], .sb-seg[data-state="queued"]{ background:var(--fg-muted); }');
+  });
+
   test("boardRows: needs first, then the most at work, then the most recent; squares by state, the newest first; counts with the older ones", () => {
     const rows = UI.boardRows(UI.boardView(answer));
     expect(rows.map((r: any) => r.id)).toEqual(["3", "2", "1"]);
     expect(rows.map((r: any) => r.agents.map((a: any) => a.id))).toEqual([["31", "30", "32"], ["21", "20", "22"], ["11", "10"]]);
     expect(rows.map((r: any) => [r.needs, r.older, r.counts])).toEqual([
-      [true, 2, { failed: 4, working: 1, stopped: 0, done: 0 }],
-      [false, 0, { failed: 0, working: 2, stopped: 0, done: 1 }],
-      [false, 30, { failed: 0, working: 0, stopped: 1, done: 31 }],
+      [true, 2, { failed: 4, working: 1, queued: 0, stopped: 0, done: 0 }],
+      [false, 0, { failed: 0, working: 2, queued: 0, stopped: 0, done: 1 }],
+      [false, 30, { failed: 0, working: 0, queued: 0, stopped: 1, done: 31 }],
     ]);
-    expect(UI.boardCounts(rows)).toEqual({ failed: 4, working: 3, stopped: 1, done: 32, total: 40 });
+    expect(UI.boardCounts(rows)).toEqual({ failed: 4, working: 3, queued: 0, stopped: 1, done: 32, total: 40 });
     // Needs you: a failure nobody dismissed (a dismissed one is quiet)
     expect(UI.boardNeedsList(rows).map((a: any) => a.id)).toEqual(["30"]);
     expect([UI.boardNeeds({ state: "failed" }), UI.boardNeeds({ state: "failed", dismissed: true }), UI.boardNeeds({ state: "working" }), UI.boardNeeds(null)]).toEqual([true, false, false, false]);
@@ -148,7 +164,7 @@ describe("app.d/subagents-board.js", () => {
     const en = keys("en");
     expect(en.length).toBeGreaterThan(40);
     for (const loc of ["ko", "ja", "zh-CN"]) expect([loc, keys(loc)]).toEqual([loc, en]);
-    for (const k of ["sb.title", "sb.menu", "sb.keys", "sb.needs", "sb.dismiss", "sb.state.failed", "sb.state.working", "sb.state.stopped", "sb.state.done", "sb.count.done", "sb.listLink"]) expect([k, en.includes(k)]).toEqual([k, true]);
+    for (const k of ["sb.title", "sb.menu", "sb.keys", "sb.needs", "sb.dismiss", "sb.state.failed", "sb.state.working", "sb.state.stopped", "sb.state.done", "sb.count.done", "sb.listLink", "sb.state.queued", "sb.count.queued"]) expect([k, en.includes(k)]).toEqual([k, true]);
     const css = cssSource();
     for (const w of [5, 50, 100]) expect(css).toContain(`.sb-seg[data-w="${w}"]{ flex-grow:${w}; }`);
     expect(css).toContain('.sb-cell[data-state="failed"], .sb-mark[data-state="failed"], .sb-seg[data-state="failed"]{ background:var(--danger); }');

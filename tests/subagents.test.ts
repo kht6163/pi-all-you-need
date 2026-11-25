@@ -12,10 +12,10 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { childLine, childStatus, MAX_CHILDREN, MAX_REPORT, modelFailure, MODEL_FAILED, queueNote, reportText, SUBAGENT_MESSAGE_KIND, SUBAGENT_NAME, whyUnanswered } from "../src/subagents.ts";
+import { childLine, childQueued, childStatus, MAX_CHILDREN, MAX_REPORT, modelFailure, MODEL_FAILED, queueNote, reportText, SUBAGENT_MESSAGE_KIND, SUBAGENT_NAME, whyUnanswered } from "../src/subagents.ts";
 import { lastProgressAt, span, stallSettings, STALLED_MINUTES } from "../src/stall.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
-import { client, stubTools, type Client } from "./helpers/http.ts";
+import { client, sseState, stubTools, type Client } from "./helpers/http.ts";
 import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
 import { missingFrom } from "./helpers/source.ts";
 
@@ -26,7 +26,8 @@ mkdirSync(fakeHome, { recursive: true });
 const STUB_SECRET = "subagent-stub-secret-value-0123456789abcdef";
 // (Stage 4.9i: a child at work counts as stalled after 2 s here; Stage 5.0g: the stall watch, which would report it to
 // its parent, looks only once an hour here — tests/stall-watch.test.ts tests it)
-const ENV = { HOME: fakeHome, PIAYN_SUBAGENT_GATHER_MS: "60", PIAYN_STUB_SECRET: STUB_SECRET, PIAYN_SUBAGENT_STALLED_MS: "2000", PIAYN_STALL_LOOK_MS: "3600000" };
+// (Stage 5.2b: the linked sessions' progress is loaded again every 200 ms here, PROGRESS_MS 3 s)
+const ENV = { HOME: fakeHome, PIAYN_SUBAGENT_GATHER_MS: "60", PIAYN_STUB_SECRET: STUB_SECRET, PIAYN_SUBAGENT_STALLED_MS: "2000", PIAYN_STALL_LOOK_MS: "3600000", PIAYN_SUBAGENT_PROGRESS_MS: "200" };
 const home = join(tmp, "home");
 let srv: Srv, c: Client;
 beforeAll(async () => {
@@ -129,6 +130,24 @@ describe("the pure parts", () => {
     // the transcript's last activity: the newest model timestamp of its newest entries
     expect([lastProgressAt([{ model: [{ timestamp: 5 }, { timestamp: 9 }] }, { model: [{ timestamp: 7 }] }, {}]), lastProgressAt([{ kind: "x" }]), lastProgressAt(undefined)]).toEqual([9, undefined, undefined]);
     expect([span(40_000), span(12 * 60_000), span(3 * 3_600_000), span(72 * 3_600_000)]).toEqual(["40 s", "12 min", "3 h", "3 d"]);
+  });
+
+  test("(5.2b) a child at work: its turns, tools and how long its run takes; a child asked and not yet at work is queued", () => {
+    const rec = { sessionId: "12", reported: [], spawnedAt: 1 };
+    const o = { parentId: "3", at: 100 * 60_000, stalledMs: 30 * 60_000 };
+    const live = { run: { taskId: 1, inputs: [], turns: 4, first: 5 } };
+    const line = (progress: any, now: any = { tool: "bash", arg: "npm test" }) => childLine({ name: "one", rec, deleted: false, live, now, progress, lastAt: 99 * 60_000 }, o);
+    expect(line({ turns: 4, tools: 12, since: 97 * 60_000 })).toBe("one (session 12): working; turn 4 (12 tools), for 3 min; running bash (npm test); last activity 1 min ago");
+    expect(line({ turns: 1, tools: 1, since: 100 * 60_000 - 40_000 })).toBe("one (session 12): working; turn 1 (1 tool), for 40 s; running bash (npm test); last activity 1 min ago");
+    // the first read stopped at its cap: a floor
+    expect(line({ turns: 499, tools: 499, more: true })).toBe("one (session 12): working; turn 499+ (499+ tools); running bash (npm test); last activity 1 min ago");
+    // nothing answered yet: only how long; nothing known: as before
+    expect(line({ turns: 0, tools: 0, since: 99 * 60_000 }, { thinking: true })).toBe("one (session 12): working; for 1 min; last activity 1 min ago");
+    expect(line(undefined)).toBe("one (session 12): working; running bash (npm test); last activity 1 min ago");
+    // queued: spawned and not started, or asked again after its answer; not at work, nor after a failure or a stop
+    expect([childQueued({ ...rec, askedAt: 5 }, false), childQueued({ ...rec, askedAt: 5 }, true), childQueued({ ...rec, askedAt: 9, answeredAt: 7, status: "answered" }, false), childQueued({ ...rec, askedAt: 5, answeredAt: 7, status: "answered" }, false),
+      childQueued({ ...rec, askedAt: 9, answeredAt: 7, status: "failed" }, false), childQueued({ ...rec, askedAt: 9, answeredAt: 7, status: "stopped" }, false), childQueued({ ...rec, askedAt: 5, deletedAt: 6 }, false)])
+      .toEqual([true, false, true, false, false, false, false]);
   });
 
   test("(4.9i) the stalled setting: data/stall.json, 1..10080 minutes, a wrong file reads as the default", () => {
@@ -242,7 +261,8 @@ describe("over HTTP (stub server)", () => {
     const slow = await spawn(parent, "slow", `STUB_BASH:sleep 30.${TAG}`);
     await until(slow, (s) => s.busy && lastTool(s)?.status === "running");
     let t = await call(parent, { action: "list" });
-    expect(t.output).toMatch(new RegExp(`^slow \\(session ${slow}\\): working; running bash \\(sleep 30\\.${TAG}\\); last activity \\d+ s ago`));
+    // (Stage 5.2b: its run so far first)
+    expect(t.output).toMatch(new RegExp(`^slow \\(session ${slow}\\): working; turn 1 \\(1 tool\\), for \\d+ s; running bash \\(sleep 30\\.${TAG}\\); last activity \\d+ s ago`));
     // nothing new for 2 s (this file's setting): stalled
     for (const end = Date.now() + 15_000; !(t.output as string).includes("stalled"); ) {
       if (Date.now() > end) throw new Error(t.output);
@@ -272,6 +292,31 @@ describe("over HTTP (stub server)", () => {
     expect([r.status, r.j, (await c.get("/api/subagents/settings")).j]).toEqual([200, { stalledMinutes: 60 }, { stalledMinutes: 60 }]);
     expect(JSON.parse(readFileSync(join(home, "data", "stall.json"), "utf8"))).toEqual({ stalledMinutes: 60 });
     await c.post("/api/subagents/settings", { stalledMinutes: 30 });
+  }, 60_000);
+
+  test("(5.2b, D273) the parent's state: a child at work's linkedProgress, pushed again as its run goes on; list says it; gone once it stops", async () => {
+    const parent = await newSession();
+    const sse = await sseState(srv.base, parent);
+    const flag = join(home, "workspace", `go-${TAG}.flag`);
+    try {
+      // its first call waits for the flag: one answer with one call so far
+      const kid = await spawn(parent, "runner", `STUB_BASH:until [ -f go-${TAG}.flag ]; do sleep 0.05; done`);
+      const lp = (st: any) => st?.linkedProgress?.[kid];
+      const first = lp(await sse.until((st) => lp(st)?.turns === 1 && lp(st)?.now?.tool === "bash"));
+      expect(first).toEqual({ turns: 1, tools: 1, since: expect.any(Number), now: { tool: "bash", arg: `until [ -f go-${TAG}.flag ]; do sleep 0.05; done` } });
+      expect(lp(await state(parent))).toMatchObject({ turns: 1, tools: 1, since: first.since });
+      expect((await call(parent, { action: "list", name: "runner" })).output).toMatch(new RegExp(`^runner \\(session ${kid}\\): working; turn 1 \\(1 tool\\), for \\d+ (s|min); running bash`));
+      // a steer, taken once the call ends: a second answer and call in the same run (its start the same), pushed by itself
+      expect((await call(parent, { action: "message", name: "runner", message: `STUB_BASH:sleep 30.${TAG}` })).output).toStartWith("Queued for runner");
+      writeFileSync(flag, "");
+      const second = lp(await sse.until((st) => lp(st)?.turns === 2, 15_000));
+      expect([second.tools, second.since, second.now]).toEqual([2, first.since, { tool: "bash", arg: `sleep 30.${TAG}` }]);
+      // stopped: its progress goes from the state
+      await call(parent, { action: "stop", name: "runner" });
+      await sse.until((st) => !lp(st) && st.subagents?.find((s: any) => s.id === kid)?.status === "stopped", 15_000);
+    } finally {
+      sse.close();
+    }
   }, 60_000);
 
   test("(5.0d) a person's Stop of a child holds the parent's message: the parent is told, then gets its answer once sent, or hears it was withdrawn", async () => {

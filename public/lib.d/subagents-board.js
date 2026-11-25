@@ -4,8 +4,9 @@
 // search, sub-tiles and arrow moves, without the DOM. The board itself: public/app.d/subagents-board.js.
 (function (root) {
   const api = root.PiaynLib;
-  /** The states, most urgent first: the order of the bar, the pills, a row's squares and its summary. */
-  const BOARD_STATES = ["failed", "working", "stopped", "done"];
+  /** The states, most urgent first: the order of the bar, the pills, a row's squares and its summary (Stage 5.2b, D273:
+   * queued, asked and not yet at work). */
+  const BOARD_STATES = ["failed", "working", "queued", "stopped", "done"];
   /** A row's sub-tiles before "Show N more": two rows of three on a wide screen, three in a phone's column. */
   const BOARD_TILES = 6;
   const BOARD_TILES_PHONE = 3;
@@ -39,12 +40,20 @@
           queued: num(a.queued), ...(a.state === "working" && num(a.lastAt) ? { lastAt: num(a.lastAt) } : {}), stalled: a.state === "working" && a.stalled === true,
           // (Stage 5.0k, D267) the model it runs on now, when the server knows it
           ...(boardModel(a.model) ? { model: boardModel(a.model) } : {}),
+          // (Stage 5.2b, D273) a working one's run so far; its `since` is when the run started
+          ...(a.state === "working" && boardProgress(a.progress) ? { progress: boardProgress(a.progress) } : {}),
         });
       }
       const o = s.older || {};
       sessions.push({ id: String(s.id), title: str(s.title), archived: s.archived === true, agents, older: { done: num(o.done), stopped: num(o.stopped), failed: num(o.failed) } });
     }
     return { sessions, now: num(data && data.now) };
+  }
+  /** (Stage 5.2b) A run's progress as the server sent it: {turns, tools, more, since (0: unknown)}, or null. */
+  function boardProgress(p) {
+    if (!p || typeof p !== "object") return null;
+    const n = (v) => (Number.isSafeInteger(v) && v >= 0 ? v : 0);
+    return { turns: n(p.turns), tools: n(p.tools), more: p.more === true, since: num(p.since) };
   }
   /** (Stage 5.0k) A subagent's model as the server sent it: {provider, modelId, thinking ("" for none), other}, or null. */
   function boardModel(m) {
@@ -149,5 +158,5 @@
     const n = Number(saved);
     return Number.isSafeInteger(n) && n >= 1 && n <= 10080 && !STALL_CHOICES.includes(n) ? [...STALL_CHOICES, n].sort((a, b) => a - b) : STALL_CHOICES.slice();
   }
-  Object.assign(api, { boardModel, boardModelText, STALL_CHOICES, stallChoices, BOARD_STATES, BOARD_TILES, BOARD_TILES_PHONE, boardView, boardNeeds, boardNowText, boardMatches, boardRows, boardCounts, boardNeedsList, boardTiles, boardGrid, boardMove, boardBar, boardShortcut });
+  Object.assign(api, { boardProgress, boardModel, boardModelText, STALL_CHOICES, stallChoices, BOARD_STATES, BOARD_TILES, BOARD_TILES_PHONE, boardView, boardNeeds, boardNowText, boardMatches, boardRows, boardCounts, boardNeedsList, boardTiles, boardGrid, boardMove, boardBar, boardShortcut });
 })(typeof window !== "undefined" ? window : globalThis);

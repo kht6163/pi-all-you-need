@@ -11,6 +11,9 @@ import { join } from "node:path";
 import { SessionMeta } from "../src/agent.ts";
 import { clipText, promptOf, RUNNING_TEXT, runningReader, scheduledSessions } from "../src/features/running.ts";
 import { ScheduleDoc } from "../src/schedules.ts";
+import { LiveDoc } from "@earendil-works/pi-durable";
+import { SubagentsDoc } from "../src/subagents.ts";
+import { TeamDoc } from "../src/teams.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { client, type Client } from "./helpers/http.ts";
 import { piaynCli, startServer, type Srv } from "./helpers/server.ts";
@@ -50,10 +53,12 @@ describe("the reader (a fake harness)", () => {
   const docs: Record<string, any> = {};
   const entries: Record<string, any[]> = {};
   const fields: Record<string, any> = {};
+  /** (Stage 5.2b) other docs by doc and session: SubagentsDoc, TeamDoc, LiveDoc. */
+  const more = new Map<unknown, Record<string, any>>();
   let reads = 0;
   const agent: any = {
     harness: {
-      snapshot: async (doc: unknown, id: unknown) => (doc === SessionMeta ? metas[String(id)] : doc === ScheduleDoc ? docs[String(id)] : undefined),
+      snapshot: async (doc: unknown, id: unknown) => (doc === SessionMeta ? metas[String(id)] : doc === ScheduleDoc ? docs[String(id)] : more.get(doc)?.[String(id)]),
       conversation: async (id: unknown) => (metas[String(id)] ? {
         id,
         entries: async (_q: unknown, n: number, cursor?: number) => {
@@ -131,6 +136,24 @@ describe("the reader (a fake harness)", () => {
     expect(c.more).toEqual({ schedules: 2 });
   });
 
+  test("(5.2b, D273) a session's subagents and members by state (zero counts and deleted ones left out); a busy one's run so far", async () => {
+    const rec = (sessionId: string, r: Record<string, unknown> = {}) => ({ sessionId, reported: [], spawnedAt: 1, ...r });
+    more.set(SubagentsDoc, { "2": { agents: { w: rec("7", { askedAt: 5 }), q: rec("21", { askedAt: 9, answeredAt: 7, status: "answered" }), d: rec("22", { askedAt: 5, answeredAt: 7, status: "answered" }), f: rec("23", { askedAt: 5, answeredAt: 7, status: "failed" }), s: rec("24", { askedAt: 5, answeredAt: 7, status: "stopped" }), x: rec("25", { askedAt: 5, deletedAt: 6 }) } } });
+    more.set(TeamDoc, { "2": { members: { m: { sessionId: "26", startedAt: 1 }, n: { sessionId: "27", startedAt: 1 }, o: { sessionId: "28", startedAt: 1, deletedAt: 2 } } } });
+    more.set(LiveDoc, { "1": { run: { taskId: 3, inputs: [], turns: 2 } } });
+    fields["26"] = { busy: true };
+    try {
+      const b = await reader().board();
+      const by = Object.fromEntries(b.sessions.map((s) => [s.id, s]));
+      expect(by["2"].agents).toEqual({ working: 2, queued: 1, done: 2, failed: 1, stopped: 1 });
+      // (a run pi-durable recorded no first entry for: its turns only; the fake has no entries)
+      expect([by["1"].progress, by["1"].agents, by["2"].progress, by["9"].progress]).toEqual([{ turns: 2, tools: 0, now: { thinking: true } }, undefined, undefined, undefined]);
+    } finally {
+      more.clear();
+      delete fields["26"];
+    }
+  });
+
   test("the last message: read once while the newest entry stays; found again past a long run; gone once the session stops", async () => {
     const r = reader({ sessions: 2 });
     reads = 0;
@@ -190,6 +213,9 @@ describe("over HTTP (token mode)", () => {
     await until(async () => { b = await board(); return b.sessions.some((x: any) => x.id === busy && x.busy && x.prompt); }, "the busy session with its message");
     expect(b.sessions.map((x: any) => x.id)).toEqual([busy, idle]);
     expect(b.sessions[0]).toMatchObject({ id: busy, busy: true, folder, prompt: { text: msg } });
+    // (Stage 5.2b) its run so far: one answer, one call, since its message
+    await until(async () => { b = await board(); return b.sessions[0]?.progress?.tools === 1; }, "the busy session's progress");
+    expect(b.sessions[0].progress).toEqual({ turns: 1, tools: 1, since: b.sessions[0].prompt.at, now: { tool: "bash", arg: msg.slice("STUB_BASH:".length) } });
     expect(typeof b.sessions[0].prompt.at).toBe("number");
     expect(b.sessions[1]).toEqual({ id: idle, title: expect.any(String), folder });
     expect(b.schedules).toEqual([{ sid: idle, id: sch.j.schedule.id, text: "check the build [REDACTED]", next: sch.j.schedule.next, every: { minutes: 120 }, zone: "America/New_York", runs: 0 }]);

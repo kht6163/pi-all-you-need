@@ -3,6 +3,7 @@
  * src/features/subagents-board.ts in Stage 4.9i so src/subagents.ts can read it too: that file imports agent.ts, which
  * imports subagents.ts). Every string is display-masked (maskAll) before it is cut.
  */
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { maskAll } from "./mask.ts";
 
 export type BoardNow = { tool: string; arg?: string } | { text: string } | { thinking: true } | { compacting: true } | { limited: true };
@@ -48,6 +49,93 @@ export async function boardNow(live: any, findArgs: (callId: string) => Promise<
   return { thinking: true };
 }
 const withArg = (tool: string, arg: string): BoardNow => (arg ? { tool, arg } : { tool });
+
+/**
+ * How far a working session's run has come (Stage 5.2b, D273; idea from oh-my-openagent's "turn N (M tools)"): its
+ * answers so far (`turns`: the assistant entries since the run's first entry), the calls they made (`tools`: the
+ * model's own; a codemode script counts as one), `more` once the first read stopped at PROGRESS_SCAN entries (then
+ * "500+"), `since` the time of the run's first entry (its start, the same after a steer), and `now` (boardNow).
+ */
+export type RunProgress = { turns: number; tools: number; more?: true; since?: number; now?: BoardNow };
+/** How many entries a run's first read looks through (later reads take only the new ones). */
+export const PROGRESS_SCAN = 500;
+/** How many sessions' counts are kept per harness (the least recently read go first). */
+const PROGRESS_KEEP = 500;
+const PROGRESS_PAGE = 100;
+type Counted = { first: number; newest: number; turns: number; tools: number; more?: true; since?: number; calls: Record<string, unknown> };
+const counted = new WeakMap<object, Map<string, Counted>>();
+/** The read in flight per harness and session: two readers (a board, a state push) never count the same entries twice. */
+const reading = new WeakMap<object, Map<string, Promise<unknown>>>();
+
+/**
+ * A working session's RunProgress from its pi.live doc `live` (undefined when it runs nothing). Counted from the
+ * entries (not events), so a restart counts the same: a run's first read takes up to PROGRESS_SCAN entries from
+ * `run.first`, later reads only those after the newest one counted (kept in memory per harness, PROGRESS_KEEP
+ * sessions); a new `run.first` counts again from it. A run without `first` (one started before pi-durable recorded it)
+ * has its `run.turns` and no tools. Reads only; numbers and the masked `now`.
+ */
+export async function runProgress(harness: any, id: string, live: any, ctx: any = BACKGROUND_CONTEXT): Promise<RunProgress | undefined> {
+  const run = live && typeof live === "object" ? live.run : undefined;
+  if (!run || typeof run !== "object") return undefined;
+  const first = Number(run.first);
+  const nowOf = (calls: Record<string, unknown>) => boardNow(live, async (callId) => calls[callId]).catch(() => undefined);
+  if (!Number.isSafeInteger(first) || first <= 0) {
+    const n = await nowOf({});
+    return { turns: Number.isSafeInteger(run.turns) && run.turns > 0 ? run.turns : 0, tools: 0, ...(n ? { now: n } : {}) };
+  }
+  let locks = reading.get(harness);
+  if (!locks) reading.set(harness, (locks = new Map()));
+  const before = locks.get(id);
+  const mine = (async () => { await before?.catch(() => {}); return count(harness, id, first, ctx); })();
+  locks.set(id, mine);
+  try {
+    const c = await mine;
+    const n = await nowOf(c.calls);
+    return { turns: c.turns, tools: c.tools, ...(c.more ? { more: true as const } : {}), ...(c.since !== undefined ? { since: c.since } : {}), ...(n ? { now: n } : {}) };
+  } finally {
+    if (locks.get(id) === mine) locks.delete(id);
+  }
+}
+
+/** runProgress's count: the kept one carried on with the entries after it (or a new one from `first`). */
+async function count(harness: any, id: string, first: number, ctx: any): Promise<Counted> {
+  let keep = counted.get(harness);
+  if (!keep) counted.set(harness, (keep = new Map()));
+  const was = keep.get(id);
+  const c: Counted = was && was.first === first ? was : { first, newest: first - 1, turns: 0, tools: 0, calls: {} };
+  const fresh = c !== was;
+  const conv: any = await harness.conversation(Number(id) as any, ctx).catch(() => undefined);
+  if (conv) {
+    let cursor: any, seen = 0, left = false;
+    while (seen < PROGRESS_SCAN) {
+      const page: any = await conv.entries({ minEntryId: c.newest + 1, order: "ascending" }, Math.min(PROGRESS_PAGE, PROGRESS_SCAN - seen), cursor, ctx).catch(() => undefined);
+      const items: any[] = page?.items ?? [];
+      for (const e of items) {
+        const eid = Number(e?.id);
+        if (!Number.isSafeInteger(eid) || eid <= c.newest) continue;
+        c.newest = eid;
+        for (const m of Array.isArray(e.model) ? e.model : []) {
+          if (eid === first && c.since === undefined && typeof m?.timestamp === "number" && Number.isFinite(m.timestamp) && m.timestamp > 0) c.since = m.timestamp;
+          if (m?.role !== "assistant") continue;
+          c.turns++;
+          const calls: Record<string, unknown> = {};
+          for (const p of Array.isArray(m.content) ? m.content : []) if (p?.type === "toolCall") { c.tools++; if (typeof p.id === "string") { const arg = argLine(p.arguments); calls[p.id] = arg ? { command: arg } : {}; } }
+          c.calls = calls; // the newest answer's calls (the round that runs): their argument line only, masked and cut
+        }
+      }
+      seen += items.length;
+      left = !!page?.next && items.length > 0;
+      if (!left) break;
+      cursor = page.next;
+    }
+    // the first read stopped with entries left: the counts are a floor ("500+"); later reads go on from there
+    if (fresh && left) c.more = true;
+  }
+  keep.delete(id);
+  keep.set(id, c);
+  while (keep.size > PROGRESS_KEEP) keep.delete(keep.keys().next().value!);
+  return c;
+}
 
 /** The arguments of call `callId` among `entries` (a conversation's newest, any order: the round's assistant entry). */
 export function callArgsIn(entries: readonly any[] | undefined, callId: string): unknown {

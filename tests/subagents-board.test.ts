@@ -11,6 +11,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { InboxDoc, LiveDoc } from "@earendil-works/pi-durable";
 import { argLine, BOARD_FINISHED, boardNow, dismissFailure, registerSubagentBoardRoutes, subagentsBoard } from "../src/features/subagents-board.ts";
+import { PROGRESS_SCAN, runProgress } from "../src/live-now.ts";
 import { SubagentsDoc } from "../src/subagents.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 
@@ -190,6 +191,64 @@ describe("the board over several parents (in-process agent)", () => {
     expect(kid("fine").model).toEqual({ provider: "pin-p", modelId: "pin-m", thinking: "medium" });
     await fine.commit(async (tx: any) => { delete (await tx.doc(A.SessionMeta, fine.id)).ownModel; }, A.context);
   });
+
+  // (Stage 5.2b, D273) how far a run has come: counted from the entries since run.first, later reads only the new ones
+  test("(5.2b) runProgress: turns and tools since the run's first entry, its start; counted on, again from a new first; 500+; the board's working child carries it", async () => {
+    const w = await agent.harness.conversation(Number(ids.worker), A.context);
+    const answer = (calls: number, at: number, tag: string) => ({ kind: "pi.assistant", model: [{ role: "assistant", timestamp: at, content: [{ type: "text", text: "x" }, ...Array.from({ length: calls }, (_, i) => ({ type: "toolCall", id: `${tag}-${i}`, name: "bash", arguments: { command: `echo ${SECRET} ${tag}-${i}` } }))] }] });
+    let first = 0;
+    await w.commit(async (tx: any) => {
+      // (an entry before the run: not counted)
+      await tx.appendEntry(w.id, answer(4, 100, "old"));
+      first = Number((await tx.appendEntry(w.id, { kind: "pi.user", model: [{ role: "user", content: "go", timestamp: 7000 }] })).id);
+      await tx.appendEntry(w.id, answer(2, 7100, "a"));
+      await tx.appendEntry(w.id, { kind: "pi.tool-result", model: [{ role: "toolResult", toolCallId: "a-0", isError: false, content: [], timestamp: 7150 }] });
+      await tx.appendEntry(w.id, answer(2, 7200, "b"));
+      await tx.appendEntry(w.id, answer(1, 7300, "c"));
+      const l = await tx.doc(LiveDoc, w.id); l.run = { taskId: 79, inputs: [], turns: 3, first }; l.tools = [{ callId: "c-0", name: "bash", status: "running" }];
+    }, A.context);
+    const live = async () => agent.harness.snapshot(LiveDoc, w.id, A.context);
+    try {
+      expect(await runProgress(agent.harness, ids.worker, await live())).toEqual({ turns: 3, tools: 5, since: 7000, now: { tool: "bash", arg: "echo [REDACTED] c-0" } });
+      // one more answer: counted on (the earlier ones not again, whoever reads at the same time)
+      await w.commit(async (tx: any) => { await tx.appendEntry(w.id, answer(1, 7400, "d")); }, A.context);
+      const both = await Promise.all([runProgress(agent.harness, ids.worker, await live()), runProgress(agent.harness, ids.worker, await live())]);
+      expect(both.map((p) => [p!.turns, p!.tools])).toEqual([[4, 6], [4, 6]]);
+      // a steer (a new askedAt) keeps the start: the board's progress.since is the run's
+      const p1 = await agent.harness.conversation(Number(ids.p1), A.context);
+      await p1.commit(async (tx: any) => { (await tx.doc(SubagentsDoc, p1.id)).agents.worker.askedAt = 9000; }, A.context);
+      const kid = session(await board(), "p1").agents.find((a: any) => a.name === "worker");
+      expect([kid.askedAt, kid.progress]).toEqual([9000, { turns: 4, tools: 6, since: 7000 }]);
+      expect(JSON.stringify(kid)).not.toContain("ghp_");
+      // a new run (another first): counted again from it
+      let second = 0;
+      await w.commit(async (tx: any) => {
+        second = Number((await tx.appendEntry(w.id, { kind: "pi.user", model: [{ role: "user", content: "again", timestamp: 8000 }] })).id);
+        await tx.appendEntry(w.id, answer(3, 8100, "e"));
+        const l = await tx.doc(LiveDoc, w.id); l.run = { taskId: 80, inputs: [], turns: 1, first: second }; delete l.tools;
+      }, A.context);
+      expect(await runProgress(agent.harness, ids.worker, await live())).toEqual({ turns: 1, tools: 3, since: 8000, now: { thinking: true } });
+      // a run pi-durable did not record a first for: its turns, no tools
+      expect(await runProgress(agent.harness, ids.worker, { run: { taskId: 1, inputs: [], turns: 2 } })).toEqual({ turns: 2, tools: 0, now: { thinking: true } });
+      expect(await runProgress(agent.harness, ids.worker, {})).toBeUndefined();
+    } finally {
+      await w.commit(async (tx: any) => { const l = await tx.doc(LiveDoc, w.id); delete l.run; delete l.tools; }, A.context);
+      await p1Restore();
+    }
+    // a long run: the first read stops at PROGRESS_SCAN entries (a floor: more), the next one goes on from there
+    const long: any = await A.createSession(agent, dir);
+    let start = 0;
+    await long.commit(async (tx: any) => {
+      start = Number((await tx.appendEntry(long.id, { kind: "pi.user", model: [{ role: "user", content: "long", timestamp: 1 }] })).id);
+      for (let i = 0; i < PROGRESS_SCAN + 10; i++) await tx.appendEntry(long.id, answer(1, 2 + i, `l${i}`));
+    }, A.context);
+    const lp = { run: { taskId: 2, inputs: [], turns: 1, first: start } };
+    const a = await runProgress(agent.harness, String(long.id), lp);
+    expect([a!.turns, a!.tools, a!.more]).toEqual([PROGRESS_SCAN - 1, PROGRESS_SCAN - 1, true]);
+    const b = await runProgress(agent.harness, String(long.id), lp);
+    expect([b!.turns, b!.more]).toEqual([PROGRESS_SCAN + 10, true]);
+  });
+  const p1Restore = async () => { const p1 = await agent.harness.conversation(Number(ids.p1), A.context); await p1.commit(async (tx: any) => { (await tx.doc(SubagentsDoc, p1.id)).agents.worker.askedAt = 1000; }, A.context); };
 
   test("the routes: the scan finds the parents; a session that starts working after it is looked at; dismiss refusals", async () => {
     const routes = new Map<string, (c: any) => Promise<Response>>();
