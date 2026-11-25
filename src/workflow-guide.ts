@@ -1,0 +1,23 @@
+/**
+ * The workflow guide (Stage 5.2j, D277): how to use the `subagent` tool's workflow action, loaded only when the agent
+ * wants it (op "guide" returns it as the tool's result), so ordinary sessions do not carry it in every request. The
+ * prompt has one pointer in SUBAGENT_GUIDE's actions; a session that never read this version of the guide gets its
+ * first start or amend refused once (guide_first, src/workflows.ts). A constant, not a file: the same words in a
+ * sandboxed, a host-mode and an SSH remote project, and in every code mode.
+ *
+ * Ideas from oh-my-openagent's mass-ulw skill and its planning reference (packages/omo-senpi/skills/mass-ulw: small by
+ * default, a chain per item, the node brief's five parts, a report is a claim; their text is under the Sustainable Use
+ * License and is not copied).
+ */
+/** Bumped when the guide changes in a way a session that read an older one should read again. */
+export const WORKFLOW_GUIDE_VERSION = 1;
+
+export const WORKFLOW_GUIDE = `Workflow guide (version ${WORKFLOW_GUIDE_VERSION})
+A workflow runs up to 32 parts (nodes) of one job as subagents; a node starts once every node it depends on completed. Use one when parts must wait on others. Two or three parts with no order between them are not a workflow: spawn them as subagents.
+Plan small. Look first (the files, the diff, how many items) and then make the nodes. A node is one deliverable done end to end, its change and its check. For many items, chain each item (a-1 -> b-1, a-2 -> b-2) rather than one wide wave waiting on another. Before you start, tell the user the nodes, the files each writes, and how the work is checked.
+Definition: subagent {action: "workflow", workflow: {op: "start", name, nodes: [{id, brief, dependsOn?, writes?, toolset?, model?, thinking?}]}}. id: lower-case letters, digits and "-", up to 30. dependsOn orders nodes and hands nothing over by itself. writes: the paths or globs (* ? **, from your folder) the node may change; nodes whose writes overlap run one after the other; a node that writes needs writes, and its write and edit calls outside them are refused. toolset read-only: a node that changes nothing, without writes. model and thinking as for spawn. The whole definition is checked at once; fix every problem it lists and send it again. In plan mode every node must be read-only.
+Results: each node's final answer is saved as .piayn/workflows/<run>/<node>.md in your folder; the nodes after it are told to read the files of those they depend on (a missing one fails the node). So a node's final answer is its deliverable: what it did, what it found, the paths.
+A node does not see this conversation or the other nodes' talk. Write each brief in the user's language with five parts: TASK: what to do. DELIVERABLE: what its final answer must hold. SCOPE: the files and limits. VERIFY: how it checks its work. STOP WHEN: when it is done or must give up. A brief should let anyone tell pass from fail without asking you.
+After start, do not poll: one message comes when the run ends or pauses. A failed node blocks only the nodes after it; the rest go on. op status {run?} shows where it is.
+Operations, each {op, run, ...}: retry {nodeIds?}: failed, stopped, cancelled or skipped nodes again, each in a new session (none named: every failed, stopped or cancelled one). send {node, message}: more for a node at work (at its next pause), or a finished node again in its own session with the message as its work. amend {nodes, name?}: the whole new definition; only changed or new nodes and those after them run again; a node at work cannot change. cancel {nodeIds?}: those nodes or the whole run; say why, and do not cancel only because it takes time.
+A report is a claim: read each result, and do the final check yourself before you call the work done. The user can open any node, retry and cancel in the chat.`;

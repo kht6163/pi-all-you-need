@@ -46,8 +46,15 @@ const newSession = async () => {
 };
 const send = async (id: string, text: string) => { const r = await c.post(`/api/sessions/${id}/messages`, { text }); expect([r.status, r.j.code]).toEqual([202, undefined]); };
 const toolMsg = (args: unknown) => `STUB_TOOL:subagent ${JSON.stringify(args)}`;
-/** Runs one subagent tool call in `parent` and returns its card once done. */
-async function call(parent: string, args: unknown) {
+/** Sessions that read the workflow guide (Stage 5.2j: a start or amend before it is refused once, guide_first). */
+const guided = new Set<string>();
+/** Runs one subagent tool call in `parent` and returns its card once done (a start or amend reads the guide first). */
+async function call(parent: string, args: any) {
+  if ((args?.workflow?.op === "start" || args?.workflow?.op === "amend") && !guided.has(parent)) { guided.add(parent); await raw(parent, wf("guide")); }
+  return raw(parent, args);
+}
+/** One subagent tool call as it is. */
+async function raw(parent: string, args: unknown) {
   const before = (await state(parent)).items.filter((x: any) => x.type === "tool").length;
   await send(parent, toolMsg(args));
   return until(parent, (st) => { const t = st.items.filter((x: any) => x.type === "tool"); return !st.busy && t.length > before && t[t.length - 1].status !== "pending" && t[t.length - 1].status !== "running" ? t[t.length - 1] : undefined; });
@@ -142,10 +149,11 @@ describe("over HTTP (stub server)", () => {
     expect(bs.subagentOf).toMatchObject({ sessionId: parent, name: "wf1-b", toolset: "read-only" });
     // status, from the parent
     const s1 = await call(parent, wf("status"));
-    expect(s1.output).toBe('wf1 "first": completed, wave 2/2, 3/3 completed');
+    expect(s1.output).toBe('wf1 "first": completed, wave 2/2, 3/3 completed\nOperations: send, retry, cancel, amend (op guide has their form).');
     const s2 = await call(parent, wf("status", { run: "wf1" }));
     expect(s2.output.split("\n").slice(1)).toEqual([
       `- a: completed (session ${a.id}) -> .piayn/workflows/wf1/a.md`, `- b: completed (session ${b.id}) -> .piayn/workflows/wf1/b.md`, `- c: completed (session ${cc.id}) -> .piayn/workflows/wf1/c.md`,
+      "Operations: retry, send, amend (op guide has their form).",
     ]);
     expect((await call(parent, wf("status", { run: "wf9" }))).output).toStartWith("no_such_workflow");
     // one report only, a while later
@@ -381,6 +389,8 @@ describe("Stage 5.2i: a stalled node is told once per run", () => {
       const c3 = client(s3.base);
       const st3 = async (id: string) => (await c3.get(`/api/sessions/${id}/state`)).j;
       const parent = String((await c3.post("/api/sessions", { projectId: TEST_PROJECT })).j.id);
+      await c3.post(`/api/sessions/${parent}/messages`, { text: toolMsg(wf("guide")) });
+      for (const end = Date.now() + 20_000; ; ) { const g = (await c3.get(`/api/sessions/${parent}/state`)).j; if (!g.busy && g.items.some((x: any) => x.type === "tool" && x.status === "done")) break; if (Date.now() > end) throw new Error("no guide"); await Bun.sleep(25); }
       await c3.post(`/api/sessions/${parent}/messages`, { text: toolMsg(wf("start", { nodes: [{ id: "slow", brief: `STUB_CALLS:${JSON.stringify([["bash", { command: `sleep 6.${TAG}` }]])}`, writes: ["scratch/**"] }] })) });
       const all = (st: any) => (st.items ?? []).filter((x: any) => x.type === "subagent-report").map((r: any) => String(r.text ?? ""));
       let st: any;
@@ -397,6 +407,29 @@ describe("Stage 5.2i: a stalled node is told once per run", () => {
   }, 60_000);
 });
 
+describe("Stage 5.2j: the guide on demand", () => {
+  test("op guide returns the guide; a start before it is refused once (guide_first); a node cannot start a workflow", async () => {
+    const { WORKFLOW_GUIDE } = await import("../src/workflow-guide.ts");
+    const parent = await newSession();
+    const def = { nodes: [{ id: "n", brief: `STUB_TOOL:subagent ${JSON.stringify(wf("guide"))}`, toolset: "read-only" }] };
+    let t = await raw(parent, wf("start", def));
+    expect(t.output).toBe("guide_first: read the workflow guide first (op guide), then send this again.");
+    expect((await raw(parent, wf("status"))).output).toBe("No workflows.");
+    t = await raw(parent, wf("guide"));
+    expect(t.output).toBe(WORKFLOW_GUIDE);
+    t = await raw(parent, wf("start", def));
+    expect(t.output).toStartWith("Started workflow wf1");
+    const st = await until(parent, (s) => !s.busy && wfReports(s).length === 1 && s, 30_000);
+    // the node asked for the guide itself: it has no subagent tool (one level of subagents)
+    expect(wfReports(st)[0]).toContain("- n: tool finished: <harness> [error] Tool subagent is not available");
+    expect((await raw(parent, wf("status"))).output.split("\n")).toEqual(['wf1: completed, wave 1/1, 1/1 completed', "Operations: send, retry, cancel, amend (op guide has their form)."]);
+    // a session refused once is not refused again (its first try cost one round trip)
+    const other = await newSession();
+    expect((await raw(other, wf("start", def))).output).toStartWith("guide_first");
+    expect((await raw(other, wf("start", def))).output).toStartWith("Started workflow wf1");
+  }, 60_000);
+});
+
 describe("a restart while a node works", () => {
   test("the run goes on after the restart: each node once, one report", async () => {
     const h2 = join(tmp, "home-restart");
@@ -406,6 +439,8 @@ describe("a restart while a node works", () => {
       const st2 = async (id: string) => (await c2.get(`/api/sessions/${id}/state`)).j;
       const r = await c2.post("/api/sessions", { projectId: TEST_PROJECT });
       const parent = String(r.j.id);
+      await c2.post(`/api/sessions/${parent}/messages`, { text: toolMsg(wf("guide")) });
+      for (const end = Date.now() + 20_000; ; ) { const g = (await c2.get(`/api/sessions/${parent}/state`)).j; if (!g.busy && g.items.some((x: any) => x.type === "tool" && x.status === "done")) break; if (Date.now() > end) throw new Error("no guide"); await Bun.sleep(25); }
       await c2.post(`/api/sessions/${parent}/messages`, { text: toolMsg(wf("start", { nodes: [{ id: "slow", brief: `STUB_BASH:sleep 2.${TAG}`, writes: ["scratch/**"] }, { id: "next", brief: "after", dependsOn: ["slow"], toolset: "read-only" }] })) });
       let slow: string | undefined;
       for (const end = Date.now() + 20_000; !(slow = kid(await st2(parent), "wf1-slow")?.id); ) { if (Date.now() > end) throw new Error("no node"); await Bun.sleep(25); }

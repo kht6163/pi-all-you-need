@@ -7,6 +7,7 @@ import {
   nodeFingerprint, normalizeGlob, writesOverlap,
 } from "../src/workflow-graph.ts";
 import { blockedWorkflowWrite } from "../src/workflows.ts";
+import { WORKFLOW_GUIDE, WORKFLOW_GUIDE_VERSION } from "../src/workflow-guide.ts";
 
 const levels = ["off", "low", "medium", "high"];
 const ro = (id: string, dependsOn?: string[]) => ({ id, brief: `do ${id}`, toolset: "read-only", ...(dependsOn ? { dependsOn } : {}) });
@@ -139,5 +140,12 @@ describe("Stage 5.2f workflow definitions", () => {
     expect(blockedWorkflowWrite("write", { path: "./notes//a.md" }, meta)).toBeUndefined();
     for (const path of ["other.txt", "/w/proj2/notes/a.md", "/etc/x", "notes/../x", ""]) expect(blockedWorkflowWrite("write", { path }, meta)).toStartWith("This is node out of workflow wf2: it changes only its writes (notes/**)");
     expect([blockedWorkflowWrite("bash", { command: "touch x" }, meta), blockedWorkflowWrite("write", { path: "x" }, {}), blockedWorkflowWrite("write", { path: "x" }, { workflow: { run: "wf1", node: "r" } })]).toEqual([undefined, undefined, undefined]);
+  });
+
+  test("(5.2j) the workflow guide: compact, the brief's five parts, the definition, the operations", () => {
+    expect(WORKFLOW_GUIDE.length).toBeLessThan(3600);
+    expect(WORKFLOW_GUIDE).toStartWith(`Workflow guide (version ${WORKFLOW_GUIDE_VERSION})`);
+    for (const s of ["TASK:", "DELIVERABLE:", "SCOPE:", "VERIFY:", "STOP WHEN:", "up to 32", "dependsOn", "writes", "toolset read-only", ".piayn/workflows/<run>/<node>.md", "do not poll", "In plan mode every node must be read-only", "Two or three parts with no order between them are not a workflow"]) expect([s, WORKFLOW_GUIDE.includes(s)]).toEqual([s, true]);
+    for (const op of ["retry {nodeIds?}", "send {node, message}", "amend {nodes, name?}", "cancel {nodeIds?}", "op status"]) expect([op, WORKFLOW_GUIDE.includes(op)]).toEqual([op, true]);
   });
 });

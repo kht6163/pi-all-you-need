@@ -34,6 +34,7 @@ import { pathsOf } from "./path-flavor.ts";
 import type { ProjectBackend } from "./backend.ts";
 import type { HeldItem } from "./held.ts";
 import type { ChildRecord, PendingReport, SubagentsState } from "./subagents.ts";
+import { WORKFLOW_GUIDE, WORKFLOW_GUIDE_VERSION } from "./workflow-guide.ts";
 import { compileWorkflow, diffFingerprints, downstream, globCovers, graphErrorsText, writesOverlap, type WorkflowDef, type WorkflowNodeInput } from "./workflow-graph.ts";
 
 /** Runs of one session that are not over (running or paused) at once. */
@@ -103,7 +104,8 @@ export type WorkflowRun = {
 /** A node's model, chosen at the start (the spawn's rules: the parent's, or one of the owner's list). */
 export type NodeModel = { provider: string; modelId: string; thinking: string; other?: true };
 export type WorkflowDefs = { runs: Record<string, { gen: number; def: WorkflowDef; fp: Record<string, string>; models: Record<string, NodeModel> }> };
-export type WorkflowsState = { next: number; tick: number; scheduler?: number; runs: Record<string, WorkflowRun> };
+/** guide (Stage 5.2j): the guide version the session read (op guide); guideRefused: the version a start or amend was refused once for. */
+export type WorkflowsState = { next: number; tick: number; scheduler?: number; runs: Record<string, WorkflowRun>; guide?: number; guideRefused?: number };
 
 export const WorkflowDefsDoc = defineDoc<WorkflowDefs>({
   kind: "piayn.workflow-defs",
@@ -719,6 +721,7 @@ export function createWorkflows(deps: WorkflowDeps) {
     }
     return { models, bad };
   };
+  const OPS_LINE = "Operations: send, retry, cancel, amend (op guide has their form).";
   const FIX = "Fix them all and send the whole definition again (op guide's Definition paragraph tells the form).";
   /** Plan mode (D182): a workflow explores only until the plan is approved (src/plan.ts; the scheduler holds writing nodes too). */
   const planBlocks = (meta: any, nodes: readonly WorkflowNodeInput[]) => meta?.plan?.on === true && nodes.some((n) => n.toolset !== "read-only");
@@ -768,14 +771,14 @@ export function createWorkflows(deps: WorkflowDeps) {
     const want = typeof w?.run === "string" ? w.run.trim() : "";
     if (!want) {
       const ids = runOrder(Object.keys(runs));
-      return done(ids.length ? ids.map((id) => runHead(id, runs[id]!)).join("\n") : "No workflows.");
+      return done(ids.length ? [...ids.map((id) => runHead(id, runs[id]!)), OPS_LINE].join("\n") : "No workflows.");
     }
     const run = own(runs, want);
     if (!run) return noRun(want);
     const order = own(defs?.runs, want)?.def.nodes ?? [];
     const now = Date.now();
     const lines = order.map((nd) => (run.nodes[nd.id] ? nodeLine(nd.id, run.nodes[nd.id]!, nd, want, now) : ""));
-    return done([runHead(want, run), ...lines.filter(Boolean)].join("\n"));
+    return done([runHead(want, run), ...lines.filter(Boolean), ...(runActive(run) ? [OPS_LINE] : ["Operations: retry, send, amend (op guide has their form)."])].join("\n"));
   };
 
   /**
@@ -970,14 +973,31 @@ export function createWorkflows(deps: WorkflowDeps) {
     const io = toolIo(api, context);
     const rid = typeof w?.run === "string" ? w.run.trim() : "";
     let r: OpResult & { run?: string };
-    if (op === "start") r = await start(w, io, await api.agent(context), meta);
+    if (op === "guide") {
+      // (Stage 5.2j, D277) the guide, as the tool's result; the session has read this version
+      await io.commit(async (tx: any) => { const doc: WorkflowsState = await tx.doc(WorkflowDoc, io.parentId); if (doc.guide !== WORKFLOW_GUIDE_VERSION) doc.guide = WORKFLOW_GUIDE_VERSION; });
+      return reply(WORKFLOW_GUIDE, false, { action: "workflow", workflow: { op: "guide", version: WORKFLOW_GUIDE_VERSION } });
+    }
+    if ((op === "start" || op === "amend") && await guideFirst(io)) r = refused("guide_first", 409, "guide_first: read the workflow guide first (op guide), then send this again.");
+    else if (op === "start") r = await start(w, io, await api.agent(context), meta);
     else if (op === "status") r = await status(w, io);
     else if (op === "retry") r = await retry(io, rid, w?.nodeIds ?? w?.nodes);
     else if (op === "cancel") r = await cancel(io, rid, w?.nodeIds ?? w?.nodes);
     else if (op === "send") r = await send(io, rid, w?.node, w?.message, `workflow:${String(api.conversationId)}:${rid}:${String(w?.node ?? "")}:steer:${String(api.taskId)}`, context);
     else if (op === "amend") r = await amend(w, io, await api.agent(context), meta);
-    else return reply(`Unknown workflow op ${String(op).slice(0, 20) || "(none)"}: start, status, send, retry, cancel or amend.`, true);
+    else return reply(`Unknown workflow op ${String(op).slice(0, 20) || "(none)"}: guide, start, status, send, retry, cancel or amend.`, true);
     return reply(r.text, !r.ok, { action: "workflow", workflow: { op, ...(r.run ?? rid ? { run: r.run ?? rid } : {}), ...(r.ok ? {} : { code: r.code }) } });
+  };
+  /** Whether a start or amend is refused once: the session never read this version of the guide (the refusal is kept). */
+  const guideFirst = async (io: Io): Promise<boolean> => {
+    let refuse = false;
+    await io.commit(async (tx: any) => {
+      const doc: WorkflowsState = await tx.doc(WorkflowDoc, io.parentId);
+      if (doc.guide === WORKFLOW_GUIDE_VERSION || doc.guideRefused === WORKFLOW_GUIDE_VERSION) return;
+      doc.guideRefused = WORKFLOW_GUIDE_VERSION;
+      refuse = true;
+    });
+    return refuse;
   };
   /** A person's retry and cancel (the routes, src/features/workflows.ts): the parent's conversation `conv`. */
   const byPerson = {

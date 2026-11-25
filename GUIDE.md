@@ -1504,7 +1504,9 @@ plan's approval. A node's write and edit calls outside its writes are refused (i
 person's Stop of a node whose brief was still queued holds it there, and the run pauses (one report) until you send or
 drop it. `GET /api/sessions/<id>/workflows/<run>` shows a run, and `POST …/retry` / `…/cancel` `{nodes?}` retry or
 cancel for you; the agent's next report of the run says so. Deleting the session deletes its nodes' sessions, earlier
-attempts too; the files stay. Workflows of different sessions do not check each other's writes.
+attempts too; the files stay. Workflows of different sessions do not check each other's writes. The agent reads how to
+write a workflow only when it uses one (the action's op `guide`, about 2,800 characters), so ordinary requests do not
+carry it; a session's first start before it read the guide is refused once (`guide_first`).
 
 ### PiP
 
