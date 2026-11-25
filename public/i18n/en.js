@@ -3664,6 +3664,56 @@
     "err.webhook_no_session": "That session is gone.",
     "err.bad_webhook_events": "Events are GitHub event names such as push or issues.opened, {max} at most; ping alone is not a filter (it is always answered). A generic webhook takes none.",
 
+    // ---- workflows
+    // a workflow run's card in the parent's chat, its guide call's card (Stage 5.2k, D276; public/app.d/workflows.js)
+    "wf.card": "Workflow {name}",
+    "wf.cardRun": "Workflow {run}",
+    "wf.status.running": "Running", // SHORT
+    "wf.status.paused": "Paused", // SHORT
+    "wf.status.completed": "Completed", // SHORT
+    "wf.status.failed": "Failed", // SHORT
+    "wf.status.cancelled": "Cancelled", // SHORT
+    "wf.state.pending": "pending", // SHORT
+    "wf.state.queued": "queued", // SHORT
+    "wf.state.running": "running", // SHORT
+    "wf.state.held": "held", // SHORT
+    "wf.state.completed": "done", // SHORT
+    "wf.state.failed": "failed", // SHORT
+    "wf.state.stopped": "stopped", // SHORT
+    "wf.state.cancelled": "cancelled", // SHORT
+    "wf.state.skipped": "skipped", // SHORT
+    "wf.wave": "wave {current}/{total}",
+    "wf.done": "{done}/{total} done",
+    "wf.running": "{count} running",
+    "wf.failed": "{count} failed",
+    "wf.needs": "waiting for {ids}",
+    "wf.waiting": "waiting {time}",
+    "wf.afterScope": "after {id} (same files)",
+    "wf.slot": "for a free slot",
+    "wf.plan": "for the plan's approval",
+    "wf.model": "paused: a model failed",
+    "wf.held": "held: stopped by you",
+    "wf.skipped": "skipped: needs {id}",
+    "wf.attemptTitle": "Attempt {n}",
+    "wf.openTitle": "Open node {node}'s session",
+    "wf.retry": "Retry", // SHORT
+    "wf.retryFailed": "Retry failed",
+    "wf.cancel": "Cancel run", // SHORT
+    "wf.more": "+{count} more",
+    "wf.less": "Show fewer",
+    "wf.showAll": "Show all nodes",
+    "wf.cancelTitle": "Cancel workflow {name}?",
+    "wf.cancelBody": "{count, plural, one {# node at work stops} other {# nodes at work stop}}; finished nodes keep their results. The agent gets one report.",
+    "wf.cancelOk": "Cancel run", // SHORT
+    "wf.keep": "Keep it", // SHORT
+    "wf.retryFailedMsg": "Could not retry: {error}",
+    "wf.cancelFailedMsg": "Could not cancel: {error}",
+    "wf.guideCard": "Read the workflow guide",
+    "err.no_such_workflow": "That workflow is gone",
+    "err.no_such_node": "That node is not in the workflow",
+    "err.node_not_retryable": "That node cannot be retried now",
+    "err.workflow_ended": "The workflow is over",
+    "err.bad_workflow": "The workflow request was not understood",
     // ---- worktrees
     // per-session git worktrees (Stage 2.3b): the project menu's option, the header pill, Remove worktree, notes, errors
     "menu.removeWorktree": "Remove worktree", // SHORT

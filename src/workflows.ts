@@ -53,6 +53,8 @@ const MAX_ERROR = 300;
 export const WORKFLOWS_DIR = ".piayn/workflows";
 /** A workflow node's child name: wf<k>-<node id>. A spawn may not take such a name. */
 export const WORKFLOW_CHILD_NAME = /^wf\d+-/;
+/** A run's card in the parent's transcript (display-only: the tool's result tells the model; Stage 5.2k). */
+export const WORKFLOW_ENTRY_KIND = "piayn.workflow";
 /** What a run's report starts with. */
 export const WORKFLOW_REPORT_PREFIX = "[workflow ";
 
@@ -750,6 +752,8 @@ export function createWorkflows(deps: WorkflowDeps) {
       const nodes: Record<string, WorkflowNode> = {};
       for (const n of g.nodes) nodes[n.id] = { state: "pending", wave: g.waves[n.id]!, attempt: 1, queuedAt: now };
       doc.runs[id] = { ...(g.name ? { name: g.name } : {}), gen: 1, round: 1, status: "running", createdAt: now, waves: g.depth, nodes };
+      // (Stage 5.2k) its card: the browser fills it from the state's workflows
+      await tx.appendEntry(io.parentId, { kind: WORKFLOW_ENTRY_KIND, data: { run: id, ...(g.name ? { name: maskExec(g.name) } : {}), nodes: g.nodes.length, at: now } });
       // the oldest ended runs beyond the kept ones go (their files stay)
       const ended = runOrder(Object.keys(doc.runs)).filter((x) => !runActive(doc.runs[x]!));
       for (const x of ended.slice(0, Math.max(0, ended.length - MAX_ENDED_WORKFLOWS))) { delete doc.runs[x]; delete defs.runs[x]; }
@@ -1063,4 +1067,11 @@ export function blockedWorkflowWrite(name: string, args: any, meta: any): string
   const ok = norm !== undefined && wf.writes.some((g: unknown) => typeof g === "string" && globCovers(g, norm));
   if (ok) return undefined;
   return `This is node ${wf.node} of workflow ${wf.run}: it changes only its writes (${wf.writes.join(", ")}), from its folder. ${String(raw).slice(0, 200) || "That path"} is not one of them; leave it as it is and say in your answer what else should change.`;
+}
+
+/** What a workflow action's card shows (Stage 5.2k; the tool card's item.workflow, public/app.d/workflows.js): its op, run, refusal code. */
+export function workflowCall(details: any): { op: string; run?: string; code?: string } | undefined {
+  const w = details?.action === "workflow" ? details.workflow : undefined;
+  if (!w || typeof w.op !== "string" || !["guide", "start", "status", "send", "retry", "cancel", "amend"].includes(w.op)) return undefined;
+  return { op: w.op, ...(typeof w.run === "string" && /^wf\d{1,9}$/.test(w.run) ? { run: w.run } : {}), ...(typeof w.code === "string" && /^[a-z_]{1,40}$/.test(w.code) ? { code: w.code } : {}) };
 }

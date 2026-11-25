@@ -1,0 +1,32 @@
+/* workflows (Stage 5.2k, public/app.d/workflows.js): a run's card in the parent's chat (the subagent card's looks), its
+   node rows (a working one's line keeps its time: the rest ellipsizes), and the guide call's tool card */
+.wf-card{ max-width:100%; display:flex; flex-direction:column; gap:4px; padding:var(--s-2) var(--s-3); border:1px solid var(--border); border-radius:var(--r-md); background:var(--surface); font-size:13px; min-width:0; }
+.wf-head{ display:flex; align-items:center; flex-wrap:wrap; gap:var(--s-2); min-width:0; }
+.wf-head > .i{ width:15px; height:15px; flex:none; color:var(--accent); }
+.wf-card[data-status=running] .wf-head > .i{ animation:spin 2s linear infinite; }
+.wf-title{ font-weight:600; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.wf-badge{ color:var(--fg-muted); background:var(--surface-2); }
+.wf-badge[data-status=running]{ color:var(--accent); }
+.wf-badge[data-status=failed]{ color:var(--danger); background:var(--danger-soft); }
+.wf-badge[data-status=paused], .wf-badge[data-status=cancelled]{ color:var(--warning); }
+.wf-sum{ color:var(--fg-muted); font-variant-numeric:tabular-nums; min-width:0; }
+.wf-nodes{ margin:0; padding:0; display:flex; flex-direction:column; gap:2px; }
+.wf-node{ list-style:none; display:flex; align-items:center; gap:var(--s-2); min-width:0; }
+.wf-sym{ width:1.2em; flex:none; text-align:center; color:var(--fg-muted); }
+.wf-node[data-state=running] .wf-sym{ color:var(--accent); }
+.wf-node[data-state=completed] .wf-sym{ color:var(--success, var(--accent)); }
+.wf-node[data-state=failed] .wf-sym, .wf-node[data-state=stopped] .wf-sym{ color:var(--danger); }
+.wf-node[data-state=held] .wf-sym, .wf-node[data-state=cancelled] .wf-sym{ color:var(--warning); }
+.wf-id{ font-family:var(--font-mono); flex:none; max-width:16ch; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.wf-line{ display:flex; gap:var(--s-2); min-width:0; flex:1 1 auto; color:var(--fg-muted); }
+.wf-line > span{ white-space:nowrap; }
+.wf-line-now, .wf-line-why{ min-width:0; overflow:hidden; text-overflow:ellipsis; }
+.wf-node[data-state=failed] .wf-line-why, .wf-node[data-state=stopped] .wf-line-why{ color:var(--danger); }
+.wf-line-elapsed, .wf-line-took{ flex:none; font-variant-numeric:tabular-nums; }
+.wf-attempt{ flex:none; }
+.wf-open{ flex:none; color:var(--accent); text-decoration:underline; text-underline-offset:2px; padding:2px 4px; border-radius:var(--r-sm); }
+.wf-open:hover, .wf-open:focus-visible{ color:var(--fg); background:var(--surface-2); }
+.wf-retry{ flex:none; }
+.wf-foot{ display:flex; flex-wrap:wrap; gap:var(--s-2); }
+.wf-sr{ position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); clip-path:inset(50%); white-space:nowrap; }
+@media (max-width: 599px){ .wf-card{ padding:var(--s-2); } .wf-line-now{ display:none; } }

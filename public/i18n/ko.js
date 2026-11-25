@@ -3685,6 +3685,56 @@
     "err.webhook_no_session": "그 세션은 이제 없어요.",
     "err.bad_webhook_events": "이벤트는 push나 issues.opened 같은 GitHub 이벤트 이름이에요. {max}개까지 쓸 수 있고, ping만으로는 필터가 되지 않아요(늘 답해요). 일반 웹훅에는 쓸 수 없어요.",
 
+    // ---- workflows
+    // a workflow run's card in the parent's chat, its guide call's card (Stage 5.2k, D276; public/app.d/workflows.js)
+    "wf.card": "워크플로 {name}",
+    "wf.cardRun": "워크플로 {run}",
+    "wf.status.running": "실행 중", // SHORT
+    "wf.status.paused": "멈춤", // SHORT
+    "wf.status.completed": "완료", // SHORT
+    "wf.status.failed": "실패", // SHORT
+    "wf.status.cancelled": "취소됨", // SHORT
+    "wf.state.pending": "대기", // SHORT
+    "wf.state.queued": "순서 대기", // SHORT
+    "wf.state.running": "작업 중", // SHORT
+    "wf.state.held": "보류", // SHORT
+    "wf.state.completed": "완료", // SHORT
+    "wf.state.failed": "실패", // SHORT
+    "wf.state.stopped": "중지", // SHORT
+    "wf.state.cancelled": "취소", // SHORT
+    "wf.state.skipped": "건너뜀", // SHORT
+    "wf.wave": "단계 {current}/{total}",
+    "wf.done": "{done}/{total} 완료",
+    "wf.running": "{count}개 작업 중",
+    "wf.failed": "{count}개 실패",
+    "wf.needs": "{ids} 기다리는 중",
+    "wf.waiting": "{time} 기다림",
+    "wf.afterScope": "{id} 다음 (같은 파일)",
+    "wf.slot": "빈 자리 기다림",
+    "wf.plan": "계획 승인 기다림",
+    "wf.model": "멈춤: 모델 실패",
+    "wf.held": "보류: 내가 중지함",
+    "wf.skipped": "건너뜀: {id} 필요",
+    "wf.attemptTitle": "{n}번째 시도",
+    "wf.openTitle": "노드 {node}의 세션 열기",
+    "wf.retry": "다시", // SHORT
+    "wf.retryFailed": "실패한 것 다시",
+    "wf.cancel": "실행 취소", // SHORT
+    "wf.more": "+{count}개 더",
+    "wf.less": "덜 보기",
+    "wf.showAll": "모든 노드 보기",
+    "wf.cancelTitle": "워크플로 {name}을(를) 취소할까요?",
+    "wf.cancelBody": "작업 중인 노드 {count}개가 멈춥니다. 끝난 노드의 결과는 남습니다. 에이전트는 보고를 한 번 받습니다.",
+    "wf.cancelOk": "실행 취소", // SHORT
+    "wf.keep": "그대로 두기", // SHORT
+    "wf.retryFailedMsg": "다시 하지 못했습니다: {error}",
+    "wf.cancelFailedMsg": "취소하지 못했습니다: {error}",
+    "wf.guideCard": "워크플로 사용법 읽음",
+    "err.no_such_workflow": "그 워크플로가 없습니다",
+    "err.no_such_node": "그 노드는 워크플로에 없습니다",
+    "err.node_not_retryable": "그 노드는 지금 다시 할 수 없습니다",
+    "err.workflow_ended": "워크플로가 끝났습니다",
+    "err.bad_workflow": "워크플로 요청을 이해하지 못했습니다",
     // ---- worktrees
     // per-session git worktrees (Stage 2.3b): the project menu's option, the header pill, Remove worktree, notes, errors
     "menu.removeWorktree": "워크트리 제거", // SHORT

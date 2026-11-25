@@ -1506,7 +1506,12 @@ drop it. `GET /api/sessions/<id>/workflows/<run>` shows a run, and `POST …/ret
 cancel for you; the agent's next report of the run says so. Deleting the session deletes its nodes' sessions, earlier
 attempts too; the files stay. Workflows of different sessions do not check each other's writes. The agent reads how to
 write a workflow only when it uses one (the action's op `guide`, about 2,800 characters), so ordinary requests do not
-carry it; a session's first start before it read the guide is refused once (`guide_first`).
+carry it; a session's first start before it read the guide is refused once (`guide_first`). In the chat a run is one
+card: "Workflow <name>", its status, "wave 2/4 · 3/8 done, 2 running, 1 failed", and its nodes (those at work first,
+each with a working subagent's progress line; at most 12 rows besides those at work, "+N more" for the rest), what a
+waiting node waits for ("waiting for a", "after a (same files)", "for a free slot"), why one failed, `x2` from a second
+attempt, Open (its session) and Retry; under it Retry failed and Cancel run (asked first). An ended run's card keeps
+its failed rows ("Show all nodes"). The guide call's card reads "Read the workflow guide".
 
 ### PiP
 

@@ -3662,6 +3662,56 @@
     "err.webhook_no_session": "该会话已不存在。",
     "err.bad_webhook_events": "事件是 GitHub 事件名,如 push 或 issues.opened,最多 {max} 个;只写 ping 不构成筛选(ping 总会被应答)。通用 Webhook 不能设置事件。",
 
+    // ---- workflows
+    // a workflow run's card in the parent's chat, its guide call's card (Stage 5.2k, D276; public/app.d/workflows.js)
+    "wf.card": "工作流 {name}",
+    "wf.cardRun": "工作流 {run}",
+    "wf.status.running": "运行中", // SHORT
+    "wf.status.paused": "已暂停", // SHORT
+    "wf.status.completed": "已完成", // SHORT
+    "wf.status.failed": "失败", // SHORT
+    "wf.status.cancelled": "已取消", // SHORT
+    "wf.state.pending": "等待中", // SHORT
+    "wf.state.queued": "排队", // SHORT
+    "wf.state.running": "工作中", // SHORT
+    "wf.state.held": "已搁置", // SHORT
+    "wf.state.completed": "完成", // SHORT
+    "wf.state.failed": "失败", // SHORT
+    "wf.state.stopped": "已停止", // SHORT
+    "wf.state.cancelled": "已取消", // SHORT
+    "wf.state.skipped": "已跳过", // SHORT
+    "wf.wave": "阶段 {current}/{total}",
+    "wf.done": "{done}/{total} 完成",
+    "wf.running": "{count} 个工作中",
+    "wf.failed": "{count} 个失败",
+    "wf.needs": "等待 {ids}",
+    "wf.waiting": "已等待 {time}",
+    "wf.afterScope": "在 {id} 之后（相同文件）",
+    "wf.slot": "等待空位",
+    "wf.plan": "等待计划批准",
+    "wf.model": "已暂停：模型失败",
+    "wf.held": "已搁置：你停止了它",
+    "wf.skipped": "已跳过：需要 {id}",
+    "wf.attemptTitle": "第 {n} 次尝试",
+    "wf.openTitle": "打开节点 {node} 的会话",
+    "wf.retry": "重试", // SHORT
+    "wf.retryFailed": "重试失败的",
+    "wf.cancel": "取消运行", // SHORT
+    "wf.more": "+{count} 个",
+    "wf.less": "收起",
+    "wf.showAll": "显示全部节点",
+    "wf.cancelTitle": "取消工作流 {name}？",
+    "wf.cancelBody": "{count} 个工作中的节点会停止；已完成的节点保留结果。代理会收到一份报告。",
+    "wf.cancelOk": "取消运行", // SHORT
+    "wf.keep": "保留", // SHORT
+    "wf.retryFailedMsg": "无法重试：{error}",
+    "wf.cancelFailedMsg": "无法取消：{error}",
+    "wf.guideCard": "已读工作流指南",
+    "err.no_such_workflow": "该工作流不存在",
+    "err.no_such_node": "该节点不在工作流中",
+    "err.node_not_retryable": "该节点现在无法重试",
+    "err.workflow_ended": "工作流已结束",
+    "err.bad_workflow": "无法理解工作流请求",
     // ---- worktrees
     // per-session git worktrees (Stage 2.3b): the project menu's option, the header pill, Remove worktree, notes, errors
     "menu.removeWorktree": "移除工作树", // SHORT

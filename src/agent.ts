@@ -47,7 +47,7 @@ import { nextRepeat } from "./when.ts"; // a resumed repeat's next run (Stage 5.
 import { editTime, handOff, noSuchSchedule, ownItem, ScheduleStale, type ScheduleEdit } from "./schedules.ts"; // edit, pause (Stage 5.0l)
 import { createPip, isPipRelay, PIP_EXTENSION, PIP_RELAY_NOTE, PIP_REPORT_KIND, PIP_REPORT_STATUSES, VIA_PREFIX, type Pip, type PipDeps } from "./pip.ts";
 import { defsSection } from "./agent-defs.ts";
-import { blockedWorkflowWrite } from "./workflows.ts";
+import { blockedWorkflowWrite, WORKFLOW_ENTRY_KIND, workflowCall } from "./workflows.ts";
 import { createSubagents, REPORT_ENTRY_KIND, SUBAGENT_ENTRY_KIND, SUBAGENT_MESSAGE_KIND, SUBAGENT_TOOL, SubagentsDoc, SUBAGENTS_EXTENSION, type ChildRecord, type ReportStatus, type StallNews } from "./subagents.ts";
 import { hiddenLink, linkInstructions, linkKind, withoutLinkInstructions, type SessionLink } from "./links.ts";
 import { isLimitResend, type LimitGate } from "./limit-gate.ts"; // waiting out provider limits (Stage 3.9u, D179; 3.9y: no note for a waited request handed to the retry)
@@ -2891,6 +2891,15 @@ entryViews.register(REPORT_ENTRY_KIND, {
     items.push({ type: "subagent-report", reports, text: textOf(message?.content), ...src });
   },
 });
+// a workflow run's card (Stage 5.2k, D276, src/workflows.ts; item "workflow": its run id and name; its nodes come with
+// the state's `workflows`), display-only
+entryViews.register(WORKFLOW_ENTRY_KIND, {
+  view: (entry, { items }) => {
+    const d = entry.data;
+    if (!d || typeof d.run !== "string" || !/^wf\d{1,9}$/.test(d.run)) return;
+    items.push({ type: "workflow", run: d.run, ...(typeof d.name === "string" && d.name ? { name: maskAll(d.name).slice(0, 80) } : {}), ...(Number.isSafeInteger(d.nodes) && d.nodes > 0 ? { nodes: d.nodes } : {}), ...stamp(entry, d) });
+  },
+});
 // the parent agent's message in a subagent (Stage 4.7n, D226; after pi-pocket (MIT) 10303069): the parent's card (item
 // "subagent-message": its session, the message as sent), not a user bubble as if the person had typed it
 entryViews.register(SUBAGENT_MESSAGE_KIND, {
@@ -4029,7 +4038,9 @@ entryViews.register("pi.tool-result", {
     const ask = tool?.name === ASK_TOOL && !message.isError ? askCall(message.details) : undefined;
     // progress (Stage 5.2e): the list a call left ({done, total, blocked?, now?, nowBlocked?} | {cleared}; its card: public/app.d/progress.js)
     const prg = tool?.name === PROGRESS_TOOL && !message.isError ? progressCall(message.details) : undefined;
-    if (tool) Object.assign(tool, { status, output }, diff, ids, mem ? { memory: mem } : {}, prc ? { prComment: prc } : {}, arc ? { archify: arc } : {}, dsg ? { design: dsg } : {}, ask ? { ask } : {}, prg ? { progress: prg } : {}, mcpCardOf(tool.name, message.details), tool.name === CODEMODE_TOOL_NAME ? { __details: message.details ?? null } : {});
+    // workflow (Stage 5.2k): the subagent tool's workflow action ({op, run?, code?}; its card: public/app.d/workflows.js)
+    const wfc = tool?.name === SUBAGENT_TOOL ? workflowCall(message.details) : undefined;
+    if (tool) Object.assign(tool, { status, output }, diff, ids, mem ? { memory: mem } : {}, prc ? { prComment: prc } : {}, arc ? { archify: arc } : {}, dsg ? { design: dsg } : {}, ask ? { ask } : {}, prg ? { progress: prg } : {}, wfc ? { workflow: wfc } : {}, mcpCardOf(tool.name, message.details), tool.name === CODEMODE_TOOL_NAME ? { __details: message.details ?? null } : {});
   },
 });
 // the summary the model now sees in place of the older messages: shown folded under the note

@@ -3661,6 +3661,56 @@
     "err.webhook_no_session": "そのセッションはもうありません。",
     "err.bad_webhook_events": "イベントは push や issues.opened のような GitHub のイベント名で、{max} 個までです。ping だけではフィルターになりません(常に応答します)。汎用 Webhook には指定できません。",
 
+    // ---- workflows
+    // a workflow run's card in the parent's chat, its guide call's card (Stage 5.2k, D276; public/app.d/workflows.js)
+    "wf.card": "ワークフロー {name}",
+    "wf.cardRun": "ワークフロー {run}",
+    "wf.status.running": "実行中", // SHORT
+    "wf.status.paused": "一時停止", // SHORT
+    "wf.status.completed": "完了", // SHORT
+    "wf.status.failed": "失敗", // SHORT
+    "wf.status.cancelled": "キャンセル済み", // SHORT
+    "wf.state.pending": "待機", // SHORT
+    "wf.state.queued": "順番待ち", // SHORT
+    "wf.state.running": "作業中", // SHORT
+    "wf.state.held": "保留", // SHORT
+    "wf.state.completed": "完了", // SHORT
+    "wf.state.failed": "失敗", // SHORT
+    "wf.state.stopped": "停止", // SHORT
+    "wf.state.cancelled": "キャンセル", // SHORT
+    "wf.state.skipped": "スキップ", // SHORT
+    "wf.wave": "段階 {current}/{total}",
+    "wf.done": "{done}/{total} 完了",
+    "wf.running": "{count} 件作業中",
+    "wf.failed": "{count} 件失敗",
+    "wf.needs": "{ids} を待っています",
+    "wf.waiting": "{time} 待機",
+    "wf.afterScope": "{id} の後 (同じファイル)",
+    "wf.slot": "空きを待っています",
+    "wf.plan": "計画の承認を待っています",
+    "wf.model": "一時停止: モデルが失敗",
+    "wf.held": "保留: あなたが停止",
+    "wf.skipped": "スキップ: {id} が必要",
+    "wf.attemptTitle": "{n} 回目",
+    "wf.openTitle": "ノード {node} のセッションを開く",
+    "wf.retry": "再試行", // SHORT
+    "wf.retryFailed": "失敗分を再試行",
+    "wf.cancel": "実行をキャンセル", // SHORT
+    "wf.more": "+{count} 件",
+    "wf.less": "少なく表示",
+    "wf.showAll": "すべてのノードを表示",
+    "wf.cancelTitle": "ワークフロー {name} をキャンセルしますか？",
+    "wf.cancelBody": "作業中のノード {count} 件が止まります。終わったノードの結果は残ります。エージェントは報告を 1 回受け取ります。",
+    "wf.cancelOk": "実行をキャンセル", // SHORT
+    "wf.keep": "そのままにする", // SHORT
+    "wf.retryFailedMsg": "再試行できませんでした: {error}",
+    "wf.cancelFailedMsg": "キャンセルできませんでした: {error}",
+    "wf.guideCard": "ワークフローのガイドを読みました",
+    "err.no_such_workflow": "そのワークフローはありません",
+    "err.no_such_node": "そのノードはワークフローにありません",
+    "err.node_not_retryable": "そのノードは今は再試行できません",
+    "err.workflow_ended": "ワークフローは終わっています",
+    "err.bad_workflow": "ワークフローの要求が理解できませんでした",
     // ---- worktrees
     // per-session git worktrees (Stage 2.3b): the project menu's option, the header pill, Remove worktree, notes, errors
     "menu.removeWorktree": "ワークツリーを削除", // SHORT
