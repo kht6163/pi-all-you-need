@@ -1,0 +1,128 @@
+// Workflow definitions (Stage 5.2f, D276; src/workflow-graph.ts): the check reports every problem at once, a cycle as a
+// deterministic path, waves, fingerprints, the amend scope, and exact glob overlap. Pure functions: no server.
+// Run: bun test tests/unit-workflow.test.ts
+import { describe, expect, test } from "bun:test";
+import {
+  amendScope, compileWorkflow, diffFingerprints, downstream, globsOverlap, graphErrorsText, MAX_NODE_BRIEF, MAX_WORKFLOW_NODES,
+  nodeFingerprint, normalizeGlob, writesOverlap,
+} from "../src/workflow-graph.ts";
+
+const levels = ["off", "low", "medium", "high"];
+const ro = (id: string, dependsOn?: string[]) => ({ id, brief: `do ${id}`, toolset: "read-only", ...(dependsOn ? { dependsOn } : {}) });
+const ok = (def: unknown) => {
+  const r = compileWorkflow(def, { levels });
+  if (!r.ok) throw new Error(graphErrorsText(r.errors));
+  return r.graph;
+};
+const codes = (def: unknown) => {
+  const r = compileWorkflow(def, { levels });
+  return r.ok ? [] : r.errors.map((e) => e.code);
+};
+
+describe("Stage 5.2f workflow definitions", () => {
+  test("every problem of a definition at once, with its code", () => {
+    const r = compileWorkflow({
+      nodes: [
+        { id: "Bad_ID", brief: "x", toolset: "read-only" },
+        { id: "a", brief: "x", toolset: "read-only", dependsOn: ["a", "ghost"] },
+        { id: "a", brief: "again", toolset: "read-only" },
+        { id: "b", brief: "x".repeat(MAX_NODE_BRIEF + 1), toolset: "read-only" },
+        { id: "c", brief: "writes nothing named" },
+        { id: "d", brief: "x", toolset: "read-only", writes: ["src/a.ts"] },
+        { id: "e", brief: "x", writes: ["/etc/passwd", "../up", "src/{a,b}.ts", ".piayn/workflows/x.md", "ok/*.ts"] },
+        { id: "f", brief: "x", toolset: "everything" },
+        { id: "g", brief: "x", toolset: "read-only", model: "no-slash" },
+        { id: "h", brief: "x", toolset: "read-only", thinking: "ultra" },
+      ],
+    }, { levels });
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    const got = new Set(r.errors.map((e) => e.code));
+    for (const c of ["bad_node_id", "duplicate_node", "self_dependency", "unknown_dependency", "brief_too_long", "writes_required", "writes_on_read_only", "bad_glob", "bad_toolset", "bad_model", "bad_thinking"]) expect(got.has(c as any)).toBe(true);
+    // four bad writes of e, each its own line; the good one passes
+    expect(r.errors.filter((e) => e.code === "bad_glob" && e.node === "e").length).toBe(4);
+    expect(graphErrorsText(r.errors)).toContain("- duplicate_node: node id a twice");
+    // the empty, too big and malformed definitions
+    expect(codes({ nodes: [] })).toEqual(["empty_workflow"]);
+    expect(codes({ nodes: Array.from({ length: MAX_WORKFLOW_NODES + 1 }, (_, i) => ro(`n${i}`)) })).toContain("too_many_nodes");
+    expect(codes({ nodes: Array.from({ length: 13 }, (_, i) => ({ ...ro(`n${i}`), brief: "x".repeat(MAX_NODE_BRIEF) })) })).toContain("definition_too_long");
+    expect(codes(null)).toEqual(["bad_workflow"]);
+    expect(codes({ nodes: "a" })).toEqual(["bad_workflow"]);
+    expect(codes({ nodes: [ro("a"), 7] })).toContain("bad_workflow");
+  });
+
+  test("a cycle is reported as one deterministic path, the nodes only after it left out", () => {
+    const def = { nodes: [ro("a"), ro("c", ["b"]), ro("b", ["c"]), ro("d", ["b"]), ro("z", ["y"]), ro("y", ["z"])] };
+    const r = compileWorkflow(def, { levels });
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    const cyc = r.errors.filter((e) => e.code === "cycle");
+    expect(cyc.length).toBe(1);
+    expect(cyc[0]!.message).toContain("b -> c -> b");
+    // the same whatever the order of the nodes
+    const again = compileWorkflow({ nodes: [...def.nodes].reverse() }, { levels });
+    expect(!again.ok && again.errors.find((e) => e.code === "cycle")!.message).toBe(cyc[0]!.message);
+    // a three-node cycle from its smallest id
+    const three = compileWorkflow({ nodes: [ro("q", ["r"]), ro("r", ["p"]), ro("p", ["q"])] }, { levels });
+    expect(!three.ok && three.errors[0]!.message).toContain("p -> q -> r -> p");
+  });
+
+  test("waves are the longest distance from a root; dependents and the downstream set", () => {
+    const g = ok({ name: "  build\n all ", nodes: [ro("a"), ro("b", ["a"]), ro("c"), ro("d", ["b", "c"]), ro("e", ["a", "d"])] });
+    expect(g.name).toBe("build all");
+    expect(g.waves).toEqual({ a: 1, b: 2, c: 1, d: 3, e: 4 });
+    expect(g.depth).toBe(4);
+    expect(g.dependents.a).toEqual(["b", "e"]);
+    expect(downstream(g, ["b"])).toEqual(["b", "d", "e"]);
+    expect(downstream(g, ["c"])).toEqual(["c", "d", "e"]);
+    // duplicated dependencies and writes are kept once, writes normalized
+    const h = ok({ nodes: [ro("a"), { id: "b", brief: "x", dependsOn: ["a", "a"], writes: ["./src//x.ts/", "src/x.ts"] }] });
+    expect(h.nodes[1]).toEqual({ id: "b", brief: "x", dependsOn: ["a"], writes: ["src/x.ts"] });
+  });
+
+  test("a fingerprint ignores the order of keys, dependencies and writes; the amend scope is what changed and after", () => {
+    const a = { id: "n", brief: "b", dependsOn: ["x", "y"], writes: ["b/*", "a/*"] };
+    const b = { writes: ["a/*", "b/*"], dependsOn: ["y", "x"], brief: "b", id: "n", toolset: "all" as const };
+    expect(nodeFingerprint(a)).toBe(nodeFingerprint(b));
+    expect(nodeFingerprint({ ...a, brief: "c" })).not.toBe(nodeFingerprint(a));
+    expect(nodeFingerprint({ ...a, model: "p/m" })).not.toBe(nodeFingerprint(a));
+    const before = ok({ nodes: [ro("a"), ro("b", ["a"]), ro("c"), ro("d", ["c"])] });
+    const after = ok({ nodes: [ro("a"), ro("b", ["a"]), { ...ro("c"), brief: "do c better" }, ro("d", ["c"]), ro("e", ["a"])] });
+    expect(diffFingerprints(before.fp, after.fp)).toEqual({ unchanged: ["a", "b", "d"], changed: ["c"], added: ["e"], removed: [] });
+    expect(amendScope(before.fp, after)).toEqual(["c", "d", "e"]);
+    const fewer = ok({ nodes: [ro("a")] });
+    expect(diffFingerprints(before.fp, fewer.fp).removed).toEqual(["b", "c", "d"]);
+  });
+
+  test("glob overlap is exact, a pattern covering what is under it", () => {
+    const table: [string, string, boolean][] = [
+      ["src/**", "src/a.ts", true],
+      ["src/*.ts", "src/x/a.ts", false],
+      ["src/a", "src/a/b.ts", true],
+      ["**/*.md", "docs/x.md", true],
+      ["a*b", "ab*", true],
+      ["a*b", "ac", false],
+      ["src/*.ts", "src/*.js", false],
+      ["src/?.ts", "src/ab.ts", false],
+      ["src/?.ts", "src/*.ts", true],
+      ["**", "anything/at/all", true],
+      ["docs/**/x.md", "docs/a/b/x.md", true],
+      // (y.md could be a folder: docs/a/b/y.md/x.md is both)
+      ["docs/**/x.md", "docs/a/b/y.md", true],
+      ["docs/**/x.md", "src/x.md", false],
+      ["docs/*.md", "docs/a/b.md", false],
+      ["lib", "library", false],
+      ["*/test", "src/*", true],
+      ["a/*/c", "a/b/d", false],
+    ];
+    for (const [p, q, want] of table) {
+      expect([p, q, globsOverlap(p, q)]).toEqual([p, q, want]);
+      expect([q, p, globsOverlap(q, p)]).toEqual([q, p, want]);
+    }
+    expect(writesOverlap(["src/a.ts", "docs/*"], ["docs/x.md"])).toBe(true);
+    expect(writesOverlap(["src/a.ts"], [])).toBe(false);
+    expect(writesOverlap(undefined, ["src/a.ts"])).toBe(false);
+    for (const bad of ["", "/abs", "~/x", "a/../b", "a/{b}", "a/[b]", "!a", "a\\b", ".piayn/x", "C:/x", "a/b**", "x".repeat(201)]) expect([bad, normalizeGlob(bad)]).toEqual([bad, undefined]);
+    expect(normalizeGlob("./a//b/")).toBe("a/b");
+  });
+});
