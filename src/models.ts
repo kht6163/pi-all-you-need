@@ -563,6 +563,7 @@ function forwardPriced(inner: any, stamp: PriceStamp, cost?: Rates) {
 //   "STUB_CALLS:<json [[name, args], ...]>" -> one answer that calls several tools at once (Stage 3.2h: subagents spawned together)
 //   "STUB_READ_EDIT:<path>" -> read, then edit the first line exactly as the read result showed it
 //   "STUB_LONG:<n>"    -> streams n numbered words (paced)
+//   "STUB_FAIL:<text>" -> (Stage 5.2g) a model error with <text> (stopReason "error"; not retried unless <text> says so)
 //   "STUB_SECRET"      -> streams text containing $PIAYN_STUB_SECRET and a fake key, split across chunks
 //   "STUB_SECRET_TOOL:<name> <json args>" -> like STUB_TOOL, with "@STUB_SECRET@" in the args replaced by the secret
 //   "STUB_THINK_SECRET" / "STUB_THINK_PLAIN" -> signed thinking (with / without the secret) + a bash call; after the
@@ -649,7 +650,8 @@ function stubReply(context: any, options?: any) {
     return fauxAssistantMessage([thinking, fauxToolCall("bash", { command: "echo think-ok", timeout: 30 })], { stopReason: "toolUse" });
   }
   if (last?.role === "toolResult") return fauxAssistantMessage(`tool finished: ${(textOfMsg(last) || JSON.stringify(last.content ?? "")).slice(0, 2000)}`);
-  const typed = textOfMsg(last);
+  // (Stage 5.2g) a workflow node's brief ends with the server's line (src/workflows.ts nodeFooter): the brief alone
+  const typed = textOfMsg(last).replace(/\n\n\[workflow wf\d+, node [a-z0-9-]+: [^\n]*\]$/, "");
   const skillReq = typed.startsWith("<skill ") ? /^<skill [^>]*>[\s\S]*?\n<\/skill>\n\n(STUB_[\s\S]*)$/.exec(typed) : null;
   const input = skillReq ? skillReq[1] : typed;
   const bash = /^STUB_BASH:([\s\S]+)$/.exec(input.trim());
@@ -666,6 +668,8 @@ function stubReply(context: any, options?: any) {
   if (say) return fauxAssistantMessage([fauxText(say[3]!), fauxToolCall(say[1]!, JSON.parse(say[2]!))], { stopReason: "toolUse" });
   const tool = /^STUB_TOOL:(\w+) ([\s\S]+)$/.exec(input.trim());
   if (tool) return fauxAssistantMessage(fauxToolCall(tool[1], JSON.parse(tool[2])), { stopReason: "toolUse" });
+  const fail = /^STUB_FAIL:([\s\S]+)$/.exec(input.trim());
+  if (fail) return fauxAssistantMessage([], { stopReason: "error", errorMessage: fail[1] });
   const long = /^STUB_LONG:(\d+)$/.exec(input.trim());
   if (long) return fauxAssistantMessage(Array.from({ length: Number(long[1]) }, (_, i) => `w${i + 1}`).join(" "));
   if (input.trim() === "STUB_CWD") { // the cwd section in effect: the system prompt's, unless a later patch changed it

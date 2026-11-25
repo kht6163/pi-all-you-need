@@ -617,6 +617,7 @@ export async function serve(opts: ServeOptions) {
     pip: true,
     pipInstructions: join(paths.data, "pip.md"), // the owner's standing instructions for PiP (Stage 4.3c, D205)
     prComment: { gh: ghRunners.gh, ghWrite: ghRunners.ghWrite }, // PR comment (Stage 3.5b): the server's read runner (PR watch's) and its one write runner
+    projectBackend: (id) => { const p = projects.get(id); if (!p) return undefined; try { return backends.get(p); } catch { return undefined; } }, // workflows' handoff files (Stage 5.2g, D276)
     projectHostMode: (id) => { const p = projects.get(id); return !!p && hostModes!.active(p); }, // a host-mode project's preamble (Stage 4.7c, D220)
     projectIo: (id) => folderIo(id), // a team start's cwd checked in the project's folder (Stage 3.9b3: its backend)
     projectModel: (id) => projects.get(id)?.defaultModel,

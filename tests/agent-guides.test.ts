@@ -52,7 +52,7 @@ describe("agent guides (D148)", () => {
     const tool = createSubagents(base).tool;
     expect(tool.description).toBe(SUBAGENT_GUIDE);
     expect(tool.parameters.properties.message.description).toBe("spawn / message: the full brief (it does not see this conversation).");
-    expect(tool.parameters.properties.thinking.description).toBe("spawn only: its thinking level; left out, yours. One its model lacks becomes the nearest lower one it has, else its lowest.");
+    expect(tool.parameters.properties.thinking.description).toBe("spawn only: its thinking level (default yours)."); // (Stage 5.2g: a level its model lacks is the spawn answer's note)
   });
 
   test("a spawn's answer tells the agent to carry on, not to wait", () => {

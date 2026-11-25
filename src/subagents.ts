@@ -39,6 +39,8 @@ import { applyDef, withDefInstructions, type FoundDef } from "./agent-defs.ts";
 import { boardNow, callArgsIn, runProgress, type BoardNow, type RunProgress } from "./live-now.ts";
 import { ACTIVITY_ENTRIES, clock, lastProgressAt, span, STALLED_MINUTES, type StallMark } from "./stall.ts";
 import { HeldDoc, heldCount, type HeldItem } from "./held.ts";
+import type { ProjectBackend } from "./backend.ts";
+import { activeNodes, createWorkflows, WORKFLOW_CHILD_NAME, WorkflowDoc } from "./workflows.ts";
 
 /** The switch (Settings > Extensions; src/features/extensions.ts orders: context-files 10, memory 20, subagents 40). */
 export const SUBAGENTS_EXTENSION = "subagents";
@@ -78,7 +80,8 @@ export const SUBAGENT_MESSAGE_KIND = "piayn.subagent-message";
 export type { SessionLink } from "./links.ts";
 /** (Stage 5.0g, D265) "stalled": the stall watch's word that one at work made no progress (src/features/stall-watch.ts). */
 export type ReportStatus = "answered" | "failed" | "stopped" | "stalled";
-export type PendingReport = { name: string; sessionId: string; status: ReportStatus; text: string };
+/** (Stage 5.2g) `workflow`: a workflow run's one report (name = the run, sessionId = the parent; src/workflows.ts). */
+export type PendingReport = { name: string; sessionId: string; status: ReportStatus; text: string; workflow?: string };
 /**
  * One child as its parent keeps it. `reported`: the child's answer entries already reported (a rerun reports none twice).
  * `model` (Stage 3.4s): the "provider/modelId" the spawn chose when it was not the parent's own (absent: started on the
@@ -95,6 +98,8 @@ export type ChildRecord = {
   agent?: string;
   /** (Stage 5.0g, D265) the stall the watch told its parent last (src/stall.ts stallStep): not told twice, a restart too. */
   stall?: StallMark;
+  /** (Stage 5.2g, D276) a workflow node's child (src/workflows.ts): its run, node and attempt. */
+  workflow?: { run: string; node: string; attempt: number };
 };
 /** The parent's subagents: its children by name, the reports that wait, the batch on its way, the courier. */
 export type SubagentsState = {
@@ -206,6 +211,8 @@ export type SubagentDeps = {
   defs?: (projectId: string) => Promise<FoundDef[]>;
   /** (Stage 4.9i, D254, src/stall.ts) how long a child at work may go with nothing new before list calls it stalled (ms). */
   stalledMs?: () => number;
+  /** (Stage 5.2g, D276) a project's backend, where workflows write their handoff files (absent: none are written). */
+  files?: (projectId: string) => ProjectBackend | undefined;
 };
 
 const terminal = { status: "terminal", outcome: { status: "completed", result: null } } as const;
@@ -583,6 +590,16 @@ export function createSubagents(deps: SubagentDeps) {
     if (!(st === "pending" || st === "running" || st === "waiting")) state.courier = Number(await tx.createTask(Courier, null, BACKGROUND(parentId)));
   };
 
+  // ---- workflows (Stage 5.2g, D276, src/workflows.ts): their nodes are children made and followed by its tasks ----
+  const workflows = createWorkflows({
+    meta: deps.meta, subagentsDoc: SubagentsDoc, log: deps.log, harness: deps.harness, projectOf: deps.projectOf,
+    levels: deps.levels, models, maxChildren: MAX_CHILDREN, messageKind: SUBAGENT_MESSAGE_KIND, childInstructions,
+    removeTools: () => [tool, ...(deps.removeTools?.() ?? [])], send: (id, text, requestId, signal, entry) => deps.send(id, text, requestId, signal, entry),
+    outcomeOf: (runtime, context, sid, subId) => outcomeOf(runtime, context, sid, subId) as any, whileHeld,
+    errorOutcome: (e, signal) => errorReport(e, signal) as any, putReports, modelFailed: MODEL_FAILED,
+    ...(deps.files ? { files: deps.files } : {}), onChange: (id) => changed(id),
+  });
+
   /**
    * The stall watch's news for parent `parentId` (Stage 5.0g, D265; src/features/stall-watch.ts): in one commit each
    * child's mark is stored and its report put in the outbox (one batch for one look), so a restart never tells it twice.
@@ -655,6 +672,7 @@ export function createSubagents(deps: SubagentDeps) {
     }
     if (!SUBAGENT_NAME.test(name)) return { refuse: `spawn needs a name: lower-case letters, digits and "-", up to 40 characters.` };
     if (name === "all") return { refuse: `"all" is the list action's word for every subagent: pick another name.` };
+    if (WORKFLOW_CHILD_NAME.test(name)) return { refuse: "Names starting wf<number>- belong to workflows' nodes: pick another name." };
     const rec = own(doc.agents, name) as ChildRecord | undefined;
     if (rec && await isLive(rec)) return { refuse: `${name} exists already; use message to give it more work.` };
     // all (the default) or read-only (Stage 3.4v: its meta's toolset, which the read_only guard and section read)
@@ -668,8 +686,9 @@ export function createSubagents(deps: SubagentDeps) {
     const parent: any = await io.agent();
     const model = parent?.model;
     if (!model) return { refuse: "This session has no model yet: a subagent could not run." };
-    let live = 0;
-    for (const r of Object.values(doc.agents)) if (await isLive(r)) live++;
+    // (Stage 5.2g) the slots are shared with workflows: their nodes at work count, their other children do not
+    let live = activeNodes((await io.snapshot(WorkflowDoc, Number(io.conversationId))) as any);
+    for (const r of Object.values(doc.agents)) if (!r.workflow && await isLive(r)) live++;
     if (live >= MAX_CHILDREN) return { refuse: `You have ${MAX_CHILDREN} subagents already, the most at once. Message one of them, or stop and finish with fewer.` };
     // the parent's model, or one of the owner's list the agent (or the definition) named (Stage 3.4s); a refusal makes nothing
     const pick = await chooseLinkedModel(models, { asked: applied ? applied.model : args?.model, askedThinking: applied ? applied.thinking : args?.thinking, parent: { provider: model.provider, modelId: model.modelId }, parentThinking: String(parent?.thinkingLevel ?? "off"), who: "subagent" });
@@ -680,11 +699,11 @@ export function createSubagents(deps: SubagentDeps) {
     const sessionId: string = await io.commit(async (tx: any) => {
       // reads first: the parent's record, and its children's meta for the cap (another call may have spawned meanwhile)
       const state: SubagentsState = await tx.doc(SubagentsDoc, io.conversationId);
-      let n = 0, taken = false;
+      let n = activeNodes(await tx.doc(WorkflowDoc, io.conversationId)), taken = false;
       for (const [k, r] of Object.entries(state.agents)) {
         const m = await tx.doc(deps.meta, Number(r.sessionId));
         const alive = !!m.createdAt && !m.deletedAt && !r.deletedAt;
-        if (alive) n++;
+        if (alive && !r.workflow) n++;
         if (k === name && alive) taken = true;
       }
       if (taken || n >= MAX_CHILDREN) return "";
@@ -733,10 +752,10 @@ export function createSubagents(deps: SubagentDeps) {
     name: SUBAGENT_TOOL,
     description: SUBAGENT_GUIDE,
     parameters: Type.Object({
-      action: Type.Union([Type.Literal("spawn"), Type.Literal("message"), Type.Literal("stop"), Type.Literal("list")]),
+      action: Type.Union([Type.Literal("spawn"), Type.Literal("message"), Type.Literal("stop"), Type.Literal("list"), Type.Literal("workflow")]),
       name: Type.Optional(Type.String({ description: "Short kebab-case name, for example test-runner." })),
       message: Type.Optional(Type.String({ description: "spawn / message: the full brief (it does not see this conversation)." })),
-      thinking: Type.Optional(Type.Union(deps.levels.map((l) => Type.Literal(l)), { description: "spawn only: its thinking level; left out, yours. One its model lacks becomes the nearest lower one it has, else its lowest." })),
+      thinking: Type.Optional(Type.Union(deps.levels.map((l) => Type.Literal(l)), { description: "spawn only: its thinking level (default yours)." })),
       // (Stage 3.4s: always in the schema, so the tool's bytes do not change with the owner's list; the list is a section)
       model: Type.Optional(Type.String({ description: "spawn only: provider/modelId, one of the models the user allows (listed in your instructions). Leave it out to use your own model." })),
       // (Stage 3.4v: a read-only child, plan mode's policy for good; a message after the child's current work)
@@ -746,6 +765,8 @@ export function createSubagents(deps: SubagentDeps) {
       agent: Type.Optional(Type.String({ description: "spawn only: the name of one of the user's agent definitions (listed in your instructions); name defaults to it. model, thinking and toolset given here replace the definition's, unless it locks them." })),
       instructions: Type.Optional(Type.String({ description: "spawn with agent only: replaces the definition's instructions (unless it locks them)." })),
       extraInstructions: Type.Optional(Type.String({ description: "spawn with agent only: added after the definition's instructions." })),
+      // (Stage 5.2g, D276: a workflow's op and definition, one loose object; its form is the workflow guide's)
+      workflow: Type.Optional(Type.Object({}, { additionalProperties: true })),
     }),
     // not run again after a crash: a repeated spawn or stop could do it twice; the model sees the interruption and lists
     replay: "unsafe",
@@ -761,6 +782,7 @@ export function createSubagents(deps: SubagentDeps) {
         : "You are a subagent: you cannot start or manage subagents of your own. Do the work yourself.", true);
       const doc: SubagentsState = ((await api.snapshot(SubagentsDoc, api.conversationId, context).catch(() => undefined)) as any) ?? { agents: {} };
       const action = String(args?.action ?? "");
+      if (action === "workflow") return workflows.act(args?.workflow, api, context, meta);
       const isLive = async (rec: ChildRecord) => { const m: any = await metaOf(api, rec.sessionId, context); return !!m?.createdAt && !m.deletedAt && !rec.deletedAt; };
       if (action === "list") {
         // (Stage 4.9i, D254) a name lists that one, "all" every one; none: those at work or with messages waiting,
@@ -859,7 +881,7 @@ export function createSubagents(deps: SubagentDeps) {
   const toolExtension = defineExtension({ name: "piayn-subagents", tools: [tool] });
   /** The tasks, always installed (not selected: pi-durable resolves task definitions from every installed extension),
    * so reports keep going while the switch is off. */
-  const taskExtension = defineExtension({ name: "piayn-subagent-tasks", tasks: [Reporter as any, Courier as any] });
+  const taskExtension = defineExtension({ name: "piayn-subagent-tasks", tasks: [Reporter as any, Courier as any, ...(workflows.tasks as any[])] });
   /**
    * The parent's section (order 60): the names of its live children, so it knows them after a compaction. Names only
    * (statuses would patch the prompt on every change); no children, a child, or the switch off: no section.

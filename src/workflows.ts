@@ -1,0 +1,744 @@
+/**
+ * Workflows (Stage 5.2g, D276): the `subagent` tool's workflow action runs a definition of up to 32 nodes (src/
+ * workflow-graph.ts) as subagent children of the session that started it. A node starts once every node it depends on
+ * completed, a slot is free (MAX_CHILDREN, shared with the session's other children) and no node of this session at
+ * work writes files its writes overlap; its final answer goes to <session folder>/.piayn/workflows/<run>/<node>.md for
+ * the nodes after it. The parent hears once, when a run ends or stops (one report through the subagents' courier), not
+ * per node. A failed, stopped or cancelled node blocks only the nodes that depend on it; they are skipped once nothing of
+ * the run works any more (a failed node could come back meanwhile).
+ *
+ * Ideas from oh-my-openagent (packages/senpi-task/src/dag: dependency-frontier admission, skip cascade only at
+ * quiescence, one wake of the parent per run, handoff files; its code is under the Sustainable Use License and is not
+ * copied). Its WAL and recovery are pi-durable's commits and task phases here.
+ *
+ * State: two documents of the parent conversation. WorkflowDefsDoc holds each run's definition (written at a start or
+ * an amendment only: it is large); WorkflowDoc the runs' and nodes' states, which the scheduler follows. Each node's
+ * child is a real subagent session (a ChildRecord named wf<k>-<node>, tagged `workflow`), so the board, the stall watch,
+ * the deletes and the cards see it as any child.
+ *
+ * Tasks (background tasks of the parent conversation, always installed with the subagents' tasks):
+ * - piayn.workflow-scheduler, one per parent while a run is active: its `admit` commit decides what starts, creates
+ *   those children (conversation, configuration, meta, record, node task) and puts a run's report in the outbox; it
+ *   submits nothing (pi-durable takes one submit per commit, Stage 5.0d). Its `wait` phase watches the documents.
+ * - piayn.workflow-node, one per node attempt: checks that its dependencies' files are there, sends the brief (one
+ *   submit, in its own commit), waits for the answer, writes the file (masked, at most 1 MB, overwritten) and records
+ *   the outcome (ignored when a retry or an amendment replaced that attempt). Every phase may run again after a restart.
+ *
+ * Nothing here imports src/subagents.ts or src/agent.ts (they import this): what it needs comes in WorkflowDeps.
+ */
+import { configure, defineDoc, defineTask, LiveDoc } from "@earendil-works/pi-durable";
+import { onDocValue } from "./durable-views.ts";
+import { chooseLinkedModel, keyOf, type LinkedModelDeps } from "./linked-models.ts";
+import { maskAll, maskExec } from "./mask.ts";
+import { pathsOf } from "./path-flavor.ts";
+import type { ProjectBackend } from "./backend.ts";
+import type { HeldItem } from "./held.ts";
+import type { ChildRecord, PendingReport, SubagentsState } from "./subagents.ts";
+import { compileWorkflow, graphErrorsText, writesOverlap, type WorkflowDef, type WorkflowNodeInput } from "./workflow-graph.ts";
+
+/** Runs of one session that are not over (running or paused) at once. */
+export const MAX_ACTIVE_WORKFLOWS = 4;
+/** Ended runs kept (the oldest go from both documents; their files stay). */
+export const MAX_ENDED_WORKFLOWS = 16;
+/** Longest handoff file (bytes of its text; the rest is cut). */
+export const MAX_HANDOFF = 1_000_000;
+/** Longest run report (characters), and its lines. */
+export const MAX_WORKFLOW_REPORT = 6000;
+const MAX_REPORT_LINE = 300;
+/** A node's answer kept for the status and the report (characters), and its error. */
+const MAX_OUTPUT = 600;
+const MAX_ERROR = 300;
+/** Where a session's workflow files are, from its folder. */
+export const WORKFLOWS_DIR = ".piayn/workflows";
+/** A workflow node's child name: wf<k>-<node id>. A spawn may not take such a name. */
+export const WORKFLOW_CHILD_NAME = /^wf\d+-/;
+/** What a run's report starts with. */
+export const WORKFLOW_REPORT_PREFIX = "[workflow ";
+
+export type NodeState = "pending" | "queued" | "running" | "held" | "completed" | "failed" | "stopped" | "cancelled" | "skipped";
+export type RunStatus = "running" | "paused" | "completed" | "failed" | "cancelled";
+export type WorkflowNode = {
+  state: NodeState;
+  wave: number;
+  /** Incremented by each new start of the node (retry, revive, amendment): a task of an older one records nothing. */
+  attempt: number;
+  sessionId?: string;
+  /** Earlier attempts' sessions (a retry starts a new one), at most 5. */
+  attempts?: string[];
+  /** Why a queued node waits: a free slot, a node at work writing the same files (scopeWith), plan mode. */
+  waitsFor?: "slot" | "scope" | "plan" | "model";
+  scopeWith?: string;
+  /** (send, Stage 5.2h) the message a finished node is revived with when it starts again. */
+  revive?: string;
+  /** When it became pending or queued (its wait's clock), started and ended. */
+  queuedAt?: number;
+  startedAt?: number;
+  endedAt?: number;
+  /** Why it failed (masked, one line), or the dependency it was skipped for. */
+  error?: string;
+  skippedFor?: string;
+  /** The start of its answer (masked). */
+  output?: string;
+  modelFailed?: true;
+};
+export type WorkflowRun = {
+  name?: string;
+  gen: number;
+  /** Incremented by every change of plan (retry, send, amend, cancel): a report is due again at the next end. */
+  round: number;
+  status: RunStatus;
+  pauseWhy?: "held" | "model";
+  createdAt: number;
+  endedAt?: number;
+  /** The waves (the deepest node's). */
+  waves: number;
+  /** `${round}:${status}:${pauseWhy}` of the last report: never the same report twice (a restart too). */
+  told?: string;
+  /** A cancel of the whole run (Stage 5.2h). */
+  cancelled?: true;
+  nodes: Record<string, WorkflowNode>;
+};
+/** A node's model, chosen at the start (the spawn's rules: the parent's, or one of the owner's list). */
+export type NodeModel = { provider: string; modelId: string; thinking: string; other?: true };
+export type WorkflowDefs = { runs: Record<string, { gen: number; def: WorkflowDef; fp: Record<string, string>; models: Record<string, NodeModel> }> };
+export type WorkflowsState = { next: number; tick: number; scheduler?: number; runs: Record<string, WorkflowRun> };
+
+export const WorkflowDefsDoc = defineDoc<WorkflowDefs>({
+  kind: "piayn.workflow-defs",
+  version: 1,
+  scope: "conversation",
+  history: "latest",
+  checkpointWhen: () => false,
+  fork: "initial", // a fork starts with no workflows (its children are the parent's)
+  initial: () => ({ runs: {} }),
+});
+export const WorkflowDoc = defineDoc<WorkflowsState>({
+  kind: "piayn.workflows",
+  version: 1,
+  scope: "conversation",
+  history: "latest",
+  checkpointWhen: () => false,
+  fork: "initial",
+  initial: () => ({ next: 0, tick: 0, runs: {} }),
+});
+
+const own = <T>(o: Record<string, T> | undefined, k: string): T | undefined => (o && Object.hasOwn(o, k) ? o[k] : undefined);
+const TERMINAL_NODE: readonly NodeState[] = ["completed", "failed", "stopped", "cancelled", "skipped"];
+const DEAD_NODE: readonly NodeState[] = ["failed", "stopped", "cancelled", "skipped"];
+const ENDED_RUN: readonly RunStatus[] = ["completed", "failed", "cancelled"];
+export const nodeEnded = (s: NodeState) => TERMINAL_NODE.includes(s);
+export const runActive = (r: Pick<WorkflowRun, "status">) => !ENDED_RUN.includes(r.status);
+/** Run ids in start order (wf2 before wf10). */
+export const runOrder = (ids: Iterable<string>) => [...ids].sort((a, b) => Number(a.slice(2)) - Number(b.slice(2)));
+/** A node's child name. */
+export const nodeChildName = (run: string, node: string) => `${run}-${node}`;
+/** A node's handoff file, from the session's folder. */
+export const handoffPath = (run: string, node: string) => `${WORKFLOWS_DIR}/${run}/${node}.md`;
+/** Nodes of all runs at work (running or held): they hold slots. */
+export function activeNodes(doc: Pick<WorkflowsState, "runs"> | undefined): number {
+  let n = 0;
+  for (const r of Object.values(doc?.runs ?? {})) for (const x of Object.values(r.nodes)) if (x.state === "running" || x.state === "held") n++;
+  return n;
+}
+const oneLine = (s: string, n: number) => { const t = s.replace(/\s+/g, " ").trim(); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
+const set = <O extends object, K extends keyof O>(o: O, k: K, v: O[K]) => { if (o[k] !== v) o[k] = v; };
+const unset = <O extends object>(o: O, k: keyof O) => { if (Object.hasOwn(o, k)) delete o[k]; };
+
+/**
+ * One scheduling pass over a parent's runs (pure over the documents' values; the scheduler's commit, tests). Pending and
+ * queued nodes whose dependencies all completed start in order (runs in start order, nodes as defined) while slots are
+ * free, unless plan mode holds a writing node, a node at work writes overlapping files, or the run paused for a model
+ * failure; each started one becomes "running" here (the caller makes its child). A run with nothing at work and nothing
+ * started skips the nodes behind a dead one (the cascade), then its status follows its nodes. Returns the started nodes.
+ */
+export function scheduleRuns(
+  runs: Record<string, WorkflowRun>,
+  defs: WorkflowDefs["runs"],
+  o: { slots: number; planOn: boolean; now: number; overlap: (a: readonly string[] | undefined, b: readonly string[] | undefined) => boolean },
+): { run: string; node: string }[] {
+  const started: { run: string; node: string }[] = [];
+  let slots = o.slots;
+  const nodeDef = (run: string, id: string): WorkflowNodeInput | undefined => own(defs, run)?.def.nodes.find((n) => n.id === id);
+  // the writes of every node at work, across runs (read-only nodes write nothing)
+  const atWork: { run: string; id: string; writes?: string[] }[] = [];
+  for (const [rid, r] of Object.entries(runs)) for (const [id, n] of Object.entries(r.nodes)) if (n.state === "running" || n.state === "held") atWork.push({ run: rid, id, writes: nodeDef(rid, id)?.writes });
+  for (const rid of runOrder(Object.keys(runs))) {
+    const run = runs[rid]!;
+    if (!runActive(run)) continue;
+    const def = own(defs, rid)?.def;
+    if (!def) continue;
+    let startedHere = 0;
+    for (const nd of def.nodes) {
+      const n = own(run.nodes, nd.id);
+      if (!n || (n.state !== "pending" && n.state !== "queued")) continue;
+      const deps = (nd.dependsOn ?? []).map((d) => own(run.nodes, d)?.state);
+      if (deps.some((s) => s !== "completed")) {
+        // waiting for its dependencies (or behind a dead one: skipped below once the run is quiet)
+        set(n, "state", "pending");
+        unset(n, "waitsFor"); unset(n, "scopeWith");
+        continue;
+      }
+      if (n.state === "pending") n.queuedAt = o.now; // (ready from now: its wait's clock)
+      const wait = (why: NonNullable<WorkflowNode["waitsFor"]>, withId?: string) => {
+        set(n, "state", "queued");
+        set(n, "waitsFor", why);
+        if (withId) set(n, "scopeWith", withId); else unset(n, "scopeWith");
+      };
+      if (run.pauseWhy === "model") { wait("model"); continue; }
+      if (o.planOn && nd.writes?.length) { wait("plan"); continue; }
+      const clash = nd.writes?.length ? atWork.find((w) => o.overlap(w.writes, nd.writes)) : undefined;
+      if (clash) { wait("scope", clash.run === rid ? clash.id : `${clash.run}/${clash.id}`); continue; }
+      if (slots <= 0) { wait("slot"); continue; }
+      slots--;
+      startedHere++;
+      n.state = "running";
+      unset(n, "waitsFor"); unset(n, "scopeWith");
+      atWork.push({ run: rid, id: nd.id, writes: nd.writes });
+      started.push({ run: rid, node: nd.id });
+    }
+    const states = () => Object.values(run.nodes).map((n) => n.state);
+    const working = () => states().some((s) => s === "running");
+    const holding = () => states().some((s) => s === "held");
+    // quiet (nothing running or held, nothing started): the nodes behind a dead one are skipped, in a cascade
+    if (!working() && !holding() && !startedHere) {
+      for (let again = true; again;) {
+        again = false;
+        for (const nd of def.nodes) {
+          const n = own(run.nodes, nd.id);
+          if (!n || (n.state !== "pending" && n.state !== "queued")) continue;
+          const dead = (nd.dependsOn ?? []).find((d) => DEAD_NODE.includes(own(run.nodes, d)?.state as NodeState));
+          if (dead === undefined) continue;
+          n.state = "skipped";
+          n.skippedFor = dead;
+          n.endedAt = o.now;
+          unset(n, "waitsFor"); unset(n, "scopeWith");
+          again = true;
+        }
+      }
+    }
+    // the run's status
+    const all = states();
+    let status: RunStatus = "running";
+    let why: WorkflowRun["pauseWhy"];
+    if (all.every((s) => nodeEnded(s))) status = run.cancelled ? "cancelled" : all.every((s) => s === "completed") ? "completed" : "failed";
+    else if (!working() && !startedHere && run.pauseWhy === "model") { status = "paused"; why = "model"; }
+    else if (!working() && !startedHere && holding() && def.nodes.every((nd) => {
+      // nothing could start but what a held node (or one behind it) holds
+      const n = own(run.nodes, nd.id)!;
+      return n.state === "held" || nodeEnded(n.state) || n.state === "pending";
+    })) { status = "paused"; why = "held"; }
+    set(run, "status", status);
+    if (status === "paused") set(run, "pauseWhy", why); else if (run.pauseWhy !== "model") unset(run, "pauseWhy");
+    if (ENDED_RUN.includes(status)) set(run, "endedAt", run.endedAt ?? o.now); else unset(run, "endedAt");
+  }
+  return started;
+}
+
+/** Counts of a run's nodes by state. */
+export function nodeCounts(run: Pick<WorkflowRun, "nodes">): Record<NodeState, number> & { total: number } {
+  const c: any = { pending: 0, queued: 0, running: 0, held: 0, completed: 0, failed: 0, stopped: 0, cancelled: 0, skipped: 0, total: 0 };
+  for (const n of Object.values(run.nodes)) { c[n.state]++; c.total++; }
+  return c;
+}
+/** The wave a run is at: the smallest wave with a node not ended (all ended: the last). */
+export function currentWave(run: Pick<WorkflowRun, "nodes" | "waves">): number {
+  const open = Object.values(run.nodes).filter((n) => !nodeEnded(n.state)).map((n) => n.wave);
+  return open.length ? Math.min(...open) : run.waves;
+}
+
+/** The key of a report: due again only when it changes. */
+export const reportKey = (run: Pick<WorkflowRun, "round" | "status" | "pauseWhy">) => `${run.round}:${run.status}:${run.pauseWhy ?? ""}`;
+/** Whether run `run` owes its parent a report now (it ended or paused, and not told so). */
+export const reportDue = (run: WorkflowRun) => (run.status !== "running") && run.told !== reportKey(run);
+
+/**
+ * A run's report to its parent (one message, at most MAX_WORKFLOW_REPORT characters): the head line, the failed and
+ * stopped nodes first, then what was skipped and why, then the completed ones with the start of their answers; lines
+ * over the cap fold into "… N more". `modelFailed`: the text the subagents' reports add (MODEL_FAILED).
+ */
+export function workflowReportText(rid: string, run: WorkflowRun, order: readonly string[], modelFailed: string): string {
+  const c = nodeCounts(run);
+  const name = run.name ? ` "${oneLine(run.name, 80).replace(/"/g, "'")}"` : "";
+  const files = `Results: ${WORKFLOWS_DIR}/${rid}/<node>.md`;
+  const tally = (["completed", "failed", "stopped", "cancelled", "skipped"] as const).filter((k) => c[k]).map((k) => `${c[k]} ${k}`).join(", ");
+  const nodes = order.map((id) => [id, run.nodes[id]!] as const);
+  const lineOf = (id: string, n: WorkflowNode) => oneLine(
+    n.state === "completed" ? `- ${id}: ${n.output ?? ""}`
+      : n.state === "skipped" ? `- ${id} skipped (needs ${n.skippedFor ?? "a node that did not complete"})`
+        : n.state === "held" ? `- ${id} held: the user stopped it; your brief waits there until the user sends or withdraws it`
+          : `- ${id} ${n.state}${n.error ? `: ${n.error}` : ""}${n.modelFailed ? " [MODEL_FAILED]" : ""}`, MAX_REPORT_LINE);
+  let head: string, tail = "";
+  if (run.status === "completed") head = `${WORKFLOW_REPORT_PREFIX}${rid}${name} completed: ${c.completed}/${c.total} nodes, no reply needed] ${files}`;
+  else if (run.status === "cancelled") head = `${WORKFLOW_REPORT_PREFIX}${rid}${name} cancelled: ${tally}] ${files}`;
+  else if (run.status === "paused" && run.pauseWhy === "held") {
+    head = `${WORKFLOW_REPORT_PREFIX}${rid}${name} paused: the user stopped ${nodes.filter(([, n]) => n.state === "held").map(([id]) => `node ${id}`).join(", ")}; the rest waits for it; the final report comes by itself] ${files}`;
+  } else if (run.status === "paused") {
+    head = `${WORKFLOW_REPORT_PREFIX}${rid}${name} paused: a node's model or provider failed, so no new node starts (${tally})] ${files}`;
+    tail = `${modelFailed} When the user has fixed it, retry the failed nodes, or cancel the workflow.`;
+  } else {
+    head = `${WORKFLOW_REPORT_PREFIX}${rid}${name} ended with failures: ${tally}] ${files}`;
+    tail = Object.values(run.nodes).some((n) => n.modelFailed) ? `${modelFailed} When the user has fixed it, retry the failed nodes.` : "Retry the nodes, or amend the definition.";
+  }
+  const rank = (s: NodeState) => (s === "failed" || s === "stopped" || s === "held" ? 0 : s === "cancelled" || s === "skipped" ? 1 : s === "completed" ? 2 : 3);
+  const lines = nodes.filter(([, n]) => rank(n.state) < 3).sort((a, b) => rank(a[1].state) - rank(b[1].state)).map(([id, n]) => lineOf(id, n));
+  const room = MAX_WORKFLOW_REPORT - head.length - tail.length - 80;
+  const out: string[] = [];
+  let used = 0, more = 0;
+  for (const l of lines) {
+    if (used + l.length + 1 > room) { more++; continue; }
+    out.push(l);
+    used += l.length + 1;
+  }
+  if (more) out.push(`- … ${more} more (see their files and op status)`);
+  return [head, ...out, ...(tail ? [tail] : [])].join("\n");
+}
+
+/** The server's line after a node's brief: the files it reads first, and where its answer goes. */
+export function nodeFooter(rid: string, node: string, deps: readonly string[]): string {
+  const reads = deps.length ? `what you depend on is in ${deps.map((d) => handoffPath(rid, d)).join(", ")} (read them first). Your` : "your";
+  return `[workflow ${rid}, node ${node}: ${reads} final answer is saved as ${handoffPath(rid, node)} for the nodes after you.]`;
+}
+
+/** A node's status line (op status): its state, session, wait, error or answer. */
+export function nodeLine(id: string, n: WorkflowNode, nd: WorkflowNodeInput | undefined, rid: string, now: number): string {
+  const sess = n.sessionId ? ` (session ${n.sessionId}${n.attempt > 1 ? `, attempt ${n.attempt}` : ""})` : "";
+  const ago = (t?: number) => (t ? ` ${Math.max(0, Math.round((now - t) / 1000))} s` : "");
+  if (n.state === "completed") return `- ${id}: completed${sess} -> ${handoffPath(rid, id)}`;
+  if (n.state === "running") return `- ${id}: running${sess},${ago(n.startedAt)}`;
+  if (n.state === "held") return `- ${id}: held${sess}: the user stopped it`;
+  if (n.state === "queued") return `- ${id}: queued${ago(n.queuedAt)}: ${n.waitsFor === "scope" ? `after ${n.scopeWith} (same files)` : n.waitsFor === "plan" ? "plan mode: writes wait for the plan's approval" : n.waitsFor === "model" ? "the run paused for a model failure" : "for a free slot"}`;
+  if (n.state === "pending") return `- ${id}: pending: needs ${(nd?.dependsOn ?? []).join(", ")}`;
+  if (n.state === "skipped") return `- ${id}: skipped (needs ${n.skippedFor ?? "?"})`;
+  return `- ${id}: ${n.state}${sess}${n.error ? `: ${n.error}` : ""}${n.modelFailed ? " [model or provider]" : ""}`;
+}
+/** A run's head line (op status). */
+export function runHead(rid: string, run: WorkflowRun): string {
+  const c = nodeCounts(run);
+  const parts = (["running", "held", "queued", "pending", "failed", "stopped", "cancelled", "skipped"] as const).filter((k) => c[k]).map((k) => `${c[k]} ${k}`);
+  return `${rid}${run.name ? ` "${oneLine(run.name, 80)}"` : ""}: ${run.status}${run.pauseWhy ? ` (${run.pauseWhy})` : ""}, wave ${currentWave(run)}/${run.waves}, ${c.completed}/${c.total} completed${parts.length ? `, ${parts.join(", ")}` : ""}`;
+}
+
+/** What a node task reports: as the subagents' reporter's outcomes (src/subagents.ts outcomeOf). */
+export type NodeOutcome = { status: "answered" | "failed" | "stopped"; why?: string; answer?: string; answerId?: number; modelFailed?: boolean };
+
+export type WorkflowDeps = {
+  /** agent.ts SessionMeta. */
+  meta: any;
+  /** src/subagents.ts SubagentsDoc. */
+  subagentsDoc: any;
+  log: (...a: unknown[]) => void;
+  harness: () => any;
+  projectOf: (meta: any) => string;
+  levels: readonly string[];
+  models: LinkedModelDeps;
+  maxChildren: number;
+  /** The kind of the parent agent's message in a child (src/subagents.ts SUBAGENT_MESSAGE_KIND). */
+  messageKind: string;
+  /** A child's instructions (src/subagents.ts childInstructions). */
+  childInstructions: (name: string) => string;
+  /** The tools a node's child never gets (the subagent tool, the team tool, ask). */
+  removeTools: () => any[];
+  /** src/subagents.ts SubagentDeps.send. */
+  send: (id: string, text: string, requestId: string, signal: AbortSignal | undefined, entry?: { kind: string; data: Record<string, unknown> }) => Promise<string | undefined>;
+  /** How a submission of a child ended (src/subagents.ts outcomeOf). */
+  outcomeOf: (runtime: any, context: any, sessionId: string, subId: number) => Promise<NodeOutcome | { held: HeldItem }>;
+  /** Waits while a held message is in child `sid`'s held list (src/subagents.ts whileHeld). */
+  whileHeld: (runtime: any, sid: number, key: string, context: any) => Promise<void>;
+  /** A delivery's error as an outcome (src/subagents.ts errorReport). */
+  errorOutcome: (e: any, signal: AbortSignal | undefined) => NodeOutcome;
+  /** Puts reports in the parent's outbox inside a commit (src/subagents.ts putReports). */
+  putReports: (tx: any, parentId: any, reports: PendingReport[]) => Promise<void>;
+  /** What a report says of a model failure (src/subagents.ts MODEL_FAILED). */
+  modelFailed: string;
+  /** A project's backend for the handoff files (absent: a bare agent; no files are written or checked). */
+  files?: (projectId: string) => ProjectBackend | undefined;
+  /** A parent's workflows or children changed: the server pushes its state. */
+  onChange: (parentId: string) => void;
+};
+
+const BACKGROUND = (conversationId: any) => ({ ownership: { kind: "conversation" as const }, background: true, conversationId });
+const terminal = { status: "terminal", outcome: { status: "completed", result: null } } as const;
+const signalOf = (runtime: any, context: any): AbortSignal | undefined => {
+  const s = [runtime?.signal, context?.abortSignal].filter((x): x is AbortSignal => x instanceof AbortSignal);
+  return s.length ? AbortSignal.any(s) : undefined;
+};
+
+/** What the scheduler's wait watches, as one value: the tick, the children's records, the parent's plan mode and life. */
+function wakeKey(doc: any, sa: any, meta: any): string {
+  const kids = Object.entries((sa?.agents ?? {}) as Record<string, ChildRecord>).map(([n, r]) => `${n}:${r.sessionId}:${r.deletedAt ? 1 : 0}`).join(",");
+  return JSON.stringify([doc?.tick ?? 0, kids, meta?.plan?.on === true, !!meta?.deletedAt]);
+}
+
+/** The node task's input. */
+type NodeInput = { run: string; node: string; attempt: number; sessionId: string; name: string; text: string; requestId: string; deps: string[] };
+type NodeCheckpoint = { phase: "deliver" } | { phase: "follow"; key: string; request: string };
+
+export function createWorkflows(deps: WorkflowDeps) {
+  const changed = (id: unknown) => { try { deps.onChange(String(id)); } catch {} };
+
+  // ---- the handoff files (through the project's backend: the sandbox, a host-mode project, an SSH host alike) ----
+  type Place = { b: ProjectBackend; folder: string | undefined };
+  /** Where the parent's files go: its project's backend and its folder (its conversation's cwd; else the root). */
+  const placeOf = async (parentId: any, context: any): Promise<Place | undefined> => {
+    const m: any = await deps.harness().snapshot(deps.meta, Number(parentId), context).catch(() => undefined);
+    const b = deps.files?.(deps.projectOf(m));
+    if (!b) return undefined;
+    const c: any = await deps.harness().conversation(Number(parentId), context).catch(() => undefined);
+    const cwd = c ? (await c.agent(context).catch(() => undefined))?.cwd : undefined;
+    return { b, folder: typeof cwd === "string" ? cwd : undefined };
+  };
+  const okValue = (r: any) => (r && r.ok ? r.value : undefined);
+  /** A run's folder of handoff files (made when `create`), confined to the project by real path. */
+  const runDir = async (p: Place, rid: string, create: boolean) => {
+    const P = p.b.path ?? pathsOf("posix");
+    const loc = await p.b.locate(p.folder ? { cwd: p.folder } : {});
+    const dir = P.join(loc.cwdReal, ...WORKFLOWS_DIR.split("/"), rid);
+    if (create) {
+      const r: any = await p.b.fs.call("createDir", [dir, { recursive: true }]);
+      if (!r?.ok) throw new Error(`cannot make ${WORKFLOWS_DIR}/${rid}: ${String(r?.error?.message ?? r?.error?.code ?? "failed").slice(0, 120)}`);
+    }
+    const real = await loc.safe(dir);
+    return { P, dir: real, safe: loc.safe };
+  };
+  /** Whether node `node`'s file of run `rid` is there (a plain file inside the project). */
+  const handoffThere = async (p: Place, rid: string, node: string): Promise<boolean> => {
+    try {
+      const { P, dir, safe } = await runDir(p, rid, false);
+      const target = P.join(dir, `${node}.md`);
+      return (await safe(target)) === target && (await p.b.pathKind(target)) === "file";
+    } catch { return false; }
+  };
+  /** Writes node `node`'s file of run `rid` (overwritten; a link at its name is refused, not followed). */
+  const writeHandoff = async (p: Place, rid: string, node: string, text: string): Promise<void> => {
+    const { P, dir, safe } = await runDir(p, rid, true);
+    const target = P.join(dir, `${node}.md`);
+    const kind = await p.b.pathKind(target);
+    if (kind !== "missing" && kind !== "file") throw new Error(`${node}.md is not a plain file`);
+    if (kind === "file" && (await safe(target)) !== target) throw new Error(`${node}.md is not a plain file`);
+    let body = text;
+    if (Buffer.byteLength(body) > MAX_HANDOFF) body = `${Buffer.from(body).subarray(0, MAX_HANDOFF).toString("utf8").replace(/\uFFFD$/, "")}\n… (cut: the rest is in the node's session)`;
+    const r: any = await p.b.fs.call("writeFile", [target, body]);
+    if (!r?.ok) throw new Error(`cannot write ${node}.md: ${String(r?.error?.message ?? r?.error?.code ?? "failed").slice(0, 120)}`);
+  };
+
+  // ---- the node task: one attempt of one node ----
+  /** Records an attempt's outcome and ends the task (nothing recorded when the attempt was replaced, the node is no longer
+   * at work, or the parent is gone). */
+  const record = async (runtime: any, context: any, input: NodeInput, o: NodeOutcome & { why?: string }) => {
+    const parentId = runtime.conversationId;
+    const now = Date.now();
+    let wrote = false;
+    await runtime.commit(async (tx: any) => {
+      const doc: WorkflowsState = await tx.doc(WorkflowDoc, parentId);
+      const sa: SubagentsState = await tx.doc(deps.subagentsDoc, parentId);
+      const meta = await tx.doc(deps.meta, parentId);
+      if (!meta.createdAt || meta.deletedAt) return terminal;
+      const run = own(doc.runs, input.run);
+      const n = run ? own(run.nodes, input.node) : undefined;
+      if (!run || !n || n.attempt !== input.attempt || n.sessionId !== input.sessionId || (n.state !== "running" && n.state !== "held")) return terminal;
+      n.state = o.status === "answered" ? "completed" : o.status === "stopped" ? "stopped" : "failed";
+      n.endedAt = now;
+      if (o.status === "answered") { n.output = oneLine(maskExec(o.answer ?? ""), MAX_OUTPUT); delete n.error; }
+      else if (o.status === "failed") n.error = oneLine(maskExec(o.why ?? "it failed"), MAX_ERROR);
+      else n.error = oneLine(o.why ?? "it was stopped", MAX_ERROR);
+      if (o.modelFailed) { n.modelFailed = true; run.pauseWhy = "model"; }
+      const rec = own(sa.agents, input.name);
+      if (rec && rec.sessionId === input.sessionId) {
+        rec.answeredAt = now;
+        rec.status = o.status;
+        if (o.answerId !== undefined && !rec.reported.includes(o.answerId)) rec.reported = [...rec.reported, o.answerId].slice(-50);
+        if (o.status === "failed") rec.error = n.error; else delete rec.error;
+      }
+      doc.tick++;
+      wrote = true;
+      return terminal;
+    }, context);
+    if (wrote) changed(parentId);
+    if (o.status === "failed") deps.log(`session ${parentId}: workflow ${input.run} node ${input.node} (session ${input.sessionId}) failed: ${maskAll(o.why ?? "").slice(0, 200)}`);
+  };
+  /** The node at work again (a held brief the person sent): running, the run follows. */
+  const resumed = (runtime: any, context: any, input: NodeInput) => runtime.commit(async (tx: any) => {
+    const doc: WorkflowsState = await tx.doc(WorkflowDoc, runtime.conversationId);
+    const n = own(own(doc.runs, input.run)?.nodes, input.node);
+    if (!n || n.attempt !== input.attempt || n.sessionId !== input.sessionId || n.state !== "held") return undefined;
+    n.state = "running";
+    doc.tick++;
+    return undefined;
+  }, context);
+  /** An outcome recorded (a terminal end of the task), or the node held: the follow phase next. */
+  const settle = async (runtime: any, context: any, input: NodeInput, o: NodeOutcome | { held: HeldItem }, place: Place | undefined) => {
+    if ("held" in o) {
+      await runtime.commit(async (tx: any) => {
+        const doc: WorkflowsState = await tx.doc(WorkflowDoc, runtime.conversationId);
+        const n = own(own(doc.runs, input.run)?.nodes, input.node);
+        if (n && n.attempt === input.attempt && n.sessionId === input.sessionId && n.state === "running") { n.state = "held"; doc.tick++; }
+        return { status: "running", checkpoint: { phase: "follow", key: String(o.held.key), request: String(o.held.requestId) } };
+      }, context);
+      changed(runtime.conversationId);
+      return;
+    }
+    let out: NodeOutcome = o;
+    if (o.status === "answered" && place) {
+      try { await writeHandoff(place, input.run, input.node, maskExec(o.answer ?? "")); }
+      catch (e: any) { out = { status: "failed", why: `handoff_write_failed: ${String(e?.message ?? e)}` }; }
+    }
+    await record(runtime, context, input, out);
+  };
+  const NodeTask = defineTask<NodeInput, NodeCheckpoint, null>({
+    name: "piayn.workflow-node",
+    version: 1,
+    initial: () => ({ phase: "deliver" }),
+    phases: {
+      deliver: async (task, runtime, context) => {
+        const input = task.input;
+        const signal = signalOf(runtime, context);
+        const place = await placeOf(runtime.conversationId, context);
+        // what it depends on must be there (a person or an agent may have removed a file)
+        if (place) {
+          for (const d of input.deps) {
+            if (!(await handoffThere(place, input.run, d))) {
+              await record(runtime, context, input, { status: "failed", why: `handoff_missing: ${handoffPath(input.run, d)} is not there` });
+              return;
+            }
+          }
+        }
+        let o: NodeOutcome | { held: HeldItem };
+        try {
+          const subId = await deps.send(input.sessionId, input.text, input.requestId, signal, { kind: deps.messageKind, data: { fromId: String(runtime.conversationId) } });
+          o = subId === undefined ? { status: "stopped", why: "its session was deleted" } : await deps.outcomeOf(runtime, context, input.sessionId, Number(subId));
+        } catch (e: any) { o = deps.errorOutcome(e, signal); }
+        await settle(runtime, context, input, o, place);
+      },
+      // a person's Stop held the brief in the node's session: it waits there until they send or withdraw it
+      follow: async (task, runtime, context) => {
+        const input = task.input;
+        const { key, request } = task.state.checkpoint as { key: string; request: string };
+        const signal = signalOf(runtime, context);
+        let o: NodeOutcome | { held: HeldItem };
+        try {
+          await deps.whileHeld(runtime, Number(input.sessionId), String(key), context);
+          const m: any = await runtime.snapshot(deps.meta, Number(input.sessionId), context).catch(() => undefined);
+          if (!m?.createdAt || m.deletedAt) o = { status: "stopped", why: "its session was deleted" };
+          else {
+            const c: any = await deps.harness().conversation(Number(input.sessionId), context).catch(() => undefined);
+            const sent: any = c ? await c.commit((tx: any) => tx.submissionByRequest(c.id, String(request)), context).catch(() => undefined) : undefined;
+            if (sent === undefined) o = { status: "stopped", why: "the user withdrew its brief" };
+            else { await resumed(runtime, context, input); changed(runtime.conversationId); o = await deps.outcomeOf(runtime, context, input.sessionId, Number(sent.id)); }
+          }
+        } catch (e: any) { o = deps.errorOutcome(e, signal); }
+        await settle(runtime, context, input, o, await placeOf(runtime.conversationId, context));
+      },
+    },
+    abort: (_t, runtime, context) => runtime.commit(() => ({ status: "terminal", outcome: { status: "aborted" } }), context),
+  });
+
+  // ---- the scheduler: one per parent while a run is active ----
+  type SchedulerCheckpoint = { phase: "admit" } | { phase: "wait"; key: string };
+  /** Waits until the watched value (wakeKey) is not `key` any more. */
+  const untilWoken = async (runtime: any, context: any, key: string) => {
+    const pid = runtime.conversationId;
+    const watches = [
+      await runtime.watchDoc(WorkflowDoc, pid, context),
+      await runtime.watchDoc(deps.subagentsDoc, pid, context),
+      await runtime.watchDoc(deps.meta, pid, context),
+    ];
+    try {
+      const vals = watches.map((w: any) => w?.value);
+      if (wakeKey(vals[0], vals[1], vals[2]) !== key) return;
+      await new Promise<void>((resolve, reject) => {
+        watches.forEach((w: any, i: number) => {
+          if (!w) return;
+          w.start(onDocValue((v: any) => { vals[i] = v; if (wakeKey(vals[0], vals[1], vals[2]) !== key) resolve(); }));
+          void w.closed.then(() => reject(new Error("a workflow watch ended")), reject);
+        });
+        const signal = signalOf(runtime, context);
+        signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+      });
+    } finally { for (const w of watches) await w?.stop().catch(() => {}); }
+  };
+  const Scheduler = defineTask<null, SchedulerCheckpoint, null>({
+    name: "piayn.workflow-scheduler",
+    version: 1,
+    initial: () => ({ phase: "admit" }),
+    phases: {
+      admit: async (_task, runtime, context) => {
+        const parentId = runtime.conversationId;
+        // outside the commit: the parent's folder, which its nodes' children work in
+        const pconv: any = await deps.harness().conversation(Number(parentId), context).catch(() => undefined);
+        const pagent: any = pconv ? await pconv.agent(context).catch(() => undefined) : undefined;
+        const cwd = typeof pagent?.cwd === "string" ? pagent.cwd : undefined;
+        let touched = false;
+        const started: string[] = [];
+        await runtime.commit(async (tx: any) => {
+          const doc: WorkflowsState = await tx.doc(WorkflowDoc, parentId);
+          const defs: WorkflowDefs = await tx.doc(WorkflowDefsDoc, parentId);
+          const sa: SubagentsState = await tx.doc(deps.subagentsDoc, parentId);
+          const meta = await tx.doc(deps.meta, parentId);
+          if (!meta.createdAt || meta.deletedAt) { delete doc.scheduler; return terminal; }
+          // the slots: the parent's live children that are not nodes, and the nodes at work (of every run)
+          let plain = 0;
+          for (const r of Object.values(sa.agents)) {
+            if (r.workflow || r.deletedAt) continue;
+            const m = await tx.doc(deps.meta, Number(r.sessionId));
+            if (m.createdAt && !m.deletedAt) plain++;
+          }
+          const before = JSON.stringify(doc.runs);
+          const admit = scheduleRuns(doc.runs, defs.runs, { slots: deps.maxChildren - plain - activeNodes(doc), planOn: meta.plan?.on === true, now: Date.now(), overlap: writesOverlap });
+          // the reports due (table reads: before any table write)
+          const reports: PendingReport[] = [];
+          for (const rid of runOrder(Object.keys(doc.runs))) {
+            const run = doc.runs[rid]!;
+            if (!reportDue(run)) continue;
+            const order = own(defs.runs, rid)?.def.nodes.map((n) => n.id) ?? Object.keys(run.nodes);
+            reports.push({ name: rid, sessionId: String(parentId), status: run.status === "completed" ? "answered" : run.status === "failed" ? "failed" : "stopped", text: workflowReportText(rid, run, order, deps.modelFailed), workflow: rid });
+            run.told = reportKey(run);
+          }
+          if (reports.length) await deps.putReports(tx, parentId, reports);
+          // the started nodes' children: as a spawn's (src/subagents.ts spawnChild), in this one commit
+          const pid = deps.projectOf(meta);
+          for (const { run: rid, node: id } of admit) {
+            const run = doc.runs[rid]!;
+            const n = run.nodes[id]!;
+            const d = own(defs.runs, rid)!;
+            const nd = d.def.nodes.find((x) => x.id === id)!;
+            const name = nodeChildName(rid, id);
+            const now = Date.now();
+            n.startedAt = now;
+            delete n.endedAt; delete n.error; delete n.output; delete n.modelFailed; delete n.skippedFor;
+            const footer = nodeFooter(rid, id, nd.dependsOn ?? []);
+            if (n.sessionId && n.revive !== undefined) {
+              // a revived node (send to a finished one, Stage 5.2h): the same child, the message as its work
+              const text = n.revive;
+              delete n.revive;
+              await tx.createTask(NodeTask, { run: rid, node: id, attempt: n.attempt, sessionId: n.sessionId, name, text: `${text}\n\n${footer}`, requestId: `workflow:${parentId}:${rid}:${id}:${n.attempt}`, deps: nd.dependsOn ?? [] }, BACKGROUND(parentId));
+              const rec = own(sa.agents, name);
+              if (rec) { rec.asked = maskExec(text.trim()).slice(0, 300); rec.askedAt = now; }
+              started.push(name);
+              continue;
+            }
+            const model = own(d.models, id);
+            const created = await tx.createConversation({ ownership: { kind: "ownerless" } });
+            const cid = String(created.id);
+            await configure(tx, created.id, {
+              ...(model ? { model: { provider: model.provider, modelId: model.modelId }, thinkingLevel: model.thinking as any } : {}),
+              ...(cwd ? { cwd } : {}), instructions: deps.childInstructions(name), tools: { remove: deps.removeTools() },
+            });
+            Object.assign(await tx.doc(deps.meta, created.id), {
+              title: maskAll(name), titleSet: true, createdAt: now, updatedAt: now, projectId: pid,
+              parent: { sessionId: String(parentId), kind: "subagent", name },
+              ...(model ? { modelSet: true, ownModel: { provider: model.provider, modelId: model.modelId, thinkingLevel: model.thinking } } : {}),
+              ...(nd.toolset === "read-only" ? { toolset: "read-only" } : {}),
+              workflow: { run: rid, node: id, ...(nd.writes?.length ? { writes: [...nd.writes] } : {}) },
+            });
+            if (n.sessionId) n.attempts = [...(n.attempts ?? []), n.sessionId].slice(-5);
+            n.sessionId = cid;
+            sa.agents[name] = {
+              sessionId: cid, reported: [], spawnedAt: now, asked: maskExec(nd.brief.trim()).slice(0, 300), askedAt: now,
+              ...(model?.other ? { model: keyOf(model) } : {}), ...(nd.toolset === "read-only" ? { toolset: "read-only" as const } : {}),
+              workflow: { run: rid, node: id, attempt: n.attempt },
+            };
+            await tx.createTask(NodeTask, { run: rid, node: id, attempt: n.attempt, sessionId: cid, name, text: `${nd.brief}\n\n${footer}`, requestId: `workflow:${parentId}:${rid}:${id}:${n.attempt}`, deps: nd.dependsOn ?? [] }, BACKGROUND(parentId));
+            started.push(name);
+          }
+          touched = started.length > 0 || reports.length > 0 || JSON.stringify(doc.runs) !== before;
+          if (!Object.values(doc.runs).some(runActive)) { delete doc.scheduler; return terminal; }
+          return { status: "running", checkpoint: { phase: "wait", key: wakeKey(doc, sa, meta) } };
+        }, context);
+        if (started.length) deps.log(`session ${parentId}: workflow nodes started: ${started.join(", ")}`);
+        if (touched) changed(parentId);
+      },
+      wait: async (task, runtime, context) => {
+        const { key } = task.state.checkpoint as { key: string };
+        await untilWoken(runtime, context, key);
+        await runtime.commit(() => ({ status: "running", checkpoint: { phase: "admit" } }), context);
+      },
+    },
+    // stopped with its conversation (a background abort): the next start (or retry) makes another
+    abort: (_t, runtime, context) => runtime.commit(async (tx: any) => {
+      delete (await tx.doc(WorkflowDoc, runtime.conversationId)).scheduler;
+      return { status: "terminal", outcome: { status: "aborted" } };
+    }, context),
+  });
+  /** Makes sure a scheduler runs for the parent (inside commit `tx`; reads its task first: a table read). */
+  const ensureScheduler = async (tx: any, parentId: any, doc: WorkflowsState) => {
+    const t = doc.scheduler !== undefined ? await tx.task(doc.scheduler) : undefined;
+    const st = t?.state?.status;
+    if (!(st === "pending" || st === "running" || st === "waiting" || st === "sleeping")) doc.scheduler = Number(await tx.createTask(Scheduler, null, BACKGROUND(parentId)));
+  };
+
+  // ---- the tool's workflow action ----
+  const reply = (text: string, isError = false, details?: Record<string, unknown>) => ({ output: [{ type: "text" as const, text }], ...(isError ? { isError: true } : {}), ...(details ? { details } : {}) });
+  const FIX = "Fix them all and start again (op guide's Definition paragraph tells the form).";
+
+  /** op start: checks the whole definition, chooses the nodes' models, and starts the run (one commit). */
+  const start = async (w: any, api: any, context: any, meta: any) => {
+    const r = compileWorkflow({ name: w?.name, nodes: w?.nodes }, { levels: deps.levels });
+    if (!r.ok) return reply(`The workflow was not started:\n${graphErrorsText(r.errors)}\n${FIX}`, true, { action: "workflow", workflow: { op: "start", errors: r.errors.map((e) => e.code) } });
+    const g = r.graph;
+    const pid = deps.projectOf(meta);
+    if (!pid) return reply("This session belongs to no project: a workflow could not work.", true);
+    const parent: any = await api.agent(context);
+    if (!parent?.model) return reply("This session has no model yet: a workflow could not run.", true);
+    // each node's model by the spawn's rules (the parent's unless the owner's list allows the one named)
+    const models: Record<string, NodeModel> = {};
+    const bad: string[] = [];
+    for (const n of g.nodes) {
+      const pick = await chooseLinkedModel(deps.models, { asked: n.model, askedThinking: n.thinking, parent: { provider: parent.model.provider, modelId: parent.model.modelId }, parentThinking: String(parent.thinkingLevel ?? "off"), who: "subagent" });
+      if ("refuse" in pick) bad.push(`- bad_model: node ${n.id}: ${pick.refuse}`);
+      else models[n.id] = { provider: pick.model.provider, modelId: pick.model.modelId, thinking: pick.thinking, ...(pick.other ? { other: true as const } : {}) };
+    }
+    if (bad.length) return reply(`The workflow was not started:\n${bad.join("\n")}\n${FIX}`, true, { action: "workflow", workflow: { op: "start", errors: bad.map(() => "bad_model") } });
+    const now = Date.now();
+    const rid: string = await api.commit(async (tx: any) => {
+      const doc: WorkflowsState = await tx.doc(WorkflowDoc, api.conversationId);
+      const defs: WorkflowDefs = await tx.doc(WorkflowDefsDoc, api.conversationId);
+      if (Object.values(doc.runs).filter(runActive).length >= MAX_ACTIVE_WORKFLOWS) return "";
+      await ensureScheduler(tx, api.conversationId, doc);
+      const k = (doc.next ?? 0) + 1;
+      doc.next = k;
+      const id = `wf${k}`;
+      defs.runs[id] = { gen: 1, def: { ...(g.name ? { name: g.name } : {}), nodes: g.nodes }, fp: g.fp, models };
+      const nodes: Record<string, WorkflowNode> = {};
+      for (const n of g.nodes) nodes[n.id] = { state: "pending", wave: g.waves[n.id]!, attempt: 1, queuedAt: now };
+      doc.runs[id] = { ...(g.name ? { name: g.name } : {}), gen: 1, round: 1, status: "running", createdAt: now, waves: g.depth, nodes };
+      // the oldest ended runs beyond the kept ones go (their files stay)
+      const ended = runOrder(Object.keys(doc.runs)).filter((x) => !runActive(doc.runs[x]!));
+      for (const x of ended.slice(0, Math.max(0, ended.length - MAX_ENDED_WORKFLOWS))) { delete doc.runs[x]; delete defs.runs[x]; }
+      doc.tick++;
+      return id;
+    }, context);
+    if (!rid) return reply(`${MAX_ACTIVE_WORKFLOWS} workflows of yours are not over yet, the most at once: wait for one, or cancel one.`, true, { action: "workflow", workflow: { op: "start", errors: ["too_many_workflows"] } });
+    changed(api.conversationId);
+    deps.log(`session ${api.conversationId}: workflow ${rid} started (${g.nodes.length} nodes, ${g.depth} waves)`);
+    const first = g.nodes.filter((n) => g.waves[n.id] === 1).map((n) => n.id);
+    return reply(`Started workflow ${rid}${g.name ? ` "${g.name}"` : ""}: ${g.nodes.length} nodes in ${g.depth} wave${g.depth === 1 ? "" : "s"} (${first.join(", ")} first). Each node's answer is saved as ${WORKFLOWS_DIR}/${rid}/<node>.md. One report comes back by itself when it ends or stops: carry on, or finish your reply; do not poll (op status shows where it is).`, false, { action: "workflow", workflow: { op: "start", run: rid } });
+  };
+
+  /** op status: one run's nodes, or every run's head line. */
+  const status = async (w: any, api: any, context: any) => {
+    const doc: WorkflowsState | undefined = (await api.snapshot(WorkflowDoc, api.conversationId, context).catch(() => undefined)) as any;
+    const defs: WorkflowDefs | undefined = (await api.snapshot(WorkflowDefsDoc, api.conversationId, context).catch(() => undefined)) as any;
+    const runs = doc?.runs ?? {};
+    const want = typeof w?.run === "string" ? w.run.trim() : "";
+    if (!want) {
+      const ids = runOrder(Object.keys(runs));
+      if (!ids.length) return reply("No workflows.", false, { action: "workflow", workflow: { op: "status" } });
+      return reply(ids.map((id) => runHead(id, runs[id]!)).join("\n"), false, { action: "workflow", workflow: { op: "status" } });
+    }
+    const run = own(runs, want);
+    if (!run) return reply(`no_such_workflow: no workflow ${want.slice(0, 40)} (op status lists them).`, true);
+    const order = own(defs?.runs, want)?.def.nodes ?? [];
+    const now = Date.now();
+    const lines = order.map((nd) => (run.nodes[nd.id] ? nodeLine(nd.id, run.nodes[nd.id]!, nd, want, now) : ""));
+    return reply([runHead(want, run), ...lines.filter(Boolean)].join("\n"), false, { action: "workflow", workflow: { op: "status", run: want } });
+  };
+
+  /** The tool's workflow action (src/subagents.ts: the caller is a top-level piayn session). */
+  const act = async (w: any, api: any, context: any, meta: any) => {
+    const op = typeof w?.op === "string" ? w.op : "";
+    if (op === "start") return start(w, api, context, meta);
+    if (op === "status") return status(w, api, context);
+    return reply(`Unknown workflow op ${String(op).slice(0, 20) || "(none)"}: start or status.`, true);
+  };
+  return { tasks: [Scheduler, NodeTask], act, Scheduler, NodeTask };
+}

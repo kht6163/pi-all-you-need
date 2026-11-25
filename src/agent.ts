@@ -156,7 +156,7 @@ export type OwnModel = { provider: string; modelId: string; thinkingLevel?: stri
  */
 export type SessionWorktree = { path: string; branch: string; source: string; shared?: true; owner?: string };
 export type ForkedFrom = { sessionId: string; entryId: number };
-export const SessionMeta = defineDoc<{ title: string; createdAt: number; updatedAt: number; archivedAt?: number; deletedAt?: number; titleSet?: boolean; modelSet?: boolean; ownModel?: OwnModel; projectId?: string; stoppedTasks?: number[]; worktree?: SessionWorktree; forkedFrom?: ForkedFrom; resends?: { requestId: string; id: string }[]; plan?: PlanState; goal?: GoalState; titleTried?: number; parent?: SessionLink; pip?: true; toolset?: "read-only"; mcpGate?: McpGate; pipRelayed?: true; tags?: string[]; archify?: true; design?: true; progress?: ProgressRow }>({
+export const SessionMeta = defineDoc<{ title: string; createdAt: number; updatedAt: number; archivedAt?: number; deletedAt?: number; titleSet?: boolean; modelSet?: boolean; ownModel?: OwnModel; projectId?: string; stoppedTasks?: number[]; worktree?: SessionWorktree; forkedFrom?: ForkedFrom; resends?: { requestId: string; id: string }[]; plan?: PlanState; goal?: GoalState; titleTried?: number; parent?: SessionLink; pip?: true; toolset?: "read-only"; mcpGate?: McpGate; pipRelayed?: true; tags?: string[]; archify?: true; design?: true; progress?: ProgressRow; workflow?: { run: string; node: string; writes?: string[] } }>({
   kind: "piayn.meta",
   version: 1,
   scope: "conversation",
@@ -248,6 +248,11 @@ export type AgentOptions = {
   projectModel?: (projectId: string) => OwnModel | null | undefined;
   /** A project's folder (projects.ts Project.path; Stage 3.8f: a team member's cwd stays inside it). Absent: the lead's folder. */
   projectPath?: (projectId: string) => string | undefined;
+  /**
+   * A project's backend (Stage 5.2g, D276, src/backend.ts): where workflows write their nodes' handoff files
+   * (src/workflows.ts). Absent (tests of a bare agent): no files are written.
+   */
+  projectBackend?: (projectId: string) => import("./backend.ts").ProjectBackend | undefined;
   /** How a team start's cwd is checked in a project's folder (Stage 3.9b3, src/teams.ts FolderIo: the project's backend). */
   projectIo?: (projectId: string) => import("./teams.ts").FolderIo | undefined;
   /**
@@ -1034,6 +1039,7 @@ export async function openAgent(opts: AgentOptions) {
     models: linkedModelDeps, // (a spawn's model, Stage 3.4s)
     defs: opts.agentDefs, // (a spawn's agent definition, Stage 3.9l)
     ...(opts.stall ? { stalledMs: opts.stall.ms } : {}), // (list's stalled mark, Stage 4.9i)
+    ...(opts.projectBackend ? { files: opts.projectBackend } : {}), // (workflows' handoff files, Stage 5.2g)
   });
   // the parent's live children by name (none: no section, so a session without children keeps its prompt bytes)
   prompt.register("subagents", { order: 60, render: subagents.section });
