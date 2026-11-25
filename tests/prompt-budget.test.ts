@@ -26,7 +26,9 @@ const tmp = tmpHome("piayn-prompt-budget-");
  * Stage 4.9o (D259), measured again 2026-11-18 before the change: 10,232 (the waves since); its preamble line
  * DONE_CHECK (163, in all three cases) makes it 10,395. The limits were raised on purpose for wave 4.9's planned
  * additions: #11 DONE_CHECK +163, #9 the subagent tool's list / message words about +120, #14 the background tool's
- * quiet limit about +200 (offered directly only here), #10 read's description +5: about 10,720 here. */
+ * quiet limit about +200 (offered directly only here), #10 read's description +5: about 10,720 here.
+ * Wave 4.9's end (d35ad48): 10,659. Stage 5.2a (the subagent guide: how to verify it, when to stop +32, the read-only
+ * parenthesis -82; the tool is offered in all three cases): 10,609. */
 const LIMIT_OFF = 10_900;
 /** Code mode on (the default). Measured in 4.1c: 17,523 (about 4,400 tokens): the off case's tools, section codemode
  * 4,196 (pi-durable's declarations of every tool scripts can call), tool codemode 1,636, preamble 612, cwd 57; 18,554
@@ -34,7 +36,7 @@ const LIMIT_OFF = 10_900;
  * (D198): lsp, lsp_rename and background for scripts only (a line each in the section, now 646) and archify deferred:
  * 9,158 (tools subagent 3,794, codemode 1,636, remember 1,381, ask 1,032; sections codemode 646, preamble 612, cwd 57).
  * Stage 4.9o (D259): 9,345 measured before, 9,508 with DONE_CHECK; with wave 4.9's #9 (+120) and #10 (+5), about 9,633
- * (background is for scripts here, a line in the codemode section). */
+ * (background is for scripts here, a line in the codemode section). Wave 4.9's end: 9,590; Stage 5.2a: 9,540. */
 const LIMIT_ON = 9_700;
 /**
  * Code mode only. Measured 2026-11-03 (Stage 4.7o) before D227: 8,480 (section codemode 6,137: pi-durable's declarations,
@@ -44,6 +46,7 @@ const LIMIT_ON = 9_700;
  * about 5,400 real tokens, of which about 1,000 are Pi's tools' declarations: over TOKENS_MAX on purpose (the on case
  * offers the same tools, with Pi's own schemas not counted).
  * Stage 4.9o (D259): 14,856 measured before, 15,019 with DONE_CHECK; with wave 4.9's #9 (+120) and #10 (+5), about 15,144.
+ * Wave 4.9's end: 15,280 (20 under the limit); Stage 5.2a: 15,230.
  */
 const LIMIT_ONLY = 15_300;
 /** About 4,000 real tokens at 2.75 characters a token (pi-pocket's budget for its own part, d623bff5). */
