@@ -47,6 +47,7 @@ import { nextRepeat } from "./when.ts"; // a resumed repeat's next run (Stage 5.
 import { editTime, handOff, noSuchSchedule, ownItem, ScheduleStale, type ScheduleEdit } from "./schedules.ts"; // edit, pause (Stage 5.0l)
 import { createPip, isPipRelay, PIP_EXTENSION, PIP_RELAY_NOTE, PIP_REPORT_KIND, PIP_REPORT_STATUSES, VIA_PREFIX, type Pip, type PipDeps } from "./pip.ts";
 import { defsSection } from "./agent-defs.ts";
+import { blockedWorkflowWrite } from "./workflows.ts";
 import { createSubagents, REPORT_ENTRY_KIND, SUBAGENT_ENTRY_KIND, SUBAGENT_MESSAGE_KIND, SUBAGENT_TOOL, SubagentsDoc, SUBAGENTS_EXTENSION, type ChildRecord, type ReportStatus, type StallNews } from "./subagents.ts";
 import { hiddenLink, linkInstructions, linkKind, withoutLinkInstructions, type SessionLink } from "./links.ts";
 import { isLimitResend, type LimitGate } from "./limit-gate.ts"; // waiting out provider limits (Stage 3.9u, D179; 3.9y: no note for a waited request handed to the retry)
@@ -601,6 +602,8 @@ export async function openAgent(opts: AgentOptions) {
   // in its own words (plan.ts: the section text and the block text), always on: no approval lifts it, a fork drops it
   prompt.register("read_only", { order: 23, render: async (input: any) => (await sectionMeta(input))?.toolset === "read-only" ? READ_ONLY : undefined });
   toolGuards.register("read_only", { order: 33, reason: "read-only", check: (call, meta) => meta?.toolset === "read-only" ? blockedReadOnly(String(call?.name), call?.arguments ?? {}, meta) : undefined });
+  // A workflow node (Stage 5.2i, D276, src/workflows.ts): its write and edit calls stay inside its writes (a bash command is not checked)
+  toolGuards.register("workflow_writes", { order: 43, reason: "workflow writes", check: (call, meta) => meta?.workflow ? blockedWorkflowWrite(String(call?.name), call?.arguments ?? {}, meta) : undefined });
   // The project's skills (prompts.ts formatSkills, Stage 2.5e: .pi/skills and .agents/skills from the cwd up to the
   // project root; a worktree session: up to its top, as project_context), by name, description and path, for the
   // model to read when a task matches; cached on mtime like project_context. The global ones ($PIAYN_HOME/skills)

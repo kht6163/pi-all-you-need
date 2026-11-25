@@ -34,7 +34,7 @@ import { pathsOf } from "./path-flavor.ts";
 import type { ProjectBackend } from "./backend.ts";
 import type { HeldItem } from "./held.ts";
 import type { ChildRecord, PendingReport, SubagentsState } from "./subagents.ts";
-import { compileWorkflow, diffFingerprints, downstream, graphErrorsText, writesOverlap, type WorkflowDef, type WorkflowNodeInput } from "./workflow-graph.ts";
+import { compileWorkflow, diffFingerprints, downstream, globCovers, graphErrorsText, writesOverlap, type WorkflowDef, type WorkflowNodeInput } from "./workflow-graph.ts";
 
 /** Runs of one session that are not over (running or paused) at once. */
 export const MAX_ACTIVE_WORKFLOWS = 4;
@@ -484,7 +484,10 @@ export function createWorkflows(deps: WorkflowDeps) {
       return;
     }
     let out: NodeOutcome = o;
-    if (o.status === "answered" && place) {
+    // (Stage 5.2i) a node whose session was deleted failed (its work is gone with it)
+    const m: any = await runtime.snapshot(deps.meta, Number(input.sessionId), context).catch(() => undefined);
+    if (!m?.createdAt || m.deletedAt) out = { status: "failed", why: "its session was deleted" };
+    else if (o.status === "answered" && place) {
       try { await writeHandoff(place, input.run, input.node, maskExec(o.answer ?? "")); }
       catch (e: any) { out = { status: "failed", why: `handoff_write_failed: ${String(e?.message ?? e)}` }; }
     }
@@ -635,7 +638,7 @@ export function createWorkflows(deps: WorkflowDeps) {
               parent: { sessionId: String(parentId), kind: "subagent", name },
               ...(model ? { modelSet: true, ownModel: { provider: model.provider, modelId: model.modelId, thinkingLevel: model.thinking } } : {}),
               ...(nd.toolset === "read-only" ? { toolset: "read-only" } : {}),
-              workflow: { run: rid, node: id, ...(nd.writes?.length ? { writes: [...nd.writes] } : {}) },
+              workflow: { run: rid, node: id, ...(nd.writes?.length ? { writes: [...nd.writes] } : {}), ...(cwd ? { root: cwd } : {}) },
             });
             if (n.sessionId) n.attempts = [...(n.attempts ?? []), n.sessionId].slice(-5);
             n.sessionId = cid;
@@ -717,12 +720,16 @@ export function createWorkflows(deps: WorkflowDeps) {
     return { models, bad };
   };
   const FIX = "Fix them all and send the whole definition again (op guide's Definition paragraph tells the form).";
+  /** Plan mode (D182): a workflow explores only until the plan is approved (src/plan.ts; the scheduler holds writing nodes too). */
+  const planBlocks = (meta: any, nodes: readonly WorkflowNodeInput[]) => meta?.plan?.on === true && nodes.some((n) => n.toolset !== "read-only");
+  const PLAN_MODE = "plan_mode: plan mode is on: every node must be toolset read-only until the user approves the plan.";
 
   /** op start: checks the whole definition, chooses the nodes' models, and starts the run (one commit). */
   const start = async (w: any, io: Io, parent: any, meta: any): Promise<OpResult & { run?: string }> => {
     const r = compileWorkflow({ name: w?.name, nodes: w?.nodes }, { levels: deps.levels });
     if (!r.ok) return refused("bad_workflow", 400, `The workflow was not started:\n${graphErrorsText(r.errors)}\n${FIX}`);
     const g = r.graph;
+    if (planBlocks(meta, g.nodes)) return refused("plan_mode", 409, PLAN_MODE);
     if (!deps.projectOf(meta)) return refused("bad_workflow", 400, "This session belongs to no project: a workflow could not work.");
     if (!parent?.model) return refused("bad_workflow", 400, "This session has no model yet: a workflow could not run.");
     const { models, bad } = await chooseModels(parent, g.nodes);
@@ -905,7 +912,7 @@ export function createWorkflows(deps: WorkflowDeps) {
    * changed, the new ones, and every node after them run again; the others keep their state and results; removed nodes
    * go. Refused (amend_running_node) while one of those is at work. An ended run goes again.
    */
-  const amend = async (w: any, io: Io, parent: any): Promise<OpResult> => {
+  const amend = async (w: any, io: Io, parent: any, meta: any): Promise<OpResult> => {
     const rid = typeof w?.run === "string" ? w.run.trim() : "";
     const snapDoc: WorkflowsState | undefined = await io.snapshot(WorkflowDoc, io.parentId);
     const snapDefs: WorkflowDefs | undefined = await io.snapshot(WorkflowDefsDoc, io.parentId);
@@ -914,6 +921,7 @@ export function createWorkflows(deps: WorkflowDeps) {
     const r = compileWorkflow({ name: w?.name ?? old.def.name, nodes: w?.nodes }, { levels: deps.levels });
     if (!r.ok) return refused("bad_workflow", 400, `The workflow was not amended:\n${graphErrorsText(r.errors)}\n${FIX}`);
     const g = r.graph;
+    if (planBlocks(meta, g.nodes)) return refused("plan_mode", 409, PLAN_MODE);
     const diff = diffFingerprints(old.fp, g.fp);
     const scope = downstream(g, [...diff.changed, ...diff.added]);
     if (!parent?.model) return refused("bad_workflow", 400, "This session has no model yet: a workflow could not run.");
@@ -967,7 +975,7 @@ export function createWorkflows(deps: WorkflowDeps) {
     else if (op === "retry") r = await retry(io, rid, w?.nodeIds ?? w?.nodes);
     else if (op === "cancel") r = await cancel(io, rid, w?.nodeIds ?? w?.nodes);
     else if (op === "send") r = await send(io, rid, w?.node, w?.message, `workflow:${String(api.conversationId)}:${rid}:${String(w?.node ?? "")}:steer:${String(api.taskId)}`, context);
-    else if (op === "amend") r = await amend(w, io, await api.agent(context));
+    else if (op === "amend") r = await amend(w, io, await api.agent(context), meta);
     else return reply(`Unknown workflow op ${String(op).slice(0, 20) || "(none)"}: start, status, send, retry, cancel or amend.`, true);
     return reply(r.text, !r.ok, { action: "workflow", workflow: { op, ...(r.run ?? rid ? { run: r.run ?? rid } : {}), ...(r.ok ? {} : { code: r.code }) } });
   };
@@ -1016,4 +1024,23 @@ export function workflowsView(doc: WorkflowsState | undefined, defs: WorkflowDef
     });
   }
   return out;
+}
+
+/**
+ * The workflow_writes guard (Stage 5.2i, D276; src/agent.ts toolGuards order 43): a node's write and edit calls stay
+ * inside its writes (paths from its session folder, meta.workflow.root). Soft: a bash command is not checked.
+ * The block text, or undefined.
+ */
+export function blockedWorkflowWrite(name: string, args: any, meta: any): string | undefined {
+  const wf = meta?.workflow;
+  if (!wf || !Array.isArray(wf.writes) || (name !== "write" && name !== "edit")) return undefined;
+  const raw = typeof args?.path === "string" ? args.path : typeof args?.file_path === "string" ? args.file_path : "";
+  const root = typeof wf.root === "string" ? wf.root.replace(/\/+$/, "") : "";
+  let rel = raw.trim();
+  if (rel.startsWith("/")) rel = root && (rel === root || rel.startsWith(`${root}/`)) ? rel.slice(root.length + 1) : "";
+  const segs = rel.split("/").filter((x) => x !== "" && x !== ".");
+  const norm = segs.length && !segs.includes("..") ? segs.join("/") : undefined;
+  const ok = norm !== undefined && wf.writes.some((g: unknown) => typeof g === "string" && globCovers(g, norm));
+  if (ok) return undefined;
+  return `This is node ${wf.node} of workflow ${wf.run}: it changes only its writes (${wf.writes.join(", ")}), from its folder. ${String(raw).slice(0, 200) || "That path"} is not one of them; leave it as it is and say in your answer what else should change.`;
 }

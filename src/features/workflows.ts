@@ -16,7 +16,7 @@
  * A person's retry and cancel are told in the run's next report ("retried by the user: lint"). Sending more to a node is
  * done in its own session (Open), not here.
  */
-import { context, type Agent } from "../agent.ts";
+import { context, deleteSession, getSession, onSessionDeleted, SessionGone, SessionMeta, type Agent } from "../agent.ts";
 import { maskAll } from "../mask.ts";
 import { WorkflowDefsDoc, WorkflowDoc, workflowsView } from "../workflows.ts";
 import type { Json, Log, SessionRouteFn } from "./route.ts";
@@ -25,12 +25,14 @@ import type { RefreshStateFn, RegisterStateFn } from "./state.ts";
 export type WorkflowRouteDeps = {
   sessionRoute: SessionRouteFn; json: Json; log: Log; agent: Agent;
   registerState: RegisterStateFn; refreshState: RefreshStateFn;
+  /** src/server.ts closeStreamsOf: a deleted session's open streams end with `event: gone`. */
+  closeStreamsOf: (id: string) => void;
 };
 
 const RUN_SUB = /^wf\d{1,9}(?:\/(?:retry|cancel))?$/;
 const MAX_BRIEF_SHOWN = 4000;
 
-export function registerWorkflowRoutes({ sessionRoute, json, agent, registerState, refreshState }: WorkflowRouteDeps): { changed: (parentId: string) => void } {
+export function registerWorkflowRoutes({ sessionRoute, json, log, agent, registerState, refreshState, closeStreamsOf }: WorkflowRouteDeps): { changed: (parentId: string) => void } {
   const changed = (parentId: string) => { void refreshState(String(Number(parentId)), "workflows").catch(() => {}); };
   const docs = async (id: any) => ({
     doc: (await agent.harness.snapshot(WorkflowDoc, id, context).catch(() => undefined)) as any,
@@ -61,5 +63,20 @@ export function registerWorkflowRoutes({ sessionRoute, json, agent, registerStat
     if (!r.ok) return json(r.status, { error: maskAll(r.text), code: r.code });
     return json(200, { ok: true, text: r.text });
   });
+  // (Stage 5.2i) a parent deleted: its nodes' earlier attempts go with it (src/features/subagents.ts deletes the children
+  // its record names; an earlier attempt's session is in no record), after its lock is released
+  onSessionDeleted(async (cid) => {
+    if ((await agent.harness.snapshot(SessionMeta, Number(cid) as any, context).catch(() => undefined) as any)?.parent) return;
+    const { doc } = await docs(Number(cid));
+    const ids = new Set<string>();
+    for (const run of Object.values((doc?.runs ?? {}) as Record<string, any>)) for (const n of Object.values((run?.nodes ?? {}) as Record<string, any>)) for (const s of [...(n?.attempts ?? []), ...(n?.sessionId ? [n.sessionId] : [])]) if (/^\d{1,15}$/.test(String(s))) ids.add(String(s));
+    for (const sid of ids) {
+      const child = await getSession(agent, sid);
+      if (!child) continue;
+      try { await deleteSession(child); } catch (e) { if (!(e instanceof SessionGone)) { log(`session ${sid} (a workflow node of ${cid}) not deleted: ${maskAll(String((e as any)?.message ?? e)).slice(0, 200)}`); continue; } }
+      closeStreamsOf(String(child.id));
+      log(`session ${child.id} deleted (a workflow node of deleted session ${cid})`);
+    }
+  }, { after: true });
   return { changed };
 }

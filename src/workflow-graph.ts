@@ -144,6 +144,40 @@ export function globsOverlap(p: string, q: string): boolean {
   return false;
 }
 
+/** Whether segment pattern `g` matches literal segment `s` (`*`: any run of characters, `?`: one). */
+function segmentMatches(g: string, s: string): boolean {
+  let gi = 0, si = 0, star = -1, back = 0;
+  while (si < s.length) {
+    if (gi < g.length && (g[gi] === "?" || g[gi] === s[si])) { gi++; si++; }
+    else if (gi < g.length && g[gi] === "*") { star = gi++; back = si; }
+    else if (star !== -1) { gi = star + 1; si = ++back; }
+    else return false;
+  }
+  while (gi < g.length && g[gi] === "*") gi++;
+  return gi === g.length;
+}
+/**
+ * Whether pattern `glob` (normalized) covers `path` (relative, normalized: no ".", "..", or doubled slashes): it names
+ * the path or a folder above it (the workflow_writes guard, Stage 5.2i).
+ */
+export function globCovers(glob: string, path: string): boolean {
+  const g = glob.split("/"), p = path.split("/");
+  // (i, j): glob segments from i cover path segments from j; past the glob's end everything under is covered
+  const memo = new Map<string, boolean>();
+  const go = (i: number, j: number): boolean => {
+    if (i === g.length) return true;
+    const key = `${i},${j}`;
+    const seen = memo.get(key);
+    if (seen !== undefined) return seen;
+    let ok: boolean;
+    if (g[i] === "**") ok = go(i + 1, j) || (j < p.length && go(i, j + 1));
+    else ok = j < p.length && segmentMatches(g[i]!, p[j]!) && go(i + 1, j + 1);
+    memo.set(key, ok);
+    return ok;
+  };
+  return go(0, 0);
+}
+
 /** Whether two nodes' write lists overlap (an empty list, a read-only node's, overlaps nothing). */
 export function writesOverlap(a: readonly string[] | undefined, b: readonly string[] | undefined): boolean {
   for (const p of a ?? []) for (const q of b ?? []) if (globsOverlap(p, q)) return true;

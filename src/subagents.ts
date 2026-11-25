@@ -162,6 +162,10 @@ const IDLE = "it went idle without taking the message; send it again";
 export function stalledText(name: string, quietMs: number, on: string, since: number): string {
   return `${REPORT_PREFIX}${name} stalled: no progress for ${span(quietMs)}, waiting on ${on} since ${clock(since)}. Nothing was stopped and its report still comes by itself: wait, message it, or stop it]`;
 }
+/** What the stall watch tells the parent of a workflow's stalled nodes (Stage 5.2i): one message per run. */
+export function workflowStalledText(run: string, lines: readonly string[]): string {
+  return `[workflow ${run}: ${lines.join("; ")}. Nothing was stopped and the run's report still comes by itself: wait, send the node more (op send), or cancel it]`;
+}
 /** One stall the watch tells a parent (src/features/stall-watch.ts). */
 export type StallNews = { name: string; sessionId: string; quiet: number; on: string; mark: StallMark };
 /** The end of a spawn's answer (Stage 3.8e, D148): the agent goes on with its own work instead of waiting. */
@@ -298,7 +302,7 @@ export type ChildView = { name: string; rec: ChildRecord; deleted: boolean; live
  * how far its run has come first (`progress`, src/live-now.ts runProgress): "turn 4 (12 tools), for 3 min".
  */
 export function childLine(c: ChildView, o: { parentId: string; at: number; stalledMs: number }): string {
-  const head = `${c.name} (session ${c.rec.sessionId}${c.rec.toolset === "read-only" ? ", read-only" : ""})`;
+  const head = `${c.name} (session ${c.rec.sessionId}${c.rec.toolset === "read-only" ? ", read-only" : ""}${c.rec.workflow ? `, workflow ${c.rec.workflow.run}, node ${c.rec.workflow.node}` : ""})`;
   const busy = !c.deleted && c.live?.run !== undefined;
   const st = childStatus(c.rec, { deleted: c.deleted, busy });
   // (Stage 5.0d) what a person's Stop holds there: it goes only when the person sends it
@@ -615,15 +619,21 @@ export function createSubagents(deps: SubagentDeps) {
       const meta = await tx.doc(deps.meta, conv.id);
       if (!meta.createdAt || meta.deletedAt) return [];
       const out: PendingReport[] = [];
+      const names: string[] = [];
+      // (Stage 5.2i) a workflow's nodes: one report per run, naming each
+      const runs = new Map<string, string[]>();
       for (const n of news) {
         const rec = own(state.agents, n.name) as ChildRecord | undefined;
         if (!rec || rec.deletedAt || rec.sessionId !== n.sessionId) continue;
         if (rec.stall?.told && rec.stall.since === n.mark.since) continue;
         rec.stall = { ...n.mark };
-        out.push({ name: n.name, sessionId: n.sessionId, status: "stalled", text: stalledText(n.name, n.quiet, n.on, n.mark.since) });
+        names.push(n.name);
+        if (rec.workflow) runs.set(rec.workflow.run, [...(runs.get(rec.workflow.run) ?? []), `node ${rec.workflow.node} stalled: no progress for ${span(n.quiet)}, waiting on ${n.on} since ${clock(n.mark.since)}`]);
+        else out.push({ name: n.name, sessionId: n.sessionId, status: "stalled", text: stalledText(n.name, n.quiet, n.on, n.mark.since) });
       }
+      for (const [run, lines] of runs) out.push({ name: run, sessionId: String(conv.id), status: "stalled", workflow: run, text: workflowStalledText(run, lines) });
       if (out.length) await putReports(tx, conv.id, out);
-      return out.map((r) => r.name);
+      return names;
     }, context);
     if (told.length) changed(parentId);
     return told;
@@ -832,6 +842,8 @@ export function createSubagents(deps: SubagentDeps) {
       const rec = own(doc.agents, name) as ChildRecord | undefined;
       const recLive = rec ? await isLive(rec) : false;
       if (!recLive) return reply(`No subagent named ${name}${rec ? " (it was deleted)" : ""}.`, true);
+      // (Stage 5.2i) a workflow's node goes through the workflow action: its result and its run follow it there
+      if (rec!.workflow) return reply(`${name} is node ${rec!.workflow.node} of workflow ${rec!.workflow.run}: use the workflow action (op send to give it more, op cancel to stop it).`, true);
       if (action === "stop") {
         await deps.stop(rec!.sessionId);
         deps.log(`session ${parentId}: subagent ${name} (session ${rec!.sessionId}) stopped by the agent`);
@@ -893,7 +905,7 @@ export function createSubagents(deps: SubagentDeps) {
     const doc: any = await input?.read?.snapshot?.(SubagentsDoc, input.conversationId, BACKGROUND_CONTEXT).catch(() => undefined);
     const names: string[] = [];
     for (const [name, rec] of Object.entries((doc?.agents ?? {}) as Record<string, ChildRecord>)) {
-      if (rec.deletedAt) continue;
+      if (rec.deletedAt || rec.workflow) continue; // (Stage 5.2i: a workflow's nodes are its, not named here)
       const m: any = await input.read.snapshot(deps.meta, Number(rec.sessionId), BACKGROUND_CONTEXT).catch(() => undefined);
       if (m?.createdAt && !m.deletedAt) names.push(`${name} (session ${rec.sessionId})`);
     }

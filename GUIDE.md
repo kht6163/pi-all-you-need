@@ -1488,6 +1488,24 @@ one team message from it, marked "no progress", which does not count toward the 
 stalled, Running now shows a "No progress" pill (its own row for a team member, its parent's row for a subagent), and
 the Priority view lists that row under Needs you with a warning mark in every view; both go as soon as it stops working.
 
+**Workflows.** The agent can also hand the `subagent` tool a workflow: up to 32 parts (nodes), each a brief for a
+subagent, some waiting on others. A node starts as soon as every node it depends on completed, a slot is free (the
+same 8 as the session's other subagents: its nodes at work count, finished ones do not) and no node at work writes
+files its own writes overlap (each node names the files it may change, as paths or globs from the session's folder;
+nodes whose writes overlap run one after the other; a read-only node writes nothing). Each node is a subagent session
+named `wf<n>-<node>`; its final answer is saved, masked, as `.piayn/workflows/<run>/<node>.md` in the session's folder,
+where the nodes after it read it (the file must be there when they start). The agent hears once per run, when it ends
+or pauses, not per node; a stalled node is told once per run too. A node that fails, is stopped or cancelled blocks
+only the nodes after it, which are skipped once nothing of the run works any more; a model or provider failure stops
+new nodes from starting. The agent can retry nodes (each in a new session), send a node more (a finished one starts
+again in its own session), cancel nodes or the whole run, and amend the definition (only the changed nodes and those
+after them run again). In plan mode every node must be read-only, and writing nodes of a running workflow wait for the
+plan's approval. A node's write and edit calls outside its writes are refused (its bash commands are not checked). A
+person's Stop of a node whose brief was still queued holds it there, and the run pauses (one report) until you send or
+drop it. `GET /api/sessions/<id>/workflows/<run>` shows a run, and `POST …/retry` / `…/cancel` `{nodes?}` retry or
+cancel for you; the agent's next report of the run says so. Deleting the session deletes its nodes' sessions, earlier
+attempts too; the files stay. Workflows of different sessions do not check each other's writes.
+
 ### PiP
 
 PiP is one real session per server (stored in `data/pip.json`) with tools to look into and steer the other sessions.

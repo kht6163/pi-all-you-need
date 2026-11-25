@@ -3,9 +3,10 @@
 // Run: bun test tests/unit-workflow.test.ts
 import { describe, expect, test } from "bun:test";
 import {
-  amendScope, compileWorkflow, diffFingerprints, downstream, globsOverlap, graphErrorsText, MAX_NODE_BRIEF, MAX_WORKFLOW_NODES,
+  amendScope, compileWorkflow, diffFingerprints, downstream, globCovers, globsOverlap, graphErrorsText, MAX_NODE_BRIEF, MAX_WORKFLOW_NODES,
   nodeFingerprint, normalizeGlob, writesOverlap,
 } from "../src/workflow-graph.ts";
+import { blockedWorkflowWrite } from "../src/workflows.ts";
 
 const levels = ["off", "low", "medium", "high"];
 const ro = (id: string, dependsOn?: string[]) => ({ id, brief: `do ${id}`, toolset: "read-only", ...(dependsOn ? { dependsOn } : {}) });
@@ -124,5 +125,19 @@ describe("Stage 5.2f workflow definitions", () => {
     expect(writesOverlap(undefined, ["src/a.ts"])).toBe(false);
     for (const bad of ["", "/abs", "~/x", "a/../b", "a/{b}", "a/[b]", "!a", "a\\b", ".piayn/x", "C:/x", "a/b**", "x".repeat(201)]) expect([bad, normalizeGlob(bad)]).toEqual([bad, undefined]);
     expect(normalizeGlob("./a//b/")).toBe("a/b");
+  });
+
+  test("(5.2i) a write is covered by a node's writes: the path or a folder above it; the guard (write and edit only)", () => {
+    const table: [string, string, boolean][] = [
+      ["src/**", "src/a/b.ts", true], ["src/*.ts", "src/a.ts", true], ["src/*.ts", "src/a/b.ts", false], ["src/a", "src/a/b.ts", true],
+      ["src/a/b.ts", "src/a", false], ["**/*.md", "docs/x.md", true], ["a?c", "abc", true], ["a?c", "ac", false], ["app/**", "app/[id]/page.tsx", true],
+    ];
+    for (const [g, p, want] of table) expect([g, p, globCovers(g, p)]).toEqual([g, p, want]);
+    const meta = { workflow: { run: "wf2", node: "out", writes: ["notes/**"], root: "/w/proj" } };
+    expect(blockedWorkflowWrite("write", { path: "notes/a.md" }, meta)).toBeUndefined();
+    expect(blockedWorkflowWrite("edit", { path: "/w/proj/notes/x/y.md" }, meta)).toBeUndefined();
+    expect(blockedWorkflowWrite("write", { path: "./notes//a.md" }, meta)).toBeUndefined();
+    for (const path of ["other.txt", "/w/proj2/notes/a.md", "/etc/x", "notes/../x", ""]) expect(blockedWorkflowWrite("write", { path }, meta)).toStartWith("This is node out of workflow wf2: it changes only its writes (notes/**)");
+    expect([blockedWorkflowWrite("bash", { command: "touch x" }, meta), blockedWorkflowWrite("write", { path: "x" }, {}), blockedWorkflowWrite("write", { path: "x" }, { workflow: { run: "wf1", node: "r" } })]).toEqual([undefined, undefined, undefined]);
   });
 });

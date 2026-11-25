@@ -293,6 +293,110 @@ describe("Stage 5.2h: amend, retry, send, cancel; the routes and the state", () 
   }, 90_000);
 });
 
+describe("Stage 5.2i: plan mode, the writes guard, the subagent actions and the section, deletes, a person's Stop", () => {
+  test("plan mode: a writing node is refused, read-only ones start; the guard keeps write and edit inside a node's writes", async () => {
+    const parent = await newSession();
+    expect((await c.post(`/api/sessions/${parent}/plan`, { on: true })).status).toBe(200);
+    let t = await call(parent, wf("start", { nodes: [{ id: "w", brief: "x", writes: ["a.txt"] }] }));
+    expect(t.output).toBe("plan_mode: plan mode is on: every node must be toolset read-only until the user approves the plan.");
+    t = await call(parent, wf("start", { nodes: [{ id: "look", brief: "just look", toolset: "read-only" }] }));
+    expect(t.output).toStartWith("Started workflow wf1");
+    await until(parent, (s) => !s.busy && wfReports(s).length === 1, 30_000);
+    expect((await c.post(`/api/sessions/${parent}/plan`, { on: false })).status).toBe(200);
+    await call(parent, wf("start", { nodes: [
+      { id: "out", brief: 'STUB_TOOL:write {"path":"elsewhere.txt","content":"no"}', writes: ["notes/**"] },
+      { id: "in", brief: 'STUB_TOOL:write {"path":"notes/in.md","content":"yes"}', writes: ["notes/in.md"] },
+    ] }));
+    const st = await until(parent, (s) => !s.busy && wfReports(s).length === 2 && s, 30_000);
+    expect(wfReports(st)[1]).toContain("- out: tool finished: <harness>\n".replace("\n", " ").slice(0, 30));
+    expect(wfReports(st)[1]).toContain("This is node out of workflow wf2: it changes only its writes (notes/**), from its folder. elsewhere.txt is not one of them");
+    expect([existsSync(join(folder(), "elsewhere.txt")), readFileSync(join(folder(), "notes/in.md"), "utf8")]).toEqual([false, "yes"]);
+    expect(srv.log()).toContain(": workflow writes");
+  }, 60_000);
+
+  test("message and stop refuse a node (the workflow action is its way); list names its run; the section leaves nodes out", async () => {
+    const parent = await newSession();
+    await call(parent, wf("start", { nodes: [{ id: "x", brief: "hello", toolset: "read-only" }] }));
+    const st = await until(parent, (s) => !s.busy && wfReports(s).length === 1 && s, 30_000);
+    const x = kid(st, "wf1-x").id;
+    expect((await call(parent, { action: "message", name: "wf1-x", message: "more" })).output).toBe("wf1-x is node x of workflow wf1: use the workflow action (op send to give it more, op cancel to stop it).");
+    expect((await call(parent, { action: "stop", name: "wf1-x" })).output).toStartWith("wf1-x is node x of workflow wf1");
+    expect((await call(parent, { action: "list", name: "all" })).output).toBe(`wf1-x (session ${x}, read-only, workflow wf1, node x): idle`);
+    await send(parent, "STUB_SECTION:subagents");
+    expect(await until(parent, (s) => !s.busy && [...s.items].reverse().find((i: any) => i.type === "assistant")?.text)).toBe("subagents=(none)");
+  }, 60_000);
+
+  test("a node's session deleted while it works fails the node; deleting the parent deletes every node session, earlier attempts too", async () => {
+    const parent = await newSession();
+    await call(parent, wf("start", { nodes: [{ id: "gone", brief: `STUB_BASH:sleep 20.${TAG}`, writes: ["scratch/**"] }, { id: "after", brief: "x", dependsOn: ["gone"], toolset: "read-only" }] }));
+    const g1 = await until(parent, (s) => kid(s, "wf1-gone")?.id);
+    await until(g1, (s) => s.busy);
+    expect((await c.post(`/api/sessions/${g1}/delete`, {})).status).toBe(200);
+    let st = await until(parent, (s) => !s.busy && wfReports(s).length === 1 && s, 30_000);
+    expect(wfReports(st)[0]).toContain("- gone failed: its session was deleted");
+    // a retry: a new session; the parent's delete takes it and the deleted one's place
+    await call(parent, wf("amend", { run: "wf1", nodes: [{ id: "gone", brief: "quick now", toolset: "read-only" }, { id: "after", brief: "x", dependsOn: ["gone"], toolset: "read-only" }] }));
+    st = await until(parent, (s) => !s.busy && wfReports(s).length === 2 && s, 30_000);
+    const g2 = kid(st, "wf1-gone").id, after = kid(st, "wf1-after").id;
+    expect(g2).not.toBe(g1);
+    // once more: g2 is an earlier attempt now, in no record
+    await call(parent, wf("amend", { run: "wf1", nodes: [{ id: "gone", brief: "quick again", toolset: "read-only" }, { id: "after", brief: "x", dependsOn: ["gone"], toolset: "read-only" }] }));
+    st = await until(parent, (s) => !s.busy && wfReports(s).length === 3 && s, 30_000);
+    const g3 = kid(st, "wf1-gone").id;
+    expect([g3 !== g2, (await c.get(`/api/sessions/${g2}/state`)).status]).toEqual([true, 200]);
+    expect((await c.post(`/api/sessions/${parent}/delete`, {})).status).toBe(200);
+    for (const id of [g2, g3, after]) for (const end = Date.now() + 15_000; (await c.get(`/api/sessions/${id}/state`)).status !== 404; ) { if (Date.now() > end) throw new Error(`${id} still there`); await Bun.sleep(50); }
+  }, 60_000);
+
+  test("a person's Stop holds a node's brief: the run pauses with one report; sent, it goes on and ends with one more", async () => {
+    const parent = await newSession();
+    await call(parent, wf("start", { nodes: [{ id: "solo", brief: "first", writes: ["scratch/**"] }] }));
+    let st = await until(parent, (s) => !s.busy && wfReports(s).length === 1 && s, 30_000);
+    const solo = kid(st, "wf1-solo").id;
+    // a person keeps its session busy; the agent's send revives the node, whose brief waits in that queue
+    await send(solo, `STUB_BASH:sleep 20.${TAG}`);
+    await until(solo, (s) => s.busy && s.items.some((x: any) => x.type === "tool" && x.status === "running"));
+    await call(parent, wf("send", { run: "wf1", node: "solo", message: "after your work" }));
+    for (const end = Date.now() + 10_000; ; ) {
+      const r = await c.post(`/api/sessions/${solo}/abort`, {});
+      if (r.j.held >= 1) break;
+      if (Date.now() > end) throw new Error(`nothing held: ${JSON.stringify(r.j)}`);
+      await Bun.sleep(100);
+    }
+    st = await until(parent, (s) => !s.busy && wfReports(s).length === 2 && s, 30_000);
+    expect(wfReports(st)[1]).toStartWith("[workflow wf1 paused: the user stopped node solo; the rest waits for it; the final report comes by itself]");
+    expect(st.workflows.find((r: any) => r.id === "wf1")).toMatchObject({ status: "paused", pauseWhy: "held" });
+    await until(solo, (s) => !s.busy);
+    expect((await c.post(`/api/sessions/${solo}/held`, { action: "send" })).j).toEqual({ sent: 1 });
+    st = await until(parent, (s) => !s.busy && wfReports(s).length === 3 && s, 30_000);
+    expect(wfReports(st)[2]).toContain("- solo: stub reply: after your work");
+  }, 60_000);
+});
+
+describe("Stage 5.2i: a stalled node is told once per run", () => {
+  test("its parent gets one workflow report naming the node, not a subagent's", async () => {
+    const h = join(tmp, "home-stall");
+    const s3 = await startServer({ home: h, seedProject: true, env: { ...ENV, PIAYN_SUBAGENT_STALLED_MS: "1500", PIAYN_STALL_LOOK_MS: "300" } });
+    try {
+      const c3 = client(s3.base);
+      const st3 = async (id: string) => (await c3.get(`/api/sessions/${id}/state`)).j;
+      const parent = String((await c3.post("/api/sessions", { projectId: TEST_PROJECT })).j.id);
+      await c3.post(`/api/sessions/${parent}/messages`, { text: toolMsg(wf("start", { nodes: [{ id: "slow", brief: `STUB_CALLS:${JSON.stringify([["bash", { command: `sleep 6.${TAG}` }]])}`, writes: ["scratch/**"] }] })) });
+      const all = (st: any) => (st.items ?? []).filter((x: any) => x.type === "subagent-report").map((r: any) => String(r.text ?? ""));
+      let st: any;
+      for (const end = Date.now() + 30_000; ; ) {
+        st = await st3(parent);
+        if (all(st).some((t: string) => t.startsWith("[workflow wf1: node slow stalled"))) break;
+        if (Date.now() > end) throw new Error(JSON.stringify(all(st)));
+        await Bun.sleep(100);
+      }
+      expect(all(st).find((t: string) => t.startsWith("[workflow wf1: node slow stalled"))).toMatch(/^\[workflow wf1: node slow stalled: no progress for \d+ s, waiting on .+ since \d\d:\d\d UTC\. Nothing was stopped and the run's report still comes by itself: wait, send the node more \(op send\), or cancel it\]/);
+      expect(all(st).some((t: string) => t.startsWith("[subagent wf1-slow"))).toBe(false);
+      await c3.post(`/api/sessions/${parent}/workflows/wf1/cancel`, {});
+    } finally { await s3.stop(); }
+  }, 60_000);
+});
+
 describe("a restart while a node works", () => {
   test("the run goes on after the restart: each node once, one report", async () => {
     const h2 = join(tmp, "home-restart");
