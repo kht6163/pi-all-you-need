@@ -18,11 +18,22 @@
  *
  * Where it lives: ProgressDoc (the answer's list, `answer`; Stage 5.2e adds the progress tool's own, `tool`, which wins),
  * written by src/agent.ts in one commit with SessionMeta.progress (the list row's numbers), only when its key (a hash
- * of the states and names) changes. A leaf: no piayn imports beyond mask.ts.
+ * of the states and names) changes. No import of src/agent.ts.
+ *
+ * The progress tool (Stage 5.2e, D275): with the switch "progress" on (Settings > Extensions, order 52, off by default)
+ * the agent keeps its steps itself: progress({set?, done?, blocked?, open?}) sets the list (every step open) and marks
+ * steps by number (1 = the first); `set: []` drops it, and the answers' checklists show again. The tool's list wins over
+ * the answers'. A refused call (marks without a list, a number out of range, one number marked twice) changes nothing.
+ * Replay safe (a set replaces the list, a mark is the same mark again). It changes nothing in the project: plan mode and
+ * read-only sessions allow it (registerReadOnlyCheck below). Subagents and team members get it (their own session's
+ * chip); code mode's scripts call it too (default callers). Its description is fixed (D158).
  */
 import { createHash } from "node:crypto";
-import { defineDoc } from "@earendil-works/pi-durable";
+import { defineDoc, defineTool } from "@earendil-works/pi-durable";
+import { registerExtension } from "./features/extensions.ts";
 import { maskAll } from "./mask.ts";
+import { registerReadOnlyCheck } from "./plan.ts";
+import { Type } from "./schema.ts";
 
 /** How much of a message is read: its first characters and lines. */
 export const PARSE_CHARS = 64 * 1024;
@@ -159,4 +170,95 @@ export function runningProgress(doc: { answer?: StepList; tool?: StepList } | un
   if (!p) return undefined;
   const { steps: _s, source: _src, ...rest } = p;
   return rest;
+}
+
+// ---- the progress tool (Stage 5.2e, D275)
+export const PROGRESS_EXTENSION = "progress";
+export const PROGRESS_TOOL = "progress";
+registerExtension(PROGRESS_EXTENSION, { order: 52, default: false });
+registerReadOnlyCheck((tool) => tool === PROGRESS_TOOL);
+/** The most steps the tool sets, and their length. */
+export const TOOL_STEPS = 30;
+export const TOOL_STEP_CHARS = 200;
+const DESCRIPTION = "Show the user your progress through a multi-step task: set lists the steps (all open, replacing the list; [] removes it); done, blocked and open mark steps by number, from 1.";
+const Numbers = Type.Optional(Type.Array(Type.Integer({ minimum: 1 }), { maxItems: TOOL_STEPS }));
+
+/** What a call does to the tool's list (`was`): the new list (null: removed), or why it is refused (nothing changes). */
+export function applyProgressCall(was: Step[] | undefined, args: any): { steps: Step[] | null } | { refuse: string } {
+  const a = args && typeof args === "object" ? args : {};
+  let steps: Step[] | undefined = was?.map((x) => ({ ...x }));
+  if (a.set !== undefined) {
+    if (!Array.isArray(a.set) || a.set.length > TOOL_STEPS || a.set.some((x: unknown) => typeof x !== "string" || !x.trim())) return { refuse: `set must be a list of at most ${TOOL_STEPS} step names` };
+    steps = a.set.map((x: string) => ({ text: stepText(x, TOOL_STEP_CHARS), state: "open" as const }));
+  }
+  const marks: [StepState, unknown][] = [["done", a.done], ["blocked", a.blocked], ["open", a.open]];
+  const seen = new Set<number>();
+  for (const [, list] of marks) {
+    if (list === undefined) continue;
+    if (!Array.isArray(list) || list.some((n) => !Number.isSafeInteger(n))) return { refuse: "done, blocked and open are lists of step numbers" };
+    if (!steps?.length) return { refuse: "there is no list yet: call with set first" };
+    for (const n of list as number[]) {
+      if (n < 1 || n > steps.length) return { refuse: `step ${n} is not on the list (1 to ${steps.length})` };
+      if (seen.has(n)) return { refuse: `step ${n} is marked twice` };
+      seen.add(n);
+    }
+  }
+  if (!steps) return { refuse: "there is no list yet: call with set first" };
+  for (const [state, list] of marks) for (const n of (list as number[] | undefined) ?? []) steps[n - 1]!.state = state;
+  return { steps: steps.length ? steps : null };
+}
+
+/** The tool's answer: the numbers and the next step. */
+export function progressReply(list: Checklist | undefined): string {
+  if (!list) return "Progress cleared: the user sees the checklists of your answers again.";
+  const now = nowStep(list.steps);
+  const i = now ? list.steps.findIndex((x) => x.state === (now.blocked ? "blocked" : "open")) + 1 : 0;
+  return `Progress ${list.done}/${list.total}${list.blocked ? ` (${list.blocked} blocked)` : ""}${now ? `; ${now.blocked ? "blocked" : "next"}: ${i}. ${now.text}` : "; all done"}.`;
+}
+
+export type ProgressToolDeps = {
+  /** The session's meta in the call's commit (SessionMeta), to leave out PiP and what is not a session. */
+  meta: unknown;
+  now?: () => number;
+  /** The tool changed a session's list (the server syncs the row's numbers and pushes). */
+  changed: (conversationId: string) => void;
+};
+export function createProgressTool(deps: ProgressToolDeps) {
+  const text = (t: string, more: Record<string, unknown> = {}) => ({ output: [{ type: "text" as const, text: t }], ...more });
+  return defineTool({
+    name: PROGRESS_TOOL,
+    description: DESCRIPTION,
+    parameters: Type.Object({ set: Type.Optional(Type.Array(Type.String({ maxLength: TOOL_STEP_CHARS }), { maxItems: TOOL_STEPS })), done: Numbers, blocked: Numbers, open: Numbers }),
+    replay: "safe",
+    execute: async (args: any, api: any, context: any) => {
+      const cid = Number(api.conversationId);
+      const r: { refuse?: string; list?: Checklist | null; session?: boolean } = await api.commit(async (tx: any) => {
+        const m = await tx.doc(deps.meta, cid);
+        if (!m?.createdAt || m.deletedAt || m.pip) return { session: false };
+        const d = await tx.doc(ProgressDoc, cid);
+        const got = applyProgressCall(d.tool?.steps, args);
+        if ("refuse" in got) return { refuse: got.refuse };
+        if (!got.steps) { delete d.tool; d.at = (deps.now ?? Date.now)(); return { list: null }; }
+        const list = checklistOf(got.steps);
+        if (d.tool?.key !== list.key) { d.tool = { ...list, at: (deps.now ?? Date.now)() }; d.at = d.tool.at; }
+        return { list: JSON.parse(JSON.stringify(list)) };
+      }, context);
+      if (r.session === false) return text("There is no session list to show progress in.", { isError: true });
+      if (r.refuse) return text(`Progress not changed: ${r.refuse}.`, { isError: true });
+      deps.changed(String(cid));
+      const list = r.list ?? undefined;
+      return text(progressReply(list), { details: { progress: list ? runningProgress({ tool: { ...list, at: 0 } }) ?? null : null } });
+    },
+  });
+}
+
+/** A progress call's card (the tool card's line, public/app.d/progress.js): its numbers and step now, or cleared. */
+export type ProgressCall = RunningProgress | { cleared: true };
+export function progressCall(details: any): ProgressCall | undefined {
+  const p = details?.progress;
+  if (p === null) return { cleared: true };
+  const n = (x: unknown) => Number.isSafeInteger(x) && (x as number) >= 0;
+  if (!p || !n(p.done) || !n(p.total) || !(p.total > 0) || p.done > p.total) return undefined;
+  const now = typeof p.now === "string" && p.now ? stepText(p.now, NOW_SHOWN) : "";
+  return { done: p.done, total: p.total, ...(n(p.blocked) && p.blocked > 0 ? { blocked: p.blocked } : {}), ...(now ? { now, ...(p.nowBlocked === true ? { nowBlocked: true as const } : {}) } : {}) };
 }

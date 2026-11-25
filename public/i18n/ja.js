@@ -2194,6 +2194,10 @@
     "progress.row": "計画の進み具合: {total} 手順中 {done} 完了",
     "progress.rn": "{done}/{total} 手順",
     "progress.err.bad": "進捗の要求を理解できませんでした。",
+    "progress.card": "進捗 {done}/{total}",
+    "progress.cardCleared": "進捗の一覧を消しました: 回答のチェックリストが再び表示されます",
+    "ext.progress.title": "進捗ツール",
+    "ext.progress.desc": "エージェントが自分の手順の一覧を自分で管理します（手順を決め、完了・止まっているを付ける）。ヘッダーの進捗チップ、セッションの行、実行中の画面は回答のチェックリストの代わりにその一覧を表示します。プランモード、サブエージェント・チームメンバー、code mode のスクリプトでも使えます。すべてのセッションのプロンプトが約 800 文字増えます。オフ: 進捗はエージェントのメッセージのチェックリストからのみ。",
 
     // ---- project-errors
     // projects: request errors (server codes) and why a stored project cannot be used (deny.<reason>)

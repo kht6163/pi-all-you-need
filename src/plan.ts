@@ -29,6 +29,8 @@ export const PLANNING = "Plan mode is on. Read and explore, then propose a plan;
  * the finished steps marked when the agent reports, so the session's progress (src/progress.ts) moves past 0/N.
  */
 export const PLAN_APPROVED = "The plan is approved. Go ahead and carry it out; when you report, show its checklist with finished steps marked [x].";
+/** (Stage 5.2e, D275) The approval while the progress tool is on (src/progress.ts): the agent keeps the steps with it. */
+export const PLAN_APPROVED_TOOL = "The plan is approved. Go ahead and carry it out, and keep its steps current with the progress tool.";
 
 /**
  * Tools that change nothing, or whose own calls are checked one by one (codemode's nested calls). remember (Stage 3.1b,

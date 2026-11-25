@@ -2195,6 +2195,10 @@
     "progress.row": "计划进度：{total} 个步骤中已完成 {done} 个",
     "progress.rn": "{done}/{total} 步",
     "progress.err.bad": "无法理解此进度请求。",
+    "progress.card": "进度 {done}/{total}",
+    "progress.cardCleared": "已移除进度列表：回答中的清单将重新显示",
+    "ext.progress.title": "进度工具",
+    "ext.progress.desc": "代理可以自己维护步骤列表（设定步骤，标记完成或受阻）；标题栏的进度标签、会话行和“正在运行”会显示该列表，而不是回答中的清单。可在计划模式、子代理和团队成员以及 code mode 脚本中使用。每个会话的提示词约增加 800 个字符。关闭：进度只来自代理消息中的清单。",
 
     // ---- project-errors
     // projects: request errors (server codes) and why a stored project cannot be used (deny.<reason>)

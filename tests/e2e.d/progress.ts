@@ -1,9 +1,10 @@
 // Stage 5.2d (D274): plan progress. An answer with a checklist (the stub's echo) shows the head chip "1/3 · Now: b" and
 // the row's "1/3"; a click opens the popover (the steps with their marks, focus on Hide), Esc closes it and gives the
 // focus back to the chip; ko -> en rebuilds the chip's words; Hide (POST /progress {clear: true}) takes the chip and the
-// row mark away.
+// row mark away. Stage 5.2e (D275): with the "progress" switch on, a progress call's card says "Progress 1/3 · Now: …" and
+// the chip follows the tool's list; the switch goes back to its default.
 import { expect } from "bun:test";
-import { freshSession, layers, submit, tr, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, layers, postFromPage, submit, tr, type E2EStep } from "../helpers/e2e.ts";
 
 const CHIP = `document.getElementById("progress-chip")`;
 const POP = `document.getElementById("progress-pop")`;
@@ -43,6 +44,29 @@ export default [
       await page.until(`!${POP}.hidden`, "the popover again");
       await page.eval(`${POP}.querySelector(".pp-hide").click()`);
       await page.until(`${CHIP}.hidden && ${POP}.hidden && !${ROW_MARK(sid)}`, "hidden: no chip, no row mark");
+      expect(page.errors).toEqual([]);
+    },
+  },
+  {
+    name: "progress (Stage 5.2e): the progress tool's card and the chip follow a call; the switch back off",
+    timeout: 30_000,
+    async run(ctx) {
+      const { page } = ctx;
+      await freshSession(ctx);
+      expect(await postFromPage(page, "/api/extensions", { id: "progress", on: true })).toBe(200);
+      try {
+        await submit(page, `STUB_TOOL:progress ${JSON.stringify({ set: ["read", "fix", "test"], done: [1] })}`);
+        await page.until(`!busy && !sending && document.querySelector("#log .prog-call") && !${CHIP}.hidden`, "the card and the chip");
+        expect(await page.eval<string>(`document.querySelector("#log .prog-call").textContent`)).toBe(`${await tr(page, "progress.card", { done: 1, total: 3 })} · ${await tr(page, "progress.now", { step: "fix" })}`);
+        expect(await page.eval<string>(`document.getElementById("progress-chip-count").textContent`)).toBe("1/3");
+        await page.eval(`${CHIP}.click()`);
+        await page.until(`!${POP}.hidden`, "the popover");
+        expect(await page.eval<string>(`${POP}.querySelector(".pp-src").textContent`)).toBe(await tr(page, "progress.fromTool"));
+        await page.key("Escape", "Escape", 27);
+        await page.until(`${POP}.hidden`, "closed");
+      } finally {
+        expect(await postFromPage(page, "/api/extensions", { id: "progress", on: null })).toBe(200);
+      }
       expect(page.errors).toEqual([]);
     },
   },

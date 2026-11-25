@@ -3,14 +3,18 @@
 // echo ("stub reply: <the message>"): /state's progress, the list row, a newer checklist replacing the older one, an
 // answer without one keeping it, a done list cleared by the person's next message, a tool round's own text
 // (STUB_SAY_TOOL, the afterTools hook), the same key writing nothing, Hide, the `sessions` event's numbers, Running
-// now's pill, a fork without it, a restart keeping it. Run: bun test tests/progress.test.ts
+// now's pill, a fork without it, a restart keeping it. Stage 5.2e (D275): the progress tool (what a call does, refusals
+// that change nothing, its card), off by default, its list winning over the answers', set [] going back to them, plan
+// mode and read-only sessions allowing it, scripts calling it (code mode on and only), the approval's words while it is
+// on, and what it adds to the prompt in the three code modes (at most TOOL_PROMPT_MAX). Run: bun test tests/progress.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { scannedProgress } from "../src/agent.ts";
-import { checklistOf, nowStep, parseChecklist, progressState, PROGRESS_SCAN, STEP_CHARS, STEPS_KEPT } from "../src/progress.ts";
+import { blockedInPlanMode, blockedReadOnly, PLAN_APPROVED, PLAN_APPROVED_TOOL } from "../src/plan.ts";
+import { applyProgressCall, checklistOf, nowStep, parseChecklist, progressCall, progressReply, progressState, PROGRESS_SCAN, STEP_CHARS, STEPS_KEPT, TOOL_STEPS } from "../src/progress.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
-import { client, waitReply, type Client } from "./helpers/http.ts";
-import { startServer, type Srv } from "./helpers/server.ts";
+import { client, runTools, waitReply, type Client } from "./helpers/http.ts";
+import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-progress-");
@@ -201,4 +205,125 @@ describe("over HTTP (the stub's echo)", () => {
     expect((await state(id)).progress).toMatchObject({ done: 1, total: 2 });
     expect((await row(id)).progress).toEqual({ done: 1, total: 2 });
   }, 60_000);
+});
+
+describe("the progress tool (Stage 5.2e)", () => {
+  test("applyProgressCall: set replaces (all open), marks by number; refusals change nothing", () => {
+    const three = applyProgressCall(undefined, { set: ["a", "b", "c"], done: [1], blocked: [3] });
+    expect(three).toEqual({ steps: [{ text: "a", state: "done" }, { text: "b", state: "open" }, { text: "c", state: "blocked" }] });
+    const was = (three as any).steps;
+    expect(applyProgressCall(was, { done: [2], open: [1] })).toEqual({ steps: [{ text: "a", state: "open" }, { text: "b", state: "done" }, { text: "c", state: "blocked" }] });
+    expect(was[0].state).toBe("done"); // (not changed in place)
+    expect(applyProgressCall(was, { set: [] })).toEqual({ steps: null });
+    expect(applyProgressCall(was, {})).toEqual({ steps: was });
+    for (const [w, a, why] of [
+      [undefined, { done: [1] }, /no list yet/], [undefined, {}, /no list yet/], [was, { done: [4] }, /step 4 is not on the list \(1 to 3\)/], [was, { done: [0] }, /step 0/],
+      [was, { done: [1], blocked: [1] }, /step 1 is marked twice/], [was, { done: ["1"] }, /lists of step numbers/], [was, { set: "a" }, /set must be/],
+      [was, { set: Array.from({ length: TOOL_STEPS + 1 }, () => "x") }, /set must be/], [was, { set: ["a", " "] }, /set must be/],
+    ] as const) expect((applyProgressCall(w as any, a) as any).refuse).toMatch(why);
+    expect(progressReply(checklistOf((three as any).steps))).toBe("Progress 1/3 (1 blocked); next: 2. b.");
+    expect(progressReply(checklistOf([{ text: "a", state: "done" }, { text: "b", state: "blocked" }]))).toBe("Progress 1/2 (1 blocked); blocked: 2. b.");
+    expect(progressReply(undefined)).toMatch(/^Progress cleared/);
+    expect([progressCall({ progress: null }), progressCall({ progress: { done: 1, total: 2, now: `x ${SECRET}` } }), progressCall({}), progressCall({ progress: { done: 3, total: 2 } })])
+      .toEqual([{ cleared: true }, { done: 1, total: 2, now: "x [REDACTED]" }, undefined, undefined]);
+  });
+
+  test("plan mode and read-only sessions allow it; the approval's words while it is on", () => {
+    expect(blockedInPlanMode("progress", { set: ["a"] })).toBeUndefined();
+    expect(blockedReadOnly("progress", { set: ["a"] })).toBeUndefined();
+    expect(PLAN_APPROVED_TOOL).toBe("The plan is approved. Go ahead and carry it out, and keep its steps current with the progress tool.");
+    expect(PLAN_APPROVED).not.toBe(PLAN_APPROVED_TOOL);
+  });
+
+  const HOME = join(tmp, "tool");
+  let s: Srv, c: Client;
+  const state = async (id: string) => (await c.get(`/api/sessions/${id}/state`)).j;
+  const newSession = async () => String((await c.post("/api/sessions", { projectId: TEST_PROJECT })).j.id);
+  const call = async (id: string, args: unknown) => (await runTools(c, id, `STUB_TOOL:progress ${JSON.stringify(args)}`))[0];
+  const progressIs = async (id: string, want: (p: any) => boolean, ms = 10_000) => {
+    const until = Date.now() + ms;
+    for (;;) {
+      const st = await state(id);
+      if (!st.busy && want(st.progress)) return st.progress;
+      if (Date.now() > until) throw new Error(`progress: ${JSON.stringify(st.progress)}`);
+      await Bun.sleep(20);
+    }
+  };
+  beforeAll(async () => { s = await startServer({ home: HOME, seedProject: true }); c = client(s.base); }, 30_000);
+  afterAll(() => s?.stop());
+
+  test("off by default; on: its list wins over the answers', its card, refusals, set [] back to the answers'; scripts call it", async () => {
+    const id = await newSession();
+    expect(String((await call(id, { set: ["a", "b"] })).output)).toContain("Tool progress is not available");
+    expect((await c.post("/api/extensions", { id: "progress", on: true })).status).toBe(200);
+    try {
+      expect((await c.post(`/api/sessions/${id}/messages`, { text: "Answer:\n- [x] x\n- [x] y\n- [ ] z" })).status).toBe(202);
+      await waitReply(c, id, "stub reply: Answer:");
+      await progressIs(id, (p) => p?.source === "answer" && p.total === 3);
+      const t = await call(id, { set: ["read", "fix", "test"], done: [1] });
+      expect([t.status, String(t.output), t.progress]).toEqual(["done", "Progress 1/3; next: 2. fix.", { done: 1, total: 3, now: "fix" }]);
+      expect(await progressIs(id, (p) => p?.source === "tool")).toMatchObject({ done: 1, total: 3, now: "fix" });
+      expect((await c.get("/api/sessions")).j.sessions.find((r: any) => r.id === id).progress).toEqual({ done: 1, total: 3 });
+      // a refused call changes nothing
+      const bad = await call(id, { done: [9] });
+      expect([bad.status, String(bad.output)]).toEqual(["error", "Progress not changed: step 9 is not on the list (1 to 3)."]);
+      expect((await state(id)).progress).toMatchObject({ source: "tool", done: 1 });
+      // a newer answer's checklist does not replace the tool's list
+      const lines = () => s.log().split(`session ${id} progress `).length - 1, before = lines();
+      expect((await c.post(`/api/sessions/${id}/messages`, { text: "Other:\n- [ ] p\n- [ ] q" })).status).toBe(202);
+      await waitReply(c, id, "stub reply: Other:");
+      for (const until = Date.now() + 10_000; lines() === before; await Bun.sleep(20)) if (Date.now() > until) throw new Error("the answer's list was not stored");
+      expect((await state(id)).progress).toMatchObject({ source: "tool", total: 3 });
+      const cleared = await call(id, { set: [] });
+      expect(cleared.progress).toEqual({ cleared: true });
+      expect(await progressIs(id, (p) => p?.source === "answer")).toMatchObject({ total: 2, done: 0, now: "p" });
+      // plan mode: allowed
+      expect((await c.post(`/api/sessions/${id}/plan`, { on: true })).status).toBe(200);
+      const inPlan = await call(id, { set: ["look", "propose"] });
+      expect([inPlan.status, String(inPlan.output)]).toEqual(["done", "Progress 0/2; next: 1. look."]);
+      // the approval asks to keep the steps with the tool
+      expect((await c.post(`/api/sessions/${id}/plan`, { approve: true })).status).toBe(202);
+      await waitReply(c, id, "stub reply: The plan is approved");
+      expect([...(await state(id)).items].reverse().find((i: any) => i.type === "user")?.text).toBe(PLAN_APPROVED_TOOL);
+      // a script calls it (code mode on, the default)
+      const sc = (await runTools(c, id, 'STUB_CODE:return await tools.progress({ set: ["one", "two"], done: [2] })'))[0];
+      expect([sc.name, sc.status, String(sc.output)]).toEqual(["codemode", "done", expect.stringContaining("Progress 1/2; next: 1. one.")]);
+      expect(await progressIs(id, (p) => p?.total === 2 && p.done === 1 && p.source === "tool")).toMatchObject({ now: "one" });
+    } finally {
+      expect((await c.post("/api/extensions", { id: "progress", on: null })).status).toBe(200);
+    }
+  }, 60_000);
+});
+
+/** At most this many characters more in a new session's first request with the switch on (Stage 5.2e; measured: see the log). */
+const TOOL_PROMPT_MAX = 850;
+describe("the progress tool's cost in the prompt (Stage 5.2e)", () => {
+  const servers: Srv[] = [];
+  afterAll(async () => { for (const x of servers) await x.stop(); });
+  /** A new session's first request on `srv`: its sections' and tools' characters, all of them (Pi's own tools too: the same on both sides). */
+  const total = async (c: Client) => {
+    const id = String((await c.post("/api/sessions", { projectId: TEST_PROJECT })).j.id);
+    expect((await c.post(`/api/sessions/${id}/messages`, { text: "STUB_PROMPT_SIZES" })).status).toBe(202);
+    const sizes = JSON.parse((await waitReply(c, id, "sizes=", 20_000)).text.slice("sizes=".length));
+    return { n: [...Object.values(sizes.sections), ...Object.values(sizes.tools)].reduce((a: number, b: any) => a + Number(b), 0) as number, tools: Object.keys(sizes.tools) };
+  };
+  test(`with the switch on, at most ${TOOL_PROMPT_MAX} more characters in code mode off, on and only; scripts call it in only`, async () => {
+    const run = async (mode: string, args: string[]) => {
+      const srv = await startServer({ home: join(tmp, `cost-${mode}`), seedProject: true, args });
+      servers.push(srv);
+      const c = client(srv.base);
+      const off = await total(c);
+      expect((await c.post("/api/extensions", { id: "progress", on: true })).status).toBe(200);
+      const on = await total(c);
+      return { mode, c, more: on.n - off.n, offered: on.tools.includes("progress") };
+    };
+    const got = await Promise.all([run("off", ["--code-mode", "off"]), run("on", []), run("only", ["--code-mode", "only"])]);
+    console.log(`progress tool prompt cost: ${got.map((g) => `${g.mode} +${g.more}`).join(", ")} (max ${TOOL_PROMPT_MAX})`);
+    for (const g of got) expect([g.mode, g.more > 0, g.more <= TOOL_PROMPT_MAX]).toEqual([g.mode, true, true]);
+    expect(got.map((g) => g.offered)).toEqual([true, true, false]); // (only: a script's tool, in the codemode section)
+    const only = got[2]!.c;
+    const id = String((await only.post("/api/sessions", { projectId: TEST_PROJECT })).j.id);
+    const sc = (await runTools(only, id, 'STUB_CODE:return await tools.progress({ set: ["a", "b"] })'))[0];
+    expect(String(sc.output)).toContain("Progress 0/2; next: 1. a.");
+  }, 90_000);
 });

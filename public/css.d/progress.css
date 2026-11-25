@@ -29,3 +29,7 @@
 .s-prog[data-state=blocked]{ color:var(--danger); }
 .prog-wrap:has(> .progress-chip[hidden]){ display:none; }
 .rn-pill[data-kind="checklist"]{ font-variant-numeric:tabular-nums; }
+/* (Stage 5.2e) the progress tool's card line */
+.prog-call{ margin:0 0 var(--s-2); font-size:13px; color:var(--fg); font-variant-numeric:tabular-nums; }
+.prog-call[data-state=done]{ color:var(--accent); }
+.prog-call[data-state=blocked]{ color:var(--danger); }

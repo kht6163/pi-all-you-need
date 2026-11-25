@@ -144,3 +144,20 @@ function progRows(ids) {
   }
 }
 App.onSse("sessions", (ev) => { try { progRows(applyProgress(knownSessions(), JSON.parse(ev.data))); } catch {} }, { stream: "both", order: 162 }); // (after the row status's, 10)
+
+// ---- the progress tool's card (Stage 5.2e, D275): the list a call left ("Progress 3/7 · Now: …") or that it removed it
+function progCallCard(n, item, body) {
+  if (item.name !== "progress") return;
+  const p = item.progress;
+  const sig = `${I18N.locale()}\u0000${JSON.stringify(p || null)}`;
+  let line = body.querySelector(":scope > .prog-call");
+  if (line && line.__sig === sig) return;
+  if (!p) { if (line) line.remove(); return; }
+  if (!line) { line = el("p", "prog-call"); body.prepend(line); }
+  line.__sig = sig;
+  if (p.cleared) { line.textContent = t("progress.cardCleared"); delete line.dataset.state; return; }
+  const now = p.now ? t(p.nowBlocked ? "progress.blockedNow" : "progress.now", { step: p.now }) : t("progress.allDone");
+  line.textContent = `${t("progress.card", { done: p.done, total: p.total })}${p.blocked ? ` · ${t("progress.blocked", { count: p.blocked })}` : ""} · ${now}`;
+  line.dataset.state = !p.now ? "done" : p.nowBlocked ? "blocked" : "open";
+}
+App.on("toolCard", progCallCard, 52);

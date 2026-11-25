@@ -2218,6 +2218,10 @@
     "progress.row": "계획 진행: {total}단계 중 {done}단계 끝남",
     "progress.rn": "{done}/{total}단계",
     "progress.err.bad": "진행 요청을 이해하지 못했습니다.",
+    "progress.card": "진행 {done}/{total}",
+    "progress.cardCleared": "진행 목록을 지웠어요: 답의 체크리스트가 다시 보여요",
+    "ext.progress.title": "진행 도구",
+    "ext.progress.desc": "에이전트가 자기 단계 목록을 직접 관리해요(단계 정하기, 끝남·막힘 표시). 머리의 진행 칩, 세션 행, 실행 중 화면이 답의 체크리스트 대신 그 목록을 보여 줘요. plan 모드, 서브에이전트·팀원, code mode 스크립트에서도 쓸 수 있어요. 모든 세션의 프롬프트가 약 800자 늘어나요. 끄면: 진행은 에이전트 메시지의 체크리스트에서만 와요.",
 
     // ---- project-errors
     // projects: request errors (server codes) and why a stored project cannot be used (deny.<reason>)

@@ -976,6 +976,13 @@ away until the agent writes a new checklist. Plan mode asks for the plan as such
 carried out with its finished steps marked when the agent reports. Step names are shown masked and cut; nothing is
 added to the prompt.
 
+With the `progress` switch on (settings > Extensions, off by default) the agent also gets a `progress` tool:
+`progress({set: ["read the code", "fix it", "test"], done: [1]})` sets its list (every step open, at most 30) and marks
+steps by number (`done`, `blocked`, `open`, from 1); `set: []` removes it. That list wins over the checklists in its
+answers until removed. A call that marks a step not on the list, or one step twice, changes nothing and says why. Plan
+mode, read-only subagents, subagents and team members and code mode scripts (`tools.progress`) can use it; an approved
+plan then asks the agent to keep its steps current with the tool. Its card says `Progress 1/3 · Now: fix it`.
+
 ### Scheduled messages
 
 **Scheduled messages**: `/schedule in 30m check the build`, the session ⋯ menu's "Scheduled messages…" or the
@@ -1414,6 +1421,7 @@ model request and reaches every open tab at once).
 | `pr-comment` | off | the `pr_comment` tool: the agent proposes a comment on the session's PR; only a comment you approve in the confirmation dialog is posted with `gh` |
 | `host-projects` | off | a local project you add while it is on starts without a sandbox, and settings > Projects turns a project's sandbox off (after a confirmation) or back on: such a project's tools run on this machine as you (see [Projects without a sandbox](#projects-without-a-sandbox)) |
 | `mcp` | off | MCP servers (stdio on the host after approval in Settings > MCP, or remote Streamable HTTP), globally or per project |
+| `progress` | off | the `progress` tool: the agent keeps its list of steps itself, which the header's progress chip shows instead of its answers' checklists (see [Progress](#progress)); about 570 more characters in every session's prompt |
 
 ### Shell commands (`!cmd`)
 

@@ -2196,6 +2196,10 @@
     "progress.row": "Plan progress: {done} of {total} steps done",
     "progress.rn": "{done}/{total} steps",
     "progress.err.bad": "The progress request was not understood.",
+    "progress.card": "Progress {done}/{total}",
+    "progress.cardCleared": "Progress list removed: the answers' checklists show again",
+    "ext.progress.title": "Progress tool",
+    "ext.progress.desc": "The agent can keep a list of its steps itself (set the steps, mark them done or blocked); the header's progress chip, the session's row and Running now show that list instead of the checklist in its answers. Allowed in plan mode, for subagents and team members, and in code mode scripts. Adds about 800 characters to every session's prompt. Off: progress comes from the checklists in the agent's messages only.",
 
     // ---- project-errors
     // projects: request errors (server codes) and why a stored project cannot be used (deny.<reason>)

@@ -3,7 +3,8 @@
  * POST /api/sessions/<id>/plan, registered by registerPlanRoutes with src/server.ts sessionRoute.
  */
 import { QueueFull, SendRefused, SessionGone, sendMessage, sessionPlan, sessionWorking, setPlanMode, submittedRequest, type Agent } from "../agent.ts";
-import { PLAN_APPROVED } from "../plan.ts";
+import { PLAN_APPROVED, PLAN_APPROVED_TOOL } from "../plan.ts";
+import { PROGRESS_EXTENSION } from "../progress.ts";
 import type { Json, Log, SessionRouteFn } from "./route.ts";
 import type { RefreshStateFn, RegisterStateFn } from "./state.ts";
 
@@ -12,9 +13,11 @@ export type PlanRouteDeps = {
   /** src/server.ts modelGate: the send gate (the model the next message uses must be usable, else its 409). */
   modelGate: (conv: any) => Promise<{ next?: { provider: string; modelId: string }; refuse?: Response }>;
   registerState: RegisterStateFn; refreshState: RefreshStateFn;
+  /** (Stage 5.2e) the switches: with "progress" on, the approval asks to keep the steps with the progress tool. */
+  extensions?: { isEnabled(id: string): boolean };
 };
 
-export function registerPlanRoutes({ sessionRoute, json, log, agent, modelGate, registerState, refreshState }: PlanRouteDeps): void {
+export function registerPlanRoutes({ sessionRoute, json, log, agent, modelGate, registerState, refreshState, extensions }: PlanRouteDeps): void {
   // /state and the SSE state: {plan: {on, at}} while plan mode is on (Stage 3.0w order 40, after the branch).
   registerState("plan", { order: 40, hub: true, load: (conv) => sessionPlan(agent, conv) });
   // Plan mode (Stage 2.5f, plan.ts; pi-pocket's setPlan / approvePlan): POST, 4 KB body.
@@ -54,7 +57,8 @@ export function registerPlanRoutes({ sessionRoute, json, log, agent, modelGate, 
       if (!off.changed) return await planOff(); // a second approval raced this one
       await pushPlan();
       let sent: any;
-      try { sent = await sendMessage(conv, PLAN_APPROVED, requestId, agent.thinkingLevel, "followUp", undefined, g.next, agent.chooseNext); }
+      const approved = extensions?.isEnabled(PROGRESS_EXTENSION) ? PLAN_APPROVED_TOOL : PLAN_APPROVED;
+      try { sent = await sendMessage(conv, approved, requestId, agent.thinkingLevel, "followUp", undefined, g.next, agent.chooseNext); }
       catch (e) {
         // the plan mode it was, with its time (a new one would hide the plan answered before it: planProposed)
         const back = await setPlanMode(conv, true, agent, prev.at).catch(() => undefined);

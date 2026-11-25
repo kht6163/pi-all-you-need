@@ -39,7 +39,7 @@ import { cleanTitle, titleRequest, TITLE_MAX_TOKENS, TITLE_TIMEOUT_MS, wantsTitl
 import { SessionActivity, type RowStatus } from "./activity.ts";
 import { viewOnce } from "./durable-views.ts"; // a view read once (pi-durable 1.5: no viewState, Stage 4.7j)
 import { blockedInPlanMode, blockedReadOnly, PLANNING, planField, READ_ONLY, registerReadOnlyCheck, type PlanState } from "./plan.ts";
-import { allDone, messageText, parseChecklist, PROGRESS_SCAN, ProgressDoc, progressRow, progressState, shownList, type ProgressRow, type ProgressState, type StepList } from "./progress.ts"; // plan progress (Stage 5.2d, D274)
+import { allDone, createProgressTool, messageText, parseChecklist, PROGRESS_EXTENSION, PROGRESS_SCAN, PROGRESS_TOOL, progressCall, ProgressDoc, progressRow, progressState, shownList, type ProgressRow, type ProgressState, type StepList } from "./progress.ts"; // plan progress (Stage 5.2d, D274; its tool 5.2e, D275)
 import { createMcpTools, GATE_UNREADABLE, gateOf, gatePending, MCP_PROJECT, mcpCardOf, mcpExtensionName, mcpOrigin, noteMcpOrigin, openMcpGate, type McpCard, type McpGate, type McpTools, type McpToolSource } from "./mcp/tools.ts"; // MCP servers' tools (Stage 3.7f; the unattended gate, 3.7g)
 import { checkTail, CHECK_TIMEOUT_MS, COUNTED, CUT_OFF_TAIL, GOAL_ENTRY_KIND, GOAL_PREFIX, GOAL_CHECK_NOTES, GOAL_EVENTS, goalCheckNote, goalContinue, goalEntryText, goalField, GoalRefused, goalSection, MAX_CHECKS, type GoalCheck, type GoalEvent, type GoalState, type GoalView } from "./goals.ts";
 import { createScheduleTask, MAX_SCHEDULES, SCHEDULE_ENTRY_KIND, SCHEDULE_GUIDE, ScheduleDoc, ScheduleRefused, scheduledContent, scheduleKind, schedulesField, scheduleNoteText, scheduleSkipText, SCHEDULED_PREFIX, ScheduleLate, SKIP_TEXT, type ScheduleItem, type ScheduleRequest, type ScheduleView, type SendOutcome } from "./schedules.ts";
@@ -1307,6 +1307,11 @@ export async function openAgent(opts: AgentOptions) {
   const syncBackgroundTool = () => { if (!backgroundExt) return; if (ext.isEnabled(BACKGROUND_EXTENSION)) registry.install(backgroundExt); else registry.uninstall(backgroundExt); };
   syncBackgroundTool();
   ext.onChange?.((v) => { if (v.id === BACKGROUND_EXTENSION) syncBackgroundTool(); });
+  /** The progress tool (Stage 5.2e, D275, src/progress.ts) follows the progress switch the same way (off by default). */
+  const progressExt = defineExtension({ name: "piayn-progress", tools: [createProgressTool({ meta: SessionMeta, ...(opts.now ? { now: opts.now } : {}), changed: (cid) => { void progressQueue(cid, async () => { await progressWrite(Number(cid), () => true); }); } }) as any] });
+  const syncProgressTool = () => { if (ext.isEnabled(PROGRESS_EXTENSION)) registry.install(progressExt); else registry.uninstall(progressExt); };
+  syncProgressTool();
+  ext.onChange?.((v) => { if (v.id === PROGRESS_EXTENSION) syncProgressTool(); });
   /** The team tool the same way (Stage 3.3g; no tasks: a message is sent by the call itself). */
   /** (Stage 5.0h, D266) the team reporter: installed with the teams feature, whatever the switch, so answers keep coming. */
   if (opts.teams) registry.install(teams.taskExtension);
@@ -1329,6 +1334,7 @@ export async function openAgent(opts: AgentOptions) {
     ...(askExt ? [askExt] : []),
     ...(lspExt ? [lspExt] : []),
     ...(backgroundExt ? [backgroundExt] : []),
+    progressExt,
     ...(opts.extraExtensions ?? []),
   ];
   const harness = await Harness.open(await openNodeSqliteStorage(opts.dbPath), {
@@ -4007,7 +4013,9 @@ entryViews.register("pi.tool-result", {
     const dsg = tool?.name === DESIGN_TOOL && !message.isError ? designCall(message.details) : undefined;
     // ask (Stage 4.1d): the answers a call got, or that it was declined ({answers} | {declined}; its card: public/app.d/ask.js)
     const ask = tool?.name === ASK_TOOL && !message.isError ? askCall(message.details) : undefined;
-    if (tool) Object.assign(tool, { status, output }, diff, ids, mem ? { memory: mem } : {}, prc ? { prComment: prc } : {}, arc ? { archify: arc } : {}, dsg ? { design: dsg } : {}, ask ? { ask } : {}, mcpCardOf(tool.name, message.details), tool.name === CODEMODE_TOOL_NAME ? { __details: message.details ?? null } : {});
+    // progress (Stage 5.2e): the list a call left ({done, total, blocked?, now?, nowBlocked?} | {cleared}; its card: public/app.d/progress.js)
+    const prg = tool?.name === PROGRESS_TOOL && !message.isError ? progressCall(message.details) : undefined;
+    if (tool) Object.assign(tool, { status, output }, diff, ids, mem ? { memory: mem } : {}, prc ? { prComment: prc } : {}, arc ? { archify: arc } : {}, dsg ? { design: dsg } : {}, ask ? { ask } : {}, prg ? { progress: prg } : {}, mcpCardOf(tool.name, message.details), tool.name === CODEMODE_TOOL_NAME ? { __details: message.details ?? null } : {});
   },
 });
 // the summary the model now sees in place of the older messages: shown folded under the note

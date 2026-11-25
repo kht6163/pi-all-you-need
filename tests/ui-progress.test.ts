@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
 import { ROOT } from "./helpers/env.ts";
-import { appSource, cssSource, hookFns, htmlSource, loadLib, overlayRegs, sseRegs, withLocale } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, hookFns, htmlSource, loadLib, overlayRegs, sseRegs, withLocale } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -62,10 +62,13 @@ describe("plan progress (Stage 5.2d)", () => {
     expect(frag).not.toMatch(/innerHTML|insertAdjacentHTML|\.style\.|fillMarkdown/);
     expect(UI.requestErrorText("bad_progress", "x")).not.toBe("x");
     expect(cssSource()).toContain(".progress-chip{");
+    // (Stage 5.2e) the progress tool's card
+    expect(hookFns(app, "toolCard")).toContain("progCallCard");
+    expect(fnBody(app, "progCallCard")).toContain('if (item.name !== "progress") return;');
   });
 
   test("every progress key in the four languages, a real translation each", () => {
-    const keys = ["progress.title", "progress.now", "progress.blockedNow", "progress.blocked", "progress.allDone", "progress.fromAnswer", "progress.fromTool", "progress.more", "progress.state.open", "progress.state.done", "progress.state.blocked", "progress.hide", "progress.hideTitle", "progress.failed", "progress.row", "progress.rn", "progress.err.bad"];
+    const keys = ["progress.title", "progress.now", "progress.blockedNow", "progress.blocked", "progress.allDone", "progress.fromAnswer", "progress.fromTool", "progress.more", "progress.state.open", "progress.state.done", "progress.state.blocked", "progress.hide", "progress.hideTitle", "progress.failed", "progress.row", "progress.rn", "progress.err.bad", "progress.card", "progress.cardCleared", "ext.progress.title", "ext.progress.desc"];
     for (const k of keys) for (const l of I18N_LOCALES) expect([l, k, withLocale(l, () => I18N.t(k, { step: "s", count: 2, done: 1, total: 2, error: "e" }))]).not.toEqual([l, k, k]);
     expect(withLocale("en", () => I18N.t("progress.chip", { done: 4, total: 10 }))).toBe("4/10");
     expect(withLocale("en", () => I18N.t("progress.more", { count: 1 }))).toBe("+1 more step");
