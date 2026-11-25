@@ -28,7 +28,8 @@ import { freshSession, layers, menuActs, postFromPage, type E2EStep } from "../h
 // idle parent (src/subagents.ts gatherMs). Stage 3.5w: the stub providers (src/registry.ts createStubProviders: stub-key,
 // stub-oauth, ...; no network) and a made-up stub-key key (a fixed string, no file), so a second model can be allowed;
 // the default model stays piayn-stub/stub. All modules share the fragment server: the model list has those rows too.
-export const serverEnv = { PIAYN_SUBAGENT_GATHER_MS: "50", PIAYN_STUB_PROVIDERS: "1", PIAYN_STUB_KEY: "stub-e2e-key-0000000000000000" };
+// Stage 5.2c: the linked sessions' progress is pushed every 300 ms here (src/features/subagents.ts PROGRESS_MS 3 s).
+export const serverEnv = { PIAYN_SUBAGENT_GATHER_MS: "50", PIAYN_STUB_PROVIDERS: "1", PIAYN_STUB_KEY: "stub-e2e-key-0000000000000000", PIAYN_SUBAGENT_PROGRESS_MS: "300" };
 const OTHER = "stub-key/stub-key-model";
 
 export default [
@@ -205,6 +206,50 @@ export default [
       await page.eval(`document.querySelector("#sa-parent .sa-parent-link").click()`);
       await page.until(inParent, "the parent in the child's place");
       expect(await page.eval<number>(at)).toBe(start);
+      expect(page.errors).toEqual([]);
+    },
+  },
+  {
+    // (Stage 5.2c, D273) state.linkedProgress drawn: a working card's line (turn and tools, what it does, its ticking
+    // time), a turn's spawns as one group with its counts in its first card, which follow the children; the list's counts;
+    // a long group's fold (the grouping over made-up cards in the page)
+    name: "subagents (Stage 5.2c): a working card's progress line and ticking time; a group's counts in its first card follow the children; the fold",
+    async run(ctx) {
+      const { page } = ctx;
+      const psid = await freshSession(ctx);
+      const tag = `${process.pid}${Date.now()}`;
+      const calls = [["subagent", { action: "spawn", name: "e2e-busy", message: `STUB_BASH:sleep 30.${tag.slice(-6)}` }], ["subagent", { action: "spawn", name: "e2e-quick", message: "hi" }]];
+      expect(await postFromPage(page, `/api/sessions/${psid}/messages`, { text: `STUB_CALLS:${JSON.stringify(calls)}` })).toBe(202);
+      const busy = `document.querySelector('#col .sa-card[data-name="e2e-busy"]')`;
+      const counts = (list: [string, number][]) => `PiaynLib.subagentGroupText(${JSON.stringify(list.map(([status, count]) => ({ status, count })))})`;
+      await page.until(`(() => { const c = ${busy}, h = c && c.querySelector(".sa-run-head .sa-run-counts"); return c && c.dataset.status === "working" && c.querySelector(".sa-progress .sa-progress-turn") && c.querySelector(".sa-progress-now") && c.querySelector(".sa-progress-elapsed") && h && h.textContent === ${counts([["working", 1], ["done", 1]])}; })()`, "the working card's line, the group's counts in its first card").catch(async (e) => { throw new Error(`${e.message}\nDBG ${await page.eval(`JSON.stringify([[...document.querySelectorAll("#col .sa-card")].map((c) => [c.dataset.name, c.dataset.status, c.textContent, c.previousElementSibling && c.previousElementSibling.className]), lastState && lastState.linkedProgress, lastState && lastState.subagents])`)}`); });
+      expect(await page.eval(`[${busy}.querySelector(".sa-progress-turn").textContent, ${busy}.querySelector(".sa-progress-now").textContent, document.querySelectorAll("#col .sa-run-head").length, !!document.querySelector('#col .sa-card[data-name="e2e-quick"] .sa-progress')]`))
+        .toEqual([await page.eval(`PiaynI18n.t("sa.progress.turn", { turns: "1" }) + " (" + PiaynI18n.t("sa.progress.tools", { count: 1 }) + ")"`), `bash sleep 30.${tag.slice(-6)}`, 1, false]);
+      // the time ticks by itself (text only: the line is the same node)
+      const line = await page.eval<string>(`(window.__e2eSaLine = ${busy}.querySelector(".sa-progress"), ${busy}.querySelector(".sa-progress-elapsed").textContent)`);
+      await page.until(`${busy}.querySelector(".sa-progress-elapsed").textContent !== ${JSON.stringify(line)} && ${busy}.querySelector(".sa-progress") === window.__e2eSaLine`, "the time ticked");
+      // the list says the counts
+      await page.eval(`document.getElementById("sa-chip").click()`);
+      await page.until(`!document.getElementById("sa-list").hidden && ${layers(1)} && document.getElementById("sa-counts").textContent === ${counts([["working", 1], ["done", 1]])}`, "the list's counts");
+      await page.key("Escape", "Escape", 27);
+      await page.until(`document.getElementById("sa-list").hidden && ${layers(0)}`, "the list closed");
+      // stopped: no line, the counts follow
+      const kid = await page.eval<string>(`${busy}.dataset.sid`);
+      expect(await postFromPage(page, `/api/sessions/${kid}/abort`, {})).toBe(200);
+      await page.until(`${busy}.dataset.status === "stopped" && !${busy}.querySelector(".sa-progress") && ${busy}.querySelector(".sa-run-counts").textContent === ${counts([["done", 1], ["stopped", 1]])}`, "stopped: the counts follow");
+      // a group of 7: its finished cards past the first fold (at work, waiting, failed never), "+K done" opens it
+      expect(await page.eval(`(() => {
+        const sts = ["idle", "working", "idle", "queued", "failed", "stopped", "idle"], box = document.createElement("div"), keep = saChildren;
+        sts.forEach((_, i) => { const d = document.createElement("div"); d.className = "sa-card"; d.dataset.sid = String(900001 + i); d.dataset.kind = "subagent"; box.append(d); });
+        try {
+          saChildren = sts.map((status, i) => ({ name: "n" + i, id: String(900001 + i), status }));
+          saGroupCards([...box.children]);
+          const shut = [...box.children].map((n) => n.dataset.fold || "").join(","), head = box.firstChild.__saRun;
+          saUnfolded.add("900001"); saGroupCards([...box.children]);
+          const open = [...box.children].map((n) => n.dataset.fold || "").join(",");
+          return [shut, head.fold, head.open, open, box.children[1].__saRun];
+        } finally { saChildren = keep; saUnfolded.delete("900001"); }
+      })()`)).toEqual([",,1,,,1,1", 3, false, ",,,,,,", null]);
       expect(page.errors).toEqual([]);
     },
   },

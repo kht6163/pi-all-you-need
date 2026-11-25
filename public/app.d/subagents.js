@@ -17,8 +17,16 @@
 // Stage 3.4s: a child on another model than the open session's (state subagents[].model) shows it as a chip (.sa-model)
 // on its card and its list row. Stage 3.4v: a read-only child (subagents[].toolset, subagentOf.toolset) shows a
 // "read-only" chip (.sa-ro) on its card, its list row and its own #sa-parent line.
-const { subagentList, subagentStatusKey, subagentReportKey, subagentCounts, subagentParent, teamMembers, teamParent, teamStatusKey } = window.PiaynLib;
+// Stage 5.2c (D273; idea from oh-my-openagent's status line): a working card's progress line (.sa-progress: "turn 4 (12
+// tools) · what it does now · 3m 05s", state.linkedProgress; the time ticks each second, text only), a group of cards
+// one after another (a turn's spawns) heads its first card with its counts (.sa-run-head: "1 working · 2 done"), and a
+// group of more than 5 folds its finished cards behind "+K done" (those at work, waiting or failed never fold); the
+// list says the same counts (#sa-counts). The same for a lead's members' cards.
+const { subagentList, subagentStatusKey, subagentReportKey, subagentCounts, subagentParent, teamMembers, teamParent, teamStatusKey, linkedProgressOf, subagentProgressText, subagentGroupCounts, subagentGroupText, subagentRunFold, fmtElapsed: saElapsed } = window.PiaynLib;
 let saChildren = []; // the open session's linked sessions: its children (state.subagents), then its team (kind "team")
+let saProgress = {}; // their progress by session id (state.linkedProgress, Stage 5.2c)
+const saUnfolded = new Set(); // the groups opened past their fold (their first card's session id), this tab
+let saTicker = 0; // the 1 s tick of the working cards' times
 /** Whether an item of the list is a team member's (else a subagent's). */
 function saTeam(s) { return !!s && s.kind === "team"; }
 /** The icon of a kind. */
@@ -121,7 +129,10 @@ function saSyncCard(n) {
   const status = s ? s.status : "";
   const model = s && s.model && status !== "deleted" ? s.model : null;
   const ro = !!s && s.toolset === "read-only" && status !== "deleted";
-  const sig = I18N.locale() + JSON.stringify([n.dataset.name, status, s ? s.asked || "" : "", s ? s.error || "" : "", model ? [model.provider, model.modelId, modelRefLabel(model, modelRows)] : "", ro, n.__agent || ""]);
+  // (Stage 5.2c) a working one's progress (its time is ticked apart, saTick); the head of the group it starts
+  const prog = status === "working" ? saProgress[n.dataset.sid] || null : null;
+  const run = n.__saRun || null;
+  const sig = I18N.locale() + JSON.stringify([n.dataset.name, status, s ? s.asked || "" : "", s ? s.error || "" : "", model ? [model.provider, model.modelId, modelRefLabel(model, modelRows)] : "", ro, n.__agent || "", prog, run]);
   if (n.__saSig === sig) return;
   n.__saSig = sig;
   const f = saFocusIn(n); // (before the ⋯ moves into the new head, which takes its focus)
@@ -144,7 +155,8 @@ function saSyncCard(n) {
     saLabelMore(more, n.dataset.name);
     head.append(more);
   }
-  const kids = [head, ...agCardLines(n.__agent)];
+  const kids = [...(run ? [saRunHead(run)] : []), head, ...agCardLines(n.__agent)];
+  if (prog) kids.push(saProgressLine(prog));
   if (s && s.asked) kids.push(el("p", "sa-asked", t("sa.asked", { text: s.asked })));
   if (s && s.status === "failed" && s.error) kids.push(el("p", "sa-error", s.error));
   n.replaceChildren(...kids);
@@ -164,7 +176,69 @@ function agCardLines(a) {
   }
   return out;
 }
-function saSyncCards() { for (const n of $("col").querySelectorAll(".sa-card")) saSyncCard(n); }
+/**
+ * (Stage 5.2c) A working card's progress line: "turn 4 (12 tools)", what it does now (cut with an ellipsis: the line
+ * keeps its turn and time), and how long its run has gone (from its start, by this browser's clock; saTick moves it).
+ */
+function saProgressLine(p) {
+  const line = el("div", "sa-progress");
+  for (const part of subagentProgressText(p, Date.now())) {
+    const s = el("span", `sa-progress-${part.kind}`, part.text);
+    if (part.kind === "now") s.title = part.text;
+    if (part.kind === "elapsed") s.dataset.since = String(p.since);
+    line.append(s);
+  }
+  return line;
+}
+/** (Stage 5.2c) A group's head (in its first card): its counts, and its fold's button when it has one. */
+function saRunHead(run) {
+  const h = el("div", "sa-run-head");
+  h.append(el("span", "sa-run-counts", run.text));
+  if (run.fold) {
+    const b = el("button", "chip-btn sa-run-fold", run.open ? t("sa.run.fold") : t("sa.run.more", { count: run.fold }));
+    b.type = "button";
+    b.setAttribute("aria-expanded", String(run.open));
+    b.onclick = () => { if (saUnfolded.has(run.key)) saUnfolded.delete(run.key); else saUnfolded.add(run.key); saSyncCards(); };
+    h.append(b);
+  }
+  return h;
+}
+/** The card's linked session (its status), or null. */
+function saOf(n) { const team = n.dataset.kind === "team"; return saChildren.find((x) => x.id === n.dataset.sid && saTeam(x) === team) || null; }
+/**
+ * (Stage 5.2c) The cards one right after another (a turn's spawns): a group of two or more gets its counts in its first
+ * card's head, and one longer than SUBAGENT_RUN_FOLD folds its finished cards (data-fold) until opened (saUnfolded).
+ */
+function saGroupCards(cards) {
+  const groups = [];
+  for (const n of cards) {
+    const prev = n.previousElementSibling;
+    if (prev && prev.classList.contains("sa-card") && groups.length && groups[groups.length - 1].at(-1) === prev) groups[groups.length - 1].push(n);
+    else groups.push([n]);
+  }
+  for (const g of groups) {
+    const items = g.map((n) => { const s = saOf(n); return { id: n.dataset.sid, status: s ? s.status : "" }; });
+    const fold = new Set(subagentRunFold(items));
+    const key = g[0].dataset.sid, open = saUnfolded.has(key);
+    g.forEach((n, i) => {
+      n.__saRun = g.length > 1 && i === 0 ? { key, text: subagentGroupText(subagentGroupCounts(items.filter((x) => x.status))), fold: fold.size, open } : null;
+      if (fold.has(n.dataset.sid) && !open) n.dataset.fold = "1"; else delete n.dataset.fold;
+    });
+  }
+}
+function saSyncCards() {
+  const cards = [...$("col").querySelectorAll(".sa-card")];
+  saGroupCards(cards);
+  for (const n of cards) saSyncCard(n);
+  saTick();
+}
+/** (Stage 5.2c) The working cards' times, each second while one shows (text only, no redraw). */
+function saTick() {
+  const times = $("col").querySelectorAll(".sa-progress-elapsed");
+  for (const s of times) { const txt = saElapsed(Date.now() - Number(s.dataset.since)); if (s.textContent !== txt) s.textContent = txt; }
+  if (times.length && !saTicker) saTicker = setInterval(saTick, 1000);
+  else if (!times.length && saTicker) { clearInterval(saTicker); saTicker = 0; }
+}
 
 /** The parent's reports (one message): who reported what, the text folded under it. */
 function fillSubagentReport(n, item) {
@@ -347,6 +421,10 @@ function buildSubagents() {
   close.type = "button";
   close.append(icon("x"));
   head.append(title, close);
+  // (Stage 5.2c) the counts: "3 working · 1 queued · 2 done"
+  const counts = el("p", "sa-counts");
+  counts.id = "sa-counts";
+  counts.hidden = true;
   const list = el("ul", "ln-list sa-rows");
   list.id = "sa-rows";
   // (Stage 3.8i) every session's subagents: the board (public/app.d/subagents-board.js), from the pill's place
@@ -355,7 +433,7 @@ function buildSubagents() {
   all.type = "button";
   all.append(icon("sparkle"), el("span", "sa-board-text"));
   all.onclick = () => { closeSubagents(true); openBoard(); };
-  panel.append(head, list, all);
+  panel.append(head, counts, list, all);
   box.append(back, panel);
   document.body.append(box);
   back.onclick = () => closeSubagents(true);
@@ -434,6 +512,9 @@ function renderSubagents() {
     rows.push(head, ...team.map(row));
   }
   if (!rows.length) rows.push(el("li", "ln-empty", t("sa.none")));
+  const counts = subagentGroupText(subagentGroupCounts(saChildren));
+  $("sa-counts").textContent = counts;
+  $("sa-counts").hidden = !counts;
   $("sa-rows").replaceChildren(...rows);
   const again = focused && $("sa-rows").querySelector(focused);
   if (again) again.focus();
@@ -478,6 +559,7 @@ App.on("headMenu", (menu, p) => menu.item({ act: "subagents", icon: saIcon(saTit
 /** The open session's state: its children (cards, pill, list) and, for a child, its parent's line. */
 function syncSubagents(state) {
   saChildren = current ? [...subagentList(state), ...teamMembers(state)] : [];
+  saProgress = current ? linkedProgressOf(state) : {};
   saSyncCards();
   saSyncChip();
   saSyncParent(state);

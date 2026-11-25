@@ -86,12 +86,7 @@ labelBoard();
 /** A state's words; a failure someone dismissed says so. */
 function sbStateText(a) { return a.state === "failed" && a.dismissed ? t("sb.dismissed") : t(`sb.state.${a.state}`); }
 /** What a working subagent does now, in words; before the server knows, what it was asked. */
-function sbNow(a) {
-  const n = a.now;
-  if (!n) return a.asked ? t("sb.workingOn", { text: a.asked }) : t("sb.working");
-  if (n.tool || n.text) return boardNowText(a);
-  return t(n.compacting ? "sb.compacting" : n.limited ? "limits.board" : "sb.thinking");
-}
+function sbNow(a) { return window.PiaynLib.subagentNowText(a.now, a.asked); } // (Stage 5.2c: lib.d/subagents.js, the cards' line too)
 /** The server's clock now (the answer's `now` moved by the local time since it came). */
 function sbServerNow() { return Date.now() + (sb ? sb.offset : 0); }
 /** When its run started (Stage 5.2b, D273: the run's first entry, which a steer does not move; else when it was asked). */
@@ -106,6 +101,9 @@ function sbLast(a) { return a.lastAt ? relTime(a.lastAt - (sb ? sb.offset : 0)) 
 /** A sub-tile's last line: its last activity and its waiting messages; "" when neither. */
 function sbMeta(a) {
   const parts = [];
+  // (Stage 5.2c, D273) how far its run has come: "turn 4 (12 tools)"
+  const turn = a.progress ? window.PiaynLib.subagentProgressText(a.progress, NaN).find((p) => p.kind === "turn") : null;
+  if (turn) parts.push(turn.text);
   if (a.model) parts.push(`${boardModelText(a.model, false)}${a.model.other ? " ↗" : ""}`); // (Stage 5.0k, D267)
   if (a.lastAt) parts.push(t("sb.lastActivity", { when: sbLast(a) }));
   if (a.queued) parts.push(t("sb.queued", { count: a.queued }));

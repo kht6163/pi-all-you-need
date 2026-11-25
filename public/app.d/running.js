@@ -234,7 +234,22 @@ function renderRunningMatrix(rows, now) {
       p.append(el("span", "rn-label", t("rn.workingOn")), el("span", "rn-prompt-text", runningSnippet(r.prompt.text, 160)));
       p.title = r.prompt.text;
       work.append(p);
-    } else if (r.linked) work.append(el("p", "rn-note", t("rn.linkedNote")));
+    } else if (r.linked && !r.agents) work.append(el("p", "rn-note", t("rn.linkedNote")));
+    // (Stage 5.2c, D273) its run so far ("turn 4 (12 tools) · what it does · 3m"; the board draws once a minute)
+    if (r.progress) {
+      const parts = window.PiaynLib.subagentProgressText(r.progress, now, { coarse: true });
+      if (parts.length) {
+        const p = el("p", "rn-progress");
+        for (const part of parts) p.append(el("span", `rn-progress-${part.kind}`, part.text));
+        work.append(p);
+      }
+    }
+    // its subagents and members by state, "3 working · 1 queued · 2 done" (in place of the linked note)
+    if (r.agents) {
+      const a = el("p", "rn-agents");
+      a.append(el("span", "rn-label", t("rn.agents")), el("span", "rn-agents-text", window.PiaynLib.subagentGroupText(r.agents)));
+      work.append(a);
+    }
     if (work.childNodes.length) row.append(work);
     if (r.schedules.length) {
       const list = el("ul", "rn-scheds");

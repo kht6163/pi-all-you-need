@@ -8,7 +8,7 @@
 // Browser-less (tests/e2e.d/subagents.ts spawns one in Chrome). Run: bun test tests/ui-subagents.test.ts
 import { describe, expect, test } from "bun:test";
 import { FakeEl, fakeDoc, ser } from "./helpers/fakedom.ts";
-import { appSource, cssSource, fnBody, hooks, htmlSource, itemTypeRegs, loadLib, menuEntry, overlayRegs, publicSource } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, hooks, htmlSource, itemTypeRegs, loadLib, menuEntry, overlayRegs, publicSource, withLocale } from "./helpers/source.ts";
 
 for (const f of ["ko", "en", "ja", "zh-CN"]) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -40,6 +40,46 @@ describe("lib.d/subagents.js", () => {
     expect(UI.subagentParent({ subagentOf: { sessionId: "12", name: "h", toolset: "read-only" } })).toEqual({ sessionId: "12", name: "h", title: "", ownTitle: "", gone: false, toolset: "read-only" });
     expect(UI.subagentParent({ subagentOf: { sessionId: "12", name: "h", toolset: "write" } })!.toolset).toBeUndefined();
   });
+});
+
+// (Stage 5.2c, D273) how far a linked session's run has come, a group's counts, its fold
+describe("lib.d/subagents.js: progress, counts, the fold", () => {
+  test("subagentProgress / linkedProgressOf: read safely; queued is a status", () => {
+    expect(UI.subagentProgress({ turns: 4, tools: 12, since: 77, now: { tool: "bash", arg: "ls", x: 1 } })).toEqual({ turns: 4, tools: 12, more: false, since: 77, now: { tool: "bash", arg: "ls" } });
+    expect(UI.subagentProgress({ turns: -2, tools: "x", more: true, since: -1, now: { y: 1 } })).toEqual({ turns: 0, tools: 0, more: true, since: 0, now: null });
+    expect([UI.subagentProgress(null), UI.subagentProgress("x")]).toEqual([null, null]);
+    expect(UI.linkedProgressOf({ linkedProgress: { 5: { turns: 1, tools: 1 }, x: { turns: 2 }, 6: null } })).toEqual({ 5: { turns: 1, tools: 1, more: false, since: 0, now: null } });
+    expect([UI.linkedProgressOf(null), UI.linkedProgressOf({ linkedProgress: "x" })]).toEqual([{}, {}]);
+    expect(UI.subagentList({ subagents: [{ name: "q", id: "5", status: "queued" }] })[0].status).toBe("queued");
+    expect(UI.subagentStatusKey("queued")).toBe("sa.status.queued");
+  });
+
+  test("subagentProgressText: turn (tools; none while nothing answered; 1 tool; 500+), what it does now, the elapsed time (coarse: minutes)", () => withLocale("en", () => {
+    const txt = (p: any, now = 100_000, o?: any) => UI.subagentProgressText(UI.subagentProgress(p), now, o).map((x: any) => `${x.kind}:${x.text}`);
+    expect(txt({ turns: 4, tools: 12, since: 1_000_000 - 185_000, now: { tool: "bash", arg: "npm test" } }, 1_000_000)).toEqual(["turn:turn 4 (12 tools)", "now:bash npm test", "elapsed:3m 05s"]);
+    expect(txt({ turns: 1, tools: 1, since: 58_000 })).toEqual(["turn:turn 1 (1 tool)", "elapsed:42s"]);
+    expect(txt({ turns: 2, tools: 0, now: { thinking: true } })).toEqual(["turn:turn 2", "now:Thinking"].map((s) => s.replace("Thinking", UI.subagentNowText({ thinking: true }))));
+    expect(txt({ turns: 0, tools: 0, since: 99_000, now: { text: "Writing" } })).toEqual(["now:Writing", "elapsed:1s"]);
+    expect(txt({ turns: 499, tools: 499, more: true })).toEqual(["turn:turn 499+ (499+ tools)"]);
+    expect(txt({ turns: 1, tools: 2, since: 1_000_000 - 185_000 }, 1_000_000, { coarse: true })).toEqual(["turn:turn 1 (2 tools)", "elapsed:3m"]);
+    expect([txt({ since: 90_000 }, 100_000, { coarse: true }), txt({ since: 1 }, 1 + 3_720_000, { coarse: true })]).toEqual([["elapsed:<1m"], ["elapsed:1h 02m"]]);
+    expect([UI.subagentProgressText(null, 5), txt({ turns: 1, tools: 1, since: 5 }, NaN)]).toEqual([[], ["turn:turn 1 (1 tool)"]]);
+    // what it does now (the board's words too): the call, the words, a compaction, a provider's limit; with none, what it was asked
+    expect([UI.subagentNowText({ tool: "read" }), UI.subagentNowText({ text: "w" }), UI.subagentNowText(null, "Find TODOs")]).toEqual(["read", "w", (globalThis as any).PiaynI18n.t("sb.workingOn", { text: "Find TODOs" })]);
+    expect([UI.subagentNowText({ compacting: true }), UI.subagentNowText({ limited: true }), UI.subagentNowText(null)]).toEqual(["sb.compacting", "limits.board", "sb.working"].map((k) => (globalThis as any).PiaynI18n.t(k)));
+  }));
+
+  test("subagentGroupCounts / Text: working, queued, done (idle), failed, stopped; deleted and zero left out; subagentRunFold", () => withLocale("en", () => {
+    const list = ["idle", "working", "failed", "queued", "deleted", "idle", "working", "stopped", "weird"].map((status) => ({ status }));
+    expect(UI.subagentGroupCounts(list)).toEqual([{ status: "working", count: 2 }, { status: "queued", count: 1 }, { status: "done", count: 2 }, { status: "failed", count: 1 }, { status: "stopped", count: 1 }]);
+    expect(UI.subagentGroupText(UI.subagentGroupCounts([{ status: "working" }, { status: "idle" }]))).toBe("1 working · 1 done");
+    expect([UI.subagentGroupCounts([]), UI.subagentGroupText([]), UI.subagentGroupCounts([{ status: "deleted" }])]).toEqual([[], "", []]);
+    // a group of 5 or fewer folds nothing; a longer one its finished cards but the first; at work, waiting or failed: never
+    const g = (sts: string[]) => sts.map((status, i) => ({ id: String(i + 1), status }));
+    expect(UI.subagentRunFold(g(["idle", "idle", "idle", "idle", "idle"]))).toEqual([]);
+    expect(UI.subagentRunFold(g(["idle", "working", "idle", "queued", "failed", "stopped", "deleted", "idle"]))).toEqual(["3", "6", "7", "8"]);
+    expect(UI.SUBAGENT_RUN_FOLD).toBe(5);
+  }));
 });
 
 describe("the page", () => {
@@ -179,9 +219,10 @@ describe("the card and the reports on a fake DOM", () => {
   texts["sa.readOnly"] = "Read-only";
   texts["sa.readOnlyTitle"] = "Only reads";
   let modelRows: any = null; // (app.js's model list: the chip's name, its id until loaded)
-  const make = (children: any[]) => new Function("el", "icon", "t", "I18N", "subagentStatusKey", "subagentReportKey", "teamStatusKey", "timeNode", "openMenu", "closeSubagents", "saChipNode", "modelRefLabel", "rows", "children", "document",
-    `"use strict";\nlet saChildren = children;\nconst modelRows$ = rows;\n${["saTeam", "saIcon", "saBadge", "saMoreButton", "saRowMore", "saLabelMore", "saModelChip", "saReadOnlyChip", "agCardLines", "saFocusIn", "saFocusBack", "saSyncCard", "fillSubagentCard", "fillSubagentReport"].map((f) => `${fnBody(app, f).replaceAll("modelRows", "modelRows$()")}\n}\n`).join("")}return { fillSubagentCard, fillSubagentReport, saRowMore, set: (c) => { saChildren = c; }, saSyncCard };`)(
-    el, icon, t, { locale: () => "en" }, UI.subagentStatusKey, UI.subagentReportKey, UI.teamStatusKey, () => null, (s: any, b: any) => menus.push([s, b]), (r: any) => menus.push(["closed", r]), () => "PILL", UI.modelRefLabel, () => modelRows, children, { activeElement: null });
+  // (Stage 5.2c) the progress line and a group's head: state.linkedProgress (`progress`), the lib's words, the fold's set
+  const make = (children: any[], progress: Record<string, any> = {}) => new Function("el", "icon", "t", "I18N", "subagentStatusKey", "subagentReportKey", "teamStatusKey", "timeNode", "openMenu", "closeSubagents", "saChipNode", "modelRefLabel", "rows", "children", "document", "progress", "subagentProgressText", "saUnfolded", "saSyncCards",
+    `"use strict";\nlet saChildren = children;\nlet saProgress = progress;\nconst modelRows$ = rows;\n${["saTeam", "saIcon", "saBadge", "saMoreButton", "saRowMore", "saLabelMore", "saModelChip", "saReadOnlyChip", "agCardLines", "saFocusIn", "saFocusBack", "saProgressLine", "saRunHead", "saSyncCard", "fillSubagentCard", "fillSubagentReport"].map((f) => `${fnBody(app, f).replaceAll("modelRows", "modelRows$()")}\n}\n`).join("")}return { fillSubagentCard, fillSubagentReport, saRowMore, set: (c) => { saChildren = c; }, setProgress: (p) => { saProgress = p; }, saSyncCard };`)(
+    el, icon, t, { locale: () => "en" }, UI.subagentStatusKey, UI.subagentReportKey, UI.teamStatusKey, () => null, (s: any, b: any) => menus.push([s, b]), (r: any) => menus.push(["closed", r]), () => "PILL", UI.modelRefLabel, () => modelRows, children, { activeElement: null }, progress, UI.subagentProgressText, new Set(), () => {});
 
   test("the spawn card: name, live status, what it was asked, Open; a deleted child has no link; a status change redraws it", () => {
     const f = make([{ name: "helper", id: "16", status: "working", asked: "run the tests" }]);
@@ -212,6 +253,40 @@ describe("the card and the reports on a fake DOM", () => {
     expect(m.dataset.status).toBeUndefined();
     expect(ser(m)).toContain('<div class="sa-head"><svg class="i sparkle"></svg><span class="sa-label">Subagent x</span><a class="sa-open">Open</a></div>');
     expect(ser(m)).not.toMatch(/sa-badge|sa-more/);
+  });
+
+  // (Stage 5.2c, D273)
+  test("(5.2c) a working card's progress line (turn, now with its ellipsis class, the ticking time); a group's head with its counts and fold", () => {
+    const f = make([{ name: "helper", id: "16", status: "working" }], { 16: UI.subagentProgress({ turns: 3, tools: 5, since: 1000, now: { tool: "bash", arg: "ls" } }) });
+    const n = el("div");
+    withLocale("en", () => f.fillSubagentCard(n, { type: "subagent", name: "helper", sessionId: "16" }));
+    const s = ser(n);
+    expect(s).toMatch(/<div class="sa-progress"><span class="sa-progress-turn">turn 3 \(5 tools\)<\/span><span class="sa-progress-now">bash ls<\/span><span class="sa-progress-elapsed">[^<]+<\/span><\/div>/);
+    expect((n.querySelector(".sa-progress-elapsed") as any).dataset.since).toBe("1000");
+    expect((n.querySelector(".sa-progress-now") as any).title).toBe("bash ls");
+    // more turns: redrawn; not working: no line
+    f.setProgress({ 16: UI.subagentProgress({ turns: 4, tools: 6, since: 1000 }) });
+    f.saSyncCard(n);
+    expect(ser(n)).not.toContain("sa-progress-now");
+    f.set([{ name: "helper", id: "16", status: "idle" }]);
+    f.saSyncCard(n);
+    expect(ser(n)).not.toContain("sa-progress");
+    // the first card of a group: its counts and the fold's button (which says how many it hides)
+    (n as any).__saRun = { key: "16", text: "1 working · 6 done", fold: 4, open: false };
+    f.saSyncCard(n);
+    expect(ser(n)).toContain('<div class="sa-run-head"><span class="sa-run-counts">1 working · 6 done</span><button aria-expanded="false" class="chip-btn sa-run-fold">sa.run.more</button></div><div class="sa-head">');
+    // the grouping: cards one right after another, the fold on the finished ones past the first (CSS hides data-fold)
+    const group = fnBody(app, "saGroupCards");
+    expect(group).toContain('if (prev && prev.classList.contains("sa-card") && groups.length && groups[groups.length - 1].at(-1) === prev) groups[groups.length - 1].push(n);');
+    expect(group).toContain("n.__saRun = g.length > 1 && i === 0 ?");
+    expect(cssSource()).toContain(".sa-card[data-fold]{ display:none; }");
+    expect(cssSource()).toMatch(/\.sa-progress-now\{[^}]*text-overflow:ellipsis/);
+    // the time ticks each second while a working card shows (text only), and stops when none does
+    const tick = fnBody(app, "saTick");
+    expect(tick).toContain("if (times.length && !saTicker) saTicker = setInterval(saTick, 1000);");
+    expect(tick).toContain("else if (!times.length && saTicker) { clearInterval(saTicker); saTicker = 0; }");
+    expect(fnBody(app, "syncSubagents")).toContain("saProgress = current ? linkedProgressOf(state) : {};");
+    expect(fnBody(app, "renderSubagents")).toContain('$("sa-counts").textContent = counts;');
   });
 
   test("a child on another model (Stage 3.4s): a chip after its name, the model list's name once loaded, the key in its title", () => {

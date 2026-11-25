@@ -1466,7 +1466,11 @@ after 30 minutes with nothing new: settings > Extensions > Subagents, `data/stal
 since it takes the message only at its next pause. `list` also says how far each one's run has come: "turn 4 (12
 tools), for 3 min" (its answers and the calls they made since its run started; a code-mode script counts as one call;
 "500+" when its run is longer than the first look). A subagent that was asked and has not started yet (just spawned, or
-messaged after its answer) is "queued". The subagents board shows the same last activity, stalled mark and
+messaged after its answer) is "queued". In the parent's chat a working subagent's (or team member's) card has the same
+line, "turn 4 (12 tools) · what it does now · 3m 05s" (the time ticks each second); cards spawned together get their
+counts ("1 working · 2 done") on the first one, and a group of more than five folds its finished cards behind "+K
+done" (working, queued and failed ones always show); the list from the header pill shows the counts too. Running now
+shows a session's subagents and members by state, and a busy session's own run so far. The subagents board shows the same last activity, stalled mark and
 waiting messages, queued ones in their own color, each subagent's model and thinking level (↗ when it is not its
 parent's model), and how long a working one has run, from its run's start (a later message does not reset it). A subagent at work that makes no progress for that long (no new message, call, result or output; a
 wait for a provider's limit does not count, nor time before its call's own `timeout`) is also reported to its parent

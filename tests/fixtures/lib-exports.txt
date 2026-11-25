@@ -22,6 +22,8 @@ SENT_TEXT_MAX
 SESSION_LIST_MAX
 SETTINGS_TABS
 SHORTCUTS
+SUBAGENT_GROUP_ORDER
+SUBAGENT_RUN_FOLD
 TITLE_MAX
 TOOL
 TYPE_AHEAD_MS
@@ -35,6 +37,7 @@ applyTitle
 atBottom
 attachmentList
 blockReason
+boardProgress
 branchPill
 browseHistory
 capHunks
@@ -113,6 +116,7 @@ langFromPath
 latestAnswerAt
 layerStack
 lineDiff
+linkedProgressOf
 listChangesText
 liveClock
 liveLine
@@ -213,6 +217,12 @@ speedView
 splitLine
 splitLines
 stepIndex
+subagentGroupCounts
+subagentGroupText
+subagentNowText
+subagentProgress
+subagentProgressText
+subagentRunFold
 suggestCommands
 suggestFiles
 tabTitle

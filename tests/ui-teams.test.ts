@@ -136,7 +136,7 @@ describe("on a fake DOM", () => {
   const env = { el, icon, t, I18N: { locale: () => "en" }, timeNode: () => null, modelRefLabel: UI.modelRefLabel, modelRows: null, fillMarkdown: (n: any, text: string, sid: string) => { filled.push([text, sid]); n.textContent = text; }, current: "9", openMenu: () => {}, subagentStatusKey: UI.subagentStatusKey, teamStatusKey: UI.teamStatusKey, document: { activeElement: null } };
   const make = (names: string[], extra: string, children: any[] = []) => {
     const keys = Object.keys(env);
-    return new Function(...keys, "children", `"use strict";\nlet saChildren = children;\nconst teamResume = () => {};\n${names.map((f) => `${fnBody(app, f)}\n}\n`).join("")}${extra}`)(...keys.map((k) => (env as any)[k]), children);
+    return new Function(...keys, "children", `"use strict";\nlet saChildren = children;\nlet saProgress = {};\nconst teamResume = () => {};\n${names.map((f) => `${fnBody(app, f)}\n}\n`).join("")}${extra}`)(...keys.map((k) => (env as any)[k]), children);
   };
 
   test("the start card of a team member: the users icon (Stage 3.4w), its name, its live status, Open; no status when the state does not list it", () => {

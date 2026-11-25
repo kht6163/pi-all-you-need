@@ -40,6 +40,21 @@ describe("lib.d/running.js", () => {
     expect([UI.runningView(null), UI.runningView({ sessions: "x" })]).toEqual([{ sessions: [], schedules: [], now: 0, more: { sessions: 0, schedules: 0 } }, { sessions: [], schedules: [], now: 0, more: { sessions: 0, schedules: 0 } }]);
   });
 
+  // (Stage 5.2c, D273) a row's subagents and members by state, a busy one's run so far: read only when sent
+  test("(5.2c) runningView: agents in the groups' order (zero and junk left out); a busy row's progress; the row draws them in place of the linked note", () => {
+    const v = UI.runningView({ sessions: [
+      { id: "1", busy: true, progress: { turns: 2, tools: 3, since: 50, now: { tool: "bash" } }, agents: { done: 2, working: 1, failed: 0, queued: "x" } },
+      { id: "2", linked: true, progress: { turns: 1 }, agents: { stopped: 1, queued: 2 } }, { id: "3", linked: true, agents: "x" },
+    ] });
+    const [a, b, c] = v.sessions;
+    expect([a.agents, a.progress, b.agents, b.progress, "agents" in c, "progress" in c]).toEqual([[{ status: "working", count: 1 }, { status: "done", count: 2 }], { turns: 2, tools: 3, more: false, since: 50, now: { tool: "bash" } }, [{ status: "queued", count: 2 }, { status: "stopped", count: 1 }], undefined, false, false]);
+    const m = fnBody(app, "renderRunningMatrix");
+    expect(m).toContain('} else if (r.linked && !r.agents) work.append(el("p", "rn-note", t("rn.linkedNote")));');
+    expect(m).toContain("const parts = window.PiaynLib.subagentProgressText(r.progress, now, { coarse: true });");
+    expect(m).toContain('a.append(el("span", "rn-label", t("rn.agents")), el("span", "rn-agents-text", window.PiaynLib.subagentGroupText(r.agents)));');
+    expect(cssSource()).toMatch(/\.rn-progress-now\{[^}]*text-overflow:ellipsis/);
+  });
+
   test("runningRows and runningCounts: at work first (a run before only linked ones), then idle by the soonest; at work counts no schedule-only row", () => {
     const v = UI.runningView({ sessions: [{ id: "1", linked: true }, { id: "2" }, { id: "3", busy: true }, { id: "4" }, { id: "5" }], schedules: [{ sid: "2", id: "1", next: 900 }, { sid: "4", id: "1", next: 300 }, { sid: "4", id: "2", next: 100 }, { sid: "3", id: "1", next: 50 }], more: { schedules: 3 } });
     const rows = UI.runningRows(v);
