@@ -180,6 +180,8 @@
       <button id="instr-chip" class="pill instr-chip" type="button" data-i18n="pill.instructions" data-i18n-title="ctx.instructionsEdit" hidden></button>
       <!-- the session's "done when" goal (Stage 2.5j): its command and checks; opens the goal editor (#ctx-dialog) -->
       <button id="goal-chip" class="pill goal-chip" type="button" aria-haspopup="dialog" hidden><svg class="i"><use href="#i-target"/></svg><span id="goal-chip-text" class="goal-chip-text"></span></button>
+      <!-- the session's plan progress (Stage 5.2d, D274; app.d/progress.js): the checklist of its newest agent message; opens its steps -->
+      <span class="prog-wrap"><button id="progress-chip" class="pill progress-chip" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="progress-pop" hidden><svg class="i" aria-hidden="true"><use href="#i-list-checks"/></svg><span id="progress-chip-count" class="progress-chip-count"></span><span id="progress-chip-now" class="progress-chip-now"></span></button><div id="progress-pop" class="menu progress-pop" role="dialog" hidden></div></span>
       <!-- the session's scheduled messages (Stage 2.5k): how many wait and (Stage 5.0n) how long until the next; opens their sheet (Stage 5.0m, app.d/schedules.js) -->
       <button id="sched-chip" class="pill sched-chip" type="button" aria-haspopup="dialog" hidden><svg class="i"><use href="#i-clock"/></svg><span id="sched-chip-text" class="sched-chip-text"></span><span id="sched-chip-count" class="sched-chip-count" hidden></span></button>
       <!-- the usage meter is a button: a click opens what fills the context (app.d/context-panel.js, Stage 3.9i) -->

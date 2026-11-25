@@ -2174,6 +2174,27 @@
     "priority.stalledAgents": "サブエージェント {count} 件が進捗なし: {names}",
     "priority.empty": "まだセッションがありません。",
 
+    // ---- progress
+    // 計画の進み具合 (Stage 5.2d, D274; public/app.d/progress.js, lib.d/progress.js)
+    "progress.title": "計画の進み具合",
+    "progress.chip": "{done}/{total}",
+    "progress.now": "いま: {step}",
+    "progress.blockedNow": "止まっている: {step}",
+    "progress.blocked": "{count} 件止まっている",
+    "progress.allDone": "すべて完了",
+    "progress.fromAnswer": "チェックリストのあるエージェントの最新メッセージから",
+    "progress.fromTool": "エージェントの進捗ツールから",
+    "progress.more": "ほか {count} 手順",
+    "progress.state.open": "未完了:",
+    "progress.state.done": "完了:",
+    "progress.state.blocked": "止まっている:",
+    "progress.hide": "隠す",
+    "progress.hideTitle": "エージェントが新しいチェックリストを書くまでこの一覧を隠します",
+    "progress.failed": "進み具合を隠せませんでした: {error}",
+    "progress.row": "計画の進み具合: {total} 手順中 {done} 完了",
+    "progress.rn": "{done}/{total} 手順",
+    "progress.err.bad": "進捗の要求を理解できませんでした。",
+
     // ---- project-errors
     // projects: request errors (server codes) and why a stored project cannot be used (deny.<reason>)
     "err.no_such_project": "プロジェクトが見つかりません",

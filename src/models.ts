@@ -587,6 +587,7 @@ function forwardPriced(inner: any, stamp: PriceStamp, cost?: Rates) {
 //                         "pip notes: leftOut=<how many "[left out: what a session said]" its source holds> canary=<yes|no:
 //                         PIP_CANARY in it>"; STUB_PIP_SUMMARY_FAIL in it -> an error response (stopReason "error")
 //   "STUB_CODE:<js>"   -> calls codemode with <js> as the script (the rest of the message, newlines kept)
+//   "STUB_SAY_TOOL:<name> <json>\n<text>" -> (Stage 5.2d) one round with <text> as its words and a call of <name> with <json>
 //   "STUB_NOTES"       -> "notes=<the user messages of the context starting "[note] ", joined by " | ", or (none)>"
 //   "STUB_TOOLS"       -> "tools=<offered tool names, comma-separated> codemode=<yes|no>" (the <codemode> section)
 //   a title request (titles.ts TITLE_PROMPT, Stage 2.5r) -> `Title: "Stub <the message's first three words>".` (cleaned to
@@ -660,6 +661,9 @@ function stubReply(context: any, options?: any) {
   }
   const calls = /^STUB_CALLS:([\s\S]+)$/.exec(input.trim());
   if (calls) return fauxAssistantMessage((JSON.parse(calls[1]) as [string, any][]).map(([name, args]) => fauxToolCall(name, args)), { stopReason: "toolUse" });
+  // (Stage 5.2d) words and a call in one round: the first line names the call, the rest is the round's text
+  const say = /^STUB_SAY_TOOL:(\w+) (\{[^\n]*\})\n([\s\S]+)$/.exec(input.trim());
+  if (say) return fauxAssistantMessage([fauxText(say[3]!), fauxToolCall(say[1]!, JSON.parse(say[2]!))], { stopReason: "toolUse" });
   const tool = /^STUB_TOOL:(\w+) ([\s\S]+)$/.exec(input.trim());
   if (tool) return fauxAssistantMessage(fauxToolCall(tool[1], JSON.parse(tool[2])), { stopReason: "toolUse" });
   const long = /^STUB_LONG:(\d+)$/.exec(input.trim());

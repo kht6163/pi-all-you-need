@@ -2176,6 +2176,27 @@
     "priority.stalledAgents": "{count, plural, one {A subagent made} other {# subagents made}} no progress: {names}",
     "priority.empty": "No sessions yet.",
 
+    // ---- progress
+    // plan progress (Stage 5.2d, D274; public/app.d/progress.js, lib.d/progress.js)
+    "progress.title": "Plan progress",
+    "progress.chip": "{done}/{total}",
+    "progress.now": "Now: {step}",
+    "progress.blockedNow": "Blocked: {step}",
+    "progress.blocked": "{count} blocked",
+    "progress.allDone": "All done",
+    "progress.fromAnswer": "From the checklist in the agent's latest message that has one",
+    "progress.fromTool": "From the agent's progress tool",
+    "progress.more": "{count, plural, one {+# more step} other {+# more steps}}",
+    "progress.state.open": "To do:",
+    "progress.state.done": "Done:",
+    "progress.state.blocked": "Blocked:",
+    "progress.hide": "Hide",
+    "progress.hideTitle": "Hide this list until the agent writes a new checklist",
+    "progress.failed": "Could not hide the progress: {error}",
+    "progress.row": "Plan progress: {done} of {total} steps done",
+    "progress.rn": "{done}/{total} steps",
+    "progress.err.bad": "The progress request was not understood.",
+
     // ---- project-errors
     // projects: request errors (server codes) and why a stored project cannot be used (deny.<reason>)
     "err.no_such_project": "Project not found",

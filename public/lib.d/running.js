@@ -48,6 +48,8 @@
    * ({text, at} | null)}], schedules: [{sid, id, text, next, every (runningRepeat), zone, runs, skipped (Stage 4.9m: turns a repeat skipped, 0: none)}] (only of a listed
    * session), now, more: {sessions, schedules}}. Each session once.
    */
+  /** (Stage 5.2d, D274) a session's plan progress, its checklist (lib.d/progress.js progressRunning), only when it has one. */
+  const checklistField = (p) => { const v = api.progressRunning(p); return v ? { checklist: v } : {}; };
   function runningView(data) {
     const sessions = [], ids = new Set();
     for (const s of Array.isArray(data && data.sessions) ? data.sessions : []) {
@@ -57,7 +59,7 @@
       const p = s.prompt && typeof s.prompt.text === "string" ? { text: s.prompt.text, at: num(s.prompt.at) } : null;
       // (Stage 5.0j) stalled: since when it made no progress (0: not); stalledAgents: its stalled subagents' names
       const stalledAgents = Array.isArray(s.stalledAgents) ? s.stalledAgents.filter((n) => typeof n === "string" && n).slice(0, 5) : [];
-      sessions.push({ id, title: str(s.title), folder: str(s.folder), archived: s.archived === true, busy: s.busy === true, linked: s.linked === true && s.busy !== true, limited: s.limited === true, asking: s.asking === true, stalled: s.busy === true ? num(s.stalled) : 0, stalledAgents, prompt: p });
+      sessions.push({ id, title: str(s.title), folder: str(s.folder), archived: s.archived === true, busy: s.busy === true, linked: s.linked === true && s.busy !== true, limited: s.limited === true, asking: s.asking === true, stalled: s.busy === true ? num(s.stalled) : 0, stalledAgents, prompt: p, ...checklistField(s.checklist) });
     }
     const schedules = [];
     for (const x of Array.isArray(data && data.schedules) ? data.schedules : []) {

@@ -2198,6 +2198,27 @@
     "priority.stalledAgents": "서브에이전트 {count}개 진행 없음: {names}",
     "priority.empty": "아직 세션이 없습니다.",
 
+    // ---- progress
+    // 계획 진행 (Stage 5.2d, D274; public/app.d/progress.js, lib.d/progress.js)
+    "progress.title": "계획 진행",
+    "progress.chip": "{done}/{total}",
+    "progress.now": "지금: {step}",
+    "progress.blockedNow": "막힘: {step}",
+    "progress.blocked": "{count}개 막힘",
+    "progress.allDone": "모두 끝남",
+    "progress.fromAnswer": "체크리스트가 있는 에이전트의 가장 새 메시지에서",
+    "progress.fromTool": "에이전트의 진행 도구에서",
+    "progress.more": "단계 {count}개 더",
+    "progress.state.open": "할 일:",
+    "progress.state.done": "끝남:",
+    "progress.state.blocked": "막힘:",
+    "progress.hide": "숨기기",
+    "progress.hideTitle": "에이전트가 새 체크리스트를 쓸 때까지 이 목록을 숨깁니다",
+    "progress.failed": "진행 표시를 숨기지 못했습니다: {error}",
+    "progress.row": "계획 진행: {total}단계 중 {done}단계 끝남",
+    "progress.rn": "{done}/{total}단계",
+    "progress.err.bad": "진행 요청을 이해하지 못했습니다.",
+
     // ---- project-errors
     // projects: request errors (server codes) and why a stored project cannot be used (deny.<reason>)
     "err.no_such_project": "프로젝트를 찾을 수 없어요",

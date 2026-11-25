@@ -13,6 +13,7 @@
  *   worktree 20 (src/server.ts).
  *   branch 30 (src/server.ts).
  *   plan 40 (src/features/plan.ts; hub).
+ *   progress 42 (Stage 5.2d, src/features/progress.ts; hub; only while the session has a list).
  *   goal 50 (src/features/goals.ts; hub).
  *   schedules 60 (src/features/schedules.ts; hub).
  *   design 61 (Stage 4.0a, src/features/design.ts; hub; only once the session has had a design).

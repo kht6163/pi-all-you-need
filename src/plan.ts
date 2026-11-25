@@ -23,9 +23,12 @@
  */
 
 /** The plan_mode prompt section while plan mode is on (agent.ts prompt.register("plan_mode", …), order 20; see src/features/sections.ts). */
-export const PLANNING = "Plan mode is on. Read and explore, then propose a plan; change nothing yet. You can use read, and bash for simple read-only commands such as ls, cat, grep, find, and git status/log/diff/show, without redirects, globs, variables, or command substitution (codemode scripts may make the same calls). Subagents you spawn now can explore for you: they are read-only, whatever toolset you ask for, and stay so; you can message only read-only ones. Writing, editing, other commands, and agent teams are blocked until the user approves the plan. End your answer with the plan as a short numbered list.";
-/** The message an approval sends (pi-pocket's PLAN_APPROVED). */
-export const PLAN_APPROVED = "The plan is approved. Go ahead and carry it out.";
+export const PLANNING = "Plan mode is on. Read and explore, then propose a plan; change nothing yet. You can use read, and bash for simple read-only commands such as ls, cat, grep, find, and git status/log/diff/show, without redirects, globs, variables, or command substitution (codemode scripts may make the same calls). Subagents you spawn now can explore for you: they are read-only, whatever toolset you ask for, and stay so; you can message only read-only ones. Writing, editing, other commands, and agent teams are blocked until the user approves the plan. End your answer with the plan as a short checklist, one \"- [ ] step\" line each.";
+/**
+ * The message an approval sends (pi-pocket's PLAN_APPROVED). (Stage 5.2d, D274) It asks for the plan's checklist with
+ * the finished steps marked when the agent reports, so the session's progress (src/progress.ts) moves past 0/N.
+ */
+export const PLAN_APPROVED = "The plan is approved. Go ahead and carry it out; when you report, show its checklist with finished steps marked [x].";
 
 /**
  * Tools that change nothing, or whose own calls are checked one by one (codemode's nested calls). remember (Stage 3.1b,

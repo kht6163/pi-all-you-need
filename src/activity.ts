@@ -30,7 +30,15 @@ export type RowStatus = { busy?: true; endedAt?: number; limited?: true; asking?
  * whose last run failed (why, cut short) and those with failed subagents (their names), all of them in every event;
  * (Stage 4.3b, D204, src/features/priority.ts) the sessions whose linked sessions (subagents, team members), at any
  * depth, work: they wait for their reports, so they count as at work too (absent: none; every event names them all). */
-export type ActivityEvent = { busy: string[]; ended: Record<string, number>; now: number; limited?: string[]; asking?: string[]; failed?: Record<string, string>; failedAgents?: Record<string, string[]>; linkedBusy?: string[]; stalled?: Record<string, number>; stalledAgents?: Record<string, string[]> };
+export type ActivityEvent = { busy: string[]; ended: Record<string, number>; now: number; limited?: string[]; asking?: string[]; failed?: Record<string, string>; failedAgents?: Record<string, string[]>; linkedBusy?: string[]; stalled?: Record<string, number>; stalledAgents?: Record<string, string[]>; progress?: Record<string, ProgressNumbers> };
+/**
+ * (Stage 5.2d, D274, src/progress.ts) A session's plan progress as the `sessions` event carries it: [done, total, blocked],
+ * or 0 for none (cleared). Numbers only. Every event carries the PROGRESS_KEEP latest changes made in this process; the
+ * list rows carry the stored ones (SessionMeta.progress), so a row not named keeps what it has.
+ */
+export type ProgressNumbers = [number, number, number] | 0;
+/** How many sessions' progress changes every event carries (the latest). */
+export const PROGRESS_KEEP = 200;
 /**
  * (Stage 5.0j, D265) A session at work the stall watch (src/features/stall-watch.ts) calls stalled: since when it made no
  * progress, and for a subagent its parent and name (the parent's row names it: stalledAgents; a team member's own row
@@ -61,6 +69,7 @@ export class SessionActivity {
   private failed = new Map<string, string>();
   private failedAgents = new Map<string, string[]>();
   private stalled = new Map<string, StalledSession>();
+  private progress = new Map<string, ProgressNumbers>();
   private ended = new Map<string, number>();
   private pending: Record<string, number> = {};
   private listeners = new Set<(e: ActivityEvent) => void>();
@@ -159,8 +168,18 @@ export class SessionActivity {
     for (const s of this.stalled.values()) if (s.parent) m.set(s.parent, [...(m.get(s.parent) ?? []), s.name ?? ""].slice(-STALLED_AGENTS));
     return m;
   }
+  /** (Stage 5.2d) A session's plan progress changed (undefined: none now): pushed (coalesced). */
+  setProgress(id: string, row: { done: number; total: number; blocked?: number } | undefined) {
+    const v: ProgressNumbers = row && row.total > 0 ? [row.done, row.total, row.blocked ?? 0] : 0;
+    const was = this.progress.get(id);
+    if (was !== undefined && JSON.stringify(was) === JSON.stringify(v)) return;
+    this.progress.delete(id); // re-inserted last: the Map's order is the drop order
+    this.progress.set(id, v);
+    while (this.progress.size > PROGRESS_KEEP) this.progress.delete(this.progress.keys().next().value!);
+    this.kick();
+  }
   private kick() { if (this.listeners.size) this.timer ??= setTimeout(() => this.flush(), PUSH_DELAY_MS); }
-  private limitedField(): Pick<ActivityEvent, "limited" | "asking" | "failed" | "failedAgents" | "linkedBusy" | "stalled" | "stalledAgents"> {
+  private limitedField(): Pick<ActivityEvent, "limited" | "asking" | "failed" | "failedAgents" | "linkedBusy" | "stalled" | "stalledAgents" | "progress"> {
     const agents = this.stalledAgentsMap();
     return {
       ...(this.stalled.size ? { stalled: Object.fromEntries([...this.stalled.values()].map((s) => [s.id, s.since])) } : {}),
@@ -168,6 +187,7 @@ export class SessionActivity {
       ...(this.limited.size ? { limited: [...this.limited] } : {}), ...(this.asking.size ? { asking: [...this.asking] } : {}),
       ...(this.linkedBusy.size ? { linkedBusy: [...this.linkedBusy] } : {}),
       ...(this.failed.size ? { failed: Object.fromEntries(this.failed) } : {}), ...(this.failedAgents.size ? { failedAgents: Object.fromEntries(this.failedAgents) } : {}),
+      ...(this.progress.size ? { progress: Object.fromEntries(this.progress) } : {}),
     };
   }
   /** One session's row fields. */

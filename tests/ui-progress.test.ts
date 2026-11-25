@@ -1,0 +1,74 @@
+// Stage 5.2d (D274): plan progress's page code (app.d/progress.js, lib.d/progress.js, css.d/progress.css): the state's
+// progress made safe to draw, a `sessions` event patching the rows' numbers, Running now's pill, the registrations (state,
+// sessionOpen, sessionClose, relocalize, sessionRow, the `sessions` event, the popover overlay), the chip in the head
+// before #sched-chip, text only, the error code, and the four languages. The browser flow: tests/e2e.d/progress.ts.
+// Run: bun test tests/ui-progress.test.ts
+import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { I18N_LOCALES } from "../src/static.ts";
+import { ROOT } from "./helpers/env.ts";
+import { appSource, cssSource, hookFns, htmlSource, loadLib, overlayRegs, sseRegs, withLocale } from "./helpers/source.ts";
+
+for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
+require("../public/i18n.js");
+const UI = loadLib();
+const I18N = (globalThis as any).PiaynI18n;
+
+describe("plan progress (Stage 5.2d)", () => {
+  test("progressOf: only well-formed numbers make a list; steps with a known state, at most 50", () => {
+    expect(UI.progressOf({ progress: { done: 1, total: 3, blocked: 1, now: "b", source: "answer", steps: [{ text: "a", state: "done" }, { text: "b", state: "open" }, { text: 5, state: "open" }, { text: "c", state: "weird" }, null] } })).toEqual({
+      done: 1, total: 3, blocked: 1, now: "b", nowBlocked: false, source: "answer", steps: [{ text: "a", state: "done" }, { text: "b", state: "open" }],
+    });
+    expect(UI.progressOf({ progress: { done: 2, total: 2, source: "tool", nowBlocked: true } })).toMatchObject({ now: "", source: "tool", nowBlocked: true, steps: [] });
+    for (const bad of [undefined, {}, { progress: null }, { progress: { done: 3, total: 2 } }, { progress: { done: 0, total: 0 } }, { progress: { done: -1, total: 2 } }, { progress: { done: 1, total: 2, blocked: 2 } }, { progress: { done: "1", total: 2 } }]) {
+      expect(UI.progressOf(bad)).toBeNull();
+    }
+    expect(UI.progressOf({ progress: { done: 0, total: 60, steps: Array.from({ length: 60 }, (_, i) => ({ text: `s${i}`, state: "open" })) } }).steps.length).toBe(50);
+  });
+
+  test("applyProgress: named rows take their numbers (0: none any more), the others keep theirs; the ids that changed", () => {
+    const rows: any[] = [{ id: "1", progress: { done: 1, total: 2 } }, { id: "2" }, { id: "3", progress: { done: 1, total: 3 } }];
+    const changed = UI.applyProgress(rows, { progress: { 1: [2, 2, 0], 2: [0, 4, 1], 9: [1, 1, 0], 3: [1, 3, 0] } });
+    expect([...changed].sort()).toEqual(["1", "2"]);
+    expect(rows.map((r) => r.progress)).toEqual([{ done: 2, total: 2 }, { done: 0, total: 4, blocked: 1 }, { done: 1, total: 3 }]);
+    expect([...UI.applyProgress(rows, { progress: { 1: 0, 3: [9, 3, 0] } })]).toEqual(["1", "3"]);
+    expect([rows[0].progress, rows[2].progress]).toEqual([undefined, undefined]);
+    expect([...UI.applyProgress(rows, { busy: [] })]).toEqual([]);
+    expect(UI.progressRowOf({ progress: { done: 1, total: 2, blocked: 1 } })).toEqual({ done: 1, total: 2, blocked: 1 });
+    expect(UI.progressRowOf({})).toBeNull();
+  });
+
+  test("Running now: a session's progress read safely, only when it has one", () => {
+    const v = UI.runningView({ sessions: [{ id: "1", title: "A", busy: true, checklist: { done: 1, total: 2, now: "b" } }, { id: "2", title: "B", busy: true, checklist: { done: 5, total: 2 } }] });
+    expect(v.sessions[0].checklist).toEqual({ done: 1, total: 2, blocked: 0, now: "b", nowBlocked: false });
+    expect("checklist" in v.sessions[1]).toBe(false);
+    const frag = readFileSync(join(ROOT, "public", "app.d", "running.js"), "utf8");
+    expect(frag).toContain('pill("checklist", t("progress.rn", { done: r.checklist.done, total: r.checklist.total }))');
+  });
+
+  test("registrations, the chip before #sched-chip, the popover's overlay, text only, the error code", () => {
+    const app = appSource();
+    expect(hookFns(app, "state")).toContain("progState");
+    expect(hookFns(app, "sessionRow")).toContain("progRow");
+    for (const hook of ["sessionOpen", "sessionClose"]) expect(hookFns(app, hook)).toContain("() => { progNow = null; progClose(false); progPaint(); }");
+    expect(hookFns(app, "relocalize")).toContain('() => { progKey = ""; progPaint(); }');
+    expect(sseRegs(app).find((r) => r.event === "sessions" && r.fn.includes("applyProgress"))).toMatchObject({ stream: "both", order: 162 });
+    expect(overlayRegs(app).find((r) => r.name === "progress")?.closeOn).toMatchObject({ "open:menu": 22, login: 12, hashchange: 22 });
+    const html = htmlSource();
+    expect(html.indexOf('id="progress-chip"')).toBeGreaterThan(html.indexOf('id="goal-chip"'));
+    expect(html.indexOf('id="progress-chip"')).toBeLessThan(html.indexOf('id="sched-chip"'));
+    const frag = readFileSync(join(ROOT, "public", "app.d", "progress.js"), "utf8");
+    expect(frag).not.toMatch(/innerHTML|insertAdjacentHTML|\.style\.|fillMarkdown/);
+    expect(UI.requestErrorText("bad_progress", "x")).not.toBe("x");
+    expect(cssSource()).toContain(".progress-chip{");
+  });
+
+  test("every progress key in the four languages, a real translation each", () => {
+    const keys = ["progress.title", "progress.now", "progress.blockedNow", "progress.blocked", "progress.allDone", "progress.fromAnswer", "progress.fromTool", "progress.more", "progress.state.open", "progress.state.done", "progress.state.blocked", "progress.hide", "progress.hideTitle", "progress.failed", "progress.row", "progress.rn", "progress.err.bad"];
+    for (const k of keys) for (const l of I18N_LOCALES) expect([l, k, withLocale(l, () => I18N.t(k, { step: "s", count: 2, done: 1, total: 2, error: "e" }))]).not.toEqual([l, k, k]);
+    expect(withLocale("en", () => I18N.t("progress.chip", { done: 4, total: 10 }))).toBe("4/10");
+    expect(withLocale("en", () => I18N.t("progress.more", { count: 1 }))).toBe("+1 more step");
+    expect(withLocale("ko", () => I18N.t("progress.now", { step: "테스트" }))).toBe("지금: 테스트");
+  });
+});

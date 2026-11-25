@@ -2175,6 +2175,27 @@
     "priority.stalledAgents": "{count} 个子代理没有进展：{names}",
     "priority.empty": "还没有会话。",
 
+    // ---- progress
+    // 计划进度 (Stage 5.2d, D274; public/app.d/progress.js, lib.d/progress.js)
+    "progress.title": "计划进度",
+    "progress.chip": "{done}/{total}",
+    "progress.now": "当前：{step}",
+    "progress.blockedNow": "受阻：{step}",
+    "progress.blocked": "{count} 项受阻",
+    "progress.allDone": "全部完成",
+    "progress.fromAnswer": "来自智能体最新一条带清单的消息",
+    "progress.fromTool": "来自智能体的进度工具",
+    "progress.more": "还有 {count} 个步骤",
+    "progress.state.open": "待办：",
+    "progress.state.done": "已完成：",
+    "progress.state.blocked": "受阻：",
+    "progress.hide": "隐藏",
+    "progress.hideTitle": "在智能体写出新清单之前隐藏此列表",
+    "progress.failed": "无法隐藏进度：{error}",
+    "progress.row": "计划进度：{total} 个步骤中已完成 {done} 个",
+    "progress.rn": "{done}/{total} 步",
+    "progress.err.bad": "无法理解此进度请求。",
+
     // ---- project-errors
     // projects: request errors (server codes) and why a stored project cannot be used (deny.<reason>)
     "err.no_such_project": "找不到项目",

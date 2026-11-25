@@ -80,6 +80,7 @@ import { registerPrCommentRoutes } from "./features/pr-comment.ts";
 import { githubRunners, prWatchOptions, registerPrWatchRoutes } from "./features/pr-watch.ts";
 import { createPriceBook, registerPriceRoutes } from "./features/prices.ts";
 import { registerPriority } from "./features/priority.ts";
+import { registerProgressRoutes } from "./features/progress.ts";
 import { registerProjectRoutes } from "./features/projects.ts";
 import { registerProviderRoutes } from "./features/providers.ts";
 import { registerPushRoutes } from "./features/push.ts";
@@ -535,6 +536,8 @@ export async function serve(opts: ServeOptions) {
   const goalTimeoutMs = Number(process.env.PIAYN_GOAL_TIMEOUT_MS) > 0 ? Number(process.env.PIAYN_GOAL_TIMEOUT_MS) : undefined; // tests
   // a schedule task changed a session's schedules (Stage 2.5k): its open streams get them (set once the hubs exist)
   let schedulesChanged = (_id: string) => {};
+  // a session's plan progress changed (Stage 5.2d, D274): its row numbers in the next `sessions` event, its open streams' state
+  let progressChanged = (_id: string, _row: { done: number; total: number; blocked?: number } | undefined) => {};
   // the model wrote a session's title (Stage 2.5r): set once the streams exist (below)
   let titleWritten = (_id: string, _title: string) => {};
   // a model request ended (Stage 2.5l): the provider directory, made after the agent, checks a sign-in it names (below)
@@ -606,6 +609,7 @@ export async function serve(opts: ServeOptions) {
     onGoal: (id) => goalChanged(id),
     onMemory: (pid) => memoryChanged(pid),
     onModelResult: (r) => modelResult(r),
+    onProgress: (id, row) => progressChanged(id, row), // a session's plan progress changed (Stage 5.2d, D274)
     onSchedule: (id) => schedulesChanged(id),
     onSubagents: (id) => subagentsChanged(id),
     onTeams: (id) => teamsChanged(id),
@@ -853,6 +857,7 @@ export async function serve(opts: ServeOptions) {
   };
   goalChanged = (id) => { void refreshState(id, "goal").catch(() => {}); };
   schedulesChanged = (id) => { void refreshState(id, "schedules").catch(() => {}); };
+  progressChanged = (id, row) => { agent.activity.setProgress(id, row); void refreshState(id, "progress").catch(() => {}); };
   async function attach(id: string, conv: any, send: (s: string) => void, have?: StateHave, deltas = false) {
     let p = hubs.get(id);
     if (!p) {
@@ -1929,6 +1934,7 @@ export async function serve(opts: ServeOptions) {
   // Plan mode, the "done when" goal and scheduled messages: src/features/{plan,goals,schedules}.ts (Stage 3.0m).
   registerPlanRoutes({ sessionRoute, json, log, agent, modelGate, registerState: sessionState.register, refreshState });
   registerGoalRoutes({ sessionRoute, json, log, agent, registerState: sessionState.register, refreshState });
+  registerProgressRoutes({ sessionRoute, json, log, agent, registerState: sessionState.register, refreshState }); // plan progress (Stage 5.2d, D274)
   registerHeldRoutes({ sessionRoute, json, log, agent, registerState: sessionState.register, refreshState, modelGate, maxQueued: MAX_QUEUED }); // what a person's Stop held (Stage 5.0d)
   registerScheduleRoutes({ sessionRoute, json, log, agent, registerState: sessionState.register, refreshState });
   registerPrWatchRoutes({ sessionRoute, json, log, agent, extensions, folderOf, registerState: sessionState.register, refreshState }); // PR watch (Stage 3.3j)
@@ -1993,6 +1999,7 @@ export async function serve(opts: ServeOptions) {
     if (started) server.stop(true);
     agent.closeGoals(); // (a goal check the sandbox stop kills is cut off, not counted: agent.ts shutdownCut)
     agent.closeTitles(); // (a title request still out is dropped; the session keeps its first-message title)
+    agent.closeProgress(); // (Stage 5.2d) no new progress job; one under way is waited for below
     await lsp.close().catch(() => {}); // (Stage 3.9p) every language server asked to shut down, at most 3 s
     background.close(); // (Stage 3.9v) running background tasks marked lost: the sandbox stop below ends them
     sandboxes.stop();
@@ -2004,6 +2011,7 @@ export async function serve(opts: ServeOptions) {
     // the title jobs end at once now (aborted, or cut before their request); waited for so no commit lands on a closing
     // harness, at most 5 s (one may wait for a session lock)
     await Promise.race([agent.settleTitles(), new Promise((r) => setTimeout(r, 5000))]).catch(() => {});
+    await Promise.race([agent.settleProgress(), new Promise((r) => setTimeout(r, 5000))]).catch(() => {});
     await agent.cacheKeeper.close().catch(() => {}); // (Stage 3.9w) no refresh after this; the ones out counted first
     await spend.close().catch(() => {}); // (Stage 3.4g) the queued bookings written before the harness closes
     await agent.harness.close(context).catch(() => {});

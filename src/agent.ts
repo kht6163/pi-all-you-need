@@ -39,6 +39,7 @@ import { cleanTitle, titleRequest, TITLE_MAX_TOKENS, TITLE_TIMEOUT_MS, wantsTitl
 import { SessionActivity, type RowStatus } from "./activity.ts";
 import { viewOnce } from "./durable-views.ts"; // a view read once (pi-durable 1.5: no viewState, Stage 4.7j)
 import { blockedInPlanMode, blockedReadOnly, PLANNING, planField, READ_ONLY, registerReadOnlyCheck, type PlanState } from "./plan.ts";
+import { allDone, messageText, parseChecklist, PROGRESS_SCAN, ProgressDoc, progressRow, progressState, shownList, type ProgressRow, type ProgressState, type StepList } from "./progress.ts"; // plan progress (Stage 5.2d, D274)
 import { createMcpTools, GATE_UNREADABLE, gateOf, gatePending, MCP_PROJECT, mcpCardOf, mcpExtensionName, mcpOrigin, noteMcpOrigin, openMcpGate, type McpCard, type McpGate, type McpTools, type McpToolSource } from "./mcp/tools.ts"; // MCP servers' tools (Stage 3.7f; the unattended gate, 3.7g)
 import { checkTail, CHECK_TIMEOUT_MS, COUNTED, CUT_OFF_TAIL, GOAL_ENTRY_KIND, GOAL_PREFIX, GOAL_CHECK_NOTES, GOAL_EVENTS, goalCheckNote, goalContinue, goalEntryText, goalField, GoalRefused, goalSection, MAX_CHECKS, type GoalCheck, type GoalEvent, type GoalState, type GoalView } from "./goals.ts";
 import { createScheduleTask, MAX_SCHEDULES, SCHEDULE_ENTRY_KIND, SCHEDULE_GUIDE, ScheduleDoc, ScheduleRefused, scheduledContent, scheduleKind, schedulesField, scheduleNoteText, scheduleSkipText, SCHEDULED_PREFIX, ScheduleLate, SKIP_TEXT, type ScheduleItem, type ScheduleRequest, type ScheduleView, type SendOutcome } from "./schedules.ts";
@@ -155,7 +156,7 @@ export type OwnModel = { provider: string; modelId: string; thinkingLevel?: stri
  */
 export type SessionWorktree = { path: string; branch: string; source: string; shared?: true; owner?: string };
 export type ForkedFrom = { sessionId: string; entryId: number };
-export const SessionMeta = defineDoc<{ title: string; createdAt: number; updatedAt: number; archivedAt?: number; deletedAt?: number; titleSet?: boolean; modelSet?: boolean; ownModel?: OwnModel; projectId?: string; stoppedTasks?: number[]; worktree?: SessionWorktree; forkedFrom?: ForkedFrom; resends?: { requestId: string; id: string }[]; plan?: PlanState; goal?: GoalState; titleTried?: number; parent?: SessionLink; pip?: true; toolset?: "read-only"; mcpGate?: McpGate; pipRelayed?: true; tags?: string[]; archify?: true; design?: true }>({
+export const SessionMeta = defineDoc<{ title: string; createdAt: number; updatedAt: number; archivedAt?: number; deletedAt?: number; titleSet?: boolean; modelSet?: boolean; ownModel?: OwnModel; projectId?: string; stoppedTasks?: number[]; worktree?: SessionWorktree; forkedFrom?: ForkedFrom; resends?: { requestId: string; id: string }[]; plan?: PlanState; goal?: GoalState; titleTried?: number; parent?: SessionLink; pip?: true; toolset?: "read-only"; mcpGate?: McpGate; pipRelayed?: true; tags?: string[]; archify?: true; design?: true; progress?: ProgressRow }>({
   kind: "piayn.meta",
   version: 1,
   scope: "conversation",
@@ -378,6 +379,8 @@ export type AgentOptions = {
   autoTitles?: () => boolean;
   /** Called after the model's title replaced a session's first-message title (the server pushes `event: title`). */
   onTitle?: (conversationId: string, title: string) => void;
+  /** (Stage 5.2d, D274) A session's plan progress changed (src/progress.ts): its row's numbers now (undefined: none). */
+  onProgress?: (conversationId: string, row: ProgressRow | undefined) => void;
 };
 /**
  * Thinking levels `piayn serve --thinking` accepts (pi-ai's list). "off" sends no reasoning option at all. The level a
@@ -814,6 +817,78 @@ export async function openAgent(opts: AgentOptions) {
     opts.log(`session ${id} titled by its model (${title.length} characters)`);
     opts.onTitle?.(id, title);
   };
+  // ---- plan progress (Stage 5.2d, D274, src/progress.ts) ----
+  // The checklist of the newest agent message that holds one: counted after each tool round (the round's own text, the
+  // afterTools hook) and on the final answer (onYield, beside the title's), in a job detached from the run (as the
+  // title's) and one after another per session. Its key unchanged: nothing is written; else one commit (under the
+  // session lock, no submit) writes ProgressDoc.answer and SessionMeta.progress, and the server pushes (onProgress).
+  const progressJobs = new Map<string, Promise<void>>();
+  let progressClosing = false;
+  const progressQueue = (id: string, fn: () => Promise<void>): Promise<void> => {
+    const prev = progressJobs.get(id) ?? Promise.resolve();
+    const job: Promise<void> = prev.then(fn).catch((e: any) => opts.log(`session ${id}: no progress: ${maskAll(String(e?.message ?? e)).slice(0, 200)}`))
+      .finally(() => { if (progressJobs.get(id) === job) progressJobs.delete(id); });
+    progressJobs.set(id, job);
+    return job;
+  };
+  /** Changes the session's lists with `change` (true: it changed something) in one commit with the row's numbers. */
+  const progressWrite = async (cid: unknown, change: (doc: { answer?: StepList; tool?: StepList; at?: number }) => boolean): Promise<boolean> => {
+    const id = String(cid);
+    const conv = await harnessRef?.conversation(Number(cid) as any, context).catch(() => undefined);
+    if (!conv || progressClosing) return false;
+    // (the commit's answer: plain numbers only, never a draft: docs/coding-rules.md §4, a doc out of a commit)
+    const done: { row?: ProgressRow } | undefined = await withSessionLock(id, () => conv.commit(async (tx: any) => {
+      const m = await tx.doc(SessionMeta, conv.id);
+      if (!m.createdAt || m.deletedAt || m.pip) return undefined;
+      const d = await tx.doc(ProgressDoc, conv.id);
+      if (!change(d)) return undefined;
+      d.at = (opts.now ?? Date.now)(); // (also stores a doc left empty: a cleared session is not read from its entries again)
+      const row = progressRow(shownList(d));
+      if (row) m.progress = row; else delete m.progress;
+      return row ? { row: { ...row } } : {};
+    }, context));
+    if (!done) return false;
+    opts.log(`session ${id} progress ${done.row ? `${done.row.done}/${done.row.total}` : "cleared"}`);
+    opts.onProgress?.(id, done.row);
+    return true;
+  };
+  /** A message the agent wrote (its entry id when stored): its checklist, when it has one, becomes the answer's list. */
+  const progressSeen = (cid: unknown, message: any, entry?: number): void => {
+    if (!harnessRef || progressClosing || message?.role !== "assistant") return;
+    const list = parseChecklist(messageText(message.content));
+    if (!list) return; // (a message without one keeps the list shown)
+    const id = String(cid);
+    void progressQueue(id, async () => {
+      const was: any = await harnessRef.snapshot(ProgressDoc, Number(cid) as any, context).catch(() => undefined);
+      if (was?.answer?.key === list.key) return;
+      await progressWrite(cid, (d) => {
+        if (d.answer?.key === list.key) return false;
+        d.answer = { ...list, at: (opts.now ?? Date.now)(), ...(entry !== undefined ? { entry } : {}) };
+        return true;
+      });
+    });
+  };
+  const progressAfterTools = async (assistant: any, api: any): Promise<void> => {
+    if (!harnessRef || progressClosing) return;
+    const e: any = await api?.entry?.(assistant, context).catch(() => undefined);
+    if (e?.kind === "pi.assistant") progressSeen(api.conversationId, e.model?.[0], Number(e.id));
+  };
+  // a person's next message clears a list whose every step is done (a session that never stored one: the one its
+  // newest answers showed when it was last viewed, scannedProgress, is cleared by storing an empty doc)
+  onPersonMessage((cid) => {
+    if (!harnessRef || progressClosing) return;
+    return progressQueue(String(cid), async () => {
+      const was: any = await harnessRef.snapshot(ProgressDoc, Number(cid) as any, context).catch(() => undefined); // (the hook's id is a string)
+      if (was) { if (!allDone(was.answer) && !allDone(was.tool)) return; }
+      else if (!allDone(scanned.get(String(cid))?.list)) return; // (what a view of it read last: no reads here, a message's path)
+      await progressWrite(Number(cid), (d) => {
+        let changed = !was;
+        if (allDone(d.answer)) { delete d.answer; changed = true; }
+        if (allDone(d.tool)) { delete d.tool; changed = true; }
+        return changed;
+      });
+    });
+  });
   // ---- scheduled messages (Stage 2.5k, schedules.ts; adapted from pi-pocket (MIT) schedules.ts) ----
   // A schedule's message goes out as the session's next message, queued as a follow-up while it works (sendMessage with
   // the session's model choice, as a typed one would; its entry marks it scheduled). Not under a run: the session lock
@@ -1176,7 +1251,7 @@ export async function openAgent(opts: AgentOptions) {
         if (call?.name === CODEMODE_TOOL_NAME && !call?.parent) { forgetNested(String(call.id)); result = fixCodemodeResult(result); }
         return cutTail(call, maskExecDeep(result)) as any; // output, details and diagnostics
       },
-    }), hook(GenerationTask, { onYield: (async (answer: any, api: any, hookCtx: any) => { titleYield(answer, api); return goalYield(answer, api, hookCtx); }) as any }),
+    }), hook(GenerationTask, { onYield: (async (answer: any, api: any, hookCtx: any) => { titleYield(answer, api); progressSeen(api?.conversationId, answer); return goalYield(answer, api, hookCtx); }) as any, afterTools: (async (assistant: any, _results: any, api: any) => progressAfterTools(assistant, api)) as any }),
     cacheKeeper.hook], // (Stage 3.9w) which conversation a provider session id belongs to
     // the system prompt's sections: the table above, in order (src/features/sections.ts)
     sections: prompt.sections(),
@@ -1410,6 +1485,12 @@ export async function openAgent(opts: AgentOptions) {
     settleTitles: async (): Promise<void> => { while (titleJobs.size) await Promise.allSettled([...titleJobs.values()]); },
     /** The server shuts down: running title requests are aborted and new ones not started. */
     closeTitles: (): void => { titlesClosing = true; for (const ac of titleAborts) ac.abort(); },
+    /** (Stage 5.2d) Wait until the progress jobs are done (tests; the shutdown, after closeProgress). */
+    settleProgress: async (): Promise<void> => { while (progressJobs.size) await Promise.allSettled([...progressJobs.values()]); },
+    /** (Stage 5.2d) The server shuts down: no new progress job starts (one under way still writes). */
+    closeProgress: (): void => { progressClosing = true; },
+    /** (Stage 5.2d) Hide the session's lists (POST /api/sessions/:id/progress {clear: true}): an empty doc; false for no session. */
+    clearProgress: (cid: unknown): Promise<boolean> => { let ok = false; return progressQueue(String(cid), async () => { ok = await progressWrite(cid, (d) => { delete d.answer; delete d.tool; return true; }); }).then(() => ok); },
     /** Prompt cache warming (Stage 3.9w, D181, src/cache-keeper.ts): setAllowed (the spend check), recheck, status, close. */
     cacheKeeper: cacheKeeper.keeper,
     /** The harness clock (AgentOptions.now): when.ts reads times against it. */
@@ -1636,7 +1717,12 @@ export function normalizeTitle(raw: unknown): string {
 type ProjectOfFn = (m: any) => string;
 // `status` also adds the row's tags while the switch is on (Stage 3.8h, Agent.rowTags: it reads the meta).
 type StatusFn = (id: string, m?: any) => RowStatus & { tags?: string[] };
-const rowOf = (of: ProjectOfFn, id: string, m: any, status?: StatusFn) => ({ id, title: maskAll(m?.title || "") || "(untitled)", createdAt: m?.createdAt ?? 0, updatedAt: m?.updatedAt ?? 0, archived: !!m?.archivedAt, projectId: of(m), ...worktreeField(m), ...forkedField(m), ...linkField(m), ...(m?.plan?.on === true ? { plan: true } : {}), ...(m?.goal?.command ? { goal: true } : {}), ...status?.(id, m) });
+/** (Stage 5.2d, D274) A list row's plan progress: the numbers SessionMeta.progress holds (written with the lists). */
+const progressField = (m: any): { progress?: ProgressRow } => {
+  const p = m?.progress, n = (x: unknown) => Number.isSafeInteger(x) && (x as number) >= 0;
+  return p && n(p.done) && n(p.total) && p.total > 0 && p.done <= p.total ? { progress: { done: p.done, total: p.total, ...(n(p.blocked) && p.blocked > 0 ? { blocked: p.blocked } : {}) } } : {};
+};
+const rowOf = (of: ProjectOfFn, id: string, m: any, status?: StatusFn) => ({ id, title: maskAll(m?.title || "") || "(untitled)", createdAt: m?.createdAt ?? 0, updatedAt: m?.updatedAt ?? 0, archived: !!m?.archivedAt, projectId: of(m), ...worktreeField(m), ...forkedField(m), ...linkField(m), ...(m?.plan?.on === true ? { plan: true } : {}), ...(m?.goal?.command ? { goal: true } : {}), ...progressField(m), ...status?.(id, m) });
 const statusOf = (agent?: Partial<Pick<Agent, "activity" | "rowTags">>): StatusFn | undefined => {
   const a = agent?.activity, tg = agent?.rowTags;
   return a || tg ? (id, m) => ({ ...a?.field(id), ...tg?.(m) }) : undefined;
@@ -2229,6 +2315,47 @@ export async function submittedRequest(conv: any, requestId: string): Promise<st
 /** The session's plan mode for the browser (/state, the SSE state): {plan: {on, at}} while on, nothing while off. */
 export async function sessionPlan(agent: Pick<Agent, "harness">, conv: any): Promise<{ plan?: PlanState }> {
   return planField((await agent.harness.snapshot(SessionMeta, conv.id, context).catch(() => undefined) as any)?.plan);
+}
+
+/** (Stage 5.2d) The checklists found in sessions that never stored one, by session: its newest entry then, and the list. */
+const scanned = new Map<string, { newest: number; list?: StepList }>();
+const SCANNED_KEEP = 200;
+/**
+ * The checklist of the newest agent message among a session's PROGRESS_SCAN newest entries, for a session whose
+ * ProgressDoc was never written (one from before Stage 5.2d): read only, never stored; kept while its newest entry is
+ * the same.
+ */
+export async function scannedProgress(conv: any): Promise<StepList | undefined> {
+  const id = String(conv.id);
+  let page: any = await conv.entries({}, 50, undefined, context).catch(() => undefined);
+  const newest = Number(page?.items?.[0]?.id ?? 0);
+  const was = scanned.get(id);
+  if (was && was.newest === newest) return was.list;
+  let list: StepList | undefined, seen = 0;
+  outer: while (page) {
+    for (const e of page.items ?? []) {
+      if (++seen > PROGRESS_SCAN) break outer;
+      if (e?.kind !== "pi.assistant") continue;
+      const found = parseChecklist(messageText(e.model?.[0]?.content));
+      if (found) { list = { ...found, at: Number(e.model?.[0]?.timestamp) || 0, entry: Number(e.id) }; break outer; }
+    }
+    if (!page.next) break;
+    page = await conv.entries({}, 50, page.next, context).catch(() => undefined);
+  }
+  scanned.delete(id);
+  scanned.set(id, { newest, ...(list ? { list } : {}) });
+  while (scanned.size > SCANNED_KEEP) scanned.delete(scanned.keys().next().value!);
+  return list;
+}
+/** (Stage 5.2d, D274) The session state's `progress` (src/features/progress.ts): the tool's list or the answer's. */
+export async function sessionProgress(agent: Pick<Agent, "harness">, conv: any): Promise<{ progress?: ProgressState }> {
+  const meta: any = await agent.harness.snapshot(SessionMeta, conv.id, context).catch(() => undefined);
+  if (!meta?.createdAt || meta.deletedAt || meta.pip) return {};
+  const doc: any = await agent.harness.snapshot(ProgressDoc, conv.id, context).catch(() => undefined);
+  if (doc) return progressState(shownList(doc));
+  if (meta.forkedFrom) return {}; // (a fork's own answers count from its first one: not its source's)
+  const list = await scannedProgress(conv).catch(() => undefined);
+  return list ? progressState({ ...list, source: "answer" }) : {};
 }
 
 /**

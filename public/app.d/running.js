@@ -211,6 +211,8 @@ function renderRunningMatrix(rows, now) {
       const why = [r.stalled ? t("rn.stalledSince", { time: runningClock(r.stalled, "", I18N.locale(), now) }) : "", r.stalledAgents.length ? t("rn.stalledAgents", { names: r.stalledAgents.join(", "), count: r.stalledAgents.length }) : ""].filter(Boolean).join(" · ");
       pill("stalled", t("rn.stalled")).title = why;
     }
+    // (Stage 5.2d, D274) its plan progress: the numbers, the step now in the title
+    if (r.checklist) pill("checklist", t("progress.rn", { done: r.checklist.done, total: r.checklist.total })).title = r.checklist.now ? t(r.checklist.nowBlocked ? "progress.blockedNow" : "progress.now", { step: r.checklist.now }) : t("progress.allDone");
     if (!r.work) pill("idle", t("rn.idle"));
     if (r.archived) pill("archived", t("rn.archived"));
     if (r.busy) {

@@ -36,6 +36,7 @@ import { taskGraphOnce } from "../durable-views.ts";
 import { hiddenLink } from "../links.ts";
 import { runProgress, type RunProgress } from "../live-now.ts";
 import { maskAll } from "../mask.ts";
+import { ProgressDoc, runningProgress, type RunningProgress } from "../progress.ts"; // plan progress (Stage 5.2d, D274)
 import { VIA_PREFIX } from "../pip.ts";
 import { SCHEDULED_PREFIX } from "../schedules.ts";
 import { childQueued, childStatus, SubagentsDoc, type ChildRecord } from "../subagents.ts";
@@ -67,6 +68,8 @@ export type RunningSession = {
   stalled?: number; stalledAgents?: string[];
   /** (Stage 5.2b, D273) its subagents and team members by state (zero counts left out); a busy one's own run so far. */
   agents?: RunningAgents; progress?: RunProgress;
+  /** (Stage 5.2d, D274) its plan progress (src/progress.ts): the checklist's numbers and the step now, masked and cut. */
+  checklist?: RunningProgress;
 };
 export type RunningAgents = { working?: number; queued?: number; done?: number; failed?: number; stopped?: number };
 export type RunningSchedule = { sid: string; id: string; text: string; next: number; every?: Repeat; zone: string; runs: number; skipped?: number; paused?: number };
@@ -223,13 +226,14 @@ export function runningReader(d: RunningDeps): { board: () => Promise<RunningBoa
       // (Stage 5.2b) its subagents and members by state; a busy one's run so far
       const agents = linkedCounts(await snap(SubagentsDoc, c.id), await snap(TeamDoc, c.id), (cid) => d.field(cid).busy === true);
       const progress = c.busy ? await runProgress(d.agent.harness, c.id, await snap(LiveDoc, c.id), context).catch(() => undefined) : undefined;
+      const checklist = runningProgress(await snap(ProgressDoc, c.id)); // (Stage 5.2d) its plan progress
       sessions.push({
         id: c.id, title: maskAll(String(c.meta.title || "")) || "(untitled)",
         ...(c.meta.archivedAt ? { archived: true as const } : {}), ...(folder ? { folder: maskAll(folder) } : {}),
         ...(c.busy ? { busy: true as const } : {}), ...(c.linked ? { linked: true as const } : {}),
         ...(c.limited ? { limited: true as const } : {}), ...(c.asking ? { asking: true as const } : {}),
         ...(c.stalled !== undefined ? { stalled: c.stalled } : {}), ...(c.stalledAgents ? { stalledAgents: c.stalledAgents } : {}),
-        ...(prompt ? { prompt } : {}), ...(agents ? { agents } : {}), ...(progress ? { progress } : {}),
+        ...(prompt ? { prompt } : {}), ...(agents ? { agents } : {}), ...(progress ? { progress } : {}), ...(checklist ? { checklist } : {}),
       });
     }
     // sessions no longer at work keep no message

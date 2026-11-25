@@ -56,8 +56,9 @@ describe("plan.ts: what may run in plan mode", () => {
   test("planField: only an on flag is shown", () => {
     expect(planField({ on: true, at: 5 })).toEqual({ plan: { on: true, at: 5 } });
     expect([planField(undefined), planField({ on: false }), planField(null), planField({ on: "yes" })]).toEqual([{}, {}, {}, {}]);
-    expect(PLANNING).toContain("End your answer with the plan as a short numbered list.");
-    expect(PLAN_APPROVED).toBe("The plan is approved. Go ahead and carry it out.");
+    // (Stage 5.2d, D274) the plan as a checklist, and its finished steps marked when reporting (src/progress.ts counts them)
+    expect(PLANNING).toContain('End your answer with the plan as a short checklist, one "- [ ] step" line each.');
+    expect(PLAN_APPROVED).toBe("The plan is approved. Go ahead and carry it out; when you report, show its checklist with finished steps marked [x].");
   });
 });
 
