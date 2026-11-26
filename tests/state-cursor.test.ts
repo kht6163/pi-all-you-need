@@ -19,7 +19,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import * as A from "../src/agent.ts";
 import { registerSecret } from "../src/mask.ts";
-import { cursorBind, cursorState, HAVE_COUNT_MAX, HAVE_MAX, itemsDelta, parseHave, pushMessage, revState, revToken, sameJson, settledCount, stateCursor, stateDelta, streamDeltas, withRev, type PushBase } from "../src/state-cursor.ts";
+import { cursorBind, cursorMemo, cursorState, HAVE_COUNT_MAX, HAVE_MAX, itemsDelta, parseHave, pushMessage, revState, revToken, sameJson, settledCount, stateCursor, stateDelta, streamDeltas, withRev, type PushBase } from "../src/state-cursor.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, type Client } from "./helpers/http.ts";
 import { loadLib } from "./helpers/source.ts";
@@ -91,6 +91,28 @@ describe("the cursor (src/state-cursor.ts)", () => {
     expect(cursorBind("7", "b", "o", { entries: [{ id: 30, head: 9 }, { id: 9 }] })).toBe("7\0b\0o\x0030");
     expect(cursorBind("7", "b", "o", { entries: [{ id: 3 }] })).toBe("7\0b\0o\0-");
     expect(stateCursor([{ type: "user", live: true }], BIND)).toBeUndefined();
+  });
+
+  // (Stage 5.3g) the hub's memo: each push made the state's cursor by hashing its whole settled start again
+  test("stateCursor with a memo: the same settled items as JSON get their key back unhashed; a change, another bind, more items hash again", () => {
+    const v = { entries: turns(1, 3), docs: {} };
+    const s1 = sum(v).s, s2 = sum(v).s; // (another summarize: new objects, the same JSON)
+    expect(s2.items[0]).not.toBe(s1.items[0]);
+    const memo = cursorMemo();
+    const c = stateCursor(s1.items, BIND)!;
+    expect([stateCursor(s1.items, BIND, memo), memo.made]).toEqual([c, 1]);
+    expect([stateCursor(s2.items, BIND, memo), memo.made]).toEqual([c, 1]);
+    const other = cursorBind("8", "b".repeat(16), "o".repeat(32), {});
+    expect([stateCursor(s2.items, other, memo), memo.made]).toEqual([stateCursor(s2.items, other), 2]);
+    const changed = JSON.parse(JSON.stringify(s2.items));
+    changed[0].text += " again";
+    expect([stateCursor(changed, other, memo), memo.made]).toEqual([stateCursor(changed, other), 3]);
+    const s3 = sum({ entries: turns(1, 4), docs: {} }).s;
+    expect([stateCursor(s3.items, other, memo), memo.made]).toEqual([stateCursor(s3.items, other), 4]);
+    const out: any = { ...s3 };
+    cursorState(out, other, undefined, undefined, memo);
+    expect([out.cursor, memo.made]).toEqual([stateCursor(s3.items, other), 4]);
+    expect(stateCursor([{ type: "user", live: true }], BIND, memo)).toBeUndefined();
   });
 
   test("stateDelta: the kept items unchanged -> only the new ones; the window moved on -> the kept ones from there", () => {

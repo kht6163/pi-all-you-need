@@ -30,7 +30,7 @@ import { designSkills } from "./design/mounts.ts"; // the built-in /skill:design
 import { designStore } from "./design/store.ts"; // design mode's store (Stage 4.0a, D189)
 import { deviceCacheInfo, deviceCacheOn } from "./device-cache.ts"; // the session cache on the device (Stage 4.3d, D206)
 import { owning, taskGraphState, viewOnce, viewState } from "./durable-views.ts"; // pi-durable 1.5 watches as followed values (Stage 4.7j)
-import { cursorBind, cursorState, parseHave, pushMessage, revState, revToken, streamDeltas, type PushBase, type StateHave } from "./state-cursor.ts"; // only what is new for a tab that kept the session (Stage 4.5c, D210), and every push (Stage 4.6a, D212)
+import { cursorBind, cursorMemo, cursorState, parseHave, pushMessage, revState, revToken, sameJson, streamDeltas, type CursorMemo, type PushBase, type StateHave } from "./state-cursor.ts"; // only what is new for a tab that kept the session (Stage 4.5c, D210), and every push (Stage 4.6a, D212)
 import { setLspBinDir } from "./lsp/binaries.ts";
 import { LSP_EXTENSION } from "./lsp/tool.ts";
 import { createAgentDefs, projectPlace } from "./agent-defs.ts"; // agent definitions (Stage 3.9l, D174)
@@ -800,7 +800,10 @@ export async function serve(opts: ServeOptions) {
   // state it got last (src/state-cursor.ts PushBase; after a push every such client shares the push's), revs: the hub's
   // token and count for its states' `rev`.
   type HubClient = { send: (s: string) => void; deltas: boolean; base?: PushBase };
-  type Hub = { view: any; conv: any; stopped: Set<number>; mcpCard?: McpCardLookup; maskMemo: MaskMemo; state: Record<string, Record<string, unknown>>; push?: () => void; retrackHead?: () => void; runStart?: RunStart; head?: Head; headKnown: boolean; headSeq: number; clients: Set<HubClient>; latest: string; revs: { token: string; n: number }; timer?: ReturnType<typeof setTimeout>; headTimer?: ReturnType<typeof setTimeout>; unsubscribe?: () => void };
+  // (Stage 5.3g) last: the state of the last push (latest is its JSON): a state the same as JSON (sameJson) is not made
+  // into JSON again; cursor: the cursor's memo (src/state-cursor.ts CursorMemo: the same settled items are not hashed
+  // again); work: the states it made and the JSON texts it made of them (GET /api/debug/streams?work=1, tests only).
+  type Hub = { view: any; conv: any; stopped: Set<number>; mcpCard?: McpCardLookup; maskMemo: MaskMemo; state: Record<string, Record<string, unknown>>; push?: () => void; retrackHead?: () => void; runStart?: RunStart; head?: Head; headKnown: boolean; headSeq: number; clients: Set<HubClient>; latest: string; last?: Record<string, any>; cursor: CursorMemo; revs: { token: string; n: number }; timer?: ReturnType<typeof setTimeout>; headTimer?: ReturnType<typeof setTimeout>; unsubscribe?: () => void; work: { states: number; json: number } };
   const nextRev = (h: Hub) => `${h.revs.token}.${++h.revs.n}`;
   const runTaskOf = (value: any) => value?.docs?.["pi.live"]?.run?.taskId;
   // billed (Stage 4.7m, D225): the conversation's booked cost and its billed part, for the meter's "billed" / "estimated"
@@ -821,12 +824,13 @@ export async function serve(opts: ServeOptions) {
    * then only the items after the kept ones and `delta`, when the kept ones are the session's own now; else `out`.
    */
   const hubState = (h: Hub, have?: StateHave) => {
+    h.work.states++;
     let all: any[] | undefined;
     const opts = { ...summaryOpts(h.stopped, h.view.value, h.runStart, h.mcpCard, String(h.conv.id)), maskMemo: h.maskMemo };
     const out: Record<string, any> = { ...summarize(h.view.value, have ? { ...opts, unwindowed: (items) => { all = items; } } : opts), ...branchField(h.head, h.headKnown) };
     for (const c of hubContributors()) Object.assign(out, h.state[c.key]);
     const { build, owner } = deviceCache();
-    const first = cursorState(out, cursorBind(String(h.conv.id), build, owner, h.view.value), have, all);
+    const first = cursorState(out, cursorBind(String(h.conv.id), build, owner, h.view.value), have, all, h.cursor);
     return { out, first };
   };
   /**
@@ -841,7 +845,10 @@ export async function serve(opts: ServeOptions) {
       if (Number(k) !== Number(id)) continue;
       const h = await p.catch(() => undefined);
       if (!h) continue;
-      h.state[key] = await c.load(h.conv);
+      const fields = await c.load(h.conv);
+      // (Stage 5.3g) the same fields as before: nothing to push (linkedProgress every 3 s, the other hubs of refreshStateAll)
+      if (sameJson(fields, h.state[key])) continue;
+      h.state[key] = fields;
       h.push?.();
     }
   };
@@ -876,12 +883,15 @@ export async function serve(opts: ServeOptions) {
         return owning(view, async () => {
           const firstHead = headFor(conv);
           const first = await headWithin(firstHead);
-          const h: Hub = { view, conv, stopped, mcpCard, maskMemo: createMaskMemo(), state, clients: new Set(), latest: "", revs: { token: revToken(), n: 0 }, head: first.head, headKnown: first.known, headSeq: 0 };
+          const h: Hub = { view, conv, stopped, mcpCard, maskMemo: createMaskMemo(), state, clients: new Set(), latest: "", cursor: cursorMemo(), revs: { token: revToken(), n: 0 }, head: first.head, headKnown: first.known, headSeq: 0, work: { states: 0, json: 0 } };
           // the state once for every client (sent only when it changed); a client that asked for deltas gets what changed
           // since its base (Stage 4.6a: one cut per base, and after a push they all share this one)
           const push = () => {
             const { out } = hubState(h);
+            if (h.last !== undefined && sameJson(out, h.last)) return; // (Stage 5.3g) the same state: no JSON made
+            h.last = out;
             const next = JSON.stringify(out);
+            h.work.json++;
             if (next === h.latest) return;
             h.latest = next;
             let snap: PushBase | undefined;
@@ -922,7 +932,9 @@ export async function serve(opts: ServeOptions) {
           h.retrackHead = () => { void trackHead(); }; // headsChanged (a branch switch, Stage 3.1e)
           void firstHead.then((head) => { if (h.headSeq === 0) setHead(head); });
           await trackRun();
-          h.latest = JSON.stringify(hubState(h).out);
+          h.last = hubState(h).out;
+          h.latest = JSON.stringify(h.last);
+          h.work.json++;
           const unsub = view.subscribe(() => {
             h.timer ??= setTimeout(() => {
               h.timer = undefined;
@@ -975,6 +987,11 @@ export async function serve(opts: ServeOptions) {
     return detach;
   }
   const hubStats = () => ({ hubs: hubs.size });
+  const hubWork = async () => {
+    const out: Record<string, { states: number; json: number }> = {};
+    for (const [id, p] of hubs) { const h = await p.catch(() => undefined); if (h) out[String(Number(id))] = { ...h.work }; }
+    return out;
+  };
 
   // Open SSE streams with the credential that opened them; re-validated every 5 s and at once on logout / token change.
   // close(ev) ends a stream with `event: <ev>`: "logout" (the default: the UI shows the login form) or "gone" (the
@@ -1181,7 +1198,7 @@ export async function serve(opts: ServeOptions) {
   const { route, find: findRoute } = routeTable(INLINE_AREAS);
   registerLspRoutes({ route, json, log, manager: lsp.manager, enabled: () => extensions.isEnabled(LSP_EXTENSION) }); // Settings > LSP (Stage 3.9p)
   registerAboutRoutes({ route, json, log, agent, directory, provider, refState, defaultInfo, auth: authMode, supervised, boot: BOOT_ID, sandboxNet: net, stub: !!opts.stub, pinned: !!opts.modelId, restart: () => void shutdown("restart", RESTART_CODE), cache: deviceCache }); // /api/version, /api/me, /api/restart (Stage 3.4d); /api/me's cache (Stage 4.3d)
-  registerDebugRoutes({ route, json, stub: !!opts.stub, streamCount: () => streams.size, hubStats, sandboxes, agent }); // /api/debug/streams, /api/debug/sandboxes, PIAYN_STUB only (Stage 3.4e)
+  registerDebugRoutes({ route, json, stub: !!opts.stub, streamCount: () => streams.size, hubStats, hubWork, sandboxes, agent }); // /api/debug/streams, /api/debug/sandboxes, PIAYN_STUB only (Stage 3.4e)
   registerProviderRoutes({ route, json, log, codedError, agent, directory, flows, credentials, provider, defaultInfo, stub: !!opts.stub });
   registerEndpointRoutes({ route, json, log, endpoints, directory }); // OpenAI-compatible endpoints of Settings > Providers (Stage 4.7q, D229)
   registerProjectRoutes({ route, json, log, codedError, agent, directory, projects, commands, refState, purgeSessions, uploadsCache, sandboxes, backends, ssh: () => ssh.remote, hostModes });

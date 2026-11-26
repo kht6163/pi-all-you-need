@@ -67,10 +67,31 @@ function prefixKey(bind: string, items: readonly any[], from: number, count: num
   return createHash("sha256").update("piayn state cursor 1\0").update(bind).update("\0").update(JSON.stringify(items.slice(from, from + count))).digest("hex").slice(0, 32);
 }
 
+/**
+ * (Stage 5.3g) What a hub keeps of its last cursor: the bind, the items the key covered, the key. A state whose settled
+ * items are those again as JSON (sameJson: the same text, so the same hash) under the same bind gets the key back
+ * without hashing them again (a push hashed the whole settled start of its state each time; with the hub's mask memo
+ * the strings are mostly the same ones, so comparing is much cheaper). `made`: the keys hashed (tests).
+ */
+export type CursorMemo = { bind?: string; items?: readonly any[]; key?: string; made: number };
+export const cursorMemo = (): CursorMemo => ({ made: 0 });
+function memoKey(memo: CursorMemo, bind: string, items: readonly any[], k: number): string {
+  const seen = memo.items;
+  if (memo.key !== undefined && memo.bind === bind && seen !== undefined && seen.length === k) {
+    let same = true;
+    for (let i = 0; i < k && same; i++) same = sameJson(items[i], seen[i]);
+    if (same) return memo.key;
+  }
+  memo.made++;
+  memo.bind = bind;
+  memo.items = items.slice(0, k);
+  return (memo.key = prefixKey(bind, items, 0, k));
+}
+
 /** A state's cursor (its `items` as the state carries them): undefined when no leading item is settled. */
-export function stateCursor(items: readonly any[], bind: string): string | undefined {
+export function stateCursor(items: readonly any[], bind: string, memo?: CursorMemo): string | undefined {
   const k = settledCount(items);
-  return k > 0 ? `1.${items[0].entryId}.${k}.${prefixKey(bind, items, 0, k)}` : undefined;
+  return k > 0 ? `1.${items[0].entryId}.${k}.${memo ? memoKey(memo, bind, items, k) : prefixKey(bind, items, 0, k)}` : undefined;
 }
 
 /**
@@ -90,11 +111,11 @@ export function stateDelta(have: StateHave, all: readonly any[], shown: readonly
 
 /**
  * The state a stream sends for `out` (its `items` the window summarize gave): with its cursor (last); with a `have`
- * that stateDelta accepts, only the items after the kept ones and `delta: {from, to}`.
+ * that stateDelta accepts, only the items after the kept ones and `delta: {from, to}`. `memo`: the hub's (stateCursor).
  */
-export function cursorState(out: Record<string, any>, bind: string, have?: StateHave, all?: readonly any[]): Record<string, any> {
+export function cursorState(out: Record<string, any>, bind: string, have?: StateHave, all?: readonly any[], memo?: CursorMemo): Record<string, any> {
   const items: any[] = Array.isArray(out.items) ? out.items : [];
-  const cursor = stateCursor(items, bind);
+  const cursor = stateCursor(items, bind, memo);
   if (cursor) out.cursor = cursor;
   const d = have && all ? stateDelta(have, all, items, bind) : undefined;
   return d ? { ...out, items: items.slice(d.rest), delta: { from: d.from, to: d.to } } : out;
