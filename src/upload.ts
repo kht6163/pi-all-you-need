@@ -17,6 +17,7 @@ import { checkSecrets, containsKnownSecret, maskAll } from "./mask.ts";
 import { fileStamp, ModelImages, type PrepSource } from "./model-images.ts";
 import { workspaceConfiner } from "./sandbox.ts";
 import { POSIX_PATHS, type PathFlavor } from "./path-flavor.ts";
+import { Refusal } from "./refusal.ts";
 
 /** == fs-helper MAX_FILE_BYTES (the read/edit cap): the agent's read tool can read every upload. */
 export const UPLOAD_MAX_BYTES = 10 * 1024 * 1024;
@@ -120,8 +121,8 @@ const safeDisplay = (raw: string, slug: string) => {
   return unsafeName(d) ? slug : d;
 };
 
-export class UploadError extends Error {
-  constructor(readonly status: number, readonly code: string, message: string) { super(message); }
+export class UploadError extends Refusal {
+  constructor(status: number, code: string, message: string) { super(code, status, message); }
 }
 export type AttachmentRef = { name: string; display: string; path: string; size: number; mime: string; image: boolean; sent: boolean };
 export type ImageContent = { type: "image"; data: string; mimeType: string };

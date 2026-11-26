@@ -19,6 +19,7 @@ import type { ProjectBackend } from "./backend.ts";
 import { POSIX_PATHS } from "./path-flavor.ts";
 import { git } from "./project-sandbox.ts";
 import { WALK_SKIP } from "./files.ts";
+import { Refusal } from "./refusal.ts";
 
 /** The most entries of one folder sent (after hiding); the rest: truncated. */
 export const TREE_ENTRIES = 1000;
@@ -37,8 +38,8 @@ export type TreeEntry = { name: string; dir: boolean; link: boolean; ignored?: t
  */
 export type TreeFolder = { path: string; entries: TreeEntry[]; truncated: boolean; hidden: number; git: boolean };
 
-export class TreeError extends Error {
-  constructor(readonly status: number, readonly code: string, message: string) { super(message); }
+export class TreeError extends Refusal {
+  constructor(status: number, code: string, message: string) { super(code, status, message); }
 }
 /** sb: the project's sandbox; root: the project's path; cwd: the session's folder (its worktree), if not the root. */
 export type TreeTarget = { sb: ProjectBackend; root: string; cwd?: string };

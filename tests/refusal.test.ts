@@ -1,0 +1,99 @@
+// Coded refusals (Stage 5.5i, src/refusal.ts): every feature's refusal class is a Refusal (instanceof both) and keeps
+// its own constructor's argument order and defaults (three orders: message first, status first, code first); the
+// bodies a route answers with refusalBody are the ones it spelled out before ("all", "message", "none"); the request
+// checks (isJsonObject, objectRequired, looseRequestId, badRequestId) answer as the routes' own checks did.
+import { describe, expect, test } from "bun:test";
+import { registerSecret } from "../src/mask.ts";
+import { AgentDefError } from "../src/agent-defs.ts";
+import { ContextRefused, ContinueRefused, ForkRefused, SendRefused } from "../src/agent.ts";
+import { BgRefused } from "../src/background.ts";
+import { BranchError } from "../src/branches.ts";
+import { ChangesError } from "../src/changes.ts";
+import { DesignError } from "../src/design/store.ts";
+import { SystemEditError } from "../src/design/system-edit.ts";
+import { EndpointError } from "../src/endpoints.ts";
+import { ExtensionRefused } from "../src/features/extensions.ts";
+import { ProjectError } from "../src/fs-browse.ts";
+import { PushError } from "../src/git-host.ts";
+import { GoalRefused } from "../src/goals.ts";
+import { McpRefused } from "../src/mcp/config.ts";
+import { MemoryRefused } from "../src/memory.ts";
+import { PrCommentRefused } from "../src/pr-comment.ts";
+import { PrWatchRefused } from "../src/pr-watch.ts";
+import { PriceError } from "../src/prices.ts";
+import { ProviderError } from "../src/provider.ts";
+import { badRequestId, isJsonObject, looseRequestId, objectRequired, Refusal, refusalBody } from "../src/refusal.ts";
+import { ScheduleRefused } from "../src/schedules.ts";
+import { ShellRefused } from "../src/shell.ts";
+import { TreeError } from "../src/tree.ts";
+import { UploadError } from "../src/upload.ts";
+import { ViewError } from "../src/view.ts";
+import { WebhookRefused } from "../src/webhooks.ts";
+import { WorktreeError } from "../src/worktrees.ts";
+
+const P = { n: 1 };
+const fields = (e: any) => ({ code: e.code, status: e.status, message: e.message, params: e.params });
+
+describe("refusals", () => {
+  test("every class: a Refusal, its own argument order and defaults", () => {
+    const made: [string, Error, object][] = [
+      // message, code, status, params
+      ["ScheduleRefused", new ScheduleRefused("m", "c", 400, P), { code: "c", status: 400, message: "m", params: P }],
+      ["WebhookRefused", new WebhookRefused("m", "c", 400, P), { code: "c", status: 400, message: "m", params: P }],
+      ["PrWatchRefused", new PrWatchRefused("m", "c", 409, P), { code: "c", status: 409, message: "m", params: P }],
+      ["MemoryRefused", new MemoryRefused("m", "c", 404, P), { code: "c", status: 404, message: "m", params: P }],
+      ["PrCommentRefused", new PrCommentRefused("m", "c", 502, P), { code: "c", status: 502, message: "m", params: P }],
+      ["ShellRefused", new ShellRefused("m", "c", 409, P), { code: "c", status: 409, message: "m", params: P }],
+      ["GoalRefused", new GoalRefused("m", "c", 400, P), { code: "c", status: 400, message: "m", params: P }],
+      ["ContextRefused", new ContextRefused("m", "c", 409, P), { code: "c", status: 409, message: "m", params: P }],
+      ["McpRefused", new McpRefused("m", "mcp_busy", 409, P), { code: "mcp_busy", status: 409, message: "m", params: P }],
+      ["BgRefused", new BgRefused("m", "c"), { code: "c", status: 409, message: "m", params: undefined }],
+      ["AgentDefError", new AgentDefError("m"), { code: "bad_agent_def", status: 400, message: "m", params: undefined }],
+      ["SendRefused", new SendRefused("m", "c"), { code: "c", status: 409, message: "m", params: undefined }],
+      ["ForkRefused", new ForkRefused("m", "c", 404), { code: "c", status: 404, message: "m", params: undefined }],
+      ["ExtensionRefused", new ExtensionRefused("m", "c", 400), { code: "c", status: 400, message: "m", params: undefined }],
+      ["ContinueRefused", new ContinueRefused("m", "c"), { code: "c", status: 409, message: "m", params: undefined }],
+      // status, code, message, params
+      ["PushError", new PushError(409, "c", "m", P), { code: "c", status: 409, message: "m", params: P }],
+      ["WorktreeError", new WorktreeError(409, "c", "m", P), { code: "c", status: 409, message: "m", params: P }],
+      ["BranchError", new BranchError(409, "c", "m", P), { code: "c", status: 409, message: "m", params: P }],
+      ["ChangesError", new ChangesError(409, "c", "m", P), { code: "c", status: 409, message: "m", params: P }],
+      ["DesignError", new DesignError(400, "c", "m", P), { code: "c", status: 400, message: "m", params: P }],
+      ["SystemEditError", new SystemEditError(400, "c", "m", P), { code: "c", status: 400, message: "m", params: P }],
+      ["ProjectError", new ProjectError(404, "c", "m", P), { code: "c", status: 404, message: "m", params: P }],
+      ["ViewError", new ViewError(404, "c", "m"), { code: "c", status: 404, message: "m", params: undefined }],
+      ["UploadError", new UploadError(413, "c", "m"), { code: "c", status: 413, message: "m", params: undefined }],
+      ["TreeError", new TreeError(403, "c", "m"), { code: "c", status: 403, message: "m", params: undefined }],
+      // code, status, message, params
+      ["ProviderError", new ProviderError("c", 502, "m", { n: 1 }), { code: "c", status: 502, message: "m", params: P }],
+      ["EndpointError", new EndpointError("c", 502, "m", { n: 1 }), { code: "c", status: 502, message: "m", params: P }],
+      ["PriceError", new PriceError("c", 503, "m"), { code: "c", status: 503, message: "m", params: undefined }],
+    ];
+    for (const [name, e, want] of made) {
+      expect([name, fields(e)]).toEqual([name, want]);
+      expect([name, e instanceof Error, e instanceof Refusal, e.constructor.name]).toEqual([name, true, true, name]);
+    }
+    // SendRefused keeps its own field
+    const until = Promise.resolve();
+    expect(new SendRefused("m", "c", 409, until).until).toBe(until);
+  });
+
+  test("the bodies: all, message, none", () => {
+    const secret = `piayn-refusal-secret-${"x".repeat(24)}`;
+    registerSecret(secret);
+    const e = new ChangesError(409, "c", `a ${secret}`, { why: secret });
+    expect(refusalBody(e, "all")).toEqual({ error: "a [REDACTED]", code: "c", params: { why: "[REDACTED]" } });
+    expect(refusalBody(e, "message")).toEqual({ error: "a [REDACTED]", code: "c", params: { why: secret } });
+    expect(refusalBody(e, "none")).toEqual({ error: `a ${secret}`, code: "c", params: { why: secret } });
+    expect(JSON.stringify(refusalBody(new ViewError(404, "no_such_file", "gone"), "none"))).toBe('{"error":"gone","code":"no_such_file"}');
+    expect(JSON.stringify(refusalBody(new GoalRefused("m", "c", 400, { a: 1 }), "all"))).toBe('{"error":"m","code":"c","params":{"a":1}}');
+  });
+
+  test("the request checks", () => {
+    expect([{}, { a: 1 }, null, undefined, [], "x", 0, false, true].map(isJsonObject)).toEqual([true, true, false, false, false, false, false, false, false]);
+    expect(objectRequired("bad_goal")).toEqual({ error: "a JSON object is required", code: "bad_goal" });
+    const ids: unknown[] = [undefined, "", "a", "x".repeat(100), "x".repeat(101), 7, null];
+    expect(ids.map(looseRequestId)).toEqual([undefined, "", "a", "x".repeat(100), undefined, undefined, undefined]);
+    expect(ids.map(badRequestId)).toEqual([false, true, false, false, true, true, true]);
+  });
+});

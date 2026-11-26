@@ -68,6 +68,7 @@ import { SESSION_TAGS_EXTENSION, tagsField } from "./session-tags.ts"; // sessio
 import type { Gh } from "./github.ts";
 import type { GhWrite } from "./github-write.ts";
 import { ATTACH_ENTRY_KIND, imageLimitsOf, MAX_ATTACHMENTS, sniffImage, UPLOAD_MAX_BYTES, type AttachmentRef, type ImageContent, type ImageMime, type ModelImageInput } from "./upload.ts";
+import { Refusal } from "./refusal.ts";
 
 /**
  * The transcript's entry kind -> item converters (Stage 3.0y, src/features/entry-views.ts): viewItems hands each entry
@@ -1611,8 +1612,8 @@ export function withSessionLock<T>(id: string, fn: () => Promise<T>): Promise<T>
  * A send refused by a send gate (registerSendGate): {error, code} with `status` over HTTP. `until` settles when the
  * reason is gone (a scheduled message waits for it instead of failing: sendScheduled).
  */
-export class SendRefused extends Error {
-  constructor(message: string, readonly code: string, readonly status = 409, readonly until?: Promise<unknown>) { super(message); }
+export class SendRefused extends Refusal {
+  constructor(message: string, code: string, status = 409, readonly until?: Promise<unknown>) { super(code, status, message); }
 }
 /**
  * Sends with `send` (a sendMessage) and, while a send gate refuses it saying when it is over (SendRefused with `until`:
@@ -3055,8 +3056,8 @@ export async function shellEntryOutput(conv: any, entryId: number): Promise<{ en
  * A refused fork (POST /api/sessions/:id/fork): 404 no_such_entry (not an entry of this session's history), 400
  * not_forkable (not one of the assistant's finished answers), 404 no such session (SessionGone covers it otherwise).
  */
-export class ForkRefused extends Error {
-  constructor(message: string, readonly code: string, readonly status: number) { super(message); }
+export class ForkRefused extends Refusal {
+  constructor(message: string, code: string, status: number) { super(code, status, message); }
 }
 /** An answer a fork may end with: one that called no tools (a fork ending in a call would wait for its results). */
 const isForkable = (message: any): boolean =>
@@ -3348,8 +3349,8 @@ export function runFailureWhy(live: any): string | undefined {
 }
 
 /** Continue refused (POST /continue): {error, code} with `status` over HTTP. */
-export class ContinueRefused extends Error {
-  constructor(message: string, readonly code: string, readonly status = 409) { super(message); }
+export class ContinueRefused extends Refusal {
+  constructor(message: string, code: string, status = 409) { super(code, status, message); }
 }
 /**
  * Continue (Stage 4.7l, D224; pi-durable 1.5 `submit({type: "continue"})`): a run that ended without an answer
@@ -3516,8 +3517,8 @@ export const MAX_INSTRUCTIONS = 8000;
 /** Longest handoff note carried into a new context (pi-pocket's MAX_HANDOFF). */
 export const MAX_HANDOFF = 20_000;
 /** A compact / reset / instructions request the server refuses: {error, code, params?} with this status. */
-export class ContextRefused extends Error {
-  constructor(message: string, readonly code: string, readonly status: number, readonly params?: Record<string, unknown>) { super(message); }
+export class ContextRefused extends Refusal {
+  constructor(message: string, code: string, status: number, params?: Record<string, unknown>) { super(code, status, message, params); }
 }
 /**
  * One of the three texts, checked before anything is written: absent / null is "", anything else must be a string;

@@ -7,6 +7,7 @@ import { addSchedule, cancelSchedule, InputRejected, pauseSchedule, SessionGone,
 import { scheduleEdit, scheduleKind, ScheduleRefused, scheduleRequest } from "../schedules.ts";
 import { ID_SUB, type Json, type Log, type SessionRouteFn } from "./route.ts";
 import type { RefreshStateFn, RegisterStateFn } from "./state.ts";
+import { isJsonObject, objectRequired, refusalBody } from "../refusal.ts";
 
 export type ScheduleRouteDeps = {
   sessionRoute: SessionRouteFn; json: Json; log: Log; agent: Agent;
@@ -34,7 +35,7 @@ export function registerScheduleRoutes({ sessionRoute, json, log, agent, registe
   //   bad_schedule, 404 no_such_schedule.
   // Neither the text nor the time is logged (only the schedule's id and kind).
   const refused = (e: unknown, gone: () => Response): Response => {
-    if (e instanceof ScheduleRefused) return json(e.status, { error: e.message, code: e.code, ...(e.params ? { params: e.params } : {}) });
+    if (e instanceof ScheduleRefused) return json(e.status, refusalBody(e, "none"));
     if (e instanceof InputRejected) return json(400, { error: e.message, code: e.code });
     if (e instanceof SessionGone) return gone();
     throw e;
@@ -43,7 +44,7 @@ export function registerScheduleRoutes({ sessionRoute, json, log, agent, registe
     if (req.method === "POST" && sub === undefined) {
       const { body, error } = await smallJson(4096 + 4 * 4000);
       if (error) return error;
-      if (body === null || typeof body !== "object" || Array.isArray(body)) return json(400, { error: "a JSON object is required", code: "bad_schedule" });
+      if (!isJsonObject(body)) return json(400, objectRequired("bad_schedule"));
       try {
         const s = await addSchedule(agent, conv, scheduleRequest(body, agent.now()));
         log(`session ${id} scheduled message ${s.id} set (${scheduleKind(s)})`);

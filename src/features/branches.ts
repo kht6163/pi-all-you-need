@@ -29,6 +29,7 @@ import { BranchError, headLabel, listBranches, switchBranch } from "../branches.
 import { maskAll } from "../mask.ts";
 import type { ProjectBackend } from "../backend.ts";
 import type { CodedError, Json, Log, SessionRouteFn } from "./route.ts";
+import { isJsonObject, objectRequired, refusalBody } from "../refusal.ts";
 
 /** A session's folder: its project (id, sandbox, root) and where it works (its worktree, else the root). */
 export type BranchFolder = {
@@ -113,7 +114,7 @@ export function registerBranchRoutes({ sessionRoute, json, log, agent, codedErro
     return take(0);
   };
   const refusal = (e: unknown, gone: () => Response): Response => {
-    if (e instanceof BranchError) return json(e.status, { error: maskAll(e.message), code: e.code, ...(e.params ? { params: e.params } : {}) });
+    if (e instanceof BranchError) return json(e.status, refusalBody(e, "message"));
     if (e instanceof SessionGone) return gone();
     return codedError(e);
   };
@@ -137,7 +138,7 @@ export function registerBranchRoutes({ sessionRoute, json, log, agent, codedErro
     if (req.method !== "POST") return;
     const { body, error } = await smallJson(4096);
     if (error) return error;
-    if (body === null || typeof body !== "object" || Array.isArray(body)) return json(400, { error: "a JSON object is required", code: "bad_branch" });
+    if (!isJsonObject(body)) return json(400, objectRequired("bad_branch"));
     if (body.create !== undefined && typeof body.create !== "boolean") return json(400, { error: "create must be true or false", code: "bad_branch" });
     const sid = String(conv.id);
     /**

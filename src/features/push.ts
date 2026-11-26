@@ -34,6 +34,7 @@ import { SshError } from "../ssh/errors.ts";
 import type { BranchFolder } from "./branches.ts";
 import { registerExtension, type ExtensionSettings } from "./extensions.ts";
 import type { Json, Log, SessionRouteFn } from "./route.ts";
+import { isJsonObject, refusalBody } from "../refusal.ts";
 
 /** The switch (Settings > Extensions; off by default, user decision 1 A). */
 export const PUSH_EXTENSION = "push";
@@ -98,7 +99,7 @@ export function registerPushRoutes({ sessionRoute, json, log, agent, extensions,
   try { push.sweep(new Set(projects.knownIds()), projects.unreadable); } catch (e) { log(`push: the start sweep failed: ${maskAll(String((e as Error)?.message ?? e)).slice(0, 200)}`); }
   projects.onRemoved((pid) => { try { push.projectRemoved(pid); } catch {} });
 
-  const refusal = (e: PushError) => json(e.status, { error: maskAll(e.message), code: e.code, ...(e.params ? { params: maskDeep(e.params) } : {}) });
+  const refusal = (e: PushError) => json(e.status, refusalBody(e, "all"));
 
   // Push (Stage 3.5e): see the header.
   sessionRoute("push", {}, async ({ req, srv, len, smallJson, conv, id, gone }) => {
@@ -111,7 +112,7 @@ export function registerPushRoutes({ sessionRoute, json, log, agent, extensions,
     if (len > BODY_MAX) return json(413, { error: "request too large" });
     const { body, error } = await smallJson(BODY_MAX);
     if (error) return error;
-    if (!body || typeof body !== "object" || Array.isArray(body)) return json(400, { error: "bad push request", code: "bad_push" });
+    if (!isJsonObject(body)) return json(400, { error: "bad push request", code: "bad_push" });
     // a preview's first fetch or a push may take minutes: no idle timeout; a dropped request stops what it runs (B3)
     if (body.action === "preview" || body.action === "push") srv.timeout(req, 0);
     const peer = srv.requestIP(req)?.address ?? "?";

@@ -29,6 +29,7 @@ import {
   type EnvEntry, type LaunchSpec, type McpConfigStatus, type McpDoc, type McpErrorCode, type McpLimitValues, type McpNet,
   type McpRuntimeName, type McpRuntimeView, type McpSecretsDoc, type McpServer, type McpWarning, type ResolvedPaths,
 } from "./types.ts";
+import { Refusal } from "../refusal.ts";
 
 /** POST /api/mcp/<id>/test's cap on tools/list (§2.9). */
 export const MCP_TEST_TIMEOUT_MS = 30_000;
@@ -36,8 +37,9 @@ export const MCP_TEST_TIMEOUT_MS = 30_000;
 // ---- refusals
 
 /** A refused MCP request: {error, code, params?} with this status (the routes answer it as JSON). */
-export class McpRefused extends Error {
-  constructor(message: string, readonly code: McpErrorCode, readonly status: number, readonly params?: Record<string, unknown>) { super(message); }
+export class McpRefused extends Refusal {
+  declare readonly code: McpErrorCode;
+  constructor(message: string, code: McpErrorCode, status: number, params?: Record<string, unknown>) { super(code, status, message, params); }
 }
 /** A refusal with the code's own status (a runtime or remote code, which has none, answers 409, or 400 in config). */
 export function refuse(code: McpErrorCode, message: string, params?: Record<string, unknown>, status?: number): McpRefused {

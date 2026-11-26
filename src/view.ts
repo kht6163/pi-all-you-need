@@ -14,6 +14,7 @@ import type { ProjectBackend } from "./backend.ts";
 import { POSIX_PATHS } from "./path-flavor.ts";
 import { containsKnownSecret, maskAll } from "./mask.ts";
 import { b64Bytes, IMAGE_EXTS, isText, sniffImage, UPLOAD_MAX_BYTES, type ImageMime } from "./upload.ts";
+import { Refusal } from "./refusal.ts";
 
 /** The most of a file the viewer shows as text; a bigger one is `too_large` (bash can show parts of it). */
 export const VIEW_BYTES = 512 * 1024;
@@ -55,8 +56,8 @@ export type FileView =
   | { kind: "image" | "binary" | "too_large"; path: string; display: string; size: number; lang: string; preview?: true; download?: true }
   | { kind: "dir"; path: string; display: string; size: number; lang: string; entries: FileEntry[]; truncated: boolean; parent: string | null };
 
-export class ViewError extends Error {
-  constructor(readonly status: number, readonly code: string, message: string) { super(message); }
+export class ViewError extends Refusal {
+  constructor(status: number, code: string, message: string) { super(code, status, message); }
 }
 /**
  * sb: the project's backend (its helper pool and its root's checks, src/backend.ts); root: the project's path; cwd:

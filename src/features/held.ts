@@ -15,6 +15,7 @@
 import { sendHeld, SendRefused, SessionGone, type Agent } from "../agent.ts";
 import type { Json, Log, SessionRouteFn } from "./route.ts";
 import type { RefreshStateFn, RegisterStateFn } from "./state.ts";
+import { refusalBody } from "../refusal.ts";
 
 export type HeldRouteDeps = {
   sessionRoute: SessionRouteFn; json: Json; log: Log; agent: Agent;
@@ -40,7 +41,7 @@ export function registerHeldRoutes({ sessionRoute, json, log, agent, registerSta
     if (g.refuse) return g.refuse;
     let r: Awaited<ReturnType<typeof sendHeld>>;
     try { r = await sendHeld(agent, conv, key); } catch (e) {
-      if (e instanceof SendRefused) return json(e.status, { error: e.message, code: e.code });
+      if (e instanceof SendRefused) return json(e.status, refusalBody(e, "none"));
       throw e;
     }
     if (r === "gone") return gone409();

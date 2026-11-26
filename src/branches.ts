@@ -15,14 +15,15 @@ import type { ProjectBackend } from "./backend.ts";
 import { git } from "./project-sandbox.ts";
 import { worktreeRootOf } from "./worktrees.ts";
 import type { Head } from "./branch.ts";
+import { Refusal } from "./refusal.ts";
 
 /**
  * A refusal with an HTTP status and a code for the UI: branch_unavailable {reason: not_git} (the folder is not the top
  * of a git repository), bad_branch (a name git does not take), no_such_branch, branch_exists, branch_in_use {where,
  * sessionId?} (checked out in another worktree), uncommitted_changes {count}, switch_failed (git's words, masked).
  */
-export class BranchError extends Error {
-  constructor(readonly status: number, readonly code: string, message: string, readonly params?: Record<string, unknown>) { super(message); }
+export class BranchError extends Refusal {
+  constructor(status: number, code: string, message: string, params?: Record<string, unknown>) { super(code, status, message, params); }
 }
 
 /** Where a branch is checked out when it is not this folder: the project root, a session's worktree, another worktree. */

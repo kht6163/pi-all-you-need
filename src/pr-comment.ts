@@ -36,6 +36,7 @@ import { checkCommentBody, ghWriteArgs, GhWriteError, GH_WRITES_PER_HOUR, PRC_MA
 import { maskAll } from "./mask.ts";
 import { flat } from "./memory.ts";
 import { createPrLookup, PrWatchRefused, safeLine, type SessionRemotes } from "./pr-watch.ts";
+import { Refusal } from "./refusal.ts";
 
 /** The switch (Settings > Extensions; src/features/extensions.ts orders: pr-watch 36, pr-comment 38). Off until turned on. */
 export const PR_COMMENT_EXTENSION = "pr-comment";
@@ -145,8 +146,9 @@ export async function notePrComment(conv: any, d: PrCommentNoteData): Promise<vo
 }
 
 /** A refusal of the routes (or the tool's own words): {error, code, params?} with this status. */
-export class PrCommentRefused extends Error {
-  constructor(message: string, readonly code: string, readonly status: number, readonly params?: Record<string, string | number>) { super(message); }
+export class PrCommentRefused extends Refusal {
+  declare readonly params?: Record<string, string | number>;
+  constructor(message: string, code: string, status: number, params?: Record<string, string | number>) { super(code, status, message, params); }
 }
 const refuse = (message: string, code: string, status: number, params?: Record<string, string | number>): never => { throw new PrCommentRefused(message, code, status, params); };
 /** Why gh did not answer, as the tool and the routes say it (gh's own words: the server log's only). */

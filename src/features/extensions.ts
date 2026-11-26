@@ -51,6 +51,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { writeFileAtomic } from "../home.ts";
 import { maskAll } from "../mask.ts";
 import type { Json, Log, RouteFn } from "./route.ts";
+import { isJsonObject, Refusal, refusalBody } from "../refusal.ts";
 
 /** An id: lower case, digits and "-", at most 40 characters (the i18n keys and the stored file use it). */
 export const EXTENSION_ID = /^[a-z][a-z0-9-]{0,39}$/;
@@ -103,8 +104,8 @@ export type ExtensionSettings = {
 };
 
 /** A request the settings refuse: {error, code} with this status. */
-export class ExtensionRefused extends Error {
-  constructor(message: string, readonly code: string, readonly status: number) { super(message); }
+export class ExtensionRefused extends Refusal {
+  constructor(message: string, code: string, status: number) { super(code, status, message); }
 }
 
 /**
@@ -192,7 +193,7 @@ export function registerExtensionRoutes({ route, json, log, settings, notify }: 
     if (req.method !== "POST") return json(405, { error: "method not allowed" });
     const { body, error } = await smallJson(1024);
     if (error) return error;
-    if (!body || typeof body !== "object" || Array.isArray(body) || typeof body.id !== "string" || !(typeof body.on === "boolean" || body.on === null)) {
+    if (!isJsonObject(body) || typeof body.id !== "string" || !(typeof body.on === "boolean" || body.on === null)) {
       return json(400, { error: "send {id, on: true | false | null}", code: "bad_extension" });
     }
     try {
@@ -200,7 +201,7 @@ export function registerExtensionRoutes({ route, json, log, settings, notify }: 
       log(`extension ${extension.id}: ${body.on === null ? "follows its default" : body.on ? "on" : "off"}`);
       return json(200, { ok: true, extension, extensions: settings.list(), rev: settings.rev(), boot: settings.boot });
     } catch (e) {
-      if (e instanceof ExtensionRefused) return json(e.status, { error: e.message, code: e.code });
+      if (e instanceof ExtensionRefused) return json(e.status, refusalBody(e, "none"));
       throw e;
     }
   });

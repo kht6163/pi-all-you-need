@@ -6,14 +6,15 @@
 import { accessSync, constants, mkdirSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
+import { Refusal } from "./refusal.ts";
 
 export const MAX_INPUT_PATH = 4096;
 export const BROWSE_MAX = 1000;
 export const BROWSE_MS = 2000;
 
 /** A coded error for the HTTP layer: status, code (the UI's i18n key err.<code>), English message, optional params. */
-export class ProjectError extends Error {
-  constructor(readonly status: number, readonly code: string, message: string, readonly params?: Record<string, unknown>) { super(message); }
+export class ProjectError extends Refusal {
+  constructor(status: number, code: string, message: string, params?: Record<string, unknown>) { super(code, status, message, params); }
 }
 
 /** `p` is `d` or inside it (both canonical, no trailing slash except "/"). */

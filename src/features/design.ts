@@ -84,6 +84,7 @@ import type { ArchifyJail } from "./archify.ts";
 import { registerExtension, type ExtensionSettings } from "./extensions.ts";
 import type { CodedError, Json, Log, SessionRouteFn } from "./route.ts";
 import type { RegisterStateFn } from "./state.ts";
+import { isJsonObject, objectRequired, refusalBody } from "../refusal.ts";
 
 registerExtension(DESIGN_EXTENSION, { order: 51, default: false });
 
@@ -249,7 +250,7 @@ const EDITS_MAX = 50, EDIT_TEXT_MAX = 2000;
 const EDIT_ID = /^[A-Za-z0-9_.:-]{1,100}$/;
 /** The edit request's edits checked into new objects (kind pid for an HTML design, node / edge for Archify), or why not. */
 export function editsOf(body: any, archify: boolean): (TextEdit | LabelEdit)[] | string {
-  if (body === null || typeof body !== "object" || Array.isArray(body)) return "a JSON object is required";
+  if (!isJsonObject(body)) return "a JSON object is required";
   if (!Number.isSafeInteger(body.version) || body.version < 1) return "version is a version number";
   if (!Array.isArray(body.edits) || !body.edits.length || body.edits.length > EDITS_MAX) return `edits are 1–${EDITS_MAX} edits`;
   const max = archify ? LABEL_MAX : EDIT_TEXT_MAX, seen = new Set<string>(), out: (TextEdit | LabelEdit)[] = [];
@@ -293,9 +294,9 @@ export function registerDesignRoutes(deps: DesignRouteDeps): void {
   const { sessionRoute, json, log, store } = deps;
   const on = () => deps.extensions.isEnabled(DESIGN_EXTENSION);
   const refused = (e: unknown, gone: () => Response): Response => {
-    if (e instanceof DesignError) return json(e.status, { error: e.message, code: e.code, ...(e.params ? { params: e.params } : {}) });
-    if (e instanceof ViewError) return json(e.status, { error: e.message, code: e.code });
-    if (e instanceof SystemEditError) return json(e.status, maskDeep({ error: e.message, code: e.code, ...(e.params ? { params: e.params } : {}) }));
+    if (e instanceof DesignError) return json(e.status, refusalBody(e, "none"));
+    if (e instanceof ViewError) return json(e.status, refusalBody(e, "none"));
+    if (e instanceof SystemEditError) return json(e.status, maskDeep(refusalBody(e, "none")));
     if (e instanceof SessionGone) return gone();
     return deps.codedError(e);
   };
@@ -446,7 +447,7 @@ export function registerDesignRoutes(deps: DesignRouteDeps): void {
         if (!on()) return json(409, { error: "design mode is turned off in Settings > Extensions", code: "design_off" });
         const { body, error } = await smallJson(4096);
         if (error) return error;
-        if (body === null || typeof body !== "object" || Array.isArray(body)) return json(400, { error: "a JSON object is required", code: "bad_design" });
+        if (!isJsonObject(body)) return json(400, objectRequired("bad_design"));
         const hasA = body.archify !== undefined, hasP = body.path !== undefined, hasD = body.design !== undefined;
         if (Number(hasA) + Number(hasP) + Number(hasD) > 1) return json(400, { error: "one of archify, path or design", code: "bad_design" });
         if (hasD && !parseDesignId(body.design)) return json(400, { error: "design is a design id", code: "bad_design" });
@@ -495,7 +496,7 @@ export function registerDesignRoutes(deps: DesignRouteDeps): void {
         }
         const { body, error } = await smallJson(8192);
         if (error) return error;
-        if (body === null || typeof body !== "object" || Array.isArray(body)) return json(400, { error: "a JSON object is required", code: "bad_comment" });
+        if (!isJsonObject(body)) return json(400, objectRequired("bad_comment"));
         if (req.method === "POST") {
           if (!Number.isSafeInteger(body.version) || body.version < 1) return json(400, { error: "version is a version number", code: "bad_comment" });
           const target = checkTarget(body.target);
@@ -578,7 +579,7 @@ export function registerDesignRoutes(deps: DesignRouteDeps): void {
         if (!on()) return json(409, { error: "design mode is turned off in Settings > Extensions", code: "design_off" });
         const { body, error } = await smallJson(1024);
         if (error) return error;
-        if (body === null || typeof body !== "object" || Array.isArray(body)) return json(400, { error: "a JSON object is required", code: "bad_design" });
+        if (!isJsonObject(body)) return json(400, objectRequired("bad_design"));
         if (body.version !== undefined && (!Number.isSafeInteger(body.version) || body.version < 1)) return json(400, { error: "version is a version number", code: "bad_design" });
         if (body.viewports !== undefined && (!Array.isArray(body.viewports) || !body.viewports.length || !body.viewports.every(isViewport))) return json(400, { error: "viewports are phone, tablet or desktop", code: "bad_design" });
         const did = sub.slice(0, -"/check".length);

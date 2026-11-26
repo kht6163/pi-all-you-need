@@ -32,6 +32,7 @@ import {
   DESIGN_COMMENT_CHARS, DESIGN_COMMENTS, DESIGN_DATA, DESIGN_PER_SESSION, DESIGN_SESSION_BYTES, DESIGN_VERSION_BYTES, DESIGN_VERSIONS,
   designId, designNameOk, parseDesignId, type DesignSource,
 } from "./limits.ts";
+import { Refusal } from "../refusal.ts";
 
 export type VersionOrigin = "pi" | "edit" | "restore" | "import";
 export type DesignVersion = {
@@ -62,8 +63,8 @@ export type AddVersion = {
 export type VersionRead = { design: Design; version: DesignVersion; html: string; candidate?: { file: CandidateFile; text: string } };
 
 /** A refused store call: the route answers {error, code, params?} with `status`. */
-export class DesignError extends Error {
-  constructor(readonly status: number, readonly code: string, message: string, readonly params?: Record<string, unknown>) { super(message); }
+export class DesignError extends Refusal {
+  constructor(status: number, code: string, message: string, params?: Record<string, unknown>) { super(code, status, message, params); }
 }
 
 export const sha256Of = (text: string) => createHash("sha256").update(text, "utf8").digest("hex");

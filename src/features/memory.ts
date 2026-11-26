@@ -14,6 +14,7 @@ import { type Expect, MEMORY_LIMITS, MemoryRefused, type MemoryStore, type NoteV
 import { PROJECT_ID, type ProjectStore } from "../projects.ts";
 import type { Json, Log, RouteFn } from "./route.ts";
 import type { RegisterStateFn } from "./state.ts";
+import { isJsonObject, refusalBody } from "../refusal.ts";
 
 export type MemoryRouteDeps = {
   route: RouteFn; json: Json; log: Log;
@@ -63,7 +64,7 @@ export function registerMemoryRoutes({ route, json, log, store, projects, enable
   }
 
   const refused = (e: unknown): Response => {
-    if (e instanceof MemoryRefused) return json(e.status, { error: e.message, code: e.code, ...(e.params ? { params: e.params } : {}) });
+    if (e instanceof MemoryRefused) return json(e.status, refusalBody(e, "none"));
     throw e;
   };
   const project = (pid: string) => {
@@ -102,7 +103,7 @@ export function registerMemoryRoutes({ route, json, log, store, projects, enable
         if (method !== "POST") return json(405, { error: "method not allowed" });
         const { body, error } = await smallJson(4096);
         if (error) return error;
-        if (!body || typeof body !== "object" || Array.isArray(body)) return json(400, { error: "send {text}", code: "bad_memory" });
+        if (!isJsonObject(body)) return json(400, { error: "send {text}", code: "bad_memory" });
         const { approvedPending, ...note } = store.add(pid, body.text);
         log(`project ${pid}: memory note ${note.id} ${approvedPending ? "approved (the owner added its text)" : "added by the owner"}`);
         changed(pid);
@@ -118,7 +119,7 @@ export function registerMemoryRoutes({ route, json, log, store, projects, enable
       if (method !== "POST") return json(405, { error: "method not allowed" });
       const { body, error } = await smallJson(4096);
       if (error) return error;
-      if (!body || typeof body !== "object" || Array.isArray(body) || !["approve", "edit", "discard"].includes(body.action) || (body.action === "edit" && body.text === undefined)) {
+      if (!isJsonObject(body) || !["approve", "edit", "discard"].includes(body.action) || (body.action === "edit" && body.text === undefined)) {
         return json(400, { error: 'send {action: "approve", text?, expect?}, {action: "edit", text} or {action: "discard", expect?}', code: "bad_memory" });
       }
       const expect = expectOf(body.expect);

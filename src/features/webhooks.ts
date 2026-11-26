@@ -27,6 +27,7 @@ import {
 } from "../webhooks.ts";
 import type { ExtensionSettings } from "./extensions.ts";
 import type { Json, Log, RouteFn } from "./route.ts";
+import { refusalBody } from "../refusal.ts";
 
 export type WebhookRouteDeps = {
   route: RouteFn; json: Json; log: Log; agent: Agent;
@@ -100,7 +101,7 @@ export function registerWebhookRoutes({ route, json, log, agent, file, extension
   const answer = async (extra: Record<string, unknown> = {}) =>
     ({ ok: true, enabled: enabled(), limits: WEBHOOK_LIMITS, hooks: maskDeep(await withTitles(store.list())), ...extra });
   const refused = (e: unknown): Response => {
-    if (e instanceof WebhookRefused) return json(e.status, { error: e.message, code: e.code, ...(e.params ? { params: e.params } : {}) });
+    if (e instanceof WebhookRefused) return json(e.status, refusalBody(e, "none"));
     throw e;
   };
 

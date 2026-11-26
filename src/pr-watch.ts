@@ -39,6 +39,7 @@ import { attribute, clip, oneLine, quoted, unfence } from "./fence.ts";
 import { ghArgs, GhError, GITHUB, isBranch, isHost, isPrNumber, isRepo, LOGIN, parsePr, prUrl, prUrlParts, refHost, refName, sameRef, type Gh, type RepoRef } from "./github.ts";
 import { maskAll, maskExec } from "./mask.ts";
 import { stripAnsi } from "./shell.ts";
+import { Refusal } from "./refusal.ts";
 
 /** A PR's address as gh gives it, in parts (src/github.ts; agent.ts's report card checks its url with it, Stage 3.4j). */
 export { prUrlParts };
@@ -187,8 +188,8 @@ export function prunePrWatchDoc(doc: any): void {
 }
 
 /** A start or a stop the server refuses: {error, code, params?} with this status. */
-export class PrWatchRefused extends Error {
-  constructor(message: string, readonly code: string, readonly status: number, readonly params?: Record<string, unknown>) { super(message); }
+export class PrWatchRefused extends Refusal {
+  constructor(message: string, code: string, status: number, params?: Record<string, unknown>) { super(code, status, message, params); }
 }
 /**
  * Why gh is not run (src/github.ts createGhRunner's checks, Stage 3.4z): the refusal's message and a look's note; the

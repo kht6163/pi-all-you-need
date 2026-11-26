@@ -112,6 +112,7 @@ import { MAX_QUEUED } from "./agent.ts"; // (a Send of held messages passes no q
 import { CHECK_MAX_BYTES } from "./goals.ts";
 import { createMcpManager } from "./mcp/manager.ts"; // (MCP servers, Stage 3.7b)
 import { MEMORY_EXTENSION, MemoryStore } from "./memory.ts";
+import { badRequestId, isJsonObject, looseRequestId, objectRequired, refusalBody } from "./refusal.ts";
 
 export type ServeOptions = {
   host: string; port: number; home: string;
@@ -1053,9 +1054,9 @@ export async function serve(opts: ServeOptions) {
   };
   /** A coded error as JSON {error (English, masked), code, params?}; anything else is rethrown (500, logged). */
   const codedError = (e: unknown): Response => {
-    if (e instanceof ProjectError) return json(e.status, { error: maskAll(e.message), code: e.code, ...(e.params ? { params: maskDeep(e.params) } : {}) });
-    if (e instanceof ProviderError) return json(e.status, { error: maskAll(e.message), code: e.code, ...(e.params ? { params: maskDeep(e.params) } : {}) });
-    if (e instanceof WorktreeError) return json(e.status, { error: maskAll(e.message), code: e.code, ...(e.params ? { params: maskDeep(e.params) } : {}) });
+    if (e instanceof ProjectError) return json(e.status, refusalBody(e, "all"));
+    if (e instanceof ProviderError) return json(e.status, refusalBody(e, "all"));
+    if (e instanceof WorktreeError) return json(e.status, refusalBody(e, "all"));
     if (e instanceof SshError) return json(e.status, maskDeep(e.body())); // an SSH remote project's host refused (Stage 3.9e1)
     const le = e instanceof LoginError ? e : e instanceof ModelsError && (e as any).cause instanceof LoginError ? (e as any).cause as LoginError : undefined;
     if (le) return json(LOGIN_STATUS[le.code] ?? 400, { error: maskAll(le.message || le.code), code: le.code });
@@ -1346,7 +1347,7 @@ export async function serve(opts: ServeOptions) {
       if (!img) return json(404, { error: "no such image", code: "no_such_file" });
       return new Response(img.bytes, { status: 200, headers: { ...SECURITY_HEADERS, "content-type": img.mime, "cache-control": "private, no-store", "cross-origin-resource-policy": "same-origin", "content-disposition": "inline" } });
     } catch (e) {
-      if (e instanceof ViewError) return json(e.status, { error: e.message, code: e.code });
+      if (e instanceof ViewError) return json(e.status, refusalBody(e, "none"));
       if (e instanceof SessionGone) return gone();
       return codedError(e);
     }
@@ -1455,7 +1456,7 @@ export async function serve(opts: ServeOptions) {
     } catch (e) {
       if (e instanceof ChangesError) {
         if (e.code === "git_failed") log(`session ${id}: changes: ${maskAll(e.message)}`);
-        return json(e.status, { error: maskAll(e.message), code: e.code, ...(e.params ? { params: e.params } : {}) });
+        return json(e.status, refusalBody(e, "message"));
       }
       if (e instanceof SessionGone) return gone();
       return codedError(e);
@@ -1559,7 +1560,7 @@ export async function serve(opts: ServeOptions) {
       return json(400, { error: atts?.length > 10 ? "at most 10 attachments per message" : "invalid attachments", code: Array.isArray(atts) && atts.length > 10 ? "too_many_attachments" : "bad_attachment" });
     }
     if (typeof body?.text !== "string" || (!body.text.trim() && !atts.length)) return json(400, { error: "text is required", code: "text_required" });
-    const requestId = typeof body.requestId === "string" && body.requestId.length <= 100 ? body.requestId : undefined;
+    const requestId = looseRequestId(body.requestId);
     // What happens when the session is busy (see WhenBusy in agent.ts). The default keeps the old behavior for every
     // existing client (QA, curl); an idle session ignores it. "interrupt" (Stage 3.8b, D145; HTTP only, a person's
     // message; Stage 5.0a, D262: the queue stays): once nothing refuses the message (model gate, uploads, expansion,
@@ -1625,13 +1626,13 @@ export async function serve(opts: ServeOptions) {
       const sent = await sendMessage(conv, expanded?.text ?? body.text, requestId, agent.thinkingLevel, interrupt ? "steer" : whenBusy, prepared, next, agent.chooseNext, expanded, undefined, undefined, { interrupt, context: about });
       return json(202, { ...sent, images: { sent: prepared?.images.length ?? 0, skipped: prepared?.skipped ?? 0 } });
     } catch (e) {
-      if (e instanceof UploadError) return json(e.status, { error: e.message, code: e.code });
+      if (e instanceof UploadError) return json(e.status, refusalBody(e, "none"));
       if (e instanceof ExpansionTooLarge) return json(413, { error: e.message, code: e.code });
       if (e instanceof ProjectError) return codedError(e);
       if (e instanceof InputRejected) { log(`message rejected in session ${conv.id}: ${(expanded?.text ?? body.text).length} chars not fully scannable`); return json(400, { error: e.message, code: e.code }); }
       if (e instanceof QueueFull) return json(409, { error: e.message, code: e.code, params: e.params });
       if (e instanceof QueueChanging || e instanceof InterruptNotSent) return json(409, { error: e.message, code: e.code });
-      if (e instanceof SendRefused) return json(e.status, { error: e.message, code: e.code });
+      if (e instanceof SendRefused) return json(e.status, refusalBody(e, "none"));
       if (e instanceof SessionGone) return gone();
       throw e;
     }
@@ -1651,8 +1652,8 @@ export async function serve(opts: ServeOptions) {
     if (req.method !== "POST") return;
     const { body, error } = await smallJson(1024);
     if (error) return error;
-    const rid = body && typeof body === "object" && !Array.isArray(body) ? (body as any).requestId : undefined;
-    if (rid !== undefined && (typeof rid !== "string" || !rid || rid.length > 100)) return json(400, { error: "invalid requestId", code: "bad_request_id" });
+    const rid = isJsonObject(body) ? body.requestId : undefined;
+    if (badRequestId(rid)) return json(400, { error: "invalid requestId", code: "bad_request_id" });
     try {
       const g = await modelGate(conv);
       if (g.refuse) return g.refuse;
@@ -1660,8 +1661,8 @@ export async function serve(opts: ServeOptions) {
       log(`session ${id}: its failed run continues`);
       return json(202, r);
     } catch (e) {
-      if (e instanceof ContinueRefused) return json(e.status, { error: e.message, code: e.code });
-      if (e instanceof SendRefused) return json(e.status, { error: maskAll(e.message), code: e.code });
+      if (e instanceof ContinueRefused) return json(e.status, refusalBody(e, "none"));
+      if (e instanceof SendRefused) return json(e.status, refusalBody(e, "message"));
       if (e instanceof SessionGone) return gone();
       throw e;
     }
@@ -1728,7 +1729,7 @@ export async function serve(opts: ServeOptions) {
       if (verb === "instructions" && req.method === "GET") return json(200, await sessionInstructions(conv));
       const { body, error } = await smallJson(verb === "reset" ? 128 * 1024 : 64 * 1024);
       if (error) return error;
-      if (body === null || typeof body !== "object" || Array.isArray(body)) return json(400, { error: "a JSON object is required", code: "bad_text" });
+      if (!isJsonObject(body)) return json(400, objectRequired("bad_text"));
       if (verb === "instructions") {
         const text = await setSessionInstructions(conv, body.text);
         log(`session ${id} instructions ${text ? `set (${text.length} chars)` : "cleared"}`);
@@ -1746,7 +1747,7 @@ export async function serve(opts: ServeOptions) {
       const r = await compactOutcome(agent, task);
       return json(r.outcome === "started" ? 202 : 200, { ok: true, ...r, task });
     } catch (e) {
-      if (e instanceof ContextRefused) return json(e.status, { error: e.message, code: e.code, ...(e.params ? { params: e.params } : {}) });
+      if (e instanceof ContextRefused) return json(e.status, refusalBody(e, "none"));
       if (e instanceof SessionGone) return gone();
       throw e;
     }
@@ -1862,7 +1863,7 @@ export async function serve(opts: ServeOptions) {
       log(`session ${fid} forked from session ${id} at entry ${entryId}${made ? `, in a worktree on branch ${maskAll(made.worktree.branch)}` : ""}`);
       return json(201, { id: fid, projectId: pid, forkedFrom, ...madeJson(made) });
     } catch (e) {
-      if (e instanceof ForkRefused) return json(e.status, { error: e.message, code: e.code });
+      if (e instanceof ForkRefused) return json(e.status, refusalBody(e, "none"));
       if (e instanceof SessionGone) return gone();
       return codedError(e);
     }
@@ -1891,7 +1892,7 @@ export async function serve(opts: ServeOptions) {
     const obj = body && typeof body === "object" && !Array.isArray(body) ? body : {};
     if (obj.worktree !== undefined && typeof obj.worktree !== "boolean") return json(400, { error: "worktree must be true or false", code: "bad_worktree" });
     if (typeof obj.text === "string" && obj.text.length > 200_000) return json(413, { error: "message too large", code: "message_too_large" });
-    if (obj.requestId !== undefined && (typeof obj.requestId !== "string" || !obj.requestId || obj.requestId.length > 100)) return json(400, { error: "invalid requestId", code: "bad_request_id" });
+    if (badRequestId(obj.requestId)) return json(400, { error: "invalid requestId", code: "bad_request_id" });
     if (obj.model !== undefined && (obj.model === null || typeof obj.model !== "object" || Array.isArray(obj.model))) return json(400, { error: "that model is not available; reload the list", code: "unknown_model" });
     const entryId = typeof obj.entryId === "number" ? obj.entryId : NaN;
     const requestId: string | undefined = obj.requestId;
@@ -1945,8 +1946,8 @@ export async function serve(opts: ServeOptions) {
         images: { sent: prepared?.images.length ?? 0, skipped: prepared?.skipped ?? 0 },
       }));
     } catch (e) {
-      if (e instanceof ForkRefused) return json(e.status, { error: e.message, code: e.code });
-      if (e instanceof UploadError) return json(e.status, { error: e.message, code: e.code });
+      if (e instanceof ForkRefused) return json(e.status, refusalBody(e, "none"));
+      if (e instanceof UploadError) return json(e.status, refusalBody(e, "none"));
       if (e instanceof ExpansionTooLarge) return json(413, { error: e.message, code: e.code });
       if (e instanceof InputRejected) return json(400, { error: e.message, code: e.code });
       if (e instanceof SessionGone) return gone();
@@ -2236,7 +2237,7 @@ export async function serve(opts: ServeOptions) {
             if (saved.image) void modelGate(conv).then((g) => imageInput(agent, conv, g.next)).then((m) => uploads.prepareAhead(up[1], saved, bytes, m)).catch(() => {});
             return json(201, saved);
           } catch (e) {
-            if (e instanceof UploadError) return json(e.status, { error: e.message, code: e.code });
+            if (e instanceof UploadError) return json(e.status, refusalBody(e, "none"));
             throw e;
           } finally { uploadsInFlight--; }
         }
@@ -2245,7 +2246,7 @@ export async function serve(opts: ServeOptions) {
           // files here -> {files: [{name, size}]} (a reload puts back only those)
           const names = (url.searchParams.get("names") ?? "").split(",").filter(Boolean);
           try { return json(200, { files: await uploads.present(up[1], names) }); }
-          catch (e) { if (e instanceof UploadError) return json(e.status, { error: e.message, code: e.code }); throw e; }
+          catch (e) { if (e instanceof UploadError) return json(e.status, refusalBody(e, "none")); throw e; }
         }
         if (up[2] !== undefined && req.method === "GET") {
           // An <img> GET carries no Origin: Sec-Fetch-Site, when the browser sends it, must say same-origin (or none: typed

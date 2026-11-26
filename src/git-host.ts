@@ -48,6 +48,7 @@ import { killGroup, procStat } from "./mcp/procs.ts";
 import { killSandbox } from "./project-sandbox.ts";
 import { bwrapArgs, bwrapPath } from "./sandbox.ts";
 import { Semaphore } from "./semaphore.ts";
+import { Refusal } from "./refusal.ts";
 
 /** The most a mirror holds (bytes of its files; also the host git's --fsize): over it, the mirror is made again. */
 export const PUSH_MIRROR_MAX = 2 * 1024 * 1024 * 1024;
@@ -61,8 +62,8 @@ const PRLIMIT = "/usr/bin/prlimit";
 const SETPRIV = "/usr/bin/setpriv";
 
 /** A push refusal: the HTTP status, the code the page shows, an English message, params (never a path or git's words). */
-export class PushError extends Error {
-  constructor(readonly status: number, readonly code: string, message: string, readonly params?: Record<string, unknown>) { super(message); }
+export class PushError extends Refusal {
+  constructor(status: number, code: string, message: string, params?: Record<string, unknown>) { super(code, status, message, params); }
 }
 
 // ---- names

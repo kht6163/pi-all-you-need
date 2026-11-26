@@ -49,6 +49,7 @@ import { unfence as unfenceTag } from "./fence.ts";
 import { writeFileAtomic } from "./home.ts";
 import { maskAll } from "./mask.ts";
 import { PROJECT_ID } from "./projects.ts";
+import { Refusal } from "./refusal.ts";
 
 /** The switch (Settings > Extensions; src/features/extensions.ts orders: context-files 10, memory 20). */
 export const MEMORY_EXTENSION = "memory";
@@ -94,8 +95,8 @@ export type MemoryLimits = { text: number; approved: number; pending: number };
 export const MEMORY_LIMITS: MemoryLimits = { text: MAX_NOTE, approved: MAX_APPROVED, pending: MAX_PENDING };
 
 /** A request the store refuses: {error, code, params?} with this status. */
-export class MemoryRefused extends Error {
-  constructor(message: string, readonly code: string, readonly status: number, readonly params?: Record<string, unknown>) { super(message); }
+export class MemoryRefused extends Refusal {
+  constructor(message: string, code: string, status: number, params?: Record<string, unknown>) { super(code, status, message, params); }
 }
 
 /**

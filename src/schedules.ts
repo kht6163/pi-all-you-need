@@ -42,6 +42,7 @@ import { defineDoc, defineTask, InboxDoc, type TaskRuntime } from "@earendil-wor
 import { checkMoment, checkRepeat, describeRepeat, knownZone, nextRepeat, outsideWindow, parseWhen, WhenError, type Repeat } from "./when.ts";
 import { maskAll, maskExec } from "./mask.ts";
 import { HeldDoc } from "./held.ts";
+import { isJsonObject, Refusal } from "./refusal.ts";
 
 /** How a scheduled message starts, so the agent (and the transcript) know it was set up earlier. */
 export const SCHEDULED_PREFIX = "[scheduled] ";
@@ -84,8 +85,8 @@ export const ScheduleDoc = defineDoc<{ items: Record<string, ScheduleItem>; next
 });
 
 /** A schedule the server refuses (POST /schedules): {error, code, params?} with this status. */
-export class ScheduleRefused extends Error {
-  constructor(message: string, readonly code: string, readonly status: number, readonly params?: Record<string, unknown>) { super(message); }
+export class ScheduleRefused extends Refusal {
+  constructor(message: string, code: string, status: number, params?: Record<string, unknown>) { super(code, status, message, params); }
 }
 
 /** What POST /schedules asks for, read and checked (scheduleRequest). */
@@ -158,7 +159,7 @@ export function scheduleRequest(body: any, now: number, serverZone = Intl.DateTi
 export type ScheduleEdit = { text?: string; time?: { when: string } | ScheduleTimeData; zone?: string; revision?: number };
 /** PUT /schedules/<id>'s body {text?, when? | next?, every?, zone?, revision?}, checked (nothing to change: bad_schedule). */
 export function scheduleEdit(body: any): ScheduleEdit {
-  if (body === null || typeof body !== "object" || Array.isArray(body)) throw new ScheduleRefused("a JSON object is required", "bad_schedule", 400);
+  if (!isJsonObject(body)) throw new ScheduleRefused("a JSON object is required", "bad_schedule", 400);
   const text = body.text === undefined ? undefined : textOf(body.text);
   if (body.revision !== undefined && !(Number.isSafeInteger(body.revision) && body.revision >= 0)) throw new ScheduleRefused("revision must be a whole number", "bad_schedule", 400);
   const zone = zoneOf(body);

@@ -34,6 +34,7 @@
 // and the whole through system.ts's grammar (a member's reference to a token of another type: loadSystem's new error).
 import { createHash } from "node:crypto";
 import { MODE, SEGMENT, TOKEN_TYPES, valueCss, loadSystem, type DesignSystem, type Issue, type SystemFs, type TokenType } from "./system.ts";
+import { Refusal } from "../refusal.ts";
 
 export const SYSTEM_EDITS_MAX = 200;
 /** Ops per request at most (Stage 4.6c); edits and ops together at most SYSTEM_EDITS_MAX. */
@@ -63,8 +64,8 @@ export type SystemState = {
   files: Map<string, string>;
 };
 /** Why an edit request is refused: the route's status, code and params. */
-export class SystemEditError extends Error {
-  constructor(readonly status: number, readonly code: string, message: string, readonly params?: Record<string, unknown>) { super(message); }
+export class SystemEditError extends Refusal {
+  constructor(status: number, code: string, message: string, params?: Record<string, unknown>) { super(code, status, message, params); }
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);

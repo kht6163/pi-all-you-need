@@ -28,6 +28,7 @@ import { join } from "node:path";
 import type { ProjectBackend } from "./backend.ts";
 import { LINK_NAME } from "./links.ts";
 import { pathsOf } from "./path-flavor.ts";
+import { Refusal } from "./refusal.ts";
 
 export const DEF_USES = ["subagent", "team"] as const;
 export type DefUse = (typeof DEF_USES)[number];
@@ -52,8 +53,8 @@ export const PROJECT_DEFS = [".piayn", "agents"] as const;
 export const DEF_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
 
 /** Why a definition is refused (the routes answer it as 400 bad_agent_def {field}). */
-export class AgentDefError extends Error {
-  constructor(message: string, readonly code: string = "bad_agent_def", readonly status = 400, readonly params?: Record<string, unknown>) { super(message); }
+export class AgentDefError extends Refusal {
+  constructor(message: string, code: string = "bad_agent_def", status = 400, params?: Record<string, unknown>) { super(code, status, message, params); }
 }
 
 const oneLine = (s: string) => !/[\r\n\u2028\u2029]/.test(s);

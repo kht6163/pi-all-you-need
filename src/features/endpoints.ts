@@ -9,10 +9,11 @@
  * Behind the Host, peer, Origin, 415 and auth checks like every /api route; request bodies are never logged; a key is
  * never answered (only key: "set"). A change to what the server may reach is logged with the peer.
  */
-import { maskAll, maskDeep } from "../mask.ts";
+import { maskDeep } from "../mask.ts";
 import { EndpointError, ENDPOINT_LIMITS, isEndpointId, type EndpointStore } from "../endpoints.ts";
 import type { ProviderDirectory } from "../registry.ts";
 import type { Json, Log, RouteFn } from "./route.ts";
+import { refusalBody } from "../refusal.ts";
 
 export type EndpointRouteDeps = { route: RouteFn; json: Json; log: Log; endpoints: EndpointStore; directory: ProviderDirectory };
 
@@ -21,7 +22,7 @@ const BODY_MAX = 1024 * 1024, SMALL_MAX = 16 * 1024;
 
 export function registerEndpointRoutes({ route, json, endpoints, directory }: EndpointRouteDeps): void {
   const fail = (e: unknown) => {
-    if (e instanceof EndpointError) return json(e.status, { error: maskAll(e.message), code: e.code, ...(e.params ? { params: maskDeep(e.params) } : {}) });
+    if (e instanceof EndpointError) return json(e.status, refusalBody(e, "all"));
     throw e;
   };
   const changed = () => directory.invalidate();

@@ -19,6 +19,7 @@ import { maskDeep } from "../mask.ts";
 import { PROJECT_ID, ProjectError, type ProjectStore } from "../projects.ts";
 import { SUBAGENTS_EXTENSION } from "../subagents.ts";
 import type { CodedError, Json, Log, RouteFn, SessionRouteFn } from "./route.ts";
+import { refusalBody } from "../refusal.ts";
 
 export type AgentDefRouteDeps = {
   route: RouteFn; sessionRoute: SessionRouteFn; json: Json; log: Log; codedError: CodedError;
@@ -45,7 +46,7 @@ export function registerAgentDefRoutes({ route, sessionRoute, json, log, codedEr
     return `${p.host ? `${p.host}:` : ""}${p.path}/.piayn/agents`;
   };
   const fail = (e: unknown): Response => {
-    if (e instanceof AgentDefError) return json(e.status, { error: e.message, code: e.code, ...(e.params ? { params: e.params } : {}) });
+    if (e instanceof AgentDefError) return json(e.status, refusalBody(e, "none"));
     if (e instanceof ProjectError) return codedError(e);
     throw e;
   };

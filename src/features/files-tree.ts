@@ -4,12 +4,13 @@
  * sessionRoute.
  */
 import { SessionGone, sessionProject, sessionWorktree, type Agent } from "../agent.ts";
-import { maskAll, maskDeep } from "../mask.ts";
+import { maskDeep } from "../mask.ts";
 import type { Backends } from "../backend.ts";
 import type { ProjectStore } from "../projects.ts";
 import { changedPaths, ChangesError } from "../changes.ts";
 import { listTree, TreeError, treeMarks } from "../tree.ts";
 import type { CodedError, Json, SessionRouteFn } from "./route.ts";
+import { refusalBody } from "../refusal.ts";
 
 export type FilesTreeRouteDeps = {
   sessionRoute: SessionRouteFn; json: Json; codedError: CodedError; agent: Agent;
@@ -37,8 +38,8 @@ export function registerFilesTreeRoutes({ sessionRoute, json, codedError, agent,
       }
       return json(200, maskDeep(await listTree(target, url.searchParams.get("path") ?? "", url.searchParams.get("all") === "1")));
     } catch (e) {
-      if (e instanceof TreeError) return json(e.status, { error: e.message, code: e.code });
-      if (e instanceof ChangesError) return json(e.status, { error: maskAll(e.message), code: e.code });
+      if (e instanceof TreeError) return json(e.status, refusalBody(e, "none"));
+      if (e instanceof ChangesError) return json(e.status, refusalBody(e, "message"));
       if (e instanceof SessionGone) return gone();
       return codedError(e);
     }

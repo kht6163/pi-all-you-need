@@ -6,11 +6,12 @@
 import type { Agent } from "../agent.ts";
 import type { FileCredentialStore } from "../credentials.ts";
 import { FLOW_ID, type FlowSnapshot, type LoginFlows } from "../login-flow.ts";
-import { maskAll, maskDeep } from "../mask.ts";
+import { maskDeep } from "../mask.ts";
 import { PROVIDER_ID } from "../models.ts";
 import { ProviderError, type ProviderStore } from "../provider.ts";
 import { HIDDEN_PROVIDERS, type ProviderDirectory } from "../registry.ts";
 import type { CodedError, Json, Log, RouteContext, RouteFn } from "./route.ts";
+import { refusalBody } from "../refusal.ts";
 
 export type ProviderRouteDeps = {
   route: RouteFn; json: Json; log: Log; codedError: CodedError;
@@ -133,7 +134,7 @@ export function registerProviderRoutes({ route, json, log, codedError, agent, di
     const sub = url.pathname.slice("/api/provider".length);
     const status = () => maskDeep(provider.publicStatus());
     const fail = (e: unknown) => {
-      if (e instanceof ProviderError) return json(e.status, { error: maskAll(e.message), code: e.code, ...(e.params ? { params: maskDeep(e.params) } : {}) });
+      if (e instanceof ProviderError) return json(e.status, refusalBody(e, "all"));
       throw e;
     };
     if (sub === "" && req.method === "GET") return json(200, status());

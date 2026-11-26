@@ -12,6 +12,7 @@ import { maskDeep } from "../mask.ts";
 import { PROVIDER_ID, zeroCost } from "../models.ts";
 import { createPriceBook, PriceError, type PriceBook, type Rates } from "../prices.ts";
 import type { Json, Log, RouteFn } from "./route.ts";
+import { isJsonObject, refusalBody } from "../refusal.ts";
 
 export { createPriceBook };
 
@@ -29,14 +30,14 @@ const rates = (c: Rates) => ({ input: c.input, output: c.output, cacheRead: c.ca
 
 export function registerPriceRoutes({ route, json, log, agent, prices }: PriceRouteDeps): void {
   const failed = (e: unknown) => {
-    if (e instanceof PriceError) return json(e.status, { error: e.message, code: e.code });
+    if (e instanceof PriceError) return json(e.status, refusalBody(e, "none"));
     throw e;
   };
   route("/api/prices", {}, async ({ req, smallJson }) => {
     if (req.method === "POST") {
       const { body, error } = await smallJson(256);
       if (error) return error;
-      if (!body || typeof body !== "object" || Array.isArray(body) || typeof body.on !== "boolean") return json(400, { error: "send {on: true | false}", code: "prices_bad_body" });
+      if (!isJsonObject(body) || typeof body.on !== "boolean") return json(400, { error: "send {on: true | false}", code: "prices_bad_body" });
       return json(200, { ok: true, status: prices.setOn(body.on) });
     }
     if (req.method !== "GET") return json(405, { error: "method not allowed" });

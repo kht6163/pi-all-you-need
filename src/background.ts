@@ -16,6 +16,7 @@ import { fence } from "./export.ts";
 import { registerExtension } from "./features/extensions.ts";
 import { checkSecrets, maskExec, StreamMasker } from "./mask.ts";
 import { stripAnsi } from "./shell.ts";
+import { Refusal } from "./refusal.ts";
 
 /** The switch (Settings > Extensions, order 53, on by default: it runs only in the project's sandbox). */
 export const BACKGROUND_EXTENSION = "background";
@@ -98,8 +99,8 @@ export type BgRecord = {
 export type BgView = { id: string; command: string; status: BgStatus; code: number | null; startedAt: number; endedAt?: number; pid?: number; notify: boolean; bytes: number; error?: string; by?: "person" };
 
 /** A refused start or call (the tool's text; a route's code and status). */
-export class BgRefused extends Error {
-  constructor(message: string, readonly code: string, readonly status = 409, readonly params?: Record<string, unknown>) { super(message); }
+export class BgRefused extends Refusal {
+  constructor(message: string, code: string, status = 409, params?: Record<string, unknown>) { super(code, status, message, params); }
 }
 
 /** The command to start: trimmed; empty, too long, NUL, unscannable or holding a known secret is refused. */

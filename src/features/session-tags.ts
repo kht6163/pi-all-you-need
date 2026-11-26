@@ -14,6 +14,7 @@ import { SessionGone, setSessionTags, TagsRefused, type Agent } from "../agent.t
 import { normalizeTags, SESSION_TAGS_EXTENSION, TagsInvalid } from "../session-tags.ts";
 import type { ExtensionSettings } from "./extensions.ts";
 import type { Json, Log, SessionRouteFn } from "./route.ts";
+import { isJsonObject, objectRequired } from "../refusal.ts";
 
 export type SessionTagRouteDeps = {
   sessionRoute: SessionRouteFn; json: Json; log: Log; agent: Agent;
@@ -30,7 +31,7 @@ export function registerSessionTagRoutes({ sessionRoute, json, log, agent, exten
     if (!extensions.isEnabled(SESSION_TAGS_EXTENSION)) return json(409, { error: "session tags are turned off in Settings > Extensions", code: "session_tags_off" });
     const { body, error } = await smallJson(2048);
     if (error) return error;
-    if (body === null || typeof body !== "object" || Array.isArray(body)) return json(400, { error: "a JSON object is required", code: "bad_tags" });
+    if (!isJsonObject(body)) return json(400, objectRequired("bad_tags"));
     try {
       const tags = normalizeTags(body.tags);
       const session = await setSessionTags(conv, tags, agent);

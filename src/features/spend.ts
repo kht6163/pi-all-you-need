@@ -60,6 +60,7 @@ import { createSpendLedger, GROUPS, localDate, RANGES, SPEND_ENTRY_KIND, SPEND_E
 import type { ExtensionSettings } from "./extensions.ts";
 import type { Json, Log, RouteFn, SessionRouteFn } from "./route.ts";
 import type { RefreshStateFn, RegisterStateFn } from "./state.ts";
+import { isJsonObject } from "../refusal.ts";
 
 export { SPEND_EXTENSION };
 
@@ -282,7 +283,7 @@ export function registerSpendRoutes({ route, sessionRoute, json, log, agent, ext
     const { body, error } = await smallJson(256);
     if (error) return error;
     const usage = "send {daily?: 1..1000000000000 tokens | null, cacheReads?: \"count\" | \"exclude\"}";
-    if (!body || typeof body !== "object" || Array.isArray(body)) return badLimit(usage);
+    if (!isJsonObject(body)) return badLimit(usage);
     const keys = Object.keys(body);
     if (!keys.length || keys.some((k) => k !== "daily" && k !== "cacheReads")) return badLimit(usage);
     const daily = "daily" in body ? limitOf(body.daily) : null;
@@ -308,7 +309,7 @@ export function registerSpendRoutes({ route, sessionRoute, json, log, agent, ext
       const { body, error } = await smallJson(256);
       if (error) return error;
       const usage = "send {limit: 1..1000000000000 tokens | null}";
-      if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).some((k) => k !== "limit") || !("limit" in body)) return badLimit(usage);
+      if (!isJsonObject(body) || Object.keys(body).some((k) => k !== "limit") || !("limit" in body)) return badLimit(usage);
       const n = limitOf(body.limit);
       if (n === undefined) return badLimit(usage);
       await ledger.loaded();

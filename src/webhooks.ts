@@ -33,6 +33,7 @@ import { registerExtension } from "./features/extensions.ts";
 import { unfence } from "./fence.ts";
 import { writeFileAtomic } from "./home.ts";
 import { maskAll, registerSecret } from "./mask.ts";
+import { isJsonObject, Refusal } from "./refusal.ts";
 
 /** The switch (Settings > Extensions; src/features/extensions.ts orders: webhooks 30). Off until the owner turns it on. */
 export const WEBHOOKS_EXTENSION = "webhooks";
@@ -91,8 +92,8 @@ export type HookView = Omit<Hook, "secret">;
 export type HookMade = { hook: HookView; secret: string; path: string };
 
 /** A request the store refuses: {error, code, params?} with this status. */
-export class WebhookRefused extends Error {
-  constructor(message: string, readonly code: string, readonly status: number, readonly params?: Record<string, unknown>) { super(message); }
+export class WebhookRefused extends Refusal {
+  constructor(message: string, code: string, status: number, params?: Record<string, unknown>) { super(code, status, message, params); }
 }
 
 /** A hook's name as one line without brackets: it labels every message the hook sends (`[via webhook <name>]`). */
@@ -177,7 +178,7 @@ export function hookEvents(v: unknown, kind: HookKind): string[] {
 
 /** A create request's fields, checked: the name (one line, no brackets), the kind, the instructions (trimmed), the events. */
 export function hookRequest(body: any): { name: string; kind: HookKind; instructions: string; session: string; events: string[] } {
-  if (!body || typeof body !== "object" || Array.isArray(body)) throw new WebhookRefused("send {name, session, kind, instructions?, events?}", "bad_webhook", 400);
+  if (!isJsonObject(body)) throw new WebhookRefused("send {name, session, kind, instructions?, events?}", "bad_webhook", 400);
   const name = hookName(body.name);
   const kind = body.kind === undefined ? "github" : body.kind;
   if (!HOOK_KINDS.includes(kind)) throw new WebhookRefused('kind is "github" or "generic"', "bad_webhook", 400);
@@ -194,7 +195,7 @@ export type HookEdit = { name?: string; instructions?: string; session?: string;
  * nothing to change is 400 bad_webhook. `instructions: ""` is a change: back to DEFAULT_INSTRUCTIONS.
  */
 export function hookEdit(body: any, current: Pick<Hook, "kind">): HookEdit {
-  if (!body || typeof body !== "object" || Array.isArray(body)) throw new WebhookRefused("send {name?, instructions?, session?, events?}", "bad_webhook", 400);
+  if (!isJsonObject(body)) throw new WebhookRefused("send {name?, instructions?, session?, events?}", "bad_webhook", 400);
   if (body.kind !== undefined && body.kind !== current.kind) throw new WebhookRefused("a webhook's kind cannot change; make a new one", "bad_webhook", 400);
   const patch: HookEdit = {};
   if (body.name !== undefined) patch.name = hookName(body.name);

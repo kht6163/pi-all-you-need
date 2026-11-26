@@ -7,6 +7,7 @@ import { PLAN_APPROVED, PLAN_APPROVED_TOOL } from "../plan.ts";
 import { PROGRESS_EXTENSION } from "../progress.ts";
 import type { Json, Log, SessionRouteFn } from "./route.ts";
 import type { RefreshStateFn, RegisterStateFn } from "./state.ts";
+import { isJsonObject, looseRequestId, objectRequired, refusalBody } from "../refusal.ts";
 
 export type PlanRouteDeps = {
   sessionRoute: SessionRouteFn; json: Json; log: Log; agent: Agent;
@@ -32,7 +33,7 @@ export function registerPlanRoutes({ sessionRoute, json, log, agent, modelGate, 
     if (req.method !== "POST") return;
     const { body, error } = await smallJson(4096);
     if (error) return error;
-    if (body === null || typeof body !== "object" || Array.isArray(body)) return json(400, { error: "a JSON object is required", code: "bad_plan" });
+    if (!isJsonObject(body)) return json(400, objectRequired("bad_plan"));
     const approve = body.approve === true;
     if (!approve && typeof body.on !== "boolean") return json(400, { error: "on must be true or false (or approve: true)", code: "bad_plan" });
     const pushPlan = () => refreshState(conv.id, "plan");
@@ -42,7 +43,7 @@ export function registerPlanRoutes({ sessionRoute, json, log, agent, modelGate, 
         if (r.changed) { log(`session ${id} plan mode ${body.on ? "on" : "off"}`); await pushPlan(); }
         return json(200, { ok: true, on: body.on, changed: r.changed, session: r.row, ...(r.plan ? { plan: r.plan } : {}) });
       }
-      const requestId = typeof body.requestId === "string" && body.requestId.length <= 100 ? body.requestId : undefined;
+      const requestId = looseRequestId(body.requestId);
       // plan mode off: an approval sent again with the requestId of one that went through gets that one's answer
       const planOff = async () => {
         const done = requestId !== undefined ? await submittedRequest(conv, requestId) : undefined;
@@ -69,7 +70,7 @@ export function registerPlanRoutes({ sessionRoute, json, log, agent, modelGate, 
       return json(202, { ok: true, approved: true, ...sent });
     } catch (e) {
       if (e instanceof QueueFull) return json(409, { error: e.message, code: e.code, params: e.params });
-      if (e instanceof SendRefused) return json(e.status, { error: e.message, code: e.code }); // (a "!" command runs: Stage 3.1c)
+      if (e instanceof SendRefused) return json(e.status, refusalBody(e, "none")); // (a "!" command runs: Stage 3.1c)
       if (e instanceof SessionGone) return gone();
       throw e;
     }

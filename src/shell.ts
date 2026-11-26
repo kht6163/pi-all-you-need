@@ -9,6 +9,7 @@
 // running state and the run itself: src/features/shell.ts; the entry's view: src/agent.ts.
 import { fence } from "./export.ts";
 import { checkSecrets, longestKnownSecret, maskExec } from "./mask.ts";
+import { Refusal } from "./refusal.ts";
 
 /** The transcript entry kind of a command's outcome (a durable contract: never renamed). */
 export const SHELL_ENTRY_KIND = "piayn.shell";
@@ -25,8 +26,8 @@ export type ShellStatus = "done" | "timeout" | "stopped" | "killed" | "failed";
 export const SHELL_STATUSES: readonly ShellStatus[] = ["done", "timeout", "stopped", "killed", "failed"];
 
 /** A refused command: status and code for the JSON answer. */
-export class ShellRefused extends Error {
-  constructor(message: string, readonly code: string, readonly status: number, readonly params?: Record<string, unknown>) { super(message); }
+export class ShellRefused extends Refusal {
+  constructor(message: string, code: string, status: number, params?: Record<string, unknown>) { super(code, status, message, params); }
 }
 
 /** What follows the "!" / "!!": trimmed; empty, too long, NUL, unscannable or holding a known secret is refused. */

@@ -8,6 +8,7 @@
 import { SessionGone, sessionProgress, type Agent } from "../agent.ts";
 import type { Json, Log, SessionRouteFn } from "./route.ts";
 import type { RefreshStateFn, RegisterStateFn } from "./state.ts";
+import { isJsonObject } from "../refusal.ts";
 
 export type ProgressRouteDeps = { sessionRoute: SessionRouteFn; json: Json; log: Log; agent: Agent; registerState: RegisterStateFn; refreshState: RefreshStateFn };
 
@@ -17,7 +18,7 @@ export function registerProgressRoutes({ sessionRoute, json, log, agent, registe
     if (req.method !== "POST") return;
     const { body, error } = await smallJson(1024);
     if (error) return error;
-    if (body === null || typeof body !== "object" || Array.isArray(body) || body.clear !== true) return json(400, { error: "send {clear: true}", code: "bad_progress" });
+    if (!isJsonObject(body) || body.clear !== true) return json(400, { error: "send {clear: true}", code: "bad_progress" });
     try {
       if (!(await agent.clearProgress(conv.id))) return gone();
     } catch (e) {

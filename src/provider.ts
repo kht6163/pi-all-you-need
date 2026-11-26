@@ -17,6 +17,7 @@ import {
   buildCliproxyProvider, DEFAULT_MODEL_ID, envRefName, PROVIDER_ID, readProviderIfPresent, readStoredKey, STORED_KEY_REF,
   StoredKeyMismatch, StoredKeyMissing, thinkingWarning, validateModelsConfig, type RawProvider,
 } from "./models.ts";
+import { Refusal } from "./refusal.ts";
 
 export const PROVIDER_TIMEOUT_MS = Number(process.env.PIAYN_PROVIDER_TIMEOUT_MS) || 15_000;
 /** Byte caps for the two list responses. Measured: plain /v1/models 8 KB (109 models); ?client_version=pi 979 KB
@@ -31,8 +32,9 @@ const KEY_SHAPE = /^[\x21-\x7e]{1,512}$/; // printable ASCII, no whitespace / co
  * code: stable, what the web UI shows in its own language (public/i18n/*.js "pv.err.<code>"); params: values that text
  * needs ({status}, {seconds}, {baseChanged}, {model}); message: English, for logs, curl and codes the UI does not know.
  */
-export class ProviderError extends Error {
-  constructor(public code: string, public status: number, message: string, public params?: Record<string, string | number | boolean>) { super(message); }
+export class ProviderError extends Refusal {
+  declare readonly params?: Record<string, string | number | boolean>;
+  constructor(code: string, status: number, message: string, params?: Record<string, string | number | boolean>) { super(code, status, message, params); }
 }
 const MESSAGES: Record<string, string> = {
   unreachable: "cannot connect to CLIProxyAPI (check the address and port)",

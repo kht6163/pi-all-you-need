@@ -34,6 +34,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { writeFileAtomic } from "./home.ts";
 import { ProviderError, readCapped } from "./provider.ts";
+import { Refusal } from "./refusal.ts";
 
 export const PRICES_URL = "https://models.dev/api.json";
 export const PRICES_TTL_MS = 24 * 3600_000;
@@ -276,8 +277,8 @@ export function matchPrice(table: PriceTable, idx: Map<string, Hit[]>, provider:
 
 // ---- the price book (fetch, cache, switch) --------------------------------------------------------------------------
 
-export class PriceError extends Error {
-  constructor(public code: string, public status: number, message: string) { super(message); }
+export class PriceError extends Refusal {
+  constructor(code: string, status: number, message: string) { super(code, status, message); }
 }
 const FETCH_MESSAGES: Record<string, string> = {
   redirect: "the price list answered with a redirect (not followed)",

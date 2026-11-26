@@ -16,6 +16,7 @@ import { dirname, isAbsolute, relative, resolve } from "node:path";
 import { maskAll } from "./mask.ts";
 import type { ProjectBackend } from "./backend.ts";
 import { git, GIT_SAFE_ARGS, gitSafeEnv, type RunResult } from "./project-sandbox.ts";
+import { Refusal } from "./refusal.ts";
 
 /** How git sees a change: M modified, A added (in the index, not in HEAD), D deleted, R renamed / copied, ?? untracked. */
 export type ChangeStatus = "M" | "A" | "D" | "R" | "??";
@@ -55,8 +56,8 @@ export type Edit = { path: string; entryId: number };
 export type ChangesTarget = { sb: ProjectBackend; root: string; cwd?: string };
 
 /** A refused or failed request: 400 bad_path, 404 no_such_change, 409 not_revertible {reason}, 500 git_failed. */
-export class ChangesError extends Error {
-  constructor(readonly status: number, readonly code: string, message: string, readonly params?: Record<string, unknown>) { super(message); }
+export class ChangesError extends Refusal {
+  constructor(status: number, code: string, message: string, params?: Record<string, unknown>) { super(code, status, message, params); }
 }
 
 /** The most changed files listed (the rest: `more`). */

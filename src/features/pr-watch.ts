@@ -49,6 +49,7 @@ import type { ExtensionSettings } from "./extensions.ts";
 import type { Json, Log, SessionRouteFn } from "./route.ts";
 import type { RefreshStateFn, RegisterStateFn } from "./state.ts";
 import type { Gh, GhChecks, GuardedProject } from "../github.ts";
+import { isJsonObject, refusalBody } from "../refusal.ts";
 
 /**
  * The server's gh (Stage 3.5a, D115; src/server.ts makes them once): ONE set of checks (createGhChecks: the
@@ -122,7 +123,7 @@ export function registerPrWatchRoutes({ sessionRoute, json, log, agent, extensio
     if (e instanceof SessionGone) throw e;
     const r = refusalOf(e);
     if (!(e instanceof PrWatchRefused)) log(`PR watch: ${maskAll(String((e as any)?.message ?? e)).slice(0, 200)}`);
-    return json(r.status, { error: maskAll(r.message), code: r.code, ...(r.params ? { params: r.params } : {}) });
+    return json(r.status, refusalBody(r, "message"));
   };
   const enabled = () => extensions.isEnabled(PR_WATCH_EXTENSION);
 
@@ -135,7 +136,7 @@ export function registerPrWatchRoutes({ sessionRoute, json, log, agent, extensio
       if (len > 1024) return json(413, { error: "request too large" });
       const { body, error } = await smallJson(1024);
       if (error) return error;
-      if (body === null || typeof body !== "object" || Array.isArray(body) || (body.pr !== undefined && (typeof body.pr !== "string" || body.pr.length > 300))) {
+      if (!isJsonObject(body) || (body.pr !== undefined && (typeof body.pr !== "string" || body.pr.length > 300))) {
         return json(400, { error: "send {pr?}: a PR's number, o/n#12 or its address", code: "prw_bad_pr" });
       }
       try {

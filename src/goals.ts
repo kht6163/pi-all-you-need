@@ -10,6 +10,7 @@
  * dismissed are left out (piayn clears the goal and writes a transcript note instead).
  */
 import { checkSecrets, maskExec } from "./mask.ts";
+import { Refusal } from "./refusal.ts";
 
 /** How many checks a goal gets before the agent stops trying (pi-pocket's MAX_CHECKS). */
 export const MAX_CHECKS = 5;
@@ -46,8 +47,8 @@ export function goalField(goal: unknown, mask: (s: string) => string): { goal?: 
 }
 
 /** A goal command the server refuses (POST /goal): {error, code, params?} with this status. */
-export class GoalRefused extends Error {
-  constructor(message: string, readonly code: string, readonly status: number, readonly params?: Record<string, unknown>) { super(message); }
+export class GoalRefused extends Refusal {
+  constructor(message: string, code: string, status: number, params?: Record<string, unknown>) { super(code, status, message, params); }
 }
 /**
  * The command of POST /goal {command}, trimmed. Refused: not text or empty (400 bad_goal), longer than MAX_GOAL_COMMAND

@@ -43,6 +43,7 @@ import { writeFileAtomic } from "./home.ts";
 import { maskAll, MIN_SECRET_LENGTH, registerSecret } from "./mask.ts";
 import { DNS_TIMEOUT_MS, type LookupFn, refreshOwnAddresses } from "./netproxy.ts";
 import { ENDPOINT_PREFIX, isEndpointId } from "./registry.ts";
+import { Refusal } from "./refusal.ts";
 
 export { isEndpointId } from "./registry.ts";
 
@@ -84,8 +85,9 @@ export type EndpointView = { id: string; name: string; baseUrl: string; net: End
 type KeyRec = { origin: string; apiKey: string };
 
 /** code: what the UI shows in its own language (lib.d/endpoints.js "ep.err.<code>"); message: English, for logs and curl. */
-export class EndpointError extends Error {
-  constructor(public code: string, public status: number, message: string, public params?: Record<string, string | number | boolean>) { super(message); }
+export class EndpointError extends Refusal {
+  declare readonly params?: Record<string, string | number | boolean>;
+  constructor(code: string, status: number, message: string, params?: Record<string, string | number | boolean>) { super(code, status, message, params); }
 }
 const fail = (code: string, status: number, message: string, params?: Record<string, string | number | boolean>) => new EndpointError(code, status, message, params);
 

@@ -29,7 +29,7 @@
  * Logs name ids, names, scopes and what changed (launch / secrets / toggle / filters), never values or arguments.
  * Nothing here imports src/server.ts or src/agent.ts.
  */
-import { maskAll, maskDeep } from "../mask.ts";
+import { maskDeep } from "../mask.ts";
 import {
   applySecrets, approvalNeeded, approvalSpec, buildServer, effectiveServers, isApproved, launchHash, McpRefused, McpStore,
   NPM_EXACT, PEP440_EXACT, refuse, resolvedFor, resolveRuntime, RUNTIME_NAMES, statusRefusal, type ValidateCtx,
@@ -43,6 +43,7 @@ import type { LookupFn } from "../netproxy.ts";
 import { PROJECT_ID, type ProjectStore } from "../projects.ts";
 import type { ExtensionSettings } from "./extensions.ts";
 import type { Json, Log, RouteFn } from "./route.ts";
+import { refusalBody } from "../refusal.ts";
 
 export { McpRefused } from "../mcp/config.ts";
 
@@ -141,7 +142,7 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
     if (gone.length) log(`mcp: removed ${gone.length} server(s) of projects that are gone (${gone.join(", ")})`);
   }
 
-  const refused = (e: McpRefused) => json(e.status, { error: maskAll(e.message), code: e.code, ...(e.params ? { params: e.params } : {}) });
+  const refused = (e: McpRefused) => json(e.status, refusalBody(e, "message"));
   const ok = (status: number, body: unknown) => json(status, maskDeep(body));
   const projectMap = () => new Map(projects.list().map((p) => [p.id, p.path] as const));
   const mp = mcpPaths(paths);

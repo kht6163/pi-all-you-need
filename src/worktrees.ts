@@ -15,6 +15,7 @@ import type { ProjectBackend } from "./backend.ts";
 import { POSIX_PATHS, type PathFlavor } from "./path-flavor.ts";
 import { git, GIT_SAFE_ARGS, gitSafeEnv } from "./project-sandbox.ts";
 import { maskAll } from "./mask.ts";
+import { Refusal } from "./refusal.ts";
 
 export type Worktree = {
   /** The worktree's folder (<root>/.piayn/worktrees/<sessionId>, a real path). */
@@ -38,8 +39,8 @@ const IDENTITY = { GIT_AUTHOR_NAME: "piayn", GIT_AUTHOR_EMAIL: "piayn@localhost"
  * root), not_toplevel (the root is a folder inside a repository), not_main (.git is a file: the root is itself a
  * worktree or a submodule), no_commits (HEAD does not exist yet).
  */
-export class WorktreeError extends Error {
-  constructor(readonly status: number, readonly code: string, message: string, readonly params?: Record<string, unknown>) { super(message); }
+export class WorktreeError extends Refusal {
+  constructor(status: number, code: string, message: string, params?: Record<string, unknown>) { super(code, status, message, params); }
 }
 
 /** git's stderr for a log line or an error: masked, one line, capped. */

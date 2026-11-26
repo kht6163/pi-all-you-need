@@ -33,6 +33,7 @@ import type { ExtensionSettings } from "./extensions.ts";
 import { sessionRemotes } from "./pr-watch.ts";
 import type { Json, Log, SessionRouteFn } from "./route.ts";
 import type { RefreshStateFn, RegisterStateFn } from "./state.ts";
+import { isJsonObject, refusalBody } from "../refusal.ts";
 
 /** Repositories remembered per project (the newest). */
 export const PRC_REPOS_KEPT = 50;
@@ -128,7 +129,7 @@ export function registerPrCommentRoutes({ sessionRoute, json, log, agent, extens
     const { body, error } = await smallJson(1024);
     if (error) return error;
     const bad = () => json(400, { error: 'send {action: "post", id, expect} (expect: the proposal\'s hash) or {action: "reject", id}', code: "bad_pr_comment" });
-    if (!body || typeof body !== "object" || Array.isArray(body) || !Number.isSafeInteger(body.id) || body.id < 1) return bad();
+    if (!isJsonObject(body) || !Number.isSafeInteger(body.id) || body.id < 1) return bad();
     if (body.action === "post" && !(typeof body.expect === "string" && /^[0-9a-f]{64}$/.test(body.expect))) return bad();
     if (body.action !== "post" && body.action !== "reject") return bad();
     const peer = srv.requestIP(req)?.address ?? "?";
@@ -145,7 +146,7 @@ export function registerPrCommentRoutes({ sessionRoute, json, log, agent, extens
     } catch (e) {
       if (e instanceof SessionGone || (e instanceof PrCommentRefused && e.code === "prc_gone")) return gone();
       if (!(e instanceof PrCommentRefused)) throw e;
-      return json(e.status, { error: maskAll(e.message), code: e.code, ...(e.params ? { params: maskDeep(e.params) } : {}) });
+      return json(e.status, refusalBody(e, "all"));
     }
   });
 }

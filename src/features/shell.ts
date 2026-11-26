@@ -25,12 +25,13 @@
  * with "shell:<requestId>": pi-durable submissionByRequest).
  */
 import { context, getSession, noteShell, onSessionDeleted, registerSendGate, SendRefused, sessionFolder, sessionProject, sessionWorking, shellEntryOutput, SessionGone, withSessionLock, type Agent } from "../agent.ts";
-import { maskAll, maskDeep, maskExec } from "../mask.ts";
+import { maskAll, maskExec } from "../mask.ts";
 import { shellArgv, type Backends } from "../backend.ts";
 import { ProjectError, type ProjectStore } from "../projects.ts";
 import { SHELL_MAX_BYTES, SHELL_TIMEOUT_MS, ShellRefused, shellCommand, shellOutput, type ShellData, type ShellStatus } from "../shell.ts";
 import type { Json, Log, SessionRouteFn } from "./route.ts";
 import type { RefreshStateFn, RegisterStateFn } from "./state.ts";
+import { badRequestId, isJsonObject, objectRequired, refusalBody } from "../refusal.ts";
 
 export type ShellRouteDeps = {
   sessionRoute: SessionRouteFn; json: Json; log: Log; agent: Agent;
@@ -132,13 +133,13 @@ export function registerShellRoutes({ sessionRoute, json, log, agent, projects, 
     if (sub !== undefined) return;
     const { body, error } = await smallJson(4096 + 6 * 4000);
     if (error) return error;
-    if (body === null || typeof body !== "object" || Array.isArray(body)) return json(400, { error: "a JSON object is required", code: "bad_shell" });
+    if (!isJsonObject(body)) return json(400, objectRequired("bad_shell"));
     if (body.context !== undefined && typeof body.context !== "boolean") return json(400, { error: "context must be true or false", code: "bad_shell" });
-    if (body.requestId !== undefined && (typeof body.requestId !== "string" || body.requestId.length < 1 || body.requestId.length > 100)) return json(400, { error: "requestId must be 1-100 characters", code: "bad_request_id" });
+    if (badRequestId(body.requestId)) return json(400, { error: "requestId must be 1-100 characters", code: "bad_request_id" });
     const rid: string | undefined = body.requestId;
     let command: string;
     try { command = shellCommand(body.command); } catch (e) {
-      if (e instanceof ShellRefused) return json(e.status, { error: e.message, code: e.code, ...(e.params ? { params: e.params } : {}) });
+      if (e instanceof ShellRefused) return json(e.status, refusalBody(e, "none"));
       throw e;
     }
     // Not while the agent works: its tools and the command would act on the same folder at once, and the outcome would
@@ -160,7 +161,7 @@ export function registerShellRoutes({ sessionRoute, json, log, agent, projects, 
       // a session with no usable project (its folder gone, PiP's made-up one, Stage 3.3h) is refused here, as the other
       // project-bound verbs are, rather than taken and failed in its card (execute checks again: the folder may go)
       try { projects.resolveFor({ conversationId: conv.id, projectId: (await sessionProject(agent, conv)) || null }); } catch (e) {
-        if (e instanceof ProjectError) return json(e.status, { error: maskAll(e.message), code: e.code, ...(e.params ? { params: maskDeep(e.params) } : {}) });
+        if (e instanceof ProjectError) return json(e.status, refusalBody(e, "all"));
         throw e;
       }
       running.set(key, r);
