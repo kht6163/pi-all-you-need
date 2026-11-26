@@ -16,9 +16,10 @@
  * A person's retry and cancel are told in the run's next report ("retried by the user: lint"). Sending more to a node is
  * done in its own session (Open), not here.
  */
-import { context, deleteSession, getSession, onSessionDeleted, SessionGone, SessionMeta, type Agent } from "../agent.ts";
+import { context, getSession, onSessionDeleted, SessionMeta, type Agent } from "../agent.ts";
 import { maskAll } from "../mask.ts";
 import { WorkflowDefsDoc, WorkflowDoc, workflowsView } from "../workflows.ts";
+import { deleteLinked } from "./linked.ts";
 import type { Json, Log, SessionRouteFn } from "./route.ts";
 import type { RefreshStateFn, RegisterStateFn } from "./state.ts";
 
@@ -78,10 +79,7 @@ export function registerWorkflowRoutes({ sessionRoute, json, log, agent, registe
     for (const run of Object.values((doc?.runs ?? {}) as Record<string, any>)) for (const n of Object.values((run?.nodes ?? {}) as Record<string, any>)) for (const s of [...(n?.attempts ?? []), ...(n?.sessionId ? [n.sessionId] : [])]) if (/^\d{1,15}$/.test(String(s))) ids.add(String(s));
     for (const sid of ids) {
       const child = await getSession(agent, sid);
-      if (!child) continue;
-      try { await deleteSession(child); } catch (e) { if (!(e instanceof SessionGone)) { log(`session ${sid} (a workflow node of ${cid}) not deleted: ${maskAll(String((e as any)?.message ?? e)).slice(0, 200)}`); continue; } }
-      closeStreamsOf(String(child.id));
-      log(`session ${child.id} deleted (a workflow node of deleted session ${cid})`);
+      if (child) await deleteLinked(child, sid, { log, closeStreamsOf, of: `a workflow node of ${cid}`, deleted: `a workflow node of deleted session ${cid}` });
     }
   }, { after: true });
   return { changed };

@@ -25,11 +25,12 @@
  * GET /api/sessions/:id/team (Stage 3.4w, D113) tells the browser's delete confirmation which members go with a lead
  * (`inLeadWorktree`, the same test as the delete); a member's list row carries its link (src/agent.ts linkField).
  */
-import { context, deleteSession, getSession, onModelChanged, onPersonMessage, onSessionDeleted, SessionGone, SessionMeta, withSessionLock, type Agent } from "../agent.ts";
+import { context, getSession, onModelChanged, onPersonMessage, onSessionDeleted, SessionMeta, withSessionLock, type Agent } from "../agent.ts";
 import { linkKind } from "../links.ts";
 import { maskAll, maskDeep } from "../mask.ts";
 import { within } from "../projects.ts";
 import { MAX_RELAYED, memberStatus, TeamDoc, type TeamMember, type TeamState } from "../teams.ts";
+import { busyTouches, deleteLinked } from "./linked.ts";
 import type { Json, Log, SessionRouteFn } from "./route.ts";
 import type { RefreshStateFn, RegisterStateFn } from "./state.ts";
 
@@ -46,7 +47,7 @@ const ID = /^\d{1,15}$/;
 export function registerTeamRoutes({ log, agent, sessionRoute, json, registerState, refreshState, closeStreamsOf }: TeamRouteDeps): { changed: (leadId: string) => void } {
   /** Team sessions a load has seen, by id: their lead's id (a lead maps to itself). */
   const seen = new Map<string, string>();
-  let busyBefore = new Set<string>();
+  const touches = busyTouches(seen);
   const metaOf = (id: unknown): Promise<any> => agent.harness.snapshot(SessionMeta, Number(id) as any, context).catch(() => undefined);
   const teamOf = (id: unknown): Promise<TeamState | undefined> => agent.harness.snapshot(TeamDoc, Number(id) as any, context).catch(() => undefined) as any;
   const alive = (m: any) => !!m?.createdAt && !m.deletedAt;
@@ -132,13 +133,7 @@ export function registerTeamRoutes({ log, agent, sessionRoute, json, registerSta
 
   // a team session started or stopped working: every session of its team follows (the lead's cards, the others' lines)
   agent.activity.onChange((e) => {
-    const busy = new Set(e.busy.filter((id) => seen.has(id)));
-    const touched = new Set<string>();
-    for (const id of busy) if (!busyBefore.has(id)) touched.add(seen.get(id)!);
-    for (const id of busyBefore) if (!busy.has(id) && seen.has(id)) touched.add(seen.get(id)!);
-    for (const id of Object.keys(e.ended ?? {})) if (seen.has(id)) touched.add(seen.get(id)!);
-    busyBefore = busy;
-    for (const lead of touched) changed(lead);
+    for (const lead of touches(e)) changed(lead);
   });
 
   // a person wrote in a session of a team (POST /messages): its relay count starts again
@@ -184,9 +179,7 @@ export function registerTeamRoutes({ log, agent, sessionRoute, json, registerSta
       const member = await getSession(agent, String(r.sessionId));
       if (!member) continue;
       if (await inLeadWorktree(meta, member)) {
-        try { await deleteSession(member); } catch (e) { if (!(e instanceof SessionGone)) { log(`session ${r.sessionId} (team member ${name} of ${id}) not deleted: ${maskAll(String((e as any)?.message ?? e)).slice(0, 200)}`); continue; } }
-        closeStreamsOf(String(member.id));
-        log(`session ${member.id} deleted (team member ${name} of deleted session ${id}, in its worktree)`);
+        await deleteLinked(member, String(r.sessionId), { log, closeStreamsOf, of: `team member ${name} of ${id}`, deleted: `team member ${name} of deleted session ${id}, in its worktree` });
       } else {
         // its link is marked ended (Stage 3.5v, D124): its list row loses the team mark (src/agent.ts linkField); the
         // link itself stays (the tool's refusal, leadOf). Written before the refresh, under the member's own lock.

@@ -29,16 +29,17 @@
  */
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { Type } from "./schema.ts";
-import { configure, defineDoc, defineExtension, defineTask, defineTool, LiveDoc, InboxDoc } from "@earendil-works/pi-durable";
+import { defineDoc, defineExtension, defineTask, defineTool, LiveDoc, InboxDoc } from "@earendil-works/pi-durable";
 import { registerExtension } from "./features/extensions.ts";
 import { chooseLinkedModel, keyOf, type LinkedModelDeps } from "./linked-models.ts";
-import { LINK_NAME, linkKind, registerLinkKind, type SessionLink } from "./links.ts";
+import { LINK_NAME, linkKind, registerLinkKind } from "./links.ts";
 import { maskAll, maskExec } from "./mask.ts";
 import { unfence } from "./fence.ts";
-import { applyDef, withDefInstructions, type FoundDef } from "./agent-defs.ts";
+import { resolveDef, withDefInstructions, type FoundDef } from "./agent-defs.ts";
 import { boardNow, callArgsIn, runProgress, type BoardNow, type RunProgress } from "./live-now.ts";
 import { ACTIVITY_ENTRIES, clock, lastProgressAt, span, STALLED_MINUTES, type StallMark } from "./stall.ts";
 import { createCourier } from "./courier.ts";
+import { createLinkedSession, freeLinkedName } from "./linked-session.ts";
 import { answerText, BACKGROUND, followHeld, settleSubmission, signalOf, terminal, textOf, whileHeld } from "./durable-wait.ts";
 import { heldCount, type HeldItem } from "./held.ts";
 import type { ProjectBackend } from "./backend.ts";
@@ -237,12 +238,8 @@ registerLinkKind("subagent", { instructions: childInstructions });
 
 /** What a spawn's card says of the definition it came from (Stage 3.9l, D174): its name, where it is, what the call replaced, who called. */
 export type CardAgent = { name: string; scope: "global" | "project"; over?: string[]; by?: "person" };
-/** The first free name for a child of definition `base` ("reviewer", "reviewer-2", ...), or undefined. */
-export function freeName(base: string, taken: (name: string) => boolean): string | undefined {
-  if (!taken(base)) return base;
-  for (let i = 2; i < 100; i++) { const n = `${base.slice(0, 40 - String(i).length - 1)}-${i}`; if (!taken(n)) return n; }
-  return undefined;
-}
+/** (Stage 5.5b: src/linked-session.ts, which the team tool shares) */
+export { freeName } from "./linked-session.ts";
 
 /** A child's status for the browser and the list action. */
 export type ChildStatus = "working" | "idle" | "failed" | "stopped" | "deleted";
@@ -530,26 +527,12 @@ export function createSubagents(deps: SubagentDeps) {
     const pid = deps.projectOf(meta);
     if (!pid) return { refuse: "This session belongs to no project: a subagent could not work." };
     // an agent definition (Stage 3.9l, src/agent-defs.ts): its values, the call's over them (what it locks refused)
-    let def: FoundDef | undefined;
-    let applied: Exclude<ReturnType<typeof applyDef>, { refuse: string }> | undefined;
-    if (args?.agent !== undefined) {
-      const want = typeof args.agent === "string" ? args.agent.trim() : "";
-      const defs = deps.defs ? await deps.defs(pid).catch(() => [] as FoundDef[]) : [];
-      def = defs.find((d) => d.name === want);
-      if (!def) {
-        const names = defs.filter((d) => d.use.includes("subagent")).map((d) => d.name);
-        return { refuse: `No agent definition named ${want.slice(0, 60) || "(none)"}${names.length ? `: the user's for subagents are ${names.join(", ")}` : ": the user has none for subagents"}.` };
-      }
-      const a = applyDef(def, "subagent", { model: args.model, thinking: args.thinking, toolset: args.toolset, instructions: args.instructions, extraInstructions: args.extraInstructions });
-      if ("refuse" in a) return a;
-      applied = a;
-    } else if (args?.instructions !== undefined || args?.extraInstructions !== undefined) return { refuse: "instructions and extraInstructions go with agent (the name of an agent definition)." };
+    const picked = await resolveDef(deps.defs, pid, args, "subagent");
+    if (picked && "refuse" in picked) return picked;
+    const { def, applied } = picked ?? {};
+    if (!picked && (args?.instructions !== undefined || args?.extraInstructions !== undefined)) return { refuse: "instructions and extraInstructions go with agent (the name of an agent definition)." };
     let name = typeof args?.name === "string" ? args.name.trim() : "";
-    if (!name && def) {
-      const live = new Set<string>();
-      for (const [n, r] of Object.entries(doc.agents)) if (await isLive(r)) live.add(n);
-      name = freeName(def.name, (n) => live.has(n)) ?? "";
-    }
+    if (!name && def) name = await freeLinkedName(def.name, doc.agents, isLive);
     if (!SUBAGENT_NAME.test(name)) return { refuse: `spawn needs a name: lower-case letters, digits and "-", up to 40 characters.` };
     if (name === "all") return { refuse: `"all" is the list action's word for every subagent: pick another name.` };
     if (WORKFLOW_CHILD_NAME.test(name)) return { refuse: "Names starting wf<number>- belong to workflows' nodes: pick another name." };
@@ -587,18 +570,13 @@ export function createSubagents(deps: SubagentDeps) {
         if (k === name && alive) taken = true;
       }
       if (taken || n >= MAX_CHILDREN) return "";
-      const created = await tx.createConversation({ ownership: { kind: "ownerless" } });
-      const cid = String(created.id);
       // the parent's (or the chosen) model and the parent's folder; never the subagent tool, nor the team tool (Stage
       // 3.3g) (a tool filter: a code mode change resets the extension selection, not this); a definition's
       // instructions after piayn's own line (Stage 3.9l)
-      await configure(tx, created.id, { model: { provider: run.provider, modelId: run.modelId }, thinkingLevel: thinking as any, ...(typeof parent?.cwd === "string" ? { cwd: parent.cwd } : {}), instructions: withDefInstructions(childInstructions(name), applied?.instructions ?? ""), tools: { remove: [tool, ...(deps.removeTools?.() ?? [])] } });
-      Object.assign(await tx.doc(deps.meta, created.id), {
-        // its name is its title (set: no first-message or model-written title replaces it; a rename still may)
-        title: maskAll(name), titleSet: true, createdAt: now, updatedAt: now, projectId: pid,
-        parent: { sessionId: parentId, kind: "subagent", name } satisfies SessionLink,
-        modelSet: true, ownModel: { provider: run.provider, modelId: run.modelId, thinkingLevel: thinking },
-        ...(toolset ? { toolset } : {}),
+      const cid = await createLinkedSession(tx, {
+        meta: deps.meta, parent: { sessionId: parentId, kind: "subagent", name }, projectId: pid, now,
+        model: { provider: run.provider, modelId: run.modelId, thinking }, cwd: typeof parent?.cwd === "string" ? parent.cwd : undefined,
+        instructions: withDefInstructions(childInstructions(name), applied?.instructions ?? ""), removeTools: [tool, ...(deps.removeTools?.() ?? [])], toolset,
       });
       state.agents[name] = { sessionId: cid, reported: [], spawnedAt: now, asked: maskExec(message.trim()).slice(0, 300), askedAt: now, ...(pick.other ? { model: keyOf(run) } : {}), ...(toolset ? { toolset } : {}), ...(def ? { agent: def.name } : {}) };
       // its card in the parent's transcript (display-only: the tool's result tells the model; a person's call: what they wrote)

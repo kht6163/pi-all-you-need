@@ -372,6 +372,25 @@ export function applyDef(def: FoundDef, use: DefUse, o: DefOverrides): DefApplie
   return { ...(model ? { model } : {}), ...(thinking ? { thinking } : {}), toolset, instructions, over };
 }
 
+/**
+ * The definition a call names (Stage 5.5b, review S7: the subagent tool's spawn and the team tool's start had copies):
+ * `args.agent` among project `pid`'s definitions, the call's values over its (applyDef). undefined: the call names none
+ * (no `agent`). A refusal when there is no such definition names the user's ones for `use`.
+ */
+export async function resolveDef(defs: ((projectId: string) => Promise<FoundDef[]>) | undefined, pid: string, args: any, use: DefUse): Promise<{ def: FoundDef; applied: Exclude<DefApplied, { refuse: string }> } | { refuse: string } | undefined> {
+  if (args?.agent === undefined) return undefined;
+  const want = typeof args.agent === "string" ? args.agent.trim() : "";
+  const found = defs ? await defs(pid).catch(() => [] as FoundDef[]) : [];
+  const def = found.find((d) => d.name === want);
+  if (!def) {
+    const who = use === "subagent" ? "subagents" : "team members";
+    const names = found.filter((d) => d.use.includes(use)).map((d) => d.name);
+    return { refuse: `No agent definition named ${want.slice(0, 60) || "(none)"}${names.length ? `: the user's for ${who} are ${names.join(", ")}` : `: the user has none for ${who}`}.` };
+  }
+  const applied = applyDef(def, use, { model: args.model, thinking: args.thinking, toolset: args.toolset, instructions: args.instructions, extraInstructions: args.extraInstructions });
+  return "refuse" in applied ? applied : { def, applied };
+}
+
 /** A started child's instructions: piayn's own line about who it is, then the definition's (or the call's). */
 export const withDefInstructions = (base: string, def: string) => (def.trim() ? `${base}\n\n${def.trim()}` : base);
 

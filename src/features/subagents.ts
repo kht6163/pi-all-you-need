@@ -28,12 +28,13 @@
  * member (kind "team") gets no subagentOf, is in no SubagentsDoc and has no subagents of its own (Agent Teams).
  */
 import { LiveDoc } from "@earendil-works/pi-durable";
-import { context, deleteSession, getSession, onModelChanged, onSessionDeleted, SessionGone, SessionMeta, type Agent } from "../agent.ts";
+import { context, getSession, onModelChanged, onSessionDeleted, SessionMeta, type Agent } from "../agent.ts";
 import { linkKind } from "../links.ts";
 import { runProgress, type RunProgress } from "../live-now.ts";
 import { maskAll } from "../mask.ts";
 import { childQueued, childStatus, SubagentsDoc, type ChildRecord } from "../subagents.ts";
 import { TeamDoc, type TeamMember } from "../teams.ts";
+import { busyTouches, deleteLinked } from "./linked.ts";
 import type { Log } from "./route.ts";
 import type { RefreshStateFn, RegisterStateFn } from "./state.ts";
 
@@ -92,7 +93,7 @@ const ID = /^\d{1,15}$/;
 export function registerSubagentRoutes({ log, agent, registerState, refreshState, closeStreamsOf }: SubagentRouteDeps): { changed: (parentId: string) => void } {
   /** Children a load has seen, by id: their parent's id (activity changes push only those parents). */
   const parents = new Map<string, string>();
-  let busyBefore = new Set<string>();
+  const touches = busyTouches(parents);
   const changed = (parentId: string) => { void refreshState(String(Number(parentId)), "subagents").catch(() => {}); };
   const metaOf = (id: unknown): Promise<any> => agent.harness.snapshot(SessionMeta, Number(id) as any, context).catch(() => undefined);
 
@@ -150,13 +151,7 @@ export function registerSubagentRoutes({ log, agent, registerState, refreshState
   // a child started or stopped working: its parent's cards and list follow
   agent.activity.onChange((e) => {
     if (e.busy.length) startProgress();
-    const busy = new Set(e.busy.filter((id) => parents.has(id)));
-    const touched = new Set<string>();
-    for (const id of busy) if (!busyBefore.has(id)) touched.add(parents.get(id)!);
-    for (const id of busyBefore) if (!busy.has(id) && parents.has(id)) touched.add(parents.get(id)!);
-    for (const id of Object.keys(e.ended ?? {})) if (parents.has(id)) touched.add(parents.get(id)!);
-    busyBefore = busy;
-    for (const p of touched) changed(p);
+    for (const p of touches(e)) changed(p);
   });
 
   // a person changed a session's model (Stage 3.5u, D123): a parent's chips compare its children with its model now, so
@@ -191,10 +186,7 @@ export function registerSubagentRoutes({ log, agent, registerState, refreshState
     const doc: any = await agent.harness.snapshot(SubagentsDoc, Number(cid) as any, context).catch(() => undefined);
     for (const r of Object.values((doc?.agents ?? {}) as Record<string, ChildRecord>)) {
       const child = await getSession(agent, String(r.sessionId));
-      if (!child) continue;
-      try { await deleteSession(child); } catch (e) { if (!(e instanceof SessionGone)) { log(`session ${r.sessionId} (subagent of ${cid}) not deleted: ${maskAll(String((e as any)?.message ?? e)).slice(0, 200)}`); continue; } }
-      closeStreamsOf(String(child.id));
-      log(`session ${child.id} deleted (a subagent of deleted session ${cid})`);
+      if (child) await deleteLinked(child, String(r.sessionId), { log, closeStreamsOf, of: `subagent of ${cid}`, deleted: `a subagent of deleted session ${cid}` });
     }
   }, { after: true });
   return { changed };

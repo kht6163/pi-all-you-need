@@ -26,9 +26,10 @@
  *
  * Nothing here imports src/subagents.ts or src/agent.ts (they import this): what it needs comes in WorkflowDeps.
  */
-import { configure, defineDoc, defineTask, LiveDoc } from "@earendil-works/pi-durable";
+import { defineDoc, defineTask, LiveDoc } from "@earendil-works/pi-durable";
 import { onDocValue } from "./durable-views.ts";
 import { BACKGROUND, signalOf, terminal } from "./durable-wait.ts";
+import { createLinkedSession } from "./linked-session.ts";
 import { chooseLinkedModel, keyOf, type LinkedModelDeps } from "./linked-models.ts";
 import { maskAll, maskExec } from "./mask.ts";
 import { pathsOf } from "./path-flavor.ts";
@@ -626,18 +627,11 @@ export function createWorkflows(deps: WorkflowDeps) {
               continue;
             }
             const model = own(d.models, id);
-            const created = await tx.createConversation({ ownership: { kind: "ownerless" } });
-            const cid = String(created.id);
-            await configure(tx, created.id, {
-              ...(model ? { model: { provider: model.provider, modelId: model.modelId }, thinkingLevel: model.thinking as any } : {}),
-              ...(cwd ? { cwd } : {}), instructions: deps.childInstructions(name), tools: { remove: deps.removeTools() },
-            });
-            Object.assign(await tx.doc(deps.meta, created.id), {
-              title: maskAll(name), titleSet: true, createdAt: now, updatedAt: now, projectId: pid,
-              parent: { sessionId: String(parentId), kind: "subagent", name },
-              ...(model ? { modelSet: true, ownModel: { provider: model.provider, modelId: model.modelId, thinkingLevel: model.thinking } } : {}),
-              ...(nd.toolset === "read-only" ? { toolset: "read-only" } : {}),
-              workflow: { run: rid, node: id, ...(nd.writes?.length ? { writes: [...nd.writes] } : {}), ...(cwd ? { root: cwd } : {}) },
+            const cid = await createLinkedSession(tx, {
+              meta: deps.meta, parent: { sessionId: String(parentId), kind: "subagent", name }, projectId: pid, now,
+              ...(model ? { model } : {}), cwd: cwd || undefined, instructions: deps.childInstructions(name), removeTools: deps.removeTools(),
+              ...(nd.toolset === "read-only" ? { toolset: "read-only" as const } : {}),
+              extraMeta: { workflow: { run: rid, node: id, ...(nd.writes?.length ? { writes: [...nd.writes] } : {}), ...(cwd ? { root: cwd } : {}) } },
             });
             if (n.sessionId) n.attempts = [...(n.attempts ?? []), n.sessionId].slice(-5);
             n.sessionId = cid;

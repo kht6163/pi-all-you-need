@@ -30,7 +30,7 @@ import { realpathSync, statSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { Type } from "./schema.ts";
-import { configure, defineDoc, defineExtension, defineTask, defineTool, LiveDoc } from "@earendil-works/pi-durable";
+import { defineDoc, defineExtension, defineTask, defineTool, LiveDoc } from "@earendil-works/pi-durable";
 import { answerText, BACKGROUND, followHeld, pause, settleSubmission, signalOf, terminal } from "./durable-wait.ts";
 import { onDocValue } from "./durable-views.ts";
 import { registerExtension } from "./features/extensions.ts";
@@ -38,8 +38,9 @@ import { unfence } from "./fence.ts";
 import { chooseLinkedModel, keyOf, type LinkedModelDeps } from "./linked-models.ts";
 import { LINK_NAME, linkKind, registerLinkKind, type SessionLink } from "./links.ts";
 import { maskAll, maskExec } from "./mask.ts";
-import { applyDef, withDefInstructions, type FoundDef } from "./agent-defs.ts";
-import { freeName, modelFailure, MODEL_FAILED, whyUnanswered, type CardAgent, type StallNews } from "./subagents.ts";
+import { resolveDef, withDefInstructions, type FoundDef } from "./agent-defs.ts";
+import { createLinkedSession, freeLinkedName } from "./linked-session.ts";
+import { modelFailure, MODEL_FAILED, whyUnanswered, type CardAgent, type StallNews } from "./subagents.ts";
 import { clock, span, type StallMark } from "./stall.ts";
 import { within } from "./projects.ts";
 import { heldCount } from "./held.ts";
@@ -523,26 +524,12 @@ export function createTeams(deps: TeamDeps) {
       const pid = deps.projectOf(meta);
       if (!pid) return reply("This session belongs to no project: a member could not work.", true);
       // an agent definition (Stage 3.9l, D174, src/agent-defs.ts): its values, the call's over them (what it locks refused)
-      let def: FoundDef | undefined;
-      let applied: Exclude<ReturnType<typeof applyDef>, { refuse: string }> | undefined;
-      if (args?.agent !== undefined) {
-        const want = typeof args.agent === "string" ? args.agent.trim() : "";
-        const defs = deps.defs ? await deps.defs(pid).catch(() => [] as FoundDef[]) : [];
-        def = defs.find((d) => d.name === want);
-        if (!def) {
-          const names = defs.filter((d) => d.use.includes("team")).map((d) => d.name);
-          return reply(`No agent definition named ${want.slice(0, 60) || "(none)"}${names.length ? `: the user's for team members are ${names.join(", ")}` : ": the user has none for team members"}.`, true);
-        }
-        const a = applyDef(def, "team", { model: args.model, thinking: args.thinking, toolset: args.toolset, instructions: args.instructions, extraInstructions: args.extraInstructions });
-        if ("refuse" in a) return reply(a.refuse, true);
-        applied = a;
-      } else if (args?.toolset !== undefined || args?.instructions !== undefined || args?.extraInstructions !== undefined) return reply("toolset, instructions and extraInstructions go with agent (the name of an agent definition).", true);
+      const picked = await resolveDef(deps.defs, pid, args, "team");
+      if (picked && "refuse" in picked) return reply(picked.refuse, true);
+      const { def, applied } = picked ?? {};
+      if (!picked && (args?.toolset !== undefined || args?.instructions !== undefined || args?.extraInstructions !== undefined)) return reply("toolset, instructions and extraInstructions go with agent (the name of an agent definition).", true);
       let name = typeof args?.name === "string" ? args.name.trim() : "";
-      if (!name && def) {
-        const live = new Set<string>();
-        for (const [n, r] of Object.entries(doc.members)) if (await isLive(r)) live.add(n);
-        name = freeName(def.name, (n) => live.has(n) || n === LEAD) ?? "";
-      }
+      if (!name && def) name = await freeLinkedName(def.name, doc.members, isLive, LEAD);
       if (!LINK_NAME.test(name) || name === LEAD) return reply(`start needs a name: lower-case letters, digits and "-", up to 40 characters, not "${LEAD}".`, true);
       const toolset = applied?.toolset === "read-only" ? "read-only" as const : undefined;
       const lead: any = await api.agent(context);
@@ -566,23 +553,14 @@ export function createTeams(deps: TeamDeps) {
         const prev = own(state.members, name) as TeamMember | undefined;
         if (prev && !prev.deletedAt && alive(await tx.doc(deps.meta, Number(prev.sessionId)))) return { why: `${name} is in the team already; send to it.` };
         if ((state.relay?.sent ?? 0) >= MAX_RELAYED) return { why: paused };
-        const created = await tx.createConversation({ ownership: { kind: "ownerless" } });
-        const cid = String(created.id);
         // the lead's (or the chosen) model and the lead's folder (or the cwd chosen); its own instructions after the
         // member's; never the subagent tool (a tool filter)
-        await configure(tx, created.id, {
-          model: { provider: run.provider, modelId: run.modelId }, thinkingLevel: thinking as any,
-          ...(where.cwd !== undefined ? { cwd: where.cwd } : {}),
+        const cid = await createLinkedSession(tx, {
+          meta: deps.meta, parent: { sessionId: callerId, kind: "team", name }, projectId: pid, now,
+          model: { provider: run.provider, modelId: run.modelId, thinking }, cwd: where.cwd,
           // (Stage 3.9l: a definition's instructions instead of the lead's own)
           instructions: def ? withDefInstructions(memberInstructions(name), applied!.instructions) : leadOwn ? `${memberInstructions(name)}\n\n${leadOwn}` : memberInstructions(name),
-          ...(deps.removeTools?.().length ? { tools: { remove: deps.removeTools() } } : {}),
-        });
-        Object.assign(await tx.doc(deps.meta, created.id), {
-          // its name is its title (set: no first-message or model-written title replaces it; a rename still may)
-          title: maskAll(name), titleSet: true, createdAt: now, updatedAt: now, projectId: pid,
-          parent: { sessionId: callerId, kind: "team", name } satisfies SessionLink,
-          modelSet: true, ownModel: { provider: run.provider, modelId: run.modelId, thinkingLevel: thinking },
-          ...(toolset ? { toolset } : {}),
+          removeTools: deps.removeTools?.(), toolset,
         });
         state.members[name] = { sessionId: cid, startedAt: now, asked: maskExec(message.trim()).slice(0, 300), askedAt: now, ...(pick.other ? { model: keyOf(run) } : {}), ...(where.folder ? { folder: where.folder } : {}), ...(def ? { agent: def.name } : {}) };
         state.relay = { sent: (state.relay?.sent ?? 0) + 1, at: now };
