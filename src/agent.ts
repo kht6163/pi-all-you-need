@@ -3,23 +3,22 @@ import { statSync } from "node:fs";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { AgentDoc, configure, ConversationBusy, ConversationIdle, createRegistry, defineDoc, defineExtension, GenerationTask, Harness, hook, InboxDoc, LiveDoc, ProviderDoc, ToolTask, type Extension } from "@earendil-works/pi-durable";
-import { calculateContextTokens, estimateMessageTokens } from "@earendil-works/pi-ai/utils/estimate";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { type ImageProcessor } from "@earendil-works/pi-durable/tools";
 import { createNodePhotonImages } from "@earendil-works/pi-durable/images/node";
 import { ARCHIFY_ID } from "./archify.ts";
-import { ARCHIFY_TOOL, archifyCall, createArchifyTool, type ArchifyToolDeps } from "./archify-tool.ts";
-import { ASK_EXTENSION, ASK_TOOL, askCall, createAskTool, type AskBoard } from "./ask.ts"; // the Ask card (Stage 4.1d, D192)
+import { ARCHIFY_TOOL, createArchifyTool, type ArchifyToolDeps } from "./archify-tool.ts";
+import { ASK_EXTENSION, ASK_TOOL, createAskTool, type AskBoard } from "./ask.ts"; // the Ask card (Stage 4.1d, D192)
 import { BACKGROUND_EXTENSION, createBackgroundTool, type BackgroundToolDeps } from "./background.ts"; // background tasks (Stage 3.9v, D180)
 import { createLspTools, LSP_EXTENSION, type LspToolDeps } from "./lsp/tool.ts";
 import { createSafeBashTool } from "./bash-tool.ts";
-import { compactionPolicyFor, reservingReader, type CompactionSettings } from "./compaction.ts"; // when a model's context compacts (Stage 3.9x, D182)
+import { reservingReader, type CompactionSettings } from "./compaction.ts"; // when a model's context compacts (Stage 3.9x, D182)
 import { DESIGN_EXTENSION } from "./design/limits.ts"; // design mode's switch (Stage 4.0a, D189)
-import { createDesignTool, designCall, DESIGN_TOOL, type DesignToolDeps } from "./design/tool.ts"; // the design tool (Stage 4.0e, D189)
-import { callPath, CODEMODE_TOOL_NAME, codemodeCalls, countNested, createCodemodeRuntime, fixCodemodeResult, forgetNested, lockedTool, MAX_NESTED_CALLS, onlyOffered, resolveCodeMode, SCRIPT_ONLY_TOOLS, type CodeMode, type CodemodeRuntime, type EffectiveCodeMode } from "./codemode.ts";
+import { createDesignTool, DESIGN_TOOL, type DesignToolDeps } from "./design/tool.ts"; // the design tool (Stage 4.0e, D189)
+import { callPath, CODEMODE_TOOL_NAME, countNested, createCodemodeRuntime, fixCodemodeResult, forgetNested, lockedTool, MAX_NESTED_CALLS, onlyOffered, resolveCodeMode, SCRIPT_ONLY_TOOLS, type CodeMode, type CodemodeRuntime, type EffectiveCodeMode } from "./codemode.ts";
 import { transcriptMarkdown } from "./export.ts";
-import { containsKnownSecret, containsKnownSecretDeep, cutTail, DISPLAY_MAX_CHARS, errLine, maskClip, type MaskMemo, maskAll, maskAllClipped, maskDeep, maskExec, maskExecDeep, scanExhausted } from "./mask.ts";
-import { createStubModels, DEFAULT_MODEL_ID, maskingModels, type ModelResult, observingModels, PROVIDER_ID, responseSpeed, SECRET_REFUSED, STUB_PROVIDER, stubThinkingOn, timingModels } from "./models.ts";
+import { containsKnownSecretDeep, cutTail, errLine, maskClip, maskAll, maskAllClipped, maskExec, maskExecDeep, scanExhausted } from "./mask.ts";
+import { createStubModels, DEFAULT_MODEL_ID, maskingModels, type ModelResult, observingModels, PROVIDER_ID, SECRET_REFUSED, STUB_PROVIDER, stubThinkingOn, timingModels } from "./models.ts";
 import { pricingModels, type PriceSource } from "./models.ts"; // estimated prices at request time (Stage 3.4f, src/prices.ts)
 import { CACHE_KEEPER_EXTENSION, createAgentCacheKeeper } from "./cache-keeper.ts"; // prompt cache warming (Stage 3.9w, D181)
 import { InMemoryCredentialStore, type CredentialStore } from "@earendil-works/pi-ai";
@@ -30,9 +29,9 @@ import type { PathFlavor } from "./path-flavor.ts";
 import { within } from "./projects.ts";
 import { CONTEXT_FILES_EXTENSION, createContextFiles } from "./context-files.ts";
 import { extensionDefaults, type ExtensionSettings } from "./features/extensions.ts";
-import { createRememberTool, MEMORY_EXTENSION, memoryCall, memorySection, REMEMBER_TOOL, type MemoryStore } from "./memory.ts";
+import { createRememberTool, MEMORY_EXTENSION, memorySection, REMEMBER_TOOL, type MemoryStore } from "./memory.ts";
 import { sectionTable } from "./features/sections.ts";
-import type { EntryViewContext, Stamp } from "./features/entry-views.ts";
+import type { EntryViewContext } from "./features/entry-views.ts";
 import { toolGuardTable } from "./features/tool-guards.ts"; // beforeTool's guard table (Stage 3.4u)
 import type { CommandSources, Expanded } from "./prompts.ts";
 import { cleanTitle, titleRequest, TITLE_MAX_TOKENS, TITLE_TIMEOUT_MS, wantsTitle } from "./titles.ts";
@@ -40,22 +39,22 @@ import { SessionActivity, type RowStatus } from "./activity.ts";
 import { viewOnce } from "./durable-views.ts"; // a view read once (pi-durable 1.5: no viewState, Stage 4.7j)
 import { createDurableWake } from "./durable-wake.ts"; // sleeping tasks woken by piayn's timer (Stage 5.4h, D284)
 import { blockedInPlanMode, blockedReadOnly, PLANNING, planField, READ_ONLY, registerReadOnlyCheck, type PlanState } from "./plan.ts";
-import { allDone, createProgressTool, messageText, parseChecklist, PROGRESS_EXTENSION, PROGRESS_SCAN, PROGRESS_TOOL, progressCall, ProgressDoc, progressRow, progressState, shownList, type ProgressRow, type ProgressState, type StepList } from "./progress.ts"; // plan progress (Stage 5.2d, D274; its tool 5.2e, D275)
-import { createMcpTools, GATE_UNREADABLE, gateOf, gatePending, MCP_PROJECT, mcpCardOf, mcpExtensionName, mcpOrigin, noteMcpOrigin, openMcpGate, type McpCard, type McpGate, type McpTools, type McpToolSource } from "./mcp/tools.ts"; // MCP servers' tools (Stage 3.7f; the unattended gate, 3.7g)
-import { checkTail, CHECK_TIMEOUT_MS, COUNTED, CUT_OFF_TAIL, GOAL_ENTRY_KIND, GOAL_CHECK_NOTES, goalCheckNote, goalContinue, goalEndField, goalEntryText, goalField, GoalRefused, goalSection, MAX_CHECKS, type GoalCheck, type GoalEnd, type GoalEvent, type GoalState, type GoalView } from "./goals.ts";
+import { allDone, createProgressTool, messageText, parseChecklist, PROGRESS_EXTENSION, PROGRESS_SCAN, ProgressDoc, progressRow, progressState, shownList, type ProgressRow, type ProgressState, type StepList } from "./progress.ts"; // plan progress (Stage 5.2d, D274; its tool 5.2e, D275)
+import { createMcpTools, GATE_UNREADABLE, gateOf, gatePending, MCP_PROJECT, mcpExtensionName, mcpOrigin, noteMcpOrigin, openMcpGate, type McpGate, type McpTools, type McpToolSource } from "./mcp/tools.ts"; // MCP servers' tools (Stage 3.7f; the unattended gate, 3.7g)
+import { checkTail, CHECK_TIMEOUT_MS, COUNTED, CUT_OFF_TAIL, GOAL_ENTRY_KIND, goalContinue, goalEndField, goalEntryText, goalField, GoalRefused, goalSection, MAX_CHECKS, type GoalCheck, type GoalEnd, type GoalEvent, type GoalState, type GoalView } from "./goals.ts";
 import { createScheduleTask, MAX_SCHEDULES, SCHEDULE_ENTRY_KIND, SCHEDULE_GUIDE, ScheduleDoc, ScheduleRefused, scheduledContent, scheduleKind, schedulesField, ScheduleLate, type ScheduleItem, type ScheduleRequest, type ScheduleView, type SendOutcome } from "./schedules.ts";
 import { nextRepeat } from "./when.ts"; // a resumed repeat's next run (Stage 5.0l)
 import { editTime, handOff, noSuchSchedule, ownItem, ScheduleStale, type ScheduleEdit } from "./schedules.ts"; // edit, pause (Stage 5.0l)
 import { createPip, isPipRelay, PIP_EXTENSION, PIP_RELAY_NOTE, VIA_PREFIX, type Pip, type PipDeps } from "./pip.ts";
 import { defsSection } from "./agent-defs.ts";
-import { blockedWrite, workflowCall } from "./workflows.ts";
+import { blockedWrite } from "./workflows.ts";
 import { createSubagents, SUBAGENT_MESSAGE_KIND, SUBAGENT_TOOL, SubagentsDoc, SUBAGENTS_EXTENSION, type ChildRecord, type StallNews } from "./subagents.ts";
 import { hiddenLink, linkInstructions, linkKind, withoutLinkInstructions, type SessionLink } from "./links.ts";
-import { isLimitResend, type LimitGate } from "./limit-gate.ts"; // waiting out provider limits (Stage 3.9u, D179; 3.9y: no note for a waited request handed to the retry)
+import type { LimitGate } from "./limit-gate.ts"; // waiting out provider limits (Stage 3.9u, D179; 3.9y: no note for a waited request handed to the retry)
 import { linkedModelsSection, type LinkedModelDeps } from "./linked-models.ts"; // the models of linked sessions (Stage 3.4s)
 import { createTeams, TEAM_TOOL, TeamDoc, TEAMS_EXTENSION, type TeamMember } from "./teams.ts";
 import { SHELL_ENTRY_KIND, shellMessage, type ShellData } from "./shell.ts";
-import { createPrComment, PR_COMMENT_EXTENSION, PR_COMMENT_TOOL, prCommentCall } from "./pr-comment.ts"; // PR comment (Stage 3.5b)
+import { createPrComment, PR_COMMENT_EXTENSION, PR_COMMENT_TOOL } from "./pr-comment.ts"; // PR comment (Stage 3.5b)
 import { createPrWatch, PR_WATCH_EXTENSION, PR_WATCH_TOOL, type PrWatchTiming, type SendResult } from "./pr-watch.ts";
 import { createQueueMove, type Interrupter, type MoveMode, type MoveResult } from "./queue-move.ts";
 import { createQueueHold } from "./queue-hold.ts";
@@ -65,12 +64,12 @@ import { ModelImages } from "./model-images.ts"; // attached images made ready a
 import { SESSION_TAGS_EXTENSION, tagsField } from "./session-tags.ts"; // session tags (Stage 3.8h, D151)
 import type { Gh } from "./github.ts";
 import type { GhWrite } from "./github-write.ts";
-import { ATTACH_ENTRY_KIND, imageLimitsOf, MAX_ATTACHMENTS, sniffImage, UPLOAD_MAX_BYTES, type AttachmentRef, type ImageContent, type ImageMime, type ModelImageInput } from "./upload.ts";
+import { ATTACH_ENTRY_KIND, imageLimitsOf, MAX_ATTACHMENTS, type AttachmentRef, type ImageContent, type ModelImageInput } from "./upload.ts";
 import { Refusal } from "./refusal.ts";
 import { NUM_ID } from "./ids.ts";
-import { entryViews, stamp, textOf, uploadOwner, userItem } from "./transcript.ts"; // the transcript's view (Stage 5.7s2, review R8 S9)
-import { BRANCH_ENTRY_KIND, REVERT_ENTRY_KIND, WORKTREE_ENTRY_KIND } from "./transcript.ts"; // the features' entry kinds (Stage 5.7s3)
-export { BRANCH_ENTRY_KIND, entryViewKinds, noteCodes, REVERT_ENTRY_KIND, uploadOwner, WORKTREE_ENTRY_KIND } from "./transcript.ts";
+import { BRANCH_ENTRY_KIND, CONTINUABLE, HISTORY_PAGE, HISTORY_SCAN, isForkable, isUserEntry, REVERT_ENTRY_KIND, runFailureWhy, summarize, textOf, uploadOwner, userItem, WORKTREE_ENTRY_KIND, type McpCardLookup } from "./transcript.ts"; // the transcript's view (Stage 5.7s2-5.7s4, review R8 S9)
+export { activeEntries, BRANCH_ENTRY_KIND, clipItems, compactionSummary, CONTINUABLE, entryViewKinds, HISTORY_LIMIT, historyItems, MAX_CALL_OUTPUT, MAX_EDIT_DIFF, MAX_FULL_OUTPUT, MAX_HISTORY_LIMIT, MAX_ITEMS, MAX_RETRY_ERROR, MAX_SUMMARY_SHOWN, MAX_TOOL_IMAGES, MAX_TOOL_OUTPUT, noteCodes, REVERT_ENTRY_KIND, RUN_FAILURE_DETAIL, RUN_FAILURE_TEXT, runFailureItem, runFailureWhy, runSpeed, summarize, TOOL_IMAGE_MAX_BYTES, toolResultImage, toolResultText, uploadOwner, usageSummary, windowItems, WORKTREE_ENTRY_KIND } from "./transcript.ts";
+export type { McpCardLookup, SummarizeOptions } from "./transcript.ts";
 
 export const context = BACKGROUND_CONTEXT;
 
@@ -2828,9 +2827,6 @@ export async function shellEntryOutput(conv: any, entryId: number): Promise<{ en
 export class ForkRefused extends Refusal {
   constructor(message: string, code: string, status: number) { super(code, status, message); }
 }
-/** An answer a fork may end with: one that called no tools (a fork ending in a call would wait for its results). */
-const isForkable = (message: any): boolean =>
-  message?.role === "assistant" && message.stopReason !== "toolUse" && !(message.content ?? []).some((p: any) => p?.type === "toolCall");
 /**
  * The entry a fork of `conv` ends with: one of its visible entries (its own, or one it inherited as a fork; entries()
  * is fork-aware, so another session's entry is never found), an assistant answer that called no tools. ForkRefused
@@ -2931,7 +2927,6 @@ export async function resendFork(agent: Agent, src: any, requestId: string): Pro
 /** `command`: the message was a typed template / skill (Stage 2.5e): what was typed; `text` is then its expansion. */
 export type ResendCommand = { kind: "template" | "skill"; name: string; typed: string };
 export type ResendPoint = { entryId: number; at?: number; text: string; attachments: { name: string; display: string }[]; owner?: string; command?: ResendCommand };
-const isUserEntry = (e: any) => e?.kind === "pi.user" || e?.kind === ATTACH_ENTRY_KIND;
 /** What a resend sends again: a user message, or a parent agent's message in a subagent (Stage 4.7n: its card; the fork is the person's). */
 const isResendable = (e: any) => isUserEntry(e) || e?.kind === SUBAGENT_MESSAGE_KIND;
 /**
@@ -3068,54 +3063,6 @@ export function reportLine(r: any): string {
   return maskAll(`${r?.kind ? `${r.kind}:` : ""}${about}${why}${msg ? `${about || why ? ": " : r?.kind ? " " : ""}${msg}` : ""}`);
 }
 
-/**
- * Why a run ended without an answer (Stage 4.7l, D224; pi-durable 1.5 pi.live.runFailure; after pi-pocket (MIT) #248
- * 223a03d8 / e55e001d / b704f214, whose failure line piayn gets from pi-durable's own record: kept with pi.live, so a
- * restart keeps it, and removed by the commit that starts the next run). The reasons a Continue resumes
- * (continueSession): every failure but a Stop (`aborted`: the transcript says "Stopped."), a reset (its note) and
- * `nothing_to_answer` (a continue after an answer: nothing is owed).
- */
-export const CONTINUABLE: ReadonlySet<string> = new Set(["model_error", "no_model", "faulted", "orphaned", "interrupted", "restart_limit", "turn_limit"]);
-/** The English line of each reason the transcript shows (the UI says it in its language: runfail.<reason>). */
-export const RUN_FAILURE_TEXT: Readonly<Record<string, string>> = {
-  model_error: "The run ended: the model returned an error.",
-  no_model: "The run ended: its model is not available.",
-  faulted: "The run ended: an internal error stopped it.",
-  orphaned: "The run ended: its task could not run on this server.",
-  interrupted: "The run ended: the server stopped while the model was answering, too often.",
-  restart_limit: "The run ended: restarts cut it off too many times.",
-  turn_limit: "The run stopped at its turn limit.",
-  nothing_to_answer: "Nothing to continue: the last message already has its answer.",
-};
-/** How much of a failure's detail the transcript line carries (after masking). */
-export const RUN_FAILURE_DETAIL = 300;
-/**
- * The transcript's line for an idle conversation whose last run ended without an answer (`live`: its pi.live), NOT
- * masked (summarize masks it): {type "run-failure", reason, detail?, continuable?, text}; undefined while a run goes,
- * after a Stop or a reset, or when the last run answered. A model error's detail is left out (the answer's own note
- * says it), unless that note is hidden (a request the limit gate handed back, isLimitResend).
- */
-export function runFailureItem(live: any): Record<string, unknown> | undefined {
-  const rf = live?.runFailure;
-  if (live?.run !== undefined || !rf || typeof rf.reason !== "string" || !(rf.reason in RUN_FAILURE_TEXT)) return undefined;
-  const reason: string = rf.reason;
-  const raw = typeof rf.detail === "string" ? rf.detail.slice(0, 4000) : "";
-  const detail = reason === "model_error" && !isLimitResend({ stopReason: "error", errorMessage: raw }) ? "" : raw;
-  return { type: "run-failure", reason, ...(detail ? { detail } : {}), ...(CONTINUABLE.has(reason) ? { continuable: true } : {}), text: RUN_FAILURE_TEXT[reason] };
-}
-/**
- * The session list's line for a failed run (agent.activity's `failed`, src/features/priority.ts), from pi.live's
- * runFailure: undefined for none, a Stop, a reset, nothing to answer, and a handed-back limit request (as the transcript
- * hides its note). Not masked, not cut: the caller does both.
- */
-export function runFailureWhy(live: any): string | undefined {
-  const rf = live?.runFailure;
-  if (live?.run !== undefined || !rf || !CONTINUABLE.has(rf.reason)) return undefined;
-  const detail = typeof rf.detail === "string" ? rf.detail.slice(0, 4000) : "";
-  if (rf.reason === "model_error") return isLimitResend({ stopReason: "error", errorMessage: detail }) ? undefined : detail || "the model failed";
-  const line = RUN_FAILURE_TEXT[rf.reason]!.replace(/^The run (?:ended|stopped)(?:: | )/, "").replace(/\.$/, "");
-  return detail ? `${line}: ${detail}` : line;
-}
 
 /** Continue refused (POST /continue): {error, code} with `status` over HTTP. */
 export class ContinueRefused extends Refusal {
@@ -3480,8 +3427,6 @@ export function queuedEdit(content: unknown, entry: any, convId: string): Edited
   return { text, attachments: atts.map((a) => ({ name: a.name, display: a.display || a.name, size: a.size, mime: a.mime, image: a.image === true })) };
 }
 
-/** The goal hook's next message (goalYield): one text part, never a typed message's plain string. */
-const isGoalContinue = (content: any) => Array.isArray(content) && content.length === 1 && content[0]?.type === "text" && typeof content[0].text === "string";
 /**
  * The session's first message and its first finished answer (Stage 2.5r, the model-written title): the text as the
  * transcript shows it (a typed template / skill: its expansion; attachments: only the typed text), the answer's text,
@@ -3505,41 +3450,6 @@ export async function firstExchange(conv: any, pending?: { taskId: string; answe
   return undefined;
 }
 
-export type SummarizeOptions = {
-  contextWindow?: (provider: string, modelId: string) => number | undefined;
-  /** The compaction settings now (Agent.compaction, Stage 3.9x); absent: pi-durable's defaults. */
-  compaction?: () => CompactionSettings;
-  /** The generation tasks the user stopped (stoppedTasks); without it no cut-off answer reads as "Stopped.". */
-  stopped?: ReadonlySet<number>;
-  /** When the running run's task started (runStartedAt): the elapsed timer's origin. Without it the UI counts from
-   * when it first saw the run. */
-  runStartedAt?: number;
-  /** The server clock (tests pin it); Date.now by default. */
-  now?: () => number;
-  /** The whole transcript (GET /export, src/export.ts): no per-item cuts and no 400-item window. Still masked. */
-  full?: boolean;
-  /** Tasks with an answer (pi.assistant) newer than every entry given (historyItems: a page's later entries): a cut-off
-   * answer by one of them was "resumed", as in the state, which sees both. */
-  laterTasks?: ReadonlySet<unknown>;
-  /**
-   * (Stage 3.7m) An MCP call's card from the start (item.mcp: running, blocked by a guard, interrupted), before its
-   * result's details carry it: the session's project's MCP tool index (mcpCardFor). Without it a call's card has item.mcp
-   * only from its result.
-   */
-  mcpCard?: McpCardLookup;
-  /** (Stage 4.7k, D223) The session stream's masking memo (mask.ts createMaskMemo): a tick masks only what is new. */
-  maskMemo?: MaskMemo;
-  /**
-   * (Stage 4.7m, D225) This conversation's booked cost and the part of it the provider billed (the spend ledger's
-   * costOf, micro-dollars): the meter's usage.billed. Absent (or undefined: the ledger off, not counted yet): an estimate.
-   */
-  billed?: () => { costMicro: number; billedMicro: number } | undefined;
-  /** (Stage 4.5c) Given every item of the view, masked and clipped, before the 400-item window (the hub checks a tab's
-   * cursor against them: src/state-cursor.ts stateDelta). */
-  unwindowed?: (items: any[]) => void;
-};
-/** The card of an exposed MCP tool name in one session's project (src/mcp/tools.ts McpTools.cardOf), or undefined. */
-export type McpCardLookup = (tool: string) => { mcp: McpCard } | undefined;
 /**
  * (Stage 3.7m, design §12.10) SummarizeOptions.mcpCard for a session: its project's MCP tool index (agent.mcp.cardOf);
  * undefined without MCP or a project. Every caller of summarize / historyItems for a session passes it (the hub, /history,
@@ -3561,508 +3471,4 @@ export async function runStartedAt(agent: Pick<Agent, "harness">, value: any): P
   if (id === undefined) return undefined;
   const rec: any = await agent.harness.getTask(id, context).catch(() => undefined);
   return typeof rec?.startedAt === "number" && Number.isFinite(rec.startedAt) ? rec.startedAt : undefined;
-}
-/** pi-durable wraps a summary in this text before it stores the compaction entry (harness/compaction.js placeSummary). */
-const SUMMARY_PREFIX = "The conversation history before this point was compacted into the following summary:\n\n<summary>\n";
-const SUMMARY_SUFFIX = "\n</summary>";
-/** The summary a compaction entry carries, without pi-durable's wrapping (left as is when it is not wrapped). */
-export function compactionSummary(entry: any): string {
-  const text = textOf(entry?.model?.[0]?.content);
-  return text.startsWith(SUMMARY_PREFIX) && text.endsWith(SUMMARY_SUFFIX) ? text.slice(SUMMARY_PREFIX.length, -SUMMARY_SUFFIX.length) : text;
-}
-/** Longest compaction summary in state (items are resent on every change): the tool output's cap. */
-export const MAX_SUMMARY_SHOWN = 8000;
-/** Longest retry error in state. */
-export const MAX_RETRY_ERROR = 200;
-
-const n0 = (x: unknown) => (typeof x === "number" && Number.isFinite(x) && x > 0 ? x : 0);
-const estimate = (m: any) => { try { return m && typeof m.role === "string" ? estimateMessageTokens(m) : 0; } catch { return 0; } };
-/**
- * The active transcript of a view's entries (Stage 4.7j), as pi-durable 1.4's view held it: the newest head marker (a
- * compaction's summary, a reset) first, then the entries from its head on (a compaction's kept entries, older ids, and
- * everything after it), older markers left out; without a marker, the entries as they are. pi-durable 1.5's view is a
- * window over the whole transcript in id order with the markers where they were written (src/durable-views.ts).
- */
-export function activeEntries(entries: unknown): any[] {
-  const all: any[] = Array.isArray(entries) ? entries : [];
-  const hm = all.findLastIndex((e) => e?.head !== undefined);
-  if (hm < 0) return all;
-  const marker = all[hm], from = marker.head === "self" ? Number(marker.id) : Number(marker.head);
-  return [marker, ...all.filter((e, i) => i !== hm && e?.head === undefined && Number(e?.id) >= from)];
-}
-/**
- * Numbers for the top-bar meter (state is resent on every change: numbers only, never texts). Totals are the session's
- * pi.usage ledger, both buckets (models: every assistant response and compaction summary; tools: nested usage reported
- * by tools, none today); per-model keys are not sent. Context fullness is pi-durable's own measure (compaction.js
- * estimateContext): the newest stored assistant response with usage appended AFTER the head marker, plus estimates of
- * every message after it. After a compaction the context is [head marker (new, high id), the kept entries (older,
- * lower ids, often including the last pre-compaction responses, whose usage measured the full old context), newer
- * entries]: like estimateContext, responses with id <= the marker's id are never the measure (only estimated), so the
- * meter drops right after a compaction instead of waiting for the next response. A live (still streaming)
- * answer has no usage yet and is ignored; error / aborted responses report 0 tokens and are skipped, i.e. estimated.
- * The estimate covers only the current tool round (each round ends in a measured assistant entry), so this stays cheap
- * on the 80 ms ticks.
- */
-/** usageSummary's `billed` (Stage 4.7m): "all" when every booked micro-dollar was billed, "part" when some was. */
-function billedMark(billed: SummarizeOptions["billed"]): { billed?: "all" | "part" } {
-  let c: { costMicro: number; billedMicro: number } | undefined;
-  try { c = billed?.(); } catch { c = undefined; }
-  if (!c || !(c.billedMicro > 0)) return {};
-  return { billed: c.billedMicro >= c.costMicro ? "all" : "part" };
-}
-export function usageSummary(value: any, opts: SummarizeOptions = {}) {
-  const doc = value?.docs?.["pi.usage"];
-  const t = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 };
-  let unpriced = 0; // tokens of models with no cost at all (Stage 3.4f): not in the estimate
-  for (const u of [...Object.values(doc?.models ?? {}), ...Object.values(doc?.tools ?? {})] as any[]) {
-    t.input += n0(u?.input); t.output += n0(u?.output); t.cacheRead += n0(u?.cacheRead); t.cacheWrite += n0(u?.cacheWrite);
-    t.cost += n0(u?.cost?.total);
-    if (!(n0(u?.cost?.total) > 0)) unpriced += n0(u?.input) + n0(u?.output) + n0(u?.cacheRead) + n0(u?.cacheWrite);
-  }
-  const entries = activeEntries(value?.entries);
-  // the head marker is entries[0] (activeEntries puts it in front); without one every response may measure
-  const head = entries[0]?.head !== undefined ? Number(entries[0].id) : undefined;
-  let context = 0, k = entries.length - 1;
-  for (; k >= 0; k--) {
-    if (entries[k]?.kind !== "pi.assistant") continue;
-    if (head !== undefined && !(Number(entries[k].id) > head)) continue; // kept from before the compaction
-    const m = entries[k].model?.[0];
-    let c = 0;
-    try { c = m?.usage ? n0(calculateContextTokens(m.usage)) : 0; } catch { c = 0; }
-    if (c > 0) { context = c; break; }
-  }
-  // k = -1 when no response was measured yet: everything is estimated
-  for (let j = k + 1; j < entries.length; j++) for (const msg of entries[j]?.model ?? []) context += n0(estimate(msg));
-  const ref = value?.docs?.["pi.agent"]?.model;
-  const win = ref && opts.contextWindow ? Math.floor(n0(opts.contextWindow(ref.provider, ref.modelId))) : 0;
-  // pi-durable's thresholds (generation.js): blocking compaction above window - reserveTokens, background compaction
-  // from backgroundTokens below that; the policy of this model (Stage 3.9x: openAgent's settings.compaction, the same
-  // reader, with its modelOverrides entry)
-  const P = compactionPolicyFor(opts.compaction?.(), ref);
-  const compactAt = P.enabled && win > P.reserveTokens ? win - P.reserveTokens : 0;
-  const compactBackgroundAt = compactAt && P.backgroundTokens > 0 && compactAt > P.backgroundTokens ? compactAt - P.backgroundTokens : 0;
-  return {
-    input: t.input, output: t.output, cacheRead: t.cacheRead, cacheWrite: t.cacheWrite, cost: Math.round(t.cost * 1e6) / 1e6,
-    context: Math.round(context), contextWindow: win, compactAt, compactBackgroundAt,
-    // only beside an estimate (some cost known): the meter then says how many tokens it leaves out
-    ...(t.cost > 0 && unpriced > 0 ? { unpriced } : {}),
-    // (Stage 4.7m) "all": the provider billed the whole booked cost (the meter shows "billed", no "≈"); "part": some of it
-    ...(t.cost > 0 ? billedMark(opts.billed) : {}),
-  };
-}
-
-/**
- * summarize's items, NOT masked and not clipped (raw tool outputs and texts): summarize masks them; historyItems also
- * counts them per entry without masking (masking every full tool output of each scanned page was its cost). Never sent
- * as they are.
- */
-function viewItems(value: any, opts: SummarizeOptions): any[] {
-  const items: any[] = [];
-  const tools = new Map<string, any>();
-  const live = value.docs?.["pi.live"] ?? {};
-  // A cut-off answer (stopReason "aborted") looks the same in every case; the task that wrote it and what follows tell
-  // them apart. A fault/orphan: pi-durable's scheduler writes the entry without a task scope (no byTaskId, live.js
-  // settleSchedulerOutcome) -> cut_off. Restart/crash: the resumed generation converts the partial at the start of its
-  // request phase and sends the request again, so the run is still that task or a later answer by it exists ->
-  // resumed. Stop: only on a positive record (opts.stopped, stopSession wrote the run's task before aborting) ->
-  // aborted. Anything else (a resumed generation that ended without answering: no model, a fault before its first
-  // partial; or a Stop from before the record existed) -> cut_off: never "Stopped." without a Stop. Only pi.assistant
-  // entries count as "later": a Stop in a tool round adds aborted tool results by the same task.
-  const lastAnswer = new Map<unknown, number>();
-  (value.entries ?? []).forEach((e: any, i: number) => { if (e?.kind === "pi.assistant" && e.byTaskId !== undefined) lastAnswer.set(e.byTaskId, i); });
-  const cutOff = (entry: any, i: number) => {
-    const by = entry.byTaskId;
-    if (by === undefined) return "cut_off";
-    if (live.run?.taskId === by || (lastAnswer.get(by) ?? -1) > i || opts.laterTasks?.has(by)) return "resumed";
-    return opts.stopped?.has(Number(by)) ? "aborted" : "cut_off";
-  };
-  const assistant = (message: any, isLive: boolean, why?: string, src: Stamp = stamp(undefined, message)) => {
-    // forkable: the last text of a stored answer that called no tools (POST /fork refuses the others, forkPoint)
-    const parts = message.content ?? [];
-    const lastText = parts.findLastIndex((p: any) => p.type === "text" && p.text);
-    const last = !isLive && src.entryId !== undefined && isForkable(message) ? lastText : -1;
-    // speed (Stage 2.5o): the stored answer's TTFT and tokens/s (models.ts responseSpeed), on its last text (numbers only)
-    const speed = !isLive && src.entryId !== undefined ? responseSpeed(message) : undefined;
-    parts.forEach((part: any, j: number) => {
-      if (part.type === "text" && part.text) items.push({ type: "assistant", text: part.text, live: isLive, ...src, ...(j === last ? { forkable: true } : {}), ...(j === lastText && speed ? { speed } : {}) });
-      if (part.type === "thinking" && part.thinking) items.push({ type: "thinking", text: part.thinking, live: isLive, ...src });
-      if (part.type === "toolCall") {
-        const tool = { type: "tool", id: part.id, name: part.name, args: part.arguments, status: "pending", output: "", ...src };
-        // (Stage 3.7m) an MCP call's badge from its start: the project's index (the result's details.mcp, below, the same)
-        if (opts.mcpCard && typeof part.name === "string" && part.name.startsWith("mcp__")) Object.assign(tool, opts.mcpCard(part.name) ?? {});
-        tools.set(part.id, tool);
-        items.push(tool);
-      }
-    });
-    // retryable: a stored answer's error / cut-off note offers Retry (POST /resend with the answer's entryId)
-    const retry = src.entryId !== undefined ? { retryable: true } : {};
-    if (message.stopReason === "error" && message.errorMessage && !isLimitResend(message)) items.push({ type: "note", code: "model_error", params: { message: message.errorMessage }, text: `Model error: ${message.errorMessage}`, ...src, ...retry });
-    if (message.stopReason !== "aborted") return;
-    if (why === "resumed") items.push({ type: "note", code: "resumed", text: "Answer was cut off by a server restart; it was requested again.", ...src });
-    else if (why === "aborted") items.push({ type: "note", code: "aborted", text: "Stopped.", ...src });
-    else items.push({ type: "note", code: "cut_off", text: "Answer was cut off; it was not retried.", ...src, ...retry });
-  };
-  // each entry goes to its kind's converter (entryViews; registered beside each feature's code); other kinds show nothing
-  (value.entries ?? []).forEach((entry: any, i: number) => {
-    const message = entry.model?.[0];
-    const view = entryViews.get(entry.kind);
-    if (view) view(entry, { items, tools, message, src: stamp(entry, message), index: i, assistant, cutOff });
-  });
-  if (live.generation?.message) assistant(live.generation.message, true);
-  for (const running of live.tools ?? []) {
-    const tool = tools.get(running.callId);
-    if (tool && running.status !== "done") Object.assign(tool, { status: running.status, output: String(running.output ?? "") });
-  }
-  // A script's card lists its tool calls (codemode.ts codemodeCalls): live slots until its result exists, then the
-  // result's details.calls. Targets only, never full arguments (state is resent on every tick).
-  for (const tool of tools.values()) {
-    if (tool.name !== CODEMODE_TOOL_NAME) continue;
-    const done = "__details" in tool;
-    const r = codemodeCalls(String(tool.id), live, tool.__details, done);
-    delete tool.__details;
-    tool.calls = r.calls;
-    if (r.callsDropped) tool.callsDropped = r.callsDropped;
-  }
-  // Queued inputs last (the UI relies on this to place its "working" row before them), each with its submission id (a
-  // stable item key, and what DELETE /queue/<id> takes) and mode ("steer" / "followUp"; "write" for a queued compaction
-  // summary or reset, which cannot be withdrawn). textOf keeps only text parts: no attachment data ever enters state.
-  for (const queued of value.docs?.["pi.inbox"]?.items ?? []) {
-    // (an input item's entry is {kind, data} without model: its content is queued.content; a queued write has model)
-    const c = queued.entry?.model?.[0]?.content ?? queued.content;
-    if (c) items.push({ ...userItem(c, queued.entry), queued: true, id: String(queued.id), mode: queued.mode });
-  }
-  return items;
-}
-// The core kinds' entry views (pi-durable's own entries and an attachment message; src/features/entry-views.ts).
-// A goal check's message to the agent (goals.ts goalContinue) reads as a check note, its output folded under it. Only
-// the hook's own message (content parts: goalYield); typed text is a plain string, so text that reads like one (a pasted
-// check message) stays the user's message.
-entryViews.register("pi.user", {
-  notes: GOAL_CHECK_NOTES,
-  view: (entry, { items, message, src }) => {
-    const check = isGoalContinue(message?.content) ? goalCheckNote(message.content[0].text) : undefined;
-    if (check) items.push({ type: "note", ...check, ...src });
-    else items.push({ ...userItem(message?.content, entry), ...src });
-  },
-});
-entryViews.register(ATTACH_ENTRY_KIND, { view: (entry, { items, message, src }) => { items.push({ ...userItem(message?.content, entry), ...src }); } });
-// an answer: its text, thinking and tool cards, then its error or cut-off note (viewItems's assistant; the live answer too)
-entryViews.register("pi.assistant", {
-  notes: ["model_error", "resumed", "aborted", "cut_off"],
-  view: (entry, { message, src, index, assistant, cutOff }) => {
-    if (message) assistant(message, false, message.stopReason === "aborted" ? cutOff(entry, index) : undefined, src);
-  },
-});
-entryViews.register("pi.tool-result", {
-  view: (entry, { message, tools }) => {
-    if (!message) return;
-    const tool = tools.get(message.toolCallId);
-    const output = textOf(message.content);
-    // Status from the structured diagnostics pi-durable stores with the entry (code "interrupted"/"abandoned" after a
-    // restart, "aborted" on stop); the text match is only a fallback for entries without data.
-    const codes: string[] = (entry.data?.diagnostics ?? []).map((d: any) => d?.code);
-    const status = !message.isError ? "done"
-      : codes.includes("interrupted") || codes.includes("abandoned") ? "interrupted"
-      : codes.includes("aborted") ? "aborted"
-      : entry.data?.diagnostics === undefined && /was interrupted/i.test(output) ? "interrupted"
-      : "error";
-    // resultEntryId: the entry holding the whole result (GET /entry/<id>: the full output of a clipped card)
-    const rid = Number(entry.id);
-    // diff: an edit's real diff (Stage 2.4b), as pi-durable's edit tool writes it to details.diff (`+12 text` added at
-    // new line 12, `-12 text` removed from old line 12, ` 12 text` unchanged, a `...` line for left-out lines; the
-    // client's PiaynLib.parseEditDiff reads it). Only a successful edit has one; never details.patch (the same again).
-    const diff = tool?.name === "edit" && !message.isError && typeof message.details?.diff === "string" && message.details.diff !== "" ? { diff: message.details.diff } : {};
-    // images (Stage 2.5m): how many image parts the result holds (a read of a png); only the count goes into the state,
-    // the bytes come from GET /image/<resultEntryId>/<n> (toolResultImage). Only with a result entry id to load them by.
-    const imgs = Array.isArray(message.content) ? Math.min(MAX_TOOL_IMAGES, message.content.filter((p: any) => p?.type === "image").length) : 0;
-    const ids = entry.id !== undefined && Number.isFinite(rid) ? { resultEntryId: rid, ...(imgs ? { images: imgs } : {}) } : {};
-    // memory (Stage 3.2f): what a remember call proposed ({id, kind, text?}, memory.ts memoryCall): its card offers the
-    // owner's decision under the call and says what became of it (public/app.d/memory.js)
-    const mem = tool?.name === REMEMBER_TOOL && !message.isError ? memoryCall(message.details) : undefined;
-    // PR comment (Stage 3.5b): the proposal a pr_comment call made ({id, nonce}; its card: public/app.d/pr-comment.js)
-    const prc = tool?.name === PR_COMMENT_TOOL && !message.isError ? prCommentCall(message.details) : undefined;
-    // mcp (Stage 3.7i): an MCP call's server, transport, scope and tool name from its details (src/mcp/tools.ts mcpCardOf;
-    // the card's badge, public/app.d/mcp.js)
-    // archify (Stage 3.8q): a finalize call's outcome ({status, type, artifact?, gates, diagnostics}; its card's preview:
-    // public/app.d/archify.js)
-    const arc = tool?.name === ARCHIFY_TOOL ? archifyCall(message.details) : undefined;
-    // design (Stage 4.0e): a save's or check's outcome ({action, design, name, version, added?, check?}; its card:
-    // public/app.d/design-tool.js)
-    const dsg = tool?.name === DESIGN_TOOL && !message.isError ? designCall(message.details) : undefined;
-    // ask (Stage 4.1d): the answers a call got, or that it was declined ({answers} | {declined}; its card: public/app.d/ask.js)
-    const ask = tool?.name === ASK_TOOL && !message.isError ? askCall(message.details) : undefined;
-    // progress (Stage 5.2e): the list a call left ({done, total, blocked?, now?, nowBlocked?} | {cleared}; its card: public/app.d/progress.js)
-    const prg = tool?.name === PROGRESS_TOOL && !message.isError ? progressCall(message.details) : undefined;
-    // workflow (Stage 5.2k): the subagent tool's workflow action ({op, run?, code?}; its card: public/app.d/workflows.js)
-    const wfc = tool?.name === SUBAGENT_TOOL ? workflowCall(message.details) : undefined;
-    if (tool) Object.assign(tool, { status, output }, diff, ids, mem ? { memory: mem } : {}, prc ? { prComment: prc } : {}, arc ? { archify: arc } : {}, dsg ? { design: dsg } : {}, ask ? { ask } : {}, prg ? { progress: prg } : {}, wfc ? { workflow: wfc } : {}, mcpCardOf(tool.name, message.details), tool.name === CODEMODE_TOOL_NAME ? { __details: message.details ?? null } : {});
-  },
-});
-// the summary the model now sees in place of the older messages: shown folded under the note
-entryViews.register("pi.compaction", {
-  notes: ["compaction"],
-  view: (entry, { items, src }) => {
-    const summary = compactionSummary(entry);
-    items.push({ type: "note", code: "compaction", text: "Older messages were summarized.", ...(summary ? { summary } : {}), ...src });
-  },
-});
-// a reset with a handoff note carries it as its user message (resetSession): shown under the note
-entryViews.register("pi.reset", {
-  notes: ["reset"],
-  view: (_entry, { items, message, src }) => {
-    const handoff = message ? textOf(message.content) : "";
-    items.push({ type: "note", code: "reset", text: "Started a fresh context.", ...(handoff ? { handoff } : {}), ...src });
-  },
-});
-/**
- * UI summary of a conversation view. Every string is masked before it leaves the server (display level, maskAll). Live
- * texts (the answer still streaming, a running tool's output) are execution-masked partials (known secrets never
- * appear, also not split across chunks) and get the same display masking as finished ones.
- */
-export function summarize(value: any, opts: SummarizeOptions = {}) {
-  // the state shows the active transcript (activeEntries); the export, search and history (opts.full) all they are given
-  if (!opts.full && value?.entries !== undefined) value = { ...value, entries: activeEntries(value.entries) };
-  const items = viewItems(value, opts);
-  const live = value.docs?.["pi.live"] ?? {};
-  // (Stage 4.7l, D224) why the idle session's last run ended without an answer, after its entries (before the queue);
-  // the state only (not the export, the history or search)
-  const failed = opts.full ? undefined : runFailureItem(live);
-  if (failed) { const qi = items.findIndex((i) => i.queued); items.splice(qi < 0 ? items.length : qi, 0, failed); }
-  const agent = value.docs?.["pi.agent"]?.model;
-  const thinking = String(value.docs?.["pi.agent"]?.thinkingLevel ?? "off");
-  // Mask first, then truncate: a cut must never split a secret so that the pattern no longer matches.
-  // usage: numbers only (maskDeep leaves them alone), see usageSummary.
-  // compacting: a compaction runs (manual or automatic); compactionFailure: the newest failed one, kept by pi-durable
-  // until a compaction succeeds (the UI shows each task's once). instructions: whether the session has its own (never
-  // the text: state is resent on every change; GET /instructions has it).
-  const failure = live.compactionFailure;
-  // live: the working line's clock and backoff, only while something runs (busy, a compaction, a backoff). `now` is the
-  // server clock for the client's offset; it is left out when idle so an idle state stays the same string (the hub only
-  // resends a changed state). retry: the provider backs off before attempt `attempt` (the generation's, else a
-  // compaction's summarization request); error masked, then cut to MAX_RETRY_ERROR.
-  const compactions: any[] = live.compactions ?? [];
-  const backoff = live.generation?.retry ? { ...live.generation.retry, attempt: live.generation.attempt, what: "generation" }
-    : (() => { const c = compactions.find((x) => x?.retry); return c ? { ...c.retry, attempt: c.attempt, what: "compaction" } : undefined; })();
-  const running = live.run !== undefined || compactions.length > 0 || backoff !== undefined;
-  const speed = runSpeed(value);
-  const liveLine = running ? {
-    now: (opts.now ?? Date.now)(),
-    ...(live.run !== undefined && opts.runStartedAt !== undefined ? { startedAt: opts.runStartedAt } : {}),
-    ...(speed ? { speed } : {}),
-    ...(backoff ? { retry: { at: Number(backoff.at) || 0, attempt: (Number(backoff.attempt) || 0) + 1, what: backoff.what, error: String(backoff.error ?? "") } } : {}),
-  } : undefined;
-  const masked = (opts.maskMemo?.deep ?? maskDeep)({
-    busy: live.run !== undefined, model: agent ? `${agent.provider}/${agent.modelId}` : "", thinking, items, usage: usageSummary(value, opts),
-    compacting: (live.compactions ?? []).length > 0,
-    ...(failure ? { compactionFailure: { taskId: Number(failure.taskId), reason: String(failure.trigger ?? failure.reason ?? ""), error: String(failure.error ?? "") } } : {}),
-    instructions: typeof value.docs?.["pi.agent"]?.instructions === "string" && value.docs["pi.agent"].instructions !== "",
-    ...(liveLine ? { live: liveLine } : {}),
-  });
-  if (masked.compactionFailure) masked.compactionFailure.error = masked.compactionFailure.error.slice(0, 300);
-  if (masked.live?.retry) masked.live.retry.error = masked.live.retry.error.slice(0, MAX_RETRY_ERROR);
-  if (opts.full) return masked;
-  for (const it of masked.items) if (it.type === "run-failure" && typeof it.detail === "string") it.detail = it.detail.slice(0, RUN_FAILURE_DETAIL);
-  clipItems(masked.items);
-  // earlier: the conversation has entries this state does not show (cut by the window: MAX_ITEMS, or before the view's
-  // window, pi-durable 1.5's `before`; or before a compaction's or a reset's head marker, which activeEntries puts
-  // first): the UI offers "Load earlier messages" (GET /history). Only when true, so a session without either sends what
-  // it sent before.
-  if (masked.items.length > MAX_ITEMS || value.before !== undefined || value.entries?.[0]?.head !== undefined) masked.earlier = true;
-  opts.unwindowed?.(masked.items);
-  masked.items = windowItems(masked.items);
-  return masked;
-}
-/**
- * The working line's speed (Stage 2.5o): the newest measured answer (models.ts responseSpeed) of the running run, i.e. a
- * pi.assistant entry written by the run's task (pi.live run.taskId); undefined when idle or before its first answer (an
- * older run's speed would read as this one's).
- */
-export function runSpeed(value: any) {
-  const task = value?.docs?.["pi.live"]?.run?.taskId;
-  if (task === undefined) return undefined;
-  const entries: any[] = Array.isArray(value?.entries) ? value.entries : [];
-  for (let k = entries.length - 1; k >= 0; k--) {
-    const e = entries[k];
-    if (e?.kind !== "pi.assistant" || e.byTaskId !== task) continue;
-    const s = responseSpeed(e.model?.[0]);
-    if (s) return s;
-  }
-  return undefined;
-}
-/** Items the state holds (the newest; GET /history pages through the rest). */
-export const MAX_ITEMS = 400;
-/**
- * The newest MAX_ITEMS items, cut at an entry boundary: an entry's items (an answer's thinking, text and tool cards
- * share its entryId) are all shown or none, since "Load earlier messages" asks for the entries older than the oldest
- * one shown (before = its entryId) and the client drops history items of entries the live list shows. So when the cut
- * falls inside an entry, its kept items go too (GET /history returns it whole). One entry wider than the window keeps
- * the plain cut (never an empty list).
- */
-export function windowItems(items: any[]): any[] {
-  let cut = items.length - MAX_ITEMS;
-  if (cut <= 0) return items;
-  const id = items[cut - 1].entryId;
-  if (typeof id === "number") while (cut < items.length && items[cut].entryId === id) cut++;
-  return items.slice(cut < items.length ? cut : items.length - MAX_ITEMS);
-}
-/** Longest tool output on a card (the end is kept); calls' running output in a script card. */
-export const MAX_TOOL_OUTPUT = 8000;
-export const MAX_CALL_OUTPUT = 2000;
-/** Longest edit diff on a card (the start is kept, cut at a line end; diffMore counts the lines left out). */
-export const MAX_EDIT_DIFF = 16000;
-/**
- * The per-item cuts of masked items (state and history: they are resent / paged, never the export): a long tool output
- * keeps its end and is marked truncated (with its resultEntryId the UI loads the whole of it, GET /entry/<id>); long
- * notes and queued texts keep their start.
- */
-export function clipItems(items: any[]) {
-  for (const item of items) {
-    // (a call's output is only its running tail: codemode.ts keeps none once it is done, so there is no full one to load)
-    if (item.type === "tool" && Array.isArray(item.calls)) for (const c of item.calls) if (typeof c.output === "string" && c.output.length > MAX_CALL_OUTPUT) { c.output = c.output.slice(-MAX_CALL_OUTPUT); c.truncated = true; }
-    // an edit's diff keeps its start, whole lines only: a line cut in half would read as a line of its own
-    if (item.type === "tool" && typeof item.diff === "string" && item.diff.length > MAX_EDIT_DIFF) {
-      const end = item.diff.lastIndexOf("\n", MAX_EDIT_DIFF);
-      // (a first line longer than the cap leaves nothing: the card falls back to the arguments' oldText/newText)
-      if (end <= 0) delete item.diff;
-      else { item.diffMore = item.diff.split("\n").length - item.diff.slice(0, end).split("\n").length; item.diff = item.diff.slice(0, end); }
-    }
-    if (item.type === "tool" && typeof item.output === "string") {
-      if (item.output.length > MAX_TOOL_OUTPUT) { item.output = item.output.slice(-MAX_TOOL_OUTPUT); item.truncated = true; }
-    }
-    // a command's card (Stage 3.1c) the same way, marked clipped (its own truncated: run() kept only the end); GET
-    // /shell/<entryId> has all that was kept
-    else if (item.type === "shell" && typeof item.output === "string" && item.output.length > MAX_TOOL_OUTPUT) { item.output = item.output.slice(-MAX_TOOL_OUTPUT); item.clipped = true; }
-    // subagents' reports (Stage 3.2h) keep their start: the children's sessions hold the whole answers
-    else if (item.type === "subagent-report" && typeof item.text === "string" && item.text.length > MAX_TOOL_OUTPUT) { item.text = `${item.text.slice(0, MAX_TOOL_OUTPUT)}…`; item.clipped = true; }
-    // PiP's reports (Stage 3.3h) the same way: the sessions hold the whole answers
-    else if (item.type === "pip-report" && typeof item.text === "string" && item.text.length > MAX_TOOL_OUTPUT) { item.text = `${item.text.slice(0, MAX_TOOL_OUTPUT)}…`; item.clipped = true; }
-    // a PR watch's message (Stage 3.3j) the same way: its start (the GitHub page has the rest)
-    else if (item.type === "pr-event" && typeof item.text === "string" && item.text.length > MAX_TOOL_OUTPUT) { item.text = `${item.text.slice(0, MAX_TOOL_OUTPUT)}…`; item.clipped = true; }
-    // a team message (Stage 3.3g) the same way: the sender's tool call and the target's session hold all of it
-    else if (item.type === "team-message" && typeof item.text === "string" && item.text.length > MAX_TOOL_OUTPUT) { item.text = `${item.text.slice(0, MAX_TOOL_OUTPUT)}…`; item.clipped = true; }
-    // a parent's message in a subagent (Stage 4.7n) the same way: the parent's tool call holds all of it
-    else if (item.type === "subagent-message" && typeof item.text === "string" && item.text.length > MAX_TOOL_OUTPUT) { item.text = `${item.text.slice(0, MAX_TOOL_OUTPUT)}…`; item.clipped = true; }
-    else if (item.type === "note" && typeof item.handoff === "string" && item.handoff.length > 4000) item.handoff = `${item.handoff.slice(0, 4000)}…`;
-    else if (item.type === "note" && typeof item.summary === "string" && item.summary.length > MAX_SUMMARY_SHOWN) item.summary = `${item.summary.slice(0, MAX_SUMMARY_SHOWN)}…`;
-    // up to 10 queued messages of up to 200 KB each would otherwise go out in full on every state change
-    else if (item.queued && typeof item.text === "string" && item.text.length > 4000) item.text = `${item.text.slice(0, 4000)}…`;
-  }
-  return items;
-}
-
-// ---- earlier history and full tool output (Stage 2.3d; adapted from pi-pocket (MIT) transcripts.ts history /
-// fullEntry). The state holds the view's newest MAX_ITEMS items, and the view starts at the last compaction or reset;
-// these read the conversation's whole stored history (Conversation.entries, fork-aware, this conversation only).
-
-/** Entries per scanned page; the most a history request scans before it answers with what it has (hasMore), once it
- * has at least one item. */
-const HISTORY_PAGE = 256;
-const HISTORY_SCAN = 4096;
-/** Items per history page: default and most. */
-export const HISTORY_LIMIT = 200;
-export const MAX_HISTORY_LIMIT = 400;
-/** Most of a tool result GET /entry/<id> returns (characters): the display masking's own cap (mask.ts DISPLAY_MAX_CHARS). */
-export const MAX_FULL_OUTPUT = DISPLAY_MAX_CHARS;
-
-/**
- * Items older than entry `before` (GET /api/sessions/:id/history): the entries with smaller ids, newest pages first,
- * converted oldest first by summarize (so a call and its result pair up), masked and clipped like the state. Whole
- * entries only: items are counted per entry and the oldest entries are dropped past `limit` (always at least one
- * entry's items). A result whose call is older than the page shows nothing here: it has no item of its own, so the
- * next page (before = the oldest item's entryId) reads it again, with its call. The
- * live run (pi.live run) is passed so a resumed answer is told apart; no live answer, tools or queue are added.
- * hasMore: older entries remain. `before` undefined: from the newest entry. The client drops items it already shows.
- *
- * Cost: the scan counts each page's items unmasked (viewItems; an entry's count depends on that entry alone: a result
- * adds none), and only the kept entries are converted and masked, once. It stops at the limit, or after HISTORY_SCAN
- * entries once it has an item: a run of entries without items (results whose calls are older) never gives an empty
- * page with hasMore, which the client could not page past (its next `before` would be the same).
- */
-export async function historyItems(conv: any, before: number | undefined, limit = HISTORY_LIMIT, stopped: ReadonlySet<number> = new Set(), live?: any, mcpCard?: McpCardLookup): Promise<{ items: any[]; hasMore: boolean }> {
-  limit = Math.max(1, Math.min(MAX_HISTORY_LIMIT, Math.floor(limit) || HISTORY_LIMIT));
-  const desc: any[] = [];
-  const count = new Map<number, number>();
-  let cursor: unknown, more = false, total = 0;
-  const query = before === undefined ? {} : { maxEntryId: before - 1 };
-  const docs = live?.run !== undefined ? { "pi.live": { run: live.run } } : {};
-  for (;;) {
-    if (before !== undefined && before <= 1) break;
-    const page = await conv.entries(query, HISTORY_PAGE, cursor, context);
-    desc.push(...page.items);
-    cursor = page.next;
-    more = cursor !== undefined;
-    for (const it of viewItems({ entries: [...page.items].reverse(), docs }, {})) {
-      if (typeof it.entryId === "number") { count.set(it.entryId, (count.get(it.entryId) ?? 0) + 1); total++; }
-    }
-    if (!more || total > limit || (desc.length >= HISTORY_SCAN && total > 0)) break;
-  }
-  // whole entries, newest first, until the limit: an entry's items are those stamped with its id (a tool result has
-  // none of its own: its output is on its call's card)
-  let keep = desc.length, n = 0;
-  for (let i = 0; i < desc.length; i++) {
-    const c = count.get(Number(desc[i].id)) ?? 0;
-    if (n > 0 && n + c > limit) { keep = i; break; }
-    n += c;
-  }
-  const kept = desc.slice(0, keep);
-  // a cut-off answer whose retry (an answer by the same task) is newer than this page: one look at the entries from
-  // `before` on (a retry follows its cut-off answer closely), only when the page has such an answer
-  const laterTasks = new Set<unknown>();
-  const cut = kept.filter((e) => e?.kind === "pi.assistant" && e.byTaskId !== undefined && e.model?.[0]?.stopReason === "aborted");
-  if (before !== undefined && cut.length && !cut.every((e) => kept.some((x) => x.kind === "pi.assistant" && x.byTaskId === e.byTaskId && Number(x.id) > Number(e.id)))) {
-    const after = await conv.entries({ minEntryId: before, order: "ascending" }, HISTORY_PAGE, undefined, context);
-    for (const e of after.items ?? []) if (e?.kind === "pi.assistant" && e.byTaskId !== undefined) laterTasks.add(e.byTaskId);
-  }
-  const items = summarize({ entries: [...kept].reverse(), docs }, { stopped, full: true, laterTasks, mcpCard }).items;
-  return { items: clipItems(items), hasMore: more || keep < desc.length };
-}
-
-/**
- * The whole output of one stored tool result (GET /api/sessions/:id/entry/:entryId): its text parts, masked (display
- * level) and cut at MAX_FULL_OUTPUT (truncated; maskAllClipped never splits a possible token). undefined for an id that is not one of this conversation's tool
- * results (another session's entry, another kind, none).
- */
-export async function toolResultText(conv: any, entryId: number): Promise<{ entryId: number; toolCallId: string; text: string; truncated: boolean } | undefined> {
-  if (!Number.isSafeInteger(entryId) || entryId < 1) return undefined;
-  const page = await conv.entries({ minEntryId: entryId, maxEntryId: entryId }, 1, undefined, context);
-  const entry = page.items?.[0];
-  const message = entry?.model?.[0];
-  if (!entry || Number(entry.id) !== entryId || entry.kind !== "pi.tool-result" || !message) return undefined;
-  const { text, truncated } = maskAllClipped(textOf(message.content));
-  return { entryId, toolCallId: maskAll(String(message.toolCallId ?? "")), text, truncated };
-}
-
-// ---- images a tool returned (Stage 2.5m; adapted from pi-pocket (MIT) transcripts.ts entryImage and the
-// GET /api/c/:id/image/:entry/:index route): a tool result's image parts (pi-durable's read of a png/jpeg/gif/webp
-// returns one) are shown as thumbnails; the state only says how many (item.images), the bytes come from here.
-/** Image parts shown per tool result (the rest are not linked). */
-export const MAX_TOOL_IMAGES = 8;
-/** Largest image served (decoded bytes): the upload cap, as the raw route's. */
-export const TOOL_IMAGE_MAX_BYTES = UPLOAD_MAX_BYTES;
-
-/**
- * The `n`th image part of one stored tool result (GET /api/sessions/:id/image/:entryId/:n), as bytes and the type its
- * magic number says (png/jpeg/gif/webp; never SVG, whatever mimeType the part claims). undefined for an id that is not
- * one of this conversation's tool results, an index past its images (or MAX_TOOL_IMAGES), data that is not strict
- * base64, an image over TOOL_IMAGE_MAX_BYTES, bytes that are no known image, or bytes holding a known secret (image
- * bytes cannot be masked: refused, as the raw route does).
- */
-export async function toolResultImage(conv: any, entryId: number, n: number, log?: (l: string) => void): Promise<{ bytes: Uint8Array; mime: ImageMime } | undefined> {
-  if (!Number.isSafeInteger(entryId) || entryId < 1 || !Number.isSafeInteger(n) || n < 0 || n >= MAX_TOOL_IMAGES) return undefined;
-  const page = await conv.entries({ minEntryId: entryId, maxEntryId: entryId }, 1, undefined, context);
-  const entry = page.items?.[0];
-  const message = entry?.model?.[0];
-  if (!entry || Number(entry.id) !== entryId || entry.kind !== "pi.tool-result" || !Array.isArray(message?.content)) return undefined;
-  const part = message.content.filter((p: any) => p?.type === "image")[n];
-  const data = part?.data;
-  // strict base64 (Buffer.from would skip anything else), its length checked before decoding
-  if (typeof data !== "string" || data.length % 4 !== 0 || data.length > Math.ceil(TOOL_IMAGE_MAX_BYTES / 3) * 4 || !/^[A-Za-z0-9+/]*={0,2}$/.test(data)) return undefined;
-  const bytes = new Uint8Array(Buffer.from(data, "base64"));
-  const mime = sniffImage(bytes);
-  if (!mime || bytes.length > TOOL_IMAGE_MAX_BYTES) return undefined;
-  if (containsKnownSecret(Buffer.from(bytes).toString("utf8"))) {
-    log?.(`tool image refused: contains a known secret (${bytes.length} bytes)`);
-    return undefined;
-  }
-  return { bytes, mime };
 }

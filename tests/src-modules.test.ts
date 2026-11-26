@@ -109,8 +109,12 @@ function topLevelNames(file: string): Set<string> {
  * names agent.ts only uses (it never exported them)].
  */
 const MOVED_FROM_AGENT: [string, string[], string[]][] = [
-  ["transcript.ts", ["entryViewKinds", "noteCodes", "uploadOwner"], ["entryViews", "stamp", "textOf", "userItem"]], // 5.7s2: the table and its helpers
+  ["transcript.ts", ["entryViewKinds", "noteCodes", "uploadOwner"], ["textOf", "userItem"]], // 5.7s2: the table and its helpers
   ["transcript.ts", ["BRANCH_ENTRY_KIND", "REVERT_ENTRY_KIND", "WORKTREE_ENTRY_KIND"], []], // 5.7s3: the features' kinds
+  ["transcript.ts", ["activeEntries", "clipItems", "compactionSummary", "CONTINUABLE", "HISTORY_LIMIT", "historyItems", "MAX_CALL_OUTPUT", "MAX_EDIT_DIFF",
+    "MAX_FULL_OUTPUT", "MAX_HISTORY_LIMIT", "MAX_ITEMS", "MAX_RETRY_ERROR", "MAX_SUMMARY_SHOWN", "MAX_TOOL_IMAGES", "MAX_TOOL_OUTPUT", "RUN_FAILURE_DETAIL",
+    "RUN_FAILURE_TEXT", "runFailureItem", "runFailureWhy", "runSpeed", "summarize", "TOOL_IMAGE_MAX_BYTES", "toolResultImage", "toolResultText", "usageSummary",
+    "windowItems"], ["HISTORY_PAGE", "HISTORY_SCAN", "isForkable", "isUserEntry"]], // 5.7s4: the core
 ];
 /** The kinds src/transcript.ts registers (entryViews.register's first argument as written), agent.ts none of them. */
 const KINDS_IN_TRANSCRIPT = [
@@ -118,6 +122,8 @@ const KINDS_IN_TRANSCRIPT = [
   "SCHEDULE_ENTRY_KIND", "GOAL_ENTRY_KIND", "WORKTREE_ENTRY_KIND", "REVERT_ENTRY_KIND", "BRANCH_ENTRY_KIND", "SHELL_ENTRY_KIND", "BACKGROUND_ENTRY_KIND",
   "SUBAGENT_ENTRY_KIND", "REPORT_ENTRY_KIND", "WORKFLOW_ENTRY_KIND", "SUBAGENT_MESSAGE_KIND", "PIP_REPORT_KIND", "PR_WATCH_ENTRY_KIND",
   "PR_REPORT_ENTRY_KIND", "PR_COMMENT_ENTRY_KIND", "MEMBER_ENTRY_KIND", "MESSAGE_ENTRY_KIND", "SPEND_ENTRY_KIND", "PUSH_ENTRY_KIND",
+  // 5.7s4: pi-durable's and the attached message's
+  '"pi.user"', "ATTACH_ENTRY_KIND", '"pi.assistant"', '"pi.tool-result"', '"pi.compaction"', '"pi.reset"',
 ];
 
 describe("moved out of src/agent.ts (Stage 5.7s2 on)", () => {
@@ -136,6 +142,8 @@ describe("moved out of src/agent.ts (Stage 5.7s2 on)", () => {
     const at = (f: string) => new Set([...readFileSync(join(SRC, f), "utf8").matchAll(/^entryViews\.register\(([^,]+),/gm)].map((m) => m[1]!));
     const mine = at("transcript.ts"), agentKinds = at("agent.ts");
     for (const k of KINDS_IN_TRANSCRIPT) expect([k, mine.has(k), agentKinds.has(k)]).toEqual([k, true, false]);
+    // (5.7s4) every kind is registered there: agent.ts has no converter table left (D306)
+    expect(readFileSync(join(SRC, "agent.ts"), "utf8")).not.toContain("entryViews");
   });
 
   test("the transcript's kinds keep the order agent.ts registered them in", () => {

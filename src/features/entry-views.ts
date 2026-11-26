@@ -1,11 +1,12 @@
 /**
- * The transcript's entry views (Stage 3.0y). src/agent.ts viewItems turns a conversation's entries into the items the
- * browser shows (summarize, historyItems and the export all read them); each entry goes to the converter registered for
- * its kind instead of a branch of one if/else chain every feature edited. A feature registers its kind next to its own
- * code in src/agent.ts (the stored entry's helpers, stamp / userItem / textOf, are agent.ts locals) with the note codes
- * its converter emits. A kind without a converter shows nothing, as before.
+ * The transcript's entry views (Stage 3.0y). src/transcript.ts viewItems turns a conversation's entries into the items
+ * the browser shows (summarize, historyItems and the export all read them); each entry goes to the converter registered
+ * for its kind instead of a branch of one if/else chain every feature edited. A feature registers its kind in
+ * src/transcript.ts's kinds section (Stage 5.7s4, D306: the stored entry's helpers, stamp / userItem / textOf, are
+ * transcript.ts locals; until 5.7s3 each kind sat next to its feature's code in src/agent.ts) with the note codes its
+ * converter emits. A kind without a converter shows nothing, as before.
  *
- * The table is module-level in src/agent.ts (viewItems is a plain function, not per openAgent), registered once at
+ * The table is module-level in src/transcript.ts (viewItems is a plain function, not per openAgent), registered once at
  * load. Converters run in entry order and push to ctx.items; a converter that finds an entry it does not show (its
  * data has the wrong shape) pushes nothing. Kinds are a durable contract (stored entries are read back after a
  * restart): a kind's name never changes.
