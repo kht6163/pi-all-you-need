@@ -1794,7 +1794,9 @@ export const projectOf = (m: any, legacy?: string): string => (isLegacySession(m
 // The list holds the 200 most recent matching sessions. Conversations are scanned newest first in pages of 200 until
 // 200 rows match, the scan ends, or 5000 conversations were looked at: archived and deleted sessions (and subagent
 // conversations) no longer take the active list's slots, and the cap bounds the cost (one snapshot per conversation;
-// measured with a warm cache: 5000 in about 1 ms; qa.sh checks /api/sessions stays under 0.5 s). A per-project list
+// measured with a warm cache at Stage 5.3h: 5000 in about 5-11 ms, ?archived=1 of a 6000-conversation home — 0.6-1 s
+// before Stage 5.3e, when every snapshot made the compaction settings again; qa.sh checks /api/sessions stays under
+// 0.5 s). A per-project list
 // (?project=, the sidebar's Projects view when the global list stopped short) scans without the cap: otherwise a project
 // whose sessions are older than the cap would look empty. `more` (Stage 5.0b): the list stopped short (200 rows, or the
 // cap) — the page must not take it for every session (it counted rows before: 300 sessions with 5 subagents each gave

@@ -90,7 +90,10 @@ const lastAt = (a: BoardAgent) => Math.max(a.answeredAt ?? 0, a.askedAt ?? 0);
 /**
  * The board for the parents named (session ids). `busy(id)`: whether a session works now (agent.activity). Reads each
  * parent's meta and SubagentsDoc, each child's meta, and the pi.live doc (with a page of entries) of at most BOARD_NOW
- * working children.
+ * working children. (Stage 5.3h) The cuts (BOARD_FINISHED, the archived rule, BOARD_SESSIONS) come from the records,
+ * their metas and the activity alone, so a child's waiting messages and model (its inbox, and its agent document when
+ * its meta does not say its level) are read only for the children shown: a parent with many finished children (a
+ * workflow's attempts) read all of them for each answer, every 3 s while the board shows.
  */
 export async function subagentsBoard(agent: Pick<Agent, "harness" | "projectOf"> & Partial<Pick<Agent, "pinnedRef" | "clampThinking">>, parents: Iterable<string>, busy: (id: string) => boolean, now: () => number = Date.now, stalledMs: number = STALLED_MINUTES * 60_000): Promise<Board> {
   const snap = (doc: any, id: unknown): Promise<any> => agent.harness.snapshot(doc, Number(id) as any, context).catch(() => undefined);
@@ -118,6 +121,19 @@ export async function subagentsBoard(agent: Pick<Agent, "harness" | "projectOf">
     const other = !!parent && (parent.provider !== m.provider || parent.modelId !== m.modelId);
     return { provider: clip(m.provider, 100), modelId: clip(m.modelId, 200), ...(m.thinking && m.thinking !== "off" ? { thinking: clip(m.thinking, 20) } : {}), ...(other ? { other: true as const } : {}) };
   };
+  /** A child as the board shows it; `queued` and `model` once it is known to be shown (the fields in their order). */
+  const agentOf = (name: string, id: string, state: BoardState, r: ChildRecord, queued = 0, model?: BoardModel): BoardAgent => ({
+    name: clip(name, 60), id, state,
+    ...(typeof r.asked === "string" && r.asked ? { asked: clip(r.asked, TEXT) } : {}),
+    ...(r.askedAt ? { askedAt: r.askedAt } : {}), ...(r.answeredAt ? { answeredAt: r.answeredAt } : {}),
+    ...(state === "failed" && r.error ? { error: clip(r.error, TEXT) } : {}),
+    ...(state === "failed" && r.dismissed !== undefined && r.dismissed === r.answeredAt ? { dismissed: true as const } : {}),
+    ...(queued ? { queued } : {}), ...(model ? { model } : {}),
+    ...(r.workflow && /^wf\d{1,9}$/.test(r.workflow.run) ? { workflow: { run: r.workflow.run, node: clip(r.workflow.node, 30), attempt: Number(r.workflow.attempt) || 1 } } : {}),
+  });
+  /** What the rest of a shown child is read from: its record and meta (by the agent), its parent's meta (by the session). */
+  const shownFrom = new Map<BoardAgent, { name: string; r: ChildRecord; meta: any }>();
+  const parentMeta = new Map<BoardSession, any>();
   const sessions: BoardSession[] = [];
   for (const pid of new Set(parents)) {
     if (!ID.test(pid)) continue;
@@ -126,7 +142,6 @@ export async function subagentsBoard(agent: Pick<Agent, "harness" | "projectOf">
     const doc = await snap(SubagentsDoc, pid);
     const recs = Object.entries((doc?.agents ?? {}) as Record<string, ChildRecord>).sort((a, b) => (a[1].spawnedAt ?? 0) - (b[1].spawnedAt ?? 0));
     const agents: BoardAgent[] = [];
-    let parentModel: { provider: string; modelId: string } | undefined | null = null; // (read once, when a child is shown)
     for (const [name, r] of recs) {
       if (r.deletedAt || !ID.test(String(r.sessionId))) continue;
       const cm = await snap(SessionMeta, r.sessionId);
@@ -134,18 +149,9 @@ export async function subagentsBoard(agent: Pick<Agent, "harness" | "projectOf">
       const id = String(Number(r.sessionId));
       const st = childStatus(r, { deleted: false, busy: busy(id) });
       const state: BoardState = st === "working" || st === "failed" || st === "stopped" ? st : childQueued(r, busy(id)) ? "queued" : "done";
-      const queued = (((await snap(InboxDoc, id))?.items ?? []) as any[]).filter((it) => it?.mode !== "write").length;
-      if (parentModel === null) parentModel = await modelOf(String(Number(pid)), pm);
-      const model = boardModel(await modelOf(id, cm), parentModel);
-      agents.push({
-        name: clip(name, 60), id, state,
-        ...(typeof r.asked === "string" && r.asked ? { asked: clip(r.asked, TEXT) } : {}),
-        ...(r.askedAt ? { askedAt: r.askedAt } : {}), ...(r.answeredAt ? { answeredAt: r.answeredAt } : {}),
-        ...(state === "failed" && r.error ? { error: clip(r.error, TEXT) } : {}),
-        ...(state === "failed" && r.dismissed !== undefined && r.dismissed === r.answeredAt ? { dismissed: true as const } : {}),
-        ...(queued ? { queued } : {}), ...(model ? { model } : {}),
-        ...(r.workflow && /^wf\d{1,9}$/.test(r.workflow.run) ? { workflow: { run: r.workflow.run, node: clip(r.workflow.node, 30), attempt: Number(r.workflow.attempt) || 1 } } : {}),
-      });
+      const a = agentOf(name, id, state, r);
+      shownFrom.set(a, { name, r, meta: cm });
+      agents.push(a);
     }
     if (!agents.length) continue;
     if (pm.archivedAt && !agents.some((a) => a.state === "working")) continue; // archived: only while one works there
@@ -154,13 +160,24 @@ export async function subagentsBoard(agent: Pick<Agent, "harness" | "projectOf">
     const cut = new Set(done.slice(BOARD_FINISHED));
     const older = { done: 0, stopped: 0, failed: 0 };
     for (const a of cut) older[a.state as keyof typeof older]++;
-    sessions.push({ id: String(Number(pid)), title: maskAll(String(pm.title || "")) || "(untitled)", archived: !!pm.archivedAt, projectId: agent.projectOf(pm), agents: agents.filter((a) => !cut.has(a)), older });
+    const s: BoardSession = { id: String(Number(pid)), title: maskAll(String(pm.title || "")) || "(untitled)", archived: !!pm.archivedAt, projectId: agent.projectOf(pm), agents: agents.filter((a) => !cut.has(a)), older };
+    parentMeta.set(s, pm);
+    sessions.push(s);
   }
   // the sessions that need you or work first, then the most recent
   const urgent = (s: BoardSession) => s.agents.some((a) => a.state === "working" || (a.state === "failed" && !a.dismissed));
   const recent = (s: BoardSession) => Math.max(0, ...s.agents.map(lastAt));
   sessions.sort((a, b) => Number(urgent(b)) - Number(urgent(a)) || recent(b) - recent(a));
   sessions.length = Math.min(sessions.length, BOARD_SESSIONS);
+  // the shown children's waiting messages and models (the parent's model once per session)
+  for (const s of sessions) {
+    const parentModel = await modelOf(s.id, parentMeta.get(s));
+    for (let i = 0; i < s.agents.length; i++) {
+      const a = s.agents[i]!, from = shownFrom.get(a)!;
+      const queued = (((await snap(InboxDoc, a.id))?.items ?? []) as any[]).filter((it) => it?.mode !== "write").length;
+      s.agents[i] = agentOf(from.name, a.id, a.state, from.r, queued, boardModel(await modelOf(a.id, from.meta), parentModel));
+    }
+  }
   // what the working ones do now: the most recently asked first, at most BOARD_NOW
   const working = sessions.flatMap((s) => s.agents).filter((a) => a.state === "working").sort((a, b) => (b.askedAt ?? 0) - (a.askedAt ?? 0)).slice(0, BOARD_NOW);
   const at = now();

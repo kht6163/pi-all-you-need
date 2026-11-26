@@ -17,10 +17,12 @@
  *   goal 50 (src/features/goals.ts; hub).
  *   schedules 60 (src/features/schedules.ts; hub).
  *   design 61 (Stage 4.0a, src/features/design.ts; hub; only once the session has had a design).
+ *   background 63 (Stage 3.9v, src/features/background.ts; hub; only while the session has background tasks).
  *   shell 64 (Stage 3.1c, src/features/shell.ts; hub).
  *   asks 67 (Stage 4.1d, src/features/ask.ts; hub; only while an Ask card waits).
  *   forkedFrom 70 (src/server.ts).
  *   held 71 (Stage 5.0d, src/features/held.ts; hub; only while a Stop holds some).
+ *   limit 72 (Stage 3.9u, src/features/limits.ts; hub; only while the session's run waits for a provider's limit).
  *   prComments 78 (Stage 3.5b, src/features/pr-comment.ts; hub; only while the session has proposals).
  *   memory 80 (Stage 3.1b, src/features/memory.ts; hub).
  *   linkedProgress 81 (Stage 5.2b, src/features/subagents.ts; hub; only while a subagent or team member works).

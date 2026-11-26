@@ -113,6 +113,27 @@ describe("activity.ts", () => {
     expect([events.at(-1).stalled, events.at(-1).stalledAgents, a.field("3")]).toEqual([undefined, undefined, { busy: true }]);
     a.close();
   });
+
+  // (Stage 5.3h) a list asks field() once per row: the parents' stalled subagents are gathered once per change, not per row
+  test("stalled subagents by parent: gathered once for many rows, again after a change", () => {
+    const a = new SessionActivity(() => 1000);
+    let listener: (() => void) | undefined;
+    const st: any = { value: graph(node(4), node(5), node(6)), subscribe: (fn: () => void) => { listener = fn; return () => {}; } };
+    a.follow(st);
+    a.setStalled([{ id: "4", since: 200, parent: "9", name: "kid" }, { id: "5", since: 300, parent: "9", name: "other" }, { id: "6", since: 400, parent: "8", name: "lone" }]);
+    let walks = 0;
+    const stalled: Map<string, unknown> = (a as any).stalled, values = stalled.values.bind(stalled);
+    stalled.values = () => { walks++; return values(); };
+    const rows = Array.from({ length: 200 }, (_, i) => a.field(String(i)));
+    expect([walks, rows[9], rows[8], rows[7]]).toEqual([1, { stalledAgents: ["kid", "other"] }, { stalledAgents: ["lone"] }, {}]); // (was 200)
+    rows[9]!.stalledAgents!.push("changed by a caller"); // a row's list is its own
+    expect(a.field("9").stalledAgents).toEqual(["kid", "other"]);
+    // 6 stops working: gathered again, without it
+    st.value = graph(node(4), node(5));
+    listener!();
+    expect([a.field("8"), a.field("9").stalledAgents, walks]).toEqual([{}, ["kid", "other"], 2]);
+    a.close();
+  });
 });
 
 describe("row status helpers (lib.js)", () => {

@@ -103,7 +103,7 @@ export class SessionActivity {
     for (const id of this.busy) {
       if (next.has(id)) continue;
       changed = true;
-      this.stalled.delete(id); // (Stage 5.0j) a session that stops working is no longer stalled, at once
+      if (this.stalled.delete(id)) this.agentsOf = undefined; // (Stage 5.0j) a session that stops working is no longer stalled, at once
       this.ended.delete(id); // re-inserted last: the Map's order is the drop order
       this.ended.set(id, at);
       this.pending[id] = at;
@@ -160,13 +160,19 @@ export class SessionActivity {
     const key = (m: Map<string, StalledSession>) => JSON.stringify([...m.values()].sort((a, b) => a.id.localeCompare(b.id)));
     if (key(next) === key(this.stalled)) return;
     this.stalled = next;
+    this.agentsOf = undefined;
     this.kick();
   }
-  /** A parent's stalled subagents by name (the newest STALLED_AGENTS). */
+  /**
+   * A parent's stalled subagents by name (the newest STALLED_AGENTS). (Stage 5.3h) Made once per change of `stalled`
+   * (agentsOf, dropped where it changes): field() asked for it once per row, so a list made it rows x stalled times.
+   */
+  private agentsOf?: Map<string, string[]>;
   private stalledAgentsMap(): Map<string, string[]> {
+    if (this.agentsOf) return this.agentsOf;
     const m = new Map<string, string[]>();
     for (const s of this.stalled.values()) if (s.parent) m.set(s.parent, [...(m.get(s.parent) ?? []), s.name ?? ""].slice(-STALLED_AGENTS));
-    return m;
+    return (this.agentsOf = m);
   }
   /** (Stage 5.2d) A session's plan progress changed (undefined: none now): pushed (coalesced). */
   setProgress(id: string, row: { done: number; total: number; blocked?: number } | undefined) {
@@ -183,7 +189,7 @@ export class SessionActivity {
     const agents = this.stalledAgentsMap();
     return {
       ...(this.stalled.size ? { stalled: Object.fromEntries([...this.stalled.values()].map((s) => [s.id, s.since])) } : {}),
-      ...(agents.size ? { stalledAgents: Object.fromEntries(agents) } : {}),
+      ...(agents.size ? { stalledAgents: Object.fromEntries([...agents].map(([k, v]) => [k, [...v]])) } : {}),
       ...(this.limited.size ? { limited: [...this.limited] } : {}), ...(this.asking.size ? { asking: [...this.asking] } : {}),
       ...(this.linkedBusy.size ? { linkedBusy: [...this.linkedBusy] } : {}),
       ...(this.failed.size ? { failed: Object.fromEntries(this.failed) } : {}), ...(this.failedAgents.size ? { failedAgents: Object.fromEntries(this.failedAgents) } : {}),
@@ -195,7 +201,7 @@ export class SessionActivity {
     const at = this.ended.get(id);
     const st = this.stalled.get(id), kids = this.stalled.size ? this.stalledAgentsMap().get(id) : undefined;
     return {
-      ...(st ? { stalled: st.since } : {}), ...(kids?.length ? { stalledAgents: kids } : {}), ...(this.busy.has(id) ? { busy: true as const } : {}), ...(at !== undefined ? { endedAt: at } : {}), ...(this.limited.has(id) ? { limited: true as const } : {}), ...(this.asking.has(id) ? { asking: true as const } : {}),
+      ...(st ? { stalled: st.since } : {}), ...(kids?.length ? { stalledAgents: [...kids] } : {}), ...(this.busy.has(id) ? { busy: true as const } : {}), ...(at !== undefined ? { endedAt: at } : {}), ...(this.limited.has(id) ? { limited: true as const } : {}), ...(this.asking.has(id) ? { asking: true as const } : {}),
       ...(this.linkedBusy.has(id) ? { linkedBusy: true as const } : {}),
       ...(this.failed.has(id) ? { failed: this.failed.get(id)! } : {}), ...(this.failedAgents.has(id) ? { failedAgents: [...this.failedAgents.get(id)!] } : {}) };
   }

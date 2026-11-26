@@ -45,6 +45,46 @@ export type SubagentRouteDeps = {
 };
 
 const MAX_ASKED = 300;
+
+/**
+ * The state's `subagents` (a parent) or `subagentOf` (a child) of `conv` (see the header); `seen` gets each live child's
+ * parent (the activity listener's map). (Stage 5.3h) A child its record marks deleted is "deleted" whatever its meta
+ * says (childStatus), so its meta is not read: a parent with many deleted children (a workflow's attempts) read each
+ * one's at every load.
+ */
+export async function subagentsField(agent: Pick<Agent, "harness" | "pinnedRef" | "activity">, conv: any, seen: Map<string, string> = new Map()): Promise<Record<string, unknown>> {
+  const metaOf = (id: unknown): Promise<any> => agent.harness.snapshot(SessionMeta, Number(id) as any, context).catch(() => undefined);
+  const meta = await metaOf(conv.id);
+  const link = meta?.parent;
+  if (link && linkKind(link) === "subagent" && typeof link.sessionId === "string") {
+    const pm = await metaOf(link.sessionId);
+    const gone = !pm?.createdAt || !!pm.deletedAt;
+    return { subagentOf: { sessionId: link.sessionId, name: String(link.name ?? ""), title: gone ? "" : maskAll(String(pm.title ?? "")), ownTitle: maskAll(String(meta.title ?? "")), gone, ...(meta.toolset === "read-only" ? { toolset: "read-only" } : {}), ...(typeof meta.workflow?.run === "string" && typeof meta.workflow?.node === "string" ? { workflow: { run: meta.workflow.run, node: meta.workflow.node } } : {}) } };
+  }
+  const doc: any = await agent.harness.snapshot(SubagentsDoc, conv.id, context).catch(() => undefined);
+  const recs = Object.entries((doc?.agents ?? {}) as Record<string, ChildRecord>).sort((a, b) => (a[1].spawnedAt ?? 0) - (b[1].spawnedAt ?? 0));
+  if (!recs.length) return {};
+  // the parent's model now (Stage 3.4s: a child on another one says which; a pin runs every session on the pin)
+  const pm: any = agent.pinnedRef() ? undefined : (await conv.agent(context).catch(() => undefined))?.model;
+  const other = (m: any) => !agent.pinnedRef() && typeof m?.ownModel?.provider === "string" && typeof m.ownModel.modelId === "string" && (m.ownModel.provider !== pm?.provider || m.ownModel.modelId !== pm?.modelId);
+  const subagents = [];
+  for (const [name, r] of recs) {
+    const m = r.deletedAt ? undefined : await metaOf(r.sessionId);
+    const deleted = !m?.createdAt || !!m.deletedAt;
+    if (!deleted) seen.set(String(r.sessionId), String(conv.id));
+    const busy = !deleted && agent.activity.field(String(r.sessionId)).busy === true;
+    const status = childStatus(r, { deleted, busy });
+    subagents.push({
+      name, id: String(r.sessionId), status: status === "idle" && childQueued(r, busy) ? "queued" : status,
+      ...(typeof r.asked === "string" ? { asked: maskAll(r.asked).slice(0, MAX_ASKED) } : {}),
+      ...(r.askedAt ? { askedAt: r.askedAt } : {}), ...(r.answeredAt ? { answeredAt: r.answeredAt } : {}),
+      ...(r.status === "failed" && r.error ? { error: maskAll(r.error).slice(0, 300) } : {}),
+      ...(!deleted && other(m) ? { model: { provider: maskAll(m.ownModel.provider), modelId: maskAll(m.ownModel.modelId) } } : {}),
+      ...(!deleted && m?.toolset === "read-only" ? { toolset: "read-only" } : {}),
+    });
+  }
+  return { subagents };
+}
 /** How often the progress of linked sessions at work is loaded again for their parents' open streams (Stage 5.2b). */
 export const PROGRESS_MS = 3000;
 const ID = /^\d{1,15}$/;
@@ -56,41 +96,7 @@ export function registerSubagentRoutes({ log, agent, registerState, refreshState
   const changed = (parentId: string) => { void refreshState(String(Number(parentId)), "subagents").catch(() => {}); };
   const metaOf = (id: unknown): Promise<any> => agent.harness.snapshot(SessionMeta, Number(id) as any, context).catch(() => undefined);
 
-  registerState("subagents", {
-    order: 89, hub: true,
-    load: async (conv) => {
-      const meta = await metaOf(conv.id);
-      const link = meta?.parent;
-      if (link && linkKind(link) === "subagent" && typeof link.sessionId === "string") {
-        const pm = await metaOf(link.sessionId);
-        const gone = !pm?.createdAt || !!pm.deletedAt;
-        return { subagentOf: { sessionId: link.sessionId, name: String(link.name ?? ""), title: gone ? "" : maskAll(String(pm.title ?? "")), ownTitle: maskAll(String(meta.title ?? "")), gone, ...(meta.toolset === "read-only" ? { toolset: "read-only" } : {}), ...(typeof meta.workflow?.run === "string" && typeof meta.workflow?.node === "string" ? { workflow: { run: meta.workflow.run, node: meta.workflow.node } } : {}) } };
-      }
-      const doc: any = await agent.harness.snapshot(SubagentsDoc, conv.id, context).catch(() => undefined);
-      const recs = Object.entries((doc?.agents ?? {}) as Record<string, ChildRecord>).sort((a, b) => (a[1].spawnedAt ?? 0) - (b[1].spawnedAt ?? 0));
-      if (!recs.length) return {};
-      // the parent's model now (Stage 3.4s: a child on another one says which; a pin runs every session on the pin)
-      const pm: any = agent.pinnedRef() ? undefined : (await conv.agent(context).catch(() => undefined))?.model;
-      const other = (m: any) => !agent.pinnedRef() && typeof m?.ownModel?.provider === "string" && typeof m.ownModel.modelId === "string" && (m.ownModel.provider !== pm?.provider || m.ownModel.modelId !== pm?.modelId);
-      const subagents = [];
-      for (const [name, r] of recs) {
-        const m = await metaOf(r.sessionId);
-        const deleted = !m?.createdAt || !!m.deletedAt;
-        if (!deleted) parents.set(String(r.sessionId), String(conv.id));
-        const busy = !deleted && agent.activity.field(String(r.sessionId)).busy === true;
-        const status = childStatus(r, { deleted, busy });
-        subagents.push({
-          name, id: String(r.sessionId), status: status === "idle" && childQueued(r, busy) ? "queued" : status,
-          ...(typeof r.asked === "string" ? { asked: maskAll(r.asked).slice(0, MAX_ASKED) } : {}),
-          ...(r.askedAt ? { askedAt: r.askedAt } : {}), ...(r.answeredAt ? { answeredAt: r.answeredAt } : {}),
-          ...(r.status === "failed" && r.error ? { error: maskAll(r.error).slice(0, 300) } : {}),
-          ...(!deleted && other(m) ? { model: { provider: maskAll(m.ownModel.provider), modelId: maskAll(m.ownModel.modelId) } } : {}),
-          ...(!deleted && m?.toolset === "read-only" ? { toolset: "read-only" } : {}),
-        });
-      }
-      return { subagents };
-    },
-  });
+  registerState("subagents", { order: 89, hub: true, load: (conv) => subagentsField(agent, conv, parents) });
 
   // (Stage 5.2b, D273) how far the linked sessions at work have come: a parent's subagents, a lead's members
   registerState("linkedProgress", {

@@ -11,6 +11,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { InboxDoc, LiveDoc } from "@earendil-works/pi-durable";
 import { argLine, BOARD_FINISHED, boardNow, dismissFailure, registerSubagentBoardRoutes, subagentsBoard } from "../src/features/subagents-board.ts";
+import { subagentsField } from "../src/features/subagents.ts";
 import { PROGRESS_SCAN, runProgress } from "../src/live-now.ts";
 import { SubagentsDoc } from "../src/subagents.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
@@ -114,6 +115,37 @@ describe("the board over several parents (in-process agent)", () => {
     try { expect(session(await board(), "p4")).toBeUndefined(); } finally { busy.add(ids["busy-one"]); }
     // an urgent session (p4: work, long ago) before a quiet one (p6: one answer, the newest of all)
     expect((await board([ids.p6, ids.p4])).sessions.map((s: any) => s.id)).toEqual([ids.p4, ids.p6]);
+  });
+
+  // (Stage 5.3h) the cuts come from the records and metas: only the shown children's inboxes and models are read
+  test("only the children shown have their waiting messages and model read", async () => {
+    const h = agent.harness, snapshot = h.snapshot, conversation = h.conversation;
+    let inboxes = 0, convs = 0;
+    h.snapshot = (doc: any, ...a: any[]) => { if (doc === InboxDoc) inboxes++; return snapshot.call(h, doc, ...a); };
+    h.conversation = (...a: any[]) => { convs++; return conversation.apply(h, a); };
+    try {
+      const s2 = session(await board([ids.p2]), "p2");
+      expect([s2.agents.length, s2.older.done]).toEqual([25, 6]);
+      // 25 inboxes, and the agent documents of the parent and those 25 (no level in their metas): was 31 and 32
+      expect([inboxes, convs]).toEqual([25, 26]);
+    } finally { h.snapshot = snapshot; h.conversation = conversation; }
+  });
+
+  // (Stage 5.3h) the session state's `subagents`: a child its record marks deleted is not read
+  test("the state's subagents: every child in spawn order, a deleted one without reading its meta", async () => {
+    const h = agent.harness, snapshot = h.snapshot;
+    const read: string[] = [];
+    h.snapshot = (doc: any, id: any, ...a: any[]) => { if (doc === A.SessionMeta) read.push(String(id)); return snapshot.call(h, doc, id, ...a); };
+    const seen = new Map<string, string>();
+    try {
+      const p1 = await agent.harness.conversation(Number(ids.p1), A.context);
+      const f: any = await subagentsField(agent, p1, seen);
+      // (worker: asked, and the agent's activity has it idle: queued)
+      expect(f.subagents.map((s: any) => [s.name, s.status])).toEqual([["worker", "queued"], ["broke", "failed"], ["halted", "stopped"], ["fine", "idle"], ["gone", "deleted"]]);
+      expect([read.includes(ids.gone), read.includes(ids.fine), seen.has(ids.gone), seen.get(ids.fine)]).toEqual([false, true, false, ids.p1]); // (was read)
+      const c: any = await subagentsField(agent, await agent.harness.conversation(Number(ids.fine), A.context));
+      expect(c.subagentOf).toMatchObject({ sessionId: ids.p1, name: "fine", title: "First parent", gone: false });
+    } finally { h.snapshot = snapshot; }
   });
 
   test("a dismissed failure: durable in the parent's record, finished (capped) from then on; a newer failure needs someone again; refusals", async () => {
