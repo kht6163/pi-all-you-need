@@ -11,7 +11,8 @@ import { join } from "node:path";
 import { branchField, HEAD_FRESH_MS, HEAD_WAIT_MS, HeadCache, headOf, headWithin, parseGitDir, parseHead, sameHead } from "../src/branch.ts";
 import { I18N_LOCALES } from "../src/static.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
-import { pollState } from "./helpers/http.ts";
+import { hostGitFor } from "./helpers/git.ts";
+import { pollState, sseState } from "./helpers/http.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
 import { appSource, cssSource, htmlSource, loadLib, publicSource, serverSource, withLocale } from "./helpers/source.ts";
 
@@ -28,11 +29,7 @@ mkdirSync(testHome, { recursive: true });
 const hasGit = !!Bun.which("git");
 const SECRET = "branch-http-stub-secret-0123456789abcdef";
 /** Host git for the test's own setup (the server reads HEAD through its sandbox). */
-const hostGit = (cwd: string, ...args: string[]) => {
-  const r = Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "init.defaultBranch=main", ...args], { cwd, env: { ...process.env, HOME: testHome, GIT_CONFIG_NOSYSTEM: "1" } });
-  if (r.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr.toString()}`);
-  return r.stdout.toString();
-};
+const hostGit = hostGitFor(testHome);
 /** The helper's readTextFile over the host's files (the server's goes through the sandbox). */
 // the helper's fileInfo (lstat), canonicalPath (realpath) and readTextFile over the host's files; calls are counted
 const hostCalls: string[] = [];
@@ -209,23 +206,6 @@ describe("branch in /state and the SSE state", () => {
   };
   /** /state until `ok` holds for it (the head is kept HEAD_FRESH_MS). */
   const stateUntil = (id: string, ok: (st: any) => boolean) => pollState({ get }, id, (st) => ok(st) && st, { ms: HEAD_FRESH_MS * 3, every: 100 });
-  /** The SSE states of a session, each passed to `each`, until the signal aborts. */
-  const states = (id: string, signal: AbortSignal, each: (x: any) => void) => (async () => {
-    const r = await fetch(`${s.base}/api/sessions/${id}/events`, { signal });
-    const reader = (r.body as ReadableStream<Uint8Array>).getReader();
-    const dec = new TextDecoder();
-    let buf = "";
-    try {
-      for (;;) {
-        const { value, done } = await reader.read();
-        if (done) return;
-        buf += dec.decode(value, { stream: true });
-        const parts = buf.split("\n\n");
-        buf = parts.pop() ?? "";
-        for (const p of parts) { if (/^event: /m.test(p)) continue; const m = /^data: (.*)$/m.exec(p); if (m) each(JSON.parse(m[1])); } // (named events: not states)
-      }
-    } catch {}
-  })();
 
   test("start", async () => { s = await startServer({ home, env: SERVER_ENV }); }, 40000);
 
@@ -242,22 +222,22 @@ describe("branch in /state and the SSE state", () => {
     const G = join(tmp, "repo");
     mkdirSync(G, { recursive: true });
     writeFileSync(join(G, "a.txt"), "a\n");
-    hostGit(G, "init", "-q"); hostGit(G, "add", "-A"); hostGit(G, "commit", "-qm", "init");
+    hostGit(G, ["init", "-q"]); hostGit(G, ["add", "-A"]); hostGit(G, ["commit", "-qm", "init"]);
     const { id } = await session(G);
     expect((await get(`/api/sessions/${id}/state`)).j).toMatchObject({ branch: "main" });
     expect("detached" in (await get(`/api/sessions/${id}/state`)).j).toBe(false);
-    hostGit(G, "checkout", "-qb", "feature/x");
+    hostGit(G, ["checkout", "-qb", "feature/x"]);
     expect((await stateUntil(id, (st) => st.branch === "feature/x")).branch).toBe("feature/x");
-    const sha = hostGit(G, "rev-parse", "HEAD").trim();
-    hostGit(G, "checkout", "-q", "--detach");
+    const sha = hostGit(G, ["rev-parse", "HEAD"]).trim();
+    hostGit(G, ["checkout", "-q", "--detach"]);
     expect(await stateUntil(id, (st) => st.detached)).toMatchObject({ branch: sha.slice(0, 7), detached: true });
-    hostGit(G, "checkout", "-q", "main");
+    hostGit(G, ["checkout", "-q", "main"]);
     // a branch name holding a known secret: masked (the pill shows repository text)
-    hostGit(G, "checkout", "-qb", `x-${SECRET}`);
+    hostGit(G, ["checkout", "-qb", `x-${SECRET}`]);
     const masked = await stateUntil(id, (st) => typeof st.branch === "string" && st.branch.startsWith("x-"));
     expect(masked.branch).toContain("[REDACTED]");
     expect(JSON.stringify(masked)).not.toContain(SECRET);
-    hostGit(G, "checkout", "-q", "main");
+    hostGit(G, ["checkout", "-q", "main"]);
 
     const w = await session(G, true);
     expect(w.worktree?.branch).toBe(`piayn/${w.id}`);
@@ -272,20 +252,17 @@ describe("branch in /state and the SSE state", () => {
     const G = join(tmp, "repo2");
     mkdirSync(G, { recursive: true });
     writeFileSync(join(G, "a.txt"), "a\n");
-    hostGit(G, "init", "-q"); hostGit(G, "add", "-A"); hostGit(G, "commit", "-qm", "init");
+    hostGit(G, ["init", "-q"]); hostGit(G, ["add", "-A"]); hostGit(G, ["commit", "-qm", "init"]);
     const { id } = await session(G);
-    const seen: any[] = [];
-    const ac = new AbortController();
-    void states(id, ac.signal, (x) => seen.push(x));
+    const sse = await sseState(s.base, id), seen = sse.states;
     try {
-      for (let i = 0; i < 100 && !seen.length; i++) await Bun.sleep(20);
       expect(seen[0]).toMatchObject({ branch: "main" });
       const r = await fetch(`${s.base}/api/sessions/${id}/messages`, { method: "POST", headers: J(), body: JSON.stringify({ text: "STUB_BASH:git checkout -q -b from-agent" }) });
       expect(r.status).toBe(202);
-      for (const until = Date.now() + 20000; Date.now() < until && seen.at(-1)?.branch !== "from-agent"; ) await Bun.sleep(50);
+      await sse.until((st) => st.branch === "from-agent", 20_000);
       expect(seen.at(-1)?.branch).toBe("from-agent");
-      expect(hostGit(G, "branch", "--show-current").trim()).toBe("from-agent");
-    } finally { ac.abort(); }
+      expect(hostGit(G, ["branch", "--show-current"]).trim()).toBe("from-agent");
+    } finally { sse.close(); }
   }, 60000);
 
   test("stop", async () => { await s.stop(); });

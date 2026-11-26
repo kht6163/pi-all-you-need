@@ -10,6 +10,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { hostGitFor } from "./helpers/git.ts";
 import { client, newSession, runTools, waitReply } from "./helpers/http.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 
@@ -18,10 +19,8 @@ const tmp = tmpHome("piayn-archify-folder-");
 const P = join(tmp, "proj"), OUT = join(tmp, "outside"), HOME = join(tmp, "home");
 const EXAMPLE = join(import.meta.dir, "..", "vendor", "archify", "examples", "agent-tool-call.workflow.json");
 const folderOf = (id: string) => join(HOME, "data", "archify", id);
-const git = (...args: string[]) => {
-  const r = Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "init.defaultBranch=main", ...args], { cwd: P, env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: tmp, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" } });
-  return r.stdout.toString();
-};
+const hostGit = hostGitFor(tmp);
+const git = (...args: string[]) => hostGit(P, args);
 
 describe("the session's Archify folder", () => {
   let s: Srv, c: ReturnType<typeof client>, pid = "";

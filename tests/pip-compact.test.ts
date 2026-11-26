@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { AgentDoc, ProviderDoc } from "@earendil-works/pi-durable";
 import { countOnce, createPipCompaction, LEFT_OUT, LEFT_OUT_RESULT, leaveOutside, NOTES_HEAD, RETRY_AFTER_MS, SUMMARY_MEMO, summaryPrompt, summarySource, type Made } from "../src/pip-compact.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
-import { client, pollState, stateOf, type Client } from "./helpers/http.ts";
+import { client, pollState, sseState, stateOf, type Client } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
 import { startServer, TEST_PROJECT, waitLog, type Srv } from "./helpers/server.ts";
 
@@ -277,28 +277,10 @@ async function untilStarted(id: string, n: number, ms = 5000): Promise<number[]>
 }
 const tokens = (st: any) => Number(st.usage?.input ?? 0) + Number(st.usage?.output ?? 0);
 const openPip = async () => { const o = await c.post("/api/pip/open", {}); expect(o.status).toBe(200); return String(o.j.id); };
-/** The SSE states of session `id` until one satisfies `pick` (named events skipped); the stream is closed after. */
-async function sseState(id: string, pick: (st: any) => boolean, ms = 10_000): Promise<any> {
-  const ac = new AbortController();
-  const r = await fetch(`${srv.base}/api/sessions/${id}/events`, { signal: ac.signal });
-  const reader = (r.body as ReadableStream<Uint8Array>).getReader();
-  const dec = new TextDecoder();
-  let buf = "";
-  try {
-    for (const end = Date.now() + ms; Date.now() < end;) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buf += dec.decode(value, { stream: true });
-      const parts = buf.split("\n\n");
-      buf = parts.pop() ?? "";
-      for (const p of parts) {
-        if (/^event: /m.test(p)) continue;
-        const m = /^data: (.*)$/m.exec(p);
-        if (m) { const st = JSON.parse(m[1]!); if (pick(st)) return st; }
-      }
-    }
-  } finally { ac.abort(); }
-  throw new Error("no such SSE state");
+/** The first SSE state of session `id` that satisfies `pick` (named events skipped); the stream is closed after. */
+async function firstSse(id: string, pick: (st: any) => boolean, ms = 10_000): Promise<any> {
+  const sse = await sseState(srv.base, id);
+  try { return await sse.until(pick, ms); } finally { sse.close(); }
 }
 
 describe("end to end (stub)", () => {
@@ -365,7 +347,7 @@ describe("end to end (stub)", () => {
     expect(st.pipCompact.taskId).toBe((await untilStarted(pip, 1))[0]!);
     expect(st.pipCompact.taskId).toBe(k.j.task);
     // the open stream's state carries it too (a hub contributor)
-    const s = await sseState(pip, (x) => x.pipCompact !== undefined);
+    const s = await firstSse(pip, (x) => x.pipCompact !== undefined);
     expect(s.pipCompact).toEqual(st.pipCompact);
     // a second manual attempt is made (not the threshold wait) and fails the same way, as a newer task
     const k2 = await c.post(`/api/sessions/${pip}/compact`, {});

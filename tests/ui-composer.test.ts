@@ -3,19 +3,12 @@
 // and read, the ↑/↓ key before Enter sends, the desktop focus on open). Browser-less.
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
+import { MemStorage } from "./helpers/fakedom.ts";
 import { appSource, fnBody, hookFns, loadLib } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 const UI = loadLib();
 
-class MemStorage {
-  m = new Map<string, string>();
-  getItem(k: string) { return this.m.has(k) ? this.m.get(k)! : null; }
-  setItem(k: string, v: string) { this.m.set(k, String(v)); }
-  removeItem(k: string) { this.m.delete(k); }
-  get length() { return this.m.size; }
-  key(i: number) { return [...this.m.keys()][i] ?? null; }
-}
 const throwing = { getItem() { throw new Error("blocked"); }, setItem() { throw new Error("quota"); }, removeItem() { throw new Error("blocked"); } };
 
 describe("lib.js drafts", () => {

@@ -29,7 +29,7 @@ import {
 } from "../src/webhooks.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { between, serverSource } from "./helpers/source.ts";
-import { client, waitReply, type Client } from "./helpers/http.ts";
+import { client, sseEvents, waitReply, type Client } from "./helpers/http.ts";
 import { startServer, TEST_PROJECT, waitLog, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
@@ -591,17 +591,12 @@ describe("over HTTP (stub server, auth off)", () => {
 
   test("secrets never in list answers, SSE or the log; rotate kills the old secret; a deleted session takes its hooks", async () => {
     // an SSE stream of the session while a post arrives
-    const ac = new AbortController();
-    const res = await fetch(`${srv.base}/api/sessions/${sid}/events`, { signal: ac.signal });
-    const reader = res.body!.getReader();
-    let sse = "";
-    const reading = (async () => { try { for (;;) { const { value, done } = await reader.read(); if (done) break; sse += new TextDecoder().decode(value); } } catch {} })();
+    const stream = await sseEvents(`${srv.base}/api/sessions/${sid}/events`);
     expect((await hook(gen.path, JSON.stringify({ n: "sse-check" }))).status).toBe(202);
     await waitReply(c, sid, "sse-check");
-    for (let end = Date.now() + 3000; !sse.includes("sse-check") && Date.now() < end;) await Bun.sleep(20);
-    ac.abort();
-    await reading;
-    expect(sse).toContain("sse-check");
+    await stream.until("the post on the stream", (_, text) => text.includes("sse-check"), 3000);
+    stream.close();
+    const sse = stream.text;
     const rot = await c.post(`/api/webhooks/${gen.id}/rotate`, {});
     expect([rot.status, rot.j.path]).toEqual([200, `/hook/${gen.id}/${rot.j.secret}`]);
     expect((await hook(gen.path, "{}")).status).toBe(404);

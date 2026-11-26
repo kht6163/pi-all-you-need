@@ -15,6 +15,7 @@ import { join } from "node:path";
 import { childLine, childQueued, childStatus, MAX_CHILDREN, MAX_REPORT, modelFailure, MODEL_FAILED, queueNote, reportText, SUBAGENT_MESSAGE_KIND, SUBAGENT_NAME, whyUnanswered } from "../src/subagents.ts";
 import { lastProgressAt, span, stallSettings, STALLED_MINUTES } from "../src/stall.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
+import { hostGitFor } from "./helpers/git.ts";
 import { client, newSession, pollState, send, sseState, stateOf, stubTools, type Client } from "./helpers/http.ts";
 import { startServer, TEST_PROJECT, waitLog, type Srv } from "./helpers/server.ts";
 import { missingFrom } from "./helpers/source.ts";
@@ -464,7 +465,8 @@ describe("over HTTP (stub server)", () => {
     // a git project of its own
     const proj = join(tmp, "gitproj");
     mkdirSync(proj, { recursive: true });
-    const git = (...a: string[]) => { const r = Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "init.defaultBranch=main", ...a], { cwd: proj, env: { ...process.env, HOME: fakeHome, GIT_CONFIG_NOSYSTEM: "1" } }); if (r.exitCode !== 0) throw new Error(r.stderr.toString()); };
+    const hostGit = hostGitFor(fakeHome);
+    const git = (...a: string[]) => hostGit(proj, a);
     git("init");
     writeFileSync(join(proj, "a.txt"), "a\n");
     git("add", "."); git("commit", "-m", "init");

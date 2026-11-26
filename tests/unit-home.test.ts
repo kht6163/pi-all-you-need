@@ -13,7 +13,7 @@ import { upstreamHead } from "../src/netproxy.ts";
 import { rotatingLog } from "../src/logfile.ts";
 import { bwrapPath, createConfinedEnv, SandboxFs } from "../src/sandbox.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
-import { startServer } from "./helpers/server.ts";
+import { piaynCli, startServer } from "./helpers/server.ts";
 import { testSandbox } from "./helpers/sandbox.ts";
 
 // Environment independence (tests/helpers/env.ts cleanEnv): only PIAYN_TEST_NET, PIAYN_TEST_PORT and PIAYN_BWRAP are taken
@@ -26,12 +26,7 @@ const TEST_PORT = Number(process.env.PIAYN_TEST_PORT) || 0;
 const tmp = tmpHome("piayn-qa-");
 const BUN = process.execPath;
 const mode = (p: string) => (statSync(p).mode & 0o777).toString(8);
-const cli = (args: string[], env: Record<string, string | undefined> = {}) => {
-  const e: Record<string, string> = {};
-  for (const [k, v] of Object.entries({ ...process.env, ...env })) if (v !== undefined) e[k] = v;
-  const r = Bun.spawnSync([BUN, join(ROOT, "bin/piayn.ts"), ...args], { env: e, cwd: tmp });
-  return { code: r.exitCode, out: r.stdout.toString() + r.stderr.toString() };
-};
+const cli = (args: string[], env: Record<string, string | undefined> = {}) => piaynCli(args, env, tmp);
 // A sandbox exactly like the server's (tests/helpers/sandbox.ts): the default project (workspace) inside a fake
 // PIAYN_HOME under tmp. Only the project folder is bound; nothing inside it is hidden (no path masks).
 const { home, ws, layout, sh, helperJs, sandbox } = await testSandbox(tmp);

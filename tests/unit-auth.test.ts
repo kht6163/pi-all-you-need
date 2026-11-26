@@ -6,7 +6,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, u
 import { join } from "node:path";
 import { maskExec } from "../src/mask.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
-import { startServer, TEST_PROJECT, waitLog } from "./helpers/server.ts";
+import { piaynCli, startServer, TEST_PROJECT, waitLog } from "./helpers/server.ts";
 
 // Environment independence (tests/helpers/env.ts cleanEnv): only PIAYN_TEST_NET, PIAYN_TEST_PORT and PIAYN_BWRAP are taken
 // from the caller; ambient provider credentials are removed.
@@ -21,12 +21,7 @@ const SRV_PORT = process.env.PIAYN_TEST_PORT ? TEST_PORT : undefined;
 const tmp = tmpHome("piayn-qa-");
 const BUN = process.execPath;
 const mode = (p: string) => (statSync(p).mode & 0o777).toString(8);
-const cli = (args: string[], env: Record<string, string | undefined> = {}) => {
-  const e: Record<string, string> = {};
-  for (const [k, v] of Object.entries({ ...process.env, ...env })) if (v !== undefined) e[k] = v;
-  const r = Bun.spawnSync([BUN, join(ROOT, "bin/piayn.ts"), ...args], { env: e, cwd: tmp });
-  return { code: r.exitCode, out: r.stdout.toString() + r.stderr.toString() };
-};
+const cli = (args: string[], env: Record<string, string | undefined> = {}) => piaynCli(args, env, tmp);
 /** cli, not blocking: several refusals start at once (Stage 4.7v: one after another, ten CLI starts under load took the
  *  whole 5 s of a test; each loads the server's modules before it refuses). */
 const cliAsync = async (args: string[], env: Record<string, string | undefined> = {}) => {

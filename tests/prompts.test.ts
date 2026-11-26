@@ -10,6 +10,7 @@ import { mkdirSync, realpathSync, symlinkSync, utimesSync, writeFileSync } from 
 import { dirname, join } from "node:path";
 import { COMMAND_FILE_MAX, commandRows, createCommandSources, EXPANDED_MAX, expandCommand, ExpansionTooLarge, fillTemplate, formatSkills, parseArguments, parseFrontmatter, skillMessage } from "../src/prompts.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { client, pollState, type Client } from "./helpers/http.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
@@ -175,29 +176,9 @@ mkdirSync(testHome, { recursive: true });
 const SECRET = "prompts-http-stub-secret-0123456789abcdef";
 const SERVER_ENV = { HOME: testHome, PIAYN_STUB_SECRET: SECRET };
 const J = { "content-type": "application/json" };
-function client(base: string) {
-  const call = async (path: string, init: RequestInit = {}) => {
-    const r = await fetch(`${base}${path}`, init);
-    const t = await r.text();
-    let j: any = {};
-    try { j = JSON.parse(t); } catch {}
-    return { status: r.status, j, t };
-  };
-  return {
-    get: (path: string) => call(path),
-    post: (path: string, body: unknown) => call(path, { method: "POST", headers: { origin: base, ...J }, body: JSON.stringify(body) }),
-  };
-}
-async function idleState(c: ReturnType<typeof client>, id: string): Promise<any> {
-  let st: any = {};
-  for (let i = 0; i < 200; i++) {
-    st = (await c.get(`/api/sessions/${id}/state`)).j;
-    if (!st.busy && !st.compacting && !(st.items ?? []).some((x: any) => x.queued)) return st;
-    await Bun.sleep(50);
-  }
-  throw new Error(`session did not settle: ${JSON.stringify(st).slice(-500)}`);
-}
-async function say(c: ReturnType<typeof client>, id: string, text: string) {
+const idleState = (c: Client, id: string): Promise<any> =>
+  pollState(c, id, (st) => !st.busy && !st.compacting && !(st.items ?? []).some((x: any) => x.queued) && st, { ms: 10_000, every: 50, what: "the session settled" });
+async function say(c: Client, id: string, text: string) {
   expect((await c.post(`/api/sessions/${id}/messages`, { text })).status).toBe(202);
   return idleState(c, id);
 }
@@ -206,7 +187,7 @@ const lastText = (s: any) => [...s.items].reverse().find((i: any) => i.type === 
 describe("templates and skills over HTTP", () => {
   const home = join(tmp, "home-http");
   const P = join(tmp, "proj-http");
-  let s: Srv, c: ReturnType<typeof client>, sid = "";
+  let s: Srv, c: Client, sid = "";
 
   test("start, a project with templates and skills, a session", async () => {
     put(join(P, ".pi", "prompts", "review.md"), `---\ndescription: Review a file ${SECRET}\nargument-hint: <file>\n---\nPlease review $1 (then: \${@:2})`);
@@ -235,7 +216,7 @@ describe("templates and skills over HTTP", () => {
       { name: "skill:archify", kind: "skill", description: expect.stringContaining("Create validated architecture"), source: "builtin" },
       { name: "skill:globby", kind: "skill", description: "A global skill", source: "global" },
     ]);
-    expect(r.t).not.toContain(SECRET);
+    expect(JSON.stringify(r.j)).not.toContain(SECRET);
     expect((await c.get("/api/sessions/99999/commands")).status).toBe(404);
     // the built-in /skill:design (Stage 4.0e, src/design/mounts.ts) while its switch (off by default) is on: after Archify's
     expect((await c.post("/api/extensions", { id: "design", on: true })).status).toBe(200);
@@ -307,7 +288,7 @@ describe("templates and skills over HTTP", () => {
     const r = await c.get(`/api/projects/${pid}/commands`);
     expect(r.status).toBe(200);
     expect(r.j.commands).toEqual((await c.get(`/api/sessions/${sid}/commands`)).j.commands);
-    expect(r.t).not.toContain(SECRET);
+    expect(JSON.stringify(r.j)).not.toContain(SECRET);
     expect((await c.get("/api/projects/nosuch/commands")).status).toBe(404);
     expect((await c.post(`/api/projects/${pid}/commands`, {})).status).toBe(405);
   }, 40000);

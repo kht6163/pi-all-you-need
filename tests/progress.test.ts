@@ -14,7 +14,7 @@ import { scannedProgress } from "../src/agent.ts";
 import { blockedInPlanMode, blockedReadOnly, PLAN_APPROVED, PLAN_APPROVED_TOOL } from "../src/plan.ts";
 import { applyProgressCall, checklistOf, nowStep, parseChecklist, progressCall, progressReply, progressState, PROGRESS_SCAN, STEP_CHARS, STEPS_KEPT, TOOL_STEPS } from "../src/progress.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
-import { client, newSession, pollState, runTools, stateOf, waitReply, type Client } from "./helpers/http.ts";
+import { client, newSession, pollState, runTools, sseEvents, stateOf, waitReply, type Client } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
 import { startServer, TEST_PROJECT, waitLog, type Srv } from "./helpers/server.ts";
 
@@ -150,22 +150,7 @@ describe("over HTTP (the stub's echo)", () => {
     const id = await newSession(c, { projectId: pid });
     const ac = new AbortController();
     const events: any[] = [];
-    void (async () => {
-      try {
-        const r = await fetch(`${s.base}/api/sessions/events`, { signal: ac.signal });
-        const reader = (r.body as ReadableStream<Uint8Array>).getReader();
-        const dec = new TextDecoder();
-        let buf = "";
-        for (;;) {
-          const { value, done } = await reader.read();
-          if (done) return;
-          buf += dec.decode(value, { stream: true });
-          const parts = buf.split("\n\n");
-          buf = parts.pop() ?? "";
-          for (const p of parts) if (/^event: sessions$/m.test(p)) events.push(JSON.parse(/^data: (.*)$/m.exec(p)![1]!));
-        }
-      } catch {}
-    })();
+    await sseEvents(`${s.base}/api/sessions/events`, { signal: ac.signal, each: (e) => { if (e.event === "sessions") events.push(JSON.parse(e.data)); } });
     try {
       await say(id, "Steps:\n- [x] a\n- [ ] b\n- [ ] c");
       await progressIs(id, (p) => p?.total === 3);

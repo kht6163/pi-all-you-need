@@ -7,6 +7,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { client, pollState, sseState, type Client } from "./helpers/http.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
@@ -19,29 +20,9 @@ const SECRET = "ctx-http-stub-secret-0123456789abcdef";
 
 const SERVER_ENV = { HOME: testHome, PIAYN_STUB_SECRET: SECRET };
 const J = { "content-type": "application/json" };
-function client(base: string) {
-  const call = async (path: string, init: RequestInit = {}) => {
-    const r = await fetch(`${base}${path}`, init);
-    const t = await r.text();
-    let j: any = {};
-    try { j = JSON.parse(t); } catch {}
-    return { status: r.status, j, t };
-  };
-  return {
-    get: (path: string) => call(path),
-    post: (path: string, body: unknown, headers: Record<string, string> = { origin: base, ...J }) => call(path, { method: "POST", headers, body: typeof body === "string" ? body : JSON.stringify(body) }),
-  };
-}
-async function idleState(c: ReturnType<typeof client>, id: string): Promise<any> {
-  let st: any = {};
-  for (let i = 0; i < 200; i++) {
-    st = (await c.get(`/api/sessions/${id}/state`)).j;
-    if (!st.busy && !st.compacting && !(st.items ?? []).some((x: any) => x.queued)) return st;
-    await Bun.sleep(50);
-  }
-  throw new Error(`session did not settle: ${JSON.stringify(st).slice(-500)}`);
-}
-async function say(c: ReturnType<typeof client>, id: string, text: string) {
+const idleState = (c: Client, id: string): Promise<any> =>
+  pollState(c, id, (st) => !st.busy && !st.compacting && !(st.items ?? []).some((x: any) => x.queued) && st, { ms: 10_000, every: 50, what: "the session settled" });
+async function say(c: Client, id: string, text: string) {
   expect((await c.post(`/api/sessions/${id}/messages`, { text })).status).toBe(202);
   return idleState(c, id);
 }
@@ -51,7 +32,7 @@ describe("compact / reset / instructions over HTTP", () => {
   const home = join(tmp, "home1");
   const P = join(tmp, "proj");
   mkdirSync(P, { recursive: true });
-  let s: Srv, c: ReturnType<typeof client>, sid = "";
+  let s: Srv, c: Client, sid = "";
 
   test("start, a project and a session", async () => {
     s = await startServer({ home, env: SERVER_ENV });
@@ -167,58 +148,28 @@ describe("compact / reset / instructions over HTTP", () => {
     expect(st.live.startedAt).toBeLessThanOrEqual(st.live.now);
     expect(st.live.now - st.live.startedAt).toBeLessThan(30000);
     // the event stream's states: the same start (the hub looks it up when the run appears)
-    const ac = new AbortController();
-    const r = await fetch(`${s.base}/api/sessions/${sid}/events`, { signal: ac.signal });
-    const reader = (r.body as ReadableStream<Uint8Array>).getReader();
-    const dec = new TextDecoder();
-    let buf = "", seen: any;
-    const until = Date.now() + 10000;
-    while (!seen && Date.now() < until) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buf += dec.decode(value);
-      for (const m of buf.matchAll(/^data: (.*)$/gm)) { const x = JSON.parse(m[1]); if (x.live?.startedAt) seen = x; }
-    }
-    ac.abort();
-    expect(seen?.live.startedAt).toBe(st.live.startedAt);
+    const sse = await sseState(s.base, sid);
+    const seen = await sse.until((x) => x.live?.startedAt).finally(sse.close);
+    expect(seen.live.startedAt).toBe(st.live.startedAt);
     expect((await idleState(c, sid)).live).toBeUndefined();
   }, 60000);
 
   test("live line: a client attaching to a running hub gets the server clock of now, not of the last view change", async () => {
     // a first client keeps the hub (it reads on, so the stream stays attached); a tool that sleeps leaves the view
     // unchanged for seconds
-    const states = (signal: AbortSignal, each: (x: any) => void) => (async () => {
-      const r = await fetch(`${s.base}/api/sessions/${sid}/events`, { signal });
-      const reader = (r.body as ReadableStream<Uint8Array>).getReader();
-      const dec = new TextDecoder();
-      let buf = "";
-      try {
-        for (;;) {
-          const { value, done } = await reader.read();
-          if (done) return;
-          buf += dec.decode(value, { stream: true });
-          const parts = buf.split("\n\n");
-          buf = parts.pop() ?? "";
-          for (const p of parts) { if (/^event: /m.test(p)) continue; const m = /^data: (.*)$/m.exec(p); if (m) each(JSON.parse(m[1])); } // (named events: not states)
-        }
-      } catch {}
-    })();
-    const a1 = new AbortController(), a2 = new AbortController();
+    let a: Awaited<ReturnType<typeof sseState>> | undefined, b: typeof a;
     try {
-      let first: any;
-      void states(a1.signal, (x) => { first = x; });
-      for (let i = 0; i < 100 && !first; i++) await Bun.sleep(20);
+      a = await sseState(s.base, sid);
       expect((await c.post(`/api/sessions/${sid}/messages`, { text: "STUB_BASH:sleep 3" })).status).toBe(202);
-      for (let i = 0; i < 200 && !(first?.busy && first.items.at(-1)?.type === "tool"); i++) await Bun.sleep(20);
-      expect(first.items.at(-1)).toMatchObject({ type: "tool", status: "running" });
+      await a.until((x) => x.busy && x.items.at(-1)?.type === "tool", 4000);
+      expect(a.state.items.at(-1)).toMatchObject({ type: "tool", status: "running" });
       await Bun.sleep(1200);
       const t0 = Date.now();
-      let second: any;
-      void states(a2.signal, (x) => { second ??= x; });
-      for (let i = 0; i < 100 && !second; i++) await Bun.sleep(20);
+      b = await sseState(s.base, sid);
+      const second = b.states[0];
       expect(second.busy).toBe(true);
       expect(second.live.now).toBeGreaterThanOrEqual(t0);
-    } finally { a1.abort(); a2.abort(); }
+    } finally { a?.close(); b?.close(); }
     await idleState(c, sid);
   }, 60000);
 

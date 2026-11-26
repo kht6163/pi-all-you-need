@@ -5,18 +5,11 @@
 // app.js wiring (where the references are written and put back, the send's hold) and the CSS. Browser-less; the
 // browser steps are tests/e2e.d/attachments.ts.
 import { describe, expect, test } from "bun:test";
+import { MemStorage } from "./helpers/fakedom.ts";
 import { appSource, cssSource, fnBody, hookFns, loadLib } from "./helpers/source.ts";
 
 const UI = loadLib();
 
-class MemStorage {
-  m = new Map<string, string>();
-  getItem(k: string) { return this.m.has(k) ? this.m.get(k)! : null; }
-  setItem(k: string, v: string) { this.m.set(k, String(v)); }
-  removeItem(k: string) { this.m.delete(k); }
-  get length() { return this.m.size; }
-  key(i: number) { return [...this.m.keys()][i] ?? null; }
-}
 const throwing = { getItem() { throw new Error("blocked"); }, setItem() { throw new Error("quota"); }, removeItem() { throw new Error("blocked"); } };
 const chip = (name: string, more: object = {}) => ({ key: 1, sid: "5", file: null, name, display: name, size: 70, image: name.endsWith(".png"), status: "done", ...more });
 

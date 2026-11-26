@@ -15,6 +15,8 @@ import { forkTitle, InputRejected, resendText, summarize, TITLE_MAX } from "../s
 import { setTokenHashSource } from "../src/mask.ts";
 import { I18N_LOCALES } from "../src/static.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { hostGitFor } from "./helpers/git.ts";
+import { client, pollState, type Client } from "./helpers/http.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 import { appSource, cssSource, fnBody, htmlSource, loadLib, withLocale } from "./helpers/source.ts";
 
@@ -31,41 +33,16 @@ const tmp = tmpHome("piayn-resend-");
 const testHome = join(tmp, "fake-home");
 mkdirSync(testHome, { recursive: true });
 const hasGit = !!Bun.which("git");
-const hostGit = (cwd: string, ...args: string[]) => {
-  const r = Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "init.defaultBranch=main", ...args], { cwd, env: { ...process.env, HOME: testHome, GIT_CONFIG_NOSYSTEM: "1" } });
-  if (r.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr.toString()}`);
-  return r.stdout.toString();
-};
+const hostGit = hostGitFor(testHome);
 const STUB_KEY = `stub-env-key-${crypto.randomUUID().replace(/-/g, "")}`;
 
 const SERVER_ENV = { HOME: testHome, PIAYN_STUB_PROVIDERS: "1", PIAYN_STUB_KEY: STUB_KEY };
 const J = { "content-type": "application/json" };
-function client(base: string) {
-  const call = async (path: string, init: RequestInit = {}) => {
-    const r = await fetch(`${base}${path}`, init);
-    const t = await r.text();
-    let j: any = {};
-    try { j = JSON.parse(t); } catch {}
-    return { status: r.status, j, t };
-  };
-  return {
-    get: (path: string) => call(path),
-    post: (path: string, body: unknown) => call(path, { method: "POST", headers: { origin: base, ...J }, body: JSON.stringify(body) }),
-  };
-}
-async function idleState(c: ReturnType<typeof client>, id: string, want = 0): Promise<any> {
-  let st: any = {};
-  for (let i = 0; i < 300; i++) {
-    st = (await c.get(`/api/sessions/${id}/state`)).j;
-    const n = (st.items ?? []).filter((x: any) => x.type === "assistant").length;
-    if (!st.busy && !(st.items ?? []).some((x: any) => x.queued) && n >= want) return st;
-    await Bun.sleep(50);
-  }
-  throw new Error(`session did not settle: ${JSON.stringify(st).slice(-500)}`);
-}
-async function say(c: ReturnType<typeof client>, id: string, text: string) {
+const idleState = (c: Client, id: string, want = 0): Promise<any> =>
+  pollState(c, id, (st) => !st.busy && !(st.items ?? []).some((x: any) => x.queued) && (st.items ?? []).filter((x: any) => x.type === "assistant").length >= want && st, { ms: 15_000, every: 50, what: "the session settled" });
+async function say(c: Client, id: string, text: string) {
   const r = await c.post(`/api/sessions/${id}/messages`, { text });
-  expect([r.status, r.t]).toEqual([202, r.t]);
+  expect([r.status, r.j]).toEqual([202, r.j]);
   return idleState(c, id);
 }
 const answers = (s: any) => s.items.filter((i: any) => i.type === "assistant");
@@ -117,7 +94,7 @@ describe("resend helpers", () => {
 describe("POST /api/sessions/:id/resend", () => {
   const home = join(tmp, "home1");
   const P = join(tmp, "plain");
-  let s: Srv, c: ReturnType<typeof client>, pid = "", src = "";
+  let s: Srv, c: Client, pid = "", src = "";
   let st0: any;
   afterAll(async () => { await s?.stop(); });
   const sessionsCount = async () => (await c.get("/api/sessions")).j.sessions.length;
@@ -289,10 +266,10 @@ describe.skipIf(!bwrapAvailable() || !hasGit)("resend with its own git worktree"
   afterAll(async () => { await s?.stop(); });
   test("worktree: true gives the new session its own worktree; a repeat keeps it", async () => {
     mkdirSync(R, { recursive: true });
-    hostGit(R, "init", "-q");
+    hostGit(R, ["init", "-q"]);
     writeFileSync(join(R, "a.txt"), "one\n");
-    hostGit(R, "add", "-A");
-    hostGit(R, "commit", "-q", "-m", "init");
+    hostGit(R, ["add", "-A"]);
+    hostGit(R, ["commit", "-q", "-m", "init"]);
     s = await startServer({ home, env: SERVER_ENV });
     const c = client(s.base);
     const pr = (await c.post("/api/projects", { path: R })).j;
@@ -319,7 +296,7 @@ describe.skipIf(!bwrapAvailable() || !hasGit)("resend with its own git worktree"
     expect(rs[0].j.worktree).toEqual({ branch: `piayn/${rs[0].j.id}` });
     expect(rs[1].j.worktree).toEqual(rs[0].j.worktree);
     expect(await count()).toBe(before + 1);
-    expect(hostGit(R, "branch", "--list", "piayn/*").trim().split("\n").length).toBe(2);
+    expect(hostGit(R, ["branch", "--list", "piayn/*"]).trim().split("\n").length).toBe(2);
   }, 120000);
 });
 

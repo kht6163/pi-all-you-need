@@ -11,6 +11,7 @@ import { maskingModels } from "../src/models.ts";
 import { createConfinedEnv } from "../src/sandbox.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
 import { testSandbox } from "./helpers/sandbox.ts";
+import { piaynCli } from "./helpers/server.ts";
 
 // Environment independence (tests/helpers/env.ts cleanEnv): only PIAYN_TEST_NET, PIAYN_TEST_PORT and PIAYN_BWRAP are taken
 // from the caller; ambient provider credentials are removed.
@@ -20,13 +21,7 @@ cleanEnv();
 // probes no port (a picked one could be taken by a parallel test worker, and the refusal would turn into exit 4).
 const TEST_PORT = Number(process.env.PIAYN_TEST_PORT) || 0;
 const tmp = tmpHome("piayn-qa-");
-const BUN = process.execPath;
-const cli = (args: string[], env: Record<string, string | undefined> = {}) => {
-  const e: Record<string, string> = {};
-  for (const [k, v] of Object.entries({ ...process.env, ...env })) if (v !== undefined) e[k] = v;
-  const r = Bun.spawnSync([BUN, join(ROOT, "bin/piayn.ts"), ...args], { env: e, cwd: tmp });
-  return { code: r.exitCode, out: r.stdout.toString() + r.stderr.toString() };
-};
+const cli = (args: string[], env: Record<string, string | undefined> = {}) => piaynCli(args, env, tmp);
 // A sandbox exactly like the server's (tests/helpers/sandbox.ts): the default project (workspace) inside a fake
 // PIAYN_HOME under tmp. Only the project folder is bound; nothing inside it is hidden (no path masks).
 const { home, ws, sh, sfs } = await testSandbox(tmp);

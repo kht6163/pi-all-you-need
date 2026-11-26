@@ -21,7 +21,8 @@ import * as A from "../src/agent.ts";
 import { registerSecret } from "../src/mask.ts";
 import { cursorBind, cursorMemo, cursorState, HAVE_COUNT_MAX, HAVE_MAX, itemsDelta, parseHave, pushMessage, revState, revToken, sameJson, settledCount, stateCursor, stateDelta, streamDeltas, withRev, type PushBase } from "../src/state-cursor.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
-import { client, pollState, type Client } from "./helpers/http.ts";
+import { hostGitFor } from "./helpers/git.ts";
+import { client, pollState, sseEvents, type Client } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
 import { loadLib } from "./helpers/source.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
@@ -406,53 +407,20 @@ const testHome = join(tmp, "fake-home");
 mkdirSync(testHome, { recursive: true });
 const SERVER_ENV = { HOME: testHome };
 const hasGit = !!Bun.which("git");
-const hostGit = (cwd: string, ...args: string[]) => {
-  const r = Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "init.defaultBranch=main", ...args], { cwd, env: { ...process.env, HOME: testHome, GIT_CONFIG_NOSYSTEM: "1" } });
-  if (r.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr.toString()}`);
-};
+const hostGit = hostGitFor(testHome);
 
 /** The raw `data:` of the first state on `id`'s stream (named events skipped), opened with `query`; then closed. */
 async function firstState(s: Srv, id: string, query = ""): Promise<string> {
-  const ac = new AbortController();
-  const r = await fetch(`${s.base}/api/sessions/${id}/events${query}`, { signal: ac.signal });
-  expect(r.status).toBe(200);
-  const reader = (r.body as ReadableStream<Uint8Array>).getReader();
-  const dec = new TextDecoder();
-  let buf = "";
-  try {
-    for (const until = Date.now() + 15_000; Date.now() < until;) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buf += dec.decode(value, { stream: true });
-      const parts = buf.split("\n\n");
-      buf = parts.pop() ?? "";
-      for (const p of parts) { if (/^event: /m.test(p)) continue; const m = /^data: (.*)$/m.exec(p); if (m) return m[1]!; }
-    }
-  } finally { ac.abort(); }
-  throw new Error("no SSE state");
+  const sse = await sseEvents(`${s.base}/api/sessions/${id}/events${query}`);
+  expect(sse.status).toBe(200);
+  try { return await sse.until("the first state", (e) => e.find((x) => x.event === undefined)?.data, 15_000); } finally { sse.close(); }
 }
 const have = (raw: string) => `?have=${encodeURIComponent(JSON.parse(raw).cursor)}`;
 /** `id`'s stream opened with `query`: the raw `data:` of its states as they come (named events skipped); close() ends it. */
-function openStream(s: Srv, id: string, query = "") {
-  const ac = new AbortController();
+async function openStream(s: Srv, id: string, query = "") {
   const msgs: string[] = [];
-  const done = (async () => {
-    try {
-      const r = await fetch(`${s.base}/api/sessions/${id}/events${query}`, { signal: ac.signal });
-      const reader = (r.body as ReadableStream<Uint8Array>).getReader();
-      const dec = new TextDecoder();
-      let buf = "";
-      for (;;) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buf += dec.decode(value, { stream: true });
-        const parts = buf.split("\n\n");
-        buf = parts.pop() ?? "";
-        for (const p of parts) { if (/^event: /m.test(p)) continue; const m = /^data: (.*)$/m.exec(p); if (m) msgs.push(m[1]!); }
-      }
-    } catch {}
-  })();
-  return { msgs, close: async () => { ac.abort(); await done; } };
+  const sse = await sseEvents(`${s.base}/api/sessions/${id}/events${query}`, { each: (e) => { if (e.event === undefined) msgs.push(e.data); } });
+  return { msgs, close: async () => sse.close() };
 }
 /** Until `ok()` (20 ms steps, 20 s cap). */
 const until = (what: string, ok: () => unknown) => poll(what, ok, { ms: 20_000 });
@@ -560,10 +528,10 @@ describe("GET /api/sessions/<id>/events?have=", () => {
     const G = join(tmp, "repo");
     mkdirSync(G, { recursive: true });
     writeFileSync(join(G, "a.txt"), "one\n");
-    hostGit(G, "init", "-q");
-    hostGit(G, "add", "-A");
-    hostGit(G, "commit", "-qm", "init");
-    hostGit(G, "branch", "dev");
+    hostGit(G, ["init", "-q"]);
+    hostGit(G, ["add", "-A"]);
+    hostGit(G, ["commit", "-qm", "init"]);
+    hostGit(G, ["branch", "dev"]);
     const gp = (await c.post("/api/projects", { path: G })).j;
     const g = String((await c.post("/api/sessions", { projectId: gp.project?.id ?? gp.id })).j.id);
     for (const t of ["first", "second"]) await send(g, t);
@@ -580,7 +548,7 @@ describe("GET /api/sessions/<id>/events?have=", () => {
     expect(d.items.map((i: any) => i.code)).toEqual(["branch_switched"]);
     expect(JSON.stringify(UI.deviceCacheMerge(JSON.parse(full), d))).toBe(now);
     // (Stage 4.6a) a ?delta=1 stream open during a switch back: its note and the branch only, merged the plain stream's state
-    const plain = openStream(s, g), deltas = openStream(s, g, "?delta=1");
+    const [plain, deltas] = await Promise.all([openStream(s, g), openStream(s, g, "?delta=1")]);
     await until("both first states", () => plain.msgs.length && deltas.msgs.length);
     expect((await c.post(`/api/sessions/${g}/branches`, { name: "main" })).status).toBe(200);
     await until("the switch back", () => {
@@ -601,14 +569,14 @@ describe("GET /api/sessions/<id>/events?have=", () => {
     // only exactly "1" asks for it
     for (const q of ["?delta=true", "?delta=0", "?delta=11", "?delta"]) expect([q, "rev" in JSON.parse(await firstState(s, b, q))]).toEqual([q, false]);
     expect("rev" in JSON.parse(await firstState(s, b, "?delta=1"))).toBe(true);
-    const plain = openStream(s, b), deltas = openStream(s, b, "?delta=1");
+    const [plain, deltas] = await Promise.all([openStream(s, b), openStream(s, b, "?delta=1")]);
     await until("both first states", () => plain.msgs.length && deltas.msgs.length);
     await Bun.sleep(150);
     expect([plain.msgs.length, deltas.msgs.length]).toEqual([1, 1]);
     // a streaming answer (one more stream opens during it), a message queued meanwhile and its tool run
     expect((await c.post(`/api/sessions/${b}/messages`, { text: "STUB_LONG:400" })).status).toBe(202);
     await until("the answer streaming", () => plain.msgs.length >= 3);
-    const late = openStream(s, b, "?delta=1");
+    const late = await openStream(s, b, "?delta=1");
     await until("the late stream's first state", () => late.msgs.length);
     expect((await c.post(`/api/sessions/${b}/messages`, { text: "STUB_BASH:seq 1 40", whenBusy: "followUp" })).status).toBe(202);
     await idle(b);

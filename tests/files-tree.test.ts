@@ -10,6 +10,7 @@ import { chmodSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "
 import { join } from "node:path";
 import { TREE_ENTRIES, TreeError, treeMarks, treePath } from "../src/tree.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { hostGitFor } from "./helpers/git.ts";
 import { client, tool } from "./helpers/http.ts";
 import { fnBody } from "./helpers/source.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
@@ -21,10 +22,8 @@ const testHome = join(tmp, "fake-home");
 mkdirSync(testHome, { recursive: true });
 const SECRET = "tree-http-stub-secret-0123456789abcdef";
 const hasGit = !!Bun.which("git");
-const git = (cwd: string, ...args: string[]) => {
-  const r = Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "init.defaultBranch=main", ...args], { cwd, env: { ...process.env, HOME: testHome, GIT_CONFIG_NOSYSTEM: "1" } });
-  if (r.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr.toString()}`);
-};
+const hostGit = hostGitFor(testHome);
+const git = (cwd: string, ...args: string[]) => hostGit(cwd, args);
 
 describe("treePath (unit)", () => {
   test("relative paths made plain; absolute, ~ (not ~name) and NUL refused (400), a .. part refused (403)", () => {

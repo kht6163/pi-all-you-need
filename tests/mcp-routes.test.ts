@@ -13,7 +13,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from
 import { join } from "node:path";
 import { launchHash } from "../src/mcp/config.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
-import { client, sh, type Client } from "./helpers/http.ts";
+import { client, sh, sseEvents, type Client } from "./helpers/http.ts";
 import { approveForTest, FAKE_MCP, MCP_TEST_BUN } from "./helpers/mcp.ts";
 import { piaynCli, startServer, TEST_PROJECT, waitLog, type Srv } from "./helpers/server.ts";
 
@@ -302,22 +302,7 @@ describe("auth off", () => {
     // (3.7j) an npm server: its install state rides on every event (manager.installs(), as GET's install view says)
     const pkg = await create(fake("evpkg", {}, { launch: { kind: "npm", package: "@piayn-test/fake-mcp", version: "0.0.1", args: [] } }));
     try {
-      const r = await fetch(`${srv.base}/api/sessions/events`, { signal: ac.signal });
-      const reader = (r.body as ReadableStream<Uint8Array>).getReader();
-      const dec = new TextDecoder();
-      let buf = "";
-      void (async () => {
-        try {
-          for (;;) {
-            const { value, done } = await reader.read();
-            if (done) return;
-            buf += dec.decode(value, { stream: true });
-            const parts = buf.split("\n\n");
-            buf = parts.pop() ?? "";
-            for (const p of parts) if (/^event: mcp$/m.test(p)) got.push(JSON.parse(/^data: (.*)$/m.exec(p)![1]!));
-          }
-        } catch {}
-      })();
+      await sseEvents(`${srv.base}/api/sessions/events`, { signal: ac.signal, each: (e) => { if (e.event === "mcp") got.push(JSON.parse(e.data)); } });
       for (const end = Date.now() + 5000; (await c.get("/api/debug/streams")).j.streams < 1 && Date.now() < end; ) await Bun.sleep(10);
       const before = (await c.get("/api/mcp")).j.rev;
       const s = await create(fake("evented"));

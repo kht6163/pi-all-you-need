@@ -7,7 +7,8 @@ import { join } from "node:path";
 import { maskAll } from "../src/mask.ts";
 import { I18N_LOCALES } from "../src/static.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
-import { startServer, TEST_PROJECT, waitLog } from "./helpers/server.ts";
+import { sseEvents } from "./helpers/http.ts";
+import { piaynCli, startServer, TEST_PROJECT, waitLog } from "./helpers/server.ts";
 import { appSource, loadLib } from "./helpers/source.ts";
 import { fakeDoc, ser } from "./helpers/fakedom.ts";
 
@@ -22,14 +23,8 @@ const TEST_PORT = Number(process.env.PIAYN_TEST_PORT) || 0;
 // picks again when another process takes it first (exit 4). A running server's port is s.port.
 const SRV_PORT = process.env.PIAYN_TEST_PORT ? TEST_PORT : undefined;
 const tmp = tmpHome("piayn-qa-");
-const BUN = process.execPath;
 const mode = (p: string) => (statSync(p).mode & 0o777).toString(8);
-const cli = (args: string[], env: Record<string, string | undefined> = {}) => {
-  const e: Record<string, string> = {};
-  for (const [k, v] of Object.entries({ ...process.env, ...env })) if (v !== undefined) e[k] = v;
-  const r = Bun.spawnSync([BUN, join(ROOT, "bin/piayn.ts"), ...args], { env: e, cwd: tmp });
-  return { code: r.exitCode, out: r.stdout.toString() + r.stderr.toString() };
-};
+const cli = (args: string[], env: Record<string, string | undefined> = {}) => piaynCli(args, env, tmp);
 // the i18n runtime and its dictionaries first (as index.html loads them): lib.js looks texts up through PiaynI18n
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -404,21 +399,10 @@ describe("Stage 2.2 provider", () => {
       expect([echoed.includes("[REDACTED]"), echoed.includes(DUMMY2)]).toEqual([true, false]);
       // SSE carries the same masked state. (Stage 5.1j) Read up to the state (its `data:` event): a `sessions` event can
       // come first (the stream hears every session's activity from its start, the run that just ended included).
-      const ctl = new AbortController();
-      const ev = await fetch(`${s.base}/api/sessions/${id}/events`, { signal: ctl.signal });
-      const rd = ev.body!.getReader(), dec = new TextDecoder();
-      let seen = "";
-      const end = Date.now() + 10_000;
-      while (!/(^|\n\n)data: [^\n]*\n\n/.test(seen) && Date.now() < end) {
-        const got = await Promise.race([rd.read(), Bun.sleep(Math.max(0, end - Date.now())).then(() => null)]);
-        if (!got || got.done) break;
-        const { value } = got;
-        seen += dec.decode(value, { stream: true });
-      }
-      ctl.abort();
-      bodies.push(seen);
-      const firstState = /(?:^|\n\n)data: ([^\n]*)\n\n/.exec(seen)?.[1] ?? "";
-      expect(firstState || `no state event in: ${seen}`).toContain("[REDACTED]");
+      const ev = await sseEvents(`${s.base}/api/sessions/${id}/events`);
+      const firstState = await ev.until("the first state", (e) => e.find((x) => x.event === undefined)?.data).finally(ev.close);
+      bodies.push(ev.text);
+      expect(firstState).toContain("[REDACTED]");
       await call("/api/provider");
       await call("/api/me");
       // leak sweep: responses, SSE, logs and every file under PIAYN_HOME except the key file

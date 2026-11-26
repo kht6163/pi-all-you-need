@@ -11,7 +11,8 @@ import { join } from "node:path";
 import { bwrapAvailable } from "../src/sandbox.ts";
 import { stateTable } from "../src/features/state.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
-import { client, pollState, type Client } from "./helpers/http.ts";
+import { hostGitFor } from "./helpers/git.ts";
+import { client, pollState, sseEvents, sseState, type Client } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
 
@@ -21,11 +22,7 @@ const tmp = tmpHome("piayn-state-");
 const testHome = join(tmp, "fake-home");
 mkdirSync(testHome, { recursive: true });
 const hasGit = !!Bun.which("git");
-const hostGit = (cwd: string, ...args: string[]) => {
-  const r = Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "init.defaultBranch=main", ...args], { cwd, env: { ...process.env, HOME: testHome, GIT_CONFIG_NOSYSTEM: "1" } });
-  if (r.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr.toString()}`);
-  return r.stdout.toString();
-};
+const hostGit = hostGitFor(testHome);
 
 /** Polls /state (20 ms steps, 15 s cap) until the session is idle with nothing queued and `ok` holds. */
 const idle = (c: Client, id: string, ok: (st: any) => boolean = () => true): Promise<any> =>
@@ -47,22 +44,8 @@ async function firstSse(s: Srv, id: string): Promise<string> {
 
 /** The raw `data:` of the first SSE state of a session (named events skipped), then the stream is closed. */
 async function firstSseOnce(s: Srv, id: string): Promise<string> {
-  const ac = new AbortController();
-  const r = await fetch(`${s.base}/api/sessions/${id}/events`, { signal: ac.signal });
-  const reader = (r.body as ReadableStream<Uint8Array>).getReader();
-  const dec = new TextDecoder();
-  let buf = "";
-  try {
-    for (const until = Date.now() + 10_000; Date.now() < until;) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buf += dec.decode(value, { stream: true });
-      const parts = buf.split("\n\n");
-      buf = parts.pop() ?? "";
-      for (const p of parts) { if (/^event: /m.test(p)) continue; const m = /^data: (.*)$/m.exec(p); if (m) return m[1]!; }
-    }
-  } finally { ac.abort(); }
-  throw new Error("no SSE state");
+  const sse = await sseEvents(`${s.base}/api/sessions/${id}/events`);
+  try { return await sse.until("the first state", (e) => e.find((x) => x.event === undefined)?.data); } finally { sse.close(); }
 }
 
 const TIMES = new Set(["at", "now", "createdAt", "next", "startedAt", "endedAt"]);
@@ -92,10 +75,10 @@ describe.skipIf(!bwrapAvailable() || !hasGit)("GET /state and the SSE state: key
   let s: Srv, c: Client, pid = "", a = "", fa = "", entryId = 0;
   beforeAll(async () => {
     mkdirSync(R, { recursive: true });
-    hostGit(R, "init", "-q");
+    hostGit(R, ["init", "-q"]);
     writeFileSync(join(R, "a.txt"), "one\n");
-    hostGit(R, "add", "-A");
-    hostGit(R, "commit", "-q", "-m", "init");
+    hostGit(R, ["add", "-A"]);
+    hostGit(R, ["commit", "-q", "-m", "init"]);
     s = await startServer({ home, env: { HOME: testHome } });
     c = client(s.base);
     const pr = (await c.post("/api/projects", { path: R })).j;
@@ -142,24 +125,7 @@ describe.skipIf(!bwrapAvailable() || !hasGit)("GET /state and the SSE state: key
   }, 30_000);
 
   test("refreshState: an open stream follows each hub contributor's change (plan, goal, schedules) and keeps the order", async () => {
-    const seen: any[] = [];
-    const ac = new AbortController();
-    void (async () => {
-      try {
-        const r = await fetch(`${s.base}/api/sessions/${fa}/events`, { signal: ac.signal });
-        const reader = (r.body as ReadableStream<Uint8Array>).getReader();
-        const dec = new TextDecoder();
-        let buf = "";
-        for (;;) {
-          const { value, done } = await reader.read();
-          if (done) return;
-          buf += dec.decode(value, { stream: true });
-          const parts = buf.split("\n\n");
-          buf = parts.pop() ?? "";
-          for (const p of parts) { if (/^event: /m.test(p)) continue; const m = /^data: (.*)$/m.exec(p); if (m) seen.push(JSON.parse(m[1]!)); }
-        }
-      } catch {}
-    })();
+    const sse = await sseState(s.base, fa), seen = sse.states;
     const until = (what: string, ok: (st: any) => boolean) => poll(`stream: ${what}`, () => seen.length && ok(seen[seen.length - 1]) && seen[seen.length - 1], { last: () => seen[seen.length - 1] });
     try {
       await until("the first state", (x) => !!x.plan && !!x.goal && !!x.schedules && "branch" in x);
@@ -175,6 +141,6 @@ describe.skipIf(!bwrapAvailable() || !hasGit)("GET /state and the SSE state: key
       expect(Object.keys(back)).toEqual([...SUMMARY_KEYS, "branch", "plan", "goal", "cursor"]);
       const st = (await c.get(`/api/sessions/${fa}/state`)).j;
       expect([JSON.stringify(back.plan), JSON.stringify(back.goal)]).toEqual([JSON.stringify(st.plan), JSON.stringify(st.goal)]);
-    } finally { ac.abort(); }
+    } finally { sse.close(); }
   }, 30_000);
 });

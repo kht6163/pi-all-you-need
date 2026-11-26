@@ -20,6 +20,7 @@ import { join } from "node:path";
 import { allowedGhArgs } from "../src/github.ts";
 import { allowedGhWriteArgs } from "../src/github-write.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
+import { hostGitFor } from "./helpers/git.ts";
 import { poll } from "./helpers/poll.ts";
 import { client, sh, stubTools, tool, type Client } from "./helpers/http.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
@@ -30,11 +31,7 @@ const hasGit = !!Bun.which("git");
 const FAKE_GH = join(ROOT, "tests", "fixtures", "fake-gh");
 const MARK = "PRC-HTTP-MARK-51c2";
 const home = join(tmp, "home"), repo = join(tmp, "repo"), cfg = join(tmp, "gh-config"), fakeHome = join(tmp, "fake-home");
-const hostGit = (cwd: string, args: string[]) => {
-  const r = Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "init.defaultBranch=main", ...args], { cwd, env: { ...process.env, HOME: fakeHome, GIT_CONFIG_NOSYSTEM: "1" } });
-  if (r.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr.toString()}`);
-  return r.stdout.toString().trim();
-};
+const hostGit = hostGitFor(fakeHome, { trim: true });
 /** The fake gh's calls so far (argv only). */
 const calls = (): string[][] => (existsSync(join(cfg, "gh.log"))
   ? [...readFileSync(join(cfg, "gh.log"), "latin1").matchAll(/([^\x1e]*)\x1e([^\x1f]*)\x1f/g)].map((m) => m[1]!.split("\0").slice(0, -1).slice(5))

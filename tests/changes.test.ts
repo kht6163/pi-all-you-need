@@ -12,6 +12,7 @@ import { parseNumstat, parseStatus, piEdits } from "../src/changes.ts";
 import { sessionEdits, summarize, REVERT_ENTRY_KIND } from "../src/agent.ts";
 import { bwrapAvailable } from "../src/sandbox.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
+import { hostGitFor } from "./helpers/git.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
@@ -23,11 +24,7 @@ mkdirSync(testHome, { recursive: true });
 const SECRET = "changes-http-stub-secret-0123456789abcdef";
 const hasGit = !!Bun.which("git");
 /** Host git for the test's own setup (the server runs git in the sandbox). */
-const hostGit = (cwd: string, ...args: string[]) => {
-  const r = Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "init.defaultBranch=main", ...args], { cwd, env: { ...process.env, HOME: testHome, GIT_CONFIG_NOSYSTEM: "1" } });
-  if (r.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr.toString()}`);
-  return r.stdout.toString();
-};
+const hostGit = hostGitFor(testHome);
 
 const SERVER_ENV = { HOME: testHome, PIAYN_STUB_SECRET: SECRET };
 
@@ -141,7 +138,7 @@ describe("GET /changes, /changes/diff, POST /changes/revert", () => {
     writeFileSync(join(G, "src/a.ts"), "export const a = 1;\n");
     writeFileSync(join(G, "gone.txt"), "bye\n");
     writeFileSync(join(G, "old name.txt"), "rename me\n");
-    hostGit(G, "init", "-q"); hostGit(G, "add", "-A"); hostGit(G, "commit", "-qm", "init");
+    hostGit(G, ["init", "-q"]); hostGit(G, ["add", "-A"]); hostGit(G, ["commit", "-qm", "init"]);
     const sid = await session(G);
     await tool(sid, "edit", { path: "tracked.md", edits: [{ oldText: "line two", newText: "line 2" }] });
     await tool(sid, "write", { path: "src/new.ts", content: "export const n = 1;\nexport const m = 2;\n" });
@@ -149,7 +146,7 @@ describe("GET /changes, /changes/diff, POST /changes/revert", () => {
     writeFileSync(join(G, "notes.txt"), `token ${SECRET}\n`);
     writeFileSync(join(G, `key-${SECRET}.txt`), "x\n");
     rmSync(join(G, "gone.txt"));
-    hostGit(G, "mv", "old name.txt", "new name.txt");
+    hostGit(G, ["mv", "old name.txt", "new name.txt"]);
     mkdirSync(join(G, ".piayn/uploads/1"), { recursive: true });
     writeFileSync(join(G, ".piayn/uploads/1/a.png"), "x");
     const r = await get(`/api/sessions/${sid}/changes`);
@@ -216,9 +213,9 @@ describe("GET /changes, /changes/diff, POST /changes/revert", () => {
   test.skipIf(!hasGit)("a repository without commits: every file new; a worktree session sees its worktree only", async () => {
     const E = join(tmp, "empty-repo");
     mkdirSync(E, { recursive: true });
-    hostGit(E, "init", "-q");
+    hostGit(E, ["init", "-q"]);
     writeFileSync(join(E, "a.txt"), "a\nb\n");
-    hostGit(E, "add", "a.txt");
+    hostGit(E, ["add", "a.txt"]);
     writeFileSync(join(E, "b.txt"), "b\n");
     const eid = await session(E);
     const e = await get(`/api/sessions/${eid}/changes`);
@@ -231,7 +228,7 @@ describe("GET /changes, /changes/diff, POST /changes/revert", () => {
     const G = join(tmp, "wtproj");
     mkdirSync(G, { recursive: true });
     writeFileSync(join(G, "base.txt"), "base\n");
-    hostGit(G, "init", "-q"); hostGit(G, "add", "-A"); hostGit(G, "commit", "-qm", "init");
+    hostGit(G, ["init", "-q"]); hostGit(G, ["add", "-A"]); hostGit(G, ["commit", "-qm", "init"]);
     const main = await session(G), wid = await session(G, true);
     await tool(wid, "write", { path: "base.txt", content: "changed in the worktree\n" });
     const w = await get(`/api/sessions/${wid}/changes`);
@@ -251,9 +248,9 @@ describe("GET /changes, /changes/diff, POST /changes/revert", () => {
     writeFileSync(join(G, "c.txt"), "base\n");
     mkdirSync(join(G, "old"), { recursive: true });
     writeFileSync(join(G, "old/keep.txt"), "k\n");
-    hostGit(G, "init", "-q", "-b", "main"); hostGit(G, "add", "-A"); hostGit(G, "commit", "-qm", "init");
+    hostGit(G, ["init", "-q", "-b", "main"]); hostGit(G, ["add", "-A"]); hostGit(G, ["commit", "-qm", "init"]);
     writeFileSync(join(G, "forced.log"), "f\n");
-    hostGit(G, "add", "-f", "forced.log");
+    hostGit(G, ["add", "-f", "forced.log"]);
     const sid = await session(G);
     await tool(sid, "write", { path: "newdir/sub/f.txt", content: "x\n" });
     await tool(sid, "write", { path: "old/n.txt", content: "y\n" });
@@ -266,9 +263,9 @@ describe("GET /changes, /changes/diff, POST /changes/revert", () => {
     expect((await post(`/api/sessions/${sid}/changes/revert`, { path: "old/n.txt" })).j.kind).toBe("deleted");
     expect(readFileSync(join(G, "old/keep.txt"), "utf8")).toBe("k\n"); // a folder with a file left stays
     // a merge conflict: flagged in the list, refused
-    hostGit(G, "checkout", "-q", "-b", "other"); writeFileSync(join(G, "c.txt"), "other\n"); hostGit(G, "commit", "-qam", "other");
-    hostGit(G, "checkout", "-q", "main"); writeFileSync(join(G, "c.txt"), "main\n"); hostGit(G, "commit", "-qam", "main");
-    try { hostGit(G, "merge", "-q", "other"); } catch {}
+    hostGit(G, ["checkout", "-q", "-b", "other"]); writeFileSync(join(G, "c.txt"), "other\n"); hostGit(G, ["commit", "-qam", "other"]);
+    hostGit(G, ["checkout", "-q", "main"]); writeFileSync(join(G, "c.txt"), "main\n"); hostGit(G, ["commit", "-qam", "main"]);
+    try { hostGit(G, ["merge", "-q", "other"]); } catch {}
     const c = await get(`/api/sessions/${sid}/changes`);
     expect(c.j.files.find((f: any) => f.path === "c.txt")).toMatchObject({ status: "M", conflict: true });
     expect((await post(`/api/sessions/${sid}/changes/revert`, { path: "c.txt" })).j).toMatchObject({ code: "not_revertible", params: { reason: "conflict" } });
@@ -280,7 +277,7 @@ describe("GET /changes, /changes/diff, POST /changes/revert", () => {
     const B = join(tmp, name);
     mkdirSync(B, { recursive: true });
     writeFileSync(join(B, "base.txt"), "base\n");
-    hostGit(B, "init", "-q"); hostGit(B, "add", "-A"); hostGit(B, "commit", "-qm", "init");
+    hostGit(B, ["init", "-q"]); hostGit(B, ["add", "-A"]); hostGit(B, ["commit", "-qm", "init"]);
     writeFileSync(join(B, "new.txt"), "new\n");
     return B;
   };

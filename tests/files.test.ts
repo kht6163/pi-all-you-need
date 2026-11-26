@@ -9,6 +9,7 @@ import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { FileLists, filterFiles, type FileList } from "../src/files.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { hostGitFor } from "./helpers/git.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
@@ -19,10 +20,8 @@ const testHome = join(tmp, "fake-home");
 mkdirSync(testHome, { recursive: true });
 const SECRET = "files-http-stub-secret-0123456789abcdef";
 const hasGit = !!Bun.which("git");
-const git = (cwd: string, ...args: string[]) => {
-  const r = Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "init.defaultBranch=main", ...args], { cwd, env: { ...process.env, HOME: testHome, GIT_CONFIG_NOSYSTEM: "1" } });
-  if (r.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr.toString()}`);
-};
+const hostGit = hostGitFor(testHome);
+const git = (cwd: string, ...args: string[]) => hostGit(cwd, args);
 
 const SERVER_ENV = { HOME: testHome, PIAYN_STUB_SECRET: SECRET };
 

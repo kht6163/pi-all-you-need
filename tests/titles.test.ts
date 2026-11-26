@@ -14,6 +14,7 @@ import { ProviderStore } from "../src/provider.ts";
 import { ANSWER_CHARS, cleanTitle, LONG_WORDS, MAX_TITLE, READ_CHARS, TITLE_PROMPT, titleRequest, wantsTitle } from "../src/titles.ts";
 import { I18N_LOCALES } from "../src/static.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { sseEvents } from "./helpers/http.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 import { appSource, htmlSource, loadLib, publicSource, sseFns } from "./helpers/source.ts";
 import { viewState } from "../src/durable-views.ts";
@@ -258,22 +259,7 @@ describe("over HTTP", () => {
     // the list's own feed (no session open) carries `event: title`
     const events: any[] = [];
     const ac = new AbortController();
-    const reading = (async () => {
-      try {
-        const res = await fetch(`${s!.base}/api/sessions/events`, { signal: ac.signal });
-        const reader = (res.body as ReadableStream<Uint8Array>).getReader();
-        const dec = new TextDecoder();
-        let buf = "";
-        for (;;) {
-          const { value, done } = await reader.read();
-          if (done) return;
-          buf += dec.decode(value, { stream: true });
-          const parts = buf.split("\n\n");
-          buf = parts.pop() ?? "";
-          for (const part of parts) { const ev = /^event: (.*)$/m.exec(part)?.[1], d = /^data: (.*)$/m.exec(part)?.[1]; if (ev === "title" && d) events.push(JSON.parse(d)); }
-        }
-      } catch {}
-    })();
+    const reading = sseEvents(`${s!.base}/api/sessions/events`, { signal: ac.signal, each: (e) => { if (e.event === "title") events.push(JSON.parse(e.data)); } });
     await Bun.sleep(200);
     r = await post(`/api/sessions/${sid}/messages`, { text: `${LONG} STUB_TITLE_SECRET` });
     expect(r.status).toBeLessThan(300);

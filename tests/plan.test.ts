@@ -9,6 +9,7 @@ import { join } from "node:path";
 import * as A from "../src/agent.ts";
 import { blockedInPlanMode, commandWords, PLAN_APPROVED, PLANNING, planField, readOnlyCommand } from "../src/plan.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { sseState } from "./helpers/http.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 import { viewState } from "../src/durable-views.ts";
 
@@ -168,26 +169,7 @@ describe("plan mode over HTTP", () => {
 
   test("on / off: the answer, /state, the list row and the open stream follow; bad bodies are 400", async () => {
     // an open stream: its states, in order
-    const seen: any[] = [];
-    const ac = new AbortController();
-    const reading = (async () => {
-      try {
-        const r = await fetch(`${s.base}/api/sessions/${sid}/events`, { signal: ac.signal });
-        const reader = (r.body as ReadableStream<Uint8Array>).getReader();
-        const dec = new TextDecoder();
-        let buf = "";
-        for (;;) {
-          const { value, done } = await reader.read();
-          if (done) return;
-          buf += dec.decode(value, { stream: true });
-          const parts = buf.split("\n\n");
-          buf = parts.pop() ?? "";
-          for (const p of parts) { if (/^event: /m.test(p)) continue; const m = /^data: (.*)$/m.exec(p); if (m) seen.push(JSON.parse(m[1])); }
-        }
-      } catch {}
-    })();
-    for (let i = 0; i < 100 && !seen.length; i++) await Bun.sleep(50);
-    expect(seen.length).toBeGreaterThan(0);
+    const sse = await sseState(s.base, sid), seen = sse.states;
     expect("plan" in seen[seen.length - 1]).toBe(false);
     expect("plan" in (await get(`/api/sessions/${sid}/state`)).j).toBe(false);
 
@@ -195,7 +177,7 @@ describe("plan mode over HTTP", () => {
     expect([r.status, r.j.ok, r.j.on, r.j.changed, r.j.plan?.on, r.j.session?.plan]).toEqual([200, true, true, true, true, true]);
     const at = r.j.plan.at;
     expect((await get(`/api/sessions/${sid}/state`)).j.plan).toEqual({ on: true, at });
-    for (let i = 0; i < 100 && !seen[seen.length - 1].plan; i++) await Bun.sleep(50);
+    await sse.until((st) => st.plan, 5000);
     expect(seen[seen.length - 1].plan).toEqual({ on: true, at });
     const row = (await get("/api/sessions")).j.sessions.find((x: any) => x.id === sid);
     expect(row?.plan).toBe(true);
@@ -212,10 +194,9 @@ describe("plan mode over HTTP", () => {
 
     r = await post(`/api/sessions/${sid}/plan`, { on: false });
     expect([r.status, r.j.changed, "plan" in r.j]).toEqual([200, true, false]);
-    for (let i = 0; i < 100 && seen[seen.length - 1].plan; i++) await Bun.sleep(50);
+    await sse.until((st) => !st.plan, 5000);
     expect("plan" in seen[seen.length - 1]).toBe(false);
-    ac.abort();
-    await reading;
+    sse.close();
     await waitLog(s, `session ${sid} plan mode on`);
   }, 40000);
 

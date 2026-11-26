@@ -18,7 +18,8 @@ import { scheduleRequest } from "../src/schedules.ts";
 import { MAX_SHELL_COMMAND, SHELL_CONTEXT_CHARS, SHELL_MAX_BYTES, ShellRefused, shellCommand, shellMessage, shellOutput, stripAnsi, tailLines, type ShellData } from "../src/shell.ts";
 import { registerShellRoutes } from "../src/features/shell.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
-import { client, stateOf, type Client } from "./helpers/http.ts";
+import { hostGitFor } from "./helpers/git.ts";
+import { client, sseState, stateOf, type Client } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 import { viewState } from "../src/durable-views.ts";
@@ -233,25 +234,7 @@ describe("!cmd over HTTP (the project's sandbox)", () => {
     expect(it.ms).toBeGreaterThanOrEqual(3500);
     expect(it.ms).toBeLessThan(15000);
     // an open stream sees the running command come and go
-    const seen: any[] = [];
-    const ac = new AbortController();
-    const reading = (async () => {
-      try {
-        const r = await fetch(`${s.base}/api/sessions/${sid}/events`, { signal: ac.signal });
-        const reader = (r.body as ReadableStream<Uint8Array>).getReader();
-        const dec = new TextDecoder();
-        let buf = "";
-        for (;;) {
-          const { value, done } = await reader.read();
-          if (done) return;
-          buf += dec.decode(value, { stream: true });
-          const parts = buf.split("\n\n");
-          buf = parts.pop() ?? "";
-          for (const p of parts) { if (/^event: /m.test(p)) continue; const m = /^data: (.*)$/m.exec(p); if (m) seen.push(JSON.parse(m[1])); }
-        }
-      } catch {}
-    })();
-    await until("the stream's first state", () => seen.length, (n) => n > 0);
+    const sse = await sseState(s.base, sid), seen = sse.states;
     const before = shells(await state()).length;
     expect((await c.post(`/api/sessions/${sid}/shell`, { command: "touch stop-started; sleep 30" })).status).toBe(202);
     await until("the command to run", () => existsSync(join(P, "stop-started")), Boolean);
@@ -268,8 +251,7 @@ describe("!cmd over HTTP (the project's sandbox)", () => {
     it = shells(done).at(-1);
     expect([it.status, it.code]).toEqual(["stopped", null]);
     await until("the stream's running command gone", () => seen.at(-1), (v: any) => v && !("shell" in v));
-    ac.abort();
-    await reading;
+    sse.close();
   }, 60000);
 
   test("refused while the agent works (session_busy)", async () => {
@@ -327,10 +309,8 @@ describe("!cmd over HTTP (the project's sandbox)", () => {
   test.skipIf(!Bun.which("git") || !bwrapAvailable())("a session in its own worktree runs commands there", async () => {
     const R = join(tmp, "repo");
     mkdirSync(R, { recursive: true });
-    const git = (...args: string[]) => {
-      const r = Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "init.defaultBranch=main", ...args], { cwd: R, env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1" } });
-      if (r.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr.toString()}`);
-    };
+    const hostGit = hostGitFor(tmp);
+    const git = (...args: string[]) => hostGit(R, args);
     git("init", "-q");
     writeFileSync(join(R, "a.txt"), "one\n");
     git("add", "-A");

@@ -11,9 +11,9 @@ export const J = { "content-type": "application/json" };
 export type Client = ReturnType<typeof client>;
 
 /**
- * A JSON client for `base`: get / post (POST sends Origin + JSON content-type unless `headers` are given) answer
- * `{ status, j }` (j = the parsed body, `{}` when it is not JSON); `bodies` holds every response text. `extra` headers
- * go on every get and default post.
+ * A JSON client for `base`: get / post (POST sends Origin + JSON content-type unless `headers` are given) / del (a
+ * DELETE with Origin, Stage 5.4k) answer `{ status, j }` (j = the parsed body, `{}` when it is not JSON); `bodies` holds
+ * every response text. `extra` headers go on every get, default post and del.
  */
 export function client(base: string, extra: Record<string, string> = {}) {
   const bodies: string[] = [];
@@ -28,7 +28,8 @@ export function client(base: string, extra: Record<string, string> = {}) {
   const get = (path: string) => call(path, { headers: extra });
   const post = (path: string, body: unknown, headers: Record<string, string> = { origin: base, ...J, ...extra }) =>
     call(path, { method: "POST", headers, body: typeof body === "string" ? body : JSON.stringify(body) });
-  return { bodies, call, get, post };
+  const del = (path: string) => call(path, { method: "DELETE", headers: { origin: base, ...J, ...extra } });
+  return { bodies, call, get, post, del };
 }
 
 type Getter = { get: (path: string) => Promise<{ j: any }> };
@@ -172,5 +173,51 @@ export async function sseState(base: string, id: string, pred: (st: any) => unkn
   try {
     await until(pred, ms);
   } catch (e) { close(); throw e; }
-  return { get state() { return seen[seen.length - 1]; }, until, quiet, close };
+  return { get state() { return seen[seen.length - 1]; }, get states() { return seen; }, until, quiet, close };
+}
+
+export type SseEvent = { event?: string; data: string };
+
+/**
+ * An open SSE stream at `url` (Stage 5.4k: the test files' own readers of a session's /events, the list's
+ * /api/sessions/events and others), once its headers came: `status`; `events`, every block so far in order ({ event:
+ * its name, none for a session's state; data: its data text }); `text`, the raw text so far; `until(what, ok, ms)`
+ * polls (tests/helpers/poll.ts) until `ok(events, text)` holds and returns that value, and throws once the stream ended
+ * without it; `close()` ends the stream (call it in a finally; so does `o.signal`'s abort); `ended`, whether it did.
+ * `o.each` is called with each block as it comes.
+ */
+export async function sseEvents(url: string, o: { headers?: Record<string, string>; signal?: AbortSignal; each?: (e: SseEvent) => void } = {}) {
+  const ac = new AbortController();
+  o.signal?.addEventListener("abort", () => ac.abort(), { once: true });
+  const r = await fetch(url, { signal: ac.signal, headers: o.headers ?? {} });
+  const events: SseEvent[] = [];
+  let text = "", ended = false;
+  void (async () => {
+    try {
+      const reader = (r.body as ReadableStream<Uint8Array>).getReader();
+      ac.signal.addEventListener("abort", () => { void reader.cancel().catch(() => {}); }, { once: true });
+      const dec = new TextDecoder();
+      let buf = "";
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) return;
+        const s = dec.decode(value, { stream: true });
+        text += s;
+        buf += s;
+        const parts = buf.split("\n\n");
+        buf = parts.pop() ?? "";
+        for (const p of parts) {
+          const data = [...p.matchAll(/^data: ?(.*)$/gm)].map((m) => m[1]).join("\n");
+          const event = /^event: (.*)$/m.exec(p)?.[1];
+          if (!data && !event) continue;
+          const e: SseEvent = event === undefined ? { data } : { event, data };
+          events.push(e);
+          o.each?.(e);
+        }
+      }
+    } catch {} finally { ended = true; }
+  })();
+  const until = async <T>(what: string, ok: (events: SseEvent[], text: string) => T, ms = 10_000): Promise<NonNullable<T>> =>
+    poll(what, () => { const v = ok(events, text); if (!v && ended) throw new Error(`${what}: the stream ended: ${text.slice(-600)}`); return v; }, { ms, every: 10, last: () => text.slice(-600) });
+  return { status: r.status, events, get text() { return text; }, get ended() { return ended; }, until, close: () => ac.abort() };
 }

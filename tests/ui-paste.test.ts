@@ -4,6 +4,7 @@
 // before a command or a send, where the pastes are dropped or moved, the folded bubble). Browser-less.
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
+import { MemStorage } from "./helpers/fakedom.ts";
 import { appSource, cssSource, fnBody, hookFns, htmlSource, loadLib } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
@@ -12,14 +13,6 @@ const LOCALES = ["ko", "en", "ja", "zh-CN"];
 for (const l of LOCALES) require(`../public/i18n/${l}.js`);
 const DICT = (globalThis as any).PiaynLocales;
 
-class MemStorage {
-  m = new Map<string, string>();
-  getItem(k: string) { return this.m.has(k) ? this.m.get(k)! : null; }
-  setItem(k: string, v: string) { this.m.set(k, String(v)); }
-  removeItem(k: string) { this.m.delete(k); }
-  get length() { return this.m.size; }
-  key(i: number) { return [...this.m.keys()][i] ?? null; }
-}
 const throwing = { getItem() { throw new Error("blocked"); }, setItem() { throw new Error("quota"); }, removeItem() { throw new Error("blocked"); } };
 const lines = (n: number) => Array.from({ length: n }, (_, i) => `line ${i + 1}`).join("\n");
 

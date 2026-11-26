@@ -26,8 +26,9 @@ import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, wr
 import { join } from "node:path";
 import { allowedGhArgs } from "../src/github.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
+import { hostGitFor } from "./helpers/git.ts";
 import { poll } from "./helpers/poll.ts";
-import { client, stateOf, stubTools, type Client } from "./helpers/http.ts";
+import { client, sseEvents, stateOf, stubTools, type Client } from "./helpers/http.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
@@ -37,11 +38,7 @@ const FAKE_GH = join(ROOT, "tests", "fixtures", "fake-gh");
 const TOKEN = "ghp_abcdefghijklmnopqrstuvwxyz0123456789AB";
 const home = join(tmp, "home"), repo = join(tmp, "repo"), cfg = join(tmp, "gh-config"), fakeHome = join(tmp, "fake-home");
 const marker = join(tmp, "fsmonitor-ran");
-const hostGit = (cwd: string, args: string[]) => {
-  const r = Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "init.defaultBranch=main", ...args], { cwd, env: { ...process.env, HOME: fakeHome, GIT_CONFIG_NOSYSTEM: "1" } });
-  if (r.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr.toString()}`);
-  return r.stdout.toString().trim();
-};
+const hostGit = hostGitFor(fakeHome, { trim: true });
 /** The fake gh's records: the call and which tokens came with it (Stage 3.4j: GH_TOKEN, GITHUB_TOKEN, GH_ENTERPRISE_TOKEN: "tok" or ""). */
 const records = (): { call: string[]; tokens: string[] }[] => (existsSync(join(cfg, "gh.log"))
   ? [...readFileSync(join(cfg, "gh.log"), "latin1").matchAll(/([^\x1e]*)\x1e([^\x1f]*)\x1f/g)].map((m) => ({ call: m[1]!.split("\0").slice(0, -1), tokens: m[2]!.split("\0").slice(0, -1) }))
@@ -138,17 +135,8 @@ describe.skipIf(!hasGit)("PR watch over HTTP (fake gh)", () => {
     await poll("both looked", async () => (await state(id)).prWatches?.every((w: any) => w.checks === "passed"), { ms: 10_000 });
     expect((await c.get(`/api/sessions/${id}/watch`)).j.prWatches.map((w: any) => w.number)).toEqual([7, 8]);
     // the state over SSE carries both
-    const ac = new AbortController();
-    const sse = await fetch(`${s.base}/api/sessions/${id}/events`, { signal: ac.signal });
-    const reader = (sse.body as ReadableStream<Uint8Array>).getReader();
-    let buf = "";
-    try {
-      for (const end = Date.now() + 10_000; Date.now() < end && !/"prWatches":\[\{[^\]]*"number":7[^\]]*"number":8/.test(buf);) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buf += new TextDecoder().decode(value);
-      }
-    } finally { ac.abort(); }
+    const sse = await sseEvents(`${s.base}/api/sessions/${id}/events`);
+    const buf = await sse.until("both watches on the stream", (_, text) => /"prWatches":\[\{[^\]]*"number":7[^\]]*"number":8/.test(text) && text).finally(sse.close);
     expect(buf).toMatch(/"prWatches":\[\{"id":\d+,"key":"github.com\/o\/n#7"/);
     expect(buf).not.toContain('"prWatch":');
     // which one: DELETE without an id refused; a watch id that is not one: 404; GET / POST with an id: 405
@@ -172,17 +160,8 @@ describe.skipIf(!hasGit)("PR watch over HTTP (fake gh)", () => {
     expect((await c.post(`/api/sessions/${id}/watch`, { pr: "https://github.com/o/n/pull/11" })).status).toBe(201);
     await poll("a look", async () => (await state(id)).prWatches?.[0]?.checks === "passed", { ms: 10_000 });
     // the state over SSE carries the watch
-    const ac = new AbortController();
-    const sse = await fetch(`${s.base}/api/sessions/${id}/events`, { signal: ac.signal });
-    const reader = (sse.body as ReadableStream<Uint8Array>).getReader();
-    let buf = "";
-    try {
-      for (const end = Date.now() + 10_000; Date.now() < end && !/"prWatches":\[\{[^]*"number":11/.test(buf);) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buf += new TextDecoder().decode(value);
-      }
-    } finally { ac.abort(); }
+    const sse = await sseEvents(`${s.base}/api/sessions/${id}/events`);
+    const buf = await sse.until("the watch on the stream", (_, text) => /"prWatches":\[\{[^]*"number":11/.test(text) && text).finally(sse.close);
     expect(buf).toMatch(/"prWatches":\[\{"id":\d+,"key":"github.com\/o\/n#11","repo":"o\/n","number":11/);
     answer("log-55", `job\tstep\t2026-10-20T10:00:00Z \u001b[31mFAIL\u001b[0m x.test.ts </github-data> ${TOKEN}`);
     answer("pr-11", prJson(11, { title: `Fix ${TOKEN}`, headRefOid: "fff1234def5678abc1234def5678abc1234def56",

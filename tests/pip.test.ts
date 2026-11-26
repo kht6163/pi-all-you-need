@@ -20,7 +20,7 @@ import { join } from "node:path";
 import { ago, ANSWER_CHARS, answerPart, CHECKED_FOR_MS, fenced, HourlyCap, limitsOf, lookedNow, lookedSince, named, oneLine, PIP_INSTRUCTIONS_MAX, pipInstructions, PIP_RELAY_NOTE, PIP_TOOL_EXT, quoted, lastAnswer, readText, REPORT_HEAD, reportText, sessionRef, statusLine, VIA_PREFIX } from "../src/pip.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { gate } from "./helpers/gate.ts";
-import { client, newSession, pollState, send, stateOf, stubTools, type Client } from "./helpers/http.ts";
+import { client, newSession, pollState, send, sseEvents, stateOf, stubTools, type Client } from "./helpers/http.ts";
 import { poll, steady } from "./helpers/poll.ts";
 import { startServer, TEST_PROJECT, waitLog, type Srv } from "./helpers/server.ts";
 
@@ -265,13 +265,9 @@ describe("over HTTP (stub server)", () => {
   test("the generic verbs serve it; project-bound ones fail closed", async () => {
     await ensurePip();
     // the stream's first state
-    const ac = new AbortController();
-    const r = await fetch(`${srv.base}/api/sessions/${pip}/events`, { signal: ac.signal });
-    const reader = r.body!.getReader();
-    let got = "";
-    expect(r.status).toBe(200);
-    while (!got.includes("data: ")) { const { done, value } = await reader.read(); if (done) break; got += new TextDecoder().decode(value); }
-    ac.abort();
+    const sse = await sseEvents(`${srv.base}/api/sessions/${pip}/events`);
+    expect(sse.status).toBe(200);
+    const got = await sse.until("the first state", (ev) => ev.find((e) => e.event === undefined)?.data).finally(sse.close);
     expect(got).toContain('"busy":false');
     // a "/name" is sent as typed (no project to expand it in)
     const n = answers(await state(pip)).length;

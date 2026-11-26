@@ -8,7 +8,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
-import { waitReply } from "./helpers/http.ts";
+import { client, waitReply, type Client } from "./helpers/http.ts";
 import { startServer, waitLog } from "./helpers/server.ts";
 
 cleanEnv();
@@ -30,22 +30,6 @@ function seed(home: string) {
   writeFileSync(join(home, "data", "projects.json"), JSON.stringify({ v: 1, projects: [p(P1, { provider: "stub-key", modelId: "gone-model" }), p(P2), p(P3, { provider: "stub-key" })] }), { mode: 0o600 });
 }
 const SERVER_ENV = { HOME: testHome, PIAYN_STUB_PROVIDERS: "1", PIAYN_STUB_KEY: STUB_KEY };
-function client(base: string) {
-  const bodies: string[] = [];
-  const call = async (path: string, init: RequestInit = {}) => {
-    const r = await fetch(`${base}${path}`, init);
-    const t = await r.text();
-    bodies.push(t);
-    let j: any = {};
-    try { j = JSON.parse(t); } catch {}
-    return { status: r.status, j };
-  };
-  return {
-    bodies,
-    get: (path: string) => call(path),
-    post: (path: string, body: unknown) => call(path, { method: "POST", headers: { origin: base, "content-type": "application/json" }, body: JSON.stringify(body) }),
-  };
-}
 
 describe("per-project default model", () => {
   test("set / clear over HTTP; pin > own > project > global; an unknown project model falls back to the global default", async () => {

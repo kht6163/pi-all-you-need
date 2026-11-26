@@ -14,7 +14,8 @@
 // test server's MCP runtimes do not exist, remote MCP loopback only, no registry; what a test may give instead);
 // NO_SSH (Stage 3.9a: every test server's ssh and sftp do not exist, no agent socket; only tests/helpers/ssh.ts sshEnv
 // gives a server an ssh, and PIAYN_SSH_SELF stays out of the CLI and the UI); poll / steady, stateOf / pollState /
-// newSession / send and waitLog (Stage 5.4i: the one wait loop and the session helpers; no test file keeps a copy).
+// newSession / send and waitLog (Stage 5.4i: the one wait loop and the session helpers; no test file keeps a copy);
+// sseEvents, hostGitFor, client's del and MemStorage (Stage 5.4k: likewise for SSE readers, git, clients, storage).
 // Run:
 //   bun test tests/helpers.test.ts
 import { afterAll, describe, expect, test } from "bun:test";
@@ -23,11 +24,12 @@ import { join } from "node:path";
 import { I18N_LOCALES, loadStatic, STATIC_ASSETS } from "../src/static.ts";
 import { cleanEnv, ROOT, TAG, tmpHome } from "./helpers/env.ts";
 import { freePort, NO_ENDPOINTS, NO_HOST_HOME, NO_LSP, NO_MCP, NO_PRICES, NO_PUSH, NO_SSH, piaynCli, spawnServe, startServer, TEST_PROJECT, waitLog, type Srv } from "./helpers/server.ts";
-import { client, newSession, pollState, send, sseState, stateOf, waitReply } from "./helpers/http.ts";
+import { client, newSession, pollState, send, sseEvents, sseState, stateOf, waitReply } from "./helpers/http.ts";
+import { hostGitFor } from "./helpers/git.ts";
 import { poll, steady, tail } from "./helpers/poll.ts";
 import { appSource, between, commandRegs, commandRunner, cssSource, fnBody, htmlSource, libSource, loadLib, missingFrom, publicSource, withLocale } from "./helpers/source.ts";
 import { testSandbox } from "./helpers/sandbox.ts";
-import { FakeEl, fakeDoc, ser } from "./helpers/fakedom.ts";
+import { FakeEl, fakeDoc, MemStorage, ser } from "./helpers/fakedom.ts";
 import { findChrome, holdRequests, launchBrowser, snapWrapped, type Browser, type Page } from "./helpers/browser.ts";
 import { E2E_DIR, E2E_MODULE_NAME, E2E_RECOVER_MS, E2E_STEP_MS, e2eServerEnv, guardPage, lagSummary, loadE2ESteps, recoverAfterFailure, reportedErrors, runStep, serverActivity, takeErrors, type E2ECtx } from "./helpers/e2e.ts";
 import { E2E_FILES, E2E_FRAGMENTS, e2eShare } from "./helpers/e2e-suite.ts";
@@ -303,6 +305,20 @@ describe("parallel runs (Stage 3.0c)", () => {
       for (const n of loops(src)) bad.push(`${f}: ${n} (a wait loop: tests/helpers/poll.ts poll)`);
       if (STATE_COPY.test(src)) bad.push(`${f}: a copy of stateOf`);
       if (/^\s*(?:const|let) newSession = |^\s*(?:async )?function newSession\b/m.test(src)) bad.push(`${f}: a copy of newSession`);
+    }
+    expect(bad).toEqual([]);
+  });
+
+  test("no test file keeps its own SSE reader, git, client, CLI runner or storage (Stage 5.4k): http.ts sseState / sseEvents / client, git.ts hostGitFor, server.ts piaynCli, fakedom.ts MemStorage", () => {
+    const bad: string[] = [];
+    // (tests/e2e.test.ts and its header are left as they are: code rules §2)
+    for (const f of testSources(".test.ts").filter((f) => !f.startsWith("e2e"))) {
+      const src = readFileSync(join(ROOT, "tests", f), "utf8");
+      if (/fetch\(`[^`]*\/events/.test(src) && /\.getReader\(\)/.test(src)) bad.push(`${f}: an SSE reader of its own`);
+      if (/Bun\.spawnSync\(\["git", "-c", "user\.name=t"/.test(src)) bad.push(`${f}: a copy of hostGitFor`);
+      if (/^(?:async )?function client\(/m.test(src)) bad.push(`${f}: a copy of client`);
+      if (/Bun\.spawnSync\(\[\w+, join\(ROOT, "bin\/piayn\.ts"\), \.\.\.args\], \{ env: e, cwd: tmp \}\)/.test(src)) bad.push(`${f}: a copy of piaynCli`);
+      if (/^class MemStorage\b/m.test(src)) bad.push(`${f}: a copy of MemStorage`);
     }
     expect(bad).toEqual([]);
   });
@@ -975,6 +991,65 @@ describe("HTTP client and CLI (Stage 3.0q)", () => {
       expect(await err(sse.until(() => false, 2000))).toContain("(stream ended)");
       for (const end = Date.now() + 2000; !cancelled && Date.now() < end; ) await Bun.sleep(10);
       expect(cancelled).toBe(true);
+    } finally { srv.stop(true); }
+  });
+
+  test("sseEvents (Stage 5.4k): every block in order (a named event, a state), the raw text, each, until over the events, a stream that ends, close() and a signal; sseState's states", async () => {
+    const enc = new TextEncoder();
+    let ctl: ReadableStreamDefaultController<Uint8Array> | undefined;
+    const srv = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch(req) {
+      if (new URL(req.url).pathname === "/short") return new Response('data: {"n":1}\n\n', { headers: { "content-type": "text/event-stream" } });
+      return new Response(new ReadableStream<Uint8Array>({ start(c) { ctl = c; c.enqueue(enc.encode('event: sessions\ndata: {"busy":[]}\n\ndata: {"n":0}\n\n')); } }), { headers: { "content-type": "text/event-stream" } });
+    } });
+    const err = (p: Promise<unknown>) => p.then(() => "resolved", (e) => String(e));
+    try {
+      const base = `http://127.0.0.1:${srv.port}`;
+      const each: string[] = [];
+      const sse = await sseEvents(`${base}/events`, { each: (e) => each.push(e.event ?? "state") });
+      expect(sse.status).toBe(200);
+      expect(await sse.until("the state", (ev) => ev.find((e) => e.event === undefined)?.data)).toBe('{"n":0}');
+      expect(sse.events).toEqual([{ event: "sessions", data: '{"busy":[]}' }, { data: '{"n":0}' }]);
+      ctl!.enqueue(enc.encode('event: gone\ndata: {}\n\n'));
+      expect(await sse.until("gone", (_, text) => text.includes("event: gone"))).toBe(true);
+      expect(each).toEqual(["sessions", "state", "gone"]);
+      expect(await err(sse.until("never", () => false, 50))).toContain("never: not within 50 ms");
+      sse.close();
+      await poll("ended", () => sse.ended, { ms: 2000 });
+      const short = await sseEvents(`${base}/short`);
+      expect(await err(short.until("more", (ev) => ev.length > 1, 2000))).toContain("more: the stream ended");
+      const ac = new AbortController();
+      const third = await sseEvents(`${base}/events`, { signal: ac.signal });
+      ac.abort();
+      await poll("ended by the signal", () => third.ended, { ms: 2000 });
+      const st = await sseState(base, "x"); // (every path but /short is this stream)
+      expect(st.states).toEqual([{ n: 0 }]);
+      st.close();
+    } finally { srv.stop(true); }
+  });
+
+  test("hostGitFor, MemStorage and client's del (Stage 5.4k)", async () => {
+    const dir = join(tmp, "git-for");
+    mkdirSync(dir, { recursive: true });
+    const git = hostGitFor(testHome), trimmed = hostGitFor(testHome, { trim: true });
+    git(dir, ["init", "-q"]);
+    writeFileSync(join(dir, "a.txt"), "a");
+    git(dir, ["add", "-A"]);
+    git(dir, ["commit", "-qm", "one"]);
+    expect(git(dir, ["log", "--format=%an %ae %s"])).toBe("t t@example.com one\n");
+    expect(trimmed(dir, ["branch", "--show-current"])).toBe("main");
+    expect(trimmed(dir, ["log", "--format=%cd", "--date=unix"], { GIT_COMMITTER_DATE: "1700000000 +0000" })).not.toBe("");
+    expect(() => git(dir, ["nosuchcommand"])).toThrow("git nosuchcommand:");
+    const m = new MemStorage();
+    m.setItem("a", 1 as any);
+    expect([m.getItem("a"), m.getItem("b"), m.length, m.key(0), m.key(1)]).toEqual(["1", null, 1, "a", null]);
+    m.removeItem("a");
+    expect(m.length).toBe(0);
+    const seen: string[] = [];
+    const srv = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch(req) { seen.push(`${req.method} ${req.headers.get("origin")}`); return Response.json({ ok: true }); } });
+    try {
+      const base = `http://127.0.0.1:${srv.port}`;
+      expect(await client(base).del("/x")).toEqual({ status: 200, j: { ok: true } });
+      expect(seen).toEqual([`DELETE ${base}`]);
     } finally { srv.stop(true); }
   });
 

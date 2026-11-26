@@ -14,6 +14,7 @@ import { MAX_SCHEDULE_TEXT, ScheduleDoc, ScheduleRefused, scheduleRequest, sched
 import { registerSecret } from "../src/mask.ts";
 import { transcriptMarkdown } from "../src/export.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { sseState } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 import { viewState } from "../src/durable-views.ts";
@@ -349,32 +350,14 @@ describe("schedules over HTTP", () => {
   }, 40000);
 
   test("set, list (/state and the open stream), cancel; bad bodies refused; nothing logged but ids", async () => {
-    const seen: any[] = [];
-    const ac = new AbortController();
-    const reading = (async () => {
-      try {
-        const r = await fetch(`${s.base}/api/sessions/${sid}/events`, { signal: ac.signal });
-        const reader = (r.body as ReadableStream<Uint8Array>).getReader();
-        const dec = new TextDecoder();
-        let buf = "";
-        for (;;) {
-          const { value, done } = await reader.read();
-          if (done) return;
-          buf += dec.decode(value, { stream: true });
-          const parts = buf.split("\n\n");
-          buf = parts.pop() ?? "";
-          for (const p of parts) { if (/^event: /m.test(p)) continue; const m = /^data: (.*)$/m.exec(p); if (m) seen.push(JSON.parse(m[1])); }
-        }
-      } catch {}
-    })();
-    for (let i = 0; i < 100 && !seen.length; i++) await Bun.sleep(50);
+    const sse = await sseState(s.base, sid), seen = sse.states;
     expect("schedules" in seen[seen.length - 1]).toBe(false);
     let r = await post(`/api/sessions/${sid}/schedules`, { when: `in 30m first one ${SECRET}`, zone: "Asia/Seoul" });
     expect([r.status, r.j.ok, r.j.schedule?.id, r.j.schedule?.text, r.j.schedule?.zone, r.j.schedules?.length]).toEqual([201, true, "1", "first one [REDACTED]", "Asia/Seoul", 1]);
     r = await post(`/api/sessions/${sid}/schedules`, { when: "every 2h", text: "second" });
     expect([r.status, r.j.schedule?.every, r.j.schedules?.map((x: any) => x.id)]).toEqual([201, { minutes: 120 }, ["1", "2"]]);
     expect((await get(`/api/sessions/${sid}/state`)).j.schedules?.map((x: any) => x.text)).toEqual(["first one [REDACTED]", "second"]);
-    for (let i = 0; i < 100 && (seen[seen.length - 1].schedules ?? []).length < 2; i++) await Bun.sleep(50);
+    await sse.until((st) => (st.schedules ?? []).length >= 2, 5000);
     expect(seen[seen.length - 1].schedules.map((x: any) => x.id)).toEqual(["1", "2"]);
     for (const [body, status, code] of [[{}, 400, "bad_schedule"], [[], 400, "bad_schedule"], ["null", 400, "bad_schedule"], [{ when: "soon x" }, 400, "bad_when"], [{ when: "every 1m x" }, 400, "when_too_often"],
       [{ when: "in 5m" }, 400, "schedule_text_required"], [{ when: "in 5m x", zone: "Nowhere/Land" }, 400, "bad_zone"], [{ when: "in 5m", text: "x".repeat(4001) }, 413, "text_too_long"]] as const) {
@@ -387,10 +370,9 @@ describe("schedules over HTTP", () => {
     expect((await del(`/api/sessions/${sid}/schedules/2`)).j.code).toBe("no_such_schedule");
     expect((await del(`/api/sessions/${sid}/schedules/99`)).status).toBe(404);
     expect((await get(`/api/sessions/${sid}/schedules`)).status).toBe(405); // (no GET: /state has them)
-    for (let i = 0; i < 100 && (seen[seen.length - 1].schedules ?? []).length !== 1; i++) await Bun.sleep(50);
+    await sse.until((st) => (st.schedules ?? []).length === 1, 5000);
     expect(seen[seen.length - 1].schedules.map((x: any) => x.id)).toEqual(["1"]);
-    ac.abort();
-    await reading;
+    sse.close();
     await waitLog(s, `session ${sid} scheduled message 1 set (once)`);
     await waitLog(s, `session ${sid} scheduled message 2 set (every 2 hours)`);
     await waitLog(s, `session ${sid} scheduled message 2 cancelled`);

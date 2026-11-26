@@ -36,6 +36,7 @@ import { createTeams, LEAD, MAX_RELAYED, MAX_TEAM_ANSWER, MAX_TEAM_MESSAGE, memb
 import { MODEL_FAILED } from "../src/subagents.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { gate } from "./helpers/gate.ts";
+import { hostGitFor } from "./helpers/git.ts";
 import { client, newSession, pollState, send, stateOf, stubTools, type Client } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
 import { startServer, TEST_PROJECT, waitLog, type Srv } from "./helpers/server.ts";
@@ -625,7 +626,8 @@ describe("over HTTP (stub server)", () => {
     if (!Bun.which("git")) return;
     const proj = join(tmp, "gitproj");
     mkdirSync(proj, { recursive: true });
-    const git = (...a: string[]) => { const r = Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "init.defaultBranch=main", ...a], { cwd: proj, env: { ...process.env, HOME: fakeHome, GIT_CONFIG_NOSYSTEM: "1" } }); if (r.exitCode !== 0) throw new Error(r.stderr.toString()); };
+    const hostGit = hostGitFor(fakeHome);
+    const git = (...a: string[]) => hostGit(proj, a);
     git("init");
     await Bun.write(join(proj, "a.txt"), "a\n");
     await Bun.write(join(proj, "d", "b.txt"), "b\n");

@@ -14,7 +14,7 @@ import { BG_PUSH_MS, BG_QUIET_MS, BgOutput, BgRefused, BgTextPipe, bgCommand, bg
 import { maskAll, registerSecret } from "../src/mask.ts";
 import { bwrapAvailable } from "../src/sandbox.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
-import { client, newSession, stateOf, type Client } from "./helpers/http.ts";
+import { client, newSession, sseEvents, stateOf, type Client } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 
@@ -239,21 +239,7 @@ describe.skipIf(!bwrapAvailable())("background tasks over HTTP (the project's sa
     const id = await newSession(c, { projectId: pid });
     const events: { ev: string; data: any }[] = [];
     const ac = new AbortController();
-    void (async () => {
-      try {
-        const r = await fetch(`${s.base}/api/sessions/${id}/events`, { signal: ac.signal });
-        const reader = (r.body as ReadableStream<Uint8Array>).getReader(), dec = new TextDecoder();
-        let buf = "";
-        for (;;) {
-          const { value, done } = await reader.read();
-          if (done) return;
-          buf += dec.decode(value, { stream: true });
-          const parts = buf.split("\n\n");
-          buf = parts.pop() ?? "";
-          for (const p of parts) { const ev = /^event: (.*)$/m.exec(p)?.[1], d = /^data: (.*)$/m.exec(p)?.[1]; if (ev && d) events.push({ ev, data: JSON.parse(d) }); }
-        }
-      } catch {}
-    })();
+    await sseEvents(`${s.base}/api/sessions/${id}/events`, { signal: ac.signal, each: (e) => { if (e.event && e.data) events.push({ ev: e.event, data: JSON.parse(e.data) }); } });
     try {
       const started = await call({ action: "start", command: "for i in 1 2 3 4 5 6; do echo tick$i; sleep 0.25; done; cat secret.txt; sleep 30" }, id);
       const tid = idOf(started);

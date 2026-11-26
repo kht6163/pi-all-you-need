@@ -12,6 +12,8 @@ import { join } from "node:path";
 import { busyConversations, ENDED_FIRST, ENDED_KEEP, PUSH_DELAY_MS, SessionActivity } from "../src/activity.ts";
 import { I18N_LOCALES } from "../src/static.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { MemStorage } from "./helpers/fakedom.ts";
+import { sseEvents } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
 import { appSource, cssSource, hookFns, htmlSource, loadLib, sseFns } from "./helpers/source.ts";
@@ -28,14 +30,6 @@ const tmp = tmpHome("piayn-activity-");
 const testHome = join(tmp, "fake-home");
 mkdirSync(testHome, { recursive: true });
 
-class MemStorage {
-  m = new Map<string, string>();
-  getItem(k: string) { return this.m.has(k) ? this.m.get(k)! : null; }
-  setItem(k: string, v: string) { this.m.set(k, String(v)); }
-  removeItem(k: string) { this.m.delete(k); }
-  get length() { return this.m.size; }
-  key(i: number) { return [...this.m.keys()][i] ?? null; }
-}
 const throwing = { getItem() { throw new Error("blocked"); }, setItem() { throw new Error("quota"); }, removeItem() { throw new Error("blocked"); }, get length() { throw new Error("blocked"); }, key() { throw new Error("blocked"); } };
 
 const node = (conversationId: number, o: Record<string, unknown> = {}) => ({ id: "x", kind: "generation", conversationId, background: false, abortRequested: false, state: { status: "running", phase: "" }, conversations: [], ...o });
@@ -254,22 +248,8 @@ describe("busy / endedAt over HTTP and the sessions event", () => {
     return String(r.id);
   };
   /** The `sessions` events of a session's stream (or, id null, the list's own feed), each passed to `each`, until the signal aborts. */
-  const sessionEvents = (id: string | null, signal: AbortSignal, each: (x: any) => void) => (async () => {
-    const r = await fetch(id === null ? `${s.base}/api/sessions/events` : `${s.base}/api/sessions/${id}/events`, { signal });
-    const reader = (r.body as ReadableStream<Uint8Array>).getReader();
-    const dec = new TextDecoder();
-    let buf = "";
-    try {
-      for (;;) {
-        const { value, done } = await reader.read();
-        if (done) return;
-        buf += dec.decode(value, { stream: true });
-        const parts = buf.split("\n\n");
-        buf = parts.pop() ?? "";
-        for (const p of parts) { if (!/^event: sessions$/m.test(p)) continue; const m = /^data: (.*)$/m.exec(p); if (m) each(JSON.parse(m[1])); }
-      }
-    } catch {}
-  })();
+  const sessionEvents = (id: string | null, signal: AbortSignal, each: (x: any) => void) =>
+    sseEvents(id === null ? `${s.base}/api/sessions/events` : `${s.base}/api/sessions/${id}/events`, { signal, each: (e) => { if (e.event === "sessions") each(JSON.parse(e.data)); } });
   const until = (ok: () => boolean | Promise<boolean>, ms = 15000) => poll("the condition", ok, { ms, every: 50 });
 
   test("start", async () => { s = await startServer({ home, env: SERVER_ENV }); }, 40000);

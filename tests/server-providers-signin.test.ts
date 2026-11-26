@@ -7,7 +7,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
-import { client, J, waitReply } from "./helpers/http.ts";
+import { client, J, sseEvents, waitReply } from "./helpers/http.ts";
 import { piaynCli, startServer, TEST_PROJECT, waitLog } from "./helpers/server.ts";
 
 // Environment independence (as the unit-*.test.ts files): piayn settings exported in the caller's shell never leak in.
@@ -219,22 +219,7 @@ describe("server: providers, sign-in, models, per-session models", () => {
     const got: { ev: string; data: any }[] = [];
     try {
       // the list's own feed (no session open): every `providers` event
-      void (async () => {
-        const r = await fetch(`${s.base}/api/sessions/events`, { signal: ac.signal });
-        const reader = (r.body as ReadableStream<Uint8Array>).getReader();
-        const dec = new TextDecoder();
-        let buf = "";
-        try {
-          for (;;) {
-            const { value, done } = await reader.read();
-            if (done) return;
-            buf += dec.decode(value, { stream: true });
-            const parts = buf.split("\n\n");
-            buf = parts.pop() ?? "";
-            for (const p of parts) { const e = /^event: (\w+)$/m.exec(p)?.[1]; const d = /^data: (.*)$/m.exec(p)?.[1]; if (e === "providers" && d) got.push({ ev: e, data: JSON.parse(d) }); }
-          }
-        } catch {}
-      })();
+      await sseEvents(`${s.base}/api/sessions/events`, { signal: ac.signal, each: (e) => { if (e.event === "providers") got.push({ ev: e.event, data: JSON.parse(e.data) }); } });
       // the startup sweep is done before the sign-in exists (else it, not the run, would mark it)
       for (const end = Date.now() + 5000; (await c.get("/api/providers")).j.sweep?.at == null && Date.now() < end; ) await Bun.sleep(20);
       // a stored sign-in whose refresh the provider refuses (expires 0: every request renews it), written by hand

@@ -14,6 +14,8 @@ import { worktreeRootOf } from "../src/worktrees.ts";
 import { summarize, WORKTREE_ENTRY_KIND } from "../src/agent.ts";
 import { I18N_LOCALES } from "../src/static.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
+import { hostGitFor } from "./helpers/git.ts";
+import { client, pollState, type Client } from "./helpers/http.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 import { appSource, cssSource, fnBody, htmlSource, loadLib, menuEntry, withLocale } from "./helpers/source.ts";
 
@@ -30,40 +32,15 @@ const testHome = join(tmp, "fake-home");
 mkdirSync(testHome, { recursive: true });
 const hasGit = !!Bun.which("git");
 /** Host git for the test's own setup (never the server's: it runs git in the sandbox). */
-const hostGit = (cwd: string, ...args: string[]) => {
-  const r = Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "init.defaultBranch=main", ...args], { cwd, env: { ...process.env, HOME: testHome, GIT_CONFIG_NOSYSTEM: "1" } });
-  if (r.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr.toString()}`);
-  return r.stdout.toString();
-};
+const hostGit = hostGitFor(testHome);
 
 const SERVER_ENV = { HOME: testHome };
 const J = { "content-type": "application/json" };
-function client(base: string) {
-  const call = async (path: string, init: RequestInit = {}) => {
-    const r = await fetch(`${base}${path}`, init);
-    const t = await r.text();
-    let j: any = {};
-    try { j = JSON.parse(t); } catch {}
-    return { status: r.status, j, t };
-  };
-  return {
-    get: (path: string) => call(path),
-    post: (path: string, body: unknown) => call(path, { method: "POST", headers: { origin: base, ...J }, body: JSON.stringify(body) }),
-    del: (path: string) => call(path, { method: "DELETE", headers: { origin: base, ...J } }),
-  };
-}
-async function idleState(c: ReturnType<typeof client>, id: string): Promise<any> {
-  let st: any = {};
-  for (let i = 0; i < 300; i++) {
-    st = (await c.get(`/api/sessions/${id}/state`)).j;
-    if (!st.busy && !(st.items ?? []).some((x: any) => x.queued)) return st;
-    await Bun.sleep(50);
-  }
-  throw new Error(`session did not settle: ${JSON.stringify(st).slice(-500)}`);
-}
-async function say(c: ReturnType<typeof client>, id: string, text: string, extra: Record<string, unknown> = {}) {
+const idleState = (c: Client, id: string): Promise<any> =>
+  pollState(c, id, (st) => !st.busy && !(st.items ?? []).some((x: any) => x.queued) && st, { ms: 15_000, every: 50, what: "the session settled" });
+async function say(c: Client, id: string, text: string, extra: Record<string, unknown> = {}) {
   const r = await c.post(`/api/sessions/${id}/messages`, { text, ...extra });
-  expect([r.status, r.t]).toEqual([202, r.t]);
+  expect([r.status, r.j]).toEqual([202, r.j]);
   return idleState(c, id);
 }
 const lastText = (s: any) => [...s.items].reverse().find((i: any) => i.type === "assistant")?.text;
@@ -172,25 +149,25 @@ describe("worktrees in the web UI (browser-less: lib.js / i18n, source checks of
 describe.skipIf(!bwrapAvailable() || !hasGit)("per-session worktrees over HTTP", () => {
   const home = join(tmp, "home1");
   const P = join(tmp, "repo"), Q = join(tmp, "plain"), SUB = join(P, "inner"), WT = join(tmp, "linked");
-  let s: Srv, c: ReturnType<typeof client>, pid = "", qid = "", sid = "", sid2 = "";
+  let s: Srv, c: Client, pid = "", qid = "", sid = "", sid2 = "";
   const wtPath = (id: string) => join(P, ".piayn", "worktrees", id);
-  const branches = () => hostGit(P, "branch", "--list", "--format=%(refname:short)").trim().split("\n").filter(Boolean).sort();
+  const branches = () => hostGit(P, ["branch", "--list", "--format=%(refname:short)"]).trim().split("\n").filter(Boolean).sort();
 
   test("setup: a repository (dirty tracked file, new file, ignored file, AGENTS.md), a plain folder, a folder inside the repository, a linked worktree", async () => {
     mkdirSync(join(P, "inner"), { recursive: true });
     mkdirSync(Q, { recursive: true });
-    hostGit(P, "init", "-q");
+    hostGit(P, ["init", "-q"]);
     writeFileSync(join(P, "a.txt"), "one\n");
     writeFileSync(join(P, ".gitignore"), "*.log\n");
     writeFileSync(join(P, "AGENTS.md"), "repo agents file\n");
     writeFileSync(join(P, "inner", "keep.txt"), "k\n");
-    hostGit(P, "add", "-A");
-    hostGit(P, "commit", "-q", "-m", "init");
+    hostGit(P, ["add", "-A"]);
+    hostGit(P, ["commit", "-q", "-m", "init"]);
     writeFileSync(join(P, "a.txt"), "one\ntwo (uncommitted)\n");
     mkdirSync(join(P, "newdir"));
     writeFileSync(join(P, "newdir", "new.txt"), "brand new\n");
     writeFileSync(join(P, "debug.log"), "ignored\n");
-    hostGit(P, "worktree", "add", "-q", WT, "-b", "elsewhere");
+    hostGit(P, ["worktree", "add", "-q", WT, "-b", "elsewhere"]);
     s = await startServer({ home, env: SERVER_ENV });
     c = client(s.base);
     for (const [path, set] of [[P, (x: string) => { pid = x; }], [Q, (x: string) => { qid = x; }]] as const) {
@@ -214,7 +191,7 @@ describe.skipIf(!bwrapAvailable() || !hasGit)("per-session worktrees over HTTP",
     // a repository without a commit yet
     const E = join(tmp, "empty-repo");
     mkdirSync(E);
-    hostGit(E, "init", "-q");
+    hostGit(E, ["init", "-q"]);
     const e = await c.post("/api/projects", { path: E });
     r = await c.post("/api/sessions", { projectId: e.j.project?.id ?? e.j.id, worktree: true });
     expect([r.status, r.j.code, r.j.params]).toEqual([400, "worktree_unavailable", { reason: "no_commits" }]);
@@ -237,12 +214,12 @@ describe.skipIf(!bwrapAvailable() || !hasGit)("per-session worktrees over HTTP",
     expect(existsSync(join(w, "debug.log"))).toBe(false);
     expect(readFileSync(join(w, ".git"), "utf8")).toContain(join(P, ".git", "worktrees"));
     expect(branches()).toContain(`piayn/${sid}`);
-    expect(hostGit(w, "rev-parse", "--abbrev-ref", "HEAD").trim()).toBe(`piayn/${sid}`);
+    expect(hostGit(w, ["rev-parse", "--abbrev-ref", "HEAD"]).trim()).toBe(`piayn/${sid}`);
     // the session menu's Copy folder path (Stage 4.1f, D194): the worktree, not the project's root
     expect((await c.get(`/api/sessions/${sid}/folder`)).j).toEqual({ path: w });
     expect(readFileSync(join(P, ".git", "info", "exclude"), "utf8").split("\n")).toContain("/.piayn/");
     // the main checkout's status does not list the worktrees; the source is untouched
-    expect(hostGit(P, "status", "--porcelain")).not.toContain(".piayn");
+    expect(hostGit(P, ["status", "--porcelain"])).not.toContain(".piayn");
     expect(readFileSync(join(P, "a.txt"), "utf8")).toBe("one\ntwo (uncommitted)\n");
     const st = (await c.get(`/api/sessions/${sid}/state`)).j;
     expect(st.worktree).toEqual({ branch: `piayn/${sid}` });
@@ -289,11 +266,11 @@ describe.skipIf(!bwrapAvailable() || !hasGit)("per-session worktrees over HTTP",
   test("a gitignored root AGENTS.md still reaches a worktree session (the root's file stands in for the worktree top's)", async () => {
     const G = join(tmp, "ignored-agents");
     mkdirSync(G);
-    hostGit(G, "init", "-q");
+    hostGit(G, ["init", "-q"]);
     writeFileSync(join(G, ".gitignore"), "AGENTS.md\n");
     writeFileSync(join(G, "x.txt"), "x\n");
-    hostGit(G, "add", "-A");
-    hostGit(G, "commit", "-q", "-m", "init");
+    hostGit(G, ["add", "-A"]);
+    hostGit(G, ["commit", "-q", "-m", "init"]);
     writeFileSync(join(G, "AGENTS.md"), "ignored root rules\n");
     const p = await c.post("/api/projects", { path: G });
     expect(p.status).toBe(201);
@@ -358,7 +335,7 @@ describe.skipIf(!bwrapAvailable() || !hasGit)("per-session worktrees over HTTP",
     expect([d.status, d.j.ok, d.j.branch, d.j.session?.id, d.j.session?.worktree]).toEqual([200, true, `piayn/${sid}`, sid, undefined]);
     expect(existsSync(wtPath(sid))).toBe(false);
     expect(branches()).toContain(`piayn/${sid}`);
-    expect(hostGit(P, "worktree", "list").split("\n").map((l) => l.split(" ")[0])).not.toContain(wtPath(sid));
+    expect(hostGit(P, ["worktree", "list"]).split("\n").map((l) => l.split(" ")[0])).not.toContain(wtPath(sid));
     let st = (await c.get(`/api/sessions/${sid}/state`)).j;
     expect(st.worktree).toBeUndefined();
     expect(notes(st).at(-1)).toEqual(["worktree_removed", { branch: `piayn/${sid}` }]);
@@ -389,7 +366,7 @@ describe.skipIf(!bwrapAvailable() || !hasGit)("per-session worktrees over HTTP",
     const id = String(r.j.id);
     expect(existsSync(wtPath(id))).toBe(true);
     const del = await c.post(`/api/projects/${pid}/remove`, { sessions: "delete" });
-    expect([del.status, del.t]).toEqual([200, del.t]);
+    expect([del.status, del.j]).toEqual([200, del.j]);
     expect(existsSync(wtPath(id))).toBe(false);
     expect(branches()).toContain(`piayn/${id}`);
     await s.stop();

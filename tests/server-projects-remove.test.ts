@@ -9,7 +9,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { bwrapAvailable } from "../src/sandbox.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
-import { client } from "./helpers/http.ts";
+import { client, sseEvents } from "./helpers/http.ts";
 import { piaynCli, startServer, waitLog, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
@@ -59,15 +59,12 @@ describe("delete a project together with its sessions (POST /api/projects/:id/re
     expect(existsSync(join(home, "data", "run", "sh", d.id))).toBe(true); // the upload made its sandbox
     expect((await c.get("/api/projects?counts=1")).j.projects.find((p: any) => p.id === d.id).sessions).toEqual({ active: 2, archived: 1 });
     // a stream of a session about to be deleted
-    const ev = await fetch(`${s.base}/api/sessions/${sd2}/events`);
-    const reader = (ev.body as ReadableStream<Uint8Array>).getReader();
-    let got = "";
-    const gone = (async () => { const dec = new TextDecoder(); const until = Date.now() + 10000; while (!got.includes("event: gone") && Date.now() < until) { const { value, done } = await reader.read(); if (done) break; got += dec.decode(value); } })();
-    for (const end = Date.now() + 5000; !got && Date.now() < end; ) await Bun.sleep(20); // subscribed: its first event arrived
+    const ev = await sseEvents(`${s.base}/api/sessions/${sd2}/events`);
+    await ev.until("its first event", (e) => e.length, 5000); // subscribed
     const r = await c.post(`/api/projects/${d.id}/remove`, { sessions: "delete" });
     expect([r.status, r.j.ok, [...r.j.deleted].sort()]).toEqual([200, true, [sd1, sd2, sd3].sort()]);
-    await gone;
-    expect(got).toContain("event: gone");
+    await ev.until("event: gone", (e) => e.some((x) => x.event === "gone"));
+    ev.close();
     for (const id of [sd1, sd2, sd3]) expect([id, (await c.get(`/api/sessions/${id}/state`)).status]).toEqual([id, 404]);
     expect(await ids()).toEqual(expect.arrayContaining([sf, sf2]));
     for (const id of [sd1, sd2, sd3]) { expect(await ids()).not.toContain(id); expect(await ids(true)).not.toContain(id); }

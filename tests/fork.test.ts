@@ -13,6 +13,8 @@ import { bwrapAvailable } from "../src/sandbox.ts";
 import { forkTitle, summarize, TITLE_MAX, uploadOwner } from "../src/agent.ts";
 import { I18N_LOCALES } from "../src/static.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { hostGitFor } from "./helpers/git.ts";
+import { client, pollState, type Client } from "./helpers/http.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 import { appSource, cssSource, fnBody, hookFns, htmlSource, loadLib, withLocale } from "./helpers/source.ts";
 
@@ -29,39 +31,15 @@ const tmp = tmpHome("piayn-fork-");
 const testHome = join(tmp, "fake-home");
 mkdirSync(testHome, { recursive: true });
 const hasGit = !!Bun.which("git");
-const hostGit = (cwd: string, ...args: string[]) => {
-  const r = Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "init.defaultBranch=main", ...args], { cwd, env: { ...process.env, HOME: testHome, GIT_CONFIG_NOSYSTEM: "1" } });
-  if (r.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr.toString()}`);
-  return r.stdout.toString();
-};
+const hostGit = hostGitFor(testHome);
 
 const SERVER_ENV = { HOME: testHome };
 const J = { "content-type": "application/json" };
-function client(base: string) {
-  const call = async (path: string, init: RequestInit = {}) => {
-    const r = await fetch(`${base}${path}`, init);
-    const t = await r.text();
-    let j: any = {};
-    try { j = JSON.parse(t); } catch {}
-    return { status: r.status, j, t };
-  };
-  return {
-    get: (path: string) => call(path),
-    post: (path: string, body: unknown) => call(path, { method: "POST", headers: { origin: base, ...J }, body: JSON.stringify(body) }),
-  };
-}
-async function idleState(c: ReturnType<typeof client>, id: string): Promise<any> {
-  let st: any = {};
-  for (let i = 0; i < 300; i++) {
-    st = (await c.get(`/api/sessions/${id}/state`)).j;
-    if (!st.busy && !(st.items ?? []).some((x: any) => x.queued)) return st;
-    await Bun.sleep(50);
-  }
-  throw new Error(`session did not settle: ${JSON.stringify(st).slice(-500)}`);
-}
-async function say(c: ReturnType<typeof client>, id: string, text: string) {
+const idleState = (c: Client, id: string): Promise<any> =>
+  pollState(c, id, (st) => !st.busy && !(st.items ?? []).some((x: any) => x.queued) && st, { ms: 15_000, every: 50, what: "the session settled" });
+async function say(c: Client, id: string, text: string) {
   const r = await c.post(`/api/sessions/${id}/messages`, { text });
-  expect([r.status, r.t]).toEqual([202, r.t]);
+  expect([r.status, r.j]).toEqual([202, r.j]);
   return idleState(c, id);
 }
 const answers = (s: any) => s.items.filter((i: any) => i.type === "assistant");
@@ -94,7 +72,7 @@ describe("summarize: forkable answers", () => {
 describe("POST /api/sessions/:id/fork", () => {
   const home = join(tmp, "home1");
   const P = join(tmp, "plain");
-  let s: Srv, c: ReturnType<typeof client>, pid = "", src = "", fid = "";
+  let s: Srv, c: Client, pid = "", src = "", fid = "";
   let first: any, second: any, tool: any;
   afterAll(async () => { await s?.stop(); });
 
@@ -250,16 +228,16 @@ describe("POST /api/sessions/:id/fork", () => {
 describe.skipIf(!bwrapAvailable() || !hasGit)("forks with their own git worktree", () => {
   const home = join(tmp, "home2");
   const R = join(tmp, "repo");
-  let s: Srv, c: ReturnType<typeof client>, pid = "";
+  let s: Srv, c: Client, pid = "";
   const wtPath = (id: string) => join(R, ".piayn", "worktrees", id);
   afterAll(async () => { await s?.stop(); });
 
   test("from a root session: the root's state; from a worktree session: that worktree's state (its own changes)", async () => {
     mkdirSync(R, { recursive: true });
-    hostGit(R, "init", "-q");
+    hostGit(R, ["init", "-q"]);
     writeFileSync(join(R, "a.txt"), "one\n");
-    hostGit(R, "add", "-A");
-    hostGit(R, "commit", "-q", "-m", "init");
+    hostGit(R, ["add", "-A"]);
+    hostGit(R, ["commit", "-q", "-m", "init"]);
     writeFileSync(join(R, "a.txt"), "one\nroot change\n");
     s = await startServer({ home, env: SERVER_ENV });
     c = client(s.base);
@@ -293,7 +271,7 @@ describe.skipIf(!bwrapAvailable() || !hasGit)("forks with their own git worktree
     const fb = String(r.j.id);
     expect(readFileSync(join(wtPath(fb), "a.txt"), "utf8")).toBe("one\nworktree change\n");
     expect(readFileSync(join(wtPath(fb), "new.txt"), "utf8")).toBe("new in b\n");
-    expect(hostGit(wtPath(fb), "rev-parse", "--abbrev-ref", "HEAD").trim()).toBe(`piayn/${fb}`);
+    expect(hostGit(wtPath(fb), ["rev-parse", "--abbrev-ref", "HEAD"]).trim()).toBe(`piayn/${fb}`);
 
     // without its own worktree, a fork of a worktree session works in the project root (no shared folder)
     r = await c.post(`/api/sessions/${b}/fork`, { entryId: answers(bst)[0].entryId });

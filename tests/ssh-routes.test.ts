@@ -11,7 +11,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { SSH_PATHS } from "../src/ssh/types.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
-import { client, type Client } from "./helpers/http.ts";
+import { client, sseEvents, type Client } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 import { fakeSsh, sshEnv, type FakeSsh } from "./helpers/ssh.ts";
@@ -33,22 +33,7 @@ beforeAll(async () => {
   srv = await startServer({ home, env: sshEnv(f), seedProject: true });
   c = client(srv.base);
   // the list's stream: every `event: ssh`
-  const r = await fetch(`${srv.base}/api/sessions/events`, { signal: ac.signal });
-  void (async () => {
-    const reader = (r.body as ReadableStream<Uint8Array>).getReader();
-    const dec = new TextDecoder();
-    let buf = "";
-    try {
-      for (;;) {
-        const { value, done } = await reader.read();
-        if (done) return;
-        buf += dec.decode(value, { stream: true });
-        const parts = buf.split("\n\n");
-        buf = parts.pop() ?? "";
-        for (const p of parts) if (/^event: ssh$/m.test(p)) events.push(JSON.parse(/^data: (.*)$/m.exec(p)![1]!));
-      }
-    } catch {}
-  })();
+  await sseEvents(`${srv.base}/api/sessions/events`, { signal: ac.signal, each: (e) => { if (e.event === "ssh") events.push(JSON.parse(e.data)); } });
   for (const end = Date.now() + 5000; (await c.get("/api/debug/streams")).j.streams < 1 && Date.now() < end; ) await Bun.sleep(10);
 }, 30_000);
 afterAll(async () => { ac.abort(); await srv?.stop(); });

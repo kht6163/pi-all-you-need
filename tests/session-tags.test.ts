@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { MAX_TAG_CHARS, MAX_TAGS, normalizeTags, tagsField, TagsInvalid } from "../src/session-tags.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { poll } from "./helpers/poll.ts";
-import { client, waitReply, type Client } from "./helpers/http.ts";
+import { client, sseEvents, waitReply, type Client } from "./helpers/http.ts";
 import { startServer, TEST_PROJECT, waitLog, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
@@ -41,26 +41,10 @@ describe("normalizeTags (the rule)", () => {
 });
 
 /** The list feed's `event: tags` data, as they come. */
-function tagEvents(base: string) {
+async function tagEvents(base: string) {
   const seen: any[] = [];
-  const ac = new AbortController();
-  void (async () => {
-    try {
-      const r = await fetch(`${base}/api/sessions/events`, { signal: ac.signal });
-      const reader = (r.body as ReadableStream<Uint8Array>).getReader();
-      const dec = new TextDecoder();
-      let buf = "";
-      for (;;) {
-        const { value, done } = await reader.read();
-        if (done) return;
-        buf += dec.decode(value, { stream: true });
-        const parts = buf.split("\n\n");
-        buf = parts.pop() ?? "";
-        for (const p of parts) if (/^event: tags$/m.test(p)) seen.push(JSON.parse(/^data: (.*)$/m.exec(p)![1]!));
-      }
-    } catch {}
-  })();
-  return { seen, close: () => ac.abort() };
+  const sse = await sseEvents(`${base}/api/sessions/events`, { each: (e) => { if (e.event === "tags") seen.push(JSON.parse(e.data)); } });
+  return { seen, close: sse.close };
 }
 
 describe("session tags over HTTP", () => {
@@ -86,7 +70,7 @@ describe("session tags over HTTP", () => {
 
   test("on: POST replaces the list (normalized), the row and every stream follow; refusals", async () => {
     await setSwitch(true);
-    const ev = tagEvents(s.base);
+    const ev = await tagEvents(s.base);
     try {
       await Bun.sleep(50); // (the feed is open before the change)
       let r = await c.post(`/api/sessions/${a}/tags`, { tags: ["Bug", " ui ", "bug"] });

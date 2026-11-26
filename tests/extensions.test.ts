@@ -15,7 +15,7 @@ import { EXTENSION_ID, extensionDefaults, ExtensionRefused, extensions, extensio
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
 import { poll } from "./helpers/poll.ts";
 import { missingFrom } from "./helpers/source.ts";
-import { client, waitReply, type Client } from "./helpers/http.ts";
+import { client, sseEvents, waitReply, type Client } from "./helpers/http.ts";
 import { startServer, TEST_PROJECT, waitLog, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
@@ -147,24 +147,7 @@ describe("over HTTP (stub server)", () => {
     const ac = new AbortController();
     const got: Record<string, any[]> = { list: [], session: [] };
     // `event: extensions` payloads of one stream, in order (a second client: its own connection, no cookie needed: auth off)
-    const listen = async (path: string, into: any[]) => {
-      const r = await fetch(`${srv.base}${path}`, { signal: ac.signal });
-      const reader = (r.body as ReadableStream<Uint8Array>).getReader();
-      const dec = new TextDecoder();
-      let buf = "";
-      void (async () => {
-        try {
-          for (;;) {
-            const { value, done } = await reader.read();
-            if (done) return;
-            buf += dec.decode(value, { stream: true });
-            const parts = buf.split("\n\n");
-            buf = parts.pop() ?? "";
-            for (const p of parts) if (/^event: extensions$/m.test(p)) into.push(JSON.parse(/^data: (.*)$/m.exec(p)![1]!));
-          }
-        } catch {}
-      })();
-    };
+    const listen = (path: string, into: any[]) => sseEvents(`${srv.base}${path}`, { signal: ac.signal, each: (e) => { if (e.event === "extensions") into.push(JSON.parse(e.data)); } });
     const until = (ok: () => boolean) => poll("the condition", ok, { ms: 5000, every: 10 });
     try {
       await listen("/api/sessions/events", got.list!);

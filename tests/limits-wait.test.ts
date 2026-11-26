@@ -13,7 +13,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { poll } from "./helpers/poll.ts";
-import { client, newSession, pollState, stateOf, waitReply, type Client } from "./helpers/http.ts";
+import { client, newSession, pollState, sseEvents, stateOf, waitReply, type Client } from "./helpers/http.ts";
 import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
@@ -161,23 +161,13 @@ describe("waiting out a limit", () => {
   }, 60_000);
   test("Retry now sends at once (once per 30 s), a long wait is told once, Stop ends the wait", async () => {
     const id = await newSession(c);
-    const ac = new AbortController();
-    let events = "";
-    const reading = (async () => {
-      try {
-        const res = await fetch(`${s.base}/api/sessions/${id}/events`, { signal: ac.signal });
-        const reader = (res.body as ReadableStream<Uint8Array>).getReader();
-        const dec = new TextDecoder();
-        for (;;) { const { value, done } = await reader.read(); if (done) break; events += dec.decode(value); }
-      } catch { /* aborted */ }
-    })();
-    await poll("the condition", async () => events.includes("event:"));
+    const sse = await sseEvents(`${s.base}/api/sessions/${id}/events`);
+    await sse.until("the stream's first event", (_, text) => text.includes("event:"));
     expect((await c.post(`/api/sessions/${id}/limit`, {})).status).toBe(409);
     await c.post(`/api/sessions/${id}/messages`, { text: limitMsg({ until: Date.now() + 20 * 60_000 }) });
     const first = (await poll("the condition", async () => { const x = await stateOf(c, id); return x.limit ? x : undefined; })).limit;
     expect(first.until - Date.now()).toBeGreaterThan(15 * 60_000);
-    await poll("the condition", async () => events.includes("event: limit"));
-    const told = events.split("event: limit\ndata: ")[1]!.split("\n")[0]!;
+    const told = (await sse.until("event: limit", (ev) => ev.find((e) => e.event === "limit"))).data;
     expect(JSON.parse(told)).toMatchObject({ id, provider: "piayn-stub", what: "rate" });
     const retry = await c.post(`/api/sessions/${id}/limit`, {});
     expect(retry.status).toBe(200);
@@ -188,11 +178,10 @@ describe("waiting out a limit", () => {
     // the try went out (within a slice), met the limit again: the wait goes on, the manual try counted toward no cap
     const after = await poll("the condition", async () => { const x = (await stateOf(c, id)).limit; return x && x.until - Date.now() > 15 * 60_000 && x.since === first.since ? x : undefined; });
     expect(after.tries).toBe(first.tries);
-    expect(events.split("event: limit\n").length).toBe(2); // told once
+    expect(sse.events.filter((e) => e.event === "limit").length).toBe(1); // told once
     expect((await c.post(`/api/sessions/${id}/abort`, {})).status).toBeLessThan(300);
     const stopped = await poll("the condition", async () => { const x = await stateOf(c, id); return !x.busy ? x : undefined; });
     expect(stopped.limit).toBeUndefined();
-    ac.abort();
-    await reading;
+    sse.close();
   }, 30_000);
 });

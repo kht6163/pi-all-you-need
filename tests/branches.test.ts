@@ -12,7 +12,8 @@ import { join } from "node:path";
 import { HEAD_FRESH_MS, HeadCache } from "../src/branch.ts";
 import { elsewhereOf } from "../src/branches.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
-import { client, pollState, stateOf, type Client } from "./helpers/http.ts";
+import { hostGitFor } from "./helpers/git.ts";
+import { client, pollState, sseState, stateOf, type Client } from "./helpers/http.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
@@ -23,11 +24,7 @@ mkdirSync(testHome, { recursive: true });
 const hasGit = !!Bun.which("git");
 const SECRET = "branches-http-stub-secret-0123456789abcdef";
 /** Host git for the test's own setup and checks (the server runs git in the sandbox). */
-const hostGit = (cwd: string, args: string[], env: Record<string, string> = {}) => {
-  const r = Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "init.defaultBranch=main", ...args], { cwd, env: { ...process.env, HOME: testHome, GIT_CONFIG_NOSYSTEM: "1", ...env } });
-  if (r.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr.toString()}`);
-  return r.stdout.toString().trim();
-};
+const hostGit = hostGitFor(testHome, { trim: true });
 const headOfRepo = (cwd: string) => hostGit(cwd, ["symbolic-ref", "--short", "HEAD"]);
 const at = (s: number) => ({ GIT_COMMITTER_DATE: `${s} +0000`, GIT_AUTHOR_DATE: `${s} +0000` });
 
@@ -153,28 +150,15 @@ describe.skipIf(!hasGit)("GET / POST /api/sessions/:id/branches", () => {
 
   test("a root switch: the project folder changes, both root sessions get a note their model sees, the pill follows over SSE; the worktree is untouched", async () => {
     // B's stream is open before the switch: its state brings the new branch without a reload
-    const ac = new AbortController();
-    const res = await fetch(`${s.base}/api/sessions/${B}/events`, { signal: ac.signal });
-    const reader = res.body!.getReader();
-    const dec = new TextDecoder();
-    let buf = "";
-    const seen = async (want: string, ms = 8000) => {
-      const until = Date.now() + ms;
-      while (Date.now() < until) {
-        const got = await Promise.race([reader.read(), Bun.sleep(until - Date.now()).then(() => null)]);
-        if (!got || got.done) break;
-        buf += dec.decode(got.value);
-        for (const m of buf.matchAll(/^data: (.*)$/gm)) { try { if (JSON.parse(m[1]!).branch === want) return true; } catch {} }
-      }
-      return false;
-    };
-    expect(await seen("topic")).toBe(true);
+    const sse = await sseState(s.base, B);
+    const seen = (want: string, ms = 8000) => sse.until((st) => st.branch === want, ms);
+    await seen("topic");
     const wtHead = hostGit(join(G, ".piayn/worktrees", W), ["symbolic-ref", "--short", "HEAD"]);
     const r = await sw(A, { name: "dev" });
     expect(r.j).toEqual({ ok: true, changed: true, created: false, from: "topic", branch: "dev", notified: 1 });
     expect(headOfRepo(G)).toBe("dev");
-    expect(await seen("dev", HEAD_FRESH_MS - 500)).toBe(true); // at once (headsChanged), not by the hub's trailing read
-    ac.abort();
+    await seen("dev", HEAD_FRESH_MS - 500); // at once (headsChanged), not by the hub's trailing read
+    sse.close();
     expect(hostGit(join(G, ".piayn/worktrees", W), ["symbolic-ref", "--short", "HEAD"])).toBe(wtHead);
     expect((await state(A)).branch).toBe("dev");
     expect((await notes(A)).at(-1)).toEqual(["branch_switched", { from: "topic", to: "dev" }]);

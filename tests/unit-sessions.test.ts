@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { registerSecret } from "../src/mask.ts";
 import { I18N_LOCALES } from "../src/static.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { sseEvents } from "./helpers/http.ts";
 import { startServer, TEST_PROJECT, waitLog } from "./helpers/server.ts";
 import { appSource, fnBody, htmlSource, loadLib, sseFns } from "./helpers/source.ts";
 import { fakeDoc } from "./helpers/fakedom.ts";
@@ -286,18 +287,14 @@ describe("Stage 2.1 sessions: rename / archive / delete", () => {
       expect((await post(`${S}/messages`, { text: "hello again" })).status).toBe(202);
       expect([(await list()).find((x) => x.id === id)?.archived, (await list("?archived=1")).some((x) => x.id === id)]).toEqual([false, false]);
       // (10) delete with an open event stream: the stream ends with `event: gone`, hubs are released, everything 404s
-      const ac = new AbortController();
-      const ev = await fetch(`${B}${S}/events`, { signal: ac.signal });
-      const reader = ev.body!.getReader();
-      const dec = new TextDecoder();
-      let text = "";
-      while (!text.includes("data: ")) text += dec.decode((await reader.read()).value);
+      const ev = await sseEvents(`${B}${S}/events`);
+      await ev.until("the first state", (e) => e.some((x) => x.event === undefined));
       expect(await (await fetch(`${B}/api/debug/streams`)).json()).toEqual({ streams: 1, hubs: 1 });
       const del = await post(`${S}/delete`);
       expect([del.status, await del.json()]).toEqual([200, { ok: true }]);
-      for (;;) { const { value, done } = await reader.read(); if (done) break; text += dec.decode(value); }
-      expect(text).toContain("event: gone");
-      expect(text).not.toContain("event: logout");
+      await ev.until("the stream's end", () => ev.ended);
+      expect(ev.text).toContain("event: gone");
+      expect(ev.text).not.toContain("event: logout");
       expect(await (await fetch(`${B}/api/debug/streams`)).json()).toEqual({ streams: 0, hubs: 0 });
       expect((await fetch(`${B}${S}/state`)).status).toBe(404);
       expect((await fetch(`${B}${S}/events`)).status).toBe(404);
@@ -485,19 +482,15 @@ describe("Stage 2.2a: Stop vs restart wording for cut-off answers", () => {
       const B = s.base, O = { origin: B };
       const id = (await (await fetch(`${B}/api/sessions`, { method: "POST", headers: { ...O, ...J }, body: PJ })).json()).id;
       // the view (hub) is open before the Stop: the abort route updates its set, no re-read of meta needed
-      const ev = await fetch(`${B}/api/sessions/${id}/events`, { signal: ctl.signal });
-      const rd = ev.body!.getReader();
-      let buf = "";
-      const pump = (async () => { try { for (;;) { const { value, done } = await rd.read(); if (done) break; buf += new TextDecoder().decode(value); } } catch {} })();
+      const ev = await sseEvents(`${B}/api/sessions/${id}/events`, { signal: ctl.signal });
       expect((await fetch(`${B}/api/sessions/${id}/messages`, { method: "POST", headers: { ...O, ...J }, body: JSON.stringify({ text: "STUB_LONG:300" }) })).status).toBe(202);
-      for (let i = 0; i < 100 && !buf.includes('"live":true'); i++) await Bun.sleep(50);
+      await ev.until("the answer streaming", (_, t) => t.includes('"live":true'), 5000);
       expect((await fetch(`${B}/api/sessions/${id}/abort`, { method: "POST", headers: { ...O, ...J } })).status).toBe(200);
-      for (let i = 0; i < 100 && !buf.includes('"code":"aborted"'); i++) await Bun.sleep(50);
-      expect([buf.includes('"code":"aborted"'), buf.includes('"code":"cut_off"')]).toEqual([true, false]);
+      await ev.until("the aborted note", (_, t) => t.includes('"code":"aborted"'), 5000);
+      expect([ev.text.includes('"code":"aborted"'), ev.text.includes('"code":"cut_off"')]).toEqual([true, false]);
       const st = await (await fetch(`${B}/api/sessions/${id}/state`)).json();
       expect(notes(st)).toEqual(["aborted"]);
       ctl.abort();
-      await pump;
     } finally { ctl.abort(); await s.stop(); }
   }, 60000);
 });
