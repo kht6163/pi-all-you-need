@@ -75,7 +75,7 @@ describe("app.js wiring (source checks)", () => {
     const keep = fnBody(app, "keepAttached");
     expect(keep).toContain('filter((a) => a.status === "done")'); // a file still uploading ends with the page
     expect(keep).toContain("keptWaiting.get(sid)"); // a reload's list read before it was put back stays stored
-    const remove = app.slice(app.indexOf("x.onclick = () => {"), app.indexOf("};", app.indexOf("x.onclick = () => {")));
+    const remove = fnBody(app, "chipFor"); // (Stage 5.5z: its remove, given to app.js attachmentChip)
     expect(remove.indexOf("keepAttached(a.sid)")).toBeGreaterThan(remove.indexOf("list.splice(i, 1)"));
     expect(fnBody(app, "putInComposer")).toContain("keepAttached(sid);");
     const submit = app.slice(app.indexOf('$("form").onsubmit'), app.indexOf("\n};\n", app.indexOf('$("form").onsubmit')));

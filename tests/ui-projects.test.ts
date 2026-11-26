@@ -397,9 +397,9 @@ describe("no default project: a new session needs a project (askForProject)", ()
   });
 
   test("chipFor (attachment chips) does not shadow t() with a local named t: it once did, and every chip threw", () => {
-    const c = fnBody(app, "chipFor");
-    expect(c).not.toMatch(/\b(const|let|var) t\s*=/);
-    expect(c).toContain('x.title = t("att.remove");');
+    // (Stage 5.5z) the chip is app.js attachmentChip, which chipFor and PiP's call
+    for (const f of ["chipFor", "attachmentChip"]) expect([f, /\b(const|let|var) t\s*=/.test(fnBody(app, f))]).toEqual([f, false]);
+    expect(fnBody(app, "attachmentChip")).toContain('x.title = t("att.remove");');
   });
 
   test("projectAskReason: unreadable projects.json, only unusable projects, none at all", () => {

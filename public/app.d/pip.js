@@ -569,42 +569,15 @@ function pipAttMeta(a) {
 function pipAttChip(a) {
   if (a.li && a.li.__st === a.status) { a.meta.textContent = pipAttMeta(a); return a.li; }
   const refocus = !!a.li && typeof a.li.matches === "function" && a.li.matches(":focus-within");
-  const li = el("li", "att-chip");
-  li.dataset.status = a.status;
-  li.__st = a.status;
-  li.title = a.status === "error" ? `${a.display} · ${pipAttMeta(a)}` : a.display;
-  const url = a.status === "done" && a.image ? uploadUrl(a.sid, a.name) : undefined;
-  let thumb;
-  if (url) { thumb = el("img", "att-thumb"); thumb.src = url; thumb.alt = ""; }
-  else { thumb = el("span", "att-thumb"); thumb.append(icon(a.status === "error" ? "alert" : a.status === "done" ? "image" : "loader")); }
-  const txt = el("div", "att-text");
-  a.meta = el("span", "att-meta", pipAttMeta(a));
-  txt.append(el("span", "att-name", a.display), a.meta);
-  li.append(thumb, txt);
-  if (a.status === "error" && a.file && (RETRYABLE.has(a.code) || a.code === "login")) {
-    const r = el("button", "icon-btn");
-    r.type = "button";
-    r.title = t("att.retry");
-    r.setAttribute("aria-label", t("att.retryLabel", { name: a.display }));
-    r.append(icon("rotate-ccw"));
-    r.onclick = () => { Object.assign(a, { status: "reading", code: undefined, detail: undefined, progress: 0 }); enqueueUpload(a.sid, a); pipAttsTick(); };
-    li.append(r);
-  }
-  const x = el("button", "icon-btn");
-  x.type = "button";
-  x.title = t("att.remove");
-  x.setAttribute("aria-label", t("att.removeLabel", { name: a.display }));
-  x.append(icon("x"));
-  x.onclick = () => {
+  // (Stage 5.5z) the composer's chip (app.js attachmentChip): PiP's images, its own list and send
+  const { li, x } = attachmentChip(a, { sid: a.sid, meta: pipAttMeta, doneIcon: "image", retry: a.status === "error" && !!a.file && (RETRYABLE.has(a.code) || a.code === "login"), after: pipAttsTick, remove: () => {
     if (pipGoing.has(a)) return; // on its way with the message (Stage 5.0r)
     a.removed = true;
     if (a.xhr) a.xhr.abort();
     pipAtts = pipAtts.filter((b) => b !== a);
     pipAttsTick();
     if (!mobile.matches) pipDom.text.focus();
-  };
-  li.append(x);
-  a.li = li;
+  } });
   if (refocus) a.refocus = x;
   return li;
 }

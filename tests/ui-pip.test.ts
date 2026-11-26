@@ -349,7 +349,7 @@ describe("the page", () => {
     expect(fnBody(frag, "pipAddFiles")).toContain("enqueueUpload(sid, a);");
     for (const bad of ["addFiles(", "drafts", "draft(", "renderAttachments(", "chipFor(", "touched(", "canRetry("]) expect([bad, frag.includes(bad)]).toEqual([bad, false]);
     expect(fnBody(frag, "pipAttMeta")).toContain('return a.code === "login" ? t("att.loginRequired") : requestErrorText(a.code, a.detail);');
-    expect(fnBody(frag, "pipAttChip")).toContain("uploadUrl(a.sid, a.name)");
+    expect(fnBody(frag, "pipAttChip")).toContain("attachmentChip(a, { sid: a.sid, "); // (Stage 5.5z: its thumbnail uploadUrl(sid, a.name))
     // PiP changed: its attachments go (forget, gone, another id from open)
     expect(fnBody(frag, "pipConnect")).toContain("if (pipAtts.some((a) => a.sid !== pipNow.id)) pipAttsClear();");
     expect(fnBody(frag, "pipStreamClosed")).toContain("pipAttsClear();");
@@ -402,7 +402,7 @@ describe("the page", () => {
     expect(send).toContain("} finally { pipSending = false; pipBoxGoing = false; pipGoing = new Set(); pipSyncForm(); }");
     // the ✕ checks first, before it marks the chip removed
     const chip = fnBody(frag, "pipAttChip");
-    expect(chip).toContain("x.onclick = () => {\n    if (pipGoing.has(a)) return;");
+    expect(chip).toContain("remove: () => {\n    if (pipGoing.has(a)) return;"); // (Stage 5.5z: app.js attachmentChip's Remove)
     // the form marks them (app.css: .att-chip[data-going] dims, its buttons take no pointer)
     expect(fnBody(frag, "pipSyncForm")).toContain('for (const a of pipAtts) if (a.li) a.li.toggleAttribute("data-going", pipGoing.has(a));');
     expect(css).toContain(".att-chip[data-going] .icon-btn{ pointer-events:none; }");
@@ -626,6 +626,8 @@ let pipAtts = [], pipAttsTimer = 0, pipErr = null, pipSending = false, pipBoxGoi
 const uploadMax = 100, pipStore = () => null, pipNow = { id: "77" }, uuid = () => "u", pipBuild = () => pipDom, pipCompactCmd = () => null, pipCompact = async () => null, pipConnect = async () => {}, pipSyncForm = () => {}, pipPut = (_k, key, v) => { if (key === PIP_QUOTE_KEY) quoteBox.v = v; }, pipModelNow = () => modelInfo(), pipGet = (_k, key) => (key === PIP_QUOTE_KEY ? quoteBox.v : null), PIP_QUOTE_KEY = "piayn.pip.quote", pipQuoteRead = window.PiaynLib.pipQuoteRead;
 function pipSetErr(fn, kind) { pipErr = fn; if (fn) lines.push((kind || "error") + ":" + fn()); }
 ${fnBody(app, "loggedOut")}
+}
+${fnBody(app, "attachmentChip")}
 }
 ${names.map((n) => `${fnBody(frag, n)}\n}\n`).join("")}return { ${names.join(", ")}, atts: () => pipAtts, timer: () => pipAttsTimer };`)(
       el, icon, t, pipDom, UI.pipImageFiles, UI.PIP_MAX_IMAGES, (sid: string, a: any) => queued.push([sid, a]), UI.uploadUrl, (code: string) => `E:${code}`,

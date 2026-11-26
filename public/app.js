@@ -4050,27 +4050,32 @@ function attMeta(a) {
 }
 // One chip per entry, rebuilt only when its status changes; progress ticks only rewrite the meta text, and a done
 // chip's thumbnail <img> is never recreated (no refetch on every render).
-function chipFor(a) {
-  if (a.li && a.li.__st === a.status) { a.meta.textContent = attMeta(a); return a.li; }
+/**
+ * (Stage 5.5z, review F5) An attachment's chip, the composer's and PiP's: its status, the uploaded image's thumbnail
+ * (session `sid`'s upload) or an icon (`doneIcon` for a file that is up), its name and meta line (`meta(a)`, kept in
+ * a.meta for the next draw), Retry when `retry` (its upload queued again, then `after()`) and Remove (`remove`).
+ * Returns the chip and its Remove button.
+ */
+function attachmentChip(a, { sid, meta, doneIcon, retry, after, remove }) {
   const li = el("li", "att-chip");
   li.dataset.status = a.status;
   li.__st = a.status;
-  li.title = a.status === "error" ? `${a.display} · ${attMeta(a)}` : a.display;
-  const url = a.status === "done" && a.image ? uploadUrl(current, a.name) : undefined;
+  li.title = a.status === "error" ? `${a.display} · ${meta(a)}` : a.display;
+  const url = a.status === "done" && a.image ? uploadUrl(sid, a.name) : undefined;
   let thumb;
   if (url) { thumb = el("img", "att-thumb"); thumb.src = url; thumb.alt = ""; }
-  else { thumb = el("span", "att-thumb"); thumb.append(icon(a.status === "error" ? "alert" : a.status === "done" ? "file" : "loader")); }
+  else { thumb = el("span", "att-thumb"); thumb.append(icon(a.status === "error" ? "alert" : a.status === "done" ? doneIcon : "loader")); }
   const txt = el("div", "att-text"); // not "t": that would shadow t() used for the button labels below
-  a.meta = el("span", "att-meta", attMeta(a));
+  a.meta = el("span", "att-meta", meta(a));
   txt.append(el("span", "att-name", a.display), a.meta);
   li.append(thumb, txt);
-  if (a.status === "error" && canRetry(a)) {
+  if (retry) {
     const r = el("button", "icon-btn");
     r.type = "button";
     r.title = t("att.retry");
     r.setAttribute("aria-label", t("att.retryLabel", { name: a.display }));
     r.append(icon("rotate-ccw"));
-    r.onclick = () => { Object.assign(a, { status: "reading", code: undefined, detail: undefined, progress: 0 }); enqueueUpload(a.sid, a); renderAttachments(); };
+    r.onclick = () => { Object.assign(a, { status: "reading", code: undefined, detail: undefined, progress: 0 }); enqueueUpload(a.sid, a); after(); };
     li.append(r);
   }
   const x = el("button", "icon-btn");
@@ -4078,7 +4083,14 @@ function chipFor(a) {
   x.title = t("att.remove");
   x.setAttribute("aria-label", t("att.removeLabel", { name: a.display }));
   x.append(icon("x"));
-  x.onclick = () => {
+  x.onclick = remove;
+  li.append(x);
+  a.li = li;
+  return { li, x };
+}
+function chipFor(a) {
+  if (a.li && a.li.__st === a.status) { a.meta.textContent = attMeta(a); return a.li; }
+  return attachmentChip(a, { sid: current, meta: attMeta, doneIcon: "file", retry: a.status === "error" && canRetry(a), after: renderAttachments, remove: () => {
     if (sendHold && sendHold.going.has(a.key)) return; // on its way with the message (Stage 4.6b)
     a.removed = true;
     if (a.xhr) a.xhr.abort();
@@ -4088,10 +4100,7 @@ function chipFor(a) {
     keepAttached(a.sid);
     renderAttachments();
     if (!mobile.matches) text.focus();
-  };
-  li.append(x);
-  a.li = li;
-  return li;
+  } }).li;
 }
 /**
  * Put words and attached files into session `sid`'s composer (Stage 4.1g, D195: a queued message taken back to edit;
@@ -4773,6 +4782,16 @@ $("pv-models").addEventListener("change", async (e) => {
 // closing the card, leaving the page or the tab cancels it, which frees its callback port on the server. Typed answers
 // stay in their input only until sent: never kept in variables, texts, storage, notices or the console.
 const { errText, sortProviders, filterProviders, providerRowStatus, signInText, thinkingLabel, modelKey, groupModelRows, modelRowText, mergeFavorites, filterModelRows, modelRefLabel, projectModelRef, projectModelText, stepIndex, typeAhead, blockReason, signInChange, signInNext, flowErrorText, flowNoticeDom, hasCodeTag, CODE_MODES } = window.PiaynLib;
+/** (Stage 5.5z, review F5) A model's tags in a <span class=`cls`> (the composer's menu, the settings' radios): needs sign-in, its context, images, reasoning, code mode. */
+function modelTags(m, cls) {
+  const tags = el("span", cls);
+  if (m.needsSignIn) tags.append(el("span", "tag warn", t("prov.needs_sign_in")));
+  if (m.contextWindow) tags.append(el("span", "tag", fmtContextShort(m.contextWindow)));
+  if (m.vision) tags.append(el("span", "tag", t("pv.tag.vision")));
+  if (m.reasoning) tags.append(el("span", "tag", t("pv.tag.reasoning")));
+  if (hasCodeTag(m)) tags.append(el("span", "tag", t("model.tag.codeMode")));
+  return tags;
+}
 // /api/me: anyConfigured (any provider), counts for the badge, the default's state (ok | provider_unconfigured |
 // model_unavailable | needs_sign_in), the default itself and whether --model pins it.
 let anyConfigured = true, meConfigured = 1, meNeedsSignIn = 0, meState = "ok", meDefault = null, mePinned = false, meSig = "";
@@ -5317,12 +5336,7 @@ function renderModelMenu() {
       const txt = modelRowText(m, g.favorites);
       const o = modelOption(txt.label, txt.sub, c.own && k === curKey, locked);
       o.dataset.key = k;
-      const tags = el("span", "mm-tags");
-      if (m.needsSignIn) tags.append(el("span", "tag warn", t("prov.needs_sign_in")));
-      if (m.contextWindow) tags.append(el("span", "tag", fmtContextShort(m.contextWindow)));
-      if (m.vision) tags.append(el("span", "tag", t("pv.tag.vision")));
-      if (m.reasoning) tags.append(el("span", "tag", t("pv.tag.reasoning")));
-      if (hasCodeTag(m)) tags.append(el("span", "tag", t("model.tag.codeMode")));
+      const tags = modelTags(m, "mm-tags");
       o.insertBefore(tags, o.lastChild);
       // the star sits beside the option (a button cannot hold another); starring is allowed while pinned (display only)
       const on = fav.has(k), star = el("button", on ? "mm-star on" : "mm-star");
@@ -5554,12 +5568,7 @@ function modelRadioGroups(rows, keep, cur, name, locked) {
     box.append(el("div", "pv-group-h", g.label));
     for (const m of ms) {
       const k = modelKey(m.provider, m.id);
-      const tags = el("span", "pv-tags");
-      if (m.needsSignIn) tags.append(el("span", "tag warn", t("prov.needs_sign_in")));
-      if (m.contextWindow) tags.append(el("span", "tag", fmtContextShort(m.contextWindow)));
-      if (m.vision) tags.append(el("span", "tag", t("pv.tag.vision")));
-      if (m.reasoning) tags.append(el("span", "tag", t("pv.tag.reasoning")));
-      if (hasCodeTag(m)) tags.append(el("span", "tag", t("model.tag.codeMode")));
+      const tags = modelTags(m, "pv-tags");
       box.append(modelRadioRow(name, k, m.name || m.id, k, k === cur, locked, tags));
     }
     kids.push(box);

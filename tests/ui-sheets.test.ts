@@ -6,7 +6,7 @@
 // review F2) keepFocus: the focused control's data key taken before a redraw, the same key's new control focused after.
 // Run: bun test tests/ui-sheets.test.ts
 import { describe, expect, test } from "bun:test";
-import { FakeEl, fakeDoc } from "./helpers/fakedom.ts";
+import { FakeEl, fakeDoc, ser } from "./helpers/fakedom.ts";
 import { UI_HELPERS, appSource, fnBody, publicSource, uiHelperSource, uiSources } from "./helpers/source.ts";
 
 type Log = unknown[][];
@@ -233,6 +233,34 @@ test("pollLater / pollSoon (Stage 5.5y): the boards' timers are theirs; no board
   expect(log).toEqual([]);
   const code = uiSources().filter((x) => x.name.endsWith(".js")).map((x) => x.src).join("\n");
   expect([code.includes("setTimeout(loadBoard"), code.includes("setTimeout(loadRunning")]).toEqual([false, false]);
+});
+
+describe("modelTags and attachmentChip (Stage 5.5z)", () => {
+  const app = appSource();
+  const el = (tag: string, cls?: string, text?: string) => { const n = fakeDoc.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; };
+  const icon = (name: string) => { const n = fakeDoc.createElement("svg"); n.setAttribute("data-icon", name); return n; };
+  test("modelTags: needs sign-in, the context, images, reasoning, code mode, in that order; the composer's menu and the settings' radios ask it", () => {
+    const f = new Function("el", "t", "fmtContextShort", "hasCodeTag", `${fnBody(app, "modelTags")}\n}\nreturn modelTags;`)(el, (k: string) => `T(${k})`, (n: number) => `${n / 1000}k`, (m: any) => !!m.code);
+    expect(ser(f({ needsSignIn: true, contextWindow: 128000, vision: true, reasoning: true, code: true }, "mm-tags"))).toBe('<span class="mm-tags"><span class="tag warn">T(prov.needs_sign_in)</span><span class="tag">128k</span><span class="tag">T(pv.tag.vision)</span><span class="tag">T(pv.tag.reasoning)</span><span class="tag">T(model.tag.codeMode)</span></span>');
+    expect(ser(f({}, "pv-tags"))).toBe('<span class="pv-tags"></span>');
+    expect([app.includes('const tags = modelTags(m, "mm-tags");'), app.includes('const tags = modelTags(m, "pv-tags");'), app.split('if (m.needsSignIn) tags.append(').length - 1]).toEqual([true, true, 1]);
+  });
+  test("attachmentChip: the chip's status, thumbnail or icon, name and meta, Retry when asked (queued again, then after), Remove", () => {
+    const log: unknown[] = [];
+    const f = new Function("el", "icon", "t", "uploadUrl", "enqueueUpload", `${fnBody(app, "attachmentChip")}\n}\nreturn attachmentChip;`)(el, icon, (k: string, p?: any) => (p ? `T(${k}:${p.name})` : `T(${k})`), (sid: string, name: string) => `/u/${sid}/${name}`, (sid: string, a: any) => log.push(["queued", sid, a.status]));
+    const remove = () => log.push("removed");
+    const err: any = { sid: "7", display: "a.txt", status: "error", name: "a.txt" };
+    const c = f(err, { sid: "7", meta: () => "too big", doneIcon: "file", retry: true, after: () => log.push("after"), remove });
+    expect(ser(c.li)).toBe('<li class="att-chip"><span class="att-thumb"><svg data-icon="alert"></svg></span><div class="att-text"><span class="att-name">a.txt</span><span class="att-meta">too big</span></div><button aria-label="T(att.retryLabel:a.txt)" class="icon-btn"><svg data-icon="rotate-ccw"></svg></button><button aria-label="T(att.removeLabel:a.txt)" class="icon-btn"><svg data-icon="x"></svg></button></li>');
+    expect([c.li.dataset.status, c.li.__st, c.li.title, err.li === c.li, err.meta.textContent, c.x.onclick === remove]).toEqual(["error", "error", "a.txt · too big", true, "too big", true]);
+    c.li.childNodes[2].onclick();
+    expect([log, err.status]).toEqual([[["queued", "7", "reading"], "after"], "reading"]);
+    const img = f({ display: "p.png", status: "done", image: true, name: "p.png" }, { sid: "9", meta: () => "1 KB", doneIcon: "image", retry: false, after: () => {}, remove });
+    expect([img.li.childNodes[0].nodeName, img.li.childNodes[0].src, img.li.childNodes.length]).toEqual(["IMG", "/u/9/p.png", 3]);
+    const doc = f({ display: "d.pdf", status: "done", name: "d.pdf" }, { sid: "9", meta: () => "", doneIcon: "image", retry: false, after: () => {}, remove });
+    expect(ser(doc.li.childNodes[0])).toBe('<span class="att-thumb"><svg data-icon="image"></svg></span>');
+    expect([fnBody(app, "chipFor").includes('attachmentChip(a, { sid: current, meta: attMeta, doneIcon: "file", '), publicSource("app.d/pip.js").includes('attachmentChip(a, { sid: a.sid, meta: pipAttMeta, doneIcon: "image", '), uiSources().map((x) => x.src).join("\n").split('r.title = t("att.retry");').length - 1]).toEqual([true, true, 1]);
+  });
 });
 
 describe("the sheets over the app use them (Stage 5.5o)", () => {
