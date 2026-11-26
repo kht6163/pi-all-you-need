@@ -16,6 +16,9 @@ branches that add features rarely edit the same lines. Rules (checked by `tests/
   use a `PiaynLib` export that app.js already destructures, use that name; destructure only names nobody has yet.
 - Load-time references across files only through function calls: top-level code of a fragment never reads another
   fragment's `let`/`const` (the order between fragments is by name; a read before the declaration throws).
+  `tests/fragments.test.ts` "load order" (Stage 5.7a) finds such a read in the served order, also through the functions
+  the top-level code calls (tests/helpers/load-order.ts); it does not see a function stored and called through
+  something else (`App.x = ...`, a hook's handler an emit at load runs), so keep `App.*` definitions where they are.
 - Boot runs after every fragment (app.js ends with `queueMicrotask(async () => { ... })`), so registrations made at a
   fragment's top level are in place before the first `/api/me`.
 - To take part in what app.js's hub functions do, register on their hooks (Stage 3.0i) instead of editing them:

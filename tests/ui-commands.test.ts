@@ -7,7 +7,7 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
-import { COMMAND_LINE, appSource, commandRegs, commandRunner, cssSource, fnBody, hookFns, htmlSource, loadLib, missingFrom } from "./helpers/source.ts";
+import { COMMAND_LINE, appSource, between, commandRegs, commandRunner, cssSource, fnBody, hookFns, htmlSource, loadLib, missingFrom } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -217,11 +217,12 @@ describe("slash command wiring (source checks)", () => {
     expect(app).toContain("submit: (text) => runReset(id, text),");
     expect(app).toContain("submit: (text) => saveInstructions(id, text),");
     // a command is not kept in the sent-message ring
-    const rc = app.slice(app.indexOf("async function runCommand("), app.indexOf('$("form").onsubmit'));
+    // (runCommand to the submit hook's line: the commands' section; the send path after it stays in app.js, Stage 5.7a)
+    const rc = between(app, "async function runCommand(", 'App.on("submit", submitCommand, 100);');
     expect(rc).not.toContain("rememberSent");
     expect(rc).toContain('writeDraft(store(), sid, "")');
     // the box is cleared for the session the command ran in only: a switch meanwhile leaves the new one's text alone
-    const clr = app.slice(app.indexOf("function clearCommandText("), app.indexOf('$("form").onsubmit'));
+    const clr = fnBody(app, "clearCommandText");
     expect(clr.indexOf("if (current !== sid) {")).toBeGreaterThan(0);
     expect(clr.indexOf("if (current !== sid) {")).toBeLessThan(clr.indexOf('text.value = "";'));
     // and the popup closes with it (a template list arriving while the command ran may have reopened it on "/name")

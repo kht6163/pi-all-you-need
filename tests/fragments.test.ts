@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { gunzipSync, brotliDecompressSync } from "node:zlib";
 import { assetBody, FRAGMENT_DIRS, fragmentFiles, I18N_LOCALES, loadStatic } from "../src/static.ts";
 import { ROOT, tmpHome } from "./helpers/env.ts";
+import { loadTimeReads } from "./helpers/load-order.ts";
 import { appSource, libSource, loadLib, pageScripts, publicSource } from "./helpers/source.ts";
 
 const PUBLIC = join(ROOT, "public");
@@ -144,6 +145,11 @@ const FUNCTION = /^(?:async\s+)?function\s*\*?\s*([\w$]+)/gm;
 const TOP_DECL = /^(?:(?:async\s+)?function\b|(?:const|let|var|class)\b)/m;
 const STRICT = /^(?:\s*\/\/[^\n]*\n)*\s*"use strict";/;
 /**
+ * Load-time reads loadTimeReads() reports that never run (Stage 5.7a): setBusyMode(busyMode) at load reaches
+ * syncComposer, which calls blockText only while providerReady is false; it is true until /api/me answers.
+ */
+const LOAD_READS_OK = [/^app\.js: setBusyMode\(\) -> (?:setInterrupt\(\) -> )?syncModeButtons\(\) -> syncComposer\(\) -> blockText\(\) -> /];
+/**
  * The problems of a list of scripts that share one global scope: one that does not parse; a let/const/class name
  * declared twice (all scripts up to it in one function body: JSC names the duplicate); a function declared twice
  * (that parses: the later one silently wins), found by the declarations at column 0 (the code's style for top-level
@@ -236,6 +242,45 @@ describe("guards", () => {
     // a duplicate after a script that does not parse: still named, the broken one left out of the prefix
     expect(problems([app, { name: "app.d/bad.js", src: "function (\n" }, { name: "app.d/x.js", src: "let current;\n" }]).slice(1))
       .toEqual(["app.d/x.js: Cannot declare a let variable twice: 'current'. (with the scripts before it)"]);
+  });
+
+  test("load order (Stage 5.7a, D302): no top-level code of app.js or a fragment reads a let / const / class before its declaration ran, in the served order", () => {
+    // a section moved from app.js into a fragment declares its names after app.js and the fragments named before it
+    const units = (["app.js", ...fragmentFiles(PUBLIC, "app.js")]).map((f) => ({ name: f, src: readFileSync(join(PUBLIC, f), "utf8") }));
+    expect(loadTimeReads(units).filter((l) => !LOAD_READS_OK.some((ok) => ok.test(l)))).toEqual([]);
+  });
+
+  test("loadTimeReads(): direct reads and the calls made at load, followed; what only defines a function, a local of the same name and a read after the declaration are not reads", () => {
+    const app = (src: string) => ({ name: "app.js", src });
+    const frag = (src: string) => ({ name: "app.d/y.js", src });
+    expect(loadTimeReads([app("syncY();\nfunction syncY() { return y + 1; }\n"), frag("const y = 2;\n")])).toEqual(["app.js: syncY() -> y (declared in app.d/y.js)"]);
+    expect(loadTimeReads([app("const a = y;\n"), frag("let y = 2;\n")])).toEqual(["app.js: y (declared in app.d/y.js)"]);
+    // transitively, through a const bound to a function, an immediately invoked one, a callback run at once, a class
+    expect(loadTimeReads([app("const h = () => g();\nfunction g() { return [y]; }\nh();\n"), frag("const y = 2;\n")])).toEqual(["app.js: h() -> g() -> y (declared in app.d/y.js)"]);
+    expect(loadTimeReads([app("(() => { y; })();\n"), frag("const y = 2;\n")])).toEqual(["app.js: y (declared in app.d/y.js)"]);
+    expect(loadTimeReads([app("[1].forEach(() => y);\nconst m = new Promise(() => Y);\n"), frag("const y = 2;\nclass Y {}\n")])).toEqual(["app.js: y (declared in app.d/y.js)", "app.js: Y (declared in app.d/y.js)"]);
+    expect(loadTimeReads([app("const o = { y };\n"), frag("const y = 2;\n")])).toEqual(["app.js: y (declared in app.d/y.js)"]);
+    expect(loadTimeReads([app("const a = a + 1;\n")])).toEqual(["app.js: a (declared in app.js)"]);
+    // not reads at load: a function defined, a callback for later, a local or a parameter named the same, a property
+    expect(loadTimeReads([app([
+      "function later() { return y; }", "const f = () => y;", "addEventListener(\"load\", () => y);", "setTimeout(later);",
+      "function own(y) { const z = y; return z; }", "function local() { const y = 1; return y; }", "own(1); local();",
+      "const p = { y: 1 }; p.y; queueMicrotask(async () => { y; });", "",
+    ].join("\n")), frag("const y = 2;\nlater(); f();\n")])).toEqual([]);
+    // the boot's order: a fragment reads what app.js declared, after it
+    expect(loadTimeReads([app("const x = 1;\n"), frag("const y = x;\n")])).toEqual([]);
+  });
+
+  test("loadTimeReads() on the page: app.js's composer section cut into a fragment would be caught (its const text, read while app.js loads)", () => {
+    const base = readFileSync(join(PUBLIC, "app.js"), "utf8");
+    const from = base.indexOf("\n// ---- composer:"), to = base.indexOf("\n// ---- @ file mentions");
+    expect([from > 0, to > from]).toEqual([true, true]);
+    const frags = fragmentFiles(PUBLIC, "app.js");
+    const units = [{ name: "app.js", src: base.slice(0, from + 1) + base.slice(to + 1) },
+      ...[...frags, "app.d/composer.js"].sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)))
+        .map((f) => ({ name: f, src: f === "app.d/composer.js" ? base.slice(from + 1, to + 1) : readFileSync(join(PUBLIC, f), "utf8") }))];
+    const got = loadTimeReads(units).filter((l) => !LOAD_READS_OK.some((ok) => ok.test(l)));
+    expect(got.filter((l) => l.endsWith(" -> text (declared in app.d/composer.js)") || l === "app.js: text (declared in app.d/composer.js)").length).toBeGreaterThan(0);
   });
 
   test("problems(): the parsing grows with the page, not with its square (Stage 5.1n: the public/ guard ran past 5 s under load)", () => {

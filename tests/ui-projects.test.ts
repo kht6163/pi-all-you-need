@@ -4,7 +4,7 @@
 import { describe, expect, test } from "bun:test";
 import { I18N_LOCALES } from "../src/static.ts";
 import { PROJECT_COLORS, autoColor, displayPath as serverDisplayPath } from "../src/projects.ts";
-import { appSource, cssSource, fnBody, hookFns, htmlSource, loadLib, menuEntry, missingFrom, overlayNames, overlayRegs, publicSource, uiCode, withLocale } from "./helpers/source.ts";
+import { appSource, between, cssSource, fnBody, hookFns, htmlSource, loadLib, menuEntry, missingFrom, overlayNames, overlayRegs, publicSource, uiCode, withLocale } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -535,7 +535,9 @@ describe("per-project default model (Stage 2.4d)", () => {
 
 describe("folder picker keys (Stage 2.5p): Ctrl+Enter, Alt+Up, type-ahead", () => {
   const app = appSource();
-  const keys = app.slice(app.indexOf('$("picker").addEventListener("keydown"'), app.indexOf("// ---- settings > projects"));
+  // the dialog's key handler and pickerTypeAhead after it, to its closing brace (Stage 5.7a: not to the next section's
+  // head, which moves into a fragment named after the picker's: the cut would run on over other fragments)
+  const keys = between(app, '$("picker").addEventListener("keydown"', "\n}\n");
   test("outside a text field: Ctrl/Cmd+Enter clicks Open, Alt+Up clicks the parent button, a letter jumps", () => {
     expect(keys.indexOf("if (inField) return;")).toBeGreaterThan(0);
     const after = keys.slice(keys.indexOf("if (inField) return;"));
@@ -549,10 +551,11 @@ describe("folder picker keys (Stage 2.5p): Ctrl+Enter, Alt+Up, type-ahead", () =
     expect(list.slice(0, 200)).toContain("if (!b || e.altKey || e.ctrlKey || e.metaKey || e.isComposing) return;");
   });
   test("pickerTypeAhead: typeAhead over the shown names, moves the focus (roving tabindex) without selecting", () => {
-    const fn = keys.slice(keys.indexOf("function pickerTypeAhead(e)"));
+    const fn = fnBody(app, "pickerTypeAhead");
+    expect(keys).toContain("function pickerTypeAhead(e) {");
     expect(fn).toContain('pkTyped = typeAhead(pkTyped, e.key, Date.now(), items.map((b) => b.querySelector(".pk-item-name").textContent));');
     expect(fn).toContain("for (const x of items) x.tabIndex = x === n ? 0 : -1; n.focus();");
-    expect(fn.slice(0, fn.indexOf("\n}"))).not.toContain("pickerSelect");
+    expect(fn).not.toContain("pickerSelect");
     expect(app).toMatch(/const \{[^}]*\btypeAhead\b[^}]*\} = window\.PiaynLib;/);
     // a new listing (pickerGo / Backspace / Enter into a folder) and closing the dialog start the typed text over
     const show = app.slice(app.indexOf("function showListing("), app.indexOf("function focusPickerList("));
