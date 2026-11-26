@@ -379,3 +379,27 @@ describe("Stage 5.0c (exact known values by one regular expression, src/mask.ts)
   }, 30000);
 });
 
+
+describe("Stage 5.3l (an asset's first gzip, src/static.ts loadStatic)", () => {
+  test("the first gzip request of app.js does no gzip on the calling thread: its CPU is well under a gzip of the same bytes", async () => {
+    const { join } = await import("node:path");
+    const { gunzipSync } = await import("node:zlib");
+    const { loadStatic } = await import("../src/static.ts");
+    const { ROOT } = await import("./helpers/env.ts");
+    const serve = loadStatic(join(ROOT, "public"));
+    const page = await serve(new Request("http://x/"), "/")!.text();
+    const url = /\/assets\/app\.[0-9a-f]{12}\.js/.exec(page)![0];
+    const raw = new Uint8Array(await serve(new Request(`http://x${url}`), url)!.arrayBuffer());
+    // what a gzip of it costs this thread (level 9, as served): the bound's measure, not a fixed number of ms
+    let t = cpuNow();
+    Bun.gzipSync(raw, { level: 9 });
+    const gzipCpu = cpuNow() - t;
+    // the request path: the answer comes at once; its body is made elsewhere (zlib's thread pool) and read after
+    t = cpuNow();
+    const r = serve(new Request(`http://x${url}`, { headers: { "accept-encoding": "gzip" } }), url)!;
+    const served = cpuNow() - t;
+    expect(gunzipSync(new Uint8Array(await r.arrayBuffer())).length).toBe(raw.length);
+    console.log(`5.3l: app.js ${raw.length} bytes, a level-9 gzip ${gzipCpu.toFixed(1)} ms of this thread's CPU, the first gzip request ${served.toFixed(1)} ms`);
+    expect(served).toBeLessThan(gzipCpu / 3);
+  }, 30000);
+});

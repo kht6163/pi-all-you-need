@@ -12,11 +12,12 @@
 // The page's CSP is unchanged ("default-src 'self'": the frame, the scripts, the stylesheet and the fonts are 'self').
 // Served ahead of the Origin check (src/server.ts): the frame's module scripts are CORS requests from an opaque origin
 // ("Origin: null"), answered with "Access-Control-Allow-Origin: *" — public package files, no credentials. GET/HEAD only;
-// an unknown path is not ours (undefined). Files are read when first asked for, then kept (gzip made once).
+// an unknown path is not ours (undefined). Files are read when first asked for, then kept (gzip made once, off the
+// request path: src/static.ts gzipBody).
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { SECURITY_HEADERS } from "./static.ts";
+import { gzipBody, SECURITY_HEADERS, type Gzipped } from "./static.ts";
 
 /** public/ files the server serves under /vendor/render/ (tests/helpers/source.ts unservedPublicFiles counts them served). */
 export const VENDOR_PUBLIC = ["render/frame.html", "render/frame.js"] as const;
@@ -73,7 +74,7 @@ function notices(root: string): string {
   return parts.join("\n");
 }
 
-type Entry = { file?: string; make?: () => string; type: string; frame?: boolean; body?: Uint8Array; gz?: Uint8Array; etag?: string };
+type Entry = Gzipped & { file?: string; make?: () => string; type: string; frame?: boolean; etag?: string };
 
 /** The /vendor/ handler: (req, pathname) -> a Response for one of the files above, or undefined. */
 export function loadVendor(publicDir: string, root = join(import.meta.dir, "..")) {
@@ -119,7 +120,8 @@ export function loadVendor(publicDir: string, root = join(import.meta.dir, "..")
     const inm = req.headers.get("if-none-match");
     if (inm && inm.split(",").map((s) => s.trim().replace(/^W\//, "")).includes(etag)) return new Response(null, { status: 304, headers });
     if (gzip) headers["content-encoding"] = "gzip";
-    const body = gzip ? (e.gz ??= Bun.gzipSync(e.body, { level: 6 })) : e.body;
-    return new Response(req.method === "HEAD" ? null : body, { status: 200, headers });
+    if (req.method === "HEAD") return new Response(null, { status: 200, headers });
+    // (Stage 5.3l) made on zlib's thread pool, not here (a big Mermaid chunk took up to 80 ms of the event loop)
+    return new Response(gzip ? gzipBody(e, 6) : e.body, { status: 200, headers });
   };
 }
