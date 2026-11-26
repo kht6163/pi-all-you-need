@@ -32,7 +32,7 @@ import { appSource, between, commandRegs, commandRunner, cssSource, fnBody, html
 import { testSandbox } from "./helpers/sandbox.ts";
 import { FakeEl, fakeDoc, MemStorage, ser } from "./helpers/fakedom.ts";
 import { findChrome, holdRequests, launchBrowser, snapWrapped, type Browser, type Page } from "./helpers/browser.ts";
-import { E2E_DIR, E2E_MODULE_NAME, E2E_RECOVER_MS, E2E_STEP_MS, e2eServerEnv, guardPage, lagSummary, loadE2ESteps, recoverAfterFailure, reportedErrors, runStep, serverActivity, takeErrors, type E2ECtx } from "./helpers/e2e.ts";
+import { E2E_DIR, E2E_MODULE_NAME, E2E_RECOVER_MS, E2E_STEP_MS, e2eServerEnv, guardPage, lagSummary, loadE2ESteps, pruneHistory, recoverAfterFailure, reportedErrors, runStep, serverActivity, takeErrors, type E2ECtx } from "./helpers/e2e.ts";
 import { E2E_FILES, E2E_FRAGMENTS, E2E_WEIGHT_NEW, E2E_WEIGHTS, e2eModuleName, e2eShare, e2eWeights } from "./helpers/e2e-suite.ts";
 
 cleanEnv();
@@ -618,6 +618,30 @@ describe("browser (Stage 3.0g)", () => {
       await b?.close();
     }
     expect(readdirSync(long).filter((f) => f.startsWith(".com.google.Chrome."))).toEqual([]); // (nothing of Chrome's left under it)
+  }, E2E_STEP_MS);
+  test.skipIf(!chrome)("pruneHistory (Stage 5.4p): the history emptied also while a Back is under way (Chrome refuses that moment: \"History cannot be pruned\", freshSession's flake)", async () => {
+    const { page } = await shared();
+    const srv = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (req) => new URL(req.url).pathname === "/" ? new Response("<p>history</p>", { headers: { "content-type": "text/html" } }) : new Response(null, { status: 204 }) });
+    try {
+      await page.send("Page.navigate", { url: `http://127.0.0.1:${srv.port}/` });
+      await page.until(`location.protocol === "http:" && document.readyState === "complete"`, "the page");
+      const back = `history.pushState({}, "", "#a"); history.pushState({}, "", "#b"); history.back()`;
+      // the race, forced: a traversal under way (the bare call is refused; once seen, every try below meets one too)
+      let refused = 0;
+      for (let i = 0; i < 10 && !refused; i++) {
+        await page.eval(back);
+        refused += await page.send("Page.resetNavigationHistory", {}).then(() => 0, (e) => (/History cannot be pruned/.test(String(e)) ? 1 : 0));
+      }
+      expect(refused).toBe(1);
+      await page.eval(back);
+      await pruneHistory(page);
+      expect((await page.send("Page.getNavigationHistory", {})).entries.length).toBe(1);
+    } finally {
+      await page.send("Page.navigate", { url: "about:blank" });
+      await page.until(`location.href === "about:blank" && document.readyState === "complete"`, "about:blank");
+      srv.stop(true);
+    }
+    expect(page.errors).toEqual([]);
   }, E2E_STEP_MS);
   test.skipIf(!chrome)("Page.key (Stage 3.5x): text is what the keyDown types (a letter; \"\\r\" with Enter submits an <input>'s form); without it only key handlers see the press", async () => {
     const { page } = await shared();

@@ -8,6 +8,7 @@ import { readdirSync } from "node:fs";
 import { loadavg } from "node:os";
 import { join } from "node:path";
 import type { Page } from "./browser.ts";
+import { poll } from "./poll.ts";
 import type { Srv } from "./server.ts";
 
 /** A step's default timeout (bun test's per-test timeout): the main file's old T. */
@@ -68,6 +69,18 @@ export const tr = (p: Page, key: string, params?: object) => p.eval<string>(`Pia
 export const postFromPage = (p: Page, path: string, body: unknown) => p.eval<number>(`fetch(${JSON.stringify(path)}, { method: "POST", headers: { "content-type": "application/json" }, body: ${JSON.stringify(JSON.stringify(body))} }).then((r) => r.status)`);
 
 /**
+ * The tab's session history emptied (Page.resetNavigationHistory, Stage 4.0b). Chrome refuses while a history
+ * traversal is under way, a pending entry ("History cannot be pruned": a step that closed an overlay by its Back just
+ * before it ended, e2e progress once in a full run, Stage 5.4p): tried again until that is done (at most 5 s).
+ */
+export async function pruneHistory(page: Page): Promise<void> {
+  await poll("the navigation history pruned", () => page.send("Page.resetNavigationHistory", {}).then(() => true, (e) => {
+    if (!/History cannot be pruned/.test(String(e))) throw e;
+    return false;
+  }), { ms: 5000, every: 50 });
+}
+
+/**
  * A module's starting point (each module's first step calls it; it never relies on where an earlier module left the
  * page): a fresh load of `server`'s app (a marker left in the old document must be gone, so a load that only changed
  * the hash does not count), New enabled; New clicked, a session that did not exist before (the ids listed over HTTP
@@ -79,7 +92,7 @@ export async function freshSession(ctx: E2ECtx, server: Srv = ctx.fragSrv): Prom
   await page.eval(`window.__e2eStale = true`);
   // (Stage 4.0b) the session history starts empty: Chrome keeps at most 50 entries, and once a run of modules had
   // filled them a pushed entry dropped the oldest, so a layer's Back landed on another module's page (webhooks, pip)
-  await page.send("Page.resetNavigationHistory", {});
+  await pruneHistory(page);
   await page.send("Page.navigate", { url: `${server.base}/` });
   await page.until(`!window.__e2eStale && document.readyState === "complete" && !document.getElementById("app").hidden && window.PiaynLib && !document.getElementById("new").disabled`, `the app (${server.base}) loaded afresh`);
   const r = await fetch(`${server.base}/api/sessions?all=1`);
