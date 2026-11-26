@@ -218,7 +218,7 @@
     "bg.status.lost": "因重启结束",
     "bg.status.runaway": "输出过多",
     "bg.status.failed": "无法启动",
-    "bg.status.quiet": "无输出已停止",
+    "bg.status.quiet": "没有进展已停止",
     "bg.started": "{time}开始",
     "bg.runningFor": "已运行 {time}",
     "bg.ranFor": "运行了 {time}",
@@ -249,13 +249,7 @@
     "err.no_such_task": "没有这个后台任务",
     "err.bad_background_limit": "上限是 1 到 {max} 的整数",
     // Stage 4.9k: Settings > Extensions > Background, the quiet limit
-    "bg.quiet": "无输出多久后停止",
-    "bg.quietHint": "在这段时间内没有任何输出的任务会被停止，并通知代理（卡住的测试、等待输入的命令）。代理可以为每个任务指定自己的值（quietMinutes）。",
-    "bg.quietNever": "从不",
-    "bg.quietMinutes": "{count} 分钟", // SHORT
-    "bg.quietHours": "{count} 小时", // SHORT
-    "bg.quietFailed": "未能保存无输出上限：{error}",
-    "err.bad_background_quiet": "无输出上限是 0（从不）到 {max} 之间的整数分钟",
+    "err.bad_background_quiet": "没有进展的时间是 0（从不）到 {max} 之间的整数分钟",
     "err.background_off": "后台任务已关闭（设置 > 扩展）",
     "err.background_remote": "SSH 主机上的项目不能使用后台任务",
 
@@ -1895,6 +1889,20 @@
     "model.unstar": "将 {model} 移出收藏",
     "model.favorite_failed": "无法保存收藏：{error}",
 
+    // ---- no-progress
+    // 设置 > 扩展 > 没有进展 (Stage 5.6d)：停滞监视的时间和后台任务的无输出上限放在一张卡片上
+    "np.title": "没有进展",
+    "np.lede": "子代理、团队成员或后台任务多久没有进展才算没有进展。",
+    "np.agents": "子代理和团队成员：多久后通知",
+    "np.agentsHint": "在这段时间内没有新的消息、工具调用、结果或输出时，会通知启动它的代理（团队成员则通知负责人）一次。不会停止任何东西。",
+    "np.bg": "后台任务：多久后停止",
+    "np.bgHint": "在这段时间内没有任何输出的任务视为没有进展：会被停止，并通知代理（卡住的测试、等待输入的命令）。代理可以为每个任务指定自己的值（quietMinutes）。",
+    "np.never": "从不",
+    "np.minutes": "{count} 分钟", // SHORT
+    "np.hours": "{count} 小时", // SHORT
+    "np.failed": "无法保存时间：{error}",
+    "np.loadFailed": "无法读取时间：{error}",
+
     // ---- notes
     // notes the server adds to the chat
     "note.model_error": "模型错误：{message}",
@@ -3426,12 +3434,7 @@
     "ext.subagents.title": "子代理",
     "ext.subagents.desc": "代理可以用 subagent 工具在同一项目中启动后台辅助会话；它们的回答会返回给代理。关闭后工具会被移除（正在运行的子代理仍会报告）。",
     // Stage 4.9j: Settings > Extensions > Subagents, when one at work counts as stalled (data/stall.json)
-    "ext.subagents.stalled": "视为停滞的时间",
-    "ext.subagents.stalledHint": "工作中的子代理的对话记录在这段时间内没有新的消息、工具调用或结果时，会向代理和看板显示为“可能停滞”，并通知启动它的代理一次（即使它空闲）。不会停止它。",
-    "ext.subagents.minutes": "{count} 分钟", // SHORT
-    "ext.subagents.hours": "{count} 小时", // SHORT
-    "ext.subagents.stalledFailed": "无法保存停滞时间：{error}",
-    "err.bad_stall_setting": "停滞时间是 1 到 {max} 之间的整数分钟",
+    "err.bad_stall_setting": "没有进展的时间是 1 到 {max} 之间的整数分钟",
     // Stage 3.4s: a child on another model than the session's (the chip's tooltip on its card and list row)
     "sa.modelTitle": "使用与此会话不同的模型运行：{model}",
     // Stage 3.4v: a read-only subagent's chip (its card, its list row, its own parent line)
@@ -3499,8 +3502,8 @@
     // Stage 4.9j: when one at work last did something, a stalled mark, its waiting messages
     "sb.lastActivity": "最近活动 {when}",
     "sb.last": "最近活动",
-    "sb.stalled": "可能停滞", // SHORT
-    "sb.stalledTitle": "对话记录有一阵没有新的消息、工具调用或结果（时间：设置 > 扩展 > 子代理）",
+    "sb.stalled": "没有进展", // SHORT
+    "sb.stalledTitle": "有一阵没有新的消息、工具调用、结果或输出（时间：设置 > 扩展 > 没有进展）",
     "sb.queued": "等待 {count}", // SHORT
     "sb.waiting": "等待",
     "sb.queuedTitle": "队列中有 {count} 条消息在等待",

@@ -71,11 +71,9 @@
 .sb-tile-name{ font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
 .sb-tile-state{ margin-left:auto; flex:none; font-size:11px; color:var(--accent); }
 .sb-tile-now{ font:12px/1.4 var(--font-mono); color:var(--fg-muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; unicode-bidi:isolate; }
-/* (Stage 4.9j) last activity, waiting messages, the stalled chip; Settings > Extensions > Subagents' stalled time */
+/* (Stage 4.9j) last activity, waiting messages, the stalled chip (its time: Settings > Extensions > No progress, css.d/no-progress.css) */
 .sb-tile-meta{ font-size:11px; color:var(--fg-muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .sb-stalled{ flex:none; font-size:11px; color:var(--warning); border-color:currentColor; }
-.sb-stall{ display:flex; align-items:center; gap:var(--s-2); margin-top:var(--s-2); }
-.sb-stall-label{ font-size:13px; color:var(--fg); flex:1; min-width:0; }
 .sb-more{ grid-column:1 / -1; justify-self:start; font-size:13px; color:var(--accent); padding:4px 6px; border-radius:var(--r-sm); }
 .sb-more:hover{ background:var(--surface-2); }
 

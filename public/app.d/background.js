@@ -27,8 +27,6 @@ let bgCounts = {};
 let bgSession = null;
 /** The background switch and the setting as last seen (GET /api/background). */
 let bgInfo = { enabled: null, limit: null };
-/** (Stage 4.9k) The quiet limit setting (minutes; 0: never), from GET /api/background; null until asked. */
-let bgQuiet = null;
 /**
  * The panel while it shows: { opener, view: "session" | "all", sid, tasks (the session's views), all (every running
  * task), selected (a task id), want (a task to choose once its session opens), buf ({from, to, text, trimmed}),
@@ -151,7 +149,6 @@ async function bgLoadCounts() {
   const ask = ++bgAsked, heard = bgHeardN;
   try {
     const r = await api("/api/background");
-    if (Number.isSafeInteger(r.quietMinutes)) bgQuiet = r.quietMinutes;
     const next = bgCountsTaken(r, ask, heard);
     if (!next) return;
     bgInfo = { enabled: r.enabled === true, limit: r.limit };
@@ -554,32 +551,15 @@ function bgLimitCard(row, card) {
   const val = el("output", "bg-limit-n", n === null ? "…" : String(n));
   val.setAttribute("aria-labelledby", lab.id);
   box.append(lab, step(-1, "minus", t("bg.limitLess")), val, step(1, "plus", t("bg.limitMore")));
-  // (Stage 4.9k, D255) the quiet limit: a listbox (no native select)
-  const quiet = el("div", "bg-limit bg-quiet");
-  const q = Number.isSafeInteger(bgQuiet) ? bgQuiet : null;
-  const qName = (m) => (m === 0 ? t("bg.quietNever") : m % 60 === 0 ? t("bg.quietHours", { count: m / 60 }) : t("bg.quietMinutes", { count: m }));
-  const options = q === null ? [{ value: "", label: "…", icon: "clock" }] : window.PiaynLib.bgQuietChoices(q).map((m) => ({ value: String(m), label: qName(m), icon: "clock" }));
-  quiet.append(el("span", "bg-limit-label", t("bg.quiet")), mcpSelect({ key: "bg-quiet", label: "", name: t("bg.quiet"), options, value: q === null ? "" : String(q), onPick: (v) => bgSaveQuiet(Number(v)), disabled: q === null }));
-  card.append(box, quiet, el("p", "field-hint", t("bg.quietHint")));
-  if (n === null || q === null) bgLoadCounts().then(() => { if (Number.isSafeInteger(bgInfo.limit) && Number.isSafeInteger(bgQuiet) && typeof renderExtensions === "function" && page === "settings" && settingsTab === "extensions") renderExtensions(); });
-}
-async function bgSaveQuiet(n) {
-  if (!Number.isSafeInteger(n) || n === bgQuiet) return;
-  try {
-    const r = await api("/api/background", { method: "POST", body: JSON.stringify({ quietMinutes: n }) });
-    bgQuiet = r.quietMinutes;
-  } catch (err) { if (!loggedOut(err)) notice(() => t("bg.quietFailed", { error: requestErrorText(err.code, err.message, err.params) })); }
-  if (typeof renderExtensions === "function" && page === "settings" && settingsTab === "extensions") {
-    renderExtensions();
-    document.querySelector('#se-list [data-ui-key="bg-quiet"]')?.focus();
-  }
+  card.append(box);
+  // (Stage 5.6d) the quiet limit is the "No progress" card's (app.d/no-progress.js)
+  if (n === null) bgLoadCounts().then(() => { if (Number.isSafeInteger(bgInfo.limit) && typeof renderExtensions === "function" && page === "settings" && settingsTab === "extensions") renderExtensions(); });
 }
 App.on("extCard", bgLimitCard, 13);
 async function bgSaveLimit(n, d) {
   try {
     const r = await api("/api/background", { method: "POST", body: JSON.stringify({ limit: n }) });
     bgInfo = { ...bgInfo, limit: r.limit };
-    if (Number.isSafeInteger(r.quietMinutes)) bgQuiet = r.quietMinutes;
   } catch (err) { if (!loggedOut(err)) notice(() => t("bg.limitFailed", { error: requestErrorText(err.code, err.message, err.params) })); }
   if (typeof renderExtensions === "function" && page === "settings" && settingsTab === "extensions") {
     renderExtensions();

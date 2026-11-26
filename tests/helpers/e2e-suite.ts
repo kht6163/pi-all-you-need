@@ -36,6 +36,7 @@ export const E2E_WEIGHTS: Record<string, number> = {
   "sidebar-tree": 200, spend: 2000, ssh: 1900, subagents: 4100, "subagents-board": 1200, teams: 5500, thinking: 300,
   "touch-targets": 300, webhooks: 400, workflow: 2100,
   incoming: 2300, // (Stage 5.6l: measured alone)
+  "no-progress": 400, // (Stage 5.6d: measured alone)
 };
 /** What a module missing from E2E_WEIGHTS weighs (ms): about a middle one's time. */
 export const E2E_WEIGHT_NEW = 1500;

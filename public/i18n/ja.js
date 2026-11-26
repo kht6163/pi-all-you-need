@@ -217,7 +217,7 @@
     "bg.status.lost": "再起動で終了",
     "bg.status.runaway": "出力が多すぎます",
     "bg.status.failed": "開始できません",
-    "bg.status.quiet": "出力なしで停止",
+    "bg.status.quiet": "進捗なしで停止",
     "bg.started": "{time} に開始",
     "bg.runningFor": "{time} 実行中",
     "bg.ranFor": "{time} 実行",
@@ -248,13 +248,7 @@
     "err.no_such_task": "そのバックグラウンドタスクはありません",
     "err.bad_background_limit": "上限は 1 から {max} までの整数です",
     // Stage 4.9k: Settings > Extensions > Background, the quiet limit
-    "bg.quiet": "出力なしで止めるまで",
-    "bg.quietHint": "この時間何も出力しないタスクは止めて、エージェントに知らせます（固まったテスト、入力を待つコマンド）。エージェントはタスクごとに別の値（quietMinutes）を指定できます。",
-    "bg.quietNever": "止めない",
-    "bg.quietMinutes": "{count}分", // SHORT
-    "bg.quietHours": "{count}時間", // SHORT
-    "bg.quietFailed": "出力なしの上限を保存できませんでした: {error}",
-    "err.bad_background_quiet": "出力なしの上限は 0（止めない）から {max} 分までの整数です",
+    "err.bad_background_quiet": "進捗なしの時間は 0（止めない）から {max} 分までの整数です",
     "err.background_off": "バックグラウンドタスクはオフです（設定 > 拡張）",
     "err.background_remote": "SSH ホストのプロジェクトではバックグラウンドタスクを使えません",
 
@@ -1894,6 +1888,20 @@
     "model.unstar": "{model} をお気に入りから外す",
     "model.favorite_failed": "お気に入りを保存できませんでした: {error}",
 
+    // ---- no-progress
+    // 設定 > 拡張 > 進捗なし (Stage 5.6d): 停滞監視の時間とバックグラウンドタスクの出力なし上限を一つのカードに
+    "np.title": "進捗なし",
+    "np.lede": "サブエージェント・チームメンバー・バックグラウンドタスクを進捗なしとみなすまでの時間です。",
+    "np.agents": "サブエージェント・チームメンバー: 知らせるまで",
+    "np.agentsHint": "この間、新しいメッセージ・ツール呼び出し・結果・出力がなければ、開始したエージェント（チームメンバーはリーダー）に一度知らせます。停止はしません。",
+    "np.bg": "バックグラウンドタスク: 止めるまで",
+    "np.bgHint": "この時間何も出力しないタスクは進捗なしとみなして止め、エージェントに知らせます（固まったテスト、入力を待つコマンド）。エージェントはタスクごとに別の値（quietMinutes）を指定できます。",
+    "np.never": "止めない",
+    "np.minutes": "{count}分", // SHORT
+    "np.hours": "{count}時間", // SHORT
+    "np.failed": "時間を保存できませんでした: {error}",
+    "np.loadFailed": "時間を読み込めませんでした: {error}",
+
     // ---- notes
     // notes the server adds to the chat
     "note.model_error": "モデルエラー: {message}",
@@ -3425,12 +3433,7 @@
     "ext.subagents.title": "サブエージェント",
     "ext.subagents.desc": "エージェントが subagent ツールで同じプロジェクトにバックグラウンドの補助セッションを始められます。回答はエージェントに戻ります。オフにするとツールが外れます（実行中のサブエージェントは報告を続けます）。",
     // Stage 4.9j: Settings > Extensions > Subagents, when one at work counts as stalled (data/stall.json)
-    "ext.subagents.stalled": "停止とみなす時間",
-    "ext.subagents.stalledHint": "作業中のサブエージェントの会話記録にこの時間、新しいメッセージ・ツール呼び出し・結果がないと、エージェントとボードに「停止？」と表示され、それを始めたエージェントに一度だけ知らせます（休んでいても）。止めはしません。",
-    "ext.subagents.minutes": "{count}分", // SHORT
-    "ext.subagents.hours": "{count}時間", // SHORT
-    "ext.subagents.stalledFailed": "停止時間を保存できませんでした: {error}",
-    "err.bad_stall_setting": "停止時間は 1〜{max} 分の整数です",
+    "err.bad_stall_setting": "進捗なしの時間は 1〜{max} 分の整数です",
     // Stage 3.4s: a child on another model than the session's (the chip's tooltip on its card and list row)
     "sa.modelTitle": "このセッションとは別のモデルで動きます: {model}",
     // Stage 3.4v: a read-only subagent's chip (its card, its list row, its own parent line)
@@ -3498,8 +3501,8 @@
     // Stage 4.9j: when one at work last did something, a stalled mark, its waiting messages
     "sb.lastActivity": "最終活動 {when}",
     "sb.last": "最終活動",
-    "sb.stalled": "停止？", // SHORT
-    "sb.stalledTitle": "しばらく会話記録に新しいメッセージ・ツール呼び出し・結果がありません（時間は 設定 > 拡張 > サブエージェント）",
+    "sb.stalled": "進捗なし", // SHORT
+    "sb.stalledTitle": "しばらく新しいメッセージ・ツール呼び出し・結果・出力がありません（時間は 設定 > 拡張 > 進捗なし）",
     "sb.queued": "待機 {count}", // SHORT
     "sb.waiting": "待機",
     "sb.queuedTitle": "{count} 件のメッセージがキューで待っています",

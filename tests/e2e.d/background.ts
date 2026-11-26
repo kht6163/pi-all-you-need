@@ -117,33 +117,6 @@ export default [
     },
   },
   {
-    name: "background (Stage 4.9k): Settings > Extensions > Background's quiet limit is a listbox; a pick saves it",
-    async run(ctx) {
-      const { page } = ctx;
-      await freshSession(ctx);
-      const trigger = `document.querySelector('#se-list [data-ext="background"] [data-ui-key="bg-quiet"]')`;
-      let reset = 0;
-      try {
-        await page.eval(`openSettings("extensions")`);
-        await page.until(`!document.getElementById("settings").hidden && ${trigger} && !${trigger}.disabled`, "the background card's quiet listbox, loaded");
-        expect(await page.eval(`${trigger}.querySelector(".smc-select-value").textContent`)).toBe(await tr(page, "bg.quietHours", { count: 1 }));
-        await page.eval(`${trigger}.click()`);
-        await page.until(`document.querySelector('#se-list .smc-listbox [role="option"][data-value="0"]')`, "the listbox open");
-        expect(await page.eval(`[...document.querySelectorAll('#se-list .smc-listbox [role="option"]')].map((o) => o.dataset.value)`)).toEqual(["0", "15", "30", "60", "120", "240", "480"]);
-        await page.eval(`document.querySelector('#se-list .smc-listbox [role="option"][data-value="0"]').click()`);
-        const never = await tr(page, "bg.quietNever");
-        await page.until(`${trigger} && ${trigger}.querySelector(".smc-select-value").textContent === ${JSON.stringify(never)} && !document.querySelector('#se-list .smc-listbox')`, "saved: never");
-        expect(await page.eval(`fetch("/api/background").then((r) => r.json()).then((j) => j.quietMinutes)`)).toBe(0);
-      } finally {
-        reset = await page.eval<number>(`fetch("/api/background", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ quietMinutes: 60 }) }).then((r) => r.status)`).catch(() => 0);
-        await page.eval(`document.getElementById("st-close").click()`).catch(() => {});
-      }
-      expect(reset).toBe(200);
-      await page.until(`document.getElementById("settings").hidden && ${layers(0)}`, "settings closed");
-      expect(page.errors).toEqual([]);
-    },
-  },
-  {
     name: "background (Stage 5.5p, D289): Tab stays in the panel: past its last stop to the first, Shift+Tab back to the last",
     async run(ctx) {
       const { page } = ctx;

@@ -218,7 +218,7 @@
     "bg.status.lost": "ended by a restart",
     "bg.status.runaway": "too much output",
     "bg.status.failed": "could not start",
-    "bg.status.quiet": "stopped: no output",
+    "bg.status.quiet": "stopped: no progress",
     "bg.started": "started {time}",
     "bg.runningFor": "running {time}",
     "bg.ranFor": "ran {time}",
@@ -249,13 +249,7 @@
     "err.no_such_task": "No such background task",
     "err.bad_background_limit": "The limit is a whole number from 1 to {max}",
     // Stage 4.9k: Settings > Extensions > Background, the quiet limit
-    "bg.quiet": "Stop after no output for",
-    "bg.quietHint": "A task that prints nothing for this long is stopped and the agent is told (a hung test, a command waiting for input). The agent can give a task its own (quietMinutes).",
-    "bg.quietNever": "Never",
-    "bg.quietMinutes": "{count} min", // SHORT
-    "bg.quietHours": "{count} h", // SHORT
-    "bg.quietFailed": "The quiet limit was not saved: {error}",
-    "err.bad_background_quiet": "The quiet limit is a whole number of minutes from 0 (never) to {max}",
+    "err.bad_background_quiet": "The no-progress time is a whole number of minutes from 0 (never) to {max}",
     "err.background_off": "Background tasks are off (Settings > Extensions)",
     "err.background_remote": "Background tasks are not available for a project on an SSH host",
 
@@ -1895,6 +1889,20 @@
     "model.unstar": "Remove {model} from favorites",
     "model.favorite_failed": "Could not save the favorite: {error}",
 
+    // ---- no-progress
+    // Settings > Extensions > No progress (Stage 5.6d): the stall watch's time and background tasks' quiet limit on one card
+    "np.title": "No progress",
+    "np.lede": "How long a subagent, a team member or a background task may go without progress.",
+    "np.agents": "Subagents and team members: tell after",
+    "np.agentsHint": "With no new message, tool call, result or output for this long, the agent that started it (a team member's lead) is told once. Nothing is stopped.",
+    "np.bg": "Background tasks: stop after",
+    "np.bgHint": "A task that prints nothing for this long makes no progress: it is stopped and the agent is told (a hung test, a command waiting for input). The agent can give a task its own time (quietMinutes).",
+    "np.never": "Never",
+    "np.minutes": "{count, plural, one {# minute} other {# minutes}}", // SHORT
+    "np.hours": "{count, plural, one {# hour} other {# hours}}", // SHORT
+    "np.failed": "Could not save the time: {error}",
+    "np.loadFailed": "Could not read the times: {error}",
+
     // ---- notes
     // notes the server adds to the chat
     "note.model_error": "Model error: {message}",
@@ -3428,12 +3436,7 @@
     "ext.subagents.title": "Subagents",
     "ext.subagents.desc": "The agent can start background helper sessions in the same project with the subagent tool; their answers come back to it. Off: the tool is taken away (running subagents still report).",
     // Stage 4.9j: Settings > Extensions > Subagents, when one at work counts as stalled (data/stall.json)
-    "ext.subagents.stalled": "Stalled after",
-    "ext.subagents.stalledHint": "A subagent at work whose transcript gets no new message, tool call or result for this long is shown as \"stalled\" to the agent and on the board, and the agent that started it is told once (also when it is idle). Nothing is stopped.",
-    "ext.subagents.minutes": "{count, plural, one {# minute} other {# minutes}}", // SHORT
-    "ext.subagents.hours": "{count, plural, one {# hour} other {# hours}}", // SHORT
-    "ext.subagents.stalledFailed": "Could not save the stalled time: {error}",
-    "err.bad_stall_setting": "The stalled time is a whole number of minutes from 1 to {max}",
+    "err.bad_stall_setting": "The no-progress time is a whole number of minutes from 1 to {max}",
     // Stage 3.4s: a child on another model than the session's (the chip's tooltip on its card and list row)
     "sa.modelTitle": "Runs on another model than this session: {model}",
     // Stage 3.4v: a read-only subagent's chip (its card, its list row, its own parent line)
@@ -3501,8 +3504,8 @@
     // Stage 4.9j: when one at work last did something, a stalled mark, its waiting messages
     "sb.lastActivity": "last activity {when}",
     "sb.last": "Last activity",
-    "sb.stalled": "Stalled?", // SHORT
-    "sb.stalledTitle": "No new message, tool call or result in its transcript for a while (the time: Settings > Extensions > Subagents)",
+    "sb.stalled": "No progress", // SHORT
+    "sb.stalledTitle": "No new message, tool call, result or output for a while (the time: Settings > Extensions > No progress)",
     "sb.queued": "{count} waiting", // SHORT
     "sb.waiting": "Waiting",
     "sb.queuedTitle": "{count, plural, one {# message waits} other {# messages wait}} in its queue",

@@ -23,7 +23,8 @@ describe("lib.d/background.js", () => {
     expect([UI.bgBadge({ status: "stopped", by: "person" }).key, UI.bgBadge({ status: "stopped" }).key]).toEqual(["bg.status.stoppedByPerson", "bg.status.stopped"]);
     expect([UI.bgQuietChoices(60), UI.bgQuietChoices(45), UI.bgQuietChoices(-1)]).toEqual([[0, 15, 30, 60, 120, 240, 480], [0, 15, 30, 45, 60, 120, 240, 480], [0, 15, 30, 60, 120, 240, 480]]);
     expect(hookFns(appSource(), "extCard")).toEqual(expect.arrayContaining(["bgLimitCard"]));
-    expect(fnBody(appSource(), "bgLimitCard")).toContain('mcpSelect({ key: "bg-quiet"');
+    // (Stage 5.6d) the quiet limit is the "No progress" card's (tests/ui-no-progress.test.ts): the card keeps the task count
+    expect([fnBody(appSource(), "bgLimitCard").includes("bg-quiet"), fnBody(appSource(), "bgLimitCard").includes('t("bg.limit")')]).toEqual([false, true]);
     expect(["stopped", "killed", "lost"].map((s) => UI.bgBadge({ status: s }).tone)).toEqual(["interrupted", "interrupted", "interrupted"]);
   });
 

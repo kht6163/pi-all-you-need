@@ -117,33 +117,6 @@ export default [
     },
   },
   {
-    name: "subagents-board (Stage 4.9j): Settings > Extensions > Subagents' stalled time is a listbox; a pick saves it",
-    async run(ctx) {
-      const { page } = ctx;
-      await freshSession(ctx);
-      const trigger = `document.querySelector('#se-list [data-ext="subagents"] [data-ui-key="sb-stall"]')`;
-      let reset = 0;
-      try {
-        await page.eval(`openSettings("extensions")`);
-        await page.until(`!document.getElementById("settings").hidden && ${trigger} && !${trigger}.disabled`, "the subagents card's listbox, loaded");
-        const halfHour = await tr(page, "ext.subagents.minutes", { count: 30 }), hour = await tr(page, "ext.subagents.hours", { count: 1 });
-        expect(await page.eval(`${trigger}.querySelector(".smc-select-value").textContent`)).toBe(halfHour);
-        await page.eval(`${trigger}.click()`);
-        await page.until(`document.querySelector('#se-list .smc-listbox [role="option"][data-value="60"]')`, "the listbox open");
-        expect(await page.eval(`[...document.querySelectorAll('#se-list .smc-listbox [role="option"]')].map((o) => o.dataset.value)`)).toEqual(["10", "15", "30", "60", "120", "240"]);
-        await page.eval(`document.querySelector('#se-list .smc-listbox [role="option"][data-value="60"]').click()`);
-        await page.until(`${trigger} && ${trigger}.querySelector(".smc-select-value").textContent === ${JSON.stringify(hour)} && !document.querySelector('#se-list .smc-listbox')`, "saved: one hour");
-        expect(await page.eval(`fetch("/api/subagents/settings").then((r) => r.json())`)).toEqual({ stalledMinutes: 60 });
-      } finally {
-        reset = await page.eval<number>(`fetch("/api/subagents/settings", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ stalledMinutes: 30 }) }).then((r) => r.status)`).catch(() => 0);
-        await page.eval(`document.getElementById("st-close").click()`).catch(() => {});
-      }
-      expect(reset).toBe(200);
-      await page.until(`document.getElementById("settings").hidden && ${layers(0)}`, "settings closed");
-      expect(page.errors).toEqual([]);
-    },
-  },
-  {
     name: "subagents-board (Stage 5.6b): Running now's second tab: the tabs and their counts, one layer, Alt+B between them, Back closes it, a Dismiss clears the count",
     async run(ctx) {
       const { page } = ctx;

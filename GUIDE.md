@@ -1461,10 +1461,10 @@ this browser): going back to it, or reloading, puts them back as they were (the 
 
 With `background` on, the agent's `background` tool starts commands it does not wait for (a dev server, a watcher, a
 long build or test run) in the session's folder and project sandbox, reads their output, lists and stops them; they
-cannot run in a project on an SSH host. "Background N" under the composer shows them live, and settings >
-Extensions > Background sets how many may run at once per session (default 10) and how long a task may print nothing
-before it is stopped (default 60 minutes, or never; `data/background.json` `{limit, quietMinutes}`, `GET`/`POST
-/api/background`). A start may give its own `quietMinutes` (0: never, for a server or watcher that can be quiet); the
+cannot run in a project on an SSH host. "Background N" under the composer shows them live; settings > Extensions >
+Background sets how many may run at once per session (default 10), and the "No progress" card at the top of settings >
+Extensions how long a task may print nothing before it counts as making no progress and is stopped (default 60
+minutes, or never; `data/background.json` `{limit, quietMinutes}`, `GET`/`POST /api/background`). A start may give its own `quietMinutes` (0: never, for a server or watcher that can be quiet); the
 start's answer says the value it got. A task that ends by itself, writes too much or is stopped for its silence sends
 the agent one `[background]` message (tasks that end together share one) unless it was started with `notify: false`;
 so does one you stop in the Background panel or Running now ("was stopped by a person": the agent may be waiting for
@@ -1508,10 +1508,11 @@ the Subagents tab and on the Subagents tab closes the dialog; Esc, Close or one 
 only the tab shown keeps asking the server. A subagent whose last run failed needs you (the board's Needs you, the
 Subagents tab's count, the Priority view's Needs you) until it works again or you dismiss it on the board; the failure
 and the dismissal hold after a restart (a run you start yourself in a subagent's session is not counted). The subagents
-board shows the same last activity, stalled mark and
+board shows the same last activity, "No progress" mark and
 waiting messages, queued ones in their own color, each subagent's model and thinking level (↗ when it is not its
-parent's model), and how long a working one has run, from its run's start (a later message does not reset it). A subagent at work that makes no progress for the stalled time (30 minutes: settings > Extensions >
-Subagents, `data/stall.json` `stalledMinutes`, `GET`/`POST /api/subagents/settings`; no new message, call, result or
+parent's model), and how long a working one has run, from its run's start (a later message does not reset it). A subagent at work that makes no progress for the stalled time (30 minutes: the "No progress"
+card at the top of settings > Extensions, its first row, shown whether `subagents` is on or not; `data/stall.json`
+`stalledMinutes`, `GET`/`POST /api/subagents/settings`; no new message, call, result or
 output; a wait for a provider's limit or for your answer does not count, nor time before its call's own `timeout`) is
 marked stalled (the board, the tool's `list`, Running now and the Priority view all show that one mark) and reported to its parent
 once, as a "stalled" report that wakes an idle parent; nothing is stopped, and it is told again only after it made
