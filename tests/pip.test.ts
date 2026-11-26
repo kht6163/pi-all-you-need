@@ -19,6 +19,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, s
 import { join } from "node:path";
 import { ago, ANSWER_CHARS, answerPart, CHECKED_FOR_MS, fenced, HourlyCap, limitsOf, lookedNow, lookedSince, named, oneLine, PIP_INSTRUCTIONS_MAX, pipInstructions, PIP_RELAY_NOTE, PIP_TOOL_EXT, quoted, lastAnswer, readText, REPORT_HEAD, reportText, sessionRef, statusLine, VIA_PREFIX } from "../src/pip.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { gate } from "./helpers/gate.ts";
 import { client, stubTools, type Client } from "./helpers/http.ts";
 import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
 
@@ -78,14 +79,16 @@ async function holds(id: string, pick: (st: any) => unknown, ms: number, cl: Cli
     expect(JSON.stringify(pick(await state(id, cl)))).toBe(want);
   }
 }
+/** PiP at work on its own answer (Stage 5.4d: a held one, so what comes meanwhile waits in its queue). */
+const pipStreams = () => until(pip, (s) => s.busy && (s.items ?? []).some((x: any) => x.type === "assistant" && x.live) && s, 20_000);
 /** Every report on session `sid` among PiP's report messages so far, in order. */
 const reportsOn = (st: any, sid: string) => reports(st).flatMap((r: any) => r.reports.map((x: any) => ({ ...x, text: r.text }))).filter((x: any) => x.sessionId === sid);
 /** The report on session `sid` among PiP's report messages, once there. */
 const reportOn = (sid: string, cl: Client = c, id = pip) => until(id, (st) => reports(st).flatMap((r: any) => r.reports.map((x: any) => ({ ...x, text: r.text }))).find((x: any) => x.sessionId === sid), 20_000, cl);
-/** A session working on a long answer (STUB_LONG), read by PiP. */
-async function busyRead(n = 3000, cl: Client = c, id = pip) {
+/** A session working on a long answer (STUB_LONG:n, or a held one: a gate's .hold), read by PiP. */
+async function busyRead(n: number | string = 3000, cl: Client = c, id = pip) {
   const t = await newSession(cl);
-  await send(t, `STUB_LONG:${n}`, cl);
+  await send(t, typeof n === "string" ? n : `STUB_LONG:${n}`, cl);
   await until(t, (s) => s.busy && s, 15_000, cl);
   await call("session_read", { session: t }, cl, id);
   return t;
@@ -545,10 +548,14 @@ describe("over HTTP (stub server)", () => {
 
   test("PiP's Stop while a report batch waits in its queue: the batch is dropped", async () => {
     await ensurePip();
-    const h = await busyRead(1200);
+    // (Stage 5.4d) h and PiP's own answer are held (gates): h ends only once PiP is at work, so its report waits
+    const [hg, pg] = [gate(tmp, "stop-h"), gate(tmp, "stop-pip")];
+    const h = await busyRead(hg.hold);
     expect((await call("session_follow", { session: h })).output).toStartWith("Following ");
     const before = reports(await state(pip)).length;
-    await send(pip, "STUB_LONG:1600");
+    await send(pip, pg.hold);
+    await pipStreams();
+    hg.open();
     await until(pip, (s) => (s.items ?? []).filter((x: any) => x.queued).length === 1 && s, 20_000);
     expect((await c.post(`/api/sessions/${pip}/abort`, {})).status).toBe(200);
     await until(pip, (s) => !s.busy && !(s.items ?? []).some((x: any) => x.queued) && s);
@@ -558,12 +565,16 @@ describe("over HTTP (stub server)", () => {
 
   test("the switch: off refuses the open and PiP's messages, a queued report waits, a running turn acts no more", async () => {
     await ensurePip();
-    // PiP follows h; PiP then works on a long answer, so h's report is queued in PiP's inbox when h ends
-    const h = await busyRead(1200);
+    // PiP follows h; PiP then works on a long answer, so h's report is queued in PiP's inbox when h ends (Stage 5.4d: both
+    // held by gates: h ends once PiP is at work, PiP's answer once the switch is off)
+    const [hg, pg] = [gate(tmp, "off-h"), gate(tmp, "off-pip")];
+    const h = await busyRead(hg.hold);
     expect((await call("session_follow", { session: h })).output).toStartWith("Following ");
     const before = reports(await state(pip)).length;
     const queued = (st: any) => (st.items ?? []).filter((x: any) => x.queued);
-    await send(pip, "STUB_LONG:1600");
+    await send(pip, pg.hold);
+    await pipStreams();
+    hg.open();
     await until(pip, (s) => queued(s).length === 1 && s, 20_000);
     // the owner's next message, waiting too: a tool call that would act on h
     const m0 = await c.post(`/api/sessions/${pip}/messages`, { text: `STUB_TOOL:session_send ${JSON.stringify({ session: h, message: "while off" })}`, whenBusy: "followUp" });
@@ -581,6 +592,7 @@ describe("over HTTP (stub server)", () => {
       const m = await c.post(`/api/sessions/${pip}/messages`, { text: "hello?" });
       expect([m.status, m.j.code]).toEqual([409, "pip_off"]);
       // the turn that started while on: its tool call is refused, h gets nothing
+      pg.open();
       const card = await until(pip, (s) => { const t = tools(s); return !s.busy && t.length > nTools && !["pending", "running"].includes(t.at(-1).status) ? t.at(-1) : undefined; }, 20_000);
       expect([card.name, card.status]).toEqual(["session_send", "error"]);
       expect(card.output).toContain("PiP is turned off in Settings > Extensions; nothing was done.");
@@ -604,10 +616,12 @@ describe("over HTTP (stub server)", () => {
     expect((await c.post(`/api/sessions/${old}/uploads`, { name: "x.png", data: PNG_1x1 })).status).toBe(201);
     const uploads = join(home, "data", "pip", "uploads", old);
     expect(existsSync(uploads)).toBe(true);
-    const t = await busyRead(600);
+    const tg = gate(tmp, "del-t");
+    const t = await busyRead(tg.hold);
     expect((await call("session_follow", { session: t })).output).toStartWith("Following ");
     expect((await c.post(`/api/sessions/${old}/delete`, {})).status).toBe(200);
     for (const end = Date.now() + 5000; existsSync(uploads);) { expect(Date.now() < end).toBe(true); await Bun.sleep(20); }
+    tg.open(); // (t's run ends only now, with its follower's PiP gone)
     // the follow ends when its run does, and puts nothing into the deleted PiP
     const end = Date.now() + 15_000;
     while (!srv.log().includes(`PiP session ${old}: no report on session ${t} `)) { expect(Date.now() < end).toBe(true); await Bun.sleep(20); }

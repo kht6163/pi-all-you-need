@@ -11,6 +11,7 @@ import { callTimeoutMs, clock, progressPrint, stallStep, waitingOn, type StallIt
 import { stalledText } from "../src/subagents.ts";
 import { teamStalledText } from "../src/teams.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
+import { gate } from "./helpers/gate.ts";
 import { client, type Client } from "./helpers/http.ts";
 import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
 
@@ -126,10 +127,14 @@ describe("over HTTP (stub server)", () => {
   test("a stalled child is told to its idle parent once (a run starts); progress, then a new stall, is told again", async () => {
     const r = await c.post("/api/sessions", { projectId: TEST_PROJECT });
     const parent = String(r.j.id);
-    // one sleeps (no output: no progress); the other writes some output after 3 s (more than the 128 characters the
-    // bash tool's masker holds back), then sleeps (a new spell)
-    const spawns = [["subagent", { action: "spawn", name: "sleeper", message: bash(`sleep 30.${TAG}`) }], ["subagent", { action: "spawn", name: "talker", message: bash(`sleep 3.${TAG}; seq 1 300; sleep 30.${TAG}`) }]];
+    // one sleeps (no output: no progress); the other writes some output once its first stall was told (Stage 5.4d: it
+    // waits for a gate the test opens then, not for 3 s; more than the 128 characters the bash tool's masker holds
+    // back), then sleeps (a new spell)
+    const talk = gate(join(tmp, "home", "workspace"), "talker");
+    const spawns = [["subagent", { action: "spawn", name: "sleeper", message: bash(`sleep 30.${TAG}`) }], ["subagent", { action: "spawn", name: "talker", message: bash(`${talk.cmd}; seq 1 300; sleep 30.${TAG}`) }]];
     expect((await c.post(`/api/sessions/${parent}/messages`, { text: `STUB_CALLS:${JSON.stringify(spawns)}` })).status).toBe(202);
+    await until(parent, (s) => stalledOf(s, "talker") >= 1, 30_000);
+    talk.open();
     const st = await until(parent, (s) => !s.busy && stalledOf(s, "sleeper") >= 1 && stalledOf(s, "talker") >= 2 && s, 30_000);
     // the idle parent's model read the news (a run started: the stub echoes it)
     expect(st.items.some((x: any) => x.type === "assistant" && String(x.text).startsWith("stub reply: [subagent ") && String(x.text).includes(" stalled: no progress for "))).toBe(true);
