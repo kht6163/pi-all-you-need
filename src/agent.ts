@@ -1,8 +1,7 @@
 // The durable agent: one Harness over data/piayn.sqlite, many conversations (sessions), CodingTools in a sandbox.
 import { statSync } from "node:fs";
 import { join } from "node:path";
-import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { AgentDoc, configure, ConversationBusy, ConversationIdle, createRegistry, defineDoc, defineExtension, GenerationTask, Harness, hook, InboxDoc, LiveDoc, ProviderDoc, ToolTask, type Extension } from "@earendil-works/pi-durable";
+import { AgentDoc, configure, ConversationBusy, ConversationIdle, createRegistry, defineExtension, GenerationTask, Harness, hook, InboxDoc, LiveDoc, ProviderDoc, ToolTask, type Extension } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { type ImageProcessor } from "@earendil-works/pi-durable/tools";
 import { createNodePhotonImages } from "@earendil-works/pi-durable/images/node";
@@ -49,7 +48,7 @@ import { createPip, isPipRelay, PIP_EXTENSION, PIP_RELAY_NOTE, VIA_PREFIX, type 
 import { defsSection } from "./agent-defs.ts";
 import { blockedWrite } from "./workflows.ts";
 import { createSubagents, SUBAGENT_MESSAGE_KIND, SUBAGENT_TOOL, SubagentsDoc, SUBAGENTS_EXTENSION, type ChildRecord, type StallNews } from "./subagents.ts";
-import { hiddenLink, linkInstructions, linkKind, withoutLinkInstructions, type SessionLink } from "./links.ts";
+import { hiddenLink, linkInstructions, withoutLinkInstructions } from "./links.ts";
 import type { LimitGate } from "./limit-gate.ts"; // waiting out provider limits (Stage 3.9u, D179; 3.9y: no note for a waited request handed to the retry)
 import { linkedModelsSection, type LinkedModelDeps } from "./linked-models.ts"; // the models of linked sessions (Stage 3.4s)
 import { createTeams, TEAM_TOOL, TeamDoc, TEAMS_EXTENSION, type TeamMember } from "./teams.ts";
@@ -67,103 +66,12 @@ import type { GhWrite } from "./github-write.ts";
 import { ATTACH_ENTRY_KIND, imageLimitsOf, MAX_ATTACHMENTS, type AttachmentRef, type ImageContent, type ModelImageInput } from "./upload.ts";
 import { Refusal } from "./refusal.ts";
 import { NUM_ID } from "./ids.ts";
+import { checkSendable, context, forkedField, getSession, InputRejected, linkField, normalizeTitle, ownOf, projectOf, readModelChoice, redactions, sessionBusy, SessionGone, SessionMeta, TITLE_MAX, withSessionLock, worktreeField, type ForkedFrom, type OwnModel, type SessionWorktree } from "./session-base.ts"; // a session's base (Stage 5.7s5, review R8 S9)
+export { checkSendable, context, forkedField, getSession, InputRejected, isLegacySession, linkField, normalizeTitle, projectOf, SessionGone, SessionMeta, TITLE_MAX, TitleInvalid, withSessionLock, worktreeField } from "./session-base.ts";
+export type { ForkedFrom, OwnModel, SessionWorktree } from "./session-base.ts";
 import { BRANCH_ENTRY_KIND, CONTINUABLE, HISTORY_PAGE, HISTORY_SCAN, isForkable, isUserEntry, REVERT_ENTRY_KIND, runFailureWhy, summarize, textOf, uploadOwner, userItem, WORKTREE_ENTRY_KIND, type McpCardLookup } from "./transcript.ts"; // the transcript's view (Stage 5.7s2-5.7s4, review R8 S9)
 export { activeEntries, BRANCH_ENTRY_KIND, clipItems, compactionSummary, CONTINUABLE, entryViewKinds, HISTORY_LIMIT, historyItems, MAX_CALL_OUTPUT, MAX_EDIT_DIFF, MAX_FULL_OUTPUT, MAX_HISTORY_LIMIT, MAX_ITEMS, MAX_RETRY_ERROR, MAX_SUMMARY_SHOWN, MAX_TOOL_IMAGES, MAX_TOOL_OUTPUT, noteCodes, REVERT_ENTRY_KIND, RUN_FAILURE_DETAIL, RUN_FAILURE_TEXT, runFailureItem, runFailureWhy, runSpeed, summarize, TOOL_IMAGE_MAX_BYTES, toolResultImage, toolResultText, uploadOwner, usageSummary, windowItems, WORKTREE_ENTRY_KIND } from "./transcript.ts";
 export type { McpCardLookup, SummarizeOptions } from "./transcript.ts";
-
-export const context = BACKGROUND_CONTEXT;
-
-// Version stays 1; later fields are optional (absent = 0/false). pi-durable checks the stored version on every read
-// (documents.js:78-97): a stored version above the definition throws "has newer version", one below it without a
-// migrate throws "requires migration". A bump would therefore need a migrate AND would make an older piayn binary throw
-// on every session whose meta was touched since. At equal versions the stored value is returned as-is (no shape check),
-// so an older binary reading this home simply ignores archivedAt/deletedAt/titleSet (those sessions reappear there).
-// - archivedAt: hidden from the default list (still openable via #id); cleared by a new message.
-// - deletedAt: tombstone; getSession 404s, never listed (pi-durable 1.3.0 cannot delete a conversation, see deleteSession).
-// - titleSet: the title was set by the user (rename); the first-message title never overwrites it.
-// - modelSet: the model (and thinking level) was picked for this session (POST /api/sessions/:id/model); the default
-//   model no longer overwrites it on send. Absent (every older session): the session follows the default.
-// - ownModel: that pick ({provider, modelId, thinkingLevel}), kept apart from the conversation's model because a
-//   --model / PIAYN_MODEL pin is written into the conversation on send; once the pin is gone the session gets its own
-//   choice back. Absent with modelSet (sessions picked before this field): the conversation's model is the pick.
-// - projectId: the project the session belongs to (projects.ts), fixed at creation (the conversation's cwd is that
-//   project's root); every new session stores it. Absent or "default" (sessions of the old default project, before
-//   Stage 2.1i): the project marked legacy in projects.json (legacy.ts migrates at startup; AgentOptions.legacyProject).
-//   An older binary ignores it and runs such a session in its workspace (GUIDE.md "Projects in the meta; downgrade").
-// - worktree: the session's own git worktree (Stage 2.3b, worktrees.ts) {path, branch, source}; the conversation's cwd
-//   is then its path (inside the project root). Removed (Remove worktree) or absent: the cwd is the project root.
-// - forkedFrom: the session it was forked from (Stage 2.3e, forkSession) {sessionId, entryId}: its history is that
-//   session's through entry entryId (0: none of it, a resend of the session's first message, Stage 2.3f). Absent: not
-//   a fork.
-// - resends: the forks made by POST /resend with a requestId (Stage 2.3f, resendFork) [{requestId, id}], the last
-//   RESENDS_KEEP: written in the fork's own commit, so a repeated request finds its fork instead of making another.
-// - stoppedTasks: the generation tasks the user stopped (stopSession; the last STOPPED_KEEP), so summarize says
-//   "Stopped." only for a Stop that happened. Absent (sessions stopped before Stage 2.2a's fix): those cut-off answers
-//   read as cut_off.
-// - plan: plan mode (Stage 2.5f, plan.ts) {on: true, at}: while on, the plan_mode section tells the model to plan and
-//   beforeTool blocks what would change something. Removed when it goes off (setPlanMode, approvePlan). A fork starts
-//   with it off (fork: "initial"; forkSession copies only its own fields).
-// - goal: the session's "done when" check (Stage 2.5j, goals.ts) {command, tries, max, at, counted?, checking?}: after
-//   each final answer the goal hook runs it (AgentOptions.runGoalCheck). Removed when it passes, after MAX_CHECKS
-//   failed checks, by Stop, or by the user (setGoal / clearGoal). A fork starts without one.
-// - goalEnd: how the last goal ended (Stage 5.6h, D292, goals.ts GoalEnd {event: met | gave_up, at, tries, max}), written
-//   in the commit that removes it; cleared by a new goal, clearGoal (also Stop's) and the person's next message.
-// - parent: the session this one works for (src/links.ts SessionLink {sessionId, kind, name}, Stage 3.2h / 3.3f): kind
-//   "subagent", one the parent's `subagent` tool made (same project and folder, no worktree of its own; left out of the
-//   session list (listSessions, unless `all`); deleting the parent deletes it); kind "team", a member of the parent's
-//   agent team (listed; `ended` once its lead was deleted, Stage 3.5v: its row then has no `link`). A link with no known
-//   kind reads as a subagent's. Absent: a top-level session.
-// - toolset: "read-only" (Stage 3.4v, D112): a subagent its parent spawned with toolset read-only (subagents.ts): the
-//   read_only section says so and the read_only tool guard blocks what would change something (plan.ts, plan mode's
-//   policy; a script's nested calls too). Set only at the spawn; nothing lifts it. A fork or a resend does not copy it
-//   (branchSession copies only its own fields): a branch is a top-level session with every tool. Absent: every tool.
-// - pip: PiP's own conversation (Stage 3.3h, src/pip.ts; one per server, its id in data/pip.json): projectId "pip" (no
-//   project has it), no folder and no environment, never in the session list (also not with `all`), never code mode.
-// - titleTried: when the model-written title (Stage 2.5r, titles.ts; writeTitle in openAgent) looked at the session
-//   after its first answer: set once, whether it then asked the model or not, so it never asks twice (also not after a
-//   restart that cut the request off). Absent: not looked at yet. A fork copies no meta field but its own (forkSession).
-// - mcpGate: the unattended gate (Stage 3.7g, D141; src/mcp/tools.ts) {source, at}: set by a message a person did not
-//   send (a webhook, a PR watch report, a schedule, a team message, subagents' reports, PiP; sendMessage's meta commit,
-//   before the message is queued; pending: their request ids), opened by a person's message (onPersonMessage notes it,
-//   its sendMessage opens the gate once admitted, unless one of the pending messages is still queued). While set, only
-//   MCP servers with `unattended` on run (the tool guard mcp_turn; a subagent or team member also follows its parent's).
-//   A fork starts without it. Absent: a person's turns.
-// - pipRelayed: the session has been sent a message PiP relayed (Stage 3.7v; src/pip.ts isPipRelay: sendPip's, or a
-//   schedule whose text starts with "[via PiP] " firing, PiP's or the owner's; set in sendMessage's meta commit once
-//   admitted, before its turn; never in a session with meta.parent, whose parent's raw messages could carry the prefix): the pip_relay section
-//   says what "[via PiP] " means while the "pip" switch is on. Never cleared; a fork or a resend that keeps history
-//   copies it (branchSession: the copied transcript may hold such messages). Absent: no PiP message yet (no section, the prompt bytes stay).
-// - tags: the session's tags (Stage 3.8h, D151; src/session-tags.ts normalizeTags: lower case, sorted, at most 10), set
-//   by POST /api/sessions/:id/tags (setSessionTags); list rows carry them only while the "session-tags" switch is on
-//   (Agent.rowTags). Kept while the switch is off. A fork or a resend copies them (branchSession: the same work's
-//   branch stays in a filtered list); a subagent or a team member starts without. Absent: no tags.
-// - archify: the user has sent /skill:archify in the session (Stage 3.9h, D170; sendMessage's meta commit, a typed
-//   skill command named archify, before its turn): the archify tool runs only then (src/archify-tool.ts). Never
-//   cleared; a fork or a resend that keeps history copies it (branchSession, as pipRelayed); a subagent or a team
-//   member starts without. Absent: the tool refuses.
-// - design: design mode was opened in the session (Stage 4.0a, D189: POST /api/sessions/:id/design/open, from
-//   /design-open, a card's or the viewer's "Open in Design"; Stage 4.0e: /skill:design too): the design tool runs only
-//   then. Never set on PiP's conversation (markDesignOpened); never cleared; a fork or a resend that keeps history copies
-//   it (branchSession, as archify; the design folder itself starts empty, Q2); a subagent or a team member starts without.
-// - writes: a subagent its spawn gave writes (Stage 5.6j, D293, src/subagents.ts) {globs (normalizeGlob's, from its
-//   folder), root (that folder)}: the "writes" tool guard keeps its write and edit inside them, as a workflow node's
-//   (meta.workflow.writes). Never changed; a fork starts without (forkSession copies only its own fields).
-export type OwnModel = { provider: string; modelId: string; thinkingLevel?: string };
-/**
- * shared: not the session's own but its parent's (a subagent working in its parent's worktree, Stage 3.2h); owner: then
- * the id of the session whose worktree it is (meta.worktree is that one's).
- */
-export type SessionWorktree = { path: string; branch: string; source: string; shared?: true; owner?: string };
-export type ForkedFrom = { sessionId: string; entryId: number };
-export const SessionMeta = defineDoc<{ title: string; createdAt: number; updatedAt: number; archivedAt?: number; deletedAt?: number; titleSet?: boolean; modelSet?: boolean; ownModel?: OwnModel; projectId?: string; stoppedTasks?: number[]; worktree?: SessionWorktree; forkedFrom?: ForkedFrom; resends?: { requestId: string; id: string }[]; plan?: PlanState; goal?: GoalState; goalEnd?: GoalEnd; titleTried?: number; parent?: SessionLink; pip?: true; toolset?: "read-only"; mcpGate?: McpGate; pipRelayed?: true; tags?: string[]; archify?: true; design?: true; progress?: ProgressRow; workflow?: { run: string; node: string; writes?: string[] }; writes?: { globs: string[]; root?: string } }>({
-  kind: "piayn.meta",
-  version: 1,
-  scope: "conversation",
-  history: "latest",
-  checkpointWhen: () => false,
-  fork: "initial",
-  initial: () => ({ title: "", createdAt: 0, updatedAt: 0 }),
-});
 
 /**
  * An SSH remote project's prompt side (AgentOptions.projectRemote; src/ssh/remote.ts prompt): its host, the ssh_host
@@ -1567,10 +1475,6 @@ export function offeredAsWanted(cur: any, mode: EffectiveCodeMode, archify: bool
   if (archify && (cur?.deferred ?? []).some((t: any) => t?.name === ARCHIFY_TOOL)) return false;
   return true;
 }
-/** Whether the session runs an answer now (pi.live run): a code mode change waits for an idle session. */
-async function sessionBusy(conv: any): Promise<boolean> {
-  try { return await conv.commit(async (tx: any) => (await tx.doc(LiveDoc, conv.id)).run !== undefined, context); } catch { return true; }
-}
 
 /**
  * Whether the session has work going on: an answer running (sessionBusy) or messages waiting in its queue (steer /
@@ -1594,29 +1498,6 @@ export async function imageInput(agent: Pick<Agent, "models">, conv: any, next?:
   let m: any;
   try { m = ref && (agent.models as any).getModel(ref.provider, ref.modelId); } catch { m = undefined; }
   return imageLimitsOf(m);
-}
-
-/** Session titles: 1-80 characters after collapsing whitespace (the automatic first-message title uses 80 too). */
-export const TITLE_MAX = 80;
-/** The session was deleted (or is not a piayn session) meanwhile; the server answers 404. */
-export class SessionGone extends Error {}
-/** A rename with an unusable title; the server answers 400 with the message. */
-/** A title refused by renameSession; code (+ params) is what the web UI shows in its own language. */
-export class TitleInvalid extends Error {
-  constructor(message: string, readonly code: string, readonly params?: Record<string, unknown>) { super(message); }
-}
-
-// Per-session in-process lock (one process per home, flock): send, rename, archive and delete of the same session run
-// one after another. A message that passed getSession can then never be submitted after a delete committed its flag
-// and aborted the session (it would start a run in a hidden session nobody can open or stop).
-const locks = new Map<string, Promise<unknown>>();
-export function withSessionLock<T>(id: string, fn: () => Promise<T>): Promise<T> {
-  const prev = locks.get(id) ?? Promise.resolve();
-  const run = prev.catch(() => {}).then(fn);
-  const tail = run.catch(() => {});
-  locks.set(id, tail);
-  tail.then(() => { if (locks.get(id) === tail) locks.delete(id); });
-  return run;
 }
 
 /**
@@ -1743,17 +1624,6 @@ export function onSessionDeleted(hook: (conversationId: string) => Promise<void>
   return () => { set.delete(hook); };
 }
 
-/** The server's title rule (public/lib.js normalizeTitle is the same, for the UI): throws TitleInvalid. */
-export function normalizeTitle(raw: unknown): string {
-  if (typeof raw !== "string") throw new TitleInvalid("title must be a string", "title_required");
-  const t = raw.replace(/\s+/g, " ").trim();
-  if (!t) throw new TitleInvalid("title is required", "title_required");
-  if (t.length > TITLE_MAX) throw new TitleInvalid(`title is longer than ${TITLE_MAX} characters`, "title_too_long", { max: TITLE_MAX });
-  // unreachable at 80 characters; kept so every stored user text goes through the same fail-closed scan as messages
-  if (scanExhausted(t)) throw new TitleInvalid("title cannot be scanned for secrets", "title_unscannable");
-  return t;
-}
-
 // One list row. The title is display-masked again on the way out (cheap at <= 80 characters): a login token registered
 // after the title was stored is masked too, so nothing leaves the server unmasked.
 // `of` maps the meta to its project id (Agent.projectOf; without it the legacy mapping is unknown: projectOf(m)).
@@ -1775,29 +1645,6 @@ const statusOf = (agent?: Partial<Pick<Agent, "activity" | "rowTags">>): StatusF
 export async function sessionRow(agent: Agent, conv: any) {
   return rowOf(agent.projectOf, String(conv.id), await agent.harness.snapshot(SessionMeta, conv.id, context), statusOf(agent));
 }
-/** A session's worktree for the browser (rows, /state): the branch (masked like any repository text), or nothing. */
-export const worktreeField = (m: any): { worktree?: { branch: string } } =>
-  m?.worktree && typeof m.worktree.branch === "string" ? { worktree: { branch: maskAll(m.worktree.branch) } } : {};
-/** A fork's source for the browser (rows): {sessionId, entryId}, or nothing. */
-export const forkedField = (m: any): { forkedFrom?: ForkedFrom } => {
-  const f = m?.forkedFrom;
-  return f && typeof f.sessionId === "string" && Number.isSafeInteger(f.entryId) ? { forkedFrom: { sessionId: f.sessionId, entryId: f.entryId } } : {};
-};
-/**
- * A team member's link for its list row (Stage 3.4w, D113: the sidebar's team mark): {kind: "team", sessionId (its lead),
- * name}, or nothing (a subagent's link, which `?all=1` lists, too; a member whose lead was deleted, its link `ended`:
- * Stage 3.5v, D124). From the meta the row reads anyway: no extra read.
- */
-export const linkField = (m: any): { link?: { kind: "team"; sessionId: string; name: string } } =>
-  m?.parent && linkKind(m.parent) === "team" && NUM_ID.test(String(m.parent.sessionId)) && !m.parent.ended ? { link: { kind: "team", sessionId: String(Number(m.parent.sessionId)), name: maskAll(String(m.parent.name ?? "")) } } : {};
-/** A session of the old default project: no stored projectId, or "default" (legacy.ts). */
-export const isLegacySession = (m: any): boolean => !(typeof m?.projectId === "string" && m.projectId && m.projectId !== "default");
-/**
- * The session's project id: its stored projectId; for a session of the old default project, `legacy` (the project that
- * took it over, legacy.ts), else "" (it belongs to no project: listed under a stand-in group, its tools refused).
- */
-export const projectOf = (m: any, legacy?: string): string => (isLegacySession(m) ? legacy ?? "" : m.projectId);
-
 // The list holds the 200 most recent matching sessions. Conversations are scanned newest first in pages of 200 until
 // 200 rows match, the scan ends, or 5000 conversations were looked at: archived and deleted sessions (and subagent
 // conversations) no longer take the active list's slots, and the cap bounds the cost (one snapshot per conversation;
@@ -1912,26 +1759,6 @@ export async function sessionProject(agent: Agent, conv: any): Promise<string> {
   return agent.projectOf(await agent.harness.snapshot(SessionMeta, conv.id, context));
 }
 
-export async function getSession(agent: Agent, id: string) {
-  const n = Number(id);
-  if (!Number.isSafeInteger(n) || n <= 0) return undefined;
-  const conv = await agent.harness.conversation(n as any, context).catch(() => undefined);
-  if (!conv) return undefined;
-  const meta = await agent.harness.snapshot(SessionMeta, conv.id, context);
-  // Only sessions created through piayn and not deleted: the single predicate, so every per-session route answers 404
-  // for a deleted one. Archived sessions are returned (they stay openable via #id).
-  return meta?.createdAt && !meta.deletedAt ? conv : undefined;
-}
-
-/**
- * Input the server refuses to store (the login-token scan could not cover it; see mask.ts, fail closed). Over HTTP this
- * is unreachable in practice: a message body over 200 KB gets 413 first, and 200 KB cannot exhaust the 1.5 M-hash
- * budget (at most ~200 K windows). It guards direct callers and any future larger limit.
- */
-export class InputRejected extends Error {
-  readonly code = "input_unscannable";
-}
-
 /**
  * What a message sent while the session works does (pi-durable's inbox, inbox.js / generation.js boundaries):
  * - "steer": placed at the next boundary, i.e. right after the current tool round, inside the running answer (or at
@@ -1998,31 +1825,6 @@ export type NextChoice = { model?: ModelRef; thinkingLevel?: string; codeMode?: 
  */
 export type ChooseNext = (cur: any, modelSet: boolean, own?: OwnModel, meta?: any) => NextChoice;
 
-const ownOf = (m: any): OwnModel | undefined => {
-  const o = m?.ownModel;
-  return o && typeof o.provider === "string" && typeof o.modelId === "string" ? { provider: o.provider, modelId: o.modelId, ...(typeof o.thinkingLevel === "string" ? { thinkingLevel: o.thinkingLevel } : {}) } : undefined;
-};
-
-/**
- * The session's meta.modelSet (false for a session without one), its own pick and its project fields (`meta`: what
- * chooseNext needs to find the project's default). `cur` (the conversation's model and level) is stored as the pick
- * when the session has its own model but no stored pick yet: done before a send may write a pin over the
- * conversation's model.
- */
-async function readModelChoice(conv: any, cur?: { model?: ModelRef; thinkingLevel?: string }): Promise<{ modelSet: boolean; own?: OwnModel; meta: { createdAt: number; projectId?: string; pip?: true; archify?: true } }> {
-  return conv.commit(async (tx: any) => {
-    const m = await tx.doc(SessionMeta, conv.id);
-    if (!m.createdAt || m.deletedAt) throw new SessionGone("no such session");
-    const modelSet = m.modelSet === true;
-    if (modelSet && !ownOf(m) && cur?.model) m.ownModel = { provider: cur.model.provider, modelId: cur.model.modelId, ...(cur.thinkingLevel ? { thinkingLevel: cur.thinkingLevel } : {}) };
-    return { modelSet, own: modelSet ? ownOf(m) : undefined, meta: { createdAt: m.createdAt, ...(m.projectId !== undefined ? { projectId: m.projectId } : {}), ...(m.pip ? { pip: true as const } : {}), ...(m.archify === true ? { archify: true as const } : {}) } };
-  }, context);
-}
-
-/** sendMessage's check of the text alone (InputRejected), also run by a resend before its fork exists (resendText). */
-export function checkSendable(text: string): void {
-  if (scanExhausted(text)) throw new InputRejected(`message refused: ${text.length} characters cannot be fully scanned for secrets (token scan budget); send it in smaller parts`);
-}
 /**
  * Sends a message. `thinkingLevel` / `model` are the default's; with `choose` (the server passes Agent.chooseNext) the
  * model and level are picked under the lock from the session's own state instead (a session with its own model keeps
@@ -3329,7 +3131,6 @@ export async function sessionInstructions(conv: any): Promise<{ text: string; ma
   const text = maskAll(stored);
   return { text, masked: text !== stored };
 }
-const redactions = (s: string) => s.split("[REDACTED]").length - 1;
 /**
  * Set what the model is told in every request of this session, after piayn's own sections (pi-durable renders
  * pi.agent.instructions as the last section, `instructions`). "" clears them. Stored execution-masked (a known secret

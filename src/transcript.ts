@@ -3,7 +3,6 @@
 // the helpers the converters share, every kind's converter (a new kind registers in the kinds section below, D306), and
 // the core: summarize (entries -> items, masked and cut), the meter's numbers, earlier history, a tool's full output and
 // images. It imports src/agent.ts for types only (tests/src-modules.test.ts: no value-import cycle).
-import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { calculateContextTokens, estimateMessageTokens } from "@earendil-works/pi-ai/utils/estimate";
 import { ARCHIFY_TOOL, archifyCall } from "./archify-tool.ts";
 import { ASK_TOOL, askCall } from "./ask.ts";
@@ -25,14 +24,13 @@ import { PR_REPORT_ENTRY_KIND, PR_WATCH_ENTRY_KIND, prUrlParts } from "./pr-watc
 import { progressCall, PROGRESS_TOOL } from "./progress.ts";
 import { PUSH_ENTRY_KIND, pushNote } from "./push.ts";
 import { SCHEDULE_ENTRY_KIND, SCHEDULED_PREFIX, scheduleNoteText, scheduleSkipText, SKIP_TEXT } from "./schedules.ts";
+import { context } from "./session-base.ts";
 import { SHELL_ENTRY_KIND, SHELL_STATUSES, type ShellStatus } from "./shell.ts";
 import { SPEND_ENTRY_KIND, spendStopText } from "./spend.ts";
 import { REPORT_ENTRY_KIND, SUBAGENT_ENTRY_KIND, SUBAGENT_MESSAGE_KIND, SUBAGENT_TOOL, type ReportStatus } from "./subagents.ts";
 import { MEMBER_ENTRY_KIND, MESSAGE_ENTRY_KIND, TEAM_NOTES, teamMessageBody } from "./teams.ts";
 import { ATTACH_ENTRY_KIND, MAX_ATTACHMENTS, sniffImage, UPLOAD_MAX_BYTES, type ImageMime } from "./upload.ts";
 import { WORKFLOW_ENTRY_KIND, workflowCall } from "./workflows.ts";
-
-const context = BACKGROUND_CONTEXT;
 
 /**
  * The transcript's entry kind -> item converters (Stage 3.0y, src/features/entry-views.ts): viewItems hands each entry
