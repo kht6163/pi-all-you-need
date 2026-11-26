@@ -1080,6 +1080,23 @@ describe("HTTP client and CLI (Stage 3.0q)", () => {
     expect(trimmed(dir, ["branch", "--show-current"])).toBe("main");
     expect(trimmed(dir, ["log", "--format=%cd", "--date=unix"], { GIT_COMMITTER_DATE: "1700000000 +0000" })).not.toBe("");
     expect(() => git(dir, ["nosuchcommand"])).toThrow("git nosuchcommand:");
+    // (Stage 5.5j) the caller's git env never reaches it: a full run from the shell of AGENTS.md 1c's merge (the
+    // author / committer identity and GIT_EDITOR exported) kept that identity and failed the line above (5.5d, 5.5i)
+    const parent = { GIT_AUTHOR_NAME: "Parent", GIT_AUTHOR_EMAIL: "parent@example.com", GIT_COMMITTER_NAME: "Parent", GIT_COMMITTER_EMAIL: "parent@example.com", GIT_EDITOR: "piayn-parent-editor", GIT_AUTHOR_DATE: "1600000000 +0000" };
+    const was = Object.fromEntries(Object.keys(parent).map((k) => [k, process.env[k]]));
+    try {
+      Object.assign(process.env, parent);
+      writeFileSync(join(dir, "b.txt"), "b");
+      git(dir, ["add", "-A"]);
+      git(dir, ["commit", "-qm", "two"]);
+      expect(git(dir, ["log", "-1", "--format=%an %ae %cn %ce %s"])).toBe("t t@example.com t t@example.com two\n");
+      expect(trimmed(dir, ["log", "-1", "--format=%ad", "--date=unix"])).not.toBe("1600000000");
+      expect(trimmed(dir, ["var", "GIT_EDITOR"])).not.toBe("piayn-parent-editor");
+      // the caller's own env still goes over it
+      expect(trimmed(dir, ["var", "GIT_EDITOR"], { GIT_EDITOR: "mine" })).toBe("mine");
+    } finally {
+      for (const [k, v] of Object.entries(was)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+    }
     const m = new MemStorage();
     m.setItem("a", 1 as any);
     expect([m.getItem("a"), m.getItem("b"), m.length, m.key(0), m.key(1)]).toEqual(["1", null, 1, "a", null]);
