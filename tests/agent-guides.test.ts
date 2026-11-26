@@ -6,7 +6,7 @@
 import { describe, expect, test } from "bun:test";
 import { defsSection } from "../src/agent-defs.ts";
 import { createSubagents, MAX_CHILDREN, SPAWNED, SUBAGENT_GUIDE } from "../src/subagents.ts";
-import { createTeams, MAX_RELAYED, TEAM_GUIDE, teamMessageText } from "../src/teams.ts";
+import { createTeams, MAX_RELAYED, TEAM_GUIDE, TEAM_GUIDE_WITH_SUBAGENTS, teamMessageText } from "../src/teams.ts";
 import { PIP_RELAY_NOTE, PIP_RULES } from "../src/pip.ts";
 import { summaryPrompt } from "../src/pip-compact.ts";
 
@@ -95,9 +95,10 @@ describe("agent guides (D148)", () => {
     expect(SPAWNED).toBe("Its answer comes back to you by itself: carry on with your own part, or finish your reply; do not poll.");
   });
 
-  test("team guide: when to start a member, a subagent for a short helper, when to work alone, the first message", () => {
-    expect(TEAM_GUIDE).toContain("Start one for a long or separate job, or one the user may want to follow or steer");
-    expect(TEAM_GUIDE).toContain("for a short helper whose report you want back, use a subagent if you have that tool");
+  test("team guide: when to start a member, when to work alone, the first message", () => {
+    expect(TEAM_GUIDE).toContain("Start one for a long or separate job, or one the user may want to follow or steer.");
+    // (Stage 5.6f) alone (the subagent switch off) it does not speak of a tool the session lacks
+    expect(TEAM_GUIDE).not.toContain("subagent");
     expect(TEAM_GUIDE).toContain("Work alone when it takes one or two tool calls or needs this conversation.");
     expect(TEAM_GUIDE).toContain("its first message holds the goal, paths, what is known, limits, how to verify it, when to stop, and what to send back to whom: answer first, then evidence");
     // kept
@@ -119,6 +120,39 @@ describe("agent guides (D148)", () => {
     expect(createTeams(base).tool.description).toBe(TEAM_GUIDE);
   });
 
+  // (Stage 5.6f, D148 supplement) with the subagent tool offered too, the team guide says once that the subagent guide's
+  // rules hold (when to work alone, the brief, its language, the model rule) instead of saying them again
+  test("team guide with the subagent tool: a subagent for a short helper; the shared rules are the subagent guide's", () => {
+    const g = TEAM_GUIDE_WITH_SUBAGENTS;
+    expect(g).toContain("Start one for a long or separate job, or one the user may want to follow or steer; for a short helper whose report you want back, use a subagent.");
+    expect(g).toContain("When to work alone, the brief (also what to send back to whom), its language and the model rule are as for a subagent: a member does not see your history.");
+    for (const s of [
+      "do not poll and do not acknowledge",
+      "A member's final answer to the lead's message (or why it failed or stopped) comes to the lead by itself when that run ends: end your turn and wait. Nothing else comes back by itself",
+      "start (lead only: name, message; model optional, only one the user allows; thinking optional, the lead's when left out; cwd optional, relative to the lead's folder, inside the project (the lead's worktree if it has one))",
+      `After ${MAX_RELAYED} messages without the user writing, the team pauses until the user writes.`,
+      "If a call fails, do not work around it: tell the user.",
+      "A member is a separate session (same project as the lead's; in the lead's folder or a cwd) with its own transcript",
+    ]) expect([s, g.includes(s)]).toEqual([s, true]);
+    // the four sentences the subagent guide says are not said again
+    for (const s of ["Work alone when", "its first message holds", "Write messages in the user's language", "A member runs on the lead's model"]) expect([s, g.includes(s)]).toEqual([s, false]);
+    // nothing of five words or more in a row from the subagent guide (285 characters before 5.6f)
+    const runs = (a: string, b: string, n = 5) => {
+      const w = a.split(/\s+/), bw = b.split(/\s+/), grams = new Set<string>(), mark = w.map(() => false);
+      for (let i = 0; i + n <= bw.length; i++) grams.add(bw.slice(i, i + n).join(" "));
+      for (let i = 0; i + n <= w.length; i++) if (grams.has(w.slice(i, i + n).join(" "))) for (let j = i; j < i + n; j++) mark[j] = true;
+      return w.reduce((s, x, i) => s + (mark[i] ? x.length + 1 : 0), 0);
+    };
+    expect(runs(g, SUBAGENT_GUIDE)).toBeLessThanOrEqual(60);
+    // the same tool, name and parameters: the description only
+    const t = createTeams(base);
+    expect([t.toolExtensionWithSubagents.name, t.toolExtension.name]).toEqual(["piayn-team", "piayn-team"]);
+    const [w] = t.toolExtensionWithSubagents.tools as any[];
+    expect([w.name, w.description, w.parameters, w.execute]).toEqual([t.tool.name, g, t.tool.parameters, t.tool.execute]);
+    // the thinking parameter: what it is (a level the model lacks is the start answer's note)
+    expect(t.tool.parameters.properties.thinking.description).toBe("start only: its thinking level (default the lead's).");
+  });
+
   test("the guides stay compact (they are in every request with the switch on)", () => {
     // (Stage 4.7n, D226: the language sentence raised both by about 70)
     // (Stage 4.9i, D254: list's name / "all" / those at work raised it by about 80, within the wave's +120)
@@ -127,6 +161,8 @@ describe("agent guides (D148)", () => {
     expect(SUBAGENT_GUIDE.length).toBeLessThan(2060);
     // (Stage 5.0h, D266: a member's answer that comes back by itself, +126; Stage 5.2a: how to verify it, when to stop +32)
     expect(TEAM_GUIDE.length).toBeLessThan(1720);
+    // (Stage 5.6f: alone 1,609, with the subagent tool 1,340)
+    expect(TEAM_GUIDE_WITH_SUBAGENTS.length).toBeLessThan(1400);
   });
 
   // (Stage 4.7n, D226; after pi-pocket (MIT) d01a97b3, 1a07e391, its #239): agents write to each other in the person's

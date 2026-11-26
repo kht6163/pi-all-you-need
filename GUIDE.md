@@ -1466,7 +1466,8 @@ it), while the agent's own stop sends nothing. Tasks end when the server restart
 With `subagents` on, the agent can start helper sessions with the `subagent` tool. They work in the parent's project and
 folder, are hidden from the session list, and their reports reach the parent as one message at its next pause. The
 agent is told to write each brief (and a member's first message) with the goal, the scope (paths, limits), how to
-verify the work, when to stop, and the report it wants. With
+verify the work, when to stop, and the report it wants. With both on, the `team` tool's description says those
+rules once by pointing at the `subagent` tool's (a shorter prompt); with `subagents` off it says them itself. With
 `teams` on, a top-level session becomes a team lead when it starts members with the `team` tool; members are ordinary
 sessions, so the sidebar shows them nested under their lead's row (one level; a lead's row can be folded). When a
 member's run that took the lead's message (its start or a send) ends, its final answer (at most 6,000 characters), why

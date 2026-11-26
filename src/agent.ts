@@ -1262,12 +1262,15 @@ export async function openAgent(opts: AgentOptions) {
    * A tool extension that follows its switch (Settings > Extensions; at once, for every session's next request):
    * installed while switch `id` is on, uninstalled when it goes off (Stage 5.5c, review S5: eleven copies of these lines).
    * Undefined (the feature is not configured): nothing. What a request offers, and in which order, is defaultExtensions'.
+   * (Stage 5.6f) `x` may be a function that picks one of the feature's same-name extensions by other switches, `also`
+   * (installed in its place, by name, when one of them changes).
    */
-  const switched = (id: string, x: Extension | undefined): void => {
+  const switched = (id: string, x: Extension | (() => Extension) | undefined, also: readonly string[] = []): void => {
     if (!x) return;
-    const sync = () => { if (ext.isEnabled(id)) registry.install(x); else registry.uninstall(x); };
+    const pick = typeof x === "function" ? x : () => x;
+    const sync = () => { const e = pick(); if (ext.isEnabled(id)) registry.install(e); else registry.uninstall(e); };
     sync();
-    ext.onChange?.((v) => { if (v.id === id) sync(); });
+    ext.onChange?.((v) => { if (v.id === id || also.includes(v.id)) sync(); });
   };
   /** Memory's tool follows its switch. */
   switched(MEMORY_EXTENSION, memoryExt);
@@ -1303,7 +1306,8 @@ export async function openAgent(opts: AgentOptions) {
   /** The team tool the same way (Stage 3.3g; no tasks: a message is sent by the call itself). */
   /** (Stage 5.0h, D266) the team reporter: installed with the teams feature, whatever the switch, so answers keep coming. */
   if (opts.teams) registry.install(teams.taskExtension);
-  switched(TEAMS_EXTENSION, opts.teams ? teams.toolExtension : undefined);
+  // (Stage 5.6f) its guide points at the subagent tool's while that is offered too (teams.ts TEAM_GUIDE_WITH_SUBAGENTS)
+  switched(TEAMS_EXTENSION, opts.teams ? () => (opts.subagents && ext.isEnabled(SUBAGENTS_EXTENSION) ? teams.toolExtensionWithSubagents : teams.toolExtension) : undefined, [SUBAGENTS_EXTENSION]);
   for (const e of opts.extraExtensions ?? []) registry.install(e);
   registry.install(codemode.extension as any);
   // one per line — parallel tracks insert their own line (docs/coding-rules.md §4, agent.ts format)

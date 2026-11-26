@@ -202,7 +202,14 @@ export async function memberFolder(o: { asked: unknown; leadCwd: string | undefi
 
 // (Stage 3.8e, D148, after pi-pocket e806009: when to start a member, when not, the first message; Stage 4.7n, D226,
 // after pi-pocket (MIT) d01a97b3: messages in the user's language; teamMessageText: a reply in the message's)
-export const TEAM_GUIDE = `Work with an agent team. A member is a separate session (same project as the lead's; in the lead's folder or a cwd) with its own transcript; the user sees it in the session list and can follow and talk to it. Start one for a long or separate job, or one the user may want to follow or steer; for a short helper whose report you want back, use a subagent if you have that tool. Work alone when it takes one or two tool calls or needs this conversation. A member does not see your history: its first message holds the goal, paths, what is known, limits, how to verify it, when to stop, and what to send back to whom: answer first, then evidence. Write messages in the user's language and ask for answers in it. A member's final answer to the lead's message (or why it failed or stopped) comes to the lead by itself when that run ends: end your turn and wait. Nothing else comes back by itself: others answer only by sending with this tool. Send what was asked for, once; do not poll and do not acknowledge. Messages arrive as the target's next message (after its current work; steer: at its next pause). A member runs on the lead's model unless the user allows others (your instructions list them, passed as model); never pick a model the user did not allow. Actions: start (lead only: name, message; model optional, only one the user allows; thinking optional, the lead's when left out; cwd optional, relative to the lead's folder, inside the project (the lead's worktree if it has one)), send (to: "${LEAD}" or a member's name; message; steer optional), list. After ${MAX_RELAYED} messages without the user writing, the team pauses until the user writes. If a call fails, do not work around it: tell the user.`;
+// (Stage 5.6f, D148 supplement) two guides for the one tool: TEAM_GUIDE when the team tool is alone (the subagent
+// switch off), TEAM_GUIDE_WITH_SUBAGENTS when the subagent tool is offered too, whose guide already says when to work
+// alone, what a brief holds, its language and the model rule: one sentence points there instead of saying them again
+const TEAM_HEAD = "Work with an agent team. A member is a separate session (same project as the lead's; in the lead's folder or a cwd) with its own transcript; the user sees it in the session list and can follow and talk to it. Start one for a long or separate job, or one the user may want to follow or steer";
+const TEAM_BACK = "A member's final answer to the lead's message (or why it failed or stopped) comes to the lead by itself when that run ends: end your turn and wait. Nothing else comes back by itself: others answer only by sending with this tool. Send what was asked for, once; do not poll and do not acknowledge. Messages arrive as the target's next message (after its current work; steer: at its next pause).";
+const TEAM_ACTIONS = `Actions: start (lead only: name, message; model optional, only one the user allows; thinking optional, the lead's when left out; cwd optional, relative to the lead's folder, inside the project (the lead's worktree if it has one)), send (to: "${LEAD}" or a member's name; message; steer optional), list. After ${MAX_RELAYED} messages without the user writing, the team pauses until the user writes. If a call fails, do not work around it: tell the user.`;
+export const TEAM_GUIDE = `${TEAM_HEAD}. Work alone when it takes one or two tool calls or needs this conversation. A member does not see your history: its first message holds the goal, paths, what is known, limits, how to verify it, when to stop, and what to send back to whom: answer first, then evidence. Write messages in the user's language and ask for answers in it. ${TEAM_BACK} A member runs on the lead's model unless the user allows others (your instructions list them, passed as model); never pick a model the user did not allow. ${TEAM_ACTIONS}`;
+export const TEAM_GUIDE_WITH_SUBAGENTS = `${TEAM_HEAD}; for a short helper whose report you want back, use a subagent. When to work alone, the brief (also what to send back to whom), its language and the model rule are as for a subagent: a member does not see your history. ${TEAM_BACK} ${TEAM_ACTIONS}`;
 
 export type TeamDeps = {
   /** agent.ts SessionMeta (the doc token). */
@@ -428,7 +435,8 @@ export function createTeams(deps: TeamDeps) {
       to: Type.Optional(Type.String({ description: `send: "${LEAD}" or a member's name.` })),
       message: Type.Optional(Type.String({ description: "start / send: the message, with everything the other session needs (it does not see this conversation)." })),
       steer: Type.Optional(Type.Boolean({ description: "send: deliver at the target's next pause instead of after its current work." })),
-      thinking: Type.Optional(Type.Union(deps.levels.map((l) => Type.Literal(l)), { description: "start only: its thinking level; left out, the lead's. One its model lacks becomes the nearest lower one it has, else its lowest." })),
+      // (Stage 5.6f: a level its model lacks is the start answer's note, as a spawn's)
+      thinking: Type.Optional(Type.Union(deps.levels.map((l) => Type.Literal(l)), { description: "start only: its thinking level (default the lead's)." })),
       // (Stage 3.4t: always in the schema, so the tool's bytes do not change with the owner's list; the list is a section;
       // Stage 5.3i, D281: the rule is the guide's sentence, not said twice)
       model: Type.Optional(Type.String({ description: "start only: provider/modelId, one the user allows." })),
@@ -583,6 +591,11 @@ export function createTeams(deps: TeamDeps) {
   /** The tool, in an extension of its own (installed while the switch is on; D84's pattern). No tasks: sends are the call's. */
   const toolExtension = defineExtension({ name: "piayn-team", tools: [tool] });
   /**
+   * (Stage 5.6f) The same tool with TEAM_GUIDE_WITH_SUBAGENTS, installed instead while the subagent tool is too (agent.ts
+   * switched). Same extension name: a session's stored selection and a child's removeTools hold names, so either fits.
+   */
+  const toolExtensionWithSubagents = defineExtension({ name: "piayn-team", tools: [{ ...tool, description: TEAM_GUIDE_WITH_SUBAGENTS }] });
+  /**
    * The section (order 72): the lead, its live members' names and sessions; a member, the lead's session and the others'
    * names (its own name is in its instructions). Names only (statuses would patch the prompt on every change); no team,
    * a lead that was deleted, or the switch off: no section.
@@ -642,5 +655,5 @@ export function createTeams(deps: TeamDeps) {
   };
   /** (Stage 5.0h) The team reporter, in an extension of its own: always installed (not selected), so answers keep coming while the switch is off. */
   const taskExtension = defineExtension({ name: "piayn-team-tasks", tasks: [TeamReporter as any] });
-  return { tool, toolExtension, taskExtension, section, TeamReporter, tellStalled };
+  return { tool, toolExtension, toolExtensionWithSubagents, taskExtension, section, TeamReporter, tellStalled };
 }

@@ -10,7 +10,7 @@ import * as A from "../src/agent.ts";
 import { viewState } from "../src/durable-views.ts";
 import { PROGRESS_EXTENSION } from "../src/progress.ts";
 import { SUBAGENTS_EXTENSION } from "../src/subagents.ts";
-import { TEAMS_EXTENSION } from "../src/teams.ts";
+import { TEAM_GUIDE, TEAM_GUIDE_WITH_SUBAGENTS, TEAMS_EXTENSION } from "../src/teams.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
 
 cleanEnv();
@@ -33,15 +33,19 @@ beforeAll(async () => {
 });
 afterAll(async () => { await agent?.harness.close(ctx).catch(() => {}); await agent?.codemode.close().catch(() => {}); });
 
-/** The tools the next request offers (the stub's STUB_TOOLS answer). */
-async function tools(): Promise<string> {
-  await A.sendMessage(c, "STUB_TOOLS", undefined, undefined, "steer", undefined, undefined, agent.chooseNext);
+/** The stub's answer to `text`, sent as the next message. */
+async function answer(text: string): Promise<string> {
+  await A.sendMessage(c, text, undefined, undefined, "steer", undefined, undefined, agent.chooseNext);
   await c.waitForIdle(ctx);
   const v = await viewState(c, ctx);
   const s = A.summarize(v.value);
   v.dispose?.();
-  return /^tools=(\S*)/.exec([...s.items].reverse().find((i: any) => i.type === "assistant")?.text ?? "")?.[1] ?? "";
+  return [...s.items].reverse().find((i: any) => i.type === "assistant")?.text ?? "";
 }
+/** The tools the next request offers (the stub's STUB_TOOLS answer). */
+const tools = async (): Promise<string> => /^tools=(\S*)/.exec(await answer("STUB_TOOLS"))?.[1] ?? "";
+/** The characters of the team tool the next request offers (STUB_PROMPT_SIZES: its name, description and parameters). */
+const teamSize = async (): Promise<number> => JSON.parse((await answer("STUB_PROMPT_SIZES")).slice("sizes=".length)).tools.team;
 
 describe("switched tools (Stage 5.5c)", () => {
   test("on, off and on again: at once, in defaultExtensions' order", async () => {
@@ -58,6 +62,23 @@ describe("switched tools (Stage 5.5c)", () => {
     // another switch's change touches none of them
     flip("sample", true);
     expect(await tools()).toBe("read,write,edit,bash,subagent");
+  });
+
+  // (Stage 5.6f, D148 supplement) one tool, two guides: the team tool's description points at the subagent guide while
+  // the subagent tool is offered too, and says it all when it is not; at once, both ways
+  test("the team tool's guide follows the subagent switch", async () => {
+    const diff = JSON.stringify(TEAM_GUIDE).length - JSON.stringify(TEAM_GUIDE_WITH_SUBAGENTS).length;
+    expect(diff).toBeGreaterThan(200);
+    flip(TEAMS_EXTENSION, true); // (the test above leaves it off)
+    expect(await tools()).toBe("read,write,edit,bash,subagent,team");
+    const both = await teamSize();
+    flip(SUBAGENTS_EXTENSION, false);
+    try {
+      expect(await tools()).toBe("read,write,edit,bash,team");
+      expect(await teamSize()).toBe(both + diff);
+    } finally { flip(SUBAGENTS_EXTENSION, true); }
+    expect(await tools()).toBe("read,write,edit,bash,subagent,team");
+    expect(await teamSize()).toBe(both);
   });
 
   test("each switched tool goes through switched(): no other install-follows-switch block in agent.ts", () => {
