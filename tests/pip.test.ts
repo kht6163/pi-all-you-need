@@ -17,7 +17,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { ago, ANSWER_CHARS, answerPart, CHECKED_FOR_MS, fenced, HourlyCap, limitsOf, lookedNow, lookedSince, named, oneLine, PIP_INSTRUCTIONS_MAX, pipInstructions, PIP_RELAY_NOTE, PIP_TOOL_EXT, quoted, lastAnswer, readText, REPORT_HEAD, reportText, sessionRef, statusLine, VIA_PREFIX } from "../src/pip.ts";
+import { ABOUT_MAX, aboutContext, ago, ANSWER_CHARS, answerPart, CHECKED_FOR_MS, fenced, HourlyCap, limitsOf, lookedNow, lookedSince, named, oneLine, PIP_INSTRUCTIONS_MAX, pipInstructions, PIP_RELAY_NOTE, PIP_TOOL_EXT, quoted, lastAnswer, readText, REPORT_HEAD, reportText, sessionRef, statusLine, VIA_PREFIX } from "../src/pip.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { gate } from "./helpers/gate.ts";
 import { client, newSession, pollState, send, sseEvents, stateOf, stubTools, type Client } from "./helpers/http.ts";
@@ -187,6 +187,17 @@ describe("the pure parts", () => {
     expect(first.text).toBe("a".repeat(ANSWER_CHARS - 1));
     expect(first.note).toEndWith(`answerFrom ${ANSWER_CHARS - 1}]`);
     expect(answerPart(pair, ANSWER_CHARS - 1, "9").text).toBe("😀b");
+  });
+  // (Stage 5.6m, D296) several quoted passages: one element per session, in the order they first come, saying which
+  // quotes are its when they are not all; one quote: the 5.0u text byte for byte
+  test("(5.6m) aboutContext: one element per session, which quotes are its; one quote as before", () => {
+    const titles = new Map([["12", "the deploy plan"], ["7", ""]]);
+    const el = (id: string, which: string) => `<piayn-context session="${id}">${which} from the agent's answer in session #${id}, ${id === "7" ? "“(untitled)”" : "“the deploy plan”"}. Read that session (session_read) when the question needs more.</piayn-context>`;
+    expect(aboutContext(["12"], titles)).toBe(el("12", "The quoted passage at the start of this message comes"));
+    expect(aboutContext(["12", "12"], titles)).toBe(el("12", "The quoted passages at the start of this message come"));
+    expect(aboutContext(["12", "12", "7"], titles)).toBe([el("12", "The quoted passages 1 and 2 at the start of this message come"), el("7", "The quoted passage 3 at the start of this message comes")].join("\n"));
+    expect(aboutContext(["7", "12", "7", "12", "7"], titles)).toBe([el("7", "The quoted passages 1, 3 and 5 at the start of this message come"), el("12", "The quoted passages 2 and 4 at the start of this message come")].join("\n"));
+    expect(ABOUT_MAX).toBe(10);
   });
 });
 
@@ -670,6 +681,36 @@ describe("over HTTP (stub server)", () => {
     await c.call(`/api/sessions/${u}/held/${(await state(u)).held[0].key}`, { method: "DELETE", headers: { origin: srv.base, "content-type": "application/json" } });
     expect(await nth(u, 2)).toMatchObject({ status: "stopped", text: `${REPORT_HEAD}“STUB_LONG:3000” (#${u}) was stopped by the user, who withdrew your message.` });
     await until(pip, (s) => !s.busy && s);
+  }, 60_000);
+  // (Stage 5.6m, D296) about: {sessions: [...]}, one id per quote: PiP's model gets one element per session in one part;
+  // {sessions: [a]} is {session: a} byte for byte; the shapes refused; a gone session named (params.session). At the
+  // describe's end: the tests above count on PiP's conversation as they left it (5.0q)
+  test("(5.6m) about.sessions: one element per session in the part, which quotes are whose; one id as before; refusals name the gone session", async () => {
+    await ensurePip();
+    const a = await newSession(c), b = await newSession(c);
+    expect((await c.post(`/api/sessions/${a}/rename`, { title: "plan A" })).status).toBe(200);
+    const text = "> one\n\n> two\n\n> three\n\nwhy?";
+    const told = async (about: unknown, mark: string) => {
+      const r = await c.post(`/api/sessions/${pip}/messages`, { text: `${text} ${mark}`, about });
+      expect([r.status, r.j.code]).toEqual([202, undefined]);
+      const st = await until(pip, (s) => !s.busy && answers(s).find((t: string) => t.startsWith(`stub reply: ${text} ${mark}`)), 20_000);
+      return st.slice(`stub reply: ${text} ${mark}`.length);
+    };
+    expect(await told({ sessions: [a, a, b] }, "M1")).toBe(aboutContext([a, a, b], new Map([[a, "plan A"], [b, ""]])));
+    expect(await told({ sessions: [a, a, b] }, "M1b")).toContain(`\n<piayn-context session="${b}">The quoted passage 3 at`);
+    // one id in the list: the same bytes as {session}
+    expect(await told({ sessions: [a] }, "M2")).toBe(await told({ session: a }, "M3"));
+    for (const about of [{ sessions: [] }, { sessions: Array(11).fill(a) }, { sessions: [Number(a)] }, { sessions: [`${a}x`] }, { sessions: a }, { sessions: [a], session: a }, { sessions: [a, null] }]) {
+      const r = await c.post(`/api/sessions/${pip}/messages`, { text, about });
+      expect([JSON.stringify(about), r.status, r.j.code]).toEqual([JSON.stringify(about), 400, "bad_about"]);
+    }
+    expect((await c.post(`/api/sessions/${pip}/messages`, { text, about: { sessions: Array(10).fill(a) } })).status).toBe(202);
+    await until(pip, (s) => !s.busy && s);
+    expect((await c.post(`/api/sessions/${b}/delete`, {})).status).toBe(200);
+    for (const [about, gone] of [[{ sessions: [a, b] }, b], [{ sessions: [pip, a] }, pip], [{ session: b }, b]] as const) {
+      const r = await c.post(`/api/sessions/${pip}/messages`, { text, about });
+      expect([JSON.stringify(about), r.status, r.j.code, r.j.params]).toEqual([JSON.stringify(about), 404, "no_such_session", { session: gone }]);
+    }
   }, 60_000);
 });
 

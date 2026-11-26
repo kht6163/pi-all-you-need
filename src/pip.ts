@@ -163,13 +163,29 @@ export function quoted(text: unknown, max = 120): string {
 export const skippedNote = (s: { skipped?: unknown }) => Number.isSafeInteger(s.skipped) && (s.skipped as number) > 0 ? `, skipped ${s.skipped} (its last message waited)` : "";
 /** A paused schedule in PiP's schedule lines (Stage 5.0l, D268: people pause and resume; PiP only sees it): ", paused", or nothing. */
 export const pausedNote = (s: { paused?: unknown }) => Number(s.paused) > 0 ? ", paused" : "";
+/** (Stage 5.6m, D296) The most quoted passages one message to PiP names the sessions of (public/lib.d/quote-reply.js QUOTES_MAX). */
+export const ABOUT_MAX = 10;
+/** "1", "1 and 3", "1, 2 and 4". */
+const numbersText = (ns: readonly number[]) => (ns.length < 2 ? String(ns[0]) : `${ns.slice(0, -1).join(", ")} and ${ns[ns.length - 1]}`);
 /**
- * (Stage 5.0u, #17, D271; after pi-pocket (MIT) ea30b5df) The second text part of an owner's message to PiP that asks
- * about a passage of session `id`'s answer: where the quote comes from (its number and title, no folder), for that
- * message only (pip-compact.ts leaves it out of the notes; the UI shows the first part only).
+ * (Stage 5.0u, #17, D271; after pi-pocket (MIT) ea30b5df; Stage 5.6m, D296: several) The second text part of an owner's
+ * message to PiP that sends it quoted passages of sessions' answers: where the quotes come from, for that message only
+ * (pip-compact.ts leaves the part out of the notes; the UI shows the first part only). `ids`: each quote's session in
+ * the order the quotes stand at the start of the message; `titles`: each session's title. One element per session (its
+ * number and title, no folder; which quotes are its when they are not all), in the order they first come, joined by a
+ * line break; one quote: the 5.0u text byte for byte.
  */
-export const aboutContext = (id: string, title: unknown) =>
-  `<${ABOUT_TAG} session="${id}">The quoted passage at the start of this message comes from the agent's answer in session #${id}, ${unfence(quoted(title || "(untitled)"), ABOUT_TAG)}. Read that session (session_read) when the question needs more.</${ABOUT_TAG}>`;
+export function aboutContext(ids: readonly string[], titles: ReadonlyMap<string, unknown>): string {
+  const at = new Map<string, number[]>();
+  ids.forEach((id, i) => { if (!at.has(id)) at.set(id, []); at.get(id)!.push(i + 1); });
+  return [...at].map(([id, ns]) => {
+    const which = ids.length === 1 ? "The quoted passage at the start of this message comes"
+      : ns.length === ids.length ? "The quoted passages at the start of this message come"
+      : ns.length === 1 ? `The quoted passage ${ns[0]} at the start of this message comes`
+      : `The quoted passages ${numbersText(ns)} at the start of this message come`;
+    return `<${ABOUT_TAG} session="${id}">${which} from the agent's answer in session #${id}, ${unfence(quoted(titles.get(id) || "(untitled)"), ABOUT_TAG)}. Read that session (session_read) when the question needs more.</${ABOUT_TAG}>`;
+  }).join("\n");
+}
 /** A session as PiP names it: “title” (#12). */
 export const named = (id: string, title: unknown) => `${quoted(title || "(untitled)")} (#${id})`;
 /** "3m ago", "2h ago", "4d ago" ("just now" under a minute). */

@@ -10,6 +10,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { AgentDoc, ProviderDoc } from "@earendil-works/pi-durable";
 import { countOnce, createPipCompaction, LEFT_OUT, LEFT_OUT_RESULT, leaveOutside, NOTES_HEAD, RETRY_AFTER_MS, SUMMARY_MEMO, summaryPrompt, summarySource, type Made } from "../src/pip-compact.ts";
+import { aboutContext } from "../src/pip.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, pollState, sseState, stateOf, type Client } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
@@ -66,6 +67,12 @@ describe("pure parts", () => {
     expect(src).toContain("[Message to PiP]: > the build failed\n\nwhy? OWNER_ASKS");
     expect(src).not.toContain("ABOUT_CANARY");
     expect(src).not.toContain("piayn-context");
+    // (Stage 5.6m, D296) quotes of two sessions: one part with an element each (src/pip.ts aboutContext), left out whole
+    const two = summarySource([
+      { role: "user", content: [{ type: "text", text: "> a\n\n> b\n\nwhy? OWNER_ASKS_TWO" }, { type: "text", text: aboutContext(["12", "7"], new Map([["12", "ABOUT_CANARY_A"], ["7", "ABOUT_CANARY_B"]])) }] },
+    ], OWN);
+    expect(two).toContain("why? OWNER_ASKS_TWO");
+    expect([two.includes("ABOUT_CANARY"), two.includes("piayn-context")]).toEqual([false, false]);
   });
 
   test("summaryPrompt: the headings and rules; the focus line only when given", () => {

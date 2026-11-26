@@ -1562,7 +1562,7 @@ export async function serve(opts: ServeOptions) {
     const whenBusy = body.whenBusy ?? "steer";
     if (whenBusy !== "steer" && whenBusy !== "followUp" && whenBusy !== "interrupt") return json(400, { error: 'whenBusy must be "steer", "followUp" or "interrupt"' });
     const interrupt = whenBusy === "interrupt" ? agent.interrupter : undefined;
-    // (Stage 5.0u, #17, D271) about: {session}: the owner asks PiP about a quoted passage of that session (features/pip.ts)
+    // (Stage 5.0u, #17, D271; 5.6m, D296) about: {session} or {sessions}: the owner sends PiP quoted passages of those sessions (features/pip.ts)
     let about: string | undefined;
     if (body.about !== undefined) {
       const a = await pipRoutes.about(conv, body.about, body.text);
