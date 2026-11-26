@@ -50,6 +50,7 @@ import { registerExtension } from "../features/extensions.ts";
 import type { GuardedProject } from "../github.ts";
 import { rotatingLog } from "../logfile.ts";
 import { maskAll } from "../mask.ts";
+import { Semaphore } from "../semaphore.ts";
 import { commandMoved, configStatus, effectiveServers, isApproved, launchHash, MCP_TEST_TIMEOUT_MS, refuse, statusRefusal, McpRefused, type McpStore, type SecretRow } from "./config.ts";
 import { commandPin, commandPinned, mcpPaths, mcpUnsafe, projectsFromFile, readInstall, SETPRIV, unsafeArg, type McpPaths } from "./host.ts";
 import { dockerOnly, homeTagOf, INSTALL_OUTPUT_BYTES, INSTALL_TAIL_BYTES, installPackage, isPackageKind, latestVersion, packageKeyed, packagePin, pruneInstalls, reapContainers, runtimesOf, runtimeUsable, specHash } from "./install.ts";
@@ -254,8 +255,8 @@ type Inst = {
   errNoticeAt?: number;
   errTimer?: ReturnType<typeof setTimeout>;
   readyAt?: number;
-  inflight: number;
-  waiters: (() => void)[];
+  /** Its calls at work (Stage 5.5e: src/semaphore.ts; at most `inflight` of the options at once). */
+  slots: Semaphore;
   idleTimer?: ReturnType<typeof setTimeout>;
   idleAt: number | null;
 };
@@ -773,7 +774,7 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
       if (failed && launchHash(cur!) === hash) listFails.set(id, { hash, project: s.projectId ?? null, error: errorOf(err) });
       o.log(`mcp ${id}: listing its tools ${failed ? "failed" : "ended"} (${err.code})`);
       const i = insts.get(id);
-      if (mine && !wasUp && i?.state === "ready" && i.inflight === 0 && i.lastUsedAt === null) await stopInst(id);
+      if (mine && !wasUp && i?.state === "ready" && i.slots.running === 0 && i.lastUsedAt === null) await stopInst(id);
       changed();
     }
   }
@@ -900,35 +901,26 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
   function clearIdle(i: Inst) { if (i.idleTimer) clearTimeout(i.idleTimer); i.idleTimer = undefined; i.idleAt = null; }
   function scheduleIdle(i: Inst) {
     clearIdle(i);
-    if (i.inflight > 0 || i.state !== "ready" || closingAll) return;
+    if (i.slots.running > 0 || i.state !== "ready" || closingAll) return;
     const s = a?.store.get(i.id);
     const ms = o.idleMs ?? (s ? s.limits.idleMin * 60_000 : 0);
     if (ms <= 0) return;
     i.idleAt = Date.now() + ms;
     i.idleTimer = setTimeout(() => {
-      if (insts.get(i.id) !== i || i.inflight > 0 || i.state !== "ready") return;
+      if (insts.get(i.id) !== i || i.slots.running > 0 || i.state !== "ready") return;
       o.log(`mcp ${i.id}: stopped (idle)`);
       void stopInst(i.id).then(changed);
     }, ms);
     (i.idleTimer as any).unref?.();
   }
   async function takeSlot(i: Inst, signal?: AbortSignal): Promise<void> {
-    while (i.inflight >= perInstance) {
-      await new Promise<void>((resolve, reject) => {
-        const go = () => { signal?.removeEventListener("abort", stop); resolve(); };
-        const stop = () => { const k = i.waiters.indexOf(go); if (k >= 0) i.waiters.splice(k, 1); reject(signal!.reason ?? new Error("aborted")); };
-        i.waiters.push(go);
-        signal?.addEventListener("abort", stop, { once: true });
-      });
-    }
-    i.inflight++;
+    await i.slots.take(signal);
     clearIdle(i);
   }
   function giveSlot(i: Inst): void {
-    i.inflight--;
+    i.slots.give();
     i.lastUsedAt = Date.now();
-    i.waiters.shift()?.();
-    if (i.inflight === 0) scheduleIdle(i);
+    if (i.slots.running === 0) scheduleIdle(i);
   }
   /** The client the agent gets: callTool takes a slot, checks the config again, and maps a crash to mcp_exited. */
   function wrap(i: Inst, client: Client): Client {
@@ -971,7 +963,7 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
       const hash = launchHash(server);
       const cur = insts.get(id);
       if (cur?.state === "ready" && cur.client) {
-        if (cur.hash === hash || cur.inflight > 0) return cur;
+        if (cur.hash === hash || cur.slots.running > 0) return cur;
         o.log(`mcp ${id}: restarted with its new config`);
         await stopInst(id); // stale and idle: the next use starts the new config
         continue;
@@ -988,7 +980,7 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
       }
       const running = [...insts.values()].filter((i) => i.id !== id && (i.state === "ready" || i.state === "starting"));
       if (running.length >= maxRunning) {
-        const lru = running.filter((i) => i.state === "ready" && i.inflight === 0).sort((x, y) => (x.lastUsedAt ?? x.since) - (y.lastUsedAt ?? y.since))[0];
+        const lru = running.filter((i) => i.state === "ready" && i.slots.running === 0).sort((x, y) => (x.lastUsedAt ?? x.since) - (y.lastUsedAt ?? y.since))[0];
         if (lru) { o.log(`mcp ${lru.id}: stopped (${maxRunning} servers running; it was the least recently used idle one)`); await stopInst(lru.id); continue; }
         waitedSince ||= Date.now();
         if (Date.now() - waitedSince >= waitRunningMs) throw refuse("mcp_too_many_running", `${maxRunning} MCP servers are running and busy`);
@@ -1001,7 +993,7 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
     if (!factory) throw refuse("mcp_transport_missing", `the ${server.transport} transport is not available in this build`);
     const { store, projects } = need();
     const project = server.scope === "project" ? projects.get(server.projectId!) ?? null : null;
-    const inst: Inst = { id, project: server.projectId ?? null, state: "starting", since: Date.now(), lastUsedAt: null, error: null, serverInfo: null, hash: launchHash(server), inflight: 0, waiters: [], idleAt: null };
+    const inst: Inst = { id, project: server.projectId ?? null, state: "starting", since: Date.now(), lastUsedAt: null, error: null, serverInfo: null, hash: launchHash(server), slots: new Semaphore(perInstance), idleAt: null };
     insts.set(id, inst);
     changed();
     const stoppedMeanwhile = () => refuse("mcp_spawn_failed", "the MCP server was stopped while it started");

@@ -51,6 +51,7 @@
 import { chmodSync, closeSync, constants as fsc, fstatSync, lstatSync, mkdirSync, openSync, readlinkSync, readSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { maskAll, registerSecret } from "./mask.ts";
+import { Semaphore } from "./semaphore.ts";
 
 /** Calls to gh an hour, in all (about 12% of GitHub's 5000/h REST quota; a look that finds none left waits). */
 export const GH_CALLS_PER_HOUR = 600;
@@ -705,26 +706,15 @@ export function createGhRunner(o: GhRunnerOptions): Gh {
   for (const k of ["GH_TOKEN", "GITHUB_TOKEN"]) if (env[k]) registerSecret(env[k], `${k} (gh)`);
   // the guard, the pin, the config check (Stage 3.5a: the server's shared instance when given)
   const { check } = ghChecksFor(o, env);
-  const perHour = o.perHour ?? GH_CALLS_PER_HOUR, limit = o.concurrency ?? GH_CONCURRENCY, now = o.now ?? Date.now;
+  const perHour = o.perHour ?? GH_CALLS_PER_HOUR, now = o.now ?? Date.now;
   const calls: number[] = [];
-  let running = 0;
-  const waiting: (() => void)[] = [];
+  const slots = new Semaphore(o.concurrency ?? GH_CONCURRENCY);
   /** gh's environment for an Enterprise host's call and for the gate's `config get` (Stage 3.4j): no github.com token. */
   const envHost = withoutTokens(env);
   /** What was logged once: "" the gh path (the first call), else each Enterprise host the gate found signed in. */
   const told = new Set<string>();
-  const take = async (signal?: AbortSignal) => {
-    while (running >= limit) {
-      await new Promise<void>((resolve, reject) => {
-        const go = () => { signal?.removeEventListener("abort", stop); resolve(); };
-        const stop = () => { const i = waiting.indexOf(go); if (i >= 0) waiting.splice(i, 1); reject(signal!.reason); };
-        waiting.push(go);
-        signal?.addEventListener("abort", stop, { once: true });
-      });
-    }
-    running++;
-  };
-  const give = () => { running--; waiting.shift()?.(); };
+  const take = (signal?: AbortSignal) => slots.take(signal);
+  const give = () => slots.give();
   /** One gh process: the budget (unless `budget` is false), a slot, the checks again, the limits. */
   const exec = async (args: readonly string[], signal: AbortSignal | undefined, envUsed: Record<string, string>, budget: boolean): Promise<string> => {
     signal?.throwIfAborted();

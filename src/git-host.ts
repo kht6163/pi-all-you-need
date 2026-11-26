@@ -47,6 +47,7 @@ import { maskAll, registerSecret } from "./mask.ts";
 import { killGroup, procStat } from "./mcp/procs.ts";
 import { killSandbox } from "./project-sandbox.ts";
 import { bwrapArgs, bwrapPath } from "./sandbox.ts";
+import { Semaphore } from "./semaphore.ts";
 
 /** The most a mirror holds (bytes of its files; also the host git's --fsize): over it, the mirror is made again. */
 export const PUSH_MIRROR_MAX = 2 * 1024 * 1024 * 1024;
@@ -554,21 +555,9 @@ export function createGitHost(o: GitHostOptions): GitHost {
   };
 
   // two at a time (host and jail together)
-  const limit = o.concurrency ?? GIT_HOST_CONCURRENCY;
-  let running = 0;
-  const waiting: (() => void)[] = [];
-  const take = async (signal?: AbortSignal) => {
-    while (running >= limit) {
-      await new Promise<void>((res, rej) => {
-        const go = () => { signal?.removeEventListener("abort", stop); res(); };
-        const stop = () => { const i = waiting.indexOf(go); if (i >= 0) waiting.splice(i, 1); rej(signal!.reason); };
-        waiting.push(go);
-        signal?.addEventListener("abort", stop, { once: true });
-      });
-    }
-    running++;
-  };
-  const give = () => { running--; waiting.shift()?.(); };
+  const slots = new Semaphore(o.concurrency ?? GIT_HOST_CONCURRENCY);
+  const take = (signal?: AbortSignal) => slots.take(signal);
+  const give = () => slots.give();
 
   /** One process: its output read (a consumer, or up to the step's cap), killed on time, abort, a cap or a stop. */
   const spawnRead = async (step: GitStep, argv: string[], spawnOpts: { cwd?: string; env: Record<string, string>; detached: boolean }, r: GitRun, kill: (p: Subprocess) => void, after?: (p: Subprocess) => void) => {
