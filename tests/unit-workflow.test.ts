@@ -6,7 +6,7 @@ import {
   amendScope, compileWorkflow, diffFingerprints, downstream, globCovers, globsOverlap, graphErrorsText, MAX_NODE_BRIEF, MAX_WORKFLOW_NODES,
   nodeFingerprint, normalizeGlob, writesOverlap,
 } from "../src/workflow-graph.ts";
-import { blockedWorkflowWrite } from "../src/workflows.ts";
+import { blockedWrite } from "../src/workflows.ts";
 import { WORKFLOW_GUIDE, WORKFLOW_GUIDE_VERSION } from "../src/workflow-guide.ts";
 
 const levels = ["off", "low", "medium", "high"];
@@ -135,11 +135,17 @@ describe("Stage 5.2f workflow definitions", () => {
     ];
     for (const [g, p, want] of table) expect([g, p, globCovers(g, p)]).toEqual([g, p, want]);
     const meta = { workflow: { run: "wf2", node: "out", writes: ["notes/**"], root: "/w/proj" } };
-    expect(blockedWorkflowWrite("write", { path: "notes/a.md" }, meta)).toBeUndefined();
-    expect(blockedWorkflowWrite("edit", { path: "/w/proj/notes/x/y.md" }, meta)).toBeUndefined();
-    expect(blockedWorkflowWrite("write", { path: "./notes//a.md" }, meta)).toBeUndefined();
-    for (const path of ["other.txt", "/w/proj2/notes/a.md", "/etc/x", "notes/../x", ""]) expect(blockedWorkflowWrite("write", { path }, meta)).toStartWith("This is node out of workflow wf2: it changes only its writes (notes/**)");
-    expect([blockedWorkflowWrite("bash", { command: "touch x" }, meta), blockedWorkflowWrite("write", { path: "x" }, {}), blockedWorkflowWrite("write", { path: "x" }, { workflow: { run: "wf1", node: "r" } })]).toEqual([undefined, undefined, undefined]);
+    expect(blockedWrite("write", { path: "notes/a.md" }, meta)).toBeUndefined();
+    expect(blockedWrite("edit", { path: "/w/proj/notes/x/y.md" }, meta)).toBeUndefined();
+    expect(blockedWrite("write", { path: "./notes//a.md" }, meta)).toBeUndefined();
+    for (const path of ["other.txt", "/w/proj2/notes/a.md", "/etc/x", "notes/../x", ""]) expect(blockedWrite("write", { path }, meta)).toStartWith("This is node out of workflow wf2: it changes only its writes (notes/**)");
+    expect([blockedWrite("bash", { command: "touch x" }, meta), blockedWrite("write", { path: "x" }, {}), blockedWrite("write", { path: "x" }, { workflow: { run: "wf1", node: "r" } })]).toEqual([undefined, undefined, undefined]);
+    // (Stage 5.6j, D293) a subagent whose spawn named writes: the same guard, its own words; a node's meta wins
+    const sub = { parent: { sessionId: "3", kind: "subagent", name: "docs" }, writes: { globs: ["notes/**", "README.md"], root: "/w/proj/" } };
+    for (const [name, args] of [["write", { path: "notes/a.md" }], ["edit", { path: "/w/proj/README.md" }], ["edit", { file_path: "notes/x/y.md" }], ["bash", { command: "touch elsewhere" }]] as const) expect([name, args, blockedWrite(name, args, sub)]).toEqual([name, args, undefined]);
+    for (const path of ["src/a.ts", "/w/proj2/notes/a.md", "notes/../src/a.ts", "/etc/passwd", ""]) expect(blockedWrite("write", { path }, sub)).toBe(`You are subagent docs: you change only your writes (notes/**, README.md), from your folder. ${path || "That path"} is not one of them; leave it as it is and say in your answer what else should change.`);
+    expect(blockedWrite("write", { path: "x" }, { ...sub, workflow: meta.workflow })).toStartWith("This is node out of workflow wf2:");
+    expect(blockedWrite("write", { path: "x" }, { writes: { globs: "nope" } })).toBeUndefined();
   });
 
   test("(5.2j) the workflow guide: compact, the brief's five parts, the definition, the operations", () => {

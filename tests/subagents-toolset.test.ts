@@ -85,11 +85,11 @@ describe("the tool's schema and text", () => {
     const base: any = { meta: {}, projectOf: () => "", log: () => {}, levels: LEVELS, clampThinking: (_r: unknown, l: string) => l, send: async () => undefined, stop: async () => {}, harness: () => undefined, enabled: () => true };
     const p = createSubagents(base).tool.parameters;
     expect(p.properties.toolset.anyOf.map((x: any) => x.const)).toEqual(["all", "read-only"]);
-    expect(p.properties.toolset.description).toBe("spawn only: read-only lets it read and run read-only commands (ls, grep, git log, ...) but not write, edit or run other commands. Default all.");
+    expect(p.properties.toolset.description).toBe("spawn only: read-only: it reads and runs read-only commands (ls, grep, git log, ...) only. Default all."); // (Stage 5.6j: shorter, -39)
     expect([p.properties.followUp.type, p.properties.followUp.description]).toEqual(["boolean", "message only: deliver after its current work instead of at its next pause."]);
     expect(p.required ?? []).not.toContain("toolset");
     expect(p.required ?? []).not.toContain("followUp");
-    expect(SUBAGENT_GUIDE).toContain("spawn (name, message; thinking, model, toolset optional)");
+    expect(SUBAGENT_GUIDE).toContain("spawn (name, message; the rest optional)"); // (Stage 5.6j: the schema says which are optional)
     expect(SUBAGENT_GUIDE).toContain("followUp: after its current work instead");
     expect(SUBAGENT_GUIDE).toContain("toolset read-only for work that must change nothing");
     const teams: any = createTeams({ ...base, removeTools: () => [] });

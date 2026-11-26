@@ -74,7 +74,7 @@ const SECTION = (list: string) => `linked_models=The user also allows these mode
 describe("subagent spawn {model}", () => {
   test("the tool's text names the choice; no list: refused, nothing made, no section; a listed model: the child runs on it, the parent's state says so", async () => {
     expect(SUBAGENT_GUIDE).toContain("runs on your model unless the user allows others (your instructions list them, passed as model)");
-    expect(SUBAGENT_GUIDE).toContain("spawn (name, message; thinking, model, toolset optional)"); // (toolset: Stage 3.4v)
+    expect(SUBAGENT_GUIDE).toContain("spawn (name, message; the rest optional)"); // (toolset: Stage 3.4v; Stage 5.6j: the schema names the optional ones, model among them)
     expect(SUBAGENT_GUIDE).not.toContain("never ask for another model");
     const parent = await newSession(c);
     // no list (the default): the parent's model only, and the instructions stay as they were

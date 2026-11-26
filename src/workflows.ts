@@ -1040,22 +1040,28 @@ export function workflowsView(doc: WorkflowsState | undefined, defs: WorkflowDef
 }
 
 /**
- * The workflow_writes guard (Stage 5.2i, D276; src/agent.ts toolGuards order 43): a node's write and edit calls stay
- * inside its writes (paths from its session folder, meta.workflow.root). Soft: a bash command is not checked.
+ * The writes guard (Stage 5.2i, D276; src/agent.ts toolGuards "writes", order 43): a workflow node's write and edit
+ * calls stay inside its writes (paths from its session folder, meta.workflow.root); (Stage 5.6j, D293) so do a
+ * subagent's that its spawn gave writes (meta.writes {globs, root}). Soft: a bash command is not checked.
  * The block text, or undefined.
  */
-export function blockedWorkflowWrite(name: string, args: any, meta: any): string | undefined {
-  const wf = meta?.workflow;
-  if (!wf || !Array.isArray(wf.writes) || (name !== "write" && name !== "edit")) return undefined;
+export function blockedWrite(name: string, args: any, meta: any): string | undefined {
+  const wf = meta?.workflow, own = wf ? undefined : meta?.writes;
+  const writes = wf ? wf.writes : own?.globs;
+  if (!Array.isArray(writes) || (name !== "write" && name !== "edit")) return undefined;
   const raw = typeof args?.path === "string" ? args.path : typeof args?.file_path === "string" ? args.file_path : "";
-  const root = typeof wf.root === "string" ? wf.root.replace(/\/+$/, "") : "";
+  const top = wf ? wf.root : own.root;
+  const root = typeof top === "string" ? top.replace(/\/+$/, "") : "";
   let rel = raw.trim();
   if (rel.startsWith("/")) rel = root && (rel === root || rel.startsWith(`${root}/`)) ? rel.slice(root.length + 1) : "";
   const segs = rel.split("/").filter((x) => x !== "" && x !== ".");
   const norm = segs.length && !segs.includes("..") ? segs.join("/") : undefined;
-  const ok = norm !== undefined && wf.writes.some((g: unknown) => typeof g === "string" && globCovers(g, norm));
+  const ok = norm !== undefined && writes.some((g: unknown) => typeof g === "string" && globCovers(g, norm));
   if (ok) return undefined;
-  return `This is node ${wf.node} of workflow ${wf.run}: it changes only its writes (${wf.writes.join(", ")}), from its folder. ${String(raw).slice(0, 200) || "That path"} is not one of them; leave it as it is and say in your answer what else should change.`;
+  const what = `${String(raw).slice(0, 200) || "That path"} is not one of them; leave it as it is and say in your answer what else should change.`;
+  if (wf) return `This is node ${wf.node} of workflow ${wf.run}: it changes only its writes (${writes.join(", ")}), from its folder. ${what}`;
+  const name0 = typeof meta?.parent?.name === "string" ? ` ${meta.parent.name}` : "";
+  return `You are subagent${name0}: you change only your writes (${writes.join(", ")}), from your folder. ${what}`;
 }
 
 /** What a workflow action's card shows (Stage 5.2k; the tool card's item.workflow, public/app.d/workflows.js): its op, run, refusal code. */

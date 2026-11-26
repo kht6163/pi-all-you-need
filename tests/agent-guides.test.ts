@@ -57,6 +57,10 @@ describe("agent guides (D148)", () => {
     expect(tool.description).toBe(SUBAGENT_GUIDE);
     expect(tool.parameters.properties.message.description).toBe("spawn / message: the full brief (it does not see this conversation).");
     expect(tool.parameters.properties.thinking.description).toBe("spawn only: its thinking level (default yours)."); // (Stage 5.2g: a level its model lacks is the spawn answer's note)
+    // (Stage 5.6j, D293) a spawn's writes: parallel children each get their own (the guard and its refusals say the rest)
+    expect(SUBAGENT_GUIDE).toContain("Parallel ones share your folder: give each its own writes, or read-only work.");
+    expect([tool.parameters.properties.writes.type, tool.parameters.properties.writes.items.type, tool.parameters.properties.writes.description]).toEqual(["array", "string", "spawn only: files it may write or edit (globs from your folder)."]);
+    expect(tool.parameters.required ?? []).not.toContain("writes");
   });
 
   // (Stage 5.3i, D281) the parameters are in every request (their bytes never change with the owner's lists): how to use

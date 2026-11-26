@@ -317,7 +317,7 @@ describe("Stage 5.2i: plan mode, the writes guard, the subagent actions and the 
     expect(wfReports(st)[1]).toContain("- out: tool finished: <harness>\n".replace("\n", " ").slice(0, 30));
     expect(wfReports(st)[1]).toContain("This is node out of workflow wf2: it changes only its writes (notes/**), from its folder. elsewhere.txt is not one of them");
     expect([existsSync(join(folder(), "elsewhere.txt")), readFileSync(join(folder(), "notes/in.md"), "utf8")]).toEqual([false, "yes"]);
-    await waitLog(srv, ": workflow writes");
+    await waitLog(srv, ": writes"); // (Stage 5.6j: the guard's reason, one for nodes and subagents)
   }, 60_000);
 
   test("message and stop refuse a node (the workflow action is its way); list names its run; the section leaves nodes out", async () => {

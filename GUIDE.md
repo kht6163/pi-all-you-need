@@ -1486,8 +1486,11 @@ you (over it they wait until you write or press Continue); the notice that your 
 input) does not. Which models
 subagents and members may use is a list you keep in settings > Models. A subagent or member thinks at its session's
 level unless the agent names another, higher or lower: a level its model lacks becomes the nearest lower one it has,
-else its lowest. In plan mode the agent may still start subagents to explore, but each one is read-only (whatever
-toolset it asks for, and for good), and it can give work only to read-only subagents; the `team` tool stays blocked.
+else its lowest. A spawn may name `writes` (paths or globs from its folder, up to 16): the subagent's write and edit
+calls elsewhere are refused, as a workflow node's (its bash commands are not checked); not with a read-only one, and the
+list names them. In plan mode the agent may still start subagents to explore, but each one is read-only (whatever
+toolset it asks for, and for good; writes are dropped), and it can give work only to read-only subagents; the `team`
+tool stays blocked.
 The tool's `list` tells the agent what each subagent at work does, when its transcript last got something, whether the
 stall watch below marks it ("stalled: no progress since 14:05 UTC") and what waits in its queue; a message to one at work is answered "Queued for …",
 since it takes the message only at its next pause. `list` also says how far each one's run has come: "turn 4 (12
