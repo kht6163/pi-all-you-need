@@ -942,6 +942,35 @@ describe("the watch in an agent (stub model, fake gh, harness clock)", () => {
   const items = async (c: any) => { const v = await viewState(c, ctx); const s = A.summarize(v.value); v.dispose?.(); return s; };
   const watch = (c: any) => agent.prWatch!.get(String(c.id));
   const looks = (repo: string, n: number) => fake.calls.filter((a) => a[0] === "pr" && a[1] === "view" && a[4] === repo && a[2] === String(n)).length;
+  /**
+   * (Stage 5.4g) The agent closed and opened again (a restart); waits until each watch's first look after it is done (its
+   * next look began: one task's looks follow each other; `from`: its looks before the restart), at most `ms`. A timeout
+   * says what the session's watch tasks were then (the stall Stage 5.4g measured: no look at all, the task asleep past
+   * its time, not slow looks).
+   */
+  const restart = async () => {
+    await agent.harness.close(ctx);
+    await agent.codemode.close().catch(() => {});
+    agent = await open();
+    agent.harness.resume();
+    const resumedAt = Date.now() + offset;
+    attach();
+    return resumedAt;
+  };
+  const lookedAfter = async (resumedAt: number, cid: string, prs: [repo: string, n: number, from: number][], ms = 10_000) => {
+    const t0 = performance.now();
+    try { await until(() => prs.every(([r, n, from]) => looks(r, n) >= from + 2), ms, "the first look after the restart"); }
+    catch (e) {
+      const ins: any = await agent.harness.inspect(ctx).catch(() => ({ tasks: [] }));
+      const tasks = (await agent.prWatch!.list(cid).catch(() => [])).map((w) => {
+        const t = ins.tasks.find((x: any) => Number(x.record?.id) === Number(w.taskId)), st = t?.record?.state;
+        return `#${w.number}: task ${w.taskId} ${st?.status}${st?.until ? ` until resume + ${st.until - resumedAt} ms` : ""} (${t?.state?.kind})`;
+      });
+      const conv: any = await A.getSession(agent, cid).catch(() => undefined);
+      const working = conv ? await A.sessionWorking(conv) : undefined;
+      throw new Error(`${(e as Error).message}: ${prs.map(([r, n, from]) => `${r}#${n} ${looks(r, n) - from} look(s)`).join(", ")} in ${Math.round(performance.now() - t0)} ms (now: resume + ${Date.now() + offset - resumedAt} ms); ${tasks.join("; ")}; the session ${conv ? (working ? "working" : "idle") : "not found"}`);
+    }
+  };
   const start = (c: any, pr?: string, by: "user" | "agent" = "user") => agent.prWatch!.start(String(c.id), { pr, by }, commit(c));
   const code = (p: Promise<unknown>) => p.then(() => "ok", (e) => (e instanceof PrWatchRefused ? `${e.status} ${e.code}${e.params ? ` ${JSON.stringify(e.params)}` : ""}` : String(e)));
 
@@ -1317,14 +1346,9 @@ describe("the watch in an agent (stub model, fake gh, harness clock)", () => {
     fake.prs.set(`${repo}#6`, prJson(repo, 6, failing("1234567abcdef")));
     await until(async () => (await watch(c))?.sent === 1, 10_000, "told");
     await c.waitForIdle(ctx);
-    await agent.harness.close(ctx);
-    await agent.codemode.close().catch(() => {});
-    agent = await open();
-    agent.harness.resume();
-    attach();
+    const n = looks(repo, 6), resumedAt = await restart();
     const c2: any = await A.getSession(agent, String(c.id));
-    const n = looks(repo, 6);
-    await until(() => looks(repo, 6) >= n + 3, 10_000, "looks after the restart");
+    await lookedAfter(resumedAt, String(c.id), [[repo, 6, n]]);
     expect([(await agent.prWatch!.get(String(c.id)))?.sent, (await items(c2)).items.filter((i: any) => i.type === "pr-event").length]).toEqual([1, 1]);
     const t2 = async (args: unknown) => {
       await A.sendMessage(c2, `STUB_TOOL:watch_pr ${JSON.stringify(args)}`, undefined, undefined, "steer", undefined, undefined, agent.chooseNext);
@@ -1447,14 +1471,9 @@ describe("the watch in an agent (stub model, fake gh, harness clock)", () => {
     await until(async () => (await sentOf(1)) === 1 && (await sentOf(2)) === 1, 15_000, "both told");
     await c.waitForIdle(ctx);
     const live0 = agent.prWatch!.liveCount();
-    await agent.harness.close(ctx);
-    await agent.codemode.close().catch(() => {});
-    agent = await open();
-    agent.harness.resume();
-    attach();
+    const n1 = looks(repo, 1), n2 = looks(repo, 2), resumedAt = await restart();
     const c2: any = await A.getSession(agent, String(c.id));
-    const n1 = looks(repo, 1), n2 = looks(repo, 2);
-    await until(() => looks(repo, 1) >= n1 + 3 && looks(repo, 2) >= n2 + 3, 15_000, "both look after the restart");
+    await lookedAfter(resumedAt, String(c.id), [[repo, 1, n1], [repo, 2, n2]]);
     await c2.waitForIdle(ctx);
     const ws = await agent.prWatch!.list(String(c.id));
     expect(ws.map((w) => [w.number, w.taskId, w.status, w.sent])).toEqual([[1, a.watch.taskId, "watching", 1], [2, b.watch.taskId, "watching", 1]]);

@@ -316,8 +316,13 @@ describe.skipIf(!hasGit)("PR watch over HTTP (fake gh)", () => {
       expect(r.status).toBe(201);
       expect(r.j.prWatches[0]).toMatchObject({ key: `${H}/o/n#7`, repo: "o/n", number: 7, url: `https://${H}/o/n/pull/7`, host: H, status: "watching" });
       await until(async () => (await ec.get(`/api/sessions/${id}/state`)).j.prWatches?.[0]?.checks === "passed", 10_000, "a look");
-      const mine = records().slice(from);
-      expect(mine[0]!.call.slice(5)).toEqual(["config", "get", "-h", H, "user"]); // the gate first
+      // (Stage 5.4g) this server's calls (gh runs in its own data/run/gh): the shared server writes the same gh.log, and a
+      // look of its watches stopped just before can land after `from`; and the gate by its index, not as the very first
+      // record: no call reaches the host before it
+      const esRun = join(tmp, "home-ghe", "data", "run", "gh");
+      const mine = records().slice(from).filter((x) => x.call[0] === esRun);
+      const gate = mine.findIndex((x) => x.call.slice(5).join(" ") === `config get -h ${H} user`);
+      expect([gate >= 0, mine.slice(0, gate).map((x) => x.call.slice(5).join(" "))]).toEqual([true, []]); // the gate first
       expect(mine.filter((x) => x.call[5] === "config").length).toBe(1); // (then cached)
       for (const { call, tokens } of mine) {
         const argv = call.slice(5);
@@ -346,7 +351,8 @@ describe.skipIf(!hasGit)("PR watch over HTTP (fake gh)", () => {
       const id3 = await mk2();
       const before = records().length;
       expect((await ec.post(`/api/sessions/${id3}/watch`, { pr: "7" })).status).toBe(201);
-      const gh = records().slice(before);
+      // (Stage 5.4g: this server's calls but the stopped Enterprise watch's, whose last look may land after `before`)
+      const gh = records().slice(before).filter((x) => x.call[0] === esRun && !x.call.slice(5).join(" ").includes(H));
       expect(gh.length).toBeGreaterThan(0);
       for (const { call, tokens } of gh) expect([call.slice(5), tokens]).toEqual([call.slice(5), ["tok", "tok", ""]]);
       await fetch(`${es.base}/api/sessions/${id3}/watch`, { method: "DELETE", headers: { origin: es.base, "content-type": "application/json" } });
