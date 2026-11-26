@@ -3340,7 +3340,7 @@ function syncComposer() {
   // Stop holds every queued message for the person to send (Stage 5.0d, app.d/held.js): say so while there are some.
   const stopLabel = t(queuedCount ? "stop.withQueue" : "stop");
   if ($("stop").title !== stopLabel) { $("stop").title = stopLabel; $("stop").setAttribute("aria-label", stopLabel); }
-  $("queue-bar").hidden = !busy && queuedCount === 0;
+  $("queue-row").hidden = !busy && queuedCount === 0; // (Stage 5.6g: the bar shows while a row of it does, app.css)
   $("queue-count").textContent = queuedCount ? t("queue.count", { count: queuedCount }) : "";
   $("withdraw-all").hidden = queuedCount === 0;
   $("paste-hint").hidden = !hasPastes(text.value, pastesOf(current)); // Stage 2.5n

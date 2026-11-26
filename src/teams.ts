@@ -249,6 +249,12 @@ export type TeamDeps = {
 
 /** How long a team reporter over the relay count sleeps before it looks again (a person's word or Continue resets it). */
 export const RELAY_WAIT_MS = 30_000;
+/**
+ * (Stage 5.6g, D263 supplement) The team reporter's phase that waits for the relay count (D150), not a person's Stop's
+ * hold (src/queue-hold.ts). Its durable name stays "held": a reporter stored in that phase goes on from it after a
+ * restart or an update, and a new name would need the task's version 2 and a migration for no change anyone sees.
+ */
+export const RELAY_HELD = "held" as const;
 /** How often a team reporter looks for the message it follows, until the call that sends it has ended. */
 const FIND_MS = 300;
 /**
@@ -281,8 +287,8 @@ export function createTeams(deps: TeamDeps) {
   // messages one run took report once (the same answer). Request id "team:answer:<member>:<key>" (team: the unattended
   // MCP gate's "team" origin), so a restart never tells it twice.
   type ReporterInput = { name: string; memberId: string; requestId: string };
-  // ("held" is the relay count's wait; "follow", Stage 5.3d, a message a person's Stop held)
-  type ReporterState = { phase: "wait" } | { phase: "tell"; report: TeamReport } | { phase: "held"; report: TeamReport } | { phase: "send"; report: TeamReport } | { phase: "follow"; key: string; request: string };
+  // (RELAY_HELD is the relay count's wait; "follow", Stage 5.3d, a message a person's Stop held)
+  type ReporterState = { phase: "wait" } | { phase: "tell"; report: TeamReport } | { phase: typeof RELAY_HELD; report: TeamReport } | { phase: "send"; report: TeamReport } | { phase: "follow"; key: string; request: string };
   /** The submission the tool call sends under `requestId` into `memberId`: its id, or undefined once that call ended without one. */
   const findSent = async (memberId: string, requestId: string, signal: AbortSignal | undefined, context: any): Promise<number | undefined> => {
     const call = Number(/^team:(\d+)$/.exec(requestId)?.[1]);
@@ -358,7 +364,7 @@ export function createTeams(deps: TeamDeps) {
           if (!rec || rec.deletedAt || rec.sessionId !== memberId) return terminal;
           if ((rec.reported ?? []).includes(report.key)) return after(report); // (two messages one run took: told once)
           if (!report.free) {
-            if ((state.relay?.sent ?? 0) >= MAX_RELAYED) return { status: "running", checkpoint: { phase: "held", report } };
+            if ((state.relay?.sent ?? 0) >= MAX_RELAYED) return { status: "running", checkpoint: { phase: RELAY_HELD, report } };
             state.relay = { sent: (state.relay?.sent ?? 0) + 1, at: Date.now() };
           }
           rec.reported = [...(rec.reported ?? []), report.key].slice(-50);
@@ -368,8 +374,8 @@ export function createTeams(deps: TeamDeps) {
       },
       // over the relay count: it waits until a person writes or Continue (the count goes down), looking again every
       // RELAY_WAIT_MS at most, then tells
-      held: async (task, runtime, context) => {
-        const report = (task.state.checkpoint as Extract<ReporterState, { phase: "held" }>).report;
+      [RELAY_HELD]: async (task, runtime, context) => {
+        const report = (task.state.checkpoint as Extract<ReporterState, { phase: typeof RELAY_HELD }>).report;
         const signal = signalOf(runtime, context);
         const watch: any = await runtime.watchDoc(TeamDoc, runtime.conversationId, context).catch(() => undefined);
         try {

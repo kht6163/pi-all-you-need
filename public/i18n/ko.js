@@ -1183,7 +1183,7 @@
     "note.goal_output": "출력 보기", // SHORT
 
     // ---- held
-    // what a Stop held (Stage 5.0d, D263; app.d/held.js): the bar above the queue bar, its list, the route's errors
+    // what a Stop held (Stage 5.0d, D263; app.d/held.js): the queue bar's held group (5.6g), its list, the route's errors
     "held.region": "보류된 메시지",
     "held.count": "{count, plural, other {메시지 #개 보류됨}}",
     "held.view": "보기", // SHORT
@@ -1194,7 +1194,6 @@
     "held.sendTitle": "이 메시지를 지금, 원래 방식대로 보내요",
     "held.edit": "수정", // SHORT
     "held.editTitle": "이 메시지를 입력창으로 되돌려요",
-    "held.drop": "이 메시지 철회",
     "held.mode.steer": "끼어들기", // SHORT
     "held.mode.followUp": "대기열", // SHORT
     "held.from.person": "나",
@@ -1209,8 +1208,8 @@
     "held.failed": "하지 못했어요: {error}",
     "held.err.gone": "그 메시지는 더 이상 보류되어 있지 않아요",
     "held.err.notEditable": "내가 쓴 메시지만 수정할 수 있어요",
-    "held.err.masked": "메시지에 가려진([REDACTED]) 부분이 있어요. 철회하고 다시 입력해 주세요",
-    "held.err.full": "대기열이 {max}개를 넘게 돼요. 기다리거나 몇 개를 철회해 주세요",
+    "held.err.masked": "메시지에 가려진([REDACTED]) 부분이 있어요. 보내기를 취소하고 다시 입력해 주세요",
+    "held.err.full": "대기열이 {max}개를 넘게 돼요. 기다리거나 몇 개를 취소해 주세요",
     "held.err.bad": "보류된 메시지에 할 수 없는 동작이에요",
 
     // ---- home-menu

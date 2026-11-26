@@ -1363,17 +1363,18 @@ text). Queued text is shown up to 4000 characters; at most 10 messages can wait 
 stays in the composer). **Esc twice within 1 s** stops the run: not during IME composition, not on key auto-repeat,
 not while idle; the Esc that closes the drawer or clears the search box does not count; the first press shows a hint.
 **Stop and Esc Esc hold the queued messages** instead of dropping them (also a Stop by PiP's `session_stop` and a
-spend limit's stop; the hint and the Stop tooltip say so while some are queued): a bar above the queue bar says how
-many wait, with **View** (each one's start, who it is from: you, a team member, a schedule, a webhook, subagent
+spend limit's stop; the hint and the Stop tooltip say so while some are queued): the queue bar's held group, above
+the Steer / Queue toggle, says how many wait, with **View** (each one's start, who it is from: you, a team member, a schedule, a webhook, subagent
 reports, PiP, a background task, PR watch or the parent agent, and its mode) and **Send all**; in the list each one has
-**Send**, **Edit** (your own messages only: back into the message box, its files too) and **×** (withdraw it). Sending
+**Send**, **Edit** (your own messages only: back into the message box, its files too) and **×** (cancel sending it,
+as for a queued one). Sending
 goes in their order, each as it was queued (its mode; a webhook's or a team's message keeps its author, so MCP servers
 that do not run unattended still do not run for it), and only when the queue has room for them. Held messages stay
 across a restart; nothing else sends them. A message that comes meanwhile (yours, a report, a schedule) goes as usual
 and the held ones go after it when sent. The goal loop ends with the Stop and is not brought back by Send. PiP's own
 conversation, an Interrupt's stop and an agent stopping or deleting its subagent still withdraw the queue. A subagent
 whose parent's message is held tells the parent at once; once you send it, its answer comes back as any other (if you
-withdraw it, the parent hears that). The same goes for a team member holding its lead's message and a session holding
+cancel it, the parent hears that). The same goes for a team member holding its lead's message and a session holding
 PiP's: the lead (or PiP) is told it waits, not to send it again, and gets the answer once you send it.
 
 ### Adding or translating a language

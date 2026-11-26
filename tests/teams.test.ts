@@ -32,7 +32,7 @@ import { bwrapAvailable } from "../src/sandbox.ts";
 import { join } from "node:path";
 import { clipItems, MAX_TOOL_OUTPUT, searchText } from "../src/agent.ts";
 import { transcriptMarkdown } from "../src/export.ts";
-import { createTeams, LEAD, MAX_RELAYED, MAX_TEAM_ANSWER, MAX_TEAM_MESSAGE, memberFolder, memberInstructions, memberStatus, teamAnswerText, TeamDoc, teamMessageBody, teamMessageText } from "../src/teams.ts";
+import { createTeams, LEAD, MAX_RELAYED, MAX_TEAM_ANSWER, MAX_TEAM_MESSAGE, memberFolder, memberInstructions, memberStatus, RELAY_HELD, teamAnswerText, TeamDoc, teamMessageBody, teamMessageText } from "../src/teams.ts";
 import { MODEL_FAILED } from "../src/subagents.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { gate } from "./helpers/gate.ts";
@@ -121,6 +121,15 @@ async function section(id: string, key: string): Promise<string> {
 }
 
 describe("the pure parts", () => {
+  // (Stage 5.6g, D263 supplement) the reporter's relay-count wait is RELAY_HELD in the code; its durable name stays
+  // "held" (a reporter stored in that phase goes on from it after a restart): its name, version and phases are pinned
+  test("the team reporter keeps its task's name, version, first checkpoint and phases (RELAY_HELD is \"held\")", () => {
+    expect(RELAY_HELD).toBe("held");
+    const d: any = (createTeams({ meta: {}, projectOf: () => "", log: () => {}, levels: ["off"], clampThinking: (_r: unknown, l: string) => l, send: async () => undefined, stop: async () => {}, harness: () => undefined, enabled: () => true, removeTools: () => [] } as any).TeamReporter as any).definition;
+    expect([d.name, d.version, d.initial()]).toEqual(["piayn.team-reporter", 1, { phase: "wait" }]);
+    expect(Object.keys(d.phases)).toEqual(["wait", "follow", "tell", "held", "send"]);
+  });
+
   test("statuses, the message text and its fence, the member's instructions, the tool's own checks", async () => {
     const rec = { sessionId: "5", startedAt: 1 };
     expect([memberStatus(rec, { deleted: true, busy: true }), memberStatus(rec, { deleted: false, busy: true }), memberStatus({ ...rec, deletedAt: 2 }, { deleted: false, busy: false }), memberStatus(rec, { deleted: false, busy: false })]).toEqual(["deleted", "working", "deleted", "idle"]);

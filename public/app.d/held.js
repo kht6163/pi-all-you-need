@@ -1,17 +1,18 @@
 "use strict";
 // ---- what a Stop held (Stage 5.0d, D263; src/queue-hold.ts, src/features/held.ts, lib.d/held.js) -------------------
-// A person's Stop holds the queued messages instead of dropping them (state.held). A bar above the queue bar says how
-// many wait, with View (the list, each message's start, who it is from and its mode) and Send all; in the list each one
-// has Send, Edit (a person's own words: back into the composer, putInComposer) and × (drop it). Sending goes in their
-// order, each as it was queued (its mode and its author). Server and model text go in as text only.
+// A person's Stop holds the queued messages instead of dropping them (state.held). The queue bar's held group (Stage
+// 5.6g, D263 supplement: its first row, above the steer / queue toggle's) says how many wait, with View (the list, each
+// message's start, who it is from and its mode) and Send all; in the list each one has Send, Edit (a person's own words:
+// back into the composer, putInComposer) and × (cancel sending it: the queued message's word, queue.withdraw). Sending
+// goes in their order, each as it was queued (its mode and its author). Server and model text go in as text only.
 const { heldItems } = window.PiaynLib;
 let heldNow = [], heldOpen = false, heldBusy = false;
-/** The bar (made once, before #queue-bar in the composer's column). */
-function heldBar() {
-  let bar = $("held-bar");
+/** The group (made once, the first child of #queue-bar: the bar shows while one of its rows does, app.css). */
+function heldGroup() {
+  let bar = $("held-group");
   if (bar) return bar;
-  bar = el("div", "held-bar");
-  bar.id = "held-bar";
+  bar = el("div", "held-group");
+  bar.id = "held-group";
   bar.hidden = true;
   bar.setAttribute("role", "region");
   const head = el("div", "held-head");
@@ -31,7 +32,7 @@ function heldBar() {
   list.id = "held-list";
   list.hidden = true;
   bar.append(head, list);
-  $("queue-bar").before(bar);
+  $("queue-bar").prepend(bar);
   return bar;
 }
 /** The open session's state: its held messages kept and drawn. */
@@ -44,9 +45,9 @@ App.on("state", heldState, 161);
 App.on("sessionOpen", () => { heldNow = []; heldOpen = false; heldPaint(); }, 141);
 App.on("sessionClose", () => { heldNow = []; heldOpen = false; heldPaint(); }, 171);
 App.on("relocalize", () => heldPaint(), 301);
-/** Draws the bar and, while open, its list (a focused button keeps its focus across a redraw). */
+/** Draws the group and, while open, its list (a focused button keeps its focus across a redraw). */
 function heldPaint() {
-  const bar = heldBar();
+  const bar = heldGroup();
   bar.hidden = !current || !heldNow.length;
   bar.setAttribute("aria-label", t("held.region"));
   $("held-count").textContent = t("held.count", { count: heldNow.length });
@@ -82,7 +83,7 @@ function heldRow(h) {
   };
   acts.append(mk("send", t("held.send"), t("held.sendTitle")));
   if (h.editable) acts.append(mk("edit", t("held.edit"), t("held.editTitle")));
-  acts.append(mk("drop", "×", t("held.drop")));
+  acts.append(mk("drop", "×", t("queue.withdraw"))); // (Stage 5.6g: the same word as a queued message's ×)
   li.append(meta, text, acts);
   return li;
 }

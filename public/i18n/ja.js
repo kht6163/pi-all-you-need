@@ -1160,7 +1160,7 @@
     "note.goal_output": "出力を表示", // SHORT
 
     // ---- held
-    // what a Stop held (Stage 5.0d, D263; app.d/held.js): the bar above the queue bar, its list, the route's errors
+    // what a Stop held (Stage 5.0d, D263; app.d/held.js): the queue bar's held group (5.6g), its list, the route's errors
     "held.region": "保留中のメッセージ",
     "held.count": "{count, plural, other {#件のメッセージを保留中}}",
     "held.view": "表示", // SHORT
@@ -1171,7 +1171,6 @@
     "held.sendTitle": "このメッセージを今、元の方法で送ります",
     "held.edit": "編集", // SHORT
     "held.editTitle": "このメッセージを入力欄に戻します",
-    "held.drop": "このメッセージを取り消す",
     "held.mode.steer": "割り込み待ち", // SHORT
     "held.mode.followUp": "キュー", // SHORT
     "held.from.person": "自分",

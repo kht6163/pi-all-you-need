@@ -576,7 +576,7 @@
     "send.err.text_required": "There is nothing to send",
     "send.err.bad_json_body": "The server could not read the request",
     "send.err.input_unscannable": "The message is too large to check for secrets; send it in parts",
-    "send.err.queue_full": "The queue is full (max {max}); wait or withdraw some",
+    "send.err.queue_full": "The queue is full (max {max}); wait or cancel some",
 
     // ---- context-panel
     // the top-bar meter's context detail (Stage 3.9i)
@@ -1161,7 +1161,7 @@
     "note.goal_output": "Show the output", // SHORT
 
     // ---- held
-    // what a Stop held (Stage 5.0d, D263; app.d/held.js): the bar above the queue bar, its list, the route's errors
+    // what a Stop held (Stage 5.0d, D263; app.d/held.js): the queue bar's held group (5.6g), its list, the route's errors
     "held.region": "Held messages",
     "held.count": "{count, plural, one {# message held} other {# messages held}}",
     "held.view": "View", // SHORT
@@ -1172,7 +1172,6 @@
     "held.sendTitle": "Send this message now, as it was queued",
     "held.edit": "Edit", // SHORT
     "held.editTitle": "Put this message back into the message box",
-    "held.drop": "Withdraw this message",
     "held.mode.steer": "steer", // SHORT
     "held.mode.followUp": "queue", // SHORT
     "held.from.person": "You",
@@ -1187,8 +1186,8 @@
     "held.failed": "Could not do that: {error}",
     "held.err.gone": "That message is no longer held",
     "held.err.notEditable": "Only your own messages can be edited",
-    "held.err.masked": "The message holds hidden ([REDACTED]) parts; withdraw it and type it again",
-    "held.err.full": "The queue would pass {max} messages; wait or withdraw some",
+    "held.err.masked": "The message holds hidden ([REDACTED]) parts; cancel it and type it again",
+    "held.err.full": "The queue would pass {max} messages; wait or cancel some",
     "held.err.bad": "That is not something held messages can do",
 
     // ---- home-menu

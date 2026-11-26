@@ -1161,7 +1161,7 @@
     "note.goal_output": "查看输出", // SHORT
 
     // ---- held
-    // what a Stop held (Stage 5.0d, D263; app.d/held.js): the bar above the queue bar, its list, the route's errors
+    // what a Stop held (Stage 5.0d, D263; app.d/held.js): the queue bar's held group (5.6g), its list, the route's errors
     "held.region": "已保留的消息",
     "held.count": "{count, plural, other {已保留 # 条消息}}",
     "held.view": "查看", // SHORT
@@ -1172,7 +1172,6 @@
     "held.sendTitle": "现在按原来的方式发送这条消息",
     "held.edit": "编辑", // SHORT
     "held.editTitle": "把这条消息放回输入框",
-    "held.drop": "撤回这条消息",
     "held.mode.steer": "插话", // SHORT
     "held.mode.followUp": "排队", // SHORT
     "held.from.person": "我",

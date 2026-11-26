@@ -222,16 +222,19 @@
     <div class="composer-wrap">
       <!-- shown while the reader has scrolled up from the end of the log (stick false): back to the newest message -->
       <button id="jump-latest" class="jump-latest" type="button" data-i18n-aria-label="log.jumpLatest" data-i18n-title="log.jumpLatest" hidden><svg class="i"><use href="#i-arrow-down"/></svg><span data-i18n="log.jumpLatestShort"></span></button>
-      <!-- shown while the agent works or something is queued; outside the form, which is a flex row below 900px -->
-      <div id="queue-bar" class="queue-bar" hidden>
-        <div class="seg" role="group" data-i18n-aria-label="queue.groupLabel">
-          <button type="button" class="seg-btn" data-mode="steer" aria-pressed="true" data-i18n-title="queue.steerTitle" data-i18n="queue.steer"></button>
-          <button type="button" class="seg-btn" data-mode="followUp" aria-pressed="false" data-i18n-title="queue.followUpTitle" data-i18n="queue.followUp"></button>
-          <!-- one use (Stage 3.8b): stops the run as Stop does, then sends; only while the agent works (syncComposer) -->
-          <button type="button" class="seg-btn seg-interrupt" data-mode="interrupt" aria-pressed="false" data-i18n-title="queue.interruptTitle" data-i18n="queue.interrupt" hidden></button>
+      <!-- outside the form, which is a flex row below 900px; shown while one of its rows is (app.css): what a Stop held
+           (Stage 5.6g: app.d/held.js puts #held-group first), then #queue-row while the agent works or something is queued -->
+      <div id="queue-bar" class="queue-bar">
+        <div id="queue-row" class="queue-row" hidden>
+          <div class="seg" role="group" data-i18n-aria-label="queue.groupLabel">
+            <button type="button" class="seg-btn" data-mode="steer" aria-pressed="true" data-i18n-title="queue.steerTitle" data-i18n="queue.steer"></button>
+            <button type="button" class="seg-btn" data-mode="followUp" aria-pressed="false" data-i18n-title="queue.followUpTitle" data-i18n="queue.followUp"></button>
+            <!-- one use (Stage 3.8b): stops the run as Stop does, then sends; only while the agent works (syncComposer) -->
+            <button type="button" class="seg-btn seg-interrupt" data-mode="interrupt" aria-pressed="false" data-i18n-title="queue.interruptTitle" data-i18n="queue.interrupt" hidden></button>
+          </div>
+          <span id="queue-count" class="queue-count"></span>
+          <button type="button" id="withdraw-all" class="link-btn" data-i18n="queue.cancelAll" hidden></button>
         </div>
-        <span id="queue-count" class="queue-count"></span>
-        <button type="button" id="withdraw-all" class="link-btn" data-i18n="queue.cancelAll" hidden></button>
       </div>
       <!-- plan mode (Stage 2.5f) is on in this session: what it means, and once the agent has answered, Approve plan
            (plan mode off + the approval message) / Keep planning; Turn off otherwise -->
