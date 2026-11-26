@@ -90,11 +90,23 @@ export async function subagentsField(agent: Pick<Agent, "harness" | "pinnedRef" 
 /** How often the progress of linked sessions at work is loaded again for their parents' open streams (Stage 5.2b). */
 export const PROGRESS_MS = 3000;
 
+const listeners: ((parentId: string) => void)[] = [];
+/**
+ * (Stage 5.6a, D291) Called whenever a parent's subagents changed (spawned, messaged, stopped, reported, a stall told,
+ * a child deleted, a failure dismissed): src/features/priority.ts counts its failedAgents again. As
+ * src/features/workflows.ts onWorkflowsChanged.
+ */
+export function onSubagentsChanged(fn: (parentId: string) => void): void { listeners.push(fn); }
+/** Tells the listeners that `parentId`'s subagents changed (the state push is registerSubagentRoutes' changed). */
+export function noteSubagentsChanged(parentId: string): void {
+  for (const fn of listeners) { try { fn(String(Number(parentId))); } catch {} }
+}
+
 export function registerSubagentRoutes({ log, agent, registerState, refreshState, closeStreamsOf }: SubagentRouteDeps): { changed: (parentId: string) => void } {
   /** Children a load has seen, by id: their parent's id (activity changes push only those parents). */
   const parents = new Map<string, string>();
   const touches = busyTouches(parents);
-  const changed = (parentId: string) => { void refreshState(String(Number(parentId)), "subagents").catch(() => {}); };
+  const changed = (parentId: string) => { void refreshState(String(Number(parentId)), "subagents").catch(() => {}); noteSubagentsChanged(parentId); };
   const metaOf = (id: unknown): Promise<any> => agent.harness.snapshot(SessionMeta, Number(id) as any, context).catch(() => undefined);
 
   registerState("subagents", { order: 89, hub: true, load: (conv) => subagentsField(agent, conv, parents) });

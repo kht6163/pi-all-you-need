@@ -14,7 +14,10 @@
  * tellStalled: the mark, then a team message from it, note "stalled", not counted toward the relay count).
  *
  * Each look also gives agent.activity the sessions stalled now (Stage 5.0j: the rows' and Running now's marks, the
- * Priority view's Needs you), which it drops at once when one stops working.
+ * Priority view's Needs you; Stage 5.6a, D291: the subagents board's and the subagent tool's list's too, which no
+ * longer judge for themselves), which it drops at once when one stops working. The first look runs at once when the
+ * server starts (Stage 5.6a): a stall told before a restart is marked again without waiting a look's time (stallStep
+ * continues its stored spell).
  *
  * Tests: PIAYN_STALL_LOOK_MS (a look every that many ms), PIAYN_SUBAGENT_STALLED_MS (src/stall.ts).
  */
@@ -107,6 +110,7 @@ export function registerStallWatch({ agent, log, stall, lookMs }: StallWatchDeps
   };
   const timer = setInterval(tick, every);
   (timer as any).unref?.();
+  tick(); // (Stage 5.6a) the first look now, not a look's time after the start
   const closed: any = (agent.harness as any).closed; // (the harness's close ends the watch)
   if (closed && typeof closed.then === "function") closed.then(() => clearInterval(timer), () => clearInterval(timer));
   return { look: () => (running ??= look().finally(() => { running = undefined; })), marks: () => marks };

@@ -12,7 +12,7 @@ import { FAILURE_TEXT, lastRunFailure, linkedAtWork, linkParent } from "../src/f
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { client, newSession, waitReply } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
-import { startServer, type Srv } from "./helpers/server.ts";
+import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
 import { appSource, hooks, loadLib, publicSource } from "./helpers/source.ts";
 
 cleanEnv();
@@ -152,4 +152,41 @@ describe("over HTTP", () => {
     expect((await c.post(`/api/sessions/${child}/abort`, {})).status).toBe(200);
     await until(async () => (await row(parent))?.linkedBusy === undefined, "cleared once the subagent stopped", 15_000);
   }, 60_000);
+});
+
+// (Stage 5.6a, D291) failedAgents is the parent's records' judgement (src/subagents.ts childNeedsYou), the board's too
+describe("(5.6a) a parent's failed subagents from its records", () => {
+  test("in its row until dismissed (the board's Dismiss); the failure and the dismissal hold over a restart", async () => {
+    const home = join(tmp, "home-records");
+    const env = { PIAYN_SUBAGENT_GATHER_MS: "60", PIAYN_STUB_TPS: "4000" };
+    let s2 = await startServer({ home, seedProject: true, env });
+    try {
+      let c2 = client(s2.base);
+      const failed = async () => (await c2.get("/api/sessions")).j.sessions.find((r: any) => r.id === parent)?.failedAgents;
+      const until = (want: unknown, what: string) => poll(what, async () => JSON.stringify(await failed()) === JSON.stringify(want), { ms: 15_000 });
+      const parent = await newSession(c2, { projectId: TEST_PROJECT });
+      const spawn = (name: string, message: string) => ["subagent", { action: "spawn", name, message }];
+      expect((await c2.post(`/api/sessions/${parent}/messages`, { text: `STUB_CALLS:${JSON.stringify([spawn("broke", "STUB_FAIL:400 the stub refuses"), spawn("fine", "hello")])}` })).status).toBe(202);
+      await until(["broke"], "the failure in the parent's row");
+      const kid = async (name: string) => (await c2.get("/api/subagents/board")).j.sessions.find((s: any) => s.id === parent).agents.find((a: any) => a.name === name);
+      const broke = await kid("broke");
+      expect([broke.state, broke.needs, (await kid("fine")).needs]).toEqual(["failed", true, undefined]);
+      // a restart: the parent's records say it again (was: gone, kept in memory only)
+      await s2.stop();
+      s2 = await startServer({ home, env });
+      c2 = client(s2.base);
+      await until(["broke"], "the failure after a restart");
+      // dismissed on the board: out of the row at once (was: there until the child's next run)
+      expect((await c2.post("/api/subagents/dismiss", { parent, name: "broke", at: broke.answeredAt })).j).toEqual({ dismissed: true });
+      await until(undefined, "the dismissal in the row");
+      expect((await kid("broke")).needs).toBeUndefined();
+      // another failure; a restart counts it, and not the dismissed one
+      expect((await c2.post(`/api/sessions/${parent}/messages`, { text: `STUB_TOOL:subagent ${JSON.stringify(spawn("broke2", "STUB_FAIL:400 again")[1])}` })).status).toBe(202);
+      await until(["broke2"], "the second failure");
+      await s2.stop();
+      s2 = await startServer({ home, env });
+      c2 = client(s2.base);
+      await until(["broke2"], "the second failure after a restart, the dismissed one not");
+    } finally { await s2.stop(); }
+  }, 90_000);
 });

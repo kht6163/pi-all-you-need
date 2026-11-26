@@ -555,7 +555,8 @@ export async function serve(opts: ServeOptions) {
   const lsp = lspService({ projects, backends, extensions, log, agent: () => agent });
   // Background tasks (Stage 3.9v, D180, src/features/background.ts): the background tool's tasks in the projects' sandboxes
   const background = backgroundService({ projects, backends, extensions, log, dataDir: paths.data, agent: () => agent });
-  // When a subagent at work counts as stalled (Stage 4.9i, D254, src/stall.ts): data/stall.json, Settings > Extensions
+  // When a linked session at work counts as stalled (Stage 4.9i, D254, src/stall.ts): data/stall.json, Settings > Extensions;
+  // the stall watch's time (Stage 5.6a, D291: the board and list show its marks)
   const stall = stallSettings(paths.data);
   // Agent definitions (Stage 3.9l, D174, src/agent-defs.ts): $PIAYN_HOME/agents and each project's .piayn/agents (its backend)
   const agentDefs = createAgentDefs({
@@ -625,7 +626,6 @@ export async function serve(opts: ServeOptions) {
     runGoalCheck,
     scheduleTickMs,
     spillDir: paths.spill,
-    stall, // list's stalled mark for subagents (Stage 4.9i, D254)
     stopRun: (conv, id, only) => stopRun(conv, id, { only }), // a queued message's Interrupt (Stage 3.8c): Stop of that run only
     stub: opts.stub,
     stubProviders: opts.stubProviders,

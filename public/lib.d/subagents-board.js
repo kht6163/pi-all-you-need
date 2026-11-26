@@ -23,7 +23,8 @@
   }
   /**
    * The server's answer, read safely: {sessions: [{id, title, archived, agents: [{name, id, state, asked, askedAt,
-   * answeredAt, error, dismissed, now}], older: {done, stopped, failed}}], now}. Anything malformed is left out.
+   * answeredAt, error, dismissed, needs, now}], older: {done, stopped, failed}}], now}. Anything malformed is left out.
+   * (Stage 5.6a, D291) needs and stalled are the server's judgements (the Priority view's and the stall watch's).
    */
   function boardView(data) {
     const sessions = [];
@@ -35,9 +36,10 @@
         const now = a.state === "working" ? nowOf(a.now) : null;
         agents.push({
           name: a.name, id: String(a.id), sid: String(s.id), state: a.state, asked: str(a.asked), askedAt: num(a.askedAt), answeredAt: num(a.answeredAt),
-          error: a.state === "failed" ? str(a.error) : "", dismissed: a.state === "failed" && a.dismissed === true, ...(now ? { now } : {}),
-          // (Stage 4.9j, D254) its waiting messages; a working one's last activity and stalled mark
-          queued: num(a.queued), ...(a.state === "working" && num(a.lastAt) ? { lastAt: num(a.lastAt) } : {}), stalled: a.state === "working" && a.stalled === true,
+          error: a.state === "failed" ? str(a.error) : "", dismissed: a.state === "failed" && a.dismissed === true, needs: a.state === "failed" && a.needs === true, ...(now ? { now } : {}),
+          // (Stage 4.9j, D254) its waiting messages; a working one's last activity; (Stage 5.6a) since when the stall
+          // watch calls it stalled (0: it does not)
+          queued: num(a.queued), ...(a.state === "working" && num(a.lastAt) ? { lastAt: num(a.lastAt) } : {}), stalled: a.state === "working" ? num(a.stalled) : 0,
           // (Stage 5.0k, D267) the model it runs on now, when the server knows it
           ...(boardModel(a.model) ? { model: boardModel(a.model) } : {}),
           // (Stage 5.2b, D273) a working one's run so far; its `since` is when the run started
@@ -67,8 +69,9 @@
     if (!m) return "";
     return `${full ? `${m.provider}/` : ""}${m.modelId}${m.thinking ? ` · ${m.thinking}` : ""}`;
   }
-  /** Whether a subagent needs you: it failed and nobody dismissed it (piayn has no approvals, D152). */
-  function boardNeeds(a) { return !!a && a.state === "failed" && !a.dismissed; }
+  /** Whether a subagent needs you (piayn has no approvals, D152): the server says so (Stage 5.6a, D291: a failure nobody
+   * dismissed, a workflow node's once its run is over or paused; the Priority view counts the same). */
+  function boardNeeds(a) { return !!a && a.needs === true; }
   /** What it does now in plain words for the search and a line: the call and its argument, or the words it writes. */
   function boardNowText(a) {
     const n = a && a.now;

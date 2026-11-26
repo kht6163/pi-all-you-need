@@ -198,8 +198,6 @@ export type AgentOptions = {
   onMemory?: (projectId: string) => void;
   /** The `subagent` tool and its tasks (Stage 3.2h; the server: on). Absent (tests of a bare agent): neither. */
   subagents?: boolean;
-  /** (Stage 4.9i, D254, src/stall.ts) when a linked session at work counts as stalled (data/stall.json). Absent: 30 min. */
-  stall?: { ms: () => number };
   /**
    * The models linked sessions (subagent spawn, team start) may run on besides their session's own (Stage 3.4r, D111:
    * the owner's list, data/provider.json subagentModels, read on every use) and why one cannot be used now (undefined:
@@ -1034,6 +1032,8 @@ export async function openAgent(opts: AgentOptions) {
     known: (r) => { try { return !!base.getModel(r.provider, r.modelId); } catch { return false; } },
     pinned: () => pinnedRef(), clampThinking: (r, l) => clampThinking(r, l), levels: THINKING_LEVELS,
   };
+  /** Which sessions work and when each last finished (activity.ts); the agent's `activity` below. */
+  const activity = new SessionActivity();
   const subagents = createSubagents({
     meta: SessionMeta, projectOf: (m) => projectOf(m, opts.legacyProject?.()), log: opts.log, levels: THINKING_LEVELS,
     clampThinking: (ref, level) => clampThinking(ref, level), send: sendInto, harness: () => harnessRef,
@@ -1042,7 +1042,7 @@ export async function openAgent(opts: AgentOptions) {
     removeTools: () => [...(opts.teams ? [teams.tool] : []), ...(askTool ? [askTool] : [])], // (a subagent never gets the team tool, Stage 3.3g, nor ask, 4.1d)
     models: linkedModelDeps, // (a spawn's model, Stage 3.4s)
     defs: opts.agentDefs, // (a spawn's agent definition, Stage 3.9l)
-    ...(opts.stall ? { stalledMs: opts.stall.ms } : {}), // (list's stalled mark, Stage 4.9i)
+    stalledOf: (id) => activity.field(String(id)).stalled, // (list's stalled mark: the stall watch's, Stage 5.6a)
     ...(opts.projectBackend ? { files: opts.projectBackend } : {}), // (workflows' handoff files, Stage 5.2g)
     onWorkflows: (id) => opts.onWorkflows?.(id), // (Stage 5.2h)
   });
@@ -1459,7 +1459,7 @@ export async function openAgent(opts: AgentOptions) {
     registry: base, credentials: store,
     /** Which sessions work and when each last finished (activity.ts): list rows' busy / endedAt. The server follows the
      * task graph (activity.follow); until then every row is idle. */
-    activity: new SessionActivity(),
+    activity,
     /** Kill the session's running goal check, if one runs (Stop): its run then ends without a next message. */
     cancelGoalCheck: (id: string): boolean => { const ac = goalChecks.get(String(id)); ac?.abort(); return !!ac; },
     /** The server shuts down (before it stops the sandboxes): a check killed now is cut off, not a result (shutdownCut). */

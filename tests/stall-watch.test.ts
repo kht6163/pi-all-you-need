@@ -13,6 +13,7 @@ import { teamStalledText } from "../src/teams.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { gate } from "./helpers/gate.ts";
 import { client, pollState, stateOf, type Client } from "./helpers/http.ts";
+import { poll } from "./helpers/poll.ts";
 import { startServer, TEST_PROJECT, waitLog, type Srv } from "./helpers/server.ts";
 
 const MIN = 60_000;
@@ -66,13 +67,21 @@ describe("the pure core", () => {
     expect(stallStep(s.seen, [item({ timeoutMs: 3600_000 })], 61 * MIN, SOFT).tell.length).toBe(1);
   });
 
-  test("after a restart (nothing seen yet) a stored mark with the same print goes on: not told twice", () => {
+  test("after a restart (nothing seen yet) a stored told mark goes on, whatever the print: marked at once, not told twice", () => {
     const stored = { since: 5 * MIN, told: true as const, print: "p" };
     const s = stallStep({}, [item({ stored })], 90 * MIN, SOFT);
     expect([s.tell, s.marks, s.seen]).toEqual([[], [{ key: "7", since: 5 * MIN }], { "7": { print: "p", at: 5 * MIN } }]);
-    // another print (it moved on before the restart): a new spell from now
+    // (Stage 5.6a, D291) another print (a restart changes the generation's attempt, no progress): the same spell
     const t = stallStep({}, [item({ stored, print: "x" })], 90 * MIN, SOFT);
-    expect([t.tell, t.marks]).toEqual([[], []]);
+    expect([t.tell, t.marks, t.seen]).toEqual([[], [{ key: "7", since: 5 * MIN }], { "7": { print: "x", at: 5 * MIN } }]);
+    // progress since: its transcript's last activity or a message after the mark starts a new spell
+    expect(stallStep({}, [item({ stored, print: "x", lastAt: 80 * MIN })], 90 * MIN, SOFT).marks).toEqual([]);
+    expect(stallStep({}, [item({ stored, print: "x", askedAt: 70 * MIN })], 90 * MIN, SOFT).marks).toEqual([]);
+    // the next look's print change is progress, as ever
+    expect(stallStep(t.seen, [item({ stored, print: "y" })], 91 * MIN, SOFT).marks).toEqual([]);
+    // a mark not told yet (none stored), or from the future, starts from now
+    expect(stallStep({}, [item({ stored: { since: 5 * MIN, print: "p" } })], 90 * MIN, SOFT).marks).toEqual([]);
+    expect(stallStep({}, [item({ stored: { ...stored, since: 95 * MIN } })], 90 * MIN, SOFT).marks).toEqual([]);
   });
 
   test("the print follows a call's output, the run, the answer and compactions; what it waits on; a call's timeout", () => {
@@ -114,7 +123,18 @@ describe("over HTTP (stub server)", () => {
   /** Each report of the parent's transcript, one per child and message: [name, status]. */
   const told = (st: any): [string, string][] => (st.items ?? []).filter((x: any) => x.type === "subagent-report").flatMap((x: any) => x.reports.map((r: any) => [r.name, r.status]));
   const stalledOf = (st: any, name: string) => (st.items ?? []).filter((x: any) => x.type === "subagent-report" && x.text.includes(`[subagent ${name} stalled: no progress for `)).length;
-  const bash = (command: string) => `STUB_CALLS:${JSON.stringify([["bash", { command }]])}`;
+  const bash = (command: string, timeout?: number) => `STUB_CALLS:${JSON.stringify([["bash", { command, ...(timeout ? { timeout } : {}) }]])}`;
+  const rowOf = async (cl: Client, id: string) => (await cl.get("/api/sessions")).j.sessions.find((r: any) => r.id === id);
+  /** (Stage 5.6a) The subagent tool's list of every child of `parent`, called by its agent (it waits for the answer). */
+  const listAll = async (parent: string): Promise<string> => {
+    const tools = (s: any) => (s.items ?? []).filter((x: any) => x.type === "tool" && x.name === "subagent");
+    const before = tools(await state(parent)).length;
+    expect((await c.post(`/api/sessions/${parent}/messages`, { text: `STUB_TOOL:subagent ${JSON.stringify({ action: "list", name: "all" })}` })).status).toBe(202);
+    const t = await until(parent, (s) => { const t = tools(s); return t.length > before && t[t.length - 1].status !== "pending" && t[t.length - 1].status !== "running" ? t[t.length - 1] : undefined; });
+    return String(t.output);
+  };
+  /** (Stage 5.6a) The parent's session on the subagents board. */
+  const boardOf = async (parent: string) => { const b = (await c.get("/api/subagents/board")).j; return { now: b.now, s: b.sessions.find((s: any) => s.id === parent) }; };
 
   test("a stalled child is told to its idle parent once (a run starts); progress, then a new stall, is told again", async () => {
     const r = await c.post("/api/sessions", { projectId: TEST_PROJECT });
@@ -147,6 +167,12 @@ describe("over HTTP (stub server)", () => {
     expect((await row()).stalled).toBeUndefined();
     const rn = (await c.get("/api/running")).j.sessions.find((r: any) => r.id === parent);
     expect([[...rn.stalledAgents].sort(), rn.linked]).toEqual([["sleeper", "talker"], true]);
+    // (Stage 5.6a, D291) the board and the list say what the watch says, with since when
+    const { s: bs } = await boardOf(parent);
+    expect(bs.agents.map((a: any) => [a.name, typeof a.stalled])).toEqual([["sleeper", "number"], ["talker", "number"]]);
+    const listed = await listAll(parent);
+    expect(listed).toMatch(new RegExp(`^sleeper \\(session \\d+\\): working; .*; last activity \\d+ s ago; stalled: no progress since \\d\\d:\\d\\d UTC$`, "m"));
+    expect(listed).toMatch(/^talker \(session \d+\): working; .*; stalled: no progress since \d\d:\d\d UTC$/m);
     for (const name of ["sleeper", "talker"]) {
       await c.post(`/api/sessions/${parent}/messages`, { text: `STUB_TOOL:subagent ${JSON.stringify({ action: "stop", name })}` });
       await until(parent, (s) => !s.busy && (s.subagents ?? []).find((x: any) => x.name === name)?.status === "stopped");
@@ -154,6 +180,44 @@ describe("over HTTP (stub server)", () => {
     // stopped: the marks go at once
     expect((await row()).stalledAgents).toBeUndefined();
   }, 60_000);
+
+  // (Stage 5.6a, D291) one judgement: the board and list judged by the last activity alone (a call's own timeout unseen)
+  test("(5.6a) the board and the list mark a stall only when the watch does: a call with its own timeout is none", async () => {
+    const parent = String((await c.post("/api/sessions", { projectId: TEST_PROJECT })).j.id);
+    const spawns = [["subagent", { action: "spawn", name: "patient", message: bash(`sleep 30.${TAG}`, 60) }], ["subagent", { action: "spawn", name: "stuck", message: bash(`sleep 30.${TAG}`) }]];
+    expect((await c.post(`/api/sessions/${parent}/messages`, { text: `STUB_CALLS:${JSON.stringify(spawns)}` })).status).toBe(202);
+    await poll("the watch marks stuck", async () => (await rowOf(c, parent))?.stalledAgents?.includes("stuck"), { ms: 30_000 });
+    // patient's transcript quiet well past the stalled time (1.5 s here): still no mark, its call runs up to 60 s
+    const { s } = await poll("patient quiet for 2.5 s", async () => { const b = await boardOf(parent); const p = b.s?.agents.find((a: any) => a.name === "patient"); return p?.state === "working" && p.lastAt && b.now - p.lastAt >= 2500 ? b : undefined; }, { ms: 20_000 });
+    expect(s.agents.map((a: any) => [a.name, a.state, typeof a.stalled])).toEqual([["patient", "working", "undefined"], ["stuck", "working", "number"]]);
+    const listed = await listAll(parent);
+    expect(listed).toMatch(/^patient \(session \d+\): working; .*; last activity \d+ s ago$/m);
+    expect(listed).toMatch(/^stuck \(session \d+\): working; .*; stalled: no progress since \d\d:\d\d UTC$/m);
+    expect((await rowOf(c, parent)).stalledAgents).toEqual(["stuck"]);
+    for (const name of ["patient", "stuck"]) {
+      await c.post(`/api/sessions/${parent}/messages`, { text: `STUB_TOOL:subagent ${JSON.stringify({ action: "stop", name })}` });
+      await until(parent, (s) => !s.busy && (s.subagents ?? []).find((x: any) => x.name === name)?.status === "stopped");
+    }
+  }, 60_000);
+
+  // (Stage 5.6a, D291, D265 supplement) the first look runs when the server starts; the stored spell goes on
+  test("(5.6a) after a restart a stall told before it is marked again at once (the next look is 10 min away), not told twice", async () => {
+    const h = join(tmp, "home-restart");
+    const held = gate(join(tmp, "holds"), "held");
+    let s2 = await startServer({ home: h, seedProject: true, env: ENV });
+    try {
+      let c2 = client(s2.base);
+      const parent = String((await c2.post("/api/sessions", { projectId: TEST_PROJECT })).j.id);
+      expect((await c2.post(`/api/sessions/${parent}/messages`, { text: `STUB_TOOL:subagent ${JSON.stringify({ action: "spawn", name: "held", message: held.hold })}` })).status).toBe(202);
+      await pollState(c2, parent, (st) => !st.busy && stalledOf(st, "held") === 1, { ms: 30_000, every: 30 });
+      await poll("marked before the restart", async () => (await rowOf(c2, parent))?.stalledAgents?.includes("held"), { ms: 10_000 });
+      await s2.stop();
+      s2 = await startServer({ home: h, env: { ...ENV, PIAYN_STALL_LOOK_MS: "600000" } });
+      c2 = client(s2.base);
+      await poll("marked again after the restart", async () => (await rowOf(c2, parent))?.stalledAgents?.includes("held"), { ms: 15_000 });
+      expect(stalledOf(await stateOf(c2, parent), "held")).toBe(1);
+    } finally { held.open(); await s2.stop(); }
+  }, 90_000);
 
   test("(5.0i) a stalled team member is told to its lead once, as a team message from it; the relay count stays", async () => {
     const r = await c.post("/api/sessions", { projectId: TEST_PROJECT });

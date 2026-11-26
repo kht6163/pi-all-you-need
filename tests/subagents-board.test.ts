@@ -13,7 +13,10 @@ import { InboxDoc, LiveDoc } from "@earendil-works/pi-durable";
 import { argLine, BOARD_FINISHED, boardNow, dismissFailure, registerSubagentBoardRoutes, subagentsBoard } from "../src/features/subagents-board.ts";
 import { subagentsField } from "../src/features/subagents.ts";
 import { PROGRESS_SCAN, runProgress } from "../src/live-now.ts";
-import { SubagentsDoc } from "../src/subagents.ts";
+import { needsYouNames } from "../src/features/priority.ts";
+import { onSubagentsChanged } from "../src/features/subagents.ts";
+import { childNeedsYou, SubagentsDoc } from "../src/subagents.ts";
+import { WorkflowDoc } from "../src/workflows.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 
 cleanEnv();
@@ -177,17 +180,21 @@ describe("the board over several parents (in-process agent)", () => {
     expect(session(await board(), "p1").agents[0].now).toBeUndefined();
   });
 
-  test("(4.9i) a working child's last activity and stalled mark (not while it waits for a provider's limit); waiting messages", async () => {
+  test("(4.9i, 5.6a) a working child's last activity; stalled only when the stall watch marks it, since when; waiting messages", async () => {
     const w = await agent.harness.conversation(Number(ids.worker), A.context);
     await w.commit(async (tx: any) => {
       await tx.appendEntry(w.id, { kind: "pi.user", model: [{ role: "user", content: "hi", timestamp: 1000 }] });
       const l = await tx.doc(LiveDoc, w.id); l.run = { taskId: 78, inputs: [] }; l.generation = { attempt: 0 };
     }, A.context);
-    const at = (stalledMs: number) => subagentsBoard(agent, [ids.p1], isBusy, () => 1000 + 60_000, stalledMs).then((b) => b.sessions[0].agents.find((a: any) => a.name === "worker"));
+    // (Stage 5.6a, D291) the stall watch's marks (agent.activity) by session; the board judges nothing of its own
+    const at = (marks: Record<string, number> = {}, name = "worker") => subagentsBoard(agent, [ids.p1], isBusy, () => 1000 + 3_600_000, (id) => marks[id]).then((b) => b.sessions[0].agents.find((a: any) => a.name === name));
     try {
-      expect([await at(30 * 60_000), await at(60_000)].map((a: any) => [a.lastAt, a.stalled])).toEqual([[1000, undefined], [1000, true]]);
+      // quiet for an hour and no mark: not stalled (a call with its own timeout, say); marked: since when
+      expect([await at(), await at({ [ids.worker]: 1000 })].map((a: any) => [a.lastAt, a.stalled])).toEqual([[1000, undefined], [1000, 1000]]);
+      // a mark on one not at work is not shown
+      expect((await at({ [ids.fine]: 5 }, "fine")).stalled).toBeUndefined();
       await w.commit(async (tx: any) => { (await tx.doc(LiveDoc, w.id)).generation = { attempt: 0, deferred: { pollAt: 1 } }; }, A.context);
-      expect([(await at(60_000)).stalled, (await at(60_000)).now]).toEqual([undefined, { limited: true }]);
+      expect([(await at()).stalled, (await at()).now]).toEqual([undefined, { limited: true }]);
       // a message waits in its queue (and in an idle one's too)
       const f: any = await agent.harness.conversation(Number(ids.fine), A.context);
       await f.commit(async (tx: any) => { (await tx.doc(InboxDoc, f.id)).items.push({ id: 999001, mode: "steer", content: "later" }, { id: 999002, mode: "write", entry: {} }); }, A.context);
@@ -305,10 +312,42 @@ describe("the board over several parents (in-process agent)", () => {
     expect((await post({ parent: ids.p1, name: "Bad Name", at: 1 })).status).toBe(400);
     expect((await post({ parent: ids.p1, name: "nobody", at: 1 })).status).toBe(404);
     expect((await post({ parent: ids.p1, name: "fine", at: 750 })).status).toBe(409);
+    // (Stage 5.6a) a dismissal tells the parent's listeners (the Priority view counts its failedAgents again)
+    const heard: string[] = [];
+    onSubagentsChanged((p) => heard.push(p));
     expect(await (await post({ parent: ids.p1, name: "broke", at: 950 })).json()).toEqual({ dismissed: false, newer: true });
+    expect(heard).toEqual([]);
     expect(await (await post({ parent: ids.p1, name: "broke", at: 990 })).json()).toEqual({ dismissed: true });
+    expect(heard).toEqual([ids.p1]);
     expect(logs.some((l) => l.includes("broke's failure dismissed"))).toBe(true);
     expect((await routes.get("/api/subagents/board")!({ req: new Request("http://x/api/subagents/board", { method: "POST" }) })).status).toBe(405);
     agent.activity.update({ tasks: {} });
+  });
+
+  // (Stage 5.6a, D291) one judgement for the board's needs and the Priority view's failedAgents (src/subagents.ts childNeedsYou)
+  test("(5.6a) needs: a failure nobody dismissed, not at work; a workflow node's only once its run is over or paused; the Priority names the same", async () => {
+    const p7: any = await A.createSession(agent, dir);
+    await child(p7, "plain", { askedAt: 1, answeredAt: 2, status: "failed", error: "x" });
+    await child(p7, "seen", { askedAt: 1, answeredAt: 3, status: "failed", error: "x", dismissed: 3 });
+    await child(p7, "wf1-a", { askedAt: 1, answeredAt: 4, status: "failed", error: "x", workflow: { run: "wf1", node: "a", attempt: 1 } });
+    await child(p7, "ok", { askedAt: 1, answeredAt: 5, status: "answered" });
+    const setRun = (status: string) => p7.commit(async (tx: any) => { (await tx.doc(WorkflowDoc, p7.id)).runs.wf1 = { status, nodes: {} }; }, A.context);
+    const needs = async () => Object.fromEntries((await subagentsBoard(agent, [String(p7.id)], isBusy)).sessions[0].agents.map((a: any) => [a.name, a.needs]));
+    const names = async () => {
+      const doc: any = await agent.harness.snapshot(SubagentsDoc, p7.id, A.context), wf: any = await agent.harness.snapshot(WorkflowDoc, p7.id, A.context);
+      return needsYouNames(doc.agents, wf.runs, isBusy);
+    };
+    await setRun("running");
+    expect(await needs()).toEqual({ plain: true, seen: undefined, "wf1-a": undefined, ok: undefined });
+    expect(await names()).toEqual(["plain"]);
+    for (const status of ["paused", "failed"]) {
+      await setRun(status);
+      expect(await needs()).toEqual({ plain: true, seen: undefined, "wf1-a": true, ok: undefined });
+      expect(await names()).toEqual(["plain", "wf1-a"]);
+    }
+    // at work again (a person's message): nobody needed while it works
+    busy.add(ids.plain);
+    try { expect([(await needs()).plain, await names()]).toEqual([undefined, ["wf1-a"]]); } finally { busy.delete(ids.plain); }
+    expect([childNeedsYou({ sessionId: "1", reported: [], spawnedAt: 1, status: "failed", answeredAt: 2, deletedAt: 3 }, { busy: false }), childNeedsYou({ sessionId: "1", reported: [], spawnedAt: 1, status: "failed", answeredAt: 2, dismissed: 1 }, { busy: false })]).toEqual([false, true]);
   });
 });

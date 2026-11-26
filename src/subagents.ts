@@ -37,7 +37,7 @@ import { maskAll, maskExec } from "./mask.ts";
 import { unfence } from "./fence.ts";
 import { resolveDef, withDefInstructions, type FoundDef } from "./agent-defs.ts";
 import { boardNow, callArgsIn, runProgress, type BoardNow, type RunProgress } from "./live-now.ts";
-import { ACTIVITY_ENTRIES, clock, lastProgressAt, span, STALLED_MINUTES, type StallMark } from "./stall.ts";
+import { ACTIVITY_ENTRIES, clock, lastProgressAt, span, type StallMark } from "./stall.ts";
 import { createCourier } from "./courier.ts";
 import { createLinkedSession, freeLinkedName } from "./linked-session.ts";
 import { answerText, BACKGROUND, followHeld, settleSubmission, signalOf, terminal, textOf, whileHeld } from "./durable-wait.ts";
@@ -221,8 +221,9 @@ export type SubagentDeps = {
   models?: LinkedModelDeps;
   /** A project's agent definitions (Stage 3.9l, D174, src/agent-defs.ts; absent: none, spawn's `agent` is refused). */
   defs?: (projectId: string) => Promise<FoundDef[]>;
-  /** (Stage 4.9i, D254, src/stall.ts) how long a child at work may go with nothing new before list calls it stalled (ms). */
-  stalledMs?: () => number;
+  /** (Stage 5.6a, D291) since when the stall watch calls a session at work stalled (agent.activity's mark; undefined: it
+   * does not): list says what the watch says, never a judgement of its own. */
+  stalledOf?: (id: string) => number | undefined;
   /** (Stage 5.2g, D276) a project's backend, where workflows write their handoff files (absent: none are written). */
   files?: (projectId: string) => ProjectBackend | undefined;
   /** (Stage 5.2h) a parent's workflows changed (a run or node moved on): the server pushes its state's workflows. */
@@ -261,6 +262,18 @@ export function childQueued(rec: ChildRecord, busy: boolean): boolean {
   return !rec.answeredAt || (rec.askedAt ?? 0) > rec.answeredAt;
 }
 
+/**
+ * (Stage 5.6a, D291) Whether a child needs someone: it is not deleted and not at work, its last run failed, nobody
+ * dismissed that failure (ChildRecord.dismissed is its answeredAt), and a workflow node's run is over or paused (the
+ * agent deals with failures while it runs; `runSettled`). The one judgement of the Priority view's "Needs you"
+ * (src/features/priority.ts failedAgents) and the subagents board's `needs`; from the record alone (no reads).
+ */
+export function childNeedsYou(rec: ChildRecord, live: { busy: boolean; runSettled?: boolean }): boolean {
+  if (rec.deletedAt || live.busy || rec.status !== "failed") return false;
+  if (rec.dismissed !== undefined && rec.dismissed === rec.answeredAt) return false;
+  return !rec.workflow || live.runSettled === true;
+}
+
 /** The start of a queued message, on one line, display-masked, at most 60 characters (pi-pocket opening). */
 function opening(content: unknown): string {
   const flat = maskAll(textOf(content)).replace(/\s+/g, " ").trim();
@@ -281,15 +294,16 @@ export function queueNote(items: readonly any[] | undefined, parentId: string): 
   return `; ${each.length === 1 ? "1 message waits" : `${each.length} messages wait`} in its queue (${each.join("; ")})`;
 }
 /** What one child looks like to the list action: its record, whether it is gone, its pi.live doc, and the rest read for it. */
-export type ChildView = { name: string; rec: ChildRecord; deleted: boolean; live?: any; now?: BoardNow; lastAt?: number; queue?: readonly any[]; held?: number; progress?: RunProgress };
+export type ChildView = { name: string; rec: ChildRecord; deleted: boolean; live?: any; now?: BoardNow; lastAt?: number; stalledSince?: number; queue?: readonly any[]; held?: number; progress?: RunProgress };
 /**
  * One child's line for the list action (Stage 4.9i, D254; after pi-pocket (MIT) #320 e683fb7c statusLine). At work:
  * what it does (the call it runs, its answer, a compaction, a provider's limit it waits for, a model request it retries)
- * and how long ago its transcript last got something, called stalled from `stalledMs` on (never while it waits for a
- * provider's limit: that wait is the limit gate's, Stage 3.9u). Then what waits in its queue. Stage 5.2b (D273): at work,
- * how far its run has come first (`progress`, src/live-now.ts runProgress): "turn 4 (12 tools), for 3 min".
+ * and how long ago its transcript last got something; Stage 5.6a (D291): stalled only when the stall watch says so
+ * (`stalledSince`, agent.activity's mark: it knows a call's own timeout, an Ask, a provider's limit), with since when.
+ * Then what waits in its queue. Stage 5.2b (D273): at work, how far its run has come first (`progress`,
+ * src/live-now.ts runProgress): "turn 4 (12 tools), for 3 min".
  */
-export function childLine(c: ChildView, o: { parentId: string; at: number; stalledMs: number }): string {
+export function childLine(c: ChildView, o: { parentId: string; at: number }): string {
   const head = `${c.name} (session ${c.rec.sessionId}${c.rec.toolset === "read-only" ? ", read-only" : ""}${c.rec.workflow ? `, workflow ${c.rec.workflow.run}, node ${c.rec.workflow.node}` : ""})`;
   const busy = !c.deleted && c.live?.run !== undefined;
   const st = childStatus(c.rec, { deleted: c.deleted, busy });
@@ -311,11 +325,8 @@ export function childLine(c: ChildView, o: { parentId: string; at: number; stall
   else if (n?.compacting) parts.push("compacting its context");
   else if (n?.limited) parts.push("waiting for its provider's usage limit");
   if (retry && typeof retry.error === "string") parts.push(`retrying its model request (${maskAll(retry.error).replace(/\s+/g, " ").trim().slice(0, 120)})`);
-  if (c.lastAt !== undefined) {
-    const quiet = o.at - c.lastAt;
-    const stalled = !n?.limited && quiet >= o.stalledMs;
-    parts.push(`last activity ${span(quiet)} ago${stalled ? `: stalled, nothing new for ${span(o.stalledMs)} or more` : ""}`);
-  }
+  if (c.lastAt !== undefined) parts.push(`last activity ${span(o.at - c.lastAt)} ago`);
+  if (c.stalledSince !== undefined) parts.push(`stalled: no progress since ${clock(c.stalledSince)}`);
   return `${head}: ${parts.join("; ")}${queue}`;
 }
 /** The end line for the children a list without a name only counts. */
@@ -651,7 +662,7 @@ export function createSubagents(deps: SubagentDeps) {
         if (want && want !== "all" && !own(doc.agents, want)) return reply(`No subagent named ${want.slice(0, 60)}.`, true);
         const lines: string[] = [];
         const rest: Record<string, number> = {};
-        const at = Date.now(), stalledMs = deps.stalledMs?.() ?? STALLED_MINUTES * 60_000;
+        const at = Date.now();
         for (const [name, rec] of Object.entries(doc.agents)) {
           if (want && want !== "all" && name !== want) continue;
           const deleted = !(await isLive(rec));
@@ -667,11 +678,13 @@ export function createSubagents(deps: SubagentDeps) {
             const conv: any = await deps.harness()?.conversation(sid, context).catch(() => undefined);
             const items: any[] = conv ? ((await conv.entries({ order: "descending" }, ACTIVITY_ENTRIES, undefined, context).catch(() => undefined))?.items ?? []) : [];
             view.lastAt = lastProgressAt(items);
+            const since = deps.stalledOf?.(String(sid));
+            if (since !== undefined) view.stalledSince = since;
             view.now = await boardNow(live, async (callId) => callArgsIn(items, callId)).catch(() => undefined);
             const h = deps.harness();
             if (h) view.progress = await runProgress(h, String(sid), live, context).catch(() => undefined);
           }
-          lines.push(childLine(view, { parentId, at, stalledMs }));
+          lines.push(childLine(view, { parentId, at }));
         }
         const counted = COUNTED.filter((k) => rest[k]).map((k) => `${rest[k]} ${k}`);
         if (counted.length) lines.push(`${lines.length ? "Not at work" : "None at work"}: ${counted.join(", ")}. list with name "all" lists every one.`);

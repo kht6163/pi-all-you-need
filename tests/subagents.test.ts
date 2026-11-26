@@ -28,12 +28,12 @@ const tmp = tmpHome("piayn-subagents-");
 const fakeHome = join(tmp, "fake-home");
 mkdirSync(fakeHome, { recursive: true });
 const STUB_SECRET = "subagent-stub-secret-value-0123456789abcdef";
-// (Stage 4.9i: a child at work counts as stalled after 2 s here; Stage 5.0g: the stall watch, which would report it to
-// its parent, looks only once an hour here — tests/stall-watch.test.ts tests it)
+// (Stage 5.0g: the stall watch, which would report a child at work with no progress to its parent, looks at the start
+// and then only once an hour here; Stage 5.6a: list's stalled mark is the watch's — tests/stall-watch.test.ts tests both)
 // (Stage 5.2b: the linked sessions' progress is loaded again every 200 ms here, PROGRESS_MS 3 s)
 // (Stage 5.4l) the server streams the stub's answers at 4000 tokens a second (PIAYN_STUB_TPS; they echo the messages and reports, a second or more each at the default 400; no test here needs a paced answer
 // but the restart's, whose server streams at the default pace: its child must still be answering when the server stops)
-const ENV = { HOME: fakeHome, PIAYN_SUBAGENT_GATHER_MS: "60", PIAYN_STUB_SECRET: STUB_SECRET, PIAYN_SUBAGENT_STALLED_MS: "2000", PIAYN_STALL_LOOK_MS: "3600000", PIAYN_SUBAGENT_PROGRESS_MS: "200", PIAYN_STUB_TPS: "4000" };
+const ENV = { HOME: fakeHome, PIAYN_SUBAGENT_GATHER_MS: "60", PIAYN_STUB_SECRET: STUB_SECRET, PIAYN_STALL_LOOK_MS: "3600000", PIAYN_SUBAGENT_PROGRESS_MS: "200", PIAYN_STUB_TPS: "4000" };
 const home = join(tmp, "home");
 let srv: Srv, c: Client;
 beforeAll(async () => {
@@ -104,11 +104,12 @@ describe("the pure parts", () => {
   test("(4.9i) a child's list line: what it does, its last activity and the stalled mark, what waits in its queue", () => {
     const rec = { sessionId: "12", reported: [], spawnedAt: 1 };
     const TOKEN = `ghp_${"b".repeat(36)}`; // (a shape the display masks: this process registers no secret)
-    const o = { parentId: "3", at: 100 * 60_000, stalledMs: 30 * 60_000 };
+    const o = { parentId: "3", at: 100 * 60_000 };
     const run = { run: { taskId: 1, inputs: [], turns: 0 } };
     const line = (v: any) => childLine({ name: "one", rec, deleted: false, ...v }, o);
-    // at work, running a call, quiet for 34 min: stalled
-    expect(line({ live: run, now: { tool: "bash", arg: "npm test" }, lastAt: 66 * 60_000 })).toBe("one (session 12): working; running bash (npm test); last activity 34 min ago: stalled, nothing new for 30 min or more");
+    // (Stage 5.6a, D291) at work, quiet for 34 min: stalled only when the stall watch says so, with since when
+    expect(line({ live: run, now: { tool: "bash", arg: "npm test" }, lastAt: 66 * 60_000, stalledSince: Date.UTC(2026, 0, 1, 14, 5) })).toBe("one (session 12): working; running bash (npm test); last activity 34 min ago; stalled: no progress since 14:05 UTC");
+    expect(line({ live: run, now: { tool: "bash", arg: "npm test" }, lastAt: 66 * 60_000 })).toBe("one (session 12): working; running bash (npm test); last activity 34 min ago");
     expect(line({ live: run, now: { text: "x" }, lastAt: 90 * 60_000 })).toBe("one (session 12): working; writing its answer; last activity 10 min ago");
     // a provider's limit it waits for is no stall, however long
     expect(line({ live: { ...run, generation: { attempt: 1, deferred: { pollAt: 1 } } }, now: { limited: true }, lastAt: 0 })).toBe("one (session 12): working; waiting for its provider's usage limit; last activity 2 h ago");
@@ -133,7 +134,7 @@ describe("the pure parts", () => {
 
   test("(5.2b) a child at work: its turns, tools and how long its run takes; a child asked and not yet at work is queued", () => {
     const rec = { sessionId: "12", reported: [], spawnedAt: 1 };
-    const o = { parentId: "3", at: 100 * 60_000, stalledMs: 30 * 60_000 };
+    const o = { parentId: "3", at: 100 * 60_000 };
     const live = { run: { taskId: 1, inputs: [], turns: 4, first: 5 } };
     const line = (progress: any, now: any = { tool: "bash", arg: "npm test" }) => childLine({ name: "one", rec, deleted: false, live, now, progress, lastAt: 99 * 60_000 }, o);
     expect(line({ turns: 4, tools: 12, since: 97 * 60_000 })).toBe("one (session 12): working; turn 4 (12 tools), for 3 min; running bash (npm test); last activity 1 min ago");
@@ -255,20 +256,13 @@ describe("over HTTP (stub server)", () => {
     expect((await state(parent)).subagents[0].status).toBe("stopped");
   }, 60_000);
 
-  test("(4.9i) list says what a child at work does and when it stalls; a message to it is queued, and list shows it", async () => {
+  test("(4.9i) list says what a child at work does; a message to it is queued, and list shows it", async () => {
     const parent = await newSession(c);
     const slow = await spawn(parent, "slow", `STUB_BASH:sleep 30.${TAG}`);
     await until(slow, (s) => s.busy && lastTool(s)?.status === "running");
     let t = await call(parent, { action: "list" });
-    // (Stage 5.2b: its run so far first)
-    expect(t.output).toMatch(new RegExp(`^slow \\(session ${slow}\\): working; turn 1 \\(1 tool\\), for \\d+ s; running bash \\(sleep 30\\.${TAG}\\); last activity \\d+ s ago`));
-    // nothing new for 2 s (this file's setting): stalled
-    for (const end = Date.now() + 15_000; !(t.output as string).includes("stalled"); ) {
-      if (Date.now() > end) throw new Error(t.output);
-      await Bun.sleep(300);
-      t = await call(parent, { action: "list", name: "slow" });
-    }
-    expect(t.output).toContain("stalled, nothing new for 2 s or more");
+    // (Stage 5.2b: its run so far first; Stage 5.6a: stalled is the stall watch's mark, tests/stall-watch.test.ts — off here)
+    expect(t.output).toMatch(new RegExp(`^slow \\(session ${slow}\\): working; turn 1 \\(1 tool\\), for \\d+ s; running bash \\(sleep 30\\.${TAG}\\); last activity \\d+ s ago$`));
     // a message to it while it works waits: the parent is told so, and list shows the message (its own words)
     t = await call(parent, { action: "message", name: "slow", message: "also check the logs, please" });
     expect(t.output).toBe("Queued for slow: it is at work and takes the message at its next pause (after its current tool call, or when its work ends). list shows what waits. Its answer comes back to you as a message; do not poll.");

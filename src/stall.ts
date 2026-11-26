@@ -124,8 +124,10 @@ export type StallTell = { key: string; since: number; quiet: number; mark: Stall
  * quiet spell starts at the latest of its transcript's last activity, the last change of its print and the last message
  * to it; one quiet for `softMs` (or its running call's own timeout, if longer) is told once a spell (`tell`, with the
  * mark to store). A paused one (Ask, a provider's limit) is never told and its spell starts again when the wait ends. A
- * stored mark whose print is the one seen now (a restart: nothing seen yet) continues its spell, so it is not told
- * twice. `marks`: the sessions stalled now (told or not) and since when. Sessions not at work leave `seen`.
+ * session seen for the first time (a restart: nothing seen yet) with a stored told mark continues that spell, whatever
+ * its print now (Stage 5.6a, D291: a restart changes the print, the generation's attempt, without progress; progress
+ * since then is its transcript's last activity or the last message, and the next look's print), so it is marked at once
+ * and not told twice. `marks`: the sessions stalled now (told or not) and since when. Sessions not at work leave `seen`.
  */
 export function stallStep(seen: StallSeen, items: readonly StallItem[], now: number, softMs: number): { seen: StallSeen; tell: StallTell[]; marks: { key: string; since: number }[] } {
   const next: StallSeen = {};
@@ -134,7 +136,7 @@ export function stallStep(seen: StallSeen, items: readonly StallItem[], now: num
     const prev = Object.hasOwn(seen, it.key) ? seen[it.key] : undefined;
     let at: number;
     if (prev) at = prev.print === it.print ? prev.at : now;
-    else at = it.stored?.told && it.stored.print === it.print && it.stored.since <= now ? it.stored.since : now;
+    else at = it.stored?.told && it.stored.since <= now ? it.stored.since : now;
     if (it.paused) { next[it.key] = { print: it.print, at: now }; continue; }
     next[it.key] = { print: it.print, at };
     const since = Math.max(it.lastAt ?? 0, at, it.askedAt ?? 0);

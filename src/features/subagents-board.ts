@@ -5,12 +5,15 @@
  * GET /api/subagents/board -> {sessions: [{id, title, archived, projectId, agents: [...], older: {done, stopped, failed}}],
  *   finishedCap, now}. One entry per parent session (a session that started subagents: kind "subagent" links only, not
  *   a team's members), read from its SubagentsDoc (src/subagents.ts); a child is {name, id, state, asked?, askedAt?,
- *   answeredAt?, error?, dismissed?, now?, queued?, lastAt?, stalled?, model?}: state working | failed | stopped | done (a child that answered and went
+ *   answeredAt?, error?, dismissed?, needs?, now?, queued?, lastAt?, stalled?, model?}: state working | failed | stopped | done (a child that answered and went
  *   idle); deleted children are left out. `now` (a working child only): what it does this moment, from its pi.live doc
  *   — {tool, arg} for the call it runs (a nested codemode call before its script), {text} for the answer it writes (its
  *   last characters), {thinking: true} before either, {compacting: true}. Stage 4.9j (D254): `queued` its waiting
- *   messages; `lastAt` (a working child with `now` read) its transcript's last activity, `stalled` once that is
- *   data/stall.json's time ago (src/stall.ts; not while it waits for a provider's limit). Stage 5.0k (D267): `model`
+ *   messages; `lastAt` (a working child with `now` read) its transcript's last activity (shown only). Stage 5.6a (D291):
+ *   `stalled` since when the stall watch calls a working child stalled (agent.activity's mark, src/features/stall-watch.ts:
+ *   it knows a call's own timeout, an Ask, a provider's limit; the board judges nothing of its own), `needs` a failure
+ *   that needs someone (src/subagents.ts childNeedsYou: nobody dismissed it, a workflow node's run is over or paused;
+ *   the Priority view's failedAgents are the same). Stage 5.0k (D267): `model`
  *   {provider, modelId, thinking?, other?} the model it runs on now, always (not only when it differs: the session bar's
  *   chip keeps D111's "only when other"). Stage 5.2b (D273): state `queued` (asked, not yet at work: src/subagents.ts
  *   childQueued), and a working child's `progress` {turns, tools, more?, since?} (src/live-now.ts runProgress: its run so
@@ -23,23 +26,25 @@
  *   (1..10080 minutes, data/stall.json; 400 bad_stall_setting).
  * POST /api/subagents/dismiss {parent, name, at} -> {dismissed: true} | {dismissed: false, newer: true}: a failure
  *   someone dealt with. Stored durably in the parent's record (ChildRecord.dismissed = the failure's answeredAt), so it
- *   holds after a restart, and a newer failure (another answeredAt) needs someone again by itself. 404
+ *   holds after a restart, and a newer failure (another answeredAt) needs someone again by itself; the parent's row
+ *   (the Priority view) follows at once (Stage 5.6a: src/features/subagents.ts noteSubagentsChanged). 404
  *   no_such_subagent (no such parent or child, or deleted), 409 subagent_not_failed, 400 bad_dismiss.
  *
- * Which sessions are parents: a child's meta names its parent (meta.parent). The first request scans the newest
- * BOARD_SCAN conversations' metas (one snapshot each, as GET /api/sessions does) and keeps the parents it found; a
- * session that starts working afterwards is looked at once (agent.activity: a new child works at once), and the scan is
- * done again after SCAN_TTL_MS. Live updates: the browser refetches while the board shows, on the `sessions` event
- * (which already names every working session, children included) and on a timer; no stream of its own.
+ * Which sessions are parents: src/features/subagent-parents.ts (Stage 5.6a: shared with the Priority view). Live
+ * updates: the browser refetches while the board shows, on the `sessions` event (which already names every working
+ * session, children included) and on a timer; no stream of its own.
  */
 import { InboxDoc, LiveDoc } from "@earendil-works/pi-durable";
 import { context, SessionMeta, type Agent } from "../agent.ts";
-import { LINK_NAME, linkKind } from "../links.ts";
+import { LINK_NAME } from "../links.ts";
 import { boardNow, callArgsIn, clip, runProgress, type BoardNow, type RunProgress } from "../live-now.ts";
 import { maskAll } from "../mask.ts";
-import { childQueued, childStatus, SubagentsDoc, type ChildRecord } from "../subagents.ts";
-import { ACTIVITY_ENTRIES, lastProgressAt, MAX_STALLED_MINUTES, STALLED_MINUTES, validStalledMinutes, type StallSettings } from "../stall.ts";
+import { childNeedsYou, childQueued, childStatus, SubagentsDoc, type ChildRecord } from "../subagents.ts";
+import { ACTIVITY_ENTRIES, lastProgressAt, MAX_STALLED_MINUTES, validStalledMinutes, type StallSettings } from "../stall.ts";
+import { runActive, WorkflowDoc } from "../workflows.ts";
 import type { Json, Log, RouteFn } from "./route.ts";
+import { subagentParents } from "./subagent-parents.ts";
+import { noteSubagentsChanged } from "./subagents.ts";
 import { NUM_ID as ID } from "../ids.ts";
 
 /** The finished children a session keeps on the board (pi-pocket BOARD_FINISHED): the newest; older ones are counted. */
@@ -48,10 +53,6 @@ export const BOARD_FINISHED = 24;
 export const BOARD_SESSIONS = 100;
 /** The most working children whose `now` one answer reads (each one or two reads). */
 export const BOARD_NOW = 40;
-/** How many conversations (newest first) the parent scan looks at. */
-export const BOARD_SCAN = 1000;
-/** How long a scan's parents are trusted before the next request scans again. */
-export const SCAN_TTL_MS = 60_000;
 /** The characters of asked / error / now kept (after masking). */
 const TEXT = 200;
 
@@ -61,10 +62,13 @@ export type BoardState = "working" | "queued" | "failed" | "stopped" | "done";
 export { argLine, boardNow, type BoardNow } from "../live-now.ts";
 export type BoardAgent = {
   name: string; id: string; state: BoardState; asked?: string; askedAt?: number; answeredAt?: number; error?: string;
-  dismissed?: true; now?: BoardNow;
+  dismissed?: true;
+  /** (Stage 5.6a, D291) its failure needs someone (src/subagents.ts childNeedsYou), as the Priority view counts it. */
+  needs?: true;
+  now?: BoardNow;
   /** (Stage 4.9j, D254) its queued messages (any state); a working one's last activity (its transcript's newest model
-   * timestamp) and whether that is `stalledMs` ago or more (never while it waits for a provider's limit). */
-  queued?: number; lastAt?: number; stalled?: true;
+   * timestamp). Stage 5.6a (D291): stalled, since when the stall watch calls it so (agent.activity), else absent. */
+  queued?: number; lastAt?: number; stalled?: number;
   /** (Stage 5.0k, D267; after pi-pocket (MIT) a3783634) the model it runs on now and its thinking level ("off" left out),
    * other: not its parent's; absent when unknown. Display-masked. */
   model?: BoardModel;
@@ -87,14 +91,15 @@ const finished = (a: BoardAgent) => a.state === "done" || a.state === "stopped" 
 const lastAt = (a: BoardAgent) => Math.max(a.answeredAt ?? 0, a.askedAt ?? 0);
 
 /**
- * The board for the parents named (session ids). `busy(id)`: whether a session works now (agent.activity). Reads each
- * parent's meta and SubagentsDoc, each child's meta, and the pi.live doc (with a page of entries) of at most BOARD_NOW
+ * The board for the parents named (session ids). `busy(id)`: whether a session works now (agent.activity); `stalledOf(id)`
+ * since when the stall watch calls one at work stalled (agent.activity's mark), undefined when it does not. Reads each
+ * parent's meta and SubagentsDoc (and its WorkflowDoc when a child is a node), each child's meta, and the pi.live doc (with a page of entries) of at most BOARD_NOW
  * working children. (Stage 5.3h) The cuts (BOARD_FINISHED, the archived rule, BOARD_SESSIONS) come from the records,
  * their metas and the activity alone, so a child's waiting messages and model (its inbox, and its agent document when
  * its meta does not say its level) are read only for the children shown: a parent with many finished children (a
  * workflow's attempts) read all of them for each answer, every 3 s while the board shows.
  */
-export async function subagentsBoard(agent: Pick<Agent, "harness" | "projectOf"> & Partial<Pick<Agent, "pinnedRef" | "clampThinking">>, parents: Iterable<string>, busy: (id: string) => boolean, now: () => number = Date.now, stalledMs: number = STALLED_MINUTES * 60_000): Promise<Board> {
+export async function subagentsBoard(agent: Pick<Agent, "harness" | "projectOf"> & Partial<Pick<Agent, "pinnedRef" | "clampThinking">>, parents: Iterable<string>, busy: (id: string) => boolean, now: () => number = Date.now, stalledOf: (id: string) => number | undefined = () => undefined): Promise<Board> {
   const snap = (doc: any, id: unknown): Promise<any> => agent.harness.snapshot(doc, Number(id) as any, context).catch(() => undefined);
   /**
    * (Stage 5.0k, D267) The model a session runs on now: the server's --model pin (every session runs on it, at its level
@@ -120,18 +125,20 @@ export async function subagentsBoard(agent: Pick<Agent, "harness" | "projectOf">
     const other = !!parent && (parent.provider !== m.provider || parent.modelId !== m.modelId);
     return { provider: clip(m.provider, 100), modelId: clip(m.modelId, 200), ...(m.thinking && m.thinking !== "off" ? { thinking: clip(m.thinking, 20) } : {}), ...(other ? { other: true as const } : {}) };
   };
-  /** A child as the board shows it; `queued` and `model` once it is known to be shown (the fields in their order). */
-  const agentOf = (name: string, id: string, state: BoardState, r: ChildRecord, queued = 0, model?: BoardModel): BoardAgent => ({
+  /** A child as the board shows it; `queued` and `model` once it is known to be shown (the fields in their order).
+   * `settled`: a node's run is over or paused (childNeedsYou). */
+  const agentOf = (name: string, id: string, state: BoardState, r: ChildRecord, settled: boolean, queued = 0, model?: BoardModel): BoardAgent => ({
     name: clip(name, 60), id, state,
     ...(typeof r.asked === "string" && r.asked ? { asked: clip(r.asked, TEXT) } : {}),
     ...(r.askedAt ? { askedAt: r.askedAt } : {}), ...(r.answeredAt ? { answeredAt: r.answeredAt } : {}),
     ...(state === "failed" && r.error ? { error: clip(r.error, TEXT) } : {}),
     ...(state === "failed" && r.dismissed !== undefined && r.dismissed === r.answeredAt ? { dismissed: true as const } : {}),
+    ...(state === "failed" && childNeedsYou(r, { busy: false, runSettled: settled }) ? { needs: true as const } : {}),
     ...(queued ? { queued } : {}), ...(model ? { model } : {}),
     ...(r.workflow && /^wf\d{1,9}$/.test(r.workflow.run) ? { workflow: { run: r.workflow.run, node: clip(r.workflow.node, 30), attempt: Number(r.workflow.attempt) || 1 } } : {}),
   });
   /** What the rest of a shown child is read from: its record and meta (by the agent), its parent's meta (by the session). */
-  const shownFrom = new Map<BoardAgent, { name: string; r: ChildRecord; meta: any }>();
+  const shownFrom = new Map<BoardAgent, { name: string; r: ChildRecord; meta: any; settled: boolean }>();
   const parentMeta = new Map<BoardSession, any>();
   const sessions: BoardSession[] = [];
   for (const pid of new Set(parents)) {
@@ -141,6 +148,8 @@ export async function subagentsBoard(agent: Pick<Agent, "harness" | "projectOf">
     const doc = await snap(SubagentsDoc, pid);
     const recs = Object.entries((doc?.agents ?? {}) as Record<string, ChildRecord>).sort((a, b) => (a[1].spawnedAt ?? 0) - (b[1].spawnedAt ?? 0));
     const agents: BoardAgent[] = [];
+    // (Stage 5.6a) a workflow node's failure needs someone once its run is over or paused
+    const runs: Record<string, any> | undefined = recs.some(([, r]) => r.workflow) ? ((await snap(WorkflowDoc, pid))?.runs ?? {}) : undefined;
     for (const [name, r] of recs) {
       if (r.deletedAt || !ID.test(String(r.sessionId))) continue;
       const cm = await snap(SessionMeta, r.sessionId);
@@ -148,8 +157,9 @@ export async function subagentsBoard(agent: Pick<Agent, "harness" | "projectOf">
       const id = String(Number(r.sessionId));
       const st = childStatus(r, { deleted: false, busy: busy(id) });
       const state: BoardState = st === "working" || st === "failed" || st === "stopped" ? st : childQueued(r, busy(id)) ? "queued" : "done";
-      const a = agentOf(name, id, state, r);
-      shownFrom.set(a, { name, r, meta: cm });
+      const settled = runSettled(runs, r);
+      const a = agentOf(name, id, state, r, settled);
+      shownFrom.set(a, { name, r, meta: cm, settled });
       agents.push(a);
     }
     if (!agents.length) continue;
@@ -164,7 +174,7 @@ export async function subagentsBoard(agent: Pick<Agent, "harness" | "projectOf">
     sessions.push(s);
   }
   // the sessions that need you or work first, then the most recent
-  const urgent = (s: BoardSession) => s.agents.some((a) => a.state === "working" || (a.state === "failed" && !a.dismissed));
+  const urgent = (s: BoardSession) => s.agents.some((a) => a.state === "working" || a.needs === true);
   const recent = (s: BoardSession) => Math.max(0, ...s.agents.map(lastAt));
   sessions.sort((a, b) => Number(urgent(b)) - Number(urgent(a)) || recent(b) - recent(a));
   sessions.length = Math.min(sessions.length, BOARD_SESSIONS);
@@ -174,7 +184,10 @@ export async function subagentsBoard(agent: Pick<Agent, "harness" | "projectOf">
     for (let i = 0; i < s.agents.length; i++) {
       const a = s.agents[i]!, from = shownFrom.get(a)!;
       const queued = (((await snap(InboxDoc, a.id))?.items ?? []) as any[]).filter((it) => it?.mode !== "write").length;
-      s.agents[i] = agentOf(from.name, a.id, a.state, from.r, queued, boardModel(await modelOf(a.id, from.meta), parentModel));
+      s.agents[i] = agentOf(from.name, a.id, a.state, from.r, from.settled, queued, boardModel(await modelOf(a.id, from.meta), parentModel));
+      // (Stage 5.6a, D291) the stall watch's mark (memory: every working one, not only those whose `now` is read)
+      const since = a.state === "working" ? stalledOf(a.id) : undefined;
+      if (since !== undefined) s.agents[i]!.stalled = since;
     }
   }
   // what the working ones do now: the most recently asked first, at most BOARD_NOW
@@ -191,12 +204,17 @@ export async function subagentsBoard(agent: Pick<Agent, "harness" | "projectOf">
     const p = await runProgress(agent.harness, a.id, live).catch(() => undefined);
     if (p) { const { now: _now, ...rest } = p; a.progress = rest; }
     const last = lastProgressAt(items);
-    if (last !== undefined) {
-      a.lastAt = last;
-      if (!(n && "limited" in n) && at - last >= stalledMs) a.stalled = true;
-    }
+    if (last !== undefined) a.lastAt = last;
   }
   return { sessions, finishedCap: BOARD_FINISHED, now: at };
+}
+
+/** Whether a workflow node's run is over or paused (`runs`: its parent's WorkflowDoc runs); true for a plain child and
+ * for a node whose run is gone. */
+function runSettled(runs: Record<string, any> | undefined, r: ChildRecord): boolean {
+  if (!r.workflow) return true;
+  const run = runs && Object.hasOwn(runs, r.workflow.run) ? runs[r.workflow.run] : undefined;
+  return !run || !runActive(run) || run.status === "paused";
 }
 
 /**
@@ -222,52 +240,12 @@ export async function dismissFailure(agent: Pick<Agent, "harness">, parent: stri
 export type SubagentBoardDeps = { route: RouteFn; json: Json; log: Log; agent: Agent; stall?: StallSettings };
 
 export function registerSubagentBoardRoutes({ route, json, log, agent, stall }: SubagentBoardDeps): void {
-  const parents = new Set<string>();
-  let scannedAt = 0;
-  let scanning: Promise<void> | undefined;
-  /** Sessions looked at since the last scan (a new busy one is read once): bounded, cleared by each scan. */
-  const looked = new Set<string>();
-  const parentOf = (m: any): string | undefined => (m?.parent && linkKind(m.parent) === "subagent" && ID.test(String(m.parent.sessionId)) && m.createdAt && !m.deletedAt ? String(Number(m.parent.sessionId)) : undefined);
-  const scan = async () => {
-    const found = new Set<string>();
-    let cursor: any, seen = 0;
-    while (seen < BOARD_SCAN) {
-      const c0 = cursor;
-      const page: any = await agent.harness.commit((tx: any) => tx.scanConversations({ order: "descending" }, 200, c0), context);
-      for (const c of page.items as any[]) {
-        if (++seen > BOARD_SCAN) break;
-        if (c.owner) continue;
-        const p = parentOf(await agent.harness.snapshot(SessionMeta, c.id, context).catch(() => undefined));
-        if (p) found.add(p);
-      }
-      if (!page.next) break;
-      cursor = page.next;
-    }
-    parents.clear();
-    for (const p of found) parents.add(p);
-    looked.clear();
-    scannedAt = Date.now();
-  };
-  const ensure = async () => {
-    if (scannedAt && Date.now() - scannedAt < SCAN_TTL_MS) return;
-    scanning ??= scan().finally(() => { scanning = undefined; });
-    await scanning;
-  };
-  // a session that starts working after the scan: a new child names its parent (looked at once)
-  agent.activity.onChange((e) => {
-    if (!scannedAt) return;
-    for (const id of e.busy) {
-      if (looked.has(id) || parents.has(id)) continue;
-      if (looked.size > 5000) looked.clear();
-      looked.add(id);
-      void agent.harness.snapshot(SessionMeta, Number(id) as any, context).then((m: any) => { const p = parentOf(m); if (p) parents.add(p); }).catch(() => {});
-    }
-  });
+  const parents = subagentParents(agent);
 
   route("/api/subagents/board", {}, async ({ req }) => {
     if (req.method !== "GET") return json(405, { error: "method not allowed" });
-    await ensure();
-    return json(200, await subagentsBoard(agent, parents, (id) => agent.activity.field(id).busy === true, Date.now, stall?.ms()));
+    await parents.ensure();
+    return json(200, await subagentsBoard(agent, parents.list(), (id) => agent.activity.field(id).busy === true, Date.now, (id) => agent.activity.field(id).stalled));
   });
 
   route("/api/subagents/dismiss", {}, async ({ req, smallJson }) => {
@@ -279,7 +257,7 @@ export function registerSubagentBoardRoutes({ route, json, log, agent, stall }: 
     const r = await dismissFailure(agent, parent, name, at);
     if (r === "missing") return json(404, { error: "no such subagent", code: "no_such_subagent" });
     if (r === "not_failed") return json(409, { error: "the subagent did not fail", code: "subagent_not_failed" });
-    if (r === "ok") log(`session ${Number(parent)}: subagent ${name}'s failure dismissed`);
+    if (r === "ok") { log(`session ${Number(parent)}: subagent ${name}'s failure dismissed`); noteSubagentsChanged(parent); }
     return json(200, r === "ok" ? { dismissed: true } : { dismissed: false, newer: true });
   });
 
