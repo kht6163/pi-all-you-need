@@ -23,6 +23,37 @@ let whData = null, whSessions = [], whProjects = [], whBusy = false, whMade = nu
 let whFailCode = "";
 /** The hook being edited: {id, name, session ("": not chosen), instructions, events (the text typed)}, or null. */
 let whDraft = null;
+/**
+ * (Stage 5.6l) What a link from elsewhere asked for (a session's incoming sheet), done at the next render with the list:
+ * {hook: id} its card in view and its first button focused; {session: id} the create form for that session (its picker
+ * set to it, the name focused).
+ */
+let whWant = null;
+/** Settings > Webhooks with hook `id`'s card in view and its Edit button focused (as openExtension, Stage 3.7r). */
+function openWebhook(id) {
+  whWant = { hook: String(id) };
+  openSettings("webhooks"); // (its pane's load renders the list: the card is found then)
+}
+/** Settings > Webhooks with the create form set to session `sid` (its name field focused). */
+function openWebhookNew(sid) {
+  whWant = { session: String(sid) };
+  openSettings("webhooks");
+}
+/** whWant, once the list is drawn: the card, or the form. */
+function whTakeWant() {
+  const w = whWant;
+  if (!w || !whData) return;
+  whWant = null;
+  if (w.hook) {
+    const card = $("swh-list").querySelector(`[data-hook="${CSS.escape(w.hook)}"]`);
+    if (card) { card.scrollIntoView({ block: "nearest" }); card.querySelector("button:not([disabled])")?.focus({ preventScroll: true }); }
+    return;
+  }
+  const sel = $("swh-session");
+  if ([...sel.options].some((o) => o.value === w.session)) sel.value = w.session;
+  $("swh-name").scrollIntoView({ block: "nearest" });
+  $("swh-name").focus({ preventScroll: true });
+}
 function setWhMsg(fn, kind) {
   whMsg = fn ? { fn, kind } : null;
   msgLine($("swh-msg"), fn, kind);
@@ -242,6 +273,7 @@ function renderWebhooks() {
   $("swh-full").hidden = !full;
   if (full) $("swh-full").textContent = t("err.too_many_webhooks", { max: whData.limits.hooks });
   setWhMsg(whMsg && whMsg.fn, whMsg && whMsg.kind);
+  whTakeWant();
 }
 /** The create form's events field and its hint: only while the kind is GitHub (a generic hook takes every post). */
 function whKindShown() {

@@ -250,4 +250,35 @@ ${fns}return {
     await flush();
     expect([ok.loads, ok.whDraft, ok.focused, ok.whMsg.fn()]).toEqual([0, null, ["edit:wa"], "hook.saved"]);
   });
+
+  // (Stage 5.6l, D295) a session's incoming sheet links here: a hook's card in view with its Edit button focused, or the
+  // create form set to that session (its name focused); done at the next render with the list, once
+  test("openWebhook / openWebhookNew: Settings > Webhooks at a hook's card, or the create form set to a session", () => {
+    const app = appSource();
+    expect(fnBody(app, "renderWebhooks")).toEndWith("whTakeWant();");
+    const did: string[] = [];
+    const card = { scrollIntoView: () => did.push("card in view"), querySelector: (q: string) => (q === "button:not([disabled])" ? { focus: () => did.push("edit focused") } : null) };
+    const sel = { value: "1", options: [{ value: "1" }, { value: "5" }] };
+    const name = { scrollIntoView: () => did.push("name in view"), focus: () => did.push("name focused") };
+    const list = { querySelector: (q: string) => (q === '[data-hook="aaaaaaaa"]' ? card : null) };
+    const $ = (id: string) => ({ "swh-list": list, "swh-session": sel, "swh-name": name } as Record<string, unknown>)[id];
+    const fns = ["openWebhook", "openWebhookNew", "whTakeWant"].map((n) => `${fnBody(app, n)}\n}\n`).join("");
+    const h = new Function("$", "CSS", "openSettings", `let whData = null, whWant = null;\n${fns}return { openWebhook, openWebhookNew, whTakeWant, data: (d) => { whData = d; }, want: () => whWant };`)($, { escape: (x: string) => x }, (tab: string) => did.push(`settings:${tab}`));
+    h.openWebhook("aaaaaaaa");
+    h.whTakeWant(); // (no list yet: kept for the render that has it)
+    expect([did, h.want()]).toEqual([["settings:webhooks"], { hook: "aaaaaaaa" }]);
+    h.data({ hooks: [] });
+    h.whTakeWant();
+    h.whTakeWant(); // (once)
+    expect([did, h.want()]).toEqual([["settings:webhooks", "card in view", "edit focused"], null]);
+    did.length = 0;
+    h.openWebhookNew("5");
+    h.whTakeWant();
+    expect([did, sel.value]).toEqual([["settings:webhooks", "name in view", "name focused"], "5"]);
+    // a session the picker does not list: the picker as it was, the form still focused
+    did.length = 0;
+    h.openWebhookNew("9");
+    h.whTakeWant();
+    expect([did, sel.value]).toEqual([["settings:webhooks", "name in view", "name focused"], "5"]);
+  });
 });

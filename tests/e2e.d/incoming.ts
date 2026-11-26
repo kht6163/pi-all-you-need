@@ -1,0 +1,93 @@
+// Stage 5.6l (D295; review R7 G7): a session's "Incoming automation" sheet (public/app.d/incoming.js) in a real page.
+// A fresh session gets a schedule and a webhook, another session a webhook of its own (made over HTTP from the page);
+// the row's ⋯ > Incoming automation… opens the sheet over the app (a layer, #app inert): the schedule's line, only this
+// session's hook, PR watch as the switch has it; Tab stays in it. Open scheduled messages closes it and opens the
+// schedules sheet (one layer), whose Esc gives the focus back to the row's ⋯; a schedule's line opens that sheet at its
+// card; a hook's Show in settings lands on its card in Settings > Webhooks with its Edit button focused. At 390 px the
+// sheet sits at the bottom, full width, nothing wider. Everything made is deleted at the end (also when a step fails).
+import { expect } from "bun:test";
+import { freshSession, layers, tabStaysIn, type E2EStep } from "../helpers/e2e.ts";
+
+const shown = `!document.getElementById("inc-sheet").hidden`;
+const key = (k: string) => `document.querySelector('#inc-body [data-inc-key="${k}"]')`;
+const more = `document.querySelector('#sessions .s-row.active .s-more')`;
+
+export default [
+  {
+    name: "incoming (Stage 5.6l): the session menu's sheet lists its schedule, its own webhook, PR watch; its buttons go to the schedules sheet, a schedule's card, the webhook's card; 390 px",
+    timeout: 45_000,
+    async run(ctx) {
+      const { page, fragSrv } = ctx;
+      const sid = await freshSession(ctx);
+      const post = (path: string, body: unknown) => page.eval<any>(`fetch(${JSON.stringify(path)}, { method: "POST", headers: { "content-type": "application/json" }, body: ${JSON.stringify(JSON.stringify(body))} }).then(async (r) => ({ status: r.status, body: await r.json() }))`);
+      const del = (path: string) => fetch(`${fragSrv.base}${path}`, { method: "DELETE", headers: { origin: fragSrv.base, "content-type": "application/json" } }).then((r) => r.status);
+      const pid = await page.eval<string>(`sessionList.find((s) => s.id === ${JSON.stringify(sid)}).projectId`);
+      let other = "";
+      const hooks: string[] = [];
+      try {
+        const o = await post("/api/sessions", { projectId: pid });
+        other = String(o.body.id);
+        const s = await post(`/api/sessions/${sid}/schedules`, { when: "in 2h e2e incoming check", zone: "UTC" });
+        expect(s.status).toBe(201);
+        for (const [name, session] of [["e2e-in-mine", sid], ["e2e-in-other", other]]) {
+          const h = await post("/api/webhooks", { name, session, kind: "generic", instructions: "", events: [] });
+          expect([name, h.status]).toEqual([name, 201]);
+          hooks.push(String(h.body.hook.id));
+        }
+        const switches = new Map(((await (await fetch(`${fragSrv.base}/api/extensions`)).json()) as { extensions: { id: string; on: boolean }[] }).extensions.map((e) => [e.id, e.on]));
+        const open = async () => {
+          await page.until(`!!${more}`, "the open session's row");
+          await page.eval(`${more}.click()`);
+          await page.until(`!document.getElementById("session-menu").hidden && !!document.querySelector('#session-menu [data-act="incoming"]')`, "the session menu");
+          await page.eval(`document.querySelector('#session-menu [data-act="incoming"]').click()`);
+          await page.until(`${shown} && ${layers(1)} && document.getElementById("app").inert && !!${key("sched:1")} && !!document.querySelector('#inc-body [data-inc="hooks"] .inc-hook')`, "the sheet with its groups");
+        };
+        await open();
+        // what it lists: the schedule (its text, the time), this session's hook only, PR watch as its switch is
+        expect(await page.eval(`[${key("sched:1")}.querySelector(".inc-text").textContent, ${key("sched:1")}.querySelector(".inc-when").textContent.length > 0,
+          [...document.querySelectorAll('#inc-body .inc-hook .inc-name')].map((n) => n.textContent), !!${key("prw-ext")}, !!${key("prw-open")}, !!${key("hooks-ext")}]`))
+          .toEqual(["e2e incoming check", true, ["e2e-in-mine"], switches.get("pr-watch") === false, switches.get("pr-watch") === true, switches.get("webhooks") === false]);
+        await tabStaysIn(page, "#inc-sheet .inc-pnl");
+        // Open scheduled messages: this sheet closes, the schedules sheet opens (one layer); its Esc: the focus on the row's ⋯
+        await page.eval(`${key("sched-open")}.click()`);
+        await page.until(`!${shown} && !document.getElementById("sched-sheet").hidden && ${layers(1)} && document.activeElement === document.getElementById("sch-quick-text")`, "the schedules sheet instead");
+        await page.key("Escape", "Escape", 27);
+        await page.until(`document.getElementById("sched-sheet").hidden && ${layers(0)} && !document.getElementById("app").inert && document.activeElement === ${more}`, "closed, the focus back on the row's ⋯");
+        // a schedule's line: the schedules sheet at its card
+        await open();
+        await page.eval(`${key("sched:1")}.click()`);
+        await page.until(`!${shown} && !document.getElementById("sched-sheet").hidden && ${layers(1)} && document.activeElement === document.querySelector('#sch-list [data-sch-edit="1"]')`, "the schedule's card focused");
+        await page.key("Escape", "Escape", 27);
+        await page.until(`document.getElementById("sched-sheet").hidden && ${layers(0)}`, "closed");
+        // the hook's Show in settings: its card in Settings > Webhooks, its Edit button focused
+        await open();
+        await page.eval(`${key(`hook:${hooks[0]}`)}.click()`);
+        await page.until(`!${shown} && location.hash === "#settings/webhooks" && !!document.activeElement && !!document.activeElement.closest('#swh-list [data-hook="${hooks[0]}"]') && document.activeElement.dataset.whAct === "edit"`, "the hook's card, Edit focused");
+        await page.eval(`document.getElementById("st-close").click()`);
+        await page.until(`document.getElementById("settings").hidden && ${layers(0)}`, "settings closed");
+        // a phone: at the bottom, full width, nothing wider than the screen; Esc closes it
+        try {
+          await page.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+          await page.until(`innerWidth === 390`, "390 px");
+          await open();
+          const m = await page.eval(`(() => {
+            const p = document.querySelector("#inc-sheet .inc-pnl").getBoundingClientRect();
+            const wide = [...document.querySelectorAll("#inc-sheet .inc-pnl *")].filter((n) => n.getClientRects().length && n.getBoundingClientRect().right > 391).map((n) => n.className || n.tagName);
+            return { panel: [Math.round(p.left), Math.round(p.width), Math.round(p.bottom) >= innerHeight - 1], wide, scroll: document.querySelector("#inc-sheet .inc-pnl").scrollWidth <= 390 };
+          })()`);
+          expect(m).toEqual({ panel: [0, 390, true], wide: [], scroll: true });
+          await page.key("Escape", "Escape", 27);
+          await page.until(`!${shown} && ${layers(0)}`, "closed");
+        } finally {
+          await page.send("Emulation.clearDeviceMetricsOverride", {});
+        }
+        await page.until(`innerWidth > 899`, "the desktop width again");
+        expect(page.errors).toEqual([]);
+      } finally {
+        for (const id of hooks) expect([id, await del(`/api/webhooks/${id}`)]).toEqual([id, 200]);
+        await del(`/api/sessions/${sid}/schedules/1`);
+        if (other) await fetch(`${fragSrv.base}/api/sessions/${other}/delete`, { method: "POST", headers: { origin: fragSrv.base, "content-type": "application/json" }, body: "{}" });
+      }
+    },
+  },
+] satisfies E2EStep[];

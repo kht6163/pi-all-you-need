@@ -1221,6 +1221,35 @@
     "err.host_overlap": "在沙箱中运行的项目“{project}”包含此项目的文件夹或位于其中，因此不能关闭此项目的沙箱。请将该项目从列表中移除，或也关闭它的沙箱。",
     "err.host_remote_project": "SSH 远程项目在本机上没有沙箱。",
 
+    // ---- incoming
+    // A session's "Incoming automation" sheet (Stage 5.6l, public/app.d/incoming.js): its scheduled messages, PR watches and webhooks, read only
+    "inc.menu": "传入的自动化…",
+    "inc.launcher": "此会话的传入自动化",
+    "inc.title": "传入的自动化 · {title}",
+    "inc.close": "关闭", // SHORT
+    "inc.lead": "这些可以自行给此会话发消息。各自在其所在的界面修改。",
+    "inc.loading": "正在加载…",
+    "inc.stateFailed": "无法加载会话：{error}",
+    "inc.openExtensions": "打开扩展",
+    "inc.sched.title": "定时消息",
+    "inc.sched.none": "没有定时消息。",
+    "inc.sched.more": "{count, plural, other {定时消息中还有 # 条}}",
+    "inc.sched.skipped": "有跳过的轮次", // SHORT
+    "inc.sched.open": "打开定时消息",
+    "inc.sched.add": "添加定时消息",
+    "inc.prw.title": "PR 监视",
+    "inc.prw.none": "没有正在监视的 PR。",
+    "inc.prw.off": "PR 监视已关闭：监视会等待，不会询问 GitHub。",
+    "inc.prw.sub": "此会话为另一个会话工作：由其父会话监视 PR。",
+    "inc.prw.elsewhere": "打开此会话即可在这里监视 PR。",
+    "inc.prw.manage": "打开 PR 监视…",
+    "inc.hooks.title": "Webhook",
+    "inc.hooks.none": "没有发往此会话的 Webhook。",
+    "inc.hooks.off": "Webhook 已关闭：所有地址都返回 404。",
+    "inc.hooks.failed": "无法加载 Webhook。",
+    "inc.hooks.show": "在设置中查看",
+    "inc.hooks.make": "创建 Webhook",
+
     // ---- language
     "lang.name": "简体中文",
     "lang.label": "语言",

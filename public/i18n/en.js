@@ -1221,6 +1221,35 @@
     "err.host_overlap": "Project “{project}”, which runs in its sandbox, holds this project's folder or lies inside it, so this one may not run without the sandbox. Remove that project from the list or turn off its sandbox too.",
     "err.host_remote_project": "An SSH remote project has no sandbox on this machine.",
 
+    // ---- incoming
+    // A session's "Incoming automation" sheet (Stage 5.6l, public/app.d/incoming.js): its scheduled messages, PR watches and webhooks, read only
+    "inc.menu": "Incoming automation…",
+    "inc.launcher": "Incoming automation of this session",
+    "inc.title": "Incoming automation · {title}",
+    "inc.close": "Close", // SHORT
+    "inc.lead": "What can send this session a message by itself. Each is changed where it lives.",
+    "inc.loading": "Loading…",
+    "inc.stateFailed": "Could not load the session: {error}",
+    "inc.openExtensions": "Open Extensions",
+    "inc.sched.title": "Scheduled messages",
+    "inc.sched.none": "No scheduled message.",
+    "inc.sched.more": "{count, plural, one {# more in the scheduled messages} other {# more in the scheduled messages}}",
+    "inc.sched.skipped": "Turns skipped", // SHORT
+    "inc.sched.open": "Open scheduled messages",
+    "inc.sched.add": "Schedule a message",
+    "inc.prw.title": "PR watch",
+    "inc.prw.none": "No pull request is watched.",
+    "inc.prw.off": "PR watch is off: watches wait and GitHub is not asked.",
+    "inc.prw.sub": "This session works for another one: its parent watches pull requests.",
+    "inc.prw.elsewhere": "Open this session to watch a pull request from it.",
+    "inc.prw.manage": "Open PR watch…",
+    "inc.hooks.title": "Webhooks",
+    "inc.hooks.none": "No webhook posts to this session.",
+    "inc.hooks.off": "Webhooks are off: every address answers 404.",
+    "inc.hooks.failed": "Could not load the webhooks.",
+    "inc.hooks.show": "Show in settings",
+    "inc.hooks.make": "Make a webhook",
+
     // ---- language
     "lang.name": "English",
     "lang.label": "Language",

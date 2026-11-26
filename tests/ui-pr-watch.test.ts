@@ -1,14 +1,14 @@
 // PR watch in the UI (Stage 3.3j; several PRs 3.4k): lib.d/pr-watch.js (the state's watches read safely, the pill's
 // summary of several, status and checks keys, /watch's argument, the PR address that may become a link, the error codes), the prw.* / note.prw_* / err.prw_* /
 // ext.pr-watch.* / cmd.watch texts in every language with the same placeholders, and app.d/pr-watch.js: its
-// registrations (state 196, sessionOpen 196, sessionClose 166, relocalize 286, sessionMenu 66, launcher 66; the dialog
+// registrations (state 196, sessionOpen 196, sessionClose 166, relocalize 286, launcher 66 (its session menu entry is the incoming sheet's since Stage 5.6l); the dialog
 // overlay "pr-watch"; the "/watch" command; the "pr-event" card), the dialog's open / close / keyboard, the pill and the
 // icon built by the fragment (no index.html edit), the card rendered on a fake DOM, CSS and no inline style.
 // Browser-less (tests/e2e.d/pr-watch.ts uses it in Chrome). Run: bun test tests/ui-pr-watch.test.ts
 import { describe, expect, test } from "bun:test";
 import { FakeEl, fakeDoc, ser } from "./helpers/fakedom.ts";
 import { isHost } from "../src/github.ts";
-import { appSource, commandRunner, cssSource, fnBody, hooks, itemTypeRegs, loadLib, menuEntry, overlayRegs, publicSource, withLocale } from "./helpers/source.ts";
+import { appSource, commandRunner, cssSource, fnBody, hooks, itemTypeRegs, loadLib, menuEntries, overlayRegs, publicSource, withLocale } from "./helpers/source.ts";
 
 for (const f of ["ko", "en", "ja", "zh-CN"]) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -114,8 +114,9 @@ describe("the page", () => {
     const mine: [string, string, number][] = [["state", "syncPrWatch", 196], ["sessionOpen", "() => { closePrWatch(); prwWatches = []; prwSyncChip(); }", 196],
       ["sessionClose", "() => { closePrWatch(); prwWatches = []; prwSyncChip(); }", 166], ["relocalize", "() => { labelPrWatch(); prwSyncChip(); renderPrWatch(); }", 286]];
     for (const [hook, fn, order] of mine) expect([hook, hooks(app, hook).find((x) => x.fn === fn)?.order]).toEqual([hook, order]);
-    for (const hook of ["launcher", "sessionMenu"]) expect([hook, hooks(frag, hook).map((h) => h.order)]).toEqual([hook, [66]]);
-    expect(menuEntry(app, "sessionMenu", "pr-watch")).toBe('(menu, s) => menu.item({ act: "pr-watch", icon: "git-pull-request", label: "prw.menu", hidden: s.id !== current || prwIsSub(), run: () => openPrWatch() })');
+    expect(hooks(frag, "launcher").map((h) => h.order)).toEqual([66]);
+    // (Stage 5.6l, D295) the session menu's entry moved into its "Incoming automation…" sheet (tests/ui-incoming.test.ts)
+    expect([hooks(frag, "sessionMenu"), menuEntries(app, "sessionMenu").some((e) => e.act === "pr-watch")]).toEqual([[], false]);
     const ov = overlayRegs(app).find((o) => o.name === "pr-watch");
     expect(ov).toMatchObject({ close: "() => closePrWatch()", closeOn: { login: 66, hashchange: 26, "open:overlay": 16, "open:menu": 16, "open:launcher": 36, "open:settings": 46, settings: 36 } });
     const cmd = commandRunner(app, "watch");

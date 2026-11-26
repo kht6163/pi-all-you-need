@@ -6,7 +6,7 @@
 // (the state's `prWatches`: watching, or how they ended, until dismissed; "PR #7 +1" for several) and opens the dialog;
 // the dialog lists them, one row each (status, checks, messages sent, notes; Stop asks first in its row, Dismiss), and
 // starts another (a number, an address, or empty: the branch's PR) while the session has room;
-// "/watch [pr | stop [pr] | list]", the session menu and the launcher open or do the same. A watch's message to the agent is a
+// "/watch [pr | stop [pr] | list]", the session menu's incoming sheet (Stage 5.6l) and the launcher open or do the same. A watch's message to the agent is a
 // folded card (item "pr-event"); its start and end are notes (note.prw_*). The dialog is an overlay (Esc, Back, the
 // backdrop and Close close it; modal: #app inert). The switch is "pr-watch" in Settings > Extensions (off: the dialog
 // says so, with a button there). The pull-request icon is added to the page's sprite here.
@@ -322,7 +322,7 @@ App.command("watch", async (arg, sid) => {
   const w = prWatchViews(r).find((v) => v.id === r.id);
   if (w) notice(() => t("prw.started", { number: w.number }), "info");
 });
-App.on("sessionMenu", (menu, s) => menu.item({ act: "pr-watch", icon: "git-pull-request", label: "prw.menu", hidden: s.id !== current || prwIsSub(), run: () => openPrWatch() }), 66); // the open session's (not a subagent's)
+// (Stage 5.6l, D295) not in the session ⋯ menu any more: its "Incoming automation…" sheet has the button (the open session's, not a subagent's)
 App.on("launcher", (L) => { if (current && !prwIsSub()) L.act(t("prw.menu"), "git-pull-request", () => openPrWatch(), { keywords: "github pull request pr watch ci review" }); }, 66);
 
 /** A watch's message to the agent: the PR, what was found (chips), the text it got folded under it, a link to the PR. */

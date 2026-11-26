@@ -1220,6 +1220,35 @@
     "err.host_overlap": "サンドボックス内で動くプロジェクト「{project}」がこのプロジェクトのフォルダーを含むかその中にあるため、サンドボックスをオフにできません。そのプロジェクトを一覧から外すか、そのプロジェクトのサンドボックスもオフにしてください。",
     "err.host_remote_project": "SSH リモートプロジェクトには、このマシンのサンドボックスがありません。",
 
+    // ---- incoming
+    // A session's "Incoming automation" sheet (Stage 5.6l, public/app.d/incoming.js): its scheduled messages, PR watches and webhooks, read only
+    "inc.menu": "受信する自動化…",
+    "inc.launcher": "このセッションの受信する自動化",
+    "inc.title": "受信する自動化 · {title}",
+    "inc.close": "閉じる", // SHORT
+    "inc.lead": "このセッションにひとりでにメッセージを送れるものです。変更はそれぞれの画面で行います。",
+    "inc.loading": "読み込み中…",
+    "inc.stateFailed": "セッションを読み込めませんでした: {error}",
+    "inc.openExtensions": "拡張機能を開く",
+    "inc.sched.title": "予約メッセージ",
+    "inc.sched.none": "予約メッセージはありません。",
+    "inc.sched.more": "{count, plural, other {予約メッセージにあと # 件}}",
+    "inc.sched.skipped": "スキップした回あり", // SHORT
+    "inc.sched.open": "予約メッセージを開く",
+    "inc.sched.add": "予約を追加",
+    "inc.prw.title": "PR 監視",
+    "inc.prw.none": "監視中の PR はありません。",
+    "inc.prw.off": "PR 監視はオフです: 監視は待機し、GitHub には問い合わせません。",
+    "inc.prw.sub": "このセッションは別のセッションのために動いています: PR 監視は親セッションが行います。",
+    "inc.prw.elsewhere": "このセッションを開くと、ここから PR を監視できます。",
+    "inc.prw.manage": "PR 監視を開く…",
+    "inc.hooks.title": "Webhook",
+    "inc.hooks.none": "このセッションに送る Webhook はありません。",
+    "inc.hooks.off": "Webhook はオフです: どのアドレスも 404 を返します。",
+    "inc.hooks.failed": "Webhook を読み込めませんでした。",
+    "inc.hooks.show": "設定で表示",
+    "inc.hooks.make": "Webhook を作成",
+
     // ---- language
     "lang.name": "日本語",
     "lang.label": "言語",

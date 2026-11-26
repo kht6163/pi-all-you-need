@@ -1243,6 +1243,35 @@
     "err.host_overlap": "샌드박스 안에서 도는 프로젝트 “{project}”가 이 프로젝트의 폴더를 담고 있거나 그 안에 있어서 샌드박스를 끌 수 없어요. 그 프로젝트를 목록에서 빼거나 그 프로젝트도 샌드박스를 끄세요.",
     "err.host_remote_project": "SSH 원격 프로젝트에는 이 컴퓨터의 샌드박스가 없어요.",
 
+    // ---- incoming
+    // A session's "Incoming automation" sheet (Stage 5.6l, public/app.d/incoming.js): its scheduled messages, PR watches and webhooks, read only
+    "inc.menu": "들어오는 자동화…",
+    "inc.launcher": "이 세션의 들어오는 자동화",
+    "inc.title": "들어오는 자동화 · {title}",
+    "inc.close": "닫기", // SHORT
+    "inc.lead": "이 세션에 저절로 메시지를 보낼 수 있는 것들이에요. 바꾸기는 각자의 화면에서 해요.",
+    "inc.loading": "불러오는 중…",
+    "inc.stateFailed": "세션을 불러오지 못했어요: {error}",
+    "inc.openExtensions": "확장 열기",
+    "inc.sched.title": "예약 메시지",
+    "inc.sched.none": "예약된 메시지가 없어요.",
+    "inc.sched.more": "{count, plural, other {예약 메시지에 #개 더}}",
+    "inc.sched.skipped": "건너뛴 차례 있음", // SHORT
+    "inc.sched.open": "예약 메시지 열기",
+    "inc.sched.add": "예약 추가",
+    "inc.prw.title": "PR 감시",
+    "inc.prw.none": "감시 중인 PR이 없어요.",
+    "inc.prw.off": "PR 감시가 꺼져 있어요: 감시는 기다리고 GitHub에 묻지 않아요.",
+    "inc.prw.sub": "이 세션은 다른 세션을 위해 일해요: PR 감시는 부모 세션이 해요.",
+    "inc.prw.elsewhere": "이 세션을 열면 여기서 PR을 감시할 수 있어요.",
+    "inc.prw.manage": "PR 감시 열기…",
+    "inc.hooks.title": "웹훅",
+    "inc.hooks.none": "이 세션으로 보내는 웹훅이 없어요.",
+    "inc.hooks.off": "웹훅이 꺼져 있어요: 모든 주소가 404로 답해요.",
+    "inc.hooks.failed": "웹훅을 불러오지 못했어요.",
+    "inc.hooks.show": "설정에서 보기",
+    "inc.hooks.make": "웹훅 만들기",
+
     // ---- language
     "lang.name": "한국어",
     "lang.label": "언어",

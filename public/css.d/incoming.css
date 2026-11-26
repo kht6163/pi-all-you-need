@@ -1,0 +1,42 @@
+/* ---- incoming automation (Stage 5.6l, D295; public/app.d/incoming.js): a session's sheet of what can message it by
+   itself (scheduled messages, PR watches, webhooks), read only, its buttons going where each is changed. #confirm's
+   scaffolding (.confirm, .cf-backdrop, .cf-panel); a phone gets it at the bottom, full width. No inline styles (CSP). */
+.inc-pnl{ width:min(560px, 100%); max-height:min(88vh, 900px); padding:var(--s-4); gap:var(--s-3); border-top-color:var(--accent); }
+.inc-pnl:focus{ outline:none; }
+.inc-head{ display:flex; align-items:center; gap:var(--s-2); }
+.inc-title{ display:flex; align-items:center; gap:var(--s-2); flex:1; min-width:0; margin:0; font-size:16px; }
+.inc-title .i{ color:var(--fg-muted); flex:none; }
+.inc-title-text{ overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.inc-close{ flex:none; }
+.inc-lead{ margin:0; font-size:12px; color:var(--fg-muted); overflow-wrap:anywhere; }
+.inc-body{ display:flex; flex-direction:column; gap:var(--s-3); min-width:0; }
+.inc-group{ display:flex; flex-direction:column; gap:var(--s-2); min-width:0; padding-top:var(--s-3); border-top:1px solid var(--border); }
+.inc-group-title{ display:flex; align-items:center; gap:var(--s-2); margin:0; font-size:14px; font-weight:600; }
+.inc-group-title .i{ width:14px; height:14px; color:var(--fg-muted); flex:none; }
+.inc-list{ list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:var(--s-1); min-width:0; }
+.inc-item{ display:flex; align-items:center; gap:var(--s-2); min-width:0; padding:var(--s-1) var(--s-2); border:1px solid var(--border); border-radius:var(--r-md); background:var(--surface); }
+.inc-item:has(> .inc-row){ padding:0; }
+.inc-row{ flex:1; min-width:0; display:flex; flex-direction:column; gap:2px; padding:var(--s-1) var(--s-2); border:0; border-radius:var(--r-md); background:none; color:var(--fg); text-align:left; cursor:pointer; min-height:44px; }
+.inc-row:hover{ background:var(--surface-2); }
+.inc-row[data-paused] .inc-text{ color:var(--fg-muted); }
+.inc-when-line{ display:flex; flex-wrap:wrap; align-items:center; gap:4px var(--s-2); min-width:0; }
+.inc-when{ font-size:12px; color:var(--fg-muted); overflow-wrap:anywhere; min-width:0; }
+.inc-badge{ padding:0 6px; border:1px solid var(--border-strong); border-radius:var(--r-full); color:var(--fg-muted); font-size:11px; line-height:18px; white-space:nowrap; }
+.inc-badge.inc-warn{ border-color:var(--warning); color:var(--warning); }
+.inc-text{ font-size:14px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.inc-prw{ flex-direction:column; align-items:flex-start; gap:2px; }
+.inc-hook-text{ flex:1; min-width:0; display:flex; flex-direction:column; gap:2px; }
+.inc-name{ font-size:14px; overflow-wrap:anywhere; min-width:0; }
+.inc-meta{ font-size:12px; color:var(--fg-muted); overflow-wrap:anywhere; min-width:0; }
+.inc-hook .inc-act{ flex:none; }
+.inc-note{ margin:0; font-size:13px; color:var(--fg-muted); overflow-wrap:anywhere; }
+.inc-note.inc-error{ color:var(--danger); }
+.inc-acts{ display:flex; flex-wrap:wrap; gap:var(--s-2); }
+
+/* a phone: the sheet at the bottom, full width; a hook's button under its name */
+@media (max-width: 599px){
+  .inc-board{ place-items:end stretch; padding:0; }
+  .inc-pnl{ width:100%; max-height:92dvh; border-radius:var(--r-xl) var(--r-xl) 0 0; padding:var(--s-3); }
+  .inc-hook{ flex-wrap:wrap; }
+}
+@media (hover: none), (pointer: coarse){ .inc-act{ min-height:44px; } }

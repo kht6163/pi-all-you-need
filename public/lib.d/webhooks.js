@@ -69,12 +69,14 @@
   const webhookEventsText = (events) => (Array.isArray(events) ? events.join(", ") : "");
   /**
    * The line under a hook's name: its kind, its session, how many posts it sent and when the last came; a GitHub hook's
-   * events (all, or only the listed ones) and how many posts its filter left out since the server started.
+   * events (all, or only the listed ones) and how many posts its filter left out since the server started. `session`
+   * false (Stage 5.6l: the session's own incoming sheet, which names it already): without the session part.
    */
-  function webhookMeta(h, when) {
-    const session = h.sessionGone ? t("hook.sessionGone") : t("hook.session", { title: webhookSessionName(h.sessionTitle, h.session) });
+  function webhookMeta(h, when, session = true) {
     const posts = h.count ? t("hook.posts", { count: h.count, when }) : t("hook.noPosts");
-    const parts = [t(h.kind === "github" ? "hook.kindGithub" : "hook.kindGeneric"), session, posts];
+    const parts = [t(h.kind === "github" ? "hook.kindGithub" : "hook.kindGeneric")];
+    if (session) parts.push(h.sessionGone ? t("hook.sessionGone") : t("hook.session", { title: webhookSessionName(h.sessionTitle, h.session) }));
+    parts.push(posts);
     if (h.kind === "github") {
       const events = Array.isArray(h.events) ? h.events : [];
       parts.push(events.length ? t("hook.eventsOnly", { list: webhookEventsText(events) }) : t("hook.eventsAll"));

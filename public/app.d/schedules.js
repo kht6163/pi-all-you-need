@@ -152,8 +152,11 @@ function schLabel() {
   document.querySelector("#sch-new span").textContent = t("sched.new");
   $("sch-msg").textContent = sch.msg ? sch.msg() : "";
 }
-/** Open session `id`'s scheduled messages (the open one's from its state, another's fetched first: GET /state). */
-async function openSchedules(id) {
+/**
+ * Open session `id`'s scheduled messages (the open one's from its state, another's fetched first: GET /state); `card`
+ * (Stage 5.6l: a line of the session's incoming sheet): that schedule's card focused instead of the quick add.
+ */
+async function openSchedules(id, card) {
   let items = [];
   if (id === current && lastState) items = lastState.schedules || [];
   else {
@@ -168,7 +171,8 @@ async function openSchedules(id) {
   $("sch-quick-text").value = "";
   schLabel();
   schRender();
-  $("sch-quick-text").focus();
+  if (card && $("sch-list").querySelector(`[data-sch-edit="${CSS.escape(String(card))}"]`)) schFocusCard(String(card));
+  else $("sch-quick-text").focus();
 }
 function closeSchedules(refocus) {
   if (!sch) return;

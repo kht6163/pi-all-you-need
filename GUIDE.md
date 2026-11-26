@@ -1546,7 +1546,7 @@ messages were relayed by the owner's assistant at the owner's request (the unatt
 
 ### PR watch
 
-`/watch` (or the session menu) makes a session watch pull requests of its repository (up to 5 per session, on
+`/watch` (or the launcher, or the session menu's **Incoming automation…**) makes a session watch pull requests of its repository (up to 5 per session, on
 `github.com` or on a GitHub Enterprise host the server's `gh` is signed in to). A durable
 background task looks at each one every few minutes with the server's logged-in **read-only** `gh` and, while the
 session is idle, sends one follow-up message when there is something to do: failing checks, a merge conflict, new
@@ -1592,6 +1592,15 @@ Settings > Webhooks creates addresses: `POST /hook/<id>` checked with GitHub's `
 `<event>` / `<event>.<action>` filters), or a generic
 `POST /hook/<id>/<secret>`. A delivery becomes the target session's next message, with the payload fenced as data.
 Every failure answers the same 404.
+
+**Incoming automation** (a session's ⋯ menu, or the launcher for the open session) shows on one sheet what can send
+that session a message by itself: its scheduled messages (the next time, how one repeats, Paused; five, then how many
+more), its PR watches (or that its parent watches, for a subagent or team member, or that the switch is off) and the
+webhooks that post to it (their kind, posts and events). It changes nothing itself: a schedule's line opens the
+schedules sheet at its card, **Open scheduled messages** the sheet, **Watch a PR…** the open session's PR watch
+dialog, a webhook's **Show in settings** its card in Settings > Webhooks, **Make a webhook** the create form set to
+this session, and a switch that is off **Open Extensions**. The open session's sheet follows it live; another
+session's shows it as it was when opened.
 
 ### Spend and token limits
 
