@@ -8,7 +8,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import * as A from "../src/agent.ts";
-import { checkTail, CUT_OFF_TAIL, GOAL_PREFIX, goalCheckNote, goalCommand, goalContinue, goalEntryText, goalField, GoalRefused, goalSection, MAX_CHECKS, MAX_GOAL_COMMAND, TAIL_CHARS } from "../src/goals.ts";
+import { checkTail, CUT_OFF_TAIL, GOAL_PREFIX, goalCheckNote, goalCommand, goalContinue, goalEndField, goalEntryText, goalField, GoalRefused, goalSection, MAX_CHECKS, MAX_GOAL_COMMAND, TAIL_CHARS } from "../src/goals.ts";
 import { registerSecret } from "../src/mask.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { sseState } from "./helpers/http.ts";
@@ -57,6 +57,10 @@ describe("goals.ts", () => {
     expect(goalEntryText("met", "bun test", 2, 5)).toContain("passes (check 2 of 5)");
     expect(goalField({ command: `x ${SECRET}`, tries: 1, max: 5, at: 9, counted: ["7"] }, (s) => s.replace(SECRET, "***"))).toEqual({ goal: { command: "x ***", tries: 1, max: 5, at: 9 } });
     expect([goalField(undefined, String), goalField({ command: "" }, String)]).toEqual([{}, {}]);
+    // (Stage 5.6h, D292) how the last goal ended: met or gave_up only, numbers as numbers
+    expect(goalEndField({ event: "met", at: 7, tries: 2, max: 5, extra: 1 })).toEqual({ goalEnd: { event: "met", at: 7, tries: 2, max: 5 } });
+    expect(goalEndField({ event: "gave_up", at: "x", tries: 5 })).toEqual({ goalEnd: { event: "gave_up", at: 0, tries: 5, max: MAX_CHECKS } });
+    expect([goalEndField(undefined), goalEndField({ event: "set" }), goalEndField("met")]).toEqual([{}, {}, {}]);
     expect(goalSection({ command: `t ${SECRET}`, max: 5 })).toBe("This session has a goal: `t [REDACTED]` must pass. It runs in the working directory after each of your final answers; while it fails, you get the end of its output and keep going, for 5 checks at most.");
   });
 });
@@ -99,7 +103,8 @@ describe("the goal hook in the agent", () => {
       expect(await A.sessionGoal(agent, c)).toEqual({ goal: { command: "bun test", tries: 0, max: 5, at: set.goal!.at } });
       const s = await run(agent, c, "hello");
       expect(calls).toEqual(["bun test", "bun test", "bun test"]);
-      expect(await A.sessionGoal(agent, c)).toEqual({});
+      // (Stage 5.6h, D292) the goal is gone; how it ended stays for the work chip
+      expect(await A.sessionGoal(agent, c)).toEqual({ goalEnd: { event: "met", at: expect.any(Number), tries: 3, max: 5 } });
       expect(changed.length).toBeGreaterThan(0);
       const ns = notes(s);
       expect(ns.map((n: any) => n.code)).toEqual(["goal_set", "goal_failed", "goal_failed", "goal_met"]);
@@ -115,6 +120,14 @@ describe("the goal hook in the agent", () => {
       expect(JSON.stringify(s)).not.toContain(SECRET);
       await run(agent, c, "again");
       expect(calls.length).toBe(3);
+      // (Stage 5.6h) the person's next message clears it (the server's messages route notes it), the state pushed
+      const pushed = changed.length;
+      await A.notePersonMessage(String(c.id));
+      expect(await A.sessionGoal(agent, c)).toEqual({});
+      expect(changed.length).toBe(pushed + 1);
+      // nothing to clear: no commit, no push
+      await A.notePersonMessage(String(c.id));
+      expect(changed.length).toBe(pushed + 1);
     });
   }, 60000);
 
@@ -158,7 +171,20 @@ describe("the goal hook in the agent", () => {
       const ns = notes(s);
       expect(ns.map((n: any) => n.code)).toEqual(["goal_set", "goal_failed", "goal_failed", "goal_failed", "goal_failed", "goal_gave_up"]);
       expect([ns[5].params.tries, ns[5].params.code, ns[5].output]).toEqual([5, 2, "nope 5"]);
+      // (Stage 5.6h, D292) given up: kept as the end; a new goal replaces it, a clear drops both
+      expect(await A.sessionGoal(agent, c)).toEqual({ goalEnd: { event: "gave_up", at: expect.any(Number), tries: 5, max: 5 } });
+      await A.setGoal(c, "true", agent);
+      expect(Object.keys(await A.sessionGoal(agent, c))).toEqual(["goal"]);
+      const cl = await A.clearGoal(c, agent);
+      expect([cl.changed, cl.dropped]).toEqual([true, true]);
       expect(await A.sessionGoal(agent, c)).toEqual({});
+      // an end alone: cleared, changed, no goal dropped (no note)
+      await agent.harness.conversation(c.id, ctx).then((cv: any) => cv.commit(async (tx: any) => { (await tx.doc(A.SessionMeta, cv.id)).goalEnd = { event: "met", at: 1, tries: 1, max: 5 }; }, ctx));
+      expect((await A.sessionGoal(agent, c)).goalEnd?.event).toBe("met");
+      const end = await A.clearGoal(c, agent);
+      expect([end.changed, end.dropped]).toEqual([true, false]);
+      expect(await A.sessionGoal(agent, c)).toEqual({});
+      expect(notes(await state(c)).map((n: any) => n.code).slice(-2)).toEqual(["goal_set", "goal_dropped"]);
     });
   }, 60000);
 
@@ -245,7 +271,7 @@ describe("a restart during a check", () => {
       // the cut-off check counted as check 1; the next answer's check passed
       expect(calls).toEqual(["check", "check"]);
       expect(codes).toEqual(["goal_set", "goal_cut_off", "goal_met"]);
-      expect(await A.sessionGoal(agent, c)).toEqual({});
+      expect(await A.sessionGoal(agent, c)).toEqual({ goalEnd: { event: "met", at: expect.any(Number), tries: 2, max: 5 } }); // (Stage 5.6h)
     } finally {
       await agent.harness.close(ctx).catch(() => {});
       await agent.codemode.close().catch(() => {});
@@ -336,6 +362,14 @@ describe("goals over HTTP (the check in the project's sandbox)", () => {
     expect(JSON.stringify(st)).not.toContain(SECRET);
     await waitLog(s, `session ${sid} goal check 1 of 5 failed (exit code 3)`);
     await waitLog(s, `session ${sid} goal met after 2 check(s)`);
+    // (Stage 5.6h, D292) how it ended stays in the state until the person writes again (the open stream too)
+    expect(st.goalEnd).toEqual({ event: "met", at: expect.any(Number), tries: 2, max: 5 });
+    const sse = await sseState(s.base, sid), seen = sse.states;
+    expect(seen[seen.length - 1].goalEnd?.event).toBe("met");
+    expect((await post(`/api/sessions/${sid}/messages`, { text: "thanks" })).status).toBe(202);
+    await until("the stream's goal end gone", () => seen[seen.length - 1], (x: any) => !("goalEnd" in x));
+    sse.close();
+    expect("goalEnd" in (await idle())).toBe(false);
   }, 60000);
 
   test("Stop during a check: killed at once, the goal dropped", async () => {

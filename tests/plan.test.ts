@@ -8,8 +8,10 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import * as A from "../src/agent.ts";
 import { blockedInPlanMode, commandWords, PLAN_APPROVED, PLANNING, planField, readOnlyCommand } from "../src/plan.ts";
-import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
+import { gate } from "./helpers/gate.ts";
 import { sseState } from "./helpers/http.ts";
+import { poll } from "./helpers/poll.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 import { viewState } from "../src/durable-views.ts";
 
@@ -130,7 +132,8 @@ text("read " + (await tools.read({path: "a.txt"})).trim() + " / " + e);`);
 
 const testHome = join(tmp, "fake-home");
 mkdirSync(testHome, { recursive: true });
-const SERVER_ENV = { HOME: testHome };
+const PLAN_SECRET = "plan-goal-secret-0123456789abcdef";
+const SERVER_ENV = { HOME: testHome, PIAYN_STUB_SECRET: PLAN_SECRET };
 
 describe("plan mode over HTTP", () => {
   const home = join(tmp, "home");
@@ -243,6 +246,49 @@ describe("plan mode over HTTP", () => {
     await waitLog(s, `session ${sid} plan approved`);
     r = await post(`/api/sessions/${sid}/plan`, { approve: true });
     expect([r.status, r.j.code]).toEqual([409, "plan_off"]);
+  }, 60000);
+
+  // (Stage 5.6h, D292) a plan approved with a goal: the command checked first (as POST /goal; a refusal changes
+  // nothing), the goal set before the approval goes (so the run it starts is checked), a send that fails takes it back
+  // (only that one) and puts back the goal it replaced
+  test("approve with a goal: refusals change nothing; a failed send takes it back; set before the approval goes, checked after the answer", async () => {
+    const r0 = await post("/api/sessions", { projectId: pid });
+    expect(r0.status).toBe(201);
+    const id = String(r0.j.id);
+    const state = async () => (await get(`/api/sessions/${id}/state`)).j;
+    const settled = () => poll("the session to settle", state, { ok: (x: any) => !x.busy && !(x.items ?? []).some((i: any) => i.queued), ms: 30_000 });
+    const approvals = (x: any) => x.items.filter((i: any) => i.type === "user" && i.text === PLAN_APPROVED).length;
+    expect((await post(`/api/sessions/${id}/plan`, { on: true })).status).toBe(200);
+    expect((await post(`/api/sessions/${id}/messages`, { text: "STUB_PLAN" })).status).toBe(202);
+    const at = (await settled()).plan.at;
+    for (const [goal, status, code] of [["", 400, "bad_goal"], [5, 400, "bad_goal"], ["x".repeat(2001), 413, "text_too_long"], ["grep -q '[REDACTED]' log", 400, "goal_masked"], [`echo ${PLAN_SECRET}`, 400, "goal_secret"]] as const) {
+      const r = await post(`/api/sessions/${id}/plan`, { approve: true, goal });
+      expect([String(goal).slice(0, 20), r.status, r.j.code]).toEqual([String(goal).slice(0, 20), status, code]);
+    }
+    let st = await state();
+    expect([st.plan, "goal" in st, approvals(st)]).toEqual([{ on: true, at }, false, 0]);
+    // a goal there already, and a "!" command running: the approval's send is refused; plan mode and that goal as before
+    expect((await post(`/api/sessions/${id}/goal`, { command: "echo old" })).status).toBe(200);
+    const g = gate(P, `plan-goal-${TAG}`);
+    expect((await post(`/api/sessions/${id}/shell`, { command: g.cmd })).status).toBe(202);
+    let r = await post(`/api/sessions/${id}/plan`, { approve: true, goal: "true" });
+    expect([r.status, r.j.code]).toEqual([409, "shell_running"]);
+    st = await state();
+    expect([st.plan, st.goal?.command, approvals(st)]).toEqual([{ on: true, at }, "echo old", 0]);
+    g.open();
+    await poll("the command to end", state, { ok: (x: any) => !x.shell, ms: 30_000 });
+    // approved with the goal: 202 says it, the goal is set before the approval goes; its check passes after the answer
+    r = await post(`/api/sessions/${id}/plan`, { approve: true, goal: "true" });
+    expect([r.status, r.j.approved, r.j.goal?.command, r.j.goal?.tries]).toEqual([202, true, "true", 0]);
+    st = await poll("the goal met", state, { ok: (x: any) => x.goalEnd?.event === "met" && !x.busy, ms: 30_000 });
+    expect(["plan" in st, "goal" in st, approvals(st), st.goalEnd.tries]).toEqual([false, false, 1, 1]);
+    const codes = st.items.filter((i: any) => i.type === "note" && String(i.code).startsWith("goal_")).map((i: any) => [i.code, i.params.command]);
+    expect(codes).toEqual([["goal_set", "echo old"], ["goal_set", "true"], ["goal_dropped", "true"], ["goal_set", "echo old"], ["goal_set", "true"], ["goal_met", "true"]]);
+    await waitLog(s, `session ${id} goal set with the plan's approval (4 characters)`);
+    expect(s.log()).not.toContain(PLAN_SECRET);
+    // the person's next message clears how it ended
+    expect((await post(`/api/sessions/${id}/messages`, { text: "thanks" })).status).toBe(202);
+    expect("goalEnd" in (await settled())).toBe(false);
   }, 60000);
 
   test("a deleted session: 404", async () => {

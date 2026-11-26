@@ -14,15 +14,17 @@ export type GoalRouteDeps = {
 };
 
 export function registerGoalRoutes({ sessionRoute, json, log, agent, registerState, refreshState }: GoalRouteDeps): void {
-  // /state and the SSE state: {goal: {command (display-masked), tries, max, at, checking?}} (Stage 3.0w order 50). The
-  // goal hook (agent.ts onGoal -> src/server.ts goalChanged) refreshes it too.
+  // /state and the SSE state: {goal: {command (display-masked), tries, max, at, checking?}} (Stage 3.0w order 50) and
+  // (Stage 5.6h, D292) {goalEnd: {event: met | gave_up, at, tries, max}} once one ended, until the person's next
+  // message, a new goal or a clear. The goal hook (agent.ts onGoal -> src/server.ts goalChanged) refreshes it too.
   registerState("goal", { order: 50, hub: true, load: (conv) => sessionGoal(agent, conv) });
   const pushGoal = (id: string) => refreshState(id, "goal");
   // "Done when" goal (Stage 2.5j, src/goals.ts; pi-pocket's setGoal / clearGoal): POST, 4 KB body.
   // - {command} -> 200 {ok, goal, session (the list row)}: replaces any goal (checks from 0); checked after the agent's
   //   next final answer. 400 bad_goal / input_unscannable / goal_secret, 413 text_too_long {max}. The display-masked
   //   command (state.goal.command) sent back unchanged keeps the stored one; an edit keeping [REDACTED]: 400 goal_masked.
-  // - {clear: true} -> 200 {ok, changed, session}; changed false when there was none.
+  // - {clear: true} -> 200 {ok, changed, session}; drops the goal and how the last one ended (Stage 5.6h); changed false
+  //   when there was neither.
   // Every open stream of the session gets the new state. The command is never logged (it may hold anything).
   sessionRoute("goal", {}, async ({ req, smallJson, conv, id, gone }) => {
     if (req.method !== "POST") return;
@@ -32,7 +34,8 @@ export function registerGoalRoutes({ sessionRoute, json, log, agent, registerSta
     try {
       if (body.clear === true) {
         const r = await clearGoal(conv, agent);
-        if (r.changed) { log(`session ${id} goal dropped`); await pushGoal(id); }
+        if (r.dropped) log(`session ${id} goal dropped`);
+        if (r.changed) await pushGoal(id);
         return json(200, { ok: true, changed: r.changed, session: r.row });
       }
       const command = goalCommand(body.command);

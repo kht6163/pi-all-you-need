@@ -1178,7 +1178,7 @@ export async function serve(opts: ServeOptions) {
     }, o.only);
     if (ran) {
       const g = await clearGoal(conv, agent, !!o.locked).catch(() => undefined);
-      if (g?.changed) { log(`session ${id} goal dropped by Stop`); await refreshState(id, "goal"); }
+      if (g?.changed) { if (g.dropped) log(`session ${id} goal dropped by Stop`); await refreshState(id, "goal"); }
     }
     return ran;
   };

@@ -2,7 +2,8 @@
  * Plan mode's session route (Stage 2.5f, src/plan.ts; moved out of src/server.ts in Stage 3.0m, unchanged).
  * POST /api/sessions/<id>/plan, registered by registerPlanRoutes with src/server.ts sessionRoute.
  */
-import { QueueFull, SendRefused, SessionGone, sendMessage, sessionPlan, sessionWorking, setPlanMode, submittedRequest, type Agent } from "../agent.ts";
+import { clearGoal, QueueFull, SendRefused, SessionGone, sendMessage, sessionPlan, sessionWorking, setGoal, setPlanMode, submittedRequest, type Agent } from "../agent.ts";
+import { goalCommand, GoalRefused } from "../goals.ts";
 import { PLAN_APPROVED, PLAN_APPROVED_TOOL } from "../plan.ts";
 import { PROGRESS_EXTENSION } from "../progress.ts";
 import type { Json, Log, SessionRouteFn } from "./route.ts";
@@ -28,6 +29,11 @@ export function registerPlanRoutes({ sessionRoute, json, log, agent, modelGate, 
   //   is not on (202 with that submission's id when the requestId's approval already went through: a retry), 409
   //   session_busy while the session works (approve once the plan is there). A send that then fails turns plan mode
   //   back on as it was (its `at` kept, so the plan is still there to approve).
+  // - (Stage 5.6h, D292) {approve: true, goal: "<command>"} also sets the session's goal (as POST /goal {command}) before
+  //   the approval goes, so the work the plan starts is checked: the command is checked first, as /goal does (400
+  //   bad_goal / input_unscannable / goal_secret, 413 text_too_long {max}; 400 goal_masked when it holds [REDACTED]: there
+  //   is no stored command it could stand for), and a refusal changes nothing. 202 {..., goal} (display-masked). A send
+  //   that fails drops that goal again (not one set since) and puts back the one it replaced.
   // Every open stream of the session gets the new state (refreshState: the hubs load the plan again and push).
   sessionRoute("plan", {}, async ({ req, smallJson, conv, id, gone }) => {
     if (req.method !== "POST") return;
@@ -37,7 +43,14 @@ export function registerPlanRoutes({ sessionRoute, json, log, agent, modelGate, 
     const approve = body.approve === true;
     if (!approve && typeof body.on !== "boolean") return json(400, { error: "on must be true or false (or approve: true)", code: "bad_plan" });
     const pushPlan = () => refreshState(conv.id, "plan");
+    const pushGoal = () => refreshState(conv.id, "goal");
     try {
+      // (Stage 5.6h) the goal is checked before anything changes
+      let goal: string | undefined;
+      if (approve && body.goal !== undefined) {
+        goal = goalCommand(body.goal);
+        if (goal.includes("[REDACTED]")) throw new GoalRefused("the command keeps hidden ([REDACTED]) parts", "goal_masked", 400);
+      }
       if (!approve) {
         const r = await setPlanMode(conv, body.on, agent);
         if (r.changed) { log(`session ${id} plan mode ${body.on ? "on" : "off"}`); await pushPlan(); }
@@ -57,6 +70,9 @@ export function registerPlanRoutes({ sessionRoute, json, log, agent, modelGate, 
       const off = await setPlanMode(conv, false, agent);
       if (!off.changed) return await planOff(); // a second approval raced this one
       await pushPlan();
+      // (Stage 5.6h) the goal before the approval goes: the run it starts is checked after its final answer
+      const set = goal !== undefined ? await setGoal(conv, goal, agent) : undefined;
+      if (set) { log(`session ${id} goal set with the plan's approval (${goal!.length} characters)`); await pushGoal(); }
       let sent: any;
       const approved = extensions?.isEnabled(PROGRESS_EXTENSION) ? PLAN_APPROVED_TOOL : PLAN_APPROVED;
       try { sent = await sendMessage(conv, approved, { requestId, thinkingLevel: agent.thinkingLevel, whenBusy: "followUp", model: g.next, choose: agent.chooseNext }); }
@@ -64,13 +80,20 @@ export function registerPlanRoutes({ sessionRoute, json, log, agent, modelGate, 
         // the plan mode it was, with its time (a new one would hide the plan answered before it: planProposed)
         const back = await setPlanMode(conv, true, agent, prev.at).catch(() => undefined);
         if (back?.plan) await pushPlan();
+        // the goal it set dropped (only that one), the one it replaced set again
+        if (set?.goal) {
+          const off = await clearGoal(conv, agent, false, set.goal.at).catch(() => undefined);
+          if (off?.dropped && set.replaced) await setGoal(conv, set.replaced, agent).catch(() => undefined);
+          if (off?.changed) await pushGoal();
+        }
         throw e;
       }
       log(`session ${id} plan approved`);
-      return json(202, { ok: true, approved: true, ...sent });
+      return json(202, { ok: true, approved: true, ...sent, ...(set?.goal ? { goal: set.goal } : {}) });
     } catch (e) {
       if (e instanceof QueueFull) return json(409, { error: e.message, code: e.code, params: e.params });
       if (e instanceof SendRefused) return json(e.status, refusalBody(e, "none")); // (a "!" command runs: Stage 3.1c)
+      if (e instanceof GoalRefused) return json(e.status, refusalBody(e, "none"));
       if (e instanceof SessionGone) return gone();
       throw e;
     }

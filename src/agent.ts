@@ -42,7 +42,7 @@ import { createDurableWake } from "./durable-wake.ts"; // sleeping tasks woken b
 import { blockedInPlanMode, blockedReadOnly, PLANNING, planField, READ_ONLY, registerReadOnlyCheck, type PlanState } from "./plan.ts";
 import { allDone, createProgressTool, messageText, parseChecklist, PROGRESS_EXTENSION, PROGRESS_SCAN, PROGRESS_TOOL, progressCall, ProgressDoc, progressRow, progressState, shownList, type ProgressRow, type ProgressState, type StepList } from "./progress.ts"; // plan progress (Stage 5.2d, D274; its tool 5.2e, D275)
 import { createMcpTools, GATE_UNREADABLE, gateOf, gatePending, MCP_PROJECT, mcpCardOf, mcpExtensionName, mcpOrigin, noteMcpOrigin, openMcpGate, type McpCard, type McpGate, type McpTools, type McpToolSource } from "./mcp/tools.ts"; // MCP servers' tools (Stage 3.7f; the unattended gate, 3.7g)
-import { checkTail, CHECK_TIMEOUT_MS, COUNTED, CUT_OFF_TAIL, GOAL_ENTRY_KIND, GOAL_PREFIX, GOAL_CHECK_NOTES, GOAL_EVENTS, goalCheckNote, goalContinue, goalEntryText, goalField, GoalRefused, goalSection, MAX_CHECKS, type GoalCheck, type GoalEvent, type GoalState, type GoalView } from "./goals.ts";
+import { checkTail, CHECK_TIMEOUT_MS, COUNTED, CUT_OFF_TAIL, GOAL_ENTRY_KIND, GOAL_PREFIX, GOAL_CHECK_NOTES, GOAL_EVENTS, goalCheckNote, goalContinue, goalEndField, goalEntryText, goalField, GoalRefused, goalSection, MAX_CHECKS, type GoalCheck, type GoalEnd, type GoalEvent, type GoalState, type GoalView } from "./goals.ts";
 import { createScheduleTask, MAX_SCHEDULES, SCHEDULE_ENTRY_KIND, SCHEDULE_GUIDE, ScheduleDoc, ScheduleRefused, scheduledContent, scheduleKind, schedulesField, scheduleNoteText, scheduleSkipText, SCHEDULED_PREFIX, ScheduleLate, SKIP_TEXT, type ScheduleItem, type ScheduleRequest, type ScheduleView, type SendOutcome } from "./schedules.ts";
 import { nextRepeat } from "./when.ts"; // a resumed repeat's next run (Stage 5.0l)
 import { editTime, handOff, noSuchSchedule, ownItem, ScheduleStale, type ScheduleEdit } from "./schedules.ts"; // edit, pause (Stage 5.0l)
@@ -116,6 +116,8 @@ export const context = BACKGROUND_CONTEXT;
 // - goal: the session's "done when" check (Stage 2.5j, goals.ts) {command, tries, max, at, counted?, checking?}: after
 //   each final answer the goal hook runs it (AgentOptions.runGoalCheck). Removed when it passes, after MAX_CHECKS
 //   failed checks, by Stop, or by the user (setGoal / clearGoal). A fork starts without one.
+// - goalEnd: how the last goal ended (Stage 5.6h, D292, goals.ts GoalEnd {event: met | gave_up, at, tries, max}), written
+//   in the commit that removes it; cleared by a new goal, clearGoal (also Stop's) and the person's next message.
 // - parent: the session this one works for (src/links.ts SessionLink {sessionId, kind, name}, Stage 3.2h / 3.3f): kind
 //   "subagent", one the parent's `subagent` tool made (same project and folder, no worktree of its own; left out of the
 //   session list (listSessions, unless `all`); deleting the parent deletes it); kind "team", a member of the parent's
@@ -160,7 +162,7 @@ export type OwnModel = { provider: string; modelId: string; thinkingLevel?: stri
  */
 export type SessionWorktree = { path: string; branch: string; source: string; shared?: true; owner?: string };
 export type ForkedFrom = { sessionId: string; entryId: number };
-export const SessionMeta = defineDoc<{ title: string; createdAt: number; updatedAt: number; archivedAt?: number; deletedAt?: number; titleSet?: boolean; modelSet?: boolean; ownModel?: OwnModel; projectId?: string; stoppedTasks?: number[]; worktree?: SessionWorktree; forkedFrom?: ForkedFrom; resends?: { requestId: string; id: string }[]; plan?: PlanState; goal?: GoalState; titleTried?: number; parent?: SessionLink; pip?: true; toolset?: "read-only"; mcpGate?: McpGate; pipRelayed?: true; tags?: string[]; archify?: true; design?: true; progress?: ProgressRow; workflow?: { run: string; node: string; writes?: string[] } }>({
+export const SessionMeta = defineDoc<{ title: string; createdAt: number; updatedAt: number; archivedAt?: number; deletedAt?: number; titleSet?: boolean; modelSet?: boolean; ownModel?: OwnModel; projectId?: string; stoppedTasks?: number[]; worktree?: SessionWorktree; forkedFrom?: ForkedFrom; resends?: { requestId: string; id: string }[]; plan?: PlanState; goal?: GoalState; goalEnd?: GoalEnd; titleTried?: number; parent?: SessionLink; pip?: true; toolset?: "read-only"; mcpGate?: McpGate; pipRelayed?: true; tags?: string[]; archify?: true; design?: true; progress?: ProgressRow; workflow?: { run: string; node: string; writes?: string[] } }>({
   kind: "piayn.meta",
   version: 1,
   scope: "conversation",
@@ -739,7 +741,8 @@ export async function openAgent(opts: AgentOptions) {
       }
       const tries = g.tries, max = Number(g.max) || MAX_CHECKS;
       const event: GoalEvent | undefined = check!.passed ? "met" : tries >= max ? "gave_up" : undefined;
-      if (event) delete m.goal;
+      // (Stage 5.6h, D292) how it ended stays, for the work chip, until the person's next message
+      if (event) { delete m.goal; m.goalEnd = { event: event as GoalEnd["event"], at: Date.now(), tries, max }; }
       return { fresh, tries, max, event };
     }).catch(() => undefined);
     opts.onGoal?.(id);
@@ -758,6 +761,15 @@ export async function openAgent(opts: AgentOptions) {
     // as content parts: a typed pi.user message is plain text (sendMessage), so the transcript can tell them apart (viewItems)
     return { continue: [{ type: "text", text: goalContinue(check, now.tries, now.max) }] };
   };
+  // (Stage 5.6h, D292) a person's next message clears how the last goal ended (as a finished progress list): one read,
+  // a commit only when there is one
+  onPersonMessage(async (cid) => {
+    if (!harnessRef || goalsClosing) return;
+    const meta: any = await harnessRef.snapshot(SessionMeta, Number(cid) as any, context).catch(() => undefined); // (the hook's id is a string)
+    if (!meta?.goalEnd) return;
+    const cleared = await goalCommit(String(cid), (m) => { if (!m.goalEnd) return false; delete m.goalEnd; return true; }).catch(() => false);
+    if (cleared) opts.onGoal?.(String(cid));
+  });
   // The session's goal (Stage 2.5j, goals.ts goalSection): present while it has one, so the model knows its answers
   // are checked; clearing it removes the section (a prompt patch).
   prompt.register("goal", {
@@ -2436,9 +2448,13 @@ export async function setPlanMode(conv: any, on: boolean, agent?: Pick<Agent, "p
   return { changed, row, ...plan };
 }
 
-/** The session's goal for the browser (/state, the SSE state): {goal: {command (display-masked), tries, max, at, checking?}} or nothing. */
-export async function sessionGoal(agent: Pick<Agent, "harness">, conv: any): Promise<{ goal?: GoalView }> {
-  return goalField((await agent.harness.snapshot(SessionMeta, conv.id, context).catch(() => undefined) as any)?.goal, maskAll);
+/**
+ * The session's goal for the browser (/state, the SSE state): {goal: {command (display-masked), tries, max, at,
+ * checking?}} or nothing, and (Stage 5.6h, D292) {goalEnd: {event, at, tries, max}} while how the last one ended is kept.
+ */
+export async function sessionGoal(agent: Pick<Agent, "harness">, conv: any): Promise<{ goal?: GoalView; goalEnd?: GoalEnd }> {
+  const m: any = await agent.harness.snapshot(SessionMeta, conv.id, context).catch(() => undefined);
+  return { ...goalField(m?.goal, maskAll), ...goalEndField(m?.goalEnd) };
 }
 /** The session's scheduled messages for the browser (/state, the SSE state): {schedules: [...]} (soonest first) or nothing. */
 export async function sessionSchedules(agent: Pick<Agent, "harness">, conv: any): Promise<{ schedules?: ScheduleView[] }> {
@@ -2585,9 +2601,11 @@ async function goalNote(conv: any, event: GoalEvent, g: GoalState): Promise<void
  * Set the session's goal (Stage 2.5j; `command` checked by goals.ts goalCommand): replaces any goal, its checks start at
  * 0. The check runs after the agent's next final answer (not now). A transcript note says so. Under the session lock.
  * The display-masked command sent back unchanged keeps the stored one; an edit keeping [REDACTED] parts: goal_masked.
+ * `replaced` (Stage 5.6h, for the server only: never sent out): the stored command of the goal it replaced.
  */
-export async function setGoal(conv: any, command: string, agent?: Pick<Agent, "projectOf"> & Partial<Pick<Agent, "activity">>): Promise<{ row: any; goal?: GoalView }> {
+export async function setGoal(conv: any, command: string, agent?: Pick<Agent, "projectOf"> & Partial<Pick<Agent, "activity">>): Promise<{ row: any; goal?: GoalView; replaced?: string }> {
   const g: GoalState = { command, tries: 0, max: MAX_CHECKS, at: Date.now() };
+  let replaced = "";
   const row = await changeMeta(conv, (m) => {
     // The editor gets the command display-masked (sessionGoal), as the instructions: that text sent back unchanged keeps
     // the stored command; an edit that keeps a display-masked part (more [REDACTED] than stored) is refused
@@ -2596,20 +2614,30 @@ export async function setGoal(conv: any, command: string, agent?: Pick<Agent, "p
     const shown = maskAll(before);
     if (before && command === shown) g.command = before;
     else if (shown !== before && redactions(command) > redactions(before)) throw new GoalRefused("the command keeps hidden ([REDACTED]) parts", "goal_masked", 400);
+    replaced = before;
     m.goal = g;
+    delete m.goalEnd; // (Stage 5.6h: a new goal, no old end shown)
   }, agent?.projectOf, statusOf(agent));
   await goalNote(conv, "set", g).catch(() => {});
-  return { row, ...goalField(g, maskAll) };
+  return { row, ...goalField(g, maskAll), ...(replaced ? { replaced } : {}) };
 }
 /**
- * Drop the session's goal: {changed} false when it had none. A transcript note says so. Under the session lock
- * (`locked`: the caller holds it, Stage 3.8b: an Interrupt's Stop inside sendMessage).
+ * Drop the session's goal and how the last one ended (Stage 5.6h): {changed} false when it had neither; {dropped}: it
+ * had a goal, which a transcript note says was dropped. Under the session lock (`locked`: the caller holds it, Stage
+ * 3.8b: an Interrupt's Stop inside sendMessage). `only` (Stage 5.6h, a plan approval's send that failed): only the goal
+ * set at that time (its `at`), else nothing.
  */
-export async function clearGoal(conv: any, agent?: Pick<Agent, "projectOf"> & Partial<Pick<Agent, "activity">>, locked = false): Promise<{ changed: boolean; row: any }> {
-  let old: GoalState | undefined;
-  const row = await changeMeta(conv, (m) => { old = m.goal ? { ...m.goal } : undefined; delete m.goal; }, agent?.projectOf, statusOf(agent), locked);
+export async function clearGoal(conv: any, agent?: Pick<Agent, "projectOf"> & Partial<Pick<Agent, "activity">>, locked = false, only?: number): Promise<{ changed: boolean; dropped: boolean; row: any }> {
+  let old: GoalState | undefined, end = false;
+  const row = await changeMeta(conv, (m) => {
+    if (only !== undefined && m.goal?.at !== only) return;
+    old = m.goal ? { ...m.goal } : undefined;
+    end = !!m.goalEnd;
+    delete m.goal;
+    delete m.goalEnd;
+  }, agent?.projectOf, statusOf(agent), locked);
   if (old?.command) await goalNote(conv, "dropped", old).catch(() => {});
-  return { changed: !!old?.command, row };
+  return { changed: !!old?.command || end, dropped: !!old?.command, row };
 }
 
 /**

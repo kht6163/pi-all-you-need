@@ -46,6 +46,19 @@ export function goalField(goal: unknown, mask: (s: string) => string): { goal?: 
   return { goal: { command: mask(g.command), tries: Number(g.tries) || 0, max: Number(g.max) || MAX_CHECKS, at: Number(g.at) || 0, ...(typeof g.checking === "number" ? { checking: g.checking } : {}) } };
 }
 
+/**
+ * (Stage 5.6h, D292) How the last goal ended, kept in the meta after it is gone (met: the check passed; gave_up: MAX_CHECKS
+ * failed) so the header's work chip still shows it: when, after how many checks of how many. Cleared by a new goal, a
+ * clear ({clear: true}, Stop) and the person's next message, as a finished progress list is.
+ */
+export type GoalEnd = { event: "met" | "gave_up"; at: number; tries: number; max: number };
+/** The state's goalEnd field ({goalEnd} while there is one), from the stored meta value. */
+export function goalEndField(end: unknown): { goalEnd?: GoalEnd } {
+  const e = end as any;
+  if (!e || (e.event !== "met" && e.event !== "gave_up")) return {};
+  return { goalEnd: { event: e.event, at: Number(e.at) || 0, tries: Number(e.tries) || 0, max: Number(e.max) || MAX_CHECKS } };
+}
+
 /** A goal command the server refuses (POST /goal): {error, code, params?} with this status. */
 export class GoalRefused extends Refusal {
   constructor(message: string, code: string, status: number, params?: Record<string, unknown>) { super(code, status, message, params); }
