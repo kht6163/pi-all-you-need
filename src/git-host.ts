@@ -43,7 +43,7 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import type { Subprocess } from "bun";
 import { drain, fileIdentity, ghEnv, GhError, holds, hostGuardAll, isBranch, isRepo, PIPE_GRACE_MS, projectInside, STDERR_MAX, type GhChecks, type GuardedProject, type UnsafeProject } from "./github.ts";
 import { writeFileAtomic } from "./home.ts";
-import { maskAll, registerSecret } from "./mask.ts";
+import { errLine, maskAll, registerSecret } from "./mask.ts";
 import { killGroup, procStat } from "./mcp/procs.ts";
 import { killSandbox } from "./project-sandbox.ts";
 import { bwrapArgs, bwrapPath } from "./sandbox.ts";
@@ -567,7 +567,7 @@ export function createGitHost(o: GitHostOptions): GitHost {
     o.onSpawn?.(s.where, argv, spawnOpts.env);
     let p: Subprocess;
     try { p = Bun.spawn(argv, { ...spawnOpts, stdin, stdout: "pipe", stderr: "pipe" }); }
-    catch (e: any) { throw new PushError(503, "push_git_missing", `git could not start: ${maskAll(String(e?.message ?? e)).slice(0, 200)}`); }
+    catch (e: any) { throw new PushError(503, "push_git_missing", `git could not start: ${errLine(e)}`); }
     after?.(p);
     let why: "" | "timeout" | "abort" | "large" | "stop" = "";
     const stop = (w: typeof why) => { if (!why) why = w; kill(p); };

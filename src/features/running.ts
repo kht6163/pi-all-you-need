@@ -36,7 +36,7 @@ import { context, SessionMeta, sessionSchedules, type Agent } from "../agent.ts"
 import { taskGraphOnce } from "../durable-views.ts";
 import { hiddenLink } from "../links.ts";
 import { runProgress, type RunProgress } from "../live-now.ts";
-import { maskAll } from "../mask.ts";
+import { maskAll, maskClip } from "../mask.ts";
 import { ProgressDoc, runningProgress, type RunningProgress } from "../progress.ts"; // plan progress (Stage 5.2d, D274)
 import { VIA_PREFIX } from "../pip.ts";
 import { SCHEDULED_PREFIX } from "../schedules.ts";
@@ -81,11 +81,7 @@ export type RunningBoard = { sessions: RunningSession[]; schedules: RunningSched
 
 /** Masked whole, then one line, cut to `n` characters (… at the cut). */
 export function clipText(s: unknown, n = RUNNING_TEXT): string {
-  const one = maskAll(String(s ?? "")).replace(/\s+/g, " ").trim();
-  if (one.length <= n) return one;
-  const cut = one.slice(0, n - 1);
-  // (a cut through a surrogate pair would leave half a character: it goes)
-  return `${/[\uD800-\uDBFF]$/.test(cut) ? cut.slice(0, -1) : cut}…`;
+  return maskClip(String(s ?? ""), n, { tidy: (t) => t.replace(/\s+/g, " ").trim(), more: "…" }); // (never through a marker or a pair)
 }
 
 /** The sessions a task graph (harness.taskGraph's value) shows with schedules: the conversations of live `piayn.schedule` tasks. */
@@ -215,7 +211,7 @@ export function runningReader(d: RunningDeps): { board: () => Promise<RunningBoa
         schedules = list.map((s: any) => ({ sid: id, id: String(s.id), text: clipText(s.text), next: Number(s.next) || 0, ...repeatField(s.every), zone: String(s.zone ?? ""), runs: Number(s.runs) || 0, ...(Number(s.skipped) > 0 ? { skipped: Number(s.skipped) } : {}), ...(Number(s.paused) > 0 ? { paused: Number(s.paused) } : {}) }));
       }
       if (!busy && !linked && !schedules.length) continue;
-      cands.push({ id, meta, busy, linked, limited: f.limited === true, asking: f.asking === true, ...(busy && typeof f.stalled === "number" ? { stalled: f.stalled } : {}), ...(f.stalledAgents?.length ? { stalledAgents: f.stalledAgents.map((n) => maskAll(String(n)).slice(0, 60)) } : {}), schedules });
+      cands.push({ id, meta, busy, linked, limited: f.limited === true, asking: f.asking === true, ...(busy && typeof f.stalled === "number" ? { stalled: f.stalled } : {}), ...(f.stalledAgents?.length ? { stalledAgents: f.stalledAgents.map((n) => maskClip(String(n), 60)) } : {}), schedules });
     }
     const soonest = (c: Cand) => Math.min(Infinity, ...c.schedules.map((s) => s.next));
     const atWork = (c: Cand) => c.busy || c.linked;

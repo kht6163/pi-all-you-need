@@ -27,7 +27,7 @@
  */
 import { context, getSession, onModelChanged, onPersonMessage, onSessionDeleted, SessionMeta, withSessionLock, type Agent } from "../agent.ts";
 import { linkKind } from "../links.ts";
-import { maskAll, maskDeep } from "../mask.ts";
+import { errLine, maskAll, maskClip, maskDeep } from "../mask.ts";
 import { within } from "../projects.ts";
 import { MAX_RELAYED, memberStatus, TeamDoc, type TeamMember, type TeamState } from "../teams.ts";
 import { busyTouches, deleteLinked } from "./linked.ts";
@@ -121,7 +121,7 @@ export function registerTeamRoutes({ log, agent, sessionRoute, json, registerSta
         if (link && (deleted || String(r.sessionId) === id)) continue; // a member sees the others still there
         members.push({
           name, id: String(r.sessionId), status: memberStatus(r, { deleted, busy: !deleted && agent.activity.field(String(r.sessionId)).busy === true }),
-          ...(!link && typeof r.asked === "string" ? { asked: maskAll(r.asked).slice(0, MAX_ASKED) } : {}),
+          ...(!link && typeof r.asked === "string" ? { asked: maskClip(r.asked, MAX_ASKED) } : {}),
           ...(!link && r.askedAt ? { askedAt: r.askedAt } : {}),
           ...(!deleted && other(m) ? { model: { provider: maskAll(m.ownModel.provider), modelId: maskAll(m.ownModel.modelId) } } : {}),
         });
@@ -162,7 +162,7 @@ export function registerTeamRoutes({ log, agent, sessionRoute, json, registerSta
       const doc: TeamState = await tx.doc(TeamDoc, lconv.id);
       const r = Object.hasOwn(doc.members, link.name) ? doc.members[link.name] : undefined;
       if (r && r.sessionId === id) r.deletedAt = Date.now();
-    }, context).catch((e: any) => log(`session ${id}: its lead's team record not updated: ${maskAll(String(e?.message ?? e)).slice(0, 200)}`));
+    }, context).catch((e: any) => log(`session ${id}: its lead's team record not updated: ${errLine(e)}`));
     changed(lead);
   });
   // a lead: the members working in its worktree go with it (after its lock is released: deleteSession takes each
@@ -186,7 +186,7 @@ export function registerTeamRoutes({ log, agent, sessionRoute, json, registerSta
         await withSessionLock(String(member.id), () => member.commit(async (tx: any) => {
           const m = await tx.doc(SessionMeta, member.id);
           if (m.parent && linkKind(m.parent) === "team" && String(Number(m.parent.sessionId)) === id && !m.parent.ended) m.parent.ended = Date.now();
-        }, context)).catch((e: any) => log(`session ${r.sessionId} (team member ${name} of deleted session ${id}): its link not marked ended: ${maskAll(String(e?.message ?? e)).slice(0, 200)}`));
+        }, context)).catch((e: any) => log(`session ${r.sessionId} (team member ${name} of deleted session ${id}): its link not marked ended: ${errLine(e)}`));
         await refreshState(String(r.sessionId), "team").catch(() => {});
       }
     }

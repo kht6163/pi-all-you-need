@@ -76,7 +76,7 @@ import { planResync } from "../design/resync.ts";
 import { scanStyles, type ScanFs } from "../design/scan.ts";
 import { applySystemEdits, applySystemOps, hasToken, memoryFs, newErrors, readSystemState, sameBase, SystemEditError, systemEditsOf, tokensReferring, type SystemState } from "../design/system-edit.ts";
 import { checkTarget } from "../design/target.ts";
-import { containsKnownSecret, containsKnownSecretDeep, maskAll, maskDeep } from "../mask.ts";
+import { containsKnownSecret, containsKnownSecretDeep, maskAll, maskClip, maskDeep } from "../mask.ts";
 import { pathsOf } from "../path-flavor.ts";
 import { b64Bytes, sniffImage } from "../upload.ts";
 import { htmlFileText, ViewError, type ViewTarget } from "../view.ts";
@@ -201,7 +201,7 @@ async function systemTargets(t: ViewTarget, names: readonly string[]): Promise<M
  */
 async function writeSystemFile(t: ViewTarget, name: string, path: string, text: string): Promise<void> {
   const tmp = `${path}.${randomBytes(6).toString("hex")}.tmp`;
-  const failed = (r: any) => new SystemEditError(500, "system_write_failed", `${name} could not be written: ${maskAll(String(r?.error?.message ?? r?.error?.code ?? "failed")).slice(0, 200)}`, { file: name });
+  const failed = (r: any) => new SystemEditError(500, "system_write_failed", `${name} could not be written: ${maskClip(String(r?.error?.message ?? r?.error?.code ?? "failed"), 200)}`, { file: name });
   const made: any = await t.sb.fs.call("createNewFile", [tmp, new TextEncoder().encode(text)]).catch((e: any) => ({ ok: false, error: { message: String(e?.message ?? e) } }));
   if (!made?.ok) throw failed(made);
   const moved: any = await t.sb.fs.call("renameFile", [tmp, path]).catch((e: any) => ({ ok: false, error: { message: String(e?.message ?? e) } }));
@@ -400,7 +400,7 @@ export function registerDesignRoutes(deps: DesignRouteDeps): void {
         if (before !== undefined) await writeCandidate(jail, name, file, before);
         const gates = f ? gateWords(f.gates) : {};
         const gate = ["validate", "deliver", "check", "browser-check"].find((g) => gates[g] && gates[g] !== "pass" && gates[g] !== "skipped") ?? "finalize";
-        const diag = Array.isArray(f?.receipt?.diagnostics) && f.receipt.diagnostics[0] ? maskAll(JSON.stringify(f.receipt.diagnostics[0])).slice(0, 500) : "";
+        const diag = Array.isArray(f?.receipt?.diagnostics) && f.receipt.diagnostics[0] ? maskClip(JSON.stringify(f.receipt.diagnostics[0]), 500) : "";
         log(`session ${cid} design ${v.design.id}: ${origin} of v${from} did not deliver (${gate})`);
         return json(422, { error: `finalize did not deliver (${gate})`, code: "gate_failed", params: { gate, diagnostic: diag } });
       }

@@ -47,7 +47,7 @@ import { defineTool } from "@earendil-works/pi-durable";
 import { registerExtension } from "./features/extensions.ts";
 import { unfence as unfenceTag } from "./fence.ts";
 import { writeFileAtomic } from "./home.ts";
-import { maskAll } from "./mask.ts";
+import { errLine, maskAll } from "./mask.ts";
 import { PROJECT_ID } from "./projects.ts";
 import { Refusal } from "./refusal.ts";
 import { NUM_ID } from "./ids.ts";
@@ -192,7 +192,7 @@ export class MemoryStore {
         const top = notes.reduce((m, n) => Math.max(m, n.id), 0);
         doc = { version: 1, nextId: Math.max(Number.isSafeInteger(raw.nextId) ? raw.nextId : 1, top + 1), rev: Number.isSafeInteger(raw.rev) && raw.rev > 0 ? raw.rev : 0, notes };
       } catch (e: any) {
-        this.o.log?.(`warning: ${file} cannot be used (${maskAll(String(e?.message ?? e)).slice(0, 200)}); the project's memory reads as empty until its next change`);
+        this.o.log?.(`warning: ${file} cannot be used (${errLine(e)}); the project's memory reads as empty until its next change`);
       }
     }
     this.cache.set(pid, doc);

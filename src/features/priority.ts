@@ -29,7 +29,7 @@
 import { LiveDoc } from "@earendil-works/pi-durable";
 import { context, listSessions, runFailureWhy, SessionMeta, type Agent } from "../agent.ts";
 import { hiddenLink } from "../links.ts";
-import { maskAll } from "../mask.ts";
+import { errLine, maskAll, maskClip } from "../mask.ts";
 import { childNeedsYou, SubagentsDoc, type ChildRecord } from "../subagents.ts";
 import { runActive, WorkflowDoc } from "../workflows.ts";
 import { subagentParents } from "./subagent-parents.ts";
@@ -68,8 +68,7 @@ export function linkedAtWork(busy: Iterable<string>, parentOf: (id: string) => s
 export function lastRunFailure(live: any): string | undefined {
   const raw = runFailureWhy(live);
   if (raw === undefined) return undefined;
-  const why = maskAll(raw).replace(/\s+/g, " ").trim();
-  return why.length > FAILURE_TEXT ? `${why.slice(0, FAILURE_TEXT - 1)}…` : why;
+  return maskClip(raw, FAILURE_TEXT, { tidy: (s) => s.replace(/\s+/g, " ").trim(), more: "…" });
 }
 
 /**
@@ -81,7 +80,7 @@ export function needsYouNames(agents: Record<string, ChildRecord> | undefined, r
   for (const [name, r] of Object.entries(agents ?? {})) {
     const run = r.workflow && runs && Object.hasOwn(runs, r.workflow.run) ? runs[r.workflow.run] : undefined;
     const runSettled = !run || !runActive(run) || run.status === "paused";
-    if (childNeedsYou(r, { busy: busy(String(r.sessionId)), runSettled })) out.push({ name: maskAll(name).slice(0, 60), at: r.answeredAt ?? 0 });
+    if (childNeedsYou(r, { busy: busy(String(r.sessionId)), runSettled })) out.push({ name: maskClip(name, 60), at: r.answeredAt ?? 0 });
   }
   return out.sort((a, b) => a.at - b.at).slice(-FAILED_AGENTS).map((x) => x.name);
 }
@@ -110,7 +109,7 @@ export function registerPriority({ agent, log }: { agent: Agent; log: Log }): vo
   void (async () => {
     await parents.ensure();
     for (const p of [...parents.list()]) await recount(p).catch(() => {});
-  })().catch((e) => log(`failed subagents not counted: ${maskAll(String(e?.message ?? e)).slice(0, 200)}`));
+  })().catch((e) => log(`failed subagents not counted: ${errLine(e)}`));
   const check = async (id: string) => {
     const conv = await agent.harness.conversation(Number(id) as any, context).catch(() => undefined);
     if (!conv) return;

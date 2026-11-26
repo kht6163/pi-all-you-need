@@ -32,7 +32,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { registerExtension } from "./features/extensions.ts";
 import { clip, unfence } from "./fence.ts";
 import { writeFileAtomic } from "./home.ts";
-import { maskAll, registerSecret } from "./mask.ts";
+import { errLine, maskAll, registerSecret } from "./mask.ts";
 import { isJsonObject, Refusal } from "./refusal.ts";
 import { readAllCapped } from "./stream-read.ts";
 import { NUM_ID } from "./ids.ts";
@@ -230,7 +230,7 @@ export class WebhookStore {
       }
       if (dropped) o.log?.(maskAll(`warning: ${o.file}: ${dropped} webhook(s) could not be read and were dropped`));
     } catch (e: any) {
-      o.log?.(`warning: ${o.file} cannot be used (${maskAll(String(e?.message ?? e)).slice(0, 200)}); no webhooks until the next change replaces it`);
+      o.log?.(`warning: ${o.file} cannot be used (${errLine(e)}); no webhooks until the next change replaces it`);
     }
   }
   private now = () => (this.o.now ? this.o.now() : Date.now());

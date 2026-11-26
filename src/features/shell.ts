@@ -25,7 +25,7 @@
  * with "shell:<requestId>": pi-durable submissionByRequest).
  */
 import { context, getSession, noteShell, onSessionDeleted, registerSendGate, SendRefused, sessionFolder, sessionProject, sessionWorking, shellEntryOutput, SessionGone, withSessionLock, type Agent } from "../agent.ts";
-import { maskAll, maskExec } from "../mask.ts";
+import { errLine, maskAll, maskExec } from "../mask.ts";
 import { shellArgv, type Backends } from "../backend.ts";
 import { ProjectError, type ProjectStore } from "../projects.ts";
 import { SHELL_MAX_BYTES, SHELL_TIMEOUT_MS, ShellRefused, shellCommand, shellOutput, type ShellData, type ShellStatus } from "../shell.ts";
@@ -108,7 +108,7 @@ export function registerShellRoutes({ sessionRoute, json, log, agent, projects, 
     } catch (e: any) {
       // (a stop before the sandbox started: run() rejects with "aborted")
       if (r.stopped) return { ...base, status: "stopped", code: null, ms: Date.now() - t0, output: "" };
-      return { ...base, status: "failed", code: null, ms: Date.now() - t0, output: "", error: maskExec(String(e?.message ?? e)).slice(0, 500) };
+      return { ...base, status: "failed", code: null, ms: Date.now() - t0, output: "", error: errLine(e, 500, { exec: true }) };
     }
   }
 

@@ -39,7 +39,7 @@ import { accessSync, closeSync, constants, existsSync, mkdirSync, openSync, read
 import { basename, isAbsolute, join } from "node:path";
 import { fileIdentity, holds } from "../github.ts";
 import { writeFileAtomic } from "../home.ts";
-import { forcedCut, maskAll, maskClip } from "../mask.ts";
+import { errLine, forcedCut, maskClip } from "../mask.ts";
 import { canonicalJson, DOCKER_DIGEST, DOCKER_VALUE_FLAGS, NPM_EXACT, PEP440_EXACT, refuse, sha256hex, McpRefused } from "./config.ts";
 import { checkPinnedFiles, ensureMcpDirs, fileSha, installFile, mcpEnv, ownDir, readInstall, substitute, type McpPaths, type PinnedFile } from "./host.ts";
 import { killGroup, newNonce, procStat, removePgid, removeRun, sweepByNonce, writePgid, writeRun } from "./procs.ts";
@@ -260,7 +260,7 @@ export async function runHost(o: RunOptions): Promise<RunResult> {
   } catch (e: any) {
     removeRun(o.mp, o.nonce);
     if (e?.code === "ENOENT") throw refuse("mcp_runtime_missing", `${o.runtime} is not there`, { runtime: o.runtime });
-    throw refuse("mcp_install_failed", `${o.runtime} could not start: ${maskAll(String(e?.message ?? e)).slice(0, 200)}`);
+    throw refuse("mcp_install_failed", `${o.runtime} could not start: ${errLine(e)}`);
   }
   const pid = proc.pid;
   const start = procStat(pid)?.start ?? "";
@@ -489,7 +489,7 @@ export async function installPackage(j: InstallJob): Promise<PackageRecord> {
     if (dir) { try { rmSync(dir, { recursive: true, force: true }); } catch {} }
     if (e instanceof McpRefused) throw e;
     // the detail (it may name host paths) goes to the output only; the state's error is the code
-    j.line(maskAll(String((e as any)?.message ?? e)).slice(0, 300));
+    j.line(errLine(e, 300));
     throw failed(`the install could not be completed (${String((e as any)?.code ?? "error").replace(/[^A-Za-z0-9_]/g, "").slice(0, 40)})`);
   }
 }

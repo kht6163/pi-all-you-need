@@ -32,6 +32,9 @@ describe("pure parts", () => {
     expect(lastRunFailure(rf("model_error", "x", { taskId: 2, inputs: [], turns: 0 }))).toBeUndefined();
     expect(lastRunFailure(rf("model_error", "A provider limit: the wait is over (retry delay done); sending the request again."))).toBeUndefined();
     expect(lastRunFailure(rf("model_error", "y".repeat(500)))!.length).toBe(FAILURE_TEXT);
+    // (Stage 5.6r, maskClip) a marker at the cut is left out whole (it read "[REDA…")
+    const key = `ghp_${"A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"}`;
+    expect(lastRunFailure(rf("model_error", `${"y".repeat(FAILURE_TEXT - 5)} ${key}`))).toBe(`${"y".repeat(FAILURE_TEXT - 5)} …`);
     expect(lastRunFailure({})).toBeUndefined();
     expect(lastRunFailure(undefined)).toBeUndefined();
   });

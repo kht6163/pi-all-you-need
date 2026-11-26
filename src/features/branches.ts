@@ -26,7 +26,7 @@
  */
 import { getSession, noteBranch, projectSessions, sessionOccupied, sessionRow, sessionWorktree, SessionGone, setWorktreeBranch, withSessionLock, worktreeField, worktreeSharers, type Agent } from "../agent.ts";
 import { BranchError, headLabel, listBranches, switchBranch } from "../branches.ts";
-import { maskAll } from "../mask.ts";
+import { maskAll, maskClip } from "../mask.ts";
 import type { ProjectBackend } from "../backend.ts";
 import type { CodedError, Json, Log, SessionRouteFn } from "./route.ts";
 import { isJsonObject, objectRequired, refusalBody } from "../refusal.ts";
@@ -129,7 +129,7 @@ export function registerBranchRoutes({ sessionRoute, json, log, agent, codedErro
         const head = !list.head ? {} : "branch" in list.head ? { head: { branch: maskAll(list.head.branch) } } : { head: { detached: maskAll(list.head.detached) } };
         const branches = list.branches.map((b) => {
           const name = maskAll(b.name);
-          return { name, current: b.current, ...(b.at ? { at: b.at } : {}), ...(b.subject ? { subject: maskAll(b.subject).slice(0, SUBJECT_MAX) } : {}), ...(b.elsewhere ? { elsewhere: b.elsewhere } : {}), ...(name !== b.name ? { masked: true } : {}) };
+          return { name, current: b.current, ...(b.at ? { at: b.at } : {}), ...(b.subject ? { subject: maskClip(b.subject, SUBJECT_MAX) } : {}), ...(b.elsewhere ? { elsewhere: b.elsewhere } : {}), ...(name !== b.name ? { masked: true } : {}) };
         });
         const upstream = list.upstream ? { upstream: { name: maskAll(list.upstream.name), ahead: list.upstream.ahead, behind: list.upstream.behind } } : {};
         return json(200, { folder: f.worktree ? "worktree" : "root", ...(shared !== undefined ? { shared } : {}), ...head, ...upstream, branches, more: list.more, changed: list.changed });

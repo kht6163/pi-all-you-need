@@ -17,7 +17,7 @@
  * done in its own session (Open), not here.
  */
 import { context, getSession, onSessionDeleted, SessionMeta, type Agent } from "../agent.ts";
-import { maskAll } from "../mask.ts";
+import { maskAll, maskClip } from "../mask.ts";
 import { WorkflowDefsDoc, WorkflowDoc, workflowsView } from "../workflows.ts";
 import { deleteLinked } from "./linked.ts";
 import type { Json, Log, SessionRouteFn } from "./route.ts";
@@ -61,7 +61,7 @@ export function registerWorkflowRoutes({ sessionRoute, json, log, agent, registe
       const run = workflowsView(doc, defs).find((r) => r.id === rid);
       if (!run) return json(404, { error: `no workflow ${rid}`, code: "no_such_workflow" });
       const briefs: Record<string, string> = {};
-      for (const n of defs?.runs?.[rid]?.def?.nodes ?? []) briefs[n.id] = maskAll(String(n.brief ?? "")).slice(0, MAX_BRIEF_SHOWN);
+      for (const n of defs?.runs?.[rid]?.def?.nodes ?? []) briefs[n.id] = maskClip(String(n.brief ?? ""), MAX_BRIEF_SHOWN);
       return json(200, { run, briefs });
     }
     if (req.method !== "POST" || verb === undefined) return undefined;

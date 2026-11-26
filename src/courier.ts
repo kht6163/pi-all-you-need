@@ -7,7 +7,7 @@
  */
 import { defineTask, InboxDoc, LiveDoc } from "@earendil-works/pi-durable";
 import { pause, signalOf, terminal, waitWhile } from "./durable-wait.ts";
-import { maskAll } from "./mask.ts";
+import { errLine } from "./mask.ts";
 
 /** A batch on its way: its request id and the reports it carries. */
 export type CourierBatch<R> = { request: string; reports: R[] };
@@ -60,7 +60,7 @@ export function createCourier<R>(spec: CourierSpec<R>) {
     try { await phase(); } catch (e: any) {
       const signal = signalOf(runtime, context);
       if (signal?.aborted) throw e;
-      if (!told.has(String(courier.id))) { told.add(String(courier.id)); spec.log(spec.waitLine(runtime.conversationId, maskAll(String(e?.message ?? e)).slice(0, 200))); }
+      if (!told.has(String(courier.id))) { told.add(String(courier.id)); spec.log(spec.waitLine(runtime.conversationId, errLine(e))); }
       await pause(spec.retryMs, signal);
       await runtime.commit(() => ({ status: "running", checkpoint: { phase: "gather" } }), context);
     }

@@ -27,7 +27,7 @@
 // changes nothing of the project).
 import { Type } from "../schema.ts";
 import { defineTool } from "@earendil-works/pi-durable";
-import { maskExec } from "../mask.ts";
+import { errLine, maskExec } from "../mask.ts";
 import { registerReadOnlyCheck } from "../plan.ts";
 import type { CheckRun, DesignChecker } from "./check.ts";
 import { scanHtml } from "./ids.ts";
@@ -241,7 +241,7 @@ export function createDesignTool(deps: DesignToolDeps) {
         try {
           saved = await deps.store.addVersion(cid, { source: "html", name, origin: "pi", html: html!, ...(typeof args?.title === "string" && args.title.trim() ? { title: args.title } : {}) });
         } catch (e: any) {
-          return fail(`Not saved: ${e instanceof DesignError ? e.message : maskExec(String(e?.message ?? e)).slice(0, 300)}.`);
+          return fail(`Not saved: ${e instanceof DesignError ? e.message : errLine(e, 300, { exec: true })}.`);
         }
         version = saved.version.n;
         added = saved.added;
@@ -255,7 +255,7 @@ export function createDesignTool(deps: DesignToolDeps) {
         head = `Design "${name}" v${version}:`;
       }
       const read = await deps.store.readVersion(cid, did, version!);
-      const run = await deps.checker.check(cid, did, version!, viewports, signal).catch((e: any) => ({ result: { status: "skipped" as const, reason: maskExec(String(e?.message ?? e)).slice(0, 200), viewports: [] }, shots: [] }));
+      const run = await deps.checker.check(cid, did, version!, viewports, signal).catch((e: any) => ({ result: { status: "skipped" as const, reason: errLine(e, 200, { exec: true }), viewports: [] }, shots: [] }));
       if (!run) return fail(`Not run: version ${version} of design "${name}" is not there any more.`);
       const result = run.result;
       const ext = read ? scanHtml(read.html).external : { count: 0, first: [] };

@@ -51,7 +51,7 @@ import { getSession, onSessionDeleted, QueueFull, SendRefused, sendMessage, Sess
 import { BACKGROUND_ENTRY_KIND, BACKGROUND_EXTENSION, BG_DISPLAY_TAIL, BG_GATHER_MS, BG_TELL_MAX, BG_KEEP_ENDED, BG_LOG_BYTES, BG_RUNAWAY_BYTES, BG_RUNAWAY_MS, BgOutput, BgRefused, bgEntryData, bgLive, bgMessage, DEFAULT_BG_LIMIT, DEFAULT_BG_QUIET_MINUTES, MAX_BG_LIMIT, MAX_BG_QUIET_MINUTES, OutputLog, QuietWatch, validQuietMinutes, READ_CHARS, READ_LINES, TELL_CHARS, type BackgroundToolDeps, type BgRecord, type BgStatus, type BgView } from "../background.ts";
 import { shellArgv, type Backends } from "../backend.ts";
 import { writeFileAtomic } from "../home.ts";
-import { maskAll, maskExec } from "../mask.ts";
+import { errLine, maskAll, maskExec } from "../mask.ts";
 import type { LongProc } from "../project-sandbox.ts";
 import { ProjectError, type ProjectStore } from "../projects.ts";
 import type { ExtensionSettings } from "./extensions.ts";
@@ -188,7 +188,7 @@ export class BackgroundTasks {
     try {
       proc = await b.spawn(shellArgv(b, command), { cwd, net: true });
     } catch (e: any) {
-      Object.assign(rec, { status: "failed" as BgStatus, endedAt: Date.now(), told: true, error: maskExec(String(e?.message ?? e)).slice(0, 300) });
+      Object.assign(rec, { status: "failed" as BgStatus, endedAt: Date.now(), told: true, error: errLine(e, 300, { exec: true }) });
       this.save();
       this.onChange(sid);
       this.deps.log(`session ${sid} background task ${rec.id} could not start`);
@@ -343,7 +343,7 @@ export class BackgroundTasks {
         if (e instanceof SessionGone) break;
         if (e instanceof SendRefused && e.until) { await Promise.race([e.until.catch(() => {}), Bun.sleep(10 * 60_000)]); continue; }
         if (e instanceof SendRefused || e instanceof QueueFull) { await Bun.sleep(10_000); continue; }
-        this.deps.log(`session ${sid} background task(s) ${ids}: their message was not sent: ${maskAll(String(e?.message ?? e)).slice(0, 200)}`);
+        this.deps.log(`session ${sid} background task(s) ${ids}: their message was not sent: ${errLine(e)}`);
         break;
       }
     }

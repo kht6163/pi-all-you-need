@@ -11,7 +11,7 @@
 // session of a project gets the same bytes.
 import { posix, win32 } from "node:path";
 import { CONTEXT_FILE_MAX, CONTEXT_FILE_NAMES, CONTEXT_TOTAL_MAX, cappedText, formatContextFiles, readBytesFor, type ContextFile } from "../context-files.ts";
-import { maskAll } from "../mask.ts";
+import { errLine, maskAll } from "../mask.ts";
 import { COMMAND_FILE_MAX, firstOfName, formatSkills, parseFrontmatter, skillFrom, templateName, templateOf, type CommandSet, type Parsed, type PromptTemplate, type Skill } from "../prompts.ts";
 import type { FsCalls } from "../backend.ts";
 import type { SshPlatform } from "./types.ts";
@@ -71,7 +71,7 @@ export function createRemoteFiles(o: { fs: (root: string) => FsCalls; flavor: ()
       failing = false;
       return v;
     } catch (e: any) {
-      if (!failing) o.log(`[ssh ${o.hostName()}] the project's prompt files could not be read (${maskAll(String(e?.message ?? e)).slice(0, 200)}): the last text read is kept`);
+      if (!failing) o.log(`[ssh ${o.hostName()}] the project's prompt files could not be read (${errLine(e)}): the last text read is kept`);
       failing = true;
       return last.has(key) ? (last.get(key) as T) : empty;
     }

@@ -31,7 +31,7 @@ import { onDocValue } from "./durable-views.ts";
 import { BACKGROUND, signalOf, terminal } from "./durable-wait.ts";
 import { createLinkedSession } from "./linked-session.ts";
 import { chooseLinkedModel, keyOf, type LinkedModelDeps } from "./linked-models.ts";
-import { maskAll, maskExec } from "./mask.ts";
+import { errLine, maskAll, maskExec } from "./mask.ts";
 import { pathsOf } from "./path-flavor.ts";
 import type { ProjectBackend } from "./backend.ts";
 import type { HeldItem } from "./held.ts";
@@ -841,7 +841,7 @@ export function createWorkflows(deps: WorkflowDeps) {
       doc.tick++;
       out = done(list ? `Cancelled ${hit.join(", ") || "nothing (those nodes had ended)"} of ${rid}. The nodes after them will be skipped; the report comes by itself.` : `Cancelled workflow ${rid}${stop.length ? `; ${stop.length} node${stop.length === 1 ? "" : "s"} at work stopped` : ""}. Finished nodes keep their results; the report comes by itself.`);
     });
-    for (const sid of stop) await deps.stop(sid).catch((e: any) => deps.log(`workflow ${rid}: session ${sid} not stopped: ${maskAll(String(e?.message ?? e)).slice(0, 200)}`));
+    for (const sid of stop) await deps.stop(sid).catch((e: any) => deps.log(`workflow ${rid}: session ${sid} not stopped: ${errLine(e)}`));
     if (out.ok) { changed(io.parentId); deps.log(`session ${io.parentId}: workflow ${rid} cancel${list ? ` (${list.join(", ")})` : ""}${by ? " by the user" : ""}`); }
     return out;
   };

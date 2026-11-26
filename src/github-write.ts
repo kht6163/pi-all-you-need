@@ -22,7 +22,7 @@
  */
 import { chmodSync, lstatSync, mkdirSync } from "node:fs";
 import { drain, ghEnv, GhError, ghErrorKind, isPrNumber, isRepo, PIPE_GRACE_MS, refHost, said, STDERR_MAX, ghChecksFor, type GhErrorKind, type GhRunnerOptions, type RepoRef } from "./github.ts";
-import { checkSecrets, maskAll, registerSecret } from "./mask.ts";
+import { checkSecrets, errLine, maskAll, registerSecret } from "./mask.ts";
 import { INVISIBLE_CHARS } from "./memory.ts";
 import { RollingWindow } from "./rate.ts";
 
@@ -126,7 +126,7 @@ export function createGhWriteRunner(o: GhRunnerOptions & { timeoutMs?: number })
         if (!own) throw new GhWriteError("failed", "refused: gh's working folder is not a folder of the server's own", "no");
         try { chmodSync(o.cwd, 0o700); } catch {}
         try { p = Bun.spawn([o.path, ...args], { cwd: o.cwd, env, stdin: new Blob([payload]), stdout: "pipe", stderr: "pipe" }); }
-        catch (e: any) { throw new GhWriteError(e?.code === "ENOENT" ? "missing" : "failed", e?.code === "ENOENT" ? "gh is not installed for the server" : `gh could not start: ${maskAll(String(e?.message ?? e)).slice(0, 200)}`, "no"); }
+        catch (e: any) { throw new GhWriteError(e?.code === "ENOENT" ? "missing" : "failed", e?.code === "ENOENT" ? "gh is not installed for the server" : `gh could not start: ${errLine(e)}`, "no"); }
       } catch (e) { giveBack(); throw no(e); }
       // gh runs from here: a failure is "maybe" unless gh says GitHub answered 4xx (or it had no login)
       let killed: "" | "timeout" | "large" = "";

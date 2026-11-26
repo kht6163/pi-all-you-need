@@ -49,7 +49,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { writeFileAtomic } from "../home.ts";
-import { maskAll } from "../mask.ts";
+import { errLine } from "../mask.ts";
 import type { Json, Log, RouteFn } from "./route.ts";
 import { isJsonObject, Refusal, refusalBody } from "../refusal.ts";
 
@@ -123,7 +123,7 @@ export function extensionSettings({ file, log, table = extensions }: { file: str
       if (!on) throw new Error("no \"on\" object");
       for (const [id, v] of Object.entries(on)) if (EXTENSION_ID.test(id) && typeof v === "boolean") chosen.set(id, v);
     } catch (e: any) {
-      log?.(`warning: ${file} cannot be used (${maskAll(String(e?.message ?? e)).slice(0, 200)}); every extension follows its default`);
+      log?.(`warning: ${file} cannot be used (${errLine(e)}); every extension follows its default`);
     }
   }
   const spec = (id: string) => {
@@ -148,7 +148,7 @@ export function extensionSettings({ file, log, table = extensions }: { file: str
       if (changed) rev++;
       const v = view(s);
       for (const fn of listeners) {
-        try { fn(v); } catch (e: any) { log?.(`extension ${id}: a listener failed (${maskAll(String(e?.message ?? e)).slice(0, 200)})`); }
+        try { fn(v); } catch (e: any) { log?.(`extension ${id}: a listener failed (${errLine(e)})`); }
       }
       return v;
     },

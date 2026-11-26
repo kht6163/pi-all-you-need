@@ -50,7 +50,7 @@
  */
 import { chmodSync, closeSync, constants as fsc, fstatSync, lstatSync, mkdirSync, openSync, readlinkSync, readSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
-import { maskAll, registerSecret } from "./mask.ts";
+import { errLine, maskAll, registerSecret } from "./mask.ts";
 import { Semaphore } from "./semaphore.ts";
 import { PIPE_GRACE_MS } from "./stream-read.ts";
 import { RollingWindow } from "./rate.ts";
@@ -741,7 +741,7 @@ export function createGhRunner(o: GhRunnerOptions): Gh {
       const isLog = args[0] === "run";
       let p: ReturnType<typeof Bun.spawn>;
       try { p = Bun.spawn([o.path!, ...args], { cwd: o.cwd, env: envUsed, stdin: "ignore", stdout: "pipe", stderr: "pipe" }); }
-      catch (e: any) { throw new GhError(e?.code === "ENOENT" ? "missing" : "failed", e?.code === "ENOENT" ? "gh is not installed for the server" : `gh could not start: ${maskAll(String(e?.message ?? e)).slice(0, 200)}`); }
+      catch (e: any) { throw new GhError(e?.code === "ENOENT" ? "missing" : "failed", e?.code === "ENOENT" ? "gh is not installed for the server" : `gh could not start: ${errLine(e)}`); }
       let killed: "" | "timeout" | "abort" | "large" = "";
       const kill = (why: typeof killed) => { if (!killed) killed = why; try { p.kill("SIGKILL"); } catch {} };
       const timer = setTimeout(() => kill("timeout"), isLog ? GH_LOG_TIMEOUT_MS : GH_TIMEOUT_MS);

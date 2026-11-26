@@ -40,7 +40,7 @@ import { Auth } from "./auth.ts";
 import { acquireLock } from "./lock.ts";
 import { RESTART_CODE } from "./supervise.ts";
 import { versionInfo } from "./version.ts";
-import { createMaskMemo, maskAll, maskAllClipped, maskDeep, type MaskMemo, registerSecret, MIN_SECRET_LENGTH, setMaskLog, setTokenHashSource, takeShortSecretWarnings } from "./mask.ts";
+import { createMaskMemo, errLine, maskAll, maskAllClipped, maskDeep, type MaskMemo, registerSecret, MIN_SECRET_LENGTH, setMaskLog, setTokenHashSource, takeShortSecretWarnings } from "./mask.ts";
 import { type ModelResult, PROVIDER_ID, thinkingWarning } from "./models.ts";
 import { ProviderError, ProviderStore } from "./provider.ts";
 import { createAllowlist, startProxy } from "./netproxy.ts";
@@ -1166,7 +1166,7 @@ export async function serve(opts: ServeOptions) {
    */
   const stopRun = async (conv: any, id: string, o: { locked?: boolean; only?: number } = {}): Promise<boolean> => {
     if (o.only === undefined) {
-      const held = await agent.held.hold(conv).catch((e: any) => { log(`session ${id}: the queue was not held (${maskAll(String(e?.message ?? e)).slice(0, 200)})`); return 0; });
+      const held = await agent.held.hold(conv).catch((e: any) => { log(`session ${id}: the queue was not held (${errLine(e)})`); return 0; });
       if (held) { log(`session ${id}: ${held} queued message${held === 1 ? "" : "s"} held by a Stop`); await refreshState(id, "held"); }
     }
     // (every hub of this session: hubs are keyed by the URL's id, and "07" opens the same session as "7")

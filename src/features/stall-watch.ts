@@ -24,7 +24,7 @@
 import { LiveDoc } from "@earendil-works/pi-durable";
 import { context, SessionMeta, type Agent } from "../agent.ts";
 import { linkKind } from "../links.ts";
-import { maskAll } from "../mask.ts";
+import { errLine, maskClip } from "../mask.ts";
 import { ACTIVITY_ENTRIES, callTimeoutMs, lastProgressAt, progressPrint, STALL_LOOK_MS, stallStep, waitingOn, type StallItem, type StallSeen, type StallSettings } from "../stall.ts";
 import { SubagentsDoc, type ChildRecord, type StallNews } from "../subagents.ts";
 import { TeamDoc, type TeamMember } from "../teams.ts";
@@ -84,7 +84,7 @@ export function registerStallWatch({ agent, log, stall, lookMs }: StallWatchDeps
     marks = step.marks;
     // (Stage 5.0j) the rows' marks: each stalled session's own (a team member's row is listed), and a subagent's on its
     // parent's row (the list leaves subagents out); the lead's row names nobody
-    agent.activity.setStalled(marks.map((m) => { const w = watched.find((x) => x.key === m.key)!; return { id: m.key, since: m.since, ...(w.kind === "subagent" ? { parent: w.parent, name: maskAll(w.name).slice(0, 60) } : {}) }; }));
+    agent.activity.setStalled(marks.map((m) => { const w = watched.find((x) => x.key === m.key)!; return { id: m.key, since: m.since, ...(w.kind === "subagent" ? { parent: w.parent, name: maskClip(w.name, 60) } : {}) }; }));
     if (!step.tell.length) return;
     // one commit per parent (a subagent's) or lead (a team member's): its news in one batch
     const byParent = new Map<string, { kind: Watched["kind"]; parent: string; news: StallNews[] }>();
@@ -98,15 +98,15 @@ export function registerStallWatch({ agent, log, stall, lookMs }: StallWatchDeps
     for (const { kind, parent, news } of byParent.values()) {
       try {
         const told = kind === "subagent" ? await agent.tellSubagentsStalled(parent, news) : await agent.tellTeamStalled(parent, news);
-        for (const n of told) log(`session ${parent}: ${kind === "subagent" ? "subagent" : "team member"} ${maskAll(n).slice(0, 60)} stalled (no progress), ${kind === "subagent" ? "its parent" : "its lead"} told`);
+        for (const n of told) log(`session ${parent}: ${kind === "subagent" ? "subagent" : "team member"} ${maskClip(n, 60)} stalled (no progress), ${kind === "subagent" ? "its parent" : "its lead"} told`);
       } catch (e: any) {
-        if (failures++ < 5) log(`stall watch: session ${parent} not told: ${maskAll(String(e?.message ?? e)).slice(0, 200)}`);
+        if (failures++ < 5) log(`stall watch: session ${parent} not told: ${errLine(e)}`);
       }
     }
   };
   const tick = () => {
     if (running) return; // the last look still runs
-    running = look().catch((e: any) => { if (failures++ < 5) log(`stall watch: ${maskAll(String(e?.message ?? e)).slice(0, 200)}`); }).finally(() => { running = undefined; });
+    running = look().catch((e: any) => { if (failures++ < 5) log(`stall watch: ${errLine(e)}`); }).finally(() => { running = undefined; });
   };
   const timer = setInterval(tick, every);
   (timer as any).unref?.();

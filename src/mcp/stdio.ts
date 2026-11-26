@@ -23,7 +23,7 @@
  */
 import type { JSONRPCMessage, Transport } from "@modelcontextprotocol/client";
 import { existsSync } from "node:fs";
-import { containsKnownSecret, maskAll, maskClip } from "../mask.ts";
+import { containsKnownSecret, errLine, maskAll, maskClip } from "../mask.ts";
 import { refuse } from "./config.ts";
 import { ensureMcpDirs, mcpEnv, neutralCwd, projectFolder, SETPRIV, substitute, type McpPaths } from "./host.ts";
 import { dockerRm, homeTagOf, packageLaunch } from "./install.ts";
@@ -141,7 +141,7 @@ export class HostStdioTransport implements Transport {
     } catch (e: any) {
       removeRun(mp, this.s.nonce);
       const missing = e?.code === "ENOENT";
-      throw refuse(missing ? "mcp_runtime_missing" : "mcp_spawn_failed", missing ? "the program to run is not there" : `the MCP server could not start: ${maskAll(String(e?.message ?? e)).slice(0, 200)}`, missing ? { runtime: "command" } : undefined);
+      throw refuse(missing ? "mcp_runtime_missing" : "mcp_spawn_failed", missing ? "the program to run is not there" : `the MCP server could not start: ${errLine(e)}`, missing ? { runtime: "command" } : undefined);
     }
     this.pid = this.proc.pid;
     const st = procStat(this.pid);

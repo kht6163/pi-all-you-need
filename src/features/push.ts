@@ -27,7 +27,7 @@
 import { context, getSession, sessionOccupied, SessionGone, SessionMeta, type Agent } from "../agent.ts";
 import { createGitHost, gitRemote, PushError, type GitRemote } from "../git-host.ts";
 import type { Gh, GhChecks } from "../github.ts";
-import { maskAll, maskDeep } from "../mask.ts";
+import { errLine, maskAll, maskDeep } from "../mask.ts";
 import { createPush, type Push } from "../push.ts";
 import type { ProjectStore } from "../projects.ts";
 import { SshError } from "../ssh/errors.ts";
@@ -96,7 +96,7 @@ export function registerPushRoutes({ sessionRoute, json, log, agent, extensions,
   });
   // at start: data/push/tmp and data/push/home emptied, mirrors of projects that are gone removed (never when the
   // project list could not be read: src/push.ts sweep); a removed project's mirrors and record go with it
-  try { push.sweep(new Set(projects.knownIds()), projects.unreadable); } catch (e) { log(`push: the start sweep failed: ${maskAll(String((e as Error)?.message ?? e)).slice(0, 200)}`); }
+  try { push.sweep(new Set(projects.knownIds()), projects.unreadable); } catch (e) { log(`push: the start sweep failed: ${errLine(e)}`); }
   projects.onRemoved((pid) => { try { push.projectRemoved(pid); } catch {} });
 
   const refusal = (e: PushError) => json(e.status, refusalBody(e, "all"));
@@ -123,7 +123,7 @@ export function registerPushRoutes({ sessionRoute, json, log, agent, extensions,
       if (e instanceof PushError) return refusal(e);
       if (e instanceof SshError) return json(e.status, maskDeep(e.body()));
       if (req.signal.aborted) return json(409, { error: "cancelled", code: "push_expired" }); // (nobody reads it)
-      log(`session ${id}: push failed: ${maskAll(String((e as any)?.message ?? e)).slice(0, 200)}`);
+      log(`session ${id}: push failed: ${errLine(e)}`);
       return json(502, { error: "push failed (see the server log)", code: "push_failed" });
     }
   });

@@ -31,7 +31,7 @@ import { LiveDoc } from "@earendil-works/pi-durable";
 import { context, getSession, onModelChanged, onSessionDeleted, SessionMeta, type Agent } from "../agent.ts";
 import { linkKind } from "../links.ts";
 import { runProgress, type RunProgress } from "../live-now.ts";
-import { maskAll } from "../mask.ts";
+import { errLine, maskAll, maskClip } from "../mask.ts";
 import { childQueued, childStatus, SubagentsDoc, type ChildRecord } from "../subagents.ts";
 import { TeamDoc, type TeamMember } from "../teams.ts";
 import { busyTouches, deleteLinked } from "./linked.ts";
@@ -78,9 +78,9 @@ export async function subagentsField(agent: Pick<Agent, "harness" | "pinnedRef" 
     const status = childStatus(r, { deleted, busy });
     subagents.push({
       name, id: String(r.sessionId), status: status === "idle" && childQueued(r, busy) ? "queued" : status,
-      ...(typeof r.asked === "string" ? { asked: maskAll(r.asked).slice(0, MAX_ASKED) } : {}),
+      ...(typeof r.asked === "string" ? { asked: maskClip(r.asked, MAX_ASKED) } : {}),
       ...(r.askedAt ? { askedAt: r.askedAt } : {}), ...(r.answeredAt ? { answeredAt: r.answeredAt } : {}),
-      ...(r.status === "failed" && r.error ? { error: maskAll(r.error).slice(0, 300) } : {}),
+      ...(r.status === "failed" && r.error ? { error: maskClip(r.error, 300) } : {}),
       ...(!deleted && other(m) ? { model: { provider: maskAll(m.ownModel.provider), modelId: maskAll(m.ownModel.modelId) } } : {}),
       ...(!deleted && m?.toolset === "read-only" ? { toolset: "read-only" } : {}),
     });
@@ -187,7 +187,7 @@ export function registerSubagentRoutes({ log, agent, registerState, refreshState
         const doc = await tx.doc(SubagentsDoc, pconv.id);
         const r = Object.hasOwn(doc.agents, link.name) ? doc.agents[link.name] : undefined;
         if (r && r.sessionId === String(Number(cid))) r.deletedAt = Date.now();
-      }, context).catch((e: any) => log(`session ${cid}: its parent's record not updated: ${maskAll(String(e?.message ?? e)).slice(0, 200)}`));
+      }, context).catch((e: any) => log(`session ${cid}: its parent's record not updated: ${errLine(e)}`));
       changed(link.sessionId);
     }
   });

@@ -29,7 +29,7 @@ import { basename, dirname, join } from "node:path";
 import { configure } from "@earendil-works/pi-durable";
 import { addSchedule, archiveSession, cancelSchedule, context, getSession, historyItems, listSessions, mcpCardFor, onSessionDeleted, registerSendGate, renameSession, SendRefused, SessionMeta, sessionSchedules, sessionWorktree, stoppedTasks, TITLE_MAX, type Agent } from "../agent.ts";
 import { writeFileAtomic } from "../home.ts";
-import { maskAll } from "../mask.ts";
+import { errLine, maskAll, maskClip } from "../mask.ts";
 import { ABOUT_MAX, aboutContext, PIP_EXTENSION, PIP_PROJECT, PIP_TITLE, PIP_TOOL_EXT, PIP_UPLOADS_KEEP, type PipServer } from "../pip.ts";
 import type { ProjectSandboxes } from "../project-sandbox.ts";
 import { ProjectError, type ProjectStore } from "../projects.ts";
@@ -70,7 +70,7 @@ export function registerPipRoutes({ route, json, log, agent, file, extensions, p
       const v = JSON.parse(readFileSync(file, "utf8"));
       if (typeof v?.conversationId === "string" && NUM_ID.test(v.conversationId)) pipId = v.conversationId;
     }
-  } catch (e: any) { log(`PiP: ${file} not read: ${maskAll(String(e?.message ?? e)).slice(0, 200)}`); }
+  } catch (e: any) { log(`PiP: ${file} not read: ${errLine(e)}`); }
   const save = () => writeFileAtomic(file, `${JSON.stringify(pipId ? { conversationId: pipId } : {}, null, 2)}\n`);
 
   /** PiP's conversation when it exists (a live session whose meta says pip), else undefined. */
@@ -130,7 +130,7 @@ export function registerPipRoutes({ route, json, log, agent, file, extensions, p
     if (pipId !== undefined) {
       const id = pipId;
       void pip.hold(id, context).then((held) => { if (held) log(`PiP session ${id}: its waiting reports are held while it is off`); })
-        .catch((e: any) => log(`PiP session ${id}: reports not held: ${maskAll(String(e?.message ?? e)).slice(0, 200)}`));
+        .catch((e: any) => log(`PiP session ${id}: reports not held: ${errLine(e)}`));
     }
   });
   registerSendGate((cid) => (pipId !== undefined && String(Number(cid)) === pipId && !enabled()
@@ -175,7 +175,7 @@ export function registerPipRoutes({ route, json, log, agent, file, extensions, p
     if (!existsSync(join(uploadsDir, "uploads", cid))) return;
     try {
       if (!(await uploadsFor(PIP_PROJECT)!.removeAll(cid))) log(`PiP session ${cid}: its uploads were not removed`);
-    } catch (e: any) { log(`PiP session ${cid}: its uploads were not removed: ${maskAll(String(e?.message ?? e)).slice(0, 200)}`); }
+    } catch (e: any) { log(`PiP session ${cid}: its uploads were not removed: ${errLine(e)}`); }
   };
 
   // ---- PiP's own compaction summary (Stage 3.4m, src/pip-compact.ts): state pipCompact {taskId, error} = the newest
@@ -185,7 +185,7 @@ export function registerPipRoutes({ route, json, log, agent, file, extensions, p
     order: 84, hub: true,
     load: async (conv) => {
       const l = pipId !== undefined && String(Number(conv?.id)) === pipId ? pip.compactLast() : undefined;
-      return l && l.conversationId === pipId ? { pipCompact: { taskId: l.taskId, error: maskAll(l.error).slice(0, 300) } } : {};
+      return l && l.conversationId === pipId ? { pipCompact: { taskId: l.taskId, error: maskClip(l.error, 300) } } : {};
     },
   });
   pip.onCompact(() => { if (pipId !== undefined) void refreshState(pipId, "pipCompact").catch(() => {}); });

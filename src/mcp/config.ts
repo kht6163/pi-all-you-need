@@ -21,7 +21,7 @@ import { homedir } from "node:os";
 import { isIP } from "node:net";
 import { delimiter, isAbsolute, join } from "node:path";
 import { writeFileAtomic } from "../home.ts";
-import { maskAll, maskSecrets, MIN_SECRET_LENGTH, registerSecret } from "../mask.ts";
+import { errLine, maskAll, maskSecrets, MIN_SECRET_LENGTH, registerSecret } from "../mask.ts";
 import { addressClass, refreshOwnAddresses } from "../netproxy.ts";
 import {
   LAUNCH_KINDS, MCP_DOC_VERSION, MCP_ERRORS, MCP_ID, MCP_LIMIT_DEFAULTS, MCP_LIMIT_RANGES, MCP_LIMITS, MCP_NAME, MCP_NAME_MAX,
@@ -933,7 +933,7 @@ export class McpStore {
       try { raw = JSON.parse(readFileSync(file, "utf8")); } catch (e: any) {
         this.problem ??= "unreadable";
         // the secrets file's parser message can repeat an unquoted value: none is logged for it
-        const why = secret ? "not valid JSON" : maskAll(String(e?.message ?? e)).slice(0, 200);
+        const why = secret ? "not valid JSON" : errLine(e);
         this.o.log(`mcp: ${file} cannot be used (${why}); no MCP server runs and nothing is written until it is fixed or removed`);
         return null;
       }

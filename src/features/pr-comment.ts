@@ -25,7 +25,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { sessionProject, SessionGone, type Agent } from "../agent.ts";
 import { writeFileAtomic } from "../home.ts";
-import { maskAll, maskDeep } from "../mask.ts";
+import { errLine, maskAll, maskDeep } from "../mask.ts";
 import { PR_COMMENT_EXTENSION, PrCommentRefused, statusOf, type PrCommentProposal } from "../pr-comment.ts";
 import { PROJECT_ID, type ProjectStore } from "../projects.ts";
 import type { BranchFolder } from "./branches.ts";
@@ -142,7 +142,7 @@ export function registerPrCommentRoutes({ sessionRoute, json, log, agent, extens
       const p = await pc.post(conv, { id: body.id, expect: body.expect, peer });
       // (the owner posted there: this project's sessions know that repository from now on)
       const pid = await sessionProject(agent, conv).catch(() => "");
-      try { repos.add(pid, { id: p.repoId, name: p.repo }); } catch (e) { log(`session ${id}: data/pr-comment.json could not be written: ${maskAll(String((e as any)?.message ?? e)).slice(0, 200)}`); }
+      try { repos.add(pid, { id: p.repoId, name: p.repo }); } catch (e) { log(`session ${id}: data/pr-comment.json could not be written: ${errLine(e)}`); }
       return json(200, await answer(conv, { proposal: proposalView(p, false) }));
     } catch (e) {
       if (e instanceof SessionGone || (e instanceof PrCommentRefused && e.code === "prc_gone")) return gone();

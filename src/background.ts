@@ -14,7 +14,7 @@ import { Type } from "./schema.ts";
 import { defineTool } from "@earendil-works/pi-durable";
 import { fence } from "./export.ts";
 import { registerExtension } from "./features/extensions.ts";
-import { checkSecrets, maskExec, StreamMasker } from "./mask.ts";
+import { checkSecrets, errLine, maskExec, StreamMasker } from "./mask.ts";
 import { stripAnsi } from "./shell.ts";
 import { Refusal } from "./refusal.ts";
 
@@ -481,7 +481,7 @@ export function createBackgroundTool(deps: BackgroundToolDeps) {
         return ok(got.text ? `${state}${skipped}\n${got.text}` : got.skipped > 0 ? `${state} ${got.skipped} bytes since the last read are gone: the log passed its limit.` : `${state} Nothing new since the last read.`);
       } catch (e: any) {
         if (e instanceof BgRefused) return fail(e.message);
-        return fail(`The background tool failed: ${maskExec(String(e?.message ?? e)).slice(0, 300)}`);
+        return fail(`The background tool failed: ${errLine(e, 300, { exec: true })}`);
       }
     },
   });

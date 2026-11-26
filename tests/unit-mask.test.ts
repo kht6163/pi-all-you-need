@@ -764,6 +764,23 @@ function slicedAfter(after: string): boolean {
 }
 const srcFiles = () => (readdirSync(join(ROOT, "src"), { recursive: true }) as string[]).filter((f) => f.endsWith(".ts")).sort();
 
+// Stage 5.6r (D297): errLine, an error's message for a line (the review's 48-odd copies of
+// maskAll(String(e?.message ?? e)).slice(0, N)): masked whole, cut where it splits no marker.
+describe("Stage 5.6r: errLine", () => {
+  const M = require("../src/mask.ts");
+  const S = "p6.clip.secret.0a1b.zz9.qq";
+  registerSecret(S);
+  test("200 by default, a marker at the cut left out whole; another length; exec level; not an Error", () => {
+    const e = new Error(`${"e".repeat(195)} ${S} tail`);
+    expect(maskAll(String(e?.message ?? e)).slice(0, 200)).toEndWith(" [RED"); // what the copies wrote
+    expect(M.errLine(e)).toBe(`${"e".repeat(195)} `);
+    expect(M.errLine(e, 300)).toBe(`${"e".repeat(195)} [REDACTED] tail`);
+    const key = "sk-proj-testfixture0000000000000000";
+    expect([M.errLine(new Error(`k ${key} ${S}`), 300, { exec: true }), M.errLine(new Error(`k ${key}`))]).toEqual([`k ${key} [REDACTED]`, "k [REDACTED]"]);
+    expect([M.errLine("plain"), M.errLine(undefined), M.errLine({ message: 42 })]).toEqual(["plain", "undefined", "42"]);
+  });
+});
+
 // Stage 5.6q's security review (before its commit): cases where the cut-first step or the cut marks could show what
 // masking the whole hides. Each failed on 5.6p's maskClip.
 describe("Stage 5.6q: maskClip's cut first and cut marks keep what masking whole hides", () => {
@@ -831,7 +848,7 @@ describe("Stage 5.6q: no raw cut inside a masking call (src/)", () => {
         if (/\.slice\(/.test(c.args)) found.push(`src/${f}:${c.line} ${c.text.slice(0, 100)}`);
       }
     }
-    expect(calls).toBeGreaterThan(300); // (the lexer sees the calls)
+    expect(calls).toBeGreaterThan(100); // (the lexer sees the calls)
     expect(found).toEqual([]);
   });
 });

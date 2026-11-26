@@ -29,7 +29,7 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { ConversationIdle, defineDoc, defineTask, InboxDoc, LiveDoc } from "@earendil-works/pi-durable";
 import { gatePending, gateOf } from "./mcp/tools.ts";
-import { maskAll } from "./mask.ts";
+import { errLine } from "./mask.ts";
 import { PIP_REPORT_KIND } from "./pip.ts";
 import { REPORT_ENTRY_KIND } from "./subagents.ts";
 import { terminal as finished } from "./durable-wait.ts";
@@ -158,7 +158,7 @@ export function createQueueMove(deps: QueueMoveDeps) {
         const aborted = () => !!(runtime.signal?.aborted || ctx?.abortSignal?.aborted);
         const failed = (what: string, e: any) => {
           if (aborted()) throw e;
-          deps.log(`session ${cid}: ${what} (${maskAll(String(e?.message ?? e)).slice(0, 200)})`);
+          deps.log(`session ${cid}: ${what} (${errLine(e)})`);
         };
         if (conv && !sent) {
           if (running) {

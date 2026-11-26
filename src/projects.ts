@@ -25,7 +25,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, statSync } from "nod
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { CONTROL, displayPath, normalizeInputPath, ProjectError, realOr, within } from "./fs-browse.ts";
 import { writeFileAtomic } from "./home.ts";
-import { maskAll, scanExhausted } from "./mask.ts";
+import { errLine, maskAll, scanExhausted } from "./mask.ts";
 import { readDefaultModel, type DefaultModel } from "./provider.ts";
 
 export const PROJECT_COLORS = ["blue", "green", "magenta", "cyan", "orange", "red", "yellow", "gray"] as const;
@@ -439,7 +439,7 @@ export class ProjectStore {
       const [gone] = this.stored.splice(i, 1);
       try { this.save(); } catch (e) { this.stored.splice(i, 0, gone!); throw e; }
       for (const fn of this.removedFns) {
-        try { fn(id); } catch (e: any) { this.o.log?.(`project ${id}: cleanup after its removal failed: ${maskAll(String(e?.message ?? e)).slice(0, 200)}`); }
+        try { fn(id); } catch (e: any) { this.o.log?.(`project ${id}: cleanup after its removal failed: ${errLine(e)}`); }
       }
       return out;
     });

@@ -8,7 +8,7 @@ import { randomBytes } from "node:crypto";
 import type { AuthEvent, AuthPrompt, AuthType, Credential, LoginOptions, MutableModels } from "@earendil-works/pi-ai";
 import { ModelsError } from "@earendil-works/pi-ai/models";
 import { LoginError } from "./credentials.ts";
-import { containsKnownSecret, maskAll, MIN_SECRET_LENGTH } from "./mask.ts";
+import { containsKnownSecret, errLine, maskAll, MIN_SECRET_LENGTH } from "./mask.ts";
 import { HIDDEN_PROVIDERS, MAX_DEPLOYMENT_MAP, validSecretAnswer, validTextAnswer, type ProviderDirectory } from "./registry.ts";
 
 type Log = (...a: unknown[]) => void;
@@ -212,7 +212,7 @@ export class LoginFlows {
       const r = await this.o.onSuccess?.(flow.providerId, flow.type);
       if (r && r.defaultSet) flow.defaultSet = true;
     } catch (e: any) {
-      this.log(`login onSuccess failed ${flow.providerId}: ${maskAll(String(e?.message ?? e)).slice(0, DETAIL_MAX)}`);
+      this.log(`login onSuccess failed ${flow.providerId}: ${errLine(e, DETAIL_MAX)}`);
     }
     flow.state = "done";
     this.log(`login done ${flow.providerId} ${flow.type}`);

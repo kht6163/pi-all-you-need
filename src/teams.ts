@@ -37,7 +37,7 @@ import { registerExtension } from "./features/extensions.ts";
 import { unfence } from "./fence.ts";
 import { chooseLinkedModel, keyOf, type LinkedModelDeps } from "./linked-models.ts";
 import { LINK_NAME, linkKind, registerLinkKind, type SessionLink } from "./links.ts";
-import { maskAll, maskExec } from "./mask.ts";
+import { errLine, maskAll, maskExec } from "./mask.ts";
 import { resolveDef, withDefInstructions, type FoundDef } from "./agent-defs.ts";
 import { createLinkedSession, freeLinkedName } from "./linked-session.ts";
 import { modelFailure, MODEL_FAILED, whyUnanswered, type CardAgent, type StallNews } from "./subagents.ts";
@@ -401,7 +401,7 @@ export function createTeams(deps: TeamDeps) {
         } catch (e: any) {
           if (signal?.aborted) throw e;
           // (a full queue, say: looked at again in a moment, under the same request id)
-          deps.log(`session ${runtime.conversationId}: team member ${name}'s answer waits: ${maskAll(String(e?.message ?? e)).slice(0, 200)}`);
+          deps.log(`session ${runtime.conversationId}: team member ${name}'s answer waits: ${errLine(e)}`);
           await pause(5_000, signal);
           await runtime.commit(() => ({ status: "running", checkpoint: { phase: "send", report } }), context);
           return;
@@ -427,7 +427,7 @@ export function createTeams(deps: TeamDeps) {
       const code = typeof e?.code === "string" ? e.code : "";
       if (code === "queue_full") return `${to}'s queue of messages is full; wait for it, then send again.`;
       if (code === "shell_running") return `A command runs in ${to}'s session; send again once it is done.`;
-      deps.log(`team message to session ${target} not sent: ${maskAll(String(e?.message ?? e)).slice(0, 200)}`);
+      deps.log(`team message to session ${target} not sent: ${errLine(e)}`);
       return `The message to ${to} could not be sent (${code || "error"}).${DONT}`;
     }
   };
@@ -654,7 +654,7 @@ export function createTeams(deps: TeamDeps) {
       try {
         const sub = await deps.send(leadId, teamStalledText(n.name, n.sessionId, n.quiet, n.on, n.mark.since), `team:stall:${n.sessionId}:${n.mark.since}`, undefined, { kind: MESSAGE_ENTRY_KIND, data: { from: n.name, fromId: n.sessionId, to: LEAD, note: "stalled" } }, { whenBusy: "steer", waitMs: waitMs });
         if (sub !== undefined) told.push(n.name);
-      } catch (e: any) { deps.log(`session ${leadId}: team member ${n.name}'s stall not told: ${maskAll(String(e?.message ?? e)).slice(0, 200)}`); }
+      } catch (e: any) { deps.log(`session ${leadId}: team member ${n.name}'s stall not told: ${errLine(e)}`); }
     }
     if (marked.length) changed(leadId);
     return told;

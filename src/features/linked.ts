@@ -4,7 +4,7 @@
  * session, and the first two of which parents a change of the sessions at work touches. No routes of its own.
  */
 import { deleteSession, SessionGone } from "../agent.ts";
-import { maskAll } from "../mask.ts";
+import { errLine } from "../mask.ts";
 import type { Log } from "./route.ts";
 
 /**
@@ -13,7 +13,7 @@ import type { Log } from "./route.ts";
  * `session <id> deleted (<deleted>)`, after its open streams end.
  */
 export async function deleteLinked(child: any, sid: string, o: { log: Log; closeStreamsOf: (id: string) => void; of: string; deleted: string }): Promise<void> {
-  try { await deleteSession(child); } catch (e) { if (!(e instanceof SessionGone)) { o.log(`session ${sid} (${o.of}) not deleted: ${maskAll(String((e as any)?.message ?? e)).slice(0, 200)}`); return; } }
+  try { await deleteSession(child); } catch (e) { if (!(e instanceof SessionGone)) { o.log(`session ${sid} (${o.of}) not deleted: ${errLine(e)}`); return; } }
   o.closeStreamsOf(String(child.id));
   o.log(`session ${child.id} deleted (${o.deleted})`);
 }

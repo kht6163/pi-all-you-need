@@ -18,7 +18,7 @@ import { DESIGN_EXTENSION } from "./design/limits.ts"; // design mode's switch (
 import { createDesignTool, designCall, DESIGN_TOOL, type DesignToolDeps } from "./design/tool.ts"; // the design tool (Stage 4.0e, D189)
 import { callPath, CODEMODE_TOOL_NAME, codemodeCalls, countNested, createCodemodeRuntime, fixCodemodeResult, forgetNested, lockedTool, MAX_NESTED_CALLS, onlyOffered, resolveCodeMode, SCRIPT_ONLY_TOOLS, type CodeMode, type CodemodeRuntime, type EffectiveCodeMode } from "./codemode.ts";
 import { transcriptMarkdown } from "./export.ts";
-import { containsKnownSecret, containsKnownSecretDeep, cutTail, DISPLAY_MAX_CHARS, type MaskMemo, maskAll, maskAllClipped, maskDeep, maskExec, maskExecDeep, scanExhausted } from "./mask.ts";
+import { containsKnownSecret, containsKnownSecretDeep, cutTail, DISPLAY_MAX_CHARS, errLine, type MaskMemo, maskAll, maskAllClipped, maskDeep, maskExec, maskExecDeep, scanExhausted } from "./mask.ts";
 import { createStubModels, DEFAULT_MODEL_ID, maskingModels, type ModelResult, observingModels, PROVIDER_ID, responseSpeed, SECRET_REFUSED, STUB_PROVIDER, stubThinkingOn, timingModels } from "./models.ts";
 import { pricingModels, type PriceSource } from "./models.ts"; // estimated prices at request time (Stage 3.4f, src/prices.ts)
 import { CACHE_KEEPER_EXTENSION, createAgentCacheKeeper } from "./cache-keeper.ts"; // prompt cache warming (Stage 3.9w, D181)
@@ -704,7 +704,7 @@ export async function openAgent(opts: AgentOptions) {
       if (e instanceof GoalShutdownCut) throw e;
       if (goalsClosing) return await shutdownCut(signal);
       if (ac.signal.aborted) return undefined;
-      return { command, passed: false, code: -1, tail: checkTail("", `The check could not run: ${maskExec(String(e?.message ?? e)).slice(0, 300)}`) };
+      return { command, passed: false, code: -1, tail: checkTail("", `The check could not run: ${errLine(e, 300, { exec: true })}`) };
     } finally {
       signal?.removeEventListener("abort", abort);
       if (goalChecks.get(id) === ac) goalChecks.delete(id);
@@ -803,7 +803,7 @@ export async function openAgent(opts: AgentOptions) {
     const job = (async () => {
       const meta: any = await api.snapshot(SessionMeta, api.conversationId, context).catch(() => undefined);
       if (titleOpen(meta)) await writeTitle(api.conversationId, String(task), answer);
-    })().catch((e: any) => opts.log(`session ${id}: no title: ${maskAll(String(e?.message ?? e)).slice(0, 200)}`))
+    })().catch((e: any) => opts.log(`session ${id}: no title: ${errLine(e)}`))
       .finally(() => { if (titleJobs.get(id) === job) titleJobs.delete(id); });
     titleJobs.set(id, job);
   };
@@ -873,7 +873,7 @@ export async function openAgent(opts: AgentOptions) {
   let progressClosing = false;
   const progressQueue = (id: string, fn: () => Promise<void>): Promise<void> => {
     const prev = progressJobs.get(id) ?? Promise.resolve();
-    const job: Promise<void> = prev.then(fn).catch((e: any) => opts.log(`session ${id}: no progress: ${maskAll(String(e?.message ?? e)).slice(0, 200)}`))
+    const job: Promise<void> = prev.then(fn).catch((e: any) => opts.log(`session ${id}: no progress: ${errLine(e)}`))
       .finally(() => { if (progressJobs.get(id) === job) progressJobs.delete(id); });
     progressJobs.set(id, job);
     return job;
@@ -958,7 +958,7 @@ export async function openAgent(opts: AgentOptions) {
       if (e instanceof ScheduleStale) { opts.log(`session ${cid} scheduled message ${item.id} not sent: changed, paused or cancelled meanwhile`); return "stale"; }
       if (signal?.aborted) throw e; // the harness closes: the phase runs again after the restart, with the same request id
       const code = e instanceof QueueFull ? "queue_full" : e instanceof InputRejected ? "input_unscannable" : "send_failed";
-      opts.log(`session ${cid} scheduled message ${item.id} not sent (${code}): ${maskAll(String(e?.message ?? e)).slice(0, 200)}`);
+      opts.log(`session ${cid} scheduled message ${item.id} not sent (${code}): ${errLine(e)}`);
       await conv.submit({ type: "write", entry: { kind: SCHEDULE_ENTRY_KIND, data: { event: "failed", code, id: item.id, at: Date.now() } } }, context).catch(() => {});
       return { failed: code };
     }
@@ -1006,7 +1006,7 @@ export async function openAgent(opts: AgentOptions) {
       const pid = memoryProject(await sectionMeta(input));
       if (!pid) return undefined;
       try { return memorySection(opts.memory.approved(pid)); } catch (e: any) {
-        opts.log(`memory of project ${pid}: ${maskAll(String(e?.message ?? e)).slice(0, 200)}`);
+        opts.log(`memory of project ${pid}: ${errLine(e)}`);
         return undefined;
       }
     },
@@ -1078,7 +1078,7 @@ export async function openAgent(opts: AgentOptions) {
       if (e instanceof SessionGone) return "gone";
       if (e instanceof SendRefused || e instanceof QueueFull) return "busy"; // (a "!" command, a full queue: looked at again soon)
       if (signal?.aborted) throw e;
-      return { failed: e instanceof InputRejected ? "input_unscannable" : maskAll(String(e?.message ?? e)).slice(0, 200) };
+      return { failed: e instanceof InputRejected ? "input_unscannable" : errLine(e) };
     }
   };
   const prWatch = opts.prWatch ? createPrWatch({
@@ -1348,7 +1348,7 @@ export async function openAgent(opts: AgentOptions) {
   // (Stage 5.4w) or pi-durable's own calls that enable scheduling too (submit, waitForIdle, waitForTask, ...): before
   // the app's resume() a wake looks at Harness.inspect()'s scheduling
   let resumeHarness: (() => void) | undefined, schedulingOf: (() => Promise<string>) | undefined;
-  const durableWake = createDurableWake({ now: opts.now ?? Date.now, resume: () => resumeHarness?.(), scheduling: () => schedulingOf?.(), onError: (e) => opts.log(`durable wake: ${maskAll(String((e as any)?.message ?? e)).slice(0, 200)}`) });
+  const durableWake = createDurableWake({ now: opts.now ?? Date.now, resume: () => resumeHarness?.(), scheduling: () => schedulingOf?.(), onError: (e) => opts.log(`durable wake: ${errLine(e)}`) });
   const harness = await Harness.open(await openNodeSqliteStorage(opts.dbPath), {
     models,
     registry,

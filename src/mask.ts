@@ -547,6 +547,14 @@ export function maskClip(text: string, max: number, o: ClipOptions = {}): string
     return finish(masked(text, true, true));
 }
 
+/**
+ * (Stage 5.6r) An error's message for a log line, a refusal or a tool's answer: `String(e?.message ?? e)` masked whole
+ * (display level; exec for what the model reads or is stored) and cut to `max` as maskClip cuts.
+ */
+export function errLine(e: unknown, max = 200, o: { exec?: boolean } = {}): string {
+    return maskClip(String((e as any)?.message ?? e), max, o.exec ? { exec: true } : {});
+}
+
 const deep = (fn: (s: string) => string) => function walk<T>(value: T): T {
     if (typeof value === "string") return fn(value) as T;
     if (value instanceof Uint8Array) return value;

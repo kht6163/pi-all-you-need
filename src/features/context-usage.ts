@@ -11,7 +11,7 @@
 import { context, mcpCardFor, SessionGone, usageSummary, type Agent } from "../agent.ts";
 import { viewOnce } from "../durable-views.ts";
 import { contextBreakdown } from "../context-usage.ts";
-import { maskAll } from "../mask.ts";
+import { maskClip } from "../mask.ts";
 import type { Json, SessionRouteFn } from "./route.ts";
 
 export type ContextUsageRouteDeps = { sessionRoute: SessionRouteFn; json: Json; agent: Agent };
@@ -31,6 +31,6 @@ export function registerContextUsageRoutes({ sessionRoute, json, agent }: Contex
     const model = String(view?.docs?.["pi.agent"]?.model?.modelId ?? "");
     const [ctx, card] = await Promise.all([conv.context(context), mcpCardFor(agent, conv)]);
     const out = contextBreakdown(ctx, meter, (tool) => card?.(tool)?.mcp?.server);
-    return json(200, { model: maskAll(model).slice(0, 200), ...out });
+    return json(200, { model: maskClip(model, 200), ...out });
   }
 }

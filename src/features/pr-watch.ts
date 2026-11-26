@@ -41,7 +41,7 @@ import { join } from "node:path";
 import { context, getSession, onSessionDeleted, SessionGone, type Agent } from "../agent.ts";
 import { createGhChecks, createGhRunner, ghPath, isBranch, parseRemote, refName } from "../github.ts";
 import { createGhWriteRunner, type GhWrite } from "../github-write.ts";
-import { maskAll } from "../mask.ts";
+import { errLine } from "../mask.ts";
 import { git } from "../project-sandbox.ts";
 import { MAX_PER_SESSION, MAX_SENT, PR_WATCH_EXTENSION, PrWatchRefused, refusalOf, shortTiming, type PrWatchTiming, type SessionRemotes } from "../pr-watch.ts";
 import type { BranchFolder } from "./branches.ts";
@@ -122,7 +122,7 @@ export function registerPrWatchRoutes({ sessionRoute, json, log, agent, extensio
   const refused = (e: unknown): Response => {
     if (e instanceof SessionGone) throw e;
     const r = refusalOf(e);
-    if (!(e instanceof PrWatchRefused)) log(`PR watch: ${maskAll(String((e as any)?.message ?? e)).slice(0, 200)}`);
+    if (!(e instanceof PrWatchRefused)) log(`PR watch: ${errLine(e)}`);
     return json(r.status, refusalBody(r, "message"));
   };
   const enabled = () => extensions.isEnabled(PR_WATCH_EXTENSION);

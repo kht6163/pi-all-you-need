@@ -33,6 +33,8 @@ describe("pure parts", () => {
     expect([long.length, long.endsWith("…")]).toEqual([RUNNING_TEXT, true]);
     expect(clipText(`${"y".repeat(8)}😀z`, 10)).toBe(`${"y".repeat(8)}…`); // (the cut would fall inside the emoji)
     expect(clipText(undefined)).toBe("");
+    // (Stage 5.6r, maskClip) a marker at the cut is left out whole (it read "[REDA…")
+    expect(clipText(`${"z".repeat(25)} ${SECRET}`, 30)).toBe(`${"z".repeat(25)} …`);
   });
   test("scheduledSessions: the conversations of live piayn.schedule tasks", () => {
     const g = { tasks: { 1: { kind: "piayn.schedule", conversationId: 7 }, 2: { kind: "piayn.schedule", conversationId: 7 }, 3: { kind: "pi.run", conversationId: 8 }, 4: { kind: "piayn.schedule", conversationId: 9 }, 5: null } };

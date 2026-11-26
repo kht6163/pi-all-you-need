@@ -49,7 +49,7 @@ import { join } from "node:path";
 import { registerExtension } from "../features/extensions.ts";
 import type { GuardedProject } from "../github.ts";
 import { rotatingLog } from "../logfile.ts";
-import { maskAll } from "../mask.ts";
+import { errLine, maskAll } from "../mask.ts";
 import { Semaphore } from "../semaphore.ts";
 import { commandMoved, configStatus, effectiveServers, isApproved, launchHash, MCP_TEST_TIMEOUT_MS, refuse, statusRefusal, McpRefused, type McpStore, type SecretRow } from "./config.ts";
 import { commandPin, commandPinned, mcpPaths, mcpUnsafe, projectsFromFile, readInstall, SETPRIV, unsafeArg, type McpPaths } from "./host.ts";
@@ -385,7 +385,7 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
   const load = () => (loaded ??= (async () => {
     await import("@modelcontextprotocol/client");
     await import("./transports.ts");
-  })().catch((e) => { loaded = undefined; o.log(`mcp: the MCP SDK could not be loaded (${maskAll(String(e?.message ?? e)).slice(0, 200)})`); throw refuse("mcp_sdk_missing", "the MCP SDK is not installed (bun install)"); }));
+  })().catch((e) => { loaded = undefined; o.log(`mcp: the MCP SDK could not be loaded (${errLine(e)})`); throw refuse("mcp_sdk_missing", "the MCP SDK is not installed (bun install)"); }));
 
   // ---- the projects the guards see. The attach's `list` when it gives one (the routes do from Stage 3.7j: the server's
   // in-memory ProjectStore). Else the folders an in-memory ProjectStore gives the store (protectedFolders(): the projects,
@@ -685,7 +685,7 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
       // (Stage 3.7d) leftover containers: only with a docker install record, its docker, piayn's names and label
       // a start waits for it (startInst): `docker ps --filter label=` would list a container this process just started
       return (reaping = reapContainers({ mp, tag, names: r.containers, from: env, projectPaths: projectList().map((p) => p.path), setpriv, log: o.log, unsafe: unsafeDocker })
-        .then(() => {}, (e) => o.log(`mcp: the container reap failed (${maskAll(String(e?.message ?? e)).slice(0, 120)})`)));
+        .then(() => {}, (e) => o.log(`mcp: the container reap failed (${errLine(e, 120)})`)));
     },
     async forget(id) {
       const c = cancelJob((j) => j.id === id);

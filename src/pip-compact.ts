@@ -22,7 +22,7 @@
 import { AgentDoc, ProviderDoc, type CompactionSettings } from "@earendil-works/pi-durable";
 import { compactionPolicyFor } from "./compaction.ts";
 import { clip, unfence } from "./fence.ts";
-import { maskAll } from "./mask.ts";
+import { errLine, maskAll } from "./mask.ts";
 import { signalOf } from "./durable-wait.ts";
 
 /** The longest summary: tokens the model may write, and characters kept. */
@@ -256,7 +256,7 @@ export function createPipCompaction(deps: PipCompactionDeps) {
     } catch (e: any) {
       // stopped: the compaction ends aborted, with no summary of anyone's
       if (signal?.aborted) throw e;
-      const why = maskAll(String(e?.message ?? e)).slice(0, 500);
+      const why = errLine(e, 500);
       failures.set(taskId, why);
       for (const old of [...failures.keys()].slice(0, -FAILURES)) failures.delete(old);
       lastFailure = { taskId, error: why, at: deps.now(), conversationId: String(Number(api?.conversationId)) };

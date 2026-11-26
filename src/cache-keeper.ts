@@ -39,7 +39,7 @@ import { createHash } from "node:crypto";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { GenerationTask, hook, LiveDoc, ProviderDoc, UsageDoc } from "@earendil-works/pi-durable";
 import { registerExtension } from "./features/extensions.ts";
-import { maskAll } from "./mask.ts";
+import { errLine } from "./mask.ts";
 import { zeroCost } from "./models.ts";
 import type { PriceSource, Rates } from "./prices.ts";
 
@@ -341,13 +341,13 @@ export class CacheKeeper {
         this.#warms++; entry.warms++;
         this.#spent += u.cost.total; entry.spent += u.cost.total;
         this.#tokens += u.totalTokens;
-        await this.#d.record(entry.conversationId, message).catch((e: any) => this.#d.log(`cache keeper: session ${entry.conversationId}: a refresh's usage was not recorded: ${maskAll(String(e?.message ?? e)).slice(0, 200)}`));
+        await this.#d.record(entry.conversationId, message).catch((e: any) => this.#d.log(`cache keeper: session ${entry.conversationId}: a refresh's usage was not recorded: ${errLine(e)}`));
       }
       if (this.#entries.get(key) !== entry) return;
       if (!matched || message?.stopReason === "error" || message?.stopReason === "aborted") return this.#drop(key);
       this.#schedule(key, entry);
     } catch (e: any) {
-      this.#d.log(`cache keeper: session ${entry.conversationId}: stopped: ${maskAll(String(e?.message ?? e)).slice(0, 200)}`);
+      this.#d.log(`cache keeper: session ${entry.conversationId}: stopped: ${errLine(e)}`);
       if (this.#entries.get(key) === entry) this.#drop(key);
     } finally {
       this.#d.clearTimer(deadline);
