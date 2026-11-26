@@ -188,7 +188,8 @@ describe.skipIf(!bwrapAvailable())("background tasks over HTTP (the project's sa
   mkdirSync(P, { recursive: true });
   writeFileSync(join(P, "secret.txt"), `token ${SECRET}\n`);
   // (Stage 4.9k: a quiet-limit "minute" is 100 ms here; the setting is 0 (none) but in the quiet test)
-  const ENV = { PIAYN_STUB_SECRET: SECRET, PIAYN_BG_LOG_BYTES: "16384", PIAYN_BG_RUNAWAY_BYTES: "400000", PIAYN_BG_GATHER_MS: "800", PIAYN_BG_QUIET_UNIT_MS: "100" };
+  // (Stage 5.4l) the server streams the stub's answers at 4000 tokens a second (PIAYN_STUB_TPS; they echo the messages and reports, a second or more each at the default 400; no test here needs a paced answer)
+  const ENV = { PIAYN_STUB_SECRET: SECRET, PIAYN_BG_LOG_BYTES: "16384", PIAYN_BG_RUNAWAY_BYTES: "400000", PIAYN_BG_GATHER_MS: "800", PIAYN_BG_QUIET_UNIT_MS: "100", PIAYN_STUB_TPS: "4000" };
   let s: Srv, c: Client, sid = "", pid = "";
   beforeAll(async () => {
     s = await startServer({ home, env: ENV, args: CODE_OFF });

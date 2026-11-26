@@ -31,7 +31,9 @@ const STUB_SECRET = "subagent-stub-secret-value-0123456789abcdef";
 // (Stage 4.9i: a child at work counts as stalled after 2 s here; Stage 5.0g: the stall watch, which would report it to
 // its parent, looks only once an hour here — tests/stall-watch.test.ts tests it)
 // (Stage 5.2b: the linked sessions' progress is loaded again every 200 ms here, PROGRESS_MS 3 s)
-const ENV = { HOME: fakeHome, PIAYN_SUBAGENT_GATHER_MS: "60", PIAYN_STUB_SECRET: STUB_SECRET, PIAYN_SUBAGENT_STALLED_MS: "2000", PIAYN_STALL_LOOK_MS: "3600000", PIAYN_SUBAGENT_PROGRESS_MS: "200" };
+// (Stage 5.4l) the server streams the stub's answers at 4000 tokens a second (PIAYN_STUB_TPS; they echo the messages and reports, a second or more each at the default 400; no test here needs a paced answer
+// but the restart's, whose server streams at the default pace: its child must still be answering when the server stops)
+const ENV = { HOME: fakeHome, PIAYN_SUBAGENT_GATHER_MS: "60", PIAYN_STUB_SECRET: STUB_SECRET, PIAYN_SUBAGENT_STALLED_MS: "2000", PIAYN_STALL_LOOK_MS: "3600000", PIAYN_SUBAGENT_PROGRESS_MS: "200", PIAYN_STUB_TPS: "4000" };
 const home = join(tmp, "home");
 let srv: Srv, c: Client;
 beforeAll(async () => {
@@ -537,7 +539,8 @@ describe("over HTTP (stub server)", () => {
 describe("a restart while a child works", () => {
   test("the report arrives once, after the restart", async () => {
     const h2 = join(tmp, "home-restart");
-    let s2 = await startServer({ home: h2, seedProject: true, env: ENV });
+    const paced = { ...ENV, PIAYN_STUB_TPS: "400" };
+    let s2 = await startServer({ home: h2, seedProject: true, env: paced });
     try {
       let c2 = client(s2.base);
       const parent = String((await c2.post("/api/sessions", { projectId: TEST_PROJECT })).j.id);
@@ -546,7 +549,7 @@ describe("a restart while a child works", () => {
       const child = await wait(c2, parent, (s) => (s.subagents ?? [])[0]?.id);
       await wait(c2, child, (s) => s.busy && s.items.some((x: any) => x.type === "assistant" && x.live));
       await s2.stop();
-      s2 = await startServer({ home: h2, env: ENV });
+      s2 = await startServer({ home: h2, env: paced });
       c2 = client(s2.base);
       const st = await wait(c2, parent, (s) => !s.busy && reports(s).length >= 1 && s, 30_000);
       await Bun.sleep(500);

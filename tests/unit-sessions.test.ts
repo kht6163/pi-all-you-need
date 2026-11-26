@@ -8,7 +8,9 @@ import { join } from "node:path";
 import { registerSecret } from "../src/mask.ts";
 import { I18N_LOCALES } from "../src/static.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { gate } from "./helpers/gate.ts";
 import { sseEvents } from "./helpers/http.ts";
+import { poll } from "./helpers/poll.ts";
 import { startServer, TEST_PROJECT, waitLog } from "./helpers/server.ts";
 import { appSource, fnBody, htmlSource, loadLib, sseFns } from "./helpers/source.ts";
 import { fakeDoc } from "./helpers/fakedom.ts";
@@ -74,16 +76,15 @@ describe("Stage 2.1 queue (steer / followUp / withdraw)", () => {
   });
 
   test("harness: steer / followUp modes, withdraw one / all (never a queued write), cap of 10, withdrawn texts never run", async () => {
-    process.env.PIAYN_STUB_TPS = "200"; // read when the stub models are created: keeps STUB_LONG runs busy for seconds
     const { openAgent, createSession, sendMessage, withdrawQueued, QueueFull, MAX_QUEUED, summarize, context } = await import("../src/agent.ts");
     const { InboxDoc } = await import("@earendil-works/pi-durable");
     const dir = join(tmp, "q21");
     mkdirSync(dir, { recursive: true });
     const agent = await openAgent({ stub: true, dbPath: join(dir, "q.sqlite"), workspace: dir, shellPath: "/bin/sh", modelId: "x", log() {} });
-    delete process.env.PIAYN_STUB_TPS;
     const h: any = agent.harness;
     const inbox = async (c: any) => ((await h.snapshot(InboxDoc, c.id, context))?.items ?? []) as any[];
-    const busySession = async () => { const c: any = await createSession(agent, dir); await sendMessage(c, "STUB_LONG:3000"); return c; };
+    // (Stage 5.4l) a run held by a gate never opened (tests/helpers/gate.ts; its abort ends it), not a long answer at a slow pace
+    const busySession = async () => { const c: any = await createSession(agent, dir); await sendMessage(c, gate(dir, "busy").hold); return c; };
     try {
       // (c) modes: default steer, explicit followUp
       const a = await busySession();
@@ -131,15 +132,16 @@ describe("Stage 2.1 queue (steer / followUp / withdraw)", () => {
       await b.abort(context);
       await a.abort(context);
       // (g) withdrawn follow-ups never run; the others do, one per turn in order
-      const g = await createSession(agent, dir);
-      await sendMessage(g, "STUB_LONG:300");
+      const g = await createSession(agent, dir), gg = gate(dir, "g");
+      await sendMessage(g, gg.hold);
       await sendMessage(g, "follow-a", undefined, undefined, "followUp");
       const gb = await sendMessage(g, "follow-b", undefined, undefined, "followUp");
       await sendMessage(g, "follow-c", undefined, undefined, "followUp");
       expect(await withdrawQueued(g, Number(gb.id))).toBe(1);
+      gg.open();
       await g.waitForIdle(context);
       const v = await viewState(g, context);
-      expect(summarize(v.value).items.filter((i: any) => i.type === "user").map((i: any) => i.text)).toEqual(["STUB_LONG:300", "follow-a", "follow-c"]);
+      expect(summarize(v.value).items.filter((i: any) => i.type === "user").map((i: any) => i.text)).toEqual([gg.hold, "follow-a", "follow-c"]);
       v.dispose?.();
     } finally { await h.close(context).catch(() => {}); }
   }, 60000);
@@ -163,16 +165,16 @@ describe("Stage 2.1 queue (steer / followUp / withdraw)", () => {
 // fields. No new parser (titles are plain text), so the pathological-input check below is only a cheap guard.
 describe("Stage 2.1 sessions: rename / archive / delete", () => {
   test("harness: meta v1 + optional fields, rename (titleSet, updatedAt kept), archive, delete (busy, steered), lock order", async () => {
-    process.env.PIAYN_STUB_TPS = "20"; // read when the stub models are created: STUB_LONG:300 stays busy for seconds
     const A = await import("../src/agent.ts");
     const { openAgent, createSession, sendMessage, listSessions, getSession, renameSession, archiveSession, deleteSession, SessionMeta, SessionGone, TitleInvalid, summarize, context } = A;
     const dir = join(tmp, "s21");
     mkdirSync(dir, { recursive: true });
     const dbPath = join(dir, "s.sqlite");
     let agent = await openAgent({ stub: true, dbPath, workspace: dir, shellPath: "/bin/sh", modelId: "x", log() {} });
-    delete process.env.PIAYN_STUB_TPS;
     let h: any = agent.harness;
     h.resume();
+    // (Stage 5.4l) a run held by a gate never opened (tests/helpers/gate.ts): only a delete or a Stop ends it
+    const held = gate(dir, "held").hold;
     const row = async (id: string, archived = false) => (await listSessions(agent, { archived })).find((s) => s.id === id);
     const state = async (c: any) => { const v = await viewState(c, context); const s = summarize(v.value); v.dispose?.(); return s; };
     try {
@@ -211,11 +213,10 @@ describe("Stage 2.1 sessions: rename / archive / delete", () => {
       expect(await row(aid, true)).toMatchObject({ title: "내 세션", archived: true });
       expect(await h.snapshot(SessionMeta, a2.id, context)).toMatchObject({ titleSet: true });
       // (4) delete a busy session with a steered message: aborted (no run, no queue), hidden, every action SessionGone
-      process.env.PIAYN_STUB_TPS = "20";
       const b: any = await createSession(agent, dir);
       const bid = String(b.id);
-      await sendMessage(b, "STUB_LONG:300");
-      await Bun.sleep(200);
+      await sendMessage(b, held);
+      await poll("the held run streaming", async () => (await state(b)).items.some((x: any) => x.type === "assistant" && x.live));
       await sendMessage(b, "steered while busy");
       expect((await state(b)).busy).toBe(true);
       await deleteSession(b);
@@ -226,21 +227,18 @@ describe("Stage 2.1 sessions: rename / archive / delete", () => {
       await expect(deleteSession(b)).rejects.toBeInstanceOf(SessionGone);
       await expect(renameSession(b, "y")).rejects.toBeInstanceOf(SessionGone);
       await expect(archiveSession(b, true)).rejects.toBeInstanceOf(SessionGone);
-      await Bun.sleep(300);
-      expect((await state(b)).busy).toBe(false);
+      await poll("the deleted session idle", async () => !(await state(b)).busy);
       // (5) send and delete started together: whichever runs first, nothing is running afterwards
       for (let i = 0; i < 2; i++) {
         const c: any = await createSession(agent, dir);
-        const r = i ? await Promise.allSettled([deleteSession(c), sendMessage(c, "STUB_LONG:300")]) : await Promise.allSettled([sendMessage(c, "STUB_LONG:300"), deleteSession(c)]);
+        const r = i ? await Promise.allSettled([deleteSession(c), sendMessage(c, held)]) : await Promise.allSettled([sendMessage(c, held), deleteSession(c)]);
         expect(r.map((x) => x.status)).toEqual(i ? ["fulfilled", "rejected"] : ["fulfilled", "fulfilled"]);
-        await Bun.sleep(500);
-        expect((await state(c)).busy).toBe(false);
+        await poll("the deleted session idle", async () => !(await state(c)).busy); // (a held run only a delete or a Stop ends)
       }
-      delete process.env.PIAYN_STUB_TPS;
       // (6) a conversation created without piayn's meta is not listed (and getSession 404s it)
       const raw: any = await h.createConversation({ ownership: { kind: "ownerless" }, agent: { model: agent.model, cwd: dir } }, context);
       expect([await row(String(raw.id)), await row(String(raw.id), true), await getSession(agent, String(raw.id))]).toEqual([undefined, undefined, undefined]);
-    } finally { delete process.env.PIAYN_STUB_TPS; await h.close(context).catch(() => {}); }
+    } finally { await h.close(context).catch(() => {}); }
   }, 60000);
 
   test("server: rename (masked), archive, delete (SSE `event: gone`, 404 everywhere), validation, Origin/Content-Type", async () => {
@@ -425,7 +423,6 @@ describe("Stage 2.2a: Stop vs restart wording for cut-off answers", () => {
   });
 
   test("harness: Stop -> aborted; close mid-answer + reopen -> the same task asks again -> resumed", async () => {
-    process.env.PIAYN_STUB_TPS = "20"; // STUB_LONG:300 stays busy for seconds
     const A: any = await import("../src/agent.ts");
     const { openAgent, createSession, getSession, sendMessage, stopSession, stoppedTasks, summarize, context } = A;
     const dir = join(tmp, "s22a");
@@ -436,17 +433,21 @@ describe("Stage 2.2a: Stop vs restart wording for cut-off answers", () => {
     let h: any = agent.harness;
     h.resume();
     const state = async (c: any) => { const stopped = await stoppedTasks(agent, c); const v = await viewState(c, context); const s = summarize(v.value, { stopped }); v.dispose?.(); return s; };
+    // (Stage 5.4l) the answers are held by a gate never opened (tests/helpers/gate.ts), so only the Stop, the abort or
+    // the close ends them; each is cut once it streams (was: STUB_LONG:300 at 20 tokens a second and 800 ms)
+    const held = gate(dir, "held").hold;
+    const streaming = (c: any) => poll("the answer streaming", async () => { const st = await state(c); return st.items.some((x: any) => x.type === "assistant" && x.live) && st; });
     try {
       const s: any = await createSession(agent, dir);
-      await sendMessage(s, "STUB_LONG:300");
-      await Bun.sleep(800);
+      await sendMessage(s, held);
+      await streaming(s);
       let recorded: number | undefined;
       await stopSession(s, (t: number) => { recorded = t; });
       expect([notes(await state(s)), [...(await stoppedTasks(agent, s))]]).toEqual([["aborted"], [recorded]]);
       // a bare pi-durable abort (no record) never reads as "Stopped."
       const q: any = await createSession(agent, dir);
-      await sendMessage(q, "STUB_LONG:300");
-      await Bun.sleep(800);
+      await sendMessage(q, held);
+      await streaming(q);
       await q.abort(context);
       expect(notes(await state(q))).toEqual(["cut_off"]);
       // stopping an idle session records nothing
@@ -454,36 +455,34 @@ describe("Stage 2.2a: Stop vs restart wording for cut-off answers", () => {
       expect((await stoppedTasks(agent, q)).size).toBe(0);
       const r: any = await createSession(agent, dir);
       const rid = String(r.id);
-      await sendMessage(r, "STUB_LONG:300");
-      await Bun.sleep(800);
+      await sendMessage(r, held);
+      await streaming(r);
       await h.close(context); // a crash as far as the run is concerned: it is still running in storage
       agent = await open();
       h = agent.harness;
       h.resume();
       const r2: any = await getSession(agent, rid);
       // wait until the retry streams (its partial is live), so stopping it cuts a second answer by the same task
-      let during: any;
-      for (let i = 0; i < 100; i++) { during = await state(r2); if (during.items.some((x: any) => x.type === "assistant" && x.live)) break; await Bun.sleep(50); }
+      // (the cut answer of before the close can read live until the retry begins: wait for the retry's own note too)
+      const during = await poll("the retry streaming", async () => { const st = await state(r2); return notes(st).includes("resumed") && st.items.some((x: any) => x.type === "assistant" && x.live) && st; });
       expect([notes(during), during.busy, during.items.some((x: any) => x.type === "assistant" && x.live)]).toEqual([["resumed"], true, true]);
       await stopSession(r2); // stopping the retry: the crash cut stays "resumed", the retried attempt reads as a stop
       expect(notes(await state(r2))).toEqual(["resumed", "aborted"]);
-      delete process.env.PIAYN_STUB_TPS;
     } finally {
-      delete process.env.PIAYN_STUB_TPS;
       await h.close(context);
     }
   }, 30000);
 
   test("server: POST /abort records the stop; an open SSE view and GET /state both say \"Stopped.\"", async () => {
     const h = join(tmp, "s22a-srv");
-    const s = await startServer({ home: h, host: "127.0.0.1", port: SRV_PORT, seedProject: true, env: { PIAYN_STUB_TPS: "20" } });
+    const s = await startServer({ home: h, host: "127.0.0.1", port: SRV_PORT, seedProject: true });
     const ctl = new AbortController();
     try {
       const B = s.base, O = { origin: B };
       const id = (await (await fetch(`${B}/api/sessions`, { method: "POST", headers: { ...O, ...J }, body: PJ })).json()).id;
       // the view (hub) is open before the Stop: the abort route updates its set, no re-read of meta needed
       const ev = await sseEvents(`${B}/api/sessions/${id}/events`, { signal: ctl.signal });
-      expect((await fetch(`${B}/api/sessions/${id}/messages`, { method: "POST", headers: { ...O, ...J }, body: JSON.stringify({ text: "STUB_LONG:300" }) })).status).toBe(202);
+      expect((await fetch(`${B}/api/sessions/${id}/messages`, { method: "POST", headers: { ...O, ...J }, body: JSON.stringify({ text: gate(h, "held").hold }) })).status).toBe(202); // (Stage 5.4l: held until the Stop, tests/helpers/gate.ts)
       await ev.until("the answer streaming", (_, t) => t.includes('"live":true'), 5000);
       expect((await fetch(`${B}/api/sessions/${id}/abort`, { method: "POST", headers: { ...O, ...J } })).status).toBe(200);
       await ev.until("the aborted note", (_, t) => t.includes('"code":"aborted"'), 5000);

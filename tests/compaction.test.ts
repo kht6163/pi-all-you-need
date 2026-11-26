@@ -244,7 +244,8 @@ describe("over HTTP (stub model)", () => {
     // the stub model's window is 200000: its own entry compacts above 500 tokens, keeping about 100; another model's entry and a bad
     // general value change nothing for it
     writeFileSync(join(home, "data", COMPACTION_FILE), JSON.stringify({ keepRecentTokens: "bad", modelOverrides: { "piayn-stub/stub": { reserveTokens: 199_500, backgroundTokens: 0, keepRecentTokens: 100 }, "x/y": { reserveTokens: 1 } } }));
-    srv = await startServer({ home, seedProject: true });
+    // (Stage 5.4l) the server streams the stub's answers at 4000 tokens a second (PIAYN_STUB_TPS; they echo the messages and reports, a second or more each at the default 400; no test here needs a paced answer)
+    srv = await startServer({ home, seedProject: true, env: { PIAYN_STUB_TPS: "4000" } });
     c = client(srv.base);
   });
   afterAll(async () => { await srv?.stop(); });

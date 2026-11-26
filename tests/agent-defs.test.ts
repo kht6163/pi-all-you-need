@@ -70,7 +70,8 @@ describe("over HTTP (stub server)", () => {
   let srv: Srv, c: Client;
   const root = () => join(home, "workspace");
   beforeAll(async () => {
-    srv = await startServer({ home, seedProject: true, env: { HOME: fakeHome, PIAYN_SUBAGENT_GATHER_MS: "60" } });
+    // (Stage 5.4l) the server streams the stub's answers at 4000 tokens a second (PIAYN_STUB_TPS; they echo the messages and reports, a second or more each at the default 400; no test here needs a paced answer)
+    srv = await startServer({ home, seedProject: true, env: { HOME: fakeHome, PIAYN_SUBAGENT_GATHER_MS: "60", PIAYN_STUB_TPS: "4000" } });
     c = client(srv.base);
   });
   afterAll(async () => { await srv?.stop(); });

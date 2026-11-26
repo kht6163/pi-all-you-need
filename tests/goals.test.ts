@@ -258,7 +258,8 @@ mkdirSync(testHome, { recursive: true });
 // (as tests/plan.test.ts) a stub server; the server knows SECRET as PIAYN_STUB_SECRET. Checks time out after 60 s, so a
 // slow sandbox start under load is never taken for a timeout (the Stop and restart tests); only the timeout test, last
 // before the 404 one, restarts the server with a 3 s limit (3.0j)
-const SERVER_ENV = { HOME: testHome, PIAYN_STUB_SECRET: SECRET, PIAYN_GOAL_TIMEOUT_MS: "60000" };
+// (Stage 5.4l) the server streams the stub's answers at 4000 tokens a second (PIAYN_STUB_TPS; they echo the messages and reports, a second or more each at the default 400; no test here needs a paced answer)
+const SERVER_ENV = { HOME: testHome, PIAYN_STUB_SECRET: SECRET, PIAYN_GOAL_TIMEOUT_MS: "60000", PIAYN_STUB_TPS: "4000" };
 const SHORT_ENV = { ...SERVER_ENV, PIAYN_GOAL_TIMEOUT_MS: "3000" };
 
 describe("goals over HTTP (the check in the project's sandbox)", () => {

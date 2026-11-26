@@ -20,7 +20,8 @@ const tmp = tmpHome("piayn-team-models-");
 const fakeHome = join(tmp, "fake-home");
 mkdirSync(fakeHome, { recursive: true });
 const STUB_KEY = `stub-env-key-${crypto.randomUUID().replace(/-/g, "")}`;
-const ENV = { HOME: fakeHome, PIAYN_STUB_PROVIDERS: "1", PIAYN_STUB_KEY: STUB_KEY, PIAYN_TEAM_GATE_MS: "1500" };
+// (Stage 5.4l) the server streams the stub's answers at 4000 tokens a second (PIAYN_STUB_TPS; they echo the messages and reports, a second or more each at the default 400; no test here needs a paced answer)
+const ENV = { HOME: fakeHome, PIAYN_STUB_PROVIDERS: "1", PIAYN_STUB_KEY: STUB_KEY, PIAYN_TEAM_GATE_MS: "1500", PIAYN_STUB_TPS: "4000" };
 const KEY = "stub-key/stub-key-model", TEXT = "stub-key/stub-key-text", OAUTH = "stub-oauth/stub-oauth-model";
 const STUB_KEY_MODEL = { provider: "stub-key", modelId: "stub-key-model" };
 const LIST = "/api/settings/subagent-models";
