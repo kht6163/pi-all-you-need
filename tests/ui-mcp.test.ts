@@ -23,7 +23,7 @@ import { fragmentFiles, I18N_LOCALES } from "../src/static.ts";
 import { FakeEl, FakeNode, fakeDoc, ser } from "./helpers/fakedom.ts";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { appSource, between, cssSource, fnBody, hookFns, htmlSource, libSource, loadLib, menuEntry, missingFrom, overlayRegs, publicSource, sseRegs, withLocale } from "./helpers/source.ts";
+import { appSource, between, cssSource, extSwitchSource, fnBody, hookFns, htmlSource, libSource, loadLib, menuEntry, missingFrom, overlayRegs, publicSource, sseRegs, withLocale } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -584,7 +584,7 @@ function harness(answer: (path: string, opts?: { method?: string; body?: string 
   };
   const keys = Object.keys(env);
   const src = publicSource("app.d/mcp.js");
-  return new Function(...keys, `${CONTROLS}${src}
+  return new Function(...keys, `${CONTROLS}${extSwitchSource()}${src}
 return { renderMcp, mcpCard, mcpToolCard, loadMcp, onMcpEvent, onMcpStreamOpen, onMcpSwitch, mcpApprove, mcpToolRow, mcpToolFilter, mcpLogDetails, mcpEditForm, mcpStartEdit, mcpSaveEdit, mcpAddOpen, mcpAddParse, mcpAddSubmit, mcpRevoke, mcpAck, calls, confirms, $,
   mcpAddClose, mcpSetScope, mcpFindLatest, get mcpMsg() { return mcpMsg; },
   set mcpScope(v) { mcpScope = v; },

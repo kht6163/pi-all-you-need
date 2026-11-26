@@ -126,6 +126,16 @@ export function fnBody(src: string, name: string): string {
   return src.slice(m.index, j);
 }
 
+/**
+ * (Stage 5.3k) app.d/extensions.js' shared GET of the switches and its `event: extensions` parser (extSwitches over the
+ * harness's own `api`, extEventBody) as source, for a harness that runs a fragment's code calling them: put it before
+ * that code, with `api` in scope.
+ */
+export function extSwitchSource(src: string = appSource()): string {
+  const line = (re: RegExp) => { const m = re.exec(src); if (!m) throw new Error(`extSwitchSource: no ${re} in the source`); return m[0]; };
+  return [line(/^let extSwitchesLoad = [^\n]*$/m), `${fnBody(src, "extSwitches")}\n}`, line(/^const extEventBodies = [^\n]*$/m), `${fnBody(src, "extEventBody")}\n}`, ""].join("\n");
+}
+
 /** The text from the first `start` up to the next `end` (not included). Throws when `start` or that `end` is missing. */
 export function between(src: string, start: string, end = "\n}\n"): string {
   const i = src.indexOf(start);

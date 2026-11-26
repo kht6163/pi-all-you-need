@@ -189,18 +189,17 @@ function tagsFromExtList(body) {
   takeTagSwitch(body);
 }
 function onTagSwitch(ev) {
-  let body;
-  try { body = JSON.parse(ev.data); } catch { return; }
+  const body = extEventBody(ev);
+  if (!body) return;
   tagSwitchSeq++;
   takeTagSwitch(body);
 }
 App.onSse("extensions", onTagSwitch, { stream: "both", order: 123 }); // the "session-tags" switch (Stage 3.8h)
-/** A stream opened or reconnected: the switch as it is now (not while Settings > Extensions shows: it hands its list over). */
+/** A stream opened or reconnected: the switch as it is now (the GET the other switches and Settings > Extensions share, extSwitches, Stage 5.3k). */
 async function loadTagSwitch() {
-  if (page === "settings" && settingsTab === "extensions") return;
   const seq = ++tagSwitchSeq;
   let r;
-  try { r = await api("/api/extensions"); } catch { return; }
+  try { r = await extSwitches(); } catch { return; }
   if (seq === tagSwitchSeq) takeTagSwitch(r);
 }
 App.onSse("open", loadTagSwitch, { stream: "both", order: 133 }); // the "session-tags" switch as it is now (Stage 3.8h)

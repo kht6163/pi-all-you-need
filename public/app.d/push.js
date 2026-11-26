@@ -446,30 +446,29 @@ function takePushSwitch(body) {
   const x = body && Array.isArray(body.extensions) ? body.extensions.find((e) => e && e.id === "push") : null;
   if (x) takePushOn(x.on);
 }
-/** (Stage 3.7w) Settings > Extensions' own list (a GET or a save's answer, takeExtensions; events come to onPushSwitch): the switch from it, so a load skipped while that tab showed (loadPushSwitch) is not needed. */
+/** (Stage 3.7w) Settings > Extensions' own list (a GET or a save's answer, takeExtensions; events come to onPushSwitch): the switch from it, and a GET of ours in flight is left out. */
 function pushFromExtList(body) {
   pushSwitchSeq++;
   takePushSwitch(body);
 }
 /** The "push" switch changed anywhere (`event: extensions` {extensions, rev, boot}, Stage 3.2e). */
 function onPushSwitch(ev) {
-  let body;
-  try { body = JSON.parse(ev.data); } catch { return; }
+  const body = extEventBody(ev);
+  if (!body) return;
   pushSwitchSeq++;
   takePushSwitch(body);
 }
 App.onSse("extensions", onPushSwitch, { stream: "both", order: 108 }); // the "push" switch (Stage 3.5e)
 /**
  * A stream opened (the first one after a load too) or reconnected: the switch is read once (GET /api/extensions), so the
- * menu entry follows the switch after a reload or a missed event. Not while Settings > Extensions shows (that tab loads
- * the list itself at this moment, one GET: tests/e2e.test.ts): then at the next session opened (pushOpened).
+ * menu entry follows the switch after a reload or a missed event. The GET is the one the other switches and Settings >
+ * Extensions share at that moment (extSwitches, Stage 5.3k; before, this one was skipped while that tab showed).
  */
 async function loadPushSwitch() {
-  if (page === "settings" && settingsTab === "extensions") return;
   const seq = ++pushSwitchSeq;
   pushSwitchLoading = seq;
   let r;
-  try { r = await api("/api/extensions"); } catch { return; } finally { if (pushSwitchLoading === seq) pushSwitchLoading = 0; }
+  try { r = await extSwitches(); } catch { return; } finally { if (pushSwitchLoading === seq) pushSwitchLoading = 0; }
   if (seq === pushSwitchSeq) takePushSwitch(r);
 }
 /**

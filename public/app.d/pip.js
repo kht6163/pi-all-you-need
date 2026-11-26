@@ -293,7 +293,7 @@ App.onSse("open", () => { pipSync(); }, { stream: "both", order: 94 }); // a str
 /** `event: extensions`: the "pip" switch turned off hides the button and closes the panel; on shows the button. */
 function onPipSwitch(ev) {
   let on;
-  try { on = pipSwitch(JSON.parse(ev.data)); } catch { return; }
+  try { on = pipSwitch(extEventBody(ev)); } catch { return; }
   if (on === undefined) return;
   pipSwitchN++;
   if (on === pipNow.enabled) return;

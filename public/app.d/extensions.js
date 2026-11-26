@@ -18,6 +18,23 @@ function openExtension(id) {
   extWant = id;
   openSettings("extensions"); // (its pane's load renders the list: the card is found then)
 }
+/**
+ * GET /api/extensions for everyone who asks while one is under way (Stage 5.3k, review fe-perf §2): the features that read
+ * their switch when a stream opens (push, spend, session-tags, design, host-mode), ssh's first look, and this tab's
+ * load, so a stream's open sends one, not one each (five on every session switch). Shared only while it runs; each caller
+ * keeps its own guard against an older answer (a seq, the list's revision). The answer is read, never changed.
+ */
+let extSwitchesLoad = null;
+function extSwitches() {
+  if (!extSwitchesLoad) extSwitchesLoad = api("/api/extensions").finally(() => { extSwitchesLoad = null; });
+  return extSwitchesLoad;
+}
+/** An `event: extensions` body, parsed once for all its handlers (Stage 5.3k; ten features listen): null when it is not JSON. */
+const extEventBodies = new WeakMap();
+function extEventBody(ev) {
+  if (!extEventBodies.has(ev)) { let body = null; try { body = JSON.parse(ev.data); } catch {} extEventBodies.set(ev, body); }
+  return extEventBodies.get(ev);
+}
 /** Takes a list the server sent (an answer, or an event: `event`) when it is not older than the one shown; whether it did. */
 function takeExtensions(body, event) {
   const rev = extensionRev(body);
@@ -88,7 +105,7 @@ async function loadExtensions() {
   if (extBusy) return;
   const seq = extSeq;
   try {
-    const r = await api("/api/extensions");
+    const r = await extSwitches();
     // (a save started meanwhile: its answer is newer than this list)
     if (seq !== extSeq) return;
     extLoadFailed = false;
@@ -130,8 +147,8 @@ App.on("relocalize", () => { if (page === "settings" && settingsTab === "extensi
  * A save in flight keeps its disabled buttons; its answer, if older, does not undo this list.
  */
 function onExtensionsEvent(ev) {
-  let body;
-  try { body = JSON.parse(ev.data); } catch { return; }
+  const body = extEventBody(ev);
+  if (!body) return;
   if (!takeExtensions(body, true)) return; // (nothing new: e.g. this tab's own save, its answer already taken)
   extSeq++;
   extLoadFailed = false;
@@ -142,7 +159,7 @@ App.onSse("extensions", onExtensionsEvent, { stream: "both", order: 63 }); // a 
 /**
  * A stream opened or reconnected (EventSource's own `open`; Stage 3.2e): an `event: extensions` sent while it was down
  * (a network drop, a restarting server) is not sent again, so the tab, when it shows, loads the list again. One GET,
- * only then; loadExtensions leaves it to a save in flight.
+ * only then, the one the features' switches share (extSwitches); loadExtensions leaves it to a save in flight.
  */
 function onExtensionsStreamOpen() {
   if (page === "settings" && settingsTab === "extensions") loadExtensions();

@@ -264,8 +264,7 @@ App.on("state", syncMemChip, 155);
  * "off" banner follows at once, with no request (the notes do not change with it).
  */
 function onMemSwitch(ev) {
-  let body;
-  try { body = JSON.parse(ev.data); } catch { return; }
+  const body = extEventBody(ev);
   const x = body && Array.isArray(body.extensions) ? body.extensions.find((e) => e && e.id === "memory") : null;
   if (!x || typeof x.on !== "boolean" || !memData || memData.enabled === x.on) return;
   memData.enabled = x.on;

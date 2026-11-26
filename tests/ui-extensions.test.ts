@@ -8,7 +8,7 @@
 // stTabIntoView, settingsTab 17; css.d/extensions.css), checked in a real page by tests/e2e.d/mcp.ts at 390 / 360 / 320 px.
 import { describe, expect, test } from "bun:test";
 import { I18N_LOCALES } from "../src/static.ts";
-import { appSource, between, cssSource, fnBody, hookFns, hooks, htmlSource, loadLib, missingFrom, publicSource, sseFns, sseRegs, withLocale } from "./helpers/source.ts";
+import { appSource, between, cssSource, extSwitchSource, fnBody, hookFns, hooks, htmlSource, loadLib, missingFrom, publicSource, sseFns, sseRegs, withLocale } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -105,7 +105,7 @@ describe("Settings > Extensions in the page", () => {
   test("app.d/extensions.js: GET to load, POST the choice, the old value back on a failure, relocalized while shown", () => {
     const app = appSource();
     const load = fnBody(app, "loadExtensions");
-    expect(load).toContain('const r = await api("/api/extensions");');
+    expect(load).toContain("const r = await extSwitches();"); // (Stage 5.3k: the GET a stream's open shares)
     // a fresh list (not older than the one shown) clears the last save's line (it may contradict a switch changed in
     // another tab), and the line is hidden
     expect(load).toContain("if (takeExtensions(r, false)) extMsg = null;");
@@ -126,6 +126,46 @@ describe("Settings > Extensions in the page", () => {
     expect(fnBody(app, "extCard")).toContain('radioGroup(seg, (b) => saveExtension(row.id, b.dataset.extOpt === "on"));');
     expect(hookFns(app, "relocalize")).toContain('() => { if (page === "settings" && settingsTab === "extensions") renderExtensions(); }');
     expect(cssSource()).toContain(".se-list{ display:flex; flex-direction:column;");
+  });
+
+  // (Stage 5.3k, review fe-perf §2 / fe-dup §2) one GET at a stream's open for every switch reader, one parse of an event
+  // for its ten handlers; tests/e2e.d/ext-switches.ts counts the GETs in a real page
+  test("extSwitches: one GET while one is under way, a new one after; extEventBody: an event parsed once", async () => {
+    const app = appSource();
+    const calls: { go: (v: any) => void; fail: (e: any) => void }[] = [];
+    const api = (path: string) => { expect(path).toBe("/api/extensions"); return new Promise((go, fail) => calls.push({ go, fail })); };
+    const h = new Function("api", `${extSwitchSource(app)}\nreturn { extSwitches, extEventBody, under: () => extSwitchesLoad };`)(api);
+    const a = h.extSwitches(), b = h.extSwitches();
+    expect([a === b, calls.length]).toEqual([true, 1]);
+    const list = { extensions: [{ id: "sample", on: true }], rev: 1, boot: "b" };
+    calls[0]!.go(list);
+    expect([await a, await b]).toEqual([list, list]);
+    expect(h.under()).toBeNull();
+    // settled: the next asks again; a failure reaches every caller, and the one after asks again
+    const c = h.extSwitches(), d = h.extSwitches();
+    expect(calls.length).toBe(2);
+    calls[1]!.fail(new Error("offline"));
+    expect(await Promise.allSettled([c, d]).then((r) => r.map((x) => x.status))).toEqual(["rejected", "rejected"]);
+    void h.extSwitches();
+    expect(calls.length).toBe(3);
+    // an event's body: parsed at the first handler's call, the same object for the rest; not JSON: null
+    let reads = 0;
+    const ev = { get data() { reads++; return JSON.stringify(list); } };
+    const first = h.extEventBody(ev);
+    expect([first, h.extEventBody(ev) === first, h.extEventBody(ev) === first, reads]).toEqual([list, true, true, 1]);
+    expect(h.extEventBody({ data: "{" })).toBeNull();
+    // every reader of the switches uses them: no other GET of the list, no handler of the event parses it itself
+    for (const f of ["push", "spend", "session-tags", "design", "host-mode", "ssh", "extensions"]) {
+      const src = publicSource(`app.d/${f}.js`);
+      expect([f, [...src.matchAll(/api\("\/api\/extensions"\)/g)].length]).toEqual([f, f === "extensions" ? 1 : 0]);
+    }
+    const handlers = sseRegs(app).filter((r) => r.event === "extensions").map((r) => r.fn);
+    for (const fn of ["onExtensionsEvent", "onMemSwitch", "onMcpSwitch", "onPipSwitch", "onPushSwitch", "onSpendSwitch", "onTagSwitch", "hmSwitch", "onDesignSwitch", "onSshSwitch"]) expect(handlers).toContain(fn);
+    for (const fn of handlers.filter((f) => /^\w+$/.test(f))) expect([fn, fnBody(app, fn).includes("JSON.parse(ev.data)"), fnBody(app, fn).includes("extEventBody(ev)")]).toEqual([fn, false, true]);
+    // a stream's open: the switch readers share it, also while Settings > Extensions shows (that tab's load joins it)
+    for (const fn of ["loadPushSwitch", "loadSpendSwitch", "loadTagSwitch", "onDesignStreamOpen", "hmStreamOpen"]) {
+      expect([fn, fnBody(app, fn).includes("await extSwitches()"), fnBody(app, fn).includes('settingsTab === "extensions"')]).toEqual([fn, true, false]);
+    }
   });
 
   test("the phone's settings tab bar (3.7k): scrolls on its own below 600px, the chosen tab kept in view (settingsTab 17, a resize)", () => {

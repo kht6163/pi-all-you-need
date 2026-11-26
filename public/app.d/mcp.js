@@ -1298,8 +1298,7 @@ App.onSse("mcp", onMcpEvent, { stream: "both", order: 77 }); // a server's confi
 /** `event: extensions`: the "mcp" switch turned on or off: the banner and every status follow (a GET when the tab shows). */
 function onMcpSwitch(ev) {
   if (!mcpData) return;
-  let body;
-  try { body = JSON.parse(ev.data); } catch { return; }
+  const body = extEventBody(ev);
   const row = body && Array.isArray(body.extensions) ? body.extensions.find((x) => x && x.id === "mcp") : null;
   if (!row || typeof row.on !== "boolean" || row.on === mcpData.enabled) return;
   mcpData = { ...mcpData, enabled: row.on };

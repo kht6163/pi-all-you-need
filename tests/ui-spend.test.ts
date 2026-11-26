@@ -9,7 +9,7 @@
 // no inline style. Browser-less (tests/e2e.d/spend.ts runs it in Chrome). Run: bun test tests/ui-spend.test.ts
 import { describe, expect, test } from "bun:test";
 import { FakeEl, fakeDoc, ser } from "./helpers/fakedom.ts";
-import { appSource, commandRunner, cssSource, fnBody, hooks, htmlSource, loadLib, menuEntry, missingFrom, overlayRegs, publicSource, sseRegs, withLocale } from "./helpers/source.ts";
+import { appSource, commandRunner, cssSource, extSwitchSource, fnBody, hooks, htmlSource, loadLib, menuEntry, missingFrom, overlayRegs, publicSource, sseRegs, withLocale } from "./helpers/source.ts";
 
 for (const f of ["ko", "en", "ja", "zh-CN"]) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -233,7 +233,7 @@ describe("the page", () => {
     expect(fnBody(app, "spendPricesCard")).toContain("b.disabled = ssp.busy || !sv.canRefresh;");
   });
 
-  test("the switch at each stream open (a reload): GET /api/extensions sets it; an event meanwhile wins; a change reloads what shows; not on Settings > Extensions, whose own list sets it (3.5n)", async () => {
+  test("the switch at each stream open (a reload): GET /api/extensions sets it; an event meanwhile wins; a change reloads what shows; on Settings > Extensions the same shared GET, and that tab's own list sets it (3.5n, 5.3k)", async () => {
     let where = ["session", "general"];
     const run = (api: (p: string) => Promise<any>) => (...deps: unknown[]) => new Function("api", "spendTabShown", "loadSpend", "spdLoad", "spDlgOpen", "where", `
       let spendOn = null, spDlg = spDlgOpen ? {} : null;
@@ -246,6 +246,7 @@ describe("the page", () => {
 }
       ${fnBody(app, "spendFromExtList")}
 }
+      ${extSwitchSource(app)}
       ${fnBody(app, "loadSpendSwitch")}
 }
       return { load: loadSpendSwitch, ev: (b) => onSpendSwitch({ data: JSON.stringify(b) }), tab: spendFromExtList, on: () => spendOn };`)(api, ...deps, where);
@@ -274,12 +275,15 @@ describe("the page", () => {
     s.ev(list(true));
     await s.load();
     expect(s.on()).toBe(true);
-    // Settings > Extensions shows: that tab's own GET is the one request at a stream's open (tests/e2e.test.ts)
+    // Settings > Extensions shows: the same GET (Stage 5.3k: in the page that tab's load shares it, one request at a
+    // stream's open, tests/e2e.d/ext-switches.ts)
     calls.length = 0;
     where = ["settings", "extensions"];
     s = run(async (p) => { calls.push(p); return list(false); })(...deps);
     await s.load();
-    expect([s.on(), calls]).toEqual([null, []]);
+    expect([s.on(), calls]).toEqual([false, ["/api/extensions"]]);
+    s = run(async (p) => { calls.push(p); return list(false); })(...deps);
+    calls.length = 0;
     // ... and that tab's list sets it (Stage 3.5n): unknown -> off, nothing reloads; a change from a known value reloads what shows
     s.tab(list(false));
     expect([s.on(), calls]).toEqual([false, []]);

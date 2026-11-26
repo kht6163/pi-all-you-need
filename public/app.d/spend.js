@@ -690,8 +690,8 @@ function spendFromExtList(body) {
 }
 /** The "spend" switch changed anywhere (`event: extensions` {extensions, rev, boot}, Stage 3.2e). */
 function onSpendSwitch(ev) {
-  let body;
-  try { body = JSON.parse(ev.data); } catch { return; }
+  const body = extEventBody(ev);
+  if (!body) return;
   spendSwitchSeq++;
   takeSpendSwitch(body);
 }
@@ -699,15 +699,14 @@ App.onSse("extensions", onSpendSwitch, { stream: "both", order: 115 }); // the "
 /**
  * A stream opened (the first one after a load too) or reconnected (EventSource's own `open`): the switch is read once
  * (GET /api/extensions), so after a reload, or an `event: extensions` missed while the stream was down, the menu entry and
- * the launcher follow the switch, not the default. A stream opens only once signed in (no 401 here). Not while Settings >
- * Extensions shows: that tab loads the list itself at this moment (one GET, tests/e2e.test.ts) and hands it here
- * (spendFromExtList, Stage 3.5n).
+ * the launcher follow the switch, not the default. A stream opens only once signed in (no 401 here). The GET is the one
+ * the other switches and Settings > Extensions share at that moment (extSwitches, Stage 5.3k); that tab also hands its
+ * lists here (spendFromExtList, Stage 3.5n).
  */
 async function loadSpendSwitch() {
-  if (page === "settings" && settingsTab === "extensions") return;
   const seq = ++spendSwitchSeq;
   let r;
-  try { r = await api("/api/extensions"); } catch { return; }
+  try { r = await extSwitches(); } catch { return; }
   if (seq === spendSwitchSeq) takeSpendSwitch(r);
 }
 App.onSse("open", loadSpendSwitch, { stream: "both", order: 125 }); // the "spend" switch as it is now (Stage 3.4h)

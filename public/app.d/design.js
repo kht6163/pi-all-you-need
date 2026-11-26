@@ -981,19 +981,21 @@ function dsnSwitchOf(body) {
   return x && typeof x.on === "boolean" ? x.on : undefined;
 }
 function onDesignSwitch(ev) {
-  let body;
-  try { body = JSON.parse(ev.data); } catch { return; }
+  const body = extEventBody(ev);
+  if (!body) return;
   dsnSwitchSeq++;
   dsnTakeSwitch(dsnSwitchOf(body));
 }
 App.onSse("extensions", onDesignSwitch, { stream: "both", order: 161 }); // the "design" switch (Stage 4.0b)
-/** A stream (re)opened: the switch as it is now, and the open canvas's list (events may have been missed). */
+/**
+ * A stream (re)opened: the switch as it is now, and the open canvas's list (events may have been missed). The GET is the
+ * one the other switches and Settings > Extensions share (extSwitches, Stage 5.3k; before, none while that tab showed).
+ */
 async function onDesignStreamOpen() {
   if (dsn) dsnLoad();
-  if (page === "settings" && settingsTab === "extensions") return; // (that tab loads the list itself; its event reaches onDesignSwitch)
   const seq = ++dsnSwitchSeq;
   let r;
-  try { r = await api("/api/extensions"); } catch { return; }
+  try { r = await extSwitches(); } catch { return; }
   if (seq === dsnSwitchSeq) dsnTakeSwitch(dsnSwitchOf(r));
 }
 App.onSse("open", onDesignStreamOpen, { stream: "both", order: 171 }); // (Stage 4.0b)

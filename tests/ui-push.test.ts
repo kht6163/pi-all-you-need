@@ -8,7 +8,7 @@
 // Run: bun test tests/ui-push.test.ts
 import { describe, expect, test } from "bun:test";
 import { I18N_LOCALES } from "../src/static.ts";
-import { appSource, commandRunner, cssSource, fnBody, hooks, htmlSource, loadLib, menuEntry, overlayRegs, publicSource, sseRegs, withLocale } from "./helpers/source.ts";
+import { appSource, commandRunner, cssSource, extSwitchSource, fnBody, hooks, htmlSource, loadLib, menuEntry, overlayRegs, publicSource, sseRegs, withLocale } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -124,8 +124,10 @@ describe("app.d/push.js, css.d/push.css, the sprite", () => {
     expect(sse).toEqual([["extensions", "onPushSwitch", "both", 108], ["open", "loadPushSwitch", "both", 118]]);
     expect(commandRunner(app, "push")).toContain("openPush(a.remote)");
     expect(fnBody(app, "openPush")).toContain('App.closeOverlays("open:overlay");');
-    // a stream that opens while Settings > Extensions shows reads nothing (that tab's one GET); the next session opened does
-    expect(fnBody(app, "loadPushSwitch")).toContain('if (page === "settings" && settingsTab === "extensions") return;');
+    // (Stage 5.3k) a stream's open reads it with the GET the other switches and Settings > Extensions share (one request,
+    // tests/e2e.d/ext-switches.ts), also while that tab shows; the next session opened asks when it is still not known
+    expect(fnBody(app, "loadPushSwitch")).toContain("try { r = await extSwitches(); }");
+    expect(fnBody(app, "loadPushSwitch")).not.toContain('settingsTab === "extensions"');
     expect(fnBody(app, "pushOpened")).toContain("askPushSwitch();");
   });
 
@@ -246,6 +248,7 @@ describe("app.d/push.js, css.d/push.css, the sprite", () => {
 }
       ${fnBody(app, "takePushSwitch")}
 }
+      ${extSwitchSource(app)}
       ${fnBody(app, "loadPushSwitch")}
 }
       ${fnBody(app, "askPushSwitch")}

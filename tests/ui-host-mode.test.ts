@@ -70,8 +70,9 @@ describe("app.d/host-mode.js", () => {
     // the chip's mark only for a project on this computer now (the row's sandbox), the picker's note only for a local
     // folder that is not a project yet while the switch is on
     expect(fnBody(app, "hmProjectChip")).toContain('hostModeLine(p.sandbox)?.tone === "host"');
-    // a stream's open asks for the switch, except on Settings > Extensions (that tab's own GET is the one; e2e counts it)
-    expect(fnBody(app, "hmStreamOpen")).toMatch(/if \(page === "settings" && settingsTab === "extensions"\) return;[\s\S]*api\("\/api\/extensions"\)/);
+    // a stream's open asks for the switch with the GET the other switches and Settings > Extensions share (Stage 5.3k: one
+    // request, tests/e2e.d/ext-switches.ts; also while that tab shows)
+    expect(fnBody(app, "hmStreamOpen")).toContain("try { r = await extSwitches(); } catch { return; }");
     expect(fnBody(app, "hmPickerFoot")).toContain("if (hmOn !== true || !tg || tg.projectId || (pk && pk.host)) return;");
     for (const f of ["hmProjectChip", "hmPickerFoot"]) expect([f, /innerHTML|insertAdjacentHTML|outerHTML/.test(fnBody(app, f))]).toEqual([f, false]);
     for (const l of I18N_LOCALES) expect([l, typeof dicts[l]?.["hm.pickerNote"]]).toEqual([l, "string"]);

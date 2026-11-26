@@ -29,9 +29,7 @@ App.on("projectRow", hmProjectRow, 17);
 let hmOn = null, hmSwitchSeq = 0;
 /** `event: extensions`: the "host-projects" switch changed: Settings > Projects shows the rows again (the buttons follow). */
 function hmSwitch(ev) {
-  let body;
-  try { body = JSON.parse(ev.data); } catch { return; }
-  const row = hmSwitchRow(body);
+  const row = hmSwitchRow(extEventBody(ev));
   if (!row) return;
   hmSwitchSeq++;
   const was = hmOn;
@@ -49,12 +47,11 @@ function hmTake(row) {
   hmOn = row.on;
   if (pk) syncPickerFoot(); // an open picker's note follows
 }
-/** A stream (re)opened: the switch as it is now (its event may have been missed). */
+/** A stream (re)opened: the switch as it is now (its event may have been missed), from the GET the other switches and Settings > Extensions share (extSwitches, Stage 5.3k). */
 async function hmStreamOpen() {
-  if (page === "settings" && settingsTab === "extensions") return; // (that tab loads the list itself: one GET, as design.js)
   const seq = ++hmSwitchSeq;
   let r;
-  try { r = await api("/api/extensions"); } catch { return; }
+  try { r = await extSwitches(); } catch { return; }
   if (seq === hmSwitchSeq) hmTake(hmSwitchRow(r));
 }
 App.onSse("open", hmStreamOpen, { stream: "both", order: 177 }); // (Stage 4.7g)

@@ -321,7 +321,7 @@ async function sshEnsure() {
   if (!remote && sshSwitchOn === null && !sshSwitchAsked) {
     sshSwitchAsked = true;
     try {
-      const r = await api("/api/extensions");
+      const r = await extSwitches(); // (the one a stream's open may have under way, Stage 5.3k)
       const row = r && Array.isArray(r.extensions) ? r.extensions.find((x) => x && x.id === "ssh") : null;
       sshSwitchOn = !!(row && row.on === true);
     } catch { sshSwitchAsked = false; return; }
@@ -697,8 +697,7 @@ function onSshEvent(ev) {
 App.onSse("ssh", onSshEvent, { stream: "both", order: 159 }); // a host's state changed (Stage 3.9f)
 /** `event: extensions`: the "ssh" switch turned on or off: the banner, every card and the picker's group follow. */
 function onSshSwitch(ev) {
-  let body;
-  try { body = JSON.parse(ev.data); } catch { return; }
+  const body = extEventBody(ev);
   const row = body && Array.isArray(body.extensions) ? body.extensions.find((x) => x && x.id === "ssh") : null;
   if (row && typeof row.on === "boolean") sshSwitchOn = row.on;
   if (!sshData || !row || typeof row.on !== "boolean" || row.on === sshData.enabled) return;

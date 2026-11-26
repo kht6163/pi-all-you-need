@@ -11,7 +11,7 @@
 // (SSH's and MCP's GET with the same-revision events heard meanwhile: tests/ui-ssh.test.ts, tests/ui-mcp.test.ts.)
 // Run: bun test tests/ui-stale-answers.test.ts
 import { describe, expect, test } from "bun:test";
-import { appSource, fnBody, loadLib } from "./helpers/source.ts";
+import { appSource, extSwitchSource, fnBody, loadLib } from "./helpers/source.ts";
 
 const UI = loadLib();
 const app = appSource();
@@ -217,7 +217,7 @@ describe("PiP's GET /api/pip (app.d/pip.js)", () => {
       pipPut: () => {}, pipGet: () => null, pipShown: null, openPip: () => {}, pipRender: () => {}, pipConnect: () => {}, pipSyncButton: () => {},
       pipNotAPage: () => {}, pipSeeNow: () => {}, current: null,
     };
-    const p = run(fns("pipActivity", "pipSync", "onPipActivity", "onPipSwitch"), env, "{ pipSync, onPipActivity, onPipSwitch }");
+    const p = run(`${extSwitchSource(app)}${fns("pipActivity", "pipSync", "onPipActivity", "onPipSwitch")}`, env, "{ pipSync, onPipActivity, onPipSwitch }");
     return Object.assign(p, { env, held: h.held, sessions(a: any) { env.lastActivity = a; env.listOrder.events++; p.onPipActivity({ data: JSON.stringify(a) }); } });
   }
 
