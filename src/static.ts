@@ -1,7 +1,9 @@
 // Static files: content-hashed JS/CSS (immutable; index.html names them by {{NAME_EXT}} placeholders, e.g. {{APP_JS}},
-// {{I18N_ZH_CN_JS}} for i18n/zh-CN.js: every non-alphanumeric character becomes "_"), index.html (no-cache), favicon,
-// manifest.webmanifest (no-cache). Strong ETags + 304. br (preferred)
-// or gzip for JS/CSS and index.html (Stage 5.3l: a static template, the same bytes for every request, nothing secret or
+// {{I18N_ZH_CN_JS}} for i18n/zh-CN.js: every non-alphanumeric character becomes "_"), index.html (no-cache; one page
+// per language, carrying that language's dictionary only, picked by the piayn-lang cookie or Accept-Language: Stage
+// 5.7t3, D309, pageLocale; Vary: Cookie, Accept-Language too), favicon, manifest.webmanifest (no-cache). Strong ETags
+// (each page its own) + 304. br (preferred)
+// or gzip for JS/CSS and index.html (Stage 5.3l: a static template, one of four fixed pages, nothing secret or
 // from the request in it, so no BREACH-like guessing; 79 KB, 17.5 KB gzipped) — never SSE or API responses; Vary:
 // Accept-Encoding on everything compressible. Note: browsers advertise br only over https, so plain-http clients get gzip.
 // The compressed forms are made when first asked for, then kept (Stage 4.1k: brotli at 11 over every asset at startup
@@ -100,6 +102,31 @@ const SECURITY_HEADERS = {
 export { SECURITY_HEADERS };
 /** Locales of the web UI (public/i18n/<locale>.js); ko is the source dictionary. Same list as public/i18n.js LOCALES. */
 export const I18N_LOCALES = ["ko", "en", "ja", "zh-CN"] as const;
+export type I18nLocale = (typeof I18N_LOCALES)[number];
+/** One locale for a BCP 47 tag, as public/i18n.js normalize ("ko-KR" -> "ko", "zh-TW" -> "zh-CN"), or "" (Stage 5.7t3). */
+export function normalizeLocale(tag: string): I18nLocale | "" {
+  const base = String(tag || "").trim().toLowerCase().split(/[-_]/)[0];
+  return base === "ko" || base === "en" || base === "ja" ? base : base === "zh" ? "zh-CN" : "";
+}
+/**
+ * The language of the page (Stage 5.7t3, D309): the piayn-lang cookie when it names one (public/i18n.js writes it on a
+ * pick and at load), else the first of the Accept-Language tags by q (a q of 0, a bad one and "*" skipped; the first 32
+ * tags) that maps to one, else ko. The page then carries that dictionary only; public/i18n.js fetches another one when
+ * it is wanted.
+ */
+export function pageLocale(cookie: string | null, acceptLanguage: string | null): I18nLocale {
+  for (const c of (cookie ?? "").split(";")) {
+    const [k, v] = c.trim().split("=");
+    if (k === "piayn-lang" && (I18N_LOCALES as readonly string[]).includes(v ?? "")) return v as I18nLocale;
+  }
+  const tags = (acceptLanguage ?? "").split(",").slice(0, 32).map((part, i) => {
+    const [tag, ...params] = part.trim().split(";");
+    const q = params.find((p) => /^\s*q\s*=/i.test(p));
+    return { tag: tag!.trim(), q: q === undefined ? 1 : Number(/^\s*q\s*=\s*([0-9.]+)\s*$/i.exec(q)?.[1] ?? NaN), i };
+  }).filter((x) => x.tag && x.tag !== "*" && Number.isFinite(x.q) && x.q > 0 && x.q <= 1).sort((a, b) => b.q - a.q || a.i - b.i);
+  for (const x of tags) { const l = normalizeLocale(x.tag); if (l) return l; }
+  return "ko";
+}
 /** index.html placeholder for a public/ file: "i18n/zh-CN.js" -> "I18N_ZH_CN_JS", "app.js" -> "APP_JS". */
 export const placeholder = (name: string) => name.replace(/[^A-Za-z0-9]/g, "_").toUpperCase();
 /**
@@ -172,15 +199,25 @@ export function loadStatic(publicDir: string, o: { log?: (line: string) => void 
     });
     assets.set(url, { ...(js ? { bodyFrom } : { body: src }), zip: true, etag: `"${hash}"`, type, cache: "public, max-age=31536000, immutable" });
   }
-  let html = readFileSync(join(publicDir, "index.html"), "utf8");
-  // (Stage 5.7t2) every place: a dictionary is named by its script tag and on i18n.js's tag (data-<locale>, fetched when picked)
-  for (const [name, url] of Object.entries(hashed)) html = html.replaceAll(`{{${placeholder(name)}}}`, url);
-  const left = /\{\{[A-Z0-9_]+\}\}/.exec(html);
-  if (left) throw new Error(`public/index.html: no asset for ${left[0]}`);
-  const htmlBody = new TextEncoder().encode(html);
-  const htmlEtag = `"${createHash("sha256").update(htmlBody).digest("hex").slice(0, 16)}"`;
-  assets.set("/", { body: htmlBody, zip: true, etag: htmlEtag, type: "text/html; charset=utf-8", cache: "no-cache" });
-  assets.set("/index.html", assets.get("/")!);
+  const template = readFileSync(join(publicDir, "index.html"), "utf8");
+  // (Stage 5.7t3, D309) one page per language: the template's dictionary tags but that language's taken out (each
+  // dictionary stays named on i18n.js's tag, data-<locale>, for a later pick); pageLocale picks one per request
+  const pages = new Map<I18nLocale, Asset>();
+  for (const l of I18N_LOCALES) {
+    let html = template;
+    for (const o of I18N_LOCALES) {
+      const tag = `<script src="{{${placeholder(`i18n/${o}.js`)}}}" defer></script>\n`;
+      if (!html.includes(tag)) throw new Error(`public/index.html: no ${tag.trim()}`);
+      if (o !== l) html = html.replace(tag, "");
+    }
+    // (Stage 5.7t2) every place: a dictionary is named by its script tag and on i18n.js's tag
+    for (const [name, url] of Object.entries(hashed)) html = html.replaceAll(`{{${placeholder(name)}}}`, url);
+    const left = /\{\{[A-Z0-9_]+\}\}/.exec(html);
+    if (left) throw new Error(`public/index.html: no asset for ${left[0]}`);
+    const htmlBody = new TextEncoder().encode(html);
+    const htmlEtag = `"${createHash("sha256").update(htmlBody).digest("hex").slice(0, 16)}"`;
+    pages.set(l, { body: htmlBody, zip: true, etag: htmlEtag, type: "text/html; charset=utf-8", cache: "no-cache" });
+  }
   const icon = readFileSync(join(publicDir, "favicon.svg"));
   const iconAsset = { body: icon, etag: `"${createHash("sha256").update(icon).digest("hex").slice(0, 16)}"`, type: "image/svg+xml", cache: "public, max-age=86400" };
   assets.set("/favicon.svg", iconAsset);
@@ -202,13 +239,14 @@ export function loadStatic(publicDir: string, o: { log?: (line: string) => void 
   assets.set("/manifest.webmanifest", { body: manifest, etag: `"${createHash("sha256").update(manifest).digest("hex").slice(0, 16)}"`, type: "application/manifest+json; charset=utf-8", cache: "no-cache" });
 
   return function serveStatic(req: Request, pathname: string): Response | undefined {
-    const a = assets.get(pathname);
+    const page = pathname === "/" || pathname === "/index.html";
+    const a = page ? pages.get(pageLocale(req.headers.get("cookie"), req.headers.get("accept-language"))) : assets.get(pathname);
     if (!a || (req.method !== "GET" && req.method !== "HEAD")) return undefined;
     const ae = req.headers.get("accept-encoding") ?? "";
     const enc = a.zip && /\bbr\b/.test(ae) && brReady(a) ? "br" : a.zip && /\bgzip\b/.test(ae) ? "gzip" : undefined;
     const etag = enc ? `${a.etag.slice(0, -1)}-${enc === "br" ? "br" : "gz"}"` : a.etag;
     const headers: Record<string, string> = { ...SECURITY_HEADERS, etag, "cache-control": a.cache, "content-type": a.type };
-    if (a.zip) headers.vary = "Accept-Encoding";
+    if (a.zip) headers.vary = page ? "Accept-Encoding, Cookie, Accept-Language" : "Accept-Encoding";
     const inm = req.headers.get("if-none-match");
     if (inm && inm.split(",").map((s) => s.trim().replace(/^W\//, "")).includes(etag)) return new Response(null, { status: 304, headers });
     if (enc) headers["content-encoding"] = enc;

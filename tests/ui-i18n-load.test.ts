@@ -6,7 +6,9 @@
 // loaded (NAMES = the dictionaries' "lang.name"). Each test runs public/i18n.js on a root of its own with a fake page.
 // Run: bun test tests/ui-i18n-load.test.ts
 import { describe, expect, test } from "bun:test";
-import { I18N_LOCALES } from "../src/static.ts";
+import { join } from "node:path";
+import { I18N_LOCALES, loadStatic, normalizeLocale, pageLocale } from "../src/static.ts";
+import { ROOT } from "./helpers/env.ts";
 import { MemStorage } from "./helpers/fakedom.ts";
 import { appSource, fnBody, publicSource } from "./helpers/source.ts";
 
@@ -158,5 +160,52 @@ describe("a dictionary fetched when picked (Stage 5.7t2, D309)", () => {
     expect(boot.indexOf('fetch("/api/me"')).toBeLessThan(boot.indexOf("await I18N.ready();"));
     expect(boot.indexOf("await I18N.ready();")).toBeLessThan(boot.indexOf("showApp()"));
     expect(boot.indexOf("await I18N.ready();")).toBeLessThan(boot.indexOf("showLogin()"));
+  });
+});
+
+// The server's side (Stage 5.7t3, D309; src/static.ts pageLocale / loadStatic): one page per language, carrying that
+// language's dictionary only, picked by the piayn-lang cookie, else Accept-Language (by q, mapped as i18n.js normalize
+// maps), else ko; Vary: Accept-Encoding, Cookie, Accept-Language; each page its own ETag.
+describe("the page's dictionary (Stage 5.7t3, D309)", () => {
+  test("pageLocale: the cookie when it names a language, else Accept-Language by q, else ko; normalize as i18n.js's", () => {
+    const cases: [string | null, string | null, string][] = [
+      [null, null, "ko"], ["", "", "ko"],
+      ["piayn-lang=en", "ja", "en"], ["a=1; piayn-lang=zh-CN; b=2", null, "zh-CN"], ["piayn_session=x;piayn-lang=ja", "en", "ja"],
+      ["piayn-lang=fr", "ja-JP,ja;q=0.9", "ja"], ["piayn-lang=EN", null, "ko"], ["piayn-lang=", "en", "en"], ["xpiayn-lang=en", null, "ko"],
+      [null, "fr-CH, fr;q=0.9, en;q=0.8, de;q=0.7, *;q=0.5", "en"], [null, "en;q=0.5, ja;q=0.8", "ja"], [null, "ja;q=0, en", "en"],
+      [null, "*", "ko"], [null, "zh-Hant-TW", "zh-CN"], [null, "en;q=abc, ja", "ja"], [null, "en;q=2, ja;q=1", "ja"], [null, "de, fr", "ko"],
+      [null, "EN-gb;Q=0.9, ko;q=0.1", "en"], [null, `${"x,".repeat(40)}en`, "ko"], // the first 32 tags only
+    ];
+    for (const [cookie, al, want] of cases) expect([cookie, al, pageLocale(cookie, al)]).toEqual([cookie, al, want]);
+    const root: any = {};
+    new Function("window", publicSource("i18n.js"))(root);
+    for (const tag of ["ko-KR", "EN-gb", "ja", "zh-TW", "zh-Hans-CN", "zh", "fr", "", "  en  ", "en_US", "x-klingon", "*", "koko", "zh_CN"])
+      expect([tag, normalizeLocale(tag)]).toEqual([tag, root.PiaynI18n.normalize(tag)]);
+  });
+
+  test("one page per language: its own dictionary's tag only, all four on i18n.js's tag; Vary; each page its own ETag; a 304 for the page asked", async () => {
+    const serve = loadStatic(join(ROOT, "public"));
+    const get = (headers: Record<string, string>, path = "/") => serve(new Request(`http://x${path}`, { headers }), path)!;
+    const etags = new Set<string>();
+    for (const l of I18N_LOCALES) {
+      const r = get({ cookie: `piayn-lang=${l}` });
+      const html = await r.text();
+      const dicts = [...html.matchAll(/<script src="\/assets\/i18n\/([\w-]+)\.[0-9a-f]{12}\.js" defer>/g)].map((m) => m[1]);
+      expect([l, dicts]).toEqual([l, [l]]);
+      expect(html).toMatch(/<script src="\/assets\/i18n\.[0-9a-f]{12}\.js" data-ko="\/assets\/i18n\/ko\.[0-9a-f]{12}\.js" data-en="\/assets\/i18n\/en\.[0-9a-f]{12}\.js" data-ja="\/assets\/i18n\/ja\.[0-9a-f]{12}\.js" data-zh-cn="\/assets\/i18n\/zh-CN\.[0-9a-f]{12}\.js" defer>/);
+      expect([l, r.headers.get("vary"), r.headers.get("cache-control")]).toEqual([l, "Accept-Encoding, Cookie, Accept-Language", "no-cache"]);
+      etags.add(r.headers.get("etag")!);
+      // /index.html is the same page
+      expect(await get({ cookie: `piayn-lang=${l}` }, "/index.html").text()).toBe(html);
+    }
+    expect(etags.size).toBe(4);
+    const ko = get({}).headers.get("etag")!, en = get({ "accept-language": "en-US" }).headers.get("etag")!;
+    expect(ko).not.toBe(en);
+    expect(get({ "if-none-match": ko }).status).toBe(304);
+    expect(get({ "if-none-match": ko, cookie: "piayn-lang=en" }).status).toBe(200); // another language's page: not the one cached
+    expect(get({ "if-none-match": en, "accept-language": "en" }).status).toBe(304);
+    // a script asset does not vary by language
+    const url = /\/assets\/app\.[0-9a-f]{12}\.js/.exec(await get({}).text())![0];
+    expect(get({}, url).headers.get("vary")).toBe("Accept-Encoding");
   });
 });

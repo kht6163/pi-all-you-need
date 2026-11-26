@@ -10,6 +10,8 @@ import { brotliDecompressSync, gunzipSync } from "node:zlib";
 import { loadStatic } from "../src/static.ts";
 import { ROOT } from "./helpers/env.ts";
 
+/** (Stage 5.7t3, D309) the page varies by its language too: the piayn-lang cookie, else Accept-Language */
+const PAGE_VARY = "Accept-Encoding, Cookie, Accept-Language";
 const req = (path: string, headers: Record<string, string> = {}, method = "GET") => new Request(`http://x${path}`, { method, headers });
 
 describe("static compression (Stage 5.3l)", () => {
@@ -17,11 +19,11 @@ describe("static compression (Stage 5.3l)", () => {
     const serve = loadStatic(join(ROOT, "public"));
     const plain = serve(req("/"), "/")!;
     const html = Buffer.from(await plain.arrayBuffer());
-    expect([plain.status, plain.headers.get("content-encoding"), plain.headers.get("vary"), plain.headers.get("cache-control"), plain.headers.get("content-type")]).toEqual([200, null, "Accept-Encoding", "no-cache", "text/html; charset=utf-8"]);
+    expect([plain.status, plain.headers.get("content-encoding"), plain.headers.get("vary"), plain.headers.get("cache-control"), plain.headers.get("content-type")]).toEqual([200, null, PAGE_VARY, "no-cache", "text/html; charset=utf-8"]);
     expect(html.toString("utf8")).toStartWith("<!doctype html>");
     const gz = serve(req("/", { "accept-encoding": "gzip, deflate" }), "/")!;
     const etag = plain.headers.get("etag")!;
-    expect([gz.status, gz.headers.get("content-encoding"), gz.headers.get("vary"), gz.headers.get("etag")]).toEqual([200, "gzip", "Accept-Encoding", `${etag.slice(0, -1)}-gz"`]);
+    expect([gz.status, gz.headers.get("content-encoding"), gz.headers.get("vary"), gz.headers.get("etag")]).toEqual([200, "gzip", PAGE_VARY, `${etag.slice(0, -1)}-gz"`]);
     const body = Buffer.from(await gz.arrayBuffer());
     expect(gunzipSync(body).equals(html)).toBe(true);
     expect(body.length).toBeLessThan(html.length / 3);

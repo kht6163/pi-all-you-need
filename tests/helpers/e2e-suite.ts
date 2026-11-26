@@ -37,6 +37,7 @@ export const E2E_WEIGHTS: Record<string, number> = {
   "touch-targets": 300, webhooks: 400, workflow: 2100,
   incoming: 2300, // (Stage 5.6l: measured alone)
   "no-progress": 400, // (Stage 5.6d: measured alone)
+  "lang-load": 600, // (Stage 5.7t3: measured alone)
 };
 /** What a module missing from E2E_WEIGHTS weighs (ms): about a middle one's time. */
 export const E2E_WEIGHT_NEW = 1500;

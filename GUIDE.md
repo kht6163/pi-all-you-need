@@ -1103,8 +1103,10 @@ session open creates the session first, like a first attachment.
 **Language**: picked automatically from the browser's languages (`navigator.languages`: `ko*` → 한국어, `en*` →
 English, `ja*` → 日本語, any `zh*` → 简体中文; nothing matching → Korean). The language menu in settings > general and the one
 on the login card override it; the choice is remembered in `localStorage` (`piayn-lang`) and in a cookie of the same
-name, and sets `<html lang>`. A language whose dictionary the page did not come with is fetched when picked (the
-switch comes with it; if it cannot be fetched the language stays). Switching re-renders in place without a reload: the open session, its stream, the composer text,
+name, and sets `<html lang>`. The page carries one dictionary: the server picks it by that cookie, else by the
+browser's `Accept-Language` (the same mapping), else Korean. Another language's dictionary is fetched when it is picked
+(the switch comes with it; if it cannot be fetched the language stays); a saved choice the page did not come with is
+fetched before the app shows. Switching re-renders in place without a reload: the open session, its stream, the composer text,
 attachment drafts, open tool cards and the scroll position are kept. Dates and times use `Intl` for the language
 (relative times, "yesterday 11:20 PM", dates), numbers `Intl.NumberFormat`. Server errors carry a stable `code`
 (plus `params` where the text needs values) and an English `error`; the UI shows the code in its own language and
@@ -1677,7 +1679,8 @@ a `mcpServers` JSON fragment, a remote URL, or a README command line:
 
 ### Static files and caching
 
-Static: `index.html` (`no-cache`, ETag/304, not compressed), `/assets/app.<hash>.js|css` (with their `app.d` / `css.d`
+Static: `index.html` (`no-cache`, ETag/304; one page per language carrying that dictionary only, picked by the
+`piayn-lang` cookie or `Accept-Language`, `Vary: Accept-Encoding, Cookie, Accept-Language`), `/assets/app.<hash>.js|css` (with their `app.d` / `css.d`
 fragments; `/assets/lib.<hash>.js` with `lib.d`), `/assets/i18n.<hash>.js`,
 `/assets/i18n/<locale>.<hash>.js` (`immutable`, brotli or gzip, Vary; scripts without whitespace and comments, the
 hash covering the source and Bun's version), `/favicon.svg` and `/favicon.ico` (the same SVG). Browsers advertise `br` only over https, so on plain-http

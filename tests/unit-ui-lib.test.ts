@@ -794,9 +794,19 @@ describe("i18n (web UI languages)", () => {
     return (async () => {
       const page = await get("/").text();
       expect(page).not.toMatch(/\{\{|\}\}/);
-      const scripts = [...page.matchAll(/<script src="([^"]+)"/g)].map((m) => m[1]);
-      const order = scripts.map((u) => u.replace(/\.[0-9a-f]{12}\.js$/, ".js"));
-      expect(order).toEqual(["/assets/theme.js", ...I18N_LOCALES.map((l) => `/assets/i18n/${l}.js`), "/assets/i18n.js", "/assets/lib.js", "/assets/app.js"]);
+      const scriptsOf = (html: string) => [...html.matchAll(/<script src="([^"]+)"/g)].map((m) => m[1]!);
+      const orderOf = (html: string) => scriptsOf(html).map((u) => u.replace(/\.[0-9a-f]{12}\.js$/, ".js"));
+      // (Stage 5.7t3, D309) the page carries one dictionary: the cookie's, else Accept-Language's, else ko; i18n.js's tag
+      // names all four (a later pick fetches one)
+      const pageFor = (headers: Record<string, string>) => serve(new Request("http://x/", { headers }), "/")!.text();
+      const order = (l: string) => ["/assets/theme.js", `/assets/i18n/${l}.js`, "/assets/i18n.js", "/assets/lib.js", "/assets/app.js"];
+      expect(orderOf(page)).toEqual(order("ko"));
+      expect(orderOf(await pageFor({ cookie: "piayn-lang=en" }))).toEqual(order("en"));
+      expect(orderOf(await pageFor({ "accept-language": "zh-TW,zh;q=0.9" }))).toEqual(order("zh-CN"));
+      const scripts = scriptsOf(page);
+      const named = /<script src="([^"]+)" data-ko="([^"]+)" data-en="([^"]+)" data-ja="([^"]+)" data-zh-cn="([^"]+)" defer><\/script>/.exec(page)!;
+      expect(named.slice(2).map((u) => u.replace(/\.[0-9a-f]{12}\.js$/, ".js"))).toEqual(I18N_LOCALES.map((l) => `/assets/i18n/${l}.js`));
+      for (const u of named.slice(2)) if (!scripts.includes(u)) scripts.push(u);
       for (const u of scripts) {
         const r = get(u, "gzip");
         expect([u, r.status, r.headers.get("content-type"), r.headers.get("cache-control"), r.headers.get("content-encoding")]).toEqual([u, 200, "text/javascript; charset=utf-8", "public, max-age=31536000, immutable", "gzip"]);
