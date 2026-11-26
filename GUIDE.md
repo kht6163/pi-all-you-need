@@ -1405,23 +1405,31 @@ To translate an existing locale, edit its values. To add a new one (e.g. `fr`):
 
 A short map of the features that sit on top of the sessions above. Most of them can be turned on or off in **settings >
 Extensions** (one switch per feature, global, saved in `data/extensions.json`; a change applies from each session's next
-model request and reaches every open tab at once).
+model request and reaches every open tab at once). The table lists every switch, in the order that tab shows them.
 
 | Switch | Default | What it does |
 |---|---|---|
 | `context-files` | on | puts the project's `AGENTS.md` / `CLAUDE.md` into the system prompt |
 | `memory` | on | project notes: the agent's `remember` tool only *proposes* a note; only notes you approve (under the call, or in settings > Memory) go into later sessions' prompts of that project |
-| `subagents` | on | the `subagent` tool (spawn / message / stop / list): named background helper sessions in the same project that report back to their parent |
-| `teams` | off | the `team` tool: the lead starts named members, which are real sessions listed in the sidebar under their lead |
-| `pip` | on | PiP, one assistant session per server that can look after every session |
-| `spend` | on | token use per day, model, session and project, estimated cost, token limits |
 | `webhooks` | off | addresses other services POST to; each delivery becomes a session's next message |
 | `pr-watch` | off | watches a session's GitHub pull requests with a read-only `gh` |
 | `push` | off | server-side GitHub push dialog (`/push`, session menu): previews commits, diffstat and warnings in a sandbox jail and pushes from a server mirror |
 | `pr-comment` | off | the `pr_comment` tool: the agent proposes a comment on the session's PR; only a comment you approve in the confirmation dialog is posted with `gh` |
 | `host-projects` | off | a local project you add while it is on starts without a sandbox, and settings > Projects turns a project's sandbox off (after a confirmation) or back on: such a project's tools run on this machine as you (see [Projects without a sandbox](#projects-without-a-sandbox)) |
+| `subagents` | on | the `subagent` tool (spawn / message / stop / list): named background helper sessions in the same project that report back to their parent |
+| `teams` | off | the `team` tool: the lead starts named members, which are real sessions listed in the sidebar under their lead; a member's answer to the lead's message comes back to the lead by itself |
+| `session-tags` | off | labels on sessions: chips on their rows, a filter by the list's search that keeps the sessions with every chosen tag, and the search and the launcher find sessions by them (edit them from a session's ⋯ menu or the launcher); off hides them, they stay stored |
+| `pip` | on | PiP, one assistant session per server that can look after every session |
+| `spend` | on | token use per day, model, session and project, estimated cost, token limits |
+| `cache-keeper` | on | while a run waits on a tool call, refreshes the model's prompt cache just before it expires when that costs less than writing it again (each refresh counts in usage and spend; none past a token limit); `PIAYN_CACHE_KEEPER=off` on the server turns it off whatever the switch says |
 | `mcp` | off | MCP servers (stdio on the host after approval in Settings > MCP, or remote Streamable HTTP), globally or per project |
-| `progress` | off | the `progress` tool: the agent keeps its list of steps itself, which the header's progress chip shows instead of its answers' checklists (see [Progress](#progress)); about 570 more characters in every session's prompt |
+| `archify` | on | the built-in Archify skill, only when a request starts with `/skill:archify`: checked, explorable HTML diagrams and one-page explainers, made in the sandbox |
+| `ssh` | off | projects on a host you reach over SSH (Settings > SSH): their tools, `!` commands and git run there as that account, without piayn's sandbox |
+| `lsp` | on | the `lsp` tool: agents ask a language server about code (definitions, references, types, symbols, errors) and rename symbols; an edit gets the errors it added (Settings > LSP shows the servers) |
+| `design` | off | a canvas beside the chat for HTML designs Pi makes and Archify diagrams: device sizes, pinned comments you send to Pi, versions to compare and restore |
+| `progress` | off | the `progress` tool: the agent keeps its list of steps itself, which the header's progress chip shows instead of its answers' checklists (see [Progress](#progress)); about 600 more characters in every session's prompt |
+| `background` | on | the `background` tool: commands the agent does not wait for (see [Background tasks](#background-tasks)) |
+| `ask` | on | the `ask` tool: Pi asks you up to 4 questions on a card above the composer and waits for your answer (never in a turn no person started, a subagent or a team member) |
 
 ### Shell commands (`!cmd`)
 
@@ -1693,7 +1701,7 @@ their bodies are never logged; responses are display-masked. Every id in a path 
 
 | Route | |
 |---|---|
-| `GET` / `POST /api/extensions` `{id, on}` | global extension switches (`context-files`, `memory`, `webhooks`, `pr-watch`, `push`, `pr-comment`, `subagents`, `teams`, `pip`, `spend`, `mcp`), saved in `data/extensions.json` and broadcast as `event: extensions` |
+| `GET` / `POST /api/extensions` `{id, on}` | global extension switches (every switch of the table in [Agents, automation and extensions](#agents-automation-and-extensions)), saved in `data/extensions.json` and broadcast as `event: extensions` |
 | `GET /api/memory?project=<id>` / `POST /api/memory` | project notes and proposals (`approve`, `reject`, `add`, `edit`, `delete`; `409 memory_changed` when the target note changed) |
 | `GET` / `POST /api/webhooks`, `POST /api/webhooks/:id`, `DELETE /api/webhooks/:id`, `POST /hook/:id[/:secret]` | manage webhooks (Settings > Webhooks) and receive GitHub (`X-Hub-Signature-256`) or generic webhook deliveries (every failure on `/hook/*` answers 404) |
 | `GET /api/prices`, `POST /api/prices` `{on}`, `POST /api/prices/refresh` | `models.dev` estimated price table status, toggle and manual refresh (at most once a minute) |

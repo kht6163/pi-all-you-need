@@ -50,6 +50,8 @@ export default [
       await page.until(`document.querySelector('#sessions .s-row[data-id="${member}"] svg.s-team:not(.lead)') && document.querySelector('#sessions .s-row[data-id="${lead}"] svg.s-team.lead')`, "the member's and the lead's marks");
       expect(await page.eval(`document.querySelector("#col .tm-msg .tm-from").getAttribute("href")`)).toBe(`#${lead}`);
       expect(await page.eval(`document.querySelector("#col .tm-msg .tm-body").textContent`)).toContain("hello mate");
+      // (Stage 5.3a) the card's head is one row: icon, from, to, time (the thinking menu's head of the same class name stacked it)
+      expect(await page.eval(`(() => { const s = getComputedStyle(document.querySelector("#col .tm-msg .tm-head")); return [s.flexDirection, s.alignItems]; })()`)).toEqual(["row", "center"]);
       // the member sends to the lead; the line's link back to the lead shows the member's message as a card
       expect(await page.eval(post(member, toolCall({ action: "send", to: "lead", message: "done, **see** a.txt" })))).toBe(202);
       await page.eval(`document.querySelector("#sa-parent .sa-parent-link").click()`);

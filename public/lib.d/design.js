@@ -66,8 +66,6 @@
   /** The page route of a version. */
   const designPageUrl = (sid, did, n) => `/api/sessions/${encodeURIComponent(sid)}/design/${encodeURIComponent(did)}/v/${Number(n)}/page`;
   const designListUrl = (sid) => `/api/sessions/${encodeURIComponent(sid)}/design`;
-  /** A design's name from its id (h-<name> / a-<name>); "" when it is not one. */
-  const designNameOf = (id) => (typeof id === "string" && /^[ha]-[a-z0-9][a-z0-9._-]{0,99}$/.test(id) ? id.slice(2) : "");
   /** A design name (src/design/limits.ts DESIGN_NAME). */
   const DESIGN_NAME_RE = /^[a-z0-9][a-z0-9._-]{0,99}$/;
   /**
@@ -246,7 +244,7 @@
 
   Object.assign(api, {
     DESIGN_SIZES, DESIGN_SPLIT, DESIGN_SCALE_MIN, designSizeKeys, designSizeChoice, designSplit, designSplitAt, designSplitKey, designFit,
-    designPageUrl, designListUrl, designNameOf, designFind, designNewest, designArchifyName, designTime, designOrigin, designCheck, designVersionLine, designOptions,
+    designPageUrl, designListUrl, designFind, designNewest, designArchifyName, designTime, designOrigin, designCheck, designVersionLine, designOptions,
     DESIGN_NAME_RE, checkDesignTarget, checkDesignMessage, designPins, designPinMsg, designTargetLabel, designSendText, designTextDiff, designLabels, designLabelDiff,
   });
 })(typeof window !== "undefined" ? window : globalThis);

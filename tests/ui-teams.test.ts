@@ -3,7 +3,7 @@
 // app.d/teams.js (the team message card, the paused bar with Continue: hooks with orders ending in 2) and what
 // app.d/subagents.js does for a team (the start card "team-member" through the same card, the pill and the list counting
 // both kinds, a group per kind with the relay count and Continue, a member's line with its lead and the others), on a
-// fake DOM and in the source; CSS and CSP. Stage 3.4w (D113): the users icon (into the sprite once; the kind's icon
+// fake DOM and in the source; CSS and CSP. Stage 3.4w (D113): the users icon (in index.html's sprite once; the kind's icon
 // everywhere), the sidebar's marks (hook sessionRow 12: a member's row by its link, a lead's by its listed members), a
 // lead's delete confirmation lines (hook deleteConfirm 12: GET /team) and the open session's subagents' line (22).
 // Stage 3.4t (D111): a member on another model than the lead's (state team.members[].model) through teamMembers, its
@@ -12,7 +12,7 @@
 // Run: bun test tests/ui-teams.test.ts
 import { describe, expect, test } from "bun:test";
 import { FakeEl, fakeDoc, ser } from "./helpers/fakedom.ts";
-import { appSource, between, cssSource, fnBody, hooks, itemTypeRegs, loadLib, menuEntry, overlayRegs, publicSource, withLocale } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, hooks, itemTypeRegs, loadLib, menuEntry, overlayRegs, publicSource, withLocale } from "./helpers/source.ts";
 
 for (const f of ["ko", "en", "ja", "zh-CN"]) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -67,6 +67,16 @@ describe("the page", () => {
     }
     // the Remove-worktree refusal now names team members too (the same code, subagents' section)
     expect(dicts.en!["err.subagents_in_worktree"]).toContain("team member");
+  });
+
+  test("(Stage 5.3a) the switch's description says a member's answer comes back to the lead by itself (D266), in every language", () => {
+    const dicts: Record<string, Record<string, string>> = (globalThis as any).PiaynLocales;
+    const said = { en: "comes back to the lead by itself", ko: "저절로 리더에게 돌아와요", ja: "自動でリーダーに戻ります", "zh-CN": "会自动返回给负责人" } as Record<string, string>;
+    const gone = { en: "Nothing comes back by itself", ko: "아무것도 저절로 돌아오지 않고", ja: "自動では何も戻らず", "zh-CN": "不会自动返回任何内容" } as Record<string, string>;
+    for (const l of Object.keys(said)) {
+      const d = dicts[l]!["ext.teams.desc"]!;
+      expect([l, d.includes(said[l]!), d.includes(gone[l]!), d.includes("20")]).toEqual([l, true, false, true]);
+    }
   });
 
   test("item types: the start card is the subagents' card; the team message has its own fill, right after it", () => {
@@ -197,21 +207,11 @@ describe("Stage 3.4w: the users icon, the sidebar's marks, a lead's delete confi
   const dicts: Record<string, Record<string, string>> = (globalThis as any).PiaynLocales;
   const T = (k: string, p: any = {}) => (globalThis as any).PiaynI18n.t(k, p);
 
-  test("the users symbol goes into the page's sprite once (loading twice adds none); every team icon is users", () => {
-    const iife = between(frag, "(() => {\n  const sprite", "\n})();") + "\n})();";
-    const sprite = new FakeEl("svg");
-    const byId = new Map<string, FakeEl>();
-    const document = { ...fakeDoc, querySelector: (sel: string) => (sel === "svg.sprite" ? sprite : null), getElementById: (id: string) => byId.get(id) ?? null };
-    const run = () => new Function("document", `"use strict";\n${iife}`)(document);
-    run();
-    expect(sprite.children.length).toBe(1);
-    const sym = sprite.children[0] as FakeEl;
-    expect([sym.nodeName, sym.id, sym.getAttribute("viewBox"), sym.children.map((c) => c.nodeName)]).toEqual(["symbol", "i-users", "0 0 24 24", ["path", "circle", "path", "path"]]);
-    byId.set("i-users", sym);
-    run();
-    expect(sprite.children.length).toBe(1);
-    // no page: nothing (a fragment loaded without a sprite)
-    expect(() => new Function("document", `"use strict";\n${iife}`)({ querySelector: () => null, getElementById: () => null })).not.toThrow();
+  test("the users symbol is in index.html's sprite once (Lucide's users), the fragment adds none (Stage 5.3a); every team icon is users", () => {
+    const html = publicSource("index.html");
+    expect(html.match(/<symbol id="i-users" /g)?.length).toBe(1);
+    expect(html).toContain('<symbol id="i-users" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></symbol>');
+    expect(frag).not.toMatch(/createElementNS|svg\.sprite/);
     // the kind's icon (cards, pill, list, menus), a member's line under the header and the paused bar
     expect(fnBody(app, "saIcon")).toContain('return team ? "users" : "sparkle";');
     expect(fnBody(app, "saSyncParent")).toContain('line.append(icon(team ? "users" : "corner-left-up"));');

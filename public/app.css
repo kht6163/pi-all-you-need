@@ -102,7 +102,6 @@ kbd{ font:500 11px/1 var(--font-mono); color:var(--fg-subtle); border:1px solid 
 .btn{ display:inline-flex; align-items:center; gap:var(--s-2); height:36px; padding:0 var(--s-3); border-radius:var(--r-md); font-size:14px; font-weight:550; }
 .btn-outline{ border:1px solid var(--border-strong); background:var(--surface); }
 .btn-outline:hover{ background:var(--surface-2); }
-.btn-block{ width:100%; }
 .search{ display:flex; align-items:center; gap:var(--s-2); height:36px; padding:0 var(--s-3); border-radius:var(--r-md); color:var(--fg-muted); font-size:14px; }
 .search:hover{ background:var(--surface-2); }
 .search:focus-within{ background:var(--surface-2); box-shadow:inset 0 0 0 1px var(--border-strong); }
@@ -533,8 +532,8 @@ kbd{ font:500 11px/1 var(--font-mono); color:var(--fg-subtle); border:1px solid 
 .chip-btn:hover{ background:var(--surface-2); }
 
 /* view switching */
-:root[data-view=chat] .view-empty, :root[data-view=chat] .view-empty-inline{ display:none; }
-:root[data-view=empty] .view-chat, :root[data-view=empty] .view-chat-inline{ display:none; }
+:root[data-view=chat] .view-empty{ display:none; }
+:root[data-view=empty] .view-chat{ display:none; }
 :root[data-view=empty] .composer-wrap{ background:none; padding-bottom:max(18vh, var(--s-6)); }
 :root[data-view=empty] .status-pill .dot{ animation:none; background:var(--fg-subtle); }
 :root[data-view=empty] .dot-busy{ animation:none; background:var(--fg-subtle); }
@@ -598,7 +597,6 @@ kbd{ font:500 11px/1 var(--font-mono); color:var(--fg-subtle); border:1px solid 
   .composer-wrap{ padding-left:calc(var(--s-3) + env(safe-area-inset-left)); padding-right:calc(var(--s-3) + env(safe-area-inset-right)); }
   .sidebar{ padding-left:env(safe-area-inset-left); }
 }
-.no-anim *, .no-anim *::before{ transition:none !important; }
 
 /* ---------- settings (#settings/<tab>): a dialog over the app (the sidebar and the chat are inert behind it). Desktop:
    a large centered panel, tabs in a column on the left. Below 900px (the drawer breakpoint): full screen, tabs as a

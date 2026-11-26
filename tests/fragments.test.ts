@@ -190,6 +190,23 @@ describe("guards", () => {
     expect(publicSource("app.css").length).toBeGreaterThan(0);
   });
 
+  test("css.d (Stage 5.3a): a class's own rule (\".x{\" at the line's start) is in one fragment only (think-chip's .tm-head won over teams' and stacked a team message's head)", () => {
+    // fragments are appended in their names' order, so a later one's rule for the same class wins property by property
+    const owner = new Map<string, string[]>();
+    for (const f of fragmentFiles(PUBLIC, "app.css")) {
+      for (const line of readFileSync(join(PUBLIC, f), "utf8").split("\n")) {
+        const m = /^([^@/{}\s][^{]*)\{/.exec(line);
+        if (!m) continue;
+        for (const sel of m[1]!.split(",")) {
+          const c = /^\.([\w-]+)$/.exec(sel.trim())?.[1];
+          if (c && !(owner.get(c) ?? []).includes(f)) owner.set(c, [...(owner.get(c) ?? []), f]);
+        }
+      }
+    }
+    expect(owner.size).toBeGreaterThan(100);
+    expect([...owner].filter(([, fs]) => fs.length > 1).map(([c, fs]) => `.${c}: ${fs.join(", ")}`)).toEqual([]);
+  });
+
   test("boot runs after every fragment: app.js ends with the queued boot, no immediately invoked one (without Chrome too)", () => {
     // tests/e2e.test.ts checks it in a browser, but it is skipped when there is no Chrome
     const base = readFileSync(join(PUBLIC, "app.js"), "utf8").trimEnd();

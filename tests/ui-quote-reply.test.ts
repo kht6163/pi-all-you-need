@@ -18,20 +18,21 @@ describe("quote lines (lib.d/quote-reply.js)", () => {
     const q = L.withQuote("a".repeat(L.QUOTE_MAX + 50), "r");
     expect(q).toBe(`> ${"a".repeat(L.QUOTE_MAX)}…\n\nr`);
   });
-  test("splitQuote: the passage back and the rest; null without leading quote lines; round trip", () => {
-    expect(L.splitQuote("> one\n>\n> two\n\nwhy?\nmore")).toEqual({ passage: "one\n\ntwo", rest: "why?\nmore" });
-    expect(L.splitQuote(">tight\nrest")).toEqual({ passage: "tight", rest: "rest" });
-    expect(L.splitQuote("> only")).toEqual({ passage: "only", rest: "" });
-    expect(L.splitQuote("no quote\n> later")).toBeNull();
-    expect(L.splitQuote("")).toBeNull();
+  // (Stage 5.3a: 4.1h's one-passage splitQuote, which only these tests called, is gone; the same cases through splitQuotes)
+  test("splitQuotes, one passage: the passage back and the rest; null without leading quote lines; round trip", () => {
+    expect(L.splitQuotes("> one\n>\n> two\n\nwhy?\nmore")).toEqual({ passages: ["one\n\ntwo"], rest: "why?\nmore" });
+    expect(L.splitQuotes(">tight\nrest")).toEqual({ passages: ["tight"], rest: "rest" });
+    expect(L.splitQuotes("> only")).toEqual({ passages: ["only"], rest: "" });
+    expect(L.splitQuotes("no quote\n> later")).toBeNull();
+    expect(L.splitQuotes("")).toBeNull();
     for (const [p, r] of [["a\nb", "c"], ["x", "line1\n\nline2"], ["<img src=x onerror=alert(1)>", "&amp;"]]) {
-      expect(L.splitQuote(L.withQuote(p, r))).toEqual({ passage: p, rest: r });
+      expect(L.splitQuotes(L.withQuote(p, r))).toEqual({ passages: [p], rest: r });
     }
   });
-  test("splitQuote: a long run of > lines (one pass over the lines, no regex backtracking)", () => {
-    expect(L.splitQuote(`${"> x\n".repeat(200_000)}\nend`)!.rest).toBe("end");
+  test("splitQuotes: a long run of > lines (one pass over the lines, no regex backtracking)", () => {
+    expect(L.splitQuotes(`${"> x\n".repeat(200_000)}\nend`)!.rest).toBe("end");
   });
-  test("(5.0t) withQuotes / splitQuotes: several passages in order, each its own block; round trip; 4.1h's splitQuote reads the second as words", () => {
+  test("(5.0t) withQuotes / splitQuotes: several passages in order, each its own block; round trip", () => {
     expect(L.withQuotes(["one", "two\n\nlines", "  "], "why?")).toBe("> one\n\n> two\n>\n> lines\n\nwhy?");
     expect(L.withQuotes([], "x")).toBe("x");
     expect(L.withQuotes(["a"], "")).toBe("> a");
@@ -39,8 +40,6 @@ describe("quote lines (lib.d/quote-reply.js)", () => {
     expect(L.splitQuotes("> a\n\n\n> b")).toEqual({ passages: ["a", "b"], rest: "" });
     expect(L.splitQuotes("no\n> x")).toBeNull();
     for (const [ps, r] of [[["a"], "b"], [["x", "y\nz", "<b>w</b>"], "r1\n\nr2"], [["p"], ""]] as [string[], string][]) expect(L.splitQuotes(L.withQuotes(ps, r))).toEqual({ passages: ps, rest: r });
-    // the one-passage split (kept for 4.1h's callers) takes the second block for the words: the strips use splitQuotes
-    expect(L.splitQuote(L.withQuotes(["a", "b"], "r"))).toEqual({ passage: "a", rest: "> b\n\nr" });
     expect(L.splitQuotes(`${"> x\n\n".repeat(50_000)}end`)!.passages.length).toBe(50_000);
   });
   test("(5.0t) the waiting passages: cut, repeated ones once, QUOTES_MAX at most; stored per session; a send takes its own first ones only", () => {

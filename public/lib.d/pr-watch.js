@@ -54,8 +54,6 @@
     }
     return out;
   }
-  /** Its first watch (prWatchViews), or null. */
-  function prWatchView(state) { return prWatchViews(state)[0] || null; }
   const WORST = ["failed", "pending", "passed", "none"];
   /**
    * What the header pill says of several watches (Stage 3.4k): {number, more, status, checks} — the first watching one
@@ -120,5 +118,5 @@
     // (Stage 3.4k: a session's own cap, params.max; several watched and none named, params.numbers "#7, #8")
     prw_session_full: "err.prw_session_full", prw_which: "err.prw_which",
   });
-  Object.assign(api, { prWatchView, prWatchViews, prWatchSummary, prWatchStatusKey, prWatchChecksKey, prWatchArg, prWatchUrl });
+  Object.assign(api, { prWatchViews, prWatchSummary, prWatchStatusKey, prWatchChecksKey, prWatchArg, prWatchUrl });
 })(typeof window !== "undefined" ? window : globalThis);

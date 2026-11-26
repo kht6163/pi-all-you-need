@@ -12,7 +12,7 @@ import { existsSync, readFileSync, realpathSync, statSync, writeFileSync } from 
 import { join } from "node:path";
 import { CONTEXT_FILES_EXTENSION } from "../src/context-files.ts";
 import { EXTENSION_ID, extensionDefaults, ExtensionRefused, extensions, extensionSettings, extensionTable } from "../src/features/extensions.ts";
-import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
 import { missingFrom } from "./helpers/source.ts";
 import { client, waitReply, type Client } from "./helpers/http.ts";
 import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
@@ -132,6 +132,14 @@ describe("over HTTP (stub server)", () => {
     expect(r.status).toBe(403);
     expect((await c.get("/api/extensions")).j.extensions.find((e: any) => e.id === "context-files").on).toBe(true);
     expect(existsSync(join(home, "data", "extensions.json"))).toBe(false);
+  });
+
+  test("(Stage 5.3a) GUIDE.md's switch table: a row for every switch the server registers, with its default", async () => {
+    const rows = new Map<string, string>();
+    for (const m of readFileSync(join(ROOT, "GUIDE.md"), "utf8").matchAll(/^\| `([a-z][a-z0-9-]*)` \| (on|off) \|/gm)) rows.set(m[1]!, m[2]!);
+    const got = (await c.get("/api/extensions")).j.extensions as { id: string; default: boolean }[];
+    expect(got.length).toBeGreaterThan(10);
+    expect(got.filter((e) => rows.get(e.id) !== (e.default ? "on" : "off")).map((e) => `${e.id} ${e.default ? "on" : "off"}: ${rows.get(e.id) ?? "no row"}`)).toEqual([]);
   });
 
   test("live: a change from one client reaches every open stream of another (list feed, session stream); a repeat sends nothing", async () => {

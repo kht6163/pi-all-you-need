@@ -10,13 +10,13 @@
 .tc-bar{ width:3px; height:10px; border-radius:1px; background:var(--border-strong); }
 .tc-bar[data-on]{ background:var(--accent); }
 .think-menu{ position:absolute; left:0; bottom:calc(100% + var(--s-2)); min-width:220px; }
-.tm-head{ display:flex; flex-direction:column; align-items:flex-start; gap:2px; padding:4px 10px 6px; text-align:left; }
-.tm-title{ font-size:12px; font-weight:600; color:var(--fg-muted); }
-.tm-sub{ font-size:12px; color:var(--fg-muted); overflow-wrap:anywhere; }
-.tm-label{ flex:1; min-width:0; }
+.tcm-head{ display:flex; flex-direction:column; align-items:flex-start; gap:2px; padding:4px 10px 6px; text-align:left; } /* (tcm-*: tm-* is the team card's, css.d/teams.css; Stage 5.3a) */
+.tcm-title{ font-size:12px; font-weight:600; color:var(--fg-muted); }
+.tcm-sub{ font-size:12px; color:var(--fg-muted); overflow-wrap:anywhere; }
+.tcm-label{ flex:1; min-width:0; }
 .think-menu button[aria-checked=true]{ background:var(--accent-soft); }
-.think-menu button[aria-checked=true] .tm-label{ font-weight:600; }
-.tm-check{ color:var(--accent); visibility:hidden; }
-.think-menu button[aria-checked=true] .tm-check{ visibility:visible; }
+.think-menu button[aria-checked=true] .tcm-label{ font-weight:600; }
+.tcm-check{ color:var(--accent); visibility:hidden; }
+.think-menu button[aria-checked=true] .tcm-check{ visibility:visible; }
 @media (max-width: 899px){ .tc-text{ display:none; } .think-chip{ height:36px; } .think-menu{ left:auto; right:0; } } /* (on a phone the chip sits at the right: the menu opens leftwards) */
 @media (hover: none), (pointer: coarse){ .think-menu button{ min-height:44px; } }

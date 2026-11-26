@@ -28,7 +28,6 @@
 .smc-select-label{ flex:none; color:var(--fg-muted); font-size:13px; }
 .smc-select-icon{ flex:none; width:15px; height:15px; color:var(--fg-muted); }
 .smc-select-value{ flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:550; }
-.smc-select-hint{ flex:none; max-width:45%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--fg-muted); font-size:12px; }
 .smc-select-chev{ flex:none; width:16px; height:16px; color:var(--fg-muted); }
 /* (Stage 3.7r) the popup may be wider than its trigger (a project's name whole), within the screen's 16px gutters; in a
    row the name comes first: the folder's path gives way long before it (it shrinks 100 times as fast) */

@@ -8,11 +8,12 @@
 // mode and read-only sessions allowing it, scripts calling it (code mode on and only), the approval's words while it is
 // on, and what it adds to the prompt in the three code modes (at most TOOL_PROMPT_MAX). Run: bun test tests/progress.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { scannedProgress } from "../src/agent.ts";
 import { blockedInPlanMode, blockedReadOnly, PLAN_APPROVED, PLAN_APPROVED_TOOL } from "../src/plan.ts";
 import { applyProgressCall, checklistOf, nowStep, parseChecklist, progressCall, progressReply, progressState, PROGRESS_SCAN, STEP_CHARS, STEPS_KEPT, TOOL_STEPS } from "../src/progress.ts";
-import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
 import { client, runTools, waitReply, type Client } from "./helpers/http.ts";
 import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
 
@@ -320,6 +321,14 @@ describe("the progress tool's cost in the prompt (Stage 5.2e)", () => {
     const got = await Promise.all([run("off", ["--code-mode", "off"]), run("on", []), run("only", ["--code-mode", "only"])]);
     console.log(`progress tool prompt cost: ${got.map((g) => `${g.mode} +${g.more}`).join(", ")} (max ${TOOL_PROMPT_MAX})`);
     for (const g of got) expect([g.mode, g.more > 0, g.more <= TOOL_PROMPT_MAX]).toEqual([g.mode, true, true]);
+    // (Stage 5.3a) the switch's description in every language says about as much: a number no smaller than the largest
+    // cost, at most 15% over it (it said 800 for +569 / +585 / +463)
+    const most = Math.max(...got.map((g) => g.more));
+    for (const l of ["ko", "en", "ja", "zh-CN"]) {
+      const desc = /"ext\.progress\.desc": "([^"]*)"/.exec(readFileSync(join(ROOT, "public", "i18n", `${l}.js`), "utf8"))![1]!;
+      const n = Number(/(\d{3,})/.exec(desc)?.[1]);
+      expect([l, n >= most, n <= most * 1.15]).toEqual([l, true, true]);
+    }
     expect(got.map((g) => g.offered)).toEqual([true, true, false]); // (only: a script's tool, in the codemode section)
     const only = got[2]!.c;
     const id = String((await only.post("/api/sessions", { projectId: TEST_PROJECT })).j.id);

@@ -22,10 +22,6 @@
     if (!mod) return null;
     return e.shiftKey ? "other" : "send";
   }
-  /** Whether a keydown is the send-the-other-way chord (sendKey's "other"). */
-  function sendOtherKey(e, env) {
-    return sendKey(e, env) === "other";
-  }
   api.registerShortcut("keys.composer", "Mod Shift Enter", "keys.sendOther");
-  Object.assign(api, { otherMode, sendKey, sendOtherKey });
+  Object.assign(api, { otherMode, sendKey });
 })(typeof window !== "undefined" ? window : globalThis);

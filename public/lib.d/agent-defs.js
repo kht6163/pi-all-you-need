@@ -77,10 +77,5 @@
     }
     return [...a, ...b].slice(0, 20);
   }
-  /** "@<name> <work>" at the start of a message: the definition's name, else null (lib's twin of the server's check). */
-  function agentCallName(text) {
-    const m = /^@([a-z0-9][a-z0-9-]{0,39})(?=\s|$)/.exec(String(text || ""));
-    return m ? m[1] : null;
-  }
-  Object.assign(api, { agentDef, agentDefsView, agentDraft, agentDefBody, agentDraftProblem, agentChips, agentMatches, agentCallName });
+  Object.assign(api, { agentDef, agentDefsView, agentDraft, agentDefBody, agentDraftProblem, agentChips, agentMatches });
 })(typeof window !== "undefined" ? window : globalThis);

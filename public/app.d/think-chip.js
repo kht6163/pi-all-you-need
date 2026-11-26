@@ -37,8 +37,8 @@ function tcBars(levels, level) {
 function tcFill() {
   const s = tcState;
   if (!s) return;
-  const head = el("div", "tm-head");
-  head.append(el("span", "tm-title", t("tc.menu")), el("span", "tm-sub", s.model));
+  const head = el("div", "tcm-head"); // (tcm-*: the team card owns tm-*, Stage 5.3a)
+  head.append(el("span", "tcm-title", t("tc.menu")), el("span", "tcm-sub", s.model));
   $("think-menu").replaceChildren(head, ...s.levels.map((lv) => {
     const b = el("button");
     b.type = "button";
@@ -48,7 +48,7 @@ function tcFill() {
     const bars = el("span", "tc-bars");
     bars.setAttribute("aria-hidden", "true");
     bars.append(...tcBars(s.levels, lv));
-    b.append(el("span", "tm-label", thinkingLabel(lv)), bars, icon("check", "tm-check"));
+    b.append(el("span", "tcm-label", thinkingLabel(lv)), bars, icon("check", "tcm-check"));
     return b;
   }));
 }

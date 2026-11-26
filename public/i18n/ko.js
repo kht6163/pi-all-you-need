@@ -1912,7 +1912,6 @@
     "queue.count": "{count, plural, other {대기 중 #개}}",
     "esc.hint": "Esc를 한 번 더 누르면 정지",
     "esc.hintQueue": "{count, plural, other {Esc를 한 번 더 누르면 정지 (대기 중인 메시지 #개는 보류돼요)}}",
-    "setup.bar": "프로바이더가 설정되지 않아 메시지를 보낼 수 없어요.",
     "setup.link": "설정하기", // SHORT
 
     // ---- pip
@@ -2221,7 +2220,7 @@
     "progress.card": "진행 {done}/{total}",
     "progress.cardCleared": "진행 목록을 지웠어요: 답의 체크리스트가 다시 보여요",
     "ext.progress.title": "진행 도구",
-    "ext.progress.desc": "에이전트가 자기 단계 목록을 직접 관리해요(단계 정하기, 끝남·막힘 표시). 머리의 진행 칩, 세션 행, 실행 중 화면이 답의 체크리스트 대신 그 목록을 보여 줘요. plan 모드, 서브에이전트·팀원, code mode 스크립트에서도 쓸 수 있어요. 모든 세션의 프롬프트가 약 800자 늘어나요. 끄면: 진행은 에이전트 메시지의 체크리스트에서만 와요.",
+    "ext.progress.desc": "에이전트가 자기 단계 목록을 직접 관리해요(단계 정하기, 끝남·막힘 표시). 머리의 진행 칩, 세션 행, 실행 중 화면이 답의 체크리스트 대신 그 목록을 보여 줘요. plan 모드, 서브에이전트·팀원, code mode 스크립트에서도 쓸 수 있어요. 모든 세션의 프롬프트가 약 600자 늘어나요. 끄면: 진행은 에이전트 메시지의 체크리스트에서만 와요.",
 
     // ---- project-errors
     // projects: request errors (server codes) and why a stored project cannot be used (deny.<reason>)
@@ -3518,7 +3517,7 @@
     "team.resumed": "팀이 다시 메시지를 보낼 수 있어요",
     "team.resumeFailed": "팀을 다시 시작하지 못했어요",
     "ext.teams.title": "에이전트 팀",
-    "ext.teams.desc": "에이전트가 team 도구로 팀원을 시작할 수 있어요. 팀원은 같은 프로젝트의 별도 세션이라 목록에 보이고 직접 대화할 수 있어요. 리더와 팀원은 서로 메시지를 보내요. 아무것도 저절로 돌아오지 않고, 사람 없이 메시지 20개를 보내면 팀이 멈춰요. 끄면 도구가 빠져요 (팀의 세션은 남아요).",
+    "ext.teams.desc": "에이전트가 team 도구로 팀원을 시작할 수 있어요. 팀원은 같은 프로젝트의 별도 세션이라 목록에 보이고 직접 대화할 수 있어요. 리더와 팀원은 서로 메시지를 보내요. 리더의 메시지를 받은 팀원의 실행이 끝나면 그 답이 저절로 리더에게 돌아와요. 사람 없이 메시지 20개를 보내면 팀이 멈춰요. 끄면 도구가 빠져요 (팀의 세션은 남아요).",
 
     // ---- think-chip
     // the composer's thinking chip and its menu (Stage 3.6i)

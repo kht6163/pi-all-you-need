@@ -91,6 +91,8 @@ export default [
         await page.until(`!document.getElementById("think-menu").hidden && document.activeElement && document.activeElement.dataset.level === "medium"`, "the menu, medium focused");
         expect(await page.eval<string[]>(`[...document.querySelectorAll("#think-menu button")].map((b) => b.dataset.level + ":" + b.getAttribute("aria-checked"))`)).toEqual(["off:false", "low:false", "medium:true", "high:false"]);
         expect(await page.eval<string>(`document.getElementById("think-chip").getAttribute("aria-expanded")`)).toBe("true");
+        // (Stage 5.3a) its head: the title over the model, under class names of its own (not the team card's .tm-head)
+        expect(await page.eval<string[]>(`(() => { const h = document.querySelector("#think-menu .tcm-head"); return [getComputedStyle(h).flexDirection, h.firstChild.className, h.lastChild.className]; })()`)).toEqual(["column", "tcm-title", "tcm-sub"]);
         await page.key("ArrowDown", "ArrowDown", 40);
         expect(await page.eval<string>(`document.activeElement.dataset.level`)).toBe("high");
         await page.key("Escape", "Escape", 27);

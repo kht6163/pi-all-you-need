@@ -57,7 +57,6 @@ describe("lib.d/design.js", () => {
     for (const bad of ["/x/a/b.html", "/x/../../..html", "/x/A/A.html", "x.html", 3, "/x/a/a.htm"]) expect([bad, UI.designArchifyName(bad)]).toEqual([bad, ""]);
     expect(UI.designPageUrl("12", "h-landing", 3)).toBe("/api/sessions/12/design/h-landing/v/3/page");
     expect(UI.designListUrl("12")).toBe("/api/sessions/12/design");
-    expect([UI.designNameOf("h-x.y"), UI.designNameOf("z-x"), UI.designNameOf(null)]).toEqual(["x.y", "", ""]);
     expect(["landing", "a.b-c_1", "", "Big", "-x"].map((n) => UI.DESIGN_NAME_RE.test(n))).toEqual([true, true, false, false, false]);
   });
 

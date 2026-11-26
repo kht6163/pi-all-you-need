@@ -1890,7 +1890,6 @@
     "queue.count": "{count, plural, one {# queued} other {# queued}}",
     "esc.hint": "Press Esc again to stop",
     "esc.hintQueue": "{count, plural, one {Press Esc again to stop (the queued message is held for you to send)} other {Press Esc again to stop (the # queued messages are held for you to send)}}",
-    "setup.bar": "No provider is set up, so messages cannot be sent.",
     "setup.link": "Set up", // SHORT
 
     // ---- pip
@@ -2199,7 +2198,7 @@
     "progress.card": "Progress {done}/{total}",
     "progress.cardCleared": "Progress list removed: the answers' checklists show again",
     "ext.progress.title": "Progress tool",
-    "ext.progress.desc": "The agent can keep a list of its steps itself (set the steps, mark them done or blocked); the header's progress chip, the session's row and Running now show that list instead of the checklist in its answers. Allowed in plan mode, for subagents and team members, and in code mode scripts. Adds about 800 characters to every session's prompt. Off: progress comes from the checklists in the agent's messages only.",
+    "ext.progress.desc": "The agent can keep a list of its steps itself (set the steps, mark them done or blocked); the header's progress chip, the session's row and Running now show that list instead of the checklist in its answers. Allowed in plan mode, for subagents and team members, and in code mode scripts. Adds about 600 characters to every session's prompt. Off: progress comes from the checklists in the agent's messages only.",
 
     // ---- project-errors
     // projects: request errors (server codes) and why a stored project cannot be used (deny.<reason>)
@@ -3497,7 +3496,7 @@
     "team.resumed": "The team can send messages again",
     "team.resumeFailed": "Could not resume the team",
     "ext.teams.title": "Agent teams",
-    "ext.teams.desc": "The agent can start team members with the team tool: sessions of their own in the same project that you see in the list and can talk to; the lead and the members message each other. Nothing comes back by itself, and 20 messages without you pause the team. Off: the tool is taken away (the team's sessions stay).",
+    "ext.teams.desc": "The agent can start team members with the team tool: sessions of their own in the same project that you see in the list and can talk to; the lead and the members message each other. When a member's run that took the lead's message ends, its answer comes back to the lead by itself; 20 messages without you pause the team. Off: the tool is taken away (the team's sessions stay).",
 
     // ---- think-chip
     // the composer's thinking chip and its menu (Stage 3.6i)

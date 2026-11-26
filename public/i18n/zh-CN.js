@@ -1890,7 +1890,6 @@
     "queue.count": "{count, plural, other {# 条排队中}}",
     "esc.hint": "再按一次 Esc 停止",
     "esc.hintQueue": "{count, plural, other {再按一次 Esc 停止（排队中的 # 条消息会被保留）}}",
-    "setup.bar": "尚未设置提供商，无法发送消息。",
     "setup.link": "去设置", // SHORT
 
     // ---- pip
@@ -2198,7 +2197,7 @@
     "progress.card": "进度 {done}/{total}",
     "progress.cardCleared": "已移除进度列表：回答中的清单将重新显示",
     "ext.progress.title": "进度工具",
-    "ext.progress.desc": "代理可以自己维护步骤列表（设定步骤，标记完成或受阻）；标题栏的进度标签、会话行和“正在运行”会显示该列表，而不是回答中的清单。可在计划模式、子代理和团队成员以及 code mode 脚本中使用。每个会话的提示词约增加 800 个字符。关闭：进度只来自代理消息中的清单。",
+    "ext.progress.desc": "代理可以自己维护步骤列表（设定步骤，标记完成或受阻）；标题栏的进度标签、会话行和“正在运行”会显示该列表，而不是回答中的清单。可在计划模式、子代理和团队成员以及 code mode 脚本中使用。每个会话的提示词约增加 600 个字符。关闭：进度只来自代理消息中的清单。",
 
     // ---- project-errors
     // projects: request errors (server codes) and why a stored project cannot be used (deny.<reason>)
@@ -3495,7 +3494,7 @@
     "team.resumed": "团队可以再次发送消息",
     "team.resumeFailed": "无法恢复团队",
     "ext.teams.title": "代理团队",
-    "ext.teams.desc": "代理可以用 team 工具启动团队成员：同一项目中的独立会话，会显示在列表中，你也可以直接与其对话；负责人和成员相互发送消息。不会自动返回任何内容，无人参与发送 20 条消息后团队会暂停。关闭后工具会被移除（团队的会话保留）。",
+    "ext.teams.desc": "代理可以用 team 工具启动团队成员：同一项目中的独立会话，会显示在列表中，你也可以直接与其对话；负责人和成员相互发送消息。接收了负责人消息的成员运行结束后，其回答会自动返回给负责人；无人参与发送 20 条消息后团队会暂停。关闭后工具会被移除（团队的会话保留）。",
 
     // ---- think-chip
     // the composer's thinking chip and its menu (Stage 3.6i)

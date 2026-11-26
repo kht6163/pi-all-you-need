@@ -558,8 +558,6 @@
     if (ed && typeof ed === "object") planCache.set(ed, { state: st, sig, plan });
     return plan;
   }
-  /** The last change of each key (Map key -> value): the plan's values. */
-  const designEditEffective = (ed) => designEditPlan(ed).values;
   /** A key's value now: its last change, else the file's; a mode without its own value: the default's (as the CSS does). */
   function designEditValueOf(ed, key) {
     const p = designEditPlan(ed);
@@ -823,7 +821,7 @@
     designResyncEmpty,
     DESIGN_SYSTEM_ROW, DESIGN_SYSTEM_SECTIONS, DESIGN_SYSTEM_PAINT, designSystemGroups, designSystemModes, designSystemMode, designResolve, designTokenValue,
     designCssValueOk, designBarWidth, designSystemSheet, designContrastBadge, designIssueText, designSystemOption,
-    DESIGN_EDIT_WEIGHTS, designEditKey, designEditSplit, designEditText, designEditValue, designEditCss, designEditEffective, designEditValueOf, designEditPut,
+    DESIGN_EDIT_WEIGHTS, designEditKey, designEditSplit, designEditText, designEditValue, designEditCss, designEditValueOf, designEditPut,
     designEditUndo, designEditRevert, designEditList, designParseColor, designContrast, designColorHex, designEditPreview, designEditRebase,
     DESIGN_EDIT_TYPES, designEditPlan, designEditTidy, designEditAdd, designEditOp, designEditOps, designEditCount, designEditName, designEditNameTaken, designEditUsers,
     DESIGN_EDIT_PARTS, DESIGN_EDIT_EXAMPLES, DESIGN_EDIT_STROKES, designEditParts, designEditJoin,

@@ -4,25 +4,10 @@
 // team is paused (state.team.relay.paused: 20 messages without a person), a bar above the composer says so with
 // Continue (POST /api/sessions/:id/team {action: "resume"}; writing a message resumes it too). The start cards, the
 // header pill, the list and a member's line under the header are public/app.d/subagents.js's (linked sessions).
-// Stage 3.4w (D113): the team's icon (users, added to the page's sprite here), the sidebar's marks on a member's row and
-// a lead's (hook sessionRow), and what a lead's delete confirmation says goes with it (hook deleteConfirm, GET /team).
+// Stage 3.4w (D113): the team's icon (users, in index.html's sprite since 3.8k: this fragment's copy of it went in
+// 5.3a), the sidebar's marks on a member's row and a lead's (hook sessionRow), and what a lead's delete confirmation says
+// goes with it (hook deleteConfirm, GET /team).
 const { teamPaused } = window.PiaynLib;
-
-// the icon (Lucide's users, ISC), into the page's sprite once (as app.d/pr-watch.js adds its own)
-(() => {
-  const sprite = document.querySelector("svg.sprite");
-  if (!sprite || document.getElementById("i-users")) return;
-  const NS = "http://www.w3.org/2000/svg";
-  const sym = document.createElementNS(NS, "symbol");
-  sym.id = "i-users";
-  sym.setAttribute("viewBox", "0 0 24 24");
-  for (const [tag, attrs] of [["path", { d: "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" }], ["circle", { cx: "9", cy: "7", r: "4" }], ["path", { d: "M22 21v-2a4 4 0 0 0-3-3.87" }], ["path", { d: "M16 3.13a4 4 0 0 1 0 7.75" }]]) {
-    const n = document.createElementNS(NS, tag);
-    for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
-    sym.appendChild(n);
-  }
-  sprite.appendChild(sym);
-})();
 
 /** A team message's card: from (a link to the sender's session) -> to, the message, its time. */
 function fillTeamMessage(n, item) {

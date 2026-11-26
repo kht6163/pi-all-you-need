@@ -46,19 +46,6 @@
       return { passages, rest: lines.slice(j).join("\n") };
     }
   }
-  /** A message that starts with quote lines, split into the first passage and the rest ({ passage, rest }); null when
-   * it starts with none. (4.1h's one-passage form: a second quote block is part of the rest.) */
-  function splitQuote(text) {
-    const s = String(text || "");
-    if (!s.startsWith(">")) return null;
-    const lines = s.split("\n");
-    let i = 0;
-    while (i < lines.length && lines[i].startsWith(">")) i++;
-    const passage = lines.slice(0, i).map((line) => line.replace(/^> ?/, "")).join("\n");
-    let j = i;
-    while (j < lines.length && lines[j] === "") j++;
-    return { passage, rest: lines.slice(j).join("\n") };
-  }
   /** A text that would run as a command or expand as a template / skill if it started the message ("/name …", "!…"):
    * a quote in front would stop that, so it is not sent with one. "/usr/bin/x" is a message. */
   const quoteBlocks = (text) => /^\s*(?:!|\/[A-Za-z0-9:._-]+(?:\s|$))/.test(String(text || ""));
@@ -102,5 +89,5 @@
     const n = cleanQuotes(now), s = cleanQuotes(sent);
     return s.length <= n.length && s.every((p, i) => n[i] === p) ? n.slice(s.length) : n;
   }
-  Object.assign(api, { QUOTE_MAX, QUOTES_MAX, quoteCut, quoteLines, withQuote, withQuotes, splitQuote, splitQuotes, quoteBlocks, quotesKey, cleanQuotes, readQuotes, writeQuotes, addQuote, quotesAfterSend });
+  Object.assign(api, { QUOTE_MAX, QUOTES_MAX, quoteCut, quoteLines, withQuote, withQuotes, splitQuotes, quoteBlocks, quotesKey, cleanQuotes, readQuotes, writeQuotes, addQuote, quotesAfterSend });
 })(typeof window !== "undefined" ? window : globalThis);
