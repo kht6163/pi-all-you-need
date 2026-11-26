@@ -13,13 +13,18 @@
 // stream gets what it got before (no rev, no delta), a ?delta=1 stream's every push merged is the plain stream's state
 // with its rev (a streaming answer, a tool run, a queued message, a compaction; one more stream attached during the
 // answer), and a git branch switch.
+// Stage 5.7t5 (D311), a growing item (`?delta=2`): streamGrows, itemGrowth's table, GROW_KEYS = lib's list, pushes as
+// growths merged byte for byte (a streaming answer, thinking, a running call's output; masking that changes what was
+// sent, a 1 MiB cut, an output past its card's cut: the item whole), a seeded fuzz with secret-like pieces; over HTTP
+// plain, ?delta=1 and ?delta=2 streams side by side (a long answer, STUB_SECRET): merged the same states, no growth for
+// delta=1, the secret never sent.
 // Run: bun test tests/state-cursor.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import * as A from "../src/agent.ts";
 import { registerSecret } from "../src/mask.ts";
-import { cursorBind, cursorMemo, cursorState, HAVE_COUNT_MAX, HAVE_MAX, itemsDelta, parseHave, pushMessage, revState, revToken, sameJson, settledCount, stateCursor, stateDelta, streamDeltas, withRev, type PushBase } from "../src/state-cursor.ts";
+import { cursorBind, cursorMemo, cursorState, GROW_KEYS, HAVE_COUNT_MAX, HAVE_MAX, itemGrowth, itemsDelta, parseHave, pushMessage, revState, revToken, sameJson, settledCount, stateCursor, stateDelta, streamDeltas, streamGrows, withRev, type PushBase } from "../src/state-cursor.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { hostGitFor } from "./helpers/git.ts";
 import { client, pollState, sseEvents, type Client } from "./helpers/http.ts";
@@ -190,16 +195,17 @@ describe("the cursor (src/state-cursor.ts)", () => {
 // ---- every push (Stage 4.6a) ----
 const B16 = "b".repeat(16), O32 = "o".repeat(32), T0 = 1_760_000_100_000;
 /** A streaming answer of `n` words, `tools` running, `queued` waiting (pi.live, pi.inbox), as the view's docs hold them. */
-const docs = (o: { words?: number; tools?: any[]; queued?: string[] } = {}) => ({
-  ...(o.words !== undefined || o.tools ? { "pi.live": { run: { taskId: 9 }, ...(o.words !== undefined ? { generation: { message: { role: "assistant", content: [{ type: "text", text: Array.from({ length: o.words }, (_, i) => `w${i}`).join(" ") }], timestamp: T0 } } } : {}), ...(o.tools ? { tools: o.tools } : {}) } } : {}),
+const docs = (o: { words?: number; text?: string; thinking?: string; tools?: any[]; queued?: string[] } = {}) => ({
+  ...(o.words !== undefined || o.text !== undefined || o.tools ? { "pi.live": { run: { taskId: 9 }, ...(o.words !== undefined || o.text !== undefined ? { generation: { message: { role: "assistant", content: [...(o.thinking !== undefined ? [{ type: "thinking", thinking: o.thinking }] : []), { type: "text", text: o.text ?? Array.from({ length: o.words! }, (_, i) => `w${i}`).join(" ") }], timestamp: T0 } } } : {}), ...(o.tools ? { tools: o.tools } : {}) } } : {}),
   ...(o.queued ? { "pi.inbox": { items: o.queued.map((content, i) => ({ id: 70 + i, mode: "followUp", content })) } } : {}),
 });
 /**
  * The hub's pushes to one ?delta=1 stream (src/server.ts push: the state made as always, sent only when it changed, cut
  * against the stream's base) and the tab's merges (lib deviceCachePush, from the stream's first state on): every merged
  * state must be the state with its rev, byte for byte. step: the push's `delta` (undefined: the whole state went).
+ * `grow` (Stage 5.7t5): a ?delta=2 stream's (a growing item as what it grew by).
  */
-function pushes() {
+function pushes(grow = false) {
   let latest = "", n = 0, base: PushBase | undefined, tab: any = null;
   const log: { delta?: any; items: number; bytes: number; full: number }[] = [];
   const step = (value: any, extra: object = {}, now = T0) => {
@@ -209,9 +215,10 @@ function pushes() {
     if (json === latest) return "same";
     latest = json;
     const rev = `t.${++n}`;
-    const msg = pushMessage(out, json, rev, base);
+    const msg = pushMessage(out, json, rev, base, grow);
     base = { rev, items: out.items };
     const got = JSON.parse(msg);
+    if (!grow) expect(got.delta?.grow).toBeUndefined(); // (a delta=1 stream never gets one)
     tab = UI.deviceCachePush(tab, got);
     expect(JSON.stringify(tab)).toBe(withRev(json, rev));
     log.push({ delta: got.delta, items: got.items.length, bytes: msg.length, full: json.length });
@@ -222,7 +229,7 @@ function pushes() {
 const interrupted = (id: number, cid: string) => ({ id, kind: "pi.tool-result", data: { diagnostics: [{ code: "interrupted" }] }, model: [{ role: "toolResult", toolCallId: cid, content: [{ type: "text", text: "Tool execution was interrupted" }], isError: true }] });
 
 describe("every push (src/state-cursor.ts, Stage 4.6a)", () => {
-  test("streamDeltas: only delta=1; withRev / revState: the state's JSON with rev last (before a have delta's delta); revToken", () => {
+  test("streamDeltas: only delta=1 (or 2: below); withRev / revState: the state's JSON with rev last (before a have delta's delta); revToken", () => {
     expect([null, undefined, "", "0", "true", "1 ", "01", "yes"].map(streamDeltas)).toEqual(Array(8).fill(false));
     expect(streamDeltas("1")).toBe(true);
     for (const st of [{}, { a: 1 }, { items: [{ x: "}" }], cursor: "c" }]) expect(withRev(JSON.stringify(st), "ab.3")).toBe(JSON.stringify({ ...st, rev: "ab.3" }));
@@ -402,10 +409,115 @@ describe("every push (src/state-cursor.ts, Stage 4.6a)", () => {
   });
 });
 
+// ---- a growing item (Stage 5.7t5, D311): `?delta=2` ----
+describe("a growing item (src/state-cursor.ts, Stage 5.7t5, D311)", () => {
+  test("streamGrows: only delta=2 (which streamDeltas takes too); GROW_KEYS is lib's list", () => {
+    expect([null, undefined, "", "1", "02", "2 ", "true", "22"].map(streamGrows)).toEqual(Array(8).fill(false));
+    expect([streamGrows("2"), streamDeltas("2"), streamDeltas("1")]).toEqual([true, true, true]);
+    expect([...GROW_KEYS]).toEqual(["text", "output"]);
+    expect(UI.DEVICE_CACHE_GROW_KEYS).toEqual([...GROW_KEYS]);
+  });
+
+  test("itemGrowth: one text or output longer at its end, every other field the same JSON in the same key order; else none", () => {
+    const a = { type: "assistant", text: "ab", live: true, at: 1 };
+    expect(itemGrowth(a, { ...a, text: "abcd" })).toEqual({ key: "text", at: 2, text: "cd" });
+    const t = { type: "tool", id: "c", status: "running", output: "x", entryId: 2 };
+    expect(itemGrowth(t, { ...t, output: "x\ny" })).toEqual({ key: "output", at: 1, text: "\ny" });
+    expect(itemGrowth({ type: "thinking", text: "\ud83d", live: true }, { type: "thinking", text: "\ud83d\ude00", live: true })).toEqual({ key: "text", at: 1, text: "\ude00" }); // (a pair across two pushes)
+    const none: [string, any, any][] = [
+      ["nothing grew", a, { ...a }], ["another field too", a, { ...a, text: "abcd", at: 2 }], ["shorter", a, { ...a, text: "a" }],
+      ["its start changed (masking)", a, { ...a, text: "xbcd" }], ["key order", a, { text: "abcd", type: "assistant", live: true, at: 1 }],
+      ["not a growing field", { ...a, name: "n" }, { ...a, name: "nn" }], ["a key more", a, { ...a, text: "abcd", extra: 1 }], ["a key less", a, { type: "assistant", text: "abcd", live: true }],
+      ["output and status", t, { ...t, output: "x\ny", status: "done" }], ["not strings", { type: "x", text: 1 }, { type: "x", text: 12 }],
+      ["two fields", { text: "a", output: "b" }, { text: "ab", output: "bc" }], ["arrays", ["a"], ["ab"]], ["no prev", null, a], ["no next", a, null],
+    ];
+    for (const [why, p, n] of none) expect([why, itemGrowth(p, n)]).toEqual([why, undefined]);
+  });
+
+  test("delta=2 pushes: a streaming answer, thinking and a running call's output go as their growth; masking that changes what was sent (Bearer then its token, a key, a newly known secret), a cut at 1 MiB, an output past its card's cut: the item whole; merged byte for byte", () => {
+    const { step, log } = pushes(true);
+    const entries = [...turns(1, 3), user(13, "stream an answer"), call(14, "c14", "make")];
+    const v = (o: Parameters<typeof docs>[0]) => ({ entries, docs: docs(o) });
+    const grew = () => log.at(-1)!.delta?.grow;
+    const run = (output: string) => [{ callId: "c14", status: "running", output }];
+    expect(step(v({ text: "Hello", tools: run("building") }))).toBeUndefined(); // (the first: whole)
+    const n0 = log[0]!.items;
+    step(v({ text: "Hello wor", tools: run("building") }));
+    expect([grew(), log.at(-1)!.delta.to, log.at(-1)!.items]).toEqual([{ key: "text", at: 5, text: " wor" }, n0 - 1, 0]);
+    step(v({ text: "Hello world.", tools: run("building\nlinking") }), {}, T0 + 1); // (two items grew: the first goes as its growth)
+    expect(grew()).toEqual({ key: "output", at: 8, text: "\nlinking" });
+    expect(log.at(-1)!.items).toBe(1);
+    step(v({ text: "Hello world.", tools: run("building\nlinking\ndone") }), {}, T0 + 2);
+    expect(grew()).toEqual({ key: "output", at: 16, text: "\ndone" });
+    // thinking: a new item (the item delta), then its growth, then the answer's after it
+    step(v({ thinking: "Let", text: "Hello world.", tools: run("building\nlinking\ndone") }), {}, T0 + 3);
+    expect(grew()).toBeUndefined();
+    step(v({ thinking: "Let me see", text: "Hello world.", tools: run("building\nlinking\ndone") }), {}, T0 + 4);
+    expect(grew()).toEqual({ key: "text", at: 3, text: " me see" });
+    const t = (text: string, now: number) => step(v({ thinking: "Let me see", text, tools: run("building\nlinking\ndone") }), {}, now);
+    // "Bearer" at the end of a line, then its credential: masking makes the sent "\n" a space: the item goes whole
+    t("Hello world. Authorization: Bearer\n", T0 + 5);
+    expect(grew()).toEqual({ key: "text", at: 12, text: " Authorization: Bearer\n" });
+    t("Hello world. Authorization: Bearer\nabcdefabcdefabcdef0123456789", T0 + 6);
+    expect([grew(), log.at(-1)!.items]).toEqual([undefined, 1]);
+    expect(JSON.stringify(log)).not.toContain("abcdefabcdef");
+    // a key growing into its pattern: what was sent of it becomes [REDACTED]
+    const head = "Hello world. Authorization: Bearer\nabcdefabcdefabcdef0123456789 and sk-";
+    t(head, T0 + 7);
+    const keyed = `${head}proj-Ab3dEf6hIj9kLm2nOp5qRs8tUv1wXy4z`;
+    t(keyed, T0 + 8);
+    expect(grew()).toBeUndefined();
+    // a secret the server learned since (registered meanwhile): the item goes whole, masked
+    const known = "grow-test-secret-90c2e7a1b4f6d835";
+    t(`${keyed}. And ${known}`, T0 + 9);
+    expect(grew()).toEqual({ key: "text", at: expect.any(Number), text: `. And ${known}` });
+    registerSecret(known, "state-cursor grow test");
+    t(`${keyed}. And ${known} more`, T0 + 10);
+    expect(grew()).toBeUndefined();
+    expect(JSON.stringify(log.at(-1))).not.toContain(known);
+    // past DISPLAY_MAX_CHARS (1 MiB): the cut's note counts what is left out, so the sent text changes; the item whole
+    const big = "word ".repeat(210_000);
+    t(big, T0 + 11);
+    t(`${big}more words`, T0 + 12);
+    expect(grew()).toBeUndefined();
+    // a running call's output past its card's cut (its end kept): the item whole
+    const longOut = "output line\n".repeat(700);
+    step(v({ thinking: "Let me see", text: "ok", tools: run(longOut) }), {}, T0 + 13);
+    step(v({ thinking: "Let me see", text: "ok", tools: run(`${longOut}one more line\n`) }), {}, T0 + 14);
+    expect(grew()).toBeUndefined();
+    expect(log.filter((l) => l.delta?.grow).length).toBeGreaterThanOrEqual(6);
+  });
+
+  test("a seeded fuzz: texts growing by random pieces (secret-like ones among them), merged byte for byte at every push; delta=1 never gets a growth", () => {
+    let seed = 11; // (mulberry32)
+    const rnd = (n: number) => { seed = (seed + 0x6d2b79f5) | 0; let x = Math.imul(seed ^ (seed >>> 15), 1 | seed); x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x; return ((x ^ (x >>> 14)) >>> 0) % n; };
+    const PIECES = ["word ", "\n", "Bearer", " ", "Authorization: ", "sk-", "ghp_", "AKIA", "abcdefABCDEF0123456789", "token=", "?key=", "😀", "\ud83d", "\ude00", "[REDACTED]", "x".repeat(40), "="];
+    let grows = 0, wholes = 0;
+    for (let run = 0; run < 40; run++) {
+      for (const grow of [true, false]) {
+        seed = 1000 + run; // (both streams see the same states)
+        const { step, log } = pushes(grow);
+        const entries = [...turns(1, 2), user(9, `run ${run}`), call(10, "c10", "job")];
+        let text = "", thinking = "", output = "";
+        for (let k = 0; k < 30; k++) {
+          const which = rnd(3), piece = Array.from({ length: 1 + rnd(3) }, () => PIECES[rnd(PIECES.length)]).join("");
+          if (which === 0) text += piece; else if (which === 1) thinking += piece; else output += piece;
+          step({ entries, docs: docs({ text, ...(thinking ? { thinking } : {}), tools: [{ callId: "c10", status: "running", output }] }) }, {}, T0 + k);
+        }
+        if (grow) { grows += log.filter((l) => l.delta?.grow).length; wholes += log.filter((l) => l.delta && !l.delta.grow).length; }
+      }
+    }
+    expect(grows).toBeGreaterThan(200);
+    expect(wholes).toBeGreaterThan(20); // (masking changed what was sent: the item delta)
+  });
+});
+
 // ---- over HTTP (a stub server on a random port, temp home) ----
 const testHome = join(tmp, "fake-home");
 mkdirSync(testHome, { recursive: true });
-const SERVER_ENV = { HOME: testHome };
+/** (Stage 5.7t5) STUB_SECRET streams this in pieces: masked whole once it is all there */
+const SECRET = "grow-http-secret-5d1c7e9a3b28f604";
+const SERVER_ENV = { HOME: testHome, PIAYN_STUB_SECRET: SECRET };
 const hasGit = !!Bun.which("git");
 const hostGit = hostGitFor(testHome);
 
@@ -605,5 +717,32 @@ describe("GET /api/sessions/<id>/events?have=", () => {
     const bytes = (a: string[]) => a.slice(1).reduce((n, m) => n + m.length, 0);
     console.log(`every push (HTTP, ${JSON.parse(plain.msgs.at(-1)!).items.length} items): ${plain.msgs.length - 1} pushes, plain ${bytes(plain.msgs)} B, ?delta=1 ${bytes(deltas.msgs)} B`);
     expect(bytes(deltas.msgs) * 5).toBeLessThan(bytes(plain.msgs));
+  }, 90_000);
+
+  test("?delta=2 (Stage 5.7t5, D311): a streaming answer goes as its growth; merged, every push is the plain stream's state; a ?delta=1 stream beside it never gets a growth; a secret streamed in is masked whole", async () => {
+    const g = String((await c.post("/api/sessions", { projectId: pid })).j.id);
+    for (let i = 0; i < 6; i++) await send(g, `STUB_BIG:message ${i}: ${"some words of a message in a session with some length. ".repeat(40)}`);
+    const [plain, d1, d2] = await Promise.all([openStream(s, g), openStream(s, g, "?delta=1"), openStream(s, g, "?delta=2")]);
+    await until("three first states", () => plain.msgs.length && d1.msgs.length && d2.msgs.length);
+    expect("rev" in JSON.parse(d2.msgs[0]!)).toBe(true);
+    expect((await c.post(`/api/sessions/${g}/messages`, { text: "STUB_LONG:1500" })).status).toBe(202);
+    await idle(g);
+    expect((await c.post(`/api/sessions/${g}/messages`, { text: "STUB_SECRET" })).status).toBe(202);
+    await idle(g);
+    await until("the last push everywhere", () => d1.msgs.length === plain.msgs.length && d2.msgs.length === plain.msgs.length && JSON.parse(plain.msgs.at(-1)!).items.some((i: any) => typeof i.text === "string" && i.text.includes("end pad") && !i.live));
+    await Bun.sleep(200);
+    await Promise.all([plain.close(), d1.close(), d2.close()]);
+    expect(mergedAll(d2.msgs)).toEqual(plain.msgs);
+    expect(mergedAll(d1.msgs)).toEqual(plain.msgs);
+    const grown = (a: string[]) => a.filter((m) => JSON.parse(m).delta?.grow).length;
+    expect(grown(d1.msgs)).toBe(0);
+    expect(grown(d2.msgs)).toBeGreaterThan(10);
+    expect(plain.msgs.join("")).not.toContain(SECRET);
+    expect(d2.msgs.join("")).not.toContain(SECRET);
+    const bytes = (a: string[]) => a.slice(1).reduce((n, m) => n + m.length, 0);
+    console.log(`a growing item (HTTP, a 1500-word answer and STUB_SECRET, ${plain.msgs.length - 1} pushes, ${grown(d2.msgs)} growths): plain ${bytes(plain.msgs)} B, ?delta=1 ${bytes(d1.msgs)} B, ?delta=2 ${bytes(d2.msgs)} B`);
+    // (a 1500-word answer: delta=1 sends it whole at every push, about 4.9 times delta=2's bytes here, which are mostly
+    // the state's other fields; the gap grows with the answer's length: a 38 KB one about 24 times)
+    expect(bytes(d2.msgs) * 4).toBeLessThan(bytes(d1.msgs));
   }, 90_000);
 });

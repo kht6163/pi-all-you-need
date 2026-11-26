@@ -17,7 +17,8 @@
  * reveals nothing the tab does not have: it is a hash of display-masked items the same state carries.
  *
  * Stage 4.6a (D212): every later state as only what changed, for a stream that asks for it (`?delta=1`, streamDeltas;
- * see "every push" below).
+ * see "every push" below). Stage 5.7t5 (D311): with `?delta=2` also a streaming item's text as only what it grew by
+ * ("a growing item" below).
  */
 import { createHash, randomBytes } from "node:crypto";
 
@@ -135,9 +136,13 @@ export function cursorState(out: Record<string, any>, bind: string, have?: State
 // got, is the whole state. Clients of one hub share their base after each push, so one cut serves them all. `rev` and
 // `delta` are this protocol's keys: no state field (summarize, a state contributor) may be named so.
 
-/** Whether a stream asked for every later state as only what changed (`?delta=1`). */
+/** Whether a stream asked for every later state as only what changed (`?delta=1`, or `?delta=2`: Stage 5.7t5). */
 export function streamDeltas(text: string | null | undefined): boolean {
-  return text === "1";
+  return text === "1" || text === "2";
+}
+/** Whether a stream also asked for a growing item as only what it grew by (`?delta=2`, Stage 5.7t5, D311). */
+export function streamGrows(text: string | null | undefined): boolean {
+  return text === "2";
 }
 /** A hub's token for its states' `rev` (a base from another hub, or from before a restart, never matches). */
 export function revToken(): string {
@@ -194,13 +199,45 @@ export function revState(state: Record<string, any>, rev: string): Record<string
   const { delta, ...rest } = state;
   return delta === undefined ? { ...rest, rev } : { ...rest, rev, delta };
 }
+// ---- a growing item (Stage 5.7t5, D311; D212's "a live answer goes whole every push") ------------------------------
+// A stream that asks with `?delta=2` (delta=1 and this) gets the item right after the kept ones, when it only grew at
+// the end of one string field (a live answer's or thinking's `text`, a running call's `output`), as what it grew by:
+// `delta: {base, from, to, grow: {key, at, text}}`: the tab's next item is base's items[to] with `text` added to its
+// `key` (`at`: that string's length in base, a check), and the message's items are the ones after it. The check is made
+// on the strings as sent (summarize's display masking done): masking may change what was sent already ("Bearer\n" then
+// a token becomes "Bearer [REDACTED]", a newly known secret, a 1 MiB cut's note), and then the item is not a growth
+// and goes whole (the item delta above). With every other field the same JSON in the same key order, the tab's merged
+// item is the state's own byte for byte. An older tab asks delta=1 and never gets `grow`.
+/** The fields a growing item may grow in (public/lib.d/device-cache.js DEVICE_CACHE_GROW_KEYS: the same list). */
+export const GROW_KEYS: readonly string[] = ["text", "output"];
+/** What a growing item `next` adds to `prev`: one GROW_KEYS string longer at its end, every other field the same JSON, the keys in the same order; else undefined. */
+export function itemGrowth(prev: any, next: any): { key: string; at: number; text: string } | undefined {
+  if (!prev || !next || typeof prev !== "object" || typeof next !== "object" || Array.isArray(prev) || Array.isArray(next) || !plain(prev) || !plain(next)) return undefined;
+  const kp = Object.keys(prev), kn = Object.keys(next);
+  if (kp.length !== kn.length) return undefined;
+  let key: string | undefined;
+  for (let i = 0; i < kn.length; i++) {
+    const k = kn[i]!;
+    if (kp[i] !== k) return undefined;
+    if (sameJson(prev[k], next[k])) continue;
+    const a = prev[k], b = next[k];
+    if (key !== undefined || !GROW_KEYS.includes(k) || typeof a !== "string" || typeof b !== "string" || b.length <= a.length || !b.startsWith(a)) return undefined;
+    key = k;
+  }
+  return key === undefined ? undefined : { key, at: prev[key].length, text: next[key].slice(prev[key].length) };
+}
 /**
  * The message a push sends to a stream that asked for deltas: state `out` (its JSON `json`, its cursor last) as
  * `rev`, only what changed since `base` when its items continue base's (itemsDelta), else the whole state with `rev`.
+ * `grow` (a stream that asked delta=2, Stage 5.7t5): the item after the kept ones as what it grew by, when it did
+ * (itemGrowth of base's next item).
  */
-export function pushMessage(out: Record<string, any>, json: string, rev: string, base?: PushBase): string {
+export function pushMessage(out: Record<string, any>, json: string, rev: string, base?: PushBase, grow = false): string {
   const items: any[] = Array.isArray(out.items) ? out.items : [];
   const d = base ? itemsDelta(base.items, items) : undefined;
   if (!d || !base) return withRev(json, rev);
-  return JSON.stringify({ ...out, items: items.slice(d.to - d.from), rev, delta: { base: base.rev, from: d.from, to: d.to } });
+  const j = d.to - d.from; // the state's first item that is not one of base's
+  const g = grow && j < items.length && d.to < base.items.length ? itemGrowth(base.items[d.to], items[j]) : undefined;
+  if (g) return JSON.stringify({ ...out, items: items.slice(j + 1), rev, delta: { base: base.rev, from: d.from, to: d.to, grow: g } });
+  return JSON.stringify({ ...out, items: items.slice(j), rev, delta: { base: base.rev, from: d.from, to: d.to } });
 }

@@ -30,7 +30,7 @@ import { designSkills } from "./design/mounts.ts"; // the built-in /skill:design
 import { designStore } from "./design/store.ts"; // design mode's store (Stage 4.0a, D189)
 import { deviceCacheInfo, deviceCacheOn } from "./device-cache.ts"; // the session cache on the device (Stage 4.3d, D206)
 import { owning, taskGraphState, viewOnce, viewState } from "./durable-views.ts"; // pi-durable 1.5 watches as followed values (Stage 4.7j)
-import { cursorBind, cursorMemo, cursorState, parseHave, pushMessage, revState, revToken, sameJson, streamDeltas, type CursorMemo, type PushBase, type StateHave } from "./state-cursor.ts"; // only what is new for a tab that kept the session (Stage 4.5c, D210), and every push (Stage 4.6a, D212)
+import { cursorBind, cursorMemo, cursorState, parseHave, pushMessage, revState, revToken, sameJson, streamDeltas, streamGrows, type CursorMemo, type PushBase, type StateHave } from "./state-cursor.ts"; // only what is new for a tab that kept the session (Stage 4.5c, D210), every push (Stage 4.6a, D212), a growing item (Stage 5.7t5, D311)
 import { setLspBinDir } from "./lsp/binaries.ts";
 import { LSP_EXTENSION } from "./lsp/tool.ts";
 import { createAgentDefs, projectPlace } from "./agent-defs.ts"; // agent definitions (Stage 3.9l, D174)
@@ -791,8 +791,9 @@ export async function serve(opts: ServeOptions) {
   // that are new since the last one (most of a tick was masking the same tool outputs again).
   // clients: each stream's send; deltas: it asked for every later state as only what changed (Stage 4.6a, D212), base: the
   // state it got last (src/state-cursor.ts PushBase; after a push every such client shares the push's), revs: the hub's
-  // token and count for its states' `rev`.
-  type HubClient = { send: (s: string) => void; deltas: boolean; base?: PushBase };
+  // token and count for its states' `rev`. grows: it also asked for a growing item as what it grew by (delta=2, Stage
+  // 5.7t5, D311).
+  type HubClient = { send: (s: string) => void; deltas: boolean; grows?: boolean; base?: PushBase };
   // (Stage 5.3g) last: the state of the last push (latest is its JSON): a state the same as JSON (sameJson) is not made
   // into JSON again; cursor: the cursor's memo (src/state-cursor.ts CursorMemo: the same settled items are not hashed
   // again); work: the states it made and the JSON texts it made of them (GET /api/debug/streams?work=1, tests only).
@@ -863,7 +864,7 @@ export async function serve(opts: ServeOptions) {
   goalChanged = (id) => { void refreshState(id, "goal").catch(() => {}); };
   schedulesChanged = (id) => { void refreshState(id, "schedules").catch(() => {}); };
   progressChanged = (id, row) => { agent.activity.setProgress(id, row); void refreshState(id, "progress").catch(() => {}); };
-  async function attach(id: string, conv: any, send: (s: string) => void, have?: StateHave, deltas = false) {
+  async function attach(id: string, conv: any, send: (s: string) => void, have?: StateHave, deltas = false, grows = false) {
     let p = hubs.get(id);
     if (!p) {
       p = (async () => {
@@ -878,7 +879,8 @@ export async function serve(opts: ServeOptions) {
           const first = await headWithin(firstHead);
           const h: Hub = { view, conv, stopped, mcpCard, maskMemo: createMaskMemo(), state, clients: new Set(), latest: "", cursor: cursorMemo(), revs: { token: revToken(), n: 0 }, head: first.head, headKnown: first.known, headSeq: 0, work: { states: 0, json: 0 } };
           // the state once for every client (sent only when it changed); a client that asked for deltas gets what changed
-          // since its base (Stage 4.6a: one cut per base, and after a push they all share this one)
+          // since its base (Stage 4.6a: one cut per base, and after a push they all share this one; Stage 5.7t5: one per
+          // base for the clients that asked for a growing item's growth, delta=2, and one for those that did not)
           const push = () => {
             const { out } = hubState(h);
             if (h.last !== undefined && sameJson(out, h.last)) return; // (Stage 5.3g) the same state: no JSON made
@@ -888,12 +890,13 @@ export async function serve(opts: ServeOptions) {
             if (next === h.latest) return;
             h.latest = next;
             let snap: PushBase | undefined;
-            const cuts = new Map<PushBase | undefined, string>();
+            const cuts = new Map<PushBase | undefined, string>(), growCuts = new Map<PushBase | undefined, string>();
             for (const c of h.clients) {
               if (!c.deltas) { c.send(next); continue; }
               snap ??= { rev: nextRev(h), items: out.items };
-              let m = cuts.get(c.base);
-              if (m === undefined) cuts.set(c.base, (m = pushMessage(out, next, snap.rev, c.base)));
+              const by = c.grows ? growCuts : cuts;
+              let m = by.get(c.base);
+              if (m === undefined) by.set(c.base, (m = pushMessage(out, next, snap.rev, c.base, c.grows)));
               c.base = snap;
               c.send(m);
             }
@@ -946,7 +949,7 @@ export async function serve(opts: ServeOptions) {
       p.catch(() => hubs.delete(id));
     }
     const hub = await p;
-    const client: HubClient = { send, deltas };
+    const client: HubClient = { send, deltas, grows };
     hub.clients.add(client);
     let done = false;
     const detach = () => {
@@ -1498,11 +1501,12 @@ export async function serve(opts: ServeOptions) {
   // ?have=<cursor> (Stage 4.5c, D210): what the tab kept of the session (the cursor of a state it was sent); the first
   // state then leaves out what it kept when that is the session's own now (hubState). Bounded and checked by parseHave.
   // ?delta=1 (Stage 4.6a, D212): every later state as only what changed since the one before (src/state-cursor.ts
-  // "every push"); without it every state is whole, as before.
+  // "every push"); without it every state is whole, as before. ?delta=2 (Stage 5.7t5, D311): that, and a growing item as
+  // what it grew by (src/state-cursor.ts "a growing item").
   sessionRoute("events", {}, async ({ req, srv, url, isValid, conv, id }) => {
     if (req.method !== "GET") return;
     const have = parseHave(url.searchParams.get("have"));
-    const deltas = streamDeltas(url.searchParams.get("delta"));
+    const deltas = streamDeltas(url.searchParams.get("delta")), grows = streamGrows(url.searchParams.get("delta"));
     srv.timeout(req, 0); // SSE: no idle timeout; we ping instead
     const enc = new TextEncoder();
     let cleanup: (() => void) | undefined;
@@ -1526,7 +1530,7 @@ export async function serve(opts: ServeOptions) {
         req.signal.addEventListener("abort", () => close(), { once: true }); // (not `close`: the Event would become ev)
         streams.add(entry);
         if (goneIds.has(id)) { close("gone"); return; }
-        const d = await attach(id, conv, send, have, deltas);
+        const d = await attach(id, conv, send, have, deltas, grows);
         if (closed) { d(); return; } // the client went away while the view was opening
         detach = d;
         entry.notify!(JSON.stringify(agent.activity.snapshot())); // what the list may have missed while this stream was down

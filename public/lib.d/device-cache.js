@@ -146,20 +146,38 @@
   function deviceCacheIsPush(msg) {
     return !!msg && typeof msg === "object" && !!msg.delta && typeof msg.delta === "object" && msg.delta.base !== undefined;
   }
+  // A growing item (Stage 5.7t5, D311; src/state-cursor.ts "a growing item"): a stream opened with `delta=2` may send the
+  // item right after the kept ones as what it grew by, `delta.grow` {key, at, text}: base's items[to] with `text` added
+  // to its `key`, whose length there is `at`; the message's items are the ones after it.
+  /** The fields a growing item may grow in (src/state-cursor.ts GROW_KEYS: the same list). */
+  const DEVICE_CACHE_GROW_KEYS = ["text", "output"];
+  /** base's items[to] grown by `grow`, its keys in their order; null when it does not fit (another key, length, a non-string). */
+  function deviceCacheGrown(items, to, grow) {
+    if (!grow || typeof grow !== "object" || !DEVICE_CACHE_GROW_KEYS.includes(grow.key) || typeof grow.text !== "string" || !Number.isSafeInteger(grow.at)) return null;
+    if (!Number.isSafeInteger(to) || to < 0 || to >= items.length) return null;
+    const old = items[to];
+    if (!old || typeof old !== "object" || Array.isArray(old) || typeof old[grow.key] !== "string" || old[grow.key].length !== grow.at) return null;
+    return { ...old, [grow.key]: old[grow.key] + grow.text };
+  }
   /**
    * The state a stream's message makes of `last`, the state its message before made: a message without `delta` as it is;
-   * a push's delta takes last's items from..to before its own, without `delta`, only when last is its base (last.rev).
-   * null: it cannot (no last, another base, a delta that does not fit, a `have` delta: that one is deviceCacheMerge's).
+   * a push's delta takes last's items from..to before its own, without `delta`, only when last is its base (last.rev);
+   * with `delta.grow` (Stage 5.7t5) last's item `to` grown, between them. null: it cannot (no last, another base, a delta
+   * that does not fit, a growth that does not fit, a `have` delta: that one is deviceCacheMerge's).
    */
   function deviceCachePush(last, msg) {
     if (!msg || typeof msg !== "object" || msg.delta === undefined) return msg;
     if (!deviceCacheIsPush(msg) || typeof msg.delta.base !== "string" || !last || typeof last !== "object" || last.rev !== msg.delta.base) return null;
-    return deviceCacheMerge(last, msg);
+    if (msg.delta.grow === undefined) return deviceCacheMerge(last, msg);
+    if (!Array.isArray(last.items) || !Array.isArray(msg.items)) return null;
+    const grown = deviceCacheGrown(last.items, msg.delta.to, msg.delta.grow);
+    return grown ? deviceCacheMerge(last, { ...msg, items: [grown].concat(msg.items) }) : null;
   }
   Object.assign(api, {
     DEVICE_CACHE_V, DEVICE_CACHE_LIMIT, DEVICE_CACHE_RECORD_MAX, DEVICE_CACHE_MEMORY, DEVICE_CACHE_HAVE, DEVICE_CACHE_INDEX_MAX,
     DEVICE_CACHE_DIAGRAM_MAX, DEVICE_CACHE_DIAGRAM_LIMIT,
     deviceCacheCtx, deviceCacheUsable, deviceCacheStale, deviceCacheEvict, deviceCacheWarm, deviceCacheRemember, deviceCacheShown,
     deviceCacheHave, deviceCacheMerge, deviceCacheIndexRead, deviceCacheIndexText, deviceCacheIsPush, deviceCachePush,
+    DEVICE_CACHE_GROW_KEYS, deviceCacheGrown,
   });
 })(typeof window !== "undefined" ? window : globalThis);

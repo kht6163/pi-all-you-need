@@ -106,6 +106,22 @@ describe("lib.d/device-cache.js", () => {
       [last, { ...push, delta: { base: 1, from: 1, to: 3 } }], [{ ...last, rev: 1 }, { ...push, delta: { base: 1, from: 1, to: 3 } }], [last, { ...push, delta: { base: "ab.1", from: 1, to: 4 } }],
       [last, { ...push, delta: { base: "ab.1", from: 2, to: 2 } }], [last, { ...push, items: "x" }]] as any[][]) expect([b, m, L.deviceCachePush(b, m)]).toEqual([b, m, null]);
   });
+  test("deviceCachePush with a growth (Stage 5.7t5, D311): base's item `to` with the text added to its key, its keys in their order, between the kept items and the message's; null when it does not fit", () => {
+    const last = { busy: true, items: [{ n: 1 }, { type: "assistant", text: "ab", live: true }, { n: 3 }], cursor: CUR, rev: "ab.1" };
+    const push = { busy: true, items: [{ n: 4 }], cursor: CUR2, rev: "ab.2", delta: { base: "ab.1", from: 0, to: 1, grow: { key: "text", at: 2, text: "cd" } } };
+    const got = L.deviceCachePush(last, push);
+    expect(JSON.stringify(got)).toBe(JSON.stringify({ busy: true, items: [{ n: 1 }, { type: "assistant", text: "abcd", live: true }, { n: 4 }], cursor: CUR2, rev: "ab.2" }));
+    expect(last.items[1]!.text).toBe("ab"); // (the tab's state before is not changed)
+    const out = { ...last, items: [{ type: "tool", output: "x", status: "running" }], rev: "ab.1" };
+    expect(L.deviceCachePush(out, { items: [], rev: "ab.2", delta: { base: "ab.1", from: 0, to: 0, grow: { key: "output", at: 1, text: "y" } } })).toBe(null); // (to > from, as every push)
+    expect(L.deviceCacheGrown(out.items, 0, { key: "output", at: 1, text: "y" })).toEqual({ type: "tool", output: "xy", status: "running" });
+    // a key not in the list, the length not the base's, no such item, not a string there, a text that is not a string, no growth object
+    const bad = [{ key: "live", at: 2, text: "x" }, { key: "text", at: 3, text: "cd" }, { key: "text", at: 2, text: 5 }, "grow", null];
+    for (const g of bad) expect([g, L.deviceCachePush(last, { ...push, delta: { ...push.delta, grow: g } })]).toEqual([g, null]);
+    expect(L.deviceCachePush(last, { ...push, delta: { ...push.delta, to: 3 } })).toBe(null); // (no item 3 in base)
+    expect(L.deviceCachePush(last, { ...push, delta: { ...push.delta, from: 0, to: 2 } })).toBe(null); // (item 2 has no text)
+    expect(L.deviceCachePush({ ...last, rev: "ab.0" }, push)).toBe(null); // (not its base)
+  });
   test("deviceCacheIndexRead / deviceCacheIndexText: id -> cursor, only entries in the form, at most DEVICE_CACHE_INDEX_MAX", () => {
     const m = L.deviceCacheIndexRead(JSON.stringify({ 1: CUR, 2: "x", 3: 7, ["9".repeat(41)]: CUR, 4: CUR }));
     expect([...m]).toEqual([["1", CUR], ["4", CUR]]);
