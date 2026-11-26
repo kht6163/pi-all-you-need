@@ -622,7 +622,16 @@ function syncLangPickers() {
     if (sel.value !== I18N.locale()) sel.value = I18N.locale();
   }
 }
-for (const sel of document.querySelectorAll(".lang-select")) sel.addEventListener("change", () => I18N.setLocale(sel.value));
+/**
+ * A pick in a language picker (Stage 5.7t2, D309): a dictionary not on the page is fetched first, and the switch comes
+ * with it (relocalize syncs the pickers); one that could not be fetched, or a later pick that won, puts the pickers back
+ * on the language shown.
+ */
+function pickLang(sel) {
+  I18N.setLocale(sel.value);
+  I18N.ready().then(syncLangPickers);
+}
+for (const sel of document.querySelectorAll(".lang-select")) sel.addEventListener("change", () => pickLang(sel));
 syncLangPickers();
 /** A language switch: each feature registers its rebuild next to its own code (App.on("relocalize", ...)). */
 function relocalize() {
@@ -6829,7 +6838,10 @@ App.on("relocalize", relocalizeProviders, 130); // providers list, sign-in card,
 // public/app.d/*.js fragments appended, so their top-level code (declarations, registrations) always comes first
 // (Stage 3.0h; before, boot started here and only its first await let the code after it load in time).
 queueMicrotask(async () => {
-  const r = await fetch("/api/me", { credentials: "same-origin" }).catch(() => null);
+  const asked = fetch("/api/me", { credentials: "same-origin" }).catch(() => null);
+  // (Stage 5.7t2, D309) the saved language's dictionary when the page came without it: shown once it has come (or failed)
+  await I18N.ready();
+  const r = await asked;
   if (r && r.ok) {
     const me = await r.json().catch(() => ({}));
     $("logout").hidden = me.auth === "off"; // no login, nothing to sign out of

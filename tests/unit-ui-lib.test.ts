@@ -735,13 +735,14 @@ describe("i18n (web UI languages)", () => {
   test("no hardcoded Hangul outside the dictionaries (every UI asset but the dictionaries, index.html; server and CLI messages English)", () => {
     // public/: every asset as served (fragments included) but i18n/<locale>.js, and index.html (helpers/source.ts uiCode);
     // server: every src/**/*.ts and bin/*.ts (derived: a new module is covered). The one exception: src/legacy.ts names
-    // the old default project's Korean name in a comment (a comment line there; any other line still fails).
+    // the old default project's Korean name in a comment (a comment line there; any other line still fails); and
+    // public/i18n.js's NAMES line (Stage 5.7t2: each language's own name, never translated = the dictionaries' lang.name).
     const server = [...(readdirSync(join(ROOT, "src"), { recursive: true }) as string[]).filter((f) => f.endsWith(".ts")).map((f) => `src/${f}`),
       ...readdirSync(join(ROOT, "bin")).filter((f) => f.endsWith(".ts")).map((f) => `bin/${f}`)].sort();
     expect(server).toEqual(expect.arrayContaining(["src/server.ts", ...serverFeatureFiles(), "src/provider.ts", "src/upload.ts", "src/agent.ts"]));
     const files = [...uiCode().map((s) => ({ f: `public/${s.name}`, src: s.src })), ...server.map((f) => ({ f, src: readFileSync(join(ROOT, f), "utf8") }))];
     for (const { f, src } of files) {
-      const hits = src.split("\n").map((l, i) => [i + 1, l] as const).filter(([, l]) => /[가-힣]/.test(l) && !(f === "src/legacy.ts" && /^\s*\/\//.test(l)));
+      const hits = src.split("\n").map((l, i) => [i + 1, l] as const).filter(([, l]) => /[가-힣]/.test(l) && !(f === "src/legacy.ts" && /^\s*\/\//.test(l)) && !(f === "public/i18n.js" && /^ {2}const NAMES = /.test(l)));
       expect([f, hits]).toEqual([f, []]);
     }
   });

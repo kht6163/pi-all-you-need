@@ -1102,8 +1102,9 @@ session open creates the session first, like a first attachment.
 
 **Language**: picked automatically from the browser's languages (`navigator.languages`: `ko*` → 한국어, `en*` →
 English, `ja*` → 日本語, any `zh*` → 简体中文; nothing matching → Korean). The language menu in settings > general and the one
-on the login card override it; the choice is remembered in `localStorage` (`piayn-lang`) and sets
-`<html lang>`. Switching re-renders in place without a reload: the open session, its stream, the composer text,
+on the login card override it; the choice is remembered in `localStorage` (`piayn-lang`) and in a cookie of the same
+name, and sets `<html lang>`. A language whose dictionary the page did not come with is fetched when picked (the
+switch comes with it; if it cannot be fetched the language stays). Switching re-renders in place without a reload: the open session, its stream, the composer text,
 attachment drafts, open tool cards and the scroll position are kept. Dates and times use `Intl` for the language
 (relative times, "yesterday 11:20 PM", dates), numbers `Intl.NumberFormat`. Server errors carry a stable `code`
 (plus `params` where the text needs values) and an English `error`; the UI shows the code in its own language and

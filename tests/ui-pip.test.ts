@@ -336,7 +336,7 @@ describe("the page", () => {
     // a load on #<PiP's id> as this browser knew it: dropped at the fragment's top level, before boot reads the route
     // (boot is app.js's queued microtask), with syncHash (no history call of its own: tests/ui-back.test.ts)
     expect(frag).toMatch(/^if \(pipGet\("local", "piayn\.pip\.id"\) && location\.hash === `#\$\{pipGet\("local", "piayn\.pip\.id"\)\}`\) \{ pipPut\("session", "piayn\.pip\.open", "1"\); syncHash\(\); \}$/m);
-    expect(app).toMatch(/\nqueueMicrotask\(async \(\) => \{\n  const r = await fetch\("\/api\/me"/);
+    expect(app).toMatch(/\nqueueMicrotask\(async \(\) => \{\n  const asked = fetch\("\/api\/me"/); // (Stage 5.7t2: then I18N.ready(), then the route)
     expect(frag).not.toMatch(/history\.(replaceState|pushState)/);
     for (const fn of ["pipSync", "pipConnect", "pipStreamClosed"]) expect([fn, fnBody(frag, fn).includes("pipRemember(")]).toEqual([fn, true]);
     // the shortcut: not behind a modal or the picker, not while off

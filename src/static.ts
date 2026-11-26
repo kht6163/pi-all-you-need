@@ -173,7 +173,8 @@ export function loadStatic(publicDir: string, o: { log?: (line: string) => void 
     assets.set(url, { ...(js ? { bodyFrom } : { body: src }), zip: true, etag: `"${hash}"`, type, cache: "public, max-age=31536000, immutable" });
   }
   let html = readFileSync(join(publicDir, "index.html"), "utf8");
-  for (const [name, url] of Object.entries(hashed)) html = html.replace(`{{${placeholder(name)}}}`, url);
+  // (Stage 5.7t2) every place: a dictionary is named by its script tag and on i18n.js's tag (data-<locale>, fetched when picked)
+  for (const [name, url] of Object.entries(hashed)) html = html.replaceAll(`{{${placeholder(name)}}}`, url);
   const left = /\{\{[A-Z0-9_]+\}\}/.exec(html);
   if (left) throw new Error(`public/index.html: no asset for ${left[0]}`);
   const htmlBody = new TextEncoder().encode(html);
