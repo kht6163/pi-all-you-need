@@ -152,7 +152,7 @@ App.on("launcher", (L) => { if (tagsOn === true && current && tagRowOf(current))
 function tagNewSession(id) {
   if (!tagFiltering()) return;
   postTags(id, [...tagFilter]).then(() => refreshSessions().catch(() => {}), (err) => {
-    if (err.message === "unauthorized" && !err.code) return;
+    if (loggedOut(err)) return;
     notice(() => t("tags.newFailed", { error: requestErrorText(err.code, err.message, err.params) }));
   });
 }

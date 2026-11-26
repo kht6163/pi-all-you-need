@@ -75,7 +75,7 @@ async function dssLoad() {
   if (!dsn) return;
   const sid = dsn.sid, seq = dsn.sseq = (dsn.sseq || 0) + 1;
   let r;
-  try { r = await api(`${designListUrl(sid)}/system`); } catch (err) { if (err.message === "unauthorized" && !err.code) return; r = null; }
+  try { r = await api(`${designListUrl(sid)}/system`); } catch (err) { if (loggedOut(err)) return; r = null; }
   if (!dsn || dsn.sid !== sid || dsn.sseq !== seq) return;
   if (r === null && dsn.system !== undefined) return; // (a failed read keeps what was shown)
   dsn.sysState = dssStateOf(r);
@@ -272,7 +272,7 @@ async function dssResyncRun(note) {
   catch (err) {
     if (m.sysResync !== r) return;
     r.busy = false;
-    if (err.message === "unauthorized" && !err.code) { m.sysResync = null; } else r.error = t("design.sys.resync.failed", { error: dsnErrorText(err) });
+    if (loggedOut(err)) { m.sysResync = null; } else r.error = t("design.sys.resync.failed", { error: dsnErrorText(err) });
     if (dsn && dsn.sid === sid) dsnRender();
     return;
   }
@@ -297,7 +297,7 @@ async function dssResyncAdd() {
   try { j = await api(`${designListUrl(sid)}/system`, { method: "PUT", body: JSON.stringify({ base: r.base, ops: r.plan.ops, edits: r.plan.edits }) }); }
   catch (err) {
     r.saving = false;
-    if (err.message === "unauthorized" && !err.code) { dsnRender(); return; }
+    if (loggedOut(err)) { dsnRender(); return; }
     // (the files changed since the plan was read: a new plan from them)
     if (err.code === "system_changed") { dssResyncRun(t("design.sys.err.changed")); return; }
     r.error = t("design.sys.edit.saveFailed", { error: dsnErrorText(err) });
@@ -827,7 +827,7 @@ async function dssSave() {
   try { r = await api(`${designListUrl(sid)}/system`, { method: "PUT", body: JSON.stringify({ base: ed.state.base, edits, ops }) }); }
   catch (err) {
     ed.saving = false;
-    if (err.message === "unauthorized" && !err.code) { dsnRender(); return; }
+    if (loggedOut(err)) { dsnRender(); return; }
     const now = err.code === "system_changed" && err.params ? dssStateOf(err.params) : undefined;
     if (err.code === "system_changed" && err.params && !now) {
       // (the system is gone from the folder: the view shows the way to one)

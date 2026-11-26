@@ -125,7 +125,7 @@ async function smlLoad(withModels) {
     if (smlMsg && smlMsg.kind === "error") setSmlMsg(null);
   } catch (err) {
     if (seq !== smlLoadSeq) return;
-    if (err.message !== "unauthorized" || err.code) setSmlMsg(() => t("sml.failed", { error: errText(err.code, err.message, err.params) }), "error");
+    if (!loggedOut(err)) setSmlMsg(() => t("sml.failed", { error: errText(err.code, err.message, err.params) }), "error");
   }
   smlRender();
 }
@@ -144,7 +144,7 @@ async function smlToggle(key, on) {
     if (smlMsg) setSmlMsg(null);
   } catch (err) {
     flip(!on);
-    if (!(err.message === "unauthorized" && !err.code)) setSmlMsg(() => t("sml.saveFailed", { error: errText(err.code, err.message, err.params) }), "error");
+    if (!loggedOut(err)) setSmlMsg(() => t("sml.saveFailed", { error: errText(err.code, err.message, err.params) }), "error");
   }
   if (--smlPending === 0) {
     if (smlLast) smlState.list = mergeFavorites(smlLast.list, smlDone);

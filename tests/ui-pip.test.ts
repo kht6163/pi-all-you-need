@@ -625,6 +625,8 @@ describe("rendered on a fake DOM", () => {
 let pipAtts = [], pipAttsTimer = 0, pipErr = null, pipSending = false, pipBoxGoing = false, pipGoing = new Set(), attKey = 0, busyMode = "steer";
 const uploadMax = 100, pipStore = () => null, pipNow = { id: "77" }, uuid = () => "u", pipBuild = () => pipDom, pipCompactCmd = () => null, pipCompact = async () => null, pipConnect = async () => {}, pipSyncForm = () => {}, pipPut = (_k, key, v) => { if (key === PIP_QUOTE_KEY) quoteBox.v = v; }, pipModelNow = () => modelInfo(), pipGet = (_k, key) => (key === PIP_QUOTE_KEY ? quoteBox.v : null), PIP_QUOTE_KEY = "piayn.pip.quote", pipQuoteRead = window.PiaynLib.pipQuoteRead;
 function pipSetErr(fn, kind) { pipErr = fn; if (fn) lines.push((kind || "error") + ":" + fn()); }
+${fnBody(app, "loggedOut")}
+}
 ${names.map((n) => `${fnBody(frag, n)}\n}\n`).join("")}return { ${names.join(", ")}, atts: () => pipAtts, timer: () => pipAttsTimer };`)(
       el, icon, t, pipDom, UI.pipImageFiles, UI.PIP_MAX_IMAGES, (sid: string, a: any) => queued.push([sid, a]), UI.uploadUrl, (code: string) => `E:${code}`,
       (a: any) => (a.status === "done" ? `${a.size} B` : a.status), UI.RETRYABLE, (_n: string, type: string) => `paste.${type.split("/")[1]}`,

@@ -248,7 +248,7 @@ async function sshCall(path, body, done, opts = {}) {
     r = undefined;
     sshFailCode = err.code || "";
     sshFailParams = err.params && typeof err.params === "object" ? err.params : null;
-    if (!(err.message === "unauthorized" && !err.code) && !opts.quiet) setSshMsg(sshFailed(err), "error");
+    if (!loggedOut(err) && !opts.quiet) setSshMsg(sshFailed(err), "error");
   }
   if (h) sshHostBusy.delete(h.id); else sshBusy = false;
   if (sshShown()) renderSsh();
@@ -286,7 +286,7 @@ async function sshLoad() {
     sshFailedAt = 0;
   } catch (err) {
     if (seq !== sshSeq) return sshLatest;
-    if (err.message === "unauthorized" && !err.code) return;
+    if (loggedOut(err)) return;
     sshLoadFailed = true;
     sshFailedAt = Date.now();
   } finally { if (seq === sshSeq) sshLoading = false; }
@@ -594,7 +594,7 @@ async function sshAskSend() {
     if (sshAsk === s) closeSshAsk(true, true);
   } catch (err) {
     if (sshAsk !== s) return;
-    if (err.message === "unauthorized" && !err.code) return;
+    if (loggedOut(err)) return;
     if (err.code === "no_such_prompt") { sshPrompts.delete(s.q.id); closeSshAsk(true, true); setSshMsg(sshFailed(err), "warn"); return; }
     s.sending = false;
     d.send.disabled = d.cancel.disabled = false;

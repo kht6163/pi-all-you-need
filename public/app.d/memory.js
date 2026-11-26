@@ -163,7 +163,7 @@ async function memChange(path, method, body, msg, focus) {
     setMemMsg(msg, "ok");
     ok = true;
   } catch (err) {
-    if (!(err.message === "unauthorized" && !err.code)) setMemMsg(memFailed(err), "error");
+    if (!loggedOut(err)) setMemMsg(memFailed(err), "error");
   }
   memBusy = false;
   renderMemory();
@@ -389,7 +389,7 @@ async function memCallAct(n, item, note, act) {
     if (memPid === pid && !memBusy && !memEditId) memData = memoryView(r);
   } catch (err) {
     memCalls.busy = 0;
-    if (!(err.message === "unauthorized" && !err.code)) memCalls.msg = { id: item.id, fn: memFailed(err) };
+    if (!loggedOut(err)) memCalls.msg = { id: item.id, fn: memFailed(err) };
     // something else waits by now (or it is gone): the card shows what is there now
     if (err.code === "memory_changed" || err.code === "no_such_memory") void memCallsLoad(pid);
     memCallsRender();

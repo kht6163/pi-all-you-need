@@ -6,9 +6,6 @@
 // review F2) keepFocus: the focused control's data key taken before a redraw, the same key's new control focused after.
 // Run: bun test tests/ui-sheets.test.ts
 import { describe, expect, test } from "bun:test";
-import { readdirSync } from "node:fs";
-import { join } from "node:path";
-import { ROOT } from "./helpers/env.ts";
 import { FakeEl, fakeDoc } from "./helpers/fakedom.ts";
 import { UI_HELPERS, appSource, fnBody, publicSource, uiHelperSource, uiSources } from "./helpers/source.ts";
 
@@ -211,13 +208,12 @@ describe("msgLine and errLine (Stage 5.5u)", () => {
   });
 });
 
-test("loggedOut (Stage 5.5v): api's 401 (\"unauthorized\" with no code), nothing else; app.js asks it, no copy of the test left there", () => {
+test("loggedOut (Stage 5.5v, 5.5w): api's 401 (\"unauthorized\" with no code), nothing else; the page asks it, no copy of the test left", () => {
   const loggedOut = new Function(`${fnBody(appSource(), "loggedOut")}}\nreturn loggedOut;`)();
   expect([loggedOut(new Error("unauthorized")), loggedOut(Object.assign(new Error("unauthorized"), { code: "bad_key" })), loggedOut(new Error("Not Found"))]).toEqual([true, false, false]);
-  // (app.js itself: the served text less its fragments')
-  const frags = readdirSync(join(ROOT, "public", "app.d")).filter((f) => f.endsWith(".js")).map((f) => publicSource(`app.d/${f}`));
-  const inApp = (s: string) => appSource().split(s).length - 1 - frags.reduce((n, f) => n + f.split(s).length - 1, 0);
-  expect([inApp('err.message === "unauthorized" && !err.code'), inApp('err.message !== "unauthorized" || err.code')]).toEqual([1, 0]); // (loggedOut's own)
+  // (Stage 5.5w) nor in the fragments: the page's code has loggedOut's own test only
+  const code = uiSources().filter((x) => x.name.endsWith(".js")).map((x) => x.src).join("\n");
+  expect([code.split('err.message === "unauthorized" && !err.code').length - 1, code.split('err.message !== "unauthorized" || err.code').length - 1]).toEqual([1, 0]);
 });
 
 describe("the sheets over the app use them (Stage 5.5o)", () => {

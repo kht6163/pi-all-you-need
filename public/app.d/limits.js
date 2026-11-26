@@ -69,7 +69,7 @@ async function limRetry() {
     const r = await api(`/api/sessions/${encodeURIComponent(id)}/limit`, { method: "POST", body: "{}" });
     if (current === id && r && r.limit && limNow) limNow = { ...r.limit, off: Number.isFinite(r.limit.now) ? Date.now() - r.limit.now : limNow.off };
   } catch (err) {
-    if (!(err.message === "unauthorized" && !err.code)) notice(() => window.PiaynLib.requestErrorText(err.code, err.message, err.params), "info");
+    if (!loggedOut(err)) notice(() => window.PiaynLib.requestErrorText(err.code, err.message, err.params), "info");
   } finally { limBusy = false; limPaint(); }
 }
 /** A long wait began somewhere (event: limit): one notice in this tab. */
@@ -143,7 +143,7 @@ async function limLoad() {
   if (limSaving) return;
   limDraw();
   try { const r = await api("/api/limits"); if (!limSaving && typeof r.hours === "number") limHours = r.hours; }
-  catch (err) { if (!(err.message === "unauthorized" && !err.code)) limMsg = { fn: () => t("limits.error"), kind: "error" }; }
+  catch (err) { if (!loggedOut(err)) limMsg = { fn: () => t("limits.error"), kind: "error" }; }
   try { const r = await api("/api/limits/seen"); if (r && Array.isArray(r.seen)) limSeen = { seen: r.seen, off: Number.isFinite(r.now) ? Date.now() - r.now : 0 }; }
   catch { /* the list stays as it was */ }
   limDraw();
@@ -159,7 +159,7 @@ async function limSave(hours) {
     limMsg = { fn: () => t("limits.saved"), kind: "ok" };
   } catch (err) {
     limHours = prev;
-    if (!(err.message === "unauthorized" && !err.code)) limMsg = { fn: () => window.PiaynLib.requestErrorText(err.code, t("limits.error"), err.params), kind: "error" };
+    if (!loggedOut(err)) limMsg = { fn: () => window.PiaynLib.requestErrorText(err.code, t("limits.error"), err.params), kind: "error" };
   } finally { limSaving = false; limDraw(); }
 }
 App.on("settingsTab", (tab) => { if (tab === "providers") void limLoad(); }, 12);

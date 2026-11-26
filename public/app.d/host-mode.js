@@ -92,7 +92,7 @@ async function hmSet(p, body, done) {
     patchProject(row);
     setSpMsg(() => t(done, { name: projectLabel(row) }), row.sandbox && row.sandbox.set && !row.sandbox.active ? "warn" : "ok");
   } catch (err) {
-    if (err.message === "unauthorized" && !err.code) return;
+    if (loggedOut(err)) return;
     setSpMsg(() => pkErr(err), "error");
   }
   if (page === "settings" && settingsTab === "projects") renderSettingsProjects({ id: p.id, act: "sandbox" });

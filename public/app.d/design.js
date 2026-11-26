@@ -142,7 +142,7 @@ async function openDesign(sid, want) {
   if (body) {
     try { r = await api(`${designListUrl(sid)}/open`, { method: "POST", body: JSON.stringify(body) }); }
     catch (err) {
-      if (err.message === "unauthorized" && !err.code) return;
+      if (loggedOut(err)) return;
       // (only marking while the switch is off: the canvas still shows what was made before, and says the switch is off)
       if (!(err.code === "design_off" && !body.archify && !body.path && !body.design)) { notice(() => t("design.openFailed", { error: dsnErrorText(err) })); return; }
     }
@@ -213,7 +213,7 @@ async function dsnLoad() {
   const sid = dsn.sid, seq = ++dsn.seq;
   dssLoad(); // (Stage 4.2d: the folder's design system, read with the list)
   let r, error = "";
-  try { r = await api(designListUrl(sid)); } catch (err) { if (err.message === "unauthorized" && !err.code) return; error = dsnErrorText(err); }
+  try { r = await api(designListUrl(sid)); } catch (err) { if (loggedOut(err)) return; error = dsnErrorText(err); }
   if (!dsn || dsn.sid !== sid || dsn.seq !== seq) return;
   dsn.loading = false;
   if (error) dsn.error = error;
@@ -603,7 +603,7 @@ async function dsnApplyEdits() {
   try { r = await api(`${designListUrl(sid)}/${encodeURIComponent(d.id)}/edit`, { method: "POST", body: JSON.stringify({ version: v.n, edits: [...dsn.edits.values()] }) }); }
   catch (err) {
     if (dsn && dsn.sid === sid && dsn.frameKey === key) { dsn.applying = false; dsnRender(); }
-    if (!(err.message === "unauthorized" && !err.code)) notice(() => t("design.editFailed", { error: dsnErrorText(err) }));
+    if (!loggedOut(err)) notice(() => t("design.editFailed", { error: dsnErrorText(err) }));
     return;
   }
   if (!dsn || dsn.sid !== sid) return;
@@ -657,7 +657,7 @@ async function dsnLoadComments() {
 }
 const dsnCommentUrl = (sid, did, cid) => `${designListUrl(sid)}/${encodeURIComponent(did)}/comments${cid ? `/${encodeURIComponent(cid)}` : ""}`;
 function dsnFail(err) {
-  if (err && err.message === "unauthorized" && !err.code) return;
+  if (err && loggedOut(err)) return;
   notice(() => t("design.commentFailed", { error: dsnErrorText(err) }));
 }
 async function dsnPin() {
@@ -914,7 +914,7 @@ async function dsnRestore(n) {
   dsn.restoring = true;
   let r;
   try { r = await api(`${designListUrl(sid)}/${encodeURIComponent(d.id)}/restore`, { method: "POST", body: JSON.stringify({ version: n }) }); }
-  catch (err) { dsn.restoring = false; if (!(err.message === "unauthorized" && !err.code)) notice(() => t("design.restoreFailed", { error: dsnErrorText(err) })); return; }
+  catch (err) { dsn.restoring = false; if (!loggedOut(err)) notice(() => t("design.restoreFailed", { error: dsnErrorText(err) })); return; }
   if (!dsn || dsn.sid !== sid) return;
   dsn.restoring = false;
   dsnCompareOff(false);

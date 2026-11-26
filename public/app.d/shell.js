@@ -41,7 +41,7 @@ async function runShell(sh, typed, full) {
     window.PiaynLib.sendIdDrop(store(), slot, requestId);
   } catch (err) {
     // (a 401 shows the login form; a missing project opens the picker and the text stays for after it)
-    if (!askedForProject(err) && (err.message !== "unauthorized" || err.code)) notice(() => t("shell.runFailed", { error: requestErrorText(err.code, err.message, err.params) }));
+    if (!askedForProject(err) && !loggedOut(err)) notice(() => t("shell.runFailed", { error: requestErrorText(err.code, err.message, err.params) }));
     return;
   } finally { sending = false; syncComposer(); }
   clearCommandText(sid, typed);
@@ -100,7 +100,7 @@ async function stopShell() {
   stop.disabled = true;
   // (its id: a Stop that arrives after it ended never stops a command started since, from another tab or device)
   try { await api(`/api/sessions/${sid}/shell/stop`, { method: "POST", body: JSON.stringify(shellRun.id ? { id: String(shellRun.id) } : {}) }); }
-  catch (err) { stop.disabled = false; if (sid === current && (err.message !== "unauthorized" || err.code)) notice(() => t("shell.stopFailed", { error: requestErrorText(err.code, err.message, err.params) })); }
+  catch (err) { stop.disabled = false; if (sid === current && !loggedOut(err)) notice(() => t("shell.stopFailed", { error: requestErrorText(err.code, err.message, err.params) })); }
 }
 
 // The composer's hint while its text is a command: where it runs and who sees the output.
@@ -183,6 +183,6 @@ $("log").addEventListener("click", async (e) => {
     fillShell(card, item);
   } catch (err) {
     more.disabled = false;
-    if (err.message !== "unauthorized" || err.code) notice(() => t("tool.showFullFailed", { error: requestErrorText(err.code, err.message, err.params) }));
+    if (!loggedOut(err)) notice(() => t("tool.showFullFailed", { error: requestErrorText(err.code, err.message, err.params) }));
   }
 });

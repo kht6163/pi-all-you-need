@@ -542,7 +542,7 @@ async function sbSaveStall(n) {
   try {
     const r = await api("/api/subagents/settings", { method: "POST", body: JSON.stringify({ stalledMinutes: n }) });
     sbStallMin = r.stalledMinutes;
-  } catch (err) { if (err.message !== "unauthorized" || err.code) notice(() => t("ext.subagents.stalledFailed", { error: requestErrorText(err.code, err.message, err.params) })); }
+  } catch (err) { if (!loggedOut(err)) notice(() => t("ext.subagents.stalledFailed", { error: requestErrorText(err.code, err.message, err.params) })); }
   sbStallBusy = false;
   if (typeof renderExtensions === "function" && page === "settings" && settingsTab === "extensions") {
     renderExtensions();

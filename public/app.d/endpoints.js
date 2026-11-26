@@ -261,7 +261,7 @@ async function epFind() {
       epSetMsg(() => (d.found.length ? t("ep.found", { count: d.found.length }) : t("ep.foundNone")), d.found.length ? "ok" : "warn");
     }
   } catch (err) {
-    if (!(err.message === "unauthorized" && !err.code)) epSetMsg(() => epErr(err), "error");
+    if (!loggedOut(err)) epSetMsg(() => epErr(err), "error");
   } finally { epBusy = false; epRender(); }
 }
 async function epSave() {
@@ -283,7 +283,7 @@ async function epSave() {
       afterProviderChange();
     }
   } catch (err) {
-    if (!(err.message === "unauthorized" && !err.code)) epSetMsg(() => epErr(err), "error");
+    if (!loggedOut(err)) epSetMsg(() => epErr(err), "error");
   } finally { epBusy = false; epRender(); }
 }
 async function epRemove(r) {
@@ -303,13 +303,13 @@ async function epRemove(r) {
     await epLoad();
     afterProviderChange();
   } catch (err) {
-    if (!(err.message === "unauthorized" && !err.code)) epSetMsg(() => epErr(err), "error");
+    if (!loggedOut(err)) epSetMsg(() => epErr(err), "error");
   } finally { epBusy = false; epRender(); }
 }
 function epLoad() {
   epLoading ??= api("/api/endpoints")
     .then((r) => { epRows = Array.isArray(r.endpoints) ? r.endpoints : []; })
-    .catch((err) => { if (!(err.message === "unauthorized" && !err.code)) epSetMsg(() => t("ep.loadFailed", { error: epErr(err) }), "error"); })
+    .catch((err) => { if (!loggedOut(err)) epSetMsg(() => t("ep.loadFailed", { error: epErr(err) }), "error"); })
     .finally(() => { epLoading = null; epRender(); });
   return epLoading;
 }

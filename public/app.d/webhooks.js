@@ -282,7 +282,7 @@ async function whChange(path, method, body, done) {
   } catch (err) {
     r = undefined;
     whFailCode = err.code || "";
-    if (!(err.message === "unauthorized" && !err.code)) setWhMsg(whFailed(err), "error");
+    if (!loggedOut(err)) setWhMsg(whFailed(err), "error");
   }
   whBusy = false;
   renderWebhooks();

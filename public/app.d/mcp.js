@@ -1110,7 +1110,7 @@ async function mcpChange(path, method, body, done, opts = {}) {
     r = undefined;
     mcpFailCode = err.code || "";
     mcpFailParams = err.params && typeof err.params === "object" ? err.params : null;
-    if (!(err.message === "unauthorized" && !err.code)) { setMcpMsg(mcpFailed(err), "error"); failed = !opts.inline; }
+    if (!loggedOut(err)) { setMcpMsg(mcpFailed(err), "error"); failed = !opts.inline; }
   }
   mcpBusy = false;
   // a change to the server being edited (from its ⋯ part, another tab's delete) ends that edit; others keep it
@@ -1164,7 +1164,7 @@ async function mcpApprove(s, thenOn) {
   const id = encodeURIComponent(s.id);
   for (let tries = 0; tries < 3; tries++) {
     let info;
-    try { info = await api(`/api/mcp/${id}/approve`); } catch (err) { if (!(err.message === "unauthorized" && !err.code)) setMcpMsg(mcpFailed(err), "error"); return; }
+    try { info = await api(`/api/mcp/${id}/approve`); } catch (err) { if (!loggedOut(err)) setMcpMsg(mcpFailed(err), "error"); return; }
     if (!info || typeof info.hash !== "string") return;
     const needed = !(info.notes && info.notes.needed === false);
     if (needed) {
@@ -1192,7 +1192,7 @@ async function mcpApprove(s, thenOn) {
 async function mcpAck(again) {
   if (mcpBusy || !mcpData || !mcpData.configChanged) return;
   let all;
-  try { all = mcpView(await api("/api/mcp")); } catch (err) { if (!(err.message === "unauthorized" && !err.code)) setMcpMsg(mcpFailed(err), "error"); return; }
+  try { all = mcpView(await api("/api/mcp")); } catch (err) { if (!loggedOut(err)) setMcpMsg(mcpFailed(err), "error"); return; }
   if (!all.configChanged) { await mcpFetch(); return; }
   const at = all.configChanged.at;
   const yes = await confirmDanger({ title: () => t("mcp.ack.title"), body: () => mcpAckBody(all), ok: () => t("mcp.accept"), cancel: () => t("mcp.cancel") });

@@ -286,7 +286,7 @@ async function bgLoadSession() {
     bgp.tasks = Array.isArray(r.tasks) ? r.tasks : [];
     bgInfo = { enabled: r.enabled === true, limit: r.limit };
     renderBg();
-  } catch (err) { if (bgp && (err.message !== "unauthorized" || err.code)) bgSay(() => t("bg.loadFailed", { error: requestErrorText(err.code, err.message, err.params) })); }
+  } catch (err) { if (bgp && !loggedOut(err)) bgSay(() => t("bg.loadFailed", { error: requestErrorText(err.code, err.message, err.params) })); }
 }
 async function bgLoadAll() {
   const ask = ++bgAsked, heard = bgHeardN;
@@ -299,7 +299,7 @@ async function bgLoadAll() {
     bgInfo = { enabled: r.enabled === true, limit: r.limit };
     if (JSON.stringify(next) !== JSON.stringify(bgCounts)) { bgCounts = next; syncBgPill(); renderSessions(); }
     renderBg();
-  } catch (err) { if (bgp && (err.message !== "unauthorized" || err.code)) bgSay(() => t("bg.loadFailed", { error: requestErrorText(err.code, err.message, err.params) })); }
+  } catch (err) { if (bgp && !loggedOut(err)) bgSay(() => t("bg.loadFailed", { error: requestErrorText(err.code, err.message, err.params) })); }
 }
 function bgSay(fn) {
   if (!bgp) return;
@@ -406,7 +406,7 @@ async function bgLoadOutput(fromEnd) {
     for (const p of q) bgPiece(p);
     renderBg();
   } catch (err) {
-    if (bgp && (err.message !== "unauthorized" || err.code)) bgSay(() => t("bg.loadFailed", { error: requestErrorText(err.code, err.message, err.params) }));
+    if (bgp && !loggedOut(err)) bgSay(() => t("bg.loadFailed", { error: requestErrorText(err.code, err.message, err.params) }));
   } finally {
     if (bgp) { bgp.loading = false; if (bgp.again) { bgp.again = false; bgLoadOutput(true); } }
   }
@@ -457,7 +457,7 @@ async function bgStop(sid, id, btn) {
     if (bgp && bgp.view === "all") bgLoadAll(); else bgLoadSession();
   } catch (err) {
     if (btn) btn.disabled = false;
-    if (err.message !== "unauthorized" || err.code) bgSay(() => t("bg.stopFailed", { error: requestErrorText(err.code, err.message, err.params) }));
+    if (!loggedOut(err)) bgSay(() => t("bg.stopFailed", { error: requestErrorText(err.code, err.message, err.params) }));
   }
 }
 bgPhone.addEventListener("change", () => renderBg());
@@ -568,7 +568,7 @@ async function bgSaveQuiet(n) {
   try {
     const r = await api("/api/background", { method: "POST", body: JSON.stringify({ quietMinutes: n }) });
     bgQuiet = r.quietMinutes;
-  } catch (err) { if (err.message !== "unauthorized" || err.code) notice(() => t("bg.quietFailed", { error: requestErrorText(err.code, err.message, err.params) })); }
+  } catch (err) { if (!loggedOut(err)) notice(() => t("bg.quietFailed", { error: requestErrorText(err.code, err.message, err.params) })); }
   if (typeof renderExtensions === "function" && page === "settings" && settingsTab === "extensions") {
     renderExtensions();
     document.querySelector('#se-list [data-ui-key="bg-quiet"]')?.focus();
@@ -580,7 +580,7 @@ async function bgSaveLimit(n, d) {
     const r = await api("/api/background", { method: "POST", body: JSON.stringify({ limit: n }) });
     bgInfo = { ...bgInfo, limit: r.limit };
     if (Number.isSafeInteger(r.quietMinutes)) bgQuiet = r.quietMinutes;
-  } catch (err) { if (err.message !== "unauthorized" || err.code) notice(() => t("bg.limitFailed", { error: requestErrorText(err.code, err.message, err.params) })); }
+  } catch (err) { if (!loggedOut(err)) notice(() => t("bg.limitFailed", { error: requestErrorText(err.code, err.message, err.params) })); }
   if (typeof renderExtensions === "function" && page === "settings" && settingsTab === "extensions") {
     renderExtensions();
     // (the cards were built again: the focus goes back to the button pressed, or the other one at an end)

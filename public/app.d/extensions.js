@@ -130,7 +130,7 @@ async function saveExtension(id, on) {
   } catch (err) {
     // (the last list the server sent: an event during the save may have changed it)
     extList = extServer;
-    if (!(err.message === "unauthorized" && !err.code)) setExtMsg(errLine(err, "ext.saveFailed"), "error");
+    if (!loggedOut(err)) setExtMsg(errLine(err, "ext.saveFailed"), "error");
   }
   extBusy = false;
   renderExtensions();

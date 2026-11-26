@@ -289,6 +289,8 @@ describe("app.d/subagent-models.js", () => {
       const smlDone = new Map();
       const smlRender = () => { env.renders++; };
       const setSmlMsg = (fn, kind) => { smlMsg = fn ? { fn, kind } : null; env.msgs.push(fn ? fn() : null); };
+      ${fnBody(appSource(), "loggedOut")}
+}
       ${fnBody(frag, "smlLoad")}
 }
       ${fnBody(frag, "smlToggle")}

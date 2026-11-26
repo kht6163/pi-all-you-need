@@ -671,7 +671,7 @@ async function pipConnect() {
     catch (err) {
       if (seq !== pipSeq || !pipShown) return;
       if (err.code === "pip_off") { pipNow = { ...pipNow, enabled: false }; closePip(false); pipSyncButton(); return; }
-      if (err.message !== "unauthorized" || err.code) pipSetErr(() => requestErrorText(err.code, err.message, err.params));
+      if (!loggedOut(err)) pipSetErr(() => requestErrorText(err.code, err.message, err.params));
       return;
     }
     if (seq !== pipSeq || !pipShown) return;
@@ -815,7 +815,7 @@ async function pipModelLoad() {
   let r;
   try { r = await api(`/api/sessions/${id}/model`); }
   catch (err) {
-    if (gen === pipModelGen && pipModelOpen && (err.message !== "unauthorized" || err.code)) pipModelSetMsg(() => t("model.load_failed", { error: requestErrorText(err.code, err.message, err.params) }), "error");
+    if (gen === pipModelGen && pipModelOpen && !loggedOut(err)) pipModelSetMsg(() => t("model.load_failed", { error: requestErrorText(err.code, err.message, err.params) }), "error");
     return;
   }
   if (gen !== pipModelGen || id !== pipNow.id) return;
@@ -980,7 +980,7 @@ async function pipModelChoose(body, close) {
     pipModelChip();
     if (close) pipModelClose(true); else if (pipModelOpen) pipModelFill();
   } catch (err) {
-    if (err.message === "unauthorized" && !err.code) return;
+    if (loggedOut(err)) return;
     pipModelSetMsg(() => t("model.change_failed", { error: requestErrorText(err.code, err.message, err.params) }), "error");
     if (gen === pipModelGen) pipModelLoad();
   }
@@ -1278,7 +1278,7 @@ async function pipSend(textIn) {
     else if (textIn === undefined && now.startsWith(value)) { d.text.value = now.slice(value.length).trimStart(); pipPut("local", "piayn.pip.draft", d.text.value || null); }
     return true;
   } catch (err) {
-    if (err.message !== "unauthorized" || err.code) pipSetErr(() => requestErrorText(err.code, err.message, err.params));
+    if (!loggedOut(err)) pipSetErr(() => requestErrorText(err.code, err.message, err.params));
     return false;
   } finally { pipSending = false; pipBoxGoing = false; pipGoing = new Set(); pipSyncForm(); }
 }
@@ -1291,7 +1291,7 @@ async function pipStop() {
   const waited = typeof pipCompactPending === "number";
   if (waited) pipCompactPending = null;
   try { await api(`/api/sessions/${id}/abort`, { method: "POST" }); }
-  catch (err) { if (err.message !== "unauthorized" || err.code) pipSetErr(() => t("pip.failed", { error: err.code ? requestErrorText(err.code, err.message, err.params) : err.message })); return; }
+  catch (err) { if (!loggedOut(err)) pipSetErr(() => t("pip.failed", { error: err.code ? requestErrorText(err.code, err.message, err.params) : err.message })); return; }
   if (waited && id === pipNow.id) pipCompactLine({ key: "ctx.compactAborted", params: {}, kind: "info" });
 }
 /** Start fresh: PiP's context is cleared (POST /reset) after a confirmation; its transcript stays above the mark. */
@@ -1300,7 +1300,7 @@ async function pipFresh() {
   const yes = await confirmDanger({ title: () => t("pip.freshTitle"), body: () => [["", t("pip.freshBody")]], ok: () => t("pip.fresh"), cancel: () => t("pip.cancel") });
   if (!yes || !pipNow.id) return;
   try { await api(`/api/sessions/${pipNow.id}/reset`, { method: "POST", body: "{}" }); }
-  catch (err) { if (err.message !== "unauthorized" || err.code) pipSetErr(() => t("pip.failed", { error: err.code ? requestErrorText(err.code, err.message, err.params) : err.message })); }
+  catch (err) { if (!loggedOut(err)) pipSetErr(() => t("pip.failed", { error: err.code ? requestErrorText(err.code, err.message, err.params) : err.message })); }
 }
 /** A session's ⋯ "Ask PiP about this": the panel opens with the session's #id in its box. */
 async function pipAskAbout(s) {

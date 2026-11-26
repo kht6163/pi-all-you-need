@@ -158,7 +158,7 @@ async function openSchedules(id) {
   if (id === current && lastState) items = lastState.schedules || [];
   else {
     try { items = (await api(`/api/sessions/${id}/state`)).schedules || []; }
-    catch (err) { if (err.message !== "unauthorized" || err.code) notice(() => t("ctx.loadFailed", { error: requestErrorText(err.code, err.message, err.params) })); return; }
+    catch (err) { if (!loggedOut(err)) notice(() => t("ctx.loadFailed", { error: requestErrorText(err.code, err.message, err.params) })); return; }
   }
   if (!sch) {
     const opener = sheetOpener();

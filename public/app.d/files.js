@@ -191,7 +191,7 @@ async function ftList(st, path) {
   if (stale()) { if (ft === st) ftLoad(); return; } // (its slot is free again: the next waiting folder)
   if (!err) st.folders.set(path, { entries: Array.isArray(r.entries) ? r.entries : [], truncated: !!r.truncated, hidden: Number(r.hidden) || 0, git: !!r.git });
   else {
-    if (err.message === "unauthorized" && !err.code) return; // the login form closed the tile
+    if (loggedOut(err)) return; // the login form closed the tile
     // a remembered folder that is gone (or is no folder now): forgotten, not an error row
     if (path && ["no_such_file", "not_a_folder", "outside_project"].includes(err.code)) {
       st.folders.delete(path);

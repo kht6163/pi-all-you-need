@@ -34,7 +34,7 @@ async function runContinue() {
   try {
     await api(`/api/sessions/${encodeURIComponent(id)}/continue`, { method: "POST", body: JSON.stringify({ requestId: `continue:${uuid()}` }) });
   } catch (err) {
-    if (!(err.message === "unauthorized" && !err.code) && current === id) notice(() => t("runfail.failed", { error: requestErrorText(err.code, err.message, err.params) }));
+    if (!loggedOut(err) && current === id) notice(() => t("runfail.failed", { error: requestErrorText(err.code, err.message, err.params) }));
   } finally {
     if (rfBusy === id) rfBusy = "";
     for (const b of $("col").querySelectorAll(".rf-continue")) b.disabled = false;

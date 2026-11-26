@@ -150,7 +150,7 @@ async function askSend(box, decline) {
     askSent.add(key);
     askStoreDrop(store(), sid, card.id);
   } catch (err) {
-    if (!(err.message === "unauthorized" && !err.code)) notice(() => window.PiaynLib.requestErrorText(err.code, err.message, err.params), "info");
+    if (!loggedOut(err)) notice(() => window.PiaynLib.requestErrorText(err.code, err.message, err.params), "info");
   } finally {
     askSending.delete(key);
     if (box.isConnected) askSync(box);

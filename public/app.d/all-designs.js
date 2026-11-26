@@ -143,7 +143,7 @@ async function adLoad() {
     ad.error = "";
   } catch (err) {
     if (ad !== me || me.seq !== seq) return;
-    if (err.message === "unauthorized" && !err.code) return;
+    if (loggedOut(err)) return;
     ad.error = requestErrorText(err.code || "", err.message, err.params);
   }
   adRender();

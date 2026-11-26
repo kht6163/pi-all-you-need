@@ -266,7 +266,7 @@ async function setPricesOn(on) {
     if (r && r.status) ssp.status = r.status;
     setSpendMsg(() => t(on ? "spend.prices.savedOn" : "spend.prices.savedOff"), "ok");
   } catch (err) {
-    if (err.message === "unauthorized" && !err.code) return void (ssp.busy = false);
+    if (loggedOut(err)) return void (ssp.busy = false);
     setSpendMsg(errLine(err, "spend.saveFailed"), "error");
   }
   ssp.busy = false;
@@ -287,7 +287,7 @@ async function refreshPrices() {
     ok = true;
     setSpendMsg(() => t("spend.prices.refreshed", { count: (ssp.status && ssp.status.count) || 0 }), "ok");
   } catch (err) {
-    if (err.message === "unauthorized" && !err.code) return void (ssp.busy = false);
+    if (loggedOut(err)) return void (ssp.busy = false);
     const code = err.code;
     setSpendMsg(() => (code && code.startsWith("prices_") ? requestErrorText(code, err.message, err.params) : t("spend.prices.refreshFailed", { reason: priceErrorText(code || "unreachable") })), "error");
   }
@@ -417,7 +417,7 @@ async function setSessionLimit(d, how) {
     d.msg = { fn: () => (n === null ? t("spend.limit.removed") : t("spend.limit.saved", { limit: n })), kind: "ok" };
   } catch (err) {
     if (spDlg !== d) return;
-    if (err.message === "unauthorized" && !err.code) { d.busy = false; return; }
+    if (loggedOut(err)) { d.busy = false; return; }
     d.msg = { fn: errLine(err, "spend.saveFailed"), kind: "error" };
   }
   d.busy = false;
@@ -467,7 +467,7 @@ async function postSpendSettings(body, okText, focus, clearDraft) {
     if (clearDraft) sspDailyDraft = null;
     setSpendMsg(okText, "ok");
   } catch (err) {
-    if (err.message === "unauthorized" && !err.code) return void (ssp.busy = false);
+    if (loggedOut(err)) return void (ssp.busy = false);
     setSpendMsg(errLine(err, "spend.saveFailed"), "error");
   }
   ssp.busy = false;
