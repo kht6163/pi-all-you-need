@@ -35,6 +35,7 @@ import { chooseLinkedModel, keyOf, type LinkedModelDeps } from "./linked-models.
 import { onDocValue } from "./durable-views.ts";
 import { LINK_NAME, linkKind, registerLinkKind, type SessionLink } from "./links.ts";
 import { maskAll, maskExec } from "./mask.ts";
+import { unfence } from "./fence.ts";
 import { applyDef, withDefInstructions, type FoundDef } from "./agent-defs.ts";
 import { boardNow, callArgsIn, runProgress, type BoardNow, type RunProgress } from "./live-now.ts";
 import { ACTIVITY_ENTRIES, clock, lastProgressAt, span, STALLED_MINUTES, type StallMark } from "./stall.ts";
@@ -58,6 +59,12 @@ export const MAX_SUBAGENT_MESSAGE = 100_000;
 export const MAX_REPORT = 20_000;
 /** What the parent's report message starts with, per report. */
 export const REPORT_PREFIX = "[subagent ";
+/**
+ * (Stage 5.3c, D278) The fence around a child's answer in its report: the answer is data written by another session's
+ * agent (as a team's MESSAGE_TAG, src/teams.ts, and PiP's session-output, src/pip.ts), so nothing in it can end the
+ * fence or pass for a report's head line.
+ */
+export const REPORT_TAG = "subagent-answer";
 /** How long a courier waits, for a parent that is idle, for more reports to go with the first (PIAYN_SUBAGENT_GATHER_MS in tests). */
 export const GATHER_MS = 2_000;
 /** How long a courier that met something unexpected waits before it looks again. */
@@ -140,12 +147,11 @@ export function modelFailure(reason: string, detail: unknown): boolean {
 }
 /** What a report of a child whose model failed tells the parent (pi-pocket MODEL_FAILED). */
 export const MODEL_FAILED = "Its model or provider failed. Do not start it again on another model, and do not work around it: stop, and tell the user what failed and why. Only the user chooses models, and signs in again.";
-/** A report's text: its head line, then the answer. */
+/** A report's text: its head line, then (answered) the answer fenced as data, the cut note after the fence (ours, D278). */
 export function reportText(r: { name: string; status: ReportStatus; why?: string; answer?: string; modelFailed?: boolean; heldAs?: "waits" | "withdrawn" }): string {
   if (r.status === "answered") {
-    let a = r.answer ?? "";
-    if (a.length > MAX_REPORT) a = `${a.slice(0, MAX_REPORT)}\n… (cut: the rest is in its session)`;
-    return `${REPORT_PREFIX}${r.name} answered, no reply needed] ${a}`;
+    const a = r.answer ?? "", cut = a.length > MAX_REPORT;
+    return `${REPORT_PREFIX}${r.name} answered, no reply needed]\n<${REPORT_TAG}>\n${unfence(cut ? a.slice(0, MAX_REPORT) : a, REPORT_TAG)}\n</${REPORT_TAG}>${cut ? "\n… (cut: the rest is in its session)" : ""}`;
   }
   // (Stage 5.0d, D263) a person's Stop held the message: it waits there; or the person withdrew it
   if (r.status === "stopped" && r.heldAs === "waits") return `${REPORT_PREFIX}${r.name} was stopped by the user; your message waits there, held, until the user sends or withdraws it; its answer then comes by itself]`;

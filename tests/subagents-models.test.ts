@@ -111,7 +111,7 @@ describe("subagent spawn {model}", () => {
     const cm = (await c.get(`/api/sessions/${remote}/model`)).j;
     expect([cm.modelSet, cm.model]).toEqual([true, { provider: "stub-key", modelId: "stub-key-model" }]);
     st = await until(c, parent, (s) => !s.busy && reports(s).length === 1 && s);
-    expect(reports(st)[0].text).toBe("[subagent remote answered, no reply needed] stub-key reply: hello there");
+    expect(reports(st)[0].text).toBe("[subagent remote answered, no reply needed]\n<subagent-answer>\nstub-key reply: hello there\n</subagent-answer>");
     // a child on the parent's model (model left out, or named as the parent's own): no model in the state
     const local = await call(c, parent, { action: "spawn", name: "local", message: "STUB_SECTION:linked_models" });
     const same = await call(c, parent, { action: "spawn", name: "same", message: "hi", model: "piayn-stub/stub" });
@@ -119,7 +119,7 @@ describe("subagent spawn {model}", () => {
     st = await until(c, parent, (s) => !s.busy && reports(s).length >= 2 && (s.subagents ?? []).length === 3 && s);
     expect(st.subagents.map((s: any) => [s.name, s.model])).toEqual([["remote", { provider: "stub-key", modelId: "stub-key-model" }], ["local", undefined], ["same", undefined]]);
     // a child's instructions have no section (it cannot spawn)
-    expect(reports(st).map((r: any) => r.text)).toContain("[subagent local answered, no reply needed] linked_models=(none)");
+    expect(reports(st).map((r: any) => r.text)).toContain("[subagent local answered, no reply needed]\n<subagent-answer>\nlinked_models=(none)\n</subagent-answer>");
 
     // not in the list: refused, nothing made; a listed model that cannot run now (its provider is not set up): refused
     t = await call(c, parent, { action: "spawn", name: "texty", message: "x", model: TEXT });
@@ -139,7 +139,7 @@ describe("subagent spawn {model}", () => {
     // message: the list again — taken out of it: refused while the child still runs on the spawn's model
     t = await call(c, parent, { action: "message", name: "remote", message: "more" });
     expect([t.status, t.output]).toEqual(["done", "Sent to remote. Its answer comes back to you as a message; do not poll."]);
-    await until(c, parent, (s) => !s.busy && reports(s).some((r: any) => r.text.endsWith("stub-key reply: more")));
+    await until(c, parent, (s) => !s.busy && reports(s).some((r: any) => r.text.endsWith("stub-key reply: more\n</subagent-answer>")));
     expect(await setList(c, KEY, false)).toEqual([OAUTH]);
     t = await call(c, parent, { action: "message", name: "remote", message: "again" });
     expect([t.status, t.output]).toEqual(["error", `remote runs on ${KEY}, which the user no longer allows for subagents. Do not send it work: start a new subagent on your model, or ask the user.`]);
@@ -151,7 +151,7 @@ describe("subagent spawn {model}", () => {
     expect(r.status).toBe(200);
     t = await call(c, parent, { action: "message", name: "remote", message: "after the change" });
     expect(t.status).toBe("done");
-    st = await until(c, parent, (s) => !s.busy && reports(s).some((x: any) => x.text.endsWith("stub-key reply: after the change")) && s);
+    st = await until(c, parent, (s) => !s.busy && reports(s).some((x: any) => x.text.endsWith("stub-key reply: after the change\n</subagent-answer>")) && s);
     expect(st.subagents.find((s: any) => s.name === "remote").model).toEqual({ provider: "stub-key", modelId: "stub-key-text" });
     // (the list back to the default)
     expect(await setList(c, OAUTH, false)).toEqual([]);
