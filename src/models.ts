@@ -563,6 +563,10 @@ function forwardPriced(inner: any, stamp: PriceStamp, cost?: Rates) {
 //   "STUB_CALLS:<json [[name, args], ...]>" -> one answer that calls several tools at once (Stage 3.2h: subagents spawned together)
 //   "STUB_READ_EDIT:<path>" -> read, then edit the first line exactly as the read result showed it
 //   "STUB_LONG:<n>"    -> streams n numbered words (paced)
+//   "STUB_HOLD:<absolute path>" -> (Stage 5.4a) streams STUB_HOLD_HEAD, then waits until that file exists (a test makes it:
+//                         tests/helpers/gate.ts) or the request is stopped, then " released" and ends: a run a test
+//                         holds open by a flag instead of a clock (a slow PIAYN_STUB_TPS); the file stays, so a rerun
+//                         of the request (a retry, a restart's) passes at once (stubHoldOf, stubHoldStream)
 //   "STUB_FAIL:<text>" -> (Stage 5.2g) a model error with <text> (stopReason "error"; not retried unless <text> says so)
 //   "STUB_SECRET"      -> streams text containing $PIAYN_STUB_SECRET and a fake key, split across chunks
 //   "STUB_SECRET_TOOL:<name> <json args>" -> like STUB_TOOL, with "@STUB_SECRET@" in the args replaced by the secret
@@ -605,6 +609,8 @@ function forwardPriced(inner: any, stamp: PriceStamp, cost?: Rates) {
 //                         paced as STUB_LONG: a streamed answer after the wait, Stage 3.9y)
 //   anything else      -> "stub reply: <the input>"
 export const STUB_PROVIDER = "piayn-stub";
+/** A workflow node's brief ends with the server's line (src/workflows.ts nodeFooter, Stage 5.2g). */
+const NODE_FOOTER = /\n\n\[workflow wf\d+, node [a-z0-9-]+: [^\n]*\]$/;
 const textOfMsg = (m: any) => typeof m?.content === "string" ? m.content : (m?.content ?? []).filter((p: any) => p.type === "text").map((p: any) => p.text).join("");
 
 function stubReply(context: any, options?: any) {
@@ -651,7 +657,7 @@ function stubReply(context: any, options?: any) {
   }
   if (last?.role === "toolResult") return fauxAssistantMessage(`tool finished: ${(textOfMsg(last) || JSON.stringify(last.content ?? "")).slice(0, 2000)}`);
   // (Stage 5.2g) a workflow node's brief ends with the server's line (src/workflows.ts nodeFooter): the brief alone
-  const typed = textOfMsg(last).replace(/\n\n\[workflow wf\d+, node [a-z0-9-]+: [^\n]*\]$/, "");
+  const typed = textOfMsg(last).replace(NODE_FOOTER, "");
   const skillReq = typed.startsWith("<skill ") ? /^<skill [^>]*>[\s\S]*?\n<\/skill>\n\n(STUB_[\s\S]*)$/.exec(typed) : null;
   const input = skillReq ? skillReq[1] : typed;
   const bash = /^STUB_BASH:([\s\S]+)$/.exec(input.trim());
@@ -798,6 +804,63 @@ export function stubThinkingOn<M extends object>(models: M): M {
   });
 }
 
+/** (Stage 5.4a) The file a "STUB_HOLD:<absolute path>" request waits for (its last message, a node's brief without the
+ * server's line), or undefined: the request is no hold. */
+function stubHoldOf(context: any): string | undefined {
+  const msgs = (context?.messages ?? []).filter((m: any) => m?.role !== "system");
+  const last = msgs[msgs.length - 1];
+  if (last?.role !== "user") return undefined;
+  return /^STUB_HOLD:(\/\S+)$/.exec(textOfMsg(last).replace(NODE_FOOTER, "").trim())?.[1];
+}
+/** How often a held stub answer looks for its file. */
+const HOLD_LOOK_MS = 20;
+/** What a held stub answer streams at once: longer than the masker holds back (HOLD_BACK), so some of it shows live. */
+export const STUB_HOLD_HEAD = `stub hold:${Array.from({ length: 50 }, (_, i) => ` h${i + 1}`).join("")}`;
+/** A held stub answer once its file was there. */
+export const STUB_HOLD_TEXT = `${STUB_HOLD_HEAD} released`;
+/**
+ * (Stage 5.4a) A held stub answer: STUB_HOLD_HEAD at once (the run streams: a live answer), then nothing until `flag`
+ * exists, then " released" and the end (stopReason "stop"); a stop (the request's signal) ends it as an aborted answer,
+ * as the faux provider ends one between chunks (stopReason "aborted", the text so far).
+ */
+function stubHoldStream(model: any, flag: string, options: any) {
+  const out = createAssistantMessageEventStream();
+  const signal: AbortSignal | undefined = options?.signal;
+  const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
+  const partial: any = { role: "assistant", content: [], api: model?.api, provider: model?.provider, model: model?.id, usage, stopReason: "pending", timestamp: Date.now() };
+  const aborted = () => {
+    const m = { ...partial, content: partial.content.map((c: any) => ({ ...c })), stopReason: "aborted", errorMessage: "Request was aborted", timestamp: Date.now() };
+    out.push({ type: "error", reason: "aborted", error: m } as any);
+    out.end(m);
+  };
+  queueMicrotask(async () => {
+    try { await options?.onResponse?.({ status: 200, headers: {} }, model); } catch { /* the stub's response is all the same */ }
+    if (signal?.aborted) return aborted();
+    out.push({ type: "start", partial: { ...partial } } as any);
+    partial.content = [{ type: "text", text: "" }];
+    out.push({ type: "text_start", contentIndex: 0, partial: { ...partial } } as any);
+    partial.content[0].text = STUB_HOLD_HEAD;
+    out.push({ type: "text_delta", contentIndex: 0, delta: STUB_HOLD_HEAD, partial: { ...partial } } as any);
+    const released = await new Promise<boolean>((resolve) => {
+      const done = (v: boolean) => { clearInterval(timer); signal?.removeEventListener("abort", stop); resolve(v); };
+      const stop = () => done(false);
+      const look = () => { if (signal?.aborted) done(false); else if (existsSync(flag)) done(true); };
+      const timer = setInterval(look, HOLD_LOOK_MS);
+      (timer as any).unref?.();
+      signal?.addEventListener("abort", stop, { once: true });
+      look();
+    });
+    if (!released) return aborted();
+    partial.content[0].text += " released";
+    out.push({ type: "text_delta", contentIndex: 0, delta: " released", partial: { ...partial } } as any);
+    out.push({ type: "text_end", contentIndex: 0, content: partial.content[0].text, partial: { ...partial } } as any);
+    const message = { ...partial, content: [{ type: "text", text: partial.content[0].text }], stopReason: "stop", timestamp: Date.now() };
+    out.push({ type: "done", reason: "stop", message } as any);
+    out.end(message);
+  });
+  return out;
+}
+
 /**
  * The stub provider ("piayn-stub", model "stub"), set into `registry` (default: a new empty one; the server passes its
  * full registry so the built-in and PIAYN_STUB_PROVIDERS providers sit next to it). The model reasons ("reasoning":
@@ -814,7 +877,10 @@ export function createStubModels<M extends { setProvider(p: any): void }>(regist
     get(target, prop, receiver) {
       if (prop === "streamSimple" || prop === "stream" || prop === "completeSimple" || prop === "complete") {
         return (model: any, context: any, ...rest: any[]) => {
-          // only requests to the stub model take a scripted reply (other providers answer on their own)
+          // only requests to the stub model take a scripted reply (other providers answer on their own); a held one
+          // (Stage 5.4a, STUB_HOLD) is its own stream
+          const hold = model?.provider === STUB_PROVIDER && (prop === "streamSimple" || prop === "stream") ? stubHoldOf(context) : undefined;
+          if (hold) return stubHoldStream(model, hold, rest[0]);
           if (model?.provider === STUB_PROVIDER) faux.appendResponses([(ctx: any, options: any) => stubReply(ctx, options)]);
           return target[prop](model, context, ...rest);
         };
