@@ -158,6 +158,7 @@ const MOVED: [string, string[]][] = [
   ["app.d/attachments.js", ["attMeta", "attachmentChip", "chipFor", "putInComposer", "renderAttachments", "restoreAttached", "ensureSession", "addFiles", "upload", "insertPaste"]],
   ["app.d/settings-projects.js", ["loadSettingsProjects", "spRow", "spModelPanel", "setProjectModel", "renderSettingsProjects", "recolorProject", "renameProjectInRow", "deleteProject"]],
   ["app.d/fork.js", ["closeForkMenu", "openForkMenu", "forkFrom", "openResendMenu", "showResendModels", "resendFrom", "editAndResend", "lookupLineage", "syncForked"]],
+  ["app.d/plan.js", ["planOn", "setPlan", "syncPlan", "planGoalRow", "rememberGoal", "postGoal", "editGoal"]],
   ["app.d/ctx-dialog.js", ["renderCtxDialog", "openCtxDialog", "editInstructions", "watchCompaction", "compactDialog", "runCompact", "resetDialog", "runReset"]],
 ];
 /**
