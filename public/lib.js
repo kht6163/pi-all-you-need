@@ -1330,6 +1330,11 @@
   }
   /** Full local date and time (the list rows' tooltips). */
   function fullTime(ts) { return ts ? fmtDate(new Date(ts), { dateStyle: "medium", timeStyle: "short" }) : ""; }
+  /** (Stage 5.5x, review F5) A short time of day in the locale's form ("14:32", "2:32 PM"; "stops at …", "next try …"): its timeStyle short, else the UTC clock. */
+  function fmtClock(ms) {
+    const d = new Date(ms);
+    try { return I18N() && I18N().dateTime ? I18N().dateTime(d, { timeStyle: "short" }) : d.toISOString().slice(11, 16); } catch { return d.toISOString().slice(11, 16); }
+  }
   /**
    * A transcript message's time (its item's `at`, Stage 2.3c), shown small under the message with fullTime as its
    * tooltip: today the clock time, yesterday "yesterday at" it, then the date and time (with the year when not this
@@ -1375,7 +1380,7 @@
       return words.every((w) => hay.includes(w));
     });
   }
-  Object.assign(api, { rawTitle, sessionTitle, relTime, fullTime, msgTime, dayGroup, filterSessions, registerSessionWords, sessionWords });
+  Object.assign(api, { rawTitle, sessionTitle, relTime, fullTime, fmtClock, msgTime, dayGroup, filterSessions, registerSessionWords, sessionWords });
 
   // ---- projects (GET /api/projects rows: {id, name, defaultName, path, display, color, colorAuto, available, reason?,
   // lastUsed, createdAt}). There is no default project: every session is created in a project the user added. ---------
@@ -2829,7 +2834,7 @@
     when_window_bad: "err.when_window_bad", when_window_same: "err.when_window_same", when_window_days: "err.when_window_days",
     when_window_clock: "err.when_window_clock", when_window_long: "err.when_window_long",
   });
-  Object.assign(api, { scheduleWhen, scheduleCount });
+  Object.assign(api, { scheduleWhen, scheduleCount, dayNames });
   /**
    * Settings > General > Restart server (Stage 2.5g): whether an /api/me answer comes from a new server process (its
    * boot id differs from the one before the restart; the old process may still answer for a moment).

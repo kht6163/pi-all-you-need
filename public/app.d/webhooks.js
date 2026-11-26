@@ -84,7 +84,7 @@ function whCard(h) {
   const card = el("li", "card st-card swh-hook");
   card.dataset.hook = h.id;
   card.appendChild(el("h3", "card-title swh-name", h.name));
-  const when = h.lastAt ? I18N.dateTime(new Date(h.lastAt), { dateStyle: "medium", timeStyle: "short" }) : "";
+  const when = fullTime(h.lastAt);
   card.appendChild(el("p", "field-hint swh-meta", webhookMeta(h, when)));
   card.appendChild(el("code", "swh-addr", webhookAddress(location.origin, h)));
   if (h.instructions) card.appendChild(el("p", "swh-instr-text", h.instructions));

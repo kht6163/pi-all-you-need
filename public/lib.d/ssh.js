@@ -245,11 +245,6 @@
   }
 
   // ---- a card's state (§9: connected · waiting · connecting · failed (why, next try) · blocked (why and the fix))
-  /** A short time of day ("next try 14:32"). */
-  function clock(ms) {
-    const d = new Date(ms);
-    try { return I18N() && I18N().dateTime ? I18N().dateTime(d, { timeStyle: "short" }) : d.toISOString().slice(11, 16); } catch { return d.toISOString().slice(11, 16); }
-  }
   /** A host reason as a sentence (err.ssh_<reason>), its params filled; a placeholder the host did not fill is dropped. */
   function sshReasonText(reason, params) {
     if (!SSH_REASONS.includes(reason)) return "";
@@ -277,7 +272,7 @@
     }
     const why = h.reason ? sshReasonText(h.reason, h.params) : "";
     if (h.state === "failed") {
-      const next = h.retryAt ? t("ssh.st.retryAt", { time: clock(h.retryAt) }) : "";
+      const next = h.retryAt ? t("ssh.st.retryAt", { time: api.fmtClock(h.retryAt) }) : "";
       return out("failed", "warn", [t("ssh.st.failed"), why, next].filter(Boolean).join(" · "), ["retry"]);
     }
     // latched: the owner has to act

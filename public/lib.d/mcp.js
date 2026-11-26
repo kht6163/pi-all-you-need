@@ -227,11 +227,6 @@
     const text = api.requestErrorText(code, code, params);
     return text.replace(/\s*[(（]\{\w+\}[^)）]*[)）]/g, "").replace(/\{\w+\}/g, "…");
   }
-  /** A short time of day for "stops at 14:32" (the locale's). */
-  function clock(ms) {
-    const d = new Date(ms);
-    try { return I18N() && I18N().dateTime ? I18N().dateTime(d, { timeStyle: "short" }) : d.toISOString().slice(11, 16); } catch { return d.toISOString().slice(11, 16); }
-  }
   /** A date for "installed Oct 22". */
   function day(ms) {
     const d = new Date(ms);
@@ -275,7 +270,7 @@
     if (inst.state === "stopping") return out("stopping", "busy");
     if (inst.state === "ready") {
       if (s.transport === "http") return out("connected", "ok");
-      return inst.idleStopAt ? out("running_idle", "ok", { time: clock(inst.idleStopAt) }) : out("running", "ok");
+      return inst.idleStopAt ? out("running_idle", "ok", { time: api.fmtClock(inst.idleStopAt) }) : out("running", "ok");
     }
     return out(s.transport === "http" ? "idle" : "stopped", "muted");
   }

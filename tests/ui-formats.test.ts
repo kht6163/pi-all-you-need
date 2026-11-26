@@ -1,0 +1,48 @@
+// The time formats and the workflow progress the parts share (Stage 5.5x, review F5): lib.js fmtClock (MCP's "stops at"
+// and SSH's "next try" times, their two identical clock copies before), dayNames exported (the schedule editor's day
+// buttons made the same names itself), fullTime for MCP's and webhooks' dates (the same options written out), and
+// lib.d/workflows.js wfProgress (the card's head and Running now's line built the same parts); each as before.
+// Run: bun test tests/ui-formats.test.ts
+import { expect, test } from "bun:test";
+import { I18N_LOCALES } from "../src/static.ts";
+import { fnBody, loadLib, publicSource, uiSources, withLocale } from "./helpers/source.ts";
+
+for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
+require("../public/i18n.js");
+const UI = loadLib();
+const I18N = (globalThis as any).PiaynI18n;
+const at = Date.UTC(2026, 9, 5, 5, 32);
+
+test("fmtClock: the locale's short time of day, as MCP's and SSH's own clocks gave it", () => {
+  for (const loc of ["ko", "en", "ja", "zh-CN"]) {
+    withLocale(loc, () => expect([loc, UI.fmtClock(at)]).toEqual([loc, I18N.dateTime(new Date(at), { timeStyle: "short" })]));
+  }
+  for (const f of ["lib.d/mcp.js", "lib.d/ssh.js"]) expect([f, publicSource(f).includes("api.fmtClock("), /function clock\(/.test(publicSource(f))]).toEqual([f, true, false]);
+});
+
+test("dayNames: exported, the names the schedule editor's day buttons had (Sunday first)", () => {
+  for (const loc of ["ko", "en"]) {
+    const f = new Intl.DateTimeFormat(loc, { weekday: "short", timeZone: "UTC" });
+    expect(UI.dayNames(loc)).toEqual([0, 1, 2, 3, 4, 5, 6].map((d) => f.format(new Date(Date.UTC(2026, 9, 4 + d)))));
+  }
+  expect(fnBody(publicSource("app.d/schedules.js"), "schDays")).toContain("const names = window.PiaynLib.dayNames(I18N.locale());");
+});
+
+test("one copy each: the short clock, the day names, the full date's options; MCP and webhooks ask fullTime", () => {
+  const code = uiSources().filter((x) => x.name.endsWith(".js")).map((x) => x.src).join("\n");
+  const count = (s: string) => code.split(s).length - 1;
+  expect([count('timeStyle: "short" }) : d.toISOString().slice(11, 16)'), count("Date.UTC(2026, 9, 4 + d)"), count('dateStyle: "medium", timeStyle: "short"')]).toEqual([1, 1, 1]);
+  expect(publicSource("app.d/mcp.js")).toContain('t("mcp.toolsAt", { when: fullTime(s.tools.at) })');
+  expect(publicSource("app.d/webhooks.js")).toContain("const when = fullTime(h.lastAt);");
+});
+
+test("wfProgress: done, then at work and failed when there are; the card's head and Running now's line use it", () => {
+  withLocale("en", () => {
+    expect(UI.runningWorkflowText({ name: "w", run: 3, wave: 2, waves: 3, done: 2, total: 5, running: 1, failed: 0 })).toBe(`${I18N.t("wf.card", { name: "w" })} · ${I18N.t("wf.wave", { current: 2, total: 3 })} · ${I18N.t("wf.done", { done: 2, total: 5 })}, ${I18N.t("wf.running", { count: 1 })}`);
+    expect(UI.runningWorkflowText({ run: 3, wave: 4, waves: 3, done: 1, total: 5, running: 0, failed: 2 })).toBe(`${I18N.t("wf.cardRun", { run: 3 })} · ${I18N.t("wf.wave", { current: 3, total: 3 })} · ${I18N.t("wf.done", { done: 1, total: 5 })}, ${I18N.t("wf.failed", { count: 2 })}`);
+  });
+  // (lib.d's functions are indented in its IIFE: the line after each one's head)
+  const lib = publicSource("lib.d/workflows.js"), after = (head: string) => lib.slice(lib.indexOf(head)).split("\n").slice(0, 4).join("\n");
+  expect([after("  function wfHead(run) {").includes("wfProgress("), after("  function runningWorkflowText(w) {").includes("wfProgress(")]).toEqual([true, true]);
+  expect(lib.split('parts.push(tr("wf.running"').length - 1).toBe(1);
+});

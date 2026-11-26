@@ -513,7 +513,7 @@ function mcpToolsDetails(s) {
   const body = el("div", "smc-tools");
   if (!list.length) body.appendChild(el("p", "field-hint", t("mcp.toolsNotYet")));
   for (const x of list) body.appendChild(mcpToolRow(s, x));
-  if (s.tools.at) body.appendChild(el("p", "field-hint", t("mcp.toolsAt", { when: I18N.dateTime(new Date(s.tools.at), { dateStyle: "medium", timeStyle: "short" }) })));
+  if (s.tools.at) body.appendChild(el("p", "field-hint", t("mcp.toolsAt", { when: fullTime(s.tools.at) })));
   d.appendChild(body);
   return d;
 }

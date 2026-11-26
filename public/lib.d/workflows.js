@@ -53,13 +53,16 @@
     return c;
   }
   /** The head line: "wave 2/4 · 3/8 done, 2 running, 1 failed" (a zero running or failed left out; stopped counts as failed). */
-  function wfHead(run) {
-    const c = wfCounts(run);
-    const parts = [tr("wf.done", { done: c.completed, total: c.total })];
-    const running = c.running + c.held, failed = c.failed + c.stopped;
+  /** (Stage 5.5x) "3 of 5 done, 1 running, 1 failed": the done count, then those at work and those that failed when there are. */
+  function wfProgress(done, total, running, failed) {
+    const parts = [tr("wf.done", { done, total })];
     if (running) parts.push(tr("wf.running", { count: running }));
     if (failed) parts.push(tr("wf.failed", { count: failed }));
-    return `${tr("wf.wave", { current: Math.min(run.waves.current, run.waves.total), total: run.waves.total })} · ${parts.join(", ")}`;
+    return parts.join(", ");
+  }
+  function wfHead(run) {
+    const c = wfCounts(run);
+    return `${tr("wf.wave", { current: Math.min(run.waves.current, run.waves.total), total: run.waves.total })} · ${wfProgress(c.completed, c.total, c.running + c.held, c.failed + c.stopped)}`;
   }
   /** A node's rank in the card: at work (oldest start first), held, waiting, failed, done (newest first), then the rest. */
   const RANK = { running: 0, held: 1, queued: 2, pending: 3, failed: 4, stopped: 4, completed: 5, cancelled: 6, skipped: 6 };
@@ -126,10 +129,7 @@
   }
   /** Its line: "Workflow auth · wave 2/4 · 3/8 done, 2 running, 1 failed". */
   function runningWorkflowText(w) {
-    const parts = [tr("wf.done", { done: w.done, total: w.total })];
-    if (w.running) parts.push(tr("wf.running", { count: w.running }));
-    if (w.failed) parts.push(tr("wf.failed", { count: w.failed }));
-    return `${w.name ? tr("wf.card", { name: w.name }) : tr("wf.cardRun", { run: w.run })} · ${tr("wf.wave", { current: Math.min(w.wave, w.waves), total: w.waves })} · ${parts.join(", ")}`;
+    return `${w.name ? tr("wf.card", { name: w.name }) : tr("wf.cardRun", { run: w.run })} · ${tr("wf.wave", { current: Math.min(w.wave, w.waves), total: w.waves })} · ${wfProgress(w.done, w.total, w.running, w.failed)}`;
   }
   /** (Stage 5.2l) A board subagent's workflow node ({run, node, attempt}), or null. */
   function boardWorkflow(w) {

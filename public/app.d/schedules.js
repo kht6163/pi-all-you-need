@@ -299,9 +299,7 @@ function schDays(key, picked, onChange) {
   const box = el("div", "seg sch-days");
   box.setAttribute("role", "group");
   box.setAttribute("aria-label", t("sched.ed.dayList"));
-  let names;
-  try { const f = new Intl.DateTimeFormat(I18N.locale(), { weekday: "short", timeZone: "UTC" }); names = [0, 1, 2, 3, 4, 5, 6].map((d) => f.format(new Date(Date.UTC(2026, 9, 4 + d)))); }
-  catch { names = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]; }
+  const names = window.PiaynLib.dayNames(I18N.locale());
   for (const d of [1, 2, 3, 4, 5, 6, 0]) {
     const b = schToggle(names[d], picked.includes(d), () => { const set = new Set(picked); if (set.has(d)) set.delete(d); else set.add(d); onChange([...set].sort((a, c) => a - c)); }, "sch-day");
     b.dataset.uiKey = `${key}:${d}`;

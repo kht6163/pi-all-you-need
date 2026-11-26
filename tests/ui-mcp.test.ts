@@ -572,7 +572,7 @@ function harness(answer: (path: string, opts?: { method?: string; body?: string 
     window: { PiaynLib: UI }, $, calls, confirms,
     document: { ...fakeDoc, createElement: node, activeElement: null },
     App: { on() {}, onSse() {}, overlay() {}, settingsPane() {}, closeOverlays() {} },
-    t: I18N.t, I18N: { dateTime: () => "Oct 22" }, requestErrorText: UI.requestErrorText, projects: [{ id: PID, name: "piayn", path: "/w/piayn" }],
+    t: I18N.t, I18N: { dateTime: () => "Oct 22" }, fullTime: (ts: number) => (ts ? "Oct 22" : ""), requestErrorText: UI.requestErrorText, projects: [{ id: PID, name: "piayn", path: "/w/piayn" }],
     projectLabel: (p: any) => p.name, displayPath: (p: string) => p, el: (tag: string, cls?: string, text?: string) => { const n = node(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; },
     icon: (name: string) => { const n = node("svg"); n.setAttribute("data-icon", name); return n; },
     radioGroup: () => {}, setRadio: (b: any, on: boolean) => b.setAttribute("aria-checked", String(on)), stepIndex: UI.stepIndex,
