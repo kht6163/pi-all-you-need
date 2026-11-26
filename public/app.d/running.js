@@ -1,8 +1,13 @@
 "use strict";
 // ---- the Running now board (Stage 4.5a, D208; after pi-pocket (MIT) 0.28.0-beta.2–3 web/running-board.js, 0ad80528
 // and its follow-ups a15227cd … 4dc9d650, a smaller part): every session at work and every scheduled message on one page
-// over the app, where the subagents board shows (a modal: #app inert, a back-stack layer — Esc, Back, the backdrop and
-// Close close it; no route of its own). The header counts the sessions at work (not those with only a schedule) and
+// over the app (a modal: #app inert, a back-stack layer — Esc, Back, the backdrop and Close close it; no route of its
+// own). Stage 5.6b (D291): one modal, #rn-board, with two tabs (#rn-tabs): "Sessions" (this board, #rn-pane-sessions)
+// and "Subagents" (the subagents board, its pane #sb-board filled by app.d/subagents-board.js, which loads after this
+// file: boardShow / boardHide / boardEnd). One layer whichever tab shows (switching adds no history); only the tab shown
+// asks its server again (the other's timer stops: `away`); the tabs' badges are the sessions at work (the sidebar
+// button's count) and the subagents that need you (every listed row's failedAgents, the Priority view's). The
+// sessions tab's line counts the sessions at work (not those with only a schedule) and
 // the scheduled messages. "Coming up": a timeline of the next 24 hours, a lane per session with its scheduled messages
 // as pins (a repeat expanded RUNNING_TIMES times at most, lib.d/running.js runningTimes), the time on the schedule's
 // own clock with its zone's name when it is not this browser's, and what goes out next as a snippet. Under it a row per
@@ -20,13 +25,16 @@ const rnPhone = matchMedia("(max-width: 699px)");
 const RN_EVERY_MS = 5000, RN_IDLE_MS = 15000, RN_STALE_MS = 15000;
 /** This browser's time zone: a schedule in another one says its zone's name. */
 const rnHere = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch { return ""; } })();
-// while the board shows: { opener, view (lib runningView), offset (server - local ms), fresh (an answer since it
+// while the board shows: { opener, tab ("sessions" | "subagents", Stage 5.6b), away (another tab shows: nothing asked),
+// view (lib runningView), offset (server - local ms), fresh (an answer since it
 // opened), error, timer, due, asked (the newest request's number), inflight (when it was sent; 0: none), again, sig, msg,
 // lit (a session picked on the timeline), stopping (ids whose Stop was sent), tick }
 let rn = null;
 /** Every request is numbered; the board kept for the next opening is the newest request's answer ({seq, value: {view, offset}}). */
 let rnSeq = 0, rnKept = null, rnCountQueued = false;
 
+/** (Stage 5.6b) The tabs: their ids, panes and labels. */
+const RN_TABS = [["sessions", "rn-pane-sessions", "rn.tabSessions"], ["subagents", "sb-board", "rn.tabSubagents"]];
 function buildRunning() {
   const { box, back, panel } = sheetFrame({ id: "rn-board", box: "rn-board", panel: "rn-panel", tag: "section", title: "rn-title", focusable: true });
   const head = el("div", "rn-head");
@@ -34,14 +42,35 @@ function buildRunning() {
   const title = el("h2", "cf-title rn-title");
   title.id = "rn-title";
   title.append(icon("activity"), el("span", "rn-title-text"));
-  const sub = el("p", "rn-sub");
-  sub.id = "rn-sub";
-  titles.append(title, sub);
+  titles.append(title);
+  // (Stage 5.6b, D291) the two tabs: a tablist, each with its count
+  const tabs = el("div", "rn-tabs");
+  tabs.id = "rn-tabs";
+  tabs.setAttribute("role", "tablist");
+  for (const [tab, pane] of RN_TABS) {
+    const b = el("button", "rn-tab");
+    b.type = "button";
+    b.id = `rn-tab-${tab}`;
+    b.dataset.tab = tab;
+    b.setAttribute("role", "tab");
+    b.setAttribute("aria-controls", pane);
+    const n = el("span", "rn-tab-n");
+    n.hidden = true;
+    n.setAttribute("aria-hidden", "true");
+    b.append(el("span", "rn-tab-label"), n);
+    tabs.append(b);
+  }
   const close = el("button", "icon-btn rn-close");
   close.id = "rn-close";
   close.type = "button";
   close.append(icon("x"));
-  head.append(titles, close);
+  head.append(titles, tabs, close);
+  const sessions = el("div", "rn-pane");
+  sessions.id = "rn-pane-sessions";
+  sessions.setAttribute("role", "tabpanel");
+  sessions.setAttribute("aria-labelledby", "rn-tab-sessions");
+  const sub = el("p", "rn-sub");
+  sub.id = "rn-sub";
   const body = el("div", "rn-body");
   const tl = el("section", "rn-tl");
   tl.id = "rn-tl";
@@ -54,7 +83,14 @@ function buildRunning() {
   const msg = el("p", "rn-msg");
   msg.id = "rn-msg";
   msg.setAttribute("role", "status");
-  panel.append(head, body, msg);
+  sessions.append(sub, body, msg);
+  // the subagents tab's pane: app.d/subagents-board.js fills it (buildBoard)
+  const agents = el("div", "sb-pane");
+  agents.id = "sb-board";
+  agents.setAttribute("role", "tabpanel");
+  agents.setAttribute("aria-labelledby", "rn-tab-subagents");
+  agents.hidden = true;
+  panel.append(head, sessions, agents);
   document.body.append(box);
   back.onclick = () => closeRunning(true);
   close.onclick = () => closeRunning(true);
@@ -79,6 +115,8 @@ function labelRunning() {
   $("rn-close").setAttribute("aria-label", t("rn.close"));
   $("rn-close").title = t("rn.close");
   $("rn-matrix").setAttribute("aria-label", t("rn.sessions"));
+  $("rn-tabs").setAttribute("aria-label", t("rn.tabs"));
+  for (const [tab, , key] of RN_TABS) $(`rn-tab-${tab}`).querySelector(".rn-tab-label").textContent = t(key);
   rnSyncCount(true);
 }
 labelRunning();
@@ -275,7 +313,9 @@ function rnLight(sid) {
   if (row && rn.lit) row.scrollIntoView({ block: "nearest" });
 }
 function rnClick(e) {
-  if (!rn) return;
+  if (!rn || e.target.closest("#sb-board")) return; // (the subagents tab's clicks are its own: sbClick)
+  const tab = e.target.closest("#rn-tabs .rn-tab");
+  if (tab) { rnShowTab(tab.dataset.tab); return; }
   const go = e.target.closest("a[data-go]");
   if (go) { if (go.dataset.go === current) { e.preventDefault(); closeRunning(false); } return; } // (another: the link's hashchange)
   const b = e.target.closest("button");
@@ -286,8 +326,18 @@ function rnClick(e) {
 function rnKey(e) {
   if (!rn || e.isComposing || e.keyCode === 229) return;
   if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeRunning(true); return; }
-  if (e.key === "Tab") trapTab(e, [...document.querySelectorAll("#rn-board .rn-panel button:not([disabled]), #rn-board .rn-panel a[href]")].filter((n) => n.getClientRects().length)); // the focus stays in the panel
+  // the focus stays in the panel: the shown tab's stops (the tab not chosen is out of the Tab order: arrows reach it)
+  if (e.key === "Tab") { trapTab(e, [...document.querySelectorAll('#rn-board .rn-panel :is(button:not([disabled]), a[href], input:not([disabled])):not([tabindex="-1"])')].filter((n) => n.getClientRects().length)); return; }
+  // (Stage 5.6b) the tabs: ← → (round), Home, End move to the other tab and show it
+  const tab = e.target.closest && e.target.closest("#rn-tabs .rn-tab");
+  if (!tab || e.altKey || e.ctrlKey || e.metaKey || !rnTabKey(e.key)) return;
+  e.preventDefault();
+  const ids = RN_TABS.map(([id]) => id), i = ids.indexOf(tab.dataset.tab);
+  const to = e.key === "Home" ? ids[0] : e.key === "End" ? ids[ids.length - 1] : ids[(i + (e.key === "ArrowLeft" ? -1 : 1) + ids.length) % ids.length];
+  rnShowTab(to);
+  $(`rn-tab-${to}`).focus();
 }
+const rnTabKey = (k) => k === "ArrowLeft" || k === "ArrowRight" || k === "Home" || k === "End";
 /** Stop a session's run (its Stop pill); the board asks again soon. */
 async function rnStop(id) {
   if (!rn || rn.stopping.has(id)) return;
@@ -304,6 +354,7 @@ async function rnStop(id) {
 async function loadRunning() {
   const me = rn;
   if (!me) return;
+  if (me.away) { clearTimeout(me.timer); me.due = 0; return; } // (Stage 5.6b) another tab shows: rnShowTab asks when this one does
   if (me.inflight && Date.now() - me.inflight < RN_STALE_MS) { me.again = true; return; }
   clearTimeout(me.timer);
   me.due = 0;
@@ -328,24 +379,58 @@ async function loadRunning() {
   if (me.again) { me.again = false; loadRunning(); return; }
   // (Stage 4.8g, D243) an ask an event set while this request was on its way (runningSoon) stays: this answer may be
   // from before that event (the board showed a session at work that had stopped until the next timer, 5-15 s)
-  if (me.due) return;
+  if (me.due || me.away) return;
   rnLater(me, me.view && me.view.sessions.some((s) => s.busy || s.linked) ? RN_EVERY_MS : RN_IDLE_MS);
 }
 function rnLater(me, ms) { pollLater(me, ms, loadRunning); }
 /** Ask again soon (an event said something changed): one waiting ask, never put off by the next event. */
 function runningSoon() { pollSoon(rn, loadRunning); }
 
-function openRunning() {
-  if (rn) return;
+/** Opens the board on `tab` ("sessions", the default, or "subagents": openBoard); open already: shows that tab. */
+function openRunning(tab = "sessions") {
+  if (rn) { rnShowTab(tab); return; }
   const opener = sheetOpener();
   // the last board shows at once while it asks again
   const kept = rnKept && rnKept.value;
-  rn = { opener, view: kept ? kept.view : null, offset: kept ? kept.offset : 0, fresh: false, error: "", timer: 0, due: 0, asked: 0, inflight: 0, again: false, sig: "", msg: "", lit: "", stopping: new Set(), tick: setInterval(renderRunning, 15000) };
-  renderRunning();
+  rn = { opener, tab: "", away: false, view: kept ? kept.view : null, offset: kept ? kept.offset : 0, fresh: false, error: "", timer: 0, due: 0, asked: 0, inflight: 0, again: false, sig: "", msg: "", lit: "", stopping: new Set(), tick: setInterval(renderRunning, 15000) };
   sheetShow($("rn-board"), "running-now", () => closeRunning(true));
-  $("rn-close").focus();
-  loadRunning();
+  rnShowTab(tab);
+  // (a phone's keyboard comes up only when asked for: the subagents tab's search takes the focus on a wide screen)
+  (rn.tab === "subagents" && desktop() ? document.querySelector('#sb-board [data-ui-key="sb-q"]') : $("rn-close")).focus();
+  if (rn.tab === "sessions") loadRunning();
 }
+/**
+ * (Stage 5.6b, D291) Shows tab `tab` of the open board: its tab chosen, its pane shown, the other's asks stopped (its
+ * view kept for when it shows again), this one's drawn and asked for. No history: the board is one layer.
+ */
+function rnShowTab(tab) {
+  if (!rn) return;
+  const to = tab === "subagents" ? "subagents" : "sessions";
+  if (rn.tab === to) return;
+  rn.tab = to;
+  $("rn-board").dataset.tab = to;
+  for (const [id, pane] of RN_TABS) {
+    const b = $(`rn-tab-${id}`), on = id === to;
+    b.setAttribute("aria-selected", String(on));
+    b.tabIndex = on ? 0 : -1;
+    $(pane).hidden = !on;
+  }
+  if (to === "subagents") {
+    rn.away = true;
+    clearTimeout(rn.timer);
+    rn.due = 0;
+    boardShow();
+    return;
+  }
+  boardHide();
+  const back = rn.away;
+  rn.away = false;
+  rn.sig = "";
+  renderRunning();
+  if (back) loadRunning(); // (the first showing asks from openRunning, after the focus is placed)
+}
+/** (Stage 5.6b) The tab the board shows: "sessions", "subagents", or "" when it is closed. */
+function runningTab() { return rn ? rn.tab : ""; }
 /** Closes it; refocus: the focus goes back to where it was opened from. The registry's close is the quiet one. */
 function closeRunning(refocus) {
   if (!rn) return;
@@ -353,7 +438,8 @@ function closeRunning(refocus) {
   clearTimeout(rn.timer);
   clearInterval(rn.tick);
   rn = null;
-  sheetHide($("rn-board"), "running-now", () => { for (const id of ["rn-tl", "rn-matrix", "rn-msg"]) $(id).replaceChildren(); $("rn-sub").textContent = ""; });
+  boardEnd(); // (Stage 5.6b) the subagents tab's state goes with it
+  sheetHide($("rn-board"), "running-now", () => { for (const id of ["rn-tl", "rn-matrix", "rn-msg"]) $(id).replaceChildren(); $("rn-sub").textContent = ""; delete $("rn-board").dataset.tab; });
   if (refocus) focusBack(opener);
 }
 /** The sidebar button's count: the listed sessions at work (a run of their own, or their linked sessions'); once per task. */
@@ -362,20 +448,32 @@ function rnSyncCount(now) {
   rnCountQueued = true;
   const run = () => {
     rnCountQueued = false;
-    const ids = new Set(knownSessions().filter((s) => s && !s.archived && (s.busy || s.linkedBusy)).map((s) => s.id));
+    const shown = knownSessions().filter((s) => s && !s.archived);
+    const ids = new Set(shown.filter((s) => s.busy || s.linkedBusy).map((s) => s.id));
     const n = ids.size, c = $("rn-btn-count"), b = $("rn-btn");
     c.hidden = n === 0;
     if (c.textContent !== String(n)) c.textContent = String(n);
     const label = n ? t("rn.openCount", { count: n }) : t("rn.open");
     if (b.getAttribute("aria-label") !== label) { b.setAttribute("aria-label", label); b.title = label; }
+    // (Stage 5.6b, D291) the tabs' counts: the same sessions at work; the subagents that need you (every row's failedAgents)
+    const needs = new Set(shown.flatMap((s) => (Array.isArray(s.failedAgents) ? s.failedAgents.map((a) => `${s.id}:${a}`) : []))).size;
+    rnTabCount("sessions", n, n ? `${t("rn.tabSessions")} · ${t("rn.tabAtWork", { count: n })}` : t("rn.tabSessions"));
+    rnTabCount("subagents", needs, needs ? `${t("rn.tabSubagents")} · ${t("rn.tabNeeds", { count: needs })}` : t("rn.tabSubagents"));
   };
   if (now) run(); else queueMicrotask(run);
 }
+/** A tab's count (0: none shown) and its name with the count's meaning (aria-label, title). */
+function rnTabCount(tab, n, label) {
+  const b = $(`rn-tab-${tab}`), c = b.querySelector(".rn-tab-n");
+  c.hidden = n === 0;
+  if (c.textContent !== String(n)) c.textContent = String(n);
+  if (b.getAttribute("aria-label") !== label) { b.setAttribute("aria-label", label); b.title = label; }
+}
 App.overlay("running-now", { close: () => closeRunning(), closeOn: { login: 82, hashchange: 42, "open:overlay": 42, "open:launcher": 52, "open:settings": 62, settings: 52 } });
 rnPhone.addEventListener("change", () => { if (rn) { rn.sig = ""; renderRunning(); } });
-document.addEventListener("visibilitychange", () => { if (rn && !document.hidden) runningSoon(); }); // (a hidden tab asked nothing)
-// a session started or stopped working, or a stream (re)opened: the button's count, and the board asks again soon
-function onRunningActivity() { rnSyncCount(); if (rn) runningSoon(); }
+document.addEventListener("visibilitychange", () => { if (rn && !rn.away && !document.hidden) runningSoon(); }); // (a hidden tab asked nothing)
+// a session started or stopped working, or a stream (re)opened: the button's count, and the board asks again soon (its tab shown)
+function onRunningActivity() { rnSyncCount(); if (rn && !rn.away) runningSoon(); }
 App.onSse("sessions", onRunningActivity, { stream: "both", order: 132 }); // (Stage 4.5a) after onActivity (10) patched the rows
 App.onSse("open", onRunningActivity, { stream: "both", order: 142 }); // (Stage 4.5a: events may have been missed)
 App.on("sessionRow", () => rnSyncCount(), 22); // (the list drawn again: the rows it counts)

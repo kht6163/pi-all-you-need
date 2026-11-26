@@ -14,7 +14,8 @@ import { argLine, BOARD_FINISHED, boardNow, dismissFailure, registerSubagentBoar
 import { subagentsField } from "../src/features/subagents.ts";
 import { PROGRESS_SCAN, runProgress } from "../src/live-now.ts";
 import { needsYouNames } from "../src/features/priority.ts";
-import { onSubagentsChanged } from "../src/features/subagents.ts";
+import { subagentParents } from "../src/features/subagent-parents.ts";
+import { noteSubagentsChanged, onSubagentsChanged } from "../src/features/subagents.ts";
 import { childNeedsYou, SubagentsDoc } from "../src/subagents.ts";
 import { WorkflowDoc } from "../src/workflows.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
@@ -349,5 +350,18 @@ describe("the board over several parents (in-process agent)", () => {
     busy.add(ids.plain);
     try { expect([(await needs()).plain, await names()]).toEqual([undefined, ["wf1-a"]]); } finally { busy.delete(ids.plain); }
     expect([childNeedsYou({ sessionId: "1", reported: [], spawnedAt: 1, status: "failed", answeredAt: 2, deletedAt: 3 }, { busy: false }), childNeedsYou({ sessionId: "1", reported: [], spawnedAt: 1, status: "failed", answeredAt: 2, dismissed: 1 }, { busy: false })]).toEqual([false, true]);
+  });
+
+  // (Stage 5.6b) a child whose run failed at once was in no busy set the activity pushed: its parent waited for the next scan
+  test("(5.6b) a parent whose subagents changed joins the shared parents without a scan (its child never seen at work)", async () => {
+    const parents = subagentParents(agent);
+    await parents.ensure(); // (scanned by the routes test: within its time, no scan now)
+    const p8: any = await A.createSession(agent, dir);
+    await child(p8, "quick-fail", { askedAt: 1, answeredAt: 2, status: "failed", error: "x" });
+    expect(parents.list().has(String(p8.id))).toBe(false);
+    noteSubagentsChanged(String(p8.id));
+    expect(parents.list().has(String(p8.id))).toBe(true);
+    const b = await subagentsBoard(agent, parents.list(), isBusy);
+    expect(b.sessions.find((s: any) => s.id === String(p8.id))?.agents.map((a: any) => [a.name, a.needs])).toEqual([["quick-fail", true]]);
   });
 });

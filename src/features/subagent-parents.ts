@@ -6,11 +6,14 @@
  * A child's meta names its parent (meta.parent, kind "subagent"). ensure() scans the newest BOARD_SCAN conversations'
  * metas (one snapshot each, as GET /api/sessions does) and keeps the parents it found, again once SCAN_TTL_MS passed; a
  * session that starts working after a scan is looked at once (agent.activity: a new child works at once), so its
- * parent joins without another scan.
+ * parent joins without another scan, and so does a session whose subagents changed (onSubagentsChanged: a spawn, a
+ * report; Stage 5.6b: a child whose run failed at once was in no busy set the activity pushed, and its parent was left
+ * off the board until the next scan).
  */
 import { context, SessionMeta, type Agent } from "../agent.ts";
 import { NUM_ID as ID } from "../ids.ts";
 import { linkKind } from "../links.ts";
+import { onSubagentsChanged } from "./subagents.ts";
 
 /** How many conversations (newest first) the parent scan looks at. */
 export const BOARD_SCAN = 1000;
@@ -73,6 +76,7 @@ export function subagentParents(agent: Pick<Agent, "harness" | "activity">): Sub
       void agent.harness.snapshot(SessionMeta, Number(id) as any, context).then((m: any) => { const p = subagentParentOf(m); if (p) parents.add(p); }).catch(() => {});
     }
   });
+  onSubagentsChanged((p) => { if (ID.test(p)) parents.add(p); });
   const it: SubagentParents = { ensure, list: () => parents };
   instances.set(agent, it);
   return it;

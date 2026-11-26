@@ -2656,6 +2656,12 @@
     "rn.schedMore": "{count} more scheduled",
     "rn.skipped": "skipped {count}", // SHORT
     "rn.paused": "paused", // SHORT
+    // Stage 5.6b: the board's two tabs (Sessions, Subagents: the subagents board), their counts
+    "rn.tabs": "Running now: sessions or subagents",
+    "rn.tabSessions": "Sessions",
+    "rn.tabSubagents": "Subagents",
+    "rn.tabAtWork": "{count} at work",
+    "rn.tabNeeds": "{count, plural, one {# needs you} other {# need you}}",
 
     // ---- schedules
     // scheduled messages (Stage 2.5k): POST /api/sessions/:id/schedules, #sched-chip, /schedule, the list in #ctx-dialog
@@ -3418,11 +3424,9 @@
 
     // ---- subagents-board
     // The subagents board (Stage 3.8i): every session's subagents on one page (launcher, Alt+B, the session menu, the list)
-    "sb.title": "Subagents",
     "sb.menu": "Subagents board",
     "sb.keys": "Open or close the subagents board",
     "sb.listLink": "All sessions' subagents",
-    "sb.close": "Close",
     "sb.search": "Find a subagent or task",
     "sb.keysHint": "←→↑↓ move · Enter opens · Esc closes",
     "sb.sub": "{count, plural, one {# subagent} other {# subagents}} in {sessions, plural, one {# session} other {# sessions}}",

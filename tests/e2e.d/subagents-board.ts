@@ -4,13 +4,16 @@
 // card: name, Open), the arrows move the selection and the focus; Stop on the card stops the working one (its square
 // turns stopped); Esc closes the board (no layer left); Alt+B opens it again, the card's Open opens the selected
 // subagent's session (the board closes), and so does Enter on a square. At 390 px it is one column filling the screen, nothing wider than it.
+// Stage 5.6b (D291): it is Running now's second tab (#rn-board, data-tab subagents): the tabs, their counts, one layer.
 import { expect } from "bun:test";
-import { freshSession, layers, tr, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, layers, postFromPage, tr, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
 
 const altB = async (ctx: E2ECtx) => {
   for (const type of ["keyDown", "keyUp"]) await ctx.page.send("Input.dispatchKeyEvent", { type, key: "b", code: "KeyB", modifiers: 1, windowsVirtualKeyCode: 66, nativeVirtualKeyCode: 66 });
 };
-const shown = `!document.getElementById("sb-board").hidden`;
+const shown = `(!document.getElementById("rn-board").hidden && document.getElementById("rn-board").dataset.tab === "subagents")`;
+const onTab = (tab: string) => `(!document.getElementById("rn-board").hidden && document.getElementById("rn-board").dataset.tab === "${tab}" && document.getElementById("rn-tab-${tab}").getAttribute("aria-selected") === "true" && !document.getElementById("${tab === "subagents" ? "sb-board" : "rn-pane-sessions"}").hidden && document.getElementById("${tab === "subagents" ? "rn-pane-sessions" : "sb-board"}").hidden)`;
+const badge = `document.querySelector("#rn-tab-subagents .rn-tab-n")`;
 const cell = (id: string) => `document.querySelector('#sb-main .sb-cell[data-id="${id}"]')`;
 let parent = "", sleeper = "", done = "";
 
@@ -97,8 +100,8 @@ export default [
         await altB(ctx);
         await page.until(`${shown} && ${layers(1)} && ${cell(done)} && document.querySelector("#sb-detail .sb-detail-name")`, "the board at 390 px with a card");
         const m = await page.eval<any>(`(() => {
-          const p = document.querySelector("#sb-board .sb-panel").getBoundingClientRect(), d = document.getElementById("sb-detail").getBoundingClientRect();
-          const wide = [...document.querySelectorAll("#sb-board .sb-panel *")].filter((n) => n.getClientRects().length && n.getBoundingClientRect().right > 391).map((n) => n.className);
+          const p = document.querySelector("#rn-board .rn-panel").getBoundingClientRect(), d = document.getElementById("sb-detail").getBoundingClientRect();
+          const wide = [...document.querySelectorAll("#rn-board .rn-panel *")].filter((n) => n.getClientRects().length && n.getBoundingClientRect().right > 391).map((n) => n.className);
           return { panel: [Math.round(p.left), Math.round(p.width)], body: getComputedStyle(document.querySelector("#sb-board .sb-body")).flexDirection, detailBottom: Math.round(d.bottom) <= innerHeight, wide, close: !!document.querySelector("#sb-detail .sb-detail-close") };
         })()`);
         expect(m).toEqual({ panel: [0, 390], body: "column", detailBottom: true, wide: [], close: true });
@@ -137,6 +140,58 @@ export default [
       }
       expect(reset).toBe(200);
       await page.until(`document.getElementById("settings").hidden && ${layers(0)}`, "settings closed");
+      expect(page.errors).toEqual([]);
+    },
+  },
+  {
+    name: "subagents-board (Stage 5.6b): Running now's second tab: the tabs and their counts, one layer, Alt+B between them, Back closes it, a Dismiss clears the count",
+    async run(ctx) {
+      const { page } = ctx;
+      await freshSession(ctx);
+      // a subagent that fails: its parent's row names it (failedAgents), the subagents tab counts it
+      const spawn = { action: "spawn", name: "e2e-sb-fail", message: "STUB_FAIL:400 the e2e stub refuses" };
+      expect(await postFromPage(page, `/api/sessions/${parent}/messages`, { text: `STUB_TOOL:subagent ${JSON.stringify(spawn)}` })).toBe(202);
+      await page.until(`(knownSessions().find((s) => s.id === "${parent}") || {}).failedAgents?.includes("e2e-sb-fail")`, "the parent's row names the failure", 20000);
+      // the sidebar's button: the sessions tab, one layer; the subagents tab's count and its words
+      await page.eval(`document.getElementById("rn-btn").click()`);
+      await page.until(`${onTab("sessions")} && ${layers(1)} && !${badge}.hidden && Number(${badge}.textContent) >= 1`, "the sessions tab, the subagents tab's count");
+      const n = await page.eval<number>(`Number(${badge}.textContent)`);
+      expect(await page.eval<string>(`document.getElementById("rn-tab-subagents").getAttribute("aria-label")`)).toBe(`${await tr(page, "rn.tabSubagents")} · ${await tr(page, "rn.tabNeeds", { count: n })}`);
+      const at = await page.eval<number>(`navigation.currentEntry.index`);
+      // a click on the tab: the subagents board, the same layer, no history
+      await page.eval(`document.getElementById("rn-tab-subagents").click()`);
+      const failed = `document.querySelector('#sb-main .sb-cell[data-needs="1"][data-state="failed"]')`;
+      await page.until(`${onTab("subagents")} && ${layers(1)} && ${failed}`, "the subagents tab with the failure");
+      expect(await page.eval<number>(`navigation.currentEntry.index`)).toBe(at);
+      // the arrows move between the tabs (the focus goes along); Alt+B on the sessions tab: the subagents tab
+      await page.eval(`document.getElementById("rn-tab-subagents").focus()`);
+      await page.key("ArrowLeft", "ArrowLeft", 37);
+      await page.until(`${onTab("sessions")} && document.activeElement === document.getElementById("rn-tab-sessions")`, "ArrowLeft: the sessions tab");
+      await altB(ctx);
+      await page.until(`${onTab("subagents")} && ${layers(1)} && document.activeElement === document.getElementById("rn-tab-subagents")`, "Alt+B: the subagents tab");
+      // Alt+B there closes it; the launcher's subagents board opens it on that tab; one Back closes it
+      await altB(ctx);
+      await page.until(`document.getElementById("rn-board").hidden && ${layers(0)} && !document.getElementById("app").inert`, "Alt+B closed it");
+      await page.eval(`document.getElementById("launch-btn").click()`);
+      await page.until(`!document.getElementById("launcher").hidden`, "the launcher");
+      const label = await tr(page, "sb.menu");
+      await page.eval(`[...document.querySelectorAll("#ln-list .ln-opt")].find((li) => li.querySelector(".ln-label").textContent === ${JSON.stringify(label)}).click()`);
+      await page.until(`${onTab("subagents")} && ${layers(1)} && ${failed}`, "the launcher opened the subagents tab");
+      await page.eval(`document.getElementById("rn-tab-sessions").click()`);
+      await page.until(`${onTab("sessions")} && ${layers(1)}`, "the sessions tab");
+      await page.eval(`history.back()`);
+      await page.until(`document.getElementById("rn-board").hidden && ${layers(0)} && !document.getElementById("app").inert`, "one Back closed it");
+      // (Stage 5.6a) a Dismiss on the board: the parent's row, and so the count, drop it at once
+      await page.eval(`openBoard()`);
+      await page.until(`${onTab("subagents")} && ${failed}`, "the board again");
+      const fid = await page.eval<string>(`[...document.querySelectorAll('#sb-main .sb-cell[data-needs="1"]')].find((c) => c.title === "e2e-sb-fail").dataset.id`);
+      await page.eval(`document.querySelector('#sb-main .sb-cell[data-id="${fid}"]').click()`);
+      await page.until(`document.querySelector("#sb-detail .sb-detail-name")?.textContent === "e2e-sb-fail" && document.querySelector("#sb-detail .sb-dismiss")`, "the failure's card");
+      await page.eval(`document.querySelector("#sb-detail .sb-dismiss").click()`);
+      await page.until(`!document.querySelector('#sb-main .sb-cell[data-id="${fid}"][data-needs]') && !(knownSessions().find((s) => s.id === "${parent}") || {}).failedAgents?.includes("e2e-sb-fail") && (${badge}.hidden || Number(${badge}.textContent) === ${n - 1})`, "dismissed: the board, the row and the count", 15000);
+      await page.eval(`document.getElementById("rn-close").focus()`);
+      await page.key("Escape", "Escape", 27);
+      await page.until(`document.getElementById("rn-board").hidden && ${layers(0)}`, "Esc closed it");
       expect(page.errors).toEqual([]);
     },
   },

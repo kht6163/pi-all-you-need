@@ -1,43 +1,38 @@
 // ---- subagents board (Stage 3.8i, D152; adapted from pi-pocket (MIT) web/subagents-board.js, agent-tile.js,
-// agent-now.js): every subagent of every session on one page over the app (a modal like the subagents list: #app
-// inert, a back-stack layer — Esc, Back, the backdrop and Close close it; no route of its own). A state-colored square
+// agent-now.js): every subagent of every session on one page over the app. Stage 5.6b (D291): the Running now board's
+// second tab (app.d/running.js: one modal, #rn-board, one back-stack layer — Esc, Back, the backdrop and Close close
+// it; no route of its own); its pane #sb-board is filled here, and the host calls boardShow / boardHide / boardEnd as
+// the tab shows, another shows, the board closes (its filter, search and pick kept between tabs). A state-colored square
 // per subagent in a row per session, the sessions that need you first; under a row a sub-tile per subagent at work there
 // with what it does now (6 per row, 3 on a phone, plus "Show N more"); a state bar and filter pills with counts; a
 // search (name, task, what it does now, error); "Needs you" (failures nobody dismissed); the selected one's card
 // (session, time, task, now, error) with Open, Stop and, for a failure, Dismiss. Arrows move between the squares, Enter
-// opens one. Opened from the launcher, Alt+B, the open session's menu (while it has subagents or is one) and the
-// subagents list. Stage 4.9j (D254): a sub-tile and the card say when one at work last did something, "stalled" past
+// opens one. Opened from the launcher, Alt+B (closed: opens it on this tab; the sessions tab: this tab; this tab:
+// closes it), the open session's menu (while it has subagents or is one) and the subagents list. Stage 4.9j (D254): a
+// sub-tile and the card say when one at work last did something, "stalled" when the stall watch says so (Stage 5.6a),
 // Settings > Extensions > Subagents' time (its listbox: extCard 12, /api/subagents/settings), and its waiting messages.
-// Data: GET /api/subagents/board (src/features/subagents-board.ts), fetched again while it shows: on
+// Data: GET /api/subagents/board (src/features/subagents-board.ts), fetched again while its tab shows: on
 // the `sessions` event (a session started or stopped working), when a stream (re)opens, and on a timer (3 s while one
 // works: what it does now changes without an event; 15 s otherwise). Server strings go in as text only.
 const { stallChoices, boardView, boardNeeds, boardNowText, boardModelText, boardMatches, boardRows, boardCounts, boardNeedsList, boardTiles, boardGrid, boardMove, boardBar, boardShortcut, fmtElapsed: sbElapsed } = window.PiaynLib;
 const sbPhone = matchMedia("(max-width: 699px)");
 /** Two clicks (or taps) on the same square or sub-tile this close together open it (pi-pocket DOUBLE_MS). */
 const SB_DOUBLE_MS = 350;
-// while the board shows: { opener, view (lib boardView), offset (server - local ms), error, filter, query, selected,
-// unpicked (a phone's detail bar closed: nothing is picked again until a pick), unfolded (rows showing every sub-tile),
-// timer, due (when it fires), tick, loading, again, sig, msg (the detail card's line), dismissing ("<id>:<answeredAt>" asked), last (a click) }
+// while the board shows this tab (and while another tab shows, kept): { view (lib boardView), offset (server - local
+// ms), error, filter, query, selected, unpicked (a phone's detail bar closed: nothing is picked again until a pick),
+// unfolded (rows showing every sub-tile), away (Stage 5.6b: another tab shows, nothing asked), timer, due (when it
+// fires), tick, loading, again, sig, msg (the detail card's line), dismissing ("<id>:<answeredAt>" asked), last (a click) }
 let sb = null;
 
+/** Fills the subagents tab's pane (#sb-board, made by app.d/running.js buildRunning). */
 function buildBoard() {
-  // (focusable: a click on its plain parts keeps the focus, and Esc, in the board)
-  const { box, back, panel } = sheetFrame({ id: "sb-board", box: "sb-board", panel: "sb-panel", tag: "section", title: "sb-title", backdrop: "sb-backdrop", focusable: true });
+  const pane = $("sb-board");
   const head = el("div", "sb-head");
-  const titles = el("div", "sb-titles");
-  const title = el("h2", "cf-title sb-title");
-  title.id = "sb-title";
-  title.append(icon("sparkle"), el("span", "sb-title-text"));
   const sub = el("p", "sb-sub");
   sub.id = "sb-sub";
-  titles.append(title, sub);
   const search = uiInput({ key: "sb-q", value: "", lead: "search", oninput: (v) => { if (!sb) return; sb.query = v; renderBoard(); } });
   search.classList.add("sb-search");
-  const close = el("button", "icon-btn bp-close sb-close");
-  close.id = "sb-close";
-  close.type = "button";
-  close.append(icon("x"));
-  head.append(titles, search, close);
+  head.append(sub, search);
   const summary = el("div", "sb-summary");
   summary.id = "sb-summary";
   const body = el("div", "sb-body");
@@ -54,19 +49,13 @@ function buildBoard() {
   msg.setAttribute("role", "status");
   const keys = el("p", "sb-keys");
   keys.id = "sb-keys";
-  panel.append(head, summary, body, msg, keys);
-  document.body.append(box);
-  back.onclick = () => closeBoard(true);
-  close.onclick = () => closeBoard(true);
-  box.addEventListener("keydown", sbKey);
-  box.addEventListener("click", sbClick);
+  pane.append(head, summary, body, msg, keys);
+  pane.addEventListener("keydown", sbKey);
+  pane.addEventListener("click", sbClick);
 }
 buildBoard();
 function sbInput() { return document.querySelector('#sb-board [data-ui-key="sb-q"]'); }
 function labelBoard() {
-  document.querySelector("#sb-title .sb-title-text").textContent = t("sb.title");
-  $("sb-close").setAttribute("aria-label", t("sb.close"));
-  $("sb-close").title = t("sb.close");
   const q = sbInput();
   q.placeholder = t("sb.search");
   q.setAttribute("aria-label", t("sb.search"));
@@ -347,9 +336,9 @@ function renderBoardDetail(rows) {
   }
   box.replaceChildren(head, facts, acts);
 }
-/** The running times tick (text only) while the board shows. */
+/** The running times tick (text only) while the tab shows. */
 function tickBoard() {
-  if (!sb || !sb.view) return;
+  if (!sb || !sb.view || sb.away) return;
   for (const n of $("sb-board").querySelectorAll(".sb-when[data-at]")) {
     const txt = sbElapsed(sbServerNow() - Number(n.dataset.at));
     if (n.textContent !== txt) n.textContent = txt;
@@ -368,13 +357,13 @@ function sbPick(id) {
 }
 /** Open a session (a subagent's or a row's): its hash; the board closes on the hashchange (the open one: at once). */
 function sbGo(id) {
-  if (id === current) { closeBoard(false); return; }
+  if (id === current) { closeRunning(false); return; }
   location.hash = `#${id}`;
 }
 function sbClick(e) {
   if (!sb) return;
   const go = e.target.closest("a[data-go]");
-  if (go) { if (go.dataset.go === current) { e.preventDefault(); closeBoard(false); } return; } // (another: the link's hashchange)
+  if (go) { if (go.dataset.go === current) { e.preventDefault(); closeRunning(false); } return; } // (another: the link's hashchange)
   const b = e.target.closest("button");
   if (!b || !$("sb-board").contains(b)) return;
   if (b.classList.contains("sb-filter")) { sb.filter = sb.filter === b.dataset.filter ? "all" : b.dataset.filter; renderBoard(); }
@@ -386,16 +375,14 @@ function sbClick(e) {
 }
 function sbKey(e) {
   if (!sb || e.isComposing || e.keyCode === 229) return;
-  const panel = document.querySelector("#sb-board .sb-panel");
   const typing = e.target === sbInput();
+  // (Stage 5.6b) Esc and Tab are the board's (app.d/running.js rnKey: it closes, Tab stays in the panel), but this Esc
+  // in the search with words clears them
   if (e.key === "Escape") {
-    e.preventDefault(); e.stopPropagation();
-    if (typing && sbInput().value) { sbInput().value = ""; sb.query = ""; renderBoard(); return; } // (this Esc clears the search)
-    closeBoard(true);
+    if (typing && sbInput().value) { e.preventDefault(); e.stopPropagation(); sbInput().value = ""; sb.query = ""; renderBoard(); }
     return;
   }
-  if (e.key === "Tab") { trapTab(e, [...panel.querySelectorAll("button:not([disabled]), a[href], input")].filter((n) => n.getClientRects().length)); return; } // the focus stays in the panel
-  if (typing || e.altKey || e.ctrlKey || e.metaKey) return;
+  if (e.key === "Tab" || typing || e.altKey || e.ctrlKey || e.metaKey) return;
   const cell = e.target.closest && e.target.closest(".sb-cell");
   if (e.key === "Enter") {
     if (cell) { e.preventDefault(); sbGo(cell.dataset.id); }
@@ -439,6 +426,7 @@ async function boardDismiss() {
 /** Fetch the board (one request at a time: one asked meanwhile runs after it), then the next by the timer. */
 async function loadBoard() {
   if (!sb) return;
+  if (sb.away) { clearTimeout(sb.timer); sb.due = 0; return; } // (Stage 5.6b) another tab shows: boardShow asks when this one does
   if (sb.loading) { sb.again = true; return; }
   clearTimeout(sb.timer);
   sb.due = 0;
@@ -461,48 +449,62 @@ async function loadBoard() {
   }
   renderBoard();
   if (sb.again) { sb.again = false; loadBoard(); return; }
-  if (sb.due) return; // (Stage 4.8g, D243) an event's ask set while this one was on its way stays (boardSoon; its answer may be older)
+  if (sb.due || sb.away) return; // (Stage 4.8g, D243) an event's ask set while this one was on its way stays (boardSoon; its answer may be older); (Stage 5.6b) another tab shows
   const working = !!sb.view && sb.view.sessions.some((s) => s.agents.some((a) => a.state === "working"));
   pollLater(sb, working ? 3000 : 15000, loadBoard);
 }
 /** Fetch again soon (an event said something changed): one waiting fetch, never put off by the next event. */
 function boardSoon() { pollSoon(sb, loadBoard); }
 
-function openBoard() {
-  if (sb) return;
-  sb = { opener: sheetOpener(), view: null, offset: 0, error: "", filter: "all", query: "", selected: null, unfolded: new Set(), timer: 0, due: 0, loading: false, again: false, sig: "", msg: "", dismissing: null, last: null, unpicked: false, tick: App.tick(tickBoard) };
-  sbInput().value = "";
+/** The board on its subagents tab (app.d/running.js openRunning: open already, that tab shows). */
+function openBoard() { openRunning("subagents"); }
+/**
+ * (Stage 5.6b, D291) The subagents tab shows (app.d/running.js rnShowTab): its state made once per opening of the
+ * board (kept while another tab shows), drawn and asked for.
+ */
+function boardShow() {
+  if (!sb) {
+    sb = { view: null, offset: 0, error: "", filter: "all", query: "", selected: null, unfolded: new Set(), away: false, timer: 0, due: 0, loading: false, again: false, sig: "", msg: "", dismissing: null, last: null, unpicked: false, tick: App.tick(tickBoard) };
+    sbInput().value = "";
+  }
+  sb.away = false;
+  sb.sig = "";
   renderBoard();
-  sheetShow($("sb-board"), "subagents-board", () => closeBoard(true));
-  (desktop() ? sbInput() : $("sb-close")).focus(); // (a phone's keyboard comes up only when asked for)
   loadBoard();
 }
-/** Closes it; refocus: the focus goes back to where it was opened from. The registry's close is the quiet one. */
-function closeBoard(refocus) {
+/** Another tab shows: nothing is asked meanwhile (its timer stops); what it shows stays for when it shows again. */
+function boardHide() {
   if (!sb) return;
-  const { opener } = sb;
+  sb.away = true;
+  clearTimeout(sb.timer);
+  sb.due = 0;
+}
+/** The board closed (app.d/running.js closeRunning): the tab's state goes. */
+function boardEnd() {
+  if (!sb) return;
   clearTimeout(sb.timer);
   sb.tick();
   sb = null;
-  sheetHide($("sb-board"), "subagents-board", () => { for (const id of ["sb-summary", "sb-needs", "sb-main", "sb-detail", "sb-msg"]) $(id).replaceChildren(); });
-  if (refocus) focusBack(opener);
+  for (const id of ["sb-summary", "sb-needs", "sb-main", "sb-detail", "sb-msg"]) $(id).replaceChildren();
 }
-App.overlay("subagents-board", { close: () => closeBoard(), closeOn: { login: 85, hashchange: 45, "open:overlay": 45, "open:launcher": 55, "open:settings": 65, settings: 55 } });
 sbPhone.addEventListener("change", () => { if (sb) { sb.sig = ""; renderBoard(); } });
-document.addEventListener("visibilitychange", () => { if (sb && !document.hidden) boardSoon(); }); // (a hidden tab asked nothing)
-// every session's busy changed (a subagent started or stopped working), or a stream (re)opened: fetch again soon
-function onBoardActivity() { if (sb) boardSoon(); }
+document.addEventListener("visibilitychange", () => { if (sb && !sb.away && !document.hidden) boardSoon(); }); // (a hidden tab asked nothing)
+// every session's busy changed (a subagent started or stopped working), or a stream (re)opened: fetch again soon (its tab shown)
+function onBoardActivity() { if (sb && !sb.away) boardSoon(); }
 App.onSse("sessions", onBoardActivity, { stream: "both", order: 135 }); // (Stage 3.8i)
 App.onSse("open", onBoardActivity, { stream: "both", order: 145 }); // (Stage 3.8i: events may have been missed)
 App.on("relocalize", () => { labelBoard(); if (sb) { sb.sig = ""; renderBoard(); } }, 295);
 App.on("launcher", (L) => L.act(t("sb.menu"), "sparkle", () => { leaveSettings(); openBoard(); }, { keys: "Alt B", keywords: "subagents board all sessions" }), 85);
 // the open session's menu, while it has subagents or is one
 App.on("sessionMenu", (menu, s) => menu.item({ act: "subagents-board", icon: "sparkle", label: "sb.menu", hidden: s.id !== current || !(window.PiaynLib.subagentList(lastState).length || window.PiaynLib.subagentParent(lastState)), run: () => openBoard() }), 85);
-// Alt+B: opens the board, or closes it when open; nothing behind another modal or the picker
+// Alt+B: opens the board on this tab; on the sessions tab, this tab; on this tab, closes it; nothing behind another
+// modal or the picker
 addEventListener("keydown", (e) => {
   if ($("app").hidden || pk || e.defaultPrevented) return;
   if (!boardShortcut(e, { mac: isMac, typing: isTyping(e.target), altGraph: !!(e.getModifierState && e.getModifierState("AltGraph")) })) return;
-  if (sb) { e.preventDefault(); closeBoard(true); return; }
+  const tab = runningTab();
+  if (tab === "subagents") { e.preventDefault(); closeRunning(true); return; }
+  if (tab) { e.preventDefault(); rnShowTab("subagents"); $("rn-tab-subagents").focus(); return; }
   if ($("app").inert) return;
   e.preventDefault();
   leaveSettings();

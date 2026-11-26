@@ -129,7 +129,7 @@ describe("lib.d/subagents-board.js", () => {
 });
 
 describe("app.d/subagents-board.js", () => {
-  test("registrations: orders ending in 5 (track 3.8i), the overlay's occasions, both streams' sessions and open events", () => {
+  test("registrations: orders ending in 5 (track 3.8i), no overlay of its own (5.6b: Running now's tab), both streams' sessions and open events", () => {
     for (const hook of ["relocalize", "launcher", "sessionMenu"]) {
       const h = hooks(frag, hook);
       expect([hook, h.length, h.every((x) => x.order % 10 === 5)]).toEqual([hook, 1, true]);
@@ -138,13 +138,27 @@ describe("app.d/subagents-board.js", () => {
     expect(hooks(frag, "launcher")[0]).toMatchObject({ order: 85 });
     expect(hooks(frag, "launcher")[0].fn).toContain('keys: "Alt B"');
     expect(menuEntry(app, "sessionMenu", "subagents-board")).toContain("hidden: s.id !== current || !(window.PiaynLib.subagentList(lastState).length || window.PiaynLib.subagentParent(lastState))");
-    const ov = overlayRegs(app).find((o) => o.name === "subagents-board");
-    expect(ov).toMatchObject({ close: "() => closeBoard()", closeOn: { login: 85, hashchange: 45, "open:overlay": 45, "open:launcher": 55, "open:settings": 65, settings: 55 } });
+    // (Stage 5.6b, D291) Running now's second tab: its overlay and layer are the board's ("running-now"), it opens the board there
+    expect(overlayRegs(app).find((o) => o.name === "subagents-board")).toBeUndefined();
+    expect([frag.includes("sheetFrame("), frag.includes("sheetShow("), frag.includes("closeBoard")]).toEqual([false, false, false]);
     expect(sseRegs(frag).map((r) => [r.event, r.fn, r.stream, r.order])).toEqual([["sessions", "onBoardActivity", "both", 135], ["open", "onBoardActivity", "both", 145]]);
-    const open = fnBody(app, "openBoard");
-    for (const s of ["sb = { opener: sheetOpener(), ", 'sheetShow($("sb-board"), "subagents-board", () => closeBoard(true));', "loadBoard();"]) expect([s, open.includes(s)]).toEqual([s, true]);
-    const close = fnBody(app, "closeBoard");
-    for (const s of ['sheetHide($("sb-board"), "subagents-board", ', "if (refocus) focusBack(opener);", "clearTimeout(sb.timer);", "sb.tick();"]) expect([s, close.includes(s)]).toEqual([s, true]);
+    expect(fnBody(app, "onBoardActivity")).toContain("if (sb && !sb.away) boardSoon();");
+    expect(fnBody(app, "openBoard")).toContain('openRunning("subagents");');
+    // the pane the host made, filled here; shown, left (nothing asked meanwhile, the rest kept), ended with the board
+    expect(fnBody(app, "buildBoard")).toContain('const pane = $("sb-board");');
+    const show = fnBody(app, "boardShow");
+    for (const s of ["if (!sb) {", "tick: App.tick(tickBoard)", "sb.away = false;", "renderBoard();", "loadBoard();"]) expect([s, show.includes(s)]).toEqual([s, true]);
+    expect(fnBody(app, "boardHide")).toContain("sb.away = true;\n  clearTimeout(sb.timer);");
+    const end = fnBody(app, "boardEnd");
+    for (const s of ["clearTimeout(sb.timer);", "sb.tick();", "sb = null;"]) expect([s, end.includes(s)]).toEqual([s, true]);
+    expect(fnBody(app, "loadBoard")).toContain("if (sb.away) { clearTimeout(sb.timer); sb.due = 0; return; }");
+    // Alt+B: closed, the board on this tab; the sessions tab, this tab; this tab, closed
+    expect(frag).toContain('if (tab === "subagents") { e.preventDefault(); closeRunning(true); return; }');
+    expect(frag).toContain('if (tab) { e.preventDefault(); rnShowTab("subagents"); $("rn-tab-subagents").focus(); return; }');
+    // its Esc in the search with words clears them; any other Esc and Tab are the board's (app.d/running.js rnKey)
+    const key = fnBody(app, "sbKey");
+    expect(key).toContain('if (typing && sbInput().value) { e.preventDefault(); e.stopPropagation(); sbInput().value = ""; sb.query = ""; renderBoard(); }');
+    expect([key.includes("trapTab("), key.includes("closeRunning")]).toEqual([false, false]);
     // the subagents list links to it, from the pill's place
     expect(publicSource("app.d/subagents.js")).toContain("all.onclick = () => { closeSubagents(true); openBoard(); };");
   });
@@ -165,7 +179,8 @@ describe("app.d/subagents-board.js", () => {
     const en = keys("en");
     expect(en.length).toBeGreaterThan(40);
     for (const loc of ["ko", "ja", "zh-CN"]) expect([loc, keys(loc)]).toEqual([loc, en]);
-    for (const k of ["sb.title", "sb.menu", "sb.keys", "sb.needs", "sb.dismiss", "sb.state.failed", "sb.state.working", "sb.state.stopped", "sb.state.done", "sb.count.done", "sb.listLink", "sb.state.queued", "sb.count.queued"]) expect([k, en.includes(k)]).toEqual([k, true]);
+    expect([en.includes("sb.title"), en.includes("sb.close")]).toEqual([false, false]); // (Stage 5.6b: the tab's name, the board's Close)
+    for (const k of ["sb.menu", "sb.keys", "sb.needs", "sb.dismiss", "sb.state.failed", "sb.state.working", "sb.state.stopped", "sb.state.done", "sb.count.done", "sb.listLink", "sb.state.queued", "sb.count.queued"]) expect([k, en.includes(k)]).toEqual([k, true]);
     const css = cssSource();
     for (const w of [5, 50, 100]) expect(css).toContain(`.sb-seg[data-w="${w}"]{ flex-grow:${w}; }`);
     expect(css).toContain('.sb-cell[data-state="failed"], .sb-mark[data-state="failed"], .sb-seg[data-state="failed"]{ background:var(--danger); }');

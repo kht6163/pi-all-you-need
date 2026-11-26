@@ -268,7 +268,7 @@ describe("the sheets over the app use them (Stage 5.5o)", () => {
   // [fragment, build function, box id, open function, the line that shows it, close function, back-stack name]
   const SHEETS: [string, string, string, string, string, string][] = [
     ["all-designs", "adBuild", "all-designs", "adOpen", 'sheetShow($("all-designs"), "all-designs", () => adClose(true));', "adClose"],
-    ["subagents-board", "buildBoard", "sb-board", "openBoard", 'sheetShow($("sb-board"), "subagents-board", () => closeBoard(true));', "closeBoard"],
+    // (Stage 5.6b, D291: the subagents board is Running now's second tab, its pane: tests/ui-subagents-board.test.ts)
     ["running", "buildRunning", "rn-board", "openRunning", 'sheetShow($("rn-board"), "running-now", () => closeRunning(true));', "closeRunning"],
     ["subagents", "buildSubagents", "sa-list", "openSubagents", 'sheetShow($("sa-list"), "subagents", () => closeSubagents(true));', "closeSubagents"],
     ["ssh", "sshAskBuild", "ssh-ask", "sshOpenAsk", 'sheetShow(d.box, "ssh-auth", () => closeSshAsk(false));', "closeSshAsk"],

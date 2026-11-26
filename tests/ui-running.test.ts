@@ -137,6 +137,25 @@ describe("app.d/running.js", () => {
     for (const s of ["const opener = sheetOpener();", 'sheetShow($("rn-board"), "running-now", () => closeRunning(true));', "loadRunning();", "const kept = rnKept && rnKept.value;"]) expect([s, open.includes(s)]).toEqual([s, true]);
     const close = fnBody(app, "closeRunning");
     for (const s of ['sheetHide($("rn-board"), "running-now", ', "if (refocus) focusBack(opener);", "clearTimeout(rn.timer);", "clearInterval(rn.tick);"]) expect([s, close.includes(s)]).toEqual([s, true]);
+    // (Stage 5.6b, D291) two tabs in one modal: a tablist, its panes (the subagents board fills #sb-board), one layer
+    expect(frag).toContain('const RN_TABS = [["sessions", "rn-pane-sessions", "rn.tabSessions"], ["subagents", "sb-board", "rn.tabSubagents"]];');
+    const build = fnBody(app, "buildRunning");
+    for (const s of ['tabs.setAttribute("role", "tablist");', 'b.setAttribute("role", "tab");', 'b.setAttribute("aria-controls", pane);', 'sessions.setAttribute("role", "tabpanel");', 'agents.id = "sb-board";', "panel.append(head, sessions, agents);"]) expect([s, build.includes(s)]).toEqual([s, true]);
+    expect(open).toContain("if (rn) { rnShowTab(tab); return; }");
+    const show = fnBody(app, "rnShowTab");
+    for (const s of ['b.setAttribute("aria-selected", String(on));', "b.tabIndex = on ? 0 : -1;", "$(pane).hidden = !on;", "rn.away = true;", "boardShow();", "boardHide();", "if (back) loadRunning();"]) expect([s, show.includes(s)]).toEqual([s, true]);
+    expect([show.includes("backStack"), show.includes("sheetShow"), show.includes("syncHash")]).toEqual([false, false, false]); // (no history)
+    expect(close).toContain("boardEnd();");
+    expect(fnBody(app, "loadRunning")).toContain("if (me.away) { clearTimeout(me.timer); me.due = 0; return; }");
+    expect(fnBody(app, "onRunningActivity")).toContain("if (rn && !rn.away) runningSoon();");
+    // the arrows, Home and End move between the tabs; Tab stays in the panel, the tab not chosen out of its order
+    const key = fnBody(app, "rnKey");
+    expect(key).toContain(':is(button:not([disabled]), a[href], input:not([disabled])):not([tabindex="-1"])');
+    expect(key).toContain("rnShowTab(to);");
+    // the tabs' counts: the sessions at work (the button's), the subagents that need you (every row's failedAgents)
+    const count = fnBody(app, "rnSyncCount");
+    expect(count).toContain("const needs = new Set(shown.flatMap((s) => (Array.isArray(s.failedAgents) ? s.failedAgents.map((a) => `${s.id}:${a}`) : []))).size;");
+    expect(count).toContain('rnTabCount("subagents", needs, ');
     // the sidebar's button beside its close; the sprite's activity icon
     expect(frag).toContain('$("side-close").before(b);');
     expect((htmlSource().match(/<symbol id="i-activity" /g) ?? []).length).toBe(1);

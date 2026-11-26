@@ -379,8 +379,8 @@ function uiInput({ key, value, oninput, placeholder, secret, mono, lead, label, 
   return box;
 }
 
-// ---- modal sheets (Stage 5.5o, review F1): what the sheets over the app share (all designs, the subagents board,
-// Running now, the subagents list, the SSH login question, push, usage, PR watch, the branch picker, background,
+// ---- modal sheets (Stage 5.5o, review F1): what the sheets over the app share (all designs, Running now with its
+// subagents board tab (Stage 5.6b), the subagents list, the SSH login question, push, usage, PR watch, the branch picker, background,
 // scheduled messages; public/app.d). A sheet is a <div class="confirm …"> in the body, outside #app: a backdrop and a
 // dialog panel; it shows as a back-stack layer with #app inert behind it, keeps Tab inside it and gives the focus back to
 // where it was opened from. Each keeps its own state, contents, keys, first focus and overlay line.

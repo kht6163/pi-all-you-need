@@ -2654,6 +2654,12 @@
     "rn.schedMore": "ほかに予約 {count} 件",
     "rn.skipped": "スキップ {count}", // SHORT
     "rn.paused": "一時停止中", // SHORT
+    // Stage 5.6b: ボードの二つのタブ（セッション、サブエージェント: サブエージェントボード）とその数
+    "rn.tabs": "実行中: セッションまたはサブエージェント",
+    "rn.tabSessions": "セッション",
+    "rn.tabSubagents": "サブエージェント",
+    "rn.tabAtWork": "{count} 件が作業中",
+    "rn.tabNeeds": "{count} 件が要対応",
 
     // ---- schedules
     // scheduled messages (Stage 2.5k): POST /api/sessions/:id/schedules, #sched-chip, /schedule, the list in #ctx-dialog
@@ -3415,11 +3421,9 @@
 
     // ---- subagents-board
     // The subagents board (Stage 3.8i): every session's subagents on one page (launcher, Alt+B, the session menu, the list)
-    "sb.title": "サブエージェント",
     "sb.menu": "サブエージェントボード",
     "sb.keys": "サブエージェントボードを開く・閉じる",
     "sb.listLink": "すべてのセッションのサブエージェント",
-    "sb.close": "閉じる",
     "sb.search": "サブエージェントやタスクを検索",
     "sb.keysHint": "←→↑↓ 移動 · Enter 開く · Esc 閉じる",
     "sb.sub": "{sessions} セッションのサブエージェント {count} 件",

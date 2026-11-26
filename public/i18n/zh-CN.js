@@ -2655,6 +2655,12 @@
     "rn.schedMore": "另有 {count} 条定时消息",
     "rn.skipped": "已跳过 {count}", // SHORT
     "rn.paused": "已暂停", // SHORT
+    // Stage 5.6b: 看板的两个标签页（会话、子代理：子代理看板）及其数量
+    "rn.tabs": "正在运行：会话或子代理",
+    "rn.tabSessions": "会话",
+    "rn.tabSubagents": "子代理",
+    "rn.tabAtWork": "{count} 个正在工作",
+    "rn.tabNeeds": "{count} 个需要你处理",
 
     // ---- schedules
     // scheduled messages (Stage 2.5k): POST /api/sessions/:id/schedules, #sched-chip, /schedule, the list in #ctx-dialog
@@ -3416,11 +3422,9 @@
 
     // ---- subagents-board
     // The subagents board (Stage 3.8i): every session's subagents on one page (launcher, Alt+B, the session menu, the list)
-    "sb.title": "子代理",
     "sb.menu": "子代理看板",
     "sb.keys": "打开或关闭子代理看板",
     "sb.listLink": "所有会话的子代理",
-    "sb.close": "关闭",
     "sb.search": "查找子代理或任务",
     "sb.keysHint": "←→↑↓ 移动 · Enter 打开 · Esc 关闭",
     "sb.sub": "{sessions} 个会话中的 {count} 个子代理",

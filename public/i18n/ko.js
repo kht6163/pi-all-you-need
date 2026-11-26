@@ -2678,6 +2678,12 @@
     "rn.schedMore": "예약 {count}개 더",
     "rn.skipped": "건너뜀 {count}", // SHORT
     "rn.paused": "멈춤", // SHORT
+    // Stage 5.6b: 보드의 두 탭(세션, 서브에이전트: 서브에이전트 보드)과 그 개수
+    "rn.tabs": "지금 실행 중: 세션 또는 서브에이전트",
+    "rn.tabSessions": "세션",
+    "rn.tabSubagents": "서브에이전트",
+    "rn.tabAtWork": "{count}개 작업 중",
+    "rn.tabNeeds": "{count}개 확인 필요",
 
     // ---- schedules
     // scheduled messages (Stage 2.5k): POST /api/sessions/:id/schedules, #sched-chip, /schedule, the list in #ctx-dialog
@@ -3439,11 +3445,9 @@
 
     // ---- subagents-board
     // The subagents board (Stage 3.8i): every session's subagents on one page (launcher, Alt+B, the session menu, the list)
-    "sb.title": "서브에이전트",
     "sb.menu": "서브에이전트 보드",
     "sb.keys": "서브에이전트 보드 열기·닫기",
     "sb.listLink": "모든 세션의 서브에이전트",
-    "sb.close": "닫기",
     "sb.search": "서브에이전트나 작업 찾기",
     "sb.keysHint": "←→↑↓ 이동 · Enter 열기 · Esc 닫기",
     "sb.sub": "세션 {sessions}개의 서브에이전트 {count}개",
