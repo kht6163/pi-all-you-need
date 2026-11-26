@@ -67,15 +67,7 @@ function prwSyncChip() {
 
 // the dialog
 function buildPrWatch() {
-  const box = el("div", "confirm prw-dialog");
-  box.id = "prw-dialog";
-  box.hidden = true;
-  const back = el("div", "cf-backdrop");
-  back.id = "prw-backdrop";
-  const panel = el("div", "cf-panel prw-panel");
-  panel.setAttribute("role", "dialog");
-  panel.setAttribute("aria-modal", "true");
-  panel.setAttribute("aria-labelledby", "prw-title");
+  const { box, back, panel } = sheetFrame({ id: "prw-dialog", box: "prw-dialog", panel: "prw-panel", title: "prw-title", backdrop: "prw-backdrop" });
   const head = el("div", "bp-head prw-head");
   const title = el("h2", "cf-title bp-title");
   title.id = "prw-title";
@@ -92,7 +84,6 @@ function buildPrWatch() {
   msg.hidden = true;
   msg.setAttribute("role", "status");
   panel.append(head, body, msg);
-  box.append(back, panel);
   document.body.append(box);
   back.onclick = () => closePrWatch(true);
   close.onclick = () => closePrWatch(true);
@@ -100,13 +91,7 @@ function buildPrWatch() {
     if (!prwDlg || e.isComposing || e.keyCode === 229) return;
     if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closePrWatch(true); return; }
     if (e.key === "Enter" && e.target && e.target.id === "prw-pr") { e.preventDefault(); void prwDo("start", 0); return; }
-    if (e.key === "Tab") { // the focus stays in the panel
-      const stops = [...panel.querySelectorAll("button:not([disabled]), a[href], input:not([disabled])")];
-      if (!stops.length) return;
-      const i = stops.indexOf(document.activeElement);
-      if (e.shiftKey && i <= 0) { e.preventDefault(); stops[stops.length - 1].focus(); }
-      else if (!e.shiftKey && i === stops.length - 1) { e.preventDefault(); stops[0].focus(); }
-    }
+    if (e.key === "Tab") trapTab(e, [...panel.querySelectorAll("button:not([disabled]), a[href], input:not([disabled])")]); // the focus stays in the panel
   });
 }
 buildPrWatch();
@@ -241,14 +226,9 @@ async function prwLoad() {
 }
 function openPrWatch() {
   if (prwDlg || !current) return;
-  App.closeOverlays("open:overlay");
-  const a = document.activeElement;
-  if (document.body.classList.contains("drawer-open")) setDrawer(false);
-  prwDlg = { opener: a && a !== document.body ? a : null, sid: current, loading: true, failed: false, enabled: true, refused: "", maxSent: 10, maxPerSession: 5, busy: false, msg: null, asking: 0 };
+  prwDlg = { opener: sheetOpener(), sid: current, loading: true, failed: false, enabled: true, refused: "", maxSent: 10, maxPerSession: 5, busy: false, msg: null, asking: 0 };
   renderPrWatch();
-  $("prw-dialog").hidden = false;
-  backStack.open("pr-watch", () => closePrWatch(true));
-  $("app").inert = true;
+  sheetShow($("prw-dialog"), "pr-watch", () => closePrWatch(true));
   $("prw-close").focus();
   void prwLoad();
 }
@@ -257,12 +237,8 @@ function closePrWatch(refocus) {
   if (!prwDlg) return;
   const { opener } = prwDlg;
   prwDlg = null;
-  backStack.close("pr-watch");
-  $("prw-dialog").hidden = true;
-  $("prw-body").replaceChildren();
-  $("app").inert = false;
-  syncInert();
-  if (refocus && opener && opener.isConnected && !opener.closest("[inert]") && opener.getClientRects().length) opener.focus();
+  sheetHide($("prw-dialog"), "pr-watch", () => $("prw-body").replaceChildren());
+  if (refocus) focusBack(opener);
 }
 App.overlay("pr-watch", { close: () => closePrWatch(), closeOn: { login: 66, hashchange: 26, "open:overlay": 16, "open:menu": 16, "open:launcher": 36, "open:settings": 46, settings: 36 } });
 

@@ -479,15 +479,7 @@ async function postSpendSettings(body, okText, focus, clearDraft) {
 
 // the Usage dialog
 function buildSpendDialog() {
-  const box = el("div", "confirm spend-dialog");
-  box.id = "spend-dialog";
-  box.hidden = true;
-  const back = el("div", "cf-backdrop");
-  back.id = "spend-backdrop";
-  const panel = el("div", "cf-panel spd-panel");
-  panel.setAttribute("role", "dialog");
-  panel.setAttribute("aria-modal", "true");
-  panel.setAttribute("aria-labelledby", "spd-title");
+  const { box, back, panel } = sheetFrame({ id: "spend-dialog", box: "spend-dialog", panel: "spd-panel", title: "spd-title", backdrop: "spend-backdrop" });
   const head = el("div", "bp-head spd-head");
   const title = el("h2", "cf-title bp-title");
   title.id = "spd-title";
@@ -500,20 +492,13 @@ function buildSpendDialog() {
   const body = el("div", "spd-body");
   body.id = "spd-body";
   panel.append(head, body);
-  box.append(back, panel);
   document.body.append(box);
   back.onclick = () => closeSpendDialog(true);
   close.onclick = () => closeSpendDialog(true);
   box.addEventListener("keydown", (e) => {
     if (!spDlg || e.isComposing || e.keyCode === 229) return;
     if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeSpendDialog(true); return; }
-    if (e.key === "Tab") { // the focus stays in the panel
-      const stops = [...panel.querySelectorAll("button:not([disabled]), a[href], summary, input:not([disabled])")];
-      if (!stops.length) return;
-      const i = stops.indexOf(document.activeElement);
-      if (e.shiftKey && i <= 0) { e.preventDefault(); stops[stops.length - 1].focus(); }
-      else if (!e.shiftKey && i === stops.length - 1) { e.preventDefault(); stops[0].focus(); }
-    }
+    if (e.key === "Tab") trapTab(e, [...panel.querySelectorAll("button:not([disabled]), a[href], summary, input:not([disabled])")]); // the focus stays in the panel
   });
 }
 buildSpendDialog();
@@ -589,14 +574,9 @@ async function spdLoad() {
 function openSpendDialog(sid) {
   if (!sid) return;
   if (spDlg) { if (spDlg.sid === sid) return; closeSpendDialog(false); }
-  App.closeOverlays("open:overlay");
-  const a = document.activeElement;
-  if (document.body.classList.contains("drawer-open")) setDrawer(false);
-  spDlg = { opener: a && a !== document.body ? a : null, sid, view: null, loading: true, failed: false, seq: 0, draft: null, busy: false, msg: null };
+  spDlg = { opener: sheetOpener(), sid, view: null, loading: true, failed: false, seq: 0, draft: null, busy: false, msg: null };
   renderSpendDialog();
-  $("spend-dialog").hidden = false;
-  backStack.open("spend", () => closeSpendDialog(true));
-  $("app").inert = true;
+  sheetShow($("spend-dialog"), "spend", () => closeSpendDialog(true));
   $("spd-close").focus();
   void spdLoad();
 }
@@ -605,12 +585,8 @@ function closeSpendDialog(refocus) {
   if (!spDlg) return;
   const { opener } = spDlg;
   spDlg = null;
-  backStack.close("spend");
-  $("spend-dialog").hidden = true;
-  $("spd-body").replaceChildren();
-  $("app").inert = false;
-  syncInert();
-  if (refocus && opener && opener.isConnected && !opener.closest("[inert]") && opener.getClientRects().length) opener.focus();
+  sheetHide($("spend-dialog"), "spend", () => $("spd-body").replaceChildren());
+  if (refocus) focusBack(opener);
 }
 App.overlay("spend", { close: () => closeSpendDialog(false), closeOn: { login: 75, hashchange: 35, "open:overlay": 25, "open:menu": 25, "open:launcher": 45, "open:settings": 55, settings: 45 } });
 /**

@@ -124,9 +124,9 @@ describe("app.d/all-designs.js", () => {
 
   test("open and close: a modal over the app; a row closes it and opens its session's canvas on that design (a view, never a mark)", () => {
     const open = fnBody(app, "adOpen");
-    for (const s of ['App.closeOverlays("open:overlay");', 'backStack.open("all-designs", () => adClose(true));', '$("app").inert = true;', "adLoad();"]) expect([s, open.includes(s)]).toEqual([s, true]);
+    for (const s of ["ad = { opener: sheetOpener(), ", 'sheetShow($("all-designs"), "all-designs", () => adClose(true));', "adLoad();"]) expect([s, open.includes(s)]).toEqual([s, true]);
     const close = fnBody(app, "adClose");
-    for (const s of ['backStack.close("all-designs");', '$("all-designs").hidden = true;', '$("app").inert = false;', "syncInert();"]) expect([s, close.includes(s)]).toEqual([s, true]);
+    for (const s of ['sheetHide($("all-designs"), "all-designs", ', "if (refocus) focusBack(opener);"]) expect([s, close.includes(s)]).toEqual([s, true]);
     const pick = fnBody(app, "adPick");
     expect(pick).toContain("adClose(false);\n  openDesign(sid, allDesignsWant(d));");
     expect(pick).not.toContain("mark");

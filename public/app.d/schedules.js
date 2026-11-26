@@ -87,15 +87,7 @@ $("sched-chip").onclick = () => { if (current) editSchedules(current); };
 
 // ---- the sheet -----------------------------------------------------------------------------------------------------------
 function schBuild() {
-  const box = el("div", "confirm sch-board");
-  box.id = "sched-sheet";
-  box.hidden = true;
-  const back = el("div", "cf-backdrop");
-  const panel = el("section", "cf-panel sch-pnl");
-  panel.setAttribute("role", "dialog");
-  panel.setAttribute("aria-modal", "true");
-  panel.setAttribute("aria-labelledby", "sch-title");
-  panel.tabIndex = -1;
+  const { box, back, panel } = sheetFrame({ id: "sched-sheet", box: "sch-board", panel: "sch-pnl", tag: "section", title: "sch-title", focusable: true });
   const head = el("div", "sch-head");
   const title = el("h2", "cf-title sch-title");
   title.id = "sch-title";
@@ -135,7 +127,6 @@ function schBuild() {
   const list = el("ul", "sch-list");
   list.id = "sch-list";
   panel.append(head, lead, quick, help, tools, msg, list);
-  box.append(back, panel);
   document.body.append(box);
   back.onclick = () => { if (!(sch && sch.edit && sch.edit.busy)) closeSchedules(true); };
   box.addEventListener("keydown", (e) => {
@@ -169,13 +160,9 @@ async function openSchedules(id) {
     catch (err) { if (err.message !== "unauthorized" || err.code) notice(() => t("ctx.loadFailed", { error: requestErrorText(err.code, err.message, err.params) })); return; }
   }
   if (!sch) {
-    App.closeOverlays("open:overlay");
-    const a = document.activeElement;
-    if (document.body.classList.contains("drawer-open")) setDrawer(false);
-    sch = { sid: id, items, opener: a && a !== document.body ? a : null, edit: null, msg: null };
-    $("sched-sheet").hidden = false;
-    backStack.open("schedules", () => closeSchedules(true));
-    $("app").inert = true;
+    const opener = sheetOpener();
+    sch = { sid: id, items, opener, edit: null, msg: null };
+    sheetShow($("sched-sheet"), "schedules", () => closeSchedules(true));
   } else Object.assign(sch, { sid: id, items, edit: null, msg: null });
   $("sch-quick-text").value = "";
   schLabel();
@@ -186,13 +173,8 @@ function closeSchedules(refocus) {
   if (!sch) return;
   const { opener } = sch;
   sch = null;
-  backStack.close("schedules");
-  $("sched-sheet").hidden = true;
-  $("sch-list").replaceChildren();
-  schTick();
-  $("app").inert = false;
-  syncInert();
-  if (refocus && opener && opener.isConnected && !opener.closest("[inert]") && opener.getClientRects().length) opener.focus();
+  sheetHide($("sched-sheet"), "schedules", () => { $("sch-list").replaceChildren(); schTick(); });
+  if (refocus) focusBack(opener);
 }
 App.overlay("schedules", { close: () => closeSchedules(), closeOn: { login: 73, hashchange: 33, "open:overlay": 23, "open:launcher": 33, "open:settings": 33, settings: 33 } });
 App.on("relocalize", () => { if (sch) { schLabel(); if (sch.edit) schEditorFill(); for (const n of [...$("sch-list").children]) if (!sch.edit || n !== sch.edit.node) n.remove(); schRender(); } }, 273);

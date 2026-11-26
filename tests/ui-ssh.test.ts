@@ -15,7 +15,7 @@ import { describe, expect, test } from "bun:test";
 import * as T from "../src/ssh/types.ts";
 import { I18N_LOCALES } from "../src/static.ts";
 import { FakeEl, fakeDoc, ser } from "./helpers/fakedom.ts";
-import { appSource, cssSource, extSwitchSource, fnBody, hookFns, htmlSource, loadLib, missingFrom, overlayRegs, publicSource, sseRegs, withLocale } from "./helpers/source.ts";
+import { appSource, cssSource, extSwitchSource, fnBody, hookFns, htmlSource, loadLib, missingFrom, overlayRegs, publicSource, sheetSource, sseRegs, withLocale } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -347,7 +347,7 @@ function harness(answer: (path: string, opts?: { method?: string; body?: string 
   };
   const keys = Object.keys(env).filter((k) => k !== "confirmAnswer" && k !== "onCall");
   const src = publicSource("app.d/ssh.js");
-  const h = new Function(...keys, `${CONTROLS}${extSwitchSource()}${src}
+  const h = new Function(...keys, `${CONTROLS}${extSwitchSource()}${sheetSource()}${src}
 return { renderSsh, loadSsh, sshFetch, sshCard, sshAddOpen, sshAddSubmit, sshTest, sshHostKey, sshApprove, sshInstallKey, sshStartEdit, sshSaveEdit, sshRemove,
   onSshEvent, onSshSwitch, onSshStreamOpen, onSshAuth, closeSshAsk, sshAskSend, sshAskCancel, sshAnswerHost, sshSyncChip, sshPickerPlaces, sshProjectsTab, sshRelocalized,
   sshPrompts, sshAutoKey, get sshAsk() { return sshAsk; }, get sshAskDom() { return sshAskDom; }, get sshData() { return sshData; }, set sshData(v) { sshData = v; },

@@ -21,16 +21,8 @@ const SB_DOUBLE_MS = 350;
 let sb = null;
 
 function buildBoard() {
-  const box = el("div", "confirm sb-board");
-  box.id = "sb-board";
-  box.hidden = true;
-  const back = el("div", "cf-backdrop");
-  back.id = "sb-backdrop";
-  const panel = el("section", "cf-panel sb-panel");
-  panel.setAttribute("role", "dialog");
-  panel.setAttribute("aria-modal", "true");
-  panel.setAttribute("aria-labelledby", "sb-title");
-  panel.tabIndex = -1; // (a click on its plain parts keeps the focus, and Esc, in the board)
+  // (focusable: a click on its plain parts keeps the focus, and Esc, in the board)
+  const { box, back, panel } = sheetFrame({ id: "sb-board", box: "sb-board", panel: "sb-panel", tag: "section", title: "sb-title", backdrop: "sb-backdrop", focusable: true });
   const head = el("div", "sb-head");
   const titles = el("div", "sb-titles");
   const title = el("h2", "cf-title sb-title");
@@ -63,7 +55,6 @@ function buildBoard() {
   const keys = el("p", "sb-keys");
   keys.id = "sb-keys";
   panel.append(head, summary, body, msg, keys);
-  box.append(back, panel);
   document.body.append(box);
   back.onclick = () => closeBoard(true);
   close.onclick = () => closeBoard(true);
@@ -404,14 +395,7 @@ function sbKey(e) {
     closeBoard(true);
     return;
   }
-  if (e.key === "Tab") { // the focus stays in the panel
-    const stops = [...panel.querySelectorAll("button:not([disabled]), a[href], input")].filter((n) => n.getClientRects().length);
-    if (!stops.length) return;
-    const i = stops.indexOf(document.activeElement);
-    if (e.shiftKey && i <= 0) { e.preventDefault(); stops[stops.length - 1].focus(); }
-    else if (!e.shiftKey && i === stops.length - 1) { e.preventDefault(); stops[0].focus(); }
-    return;
-  }
+  if (e.key === "Tab") { trapTab(e, [...panel.querySelectorAll("button:not([disabled]), a[href], input")].filter((n) => n.getClientRects().length)); return; } // the focus stays in the panel
   if (typing || e.altKey || e.ctrlKey || e.metaKey) return;
   const cell = e.target.closest && e.target.closest(".sb-cell");
   if (e.key === "Enter") {
@@ -495,15 +479,10 @@ function boardSoon() {
 
 function openBoard() {
   if (sb) return;
-  App.closeOverlays("open:overlay");
-  const a = document.activeElement;
-  if (document.body.classList.contains("drawer-open")) setDrawer(false);
-  sb = { opener: a && a !== document.body ? a : null, view: null, offset: 0, error: "", filter: "all", query: "", selected: null, unfolded: new Set(), timer: 0, due: 0, loading: false, again: false, sig: "", msg: "", dismissing: null, last: null, unpicked: false, tick: setInterval(tickBoard, 1000) };
+  sb = { opener: sheetOpener(), view: null, offset: 0, error: "", filter: "all", query: "", selected: null, unfolded: new Set(), timer: 0, due: 0, loading: false, again: false, sig: "", msg: "", dismissing: null, last: null, unpicked: false, tick: setInterval(tickBoard, 1000) };
   sbInput().value = "";
   renderBoard();
-  $("sb-board").hidden = false;
-  backStack.open("subagents-board", () => closeBoard(true));
-  $("app").inert = true;
+  sheetShow($("sb-board"), "subagents-board", () => closeBoard(true));
   (desktop() ? sbInput() : $("sb-close")).focus(); // (a phone's keyboard comes up only when asked for)
   loadBoard();
 }
@@ -514,12 +493,8 @@ function closeBoard(refocus) {
   clearTimeout(sb.timer);
   clearInterval(sb.tick);
   sb = null;
-  backStack.close("subagents-board");
-  $("sb-board").hidden = true;
-  for (const id of ["sb-summary", "sb-needs", "sb-main", "sb-detail", "sb-msg"]) $(id).replaceChildren();
-  $("app").inert = false;
-  syncInert();
-  if (refocus && opener && opener.isConnected && !opener.closest("[inert]") && opener.getClientRects().length) opener.focus();
+  sheetHide($("sb-board"), "subagents-board", () => { for (const id of ["sb-summary", "sb-needs", "sb-main", "sb-detail", "sb-msg"]) $(id).replaceChildren(); });
+  if (refocus) focusBack(opener);
 }
 App.overlay("subagents-board", { close: () => closeBoard(), closeOn: { login: 85, hashchange: 45, "open:overlay": 45, "open:launcher": 55, "open:settings": 65, settings: 55 } });
 sbPhone.addEventListener("change", () => { if (sb) { sb.sig = ""; renderBoard(); } });

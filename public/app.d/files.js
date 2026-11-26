@@ -124,11 +124,7 @@ function filesDom() {
       closeFiles(true);
     } else if (e.key === "Tab" && ftPhone.matches) {
       // the full-screen sheet: Tab stays inside it, as in the viewer
-      const f = [...box.querySelectorAll("button, input")].filter((x) => !x.disabled && x.tabIndex >= 0 && !x.closest("[hidden]") && x.getClientRects().length);
-      if (!f.length) return;
-      const i = f.indexOf(document.activeElement);
-      e.preventDefault();
-      f[(i + (e.shiftKey ? -1 : 1) + f.length) % f.length].focus();
+      cycleTab(e, [...box.querySelectorAll("button, input")].filter((x) => !x.disabled && x.tabIndex >= 0 && !x.closest("[hidden]") && x.getClientRects().length));
     }
   });
   return ftDom;
@@ -172,7 +168,7 @@ function closeFiles(refocus) {
   d.found.replaceChildren();
   d.q.value = "";
   document.body.classList.remove("files-open");
-  if ((refocus === true || had) && opener && opener.isConnected && !opener.closest("[inert]") && opener.getClientRects().length) opener.focus();
+  if (refocus === true || had) focusBack(opener);
 }
 App.overlay("files", { close: () => closeFiles(false), closeOn: { login: 65, settings: 30, "open:settings": 40 } });
 /** Lists the folders the tree shows open but has not asked for, FT_TREE_PARALLEL at a time (each answer starts the next;

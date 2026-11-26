@@ -123,9 +123,9 @@ describe("the page", () => {
     expect(Object.keys(ov!.closeOn).sort()).toEqual(["hashchange", "login", "open:launcher", "open:overlay", "open:settings"]);
     // opening: the menus close (open:overlay), Back closes it, the page behind goes inert; closing undoes both
     const open = fnBody(app, "openSubagents");
-    for (const s of ['App.closeOverlays("open:overlay");', 'backStack.open("subagents", () => closeSubagents(true));', '$("app").inert = true;']) expect([s, open.includes(s)]).toEqual([s, true]);
+    for (const s of ["saOpen = { opener: sheetOpener() };", 'sheetShow($("sa-list"), "subagents", () => closeSubagents(true));']) expect([s, open.includes(s)]).toEqual([s, true]);
     const close = fnBody(app, "closeSubagents");
-    for (const s of ['backStack.close("subagents");', '$("app").inert = false;', "syncInert();"]) expect([s, close.includes(s)]).toEqual([s, true]);
+    for (const s of ['sheetHide($("sa-list"), "subagents", ', "if (refocus) focusBack(opener);"]) expect([s, close.includes(s)]).toEqual([s, true]);
     // Esc closes; Tab stays in the panel; arrows move between the rows
     const build = fnBody(app, "buildSubagents");
     expect(build).toContain('if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeSubagents(true); }');

@@ -129,11 +129,11 @@ describe("the page", () => {
     expect(app).toContain(`${fnBody(app, "fillPrEvent")}\n}\n${card!.line}\n`);
     // opening: the menus close, Back closes it, the page behind goes inert; closing undoes both; Esc, Enter, Tab
     const open = fnBody(app, "openPrWatch");
-    for (const s of ['App.closeOverlays("open:overlay");', 'backStack.open("pr-watch", () => closePrWatch(true));', '$("app").inert = true;']) expect([s, open.includes(s)]).toEqual([s, true]);
+    for (const s of ["prwDlg = { opener: sheetOpener(), ", 'sheetShow($("prw-dialog"), "pr-watch", () => closePrWatch(true));']) expect([s, open.includes(s)]).toEqual([s, true]);
     const close = fnBody(app, "closePrWatch");
-    for (const s of ['backStack.close("pr-watch");', '$("app").inert = false;', "syncInert();"]) expect([s, close.includes(s)]).toEqual([s, true]);
+    for (const s of ['sheetHide($("prw-dialog"), "pr-watch", ', "if (refocus) focusBack(opener);"]) expect([s, close.includes(s)]).toEqual([s, true]);
     const build = fnBody(app, "buildPrWatch");
-    for (const s of ['if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closePrWatch(true); return; }', 'e.target.id === "prw-pr"', 'e.key === "Tab"', 'panel.setAttribute("aria-modal", "true");']) expect([s, build.includes(s)]).toEqual([s, true]);
+    for (const s of ['if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closePrWatch(true); return; }', 'e.target.id === "prw-pr"', 'if (e.key === "Tab") trapTab(e, ', 'sheetFrame({ id: "prw-dialog", ']) expect([s, build.includes(s)]).toEqual([s, true]);
     // Stop asks first, in the dialog (Cancel / Stop); the switch's button opens Settings > Extensions
     const act = fnBody(app, "prwDo");
     expect(act).toContain('if (act === "stop" || act === "keep") {');

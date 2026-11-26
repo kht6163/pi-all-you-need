@@ -465,13 +465,7 @@ function pipBuild() {
   // calls off a drag of the window (Stage 3.6b); the sheet keeps Tab inside it
   box.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); e.stopPropagation(); if (pipGeoGrab) pipGeoCancel(); else if (pipModelOpen) pipModelClose(true); else closePip(true); }
-    else if (e.key === "Tab" && pipShown && pipShown.sheet) {
-      const f = [...box.querySelectorAll("button, textarea, input, a[href], summary")].filter((x) => !x.disabled && x.tabIndex >= 0 && !x.closest("[hidden]") && x.getClientRects().length);
-      if (!f.length) return;
-      const i = f.indexOf(document.activeElement);
-      e.preventDefault();
-      f[(i + (e.shiftKey ? -1 : 1) + f.length) % f.length].focus();
-    }
+    else if (e.key === "Tab" && pipShown && pipShown.sheet) cycleTab(e, [...box.querySelectorAll("button, textarea, input, a[href], summary")].filter((x) => !x.disabled && x.tabIndex >= 0 && !x.closest("[hidden]") && x.getClientRects().length));
   });
   // a file dropped on the panel is never the main composer's: an image's drag is taken (Stage 3.5f: the drop effect
   // "copy", the panel marked); any other file's is refused (the effect "none": a browser fires no "drop" then, a
@@ -712,7 +706,7 @@ function closePip(refocus) {
   pipConn = "";
   const done = backStack.close("pip");
   pipSyncButton();
-  if ((refocus === true || had) && opener && opener.isConnected && !opener.closest("[inert]") && opener.getClientRects().length) opener.focus();
+  if (refocus === true || had) focusBack(opener);
   return done;
 }
 App.overlay("pip", { close: () => closePip(false), closeOn: { login: 64, settings: 34, "open:settings": 44 } });

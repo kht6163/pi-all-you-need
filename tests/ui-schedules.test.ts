@@ -102,8 +102,8 @@ describe("scheduled messages in the page", () => {
     expect(fnBody(app, "syncSchedules")).toContain("sch.sid === current");
     // the sheet is an overlay: Back closes it, a login / another route / another overlay closes it
     expect(overlayRegs(app).find((r) => r.name === "schedules")).toBeDefined();
-    expect(fnBody(app, "openSchedules")).toContain('backStack.open("schedules"');
-    expect(fnBody(app, "closeSchedules")).toContain('backStack.close("schedules")');
+    expect(fnBody(app, "openSchedules")).toContain('sheetShow($("sched-sheet"), "schedules", () => closeSchedules(true));');
+    expect(fnBody(app, "closeSchedules")).toContain('sheetHide($("sched-sheet"), "schedules", ');
     // a card: when, skipped, Paused, Pause / Resume; a paused one-time message past its time says Resume sends it now
     const card = fnBody(app, "schCard");
     for (const k of ['t("sched.skipped", w.skipped)', 't("sched.paused")', '"sched.resume" : "sched.pause"', 't("sched.resumeSendsNow")']) expect([k, card.includes(k)]).toEqual([k, true]);

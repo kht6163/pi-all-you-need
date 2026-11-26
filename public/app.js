@@ -355,6 +355,72 @@ function uiInput({ key, value, oninput, placeholder, secret, mono, lead, label, 
   return box;
 }
 
+// ---- modal sheets (Stage 5.5o, review F1): what the sheets over the app share (all designs, the subagents board,
+// Running now, the subagents list, the SSH login question, push, usage, PR watch, the branch picker, background,
+// scheduled messages; public/app.d). A sheet is a <div class="confirm …"> in the body, outside #app: a backdrop and a
+// dialog panel; it shows as a back-stack layer with #app inert behind it, keeps Tab inside it and gives the focus back to
+// where it was opened from. Each keeps its own state, contents, keys, first focus and overlay line.
+/**
+ * A sheet's frame: <div class="confirm {box}" id hidden> holding a .cf-backdrop (`backdrop`: its id) and a <{tag}
+ * class="cf-panel {panel}" role=dialog aria-modal> labelled by the element `title` names; `focusable`: the panel takes
+ * the focus of a click on its plain parts (tabIndex -1). The caller fills the panel and appends the box to the body.
+ */
+function sheetFrame({ id, box: boxCls, panel: panelCls, tag = "div", title, backdrop, focusable = false }) {
+  const box = el("div", `confirm ${boxCls}`);
+  box.id = id;
+  box.hidden = true;
+  const back = el("div", "cf-backdrop");
+  if (backdrop) back.id = backdrop;
+  const panel = el(tag, `cf-panel ${panelCls}`);
+  panel.setAttribute("role", "dialog");
+  panel.setAttribute("aria-modal", "true");
+  panel.setAttribute("aria-labelledby", title);
+  if (focusable) panel.tabIndex = -1;
+  box.append(back, panel);
+  return { box, back, panel };
+}
+/** A sheet opens: what closes for one closes (occasion "open:overlay"), and the drawer; returns where the focus was (its opener), or null. */
+function sheetOpener() {
+  App.closeOverlays("open:overlay");
+  const a = document.activeElement;
+  if (document.body.classList.contains("drawer-open")) setDrawer(false);
+  return a && a !== document.body ? a : null;
+}
+/** The sheet `box` shows: back-stack layer `name` (Back runs `back`), #app inert behind it. */
+function sheetShow(box, name, back) {
+  box.hidden = false;
+  backStack.open(name, back);
+  $("app").inert = true;
+}
+/** It hides: its layer goes, `clean` empties what it showed, #app is not inert (`inert`: as it was, for one that may open over another modal). */
+function sheetHide(box, name, clean, inert = false) {
+  backStack.close(name);
+  box.hidden = true;
+  if (clean) clean();
+  $("app").inert = inert;
+  syncInert();
+}
+/** The focus goes back to `n` (where a layer was opened from) if it can still take it: in the page, not inert, shown; true if it did. */
+function focusBack(n) {
+  if (!n || !n.isConnected || n.closest("[inert]") || !n.getClientRects().length) return false;
+  n.focus();
+  return true;
+}
+/** Tab in a modal (`stops`: its focus stops in order): past the last one to the first, Shift+Tab before the first to the last; between them the browser's own move. */
+function trapTab(e, stops) {
+  if (!stops.length) return;
+  const i = stops.indexOf(document.activeElement);
+  if (e.shiftKey && i <= 0) { e.preventDefault(); stops[stops.length - 1].focus(); }
+  else if (!e.shiftKey && i === stops.length - 1) { e.preventDefault(); stops[0].focus(); }
+}
+/** Tab and Shift+Tab step through `stops` in a ring, every press (a full view: the file viewer, Changes, a phone's sheet). */
+function cycleTab(e, stops) {
+  if (!stops.length) return;
+  const i = stops.indexOf(document.activeElement);
+  e.preventDefault();
+  stops[(i + (e.shiftKey ? -1 : 1) + stops.length) % stops.length].focus();
+}
+
 // ---- theme: dark by default (index.html); settings > general picks light, dark or system (no data-theme attribute:
 // app.css follows prefers-color-scheme). theme.js re-applies the saved choice before paint.
 const darkOS = matchMedia("(prefers-color-scheme: dark)");
@@ -4290,8 +4356,8 @@ function hideSettings() {
   // closed drawer (inert), so the menu button that opens the drawer gets it
   const o = settingsOpener;
   settingsOpener = null;
-  if (o && o.isConnected && !o.closest("[inert]") && o.getClientRects().length) o.focus();
-  else if (mobile.matches) $("menu").focus();
+  if (focusBack(o)) return;
+  if (mobile.matches) $("menu").focus();
   else text.focus();
 }
 /** The URL hash for what is shown: #settings/<tab> while settings is open, else #<open session>. */
@@ -5825,9 +5891,10 @@ function closePicker() {
   $("picker").hidden = true;
   $("app").inert = false;
   syncInert(); // the drawer / settings state of the sidebar and the chat
-  if (o && o.isConnected && !o.closest("[inert]") && o.getClientRects().length) o.focus();
-  else if (page === "settings") $(`st-tab-${settingsTab}`).focus();
-  else if (!mobile.matches) text.focus();
+  if (!focusBack(o)) {
+    if (page === "settings") $(`st-tab-${settingsTab}`).focus();
+    else if (!mobile.matches) text.focus();
+  }
   return popped;
 }
 App.overlay("picker", { close: closePicker, closeOn: { login: 10, hashchange: 10 } }); // (showLogin: every overlay closes before the login form shows)
@@ -6118,14 +6185,7 @@ $("picker").addEventListener("keydown", (e) => {
     closePicker();
     return;
   }
-  if (e.key === "Tab") {
-    const f = [...$("picker").querySelectorAll("button, input, [tabindex='0']")].filter((n) => !n.disabled && n.tabIndex >= 0 && n.getClientRects().length);
-    if (!f.length) return;
-    const i = f.indexOf(a);
-    if (e.shiftKey && (i <= 0)) { e.preventDefault(); f[f.length - 1].focus(); }
-    else if (!e.shiftKey && i === f.length - 1) { e.preventDefault(); f[0].focus(); }
-    return;
-  }
+  if (e.key === "Tab") { trapTab(e, [...$("picker").querySelectorAll("button, input, [tabindex='0']")].filter((n) => !n.disabled && n.tabIndex >= 0 && n.getClientRects().length)); return; }
   if (inField) return;
   if ((e.key === "l" || e.key === "L") && (e.ctrlKey || e.metaKey) && !e.altKey) { e.preventDefault(); togglePathForm(true); }
   else if (e.key === "Backspace" && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); $("pk-up").click(); } // the parent folder
@@ -6500,7 +6560,7 @@ function closeFileViewer() {
   $("fv-body").replaceChildren();
   $("app").inert = !$("changes").hidden; // opened from the Changes view: the app stays behind it
   syncInert();
-  if (opener && opener.isConnected && !opener.closest("[inert]") && opener.getClientRects().length) opener.focus();
+  focusBack(opener);
 }
 App.overlay("viewer", { close: closeFileViewer, closeOn: { login: 60, hashchange: 20 } });
 /** The access codes (Stage 4.7r / 4.7w, D230 / D233) the image and the frame show as text; other failures stay as they were. */
@@ -6640,13 +6700,7 @@ $("fv-body").addEventListener("click", (e) => {
 $("viewer").addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !e.isComposing) { e.preventDefault(); e.stopPropagation(); closeFileViewer(); }
   else if ((e.key === "Enter" || e.key === " ") && !e.repeat && e.target.matches && e.target.matches("code[data-path], img[data-path]")) { e.preventDefault(); e.target.click(); }
-  else if (e.key === "Tab") {
-    const f = [...$("fv-panel").querySelectorAll("button, a[href], input, select, textarea, [tabindex]")].filter((x) => !x.disabled && !x.closest("[hidden]") && x.getClientRects().length);
-    if (!f.length) return;
-    const i = f.indexOf(document.activeElement);
-    e.preventDefault();
-    f[(i + (e.shiftKey ? -1 : 1) + f.length) % f.length].focus();
-  }
+  else if (e.key === "Tab") cycleTab(e, [...$("fv-panel").querySelectorAll("button, a[href], input, select, textarea, [tabindex]")].filter((x) => !x.disabled && !x.closest("[hidden]") && x.getClientRects().length));
 });
 /** A path in the transcript (an answer's inline code, a tool card's path): relative to the session's folder. */
 function openPathFrom(e, p) {
@@ -6766,7 +6820,7 @@ function closeChanges() {
   $("ch-body").replaceChildren();
   $("app").inert = false;
   syncInert();
-  if (opener && opener.isConnected && !opener.closest("[inert]") && opener.getClientRects().length) opener.focus();
+  focusBack(opener);
 }
 App.overlay("changes", { close: closeChanges, closeOn: { login: 70, hashchange: 30 } });
 /** One file's diff: a row of the list (noChange rows open the file viewer instead). */
@@ -6931,13 +6985,7 @@ $("ch-body").addEventListener("click", (e) => {
 $("changes").addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !e.isComposing) { e.preventDefault(); e.stopPropagation(); closeChanges(); }
   else if (e.key === "Backspace" && ch && ch.file && !/^(INPUT|TEXTAREA)$/.test(e.target.tagName)) { e.preventDefault(); backToChangeList(); }
-  else if (e.key === "Tab") {
-    const f = [...$("ch-panel").querySelectorAll("button, a[href], input, select, textarea, [tabindex]")].filter((x) => !x.disabled && !x.closest("[hidden]") && x.tabIndex >= 0 && x.getClientRects().length);
-    if (!f.length) return;
-    const i = f.indexOf(document.activeElement);
-    e.preventDefault();
-    f[(i + (e.shiftKey ? -1 : 1) + f.length) % f.length].focus();
-  }
+  else if (e.key === "Tab") cycleTab(e, [...$("ch-panel").querySelectorAll("button, a[href], input, select, textarea, [tabindex]")].filter((x) => !x.disabled && !x.closest("[hidden]") && x.tabIndex >= 0 && x.getClientRects().length));
 });
 
 // ---- plan mode (Stage 2.5f; POST /api/sessions/:id/plan {on} | {approve}, src/plan.ts). The state's plan {on, at}
@@ -7132,7 +7180,7 @@ function closeCtxDialog() {
   $("ctx-dialog").hidden = true;
   $("app").inert = false;
   syncInert();
-  if (opener && opener.isConnected && !opener.closest("[inert]") && opener.getClientRects().length) opener.focus();
+  focusBack(opener);
 }
 App.overlay("ctx-dialog", { close: closeCtxDialog, closeOn: { login: 30 } });
 $("cx-text").addEventListener("input", syncCtxCount);
@@ -7141,14 +7189,9 @@ $("cx-backdrop").onclick = () => { if (cx && !cx.busy) closeCtxDialog(); };
 $("ctx-dialog").addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !e.isComposing) { e.preventDefault(); e.stopPropagation(); closeCtxDialog(); }
   else if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.isComposing) { e.preventDefault(); $("cx-form").requestSubmit(); }
-  else if (e.key === "Tab") {
-    // a list's buttons (scheduled messages: Cancel), the text field, the option when shown, and the two buttons (a
-    // disabled OK is skipped)
-    const f = [...$("cx-list").querySelectorAll("button"), $("cx-text"), $("cx-opt-box"), $("cx-cancel"), $("cx-ok")].filter((x) => !x.disabled && !x.closest("[hidden]"));
-    const i = f.indexOf(document.activeElement);
-    e.preventDefault();
-    f[(i + (e.shiftKey ? -1 : 1) + f.length) % f.length].focus();
-  }
+  // a list's buttons (scheduled messages: Cancel), the text field, the option when shown, and the two buttons (a
+  // disabled OK is skipped; Cancel is always there)
+  else if (e.key === "Tab") cycleTab(e, [...$("cx-list").querySelectorAll("button"), $("cx-text"), $("cx-opt-box"), $("cx-cancel"), $("cx-ok")].filter((x) => !x.disabled && !x.closest("[hidden]")));
 });
 $("cx-form").onsubmit = async (e) => {
   e.preventDefault();
@@ -7317,7 +7360,7 @@ function closeConfirm(answer) {
   $("app").inert = !$("changes").hidden; // a confirmation over the Changes view (Revert): the app stays behind it
   syncInert(); // the drawer / settings state of the sidebar and the chat
   const opener = o0 && !o0.isConnected && again ? $("sessions").querySelector(again) : o0; // its row drawn again (gone: none)
-  if (opener && opener.isConnected && !opener.closest("[inert]") && opener.getClientRects().length) opener.focus();
+  focusBack(opener);
   resolve(answer);
 }
 App.overlay("confirm", { close: () => closeConfirm(false), closeOn: { login: 20, "open:ctx-dialog": 10 } });
@@ -7486,8 +7529,8 @@ function closeLauncher(refocus) {
   $("app").inert = false;
   syncInert();
   if (!refocus) return;
-  if (opener && opener.isConnected && !opener.closest("[inert]") && opener.getClientRects().length) opener.focus();
-  else if (page !== "settings" && !mobile.matches) text.focus();
+  if (focusBack(opener)) return;
+  if (page !== "settings" && !mobile.matches) text.focus();
 }
 App.overlay("launcher", { close: () => closeLauncher(), closeOn: { login: 40 } });
 function runLauncher(i) {
@@ -7562,7 +7605,7 @@ function closeKeys() {
   $("keys").hidden = true;
   $("app").inert = false;
   syncInert();
-  if (opener && opener.isConnected && !opener.closest("[inert]") && opener.getClientRects().length) opener.focus();
+  focusBack(opener);
 }
 App.overlay("keys", { close: closeKeys, closeOn: { login: 50 } });
 $("keys-close").onclick = () => closeKeys();

@@ -11,15 +11,7 @@ let bp = null; // { sid, opener, list, error, rows, i, seq, working, busy, branc
 
 /** The picker's DOM, built once at load (no HTML parsing): a modal like the launcher's, outside #app (made inert). */
 function buildBranchPicker() {
-  const box = el("div", "confirm launcher branch-picker");
-  box.id = "branch-picker";
-  box.hidden = true;
-  const back = el("div", "cf-backdrop");
-  back.id = "bp-backdrop";
-  const panel = el("div", "cf-panel ln-panel bp-panel");
-  panel.setAttribute("role", "dialog");
-  panel.setAttribute("aria-modal", "true");
-  panel.setAttribute("aria-labelledby", "bp-title");
+  const { box, panel } = sheetFrame({ id: "branch-picker", box: "launcher branch-picker", panel: "ln-panel bp-panel", title: "bp-title", backdrop: "bp-backdrop" });
   const head = el("div", "bp-head");
   const title = el("h2", "cf-title bp-title");
   title.id = "bp-title";
@@ -53,7 +45,6 @@ function buildBranchPicker() {
   msg.setAttribute("role", "alert");
   msg.hidden = true;
   panel.append(head, search, warn, list, msg);
-  box.append(back, panel);
   document.body.append(box);
   // the pill becomes a button for the picker (its text and title stay syncWorktreePill's)
   const pill = $("wt-pill");
@@ -164,15 +155,11 @@ async function loadBranches({ keepError = false } = {}) {
 }
 function openBranchPicker() {
   if (bp || !branchPickable()) return;
-  App.closeOverlays("open:overlay");
-  const a = document.activeElement;
-  if (document.body.classList.contains("drawer-open")) setDrawer(false);
-  bp = { sid: current, opener: a && a !== document.body ? a : null, list: null, error: null, rows: [], i: -1, seq: 0, working: false, busy: !!busy, branch: lastState ? lastState.branch : undefined };
+  const opener = sheetOpener();
+  bp = { sid: current, opener, list: null, error: null, rows: [], i: -1, seq: 0, working: false, busy: !!busy, branch: lastState ? lastState.branch : undefined };
   $("bp-q").value = "";
   renderBranchPicker();
-  $("branch-picker").hidden = false;
-  backStack.open("branch", () => closeBranchPicker(true));
-  $("app").inert = true;
+  sheetShow($("branch-picker"), "branch", () => closeBranchPicker(true));
   $("bp-q").focus();
   void loadBranches();
 }
@@ -184,12 +171,8 @@ function closeBranchPicker(refocus) {
   if (!bp) return;
   const { opener } = bp;
   bp = null;
-  backStack.close("branch");
-  $("branch-picker").hidden = true;
-  $("bp-list").replaceChildren();
-  $("app").inert = false;
-  syncInert();
-  if (refocus && opener && opener.isConnected && !opener.closest("[inert]") && opener.getClientRects().length) opener.focus();
+  sheetHide($("branch-picker"), "branch", () => $("bp-list").replaceChildren());
+  if (refocus) focusBack(opener);
 }
 App.overlay("branch-picker", { close: () => closeBranchPicker(), closeOn: { login: 55, hashchange: 25, "open:overlay": 15, "open:launcher": 35, "open:settings": 35 } });
 /** POSTs a switch of session sid's folder: body {name, create?} (src/features/branches.ts); throws a refusal. */

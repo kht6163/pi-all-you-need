@@ -165,15 +165,7 @@ App.onSse("open", () => { bgLoadCounts(); if (bgp && bgp.selected && bgp.sid ===
 
 // ---- the panel ---------------------------------------------------------------------------------------------------------
 function buildBg() {
-  const box = el("div", "confirm bg-board");
-  box.id = "bg-panel";
-  box.hidden = true;
-  const back = el("div", "cf-backdrop");
-  const panel = el("section", "cf-panel bg-pnl");
-  panel.setAttribute("role", "dialog");
-  panel.setAttribute("aria-modal", "true");
-  panel.setAttribute("aria-labelledby", "bg-title");
-  panel.tabIndex = -1;
+  const { box, back, panel } = sheetFrame({ id: "bg-panel", box: "bg-board", panel: "bg-pnl", tag: "section", title: "bg-title", focusable: true });
   const head = el("div", "bg-head");
   const title = el("h2", "cf-title bg-title");
   title.id = "bg-title";
@@ -233,7 +225,6 @@ function buildBg() {
   msg.id = "bg-msg";
   msg.setAttribute("role", "status");
   panel.append(head, body, msg);
-  box.append(back, panel);
   document.body.append(box);
   back.onclick = () => closeBg(true);
   box.addEventListener("keydown", (e) => { if (e.key === "Escape" && bgp) { e.preventDefault(); e.stopPropagation(); closeBg(true); } });
@@ -257,13 +248,8 @@ bgLabel();
 
 function openBg(view, sid, task) {
   if (!bgp) {
-    App.closeOverlays("open:overlay");
-    const a = document.activeElement;
-    if (document.body.classList.contains("drawer-open")) setDrawer(false);
-    bgp = { opener: a && a !== document.body ? a : null, view: "session", sid: current, tasks: bgSession ? bgSession.tasks : [], all: [], selected: null, want: null, buf: null, loading: false, queue: [], follow: true, msg: "", tick: setInterval(() => renderBg(), 1000) };
-    $("bg-panel").hidden = false;
-    backStack.open("background", () => closeBg(true));
-    $("app").inert = true;
+    bgp = { opener: sheetOpener(), view: "session", sid: current, tasks: bgSession ? bgSession.tasks : [], all: [], selected: null, want: null, buf: null, loading: false, queue: [], follow: true, msg: "", tick: setInterval(() => renderBg(), 1000) };
+    sheetShow($("bg-panel"), "background", () => closeBg(true));
   }
   bgp.view = view === "all" || !current ? "all" : "session";
   if (task && sid && sid !== current) { bgp.want = task; openSession(sid); }
@@ -277,13 +263,8 @@ function closeBg(refocus) {
   const { opener } = bgp;
   clearInterval(bgp.tick);
   bgp = null;
-  backStack.close("background");
-  $("bg-panel").hidden = true;
-  $("bg-list").replaceChildren();
-  $("bg-pre").replaceChildren();
-  $("app").inert = false;
-  syncInert();
-  if (refocus && opener && opener.isConnected && !opener.closest("[inert]") && opener.getClientRects().length) opener.focus();
+  sheetHide($("bg-panel"), "background", () => { $("bg-list").replaceChildren(); $("bg-pre").replaceChildren(); });
+  if (refocus) focusBack(opener);
 }
 App.overlay("background", { close: () => closeBg(), closeOn: { login: 83, hashchange: 43, "open:overlay": 43, "open:launcher": 53, "open:settings": 63, settings: 53 } });
 function bgShow(view) {

@@ -130,10 +130,10 @@ describe("app.d/branch.js and css.d/branch.css (sources)", () => {
     const reg = overlayRegs(app).find((o) => o.name === "branch-picker");
     expect(reg).toMatchObject({ close: "() => closeBranchPicker()", closeOn: { login: 55, hashchange: 25, "open:overlay": 15, "open:launcher": 35, "open:settings": 35 } });
     const open = fnBody(app, "openBranchPicker");
-    expect(open).toContain('App.closeOverlays("open:overlay")');
-    expect(open).toContain('backStack.open("branch", () => closeBranchPicker(true))');
+    expect(open).toContain("const opener = sheetOpener();");
+    expect(open).toContain('sheetShow($("branch-picker"), "branch", () => closeBranchPicker(true))');
     const close = fnBody(app, "closeBranchPicker");
-    expect(close.indexOf("if (!bp) return;")).toBeLessThan(close.indexOf('backStack.close("branch")'));
+    expect(close.indexOf("if (!bp) return;")).toBeLessThan(close.indexOf('sheetHide($("branch-picker"), "branch", '));
   });
   test("entries: the launcher, the open session's menu, the project header menu (only for a session in the project folder)", () => {
     expect(hooks(app, "launcher").find((h) => h.fn.includes("openBranchPicker"))?.order).toBe(65);

@@ -28,15 +28,7 @@ let rn = null;
 let rnSeq = 0, rnKept = null, rnCountQueued = false;
 
 function buildRunning() {
-  const box = el("div", "confirm rn-board");
-  box.id = "rn-board";
-  box.hidden = true;
-  const back = el("div", "cf-backdrop");
-  const panel = el("section", "cf-panel rn-panel");
-  panel.setAttribute("role", "dialog");
-  panel.setAttribute("aria-modal", "true");
-  panel.setAttribute("aria-labelledby", "rn-title");
-  panel.tabIndex = -1;
+  const { box, back, panel } = sheetFrame({ id: "rn-board", box: "rn-board", panel: "rn-panel", tag: "section", title: "rn-title", focusable: true });
   const head = el("div", "rn-head");
   const titles = el("div", "rn-titles");
   const title = el("h2", "cf-title rn-title");
@@ -63,7 +55,6 @@ function buildRunning() {
   msg.id = "rn-msg";
   msg.setAttribute("role", "status");
   panel.append(head, body, msg);
-  box.append(back, panel);
   document.body.append(box);
   back.onclick = () => closeRunning(true);
   close.onclick = () => closeRunning(true);
@@ -296,13 +287,7 @@ function rnClick(e) {
 function rnKey(e) {
   if (!rn || e.isComposing || e.keyCode === 229) return;
   if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeRunning(true); return; }
-  if (e.key === "Tab") { // the focus stays in the panel
-    const stops = [...document.querySelectorAll("#rn-board .rn-panel button:not([disabled]), #rn-board .rn-panel a[href]")].filter((n) => n.getClientRects().length);
-    if (!stops.length) return;
-    const i = stops.indexOf(document.activeElement);
-    if (e.shiftKey && i <= 0) { e.preventDefault(); stops[stops.length - 1].focus(); }
-    else if (!e.shiftKey && i === stops.length - 1) { e.preventDefault(); stops[0].focus(); }
-  }
+  if (e.key === "Tab") trapTab(e, [...document.querySelectorAll("#rn-board .rn-panel button:not([disabled]), #rn-board .rn-panel a[href]")].filter((n) => n.getClientRects().length)); // the focus stays in the panel
 }
 /** Stop a session's run (its Stop pill); the board asks again soon. */
 async function rnStop(id) {
@@ -358,16 +343,12 @@ function runningSoon() {
 
 function openRunning() {
   if (rn) return;
-  App.closeOverlays("open:overlay");
-  const a = document.activeElement;
-  if (document.body.classList.contains("drawer-open")) setDrawer(false);
+  const opener = sheetOpener();
   // the last board shows at once while it asks again
   const kept = rnKept && rnKept.value;
-  rn = { opener: a && a !== document.body ? a : null, view: kept ? kept.view : null, offset: kept ? kept.offset : 0, fresh: false, error: "", timer: 0, due: 0, asked: 0, inflight: 0, again: false, sig: "", msg: "", lit: "", stopping: new Set(), tick: setInterval(renderRunning, 15000) };
+  rn = { opener, view: kept ? kept.view : null, offset: kept ? kept.offset : 0, fresh: false, error: "", timer: 0, due: 0, asked: 0, inflight: 0, again: false, sig: "", msg: "", lit: "", stopping: new Set(), tick: setInterval(renderRunning, 15000) };
   renderRunning();
-  $("rn-board").hidden = false;
-  backStack.open("running-now", () => closeRunning(true));
-  $("app").inert = true;
+  sheetShow($("rn-board"), "running-now", () => closeRunning(true));
   $("rn-close").focus();
   loadRunning();
 }
@@ -378,13 +359,8 @@ function closeRunning(refocus) {
   clearTimeout(rn.timer);
   clearInterval(rn.tick);
   rn = null;
-  backStack.close("running-now");
-  $("rn-board").hidden = true;
-  for (const id of ["rn-tl", "rn-matrix", "rn-msg"]) $(id).replaceChildren();
-  $("rn-sub").textContent = "";
-  $("app").inert = false;
-  syncInert();
-  if (refocus && opener && opener.isConnected && !opener.closest("[inert]") && opener.getClientRects().length) opener.focus();
+  sheetHide($("rn-board"), "running-now", () => { for (const id of ["rn-tl", "rn-matrix", "rn-msg"]) $(id).replaceChildren(); $("rn-sub").textContent = ""; });
+  if (refocus) focusBack(opener);
 }
 /** The sidebar button's count: the listed sessions at work (a run of their own, or their linked sessions'); once per task. */
 function rnSyncCount(now) {

@@ -17,15 +17,7 @@ const { allDesignsView, allDesignsLabel, allDesignsWhat, allDesignsVersion, allD
 let ad = null;
 
 function adBuild() {
-  const box = el("div", "confirm ad-list");
-  box.id = "all-designs";
-  box.hidden = true;
-  const back = el("div", "cf-backdrop");
-  const panel = el("section", "cf-panel ad-panel");
-  panel.setAttribute("role", "dialog");
-  panel.setAttribute("aria-modal", "true");
-  panel.setAttribute("aria-labelledby", "ad-title");
-  panel.tabIndex = -1;
+  const { box, back, panel } = sheetFrame({ id: "all-designs", box: "ad-list", panel: "ad-panel", tag: "section", title: "ad-title", focusable: true });
   const head = el("div", "ad-top");
   const titles = el("div", "ad-titles");
   const title = el("h2", "cf-title ad-title");
@@ -44,7 +36,6 @@ function adBuild() {
   const body = el("div", "ad-body");
   body.id = "ad-body";
   panel.append(head, body);
-  box.append(back, panel);
   document.body.append(box);
   back.onclick = () => adClose(true);
   close.onclick = () => adClose(true);
@@ -184,14 +175,7 @@ function adKey(e) {
     adClose(true);
     return;
   }
-  if (e.key === "Tab") { // the focus stays in the panel
-    const stops = [...panel.querySelectorAll("button:not([disabled]), a[href], input")].filter((n) => n.getClientRects().length);
-    if (!stops.length) return;
-    const i = stops.indexOf(document.activeElement);
-    if (e.shiftKey && i <= 0) { e.preventDefault(); stops[stops.length - 1].focus(); }
-    else if (!e.shiftKey && i === stops.length - 1) { e.preventDefault(); stops[0].focus(); }
-    return;
-  }
+  if (e.key === "Tab") { trapTab(e, [...panel.querySelectorAll("button:not([disabled]), a[href], input")].filter((n) => n.getClientRects().length)); return; } // the focus stays in the panel
   if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
   // the arrows (Home / End outside the search field) move between the sessions' links and the rows
   if (typing && e.key !== "ArrowDown") return;
@@ -205,15 +189,10 @@ function adKey(e) {
 
 function adOpen() {
   if (ad) { adLoad(); return; }
-  App.closeOverlays("open:overlay");
-  const a = document.activeElement;
-  if (document.body.classList.contains("drawer-open")) setDrawer(false);
-  ad = { opener: a && a !== document.body ? a : null, view: null, error: "", query: "", seq: 0 };
+  ad = { opener: sheetOpener(), view: null, error: "", query: "", seq: 0 };
   adInput().value = "";
   adRender();
-  $("all-designs").hidden = false;
-  backStack.open("all-designs", () => adClose(true));
-  $("app").inert = true;
+  sheetShow($("all-designs"), "all-designs", () => adClose(true));
   (desktop() ? adInput() : $("ad-close")).focus(); // (a phone's keyboard comes up only when asked for)
   adLoad();
 }
@@ -222,13 +201,8 @@ function adClose(refocus) {
   if (!ad) return;
   const { opener } = ad;
   ad = null;
-  backStack.close("all-designs");
-  $("all-designs").hidden = true;
-  $("ad-body").replaceChildren();
-  $("ad-sub").textContent = "";
-  $("app").inert = false;
-  syncInert();
-  if (refocus && opener && opener.isConnected && !opener.closest("[inert]") && opener.getClientRects().length) opener.focus();
+  sheetHide($("all-designs"), "all-designs", () => { $("ad-body").replaceChildren(); $("ad-sub").textContent = ""; });
+  if (refocus) focusBack(opener);
 }
 App.overlay("all-designs", { close: () => adClose(), closeOn: { login: 74, hashchange: 44, "open:overlay": 44, "open:launcher": 54, "open:settings": 64, settings: 54 } });
 App.on("relocalize", () => { adLabel(); adRender(); }, 294);

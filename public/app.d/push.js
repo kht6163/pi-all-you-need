@@ -34,15 +34,7 @@ const pshBusy = (d) => !!d && (d.phase === "checking" || d.phase === "pushing");
 
 // the dialog (built once; its body is drawn by renderPush)
 function buildPush() {
-  const box = el("div", "confirm psh-dialog");
-  box.id = "psh-dialog";
-  box.hidden = true;
-  const back = el("div", "cf-backdrop");
-  back.id = "psh-backdrop";
-  const panel = el("div", "cf-panel psh-panel");
-  panel.setAttribute("role", "dialog");
-  panel.setAttribute("aria-modal", "true");
-  panel.setAttribute("aria-labelledby", "psh-title");
+  const { box, back, panel } = sheetFrame({ id: "psh-dialog", box: "psh-dialog", panel: "psh-panel", title: "psh-title", backdrop: "psh-backdrop" });
   const head = el("div", "bp-head psh-head");
   const title = el("h2", "cf-title bp-title");
   title.id = "psh-title";
@@ -55,7 +47,6 @@ function buildPush() {
   const body = el("div", "psh-body");
   body.id = "psh-body";
   panel.append(head, body);
-  box.append(back, panel);
   document.body.append(box);
   back.onclick = () => closePush(true);
   close.onclick = () => closePush(true);
@@ -63,13 +54,7 @@ function buildPush() {
     if (!pshDlg || e.isComposing || e.keyCode === 229) return;
     if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closePush(true); return; }
     if (e.key === "Enter" && e.target && e.target.tagName === "INPUT") { e.preventDefault(); return; } // (no Enter pushes or goes on)
-    if (e.key === "Tab") { // the focus stays in the panel
-      const stops = [...panel.querySelectorAll("button:not([disabled]), a[href], input:not([disabled])")];
-      if (!stops.length) return;
-      const i = stops.indexOf(document.activeElement);
-      if (e.shiftKey && i <= 0) { e.preventDefault(); stops[stops.length - 1].focus(); }
-      else if (!e.shiftKey && i === stops.length - 1) { e.preventDefault(); stops[0].focus(); }
-    }
+    if (e.key === "Tab") trapTab(e, [...panel.querySelectorAll("button:not([disabled]), a[href], input:not([disabled])")]); // the focus stays in the panel
   });
 }
 buildPush();
@@ -365,14 +350,9 @@ async function pshStart() {
 /** Opens the dialog for the open session (`remote`: "/push upstream"'s). */
 function openPush(remote) {
   if (pshDlg || !current) return;
-  App.closeOverlays("open:overlay");
-  const a = document.activeElement;
-  if (document.body.classList.contains("drawer-open")) setDrawer(false);
-  pshDlg = { opener: a && a !== document.body ? a : null, sid: current, remote: remote || "", phase: "loading", preview: null, typed: "", acks: new Set(), ctl: null, err: null, done: null, refused: "" };
+  pshDlg = { opener: sheetOpener(), sid: current, remote: remote || "", phase: "loading", preview: null, typed: "", acks: new Set(), ctl: null, err: null, done: null, refused: "" };
   renderPush();
-  $("psh-dialog").hidden = false;
-  backStack.open("push", () => closePush(true));
-  $("app").inert = true;
+  sheetShow($("psh-dialog"), "push", () => closePush(true));
   $("psh-close").focus();
   void pshStart();
 }
@@ -387,14 +367,9 @@ function closePush(refocus) {
   pshDlg = null;
   if (d.phase === "checking" && d.ctl) d.ctl.abort();
   if (d.preview && d.phase !== "pushing" && d.phase !== "done") void pshCancel(d.sid, d.preview.token);
-  backStack.close("push");
-  $("psh-dialog").hidden = true;
-  $("psh-body").replaceChildren();
-  $("app").inert = false;
-  syncInert();
+  sheetHide($("psh-dialog"), "push", () => $("psh-body").replaceChildren());
   // (an opener redrawn meanwhile, the session row's ⋯ after the push note: the open session's ⋯, else the composer)
-  const o = refocus && d.opener ? (d.opener.isConnected ? d.opener : document.querySelector("#sessions .s-row.active .s-more") || $("text")) : null;
-  if (o && !o.closest("[inert]") && o.getClientRects().length) o.focus();
+  if (refocus && d.opener) focusBack(d.opener.isConnected ? d.opener : document.querySelector("#sessions .s-row.active .s-more") || $("text"));
 }
 App.overlay("push", { close: () => closePush(false), closeOn: { login: 68, hashchange: 28, "open:overlay": 18, "open:menu": 18, "open:launcher": 38, "open:settings": 48, settings: 38 } });
 

@@ -141,9 +141,9 @@ describe("app.d/subagents-board.js", () => {
     expect(ov).toMatchObject({ close: "() => closeBoard()", closeOn: { login: 85, hashchange: 45, "open:overlay": 45, "open:launcher": 55, "open:settings": 65, settings: 55 } });
     expect(sseRegs(frag).map((r) => [r.event, r.fn, r.stream, r.order])).toEqual([["sessions", "onBoardActivity", "both", 135], ["open", "onBoardActivity", "both", 145]]);
     const open = fnBody(app, "openBoard");
-    for (const s of ['App.closeOverlays("open:overlay");', 'backStack.open("subagents-board", () => closeBoard(true));', '$("app").inert = true;', "loadBoard();"]) expect([s, open.includes(s)]).toEqual([s, true]);
+    for (const s of ["sb = { opener: sheetOpener(), ", 'sheetShow($("sb-board"), "subagents-board", () => closeBoard(true));', "loadBoard();"]) expect([s, open.includes(s)]).toEqual([s, true]);
     const close = fnBody(app, "closeBoard");
-    for (const s of ['backStack.close("subagents-board");', '$("app").inert = false;', "syncInert();", "clearTimeout(sb.timer);", "clearInterval(sb.tick);"]) expect([s, close.includes(s)]).toEqual([s, true]);
+    for (const s of ['sheetHide($("sb-board"), "subagents-board", ', "if (refocus) focusBack(opener);", "clearTimeout(sb.timer);", "clearInterval(sb.tick);"]) expect([s, close.includes(s)]).toEqual([s, true]);
     // the subagents list links to it, from the pill's place
     expect(publicSource("app.d/subagents.js")).toContain("all.onclick = () => { closeSubagents(true); openBoard(); };");
   });

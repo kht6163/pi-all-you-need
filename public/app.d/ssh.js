@@ -502,14 +502,7 @@ $("ssh-add-btn").onclick = sshAddOpen;
 // ---- the login question (`event: ssh-auth`, design §9 "the login question window", Q12): a dialog over everything (#app inert)
 function sshAskBuild() {
   if (sshAskDom) return sshAskDom;
-  const box = el("div", "confirm ssh-ask");
-  box.id = "ssh-ask";
-  box.hidden = true;
-  const back = el("div", "cf-backdrop");
-  const panel = el("div", "cf-panel ssh-ask-panel");
-  panel.setAttribute("role", "dialog");
-  panel.setAttribute("aria-modal", "true");
-  panel.setAttribute("aria-labelledby", "ssh-ask-title");
+  const { box, back, panel } = sheetFrame({ id: "ssh-ask", box: "ssh-ask", panel: "ssh-ask-panel", title: "ssh-ask-title" });
   panel.setAttribute("aria-describedby", "ssh-ask-prompt");
   const title = el("h2", "cf-title ssh-ask-title");
   title.id = "ssh-ask-title";
@@ -528,7 +521,6 @@ function sshAskBuild() {
   send.type = "button";
   acts.append(cancel, send);
   panel.append(title, host, prompt, field, left, err, acts);
-  box.append(back, panel);
   document.body.append(box);
   back.onclick = () => closeSshAsk(true);
   cancel.onclick = () => { void sshAskCancel(); };
@@ -537,13 +529,7 @@ function sshAskBuild() {
     if (!sshAsk || e.isComposing || e.keyCode === 229) return;
     if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeSshAsk(true); return; }
     if (e.key === "Enter" && e.target && e.target.tagName === "INPUT") { e.preventDefault(); void sshAskSend(); return; }
-    if (e.key === "Tab") { // the focus stays in the panel
-      const stops = [...panel.querySelectorAll("button:not([disabled]), input:not([disabled])")];
-      if (!stops.length) return;
-      const i = stops.indexOf(document.activeElement);
-      if (e.shiftKey && i <= 0) { e.preventDefault(); stops[stops.length - 1].focus(); }
-      else if (!e.shiftKey && i === stops.length - 1) { e.preventDefault(); stops[0].focus(); }
-    }
+    if (e.key === "Tab") trapTab(e, [...panel.querySelectorAll("button:not([disabled]), input:not([disabled])")]); // the focus stays in the panel
   });
   sshAskDom = { box, title, host, prompt, field, left, err, cancel, send };
   return sshAskDom;
@@ -574,9 +560,7 @@ function sshOpenAsk(q) {
   d.send.disabled = d.cancel.disabled = false;
   sshAsk = { q, opener: a && a !== document.body ? a : null, prevInert: !!$("app").inert, timer: setInterval(sshAskTick, 1000), sending: false, input };
   sshAskLabel();
-  d.box.hidden = false;
-  $("app").inert = true;
-  backStack.open("ssh-auth", () => closeSshAsk(false));
+  sheetShow(d.box, "ssh-auth", () => closeSshAsk(false));
   if (input) input.focus();
 }
 /** The seconds left; at 0 the question is gone (the server forgets it too). */
@@ -603,13 +587,9 @@ function closeSshAsk(refocus, done) {
   clearInterval(s.timer);
   if (s.input) s.input.value = "";
   const d = sshAskDom;
-  d.field.replaceChildren();
-  d.box.hidden = true;
-  backStack.close("ssh-auth");
-  $("app").inert = s.prevInert;
-  syncInert();
+  sheetHide(d.box, "ssh-auth", () => d.field.replaceChildren(), s.prevInert);
   if (!done && sshPrompts.has(s.q.id)) sshParked.add(s.q.id);
-  if (refocus && s.opener && s.opener.isConnected && !s.opener.closest("[inert]") && s.opener.getClientRects().length) s.opener.focus();
+  if (refocus) focusBack(s.opener);
   if (sshShown()) renderSsh();
   // a question that came meanwhile and was not put aside shows next
   if (done) { const next = [...sshPrompts.values()].find((q) => !sshParked.has(q.id)); if (next) sshOpenAsk(next); }

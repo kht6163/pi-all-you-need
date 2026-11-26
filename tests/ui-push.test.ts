@@ -121,7 +121,7 @@ describe("app.d/push.js, css.d/push.css, the sprite", () => {
     const sse = sseRegs(app).filter((r) => r.fn === "onPushSwitch" || r.fn === "loadPushSwitch").map((r) => [r.event, r.fn, r.stream, r.order]);
     expect(sse).toEqual([["extensions", "onPushSwitch", "both", 108], ["open", "loadPushSwitch", "both", 118]]);
     expect(commandRunner(app, "push")).toContain("openPush(a.remote)");
-    expect(fnBody(app, "openPush")).toContain('App.closeOverlays("open:overlay");');
+    expect(fnBody(app, "openPush")).toContain("pshDlg = { opener: sheetOpener(), ");
     // (Stage 5.3k) a stream's open reads it with the GET the other switches and Settings > Extensions share (one request,
     // tests/e2e.d/ext-switches.ts), also while that tab shows; the next session opened asks when it is still not known
     expect(fnBody(app, "loadPushSwitch")).toContain("try { r = await extSwitches(); }");

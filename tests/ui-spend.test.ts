@@ -214,11 +214,11 @@ describe("the page", () => {
     expect(frag).toContain('\nApp.settingsPane("spend", { load: () => { if (!spendEditing()) return loadSpend(true); } });');
     // opening: the menus close, Back closes it, the page behind goes inert; closing undoes both; Esc and Tab
     const open = fnBody(app, "openSpendDialog");
-    for (const s of ['App.closeOverlays("open:overlay");', 'backStack.open("spend", () => closeSpendDialog(true));', '$("app").inert = true;']) expect([s, open.includes(s)]).toEqual([s, true]);
+    for (const s of ["spDlg = { opener: sheetOpener(), ", 'sheetShow($("spend-dialog"), "spend", () => closeSpendDialog(true));']) expect([s, open.includes(s)]).toEqual([s, true]);
     const close = fnBody(app, "closeSpendDialog");
-    for (const s of ['backStack.close("spend");', '$("app").inert = false;', "syncInert();"]) expect([s, close.includes(s)]).toEqual([s, true]);
+    for (const s of ['sheetHide($("spend-dialog"), "spend", ', "if (refocus) focusBack(opener);"]) expect([s, close.includes(s)]).toEqual([s, true]);
     const build = fnBody(app, "buildSpendDialog");
-    for (const s of ['if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeSpendDialog(true); return; }', 'e.key === "Tab"', 'panel.setAttribute("aria-modal", "true");', "document.body.append(box);"]) expect([s, build.includes(s)]).toEqual([s, true]);
+    for (const s of ['if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeSpendDialog(true); return; }', 'if (e.key === "Tab") trapTab(e, ', 'sheetFrame({ id: "spend-dialog", ', "document.body.append(box);"]) expect([s, build.includes(s)]).toEqual([s, true]);
     // the switch: the tab and the dialog load again; off: a way to Settings > Extensions
     expect(fnBody(app, "takeSpendSwitch")).toContain('e.id === "spend"');
     // Settings > Extensions' own list (a GET or a save's answer; not an event: those come to onSpendSwitch) reaches it (Stage 3.5n)

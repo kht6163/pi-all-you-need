@@ -404,15 +404,7 @@ function saSyncParent(state) {
 
 // the list: the open session's children, each a link to its session
 function buildSubagents() {
-  const box = el("div", "confirm launcher sa-list");
-  box.id = "sa-list";
-  box.hidden = true;
-  const back = el("div", "cf-backdrop");
-  back.id = "sa-backdrop";
-  const panel = el("div", "cf-panel ln-panel sa-panel");
-  panel.setAttribute("role", "dialog");
-  panel.setAttribute("aria-modal", "true");
-  panel.setAttribute("aria-labelledby", "sa-title");
+  const { box, back, panel } = sheetFrame({ id: "sa-list", box: "launcher sa-list", panel: "ln-panel sa-panel", title: "sa-title", backdrop: "sa-backdrop" });
   const head = el("div", "bp-head sa-list-head");
   const title = el("h2", "cf-title bp-title");
   title.id = "sa-title";
@@ -435,13 +427,11 @@ function buildSubagents() {
   all.append(icon("sparkle"), el("span", "sa-board-text"));
   all.onclick = () => { closeSubagents(true); openBoard(); };
   panel.append(head, counts, list, all);
-  box.append(back, panel);
   document.body.append(box);
   back.onclick = () => closeSubagents(true);
   close.onclick = () => closeSubagents(true);
   box.addEventListener("keydown", (e) => {
     if (!saOpen || e.isComposing || e.keyCode === 229) return;
-    const stops = [...panel.querySelectorAll("button, a[href]")];
     if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeSubagents(true); }
     else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       const rows = [...list.querySelectorAll("a[href]")];
@@ -449,11 +439,7 @@ function buildSubagents() {
       e.preventDefault();
       const i = rows.indexOf(document.activeElement);
       rows[(i < 0 ? (e.key === "ArrowDown" ? 0 : rows.length - 1) : i + (e.key === "ArrowDown" ? 1 : rows.length - 1)) % rows.length].focus();
-    } else if (e.key === "Tab" && stops.length) { // the focus stays in the panel
-      const i = stops.indexOf(document.activeElement);
-      if (e.shiftKey && i <= 0) { e.preventDefault(); stops[stops.length - 1].focus(); }
-      else if (!e.shiftKey && i === stops.length - 1) { e.preventDefault(); stops[0].focus(); }
-    }
+    } else if (e.key === "Tab") trapTab(e, [...panel.querySelectorAll("button, a[href]")]); // the focus stays in the panel
   });
 }
 buildSubagents();
@@ -531,14 +517,9 @@ function saTeamRelay() {
 }
 function openSubagents() {
   if (saOpen || !current) return;
-  App.closeOverlays("open:overlay");
-  const a = document.activeElement;
-  if (document.body.classList.contains("drawer-open")) setDrawer(false);
-  saOpen = { opener: a && a !== document.body ? a : null };
+  saOpen = { opener: sheetOpener() };
   renderSubagents();
-  $("sa-list").hidden = false;
-  backStack.open("subagents", () => closeSubagents(true));
-  $("app").inert = true;
+  sheetShow($("sa-list"), "subagents", () => closeSubagents(true));
   ($("sa-rows").querySelector("a[href]") || $("sa-close")).focus();
 }
 /** Closes it; refocus: the focus goes back to where it was opened from. The registry's close is the quiet one. */
@@ -546,12 +527,8 @@ function closeSubagents(refocus) {
   if (!saOpen) return;
   const { opener } = saOpen;
   saOpen = null;
-  backStack.close("subagents");
-  $("sa-list").hidden = true;
-  $("sa-rows").replaceChildren();
-  $("app").inert = false;
-  syncInert();
-  if (refocus && opener && opener.isConnected && !opener.closest("[inert]") && opener.getClientRects().length) opener.focus();
+  sheetHide($("sa-list"), "subagents", () => $("sa-rows").replaceChildren());
+  if (refocus) focusBack(opener);
 }
 App.overlay("subagents", { close: () => closeSubagents(), closeOn: { login: 59, hashchange: 29, "open:overlay": 19, "open:launcher": 39, "open:settings": 39 } });
 const hasSubagents = () => !!current && !!subagentCounts(saChildren);

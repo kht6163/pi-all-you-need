@@ -412,7 +412,7 @@ describe("the page", () => {
     const build = fnBody(frag, "pipBuild");
     expect(build).toContain('const foot = el("div", "pip-foot"), model = el("button", "pip-model")');
     expect(build).toContain('box.append(head, log, err, atts, form, foot, menu, ...edges, grip);'); // (the menu inside the panel: #app.inert covers it)
-    expect(build).toContain('const f = [...box.querySelectorAll("button, textarea, input, a[href], summary")]'); // (the sheet's Tab reaches the search field)
+    expect(build).toContain('cycleTab(e, [...box.querySelectorAll("button, textarea, input, a[href], summary")]'); // (the sheet's Tab reaches the search field)
     expect(build).toContain('menu.addEventListener("keydown", pipModelKeys);');
     // the menu: one overlay line, closed with the other menus and overlays and by the launcher; the panel's close closes
     // it too (so no login / settings / hashchange / open:settings of its own)

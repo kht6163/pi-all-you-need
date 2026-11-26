@@ -134,9 +134,9 @@ describe("app.d/running.js", () => {
     expect(ov).toMatchObject({ close: "() => closeRunning()", closeOn: { login: 82, hashchange: 42, "open:overlay": 42, "open:launcher": 52, "open:settings": 62, settings: 52 } });
     expect(sseRegs(frag).map((r) => [r.event, r.fn, r.stream, r.order])).toEqual([["sessions", "onRunningActivity", "both", 132], ["open", "onRunningActivity", "both", 142]]);
     const open = fnBody(app, "openRunning");
-    for (const s of ['App.closeOverlays("open:overlay");', 'backStack.open("running-now", () => closeRunning(true));', '$("app").inert = true;', "loadRunning();", "const kept = rnKept && rnKept.value;"]) expect([s, open.includes(s)]).toEqual([s, true]);
+    for (const s of ["const opener = sheetOpener();", 'sheetShow($("rn-board"), "running-now", () => closeRunning(true));', "loadRunning();", "const kept = rnKept && rnKept.value;"]) expect([s, open.includes(s)]).toEqual([s, true]);
     const close = fnBody(app, "closeRunning");
-    for (const s of ['backStack.close("running-now");', '$("app").inert = false;', "syncInert();", "clearTimeout(rn.timer);", "clearInterval(rn.tick);"]) expect([s, close.includes(s)]).toEqual([s, true]);
+    for (const s of ['sheetHide($("rn-board"), "running-now", ', "if (refocus) focusBack(opener);", "clearTimeout(rn.timer);", "clearInterval(rn.tick);"]) expect([s, close.includes(s)]).toEqual([s, true]);
     // the sidebar's button beside its close; the sprite's activity icon
     expect(frag).toContain('$("side-close").before(b);');
     expect((htmlSource().match(/<symbol id="i-activity" /g) ?? []).length).toBe(1);
