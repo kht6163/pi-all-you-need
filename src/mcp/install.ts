@@ -39,7 +39,7 @@ import { accessSync, closeSync, constants, existsSync, mkdirSync, openSync, read
 import { basename, isAbsolute, join, resolve } from "node:path";
 import { fileIdentity, holds } from "../github.ts";
 import { writeFileAtomic } from "../home.ts";
-import { maskAll } from "../mask.ts";
+import { forcedCut, maskAll, maskHead } from "../mask.ts";
 import { canonicalJson, DOCKER_DIGEST, DOCKER_VALUE_FLAGS, NPM_EXACT, PEP440_EXACT, refuse, sha256hex, McpRefused } from "./config.ts";
 import { ensureMcpDirs, installFile, mcpEnv, ownDir, readInstall, substitute, type McpPaths } from "./host.ts";
 import { killGroup, newNonce, procStat, removePgid, removeRun, sweepByNonce, writePgid, writeRun } from "./procs.ts";
@@ -251,8 +251,9 @@ export type RunOptions = {
   runtime: string;
 };
 export type RunResult = { code: number | null; signal: string | null; stdout: string; timedOut: boolean; aborted: boolean };
-/** One output line as the log keeps it: masked first (exact secrets and patterns), then cut to 2000 characters. */
-const outLine = (raw: string) => { const m = maskAll(raw.length > 8192 ? raw.slice(0, 8192) : raw); return m.length > 2000 ? `${m.slice(0, 2000)} [...]` : m; };
+/** One output line as the log keeps it: its start masked (exact secrets and patterns; at most 8192 characters, cut where no
+ * secret straddles: maskHead, Stage 5.3b), then cut to 2000 characters. */
+const outLine = (raw: string) => { const m = maskHead(raw, 8192); return m.length > 2000 ? `${m.slice(0, 2000)} [...]` : m; };
 /**
  * Runs one host program as 3.7c runs a server (§3.2): the run record before the spawn, `setpriv --pdeathsig KILL --`
  * when there is one, detached (its own group), the pgid file; on the time limit or the signal SIGTERM then SIGKILL to
@@ -286,7 +287,9 @@ export async function runHost(o: RunOptions): Promise<RunResult> {
         else pending += dec.decode(chunk, { stream: true });
         let nl: number;
         while ((nl = pending.indexOf("\n")) >= 0) { const l = pending.slice(0, nl).replace(/\r$/, ""); pending = pending.slice(nl + 1); if (l.trim()) o.line?.(outLine(l)); }
-        if (pending.length > 8192) { o.line?.(outLine(pending)); pending = ""; }
+        // a long line without a newline goes out in parts, cut where no known secret or token straddles (forcedCut): the
+        // rest starts the next part (a cut at 8192 showed a secret's end there, Stage 5.3b)
+        if (pending.length > 8192) { const cut = forcedCut(pending); o.line?.(outLine(cut > 0 ? pending.slice(0, cut) : pending)); pending = cut > 0 ? pending.slice(cut) : ""; }
       }
       if (pending.trim()) o.line?.(outLine(pending));
     } catch {}

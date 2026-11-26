@@ -13,7 +13,7 @@ import { basename, join } from "node:path";
 import { registerSecret } from "../src/mask.ts";
 import { applySecrets, buildServer, launchHash, McpRefused, McpStore, type ValidateCtx } from "../src/mcp/config.ts";
 import { ensureMcpDirs, installFile, mcpPaths, readInstall } from "../src/mcp/host.ts";
-import { containerNameRe, dockerRunFlags, homeTagOf, latestVersion, packagePin, registryUrl, specHash } from "../src/mcp/install.ts";
+import { containerNameRe, dockerRunFlags, homeTagOf, latestVersion, packagePin, registryUrl, runHost, specHash } from "../src/mcp/install.ts";
 import { createMcpManager, type ManagerOptions } from "../src/mcp/manager.ts";
 import { newNonce, writeRun } from "../src/mcp/procs.ts";
 import type { McpServer } from "../src/mcp/types.ts";
@@ -144,6 +144,20 @@ describe("pure parts", () => {
       expect([v, got]).toEqual([v, "mcp_installer_missing"]);
     }
   });
+
+  test("(Stage 5.3b) runHost: a long output line without a newline goes out cut where no known secret straddles (the old 8192-character pieces showed a secret's end at the next one's start)", async () => {
+    const S = `install.split.${TAG}.zz9q`; // (dots: not a base64url run, no pattern: only the exact value masks it)
+    registerSecret(S, "install split secret");
+    const head = `${"x".repeat(8980)} ${S.slice(0, 10)}`, rest = `${S.slice(10)} tail\n`;
+    const script = `process.stdout.write(${JSON.stringify(head)}); await Bun.sleep(400); process.stdout.write(${JSON.stringify(rest)});`;
+    const root = join(tmp, "split");
+    const lines: string[] = [];
+    const r = await runHost({ argv: [BUN, "-e", script], cwd: tmp, env: { PATH: "/usr/bin:/bin", HOME: fakeHome }, nonce: newNonce(), id: "split", setpriv: null,
+      mp: mcpPaths({ root, run: join(root, "run"), logs: join(root, "logs") }), timeoutMs: 20_000, line: (l) => lines.push(l), runtime: "bun" });
+    expect(r.code).toBe(0);
+    expect(lines.filter((l) => l.includes(S.slice(0, 10)) || l.includes(S.slice(10)))).toEqual([]);
+    expect(lines.at(-1)).toEndWith("[REDACTED] tail");
+  }, 30_000);
 });
 
 describe("npm", () => {

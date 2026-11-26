@@ -311,6 +311,18 @@ export function maskAllClipped(text: string): { text: string; truncated: boolean
 }
 
 /**
+ * (Stage 5.3b) maskAll of `text`'s start, at most `max` characters before masking: for a label or a log line that
+ * keeps only the start. Cutting first and masking after would show the start of a known secret the cut splits; here the
+ * cut is moved back so it splits neither a known secret nor a base64url run (safeSplit). When that leaves nothing (one
+ * base64url run past `max`) it cuts at `max` and masks the run's last characters as a read tool's cut does (maskCutTail).
+ */
+export function maskHead(text: string, max: number): string {
+    if (text.length <= max) return maskAll(text);
+    const cut = safeSplit(text, max);
+    return cut > 0 ? maskAll(text.slice(0, cut)) : maskCutTail(maskAll(text.slice(0, max)));
+}
+
+/**
  * A cut point at or before `cut` that splits neither a base64url run (a possible token) nor an occurrence of a known
  * secret (which may contain `.`, `/`, `+`, … and so not be inside one run). Repeats until both hold.
  */
@@ -508,33 +520,39 @@ export class StreamMasker {
         this.hasWs = /[ \n\t]/.test(this.pending);
         this.emit(this.mask(out));
     }
-    /**
-     * 64 KB without a cut point: release everything except a tail that could still be the start of a secret. The tail
-     * kept is at least max(42, longest known secret - 1) characters; the cut prefers the start of a trailing base64url
-     * run (kept whole when it is not longer than 1 KB) and is moved back before any token or known secret that would
-     * straddle it, so nothing emitted can be a secret prefix.
-     */
+    /** 64 KB without a cut point: release everything except a tail that could still be the start of a secret (forcedCut). */
     private forcedFlush() {
-        const p = this.pending;
-        const hold = Math.max(TOKEN_LENGTH - 1, longestKnownSecret() - 1);
-        let cut = p.length - hold;
-        let runStart = p.length;
-        while (runStart > 0 && IS_B64[p.charCodeAt(runStart - 1)]) runStart--;
-        if (runStart <= cut && cut - runStart <= 1024) cut = runStart;
-        // Moving the cut back for one secret can make another one straddle it: repeat until stable. A token straddling
-        // the cut lies within TOKEN_LENGTH - 1 characters on either side of it, so only that window is scanned here
-        // (scanning all of `p` hashed the whole text twice: here and again in mask() below, the scan that masks).
-        for (let prev = -1; cut !== prev && cut > 0;) {
-            prev = cut;
-            const lo = Math.max(0, cut - TOKEN_LENGTH + 1);
-            for (const [a, b] of findLoginTokens(p.slice(lo, cut + TOKEN_LENGTH - 1))) if (lo + a < cut && lo + b > cut) { cut = lo + a; break; }
-            for (const sec of known) {
-                for (let i = p.indexOf(sec, Math.max(0, cut - sec.length + 1)); i >= 0 && i < cut; i = p.indexOf(sec, i + 1)) {
-                    if (i + sec.length > cut) { cut = i; break; }
-                }
-            }
-        }
+        const cut = forcedCut(this.pending);
         if (cut <= 0) return;
         this.release(cut);
     }
+}
+
+/**
+ * Where a text held too long without a cut point may be cut, the rest carried on to what comes next (StreamMasker's
+ * forced flush; Stage 5.3b: also src/mcp/install.ts's long output lines); 0: nowhere. The tail kept is at least
+ * max(42, longest known secret - 1) characters; the cut prefers the start of a trailing base64url run (kept whole when
+ * it is not longer than 1 KB) and is moved back before any token or known secret that would straddle it, so the part
+ * before it never ends in a secret's prefix and the rest never starts with a secret's end.
+ */
+export function forcedCut(p: string): number {
+    const hold = Math.max(TOKEN_LENGTH - 1, longestKnownSecret() - 1);
+    let cut = p.length - hold;
+    let runStart = p.length;
+    while (runStart > 0 && IS_B64[p.charCodeAt(runStart - 1)]) runStart--;
+    if (runStart <= cut && cut - runStart <= 1024) cut = runStart;
+    // Moving the cut back for one secret can make another one straddle it: repeat until stable. A token straddling
+    // the cut lies within TOKEN_LENGTH - 1 characters on either side of it, so only that window is scanned here
+    // (scanning all of `p` hashed the whole text twice: here and again in the mask that follows, the scan that masks).
+    for (let prev = -1; cut !== prev && cut > 0;) {
+        prev = cut;
+        const lo = Math.max(0, cut - TOKEN_LENGTH + 1);
+        for (const [a, b] of findLoginTokens(p.slice(lo, cut + TOKEN_LENGTH - 1))) if (lo + a < cut && lo + b > cut) { cut = lo + a; break; }
+        for (const sec of known) {
+            for (let i = p.indexOf(sec, Math.max(0, cut - sec.length + 1)); i >= 0 && i < cut; i = p.indexOf(sec, i + 1)) {
+                if (i + sec.length > cut) { cut = i; break; }
+            }
+        }
+    }
+    return Math.max(0, cut);
 }

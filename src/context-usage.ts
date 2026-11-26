@@ -21,7 +21,7 @@
  */
 import { getCurrentSystemMessage } from "@earendil-works/pi-ai/utils/transcript";
 import { calculateContextTokens } from "@earendil-works/pi-ai/utils/estimate";
-import { maskAll } from "./mask.ts";
+import { maskAll, maskHead } from "./mask.ts";
 
 /** pi-ai's estimate (utils/estimate.ts CHARS_PER_TOKEN, ESTIMATED_IMAGE_CHARS). */
 const CHARS_PER_TOKEN = 3.5, IMAGE_CHARS = 4800;
@@ -78,7 +78,7 @@ export function callLabel(args: unknown): string {
   const a = args && typeof args === "object" ? args as Record<string, unknown> : {};
   const v = LABEL_ARGS.map((k) => a[k]).find((x) => typeof x === "string" && x.trim());
   if (typeof v !== "string") return "";
-  const line = maskAll(v.slice(0, 2000)).replace(/\s+/g, " ").trim();
+  const line = maskHead(v, 2000).replace(/\s+/g, " ").trim(); // (masked before the cut, Stage 5.3b)
   return line.length > LABEL_MAX ? `${line.slice(0, LABEL_MAX - 1)}…` : line;
 }
 

@@ -5,6 +5,7 @@
 // Run: bun test tests/context-usage.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { BUILTIN_TOOLS, callLabel, contextBreakdown, LABEL_MAX, LARGEST_MAX, RESULT_TOOLS_MAX, type ContextBreakdown } from "../src/context-usage.ts";
+import { registerSecret } from "../src/mask.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, runTools, waitReply, type Client } from "./helpers/http.ts";
 import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
@@ -107,6 +108,11 @@ describe("contextBreakdown", () => {
     expect(callLabel({ command: "a\n\n  b" })).toBe("a b");
     expect(callLabel({ path: "x".repeat(500) }).length).toBe(LABEL_MAX);
     expect(callLabel({ other: 1 })).toBe("");
+    // (Stage 5.3b) masked before the 2000-character cut: a known secret across it shows no part (the old cut first showed its start)
+    const S = "b5.label.secret.4471.qq.zz";
+    registerSecret(S);
+    expect(callLabel({ command: `${" ".repeat(1995)}${S} x` })).not.toContain(S.slice(0, 5));
+    expect(callLabel({ command: `ls ${S}` })).toBe("ls [REDACTED]");
     expect(callLabel(undefined)).toBe("");
     expect([...BUILTIN_TOOLS].sort()).toEqual(["bash", "edit", "read", "write"]);
   });

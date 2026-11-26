@@ -21,7 +21,7 @@
 import { existsSync, lstatSync, mkdirSync, rmSync } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { onSessionDeleted } from "../agent.ts";
-import { maskAll } from "../mask.ts";
+import { maskAll, maskHead } from "../mask.ts";
 import { run as sandboxRun, type ProjectSandbox, type ProjectSandboxes, type RunOptions, type RunResult } from "../project-sandbox.ts";
 import type { ProjectStore } from "../projects.ts";
 import type { ViewTarget } from "../view.ts";
@@ -55,7 +55,7 @@ export function archifyFolders(deps: { dataDir: string; homesDir: string; projec
       try { lstatSync(old); } catch { continue; } // (only whether to start a sandbox; the removal itself runs inside it)
       try {
         const r = await sandboxRun(deps.sandboxes.get(p), ["rm", "-rf", "--", old], { timeoutMs: 60_000 });
-        if (r.code !== 0) deps.log(`archify folder of session ${cid} in a project: rm failed: ${maskAll(r.stderr.slice(0, 300))}`);
+        if (r.code !== 0) deps.log(`archify folder of session ${cid} in a project: rm failed: ${maskHead(r.stderr, 300)}`);
       } catch (e: any) { deps.log(`archify folder of session ${cid} in a project: ${maskAll(String(e?.message ?? e))}`); }
     }
   });

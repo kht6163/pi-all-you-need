@@ -6,7 +6,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
-import { maskAll, maskDeep, maskExec, maskExecDeep, registerSecret } from "../src/mask.ts";
+import { forcedCut, maskAll, maskDeep, maskExec, maskExecDeep, maskHead, registerSecret } from "../src/mask.ts";
 import { maskMessage, maskingModels, needsThinkingOff, resolveHeaders } from "../src/models.ts";
 import { createConfinedEnv } from "../src/sandbox.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
@@ -496,5 +496,32 @@ describe("Stage 5.0c: exact values by one regular expression", () => {
       for (const v of [inner, outer, a, b]) expect(got.includes(v)).toBe(false);
       expect(maskExec(got)).toBe(got); // nothing more to mask
     }
+  });
+});
+
+describe("Stage 5.3b: a text's head masked before its cut (maskHead), a held line cut where no secret straddles (forcedCut)", () => {
+  // dots keep it out of a base64url run and of the patterns: only the exact value masks it
+  const S = "b5.head.secret.7d2e.qq9.zz";
+  registerSecret(S);
+  test("maskHead: a known secret across the cut is not shown in part (the old cut-then-mask showed its start); within it, masked whole", () => {
+    const t = `${"word ".repeat(400).slice(0, 1990)}${S} more`;
+    expect(maskAll(t.slice(0, 2000))).toContain(S.slice(0, 10)); // what cutting first did
+    const h = maskHead(t, 2000);
+    expect([h.length <= 2000, h.includes(S.slice(0, 6)), maskAll(t).startsWith(h)]).toEqual([true, false, true]);
+    expect(maskHead(`p ${S} q`, 2000)).toBe(maskAll(`p ${S} q`));
+    expect(maskHead(`p ${S} q`, 2000)).not.toContain(S.slice(0, 6));
+    expect(maskHead("short", 2000)).toBe("short");
+    // one base64url run past the cut (a possible token): cut at the limit, its last characters masked
+    const run = maskHead("A".repeat(5000), 2000);
+    expect([run.startsWith("A".repeat(1000)), run.endsWith("[CUT-REDACTED]"), run.length <= 2000 + "[CUT-REDACTED]".length]).toEqual([true, true, true]);
+  });
+  test("forcedCut: before a known secret or its start at the end; a tail kept for the next part", () => {
+    const p = `${"x".repeat(8980)} ${S.slice(0, 10)}`;
+    const cut = forcedCut(p);
+    expect([cut > 0, cut <= p.length - 42, p.slice(cut).endsWith(S.slice(0, 10))]).toEqual([true, true, true]);
+    const q = `${"y ".repeat(5000)}${S}${" z".repeat(10)}`;
+    const c2 = forcedCut(q);
+    expect([c2 > 0, c2 <= q.indexOf(S)]).toEqual([true, true]);
+    expect(forcedCut("short")).toBe(0);
   });
 });
