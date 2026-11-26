@@ -337,7 +337,7 @@ export class BackgroundTasks {
       const conv = await getSession(agent, sid).catch(() => undefined);
       if (!conv) break;
       try {
-        await sendMessage(conv, text, requestId, undefined, "steer", undefined, undefined, agent.chooseNext, undefined, undefined, entry);
+        await sendMessage(conv, text, { requestId, whenBusy: "steer", choose: agent.chooseNext, entry });
         break;
       } catch (e: any) {
         if (e instanceof SessionGone) break;

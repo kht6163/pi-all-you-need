@@ -931,20 +931,9 @@ export async function openAgent(opts: AgentOptions) {
     // (Stage 4.9n, D258; Stage 5.0l, D268) checked again in the commit that sends (schedules.ts scheduleCheck): still this
     // task's and not paused (an edit or a pause may come while a "!" command holds it), a windowed repeat's window open
     try {
-      for (;;) {
-        try { await sendMessage(conv, item.text, requestId, undefined, "followUp", undefined, undefined, chooseNext, undefined, { id: item.id, check }); break; }
-        catch (e) {
-          // a "!" command runs in the session (Stage 3.1c, registerSendGate): the message waits for it, as it waits for
-          // a running answer (bounded by the command's timeout; a closing harness ends the wait)
-          if (!(e instanceof SendRefused) || !e.until || signal?.aborted) throw e;
-          await new Promise<void>((resolve) => {
-            const done = () => { signal?.removeEventListener("abort", done); resolve(); };
-            signal?.addEventListener("abort", done, { once: true });
-            e.until!.then(done, done);
-          });
-          if (signal?.aborted) throw e;
-        }
-      }
+      // a "!" command runs in the session (Stage 3.1c, registerSendGate): the message waits for it, as it waits for a
+      // running answer (bounded by the command's timeout; a closing harness ends the wait)
+      await sendWaiting(() => sendMessage(conv, item.text, { requestId, whenBusy: "followUp", choose: chooseNext, scheduled: { id: item.id, check } }), { signal });
       opts.log(`session ${cid} scheduled message ${item.id} sent (${scheduleKind(item)})`);
       return "sent";
     } catch (e: any) {
@@ -1032,22 +1021,9 @@ export async function openAgent(opts: AgentOptions) {
   const sendInto = async (cid: string, text: string, requestId: string, signal: AbortSignal | undefined, entry?: { kind: string; data: Record<string, unknown> }, how: { whenBusy?: WhenBusy; waitMs?: number } = {}): Promise<string | undefined> => {
     const conv = await harnessRef?.conversation(Number(cid) as any, context).catch(() => undefined);
     if (!conv) return undefined;
-    const end = how.waitMs !== undefined ? Date.now() + how.waitMs : Infinity;
-    for (;;) {
-      try { return (await sendMessage(conv, text, requestId, undefined, how.whenBusy ?? "steer", undefined, undefined, chooseNext, undefined, undefined, entry)).id; }
-      catch (e) {
-        if (e instanceof SessionGone) return undefined;
-        // a "!" command runs in the session (registerSendGate): the message waits for it, as a scheduled one does
-        if (!(e instanceof SendRefused) || !e.until || signal?.aborted || Date.now() >= end) throw e;
-        await new Promise<void>((resolve) => {
-          const timer = end === Infinity ? undefined : setTimeout(() => done(), Math.max(0, end - Date.now()));
-          const done = () => { if (timer) clearTimeout(timer); signal?.removeEventListener("abort", done); resolve(); };
-          signal?.addEventListener("abort", done, { once: true });
-          e.until!.then(done, done);
-        });
-        if (signal?.aborted) throw e;
-      }
-    }
+    // a "!" command runs in the session (registerSendGate): the message waits for it, as a scheduled one does
+    try { return (await sendWaiting(() => sendMessage(conv, text, { requestId, whenBusy: how.whenBusy ?? "steer", choose: chooseNext, entry }), { signal, waitMs: how.waitMs })).id; }
+    catch (e) { if (e instanceof SessionGone) return undefined; throw e; }
   };
   // the models a linked session may run on besides its session's own (Stage 3.4s, D111: src/linked-models.ts; the owner's
   // list and why a model cannot run now come from the server, opts.linkedModels, read at each use)
@@ -1079,7 +1055,7 @@ export async function openAgent(opts: AgentOptions) {
     const conv = await harnessRef?.conversation(Number(cid) as any, context).catch(() => undefined);
     const meta: any = conv ? await harnessRef.snapshot(SessionMeta, conv.id, context).catch(() => undefined) : undefined;
     if (!conv || !meta?.createdAt || meta.deletedAt) return "gone";
-    try { await sendMessage(conv, text, requestId, undefined, "followUp", undefined, undefined, chooseNext, undefined, undefined, entry); return "sent"; }
+    try { await sendMessage(conv, text, { requestId, whenBusy: "followUp", choose: chooseNext, entry }); return "sent"; }
     catch (e: any) {
       if (e instanceof SessionGone) return "gone";
       if (e instanceof SendRefused || e instanceof QueueFull) return "busy"; // (a "!" command, a full queue: looked at again soon)
@@ -1158,23 +1134,13 @@ export async function openAgent(opts: AgentOptions) {
     }, context)).catch(() => undefined);
     if (o.via) preTitle = await title(true);
     const entry = o.via ? { kind: ATTACH_ENTRY_KIND, data: { userText: 1, attachments: [], via: "pip" } } : o.entry;
-    for (;;) {
-      try { return (await sendMessage(conv, o.via ? `${VIA_PREFIX}${text}` : text, requestId, undefined, o.whenBusy, undefined, undefined, chooseNext, undefined, undefined, entry)).id; }
-      catch (e) {
-        if (e instanceof SessionGone) return undefined;
-        // a send gate that says when it is over (pip_off while the switch is off, a "!" command): waited for when asked
-        if (!o.wait || !(e instanceof SendRefused) || !e.until || signal?.aborted) {
-          if (preTitle) await title(false);
-          throw e;
-        }
-        await new Promise<void>((resolve) => {
-          const done = () => { signal?.removeEventListener("abort", done); resolve(); };
-          signal?.addEventListener("abort", done, { once: true });
-          e.until!.then(done, done);
-        });
-        if (signal?.aborted) throw e;
-      }
-    }
+    // a send gate that says when it is over (pip_off while the switch is off, a "!" command): waited for when asked; a
+    // refusal thrown at once takes the title back (one after a wait, or a deleted session, does not)
+    try {
+      return (await sendWaiting(() => sendMessage(conv, o.via ? `${VIA_PREFIX}${text}` : text, { requestId, whenBusy: o.whenBusy, choose: chooseNext, entry }), {
+        signal, wait: !!o.wait, giveUp: async (e) => { if (preTitle && !(e instanceof SessionGone)) await title(false); },
+      })).id;
+    } catch (e) { if (e instanceof SessionGone) return undefined; throw e; }
   };
   const pip: Pip | undefined = opts.pip ? createPip({
     meta: SessionMeta, log: opts.log, harness: () => harnessRef, send: sendPip, enabled: () => ext.isEnabled(PIP_EXTENSION), compaction: compactionNow, runFailure: runFailureWhy,
@@ -1649,6 +1615,33 @@ export class SendRefused extends Error {
   constructor(message: string, readonly code: string, readonly status = 409, readonly until?: Promise<unknown>) { super(message); }
 }
 /**
+ * Sends with `send` (a sendMessage) and, while a send gate refuses it saying when it is over (SendRefused with `until`:
+ * a "!" command, PiP's switch off), waits for that and tries again (Stage 5.5d, review S6: the scheduled message's, the
+ * linked sessions' and PiP's copies). The wait ends early when `signal` aborts (that refusal is thrown) or after
+ * `waitMs` (then the next refusal is thrown). Any other error, a refusal without `until`, or `wait: false`: thrown at
+ * once, after `giveUp` (not called for a refusal thrown after a wait).
+ */
+export async function sendWaiting<T>(send: () => Promise<T>, o: { signal?: AbortSignal; waitMs?: number; wait?: boolean; giveUp?: (e: unknown) => Promise<void> | void } = {}): Promise<T> {
+  const signal = o.signal;
+  const end = o.waitMs !== undefined ? Date.now() + o.waitMs : Infinity;
+  for (;;) {
+    try { return await send(); }
+    catch (e) {
+      if (o.wait === false || !(e instanceof SendRefused) || !e.until || signal?.aborted || Date.now() >= end) {
+        await o.giveUp?.(e);
+        throw e;
+      }
+      await new Promise<void>((resolve) => {
+        const timer = end === Infinity ? undefined : setTimeout(() => done(), Math.max(0, end - Date.now()));
+        const done = () => { if (timer) clearTimeout(timer); signal?.removeEventListener("abort", done); resolve(); };
+        signal?.addEventListener("abort", done, { once: true });
+        e.until!.then(done, done);
+      });
+      if (signal?.aborted) throw e;
+    }
+  }
+}
+/**
  * Send gates (Stage 3.1c): work other than an answer that keeps a session's folder busy (a "!" command,
  * src/features/shell.ts). sendMessage asks every gate under the session lock, before anything is stored, so a gate's
  * owner that takes the same lock to start its work (withSessionLock) never overlaps a run a send starts. Every path
@@ -2044,7 +2037,27 @@ export function checkSendable(text: string): void {
  * InterruptNotSent (409 interrupt_not_sent) when the task sent nothing. A code mode change waiting for this send
  * applies from this message (Stage 5.1a: the task configures it after the stop, as for a send to an idle session).
  */
-export async function sendMessage(conv: any, text: string, requestId?: string, thinkingLevel?: ThinkingLevel, whenBusy: WhenBusy = "steer", attachments?: MessageAttachments, model?: ModelRef, choose?: ChooseNext, command?: Expanded, scheduled?: { id: string; check?: (tx: any) => Promise<"ok" | "late" | "stale"> }, input?: { kind: string; data: Record<string, unknown> }, how: { interrupt?: Interrupter; context?: string } = {}) {
+export function sendMessage(conv: any, text: string, o: SendOptions): ReturnType<typeof sendWith>;
+/** The positional form (before Stage 5.5d; callers move to the options one by one). */
+export function sendMessage(conv: any, text: string, requestId?: string, thinkingLevel?: ThinkingLevel, whenBusy?: WhenBusy, attachments?: MessageAttachments, model?: ModelRef, choose?: ChooseNext, command?: Expanded, scheduled?: SendOptions["scheduled"], input?: SendOptions["entry"], how?: { interrupt?: Interrupter; context?: string }): ReturnType<typeof sendWith>;
+export function sendMessage(conv: any, text: string, ...a: any[]): ReturnType<typeof sendWith> {
+  if (a[0] !== null && typeof a[0] === "object") return sendWith(conv, text, a[0]);
+  const [requestId, thinkingLevel, whenBusy, attachments, model, choose, command, scheduled, entry, how] = a;
+  return sendWith(conv, text, { requestId, thinkingLevel, whenBusy, attachments, model, choose, command, scheduled, entry, interrupt: how?.interrupt, context: how?.context });
+}
+/**
+ * sendMessage's options (Stage 5.5d, review S6: in place of eleven positional arguments, most of them undefined at
+ * most calls). `entry` is the input's entry (the doc above calls it `input`); `interrupt` and `context` are `how`'s.
+ */
+export type SendOptions = {
+  requestId?: string; thinkingLevel?: ThinkingLevel; whenBusy?: WhenBusy; attachments?: MessageAttachments; model?: ModelRef; choose?: ChooseNext;
+  command?: Expanded; scheduled?: { id: string; check?: (tx: any) => Promise<"ok" | "late" | "stale"> }; entry?: { kind: string; data: Record<string, unknown> };
+  interrupt?: Interrupter; context?: string;
+};
+async function sendWith(conv: any, text: string, o: SendOptions) {
+  let requestId = o.requestId;
+  const { thinkingLevel, whenBusy = "steer", attachments, model, choose, command, scheduled, entry: input } = o;
+  const how = { interrupt: o.interrupt, context: o.context };
   // a person's message noted by onPersonMessage (the unattended gate, Stage 3.7g): taken now, so one refused below
   // (InputRejected, SendRefused, QueueFull) opens nothing; only a send that looks like a person's takes the note
   // (an Interrupt keeps a receipt by its request id: one without gets its own, a person's as before)

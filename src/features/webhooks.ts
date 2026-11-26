@@ -18,7 +18,7 @@
  * - A deleted session's hooks go with it (agent.ts onSessionDeleted).
  * Nothing here imports src/server.ts.
  */
-import { getSession, InputRejected, onSessionDeleted, QueueFull, SendRefused, SessionGone, SessionMeta, context, sendMessage, submittedRequest, withSessionLock, type Agent } from "../agent.ts";
+import { getSession, InputRejected, onSessionDeleted, QueueFull, SendRefused, SessionGone, SessionMeta, context, sendMessage, sendWaiting, submittedRequest, withSessionLock, type Agent } from "../agent.ts";
 import { maskDeep } from "../mask.ts";
 import {
   actionOf, contentOf, DELIVERED, deliveryKey, HOOK_ID, HOOK_SECRET, hookEdit, hookMessage, hookRequest, HookRate, InFlight, MAX_POST, MAX_READING, MAX_READING_HOOK,
@@ -170,16 +170,8 @@ export function registerWebhookRoutes({ route, json, log, agent, file, extension
   });
 
   /** The session's next message, waiting a little for a "!" command (as sendScheduled waits for it, but bounded). */
-  const send = async (conv: any, text: string, requestId: string) => {
-    const until = Date.now() + gateWaitMs;
-    for (;;) {
-      try { return await sendMessage(conv, text, requestId, undefined, "followUp", undefined, undefined, agent.chooseNext); }
-      catch (e) {
-        if (!(e instanceof SendRefused) || !e.until || Date.now() >= until) throw e;
-        await Promise.race([e.until.catch(() => {}), Bun.sleep(Math.max(0, until - Date.now()))]);
-      }
-    }
-  };
+  const send = (conv: any, text: string, requestId: string) =>
+    sendWaiting(() => sendMessage(conv, text, { requestId, whenBusy: "followUp", choose: agent.chooseNext }), { waitMs: gateWaitMs });
 
   const reply = (a: HookAnswer) => json(a.status, a.body, a.headers);
   const NOT_FOUND: HookAnswer = { status: 404, body: { error: "not found" } };
