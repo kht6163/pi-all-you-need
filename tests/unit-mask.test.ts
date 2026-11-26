@@ -740,13 +740,13 @@ function codeOnly(src: string): string {
   return out.join("");
 }
 /** Each maskAll / maskExec call in code: its line, its arguments' code, the code right after it. */
-function maskCalls(src: string): { line: number; fn: string; args: string; after: string; text: string }[] {
+function maskCalls(src: string): { at: number; line: number; fn: string; args: string; after: string; text: string }[] {
   const code = codeOnly(src);
-  const out: { line: number; fn: string; args: string; after: string; text: string }[] = [];
+  const out: { at: number; line: number; fn: string; args: string; after: string; text: string }[] = [];
   for (const m of code.matchAll(/\b(maskAll|maskExec)\(/g)) {
     let depth = 0, j = m.index! + m[0].length - 1;
     for (; j < code.length; j++) { if (code[j] === "(") depth++; else if (code[j] === ")" && --depth === 0) break; }
-    out.push({ line: code.slice(0, m.index).split("\n").length, fn: m[1]!, args: code.slice(m.index! + m[0].length, j), after: code.slice(j + 1, j + 400), text: src.slice(m.index!, j + 1) });
+    out.push({ at: m.index!, line: code.slice(0, m.index).split("\n").length, fn: m[1]!, args: code.slice(m.index! + m[0].length, j), after: code.slice(j + 1, j + 400), text: src.slice(m.index!, j + 1) });
   }
   return out;
 }
@@ -850,5 +850,32 @@ describe("Stage 5.6q: no raw cut inside a masking call (src/)", () => {
     }
     expect(calls).toBeGreaterThan(100); // (the lexer sees the calls)
     expect(found).toEqual([]);
+  });
+});
+
+// Stage 5.6t (D297): no new copy of the old cut. In src/ (mask.ts aside) a masking call is never followed by .slice(
+// (after .replace / .trim and the like): maskClip masks, tidies and cuts where no marker or surrogate pair splits, at
+// either end (errLine for an error's message). The exceptions are this exact list: a tidy that changes "]" (a report's
+// head ends at one) hides the marker from a marker-safe cut, so those two keep their chain.
+describe("Stage 5.6t: no mask(...).slice( in src/ (maskClip instead), its exceptions fixed", () => {
+  const EXCEPTIONS = [
+    'src/stall.ts maskAll(String(call.name ?? "tool")).replace(/[\\s\\]]+/g, " ").trim()', // waitingOn: the call's name in "[...]"
+    'src/subagents.ts maskExec(text).replace(/\\s+/g, " ").replace(/]/g, ")").trim()', // whyUnanswered: a report head's line
+  ];
+  test("every maskAll / maskExec call cut after masking is in the list", () => {
+    const found: string[] = [];
+    for (const f of srcFiles()) {
+      if (f === "mask.ts") continue;
+      const src = readFileSync(join(ROOT, "src", f), "utf8");
+      for (const c of maskCalls(src)) {
+        if (slicedAfter(c.after)) found.push(`src/${f} ${src.slice(c.at, c.at + c.text.length + c.after.indexOf(".slice(")).replace(/\s*\n\s*/g, " ")}`);
+      }
+    }
+    expect(found.sort()).toEqual(EXCEPTIONS);
+  });
+  test("the chain check: .slice( after the call or after .replace / .trim, not after something else", () => {
+    // (on code only, as maskCalls gives it: the literals blanked)
+    const after = (code: string) => slicedAfter(codeOnly(code));
+    expect([".slice(0, 2)", '.replace(/a(/g, "(").trim().slice(0, 9)', " .trimEnd()\n  .slice(-3)", ".length.slice(1)", '.split("\\n").slice(-1)'].map(after)).toEqual([true, true, true, false, false]);
   });
 });
