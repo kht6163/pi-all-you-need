@@ -29,6 +29,8 @@
  * The saved key goes only to the origin it was saved for: another address needs the key typed again (13249dc8), and
  * Find models with "no key" sends none (57460c19).
  * Errors carry piayn's codes (EndpointError), never the runtime's message (it can carry the request).
+ * The classification, the per-request pin, the self-target check and the pinned request's headers / target are
+ * src/egress.ts's, shared with remote MCP (Stage 5.5g, D287); the refusals (codes, statuses, messages) are this file's.
  */
 import { existsSync, readFileSync } from "node:fs";
 import { lookup as dnsLookup } from "node:dns/promises";
@@ -36,9 +38,10 @@ import { isIP } from "node:net";
 import { join } from "node:path";
 import { createProvider, type Model } from "@earendil-works/pi-ai/models";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
+import { classifyHost, egressHeaders, isSelfTarget, pinAddress, pinnedTarget, type SelfTargets, tlsName, urlHost, urlPort } from "./egress.ts";
 import { writeFileAtomic } from "./home.ts";
 import { maskAll, MIN_SECRET_LENGTH, registerSecret } from "./mask.ts";
-import { addressClass, DNS_TIMEOUT_MS, type LookupFn, refreshOwnAddresses, resolveChecked } from "./netproxy.ts";
+import { DNS_TIMEOUT_MS, type LookupFn, refreshOwnAddresses } from "./netproxy.ts";
 import { ENDPOINT_PREFIX, isEndpointId } from "./registry.ts";
 
 export { isEndpointId } from "./registry.ts";
@@ -105,12 +108,10 @@ export function normalizeEndpointUrl(raw: unknown): string {
   if (u.protocol !== "http:" && u.protocol !== "https:") throw fail("ep_url_scheme", 400, "the base URL must start with http:// or https://");
   if (u.username || u.password) throw fail("ep_url_userinfo", 400, "put the key in the API key field, not in the URL");
   if (u.search || u.hash || t.includes("?") || t.includes("#")) throw bad("no ?query or #fragment in the base URL");
-  const host = hostOf(u);
+  const host = urlHost(u);
   if (!host || (!isIP(host) && !/^[A-Za-z0-9.-]{1,253}$/.test(host))) throw bad("the URL's host is not a name or an IP address");
   return `${u.origin}${u.pathname.replace(/\/+$/, "")}`;
 }
-const hostOf = (u: URL) => u.hostname.replace(/^\[|\]$/g, "").replace(/\.$/, "");
-const portOf = (u: URL) => Number(u.port || (u.protocol === "https:" ? 443 : 80));
 
 /** Display name: one line, 1..80 characters. */
 function nameOf(v: unknown): string {
@@ -210,7 +211,7 @@ export function endpointIdFor(name: string, taken: (id: string) => boolean): str
 
 // ---- targets
 
-export type SelfTargets = { ports: ReadonlySet<number>; hosts: ReadonlySet<string> };
+export type { SelfTargets } from "./egress.ts";
 export type EndpointDeps = {
   /** DNS (tests inject). */
   lookup?: LookupFn;
@@ -222,15 +223,6 @@ export type EndpointDeps = {
   env?: Record<string, string | undefined>;
 };
 
-const normIp = (ip: string) => {
-  const s = ip.split("%")[0]!.toLowerCase();
-  if (isIP(s) !== 6) return s;
-  try { return new URL(`http://[${s}]/`).hostname.replace(/^\[|\]$/g, ""); } catch { return s; }
-};
-function selfHit(ip: string, port: number, t: SelfTargets): boolean {
-  const n = normIp(ip);
-  return t.hosts.has(n) || (addressClass(n) === "loopback" && t.ports.has(port));
-}
 let defaultSelf: { at: number; t?: SelfTargets } = { at: 0 };
 async function serviceSelf(): Promise<SelfTargets> {
   if (defaultSelf.t && Date.now() - defaultSelf.at < 2000) return defaultSelf.t;
@@ -246,27 +238,12 @@ async function serviceSelf(): Promise<SelfTargets> {
  */
 export async function classifyEndpoint(baseUrl: string, deps: EndpointDeps = {}): Promise<EndpointNet> {
   const u = new URL(baseUrl);
-  const host = hostOf(u);
+  const host = urlHost(u);
   try { refreshOwnAddresses(); } catch {}
-  let addresses: string[];
-  if (isIP(host)) addresses = [host];
-  else {
-    const lookupFn = deps.lookup ?? (dnsLookup as unknown as LookupFn);
-    const got = await new Promise<string[] | undefined>((res) => {
-      let done = false;
-      const t = setTimeout(() => { done = true; res(undefined); }, ENDPOINT_LIMITS.dnsMs);
-      lookupFn(host, { all: true, verbatim: true }).then(
-        (a) => { if (done) return; done = true; clearTimeout(t); res(a.map((x) => x.address)); },
-        () => { if (done) return; done = true; clearTimeout(t); res(undefined); },
-      );
-    });
-    if (!got?.length) throw fail("ep_dns_failed", 502, "the endpoint's name did not resolve");
-    addresses = got;
-  }
-  const classes = new Set(addresses.map(addressClass));
-  if (classes.has("never")) throw fail("ep_address_denied", 400, "the endpoint's address is never allowed (link-local, metadata, multicast, reserved, mapped, ...)");
-  if (classes.size > 1) throw fail("ep_address_mixed", 400, "the endpoint's name resolves to addresses of different kinds (public, loopback, tailnet, LAN)");
-  const net = [...classes][0] as EndpointNet;
+  const { net } = await classifyHost(host, deps.lookup ?? (dnsLookup as unknown as LookupFn), ENDPOINT_LIMITS.dnsMs, (why) =>
+    why === "dns" ? fail("ep_dns_failed", 502, "the endpoint's name did not resolve")
+    : why === "never" ? fail("ep_address_denied", 400, "the endpoint's address is never allowed (link-local, metadata, multicast, reserved, mapped, ...)")
+    : fail("ep_address_mixed", 400, "the endpoint's name resolves to addresses of different kinds (public, loopback, tailnet, LAN)"));
   netAllowed(net, deps.env ?? process.env);
   if (net === "public" && u.protocol !== "https:") throw fail("ep_url_scheme", 400, "a public endpoint needs https://");
   return net;
@@ -294,34 +271,20 @@ export function endpointFetch(ep: { baseUrl: string; net: EndpointNet; noKey?: b
     if (req && req.body) throw fail("ep_protocol", 400, "a request object with a body");
     netAllowed(ep.net, env);
     if (ep.net === "public" && url.protocol !== "https:") throw fail("ep_url_scheme", 400, "a public endpoint needs https://");
-    const host = hostOf(url);
-    let ip: string;
-    if (isIP(host)) {
-      const c = addressClass(host);
-      if (c === "never") throw fail("ep_address_denied", 400, "the address is never allowed");
-      if (c !== ep.net) throw fail("ep_address_changed", 409, `the address is not ${ep.net} any more: save the endpoint again`);
-      ip = host;
-    } else {
-      const r = await resolveChecked(host, lookupFn, ENDPOINT_LIMITS.dnsMs, (a) => addressClass(a) === ep.net);
-      if (!r.ok) {
-        if (r.reason.startsWith("denied address ")) {
-          if (addressClass(r.reason.slice("denied address ".length)) === "never") throw fail("ep_address_denied", 400, "the name resolves to an address that is never allowed");
-          throw fail("ep_address_changed", 409, `the name no longer resolves to ${ep.net} addresses only: save the endpoint again`);
-        }
-        throw fail("ep_dns_failed", 502, "the endpoint's name did not resolve");
-      }
-      ip = r.ip;
-    }
-    if (selfHit(ip, portOf(url), await self())) throw fail("ep_self_target", 400, "piayn never connects to itself, DevTools, docker or a cloud's service address");
-    const headers = new Headers((init.headers ?? req?.headers) as HeadersInit | undefined);
-    for (const h of ["host", "cookie", "connection", "proxy-authorization"]) headers.delete(h);
-    if (ep.noKey) headers.delete("authorization");
-    headers.set("host", url.host);
-    const target = `${url.protocol}//${isIP(ip) === 6 ? `[${ip}]` : ip}:${portOf(url)}${url.pathname}${url.search}`;
-    const res = await baseFetch(target, {
+    const host = urlHost(url);
+    const pinned = pinAddress(host, ep.net, lookupFn, ENDPOINT_LIMITS.dnsMs, (why) =>
+      why === "never" ? fail("ep_address_denied", 400, "the address is never allowed")
+      : why === "changed" ? fail("ep_address_changed", 409, `the address is not ${ep.net} any more: save the endpoint again`)
+      : why === "name_never" ? fail("ep_address_denied", 400, "the name resolves to an address that is never allowed")
+      : why === "name_changed" ? fail("ep_address_changed", 409, `the name no longer resolves to ${ep.net} addresses only: save the endpoint again`)
+      : fail("ep_dns_failed", 502, "the endpoint's name did not resolve"));
+    const ip = typeof pinned === "string" ? pinned : await pinned;
+    if (isSelfTarget(ip, urlPort(url), await self())) throw fail("ep_self_target", 400, "piayn never connects to itself, DevTools, docker or a cloud's service address");
+    const headers = egressHeaders((init.headers ?? req?.headers) as HeadersInit | undefined, url, ep.noKey ? ["authorization"] : []);
+    const res = await baseFetch(pinnedTarget(url, ip, urlPort(url)), {
       method: init.method ?? req?.method ?? "GET", headers, body: init.body, signal: init.signal ?? req?.signal,
       redirect: "manual", proxy: false, credentials: "omit",
-      ...(isIP(host) ? {} : { tls: { serverName: host } }),
+      ...tlsName(host),
     });
     if (res.status >= 300 && res.status < 400) {
       try { await res.body?.cancel(); } catch {}
@@ -495,8 +458,8 @@ export class EndpointStore {
     const same = !!before && before.net === net && new URL(before.baseUrl).origin === new URL(baseUrl).origin;
     if (net !== "public" && input.allowLocal !== true && !same) throw fail("ep_confirm_local", 409, `the endpoint is a ${net} address: confirm that this server may connect to it`, { net });
     const self = await (this.opts.deps?.self ?? serviceSelf)();
-    const u = new URL(baseUrl), host = hostOf(u);
-    if (isIP(host) && selfHit(host, portOf(u), self)) throw fail("ep_self_target", 400, "piayn never connects to itself, DevTools, docker or a cloud's service address");
+    const u = new URL(baseUrl), host = urlHost(u);
+    if (isIP(host) && isSelfTarget(host, urlPort(u), self)) throw fail("ep_self_target", 400, "piayn never connects to itself, DevTools, docker or a cloud's service address");
     return net;
   }
 

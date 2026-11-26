@@ -32,6 +32,8 @@
  * other is sent once more; the requests still open on the lost session get mcp_session_expired at once; a renewal that
  * failed is tried again by the next request), close() ends the session (DELETE, 5 s) first. Errors carry piayn's codes
  * (McpRefused), never the runtime's message.
+ * The classification, the per-request pin, the self-target check and the pinned request's headers / target are
+ * src/egress.ts's, shared with the OpenAI-compatible endpoints (Stage 5.5g, D287); the refusals are this file's.
  * Nothing here imports src/server.ts or src/agent.ts; the SDK is imported dynamically (the manager loads this module
  * with it on the first start).
  */
@@ -40,9 +42,10 @@ import { lookup as dnsLookup } from "node:dns/promises";
 import { readdirSync, readFileSync, readlinkSync } from "node:fs";
 import { isIP } from "node:net";
 import { join, resolve } from "node:path";
+import { classifyHost, egressHeaders, isSelfTarget, normIp, pinAddress, pinnedTarget, type SelfTargets, tlsName, urlHost, urlPort } from "../egress.ts";
 import { maskAll } from "../mask.ts";
 import { expand } from "../home.ts";
-import { addressClass, DNS_TIMEOUT_MS, type LookupFn, refreshOwnAddresses, resolveChecked } from "../netproxy.ts";
+import { addressClass, DNS_TIMEOUT_MS, type LookupFn, refreshOwnAddresses } from "../netproxy.ts";
 import { checkUrl, McpRefused, refuse } from "./config.ts";
 import { registerTransport, type TransportContext } from "./manager.ts";
 import { MCP_LIMITS, type McpErrorCode, type McpNet } from "./types.ts";
@@ -83,9 +86,9 @@ export const LOST_SESSION_TEXT = "the MCP server lost its session before running
 /** checkMcpUrl (§4.2): config's checkUrl, a port in 1..65535 and the bare host (no brackets, no trailing dot). */
 export function checkMcpUrl(raw: unknown): { url: URL; host: string; port: number } {
   const url = checkUrl(raw);
-  const port = Number(url.port || (url.protocol === "https:" ? 443 : 80));
+  const port = urlPort(url);
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw refuse("mcp_bad_url", "the URL's port is not 1-65535");
-  return { url, host: url.hostname.replace(/^\[|\]$/g, "").replace(/\.$/, ""), port };
+  return { url, host: urlHost(url), port };
 }
 
 /**
@@ -96,27 +99,13 @@ export function checkMcpUrl(raw: unknown): { url: URL; host: string; port: numbe
 export async function classifyTarget(raw: string, lookupFn: LookupFn = dnsLookup as unknown as LookupFn, timeoutMs = DNS_TIMEOUT_MS): Promise<{ net: McpNet; addresses: string[] }> {
   const { host } = checkMcpUrl(raw);
   refreshOwn(); // this box's own addresses (loopback) as they are now
-  let addresses: string[];
-  if (isIP(host)) addresses = [host];
-  else {
-    const got = await new Promise<string[] | undefined>((res) => {
-      let done = false;
-      const t = setTimeout(() => { done = true; res(undefined); }, timeoutMs);
-      lookupFn(host, { all: true, verbatim: true }).then(
-        (a) => { if (done) return; done = true; clearTimeout(t); res(a.map((x) => x.address)); },
-        () => { if (done) return; done = true; clearTimeout(t); res(undefined); },
-      );
-    });
-    if (!got?.length) throw refuse("mcp_dns_failed", "the server's name did not resolve");
-    addresses = got;
-  }
-  const classes = new Set(addresses.map(addressClass));
-  if (classes.has("never")) throw refuse("mcp_address_denied", "the server's address is never allowed (link-local, multicast, reserved, mapped, ...)");
-  if (classes.size > 1) throw refuse("mcp_address_mixed", "the server's name resolves to addresses of different kinds (public, loopback, tailnet, LAN)");
-  return { net: [...classes][0] as McpNet, addresses };
+  return classifyHost(host, lookupFn, timeoutMs, (why) =>
+    why === "dns" ? refuse("mcp_dns_failed", "the server's name did not resolve")
+    : why === "never" ? refuse("mcp_address_denied", "the server's address is never allowed (link-local, multicast, reserved, mapped, ...)")
+    : refuse("mcp_address_mixed", "the server's name resolves to addresses of different kinds (public, loopback, tailnet, LAN)"));
 }
 
-export type SelfTargets = { ports: ReadonlySet<number>; hosts: ReadonlySet<string> };
+export { isSelfTarget, type SelfTargets } from "../egress.ts";
 /**
  * Refused on every port: Tailscale's service addresses, and the cloud metadata addresses that are not link-local
  * (169.254.169.254 is "never" already): AWS IMDS over IPv6 (fc00::/7, "private") and Alibaba Cloud's (100.64/10, "tailnet").
@@ -124,12 +113,6 @@ export type SelfTargets = { ports: ReadonlySet<number>; hosts: ReadonlySet<strin
 const SERVICE_HOSTS = ["100.100.100.100", "fd7a:115c:a1e0::53", "fd00:ec2::254", "100.100.100.200"];
 const CDP_PORTS = [9222, 9223, 9224, 9225, 9226, 9227, 9228, 9229];
 const DOCKER_PORTS = [2375, 2376];
-const normIp = (ip: string) => {
-  const s = ip.split("%")[0]!.toLowerCase();
-  if (isIP(s) !== 6) return s;
-  // a canonical form through URL (:: compression, no leading zeros)
-  try { return new URL(`http://[${s}]/`).hostname.replace(/^\[|\]$/g, ""); } catch { return s; }
-};
 
 /** This process's listening TCP ports (/proc/self/fd sockets in /proc/net/tcp{,6} state LISTEN): piayn's own port(s). */
 export function ownListenPorts(): number[] {
@@ -195,9 +178,9 @@ export function selfTargets(o: { root: string; data: string; env?: Record<string
   for (const b of providerBases({ ...o, env: o.env ?? process.env })) {
     try {
       const u = new URL(b);
-      const h = u.hostname.replace(/^\[|\]$/g, "").replace(/\.$/, "").toLowerCase();
+      const h = urlHost(u).toLowerCase();
       if (!(h === "localhost" || h.endsWith(".localhost") || (isIP(h) && addressClass(h) === "loopback"))) continue;
-      ports.add(Number(u.port || (u.protocol === "https:" ? 443 : 80)));
+      ports.add(urlPort(u));
     } catch {}
   }
   return { ports, hosts: new Set(SERVICE_HOSTS.map(normIp)) };
@@ -208,11 +191,6 @@ export function selfTargets(o: { root: string; data: string; env?: Record<string
  */
 export function serviceTargets(): SelfTargets {
   return { ports: new Set<number>([...ownListenPorts(), ...CDP_PORTS, ...devtoolsPorts(), ...DOCKER_PORTS]), hosts: new Set(SERVICE_HOSTS.map(normIp)) };
-}
-export function isSelfTarget(ip: string, port: number, t: SelfTargets): boolean {
-  const n = normIp(ip);
-  if (t.hosts.has(n)) return true;
-  return addressClass(n) === "loopback" && t.ports.has(port);
 }
 let ownAt = 0;
 /** This box's own addresses (netproxy's set, loopback class) read again at most every 2 s. */
@@ -331,25 +309,15 @@ export function createMcpFetch(o: McpFetchOptions): McpFetch {
     const only = env.PIAYN_MCP_NET;
     if (only !== undefined && only !== "" && !(only === "loopback" && o.net === "loopback")) throw refuse("mcp_address_denied", "this server connects to loopback MCP servers only (PIAYN_MCP_NET)");
     if (pub && url.protocol !== "https:") throw refuse("mcp_url_scheme", "a public MCP server needs https://");
-    const host = url.hostname.replace(/^\[|\]$/g, "").replace(/\.$/, "");
-    let ip: string;
-    if (isIP(host)) {
-      const c = addressClass(host);
-      if (c === "never") throw refuse("mcp_address_denied", "the address is never allowed");
-      if (c !== o.net) throw refuse("mcp_address_class_changed", `the address is not ${o.net} any more: approve the server again`);
-      ip = host;
-    } else {
-      const r = await resolveChecked(host, lookupFn, L.dnsMs, (a) => addressClass(a) === o.net);
-      if (!r.ok) {
-        if (r.reason.startsWith("denied address ")) {
-          if (addressClass(r.reason.slice("denied address ".length)) === "never") throw refuse("mcp_address_denied", "the name resolves to an address that is never allowed");
-          throw refuse("mcp_address_class_changed", `the name no longer resolves to ${o.net} addresses only: approve the server again`);
-        }
-        throw refuse("mcp_dns_failed", "the server's name did not resolve");
-      }
-      ip = r.ip;
-    }
-    const port = Number(url.port || (url.protocol === "https:" ? 443 : 80));
+    const host = urlHost(url);
+    const pinned = pinAddress(host, o.net, lookupFn, L.dnsMs, (why) =>
+      why === "never" ? refuse("mcp_address_denied", "the address is never allowed")
+      : why === "changed" ? refuse("mcp_address_class_changed", `the address is not ${o.net} any more: approve the server again`)
+      : why === "name_never" ? refuse("mcp_address_denied", "the name resolves to an address that is never allowed")
+      : why === "name_changed" ? refuse("mcp_address_class_changed", `the name no longer resolves to ${o.net} addresses only: approve the server again`)
+      : refuse("mcp_dns_failed", "the server's name did not resolve"));
+    const ip = typeof pinned === "string" ? pinned : await pinned;
+    const port = urlPort(url);
     if (!pub && isSelfTarget(ip, port, self())) throw refuse("mcp_self_target", "piayn never connects to itself, its model providers, DevTools, docker or Tailscale's service address");
     o.onConnect?.(ip);
     // 5. the request, to the checked IP
@@ -362,12 +330,10 @@ export function createMcpFetch(o: McpFetchOptions): McpFetch {
       if (s.aborted) f(); else s.addEventListener("abort", f, { once: true });
       return () => s.removeEventListener("abort", f);
     });
-    const headers = new Headers(init.headers as HeadersInit | undefined);
-    for (const h of ["host", "cookie", "connection", "proxy-authorization"]) headers.delete(h);
-    headers.set("host", url.host);
+    const headers = egressHeaders(init.headers as HeadersInit | undefined, url);
     if (url.hostname === base.hostname) for (const [k, v] of Object.entries(o.headers ?? {})) headers.set(k, v);
     headers.set("user-agent", "piayn-mcp");
-    const target = `${url.protocol}//${isIP(ip) === 6 ? `[${ip}]` : ip}:${port}${url.pathname}${url.search}`;
+    const target = pinnedTarget(url, ip, port);
     const timers: ReturnType<typeof setTimeout>[] = [];
     let released = false;
     const release = () => {
@@ -389,7 +355,7 @@ export function createMcpFetch(o: McpFetchOptions): McpFetch {
     try {
       res = await baseFetch(target, {
         method, headers, body, redirect: "manual", proxy: false, credentials: "omit", signal,
-        ...(isIP(host) ? {} : { tls: { serverName: host } }),
+        ...tlsName(host),
       });
     } catch (e: any) {
       release();
