@@ -12,7 +12,8 @@
  * selects only its own durable extension, PIP_TOOL_EXT (these tools and three sections; not piayn's, not CodingTools:
  * D81's third exception, D98), never code mode (agent.ts chooseNext / setSessionModel). The session list leaves it out.
  *
- * Follow and report (the subagents courier pattern of src/subagents.ts, copied, not shared, D98): a follow is a
+ * Follow and report (the subagents courier pattern of src/subagents.ts, D98; one factory since Stage 5.5a, src/courier.ts
+ * and src/durable-wait.ts): a follow is a
  * background task of PiP's conversation (one per send or session_follow call) that waits for the message's answer (or
  * for the run to end) and puts a report in PipDoc.outbox; the courier delivers the reports that wait as ONE message
  * (entry kind PIP_REPORT_KIND, each part starting REPORT_HEAD) at PiP's next pause: queued as a follow-up while PiP
@@ -38,8 +39,8 @@
 import { closeSync, constants as fsc, fstatSync, openSync, readSync } from "node:fs";
 import { Type } from "./schema.ts";
 import { CompactionTask, defineDoc, defineExtension, defineTask, defineTool, hook, InboxDoc, LiveDoc, section, UsageDoc } from "@earendil-works/pi-durable";
-import { onDocValue } from "./durable-views.ts";
-import { answerText, followHeld, settleSubmission, textOf } from "./durable-wait.ts";
+import { createCourier } from "./courier.ts";
+import { answerText, BACKGROUND, followHeld, settleSubmission, signalOf, terminal, textOf } from "./durable-wait.ts";
 import { unfence } from "./fence.ts";
 import { registerExtension } from "./features/extensions.ts";
 import { maskAll, maskExec } from "./mask.ts";
@@ -439,20 +440,6 @@ export type PipDeps = {
   runFailure?: (live: any) => string | undefined;
 };
 
-const terminal = { status: "terminal", outcome: { status: "completed", result: null } } as const;
-const BACKGROUND = (conversationId: any) => ({ ownership: { kind: "conversation" as const }, background: true, conversationId });
-function pause(ms: number, signal: AbortSignal | undefined): Promise<void> {
-  signal?.throwIfAborted();
-  return new Promise((resolve, reject) => {
-    const stop = () => { clearTimeout(timer); reject(signal!.reason); };
-    const timer = setTimeout(() => { signal?.removeEventListener("abort", stop); resolve(); }, ms);
-    signal?.addEventListener("abort", stop, { once: true });
-  });
-}
-const signalOf = (runtime: any, context: any): AbortSignal | undefined => {
-  const s = [runtime?.signal, context?.abortSignal].filter((x): x is AbortSignal => x instanceof AbortSignal);
-  return s.length ? AbortSignal.any(s) : undefined;
-};
 /** A session id as the model wrote it: 12, "12", "#12". */
 export function sessionRef(raw: unknown): string | undefined {
   const s = typeof raw === "number" ? String(raw) : typeof raw === "string" ? raw.trim().replace(/^#/, "") : "";
@@ -533,97 +520,23 @@ export function createPip(deps: PipDeps) {
     return "";
   };
 
-  // ---- the courier: the reports that wait, to PiP, one batch at a time (src/subagents.ts Courier, copied) ----
-  type CourierState = { phase: "gather" } | { phase: "next" } | { phase: "send" };
-  /** Settles the batch on its way: gone once PiP took it or the owner withdrew it (Stop, the queue's ×); otherwise
-   * (a reset, say) its reports wait again, first. */
-  const settleBatch = (state: PipState, record: any) => {
-    const s = state.sending;
-    if (!s || !record || record.status === "queued") return;
-    if (record.status === "unanswered" && record.entry === undefined && record.reason !== "aborted") state.outbox = [...s.reports, ...(state.outbox ?? [])];
-    delete state.sending;
-  };
-  const leftQueue = async (runtime: any, pipId: any, id: number, context: any) => {
-    const queued = (v: any) => (v?.items ?? []).some((it: any) => Number(it.id) === id);
-    const watch = await runtime.watchDoc(InboxDoc, pipId, context);
-    if (!watch || !queued(watch.value)) { await watch?.stop(); return; }
-    try {
-      await new Promise<void>((resolve, reject) => {
-        watch.start(onDocValue((v: any) => { if (!queued(v)) resolve(); }));
-        void watch.closed.then(() => reject(new Error("the queue's watch ended")), reject);
-      });
-    } finally { await watch.stop(); }
-  };
-  const told = new Set<string>();
-  const orRetry = async (courier: any, runtime: any, context: any, phase: () => Promise<void>) => {
-    try { await phase(); } catch (e: any) {
-      const signal = signalOf(runtime, context);
-      if (signal?.aborted) throw e;
-      if (!told.has(String(courier.id))) { told.add(String(courier.id)); deps.log(`PiP reports wait: ${maskAll(String(e?.message ?? e)).slice(0, 200)}`); }
-      await pause(RETRY_MS, signal);
-      await runtime.commit(() => ({ status: "running", checkpoint: { phase: "gather" } }), context);
-    }
-  };
-  const Courier = defineTask<null, CourierState, null>({
-    name: "piayn.pip-courier",
-    version: 1,
-    initial: () => ({ phase: "gather" }),
-    phases: {
-      gather: async (_courier, runtime, context) => {
-        const live: any = await runtime.snapshot(LiveDoc, runtime.conversationId, context);
-        if (live?.run === undefined) await pause(gatherMs, signalOf(runtime, context));
-        await runtime.commit(() => ({ status: "running", checkpoint: { phase: "next" } }), context);
-      },
-      next: (courier, runtime, context) => orRetry(courier, runtime, context, async () => {
-        await runtime.commit(async (tx: any) => {
-          const state: PipState = await tx.doc(PipDoc, runtime.conversationId);
-          const meta = await tx.doc(deps.meta, runtime.conversationId);
-          const record = state.sending ? await tx.submissionByRequest(runtime.conversationId, state.sending.request) : undefined;
-          // PiP was deleted: what waits goes with it
-          if (!meta.createdAt || meta.deletedAt) { delete state.sending; state.outbox = []; delete state.courier; return terminal; }
-          if (record?.status === "queued") return { status: "running", checkpoint: { phase: "send" } };
-          settleBatch(state, record);
-          if (state.sending === undefined && (state.outbox ?? []).length === 0) { delete state.courier; return terminal; }
-          if (state.sending === undefined) {
-            const batch = (state.batches ?? 0) + 1;
-            state.batches = batch;
-            state.sending = { request: `pip-reports:${courier.id}:${batch}`, reports: state.outbox ?? [] };
-            state.outbox = [];
-          }
-          return { status: "running", checkpoint: { phase: "send" } };
-        }, context);
-      }),
-      send: (courier, runtime, context) => orRetry(courier, runtime, context, async () => {
-        const pipId = runtime.conversationId;
-        const sending = ((await runtime.snapshot(PipDoc, pipId, context)) as any)?.sending as PipState["sending"];
-        let delivered: string[] = [];
-        if (sending) {
-          // under its own request id (a batch sent before is not sent again); a follow-up, never a steer: a report must
-          // not cut into PiP's answer to the owner; while the switch is off the send waits (pip_off says until when)
-          const reports = sending.reports.map((r) => ({ sessionId: r.sessionId, title: r.title, status: r.status }));
-          const sub = await deps.send(String(pipId), sending.reports.map((r) => r.text).join("\n\n"), sending.request, signalOf(runtime, context), { whenBusy: "followUp", entry: { kind: PIP_REPORT_KIND, data: { reports } }, wait: true });
-          if (sub !== undefined) {
-            await leftQueue(runtime, pipId, Number(sub), context);
-            delivered = sending.reports.map((r) => r.sessionId);
-          } else deps.log(`PiP session ${pipId}: reports dropped (the session is gone)`);
-        }
-        await runtime.commit(async (tx: any) => {
-          const state: PipState = await tx.doc(PipDoc, pipId);
-          // PiP looked at the sessions its delivered reports are about
-          if (delivered.length) lookIn(state, delivered);
-          const record = sending ? await tx.submissionByRequest(pipId, sending.request) : undefined;
-          if (state.sending && state.sending.request === sending?.request) {
-            if (record === undefined) delete state.sending;
-            else settleBatch(state, record);
-          }
-          return { status: "running", checkpoint: { phase: "next" } };
-        }, context);
-      }),
+  // ---- the courier: the reports that wait, to PiP, one batch at a time (src/courier.ts, Stage 5.5a: the subagents'
+  // courier's factory) ----
+  const Courier = createCourier<PipReport>({
+    name: "piayn.pip-courier", doc: PipDoc, meta: deps.meta, requestPrefix: "pip-reports", gatherMs, retryMs: RETRY_MS, log: deps.log,
+    waitLine: (_id, why) => `PiP reports wait: ${why}`,
+    droppedLine: (pipId) => `PiP session ${pipId}: reports dropped (the session is gone)`,
+    // a follow-up, never a steer: a report must not cut into PiP's answer to the owner; while the switch is off the
+    // send waits (pip_off says until when)
+    send: (pipId, sending, signal) => {
+      const reports = sending.reports.map((r) => ({ sessionId: r.sessionId, title: r.title, status: r.status }));
+      return deps.send(String(pipId), sending.reports.map((r) => r.text).join("\n\n"), sending.request, signal, { whenBusy: "followUp", entry: { kind: PIP_REPORT_KIND, data: { reports } }, wait: true });
     },
-    abort: (_courier, runtime, context) => runtime.commit(async (tx: any) => {
-      delete (await tx.doc(PipDoc, runtime.conversationId)).courier;
-      return { status: "terminal", outcome: { status: "aborted" } };
-    }, context),
+    // PiP looked at the sessions its delivered reports are about
+    delivered: (state, sending) => {
+      const ids = sending.reports.map((r) => r.sessionId);
+      if (ids.length) lookIn(state as PipState, ids);
+    },
   });
 
   // ---- the follow: one message's answer (or the run's end) into PiP's outbox ----

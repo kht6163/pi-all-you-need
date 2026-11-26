@@ -31,7 +31,7 @@ import { join, relative, resolve } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { Type } from "./schema.ts";
 import { configure, defineDoc, defineExtension, defineTask, defineTool, LiveDoc } from "@earendil-works/pi-durable";
-import { answerText, followHeld, settleSubmission } from "./durable-wait.ts";
+import { answerText, BACKGROUND, followHeld, pause, settleSubmission, signalOf, terminal } from "./durable-wait.ts";
 import { onDocValue } from "./durable-views.ts";
 import { registerExtension } from "./features/extensions.ts";
 import { unfence } from "./fence.ts";
@@ -239,21 +239,6 @@ export type TeamDeps = {
   harness?: () => any;
 };
 
-const terminal = { status: "terminal", outcome: { status: "completed", result: null } } as const;
-const BACKGROUND = (conversationId: any) => ({ ownership: { kind: "conversation" as const }, background: true, conversationId });
-const signalOf = (runtime: any, context: any): AbortSignal | undefined => {
-  const s = [runtime?.signal, context?.abortSignal].filter((x): x is AbortSignal => x instanceof AbortSignal);
-  return s.length ? AbortSignal.any(s) : undefined;
-};
-/** Wait `ms` or until `signal` ends the wait (then throw its reason). */
-function pause(ms: number, signal: AbortSignal | undefined): Promise<void> {
-  signal?.throwIfAborted();
-  return new Promise((resolve, reject) => {
-    const stop = () => { clearTimeout(timer); reject(signal!.reason); };
-    const timer = setTimeout(() => { signal?.removeEventListener("abort", stop); resolve(); }, ms);
-    signal?.addEventListener("abort", stop, { once: true });
-  });
-}
 /** How long a team reporter over the relay count sleeps before it looks again (a person's word or Continue resets it). */
 export const RELAY_WAIT_MS = 30_000;
 /** How often a team reporter looks for the message it follows, until the call that sends it has ended. */

@@ -32,14 +32,14 @@ import { Type } from "./schema.ts";
 import { configure, defineDoc, defineExtension, defineTask, defineTool, LiveDoc, InboxDoc } from "@earendil-works/pi-durable";
 import { registerExtension } from "./features/extensions.ts";
 import { chooseLinkedModel, keyOf, type LinkedModelDeps } from "./linked-models.ts";
-import { onDocValue } from "./durable-views.ts";
 import { LINK_NAME, linkKind, registerLinkKind, type SessionLink } from "./links.ts";
 import { maskAll, maskExec } from "./mask.ts";
 import { unfence } from "./fence.ts";
 import { applyDef, withDefInstructions, type FoundDef } from "./agent-defs.ts";
 import { boardNow, callArgsIn, runProgress, type BoardNow, type RunProgress } from "./live-now.ts";
 import { ACTIVITY_ENTRIES, clock, lastProgressAt, span, STALLED_MINUTES, type StallMark } from "./stall.ts";
-import { answerText, followHeld, settleSubmission, textOf, whileHeld } from "./durable-wait.ts";
+import { createCourier } from "./courier.ts";
+import { answerText, BACKGROUND, followHeld, settleSubmission, signalOf, terminal, textOf, whileHeld } from "./durable-wait.ts";
 import { heldCount, type HeldItem } from "./held.ts";
 import type { ProjectBackend } from "./backend.ts";
 import { activeNodes, createWorkflows, WORKFLOW_CHILD_NAME, WorkflowDoc } from "./workflows.ts";
@@ -228,22 +228,7 @@ export type SubagentDeps = {
   onWorkflows?: (parentId: string) => void;
 };
 
-const terminal = { status: "terminal", outcome: { status: "completed", result: null } } as const;
-const BACKGROUND = (conversationId: any) => ({ ownership: { kind: "conversation" as const }, background: true, conversationId });
 const own = (o: Record<string, any>, k: string) => (Object.hasOwn(o, k) ? o[k] : undefined);
-/** Wait `ms` or until `signal` ends the wait (then throw its reason). */
-function pause(ms: number, signal: AbortSignal | undefined): Promise<void> {
-  signal?.throwIfAborted();
-  return new Promise((resolve, reject) => {
-    const stop = () => { clearTimeout(timer); reject(signal!.reason); };
-    const timer = setTimeout(() => { signal?.removeEventListener("abort", stop); resolve(); }, ms);
-    signal?.addEventListener("abort", stop, { once: true });
-  });
-}
-const signalOf = (runtime: any, context: any): AbortSignal | undefined => {
-  const s = [runtime?.signal, context?.abortSignal].filter((x): x is AbortSignal => x instanceof AbortSignal);
-  return s.length ? AbortSignal.any(s) : undefined;
-};
 
 /** The child's instructions (its own `instructions` section): who it works for, and that its final answer is the report. */
 export const childInstructions = (name: string) => `You are the subagent "${name}". You work for another agent, not directly for a person, although a person may open your conversation and talk to you. Answer requests completely but concisely: your final answer is what gets reported back.`;
@@ -346,98 +331,16 @@ export function createSubagents(deps: SubagentDeps) {
   // (no owner's list given, a bare createSubagents: the parent's model only)
   const models: LinkedModelDeps = deps.models ?? { allowed: () => [], problem: async () => "no model checks here", known: () => false, pinned: () => undefined, clampThinking: deps.clampThinking, levels: deps.levels };
 
-  // ---- the courier: the reports that wait, to the parent, one batch at a time ----
-  type CourierState = { phase: "gather" } | { phase: "next" } | { phase: "send" };
-  /** Settles the batch that was on its way (`record`: its submission): gone once the parent took it or a person
-   * withdrew it (reason "aborted": Stop, the queue's ×); otherwise (a reset, say) its reports wait again, first. */
-  const settleBatch = (state: SubagentsState, record: any) => {
-    const s = state.sending;
-    if (!s || !record || record.status === "queued") return;
-    if (record.status === "unanswered" && record.entry === undefined && record.reason !== "aborted") state.outbox = [...s.reports, ...(state.outbox ?? [])];
-    delete state.sending;
-  };
-  /** Waits until submission `id` has left the parent's queue (placed, withdrawn or aborted). */
-  const leftQueue = async (runtime: any, parentId: any, id: number, context: any) => {
-    const queued = (v: any) => (v?.items ?? []).some((it: any) => Number(it.id) === id);
-    const watch = await runtime.watchDoc(InboxDoc, parentId, context);
-    if (!watch || !queued(watch.value)) { await watch?.stop(); return; }
-    try {
-      await new Promise<void>((resolve, reject) => {
-        watch.start(onDocValue((v: any) => { if (!queued(v)) resolve(); }));
-        void watch.closed.then(() => reject(new Error("the queue's watch ended")), reject);
-      });
-    } finally { await watch.stop(); }
-  };
-  const told = new Set<string>();
-  /** A phase that meets something unexpected says so once, waits, and starts over from "gather" (no report is lost). */
-  const orRetry = async (courier: any, runtime: any, context: any, phase: () => Promise<void>) => {
-    try { await phase(); } catch (e: any) {
-      const signal = signalOf(runtime, context);
-      if (signal?.aborted) throw e;
-      if (!told.has(String(courier.id))) { told.add(String(courier.id)); deps.log(`subagent reports of session ${runtime.conversationId} wait: ${maskAll(String(e?.message ?? e)).slice(0, 200)}`); }
-      await pause(RETRY_MS, signal);
-      await runtime.commit(() => ({ status: "running", checkpoint: { phase: "gather" } }), context);
-    }
-  };
-  const Courier = defineTask<null, CourierState, null>({
-    name: "piayn.subagent-courier",
-    version: 1,
-    initial: () => ({ phase: "gather" }),
-    phases: {
-      // an idle parent would start a turn for the first report alone: children started together often finish a moment
-      // apart, so it waits that moment; a busy parent takes the batch at its next pause
-      gather: async (_courier, runtime, context) => {
-        const live: any = await runtime.snapshot(LiveDoc, runtime.conversationId, context);
-        if (live?.run === undefined) await pause(gatherMs, signalOf(runtime, context));
-        await runtime.commit(() => ({ status: "running", checkpoint: { phase: "next" } }), context);
-      },
-      next: (courier, runtime, context) => orRetry(courier, runtime, context, async () => {
-        await runtime.commit(async (tx: any) => {
-          // reads first: a commit reads the tables only before it writes one
-          const state: SubagentsState = await tx.doc(SubagentsDoc, runtime.conversationId);
-          const meta = await tx.doc(deps.meta, runtime.conversationId);
-          const record = state.sending ? await tx.submissionByRequest(runtime.conversationId, state.sending.request) : undefined;
-          // the parent was deleted: what waits goes with it
-          if (!meta.createdAt || meta.deletedAt) { delete state.sending; state.outbox = []; delete state.courier; return terminal; }
-          if (record?.status === "queued") return { status: "running", checkpoint: { phase: "send" } };
-          settleBatch(state, record);
-          if (state.sending === undefined && (state.outbox ?? []).length === 0) { delete state.courier; return terminal; }
-          if (state.sending === undefined) {
-            const batch = (state.batches ?? 0) + 1;
-            state.batches = batch;
-            state.sending = { request: `subagent-reports:${courier.id}:${batch}`, reports: state.outbox ?? [] };
-            state.outbox = [];
-          }
-          return { status: "running", checkpoint: { phase: "send" } };
-        }, context);
-      }),
-      send: (courier, runtime, context) => orRetry(courier, runtime, context, async () => {
-        const parentId = runtime.conversationId;
-        const sending = ((await runtime.snapshot(SubagentsDoc, parentId, context)) as any)?.sending as SubagentsState["sending"];
-        if (sending) {
-          // under its own request id: a batch sent before is not sent again (pi-durable keeps one submission per id)
-          const reports = sending.reports.map((r) => ({ name: r.name, sessionId: r.sessionId, status: r.status }));
-          const sub = await deps.send(String(parentId), sending.reports.map((r) => r.text).join("\n\n"), sending.request, signalOf(runtime, context), { kind: REPORT_ENTRY_KIND, data: { reports } });
-          if (sub !== undefined) await leftQueue(runtime, parentId, Number(sub), context);
-          else deps.log(`session ${parentId}: subagent reports dropped (the session is gone)`);
-        }
-        await runtime.commit(async (tx: any) => {
-          const state: SubagentsState = await tx.doc(SubagentsDoc, parentId);
-          const record = sending ? await tx.submissionByRequest(parentId, sending.request) : undefined;
-          if (state.sending && state.sending.request === sending?.request) {
-            if (record === undefined) delete state.sending; // (the parent is gone: nothing was admitted)
-            else settleBatch(state, record);
-          }
-          return { status: "running", checkpoint: { phase: "next" } };
-        }, context);
-        changed(parentId);
-      }),
+  // ---- the courier: the reports that wait, to the parent, one batch at a time (src/courier.ts, Stage 5.5a) ----
+  const Courier = createCourier<PendingReport>({
+    name: "piayn.subagent-courier", doc: SubagentsDoc, meta: deps.meta, requestPrefix: "subagent-reports", gatherMs, retryMs: RETRY_MS, log: deps.log,
+    waitLine: (parentId, why) => `subagent reports of session ${parentId} wait: ${why}`,
+    droppedLine: (parentId) => `session ${parentId}: subagent reports dropped (the session is gone)`,
+    send: (parentId, sending, signal) => {
+      const reports = sending.reports.map((r) => ({ name: r.name, sessionId: r.sessionId, status: r.status }));
+      return deps.send(String(parentId), sending.reports.map((r) => r.text).join("\n\n"), sending.request, signal, { kind: REPORT_ENTRY_KIND, data: { reports } });
     },
-    // stopped with its conversation (a background abort): what waits, and the batch it took, stay for the next courier
-    abort: (_courier, runtime, context) => runtime.commit(async (tx: any) => {
-      delete (await tx.doc(SubagentsDoc, runtime.conversationId)).courier;
-      return { status: "terminal", outcome: { status: "aborted" } };
-    }, context),
+    sent: (parentId) => changed(parentId),
   });
 
   // ---- the reporter: one message to a child, its answer (or why none came) into the parent's outbox ----

@@ -28,6 +28,7 @@
  */
 import { configure, defineDoc, defineTask, LiveDoc } from "@earendil-works/pi-durable";
 import { onDocValue } from "./durable-views.ts";
+import { BACKGROUND, signalOf, terminal } from "./durable-wait.ts";
 import { chooseLinkedModel, keyOf, type LinkedModelDeps } from "./linked-models.ts";
 import { maskAll, maskExec } from "./mask.ts";
 import { pathsOf } from "./path-flavor.ts";
@@ -366,12 +367,6 @@ export type WorkflowDeps = {
   onChange: (parentId: string) => void;
 };
 
-const BACKGROUND = (conversationId: any) => ({ ownership: { kind: "conversation" as const }, background: true, conversationId });
-const terminal = { status: "terminal", outcome: { status: "completed", result: null } } as const;
-const signalOf = (runtime: any, context: any): AbortSignal | undefined => {
-  const s = [runtime?.signal, context?.abortSignal].filter((x): x is AbortSignal => x instanceof AbortSignal);
-  return s.length ? AbortSignal.any(s) : undefined;
-};
 
 /** What the scheduler's wait watches, as one value: the tick, the children's records, the parent's plan mode and life. */
 function wakeKey(doc: any, sa: any, meta: any): string {

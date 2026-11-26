@@ -4,11 +4,47 @@
  * had a copy of this wait, and only the subagents' followed a message a person's Stop held (Stage 5.0d, D263): the team's
  * and PiP's reported "stopped" and ended, so the answer never came back once the person sent it, and the team's text
  * told the lead to send the work again. A leaf: pi-durable's LiveDoc, the held list (src/held.ts) and masking only.
+ * Stage 5.5a (review S1): also the small helpers of the durable tasks that wait so (subagents, PiP, teams, workflows each
+ * had its copy): `terminal`, `BACKGROUND`, `pause`, `signalOf`, and `waitWhile` (the courier's wait for its batch to
+ * leave the queue and `whileHeld`, one shape).
  */
 import { LiveDoc } from "@earendil-works/pi-durable";
 import { onDocValue } from "./durable-views.ts";
 import { HeldDoc, type HeldItem } from "./held.ts";
 import { maskExec } from "./mask.ts";
+
+/** A durable task's checkpoint that ends it, completed with no result. */
+export const terminal = { status: "terminal", outcome: { status: "completed", result: null } } as const;
+/** The options of a background task of conversation `conversationId` (it stops with that conversation). */
+export const BACKGROUND = (conversationId: any) => ({ ownership: { kind: "conversation" as const }, background: true, conversationId });
+/** Wait `ms` or until `signal` ends the wait (then throw its reason). */
+export function pause(ms: number, signal: AbortSignal | undefined): Promise<void> {
+  signal?.throwIfAborted();
+  return new Promise((resolve, reject) => {
+    const stop = () => { clearTimeout(timer); reject(signal!.reason); };
+    const timer = setTimeout(() => { signal?.removeEventListener("abort", stop); resolve(); }, ms);
+    signal?.addEventListener("abort", stop, { once: true });
+  });
+}
+/** A task phase's abort signal: its runtime's and its context's, either one (undefined: neither has one). */
+export const signalOf = (runtime: any, context: any): AbortSignal | undefined => {
+  const s = [runtime?.signal, context?.abortSignal].filter((x): x is AbortSignal => x instanceof AbortSignal);
+  return s.length ? AbortSignal.any(s) : undefined;
+};
+/**
+ * Waits while `holds` is true of doc `Doc` of conversation `id` (at once when it is not, or the doc cannot be watched).
+ * `ended`: the error when the watch ends first.
+ */
+export async function waitWhile(runtime: any, Doc: any, id: any, holds: (v: any) => boolean, context: any, ended: string): Promise<void> {
+  const watch = await runtime.watchDoc(Doc, id, context);
+  if (!watch || !holds(watch.value)) { await watch?.stop(); return; }
+  try {
+    await new Promise<void>((resolve, reject) => {
+      watch.start(onDocValue((v: any) => { if (!holds(v)) resolve(); }));
+      void watch.closed.then(() => reject(new Error(ended)), reject);
+    });
+  } finally { await watch.stop(); }
+}
 
 /** A model message's text: its text parts joined (pi-durable content). */
 export const textOf = (content: any): string => typeof content === "string" ? content : (content ?? []).filter((p: any) => p?.type === "text").map((p: any) => p.text).join("");
@@ -57,16 +93,8 @@ export async function settleSubmission(harness: any, runtime: any, sessionId: st
 }
 
 /** Waits until session `sid`'s held list no longer has `key` (sent, edited or dropped); at once when it is not there. */
-export async function whileHeld(runtime: any, sid: number, key: string, context: any): Promise<void> {
-  const has = (v: any) => (v?.items ?? []).some((it: HeldItem) => it.key === key);
-  const watch = await runtime.watchDoc(HeldDoc, sid, context);
-  if (!watch || !has(watch.value)) { await watch?.stop(); return; }
-  try {
-    await new Promise<void>((resolve, reject) => {
-      watch.start(onDocValue((v: any) => { if (!has(v)) resolve(); }));
-      void watch.closed.then(() => reject(new Error("the held list's watch ended")), reject);
-    });
-  } finally { await watch.stop(); }
+export function whileHeld(runtime: any, sid: number, key: string, context: any): Promise<void> {
+  return waitWhile(runtime, HeldDoc, sid, (v: any) => (v?.items ?? []).some((it: HeldItem) => it.key === key), context, "the held list's watch ended");
 }
 
 /**
