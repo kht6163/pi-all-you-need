@@ -153,6 +153,7 @@ const STRICT = /^(?:\s*\/\/[^\n]*\n)*\s*"use strict";/;
 const MOVED: [string, string[]][] = [
   ["app.d/changes.js", ["openChanges", "renderChanges", "revertChange", "syncChangesAfter"]],
   ["app.d/viewer.js", ["openFileViewer", "loadFileView", "fileViewBody", "renderFileViewer", "openPathFrom"]],
+  ["app.d/find.js", ["openFind", "closeFind", "runFind", "findNode", "findGo", "paintFind", "findMove"]],
 ];
 /**
  * Load-time reads loadTimeReads() reports that never run (Stage 5.7a): setBusyMode(busyMode) at load reaches
