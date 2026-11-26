@@ -495,6 +495,22 @@ function errLine(err, fallback) {
   return () => (err.code ? requestErrorText(err.code, err.message, err.params) : t(fallback));
 }
 
+// ---- boards that ask again (Stage 5.5y, review F5): the subagents board and Running now keep a timer `timer` and
+// when it fires `due` on their state; each keeps its own load (what it asks, its answer, how often)
+/** The next ask of poller `p` (its `timer`, firing at `due`) `ms` from now (`at`: that moment), calling `load`. */
+function pollLater(p, ms, load, at = Date.now() + ms) {
+  clearTimeout(p.timer);
+  p.due = at;
+  p.timer = setTimeout(load, ms);
+}
+/** Ask again soon (an event said something changed): one waiting ask in 400 ms, never put off by the next event. */
+function pollSoon(p, load) {
+  if (!p) return;
+  const at = Date.now() + 400;
+  if (p.due && p.due <= at) return;
+  pollLater(p, 400, load, at);
+}
+
 // ---- menus (Stage 5.5t, review F3): what the project chooser, a session's ⋯, a project header's ⋯ and the fork / resend
 // menu share; each keeps its own opening, closing, outside click and overlay line
 /** A menu's keys: ↑ ↓ (round), Home, End among `items`; Esc (that goes no further: not the drawer's, not an Esc-Esc stop) and Tab close it with `close(true)` (the focus back on its button). */

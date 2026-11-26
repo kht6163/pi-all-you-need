@@ -331,14 +331,9 @@ async function loadRunning() {
   if (me.due) return;
   rnLater(me, me.view && me.view.sessions.some((s) => s.busy || s.linked) ? RN_EVERY_MS : RN_IDLE_MS);
 }
-function rnLater(me, ms) { clearTimeout(me.timer); me.due = Date.now() + ms; me.timer = setTimeout(loadRunning, ms); }
+function rnLater(me, ms) { pollLater(me, ms, loadRunning); }
 /** Ask again soon (an event said something changed): one waiting ask, never put off by the next event. */
-function runningSoon() {
-  if (!rn) return;
-  const at = Date.now() + 400;
-  if (rn.due && rn.due <= at) return;
-  rnLater(rn, 400);
-}
+function runningSoon() { pollSoon(rn, loadRunning); }
 
 function openRunning() {
   if (rn) return;

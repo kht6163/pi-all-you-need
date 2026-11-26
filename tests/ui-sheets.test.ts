@@ -216,6 +216,25 @@ test("loggedOut (Stage 5.5v, 5.5w): api's 401 (\"unauthorized\" with no code), n
   expect([code.split('err.message === "unauthorized" && !err.code').length - 1, code.split('err.message !== "unauthorized" || err.code').length - 1]).toEqual([1, 0]);
 });
 
+test("pollLater / pollSoon (Stage 5.5y): the boards' timers are theirs; no board sets its own", () => {
+  const log: unknown[][] = [];
+  const env = { setTimeout: (f: unknown, ms: number) => { log.push(["set", ms]); return 7; }, clearTimeout: (id: number) => log.push(["clear", id]), Date: { now: () => 1000 } };
+  const h = new Function(...Object.keys(env), `${["pollLater", "pollSoon"].map((n) => `${fnBody(appSource(), n)}\n}\n`).join("")}return { pollLater, pollSoon };`)(...Object.values(env));
+  const load = () => {};
+  const p = { timer: 3, due: 0 };
+  h.pollLater(p, 15000, load);
+  expect([p, log]).toEqual([{ timer: 7, due: 16000 }, [["clear", 3], ["set", 15000]]]);
+  log.length = 0;
+  h.pollSoon(p, load); // (400 ms is sooner than 16000: asked in 400)
+  expect([p.due, log]).toEqual([1400, [["clear", 7], ["set", 400]]]);
+  log.length = 0;
+  h.pollSoon(p, load); // (one waiting already)
+  h.pollSoon(null, load);
+  expect(log).toEqual([]);
+  const code = uiSources().filter((x) => x.name.endsWith(".js")).map((x) => x.src).join("\n");
+  expect([code.includes("setTimeout(loadBoard"), code.includes("setTimeout(loadRunning")]).toEqual([false, false]);
+});
+
 describe("the sheets over the app use them (Stage 5.5o)", () => {
   const app = appSource();
   // [fragment, build function, box id, open function, the line that shows it, close function, back-stack name]

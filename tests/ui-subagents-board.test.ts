@@ -152,8 +152,8 @@ describe("app.d/subagents-board.js", () => {
     const load = fnBody(app, "loadBoard");
     expect(load).toContain('await api("/api/subagents/board")');
     expect(load).toContain("if (sb.loading) { sb.again = true; return; }");
-    expect(load).toContain("sb.timer = setTimeout(loadBoard, working ? 3000 : 15000);");
-    expect(fnBody(app, "boardSoon")).toContain("sb.timer = setTimeout(loadBoard, 400);");
+    expect(load).toContain("pollLater(sb, working ? 3000 : 15000, loadBoard);"); // (Stage 5.5y: app.js pollLater / pollSoon)
+    expect(app).toContain("function boardSoon() { pollSoon(sb, loadBoard); }");
     expect(fnBody(app, "boardDismiss")).toContain('api("/api/subagents/dismiss", { method: "POST", body: JSON.stringify({ parent: a.sid, name: a.name, at: a.answeredAt }) })');
     expect(fnBody(app, "boardStop")).toContain("api(`/api/sessions/${a.id}/abort`, { method: \"POST\" })");
     expect(frag).not.toMatch(/\.style\b|style=|setProperty|innerHTML|insertAdjacentHTML|fillMarkdown/);

@@ -136,7 +136,7 @@ describe("the boards (app.d/running.js, app.d/subagents-board.js)", () => {
       requestErrorText: UI.requestErrorText, document: { hidden: false }, setTimeout: tm.setTimeout, clearTimeout: tm.clearTimeout,
       RN_EVERY_MS: 5000, RN_IDLE_MS: 15000, RN_STALE_MS: 15000,
     };
-    const p = run(fns("loadRunning", "rnLater", "runningSoon"), env, "{ loadRunning, runningSoon }");
+    const p = run(fns("pollLater", "pollSoon", "loadRunning", "rnLater", "runningSoon"), env, "{ loadRunning, runningSoon }");
     env.rn = { view: null, offset: 0, fresh: false, error: "", timer: 0, due: 0, asked: 0, inflight: 0, again: false, stopping: new Set() };
     p.loadRunning();
     p.runningSoon(); // the `sessions` event: #1 stopped working
@@ -157,7 +157,7 @@ describe("the boards (app.d/running.js, app.d/subagents-board.js)", () => {
       sb: null, api: h.api, boardView: UI.boardView, renderBoard: () => {}, requestErrorText: UI.requestErrorText, document: { hidden: false },
       setTimeout: tm.setTimeout, clearTimeout: tm.clearTimeout,
     };
-    const p = run(fns("loadBoard", "boardSoon"), env, "{ loadBoard, boardSoon }");
+    const p = run(fns("pollLater", "pollSoon", "loadBoard", "boardSoon"), env, "{ loadBoard, boardSoon }");
     env.sb = { view: null, offset: 0, error: "", timer: 0, due: 0, loading: false, again: false, dismissing: null };
     p.loadBoard();
     p.boardSoon();
