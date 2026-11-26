@@ -11,7 +11,7 @@ import { existsSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSy
 import { join } from "node:path";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, newSession, runTools, waitReply } from "./helpers/http.ts";
-import { startServer, type Srv } from "./helpers/server.ts";
+import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-archify-folder-");
@@ -101,7 +101,7 @@ describe("the session's Archify folder", () => {
     expect((await c.post(`/api/sessions/${a}/delete`, {})).status).toBe(200);
     expect([existsSync(folderOf(a)), existsSync(join(HOME, "homes", `archify-${a}`)), existsSync(legacy), existsSync(folderOf(b))]).toEqual([false, false, false, true]);
     expect(readFileSync(join(OUT, "keep.txt"), "utf8")).toBe("outside\n");
-    expect(s.log()).toContain(`archify folder of session ${a} removed (session deleted)`);
+    await waitLog(s, `archify folder of session ${a} removed (session deleted)`);
     // a session that never had a folder: nothing to remove, no error
     const n = await newSession(c, { projectId: pid });
     expect((await c.post(`/api/sessions/${n}/delete`, {})).status).toBe(200);

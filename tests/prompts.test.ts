@@ -10,7 +10,7 @@ import { mkdirSync, realpathSync, symlinkSync, utimesSync, writeFileSync } from 
 import { dirname, join } from "node:path";
 import { COMMAND_FILE_MAX, commandRows, createCommandSources, EXPANDED_MAX, expandCommand, ExpansionTooLarge, fillTemplate, formatSkills, parseArguments, parseFrontmatter, skillMessage } from "../src/prompts.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
-import { startServer, type Srv } from "./helpers/server.ts";
+import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
 
@@ -254,7 +254,7 @@ describe("templates and skills over HTTP", () => {
     const list = (await c.get("/api/sessions")).j;
     const row = (list.sessions ?? list).find((x: any) => String(x.id) === sid);
     expect(row.title).toBe(`/review src/a.ts "two words" end`);
-    expect(s.log()).toContain(`session ${sid}: template review expanded`);
+    await waitLog(s, `session ${sid}: template review expanded`);
   }, 40000);
 
   test("a skill: pi's <skill> block with the text after it; a global one too; unknown names and paths are sent as typed", async () => {

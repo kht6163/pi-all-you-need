@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, sh } from "./helpers/http.ts";
 import { seedLegacy } from "./helpers/legacy.ts";
-import { piaynCli, startServer } from "./helpers/server.ts";
+import { piaynCli, startServer, waitLog } from "./helpers/server.ts";
 
 cleanEnv();
 
@@ -117,7 +117,7 @@ describe("the old default project's sessions become a normal project (legacy.ts)
       expect((await c.get("/api/sessions")).j.sessions.map((x: any) => x.projectId)).toEqual(["", ""]);
       const t = await sh(c, L.plain, "pwd");
       expect([t.status, t.output.includes("project_removed")]).toEqual(["error", true]);
-      expect(s.log()).toContain("projects.json cannot be read; not migrated");
+      await waitLog(s, "projects.json cannot be read; not migrated");
     } finally { await s.stop(); }
     expect(readFileSync(join(home, "data", "projects.json"), "utf8")).toBe("{oops");
   }, 60000);

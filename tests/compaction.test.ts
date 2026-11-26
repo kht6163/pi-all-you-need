@@ -12,7 +12,7 @@ import { COMPACTION_FILE, compactionPolicyFor, compactionReader, compactionSetti
 import { modelsGeneration } from "../src/registry.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, newSession, pollState, stateOf, type Client } from "./helpers/http.ts";
-import { startServer, type Srv } from "./helpers/server.ts";
+import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-compaction-");
@@ -259,6 +259,6 @@ describe("over HTTP (stub model)", () => {
     expect((await c.post(`/api/sessions/${id}/messages`, { text: "next" })).status).toBe(202);
     s = await until((st) => !st.busy && st.items.filter((x: any) => x.type === "assistant").length >= 2 && st);
     expect(s.items.some((x: any) => x.type === "note" && x.code === "compaction")).toBe(true);
-    expect(srv.log()).toContain("compaction.keepRecentTokens \"bad\" is left out");
+    await waitLog(srv, "compaction.keepRecentTokens \"bad\" is left out");
   }, 60_000);
 });

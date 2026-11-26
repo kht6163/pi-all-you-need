@@ -15,7 +15,7 @@ import { registerSecret } from "../src/mask.ts";
 import { transcriptMarkdown } from "../src/export.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { poll } from "./helpers/poll.ts";
-import { startServer, type Srv } from "./helpers/server.ts";
+import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 import { viewState } from "../src/durable-views.ts";
 import { skippedNote } from "../src/pip.ts";
 
@@ -391,9 +391,9 @@ describe("schedules over HTTP", () => {
     expect(seen[seen.length - 1].schedules.map((x: any) => x.id)).toEqual(["1"]);
     ac.abort();
     await reading;
-    expect(s.log()).toContain(`session ${sid} scheduled message 1 set (once)`);
-    expect(s.log()).toContain(`session ${sid} scheduled message 2 set (every 2 hours)`);
-    expect(s.log()).toContain(`session ${sid} scheduled message 2 cancelled`);
+    await waitLog(s, `session ${sid} scheduled message 1 set (once)`);
+    await waitLog(s, `session ${sid} scheduled message 2 set (every 2 hours)`);
+    await waitLog(s, `session ${sid} scheduled message 2 cancelled`);
     expect(s.log()).not.toContain("first one");
     expect(s.log()).not.toContain(SECRET);
   }, 40000);
@@ -411,7 +411,7 @@ describe("schedules over HTTP", () => {
     expect(u.map((i: any) => [i.text, i.scheduled])).toEqual([["first one [REDACTED]", true]]);
     expect("schedules" in st).toBe(false);
     expect(JSON.stringify(st)).not.toContain(SECRET);
-    expect(s.log()).toContain(`session ${sid} scheduled message 1 sent (once)`);
+    await waitLog(s, `session ${sid} scheduled message 1 sent (once)`);
     // a deleted session: 404
     expect((await post(`/api/sessions/${sid}/delete`, {})).status).toBe(200);
     expect((await post(`/api/sessions/${sid}/schedules`, { when: "in 5m x" })).status).toBe(404);

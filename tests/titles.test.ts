@@ -14,7 +14,7 @@ import { ProviderStore } from "../src/provider.ts";
 import { ANSWER_CHARS, cleanTitle, LONG_WORDS, MAX_TITLE, READ_CHARS, TITLE_PROMPT, titleRequest, wantsTitle } from "../src/titles.ts";
 import { I18N_LOCALES } from "../src/static.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
-import { startServer, type Srv } from "./helpers/server.ts";
+import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 import { appSource, htmlSource, loadLib, publicSource, sseFns } from "./helpers/source.ts";
 import { viewState } from "../src/durable-views.ts";
 
@@ -282,8 +282,8 @@ describe("over HTTP", () => {
     expect((await call("/api/sessions")).j.sessions.find((x: any) => x.id === sid)?.title).toBe("[REDACTED] rollout notes");
     ac.abort();
     await reading;
-    expect(s.log()).toContain(`session ${sid} titled by its model (24 characters)`);
-    expect(s.log()).toContain("session titles by the model: on");
+    await waitLog(s, `session ${sid} titled by its model (24 characters)`);
+    await waitLog(s, "session titles by the model: on");
     expect(s.log()).not.toContain(SECRET);
   }, 60000);
 });

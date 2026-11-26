@@ -9,7 +9,7 @@ import { join } from "node:path";
 import * as A from "../src/agent.ts";
 import { blockedInPlanMode, commandWords, PLAN_APPROVED, PLANNING, planField, readOnlyCommand } from "../src/plan.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
-import { startServer, type Srv } from "./helpers/server.ts";
+import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 import { viewState } from "../src/durable-views.ts";
 
 cleanEnv();
@@ -216,7 +216,7 @@ describe("plan mode over HTTP", () => {
     expect("plan" in seen[seen.length - 1]).toBe(false);
     ac.abort();
     await reading;
-    expect(s.log()).toContain(`session ${sid} plan mode on`);
+    await waitLog(s, `session ${sid} plan mode on`);
   }, 40000);
 
   test("approve: 409 while off; the prompt says plan mode; blocked tools; approving sends the approval and turns it off", async () => {
@@ -259,7 +259,7 @@ describe("plan mode over HTTP", () => {
     expect(lastText(st)).toBe(`stub reply: ${PLAN_APPROVED}`);
     expect((await post(`/api/sessions/${sid}/messages`, { text: "STUB_PLAN" })).status).toBe(202);
     expect(lastText(await idle())).toBe("plan=(none)");
-    expect(s.log()).toContain(`session ${sid} plan approved`);
+    await waitLog(s, `session ${sid} plan approved`);
     r = await post(`/api/sessions/${sid}/plan`, { approve: true });
     expect([r.status, r.j.code]).toEqual([409, "plan_off"]);
   }, 60000);

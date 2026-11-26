@@ -14,7 +14,7 @@ import { worktreeRootOf } from "../src/worktrees.ts";
 import { summarize, WORKTREE_ENTRY_KIND } from "../src/agent.ts";
 import { I18N_LOCALES } from "../src/static.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
-import { startServer, type Srv } from "./helpers/server.ts";
+import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 import { appSource, cssSource, fnBody, htmlSource, loadLib, menuEntry, withLocale } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -380,7 +380,7 @@ describe.skipIf(!bwrapAvailable() || !hasGit)("per-session worktrees over HTTP",
     expect(r.status).toBe(200);
     expect(existsSync(wtPath(sid2))).toBe(false);
     expect(branches()).toContain(`piayn/${sid2}`);
-    expect(s.log()).toContain(`session ${sid2}: removed its worktree`);
+    await waitLog(s, `session ${sid2}: removed its worktree`);
   }, 60000);
 
   test("project delete with its sessions removes their worktrees", async () => {

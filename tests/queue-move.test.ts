@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { gate, HOLD_TEXT } from "./helpers/gate.ts";
 import { client, newSession, pollState, stateOf, type Client } from "./helpers/http.ts";
-import { startServer, type Srv } from "./helpers/server.ts";
+import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 import { viewState } from "../src/durable-views.ts";
 
 cleanEnv();
@@ -77,7 +77,7 @@ describe("POST /queue/<id>", () => {
     expect([answers(st)[0], answers(st).at(-1)]).toEqual(["stub reply: q2", "stub reply: q3"]);
     expect(queued(st)).toEqual([]);
     expect(notes(st)).toEqual(["aborted"]); // "Stopped." under the stopped answer, as after Stop
-    expect(s.log()).toContain(`session ${id} queued message ${q2} sent as an Interrupt`);
+    await waitLog(s, `session ${id} queued message ${q2} sent as an Interrupt`);
   }, 30_000);
 });
 

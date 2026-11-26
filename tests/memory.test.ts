@@ -19,7 +19,7 @@ import { ProjectStore } from "../src/projects.ts";
 import { flat, MAX_APPROVED, MAX_NOTE, MAX_PENDING, MAX_SECTION, MEMORY_EXTENSION, MemoryRefused, memorySection, MemoryStore, noteText } from "../src/memory.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, runTools, stubTools, waitReply, type Client } from "./helpers/http.ts";
-import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
+import { startServer, TEST_PROJECT, waitLog, type Srv } from "./helpers/server.ts";
 import { missingFrom } from "./helpers/source.ts";
 
 cleanEnv();
@@ -279,7 +279,7 @@ describe("over HTTP (stub server)", () => {
     expect(r.status).toBe(200);
     expect(await section(sid)).not.toContain("small commits");
     expect(statSync(join(home, "data", "memory", `${TEST_PROJECT}.json`)).mode & 0o777).toBe(0o600);
-    expect(srv.log()).toContain(`project ${TEST_PROJECT}: memory note 1 approved`);
+    await waitLog(srv, `project ${TEST_PROJECT}: memory note 1 approved`);
     expect(srv.log()).not.toContain("make ship"); // texts are never logged
   }, 60000);
 
@@ -296,7 +296,7 @@ describe("over HTTP (stub server)", () => {
       const r = await c.post(`/api/memory/${TEST_PROJECT}`, { text: "Plan mode note." });
       expect([r.status, r.j.note.id, r.j.note.status, r.j.note.approvedPending]).toEqual([200, id, "approved", undefined]);
       expect((await notes()).filter((n: any) => n.text === "Plan mode note.").length).toBe(1);
-      expect(srv.log()).toContain(`memory note ${id} approved (the owner added its text)`);
+      await waitLog(srv, `memory note ${id} approved (the owner added its text)`);
     } finally {
       expect((await c.post(`/api/sessions/${sid}/plan`, { on: false })).status).toBe(200);
     }

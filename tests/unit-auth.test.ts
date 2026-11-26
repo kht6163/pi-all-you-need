@@ -6,7 +6,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, u
 import { join } from "node:path";
 import { maskExec } from "../src/mask.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
-import { startServer, TEST_PROJECT } from "./helpers/server.ts";
+import { startServer, TEST_PROJECT, waitLog } from "./helpers/server.ts";
 
 // Environment independence (tests/helpers/env.ts cleanEnv): only PIAYN_TEST_NET, PIAYN_TEST_PORT and PIAYN_BWRAP are taken
 // from the caller; ambient provider credentials are removed.
@@ -181,7 +181,7 @@ describe("Stage 1.8 (auth off by default; bind/peer/Host/Origin/Content-Type che
       expect(await (await fetch(Q, { method: "DELETE", headers: { ...O, ...J } })).json()).toEqual({ withdrawn: 0 });
       const bogus = await fetch(`${B}/api/sessions/${id}/messages`, { method: "POST", headers: { ...O, ...J }, body: JSON.stringify({ text: "x", whenBusy: "bogus" }) });
       expect([bogus.status, (await bogus.json()).error]).toEqual([400, 'whenBusy must be "steer", "followUp" or "interrupt"']);
-      expect(s.log()).toContain("auth off");
+      await waitLog(s, "auth off");
     } finally { await s.stop(); }
   }, 90000);
 
@@ -330,7 +330,7 @@ describe("Stage 1.8 (auth off by default; bind/peer/Host/Origin/Content-Type che
       expect((await fetch(`${B}/api/sessions`, { headers: { authorization: `Bearer ${T2}` } })).status).toBe(200);
       // logout needs JSON + Origin too
       expect((await fetch(`${B}/api/logout`, { method: "POST", headers: { cookie: ck, origin: B } })).status).toBe(415);
-      expect(s.log()).toContain("auth token");
+      await waitLog(s, "auth token");
     } finally { await s.stop(); }
   }, 90000);
   // ---- Stage 1.9a ---------------------------------------------------------------------------------------------------

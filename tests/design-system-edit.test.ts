@@ -15,7 +15,7 @@ import { applySystemEdits, applySystemOps, hasToken, jsonInline, memoryFs, newEr
 import { loadSystem } from "../src/design/system.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client } from "./helpers/http.ts";
-import { startServer, type Srv } from "./helpers/server.ts";
+import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 
 const H = (c: string) => c.repeat(64);
 const BASE_TEXT = `{
@@ -332,7 +332,7 @@ describe("PUT /api/sessions/<id>/design/system", () => {
     expect(r.j.system.tokens.find((t: any) => t.name === "space.s").modes.dark.css).toBe("4px");
     expect(r.j.base).toEqual((await get()).base);
     expect(r.j.base["tokens.json"]).toBe(sha256Text(readFileSync(join(DIR, "tokens.json"), "utf8")));
-    expect(s.log()).toContain(`session ${id} design system: 2 values saved (tokens.json, tokens.dark.json)`);
+    await waitLog(s, `session ${id} design system: 2 values saved (tokens.json, tokens.dark.json)`);
     // the same value again: nothing written
     const again = await edit(r.j.base, { mode: "default", path: "color.gray.100", value: "#eeeeee" });
     expect([again.status, again.j.saved]).toEqual([200, []]);
@@ -415,7 +415,7 @@ describe("PUT /api/sessions/<id>/design/system", () => {
     const a = await put2([{ op: "add", path: "color.brand", type: "color", value: "#1a73e8" }], [{ mode: "dark", path: "color.brand", value: "#8ab4f8" }]);
     expect([a.status, a.j.saved, a.j.system.tokens.find((t: any) => t.name === "color.brand").modes]).toEqual([200, ["tokens.json", "tokens.dark.json"], { default: { css: "#1a73e8", rgba: [26, 115, 232, 1] }, dark: { css: "#8ab4f8", rgba: [138, 180, 248, 1] } }]);
     expect(readFileSync(join(DIR, "tokens.json"), "utf8")).toBe(BASE_TEXT.replace('"alias": { "$value": "{color.gray.100}" }\n  },', '"alias": { "$value": "{color.gray.100}" },\n    "brand": {\n      "$value": "#1a73e8"\n    }\n  },'));
-    expect(s.log()).toContain(`session ${id} design system: 1 value and 1 token change saved (tokens.json, tokens.dark.json)`);
+    await waitLog(s, `session ${id} design system: 1 value and 1 token change saved (tokens.json, tokens.dark.json)`);
     st = a.j;
     // a remove while tokens refer to it: 422 with them, nothing written; with the referrer changed in the same save: done
     const before = readFileSync(join(DIR, "tokens.json"), "utf8");

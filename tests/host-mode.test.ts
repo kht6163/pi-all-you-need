@@ -12,7 +12,7 @@ import { basename, join } from "node:path";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, pollState, runTools } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
-import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
+import { startServer, TEST_PROJECT, waitLog, type Srv } from "./helpers/server.ts";
 import { createHostModes, HOST_PATH, hostToolEnv } from "../src/host-mode.ts";
 import { git, gitSafeEnv, ProjectSandboxes } from "../src/project-sandbox.ts";
 import { ProjectStore } from "../src/projects.ts";
@@ -285,8 +285,8 @@ describe("over HTTP", () => {
     const stored = JSON.parse(readFileSync(join(home, "data", "projects.json"), "utf8")).projects.find((x: any) => x.id === TEST_PROJECT);
     expect(Number.isSafeInteger(stored.sandboxOff) && stored.sandboxOff > 0).toBe(true);
     expect((await row()).sandbox).toEqual({ set: true, active: true });
-    await until(() => srv.log().includes(`project ${TEST_PROJECT}: sandbox OFF`), 3000, "the log line");
-    expect(srv.log()).toMatch(/sandbox OFF .*from 127\.0\.0\.1/);
+    await waitLog(srv, `project ${TEST_PROJECT}: sandbox OFF`, 3000);
+    await waitLog(srv, /sandbox OFF .*from 127\.0\.0\.1/);
   });
 
   test("the agent's bash and file tools run on this computer; the preamble says there is no sandbox", async () => {
@@ -353,7 +353,7 @@ describe("over HTTP", () => {
     expect(Number.isSafeInteger(stored.sandboxOff) && stored.sandboxOff > 0).toBe(true);
     // (Stage 4.7v) the server's log comes through its stdout pipe: the line can land after the answer (under load it did)
     const addedLine = new RegExp(`project ${added.j.id} added without the sandbox .*from 127\\.0\\.0\\.1`);
-    await until(() => addedLine.test(srv.log()), 10_000, "the added line in the log");
+    await waitLog(srv, addedLine);
     expect((await row()).sandbox).toEqual({ set: true, active: true });
     try {
       const on = await c.post(`/api/projects/${added.j.id}/sandbox`, { sandbox: true });

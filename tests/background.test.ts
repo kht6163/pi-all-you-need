@@ -16,7 +16,7 @@ import { bwrapAvailable } from "../src/sandbox.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, newSession, stateOf, type Client } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
-import { startServer, type Srv } from "./helpers/server.ts";
+import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
 /** Code mode off: the stub model calls the tool directly (with code mode on, the default, it is for scripts only: Stage 4.1j, D198). */
@@ -232,7 +232,7 @@ describe.skipIf(!bwrapAvailable())("background tasks over HTTP (the project's sa
     expect(await call({ action: "output", id: tid })).toContain("Nothing new since the last read.");
     expect(await call({ action: "list" })).toContain(`${tid}: exited with code 3, after`);
     expect(await call({ action: "output", id: "bgnope" })).toContain("There is no background task bgnope");
-    expect(s.log()).toContain(`background task ${tid} exited with code 3`);
+    await waitLog(s, `background task ${tid} exited with code 3`);
   }, 40000);
 
   test("a running task: live output on the session's stream, read while it prints, the counts, stop (no message)", async () => {
@@ -345,7 +345,7 @@ describe.skipIf(!bwrapAvailable())("background tasks over HTTP (the project's sa
       expect((await c.get(`/api/sessions/${id}/background/${tid}?from=x`)).status).toBe(400);
       const r = await c.post(`/api/sessions/${id}/background/stop`, { id: tid });
       expect([r.status, r.j.task.status]).toEqual([200, "stopped"]);
-      expect(s.log()).toContain(`background task ${tid}: a person's stop`);
+      await waitLog(s, `background task ${tid}: a person's stop`);
     } finally { await c.post("/api/background", { limit: 10 }); }
     expect((await c.get("/api/background")).j.limit).toBe(10);
   }, 40000);
@@ -362,7 +362,7 @@ describe.skipIf(!bwrapAvailable())("background tasks over HTTP (the project's sa
     expect(card.text).toContain("start it again with quietMinutes 0.");
     expect(st.items.filter((i: any) => i.type === "assistant" && String(i.text).startsWith(`stub reply: [background] Task ${q}`)).length).toBe(1);
     expect(await task(q, id)).toMatchObject({ status: "quiet", code: null });
-    expect(s.log()).toContain(`background task ${q} stopped: no output for 3 min, its quiet limit`);
+    await waitLog(s, `background task ${q} stopped: no output for 3 min, its quiet limit`);
     // printing every 50 ms keeps it (a 1 s limit), 0 is never, and a start without one gets the setting of the moment
     const ticks = idOf(await call({ action: "start", command: "for i in $(seq 1 40); do echo t$i; sleep 0.05; done", quietMinutes: 10, notify: false }, id));
     const never = idOf(await call({ action: "start", command: "sleep 1.5; echo woke", quietMinutes: 0, notify: false }, id));

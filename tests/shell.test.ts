@@ -20,7 +20,7 @@ import { registerShellRoutes } from "../src/features/shell.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, stateOf, type Client } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
-import { startServer, type Srv } from "./helpers/server.ts";
+import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 import { viewState } from "../src/durable-views.ts";
 
 cleanEnv();
@@ -170,8 +170,8 @@ describe("!cmd over HTTP (the project's sandbox)", () => {
     expect(typeof it.entryId).toBe("number");
     it = await run("true", false);
     expect(it).toMatchObject({ context: false, status: "done", code: 0, output: "" });
-    expect(s.log()).toContain(`session ${sid} command started (4 characters, not in context)`);
-    expect(s.log()).toContain(`session ${sid} command exited with code 0`);
+    await waitLog(s, `session ${sid} command started (4 characters, not in context)`);
+    await waitLog(s, `session ${sid} command exited with code 0`);
   }, 40000);
 
   test('"!" reaches the agent\'s next request, "!!" does not', async () => {
@@ -320,7 +320,7 @@ describe("!cmd over HTTP (the project's sandbox)", () => {
     expect((await c.post(`/api/sessions/${id}/delete`, {})).status).toBe(200);
     await until("its process gone", () => procs(marker), (n) => n === 0, 3000); // (the delete answers once it has ended)
     expect(Date.now() - t0).toBeLessThan(5000);
-    expect(s.log()).toContain(`session ${id} command stopped (session deleted)`);
+    await waitLog(s, `session ${id} command stopped (session deleted)`);
     expect((await c.post(`/api/sessions/${id}/shell/stop`, {})).status).toBe(404);
   }, 40000);
 

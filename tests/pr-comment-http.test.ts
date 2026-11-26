@@ -22,7 +22,7 @@ import { allowedGhWriteArgs } from "../src/github-write.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
 import { poll } from "./helpers/poll.ts";
 import { client, sh, stubTools, tool, type Client } from "./helpers/http.ts";
-import { startServer, type Srv } from "./helpers/server.ts";
+import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-prc-http-");
@@ -204,6 +204,6 @@ describe.skipIf(!hasGit)("PR comment over HTTP (fake gh)", () => {
     expect((await c.post(`/api/projects/${pid}/remove`, { sessions: "delete" })).status).toBe(200);
     expect(Object.keys(JSON.parse(readFileSync(file, "utf8")).projects)).not.toContain(pid);
     expect(s.log()).not.toContain(MARK);
-    expect(s.log()).toMatch(/PR comment \[1\] posted to o\/n#7 \(comment 901, \d+ chars, peer [^)]+\)/);
+    await waitLog(s, /PR comment \[1\] posted to o\/n#7 \(comment 901, \d+ chars, peer [^)]+\)/);
   }, 40_000);
 });

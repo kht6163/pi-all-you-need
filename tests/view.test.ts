@@ -10,7 +10,7 @@ import { describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, readFileSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
-import { startServer, type Srv } from "./helpers/server.ts";
+import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
 
@@ -159,7 +159,7 @@ describe("GET /view and /raw", () => {
     expect((await raw("link-out")).status).toBe(403);
     expect((await raw("pic.png", { "sec-fetch-site": "cross-site" })).status).toBe(403);
     expect((await raw("pic.png", { "sec-fetch-site": "same-origin" })).status).toBe(200);
-    expect(s.log()).toContain("viewer image refused: contains a known secret");
+    await waitLog(s, "viewer image refused: contains a known secret");
   });
 
   test("html (Stage 3.8o): an .html/.htm file's masked text as a sandboxed, network-less document; preview flag in /view; others refused", async () => {
@@ -251,7 +251,7 @@ describe("GET /view and /raw", () => {
     expect(after).toBe(200);
     // the log: byte counts, no path, no name
     await Bun.sleep(50);
-    expect(s.log()).toContain(`file download (${zip.length} bytes)`);
+    await waitLog(s, `file download (${zip.length} bytes)`);
     expect(s.log()).not.toContain("résumé");
     expect(s.log()).not.toContain("eleven");
   }, 60000);

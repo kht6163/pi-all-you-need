@@ -8,7 +8,7 @@ import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, J, waitReply } from "./helpers/http.ts";
-import { piaynCli, startServer, TEST_PROJECT } from "./helpers/server.ts";
+import { piaynCli, startServer, TEST_PROJECT, waitLog } from "./helpers/server.ts";
 
 // Environment independence (as the unit-*.test.ts files): piayn settings exported in the caller's shell never leak in.
 cleanEnv();
@@ -53,7 +53,7 @@ describe("server: providers, sign-in, models, per-session models", () => {
     const s = await startServer({ home: h, seedProject: true, env: { ...SERVER_ENV, PIAYN_STUB_KEY: STUB_KEY } });
     const c = client(s.base);
     try {
-      expect(s.log()).toMatch(/providers: \d+ configured \(.*stub-key.*\), 0 need sign-in/);
+      await waitLog(s, /providers: \d+ configured \(.*stub-key.*\), 0 need sign-in/);
       expect(s.log()).not.toContain(STUB_KEY);
 
       // ---- route guards (Host 421, Origin 403, 415, 413, 405, 404)
@@ -207,7 +207,7 @@ describe("server: providers, sign-in, models, per-session models", () => {
         expect([secret.slice(0, 12), c.bodies.some((b) => b.includes(secret))]).toEqual([secret.slice(0, 12), false]);
         expect([secret.slice(0, 12), s.log().includes(secret)]).toEqual([secret.slice(0, 12), false]);
       }
-      expect(s.log()).toContain("login done stub-oauth oauth");
+      await waitLog(s, "login done stub-oauth oauth");
     } finally { await s.stop(); }
   }, 120000);
 
@@ -257,7 +257,7 @@ describe("server: providers, sign-in, models, per-session models", () => {
       expect((await c.get(`/api/sessions/${id}/model`)).j.state).toBe("needs_sign_in");
       const refused = await c.post(`/api/sessions/${id}/messages`, { text: "again" });
       expect([refused.status, refused.j.code]).toEqual([409, "needs_sign_in"]);
-      expect(s.log()).toContain("provider stub-refresh-fail: sign-in expired (needs sign-in)");
+      await waitLog(s, "provider stub-refresh-fail: sign-in expired (needs sign-in)");
       // logout: the mark goes, with its own event
       expect((await c.post("/api/providers/stub-refresh-fail/logout", {})).status).toBe(200);
       for (const end = Date.now() + 5000; got.length < 2 && Date.now() < end; ) await Bun.sleep(20);

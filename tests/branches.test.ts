@@ -13,7 +13,7 @@ import { HEAD_FRESH_MS, HeadCache } from "../src/branch.ts";
 import { elsewhereOf } from "../src/branches.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { client, pollState, stateOf, type Client } from "./helpers/http.ts";
-import { startServer, type Srv } from "./helpers/server.ts";
+import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
 
@@ -242,7 +242,7 @@ describe.skipIf(!hasGit)("GET / POST /api/sessions/:id/branches", () => {
     const p = await c.post("/api/projects", { path: P });
     const sid = String((await c.post("/api/sessions", { projectId: p.j.project?.id ?? p.j.id })).j.id);
     for (const r of [await branches(sid), await sw(sid, { name: "x", create: true })]) expect([r.status, r.j.code, r.j.params]).toEqual([400, "branch_unavailable", { reason: "not_git" }]);
-    expect(s.log()).toContain(`session ${A}: switched to the branch dev (from topic) in the project folder; 1 other session(s) told`);
+    await waitLog(s, `session ${A}: switched to the branch dev (from topic) in the project folder; 1 other session(s) told`);
     expect(s.log()).not.toContain(SECRET);
     for (const b of c.bodies) expect(b).not.toContain(SECRET);
   });

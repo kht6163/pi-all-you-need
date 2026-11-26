@@ -14,7 +14,7 @@ import { blockedInPlanMode } from "../src/plan.ts";
 import { MAX_PENDING, MemoryRefused, memoryCall, memorySection, MemoryStore } from "../src/memory.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, runTools, waitReply, type Client } from "./helpers/http.ts";
-import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
+import { startServer, TEST_PROJECT, waitLog, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-memchg-");
@@ -174,7 +174,7 @@ describe("over HTTP (stub server)", () => {
     r = await c.post(`/api/memory/${TEST_PROJECT}/1`, { action: "approve", expect: { text: "Run the tests with bun test." } });
     expect([r.status, r.j.note.text, r.j.note.proposal]).toEqual([200, "Run the tests with bun test.", undefined]);
     expect(await section()).toContain("- [1] Run the tests with bun test.");
-    expect(srv.log()).toContain(`memory note 1 of project ${TEST_PROJECT}: update proposed`);
+    await waitLog(srv, `memory note 1 of project ${TEST_PROJECT}: update proposed`);
     expect(srv.log()).not.toContain("bun test."); // texts are never logged
   }, 60000);
 
@@ -190,7 +190,7 @@ describe("over HTTP (stub server)", () => {
     r = await c.post(`/api/memory/${TEST_PROJECT}/1`, { action: "approve", expect: { forget: true } });
     expect([r.status, r.j.note.forgotten, r.j.notes]).toEqual([200, true, []]);
     expect(await state()).toBeUndefined(); // no notes: no key
-    expect(srv.log()).toContain("memory note 1 removed (its proposed removal approved)");
+    await waitLog(srv, "memory note 1 removed (its proposed removal approved)");
     // the tool's own errors: no id, no such note, no text, a bad action (remove of a gone note is no error)
     for (const [args, want] of [
       [{ action: "update", text: "x" }, "update needs the note's id"],

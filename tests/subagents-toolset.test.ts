@@ -16,7 +16,7 @@ import { createSubagents, SUBAGENT_GUIDE } from "../src/subagents.ts";
 import { createTeams } from "../src/teams.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { client, newSession, pollState, send, stateOf, type Client } from "./helpers/http.ts";
-import { startServer, type Srv } from "./helpers/server.ts";
+import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-sa-toolset-");
@@ -179,7 +179,7 @@ describe("plan mode (Stage 3.9x, D182)", () => {
     const scout = spawned(t);
     const st = await until(parent, (s) => !s.busy && (s.subagents ?? []).length === 2 && reports(s).length >= 2 && s);
     expect(st.subagents.map((s: any) => [s.name, s.toolset])).toEqual([["doer", undefined], ["scout", "read-only"]]);
-    expect(srv.log()).toContain(`subagent scout started as session ${scout} (piayn-stub/stub, thinking high, read-only (plan mode))`);
+    await waitLog(srv, `subagent scout started as session ${scout} (piayn-stub/stub, thinking high, read-only (plan mode))`);
     // the child is read-only for good: writes blocked, also after the plan is approved (below)
     const w = { path: `plan-${TAG}.txt`, content: "x" };
     blocked(await runTool(scout, `STUB_TOOL:write ${JSON.stringify(w)}`), "write", w);

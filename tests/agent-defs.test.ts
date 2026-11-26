@@ -11,7 +11,7 @@ import { applyDef, checkDef, defsSection, formatDef, parseDef, type FoundDef } f
 import { freeName } from "../src/subagents.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, J, newSession, pollState, stateOf, tool, type Client } from "./helpers/http.ts";
-import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
+import { startServer, TEST_PROJECT, waitLog, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-agent-defs-");
@@ -114,7 +114,7 @@ describe("over HTTP (stub server)", () => {
     // the @ list of a session: the effective ones for subagents
     const s = await newSession(c);
     expect((await c.get(`/api/sessions/${s}/agents`)).j.agents).toEqual([{ name: "reviewer", description: "project reviewer", scope: "project" }, { name: "helper", description: "a helper", scope: "global" }]);
-    expect(srv.log()).toContain(`agent definition reviewer saved (project ${TEST_PROJECT})`);
+    await waitLog(srv, `agent definition reviewer saved (project ${TEST_PROJECT})`);
     expect(srv.log()).not.toContain("PROJECT-REVIEWER"); // (texts are never logged)
   }, 30_000);
 
@@ -167,7 +167,7 @@ describe("over HTTP (stub server)", () => {
     expect(st.items.find((i: any) => i.type === "user")).toBeUndefined(); // (nothing went to this session's model as a message)
     const cs = await state(r.j.agentCall.sessionId);
     expect(cs.items.find((i: any) => i.type === "user").text).toBe("STUB_CWD");
-    expect(srv.log()).toContain(", by a person's @)");
+    await waitLog(srv, ", by a person's @)");
     // empty work, attachments, a name that is no definition (a message as before)
     expect((await c.post(`/api/sessions/${s}/messages`, { text: "@reviewer   " })).j).toMatchObject({ code: "agent_call_empty", params: { name: "reviewer" } });
     expect(await reply(s, "@nobody hello")).toBe("stub reply: @nobody hello");

@@ -8,7 +8,7 @@ import { MAX_TAG_CHARS, MAX_TAGS, normalizeTags, tagsField, TagsInvalid } from "
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { poll } from "./helpers/poll.ts";
 import { client, waitReply, type Client } from "./helpers/http.ts";
-import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
+import { startServer, TEST_PROJECT, waitLog, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
 
@@ -117,7 +117,7 @@ describe("session tags over HTTP", () => {
       expect([r.status, r.j.tags, r.j.session.tags]).toEqual([200, [], undefined]);
       expect((await row(b)).tags).toBeUndefined();
       await poll("event: tags for the removal", () => ev.seen.find((e) => e.id === b && e.tags.length === 0));
-      expect(s.log()).toContain(`session ${a} tags set (3)`);
+      await waitLog(s, `session ${a} tags set (3)`);
     } finally { ev.close(); }
   });
 

@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { bwrapAvailable } from "../src/sandbox.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { client } from "./helpers/http.ts";
-import { piaynCli, startServer, type Srv } from "./helpers/server.ts";
+import { piaynCli, startServer, waitLog, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
 
@@ -78,7 +78,7 @@ describe("delete a project together with its sessions (POST /api/projects/:id/re
     expect(existsSync(join(D, ".piayn", "uploads", sd1, "pic.png"))).toBe(true); // uploads are kept, like a session delete
     expect(existsSync(join(home, "data", "run", "sh", d.id))).toBe(false);
     expect((await c.get(`/api/sessions?project=${d.id}`)).j.code).toBe("no_such_project");
-    expect(s.log()).toContain(`project ${d.id} removed from the list with 3 session(s)`);
+    await waitLog(s, `project ${d.id} removed from the list with 3 session(s)`);
     // deleting a project with no sessions works with the flag too
     const g = (await c.post("/api/projects", { path: D })).j;
     expect((await c.post(`/api/projects/${g.id}/remove`, { sessions: "delete" })).j).toEqual({ ok: true, deleted: [] });

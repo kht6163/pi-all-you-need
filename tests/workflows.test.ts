@@ -16,7 +16,7 @@ import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { gate } from "./helpers/gate.ts";
 import { client, newSession, pollState, send, stateOf, type Client } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
-import { startServer, type Srv } from "./helpers/server.ts";
+import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-workflows-");
@@ -181,7 +181,7 @@ describe("over HTTP (stub server)", () => {
     expect(rep).toEndWith("Retry the nodes, or amend the definition.");
     expect(kid(st, "wf1-after")).toBeUndefined(); // never started
     expect(kid(st, "wf1-bad")).toMatchObject({ status: "failed", error: "the build broke" });
-    expect(srv.log()).toContain(`session ${parent}: workflow wf1 node bad`);
+    await waitLog(srv, `session ${parent}: workflow wf1 node bad`);
   }, 60_000);
 
   test("the slots are shared: seven children leave one for the nodes, and a spawn is refused while a node works; wf<n>- names are the workflows'", async () => {
@@ -317,7 +317,7 @@ describe("Stage 5.2i: plan mode, the writes guard, the subagent actions and the 
     expect(wfReports(st)[1]).toContain("- out: tool finished: <harness>\n".replace("\n", " ").slice(0, 30));
     expect(wfReports(st)[1]).toContain("This is node out of workflow wf2: it changes only its writes (notes/**), from its folder. elsewhere.txt is not one of them");
     expect([existsSync(join(folder(), "elsewhere.txt")), readFileSync(join(folder(), "notes/in.md"), "utf8")]).toEqual([false, "yes"]);
-    expect(srv.log()).toContain(": workflow writes");
+    await waitLog(srv, ": workflow writes");
   }, 60_000);
 
   test("message and stop refuse a node (the workflow action is its way); list names its run; the section leaves nodes out", async () => {

@@ -25,7 +25,7 @@ import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
 import { poll } from "./helpers/poll.ts";
 import { gitHttpRemote, gitIn, HTTP_BACKEND, FAKE_GH_TOKEN, type GitHttpRemote } from "./helpers/git-remote.ts";
 import { client, tool, type Client } from "./helpers/http.ts";
-import { startServer, type Srv } from "./helpers/server.ts";
+import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 import { fnBody } from "./helpers/source.ts";
 
 cleanEnv();
@@ -90,7 +90,7 @@ describe.skipIf(!bwrapAvailable() || !HTTP_BACKEND)("push over HTTP (fake gh, lo
     expect((await c.get("/api/extensions")).j.extensions.find((e: any) => e.id === "push")).toEqual({ id: "push", on: false, default: false, set: false });
     expect((await c.get(`/api/sessions/${id}/push`)).j).toEqual({ ok: true, enabled: false });
     expect(await act(id, { action: "preview" })).toMatchObject({ status: 409, j: { code: "push_off" } });
-    expect(s.log()).toContain(`push: pushes go to http://127.0.0.1:${remote.port}/ (tests only: PIAYN_PUSH_REMOTE) instead of GitHub`);
+    await waitLog(s, `push: pushes go to http://127.0.0.1:${remote.port}/ (tests only: PIAYN_PUSH_REMOTE) instead of GitHub`);
     expect((await sw(true)).status).toBe(200);
     expect((await c.get(`/api/sessions/${id}/push`)).j).toEqual({ ok: true, enabled: true });
     expect((await act(id, "x")).status).toBe(400); // (not JSON)
@@ -127,7 +127,7 @@ describe.skipIf(!bwrapAvailable() || !HTTP_BACKEND)("push over HTTP (fake gh, lo
     // the transcript's note (the model's [note] too), the log line with the peer and never the token, the record
     const st = await poll("the push note", async () => { const x = (await c.get(`/api/sessions/${id}/state`)).j; return x.items?.find((i: any) => i.type === "note" && i.code === "push_done") ? x : undefined; }, { ms: 10_000 });
     expect(st.items.find((i: any) => i.code === "push_done")).toMatchObject({ params: { repo: "acme/api", branch: "feat", sha7: sha.slice(0, 7), count: 1, kind: "new" } });
-    expect(s.log()).toContain(`session ${id}: pushed ${sha.slice(0, 7)} to acme/api:feat (1 commit, new branch) from 127.0.0.1`);
+    await waitLog(s, `session ${id}: pushed ${sha.slice(0, 7)} to acme/api:feat (1 commit, new branch) from 127.0.0.1`);
     expect(s.log()).not.toContain(FAKE_GH_TOKEN);
     const rec = JSON.parse(readFileSync(join(home, "data", "push.json"), "utf8"));
     expect(rec.projects[pid]).toMatchObject({ repo: "acme/api", branches: [{ name: "feat", sha }] });
@@ -141,7 +141,7 @@ describe.skipIf(!bwrapAvailable() || !HTTP_BACKEND)("push over HTTP (fake gh, lo
     const p3 = (await act(id, { action: "preview" })).j.preview;
     expect(await act(id, { action: "push", token: p3.token, sha: later })).toMatchObject({ status: 200, j: { pushed: { sha: later, newBranch: false } } });
     expect(remoteHead("feat")).toBe(later);
-    expect(s.log()).toContain(`session ${id}: pushed ${later.slice(0, 7)} to acme/api:feat (1 commit, fast-forward) from 127.0.0.1`);
+    await waitLog(s, `session ${id}: pushed ${later.slice(0, 7)} to acme/api:feat (1 commit, fast-forward) from 127.0.0.1`);
     expect(await act(id, { action: "preview" })).toMatchObject({ status: 409, j: { code: "push_up_to_date" } });
   }, 60_000);
 
@@ -235,7 +235,7 @@ describe.skipIf(!bwrapAvailable() || !HTTP_BACKEND)("push over HTTP (fake gh, lo
     try {
       s = await startServer({ home, env: env() });
       expect(existsSync(planted)).toBe(true);
-      expect(s.log()).toContain("push: the project list could not be read: no mirror is removed");
+      await waitLog(s, "push: the project list could not be read: no mirror is removed");
       await s.stop();
     } finally { writeFileSync(list, kept); }
     s = await startServer({ home, env: env() });

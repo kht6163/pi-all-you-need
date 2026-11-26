@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, sh, tool, waitReply } from "./helpers/http.ts";
 import { projectsFile, seedLegacy } from "./helpers/legacy.ts";
-import { startServer } from "./helpers/server.ts";
+import { startServer, waitLog } from "./helpers/server.ts";
 
 cleanEnv();
 
@@ -65,7 +65,7 @@ describe("the old default project's sessions become a normal project (legacy.ts)
       const disk = JSON.parse(readFileSync(projectsFile(home), "utf8"));
       expect(disk.projects).toEqual([expect.objectContaining({ id: pid, path: ws, name: "", color: null, legacy: "default" })]);
       expect(mode(projectsFile(home))).toBe("600");
-      expect(s.log()).toContain(`legacy default project: 2 active and 1 archived session(s) now belong to project ${pid} (${ws}, added)`);
+      await waitLog(s, `legacy default project: 2 active and 1 archived session(s) now belong to project ${pid} (${ws}, added)`);
     } finally { await s.stop(); }
     // a second start: nothing to do, nothing written
     const before = readFileSync(projectsFile(home), "utf8"), mtime = statSync(projectsFile(home)).mtimeMs;

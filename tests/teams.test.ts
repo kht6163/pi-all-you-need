@@ -38,7 +38,7 @@ import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { gate } from "./helpers/gate.ts";
 import { client, newSession, pollState, send, stateOf, stubTools, type Client } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
-import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
+import { startServer, TEST_PROJECT, waitLog, type Srv } from "./helpers/server.ts";
 import { missingFrom } from "./helpers/source.ts";
 
 cleanEnv();
@@ -675,7 +675,7 @@ describe("over HTTP (stub server)", () => {
     expect(gone.status).toBe(404);
     expect((await c.get(`/api/sessions/${sub}/state`)).status).toBe(404);
     expect(existsSync(wtPath)).toBe(false);
-    expect(srv.log()).toContain(`deleted (team member wt-member of deleted session ${lead}, in its worktree)`);
+    await waitLog(srv, `deleted (team member wt-member of deleted session ${lead}, in its worktree)`);
   }, 60_000);
 });
 

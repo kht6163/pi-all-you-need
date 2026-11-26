@@ -16,7 +16,7 @@ import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
 import { poll } from "./helpers/poll.ts";
 import { missingFrom } from "./helpers/source.ts";
 import { client, waitReply, type Client } from "./helpers/http.ts";
-import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
+import { startServer, TEST_PROJECT, waitLog, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-ext-");
@@ -198,7 +198,7 @@ describe("over HTTP (stub server)", () => {
     // the whole list comes back: the known rows in their order (other features' switches anywhere: Stage 3.3c)
     expect(missingFrom(r.j.extensions, [{ id: "context-files", on: false, default: true, set: true }, { id: "memory", on: true, default: true, set: false }], (a: any, b: any) => JSON.stringify(a) === JSON.stringify(b))).toEqual([]);
     expect(statSync(join(home, "data", "extensions.json")).mode & 0o777).toBe(0o600);
-    expect(srv.log()).toContain("extension context-files: off");
+    await waitLog(srv, "extension context-files: off");
     expect(await section(sid)).toBe("project_context=(none)");
     const fresh = (await c.post("/api/sessions", { projectId: TEST_PROJECT })).j.id;
     expect(await section(fresh)).toBe("project_context=(none)");

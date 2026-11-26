@@ -19,6 +19,7 @@ import { createSshTransport, type SshTransport, type SshTransportOptions } from 
 import { SSH_ENV, SSH_PATHS, type SshChannel } from "../src/ssh/types.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { poll } from "./helpers/poll.ts";
+import { waitLog } from "./helpers/server.ts";
 import { fakeSsh, sshEnv, type FakeSsh, type FakeSshOptions } from "./helpers/ssh.ts";
 import { privateSshd, sshdAvailable, type PrivateSshd } from "./helpers/sshd.ts";
 
@@ -357,7 +358,7 @@ describe.skipIf(!sshdAvailable)("with the private sshd (the system ssh)", () => 
     await ch.write(enc("over the chain"));
     ch.end();
     expect([await text(ch.stdout), (await ch.exited).code]).toEqual([`over the chain ${target.home}\n`, 0]);
-    expect(hop.log()).toContain("Accepted publickey");
+    await waitLog(hop, "Accepted publickey");
     await b.t.disconnect(hid);
     expect(b.t.state(hid)!.state).toBe("idle");
   }, 30_000);

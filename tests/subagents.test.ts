@@ -16,7 +16,7 @@ import { childLine, childQueued, childStatus, MAX_CHILDREN, MAX_REPORT, modelFai
 import { lastProgressAt, span, stallSettings, STALLED_MINUTES } from "../src/stall.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { client, newSession, pollState, send, sseState, stateOf, stubTools, type Client } from "./helpers/http.ts";
-import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
+import { startServer, TEST_PROJECT, waitLog, type Srv } from "./helpers/server.ts";
 import { missingFrom } from "./helpers/source.ts";
 
 /** (Stage 5.3c, D278) A child's answer report: the head line, then the answer fenced as data. */
@@ -188,7 +188,7 @@ describe("over HTTP (stub server)", () => {
     expect((await c.get(`/api/sessions/${child}/instructions`)).j.text).toContain('You are the subagent "helper"');
     // a report is no message of the user's: not offered for a resend, and no row of its own
     expect((await c.post(`/api/sessions/${parent}/resend`, { entryId: rep.entryId })).j.code).toBe("not_resendable");
-    expect(srv.log()).toContain(`session ${parent}: subagent helper started as session ${child} (piayn-stub/stub, thinking high)`);
+    await waitLog(srv, `session ${parent}: subagent helper started as session ${child} (piayn-stub/stub, thinking high)`);
     // the export has the report the model read (Stage 3.2h, export.ts reportMarkdown)
     const md = await (await fetch(`${srv.base}/api/sessions/${parent}/export`)).text();
     expect(md).toContain(`**Subagent reports** _(helper answered)_\n\n\`\`\`\n${answered("helper", `cwd=${cwd}`)}\n\`\`\``);
@@ -409,7 +409,7 @@ describe("over HTTP (stub server)", () => {
     // the parent deleted: its children go too
     expect((await c.post(`/api/sessions/${parent}/delete`, {})).status).toBe(200);
     expect((await c.get(`/api/sessions/${child}/state`)).status).toBe(404);
-    expect(srv.log()).toContain(`session ${child} deleted (a subagent of deleted session ${parent})`);
+    await waitLog(srv, `session ${child} deleted (a subagent of deleted session ${parent})`);
     // the child's open link: its parent is gone
   }, 60_000);
 

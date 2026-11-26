@@ -18,7 +18,7 @@ import { decodeFig } from "../src/design/fig.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { designNodes, kiwiFile } from "./helpers/fig.ts";
 import { client } from "./helpers/http.ts";
-import { startServer, type Srv } from "./helpers/server.ts";
+import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 
 const SYSTEM = `{
   "color": {
@@ -185,7 +185,7 @@ describe("POST /api/sessions/<id>/design/system/resync", () => {
     expect(r.j.plan.added.map((a: any) => a.name)).toEqual(expect.arrayContaining(["space.lg", "color.link", "type.heading.h1"]));
     expect(r.j.plan.differ).toEqual([{ name: "color.brand.primary", mode: "default", system: "#000000", code: "#1a73e8" }]);
     expect(readFileSync(join(DIR, "tokens.json"), "utf8")).toBe(SYSTEM);
-    expect(s.log()).toContain(`session ${id} design system resync: 1 style files, 1 Figma files`);
+    await waitLog(s, `session ${id} design system resync: 1 style files, 1 Figma files`);
     // the view saves the batch through the edit route
     const put = await c.call(`/api/sessions/${id}/design/system`, { method: "PUT", headers: { origin: s.base, "content-type": "application/json" }, body: JSON.stringify({ base: r.j.base, ops: r.j.plan.ops, edits: r.j.plan.edits }) });
     expect([put.status, put.j.saved]).toEqual([200, ["tokens.json"]]);

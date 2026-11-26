@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { maskAll } from "../src/mask.ts";
 import { I18N_LOCALES } from "../src/static.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
-import { startServer, TEST_PROJECT } from "./helpers/server.ts";
+import { startServer, TEST_PROJECT, waitLog } from "./helpers/server.ts";
 import { appSource, loadLib } from "./helpers/source.ts";
 import { fakeDoc, ser } from "./helpers/fakedom.ts";
 
@@ -346,8 +346,8 @@ describe("Stage 2.2 provider", () => {
       throw new Error(`no reply containing ${want}: ${JSON.stringify(st).slice(-600)}`);
     };
     try {
-      expect(s.log()).toContain("provider not configured");
-      expect(s.log()).toContain("(provider not configured)");
+      await waitLog(s, "provider not configured");
+      await waitLog(s, "(provider not configured)");
       const me0 = (await call("/api/me")).j;
       expect([me0.model, me0.provider.configured, me0.provider.status]).toEqual(["", false, "unconfigured"]);
       const id = (await post("/api/sessions", { projectId: TEST_PROJECT })).j.id;

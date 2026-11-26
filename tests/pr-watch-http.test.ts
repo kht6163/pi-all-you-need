@@ -28,7 +28,7 @@ import { allowedGhArgs } from "../src/github.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
 import { poll } from "./helpers/poll.ts";
 import { client, stateOf, stubTools, type Client } from "./helpers/http.ts";
-import { startServer, type Srv } from "./helpers/server.ts";
+import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-prwatch-http-");
@@ -232,7 +232,7 @@ describe.skipIf(!hasGit)("PR watch over HTTP (fake gh)", () => {
     const odd = await post({ pr: "7" });
     expect(odd).toMatchObject({ status: 502, j: { code: "prw_gh_failed", error: "GitHub could not be asked (see the server log)" } });
     expect(JSON.stringify(odd.j)).not.toContain("XYZZY");
-    await poll("the log line", () => s.log().includes("odd words XYZZY [REDACTED]"), { ms: 5000 });
+    await waitLog(s, "odd words XYZZY [REDACTED]", 5000);
     expect(s.log()).not.toContain(TOKEN);
     answer("pr-7.fail", null);
     expect((await c.post("/api/sessions/999999/watch", {})).status).toBe(404);
@@ -322,7 +322,7 @@ describe.skipIf(!hasGit)("PR watch over HTTP (fake gh)", () => {
         expect([argv, allowedGhArgs(argv), argv.join(" ").includes(H), tokens]).toEqual([argv, true, true, ["", "", ""]]);
       }
       expect(mine.map((x) => x.call.slice(5, 7).join(" "))).toEqual(expect.arrayContaining(["pr list", "pr view", "api --hostname"]));
-      expect(es.log()).toContain(`(host ${H} signed in)`);
+      await waitLog(es, `(host ${H} signed in)`);
       expect(es.log()).not.toContain("octo_acme");
       expect(es.log()).not.toContain(FAKE_TOKEN);
       const stopped = await fetch(`${es.base}/api/sessions/${id}/watch`, { method: "DELETE", headers: { origin: es.base, "content-type": "application/json" } });
@@ -336,7 +336,7 @@ describe.skipIf(!hasGit)("PR watch over HTTP (fake gh)", () => {
         expect(x).toMatchObject({ status: 403, j: { code: "prw_host_signed_out", params: { host }, error: `gh is not signed in to ${host}` } });
         const named = records().slice(before).map((c) => c.call.slice(5)).filter((a) => a.join(" ").includes(host));
         expect(named).toEqual([["config", "get", "-h", host, "user"]]);
-        expect(es.log()).toContain(`session ${id2}: PR watch start refused (prw_host_signed_out: ${host})`);
+        await waitLog(es, `session ${id2}: PR watch start refused (prw_host_signed_out: ${host})`);
       }
       // the same server's github.com calls still carry the token (only Enterprise calls go without)
       hostGit(erepo, ["remote", "set-url", "origin", "https://github.com/o/n.git"]);

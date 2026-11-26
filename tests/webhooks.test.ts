@@ -30,7 +30,7 @@ import {
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { between, serverSource } from "./helpers/source.ts";
 import { client, waitReply, type Client } from "./helpers/http.ts";
-import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
+import { startServer, TEST_PROJECT, waitLog, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-webhooks-");
@@ -413,8 +413,8 @@ describe("over HTTP (stub server, auth off)", () => {
     const listed = (await c.get("/api/webhooks")).j.hooks.find((h: any) => h.id === id);
     expect([listed.name, listed.session, listed.instructions]).toEqual(["edited sample", sid3, ""]);
     // the log: ids and field names, never the name or the instructions
-    expect(srv.log()).toContain(`webhook ${id} edited (name, instructions, session; session ${sid} -> ${sid3})`);
-    expect(srv.log()).toContain(`webhook ${id} edited (instructions)`);
+    await waitLog(srv, `webhook ${id} edited (name, instructions, session; session ${sid} -> ${sid3})`);
+    await waitLog(srv, `webhook ${id} edited (instructions)`);
     for (const x of ["edited sample", "STUB_EDITED", secret]) expect([x, srv.log().includes(x)]).toEqual([x, false]);
     expect((await c.call(`/api/webhooks/${id}`, { method: "DELETE", headers: { origin: srv.base, "content-type": "application/json" } })).status).toBe(200);
   }, TURNS_MS);
@@ -612,14 +612,14 @@ describe("over HTTP (stub server, auth off)", () => {
     for (const s of secrets) {
       expect([s, sse.includes(s), srv.log().includes(s), answers.some((b) => b.includes(s))]).toEqual([s, false, false, false]);
     }
-    expect(srv.log()).toContain(`webhook ${gen.id}: post sent to session ${sid}`);
+    await waitLog(srv, `webhook ${gen.id}: post sent to session ${sid}`);
     // a deleted session: its hooks go, its addresses are 404
     const del = await c.post(`/api/sessions/${sid}/delete`, {});
     expect(del.status).toBe(200);
     const left = (await c.get("/api/webhooks")).j.hooks.map((h: any) => h.id);
     expect([left.includes(gen.id), left.includes(gh.id)]).toEqual([false, false]);
     expect((await hook(rot.j.path, "{}")).status).toBe(404);
-    expect(srv.log()).toContain(`session ${sid}: its 2 webhook(s) were removed`);
+    await waitLog(srv, `session ${sid}: its 2 webhook(s) were removed`);
     // switched off again: every address is 404 (the "rate" hook's right one too), the list still answers
     await sw(false);
     const rate = (await c.get("/api/webhooks")).j;

@@ -13,7 +13,7 @@ import { maskAll } from "../src/mask.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { fakeOpenAI, type FakeOpenAI } from "./helpers/fake-openai.ts";
 import { client, waitReply } from "./helpers/http.ts";
-import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
+import { startServer, TEST_PROJECT, waitLog, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-endpoints-");
@@ -284,6 +284,6 @@ describe("routes (stub server)", () => {
     expect((await c.get("/api/endpoints")).j.endpoints).toEqual([]);
     expect(c.bodies.join("\n")).not.toContain(KEY);
     expect(srv.log()).not.toContain(KEY);
-    expect(srv.log()).toContain("endpoint added: ep-route-fake");
+    await waitLog(srv, "endpoint added: ep-route-fake");
   }, 30_000);
 });

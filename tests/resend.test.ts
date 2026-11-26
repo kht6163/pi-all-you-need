@@ -15,7 +15,7 @@ import { forkTitle, InputRejected, resendText, summarize, TITLE_MAX } from "../s
 import { setTokenHashSource } from "../src/mask.ts";
 import { I18N_LOCALES } from "../src/static.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
-import { startServer, type Srv } from "./helpers/server.ts";
+import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 import { appSource, cssSource, fnBody, htmlSource, loadLib, withLocale } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -189,7 +189,7 @@ describe("POST /api/sessions/:id/resend", () => {
     const after = await idleState(c, src);
     expect(after.items.length).toBe(st0.items.length);
     expect(users(after)).toEqual(users(st0));
-    expect(s.log()).toContain(`session ${fid} resends message ${u[2].entryId} of session ${src} (edited)`);
+    await waitLog(s, `session ${fid} resends message ${u[2].entryId} of session ${src} (edited)`);
   }, 60000);
 
   test("resend of the first message: a new session with none of the history; unchanged text is not an edit", async () => {

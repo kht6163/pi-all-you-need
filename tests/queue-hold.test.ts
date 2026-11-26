@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { gate } from "./helpers/gate.ts";
 import { client, newSession, pollState, stateOf, type Client } from "./helpers/http.ts";
-import { startServer, type Srv } from "./helpers/server.ts";
+import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 import { viewState } from "../src/durable-views.ts";
 
 cleanEnv();
@@ -50,7 +50,7 @@ describe("POST /abort holds the queue; POST/DELETE /held", () => {
     expect(stop.j).toEqual({ ok: true, held: 2 });
     let st = await until(id, (x) => !x.busy, "stopped");
     expect([queued(st), held(st), placed(st)]).toEqual([[], ["first:steer:person:true", "second:followUp:person:true"], [LONG]]);
-    expect(s.log()).toContain(`session ${id}: 2 queued messages held by a Stop`);
+    await waitLog(s, `session ${id}: 2 queued messages held by a Stop`);
     // a client retrying the first POST of a held message finds that submission: nothing new is queued
     const again = await c.post(`/api/sessions/${id}/messages`, { text: "first", requestId: "h-1" });
     expect(again.status).toBe(202);

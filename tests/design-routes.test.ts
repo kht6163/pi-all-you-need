@@ -9,7 +9,7 @@ import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 
 import { join } from "node:path";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, newSession, sseState } from "./helpers/http.ts";
-import { startServer, type Srv } from "./helpers/server.ts";
+import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-design-routes-");
@@ -150,7 +150,7 @@ describe("design routes", () => {
     expect(existsSync(dir)).toBe(true);
     expect((await c.post(`/api/sessions/${id}/delete`, {})).status).toBe(200);
     expect(existsSync(dir)).toBe(false);
-    expect(s.log()).toContain(`design folder of session ${id} removed (session deleted)`);
+    await waitLog(s, `design folder of session ${id} removed (session deleted)`);
   }, 60000);
   test("GET /design/system (Stage 4.2b, D200): null without .pi/design/tokens.json; the system of the project's folder, masked; a link out of the project is not followed", async () => {
     const id = await newSession(c, { projectId: pid });

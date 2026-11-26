@@ -13,7 +13,7 @@ import { teamStalledText } from "../src/teams.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { gate } from "./helpers/gate.ts";
 import { client, pollState, stateOf, type Client } from "./helpers/http.ts";
-import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
+import { startServer, TEST_PROJECT, waitLog, type Srv } from "./helpers/server.ts";
 
 const MIN = 60_000;
 const SOFT = 30 * MIN;
@@ -136,7 +136,7 @@ describe("over HTTP (stub server)", () => {
     expect(told(after).filter(([, s]) => s === "stalled").length).toBe(3);
     const text = after.items.find((x: any) => x.type === "subagent-report" && x.text.includes("[subagent sleeper stalled")).text;
     expect(text).toMatch(/\[subagent sleeper stalled: no progress for \d+ s, waiting on its bash call since \d\d:\d\d UTC\. Nothing was stopped and its report still comes by itself: wait, message it, or stop it\]/);
-    expect(srv.log()).toContain(`session ${parent}: subagent sleeper stalled (no progress), its parent told`);
+    await waitLog(srv, `session ${parent}: subagent sleeper stalled (no progress), its parent told`);
     // nothing was stopped: both still work
     const kids = (after.subagents ?? []).map((s: any) => s.status);
     expect(kids).toEqual(["working", "working"]);
@@ -171,7 +171,7 @@ describe("over HTTP (stub server)", () => {
     await Bun.sleep(1500);
     const after = await state(lead);
     expect([stalls(after).length, after.team.relay.sent]).toEqual([1, relay]);
-    expect(srv.log()).toContain(`session ${lead}: team member mate stalled (no progress), its lead told`);
+    await waitLog(srv, `session ${lead}: team member mate stalled (no progress), its lead told`);
     // (Stage 5.0j) the member's own row says since when; its lead's row names nobody (one place, not counted twice)
     const rows = (await c.get("/api/sessions")).j.sessions;
     const mrow = rows.find((r: any) => r.id === mate), lrow = rows.find((r: any) => r.id === lead);

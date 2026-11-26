@@ -21,7 +21,7 @@ import * as T from "../src/ssh/types.ts";
 import { I18N_LOCALES } from "../src/static.ts";
 import { cleanEnv, ROOT, TAG, tmpHome } from "./helpers/env.ts";
 import { poll } from "./helpers/poll.ts";
-import { NO_SSH } from "./helpers/server.ts";
+import { NO_SSH, waitLog } from "./helpers/server.ts";
 import { FAKE_SSH, fakeSsh, sshCallEnv, sshEnv, SSH_CONFIG_MARK, type FakeSsh } from "./helpers/ssh.ts";
 import { privateSshd, REAL_SSH, sshdAvailable, type PrivateSshd } from "./helpers/sshd.ts";
 
@@ -456,7 +456,7 @@ describe.skipIf(!sshdAvailable)("the private sshd (tests/helpers/sshd.ts) with t
       .toEqual([s.knownHosts, "/dev/null", s.clientKey, "yes", "none"]);
     expect(readFileSync(s.config, "utf8").startsWith(`${SSH_CONFIG_MARK}\n`)).toBe(true);
     expect(() => sshEnv(s)).not.toThrow();
-    expect(s.log()).toContain("Accepted publickey");
+    await waitLog(s, "Accepted publickey");
   }, 20_000);
 
   test("a master and a mux channel with no config and a dummy destination (§5.4: -F /dev/null, ProxyCommand=/bin/false)", async () => {
@@ -480,7 +480,7 @@ describe.skipIf(!sshdAvailable)("the private sshd (tests/helpers/sshd.ts) with t
   test("a ProxyJump through a second sshd; a host key seen for the first time is refused under StrictHostKeyChecking=yes; sftp lands in the fake home", async () => {
     const r = await through.ssh(["--", through.alias, "echo via the hop"]);
     expect([r.code, r.out]).toEqual([0, "via the hop\n"]);
-    for (const x of [hop, through]) expect(x.log()).toContain("Accepted publickey"); // the hop logged in too (sshd does not log a -W target)
+    for (const x of [hop, through]) await waitLog(x, "Accepted publickey"); // the hop logged in too (sshd does not log a -W target)
     const fresh = await privateSshd(tmp, { knownHost: false });
     try {
       const strict = await fresh.ssh(["-o", "StrictHostKeyChecking=yes", "--", fresh.alias, "true"]);

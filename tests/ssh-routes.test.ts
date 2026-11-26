@@ -13,7 +13,7 @@ import { SSH_PATHS } from "../src/ssh/types.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, type Client } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
-import { startServer, type Srv } from "./helpers/server.ts";
+import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 import { fakeSsh, sshEnv, type FakeSsh } from "./helpers/ssh.ts";
 
 cleanEnv();
@@ -101,8 +101,8 @@ describe("/api/ssh", () => {
     expect(Object.keys(ev).sort()).toEqual(["boot", "hosts", "rev"]);
     expect(ev.hosts.map((h: any) => h.id).sort()).toEqual([USED, id].sort());
     expect(events.slice(before).flatMap((e) => e.hosts.filter((h: any) => h.id === id).map((h: any) => h.state))).toContain("connecting");
-    expect(srv.log()).toContain(`ssh: host "Dev box" (${id}) added by 127.0.0.1`);
-    expect(srv.log()).toContain("[ssh Dev box] connected");
+    await waitLog(srv, `ssh: host "Dev box" (${id}) added by 127.0.0.1`);
+    await waitLog(srv, "[ssh Dev box] connected");
     expect(await c.post("/api/ssh/hosts", { dest: "devbox", expect: hash })).toEqual({ status: 409, j: { error: expect.any(String), code: "host_exists", params: { id, name: "Dev box" } } });
     const stored = JSON.parse(readFileSync(join(home, SSH_PATHS.hosts), "utf8"));
     expect(stored.hosts.find((h: any) => h.id === id).addedBy).toBe("127.0.0.1");
@@ -139,7 +139,7 @@ describe("/api/ssh", () => {
     expect((await c.post(`/api/ssh/hosts/${id}/remove`, {})).j).toEqual({ ok: true });
     expect((await c.get("/api/ssh")).j.hosts.map((h: any) => h.id)).toEqual([USED]);
     await poll("the master's end", () => { try { process.kill(pid, 0); return false; } catch { return true; } }, { ms: 5000 });
-    expect(srv.log()).toContain(`ssh: host "Renamed" (${id}) removed by 127.0.0.1`);
+    await waitLog(srv, `ssh: host "Renamed" (${id}) removed by 127.0.0.1`);
   });
 
   test("the switch off: every state off, an edit and a removal still work, the rest ssh_off", async () => {

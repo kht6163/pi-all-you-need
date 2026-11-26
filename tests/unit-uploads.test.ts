@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { registerSecret } from "../src/mask.ts";
 import { I18N_LOCALES } from "../src/static.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
-import { startServer, TEST_PROJECT } from "./helpers/server.ts";
+import { startServer, TEST_PROJECT, waitLog } from "./helpers/server.ts";
 import { fakeDoc, ser } from "./helpers/fakedom.ts";
 import { testSandbox } from "./helpers/sandbox.ts";
 import { loadLib } from "./helpers/source.ts";
@@ -452,7 +452,7 @@ describe("Feature 3: uploads", () => {
       let code = 200;
       for (let i = 0; i < 100 && code === 200; i++) { await Bun.sleep(100); code = (await fetch(`${U}/file.png`)).status; }
       expect(code).toBe(404);
-      expect(s.log()).toContain(`upload in session ${id}: .piayn/uploads/${id}/file.png (70 bytes, image/png)`);
+      await waitLog(s, `upload in session ${id}: .piayn/uploads/${id}/file.png (70 bytes, image/png)`);
       expect(s.log()).not.toContain("f3-server-secret-12345678");
     } finally { await s.stop(); }
   }, 90000);

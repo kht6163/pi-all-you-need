@@ -12,7 +12,7 @@ import { modelProblem } from "../src/agent.ts";
 import { MAX_SUBAGENT_MODELS, ProviderError, ProviderStore, readSubagentModels } from "../src/provider.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, J } from "./helpers/http.ts";
-import { startServer, type Srv } from "./helpers/server.ts";
+import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
 
@@ -70,7 +70,7 @@ describe("GET / POST /api/settings/subagent-models", () => {
     expect((await c.post(PATH, { subagentModels: [] }, { ...J })).status).toBe(403); // no Origin
     expect((await c.call(PATH, { method: "PUT", headers: { origin: srv.base, ...J }, body: "{}" })).status).toBe(405);
     expect((await c.call(PATH, { method: "DELETE", headers: { origin: srv.base, ...J } })).status).toBe(405);
-    expect(srv.log()).toMatch(/subagent models: \d+/);
+    await waitLog(srv, /subagent models: \d+/);
     expect(srv.log()).not.toContain(KEY);
   });
 

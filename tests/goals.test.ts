@@ -12,7 +12,7 @@ import { checkTail, CUT_OFF_TAIL, GOAL_PREFIX, goalCheckNote, goalCommand, goalC
 import { registerSecret } from "../src/mask.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { poll } from "./helpers/poll.ts";
-import { startServer, type Srv } from "./helpers/server.ts";
+import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 import { viewState } from "../src/durable-views.ts";
 
 cleanEnv();
@@ -338,7 +338,7 @@ describe("goals over HTTP (the check in the project's sandbox)", () => {
     expect((await post(`/api/sessions/${sid}/goal`, { clear: true })).j.changed).toBe(false);
     ac.abort();
     await reading;
-    expect(s.log()).toContain(`session ${sid} goal set (6 characters)`);
+    await waitLog(s, `session ${sid} goal set (6 characters)`);
     expect(s.log()).not.toContain(SECRET);
     expect(goalNotes(await idle()).map((n: any) => n.code)).toEqual(["goal_set", "goal_dropped"]);
   }, 60000);
@@ -356,8 +356,8 @@ describe("goals over HTTP (the check in the project's sandbox)", () => {
     expect(existsSync(join(P, "ok"))).toBe(true);
     expect("goal" in st).toBe(false);
     expect(JSON.stringify(st)).not.toContain(SECRET);
-    expect(s.log()).toContain(`session ${sid} goal check 1 of 5 failed (exit code 3)`);
-    expect(s.log()).toContain(`session ${sid} goal met after 2 check(s)`);
+    await waitLog(s, `session ${sid} goal check 1 of 5 failed (exit code 3)`);
+    await waitLog(s, `session ${sid} goal met after 2 check(s)`);
   }, 60000);
 
   test("Stop during a check: killed at once, the goal dropped", async () => {
@@ -381,7 +381,7 @@ describe("goals over HTTP (the check in the project's sandbox)", () => {
     await reading;
     expect(goalNotes(st).slice(-1).map((n: any) => n.code)).toEqual(["goal_dropped"]);
     expect(st.items.some((i: any) => i.type === "note" && i.code === "goal_failed" && i.params?.code === -1 && i.entryId > ((goalNotes(st).at(-2) ?? {}).entryId ?? 0))).toBe(false);
-    expect(s.log()).toContain(`session ${sid} goal dropped by Stop`);
+    await waitLog(s, `session ${sid} goal dropped by Stop`);
   }, 90000);
 
   test("a server restart during a check: not run again, the agent is told it was cut off", async () => {

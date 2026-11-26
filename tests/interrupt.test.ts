@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { gate, HOLD_HEAD, HOLD_TEXT } from "./helpers/gate.ts";
 import { client, newSession, pollState, stateOf, waitReply, type Client } from "./helpers/http.ts";
-import { startServer, type Srv } from "./helpers/server.ts";
+import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-interrupt-");
@@ -59,7 +59,7 @@ describe("Interrupt (whenBusy interrupt)", () => {
     expect(notes(st).filter((n: string) => n === "aborted")).toEqual(["aborted"]); // "Stopped." as after Stop, once
     expect(notes(st)).toContain("goal_dropped");
     expect(st.goal).toBeUndefined(); // the goal loop ended as Stop ends it
-    expect(s.log()).toContain(`session ${id} interrupted by a message`);
+    await waitLog(s, `session ${id} interrupted by a message`);
   }, 40_000);
 
   test("two POSTs of one request at the same moment stop the run once and send the message once", async () => {

@@ -15,7 +15,7 @@ import { launchHash } from "../src/mcp/config.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { client, sh, type Client } from "./helpers/http.ts";
 import { approveForTest, FAKE_MCP, MCP_TEST_BUN } from "./helpers/mcp.ts";
-import { piaynCli, startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
+import { piaynCli, startServer, TEST_PROJECT, waitLog, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-mcp-routes-");
@@ -210,7 +210,7 @@ describe("auth off", () => {
     expect([r.status, r.j.cleared >= 1]).toEqual([200, true]);
     const after = (await c.get("/api/mcp")).j;
     expect([after.configChanged, after.servers.every((x: any) => x.approval.state !== "approved" && x.approval.state !== "changed"), diskDoc().servers.every((x: any) => !x.approval)]).toEqual([undefined, true, true]);
-    expect(srv.log()).toContain("the outside change to the MCP config was accepted");
+    await waitLog(srv, "the outside change to the MCP config was accepted");
   });
 
   test("the project view: effective, per-project off, a project server shadows a global one; a project's own MCP file is never read", async () => {

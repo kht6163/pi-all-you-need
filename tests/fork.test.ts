@@ -13,7 +13,7 @@ import { bwrapAvailable } from "../src/sandbox.ts";
 import { forkTitle, summarize, TITLE_MAX, uploadOwner } from "../src/agent.ts";
 import { I18N_LOCALES } from "../src/static.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
-import { startServer, type Srv } from "./helpers/server.ts";
+import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 import { appSource, cssSource, fnBody, hookFns, htmlSource, loadLib, withLocale } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -171,7 +171,7 @@ describe("POST /api/sessions/:id/fork", () => {
     // the source's own row and state say nothing of forks
     expect((await c.get("/api/sessions")).j.sessions.find((x: any) => x.id === src).forkedFrom).toBeUndefined();
     expect((await c.get(`/api/sessions/${src}/state`)).j.forkedFrom).toBeUndefined();
-    expect(s.log()).toContain(`session ${fid} forked from session ${src} at entry ${first.entryId}`);
+    await waitLog(s, `session ${fid} forked from session ${src} at entry ${first.entryId}`);
   }, 60000);
 
   test("the fork goes its own way: a message there leaves the source as it was (and keeps the fork's title)", async () => {

@@ -307,6 +307,13 @@ describe("parallel runs (Stage 3.0c)", () => {
     expect(bad).toEqual([]);
   });
 
+  test("no test file reads a server's log once for a line it expects (Stage 5.4j): the line can come after the answer, so waitLog polls for it; a line that must not be there is read as it is", () => {
+    const ONCE = /expect\(\w+\.log\(\)\)\.(?:toContain|toMatch)\(/;
+    expect([ONCE.test('expect(s.log()).toContain("x");'), ONCE.test('expect(s.log()).not.toContain("x");'), ONCE.test('await waitLog(s, "x");')]).toEqual([true, false, false]);
+    const bad = testSources(".test.ts").filter((f) => !f.startsWith("e2e.d/") && ONCE.test(readFileSync(join(ROOT, "tests", f), "utf8")));
+    expect(bad).toEqual([]);
+  });
+
   test("NO_PRICES (Stage 3.4f, 3.7o): every test server gets PIAYN_PRICES_URL=off unless the test names its own; a test names only off or a loopback http: URL written out in full", () => {
     expect(NO_PRICES).toEqual({ PIAYN_PRICES_URL: "off" });
     const helper = readFileSync(join(ROOT, "tests/helpers/server.ts"), "utf8");

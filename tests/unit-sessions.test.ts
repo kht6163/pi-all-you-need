@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { registerSecret } from "../src/mask.ts";
 import { I18N_LOCALES } from "../src/static.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
-import { startServer, TEST_PROJECT } from "./helpers/server.ts";
+import { startServer, TEST_PROJECT, waitLog } from "./helpers/server.ts";
 import { appSource, fnBody, htmlSource, loadLib, sseFns } from "./helpers/source.ts";
 import { fakeDoc } from "./helpers/fakedom.ts";
 import { viewState } from "../src/durable-views.ts";
@@ -306,7 +306,7 @@ describe("Stage 2.1 sessions: rename / archive / delete", () => {
       }
       expect((await fetch(`${B}${S}/queue`, { method: "DELETE", headers: OJ })).status).toBe(404);
       expect([...(await list()), ...(await list("?archived=1"))].some((x) => x.id === id)).toBe(false);
-      expect(s.log()).toContain(`session ${id} deleted`);
+      await waitLog(s, `session ${id} deleted`);
       expect(s.log()).not.toContain(secret);
     } finally { await s.stop(); }
   }, 90000);

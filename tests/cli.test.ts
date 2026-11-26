@@ -14,7 +14,7 @@ import { FATAL_CODES } from "../src/supervise.ts";
 import { gitSha, pkgVersion, versionInfo, versionLine } from "../src/version.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { poll } from "./helpers/poll.ts";
-import { spawnServe } from "./helpers/server.ts";
+import { spawnServe, waitLog } from "./helpers/server.ts";
 
 cleanEnv();
 
@@ -184,6 +184,6 @@ describe("Stage 2.5v: GET /api/version and SIGHUP", () => {
       code = await s.p.exited;
     } finally { if (code === null) { s.p.kill("SIGKILL"); await s.p.exited; } }
     expect(code).toBe(0);
-    expect(s.out()).toContain("SIGHUP: shutting down");
+    await waitLog({ log: s.out }, "SIGHUP: shutting down"); // (stdout is read in its own loop: its end can come after the exit)
   }, 60000);
 });

@@ -28,7 +28,7 @@ import { createSpendLedger, localDate, SpendDoc } from "../src/spend.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, stateOf, waitReply, type Client } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
-import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
+import { startServer, TEST_PROJECT, waitLog, type Srv } from "./helpers/server.ts";
 import { viewState } from "../src/durable-views.ts";
 
 cleanEnv();
@@ -449,7 +449,7 @@ describe("over HTTP: the refusals, the bodies, the state key, a run stopped at i
     expect(notes).toEqual([expect.objectContaining({ code: "spend_session_stopped", params: { limit: used + 1, used: expect.any(Number) } })]);
     expect(notes[0].params.used).toBeGreaterThan(used + 1);
     expect(st.spend.used).toBeGreaterThan(st.spend.limit);
-    expect(srv.log()).toContain(`session ${a}: stopped at the session token limit`);
+    await waitLog(srv, `session ${a}: stopped at the session token limit`);
     await c.post(`/api/sessions/${a}/spend`, { limit: null });
   }, 30000);
 
@@ -470,7 +470,7 @@ describe("over HTTP: the refusals, the bodies, the state key, a run stopped at i
     expect(st.items.find((i: any) => i.type === "tool" && i.name === "bash")?.status).toBe("aborted");
     expect(st.items.filter((i: any) => String(i.code).startsWith("spend_"))).toEqual([expect.objectContaining({ code: "spend_daily_stopped", params: { limit: today + 1, used: expect.any(Number) } })]);
     expect([st.held?.map((h: any) => h.text), st.items.some((i: any) => i.queued)]).toEqual([["after the limit"], false]);
-    expect(srv.log()).toContain(`session ${a}: stopped at the daily token limit`);
+    await waitLog(srv, `session ${a}: stopped at the daily token limit`);
     expect((await c.post("/api/spend/settings", { daily: null })).j.limits.daily).toBe(null);
   }, 30000);
 });

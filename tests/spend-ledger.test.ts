@@ -18,7 +18,7 @@ import { createPriceBook } from "../src/prices.ts";
 import { CHECKPOINT_EVERY, createSpendLedger, daysBefore, KEEP_DAYS, KEEP_DETAIL_DAYS, localDate, MAX_ROWS, rowTokens, SPEND_EXTENSION, SpendDoc, usageRows, type Row, type SpendLedger } from "../src/spend.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, waitReply, type Client } from "./helpers/http.ts";
-import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
+import { startServer, TEST_PROJECT, waitLog, type Srv } from "./helpers/server.ts";
 import { viewState } from "../src/durable-views.ts";
 
 cleanEnv();
@@ -529,7 +529,7 @@ describe("over HTTP: /api/spend and /api/sessions/:id/spend", () => {
     expect((await c.post("/api/extensions", { id: "spend", on: null })).status).toBe(200);
     j = await spendUntil("?days=1", (x) => x.totals?.tokens === base + ua);
     expect([j.enabled, j.prices.active]).toEqual([true, true]);
-    expect(srv.log()).toContain(`spend: recovered ${ua} tokens from 1 conversation`);
+    await waitLog(srv, `spend: recovered ${ua} tokens from 1 conversation`);
     // a clean stop writes what is booked; the next start finds nothing to recover
     await srv.stop();
     srv = await startServer({ home });

@@ -21,8 +21,8 @@ import { ago, ANSWER_CHARS, answerPart, CHECKED_FOR_MS, fenced, HourlyCap, limit
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { gate } from "./helpers/gate.ts";
 import { client, newSession, pollState, send, stateOf, stubTools, type Client } from "./helpers/http.ts";
-import { steady } from "./helpers/poll.ts";
-import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
+import { poll, steady } from "./helpers/poll.ts";
+import { startServer, TEST_PROJECT, waitLog, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-pip-");
@@ -203,7 +203,7 @@ describe("over HTTP (stub server)", () => {
     expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ conversationId: pip });
     expect(statSync(file).mode & 0o777).toBe(0o600);
     expect((await c.get("/api/pip")).j).toMatchObject({ enabled: true, id: pip });
-    expect(srv.log()).toContain(`PiP session ${pip} created`);
+    await waitLog(srv, `PiP session ${pip} created`);
     const ids = async (q: string) => (await c.get(`/api/sessions${q}`)).j.sessions.map((s: any) => s.id);
     for (const q of ["", "?all=1", "?archived=1", `?project=${TEST_PROJECT}`]) expect([q, (await ids(q)).includes(pip)]).toEqual([q, false]);
     const st = await state(pip);
@@ -435,7 +435,7 @@ describe("over HTTP (stub server)", () => {
     const stored = (await row(lid)).title;
     expect([stored.length, stored.endsWith("u…")]).toEqual([80, true]);
     expect(lt.output).toStartWith(`Started “${stored}” (#${lid}) in project `);
-    expect(srv.log()).toContain(`PiP session ${pip}: started session ${id} in project ${TEST_PROJECT}`);
+    await waitLog(srv, `PiP session ${pip}: started session ${id} in project ${TEST_PROJECT}`);
   }, 30_000);
 
   test("follow (busy: a report when the run ends; idle: the last answer now), stop, archive", async () => {
@@ -563,7 +563,7 @@ describe("over HTTP (stub server)", () => {
     try {
       // the report is taken back out of the queue (it would start a turn); the owner's message stays
       await until(pip, (s) => queued(s).length === 1 && queued(s)[0].text.startsWith("STUB_TOOL:") && s);
-      expect(srv.log()).toContain(`PiP session ${pip}: its waiting reports are held while it is off`);
+      await waitLog(srv, `PiP session ${pip}: its waiting reports are held while it is off`);
       expect((await c.get("/api/pip")).j).toMatchObject({ enabled: false, id: pip });
       const o = await c.post("/api/pip/open", {});
       expect([o.status, o.j.code]).toEqual([409, "pip_off"]);
@@ -598,11 +598,10 @@ describe("over HTTP (stub server)", () => {
     const t = await busyRead(tg.hold);
     expect((await call("session_follow", { session: t })).output).toStartWith("Following ");
     expect((await c.post(`/api/sessions/${old}/delete`, {})).status).toBe(200);
-    for (const end = Date.now() + 5000; existsSync(uploads);) { expect(Date.now() < end).toBe(true); await Bun.sleep(20); }
+    await poll("its uploads removed", () => !existsSync(uploads), { ms: 5000 });
     tg.open(); // (t's run ends only now, with its follower's PiP gone)
     // the follow ends when its run does, and puts nothing into the deleted PiP
-    const end = Date.now() + 15_000;
-    while (!srv.log().includes(`PiP session ${old}: no report on session ${t} `)) { expect(Date.now() < end).toBe(true); await Bun.sleep(20); }
+    await waitLog(srv, `PiP session ${old}: no report on session ${t} `, 15_000);
     expect(srv.log()).not.toContain(`PiP session ${old}: report on session ${t} `);
     expect((await c.get("/api/pip")).j).toEqual({ enabled: true });
     const o = await c.post("/api/pip/open", {});
