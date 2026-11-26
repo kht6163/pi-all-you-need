@@ -36,12 +36,12 @@
  */
 import { randomBytes } from "node:crypto";
 import { accessSync, closeSync, constants, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { basename, isAbsolute, join, resolve } from "node:path";
+import { basename, isAbsolute, join } from "node:path";
 import { fileIdentity, holds } from "../github.ts";
 import { writeFileAtomic } from "../home.ts";
 import { forcedCut, maskAll, maskHead } from "../mask.ts";
 import { canonicalJson, DOCKER_DIGEST, DOCKER_VALUE_FLAGS, NPM_EXACT, PEP440_EXACT, refuse, sha256hex, McpRefused } from "./config.ts";
-import { ensureMcpDirs, installFile, mcpEnv, ownDir, readInstall, substitute, type McpPaths } from "./host.ts";
+import { checkPinnedFiles, ensureMcpDirs, fileSha, installFile, mcpEnv, ownDir, readInstall, substitute, type McpPaths, type PinnedFile } from "./host.ts";
 import { killGroup, newNonce, procStat, removePgid, removeRun, sweepByNonce, writePgid, writeRun } from "./procs.ts";
 import { MCP_ID, type LaunchSpec, type McpRuntimeName, type McpServer } from "./types.ts";
 
@@ -92,8 +92,8 @@ export function specHash(s: McpServer): string {
   return sha256hex(canonicalJson(fields));
 }
 
-/** A pinned file: the path as run or read (asWritten), its realpath then, its identity and sha256. */
-export type PinnedFile = { asWritten: string; path: string; identity: string; sha256: string };
+/** A pinned file: the path as run or read (asWritten), its realpath then, its identity and sha256 (host.ts's type). */
+export type { PinnedFile } from "./host.ts";
 /** mcp/pkgs/<id>/install.json for the npm, pypi and docker kinds (§3.7; the command kind's is src/mcp/host.ts's). */
 export type PackageRecord = {
   seq: number; specHash: string; approval: string; kind: PackageKind; at: number;
@@ -115,8 +115,6 @@ export function packageKeyed(s: McpServer, rec: Record<string, any> | undefined)
   const l = s.stdio?.launch;
   return !!rec && !!l && rec.kind === l.kind && isPackageKind(rec.kind) && rec.seq === s.install.seq && rec.specHash === specHash(s);
 }
-const realOr = (p: string) => { try { return realpathSync(p); } catch { return resolve(p); } };
-const fileSha = (p: string) => sha256hex(readFileSync(p));
 /**
  * The pin of an npm / pypi / docker server (§3.7): needs_install without a record for its seq and specHash; pin_changed
  * when a recorded file is gone, its link points elsewhere, or its sha256 differs (an identity that moved with the same
@@ -128,20 +126,9 @@ export function packagePin(s: McpServer, mp: McpPaths): "needs_install" | "pin_c
   if (!packageKeyed(s, rec)) return "needs_install";
   if (rec.kind === "docker") return typeof rec.ref === "string" && /^[^@\s]+@sha256:[0-9a-f]{64}$/.test(rec.ref) ? null : "needs_install";
   if (!Array.isArray(rec.files) || !rec.files.length) return "needs_install";
-  let moved = false;
-  for (const f of rec.files) {
-    if (!f || typeof f.asWritten !== "string" || typeof f.path !== "string") return "pin_changed";
-    if (realOr(f.asWritten) !== f.path) return "pin_changed";
-    const identity = fileIdentity(f.path);
-    if (identity === f.identity) continue;
-    if (!identity) return "pin_changed";
-    let sha = "";
-    try { sha = fileSha(f.path); } catch { return "pin_changed"; }
-    if (sha !== f.sha256) return "pin_changed";
-    f.identity = identity;
-    moved = true;
-  }
-  if (moved) {
+  const checked = checkPinnedFiles(rec.files);
+  if (checked === "pin_changed") return checked;
+  if (checked.moved) {
     try { writeFileAtomic(installFile(mp, s.id), `${JSON.stringify({ ...rec, entryIdentity: rec.files[0]!.identity }, null, 2)}\n`); } catch {}
   }
   return null;

@@ -325,7 +325,30 @@ export const installFile = (mp: McpPaths, id: string) => join(mp.pkgs, id, "inst
 export function readInstall(mp: McpPaths, id: string): Record<string, any> | undefined {
   try { const r = JSON.parse(readFileSync(installFile(mp, id), "utf8")); return r && typeof r === "object" && !Array.isArray(r) ? r : undefined; } catch { return undefined; }
 }
-const fileSha = (p: string) => sha256hex(readFileSync(p));
+export const fileSha = (p: string) => sha256hex(readFileSync(p));
+/**
+ * The recorded files of a pin, checked (the command kind's commandPin and the package kinds' src/mcp/install.ts
+ * packagePin, Stage 5.5h: one copy): an entry that is not {asWritten, path} strings, a path whose realpath is not the
+ * recorded one (a link pointed elsewhere: the child is given asWritten), a file gone or with another sha256 is
+ * "pin_changed"; a file whose identity moved with the same sha256 gets its new identity (in `files`, in place) and
+ * `moved` says the record is to be written again.
+ */
+export function checkPinnedFiles(files: PinnedFile[]): "pin_changed" | { moved: boolean } {
+  let moved = false;
+  for (const f of files) {
+    if (!f || typeof f.asWritten !== "string" || typeof f.path !== "string") return "pin_changed";
+    if (realOr(f.asWritten) !== f.path) return "pin_changed";
+    const identity = fileIdentity(f.path);
+    if (identity === f.identity) continue;
+    if (!identity) return "pin_changed";
+    let sha = "";
+    try { sha = fileSha(f.path); } catch { return "pin_changed"; }
+    if (sha !== f.sha256) return "pin_changed";
+    f.identity = identity;
+    moved = true;
+  }
+  return { moved };
+}
 /** Whether install.json is this server's pin for its current approval (seq and approval hash). */
 export const commandPinned = (s: McpServer, rec: Record<string, any> | undefined): boolean =>
   !!rec && rec.kind === "command" && rec.seq === s.install.seq && typeof rec.approval === "string" && rec.approval === s.approval?.hash && Array.isArray(rec.files);
@@ -356,19 +379,9 @@ export function commandPin(s: McpServer, mp: McpPaths, project: string | null, n
     return null;
   }
   const r = rec!;
-  let moved = false;
-  for (const f of r.files) {
-    if (!f || typeof f.asWritten !== "string" || typeof f.path !== "string") return "pin_changed";
-    if (realOr(f.asWritten) !== f.path) return "pin_changed"; // a link pointed elsewhere (the child is given asWritten)
-    const identity = fileIdentity(f.path);
-    if (identity === f.identity) continue;
-    if (!identity) return "pin_changed";
-    let sha = "";
-    try { sha = fileSha(f.path); } catch { return "pin_changed"; }
-    if (sha !== f.sha256) return "pin_changed";
-    f.identity = identity;
-    moved = true;
-  }
+  const checked = checkPinnedFiles(r.files);
+  if (checked === "pin_changed") return checked;
+  const { moved } = checked;
   const known = new Set(r.files.map((f) => f.asWritten));
   if (files.some((f) => !known.has(f.asWritten))) return "pin_changed";
   if (moved) write({ ...r, entryIdentity: r.files[0]!.identity });

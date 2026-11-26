@@ -301,6 +301,40 @@ export const RUN_KILL_GRACE_MS = 1000;
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const hasNul = (s: string) => s.includes("\0");
 
+// ---- what run() and spawnLong() check and build alike (Stage 5.5h: one copy; each keeps its own order of the rest)
+
+/**
+ * argv and the extra environment: strings without NUL, a command name that is not empty and does not start with "-"
+ * (bash's exec builtin would read it as an option: -c an empty environment, -a argv0), with `equals` not one with "="
+ * either (env(1) reads NAME=VALUE operands up to the command); env names NAME-shaped. The env's entries.
+ */
+function checkLaunch(argv: readonly string[], env: Record<string, string> | undefined, equals: boolean): [string, string][] {
+  if (!Array.isArray(argv) || argv.length === 0 || argv.some((a) => typeof a !== "string" || hasNul(a)) || argv[0] === "" || argv[0]!.startsWith("-") || (equals && argv[0]!.includes("="))) throw new Error("invalid argv");
+  const extraEnv = Object.entries(env ?? {});
+  for (const [k, v] of extraEnv) if (!ENV_NAME.test(k) || typeof v !== "string" || hasNul(v)) throw new Error(`invalid environment variable: ${k}`);
+  return extraEnv;
+}
+/**
+ * The cwd inside the sandbox for `real` (the host realpath the confiner gave, inside the root): an existing folder,
+ * mapped onto layout.workspace, where the root is bound (the same unless the root's path has a symlink).
+ */
+function sandboxCwd(l: SandboxLayout, rootReal: string, real: string, asked: string | undefined): string {
+  let isDir = false;
+  try { isDir = statSync(real).isDirectory(); } catch {}
+  if (!isDir) throw new Error(`not a folder in the project: ${asked}`);
+  const rel = relative(rootReal, real);
+  return rel ? join(l.workspace, rel) : l.workspace;
+}
+/** env(1) and the NAME=VALUE operands before the command, or nothing. */
+const envOperands = (extraEnv: [string, string][]) => (extraEnv.length ? ["/usr/bin/env", ...extraEnv.map(([k, v]) => `${k}=${v}`)] : []);
+/**
+ * The command line: a host-mode project's shell script (Stage 4.7c: pidfile, env -i, entry-host.sh, in the real folder)
+ * or bwrap with the layout, entry.sh (umask 022) and `exec "$@"` (no shell parses argv); `tag` is $0.
+ */
+const launchArgv = (sb: ProjectSandbox, layout: SandboxLayout, cwd: string, tag: string, operands: readonly string[]) => sb.unsandboxed
+  ? [sb.shellPath, "-c", 'exec "$@"', tag, ...operands]
+  : ["/usr/bin/env", "-i", bwrapPath(), ...commandBwrapArgs(sb.layout.runDir, layout, cwd), "/bin/bash", "/run/piayn/entry.sh", "-c", 'exec "$@"', tag, ...operands];
+
 /**
  * Runs argv in the project's sandbox, the same layout as the agent's bash (the project root read-write, the project's
  * scratch HOME, the allowlisted environment, private namespaces, entry.sh so umask is 022) but with no network unless
@@ -315,21 +349,12 @@ const hasNul = (s: string) => s.includes("\0");
  * first; never hand stdout/stderr to a log line as they are.
  */
 export async function run(sb: ProjectSandbox, argv: readonly string[], opts: RunOptions = {}): Promise<RunResult> {
-  if (!Array.isArray(argv) || argv.length === 0 || argv.some((a) => typeof a !== "string" || hasNul(a)) || argv[0] === "") throw new Error("invalid argv");
-  // a command name starting with "-" would be read as an option of bash's exec builtin (-c: empty environment, -a: argv0)
-  if (argv[0].startsWith("-")) throw new Error("invalid argv");
-  const extraEnv = Object.entries(opts.env ?? {});
-  for (const [k, v] of extraEnv) if (!ENV_NAME.test(k) || typeof v !== "string" || hasNul(v)) throw new Error(`invalid environment variable: ${k}`);
+  const extraEnv = checkLaunch(argv, opts.env, false);
   const l = sb.layout;
   // host-side confinement (clear errors); inside the sandbox only the project root exists anyway
   const { rootReal, safe } = workspaceConfiner(l.workspace, { tilde: false });
   const real = opts.cwd === undefined ? rootReal : await safe(opts.cwd);
-  let isDir = false;
-  try { isDir = statSync(real).isDirectory(); } catch {}
-  if (!isDir) throw new Error(`not a folder in the project: ${opts.cwd}`);
-  // the root is bound at layout.workspace: map the real path onto it (the same unless the root's path has a symlink)
-  const rel = relative(rootReal, real);
-  const cwd = rel ? join(l.workspace, rel) : l.workspace;
+  const cwd = sandboxCwd(l, rootReal, real, opts.cwd);
 
   const ro = opts.readOnly ?? [];
   for (const p of ro) {
@@ -337,18 +362,13 @@ export async function run(sb: ProjectSandbox, argv: readonly string[], opts: Run
   }
   const base: SandboxLayout = ro.length ? { ...l, readOnly: ro } : l;
   const layout: SandboxLayout = opts.net ? base : { ...base, net: "off", proxySocket: undefined };
-  const env = extraEnv.length ? ["/usr/bin/env", ...extraEnv.map(([k, v]) => `${k}=${v}`)] : [];
+  const env = envOperands(extraEnv);
   // env(1) reads NAME=VALUE operands up to the command: a command name containing "=" would be taken for one
-  if (env.length && argv[0].includes("=")) throw new Error("invalid argv");
-  // a host-mode project (Stage 4.7c): its shell script (pidfile, env -i, entry-host.sh) in the real folder, its own
-  // process group (detached), the host's network whatever opts.net says
+  if (env.length && argv[0]!.includes("=")) throw new Error("invalid argv");
+  // a host-mode project (Stage 4.7c): its shell script in the real folder, its own process group (detached), the
+  // host's network whatever opts.net says
   const host = sb.unsandboxed;
-  const cmd = host
-    ? [sb.shellPath, "-c", 'exec "$@"', "piayn-run", ...env, ...argv]
-    : [
-      "/usr/bin/env", "-i", bwrapPath(), ...commandBwrapArgs(l.runDir, layout, cwd),
-      "/bin/bash", "/run/piayn/entry.sh", "-c", 'exec "$@"', "piayn-run", ...env, ...argv,
-    ];
+  const cmd = launchArgv(sb, layout, cwd, "piayn-run", [...env, ...argv]);
   const timeoutMs = opts.timeoutMs ?? RUN_TIMEOUT_MS;
   const maxBytes = Math.max(0, opts.maxBytes ?? RUN_MAX_BYTES);
   const sinkPath = opts.stdoutTo;
@@ -470,26 +490,19 @@ export type LongProc = {
   memoryMB?(): Promise<number | undefined>;
 };
 export async function spawnLong(sb: ProjectSandbox, argv: readonly string[], opts: { cwd?: string; env?: Record<string, string>; net?: boolean } = {}): Promise<LongProc> {
-  if (!Array.isArray(argv) || argv.length === 0 || argv.some((a) => typeof a !== "string" || hasNul(a)) || argv[0] === "" || argv[0]!.startsWith("-") || argv[0]!.includes("=")) throw new Error("invalid argv");
-  const extraEnv = Object.entries(opts.env ?? {});
-  for (const [k, v] of extraEnv) if (!ENV_NAME.test(k) || typeof v !== "string" || hasNul(v)) throw new Error(`invalid environment variable: ${k}`);
+  const extraEnv = checkLaunch(argv, opts.env, true);
   const l = sb.layout;
   const { rootReal, safe } = workspaceConfiner(l.workspace, { tilde: false });
   const real = opts.cwd === undefined ? rootReal : await safe(opts.cwd);
-  let isDir = false;
-  try { isDir = statSync(real).isDirectory(); } catch {}
-  if (!isDir) throw new Error(`not a folder in the project: ${opts.cwd}`);
-  const rel = relative(rootReal, real);
-  const cwd = rel ? join(l.workspace, rel) : l.workspace;
+  const cwd = sandboxCwd(l, rootReal, real, opts.cwd);
   // (net: the project's network mode, as run() with net and the agent's bash have it; Stage 3.9v background tasks)
   const layout: SandboxLayout = opts.net ? l : { ...l, net: "off", proxySocket: undefined };
-  const env = extraEnv.length ? ["/usr/bin/env", ...extraEnv.map(([k, v]) => `${k}=${v}`)] : [];
   // a host-mode project (Stage 4.7c): as run() has it (its shell script, its own process group, the real folder)
   const host = sb.unsandboxed;
+  const cmd = launchArgv(sb, layout, cwd, "piayn-long", [...envOperands(extraEnv), ...argv]);
   const proc = host
-    ? Bun.spawn([sb.shellPath, "-c", 'exec "$@"', "piayn-long", ...env, ...argv], { stdin: "pipe", stdout: "pipe", stderr: "pipe", env: host.env, cwd: real, detached: true })
-    : Bun.spawn(["/usr/bin/env", "-i", bwrapPath(), ...commandBwrapArgs(l.runDir, layout, cwd), "/bin/bash", "/run/piayn/entry.sh", "-c", 'exec "$@"', "piayn-long", ...env, ...argv],
-      { stdin: "pipe", stdout: "pipe", stderr: "pipe", env: toolEnv(sb.homePath) });
+    ? Bun.spawn(cmd, { stdin: "pipe", stdout: "pipe", stderr: "pipe", env: host.env, cwd: real, detached: true })
+    : Bun.spawn(cmd, { stdin: "pipe", stdout: "pipe", stderr: "pipe", env: toolEnv(sb.homePath) });
   let killed = false;
   const kill = () => { if (killed) return; killed = true; if (host) killGroup(proc); else killSandbox(proc); };
   sb.running.add(kill);
