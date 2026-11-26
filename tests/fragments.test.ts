@@ -154,6 +154,7 @@ const MOVED: [string, string[]][] = [
   ["app.d/changes.js", ["openChanges", "renderChanges", "revertChange", "syncChangesAfter"]],
   ["app.d/viewer.js", ["openFileViewer", "loadFileView", "fileViewBody", "renderFileViewer", "openPathFrom"]],
   ["app.d/find.js", ["openFind", "closeFind", "runFind", "findNode", "findGo", "paintFind", "findMove"]],
+  ["app.d/ctx-dialog.js", ["renderCtxDialog", "openCtxDialog", "editInstructions", "watchCompaction", "compactDialog", "runCompact", "resetDialog", "runReset"]],
 ];
 /**
  * Load-time reads loadTimeReads() reports that never run (Stage 5.7a): setBusyMode(busyMode) at load reaches
