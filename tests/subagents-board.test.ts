@@ -19,6 +19,7 @@ import { noteSubagentsChanged, onSubagentsChanged } from "../src/features/subage
 import { childNeedsYou, SubagentsDoc } from "../src/subagents.ts";
 import { WorkflowDoc } from "../src/workflows.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { poll } from "./helpers/poll.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-board-");
@@ -46,6 +47,31 @@ describe("boardNow and argLine (pi.live shapes)", () => {
     expect(await boardNow({ run: { taskId: 1 }, generation: { attempt: 0, message: { content: [{ type: "thinking", thinking: "x" }] } } }, none)).toEqual({ thinking: true });
     expect(await boardNow({ run: { taskId: 1 } }, none)).toEqual({ thinking: true });
     expect(await boardNow({ compactions: [{ taskId: 4 }] }, none)).toEqual({ compacting: true });
+  });
+});
+
+// (Stage 5.6e) the scan reads the newest conversations first: a child made after it read that page is not in it
+describe("the shared parent list (src/features/subagent-parents.ts)", () => {
+  test("(5.6e) a parent heard of while a scan runs (a spawn's change, a child at work in the first scan) stays after it", async () => {
+    let release!: () => void;
+    const held = new Promise<void>((r) => { release = r; });
+    let onAct: ((e: any) => void) | undefined;
+    const metas: Record<number, any> = { 41: { createdAt: 1, parent: { sessionId: "40", kind: "subagent", name: "kid" } } };
+    const fake = {
+      harness: { commit: async () => { await held; return { items: [] }; }, snapshot: async (_doc: unknown, id: number) => metas[id] },
+      activity: { onChange: (fn: (e: any) => void) => { onAct = fn; return () => {}; } },
+    };
+    const parents = subagentParents(fake as any);
+    const scan = parents.ensure(); // (its first page held: the conversations below were made after it read them)
+    noteSubagentsChanged("30"); // a spawn in session 30
+    onAct!({ busy: ["41"], ended: {}, now: 0 }); // a child of session 40 at work
+    await poll("the child's meta read", () => parents.list().has("40"));
+    release();
+    await scan;
+    expect([...parents.list()].sort()).toEqual(["30", "40"]);
+    // the next one the scan's answer brings, the one heard of now too
+    noteSubagentsChanged("31");
+    expect(parents.list().has("31")).toBe(true);
   });
 });
 

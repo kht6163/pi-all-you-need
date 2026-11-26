@@ -8,7 +8,7 @@
  * session that starts working after a scan is looked at once (agent.activity: a new child works at once), so its
  * parent joins without another scan, and so does a session whose subagents changed (onSubagentsChanged: a spawn, a
  * report; Stage 5.6b: a child whose run failed at once was in no busy set the activity pushed, and its parent was left
- * off the board until the next scan).
+ * off the board until the next scan: after a restart always). Stage 5.6e: what joins while a scan runs stays after it.
  */
 import { context, SessionMeta, type Agent } from "../agent.ts";
 import { NUM_ID as ID } from "../ids.ts";
@@ -41,42 +41,54 @@ export function subagentParents(agent: Pick<Agent, "harness" | "activity">): Sub
   let scanning: Promise<void> | undefined;
   /** Sessions looked at since the last scan (a new busy one is read once): bounded, cleared by each scan. */
   const looked = new Set<string>();
+  /**
+   * (Stage 5.6e) The parents heard of while a scan runs (a spawn, a child at work): kept over its result. The scan reads
+   * the newest conversations first, so a child made after it read that page is not in it, and its parent, added by the
+   * spawn's change, went with the scan's clear until the next scan (60 s; the server's start-up scan runs as people
+   * already work).
+   */
+  let during: Set<string> | undefined;
+  const add = (p: string) => { parents.add(p); during?.add(p); };
   const scan = async () => {
     const found = new Set<string>();
-    let cursor: any, seen = 0;
-    while (seen < BOARD_SCAN) {
-      const c0 = cursor;
-      const page: any = await agent.harness.commit((tx: any) => tx.scanConversations({ order: "descending" }, 200, c0), context);
-      for (const c of page.items as any[]) {
-        if (++seen > BOARD_SCAN) break;
-        if (c.owner) continue;
-        const p = subagentParentOf(await agent.harness.snapshot(SessionMeta, c.id, context).catch(() => undefined));
-        if (p) found.add(p);
+    during = new Set();
+    try {
+      let cursor: any, seen = 0;
+      while (seen < BOARD_SCAN) {
+        const c0 = cursor;
+        const page: any = await agent.harness.commit((tx: any) => tx.scanConversations({ order: "descending" }, 200, c0), context);
+        for (const c of page.items as any[]) {
+          if (++seen > BOARD_SCAN) break;
+          if (c.owner) continue;
+          const p = subagentParentOf(await agent.harness.snapshot(SessionMeta, c.id, context).catch(() => undefined));
+          if (p) found.add(p);
+        }
+        if (!page.next) break;
+        cursor = page.next;
       }
-      if (!page.next) break;
-      cursor = page.next;
-    }
-    parents.clear();
-    for (const p of found) parents.add(p);
-    looked.clear();
-    scannedAt = Date.now();
+      parents.clear();
+      for (const p of [...found, ...during]) parents.add(p);
+      looked.clear();
+      scannedAt = Date.now();
+    } finally { during = undefined; }
   };
   const ensure = async () => {
     if (scannedAt && Date.now() - scannedAt < SCAN_TTL_MS) return;
     scanning ??= scan().finally(() => { scanning = undefined; });
     await scanning;
   };
-  // a session that starts working after the scan: a new child names its parent (looked at once)
+  // a session that starts working after the scan, or while the first one runs (Stage 5.6e): a new child names its parent
+  // (looked at once)
   agent.activity.onChange((e) => {
-    if (!scannedAt) return;
+    if (!scannedAt && !scanning) return;
     for (const id of e.busy) {
       if (looked.has(id) || parents.has(id)) continue;
       if (looked.size > 5000) looked.clear();
       looked.add(id);
-      void agent.harness.snapshot(SessionMeta, Number(id) as any, context).then((m: any) => { const p = subagentParentOf(m); if (p) parents.add(p); }).catch(() => {});
+      void agent.harness.snapshot(SessionMeta, Number(id) as any, context).then((m: any) => { const p = subagentParentOf(m); if (p) add(p); }).catch(() => {});
     }
   });
-  onSubagentsChanged((p) => { if (ID.test(p)) parents.add(p); });
+  onSubagentsChanged((p) => { if (ID.test(p)) add(p); });
   const it: SubagentParents = { ensure, list: () => parents };
   instances.set(agent, it);
   return it;
