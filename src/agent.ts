@@ -1290,67 +1290,52 @@ export async function openAgent(opts: AgentOptions) {
     sections: prompt.sections(),
   });
   registry.install(piayn);
-  /** Memory's tool follows its switch (Settings > Extensions; at once, for every session's next request). */
-  const syncMemoryTool = () => {
-    if (!memoryExt) return;
-    if (ext.isEnabled(MEMORY_EXTENSION)) registry.install(memoryExt);
-    else registry.uninstall(memoryExt);
+  /**
+   * A tool extension that follows its switch (Settings > Extensions; at once, for every session's next request):
+   * installed while switch `id` is on, uninstalled when it goes off (Stage 5.5c, review S5: eleven copies of these lines).
+   * Undefined (the feature is not configured): nothing. What a request offers, and in which order, is defaultExtensions'.
+   */
+  const switched = (id: string, x: Extension | undefined): void => {
+    if (!x) return;
+    const sync = () => { if (ext.isEnabled(id)) registry.install(x); else registry.uninstall(x); };
+    sync();
+    ext.onChange?.((v) => { if (v.id === id) sync(); });
   };
-  syncMemoryTool();
-  ext.onChange?.((v) => { if (v.id === MEMORY_EXTENSION) syncMemoryTool(); });
+  /** Memory's tool follows its switch. */
+  switched(MEMORY_EXTENSION, memoryExt);
   /** The subagent tool follows its switch the same way (Stage 3.2h); its tasks stay installed. */
   if (opts.subagents) registry.install(subagents.taskExtension);
-  const syncSubagentTool = () => { if (opts.subagents && ext.isEnabled(SUBAGENTS_EXTENSION)) registry.install(subagents.toolExtension); else registry.uninstall(subagents.toolExtension); };
-  syncSubagentTool();
-  ext.onChange?.((v) => { if (v.id === SUBAGENTS_EXTENSION) syncSubagentTool(); });
+  switched(SUBAGENTS_EXTENSION, opts.subagents ? subagents.toolExtension : undefined);
   // PiP's tools and its tasks (Stage 3.3h): always installed; only PiP's conversation selects the tools (its agent's
   // extensions: [pip.toolExtension]), so no other session gets them, whatever the "pip" switch says
   if (pip) { registry.install(pip.taskExtension); registry.install(pip.toolExtension); }
   /** PR watch's tool follows its switch the same way (Stage 3.3j); its task stays installed (a watch waits while off). */
   if (prWatch) registry.install(prWatch.taskExtension);
-  const syncPrWatchTool = () => { if (!prWatch) return; if (ext.isEnabled(PR_WATCH_EXTENSION)) registry.install(prWatch.toolExtension); else registry.uninstall(prWatch.toolExtension); };
-  syncPrWatchTool();
-  ext.onChange?.((v) => { if (v.id === PR_WATCH_EXTENSION) syncPrWatchTool(); });
+  switched(PR_WATCH_EXTENSION, prWatch?.toolExtension);
   /** PR comment's tool follows its switch the same way (Stage 3.5b; no tasks). */
-  const syncPrCommentTool = () => { if (!prComment) return; if (ext.isEnabled(PR_COMMENT_EXTENSION)) registry.install(prComment.toolExtension); else registry.uninstall(prComment.toolExtension); };
-  syncPrCommentTool();
-  ext.onChange?.((v) => { if (v.id === PR_COMMENT_EXTENSION) syncPrCommentTool(); });
+  switched(PR_COMMENT_EXTENSION, prComment?.toolExtension);
   /** The archify tool (Stage 3.8q, src/archify-tool.ts: finalize in the session's Archify folder) follows the archify switch the same way. */
   const archifyExt = opts.archifyJail ? defineExtension({ name: "piayn-archify", tools: [createArchifyTool({ jail: opts.archifyJail, ...(opts.archifyDelivered ? { onDelivered: opts.archifyDelivered } : {}), invoked: async (api: any) => (await api?.snapshot?.(SessionMeta, api.conversationId, context))?.archify === true }) as any] }) : undefined;
-  const syncArchifyTool = () => { if (!archifyExt) return; if (ext.isEnabled(ARCHIFY_ID)) registry.install(archifyExt); else registry.uninstall(archifyExt); };
-  syncArchifyTool();
-  ext.onChange?.((v) => { if (v.id === ARCHIFY_ID) syncArchifyTool(); });
+  switched(ARCHIFY_ID, archifyExt);
   /** The design tool (Stage 4.0e, src/design/tool.ts) follows the design switch the same way (it runs only where meta.design is set). */
   const designExt = opts.design ? defineExtension({ name: "piayn-design", tools: [createDesignTool({ ...opts.design, opened: async (api: any) => (await api?.snapshot?.(SessionMeta, api.conversationId, context))?.design === true }) as any] }) : undefined;
-  const syncDesignTool = () => { if (!designExt) return; if (ext.isEnabled(DESIGN_EXTENSION)) registry.install(designExt); else registry.uninstall(designExt); };
-  syncDesignTool();
-  ext.onChange?.((v) => { if (v.id === DESIGN_EXTENSION) syncDesignTool(); });
+  switched(DESIGN_EXTENSION, designExt);
   /** The ask tool (Stage 4.1d, src/ask.ts) follows the ask switch the same way (a card waiting meanwhile still takes its answer). */
   const askExt = askTool ? defineExtension({ name: "piayn-ask", tools: [askTool as any] }) : undefined;
-  const syncAskTool = () => { if (!askExt) return; if (ext.isEnabled(ASK_EXTENSION)) registry.install(askExt); else registry.uninstall(askExt); };
-  syncAskTool();
-  ext.onChange?.((v) => { if (v.id === ASK_EXTENSION) syncAskTool(); });
+  switched(ASK_EXTENSION, askExt);
   /** The language servers' tools (Stage 3.9p) follow the lsp switch the same way. */
   const lspExt = lspTools ? defineExtension({ name: "piayn-lsp", tools: [lockedTool(lspTools.lsp as any, "shared"), lockedTool(lspTools.rename as any, "exclusive")] }) : undefined;
-  const syncLspTool = () => { if (!lspExt) return; if (ext.isEnabled(LSP_EXTENSION)) registry.install(lspExt); else registry.uninstall(lspExt); };
-  syncLspTool();
-  ext.onChange?.((v) => { if (v.id === LSP_EXTENSION) syncLspTool(); });
+  switched(LSP_EXTENSION, lspExt);
   /** The background tool (Stage 3.9v, src/background.ts) follows the background switch the same way (its tasks run on in the server). */
   const backgroundExt = opts.background ? defineExtension({ name: "piayn-background", tools: [createBackgroundTool(opts.background) as any] }) : undefined;
-  const syncBackgroundTool = () => { if (!backgroundExt) return; if (ext.isEnabled(BACKGROUND_EXTENSION)) registry.install(backgroundExt); else registry.uninstall(backgroundExt); };
-  syncBackgroundTool();
-  ext.onChange?.((v) => { if (v.id === BACKGROUND_EXTENSION) syncBackgroundTool(); });
+  switched(BACKGROUND_EXTENSION, backgroundExt);
   /** The progress tool (Stage 5.2e, D275, src/progress.ts) follows the progress switch the same way (off by default). */
   const progressExt = defineExtension({ name: "piayn-progress", tools: [createProgressTool({ meta: SessionMeta, ...(opts.now ? { now: opts.now } : {}), changed: (cid) => { void progressQueue(cid, async () => { await progressWrite(Number(cid), () => true); }); } }) as any] });
-  const syncProgressTool = () => { if (ext.isEnabled(PROGRESS_EXTENSION)) registry.install(progressExt); else registry.uninstall(progressExt); };
-  syncProgressTool();
-  ext.onChange?.((v) => { if (v.id === PROGRESS_EXTENSION) syncProgressTool(); });
+  switched(PROGRESS_EXTENSION, progressExt);
   /** The team tool the same way (Stage 3.3g; no tasks: a message is sent by the call itself). */
   /** (Stage 5.0h, D266) the team reporter: installed with the teams feature, whatever the switch, so answers keep coming. */
   if (opts.teams) registry.install(teams.taskExtension);
-  const syncTeamTool = () => { if (opts.teams && ext.isEnabled(TEAMS_EXTENSION)) registry.install(teams.toolExtension); else registry.uninstall(teams.toolExtension); };
-  syncTeamTool();
-  ext.onChange?.((v) => { if (v.id === TEAMS_EXTENSION) syncTeamTool(); });
+  switched(TEAMS_EXTENSION, opts.teams ? teams.toolExtension : undefined);
   for (const e of opts.extraExtensions ?? []) registry.install(e);
   registry.install(codemode.extension as any);
   // one per line — parallel tracks insert their own line (docs/coding-rules.md §4, agent.ts format)
