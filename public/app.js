@@ -421,6 +421,39 @@ function cycleTab(e, stops) {
   stops[(i + (e.shiftKey ? -1 : 1) + stops.length) % stops.length].focus();
 }
 
+// ---- the focus across a redraw (Stage 5.5q, review F2): replaceChildren takes a focused control out of the page and
+// the focus falls to the body (a keyboard user's place gone, Stage 5.0x); a part drawn again by its data keys finds the
+// same control in its new copy
+/**
+ * The focused control in `box`, by its data-<attr> (a dataset name, e.g. "uiKey" for data-ui-key; several: all of them
+ * name it), taken before `box` is drawn again; with `caret`, its selection too. Returns restore({scroll, enabled}): the
+ * control with the same key in `box` now takes the focus (`scroll` false: without scrolling to it; `enabled`: not a
+ * disabled one, which answers "disabled"), its selection put back; true if it did, false if there is none. restore.key:
+ * the key taken ("" when the focus was elsewhere).
+ */
+function keepFocus(box, attr, caret = false) {
+  const a = document.activeElement, names = Array.isArray(attr) ? attr : [attr];
+  const vals = names.map((k) => (a && box.contains(a) && a.dataset ? a.dataset[k] : undefined));
+  let from = null, to = null;
+  if (caret && vals.every(Boolean)) { try { from = a.selectionStart; to = a.selectionEnd; } catch {} }
+  const restore = (o = {}) => {
+    if (!restore.key) return false;
+    const n = box.querySelector(names.map((k, i) => `[data-${k.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}="${CSS.escape(vals[i])}"]`).join(""));
+    if (!n) return false;
+    if (o.enabled && n.disabled) return "disabled";
+    n.focus(o.scroll === false ? { preventScroll: true } : undefined);
+    if (typeof from === "number") { try { n.setSelectionRange(from, to); } catch {} }
+    return true;
+  };
+  restore.key = vals.every(Boolean) ? vals.join("\u0000") : "";
+  return restore;
+}
+/** The focus on tool card `n`'s line (its summary) when it was lost: on the page's body, or on a node a redraw removed (PR comment, memory: their buttons drawn again or gone). */
+function lineFocus(n) {
+  const sm = n.isConnected && n.querySelector(":scope > summary");
+  if (sm && (!document.activeElement || document.activeElement === document.body || !document.activeElement.isConnected)) sm.focus();
+}
+
 // ---- theme: dark by default (index.html); settings > general picks light, dark or system (no data-theme attribute:
 // app.css follows prefers-color-scheme). theme.js re-applies the saved choice before paint.
 const darkOS = matchMedia("(prefers-color-scheme: dark)");

@@ -81,22 +81,8 @@ function sshField(labelText, control, hint, error) {
 const sshInputOf = (box) => [...box.childNodes].find((n) => n.nodeName === "INPUT") || null;
 
 // ---- render
-function sshFocusKey() {
-  const a = document.activeElement;
-  if (!a || !$("st-ssh").contains(a) || !a.dataset || !a.dataset.uiKey) return null;
-  let from = null, to = null;
-  try { from = a.selectionStart; to = a.selectionEnd; } catch {}
-  return { key: a.dataset.uiKey, from, to };
-}
-function sshRestoreFocus(k) {
-  if (!k) return;
-  const n = $("st-ssh").querySelector(`[data-ui-key="${CSS.escape(k.key)}"]`);
-  if (!n || n.disabled) return;
-  n.focus();
-  if (typeof k.from === "number") { try { n.setSelectionRange(k.from, k.to); } catch {} }
-}
 function renderSsh() {
-  const keep = sshFocusKey();
+  const keep = keepFocus($("st-ssh"), "uiKey", true); // (the focused control and its caret, put back after)
   $("ssh-title").textContent = t("ssh.title");
   $("ssh-lede").textContent = t("ssh.lede");
   $("ssh-add-label").textContent = t("ssh.add");
@@ -113,7 +99,7 @@ function renderSsh() {
   sshRenderAdd();
   sshRenderList();
   setSshMsg(sshMsg && sshMsg.fn, sshMsg && sshMsg.kind);
-  sshRestoreFocus(keep);
+  keep({ enabled: true });
   if (sshWant && sshData) {
     const card = $("ssh-list").querySelector(`[data-ssh-id="${CSS.escape(sshWant)}"]`);
     sshWant = null;

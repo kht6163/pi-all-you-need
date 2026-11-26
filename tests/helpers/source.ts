@@ -151,14 +151,14 @@ export function extSwitchSource(src: string = appSource()): string {
   return [line(/^let extSwitchesLoad = [^\n]*$/m), `${fnBody(src, "extSwitches")}\n}`, line(/^const extEventBodies = [^\n]*$/m), `${fnBody(src, "extEventBody")}\n}`, ""].join("\n");
 }
 
-/** (Stage 5.5o) app.js's modal sheet helpers, in the order they are defined. */
-export const SHEET_HELPERS = ["sheetFrame", "sheetOpener", "sheetShow", "sheetHide", "focusBack", "trapTab", "cycleTab"];
+/** (Stage 5.5o) app.js's shared UI helpers a fragment calls (the modal sheets'; 5.5q keepFocus, lineFocus), in the order they are defined. */
+export const UI_HELPERS = ["sheetFrame", "sheetOpener", "sheetShow", "sheetHide", "focusBack", "trapTab", "cycleTab", "keepFocus", "lineFocus"];
 /**
- * (Stage 5.5o) app.js's modal sheet helpers (SHEET_HELPERS) as source, for a harness that runs a fragment's sheet: put
- * it before that code, with what they use in scope (el, App, setDrawer, backStack, $, syncInert, document).
+ * (Stage 5.5o) app.js's shared UI helpers (UI_HELPERS) as source, for a harness that runs a fragment's code calling
+ * them: put it before that code, with what they use in scope (el, App, setDrawer, backStack, $, syncInert, document, CSS).
  */
-export function sheetSource(src: string = appSource()): string {
-  return SHEET_HELPERS.map((n) => `${fnBody(src, n)}\n}\n`).join("");
+export function uiHelperSource(src: string = appSource()): string {
+  return UI_HELPERS.map((n) => `${fnBody(src, n)}\n}\n`).join("");
 }
 
 /** The text from the first `start` up to the next `end` (not included). Throws when `start` or that `end` is missing. */

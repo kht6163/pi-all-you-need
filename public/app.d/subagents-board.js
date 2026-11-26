@@ -129,8 +129,7 @@ function renderBoard() {
   if (sb.sig === sig) return;
   sb.sig = sig;
   // the focus is kept by its key across the render (the search field is never rebuilt)
-  const fa = document.activeElement;
-  const key = fa && $("sb-board").contains(fa) && fa.dataset ? fa.dataset.sbKey : undefined;
+  const keep = keepFocus($("sb-board"), "sbKey");
   const counts = boardCounts(rows);
   $("sb-sub").textContent = view ? t("sb.sub", { count: counts.total, sessions: rows.length }) : "";
   renderBoardSummary(counts);
@@ -138,7 +137,7 @@ function renderBoard() {
   renderBoardNeeds(rows);
   renderBoardDetail(rows);
   if ($("sb-msg").textContent !== sb.msg) $("sb-msg").textContent = sb.msg;
-  if (key) { const again = $("sb-board").querySelector(`[data-sb-key="${CSS.escape(key)}"]`); if (again) again.focus({ preventScroll: true }); }
+  keep({ scroll: false });
 }
 function renderBoardSummary(counts) {
   const box = $("sb-summary");

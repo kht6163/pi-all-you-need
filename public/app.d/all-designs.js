@@ -111,8 +111,7 @@ function adRender() {
   if (!ad) return;
   const body = $("ad-body"), v = ad.view, now = Date.now();
   // the focus is kept by its key across the render (the search field is never rebuilt)
-  const fa = document.activeElement;
-  const key = fa && body.contains(fa) && fa.dataset ? fa.dataset.adKey : undefined;
+  const keep = keepFocus(body, "adKey");
   const out = [];
   if (!v) {
     $("ad-sub").textContent = "";
@@ -130,7 +129,7 @@ function adRender() {
     if (more) out.push(el("p", "ad-more ad-more-sessions", more));
   }
   body.replaceChildren(...out);
-  if (key) { const again = body.querySelector(`[data-ad-key="${CSS.escape(key)}"]`); if (again) again.focus({ preventScroll: true }); }
+  keep({ scroll: false });
 }
 
 /** Reads the list (the newest read wins; one for a list closed meanwhile is dropped). */

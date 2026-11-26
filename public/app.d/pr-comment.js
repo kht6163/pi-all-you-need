@@ -157,7 +157,7 @@ async function prcAct(n, item, p, act) {
   prcCalls.msg = null;
   prcRender();
   // (the redraw took the focused button away: the card's line holds it while the post runs)
-  prcKeepFocus(n);
+  lineFocus(n);
   try {
     const r = await api(`/api/sessions/${encodeURIComponent(sid)}/pr-comment`, { method: "POST", body: JSON.stringify(act === "post" ? { action: "post", id: p.id, expect: p.hash } : { action: "reject", id: p.id }) });
     prcCalls.busy = 0;
@@ -169,12 +169,7 @@ async function prcAct(n, item, p, act) {
     if (current === sid) void prcLoad(sid); else prcRender();
   }
   // the buttons may be gone: the focus goes to the card's line
-  prcKeepFocus(n);
-}
-/** The focus on card `n`'s line when it was lost (on the page's body, or on an element a redraw removed). */
-function prcKeepFocus(n) {
-  const sm = n.isConnected && n.querySelector(":scope > summary");
-  if (sm && (!document.activeElement || document.activeElement === document.body || !document.activeElement.isConnected)) sm.focus();
+  lineFocus(n);
 }
 /** The state's prComments ({pending, rev}): a change elsewhere (another tab, the agent) loads the proposals again. */
 function syncPrcState(state) {

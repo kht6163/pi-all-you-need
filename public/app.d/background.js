@@ -325,7 +325,7 @@ function renderBg(all) {
   if (bgp.view === "session" && bgp.selected && !sel && bgp.tasks.length) { bgp.selected = null; bgp.buf = null; }
   panel.dataset.detail = sel ? "1" : "";
   const list = $("bg-list");
-  const fa = document.activeElement, key = fa && list.contains(fa) ? fa.dataset.bgKey : undefined;
+  const keep = keepFocus(list, "bgKey");
   const rows = bgp.view === "all" ? bgp.all : [...(bgp.tasks || [])];
   const kids = [];
   if (bgp.view === "session" && bgInfo.enabled === false) kids.push(el("p", "bg-empty", t("bg.off")));
@@ -357,7 +357,7 @@ function renderBg(all) {
     kids.push(row);
   }
   list.replaceChildren(...kids);
-  if (key) { const again = list.querySelector(`[data-bg-key="${CSS.escape(key)}"]`); if (again) again.focus({ preventScroll: true }); }
+  keep({ scroll: false });
   const out = $("bg-out");
   out.hidden = !sel;
   if (sel) {

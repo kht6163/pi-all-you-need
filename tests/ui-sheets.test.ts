@@ -2,11 +2,12 @@
 // focusBack / trapTab / cycleTab, run on stand-ins, and every sheet over the app built and opened and closed through
 // them (all designs, the subagents board, Running now, the subagents list, the SSH login question, push, usage, PR
 // watch, the branch picker, background, scheduled messages), with no copy of the focus-back guard or of a Tab loop left
-// in the page's code. That the sheets' DOM is what it was before: their own tests and the e2e modules.
+// in the page's code. That the sheets' DOM is what it was before: their own tests and the e2e modules. (Stage 5.5q,
+// review F2) keepFocus: the focused control's data key taken before a redraw, the same key's new control focused after.
 // Run: bun test tests/ui-sheets.test.ts
 import { describe, expect, test } from "bun:test";
 import { FakeEl, fakeDoc } from "./helpers/fakedom.ts";
-import { SHEET_HELPERS, appSource, fnBody, publicSource, sheetSource, uiSources } from "./helpers/source.ts";
+import { UI_HELPERS, appSource, fnBody, publicSource, uiHelperSource, uiSources } from "./helpers/source.ts";
 
 type Log = unknown[][];
 /** The helpers over stand-ins that log what they are asked, in order. */
@@ -24,8 +25,9 @@ function helpers(o: { active?: any; drawer?: boolean } = {}) {
     $: (id: string) => (id === "app" ? app : null),
     syncInert: () => log.push(["syncInert"]),
     document,
+    CSS: { escape: (x: string) => x.replace(/["\\]/g, "\\$&") },
   };
-  const f = new Function(...Object.keys(env), `${sheetSource()}\nreturn { ${SHEET_HELPERS.join(", ")} };`)(...Object.values(env));
+  const f = new Function(...Object.keys(env), `${uiHelperSource()}\nreturn { ${UI_HELPERS.join(", ")} };`)(...Object.values(env));
   return { ...f, log, body };
 }
 /** A focus target: `ok` parts as given (in the page, not under [inert], shown); its focus() logs. */
@@ -110,6 +112,64 @@ describe("app.js modal sheet helpers (Stage 5.5o)", () => {
     expect(tab(b, true)).toEqual([["preventDefault"], ["focus", "a"]]);
     expect(tab(null, false)).toEqual([["preventDefault"], ["focus", "a"]]);
     expect(tab(a, false, [])).toEqual([]);
+  });
+});
+
+describe("keepFocus (Stage 5.5q)", () => {
+  /** A box whose querySelector answers `found` for the selector it is asked (logged), and holds `inside`. */
+  const boxOf = (log: Log, inside: unknown[], found: Record<string, any>) => ({ contains: (n: unknown) => inside.includes(n), querySelector: (sel: string) => { log.push(["query", sel]); return found[sel] ?? null; } });
+  const control = (log: Log, name: string, data: Record<string, string>, more: Record<string, unknown> = {}) => ({ name, dataset: data, focus: (o?: unknown) => log.push(["focus", name, o ?? null]), setSelectionRange: (a: number, b: number) => log.push(["caret", name, a, b]), ...more });
+  test("the control of the same data key in the box's new copy takes the focus; none when the focus was elsewhere or it is gone", () => {
+    const log: Log = [];
+    const old = control(log, "old", { uiKey: 'a"b' }), now = control(log, "new", { uiKey: 'a"b' });
+    const h = helpers({ active: old });
+    const box = boxOf(log, [old], { '[data-ui-key="a\\"b"]': now });
+    const keep = h.keepFocus(box, "uiKey");
+    expect(keep.key).toBe('a"b');
+    expect(keep()).toBe(true);
+    expect(keep({ scroll: false })).toBe(true);
+    expect(log).toEqual([["query", '[data-ui-key="a\\"b"]'], ["focus", "new", null], ["query", '[data-ui-key="a\\"b"]'], ["focus", "new", { preventScroll: true }]]);
+    // the focus outside the box, or on a control without the key: nothing is asked
+    for (const active of [control(log, "out", { uiKey: "a" }), null]) {
+      const k = helpers({ active }).keepFocus(boxOf(log, [], {}), "uiKey");
+      expect([k.key, k()]).toEqual(["", false]);
+    }
+    const bare = control(log, "bare", {});
+    expect(helpers({ active: bare }).keepFocus(boxOf(log, [bare], {}), "uiKey")()).toBe(false);
+    log.length = 0;
+    expect(helpers({ active: old }).keepFocus(boxOf(log, [old], {}), "uiKey")()).toBe(false); // (gone from the new copy)
+    expect(log).toEqual([["query", '[data-ui-key="a\\"b"]']]);
+  });
+  test("several keys name it together; enabled: a disabled control answers \"disabled\" unfocused; caret: its selection comes back", () => {
+    const log: Log = [];
+    const old = control(log, "old", { hkey: "k1", hact: "send" }), now = control(log, "new", { hkey: "k1", hact: "send" });
+    const sel = '[data-hkey="k1"][data-hact="send"]';
+    expect(helpers({ active: old }).keepFocus(boxOf(log, [old], { [sel]: now }), ["hkey", "hact"])()).toBe(true);
+    const half = control(log, "half", { hkey: "k1" });
+    expect(helpers({ active: half }).keepFocus(boxOf(log, [half], { [sel]: now }), ["hkey", "hact"]).key).toBe("");
+    const field = control(log, "field", { uiKey: "q" }, { selectionStart: 2, selectionEnd: 5 }), off = control(log, "off", { uiKey: "q" }, { disabled: true });
+    expect(helpers({ active: field }).keepFocus(boxOf(log, [field], { '[data-ui-key="q"]': off }), "uiKey", true)({ enabled: true })).toBe("disabled");
+    const on = control(log, "on", { uiKey: "q" });
+    log.length = 0;
+    expect(helpers({ active: field }).keepFocus(boxOf(log, [field], { '[data-ui-key="q"]': on }), "uiKey", true)({ enabled: true })).toBe(true);
+    expect(log).toEqual([["query", '[data-ui-key="q"]'], ["focus", "on", null], ["caret", "on", 2, 5]]);
+  });
+  test("lineFocus: a tool card's line takes the focus only when it was lost (on the body, nowhere, or on a node a redraw removed)", () => {
+    for (const [active, want] of [["body", true], [null, true], [{ isConnected: false }, true], [{ isConnected: true }, false]] as const) {
+      const h = helpers({ active });
+      const sm = { focus: () => h.log.push(["focus", "summary"]) };
+      h.lineFocus({ isConnected: true, querySelector: (sel: string) => (sel === ":scope > summary" ? sm : null) });
+      expect([active, h.log.length === 1]).toEqual([active, want]);
+    }
+    const h = helpers({ active: "body" });
+    h.lineFocus({ isConnected: false, querySelector: () => ({ focus: () => h.log.push(["focus"]) }) }); // (a card gone)
+    expect(h.log).toEqual([]);
+    expect(["pr-comment", "memory"].map((f) => publicSource(`app.d/${f}.js`).includes("lineFocus(n);"))).toEqual([true, true]);
+  });
+  test("the parts drawn again by their data keys keep the focus through it", () => {
+    for (const [frag, line] of [["all-designs", 'keepFocus(body, "adKey")'], ["running", 'keepFocus($("rn-board"), "rnKey")'], ["subagents-board", 'keepFocus($("sb-board"), "sbKey")'], ["background", 'keepFocus(list, "bgKey")'], ["spend", 'keepFocus(body, "sspKey")'], ["schedules", 'keepFocus(node, "uiKey")'], ["endpoints", 'keepFocus(card, "uiKey")'], ["agent-defs", 'keepFocus(col, "uiKey")'], ["held", 'keepFocus(list, ["hkey", "hact"])'], ["mcp", 'keepFocus($("st-mcp"), "uiKey", true)'], ["ssh", 'keepFocus($("st-ssh"), "uiKey", true)']]) {
+      expect([frag, publicSource(`app.d/${frag}.js`).includes(line)]).toEqual([frag, true]);
+    }
   });
 });
 

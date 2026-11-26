@@ -58,10 +58,10 @@ function heldPaint() {
   all.title = t("held.sendAllTitle");
   all.setAttribute("aria-disabled", String(heldBusy));
   const list = $("held-list");
-  const a = document.activeElement, keep = a && list.contains(a) && a.dataset ? `${a.dataset.hkey}:${a.dataset.hact}` : "";
+  const keep = keepFocus(list, ["hkey", "hact"]);
   list.hidden = !heldOpen;
   list.replaceChildren(...(heldOpen ? heldNow.map(heldRow) : []));
-  if (keep) { const [k, act] = keep.split(":"); const b = list.querySelector(`[data-hkey="${k}"][data-hact="${act}"]`); if (b) b.focus(); }
+  keep();
 }
 function heldRow(h) {
   const li = el("li", "held-item");

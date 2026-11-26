@@ -102,8 +102,7 @@ function renderRunning() {
   if (rn.sig === sig) return;
   rn.sig = sig;
   // the focus is kept by its key across the render
-  const fa = document.activeElement;
-  const key = fa && $("rn-board").contains(fa) && fa.dataset ? fa.dataset.rnKey : undefined;
+  const keep = keepFocus($("rn-board"), "rnKey");
   const rows = view ? runningRows(view) : [];
   const c = runningCounts(rows, view);
   const sub = !view ? "" : [t("rn.sub", { work: c.work, scheduled: c.scheduled }), ...(view.more.sessions ? [t("rn.moreSessions", { count: view.more.sessions })] : []), ...(rn.fresh ? [] : [t("rn.refreshing")])].join(" · ");
@@ -112,7 +111,7 @@ function renderRunning() {
   renderRunningTimeline(rows, now);
   renderRunningMatrix(rows, now);
   if ($("rn-msg").textContent !== rn.msg) $("rn-msg").textContent = rn.msg;
-  if (key) { const again = $("rn-board").querySelector(`[data-rn-key="${CSS.escape(key)}"]`); if (again) again.focus({ preventScroll: true }); }
+  keep({ scroll: false });
 }
 /** "Coming up": what goes out next, the axis (now, the 3-hour ticks on this browser's clock), a lane per session. */
 function renderRunningTimeline(rows, now) {

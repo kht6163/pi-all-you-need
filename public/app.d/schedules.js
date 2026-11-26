@@ -320,7 +320,7 @@ function schField(key, type, label, value, onInput, extra) {
 function schEditorFill() {
   if (!sch || !sch.edit) return;
   const e = sch.edit, d = e.draft, node = e.node;
-  const focusKey = document.activeElement && node.contains(document.activeElement) ? document.activeElement.dataset.uiKey : null;
+  const keep = keepFocus(node, "uiKey");
   const kids = [];
   const ta = el("textarea", "input sch-ed-text");
   ta.rows = 6;
@@ -418,7 +418,7 @@ function schEditorFill() {
   kids.push(acts, msg);
   node.replaceChildren(...kids);
   schEditorSync();
-  if (focusKey) { const f = node.querySelector(`[data-ui-key="${CSS.escape(focusKey)}"]`); if (f) f.focus(); }
+  keep();
 }
 /** Set an element's text only when it changes (a live region reads a new text once). */
 const schText = (n, txt) => { if (n && n.textContent !== txt) n.textContent = txt; };

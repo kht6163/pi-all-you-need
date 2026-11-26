@@ -396,8 +396,7 @@ async function memCallAct(n, item, note, act) {
     memCallsRender();
   }
   // the buttons are gone: the focus goes to the card's line
-  const sm = n.isConnected && n.querySelector(":scope > summary");
-  if (sm && (!document.activeElement || document.activeElement === document.body || !document.activeElement.isConnected)) sm.focus();
+  lineFocus(n);
 }
 // another session (maybe another project): the cache starts again with the cards that come
 App.on("sessionOpen", () => { memCalls.pid = ""; memCalls.notes = null; memCalls.loading = false; memCalls.failed = false; memCalls.seq++; memCalls.busy = 0; memCalls.msg = null; }, 193);

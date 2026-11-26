@@ -188,28 +188,12 @@ function mcpBtn(key, text, cls, run, opts = {}) {
 const mcpPill = (text, kind) => { const p = el("span", "pill smc-pill", text); if (kind) p.dataset.kind = kind; return p; };
 
 // ---- render
-/** The focused control (by its data-ui-key) and caret, so a render puts them back. */
-function mcpFocusKey() {
-  const a = document.activeElement;
-  if (!a || !$("st-mcp").contains(a) || !a.dataset || !a.dataset.uiKey) return null;
-  let from = null, to = null;
-  try { from = a.selectionStart; to = a.selectionEnd; } catch {}
-  return { key: a.dataset.uiKey, from, to };
-}
-function mcpRestoreFocus(k) {
-  if (!k) return;
-  const n = $("st-mcp").querySelector(`[data-ui-key="${CSS.escape(k.key)}"]`);
-  if (!n) { mcpFocusWait = null; return; }
-  if (n.disabled) { mcpFocusWait = k; return; }
-  mcpFocusWait = null;
-  n.focus();
-  if (typeof k.from === "number") { try { n.setSelectionRange(k.from, k.to); } catch {} }
-}
 function renderMcp() {
   // an open listbox survives a render (an event, a catch-up, a language switch): taken out now, put back on its new
   // trigger after, with the option that had the focus focused again
   const taken = mcpListboxTake($("st-mcp"));
-  const keep = mcpFocusKey() || mcpFocusWait;
+  // the focused control (by its data-ui-key) and caret, put back after; a disabled one waits for a later render
+  const now = keepFocus($("st-mcp"), "uiKey", true), keep = now.key ? now : mcpFocusWait;
   const pid = mcpScopeNow(), proj = pid ? projects.find((p) => p.id === pid) : null;
   const title = $("smc-title");
   title.replaceChildren(el("span", "", t("mcp.title")));
@@ -240,7 +224,7 @@ function renderMcp() {
   mcpRenderAdd();
   mcpRenderList(pid);
   setMcpMsg(mcpMsg && mcpMsg.fn, mcpMsg && mcpMsg.kind);
-  mcpRestoreFocus(keep);
+  mcpFocusWait = keep && keep({ enabled: true }) === "disabled" ? keep : null;
   mcpListboxKeep(taken, $("st-mcp"));
 }
 /** After a render: the listbox mcpListboxTake took out, on its rebuilt trigger under `root` (same key; its rows made

@@ -88,9 +88,9 @@ function agChipNodes(d) {
 function renderAgents() {
   const col = $("sag-col");
   if (!col) return;
-  const a = document.activeElement, key = a && col.contains(a) && a.dataset ? a.dataset.uiKey : "";
+  const keep = keepFocus(col, "uiKey");
   if (agEdit) agRenderEditor(col); else agRenderList(col);
-  if (key) { const n = col.querySelector(`[data-ui-key="${CSS.escape(key)}"]`); if (n && !n.disabled) n.focus(); }
+  keep({ enabled: true });
 }
 App.on("relocalize", renderAgents, 249);
 

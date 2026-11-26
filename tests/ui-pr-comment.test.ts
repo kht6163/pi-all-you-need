@@ -103,11 +103,13 @@ describe("app.d/pr-comment.js and css.d", () => {
   test("the card: server strings as text only, no native form controls, no autofocus, no inline style; a card matches by id and nonce", () => {
     for (const src of [frag, lib]) {
       for (const bad of ["innerHTML", "outerHTML", "insertAdjacentHTML", "fillMarkdown", "autofocus", ".focus()", ".style.", 'setAttribute("style"', "<select", "\"select\"", "checkbox", "\"input\""]) {
-        // (the card's own line gets the focus back after a decision only: sm.focus(), never a button)
-        if (bad === ".focus()") { expect(src.split(".focus()").length - 1).toBe(src === frag ? 1 : 0); continue; }
+        // (the card's own line gets the focus back after a decision only: app.js lineFocus, its summary, never a button)
+        if (bad === ".focus()") { expect(src.split(".focus()").length - 1).toBe(0); continue; }
         expect([bad, src.includes(bad)]).toEqual([bad, false]);
       }
     }
+    expect(frag.split("lineFocus(n);").length - 1).toBe(2);
+    expect(fnBody(app, "lineFocus").match(/\.focus\(\)/g)).toEqual([".focus()"]); // (sm's)
     const card = fnBody(app, "prcCallCard");
     expect(card).toContain('if (item.name !== "pr_comment" || !item.prComment || !current) return;');
     expect(card).toContain("window.PiaynLib.prCommentFind(list, item.prComment)");
@@ -123,8 +125,8 @@ describe("app.d/pr-comment.js and css.d", () => {
     expect(card).toContain('!(p && (st === "failed" || st === "unknown" || (m0.code && p.error === m0.code)))');
     expect(card).toContain("prCommentReason(p.error, p.errorParams)");
     const act = fnBody(app, "prcAct");
-    expect(act.indexOf("prcKeepFocus(n);")).toBeGreaterThan(act.indexOf("prcRender();"));
-    expect(act.indexOf("prcKeepFocus(n);")).toBeLessThan(act.indexOf("await api("));
+    expect(act.indexOf("lineFocus(n);")).toBeGreaterThan(act.indexOf("prcRender();"));
+    expect(act.indexOf("lineFocus(n);")).toBeLessThan(act.indexOf("await api("));
     expect(fnBody(app, "prcLink")).toContain('a.rel = "noopener noreferrer";');
     // a failed load is not started again by the render it ends with
     expect(fnBody(app, "prcList")).toContain("if (!prcCalls.list && !prcCalls.loading && !prcCalls.failed) void prcLoad(sid);");

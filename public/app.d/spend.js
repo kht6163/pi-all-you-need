@@ -151,7 +151,7 @@ function setSpendMsg(fn, kind) {
 }
 function renderSpendTab() {
   const body = $("ssp-body"), v = ssp.view;
-  const had = body.contains(document.activeElement) ? document.activeElement.dataset.sspKey || "" : "";
+  const keep = keepFocus(body, "sspKey");
   const kids = [];
   if (!v) kids.push(el("p", "field-hint", t(ssp.failed ? "spend.loadFailed" : "spend.loading")));
   else {
@@ -190,7 +190,7 @@ function renderSpendTab() {
   }
   body.replaceChildren(...kids);
   setSpendMsg(ssp.msg && ssp.msg.fn, ssp.msg && ssp.msg.kind);
-  if (had) { const n = body.querySelector(`[data-ssp-key="${CSS.escape(had)}"]`); if (n) n.focus(); }
+  keep();
 }
 /** The price list: its switch, its age or last failure, Refresh, how many models it priced, the ones without a price. */
 function spendPricesCard() {
@@ -517,7 +517,7 @@ function renderSpendDialog() {
   const d = spDlg;
   if (!d) return;
   const body = $("spd-body"), v = d.view;
-  const had = body.contains(document.activeElement) ? document.activeElement.dataset.sspKey || "" : "";
+  const keep = keepFocus(body, "sspKey");
   const kids = [el("p", "spd-session", spendSessionName(d.sid))];
   if (!v) kids.push(el("p", "field-hint", t(d.failed ? "spend.loadFailed" : "spend.loading")));
   else {
@@ -554,7 +554,7 @@ function renderSpendDialog() {
   row.append(b);
   kids.push(row);
   body.replaceChildren(...kids);
-  if (had) body.querySelector(`[data-ssp-key="${CSS.escape(had)}"]`)?.focus();
+  keep();
 }
 async function spdLoad() {
   const d = spDlg;

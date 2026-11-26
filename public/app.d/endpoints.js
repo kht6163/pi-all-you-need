@@ -49,7 +49,7 @@ const epErr = (err) => window.PiaynLib.requestErrorText(err.code, err.message, e
 function epRender() {
   const card = epCard();
   if (!card) return;
-  const focus = document.activeElement && card.contains(document.activeElement) ? document.activeElement.dataset.uiKey : null;
+  const keep = keepFocus(card, "uiKey");
   card.querySelector(".ep-title").textContent = t("ep.title");
   card.querySelector(".ep-sum-status").textContent = epRows ? (epRows.length ? t("ep.count", { count: epRows.length }) : t("ep.none")) : "";
   card.querySelector(".ep-lede").textContent = t("ep.lede");
@@ -67,7 +67,7 @@ function epRender() {
     ed.replaceChildren(add);
   }
   epPaintMsg();
-  if (focus) { const n = card.querySelector(`[data-ui-key="${CSS.escape(focus)}"]`); if (n) n.focus(); }
+  keep();
 }
 function epRow(r) {
   const row = el("div", "prov-row ep-row");
