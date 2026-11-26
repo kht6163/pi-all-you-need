@@ -236,8 +236,8 @@ function saSyncCards() {
 function saTick() {
   const times = $("col").querySelectorAll(".sa-progress-elapsed");
   for (const s of times) { const txt = saElapsed(Date.now() - Number(s.dataset.since)); if (s.textContent !== txt) s.textContent = txt; }
-  if (times.length && !saTicker) saTicker = setInterval(saTick, 1000);
-  else if (!times.length && saTicker) { clearInterval(saTicker); saTicker = 0; }
+  if (times.length && !saTicker) saTicker = App.tick(saTick);
+  else if (!times.length && saTicker) { saTicker(); saTicker = 0; }
 }
 
 /** The parent's reports (one message): who reported what, the text folded under it. */

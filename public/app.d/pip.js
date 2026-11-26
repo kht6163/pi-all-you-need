@@ -657,8 +657,8 @@ async function openPip({ focus = true } = {}) {
   pipSetErr(null);
   pipSyncButton();
   pipRender();
-  clearInterval(pipModelTick);
-  pipModelTick = setInterval(pipModelFollow, 1000);
+  if (pipModelTick) pipModelTick();
+  pipModelTick = App.tick(pipModelFollow);
   if (focus) (sheet && coarse.matches ? d.close : d.text).focus(); // (a phone's keyboard would cover the panel)
   await pipConnect();
 }
@@ -693,7 +693,7 @@ function closePip(refocus) {
   pipGeoCancel();
   pipModelClose(false);
   pipModelSig = ""; // (opened again: PiP's model is read again)
-  clearInterval(pipModelTick);
+  if (pipModelTick) pipModelTick();
   pipModelTick = 0;
   pipSeq++; // (an open request in flight opens nothing now)
   if (pipSource) { const s = pipSource; pipSource = null; s.close(); }

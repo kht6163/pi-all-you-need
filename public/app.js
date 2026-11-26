@@ -177,6 +177,28 @@ Object.assign(App, window.PiaynLib.auxStreamRegistry({
 document.addEventListener("visibilitychange", () => App.auxVisibility());
 addEventListener("online", () => App.auxWake());
 App.overlay("aux-streams", { close: () => App.closeAux("login"), closeOn: { login: 67 } }); // the login form: every aux stream ends (owners reopen theirs)
+// The page's one-second clock (Stage 5.5s, D290; review F2, fe-perf §8): every part that says a time each second (the
+// working row, a subagent's and a workflow's card times, a limit's and the scheduled messages' countdowns, a !cmd's clock,
+// the background panel, the subagents board, the SSH question's seconds, PiP's model check) asks App.tick(fn) instead of
+// a setInterval of its own: fn runs at each whole second of this browser's clock while the tab shows, all of them in one
+// timer, and once at once when the tab shows again (a hidden tab is not ticked). It returns the stop, a function.
+const tickFns = new Set();
+let tickTimer = 0;
+function tickArm() {
+  clearTimeout(tickTimer);
+  tickTimer = tickFns.size && !document.hidden ? setTimeout(tickRun, 1000 - (Date.now() % 1000)) : 0;
+}
+function tickRun() {
+  tickTimer = 0;
+  for (const f of [...tickFns]) if (tickFns.has(f)) { try { f(); } catch (e) { queueMicrotask(() => { throw e; }); } } // (one that throws stops no other)
+  tickArm();
+}
+App.tick = (fn) => {
+  tickFns.add(fn);
+  if (!tickTimer) tickArm();
+  return () => { tickFns.delete(fn); if (!tickFns.size) tickArm(); };
+};
+document.addEventListener("visibilitychange", () => { if (!document.hidden && tickFns.size) tickRun(); else tickArm(); });
 let current = null, events = null, busy = false, compacting = false, sending = false;
 let mention = null; // the composer's @ popup while it shows: { sid, m: {start, end, query}, items, pick } (see "@ file mentions")
 let cmdPop = null; // the composer's / command popup while it shows: { q, items, pick } (see "slash commands"); { arg, items, pick, key } for "/thinking <level>" (Stage 3.6h)
@@ -185,7 +207,7 @@ let cmdPop = null; // the composer's / command popup while it shows: { q, items,
 const planKept = new Map();
 let planApproving = false;
 let stick = true; // the log follows new output (see syncJump: off while the reader has scrolled up)
-// the working row's clock (liveClock of the last state), when this tab first saw the row, its 1 s tick (fillWorking),
+// the working row's clock (liveClock of the last state), when this tab first saw the row, its 1 s tick's stop (App.tick: fillWorking),
 // whether the log shows progress above it (progressShown)
 let liveNow = null, liveSeen, liveTimer, dayTimer, liveActive = false, liveFor = null;
 // Busy input: what a message sent while the agent works does ("steer": placed after the current tool round, "followUp":
@@ -2699,8 +2721,8 @@ App.itemType("working", { make: (item) => { const n = el("div", "thinking live")
 /** Start or stop the 1 s tick with the working row (it refills only that row). */
 function syncLiveTimer() {
   const row = $("col").querySelector('[data-key="working"]');
-  if (row && !liveTimer) liveTimer = setInterval(() => { const r = $("col").querySelector('[data-key="working"]'); if (r) fillWorking(r); else syncLiveTimer(); }, 1000);
-  else if (!row && liveTimer) { clearInterval(liveTimer); liveTimer = undefined; }
+  if (row && !liveTimer) liveTimer = App.tick(() => { const r = $("col").querySelector('[data-key="working"]'); if (r) fillWorking(r); else syncLiveTimer(); });
+  else if (!row && liveTimer) { liveTimer(); liveTimer = undefined; }
 }
 App.on("state", syncLiveTimer, 60);
 App.on("sessionOpen", () => { liveSeen = undefined; syncLiveTimer(); }, 140); // (its working row starts its own clock)

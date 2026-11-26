@@ -73,7 +73,7 @@ function syncShellRun(state) {
   shellRun = r && typeof r.command === "string" ? { ...r, sid: current } : null;
   const b = shellBar();
   b.hidden = !shellRun;
-  clearInterval(shellClock);
+  if (shellClock) shellClock();
   shellClock = 0;
   if (!shellRun) return;
   b.querySelector(".shell-bar-label").textContent = t(shellRun.context ? "shell.running" : "shell.runningLocal");
@@ -87,7 +87,7 @@ function syncShellRun(state) {
   stop.setAttribute("aria-label", t("shell.stopTitle"));
   const tick = () => { b.querySelector(".shell-bar-time").textContent = window.PiaynLib.fmtElapsed(Date.now() - (Number(shellRun && shellRun.at) || Date.now())); };
   tick();
-  shellClock = setInterval(tick, 1000);
+  shellClock = App.tick(tick);
 }
 App.on("state", syncShellRun, 175);
 App.on("state", () => syncShellHint(), 176);

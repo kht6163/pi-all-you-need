@@ -478,7 +478,7 @@ function boardSoon() {
 
 function openBoard() {
   if (sb) return;
-  sb = { opener: sheetOpener(), view: null, offset: 0, error: "", filter: "all", query: "", selected: null, unfolded: new Set(), timer: 0, due: 0, loading: false, again: false, sig: "", msg: "", dismissing: null, last: null, unpicked: false, tick: setInterval(tickBoard, 1000) };
+  sb = { opener: sheetOpener(), view: null, offset: 0, error: "", filter: "all", query: "", selected: null, unfolded: new Set(), timer: 0, due: 0, loading: false, again: false, sig: "", msg: "", dismissing: null, last: null, unpicked: false, tick: App.tick(tickBoard) };
   sbInput().value = "";
   renderBoard();
   sheetShow($("sb-board"), "subagents-board", () => closeBoard(true));
@@ -490,7 +490,7 @@ function closeBoard(refocus) {
   if (!sb) return;
   const { opener } = sb;
   clearTimeout(sb.timer);
-  clearInterval(sb.tick);
+  sb.tick();
   sb = null;
   sheetHide($("sb-board"), "subagents-board", () => { for (const id of ["sb-summary", "sb-needs", "sb-main", "sb-detail", "sb-msg"]) $(id).replaceChildren(); });
   if (refocus) focusBack(opener);

@@ -19,8 +19,8 @@ function limState(state) {
   let moved = false;
   for (const r of knownSessions()) if (r.id === current && !!r.limited !== on) { if (on) r.limited = true; else delete r.limited; moved = true; }
   if (moved) syncRowStates();
-  if (limNow && !limTimer) limTimer = setInterval(limPaint, 1000);
-  else if (!limNow && limTimer) { clearInterval(limTimer); limTimer = 0; }
+  if (limNow && !limTimer) limTimer = App.tick(limPaint);
+  else if (!limNow && limTimer) { limTimer(); limTimer = 0; }
 }
 App.on("state", limState, 62);
 App.on("sessionClose", () => limState(null), 112);

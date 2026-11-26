@@ -143,7 +143,7 @@ describe("app.d/subagents-board.js", () => {
     const open = fnBody(app, "openBoard");
     for (const s of ["sb = { opener: sheetOpener(), ", 'sheetShow($("sb-board"), "subagents-board", () => closeBoard(true));', "loadBoard();"]) expect([s, open.includes(s)]).toEqual([s, true]);
     const close = fnBody(app, "closeBoard");
-    for (const s of ['sheetHide($("sb-board"), "subagents-board", ', "if (refocus) focusBack(opener);", "clearTimeout(sb.timer);", "clearInterval(sb.tick);"]) expect([s, close.includes(s)]).toEqual([s, true]);
+    for (const s of ['sheetHide($("sb-board"), "subagents-board", ', "if (refocus) focusBack(opener);", "clearTimeout(sb.timer);", "sb.tick();"]) expect([s, close.includes(s)]).toEqual([s, true]);
     // the subagents list links to it, from the pill's place
     expect(publicSource("app.d/subagents.js")).toContain("all.onclick = () => { closeSubagents(true); openBoard(); };");
   });

@@ -124,8 +124,8 @@ function wfTick() {
     const txt = s.dataset.wrap ? t(s.dataset.wrap, { time: v }) : v;
     if (s.textContent !== txt) s.textContent = txt;
   }
-  if (times.length && !wfTicker) wfTicker = setInterval(wfTick, 1000);
-  else if (!times.length && wfTicker) { clearInterval(wfTicker); wfTicker = 0; }
+  if (times.length && !wfTicker) wfTicker = App.tick(wfTick);
+  else if (!times.length && wfTicker) { wfTicker(); wfTicker = 0; }
 }
 /** A person's retry (some nodes, or every failed one) or cancel (the whole run). */
 async function wfAsk(run, verb, nodes) {
@@ -171,6 +171,6 @@ function wfListGroups(children) {
 }
 App.on("toolCard", wfToolCard, 63);
 App.on("state", wfState, 183);
-App.on("sessionOpen", () => { wfRunsNow = []; wfProg = {}; wfWhole.clear(); wfAsking.clear(); if (wfTicker) { clearInterval(wfTicker); wfTicker = 0; } }, 173);
-App.on("sessionClose", () => { wfRunsNow = []; wfProg = {}; wfWhole.clear(); wfAsking.clear(); if (wfTicker) { clearInterval(wfTicker); wfTicker = 0; } }, 183);
+App.on("sessionOpen", () => { wfRunsNow = []; wfProg = {}; wfWhole.clear(); wfAsking.clear(); if (wfTicker) { wfTicker(); wfTicker = 0; } }, 173);
+App.on("sessionClose", () => { wfRunsNow = []; wfProg = {}; wfWhole.clear(); wfAsking.clear(); if (wfTicker) { wfTicker(); wfTicker = 0; } }, 183);
 App.on("relocalize", () => { for (const n of $("col").querySelectorAll(".wf-card")) n.__wfSig = ""; wfSyncCards(); }, 253);

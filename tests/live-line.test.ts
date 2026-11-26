@@ -132,8 +132,8 @@ describe("the live line and the summary in the UI (source checks)", () => {
     expect(w).toContain('time.setAttribute("aria-hidden", "true")');
     expect(w).toContain("liveLine(liveNow, compacting, Date.now(), liveActive)");
     const tick = fnBody(app, "syncLiveTimer");
-    expect(tick).toContain("setInterval(");
-    expect(tick).toContain("clearInterval(liveTimer)");
+    expect(tick).toContain("liveTimer = App.tick(");
+    expect(tick).toContain("liveTimer(); liveTimer = undefined;");
     const r = fnBody(app, "render");
     // the clock is taken once per arriving state (a locale switch re-renders the same state and keeps it)
     expect(r).toContain("if (state !== liveFor) { liveFor = state; liveNow = liveClock(state.live, Date.now(), liveSeen); }");

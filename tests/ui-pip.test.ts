@@ -438,8 +438,8 @@ describe("the page", () => {
     expect(fnBody(frag, "pipModelFollow")).toContain("if (pipShown && pipNow.id && pipModelMeSig !== null && meSig !== pipModelMeSig) pipModelLoad();");
     expect(fnBody(frag, "pipModelLoad")).toContain("pipModelMeSig = meSig;");
     expect(fnBody(frag, "pipRender")).toContain("pipModelFollow();");
-    expect(fnBody(frag, "openPip")).toContain("pipModelTick = setInterval(pipModelFollow, 1000);");
-    expect(fnBody(frag, "closePip")).toContain("clearInterval(pipModelTick);");
+    expect(fnBody(frag, "openPip")).toContain("pipModelTick = App.tick(pipModelFollow);");
+    expect(fnBody(frag, "closePip")).toContain("if (pipModelTick) pipModelTick();");
     // Tab out of the menu or of the chip (the chip counts as inside) closes it
     expect(build).toContain('menu.addEventListener("focusout", tabOut);');
     expect(build).toContain('model.addEventListener("focusout", tabOut);');

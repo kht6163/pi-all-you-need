@@ -121,7 +121,7 @@ describe("scheduled messages in the page", () => {
     // (Stage 5.0n) the server's clock from the session list and the sessions events; one timer, only while something counts down and the tab shows
     expect(fnBody(app, "refreshSessions")).toContain("noteServerClock(listed && listed.now);");
     expect(fnBody(app, "onActivity")).toContain("noteServerClock(ev && ev.now);");
-    expect(fnBody(app, "schTick")).toContain("&& !document.hidden");
+    expect(fnBody(app, "schTick")).toContain("schTimer = App.tick(schTick);"); // (Stage 5.5s: App.tick does not tick a hidden tab)
     expect(fnBody(app, "syncSchedules")).toContain('"sched.chipPaused" : "sched.chip"');
     expect(html).toContain('<span id="sched-chip-count" class="sched-chip-count" hidden></span>');
     // a scheduled message's bubble has the mark

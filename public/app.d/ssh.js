@@ -544,7 +544,7 @@ function sshOpenAsk(q) {
   d.field.replaceChildren(box);
   d.err.hidden = true;
   d.send.disabled = d.cancel.disabled = false;
-  sshAsk = { q, opener: a && a !== document.body ? a : null, prevInert: !!$("app").inert, timer: setInterval(sshAskTick, 1000), sending: false, input };
+  sshAsk = { q, opener: a && a !== document.body ? a : null, prevInert: !!$("app").inert, timer: App.tick(sshAskTick), sending: false, input };
   sshAskLabel();
   sheetShow(d.box, "ssh-auth", () => closeSshAsk(false));
   if (input) input.focus();
@@ -570,7 +570,7 @@ function closeSshAsk(refocus, done) {
   const s = sshAsk;
   if (!s) return;
   sshAsk = null;
-  clearInterval(s.timer);
+  s.timer();
   if (s.input) s.input.value = "";
   const d = sshAskDom;
   sheetHide(d.box, "ssh-auth", () => d.field.replaceChildren(), s.prevInert);

@@ -252,7 +252,7 @@ bgLabel();
 
 function openBg(view, sid, task) {
   if (!bgp) {
-    bgp = { opener: sheetOpener(), view: "session", sid: current, tasks: bgSession ? bgSession.tasks : [], all: [], selected: null, want: null, buf: null, loading: false, queue: [], follow: true, msg: "", tick: setInterval(() => renderBg(), 1000) };
+    bgp = { opener: sheetOpener(), view: "session", sid: current, tasks: bgSession ? bgSession.tasks : [], all: [], selected: null, want: null, buf: null, loading: false, queue: [], follow: true, msg: "", tick: App.tick(() => renderBg()) };
     sheetShow($("bg-panel"), "background", () => closeBg(true));
   }
   bgp.view = view === "all" || !current ? "all" : "session";
@@ -265,7 +265,7 @@ function openBg(view, sid, task) {
 function closeBg(refocus) {
   if (!bgp) return;
   const { opener } = bgp;
-  clearInterval(bgp.tick);
+  bgp.tick();
   bgp = null;
   sheetHide($("bg-panel"), "background", () => { $("bg-list").replaceChildren(); $("bg-pre").replaceChildren(); });
   if (refocus) focusBack(opener);

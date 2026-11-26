@@ -326,7 +326,7 @@ function harness(answer: (path: string, opts?: { method?: string; body?: string 
   const env: Record<string, any> = {
     window: { PiaynLib: UI }, $, calls, confirms, placed,
     document: { ...fakeDoc, createElement: node, activeElement: null, body: node("body") },
-    App: { on() {}, onSse() {}, overlay() {}, settingsPane() {}, closeOverlays() {} },
+    App: { on() {}, onSse() {}, overlay() {}, settingsPane() {}, closeOverlays() {}, tick: () => () => {} },
     t: I18N.t, requestErrorText: UI.requestErrorText,
     el: (tag: string, cls?: string, text?: string) => { const n = node(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; },
     icon: (name: string) => { const n = node("svg"); n.setAttribute("data-icon", name); return n; },

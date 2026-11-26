@@ -278,8 +278,8 @@ describe("the card and the reports on a fake DOM", () => {
     expect(cssSource()).toMatch(/\.sa-progress-now\{[^}]*text-overflow:ellipsis/);
     // the time ticks each second while a working card shows (text only), and stops when none does
     const tick = fnBody(app, "saTick");
-    expect(tick).toContain("if (times.length && !saTicker) saTicker = setInterval(saTick, 1000);");
-    expect(tick).toContain("else if (!times.length && saTicker) { clearInterval(saTicker); saTicker = 0; }");
+    expect(tick).toContain("if (times.length && !saTicker) saTicker = App.tick(saTick);");
+    expect(tick).toContain("else if (!times.length && saTicker) { saTicker(); saTicker = 0; }");
     expect(fnBody(app, "syncSubagents")).toContain("saProgress = current ? linkedProgressOf(state) : {};");
     expect(fnBody(app, "renderSubagents")).toContain('$("sa-counts").textContent = counts;');
   });

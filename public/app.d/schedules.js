@@ -54,11 +54,10 @@ function schTick() {
   if (soon !== null) { const v = schedCountdown(soon - now); if (cd.textContent !== v) cd.textContent = v; }
   const cards = sch ? [...$("sch-list").querySelectorAll(".sch-count[data-next]")] : [];
   for (const c of cards) { const v = schedCountdown(Number(c.dataset.next) - now); if (c.textContent !== v) c.textContent = v; }
-  const want = (soon !== null || cards.length > 0) && !document.hidden;
-  if (want && !schTimer) schTimer = setInterval(schTick, 1000);
-  else if (!want && schTimer) { clearInterval(schTimer); schTimer = 0; }
+  const want = soon !== null || cards.length > 0;
+  if (want && !schTimer) schTimer = App.tick(schTick); // (a hidden tab is not ticked: at once when it shows)
+  else if (!want && schTimer) { schTimer(); schTimer = 0; }
 }
-document.addEventListener("visibilitychange", () => schTick());
 /** A route's answer {schedules?}: the open session's state and an open sheet take it until the stream's state brings it. */
 function takeSchedules(sid, list) {
   const items = Array.isArray(list) ? list : [];
