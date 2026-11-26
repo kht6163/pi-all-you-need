@@ -38,6 +38,7 @@ import type { CommandSources, Expanded } from "./prompts.ts";
 import { cleanTitle, titleRequest, TITLE_MAX_TOKENS, TITLE_TIMEOUT_MS, wantsTitle } from "./titles.ts";
 import { SessionActivity, type RowStatus } from "./activity.ts";
 import { viewOnce } from "./durable-views.ts"; // a view read once (pi-durable 1.5: no viewState, Stage 4.7j)
+import { createDurableWake } from "./durable-wake.ts"; // sleeping tasks woken by piayn's timer (Stage 5.4h, D284)
 import { blockedInPlanMode, blockedReadOnly, PLANNING, planField, READ_ONLY, registerReadOnlyCheck, type PlanState } from "./plan.ts";
 import { allDone, createProgressTool, messageText, parseChecklist, PROGRESS_EXTENSION, PROGRESS_SCAN, PROGRESS_TOOL, progressCall, ProgressDoc, progressRow, progressState, shownList, type ProgressRow, type ProgressState, type StepList } from "./progress.ts"; // plan progress (Stage 5.2d, D274; its tool 5.2e, D275)
 import { createMcpTools, GATE_UNREADABLE, gateOf, gatePending, MCP_PROJECT, mcpCardOf, mcpExtensionName, mcpOrigin, noteMcpOrigin, openMcpGate, type McpCard, type McpGate, type McpTools, type McpToolSource } from "./mcp/tools.ts"; // MCP servers' tools (Stage 3.7f; the unattended gate, 3.7g)
@@ -1369,9 +1370,14 @@ export async function openAgent(opts: AgentOptions) {
     progressExt,
     ...(opts.extraExtensions ?? []),
   ];
+  // (Stage 5.4h, D284) sleeping tasks are woken by piayn's timer (src/durable-wake.ts): pi-durable's own could be
+  // disarmed at the moment a sleep came due and the task slept on; its resume() is the app's (wrapped below)
+  let resumeHarness: (() => void) | undefined;
+  const durableWake = createDurableWake({ now: opts.now ?? Date.now, resume: () => resumeHarness?.(), onError: (e) => opts.log(`durable wake: ${maskAll(String((e as any)?.message ?? e)).slice(0, 200)}`) });
   const harness = await Harness.open(await openNodeSqliteStorage(opts.dbPath), {
     models,
     registry,
+    onWake: durableWake.onWake,
     // Per project (opts.envFor): the session's project is read from its meta on every build, and its folder checked.
     env: (async (target: any, ctx: any) => {
       if (opts.ready && opts.envFor) await opts.ready;
@@ -1393,6 +1399,14 @@ export async function openAgent(opts: AgentOptions) {
     ...(opts.now ? { now: opts.now } : {}),
   }, context);
   harnessRef = harness;
+  {
+    // the app's resume() (the server's after its routes, a test's) starts the wakes; close() ends them first
+    const resume0 = harness.resume.bind(harness), close0 = harness.close.bind(harness);
+    resumeHarness = resume0;
+    (harness as any).resume = () => { resume0(); durableWake.start(); };
+    (harness as any).close = (c: any) => { durableWake.close(); return close0(c); };
+    harness.subscribeClose(() => durableWake.close()); // (also a Harness a storage failure closes)
+  }
   // The model's context window for the top-bar meter (usageSummary): from models.json (cliproxy default 128000 when a
   // model omits it, models.ts) or the stub's 200000. undefined for a model the registry does not know.
   const contextWindow = (provider: string, modelId: string): number | undefined => {
