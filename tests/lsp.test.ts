@@ -9,13 +9,15 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
-import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { client, runTools, tool, type Client } from "./helpers/http.ts";
 import { lspEnv, lspFixture, rustRelease } from "./helpers/lsp.ts";
 import { ensureBinary, setLspBinDir } from "../src/lsp/binaries.ts";
 import { poll } from "./helpers/poll.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
+import { LspInstance } from "../src/lsp/manager.ts";
 import { applyEdits } from "../src/lsp/tool.ts";
+import { registerSecret } from "../src/mask.ts";
 import { readOnlyCall } from "../src/plan.ts";
 
 cleanEnv();
@@ -158,5 +160,66 @@ describe("language servers", () => {
     expect(applyEdits(t, [{ range: { start: { line: 1, character: 0 }, end: { line: 1, character: 1 } }, newText: "X" }, { range: { start: { line: 0, character: 2 }, end: { line: 0, character: 2 } }, newText: "!" }])).toBe("ab!\r\nXd\nef");
     expect(applyEdits(t, [{ range: { start: { line: 0, character: 0 }, end: { line: 0, character: 2 } }, newText: "" }, { range: { start: { line: 0, character: 1 }, end: { line: 0, character: 2 } }, newText: "" }])).toBeUndefined();
     expect(applyEdits(t, [{ range: { start: { line: 9, character: 0 }, end: { line: 9, character: 0 } }, newText: "" }])).toBeUndefined();
+  });
+});
+
+// Stage 5.6q (D297): what a server wrote to stderr is kept as its last 8192 characters (a ring) and shown masked: its
+// last 2000 in Settings > LSP, its last line in the last error (which a failing lsp call gives the model). The old code
+// cut the raw text first, so the end of a known secret across the 2000-character cut showed, and the ring's own cut
+// start showed the rest of a key whose start (the pattern's prefix) it dropped; a start failure's message, cut to 300
+// raw, showed a secret's start. In process: a fake backend and process (no sandbox).
+describe("(Stage 5.6q) a server's stderr and last error: masked whole before any cut, the ring's cut start marked", () => {
+  const S = `lsp.stderr.${TAG}.secret.zz`; // (dots: no base64url run, no pattern: only the exact value masks it)
+  registerSecret(S, "lsp test secret");
+  const enc = new TextEncoder();
+  const def: any = { id: "fake", name: "fake-ls", exts: {}, bundled: false, start: () => ({ argv: ["fake-ls"], init: {} }) };
+  /** An instance whose process writes `err` to stderr and exits with 1 once that is read; or whose spawn throws `fails`. */
+  const run = async (err: string, fails?: Error) => {
+    let exit!: (c: number | null) => void, out!: ReadableStreamDefaultController<Uint8Array>;
+    const exited = new Promise<number | null>((r) => { exit = r; });
+    const proc = {
+      pid: 1, write() {}, end() {}, kill() { exit(null); },
+      stdout: new ReadableStream<Uint8Array>({ start(c) { out = c; } }),
+      stderr: new ReadableStream<Uint8Array>({ start(c) { c.enqueue(enc.encode(err)); c.close(); } }),
+      exited: exited.finally(() => { try { out.close(); } catch {} }),
+    };
+    const backend: any = { kind: "local", spawn: async () => { if (fails) throw fails; return proc; }, pathKind: async () => "missing" };
+    const i = new LspInstance("k", { id: "p1", path: tmp }, backend, def, () => {});
+    const done = i.ready().then(() => undefined, (e: Error) => e);
+    if (!fails) { await poll("the stderr read", () => i.stderrTail.length >= Math.min(err.length, 8192)); exit(1); }
+    return { error: await done, st: i.status() };
+  };
+
+  test("the last 2000 characters: a known secret across the cut shows no part (cutting first showed its end)", async () => {
+    const err = `boot\n${"w ".repeat(400)}${S}${" end".repeat(498)}\n`;
+    expect(err.slice(-2000)).toStartWith(S.slice(-7)); // (the old cut)
+    const { st } = await run(err);
+    expect(st.stderr).toBe(`${" end".repeat(498)}\n`); // ([REDACTED] at the cut left out whole)
+    expect(st.stderr).not.toContain(S.slice(-7));
+    // its end may be a line still being written: a known secret's start there is not shown (it was)
+    expect((await run(`boot ok\nwaiting for ${S.slice(0, 15)}`)).st.stderr).toBe("boot ok\nwaiting for [CUT-REDACTED]");
+  });
+
+  test("the ring's cut start inside a long key: its rest is [CUT-REDACTED] in the last error (and in Settings > LSP)", async () => {
+    const key = `sk-proj-${"kLm9Qx2Vb7Np4Rt8Yw3Za6".repeat(6)}`; // (its pattern needs the "sk-" the ring drops)
+    const pre = "x ".repeat(300), ringStart = pre.length + 18;
+    const head = `${pre}${key} failed: `;
+    const err = `${head}${"z".repeat(ringStart + 8192 - head.length)}`; // one line: the last line is the whole ring
+    const { st, error } = await run(err);
+    expect(st.lastError!.startsWith("exited with code 1: [CUT-REDACTED] failed: zzz")).toBe(true);
+    for (const shown of [st.lastError!, String((error as Error)?.message), st.stderr!]) expect(shown).not.toContain(key.slice(18, 40));
+  });
+
+  test("the last error's last line is cut from the ring masked whole (a credential on the line after its scheme showed)", async () => {
+    const cred = `Zz9${"q".repeat(30)}Kk7`;
+    const { st, error } = await run(`error: request failed, header Authorization: Bearer\n${cred}\n`);
+    expect(st.lastError).toBe("exited with code 1: error: request failed, header Authorization: Bearer [REDACTED]");
+    expect(String((error as Error)?.message)).not.toContain(cred);
+  });
+
+  test("a start that fails: its message masked before its 300-character cut (it showed a known secret's start)", async () => {
+    const { st, error } = await run("", new Error(`bwrap: ${"q".repeat(285)} ${S} rest`));
+    expect([st.state, st.lastError]).toEqual(["failed", `could not start: bwrap: ${"q".repeat(285)} `]);
+    expect(String((error as Error)?.message)).not.toContain(S.slice(0, 6)); // (the lsp tool's answer to the model)
   });
 });

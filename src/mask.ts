@@ -367,18 +367,19 @@ export function cutTail(text: string): { text: string; removed: string } {
 }
 
 /**
- * (Stage 5.6p) cutTail's mirror, for masked text whose start was cut off in the raw text (a ring buffer that keeps the
- * end): the fragment the cut left is replaced by [CUT-REDACTED]. That is its first word, whitespace before it included,
- * whole (cutTail's 42 characters of a base64url run would leave the rest of a long key, whose start a pattern needed,
- * visible; goals.ts checkTail drops the whole run too); also the next word when the fragment may be the end of
- * "Bearer" or "Basic" (the credential after it is no longer masked without its scheme); and a head equal to the end of
- * a known secret (any characters, whitespace too), whichever reaches further.
+ * (Stage 5.6p) cutTail's mirror, for exec-masked text whose start was cut off in the raw text (a ring buffer that keeps
+ * the end): the fragment the cut left is replaced by [CUT-REDACTED]. That is its first word, whitespace before it
+ * included, whole (cutTail's 42 characters of a base64url run would leave the rest of a long key, whose start a pattern
+ * needed, visible; goals.ts checkTail drops the whole run too); also the next word when the first may hold the scheme
+ * "Bearer" or "Basic" (it ends with one, "[REDACTED]Bearer" too, or is the end of one: the credential after it is no
+ * longer masked without its scheme); and a head equal to the end of a known secret (any characters, whitespace too),
+ * whichever reaches further.
  */
 export function cutHead(text: string): { text: string; removed: string } {
     const first = /^\s*\S*/.exec(text)![0];
     let to = first.length;
     const word = first.trim();
-    if (word && ("Bearer".endsWith(word) || "Basic".endsWith(word))) to += /^\s*\S*/.exec(text.slice(to))![0].length;
+    if (word && (/(?:Bearer|Basic)$/.test(word) || "Bearer".endsWith(word) || "Basic".endsWith(word))) to += /^\s*\S*/.exec(text.slice(to))![0].length;
     for (const sec of known) {
         for (let k = Math.min(sec.length - 1, text.length); k > to; k--) {
             if (text.startsWith(sec.slice(sec.length - k))) { to = k; break; }
@@ -386,6 +387,22 @@ export function cutHead(text: string): { text: string; removed: string } {
     }
     if (to === 0) return { text, removed: "" };
     return { text: `[CUT-REDACTED]${text.slice(to)}`, removed: text.slice(0, to) };
+}
+
+/**
+ * cutTail for the display level (maskClip's cut "end" without exec): the last word whole when the text does not end in
+ * whitespace (cutTail's 42 characters would leave the start of a long key or a Bearer credential too short for its
+ * pattern, visible), or a tail equal to the start of a known secret, whichever reaches further. Exec-masked text.
+ */
+function cutLastWord(text: string): { text: string; removed: string } {
+    let to = /\S*$/.exec(text)![0].length;
+    for (const sec of known) {
+        for (let k = Math.min(sec.length - 1, text.length); k > to; k--) {
+            if (text.endsWith(sec.slice(0, k))) { to = k; break; }
+        }
+    }
+    if (to === 0) return { text, removed: "" };
+    return { text: `${text.slice(0, text.length - to)}[CUT-REDACTED]`, removed: text.slice(text.length - to) };
 }
 
 /** maskClip's options. */
@@ -397,9 +414,10 @@ export type ClipOptions = {
     /** Applied after masking and before the cut (whitespace folded, controls replaced, trimmed). It must not change a
      * marker ([REDACTED]); one that does (subagents.ts's `]` to `)`) keeps its own chain. */
     tidy?: (s: string) => string;
-    /** The raw text was already cut on that side (a ring buffer kept its end: "start"; a capped output its start: "end"):
-     * the fragment there is replaced by [CUT-REDACTED] (cutHead, cutTail) when it is in what is kept. */
-    cut?: "start" | "end";
+    /** The raw text was already cut on that side (a ring buffer kept its end: "start"; a capped output its start, or a
+     * stream read while it is written: "end"; both): the fragment there is replaced by [CUT-REDACTED] when it is in what
+     * is kept: cutHead; at the end cutTail with exec, else the last word (cutLastWord). */
+    cut?: "start" | "end" | "both";
     /** Put where the text was cut ("…", " [...]"), the result still at most `max` characters. */
     more?: string;
 };
@@ -458,13 +476,14 @@ function headPrecut(text: string, lo: number, hi: number): number {
 }
 /**
  * The mirror for a kept end: the start of a whitespace run (so the kept part starts with whitespace, as masking the
- * whole sees it), not right after "Bearer" or "Basic" (the credential after the space would lose its scheme), not inside
- * a known secret. The earliest such point in [lo, hi); -1: none.
+ * whole sees it), not right after "Bearer" or "Basic" (the credential after the space would lose its scheme; whatever is
+ * before them: masking makes "<known>Bearer" "[REDACTED]Bearer", a scheme), not inside a known secret. The earliest such
+ * point in [lo, hi); -1: none.
  */
 function tailPrecut(text: string, lo: number, hi: number): number {
     let c = Math.max(1, lo);
     for (;;) {
-        while (c < hi && !(WS.test(text[c]!) && !WS.test(text[c - 1]!) && !/(?<![A-Za-z0-9_])(?:Bearer|Basic)$/.test(text.slice(Math.max(0, c - 7), c)))) c++;
+        while (c < hi && !(WS.test(text[c]!) && !WS.test(text[c - 1]!) && !/(?:Bearer|Basic)$/.test(text.slice(Math.max(0, c - 6), c)))) c++;
         if (c >= hi) return -1;
         const k = knownAcross(text, c);
         if (!k) return c;
@@ -485,34 +504,43 @@ const PRECUT_SLACK = 16;
  * a marker or a surrogate pair at the cut is left out whole. `cut` marks a raw text that was already cut on that side.
  */
 export function maskClip(text: string, max: number, o: ClipOptions = {}): string {
-    const mask = o.exec ? maskExec : maskAll;
     const tidy = o.tidy ?? ((s: string) => s);
     const more = o.more ?? "";
-    const n = Math.max(0, max);
+    const n = max >= 0 ? (max === Infinity ? max : Math.floor(max)) : 0; // (NaN: 0)
     const finish = (s: string) => {
         if (s.length <= n) return s;
-        const keep = Math.max(0, n - more.length);
+        const keep = n - more.length;
+        if (keep <= 0) return o.end ? more.slice(more.length - n) : more.slice(0, n);
         return o.end ? `${more}${s.slice(tailAt(s, keep))}` : `${s.slice(0, headAt(s, keep))}${more}`;
     };
-    // masked, then the raw cut's fragment marked on each side the result still holds (`start`: that side is the text's
-    // own; `cutStart`: a cut made here)
-    const masked = (raw: string, start: boolean, end: boolean, cutStart = false) => {
-        let m = mask(raw);
-        if (cutStart || (start && o.cut === "start")) m = cutHead(m).text;
-        if (end && o.cut === "end") m = cutTail(m).text;
-        return tidy(m);
+    const cutStart = o.cut === "start" || o.cut === "both", cutEnd = o.cut === "end" || o.cut === "both";
+    // masked, the raw cut's fragment marked on each side the result still holds (`start`, `end`: that side is the text's
+    // own; `from`: a cut made here): on exec-masked text, as cutTail expects (a pattern inside a cut known secret would
+    // hide that it is one), then the display patterns
+    const masked = (raw: string, start: boolean, end: boolean, from = false) => {
+        const head = from || (start && cutStart), tail = end && cutEnd;
+        if (!head && !tail) return tidy(o.exec ? maskExec(raw) : maskAll(raw));
+        let m = maskExec(raw);
+        if (head) m = cutHead(m).text;
+        if (tail) m = (o.exec ? cutTail(m) : cutLastWord(m)).text;
+        return tidy(o.exec ? m : maskAll(m));
     };
     const limit = Math.max(4 * n, n + 4096);
     if (text.length > limit) {
-        const c = o.end ? tailPrecut(text, text.length - limit, text.length - n) : headPrecut(text, n, limit);
+        // a cut made first leaves whole what the marks would hide (judged on the raw text: its first word, its end)
+        const headPart = cutStart ? cutHead(text).removed.length : 0;
+        const tailPart = cutEnd ? (o.exec ? cutTail(text) : cutLastWord(text)).removed.length : 0;
+        const c = o.end
+            ? tailPrecut(text, Math.max(text.length - limit, headPart), text.length - Math.max(n, tailPart))
+            : headPrecut(text, Math.max(n, headPart), Math.min(limit, text.length - tailPart - 1));
         if (c > 0) {
             const m = o.end ? masked(text.slice(c), false, true) : masked(text.slice(0, c), true, false);
             if (m.length >= n + PRECUT_SLACK) return finish(m);
         }
         if (o.end && !o.exec && text.length > DISPLAY_MAX_CHARS) {
             // maskAll would cut the end off: its last 1 MiB, from a whitespace run if there is one, else a cut start
-            const from = text.length - DISPLAY_MAX_CHARS;
-            const w = tailPrecut(text, from, text.length);
+            const from = Math.max(text.length - DISPLAY_MAX_CHARS, headPart);
+            const w = tailPrecut(text, from, text.length - tailPart);
             return finish(w > 0 ? masked(text.slice(w), false, true) : masked(text.slice(from), false, true, true));
         }
     }

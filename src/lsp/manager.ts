@@ -13,7 +13,7 @@ import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { ProjectBackend } from "../backend.ts";
-import { maskAll } from "../mask.ts";
+import { maskAll, maskClip } from "../mask.ts";
 import type { LongProc } from "../project-sandbox.ts";
 import { lspPackage, LSP_PACKAGES } from "./bundle.ts";
 import { LspClient, LspError } from "./client.ts";
@@ -34,6 +34,7 @@ export type LspStatus = {
 
 /** How long initialize may take (a big workspace: rust-analyzer, tsserver on a large repository). */
 const INIT_TIMEOUT_MS = 120_000;
+/** The end of a server's stderr kept (a ring; stderrCut: its start was cut off, so its first word is a fragment). */
 const STDERR_KEEP = 8192;
 /** An unavailable server (not found, nothing shipped) is tried again after this long. */
 const UNAVAILABLE_RETRY_MS = 5 * 60_000;
@@ -67,6 +68,7 @@ export class LspInstance {
   failedAt = 0;
   lastError: string | undefined;
   stderrTail = "";
+  stderrCut = false;
   version: string | undefined;
   typescript: "project" | "shipped" | undefined;
   /** rust-analyzer where there is no cargo (Stage 3.9s): the settings with the crates piayn described (src/lsp/rust-project.ts) */
@@ -99,6 +101,7 @@ export class LspInstance {
     this.state = "starting";
     this.lastError = undefined;
     this.stderrTail = "";
+    this.stderrCut = false;
     this.docs.clear(); this.diags.clear();
     this.quiescent = this.def.id === "rust" ? false : undefined; // (rust-analyzer reports its status: loading until it says so)
     const b = this.backend, root = this.project.path;
@@ -106,13 +109,13 @@ export class LspInstance {
     if (this.def.bundled) {
       if (!b.lspHost) return this.unavailable(`${this.def.name} is not available for this project`);
       if (b.kind === "local" && LSP_PACKAGES.some((n) => !lspPackage(n))) return this.unavailable(`${this.def.name} is not installed with piayn (run bun install in piayn's folder)`);
-      try { host = await b.lspHost(); } catch (e: any) { return this.unavailable(`${this.def.name}: ${String(e?.message ?? e).slice(0, 300)}`); }
+      try { host = await b.lspHost(); } catch (e: any) { return this.unavailable(`${this.def.name}: ${maskClip(String(e?.message ?? e), 300)}`); }
     }
     if (!b.spawn) return this.unavailable(`${this.def.name} cannot run for this project`);
     let binary: string | undefined;
     if (this.def.binary) {
       if (!b.lspBinary) return this.unavailable(`${this.def.name} cannot be installed for this project`);
-      try { binary = await b.lspBinary(this.def.binary); } catch (e: any) { return this.unavailable(`${this.def.name} could not be installed: ${String(e?.message ?? e).slice(0, 300)}`); }
+      try { binary = await b.lspBinary(this.def.binary); } catch (e: any) { return this.unavailable(`${this.def.name} could not be installed: ${maskClip(String(e?.message ?? e), 300)}`); }
     }
     let projectTs: string | undefined;
     if (this.def.id === "typescript") {
@@ -128,7 +131,7 @@ export class LspInstance {
     }
     let proc: LongProc;
     try { proc = await b.spawn(argv, { cwd: root, env: { ...(host.env ?? {}), LANG: "C.UTF-8", LC_ALL: "C.UTF-8" } }); }
-    catch (e: any) { return this.fail(`could not start: ${String(e?.message ?? e).slice(0, 300)}`); }
+    catch (e: any) { return this.fail(`could not start: ${maskClip(String(e?.message ?? e), 300)}`); }
     this.proc = proc;
     this.startedAt = Date.now();
     this.stopping = false;
@@ -141,7 +144,14 @@ export class LspInstance {
     void (async () => { try { for await (const c of proc.stdout as any) client.data(c); } catch {} })();
     void (async () => {
       const dec = new TextDecoder();
-      try { for await (const c of proc.stderr as any) this.stderrTail = (this.stderrTail + dec.decode(c, { stream: true })).slice(-STDERR_KEEP); } catch {}
+      // (raw: masked when shown, whole, Stage 5.6q)
+      try {
+        for await (const c of proc.stderr as any) {
+          const t = this.stderrTail + dec.decode(c, { stream: true });
+          if (t.length > STDERR_KEEP) this.stderrCut = true;
+          this.stderrTail = t.slice(-STDERR_KEEP);
+        }
+      } catch {}
     })();
     void proc.exited.then((code) => this.exited(proc, code));
     try {
@@ -172,7 +182,7 @@ export class LspInstance {
       this.log(`lsp: ${this.def.name} started for project ${this.project.id}${this.typescript ? ` (typescript: ${this.typescript})` : ""}`);
     } catch (e: any) {
       if (this.proc === proc) {
-        this.lastError ??= `initialize failed: ${String(e?.message ?? e).slice(0, 300)}`;
+        this.lastError ??= `initialize failed: ${maskClip(String(e?.message ?? e), 300)}`;
         proc.kill();
         await proc.exited.catch(() => null);
       }
@@ -191,7 +201,9 @@ export class LspInstance {
     this.proc = undefined;
     this.wake();
     if (this.stopping) { this.state = "stopped"; this.stopping = false; return; }
-    const tail = maskAll(this.stderrTail.trim().split("\n").slice(-1)[0] ?? "").slice(0, 300);
+    // the last line of the ring masked whole (a credential or a known secret may run across lines; a cut ring's fragment
+    // marked), then cut
+    const tail = maskClip(maskClip(this.stderrTail.trim(), Infinity, this.stderrCut ? { cut: "start" } : {}).split("\n").at(-1) ?? "", 300);
     if (code === 127) { this.unavailable(`${commandName(this.def)} was not found where the project is${tail ? `: ${tail}` : ""}`); return; }
     const ran = this.startedAt ? Date.now() - this.startedAt : 0;
     this.fail(this.lastError ?? `exited${code === null ? " (killed)" : ` with code ${code}`}${tail ? `: ${tail}` : ""}`);
@@ -361,7 +373,8 @@ export class LspInstance {
       restarts: this.restarts, folders: [...this.folders.keys()], openDocs: this.docs.size,
       ...(this.typescript ? { typescript: this.typescript } : {}),
       ...(this.lastError ? { lastError: maskAll(this.lastError) } : {}),
-      ...(this.stderrTail.trim() ? { stderr: maskAll(this.stderrTail.slice(-2000)) } : {}),
+      // (its end may be a line still being written: the start of a secret, cutTail's rule)
+      ...(this.stderrTail.trim() ? { stderr: maskClip(this.stderrTail, 2000, { end: true, cut: this.stderrCut ? "both" : "end" }) } : {}),
     };
   }
 }

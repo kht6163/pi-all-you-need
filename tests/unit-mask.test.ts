@@ -3,7 +3,7 @@
 // Run: bun test tests/unit-mask.test.ts (split out of unit.test.ts in Stage 3.0b; every unit-*.test.ts file
 // builds its own temp root, ports and sandbox).
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import { forcedCut, maskAll, maskDeep, maskExec, maskExecDeep, maskHead, registerSecret } from "../src/mask.ts";
@@ -630,7 +630,7 @@ describe("Stage 5.6p: maskClip (masked first, cut at a marker-safe place, either
     } finally { M.setTokenHashSource(undefined); }
   });
 
-  test("property: the same characters as masking whole and cutting, but for a marker or a pair at the cut", () => {
+  test("property: the same characters as masking whole (and marking a raw cut) and cutting, but for a marker or a pair at the cut", () => {
     let seed = 56_16; // (xorshift: the low bits of the 5.0c generator repeat with a short period)
     const rnd = (n: number) => { seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5; return (seed >>> 0) % n; };
     const AN = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
@@ -673,8 +673,17 @@ describe("Stage 5.6p: maskClip (masked first, cut at a marker-safe place, either
       const long = k % 5 === 0;
       const n = long ? 20 + rnd(80) : 5 + rnd(200);
       const x = text(long ? 4500 + rnd(9000) : 10 + rnd(500));
-      const o = { end: rnd(2) === 1, exec: rnd(4) === 0, tidy: rnd(3) === 0 ? fold : undefined };
-      const full = (o.tidy ?? ((s: string) => s))(o.exec ? maskExec(x) : maskAll(x));
+      const cut = ([undefined, undefined, "start", "end", "both"] as const)[rnd(5)];
+      const o = { end: rnd(2) === 1, exec: rnd(4) === 0, tidy: rnd(3) === 0 ? fold : undefined, ...(cut ? { cut } : {}) };
+      // the marks on exec-masked text, then the display patterns (Stage 5.6q): cutHead; at the end cutTail, or for
+      // display the last word whole (cutTail's known-secret rule reaching further)
+      let m = maskExec(x);
+      if (cut === "start" || cut === "both") m = M.cutHead(m).text;
+      if (cut === "end" || cut === "both") {
+        const k = M.cutTail(m).removed.length, w = o.exec ? k : Math.max(k, /\S*$/.exec(m)![0].length);
+        if (w) m = `${m.slice(0, m.length - w)}[CUT-REDACTED]`;
+      }
+      const full = (o.tidy ?? ((s: string) => s))(o.exec ? m : maskAll(m));
       const r = M.maskClip(x, n, o);
       if (long && x.length > Math.max(4 * n, n + 4096)) why.precut++;
       const w = explain(full, r, n, o.end);
@@ -683,5 +692,146 @@ describe("Stage 5.6p: maskClip (masked first, cut at a marker-safe place, either
     }
     expect(why.other).toBe(0);
     expect([why.marker > 100, why.pair > 10, why.same > 1000, why.precut > 250]).toEqual([true, true, true, true]);
+  });
+});
+
+// Stage 5.6q (D297): no raw cut inside a masking call in src/ (mask.ts itself cuts where it is safe): cutting first
+// showed the end of a secret the cut split (maskAll(x.slice(-N)): design/check.ts, lsp/manager.ts, ssh/remote.ts) or
+// needed cutTail after (maskAll(x.slice(0, N)): mcp/stdio.ts); maskClip masks whole first. A small lexer finds the calls
+// in code only (comments, strings, template text and regular expressions blanked; a template's \${} kept).
+/** The source with comments and the insides of string, template and regex literals blanked (a template's ${} kept). */
+function codeOnly(src: string): string {
+  const out = src.split("");
+  const blank = (a: number, b: number) => { for (let k = a; k < b && k < out.length; k++) if (out[k] !== "\n") out[k] = " "; };
+  const KW = new Set(["return", "typeof", "case", "in", "of", "void", "delete", "throw", "yield", "await", "else", "do"]);
+  const code = (i: number, inExpr: boolean): number => {
+    let depth = 0, prev = "";
+    while (i < src.length) {
+      const c = src[i]!;
+      if (c === "/" && src[i + 1] === "/") { const e = src.indexOf("\n", i); const end = e < 0 ? src.length : e; blank(i, end); i = end; continue; }
+      if (c === "/" && src[i + 1] === "*") { const e = src.indexOf("*/", i + 2); const end = e < 0 ? src.length : e + 2; blank(i, end); i = end; continue; }
+      if (c === '"' || c === "'") { let j = i + 1; while (j < src.length && src[j] !== c && src[j] !== "\n") j += src[j] === "\\" ? 2 : 1; blank(i + 1, j); i = j + 1; prev = c; continue; }
+      if (c === "`") { i = tpl(i + 1); prev = "`"; continue; }
+      if (c === "/") {
+        const word = /([A-Za-z_$][\w$]*)\s*$/.exec(src.slice(Math.max(0, i - 12), i))?.[1];
+        if (prev === "" || "(,=:[!&|?{};+-*%<>~^".includes(prev) || (word !== undefined && KW.has(word) && /[A-Za-z_$]/.test(prev))) {
+          let j = i + 1, cls = false;
+          while (j < src.length && src[j] !== "\n") { if (src[j] === "\\") { j += 2; continue; } if (src[j] === "[") cls = true; else if (src[j] === "]") cls = false; else if (src[j] === "/" && !cls) break; j++; }
+          blank(i + 1, j); i = j + 1; prev = "/"; continue;
+        }
+      }
+      if (c === "{") depth++;
+      else if (c === "}") { if (inExpr && depth === 0) return i + 1; depth--; }
+      if (!/\s/.test(c)) prev = c;
+      i++;
+    }
+    return i;
+  };
+  const tpl = (i: number): number => {
+    while (i < src.length) {
+      if (src[i] === "\\") { blank(i, i + 2); i += 2; continue; }
+      if (src[i] === "`") return i + 1;
+      if (src[i] === "$" && src[i + 1] === "{") { i = code(i + 2, true); continue; }
+      blank(i, i + 1); i++;
+    }
+    return i;
+  };
+  code(0, false);
+  return out.join("");
+}
+/** Each maskAll / maskExec call in code: its line, its arguments' code, the code right after it. */
+function maskCalls(src: string): { line: number; fn: string; args: string; after: string; text: string }[] {
+  const code = codeOnly(src);
+  const out: { line: number; fn: string; args: string; after: string; text: string }[] = [];
+  for (const m of code.matchAll(/\b(maskAll|maskExec)\(/g)) {
+    let depth = 0, j = m.index! + m[0].length - 1;
+    for (; j < code.length; j++) { if (code[j] === "(") depth++; else if (code[j] === ")" && --depth === 0) break; }
+    out.push({ line: code.slice(0, m.index).split("\n").length, fn: m[1]!, args: code.slice(m.index! + m[0].length, j), after: code.slice(j + 1, j + 400), text: src.slice(m.index!, j + 1) });
+  }
+  return out;
+}
+/** The chain right after a call: .replace(...), .trim() and the like, then whether .slice( follows. */
+function slicedAfter(after: string): boolean {
+  let s = after;
+  for (;;) {
+    const m = /^\s*\.(replace|replaceAll|trim|trimStart|trimEnd)\(/.exec(s);
+    if (!m) break;
+    let depth = 0, j = m[0].length - 1;
+    for (; j < s.length; j++) { if (s[j] === "(") depth++; else if (s[j] === ")" && --depth === 0) break; }
+    s = s.slice(j + 1);
+  }
+  return /^\s*\.slice\(/.test(s);
+}
+const srcFiles = () => (readdirSync(join(ROOT, "src"), { recursive: true }) as string[]).filter((f) => f.endsWith(".ts")).sort();
+
+// Stage 5.6q's security review (before its commit): cases where the cut-first step or the cut marks could show what
+// masking the whole hides. Each failed on 5.6p's maskClip.
+describe("Stage 5.6q: maskClip's cut first and cut marks keep what masking whole hides", () => {
+  const M = require("../src/mask.ts");
+  const S = "p6.clip.secret.0a1b.zz9.qq";
+  registerSecret(S);
+  test("a kept end cut first not right after a scheme glued to a known secret (masking makes \"<known>Bearer\" a scheme)", () => {
+    const K = "glueSecretValue0123456789X", S2 = "p6.other.secret.value.0001";
+    registerSecret(K); registerSecret(S2);
+    const cred = `Cr3d${"x".repeat(52)}9Zz0`; // only Bearer's pattern hides it
+    const tail = ` ${cred} ${`${S2} `.repeat(179)}`;
+    const ring = `${"Q".repeat(8192 - tail.length - K.length - 6)}${K}Bearer${tail}`;
+    expect(maskAll(ring)).not.toContain("9Zz0");
+    for (const cut of [undefined, "end"] as const) expect(M.maskClip(ring, 2000, { end: true, cut })).not.toContain("9Zz0");
+  });
+  test("a known secret holding whitespace cut off at the end or the start: the marks see all of it, also past a cut first", () => {
+    const PEM = `-----BEGIN TEST KEY 5.6q-----\n${"MIIBVgIBADANBgkqhkiG9w0BAQEFAASCAUAwggE8AgEAAkEA\n".repeat(30)}-----END TEST KEY-----`;
+    registerSecret(PEM);
+    const r = M.maskClip(`${"Q".repeat(5000)}${PEM.slice(0, 600)}`, 300, { end: true, cut: "end" });
+    expect([r.includes("MIIBVgIB"), r.endsWith("[CUT-REDACTED]")]).toEqual([false, true]);
+    const h = M.maskClip(`${PEM.slice(200)} ${"Z".repeat(6000)}`, 300, { cut: "start" });
+    expect([h.includes("MIIBVgIB"), h.startsWith("[CUT-REDACTED] ZZZ")]).toEqual([false, true]);
+  });
+  test("the marks judge a known secret before the patterns (a key inside it would hide that it is one)", () => {
+    const K = "user=svc sk-proj-5qABCDEFGHIJKLMNOPQRSTUV0123456789abcdef pass=hunter2!!";
+    registerSecret(K);
+    expect(M.maskClip(`${K.slice(3)} next words`, 300, { end: true, cut: "start" })).toBe("[CUT-REDACTED] next words");
+    expect(M.maskClip(`first words ${K.slice(0, -4)}`, 300, { end: true, cut: "end" })).toBe("first words [CUT-REDACTED]");
+  });
+  test("a cut start's fragment is not cut first away from what follows (\"er <credential>\" a few characters over the limit)", () => {
+    const cred = `Zq${"k".repeat(40)}9W`, L = `long.known.secret.5.6q.${"v".repeat(393)}`;
+    registerSecret(L);
+    // 2 over the limit for 300 (4396), masked from just after "er" 336 characters: the credential's end in the last 300
+    const x = `er ${cred} ${`${L} `.repeat(10)}${"w ".repeat(90)}`;
+    expect(x.length).toBe(4398);
+    expect(M.maskClip(x, 300, { end: true, cut: "start" })).not.toContain(cred.slice(-6));
+    expect(M.maskClip(x, 300, { end: true, cut: "start" }).endsWith(`[REDACTED] ${"w ".repeat(90)}`)).toBe(true);
+  });
+  test("display marks hide a cut end's last word whole (a key's start, a credential too short for its pattern); exec keeps cutTail", () => {
+    const key = `sk-proj-${"Ab3".repeat(17)}`; // 59 characters
+    expect(M.maskClip(`ok ${key}`, 2000, { end: true, cut: "end" })).toBe("ok [CUT-REDACTED]");
+    expect(M.maskClip(`ok ${key}`, 2000, { end: true, cut: "end", exec: true })).toBe(`ok ${key.slice(0, key.length - 42)}[CUT-REDACTED]`);
+    expect(M.maskClip("x Bearer abcdefgh", 2000, { end: true, cut: "end" })).toBe("x Bearer [CUT-REDACTED]");
+    expect(M.maskClip("ends with a newline\n", 2000, { end: true, cut: "end" })).toBe("ends with a newline\n");
+    expect(M.cutHead("[REDACTED]Bearer abcdefghijklmnop1234 tail").text).toBe("[CUT-REDACTED] tail");
+  });
+  test("max at or below more's length, NaN and Infinity", () => {
+    expect([M.maskClip("abcdef", 2, { more: "…" }), M.maskClip("abcdef", 1, { more: " [...]" }), M.maskClip("abc", NaN), M.maskClip(`a ${S}`, Infinity)]).toEqual(["a…", " ", "", "a [REDACTED]"]);
+  });
+});
+
+describe("Stage 5.6q: no raw cut inside a masking call (src/)", () => {
+  test("the lexer: calls in code and in a template's ${}, not in comments, strings or regular expressions", () => {
+    const src = 'a(maskAll(x).slice(0, 2)); // maskAll(y.slice(-1))\nconst s = "maskAll(z)", r = /maskAll\\(/; t = `${maskExec(w.slice(1))} maskAll(q)`;';
+    expect(maskCalls(src).map((c) => [c.fn, c.args, slicedAfter(c.after)])).toEqual([["maskAll", "x", true], ["maskExec", "w.slice(1)", false]]);
+    expect(codeOnly('x = "a(b"; y = (c)')).toBe('x = "   "; y = (c)');
+  });
+  test("src/: no .slice( in the arguments of maskAll or maskExec", () => {
+    const found: string[] = [];
+    let calls = 0;
+    for (const f of srcFiles()) {
+      if (f === "mask.ts") continue;
+      for (const c of maskCalls(readFileSync(join(ROOT, "src", f), "utf8"))) {
+        calls++;
+        if (/\.slice\(/.test(c.args)) found.push(`src/${f}:${c.line} ${c.text.slice(0, 100)}`);
+      }
+    }
+    expect(calls).toBeGreaterThan(300); // (the lexer sees the calls)
+    expect(found).toEqual([]);
   });
 });

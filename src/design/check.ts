@@ -22,7 +22,7 @@
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { onSessionDeleted } from "../agent.ts";
-import { maskAll } from "../mask.ts";
+import { maskClip } from "../mask.ts";
 import { run as sandboxRun, type ProjectSandboxes } from "../project-sandbox.ts";
 import { sniffImage } from "../upload.ts";
 import { DEFAULT_VIEWPORTS, isViewport, VIEWPORTS, type Viewport } from "./limits.ts";
@@ -65,7 +65,7 @@ export function readRunnerOutput(stdout: string, sizes: readonly string[], runDi
   let j: any;
   try { j = at >= 0 ? JSON.parse(stdout.slice(at)) : undefined; } catch { return undefined; }
   if (!j || typeof j !== "object") return undefined;
-  const clean = (s: string) => maskAll(s.split(`file://${runDir}/`).join("").split(`${runDir}/`).join("")).slice(0, 300);
+  const clean = (s: string) => maskClip(s.split(`file://${runDir}/`).join("").split(`${runDir}/`).join(""), 300);
   const viewports: ViewportCheck[] = [];
   for (const size of sizes) {
     const v = Array.isArray(j.viewports) ? j.viewports.find((x: any) => x?.size === size) : undefined;
@@ -117,7 +117,7 @@ export function designChecker(deps: DesignCheckerDeps) {
       if (r.code === null) return { result: { status: "skipped", reason: "stopped", viewports: [] }, shots: [] };
       const result = readRunnerOutput(r.stdout, sizes, run.dir);
       if (!result) {
-        deps.log(`design check of session ${cid}: no result (exit ${r.code}): ${maskAll(r.stderr.slice(-300))}`);
+        deps.log(`design check of session ${cid}: no result (exit ${r.code}): ${maskClip(r.stderr, 300, { end: true, ...(r.truncated ? { cut: "end" as const } : {}) })}`);
         return { result: { status: "skipped", reason: "the check gave no result", viewports: [] }, shots: [] };
       }
       const shots: { name: string; bytes: Uint8Array }[] = [];

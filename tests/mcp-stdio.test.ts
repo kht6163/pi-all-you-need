@@ -114,6 +114,10 @@ describe("pure parts", () => {
     expect(stderrLine(`boot with ${SECRET}`)).toContain("[REDACTED]");
     const long = stderrLine(`${"a ".repeat(1500)}${SECRET}`);
     expect([long.length <= 2010, long.includes(SECRET), long.endsWith(" [...]")]).toEqual([true, false, true]);
+    // (Stage 5.6q, D297) masked first, so the 2000-character cut needs no [CUT-REDACTED]; a marker at it is left out whole
+    const at = stderrLine(`${"b".repeat(1995)} ${SECRET} more`);
+    expect(stderrLine(`part ${SECRET.slice(0, 12)}`, true)).toBe("part [CUT-REDACTED]"); // (a part whose line goes on)
+    expect(at).toBe(`${"b".repeat(1995)}  [...]`); // was "bbb… [[CUT-REDACTED] [...]" (cut inside [REDACTED], then cutTail)
   });
 
   test("nextMcpStep: 1, 2, 4 ... 60 s; a stable run starts again; 5 ends before initialize in a row or 8 crashes in 10 minutes: broken", () => {

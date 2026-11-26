@@ -39,7 +39,7 @@ import { accessSync, closeSync, constants, existsSync, mkdirSync, openSync, read
 import { basename, isAbsolute, join } from "node:path";
 import { fileIdentity, holds } from "../github.ts";
 import { writeFileAtomic } from "../home.ts";
-import { forcedCut, maskAll, maskHead } from "../mask.ts";
+import { forcedCut, maskAll, maskClip } from "../mask.ts";
 import { canonicalJson, DOCKER_DIGEST, DOCKER_VALUE_FLAGS, NPM_EXACT, PEP440_EXACT, refuse, sha256hex, McpRefused } from "./config.ts";
 import { checkPinnedFiles, ensureMcpDirs, fileSha, installFile, mcpEnv, ownDir, readInstall, substitute, type McpPaths, type PinnedFile } from "./host.ts";
 import { killGroup, newNonce, procStat, removePgid, removeRun, sweepByNonce, writePgid, writeRun } from "./procs.ts";
@@ -239,9 +239,10 @@ export type RunOptions = {
   runtime: string;
 };
 export type RunResult = { code: number | null; signal: string | null; stdout: string; timedOut: boolean; aborted: boolean };
-/** One output line as the log keeps it: its start masked (exact secrets and patterns; at most 8192 characters, cut where no
- * secret straddles: maskHead, Stage 5.3b), then cut to 2000 characters. */
-const outLine = (raw: string) => { const m = maskHead(raw, 8192); return m.length > 2000 ? `${m.slice(0, 2000)} [...]` : m; };
+/** One output line as the log keeps it: masked first (exact secrets and patterns), then cut to 2000 characters, " [...]"
+ * after (maskClip, Stage 5.6q; it was maskHead's 8192, Stage 5.3b). */
+const outLine = (raw: string, cut?: "start" | "end" | "both") => maskClip(raw, 2000 + OUT_MORE.length, { more: OUT_MORE, ...(cut ? { cut } : {}) });
+const OUT_MORE = " [...]";
 /**
  * Runs one host program as 3.7c runs a server (§3.2): the run record before the spawn, `setpriv --pdeathsig KILL --`
  * when there is one, detached (its own group), the pgid file; on the time limit or the signal SIGTERM then SIGKILL to
@@ -268,18 +269,20 @@ export async function runHost(o: RunOptions): Promise<RunResult> {
   let stdout = "", kept = 0, timedOut = false, aborted = false;
   const lines = async (stream: ReadableStream<Uint8Array>, keep: boolean) => {
     const dec = new TextDecoder();
-    let pending = "";
+    // carried: pending starts where a part of its line was cut off (its first word is that cut's fragment)
+    let pending = "", carried = false;
     try {
       for await (const chunk of stream) {
         if (keep && o.capture && kept < o.capture) { const t = dec.decode(chunk, { stream: true }); const take = t.slice(0, o.capture - kept); stdout += take; kept += take.length; pending += t; }
         else pending += dec.decode(chunk, { stream: true });
         let nl: number;
-        while ((nl = pending.indexOf("\n")) >= 0) { const l = pending.slice(0, nl).replace(/\r$/, ""); pending = pending.slice(nl + 1); if (l.trim()) o.line?.(outLine(l)); }
+        while ((nl = pending.indexOf("\n")) >= 0) { const l = pending.slice(0, nl).replace(/\r$/, ""); pending = pending.slice(nl + 1); if (l.trim()) o.line?.(outLine(l, carried ? "start" : undefined)); carried = false; }
         // a long line without a newline goes out in parts, cut where no known secret or token straddles (forcedCut): the
         // rest starts the next part (a cut at 8192 showed a secret's end there, Stage 5.3b)
-        if (pending.length > 8192) { const cut = forcedCut(pending); o.line?.(outLine(cut > 0 ? pending.slice(0, cut) : pending)); pending = cut > 0 ? pending.slice(cut) : ""; }
+        // (no such place: all of it; either way the part's ends are cuts: marked, Stage 5.6q)
+        if (pending.length > 8192) { const cut = forcedCut(pending); o.line?.(outLine(cut > 0 ? pending.slice(0, cut) : pending, carried ? "both" : "end")); pending = cut > 0 ? pending.slice(cut) : ""; carried = true; }
       }
-      if (pending.trim()) o.line?.(outLine(pending));
+      if (pending.trim()) o.line?.(outLine(pending, carried ? "start" : undefined));
     } catch {}
   };
   const readers = Promise.all([lines(proc.stdout as ReadableStream<Uint8Array>, true), lines(proc.stderr as ReadableStream<Uint8Array>, false)]);
@@ -389,7 +392,7 @@ export async function installPackage(j: InstallJob): Promise<PackageRecord> {
     const nonce = newNonce();
     const env = toolEnv({ server: s, mp: j.mp, from: j.env, projectPaths: j.projectPaths(), nonce, extra });
     const argv = [...program, ...args];
-    j.line(maskAll(`$ ${runtime} ${args.join(" ")}`).slice(0, 2000));
+    j.line(maskClip(`$ ${runtime} ${args.join(" ")}`, 2000));
     const r = await runHost({ argv, cwd, env, nonce, mp: j.mp, id: s.id, setpriv: j.setpriv, timeoutMs, line: j.line, capture, signal: j.signal, runtime });
     if (r.aborted) throw failed("the install was cancelled");
     if (r.timedOut) throw failed(`${runtime} did not finish in ${Math.round(timeoutMs / 60_000) || 1} minutes`);

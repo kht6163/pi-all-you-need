@@ -23,7 +23,7 @@
  */
 import type { JSONRPCMessage, Transport } from "@modelcontextprotocol/client";
 import { existsSync } from "node:fs";
-import { containsKnownSecret, maskAll, maskCutTail } from "../mask.ts";
+import { containsKnownSecret, maskAll, maskClip } from "../mask.ts";
 import { refuse } from "./config.ts";
 import { ensureMcpDirs, mcpEnv, neutralCwd, projectFolder, SETPRIV, substitute, type McpPaths } from "./host.ts";
 import { dockerRm, homeTagOf, packageLaunch } from "./install.ts";
@@ -37,6 +37,8 @@ const sdk = await import("@modelcontextprotocol/client");
 export const SEND_MAX = 4 * 1024 * 1024;
 /** A stderr line kept before masking (the rest of a longer line is dropped) and after (§3.2: masked first, then cut). */
 const STDERR_LINE_RAW = 8192, STDERR_LINE = 2000;
+/** The most of a non-JSON stdout line masked for its 200-character note (a line may be megabytes). */
+const JUNK_MASKED = 65_536;
 /** Non-JSON stdout lines shown in the ring, and JSON lines in a row that are not JSON-RPC before the server is killed. */
 const JUNK_SHOWN = 20, PROTOCOL_KILL = 50;
 
@@ -75,13 +77,15 @@ export class LineSplitter {
     return out;
   }
 }
-/** A stderr line as the ring and the log keep it: masked first (exact secrets and patterns), then cut. */
-export function stderrLine(raw: string): string {
-  const clipped = raw.length > STDERR_LINE_RAW;
-  const masked = maskAll(clipped ? raw.slice(0, STDERR_LINE_RAW) : raw);
-  if (!clipped && masked.length <= STDERR_LINE) return masked;
-  return `${maskCutTail(masked.slice(0, STDERR_LINE))} [...]`;
+/**
+ * A stderr line as the ring and the log keep it: masked whole first (exact secrets and patterns), then cut to
+ * STDERR_LINE characters, " [...]" after (maskClip, Stage 5.6q: no raw cut before masking, so no [CUT-REDACTED]).
+ * `cut`: the line goes on past `raw` (a part over STDERR_LINE_RAW without its end): its end may be a secret's start.
+ */
+export function stderrLine(raw: string, cut = false): string {
+  return maskClip(raw, STDERR_LINE + LINE_MORE.length, { more: LINE_MORE, ...(cut ? { cut: "end" as const } : {}) });
 }
+const LINE_MORE = " [...]";
 
 /** `container` (Stage 3.7d, the docker kind): the container's name and the recorded docker, removed at close. */
 export type StdioSpawn = { id: string; argv: string[]; cwd: string; env: Record<string, string>; nonce: string; container?: { name: string; docker: string } };
@@ -184,7 +188,7 @@ export class HostStdioTransport implements Transport {
     let value: unknown;
     try { value = JSON.parse(line); } catch {
       this.junk++;
-      if (this.junk <= JUNK_SHOWN) this.h.stderr(`stdout(non-JSON): ${stderrLine(line.slice(0, 4096)).slice(0, 200)}`);
+      if (this.junk <= JUNK_SHOWN) this.h.stderr(`stdout(non-JSON): ${maskClip(line.slice(0, JUNK_MASKED), 200, line.length > JUNK_MASKED ? { cut: "end" } : {})}`);
       return;
     }
     let msg: JSONRPCMessage;
@@ -211,7 +215,7 @@ export class HostStdioTransport implements Transport {
           this.h.stderr(stderrLine(raw));
         }
         if (pending.length > STDERR_LINE_RAW) {
-          if (!skipping) this.h.stderr(stderrLine(pending));
+          if (!skipping) this.h.stderr(stderrLine(pending, true));
           skipping = true;
           pending = "";
         }

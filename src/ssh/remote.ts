@@ -23,7 +23,7 @@ import { ProjectError, type Project } from "../projects.ts";
 import type { LongProc, RunOptions, RunResult } from "../project-sandbox.ts";
 import { checkScript, installScript, lspArchive, LSP_REMOTE_DIR, memoryScript } from "../lsp/remote.ts";
 import { binaryRel, ensureBinary, hostBinaryScript, hostCheckScript, targetOf, type BinaryName } from "../lsp/binaries.ts";
-import { maskAll } from "../mask.ts";
+import { maskClip } from "../mask.ts";
 import { HelperStartError, type SandboxFs } from "../sandbox.ts";
 import { createRemoteEnv, type RemoteExec } from "./env.ts";
 import { createRemoteFiles, sshHostSection, type RemoteFiles } from "./remote-files.ts";
@@ -354,7 +354,7 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
           if (!out.startsWith("ok ")) {
             o.log(`lsp: installing the language servers on ${nameOf(hostId)} (${Math.round(a.bytes.length / 1048576)} MiB)`);
             const r = await run(["/bin/sh", "-c", installScript(a.sha12)], { stdin: a.bytes, timeoutMs: 600_000 });
-            if (r.code !== 0) throw new Error(`could not install the language servers on the host: ${maskAll((r.stderr || r.stdout).trim().slice(-300))}`);
+            if (r.code !== 0) throw new Error(`could not install the language servers on the host: ${maskClip((r.stderr || r.stdout).trim(), 300, { end: true, ...(r.truncated || r.code === null ? { cut: "end" as const } : {}) })}`);
             out = r.stdout.trim().split("\n").pop() ?? "";
           }
           if (!out.startsWith("ok /")) throw new Error("the host's home folder is not known");
@@ -385,7 +385,7 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
           if (!out.startsWith("ok ")) {
             o.log(`lsp: installing ${name} on ${nameOf(hostId)} (${target})`);
             const r = await run(["/bin/sh", "-c", hostBinaryScript(rel, name)], { stdin: readFileSync(bin.gz), timeoutMs: 600_000 });
-            if (r.code !== 0) throw new Error(`could not install ${name} on the host: ${maskAll((r.stderr || r.stdout).trim().slice(-300))}`);
+            if (r.code !== 0) throw new Error(`could not install ${name} on the host: ${maskClip((r.stderr || r.stdout).trim(), 300, { end: true, ...(r.truncated || r.code === null ? { cut: "end" as const } : {}) })}`);
             out = r.stdout.trim().split("\n").pop() ?? "";
           }
           if (!out.startsWith("ok /")) throw new Error("the host's home folder is not known");

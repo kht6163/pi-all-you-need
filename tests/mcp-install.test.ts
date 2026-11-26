@@ -10,7 +10,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { basename, join } from "node:path";
-import { registerSecret } from "../src/mask.ts";
+import { maskAll, registerSecret } from "../src/mask.ts";
 import { applySecrets, buildServer, launchHash, McpRefused, McpStore, type ValidateCtx } from "../src/mcp/config.ts";
 import { ensureMcpDirs, installFile, mcpPaths, readInstall } from "../src/mcp/host.ts";
 import { containerNameRe, dockerRunFlags, homeTagOf, latestVersion, packagePin, registryUrl, runHost, specHash } from "../src/mcp/install.ts";
@@ -157,6 +157,31 @@ describe("pure parts", () => {
     expect(r.code).toBe(0);
     expect(lines.filter((l) => l.includes(S.slice(0, 10)) || l.includes(S.slice(10)))).toEqual([]);
     expect(lines.at(-1)).toEndWith("[REDACTED] tail");
+  }, 30_000);
+
+  test("(Stage 5.6q, D297) runHost: a line's 2000-character cut leaves a marker out whole (it showed \"[REDA [...]\")", async () => {
+    const script = `console.log(${JSON.stringify(`${"y".repeat(1995)} `)} + process.env.S + " more")`;
+    const root = join(tmp, "cut2000");
+    const lines: string[] = [];
+    const r = await runHost({ argv: [BUN, "-e", script], cwd: tmp, env: { PATH: "/usr/bin:/bin", HOME: fakeHome, S: SECRET }, nonce: newNonce(), id: "cut2000", setpriv: null,
+      mp: mcpPaths({ root, run: join(root, "run"), logs: join(root, "logs") }), timeoutMs: 20_000, line: (l) => lines.push(l), runtime: "bun" });
+    expect(r.code).toBe(0);
+    expect(lines).toEqual([`${"y".repeat(1995)}  [...]`]);
+  }, 30_000);
+
+  test("(Stage 5.6q) runHost: the part after a forced cut starts at a cut: its first word is marked (a Bearer credential whose scheme the part before kept showed)", async () => {
+    const cred = `npm_${"A1b2C3d4E5".repeat(4)}`; // only Bearer's pattern hides it
+    const line = `${"x".repeat(8128)}Authorization: Bearer ${cred} and the rest of the line`;
+    expect(maskAll(line)).not.toContain(cred.slice(10));
+    const script = `process.stdout.write(${JSON.stringify(line.slice(0, 8193))}); await Bun.sleep(400); process.stdout.write(${JSON.stringify(`${line.slice(8193)}\n`)});`;
+    const root = join(tmp, "carried");
+    const lines: string[] = [];
+    const r = await runHost({ argv: [BUN, "-e", script], cwd: tmp, env: { PATH: "/usr/bin:/bin", HOME: fakeHome }, nonce: newNonce(), id: "carried", setpriv: null,
+      mp: mcpPaths({ root, run: join(root, "run"), logs: join(root, "logs") }), timeoutMs: 20_000, line: (l) => lines.push(l), runtime: "bun" });
+    expect(r.code).toBe(0);
+    expect(lines.length).toBeGreaterThan(1);
+    expect(lines.filter((l) => l.includes(cred.slice(10)))).toEqual([]);
+    expect(lines.at(-1)).toBe("[CUT-REDACTED] and the rest of the line");
   }, 30_000);
 });
 
