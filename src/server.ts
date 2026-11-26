@@ -9,7 +9,7 @@ import type { CodeMode } from "./codemode.ts";
 import { COMPACTION_FILE, compactionReader } from "./compaction.ts"; // data/compaction.json (Stage 3.9x, D182)
 import { archiveSession, compactOutcome, compactSession, ContextRefused, resetSession, sessionInstructions, setSessionInstructions, context, createSession, deleteSession, deleteSessionLocked, exportSession, getSession, imageInput, listSessions, openAgent, projectSessions, renameSession, sendMessage, sessionModelInfo, sessionProject, sessionOccupied, sessionEdits, noteRevert, setSessionModel, runStartedAt, stoppedTasks, stopSession, summarize, historyItems, toolResultText, toolResultImage, MAX_HISTORY_LIMIT, searchSession, MAX_SEARCH_QUERY, withdrawQueued, editQueued, clearGoal, forkPoint, forkSession, branchSession, resendPoint, resendText, resendFork, checkSendable, checkModelChoice, forkedFromInfo, isForkAncestor, ForkRefused, attachWorktree, detachWorktree, sessionWorktree, worktreeField, worktreeSharers, sessionFolder, withSessionLock, sessionRow, InputRejected, QueueFull, SessionGone, TitleInvalid, type Agent, type ThinkingLevel } from "./agent.ts";
 import { PROJECT_ID, ProjectError, ProjectStore, within, type Project } from "./projects.ts";
-import { migrateLegacyDefault } from "./legacy.ts";
+import { LEGACY_SCAN_FILE, migrateLegacyDefault } from "./legacy.ts";
 import { ProjectSandboxes } from "./project-sandbox.ts";
 import { createHostModes, HOST_PROJECTS_EXTENSION, type HostModes } from "./host-mode.ts"; // host-mode projects: a project's sandbox off (Stage 4.7c, D220)
 import { Backends, shellArgv, type ProjectBackend } from "./backend.ts";
@@ -640,7 +640,8 @@ export async function serve(opts: ServeOptions) {
     teams: true,
     thinkingLevel: opts.thinkingLevel,
   });
-  try { await migrateLegacyDefault(agent, projects, { folder: paths.legacyWorkspace, log: (l) => log(l) }); } finally { migrated(); }
+  // (Stage 5.3f) data/legacy-scan.json: a scan that found none is not done again for the conversations it looked at
+  try { await migrateLegacyDefault(agent, projects, { folder: paths.legacyWorkspace, log: (l) => log(l), mark: join(paths.data, LEGACY_SCAN_FILE) }); } finally { migrated(); }
   // Status rows, the expired-sign-in sweep and model rows (registry.ts); sign-in flows (login-flow.ts).
   const directory = new ProviderDirectory({ models: agent.registry, store: credentials, log });
   // OpenAI-compatible endpoints (Stage 4.7q, D229, src/endpoints.ts): data/endpoints.json + endpoint-keys.json (600), set

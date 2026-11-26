@@ -96,16 +96,19 @@ describe("the old default project's sessions become a normal project (legacy.ts)
     } finally { await s.stop(); }
   }, 120000);
 
-  test("no session of the old default project (a deleted one does not count): nothing is created or written", async () => {
+  test("no session of the old default project (a deleted one does not count): no project is created or written; how far the scan looked is (Stage 5.3f)", async () => {
     const home = join(tmp, "home-mig-none");
     mkdirSync(join(home, "workspace"), { recursive: true, mode: 0o700 });
-    await seedLegacy(home, realpathSync(join(home, "workspace")), { only: "deleted" });
+    const L = await seedLegacy(home, realpathSync(join(home, "workspace")), { only: "deleted" });
     const s = await startServer({ home, env: SERVER_ENV });
     try {
       const c = client(s.base);
       expect((await c.get("/api/projects")).j.projects).toEqual([]);
       expect((await c.get("/api/sessions")).j.sessions).toEqual([]);
       expect(existsSync(projectsFile(home))).toBe(false);
+      // the next start's scan stops at it (tests/legacy-scan.test.ts)
+      const mark = join(home, "data", "legacy-scan.json");
+      expect([JSON.parse(readFileSync(mark, "utf8")), mode(mark)]).toEqual([{ v: 1, noneThrough: Number(L.deleted) }, "600"]);
     } finally { await s.stop(); }
   }, 60000);
 

@@ -4,7 +4,12 @@
 // normal project:
 // - A project already marked `legacy:"default"` in projects.json: nothing to do (no scan; a second start is a no-op).
 // - Else one scan of every conversation (like countByProject) counts the non-deleted sessions of the old default
-//   project, active and archived. None: nothing is created or written.
+//   project, active and archived. None: no project is created or written; (Stage 5.3f) the newest conversation looked
+//   at is recorded in data/legacy-scan.json (LEGACY_SCAN_FILE, {v:1, noneThrough:<id>}), and the next start's scan stops
+//   at it: only conversations made since are looked at (ids only grow; one an older binary made later is still found).
+//   Before it, every start of a server without such sessions read every conversation's meta again before it answered
+//   (6000 of them: about 130 ms more to listen). A mark that cannot be read counts as none (a full scan); one that
+//   cannot be written is logged.
 // - Else ProjectStore.adoptLegacy(folder): ONE atomic write of projects.json that adds the folder as a normal project
 //   marked legacy (or marks the existing project with that realpath). The sessions themselves are NOT rewritten: the
 //   mark is the mapping (agent.ts projectOf: no projectId / "default" -> the legacy project). A crash before the write
@@ -20,8 +25,9 @@
 //   project (listed in a stand-in group, tools refused) until it is fixed and the server restarts.
 // After the migration the project is an ordinary one: rename, recolor, delete (with its sessions; the mark goes with
 // the entry, so sessions an older binary creates later are migrated again on the next start).
-import { statSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { isAbsolute } from "node:path";
+import { writeFileAtomic } from "./home.ts";
 import { AgentDoc } from "@earendil-works/pi-durable";
 import { context, isLegacySession, SessionMeta, type Agent } from "./agent.ts";
 import type { ProjectStore } from "./projects.ts";
@@ -36,23 +42,41 @@ export type LegacyMigration = {
   folder?: string;
   /** Sessions of the old default project found by the scan. */
   sessions: { active: number; archived: number };
+  /** (Stage 5.3f) Session metas the scan read (0: no scan, or nothing new since the recorded one). */
+  scanned?: number;
 };
 
 const isDir = (p: string) => { try { return statSync(p).isDirectory(); } catch { return false; } };
 
-/** See the header. `folder`: $PIAYN_HOME/workspace (home.ts paths.legacyWorkspace). Never throws. */
-export async function migrateLegacyDefault(agent: Agent, projects: ProjectStore, o: { folder: string; log?: (l: string) => void }): Promise<LegacyMigration> {
+/** (Stage 5.3f) The file in the data folder recording how far a scan found none (see the header). */
+export const LEGACY_SCAN_FILE = "legacy-scan.json";
+/** The recorded conversation id (0: none, or a file that is not one). */
+function readMark(file: string): number {
+  try { const n = JSON.parse(readFileSync(file, "utf8"))?.noneThrough; return Number.isSafeInteger(n) && n > 0 ? n : 0; } catch { return 0; }
+}
+
+/**
+ * See the header. `folder`: $PIAYN_HOME/workspace (home.ts paths.legacyWorkspace). `mark`: the LEGACY_SCAN_FILE path
+ * (the server's; without it every start scans every conversation). Never throws.
+ */
+export async function migrateLegacyDefault(agent: Agent, projects: ProjectStore, o: { folder: string; log?: (l: string) => void; mark?: string }): Promise<LegacyMigration> {
   const sessions = { active: 0, archived: 0 };
   const done = projects.legacyId;
   if (done) return { id: done, created: false, skipped: "done", sessions };
+  const through = o.mark ? readMark(o.mark) : 0;
   let newest: { id: unknown; at: number } | undefined;
+  let top = 0, scanned = 0;
   try {
     let cursor: any;
-    for (;;) {
+    scan: for (;;) {
       const c0 = cursor;
       const page: any = await agent.harness.commit((tx: any) => tx.scanConversations({ order: "descending" }, 200, c0), context);
       for (const c of page.items as any[]) {
+        const n = Number(c.id);
+        if (n <= through) break scan; // newest first: the rest was looked at by an earlier start
+        if (n > top) top = n;
         if (c.owner) continue; // subagent conversations are not sessions
+        scanned++;
         const meta: any = await agent.harness.snapshot(SessionMeta, c.id, context);
         if (!meta?.createdAt || meta.deletedAt || !isLegacySession(meta)) continue;
         if (meta.archivedAt) sessions.archived++; else sessions.active++;
@@ -66,7 +90,13 @@ export async function migrateLegacyDefault(agent: Agent, projects: ProjectStore,
     o.log?.(`legacy default project: could not scan the sessions (${String(e?.message ?? e)}); not migrated this time`);
     return { created: false, skipped: "failed", sessions };
   }
-  if (!newest) return { created: false, skipped: "none", sessions };
+  if (!newest) {
+    if (o.mark && top > through) {
+      try { writeFileAtomic(o.mark, `${JSON.stringify({ v: 1, noneThrough: top })}\n`); }
+      catch (e: any) { o.log?.(`legacy default project: could not record the scan (${String(e?.message ?? e)}); the next start scans again`); }
+    }
+    return { created: false, skipped: "none", sessions, scanned };
+  }
   if (projects.unreadable) {
     o.log?.(`legacy default project: ${sessions.active + sessions.archived} session(s) belong to it, but projects.json cannot be read; not migrated (they belong to no project until it is fixed)`);
     return { created: false, skipped: "unreadable", sessions };
