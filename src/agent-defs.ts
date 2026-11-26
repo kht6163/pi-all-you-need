@@ -375,7 +375,11 @@ export function applyDef(def: FoundDef, use: DefUse, o: DefOverrides): DefApplie
 /** A started child's instructions: piayn's own line about who it is, then the definition's (or the call's). */
 export const withDefInstructions = (base: string, def: string) => (def.trim() ? `${base}\n\n${def.trim()}` : base);
 
-/** The prompt section naming the definitions a session may start (none: no section, the prompt bytes stay). */
+/**
+ * The prompt section naming the definitions a session may start (none: no section, the prompt bytes stay). Since Stage
+ * 5.3i (D281) it is also where the tools' agent, instructions and extraInstructions parameters are explained (their
+ * descriptions only say which action takes them): only a session with definitions needs it.
+ */
 export function defsSection(defs: readonly FoundDef[], o: { subagents: boolean; teams: boolean }): string | undefined {
   const usable = defs.filter((x) => (o.subagents && x.use.includes("subagent")) || (o.teams && x.use.includes("team")));
   if (!usable.length) return undefined;
@@ -388,5 +392,5 @@ export function defsSection(defs: readonly FoundDef[], o: { subagents: boolean; 
     ].filter(Boolean);
     return `- ${x.name}${notes.length ? ` (${notes.join("; ")})` : ""}: ${x.description}`;
   });
-  return `Agent definitions the user made (start one with ${how} and agent: its name; it gets the definition's instructions, model, thinking and toolset, and your message as its brief, which it still needs in full). In the call, model, thinking, toolset and instructions replace the definition's and extraInstructions adds to its instructions, except what it locks. Prefer a definition that fits the work over a bare start:\n${lines.join("\n")}`;
+  return `Agent definitions the user made (start one with ${how} and agent: its name, which also names the new one unless you pass name; it gets the definition's instructions, model, thinking and toolset, and your message as its brief, which it still needs in full). In the call, model, thinking, toolset and instructions replace the definition's and extraInstructions adds to its instructions, except what it locks. Prefer a definition that fits the work over a bare start:\n${lines.join("\n")}`;
 }

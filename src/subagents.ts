@@ -768,15 +768,17 @@ export function createSubagents(deps: SubagentDeps) {
       name: Type.Optional(Type.String({ description: "Short kebab-case name, for example test-runner." })),
       message: Type.Optional(Type.String({ description: "spawn / message: the full brief (it does not see this conversation)." })),
       thinking: Type.Optional(Type.Union(deps.levels.map((l) => Type.Literal(l)), { description: "spawn only: its thinking level (default yours)." })),
-      // (Stage 3.4s: always in the schema, so the tool's bytes do not change with the owner's list; the list is a section)
-      model: Type.Optional(Type.String({ description: "spawn only: provider/modelId, one of the models the user allows (listed in your instructions). Leave it out to use your own model." })),
+      // (Stage 3.4s: always in the schema, so the tool's bytes do not change with the owner's list; the list is a section;
+      // Stage 5.3i, D281: the rule is the guide's sentence, not said twice)
+      model: Type.Optional(Type.String({ description: "spawn only: provider/modelId, one the user allows." })),
       // (Stage 3.4v: a read-only child, plan mode's policy for good; a message after the child's current work)
       toolset: Type.Optional(Type.Union([Type.Literal("all"), Type.Literal("read-only")], { description: "spawn only: read-only lets it read and run read-only commands (ls, grep, git log, ...) but not write, edit or run other commands. Default all." })),
       followUp: Type.Optional(Type.Boolean({ description: "message only: deliver after its current work instead of at its next pause." })),
-      // (Stage 3.9l, D174: an agent definition the user made, listed in your instructions)
-      agent: Type.Optional(Type.String({ description: "spawn only: the name of one of the user's agent definitions (listed in your instructions); name defaults to it. model, thinking and toolset given here replace the definition's, unless it locks them." })),
-      instructions: Type.Optional(Type.String({ description: "spawn with agent only: replaces the definition's instructions (unless it locks them)." })),
-      extraInstructions: Type.Optional(Type.String({ description: "spawn with agent only: added after the definition's instructions." })),
+      // (Stage 3.9l, D174: an agent definition the user made, listed in your instructions; Stage 5.3i, D281: how a call's
+      // values go with it is the agent_defs section's, which only a session with definitions gets)
+      agent: Type.Optional(Type.String({ description: "spawn only: the name of an agent definition your instructions list." })),
+      instructions: Type.Optional(Type.String({ description: "spawn with agent only." })),
+      extraInstructions: Type.Optional(Type.String({ description: "spawn with agent only." })),
       // (Stage 5.2g, D276: a workflow's op and definition, one loose object; its form is the workflow guide's)
       workflow: Type.Optional(Type.Object({}, { additionalProperties: true, description: "workflow only: {op, ...}; op guide tells the rest." })),
     }),

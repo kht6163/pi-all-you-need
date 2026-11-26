@@ -32,7 +32,7 @@ type Opened = Awaited<ReturnType<typeof A.openAgent>>;
 /** (Stage 4.9o, D259) the preamble's third line in every project kind (local, SSH, host mode): check before "done". */
 const DONE_CHECK = "Before you say work is done, check it: run its tests, build, or app, and read the result. Say plainly what you did not check; never claim a check you did not run.";
 const PRE = `You are piayn, a concise coding agent. Work in the project directory (the cwd section); tools cannot reach files outside it.\nbash runs in a sandbox with no network credentials. Never rerun a command that was interrupted unless asked.\n${DONE_CHECK}`;
-const CODEMODE_HINT = "Prefer one codemode script that batches independent tool calls (`await Promise.allSettled([...])`) over many single calls; scripts call tools.read/write/edit/bash, which run in the same sandbox. In codemode scripts check `exitCode` of `tools.bash`.";
+const CODEMODE_HINT = "Prefer one codemode script that batches independent tool calls (`await Promise.allSettled([...])`) over many single calls; its calls run in the same sandbox. In codemode scripts check `exitCode` of `tools.bash`.";
 const NET = "Network: off in this test.";
 /** A plain agent's preamble: the two lines, then the empty net note (the join leaves a trailing newline). */
 const PLAIN_PREAMBLE = `${PRE}\n`;
@@ -163,6 +163,9 @@ describe("the system prompt's sections are byte-identical to the pre-registry as
     expect(stripCodemode(lastSystem(on))).toEqual(rest(`${PRE}\n${CODEMODE_HINT}\n${NET}`, await codemodeOn(on)));
     // (Stage 4.7o, D227: the preamble's hint is the same in "only"; the codemode section's first line says the rest)
     expect(stripCodemode(lastSystem(only))).toEqual(rest(`${PRE}\n${CODEMODE_HINT}\n${NET}`, "<codemode …>"));
+    // (Stage 5.3i, D281) the hint no longer names the tools scripts call: the codemode section does, in both
+    const codemodeOf = (c: any) => String(lastSystem(c)[0][1].find(([k]: any) => k === "codemode")[1]);
+    for (const n of ["read", "write", "edit", "bash"]) expect([n, codemodeOf(on).includes(`tools.${n}`), codemodeOf(only).includes(`### \`${n}\``)]).toEqual([n, true, true]);
   });
 
   test("everything at once: every section in its order, codemode after cwd, instructions last", async () => {

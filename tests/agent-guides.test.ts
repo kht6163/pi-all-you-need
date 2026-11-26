@@ -4,6 +4,7 @@
 // failure). Server-free: the constants and the tools' descriptions. The spawn answer's bytes are pinned in
 // tests/subagents*.test.ts. Run: bun test tests/agent-guides.test.ts
 import { describe, expect, test } from "bun:test";
+import { defsSection } from "../src/agent-defs.ts";
 import { createSubagents, MAX_CHILDREN, SPAWNED, SUBAGENT_GUIDE } from "../src/subagents.ts";
 import { createTeams, MAX_RELAYED, TEAM_GUIDE, teamMessageText } from "../src/teams.ts";
 import { PIP_RELAY_NOTE, PIP_RULES } from "../src/pip.ts";
@@ -56,6 +57,38 @@ describe("agent guides (D148)", () => {
     expect(tool.description).toBe(SUBAGENT_GUIDE);
     expect(tool.parameters.properties.message.description).toBe("spawn / message: the full brief (it does not see this conversation).");
     expect(tool.parameters.properties.thinking.description).toBe("spawn only: its thinking level (default yours)."); // (Stage 5.2g: a level its model lacks is the spawn answer's note)
+  });
+
+  // (Stage 5.3i, D281) the parameters are in every request (their bytes never change with the owner's lists): how to use
+  // an agent definition is the agent_defs section's (only a session that has definitions gets it), the model rule the
+  // guide's; the parameters keep what they are for. Nothing the model needs is gone: the section and the guides say it.
+  test("agent definitions and models: short parameters; the agent_defs section and the guides say how to use them", () => {
+    const sa = createSubagents(base).tool.parameters.properties, tm = createTeams(base).tool.parameters.properties;
+    expect([sa.agent, sa.instructions, sa.extraInstructions, sa.model].map((p: any) => [p.type, p.description])).toEqual([
+      ["string", "spawn only: the name of an agent definition your instructions list."],
+      ["string", "spawn with agent only."],
+      ["string", "spawn with agent only."],
+      ["string", "spawn only: provider/modelId, one the user allows."],
+    ]);
+    expect([tm.agent, tm.instructions, tm.extraInstructions, tm.model].map((p: any) => [p.type, p.description])).toEqual([
+      ["string", "start only: the name of an agent definition your instructions list."],
+      ["string", "start with agent only."],
+      ["string", "start with agent only."],
+      ["string", "start only: provider/modelId, one the user allows."],
+    ]);
+    // what the parameters said before: the name, what a call's values do, the locks
+    const def = { name: "reviewer", description: "reviews", use: ["subagent", "team"], lock: [], instructions: "Review it.", scope: "project" } as any;
+    for (const on of [{ subagents: true, teams: false }, { subagents: false, teams: true }, { subagents: true, teams: true }]) {
+      const sec = defsSection([def], on)!;
+      for (const s of [
+        "and agent: its name, which also names the new one unless you pass name;",
+        "it gets the definition's instructions, model, thinking and toolset, and your message as its brief",
+        "In the call, model, thinking, toolset and instructions replace the definition's and extraInstructions adds to its instructions, except what it locks.",
+      ]) expect([on, s, sec.includes(s)]).toEqual([on, s, true]);
+    }
+    // the model rule: the default, the list, the argument, never another
+    expect(SUBAGENT_GUIDE).toContain("A subagent runs on your model unless the user allows others (your instructions list them, passed as model); never pick a model the user did not allow.");
+    expect(TEAM_GUIDE).toContain("A member runs on the lead's model unless the user allows others (your instructions list them, passed as model); never pick a model the user did not allow.");
   });
 
   test("a spawn's answer tells the agent to carry on, not to wait", () => {

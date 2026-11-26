@@ -524,7 +524,8 @@ export async function openAgent(opts: AgentOptions) {
   // An SSH remote project's host (Stage 3.9e2, §7.6, order 79): where its tools run (the host's name and stored
   // platform only: the same text for every session of the project, D158); a local project has none
   prompt.register("ssh_host", { order: 79, render: async (input: any) => (await remoteOf(input))?.section?.() });
-  // (Stage 4.9o, D259) the third line of each kind's preamble below is DONE_CHECK
+  // (Stage 4.9o, D259) the third line of each kind's preamble below is DONE_CHECK; (Stage 5.3i, D281) the codemode line
+  // says where a script's calls run, not their names: the codemode section names the tools scripts call
   prompt.register("preamble", {
     order: 0,
     tag: false,
@@ -539,7 +540,7 @@ export async function openAgent(opts: AgentOptions) {
           "bash runs on that host as its user account. Never rerun a command that was interrupted unless asked.",
           DONE_CHECK,
           ...(cm ? [
-            `Prefer one codemode script that batches independent tool calls (\`await Promise.allSettled([...])\`) over many single calls; scripts call tools.read/write/edit/bash, which run on that host. In codemode scripts check \`exitCode\` of \`tools.bash\`.`,
+            `Prefer one codemode script that batches independent tool calls (\`await Promise.allSettled([...])\`) over many single calls; its calls run on that host. In codemode scripts check \`exitCode\` of \`tools.bash\`.`,
           ] : []),
         ].join("\n");
       }
@@ -551,7 +552,7 @@ export async function openAgent(opts: AgentOptions) {
           "This project runs without a sandbox: bash and the file tools act on this computer as its user (the user's HOME, the network, paths outside the project too). Change nothing outside the project unless asked. Never rerun a command that was interrupted unless asked.",
           DONE_CHECK,
           ...(cm ? [
-            `Prefer one codemode script that batches independent tool calls (\`await Promise.allSettled([...])\`) over many single calls; scripts call tools.read/write/edit/bash, which run on this computer too. In codemode scripts check \`exitCode\` of \`tools.bash\`.`,
+            `Prefer one codemode script that batches independent tool calls (\`await Promise.allSettled([...])\`) over many single calls; its calls run on this computer too. In codemode scripts check \`exitCode\` of \`tools.bash\`.`,
           ] : []),
         ].join("\n");
       }
@@ -560,7 +561,7 @@ export async function openAgent(opts: AgentOptions) {
         "bash runs in a sandbox with no network credentials. Never rerun a command that was interrupted unless asked.",
         DONE_CHECK,
         ...(cm ? [
-          `Prefer one codemode script that batches independent tool calls (\`await Promise.allSettled([...])\`) over many single calls; scripts call tools.read/write/edit/bash, which run in the same sandbox. In codemode scripts check \`exitCode\` of \`tools.bash\`.`,
+          `Prefer one codemode script that batches independent tool calls (\`await Promise.allSettled([...])\`) over many single calls; its calls run in the same sandbox. In codemode scripts check \`exitCode\` of \`tools.bash\`.`,
         ] : []),
         opts.netNote ?? "",
       ].join("\n");

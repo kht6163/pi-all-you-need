@@ -43,7 +43,7 @@ describe("the tool's schema", () => {
     const schemas = [createSubagents(base), createSubagents({ ...base, models: withList([]) }), createSubagents({ ...base, models: withList([KEY, TEXT]) })].map((s) => s.tool.parameters);
     const p = schemas[0];
     expect(p.properties.model.type).toBe("string");
-    expect(p.properties.model.description).toBe("spawn only: provider/modelId, one of the models the user allows (listed in your instructions). Leave it out to use your own model.");
+    expect(p.properties.model.description).toBe("spawn only: provider/modelId, one the user allows."); // (Stage 5.3i, D281: the rule is the guide's)
     expect(p.required ?? []).not.toContain("model");
     for (const s of schemas) expect(JSON.stringify(s)).toBe(JSON.stringify(p));
   });

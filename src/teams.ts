@@ -439,15 +439,17 @@ export function createTeams(deps: TeamDeps) {
       message: Type.Optional(Type.String({ description: "start / send: the message, with everything the other session needs (it does not see this conversation)." })),
       steer: Type.Optional(Type.Boolean({ description: "send: deliver at the target's next pause instead of after its current work." })),
       thinking: Type.Optional(Type.Union(deps.levels.map((l) => Type.Literal(l)), { description: "start only: its thinking level; left out, the lead's. One its model lacks becomes the nearest lower one it has, else its lowest." })),
-      // (Stage 3.4t: always in the schema, so the tool's bytes do not change with the owner's list; the list is a section)
-      model: Type.Optional(Type.String({ description: "start only: provider/modelId, one of the models the user allows (listed in your instructions). Leave it out to use the lead's model." })),
+      // (Stage 3.4t: always in the schema, so the tool's bytes do not change with the owner's list; the list is a section;
+      // Stage 5.3i, D281: the rule is the guide's sentence, not said twice)
+      model: Type.Optional(Type.String({ description: "start only: provider/modelId, one the user allows." })),
       // (Stage 3.8f, D149)
       cwd: Type.Optional(Type.String({ description: "start only: the folder it works in, relative to yours (absolute allowed): one in the project, or in your worktree if you have one. Leave it out for your folder." })),
-      // (Stage 3.9l, D174: an agent definition the user made, listed in your instructions)
-      agent: Type.Optional(Type.String({ description: "start only: the name of one of the user's agent definitions (listed in your instructions); name defaults to it. model, thinking and toolset given here replace the definition's, unless it locks them." })),
+      // (Stage 3.9l, D174: an agent definition the user made, listed in your instructions; Stage 5.3i, D281: how a call's
+      // values go with it is the agent_defs section's)
+      agent: Type.Optional(Type.String({ description: "start only: the name of an agent definition your instructions list." })),
       toolset: Type.Optional(Type.Union([Type.Literal("all"), Type.Literal("read-only")], { description: "start with agent only: all or read-only (replaces the definition's, unless it locks it); read-only cannot be lifted later." })),
-      instructions: Type.Optional(Type.String({ description: "start with agent only: replaces the definition's instructions (unless it locks them)." })),
-      extraInstructions: Type.Optional(Type.String({ description: "start with agent only: added after the definition's instructions." })),
+      instructions: Type.Optional(Type.String({ description: "start with agent only." })),
+      extraInstructions: Type.Optional(Type.String({ description: "start with agent only." })),
     }),
     // not run again after a crash: a repeated start or send could do it twice; the model sees the interruption and lists
     replay: "unsafe",

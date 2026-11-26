@@ -60,7 +60,7 @@ describe("the pure parts", () => {
     expect(defsSection([], { subagents: true, teams: true })).toBeUndefined();
     expect(defsSection(defs, { subagents: false, teams: false })).toBeUndefined();
     const both = defsSection(defs, { subagents: true, teams: true })!;
-    expect(both).toStartWith("Agent definitions the user made (start one with subagent spawn or team start and agent: its name;");
+    expect(both).toStartWith("Agent definitions the user made (start one with subagent spawn or team start and agent: its name, which also names the new one unless you pass name;");
     expect(both).toEndWith("\n- reviewer (read-only; locks toolset): reviews\n- tester (subagent only): runs tests\n- lead-ish (team member only): long work");
     expect(defsSection(defs, { subagents: true, teams: false })!).toEndWith("\n- reviewer (read-only; locks toolset): reviews\n- tester: runs tests");
   });
@@ -133,6 +133,8 @@ describe("over HTTP (stub server)", () => {
     const sec = await reply(s, "STUB_SECTION:agent_defs");
     expect(sec).toContain("- reviewer (read-only; locks toolset): project reviewer");
     expect(sec).toContain("- helper: a helper");
+    // (Stage 5.3i, D281) how to use one is here, not in the tool's parameters
+    expect(sec).toContain("start one with subagent spawn and agent: its name, which also names the new one unless you pass name;");
     // spawn by definition: name defaults to it; read-only; the definition's instructions after piayn's line
     const t1 = await tool(c, s, "subagent", { action: "spawn", agent: "reviewer", message: "STUB_CWD" });
     expect(t1.output).toMatch(/^Started reviewer \(session \d+\) on piayn-stub\/stub, read-only, from the agent definition reviewer\. /);
