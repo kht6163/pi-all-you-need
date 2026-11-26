@@ -7,9 +7,9 @@
 //   globals aside, no @types/bun here) are none.
 // - No value-import cycle in src/: a module split from agent.ts imports agent.ts for types only (`import type`), as no
 //   module agent.ts loads imports it back (in a cycle one module's top level runs before the other's exports exist).
-// - What moved (from 5.7s2 on, a row per Stage): the new module exports each name, agent.ts declares none of them, and
-//   agent.ts's export of a name it exported before is the same value (so every module importing it from there is as it
-//   was). The transcript's kinds stay in their order (the moves register them as agent.ts did, A1 -> A2 -> A3).
+// - What moved (from 5.7s2 on, a row per Stage): the new module exports each name, agent.ts (server.ts, from 5.7s8)
+//   declares none of them, and its export of a name it exported before is the same value (so every module importing it
+//   from there is as it was). The transcript's kinds stay in their order (the moves register them as agent.ts did, A1 -> A2 -> A3).
 // Run: bun test tests/src-modules.test.ts
 import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
@@ -122,6 +122,11 @@ const MOVED_FROM_AGENT: [string, string[], string[]][] = [
   ["context-ops.ts", ["compactOutcome", "compactSession", "ContextRefused", "contextText", "MAX_HANDOFF", "MAX_INSTRUCTIONS", "resetSession",
     "sessionInstructions", "setSessionInstructions"], []], // 5.7s7
 ];
+/** What moved out of src/server.ts, as MOVED_FROM_AGENT. */
+const MOVED_FROM_SERVER: [string, string[], string[]][] = [
+  ["bind.ts", ["addrClass", "bindRefusal", "canonicalHost", "checkPort", "ipv6Hextets", "isWildcardHost", "listenError", "normHostPort", "originFor",
+    "PortInUse"], []], // 5.7s8
+];
 /** The kinds src/transcript.ts registers (entryViews.register's first argument as written), agent.ts none of them. */
 const KINDS_IN_TRANSCRIPT = [
   // 5.7s3: the features' kinds
@@ -132,7 +137,7 @@ const KINDS_IN_TRANSCRIPT = [
   '"pi.user"', "ATTACH_ENTRY_KIND", '"pi.assistant"', '"pi.tool-result"', '"pi.compaction"', '"pi.reset"',
 ];
 
-describe("moved out of src/agent.ts (Stage 5.7s2 on)", () => {
+describe("moved out of src/agent.ts and src/server.ts (Stage 5.7s2 on)", () => {
   test("each moved name: its module exports it, agent.ts declares it no more, agent.ts's export is the module's", async () => {
     const declared = topLevelNames(join(SRC, "agent.ts"));
     for (const [file, again, used] of MOVED_FROM_AGENT) {
@@ -141,6 +146,16 @@ describe("moved out of src/agent.ts (Stage 5.7s2 on)", () => {
         expect([file, name, mod[name] !== undefined, declared.has(name)]).toEqual([file, name, true, false]);
       }
       for (const name of again) expect([file, name, (agent as any)[name] === mod[name]]).toEqual([file, name, true]);
+    }
+  });
+
+  test("each name moved out of src/server.ts: the same checks", async () => {
+    const server = await import("../src/server.ts");
+    const declared = topLevelNames(join(SRC, "server.ts"));
+    for (const [file, again, used] of MOVED_FROM_SERVER) {
+      const mod = await import(join(SRC, file));
+      for (const name of [...again, ...used]) expect([file, name, mod[name] !== undefined, declared.has(name)]).toEqual([file, name, true, false]);
+      for (const name of again) expect([file, name, (server as any)[name] === mod[name]]).toEqual([file, name, true]);
     }
   });
 
