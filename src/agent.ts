@@ -24,7 +24,7 @@ import { pricingModels, type PriceSource } from "./models.ts"; // estimated pric
 import { CACHE_KEEPER_EXTENSION, createAgentCacheKeeper } from "./cache-keeper.ts"; // prompt cache warming (Stage 3.9w, D181)
 import { InMemoryCredentialStore, type CredentialStore } from "@earendil-works/pi-ai";
 import { ProviderError, type ModelRef, type ProviderStore } from "./provider.ts";
-import { buildRegistry, createStubProviders, resolveThinking } from "./registry.ts";
+import { buildRegistry, createStubProviders, modelsGeneration, resolveThinking } from "./registry.ts";
 import { createConfinedEnv, type SandboxFs } from "./sandbox.ts";
 import type { PathFlavor } from "./path-flavor.ts";
 import { within } from "./projects.ts";
@@ -403,6 +403,24 @@ export type ThinkingLevel = (typeof THINKING_LEVELS)[number];
  */
 export const DONE_CHECK = "Before you say work is done, check it: run its tests, build, or app, and read the result. Say plainly what you did not check; never claim a check you did not run.";
 
+/**
+ * pi-durable's host settings (openAgent): a function, read at each use (Stage 3.9x, D182), so an edit of
+ * data/compaction.json applies to the next generation and compaction. One tool at a time (toolExecution sequential): no
+ * tool can race another tool's path check (and the file helper serializes I/O anyway); a script's nested calls ignore
+ * this, the read/write lock (lockedTool) keeps them from racing. `extensions`: the default selection.
+ * (Stage 5.3e) `compaction` is a getter, not a value made at each call: pi-durable calls the settings on every commit and
+ * document touch for documentRetentionMs and progress.persistWithinMs alone, and reads compaction only where it resolves
+ * every setting (a generation, a compaction, the scheduler's retention) — the reader (a stat of the file, each model's
+ * reserve) runs there only. Not spread or copied here: a spread runs the getter.
+ */
+export function durableSettings(extensions: unknown, compaction?: () => CompactionSettings): () => Record<string, unknown> {
+  return () => {
+    const s: Record<string, unknown> = { toolExecution: "sequential", extensions };
+    if (compaction) Object.defineProperty(s, "compaction", { get: compaction, enumerable: true, configurable: true });
+    return s;
+  };
+}
+
 export async function openAgent(opts: AgentOptions) {
   // Every model output is masked before pi-durable stores it (see maskingModels in models.ts).
   // The registry (registry.ts buildRegistry) holds pi-ai's built-in providers over the credential store; the provider
@@ -431,7 +449,8 @@ export async function openAgent(opts: AgentOptions) {
   const modelRef = (): ModelRef | undefined => (opts.provider ? opts.provider.modelRef() : opts.modelId && !opts.stub ? { provider: PROVIDER_ID, modelId: opts.modelId } : undefined) ?? (opts.stub ? STUB_REF : undefined);
   const thinkingLevel = opts.thinkingLevel ?? ("off" as ThinkingLevel);
   // (Stage 4.9b, D247) with a reader, each model the registry knows gets room for its summary unless the owner set a reserve
-  const compactionRead = opts.compaction ? reservingReader(opts.compaction, () => base.getModels()) : undefined;
+  // (Stage 5.3e) the models listed again only when the registry changed (registry.ts modelsGeneration)
+  const compactionRead = opts.compaction ? reservingReader(opts.compaction, () => base.getModels(), () => modelsGeneration(base)) : undefined;
   /** The compaction settings now (Stage 3.9x, D182; src/compaction.ts): {} without a reader (pi-durable's defaults). */
   const compactionNow = (): CompactionSettings => { try { return compactionRead?.() ?? {}; } catch { return {}; } };
   /** The level a request to `ref` uses for the wanted level: clampThinkingLevel (as given for an unknown model). */
@@ -1367,11 +1386,8 @@ export async function openAgent(opts: AgentOptions) {
       const projectId = meta?.createdAt ? projectOf(meta, opts.legacyProject?.()) || null : undefined;
       return opts.envFor({ conversationId: target.conversationId, cwd: target.cwd, projectId });
     }) as any,
-    // One tool at a time: no tool can race another tool's path check (and the file helper serializes I/O anyway).
-    // A script's nested calls ignore this; the read/write lock (lockedTool) keeps them from racing.
     // The default selection leaves code mode out: "off" is a session without a stored selection.
-    // (Stage 3.9x: a function, read at each generation and compaction, so an edit of data/compaction.json applies to the next one)
-    settings: () => ({ toolExecution: "sequential", extensions: defaultExtensions as any, ...(opts.compaction ? { compaction: compactionNow() } : {}) }),
+    settings: durableSettings(defaultExtensions, opts.compaction ? compactionNow : undefined) as any,
     // (pi-durable 1.5: one Report, its kind and error)
     onReport: (r: any) => { opts.log("pi-durable:", reportLine(r)); },
     ...(opts.now ? { now: opts.now } : {}),

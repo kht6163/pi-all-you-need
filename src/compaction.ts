@@ -137,12 +137,23 @@ export const SMALL_WINDOW = 65_536;
  * JSON) and the models (each one's provider, id, maxTokens and contextWindow, in order) are as before: pi-durable reads
  * the settings several times as a run starts, and making about 1600 entries each time held the event loop for tens of
  * milliseconds there. The value given is shared: it is not to be changed.
+ *
+ * (Stage 5.3e) `generation`, the registry's change count (registry.ts modelsGeneration): while it is the number it was
+ * when the value was made, the models are not listed again (listing them, about 1600 copied from every provider, and
+ * comparing them was most of the cost of a read). Without it (undefined), the list is compared at each read as above.
  */
-export function reservingReader(read: () => CompactionSettings, models: () => Iterable<ReserveModel>): () => CompactionSettings {
-  let seenRaw: CompactionSettings | undefined, seenJson = "", seenModels: unknown[] = [], made: CompactionSettings | undefined;
+export function reservingReader(read: () => CompactionSettings, models: () => Iterable<ReserveModel>, generation?: () => number | undefined): () => CompactionSettings {
+  let seenRaw: CompactionSettings | undefined, seenJson = "", seenModels: unknown[] = [], made: CompactionSettings | undefined, seenGen: number | undefined;
   return () => {
     const raw = read();
     if (raw.reserveTokens !== undefined) return raw;
+    const gen = generation?.();
+    if (made !== undefined && gen !== undefined && gen === seenGen) {
+      if (raw === seenRaw) return made;
+      const json = JSON.stringify(raw);
+      if (json === seenJson) { seenRaw = raw; return made; }
+    }
+    seenGen = gen;
     let list: ReserveModel[];
     try { list = [...models()]; } catch { list = []; }
     const keys: unknown[] = new Array(list.length * 4);

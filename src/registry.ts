@@ -214,13 +214,38 @@ export type BuildRegistryOptions = {
   extraProviders?: readonly Provider[];
 };
 
-/** builtinModels over the store, minus HIDDEN_PROVIDERS, every provider wrapped. CLIProxyAPI is added later by ProviderStore.attach. */
+/**
+ * builtinModels over the store, minus HIDDEN_PROVIDERS, every provider wrapped, its changes counted (modelsGeneration).
+ * CLIProxyAPI is added later by ProviderStore.attach.
+ */
 export function buildRegistry(opts: BuildRegistryOptions): MutableModels {
   const models = builtinModels({ credentials: opts.store, authContext: maskingAuthContext(opts.authContext ?? defaultProviderAuthContext()) });
   for (const id of HIDDEN_PROVIDERS) models.deleteProvider(id);
   for (const p of [...models.getProviders(), ...(opts.extraProviders ?? [])]) models.setProvider(wrapProvider(p));
+  return countingChanges(models);
+}
+
+const changeCounts = new WeakMap<object, { n: number }>();
+/**
+ * (Stage 5.3e) The registry's model list changes only through it: a provider set, deleted or cleared (CLIProxyAPI's and
+ * each endpoint's swap, the stub's), or a model refresh (pi-ai publishes a provider's fetched models; piayn runs none
+ * today) — every provider piayn sets has a fixed list. Each of these counts one change, so a reader that keeps a value
+ * made from every model (compaction.ts reservingReader) knows whether the list may differ without making it again.
+ */
+function countingChanges(models: MutableModels): MutableModels {
+  const count = { n: 0 };
+  const m: any = models;
+  for (const name of ["setProvider", "deleteProvider", "clearProviders"]) {
+    const f = m[name];
+    if (typeof f === "function") m[name] = (...a: unknown[]) => { try { return f.apply(models, a); } finally { count.n++; } };
+  }
+  const refresh = m.refresh;
+  if (typeof refresh === "function") m.refresh = (...a: unknown[]) => { count.n++; const p = refresh.apply(models, a); Promise.resolve(p).finally(() => { count.n++; }).catch(() => {}); return p; };
+  changeCounts.set(models, count);
   return models;
 }
+/** How many changes buildRegistry's registry has counted (countingChanges); undefined for another one. */
+export function modelsGeneration(models: object): number | undefined { return changeCounts.get(models)?.n; }
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Default model preference and thinking levels

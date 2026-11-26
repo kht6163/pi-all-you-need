@@ -6,9 +6,10 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { DEFAULT_COMPACTION_POLICY } from "@earendil-works/pi-durable";
-import { context as ctx, openAgent, usageSummary } from "../src/agent.ts";
+import { AgentDoc, DEFAULT_COMPACTION_POLICY } from "@earendil-works/pi-durable";
+import { context as ctx, createSession, durableSettings, openAgent, usageSummary } from "../src/agent.ts";
 import { COMPACTION_FILE, compactionPolicyFor, compactionReader, compactionSettings, RESERVE_LIMIT, reservingReader, summaryReserve } from "../src/compaction.ts";
+import { modelsGeneration } from "../src/registry.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, type Client } from "./helpers/http.ts";
 import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
@@ -147,6 +148,75 @@ describe("each model's room for its summary (no reserveTokens set)", () => {
     // a reader that makes an equal value each time (openAgent's `() => ({})` in tests) is not made again either
     const fresh = reservingReader(() => ({ keepRecentTokens: 1000 }), () => [a]);
     expect(fresh()).toBe(fresh());
+  });
+
+  // (Stage 5.3e) pi-durable calls the settings on every commit and document touch for documentRetentionMs and
+  // progress.persistWithinMs alone: the compaction reader (a stat, every model's reserve) runs only when compaction is read
+  test("durableSettings: compaction is read only when it is read, every time it is, and not spread away", () => {
+    let reads = 0;
+    const settings = durableSettings(["e"], () => { reads++; return { keepRecentTokens: reads }; });
+    const s = settings();
+    expect([s.documentRetentionMs, (s.progress as any)?.persistWithinMs, s.toolExecution, s.extensions]).toEqual([undefined, undefined, "sequential", ["e"]]);
+    expect(reads).toBe(0);
+    expect((s.compaction as any).keepRecentTokens).toBe(1);
+    expect((settings().compaction as any).keepRecentTokens).toBe(2); // read afresh at each use (D182)
+    expect(Object.keys(s)).toContain("compaction"); // pi-durable's resolveSettings spreads it: enumerable
+    expect({ ...s }.compaction).toEqual({ keepRecentTokens: 3 });
+    expect(Object.keys(durableSettings([])())).not.toContain("compaction"); // no reader: pi-durable's defaults
+  });
+
+  // (Stage 5.3e) with the registry's change count the reserves are not made from a fresh list of every model at each read
+  test("reservingReader with a change count: the models are listed again only when the count changes", () => {
+    const a = { provider: "a", id: "big", maxTokens: 64_000, contextWindow: 1_000_000 };
+    const c = { provider: "c", id: "new", maxTokens: 16_000, contextWindow: 200_000 };
+    let list = [a], listed = 0, gen: number | undefined = 1;
+    const read = reservingReader(() => ({}), () => { listed++; return [...list]; }, () => gen);
+    const first = read();
+    expect(listed).toBe(1);
+    for (let i = 0; i < 50; i++) expect(read()).toBe(first);
+    expect(listed).toBe(1);
+    list = [a, c]; gen = 2; // a provider set: listed again, the new model gets its reserve
+    expect(read().modelOverrides?.["c/new"]).toEqual({ reserveTokens: 20_000 });
+    expect(listed).toBe(2);
+    gen = 3; // a count changed with the same models: the value made before
+    const same = read();
+    expect([listed, same.modelOverrides?.["c/new"]]).toEqual([3, { reserveTokens: 20_000 }]);
+    expect(read()).toBe(same);
+    gen = undefined; // no count (a registry piayn did not build): every read compares the list, as before
+    read(); read();
+    expect(listed).toBe(5);
+  });
+
+  test("openAgent: commits and snapshots never list the models; a provider set does, once", async () => {
+    const dir = join(tmp, "agent-reads");
+    mkdirSync(dir, { recursive: true });
+    let reads = 0;
+    const agent = await openAgent({ stub: true, dbPath: join(dir, "a.sqlite"), workspace: dir, shellPath: "/bin/sh", modelId: "x", log: () => {}, compaction: () => { reads++; return {}; } });
+    try {
+      const reg: any = agent.registry;
+      expect(typeof modelsGeneration(reg)).toBe("number");
+      agent.compaction();
+      const getModels = reg.getModels.bind(reg);
+      let listed = 0;
+      reg.getModels = (...a: any[]) => { if (a[0] === undefined) listed++; return getModels(...a); }; // every provider's (getModel lists one)
+      const before = reads;
+      for (let i = 0; i < 10; i++) {
+        const s: any = await createSession(agent, { id: "psample0001", path: dir });
+        await agent.harness.snapshot(AgentDoc as any, Number(s.id) as any, ctx);
+      }
+      expect(listed).toBe(0);
+      expect(reads - before).toBeLessThan(10); // documentRetentionMs and persistWithinMs read no compaction (was 2 or more a commit)
+      const gen = modelsGeneration(reg);
+      reg.setProvider({ id: "sample-more", name: "sample", auth: {}, getModels: () => [{ provider: "sample-more", id: "m1", maxTokens: 16_000, contextWindow: 200_000 }] });
+      expect(modelsGeneration(reg)).not.toBe(gen);
+      listed = 0;
+      expect(agent.compaction().modelOverrides?.["sample-more/m1"]).toEqual({ reserveTokens: 20_000 });
+      agent.compaction();
+      expect(listed).toBe(1);
+    } finally {
+      await agent.harness.close(ctx).catch(() => {});
+      await agent.codemode.close().catch(() => {});
+    }
   });
 
   test("openAgent: the settings pi-durable and the meter read have each known model's reserve", async () => {
