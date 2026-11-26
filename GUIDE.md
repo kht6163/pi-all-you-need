@@ -934,7 +934,9 @@ script or style). Multilingual UI: Korean (the source text), English, Japanese a
 `app.js`, `lib.js` and `app.css` may each have a fragment directory, `public/app.d/*.js`, `public/lib.d/*.js` and
 `public/css.d/*.css`: the server serves the file with its fragments appended (sorted by the bytes of their names) as one
 asset under the same `{{APP_JS}}`-style placeholder, hash, ETag and compression; with no fragments the asset is the file
-as is. A feature can live in a fragment of its own, so branches that add features rarely touch the same lines. The rules
+as is. Every script asset is sent without its whitespace and comments (names kept, the same program; printed by Bun's
+transpiler on its first request, off the request path, then kept; a script it cannot print is sent as written). A
+feature can live in a fragment of its own, so branches that add features rarely touch the same lines. The rules
 (shared top-level scope, no name declared twice, `app.js`'s boot runs after every fragment, a `lib.d` fragment is one
 IIFE adding to `PiaynLib`) are in `public/app.d/README.md` and `public/lib.d/README.md`; `tests/fragments.test.ts`
 checks them. `app.js`'s hub functions emit hooks instead of calling every feature (`App.on(name, fn, order)` /
@@ -1676,7 +1678,8 @@ a `mcpServers` JSON fragment, a remote URL, or a README command line:
 
 Static: `index.html` (`no-cache`, ETag/304, not compressed), `/assets/app.<hash>.js|css` (with their `app.d` / `css.d`
 fragments; `/assets/lib.<hash>.js` with `lib.d`), `/assets/i18n.<hash>.js`,
-`/assets/i18n/<locale>.<hash>.js` (`immutable`, brotli or gzip, Vary), `/favicon.svg` and `/favicon.ico` (the same SVG). Browsers advertise `br` only over https, so on plain-http
+`/assets/i18n/<locale>.<hash>.js` (`immutable`, brotli or gzip, Vary; scripts without whitespace and comments, the
+hash covering the source and Bun's version), `/favicon.svg` and `/favicon.ico` (the same SVG). Browsers advertise `br` only over https, so on plain-http
 Tailscale/loopback they get gzip; curl with `Accept-Encoding: br` gets brotli.
 API and SSE responses are `Cache-Control: private, no-store`; SSE is never compressed.
 

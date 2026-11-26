@@ -22,7 +22,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { I18N_LOCALES, loadStatic, STATIC_ASSETS } from "../src/static.ts";
+import { I18N_LOCALES, loadStatic, minifyScript, STATIC_ASSETS } from "../src/static.ts";
 import { cleanEnv, ROOT, TAG, tmpHome } from "./helpers/env.ts";
 import { freePort, NO_ENDPOINTS, NO_HOST_HOME, NO_LSP, NO_MCP, NO_PRICES, NO_PUSH, NO_SSH, piaynCli, spawnServe, startServer, TEST_PROJECT, waitLog, type Srv } from "./helpers/server.ts";
 import { client, newSession, pollState, send, sseEvents, sseState, stateOf, waitReply } from "./helpers/http.ts";
@@ -74,8 +74,10 @@ describe("env", () => {
 });
 
 describe("source", () => {
-  test("the readers return the bytes the server serves (index.html: the template before its placeholders)", async () => {
+  test("the readers return the bytes the server serves, a script's before its whitespace and comments go (index.html: the template before its placeholders)", async () => {
     const serve = loadStatic(join(ROOT, "public"));
+    // (Stage 5.7t1, D308) the server prints a script without whitespace and comments: the readers keep the source
+    const minified = async (name: string) => (name.endsWith(".js") ? await minifyScript(publicSource(name)) : publicSource(name));
     const page = await serve(new Request("http://x/"), "/")!.text();
     const served = async (name: string) => {
       const dot = name.lastIndexOf(".");
@@ -84,10 +86,10 @@ describe("source", () => {
       expect([name, !!url]).toEqual([name, true]);
       return await serve(new Request(`http://x${url}`), url!)!.text();
     };
-    expect(await served("app.js")).toBe(appSource());
-    expect(await served("lib.js")).toBe(libSource());
+    expect(await served("app.js")).toBe(await minifyScript(appSource()));
+    expect(await served("lib.js")).toBe(await minifyScript(libSource()));
     expect(await served("app.css")).toBe(cssSource());
-    for (const name of STATIC_ASSETS) expect([name, await served(name)]).toEqual([name, publicSource(name)]); // every hashed asset (src/static.ts)
+    for (const name of STATIC_ASSETS) expect([name, await served(name)]).toEqual([name, await minified(name)]); // every hashed asset (src/static.ts)
     expect(htmlSource()).toContain("{{APP_JS}}");
     expect(page).not.toContain("{{");
   });

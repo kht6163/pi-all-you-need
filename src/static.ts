@@ -11,34 +11,84 @@
 // the background while that client gets gzip, br once it is made.
 // app.js, lib.js and app.css are each served as one asset: the file followed by its fragment directory's files
 // (public/app.d/*.js, lib.d/*.js, css.d/*.css; Stage 3.0h, assetBody). No fragments: the asset is the file's bytes.
+// Every script asset (STATIC_ASSETS' .js: app.js and lib.js with their fragments, theme.js, i18n.js, the dictionaries)
+// is served without its whitespace and comments (Stage 5.7t1, D308; minifyScript): names kept, the same program. Made
+// on its first request, off the request path (Bun.Transpiler's async transform, app.js about 30 ms), then kept, like the
+// compressed forms; a script it cannot make so is served as written.
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { brotliCompress, constants as zc, gzip } from "node:zlib";
+import { errLine } from "./mask.ts";
 
-type Asset = Gzipped & { body: Uint8Array; zip?: boolean; br?: Uint8Array; brMaking?: boolean; etag: string; type: string; cache: string };
-/** What gzipBody keeps on a served file: its bytes, their gzip form once made, the making under way. */
-export type Gzipped = { body?: Uint8Array; gz?: Uint8Array; gzMaking?: Promise<Uint8Array> };
+type Asset = Gzipped & { zip?: boolean; br?: Uint8Array; brMaking?: boolean; etag: string; type: string; cache: string };
 /**
- * The gzip body of `e` (its `body` read already) for a 200 answer (Stage 5.3l): the bytes once made, else a stream that
- * gives them when they are, so the answer's headers go now. Made once at `level` on zlib's thread pool, never on the
- * request path, and shared by the requests that come meanwhile; a failure (never seen) makes it here instead, so an
- * answer that said gzip always gets it. Also src/vendor.ts's (the render frame's Mermaid chunks: up to 80 ms each).
+ * What gzipBody keeps on a served file: its bytes, or (Stage 5.7t1) how to make them (`bodyFrom`, called once, on the
+ * first request that needs them) and that making under way; their gzip form once made, the making under way.
+ */
+export type Gzipped = { body?: Uint8Array; bodyFrom?: () => Promise<Uint8Array>; bodyMaking?: Promise<Uint8Array>; gz?: Uint8Array; gzMaking?: Promise<Uint8Array> };
+/** `e`'s bytes: read already, or made (once: requests meanwhile share the making). */
+function bytesOf(e: Gzipped): Promise<Uint8Array> {
+  return e.body ? Promise.resolve(e.body) : (e.bodyMaking ??= e.bodyFrom!().then((b) => (e.body = b)));
+}
+/** A body that gives `made`'s bytes when they are made (the answer's headers go now). */
+const later = (made: Promise<Uint8Array>) => new ReadableStream<Uint8Array>({ async start(c) { c.enqueue(await made); c.close(); } });
+/** The plain body of `e` for a 200 answer: its bytes once made, else a stream that gives them when they are (Stage 5.7t1). */
+function plainBody(e: Gzipped): Uint8Array | ReadableStream<Uint8Array> {
+  return e.body ?? later(bytesOf(e));
+}
+/**
+ * The gzip body of `e` for a 200 answer (Stage 5.3l): the bytes once made, else a stream that gives them when they
+ * are, so the answer's headers go now. Made once at `level` on zlib's thread pool, never on the request path, and
+ * shared by the requests that come meanwhile; a failure (never seen) makes it here instead, so an answer that said
+ * gzip always gets it. After `e`'s own bytes when they are still to be made (Stage 5.7t1). Also src/vendor.ts's (the
+ * render frame's Mermaid chunks: up to 80 ms each).
  */
 export function gzipBody(e: Gzipped, level: 6 | 9): Uint8Array | ReadableStream<Uint8Array> {
   if (e.gz) return e.gz;
-  const body = e.body!;
-  const made = (e.gzMaking ??= new Promise((done) => gzip(body, { level }, (err, out) => done((e.gz = err ? Bun.gzipSync(body, { level }) : new Uint8Array(out))))));
-  return new ReadableStream<Uint8Array>({ async start(c) { c.enqueue(await made); c.close(); } });
+  const made = (e.gzMaking ??= bytesOf(e).then((body) => new Promise((done) => gzip(body, { level }, (err, out) => done((e.gz = err ? Bun.gzipSync(body, { level }) : new Uint8Array(out)))))));
+  return later(made);
 }
-/** Is `a`'s br form made? Not yet: starts making it in the background (once; a failure leaves it gzip only). */
+/** Is `a`'s br form made? Not yet: starts making it in the background (once, after its bytes; a failure leaves it gzip only). */
 function brReady(a: Asset): boolean {
   if (a.br) return true;
   if (!a.brMaking) {
     a.brMaking = true;
-    brotliCompress(a.body, { params: { [zc.BROTLI_PARAM_QUALITY]: 11 } }, (err, out) => { if (!err) a.br = new Uint8Array(out); });
+    void bytesOf(a).then((body) => brotliCompress(body, { params: { [zc.BROTLI_PARAM_QUALITY]: 11 } }, (err, out) => { if (!err) a.br = new Uint8Array(out); }));
   }
   return false;
+}
+
+/**
+ * (Stage 5.7t1, D308) Bun's transpiler printing a script without whitespace or comments. No dead-code elimination (it
+ * would empty an `if (false)` block), no renaming, no syntax minifying: the program is the same, its literals printed
+ * the printer's way (0x10 as 16, "\x41" as "A"; a lone surrogate stays an escape).
+ */
+const MINIFIER = new Bun.Transpiler({ loader: "js", minifyWhitespace: true, deadCodeElimination: false });
+/** A script whose first statement (after comments) is the "use strict" directive: strict as a whole. */
+const STRICT_PROLOGUE = /^(?:\s|\/\/[^\n]*|\/\*[\s\S]*?\*\/)*(["'])use strict\1/;
+const count = (s: string, re: RegExp) => s.match(re)?.length ?? 0;
+/** What the hash of a script asset covers besides its source: the printer that makes its bytes (a Bun upgrade may print otherwise). */
+export const MINIFY_MARK = `min1 ${Bun.version}\0`;
+/**
+ * `src` without its whitespace and comments (Stage 5.7t1, D308; MINIFIER), on the transpiler's thread, not the
+ * caller's. The printer reads the script as a module: it drops every "use strict" directive and prints a top-level
+ * `this` as `exports`. So a script strict as a whole gets its directive back in front; one that has a "use strict"
+ * elsewhere but not in its prologue (a function made strict would lose it), or whose output has an `exports` the
+ * source does not, throws (its caller serves it as written), as does one that does not parse.
+ */
+export async function minifyScript(src: string): Promise<string> {
+  const strict = STRICT_PROLOGUE.test(src);
+  if (!strict && /(["'])use strict\1/.test(src)) throw new Error('a "use strict" not in the prologue');
+  const out = await MINIFIER.transform(src);
+  if (count(out, /\bexports\b/g) > count(src, /\bexports\b/g)) throw new Error("a top-level this");
+  return strict ? `"use strict";${out}` : out;
+}
+/** The served hash (12 hex) of asset `name` from its source bytes (Stage 5.7t1: a script's covers MINIFY_MARK too). */
+export function assetHash(name: string, src: Uint8Array): string {
+  const h = createHash("sha256");
+  if (name.endsWith(".js")) h.update(MINIFY_MARK);
+  return h.update(src).digest("hex").slice(0, 12);
 }
 
 const SECURITY_HEADERS = {
@@ -101,19 +151,26 @@ export function assetBody(publicDir: string, name: string): Buffer {
   return Buffer.concat(parts);
 }
 
-export function loadStatic(publicDir: string) {
+export function loadStatic(publicDir: string, o: { log?: (line: string) => void } = {}) {
   const assets = new Map<string, Asset>();
   const hashed: Record<string, string> = {};
   const JS = "text/javascript; charset=utf-8";
   // the UI's language dictionaries (public/i18n/<locale>.js, see public/i18n/ko.js) are served like the other scripts
   for (const name of STATIC_ASSETS) {
-    const type = name.endsWith(".css") ? "text/css; charset=utf-8" : JS;
-    const body = assetBody(publicDir, name);
-    const hash = createHash("sha256").update(body).digest("hex").slice(0, 12);
+    const js = name.endsWith(".js");
+    const type = js ? JS : "text/css; charset=utf-8";
+    const src = assetBody(publicDir, name);
+    // (Stage 5.7t1, D308) a script's bytes are made on its first request: hashed by its source (and the printer), so
+    // the page names it without making it at start (Stage 4.1k: nothing costly per server start)
+    const hash = assetHash(name, src);
     const dot = name.lastIndexOf(".");
     const url = `/assets/${name.slice(0, dot)}.${hash}${name.slice(dot)}`;
     hashed[name] = url;
-    assets.set(url, { body, zip: true, etag: `"${hash}"`, type, cache: "public, max-age=31536000, immutable" });
+    const bodyFrom = () => minifyScript(src.toString("utf8")).then((out) => new TextEncoder().encode(out), (e) => {
+      o.log?.(`static: ${name} served as written (not minified: ${errLine(e)})`);
+      return new Uint8Array(src);
+    });
+    assets.set(url, { ...(js ? { bodyFrom } : { body: src }), zip: true, etag: `"${hash}"`, type, cache: "public, max-age=31536000, immutable" });
   }
   let html = readFileSync(join(publicDir, "index.html"), "utf8");
   for (const [name, url] of Object.entries(hashed)) html = html.replace(`{{${placeholder(name)}}}`, url);
@@ -155,6 +212,6 @@ export function loadStatic(publicDir: string) {
     if (inm && inm.split(",").map((s) => s.trim().replace(/^W\//, "")).includes(etag)) return new Response(null, { status: 304, headers });
     if (enc) headers["content-encoding"] = enc;
     if (req.method === "HEAD") return new Response(null, { status: 200, headers });
-    return new Response(enc === "br" ? a.br! : enc === "gzip" ? gzipBody(a, 9) : a.body, { status: 200, headers });
+    return new Response(enc === "br" ? a.br! : enc === "gzip" ? gzipBody(a, 9) : plainBody(a), { status: 200, headers });
   };
 }

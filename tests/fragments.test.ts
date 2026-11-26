@@ -9,7 +9,7 @@ import { createHash } from "node:crypto";
 import { cpSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { gunzipSync, brotliDecompressSync } from "node:zlib";
-import { assetBody, FRAGMENT_DIRS, fragmentFiles, I18N_LOCALES, loadStatic } from "../src/static.ts";
+import { assetBody, assetHash, FRAGMENT_DIRS, fragmentFiles, I18N_LOCALES, loadStatic, minifyScript } from "../src/static.ts";
 import { ROOT, tmpHome } from "./helpers/env.ts";
 import { loadTimeReads } from "./helpers/load-order.ts";
 import { appSource, libSource, loadLib, pageScripts, publicSource } from "./helpers/source.ts";
@@ -33,17 +33,20 @@ async function served(serve: ReturnType<typeof loadStatic>, name: string, enc = 
   return { url, r, bytes: Buffer.from(await r.arrayBuffer()) };
 }
 const hash12 = (b: Uint8Array) => createHash("sha256").update(b).digest("hex").slice(0, 12);
+/** What the server serves for source text `s` of asset `name`: a script without its whitespace and comments (Stage 5.7t1, D308). */
+const servedOf = async (name: string, s: string) => (name.endsWith(".js") ? await minifyScript(s) : s);
 
 describe("serving (src/static.ts)", () => {
-  test("no fragments (no directory, or only a README.md): app.js, lib.js and app.css are served as the files' bytes", async () => {
+  test("no fragments (no directory, or only a README.md): app.js, lib.js and app.css are served as the files' bytes (a script's printed without whitespace and comments)", async () => {
     const dir = publicCopy("none");
     const serve = loadStatic(dir);
     for (const name of Object.keys(FRAGMENT_DIRS)) {
       const s = await served(serve, name);
       const file = readFileSync(join(dir, name));
-      expect([name, s.bytes.equals(file), s.url.includes(`.${hash12(file)}.`)]).toEqual([name, true, true]);
+      expect([name, s.bytes.toString("utf8") === await servedOf(name, file.toString("utf8")), s.url.includes(`.${assetHash(name, file)}.`)]).toEqual([name, true, true]);
       expect(fragmentFiles(dir, name)).toEqual([]);
     }
+    expect(assetHash("app.css", Buffer.from("x"))).toBe(hash12(Buffer.from("x"))); // a style sheet's: its bytes'
     // a fragment directory with only its README.md: still the file's bytes (the same hash)
     for (const d of Object.values(FRAGMENT_DIRS)) { mkdirSync(join(dir, d)); writeFileSync(join(dir, d, "README.md"), "# notes\n"); }
     for (const name of Object.keys(FRAGMENT_DIRS)) {
@@ -84,19 +87,21 @@ describe("serving (src/static.ts)", () => {
     expect(assetBody(dir, "app.js").toString("utf8")).toBe(want);
     const serve = loadStatic(dir);
     const plain = await served(serve, "app.js");
-    expect(plain.bytes.toString("utf8")).toBe(want);
-    expect(plain.url).toBe(`/assets/app.${hash12(Buffer.from(want))}.js`); // the hash of the whole, not of app.js
-    expect(plain.url).not.toContain(hash12(base));
-    expect([plain.r.headers.get("etag"), plain.r.headers.get("cache-control")]).toEqual([`"${hash12(Buffer.from(want))}"`, "public, max-age=31536000, immutable"]);
+    const printed = await minifyScript(want); // (Stage 5.7t1) the whole, printed without whitespace and comments
+    expect(plain.bytes.toString("utf8")).toBe(printed);
+    const hash = assetHash("app.js", Buffer.from(want));
+    expect(plain.url).toBe(`/assets/app.${hash}.js`); // the hash of the whole, not of app.js
+    expect(plain.url).not.toContain(assetHash("app.js", base));
+    expect([plain.r.headers.get("etag"), plain.r.headers.get("cache-control")]).toEqual([`"${hash}"`, "public, max-age=31536000, immutable"]);
     // the compressed bodies are the same bytes
     const gz = await served(serve, "app.js", "gzip");
-    expect([gz.r.headers.get("content-encoding"), gunzipSync(gz.bytes).toString("utf8")]).toEqual(["gzip", want]);
+    expect([gz.r.headers.get("content-encoding"), gunzipSync(gz.bytes).toString("utf8")]).toEqual(["gzip", printed]);
     // (Stage 4.1k) br is made in the background on its first request, which gets gzip; then br
     let br = await served(serve, "app.js", "gzip, br");
-    expect([br.r.headers.get("content-encoding"), br.r.headers.get("etag")]).toEqual(["gzip", `"${hash12(Buffer.from(want))}-gz"`]);
+    expect([br.r.headers.get("content-encoding"), br.r.headers.get("etag")]).toEqual(["gzip", `"${hash}-gz"`]);
     for (const until = Date.now() + 10_000; br.r.headers.get("content-encoding") !== "br" && Date.now() < until; await Bun.sleep(15)) br = await served(serve, "app.js", "gzip, br");
-    expect([br.r.headers.get("content-encoding"), brotliDecompressSync(br.bytes).toString("utf8")]).toEqual(["br", want]);
-    expect((await served(serve, "lib.js")).bytes.toString("utf8")).toBe(lib + "\n;\n// x\n");
+    expect([br.r.headers.get("content-encoding"), brotliDecompressSync(br.bytes).toString("utf8")]).toEqual(["br", printed]);
+    expect((await served(serve, "lib.js")).bytes.toString("utf8")).toBe(await minifyScript(lib + "\n;\n// x\n"));
     expect((await served(serve, "app.css")).bytes.toString("utf8")).toBe(readFileSync(join(dir, "app.css"), "utf8") + ".feature{color:red}\n");
   }, 20000);
 

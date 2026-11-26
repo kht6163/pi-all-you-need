@@ -6,7 +6,7 @@ import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
-import { I18N_LOCALES, loadStatic, placeholder } from "../src/static.ts";
+import { I18N_LOCALES, loadStatic, minifyScript, placeholder } from "../src/static.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
 import { appSource, cssSource, hookFns, htmlSource, loadLib, publicSource, serverFeatureFiles, uiCode, uiScripts, withLocale } from "./helpers/source.ts";
 import { FakeEl, FakeNode, fakeDoc, ser } from "./helpers/fakedom.ts";
@@ -802,7 +802,7 @@ describe("i18n (web UI languages)", () => {
         expect(r.headers.get("content-security-policy")).toContain("script-src 'self'");
       }
       const ko = await get(scripts.find((u) => u.startsWith("/assets/i18n/ko."))!).text();
-      expect(ko).toBe(readFileSync(join(ROOT, "public/i18n/ko.js"), "utf8"));
+      expect(ko).toBe(await minifyScript(readFileSync(join(ROOT, "public/i18n/ko.js"), "utf8"))); // (Stage 5.7t1) printed without whitespace and comments
       expect(get("/assets/i18n/ko.js")).toBeUndefined(); // only hashed names are served
     })();
   });

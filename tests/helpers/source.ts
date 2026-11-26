@@ -1,7 +1,8 @@
 // UI source text for the source-check tests (Stage 3.0a). Every reader goes through publicSource(), which returns the
 // bytes src/static.ts serves for that asset: app.js, lib.js and app.css with their fragment directories appended
 // (Stage 3.0h, assetBody: public/app.d, lib.d, css.d), every other file as is; index.html is the template, before its
-// {{NAME_EXT}} placeholders are filled. tests/helpers.test.ts checks that the text equals what the server serves.
+// {{NAME_EXT}} placeholders are filled. A script's as written: the server prints it without whitespace and comments
+// (Stage 5.7t1, src/static.ts minifyScript). tests/helpers.test.ts checks that the text is what the server serves.
 // loadLib() runs lib.js with its fragments, as the page does, for the tests that call PiaynLib.
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -11,7 +12,7 @@ import { ROOT } from "./env.ts";
 
 const PUBLIC = join(ROOT, "public");
 const cache = new Map<string, string>();
-/** A public/ file's text, as served ("app.js" with public/app.d/*.js, "i18n/ko.js", ...); read once per test file. */
+/** A public/ file's text, as served ("app.js" with public/app.d/*.js, "i18n/ko.js", ...; a script before minifyScript); read once per test file. */
 export function publicSource(name: string): string {
   let s = cache.get(name);
   if (s === undefined) cache.set(name, (s = assetBody(PUBLIC, name).toString("utf8")));

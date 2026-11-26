@@ -431,3 +431,28 @@ describe("Stage 5.3l (an asset's first gzip, src/static.ts loadStatic)", () => {
     expect(served).toBeLessThan(gzipCpu / 3);
   }, 30000);
 });
+
+describe("Stage 5.7t1 (a script's first printing without whitespace, src/static.ts minifyScript)", () => {
+  test("the first request of app.js does not print it on the calling thread: its CPU is well under a synchronous printing of the same source", async () => {
+    const { join } = await import("node:path");
+    const { loadStatic, minifyScript } = await import("../src/static.ts");
+    const { ROOT } = await import("./helpers/env.ts");
+    const { appSource } = await import("./helpers/source.ts");
+    const serve = loadStatic(join(ROOT, "public"));
+    const page = await serve(new Request("http://x/"), "/")!.text();
+    const url = /\/assets\/app\.[0-9a-f]{12}\.js/.exec(page)![0];
+    // what a printing of it costs this thread done synchronously (the transpiler's sync call): the bound's measure
+    const src = appSource();
+    const sync = new Bun.Transpiler({ loader: "js", minifyWhitespace: true, deadCodeElimination: false });
+    let t = cpuNow();
+    sync.transformSync(src);
+    const printCpu = cpuNow() - t;
+    // the request path: the answer comes at once; its body is printed on the transpiler's thread and read after
+    t = cpuNow();
+    const r = serve(new Request(`http://x${url}`), url)!;
+    const served = cpuNow() - t;
+    expect(await r.text()).toBe(await minifyScript(src));
+    console.log(`5.7t1: app.js ${src.length} characters, a synchronous printing ${printCpu.toFixed(1)} ms of this thread's CPU, the first request ${served.toFixed(1)} ms`);
+    expect(served).toBeLessThan(printCpu / 3);
+  }, 30000);
+});
