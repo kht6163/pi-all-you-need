@@ -119,6 +119,8 @@ const MOVED_FROM_AGENT: [string, string[], string[]][] = [
     "SessionGone", "SessionMeta", "TITLE_MAX", "TitleInvalid", "withSessionLock", "worktreeField"], ["ownOf", "readModelChoice", "redactions", "sessionBusy"]], // 5.7s5
   ["fork.ts", ["branchSession", "forkedFromInfo", "forkPoint", "ForkRefused", "forkSession", "forkTitle", "isForkAncestor", "resendFork", "resendPoint",
     "RESENDS_KEEP", "resendText"], []], // 5.7s6
+  ["context-ops.ts", ["compactOutcome", "compactSession", "ContextRefused", "contextText", "MAX_HANDOFF", "MAX_INSTRUCTIONS", "resetSession",
+    "sessionInstructions", "setSessionInstructions"], []], // 5.7s7
 ];
 /** The kinds src/transcript.ts registers (entryViews.register's first argument as written), agent.ts none of them. */
 const KINDS_IN_TRANSCRIPT = [
