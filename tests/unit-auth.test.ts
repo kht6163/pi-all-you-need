@@ -307,17 +307,24 @@ describe("Stage 1.8 (auth off by default; bind/peer/Host/Origin/Content-Type che
       expect((await fetch(`${B}/api/sessions`, { method: "POST", headers: { ...bearer, ...O }, body: PJ })).status).toBe(201);
       expect((await fetch(`${B}/api/sessions`, { method: "POST", headers: { cookie: ck, origin: B, "content-type": "application/x-www-form-urlencoded" }, body: "a=b" })).status).toBe(415);
       // lockout: 5 wrong Bearer -> 401 x5, then 429; even the right token 429; cookie unaffected
+      const t0 = performance.now(); // (before the first failure: the window, PIAYN_RATE_WINDOW_MS 3000, starts after it)
       const codes: number[] = [];
       for (let i = 0; i < 6; i++) codes.push((await fetch(`${B}/api/sessions`, { headers: { authorization: "Bearer wrong-token" } })).status);
       expect(codes).toEqual([401, 401, 401, 401, 401, 429]);
       expect((await fetch(`${B}/api/sessions`, { headers: bearer })).status).toBe(429);
       expect((await fetch(`${B}/api/login`, { method: "POST", headers: O, body: JSON.stringify({ token: T }) })).status).toBe(429);
       expect((await fetch(`${B}/api/sessions`, { headers: { cookie: ck } })).status).toBe(200);
-      await Bun.sleep(3300);
-      expect((await fetch(`${B}/api/sessions`, { headers: bearer })).status).toBe(200);
-      // rotation: the old token and cookie stop working at once, the new token works
+      // (Stage 5.4e: polled, not a fixed 3.3 s) the window ends: the right token works again, not before (a token check
+      // while locked counts no failure), and no earlier than the window after the first failure (a lower bound)
+      const seen: number[] = [];
+      for (const end = performance.now() + 15_000; performance.now() < end; await Bun.sleep(50)) {
+        seen.push((await fetch(`${B}/api/sessions`, { headers: bearer })).status);
+        if (seen.at(-1) === 200) break;
+      }
+      expect([seen.at(-1), seen.slice(0, -1).filter((x) => x !== 429)]).toEqual([200, []]);
+      expect(performance.now() - t0).toBeGreaterThanOrEqual(3000 - 5);
+      // rotation: the old token and cookie stop working at once (auth.json is checked on every request), the new token works
       const T2 = cli(["token", "--home", h]).out.trim();
-      await Bun.sleep(300);
       expect((await fetch(`${B}/api/sessions`, { headers: bearer })).status).toBe(401);
       expect((await fetch(`${B}/api/sessions`, { headers: { cookie: ck } })).status).toBe(401);
       expect((await fetch(`${B}/api/sessions`, { headers: { authorization: `Bearer ${T2}` } })).status).toBe(200);

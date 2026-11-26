@@ -447,12 +447,17 @@ while (true) {}`);
       expect(lastTool(s).output).toContain("timed out");
       expect(Date.now() - t0).toBeLessThan(8000);
       expect(await until(() => o.agent.codemode.stats().workers === 0)).toBe(true);
-      // a resumed run (startedAt is the stored first start) gets only what is left of the cap, not a fresh window
-      const r0 = Date.now();
-      const resumed: any = o.agent.codemode.guarded.start("while (true) {}", { startedAt: r0 - 450, seed: 1, tools: [], globals: [] });
-      const rr = await resumed.result;
-      expect([rr.ok, rr.error?.kind]).toEqual([false, "timeout"]);
-      expect(Date.now() - r0).toBeLessThan(450);
+      // a resumed run (startedAt is the stored first start) gets only what is left of the cap, not a fresh window: on
+      // an agent whose cap is 5 s, 100 ms left; a fresh window would take at least the 5 s (a lower bound, Stage 5.4e:
+      // the old check, cap 600 with 150 ms left, had 300 ms to spare under load)
+      const o2 = await open("timeout-resume", { codemode: { timeoutMs: 5000 } });
+      try {
+        const r0 = Date.now();
+        const resumed: any = o2.agent.codemode.guarded.start("while (true) {}", { startedAt: r0 - 4900, seed: 1, tools: [], globals: [] });
+        const rr = await resumed.result;
+        expect([rr.ok, rr.error?.kind]).toEqual([false, "timeout"]);
+        expect(Date.now() - r0).toBeLessThan(5000);
+      } finally { await o2.close(); }
       // a quick script is unaffected
       s = await run(o.agent, c, `STUB_CODE:text("quick")`);
       expect(lastTool(s).output).toContain("quick");

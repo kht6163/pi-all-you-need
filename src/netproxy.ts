@@ -202,7 +202,11 @@ export function createAllowlist(file: string, warn: (line: string) => void = () 
   };
 }
 
-export type ProxyOptions = { maxConnections?: number; allowHost?: (host: string) => boolean; onDeny?: (target: string, reason: string) => void };
+/**
+ * headDeadlineMs: another head deadline than HEAD_DEADLINE_MS, for an in-process caller only (Stage 5.4e: the test's
+ * own proxy); the server never passes it, and no environment variable reaches it.
+ */
+export type ProxyOptions = { maxConnections?: number; allowHost?: (host: string) => boolean; onDeny?: (target: string, reason: string) => void; headDeadlineMs?: number };
 
 export function startProxy(socketPath: string, log: ProxyLog, opts: ProxyOptions = {}) {
   rmSync(socketPath, { force: true });
@@ -211,7 +215,7 @@ export function startProxy(socketPath: string, log: ProxyLog, opts: ProxyOptions
   async function handle(client: net.Socket) {
     client.setTimeout(30_000, () => client.destroy());
     client.on("error", () => client.destroy());
-    const head = await readHead(client);
+    const head = await readHead(client, opts.headDeadlineMs ?? HEAD_DEADLINE_MS);
     if (!head) {
       if (!client.destroyed) client.end("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
       return;
@@ -317,11 +321,11 @@ export function upstreamHead(method: string, url: URL, version: string, headers:
   return `${method} ${url.pathname}${url.search} ${version}\r\nHost: ${url.host}\r\n${fwd.map((l) => `${l}\r\n`).join("")}Connection: close\r\n\r\n`;
 }
 
-/** Reads the request head: at most MAX_HEAD_BYTES in total, within HEAD_DEADLINE_MS of the connection (absolute). */
-function readHead(sock: net.Socket): Promise<{ headText: string; rest: Buffer } | undefined> {
+/** Reads the request head: at most MAX_HEAD_BYTES in total, within `deadlineMs` (HEAD_DEADLINE_MS) of the connection (absolute). */
+function readHead(sock: net.Socket, deadlineMs: number): Promise<{ headText: string; rest: Buffer } | undefined> {
   return new Promise((resolve) => {
     let buf = Buffer.alloc(0);
-    const timer = setTimeout(() => { cleanup(); sock.destroy(); resolve(undefined); }, HEAD_DEADLINE_MS);
+    const timer = setTimeout(() => { cleanup(); sock.destroy(); resolve(undefined); }, deadlineMs);
     const onData = (chunk: Buffer) => {
       buf = Buffer.concat([buf, chunk]);
       const i = buf.indexOf("\r\n\r\n");

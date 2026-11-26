@@ -49,6 +49,34 @@ describe("Stage 1.9 (from unit-mask-streams.test.ts)", () => {
   }, 60000);
 });
 
+describe("Stage 1.6 (display masking; from unit-mask-streams.test.ts and unit-token-scan.test.ts in 5.4e)", () => {
+  test("F1: every display regex and maskAll stay well under 1 s on every 1 MiB worst case", async () => {
+    const { DISPLAY_REGEXES, maskAll } = await import("../src/mask.ts");
+    const { displayRegexWorst } = await import("./helpers/timing-cases.ts");
+    const fns: [string, (s: string) => unknown][] = [...Object.entries(DISPLAY_REGEXES).map(([k, re]) => [k, (s: string) => s.replace(re, "x")] as [string, (s: string) => unknown]), ["maskAll", (s: string) => maskAll(s)]];
+    const worst: Record<string, [number, string]> = {};
+    for (const [label, text] of displayRegexWorst(1024 * 1024)) {
+      for (const [name, fn] of fns) {
+        const t = cpuNow(); fn(text); const ms = cpuNow() - t;
+        if (!worst[name] || ms > worst[name][0]) worst[name] = [ms, label];
+        if (ms >= 1000) throw new Error(`${name} took ${Math.round(ms)} ms of CPU on ${label} (1 MiB)`);
+      }
+    }
+    console.log(`1.6 display regex worst cases at 1 MiB: ${Object.entries(worst).map(([k, [ms, l]]) => `${k} ${ms.toFixed(1)}ms (${l})`).join("; ")}`);
+    expect(Object.keys(worst).length).toBe(fns.length);
+  }, 180000);
+
+  test("maskAll of 10 MiB (prose, one base64url run) and maskSecrets of 1 MiB of the run stay well under 1 s each", async () => {
+    const { maskAll, maskSecrets } = await import("../src/mask.ts");
+    const { displayTenMiB } = await import("./helpers/timing-cases.ts");
+    const { prose, b64 } = displayTenMiB();
+    const time = (f: () => unknown) => { const t = cpuNow(); f(); return cpuNow() - t; };
+    const ms = [time(() => maskAll(prose)), time(() => maskAll(b64)), time(() => maskSecrets(b64.slice(0, 1024 * 1024)))]; // (maskSecrets was quadratic: assignment/URL name scans)
+    console.log(`1.6 display: maskAll(10MiB prose) ${ms[0]!.toFixed(0)} ms, maskAll(10MiB single base64url run) ${ms[1]!.toFixed(0)} ms, maskSecrets(1MiB base64url) ${ms[2]!.toFixed(0)} ms`);
+    for (const m of ms) expect(m).toBeLessThan(1000);
+  }, 60000);
+});
+
 describe("Stage 3.2g (fence linearity, src/fence.ts)", () => {
   test("unfence and a webhook's payloadText stay linear: '<' + 1e6 blanks / invisible characters in well under 100 ms", async () => {
     const { unfence } = await import("../src/fence.ts");

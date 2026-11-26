@@ -237,7 +237,8 @@ describe("a remote project", () => {
     expect(e.output).toContain("typescript-language-server: 1 new error after this change:");
     const srvs = (await c.get("/api/lsp")).j.servers.filter((x: any) => x.projectId === pid);
     expect(srvs).toEqual([expect.objectContaining({ serverId: "typescript", state: "running", host: hostId, folders: [root] })]);
-    expect(srvs[0].memoryMB ?? (await Bun.sleep(5100), (await c.get("/api/lsp")).j.servers.find((x: any) => x.projectId === pid).memoryMB)).toBeGreaterThan(0);
+    // (the host's ps is asked at most every 5 s: polled, Stage 5.4e, not one look after a fixed 5.1 s)
+    expect(srvs[0].memoryMB ?? await waitFor(async () => (await c.get("/api/lsp")).j.servers.find((x: any) => x.projectId === pid)?.memoryMB, 15_000, "the host's memory of the server")).toBeGreaterThan(0);
     // rust-analyzer (Stage 3.9s): downloaded here for the host's OS and CPU, uploaded once, run from the host's cache
     writeFileSync(join(root, "m.rs"), "fn main() {}\n");
     const rs = (await runTools(c, sid, `STUB_TOOL:lsp ${JSON.stringify({ action: "symbols", path: "m.rs" })}`))[0];

@@ -32,35 +32,20 @@ const cli = (args: string[], env: Record<string, string | undefined> = {}) => {
 const { home, ws, sh, sfs } = await testSandbox(tmp);
 
 describe("Stage 1.6 finish (linear display regexes, cut points, hints, auth warnings, incremental streaming)", () => {
-  // Worst cases: every pattern prefix repeated (glued, spaced, line-separated), plus plain runs, at 1 MiB.
-  const PREFIXES = ["sk-ant-", "sk-", "sk-proj-", "ghp_", "github_pat_", "xoxb-", "AKIA", "AIza", "glpat-", "eyJ", "eyJ-", "eyJa.", "eyJaaaaaaaaaaa.", "eyJaaaaaaaaaaa.bbbbbbbbbbbb.", "\\neyJ", "\\nsk-", "-----BEGIN PRIVATE KEY-----", "-----BEGIN RSA PRIVATE KEY-----\n", "-----BEGIN ", "-----BEGIN AAAA", "-----END PRIVATE KEY-----", "Bearer ", "Basic\t", "Bearer", "a://b:", "http://", "x://", "?token=", "&key=", "token=", "a.token=", "--password=", "api-key:", "x-", "a.", "a", "-", "_", "9", "-1-1", "1-1", "---a", "-a=", "1.2_3-a.b_", "9a:x", 'a"=', "-----begin private key-----", "-----BEGIN PGP PRIVATE KEY BLOCK-----", "MIIBVAIBADAN\n-----END PRIVATE KEY-----", "-----BEGIN PRIVATE KEY-----\nMIIB", "-----BEGIN PRIVATE KEY-----\\nMIIB", "+-----END PRIVATE KEY-----", "  -----END PRIVATE KEY-----", "MIIB\\n-----END PRIVATE KEY-----", "Proc-Type: 4,ENCRYPTED\n", "-----BEGIN PRIVATE KEY----- AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "     1\tMIIEvQIBADANBgkqhkiG9w0B", "> MIIEvQIBADANBgkqhkiG9w0B", "a b c", "=AbCd\n-----END PRIVATE KEY-----", "-----BEGIN PRIVATE KEY-----\n\n", "MIIEvQIBADANBgkqhkiG9w0B -----END PRIVATE KEY-----", "x\\nMIIEvQIBADANBgkqhkiG9w0B\\n-----END PRIVATE KEY-----", "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0B\n"];
-  const worstInputs = (n: number): Array<[string, string]> => {
-    const out: Array<[string, string]> = [];
-    for (const p of PREFIXES) for (const [sep, label] of [["", "glued"], [" ", "spaced"], ["\n", "lines"]] as const) {
-      const unit = p + sep;
-      out.push([`${JSON.stringify(p)} ${label}`, unit.repeat(Math.ceil(n / unit.length)).slice(0, n)]);
-    }
-    out.push(["'A' run", "A".repeat(n)], ["'a ' words", "a ".repeat(n / 2)]);
-    return out;
-  };
-  test("F1: EVERY display regex stays under 1 s on every 1 MiB worst case; maskAll too", async () => {
+  // (Stage 5.4e) the time each display regex takes on its 1 MiB worst cases (every pattern prefix repeated: glued,
+  // spaced, line-separated; tests/helpers/timing-cases.ts displayRegexWorst) is tests/timing.serial.test.ts's, on CPU
+  // time; here: the regexes it times are the known ones, and each runs on every worst case (64 KiB here)
+  test("F1: EVERY display regex and maskAll run on every worst case (their time at 1 MiB: tests/timing.serial.test.ts)", async () => {
     const { DISPLAY_REGEXES } = await import("../src/mask.ts");
-    const MiB = 1024 * 1024;
-    const inputs = worstInputs(MiB);
-    const worst: Record<string, [number, string]> = {};
-    const note = (name: string, ms: number, label: string) => { if (!worst[name] || ms > worst[name][0]) worst[name] = [ms, label]; };
-    const fns: Array<[string, (s: string) => unknown]> = [...Object.entries(DISPLAY_REGEXES).map(([k, re]) => [k, (s: string) => s.replace(re, "x")] as [string, (s: string) => unknown]), ["maskAll", (s: string) => maskAll(s)]];
+    const { displayRegexWorst } = await import("./helpers/timing-cases.ts");
     expect(Object.keys(DISPLAY_REGEXES).sort()).toEqual(["AIza", "AKIA", "BEARER", "JWT", "URL_SECRET", "URL_USERINFO", "gh", "github_pat", "glpat", "sk", "sk-ant", "xox"].sort());
-    for (const [label, text] of inputs) {
-      for (const [name, fn] of fns) {
-        const t = performance.now(); fn(text); const ms = performance.now() - t;
-        note(name, ms, label);
-        if (ms >= 1000) throw new Error(`${name} took ${Math.round(ms)} ms on ${label} (1 MiB)`);
-      }
+    const inputs = displayRegexWorst(64 * 1024);
+    expect(inputs.length).toBeGreaterThan(190);
+    for (const [, text] of inputs) {
+      for (const re of Object.values(DISPLAY_REGEXES)) expect(typeof text.replace(re, "x")).toBe("string");
+      expect(typeof maskAll(text)).toBe("string");
     }
-    console.log(`display regex worst cases at 1 MiB (${inputs.length} inputs): ${Object.entries(worst).map(([k, [ms, l]]) => `${k} ${ms.toFixed(1)}ms (${l})`).join("; ")}`);
-    for (const [, [ms]] of Object.entries(worst)) expect(ms).toBeLessThan(1000);
-  }, 180000);
+  }, 60000);
   test("F1: JWTs are still masked where they start a token (text start, after space, =, :, quote, \\n escape)", async () => {
     const { maskSecrets } = await import("../src/mask.ts");
     const jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.c2lnbmF0dXJlLXNpZ25hdHVyZQ";

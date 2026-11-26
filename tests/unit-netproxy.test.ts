@@ -3,11 +3,11 @@
 // Run: bun test tests/unit-netproxy.test.ts (split out of unit.test.ts in Stage 3.0b; every unit-*.test.ts file
 // builds its own temp root, ports and sandbox).
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdirSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { addressClass, createAllowlist, isDeniedAddress, isOwnAddress, refreshOwnAddresses, resolveChecked, startProxy, upstreamHead } from "../src/netproxy.ts";
+import { addressClass, createAllowlist, HEAD_DEADLINE_MS, isDeniedAddress, isOwnAddress, refreshOwnAddresses, resolveChecked, startProxy, upstreamHead } from "../src/netproxy.ts";
 import { writeSandboxShell } from "../src/sandbox.ts";
-import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
 import { testSandbox } from "./helpers/sandbox.ts";
 
 // Environment independence (tests/helpers/env.ts cleanEnv): only PIAYN_TEST_NET, PIAYN_TEST_PORT and PIAYN_BWRAP are taken
@@ -126,14 +126,36 @@ describe("sandbox network", async () => {
     }
     expect(proxyLog.some((l) => l.includes("denied address ::1") || l.includes("denied address 127.0.0.1"))).toBe(true);
   }, 30000);
-  test("head deadline: a client that never finishes its head is cut off after 10 s", async () => {
-    const t0 = Date.now();
-    const r = await raw("GET http://example.com/ HTTP/1.1\r\nHost: exa", 15000);
-    const elapsed = Date.now() - t0;
-    console.log(`head deadline: closed after ${elapsed}ms`);
-    expect(elapsed).toBeGreaterThanOrEqual(9500);
-    expect(elapsed).toBeLessThan(12000);
-    expect(r).not.toContain("200");
+  // (Stage 5.4e) not 10 s of waiting: a proxy of the test's own with a 300 ms deadline (headDeadlineMs, in-process
+  // only) cuts its client off no earlier than that, while the same client of the server's proxy (HEAD_DEADLINE_MS) is
+  // still open then, or closed no earlier than 10 s (timers do not fire early: a lower bound, whatever the load)
+  test("head deadline: a client that never finishes its head is cut off after 10 s (HEAD_DEADLINE_MS; 300 ms on a proxy given that)", async () => {
+    expect(HEAD_DEADLINE_MS).toBe(10_000);
+    // (no product code passes another deadline: only src/netproxy.ts names the option)
+    const named = [...new Bun.Glob("src/**/*.ts").scanSync(ROOT)].filter((f) => readFileSync(join(ROOT, f), "utf8").includes("headDeadlineMs"));
+    expect(named).toEqual(["src/netproxy.ts"]);
+    const net = require("node:net") as typeof import("node:net");
+    const quickSock = join(nrun, "proxy-quick.sock");
+    const quick: any = await startProxy(quickSock, () => {}, { headDeadlineMs: 300 });
+    const open = (socket: string) => {
+      const t0 = performance.now(), c = net.connect(socket), o = { c, out: "", closedAt: 0 };
+      c.on("data", (d) => (o.out += d.toString("latin1")));
+      c.on("close", () => (o.closedAt = performance.now() - t0));
+      c.on("error", () => {});
+      c.on("connect", () => c.write("GET http://example.com/ HTTP/1.1\r\nHost: exa"));
+      return o;
+    };
+    const dflt = open(sock), q = open(quickSock);
+    try {
+      for (const end = performance.now() + 10_000; !q.closedAt && performance.now() < end; ) await Bun.sleep(20); // (a hang's bound)
+      console.log(`head deadline: the 300 ms proxy closed after ${Math.round(q.closedAt)}ms; the server's proxy ${dflt.closedAt ? `closed after ${Math.round(dflt.closedAt)}ms` : "still open"}`);
+      expect(q.closedAt).toBeGreaterThanOrEqual(295);
+      expect(dflt.closedAt === 0 || dflt.closedAt >= HEAD_DEADLINE_MS - 5).toBe(true);
+      for (const o of [q, dflt]) expect(o.out).not.toContain("200");
+    } finally {
+      dflt.c.destroy();
+      quick.close();
+    }
   }, 30000);
   test("plain HTTP: Host is rewritten to the target; hop-by-hop/proxy/TE headers dropped", () => {
     const head = upstreamHead("GET", new URL("http://example.com/a?b=1"), "HTTP/1.1", ["Host: internal.evil", "Proxy-Authorization: x", "Connection: keep-alive", "Accept: */*"]);

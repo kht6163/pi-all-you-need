@@ -265,7 +265,7 @@ describe("file tools run in the sandbox helper (TOCTOU)", () => {
     console.log(`pool: peak slots ${peak} (max 2), restarts ${d.restarts}, call during backoff after stop: ${r.error?.message} in ${Date.now() - t0}ms`);
     expect(r.ok).toBe(false);
     expect(r.error.message).toContain("stopped");
-    expect(Date.now() - t0).toBeLessThan(1500); // stop() wakes the backoff wait
+    expect(Date.now() - t0).toBeLessThan(3100); // stop() wakes the backoff wait (Stage 5.4e: not woken, it would take the 3.2 s: a lower bound, whatever the load)
     expect(d.helpers).toBe(0);
     expect(d.slots).toBe(0);
   }, 30000);

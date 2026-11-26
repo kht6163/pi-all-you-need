@@ -208,23 +208,16 @@ describe("Stage 1.6 (token scan fails closed)", () => {
       expect(M.maskCutTail("ends with space ")).toBe("ends with space ");
     } finally { M.setTokenHashSource(undefined); }
   }, 30000);
-  test("display masking of 10 MiB is bounded (1 MiB cut, linear patterns) and never cuts inside a base64url run", async () => {
-    const { randomBytes } = await import("node:crypto");
-    const { DISPLAY_MAX_CHARS, maskSecrets } = await import("../src/mask.ts");
-    const ten = 10 * 1024 * 1024;
-    const words = Array.from({ length: 2000 }, () => randomBytes(6).toString("base64url"));
-    let prose = "";
-    while (prose.length < ten) prose += words[(Math.random() * 2000) | 0] + (Math.random() < 0.1 ? "\n" : " ");
-    const b64 = randomBytes(Math.ceil(ten * 0.75)).toString("base64url").slice(0, ten);
-    const time = (f: () => unknown) => { const t = performance.now(); const r = f(); return [Math.round(performance.now() - t), r] as const; };
-    const [p1, outP] = time(() => maskAll(prose));
-    const [p2, outB] = time(() => maskAll(b64));
-    const [p3] = time(() => maskSecrets(b64.slice(0, 1024 * 1024))); // was quadratic (assignment/URL name scans)
-    console.log(`display: maskAll(10MiB prose)=${p1} ms, maskAll(10MiB single base64url run)=${p2} ms, maskSecrets(1MiB base64url)=${p3} ms`);
-    for (const ms of [p1, p2, p3]) expect(ms).toBeLessThan(1000);
-    expect((outP as string).length).toBeLessThan(DISPLAY_MAX_CHARS + 100);
-    expect(outP as string).toMatch(/\n\[\.\.\. \d+ more characters not shown\]$/);
-    expect(outB as string).toBe(`\n[... ${ten} more characters not shown]`); // the whole text is one run: nothing of it shown
+  // (Stage 5.4e) how long these take (maskAll on each, maskSecrets on 1 MiB of the run: once quadratic) is
+  // tests/timing.serial.test.ts's, on CPU time; here: what they give
+  test("display masking of 10 MiB is bounded (1 MiB cut, linear patterns: timing.serial) and never cuts inside a base64url run", async () => {
+    const { DISPLAY_MAX_CHARS } = await import("../src/mask.ts");
+    const { displayTenMiB } = await import("./helpers/timing-cases.ts");
+    const { prose, b64 } = displayTenMiB();
+    const outP = maskAll(prose), outB = maskAll(b64);
+    expect(outP.length).toBeLessThan(DISPLAY_MAX_CHARS + 100);
+    expect(outP).toMatch(/\n\[\.\.\. \d+ more characters not shown\]$/);
+    expect(outB).toBe(`\n[... ${b64.length} more characters not shown]`); // the whole text is one run: nothing of it shown
   }, 60000);
   test("auth: unparsable auth.json keeps the previous hash; writes are atomic (unique temp, renamed, 600); mask check at most once per second", async () => {
     const { createToken, Auth } = await import("../src/auth.ts");
