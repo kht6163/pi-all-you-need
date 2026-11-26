@@ -67,6 +67,22 @@ export const tr = (p: Page, key: string, params?: object) => p.eval<string>(`Pia
  * to succeed: a 4xx the page sees is a console error, which fails the final step (a refusal goes from the test process).
  */
 export const postFromPage = (p: Page, path: string, body: unknown) => p.eval<number>(`fetch(${JSON.stringify(path)}, { method: "POST", headers: { "content-type": "application/json" }, body: ${JSON.stringify(JSON.stringify(body))} }).then((r) => r.status)`);
+/**
+ * (Stage 5.5p) Tab stays in the modal `panel` (a selector): from its last focus stop a real Tab lands on its first, and
+ * Shift+Tab from the first on the last (its stops: the shown buttons, links, fields, summaries and tabindex 0 in it).
+ */
+export async function tabStaysIn(page: Page, panel: string): Promise<void> {
+  const stops = `[...document.querySelectorAll(${JSON.stringify(panel)})].flatMap((p) => [...p.querySelectorAll('button:not([disabled]), a[href], input:not([disabled]), textarea:not([disabled]), summary, [tabindex="0"]')]).filter((n) => n.getClientRects().length)`;
+  const press = async (modifiers: number) => { for (const type of ["keyDown", "keyUp"]) await page.send("Input.dispatchKeyEvent", { type, key: "Tab", code: "Tab", modifiers, windowsVirtualKeyCode: 9, nativeVirtualKeyCode: 9 }); };
+  const where = `(() => { const a = document.activeElement, l = ${stops}; return [l.length > 1, l.indexOf(a), l.length - 1, a ? a.tagName + "." + a.className : null]; })()`;
+  await page.eval(`${stops}.at(-1).focus()`);
+  await press(0);
+  const [many, first] = await page.eval<[boolean, number, number, string]>(where);
+  if (!many || first !== 0) throw new Error(`Tab from ${panel}'s last stop: ${JSON.stringify(await page.eval(where))}, not its first`);
+  await press(8);
+  const back = await page.eval<[boolean, number, number, string]>(where);
+  if (back[1] !== back[2]) throw new Error(`Shift+Tab from ${panel}'s first stop: ${JSON.stringify(back)}, not its last`);
+}
 
 /**
  * The tab's session history emptied (Page.resetNavigationHistory, Stage 4.0b). Chrome refuses while a history

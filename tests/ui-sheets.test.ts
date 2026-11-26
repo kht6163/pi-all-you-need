@@ -138,6 +138,10 @@ describe("the sheets over the app use them (Stage 5.5o)", () => {
       expect([frag, c.includes("sheetHide("), /if \(refocus(?: && [^)]*)?\) focusBack\(/.test(c)]).toEqual([frag, true, true]);
       // the opener as one opens over the app (the SSH question opens over whatever shows: its own)
       if (frag !== "ssh") expect([frag, fnBody(src, open).includes("sheetOpener()")]).toEqual([frag, true]);
+      // (Stage 5.5p, D289) every one keeps Tab inside it (background and scheduled messages had none; the branch picker's
+      // two stops, its field and Close, take turns)
+      const two = 'else if (e.key === "Tab") { e.preventDefault(); (document.activeElement === $("bp-q") ? $("bp-close") : $("bp-q")).focus(); }';
+      expect([frag, src.includes(frag === "branch" ? two : "trapTab(e, ")]).toEqual([frag, true]);
     }
     expect(fnBody(app, "sheetFrame")).toContain('const box = el("div", `confirm ${boxCls}`);');
   });

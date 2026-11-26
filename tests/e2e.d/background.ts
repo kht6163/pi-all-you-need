@@ -5,9 +5,10 @@
 // the output takes the panel and Back returns to the list; a task that ends by itself is a card in the transcript; two
 // that end together are one message, a card each in one group (Stage 4.3a), under a title line with how many ended and
 // a badge with how many failed (Stage 4.6f, D217; the first card in its box). Runs on the fragment server (its seeded
-// project's sandbox); nothing it leaves runs on (every task is stopped or ends).
+// project's sandbox); nothing it leaves runs on (every task is stopped or ends). (Stage 5.5p, D289) Tab stays in the
+// panel, as in the other sheets over the app.
 import { expect } from "bun:test";
-import { freshSession, layers, submit, tr, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, layers, submit, tabStaysIn, tr, type E2EStep } from "../helpers/e2e.ts";
 
 // (Stage 4.1j, D198: with code mode on, the default, background is for scripts only: a codemode script starts it)
 const START = (command: string) => `STUB_CODE:return await tools.background(${JSON.stringify({ action: "start", command })})`;
@@ -139,6 +140,19 @@ export default [
       }
       expect(reset).toBe(200);
       await page.until(`document.getElementById("settings").hidden && ${layers(0)}`, "settings closed");
+      expect(page.errors).toEqual([]);
+    },
+  },
+  {
+    name: "background (Stage 5.5p, D289): Tab stays in the panel: past its last stop to the first, Shift+Tab back to the last",
+    async run(ctx) {
+      const { page } = ctx;
+      await freshSession(ctx);
+      await page.eval(`openBg("all")`);
+      await page.until(`!document.getElementById("bg-panel").hidden && ${layers(1)} && document.activeElement === document.getElementById("bg-close")`, "the panel, Close focused");
+      await tabStaysIn(page, "#bg-panel .bg-pnl");
+      await page.key("Escape", "Escape", 27);
+      await page.until(`document.getElementById("bg-panel").hidden && ${layers(0)}`, "closed");
       expect(page.errors).toEqual([]);
     },
   },

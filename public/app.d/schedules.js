@@ -130,6 +130,8 @@ function schBuild() {
   document.body.append(box);
   back.onclick = () => { if (!(sch && sch.edit && sch.edit.busy)) closeSchedules(true); };
   box.addEventListener("keydown", (e) => {
+    // (Stage 5.5p, D289) the focus stays in the sheet, as in the other sheets
+    if (e.key === "Tab" && !e.isComposing && sch) { trapTab(e, [...panel.querySelectorAll("button:not([disabled]), a[href], input:not([disabled]), textarea:not([disabled])")].filter((n) => n.getClientRects().length)); return; }
     if (e.key !== "Escape" || e.isComposing || !sch) return;
     e.preventDefault(); e.stopPropagation();
     // Esc leaves an open editor first (its card gets the focus), then the sheet

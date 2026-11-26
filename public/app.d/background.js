@@ -227,7 +227,11 @@ function buildBg() {
   panel.append(head, body, msg);
   document.body.append(box);
   back.onclick = () => closeBg(true);
-  box.addEventListener("keydown", (e) => { if (e.key === "Escape" && bgp) { e.preventDefault(); e.stopPropagation(); closeBg(true); } });
+  box.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && bgp) { e.preventDefault(); e.stopPropagation(); closeBg(true); }
+    // (Stage 5.5p, D289) the focus stays in the panel, as in the other sheets
+    else if (e.key === "Tab" && bgp) trapTab(e, [...panel.querySelectorAll('button:not([disabled]), a[href], input:not([disabled]), summary, [tabindex="0"]')].filter((n) => n.getClientRects().length));
+  });
 }
 buildBg();
 function bgLabel() {

@@ -5,9 +5,10 @@
 // New makes a repeat every 2 hours from the editor (POST with the time as data); Esc leaves the editor, then the sheet;
 // the chip opens it again and Back closes it. At 390 and 320 px the sheet sits at the bottom, full width, and nothing in
 // it (a card, the open editor) is wider than the screen. The schedules are cancelled at the end. (Stage 5.0n) The chip and
-// the cards count down (the value moves); with every schedule paused the chip says so and counts nothing.
+// the cards count down (the value moves); with every schedule paused the chip says so and counts nothing. (Stage 5.5p,
+// D289) Tab stays in the sheet, as in the other sheets over the app.
 import { expect } from "bun:test";
-import { freshSession, layers, tr, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, layers, tabStaysIn, tr, type E2EStep } from "../helpers/e2e.ts";
 
 const shown = `!document.getElementById("sched-sheet").hidden`;
 const card = (id: string) => `document.querySelector('#sch-list .sch-card[data-id="${id}"]')`;
@@ -110,6 +111,19 @@ export default [
         await page.send("Emulation.clearDeviceMetricsOverride", {});
       }
       for (const id of ["1", "2"]) expect(await page.eval<number>(`fetch("/api/sessions/${sid}/schedules/${id}", { method: "DELETE", headers: { "content-type": "application/json" } }).then((r) => r.status)`)).toBe(200);
+      expect(page.errors).toEqual([]);
+    },
+  },
+  {
+    name: "schedules (Stage 5.5p, D289): Tab stays in the sheet: past its last stop to the first, Shift+Tab back to the last",
+    async run(ctx) {
+      const { page } = ctx;
+      const id = await freshSession(ctx);
+      await page.eval(`openSchedules(${JSON.stringify(id)})`);
+      await page.until(`${shown} && ${layers(1)} && document.activeElement === document.getElementById("sch-quick-text")`, "the sheet, the quick field focused");
+      await tabStaysIn(page, "#sched-sheet .sch-pnl");
+      await page.key("Escape", "Escape", 27);
+      await page.until(`!${shown} && ${layers(0)}`, "closed");
       expect(page.errors).toEqual([]);
     },
   },
