@@ -476,6 +476,40 @@ function lineFocus(n) {
   if (sm && (!document.activeElement || document.activeElement === document.body || !document.activeElement.isConnected)) sm.focus();
 }
 
+// ---- menus (Stage 5.5t, review F3): what the project chooser, a session's ⋯, a project header's ⋯ and the fork / resend
+// menu share; each keeps its own opening, closing, outside click and overlay line
+/** A menu's keys: ↑ ↓ (round), Home, End among `items`; Esc (that goes no further: not the drawer's, not an Esc-Esc stop) and Tab close it with `close(true)` (the focus back on its button). */
+function menuKeys(e, items, close) {
+  const i = items.indexOf(document.activeElement);
+  const go = (n) => { e.preventDefault(); items[(n + items.length) % items.length].focus(); };
+  if (e.key === "ArrowDown") go(i + 1);
+  else if (e.key === "ArrowUp") go(i - 1);
+  else if (e.key === "Home") go(0);
+  else if (e.key === "End") go(items.length - 1);
+  else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(true); }
+  else if (e.key === "Tab") { e.preventDefault(); close(true); }
+}
+/** Menu `m` (position:fixed, `w` x `h`) under the rectangle `r` of what opened it, above it when there is no room below, its `align` edge ("left" or "right") on r's, inside the window's 8 px margin. */
+function placeUnder(m, r, align, w = m.offsetWidth, h = m.offsetHeight) {
+  m.style.left = `${Math.max(8, Math.min(align === "right" ? r.right - w : r.left, innerWidth - w - 8))}px`;
+  let top = r.bottom + 4;
+  if (top + h > innerHeight - 8) top = Math.max(8, r.top - h - 4);
+  m.style.top = `${top}px`;
+}
+/** A menu's "Own git worktree" item: a checkbox item (data-act "worktree"; its menu's click toggles it and keeps the menu open). */
+function worktreeItem(checked, label, hint) {
+  const wt = el("button", "wt-opt");
+  wt.type = "button";
+  wt.setAttribute("role", "menuitemcheckbox");
+  wt.setAttribute("aria-checked", String(checked));
+  wt.dataset.act = "worktree";
+  wt.title = t(hint);
+  const box = el("span", "wt-box");
+  box.append(icon("check"));
+  wt.append(box, el("span", "", t(label)));
+  return wt;
+}
+
 // ---- theme: dark by default (index.html); settings > general picks light, dark or system (no data-theme attribute:
 // app.css follows prefers-color-scheme). theme.js re-applies the saved choice before paint.
 const darkOS = matchMedia("(prefers-color-scheme: dark)");
@@ -1388,16 +1422,7 @@ function openProjectMenu() {
   }
   if (kids.length) kids.push(el("div", "menu-sep"));
   // the "Own git worktree" option: a checkbox item; a click toggles it and keeps the menu open
-  const wt = el("button", "wt-opt");
-  wt.type = "button";
-  wt.setAttribute("role", "menuitemcheckbox");
-  wt.setAttribute("aria-checked", String(ownWorktree));
-  wt.dataset.act = "worktree";
-  wt.title = t("worktree.optionHint");
-  const box = el("span", "wt-box");
-  box.append(icon("check"));
-  wt.append(box, el("span", "", t("worktree.option")));
-  kids.push(wt);
+  kids.push(worktreeItem(ownWorktree, "worktree.option", "worktree.optionHint"));
   const add = el("button");
   add.type = "button";
   add.setAttribute("role", "menuitem");
@@ -1409,10 +1434,7 @@ function openProjectMenu() {
   backStack.open("project-menu", () => closeProjectMenu(false));
   const r = btn.closest(".new-row").getBoundingClientRect(), w = Math.min(Math.max(r.width, 260), innerWidth - 16), h = m.offsetHeight;
   m.style.width = `${w}px`;
-  m.style.left = `${Math.max(8, Math.min(r.left, innerWidth - w - 8))}px`;
-  let top = r.bottom + 4;
-  if (top + h > innerHeight - 8) top = Math.max(8, r.top - h - 4);
-  m.style.top = `${top}px`;
+  placeUnder(m, r, "left", w, h);
   btn.setAttribute("aria-expanded", "true");
   addEventListener("pointerdown", projectMenuOutside, true);
   const items = projectMenuItems();
@@ -1420,16 +1442,7 @@ function openProjectMenu() {
   loadProjects().catch(() => {}); // fresher state for the next opening
 }
 $("new-pick").onclick = openProjectMenu;
-$("project-menu").addEventListener("keydown", (e) => {
-  const items = projectMenuItems(), i = items.indexOf(document.activeElement);
-  const go = (n) => { e.preventDefault(); items[(n + items.length) % items.length].focus(); };
-  if (e.key === "ArrowDown") go(i + 1);
-  else if (e.key === "ArrowUp") go(i - 1);
-  else if (e.key === "Home") go(0);
-  else if (e.key === "End") go(items.length - 1);
-  else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeProjectMenu(true); }
-  else if (e.key === "Tab") { e.preventDefault(); closeProjectMenu(true); }
-});
+$("project-menu").addEventListener("keydown", (e) => menuKeys(e, projectMenuItems(), closeProjectMenu));
 $("project-menu").addEventListener("click", (e) => {
   const b = e.target.closest('[role="menuitem"], [role="menuitemcheckbox"]');
   if (!b || b.getAttribute("aria-disabled") === "true") return;
@@ -1535,18 +1548,9 @@ App.overlay("session-menu", { close: () => closeMenu(false), closeOn: { login: 1
  */
 function placeMenu(m, btn) {
   const at = m.__at, w = m.offsetWidth, h = m.offsetHeight;
-  let left, top;
-  if (at) {
-    left = Math.max(8, Math.min(at.x + w + 8 > innerWidth ? at.x - w : at.x, innerWidth - w - 8));
-    top = Math.max(8, Math.min(at.y + h + 8 > innerHeight ? at.y - h : at.y, innerHeight - h - 8));
-  } else {
-    const r = btn.getBoundingClientRect();
-    left = Math.max(8, Math.min(r.right - w, innerWidth - w - 8));
-    top = r.bottom + 4;
-    if (top + h > innerHeight - 8) top = Math.max(8, r.top - h - 4);
-  }
-  m.style.left = `${left}px`;
-  m.style.top = `${top}px`;
+  if (!at) { placeUnder(m, btn.getBoundingClientRect(), "right", w, h); return; }
+  m.style.left = `${Math.max(8, Math.min(at.x + w + 8 > innerWidth ? at.x - w : at.x, innerWidth - w - 8))}px`;
+  m.style.top = `${Math.max(8, Math.min(at.y + h + 8 > innerHeight ? at.y - h : at.y, innerHeight - h - 8))}px`;
 }
 /** `at` {x, y} (Stage 4.1f): opened at that point (a row's right-click or long press), not under `btn` (the row's ⋯, still
  * its opener: Esc and Tab give it the focus back); never a toggle. */
@@ -1563,17 +1567,8 @@ function openMenu(s, btn, at) {
   addEventListener("pointerdown", menuOutside, true);
   menuItems()[0].focus();
 }
-$("session-menu").addEventListener("keydown", (e) => {
-  const items = menuItems(), i = items.indexOf(document.activeElement);
-  const go = (n) => { e.preventDefault(); items[(n + items.length) % items.length].focus(); };
-  if (e.key === "ArrowDown") go(i + 1);
-  else if (e.key === "ArrowUp") go(i - 1);
-  else if (e.key === "Home") go(0);
-  else if (e.key === "End") go(items.length - 1);
-  // Esc is consumed here: it must not also close the drawer or count as an Esc-Esc stop press
-  else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeMenu(true); }
-  else if (e.key === "Tab") { e.preventDefault(); closeMenu(true); }
-});
+// (menuKeys consumes Esc: it must not also close the drawer or count as an Esc-Esc stop press)
+$("session-menu").addEventListener("keydown", (e) => menuKeys(e, menuItems(), closeMenu));
 $("session-menu").addEventListener("click", (e) => {
   const b = e.target.closest("button[data-act]"), m = $("session-menu");
   if (!b || !m.__s) return;
@@ -1611,26 +1606,12 @@ function openHeadMenu(p, btn) {
   m.__btn = btn; m.__p = p;
   m.hidden = false;
   backStack.open("head-menu", () => closeHeadMenu(false));
-  const r = btn.getBoundingClientRect(), w = m.offsetWidth, h = m.offsetHeight;
-  const left = Math.max(8, Math.min(r.right - w, innerWidth - w - 8));
-  let top = r.bottom + 4;
-  if (top + h > innerHeight - 8) top = Math.max(8, r.top - h - 4);
-  m.style.left = `${left}px`;
-  m.style.top = `${top}px`;
+  placeUnder(m, btn.getBoundingClientRect(), "right");
   btn.setAttribute("aria-expanded", "true");
   addEventListener("pointerdown", headMenuOutside, true);
   headMenuItems()[0].focus();
 }
-$("project-head-menu").addEventListener("keydown", (e) => {
-  const items = headMenuItems(), i = items.indexOf(document.activeElement);
-  const go = (n) => { e.preventDefault(); items[(n + items.length) % items.length].focus(); };
-  if (e.key === "ArrowDown") go(i + 1);
-  else if (e.key === "ArrowUp") go(i - 1);
-  else if (e.key === "Home") go(0);
-  else if (e.key === "End") go(items.length - 1);
-  else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeHeadMenu(true); }
-  else if (e.key === "Tab") { e.preventDefault(); closeHeadMenu(true); }
-});
+$("project-head-menu").addEventListener("keydown", (e) => menuKeys(e, headMenuItems(), closeHeadMenu));
 $("project-head-menu").addEventListener("click", (e) => {
   const b = e.target.closest("button[data-act]"), m = $("project-head-menu");
   if (!b || !m.__p || b.getAttribute("aria-disabled") === "true") return;
@@ -3035,15 +3016,7 @@ function openForkMenu(btn, entryId) {
   go.setAttribute("role", "menuitem");
   go.dataset.act = "fork";
   go.append(icon("git-fork"), el("span", "", t("fork.here")));
-  const wt = el("button", "wt-opt");
-  wt.type = "button";
-  wt.setAttribute("role", "menuitemcheckbox");
-  wt.setAttribute("aria-checked", String(forkWorktree));
-  wt.dataset.act = "worktree";
-  wt.title = t("fork.worktreeHint");
-  const box = el("span", "wt-box");
-  box.append(icon("check"));
-  wt.append(box, el("span", "", t("fork.worktree")));
+  const wt = worktreeItem(forkWorktree, "fork.worktree", "fork.worktreeHint");
   m.replaceChildren(go, el("div", "menu-sep"), wt);
   m.setAttribute("aria-label", t("fork.menu"));
   m.__btn = btn; m.__sid = current; m.__entry = entryId;
@@ -3054,16 +3027,7 @@ function openForkMenu(btn, entryId) {
   addEventListener("pointerdown", forkMenuOutside, true);
   go.focus();
 }
-$("fork-menu").addEventListener("keydown", (e) => {
-  const items = forkMenuItems(), i = items.indexOf(document.activeElement);
-  const go = (n) => { e.preventDefault(); items[(n + items.length) % items.length].focus(); };
-  if (e.key === "ArrowDown") go(i + 1);
-  else if (e.key === "ArrowUp") go(i - 1);
-  else if (e.key === "Home") go(0);
-  else if (e.key === "End") go(items.length - 1);
-  else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeForkMenu(true); }
-  else if (e.key === "Tab") { e.preventDefault(); closeForkMenu(true); }
-});
+$("fork-menu").addEventListener("keydown", (e) => menuKeys(e, forkMenuItems(), closeForkMenu));
 $("fork-menu").addEventListener("click", (e) => {
   const b = e.target.closest('[role="menuitem"], [role="menuitemcheckbox"]'), m = $("fork-menu");
   if (!b) return;
@@ -3135,15 +3099,7 @@ function openResendMenu(btn, entryId, retry) {
   const same = item("same", "rotate-ccw", t(retry ? "resend.sameRetry" : "resend.same", { model: c.ref ? modelRefLabel(c.ref, modelRows) : t("model.unset") }));
   const kids = [same];
   if (!chipRef().pinned) kids.push(item("models", "sparkle", t("resend.other"))); // data-act="models"
-  const wt = el("button", "wt-opt");
-  wt.type = "button";
-  wt.setAttribute("role", "menuitemcheckbox");
-  wt.setAttribute("aria-checked", String(forkWorktree));
-  wt.dataset.act = "worktree";
-  wt.title = t("fork.worktreeHint");
-  const box = el("span", "wt-box");
-  box.append(icon("check"));
-  wt.append(box, el("span", "", t("fork.worktree")));
+  const wt = worktreeItem(forkWorktree, "fork.worktree", "fork.worktreeHint");
   m.replaceChildren(...kids, el("div", "menu-sep"), wt);
   m.setAttribute("aria-label", t(retry ? "resend.retryMenu" : "resend.menu"));
   m.__btn = btn; m.__sid = current; m.__entry = entryId;
@@ -3182,12 +3138,7 @@ function showResendModels(b) {
 }
 /** #fork-menu under its button (position:fixed), kept inside the viewport; upwards when there is no room below. */
 function placeForkMenu(m, btn) {
-  if (!btn) return;
-  const r = btn.getBoundingClientRect(), w = m.offsetWidth, h = m.offsetHeight;
-  m.style.left = `${Math.max(8, Math.min(r.left, innerWidth - w - 8))}px`;
-  let top = r.bottom + 4;
-  if (top + h > innerHeight - 8) top = Math.max(8, r.top - h - 4);
-  m.style.top = `${top}px`;
+  if (btn) placeUnder(m, btn.getBoundingClientRect(), "left");
 }
 /**
  * POST /resend for session `sid` (body: entryId, text?, model?) and open the new session; one requestId per action (a

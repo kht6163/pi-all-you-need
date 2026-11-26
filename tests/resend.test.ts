@@ -310,7 +310,7 @@ describe("resend in the web UI (source checks of index.html / app.js / app.css; 
     const post = fnBody(app, "resendFrom");
     for (const x of ["`/api/sessions/${sid}/resend`", "requestId", 'err.code !== "worktree_unavailable"', "openSession(id)", "refreshSessions()", "sessionForks[id]"]) expect(post).toContain(x);
     const menu = fnBody(app, "openResendMenu");
-    for (const x of ['item("models"', "menuitemcheckbox", "chipRef().pinned", "forkWorktree = ownWorktree"]) expect(menu).toContain(x);
+    for (const x of ['item("models"', 'worktreeItem(forkWorktree, "fork.worktree", "fork.worktreeHint")', "chipRef().pinned", "forkWorktree = ownWorktree"]) expect(menu).toContain(x);
     const edit = fnBody(app, "editAndResend");
     for (const x of ["openCtxDialog(", 'option: { label: () => t("fork.worktree"), hint: () => t("fork.worktreeHint"), checked: ownWorktree }', "submit: async (value, worktree)", "{ entryId, text: value }, worktree)"]) expect(edit).toContain(x);
     // #ctx-dialog's option: shown only when the opener gives one; its state goes to submit

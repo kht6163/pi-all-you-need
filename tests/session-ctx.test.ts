@@ -52,7 +52,7 @@ describe("the menu at a point (app.js, app.d/session-ctx.js)", () => {
   test("placeMenu: a point is kept on screen by the unscaled size; openMenu(s, btn, at) never toggles; closeMenu forgets the point", () => {
     const body = fnBody(app, "placeMenu");
     expect(body).toContain("const at = m.__at, w = m.offsetWidth, h = m.offsetHeight;");
-    expect(body).toContain("left = Math.max(8, Math.min(at.x + w + 8 > innerWidth ? at.x - w : at.x, innerWidth - w - 8));");
+    expect(body).toContain("m.style.left = `${Math.max(8, Math.min(at.x + w + 8 > innerWidth ? at.x - w : at.x, innerWidth - w - 8))}px`;");
     expect(body).not.toContain("getBoundingClientRect().width");
     expect(fnBody(app, "openMenu")).toContain("if (!at && !m.hidden && m.__btn === btn && !m.__at) { closeMenu(true); return; }");
     expect(fnBody(app, "openMenu")).toContain("m.__at = at || null;");

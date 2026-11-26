@@ -281,8 +281,9 @@ describe("project delete: the header menu, the in-app confirmation, settings > p
     expect(open).not.toContain("aria-disabled");
     expect(open).not.toContain("defaultNote");
     expect(open).toContain('btn.setAttribute("aria-expanded", "true")');
-    const keys = app.slice(app.indexOf('$("project-head-menu").addEventListener("keydown"'));
-    expect(keys.slice(0, 700)).toMatch(/e\.key === "Escape"\) \{ e\.preventDefault\(\); e\.stopPropagation\(\); closeHeadMenu\(true\); \}/);
+    // (Stage 5.5t) the menus' keys are menuKeys: Esc and Tab close it with the focus back on the ⋯
+    expect(app).toContain('$("project-head-menu").addEventListener("keydown", (e) => menuKeys(e, headMenuItems(), closeHeadMenu));');
+    expect(fnBody(app, "menuKeys")).toMatch(/e\.key === "Escape"\) \{ e\.preventDefault\(\); e\.stopPropagation\(\); close\(true\); \}/);
     const click = app.slice(app.indexOf('$("project-head-menu").addEventListener("click"'));
     expect(click.slice(0, 600)).toContain('b.getAttribute("aria-disabled") === "true"');
     expect(click.slice(0, 600)).toContain("if (r) r.run(p);");

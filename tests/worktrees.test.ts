@@ -119,7 +119,9 @@ describe("worktrees in the web UI (browser-less: lib.js / i18n, source checks of
     expect(fnBody(app, "syncNewTarget")).toContain('ownWorktree ? `${base} · ${t("worktree.option")}` : base');
     expect(app).toContain('localStorage.getItem("piayn.ownWorktree") === "1"');
     const menu = fnBody(app, "openProjectMenu");
-    for (const x of ['setAttribute("role", "menuitemcheckbox")', 'setAttribute("aria-checked", String(ownWorktree))', 't("worktree.option")']) expect(menu).toContain(x);
+    // (Stage 5.5t) the checkbox item is app.js worktreeItem
+    expect(menu).toContain('worktreeItem(ownWorktree, "worktree.option", "worktree.optionHint")');
+    for (const x of ['setAttribute("role", "menuitemcheckbox")', 'setAttribute("aria-checked", String(checked))']) expect(fnBody(app, "worktreeItem")).toContain(x);
     const click = app.slice(app.indexOf('$("project-menu").addEventListener("click"'));
     expect(click.slice(0, 700)).toContain('localStorage.setItem("piayn.ownWorktree", ownWorktree ? "1" : "0")');
     expect(click.slice(0, 700).indexOf("return;")).toBeLessThan(click.slice(0, 700).indexOf("newSession(b.dataset.project)"));
