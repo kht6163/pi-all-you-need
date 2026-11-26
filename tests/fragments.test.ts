@@ -149,6 +149,10 @@ function pageUnits(dir = PUBLIC): Unit[] {
 const FUNCTION = /^(?:async\s+)?function\s*\*?\s*([\w$]+)/gm;
 const TOP_DECL = /^(?:(?:async\s+)?function\b|(?:const|let|var|class)\b)/m;
 const STRICT = /^(?:\s*\/\/[^\n]*\n)*\s*"use strict";/;
+/** The sections of app.js moved into fragments (Stage 5.7, D302, review R8 F7): the fragment, some functions it defines. */
+const MOVED: [string, string[]][] = [
+  ["app.d/changes.js", ["openChanges", "renderChanges", "revertChange", "syncChangesAfter"]],
+];
 /**
  * Load-time reads loadTimeReads() reports that never run (Stage 5.7a): setBusyMode(busyMode) at load reaches
  * syncComposer, which calls blockText only while providerReady is false; it is true until /api/me answers.
@@ -253,6 +257,15 @@ describe("guards", () => {
     // a section moved from app.js into a fragment declares its names after app.js and the fragments named before it
     const units = (["app.js", ...fragmentFiles(PUBLIC, "app.js")]).map((f) => ({ name: f, src: readFileSync(join(PUBLIC, f), "utf8") }));
     expect(loadTimeReads(units).filter((l) => !LOAD_READS_OK.some((ok) => ok.test(l)))).toEqual([]);
+  });
+
+  test("moved sections (Stage 5.7b-, D302): each section of app.js moved into a fragment defines its functions there, and app.js no longer does", () => {
+    const base = readFileSync(join(PUBLIC, "app.js"), "utf8");
+    const defines = (src: string, fn: string) => new RegExp(`^(?:async )?function ${fn}\\(`, "m").test(src);
+    for (const [f, fns] of MOVED) {
+      const frag = readFileSync(join(PUBLIC, f), "utf8");
+      for (const fn of fns) expect([f, fn, defines(frag, fn), defines(base, fn)]).toEqual([f, fn, true, false]);
+    }
   });
 
   test("loadTimeReads(): direct reads and the calls made at load, followed; what only defines a function, a local of the same name and a read after the declaration are not reads", () => {
