@@ -4,7 +4,8 @@
 // sandbox (a link planted there reaches nothing outside); deleting a session removes its folder and the folder's
 // scratch HOME (a link in it keeps its target), and a folder Stage 3.8p made inside the project, and leaves the others.
 // No prompt section names the folder: two sessions of a project get the same system prompt (the provider's shared
-// prompt-cache prefix), a fork too. Stub server, real sandbox. Run: bun test tests/archify-folder.test.ts
+// prompt-cache prefix), a fork too. Stub server, real sandbox, no Chrome (Stage 5.4e: PIAYN_ARCHIFY_CHROME "", a
+// finalize skips its browser check; tests/archify-tool.test.ts has the one with it). Run: bun test tests/archify-folder.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -33,7 +34,7 @@ describe("the session's Archify folder", () => {
     git("init", "-q");
     git("add", "-A");
     git("commit", "-qm", "init");
-    s = await startServer({ home: HOME, env: { HOME: join(tmp, "fake-home") } });
+    s = await startServer({ home: HOME, env: { HOME: join(tmp, "fake-home"), PIAYN_ARCHIFY_CHROME: "" } });
     c = client(s.base);
     const p = await c.post("/api/projects", { path: P });
     pid = p.j.project?.id ?? p.j.id;
@@ -75,7 +76,7 @@ describe("the session's Archify folder", () => {
     const a = await newSession(), b = await newSession();
     const t = await touch(a, readFileSync(EXAMPLE, "utf8"));
     const artifact = join(folderOf(a), "probe", "probe.html");
-    expect([t.status, t.archify?.artifact]).toEqual(["done", artifact]);
+    expect([t.archify?.gates?.deliver, t.archify?.artifact]).toEqual(["pass", artifact]); // (delivered: no Chrome here, the browser check skipped)
     const v = await c.get(`/api/sessions/${a}/view?path=${encodeURIComponent(artifact)}`);
     expect([v.status, v.j.path, v.j.preview]).toEqual([200, artifact, true]);
     const h = await fetch(`${s.base}/api/sessions/${a}/html?path=${encodeURIComponent(artifact)}`, {});

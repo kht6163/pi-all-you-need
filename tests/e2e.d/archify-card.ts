@@ -1,7 +1,9 @@
 // Stage 3.8q (3.8r: the candidate goes in the call): an archify tool call's card in the chat (public/app.d/archify.js):
 // the outcome line, the gate marks and Preview, which opens the delivered diagram in the file viewer's sandboxed preview.
 // The stub model calls the tool with a real candidate (the vendored example); the tool writes it into the new session's
-// Archify folder on the server (Stage 3.9m), in the user's /skill:archify message (Stage 3.9h, D170: the tool runs only then). Runs on the fragment server. The folder goes with the session (the next module loads afresh).
+// Archify folder on the server (Stage 3.9m), in the user's /skill:archify message (Stage 3.9h, D170: the tool runs only
+// then). Runs on the main server (ctx.srv, Stage 5.4e): it has the host's Chrome, so the finalize passes with its
+// browser check (the fragment server has none, design-archify.ts).
 import { expect } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -14,7 +16,7 @@ export default [
     name: "archify-card (Stage 3.8q): a finalize call's card says the diagram is ready, marks the gates, and Preview opens it",
     timeout: 90000,
     async run(ctx) {
-      const sid = await freshSession(ctx);
+      const sid = await freshSession(ctx, ctx.srv);
       const { page } = ctx;
       await submit(page, `/skill:archify STUB_TOOL:archify ${JSON.stringify({ type: "workflow", name: "workflow-e2e", candidate: readFileSync(EXAMPLE, "utf8") })}`);
       await page.until(`document.querySelector("#col details.tool .arc-call")`, "the archify card", 60000);

@@ -4,7 +4,8 @@
 // model's tools run in the fake remote home (read / write / edit / bash), "!cmd", the viewer, the Files tile, @ files,
 // the Changes view, a worktree session, uploads; the project row's reason following the host's state; the host down:
 // clean ssh_<reason> tool errors; and the fail-safe: this machine's folder of the remote path is never touched.
-// Archify (Stage 3.9m) runs on this server for a remote session: its artifact in $PIAYN_HOME/data/archify, never on the host.
+// Archify (Stage 3.9m) runs on this server for a remote session: its artifact in $PIAYN_HOME/data/archify, never on the host
+// (no Chrome here, Stage 5.4e: PIAYN_ARCHIFY_CHROME "", its browser check skipped; tests/archify-tool.test.ts has it).
 // Run:
 //   bun test tests/ssh-remote.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
@@ -53,7 +54,7 @@ beforeAll(async () => {
   writeFileSync(join(home, SSH_PATHS.projects), JSON.stringify({ v: 1, projects: [{ id: "pnohost0001", host: "hnosuchhost", path: "/home/u/p", name: "", color: null, createdAt: 2, lastUsed: 2 }] }), { mode: 0o600 });
   rust = rustRelease(tmp);
   // code mode off: the stub model calls lsp directly (with code mode on, the default, it is for scripts only: Stage 4.1j, D198)
-  srv = await startServer({ home, env: { ...sshEnv(f), ...lspEnv(lspFixture(tmp)), ...rust.env }, seedProject: true, args: ["--code-mode", "off"] });
+  srv = await startServer({ home, env: { ...sshEnv(f), ...lspEnv(lspFixture(tmp)), ...rust.env, PIAYN_ARCHIFY_CHROME: "" }, seedProject: true, args: ["--code-mode", "off"] });
   c = client(srv.base);
   expect((await c.post("/api/extensions", { id: "ssh", on: true })).status).toBe(200);
   const r = await c.post("/api/ssh/resolve", { dest: "devbox" });
@@ -208,7 +209,7 @@ describe("a remote project", () => {
     const example = readFileSync(join(import.meta.dir, "..", "vendor", "archify", "examples", "agent-tool-call.workflow.json"), "utf8");
     const [a] = await runTools(c, sid, `/skill:archify STUB_TOOL:archify ${JSON.stringify({ type: "workflow", name: "flow-1", candidate: example })}`, 120_000);
     const artifact = join(home, "data", "archify", sid, "flow-1", "flow-1.html");
-    expect([a.status, a.archify?.status, a.archify?.artifact]).toEqual(["done", "pass", artifact]);
+    expect([a.archify?.gates, a.archify?.artifact]).toEqual([{ validate: "pass", deliver: "pass", check: "pass", "browser-check": "skipped" }, artifact]); // (delivered)
     expect(existsSync(join(root, ".piayn", "archify"))).toBe(false);
     // the viewer reads it on this server (the card's Preview), whatever the project
     const v = await c.get(`/api/sessions/${sid}/view?path=${encodeURIComponent(artifact)}`);

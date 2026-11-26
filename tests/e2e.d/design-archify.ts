@@ -5,6 +5,9 @@
 // design: Text mode makes its data-pid text editable in place, Discard loads the page as it was, an edit applied makes
 // v2. The page's DOM is read through the frame's own CDP target (the app itself cannot: an opaque origin). The
 // switch goes back to its default (off); the project file is removed.
+// The fragment server has no Chrome (serverEnv, Stage 5.4e; also in design.ts): a finalize skips its browser check
+// (about 3.5 s each, two here) and still delivers; archify-card.ts and design-tool.ts, whose cards show the browser's
+// result, run on ctx.srv, which has it.
 import { expect } from "bun:test";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -43,6 +46,8 @@ async function settle(page: Page) {
 }
 const itemsOf = async (ctx: E2ECtx, sid: string) => (((await (await fetch(`${ctx.fragSrv.base}/api/sessions/${sid}/state`)).json()) as any).items ?? []).length;
 const versionsOf = async (ctx: E2ECtx, sid: string, did: string) => (((await (await fetch(`${ctx.fragSrv.base}/api/sessions/${sid}/design`)).json()) as any).designs.find((d: any) => d.id === did)?.versions ?? []).map((v: any) => [v.n, v.origin, v.from ?? null]);
+
+export const serverEnv = { PIAYN_ARCHIFY_CHROME: "" };
 
 async function projectOf(ctx: E2ECtx, sid: string): Promise<string> {
   const base = ctx.fragSrv.base;

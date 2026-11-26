@@ -9,10 +9,14 @@
 // dsn-dragging left, the split stored.
 // Stage 5.0w (D272): the canvas comes back with the session it was open in (closed by a switch away, open again back
 // in A and after a reload; not by itself at 390 px; Esc there forgets it). The records are removed at the end.
+// The fragment server has no Chrome (serverEnv, Stage 5.4e, as design-archify.ts): the Archify finalize here skips its
+// browser check and still delivers.
 import { expect } from "bun:test";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { freshSession, layers, postFromPage, submit, tr, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
+
+export const serverEnv = { PIAYN_ARCHIFY_CHROME: "" };
 
 async function projectOf(ctx: E2ECtx, sid: string): Promise<string> {
   const base = ctx.fragSrv.base;

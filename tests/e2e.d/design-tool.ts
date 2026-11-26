@@ -1,8 +1,8 @@
 // Stage 4.0e (D189): a design tool call's card in the chat (public/app.d/design-tool.js): with the "design" switch on,
 // the user's /skill:design message lets the stub model save a page; the card says "v1 saved · check passed" (or
 // skipped without Chrome) and Open in Design marks the session as design mode's (POST /design/open {design}) and opens
-// the canvas on that design (App.design.open, Stage 4.0b). Runs on the fragment server; the
-// switch is turned off again at the end.
+// the canvas on that design (App.design.open, Stage 4.0b). Runs on the main server (ctx.srv, Stage 5.4e: the fragment
+// server has no Chrome, design-archify.ts, so its check would be skipped); the switch is turned off again at the end.
 import { expect } from "bun:test";
 import { chromeDir } from "../../src/archify.ts";
 import { freshSession, postFromPage, submit, tr, type E2EStep } from "../helpers/e2e.ts";
@@ -15,7 +15,7 @@ export default [
     timeout: 90000,
     async run(ctx) {
       const { page } = ctx;
-      await freshSession(ctx);
+      await freshSession(ctx, ctx.srv);
       expect(await postFromPage(page, "/api/extensions", { id: "design", on: true })).toBe(200);
       try {
         await submit(page, `/skill:design STUB_TOOL:design ${JSON.stringify({ action: "save", name: "plans", html: PAGE })}`);

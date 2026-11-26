@@ -7,7 +7,9 @@
 // read-only; bad arguments are refused before anything runs or is written; archifyCall keeps only what the card may show.
 // Explicit only (Stage 3.9h, D170): the tool refuses in a session whose user has not sent /skill:archify (a fork that
 // keeps the history keeps it); since Stage 4.1j (D198) it is deferred: not offered to the model until then (the
-// tool's own refusal, NOT_INVOKED, stays behind that). Stub server, real sandbox (and Chrome when present).
+// tool's own refusal, NOT_INVOKED, stays behind that). Stub server, real sandbox; Chrome (when the host has it) only on
+// the server of the one test of a passing finalize and its browser check (Stage 5.4e: the others' server has none, so
+// its finalizes skip the browser check, about 3.5 s each: they deliver, their status "skipped", the item an error).
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -21,6 +23,8 @@ const tmp = tmpHome("piayn-archify-tool-");
 const P = join(tmp, "proj"), OUT = join(tmp, "outside");
 const EXAMPLE = join(import.meta.dir, "..", "vendor", "archify", "examples", "agent-tool-call.workflow.json");
 const CHROME = existsSync("/opt/google/chrome/chrome");
+/** A finalize that delivered on the server without Chrome (PIAYN_ARCHIFY_CHROME ""): every gate but the browser's passed. */
+const DELIVERED = { validate: "pass", deliver: "pass", check: "pass", "browser-check": "skipped" };
 
 describe("archifyCall", () => {
   test("keeps known words, an absolute artifact path and a count; drops the rest", () => {
@@ -33,16 +37,23 @@ describe("archifyCall", () => {
 
 describe("the archify tool over HTTP", () => {
   let s: Srv, c: ReturnType<typeof client>, sid = "", folder = "", pid = "";
+  let sc: Srv | undefined, cc: ReturnType<typeof client>, csid = ""; // (the server with the host's Chrome)
   beforeAll(async () => {
     mkdirSync(P, { recursive: true });
-    s = await startServer({ home: join(tmp, "home"), env: { HOME: join(tmp, "fake-home") } });
+    [s, sc] = await Promise.all([
+      startServer({ home: join(tmp, "home"), env: { HOME: join(tmp, "fake-home"), PIAYN_ARCHIFY_CHROME: "" } }),
+      startServer({ home: join(tmp, "home-chrome"), env: { HOME: join(tmp, "fake-home") } }),
+    ]);
     c = client(s.base);
+    cc = client(sc.base);
+    const cp = await cc.post("/api/projects", { path: P });
+    csid = String((await cc.post("/api/sessions", { projectId: cp.j.project?.id ?? cp.j.id })).j.id);
     const p = await c.post("/api/projects", { path: P });
     pid = p.j.project?.id ?? p.j.id;
     sid = String((await c.post("/api/sessions", { projectId: pid })).j.id);
     folder = join(tmp, "home", "data", "archify", sid);
   });
-  afterAll(() => s?.stop());
+  afterAll(async () => { await Promise.all([s?.stop(), sc?.stop()]); });
   const tools = async () => { await c.post(`/api/sessions/${sid}/messages`, { text: "STUB_TOOLS" }); return stubTools((await waitReply(c, sid, "tools=")).text).names; };
   const call = async (args: unknown) => (await runTools(c, sid, `STUB_TOOL:archify ${JSON.stringify(args)}`, 120_000))[0];
 
@@ -76,9 +87,11 @@ describe("the archify tool over HTTP", () => {
   }, 30000);
 
   test(`a candidate passed in the call: written to <name>/candidate.json, finalize passes, the item's archify holds the card${CHROME ? " (browser check included)" : ""}`, async () => {
-    const t = await call({ type: "workflow", name: "workflow-demo-20261025-120000", candidate: readFileSync(EXAMPLE, "utf8") });
+    // (on the server with the host's Chrome, in the user's /skill:archify message there)
+    const args = { type: "workflow", name: "workflow-demo-20261025-120000", candidate: readFileSync(EXAMPLE, "utf8") };
+    const [t] = await runTools(cc, csid, `/skill:archify STUB_TOOL:archify ${JSON.stringify(args)}`, 120_000);
     expect(t.status).toBe("done");
-    const dir = join(folder, "workflow-demo-20261025-120000"), artifact = join(dir, "workflow-demo-20261025-120000.html");
+    const dir = join(tmp, "home-chrome", "data", "archify", csid, "workflow-demo-20261025-120000"), artifact = join(dir, "workflow-demo-20261025-120000.html");
     expect(t.archify).toEqual({ status: "pass", type: "workflow", artifact, gates: { validate: "pass", deliver: "pass", check: "pass", "browser-check": CHROME ? "pass" : "skipped" }, diagnostics: 0 });
     expect(t.output).toStartWith(`finalize workflow: pass (validate pass, deliver pass, check pass, browser-check ${CHROME ? "pass" : "skipped"}). Candidate: ${join(dir, "candidate.json")}. Artifact: ${artifact}.`);
     expect(t.output).toContain("Receipt:\n{");
@@ -86,6 +99,7 @@ describe("the archify tool over HTTP", () => {
     expect(readFileSync(artifact, "utf8")).toContain("<html");
   }, 130000);
 
+  // (no Chrome on this server: a candidate that passes delivers with every gate but the browser check's, DELIVERED)
   test("a broken candidate: an error asking for the corrected one; passed again it passes, and so does the stored one; candidatePath; repoRoot", async () => {
     const t = await call({ type: "workflow", name: "fix-me", candidate: '{"meta":{}}' });
     expect(t.status).toBe("error");
@@ -93,13 +107,13 @@ describe("the archify tool over HTTP", () => {
     expect(t.output).toContain(`Candidate: ${join(folder, "fix-me", "candidate.json")}.`);
     expect(t.output).toContain('Repair: call again with name "fix-me" and the corrected complete candidate.');
     const fixed = await call({ type: "workflow", name: "fix-me", candidate: readFileSync(EXAMPLE, "utf8") });
-    expect([fixed.status, fixed.archify?.status, fixed.archify?.artifact]).toEqual(["done", "pass", join(folder, "fix-me", "fix-me.html")]);
+    expect([fixed.archify?.status, fixed.archify?.gates, fixed.archify?.artifact]).toEqual(["skipped", DELIVERED, join(folder, "fix-me", "fix-me.html")]);
     const again = await call({ type: "workflow", name: "fix-me" }); // (the stored candidate)
-    expect([again.status, again.archify?.status]).toEqual(["done", "pass"]);
+    expect([again.archify?.status, again.archify?.gates]).toEqual(["skipped", DELIVERED]);
     mkdirSync(join(P, "docs"), { recursive: true });
     writeFileSync(join(P, "docs", "flow.json"), readFileSync(EXAMPLE));
     const other = await call({ type: "workflow", name: "from-docs", candidatePath: join(P, "docs", "flow.json") });
-    expect([other.status, other.archify?.artifact]).toEqual(["done", join(folder, "from-docs", "from-docs.html")]);
+    expect([other.archify?.gates, other.archify?.artifact]).toEqual([DELIVERED, join(folder, "from-docs", "from-docs.html")]);
     expect(readFileSync(join(folder, "from-docs", "candidate.json"), "utf8")).toBe(readFileSync(EXAMPLE, "utf8"));
     // a file outside the project: the session's file tools cannot read it, nor can the tool
     mkdirSync(OUT, { recursive: true });
