@@ -18,14 +18,57 @@ import { startServer, TEST_PROJECT, type Srv } from "./server.ts";
 export const E2E_FILES = 3;
 
 /**
- * The modules file `n` (1..E2E_FILES) runs: in byte order of their names, every E2E_FILES-th starting at the n-th (so
- * a new module needs no list edited, and the files' shares stay near each other's size). Every module is in exactly one
- * file.
+ * How long each module of tests/e2e.d takes (ms, its steps' times summed, rounded to 100; Stage 5.4n): what e2eShare
+ * weighs. Every third module by name had put pip, design and archify-card together (one file 52 s, the others 32 s;
+ * since then pip, background and mcp, 48 s against 29 and 35). A module not listed weighs E2E_WEIGHT_NEW. Refresh it
+ * with tests/timings.json (docs/testing-ops.md §1): `bun test --parallel tests/e2e > /tmp/e2e.log 2>&1`, then
+ * `e2eWeights(<that text>)` (the steps of a failed run are not a module's time: use a run with no failure).
  */
-export function e2eShare<T>(mods: T[], n: number, files = E2E_FILES): T[] {
-  if (!Number.isInteger(n) || n < 1 || n > files) throw new Error(`e2e module file ${n}: not one of 1..${files}`);
-  return mods.filter((_, i) => i % files === n - 1);
+export const E2E_WEIGHTS: Record<string, number> = {
+  "activity-fold": 2500, "agent-defs": 3700, "agent-models-tab": 1500, "all-designs": 2100, "archify-card": 9700,
+  ask: 1900, attachments: 1300, "aux-streams": 3000, background: 9600, "composer-send": 3200, "context-panel": 1700,
+  "core-menus": 1000, design: 6600, "design-archify": 7600, "design-phone": 1100, "design-system": 3000,
+  "design-tool": 2100, "device-cache": 2400, endpoints: 500, "ext-switches": 200, files: 1100, "fork-menu": 800,
+  "group-fold": 200, header: 200, held: 600, "home-menu": 200, "host-mode": 300, "html-preview": 1500, limits: 600,
+  mcp: 5800, "memory-call": 700, "page-scroll": 3800, pip: 11800, "pr-comment": 1000, "pr-watch": 700, priority: 1100,
+  progress: 800, push: 1400, "queue-modes": 2900, "quote-reply": 3100, render: 600, "run-failure": 4600,
+  "running-now": 1200, schedules: 1600, "session-ctx": 1900, "session-gone": 1000, "session-tags": 900,
+  "sidebar-tree": 200, spend: 2000, ssh: 1900, subagents: 4100, "subagents-board": 1200, teams: 5500, thinking: 300,
+  "touch-targets": 300, webhooks: 400, workflow: 2100,
+};
+/** What a module missing from E2E_WEIGHTS weighs (ms): about a middle one's time. */
+export const E2E_WEIGHT_NEW = 1500;
+
+/** A run's module times from `bun test` output of the e2e files: "<file>: <step> [<t>ms|s]" lines summed per module. */
+export function e2eWeights(output: string): Record<string, number> {
+  const w: Record<string, number> = {};
+  for (const m of output.matchAll(/^\(pass\) browser e2e modules \(file \d+ of \d+, headless Chrome\) > ([\w-]+): .* \[([\d.]+)(ms|s)\]$/gm)) {
+    w[m[1]!] = (w[m[1]!] ?? 0) + Number(m[2]) * (m[3] === "s" ? 1000 : 1);
+  }
+  return Object.fromEntries(Object.entries(w).sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, v]) => [k, Math.max(100, Math.round(v / 100) * 100)]));
 }
+
+/**
+ * The modules file `n` (1..E2E_FILES) runs (Stage 5.4n: by weight, was every E2E_FILES-th by name): the heaviest first
+ * (E2E_WEIGHTS; a tie by name), each to the file with the least so far (the lowest number on a tie), so the files end
+ * near each other's time; a new module needs no list edited (it weighs E2E_WEIGHT_NEW until the table is refreshed).
+ * A file runs its modules in byte order of their names. Every module is in exactly one file; the same names give the same
+ * shares. `name`: a module's name (its file, ".ts" dropped).
+ */
+export function e2eShare<T>(mods: T[], n: number, files = E2E_FILES, weights: Record<string, number> = E2E_WEIGHTS, name: (m: T) => string = e2eModuleName): T[] {
+  if (!Number.isInteger(n) || n < 1 || n > files) throw new Error(`e2e module file ${n}: not one of 1..${files}`);
+  const weight = (m: T) => weights[name(m)] ?? E2E_WEIGHT_NEW;
+  const order = mods.map((m, i) => ({ m, i, w: weight(m), k: name(m) })).sort((a, b) => b.w - a.w || (a.k < b.k ? -1 : a.k > b.k ? 1 : 0));
+  const load = Array.from({ length: files }, () => 0), at = new Map<number, number>();
+  for (const x of order) {
+    const f = load.indexOf(Math.min(...load));
+    load[f]! += x.w;
+    at.set(x.i, f);
+  }
+  return mods.filter((_, i) => at.get(i) === n - 1);
+}
+/** A module's name: its file without ".ts" (a string is taken as one). */
+export const e2eModuleName = (m: unknown): string => String(typeof m === "string" ? m : (m as { file: string }).file).replace(/\.ts$/, "");
 
 /**
  * The fragments the fragment server's copy of public/ gets, one in each directory (fragment rules: public/app.d/README.md;
@@ -105,8 +148,12 @@ export function e2eModuleFile(n: number): void {
         // (Stage 4.8b) lagProbe: a failing step says whether its server's event loop stalled
         startServer({ home: join(tmp, "home"), seedProject: true, lagProbe: true }).then((x) => (srv = x)),
         startServer({ home: join(tmp, "frag-home"), env: { PIAYN_PUBLIC_DIR: pub, ...e2eServerEnv(all) }, seedProject: true, lagProbe: true }).then((x) => (fragSrv = x)),
-        // the browser's language is Korean: the app starts in ko (no stored choice in the fresh profile)
-        launchBrowser(chrome, ["--lang=ko", "--accept-lang=ko"]).then((x) => (browser = x)),
+        // the browser's language is Korean: the app starts in ko (no stored choice in the fresh profile). (Stage 5.4n) No
+        // back/forward cache: the modules share one tab and two servers' origins, and a page an earlier module left for
+        // the other origin stayed frozen there with the device cache's IndexedDB write of its pagehide (app.d/device-cache.js
+        // dcFlushAll) under way, so the next page of its origin could not open the database at all (device-cache after
+        // agent-defs and archify-card: 4 of 4 runs of that file failed; with this flag, none)
+        launchBrowser(chrome, ["--lang=ko", "--accept-lang=ko", "--disable-features=BackForwardCache"]).then((x) => (browser = x)),
       ]);
       for (const r of [s, f, b]) if (r.status === "rejected") throw r.reason;
       const r = await fetch(`${srv!.base}/api/sessions`, { method: "POST", headers: { origin: srv!.base, "content-type": "application/json" }, body: JSON.stringify({ projectId: TEST_PROJECT }) });

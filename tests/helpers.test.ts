@@ -33,7 +33,7 @@ import { testSandbox } from "./helpers/sandbox.ts";
 import { FakeEl, fakeDoc, MemStorage, ser } from "./helpers/fakedom.ts";
 import { findChrome, holdRequests, launchBrowser, snapWrapped, type Browser, type Page } from "./helpers/browser.ts";
 import { E2E_DIR, E2E_MODULE_NAME, E2E_RECOVER_MS, E2E_STEP_MS, e2eServerEnv, guardPage, lagSummary, loadE2ESteps, recoverAfterFailure, reportedErrors, runStep, serverActivity, takeErrors, type E2ECtx } from "./helpers/e2e.ts";
-import { E2E_FILES, E2E_FRAGMENTS, e2eShare } from "./helpers/e2e-suite.ts";
+import { E2E_FILES, E2E_FRAGMENTS, E2E_WEIGHT_NEW, E2E_WEIGHTS, e2eModuleName, e2eShare, e2eWeights } from "./helpers/e2e-suite.ts";
 
 cleanEnv();
 
@@ -853,8 +853,18 @@ describe("browser e2e step modules (Stage 3.3b)", () => {
     const shares = want.map((_, i) => e2eShare(files, i + 1));
     expect(shares.flat().sort()).toEqual([...files].sort());
     expect(shares.map((s) => s.length > 0)).toEqual(want.map(() => true));
-    expect(e2eShare(["a", "b", "c", "d", "e"], 2, 3)).toEqual(["b", "e"]);
+    expect(e2eShare(["a", "b", "c", "d", "e"], 2, 3)).toEqual(["b", "e"]); // (none weighed: E2E_WEIGHT_NEW each, by name)
     for (const bad of [0, E2E_FILES + 1, 1.5]) expect(() => e2eShare(files, bad)).toThrow("not one of 1..");
+    // (Stage 5.4n) by weight: the heaviest first, each to the lightest file so far; a file keeps byte order
+    const w = { a: 5, b: 1, c: 1, d: 3 };
+    expect([1, 2].map((n) => e2eShare(["a", "b", "c", "d"], n, 2, w))).toEqual([["a"], ["b", "c", "d"]]);
+    expect(e2eShare([{ file: "b.ts" }, { file: "a.ts" }], 1, 2, { a: 1, b: 2 })).toEqual([{ file: "b.ts" }]);
+    // the real table: every module listed (a stale table is refreshed with timings.json), and the shares within one
+    // module of each other (what the greedy order promises)
+    expect(files.map(e2eModuleName).filter((m) => !(m in E2E_WEIGHTS))).toEqual([]);
+    const sums = shares.map((s) => s.reduce((t, f) => t + (E2E_WEIGHTS[e2eModuleName(f)] ?? E2E_WEIGHT_NEW), 0));
+    expect(Math.max(...sums) - Math.min(...sums)).toBeLessThanOrEqual(Math.max(...Object.values(E2E_WEIGHTS)));
+    expect(e2eWeights("tests/e2e-1.test.ts:\n(pass) browser e2e modules (file 1 of 3, headless Chrome) > pip: one [1.20s]\n(pass) browser e2e modules (file 1 of 3, headless Chrome) > pip: two [349.60ms]\n(fail) browser e2e modules (file 1 of 3, headless Chrome) > ask: x [9.00s]\n(pass) browser e2e (headless Chrome) > a step [5.00s]\n(pass) browser e2e modules (file 2 of 3, headless Chrome) > all-designs: x [10.00ms]\n")).toEqual({ "all-designs": 100, pip: 1500 });
     expect(Object.keys(E2E_FRAGMENTS).sort()).toEqual(["app.d/zz-e2e.js", "css.d/zz-e2e.css", "lib.d/zz-e2e.js"]);
   });
 
