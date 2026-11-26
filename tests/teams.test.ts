@@ -152,6 +152,9 @@ describe("the pure parts", () => {
     const fail = teamAnswerText({ name: "rev", sessionId: "7", note: "failed", body: "boom", modelFailed: true });
     expect(fail).toStartWith(`Team member "rev" (session 7) failed: its run gave up, and the message it was working on was not answered. Below is why. Do not start it again on another model: tell the user, or send it the work again once the cause is fixed. ${MODEL_FAILED}\n<team-message>\nboom\n</team-message>`);
     expect(teamAnswerText({ name: "rev", sessionId: "7", note: "stopped" })).toBe(`Team member "rev" (session 7) was stopped before it answered. Send it the work again if it is still needed.`);
+    // (Stage 5.3d) a person's Stop held the message: it waits there (not "send it again"), or the person withdrew it
+    expect(teamAnswerText({ name: "rev", sessionId: "7", note: "stopped", held: "waits" })).toBe(`Team member "rev" (session 7) was stopped by the user; your message waits there, held, until the user sends or withdraws it. Its answer then comes back by itself: do not send the work again.`);
+    expect(teamAnswerText({ name: "rev", sessionId: "7", note: "stopped", held: "withdrawn" })).toBe(`Team member "rev" (session 7) was stopped by the user, who withdrew your message. Do not send it again unless the user asks.`);
     expect(MAX_RELAYED).toBe(20);
     // the tool's own checks before anything is read or sent (a direct call with a fake api): the message cap, a subagent
     const tool = createTeams({ meta: "META", projectOf: () => "p", log() {}, levels: ["off"], clampThinking: (_r, l) => l, send: async () => { throw new Error("not sent"); }, enabled: () => true }).tool;
@@ -683,22 +686,13 @@ describe("(Stage 5.0h, D266) the end of a member's run comes back to the lead by
     await send(id, `STUB_BASH:sleep ${secs}.${TAG}`);
     await until(id, (s) => s.busy && tools(s).at(-1)?.status === "running");
   }
-  test("a failed run and a stopped one are told as such; a lead deleted meanwhile is told nothing", async () => {
+  test("a failed run is told as such; a lead deleted meanwhile is told nothing", async () => {
     const lead = await newSession();
     // a model error (the stub's provider refuses with 400): "failed", why fenced
     const fail = `STUB_LIMIT:${JSON.stringify({ until: Date.now() + 3_600_000, status: 400, text: "400 invalid_request_error: the stub refuses" })}`;
     await start(lead, "faily", fail);
     const f = teamMsgs(await state(lead)).find((x: any) => x.from === "faily");
     expect([f.note, f.text]).toEqual(["failed", expect.stringContaining("the stub refuses")]);
-    // a stop: the lead's message waits in the member's queue behind a person's command; the member is stopped
-    const s = await start(lead, "stoppy", "hi");
-    await busyWith(s, 30);
-    expect(failed(await call(lead, { action: "send", to: "stoppy", message: "while you work", steer: true }))).toBe(false);
-    await until(s, (st) => (st.items ?? []).some((x: any) => x.queued));
-    expect((await c.post(`/api/sessions/${s}/abort`, {})).status).toBe(200);
-    await answered(lead, "stoppy", 2);
-    const stopped = teamMsgs(await state(lead)).filter((x: any) => x.from === "stoppy").at(-1);
-    expect([stopped.note, stopped.text]).toEqual(["stopped", `Team member "stoppy" (session ${s}) was stopped before it answered. Send it the work again if it is still needed.`]);
     // the lead deleted while its member works on its message: nothing is sent anywhere
     const gone = await newSession();
     const orphan = await start(gone, "orphan", "hi");
@@ -709,6 +703,37 @@ describe("(Stage 5.0h, D266) the end of a member's run comes back to the lead by
     await Bun.sleep(500);
     expect(srv.log()).not.toContain("team member orphan's answer");
   }, 60_000);
+
+  // (Stage 5.3d) the lead's message waits in the member's queue behind a person's command; a person's Stop holds it
+  // (5.0d): the reporter follows it as the subagents' does (src/durable-wait.ts), so the lead is not told to send it again
+  test("(5.3d) a person's Stop holds the lead's message: the lead hears it waits (not counted), then the answer once sent, or that it was withdrawn", async () => {
+    const lead = await newSession();
+    const m = await start(lead, "holdy", "hi");
+    const lastOf = async () => teamMsgs(await state(lead)).filter((x: any) => x.from === "holdy").at(-1);
+    const holdOne = async (text: string, n: number) => {
+      await busyWith(m, 30);
+      expect(failed(await call(lead, { action: "send", to: "holdy", message: text, steer: true }))).toBe(false);
+      await until(m, (st) => (st.items ?? []).some((x: any) => x.queued));
+      const sent = (await state(lead)).team.relay.sent;
+      expect((await c.post(`/api/sessions/${m}/abort`, {})).j.held).toBe(1);
+      await answered(lead, "holdy", n);
+      expect(await lastOf()).toMatchObject({ note: "stopped", text: `Team member "holdy" (session ${m}) was stopped by the user; your message waits there, held, until the user sends or withdraws it. Its answer then comes back by itself: do not send the work again.` });
+      expect((await state(lead)).team.relay.sent).toBe(sent);
+      await until(m, (st) => !st.busy);
+    };
+    // held, then sent by the person: its answer comes back by itself
+    await holdOne("held one", 2);
+    expect((await c.post(`/api/sessions/${m}/held`, { action: "send" })).j).toEqual({ sent: 1 });
+    await answered(lead, "holdy", 3);
+    expect(await lastOf()).toMatchObject({ note: "answer", text: expect.stringContaining("held one") });
+    // held, then dropped: the lead hears it was withdrawn
+    await holdOne("dropped one", 4);
+    const key = (await state(m)).held[0].key;
+    expect((await c.call(`/api/sessions/${m}/held/${key}`, { method: "DELETE", headers: { origin: srv.base, "content-type": "application/json" } })).j).toEqual({ dropped: true });
+    await answered(lead, "holdy", 5);
+    expect(await lastOf()).toMatchObject({ note: "stopped", text: `Team member "holdy" (session ${m}) was stopped by the user, who withdrew your message. Do not send it again unless the user asks.` });
+    expect(notes(await quiet(lead)).filter(([f]: any) => f === "holdy").length).toBe(5);
+  }, 90_000);
 
   test("over the relay count the answers wait until Continue, then come, each counted", async () => {
     const lead = await newSession();

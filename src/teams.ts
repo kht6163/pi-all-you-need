@@ -31,6 +31,7 @@ import { join, relative, resolve } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { Type } from "./schema.ts";
 import { configure, defineDoc, defineExtension, defineTask, defineTool, LiveDoc } from "@earendil-works/pi-durable";
+import { answerText, followHeld, settleSubmission } from "./durable-wait.ts";
 import { onDocValue } from "./durable-views.ts";
 import { registerExtension } from "./features/extensions.ts";
 import { unfence } from "./fence.ts";
@@ -135,9 +136,12 @@ export function teamStalledText(name: string, sessionId: string, quietMs: number
  * f5dc13bd): its final answer (at most MAX_TEAM_ANSWER characters), why it failed, or that it was stopped; the answer
  * and the reason fenced as data.
  */
-export function teamAnswerText(r: { name: string; sessionId: string; note: TeamNote; body?: string; modelFailed?: boolean }): string {
+export function teamAnswerText(r: { name: string; sessionId: string; note: TeamNote; body?: string; modelFailed?: boolean; held?: "waits" | "withdrawn" }): string {
   const who = `Team member "${r.name}" (session ${r.sessionId})`;
   const fenced = (s: string) => `\n<${MESSAGE_TAG}>\n${unfence(s, MESSAGE_TAG)}\n</${MESSAGE_TAG}>`;
+  // (Stage 5.3d) a person's Stop held the message (5.0d, D263): it waits there, its answer comes by itself; or it was withdrawn
+  if (r.note === "stopped" && r.held === "waits") return `${who} was stopped by the user; your message waits there, held, until the user sends or withdraws it. Its answer then comes back by itself: do not send the work again.`;
+  if (r.note === "stopped" && r.held === "withdrawn") return `${who} was stopped by the user, who withdrew your message. Do not send it again unless the user asks.`;
   if (r.note === "stopped") return `${who} was stopped before it answered. Send it the work again if it is still needed.`;
   if (r.note === "failed") return `${who} failed: its run gave up, and the message it was working on was not answered. Below is why. Do not start it again on another model: tell the user, or send it the work again once the cause is fixed.${r.modelFailed ? ` ${MODEL_FAILED}` : ""}${fenced(r.body ?? "its run failed")}`;
   let a = (r.body ?? "").trim();
@@ -237,7 +241,6 @@ export type TeamDeps = {
 
 const terminal = { status: "terminal", outcome: { status: "completed", result: null } } as const;
 const BACKGROUND = (conversationId: any) => ({ ownership: { kind: "conversation" as const }, background: true, conversationId });
-const textOf = (content: any): string => typeof content === "string" ? content : (content ?? []).filter((p: any) => p?.type === "text").map((p: any) => p.text).join("");
 const signalOf = (runtime: any, context: any): AbortSignal | undefined => {
   const s = [runtime?.signal, context?.abortSignal].filter((x): x is AbortSignal => x instanceof AbortSignal);
   return s.length ? AbortSignal.any(s) : undefined;
@@ -255,8 +258,12 @@ function pause(ms: number, signal: AbortSignal | undefined): Promise<void> {
 export const RELAY_WAIT_MS = 30_000;
 /** How often a team reporter looks for the message it follows, until the call that sends it has ended. */
 const FIND_MS = 300;
-/** What a team reporter tells the lead, and the key of the run's end it tells (one report per run end). */
-type TeamReport = { note: TeamNote; key: string; text: string };
+/**
+ * What a team reporter tells the lead, and the key of the run's end it tells (one report per run end). `follow` (Stage
+ * 5.3d): a person's Stop held the message; once told, the reporter follows it (phase "follow"). `free`: not counted
+ * toward MAX_RELAYED (a held or withdrawn message's notice: a person's doing, as the stall watch's notice).
+ */
+type TeamReport = { note: TeamNote; key: string; text: string; follow?: { key: string; request: string }; free?: boolean };
 
 const own = (o: Record<string, any>, k: string) => (Object.hasOwn(o, k) ? o[k] : undefined);
 const reply = (text: string, isError = false, details?: Record<string, unknown>) => ({ output: [{ type: "text" as const, text }], ...(isError ? { isError: true } : {}), ...(details ? { details } : {}) });
@@ -281,7 +288,8 @@ export function createTeams(deps: TeamDeps) {
   // messages one run took report once (the same answer). Request id "team:answer:<member>:<key>" (team: the unattended
   // MCP gate's "team" origin), so a restart never tells it twice.
   type ReporterInput = { name: string; memberId: string; requestId: string };
-  type ReporterState = { phase: "wait" } | { phase: "tell"; report: TeamReport } | { phase: "held"; report: TeamReport } | { phase: "send"; report: TeamReport };
+  // ("held" is the relay count's wait; "follow", Stage 5.3d, a message a person's Stop held)
+  type ReporterState = { phase: "wait" } | { phase: "tell"; report: TeamReport } | { phase: "held"; report: TeamReport } | { phase: "send"; report: TeamReport } | { phase: "follow"; key: string; request: string };
   /** The submission the tool call sends under `requestId` into `memberId`: its id, or undefined once that call ended without one. */
   const findSent = async (memberId: string, requestId: string, signal: AbortSignal | undefined, context: any): Promise<number | undefined> => {
     const call = Number(/^team:(\d+)$/.exec(requestId)?.[1]);
@@ -297,30 +305,29 @@ export function createTeams(deps: TeamDeps) {
       await pause(FIND_MS, signal);
     }
   };
-  /** Waits until submission `subId` in `memberId` is settled (a message left queued in an idle member is withdrawn). */
-  const settle = async (runtime: any, memberId: string, subId: number, context: any): Promise<{ settled: any; withdrawn: boolean }> => {
-    const sub = await deps.harness!().submission(subId, context);
-    // (the subagent Reporter's "stranded in an idle queue": pi-durable leaves a failed run's inbox alone)
-    const watch: any = await runtime.watchDoc(LiveDoc, Number(memberId) as any, context);
-    let withdrawn = false, withdrawing: Promise<unknown> = Promise.resolve();
-    try {
-      if (watch) {
-        const strand = async (live: any) => {
-          if (live !== null && live?.run === undefined) {
-            const abort = sub.abort(context);
-            withdrawing = abort;
-            if ((await abort) === "aborted") withdrawn = true;
-          }
-        };
-        await strand(watch.value);
-        watch.start(onDocValue(strand));
-      }
-      return { settled: await sub.wait(context), withdrawn };
-    } finally {
-      await watch?.stop();
-      await withdrawing.catch(() => {});
+  /**
+   * What the lead is told of submission `subId` in `memberId` once it is settled (the wait: src/durable-wait.ts, Stage
+   * 5.3d): the run's final answer, why it failed, that it was stopped, or (a person's Stop held it) that it waits there.
+   */
+  const outcome = async (runtime: any, name: string, memberId: string, subId: number, context: any): Promise<TeamReport> => {
+    const s = await settleSubmission(deps.harness!(), runtime, memberId, subId, context);
+    if (!s) return { note: "failed", key: `s${subId}`, text: teamAnswerText({ name, sessionId: memberId, note: "failed", body: "the message never arrived" }) };
+    if (s.held) return { note: "stopped", key: `h${subId}`, text: teamAnswerText({ name, sessionId: memberId, note: "stopped", held: "waits" }), follow: { key: String(s.held.key), request: String(s.held.requestId) }, free: true };
+    const { settled, withdrawn } = s;
+    if (settled.status === "done") {
+      const body = await answerText(deps.harness!(), memberId, settled, context);
+      return { note: "answer", key: `a${Number(settled.answer)}`, text: teamAnswerText({ name, sessionId: memberId, note: "answer", body }) };
     }
+    // one report per run end: the run's task when pi.live names this message among the failed run's inputs
+    const live: any = await runtime.snapshot(LiveDoc, Number(memberId) as any, context).catch(() => undefined);
+    const f = live?.runFailure;
+    const key = f && Array.isArray(f.inputs) && f.inputs.map(Number).includes(subId) ? `r${Number(f.taskId)}` : `s${subId}`;
+    if (!withdrawn && settled.reason === "aborted") return { note: "stopped", key, text: teamAnswerText({ name, sessionId: memberId, note: "stopped" }) };
+    const why = withdrawn ? "it went idle without taking the message; send it again" : whyUnanswered(settled.reason, settled.detail);
+    return { note: "failed", key, text: teamAnswerText({ name, sessionId: memberId, note: "failed", body: why, modelFailed: !withdrawn && modelFailure(settled.reason, settled.detail) }) };
   };
+  /** After the report: the follow of a held message, or the end. */
+  const after = (report: TeamReport) => report.follow ? { status: "running", checkpoint: { phase: "follow", ...report.follow } } : terminal;
   const TeamReporter = defineTask<ReporterInput, ReporterState, null>({
     name: "piayn.team-reporter",
     version: 1,
@@ -331,24 +338,19 @@ export function createTeams(deps: TeamDeps) {
         const signal = signalOf(runtime, context);
         const subId = await findSent(memberId, requestId, signal, context);
         if (subId === undefined) { await runtime.commit(() => terminal, context); return; } // (the message did not go)
-        const { settled, withdrawn } = await settle(runtime, memberId, subId, context);
-        let report: TeamReport;
-        if (settled.status === "done") {
-          const conv = await deps.harness!().conversation(Number(memberId), context);
-          const page = await conv.entries({ minEntryId: settled.answer, maxEntryId: settled.answer }, 1, undefined, context);
-          const body = maskExec(textOf(page.items?.[0]?.model?.[0]?.content));
-          report = { note: "answer", key: `a${Number(settled.answer)}`, text: teamAnswerText({ name, sessionId: memberId, note: "answer", body }) };
-        } else {
-          // one report per run end: the run's task when pi.live names this message among the failed run's inputs
-          const live: any = await runtime.snapshot(LiveDoc, Number(memberId) as any, context).catch(() => undefined);
-          const f = live?.runFailure;
-          const key = f && Array.isArray(f.inputs) && f.inputs.map(Number).includes(subId) ? `r${Number(f.taskId)}` : `s${subId}`;
-          if (!withdrawn && settled.reason === "aborted") report = { note: "stopped", key, text: teamAnswerText({ name, sessionId: memberId, note: "stopped" }) };
-          else {
-            const why = withdrawn ? "it went idle without taking the message; send it again" : whyUnanswered(settled.reason, settled.detail);
-            report = { note: "failed", key, text: teamAnswerText({ name, sessionId: memberId, note: "failed", body: why, modelFailed: !withdrawn && modelFailure(settled.reason, settled.detail) }) };
-          }
-        }
+        const report = await outcome(runtime, name, memberId, subId, context);
+        await runtime.commit(() => ({ status: "running", checkpoint: { phase: "tell", report } }), context);
+      },
+      // (Stage 5.3d) a message a person's Stop held: once it leaves the member's held list, the submission it went out
+      // as is followed as the first was (held again: told again); dropped: the lead hears it was withdrawn
+      follow: async (task, runtime, context) => {
+        const { name, memberId } = task.input;
+        const { key, request } = task.state.checkpoint as Extract<ReporterState, { phase: "follow" }>;
+        const sent = await followHeld(deps.harness!(), runtime, deps.meta, memberId, { key, request }, context);
+        if (sent === "gone") { await runtime.commit(() => terminal, context); return; } // (the member was deleted)
+        const report: TeamReport = sent === "withdrawn"
+          ? { note: "stopped", key: `w${key}`, text: teamAnswerText({ name, sessionId: memberId, note: "stopped", held: "withdrawn" }), free: true }
+          : await outcome(runtime, name, memberId, sent, context);
         await runtime.commit(() => ({ status: "running", checkpoint: { phase: "tell", report } }), context);
       },
       // counted on the lead's record with the report's key, then sent (a restart between sends it, by its request id, once)
@@ -361,9 +363,11 @@ export function createTeams(deps: TeamDeps) {
           const state: TeamState = await tx.doc(TeamDoc, runtime.conversationId);
           const rec = own(state.members, name) as TeamMember | undefined;
           if (!rec || rec.deletedAt || rec.sessionId !== memberId) return terminal;
-          if ((rec.reported ?? []).includes(report.key)) return terminal; // (two messages one run took: told once)
-          if ((state.relay?.sent ?? 0) >= MAX_RELAYED) return { status: "running", checkpoint: { phase: "held", report } };
-          state.relay = { sent: (state.relay?.sent ?? 0) + 1, at: Date.now() };
+          if ((rec.reported ?? []).includes(report.key)) return after(report); // (two messages one run took: told once)
+          if (!report.free) {
+            if ((state.relay?.sent ?? 0) >= MAX_RELAYED) return { status: "running", checkpoint: { phase: "held", report } };
+            state.relay = { sent: (state.relay?.sent ?? 0) + 1, at: Date.now() };
+          }
           rec.reported = [...(rec.reported ?? []), report.key].slice(-50);
           return { status: "running", checkpoint: { phase: "send", report } };
         }, context);
@@ -403,7 +407,7 @@ export function createTeams(deps: TeamDeps) {
           await runtime.commit(() => ({ status: "running", checkpoint: { phase: "send", report } }), context);
           return;
         }
-        await runtime.commit(() => terminal, context);
+        await runtime.commit(() => after(report), context);
         changed(runtime.conversationId);
       },
     },

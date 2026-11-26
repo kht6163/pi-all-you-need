@@ -39,7 +39,8 @@ import { unfence } from "./fence.ts";
 import { applyDef, withDefInstructions, type FoundDef } from "./agent-defs.ts";
 import { boardNow, callArgsIn, runProgress, type BoardNow, type RunProgress } from "./live-now.ts";
 import { ACTIVITY_ENTRIES, clock, lastProgressAt, span, STALLED_MINUTES, type StallMark } from "./stall.ts";
-import { HeldDoc, heldCount, type HeldItem } from "./held.ts";
+import { answerText, followHeld, settleSubmission, textOf, whileHeld } from "./durable-wait.ts";
+import { heldCount, type HeldItem } from "./held.ts";
 import type { ProjectBackend } from "./backend.ts";
 import { activeNodes, createWorkflows, WORKFLOW_CHILD_NAME, WorkflowDoc } from "./workflows.ts";
 
@@ -229,7 +230,6 @@ export type SubagentDeps = {
 
 const terminal = { status: "terminal", outcome: { status: "completed", result: null } } as const;
 const BACKGROUND = (conversationId: any) => ({ ownership: { kind: "conversation" as const }, background: true, conversationId });
-const textOf = (content: any): string => typeof content === "string" ? content : (content ?? []).filter((p: any) => p?.type === "text").map((p: any) => p.text).join("");
 const own = (o: Record<string, any>, k: string) => (Object.hasOwn(o, k) ? o[k] : undefined);
 /** Wait `ms` or until `signal` ends the wait (then throw its reason). */
 function pause(ms: number, signal: AbortSignal | undefined): Promise<void> {
@@ -452,49 +452,13 @@ export function createSubagents(deps: SubagentDeps) {
   // as any other) or withdrawn (reported so). The task's version stays: a task made before has no "follow" phase to run.
   type ReporterState = { phase: "deliver" } | { phase: "follow"; key: string; request: string };
   type Report = { status: ReportStatus; why?: string; answer?: string; answerId?: number; modelFailed?: boolean; heldAs?: "waits" | "withdrawn" };
-  /** Waits until child `sid`'s held list no longer has `key` (sent, edited or dropped); at once when it is not there. */
-  const whileHeld = async (runtime: any, sid: number, key: string, context: any) => {
-    const has = (v: any) => (v?.items ?? []).some((it: HeldItem) => it.key === key);
-    const watch = await runtime.watchDoc(HeldDoc, sid, context);
-    if (!watch || !has(watch.value)) { await watch?.stop(); return; }
-    try {
-      await new Promise<void>((resolve, reject) => {
-        watch.start(onDocValue((v: any) => { if (!has(v)) resolve(); }));
-        void watch.closed.then(() => reject(new Error("the held list's watch ended")), reject);
-      });
-    } finally { await watch.stop(); }
-  };
-  /** How submission `subId` of child `sessionId` ended: a report, or held by a person's Stop (the held item). */
+  /** How submission `subId` of child `sessionId` ended: a report, or held by a person's Stop (the held item). The wait is src/durable-wait.ts's (Stage 5.3d). */
   const outcomeOf = async (runtime: any, context: any, sessionId: string, subId: number): Promise<Report | { held: HeldItem }> => {
-    const sub = await deps.harness().submission(subId, context);
-    // pi-durable leaves a failed run's inbox alone: a message still queued once the child is idle would wait for
-    // a boundary that never comes, so it is withdrawn (pi-pocket's reporter does the same)
-    const watch: any = await runtime.watchDoc(LiveDoc, Number(sessionId) as any, context);
-    let withdrawn = false, withdrawing: Promise<unknown> = Promise.resolve();
-    let settled: any;
-    try {
-      if (watch) {
-        const strand = async (live: any) => {
-          if (live !== null && live?.run === undefined) {
-            const abort = sub.abort(context);
-            withdrawing = abort;
-            if ((await abort) === "aborted") withdrawn = true;
-          }
-        };
-        await strand(watch.value);
-        watch.start(onDocValue(strand));
-      }
-      settled = await sub.wait(context);
-    } finally {
-      await watch?.stop();
-      await withdrawing.catch(() => {});
-    }
+    const s = await settleSubmission(deps.harness(), runtime, sessionId, subId, context);
+    if (!s) return { status: "failed", why: "the message never arrived" };
+    if (s.held) return { held: s.held };
+    const { settled, withdrawn } = s;
     if (settled.status === "unanswered") {
-      if (!withdrawn && settled.reason === "aborted") {
-        // (Stage 5.0d) a person's Stop took it out of the queue to hold it, not to drop it
-        const held = ((await runtime.snapshot(HeldDoc, Number(sessionId), context).catch(() => undefined)) as any)?.items?.find((it: HeldItem) => it.key === String(subId));
-        if (held) return { held: JSON.parse(JSON.stringify(held)) };
-      }
       const failed = !withdrawn && modelFailure(settled.reason, settled.detail);
       const report: Report = withdrawn ? { status: "failed", why: IDLE } : settled.reason === "aborted" ? { status: "stopped" } : { status: "failed", why: whyUnanswered(settled.reason, settled.detail), modelFailed: failed };
       if (failed) {
@@ -504,9 +468,7 @@ export function createSubagents(deps: SubagentDeps) {
       }
       return report;
     }
-    const conv = await deps.harness().conversation(Number(sessionId), context);
-    const page = await conv.entries({ minEntryId: settled.answer, maxEntryId: settled.answer }, 1, undefined, context);
-    return { status: "answered", answer: maskExec(textOf(page.items?.[0]?.model?.[0]?.content)), answerId: Number(settled.answer) };
+    return { status: "answered", answer: await answerText(deps.harness(), sessionId, settled, context), answerId: Number(settled.answer) };
   };
   /** A reporter's error as a report (the harness closing throws on: the phase runs again after the restart). */
   const errorReport = (e: any, signal: AbortSignal | undefined): Report => {
@@ -564,12 +526,9 @@ export function createSubagents(deps: SubagentDeps) {
         const signal = signalOf(runtime, context);
         let o: Report | { held: HeldItem };
         try {
-          await whileHeld(runtime, Number(sessionId), String(key), context);
-          const m: any = await runtime.snapshot(deps.meta, Number(sessionId), context).catch(() => undefined);
-          if (!m?.createdAt || m.deletedAt) { await report(runtime, context, name, sessionId, { status: "stopped" }); return; } // (deleted: its held list went with it)
-          const c: any = await deps.harness().conversation(Number(sessionId), context).catch(() => undefined);
-          const sent: any = c ? await c.commit((tx: any) => tx.submissionByRequest(c.id, String(request)), context).catch(() => undefined) : undefined;
-          o = sent === undefined ? { status: "stopped", heldAs: "withdrawn" } : await outcomeOf(runtime, context, sessionId, Number(sent.id));
+          const sent = await followHeld(deps.harness(), runtime, deps.meta, sessionId, { key: String(key), request: String(request) }, context);
+          // (gone: deleted, its held list went with it)
+          o = sent === "gone" ? { status: "stopped" } : sent === "withdrawn" ? { status: "stopped", heldAs: "withdrawn" } : await outcomeOf(runtime, context, sessionId, sent);
         } catch (e: any) { o = errorReport(e, signal); }
         await report(runtime, context, name, sessionId, o);
       },

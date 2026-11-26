@@ -39,6 +39,7 @@ import { closeSync, constants as fsc, fstatSync, openSync, readSync } from "node
 import { Type } from "./schema.ts";
 import { CompactionTask, defineDoc, defineExtension, defineTask, defineTool, hook, InboxDoc, LiveDoc, section, UsageDoc } from "@earendil-works/pi-durable";
 import { onDocValue } from "./durable-views.ts";
+import { answerText, followHeld, settleSubmission, textOf } from "./durable-wait.ts";
 import { unfence } from "./fence.ts";
 import { registerExtension } from "./features/extensions.ts";
 import { maskAll, maskExec } from "./mask.ts";
@@ -260,12 +261,15 @@ export function readText(items: any[], answer?: string): string {
 }
 
 /** One report's text: its head line (outside the fence: the session's title quoted), then the answer fenced. */
-export function reportText(r: { sessionId: string; title: string; status: PipReportStatus; why?: string; answer?: string; modelFailed?: boolean }): string {
+export function reportText(r: { sessionId: string; title: string; status: PipReportStatus; why?: string; answer?: string; modelFailed?: boolean; heldAs?: "waits" | "withdrawn" }): string {
   const who = named(r.sessionId, r.title);
   if (r.status === "answered" || r.status === "finished") {
     const verb = r.status === "answered" ? "answered" : "finished its run";
     return r.answer ? `${REPORT_HEAD}${who} ${verb}:\n${fencedPart(answerPart(maskAll(r.answer), 0, r.sessionId))}` : `${REPORT_HEAD}${who} ${verb} without an answer.`;
   }
+  // (Stage 5.3d) a person's Stop held PiP's message (5.0d, D263): it waits there, its answer comes by itself; or it was withdrawn
+  if (r.status === "stopped" && r.heldAs === "waits") return `${REPORT_HEAD}${who} was stopped by the user; your message waits there, held, until the user sends or withdraws it; its answer then comes by itself.`;
+  if (r.status === "stopped" && r.heldAs === "withdrawn") return `${REPORT_HEAD}${who} was stopped by the user, who withdrew your message.`;
   if (r.status === "stopped") return `${REPORT_HEAD}${who} was stopped before it answered.`;
   if (r.status === "gone") return `${REPORT_HEAD}${who} is gone (deleted).`;
   return `${REPORT_HEAD}${who} failed: ${r.why ?? "unknown"}${r.modelFailed ? ` ${MODEL_FAILED}` : ""}`;
@@ -437,7 +441,6 @@ export type PipDeps = {
 
 const terminal = { status: "terminal", outcome: { status: "completed", result: null } } as const;
 const BACKGROUND = (conversationId: any) => ({ ownership: { kind: "conversation" as const }, background: true, conversationId });
-const textOf = (content: any): string => typeof content === "string" ? content : (content ?? []).filter((p: any) => p?.type === "text").map((p: any) => p.text).join("");
 function pause(ms: number, signal: AbortSignal | undefined): Promise<void> {
   signal?.throwIfAborted();
   return new Promise((resolve, reject) => {
@@ -625,33 +628,18 @@ export function createPip(deps: PipDeps) {
 
   // ---- the follow: one message's answer (or the run's end) into PiP's outbox ----
   type FollowInput = { key: string; sessionId: string; title: string; submissionId?: string };
-  type Outcome = { status: PipReportStatus; why?: string; answer?: string; modelFailed?: boolean };
-  /** Waits for submission `subId` in session `sessionId` (src/subagents.ts Reporter.deliver, without the send). */
-  const awaitAnswer = async (runtime: any, sessionId: string, subId: string, context: any): Promise<Outcome> => {
-    const sub = await deps.harness().submission(Number(subId), context);
-    if (!sub) return { status: "failed", why: "the message never arrived" };
-    // pi-durable leaves a failed run's inbox alone: a message still queued once the session is idle would wait for a
-    // boundary that never comes, so it is withdrawn
-    const watch: any = await runtime.watchDoc(LiveDoc, Number(sessionId) as any, context);
-    let withdrawn = false, withdrawing: Promise<unknown> = Promise.resolve();
-    let settled: any;
-    try {
-      if (watch) {
-        const strand = async (live: any) => {
-          if (live !== null && live?.run === undefined) {
-            const abort = sub.abort(context);
-            withdrawing = abort;
-            if ((await abort) === "aborted") withdrawn = true;
-          }
-        };
-        await strand(watch.value);
-        watch.start(onDocValue(strand));
-      }
-      settled = await sub.wait(context);
-    } finally {
-      await watch?.stop();
-      await withdrawing.catch(() => {});
-    }
+  type Outcome = { status: PipReportStatus; why?: string; answer?: string; modelFailed?: boolean; heldAs?: "waits" | "withdrawn" };
+  /** A held message the follow goes on with (Stage 5.3d): its key in the session's held list and its request id. */
+  type Held = { key: string; request: string };
+  /**
+   * Waits for submission `subId` in session `sessionId` (the wait: src/durable-wait.ts, Stage 5.3d, as the subagents'
+   * reporter). `held`: a person's Stop held the message; the follow tells PiP and goes on with it.
+   */
+  const awaitAnswer = async (runtime: any, sessionId: string, subId: string, context: any): Promise<Outcome & { held?: Held }> => {
+    const s = await settleSubmission(deps.harness(), runtime, sessionId, Number(subId), context);
+    if (!s) return { status: "failed", why: "the message never arrived" };
+    if (s.held) return { status: "stopped", heldAs: "waits", held: { key: String(s.held.key), request: String(s.held.requestId) } };
+    const { settled, withdrawn } = s;
     if (settled.status === "unanswered") {
       if (withdrawn) return { status: "failed", why: "it went idle without taking your message; send it again" };
       if (settled.reason === "aborted") return { status: "stopped" };
@@ -664,24 +652,61 @@ export function createPip(deps: PipDeps) {
       }
       return out;
     }
-    const conv = await deps.harness().conversation(Number(sessionId), context);
-    const page = await conv.entries({ minEntryId: settled.answer, maxEntryId: settled.answer }, 1, undefined, context);
-    return { status: "answered", answer: maskExec(textOf(page.items?.[0]?.model?.[0]?.content)) };
+    return { status: "answered", answer: await answerText(deps.harness(), sessionId, settled, context) };
   };
-  const Follow = defineTask<FollowInput, { phase: "wait" }, null>({
+  /**
+   * The report into PiP's outbox (one commit; a batch still in PiP's queue takes it too). `next`: a held message the
+   * follow goes on with (phase "follow"; the record stays open), else the follow is done.
+   */
+  const place = async (runtime: any, context: any, input: FollowInput, out: Outcome, next?: Held) => {
+    const { key, sessionId, title } = input;
+    const text = reportText({ sessionId, title, ...out });
+    let placed = false;
+    await runtime.commit(async (tx: any) => {
+      placed = false;
+      // reads first (the courier's task record and the batch's submission are table reads)
+      const state: PipState = await tx.doc(PipDoc, runtime.conversationId);
+      const meta = await tx.doc(deps.meta, runtime.conversationId);
+      const courierTask = state.courier !== undefined ? await tx.task(state.courier) : undefined;
+      const queued = state.sending ? await tx.submissionByRequest(runtime.conversationId, state.sending.request) : undefined;
+      if (!meta.createdAt || meta.deletedAt) return terminal; // PiP is gone
+      const rec = Object.hasOwn(state.follows, key) ? state.follows[key] : undefined;
+      if (rec?.doneAt) return terminal; // reported already
+      if (rec && !next) rec.doneAt = now();
+      // a batch still waiting in PiP's queue takes this one too: taken back out and sent again with it (one message)
+      let taken: PipReport[] = [];
+      if (queued?.status === "queued" && state.sending) {
+        const items = (await tx.doc(InboxDoc, runtime.conversationId)).items;
+        const at = items.findIndex((it: any) => it.id === queued.id);
+        if (at !== -1) items.splice(at, 1);
+        tx.settleSubmission(queued.id, { status: "unanswered", reason: "merged" });
+        taken = state.sending.reports;
+        delete state.sending;
+      }
+      state.outbox = [...taken, ...(state.outbox ?? []), { sessionId, title, status: out.status, text }];
+      if (!liveTask(courierTask)) state.courier = Number(await tx.createTask(Courier, null, BACKGROUND(runtime.conversationId)));
+      placed = true;
+      return next ? { status: "running", checkpoint: { phase: "follow", ...next } } : terminal;
+    }, context);
+    deps.log(placed ? `PiP session ${runtime.conversationId}: report on session ${sessionId} (${out.status})` : `PiP session ${runtime.conversationId}: no report on session ${sessionId} (PiP is gone, or it was reported)`);
+  };
+  /** A follow's outcome with what it goes on with split off. */
+  const split = (o: Outcome & { held?: Held }): [Outcome, Held | undefined] => { const { held, ...out } = o; return [out, held]; };
+  // ("follow", Stage 5.3d: a message a person's Stop held; the task's name, version and "wait" are as before)
+  const Follow = defineTask<FollowInput, { phase: "wait" } | ({ phase: "follow" } & Held), null>({
     name: "piayn.pip-follow",
     version: 1,
     initial: () => ({ phase: "wait" }),
     phases: {
       wait: async (follow, runtime, context) => {
-        const { key, sessionId, title, submissionId } = follow.input;
+        const { sessionId, submissionId } = follow.input;
         const signal = signalOf(runtime, context);
-        let out: Outcome;
+        let out: Outcome, next: Held | undefined;
         try {
           const conv = await deps.harness().conversation(Number(sessionId), context).catch(() => undefined);
           const m0: any = conv ? await metaOf(runtime, sessionId, context) : undefined;
           if (!conv || !m0?.createdAt || m0.deletedAt) out = { status: "gone" };
-          else if (submissionId !== undefined) out = await awaitAnswer(runtime, sessionId, submissionId, context);
+          else if (submissionId !== undefined) [out, next] = split(await awaitAnswer(runtime, sessionId, submissionId, context));
           else {
             await conv.waitForIdle(context);
             // (Stage 4.9b, D247; after pi-pocket (MIT) 0.28.1 be7d9853) a run that failed with no answer of its own (a
@@ -691,40 +716,34 @@ export function createPip(deps: PipDeps) {
             out = failed !== undefined ? { status: "failed", why: failed } : { status: "finished", ...(words ? { answer: words } : {}) };
           }
           const m: any = await metaOf(runtime, sessionId, context);
-          if (!m?.createdAt || m.deletedAt) out = { status: "gone" };
+          if (!m?.createdAt || m.deletedAt) { out = { status: "gone" }; next = undefined; }
         } catch (e: any) {
           if (signal?.aborted) throw e; // the harness closes: the phase runs again after the restart
           out = { status: "failed", why: `could not follow it: ${whyUnanswered("error", String(e?.message ?? e))}` };
+          next = undefined;
         }
-        const text = reportText({ sessionId, title, ...out });
-        let placed = false;
-        await runtime.commit(async (tx: any) => {
-          placed = false;
-          // reads first (the courier's task record and the batch's submission are table reads)
-          const state: PipState = await tx.doc(PipDoc, runtime.conversationId);
-          const meta = await tx.doc(deps.meta, runtime.conversationId);
-          const courierTask = state.courier !== undefined ? await tx.task(state.courier) : undefined;
-          const queued = state.sending ? await tx.submissionByRequest(runtime.conversationId, state.sending.request) : undefined;
-          if (!meta.createdAt || meta.deletedAt) return terminal; // PiP is gone
-          const rec = Object.hasOwn(state.follows, key) ? state.follows[key] : undefined;
-          if (rec?.doneAt) return terminal; // reported already
-          if (rec) rec.doneAt = now();
-          // a batch still waiting in PiP's queue takes this one too: taken back out and sent again with it (one message)
-          let taken: PipReport[] = [];
-          if (queued?.status === "queued" && state.sending) {
-            const items = (await tx.doc(InboxDoc, runtime.conversationId)).items;
-            const at = items.findIndex((it: any) => it.id === queued.id);
-            if (at !== -1) items.splice(at, 1);
-            tx.settleSubmission(queued.id, { status: "unanswered", reason: "merged" });
-            taken = state.sending.reports;
-            delete state.sending;
-          }
-          state.outbox = [...taken, ...(state.outbox ?? []), { sessionId, title, status: out.status, text }];
-          if (!liveTask(courierTask)) state.courier = Number(await tx.createTask(Courier, null, BACKGROUND(runtime.conversationId)));
-          placed = true;
-          return terminal;
-        }, context);
-        deps.log(placed ? `PiP session ${runtime.conversationId}: report on session ${sessionId} (${out.status})` : `PiP session ${runtime.conversationId}: no report on session ${sessionId} (PiP is gone, or it was reported)`);
+        await place(runtime, context, follow.input, out, next);
+      },
+      // (Stage 5.3d) once the held message leaves the session's held list: the answer of the submission it went out as
+      // (held again: told again), or that the person withdrew it
+      follow: async (follow, runtime, context) => {
+        const { sessionId } = follow.input;
+        const { key, request } = follow.state.checkpoint as Held;
+        const signal = signalOf(runtime, context);
+        let out: Outcome, next: Held | undefined;
+        try {
+          const sent = await followHeld(deps.harness(), runtime, deps.meta, sessionId, { key, request }, context);
+          if (sent === "gone") out = { status: "gone" };
+          else if (sent === "withdrawn") out = { status: "stopped", heldAs: "withdrawn" };
+          else [out, next] = split(await awaitAnswer(runtime, sessionId, String(sent), context));
+          const m: any = await metaOf(runtime, sessionId, context);
+          if (!m?.createdAt || m.deletedAt) { out = { status: "gone" }; next = undefined; }
+        } catch (e: any) {
+          if (signal?.aborted) throw e;
+          out = { status: "failed", why: `could not follow it: ${whyUnanswered("error", String(e?.message ?? e))}` };
+          next = undefined;
+        }
+        await place(runtime, context, follow.input, out, next);
       },
     },
     // stopped with PiP (a background abort): the follow is done, nothing is reported

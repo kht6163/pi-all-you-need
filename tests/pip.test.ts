@@ -78,6 +78,8 @@ async function holds(id: string, pick: (st: any) => unknown, ms: number, cl: Cli
     expect(JSON.stringify(pick(await state(id, cl)))).toBe(want);
   }
 }
+/** Every report on session `sid` among PiP's report messages so far, in order. */
+const reportsOn = (st: any, sid: string) => reports(st).flatMap((r: any) => r.reports.map((x: any) => ({ ...x, text: r.text }))).filter((x: any) => x.sessionId === sid);
 /** The report on session `sid` among PiP's report messages, once there. */
 const reportOn = (sid: string, cl: Client = c, id = pip) => until(id, (st) => reports(st).flatMap((r: any) => r.reports.map((x: any) => ({ ...x, text: r.text }))).find((x: any) => x.sessionId === sid), 20_000, cl);
 /** A session working on a long answer (STUB_LONG), read by PiP. */
@@ -135,6 +137,9 @@ describe("the pure parts", () => {
     expect(reportText({ sessionId: "3", title: "T", status: "answered", answer: "done" })).toBe(`${REPORT_HEAD}“T” (#3) answered:\n<session-output>\ndone\n</session-output>`);
     expect(reportText({ sessionId: "3", title: "T", status: "finished" })).toBe(`${REPORT_HEAD}“T” (#3) finished its run without an answer.`);
     expect(reportText({ sessionId: "3", title: "T", status: "stopped" })).toBe(`${REPORT_HEAD}“T” (#3) was stopped before it answered.`);
+    // (Stage 5.3d) a person's Stop held PiP's message: it waits there; or the person withdrew it
+    expect(reportText({ sessionId: "3", title: "T", status: "stopped", heldAs: "waits" })).toBe(`${REPORT_HEAD}“T” (#3) was stopped by the user; your message waits there, held, until the user sends or withdraws it; its answer then comes by itself.`);
+    expect(reportText({ sessionId: "3", title: "T", status: "stopped", heldAs: "withdrawn" })).toBe(`${REPORT_HEAD}“T” (#3) was stopped by the user, who withdrew your message.`);
     expect(reportText({ sessionId: "3", title: "T", status: "gone" })).toBe(`${REPORT_HEAD}“T” (#3) is gone (deleted).`);
     expect(reportText({ sessionId: "3", title: "T", status: "failed", why: "boom", modelFailed: true })).toStartWith(`${REPORT_HEAD}“T” (#3) failed: boom Its model or provider failed.`);
     // Stage 4.1a (D190): a long answer's first ANSWER_CHARS, the note after the fence
@@ -476,14 +481,15 @@ describe("over HTTP (stub server)", () => {
     expect(stop.output).toStartWith(`Stopped “STUB_LONG:300” (#${e}).\n#${e} now: idle, 1 held for the user.`);
     expect([(await state(e)).busy, (await state(e)).held?.map((h: any) => h.text)]).toEqual([false, ["kept for later"]]);
     await c.call(`/api/sessions/${e}/held/${(await state(e)).held[0].key}`, { method: "DELETE", headers: { origin: srv.base, "content-type": "application/json" } });
-    // a target stopped before it answered PiP's message, and one deleted while followed: their reports say so
+    // a target stopped by a person while PiP's message waited in its queue (Stage 5.3d: held, so it says so; the follow
+    // goes on, tested at the end: a report more here would slow the tests after it, 5.0q), and one deleted while followed
     const [x, y] = [await busyRead(), await busyRead()];
     expect((await call("session_send", { session: x, message: "after that" })).output).toStartWith(`Sent to “STUB_LONG:3000” (#${x})`);
     expect((await call("session_follow", { session: y })).output).toStartWith(`Following “STUB_LONG:3000” (#${y})`);
-    expect((await c.post(`/api/sessions/${x}/abort`, {})).status).toBe(200);
+    expect((await c.post(`/api/sessions/${x}/abort`, {})).j.held).toBe(1);
     expect((await c.post(`/api/sessions/${y}/delete`, {})).status).toBe(200);
     const [rx, ry] = [await reportOn(x), await reportOn(y)];
-    expect([rx.status, rx.text.includes(`${REPORT_HEAD}“STUB_LONG:3000” (#${x}) was stopped before it answered.`)]).toEqual(["stopped", true]);
+    expect([rx.status, rx.text.includes(`${REPORT_HEAD}“STUB_LONG:3000” (#${x}) was stopped by the user; your message waits there, held, until the user sends or withdraws it; its answer then comes by itself.`)]).toEqual(["stopped", true]);
     expect([ry.status, ry.text.includes(`${REPORT_HEAD}“STUB_LONG:3000” (#${y}) is gone (deleted).`)]).toEqual(["gone", true]);
     // archive needs a look (a session never read); bringing back does not
     const f = await newSession();
@@ -655,6 +661,29 @@ describe("over HTTP (stub server)", () => {
     expect(out).toContain(`#${a} “invisible title x”`);
     expect(out).not.toMatch(/[\u202E\u200B\u2028]|\u{E0041}|\u{E007F}/u);
   }, 20_000);
+  // (Stage 5.3d) the follow went on after a person's Stop held PiP's message only in the subagents' copy of the wait
+  test("(5.3d) PiP's message held by a person's Stop: PiP hears it waits there, then gets the answer once the person sends it, or hears it was withdrawn", async () => {
+    await ensurePip();
+    const waits = (t: string) => `${REPORT_HEAD}“STUB_LONG:3000” (#${t}) was stopped by the user; your message waits there, held, until the user sends or withdraws it; its answer then comes by itself.`;
+    const nth = async (t: string, n: number) => (await until(pip, (st) => reportsOn(st, t).length >= n && reportsOn(st, t), 20_000))[n - 1];
+    const holdOne = async (message: string) => {
+      const t = await busyRead();
+      expect((await call("session_send", { session: t, message })).output).toStartWith(`Sent to “STUB_LONG:3000” (#${t})`);
+      expect((await c.post(`/api/sessions/${t}/abort`, {})).j.held).toBe(1);
+      expect(await nth(t, 1)).toMatchObject({ status: "stopped", text: waits(t) });
+      await until(t, (s) => !s.busy && s.held?.length === 1);
+      return t;
+    };
+    // sent by the person: its answer comes to PiP by itself
+    const t = await holdOne("held for later");
+    expect((await c.post(`/api/sessions/${t}/held`, { action: "send" })).j).toEqual({ sent: 1 });
+    expect(await nth(t, 2)).toMatchObject({ status: "answered", text: expect.stringContaining("held for later") });
+    // dropped: PiP hears it was withdrawn
+    const u = await holdOne("dropped later");
+    await c.call(`/api/sessions/${u}/held/${(await state(u)).held[0].key}`, { method: "DELETE", headers: { origin: srv.base, "content-type": "application/json" } });
+    expect(await nth(u, 2)).toMatchObject({ status: "stopped", text: `${REPORT_HEAD}“STUB_LONG:3000” (#${u}) was stopped by the user, who withdrew your message.` });
+    await until(pip, (s) => !s.busy && s);
+  }, 60_000);
 });
 
 describe("a second server: a restart, the caps", () => {

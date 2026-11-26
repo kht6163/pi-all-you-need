@@ -1373,7 +1373,8 @@ across a restart; nothing else sends them. A message that comes meanwhile (yours
 and the held ones go after it when sent. The goal loop ends with the Stop and is not brought back by Send. PiP's own
 conversation, an Interrupt's stop and an agent stopping or deleting its subagent still withdraw the queue. A subagent
 whose parent's message is held tells the parent at once; once you send it, its answer comes back as any other (if you
-withdraw it, the parent hears that).
+withdraw it, the parent hears that). The same goes for a team member holding its lead's message and a session holding
+PiP's: the lead (or PiP) is told it waits, not to send it again, and gets the answer once you send it.
 
 ### Adding or translating a language
 
@@ -1471,7 +1472,8 @@ sessions, so the sidebar shows them nested under their lead's row (one level; a 
 member's run that took the lead's message (its start or a send) ends, its final answer (at most 6,000 characters), why
 it failed, or that it was stopped comes back to the lead by itself as a team message marked so; a member's run that a
 person or another member started tells the lead nothing, and these answers count toward the team's 20 messages without
-you (over it they wait until you write or press Continue). Which models
+you (over it they wait until you write or press Continue); the notice that your Stop held the lead's message (see Busy
+input) does not. Which models
 subagents and members may use is a list you keep in settings > Models. A subagent or member thinks at its session's
 level unless the agent names another, higher or lower: a level its model lacks becomes the nearest lower one it has,
 else its lowest. In plan mode the agent may still start subagents to explore, but each one is read-only (whatever
