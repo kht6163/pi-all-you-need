@@ -2632,22 +2632,32 @@ function resetEarlier(sid) {
 }
 App.on("sessionOpen", resetEarlier, 120);
 App.on("sessionClose", () => resetEarlier(null), 90);
+// (Stage 5.3j, review fe-perf §1) what #hist was drawn from: the loaded items (one array until a load, a gap fill or a
+// reset puts a new one; never changed in place), their entry ids, the live entries among them (earlierView leaves those
+// out) and the signatures' locale and day. All the same, #hist would be drawn the same: a streaming tick skips it (with
+// 3,000 loaded items each state signed and reconciled all of them, several ms a tick).
+let histDrawn = null;
 function syncEarlier(state) {
   const live = state ? state.items : [];
   const liveMin = oldestEntryId(live);
   if (earlier.items.length && earlier.anchor !== undefined && liveMin !== undefined && liveMin > earlier.anchor && !earlier.loading) fillEarlierGap(liveMin);
-  const v = earlierView(earlier.items, live);
-  const items = v.items.map((it) => (it.type === "thinking" ? { ...it, open: false } : it));
   const loc = I18N.locale() + new Date().toDateString();
-  const shown = groupItems(items, v.keys, { recent: false }); // (earlier turns: folded unless opened)
-  reconcile($("hist"), shown.keys, shown.items, shown.items.map((it) => loc + JSON.stringify(it)), makeItem, fillItem);
+  if (!histDrawn || histDrawn.items !== earlier.items) histDrawn = { items: earlier.items, ids: new Set(earlier.items.map((it) => it.entryId).filter((id) => typeof id === "number")), shared: null, loc: null, count: 0 };
+  const shared = histDrawn.ids.size ? live.filter((it) => histDrawn.ids.has(it.entryId)).map((it) => it.entryId).join(",") : "";
+  if (shared !== histDrawn.shared || loc !== histDrawn.loc) {
+    const v = earlierView(earlier.items, live);
+    const items = v.items.map((it) => (it.type === "thinking" ? { ...it, open: false } : it));
+    const shown = groupItems(items, v.keys, { recent: false }); // (earlier turns: folded unless opened)
+    reconcile($("hist"), shown.keys, shown.items, shown.items.map((it) => loc + JSON.stringify(it)), makeItem, fillItem);
+    Object.assign(histDrawn, { shared, loc, count: items.length });
+  }
   // the button: before anything is loaded, while the state says there is more; after, while the server said so
   const more = liveMin !== undefined && (earlier.items.length ? earlier.hasMore : !!(state && state.earlier));
   const btn = $("earlier-btn");
   btn.hidden = !more;
   btn.disabled = earlier.loading;
   btn.querySelector("span").textContent = t(earlier.loading ? "log.loadingEarlier" : "log.loadEarlier");
-  $("earlier").hidden = !more && !items.length;
+  $("earlier").hidden = !more && !histDrawn.count;
 }
 App.on("state", syncEarlier, 10);
 async function loadEarlier() {
