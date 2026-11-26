@@ -43,5 +43,30 @@
    * list without a revision.
    */
   const extensionNewer = (got, shown, event) => !got || !shown || got.boot !== shown.boot || (event ? got.rev > shown.rev : got.rev >= shown.rev);
-  Object.assign(api, { extensionRows, extensionChoice, extensionNote, extensionRev, extensionNewer });
+  /**
+   * Switches shown together on one card of the tab (Stage 5.6k, D294): registerExtensionGroup(group, id), one line in the
+   * member's own fragment ("github": lib.d/pr-watch.js, push.js, pr-comment.js). Only the screen: each member keeps its own
+   * switch, default, texts (`ext.<id>.*`, warnings included) and save; the group's texts are `ext.group.<group>.title` /
+   * `.desc`. A switch belongs to one group (the first registration).
+   */
+  const EXT_GROUPS = new Map();
+  function registerExtensionGroup(group, id) {
+    const name = /^[a-z][a-z0-9-]{0,39}$/;
+    if (typeof group === "string" && name.test(group) && typeof id === "string" && name.test(id) && !EXT_GROUPS.has(id)) EXT_GROUPS.set(id, group);
+  }
+  /**
+   * The tab's layout of `rows` (extensionRows, the server's order): [{row} | {group, rows}], a group where its first member
+   * is, its members in the server's order (also members that are apart, or one alone); no order number of its own.
+   */
+  function extensionGroups(rows) {
+    const out = [], groups = new Map();
+    for (const row of Array.isArray(rows) ? rows : []) {
+      const group = row && EXT_GROUPS.get(row.id);
+      if (!group) { out.push({ row }); continue; }
+      if (!groups.has(group)) { groups.set(group, { group, rows: [] }); out.push(groups.get(group)); }
+      groups.get(group).rows.push(row);
+    }
+    return out;
+  }
+  Object.assign(api, { extensionRows, extensionChoice, extensionNote, extensionRev, extensionNewer, registerExtensionGroup, extensionGroups });
 })(typeof window !== "undefined" ? window : globalThis);

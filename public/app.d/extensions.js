@@ -9,7 +9,10 @@
 // carries its revision; the newest one seen (extRev, {rev, boot}) stays: a GET or save answer older than an event is left
 // out, and a list from a restarted server (another boot) is taken. When a stream (re)opens while the tab shows, the tab
 // loads again (an event sent while it was down is not replayed).
-const { extensionRows, extensionChoice, extensionNote, extensionRev, extensionNewer } = window.PiaynLib;
+// (Stage 5.6k, D294) Switches a feature groups (lib.d registerExtensionGroup: GitHub's pr-watch, push and pr-comment)
+// share one card, a block each: its own title, description (warnings and all), Off / On, default line and extCard hook,
+// so each stays its own switch; the group's card stands where its first member is in the server's order.
+const { extensionRows, extensionChoice, extensionNote, extensionRev, extensionNewer, extensionGroups } = window.PiaynLib;
 let extList = null, extBusy = false, extMsg = null, extLoadFailed = false, extSeq = 0, extRev = null, extServer = null;
 /** (Stage 3.7r) The card a link asked for (openExtension): scrolled into view and its switch focused at the next render with the list. */
 let extWant = null;
@@ -50,11 +53,17 @@ function setExtMsg(fn, kind) {
   extMsg = fn ? { fn, kind } : null;
   msgLine($("se-msg"), fn, kind);
 }
-function extCard(row) {
-  const card = el("section", "card st-card se-card");
+/**
+ * A switch's block: its title, description, Off / On and default line, as a card of its own or (inGroup) one member of a
+ * group's card (a labelled group under the card's title; Stage 5.6k). Either way it carries `data-ext` (the focus kept
+ * across a render, openExtension's target) and is the card a feature's extCard handler adds its own setting to.
+ */
+function extSwitchBlock(row, inGroup) {
+  const card = inGroup ? el("div", "se-sub") : el("section", "card st-card se-card");
   card.dataset.ext = row.id;
-  const h = el("h3", "card-title", row.title);
+  const h = el(inGroup ? "h4" : "h3", inGroup ? "se-sub-title" : "card-title", row.title);
   h.id = `se-h-${row.id}`;
+  if (inGroup) card.setAttribute("role", "group");
   card.setAttribute("aria-labelledby", h.id);
   card.appendChild(h);
   if (row.desc) card.appendChild(el("p", "field-hint", row.desc));
@@ -77,6 +86,20 @@ function extCard(row) {
   App.emit("extCard", row, card); // a feature's own setting on its card (Stage 3.9v)
   return card;
 }
+/** A group's card (Stage 5.6k): the group's title and short description, then each member's block in the server's order. */
+function extGroupCard(g) {
+  const card = el("section", "card st-card se-card se-group");
+  card.dataset.extGroup = g.group;
+  const h = el("h3", "card-title", t(`ext.group.${g.group}.title`));
+  h.id = `se-g-${g.group}`;
+  card.setAttribute("aria-labelledby", h.id);
+  card.appendChild(h);
+  card.appendChild(el("p", "field-hint", t(`ext.group.${g.group}.desc`)));
+  for (const row of g.rows) card.appendChild(extSwitchBlock(row, true));
+  return card;
+}
+/** The tab's cards for the rows shown: a card per switch, one per group (lib extensionGroups). */
+function extCards(rows) { return extensionGroups(rows).map((g) => (g.group ? extGroupCard(g) : extSwitchBlock(g.row, false))); }
 function renderExtensions() {
   const list = $("se-list"), focused = list.contains(document.activeElement) ? document.activeElement.closest("[data-ext]") : null;
   let taken = null;
@@ -87,7 +110,7 @@ function renderExtensions() {
     extList = extensionRows({ extensions: extList });
     // (a feature's listbox on its card stays open across the render: app.d/mcp.js, Stage 4.9j)
     taken = mcpListboxTake(list);
-    list.replaceChildren(...(extList.length ? extList.map(extCard) : [el("p", "field-hint", t("ext.none"))]));
+    list.replaceChildren(...(extList.length ? extCards(extList) : [el("p", "field-hint", t("ext.none"))]));
   }
   if (focused) list.querySelector(`[data-ext="${CSS.escape(focused.dataset.ext)}"] [aria-checked="true"]`)?.focus();
   mcpListboxKeep(taken, list);

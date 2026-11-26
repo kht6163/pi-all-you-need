@@ -1077,6 +1077,9 @@
     "ext.savedOff": "{name}: 끔. 각 세션의 다음 메시지부터 적용됩니다.",
     "ext.context-files.title": "프로젝트 컨텍스트 파일 (AGENTS.md / CLAUDE.md)",
     "ext.context-files.desc": "세션 폴더에서 프로젝트 루트까지의 AGENTS.md / CLAUDE.md 파일을 시스템 프롬프트에 넣습니다.",
+    // (Stage 5.6k) a group's card: GitHub's three switches (pr-watch, push, pr-comment) on one card, each its own
+    "ext.group.github.title": "GitHub",
+    "ext.group.github.desc": "이 셋은 이 컴퓨터에 로그인된 gh를 써요. 스위치는 따로따로이고, 모두 기본으로 꺼져 있어요.",
     "err.unknown_extension": "그런 확장이 없습니다.",
     "err.bad_extension": "확장 설정 요청이 올바르지 않습니다.",
 

@@ -1054,6 +1054,9 @@
     "ext.savedOff": "{name}: オフ。各セッションの次のメッセージから反映されます。",
     "ext.context-files.title": "プロジェクトのコンテキストファイル (AGENTS.md / CLAUDE.md)",
     "ext.context-files.desc": "セッションのフォルダからプロジェクトのルートまでの AGENTS.md / CLAUDE.md をシステムプロンプトに加えます。",
+    // (Stage 5.6k) a group's card: GitHub's three switches (pr-watch, push, pr-comment) on one card, each its own
+    "ext.group.github.title": "GitHub",
+    "ext.group.github.desc": "この 3 つはこのマシンでログイン済みの gh を使います。スイッチはそれぞれ別で、どれも初期設定はオフです。",
     "err.unknown_extension": "その拡張機能はありません。",
     "err.bad_extension": "拡張機能の設定リクエストが正しくありません。",
 

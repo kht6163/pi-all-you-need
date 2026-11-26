@@ -95,5 +95,6 @@
     prc_too_long: "err.prc_too_long", prc_empty: "err.prc_empty", prc_mention: "err.prc_mention", prc_mention_other: "err.prc_mention_other", prc_hidden: "err.prc_hidden",
     prc_secret: "err.prc_secret", prc_secret_like: "err.prc_secret_like", prc_bot_command: "err.prc_bot_command", prc_command: "err.prc_command", prc_image: "err.prc_image",
   });
+  api.registerExtensionGroup("github", "pr-comment"); // its switch on Settings > Extensions' GitHub card (Stage 5.6k, D294)
   Object.assign(api, { prCommentState, prCommentList, prCommentFind, prCommentStats, prCommentWarnings, prCommentReason, prCommentConfirmRows });
 })(typeof window !== "undefined" ? window : globalThis);

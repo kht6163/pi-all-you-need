@@ -8,7 +8,8 @@
 // stTabIntoView, settingsTab 17; css.d/extensions.css), checked in a real page by tests/e2e.d/mcp.ts at 390 / 360 / 320 px.
 import { describe, expect, test } from "bun:test";
 import { I18N_LOCALES } from "../src/static.ts";
-import { appSource, between, cssSource, extSwitchSource, fnBody, hookFns, hooks, htmlSource, loadLib, missingFrom, publicSource, sseFns, sseRegs, withLocale } from "./helpers/source.ts";
+import { appSource, between, cssSource, extSwitchSource, fnBody, hookFns, hooks, htmlSource, loadLib, missingFrom, missingKeys, publicSource, sseFns, sseRegs, withLocale } from "./helpers/source.ts";
+import { FakeEl, fakeDoc } from "./helpers/fakedom.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -70,6 +71,58 @@ describe("lib.d/extensions.js", () => {
   });
 });
 
+// (Stage 5.6k, D294) GitHub's three switches on one card: lib.d registerExtensionGroup (a line in each member's fragment)
+// and extensionGroups, app.d/extensions.js extCards / extGroupCard / extSwitchBlock; tests/e2e.d/ext-switches.ts clicks it
+describe("Settings > Extensions: a group's card (GitHub)", () => {
+  const row = (id: string, on = false) => ({ id, on, default: false, set: false, title: `T ${id}`, desc: `D ${id}` });
+  test("extensionGroups: the members on one entry where the first stands, in the server's order (also apart, or one alone)", () => {
+    for (const f of ["pr-watch", "push", "pr-comment"]) expect(publicSource(`lib.d/${f}.js`)).toContain(`api.registerExtensionGroup("github", "${f}");`);
+    const ids = (out: any[]) => out.map((g) => (g.group ? `${g.group}[${g.rows.map((r: any) => r.id).join(",")}]` : g.row.id));
+    expect(ids(UI.extensionGroups([row("memory"), row("webhooks"), row("pr-watch"), row("push"), row("pr-comment"), row("host-projects")])))
+      .toEqual(["memory", "webhooks", "github[pr-watch,push,pr-comment]", "host-projects"]);
+    expect(ids(UI.extensionGroups([row("push"), row("mcp"), row("pr-watch")]))).toEqual(["github[push,pr-watch]", "mcp"]);
+    expect(ids(UI.extensionGroups([row("pr-comment")]))).toEqual(["github[pr-comment]"]);
+    expect([UI.extensionGroups(null), UI.extensionGroups([])]).toEqual([[], []]);
+    // a switch belongs to its first group; a bad name is not taken
+    UI.registerExtensionGroup("sample", "push");
+    UI.registerExtensionGroup("Bad", "sample-a");
+    expect(ids(UI.extensionGroups([row("push"), row("sample-a")]))).toEqual(["github[push]", "sample-a"]);
+    expect(missingKeys(["ext.group.github.title", "ext.group.github.desc"])).toEqual([]);
+  });
+
+  test("the tab's cards: one GitHub card with a labelled block per switch (its own text, Off / On, default line, extCard); the rest a card each", () => withLocale("en", () => {
+    const app = appSource();
+    const emitted: [string, string, string][] = [];
+    const el = (tag: string, cls?: string, text?: string) => { const n = fakeDoc.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; };
+    const env = { el, t: I18N.t, extensionGroups: UI.extensionGroups, extensionNote: UI.extensionNote, extBusy: false,
+      setRadio: (b: FakeEl, on: boolean) => b.setAttribute("aria-checked", String(on)), radioGroup: () => {}, saveExtension: () => {},
+      App: { emit: (name: string, r: any, card: FakeEl) => emitted.push([name, r.id, card.className]) } };
+    const cards: FakeEl[] = new Function(...Object.keys(env), `${["extSwitchBlock", "extGroupCard"].map((n) => `${fnBody(app, n)}\n}\n`).join("")}${fnBody(app, "extCards")} }\nreturn extCards;`)(...Object.values(env))(
+      UI.extensionRows({ extensions: ["memory", "pr-watch", "push", "pr-comment", "mcp"].map((id) => ({ id, on: id === "push", default: false })) }));
+    expect(cards.map((c) => [c.nodeName, c.className, c.dataset.ext ?? c.dataset.extGroup]))
+      .toEqual([["SECTION", "card st-card se-card", "memory"], ["SECTION", "card st-card se-card se-group", "github"], ["SECTION", "card st-card se-card", "mcp"]]);
+    const gh = cards[1]!;
+    expect([gh.attrs["aria-labelledby"], gh.children[0]!.textContent, gh.children[1]!.textContent]).toEqual(["se-g-github", "GitHub", I18N.t("ext.group.github.desc")]);
+    const subs = gh.children.slice(2) as FakeEl[];
+    expect(subs.map((s) => [s.nodeName, s.className, s.dataset.ext, s.attrs.role, s.attrs["aria-labelledby"]]))
+      .toEqual(["pr-watch", "push", "pr-comment"].map((id) => ["DIV", "se-sub", id, "group", `se-h-${id}`]));
+    for (const s of subs) {
+      const id = s.dataset.ext!;
+      const [h, desc, seg, note] = s.children as FakeEl[];
+      // each member's own title and description, byte for byte (the warnings stay where they were), its own switch
+      expect([h!.nodeName, h!.id, h!.textContent, desc!.textContent, seg!.attrs.role, seg!.attrs["aria-labelledby"]])
+        .toEqual(["H4", `se-h-${id}`, I18N.t(`ext.${id}.title`), I18N.t(`ext.${id}.desc`), "radiogroup", `se-h-${id}`]);
+      expect(seg!.children.map((b: any) => [b.dataset.extOpt, b.attrs["aria-checked"]])).toEqual([["off", String(id !== "push")], ["on", String(id === "push")]]);
+      expect(note!.textContent).toBe(UI.extensionNote({ on: id === "push", default: false }));
+    }
+    expect(I18N.t("ext.push.desc")).toContain("--auth off");
+    // the extCard hook once per switch, its block the card a feature adds to (subagents' stalled time, background's limit)
+    expect(emitted).toEqual([["extCard", "memory", "card st-card se-card"], ...["pr-watch", "push", "pr-comment"].map((id) => ["extCard", id, "se-sub"] as [string, string, string]), ["extCard", "mcp", "card st-card se-card"]]);
+    expect(fnBody(app, "renderExtensions")).toContain("extCards(extList)");
+    expect(cssSource()).toContain(".se-sub{ display:flex; flex-direction:column;");
+  }));
+});
+
 describe("Settings > Extensions in the page", () => {
   test("the texts (its keys are there; every language's keys, placeholders and plurals: unit-ui-lib's parity, Stage 5.4m)", () => {
     const dicts: Record<string, Record<string, string>> = (globalThis as any).PiaynLocales;
@@ -121,7 +174,7 @@ describe("Settings > Extensions in the page", () => {
     expect(save).toContain("if (extBusy || !row) return;");
     expect(save).not.toContain("row.on === on");
     expect(save).toContain("extSeq++;");
-    expect(fnBody(app, "extCard")).toContain('radioGroup(seg, (b) => saveExtension(row.id, b.dataset.extOpt === "on"));');
+    expect(fnBody(app, "extSwitchBlock")).toContain('radioGroup(seg, (b) => saveExtension(row.id, b.dataset.extOpt === "on"));');
     expect(hookFns(app, "relocalize")).toContain('() => { if (page === "settings" && settingsTab === "extensions") renderExtensions(); }');
     expect(cssSource()).toContain(".se-list{ display:flex; flex-direction:column;");
   });

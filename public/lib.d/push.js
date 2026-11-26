@@ -115,5 +115,6 @@
     push_rejected: "err.push_rejected", push_gh_busy: "err.push_gh_busy", push_gh_missing: "err.push_gh_missing", push_gh_signed_out: "err.push_gh_signed_out",
     push_git_missing: "err.push_git_missing", push_git_changed: "err.push_git_changed", push_failed: "err.push_failed",
   });
+  api.registerExtensionGroup("github", "push"); // its switch on Settings > Extensions' GitHub card (Stage 5.6k, D294)
   Object.assign(api, { pushPreview, pushResult, pushWarningGroups, pushRetypeOk, pushArg, pushErrorText, pushCompareUrl });
 })(typeof window !== "undefined" ? window : globalThis);

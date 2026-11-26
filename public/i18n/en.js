@@ -1055,6 +1055,9 @@
     "ext.savedOff": "{name}: off. Applies from each session's next message.",
     "ext.context-files.title": "Project context files (AGENTS.md / CLAUDE.md)",
     "ext.context-files.desc": "Adds the AGENTS.md / CLAUDE.md files from the session's folder up to the project root to the system prompt.",
+    // (Stage 5.6k) a group's card: GitHub's three switches (pr-watch, push, pr-comment) on one card, each its own
+    "ext.group.github.title": "GitHub",
+    "ext.group.github.desc": "These three use the gh signed in on this machine. Each is a switch of its own, and all start off.",
     "err.unknown_extension": "There is no such extension.",
     "err.bad_extension": "The extension request was not valid.",
 

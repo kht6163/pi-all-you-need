@@ -3,6 +3,10 @@
 .se-list{ display:flex; flex-direction:column; gap:var(--s-4); min-width:0; }
 .se-card .card-title, .se-card .field-hint{ overflow-wrap:anywhere; }
 .se-note{ margin:0; }
+/* (Stage 5.6k, D294) A group's card (GitHub: pr-watch, push, pr-comment): its title and short description, then a block
+   per member switch (its own title, description, Off / On and default line), a line between them. */
+.se-sub{ display:flex; flex-direction:column; gap:var(--s-3); min-width:0; padding-top:var(--s-4); border-top:1px solid var(--border); }
+.se-sub-title{ margin:0; font-size:14px; font-weight:600; overflow-wrap:anywhere; }
 /* The fifth settings tab (Stage 3.1a) leaves a phone's tab bar too narrow for every name: below 600px only the chosen
    tab shows its name, the others their icon. The name stays the button's accessible name (visually hidden, not
    display:none). Nine tabs (Stage 3.7k, measured in Chrome): at 390px the chosen name was cut in most languages, at

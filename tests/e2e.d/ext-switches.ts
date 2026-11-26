@@ -9,9 +9,12 @@
 // the switches is under way (QUIET, checked in the same task as the dispatch): the real opens' GETs (the session
 // stream's open can come after freshSession returns) are shared while they run, so a count made meanwhile saw 0 (2 of 24
 // runs, three at once).
+// Stage 5.6k (D294): the GitHub card (pr-watch, push, pr-comment as three blocks of one card, each its own switch): push
+// On by a click saves push alone (pr-comment stays off) and keeps the focus on push's chosen option, openExtension lands
+// on pr-comment's block, nothing overflows at 390 px; the switch goes back to its default (also when the step fails).
 import { expect } from "bun:test";
 import type { Page } from "../helpers/browser.ts";
-import { freshSession, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, postFromPage, tr, type E2EStep } from "../helpers/e2e.ts";
 
 const FORGET = `pushOn = null; spendOn = null; tagsOn = null; dsnOn = null; hmOn = null;`;
 const KNOWN = `[pushOn, spendOn, tagsOn, dsnOn, hmOn]`;
@@ -61,6 +64,48 @@ export default [
       } finally {
         await page.eval(UNCOUNT);
       }
+      await page.eval(`document.getElementById("st-close").click()`);
+      await page.until(`document.getElementById("settings").hidden`, "settings closed");
+    },
+  },
+  {
+    name: "ext switches (Stage 5.6k): GitHub's three switches on one card, each saved on its own; openExtension lands on its block; 390 px",
+    timeout: 30_000,
+    async run(ctx) {
+      const { page } = ctx;
+      await freshSession(ctx);
+      const server = async () => new Map(((await (await fetch(`${ctx.fragSrv.base}/api/extensions`)).json()) as { extensions: { id: string; on: boolean }[] }).extensions.map((e) => [e.id, e.on]));
+      const group = `document.querySelector('#se-list [data-ext-group="github"]')`;
+      const block = (id: string) => `${group}.querySelector('.se-sub[data-ext="${id}"]')`;
+      try {
+        expect([...(await server())].filter(([id]) => ["pr-watch", "push", "pr-comment"].includes(id))).toEqual([["pr-watch", false], ["push", false], ["pr-comment", false]]);
+        await page.eval(`openSettings("extensions")`);
+        await page.until(`!!${group}`, "the GitHub card");
+        // one card, its title, the three blocks in the server's order (each its own title, description and Off / On); no card of their own
+        expect(await page.eval(`[${group}.querySelector("h3").textContent, [...${group}.querySelectorAll(".se-sub")].map((s) => [s.dataset.ext, s.querySelector("h4").textContent, s.querySelectorAll('[role="radio"]').length, s.querySelector(".field-hint").textContent.length > 0]),
+          document.querySelectorAll('#se-list section[data-ext="push"], #se-list section[data-ext="pr-watch"], #se-list section[data-ext="pr-comment"]').length]`))
+          .toEqual([await tr(page, "ext.group.github.title"), await Promise.all(["pr-watch", "push", "pr-comment"].map(async (id) => [id, await tr(page, `ext.${id}.title`), 2, true])), 0]);
+        // push On: push alone saved, the focus on push's chosen option after the render
+        await page.eval(`(() => { const b = ${block("push")}.querySelector('[data-ext-opt="on"]'); b.focus(); b.click(); })()`); // (focused, as a tap leaves it)
+        await page.until(`!extBusy && ${block("push")}.querySelector('[data-ext-opt="on"]').getAttribute("aria-checked") === "true"`, "push on");
+        const after = await server();
+        expect([after.get("pr-watch"), after.get("push"), after.get("pr-comment")]).toEqual([false, true, false]);
+        await page.until(`document.activeElement === ${block("push")}.querySelector('[data-ext-opt="on"]')`, "push's On focused");
+        // a link to pr-comment's switch: its block in view, its chosen option focused
+        await page.eval(`openExtension("pr-comment")`);
+        await page.until(`document.activeElement === ${block("pr-comment")}.querySelector('[aria-checked="true"]')`, "pr-comment's switch focused");
+        expect(await page.eval(`(() => { const r = ${block("pr-comment")}.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; })()`)).toBe(true);
+        // a phone: nothing wider than the card or the page
+        await page.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+        await page.until(`innerWidth === 390`, "390 px");
+        await page.until(`(() => { const g = ${group}; return !!g && document.documentElement.scrollWidth <= innerWidth && g.scrollWidth <= g.clientWidth && [...g.querySelectorAll(".se-sub")].every((s) => s.scrollWidth <= s.clientWidth); })()`, "no overflow at 390 px");
+      } finally {
+        await page.send("Emulation.clearDeviceMetricsOverride", {});
+        expect(await postFromPage(page, "/api/extensions", { id: "push", on: null })).toBe(200);
+      }
+      expect((await server()).get("push")).toBe(false);
+      // (the media query's change lands after innerWidth: wait for it, or it closes a menu the next module opens)
+      await page.until(`innerWidth > 899 && document.getElementById("st-tabs").getAttribute("aria-orientation") === "vertical"`, "the desktop width again");
       await page.eval(`document.getElementById("st-close").click()`);
       await page.until(`document.getElementById("settings").hidden`, "settings closed");
     },

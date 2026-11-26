@@ -1055,6 +1055,9 @@
     "ext.savedOff": "{name}：已关闭。从每个会话的下一条消息起生效。",
     "ext.context-files.title": "项目上下文文件（AGENTS.md / CLAUDE.md）",
     "ext.context-files.desc": "将会话文件夹到项目根目录之间的 AGENTS.md / CLAUDE.md 文件加入系统提示词。",
+    // (Stage 5.6k) a group's card: GitHub's three switches (pr-watch, push, pr-comment) on one card, each its own
+    "ext.group.github.title": "GitHub",
+    "ext.group.github.desc": "这三项使用本机已登录的 gh。每项都是独立的开关，默认均为关闭。",
     "err.unknown_extension": "没有这个扩展。",
     "err.bad_extension": "扩展设置请求无效。",
 

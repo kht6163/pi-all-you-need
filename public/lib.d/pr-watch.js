@@ -118,5 +118,6 @@
     // (Stage 3.4k: a session's own cap, params.max; several watched and none named, params.numbers "#7, #8")
     prw_session_full: "err.prw_session_full", prw_which: "err.prw_which",
   });
+  api.registerExtensionGroup("github", "pr-watch"); // its switch on Settings > Extensions' GitHub card (Stage 5.6k, D294)
   Object.assign(api, { prWatchViews, prWatchSummary, prWatchStatusKey, prWatchChecksKey, prWatchArg, prWatchUrl });
 })(typeof window !== "undefined" ? window : globalThis);

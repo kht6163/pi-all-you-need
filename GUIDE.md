@@ -1407,6 +1407,8 @@ To translate an existing locale, edit its values. To add a new one (e.g. `fr`):
 A short map of the features that sit on top of the sessions above. Most of them can be turned on or off in **settings >
 Extensions** (one switch per feature, global, saved in `data/extensions.json`; a change applies from each session's next
 model request and reaches every open tab at once). The table lists every switch, in the order that tab shows them.
+`pr-watch`, `push` and `pr-comment` show as three switches on one **GitHub** card there (each still its own switch,
+with its own default and warning).
 
 | Switch | Default | What it does |
 |---|---|---|
