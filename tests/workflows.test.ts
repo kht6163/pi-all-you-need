@@ -3,7 +3,9 @@
 // <folder>/.piayn/workflows/<run>/<node>.md and the nodes after it read it there (in the sandbox), overlapping writes run
 // one after the other, a failed node blocks only those after it (skipped once the run is quiet), the parent hears ONE
 // report per run, the slots are shared with the session's other children (and a spawn is refused while they are full),
-// wf<n>- names are the workflows', and a restart while a node works finishes the run once. Run:
+// wf<n>- names are the workflows', and a restart while a node works finishes the run once. A node that has to be at
+// work while the test looks waits for a gate the test opens (Stage 5.4c, tests/helpers/gate.ts: a command, or a held
+// stub answer for a read-only node), not for a sleep of seconds or a long STUB_LONG. Run:
 //   bun test tests/workflows.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
@@ -11,6 +13,7 @@ import { join } from "node:path";
 import { activeNodes, nodeFooter, scheduleRuns, workflowReportText, type WorkflowRun } from "../src/workflows.ts";
 import { writesOverlap } from "../src/workflow-graph.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
+import { gate } from "./helpers/gate.ts";
 import { client, type Client } from "./helpers/http.ts";
 import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
 
@@ -18,7 +21,10 @@ cleanEnv();
 const tmp = tmpHome("piayn-workflows-");
 const fakeHome = join(tmp, "fake-home");
 mkdirSync(fakeHome, { recursive: true });
-const ENV = { HOME: fakeHome, PIAYN_SUBAGENT_GATHER_MS: "60", PIAYN_STALL_LOOK_MS: "3600000" };
+// (Stage 5.4c) the stub's answers here echo long texts (the workflow guide each start reads first, a run's report): at
+// the default 400 tokens a second each took a second or more, most of the file's time; no test here needs a paced
+// answer (a node at work waits for a gate)
+const ENV = { HOME: fakeHome, PIAYN_SUBAGENT_GATHER_MS: "60", PIAYN_STALL_LOOK_MS: "3600000", PIAYN_STUB_TPS: "4000" };
 const home = join(tmp, "home");
 let srv: Srv, c: Client;
 beforeAll(async () => {
@@ -199,11 +205,13 @@ describe("over HTTP (stub server)", () => {
     await send(parent, `STUB_CALLS:${JSON.stringify(names.map((n) => ["subagent", { action: "spawn", name: n, message: `job ${n}` }]))}`);
     await until(parent, (s) => !s.busy && (s.subagents ?? []).length === 7 && s.subagents.every((x: any) => x.status === "idle"));
     expect((await call(parent, { action: "spawn", name: "wf1-x", message: "x" })).output).toBe("Names starting wf<number>- belong to workflows' nodes: pick another name.");
-    await call(parent, wf("start", { nodes: [{ id: "one", brief: "STUB_LONG:800", toolset: "read-only" }, { id: "two", brief: "STUB_LONG:150", toolset: "read-only" }] }));
+    const one = gate(folder(), "slot-one");
+    await call(parent, wf("start", { nodes: [{ id: "one", brief: one.hold, toolset: "read-only" }, { id: "two", brief: "STUB_LONG:150", toolset: "read-only" }] }));
     await until(parent, (s) => kid(s, "wf1-one") && !s.busy);
-    // one at work (the eighth slot): two waits for it; a spawn now is refused
+    // one at work (the eighth slot, its answer held until the checks are done): two waits for it; a spawn now is refused
     expect((await call(parent, wf("status", { run: "wf1" }))).output).toContain("- two: queued");
     expect((await call(parent, { action: "spawn", name: "late", message: "x" })).output).toStartWith("You have 8 subagents already");
+    one.open();
     const st = await until(parent, (s) => !s.busy && wfReports(s).length === 1 && s, 30_000);
     expect(kid(st, "wf1-two").askedAt).toBeGreaterThanOrEqual(kid(st, "wf1-one").answeredAt);
     // the run is over: its idle nodes hold no slot
@@ -241,14 +249,16 @@ describe("Stage 5.2h: amend, retry, send, cancel; the routes and the state", () 
 
   test("a person's cancel and retry (the routes): the node is stopped, those after it skipped; the retry brings them back; the reports say who did it", async () => {
     const parent = await newSession();
-    await call(parent, wf("start", { name: "again", nodes: [{ id: "a", brief: `STUB_BASH:sleep 2.${TAG}`, writes: ["scratch/**"] }, { id: "b", brief: "after a", dependsOn: ["a"], toolset: "read-only" }] }));
+    // (a works until the test opens its gate: before the retry, so the retried a ends at once)
+    const work = gate(folder(), "again-a");
+    await call(parent, wf("start", { name: "again", nodes: [{ id: "a", brief: `STUB_BASH:${work.cmd}`, writes: ["scratch/**"] }, { id: "b", brief: "after a", dependsOn: ["a"], toolset: "read-only" }] }));
     const a1 = await until(parent, (s) => kid(s, "wf1-a")?.id);
     await until(a1, (s) => s.busy);
     // the routes' refusals
     expect([(await c.get(`/api/sessions/${parent}/workflows/wf9`)).j.code, (await post(`/api/sessions/${parent}/workflows/wf1/cancel`, { nodes: ["zz"] })).j.code, (await post(`/api/sessions/${parent}/workflows/wf1/retry`, { nodes: "a" })).status]).toEqual(["no_such_workflow", "no_such_node", 400]);
     expect((await post(`/api/sessions/${parent}/workflows/wf1/retry`, { nodes: ["a"] })).j).toMatchObject({ code: "node_not_retryable" });
     const got = (await c.get(`/api/sessions/${parent}/workflows/wf1`)).j;
-    expect([got.run.id, got.run.name, got.briefs]).toEqual(["wf1", "again", { a: `STUB_BASH:sleep 2.${TAG}`, b: "after a" }]);
+    expect([got.run.id, got.run.name, got.briefs]).toEqual(["wf1", "again", { a: `STUB_BASH:${work.cmd}`, b: "after a" }]);
     let r = await post(`/api/sessions/${parent}/workflows/wf1/cancel`, { nodes: ["a"] });
     expect([r.status, r.j.ok]).toEqual([200, true]);
     let st = await until(parent, (s) => !s.busy && wfReports(s).length === 1 && s, 30_000);
@@ -258,6 +268,7 @@ describe("Stage 5.2h: amend, retry, send, cancel; the routes and the state", () 
     ]);
     expect((await state(a1)).busy).toBe(false);
     expect((await post(`/api/sessions/${parent}/workflows/wf1/cancel`, {})).j.code).toBe("workflow_ended");
+    work.open();
     r = await post(`/api/sessions/${parent}/workflows/wf1/retry`, {});
     expect([r.status, r.j.ok]).toEqual([200, true]);
     st = await until(parent, (s) => !s.busy && wfReports(s).length === 2 && s, 30_000);
@@ -270,11 +281,13 @@ describe("Stage 5.2h: amend, retry, send, cancel; the routes and the state", () 
 
   test("send: steers a node at work, revives a finished one in its session, refuses one whose result is in use; cancel the whole run", async () => {
     const parent = await newSession();
-    await call(parent, wf("start", { nodes: [{ id: "a", brief: `STUB_BASH:sleep 2.${TAG}`, writes: ["scratch/**"] }, { id: "b", brief: "after", dependsOn: ["a"], toolset: "read-only" }, { id: "solo", brief: "alone", toolset: "read-only" }] }));
+    const work = gate(folder(), "send-a");
+    await call(parent, wf("start", { nodes: [{ id: "a", brief: `STUB_BASH:${work.cmd}`, writes: ["scratch/**"] }, { id: "b", brief: "after", dependsOn: ["a"], toolset: "read-only" }, { id: "solo", brief: "alone", toolset: "read-only" }] }));
     const a = await until(parent, (s) => kid(s, "wf1-a")?.id);
     await until(a, (s) => s.busy);
     let t = await call(parent, wf("send", { run: "wf1", node: "a", message: "also say hi" }));
     expect(t.output).toBe("Sent to node a of wf1: it takes it at its next pause. Its answer stays the node's; the run's report comes by itself.");
+    work.open();
     let st = await until(parent, (s) => !s.busy && wfReports(s).length === 1 && s, 30_000);
     expect((await state(a)).items.some((x: any) => x.type === "subagent-message" && x.text === "also say hi")).toBe(true);
     // a's result is in use by b: no revive; solo has none after it: revived in its own session
@@ -433,26 +446,36 @@ describe("Stage 5.2j: the guide on demand", () => {
 describe("Stage 5.2l: Running now, the board, Priority", () => {
   test("Running now has the run's line, the board its nodes' run; a failed node needs someone only once its run is over", async () => {
     const parent = await newSession();
+    const work = gate(folder(), "board-slow");
     await call(parent, wf("start", { name: "board run", nodes: [
-      { id: "slow", brief: `STUB_BASH:sleep 3.${TAG}`, writes: ["scratch/**"] },
+      { id: "slow", brief: `STUB_BASH:${work.cmd}`, writes: ["scratch/**"] },
       { id: "bad", brief: "STUB_FAIL:it broke", toolset: "read-only" },
     ] }));
     const slow = await until(parent, (s) => kid(s, "wf1-slow")?.id);
     await until(slow, (s) => s.busy);
     await until(parent, (s) => s.workflows?.[0]?.nodes.find((n: any) => n.id === "bad")?.state === "failed");
-    // under way: Running now's line, the board's node, and no need yet for the failed node
-    const rn = (await c.get("/api/running")).j.sessions.find((x: any) => x.id === parent);
+    // under way (slow is held by its gate): Running now's line, the board's node, and no need yet for the failed node
+    // (the parent's own run may be over by now: it is on both once its children's work is seen, so wait for that)
+    const listedIn = async (path: string) => {
+      for (const end = Date.now() + 10_000; ; await Bun.sleep(25)) {
+        const got = (await c.get(path)).j.sessions.find((x: any) => x.id === parent);
+        if (got) return got;
+        if (Date.now() > end) throw new Error(`${parent} not in ${path}`);
+      }
+    };
+    const rn = await listedIn("/api/running");
     expect(rn.workflows).toEqual([{ run: "wf1", name: "board run", wave: 1, waves: 1, done: 0, total: 2, running: 1, failed: 1, status: "running" }]);
-    const board = (await c.get("/api/subagents/board")).j.sessions.find((x: any) => x.id === parent);
+    const board = await listedIn("/api/subagents/board");
     expect(board.agents.find((a: any) => a.name === "wf1-slow").workflow).toEqual({ run: "wf1", node: "slow", attempt: 1 });
     const row = async () => (await c.get("/api/sessions")).j.sessions.find((x: any) => x.id === parent);
     expect((await row()).failedAgents).toBeUndefined();
+    work.open();
     // over: the failed node needs someone; a retry takes that back
     await until(parent, (s) => !s.busy && wfReports(s).length === 1, 30_000);
     for (const end = Date.now() + 10_000; !((await row()).failedAgents ?? []).includes("wf1-bad"); ) { if (Date.now() > end) throw new Error(JSON.stringify(await row())); await Bun.sleep(50); }
     expect((await c.get("/api/running")).j.sessions.find((x: any) => x.id === parent)?.workflows).toBeUndefined();
     // amended so it works: it runs again, and once it completed it needs nobody
-    await call(parent, wf("amend", { run: "wf1", nodes: [{ id: "slow", brief: `STUB_BASH:sleep 3.${TAG}`, writes: ["scratch/**"] }, { id: "bad", brief: "fine now", toolset: "read-only" }] }));
+    await call(parent, wf("amend", { run: "wf1", nodes: [{ id: "slow", brief: `STUB_BASH:${work.cmd}`, writes: ["scratch/**"] }, { id: "bad", brief: "fine now", toolset: "read-only" }] }));
     await until(parent, (s) => !s.busy && wfReports(s).length === 2, 30_000);
     for (const end = Date.now() + 10_000; ((await row()).failedAgents ?? []).includes("wf1-bad"); ) { if (Date.now() > end) throw new Error("still needed"); await Bun.sleep(50); }
   }, 60_000);
@@ -461,6 +484,8 @@ describe("Stage 5.2l: Running now, the board, Priority", () => {
 describe("a restart while a node works", () => {
   test("the run goes on after the restart: each node once, one report", async () => {
     const h2 = join(tmp, "home-restart");
+    // (its node works until the server is back: the gate opens after the restart)
+    const work = gate(join(h2, "workspace"), "restart-slow");
     let s2 = await startServer({ home: h2, seedProject: true, env: ENV });
     try {
       const c2 = client(s2.base);
@@ -469,13 +494,14 @@ describe("a restart while a node works", () => {
       const parent = String(r.j.id);
       await c2.post(`/api/sessions/${parent}/messages`, { text: toolMsg(wf("guide")) });
       for (const end = Date.now() + 20_000; ; ) { const g = (await c2.get(`/api/sessions/${parent}/state`)).j; if (!g.busy && g.items.some((x: any) => x.type === "tool" && x.status === "done")) break; if (Date.now() > end) throw new Error("no guide"); await Bun.sleep(25); }
-      await c2.post(`/api/sessions/${parent}/messages`, { text: toolMsg(wf("start", { nodes: [{ id: "slow", brief: `STUB_BASH:sleep 2.${TAG}`, writes: ["scratch/**"] }, { id: "next", brief: "after", dependsOn: ["slow"], toolset: "read-only" }] })) });
+      await c2.post(`/api/sessions/${parent}/messages`, { text: toolMsg(wf("start", { nodes: [{ id: "slow", brief: `STUB_BASH:${work.cmd}`, writes: ["scratch/**"] }, { id: "next", brief: "after", dependsOn: ["slow"], toolset: "read-only" }] })) });
       let slow: string | undefined;
       for (const end = Date.now() + 20_000; !(slow = kid(await st2(parent), "wf1-slow")?.id); ) { if (Date.now() > end) throw new Error("no node"); await Bun.sleep(25); }
-      // its sleep runs when the server stops
+      // its command runs when the server stops
       for (const end = Date.now() + 20_000; !(await st2(slow!)).items?.some((x: any) => x.type === "tool" && x.status === "running"); ) { if (Date.now() > end) throw new Error("not at work"); await Bun.sleep(25); }
       await s2.stop();
       s2 = await startServer({ home: h2, env: ENV });
+      work.open();
       const c3 = client(s2.base);
       let st: any;
       for (const end = Date.now() + 30_000; ; ) {
