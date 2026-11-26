@@ -152,6 +152,7 @@ const STRICT = /^(?:\s*\/\/[^\n]*\n)*\s*"use strict";/;
 /** The sections of app.js moved into fragments (Stage 5.7, D302, review R8 F7): the fragment, some functions it defines. */
 const MOVED: [string, string[]][] = [
   ["app.d/changes.js", ["openChanges", "renderChanges", "revertChange", "syncChangesAfter"]],
+  ["app.d/viewer.js", ["openFileViewer", "loadFileView", "fileViewBody", "renderFileViewer", "openPathFrom"]],
 ];
 /**
  * Load-time reads loadTimeReads() reports that never run (Stage 5.7a): setBusyMode(busyMode) at load reaches
