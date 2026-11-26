@@ -949,5 +949,5 @@ export async function toolResultImage(conv: any, entryId: number, n: number, log
   return { bytes, mime };
 }
 
-// used by src/agent.ts (not exported from there)
+// used by src/agent.ts and src/fork.ts (agent.ts does not export them)
 export { HISTORY_PAGE, HISTORY_SCAN, isForkable, isUserEntry, textOf, userItem };

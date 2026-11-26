@@ -217,5 +217,5 @@ export function checkSendable(text: string): void {
 }
 const redactions = (s: string) => s.split("[REDACTED]").length - 1;
 
-// used by src/agent.ts (not exported from there)
+// used by src/agent.ts and the modules split from it (agent.ts does not export them)
 export { ownOf, readModelChoice, redactions, sessionBusy };
