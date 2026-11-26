@@ -26,6 +26,7 @@ import type { McpToolSource } from "../src/mcp/tools.ts";
 import { BOOT, createPrComment, PR_COMMENT_EXTENSION, PrCommentDoc, prCommentHash, PrCommentRefused, prCommentNote, prCommentNoteMessage, statusOf } from "../src/pr-comment.ts";
 import type { SessionRemotes } from "../src/pr-watch.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { poll } from "./helpers/poll.ts";
 import { stubTools } from "./helpers/http.ts";
 import { viewState } from "../src/durable-views.ts";
 
@@ -78,15 +79,6 @@ const pr = (repo: string, n: number, o: Record<string, unknown> = {}) => {
   fake.prs.set(`${repo}#${n}`, prJson(repo, n, o));
   fake.lists.set(`${repo} feat-x`, [{ number: n, url: `https://github.com/${repo}/pull/${n}`, headRepositoryOwner: { login: repo.split("/")[0] } }]);
 };
-async function until<T>(f: () => Promise<T | undefined | false> | T | undefined | false, ms = 10_000, what = "condition"): Promise<T> {
-  const end = Date.now() + ms;
-  for (;;) {
-    const v = await f();
-    if (v) return v as T;
-    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
-    await Bun.sleep(15);
-  }
-}
 
 describe("pure parts", () => {
   test("the hash binds repository id, name, visibility, PR and body; the notes; a posting row of another process is unknown", () => {
@@ -319,7 +311,7 @@ describe("the tool and the owner's decision in a bare agent", () => {
     fake.write = async (args) => { await gate; return JSON.stringify({ id: 5, html_url: "https://github.com/o/f1/pull/12#issuecomment-5" }); };
     const w1 = fake.writes.length;
     const first = post(c, 1, ps[0]!.hash);
-    await until(async () => (await list(c))[0]!.status === "posting", 5000, "posting");
+    await poll("posting", async () => (await list(c))[0]!.status === "posting", { ms: 5000 });
     // (review of 3.5b) another proposal on the same PR while one posts: refused in the preview, no second write
     expect(await code(post(c, 2, ps[1]!.hash))).toBe('429 prc_gh_busy {"retryAfter":20}');
     expect((await list(c))[1]!.status).toBe("pending");

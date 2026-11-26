@@ -21,7 +21,8 @@ import * as A from "../src/agent.ts";
 import { registerSecret } from "../src/mask.ts";
 import { cursorBind, cursorMemo, cursorState, HAVE_COUNT_MAX, HAVE_MAX, itemsDelta, parseHave, pushMessage, revState, revToken, sameJson, settledCount, stateCursor, stateDelta, streamDeltas, withRev, type PushBase } from "../src/state-cursor.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
-import { client, type Client } from "./helpers/http.ts";
+import { client, pollState, type Client } from "./helpers/http.ts";
+import { poll } from "./helpers/poll.ts";
 import { loadLib } from "./helpers/source.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
 
@@ -454,9 +455,7 @@ function openStream(s: Srv, id: string, query = "") {
   return { msgs, close: async () => { ac.abort(); await done; } };
 }
 /** Until `ok()` (20 ms steps, 20 s cap). */
-async function until(what: string, ok: () => unknown) {
-  for (const end = Date.now() + 20_000; !ok(); await Bun.sleep(20)) if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
-}
+const until = (what: string, ok: () => unknown) => poll(what, ok, { ms: 20_000 });
 /**
  * A ?delta=1 stream's states merged one after another as a tab merges them (lib deviceCachePush), each without its rev
  * (the last key): what a plain stream got of the same pushes.
@@ -479,20 +478,12 @@ describe("GET /api/sessions/<id>/events?have=", () => {
   mkdirSync(P, { recursive: true });
   let s: Srv, c: Client, a = "", pid = "";
   /** Until the session is idle with nothing queued (20 ms steps, 20 s cap). */
-  const idle = async (id: string) => {
-    for (const end = Date.now() + 20_000; Date.now() < end; await Bun.sleep(20)) {
-      const st = (await c.get(`/api/sessions/${id}/state`)).j;
-      if (!st.busy && !(st.items ?? []).some((x: any) => x.queued) && (st.items ?? []).length) return st;
-    }
-    throw new Error(`session ${id} did not settle`);
-  };
+  const idle = (id: string) => pollState(c, id, (st) => !st.busy && !(st.items ?? []).some((x: any) => x.queued) && (st.items ?? []).length && st, { ms: 20_000, what: `session ${id} settled` });
   const send = async (id: string, text: string) => { expect((await c.post(`/api/sessions/${id}/messages`, { text })).status).toBe(202); return idle(id); };
   /** The first state with the full state's head (a busy helper pool can answer the branch late: branchPending). */
   const settled = async (id: string, query = "") => {
-    for (const end = Date.now() + 10_000; ; await Bun.sleep(20)) {
-      const raw = await firstState(s, id, query);
-      if (!("branchPending" in JSON.parse(raw)) || Date.now() > end) return raw;
-    }
+    let raw = "";
+    return poll("the head", async () => !("branchPending" in JSON.parse(raw = await firstState(s, id, query))) && raw, { ms: 10_000 });
   };
   beforeAll(async () => {
     s = await startServer({ home, env: SERVER_ENV });

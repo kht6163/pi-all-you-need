@@ -16,6 +16,7 @@ import { LSP_RENAME_TOOL, LSP_TOOL } from "../src/lsp/tool.ts";
 import { createConfinedEnv } from "../src/sandbox.ts";
 import { registerSecret } from "../src/mask.ts";
 import { tmpHome } from "./helpers/env.ts";
+import { poll } from "./helpers/poll.ts";
 import { loadLib } from "./helpers/source.ts";
 import { viewState } from "../src/durable-views.ts";
 
@@ -38,11 +39,7 @@ async function run(agent: Opened, c: any, text: string) { await send(agent, c, t
 const lastTool = (s: any) => [...s.items].reverse().find((i: any) => i.type === "tool");
 const lastText = (s: any) => [...s.items].reverse().find((i: any) => i.type === "assistant")?.text;
 const js = (s: string) => JSON.stringify(s);
-async function until(f: () => boolean | Promise<boolean>, ms = 5000) {
-  const end = Date.now() + ms;
-  while (Date.now() < end) { if (await f()) return true; await Bun.sleep(20); }
-  return false;
-}
+const until = (f: () => boolean | Promise<boolean>, ms = 5000) => poll("the condition", f, { ms });
 
 describe("code mode: setting and resolution", () => {
   test("resolveCodeMode: {off,on,only,auto} x toolMode", () => {

@@ -16,6 +16,7 @@ import { SubagentsDoc } from "../src/subagents.ts";
 import { TeamDoc } from "../src/teams.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { client, type Client } from "./helpers/http.ts";
+import { poll } from "./helpers/poll.ts";
 import { piaynCli, startServer, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
@@ -179,10 +180,7 @@ describe("the reader (a fake harness)", () => {
 
 describe("over HTTP (token mode)", () => {
   let s: Srv, c: Client, token = "", pid = "", folder = "";
-  const until = async (f: () => Promise<boolean>, what: string, ms = 15_000) => {
-    const end = Date.now() + ms;
-    while (!(await f())) { if (Date.now() > end) throw new Error(what); await Bun.sleep(25); }
-  };
+  const until = (f: () => Promise<boolean>, what: string, ms = 15_000) => poll(what, f, { ms, every: 25 });
   const board = async () => (await c.get("/api/running")).j;
   beforeAll(async () => {
     const home = join(tmp, "home");

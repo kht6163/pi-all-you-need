@@ -15,7 +15,7 @@ import { join } from "node:path";
 import { childLine, childQueued, childStatus, MAX_CHILDREN, MAX_REPORT, modelFailure, MODEL_FAILED, queueNote, reportText, SUBAGENT_MESSAGE_KIND, SUBAGENT_NAME, whyUnanswered } from "../src/subagents.ts";
 import { lastProgressAt, span, stallSettings, STALLED_MINUTES } from "../src/stall.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
-import { client, sseState, stubTools, type Client } from "./helpers/http.ts";
+import { client, newSession, pollState, send, sseState, stateOf, stubTools, type Client } from "./helpers/http.ts";
 import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
 import { missingFrom } from "./helpers/source.ts";
 
@@ -41,29 +41,13 @@ afterAll(async () => { await srv?.stop(); });
 
 const spawnArgs = (name: string, message: string, extra: Record<string, unknown> = {}) => ({ action: "spawn", name, message, ...extra });
 const toolMsg = (args: unknown) => `STUB_TOOL:subagent ${JSON.stringify(args)}`;
-const state = async (id: string) => (await c.get(`/api/sessions/${id}/state`)).j;
-/** Polls until `pick(state)` is truthy (20 ms steps); returns it. */
-async function until<T>(id: string, pick: (st: any) => T, ms = 15_000): Promise<T> {
-  const end = Date.now() + ms;
-  let st: any;
-  for (;;) {
-    st = await state(id);
-    const v = pick(st);
-    if (v) return v;
-    if (Date.now() > end) throw new Error(`timed out: ${JSON.stringify(st).slice(-1200)}`);
-    await Bun.sleep(20);
-  }
-}
+const state = (id: string) => stateOf(c, id);
+/** Polls until `pick(state)` is truthy; returns it. */
+const until = <T>(id: string, pick: (st: any) => T, ms = 15_000) => pollState(c, id, pick, { ms });
 const reports = (st: any) => (st.items ?? []).filter((x: any) => x.type === "subagent-report");
-const newSession = async (body: Record<string, unknown> = {}) => {
-  const r = await c.post("/api/sessions", { projectId: TEST_PROJECT, ...body });
-  expect(r.status).toBe(201);
-  return String(r.j.id);
-};
-const send = async (id: string, text: string) => { const r = await c.post(`/api/sessions/${id}/messages`, { text }); expect([r.status, r.j.code]).toEqual([202, undefined]); };
 /** The parent spawns `name` with `message` and waits until its tool card is done; the child's id. */
 async function spawn(parent: string, name: string, message: string, extra: Record<string, unknown> = {}): Promise<string> {
-  await send(parent, toolMsg(spawnArgs(name, message, extra)));
+  await send(c, parent, toolMsg(spawnArgs(name, message, extra)));
   return until(parent, (st) => !st.busy && (st.subagents ?? []).find((s: any) => s.name === name)?.id);
 }
 const lastTool = (st: any) => [...(st.items ?? [])].reverse().find((x: any) => x.type === "tool");
@@ -76,7 +60,7 @@ const toolAnswers = (st: any): string[] => (st.items ?? []).filter((x: any) => x
  * a tool anywhere). */
 async function askTools(id: string): Promise<string[]> {
   const before = toolAnswers(await state(id)).length;
-  await send(id, "STUB_TOOLS");
+  await send(c, id, "STUB_TOOLS");
   const t = stubTools(await until(id, (st) => !st.busy && toolAnswers(st).length > before && toolAnswers(st).at(-1)));
   expect([missingFrom(t.names, BASE_TOOLS), t.codemode]).toEqual([[], true]); // code mode on: the default (Stage 3.9w2)
   return t.names;
@@ -84,7 +68,7 @@ async function askTools(id: string): Promise<string[]> {
 /** Runs one subagent tool call in `parent` and returns its tool card once done. */
 async function call(parent: string, args: unknown) {
   const before = (await state(parent)).items.filter((x: any) => x.type === "tool").length;
-  await send(parent, toolMsg(args));
+  await send(c, parent, toolMsg(args));
   return until(parent, (st) => { const t = st.items.filter((x: any) => x.type === "tool"); return !st.busy && t.length > before && t[t.length - 1].status !== "pending" && t[t.length - 1].status !== "running" ? t[t.length - 1] : undefined; });
 }
 
@@ -180,7 +164,7 @@ describe("the pure parts", () => {
 
 describe("over HTTP (stub server)", () => {
   test("spawn: a real session (parent link, project, folder, model, no worktree); its answer comes back as a report; the card and the state", async () => {
-    const parent = await newSession();
+    const parent = await newSession(c);
     const child = await spawn(parent, "helper", "STUB_CWD", { thinking: "high" });
     // the parent's transcript: the tool's card, the spawn card, then (a moment later) one report message
     const st = await until(parent, (s) => !s.busy && reports(s).length === 1 && s);
@@ -211,7 +195,7 @@ describe("over HTTP (stub server)", () => {
   }, 30_000);
 
   test("the session list leaves children out (?all=1 lists them); the child is openable by id", async () => {
-    const parent = await newSession();
+    const parent = await newSession(c);
     const child = await spawn(parent, "lister", "hello");
     const ids = (r: any) => r.j.sessions.map((s: any) => s.id);
     expect(ids(await c.get("/api/sessions"))).toContain(parent);
@@ -228,9 +212,9 @@ describe("over HTTP (stub server)", () => {
   }, 30_000);
 
   test("children that answer together reach the parent as ONE message; list, message and stop actions", async () => {
-    const parent = await newSession();
+    const parent = await newSession(c);
     // two spawns and a bash call in one answer: both children answer while the parent's tool round still runs
-    await send(parent, `STUB_CALLS:${JSON.stringify([["subagent", spawnArgs("one", "first job")], ["subagent", spawnArgs("two", "second job")], ["bash", { command: `sleep 1.${TAG}`, timeout: 30 }]])}`);
+    await send(c, parent, `STUB_CALLS:${JSON.stringify([["subagent", spawnArgs("one", "first job")], ["subagent", spawnArgs("two", "second job")], ["bash", { command: `sleep 1.${TAG}`, timeout: 30 }]])}`);
     const st = await until(parent, (s) => !s.busy && reports(s).length >= 1 && s);
     await Bun.sleep(300);
     const after = await state(parent);
@@ -269,7 +253,7 @@ describe("over HTTP (stub server)", () => {
   }, 60_000);
 
   test("(4.9i) list says what a child at work does and when it stalls; a message to it is queued, and list shows it", async () => {
-    const parent = await newSession();
+    const parent = await newSession(c);
     const slow = await spawn(parent, "slow", `STUB_BASH:sleep 30.${TAG}`);
     await until(slow, (s) => s.busy && lastTool(s)?.status === "running");
     let t = await call(parent, { action: "list" });
@@ -307,7 +291,7 @@ describe("over HTTP (stub server)", () => {
   }, 60_000);
 
   test("(5.2b, D273) the parent's state: a child at work's linkedProgress, pushed again as its run goes on; list says it; gone once it stops", async () => {
-    const parent = await newSession();
+    const parent = await newSession(c);
     const sse = await sseState(srv.base, parent);
     const flag = join(home, "workspace", `go-${TAG}.flag`);
     try {
@@ -332,7 +316,7 @@ describe("over HTTP (stub server)", () => {
   }, 60_000);
 
   test("(5.0d) a person's Stop of a child holds the parent's message: the parent is told, then gets its answer once sent, or hears it was withdrawn", async () => {
-    const parent = await newSession();
+    const parent = await newSession(c);
     const kid = await spawn(parent, "holdee", `STUB_BASH:sleep 30.${TAG}`);
     await until(kid, (s) => s.busy && lastTool(s)?.status === "running");
     let t = await call(parent, { action: "message", name: "holdee", message: "first follow-up", followUp: true });
@@ -358,9 +342,9 @@ describe("over HTTP (stub server)", () => {
   }, 60_000);
 
   test("at most 8 live children; a deleted one frees its place (and its name)", async () => {
-    const parent = await newSession();
+    const parent = await newSession(c);
     const names = Array.from({ length: MAX_CHILDREN + 1 }, (_, i) => `c${i}`);
-    await send(parent, `STUB_CALLS:${JSON.stringify(names.map((n) => ["subagent", spawnArgs(n, `job ${n}`)]))}`);
+    await send(c, parent, `STUB_CALLS:${JSON.stringify(names.map((n) => ["subagent", spawnArgs(n, `job ${n}`)]))}`);
     const st = await until(parent, (s) => !s.busy && (s.subagents ?? []).length === MAX_CHILDREN && s);
     const tools = st.items.filter((x: any) => x.type === "tool");
     expect(tools[MAX_CHILDREN].output).toBe(`You have ${MAX_CHILDREN} subagents already, the most at once. Message one of them, or stop and finish with fewer.`);
@@ -375,7 +359,7 @@ describe("over HTTP (stub server)", () => {
   }, 60_000);
 
   test("a child has no subagent tool; the switch takes the tool out of the parent and puts it back", async () => {
-    const parent = await newSession();
+    const parent = await newSession(c);
     const child = await spawn(parent, "nested", "STUB_TOOLS");
     const st = await until(parent, (s) => !s.busy && reports(s).length === 1 && s);
     const head = "[subagent nested answered, no reply needed]\n<subagent-answer>\n", end = "\n</subagent-answer>";
@@ -384,7 +368,7 @@ describe("over HTTP (stub server)", () => {
     expect([missingFrom(offered.names, BASE_TOOLS), offered.names.includes("subagent"), offered.codemode]).toEqual([[], false, true]); // code mode on: the default (Stage 3.9w2)
     // the user typing in the child: still no tool (its model is kept too)
     expect(await askTools(child)).not.toContain("subagent");
-    await send(child, toolMsg(spawnArgs("deeper", "x")));
+    await send(c, child, toolMsg(spawnArgs("deeper", "x")));
     const deeper = await until(child, (s) => !s.busy && lastTool(s)?.status !== "pending" && lastTool(s));
     expect(deeper.status).toBe("error");
     // the switch (subagent after piayn's tools and remember; off takes subagent alone out, on puts it back)
@@ -399,8 +383,8 @@ describe("over HTTP (stub server)", () => {
   }, 60_000);
 
   test("the section lists a parent's live children (none: no section); a child's section is none", async () => {
-    const parent = await newSession();
-    const ask = async (id: string) => { await send(id, "STUB_SECTION:subagents"); return until(id, (s) => !s.busy && String(s.items[s.items.length - 1]?.text ?? "").startsWith("subagents=") && s.items[s.items.length - 1].text); };
+    const parent = await newSession(c);
+    const ask = async (id: string) => { await send(c, id, "STUB_SECTION:subagents"); return until(id, (s) => !s.busy && String(s.items[s.items.length - 1]?.text ?? "").startsWith("subagents=") && s.items[s.items.length - 1].text); };
     expect(await ask(parent)).toBe("subagents=(none)");
     const child = await spawn(parent, "sec", "STUB_SECTION:subagents");
     await until(parent, (s) => !s.busy && reports(s).length === 1);
@@ -409,7 +393,7 @@ describe("over HTTP (stub server)", () => {
   }, 60_000);
 
   test("the parent's Stop leaves its children working; deleting the parent deletes them; a running child's delete reports it stopped", async () => {
-    const parent = await newSession();
+    const parent = await newSession(c);
     const child = await spawn(parent, "worker", `STUB_BASH:sleep 1.5${TAG}; echo worked`);
     await until(child, (s) => s.busy);
     expect((await c.post(`/api/sessions/${parent}/abort`, {})).status).toBe(200);
@@ -430,7 +414,7 @@ describe("over HTTP (stub server)", () => {
   }, 60_000);
 
   test("a \"!\" command in the parent holds a report back until it ends (the send gate, not a retry)", async () => {
-    const parent = await newSession();
+    const parent = await newSession(c);
     // the child answers while the parent's command runs: the courier's send waits for the gate (agent.ts sendInto)
     const child = await spawn(parent, "gated", `STUB_BASH:sleep 0.6${TAG}; echo gated-done`);
     const sh = await c.post(`/api/sessions/${parent}/shell`, { command: `sleep 1.5${TAG}` });
@@ -447,7 +431,7 @@ describe("over HTTP (stub server)", () => {
   }, 30_000);
 
   test("a fork or a resend of a child is a top-level session: listed, with the subagent tool and no subagent instructions", async () => {
-    const parent = await newSession();
+    const parent = await newSession(c);
     const child = await spawn(parent, "forkme", "hello there");
     const cs = await until(child, (s) => !s.busy && s.items.some((x: any) => x.type === "assistant") && s);
     const answer = cs.items.find((x: any) => x.type === "assistant").entryId, first = cs.items.find((x: any) => x.type === "subagent-message").entryId;
@@ -468,7 +452,7 @@ describe("over HTTP (stub server)", () => {
   }, 60_000);
 
   test("a child's answer is masked in the report", async () => {
-    const parent = await newSession();
+    const parent = await newSession(c);
     await spawn(parent, "leaky", "STUB_SECRET");
     const st = await until(parent, (s) => !s.busy && reports(s).length === 1 && s);
     expect(JSON.stringify(st)).not.toContain(STUB_SECRET);
@@ -505,7 +489,7 @@ describe("over HTTP (stub server)", () => {
     // either side busy refuses the other's switch, and its Changes revert there (Stage 3.3a)
     writeFileSync(join(wtPath, "rv.txt"), "x\n");
     for (const [busy, other] of [[child, parent], [parent, child]]) {
-      await send(busy, `STUB_BASH:sleep 30.${TAG}`);
+      await send(c, busy, `STUB_BASH:sleep 30.${TAG}`);
       await until(busy, (s) => s.busy);
       const refused = await sw(other, { name: "p-topic", create: true });
       expect([refused.status, refused.j.code, refused.j.params]).toEqual([409, "sessions_busy", { busy: 1 }]);
@@ -556,7 +540,7 @@ describe("a restart while a child works", () => {
       let c2 = client(s2.base);
       const parent = String((await c2.post("/api/sessions", { projectId: TEST_PROJECT })).j.id);
       await c2.post(`/api/sessions/${parent}/messages`, { text: toolMsg(spawnArgs("slow", "STUB_LONG:400")) });
-      const wait = async (cl: Client, id: string, pick: (s: any) => any, ms = 20_000) => { const end = Date.now() + ms; for (;;) { const s = (await cl.get(`/api/sessions/${id}/state`)).j; const v = pick(s); if (v) return v; if (Date.now() > end) throw new Error(JSON.stringify(s).slice(-800)); await Bun.sleep(20); } };
+      const wait = (cl: Client, id: string, pick: (s: any) => any, ms = 20_000) => pollState(cl, id, pick, { ms });
       const child = await wait(c2, parent, (s) => (s.subagents ?? [])[0]?.id);
       await wait(c2, child, (s) => s.busy && s.items.some((x: any) => x.type === "assistant" && x.live));
       await s2.stop();

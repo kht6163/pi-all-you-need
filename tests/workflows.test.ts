@@ -14,8 +14,9 @@ import { activeNodes, nodeFooter, scheduleRuns, workflowReportText, type Workflo
 import { writesOverlap } from "../src/workflow-graph.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { gate } from "./helpers/gate.ts";
-import { client, type Client } from "./helpers/http.ts";
-import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
+import { client, newSession, pollState, send, stateOf, type Client } from "./helpers/http.ts";
+import { poll } from "./helpers/poll.ts";
+import { startServer, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-workflows-");
@@ -33,24 +34,8 @@ beforeAll(async () => {
 }, 30_000);
 afterAll(async () => { await srv?.stop(); });
 
-const state = async (id: string) => (await c.get(`/api/sessions/${id}/state`)).j;
-async function until<T>(id: string, pick: (st: any) => T, ms = 20_000): Promise<T> {
-  const end = Date.now() + ms;
-  let st: any;
-  for (;;) {
-    st = await state(id);
-    const v = pick(st);
-    if (v) return v;
-    if (Date.now() > end) throw new Error(`timed out: ${JSON.stringify(st).slice(-1500)}`);
-    await Bun.sleep(25);
-  }
-}
-const newSession = async () => {
-  const r = await c.post("/api/sessions", { projectId: TEST_PROJECT });
-  expect(r.status).toBe(201);
-  return String(r.j.id);
-};
-const send = async (id: string, text: string) => { const r = await c.post(`/api/sessions/${id}/messages`, { text }); expect([r.status, r.j.code]).toEqual([202, undefined]); };
+const state = (id: string) => stateOf(c, id);
+const until = <T>(id: string, pick: (st: any) => T, ms = 20_000) => pollState(c, id, pick, { ms });
 const toolMsg = (args: unknown) => `STUB_TOOL:subagent ${JSON.stringify(args)}`;
 /** Sessions that read the workflow guide (Stage 5.2j: a start or amend before it is refused once, guide_first). */
 const guided = new Set<string>();
@@ -62,7 +47,7 @@ async function call(parent: string, args: any) {
 /** One subagent tool call as it is. */
 async function raw(parent: string, args: unknown) {
   const before = (await state(parent)).items.filter((x: any) => x.type === "tool").length;
-  await send(parent, toolMsg(args));
+  await send(c, parent, toolMsg(args));
   return until(parent, (st) => { const t = st.items.filter((x: any) => x.type === "tool"); return !st.busy && t.length > before && t[t.length - 1].status !== "pending" && t[t.length - 1].status !== "running" ? t[t.length - 1] : undefined; });
 }
 const wf = (op: string, extra: Record<string, unknown> = {}) => ({ action: "workflow", workflow: { op, ...extra } });
@@ -129,7 +114,7 @@ describe("the pure parts", () => {
 
 describe("over HTTP (stub server)", () => {
   test("a -> b and c: c at once, b after a; b reads a's file in its sandbox; one report; the files", async () => {
-    const parent = await newSession();
+    const parent = await newSession(c);
     const t = await call(parent, wf("start", { name: "first", nodes: [
       { id: "a", brief: `alpha ${TAG}`, toolset: "read-only" },
       { id: "b", brief: 'STUB_TOOL:read {"path":".piayn/workflows/wf1/a.md"}', dependsOn: ["a"], toolset: "read-only" },
@@ -168,7 +153,7 @@ describe("over HTTP (stub server)", () => {
   }, 60_000);
 
   test("a definition with problems starts nothing and says them all; overlapping writes run one after the other", async () => {
-    const parent = await newSession();
+    const parent = await newSession(c);
     const bad = await call(parent, wf("start", { nodes: [{ id: "x", brief: "a", dependsOn: ["y"] }, { id: "y", brief: "b", dependsOn: ["x"], toolset: "read-only" }] }));
     expect(bad.isError ?? bad.status === "error").toBeTruthy();
     expect(bad.output).toContain("- writes_required: node x may change files");
@@ -181,7 +166,7 @@ describe("over HTTP (stub server)", () => {
   }, 60_000);
 
   test("a failed node blocks only those after it: they are skipped, the others finish, one report says so", async () => {
-    const parent = await newSession();
+    const parent = await newSession(c);
     await call(parent, wf("start", { name: "breaks", nodes: [
       { id: "bad", brief: "STUB_FAIL:the build broke", toolset: "read-only" },
       { id: "after", brief: "x", dependsOn: ["bad"], toolset: "read-only" },
@@ -200,9 +185,9 @@ describe("over HTTP (stub server)", () => {
   }, 60_000);
 
   test("the slots are shared: seven children leave one for the nodes, and a spawn is refused while a node works; wf<n>- names are the workflows'", async () => {
-    const parent = await newSession();
+    const parent = await newSession(c);
     const names = Array.from({ length: 7 }, (_, i) => `k${i}`);
-    await send(parent, `STUB_CALLS:${JSON.stringify(names.map((n) => ["subagent", { action: "spawn", name: n, message: `job ${n}` }]))}`);
+    await send(c, parent, `STUB_CALLS:${JSON.stringify(names.map((n) => ["subagent", { action: "spawn", name: n, message: `job ${n}` }]))}`);
     await until(parent, (s) => !s.busy && (s.subagents ?? []).length === 7 && s.subagents.every((x: any) => x.status === "idle"));
     expect((await call(parent, { action: "spawn", name: "wf1-x", message: "x" })).output).toBe("Names starting wf<number>- belong to workflows' nodes: pick another name.");
     const one = gate(folder(), "slot-one");
@@ -222,7 +207,7 @@ describe("over HTTP (stub server)", () => {
 describe("Stage 5.2h: amend, retry, send, cancel; the routes and the state", () => {
   const post = (path: string, body: unknown) => c.post(path, body);
   test("amend reruns what changed and what is after it; a missing file fails the node after it (handoff_missing)", async () => {
-    const parent = await newSession();
+    const parent = await newSession(c);
     const def = [{ id: "a", brief: "first", toolset: "read-only" }, { id: "b", brief: "second", dependsOn: ["a"], toolset: "read-only" }, { id: "c", brief: "third", toolset: "read-only" }];
     await call(parent, wf("start", { nodes: def }));
     let st = await until(parent, (s) => !s.busy && wfReports(s).length === 1 && s, 30_000);
@@ -248,7 +233,7 @@ describe("Stage 5.2h: amend, retry, send, cancel; the routes and the state", () 
   }, 90_000);
 
   test("a person's cancel and retry (the routes): the node is stopped, those after it skipped; the retry brings them back; the reports say who did it", async () => {
-    const parent = await newSession();
+    const parent = await newSession(c);
     // (a works until the test opens its gate: before the retry, so the retried a ends at once)
     const work = gate(folder(), "again-a");
     await call(parent, wf("start", { name: "again", nodes: [{ id: "a", brief: `STUB_BASH:${work.cmd}`, writes: ["scratch/**"] }, { id: "b", brief: "after a", dependsOn: ["a"], toolset: "read-only" }] }));
@@ -280,7 +265,7 @@ describe("Stage 5.2h: amend, retry, send, cancel; the routes and the state", () 
   }, 90_000);
 
   test("send: steers a node at work, revives a finished one in its session, refuses one whose result is in use; cancel the whole run", async () => {
-    const parent = await newSession();
+    const parent = await newSession(c);
     const work = gate(folder(), "send-a");
     await call(parent, wf("start", { nodes: [{ id: "a", brief: `STUB_BASH:${work.cmd}`, writes: ["scratch/**"] }, { id: "b", brief: "after", dependsOn: ["a"], toolset: "read-only" }, { id: "solo", brief: "alone", toolset: "read-only" }] }));
     const a = await until(parent, (s) => kid(s, "wf1-a")?.id);
@@ -316,7 +301,7 @@ describe("Stage 5.2h: amend, retry, send, cancel; the routes and the state", () 
 
 describe("Stage 5.2i: plan mode, the writes guard, the subagent actions and the section, deletes, a person's Stop", () => {
   test("plan mode: a writing node is refused, read-only ones start; the guard keeps write and edit inside a node's writes", async () => {
-    const parent = await newSession();
+    const parent = await newSession(c);
     expect((await c.post(`/api/sessions/${parent}/plan`, { on: true })).status).toBe(200);
     let t = await call(parent, wf("start", { nodes: [{ id: "w", brief: "x", writes: ["a.txt"] }] }));
     expect(t.output).toBe("plan_mode: plan mode is on: every node must be toolset read-only until the user approves the plan.");
@@ -336,19 +321,19 @@ describe("Stage 5.2i: plan mode, the writes guard, the subagent actions and the 
   }, 60_000);
 
   test("message and stop refuse a node (the workflow action is its way); list names its run; the section leaves nodes out", async () => {
-    const parent = await newSession();
+    const parent = await newSession(c);
     await call(parent, wf("start", { nodes: [{ id: "x", brief: "hello", toolset: "read-only" }] }));
     const st = await until(parent, (s) => !s.busy && wfReports(s).length === 1 && s, 30_000);
     const x = kid(st, "wf1-x").id;
     expect((await call(parent, { action: "message", name: "wf1-x", message: "more" })).output).toBe("wf1-x is node x of workflow wf1: use the workflow action (op send to give it more, op cancel to stop it).");
     expect((await call(parent, { action: "stop", name: "wf1-x" })).output).toStartWith("wf1-x is node x of workflow wf1");
     expect((await call(parent, { action: "list", name: "all" })).output).toBe(`wf1-x (session ${x}, read-only, workflow wf1, node x): idle`);
-    await send(parent, "STUB_SECTION:subagents");
+    await send(c, parent, "STUB_SECTION:subagents");
     expect(await until(parent, (s) => !s.busy && [...s.items].reverse().find((i: any) => i.type === "assistant")?.text)).toBe("subagents=(none)");
   }, 60_000);
 
   test("a node's session deleted while it works fails the node; deleting the parent deletes every node session, earlier attempts too", async () => {
-    const parent = await newSession();
+    const parent = await newSession(c);
     await call(parent, wf("start", { nodes: [{ id: "gone", brief: `STUB_BASH:sleep 20.${TAG}`, writes: ["scratch/**"] }, { id: "after", brief: "x", dependsOn: ["gone"], toolset: "read-only" }] }));
     const g1 = await until(parent, (s) => kid(s, "wf1-gone")?.id);
     await until(g1, (s) => s.busy);
@@ -366,24 +351,20 @@ describe("Stage 5.2i: plan mode, the writes guard, the subagent actions and the 
     const g3 = kid(st, "wf1-gone").id;
     expect([g3 !== g2, (await c.get(`/api/sessions/${g2}/state`)).status]).toEqual([true, 200]);
     expect((await c.post(`/api/sessions/${parent}/delete`, {})).status).toBe(200);
-    for (const id of [g2, g3, after]) for (const end = Date.now() + 15_000; (await c.get(`/api/sessions/${id}/state`)).status !== 404; ) { if (Date.now() > end) throw new Error(`${id} still there`); await Bun.sleep(50); }
+    for (const id of [g2, g3, after]) await poll(`${id} gone`, async () => (await c.get(`/api/sessions/${id}/state`)).status === 404, { ms: 15_000, every: 50 });
   }, 60_000);
 
   test("a person's Stop holds a node's brief: the run pauses with one report; sent, it goes on and ends with one more", async () => {
-    const parent = await newSession();
+    const parent = await newSession(c);
     await call(parent, wf("start", { nodes: [{ id: "solo", brief: "first", writes: ["scratch/**"] }] }));
     let st = await until(parent, (s) => !s.busy && wfReports(s).length === 1 && s, 30_000);
     const solo = kid(st, "wf1-solo").id;
     // a person keeps its session busy; the agent's send revives the node, whose brief waits in that queue
-    await send(solo, `STUB_BASH:sleep 20.${TAG}`);
+    await send(c, solo, `STUB_BASH:sleep 20.${TAG}`);
     await until(solo, (s) => s.busy && s.items.some((x: any) => x.type === "tool" && x.status === "running"));
     await call(parent, wf("send", { run: "wf1", node: "solo", message: "after your work" }));
-    for (const end = Date.now() + 10_000; ; ) {
-      const r = await c.post(`/api/sessions/${solo}/abort`, {});
-      if (r.j.held >= 1) break;
-      if (Date.now() > end) throw new Error(`nothing held: ${JSON.stringify(r.j)}`);
-      await Bun.sleep(100);
-    }
+    let abort: any;
+    await poll("a held brief", async () => (abort = (await c.post(`/api/sessions/${solo}/abort`, {})).j).held >= 1, { every: 100, last: () => abort });
     st = await until(parent, (s) => !s.busy && wfReports(s).length === 2 && s, 30_000);
     expect(wfReports(st)[1]).toStartWith("[workflow wf1 paused: the user stopped node solo; the rest waits for it; the final report comes by itself]");
     expect(st.workflows.find((r: any) => r.id === "wf1")).toMatchObject({ status: "paused", pauseWhy: "held" });
@@ -400,19 +381,12 @@ describe("Stage 5.2i: a stalled node is told once per run", () => {
     const s3 = await startServer({ home: h, seedProject: true, env: { ...ENV, PIAYN_SUBAGENT_STALLED_MS: "1500", PIAYN_STALL_LOOK_MS: "300" } });
     try {
       const c3 = client(s3.base);
-      const st3 = async (id: string) => (await c3.get(`/api/sessions/${id}/state`)).j;
-      const parent = String((await c3.post("/api/sessions", { projectId: TEST_PROJECT })).j.id);
+      const parent = await newSession(c3);
       await c3.post(`/api/sessions/${parent}/messages`, { text: toolMsg(wf("guide")) });
-      for (const end = Date.now() + 20_000; ; ) { const g = (await c3.get(`/api/sessions/${parent}/state`)).j; if (!g.busy && g.items.some((x: any) => x.type === "tool" && x.status === "done")) break; if (Date.now() > end) throw new Error("no guide"); await Bun.sleep(25); }
+      await pollState(c3, parent, (g) => !g.busy && g.items.some((x: any) => x.type === "tool" && x.status === "done"), { ms: 20_000, what: "the guide" });
       await c3.post(`/api/sessions/${parent}/messages`, { text: toolMsg(wf("start", { nodes: [{ id: "slow", brief: `STUB_CALLS:${JSON.stringify([["bash", { command: `sleep 6.${TAG}` }]])}`, writes: ["scratch/**"] }] })) });
       const all = (st: any) => (st.items ?? []).filter((x: any) => x.type === "subagent-report").map((r: any) => String(r.text ?? ""));
-      let st: any;
-      for (const end = Date.now() + 30_000; ; ) {
-        st = await st3(parent);
-        if (all(st).some((t: string) => t.startsWith("[workflow wf1: node slow stalled"))) break;
-        if (Date.now() > end) throw new Error(JSON.stringify(all(st)));
-        await Bun.sleep(100);
-      }
+      const st = await pollState(c3, parent, (s) => all(s).some((t: string) => t.startsWith("[workflow wf1: node slow stalled")) && s, { ms: 30_000, every: 100, what: "the stall report" });
       expect(all(st).find((t: string) => t.startsWith("[workflow wf1: node slow stalled"))).toMatch(/^\[workflow wf1: node slow stalled: no progress for \d+ s, waiting on .+ since \d\d:\d\d UTC\. Nothing was stopped and the run's report still comes by itself: wait, send the node more \(op send\), or cancel it\]/);
       expect(all(st).some((t: string) => t.startsWith("[subagent wf1-slow"))).toBe(false);
       await c3.post(`/api/sessions/${parent}/workflows/wf1/cancel`, {});
@@ -423,7 +397,7 @@ describe("Stage 5.2i: a stalled node is told once per run", () => {
 describe("Stage 5.2j: the guide on demand", () => {
   test("op guide returns the guide; a start before it is refused once (guide_first); a node cannot start a workflow", async () => {
     const { WORKFLOW_GUIDE } = await import("../src/workflow-guide.ts");
-    const parent = await newSession();
+    const parent = await newSession(c);
     const def = { nodes: [{ id: "n", brief: `STUB_TOOL:subagent ${JSON.stringify(wf("guide"))}`, toolset: "read-only" }] };
     let t = await raw(parent, wf("start", def));
     expect(t.output).toBe("guide_first: read the workflow guide first (op guide), then send this again.");
@@ -437,7 +411,7 @@ describe("Stage 5.2j: the guide on demand", () => {
     expect(wfReports(st)[0]).toContain("- n: tool finished: <harness> [error] Tool subagent is not available");
     expect((await raw(parent, wf("status"))).output.split("\n")).toEqual(['wf1: completed, wave 1/1, 1/1 completed', "Operations: send, retry, cancel, amend (op guide has their form)."]);
     // a session refused once is not refused again (its first try cost one round trip)
-    const other = await newSession();
+    const other = await newSession(c);
     expect((await raw(other, wf("start", def))).output).toStartWith("guide_first");
     expect((await raw(other, wf("start", def))).output).toStartWith("Started workflow wf1");
   }, 60_000);
@@ -445,7 +419,7 @@ describe("Stage 5.2j: the guide on demand", () => {
 
 describe("Stage 5.2l: Running now, the board, Priority", () => {
   test("Running now has the run's line, the board its nodes' run; a failed node needs someone only once its run is over", async () => {
-    const parent = await newSession();
+    const parent = await newSession(c);
     const work = gate(folder(), "board-slow");
     await call(parent, wf("start", { name: "board run", nodes: [
       { id: "slow", brief: `STUB_BASH:${work.cmd}`, writes: ["scratch/**"] },
@@ -456,13 +430,7 @@ describe("Stage 5.2l: Running now, the board, Priority", () => {
     await until(parent, (s) => s.workflows?.[0]?.nodes.find((n: any) => n.id === "bad")?.state === "failed");
     // under way (slow is held by its gate): Running now's line, the board's node, and no need yet for the failed node
     // (the parent's own run may be over by now: it is on both once its children's work is seen, so wait for that)
-    const listedIn = async (path: string) => {
-      for (const end = Date.now() + 10_000; ; await Bun.sleep(25)) {
-        const got = (await c.get(path)).j.sessions.find((x: any) => x.id === parent);
-        if (got) return got;
-        if (Date.now() > end) throw new Error(`${parent} not in ${path}`);
-      }
-    };
+    const listedIn = (path: string) => poll(`${parent} in ${path}`, async () => (await c.get(path)).j.sessions.find((x: any) => x.id === parent));
     const rn = await listedIn("/api/running");
     expect(rn.workflows).toEqual([{ run: "wf1", name: "board run", wave: 1, waves: 1, done: 0, total: 2, running: 1, failed: 1, status: "running" }]);
     const board = await listedIn("/api/subagents/board");
@@ -472,12 +440,13 @@ describe("Stage 5.2l: Running now, the board, Priority", () => {
     work.open();
     // over: the failed node needs someone; a retry takes that back
     await until(parent, (s) => !s.busy && wfReports(s).length === 1, 30_000);
-    for (const end = Date.now() + 10_000; !((await row()).failedAgents ?? []).includes("wf1-bad"); ) { if (Date.now() > end) throw new Error(JSON.stringify(await row())); await Bun.sleep(50); }
+    let listed: any;
+    await poll("wf1-bad needs someone", async () => ((listed = await row()).failedAgents ?? []).includes("wf1-bad"), { every: 50, last: () => listed });
     expect((await c.get("/api/running")).j.sessions.find((x: any) => x.id === parent)?.workflows).toBeUndefined();
     // amended so it works: it runs again, and once it completed it needs nobody
     await call(parent, wf("amend", { run: "wf1", nodes: [{ id: "slow", brief: `STUB_BASH:${work.cmd}`, writes: ["scratch/**"] }, { id: "bad", brief: "fine now", toolset: "read-only" }] }));
     await until(parent, (s) => !s.busy && wfReports(s).length === 2, 30_000);
-    for (const end = Date.now() + 10_000; ((await row()).failedAgents ?? []).includes("wf1-bad"); ) { if (Date.now() > end) throw new Error("still needed"); await Bun.sleep(50); }
+    await poll("wf1-bad needs nobody", async () => !((await row()).failedAgents ?? []).includes("wf1-bad"), { every: 50 });
   }, 60_000);
 });
 
@@ -489,29 +458,20 @@ describe("a restart while a node works", () => {
     let s2 = await startServer({ home: h2, seedProject: true, env: ENV });
     try {
       const c2 = client(s2.base);
-      const st2 = async (id: string) => (await c2.get(`/api/sessions/${id}/state`)).j;
-      const r = await c2.post("/api/sessions", { projectId: TEST_PROJECT });
-      const parent = String(r.j.id);
+      const parent = await newSession(c2);
       await c2.post(`/api/sessions/${parent}/messages`, { text: toolMsg(wf("guide")) });
-      for (const end = Date.now() + 20_000; ; ) { const g = (await c2.get(`/api/sessions/${parent}/state`)).j; if (!g.busy && g.items.some((x: any) => x.type === "tool" && x.status === "done")) break; if (Date.now() > end) throw new Error("no guide"); await Bun.sleep(25); }
+      await pollState(c2, parent, (g) => !g.busy && g.items.some((x: any) => x.type === "tool" && x.status === "done"), { ms: 20_000, what: "the guide" });
       await c2.post(`/api/sessions/${parent}/messages`, { text: toolMsg(wf("start", { nodes: [{ id: "slow", brief: `STUB_BASH:${work.cmd}`, writes: ["scratch/**"] }, { id: "next", brief: "after", dependsOn: ["slow"], toolset: "read-only" }] })) });
-      let slow: string | undefined;
-      for (const end = Date.now() + 20_000; !(slow = kid(await st2(parent), "wf1-slow")?.id); ) { if (Date.now() > end) throw new Error("no node"); await Bun.sleep(25); }
+      const slow = await pollState(c2, parent, (s) => kid(s, "wf1-slow")?.id, { ms: 20_000, what: "the node" });
       // its command runs when the server stops
-      for (const end = Date.now() + 20_000; !(await st2(slow!)).items?.some((x: any) => x.type === "tool" && x.status === "running"); ) { if (Date.now() > end) throw new Error("not at work"); await Bun.sleep(25); }
+      await pollState(c2, slow, (s) => s.items?.some((x: any) => x.type === "tool" && x.status === "running"), { ms: 20_000, what: "the node at work" });
       await s2.stop();
       s2 = await startServer({ home: h2, env: ENV });
       work.open();
       const c3 = client(s2.base);
-      let st: any;
-      for (const end = Date.now() + 30_000; ; ) {
-        st = (await c3.get(`/api/sessions/${parent}/state`)).j;
-        if (!st.busy && wfReports(st).length >= 1) break;
-        if (Date.now() > end) throw new Error(JSON.stringify(st).slice(-1500));
-        await Bun.sleep(50);
-      }
+      await pollState(c3, parent, (s) => !s.busy && wfReports(s).length >= 1, { ms: 30_000, every: 50 });
       await Bun.sleep(400);
-      st = (await c3.get(`/api/sessions/${parent}/state`)).j;
+      const st = await stateOf(c3, parent);
       expect(wfReports(st).length).toBe(1);
       expect(wfReports(st)[0]).toStartWith("[workflow wf1 completed: 2/2 nodes");
       expect(st.subagents.map((s: any) => s.name).sort()).toEqual(["wf1-next", "wf1-slow"]);

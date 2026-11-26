@@ -14,6 +14,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { poll } from "./helpers/poll.ts";
 import { appSource, fnBody, hookFns, loadLib, overlayRegs, sseRegs } from "./helpers/source.ts";
 
 const L = loadLib();
@@ -175,7 +176,7 @@ function runFragment(idb: any, lib: object = {}, storage: any = fakeStorage()) {
 const tick = (ms = 20) => Bun.sleep(ms);
 /** (Stage 4.8c) Polls `ok` until it holds (a fixed tick was too short under load: the stand-in device's answer and the
  * reopen's setTimeout came after 20 ms once in a full run); then the step's own expects say what is wrong. */
-const until = async (ok: () => boolean, ms = 3000) => { const end = Date.now() + ms; while (!ok() && Date.now() < end) await Bun.sleep(5); };
+const until = (ok: () => boolean, ms = 3000) => poll("the condition", ok, { ms, every: 5 });
 
 describe("app.d/device-cache.js (a stand-in IndexedDB)", () => {
   test("a state is kept in memory and on the device for its owner and build, shown into an empty log at the next open", async () => {

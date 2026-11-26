@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { HEAD_FRESH_MS, HeadCache } from "../src/branch.ts";
 import { elsewhereOf } from "../src/branches.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
-import { client, type Client } from "./helpers/http.ts";
+import { client, pollState, stateOf, type Client } from "./helpers/http.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
@@ -79,11 +79,8 @@ describe.skipIf(!hasGit)("GET / POST /api/sessions/:id/branches", () => {
 
   const branches = (id: string) => c.get(`/api/sessions/${id}/branches`);
   const sw = (id: string, body: unknown) => c.post(`/api/sessions/${id}/branches`, body);
-  const state = async (id: string) => (await c.get(`/api/sessions/${id}/state`)).j;
-  const idle = async (id: string) => {
-    for (let i = 0; i < 500; i++) { const st = await state(id); if (!st.busy && !(st.items ?? []).some((x: any) => x.queued)) return st; await Bun.sleep(20); }
-    throw new Error("session did not settle");
-  };
+  const state = (id: string) => stateOf(c, id);
+  const idle = (id: string) => pollState(c, id, (st) => !st.busy && !(st.items ?? []).some((x: any) => x.queued) && st, { what: `session ${id} settled` });
   const notes = async (id: string) => (await state(id)).items.filter((i: any) => i.type === "note" && String(i.code).startsWith("branch_")).map((i: any) => [i.code, i.params]);
   const stubNotes = async (id: string) => {
     expect((await c.post(`/api/sessions/${id}/messages`, { text: "STUB_NOTES" })).status).toBe(202);

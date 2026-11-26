@@ -8,6 +8,7 @@ import type { LaunchSpec } from "../../src/mcp/types.ts";
 import { type FakeOptions, type FakeTool, fakeMcpServer } from "../fixtures/fake-mcp.ts";
 import { ROOT } from "./env.ts";
 import { client } from "./http.ts";
+import { poll } from "./poll.ts";
 
 export type { FakeTool } from "../fixtures/fake-mcp.ts";
 
@@ -23,16 +24,8 @@ export const fakeMcpArgv = (flags: string[] = []): string[] => [MCP_TEST_BUN, FA
 /** The same as a command-kind launch (an absolute command, the fixture and flags as args). */
 export const fakeMcpLaunch = (flags: string[] = []): LaunchSpec => ({ kind: "command", command: MCP_TEST_BUN, args: [FAKE_MCP, ...flags] });
 
-/** Polls `pred` every 15 ms until it answers a truthy value (returned), or throws after `ms`. */
-export async function waitFor<T>(pred: () => T | Promise<T>, ms = 10_000, what = "condition"): Promise<T> {
-  const until = Date.now() + ms;
-  for (;;) {
-    const v = await pred();
-    if (v) return v;
-    if (Date.now() > until) throw new Error(`waitFor: ${what} not met in ${ms} ms`);
-    await Bun.sleep(15);
-  }
-}
+/** Polls `pred` every 15 ms until it answers a truthy value (returned), or throws after `ms` (tests/helpers/poll.ts poll). */
+export const waitFor = <T>(pred: () => T | Promise<T>, ms = 10_000, what = "condition"): Promise<NonNullable<T>> => poll(`waitFor: ${what}`, pred, { ms, every: 15 });
 
 export type FakeHttpOptions = {
   /** How a request is answered: application/json (default) or a text/event-stream with one message event. */

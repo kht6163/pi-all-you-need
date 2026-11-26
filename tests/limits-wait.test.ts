@@ -12,7 +12,8 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
-import { client, waitReply, type Client } from "./helpers/http.ts";
+import { poll } from "./helpers/poll.ts";
+import { client, newSession, pollState, stateOf, waitReply, type Client } from "./helpers/http.ts";
 import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
@@ -22,39 +23,21 @@ const home = join(tmp, "home");
 const ENV = { PIAYN_LIMIT_TUNING: JSON.stringify({ resetJitterMs: [0, 0], minWaitMs: 200, sliceMs: 300, followMs: [50, 100], refuseMs: 300 }), PIAYN_STUB_TPS: "150" };
 let s: Srv, c: Client;
 
-async function session(): Promise<string> {
-  const r = await c.post("/api/sessions", { projectId: TEST_PROJECT });
-  expect(r.status).toBe(201);
-  return String(r.j.id);
-}
 const limitMsg = (o: Record<string, unknown>) => `STUB_LIMIT:${JSON.stringify(o)}`;
-async function until<T>(f: () => Promise<T | undefined | false>, ms = 10_000): Promise<T> {
-  const end = Date.now() + ms;
-  for (;;) {
-    const v = await f();
-    if (v) return v;
-    if (Date.now() > end) throw new Error("timed out");
-    await Bun.sleep(20);
-  }
-}
-const stateOf = async (id: string) => (await c.get(`/api/sessions/${id}/state`)).j;
 /**
  * Watch a session until its run ends: whether a part of the answer `want` showed live (a partial, the run still busy)
  * before it ended, and whether a generation retry (an error handed to pi-durable's own retry) ever showed.
  */
 async function watchAnswer(id: string, want: string, ms = 20_000): Promise<{ partial: string | undefined; retried: boolean; state: any }> {
   let partial: string | undefined, retried = false;
-  const end = Date.now() + ms;
-  for (;;) {
-    const st = await stateOf(id);
+  const state = await pollState(c, id, (st) => {
     if (st.live?.retry) retried = true;
     const live = (st.items ?? []).find((x: any) => x.type === "assistant" && x.live && String(x.text).startsWith("stub reply: limit cleared"));
     if (st.busy && live && partial === undefined && String(live.text).length < want.length) partial = String(live.text);
     const last = [...(st.items ?? [])].reverse().find((x: any) => x.type === "assistant" || x.type === "note");
-    if (!st.busy && last?.text === want) return { partial, retried, state: st };
-    if (Date.now() > end) throw new Error(`no answer: ${JSON.stringify(st).slice(-400)}`);
-    await Bun.sleep(15);
-  }
+    return !st.busy && last?.text === want && st;
+  }, { ms, every: 15, what: "the answer" });
+  return { partial, retried, state };
 }
 const words = (n: number) => `stub reply: limit cleared${Array.from({ length: n }, (_, i) => ` w${i + 1}`).join("")}`;
 
@@ -66,10 +49,10 @@ afterAll(async () => { await s?.stop(); });
 
 describe("waiting out a limit", () => {
   test("a 429 with retry-after waits (shown in /state and the list), then continues by itself", async () => {
-    const id = await session();
+    const id = await newSession(c);
     const r = await c.post(`/api/sessions/${id}/messages`, { text: limitMsg({ until: Date.now() + 1200 }) });
     expect(r.status).toBe(202);
-    const st = await until(async () => { const x = await stateOf(id); return x.limit ? x : undefined; });
+    const st = await poll("the condition", async () => { const x = await stateOf(c, id); return x.limit ? x : undefined; });
     expect(st.busy).toBe(true);
     expect(st.limit).toMatchObject({ provider: "piayn-stub", name: "piayn-stub", what: "rate", kind: "reset", scope: "model", modelId: "stub" });
     expect(st.limit.until).toBeGreaterThan(st.limit.since);
@@ -84,7 +67,7 @@ describe("waiting out a limit", () => {
   }, 30_000);
 
   test("a simulated limit (Stage 3.9u2): the session's next request is not sent, waits until the simulated reset, then answers; the observation is listed", async () => {
-    const id = await session();
+    const id = await newSession(c);
     expect((await c.post("/api/limits/simulate", { kind: "nope" })).j.code).toBe("bad_limit_simulate");
     expect((await c.post("/api/limits/simulate", { kind: "rate", session: "987654" })).status).toBe(400);
     expect((await c.get("/api/limits/simulate")).status).toBe(405);
@@ -94,7 +77,7 @@ describe("waiting out a limit", () => {
     const sent = Date.now();
     expect((await c.post(`/api/sessions/${id}/messages`, { text: "after a simulated limit" })).status).toBe(202);
     // the stub answers this text at once: a wait means the first request never reached it
-    const st = await until(async () => { const x = await stateOf(id); return x.limit ? x : undefined; });
+    const st = await poll("the condition", async () => { const x = await stateOf(c, id); return x.limit ? x : undefined; });
     expect(st.limit).toMatchObject({ provider: "piayn-stub", what: "rate", kind: "reset", scope: "model", modelId: "stub" });
     expect(st.limit.resetAt).toBeGreaterThanOrEqual(sent + 900);
     const done = await waitReply(c, id, "stub reply: after a simulated limit", 15_000);
@@ -117,9 +100,9 @@ describe("waiting out a limit", () => {
   }, 30_000);
 
   test("the answer after the wait streams (partial text live before the run ends), with no note", async () => {
-    const id = await session();
+    const id = await newSession(c);
     await c.post(`/api/sessions/${id}/messages`, { text: limitMsg({ until: Date.now() + 600, words: 120 }) });
-    await until(async () => (await stateOf(id)).limit);
+    await poll("the condition", async () => (await stateOf(c, id)).limit);
     const got = await watchAnswer(id, words(120));
     expect(got.partial).toBeDefined(); // seen while it streamed
     expect(got.partial!.length).toBeGreaterThan("stub reply: limit cleared".length - 10);
@@ -129,10 +112,10 @@ describe("waiting out a limit", () => {
   }, 30_000);
 
   test("Retry now: the waiting run sends within a slice (not at the gate's time)", async () => {
-    const id = await session();
+    const id = await newSession(c);
     // the provider says 20 minutes, but it clears after 300 ms: only Retry now finds out early
     await c.post(`/api/sessions/${id}/messages`, { text: limitMsg({ until: Date.now() + 300, headers: { "retry-after": "1200" } }) });
-    await until(async () => (await stateOf(id)).limit);
+    await poll("the condition", async () => (await stateOf(c, id)).limit);
     await Bun.sleep(350);
     const at = Date.now();
     expect((await c.post(`/api/sessions/${id}/limit`, {})).status).toBe(200);
@@ -142,10 +125,10 @@ describe("waiting out a limit", () => {
   }, 20_000);
 
   test("a weekly window fails at once, with its reset time; nothing waits", async () => {
-    const id = await session();
+    const id = await newSession(c);
     const reset = Math.floor(Date.now() / 1000) + 3 * 86400;
     await c.post(`/api/sessions/${id}/messages`, { text: limitMsg({ until: Date.now() + 3 * 86_400_000, headers: { "anthropic-ratelimit-unified-7d-status": "rejected", "anthropic-ratelimit-unified-7d-reset": String(reset) } }) });
-    const st = await until(async () => { const x = await stateOf(id); return !x.busy && x.items.some((i: any) => i.type === "note") ? x : undefined; });
+    const st = await poll("the condition", async () => { const x = await stateOf(c, id); return !x.busy && x.items.some((i: any) => i.type === "note") ? x : undefined; });
     const note = st.items.find((i: any) => i.type === "note");
     expect(note.text).toContain("Not waiting: it resets in");
     expect(note.text).toContain("a limit of days");
@@ -161,9 +144,9 @@ describe("waiting out a limit", () => {
   });
 
   test("a restart during a wait keeps it; once the harness clock passes the reset the run continues, streamed, with no note and no retry", async () => {
-    const id = await session();
+    const id = await newSession(c);
     await c.post(`/api/sessions/${id}/messages`, { text: limitMsg({ until: Date.now() + 60_000, words: 120 }) });
-    await until(async () => (await stateOf(id)).limit);
+    await poll("the condition", async () => (await stateOf(c, id)).limit);
     await s.stop();
     expect(existsSync(join(home, "data", "limits.json"))).toBe(true);
     s = await startServer({ home, env: { ...ENV, PIAYN_CLOCK_OFFSET_MS: "75000" } });
@@ -174,10 +157,10 @@ describe("waiting out a limit", () => {
     expect(got.retried).toBe(false); // the request was rebuilt from the conversation, not handed to pi-durable's retry
     expect(got.state.items.filter((x: any) => x.type === "note")).toEqual([]);
     expect(got.state.items.filter((x: any) => x.type === "assistant").length).toBe(1);
-    expect((await stateOf(id)).limit).toBeUndefined();
+    expect((await stateOf(c, id)).limit).toBeUndefined();
   }, 60_000);
   test("Retry now sends at once (once per 30 s), a long wait is told once, Stop ends the wait", async () => {
-    const id = await session();
+    const id = await newSession(c);
     const ac = new AbortController();
     let events = "";
     const reading = (async () => {
@@ -188,12 +171,12 @@ describe("waiting out a limit", () => {
         for (;;) { const { value, done } = await reader.read(); if (done) break; events += dec.decode(value); }
       } catch { /* aborted */ }
     })();
-    await until(async () => events.includes("event:"));
+    await poll("the condition", async () => events.includes("event:"));
     expect((await c.post(`/api/sessions/${id}/limit`, {})).status).toBe(409);
     await c.post(`/api/sessions/${id}/messages`, { text: limitMsg({ until: Date.now() + 20 * 60_000 }) });
-    const first = (await until(async () => { const x = await stateOf(id); return x.limit ? x : undefined; })).limit;
+    const first = (await poll("the condition", async () => { const x = await stateOf(c, id); return x.limit ? x : undefined; })).limit;
     expect(first.until - Date.now()).toBeGreaterThan(15 * 60_000);
-    await until(async () => events.includes("event: limit"));
+    await poll("the condition", async () => events.includes("event: limit"));
     const told = events.split("event: limit\ndata: ")[1]!.split("\n")[0]!;
     expect(JSON.parse(told)).toMatchObject({ id, provider: "piayn-stub", what: "rate" });
     const retry = await c.post(`/api/sessions/${id}/limit`, {});
@@ -203,11 +186,11 @@ describe("waiting out a limit", () => {
     expect(soon.status).toBe(429);
     expect(soon.j.code).toBe("limit_soon");
     // the try went out (within a slice), met the limit again: the wait goes on, the manual try counted toward no cap
-    const after = await until(async () => { const x = (await stateOf(id)).limit; return x && x.until - Date.now() > 15 * 60_000 && x.since === first.since ? x : undefined; });
+    const after = await poll("the condition", async () => { const x = (await stateOf(c, id)).limit; return x && x.until - Date.now() > 15 * 60_000 && x.since === first.since ? x : undefined; });
     expect(after.tries).toBe(first.tries);
     expect(events.split("event: limit\n").length).toBe(2); // told once
     expect((await c.post(`/api/sessions/${id}/abort`, {})).status).toBeLessThan(300);
-    const stopped = await until(async () => { const x = await stateOf(id); return !x.busy ? x : undefined; });
+    const stopped = await poll("the condition", async () => { const x = await stateOf(c, id); return !x.busy ? x : undefined; });
     expect(stopped.limit).toBeUndefined();
     ac.abort();
     await reading;

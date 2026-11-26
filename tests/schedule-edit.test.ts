@@ -14,6 +14,7 @@ import { checkMoment, checkRepeat, MAX_AHEAD_MS, WhenError } from "../src/when.t
 import { ScheduleDoc, scheduleEdit, ScheduleRefused, scheduleRequest } from "../src/schedules.ts";
 import { pausedNote } from "../src/pip.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { poll } from "./helpers/poll.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
 import { taskGraphOnce, viewState } from "../src/durable-views.ts";
 
@@ -71,21 +72,12 @@ describe("edit, pause and cancel in the agent (harness clock moved ahead)", () =
   const close = async (agent: Opened) => { await agent.harness.close(ctx).catch(() => {}); await agent.codemode.close().catch(() => {}); };
   async function state(c: any) { const v = await viewState(c, ctx); const s = A.summarize(v.value); v.dispose?.(); return s; }
   const sent = async (c: any) => (await state(c)).items.filter((i: any) => i.type === "user" && i.scheduled).map((i: any) => i.text);
-  async function until<T>(f: () => Promise<T | undefined | false>, ms = 10000): Promise<T> {
-    const end = Date.now() + ms;
-    for (;;) {
-      const v = await f();
-      if (v) return v as T;
-      if (Date.now() > end) throw new Error("timed out waiting");
-      await Bun.sleep(20);
-    }
-  }
   const req = (when: string) => scheduleRequest({ when, zone: "UTC" }, Date.now() + offset);
   const item = async (agent: Opened, c: any, id = "1") => ((await agent.harness.snapshot(ScheduleDoc, c.id, ctx)) as any)?.items?.[id];
   const view = async (agent: Opened, c: any, id = "1") => (await A.sessionSchedules(agent, c)).schedules?.find((x) => x.id === id) as any;
-  const terminal = (agent: Opened, taskId: number) => until(async () => (await agent.harness.getTask(taskId as any, ctx) as any)?.state?.status === "terminal");
+  const terminal = (agent: Opened, taskId: number) => poll("the condition", async () => (await agent.harness.getTask(taskId as any, ctx) as any)?.state?.status === "terminal");
   /** Done once the session is idle with `n` scheduled messages in and answered. */
-  const settled = (c: any, n: number) => until(async () => { const x = await state(c); return !x.busy && x.items.filter((i: any) => i.type === "user" && i.scheduled && !i.queued).length === n && x.items.filter((i: any) => i.type === "assistant").length >= n; });
+  const settled = (c: any, n: number) => poll("the condition", async () => { const x = await state(c); return !x.busy && x.items.filter((i: any) => i.type === "user" && i.scheduled && !i.queued).length === n && x.items.filter((i: any) => i.type === "assistant").length >= n; });
   async function withAgent(name: string, fn: (agent: Opened, c: any, dir: string) => Promise<void>) {
     const dir = join(tmp, name);
     mkdirSync(dir, { recursive: true });
@@ -107,7 +99,7 @@ describe("edit, pause and cancel in the agent (harness clock moved ahead)", () =
     await withAgent("text", async (agent, c) => {
       await A.addSchedule(agent, c, scheduleRequest({ when: "every 10m ping", zone: "Asia/Seoul" }, Date.now()));
       offset = 11 * MIN;
-      await until(async () => (await view(agent, c))?.runs === 1);
+      await poll("the condition", async () => (await view(agent, c))?.runs === 1);
       await settled(c, 1);
       const before = await item(agent, c);
       const v = await A.updateSchedule(agent, c, "1", { text: "pong" });
@@ -118,7 +110,7 @@ describe("edit, pause and cancel in the agent (harness clock moved ahead)", () =
       await terminal(agent, before.taskId);
       expect((await item(agent, c))?.taskId).toBe(after.taskId);
       offset = 22 * MIN;
-      await until(async () => (await view(agent, c))?.runs === 2);
+      await poll("the condition", async () => (await view(agent, c))?.runs === 2);
       await settled(c, 2);
       expect(await sent(c)).toEqual(["ping", "pong"]);
       // a one-time one: its time and repeat change, the zone with them
@@ -209,7 +201,7 @@ describe("edit, pause and cancel in the agent (harness clock moved ahead)", () =
       expect((await A.pauseSchedule(agent, c, "1", true)).schedule.runs).toBe(2);
       // the sent one-time message's own task: its time comes, its request is in, it ends (no second message)
       offset = 21 * MIN;
-      await until(async () => (await view(agent, c, "2")) === undefined);
+      await poll("the condition", async () => (await view(agent, c, "2")) === undefined);
       await Bun.sleep(200);
       expect(await sent(c)).toEqual(["ping", "once", "pong"]);
     });
@@ -257,13 +249,13 @@ describe("edit, pause and cancel in the agent (harness clock moved ahead)", () =
   test("a hand-off keeps the skip: a repeat whose last message waits still skips after an edit", async () => {
     await withAgent("skip", async (agent, c) => {
       await A.sendMessage(c, "STUB_BASH:sleep 30", undefined, undefined, "steer", undefined, undefined, agent.chooseNext);
-      await until(async () => (await state(c)).busy);
+      await poll("the condition", async () => (await state(c)).busy);
       await A.addSchedule(agent, c, req("every 10m ping"));
       offset = 11 * MIN;
-      await until(async () => (await view(agent, c))?.runs === 1);
+      await poll("the condition", async () => (await view(agent, c))?.runs === 1);
       await A.updateSchedule(agent, c, "1", { text: "pong" });
       offset = 22 * MIN;
-      const s = await until(async () => { const x = await view(agent, c); return x?.skipped === 1 ? x : undefined; });
+      const s = await poll("the condition", async () => { const x = await view(agent, c); return x?.skipped === 1 ? x : undefined; });
       expect([s.runs, s.text, s.revision]).toEqual([1, "pong", 1]);
       await A.stopSession(c);
     });
@@ -291,7 +283,7 @@ describe("edit, pause and cancel in the agent (harness clock moved ahead)", () =
       }
       // every schedule task of the session ends (the cancelled ones and the replaced ones)
       await A.cancelSchedule(agent, c, "1");
-      await until(async () => !Object.values((await taskGraphOnce(agent.harness, ctx))?.tasks ?? {}).some((n: any) => n?.kind === "piayn.schedule" && String(n.conversationId) === String(c.id)));
+      await poll("the condition", async () => !Object.values((await taskGraphOnce(agent.harness, ctx))?.tasks ?? {}).some((n: any) => n?.kind === "piayn.schedule" && String(n.conversationId) === String(c.id)));
       offset = 31 * MIN;
       await Bun.sleep(300);
       expect(await sent(c)).toEqual([]);

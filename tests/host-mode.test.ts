@@ -10,7 +10,8 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
-import { client, runTools } from "./helpers/http.ts";
+import { client, pollState, runTools } from "./helpers/http.ts";
+import { poll } from "./helpers/poll.ts";
 import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
 import { createHostModes, HOST_PATH, hostToolEnv } from "../src/host-mode.ts";
 import { git, gitSafeEnv, ProjectSandboxes } from "../src/project-sandbox.ts";
@@ -19,10 +20,7 @@ import { buildFsHelper, createConfinedEnv, hostPidDir, hostShellScript, reapProc
 
 cleanEnv();
 const OUR_PIDNS = readlinkSync("/proc/self/ns/pid");
-const until = async (f: () => boolean, ms: number, what: string) => {
-  const end = Date.now() + ms;
-  while (!f()) { if (Date.now() > end) throw new Error(`timed out waiting for ${what}`); await Bun.sleep(15); }
-};
+const until = (f: () => boolean, ms: number, what: string) => poll(what, f, { ms, every: 15 });
 const alive = (pid: number) => existsSync(`/proc/${pid}`) && !/^\S+ \S+ Z/.test((() => { try { return readFileSync(`/proc/${pid}/stat`, "utf8").replace(/\(.*\)/, "x"); } catch { return "1 x Z"; } })());
 
 describe("the decision and the environment", () => {
@@ -387,14 +385,8 @@ describe("over HTTP", () => {
     expect(await bash("hostname")).toContain("piayn-sandbox");
   });
 
-  async function lastText(): Promise<string> {
-    const end = Date.now() + 10_000;
-    for (;;) {
-      const st = (await c.get(`/api/sessions/${sid}/state`)).j;
-      const last = [...(st.items ?? [])].reverse().find((x: any) => x.type === "assistant");
-      if (!st.busy && last && String(last.text).startsWith("preamble=")) return String(last.text);
-      if (Date.now() > end) throw new Error("no preamble answer");
-      await Bun.sleep(20);
-    }
-  }
+  const lastText = () => pollState(c, sid, (st) => {
+    const last = [...(st.items ?? [])].reverse().find((x: any) => x.type === "assistant");
+    return !st.busy && last && String(last.text).startsWith("preamble=") && String(last.text);
+  }, { what: "the preamble answer" });
 });

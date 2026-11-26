@@ -10,7 +10,8 @@ import { join } from "node:path";
 import { SessionActivity } from "../src/activity.ts";
 import { FAILURE_TEXT, lastRunFailure, linkedAtWork, linkParent } from "../src/features/priority.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
-import { client, waitReply } from "./helpers/http.ts";
+import { client, newSession, waitReply } from "./helpers/http.ts";
+import { poll } from "./helpers/poll.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
 import { appSource, hooks, loadLib, publicSource } from "./helpers/source.ts";
 
@@ -112,12 +113,8 @@ describe("pure parts", () => {
 
 describe("over HTTP", () => {
   let s: Srv, c: ReturnType<typeof client>, pid = "";
-  const newSession = async () => String((await c.post("/api/sessions", { projectId: pid })).j.id);
   const row = async (id: string) => (await c.get("/api/sessions")).j.sessions.find((r: any) => r.id === id);
-  const until = async (f: () => Promise<boolean>, what: string, ms = 10_000) => {
-    const end = Date.now() + ms;
-    while (!(await f())) { if (Date.now() > end) throw new Error(what); await Bun.sleep(20); }
-  };
+  const until = (f: () => Promise<boolean>, what: string, ms = 10_000) => poll(what, f, { ms });
   beforeAll(async () => {
     s = await startServer({ home: join(tmp, "home"), seedProject: true });
     c = client(s.base);
@@ -126,7 +123,7 @@ describe("over HTTP", () => {
   afterAll(() => s?.stop());
 
   test("a failed run is in its list row and the sessions event until the next run; GET /ask lists an asking session's cards", async () => {
-    const id = await newSession();
+    const id = await newSession(c, { projectId: pid });
     const fail = `STUB_LIMIT:${JSON.stringify({ until: Date.now() + 3_600_000, status: 400, text: "400 invalid_request_error: the stub refuses" })}`;
     expect((await c.post(`/api/sessions/${id}/messages`, { text: fail })).status).toBe(202);
     await until(async () => typeof (await row(id))?.failed === "string", "the row is failed", 15_000);
@@ -146,7 +143,7 @@ describe("over HTTP", () => {
   }, 60_000);
 
   test("(4.3b) a session whose subagent works is at work: linkedBusy in its row until the subagent stops", async () => {
-    const parent = await newSession();
+    const parent = await newSession(c, { projectId: pid });
     const spawn = { action: "spawn", name: "worker", message: `STUB_BASH:sleep 30.${TAG}` };
     expect((await c.post(`/api/sessions/${parent}/messages`, { text: `STUB_TOOL:subagent ${JSON.stringify(spawn)}` })).status).toBe(202);
     let child = "";

@@ -14,7 +14,8 @@ import { BG_PUSH_MS, BG_QUIET_MS, BgOutput, BgRefused, BgTextPipe, bgCommand, bg
 import { maskAll, registerSecret } from "../src/mask.ts";
 import { bwrapAvailable } from "../src/sandbox.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
-import { client, type Client } from "./helpers/http.ts";
+import { client, newSession, stateOf, type Client } from "./helpers/http.ts";
+import { poll } from "./helpers/poll.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
@@ -194,23 +195,14 @@ describe.skipIf(!bwrapAvailable())("background tasks over HTTP (the project's sa
     c = client(s.base);
     const p = await c.post("/api/projects", { path: P });
     pid = p.j.project?.id ?? p.j.id;
-    sid = await newSession();
+    sid = await newSession(c, { projectId: pid });
     expect((await c.get("/api/background")).j.quietMinutes).toBe(60); // (the default)
     expect((await c.post("/api/background", { quietMinutes: 0 })).j).toEqual({ ok: true, limit: 10, quietMinutes: 0 });
   }, 40000);
   afterAll(async () => { await s?.stop(); });
-  const newSession = async () => String((await c.post("/api/sessions", { projectId: pid })).j.id);
 
-  async function until<T>(what: string, probe: () => T | Promise<T>, ok: (v: T) => unknown, ms = 20000): Promise<T> {
-    const end = Date.now() + ms;
-    for (;;) {
-      const v = await probe();
-      if (ok(v)) return v;
-      if (Date.now() > end) throw new Error(`timed out waiting for ${what}: ${JSON.stringify(v).slice(-600)}`);
-      await Bun.sleep(20);
-    }
-  }
-  const state = async (id = sid) => (await c.get(`/api/sessions/${id}/state`)).j;
+  const until = <T>(what: string, probe: () => T | Promise<T>, ok: (v: T) => unknown, ms = 20000) => poll(what, probe, { ok, ms });
+  const state = (id = sid) => stateOf(c, id);
   const idle = (id = sid) => until("the session idle", () => state(id), (st: any) => !st.busy);
   /** One background tool call through the stub model: the tool's result text. */
   async function call(args: Record<string, unknown>, id = sid): Promise<string> {
@@ -244,7 +236,7 @@ describe.skipIf(!bwrapAvailable())("background tasks over HTTP (the project's sa
   }, 40000);
 
   test("a running task: live output on the session's stream, read while it prints, the counts, stop (no message)", async () => {
-    const id = await newSession();
+    const id = await newSession(c, { projectId: pid });
     const events: { ev: string; data: any }[] = [];
     const ac = new AbortController();
     void (async () => {
@@ -300,7 +292,7 @@ describe.skipIf(!bwrapAvailable())("background tasks over HTTP (the project's sa
   }, 40000);
 
   test("tasks that end together: one message, a card each in one group, one turn (an idle session waits for the second); a stopped one is not told", async () => {
-    const id = await newSession();
+    const id = await newSession(c, { projectId: pid });
     const wait = (f: string) => `until [ -e ${f} ]; do sleep 0.05; done`;
     const a = idOf(await call({ action: "start", command: `${wait("go-batch")}; echo one` }, id));
     const b = idOf(await call({ action: "start", command: `${wait("go-batch")}; sleep 0.3; echo two; exit 2` }, id));
@@ -324,7 +316,7 @@ describe.skipIf(!bwrapAvailable())("background tasks over HTTP (the project's sa
   }, 40000);
 
   test("a busy session takes the message as a steer: inside the running answer, right after its tool call", async () => {
-    const id = await newSession();
+    const id = await newSession(c, { projectId: pid });
     const tid = idOf(await call({ action: "start", command: `until [ -e go-steer ]; do sleep 0.05; done; echo steered` }, id));
     await idle(id);
     try {
@@ -341,7 +333,7 @@ describe.skipIf(!bwrapAvailable())("background tasks over HTTP (the project's sa
   }, 40000);
 
   test("the session's limit (the setting); a person's stop; bad requests", async () => {
-    const id = await newSession();
+    const id = await newSession(c, { projectId: pid });
     expect((await c.post("/api/background", { limit: 0 })).j.code).toBe("bad_background_limit");
     expect((await c.post("/api/background", { limit: 51 })).status).toBe(400);
     expect((await c.post("/api/background", { limit: 1 })).j).toEqual({ ok: true, limit: 1, quietMinutes: 0 });
@@ -359,7 +351,7 @@ describe.skipIf(!bwrapAvailable())("background tasks over HTTP (the project's sa
   }, 40000);
 
   test("(4.9k) a task that prints nothing for its quiet limit is stopped and told (one turn); output keeps it; 0 never; no quietMinutes: the setting's", async () => {
-    const id = await newSession();
+    const id = await newSession(c, { projectId: pid });
     const started = await call({ action: "start", command: "echo hi; sleep 30", quietMinutes: 3 }, id);
     expect(started).toContain("It is stopped if it prints nothing for 3 minutes (quietMinutes 0: never).");
     const q = idOf(started);
@@ -390,7 +382,7 @@ describe.skipIf(!bwrapAvailable())("background tasks over HTTP (the project's sa
   }, 40000);
 
   test("(4.9l) a person's stop of a notify task tells the agent (one turn, the card says so); of a notify: false one, nothing; the tool's stop, nothing", async () => {
-    const id = await newSession();
+    const id = await newSession(c, { projectId: pid });
     const told = idOf(await call({ action: "start", command: "echo before; sleep 30" }, id));
     const quietOne = idOf(await call({ action: "start", command: "sleep 30", notify: false }, id));
     const own = idOf(await call({ action: "start", command: "sleep 30" }, id));
@@ -409,14 +401,14 @@ describe.skipIf(!bwrapAvailable())("background tasks over HTTP (the project's sa
   }, 40000);
 
   test("plan mode blocks the tool", async () => {
-    const id = await newSession();
+    const id = await newSession(c, { projectId: pid });
     expect((await c.post(`/api/sessions/${id}/plan`, { on: true })).status).toBe(200);
     expect(await call({ action: "start", command: "sleep 30" }, id)).toContain("Plan mode is on");
     expect(await tasks(id)).toEqual([]);
   }, 40000);
 
   test("the log's cap and a runaway task (stopped, the agent told)", async () => {
-    const id = await newSession();
+    const id = await newSession(c, { projectId: pid });
     const tid = idOf(await call({ action: "start", command: "seq 1 6000", notify: false }, id));
     const t = await until("the end", () => task(tid, id), (t: any) => t?.status === "exited");
     expect(t.bytes).toBeGreaterThan(16384);
@@ -437,7 +429,7 @@ describe.skipIf(!bwrapAvailable())("background tasks over HTTP (the project's sa
   }, 40000);
 
   test("a deleted session's task is killed; a restart marks a running task lost", async () => {
-    const gone = await newSession();
+    const gone = await newSession(c, { projectId: pid });
     const g = await task(idOf(await call({ action: "start", command: "sleep 60" }, gone)), gone);
     expect(g.pid).toBeGreaterThan(0);
     expect((await c.post(`/api/sessions/${gone}/delete`, {})).status).toBe(200);
@@ -445,7 +437,7 @@ describe.skipIf(!bwrapAvailable())("background tasks over HTTP (the project's sa
     expect((await c.get("/api/background")).j.running.some((t: any) => t.sessionId === gone)).toBe(false);
     expect(readdirSync(join(home, "data", "background", "logs"))).not.toContain(g.id);
 
-    const id = await newSession();
+    const id = await newSession(c, { projectId: pid });
     const tid = idOf(await call({ action: "start", command: "sleep 60" }, id));
     const pidOf = (await task(tid, id)).pid;
     await s.stop();
@@ -458,7 +450,7 @@ describe.skipIf(!bwrapAvailable())("background tasks over HTTP (the project's sa
   }, 60000);
 
   test("(4.6f, D217) a restart between a message's send and its mark: the same batch under its stored id again, placed once; a batch never sent goes once; a stored id its tasks do not make is dropped", async () => {
-    const id = await newSession();
+    const id = await newSession(c, { projectId: pid });
     const cardsOf = (st: any, task: string) => (st.items ?? []).filter((i: any) => i.type === "background" && i.task === task);
     const tid = idOf(await call({ action: "start", command: "echo told-once" }, id));
     await until("its card", () => state(id), (st: any) => cardsOf(st, tid).length === 1 && !st.busy);

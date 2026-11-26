@@ -13,6 +13,7 @@ import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, runTools, tool, type Client } from "./helpers/http.ts";
 import { lspEnv, lspFixture, rustRelease } from "./helpers/lsp.ts";
 import { ensureBinary, setLspBinDir } from "../src/lsp/binaries.ts";
+import { poll } from "./helpers/poll.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
 import { applyEdits } from "../src/lsp/tool.ts";
 import { readOnlyCall } from "../src/plan.ts";
@@ -24,15 +25,6 @@ let rust: ReturnType<typeof rustRelease>;
 const git = (cwd: string, ...a: string[]) => spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main", ...a], { cwd, encoding: "utf8" });
 const servers = async () => (await c.get("/api/lsp")).j.servers as any[];
 const state = () => JSON.parse(readFileSync(join(root, ".fake-lsp-state.json"), "utf8"));
-const waitFor = async <V>(fn: () => V | Promise<V>, ms = 10_000, what = "condition") => {
-  const until = Date.now() + ms;
-  for (;;) {
-    const v = await fn();
-    if (v) return v;
-    if (Date.now() > until) throw new Error(`timed out waiting for ${what}`);
-    await Bun.sleep(20);
-  }
-};
 
 beforeAll(async () => {
   root = join(tmp, "proj");
@@ -102,10 +94,10 @@ describe("language servers", () => {
     const d = await tool(c, wid, "lsp", { action: "symbols", path: "src/a.ts" });
     expect([d.status, d.output]).toEqual(["done", expect.stringMatching(/^function (foo|bar)  \(line \d\)$/)]); // (made from the root's files as they are)
     expect((await servers()).filter((s) => s.serverId === "typescript").map((s) => s.folders)).toEqual([[root, wpath]]);
-    await waitFor(() => state().folders.includes(`file://${wpath}`), 5000, "the server's folders");
+    await poll("the server's folders", () => state().folders.includes(`file://${wpath}`), { ms: 5000 });
     expect((await c.post(`/api/sessions/${wid}/delete`, {})).status).toBe(200);
-    await waitFor(async () => (await servers()).find((s) => s.serverId === "typescript").folders.length === 1, 5000, "the folder gone");
-    await waitFor(() => !state().folders.includes(`file://${wpath}`), 5000, "the server's folders");
+    await poll("the folder gone", async () => (await servers()).find((s) => s.serverId === "typescript").folders.length === 1, { ms: 5000 });
+    await poll("the server's folders", () => !state().folders.includes(`file://${wpath}`), { ms: 5000 });
   }, 60_000);
 
   test("another language is another server; rust-analyzer installed by piayn (downloaded once, checked, bound into the sandbox); a crash, then a person's restart", async () => {
@@ -128,11 +120,11 @@ describe("language servers", () => {
     // a crash: the next use is refused while it backs off; Restart starts it at once
     writeFileSync(join(root, "boom.py"), "CRASH_NOW\n");
     expect((await tool(c, sid, "lsp", { action: "symbols", path: "boom.py" })).status).toBe("error");
-    const py = await waitFor(async () => (await servers()).find((s) => s.serverId === "python" && s.state === "failed"), 5000, "the crash");
+    const py = await poll("the crash", async () => (await servers()).find((s) => s.serverId === "python" && s.state === "failed"), { ms: 5000 });
     expect(py).toMatchObject({ restarts: 1, lastError: "exited with code 3" });
     expect((await tool(c, sid, "lsp", { action: "symbols", path: "m.py" })).output).toContain("starts again in");
     expect((await c.post("/api/lsp", { action: "restart", key: py.key })).status).toBe(200);
-    await waitFor(async () => (await servers()).find((s) => s.serverId === "python")?.state === "running", 10_000, "the restart");
+    await poll("the restart", async () => (await servers()).find((s) => s.serverId === "python")?.state === "running", { ms: 10_000 });
     expect((await tool(c, sid, "lsp", { action: "symbols", path: "m.py" })).output).toBe("function greet  (line 1)");
     expect((await c.post("/api/lsp", { action: "stop", key: py.key })).j.server.state).toBe("stopped");
     expect((await c.post("/api/lsp", { action: "nope", key: py.key })).status).toBe(400);
@@ -141,7 +133,7 @@ describe("language servers", () => {
 
   test("the switch: off stops every server (the tools leave); on again, the next use starts it", async () => {
     expect((await c.post("/api/extensions", { id: "lsp", on: false })).status).toBe(200);
-    await waitFor(async () => (await servers()).every((s) => s.state !== "running"), 10_000, "every server stopped");
+    await poll("every server stopped", async () => (await servers()).every((s) => s.state !== "running"), { ms: 10_000 });
     expect((await c.get("/api/lsp")).j.enabled).toBe(false);
     expect((await tool(c, sid, "edit", { path: "src/a.ts", edits: [{ oldText: "// note", newText: "// ERROR note" }] })).output).not.toContain("typescript-language-server");
     expect((await c.post("/api/extensions", { id: "lsp", on: true })).status).toBe(200);

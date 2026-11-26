@@ -14,8 +14,9 @@ import { scannedProgress } from "../src/agent.ts";
 import { blockedInPlanMode, blockedReadOnly, PLAN_APPROVED, PLAN_APPROVED_TOOL } from "../src/plan.ts";
 import { applyProgressCall, checklistOf, nowStep, parseChecklist, progressCall, progressReply, progressState, PROGRESS_SCAN, STEP_CHARS, STEPS_KEPT, TOOL_STEPS } from "../src/progress.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
-import { client, runTools, waitReply, type Client } from "./helpers/http.ts";
-import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
+import { client, newSession, pollState, runTools, stateOf, waitReply, type Client } from "./helpers/http.ts";
+import { poll } from "./helpers/poll.ts";
+import { startServer, TEST_PROJECT, waitLog, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-progress-");
@@ -94,24 +95,16 @@ describe("a session from before Stage 5.2d (no stored list)", () => {
 describe("over HTTP (the stub's echo)", () => {
   const HOME = join(tmp, "home");
   let s: Srv, c: Client, pid = "";
-  const newSession = async () => String((await c.post("/api/sessions", { projectId: pid })).j.id);
-  const state = async (id: string) => (await c.get(`/api/sessions/${id}/state`)).j;
+  const state = (id: string) => stateOf(c, id);
   const row = async (id: string) => (await c.get("/api/sessions")).j.sessions.find((r: any) => r.id === id);
   const say = async (id: string, text: string, want = "stub reply") => { expect((await c.post(`/api/sessions/${id}/messages`, { text })).status).toBe(202); return waitReply(c, id, want); };
   /** Polls until session `id`'s state's progress matches `want` (the job is detached from the run). */
   const progressIs = async (id: string, want: (p: any) => boolean, ms = 10_000) => {
-    const until = Date.now() + ms;
-    for (;;) {
-      const st = await state(id);
-      if (!st.busy && want(st.progress)) return st.progress;
-      if (Date.now() > until) throw new Error(`progress: ${JSON.stringify(st.progress)} ${s.log().split("\n").filter((l) => /progress/.test(l)).join(" / ")}`);
-      await Bun.sleep(20);
-    }
+    let st: any;
+    await poll("the progress", async () => { st = await state(id); return !st.busy && want(st.progress); }, { ms, last: () => `${JSON.stringify(st?.progress)} ${s.log().split("\n").filter((l) => /progress/.test(l)).join(" / ")}` });
+    return st.progress;
   };
-  const logged = async (line: string, ms = 10_000) => {
-    const until = Date.now() + ms;
-    while (!s.log().includes(line)) { if (Date.now() > until) throw new Error(`not logged: ${line}`); await Bun.sleep(20); }
-  };
+  const logged = (line: string, ms = 10_000) => waitLog(s, line, ms);
   const count = (line: string) => s.log().split(line).length - 1;
   const start = async () => { s = await startServer({ home: HOME, seedProject: true }); c = client(s.base); };
   beforeAll(async () => {
@@ -121,7 +114,7 @@ describe("over HTTP (the stub's echo)", () => {
   afterAll(() => s?.stop());
 
   test("an answer's checklist: /state, the list row, a newer one replacing it, one without a checklist keeping it", async () => {
-    const id = await newSession();
+    const id = await newSession(c, { projectId: pid });
     await say(id, "Plan:\n- [x] a\n- [ ] b\n- [~] c");
     expect(await progressIs(id, (p) => p?.total === 3)).toEqual({ done: 1, total: 3, blocked: 1, now: "b", source: "answer", steps: [{ text: "a", state: "done" }, { text: "b", state: "open" }, { text: "c", state: "blocked" }] });
     expect((await row(id)).progress).toEqual({ done: 1, total: 3, blocked: 1 });
@@ -133,7 +126,7 @@ describe("over HTTP (the stub's echo)", () => {
   }, 30_000);
 
   test("every step done: shown until the person's next message, which clears it", async () => {
-    const id = await newSession();
+    const id = await newSession(c, { projectId: pid });
     await say(id, "All:\n- [x] a\n- [x] b");
     expect(await progressIs(id, (p) => p?.done === 2)).toMatchObject({ done: 2, total: 2 });
     expect((await state(id)).progress.now).toBeUndefined();
@@ -143,7 +136,7 @@ describe("over HTTP (the stub's echo)", () => {
   }, 30_000);
 
   test("a tool round's own words count (afterTools); the same list again writes nothing", async () => {
-    const id = await newSession();
+    const id = await newSession(c, { projectId: pid });
     expect((await c.post(`/api/sessions/${id}/messages`, { text: `STUB_SAY_TOOL:bash {"command":"echo hi","timeout":30}\nWorking:\n- [x] look\n- [ ] change` })).status).toBe(202);
     await waitReply(c, id, "tool finished");
     expect(await progressIs(id, (p) => p?.total === 2)).toMatchObject({ done: 1, now: "change" });
@@ -154,7 +147,7 @@ describe("over HTTP (the stub's echo)", () => {
   }, 30_000);
 
   test("Hide clears the lists (bad bodies refused); the `sessions` event carries the numbers", async () => {
-    const id = await newSession();
+    const id = await newSession(c, { projectId: pid });
     const ac = new AbortController();
     const events: any[] = [];
     void (async () => {
@@ -188,7 +181,7 @@ describe("over HTTP (the stub's echo)", () => {
   }, 30_000);
 
   test("Running now shows a busy session's progress; a fork starts without it; a restart keeps it", async () => {
-    const id = await newSession();
+    const id = await newSession(c, { projectId: pid });
     await say(id, "Plan:\n- [x] a\n- [ ] b");
     await progressIs(id, (p) => p?.total === 2);
     expect((await c.post(`/api/sessions/${id}/messages`, { text: "STUB_BASH:sleep 2" })).status).toBe(202);
@@ -238,23 +231,14 @@ describe("the progress tool (Stage 5.2e)", () => {
 
   const HOME = join(tmp, "tool");
   let s: Srv, c: Client;
-  const state = async (id: string) => (await c.get(`/api/sessions/${id}/state`)).j;
-  const newSession = async () => String((await c.post("/api/sessions", { projectId: TEST_PROJECT })).j.id);
+  const state = (id: string) => stateOf(c, id);
   const call = async (id: string, args: unknown) => (await runTools(c, id, `STUB_TOOL:progress ${JSON.stringify(args)}`))[0];
-  const progressIs = async (id: string, want: (p: any) => boolean, ms = 10_000) => {
-    const until = Date.now() + ms;
-    for (;;) {
-      const st = await state(id);
-      if (!st.busy && want(st.progress)) return st.progress;
-      if (Date.now() > until) throw new Error(`progress: ${JSON.stringify(st.progress)}`);
-      await Bun.sleep(20);
-    }
-  };
+  const progressIs = async (id: string, want: (p: any) => boolean, ms = 10_000) => (await pollState(c, id, (st) => !st.busy && want(st.progress) && st, { ms, what: "the progress" })).progress;
   beforeAll(async () => { s = await startServer({ home: HOME, seedProject: true }); c = client(s.base); }, 30_000);
   afterAll(() => s?.stop());
 
   test("off by default; on: its list wins over the answers', its card, refusals, set [] back to the answers'; scripts call it", async () => {
-    const id = await newSession();
+    const id = await newSession(c);
     expect(String((await call(id, { set: ["a", "b"] })).output)).toContain("Tool progress is not available");
     expect((await c.post("/api/extensions", { id: "progress", on: true })).status).toBe(200);
     try {

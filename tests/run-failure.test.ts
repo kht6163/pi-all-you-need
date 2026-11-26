@@ -8,7 +8,8 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { CONTINUABLE, RUN_FAILURE_DETAIL, RUN_FAILURE_TEXT, reportLine, runFailureItem, summarize } from "../src/agent.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
-import { client, waitReply } from "./helpers/http.ts";
+import { client, stateOf, waitReply } from "./helpers/http.ts";
+import { poll } from "./helpers/poll.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
 import { appSource, itemTypeRegs, publicSource } from "./helpers/source.ts";
 
@@ -68,12 +69,9 @@ describe("over HTTP", () => {
   let s: Srv, c: ReturnType<typeof client>, pid = "";
   const home = join(tmp, "home");
   const row = async (id: string) => (await c.get("/api/sessions")).j.sessions.find((r: any) => r.id === id);
-  const state = async (id: string) => (await c.get(`/api/sessions/${id}/state`)).j;
+  const state = (id: string) => stateOf(c, id);
   const line = async (id: string) => (await state(id)).items.find((i: any) => i.type === "run-failure");
-  const until = async (f: () => Promise<unknown>, what: string, ms = 15_000) => {
-    const end = Date.now() + ms;
-    while (!(await f())) { if (Date.now() > end) throw new Error(what); await Bun.sleep(25); }
-  };
+  const until = (f: () => Promise<unknown>, what: string, ms = 15_000) => poll(what, f, { ms, every: 25 });
   beforeAll(async () => {
     s = await startServer({ home, seedProject: true });
     c = client(s.base);

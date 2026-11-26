@@ -8,7 +8,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { AskBoard, askCall, ASK_MEMO, checkAnswers, CHAT, createAskTool, DECLINED, LINKED, normalizeQuestions, NOT_A_SESSION, replyOf, UNATTENDED, type AskCard } from "../src/ask.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
-import { client, stubTools, waitReply } from "./helpers/http.ts";
+import { client, newSession, pollState, stateOf, stubTools, waitReply } from "./helpers/http.ts";
 import { appSource, fnBody, hooks, loadLib, publicSource } from "./helpers/source.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
 
@@ -220,18 +220,9 @@ describe("the card's UI (lib.d/ask.js, app.d/ask.js)", () => {
 describe("the Ask card over HTTP", () => {
   const HOME = join(tmp, "home");
   let s: Srv, c: ReturnType<typeof client>, pid = "";
-  const newSession = async () => String((await c.post("/api/sessions", { projectId: pid })).j.id);
   const askText = `STUB_TOOL:ask ${JSON.stringify({ questions: QUESTIONS })}`;
-  const state = async (id: string) => (await c.get(`/api/sessions/${id}/state`)).j;
-  const card = async (id: string, ms = 10_000) => {
-    const until = Date.now() + ms;
-    for (;;) {
-      const st = await state(id);
-      if (st.asks?.length) return st.asks[0];
-      if (Date.now() > until) throw new Error(`no card: ${JSON.stringify(st).slice(-400)}`);
-      await Bun.sleep(20);
-    }
-  };
+  const state = (id: string) => stateOf(c, id);
+  const card = (id: string, ms = 10_000) => pollState(c, id, (st) => st.asks?.[0], { ms, what: "the card" });
   const asked = async (id: string) => { expect((await c.post(`/api/sessions/${id}/messages`, { text: askText })).status).toBe(202); return card(id); };
   const answer = (id: string, body: unknown) => c.post(`/api/sessions/${id}/ask`, body);
   const start = async () => { s = await startServer({ home: HOME, seedProject: true }); c = client(s.base); };
@@ -242,7 +233,7 @@ describe("the Ask card over HTTP", () => {
   afterAll(() => s?.stop());
 
   test("offered while the switch is on (on by default), taken out while it is off", async () => {
-    const id = await newSession();
+    const id = await newSession(c, { projectId: pid });
     const tools = async () => { await c.post(`/api/sessions/${id}/messages`, { text: "STUB_TOOLS" }); return stubTools((await waitReply(c, id, "tools=")).text).names; };
     expect(await tools()).toContain("ask");
     expect((await c.post("/api/extensions", { id: "ask", on: false })).status).toBe(200);
@@ -252,7 +243,7 @@ describe("the Ask card over HTTP", () => {
   });
 
   test("the card waits in /state and the list row; a checked answer goes back as one line per question", async () => {
-    const id = await asked(await newSession());
+    const id = await asked(await newSession(c, { projectId: pid }));
     expect(id.questions.map((q: any) => q.header)).toEqual(["Database", "Parts"]);
     expect(id.questions[1]).toMatchObject({ multiSelect: true, options: [{ label: "Postgres", description: "One server" }, { label: "SQLite" }, { label: "Redis" }] });
     const sid = String((await c.get("/api/sessions")).j.sessions.find((r: any) => r.asking)?.id);
@@ -279,18 +270,18 @@ describe("the Ask card over HTTP", () => {
   });
 
   test("decline, a message in the chat instead, Stop", async () => {
-    const a = await newSession();
+    const a = await newSession(c, { projectId: pid });
     const ca = await asked(a);
     expect((await answer(a, { id: ca.id, decline: true })).status).toBe(200);
     expect((await waitReply(c, a, "tool finished")).text).toContain(DECLINED);
-    const b = await newSession();
+    const b = await newSession(c, { projectId: pid });
     await asked(b);
     expect((await c.post(`/api/sessions/${b}/messages`, { text: "use whatever is simplest" })).status).toBe(202);
     const items = (await waitReply(c, b, "use whatever is simplest")).state.items;
     const t = items.find((x: any) => x.type === "tool" && x.name === "ask");
     expect(t.ask).toEqual({ declined: "chat" });
     expect(t.output).toBe(CHAT);
-    const d = await newSession();
+    const d = await newSession(c, { projectId: pid });
     await asked(d);
     expect((await c.post(`/api/sessions/${d}/abort`, {})).status).toBe(200);
     for (let i = 0; i < 200 && ((await state(d)).asks || (await state(d)).busy); i++) await Bun.sleep(20);
@@ -298,7 +289,7 @@ describe("the Ask card over HTTP", () => {
   });
 
   test("plan mode allows it", async () => {
-    const id = await newSession();
+    const id = await newSession(c, { projectId: pid });
     expect((await c.post(`/api/sessions/${id}/plan`, { on: true })).status).toBe(200);
     const k = await asked(id);
     expect((await answer(id, { id: k.id, answers: [{ other: "none" }, { picked: ["Redis"] }] })).status).toBe(200);
@@ -306,7 +297,7 @@ describe("the Ask card over HTTP", () => {
   });
 
   test("a restart shows the same card again; its answer is returned once, never asked again", async () => {
-    const id = await newSession();
+    const id = await newSession(c, { projectId: pid });
     const before = await asked(id);
     await s.stop();
     await start();

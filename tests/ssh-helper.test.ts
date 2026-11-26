@@ -28,6 +28,7 @@ import { cleanEnv as dumpClean } from "../src/ssh/remote-helper.ts";
 import { windowCut } from "../src/ssh/remote-run.ts";
 import { SSH_LIMITS, type SshChannel } from "../src/ssh/types.ts";
 import { cleanEnv, ROOT, TAG, tmpHome } from "./helpers/env.ts";
+import { poll } from "./helpers/poll.ts";
 import { localChannels, type LocalChannels } from "./helpers/ssh-helper.ts";
 import { fakeSsh, sshCallEnv } from "./helpers/ssh.ts";
 
@@ -45,15 +46,6 @@ afterAll(() => {
   for (const pid of pidsOf(`sleep 7[0-9]\\.${TAG}`)) try { process.kill(pid, "SIGKILL"); } catch {}
 });
 
-const waitFor = async <V>(f: () => V | Promise<V>, ms = 10_000, what = "condition"): Promise<NonNullable<V>> => {
-  const until = Date.now() + ms;
-  for (;;) {
-    const v = await f();
-    if (v) return v as NonNullable<V>;
-    if (Date.now() > until) throw new Error(`timed out waiting for ${what}`);
-    await Bun.sleep(20);
-  }
-};
 /**
  * (Stage 4.7v) The bound of a test that starts `n` helpers (each run, fs or reap channel is a bun process loading the
  * bundle behind a login shell) and waits for their ends: under 3-4 full suites at once one start took over a second, so
@@ -418,7 +410,7 @@ describe("run mode (§6.5)", () => {
     // not the 20 s timeout (the backgrounded sleep holding stdout would end there: code null, timedOut; Stage 4.7v: said
     // by the result, not by a wall-clock bound that the helper's start under load nearly filled)
     expect([r.code, r.stdout, r.timedOut]).toEqual([0, "started\n", false]);
-    await waitFor(() => pidsOf(`sleep 7[12]\\.${TAG}`).length === 0, 5000, "the group's end");
+    await poll("the group's end", () => pidsOf(`sleep 7[12]\\.${TAG}`).length === 0, { ms: 5000 });
   }, helpers(1));
 
   test("the watchdog: a client gone (its stdin ends) or a heartbeat lost kills the command; heartbeats keep it", async () => {
@@ -426,10 +418,10 @@ describe("run mode (§6.5)", () => {
     const open = () => h.open({ command: helperCommand("posix", BUN, bundle.sha12, "run"), kind: "long" });
     const ch = await open();
     const running = runStream(ch, runParams(root(), ["sleep", `73.${TAG}`], { timeoutMs: 60_000 }, { serverId: "srv-test" }));
-    await waitFor(() => pidsOf(`sleep 73\\.${TAG}`).length === 1, 5000, "the command");
+    await poll("the command", () => pidsOf(`sleep 73\\.${TAG}`).length === 1, { ms: 5000 });
     ch.kill();
     expect((await rejection(running)).code).toBe("ssh_helper_failed");
-    await waitFor(() => pidsOf(`sleep 73\\.${TAG}`).length === 0, 5000, "the watchdog");
+    await poll("the watchdog", () => pidsOf(`sleep 73\\.${TAG}`).length === 0, { ms: 5000 });
     // no frame for the helper's idle time (a test build shortens it): the heartbeat is lost
     const lost = await runStream(await open(), { ...runParams(root(), ["sleep", `74.${TAG}`], { timeoutMs: 60_000 }, { serverId: "srv-test" }), __idleMs: 300 } as any);
     expect([lost.code, lost.signal, lost.timedOut]).toEqual([null, "SIGKILL", false]);
@@ -439,7 +431,7 @@ describe("run mode (§6.5)", () => {
     // an abort sends k
     const ac = new AbortController();
     const aborted = remoteRun(h, root(), ["sleep", `75.${TAG}`], { timeoutMs: 60_000, signal: ac.signal });
-    await waitFor(() => pidsOf(`sleep 75\\.${TAG}`).length === 1, 5000, "the command");
+    await poll("the command", () => pidsOf(`sleep 75\\.${TAG}`).length === 1, { ms: 5000 });
     ac.abort();
     expect(await aborted).toMatchObject({ code: null, timedOut: false });
     expect(pidsOf(`sleep 75\\.${TAG}`).length).toBe(0);
@@ -451,11 +443,11 @@ describe("run mode (§6.5)", () => {
     const params = runParams(root(), ["sleep", `76.${TAG}`], { timeoutMs: 60_000 }, { serverId: "srv-test" });
     // the earlier runs' helpers have removed their pidfiles (under load one may still be ending: its file would count)
     const jsons = () => (existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith(".json")) : []);
-    await waitFor(() => jsons().length === 0, 5000, "the earlier runs' pidfiles gone");
+    await poll("the earlier runs' pidfiles gone", () => jsons().length === 0, { ms: 5000 });
     const ch = await h.open({ command: helperCommand("posix", BUN, bundle.sha12, "run"), kind: "long" });
     const running = runStream(ch, params);
     const file = join(dir, `${params.nonce}.json`);
-    await waitFor(() => existsSync(file), 5000, "the pidfile");
+    await poll("the pidfile", () => existsSync(file), { ms: 5000 });
     const rec = JSON.parse(readFileSync(file, "utf8"));
     const stat = readFileSync(`/proc/${rec.pid}/stat`, "utf8");
     expect([rec.pgid, rec.start, statSync(dir).mode & 0o777, statSync(file).mode & 0o777]).toEqual([rec.pid, stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19], 0o700, 0o600]);
@@ -470,11 +462,11 @@ describe("run mode (§6.5)", () => {
     // a live group leader recorded with another start time (a reused pid) is not touched; garbage is removed
     const other = Bun.spawn(["setsid", "sleep", `77.${TAG}`], { stdio: ["ignore", "ignore", "ignore"] });
     extra.push(other);
-    await waitFor(() => pidsOf(`sleep 77\\.${TAG}`).length === 1, 5000, "the other process");
+    await poll("the other process", () => pidsOf(`sleep 77\\.${TAG}`).length === 1, { ms: 5000 });
     writeFileSync(join(dir, `${"a".repeat(32)}.json`), JSON.stringify({ pid: other.pid, pgid: other.pid, start: "1" }));
     writeFileSync(join(dir, `${"b".repeat(32)}.json`), "not json");
     expect(await reapRemote(h)).toEqual({ killed: 1, removed: 3 });
-    await waitFor(() => pidsOf(`sleep 76\\.${TAG}`).length === 0, 5000, "the reaped group");
+    await poll("the reaped group", () => pidsOf(`sleep 76\\.${TAG}`).length === 0, { ms: 5000 });
     expect(pidsOf(`sleep 77\\.${TAG}`).length).toBe(1);
     expect(existsSync(file)).toBe(false);
     other.kill(9);
@@ -566,7 +558,7 @@ describe("a hostile helper is cut off, never trusted (§6.3, review S8)", () => 
     // an extra line after a good answer kills the helper instead of answering the next call
     const fs = remoteFsPool(fsHelperSpawn(hostile("fs-extra"), "unused", root), root, () => {});
     expect(await fs.call("readTextFile", ["a.txt"])).toEqual({ ok: true, value: "x" });
-    await waitFor(() => fs.restarts === 1, 3000, "the kill");
+    await poll("the kill", () => fs.restarts === 1, { ms: 3000 });
     fs.stop();
     // the shape check itself
     const check = fsAnswerCheck("/r");
@@ -587,7 +579,7 @@ describe("over a master and its channels (the fake ssh)", () => {
     const fixed = ["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "SessionType=none", "-o", `ControlPath=${ctl}`, "-M", "-o", "ControlMaster=yes", "-o", "ControlPersist=no"];
     const m = Bun.spawn([f.bin, "-F", f.config, ...fixed, "--", "devbox"], { cwd: tmp, env: sshCallEnv(f.clientHome), stdin: "ignore", stdout: "ignore", stderr: "ignore" });
     extra.push(m);
-    await waitFor(() => existsSync(`${ctl}.fake`), 10_000, "the master");
+    await poll("the master", () => existsSync(`${ctl}.fake`), { ms: 10_000 });
     const open: HelperOpen = async (req) => {
       const p = Bun.spawn([f.bin, "-F", "/dev/null", "-o", "BatchMode=yes", "-o", `ControlPath=${ctl}`, "-o", "ControlMaster=no", "-o", "ProxyCommand=/bin/false",
         "-o", "RequestTTY=no", "-o", "EscapeChar=none", "-o", "LogLevel=ERROR", "-T", "--", "piayn", req.command], { cwd: tmp, env: sshCallEnv(f.clientHome), stdin: "pipe", stdout: "pipe", stderr: "pipe" });
@@ -614,10 +606,10 @@ describe("over a master and its channels (the fake ssh)", () => {
     // the client killed: the fake's channel command keeps running with its stdin closed; the helper's watchdog ends it
     const ch = await open({ command: helperCommand("posix", BUN, bundle.sha12, "run"), kind: "long" });
     const running = runRemote(ch, runParams(root, ["sleep", `78.${TAG}`], { timeoutMs: 60_000 }, { serverId: "srv-test" }));
-    await waitFor(() => pidsOf(`sleep 78\\.${TAG}`).length === 1, 10_000, "the remote command");
+    await poll("the remote command", () => pidsOf(`sleep 78\\.${TAG}`).length === 1, { ms: 10_000 });
     ch.kill();
     expect((await rejection(running)).code).toBe("ssh_helper_failed");
-    await waitFor(() => pidsOf(`sleep 78\\.${TAG}`).length === 0, 5000, "the watchdog");
+    await poll("the watchdog", () => pidsOf(`sleep 78\\.${TAG}`).length === 0, { ms: 5000 });
     expect(f.calls().filter((c) => c.mode === "fallback")).toEqual([]);
     m.kill("SIGTERM");
   }, helpers(6));

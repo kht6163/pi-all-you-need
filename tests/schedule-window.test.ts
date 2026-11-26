@@ -11,6 +11,7 @@ import * as A from "../src/agent.ts";
 import { describeRepeat, nextRepeat, outsideWindow, parseWhen, WHEN_HELP, WhenError, type Repeat } from "../src/when.ts";
 import { ScheduleDoc, ScheduleLate, scheduleRequest } from "../src/schedules.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { poll } from "./helpers/poll.ts";
 import { viewState } from "../src/durable-views.ts";
 
 cleanEnv();
@@ -83,15 +84,6 @@ describe("the schedule task keeps to its window (harness clock moved ahead)", ()
     now: () => Date.now() + offset, scheduleTickMs: 25,
   });
   const close = async (agent: any) => { await agent.harness.close(ctx).catch(() => {}); await agent.codemode.close().catch(() => {}); };
-  async function until<T>(f: () => Promise<T | undefined | false>, ms = 10000): Promise<T> {
-    const end = Date.now() + ms;
-    for (;;) {
-      const v = await f();
-      if (v) return v as T;
-      if (Date.now() > end) throw new Error("timed out waiting");
-      await Bun.sleep(20);
-    }
-  }
   const users = async (c: any) => { const v = await viewState(c, ctx); const s = A.summarize(v.value); v.dispose?.(); return s.items.filter((i: any) => i.type === "user"); };
   const hhmm = (at: number) => new Date(at).toISOString().slice(11, 16);
   /** A UTC window that opens `startIn` from now (a whole minute) and is `len` long: "every 10m between A and B <text>". */
@@ -116,7 +108,7 @@ describe("the schedule task keeps to its window (harness clock moved ahead)", ()
     agent.harness.resume();
     try {
       const c: any = await A.getSession(agent, String(c0.id));
-      const after = await until(async () => { const l = (await A.sessionSchedules(agent, c)).schedules; return l?.[0] && l[0].next > Date.now() + offset ? l[0] : undefined; });
+      const after = await poll("the condition", async () => { const l = (await A.sessionSchedules(agent, c)).schedules; return l?.[0] && l[0].next > Date.now() + offset ? l[0] : undefined; });
       expect([after.next, after.runs]).toEqual([from + 24 * 60 * MIN, 0]);
       await Bun.sleep(100);
       expect((await users(c)).length).toBe(0);
@@ -165,7 +157,7 @@ describe("the schedule task keeps to its window (harness clock moved ahead)", ()
     agent.harness.resume();
     try {
       const c: any = await A.getSession(agent, String(c0.id));
-      const s = await until(async () => { const l = (await A.sessionSchedules(agent, c)).schedules; return l?.[0]?.runs === 1 ? l[0] : undefined; });
+      const s = await poll("the condition", async () => { const l = (await A.sessionSchedules(agent, c)).schedules; return l?.[0]?.runs === 1 ? l[0] : undefined; });
       expect(s.next).toBe(from + 24 * 60 * MIN);
       expect((await users(c)).map((i: any) => i.text)).toEqual(["own first"]);
     } finally { await close(agent); }

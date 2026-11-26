@@ -11,8 +11,9 @@ import { join } from "node:path";
 import { AgentDoc, ProviderDoc } from "@earendil-works/pi-durable";
 import { countOnce, createPipCompaction, LEFT_OUT, LEFT_OUT_RESULT, leaveOutside, NOTES_HEAD, RETRY_AFTER_MS, SUMMARY_MEMO, summaryPrompt, summarySource, type Made } from "../src/pip-compact.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
-import { client, type Client } from "./helpers/http.ts";
-import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
+import { client, pollState, stateOf, type Client } from "./helpers/http.ts";
+import { poll } from "./helpers/poll.ts";
+import { startServer, TEST_PROJECT, waitLog, type Srv } from "./helpers/server.ts";
 
 const OWN = new Set(["sessions", "session_read"]);
 const usage = (n: number) => ({ input: n, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: n + 1, cost: { input: 0.5, output: 0.25, cacheRead: 0, cacheWrite: 0, total: 0.75 } });
@@ -249,18 +250,8 @@ beforeAll(async () => {
 });
 afterAll(async () => { await srv?.stop(); });
 
-const state = async (id: string) => (await c.get(`/api/sessions/${id}/state`)).j;
-async function until<T>(id: string, pick: (st: any) => T, ms = 20_000): Promise<T> {
-  const end = Date.now() + ms;
-  let st: any;
-  for (;;) {
-    st = await state(id);
-    const v = pick(st);
-    if (v) return v;
-    if (Date.now() > end) throw new Error(`timed out: ${JSON.stringify(st).slice(-1500)}`);
-    await Bun.sleep(20);
-  }
-}
+const state = (id: string) => stateOf(c, id);
+const until = <T>(id: string, pick: (st: any) => T, ms = 20_000) => pollState(c, id, pick, { ms });
 const answers = (st: any) => (st.items ?? []).filter((x: any) => x.type === "assistant").length;
 /** Sends `text` and waits until the session is idle with one more answer. */
 async function say(id: string, text: string) {
@@ -275,15 +266,12 @@ async function pad(id: string) {
   await say(id, `STUB_BIG:${"dolor sit amet ".repeat(7000)}`);
 }
 /** Waits (polling, capped) until the server log has `line`: the helper reads the child's stdout in its own loop. */
-async function untilLog(line: string, ms = 5000) {
-  for (const end = Date.now() + ms; !srv.log().includes(line) && Date.now() < end;) await Bun.sleep(20);
-  expect(srv.log()).toContain(line);
-}
+const untilLog = (line: string, ms = 5000) => waitLog(srv, line, ms);
 /** The compaction tasks the server logged as started for session `id`, in order. */
 const startedTasks = (id: string) => [...srv.log().matchAll(new RegExp(`session ${id} compaction started \\(task (\\d+)\\)`, "g"))].map((m) => Number(m[1]));
 /** The started tasks once `n` are logged (polling, capped). */
 async function untilStarted(id: string, n: number, ms = 5000): Promise<number[]> {
-  for (const end = Date.now() + ms; startedTasks(id).length < n && Date.now() < end;) await Bun.sleep(20);
+  await poll(`${n} compaction task(s) of session ${id} started`, () => startedTasks(id).length >= n, { ms, last: () => startedTasks(id) });
   expect(startedTasks(id)).toHaveLength(n);
   return startedTasks(id);
 }

@@ -17,6 +17,7 @@ import { createSshTransport, type SshTransport } from "../src/ssh/transport.ts";
 import { SSH_PATHS, type SshAuthEvent } from "../src/ssh/types.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { client, type Client } from "./helpers/http.ts";
+import { poll } from "./helpers/poll.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
 import { fakeSsh, sshEnv, type SshTarget } from "./helpers/ssh.ts";
 import { privateSshd, sshdAvailable } from "./helpers/sshd.ts";
@@ -25,15 +26,6 @@ cleanEnv();
 const tmp = tmpHome("piayn-ssh-auth-");
 const rigs: SshTransport[] = [];
 afterAll(async () => { for (const t of rigs) await t.close().catch(() => {}); });
-const waitFor = async <V>(f: () => V | Promise<V>, ms = 10_000, what = "condition"): Promise<NonNullable<V>> => {
-  const until = Date.now() + ms;
-  for (;;) {
-    const v = await f();
-    if (v) return v as NonNullable<V>;
-    if (Date.now() > until) throw new Error(`timed out waiting for ${what}`);
-    await Bun.sleep(15);
-  }
-};
 const code = async (p: Promise<unknown>) => { try { await p; return "ok"; } catch (e: any) { return e?.code ?? String(e); } };
 let n = 0;
 const SECRET = `pw-${TAG}-long-enough`;
@@ -48,7 +40,7 @@ function rig(target: SshTarget, o: { authMs?: number } = {}) {
   t.onAuth((e) => events.push(e));
   rigs.push(t);
   const add = async (dest: string) => { const r = await t.resolve({ dest }); return (await hosts.add({ dest }, { approved: r.hash, addedBy: "t" })).id; };
-  const question = () => waitFor(() => events.find((e): e is Extract<SshAuthEvent, { echo: boolean }> => "prompt" in e && !events.some((d) => "done" in d && d.id === e.id)), 10_000, "a question");
+  const question = () => poll("a question", () => events.find((e): e is Extract<SshAuthEvent, { echo: boolean }> => "prompt" in e && !events.some((d) => "done" in d && d.id === e.id)), { ms: 10_000 });
   return { home, hosts, t, logs, events, add, question };
 }
 
@@ -115,7 +107,7 @@ describe("the relay (fake ssh: a password host)", () => {
     expect(await code(r2.t.channels.open(id2, { command: "true", kind: "short" }))).toBe("ssh_auth_needed");
     // a person answers it: the host connects, and the next request goes through
     r2.t.answer(q3.id, SECRET);
-    await waitFor(() => r2.t.state(id2)!.state === "ready", 5000, "ready after the answer");
+    await poll("ready after the answer", () => r2.t.state(id2)!.state === "ready", { ms: 5000 });
     expect((await r2.t.channels.open(id2, { command: "true", kind: "short" }).then((c) => c.exited)).code).toBe(0);
   });
 
@@ -179,7 +171,7 @@ describe("the routes", () => {
     const add = await c.post("/api/ssh/hosts", { dest: "pw", expect: sum.hash });
     expect([add.status, add.j.id, add.j.host.id, add.j.summary.hash]).toEqual([201, add.j.host.id, add.j.id, sum.hash]);
     const id = add.j.id;
-    await waitFor(async () => (await c.get("/api/ssh")).j.hosts[0].reason === "host_key_unknown", 10_000, "host_key_unknown");
+    await poll("host_key_unknown", async () => (await c.get("/api/ssh")).j.hosts[0].reason === "host_key_unknown", { ms: 10_000 });
     const scan = await c.post(`/api/ssh/hosts/${id}/scan`, {});
     expect(scan.j.keys.map((k: any) => [k.host, k.type, k.known])).toEqual([["192.0.2.80", "ssh-ed25519", "no"]]);
     expect("b64" in scan.j.keys[0]).toBe(false);
@@ -188,9 +180,9 @@ describe("the routes", () => {
     const keys = (await c.post(`/api/ssh/hosts/${id}/scan`, {})).j.keys;
     expect((await c.post(`/api/ssh/hosts/${id}/trust`, { keys: keys.map((k: any) => k.sha256) })).status).toBe(200);
     const testing = c.post(`/api/ssh/hosts/${id}/test`, {});
-    const q = await waitFor(async () => (await c.get("/api/ssh")).j.questions[0], 10_000, "a question in GET");
+    const q = await poll("a question in GET", async () => (await c.get("/api/ssh")).j.questions[0], { ms: 10_000 });
     expect([q.hostId, q.prompt]).toEqual([id, `${process.env.USER ?? "user"}@192.0.2.80's password:`]);
-    await waitFor(() => sse.join("").includes("event: ssh-auth"), 5000, "event: ssh-auth");
+    await poll("event: ssh-auth", () => sse.join("").includes("event: ssh-auth"), { ms: 5000 });
     expect(await c.post(`/api/ssh/auth/${q.id}`, { answer: 7 })).toMatchObject({ status: 400 });
     expect(await c.post(`/api/ssh/auth/${q.id}`, { answer: "x".repeat(1025) })).toMatchObject({ status: 413 });
     expect((await c.post(`/api/ssh/auth/${q.id}`, { answer: SECRET })).j).toEqual({ ok: true });
@@ -200,7 +192,7 @@ describe("the routes", () => {
     const h = (await c.get("/api/ssh")).j.hosts[0];
     expect([h.state, h.login, h.projects, h.summary.hash]).toEqual(["ready", "password", 0, sum.hash]);
     // the answer: not in the log, not on the stream, not in a file of the home
-    await waitFor(() => sse.join("").includes('"done":true'), 5000, "the question's end");
+    await poll("the question's end", () => sse.join("").includes('"done":true'), { ms: 5000 });
     expect([srv.log().includes(SECRET), sse.join("").includes(SECRET)]).toEqual([false, false]);
     const files: string[] = [];
     const walk = (d: string) => { for (const e of readdirSync(d, { withFileTypes: true })) { const p = join(d, e.name); if (e.isDirectory()) walk(p); else if (e.isFile()) files.push(p); } };

@@ -36,7 +36,8 @@ import { createTeams, LEAD, MAX_RELAYED, MAX_TEAM_ANSWER, MAX_TEAM_MESSAGE, memb
 import { MODEL_FAILED } from "../src/subagents.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { gate } from "./helpers/gate.ts";
-import { client, stubTools, type Client } from "./helpers/http.ts";
+import { client, newSession, pollState, send, stateOf, stubTools, type Client } from "./helpers/http.ts";
+import { poll } from "./helpers/poll.ts";
 import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
 import { missingFrom } from "./helpers/source.ts";
 
@@ -61,25 +62,9 @@ beforeAll(async () => {
 });
 afterAll(async () => { await srv?.stop(); });
 
-const state = async (id: string) => (await c.get(`/api/sessions/${id}/state`)).j;
-/** Polls until `pick(state)` is truthy (20 ms steps); returns it. */
-async function until<T>(id: string, pick: (st: any) => T, ms = 15_000): Promise<T> {
-  const end = Date.now() + ms;
-  let st: any;
-  for (;;) {
-    st = await state(id);
-    const v = pick(st);
-    if (v) return v;
-    if (Date.now() > end) throw new Error(`timed out: ${JSON.stringify(st).slice(-1500)}`);
-    await Bun.sleep(20);
-  }
-}
-const newSession = async (body: Record<string, unknown> = {}) => {
-  const r = await c.post("/api/sessions", { projectId: TEST_PROJECT, ...body });
-  expect(r.status).toBe(201);
-  return String(r.j.id);
-};
-const send = async (id: string, text: string) => { const r = await c.post(`/api/sessions/${id}/messages`, { text }); expect([r.status, r.j.code]).toEqual([202, undefined]); };
+const state = (id: string) => stateOf(c, id);
+/** Polls until `pick(state)` is truthy; returns it. */
+const until = <T>(id: string, pick: (st: any) => T, ms = 15_000) => pollState(c, id, pick, { ms });
 const toolMsg = (args: unknown) => `STUB_TOOL:team ${JSON.stringify(args)}`;
 const tools = (st: any) => (st.items ?? []).filter((x: any) => x.type === "tool");
 const done = (t: any) => t.status !== "pending" && t.status !== "running";
@@ -90,7 +75,7 @@ const sidOf = (t: any) => /\(session (\d+)\)/.exec(String(t.output))?.[1] ?? "";
 /** Runs one team tool call in `id` (a person's message), returns its tool card once done. */
 async function call(id: string, args: unknown) {
   const before = tools(await state(id)).length;
-  await send(id, toolMsg(args));
+  await send(c, id, toolMsg(args));
   return until(id, (st) => { const t = tools(st); return !st.busy && t.length > before && done(t[t.length - 1]) ? t[t.length - 1] : undefined; });
 }
 /** The team messages of a session's transcript (Stage 5.0h: with the end-of-run reports to a lead, item.note). */
@@ -104,13 +89,12 @@ const answered = (lead: string, name: string, n = 1) => until(lead, (s) => !s.bu
 /** Waits until the lead is idle and got no new end-of-run report for a second. */
 async function quiet(lead: string) {
   let n = -1, since = Date.now();
-  for (const end = Date.now() + 30_000; Date.now() < end; await Bun.sleep(50)) {
+  return poll("the lead going quiet", async () => {
     const st = await state(lead);
     const k = notes(st).length;
-    if (k !== n || st.busy) { n = k; since = Date.now(); continue; }
-    if (Date.now() - since >= 1000) return st;
-  }
-  throw new Error("the lead did not go quiet");
+    if (k !== n || st.busy) { n = k; since = Date.now(); return undefined; }
+    return Date.now() - since >= 1000 && st;
+  }, { ms: 30_000, every: 50 });
 }
 /** The lead starts `name` with `message`; the member's id once the tool is done and (Stage 5.0h) its first answer came back. */
 async function start(lead: string, name: string, message: string, extra: Record<string, unknown> = {}): Promise<string> {
@@ -123,14 +107,14 @@ const listed = async () => ((await c.get("/api/sessions")).j.sessions ?? (await 
 const toolAnswers = (st: any): string[] => (st.items ?? []).filter((x: any) => x.type === "assistant" && String(x.text ?? "").startsWith("tools=")).map((x: any) => String(x.text));
 async function askTools(id: string): Promise<string[]> {
   const before = toolAnswers(await state(id)).length;
-  await send(id, "STUB_TOOLS");
+  await send(c, id, "STUB_TOOLS");
   return stubTools(await until(id, (st) => !st.busy && toolAnswers(st).length > before && toolAnswers(st).at(-1))).names;
 }
 async function section(id: string, key: string): Promise<string> {
   const want = `${key}=`;
   const n = (st: any) => (st.items ?? []).filter((x: any) => x.type === "assistant" && String(x.text ?? "").startsWith(want)).length;
   const before = n(await state(id));
-  await send(id, `STUB_SECTION:${key}`);
+  await send(c, id, `STUB_SECTION:${key}`);
   const st = await until(id, (s) => !s.busy && n(s) > before && s);
   return String(st.items.filter((x: any) => x.type === "assistant" && String(x.text ?? "").startsWith(want)).at(-1).text).slice(want.length);
 }
@@ -213,7 +197,7 @@ describe("the pure parts", () => {
 
 describe("over HTTP (stub server)", () => {
   test("start: a listed session linked to the lead (project, folder, model, thinking, instructions); the first message is a team message; the card and both states", async () => {
-    const lead = await newSession();
+    const lead = await newSession(c);
     expect((await c.post(`/api/sessions/${lead}/instructions`, { text: "Lead rule: be brief." })).status).toBe(200);
     const member = await start(lead, "reviewer", "STUB_CWD", { thinking: "high" });
     // the member's first message: a team message from the lead (fenced), answered by its model as a person's would be
@@ -260,7 +244,7 @@ describe("over HTTP (stub server)", () => {
   });
 
   test("send: lead -> member (its answer back by itself), member -> lead and -> member (one message per call, nothing back by itself); list; refusals", async () => {
-    const lead = await newSession();
+    const lead = await newSession(c);
     const a = await start(lead, "alpha", "hello alpha");
     const b = await start(lead, "beta", "hello beta");
     await until(b, (s) => !s.busy && teamMsgs(s).length === 1);
@@ -306,7 +290,7 @@ describe("over HTTP (stub server)", () => {
   }, 60_000);
 
   test("the relay count: 20 messages without a person pause the team; a person's message in any team session, or Continue, resumes it", async () => {
-    const lead = await newSession();
+    const lead = await newSession(c);
     const m1 = await start(lead, "relay-one", "hi");
     const m2 = await start(lead, "relay-two", "hi");
     // one person's message (the count back to 0 first), then 21 sends: the sends and (Stage 5.0h) the answers they get
@@ -314,7 +298,7 @@ describe("over HTTP (stub server)", () => {
     const PAUSED = "The team sent 20 messages without the user writing, so it is paused until the user writes in one of its sessions (or presses Continue). Do not work around it: tell the user.";
     const sends = Array.from({ length: 21 }, (_, i) => ["team", { action: "send", to: i % 2 ? "relay-two" : "relay-one", message: `n${i}` }]);
     const before = tools(await state(lead)).length;
-    await send(lead, `STUB_CALLS:${JSON.stringify(sends)}`);
+    await send(c, lead, `STUB_CALLS:${JSON.stringify(sends)}`);
     const all = await until(lead, (s) => { const t = tools(s).slice(before); return !s.busy && t.length === 21 && t.every(done) && t; }, 30_000);
     const ok = all.findIndex((x: any) => failed(x));
     expect([ok > 0, all.slice(0, ok).every((x: any) => !failed(x)), all.slice(ok).every((x: any) => x.output === PAUSED)]).toEqual([true, true, true]);
@@ -337,7 +321,7 @@ describe("over HTTP (stub server)", () => {
     }
     // (Stage 5.0h) answers over the count wait (the test below); a person's word in a member's session sets it back to
     // 0 and they come (each counted)
-    await send(m1, "a person writes");
+    await send(c, m1, "a person writes");
     await quiet(lead);
     // a member's own call (a person typed it: the count goes back to 0 first) counts one, and gets no answer back
     const r = await call(m1, { action: "send", to: "lead", message: "x" });
@@ -350,7 +334,7 @@ describe("over HTTP (stub server)", () => {
     expect((await c.post(`/api/sessions/${lead}/team`, { action: "resume" })).j).toEqual({ ok: true, changed: false });
     const bad = await c.post(`/api/sessions/${lead}/team`, { action: "nope" });
     expect([bad.status, bad.j.code]).toEqual([400, "bad_team_action"]);
-    const other = await newSession();
+    const other = await newSession(c);
     expect((await c.post(`/api/sessions/${other}/team`, { action: "resume" })).j).toEqual({ ok: true, changed: false });
     // GET: a session in no team (Stage 3.4w); other methods 405
     expect((await c.get(`/api/sessions/${other}/team`)).j).toEqual({ role: null });
@@ -360,14 +344,14 @@ describe("over HTTP (stub server)", () => {
   test("PiP: no team tool; a message it sends into a team session leaves the relay count (D102); a person's resets it", async () => {
     const pip = String((await c.post("/api/pip/open", {})).j.id);
     expect((await askTools(pip)).includes("team")).toBe(false);
-    const lead = await newSession();
+    const lead = await newSession(c);
     const m = await start(lead, "via-pip", "hi");
     await until(m, (s) => !s.busy && s.items.some((x: any) => x.type === "assistant"));
     expect((await state(lead)).team.relay.sent).toBe(2); // (the start and its answer, Stage 5.0h)
     /** One PiP tool call (STUB_TOOL in PiP's conversation), its card once done. */
     const pipCall = async (name: string, args: unknown) => {
       const before = tools(await state(pip)).length;
-      await send(pip, `STUB_TOOL:${name} ${JSON.stringify(args)}`);
+      await send(c, pip, `STUB_TOOL:${name} ${JSON.stringify(args)}`);
       return until(pip, (st) => { const t = tools(st); return !st.busy && t.length > before && done(t[t.length - 1]) ? t[t.length - 1] : undefined; });
     };
     expect((await pipCall("session_read", { session: m })).status).toBe("done");
@@ -378,17 +362,17 @@ describe("over HTTP (stub server)", () => {
     expect([(await state(lead)).team.relay.sent, notes(await state(lead)).length]).toEqual([2, 1]); // (PiP's message gets no answer back)
     expect((await state(m)).team.relay.sent).toBe(2);
     // a person's message in the same session does reset it
-    await send(m, "a person writes");
+    await send(c, m, "a person writes");
     expect((await state(lead)).team.relay.sent).toBe(0);
   }, 60_000);
 
   test("no cap on members (Stage 3.8g, D150): 12 in one answer; the list counts the deleted; a name is used again; the relay count still bounds starts", async () => {
-    const lead = await newSession();
+    const lead = await newSession(c);
     // (each works until the twelve starts are done: their answers, which count too since Stage 5.0h, come after them)
     const work = gate(WS, "many");
     const starts = Array.from({ length: 12 }, (_, i) => ["team", { action: "start", name: `many-${i}`, message: `STUB_BASH:${work.cmd}` }]);
     const before = tools(await state(lead)).length;
-    await send(lead, `STUB_CALLS:${JSON.stringify(starts)}`);
+    await send(c, lead, `STUB_CALLS:${JSON.stringify(starts)}`);
     const all = await until(lead, (s) => { const t = tools(s).slice(before); return !s.busy && t.length === 12 && t.every(done) && t; }, 30_000);
     expect(all.map((x: any) => [String(x.output).startsWith("Started many-"), failed(x)])).toEqual(Array(12).fill([true, false]));
     expect((await until(lead, (s) => s.team?.members?.length === 12 && s)).team.relay.sent).toBe(12);
@@ -412,7 +396,7 @@ describe("over HTTP (stub server)", () => {
     await start(lead, "many-0", "again");
     const more = [...Array.from({ length: 20 }, (_, i) => ["team", { action: "send", to: `many-${1 + (i % 11)}`, message: `m${i}` }]), ["team", { action: "start", name: "many-x", message: "hi" }]];
     const at = tools(await state(lead)).length;
-    await send(lead, `STUB_CALLS:${JSON.stringify(more)}`);
+    await send(c, lead, `STUB_CALLS:${JSON.stringify(more)}`);
     const t = await until(lead, (s) => { const x = tools(s).slice(at); return !s.busy && x.length === 21 && x.every(done) && x; }, 30_000);
     // (the sends and their answers count: the start, after 20 sends, is paused whichever of them went)
     expect([t.slice(0, 20).filter((x: any) => !failed(x)).length > 0, t[20].output, failed(t[20])]).toEqual([true, "The team sent 20 messages without the user writing, so it is paused until the user writes in one of its sessions (or presses Continue). Do not work around it: tell the user.", true]);
@@ -420,14 +404,14 @@ describe("over HTTP (stub server)", () => {
   }, 60_000);
 
   test("tools: a member has team and no subagent; a subagent has neither; a subagent's own call is refused", async () => {
-    const lead = await newSession();
+    const lead = await newSession(c);
     const m = await start(lead, "tooly", "hi");
     await until(m, (s) => !s.busy && s.items.some((x: any) => x.type === "assistant"));
     const mt = await askTools(m);
     expect([mt.includes("team"), mt.includes("subagent")]).toEqual([true, false]);
     expect((await askTools(lead)).filter((n) => n === "team" || n === "subagent").sort()).toEqual(["subagent", "team"]);
     // a subagent of the lead
-    await send(lead, `STUB_TOOL:subagent ${JSON.stringify({ action: "spawn", name: "sub-x", message: "hi" })}`);
+    await send(c, lead, `STUB_TOOL:subagent ${JSON.stringify({ action: "spawn", name: "sub-x", message: "hi" })}`);
     const sub = await until(lead, (s) => !s.busy && (s.subagents ?? []).find((x: any) => x.name === "sub-x")?.id);
     await until(sub, (s) => !s.busy && s.items.some((x: any) => x.type === "assistant"));
     // a subagent's row (listed with ?all=1 only) carries no link (Stage 3.4w), and it is in no team
@@ -444,13 +428,13 @@ describe("over HTTP (stub server)", () => {
   }, 60_000);
 
   test("the section: the lead's members, a member's lead and peers; none without a team; the switch off: no tool, no section, the team stays", async () => {
-    const lead = await newSession();
+    const lead = await newSession(c);
     const a = await start(lead, "sec-a", "hi");
     const b = await start(lead, "sec-b", "hi");
     await until(b, (s) => !s.busy && s.items.some((x: any) => x.type === "assistant"));
     expect(await section(lead, "team")).toBe(`Your agent team (the team tool; you are "lead"; a member's final answer to your message comes back by itself): sec-a (session ${a}), sec-b (session ${b}). Their messages arrive as team messages.`);
     expect(await section(a, "team")).toBe(`You are "sec-a" in the agent team led by session ${lead} ("lead"). The other members: sec-b (session ${b}). Send with the team tool; their messages arrive as team messages.`);
-    expect(await section(await newSession(), "team")).toBe("(none)");
+    expect(await section(await newSession(c), "team")).toBe("(none)");
     // off
     expect((await c.post("/api/extensions", { id: "teams", on: false })).status).toBe(200);
     try {
@@ -463,7 +447,7 @@ describe("over HTTP (stub server)", () => {
   }, 60_000);
 
   test("deletes: a member -> deleted in its lead's record; the lead -> its members stay, told the lead is gone (the tool refuses)", async () => {
-    const lead = await newSession();
+    const lead = await newSession(c);
     const a = await start(lead, "del-a", "hi");
     const b = await start(lead, "del-b", "hi");
     expect((await c.post(`/api/sessions/${a}/delete`, {})).status).toBe(200);
@@ -486,7 +470,7 @@ describe("over HTTP (stub server)", () => {
   }, 60_000);
 
   test("forks: a member's is a top-level session (its member instructions dropped, the lead's kept, the tool filter gone); the lead's has no team", async () => {
-    const lead = await newSession();
+    const lead = await newSession(c);
     expect((await c.post(`/api/sessions/${lead}/instructions`, { text: "Lead rule two." })).status).toBe(200);
     const m = await start(lead, "forky", "hello there");
     const ms = await until(m, (s) => !s.busy && s.items.some((x: any) => x.type === "assistant") && s);
@@ -515,7 +499,7 @@ describe("over HTTP (stub server)", () => {
   }, 60_000);
 
   test("a \"!\" command in the target: the send waits for it at most the gate time, then fails; one that ends sooner lets it through", async () => {
-    const lead = await newSession();
+    const lead = await newSession(c);
     const m = await start(lead, "gated", "hi");
     await until(m, (s) => !s.busy && s.items.some((x: any) => x.type === "assistant"));
     const relay = async () => (await state(lead)).team.relay.sent;
@@ -548,12 +532,12 @@ describe("over HTTP (stub server)", () => {
   }, 60_000);
 
   test("masking, the export and search of a team message", async () => {
-    const lead = await newSession();
+    const lead = await newSession(c);
     const m = await start(lead, "masky", "hi");
     await until(m, (s) => !s.busy && s.items.some((x: any) => x.type === "assistant"));
     // a call whose arguments hold a known secret is refused before it runs (as every tool call is): nothing is sent
     const before = tools(await state(lead)).length;
-    await send(lead, `STUB_SECRET_TOOL:team ${JSON.stringify({ action: "send", to: "masky", message: "key @STUB_SECRET@ findme" })}`);
+    await send(c, lead, `STUB_SECRET_TOOL:team ${JSON.stringify({ action: "send", to: "masky", message: "key @STUB_SECRET@ findme" })}`);
     const lt = await until(lead, (s) => !s.busy && tools(s).length > before && done(tools(s).at(-1)) && tools(s).at(-1));
     expect([String(lt.output).includes("secret"), failed(lt)]).toEqual([true, true]);
     // nothing reached the member
@@ -576,7 +560,7 @@ describe("over HTTP (stub server)", () => {
     symlinkSync(outside, join(ws, "pkg", "out-link"));
     symlinkSync(join(ws, "pkg", "sub"), join(ws, "in-link"));
     mkdirSync(join(ws, ".piayn", "worktrees", "999"), { recursive: true });
-    const lead = await newSession();
+    const lead = await newSession(c);
     const DONT = " Do not work around it: tell the user.";
     const refused = async (cwd: string, want: string) => {
       const t = await call(lead, { action: "start", name: "cwd-x", message: "hi", cwd });
@@ -597,7 +581,7 @@ describe("over HTTP (stub server)", () => {
     expect([t.output, failed(t)]).toEqual([expect.stringMatching(/^Started in-pkg \(session \d+\) in pkg\/sub on piayn-stub\/stub/), false]);
     const m = sidOf(t);
     await until(m, (s) => !s.busy && s.items.some((x: any) => x.type === "assistant"));
-    await send(m, "STUB_CWD");
+    await send(c, m, "STUB_CWD");
     await until(m, (s) => !s.busy && s.items.findLast((x: any) => x.type === "assistant")?.text === `cwd=${ws}/pkg/sub`);
     expect((await state(m)).projectId).toBe(TEST_PROJECT);
     expect((await call(lead, { action: "list" })).output).toStartWith(`in-pkg (session ${m}, in pkg/sub): `);
@@ -611,7 +595,7 @@ describe("over HTTP (stub server)", () => {
       expect([sh.status, sh.output]).toEqual(["done", `${ws}/pkg/sub\n`]);
       // ...and its agent's own bash tool
       const before = tools(await state(m)).length;
-      await send(m, `STUB_TOOL:bash ${JSON.stringify({ command: "pwd" })}`);
+      await send(c, m, `STUB_TOOL:bash ${JSON.stringify({ command: "pwd" })}`);
       const b = await until(m, (s) => { const x = tools(s); return !s.busy && x.length > before && done(x.at(-1)) && x.at(-1); });
       expect(String(b.output).trim()).toBe(`${ws}/pkg/sub`);
     }
@@ -623,7 +607,7 @@ describe("over HTTP (stub server)", () => {
     const blank = await start(lead, "blank-cwd", "hi", { cwd: "  " });
     expect((await call(lead, { action: "list" })).output).toContain(`blank-cwd (session ${blank}): `);
     await until(blank, (s) => !s.busy && s.items.some((x: any) => x.type === "assistant"));
-    await send(blank, "STUB_CWD");
+    await send(c, blank, "STUB_CWD");
     await until(blank, (s) => !s.busy && s.items.findLast((x: any) => x.type === "assistant")?.text === `cwd=${ws}`);
     // the pure part: a cwd that is not a string; no folder at all
     expect(await memberFolder({ asked: 5, leadCwd: ws, root: ws })).toEqual({ refuse: "cwd must be a folder path." });
@@ -654,7 +638,7 @@ describe("over HTTP (stub server)", () => {
     const wtPath = join(realpathSync(proj), ".piayn", "worktrees", lead);
     const m = await start(lead, "wt-member", "hello");
     await until(m, (s) => !s.busy && s.items.some((x: any) => x.type === "assistant"));
-    await send(m, "STUB_CWD"); // (a person asks the member: the folder its model is told)
+    await send(c, m, "STUB_CWD"); // (a person asks the member: the folder its model is told)
     const ms = await until(m, (s) => !s.busy && s.items.some((x: any) => x.type === "assistant" && String(x.text).startsWith("cwd=")) && s);
     expect(ms.items.filter((x: any) => x.type === "assistant").at(-1).text).toBe(`cwd=${wtPath}`);
     expect(ms.worktree).toEqual({ branch });
@@ -677,7 +661,7 @@ describe("over HTTP (stub server)", () => {
     await answered(lead, "wt-sub");
     await until(sub, (s) => !s.busy && s.items.some((x: any) => x.type === "assistant"));
     expect((await state(sub)).worktree).toEqual({ branch });
-    await send(sub, "STUB_CWD");
+    await send(c, sub, "STUB_CWD");
     await until(sub, (s) => !s.busy && s.items.findLast((x: any) => x.type === "assistant")?.text === `cwd=${wtPath}/d`);
     await until(lead, (s) => !s.busy);
     const rm = await c.call(`/api/sessions/${lead}/worktree`, { method: "DELETE", headers: { origin: srv.base, "content-type": "application/json" } });
@@ -698,18 +682,18 @@ describe("over HTTP (stub server)", () => {
 describe("(Stage 5.0h, D266) the end of a member's run comes back to the lead by itself", () => {
   /** A member busy with a person's long command (so the lead's messages to it wait in its queue). */
   async function busyWith(id: string, command: string) {
-    await send(id, `STUB_BASH:${command}`);
+    await send(c, id, `STUB_BASH:${command}`);
     await until(id, (s) => s.busy && tools(s).at(-1)?.status === "running");
   }
   test("a failed run is told as such; a lead deleted meanwhile is told nothing", async () => {
-    const lead = await newSession();
+    const lead = await newSession(c);
     // a model error (the stub's provider refuses with 400): "failed", why fenced
     const fail = `STUB_LIMIT:${JSON.stringify({ until: Date.now() + 3_600_000, status: 400, text: "400 invalid_request_error: the stub refuses" })}`;
     await start(lead, "faily", fail);
     const f = teamMsgs(await state(lead)).find((x: any) => x.from === "faily");
     expect([f.note, f.text]).toEqual(["failed", expect.stringContaining("the stub refuses")]);
     // the lead deleted while its member works on its message: nothing is sent anywhere
-    const gone = await newSession();
+    const gone = await newSession(c);
     const orphan = await start(gone, "orphan", "hi");
     const work = gate(WS, "orphan");
     await busyWith(orphan, work.cmd);
@@ -724,7 +708,7 @@ describe("(Stage 5.0h, D266) the end of a member's run comes back to the lead by
   // (Stage 5.3d) the lead's message waits in the member's queue behind a person's command; a person's Stop holds it
   // (5.0d): the reporter follows it as the subagents' does (src/durable-wait.ts), so the lead is not told to send it again
   test("(5.3d) a person's Stop holds the lead's message: the lead hears it waits (not counted), then the answer once sent, or that it was withdrawn", async () => {
-    const lead = await newSession();
+    const lead = await newSession(c);
     const m = await start(lead, "holdy", "hi");
     const lastOf = async () => teamMsgs(await state(lead)).filter((x: any) => x.from === "holdy").at(-1);
     const holdOne = async (text: string, n: number) => {
@@ -753,7 +737,7 @@ describe("(Stage 5.0h, D266) the end of a member's run comes back to the lead by
   }, 90_000);
 
   test("over the relay count the answers wait until Continue, then come, each counted", async () => {
-    const lead = await newSession();
+    const lead = await newSession(c);
     const m = await start(lead, "slowpoke", "hi");
     const b = await start(lead, "busy-b", "hi");
     const cc = await start(lead, "busy-c", "hi");
@@ -768,7 +752,7 @@ describe("(Stage 5.0h, D266) the end of a member's run comes back to the lead by
       ...Array.from({ length: 18 }, (_, i) => ["team", { action: "send", to: i % 2 ? "busy-b" : "busy-c", message: `wait ${i}`, steer: true }]),
     ];
     const before = tools(await state(lead)).length;
-    await send(lead, `STUB_CALLS:${JSON.stringify(sends)}`);
+    await send(c, lead, `STUB_CALLS:${JSON.stringify(sends)}`);
     const all = await until(lead, (st) => { const t = tools(st).slice(before); return !st.busy && t.length === 20 && t.every(done) && t; }, 30_000);
     expect(all.every((x: any) => !failed(x))).toBe(true);
     expect((await state(lead)).team.relay).toEqual({ sent: 20, max: 20, paused: true });
@@ -791,7 +775,7 @@ describe("(Stage 5.0h, D266) the end of a member's run comes back to the lead by
 
   // (Stage 5.2b, D273) a member at work is in its lead's linkedProgress, as a subagent is in its parent's
   test("(5.2b) a lead's state: its member at work's progress (turns, tools, since, now); none once it stops; none in the member's own", async () => {
-    const lead = await newSession();
+    const lead = await newSession(c);
     const m = await start(lead, "progressy", "hi");
     await busyWith(m, `sleep 30.${TAG}`);
     const p = await until(lead, (st) => st.linkedProgress?.[m]?.turns >= 1 && st.linkedProgress[m]);

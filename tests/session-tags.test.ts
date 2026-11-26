@@ -6,6 +6,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { MAX_TAG_CHARS, MAX_TAGS, normalizeTags, tagsField, TagsInvalid } from "../src/session-tags.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { poll } from "./helpers/poll.ts";
 import { client, waitReply, type Client } from "./helpers/http.ts";
 import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
 
@@ -61,15 +62,6 @@ function tagEvents(base: string) {
   })();
   return { seen, close: () => ac.abort() };
 }
-async function until<T>(f: () => Promise<T | undefined | false> | T | undefined | false, what: string, ms = 10_000): Promise<T> {
-  const end = Date.now() + ms;
-  for (;;) {
-    const v = await f();
-    if (v) return v as T;
-    if (Date.now() > end) throw new Error(`timed out: ${what}`);
-    await Bun.sleep(20);
-  }
-}
 
 describe("session tags over HTTP", () => {
   const home = tmpHome("piayn-tags-");
@@ -101,7 +93,7 @@ describe("session tags over HTTP", () => {
       expect([r.status, r.j.tags, r.j.session.id, r.j.session.tags]).toEqual([200, ["bug", "ui"], a, ["bug", "ui"]]);
       expect((await row(a)).tags).toEqual(["bug", "ui"]);
       expect((await row(b)).tags).toBeUndefined(); // (none: no field)
-      await until(() => ev.seen.find((e) => e.id === a), "event: tags");
+      await poll("event: tags", () => ev.seen.find((e) => e.id === a));
       expect(ev.seen.find((e) => e.id === a)).toEqual({ id: a, tags: ["bug", "ui"] });
       // the list keeps its order: tags do not touch updatedAt
       const before = (await row(a)).updatedAt;
@@ -124,7 +116,7 @@ describe("session tags over HTTP", () => {
       r = await c.post(`/api/sessions/${b}/tags`, { tags: [] });
       expect([r.status, r.j.tags, r.j.session.tags]).toEqual([200, [], undefined]);
       expect((await row(b)).tags).toBeUndefined();
-      await until(() => ev.seen.find((e) => e.id === b && e.tags.length === 0), "event: tags for the removal");
+      await poll("event: tags for the removal", () => ev.seen.find((e) => e.id === b && e.tags.length === 0));
       expect(s.log()).toContain(`session ${a} tags set (3)`);
     } finally { ev.close(); }
   });

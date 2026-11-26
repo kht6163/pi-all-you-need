@@ -20,6 +20,7 @@ import { join } from "node:path";
 import * as T from "../src/ssh/types.ts";
 import { I18N_LOCALES } from "../src/static.ts";
 import { cleanEnv, ROOT, TAG, tmpHome } from "./helpers/env.ts";
+import { poll } from "./helpers/poll.ts";
 import { NO_SSH } from "./helpers/server.ts";
 import { FAKE_SSH, fakeSsh, sshCallEnv, sshEnv, SSH_CONFIG_MARK, type FakeSsh } from "./helpers/ssh.ts";
 import { privateSshd, REAL_SSH, sshdAvailable, type PrivateSshd } from "./helpers/sshd.ts";
@@ -34,15 +35,6 @@ afterAll(() => {
   for (const pid of left) try { process.kill(Number(pid), "SIGKILL"); } catch {}
 });
 
-const waitFor = async <V>(f: () => V | Promise<V>, ms = 10_000, what = "condition"): Promise<NonNullable<V>> => {
-  const until = Date.now() + ms;
-  for (;;) {
-    const v = await f();
-    if (v) return v as NonNullable<V>;
-    if (Date.now() > until) throw new Error(`timed out waiting for ${what}`);
-    await Bun.sleep(20);
-  }
-};
 const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 const pidsOf = (pattern: string) => Bun.spawnSync(["pgrep", "-xf", pattern]).stdout.toString().split("\n").filter(Boolean).map(Number);
 
@@ -197,7 +189,7 @@ async function master(f: FakeSsh, ctl: string, dest: string, extra: string[] = [
   let err = "";
   (async () => { for await (const c of p.stderr as ReadableStream<Uint8Array>) err += new TextDecoder().decode(c); })();
   const up = async () => (await fake(f, ["-F", "/dev/null", "-o", `ControlPath=${ctl}`, "-O", "check", "piayn"])).code === 0;
-  await waitFor(async () => p.exitCode !== null || await up(), 10_000, "the master");
+  await poll("the master", async () => p.exitCode !== null || await up(), { ms: 10_000 });
   return { p, err: () => err, up };
 }
 
@@ -273,7 +265,7 @@ describe("the fake ssh (tests/fixtures/fake-ssh)", () => {
     const check = await fake(f, ["-F", "/dev/null", "-o", `ControlPath=${ctl}`, "-O", "check", "piayn"]);
     expect([check.code, check.err]).toEqual([0, `Master running (pid ${m.p.pid})\n`]);
     expect((await fake(f, ["-F", "/dev/null", "-o", `ControlPath=${ctl}`, "-O", "exit", "piayn"])).code).toBe(0);
-    await waitFor(() => m.p.exitCode !== null, 5000, "the master's exit");
+    await poll("the master's exit", () => m.p.exitCode !== null, { ms: 5000 });
     expect([existsSync(ctl), existsSync(`${ctl}.fake`)]).toEqual([false, false]);
     // no master: ProxyCommand=/bin/false makes the "new connection" fail (spike 6-3); without it the fake falls back (logged)
     const gone = await fake(f, [...chanArgs(ctl), "echo should-not-run"]);
@@ -289,20 +281,20 @@ describe("the fake ssh (tests/fixtures/fake-ssh)", () => {
     const seen = join(f.dir, `eof-${TAG}`);
     const p = Bun.spawn([f.bin, ...chanArgs(ctl), `sleep 71.${TAG} & cat >/dev/null; echo eof > ${seen}; wait`], { cwd: tmp, env: sshCallEnv(f.clientHome), stdin: "pipe", stdout: "pipe", stderr: "pipe" });
     procs.push(p);
-    await waitFor(() => pidsOf(`sleep 71\\.${TAG}`).length === 1, 5000, "the remote command");
+    await poll("the remote command", () => pidsOf(`sleep 71\\.${TAG}`).length === 1, { ms: 5000 });
     p.kill("SIGKILL");
     await p.exited;
-    await waitFor(() => existsSync(seen), 5000, "the remote stdin's end");
+    await poll("the remote stdin's end", () => existsSync(seen), { ms: 5000 });
     expect(pidsOf(`sleep 71\\.${TAG}`).length).toBe(1); // the client is gone, its command is not (no watchdog in a plain sh)
     // the master goes away while a channel runs
     const seen2 = join(f.dir, `eof2-${TAG}`);
     const c = Bun.spawn([f.bin, ...chanArgs(ctl), `cat >/dev/null; echo eof > ${seen2}`], { cwd: tmp, env: sshCallEnv(f.clientHome), stdin: "pipe", stdout: "pipe", stderr: "pipe" });
     procs.push(c);
-    await waitFor(() => f.calls().filter((x) => x.mode === "channel" && x.command?.includes(seen2)).length === 1, 5000, "the channel");
+    await poll("the channel", () => f.calls().filter((x) => x.mode === "channel" && x.command?.includes(seen2)).length === 1, { ms: 5000 });
     await Bun.sleep(100);
     m.p.kill("SIGKILL");
     expect(await c.exited).toBe(255);
-    await waitFor(() => existsSync(seen2), 5000, "the remote stdin's end after the drop");
+    await poll("the remote stdin's end after the drop", () => existsSync(seen2), { ms: 5000 });
   });
 
   test("failures (§5.5 classify): ssh's own messages, exit 255; refuse_after is MaxSessions; delay, drop_after, motd", async () => {
@@ -326,12 +318,12 @@ describe("the fake ssh (tests/fixtures/fake-ssh)", () => {
     await master(g, ctl2, "t");
     const hold = Bun.spawn([g.bin, ...chanArgs(ctl2), "cat"], { cwd: tmp, env: sshCallEnv(g.clientHome), stdin: "pipe", stdout: "pipe", stderr: "pipe" });
     procs.push(hold);
-    await waitFor(() => g.calls().some((c) => c.mode === "channel" && c.command === "cat"), 5000, "the first channel");
+    await poll("the first channel", () => g.calls().some((c) => c.mode === "channel" && c.command === "cat"), { ms: 5000 });
     const refused = await fake(g, [...chanArgs(ctl2), "echo second"]);
     expect([refused.code, refused.out, refused.err.includes("Session open refused by peer")]).toEqual([255, "", true]);
     (hold.stdin as any).end();
     await hold.exited;
-    await waitFor(async () => (await fake(g, [...chanArgs(ctl2), "echo again"])).out === "again\n", 5000, "a slot again");
+    await poll("a slot again", async () => (await fake(g, [...chanArgs(ctl2), "echo again"])).out === "again\n", { ms: 5000 });
     g.fail("delay=300,motd");
     const t0 = Date.now();
     const ctl3 = join(g.dir, "slow.sock");
@@ -476,7 +468,7 @@ describe.skipIf(!sshdAvailable)("the private sshd (tests/helpers/sshd.ts) with t
     const m = Bun.spawn([REAL_SSH, "-F", s.config, ...MASTER, "-o", `ControlPath=${ctl}`, "-o", "ControlPersist=no", "--", s.alias],
       { cwd: s.dir, env, stdin: "ignore", stdout: "ignore", stderr: "pipe" });
     procs.push(m);
-    await waitFor(async () => (await call(REAL_SSH, ["-F", "/dev/null", "-o", `ControlPath=${ctl}`, "-O", "check", "piayn"], { env })).code === 0, 10_000, "the master");
+    await poll("the master", async () => (await call(REAL_SSH, ["-F", "/dev/null", "-o", `ControlPath=${ctl}`, "-O", "check", "piayn"], { env })).code === 0, { ms: 10_000 });
     const r = await call(REAL_SSH, [...chanArgs(ctl), "cat; echo; echo $HOME"], { env, stdin: "through the master" });
     expect([r.code, r.out.endsWith(`through the master\n${s.home}\n`)]).toEqual([0, true]);
     m.kill("SIGTERM");

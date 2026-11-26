@@ -18,7 +18,8 @@ import { scheduleRequest } from "../src/schedules.ts";
 import { MAX_SHELL_COMMAND, SHELL_CONTEXT_CHARS, SHELL_MAX_BYTES, ShellRefused, shellCommand, shellMessage, shellOutput, stripAnsi, tailLines, type ShellData } from "../src/shell.ts";
 import { registerShellRoutes } from "../src/features/shell.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
-import { client, type Client } from "./helpers/http.ts";
+import { client, stateOf, type Client } from "./helpers/http.ts";
+import { poll } from "./helpers/poll.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
 import { viewState } from "../src/durable-views.ts";
 
@@ -124,13 +125,7 @@ describe("the send gate (agent.ts registerSendGate) with a scheduled message", (
       expect([scheduled(waiting).length, waiting.busy ?? false, (await A.sessionSchedules(agent, conv)).schedules?.length]).toEqual([0, false, 1]);
       held = false;
       release();
-      const end = Date.now() + 10_000;
-      for (;;) {
-        const x = await st();
-        if (!x.busy && scheduled(x).length === 1 && x.items.some((i: any) => i.type === "assistant")) break;
-        if (Date.now() > end) throw new Error("the scheduled message did not go out");
-        await Bun.sleep(20);
-      }
+      await poll("the scheduled message out", st, { ok: (x: any) => !x.busy && scheduled(x).length === 1 && x.items.some((i: any) => i.type === "assistant") });
       expect(await A.sessionSchedules(agent, conv)).toEqual({});
       expect(await A.sessionOccupied(conv)).toBe(false);
     } finally {
@@ -156,16 +151,8 @@ describe("!cmd over HTTP (the project's sandbox)", () => {
   }, 40000);
   afterAll(async () => { await s?.stop(); });
 
-  async function until<T>(what: string, probe: () => T | Promise<T>, ok: (v: T) => unknown, ms = 30000): Promise<T> {
-    const end = Date.now() + ms;
-    for (;;) {
-      const v = await probe();
-      if (ok(v)) return v;
-      if (Date.now() > end) throw new Error(`timed out waiting for ${what}: ${JSON.stringify(v).slice(-400)}`);
-      await Bun.sleep(20);
-    }
-  }
-  const state = async (id = sid) => (await c.get(`/api/sessions/${id}/state`)).j;
+  const until = <T>(what: string, probe: () => T | Promise<T>, ok: (v: T) => unknown, ms = 30000) => poll(what, probe, { ok, ms });
+  const state = (id = sid) => stateOf(c, id);
   const shells = (st: any) => (st.items ?? []).filter((i: any) => i.type === "shell");
   /** Runs one command and waits for its card (the session's n-th): that card. */
   async function run(command: string, context = true) {

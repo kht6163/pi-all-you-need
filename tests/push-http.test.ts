@@ -22,6 +22,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { join } from "node:path";
 import { bwrapAvailable } from "../src/sandbox.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
+import { poll } from "./helpers/poll.ts";
 import { gitHttpRemote, gitIn, HTTP_BACKEND, FAKE_GH_TOKEN, type GitHttpRemote } from "./helpers/git-remote.ts";
 import { client, tool, type Client } from "./helpers/http.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
@@ -31,15 +32,6 @@ cleanEnv();
 const tmp = tmpHome("piayn-push-http-");
 const FAKE_GH = join(ROOT, "tests", "fixtures", "fake-gh");
 const home = join(tmp, "home"), repo = join(tmp, "repo"), cfg = join(tmp, "gh-config"), fakeHome = join(tmp, "fake-home");
-async function until<T>(f: () => Promise<T | undefined | false> | T | undefined | false, ms = 10_000, what = "condition"): Promise<T> {
-  const end = Date.now() + ms;
-  for (;;) {
-    const v = await f();
-    if (v) return v as T;
-    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
-    await Bun.sleep(20);
-  }
-}
 /** The host git groups' pgid files push left (data/run/pgids/push-<pid>). */
 const pgidFiles = () => { try { return readdirSync(join(home, "data", "run", "pgids")).filter((f) => f.startsWith("push-")); } catch { return []; } };
 
@@ -133,7 +125,7 @@ describe.skipIf(!bwrapAvailable() || !HTTP_BACKEND)("push over HTTP (fake gh, lo
     expect(done).toMatchObject({ status: 200, j: { ok: true, pushed: { repo: "acme/api", branch: "feat", sha, newBranch: true, compareUrl: "https://github.com/acme/api/compare/main...feat" } } });
     expect(remoteHead("feat")).toBe(sha);
     // the transcript's note (the model's [note] too), the log line with the peer and never the token, the record
-    const st = await until(async () => { const x = (await c.get(`/api/sessions/${id}/state`)).j; return x.items?.find((i: any) => i.type === "note" && i.code === "push_done") ? x : undefined; }, 10_000, "the push note");
+    const st = await poll("the push note", async () => { const x = (await c.get(`/api/sessions/${id}/state`)).j; return x.items?.find((i: any) => i.type === "note" && i.code === "push_done") ? x : undefined; }, { ms: 10_000 });
     expect(st.items.find((i: any) => i.code === "push_done")).toMatchObject({ params: { repo: "acme/api", branch: "feat", sha7: sha.slice(0, 7), count: 1, kind: "new" } });
     expect(s.log()).toContain(`session ${id}: pushed ${sha.slice(0, 7)} to acme/api:feat (1 commit, new branch) from 127.0.0.1`);
     expect(s.log()).not.toContain(FAKE_GH_TOKEN);
@@ -183,12 +175,12 @@ describe.skipIf(!bwrapAvailable() || !HTTP_BACKEND)("push over HTTP (fake gh, lo
     const ac = new AbortController();
     const pending = fetch(`${s.base}/api/sessions/${id}/push`, { method: "POST", headers: { origin: s.base, "content-type": "application/json" }, body: JSON.stringify({ action: "preview" }), signal: ac.signal }).catch((e) => e);
     try {
-      await until(() => pgidFiles().length > 0, 15_000, "a host git waiting on the remote");
+      await poll("a host git waiting on the remote", () => pgidFiles().length > 0, { ms: 15_000 });
       ac.abort();
       await pending;
-      await until(() => pgidFiles().length === 0, 5_000, "the host git's group killed");
+      await poll("the host git's group killed", () => pgidFiles().length === 0, { ms: 5_000 });
     } finally { remote.delayMs = 0; }
-    const pv = await until(async () => { const r = await act(id, { action: "preview" }); return r.j.code === "push_running" ? undefined : r; }, 10_000, "the project's lock let go");
+    const pv = await poll("the project's lock let go", async () => { const r = await act(id, { action: "preview" }); return r.j.code === "push_running" ? undefined : r; }, { ms: 10_000 });
     expect(pv).toMatchObject({ status: 200, j: { preview: { stage: "ready", sha } } });
     await act(id, { action: "cancel", token: pv.j.preview.token });
   }, 60_000);
@@ -199,12 +191,12 @@ describe.skipIf(!bwrapAvailable() || !HTTP_BACKEND)("push over HTTP (fake gh, lo
     expect(await act(pip, { action: "preview" })).toMatchObject({ status: 409, j: { code: "project_unavailable", params: { reason: "project_removed" } } });
     const parent = await mk();
     await c.post(`/api/sessions/${parent}/messages`, { text: `STUB_TOOL:subagent ${JSON.stringify({ action: "spawn", name: "helper", message: "hello" })}` });
-    const child = await until(async () => { const x = (await c.get(`/api/sessions/${parent}/state`)).j; return !x.busy && (x.subagents ?? []).find((y: any) => y.name === "helper")?.id; }, 15_000, "the subagent");
+    const child = await poll("the subagent", async () => { const x = (await c.get(`/api/sessions/${parent}/state`)).j; return !x.busy && (x.subagents ?? []).find((y: any) => y.name === "helper")?.id; }, { ms: 15_000 });
     expect((await c.get(`/api/sessions/${child}/push`)).j).toEqual({ ok: true, enabled: true, refused: "push_subagent" });
     expect(await act(child, { action: "preview" })).toMatchObject({ status: 409, j: { code: "push_subagent" } });
     const busy = await mk();
     await c.post(`/api/sessions/${busy}/messages`, { text: "STUB_BASH:sleep 30" });
-    await until(async () => (await c.get(`/api/sessions/${busy}/state`)).j.busy, 10_000, "the session working");
+    await poll("the session working", async () => (await c.get(`/api/sessions/${busy}/state`)).j.busy, { ms: 10_000 });
     expect(await act(busy, { action: "preview" })).toMatchObject({ status: 409, j: { code: "push_busy" } });
     await c.post(`/api/sessions/${busy}/abort`, {});
   }, 60_000);

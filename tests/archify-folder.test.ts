@@ -10,7 +10,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
-import { client, runTools, waitReply } from "./helpers/http.ts";
+import { client, newSession, runTools, waitReply } from "./helpers/http.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
@@ -40,7 +40,6 @@ describe("the session's Archify folder", () => {
     pid = p.j.project?.id ?? p.j.id;
   });
   afterAll(() => s?.stop());
-  const newSession = async () => String((await c.post("/api/sessions", { projectId: pid })).j.id);
   const ask = async (id: string, text: string, want: string) => { await c.post(`/api/sessions/${id}/messages`, { text }); return (await waitReply(c, id, want)).text; };
   /**
    * A call that makes the folder (its candidate is not a diagram unless given: finalize fails, the folder and the file
@@ -49,7 +48,7 @@ describe("the session's Archify folder", () => {
   const touch = async (id: string, candidate = "{}") => (await runTools(c, id, `/skill:archify STUB_TOOL:archify ${JSON.stringify({ type: "workflow", name: "probe", candidate })}`, 120_000))[0];
 
   test("no prompt section names it: two sessions (and a fork) of a project get the same system prompt", async () => {
-    const a = await newSession(), b = await newSession();
+    const a = await newSession(c, { projectId: pid }), b = await newSession(c, { projectId: pid });
     expect(await ask(a, "STUB_SECTION:archify_output", "archify_output=")).toBe("archify_output=(none)");
     const ha = await ask(a, "STUB_SYSTEM", "system="), hb = await ask(b, "STUB_SYSTEM", "system=");
     expect(ha).toMatch(/^system=[0-9a-f]{16}$/);
@@ -64,7 +63,7 @@ describe("the session's Archify folder", () => {
   }, 60000);
 
   test("on the server, one per session (700); nothing in the project folder, git status stays clean", async () => {
-    const a = await newSession(), b = await newSession();
+    const a = await newSession(c, { projectId: pid }), b = await newSession(c, { projectId: pid });
     await touch(a); await touch(b);
     expect([readFileSync(join(folderOf(a), "probe", "candidate.json"), "utf8"), existsSync(folderOf(b))]).toEqual(["{}", true]);
     expect((statSync(folderOf(a)).mode & 0o777).toString(8)).toBe("700");
@@ -73,7 +72,7 @@ describe("the session's Archify folder", () => {
   }, 60000);
 
   test("the viewer reads an artifact there (view and html), confined to the folder; another session's folder is not its", async () => {
-    const a = await newSession(), b = await newSession();
+    const a = await newSession(c, { projectId: pid }), b = await newSession(c, { projectId: pid });
     const t = await touch(a, readFileSync(EXAMPLE, "utf8"));
     const artifact = join(folderOf(a), "probe", "probe.html");
     expect([t.archify?.gates?.deliver, t.archify?.artifact]).toEqual(["pass", artifact]); // (delivered: no Chrome here, the browser check skipped)
@@ -92,7 +91,7 @@ describe("the session's Archify folder", () => {
   }, 130000);
 
   test("deleting a session removes its folder and scratch HOME (a link keeps its target) and Stage 3.8p's folder in the project; others stay", async () => {
-    const a = await newSession(), b = await newSession();
+    const a = await newSession(c, { projectId: pid }), b = await newSession(c, { projectId: pid });
     await touch(a); await touch(b);
     symlinkSync(OUT, join(folderOf(a), "out-link"));
     const legacy = join(P, ".piayn", "archify", a);
@@ -104,7 +103,7 @@ describe("the session's Archify folder", () => {
     expect(readFileSync(join(OUT, "keep.txt"), "utf8")).toBe("outside\n");
     expect(s.log()).toContain(`archify folder of session ${a} removed (session deleted)`);
     // a session that never had a folder: nothing to remove, no error
-    const n = await newSession();
+    const n = await newSession(c, { projectId: pid });
     expect((await c.post(`/api/sessions/${n}/delete`, {})).status).toBe(200);
     expect(s.log()).not.toContain(`archify folder of session ${n}`);
   }, 60000);

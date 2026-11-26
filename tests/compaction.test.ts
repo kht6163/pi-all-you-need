@@ -11,8 +11,8 @@ import { context as ctx, createSession, durableSettings, openAgent, usageSummary
 import { COMPACTION_FILE, compactionPolicyFor, compactionReader, compactionSettings, RESERVE_LIMIT, reservingReader, summaryReserve } from "../src/compaction.ts";
 import { modelsGeneration } from "../src/registry.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
-import { client, type Client } from "./helpers/http.ts";
-import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
+import { client, newSession, pollState, stateOf, type Client } from "./helpers/http.ts";
+import { startServer, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-compaction-");
@@ -250,12 +250,9 @@ describe("over HTTP (stub model)", () => {
   afterAll(async () => { await srv?.stop(); });
 
   test("the state's meter has the stub model's threshold; a context above it compacts before the next answer", async () => {
-    const id = String((await c.post("/api/sessions", { projectId: TEST_PROJECT })).j.id);
-    const state = async () => (await c.get(`/api/sessions/${id}/state`)).j;
-    const until = async <T>(pick: (s: any) => T, ms = 20_000): Promise<T> => {
-      const end = Date.now() + ms;
-      for (;;) { const s = await state(); const v = pick(s); if (v) return v; if (Date.now() > end) throw new Error(JSON.stringify(s).slice(-800)); await Bun.sleep(25); }
-    };
+    const id = await newSession(c);
+    const state = () => stateOf(c, id);
+    const until = <T>(pick: (s: any) => T, ms = 20_000) => pollState(c, id, pick, { ms, every: 25 });
     expect((await c.post(`/api/sessions/${id}/messages`, { text: "x".repeat(4_000) })).status).toBe(202);
     let s = await until((st) => !st.busy && st.items.some((x: any) => x.type === "assistant") && st);
     expect([s.usage.contextWindow, s.usage.compactAt, s.usage.compactBackgroundAt]).toEqual([200_000, 500, 0]);

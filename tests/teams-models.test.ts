@@ -12,8 +12,8 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { createTeams, TEAM_GUIDE } from "../src/teams.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
-import { client, sseState, type Client } from "./helpers/http.ts";
-import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
+import { client, newSession, pollState, send, sseState, stateOf, type Client } from "./helpers/http.ts";
+import { startServer, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-team-models-");
@@ -53,24 +53,9 @@ describe("the tool's schema and text", () => {
   });
 });
 
-const state = async (k: Client, id: string) => (await k.get(`/api/sessions/${id}/state`)).j;
-/** Polls until `pick(state)` is truthy (20 ms steps); returns it. */
-async function until<T>(k: Client, id: string, pick: (st: any) => T, ms = 15_000): Promise<T> {
-  const end = Date.now() + ms;
-  for (;;) {
-    const st = await state(k, id);
-    const v = pick(st);
-    if (v) return v;
-    if (Date.now() > end) throw new Error(`timed out: ${JSON.stringify(st).slice(-1500)}`);
-    await Bun.sleep(20);
-  }
-}
-const newSession = async (k: Client) => {
-  const r = await k.post("/api/sessions", { projectId: TEST_PROJECT });
-  expect(r.status).toBe(201);
-  return String(r.j.id);
-};
-const send = async (k: Client, id: string, text: string) => { const r = await k.post(`/api/sessions/${id}/messages`, { text }); expect([r.status, r.j.code]).toEqual([202, undefined]); };
+const state = stateOf;
+/** Polls until `pick(state)` is truthy; returns it. */
+const until = <T>(k: Client, id: string, pick: (st: any) => T, ms = 15_000) => pollState(k, id, pick, { ms });
 const tools = (st: any) => (st.items ?? []).filter((x: any) => x.type === "tool");
 const cards = (st: any) => (st.items ?? []).filter((x: any) => x.type === "team-member").length;
 const answers = (st: any): string[] => (st.items ?? []).filter((x: any) => x.type === "assistant").map((x: any) => String(x.text ?? ""));

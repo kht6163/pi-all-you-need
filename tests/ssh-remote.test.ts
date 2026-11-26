@@ -15,6 +15,7 @@ import { spawnSync } from "node:child_process";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { client, runTools, waitReply, type Client } from "./helpers/http.ts";
 import { SSH_PATHS } from "../src/ssh/types.ts";
+import { poll } from "./helpers/poll.ts";
 import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
 import { fakeSsh, sshEnv, type FakeSsh } from "./helpers/ssh.ts";
 import { lspEnv, lspFixture, rustRelease } from "./helpers/lsp.ts";
@@ -26,15 +27,6 @@ let srv: Srv, c: Client, f: FakeSsh;
 let rust: ReturnType<typeof rustRelease>;
 let hostId = "", pid = "", rhome = "", root = "";
 
-const waitFor = async <V>(fn: () => V | Promise<V>, ms = 15_000, what = "condition") => {
-  const until = Date.now() + ms;
-  for (;;) {
-    const v = await fn();
-    if (v) return v;
-    if (Date.now() > until) throw new Error(`timed out waiting for ${what}`);
-    await Bun.sleep(20);
-  }
-};
 const git = (cwd: string, ...a: string[]) => spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main", ...a], { cwd, encoding: "utf8" });
 const row = async () => (await c.get("/api/projects")).j.projects.find((p: any) => p.id === pid);
 const hostState = async () => (await c.get("/api/ssh")).j.hosts.find((h: any) => h.id === hostId)?.state;
@@ -62,7 +54,7 @@ beforeAll(async () => {
   const add = await c.post("/api/ssh/hosts", { dest: "devbox", expect: r.j.hash });
   expect(add.status).toBe(201);
   hostId = add.j.id;
-  await waitFor(async () => (await hostState()) === "ready", 30_000, "the host ready");
+  await poll("the host ready", async () => (await hostState()) === "ready", { ms: 30_000 });
 }, 60_000);
 afterAll(async () => { await srv?.stop(); rust?.close(); });
 
@@ -111,7 +103,7 @@ describe("a remote project", () => {
   test("!cmd, the viewer, the Files tile, @ files, the Changes view and uploads on the host", async () => {
     const sh = await c.post(`/api/sessions/${sid}/shell`, { command: "echo bang-$((6*7)); pwd" });
     expect(sh.status).toBe(202);
-    const done = await waitFor(async () => { const st = (await c.get(`/api/sessions/${sid}/state`)).j; return (st.items ?? []).find((x: any) => x.type === "shell" && x.status !== "running"); }, 15_000, "the ! command");
+    const done = await poll("the ! command", async () => { const st = (await c.get(`/api/sessions/${sid}/state`)).j; return (st.items ?? []).find((x: any) => x.type === "shell" && x.status !== "running"); }, { ms: 15_000 });
     expect([done.status, done.output]).toEqual(["done", `bang-42\n${root}\n`]);
     const v = await c.get(`/api/sessions/${sid}/view?path=a.txt`);
     expect([v.status, v.j.text]).toEqual([200, "remote file\n"]);
@@ -162,7 +154,7 @@ describe("a remote project", () => {
     const [b] = await runTools(c, wsid, "STUB_BASH:pwd; git branch --show-current");
     expect([b.status, b.output]).toEqual(["done", `${wt}\npiayn/${wsid}\n`]);
     expect((await c.post(`/api/sessions/${wsid}/delete`, {})).status).toBe(200);
-    await waitFor(() => !existsSync(wt), 15_000, "the worktree removed");
+    await poll("the worktree removed", () => !existsSync(wt), { ms: 15_000 });
   }, 60_000);
 
   test("the prompt: the host's AGENTS.md and skills (read through the helper), the ssh_host section, the same system prompt for two sessions", async () => {
@@ -238,7 +230,7 @@ describe("a remote project", () => {
     const srvs = (await c.get("/api/lsp")).j.servers.filter((x: any) => x.projectId === pid);
     expect(srvs).toEqual([expect.objectContaining({ serverId: "typescript", state: "running", host: hostId, folders: [root] })]);
     // (the host's ps is asked at most every 5 s: polled, Stage 5.4e, not one look after a fixed 5.1 s)
-    expect(srvs[0].memoryMB ?? await waitFor(async () => (await c.get("/api/lsp")).j.servers.find((x: any) => x.projectId === pid)?.memoryMB, 15_000, "the host's memory of the server")).toBeGreaterThan(0);
+    expect(srvs[0].memoryMB ?? await poll("the host's memory of the server", async () => (await c.get("/api/lsp")).j.servers.find((x: any) => x.projectId === pid)?.memoryMB, { ms: 15_000 })).toBeGreaterThan(0);
     // rust-analyzer (Stage 3.9s): downloaded here for the host's OS and CPU, uploaded once, run from the host's cache
     writeFileSync(join(root, "m.rs"), "fn main() {}\n");
     const rs = (await runTools(c, sid, `STUB_TOOL:lsp ${JSON.stringify({ action: "symbols", path: "m.rs" })}`))[0];
@@ -296,7 +288,7 @@ describe("a remote project", () => {
       const r = await c.post(`/api/sessions/${sc}/shell`, { command });
       if (r.status !== 202) return r;
       const at = r.j.run.at;
-      return { status: 202, done: await waitFor(async () => ((await c.get(`/api/sessions/${sc}/state`)).j.items ?? []).find((x: any) => x.type === "shell" && x.at === at && x.status !== "running"), 15_000, "the ! command") };
+      return { status: 202, done: await poll("the ! command", async () => ((await c.get(`/api/sessions/${sc}/state`)).j.items ?? []).find((x: any) => x.type === "shell" && x.at === at && x.status !== "running"), { ms: 15_000 }) };
     };
     rmSync(pc, { recursive: true });
     const gone = await bang("echo never");

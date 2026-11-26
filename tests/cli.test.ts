@@ -13,6 +13,7 @@ import { checkPort, listenError, PortInUse } from "../src/server.ts";
 import { FATAL_CODES } from "../src/supervise.ts";
 import { gitSha, pkgVersion, versionInfo, versionLine } from "../src/version.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { poll } from "./helpers/poll.ts";
 import { spawnServe } from "./helpers/server.ts";
 
 cleanEnv();
@@ -31,11 +32,6 @@ const env = (extra: Record<string, string> = {}) => {
 function cli(args: string[]) {
   const r = Bun.spawnSync([BUN, join(ROOT, "bin/piayn.ts"), ...args], { env: env(), stdout: "pipe", stderr: "pipe", timeout: 30000 });
   return { code: r.exitCode, out: r.stdout.toString(), err: r.stderr.toString() };
-}
-async function waitFor(what: string, cond: () => boolean, ms = 30000) {
-  const until = Date.now() + ms;
-  while (Date.now() < until) { if (cond()) return; await Bun.sleep(50); }
-  throw new Error(`timed out waiting for ${what}`);
 }
 
 describe("Stage 2.5v: --help", () => {
@@ -149,7 +145,7 @@ describe("Stage 2.5v: the port", () => {
     try {
       const s = await spawnServe({ home: join(tmp, "home-busy"), env: { HOME: testHome }, port: held.port });
       expect(await s.p.exited).toBe(4);
-      await waitFor("the message", () => s.out().includes("already in use"), 5000);
+      await poll("the message", () => s.out().includes("already in use"), { ms: 5000, every: 50 });
       expect(s.out()).toContain(`piayn: port ${held.port} on 127.0.0.1 is already in use (is piayn already running? pick another with --port)`);
       expect(s.out()).not.toContain("piayn listening");
       const logFile = join(tmp, "home-busy", "logs", "server.log");
@@ -157,11 +153,11 @@ describe("Stage 2.5v: the port", () => {
       // the lock was let go: the same home serves once the port is free (below, on another port)
       const sv = await spawnServe({ home: join(tmp, "home-busy"), env: { HOME: testHome }, port: held.port, args: ["--supervise"] });
       expect(await sv.p.exited).toBe(4);
-      await waitFor("the supervisor's last line", () => sv.out().includes("(code 4); exiting"), 5000);
+      await poll("the supervisor's last line", () => sv.out().includes("(code 4); exiting"), { ms: 5000, every: 50 });
     } finally { held.stop(true); }
     const ok = await spawnServe({ home: join(tmp, "home-busy"), env: { HOME: testHome } });
     try {
-      await waitFor("the server", () => ok.out().includes("piayn listening"));
+      await poll("the server", () => ok.out().includes("piayn listening"), { ms: 30_000, every: 50 });
     } finally { ok.p.kill("SIGTERM"); await ok.p.exited; }
   }, 90000);
 });
@@ -172,7 +168,7 @@ describe("Stage 2.5v: GET /api/version and SIGHUP", () => {
     const s = await spawnServe({ home, env: { HOME: testHome } });
     let code: number | null = null;
     try {
-      await waitFor("the server", () => s.out().includes("piayn listening"));
+      await poll("the server", () => s.out().includes("piayn listening"), { ms: 30_000, every: 50 });
       const v = versionInfo();
       expect(s.out()).toContain(`(version ${v.version}${v.commit ? ` ${v.commit}` : ""}, auth off`);
       const r = await fetch(`${s.base}/api/version`);

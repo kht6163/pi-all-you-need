@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { busyConversations, ENDED_FIRST, ENDED_KEEP, PUSH_DELAY_MS, SessionActivity } from "../src/activity.ts";
 import { I18N_LOCALES } from "../src/static.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { poll } from "./helpers/poll.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
 import { appSource, cssSource, hookFns, htmlSource, loadLib, sseFns } from "./helpers/source.ts";
 
@@ -269,7 +270,7 @@ describe("busy / endedAt over HTTP and the sessions event", () => {
       }
     } catch {}
   })();
-  const until = async (ok: () => boolean | Promise<boolean>, ms = 15000) => { for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(50)) if (await ok()) return true; return false; };
+  const until = (ok: () => boolean | Promise<boolean>, ms = 15000) => poll("the condition", ok, { ms, every: 50 });
 
   test("start", async () => { s = await startServer({ home, env: SERVER_ENV }); }, 40000);
 

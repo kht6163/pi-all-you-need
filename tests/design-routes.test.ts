@@ -8,7 +8,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
-import { client, sseState } from "./helpers/http.ts";
+import { client, newSession, sseState } from "./helpers/http.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
@@ -22,7 +22,6 @@ const FRAME = { "sec-fetch-dest": "iframe", "sec-fetch-site": "same-origin" };
 describe("design routes", () => {
   let s: Srv, c: ReturnType<typeof client>, pid = "";
   const ext = (on: boolean) => c.post("/api/extensions", { id: "design", on });
-  const newSession = async () => String((await c.post("/api/sessions", { projectId: pid })).j.id);
   const open = (id: string, body: unknown) => c.post(`/api/sessions/${id}/design/open`, body);
   const list = async (id: string) => (await c.get(`/api/sessions/${id}/design`)).j;
   const raw = (path: string, headers: Record<string, string> = {}) => fetch(`${s.base}${path}`, { headers });
@@ -42,7 +41,7 @@ describe("design routes", () => {
   afterAll(() => s?.stop());
 
   test("the switch: off by default (writes 409 design_off, the list still answers); on: open a project's HTML file", async () => {
-    const id = await newSession();
+    const id = await newSession(c, { projectId: pid });
     expect((await c.get("/api/extensions")).j.extensions.find((e: any) => e.id === "design")).toMatchObject({ on: false, default: false });
     expect(await list(id)).toEqual({ designs: [], comments: {}, on: false });
     expect((await open(id, { path: "pages/Landing Page.html" })).j.code).toBe("design_off");
@@ -56,7 +55,7 @@ describe("design routes", () => {
     expect(l.designs[0].versions[0].ids).toBeUndefined(); // (the ids stay on the server)
     // {}: the newest design
     expect((await open(id, {})).j).toEqual({ design: "h-landing-page", version: 1 });
-    expect((await open(await newSession(), {})).j).toEqual({});
+    expect((await open(await newSession(c, { projectId: pid }), {})).j).toEqual({});
     // the project file is not changed; the copy is on the server, 600
     expect(readFileSync(join(P, "pages", "Landing Page.html"), "utf8")).toBe(PAGE);
     expect(readFileSync(join(HOME, "data", "design", id, "html", "landing-page", "v1.html"), "utf8")).toBe(PAGE);
@@ -64,7 +63,7 @@ describe("design routes", () => {
 
   test("open path: outside the project 403, not an HTML file 404, a known secret 422, bad bodies 400; Origin required", async () => {
     await ext(true);
-    const id = await newSession();
+    const id = await newSession(c, { projectId: pid });
     expect([(await open(id, { path: join(OUT, "out.html") })).status, (await open(id, { path: "pages/link-out.html" })).j.code]).toEqual([403, "outside_project"]);
     expect((await open(id, { path: "pages/notes.txt" })).j.code).toBe("no_such_file");
     expect((await open(id, { path: "pages/none.html" })).status).toBe(404);
@@ -86,7 +85,7 @@ describe("design routes", () => {
 
   test("open archify: the session's artifact as a version (its candidate and type kept), not again while it is the same; another version when it changed", async () => {
     await ext(true);
-    const id = await newSession();
+    const id = await newSession(c, { projectId: pid });
     const name = "workflow-checkout-20261028-101500", dir = join(HOME, "data", "archify", id, name);
     expect((await open(id, { archify: name })).j.code).toBe("no_such_design");
     mkdirSync(dir, { recursive: true });
@@ -114,7 +113,7 @@ describe("design routes", () => {
 
   test("page: the inspector first, the headers pinned, only as a same-site frame; source masked; another session's design 404", async () => {
     await ext(true);
-    const id = await newSession(), other = await newSession();
+    const id = await newSession(c, { projectId: pid }), other = await newSession(c, { projectId: pid });
     await open(id, { path: "pages/Landing Page.html" });
     const base = `/api/sessions/${id}/design/h-landing-page/v/1`;
     const r = await raw(`${base}/page`, FRAME);
@@ -138,7 +137,7 @@ describe("design routes", () => {
 
   test("state: design {count, rev} in /state and the SSE state after a change; nothing for a session without one; the folder goes with its session", async () => {
     await ext(true);
-    const id = await newSession();
+    const id = await newSession(c, { projectId: pid });
     expect((await c.get(`/api/sessions/${id}/state`)).j.design).toBeUndefined();
     const sse = await sseState(s.base, id);
     try {
@@ -154,7 +153,7 @@ describe("design routes", () => {
     expect(s.log()).toContain(`design folder of session ${id} removed (session deleted)`);
   }, 60000);
   test("GET /design/system (Stage 4.2b, D200): null without .pi/design/tokens.json; the system of the project's folder, masked; a link out of the project is not followed", async () => {
-    const id = await newSession();
+    const id = await newSession(c, { projectId: pid });
     expect((await c.get(`/api/sessions/${id}/design/system`)).j).toEqual({ system: null });
     const dir = join(P, ".pi", "design");
     mkdirSync(dir, { recursive: true });

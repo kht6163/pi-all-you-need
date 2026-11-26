@@ -11,7 +11,8 @@ import { join } from "node:path";
 import { bwrapAvailable } from "../src/sandbox.ts";
 import { stateTable } from "../src/features/state.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
-import { client, type Client } from "./helpers/http.ts";
+import { client, pollState, type Client } from "./helpers/http.ts";
+import { poll } from "./helpers/poll.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
@@ -27,35 +28,21 @@ const hostGit = (cwd: string, ...args: string[]) => {
 };
 
 /** Polls /state (20 ms steps, 15 s cap) until the session is idle with nothing queued and `ok` holds. */
-async function idle(c: Client, id: string, ok: (st: any) => boolean = () => true): Promise<any> {
-  let st: any = {};
-  for (const until = Date.now() + 15_000; Date.now() < until; await Bun.sleep(20)) {
-    st = (await c.get(`/api/sessions/${id}/state`)).j;
-    if (!st.busy && !(st.items ?? []).some((x: any) => x.queued) && ok(st)) return st;
-  }
-  throw new Error(`session ${id} did not settle: ${JSON.stringify(st).slice(-500)}`);
-}
+const idle = (c: Client, id: string, ok: (st: any) => boolean = () => true): Promise<any> =>
+  pollState(c, id, (st) => !st.busy && !(st.items ?? []).some((x: any) => x.queued) && ok(st) && st, { ms: 15_000, what: `session ${id} settled` });
 
 // A busy helper pool can answer the head after HEAD_WAIT_MS: the state then says branchPending instead of branch. Both
 // readers below try again (20 ms steps, 10 s cap) until the head is in (a read warms the server's HeadCache).
 /** The raw body of GET /state, once the head is known. */
 async function rawState(s: Srv, id: string): Promise<string> {
   let t = "";
-  for (const end = Date.now() + 10_000; Date.now() < end; await Bun.sleep(20)) {
-    t = await (await fetch(`${s.base}/api/sessions/${id}/state`)).text();
-    if (!("branchPending" in JSON.parse(t))) return t;
-  }
-  throw new Error(`head still pending: ${t.slice(-300)}`);
+  return poll("the head in the state", async () => !("branchPending" in JSON.parse(t = await (await fetch(`${s.base}/api/sessions/${id}/state`)).text())) && t, { ms: 10_000 });
 }
 
 /** The raw first SSE state of a session, once the head is known (a new stream each try). */
 async function firstSse(s: Srv, id: string): Promise<string> {
   let t = "";
-  for (const end = Date.now() + 10_000; Date.now() < end; await Bun.sleep(20)) {
-    t = await firstSseOnce(s, id);
-    if (!("branchPending" in JSON.parse(t))) return t;
-  }
-  throw new Error(`head still pending: ${t.slice(-300)}`);
+  return poll("the head in the first SSE state", async () => !("branchPending" in JSON.parse(t = await firstSseOnce(s, id))) && t, { ms: 10_000 });
 }
 
 /** The raw `data:` of the first SSE state of a session (named events skipped), then the stream is closed. */
@@ -173,10 +160,7 @@ describe.skipIf(!bwrapAvailable() || !hasGit)("GET /state and the SSE state: key
         }
       } catch {}
     })();
-    const until = async (what: string, ok: (st: any) => boolean) => {
-      for (const end = Date.now() + 10_000; Date.now() < end; await Bun.sleep(20)) if (seen.length && ok(seen[seen.length - 1])) return seen[seen.length - 1];
-      throw new Error(`stream: ${what}: ${JSON.stringify(seen[seen.length - 1] ?? {}).slice(-300)}`);
-    };
+    const until = (what: string, ok: (st: any) => boolean) => poll(`stream: ${what}`, () => seen.length && ok(seen[seen.length - 1]) && seen[seen.length - 1], { last: () => seen[seen.length - 1] });
     try {
       await until("the first state", (x) => !!x.plan && !!x.goal && !!x.schedules && "branch" in x);
       expect((await c.post(`/api/sessions/${fa}/plan`, { on: false })).status).toBe(200);

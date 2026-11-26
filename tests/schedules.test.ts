@@ -14,6 +14,7 @@ import { MAX_SCHEDULE_TEXT, ScheduleDoc, ScheduleRefused, scheduleRequest, sched
 import { registerSecret } from "../src/mask.ts";
 import { transcriptMarkdown } from "../src/export.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { poll } from "./helpers/poll.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
 import { viewState } from "../src/durable-views.ts";
 import { skippedNote } from "../src/pip.ts";
@@ -101,15 +102,6 @@ describe("the schedule task in the agent (harness clock moved ahead)", () => {
   type Opened = Awaited<ReturnType<typeof A.openAgent>>;
   async function state(c: any) { const v = await viewState(c, ctx); const s = A.summarize(v.value); v.dispose?.(); return s; }
   const scheduledUsers = (s: any) => s.items.filter((i: any) => i.type === "user" && i.scheduled);
-  async function until<T>(f: () => Promise<T | undefined | false>, ms = 10000): Promise<T> {
-    const end = Date.now() + ms;
-    for (;;) {
-      const v = await f();
-      if (v) return v as T;
-      if (Date.now() > end) throw new Error("timed out waiting");
-      await Bun.sleep(20);
-    }
-  }
   const req = (when: string, zone = "UTC") => scheduleRequest({ when, zone }, Date.now() + offset);
   let offset = 0;
   const logged: string[] = [];
@@ -143,7 +135,7 @@ describe("the schedule task in the agent (harness clock moved ahead)", () => {
       await Bun.sleep(150);
       expect(scheduledUsers(await state(c))).toEqual([]); // not yet
       offset = 31 * MIN;
-      const st = await until(async () => { const x = await state(c); return !x.busy && scheduledUsers(x).length && x.items.some((i: any) => i.type === "assistant") ? x : undefined; });
+      const st = await poll("the condition", async () => { const x = await state(c); return !x.busy && scheduledUsers(x).length && x.items.some((i: any) => i.type === "assistant") ? x : undefined; });
       const u = scheduledUsers(st);
       expect(u.map((i: any) => i.text)).toEqual(["check the build [REDACTED]"]);
       // the model got the prefix (the stub echoes its input)
@@ -163,18 +155,18 @@ describe("the schedule task in the agent (harness clock moved ahead)", () => {
       const s = await A.addSchedule(agent, c, req("every 10m ping"));
       expect(s.every).toEqual({ minutes: 10 });
       offset = 11 * MIN;
-      const after = await until(async () => { const l = (await A.sessionSchedules(agent, c)).schedules; return l?.[0]?.runs === 1 ? l[0] : undefined; });
+      const after = await poll("the condition", async () => { const l = (await A.sessionSchedules(agent, c)).schedules; return l?.[0]?.runs === 1 ? l[0] : undefined; });
       expect(after.next).toBeGreaterThan(Date.now() + 11 * MIN + 9 * MIN - 1000);
-      await until(async () => { const x = await state(c); return !x.busy && scheduledUsers(x).length === 1; });
+      await poll("the condition", async () => { const x = await state(c); return !x.busy && scheduledUsers(x).length === 1; });
       offset = 22 * MIN;
-      await until(async () => { const l = (await A.sessionSchedules(agent, c)).schedules; return l?.[0]?.runs === 2; });
-      await until(async () => { const x = await state(c); return !x.busy && scheduledUsers(x).length === 2; });
+      await poll("the condition", async () => { const l = (await A.sessionSchedules(agent, c)).schedules; return l?.[0]?.runs === 2; });
+      await poll("the condition", async () => { const x = await state(c); return !x.busy && scheduledUsers(x).length === 2; });
       const doc: any = await agent.harness.snapshot(ScheduleDoc, c.id, ctx);
       const taskId = doc.items["1"].taskId;
       expect(await A.cancelSchedule(agent, c, "1")).toBe(true);
       expect(await A.cancelSchedule(agent, c, "1")).toBe(false);
       expect(await A.sessionSchedules(agent, c)).toEqual({});
-      await until(async () => (await agent.harness.getTask(taskId, ctx) as any)?.state?.status === "terminal");
+      await poll("the condition", async () => (await agent.harness.getTask(taskId, ctx) as any)?.state?.status === "terminal");
       offset = 60 * MIN;
       await Bun.sleep(200);
       expect(scheduledUsers(await state(c)).length).toBe(2);
@@ -184,13 +176,13 @@ describe("the schedule task in the agent (harness clock moved ahead)", () => {
   test("a busy session gets it queued as a follow-up; it goes out after the run", async () => {
     await withAgent("busy", async (agent, c) => {
       await A.sendMessage(c, "STUB_BASH:sleep 2", undefined, undefined, "steer", undefined, undefined, agent.chooseNext);
-      await until(async () => (await state(c)).busy);
+      await poll("the condition", async () => (await state(c)).busy);
       await A.addSchedule(agent, c, req("in 10m later on"));
       offset = 11 * MIN;
-      const q = await until(async () => { const x = await state(c); return x.items.find((i: any) => i.queued && i.scheduled); });
+      const q = await poll("the condition", async () => { const x = await state(c); return x.items.find((i: any) => i.queued && i.scheduled); });
       expect([q.text, q.mode]).toEqual(["later on", "followUp"]);
       await c.waitForIdle(ctx);
-      const st = await until(async () => { const x = await state(c); return !x.busy && !x.items.some((i: any) => i.queued) && scheduledUsers(x).length ? x : undefined; });
+      const st = await poll("the condition", async () => { const x = await state(c); return !x.busy && !x.items.some((i: any) => i.queued) && scheduledUsers(x).length ? x : undefined; });
       const kinds = st.items.map((i: any) => i.type === "user" ? (i.scheduled ? "scheduled" : "user") : i.type);
       expect(kinds.indexOf("scheduled")).toBeGreaterThan(kinds.indexOf("user"));
     });
@@ -207,20 +199,20 @@ describe("the schedule task in the agent (harness clock moved ahead)", () => {
       await A.sendMessage(c, "STUB_BASH:sleep 30", undefined, undefined, "steer", undefined, undefined, agent.chooseNext);
       // its answer (the bash call's card) is in before the skips, so nothing comes between their lines (under load it
       // could land between them and part the fold)
-      await until(async () => { const x = await state(c); return x.busy && x.items.some((i: any) => i.type === "tool" && i.entryId !== undefined); });
+      await poll("the condition", async () => { const x = await state(c); return x.busy && x.items.some((i: any) => i.type === "tool" && i.entryId !== undefined); });
       await A.addSchedule(agent, c, req(`every 10m ping ${SECRET} and a long tail that goes past sixty characters of text`));
       await A.addSchedule(agent, c, req("in 15m once only"));
       offset = 11 * MIN;
-      await until(async () => (await sched1(agent, c))?.runs === 1);
-      await until(async () => queuedScheduled(await state(c)).length === 1);
+      await poll("the condition", async () => (await sched1(agent, c))?.runs === 1);
+      await poll("the condition", async () => queuedScheduled(await state(c)).length === 1);
       offset = 22 * MIN;
-      const s1 = await until(async () => { const s = await sched1(agent, c); return s?.skipped === 1 ? s : undefined; });
+      const s1 = await poll("the condition", async () => { const s = await sched1(agent, c); return s?.skipped === 1 ? s : undefined; });
       expect([s1.runs, typeof s1.skippedAt]).toEqual([1, "number"]);
       // the one-time message still goes (a skip is a repeat's only)
-      await until(async () => queuedScheduled(await state(c)).length === 2);
+      await poll("the condition", async () => queuedScheduled(await state(c)).length === 2);
       offset = 33 * MIN;
-      await until(async () => (await sched1(agent, c))?.skipped === 2);
-      const st = await until(async () => { const x = await state(c); return skipNotes(x)[0]?.params?.count === 2 ? x : undefined; });
+      await poll("the condition", async () => (await sched1(agent, c))?.skipped === 2);
+      const st = await poll("the condition", async () => { const x = await state(c); return skipNotes(x)[0]?.params?.count === 2 ? x : undefined; });
       expect(queuedScheduled(st).map((i: any) => i.text).filter((t: string) => t.startsWith("ping")).length).toBe(1);
       const notes = skipNotes(st);
       expect(notes.length).toBe(1);
@@ -236,43 +228,43 @@ describe("the schedule task in the agent (harness clock moved ahead)", () => {
       await A.stopSession(c);
       await c.waitForIdle(ctx);
       offset = 44 * MIN;
-      await until(async () => (await sched1(agent, c))?.skipped === 3);
+      await poll("the condition", async () => (await sched1(agent, c))?.skipped === 3);
       expect((await sched1(agent, c)).runs).toBe(1);
       // (Stage 5.1b) that skip says the Stop held it (its own line and log line), not that it is queued
-      const heldNotes = await until(async () => { const x = (await state(c)).items.filter((i: any) => i.code === "schedule_skipped_held"); return x.length ? x : undefined; });
+      const heldNotes = await poll("the condition", async () => { const x = (await state(c)).items.filter((i: any) => i.code === "schedule_skipped_held"); return x.length ? x : undefined; });
       expect([heldNotes.map((n: any) => n.params.count), skipNotes(await state(c)).length]).toEqual([[1], 1]);
       expect(logged.filter((l) => /scheduled message 1 skipped \(every 10 minutes\): its last one is held by a Stop \(3 skipped\)/.test(l)).length).toBe(1);
       // the held ones dropped: the next turn sends; skipped stays as it was (D257: it adds up)
       for (const h of await agent.held.view(agent.harness, c.id)) await agent.held.drop(c, h.key);
       offset = 55 * MIN;
-      const s2 = await until(async () => { const s = await sched1(agent, c); return s?.runs === 2 ? s : undefined; });
+      const s2 = await poll("the condition", async () => { const s = await sched1(agent, c); return s?.runs === 2 ? s : undefined; });
       expect(s2.skipped).toBe(3);
-      await until(async () => { const x = await state(c); return !x.busy && scheduledUsers(x).some((i: any) => !i.queued && i.text.startsWith("ping")); });
+      await poll("the condition", async () => { const x = await state(c); return !x.busy && scheduledUsers(x).some((i: any) => !i.queued && i.text.startsWith("ping")); });
     });
   }, 30000);
 
   test("a skip looks at the queue itself: the turn's own request already in (a crash rerun) sends; one moved by an Interrupt still waits", async () => {
     await withAgent("skip-rerun", async (agent, c) => {
       await A.sendMessage(c, "STUB_BASH:sleep 30", undefined, undefined, "steer", undefined, undefined, agent.chooseNext);
-      await until(async () => (await state(c)).busy);
+      await poll("the condition", async () => (await state(c)).busy);
       await A.addSchedule(agent, c, req("every 10m ping"));
       offset = 11 * MIN;
-      await until(async () => (await sched1(agent, c))?.runs === 1);
+      await poll("the condition", async () => (await sched1(agent, c))?.runs === 1);
       // the second turn's message was admitted before a crash (its request id is in): the rerun sends it (the same id,
       // nothing new) and moves on, no skip
       const taskId = ((await agent.harness.snapshot(ScheduleDoc, c.id, ctx)) as any).items["1"].taskId;
       await A.withdrawQueued(c);
       await A.sendMessage(c, "ping", `schedule:${taskId}-1`, undefined, "followUp", undefined, undefined, agent.chooseNext, undefined, { id: "1" });
       offset = 22 * MIN;
-      const s = await until(async () => { const x = await sched1(agent, c); return x?.runs === 2 ? x : undefined; });
+      const s = await poll("the condition", async () => { const x = await sched1(agent, c); return x?.runs === 2 ? x : undefined; });
       expect(s.skipped ?? 0).toBe(0);
       expect(queuedScheduled(await state(c)).length).toBe(1);
       // an Interrupt moves the queued message (it goes in again under a `~<id>` request id): it still waits, so a skip
       const x = await A.sendMessage(c, "STUB_BASH:sleep 30", "interrupter", undefined, "followUp", undefined, undefined, agent.chooseNext);
       expect(await agent.moveQueued(c, Number(x.id), "interrupt")).toBe("moved");
-      await until(async () => { const st = await state(c); return st.busy && !st.items.some((i: any) => i.queued && !i.scheduled) && queuedScheduled(st).length === 1; });
+      await poll("the condition", async () => { const st = await state(c); return st.busy && !st.items.some((i: any) => i.queued && !i.scheduled) && queuedScheduled(st).length === 1; });
       offset = 33 * MIN;
-      await until(async () => (await sched1(agent, c))?.skipped === 1);
+      await poll("the condition", async () => (await sched1(agent, c))?.skipped === 1);
       expect(queuedScheduled(await state(c)).length).toBe(1);
       expect((await sched1(agent, c)).runs).toBe(2);
       await A.stopSession(c);
@@ -289,7 +281,7 @@ describe("the schedule task in the agent (harness clock moved ahead)", () => {
       expect(await A.sessionSchedules(agent, fork)).toEqual({});
       await A.deleteSession(c);
       expect(await A.sessionSchedules(agent, c)).toEqual({});
-      await until(async () => (await agent.harness.getTask(taskId, ctx) as any)?.state?.status === "terminal");
+      await poll("the condition", async () => (await agent.harness.getTask(taskId, ctx) as any)?.state?.status === "terminal");
       const refused = await A.addSchedule(agent, c, req("in 10m x")).then(() => undefined, (e) => e);
       expect(refused).toBeInstanceOf(A.SessionGone);
     });
@@ -312,7 +304,7 @@ describe("the schedule task in the agent (harness clock moved ahead)", () => {
     agent.harness.resume();
     try {
       const c: any = await A.getSession(agent, id);
-      const st = await until(async () => { const x = await state(c); return !x.busy && scheduledUsers(x).length && x.items.some((i: any) => i.type === "assistant") ? x : undefined; });
+      const st = await poll("the condition", async () => { const x = await state(c); return !x.busy && scheduledUsers(x).length && x.items.some((i: any) => i.type === "assistant") ? x : undefined; });
       expect(scheduledUsers(st).map((i: any) => i.text)).toEqual(["after the restart"]);
       expect((await A.sessionSchedules(agent, c)).schedules?.map((x) => x.text)).toEqual(["not yet"]);
       await Bun.sleep(200);

@@ -3,8 +3,20 @@
 import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./env.ts";
+import { poll, tail } from "./poll.ts";
 
 export type Srv = { base: string; port: number; stop: () => Promise<void>; log: () => string };
+
+/**
+ * Waits until a server's log has `want` (a part of a line, or a pattern) and returns the log then (Stage 5.4i). The log
+ * is the child's stdout, read in its own loop: a line the server writes before it answers can come after the answer
+ * (code rules §1, Stage 4.7v), so a check after an answer polls (tests/helpers/poll.ts) instead of reading once; a
+ * timeout (default 10 s) shows the log's end. `s`: a Srv, or anything with log() (a spawnServe Proc: { log: p.out }).
+ */
+export function waitLog(s: { log: () => string }, want: string | RegExp, ms = 10_000): Promise<string> {
+  const has = (l: string) => (typeof want === "string" ? l.includes(want) : l.search(want) !== -1);
+  return poll(`the log line ${want}`, () => { const l = s.log(); return has(l) && l; }, { ms, last: () => tail(s.log(), 1200) });
+}
 
 /** A free loopback port: bind port 0, read it, close. (Another process can take it before the server binds: see startServer.) */
 export function freePort(): number {

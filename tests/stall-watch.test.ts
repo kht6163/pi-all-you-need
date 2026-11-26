@@ -12,7 +12,7 @@ import { stalledText } from "../src/subagents.ts";
 import { teamStalledText } from "../src/teams.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { gate } from "./helpers/gate.ts";
-import { client, type Client } from "./helpers/http.ts";
+import { client, pollState, stateOf, type Client } from "./helpers/http.ts";
 import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
 
 const MIN = 60_000;
@@ -108,17 +108,8 @@ describe("over HTTP (stub server)", () => {
     expect((await c.post("/api/extensions", { id: "teams", on: true })).status).toBe(200);
   }, 30_000);
   afterAll(async () => { await srv?.stop(); });
-  const state = async (id: string) => (await c.get(`/api/sessions/${id}/state`)).j;
-  async function until<T>(id: string, pick: (st: any) => T, ms = 20_000): Promise<T> {
-    const end = Date.now() + ms;
-    for (;;) {
-      const st = await state(id);
-      const v = pick(st);
-      if (v) return v;
-      if (Date.now() > end) throw new Error(`timed out: ${JSON.stringify(st).slice(-1500)}`);
-      await Bun.sleep(30);
-    }
-  }
+  const state = (id: string) => stateOf(c, id);
+  const until = <T>(id: string, pick: (st: any) => T, ms = 20_000) => pollState(c, id, pick, { ms, every: 30 });
   /** Each report of the parent's transcript, one per child and message: [name, status]. */
   const told = (st: any): [string, string][] => (st.items ?? []).filter((x: any) => x.type === "subagent-report").flatMap((x: any) => x.reports.map((r: any) => [r.name, r.status]));
   const stalledOf = (st: any, name: string) => (st.items ?? []).filter((x: any) => x.type === "subagent-report" && x.text.includes(`[subagent ${name} stalled: no progress for `)).length;

@@ -20,6 +20,7 @@ import { join } from "node:path";
 import { allowedGhArgs } from "../src/github.ts";
 import { allowedGhWriteArgs } from "../src/github-write.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
+import { poll } from "./helpers/poll.ts";
 import { client, sh, stubTools, tool, type Client } from "./helpers/http.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
 
@@ -46,15 +47,6 @@ const answer = (name: string, body: string | object | null) => {
   const p = join(cfg, "fake", name);
   if (body === null) rmSync(p, { force: true }); else writeFileSync(p, typeof body === "string" ? body : JSON.stringify(body));
 };
-async function until<T>(f: () => Promise<T | undefined | false> | T | undefined | false, ms = 10_000, what = "condition"): Promise<T> {
-  const end = Date.now() + ms;
-  for (;;) {
-    const v = await f();
-    if (v) return v as T;
-    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
-    await Bun.sleep(20);
-  }
-}
 
 describe.skipIf(!hasGit)("PR comment over HTTP (fake gh)", () => {
   let s: Srv, c: Client, pid = "";
@@ -79,7 +71,7 @@ describe.skipIf(!hasGit)("PR comment over HTTP (fake gh)", () => {
   const act = (id: string, body: unknown) => c.post(`/api/sessions/${id}/pr-comment`, body);
   const offered = async (id: string) => {
     await c.post(`/api/sessions/${id}/messages`, { text: "STUB_TOOLS" });
-    const st = await until(async () => { const x = (await c.get(`/api/sessions/${id}/state`)).j; const a = [...(x.items ?? [])].reverse().find((i: any) => i.type === "assistant"); return !x.busy && a?.text?.startsWith("tools=") ? a : undefined; });
+    const st = await poll("the condition", async () => { const x = (await c.get(`/api/sessions/${id}/state`)).j; const a = [...(x.items ?? [])].reverse().find((i: any) => i.type === "assistant"); return !x.busy && a?.text?.startsWith("tools=") ? a : undefined; });
     return stubTools(st.text).names;
   };
 
@@ -140,7 +132,7 @@ describe.skipIf(!hasGit)("PR comment over HTTP (fake gh)", () => {
     answer("comment-21.sleep", "1");
     const n0 = stdins().length;
     const first = act(id, { action: "post", id: p.id, expect: p.hash });
-    await until(async () => (await list(id))[0].status === "posting", 5000, "posting");
+    await poll("posting", async () => (await list(id))[0].status === "posting", { ms: 5000 });
     expect(await act(id, { action: "post", id: p.id, expect: p.hash })).toMatchObject({ status: 409, j: { code: "prc_busy" } });
     expect(await act(id, { action: "reject", id: p.id })).toMatchObject({ status: 409, j: { code: "prc_busy" } });
     expect((await first).status).toBe(200);

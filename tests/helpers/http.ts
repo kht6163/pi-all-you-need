@@ -1,7 +1,10 @@
 // HTTP and session helpers for server tests (Stage 3.0q: the copies in server-projects / server-providers, shared by
 // the files they were split into). A JSON client that keeps every response body (for leak sweeps), and condition
-// polling for a session's reply or its tool runs (20 ms steps, a time cap).
+// polling for a session's reply or its tool runs (20 ms steps, a time cap). Stage 5.4i: a session's state (stateOf,
+// pollState: tests/helpers/poll.ts), a new session and a message (newSession, send), which test files kept copies of.
 import { expect } from "bun:test";
+import { poll, type PollOptions } from "./poll.ts";
+import { TEST_PROJECT } from "./server.ts";
 
 export const J = { "content-type": "application/json" };
 
@@ -29,6 +32,32 @@ export function client(base: string, extra: Record<string, string> = {}) {
 }
 
 type Getter = { get: (path: string) => Promise<{ j: any }> };
+
+/** Session `id`'s state: GET /api/sessions/<id>/state's body (Stage 5.4i: the files' own `state` copies). */
+export const stateOf = async (c: Getter, id: string): Promise<any> => (await c.get(`/api/sessions/${id}/state`)).j;
+
+/**
+ * Polls session `id`'s state (tests/helpers/poll.ts poll; default cap 10 s, step 20 ms) until `pick(state)` is truthy,
+ * and returns that value; a timeout says `o.what` (default "session <id>'s state") and the end of the last state.
+ */
+export async function pollState<T>(c: Getter, id: string, pick: (st: any) => T, o: PollOptions & { what?: string } = {}): Promise<NonNullable<T>> {
+  let st: any;
+  return poll(o.what ?? `session ${id}'s state`, async () => pick(st = await stateOf(c, id)), { last: () => st, ...o });
+}
+
+/** A new session: POST /api/sessions with `body` over the seeded TEST_PROJECT; checks 201, returns its id. */
+export async function newSession(c: Client, body: Record<string, unknown> = {}): Promise<string> {
+  const r = await c.post("/api/sessions", { projectId: TEST_PROJECT, ...body });
+  expect(r.status).toBe(201);
+  return String(r.j.id);
+}
+
+/** A message to session `id` (`extra`: whenBusy, requestId, ...): checks 202 with no error code, returns its submission id. */
+export async function send(c: Client, id: string, text: string, extra: Record<string, unknown> = {}): Promise<string> {
+  const r = await c.post(`/api/sessions/${id}/messages`, { text, ...extra });
+  expect([r.status, r.j.code]).toEqual([202, undefined]);
+  return String(r.j.id);
+}
 
 /** Waits until session `id` is idle and its last assistant / note item contains `want`; returns its text and the state. */
 export async function waitReply(c: Getter, id: string, want: string, ms = 10_000) {

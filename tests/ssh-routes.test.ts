@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { SSH_PATHS } from "../src/ssh/types.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, type Client } from "./helpers/http.ts";
+import { poll } from "./helpers/poll.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
 import { fakeSsh, sshEnv, type FakeSsh } from "./helpers/ssh.ts";
 
@@ -52,15 +53,6 @@ beforeAll(async () => {
 }, 30_000);
 afterAll(async () => { ac.abort(); await srv?.stop(); });
 
-const waitFor = async <V>(fn: () => V | Promise<V>, ms = 10_000, what = "condition") => {
-  const until = Date.now() + ms;
-  for (;;) {
-    const v = await fn();
-    if (v) return v;
-    if (Date.now() > until) throw new Error(`timed out waiting for ${what}`);
-    await Bun.sleep(20);
-  }
-};
 const hostIn = async (id: string) => (await c.get("/api/ssh")).j.hosts.find((h: any) => h.id === id);
 
 describe("/api/ssh", () => {
@@ -77,7 +69,7 @@ describe("/api/ssh", () => {
     }
     expect((await c.get("/api/ssh/aliases")).status).toBe(409);
     expect((await c.post("/api/extensions", { id: "ssh", on: true })).status).toBe(200);
-    await waitFor(async () => (await hostIn(USED)).state === "idle", 5000, "idle");
+    await poll("idle", async () => (await hostIn(USED)).state === "idle", { ms: 5000 });
   });
 
   test("aliases: the config's plain Host names", async () => {
@@ -103,8 +95,8 @@ describe("/api/ssh", () => {
     expect(a.status).toBe(201);
     id = a.j.host.id;
     expect(a.j.host).toMatchObject({ id, name: "Dev box", dest: "devbox", channels: 6, approved: hash, projects: 0 });
-    await waitFor(async () => (await hostIn(id)).state === "ready", 10_000, "ready");
-    await waitFor(() => events.slice(before).some((e) => e.hosts.some((h: any) => h.id === id && h.state === "ready")), 5000, "event: ssh ready");
+    await poll("ready", async () => (await hostIn(id)).state === "ready", { ms: 10_000 });
+    await poll("event: ssh ready", () => events.slice(before).some((e) => e.hosts.some((h: any) => h.id === id && h.state === "ready")), { ms: 5000 });
     const ev = events.at(-1);
     expect(Object.keys(ev).sort()).toEqual(["boot", "hosts", "rev"]);
     expect(ev.hosts.map((h: any) => h.id).sort()).toEqual([USED, id].sort());
@@ -146,13 +138,13 @@ describe("/api/ssh", () => {
     const pid = Number(readFileSync(join(home, SSH_PATHS.run, `${id}.pid`), "utf8").split(" ")[0]);
     expect((await c.post(`/api/ssh/hosts/${id}/remove`, {})).j).toEqual({ ok: true });
     expect((await c.get("/api/ssh")).j.hosts.map((h: any) => h.id)).toEqual([USED]);
-    await waitFor(() => { try { process.kill(pid, 0); return false; } catch { return true; } }, 5000, "the master's end");
+    await poll("the master's end", () => { try { process.kill(pid, 0); return false; } catch { return true; } }, { ms: 5000 });
     expect(srv.log()).toContain(`ssh: host "Renamed" (${id}) removed by 127.0.0.1`);
   });
 
   test("the switch off: every state off, an edit and a removal still work, the rest ssh_off", async () => {
     expect((await c.post("/api/extensions", { id: "ssh", on: false })).status).toBe(200);
-    await waitFor(async () => (await hostIn(USED)).state === "off", 5000, "off");
+    await poll("off", async () => (await hostIn(USED)).state === "off", { ms: 5000 });
     expect((await c.post(`/api/ssh/hosts/${USED}`, { name: "Used" })).j.host.name).toBe("Used");
     expect((await c.post(`/api/ssh/hosts/${USED}/disconnect`, {})).j).toEqual({ ok: true });
     expect((await c.post("/api/ssh/resolve", { dest: "devbox" })).j.code).toBe("ssh_off");

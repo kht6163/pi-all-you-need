@@ -14,7 +14,7 @@ import { join } from "node:path";
 import { chromeDir } from "../src/archify.ts";
 import { NOT_OPENED } from "../src/design/tool.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
-import { client, runTools, stubTools, waitReply } from "./helpers/http.ts";
+import { client, newSession, runTools, stubTools, waitReply } from "./helpers/http.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
@@ -28,7 +28,6 @@ describe("the design tool over HTTP", () => {
   let s: Srv, c: ReturnType<typeof client>, pid = "", sid = "";
   const folderOf = (id: string) => join(HOME, "data", "design", id);
   const ext = (on: boolean | null) => c.post("/api/extensions", { id: "design", on });
-  const newSession = async () => String((await c.post("/api/sessions", { projectId: pid })).j.id);
   const tools = async (id: string) => { await c.post(`/api/sessions/${id}/messages`, { text: "STUB_TOOLS" }); return stubTools((await waitReply(c, id, "tools=")).text).names; };
   const ask = async (id: string, text: string, want: string) => { await c.post(`/api/sessions/${id}/messages`, { text }); return (await waitReply(c, id, want)).text; };
   const call = async (id: string, args: unknown, skill = false) => (await runTools(c, id, `${skill ? "/skill:design " : ""}STUB_TOOL:design ${JSON.stringify(args)}`, 120_000))[0];
@@ -39,7 +38,7 @@ describe("the design tool over HTTP", () => {
     c = client(s.base);
     const p = await c.post("/api/projects", { path: P });
     pid = p.j.project?.id ?? p.j.id;
-    sid = await newSession();
+    sid = await newSession(c, { projectId: pid });
   });
   afterAll(() => s?.stop());
 
@@ -48,7 +47,7 @@ describe("the design tool over HTTP", () => {
     const names = (await c.get(`/api/sessions/${sid}/commands`)).j.commands.map((x: any) => x.name);
     expect(names).not.toContain("skill:design");
     expect((await ext(true)).status).toBe(200);
-    const other = await newSession();
+    const other = await newSession(c, { projectId: pid });
     expect(await tools(sid)).toContain("design");
     expect(await tools(other)).toContain("design");
     const cmd = (await c.get(`/api/sessions/${sid}/commands`)).j.commands.find((x: any) => x.name === "skill:design");
@@ -80,7 +79,7 @@ describe("the design tool over HTTP", () => {
     expect([l.designs[0].id, l.designs[0].title, l.designs[0].versions[0].origin, l.designs[0].versions[0].check?.status]).toEqual(["h-plans", "Plans", "pi", CHROME ? "pass" : "skipped"]);
     expect(existsSync(join(folderOf(sid), "work", "run"))).toBe(false); // (the run folder is emptied)
     // another session has not opened it
-    const other = await newSession();
+    const other = await newSession(c, { projectId: pid });
     expect((await call(other, { action: "check", name: "plans" })).output).toBe(NOT_OPENED);
   }, 200000);
 
@@ -221,7 +220,7 @@ describe("the design tool over HTTP", () => {
     expect((await c.post(`/api/sessions/${sid}/design/h-plans/check`, { version: 7 })).status).toBe(404);
     expect((await c.post(`/api/sessions/${sid}/design/h-plans/check`, { viewports: ["watch"] })).status).toBe(400);
     expect((await c.post(`/api/sessions/${sid}/design/a-plans/check`, {})).status).toBe(404); // (an Archify diagram: not this route)
-    const other = await newSession();
+    const other = await newSession(c, { projectId: pid });
     expect((await c.post(`/api/sessions/${other}/design/open`, { design: "h-plans" })).j.code).toBe("no_such_design");
     expect((await c.post(`/api/sessions/${sid}/design/open`, { design: "h-plans" })).j).toEqual({ design: "h-plans", version: 2 });
     expect((await c.post(`/api/sessions/${sid}/design/open`, { design: "x", path: "a.html" })).j.code).toBe("bad_design");

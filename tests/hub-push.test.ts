@@ -8,6 +8,7 @@ import { mkdirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, sseState, type Client } from "./helpers/http.ts";
+import { poll } from "./helpers/poll.ts";
 import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
@@ -24,14 +25,8 @@ type Work = Record<string, { states: number; json: number }>;
 const work = async (): Promise<Work> => (await c.get("/api/debug/streams?work=1")).j.work;
 /** The hubs' work once it stopped changing (no push due: the first head read, its trailing one). */
 async function settled(): Promise<Work> {
-  let prev = JSON.stringify(await work());
-  for (const end = Date.now() + 10_000; Date.now() < end; ) {
-    await Bun.sleep(300);
-    const now = JSON.stringify(await work());
-    if (now === prev) return JSON.parse(now);
-    prev = now;
-  }
-  throw new Error(`the hubs kept working: ${prev}`);
+  let prev: string | undefined;
+  return poll("the hubs' work settled", async () => { const now = JSON.stringify(await work()), same = now === prev; prev = now; return same && JSON.parse(now); }, { every: 300, last: () => prev });
 }
 
 describe("a hub with nothing new (Stage 5.3g)", () => {

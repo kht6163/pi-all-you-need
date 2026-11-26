@@ -8,8 +8,8 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { join } from "node:path";
 import { ANSWER_CHARS, REPORT_HEAD, VIA_PREFIX } from "../src/pip.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
-import { client, type Client } from "./helpers/http.ts";
-import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
+import { client, newSession, pollState, send, stateOf, type Client } from "./helpers/http.ts";
+import { startServer, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-pip-long-");
@@ -22,33 +22,22 @@ beforeAll(async () => {
 });
 afterAll(async () => { await srv?.stop(); });
 
-const state = async (id: string) => (await c.get(`/api/sessions/${id}/state`)).j;
-async function until<T>(id: string, pick: (st: any) => T, ms = 20_000): Promise<T> {
-  const end = Date.now() + ms;
-  for (;;) {
-    const st = await state(id);
-    const v = pick(st);
-    if (v) return v;
-    if (Date.now() > end) throw new Error(`timed out: ${JSON.stringify(st).slice(-800)}`);
-    await Bun.sleep(20);
-  }
-}
+const state = (id: string) => stateOf(c, id);
+const until = <T>(id: string, pick: (st: any) => T, ms = 20_000) => pollState(c, id, pick, { ms });
 const tools = (st: any) => (st.items ?? []).filter((x: any) => x.type === "tool");
 const answers = (st: any) => (st.items ?? []).filter((x: any) => x.type === "assistant");
-const send = async (id: string, text: string) => { const r = await c.post(`/api/sessions/${id}/messages`, { text }); expect([r.status, r.j.code]).toEqual([202, undefined]); };
-const newSession = async () => String((await c.post("/api/sessions", { projectId: TEST_PROJECT })).j.id);
 /** One PiP tool call (STUB_TOOL) once done: its card's status and its whole output (the card's is clipped). */
 async function call(name: string, args: unknown): Promise<{ status: string; output: string }> {
   const before = tools(await state(pip)).length;
-  await send(pip, `STUB_TOOL:${name} ${JSON.stringify(args)}`);
+  await send(c, pip, `STUB_TOOL:${name} ${JSON.stringify(args)}`);
   const card: any = await until(pip, (st) => { const t = tools(st); return !st.busy && t.length > before && !["pending", "running"].includes(t.at(-1).status) ? t.at(-1) : undefined; });
   const whole = (await c.get(`/api/sessions/${pip}/entry/${card.resultEntryId}`)).j;
   return { status: card.status, output: String(whole.text) };
 }
 /** A session whose idle last answer is "stub reply: <message>". */
 async function answeredWith(message: string) {
-  const id = await newSession();
-  await send(id, message);
+  const id = await newSession(c);
+  await send(c, id, message);
   await until(id, (st) => !st.busy && answers(st).length > 0);
   return id;
 }

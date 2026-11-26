@@ -11,8 +11,8 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { createSubagents, SUBAGENT_GUIDE } from "../src/subagents.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
-import { client, sseState, type Client } from "./helpers/http.ts";
-import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
+import { client, newSession, pollState, send, sseState, stateOf, type Client } from "./helpers/http.ts";
+import { startServer, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-sa-models-");
@@ -50,25 +50,10 @@ describe("the tool's schema", () => {
 });
 
 const toolMsg = (args: unknown) => `STUB_TOOL:subagent ${JSON.stringify(args)}`;
-const state = async (k: Client, id: string) => (await k.get(`/api/sessions/${id}/state`)).j;
-/** Polls until `pick(state)` is truthy (20 ms steps); returns it. */
-async function until<T>(k: Client, id: string, pick: (st: any) => T, ms = 15_000): Promise<T> {
-  const end = Date.now() + ms;
-  for (;;) {
-    const st = await state(k, id);
-    const v = pick(st);
-    if (v) return v;
-    if (Date.now() > end) throw new Error(`timed out: ${JSON.stringify(st).slice(-1200)}`);
-    await Bun.sleep(20);
-  }
-}
+const state = stateOf;
+/** Polls until `pick(state)` is truthy; returns it. */
+const until = <T>(k: Client, id: string, pick: (st: any) => T, ms = 15_000) => pollState(k, id, pick, { ms });
 const reports = (st: any) => (st.items ?? []).filter((x: any) => x.type === "subagent-report");
-const newSession = async (k: Client) => {
-  const r = await k.post("/api/sessions", { projectId: TEST_PROJECT });
-  expect(r.status).toBe(201);
-  return String(r.j.id);
-};
-const send = async (k: Client, id: string, text: string) => { const r = await k.post(`/api/sessions/${id}/messages`, { text }); expect([r.status, r.j.code]).toEqual([202, undefined]); };
 /** Runs one subagent tool call in `parent` and returns its tool card once done. */
 async function call(k: Client, parent: string, args: unknown) {
   const before = (await state(k, parent)).items.filter((x: any) => x.type === "tool").length;

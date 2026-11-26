@@ -18,6 +18,7 @@ import { backoffMs, HostStates } from "../src/ssh/state.ts";
 import { createSshTransport, type SshTransport, type SshTransportOptions } from "../src/ssh/transport.ts";
 import { SSH_ENV, SSH_PATHS, type SshChannel } from "../src/ssh/types.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
+import { poll } from "./helpers/poll.ts";
 import { fakeSsh, sshEnv, type FakeSsh, type FakeSshOptions } from "./helpers/ssh.ts";
 import { privateSshd, sshdAvailable, type PrivateSshd } from "./helpers/sshd.ts";
 
@@ -26,15 +27,6 @@ const tmp = tmpHome("piayn-ssh-transport-");
 const rigs: SshTransport[] = [];
 afterAll(async () => { for (const t of rigs) await t.close().catch(() => {}); });
 
-const waitFor = async <V>(f: () => V | Promise<V>, ms = 10_000, what = "condition"): Promise<NonNullable<V>> => {
-  const until = Date.now() + ms;
-  for (;;) {
-    const v = await f();
-    if (v) return v as NonNullable<V>;
-    if (Date.now() > until) throw new Error(`timed out waiting for ${what}`);
-    await Bun.sleep(15);
-  }
-};
 const text = (s: ReadableStream<Uint8Array>) => new Response(s).text();
 const enc = (s: string) => new TextEncoder().encode(s);
 let n = 0;
@@ -143,7 +135,7 @@ describe("with the fake ssh", () => {
     const b = rig({}, { f });
     const hid = await b.add("devbox", { channels: 4 });
     const hold = await b.t.channels.open(hid, { command: "cat", kind: "short" });
-    await waitFor(() => f.calls().filter((c) => c.mode === "channel" && c.command === "cat").length === 1, 5000, "the first channel");
+    await poll("the first channel", () => f.calls().filter((c) => c.mode === "channel" && c.command === "cat").length === 1, { ms: 5000 });
     const second = await b.t.channels.open(hid, { command: "echo second", kind: "short" });
     const [out, ex] = await Promise.all([text(second.stdout), second.exited]);
     expect([out, ex.code, b.logs.filter((l) => l.includes("channel refused, limit now 3"))]).toEqual(["", 255, ["[ssh devbox] channel refused, limit now 3"]]);
@@ -161,7 +153,7 @@ describe("with the fake ssh", () => {
     // (dropped once it is ready: a drop after a fixed time could land in the probe under load, helper_failed)
     expect((await b.t.connect(hid)).state).toBe("ready");
     process.kill(JSON.parse(readFileSync(join(b.run, `${hid}.sock.fake`), "utf8")).pid, "SIGUSR1");
-    await waitFor(() => b.t.state(hid)!.state === "failed", 5000, "the drop");
+    await poll("the drop", () => b.t.state(hid)!.state === "failed", { ms: 5000 });
     const s = b.t.state(hid)!;
     expect([s.reason, s.retryAt! - s.since]).toEqual(["unreachable", 2000]);
     expect(await refusedCode(b.t.channels.open(hid, { command: "true", kind: "short" }))).toBe("ssh_unreachable");
@@ -193,7 +185,7 @@ describe("with the fake ssh", () => {
     expect(b.t.state(hid)!.state).toBe("ready");
     ch.end();
     await ch.exited;
-    await waitFor(() => b.t.state(hid)!.state === "idle", 5000, "the idle exit");
+    await poll("the idle exit", () => b.t.state(hid)!.state === "idle", { ms: 5000 });
     expect(f.calls().filter((c) => c.mode === "control").map((c) => c.op)).toContain("exit");
     expect([existsSync(pidFile(b.run, hid)), b.logs.includes("[ssh devbox] idle: disconnected")]).toEqual([false, true]);
   });
@@ -207,7 +199,7 @@ describe("with the fake ssh", () => {
     b.on.v = false;
     await b.t.setEnabled(false);
     expect(b.t.state(hid)!.state).toBe("off");
-    await waitFor(() => !procStat(pid), 5000, "the master's end");
+    await poll("the master's end", () => !procStat(pid), { ms: 5000 });
     expect(await refusedCode(b.t.channels.open(hid, { command: "true", kind: "short" }))).toBe("ssh_off");
     b.on.v = true;
     await b.t.setEnabled(true);
@@ -336,7 +328,7 @@ describe("failures (§5.5): classified from ssh's own words; failed ones back of
     mkdirSync(run, { recursive: true });
     const sock = join(run, "hreapreapre.sock");
     const p = Bun.spawn([f.bin, "-F", f.config, "-o", "SessionType=none", "-o", `ControlPath=${sock}`, "-M", "-o", "ControlMaster=yes", "--", "devbox"], { cwd: tmp, detached: true, stdin: "ignore", stdout: "ignore", stderr: "ignore" });
-    await waitFor(() => existsSync(sock), 5000, "the leftover master");
+    await poll("the leftover master", () => existsSync(sock), { ms: 5000 });
     writeFileSync(join(run, "hreapreapre.pid"), `${p.pid} ${p.pid} ${procStat(p.pid)!.start}\n`);
     writeFileSync(join(run, "hzzzzzzzzzz.pid"), `999999 999999 123\n`); // a pid not there: only its file goes
     const b = rig({}, { f, home });

@@ -13,6 +13,7 @@ import { join } from "node:path";
 import { CONTEXT_FILES_EXTENSION } from "../src/context-files.ts";
 import { EXTENSION_ID, extensionDefaults, ExtensionRefused, extensions, extensionSettings, extensionTable } from "../src/features/extensions.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
+import { poll } from "./helpers/poll.ts";
 import { missingFrom } from "./helpers/source.ts";
 import { client, waitReply, type Client } from "./helpers/http.ts";
 import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
@@ -164,7 +165,7 @@ describe("over HTTP (stub server)", () => {
         } catch {}
       })();
     };
-    const until = async (ok: () => boolean) => { for (const end = Date.now() + 5000; !ok() && Date.now() < end; ) await Bun.sleep(10); };
+    const until = (ok: () => boolean) => poll("the condition", ok, { ms: 5000, every: 10 });
     try {
       await listen("/api/sessions/events", got.list!);
       await listen(`/api/sessions/${sid}/events`, got.session!);

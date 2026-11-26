@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { applyDef, checkDef, defsSection, formatDef, parseDef, type FoundDef } from "../src/agent-defs.ts";
 import { freeName } from "../src/subagents.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
-import { client, J, tool, type Client } from "./helpers/http.ts";
+import { client, J, newSession, pollState, stateOf, tool, type Client } from "./helpers/http.ts";
 import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
@@ -76,18 +76,8 @@ describe("over HTTP (stub server)", () => {
   afterAll(async () => { await srv?.stop(); });
   const put = (scope: string, def: unknown, was?: string) => c.call(`/api/agents?scope=${scope}`, { method: "PUT", headers: { origin: srv.base, ...J }, body: JSON.stringify({ def, ...(was ? { was } : {}) }) });
   const del = (scope: string, name: string) => c.call(`/api/agents?scope=${scope}&name=${name}`, { method: "DELETE", headers: { origin: srv.base, ...J } });
-  const state = async (id: string) => (await c.get(`/api/sessions/${id}/state`)).j;
-  async function until<T>(id: string, pick: (st: any) => T, ms = 15_000): Promise<T> {
-    const end = Date.now() + ms;
-    for (;;) {
-      const st = await state(id);
-      const v = pick(st);
-      if (v) return v;
-      if (Date.now() > end) throw new Error(`timed out: ${JSON.stringify(st).slice(-1200)}`);
-      await Bun.sleep(20);
-    }
-  }
-  const newSession = async () => { const r = await c.post("/api/sessions", { projectId: TEST_PROJECT }); expect(r.status).toBe(201); return String(r.j.id); };
+  const state = (id: string) => stateOf(c, id);
+  const until = <T>(id: string, pick: (st: any) => T, ms = 15_000) => pollState(c, id, pick, { ms });
   const reply = async (id: string, text: string) => {
     const before = (await state(id)).items.filter((x: any) => x.type === "assistant").length;
     expect((await c.post(`/api/sessions/${id}/messages`, { text })).status).toBe(202);
@@ -122,14 +112,14 @@ describe("over HTTP (stub server)", () => {
     writeFileSync(join(home, "agents", "broken.md"), "no front matter");
     expect((await c.get("/api/agents?scope=global")).j.broken).toEqual([{ file: "broken.md", error: "no front matter (--- lines at the top)" }]);
     // the @ list of a session: the effective ones for subagents
-    const s = await newSession();
+    const s = await newSession(c);
     expect((await c.get(`/api/sessions/${s}/agents`)).j.agents).toEqual([{ name: "reviewer", description: "project reviewer", scope: "project" }, { name: "helper", description: "a helper", scope: "global" }]);
     expect(srv.log()).toContain(`agent definition reviewer saved (project ${TEST_PROJECT})`);
     expect(srv.log()).not.toContain("PROJECT-REVIEWER"); // (texts are never logged)
   }, 30_000);
 
   test("the section, subagent spawn {agent}: instructions, toolset, card; a lock refused; replaced values; team start {agent}", async () => {
-    const s = await newSession();
+    const s = await newSession(c);
     const sec = await reply(s, "STUB_SECTION:agent_defs");
     expect(sec).toContain("- reviewer (read-only; locks toolset): project reviewer");
     expect(sec).toContain("- helper: a helper");
@@ -167,7 +157,7 @@ describe("over HTTP (stub server)", () => {
   }, 60_000);
 
   test("a person's \"@<agent> <work>\": started at once, the call and the card in the transcript, the report back; other @ text is a message", async () => {
-    const s = await newSession();
+    const s = await newSession(c);
     const r = await c.post(`/api/sessions/${s}/messages`, { text: "@reviewer STUB_CWD", requestId: "at-1" });
     expect([r.status, r.j.agentCall?.name, r.j.agentCall?.agent]).toEqual([202, "reviewer", "reviewer"]);
     const st = await until(s, (x) => !x.busy && x.items.some((i: any) => i.type === "subagent-report") && x);

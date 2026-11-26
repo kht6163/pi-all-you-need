@@ -10,8 +10,8 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { gate } from "./helpers/gate.ts";
-import { client, type Client } from "./helpers/http.ts";
-import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
+import { client, newSession, pollState, stateOf, type Client } from "./helpers/http.ts";
+import { startServer, type Srv } from "./helpers/server.ts";
 import { viewState } from "../src/durable-views.ts";
 
 cleanEnv();
@@ -24,22 +24,13 @@ beforeAll(async () => {
 }, 30_000);
 afterAll(async () => { await s?.stop(); });
 
-const newSession = async () => String((await c.post("/api/sessions", { projectId: TEST_PROJECT })).j.id);
-const state = async (id: string) => (await c.get(`/api/sessions/${id}/state`)).j;
+const state = (id: string) => stateOf(c, id);
 const send = async (id: string, text: string, whenBusy = "steer", rid = `rq-${id}-${text}`, extra: Record<string, unknown> = {}) => {
   const r = await c.post(`/api/sessions/${id}/messages`, { text, whenBusy, requestId: rid, ...extra });
   expect(r.status).toBe(202);
   return String(r.j.id);
 };
-async function until(id: string, pred: (st: any) => unknown, what: string, ms = 15_000) {
-  const end = Date.now() + ms;
-  for (;;) {
-    const st = await state(id);
-    if (pred(st)) return st;
-    if (Date.now() > end) throw new Error(`${what}: ${JSON.stringify(st).slice(-600)}`);
-    await Bun.sleep(20);
-  }
-}
+const until = (id: string, pred: (st: any) => unknown, what: string, ms = 15_000) => pollState(c, id, (st) => pred(st) && st, { what, ms });
 const streaming = (st: any) => st.busy && st.items.some((i: any) => i.type === "assistant" && i.live);
 const queued = (st: any) => st.items.filter((i: any) => i.queued).map((i: any) => i.text);
 const placed = (st: any) => st.items.filter((i: any) => i.type === "user" && !i.queued).map((i: any) => i.text);
@@ -50,7 +41,7 @@ const LONG = gate(tmp, "long").hold;
 
 describe("POST /abort holds the queue; POST/DELETE /held", () => {
   test("Stop holds both in order with their modes, the model never sees them; the first request id again adds nothing; Send all sends each once", async () => {
-    const id = await newSession();
+    const id = await newSession(c);
     await send(id, LONG);
     await until(id, streaming, "the run streams");
     await send(id, "first", "steer", "h-1");
@@ -75,7 +66,7 @@ describe("POST /abort holds the queue; POST/DELETE /held", () => {
 
   test("one edited back with its file, one dropped; bad requests; a Send past the queue cap sends nothing, one that fits goes", async () => {
     const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
-    const id = await newSession();
+    const id = await newSession(c);
     expect((await c.post(`/api/sessions/${id}/uploads`, { name: "shot.png", data: PNG })).status).toBe(201);
     await send(id, LONG);
     await until(id, streaming, "the run streams");
@@ -109,7 +100,7 @@ describe("POST /abort holds the queue; POST/DELETE /held", () => {
   }, 60_000);
 
   test("held messages stay held across a restart, and go after it", async () => {
-    const id = await newSession();
+    const id = await newSession(c);
     await send(id, LONG);
     await until(id, streaming, "the run streams");
     await send(id, "after the restart", "followUp");

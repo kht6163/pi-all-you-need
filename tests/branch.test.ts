@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { branchField, HEAD_FRESH_MS, HEAD_WAIT_MS, HeadCache, headOf, headWithin, parseGitDir, parseHead, sameHead } from "../src/branch.ts";
 import { I18N_LOCALES } from "../src/static.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { pollState } from "./helpers/http.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
 import { appSource, cssSource, htmlSource, loadLib, publicSource, serverSource, withLocale } from "./helpers/source.ts";
 
@@ -207,11 +208,7 @@ describe("branch in /state and the SSE state", () => {
     return { id: String(r.id), worktree: r.worktree };
   };
   /** /state until `ok` holds for it (the head is kept HEAD_FRESH_MS). */
-  const stateUntil = async (id: string, ok: (st: any) => boolean) => {
-    let st: any = {};
-    for (const until = Date.now() + HEAD_FRESH_MS * 3; Date.now() < until; await Bun.sleep(100)) { st = (await get(`/api/sessions/${id}/state`)).j; if (ok(st)) break; }
-    return st;
-  };
+  const stateUntil = (id: string, ok: (st: any) => boolean) => pollState({ get }, id, (st) => ok(st) && st, { ms: HEAD_FRESH_MS * 3, every: 100 });
   /** The SSE states of a session, each passed to `each`, until the signal aborts. */
   const states = (id: string, signal: AbortSignal, each: (x: any) => void) => (async () => {
     const r = await fetch(`${s.base}/api/sessions/${id}/events`, { signal });

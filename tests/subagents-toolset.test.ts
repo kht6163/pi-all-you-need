@@ -15,8 +15,8 @@ import { blockedInPlanMode, blockedReadOnly, READ_ONLY, readOnlyCall } from "../
 import { createSubagents, SUBAGENT_GUIDE } from "../src/subagents.ts";
 import { createTeams } from "../src/teams.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
-import { client, type Client } from "./helpers/http.ts";
-import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
+import { client, newSession, pollState, send, stateOf, type Client } from "./helpers/http.ts";
+import { startServer, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-sa-toolset-");
@@ -34,37 +34,22 @@ beforeAll(async () => {
 afterAll(async () => { await srv?.stop(); });
 
 const toolMsg = (args: unknown) => `STUB_TOOL:subagent ${JSON.stringify(args)}`;
-const state = async (id: string) => (await c.get(`/api/sessions/${id}/state`)).j;
-/** Polls until `pick(state)` is truthy (20 ms steps); returns it. */
-async function until<T>(id: string, pick: (st: any) => T, ms = 15_000): Promise<T> {
-  const end = Date.now() + ms;
-  for (;;) {
-    const st = await state(id);
-    const v = pick(st);
-    if (v) return v;
-    if (Date.now() > end) throw new Error(`timed out: ${JSON.stringify(st).slice(-1200)}`);
-    await Bun.sleep(20);
-  }
-}
+const state = (id: string) => stateOf(c, id);
+/** Polls until `pick(state)` is truthy; returns it. */
+const until = <T>(id: string, pick: (st: any) => T, ms = 15_000) => pollState(c, id, pick, { ms });
 const reports = (st: any) => (st.items ?? []).filter((x: any) => x.type === "subagent-report");
 const tools = (st: any) => (st.items ?? []).filter((x: any) => x.type === "tool");
-const newSession = async () => {
-  const r = await c.post("/api/sessions", { projectId: TEST_PROJECT });
-  expect(r.status).toBe(201);
-  return String(r.j.id);
-};
-const send = async (id: string, text: string) => { const r = await c.post(`/api/sessions/${id}/messages`, { text }); expect([r.status, r.j.code]).toEqual([202, undefined]); };
 /** Sends `text` to `id` and returns its newest tool card once the session is idle again. */
 async function runTool(id: string, text: string) {
   const before = tools(await state(id)).length;
-  await send(id, text);
+  await send(c, id, text);
   return until(id, (st) => { const t = tools(st); return !st.busy && t.length > before && t[t.length - 1].status !== "pending" && t[t.length - 1].status !== "running" ? t[t.length - 1] : undefined; });
 }
 const call = (parent: string, args: unknown) => runTool(parent, toolMsg(args));
 /** The session's answer to STUB_SECTION:read_only. */
 async function section(id: string): Promise<string> {
   const n = (await state(id)).items.length;
-  await send(id, "STUB_SECTION:read_only");
+  await send(c, id, "STUB_SECTION:read_only");
   return until(id, (s) => { const last = s.items[s.items.length - 1]; return !s.busy && s.items.length > n && String(last?.text ?? "").startsWith("read_only=") && last.text; });
 }
 /** The child's session id from a spawn's tool card ("Started <name> (session <id>) ..."). */
@@ -114,7 +99,7 @@ describe("the tool's schema and text", () => {
 
 describe("a read-only subagent", () => {
   test("spawned read-only: the state and the list say so; writes, edits and other commands are blocked, reads pass; its section; a fork has every tool", async () => {
-    const parent = await newSession();
+    const parent = await newSession(c);
     // a bad toolset is refused before anything is made
     let t = await call(parent, { action: "spawn", name: "bad", message: "x", toolset: "none" });
     expect(t.status).toBe("error");
@@ -185,7 +170,7 @@ describe("a read-only subagent", () => {
 
 describe("plan mode (Stage 3.9x, D182)", () => {
   test("a spawn is read-only whatever it asks; work goes to read-only children only; list and stop pass; a level above the parent's stays", async () => {
-    const parent = await newSession();
+    const parent = await newSession(c);
     const doer = spawned(await call(parent, { action: "spawn", name: "doer", message: "hi" }));
     await until(parent, (s) => !s.busy && reports(s).length >= 1);
     expect((await c.post(`/api/sessions/${parent}/plan`, { on: true })).status).toBe(200);
@@ -219,7 +204,7 @@ describe("plan mode (Stage 3.9x, D182)", () => {
 
 describe("message {followUp}", () => {
   test("waits for the child's current work: the second job runs after the first answer; both come back, in order, none withdrawn", async () => {
-    const parent = await newSession();
+    const parent = await newSession(c);
     // a first job long enough that the follow-up surely arrives while it runs (asserted below: else the test would pass
     // without a follow-up, the second message starting a run of its own either way)
     const first = `STUB_BASH:sleep 3.${TAG}; echo first-done`;

@@ -13,7 +13,8 @@
 // for Chrome's singleton socket, its own launch); NO_MCP (Stage 3.7a: every
 // test server's MCP runtimes do not exist, remote MCP loopback only, no registry; what a test may give instead);
 // NO_SSH (Stage 3.9a: every test server's ssh and sftp do not exist, no agent socket; only tests/helpers/ssh.ts sshEnv
-// gives a server an ssh, and PIAYN_SSH_SELF stays out of the CLI and the UI).
+// gives a server an ssh, and PIAYN_SSH_SELF stays out of the CLI and the UI); poll / steady, stateOf / pollState /
+// newSession / send and waitLog (Stage 5.4i: the one wait loop and the session helpers; no test file keeps a copy).
 // Run:
 //   bun test tests/helpers.test.ts
 import { afterAll, describe, expect, test } from "bun:test";
@@ -21,8 +22,9 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFil
 import { join } from "node:path";
 import { I18N_LOCALES, loadStatic, STATIC_ASSETS } from "../src/static.ts";
 import { cleanEnv, ROOT, TAG, tmpHome } from "./helpers/env.ts";
-import { freePort, NO_ENDPOINTS, NO_HOST_HOME, NO_LSP, NO_MCP, NO_PRICES, NO_PUSH, NO_SSH, piaynCli, spawnServe, startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
-import { client, sseState, waitReply } from "./helpers/http.ts";
+import { freePort, NO_ENDPOINTS, NO_HOST_HOME, NO_LSP, NO_MCP, NO_PRICES, NO_PUSH, NO_SSH, piaynCli, spawnServe, startServer, TEST_PROJECT, waitLog, type Srv } from "./helpers/server.ts";
+import { client, newSession, pollState, send, sseState, stateOf, waitReply } from "./helpers/http.ts";
+import { poll, steady, tail } from "./helpers/poll.ts";
 import { appSource, between, commandRegs, commandRunner, cssSource, fnBody, htmlSource, libSource, loadLib, missingFrom, publicSource, withLocale } from "./helpers/source.ts";
 import { testSandbox } from "./helpers/sandbox.ts";
 import { FakeEl, fakeDoc, ser } from "./helpers/fakedom.ts";
@@ -263,6 +265,44 @@ describe("parallel runs (Stage 3.0c)", () => {
       const src = readFileSync(join(ROOT, "tests", f), "utf8");
       if (/\bfreePort\b/.test(src)) bad.push(`${f}: freePort`);
       if (/function (startServer|spawnServe|freePort|pickFreePort)\b/.test(src)) bad.push(`${f}: own server helper`);
+    }
+    expect(bad).toEqual([]);
+  });
+
+  test("no test file keeps its own wait loop or session helper copies (Stage 5.4i): tests/helpers/poll.ts poll / steady, http.ts stateOf / pollState / newSession, server.ts waitLog", () => {
+    // a named function whose body waits for a deadline (Date.now() + ...), sleeps in a loop and throws once time is up:
+    // a copy of poll (a loop that ends without a throw, such as "the child's pid, 0 if none", is not one)
+    const HEAD = /^(\s*)(?:export )?(?:async function\s+(\w+)|function\s+(\w+)|(?:const|let) (\w+) = (?:async\b|\(|<))/;
+    const loops = (src: string): string[] => {
+      const lines = src.split("\n"), out: string[] = [];
+      for (let i = 0; i < lines.length; i++) {
+        const m = HEAD.exec(lines[i]!);
+        if (!m) continue;
+        let depth = 0, started = false, body = "";
+        for (let j = i; j < lines.length && j < i + 60; j++) {
+          body += `${lines[j]}\n`;
+          for (const ch of lines[j]!) { if (ch === "{") { depth++; started = true; } else if (ch === "}") depth--; }
+          if (started && depth <= 0) break;
+          if (!started && j > i + 2) break;
+        }
+        if (/Date\.now\(\)\s*\+/.test(body) && /Bun\.sleep\(/.test(body) && /\b(?:for|while)\b/.test(body) && /\bthrow\b/.test(body)) out.push(m[2] ?? m[3] ?? m[4]!);
+      }
+      return out;
+    };
+    expect(loops('async function until(f) {\n  const end = Date.now() + 5;\n  for (;;) { if (await f()) return; if (Date.now() > end) throw new Error("x"); await Bun.sleep(5); }\n}\n')).toEqual(["until"]);
+    expect(loops('const w = async (f) => { for (const end = Date.now() + 5; Date.now() < end; await Bun.sleep(5)) if (await f()) return; throw new Error("t"); };\n')).toEqual(["w"]);
+    expect(loops('const until = (f, ms = 5000) => poll("the condition", f, { ms });\n')).toEqual([]);
+    expect(loops("async function childWith(m) {\n  for (const end = Date.now() + 1000; Date.now() < end; await Bun.sleep(1)) if (m()) return 1;\n  return 0;\n}\n")).toEqual([]);
+    // a copy of stateOf (a definition whose whole body reads /state's j) or of newSession
+    const STATE_COPY = /^\s*(?:const|let) \w+ = async \([^)]*\) => \(await \w+\.get\(`\/api\/sessions\/\$\{\w+\}\/state`\)\)\.j;?$/m;
+    expect(STATE_COPY.test("  const state = async (id: string) => (await c.get(`/api/sessions/${id}/state`)).j;")).toBe(true);
+    expect(STATE_COPY.test("  const state = (id: string) => stateOf(c, id);")).toBe(false);
+    const bad: string[] = [];
+    for (const f of testSources(".test.ts").filter((f) => !f.startsWith("e2e.d/"))) {
+      const src = readFileSync(join(ROOT, "tests", f), "utf8");
+      for (const n of loops(src)) bad.push(`${f}: ${n} (a wait loop: tests/helpers/poll.ts poll)`);
+      if (STATE_COPY.test(src)) bad.push(`${f}: a copy of stateOf`);
+      if (/^\s*(?:const|let) newSession = |^\s*(?:async )?function newSession\b/m.test(src)) bad.push(`${f}: a copy of newSession`);
     }
     expect(bad).toEqual([]);
   });
@@ -842,6 +882,53 @@ describe("HTTP client and CLI (Stage 3.0q)", () => {
       expect(await waitReply(c, "7", "done", 100).catch((e) => String(e))).toContain("no reply containing done");
       expect(Date.now() - t0).toBeLessThan(2000);
     } finally { srv.stop(true); }
+  });
+
+  test("poll and steady (Stage 5.4i): the first truthy value (or one ok holds for), a timeout saying what and the last value, a throw passes through; steady fails the moment a value changes", async () => {
+    const err = (p: Promise<unknown>) => p.then(() => "resolved", (e) => String(e));
+    let n = 0;
+    expect(await poll("three", () => ++n >= 3 && n, { every: 1 })).toBe(3);
+    expect(await poll("zero", () => 0, { ok: (v) => v === 0 })).toBe(0);
+    const t0 = Date.now();
+    expect(await err(poll("the thing", () => false, { ms: 30 }))).toBe("Error: the thing: not within 30 ms; last: false");
+    expect(await err(poll("the thing", () => undefined, { ms: 0, last: () => ({ busy: true }) }))).toBe('Error: the thing: not within 0 ms; last: {"busy":true}');
+    expect(Date.now() - t0).toBeLessThan(2000);
+    expect(await err(poll("x", () => { throw new Error("boom"); }))).toBe("Error: boom");
+    expect(tail("x".repeat(10), 4)).toBe("…xxxx");
+    let v = 1;
+    expect(await steady("v", () => v, 40, 5)).toBe(1);
+    setTimeout(() => { v = 2; }, 20);
+    expect(await err(steady("v", () => v, 2000, 5))).toMatch(/^Error: v: changed after \d+ ms: 1 -> 2$/);
+  });
+
+  test("stateOf, pollState, newSession, send (Stage 5.4i) and waitLog", async () => {
+    const posts: string[] = [];
+    let reads = 0;
+    const srv = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(req) {
+      const u = new URL(req.url);
+      if (req.method === "POST") posts.push(`${u.pathname} ${await req.text()}`);
+      if (u.pathname === "/api/sessions") return Response.json({ id: 7 }, { status: 201 });
+      if (u.pathname === "/api/sessions/7/messages") return Response.json({ id: 9 }, { status: 202 });
+      if (u.pathname === "/api/sessions/8/messages") return Response.json({ code: "busy" }, { status: 409 });
+      return Response.json({ n: ++reads });
+    } });
+    try {
+      const c = client(`http://127.0.0.1:${srv.port}`);
+      expect(await newSession(c)).toBe("7");
+      expect(await newSession(c, { projectId: "p2", name: "x" })).toBe("7");
+      expect(await send(c, "7", "hi", { whenBusy: "steer" })).toBe("9");
+      expect(posts).toEqual([`/api/sessions {"projectId":"${TEST_PROJECT}"}`, '/api/sessions {"projectId":"p2","name":"x"}', '/api/sessions/7/messages {"text":"hi","whenBusy":"steer"}']);
+      expect(await send(c, "8", "hi").then(() => "sent", () => "refused")).toBe("refused");
+      expect(await stateOf(c, "7")).toEqual({ n: 1 });
+      expect(await pollState(c, "7", (st) => st.n >= 3 && st.n)).toBe(3);
+      expect(await pollState(c, "7", () => false, { ms: 0, what: "never" }).catch(String)).toMatch(/^Error: never: not within 0 ms; last: \{"n":\d+\}$/);
+      expect(await pollState(c, "7", () => false, { ms: 0 }).catch(String)).toStartWith("Error: session 7's state: not within 0 ms");
+    } finally { srv.stop(true); }
+    let log = "piayn listening\n";
+    setTimeout(() => { log += "late line 42\n"; }, 30);
+    expect(await waitLog({ log: () => log }, "late line")).toContain("late line 42");
+    expect(await waitLog({ log: () => log }, /line \d+/)).toContain("late line 42");
+    expect(await waitLog({ log: () => log }, "never", 0).catch(String)).toStartWith("Error: the log line never: not within 0 ms; last: piayn listening");
   });
 
   test("sseState (Stage 3.5u): unnamed data blocks are states, until tests every push, quiet skips the attach snapshot, caps, a stream that ends, close()", async () => {

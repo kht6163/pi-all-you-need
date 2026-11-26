@@ -10,8 +10,8 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { gate, HOLD_TEXT } from "./helpers/gate.ts";
-import { client, type Client } from "./helpers/http.ts";
-import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
+import { client, newSession, pollState, stateOf, type Client } from "./helpers/http.ts";
+import { startServer, type Srv } from "./helpers/server.ts";
 import { viewState } from "../src/durable-views.ts";
 
 cleanEnv();
@@ -23,23 +23,14 @@ beforeAll(async () => {
 });
 afterAll(async () => { await s?.stop(); });
 
-const newSession = async () => String((await c.post("/api/sessions", { projectId: TEST_PROJECT })).j.id);
-const state = async (id: string) => (await c.get(`/api/sessions/${id}/state`)).j;
+const state = (id: string) => stateOf(c, id);
 const send = async (id: string, text: string, whenBusy = "steer") => {
   const r = await c.post(`/api/sessions/${id}/messages`, { text, whenBusy, requestId: `rq-${id}-${text}` });
   expect(r.status).toBe(202);
   return String(r.j.id);
 };
 const move = (id: string, sid: string, mode: unknown) => c.post(`/api/sessions/${id}/queue/${sid}`, { mode });
-async function until(id: string, pred: (st: any) => unknown, what: string, ms = 10_000) {
-  const end = Date.now() + ms;
-  for (;;) {
-    const st = await state(id);
-    if (pred(st)) return st;
-    if (Date.now() > end) throw new Error(`${what}: ${JSON.stringify(st).slice(-600)}`);
-    await Bun.sleep(20);
-  }
-}
+const until = (id: string, pred: (st: any) => unknown, what: string, ms = 10_000) => pollState(c, id, (st) => pred(st) && st, { what, ms });
 const streaming = (st: any) => st.busy && st.items.some((i: any) => i.type === "assistant" && i.live);
 const queued = (st: any) => st.items.filter((i: any) => i.queued).map((i: any) => `${i.text}:${i.mode}`);
 const placed = (st: any) => st.items.filter((i: any) => i.type === "user" && !i.queued).map((i: any) => i.text);
@@ -50,7 +41,7 @@ const held = (name: string) => gate(tmp, name);
 
 describe("POST /queue/<id>", () => {
   test("steer -> queue -> steer in place; bad requests 400; a message gone 409", async () => {
-    const id = await newSession();
+    const id = await newSession(c);
     await send(id, held("m-long").hold);
     await until(id, streaming, "the run streams");
     const a = await send(id, "first", "steer");
@@ -71,7 +62,7 @@ describe("POST /queue/<id>", () => {
   }, 30_000);
 
   test("Interrupt from the queue: the run stops, the message goes first, the others follow in order with their modes", async () => {
-    const id = await newSession();
+    const id = await newSession(c);
     // (the first answer's gate never opens: only the Interrupt can end that run)
     const long = held("i-long");
     await send(id, long.hold);
@@ -93,7 +84,7 @@ describe("POST /queue/<id>", () => {
 describe("POST /queue/<id> {mode: \"edit\"} (Stage 4.1g, D195)", () => {
   test("gives back the words and files and leaves the queue in one go; a message gone or a report 409; a masked one stays queued", async () => {
     const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
-    const id = await newSession();
+    const id = await newSession(c);
     expect((await c.post(`/api/sessions/${id}/uploads`, { name: "shot.png", data: PNG })).status).toBe(201);
     const long = held("e-long");
     await send(id, long.hold);

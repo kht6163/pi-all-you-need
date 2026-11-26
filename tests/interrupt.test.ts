@@ -8,8 +8,8 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { gate, HOLD_HEAD, HOLD_TEXT } from "./helpers/gate.ts";
-import { client, waitReply, type Client } from "./helpers/http.ts";
-import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
+import { client, newSession, pollState, stateOf, waitReply, type Client } from "./helpers/http.ts";
+import { startServer, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-interrupt-");
@@ -20,20 +20,11 @@ beforeAll(async () => {
 });
 afterAll(async () => { await s?.stop(); });
 
-const newSession = async () => String((await c.post("/api/sessions", { projectId: TEST_PROJECT })).j.id);
-const state = async (id: string) => (await c.get(`/api/sessions/${id}/state`)).j;
+const state = (id: string) => stateOf(c, id);
 const send = (id: string, text: string, whenBusy?: string, requestId?: string, extra: Record<string, unknown> = {}) =>
   c.post(`/api/sessions/${id}/messages`, { text, ...(whenBusy ? { whenBusy } : {}), ...(requestId ? { requestId } : {}), ...extra });
 /** Waits until `pred(state)`; returns that state. */
-async function until(id: string, pred: (st: any) => unknown, what: string, ms = 10_000) {
-  const end = Date.now() + ms;
-  for (;;) {
-    const st = await state(id);
-    if (pred(st)) return st;
-    if (Date.now() > end) throw new Error(`${what}: ${JSON.stringify(st).slice(-600)}`);
-    await Bun.sleep(20);
-  }
-}
+const until = (id: string, pred: (st: any) => unknown, what: string, ms = 10_000) => pollState(c, id, (st) => pred(st) && st, { what, ms });
 const streaming = (st: any) => st.busy && st.items.some((i: any) => i.type === "assistant" && i.live);
 const notes = (st: any) => st.items.filter((i: any) => i.type === "note").map((i: any) => i.code);
 const userTexts = (st: any) => st.items.filter((i: any) => i.type === "user" && !i.queued).map((i: any) => i.text);
@@ -45,7 +36,7 @@ const cutShort = (t: string) => t.startsWith("stub hold:") && HOLD_HEAD.startsWi
 
 describe("Interrupt (whenBusy interrupt)", () => {
   test("stops a streaming run at once and drops the goal; the message goes first, the queued ones stay behind it in order", async () => {
-    const id = await newSession();
+    const id = await newSession(c);
     // the first answer is never let go: only the Interrupt ends it; the Interrupt's own answer is held until the queue
     // behind it is read
     const [long, next] = [held("i-long"), held("i-next")];
@@ -72,7 +63,7 @@ describe("Interrupt (whenBusy interrupt)", () => {
   }, 40_000);
 
   test("two POSTs of one request at the same moment stop the run once and send the message once", async () => {
-    const id = await newSession();
+    const id = await newSession(c);
     const long = held("d-long");
     expect((await send(id, long.hold, undefined, "d-1")).status).toBe(202);
     await until(id, streaming, "the run streams");
@@ -86,7 +77,7 @@ describe("Interrupt (whenBusy interrupt)", () => {
   }, 30_000);
 
   test("a retried request id does not stop the run that its first submission started", async () => {
-    const id = await newSession();
+    const id = await newSession(c);
     const [long, second] = [held("r-long"), held("r-second")];
     expect((await send(id, long.hold, undefined, "r-1")).status).toBe(202);
     await until(id, streaming, "the first run");
@@ -104,7 +95,7 @@ describe("Interrupt (whenBusy interrupt)", () => {
   }, 30_000);
 
   test("a refused message stops nothing; an idle session gets a plain send", async () => {
-    const id = await newSession();
+    const id = await newSession(c);
     expect((await send(id, held("f-long").hold, undefined, "f-1")).status).toBe(202);
     await until(id, streaming, "the run streams");
     expect((await send(id, "kept", "followUp", "f-2")).status).toBe(202);

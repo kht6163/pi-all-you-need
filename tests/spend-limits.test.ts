@@ -26,17 +26,15 @@ import * as A from "../src/agent.ts";
 import { registerSpendRoutes } from "../src/features/spend.ts";
 import { createSpendLedger, localDate, SpendDoc } from "../src/spend.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
-import { client, waitReply, type Client } from "./helpers/http.ts";
+import { client, stateOf, waitReply, type Client } from "./helpers/http.ts";
+import { poll } from "./helpers/poll.ts";
 import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
 import { viewState } from "../src/durable-views.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-spend-limits-");
 const KEY = "piayn-stub/stub";
-const until = async (ok: () => boolean | Promise<boolean>, what: string, ms = 5000) => {
-  for (const end = Date.now() + ms; Date.now() < end;) { if (await ok()) return; await Bun.sleep(10); }
-  throw new Error(`timed out: ${what}`);
-};
+const until = (ok: () => boolean | Promise<boolean>, what: string, ms = 5000) => poll(what, ok, { ms, every: 10 });
 /** Whether a promise settles within `ms` (a wait that must stay pending, or must end). */
 const settles = (p: Promise<unknown> | undefined, ms: number) => Promise.race([p!.then(() => true, () => true), Bun.sleep(ms).then(() => false)]);
 /** A harness whose piayn.spend doc read waits for `release` (Stage 3.5k: a send, a delete or a close before the read). */
@@ -613,7 +611,7 @@ describe("after a restart: nothing passes a limit while the limits are read", ()
     let srv = await startServer({ home, seedProject: true, env: ENV });
     try {
       let c = client(srv.base);
-      const st = async (id: string) => (await c.get(`/api/sessions/${id}/state`)).j;
+      const st = (id: string) => stateOf(c, id);
       const reports = (s: any) => (s.items ?? []).filter((x: any) => x.type === "subagent-report");
       const scheduled = (s: any) => (s.items ?? []).filter((x: any) => x.type === "user" && x.scheduled);
       const p = String((await c.post("/api/sessions", { projectId: TEST_PROJECT })).j.id);

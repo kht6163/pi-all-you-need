@@ -8,7 +8,8 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
-import { startServer } from "./helpers/server.ts";
+import { waitReply } from "./helpers/http.ts";
+import { startServer, waitLog } from "./helpers/server.ts";
 
 cleanEnv();
 
@@ -45,25 +46,6 @@ function client(base: string) {
     post: (path: string, body: unknown) => call(path, { method: "POST", headers: { origin: base, "content-type": "application/json" }, body: JSON.stringify(body) }),
   };
 }
-/**
- * (Stage 5.1i) The server's log line `line`: its stdout is a pipe the test reads on its own, so a line logged before an
- * HTTP answer can come after it (coding rules §1) — polled, at most 10 s.
- */
-async function logged(s: { log: () => string }, line: string) {
-  const end = Date.now() + 10_000;
-  while (!s.log().includes(line) && Date.now() < end) await Bun.sleep(20);
-  expect(s.log()).toContain(line);
-}
-async function waitReply(c: ReturnType<typeof client>, id: string, want: string) {
-  let st: any = {};
-  for (let i = 0; i < 100; i++) {
-    st = (await c.get(`/api/sessions/${id}/state`)).j;
-    const last = [...(st.items ?? [])].reverse().find((x: any) => x.type === "assistant" || x.type === "note");
-    if (!st.busy && last && String(last.text ?? "").includes(want)) return { text: String(last.text), state: st };
-    await Bun.sleep(100);
-  }
-  throw new Error(`no reply containing ${want}: ${JSON.stringify(st).slice(-500)}`);
-}
 
 describe("per-project default model", () => {
   test("set / clear over HTTP; pin > own > project > global; an unknown project model falls back to the global default", async () => {
@@ -95,7 +77,7 @@ describe("per-project default model", () => {
       const ok = await set(P1, { ...KEY, thinkingLevel: "max" });
       expect([ok.status, ok.j.id, ok.j.defaultModel, ok.j.defaultModelState]).toEqual([200, P1, { ...KEY, thinkingLevel: "high" }, "ok"]);
       expect(JSON.parse(readFileSync(join(h, "data", "projects.json"), "utf8")).projects.find((p: any) => p.id === P1).defaultModel).toEqual({ ...KEY, thinkingLevel: "high" });
-      await logged(s, `project ${P1}: default model stub-key/stub-key-model (thinking high)`);
+      await waitLog(s, `project ${P1}: default model stub-key/stub-key-model (thinking high)`);
 
       // the existing session follows it from its next message; a new session starts with it; P2 keeps the global one
       expect((await c.get(`/api/sessions/${s1}/model`)).j).toMatchObject({ model: KEY, thinkingLevel: "high", modelSet: false, follows: "project" });

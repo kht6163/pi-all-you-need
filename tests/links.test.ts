@@ -14,6 +14,7 @@ import { hiddenLink, LINK_NAME, linkInstructions, linkKind, registerLinkKind, wi
 import { childInstructions, SUBAGENT_NAME, SubagentsDoc } from "../src/subagents.ts";
 import { memberInstructions } from "../src/teams.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { poll } from "./helpers/poll.ts";
 import { viewState } from "../src/durable-views.ts";
 
 cleanEnv();
@@ -72,15 +73,12 @@ describe("a team link in the 3.2h code (in-process agent)", () => {
     const refusal = async (k: string): Promise<string> => {
       const c = sessions[k];
       await A.sendMessage(c, `STUB_TOOL:subagent ${JSON.stringify({ action: "list" })}`);
-      const end = Date.now() + 15_000;
-      for (;;) {
+      return poll(`a tool result in session ${k}`, async () => {
         const v = await viewState(c, A.context);
         const item = A.summarize(v.value).items.find((x: any) => x.type === "tool" && x.name === "subagent" && x.status !== "pending" && x.status !== "running");
         v.dispose?.();
-        if (item) return String(item.output);
-        if (Date.now() > end) throw new Error(`no tool result in session ${k}`);
-        await Bun.sleep(20);
-      }
+        return item && String(item.output);
+      }, { ms: 15_000 });
     };
     const [member, sub] = await Promise.all([refusal("member"), refusal("sub")]);
     expect(member).toContain("You are a member of an agent team: you cannot start or manage subagents.");

@@ -11,6 +11,7 @@ import * as A from "../src/agent.ts";
 import { checkTail, CUT_OFF_TAIL, GOAL_PREFIX, goalCheckNote, goalCommand, goalContinue, goalEntryText, goalField, GoalRefused, goalSection, MAX_CHECKS, MAX_GOAL_COMMAND, TAIL_CHARS } from "../src/goals.ts";
 import { registerSecret } from "../src/mask.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { poll } from "./helpers/poll.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
 import { viewState } from "../src/durable-views.ts";
 
@@ -274,19 +275,11 @@ describe("goals over HTTP (the check in the project's sandbox)", () => {
   const post = (path: string, body: unknown) => call(path, { method: "POST", headers: { origin: s.base, "content-type": "application/json" }, body: typeof body === "string" ? body : JSON.stringify(body) });
   const get = (path: string) => call(path);
   /**
-   * Polls `probe` every 20 ms until `ok` holds for its value, then returns it; throws (with `what`) after `ms`. A deadline,
+   * Polls `probe` (tests/helpers/poll.ts) until `ok` holds for its value, then returns it; throws (with `what`) after `ms`. A deadline,
    * not a count of polls: under a parallel run each /state request is slower, and a count would shrink the wait (3.0j).
    * `ms` stays below the timeout of every test that calls it, so a hang fails with `what` and no poll outlives its test.
    */
-  async function until<T>(what: string, probe: () => T | Promise<T>, ok: (v: T) => unknown, ms = 30000): Promise<T> {
-    const end = Date.now() + ms;
-    for (;;) {
-      const v = await probe();
-      if (ok(v)) return v;
-      if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
-      await Bun.sleep(20);
-    }
-  }
+  const until = <T>(what: string, probe: () => T | Promise<T>, ok: (v: T) => unknown, ms = 30000) => poll(what, probe, { ok, ms });
   const state = async () => (await get(`/api/sessions/${sid}/state`)).j;
   const idle = () => until("the session to settle", state, (st: any) => !st.busy && !(st.items ?? []).some((x: any) => x.queued));
   const goalNotes = (st: any) => st.items.filter((i: any) => i.type === "note" && String(i.code).startsWith("goal_"));

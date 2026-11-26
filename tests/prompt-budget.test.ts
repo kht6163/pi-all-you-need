@@ -15,7 +15,7 @@
 import { afterAll, expect, test } from "bun:test";
 import { join } from "node:path";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
-import { client, runTools } from "./helpers/http.ts";
+import { client, newSession, pollState, runTools } from "./helpers/http.ts";
 import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
@@ -66,13 +66,9 @@ async function measure(name: string, args: string[]) {
   const srv = await startServer({ home: join(tmp, name), seedProject: true, args });
   servers.push(srv);
   const c = client(srv.base);
-  const id = String((await c.post("/api/sessions", { projectId: TEST_PROJECT })).j.id);
+  const id = await newSession(c);
   expect((await c.post(`/api/sessions/${id}/messages`, { text: "STUB_PROMPT_SIZES" })).status).toBe(202);
-  let text = "";
-  for (const end = Date.now() + 20_000; Date.now() < end && !text; await Bun.sleep(20)) {
-    const st = (await c.get(`/api/sessions/${id}/state`)).j;
-    text = (st.items ?? []).find((x: any) => x.type === "assistant" && String(x.text).startsWith("sizes="))?.text ?? "";
-  }
+  const text: string = await pollState(c, id, (st) => (st.items ?? []).find((x: any) => x.type === "assistant" && String(x.text).startsWith("sizes="))?.text, { ms: 20_000, what: "the sizes" });
   const sizes = JSON.parse(text.slice("sizes=".length)) as { sections: Record<string, number>; tools: Record<string, number> };
   const items = [...Object.entries(sizes.sections).map(([k, n]) => [`section ${k}`, n, k] as const), ...Object.entries(sizes.tools).map(([k, n]) => [`tool ${k}`, n, k] as const)];
   const ours = items.filter(([, , k]) => !NOT_OURS.has(k)).map(([label, n]) => [label, n] as const).sort((a, b) => b[1] - a[1]);
