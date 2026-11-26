@@ -37,6 +37,7 @@ import { isContextOverflow } from "@earendil-works/pi-ai/utils/overflow";
 // simulated limit (`simulate`, PIAYN_LIMIT_SIMULATE or POST /api/limits/simulate): the next request (of one session, or
 // any) is not sent; it fails with a response shaped as the provider's (`simulatedResponse`), so the whole path runs.
 import { classify, type Classified, resetHeaderAt, limitLike, responseFacts, type ResponseFacts, type Scope, type Source } from "./limits.ts";
+import { NUM_ID } from "./ids.ts";
 
 /** The handle id prefix of a limit wait (a pi-ai DeferredHandle's `id`): every other deferred handle is a provider's. */
 export const LIMIT_HANDLE = "piayn-limit:";
@@ -466,7 +467,7 @@ export class LimitGate {
     if (!(SIM_KINDS as readonly string[]).includes(kind)) throw new Error(`kind must be one of ${SIM_KINDS.join(", ")}`);
     const seconds = o.seconds ?? SIM_DEFAULT_SECONDS;
     if (!Number.isInteger(seconds) || seconds < 1 || seconds > SIM_MAX_SECONDS) throw new Error(`seconds must be a whole number from 1 to ${SIM_MAX_SECONDS}`);
-    if (o.conv !== undefined && !/^\d{1,15}$/.test(o.conv)) throw new Error("session must be a session id");
+    if (o.conv !== undefined && !NUM_ID.test(o.conv)) throw new Error("session must be a session id");
     if (this.#sims.length >= SIM_MAX_ARMED) throw new Error(`at most ${SIM_MAX_ARMED} simulated limits wait to fire`);
     const sim: Sim = { kind, seconds, ...(o.conv === undefined ? {} : { conv: String(Number(o.conv)) }), armedAt: this.#now() };
     this.#sims.push(sim);

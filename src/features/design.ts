@@ -85,6 +85,7 @@ import { registerExtension, type ExtensionSettings } from "./extensions.ts";
 import type { CodedError, Json, Log, SessionRouteFn } from "./route.ts";
 import type { RegisterStateFn } from "./state.ts";
 import { isJsonObject, objectRequired, refusalBody } from "../refusal.ts";
+import { NUM_ID } from "../ids.ts";
 
 registerExtension(DESIGN_EXTENSION, { order: 51, default: false });
 
@@ -280,7 +281,7 @@ const receiptCheck = (gates: Record<string, string>, at: number) => {
  */
 export function designArchifyDelivered(deps: { store: DesignStore; extensions: Pick<ExtensionSettings, "isEnabled">; archifyFolder: (cid: string) => string; log: Log }): NonNullable<ArchifyToolDeps["onDelivered"]> {
   return async (cid, d) => {
-    if (!deps.extensions.isEnabled(DESIGN_EXTENSION) || !designNameOk(d.name) || !/^\d{1,15}$/.test(cid)) return;
+    if (!deps.extensions.isEnabled(DESIGN_EXTENSION) || !designNameOk(d.name) || !NUM_ID.test(cid)) return;
     try {
       const art = archifyArtifact(deps.archifyFolder(cid), d.name);
       if (!art) return;

@@ -38,6 +38,7 @@ import type { HeldItem } from "./held.ts";
 import type { ChildRecord, PendingReport, SubagentsState } from "./subagents.ts";
 import { WORKFLOW_GUIDE, WORKFLOW_GUIDE_VERSION } from "./workflow-guide.ts";
 import { compileWorkflow, diffFingerprints, downstream, globCovers, graphErrorsText, writesOverlap, type WorkflowDef, type WorkflowNodeInput } from "./workflow-graph.ts";
+import { oneLine } from "./fence.ts";
 
 /** Runs of one session that are not over (running or paused) at once. */
 export const MAX_ACTIVE_WORKFLOWS = 4;
@@ -148,7 +149,6 @@ export function activeNodes(doc: Pick<WorkflowsState, "runs"> | undefined): numb
   for (const r of Object.values(doc?.runs ?? {})) for (const x of Object.values(r.nodes)) if (x.state === "running" || x.state === "held") n++;
   return n;
 }
-const oneLine = (s: string, n: number) => { const t = s.replace(/\s+/g, " ").trim(); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
 const set = <O extends object, K extends keyof O>(o: O, k: K, v: O[K]) => { if (o[k] !== v) o[k] = v; };
 const unset = <O extends object>(o: O, k: keyof O) => { if (Object.hasOwn(o, k)) delete o[k]; };
 

@@ -35,11 +35,12 @@
 import { InboxDoc, LiveDoc } from "@earendil-works/pi-durable";
 import { context, SessionMeta, type Agent } from "../agent.ts";
 import { LINK_NAME, linkKind } from "../links.ts";
-import { boardNow, callArgsIn, runProgress, type BoardNow, type RunProgress } from "../live-now.ts";
+import { boardNow, callArgsIn, clip, runProgress, type BoardNow, type RunProgress } from "../live-now.ts";
 import { maskAll } from "../mask.ts";
 import { childQueued, childStatus, SubagentsDoc, type ChildRecord } from "../subagents.ts";
 import { ACTIVITY_ENTRIES, lastProgressAt, MAX_STALLED_MINUTES, STALLED_MINUTES, validStalledMinutes, type StallSettings } from "../stall.ts";
 import type { Json, Log, RouteFn } from "./route.ts";
+import { NUM_ID as ID } from "../ids.ts";
 
 /** The finished children a session keeps on the board (pi-pocket BOARD_FINISHED): the newest; older ones are counted. */
 export const BOARD_FINISHED = 24;
@@ -53,7 +54,6 @@ export const BOARD_SCAN = 1000;
 export const SCAN_TTL_MS = 60_000;
 /** The characters of asked / error / now kept (after masking). */
 const TEXT = 200;
-const ID = /^\d{1,15}$/;
 
 /** (Stage 5.2b, D273) queued: asked and not yet at work (src/subagents.ts childQueued). */
 export type BoardState = "working" | "queued" | "failed" | "stopped" | "done";
@@ -80,7 +80,6 @@ export type BoardSession = {
 };
 export type Board = { sessions: BoardSession[]; finishedCap: number; now: number };
 
-const clip = (s: unknown, n: number): string => maskAll(String(s ?? "")).replace(/\s+/g, " ").trim().slice(0, n);
 const own = (o: Record<string, any>, k: string) => (Object.hasOwn(o, k) ? o[k] : undefined);
 
 

@@ -35,6 +35,7 @@
 import { createHash } from "node:crypto";
 import { MODE, SEGMENT, TOKEN_TYPES, valueCss, loadSystem, type DesignSystem, type Issue, type SystemFs, type TokenType } from "./system.ts";
 import { Refusal } from "../refusal.ts";
+import { HEX64 } from "../ids.ts";
 
 export const SYSTEM_EDITS_MAX = 200;
 /** Ops per request at most (Stage 4.6c); edits and ops together at most SYSTEM_EDITS_MAX. */
@@ -46,7 +47,6 @@ const SEGMENTS_MAX = 13;
 /** A token file's name (the base's keys). */
 export const SYSTEM_FILE = /^tokens(?:\.[a-z0-9][a-z0-9-]{0,31})?\.json$/;
 const REF = /^\{([A-Za-z0-9_.-]{1,400})\}$/;
-const HEX64 = /^[0-9a-f]{64}$/;
 
 export type SystemEdit = { mode: string; path: string; value: unknown };
 /** A token added, removed or renamed (Stage 4.6c, D214). */

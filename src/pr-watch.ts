@@ -40,6 +40,7 @@ import { ghArgs, GhError, GITHUB, isBranch, isHost, isPrNumber, isRepo, LOGIN, p
 import { maskAll, maskExec } from "./mask.ts";
 import { stripAnsi } from "./shell.ts";
 import { Refusal } from "./refusal.ts";
+import { terminal as finished } from "./durable-wait.ts";
 
 /** A PR's address as gh gives it, in parts (src/github.ts; agent.ts's report card checks its url with it, Stage 3.4j). */
 export { prUrlParts };
@@ -439,7 +440,6 @@ export type PrWatchDeps = {
 type Commit = (fn: (tx: any) => Promise<unknown> | unknown) => Promise<unknown>;
 type State = { phase: "wait" } | { phase: "look" } | { phase: "send"; text: string; data: Report["data"]; seen: string[]; failedSha?: string; conflictSha?: string };
 type Runtime = TaskRuntime<Record<string, never>, State, null, object>;
-const finished = { status: "terminal", outcome: { status: "completed", result: null } } as const;
 const ctxOf = (runtime: any, context: any): AbortSignal | undefined => {
   const s = [runtime?.signal, context?.abortSignal].filter((x): x is AbortSignal => x instanceof AbortSignal);
   return s.length ? AbortSignal.any(s) : undefined;

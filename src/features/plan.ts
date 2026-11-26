@@ -59,7 +59,7 @@ export function registerPlanRoutes({ sessionRoute, json, log, agent, modelGate, 
       await pushPlan();
       let sent: any;
       const approved = extensions?.isEnabled(PROGRESS_EXTENSION) ? PLAN_APPROVED_TOOL : PLAN_APPROVED;
-      try { sent = await sendMessage(conv, approved, requestId, agent.thinkingLevel, "followUp", undefined, g.next, agent.chooseNext); }
+      try { sent = await sendMessage(conv, approved, { requestId, thinkingLevel: agent.thinkingLevel, whenBusy: "followUp", model: g.next, choose: agent.chooseNext }); }
       catch (e) {
         // the plan mode it was, with its time (a new one would hide the plan answered before it: planProposed)
         const back = await setPlanMode(conv, true, agent, prev.at).catch(() => undefined);

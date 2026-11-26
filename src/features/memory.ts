@@ -15,6 +15,7 @@ import { PROJECT_ID, type ProjectStore } from "../projects.ts";
 import type { Json, Log, RouteFn } from "./route.ts";
 import type { RegisterStateFn } from "./state.ts";
 import { isJsonObject, refusalBody } from "../refusal.ts";
+import { NUM_ID as NOTE_SUB } from "../ids.ts";
 
 export type MemoryRouteDeps = {
   route: RouteFn; json: Json; log: Log;
@@ -30,7 +31,6 @@ export type MemoryRouteDeps = {
 };
 
 /** The note's id as a trailing segment (as ID_SUB). */
-const NOTE_SUB = /^\d{1,15}$/;
 /** An approval's `expect` (Stage 3.2f): undefined (none), {text} / {forget: true}, or null (malformed). */
 function expectOf(x: unknown): Expect | undefined | null {
   if (x === undefined) return undefined;

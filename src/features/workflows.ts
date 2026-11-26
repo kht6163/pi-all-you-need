@@ -22,6 +22,7 @@ import { WorkflowDefsDoc, WorkflowDoc, workflowsView } from "../workflows.ts";
 import { deleteLinked } from "./linked.ts";
 import type { Json, Log, SessionRouteFn } from "./route.ts";
 import type { RefreshStateFn, RegisterStateFn } from "./state.ts";
+import { NUM_ID } from "../ids.ts";
 
 export type WorkflowRouteDeps = {
   sessionRoute: SessionRouteFn; json: Json; log: Log; agent: Agent;
@@ -76,7 +77,7 @@ export function registerWorkflowRoutes({ sessionRoute, json, log, agent, registe
     if ((await agent.harness.snapshot(SessionMeta, Number(cid) as any, context).catch(() => undefined) as any)?.parent) return;
     const { doc } = await docs(Number(cid));
     const ids = new Set<string>();
-    for (const run of Object.values((doc?.runs ?? {}) as Record<string, any>)) for (const n of Object.values((run?.nodes ?? {}) as Record<string, any>)) for (const s of [...(n?.attempts ?? []), ...(n?.sessionId ? [n.sessionId] : [])]) if (/^\d{1,15}$/.test(String(s))) ids.add(String(s));
+    for (const run of Object.values((doc?.runs ?? {}) as Record<string, any>)) for (const n of Object.values((run?.nodes ?? {}) as Record<string, any>)) for (const s of [...(n?.attempts ?? []), ...(n?.sessionId ? [n.sessionId] : [])]) if (NUM_ID.test(String(s))) ids.add(String(s));
     for (const sid of ids) {
       const child = await getSession(agent, sid);
       if (child) await deleteLinked(child, sid, { log, closeStreamsOf, of: `a workflow node of ${cid}`, deleted: `a workflow node of deleted session ${cid}` });

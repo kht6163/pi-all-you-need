@@ -23,6 +23,7 @@ import {
   type SshChannel, type SshChannelRequest, type SshHelperMode, type SshOs, type SshPlatform, type SshReason, type SshRunExit,
   type SshRunParams, type SshRuntimeKind, type SshShellChoice, type SshShellFamily,
 } from "./types.ts";
+import { HEX64, SHELL_ENV_NAME as ENV_NAME } from "../ids.ts";
 
 /** A failure of the helper protocol (code ssh_helper_failed) or a refusal the helper answered (its own code). */
 export class HelperError extends Error {
@@ -408,7 +409,6 @@ export type RunStreamOptions = {
   graceMs?: number;
   heartbeatMs?: number;
 };
-const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const hasNul = (s: string) => s.includes("\0");
 
 /**
@@ -679,7 +679,7 @@ async function call(h: HelperHost, mode: "browse" | "env" | "reap" | "hash", par
 export async function installedHash(h: HelperHost): Promise<string | undefined> {
   try {
     const v = await call(h, "hash", {});
-    return typeof v?.sha256 === "string" && /^[0-9a-f]{64}$/.test(v.sha256) ? v.sha256 : undefined;
+    return typeof v?.sha256 === "string" && HEX64.test(v.sha256) ? v.sha256 : undefined;
   } catch (e) {
     if (e instanceof HelperError && e.code === "ssh_helper_failed") return undefined;
     throw e;

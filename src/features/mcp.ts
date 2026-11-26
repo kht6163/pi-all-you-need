@@ -44,6 +44,7 @@ import { PROJECT_ID, type ProjectStore } from "../projects.ts";
 import type { ExtensionSettings } from "./extensions.ts";
 import type { Json, Log, RouteFn } from "./route.ts";
 import { refusalBody } from "../refusal.ts";
+import { HEX64 } from "../ids.ts";
 
 export { McpRefused } from "../mcp/config.ts";
 
@@ -454,7 +455,7 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
           log(`mcp ${id} (${s.name}): approval revoked`);
           return ok(200, answer(s));
         }
-        if (typeof b.hash !== "string" || !/^[0-9a-f]{64}$/.test(b.hash)) throw refuse("bad_mcp", "hash: the hash the dialog showed, or null", { field: "hash" });
+        if (typeof b.hash !== "string" || !HEX64.test(b.hash)) throw refuse("bad_mcp", "hash: the hash the dialog showed, or null", { field: "hash" });
         if (!approvalNeeded(s)) return ok(200, answer(s, { needed: false }));
         if (store.configChanged) throw refuse("mcp_config_changed", "the MCP config files changed outside piayn; accept the change first");
         if (b.hash !== launchHash(s)) throw refuse("mcp_approval_stale", "the server changed since the dialog opened");

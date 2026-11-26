@@ -23,6 +23,7 @@ import { hostToolEnv } from "./host-mode.ts";
 import { LSP_MOUNT, lspPackagesDir } from "./lsp/bundle.ts";
 import { binaryRel, ensureBinary, LSP_BIN_MOUNT, lspBinDir, targetOf } from "./lsp/binaries.ts";
 import { bwrapPath, commandBwrapArgs, cwdInside, FS_CALL_TIMEOUT_MS, FS_HELPER_MAX, groupHasMembers, HelperBudget, hostPidDir, hostShellScript, reapHostSessions, SandboxFs, SCRATCH_HOME, sandboxShellScript, toolEnv, workspaceConfiner, writeSandboxFiles, type HelperProc, type SandboxLayout, type SandboxNet } from "./sandbox.ts";
+import { SHELL_ENV_NAME as ENV_NAME } from "./ids.ts";
 
 /**
  * host: an SSH remote project's (Stage 3.9b3): it has no sandbox here, get() refuses it (its path is another machine's).
@@ -298,7 +299,6 @@ export const RUN_TIMEOUT_MS = 10_000;
 export const RUN_MAX_BYTES = 1024 * 1024;
 /** A killed run waits this long after bwrap's exit for its output's end of file, then drops the rest (killSandbox). */
 export const RUN_KILL_GRACE_MS = 1000;
-const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const hasNul = (s: string) => s.includes("\0");
 
 // ---- what run() and spawnLong() check and build alike (Stage 5.5h: one copy; each keeps its own order of the rest)

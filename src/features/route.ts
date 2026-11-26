@@ -6,6 +6,7 @@
  * through route(...), whose table (routeTable, below) src/server.ts makes. Nothing here imports src/server.ts (it
  * imports these).
  */
+import { NUM_ID } from "../ids.ts";
 
 /** Reads the request body as JSON (empty: {}), at most `max` bytes: 413 too_large past it, 400 bad_json_body when not JSON. */
 export type SmallJson = (max: number) => Promise<{ body?: any; error?: Response }>;
@@ -37,7 +38,7 @@ export type SessionRoute = { handle: SessionHandler } & SessionRouteOpts;
 export type SessionRouteFn = (verbs: string | string[], opts: SessionRouteOpts, handle: SessionHandler) => void;
 
 /** A queue item / entry / schedule id as a trailing segment. */
-export const ID_SUB = /^\d{1,15}$/;
+export const ID_SUB = NUM_ID;
 
 /**
  * Global (non-session) routes (Stage 3.0v): /api/<area>[/...] paths a feature registers with src/server.ts `route`,

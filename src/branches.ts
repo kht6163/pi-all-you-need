@@ -16,6 +16,7 @@ import { git } from "./project-sandbox.ts";
 import { worktreeRootOf } from "./worktrees.ts";
 import type { Head } from "./branch.ts";
 import { Refusal } from "./refusal.ts";
+import { NUM_ID } from "./ids.ts";
 
 /**
  * A refusal with an HTTP status and a code for the UI: branch_unavailable {reason: not_git} (the folder is not the top
@@ -93,7 +94,7 @@ export function elsewhereOf(root: string, path: string): Elsewhere {
   const wt = worktreeRootOf(root, path);
   if (!wt) return { where: "other" };
   const name = wt.slice(wt.lastIndexOf("/") + 1);
-  return /^\d{1,15}$/.test(name) ? { where: "session", sessionId: name } : { where: "session" };
+  return NUM_ID.test(name) ? { where: "session", sessionId: name } : { where: "session" };
 }
 
 /** `git for-each-ref` of refs/heads with NUL-ended fields: name, time, subject, worktree path. */

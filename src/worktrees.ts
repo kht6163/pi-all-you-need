@@ -16,6 +16,7 @@ import { POSIX_PATHS, type PathFlavor } from "./path-flavor.ts";
 import { git, GIT_SAFE_ARGS, gitSafeEnv } from "./project-sandbox.ts";
 import { maskAll } from "./mask.ts";
 import { Refusal } from "./refusal.ts";
+import { NUM_ID } from "./ids.ts";
 
 export type Worktree = {
   /** The worktree's folder (<root>/.piayn/worktrees/<sessionId>, a real path). */
@@ -131,7 +132,7 @@ async function freeFolder(sb: ProjectBackend, root: string, sessionId: string): 
  * for size (repository-controlled paths: mask before showing them).
  */
 export async function createWorktree(sb: ProjectBackend, root: string, sessionId: string, fromCwd: string = root): Promise<{ worktree: Worktree; skipped: string[] }> {
-  if (!/^\d{1,15}$/.test(sessionId)) throw new Error(`bad session id ${sessionId}`);
+  if (!NUM_ID.test(sessionId)) throw new Error(`bad session id ${sessionId}`);
   await checkWorktreeSupport(sb, root);
   // the source: a folder inside the project; its own top level (the root, or a worktree of it)
   const top = await git(sb, fromCwd, ["rev-parse", "--show-toplevel"]);

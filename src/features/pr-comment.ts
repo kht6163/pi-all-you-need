@@ -34,6 +34,7 @@ import { sessionRemotes } from "./pr-watch.ts";
 import type { Json, Log, SessionRouteFn } from "./route.ts";
 import type { RefreshStateFn, RegisterStateFn } from "./state.ts";
 import { isJsonObject, refusalBody } from "../refusal.ts";
+import { HEX64 } from "../ids.ts";
 
 /** Repositories remembered per project (the newest). */
 export const PRC_REPOS_KEPT = 50;
@@ -130,7 +131,7 @@ export function registerPrCommentRoutes({ sessionRoute, json, log, agent, extens
     if (error) return error;
     const bad = () => json(400, { error: 'send {action: "post", id, expect} (expect: the proposal\'s hash) or {action: "reject", id}', code: "bad_pr_comment" });
     if (!isJsonObject(body) || !Number.isSafeInteger(body.id) || body.id < 1) return bad();
-    if (body.action === "post" && !(typeof body.expect === "string" && /^[0-9a-f]{64}$/.test(body.expect))) return bad();
+    if (body.action === "post" && !(typeof body.expect === "string" && HEX64.test(body.expect))) return bad();
     if (body.action !== "post" && body.action !== "reject") return bad();
     const peer = srv.requestIP(req)?.address ?? "?";
     try {

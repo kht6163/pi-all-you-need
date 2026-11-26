@@ -32,6 +32,7 @@ import { gatePending, gateOf } from "./mcp/tools.ts";
 import { maskAll } from "./mask.ts";
 import { PIP_REPORT_KIND } from "./pip.ts";
 import { REPORT_ENTRY_KIND } from "./subagents.ts";
+import { terminal as finished } from "./durable-wait.ts";
 
 /** A queued message queued again behind the moved one. */
 export type Requeue = { content: unknown; mode: "steer" | "followUp"; requestId: string; entry?: { kind: string; data: unknown } };
@@ -56,7 +57,6 @@ export type MoveResult = "moved" | "gone" | "changing" | "not_movable";
 /** Report batches a courier sends (src/subagents.ts, src/pip.ts): not sent as an Interrupt themselves (they go with the others). */
 const REPORT_KINDS = new Set([REPORT_ENTRY_KIND, PIP_REPORT_KIND]);
 const isReports = (item: any) => typeof item?.entry?.kind === "string" && REPORT_KINDS.has(item.entry.kind);
-const finished = { status: "terminal", outcome: { status: "completed", result: null } } as const;
 const context = BACKGROUND_CONTEXT;
 /** The request id an item goes out with again: its first one without earlier moves' suffixes, then `~<moved id>`
  * (a queued message's Interrupt: that message's submission id; the composer's: each item's own). */

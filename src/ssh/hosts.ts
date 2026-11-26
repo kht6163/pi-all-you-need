@@ -19,6 +19,7 @@ import {
   SSH_HOST_ID, SSH_HOST_NAME_MAX, SSH_LIMITS, SSH_OSES, SSH_RUNTIME_POSIX, SSH_RUNTIME_WIN32, SSH_SHELL_CHOICES, SSH_USER,
   type SshHost, type SshResolveSummary, type SshShellChoice,
 } from "./types.ts";
+import { HEX64 } from "../ids.ts";
 
 /** A stored host: the contract's SshHost and the summary the owner approved (shown again next to a changed one, §5.3). */
 export type StoredHost = SshHost & { summary?: SshResolveSummary };
@@ -72,7 +73,7 @@ export type HostEdit = { name?: unknown; runtime?: unknown; channels?: unknown; 
 /** A stored host read back: every field checked again (a hand-edited file); undefined: the row is not one. */
 function rowOf(x: any): StoredHost | undefined {
   try {
-    if (!x || typeof x !== "object" || !SSH_HOST_ID.test(x.id) || typeof x.approved !== "string" || !/^[0-9a-f]{64}$/.test(x.approved)) return undefined;
+    if (!x || typeof x !== "object" || !SSH_HOST_ID.test(x.id) || typeof x.approved !== "string" || !HEX64.test(x.approved)) return undefined;
     const dest = checkDest(x.dest);
     const h: StoredHost = { id: x.id, name: checkName(x.name, dest), dest, approved: x.approved, createdAt: Number.isFinite(x.createdAt) ? x.createdAt : 0, addedBy: typeof x.addedBy === "string" ? x.addedBy.slice(0, 64) : "" };
     const user = checkUser(x.user, dest), port = checkPort(x.port), runtime = checkRuntime(x.runtime), channels = checkChannels(x.channels), idleMin = checkIdle(x.idleMin), shell = checkShell(x.shell);

@@ -30,6 +30,7 @@ import { maskAll } from "../mask.ts";
 import { runActive, WorkflowDoc } from "../workflows.ts";
 import { onWorkflowsChanged } from "./workflows.ts";
 import type { Log } from "./route.ts";
+import { NUM_ID } from "../ids.ts";
 
 /** How much of why a run failed each row carries (the list goes to every tab). */
 export const FAILURE_TEXT = 120;
@@ -41,7 +42,7 @@ export const LINK_KEEP = 5000;
 
 /** The session a link points to (its parent), "" for none: no link, a team whose lead was deleted (ended), a bad id. */
 export function linkParent(link: any): string {
-  return link && !link.ended && /^\d{1,15}$/.test(String(link.sessionId)) ? String(Number(link.sessionId)) : "";
+  return link && !link.ended && NUM_ID.test(String(link.sessionId)) ? String(Number(link.sessionId)) : "";
 }
 
 /**
@@ -87,7 +88,7 @@ export function registerPriority({ agent, log }: { agent: Agent; log: Log }): vo
     const why = lastRunFailure(live);
     const link = meta?.parent;
     if (meta?.workflow) return; // (Stage 5.2l: a node's failure is its run's, below)
-    if (link && hiddenLink(link) && !link.ended && /^\d{1,15}$/.test(String(link.sessionId))) {
+    if (link && hiddenLink(link) && !link.ended && NUM_ID.test(String(link.sessionId))) {
       const parent = String(Number(link.sessionId)), name = maskAll(String(link.name ?? `#${id}`)).slice(0, 60);
       childOf.set(id, { parent, name });
       while (childOf.size > 2000) childOf.delete(childOf.keys().next().value!);

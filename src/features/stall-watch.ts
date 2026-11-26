@@ -26,8 +26,8 @@ import { ACTIVITY_ENTRIES, callTimeoutMs, lastProgressAt, progressPrint, STALL_L
 import { SubagentsDoc, type ChildRecord, type StallNews } from "../subagents.ts";
 import { TeamDoc, type TeamMember } from "../teams.ts";
 import type { Log } from "./route.ts";
+import { NUM_ID as ID } from "../ids.ts";
 
-const ID = /^\d{1,15}$/;
 const own = (o: Record<string, any> | undefined, k: string) => (o && Object.hasOwn(o, k) ? o[k] : undefined);
 
 /** One linked session at work, as a look read it: whose it is and what it waits on. */

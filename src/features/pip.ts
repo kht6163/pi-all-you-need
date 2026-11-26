@@ -39,6 +39,7 @@ import { MAX_MODEL_IMAGES, Uploads } from "../upload.ts";
 import type { ExtensionSettings } from "./extensions.ts";
 import type { Json, Log, RouteFn } from "./route.ts";
 import type { RefreshStateFn, RegisterStateFn } from "./state.ts";
+import { NUM_ID } from "../ids.ts";
 
 export type PipRouteDeps = {
   route: RouteFn; json: Json; log: Log; agent: Agent;
@@ -67,7 +68,7 @@ export function registerPipRoutes({ route, json, log, agent, file, extensions, p
   try {
     if (existsSync(file)) {
       const v = JSON.parse(readFileSync(file, "utf8"));
-      if (typeof v?.conversationId === "string" && /^\d{1,15}$/.test(v.conversationId)) pipId = v.conversationId;
+      if (typeof v?.conversationId === "string" && NUM_ID.test(v.conversationId)) pipId = v.conversationId;
     }
   } catch (e: any) { log(`PiP: ${file} not read: ${maskAll(String(e?.message ?? e)).slice(0, 200)}`); }
   const save = () => writeFileAtomic(file, `${JSON.stringify(pipId ? { conversationId: pipId } : {}, null, 2)}\n`);

@@ -69,6 +69,7 @@ import type { Gh } from "./github.ts";
 import type { GhWrite } from "./github-write.ts";
 import { ATTACH_ENTRY_KIND, imageLimitsOf, MAX_ATTACHMENTS, sniffImage, UPLOAD_MAX_BYTES, type AttachmentRef, type ImageContent, type ImageMime, type ModelImageInput } from "./upload.ts";
 import { Refusal } from "./refusal.ts";
+import { NUM_ID } from "./ids.ts";
 
 /**
  * The transcript's entry kind -> item converters (Stage 3.0y, src/features/entry-views.ts): viewItems hands each entry
@@ -1778,7 +1779,7 @@ export const forkedField = (m: any): { forkedFrom?: ForkedFrom } => {
  * Stage 3.5v, D124). From the meta the row reads anyway: no extra read.
  */
 export const linkField = (m: any): { link?: { kind: "team"; sessionId: string; name: string } } =>
-  m?.parent && linkKind(m.parent) === "team" && /^\d{1,15}$/.test(String(m.parent.sessionId)) && !m.parent.ended ? { link: { kind: "team", sessionId: String(Number(m.parent.sessionId)), name: maskAll(String(m.parent.name ?? "")) } } : {};
+  m?.parent && linkKind(m.parent) === "team" && NUM_ID.test(String(m.parent.sessionId)) && !m.parent.ended ? { link: { kind: "team", sessionId: String(Number(m.parent.sessionId)), name: maskAll(String(m.parent.name ?? "")) } } : {};
 /** A session of the old default project: no stored projectId, or "default" (legacy.ts). */
 export const isLegacySession = (m: any): boolean => !(typeof m?.projectId === "string" && m.projectId && m.projectId !== "default");
 /**
@@ -2679,7 +2680,7 @@ export async function sessionWorktree(agent: Agent, conv: any): Promise<SessionW
   // on it: the parent owns it); only while the linked session's folder is that worktree or one inside it (a team member
   // started in a cwd, Stage 3.8f)
   const p = meta?.parent;
-  if (!p || typeof p.sessionId !== "string" || !/^\d{1,15}$/.test(p.sessionId)) return undefined;
+  if (!p || typeof p.sessionId !== "string" || !NUM_ID.test(p.sessionId)) return undefined;
   const pw: any = (await agent.harness.snapshot(SessionMeta, Number(p.sessionId) as any, context).catch(() => undefined) as any)?.worktree;
   if (!pw || typeof pw.path !== "string" || typeof pw.branch !== "string") return undefined;
   const cwd = (await conv.agent(context).catch(() => undefined))?.cwd;
@@ -2940,7 +2941,7 @@ entryViews.register(WORKFLOW_ENTRY_KIND, {
 entryViews.register(SUBAGENT_MESSAGE_KIND, {
   view: (entry, { items, message, src }) => {
     const fromId = String(entry.data?.fromId ?? "");
-    items.push({ type: "subagent-message", fromId: /^\d{1,15}$/.test(fromId) ? fromId : "", text: textOf(message?.content), ...src });
+    items.push({ type: "subagent-message", fromId: NUM_ID.test(fromId) ? fromId : "", text: textOf(message?.content), ...src });
   },
 });
 // PiP's reports (Stage 3.3h, src/pip.ts): the batched report message in PiP's conversation (item "pip-report": which
@@ -3008,7 +3009,7 @@ entryViews.register(MESSAGE_ENTRY_KIND, {
     const str = (v: unknown) => (typeof v === "string" ? v.slice(0, 80) : "");
     // (Stage 5.0h, D266) note: the end of a member's run told to its lead (its answer, a failure, a stop)
     const note = TEAM_NOTES.includes(d.note) ? { note: d.note } : {};
-    items.push({ type: "team-message", from: str(d.from), fromId: /^\d{1,15}$/.test(String(d.fromId ?? "")) ? String(d.fromId) : "", to: str(d.to), ...note, text: teamMessageBody(textOf(message?.content)), ...src });
+    items.push({ type: "team-message", from: str(d.from), fromId: NUM_ID.test(String(d.fromId ?? "")) ? String(d.fromId) : "", to: str(d.to), ...note, text: teamMessageBody(textOf(message?.content)), ...src });
   },
 });
 // Spend's token limits (Stage 3.4i, src/features/spend.ts): a run that crossed a limit was stopped (a note, display-only:

@@ -23,6 +23,7 @@ import { AgentDoc, ProviderDoc, type CompactionSettings } from "@earendil-works/
 import { compactionPolicyFor } from "./compaction.ts";
 import { clip, unfence } from "./fence.ts";
 import { maskAll } from "./mask.ts";
+import { signalOf } from "./durable-wait.ts";
 
 /** The longest summary: tokens the model may write, and characters kept. */
 export const SUMMARY_TOKENS = 8192;
@@ -196,10 +197,6 @@ export function createPipCompaction(deps: PipCompactionDeps) {
   let lastFailure: CompactFailure | undefined;
   const listeners: (() => void)[] = [];
   const changed = () => { for (const fn of listeners) { try { fn(); } catch {} } };
-  const signalOf = (api: any, ctx: any): AbortSignal | undefined => {
-    const s = [api?.signal, ctx?.abortSignal].filter((x): x is AbortSignal => x instanceof AbortSignal);
-    return s.length ? AbortSignal.any(s) : undefined;
-  };
 
   /** PiP's summary, written now or (after a restart) as the memo kept it; throws when it cannot be written. */
   const write = async (compaction: { messages: readonly SourceMessage[]; instructions?: string; firstKept?: unknown }, api: any, ctx: any, signal: AbortSignal | undefined): Promise<string> => {

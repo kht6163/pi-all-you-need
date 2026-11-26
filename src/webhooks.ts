@@ -30,11 +30,12 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { registerExtension } from "./features/extensions.ts";
-import { unfence } from "./fence.ts";
+import { clip, unfence } from "./fence.ts";
 import { writeFileAtomic } from "./home.ts";
 import { maskAll, registerSecret } from "./mask.ts";
 import { isJsonObject, Refusal } from "./refusal.ts";
 import { readAllCapped } from "./stream-read.ts";
+import { NUM_ID } from "./ids.ts";
 
 /** The switch (Settings > Extensions; src/features/extensions.ts orders: webhooks 30). Off until the owner turns it on. */
 export const WEBHOOKS_EXTENSION = "webhooks";
@@ -118,7 +119,7 @@ const view = ({ secret: _secret, ...rest }: Hook): HookView => ({ ...rest });
  */
 function readHook(x: any): Hook | undefined {
   if (!x || typeof x !== "object" || typeof x.id !== "string" || !HOOK_ID.test(x.id) || typeof x.secret !== "string" || !HOOK_SECRET.test(x.secret)) return undefined;
-  if (!HOOK_KINDS.includes(x.kind) || typeof x.session !== "string" || !/^\d{1,15}$/.test(x.session) || typeof x.name !== "string") return undefined;
+  if (!HOOK_KINDS.includes(x.kind) || typeof x.session !== "string" || !NUM_ID.test(x.session) || typeof x.name !== "string") return undefined;
   const name = hookLabel(x.name).slice(0, MAX_NAME);
   if (!name) return undefined;
   const events = x.events === undefined ? [] : x.events;
@@ -150,7 +151,7 @@ export function hookInstructions(v: unknown): string {
 /** A session id as text ("07" -> "7"); 400 bad_webhook when it is not 1–15 digits. */
 export function hookSessionId(v: unknown): string {
   const session = typeof v === "string" || typeof v === "number" ? String(v) : "";
-  if (!/^\d{1,15}$/.test(session)) throw new WebhookRefused("choose the session its posts go to", "bad_webhook", 400);
+  if (!NUM_ID.test(session)) throw new WebhookRefused("choose the session its posts go to", "bad_webhook", 400);
   return String(Number(session));
 }
 
@@ -382,8 +383,6 @@ export function takesEvent(events: readonly string[], event: string | undefined,
   return events.includes(event) || (action !== undefined && EVENT_PART.test(action) && events.includes(`${event}.${action}`));
 }
 
-/** Text cut to `max` characters, keeping its lines. */
-const clip = (text: string, max: number): string => { const t = text.trim(); return t.length > max ? `${t.slice(0, max - 1)}…` : t; };
 
 /** What the model gets of a post's content: JSON trimmed and compact, anything else as text; masked, cut, defanged. */
 export function payloadText(content: { raw: string; json?: unknown }): string {

@@ -114,6 +114,7 @@ import { createMcpManager } from "./mcp/manager.ts"; // (MCP servers, Stage 3.7b
 import { MEMORY_EXTENSION, MemoryStore } from "./memory.ts";
 import { badRequestId, isJsonObject, looseRequestId, objectRequired, refusalBody } from "./refusal.ts";
 import { readAllCapped } from "./stream-read.ts";
+import { NUM_ID } from "./ids.ts";
 
 export type ServeOptions = {
   host: string; port: number; home: string;
@@ -1614,7 +1615,7 @@ export async function serve(opts: ServeOptions) {
       // a typed prompt template or skill is sent as the text it expands to (expandFor)
       expanded = await expandFor(conv, body.text);
       await notePersonMessage(String(conv.id)); // a person writes (agent.ts onPersonMessage, Stage 3.3g: Agent Teams' relay count)
-      const sent = await sendMessage(conv, expanded?.text ?? body.text, requestId, agent.thinkingLevel, interrupt ? "steer" : whenBusy, prepared, next, agent.chooseNext, expanded, undefined, undefined, { interrupt, context: about });
+      const sent = await sendMessage(conv, expanded?.text ?? body.text, { requestId, thinkingLevel: agent.thinkingLevel, whenBusy: interrupt ? "steer" : whenBusy, attachments: prepared, model: next, choose: agent.chooseNext, command: expanded, interrupt, context: about });
       return json(202, { ...sent, images: { sent: prepared?.images.length ?? 0, skipped: prepared?.skipped ?? 0 } });
     } catch (e) {
       if (e instanceof UploadError) return json(e.status, refusalBody(e, "none"));
@@ -1924,7 +1925,7 @@ export async function serve(opts: ServeOptions) {
       // A send refused after all (the checks above make that rare): a fork this request made goes again (no empty
       // "(edit)" session left behind; the source's resends keep its id, which then finds no live session).
       try {
-        await sendMessage(forked, expanded?.text ?? text, requestId, agent.thinkingLevel, "steer", prepared, own ? undefined : next, agent.chooseNext, expanded);
+        await sendMessage(forked, expanded?.text ?? text, { requestId, thinkingLevel: agent.thinkingLevel, whenBusy: "steer", attachments: prepared, model: own ? undefined : next, choose: agent.chooseNext, command: expanded });
       } catch (e) {
         if (!again) await undoFork(id, forked, pid, made);
         throw e;
@@ -2247,7 +2248,7 @@ export async function serve(opts: ServeOptions) {
           // ?from=<id>: an inherited message of a fork shows the source's file (state items say whose: owner). Only a
           // session this one was forked from (its project, so the same uploads), never any other session's folder.
           const from = url.searchParams.get("from");
-          if (from !== null && from !== up[1] && !(/^\d{1,15}$/.test(from) && await isForkAncestor(agent, conv, from))) return json(404, { error: "no such image" });
+          if (from !== null && from !== up[1] && !(NUM_ID.test(from) && await isForkAncestor(agent, conv, from))) return json(404, { error: "no such image" });
           const img = await uploads.readImage(from ?? up[1], up[2]); // sniffed again: only png/jpeg/gif/webp, never SVG
           if (!img) return json(404, { error: "no such image" });
           return new Response(img.bytes, { status: 200, headers: { ...SECURITY_HEADERS, "content-type": img.mime, "cache-control": "private, no-store", "cross-origin-resource-policy": "same-origin", "content-disposition": `inline; filename="${up[2]}"` } });

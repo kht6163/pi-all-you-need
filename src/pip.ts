@@ -41,13 +41,14 @@ import { Type } from "./schema.ts";
 import { CompactionTask, defineDoc, defineExtension, defineTask, defineTool, hook, InboxDoc, LiveDoc, section, UsageDoc } from "@earendil-works/pi-durable";
 import { createCourier } from "./courier.ts";
 import { answerText, BACKGROUND, followHeld, settleSubmission, signalOf, terminal, textOf } from "./durable-wait.ts";
-import { unfence } from "./fence.ts";
+import { oneLine as fenceOneLine, unfence } from "./fence.ts";
 import { registerExtension } from "./features/extensions.ts";
 import { maskAll, maskExec } from "./mask.ts";
 import { ABOUT_TAG, countOnce, createPipCompaction, type Made } from "./pip-compact.ts";
 import { modelFailure, MODEL_FAILED, whyUnanswered } from "./subagents.ts";
 import { describeRepeat, WHEN_HELP } from "./when.ts";
 import { heldCount } from "./held.ts";
+import { NUM_ID } from "./ids.ts";
 
 /** The switch (Settings > Extensions; src/features/extensions.ts orders): on by default. Off: the panel is hidden and
  * PiP's conversation takes no message (send gate pip_off), so reports and its own schedules wait. */
@@ -148,8 +149,7 @@ export const PipDoc = defineDoc<PipState>({
 
 /** Text on one line, at most `max` characters (an ellipsis when cut). */
 export function oneLine(text: unknown, max = LINE_CHARS): string {
-  const s = String(text ?? "").replace(/\s+/g, " ").trim();
-  return s.length > max ? `${s.slice(0, max - 1)}…` : s;
+  return fenceOneLine(String(text ?? ""), max);
 }
 /** Someone else's words (a title, a schedule's text) as data: display-masked, one line, in curly quotes (inner ones
  * straightened), and no fence tag in it (a title cannot open or close the session-output fence next to it). Invisible
@@ -305,7 +305,7 @@ export function limitsOf(state: Pick<PipState, "limits"> | undefined): PipLimits
   const times = (a: unknown): number[] => (Array.isArray(a) ? a.filter((x): x is number => typeof x === "number" && Number.isFinite(x)) : []);
   const looked: Record<string, number> = {};
   if (l?.looked && typeof l.looked === "object") {
-    for (const [k, v] of Object.entries(l.looked)) if (/^\d{1,15}$/.test(k) && typeof v === "number" && Number.isFinite(v)) looked[k] = v;
+    for (const [k, v] of Object.entries(l.looked)) if (NUM_ID.test(k) && typeof v === "number" && Number.isFinite(v)) looked[k] = v;
   }
   return { starts: times(l?.starts), actions: times(l?.actions), looked };
 }
@@ -443,7 +443,7 @@ export type PipDeps = {
 /** A session id as the model wrote it: 12, "12", "#12". */
 export function sessionRef(raw: unknown): string | undefined {
   const s = typeof raw === "number" ? String(raw) : typeof raw === "string" ? raw.trim().replace(/^#/, "") : "";
-  return /^\d{1,15}$/.test(s) && Number(s) > 0 ? String(Number(s)) : undefined;
+  return NUM_ID.test(s) && Number(s) > 0 ? String(Number(s)) : undefined;
 }
 const errCode = (e: any): string => (typeof e?.code === "string" ? e.code : "");
 /** A positive whole number from the environment (tests lower the caps), else `def`. */
@@ -979,7 +979,7 @@ export function createPip(deps: PipDeps) {
       if (!self && !(await lookedLately(api, s.id, context))) return reply(notLooked(s as PipSession), true);
       if (action === "cancel") {
         const id = typeof args?.id === "string" ? args.id.trim() : "";
-        if (!/^\d{1,15}$/.test(id)) return reply("cancel needs the schedule's id, from list.", true);
+        if (!NUM_ID.test(id)) return reply("cancel needs the schedule's id, from list.", true);
         const ok = await server.scheduleCancel(s.id, id);
         return reply(ok ? `Cancelled scheduled message ${id} for ${who}.` : `${who} has no scheduled message ${id}; list them.`, !ok);
       }

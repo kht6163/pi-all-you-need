@@ -43,6 +43,7 @@ import { checkMoment, checkRepeat, describeRepeat, knownZone, nextRepeat, outsid
 import { maskAll, maskExec } from "./mask.ts";
 import { HeldDoc } from "./held.ts";
 import { isJsonObject, Refusal } from "./refusal.ts";
+import { terminal as finished } from "./durable-wait.ts";
 
 /** How a scheduled message starts, so the agent (and the transcript) know it was set up earlier. */
 export const SCHEDULED_PREFIX = "[scheduled] ";
@@ -284,7 +285,6 @@ export type ScheduleTaskDeps = {
 type Input = { scheduleId: string };
 type State = { phase: "wait" } | { phase: "send" };
 type Runtime = TaskRuntime<Input, State, null, object>;
-const finished = { status: "terminal", outcome: { status: "completed", result: null } } as const;
 
 /** Whether `runtime`'s task is the one that sends `item` now (Stage 5.0l: an edit or a pause hands it to a new task). */
 const owned = (item: ScheduleItem | undefined, runtime: Runtime): item is ScheduleItem => item !== undefined && String(item.taskId) === String(runtime.taskId);

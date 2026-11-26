@@ -33,6 +33,7 @@ import { MAX_RELAYED, memberStatus, TeamDoc, type TeamMember, type TeamState } f
 import { busyTouches, deleteLinked } from "./linked.ts";
 import type { Json, Log, SessionRouteFn } from "./route.ts";
 import type { RefreshStateFn, RegisterStateFn } from "./state.ts";
+import { NUM_ID as ID } from "../ids.ts";
 
 export type TeamRouteDeps = {
   log: Log; agent: Agent; sessionRoute: SessionRouteFn; json: Json;
@@ -42,7 +43,6 @@ export type TeamRouteDeps = {
 };
 
 const MAX_ASKED = 300;
-const ID = /^\d{1,15}$/;
 
 export function registerTeamRoutes({ log, agent, sessionRoute, json, registerState, refreshState, closeStreamsOf }: TeamRouteDeps): { changed: (leadId: string) => void } {
   /** Team sessions a load has seen, by id: their lead's id (a lead maps to itself). */

@@ -37,6 +37,7 @@ import { TeamDoc, type TeamMember } from "../teams.ts";
 import { busyTouches, deleteLinked } from "./linked.ts";
 import type { Log } from "./route.ts";
 import type { RefreshStateFn, RegisterStateFn } from "./state.ts";
+import { NUM_ID as ID } from "../ids.ts";
 
 export type SubagentRouteDeps = {
   log: Log; agent: Agent;
@@ -88,7 +89,6 @@ export async function subagentsField(agent: Pick<Agent, "harness" | "pinnedRef" 
 }
 /** How often the progress of linked sessions at work is loaded again for their parents' open streams (Stage 5.2b). */
 export const PROGRESS_MS = 3000;
-const ID = /^\d{1,15}$/;
 
 export function registerSubagentRoutes({ log, agent, registerState, refreshState, closeStreamsOf }: SubagentRouteDeps): { changed: (parentId: string) => void } {
   /** Children a load has seen, by id: their parent's id (activity changes push only those parents). */
@@ -160,14 +160,14 @@ export function registerSubagentRoutes({ log, agent, registerState, refreshState
     const id = String(Number(cid));
     changed(id);
     const link = parents.has(id) ? undefined : (await metaOf(id))?.parent;
-    const p = parents.get(id) ?? (link && linkKind(link) === "subagent" && /^\d{1,15}$/.test(String(link.sessionId)) ? String(Number(link.sessionId)) : undefined);
+    const p = parents.get(id) ?? (link && linkKind(link) === "subagent" && ID.test(String(link.sessionId)) ? String(Number(link.sessionId)) : undefined);
     if (p) changed(p);
   });
 
   onSessionDeleted(async (cid) => {
     const meta = await metaOf(cid);
     const link = meta?.parent;
-    if (link && linkKind(link) === "subagent" && typeof link.sessionId === "string" && /^\d{1,15}$/.test(link.sessionId)) {
+    if (link && linkKind(link) === "subagent" && typeof link.sessionId === "string" && ID.test(link.sessionId)) {
       // a child: marked deleted in its parent's record (its name can be used again)
       parents.delete(String(Number(cid)));
       const pconv = await agent.harness.conversation(Number(link.sessionId) as any, context).catch(() => undefined);

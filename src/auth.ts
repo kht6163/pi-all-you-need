@@ -3,6 +3,7 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { chmodSync, closeSync, existsSync, fsyncSync, openSync, readFileSync, renameSync, statSync, writeSync } from "node:fs";
 import { join } from "node:path";
+import { HEX64 } from "./ids.ts";
 
 const sha256 = (s: string) => createHash("sha256").update(s, "utf8").digest();
 const SESSION_TTL_MS = 30 * 24 * 3600 * 1000;
@@ -54,7 +55,7 @@ export class Auth {
     if (existsSync(f)) {
       try {
         const hex = JSON.parse(readFileSync(f, "utf8")).tokenSha256;
-        if (typeof hex !== "string" || !/^[0-9a-f]{64}$/.test(hex)) throw new Error("bad tokenSha256");
+        if (typeof hex !== "string" || !HEX64.test(hex)) throw new Error("bad tokenSha256");
         hash = Buffer.from(hex, "hex");
       } catch {
         // unreadable/unparsable: keep the previous hash and sessions; the stamp is not advanced, so retry later

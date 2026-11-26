@@ -33,6 +33,7 @@ import {
   designId, designNameOk, parseDesignId, type DesignSource,
 } from "./limits.ts";
 import { Refusal } from "../refusal.ts";
+import { NUM_ID } from "../ids.ts";
 
 export type VersionOrigin = "pi" | "edit" | "restore" | "import";
 export type DesignVersion = {
@@ -112,7 +113,7 @@ export function designStore(deps: DesignStoreDeps) {
   const top = join(deps.dataDir, DESIGN_DATA);
   const log = deps.log ?? (() => {});
   const L = { versionBytes: DESIGN_VERSION_BYTES, versions: DESIGN_VERSIONS, perSession: DESIGN_PER_SESSION, sessionBytes: DESIGN_SESSION_BYTES, comments: DESIGN_COMMENTS, ...deps.limits };
-  const cidOk = (cid: unknown) => /^\d{1,15}$/.test(String(cid));
+  const cidOk = (cid: unknown) => NUM_ID.test(String(cid));
   const folderOf = (cid: string) => join(top, String(Number(cid)));
   const chains = new Map<string, Promise<unknown>>();
   /** Runs `f` after every earlier change of the session (one at a time per session). */

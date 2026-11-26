@@ -29,6 +29,7 @@ import { context, type Agent } from "../agent.ts";
 import { LIMIT_HOURS, LimitGate, type LimitTuning, parseSimulate, SIM_KINDS, type SimKind, type WaitView } from "../limit-gate.ts";
 import type { Json, Log, RouteFn, SessionRouteFn } from "./route.ts";
 import type { RefreshStateFn, RegisterStateFn } from "./state.ts";
+import { NUM_ID } from "../ids.ts";
 
 /** The gate and what it calls back, bound once the agent and the streams exist (registerLimitRoutes). */
 export type Limits = {
@@ -182,7 +183,7 @@ export function registerLimitRoutes({ route, sessionRoute, json, log, agent, lim
     if (!(SIM_KINDS as readonly unknown[]).includes(b.kind)) return bad(`kind must be one of ${SIM_KINDS.join(", ")}, or off`);
     if (b.seconds !== undefined && !Number.isInteger(b.seconds)) return bad("seconds must be a whole number");
     const session = b.session === undefined || b.session === null ? undefined : String(b.session);
-    if (session !== undefined && !/^\d{1,15}$/.test(session)) return bad("session must be a session id");
+    if (session !== undefined && !NUM_ID.test(session)) return bad("session must be a session id");
     if (session !== undefined && !(await agent.harness.conversation(Number(session) as any, context).catch(() => undefined))) return bad("no such session");
     try {
       gate.simulate(b.kind as SimKind, { ...(b.seconds === undefined ? {} : { seconds: b.seconds }), ...(session === undefined ? {} : { conv: session }) });

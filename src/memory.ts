@@ -50,6 +50,7 @@ import { writeFileAtomic } from "./home.ts";
 import { maskAll } from "./mask.ts";
 import { PROJECT_ID } from "./projects.ts";
 import { Refusal } from "./refusal.ts";
+import { NUM_ID } from "./ids.ts";
 
 /** The switch (Settings > Extensions; src/features/extensions.ts orders: context-files 10, memory 20). */
 export const MEMORY_EXTENSION = "memory";
@@ -144,7 +145,7 @@ function readNote(x: any): MemoryNote | undefined {
     id: x.id, text: flat(x.text).slice(0, MAX_NOTE * 2), status: x.status, by: x.by === "user" ? "user" : "agent",
     createdAt: Number(x.createdAt) || 0,
     ...(Number(x.updatedAt) > 0 ? { updatedAt: Number(x.updatedAt) } : {}),
-    ...(typeof x.session === "string" && /^\d{1,15}$/.test(x.session) ? { session: x.session } : {}),
+    ...(typeof x.session === "string" && NUM_ID.test(x.session) ? { session: x.session } : {}),
     ...(typeof x.key === "string" && x.key.length <= 200 ? { key: x.key } : {}),
     ...(x.edited === true ? { edited: true as const } : {}),
     ...(x.status === "approved" ? readProposal(x.proposal) : {}),
@@ -157,7 +158,7 @@ function readProposal(p: any): { proposal?: ChangeProposal } {
   if ((p.forget === true) === (text !== undefined)) return {}; // exactly one of them
   return { proposal: {
     ...(text !== undefined ? { text } : { forget: true as const }), createdAt: Number(p.createdAt) || 0,
-    ...(typeof p.session === "string" && /^\d{1,15}$/.test(p.session) ? { session: p.session } : {}),
+    ...(typeof p.session === "string" && NUM_ID.test(p.session) ? { session: p.session } : {}),
     ...(typeof p.key === "string" && p.key.length <= 200 ? { key: p.key } : {}),
   } };
 }
@@ -493,7 +494,7 @@ export function createRememberTool(deps: RememberDeps) {
         }
         if (action !== "update" && action !== "remove") return reply('Nothing was saved: action is "add", "update" or "remove".', true);
         // (a model may send the id as "3")
-        const id = typeof args?.id === "string" && /^\d{1,15}$/.test(args.id.trim()) ? Number(args.id.trim()) : args?.id;
+        const id = typeof args?.id === "string" && NUM_ID.test(args.id.trim()) ? Number(args.id.trim()) : args?.id;
         if (!Number.isSafeInteger(id) || id <= 0) return reply(`Nothing was saved: ${action} needs the note's id.`, true);
         if (action === "update" && typeof args?.text !== "string") return reply("Nothing was saved: update needs the note's new text.", true);
         const { note, outcome } = deps.store.proposeChange(pid, id, action === "remove" ? "remove" : { text: args.text }, from);

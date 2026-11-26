@@ -48,6 +48,7 @@ import { SSH_ENV, SSH_HOST_ID, SSH_LIMITS, SSH_PATHS, type SshHost } from "../ss
 import { registerExtension, type ExtensionSettings } from "./extensions.ts";
 import type { Json, Log, RouteFn } from "./route.ts";
 import { RollingWindow } from "../rate.ts";
+import { HEX64 } from "../ids.ts";
 
 export const SSH_EXTENSION = "ssh";
 registerExtension(SSH_EXTENSION, { order: 49, default: false });
@@ -134,7 +135,7 @@ export function registerSshRoutes(d: SshRouteDeps): SshFeature {
     const f = SshHosts.input({ dest: b.dest, user: b.user, port: b.port });
     return { dest: f.dest, ...(f.user ? { user: f.user } : {}), ...(f.port ? { port: f.port } : {}) };
   };
-  const expectOf = (b: Record<string, any>) => (typeof b.expect === "string" && /^[0-9a-f]{64}$/.test(b.expect) ? b.expect : "");
+  const expectOf = (b: Record<string, any>) => (typeof b.expect === "string" && HEX64.test(b.expect) ? b.expect : "");
 
   route("/api/ssh", { tree: true }, async ({ req, url, smallJson, peer }) => {
     const rest = url.pathname.slice("/api/ssh".length);

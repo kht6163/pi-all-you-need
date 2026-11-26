@@ -46,6 +46,7 @@ import { runLines, WorkflowDoc, type RunLine } from "../workflows.ts";
 import { ATTACH_ENTRY_KIND } from "../upload.ts";
 import type { Repeat, RepeatWindow } from "../when.ts";
 import type { Json, RouteFn } from "./route.ts";
+import { NUM_ID as ID } from "../ids.ts";
 
 /** The most sessions in one answer. */
 export const RUNNING_SESSIONS = 50;
@@ -60,7 +61,6 @@ export const PROMPT_SCAN = 200;
 /** How many sessions' last messages are kept between reads. */
 const PROMPT_KEEP = 200;
 const PAGE = 50;
-const ID = /^\d{1,15}$/;
 
 export type RunningPrompt = { text: string; at?: number };
 export type RunningSession = {
