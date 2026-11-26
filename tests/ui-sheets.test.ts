@@ -6,6 +6,9 @@
 // review F2) keepFocus: the focused control's data key taken before a redraw, the same key's new control focused after.
 // Run: bun test tests/ui-sheets.test.ts
 import { describe, expect, test } from "bun:test";
+import { readdirSync } from "node:fs";
+import { join } from "node:path";
+import { ROOT } from "./helpers/env.ts";
 import { FakeEl, fakeDoc } from "./helpers/fakedom.ts";
 import { UI_HELPERS, appSource, fnBody, publicSource, uiHelperSource, uiSources } from "./helpers/source.ts";
 
@@ -206,6 +209,15 @@ describe("msgLine and errLine (Stage 5.5u)", () => {
     expect(code.split('.className = `pv-meta ${kind || ""}`.trim();').length - 1).toBe(0);
     for (const [f2, name] of [["mcp", 'errLine(err, "mcp.failed")'], ["memory", 'errLine(err, "mem.saveFailed")'], ["webhooks", 'errLine(err, "hook.saveFailed")']]) expect([f2, publicSource(`app.d/${f2}.js`).includes(name)]).toEqual([f2, true]);
   });
+});
+
+test("loggedOut (Stage 5.5v): api's 401 (\"unauthorized\" with no code), nothing else; app.js asks it, no copy of the test left there", () => {
+  const loggedOut = new Function(`${fnBody(appSource(), "loggedOut")}}\nreturn loggedOut;`)();
+  expect([loggedOut(new Error("unauthorized")), loggedOut(Object.assign(new Error("unauthorized"), { code: "bad_key" })), loggedOut(new Error("Not Found"))]).toEqual([true, false, false]);
+  // (app.js itself: the served text less its fragments')
+  const frags = readdirSync(join(ROOT, "public", "app.d")).filter((f) => f.endsWith(".js")).map((f) => publicSource(`app.d/${f}`));
+  const inApp = (s: string) => appSource().split(s).length - 1 - frags.reduce((n, f) => n + f.split(s).length - 1, 0);
+  expect([inApp('err.message === "unauthorized" && !err.code'), inApp('err.message !== "unauthorized" || err.code')]).toEqual([1, 0]); // (loggedOut's own)
 });
 
 describe("the sheets over the app use them (Stage 5.5o)", () => {

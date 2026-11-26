@@ -297,6 +297,8 @@ async function api(path, opts = {}) {
   if (!res.ok) { const e = new Error(body.error || res.statusText); e.code = body.code; e.params = body.params; throw e; }
   return body;
 }
+/** (Stage 5.5v, review F4) A request that met a sign-out: api's 401, with no code (the login form shows; nothing else is said). */
+function loggedOut(err) { return err.message === "unauthorized" && !err.code; }
 function el(tag, cls, text) { const n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; }
 const icon = (name, cls) => window.PiaynLib.icon(document, name, cls); // Lucide icon from the inline sprite
 const { prepareFiles, mentionAt, insertMention, suggestFiles, markedText } = window.PiaynLib;
@@ -1336,7 +1338,7 @@ async function newSession(projectId) {
   let r;
   try { r = await postSession(pid); } catch (err) {
     setDrawer(false);
-    if (err.message === "unauthorized" && !err.code) return;
+    if (loggedOut(err)) return;
     notice(() => t("project.openFailed", { error: requestErrorText(err.code, err.message, err.params) }));
     loadProjects().then(renderSessions).catch(() => {}); // a project gone or unusable meanwhile: show its state
     return;
@@ -1784,7 +1786,7 @@ async function removeWorktree(s) {
   if (!ok) return;
   let r;
   try { r = await api(`/api/sessions/${s.id}/worktree`, { method: "DELETE" }); } catch (err) {
-    if (err.message === "unauthorized" && !err.code) return;
+    if (loggedOut(err)) return;
     notice(() => t("worktree.removeFailed", { error: requestErrorText(err.code, err.message, err.params) }));
     return;
   }
@@ -3058,7 +3060,7 @@ $("fork-menu").addEventListener("click", (e) => {
   const pick = b.dataset.act === "model" ? (modelRows || []).find((x) => modelKey(x.provider, x.id) === b.dataset.key) : undefined;
   if (b.dataset.act === "same" || pick) {
     resendFrom(sid, { entryId, ...(pick ? { model: { provider: pick.provider, modelId: pick.id } } : {}) }, forkWorktree)
-      .catch((err) => { if (err.message !== "unauthorized" || err.code) notice(() => t("resend.failed", { error: requestErrorText(err.code, err.message, err.params) })); });
+      .catch((err) => { if (!loggedOut(err)) notice(() => t("resend.failed", { error: requestErrorText(err.code, err.message, err.params) })); });
   }
 });
 $("log").addEventListener("scroll", () => closeForkMenu(false), { passive: true });
@@ -3077,7 +3079,7 @@ async function forkFrom(sid, entryId, worktree) {
       r = await api(`/api/sessions/${sid}/fork`, { method: "POST", body: body(false) });
     }
   } catch (err) {
-    if (err.message === "unauthorized" && !err.code) return;
+    if (loggedOut(err)) return;
     notice(() => t("fork.failed", { error: requestErrorText(err.code, err.message, err.params) }));
     return;
   }
@@ -3817,7 +3819,7 @@ async function runCommand(cmd, typed) {
   try { not = await App.commandRun(cmd.name)(cmd.arg, sid); }
   catch (err) {
     // (a 401 shows the login form instead)
-    if (err.message !== "unauthorized" || err.code) { const why = err.why || (() => requestErrorText(err.code, err.message, err.params)); notice(() => t("cmd.failed", { name: cmd.name, error: why() })); }
+    if (!loggedOut(err)) { const why = err.why || (() => requestErrorText(err.code, err.message, err.params)); notice(() => t("cmd.failed", { name: cmd.name, error: why() })); }
     return;
   } finally { sending = false; syncComposer(); }
   if (not) { notice(not, "info"); return; }
@@ -4657,7 +4659,7 @@ async function pvRequest(path, body, btn) {
   } catch (err) {
     // the typed key stays, so a wrong address can be fixed without typing it again
     pvBusyUi(false, btn);
-    if (err.message === "unauthorized" && !err.code) return; // login form shown
+    if (loggedOut(err)) return; // login form shown
     const why = () => providerErrorText(err.code || "network", err.code ? err.message : "", err.params);
     showPvError(why);
     await loadProvider(); // lastError / last good list from the server
@@ -4826,7 +4828,7 @@ function setProvMsg(fn, kind) {
 function loadProviders() {
   provLoading ??= api("/api/providers")
     .then((r) => { provRows = Array.isArray(r.providers) ? r.providers : []; renderProvRows(); })
-    .catch((err) => { if (err.message !== "unauthorized" || err.code) setProvMsg(() => t("prov.load_failed", { error: errText(err.code, err.message) }), "error"); })
+    .catch((err) => { if (!loggedOut(err)) setProvMsg(() => t("prov.load_failed", { error: errText(err.code, err.message) }), "error"); })
     .finally(() => { provLoading = null; });
   return provLoading;
 }
@@ -4909,7 +4911,7 @@ $("prov-check").onclick = async () => {
     setProvMsg(() => t(late ? "prov.check_timeout" : "prov.checked"), late ? "warn" : "ok");
     refreshMe().catch(() => {});
   } catch (err) {
-    if (err.message !== "unauthorized" || err.code) setProvMsg(() => t("prov.action_failed", { error: errText(err.code, err.message, err.params) }), "error");
+    if (!loggedOut(err)) setProvMsg(() => t("prov.action_failed", { error: errText(err.code, err.message, err.params) }), "error");
   } finally { b.disabled = false; label.textContent = t("prov.check"); }
 };
 async function logoutProvider(r) {
@@ -4925,7 +4927,7 @@ async function logoutProvider(r) {
     const fallback = Array.isArray(res.warnings) && res.warnings.includes("env_fallback");
     setProvMsg(() => t("prov.logged_out", { name: r.name }) + (fallback ? ` · ${t("warn.env_fallback")}` : ""), fallback ? "warn" : "ok");
   } catch (err) {
-    if (err.message === "unauthorized" && !err.code) return;
+    if (loggedOut(err)) return;
     setProvMsg(() => t("prov.action_failed", { error: errText(err.code, err.message, err.params) }), "error");
   }
   afterProviderChange();
@@ -4995,7 +4997,7 @@ async function startFlow(r, type) {
     f.state = "running";
   } catch (err) {
     if (flow !== f) return;
-    if (err.message === "unauthorized" && !err.code) { closeFlow(); return; }
+    if (loggedOut(err)) { closeFlow(); return; }
     f.state = "failed";
     f.error = { code: err.code || "login_failed", detail: err.code ? "" : String(err.message || "") };
     renderFlow(f);
@@ -5021,7 +5023,7 @@ async function pollFlow(f) {
     try { snap = await api(`/api/providers/login/${f.id}?after=${f.seq}`); } catch (err) {
       if (flow !== f) return;
       if (err.code === "flow_gone") { f.state = "failed"; f.error = { code: "flow_gone", detail: "" }; renderFlow(f); return; }
-      if (err.message === "unauthorized" && !err.code) return;
+      if (loggedOut(err)) return;
       await pause(2000);
       continue;
     }
@@ -5189,7 +5191,7 @@ async function answerFlow(f, ev, value, shown, input) {
   } catch (err) {
     if (err.code === "prompt_gone") f.answered.set(ev.promptId, "");
     else if (err.code === "flow_gone") { f.state = "failed"; f.error = { code: "flow_gone", detail: "" }; }
-    else if (!(err.message === "unauthorized" && !err.code)) f.answerErr = { pid: ev.promptId, fn: () => errText(err.code, err.message, err.params) };
+    else if (!loggedOut(err)) f.answerErr = { pid: ev.promptId, fn: () => errText(err.code, err.message, err.params) };
   } finally { f.busy = false; }
   if (flow === f) renderFlow(f);
 }
@@ -5365,7 +5367,7 @@ function openModelMenu() {
   focusModelMenu();
   if (current) refreshSessionModel();
   loadModels(true).then(() => { renderChip(); if (!m.hidden) { renderModelMenu(); if (!m.contains(document.activeElement)) focusModelMenu(); } })
-    .catch((err) => { if (!m.hidden && (err.message !== "unauthorized" || err.code)) setModelMsg(() => t("model.load_failed", { error: errText(err.code, err.message) }), "error"); });
+    .catch((err) => { if (!m.hidden && !loggedOut(err)) setModelMsg(() => t("model.load_failed", { error: errText(err.code, err.message) }), "error"); });
 }
 function focusModelMenu() {
   if (!$("model-search").hidden && !mobile.matches) { $("model-q").focus(); return; }
@@ -5426,7 +5428,7 @@ async function chooseModel(body, close) {
     syncReady();
     if (close) { closeModelMenu(false); if (!mobile.matches) text.focus(); } else renderModelMenu();
   } catch (err) {
-    if (err.message === "unauthorized" && !err.code) return;
+    if (loggedOut(err)) return;
     setModelMsg(() => t("model.change_failed", { error: errText(err.code, err.message, err.params) }), "error");
     if (sid === current) refreshSessionModel();
   }
@@ -5453,7 +5455,7 @@ async function toggleFavorite(key) {
     if (!favDone.has(key) || seq > favDone.get(key).seq) favDone.set(key, { on, seq });
   } catch (err) {
     flip(!on);
-    if (!(err.message === "unauthorized" && !err.code)) setModelMsg(() => t("model.favorite_failed", { error: errText(err.code, err.message, err.params) }), "error");
+    if (!loggedOut(err)) setModelMsg(() => t("model.favorite_failed", { error: errText(err.code, err.message, err.params) }), "error");
   }
   if (--favPending === 0) {
     if (favLast) favoritesState = mergeFavorites(favLast.list, favDone);
@@ -5489,7 +5491,7 @@ $("model-default").onclick = async () => {
     // the button is hidden now (the session's model is the default): keep the keyboard in the menu
     if (!$("model-menu").hidden && (document.activeElement === $("model-default") || !$("model-menu").contains(document.activeElement))) focusModelMenu();
   } catch (err) {
-    if (err.message === "unauthorized" && !err.code) return;
+    if (loggedOut(err)) return;
     setModelMsg(() => t("model.change_failed", { error: errText(err.code, err.message, err.params) }), "error");
   }
 };
@@ -5504,7 +5506,7 @@ function loadSettingsModels() {
   renderSettingsModels();
   refreshMe().catch(() => {});
   loadModels(true).then(() => { renderChip(); if (page === "settings" && settingsTab === "models") renderSettingsModels(); })
-    .catch((err) => { if (err.message !== "unauthorized" || err.code) setSmMsg(() => t("model.load_failed", { error: errText(err.code, err.message) }), "error"); });
+    .catch((err) => { if (!loggedOut(err)) setSmMsg(() => t("model.load_failed", { error: errText(err.code, err.message) }), "error"); });
 }
 const defaultRef = () => (meDefault ? { provider: meDefault.provider, modelId: meDefault.modelId } : null);
 /** A radio row for a model list of settings (models, a project's default): `name` groups the inputs, `cur` is checked. */
@@ -5638,7 +5640,7 @@ $("st-codemode").addEventListener("change", async () => {
     setCodeModeMsg(() => t("settings.codeMode.saved", { mode: t(`settings.codeMode.${saved}`) }), "ok");
   } catch (err) {
     codeModeState = { ...(codeModeState || { pinned: false }), mode: prev };
-    if (!(err.message === "unauthorized" && !err.code)) setCodeModeMsg(() => (err.code && I18N.has(`err.${err.code}`) ? errText(err.code, err.message, err.params) : t("settings.codeMode.error")), "error");
+    if (!loggedOut(err)) setCodeModeMsg(() => (err.code && I18N.has(`err.${err.code}`) ? errText(err.code, err.message, err.params) : t("settings.codeMode.error")), "error");
   }
   codeModeBusy = false;
   renderCodeMode();
@@ -5655,7 +5657,7 @@ async function saveDefault(body, okText) {
     await refreshMe().catch(() => {}); // footer, chip, composer (applyMe re-renders this tab)
   } catch (err) {
     smBusy = false;
-    if (err.message === "unauthorized" && !err.code) return;
+    if (loggedOut(err)) return;
     setSmMsg(() => t("model.change_failed", { error: errText(err.code, err.message, err.params) }), "error");
   }
   renderSettingsModels();
@@ -5787,7 +5789,7 @@ async function saveAutoTitles(on) {
     setTitlesMsg(() => t(saved ? "settings.autoTitles.savedOn" : "settings.autoTitles.savedOff"), "ok");
   } catch (err) {
     autoTitlesState = prev;
-    if (!(err.message === "unauthorized" && !err.code)) setTitlesMsg(() => t("settings.autoTitles.error"), "error");
+    if (!loggedOut(err)) setTitlesMsg(() => t("settings.autoTitles.error"), "error");
   }
   titlesBusy = false;
   renderTitles();
@@ -5824,7 +5826,7 @@ $("sg-restart").addEventListener("click", async () => {
   } catch (err) {
     restarting = false;
     $("sg-restart").disabled = false;
-    if (!(err.message === "unauthorized" && !err.code)) setRestartMsg(() => t("settings.restart.error", { error: err.code && I18N.has(`err.${err.code}`) ? errText(err.code, err.message, err.params) : err.message }), "error");
+    if (!loggedOut(err)) setRestartMsg(() => t("settings.restart.error", { error: err.code && I18N.has(`err.${err.code}`) ? errText(err.code, err.message, err.params) : err.message }), "error");
     return;
   }
   setRestartMsg(() => t("settings.restart.waiting"), "");
@@ -5939,7 +5941,7 @@ async function pickerGo(path, opts = {}) {
   } catch (err) {
     if (pk !== p || my !== p.asked) return;
     $("pk-list").removeAttribute("aria-busy");
-    if (err.message === "unauthorized" && !err.code) return; // showLogin closed the picker
+    if (loggedOut(err)) return; // showLogin closed the picker
     setPkMsg(() => pkErr(err), "error", opts.typed && err.code === "path_missing" ? String(path) : undefined);
     if (!p.listing) $("pk-list").replaceChildren();
     if (opts.typed) $("pk-path").focus();
@@ -6125,7 +6127,7 @@ async function pickerMkdir(path) {
     $("pk-mkdir").setAttribute("aria-expanded", "false");
     showListing(r, { typed: true });
   } catch (err) {
-    if (pk !== p || (err.message === "unauthorized" && !err.code)) return;
+    if (pk !== p || (loggedOut(err))) return;
     setPkMsg(() => pkErr(err), "error");
   } finally { if (pk === p) { p.busy = false; syncPickerFoot(); } }
 }
@@ -6152,7 +6154,7 @@ $("pk-open").onclick = async () => {
     if (err.code === "project_exists" && err.params && typeof err.params.id === "string") id = err.params.id; // already one: use it
     else {
       if (pk === p) { p.busy = false; syncPickerFoot(); }
-      if (err.message === "unauthorized" && !err.code) return;
+      if (loggedOut(err)) return;
       if (pk === p) setPkMsg(() => pkErr(err), "error");
       return;
     }
@@ -6229,7 +6231,7 @@ async function loadSettingsProjects() {
     renderSessions();
     syncReady();
   } catch (err) {
-    if (err.message === "unauthorized" && !err.code) return;
+    if (loggedOut(err)) return;
     setSpMsg(() => t("project.loadFailed", { error: pkErr(err) }), "error");
   }
   if (page === "settings" && settingsTab === "projects") renderSettingsProjects();
@@ -6388,7 +6390,7 @@ async function setProjectModel(p, body, focus) {
     if (current && currentProjectId() === p.id) refreshSessionModel();
     syncReady(); // with no session open, the chip and the send gate follow the target project's default
   } catch (err) {
-    if (!(err.message === "unauthorized" && !err.code)) setSpMsg(() => t("model.change_failed", { error: errText(err.code, err.message, err.params) }), "error");
+    if (!loggedOut(err)) setSpMsg(() => t("model.change_failed", { error: errText(err.code, err.message, err.params) }), "error");
   }
   spModelBusy = false;
   renderSettingsProjects({ id: p.id, act: focus || "m:" });
@@ -6423,7 +6425,7 @@ async function recolorProject(p, color) {
     patchProject(row);
     setSpMsg(() => t("settings.projects.saved"), "ok");
   } catch (err) {
-    if (err.message === "unauthorized" && !err.code) return;
+    if (loggedOut(err)) return;
     setSpMsg(() => pkErr(err), "error");
   }
   renderSettingsProjects({ id: p.id, act: `c:${color || ""}` });
@@ -6448,7 +6450,7 @@ function renameProjectInRow(p) {
       const row = await api(`/api/projects/${encodeURIComponent(p.id)}/rename`, { method: "POST", body: JSON.stringify({ name }) });
       patchProject(row);
       setSpMsg(() => t("settings.projects.saved"), "ok");
-    } catch (err) { if (!(err.message === "unauthorized" && !err.code)) setSpMsg(() => pkErr(err), "error"); }
+    } catch (err) { if (!loggedOut(err)) setSpMsg(() => pkErr(err), "error"); }
   }, () => {
     spEdit = null;
     const back = document.activeElement === input || document.activeElement === document.body;
@@ -6464,7 +6466,7 @@ function renameProjectInRow(p) {
 async function deleteProject(p, from) {
   const inSettings = from === "settings", name = projectLabel(p);
   const say = (fn, kind) => { if (inSettings) setSpMsg(fn, kind); else notice(fn, kind); };
-  const failed = (err) => { if (!(err.message === "unauthorized" && !err.code)) say(() => t("project.deleteFailed", { error: pkErr(err) }), "error"); };
+  const failed = (err) => { if (!loggedOut(err)) say(() => t("project.deleteFailed", { error: pkErr(err) }), "error"); };
   let c;
   try {
     const r = await api("/api/projects?counts=1");
@@ -6545,7 +6547,7 @@ async function loadFileView(st) {
     st.view = v;
   } catch (err) {
     if (fv !== st) return;
-    if (err.message === "unauthorized" && !err.code) return; // the login form closed the viewer
+    if (loggedOut(err)) return; // the login form closed the viewer
     st.error = () => t("viewer.failed", { error: requestErrorText(err.code, err.message, err.params) });
   }
   renderFileViewer();
@@ -6807,7 +6809,7 @@ async function loadChanges() {
     }
   } catch (err) {
     if (ch !== st) return;
-    if (err.message === "unauthorized" && !err.code) return; // the login form closed the panel
+    if (loggedOut(err)) return; // the login form closed the panel
     st.error = () => t("changes.failed", { error: requestErrorText(err.code, err.message, err.params) });
   }
   st.loading = false;
@@ -6840,7 +6842,7 @@ async function openChangeFile(row) {
     st.diff = d;
   } catch (err) {
     if (ch !== st || st.file !== row) return;
-    if (err.message === "unauthorized" && !err.code) return;
+    if (loggedOut(err)) return;
     st.diffError = () => t("changes.diffFailed", { error: requestErrorText(err.code, err.message, err.params) });
   }
   renderChanges();
@@ -6873,7 +6875,7 @@ async function revertChange() {
     $("ch-body").focus();
   } catch (err) {
     if (ch !== st) return;
-    if (err.message === "unauthorized" && !err.code) return;
+    if (loggedOut(err)) return;
     st.msg = { text: () => t("changes.revertFailed", { error: requestErrorText(err.code, err.message, err.params) }), ok: false };
     renderChanges();
   } finally { $("ch-revert").disabled = false; }
@@ -7006,7 +7008,7 @@ async function setPlan(sid, on) {
   let r;
   try { r = await api(`/api/sessions/${sid}/plan`, { method: "POST", body: JSON.stringify({ on }) }); }
   catch (err) {
-    if (err.message !== "unauthorized" || err.code) notice(() => t("plan.failed", { error: requestErrorText(err.code, err.message, err.params) }));
+    if (!loggedOut(err)) notice(() => t("plan.failed", { error: requestErrorText(err.code, err.message, err.params) }));
     throw err;
   }
   // the answer's plan until the stream's state brings it (the server's time: answers are compared with it)
@@ -7054,7 +7056,7 @@ $("plan-approve").onclick = async () => {
   } catch (err) {
     // plan_off: it is off already (an earlier approval went through, or it was turned off elsewhere; the state shows it)
     if (err.code === "plan_off") return;
-    if (err.message !== "unauthorized" || err.code) notice(() => t("plan.approveFailed", { error: requestErrorText(err.code, err.message, err.params) }));
+    if (!loggedOut(err)) notice(() => t("plan.approveFailed", { error: requestErrorText(err.code, err.message, err.params) }));
   } finally { planApproving = false; syncPlan(); }
 };
 
@@ -7097,7 +7099,7 @@ async function editGoal(id) {
   if (id === current && lastState) g = lastState.goal || null;
   else {
     try { g = (await api(`/api/sessions/${id}/state`)).goal || null; }
-    catch (err) { if (err.message !== "unauthorized" || err.code) notice(() => t("ctx.loadFailed", { error: requestErrorText(err.code, err.message, err.params) })); return; }
+    catch (err) { if (!loggedOut(err)) notice(() => t("ctx.loadFailed", { error: requestErrorText(err.code, err.message, err.params) })); return; }
   }
   const name = sessionName(id);
   openCtxDialog({
@@ -7215,7 +7217,7 @@ const sessionName = (id) => { const s = knownSessions().find((x) => x.id === Str
 async function editInstructions(id) {
   let cur = "", masked = false;
   try { const r = await api(`/api/sessions/${id}/instructions`); cur = String(r.text || ""); masked = r.masked === true; }
-  catch (err) { if (err.message !== "unauthorized" || err.code) notice(() => t("ctx.loadFailed", { error: requestErrorText(err.code, err.message, err.params) })); return; }
+  catch (err) { if (!loggedOut(err)) notice(() => t("ctx.loadFailed", { error: requestErrorText(err.code, err.message, err.params) })); return; }
   const name = sessionName(id);
   openCtxDialog({
     title: () => t("ctx.instructionsTitle", { title: name }),
