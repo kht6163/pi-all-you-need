@@ -151,8 +151,8 @@ export function extSwitchSource(src: string = appSource()): string {
   return [line(/^let extSwitchesLoad = [^\n]*$/m), `${fnBody(src, "extSwitches")}\n}`, line(/^const extEventBodies = [^\n]*$/m), `${fnBody(src, "extEventBody")}\n}`, ""].join("\n");
 }
 
-/** (Stage 5.5o) app.js's shared UI helpers a fragment calls (the modal sheets'; 5.5q keepFocus, lineFocus), in the order they are defined. */
-export const UI_HELPERS = ["sheetFrame", "sheetOpener", "sheetShow", "sheetHide", "focusBack", "trapTab", "cycleTab", "keepFocus", "lineFocus"];
+/** (Stage 5.5o) app.js's shared UI helpers a fragment calls (the modal sheets'; 5.5q keepFocus, lineFocus; 5.5u msgLine, errLine), in the order they are defined. */
+export const UI_HELPERS = ["sheetFrame", "sheetOpener", "sheetShow", "sheetHide", "focusBack", "trapTab", "cycleTab", "keepFocus", "lineFocus", "msgLine", "errLine"];
 /**
  * (Stage 5.5o) app.js's shared UI helpers (UI_HELPERS) as source, for a harness that runs a fragment's code calling
  * them: put it before that code, with what they use in scope (el, App, setDrawer, backStack, $, syncInert, document, CSS).

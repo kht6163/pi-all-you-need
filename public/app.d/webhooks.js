@@ -25,12 +25,9 @@ let whFailCode = "";
 let whDraft = null;
 function setWhMsg(fn, kind) {
   whMsg = fn ? { fn, kind } : null;
-  const m = $("swh-msg");
-  m.hidden = !fn;
-  m.textContent = fn ? fn() : "";
-  m.className = `pv-meta ${kind || ""}`.trim();
+  msgLine($("swh-msg"), fn, kind);
 }
-const whFailed = (err) => () => (err.code ? requestErrorText(err.code, err.message, err.params) : t("hook.saveFailed"));
+const whFailed = (err) => errLine(err, "hook.saveFailed");
 /** A row of buttons: [act, i18n key, class, run]. */
 function whButtons(list) {
   const row = el("div", "swh-actions");

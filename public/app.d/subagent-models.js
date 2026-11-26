@@ -18,11 +18,7 @@ const smlDone = new Map();
 function setSmlMsg(fn, kind) {
   smlMsg = fn ? { fn, kind } : null;
   const m = $("sml-msg");
-  if (!m) return;
-  const txt = fn ? fn() : "", cls = `pv-meta ${kind || ""}`.trim();
-  m.hidden = !fn;
-  if (m.textContent !== txt) m.textContent = txt;
-  if (m.className !== cls) m.className = cls;
+  if (m) msgLine(m, fn, kind, "pv-meta", true);
 }
 /** The add card's groups of checkbox rows (subagentModelRows' groups): name, key, "Allowed" on the checked ones. */
 function smlRowNodes(v) {

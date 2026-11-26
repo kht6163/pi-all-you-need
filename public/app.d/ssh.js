@@ -48,10 +48,7 @@ const sshHostById = (id) => (sshData && sshData.hosts.find((h) => h.id === id)) 
 const sshPath = (id, verb) => `/api/ssh/hosts/${encodeURIComponent(id)}${verb ? `/${verb}` : ""}`;
 function setSshMsg(fn, kind) {
   sshMsg = fn ? { fn, kind } : null;
-  const m = $("ssh-msg");
-  m.hidden = !fn;
-  sshSetText(m, fn ? fn() : "");
-  m.className = `pv-meta ${kind || ""}`.trim();
+  msgLine($("ssh-msg"), fn, kind, "pv-meta", true);
 }
 /** A live region's text: set only when it changes, so a render does not announce it again. */
 function sshSetText(n, text) { if (n.textContent !== text) n.textContent = text; }

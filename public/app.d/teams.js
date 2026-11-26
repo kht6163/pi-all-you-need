@@ -57,7 +57,7 @@ async function teamResume(b) {
     await api(`/api/sessions/${sid}/team`, { method: "POST", body: JSON.stringify({ action: "resume" }) });
     if (sid === current) notice(() => t("team.resumed"), "info");
   } catch (err) {
-    if (!(err.message === "unauthorized" && !err.code)) notice(() => (err.code ? requestErrorText(err.code, err.message, err.params) : t("team.resumeFailed")), "error");
+    if (!(err.message === "unauthorized" && !err.code)) notice(errLine(err, "team.resumeFailed"), "error");
   } finally { b.disabled = false; }
 }
 

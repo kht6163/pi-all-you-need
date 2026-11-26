@@ -476,6 +476,23 @@ function lineFocus(n) {
   if (sm && (!document.activeElement || document.activeElement === document.body || !document.activeElement.isConnected)) sm.focus();
 }
 
+// ---- message lines (Stage 5.5u, review F4)
+/**
+ * A message line: `m` shows fn() (a function: a language switch draws it again; none: hidden and empty) with the
+ * classes `base` and `kind` ("error", "warn", ...). `live`: a live region's text is set only when it changes (set
+ * again, it is read again). The caller keeps {fn, kind} to draw it again.
+ */
+function msgLine(m, fn, kind, base = "pv-meta", live = false) {
+  m.hidden = !fn;
+  const txt = fn ? fn() : "";
+  if (!live || m.textContent !== txt) m.textContent = txt;
+  m.className = `${base} ${kind || ""}`.trim();
+}
+/** A failed request's line as a function (a language switch draws it again): its code's text, else the `fallback` key's. */
+function errLine(err, fallback) {
+  return () => (err.code ? requestErrorText(err.code, err.message, err.params) : t(fallback));
+}
+
 // ---- menus (Stage 5.5t, review F3): what the project chooser, a session's ⋯, a project header's ⋯ and the fork / resend
 // menu share; each keeps its own opening, closing, outside click and overlay line
 /** A menu's keys: ↑ ↓ (round), Home, End among `items`; Esc (that goes no further: not the drawer's, not an Esc-Esc stop) and Tab close it with `close(true)` (the focus back on its button). */
@@ -4804,10 +4821,7 @@ App.on("sessionOpen", refreshSessionModel, 200); // the chip: this session's own
 // -- providers list
 function setProvMsg(fn, kind) {
   provMsg = fn ? { fn, kind } : null;
-  const m = $("prov-msg");
-  m.hidden = !fn;
-  m.textContent = fn ? fn() : "";
-  m.className = `pv-meta ${kind || ""}`.trim();
+  msgLine($("prov-msg"), fn, kind);
 }
 function loadProviders() {
   provLoading ??= api("/api/providers")
@@ -5233,10 +5247,7 @@ function loadModels(force) {
 }
 function setModelMsg(fn, kind) {
   modelMsg = fn ? { fn, kind } : null;
-  const m = $("model-msg");
-  m.hidden = !fn;
-  m.textContent = fn ? fn() : "";
-  m.className = `mm-note ${kind || ""}`.trim();
+  msgLine($("model-msg"), fn, kind, "mm-note");
 }
 function modelOption(label, sub, selected, locked) {
   const o = el("button", selected ? "mm-opt selected" : "mm-opt");
@@ -5487,10 +5498,7 @@ $("model-default").onclick = async () => {
 let smMsg = null, smBusy = false, smOpen = false; // smOpen: the default model's list unfolded (Stage 3.8k, syncSmFold)
 function setSmMsg(fn, kind) {
   smMsg = fn ? { fn, kind } : null;
-  const m = $("sm-msg");
-  m.hidden = !fn;
-  m.textContent = fn ? fn() : "";
-  m.className = `pv-meta ${kind || ""}`.trim();
+  msgLine($("sm-msg"), fn, kind);
 }
 function loadSettingsModels() {
   renderSettingsModels();
@@ -5599,10 +5607,7 @@ function renderSettingsModels() {
 let codeModeBusy = false, codeModeMsg = null;
 function setCodeModeMsg(fn, kind) {
   codeModeMsg = fn ? { fn, kind } : null;
-  const m = $("sm-code-msg");
-  m.hidden = !fn;
-  m.textContent = fn ? fn() : "";
-  m.className = `pv-meta ${kind || ""}`.trim();
+  msgLine($("sm-code-msg"), fn, kind);
 }
 function renderCodeMode() {
   const sel = $("st-codemode"), st = codeModeState || { mode: "off", pinned: false };
@@ -5760,10 +5765,7 @@ async function loadAbout() {
 let titlesBusy = false, titlesMsg = null;
 function setTitlesMsg(fn, kind) {
   titlesMsg = fn ? { fn, kind } : null;
-  const m = $("sm-titles-msg");
-  m.hidden = !fn;
-  m.textContent = fn ? fn() : "";
-  m.className = `pv-meta ${kind || ""}`.trim();
+  msgLine($("sm-titles-msg"), fn, kind);
 }
 function renderTitles() {
   for (const b of $("sm-titles").querySelectorAll("[data-titles-opt]")) {
@@ -5801,10 +5803,7 @@ renderTitles();
 let restartMsg = null, restarting = false;
 function setRestartMsg(fn, kind) {
   restartMsg = fn ? { fn, kind } : null;
-  const m = $("sg-restart-msg");
-  m.hidden = !fn;
-  m.textContent = fn ? fn() : "";
-  m.className = `pv-meta ${kind || ""}`.trim();
+  msgLine($("sg-restart-msg"), fn, kind);
 }
 App.on("relocalize", () => { if (restartMsg) setRestartMsg(restartMsg.fn, restartMsg.kind); }, 170);
 $("sg-restart").addEventListener("click", async () => {
@@ -6216,10 +6215,7 @@ function pickerTypeAhead(e) {
 let spRows = null, spComplete = true, spMsg = null, spEdit = null, spColor = null, spModel = null, spModelBusy = false;
 function setSpMsg(fn, kind) {
   spMsg = fn ? { fn, kind } : null;
-  const m = $("sp-msg");
-  m.hidden = !fn;
-  m.textContent = fn ? fn() : "";
-  m.className = `pv-meta ${kind || ""}`.trim();
+  msgLine($("sp-msg"), fn, kind);
 }
 App.on("relocalize", () => { if (spMsg) setSpMsg(spMsg.fn, spMsg.kind); }, 160);
 async function loadSettingsProjects() {

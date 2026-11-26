@@ -164,7 +164,7 @@ async function prcAct(n, item, p, act) {
     prcTake(sid, r);
   } catch (err) {
     prcCalls.busy = 0;
-    if (!(err.message === "unauthorized" && !err.code)) prcCalls.msg = { id: item.id, code: err.code || "", fn: () => (err.code ? requestErrorText(err.code, err.message, err.params) : t("prc.requestFailed")) };
+    if (!(err.message === "unauthorized" && !err.code)) prcCalls.msg = { id: item.id, code: err.code || "", fn: errLine(err, "prc.requestFailed") };
     // (the outcome may have been stored: pending again, failed, unknown) the cards show what is there now
     if (current === sid) void prcLoad(sid); else prcRender();
   }

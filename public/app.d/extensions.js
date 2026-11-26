@@ -48,10 +48,7 @@ function takeExtensions(body, event) {
 }
 function setExtMsg(fn, kind) {
   extMsg = fn ? { fn, kind } : null;
-  const m = $("se-msg");
-  m.hidden = !fn;
-  m.textContent = fn ? fn() : "";
-  m.className = `pv-meta ${kind || ""}`.trim();
+  msgLine($("se-msg"), fn, kind);
 }
 function extCard(row) {
   const card = el("section", "card st-card se-card");
@@ -133,7 +130,7 @@ async function saveExtension(id, on) {
   } catch (err) {
     // (the last list the server sent: an event during the save may have changed it)
     extList = extServer;
-    if (!(err.message === "unauthorized" && !err.code)) setExtMsg(() => (err.code ? requestErrorText(err.code, err.message, err.params) : t("ext.saveFailed")), "error");
+    if (!(err.message === "unauthorized" && !err.code)) setExtMsg(errLine(err, "ext.saveFailed"), "error");
   }
   extBusy = false;
   renderExtensions();

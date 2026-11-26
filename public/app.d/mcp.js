@@ -38,14 +38,11 @@ function mcpScopeNow() { return mcpScope && projects.some((p) => p.id === mcpSco
 const mcpShown = () => page === "settings" && settingsTab === "mcp";
 function setMcpMsg(fn, kind) {
   mcpMsg = fn ? { fn, kind } : null;
-  const m = $("smc-msg");
-  m.hidden = !fn;
-  mcpSetText(m, fn ? fn() : "");
-  m.className = `pv-meta ${kind || ""}`.trim();
+  msgLine($("smc-msg"), fn, kind, "pv-meta", true);
 }
 /** A live region's text (role=status / alert): set only when it changes, so a render does not announce it again. */
 function mcpSetText(n, text) { if (n.textContent !== text) n.textContent = text; }
-const mcpFailed = (err) => () => (err.code ? requestErrorText(err.code, err.message, err.params) : t("mcp.failed"));
+const mcpFailed = (err) => errLine(err, "mcp.failed");
 
 // ---- small controls: a listbox (custom select) and a button (the segment, checkbox and input are app.js's uiSeg /
 // uiCheck / uiInput, Stage 3.7s; mcpBusy goes in as their `disabled`)

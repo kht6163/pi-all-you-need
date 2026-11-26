@@ -144,10 +144,7 @@ function spendOffNodes(key, act) {
 }
 function setSpendMsg(fn, kind) {
   ssp.msg = fn ? { fn, kind } : null;
-  const m = $("ssp-msg");
-  m.hidden = !fn;
-  m.textContent = fn ? fn() : "";
-  m.className = `pv-meta ${kind || ""}`.trim();
+  msgLine($("ssp-msg"), fn, kind);
 }
 function renderSpendTab() {
   const body = $("ssp-body"), v = ssp.view;
@@ -270,7 +267,7 @@ async function setPricesOn(on) {
     setSpendMsg(() => t(on ? "spend.prices.savedOn" : "spend.prices.savedOff"), "ok");
   } catch (err) {
     if (err.message === "unauthorized" && !err.code) return void (ssp.busy = false);
-    setSpendMsg(() => (err.code ? requestErrorText(err.code, err.message, err.params) : t("spend.saveFailed")), "error");
+    setSpendMsg(errLine(err, "spend.saveFailed"), "error");
   }
   ssp.busy = false;
   if (spendTabShown()) renderSpendTab();
@@ -421,7 +418,7 @@ async function setSessionLimit(d, how) {
   } catch (err) {
     if (spDlg !== d) return;
     if (err.message === "unauthorized" && !err.code) { d.busy = false; return; }
-    d.msg = { fn: () => (err.code ? requestErrorText(err.code, err.message, err.params) : t("spend.saveFailed")), kind: "error" };
+    d.msg = { fn: errLine(err, "spend.saveFailed"), kind: "error" };
   }
   d.busy = false;
   renderSpendDialog();
@@ -471,7 +468,7 @@ async function postSpendSettings(body, okText, focus, clearDraft) {
     setSpendMsg(okText, "ok");
   } catch (err) {
     if (err.message === "unauthorized" && !err.code) return void (ssp.busy = false);
-    setSpendMsg(() => (err.code ? requestErrorText(err.code, err.message, err.params) : t("spend.saveFailed")), "error");
+    setSpendMsg(errLine(err, "spend.saveFailed"), "error");
   }
   ssp.busy = false;
   if (spendTabShown()) { renderSpendTab(); $("ssp-body").querySelector(`[data-ssp-key="${CSS.escape(focus)}"]`)?.focus(); }

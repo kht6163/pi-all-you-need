@@ -170,9 +170,9 @@ describe("Settings > Webhooks in the page", () => {
 
   test("Stage 3.5j: a change refused with no_such_webhook (the hook deleted in another tab) closes its form, drops the card and loads the list again", async () => {
     const app = appSource();
-    // whChange, whSaveEdit, whRotate, whDelete, loadWebhooks and setWhMsg as the page has them (multi-line functions), on a
+    // whChange, whSaveEdit, whRotate, whDelete, loadWebhooks and setWhMsg (with app.js msgLine) as the page has them (multi-line functions), on a
     // fake DOM and a stubbed api; loadWebhooks is the real one under another name, counted
-    const fns = [fnBody(app, "setWhMsg"), fnBody(app, "whChange"), fnBody(app, "whSaveEdit"), fnBody(app, "whRotate"), fnBody(app, "whDelete"), fnBody(app, "loadWebhooks").replace("async function loadWebhooks(", "async function loadWebhooksReal(")].join("\n}\n") + "\n}\n";
+    const fns = [fnBody(app, "msgLine"), fnBody(app, "setWhMsg"), fnBody(app, "whChange"), fnBody(app, "whSaveEdit"), fnBody(app, "whRotate"), fnBody(app, "whDelete"), fnBody(app, "loadWebhooks").replace("async function loadWebhooks(", "async function loadWebhooksReal(")].join("\n}\n") + "\n}\n";
     const make = (answer: (path: string, opts?: { method?: string }) => unknown) => {
       const els = new Map<string, any>();
       const focused: string[] = [];

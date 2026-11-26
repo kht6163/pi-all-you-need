@@ -14,12 +14,9 @@ let memPid = "", memWant = "", memData = null, memCounts = {}, memBusy = false, 
 let memEditWant = 0; // a note to open in the editor once the tab has loaded (Edit under the agent's call)
 function setMemMsg(fn, kind) {
   memMsg = fn ? { fn, kind } : null;
-  const m = $("sme-msg");
-  m.hidden = !fn;
-  m.textContent = fn ? fn() : "";
-  m.className = `pv-meta ${kind || ""}`.trim();
+  msgLine($("sme-msg"), fn, kind);
 }
-const memFailed = (err) => () => (err.code ? requestErrorText(err.code, err.message, err.params) : t("mem.saveFailed"));
+const memFailed = (err) => errLine(err, "mem.saveFailed");
 const memName = (pid) => { const p = projects.find((x) => x.id === pid); return p ? projectLabel(p) : pid; };
 /** One note's card: its text (or the editor), who wrote it and when, its buttons. */
 function memCard(n) {

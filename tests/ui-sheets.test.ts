@@ -177,6 +177,37 @@ describe("keepFocus (Stage 5.5q)", () => {
   });
 });
 
+describe("msgLine and errLine (Stage 5.5u)", () => {
+  const line = () => { const sets: string[] = []; let text = ""; return { sets, hidden: false, className: "", get textContent() { return text; }, set textContent(v: string) { sets.push(v); text = v; } } as any; };
+  test("msgLine: the text, hidden without one, its classes; live: the text set only when it changes", () => {
+    const h = helpers();
+    const m = line();
+    h.msgLine(m, () => "saved", "ok");
+    expect([m.hidden, m.textContent, m.className]).toEqual([false, "saved", "pv-meta ok"]);
+    h.msgLine(m, () => "saved", undefined, "mm-note");
+    expect(m.className).toBe("mm-note");
+    h.msgLine(m, null, "error");
+    expect([m.hidden, m.textContent, m.className]).toEqual([true, "", "pv-meta error"]);
+    const live = line();
+    h.msgLine(live, () => "busy", "warn", "pv-meta", true);
+    h.msgLine(live, () => "busy", "warn", "pv-meta", true);
+    expect(live.sets).toEqual(["busy"]);
+    h.msgLine(m, () => "x", "");
+    h.msgLine(m, () => "x", "");
+    expect(m.sets).toEqual(["saved", "saved", "", "x", "x"]);
+  });
+  test("errLine: its code's text, else the fallback key's; one copy of that line in the page's code", () => {
+    const texts: unknown[] = [];
+    const f = new Function("requestErrorText", "t", `${fnBody(appSource(), "errLine")}\n}\nreturn errLine;`)((...a: unknown[]) => { texts.push(a); return "coded"; }, (k: string) => `T(${k})`);
+    expect([f({ code: "x_y", message: "m", params: { a: 1 } }, "mcp.failed")(), f({ message: "boom" }, "mcp.failed")()]).toEqual(["coded", "T(mcp.failed)"]);
+    expect(texts).toEqual([["x_y", "m", { a: 1 }]]);
+    const code = uiSources().filter((x) => x.name.endsWith(".js")).map((x) => x.src).join("\n");
+    expect(code.split('(err.code ? requestErrorText(err.code, err.message, err.params) : t(').length - 1).toBe(1);
+    expect(code.split('.className = `pv-meta ${kind || ""}`.trim();').length - 1).toBe(0);
+    for (const [f2, name] of [["mcp", 'errLine(err, "mcp.failed")'], ["memory", 'errLine(err, "mem.saveFailed")'], ["webhooks", 'errLine(err, "hook.saveFailed")']]) expect([f2, publicSource(`app.d/${f2}.js`).includes(name)]).toEqual([f2, true]);
+  });
+});
+
 describe("the sheets over the app use them (Stage 5.5o)", () => {
   const app = appSource();
   // [fragment, build function, box id, open function, the line that shows it, close function, back-stack name]

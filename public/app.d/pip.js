@@ -847,10 +847,7 @@ function pipModelChip() {
 }
 function pipModelSetMsg(fn, kind) {
   pipModelMsg = fn ? { fn, kind } : null;
-  if (!pipDom) return;
-  pipDom.msg.hidden = !fn;
-  pipDom.msg.textContent = fn ? fn() : "";
-  pipDom.msg.className = `pip-model-note ${kind || ""}`.trim();
+  if (pipDom) msgLine(pipDom.msg, fn, kind, "pip-model-note");
 }
 /** Opens PiP's model menu above the chip (open: closes it); the app's other menus close first. */
 function pipModelMenu() {
