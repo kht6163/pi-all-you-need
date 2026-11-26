@@ -24,7 +24,7 @@ export const CHECK_MAX_BYTES = 256 * 1024;
 export const MAX_GOAL_COMMAND = 2000;
 /** How a message about a check starts: the transcript shows these user messages as check notes (goalCheckNote). */
 export const GOAL_PREFIX = "[goal] ";
-/** The transcript entry of a goal set, dropped, met or given up (agent.ts registers its entry view: a note). */
+/** The transcript entry of a goal set, dropped, met or given up (src/transcript.ts registers its entry view: a note). */
 export const GOAL_ENTRY_KIND = "piayn.goal";
 
 /**

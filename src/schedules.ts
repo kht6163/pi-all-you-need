@@ -55,7 +55,7 @@ export const MAX_SCHEDULE_TEXT = 4000;
 export const SCHEDULE_TICK_MS = 60_000;
 /**
  * The transcript entry of a scheduled message that could not be sent (event "failed"), or of a repeat's skipped turn
- * (event "skipped", Stage 4.9m): agent.ts registers its entry view (a note; consecutive skips of one schedule: one).
+ * (event "skipped", Stage 4.9m): src/transcript.ts registers its entry view (a note; consecutive skips of one schedule: one).
  */
 export const SCHEDULE_ENTRY_KIND = "piayn.schedule";
 /** The schedules prompt section (pi-pocket's GUIDE): present once the session has had a schedule. */

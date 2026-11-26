@@ -90,7 +90,7 @@ const initial = (): SpendState => ({ v: 1, since: 0, counted: {}, baseline: {}, 
  * only when a base is written, so without it every write would stay in storage and every load would replay them all.
  */
 export const CHECKPOINT_EVERY = 32;
-/** The transcript note of a run stopped at a token limit (Stage 3.4i; src/agent.ts entryViews, src/features/spend.ts). */
+/** The transcript note of a run stopped at a token limit (Stage 3.4i; src/transcript.ts entryViews, src/features/spend.ts). */
 export const SPEND_ENTRY_KIND = "piayn.spend";
 /** A token limit is a whole number of tokens 1..MAX_LIMIT (Stage 3.4i). */
 export const MAX_LIMIT = 1_000_000_000_000;

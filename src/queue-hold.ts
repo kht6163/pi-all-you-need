@@ -41,7 +41,7 @@ export type QueueHoldDeps = {
   gone: () => Error;
   /** agent.ts MAX_QUEUED: a Send that would queue more is refused (held_queue_full), nothing sent. */
   maxQueued: number;
-  /** The words a person sees for a queued input (agent.ts userItem's text). */
+  /** The words a person sees for a queued input (src/transcript.ts userItem's text). */
   textOf: (content: unknown, entry: unknown) => string;
   /** agent.ts queuedEdit: its words and files back for the composer, or why not. */
   edit: (content: unknown, entry: unknown, convId: string) => HeldEdit | "not_editable" | "masked";
