@@ -2,8 +2,10 @@
 // Approve there approves it (the card and its badge say so); a proposed removal rejected there keeps the note; a
 // decision from another client (a request, not this page) reaches the card through the state; a reload shows the same
 // Stage 3.3b: moved here verbatim from tests/e2e.test.ts; it starts in a fresh session (freshSession) instead of the
-// previous step's.
+// previous step's. Stage 5.5r: a decision pressed from the keyboard leaves the focus on the card's line while it is sent
+// (held back here by DevTools) and after.
 import { expect } from "bun:test";
+import { holdRequests } from "../helpers/browser.ts";
 import { freshSession, type E2EStep } from "../helpers/e2e.ts";
 
 export default [
@@ -55,6 +57,32 @@ export default [
       expect(await page.eval(`window.__memGets`)).toBe(1);
       await page.eval(`(() => { window.fetch = window.__fetch; memCallsLoad(memCalls.pid); })()`);
       await page.until(`${state(0)} === "approved" && ${state(2)} === "applied"`, "the cards back after the next load");
+    },
+  },
+  {
+    name: "memory under the call (Stage 5.5r): Approve pressed with the focus on it: the card's line holds the focus while the decision is sent, and after",
+    async run(ctx) {
+      const { page } = ctx;
+      const msid = await freshSession(ctx);
+      const pid = await page.eval(`currentProjectId()`) as string;
+      const card = `document.querySelector("#log details.tool[data-mem-call]")`;
+      const state = `(${card} && ${card}.querySelector(".mem-call") && ${card}.querySelector(".mem-call").dataset.state)`;
+      const on = `(document.activeElement === ${card}.querySelector(":scope > summary"))`;
+      const r = await page.eval(`fetch("/api/sessions/${msid}/messages", { method: "POST", headers: { "content-type": "application/json" }, body: ${JSON.stringify(JSON.stringify({ text: `STUB_TOOL:remember ${JSON.stringify({ text: "E2E focus note: keep it." })}` }))} }).then((r) => r.status)`);
+      expect(r).toBe(202);
+      await page.until(`${state} === "waiting" && ${card}.open`, "the proposal waits under the call");
+      // the decision's POST (/api/memory/<pid>/<id>; the list's GET has no id) waits until the page is judged
+      const hold = await holdRequests(page, `*/api/memory/${pid}/*`);
+      try {
+        await page.eval(`(() => { const b = ${card}.querySelector('.mem-call [data-mem-call-act="approve"]'); b.focus(); b.click(); })()`);
+        await hold.paused();
+        expect(await page.eval<[string, boolean]>(`[document.activeElement.tagName, ${on}]`)).toEqual(["SUMMARY", true]);
+      } finally {
+        await hold.release();
+      }
+      await page.until(`${state} === "approved"`, "approved under the call");
+      expect(await page.eval<boolean>(on)).toBe(true);
+      expect(page.errors).toEqual([]);
     },
   },
 ] satisfies E2EStep[];

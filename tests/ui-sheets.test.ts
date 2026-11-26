@@ -165,6 +165,10 @@ describe("keepFocus (Stage 5.5q)", () => {
     h.lineFocus({ isConnected: false, querySelector: () => ({ focus: () => h.log.push(["focus"]) }) }); // (a card gone)
     expect(h.log).toEqual([]);
     expect(["pr-comment", "memory"].map((f) => publicSource(`app.d/${f}.js`).includes("lineFocus(n);"))).toEqual([true, true]);
+    // (Stage 5.5r) memory's card, as PR comment's: its line holds the focus while the decision is sent, and after
+    const act = fnBody(publicSource("app.d/memory.js"), "memCallAct");
+    const at = [...act.matchAll(/lineFocus\(n\);/g)].map((m) => m.index);
+    expect([at.length, at[0]! > act.indexOf("memCallsRender();"), at[0]! < act.indexOf("await api("), at[1]! > act.lastIndexOf("memCallsRender();")]).toEqual([2, true, true, true]);
   });
   test("the parts drawn again by their data keys keep the focus through it", () => {
     for (const [frag, line] of [["all-designs", 'keepFocus(body, "adKey")'], ["running", 'keepFocus($("rn-board"), "rnKey")'], ["subagents-board", 'keepFocus($("sb-board"), "sbKey")'], ["background", 'keepFocus(list, "bgKey")'], ["spend", 'keepFocus(body, "sspKey")'], ["schedules", 'keepFocus(node, "uiKey")'], ["endpoints", 'keepFocus(card, "uiKey")'], ["agent-defs", 'keepFocus(col, "uiKey")'], ["held", 'keepFocus(list, ["hkey", "hact"])'], ["mcp", 'keepFocus($("st-mcp"), "uiKey", true)'], ["ssh", 'keepFocus($("st-ssh"), "uiKey", true)']]) {

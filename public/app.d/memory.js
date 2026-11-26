@@ -383,6 +383,8 @@ async function memCallAct(n, item, note, act) {
   memCalls.busy = id;
   memCalls.msg = null;
   memCallsRender();
+  // (Stage 5.5r, as PR comment's) the redraw took the focused button away: the card's line holds it while it is sent
+  lineFocus(n);
   try {
     const r = await api(`/api/memory/${encodeURIComponent(pid)}/${id}`, { method: "POST", body: JSON.stringify({ action: act === "reject" ? "discard" : "approve", expect: memoryExpect(note) }) });
     memCalls.busy = 0;
