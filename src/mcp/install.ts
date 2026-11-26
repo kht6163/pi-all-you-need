@@ -44,6 +44,7 @@ import { canonicalJson, DOCKER_DIGEST, DOCKER_VALUE_FLAGS, NPM_EXACT, PEP440_EXA
 import { checkPinnedFiles, ensureMcpDirs, fileSha, installFile, mcpEnv, ownDir, readInstall, substitute, type McpPaths, type PinnedFile } from "./host.ts";
 import { killGroup, newNonce, procStat, removePgid, removeRun, sweepByNonce, writePgid, writeRun } from "./procs.ts";
 import { MCP_ID, type LaunchSpec, type McpRuntimeName, type McpServer } from "./types.ts";
+import { readAllCapped } from "../stream-read.ts";
 
 /** An install job's time (§3.7: 10 minutes) and its output kept in the log (1 MiB, masked). */
 export const INSTALL_TIMEOUT_MS = 600_000;
@@ -530,21 +531,11 @@ export async function latestVersion(l: LaunchSpec, env: Record<string, string | 
     const cap = o.maxBytes ?? REGISTRY_MAX_BYTES;
     const declared = Number(res.headers.get("content-length") ?? NaN);
     if (Number.isFinite(declared) && declared > cap) throw refuse("mcp_too_large", "the registry's answer is too large");
-    const chunks: Uint8Array[] = [];
-    let n = 0;
-    try {
-      const reader = res.body?.getReader();
-      for (;;) {
-        if (!reader) break;
-        const { value, done } = await reader.read();
-        if (done) break;
-        n += value.byteLength;
-        if (n > cap) { await reader.cancel().catch(() => {}); throw refuse("mcp_too_large", "the registry's answer is too large"); }
-        chunks.push(value);
-      }
-    } catch (e) { if (e instanceof McpRefused) throw e; throw refuse(timedOut(e) ? "mcp_timeout" : "mcp_unreachable", "the registry's answer did not arrive"); }
+    let got: Buffer | "over" | "timeout";
+    try { got = await readAllCapped(res.body, cap); } catch (e) { throw refuse(timedOut(e) ? "mcp_timeout" : "mcp_unreachable", "the registry's answer did not arrive"); }
+    if (got === "over") throw refuse("mcp_too_large", "the registry's answer is too large");
     let json: any;
-    try { json = JSON.parse(new TextDecoder().decode(Buffer.concat(chunks, n))); } catch { throw refuse("mcp_protocol", "the registry's answer is not JSON"); }
+    try { json = JSON.parse(new TextDecoder().decode(got as Buffer)); } catch { throw refuse("mcp_protocol", "the registry's answer is not JSON"); }
     const v = l.kind === "npm" ? json?.version : json?.info?.version;
     if (typeof v !== "string" || !(l.kind === "npm" ? NPM_EXACT : PEP440_EXACT).test(v)) throw refuse("mcp_protocol", "the registry's answer has no exact version");
     return v;

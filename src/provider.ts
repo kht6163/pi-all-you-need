@@ -18,6 +18,7 @@ import {
   StoredKeyMismatch, StoredKeyMissing, thinkingWarning, validateModelsConfig, type RawProvider,
 } from "./models.ts";
 import { Refusal } from "./refusal.ts";
+import { readResponseCapped } from "./stream-read.ts";
 
 export const PROVIDER_TIMEOUT_MS = Number(process.env.PIAYN_PROVIDER_TIMEOUT_MS) || 15_000;
 /** Byte caps for the two list responses. Measured: plain /v1/models 8 KB (109 models); ?client_version=pi 979 KB
@@ -68,22 +69,7 @@ export function normalizeBaseUrl(raw: unknown): string {
   return `${u.origin}${path}`;
 }
 
-export async function readCapped(res: Response, cap: number): Promise<string> {
-  const declared = Number(res.headers.get("content-length") ?? NaN);
-  if (Number.isFinite(declared) && declared > cap) { await res.body?.cancel().catch(() => {}); throw upstream("too_large"); }
-  if (!res.body) return "";
-  const reader = res.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let n = 0;
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    n += value.byteLength;
-    if (n > cap) { await reader.cancel().catch(() => {}); throw upstream("too_large"); }
-    chunks.push(value);
-  }
-  return new TextDecoder().decode(Buffer.concat(chunks, n));
-}
+export const readCapped = (res: Response, cap: number): Promise<string> => readResponseCapped(res, cap, () => upstream("too_large"));
 
 async function getJson(url: string, key: string, cap: number, signal: AbortSignal): Promise<unknown> {
   let res: Response;

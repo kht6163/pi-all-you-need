@@ -113,6 +113,7 @@ import { CHECK_MAX_BYTES } from "./goals.ts";
 import { createMcpManager } from "./mcp/manager.ts"; // (MCP servers, Stage 3.7b)
 import { MEMORY_EXTENSION, MemoryStore } from "./memory.ts";
 import { badRequestId, isJsonObject, looseRequestId, objectRequired, refusalBody } from "./refusal.ts";
+import { readAllCapped } from "./stream-read.ts";
 
 export type ServeOptions = {
   host: string; port: number; home: string;
@@ -161,18 +162,8 @@ export const MAX_REQUEST_BODY = 1024 * 1024; // 1 MiB; messages are capped at 20
  * its own cap; a chunked body that declares no length is counted while it is read, never buffered past the cap.
  */
 export async function readBody(req: Request, max: number): Promise<string | undefined> {
-  if (!req.body) return "";
-  const reader = req.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let n = 0;
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    n += value.byteLength;
-    if (n > max) { await reader.cancel().catch(() => {}); return undefined; }
-    chunks.push(value);
-  }
-  return new TextDecoder().decode(Buffer.concat(chunks, n));
+  const got = await readAllCapped(req.body, max);
+  return got === "over" ? undefined : new TextDecoder().decode(got as Buffer);
 }
 
 const COOKIE = "piayn_session";

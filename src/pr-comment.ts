@@ -37,6 +37,7 @@ import { maskAll } from "./mask.ts";
 import { flat } from "./memory.ts";
 import { createPrLookup, PrWatchRefused, safeLine, type SessionRemotes } from "./pr-watch.ts";
 import { Refusal } from "./refusal.ts";
+import { RollingWindow } from "./rate.ts";
 
 /** The switch (Settings > Extensions; src/features/extensions.ts orders: pr-watch 36, pr-comment 38). Off until turned on. */
 export const PR_COMMENT_EXTENSION = "pr-comment";
@@ -314,7 +315,7 @@ export function createPrComment(deps: PrCommentDeps) {
 
   // ---- the owner's decision (src/features/pr-comment.ts's POST)
   /** Posts (attempts) server-wide in the last hour, and each PR's last (the preview of the write runner's budget). */
-  const posts: number[] = [];
+  const posts = new RollingWindow(GH_WRITES_PER_HOUR, 3_600_000);
   const lastPost = new Map<string, number>();
   /** The PRs a post is under way for (taken with the preview, in its tick: two posts at once on one PR are one, then 20 s). */
   const inflight = new Set<string>();
@@ -342,11 +343,11 @@ export function createPrComment(deps: PrCommentDeps) {
     let took = false;
     if (statusOf(p0!) === "pending") {
       const now = deps.now();
-      while (posts.length && now - posts[0]! >= 3_600_000) posts.shift();
+      const full = posts.full(now);
       if (inflight.has(prKey)) refuse("a comment is being posted to this PR: try again in a few seconds", "prc_gh_busy", 429, { retryAfter: Math.ceil(PRC_PR_GAP_MS / 1000) });
       const last = lastPost.get(prKey);
       if (last !== undefined && now >= last && now - last < PRC_PR_GAP_MS) refuse("this PR was commented on a moment ago: try again in a few seconds", "prc_gh_busy", 429, { retryAfter: Math.ceil((PRC_PR_GAP_MS - (now - last)) / 1000) });
-      if (posts.length >= GH_WRITES_PER_HOUR) refuse(`at most ${GH_WRITES_PER_HOUR} comments are posted an hour: try again later`, "prc_gh_busy", 429, { retryAfter: Math.max(1, Math.ceil((3_600_000 - (now - posts[0]!)) / 1000)) });
+      if (full) refuse(`at most ${GH_WRITES_PER_HOUR} comments are posted an hour: try again later`, "prc_gh_busy", 429, { retryAfter: posts.retryAfterSec(now) });
       // (in the preview's tick, before any await: a second post on this PR sees it)
       inflight.add(prKey);
       took = true;
@@ -454,7 +455,7 @@ export function createPrComment(deps: PrCommentDeps) {
       // 2. the write (one argv, the body on stdin as it was approved)
       // (the preview's count: every write tried; the PR's gap: only a write that may have reached GitHub)
       const t = deps.now();
-      posts.push(t);
+      posts.add(t);
       let out: string;
       try { out = await deps.ghWrite(ghWriteArgs.issueComment(p!.repo, p!.number), JSON.stringify({ body: p!.body })); }
       catch (e) {

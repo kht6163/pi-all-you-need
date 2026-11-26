@@ -24,6 +24,7 @@ import { chmodSync, lstatSync, mkdirSync } from "node:fs";
 import { drain, ghEnv, GhError, ghErrorKind, isPrNumber, isRepo, PIPE_GRACE_MS, refHost, said, STDERR_MAX, ghChecksFor, type GhErrorKind, type GhRunnerOptions, type RepoRef } from "./github.ts";
 import { checkSecrets, maskAll, registerSecret } from "./mask.ts";
 import { INVISIBLE_CHARS } from "./memory.ts";
+import { RollingWindow } from "./rate.ts";
 
 /** Comments posted an hour, server-wide (GitHub's own content limits are 80 a minute, 500 an hour). */
 export const GH_WRITES_PER_HOUR = 20;
@@ -93,7 +94,7 @@ export function createGhWriteRunner(o: GhRunnerOptions & { timeoutMs?: number })
   for (const k of ["GH_TOKEN", "GITHUB_TOKEN"]) if (env[k]) registerSecret(env[k], `${k} (gh)`);
   const { check } = ghChecksFor(o, env);
   const perHour = o.perHour ?? GH_WRITES_PER_HOUR, timeoutMs = o.timeoutMs ?? GH_WRITE_TIMEOUT_MS, now = o.now ?? Date.now;
-  const calls: number[] = [];
+  const calls = new RollingWindow(perHour, 3_600_000);
   let running = false;
   const waiting: (() => void)[] = [];
   /** A refusal before gh runs: surely no comment. */
@@ -107,11 +108,10 @@ export function createGhWriteRunner(o: GhRunnerOptions & { timeoutMs?: number })
     if (!o.path) throw new GhWriteError("missing", "gh is not installed for the server (or PIAYN_GH is not an executable file)", "no");
     if (!commentPayload(payload)) throw new GhWriteError("failed", `refused: the payload must be {"body": text}, at most ${GH_WRITE_IN_MAX} bytes, a body that passes the comment checks`, "no");
     const t = now();
-    while (calls.length && t - calls[0]! >= 3_600_000) calls.shift();
-    if (calls.length >= perHour) throw new GhWriteError("budget", `waiting: at most ${perHour} GitHub writes an hour`, "no");
-    calls.push(t);
+    if (calls.full(t)) throw new GhWriteError("budget", `waiting: at most ${perHour} GitHub writes an hour`, "no");
+    calls.add(t);
     /** This call's place in the budget given back (a refusal before gh ran). */
-    const giveBack = () => { const i = calls.indexOf(t); if (i >= 0) calls.splice(i, 1); };
+    const giveBack = () => calls.giveBack(t);
     while (running) await new Promise<void>((resolve) => waiting.push(resolve));
     running = true;
     try {

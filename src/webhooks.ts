@@ -34,6 +34,7 @@ import { unfence } from "./fence.ts";
 import { writeFileAtomic } from "./home.ts";
 import { maskAll, registerSecret } from "./mask.ts";
 import { isJsonObject, Refusal } from "./refusal.ts";
+import { readAllCapped } from "./stream-read.ts";
 
 /** The switch (Settings > Extensions; src/features/extensions.ts orders: webhooks 30). Off until the owner turns it on. */
 export const WEBHOOKS_EXTENSION = "webhooks";
@@ -323,22 +324,8 @@ export function verify(hook: Hook, urlSecret: string | undefined, body: Uint8Arr
  * within `timeoutMs`: "too_large" past the cap, "timeout" when it takes too long (the read is cancelled either way).
  */
 export async function readBytes(req: Request, max: number, timeoutMs = READ_TIMEOUT_MS): Promise<Buffer | "too_large" | "timeout"> {
-  if (!req.body) return Buffer.alloc(0);
-  const reader = req.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let n = 0, timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<"timeout">((resolve) => { timer = setTimeout(() => resolve("timeout"), timeoutMs); });
-  try {
-    for (;;) {
-      const got = await Promise.race([reader.read(), late]);
-      if (got === "timeout") { await reader.cancel().catch(() => {}); return "timeout"; }
-      if (got.done) break;
-      n += got.value.byteLength;
-      if (n > max) { await reader.cancel().catch(() => {}); return "too_large"; }
-      chunks.push(got.value);
-    }
-  } finally { clearTimeout(timer); }
-  return Buffer.concat(chunks, n);
+  const got = await readAllCapped(req.body, max, timeoutMs);
+  return got === "over" ? "too_large" : got;
 }
 
 /** Keys that make a service's payload long and say nothing the model needs: ids for machines, pictures. */

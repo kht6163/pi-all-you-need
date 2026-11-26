@@ -47,6 +47,7 @@ import { createSshTransport, type SshTransport } from "../ssh/transport.ts";
 import { SSH_ENV, SSH_HOST_ID, SSH_LIMITS, SSH_PATHS, type SshHost } from "../ssh/types.ts";
 import { registerExtension, type ExtensionSettings } from "./extensions.ts";
 import type { Json, Log, RouteFn } from "./route.ts";
+import { RollingWindow } from "../rate.ts";
 
 export const SSH_EXTENSION = "ssh";
 registerExtension(SSH_EXTENSION, { order: 49, default: false });
@@ -113,12 +114,11 @@ export function registerSshRoutes(d: SshRouteDeps): SshFeature {
   transport.onAuth((e) => d.notify?.(JSON.stringify(e), "ssh-auth"));
 
   // resolve, add, approve, scan: the owner's config runs (Match exec): SSH_LIMITS.resolvePerMin a minute
-  const calls: number[] = [];
+  const calls = new RollingWindow(SSH_LIMITS.resolvePerMin, 60_000);
   const rate = () => {
     const t = Date.now();
-    while (calls.length && calls[0]! <= t - 60_000) calls.shift();
-    if (calls.length >= SSH_LIMITS.resolvePerMin) throw new SshError("resolve_rate", "too many ssh config reads a minute", { retryInSec: Math.max(1, Math.ceil((calls[0]! + 60_000 - t) / 1000)) });
-    calls.push(t);
+    if (calls.full(t)) throw new SshError("resolve_rate", "too many ssh config reads a minute", { retryInSec: calls.retryAfterSec(t) });
+    calls.add(t);
   };
   const remoteCount = (id: string) => d.projects.listAll().filter((p) => p.host === id).length;
   /** A host as the tab shows it: its fields, its state, its reason's params, how its master logged in, its projects. */

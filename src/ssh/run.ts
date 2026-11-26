@@ -7,6 +7,7 @@
 import { allowedSshArgs, type ArgvKind } from "./argv.ts";
 import { madeEnv, stillPinned, type SshBin } from "./binary.ts";
 import { SSH_LIMITS } from "./types.ts";
+import { PIPE_GRACE_MS } from "../stream-read.ts";
 
 export type SshRunContext = {
   ssh: SshBin;
@@ -51,8 +52,8 @@ export async function readCapped(s: ReadableStream<Uint8Array> | null | undefine
   } catch {} finally { try { reader.releaseLock(); } catch {} }
   return { bytes: Buffer.concat(parts), more };
 }
-/** How long the pipes may stay open after ssh exited. */
-export const PIPE_GRACE_MS = 1000;
+/** How long the pipes may stay open after ssh exited: src/stream-read.ts's. */
+export { PIPE_GRACE_MS } from "../stream-read.ts";
 
 /** A short ssh call: checked, spawned with the made env in the run folder, stdin closed (or `stdin`), killed after `timeoutMs`. */
 export async function runShort(ctx: SshRunContext, kind: ArgvKind, argv: string[], o: { timeoutMs: number; outMax?: number; env?: Record<string, string> }): Promise<ShortResult> {

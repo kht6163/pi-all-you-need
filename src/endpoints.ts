@@ -44,6 +44,7 @@ import { maskAll, MIN_SECRET_LENGTH, registerSecret } from "./mask.ts";
 import { DNS_TIMEOUT_MS, type LookupFn, refreshOwnAddresses } from "./netproxy.ts";
 import { ENDPOINT_PREFIX, isEndpointId } from "./registry.ts";
 import { Refusal } from "./refusal.ts";
+import { readResponseCapped } from "./stream-read.ts";
 
 export { isEndpointId } from "./registry.ts";
 
@@ -296,22 +297,7 @@ export function endpointFetch(ep: { baseUrl: string; net: EndpointNet; noKey?: b
   };
 }
 
-async function readCapped(res: Response, cap: number): Promise<string> {
-  const declared = Number(res.headers.get("content-length") ?? NaN);
-  if (Number.isFinite(declared) && declared > cap) { await res.body?.cancel().catch(() => {}); throw fail("ep_too_large", 502, "the model list is too large"); }
-  if (!res.body) return "";
-  const reader = res.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let n = 0;
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    n += value.byteLength;
-    if (n > cap) { await reader.cancel().catch(() => {}); throw fail("ep_too_large", 502, "the model list is too large"); }
-    chunks.push(value);
-  }
-  return new TextDecoder().decode(Buffer.concat(chunks, n));
-}
+const readCapped = (res: Response, cap: number): Promise<string> => readResponseCapped(res, cap, () => fail("ep_too_large", 502, "the model list is too large"));
 
 // ---- the store
 

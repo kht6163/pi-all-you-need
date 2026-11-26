@@ -46,6 +46,7 @@ import { writeFileAtomic } from "./home.ts";
 import { checkSecrets, maskAll, maskExec, maskSecrets } from "./mask.ts";
 import { git as sandboxGit, type RunResult } from "./project-sandbox.ts";
 import { LEGACY_DEFAULT_ID, PROJECT_ID } from "./projects.ts";
+import { RollingWindow } from "./rate.ts";
 
 export { PushError } from "./git-host.ts";
 
@@ -315,16 +316,15 @@ export function createPush(d: PushDeps): Push {
   const locked = new Set<string>();
   /** Refs a cancel or an expiry could not drop while the project's lock was held: project -> mirror -> sessions. */
   const owed = new Map<string, Map<string, Set<string>>>();
-  const calls: number[] = [];
   const perHour = d.perHour ?? PUSH_PER_HOUR, previewMs = d.previewMs ?? PUSH_PREVIEW_MS;
+  const calls = new RollingWindow(perHour, 3_600_000);
 
   // ---- limits
   const peek = () => {
     const t = now();
-    while (calls.length && t - calls[0]! >= 3_600_000) calls.shift();
-    if (calls.length >= perHour) throw new PushError(429, "push_gh_busy", `at most ${perHour} pushes and previews an hour: try again later`, { retryAfter: Math.max(1, Math.ceil((calls[0]! + 3_600_000 - t) / 1000)) });
+    if (calls.full(t)) throw new PushError(429, "push_gh_busy", `at most ${perHour} pushes and previews an hour: try again later`, { retryAfter: calls.retryAfterSec(t) });
   };
-  const spend = () => { peek(); calls.push(now()); };
+  const spend = () => { peek(); calls.add(now()); };
   const lock = async <T>(pid: string, f: () => Promise<T>): Promise<T> => {
     // (a preview just replaced or cancelled lets go within moments: wait for that, not for a real one)
     for (let i = 0; locked.has(pid) && i < 40; i++) await Bun.sleep(50);

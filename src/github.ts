@@ -52,6 +52,8 @@ import { chmodSync, closeSync, constants as fsc, fstatSync, lstatSync, mkdirSync
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { maskAll, registerSecret } from "./mask.ts";
 import { Semaphore } from "./semaphore.ts";
+import { PIPE_GRACE_MS } from "./stream-read.ts";
+import { RollingWindow } from "./rate.ts";
 
 /** Calls to gh an hour, in all (about 12% of GitHub's 5000/h REST quota; a look that finds none left waits). */
 export const GH_CALLS_PER_HOUR = 600;
@@ -590,8 +592,8 @@ export async function drain(stream: ReadableStream<Uint8Array>, max: number, kee
   } finally { try { reader.releaseLock(); } catch {} }
   return { text: new TextDecoder().decode(Buffer.concat(chunks)), more };
 }
-/** How long the pipes may stay open after gh exited (or was killed). */
-export const PIPE_GRACE_MS = 1000;
+/** How long the pipes may stay open after gh exited (or was killed): src/stream-read.ts's. */
+export { PIPE_GRACE_MS } from "./stream-read.ts";
 
 export type GhRunnerOptions = {
   /** The gh to run (ghPath()); undefined: every call fails "missing". */
@@ -707,7 +709,7 @@ export function createGhRunner(o: GhRunnerOptions): Gh {
   // the guard, the pin, the config check (Stage 3.5a: the server's shared instance when given)
   const { check } = ghChecksFor(o, env);
   const perHour = o.perHour ?? GH_CALLS_PER_HOUR, now = o.now ?? Date.now;
-  const calls: number[] = [];
+  const calls = new RollingWindow(perHour, 3_600_000);
   const slots = new Semaphore(o.concurrency ?? GH_CONCURRENCY);
   /** gh's environment for an Enterprise host's call and for the gate's `config get` (Stage 3.4j): no github.com token. */
   const envHost = withoutTokens(env);
@@ -721,15 +723,14 @@ export function createGhRunner(o: GhRunnerOptions): Gh {
     let t: number | undefined;
     if (budget) {
       t = now();
-      while (calls.length && t - calls[0]! >= 3_600_000) calls.shift();
-      if (calls.length >= perHour) throw new GhError("budget", `waiting: at most ${perHour} gh calls an hour`);
-      calls.push(t);
+      if (calls.full(t)) throw new GhError("budget", `waiting: at most ${perHour} gh calls an hour`);
+      calls.add(t);
     }
     await take(signal);
     try {
       // again now that it has its slot: the project list (or gh's config) may have changed while it waited; a refusal
       // gives this call's budget back
-      try { check(); } catch (e) { const i = t === undefined ? -1 : calls.indexOf(t); if (i >= 0) calls.splice(i, 1); throw e; }
+      try { check(); } catch (e) { if (t !== undefined) calls.giveBack(t); throw e; }
       if (!told.has("")) { told.add(""); o.log?.(`gh: ${o.path}`); }
       try { mkdirSync(o.cwd, { recursive: true, mode: 0o700 }); } catch {}
       // never through a link (a chmod or a cwd that follows one into somebody's folder)
@@ -776,8 +777,8 @@ export function createGhRunner(o: GhRunnerOptions): Gh {
   /** First asks in flight, per host: simultaneous calls for a host share one `config get`. */
   const asking = new Map<string, Promise<boolean>>();
   /** When the gate asked gh (the last hour): at most hostAsks an hour. */
-  const asks: number[] = [];
   const hostAsks = o.hostAsksPerHour ?? GH_HOST_ASKS_PER_HOUR, hostsKept = o.hostsKept ?? HOSTS_KEPT;
+  const asks = new RollingWindow(hostAsks, 3_600_000);
   const signedIn = (h: string, signal?: AbortSignal): Promise<boolean> => {
     const t = now(), had = signed.get(h);
     if (had && t >= had.at && t - had.at < (had.ok ? HOST_OK_MS : HOST_NO_MS)) return Promise.resolve(had.ok);
@@ -785,9 +786,8 @@ export function createGhRunner(o: GhRunnerOptions): Gh {
     if (!p) {
       // (a host signed in when last asked is asked again outside the budget: see GH_HOST_ASKS_PER_HOUR)
       if (!had?.ok) {
-        while (asks.length && t - asks[0]! >= 3_600_000) asks.shift();
-        if (asks.length >= hostAsks) return Promise.reject(new GhError("budget", `waiting: at most ${hostAsks} gh sign-in checks an hour`));
-        asks.push(t);
+        if (asks.full(t)) return Promise.reject(new GhError("budget", `waiting: at most ${hostAsks} gh sign-in checks an hour`));
+        asks.add(t);
       }
       // its own process (a slot while it runs, no budget: a local read), with no github.com token, and BEFORE the call
       // takes a slot: a gate awaited while holding one could wait forever for the slot it needs. No caller's signal: it

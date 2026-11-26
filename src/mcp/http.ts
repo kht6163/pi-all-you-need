@@ -49,6 +49,7 @@ import { addressClass, DNS_TIMEOUT_MS, type LookupFn, refreshOwnAddresses } from
 import { checkUrl, McpRefused, refuse } from "./config.ts";
 import { registerTransport, type TransportContext } from "./manager.ts";
 import { MCP_LIMITS, type McpErrorCode, type McpNet } from "./types.ts";
+import { RollingWindow } from "../rate.ts";
 
 const KiB = 1024, MiB = 1024 * KiB;
 /** §1.4 / §4.3's caps (tests pass smaller ones). */
@@ -246,7 +247,7 @@ export function createMcpFetch(o: McpFetchOptions): McpFetch {
   const baseFetch = o.baseFetch ?? ((u: string, i: any) => fetch(u, i));
   const self = o.self ?? (o.home ? cachedSelfTargets(o.home) : () => ({ ports: new Set<number>(), hosts: new Set(SERVICE_HOSTS.map(normIp)) }));
   let active = 0;
-  const recent: number[] = [];
+  const recent = new RollingWindow(L.perMinute, 60_000);
   // (Stage 3.7m) resumption: the SDK continues a POST's stream that closed before its answer with a GET carrying the
   // last event id it saw (last-event-id), and the standalone stream the same way. The id tells them apart: a GET that
   // continues a POST's stream keeps that POST's caps, counts and request ids; an id never seen is a continuation too
@@ -301,8 +302,8 @@ export function createMcpFetch(o: McpFetchOptions): McpFetch {
     else if (resumeId !== null) chain = postChains.get(resumeId) ?? (standaloneIds.has(resumeId) ? undefined : { ids: [], events: 0, bytes: 0, keys: [] });
     const standalone = !chain;
     const now = Date.now();
-    while (recent.length && recent[0]! <= now - 60_000) recent.shift();
-    if ((!standalone && active >= L.concurrent) || recent.length >= L.perMinute) throw refuse("mcp_busy", "too many requests to this MCP server at once or this minute");
+    const full = recent.full(now);
+    if ((!standalone && active >= L.concurrent) || full) throw refuse("mcp_busy", "too many requests to this MCP server at once or this minute");
     // 4. the target: the test-only limit, the scheme, the address class of every resolved address, the refused targets
     //    (this box's own addresses, which are loopback, read again at most every 2 s: an interface that came up later)
     refreshOwn();
@@ -344,7 +345,7 @@ export function createMcpFetch(o: McpFetchOptions): McpFetch {
       for (const u of unsubs) u();
     };
     if (!standalone) active++;
-    recent.push(Date.now()); // counted once it is sent (a request refused above never reached the server)
+    recent.add(Date.now()); // counted once it is sent (a request refused above never reached the server)
     signal.addEventListener("abort", release, { once: true });
     // 6. deadlines: the response headers within 30 s; a tools/call only the backstop over the whole call (the protocol
     //    timeout, callSec with progress, ends it first)
