@@ -256,12 +256,14 @@ describe("the page", () => {
   });
 
   test("registrations: hooks, menu and launcher entries, the overlay, the stream handlers (orders ending in 4); the aux kind; /pip", () => {
-    const want: [string, string, number][] = [["sessionOpen", "pipNotAPage", 34], ["relocalize", "", 284], ["launcher", "", 46], ["sessionMenu", "", 56], ["userCard", "pipUserCard", 54], ["sessionForget", "", 54]];
+    const want: [string, string, number][] = [["sessionOpen", "pipNotAPage", 34], ["relocalize", "", 284], ["launcher", "", 46], ["sessionMenu", "", 56], ["userCard", "pipUserCard", 54]];
     for (const [hook, fn, order] of want) {
       const h = hooks(frag, hook);
       expect([hook, h.length, h[0]?.order]).toEqual([hook, 1, order]);
       if (fn) expect(h[0]!.fn).toBe(fn);
     }
+    // (PiP deleted here 54; Stage 5.6n: a deleted session's quotes leave PiP's list 83)
+    expect(hooks(frag, "sessionForget").map((h) => [h.order, h.fn.startsWith("(id) => { if (id === pipNow.id)") ? "pip" : h.fn])).toEqual([[54, "pip"], [83, "pipQuotesForget"]]);
     expect(menuEntry(app, "sessionMenu", "pip")).toContain('label: "pip.askAbout", hidden: !pipNow.enabled, run: (s) => pipAskAbout(s)');
     const ov = overlayRegs(app).find((o) => o.name === "pip");
     expect(ov).toMatchObject({ close: "() => closePip(false)", closeOn: { login: 64, settings: 34, "open:settings": 44 } });
@@ -375,24 +377,37 @@ describe("the page", () => {
     expect(pcss).not.toContain(".pip-atts + .pip-form");
   });
 
-  test("(5.0u) Ask PiP about a passage: the quoteOffer hook (emitted by quote-reply's qrLook, order 4 here), the stored quote read safely, the strip's x off while sending, the errors", () => {
+  test("(5.0u; 5.6n) Send to PiP: the quoteOffer hook (emitted by quote-reply's qrLook, order 4 here), PiP's quotes as the composer's (qrStrips, x off while sending), the errors", () => {
     expect(hooks(app, "quoteOffer").map((h) => [h.order, h.fn])).toEqual([[4, "pipQuoteOffer"]]);
     expect(fnBody(app, "qrLook")).toContain('App.emit("quoteOffer", qrUi.offers, qrSel);');
     expect(fnBody(app, "qrLetGo")).toContain('App.emit("quoteOffer", qrUi.offers, "");');
     // offered only while PiP is on and for a session that is not PiP; a phone's keyboard stays down
     expect(fnBody(frag, "pipQuoteOffer")).toContain("pipAsk.hidden = !pipAskText || !pipNow.enabled || !current || current === pipNow.id;");
     const ask = fnBody(frag, "pipAskQuote");
-    expect(ask).toContain('pipPut("session", PIP_QUOTE_KEY, JSON.stringify({ sid: String(current), title: $("title").textContent || "", text: pipAskText }));');
+    // (Stage 5.6n) one more after the others (was: a new one took the old one's place), the composer's rule
+    expect(ask).toContain('window.PiaynLib.addQuote(pipQuotes(), pipQuoteItem({ sid: String(current), title: $("title").textContent || "", text: pipAskText }), pipQuoteKey);');
     expect(ask).toContain("openPip({ focus: !coarse.matches });");
     const show = fnBody(frag, "pipQuoteShow");
-    expect(show).toContain("d.x.disabled = pipSending;");
-    expect(show).not.toMatch(/innerHTML|fillMarkdown/); // (the passage and the title: textContent)
+    expect(show).toContain("d.strips.replaceChildren(...qrStrips(list, { going: pipSending, ");
+    expect(show).toContain("d.clear.disabled = pipSending;");
+    expect(show).not.toMatch(/innerHTML|fillMarkdown/); // (the passages and the titles: textContent)
     expect(fnBody(frag, "pipSyncForm")).toContain("pipQuoteShow();");
+    // one strip builder for both places (app.d/quote-reply.js), its x off while going
+    expect(fnBody(app, "qrStrips")).toContain("x.disabled = !!o.going;");
+    expect(fnBody(app, "qrShow")).toContain("qrStrips(list, { going, ");
+    expect((app.match(/el\("div", "qr-strip"\)/g) ?? []).length).toBe(1);
+    // the stored one item read safely (the old one-quote store, and each of the list's)
     const R = UI.pipQuoteRead;
     expect(R(JSON.stringify({ sid: "12", title: " a\n b ", text: " x " }))).toEqual({ sid: "12", title: "a b", text: "x" });
     expect(R(JSON.stringify({ sid: "12", title: "t".repeat(300), text: "x" }))!.title.length).toBe(200);
+    expect(R(JSON.stringify({ sid: "12", text: "y".repeat(2000) }))!.text.length).toBe(UI.QUOTE_MAX + 1); // (cut as the composer's, with "…")
     for (const raw of [null, "", "{", "[]", JSON.stringify({ sid: 12, text: "x" }), JSON.stringify({ sid: "012", text: "x" }), JSON.stringify({ sid: "1".repeat(16), text: "x" }), JSON.stringify({ sid: "12", text: "  " }), JSON.stringify({ sid: "12x", text: "x" })]) expect([raw, R(raw)]).toEqual([raw, null]);
     for (const code of ["bad_about", "about_not_pip", "no_such_session"]) expect(UI.requestErrorText(code, "x")).not.toBe("x");
+    // the English name (was "Ask PiP", beside "Ask cards"); a gone session's quotes say which
+    const dicts: Record<string, Record<string, string>> = (globalThis as any).PiaynLocales;
+    expect([dicts.en!["pip.askQuote"], dicts.en!["quote.toPip"], dicts.en!["pip.askAbout"]]).toEqual(["Send to PiP", "Send to PiP", "Send to PiP"]);
+    expect(dicts.ko!["pip.askQuote"]).toBe("PiP에게 보내기");
+    expect(fnBody(frag, "pipSend")).toContain('t("pip.quoteGone", { session: gone })');
   });
 
   test("(5.0r) the chips going with a send: their ✕ does nothing and they dim until it ended (a retry carries the same files)", () => {
@@ -613,7 +628,7 @@ describe("rendered on a fake DOM", () => {
   });
 
   test("images for PiP (Stage 3.5f): chips through app.js's upload queue (4 at most, others a line), remove calls off, the send carries the uploaded ones", async () => {
-    const lines: string[] = [], queued: any[] = [], posts: any[] = [], quoteBox: { v: string | null } = { v: null };
+    const lines: string[] = [], queued: any[] = [], posts: any[] = [], quoteBox: { v: any[] } = { v: [] };
     let answer: any = { images: { sent: 1, skipped: 0 } };
     const focus = () => {};
     const pipDom = { atts: el("ul"), text: Object.assign(el("textarea"), { value: "", focus }) };
@@ -623,7 +638,7 @@ describe("rendered on a fake DOM", () => {
     const g = new Function("el", "icon", "t", "pipDom", "pipImageFiles", "PIP_MAX_IMAGES", "enqueueUpload", "uploadUrl", "requestErrorText", "attMeta", "RETRYABLE", "pasteName", "api", "lines", "setInterval", "clearInterval", "mobile", "modelInfo", "window", "quoteBox",
       `"use strict";
 let pipAtts = [], pipAttsTimer = 0, pipErr = null, pipSending = false, pipBoxGoing = false, pipGoing = new Set(), attKey = 0, busyMode = "steer";
-const uploadMax = 100, pipStore = () => null, pipNow = { id: "77" }, uuid = () => "u", pipBuild = () => pipDom, pipCompactCmd = () => null, pipCompact = async () => null, pipConnect = async () => {}, pipSyncForm = () => {}, pipPut = (_k, key, v) => { if (key === PIP_QUOTE_KEY) quoteBox.v = v; }, pipModelNow = () => modelInfo(), pipGet = (_k, key) => (key === PIP_QUOTE_KEY ? quoteBox.v : null), PIP_QUOTE_KEY = "piayn.pip.quote", pipQuoteRead = window.PiaynLib.pipQuoteRead;
+const uploadMax = 100, pipStore = () => null, pipNow = { id: "77" }, uuid = () => "u", pipBuild = () => pipDom, pipCompactCmd = () => null, pipCompact = async () => null, pipConnect = async () => {}, pipSyncForm = () => {}, pipPut = () => {}, pipModelNow = () => modelInfo(), pipGet = () => null, pipQuotes = () => quoteBox.v, pipQuotesSet = (list) => { quoteBox.v = list; }, pipQuoteKey = window.PiaynLib.pipQuoteKey, aboutSessions = window.PiaynLib.aboutSessions;
 function pipSetErr(fn, kind) { pipErr = fn; if (fn) lines.push((kind || "error") + ":" + fn()); }
 ${fnBody(app, "loggedOut")}
 }
@@ -717,31 +732,36 @@ ${names.map((n) => `${fnBody(frag, n)}\n}\n`).join("")}return { ${names.join(", 
     expect(await held).toBe(false);
     (y.li.children.at(-1) as El).onclick();
     expect([g.atts().includes(y), y.removed]).toEqual([false, true]);
-    // (Stage 5.0u) a quote waiting over the box: the box's message goes with it first and about its session; a quote
-    // alone sends nothing; "/pip <text>" leaves it; once taken that very one goes (one stored meanwhile stays)
+    // (Stage 5.0u; 5.6n, D296) quotes waiting over the box: the box's message goes with them first, in order, and about
+    // their sessions; quotes alone send nothing; "/pip <text>" leaves them; once taken the sent ones go while they are
+    // still the first (one added meanwhile stays)
     answer = { images: { sent: 1, skipped: 0 } };
-    const q = JSON.stringify({ sid: "12", title: "the build", text: "it failed" });
-    quoteBox.v = q;
+    const q1 = { sid: "12", title: "the build", text: "it failed" }, q2 = { sid: "13", title: "", text: "and this" };
+    quoteBox.v = [q1, q2];
     pipDom.text.value = "";
     const sentBefore = posts.length;
     expect([await g.pipSend(), posts.length]).toEqual([false, sentBefore]);
     expect(await g.pipSend("from the command")).toBe(true);
-    expect([posts.at(-1)[1].text, posts.at(-1)[1].about, quoteBox.v]).toEqual(["from the command", undefined, q]);
+    expect([posts.at(-1)[1].text, posts.at(-1)[1].about, quoteBox.v]).toEqual(["from the command", undefined, [q1, q2]]);
     pipDom.text.value = "why?";
     expect(await g.pipSend()).toBe(true);
-    expect([posts.at(-1)[1].text, posts.at(-1)[1].about, quoteBox.v]).toEqual(["> it failed\n\nwhy?", { session: "12" }, null]);
-    quoteBox.v = q;
+    expect([posts.at(-1)[1].text, posts.at(-1)[1].about, quoteBox.v]).toEqual(["> it failed\n\n> and this\n\nwhy?", { sessions: ["12", "13"] }, []]);
+    quoteBox.v = [q1];
     pipDom.text.value = "and now?";
     let later: (v: unknown) => void = () => {};
     answer = new Promise((ok) => { later = ok; });
     const going = g.pipSend();
     await Bun.sleep(0);
-    const newer = JSON.stringify({ sid: "13", title: "", text: "another" });
-    quoteBox.v = newer;
+    const newer = { sid: "13", title: "", text: "another" };
+    quoteBox.v = [q1, newer];
     later({ images: { sent: 0, skipped: 0 } });
-    expect([await going, posts.at(-1)[1].about, quoteBox.v]).toEqual([true, { session: "12" }, newer]);
-    quoteBox.v = null;
-    answer = { images: { sent: 1, skipped: 0 } };
+    expect([await going, posts.at(-1)[1].about, quoteBox.v]).toEqual([true, { sessions: ["12"] }, [newer]]);
+    // a quoted session deleted elsewhere meanwhile: the line names it, the quotes stay for the person to remove
+    quoteBox.v = [q1];
+    answer = { then: (_ok: unknown, fail: (e: Error) => void) => fail(Object.assign(new Error("no such session"), { code: "no_such_session", params: { session: "12" } })) };
+    pipDom.text.value = "still?";
+    expect([await g.pipSend(), lines.at(-1), quoteBox.v]).toEqual([false, "error:pip.quoteGone", [q1]]);
+    quoteBox.v = [];
     answer = { images: { sent: 1, skipped: 0 } };
     // PiP changed: every one called off and gone
     await g.pipAddFiles([file("z.png", "image/png")], false);

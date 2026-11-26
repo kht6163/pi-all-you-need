@@ -3,6 +3,9 @@
 // The transcript splits such a message again to show the passage as a quote block (app.d/quote-reply.js). Stage 5.0t
 // (#16, D270; after pi-pocket (MIT) ab058457 "Separate"): several passages, each its own quote block, a blank line
 // between, in order (withQuotes / splitQuotes); the waiting ones kept per session in localStorage piayn.quotes.<id>.
+// Stage 5.6n (D296): one model for both places a quote waits: the list helpers take `keyOf` for a list of other items
+// (PiP's quotes {sid, title, text}, lib.d/pip.js pipQuoteKey) under the same rules (QUOTES_MAX, once each, the sent
+// ones leave only while they are still the first).
 "use strict";
 (function (root) {
   const api = root.PiaynLib;
@@ -51,13 +54,16 @@
   const quoteBlocks = (text) => /^\s*(?:!|\/[A-Za-z0-9:._-]+(?:\s|$))/.test(String(text || ""));
   /** (Stage 5.0t) The localStorage key of a session's waiting passages. */
   const quotesKey = (sid) => `piayn.quotes.${sid}`;
-  /** A list as kept: strings only, each cut (quoteCut), blank and repeated ones left out, at most QUOTES_MAX. */
-  function cleanQuotes(list) {
-    const out = [];
+  /**
+   * A list as kept: strings only, each cut (quoteCut), blank and repeated ones left out, at most QUOTES_MAX. `keyOf`
+   * (Stage 5.6n): a list of items made by their caller, each kept as it is, its key what counts as the same ("": not one).
+   */
+  function cleanQuotes(list, keyOf) {
+    const out = [], seen = new Set();
     for (const p of Array.isArray(list) ? list : []) {
-      if (typeof p !== "string") continue;
-      const c = quoteCut(p);
-      if (c && !out.includes(c) && out.length < QUOTES_MAX) out.push(c);
+      const v = keyOf ? p : typeof p === "string" ? quoteCut(p) : "";
+      const k = keyOf ? (p ? keyOf(p) : "") : v;
+      if (k && !seen.has(k) && out.length < QUOTES_MAX) { seen.add(k); out.push(v); }
     }
     return out;
   }
@@ -75,19 +81,21 @@
     } catch { return false; }
   }
   /** One more passage at the end: { list, why } — why "same" (already there: the list as it was), "full" (QUOTES_MAX
-   * there already), "empty" (blank), or "" (added). */
-  function addQuote(list, passage) {
-    const now = cleanQuotes(list), c = quoteCut(passage);
-    if (!c) return { list: now, why: "empty" };
-    if (now.includes(c)) return { list: now, why: "same" };
+   * there already), "empty" (blank), or "" (added). `keyOf`: as cleanQuotes (the passage an item). */
+  function addQuote(list, passage, keyOf) {
+    const key = keyOf || ((p) => p);
+    const now = cleanQuotes(list, keyOf), c = keyOf ? passage : quoteCut(passage), k = c ? key(c) : "";
+    if (!k) return { list: now, why: "empty" };
+    if (now.some((p) => key(p) === k)) return { list: now, why: "same" };
     if (now.length >= QUOTES_MAX) return { list: now, why: "full" };
     return { list: [...now, c], why: "" };
   }
   /** After a send that carried `sent`: what stays of `now` — the sent ones go only when they are still its first ones
-   * (one added meanwhile stays; a list changed otherwise is left as it is). */
-  function quotesAfterSend(now, sent) {
-    const n = cleanQuotes(now), s = cleanQuotes(sent);
-    return s.length <= n.length && s.every((p, i) => n[i] === p) ? n.slice(s.length) : n;
+   * (one added meanwhile stays; a list changed otherwise is left as it is). `keyOf`: as cleanQuotes. */
+  function quotesAfterSend(now, sent, keyOf) {
+    const key = keyOf || ((p) => p);
+    const n = cleanQuotes(now, keyOf), s = cleanQuotes(sent, keyOf);
+    return s.length <= n.length && s.every((p, i) => key(n[i]) === key(p)) ? n.slice(s.length) : n;
   }
   Object.assign(api, { QUOTE_MAX, QUOTES_MAX, quoteCut, quoteLines, withQuote, withQuotes, splitQuotes, quoteBlocks, quotesKey, cleanQuotes, readQuotes, writeQuotes, addQuote, quotesAfterSend });
 })(typeof window !== "undefined" ? window : globalThis);

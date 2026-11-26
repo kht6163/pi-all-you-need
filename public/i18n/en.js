@@ -1939,9 +1939,9 @@
     "pip.working": "working",
     "pip.unread": "new answer",
     "pip.ask": "Ask PiP…",
-    "pip.askQuote": "Ask PiP", // SHORT
+    "pip.askQuote": "Send to PiP", // SHORT
     "pip.quoteFrom": "From #{id} “{title}”",
-    "pip.quoteRemove": "Remove the quote",
+    "pip.quoteGone": "Session #{session} is gone: remove its quotes, then send again.",
     "pip.send": "Send",
     "pip.stop": "Stop PiP",
     "pip.fresh": "Start fresh",
@@ -1971,7 +1971,7 @@
     "pip.status.gone": "deleted",
     "pip.attachments": "{count, plural, one {# attachment} other {# attachments}}",
     "pip.via": "via PiP",
-    "pip.askAbout": "Ask PiP about this",
+    "pip.askAbout": "Send to PiP",
     "pip.full": "Too many live panels in this tab; close one and try again",
     "pip.failed": "PiP: {error}",
     "pip.gone": "PiP was deleted; open it again to start a new one",
@@ -2571,6 +2571,8 @@
     "quote.removeN": "Remove quote {n}",
     "quote.clearAll": "Remove all quotes",
     "quote.full": "Up to {n} quotes can wait for one message.",
+    "quote.toPip": "Send to PiP", // SHORT
+    "quote.toPipTitle": "Move these quotes over PiP's box",
 
     // ---- render
     // math and diagrams in answers: a drawn ```mermaid / ```math block's head button, the diagram's alt text (Stage 4.7p)

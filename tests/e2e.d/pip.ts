@@ -29,7 +29,10 @@
 // composer and the docked window rises above it (1024 x 768, 920 x 600, 1600 x 900 with the Files tile), down again
 // once the draft is gone. Stage 5.0u (#17, D271): a passage of a session's answer asked about through Ask PiP beside
 // Reply: the strip over PiP's box names the session, the message goes with the quote first, PiP's model reads where it
-// comes from (a part the bubble does not show), the strip goes once sent. The module leaves the switch at its default (on), the panel closed, its sessionStorage key and its size gone, PiP
+// comes from (a part the bubble does not show), the strip goes once sent. Stage 5.6n (D296): the pill is Send to PiP and
+// passages stack (two strips, one "From #12" head; the part says "The quoted passages ..."), kept in localStorage
+// piayn.pip.quotes; a tab's old one-quote store (sessionStorage piayn.pip.quote) shows in the list after a reload and its
+// key goes; the composer's strips' Send to PiP moves them over PiP's box. The module leaves the switch at its default (on), the panel closed, its sessionStorage key and its size gone, PiP
 // following the default model. PiP itself (one
 // per server) stays on the fragment server with what these steps said to it.
 import { expect } from "bun:test";
@@ -970,7 +973,7 @@ export default [
     },
   },
   {
-    name: "pip (Stage 5.0u, #17): a passage of an answer asked about: Ask PiP beside Reply puts it over PiP's box with its session; sent with it first, PiP's model told where it comes from, the bubble without that",
+    name: "pip (Stage 5.0u, #17; 5.6n): passages sent to PiP: Send to PiP beside Reply stacks them over PiP's box with their session; sent first, PiP's model told where they come from, the bubble without that",
     timeout: 40000,
     async run(ctx) {
       const { page } = ctx;
@@ -979,28 +982,77 @@ export default [
       await submit(page, "ask about this 5.0u");
       await page.until(`!busy && !sending && [...document.querySelectorAll("#col .msg-assistant")].some((n) => n.textContent.includes("stub reply: ask about this 5.0u"))`, "answered");
       const title = await page.eval<string>(`document.getElementById("title").textContent`);
-      // select the answer's text: Reply and Ask PiP offered side by side
-      const passage = (await page.eval<string>(`(() => { const a = [...document.querySelectorAll("#col .msg-assistant")].at(-1), m = a.querySelector(".md") || a; const r = document.createRange(); r.setStart(m.firstChild || m, 0); r.setEnd(m, m.childNodes.length); const s = getSelection(); s.removeAllRanges(); s.addRange(r); return s.toString(); })()`)).trim();
+      // a part of the answer's text selected (`to`: its last character, or all): Reply and Send to PiP side by side
+      const select = (to: number | null) => page.eval<string>(`(() => { const a = [...document.querySelectorAll("#col .msg-assistant")].at(-1), m = a.querySelector(".md") || a; const r = document.createRange(); const w = document.createTreeWalker(m, NodeFilter.SHOW_TEXT); const first = w.nextNode(); r.setStart(first, 0); if (${to === null ? "true" : "false"}) r.setEnd(m, m.childNodes.length); else r.setEnd(first, ${to ?? 0}); const s = getSelection(); s.removeAllRanges(); s.addRange(r); return s.toString(); })()`);
       const ASK = `document.querySelector(".qr-offers .pip-ask")`;
-      await page.until(`!document.querySelector(".qr-offer").hidden && ${ASK} && !${ASK}.hidden`, "Ask PiP offered");
-      expect(await page.eval<string>(`${ASK}.textContent`)).toBe(await tr(page, "pip.askQuote"));
-      await page.eval(`${ASK}.click()`);
       const QUOTE = `document.querySelector("#pip .pip-quote")`;
-      await page.until(`${pipOpen} && ${QUOTE} && !${QUOTE}.hidden && ${ASK}.hidden && document.querySelector(".qr-offer").hidden && getSelection().isCollapsed`, "the strip over PiP's box");
-      expect(await page.eval<string[]>(`[${QUOTE}.querySelector(".pip-quote-from").textContent, ${QUOTE}.querySelector(".pip-quote-text").textContent]`)).toEqual([await tr(page, "pip.quoteFrom", { id: sid, title }), passage]);
-      // sent: the quote first, PiP's model got where it comes from (the stub echoes every part), the bubble shows the words
+      const STRIPS = `[...document.querySelectorAll("#pip .pip-quote .qr-strip")]`;
+      const one = (await select(11)).trim();
+      await page.until(`!document.querySelector(".qr-offer").hidden && ${ASK} && !${ASK}.hidden`, "Send to PiP offered");
+      expect(await page.eval<string>(`${ASK}.textContent`)).toBe(await tr(page, "pip.askQuote"));
+      expect(await tr(page, "pip.askQuote")).not.toBe(await tr(page, "ext.ask.title"));
+      await page.eval(`${ASK}.click()`);
+      await page.until(`${pipOpen} && ${QUOTE} && !${QUOTE}.hidden && ${STRIPS}.length === 1 && ${ASK}.hidden && getSelection().isCollapsed`, "the first strip over PiP's box");
+      // a second one: it stacks (was: it took the first one's place), under the one head of this session
+      const passage = (await select(null)).trim();
+      await page.until(`${ASK} && !${ASK}.hidden`, "offered again");
+      await page.eval(`${ASK}.click()`);
+      await page.until(`${STRIPS}.length === 2`, "two strips");
+      expect(await page.eval(`[[...document.querySelectorAll("#pip .pip-quote .qr-from")].map((n) => n.textContent), ${STRIPS}.map((n) => n.querySelector(".qr-text").textContent)]`))
+        .toEqual([[await tr(page, "pip.quoteFrom", { id: sid, title })], [one, passage]]);
+      expect(await page.eval(`JSON.parse(localStorage.getItem("piayn.pip.quotes")).map((q) => [q.sid, q.text])`)).toEqual([[sid, one], [sid, passage]]);
+      // sent: the quotes first in order, PiP's model got where they come from (the stub echoes every part), the bubble shows the words
       await page.eval(`(() => { const x = document.getElementById("pip-text"); x.value = "why 5.0u?"; x.dispatchEvent(new Event("input")); document.getElementById("pip-send").click(); })()`);
       const answer = `[...document.querySelectorAll("#pip-log .pip-answer")].find((n) => (n.__text || "").includes("why 5.0u?"))`;
-      await page.until(`(${answer}) && document.getElementById("pip-stop").hidden && ${QUOTE}.hidden`, "PiP's answer, the strip gone");
+      await page.until(`(${answer}) && document.getElementById("pip-stop").hidden && ${QUOTE}.hidden`, "PiP's answer, the strips gone");
       const said = await page.eval<string>(`(${answer}).__text`);
-      expect(said.startsWith(`stub reply: > ${passage.split("\n")[0]}`)).toBe(true);
-      expect(said).toContain(`<piayn-context session="${sid}">`);
+      expect(said.startsWith(`stub reply: > ${one}\n\n> ${passage.split("\n")[0]}`)).toBe(true);
+      expect(said).toContain(`<piayn-context session="${sid}">The quoted passages at the start of this message come`);
       const bubble = await page.eval<string>(`[...document.querySelectorAll("#pip-log .pip-user")].find((n) => n.textContent.includes("why 5.0u?")).textContent`);
       expect([bubble.includes("piayn-context"), bubble.includes(passage.split("\n")[0]!)]).toEqual([false, true]);
-      expect(await page.eval(`sessionStorage.getItem("piayn.pip.quote")`)).toBeNull();
+      expect(await page.eval(`[localStorage.getItem("piayn.pip.quotes"), sessionStorage.getItem("piayn.pip.quote")]`)).toEqual([null, null]);
       await page.eval(`document.getElementById("pip-close").click()`);
       await page.until(pipClosed, "closed");
       expect(page.errors).toEqual([]);
+    },
+  },
+  {
+    name: "pip (Stage 5.6n): a tab's old quote (sessionStorage piayn.pip.quote) moves into the list at the reload; the composer's strips' Send to PiP moves them over PiP's box",
+    timeout: 40000,
+    async run(ctx) {
+      const { page } = ctx;
+      const sid = await freshSession(ctx);
+      const QUOTE = `document.querySelector("#pip .pip-quote")`;
+      const STRIPS = `[...document.querySelectorAll("#pip .pip-quote .qr-strip")]`;
+      try {
+        // the 5.0u store, as a tab kept it: after the reload it is the list's (and the key is gone)
+        await page.eval(`sessionStorage.setItem("piayn.pip.quote", JSON.stringify({ sid: ${JSON.stringify(sid)}, title: "old title", text: "the old one" }))`);
+        await page.send("Page.reload", {});
+        await page.until(`document.readyState === "complete" && window.PiaynLib && document.getElementById("pip-btn") && !document.getElementById("pip-btn").hidden && location.hash === ${JSON.stringify(`#${sid}`)}`, "reloaded");
+        expect(await page.eval(`[sessionStorage.getItem("piayn.pip.quote"), JSON.parse(localStorage.getItem("piayn.pip.quotes"))]`)).toEqual([null, [{ sid, title: "old title", text: "the old one" }]]);
+        await page.eval(`openPip()`);
+        await page.until(`${pipOpen} && ${QUOTE} && !${QUOTE}.hidden && ${STRIPS}.length === 1 && ${STRIPS}[0].querySelector(".qr-text").textContent === "the old one"`, "the old quote over PiP's box");
+        await page.eval(`document.getElementById("pip-close").click()`);
+        await page.until(pipClosed, "closed");
+        // the composer's strips: Send to PiP moves them all after PiP's, the composer's strips empty
+        await submit(page, "move these 5.6n");
+        await page.until(`!busy && !sending && [...document.querySelectorAll("#col .msg-assistant")].some((n) => n.textContent.includes("stub reply: move these 5.6n"))`, "answered");
+        await page.eval(`(() => { const a = [...document.querySelectorAll("#col .msg-assistant")].at(-1), m = a.querySelector(".md") || a; const r = document.createRange(); r.setStart(m, 0); r.setEnd(m, m.childNodes.length); const s = getSelection(); s.removeAllRanges(); s.addRange(r); })()`);
+        await page.until(`!document.querySelector(".qr-offer").hidden`, "Reply offered");
+        await page.eval(`document.querySelector(".qr-offer").click()`);
+        const TO = `document.querySelector(".qr-acts .pip-to-pip")`;
+        await page.until(`document.querySelectorAll(".qr-strips .qr-strip").length === 1 && ${TO} && !${TO}.hidden`, "the composer's strip, Send to PiP beside it");
+        expect(await page.eval<string>(`${TO}.textContent`)).toBe(await tr(page, "quote.toPip"));
+        await page.eval(`${TO}.click()`);
+        await page.until(`${pipOpen} && ${STRIPS}.length === 2 && document.querySelector(".qr-strips").hidden && !localStorage.getItem(${JSON.stringify(`piayn.quotes.${sid}`)})`, "moved over PiP's box");
+        expect(await page.eval(`${STRIPS}.map((n) => n.querySelector(".qr-text").textContent)[0]`)).toBe("the old one");
+        // Remove all: none left
+        await page.eval(`document.querySelector("#pip .pip-quote .qr-clear").click()`);
+        await page.until(`${QUOTE}.hidden && !localStorage.getItem("piayn.pip.quotes")`, "removed");
+        expect(page.errors).toEqual([]);
+      } finally {
+        await page.eval(`(() => { localStorage.removeItem("piayn.pip.quotes"); sessionStorage.removeItem("piayn.pip.quote"); const p = document.getElementById("pip"); if (p && !p.hidden) document.getElementById("pip-close").click(); })()`).catch(() => {});
+      }
     },
   },
 ] satisfies E2EStep[];

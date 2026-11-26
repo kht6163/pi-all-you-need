@@ -1938,9 +1938,9 @@
     "pip.working": "作業中",
     "pip.unread": "新しい回答",
     "pip.ask": "PiP に聞く…",
-    "pip.askQuote": "PiP に聞く", // SHORT
+    "pip.askQuote": "PiP に送る", // SHORT
     "pip.quoteFrom": "#{id} “{title}” から",
-    "pip.quoteRemove": "引用を削除",
+    "pip.quoteGone": "セッション #{session} はもうありません: その引用を削除してから、もう一度送ってください。",
     "pip.send": "送信",
     "pip.stop": "PiP を止める",
     "pip.fresh": "新しく始める",
@@ -1970,7 +1970,7 @@
     "pip.status.gone": "削除済み",
     "pip.attachments": "添付 {count} 件",
     "pip.via": "PiP から",
-    "pip.askAbout": "このセッションを PiP に聞く",
+    "pip.askAbout": "このセッションを PiP に送る",
     "pip.full": "このタブで開いているパネルが多すぎます。どれかを閉じてからやり直してください",
     "pip.failed": "PiP: {error}",
     "pip.gone": "PiP は削除されました。もう一度開くと新しく作ります",
@@ -2569,6 +2569,8 @@
     "quote.removeN": "引用 {n} を削除",
     "quote.clearAll": "引用をすべて削除",
     "quote.full": "1 つのメッセージに付けられる引用は {n} 個までです。",
+    "quote.toPip": "PiP に送る", // SHORT
+    "quote.toPipTitle": "これらの引用を PiP の入力欄の上に移します",
 
     // ---- render
     // math and diagrams in answers: a drawn ```mermaid / ```math block's head button, the diagram's alt text (Stage 4.7p)

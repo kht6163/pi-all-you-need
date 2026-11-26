@@ -1228,7 +1228,8 @@ scroll position survive the full state the server sends on every change; auto-sc
 **Reply to a passage**: select text inside one answer and press **Reply** over the composer; the passage waits in a
 strip above the box and goes first in your next message as a `> ` quote. Reply again to stack more (up to 10, each
 with its own ×, "Remove all" from two on; they stay through a reload, in this browser per session); they go out in
-order, one quote block each. A quote cannot go with a `/command` or `!command`.
+order, one quote block each. A quote cannot go with a `/command` or `!command`. With PiP on, **Send to PiP** beside
+"Remove all" moves them all over PiP's box (none when PiP would then hold more than 10).
 
 **Answers** are rendered as a small markdown subset (headings, lists, quotes, bold/italic/strike, inline code, fenced
 code blocks, links, hr, GFM tables) built only with `createElement`/text nodes, never by parsing HTML; links are http(s) only and
@@ -1535,11 +1536,12 @@ once its run is over or paused (while it runs, the agent deals with it).
 
 PiP is one real session per server (stored in `data/pip.json`) with tools to look into and steer the other sessions.
 It opens as a floating window on wide screens and as a bottom sheet below 900px: the header button, **Alt+A**, the
-launcher, a session's ⋯ menu ("ask PiP about this session") or `/pip [text]`. The window moves by its head and can be
+launcher, a session's ⋯ menu ("Send to PiP": the session's number in PiP's box) or `/pip [text]`. The window moves by its head and can be
 resized. Where it is docked (bottom-right) it stays above the main composer, rising as a long draft makes the composer
-taller. Select text in one answer of a session and press **Ask PiP** beside **Reply**: the passage waits over PiP's box
-("From #12 “title”", one at a time, × to drop it) and goes first in your next message to PiP as a quote; PiP is told
-which session it comes from and can read it. You can attach, drop or paste images in the PiP panel (up to 4 per message, 10 MiB each; the 50 newest are
+taller. Select text in one answer of a session and press **Send to PiP** beside **Reply**: the passage waits over
+PiP's box ("From #12 “title”" over each session's run; up to 10, kept in this browser across reloads and tabs, each
+with its own ×, "Remove all" from two on) and they go first in your next message to PiP as quotes, in order; PiP is
+told which session each comes from and can read it. A deleted session's quotes leave the list. You can attach, drop or paste images in the PiP panel (up to 4 per message, 10 MiB each; the 50 newest are
 kept in `data/pip/uploads/<PiP id>/` through PiP's own bwrap file-helper pool and deleted when PiP is reset). A session
 that receives a `[via PiP]` message from PiP gets a system-prompt note (`pip_relay`) telling the model that `[via PiP]`
 messages were relayed by the owner's assistant at the owner's request (the unattended MCP gate below still applies).

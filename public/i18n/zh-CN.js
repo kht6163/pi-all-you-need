@@ -1939,9 +1939,9 @@
     "pip.working": "工作中",
     "pip.unread": "新回答",
     "pip.ask": "问问 PiP…",
-    "pip.askQuote": "问 PiP", // SHORT
+    "pip.askQuote": "发给 PiP", // SHORT
     "pip.quoteFrom": "来自 #{id} “{title}”",
-    "pip.quoteRemove": "移除引用",
+    "pip.quoteGone": "会话 #{session} 已不存在：请移除它的引用后再发送。",
     "pip.send": "发送",
     "pip.stop": "停止 PiP",
     "pip.fresh": "重新开始",
@@ -1971,7 +1971,7 @@
     "pip.status.gone": "已删除",
     "pip.attachments": "{count} 个附件",
     "pip.via": "来自 PiP",
-    "pip.askAbout": "向 PiP 询问此会话",
+    "pip.askAbout": "把此会话发给 PiP",
     "pip.full": "此标签页打开的面板太多；请关闭一个后重试",
     "pip.failed": "PiP：{error}",
     "pip.gone": "PiP 已被删除；再次打开会新建一个",
@@ -2570,6 +2570,8 @@
     "quote.removeN": "移除引用 {n}",
     "quote.clearAll": "移除全部引用",
     "quote.full": "一条消息最多可以带 {n} 段引用。",
+    "quote.toPip": "发给 PiP", // SHORT
+    "quote.toPipTitle": "把这些引用移到 PiP 输入框上方",
 
     // ---- render
     // math and diagrams in answers: a drawn ```mermaid / ```math block's head button, the diagram's alt text (Stage 4.7p)

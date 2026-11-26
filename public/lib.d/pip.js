@@ -370,19 +370,56 @@
     return Array.from(dt.types || []).includes("Files") ? "images" : null;
   }
   /**
-   * (Stage 5.0u, #17, D271) The passage waiting in PiP's quote strip (sessionStorage piayn.pip.quote, this tab), read
-   * safely: { sid (1-15 digits, no leading 0), title (one line, 200 at most), text (trimmed, not blank) }, else null.
+   * (Stage 5.0u, #17, D271) A stored quote (JSON) read safely: pipQuoteItem of it, else null. Since Stage 5.6n the old
+   * one-quote store (this tab's sessionStorage piayn.pip.quote) is read only to move it into the list.
    */
   function pipQuoteRead(raw) {
     let v = null;
     try { v = typeof raw === "string" ? JSON.parse(raw) : null; } catch { v = null; }
+    return pipQuoteItem(v);
+  }
+  /**
+   * (Stage 5.6n, D296) One quote of PiP's list read safely: { sid (1-15 digits, no leading 0), title (one line, 200 at
+   * most), text (lib.d/quote-reply.js quoteCut: trimmed, 1500 at most, not blank) }, else null.
+   */
+  function pipQuoteItem(v) {
     if (!v || typeof v !== "object" || Array.isArray(v)) return null;
-    const sid = v.sid, text = typeof v.text === "string" ? v.text.trim() : "";
+    const sid = v.sid, text = typeof v.text === "string" ? api.quoteCut(v.text) : "";
     if (typeof sid !== "string" || !/^[1-9]\d{0,14}$/.test(sid) || !text) return null;
     return { sid, title: typeof v.title === "string" ? v.title.replace(/\s+/g, " ").trim().slice(0, 200) : "", text };
   }
+  /**
+   * (Stage 5.6n, D296) PiP's quotes: one list in localStorage piayn.pip.quotes ([{sid, title, text}], QUOTES_MAX), kept
+   * across reloads and tabs as the composer's per session (piayn.quotes.<id>; not that prefix: pruneDrafts would drop
+   * it). The same passage of the same session once (pipQuoteKey); the list helpers are quote-reply's with that key.
+   */
+  const PIP_QUOTES_KEY = "piayn.pip.quotes";
+  /** (Stage 5.0u) The one quote a tab kept before (sessionStorage), moved into the list once (pipQuotesMigrate). */
+  const PIP_OLD_QUOTE_KEY = "piayn.pip.quote";
+  const pipQuoteKey = (q) => (q && typeof q.sid === "string" && typeof q.text === "string" && q.text ? `${q.sid}\n${q.text}` : "");
+  const pipQuotesClean = (list) => api.cleanQuotes((Array.isArray(list) ? list : []).map(pipQuoteItem).filter(Boolean), pipQuoteKey);
+  /** PiP's quotes from `storage` ([] when none, unreadable or broken; bad items left out). */
+  function readPipQuotes(storage) {
+    try { return pipQuotesClean(JSON.parse((storage && storage.getItem(PIP_QUOTES_KEY)) || "[]")); } catch { return []; }
+  }
+  /** Stores them (an empty list removes the key). false: storage refused it. */
+  function writePipQuotes(storage, list) {
+    try {
+      if (!storage) return false;
+      const c = pipQuotesClean(list);
+      if (c.length) storage.setItem(PIP_QUOTES_KEY, JSON.stringify(c)); else storage.removeItem(PIP_QUOTES_KEY);
+      return true;
+    } catch { return false; }
+  }
+  /** The old stored quote (its raw value) in front of `list`: { list, moved } (not a quote: the list as it is, moved false). */
+  function pipQuotesMigrate(raw, list) {
+    const q = pipQuoteRead(raw);
+    return q ? { list: pipQuotesClean([q, ...(Array.isArray(list) ? list : [])]), moved: true } : { list: pipQuotesClean(list), moved: false };
+  }
+  /** POST /messages' about.sessions for the quotes sent: each one's session, in order (src/features/pip.ts). */
+  const aboutSessions = (list) => (Array.isArray(list) ? list.map((q) => q.sid) : []);
   api.registerShortcut("keys.general", "Alt A", "keys.pip");
   api.registerErrors({ pip_off: "err.pip_off", pip_images_only: "err.pip_images_only", bad_about: "err.bad_about", about_not_pip: "err.about_not_pip", no_such_session: "err.no_such_session" });
   api.registerCommand({ name: "pip", args: true }); // its runner: App.command("pip", …) in app.d/pip.js (no session needed)
-  Object.assign(api, { PIP_ROWS, PIP_TOOLS, PIP_IMAGE_TYPES, PIP_MAX_IMAGES, pipImageFiles, pipDragKind, pipToolKey, pipRows, pipRefs, pipUnread, pipInfo, pipSwitch, pipShortcut, PIP_GEO, pipGeoRead, pipGeoText, pipGeoCss, pipRiseCss, pipGeoDrag, pipGeoPlace, pipGeoKey, pipModelLabel, pipModelOptions, pipCompactCmd, pipCompactFailure, pipCompactNews, pipQuoteRead });
+  Object.assign(api, { PIP_ROWS, PIP_TOOLS, PIP_IMAGE_TYPES, PIP_MAX_IMAGES, pipImageFiles, pipDragKind, pipToolKey, pipRows, pipRefs, pipUnread, pipInfo, pipSwitch, pipShortcut, PIP_GEO, pipGeoRead, pipGeoText, pipGeoCss, pipRiseCss, pipGeoDrag, pipGeoPlace, pipGeoKey, pipModelLabel, pipModelOptions, pipCompactCmd, pipCompactFailure, pipCompactNews, pipQuoteRead, pipQuoteItem, pipQuoteKey, PIP_QUOTES_KEY, PIP_OLD_QUOTE_KEY, readPipQuotes, writePipQuotes, pipQuotesMigrate, aboutSessions });
 })(typeof window !== "undefined" ? window : globalThis);

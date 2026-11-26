@@ -133,15 +133,11 @@ body.pip-dragging:is([data-pip-drag=ne], [data-pip-drag=sw]){ cursor:nesw-resize
 .pip-atts{ flex:none; margin:0; padding:var(--s-2) var(--s-2) 0; max-height:132px; overflow-y:auto; border-top:1px solid var(--border); }
 .pip-atts[hidden]{ display:none; }
 .pip-atts:not([hidden]) + .pip-form{ border-top:none; }
-/* (Stage 5.0u) the passage asked about, over the chips and the box: where it comes from, its x, two lines of it */
-.pip-quote{ flex:none; display:flex; flex-direction:column; gap:2px; margin:var(--s-2) var(--s-2) 0; padding:4px 4px 6px 10px; border-left:3px solid var(--border-strong); border-radius:var(--r-sm); background:var(--surface-2); color:var(--fg-muted); font-size:12.5px; min-width:0; }
+/* (Stage 5.0u; 5.6n, D296) PiP's quotes over the chips and the box: the composer's strips (css.d/quote-reply.css .qr-strip,
+   .qr-from "#12 “title”" over each session's run, .qr-clear), stacked, scrolling past a few */
+.pip-quote{ flex:none; display:flex; flex-direction:column; gap:4px; margin:var(--s-2) var(--s-2) 0; min-width:0; }
 .pip-quote[hidden]{ display:none; }
-.pip-quote-head{ display:flex; align-items:center; gap:6px; min-width:0; }
-.pip-quote-from{ flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--fg); }
-.pip-quote-x{ flex:none; width:24px; height:24px; }
-.pip-quote-x:disabled{ opacity:.5; }
-.pip-quote-text{ white-space:pre-wrap; overflow-wrap:anywhere; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; line-clamp:2; overflow:hidden; }
-@media (hover: none), (pointer: coarse){ .pip-quote-x{ width:44px; height:44px; } }
+.pip-quotes{ display:flex; flex-direction:column; gap:4px; min-width:0; max-height:min(176px, 30vh); overflow-y:auto; }
 .pip .att-chip{ max-width:100%; min-width:0; }
 .pip-thumbs{ display:flex; flex-wrap:wrap; justify-content:flex-end; gap:var(--s-1); max-width:88%; }
 .pip-thumb{ width:48px; height:48px; flex:none; border-radius:var(--r-sm); object-fit:cover; background:var(--surface-3); display:grid; place-items:center; color:var(--fg-muted); }

@@ -15,6 +15,10 @@
 // out in order as quote blocks (lib.d withQuotes); while the message is on its way (the form's data-sending) the x and
 // "Remove all" are disabled, and once the server took it the sent ones leave only when they are still the first (one
 // added meanwhile stays). A queued message taken back gives its passages back in front of those waiting.
+// Stage 5.6n (D296; D271 in part reversed): PiP's quotes follow the same rules and are drawn by the same qrStrips (in
+// app.d/pip.js: a list in localStorage, "#12 “title”" over each run of one session's); the strips' row has "Remove all"
+// and what other features add there (hook quoteStrips (row, sid, count): PiP's "Send to PiP", which moves them all over
+// PiP's box). Another tab's change to a session's quotes (the storage event) is taken here at once.
 const { withQuotes, splitQuotes, quoteBlocks, quoteCut, readQuotes, writeQuotes, addQuote, quotesAfterSend, cleanQuotes, QUOTES_MAX } = window.PiaynLib;
 const qrQuotes = new Map(); // session id -> its waiting passages (read from localStorage on first use)
 let qrSel = "", qrLookTimer = 0;
@@ -41,9 +45,12 @@ function qrMake() {
   clear.type = "button";
   clear.hidden = true;
   clear.onclick = () => { if (current && !qrGoing()) qrSet(current, []); text.focus(); };
-  box.append(offers, strips, clear);
+  // (Stage 5.6n) the strips' row: Remove all and other features' buttons (hook quoteStrips: PiP's Send to PiP)
+  const acts = el("div", "qr-acts");
+  acts.append(clear);
+  box.append(offers, strips, acts);
   $("form").insertBefore(box, $("attachments"));
-  return { box, offers, offer, strips, clear };
+  return { box, offers, offer, strips, acts, clear };
 }
 const qrUi = qrMake();
 /** Texts that follow the language. */
@@ -62,25 +69,40 @@ function qrGet(sid) {
   if (!qrQuotes.has(sid)) qrQuotes.set(sid, readQuotes(store(), sid));
   return qrQuotes.get(sid);
 }
+/**
+ * (Stage 5.6n) Waiting quotes as strips, the composer's and PiP's: one .qr-strip per quote in order (its text, its x:
+ * o.remove(q); off while o.going), and o.from(q) (PiP's "#12 “title”") as a .qr-from line over each run of quotes
+ * with the same one. Returns the nodes to put in the strips' box (textContent only).
+ */
+function qrStrips(list, o) {
+  const out = [];
+  let last = null;
+  list.forEach((q, i) => {
+    const words = o.text ? o.text(q) : q, from = o.from ? o.from(q) : null;
+    if (from && from !== last) out.push(el("div", "qr-from", from));
+    last = from;
+    const strip = el("div", "qr-strip");
+    strip.title = words;
+    const x = el("button", "icon-btn qr-remove");
+    x.type = "button";
+    x.disabled = !!o.going;
+    x.title = t("quote.remove");
+    x.setAttribute("aria-label", t("quote.removeN", { n: i + 1 }));
+    x.append(icon("x"));
+    x.onclick = () => o.remove(q);
+    strip.append(icon("message", "qr-icon"), el("span", "qr-text", words), x);
+    out.push(strip);
+  });
+  return out;
+}
 /** The open session's strips as they are now (one per passage, in order; their x and "Remove all" off while sending). */
 function qrShow() {
   const list = current ? qrGet(current) : [], going = qrGoing();
   qrUi.strips.hidden = !list.length;
-  qrUi.strips.replaceChildren(...list.map((q, i) => {
-    const strip = el("div", "qr-strip");
-    strip.title = q;
-    const x = el("button", "icon-btn qr-remove");
-    x.type = "button";
-    x.disabled = going;
-    x.title = t("quote.remove");
-    x.setAttribute("aria-label", t("quote.removeN", { n: i + 1 }));
-    x.append(icon("x"));
-    x.onclick = () => { if (!current || qrGoing()) return; qrSet(current, qrGet(current).filter((p) => p !== q)); text.focus(); };
-    strip.append(icon("message", "qr-icon"), el("span", "qr-text", q), x);
-    return strip;
-  }));
+  qrUi.strips.replaceChildren(...qrStrips(list, { going, remove: (q) => { if (!current || qrGoing()) return; qrSet(current, qrGet(current).filter((p) => p !== q)); text.focus(); } }));
   qrUi.clear.hidden = list.length < 2;
   qrUi.clear.disabled = going;
+  App.emit("quoteStrips", qrUi.acts, current, list.length); // (Stage 5.6n: PiP's Send to PiP)
 }
 qrTexts();
 App.on("sessionOpen", qrShow, 179);
@@ -88,6 +110,15 @@ App.on("sessionClose", qrShow, 179);
 App.on("sessionForget", (id) => { qrQuotes.delete(id); writeQuotes(store(), id, []); }, 69);
 // the form's data-sending comes and goes with a send (app.js syncComposer): the x follow it
 new MutationObserver(qrShow).observe($("form"), { attributes: true, attributeFilter: ["data-sending"] });
+/** (Stage 5.6n) Another tab changed a session's quotes (or cleared the storage): read again; the open one's drawn. */
+function qrStorage(e) {
+  if (e.storageArea && e.storageArea !== store()) return;
+  if (e.key === null) qrQuotes.clear();
+  else if (e.key.startsWith("piayn.quotes.")) qrQuotes.delete(e.key.slice("piayn.quotes.".length));
+  else return;
+  qrShow();
+}
+addEventListener("storage", qrStorage);
 /** Session `sid`'s waiting passages are now `list` (kept in this tab and in localStorage). */
 function qrSet(sid, list) {
   const c = cleanQuotes(list);

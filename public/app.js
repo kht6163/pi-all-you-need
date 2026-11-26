@@ -107,6 +107,10 @@ addEventListener("popstate", () => backStack.onPop());
 // - "quoteOffer" (row, passage): app.d/quote-reply.js qrLook, each time the Reply pill follows the selection: row the
 //   pills' row over the composer, passage the selected passage of one answer ("": none, the pills hidden); a feature
 //   puts its own pill in the row once and shows it for a passage (app.d/pip.js: Ask PiP)
+// Stage 5.6n (D296): the composer's quote strips:
+// - "quoteStrips" (row, sid, count): app.d/quote-reply.js qrShow, each time the strips are drawn: row the strips' row
+//   (Remove all's), sid the open session (null: none), count its waiting quotes; a feature puts its own button in the
+//   row once and shows it for them (app.d/pip.js: Send to PiP)
 // The list: one name per line (a new hook takes its own line; JSON: no trailing comma, no comment inside).
 const App = window.PiaynLib.hookRegistry([
   "state",
@@ -138,7 +142,8 @@ const App = window.PiaynLib.hookRegistry([
   "projectChip",
   "pickerFoot",
   "notAPage",
-  "quoteOffer"
+  "quoteOffer",
+  "quoteStrips"
 ]);
 // Log item types (Stage 3.0n; lib.js itemTypeRegistry): makeItem / fillItem build and fill a row through its type's
 // spec, registered next to the feature's code with App.itemType("<type>", { make, fill }) at the top level, on one line.

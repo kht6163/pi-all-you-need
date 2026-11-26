@@ -1961,9 +1961,9 @@
     "pip.working": "일하는 중",
     "pip.unread": "새 답",
     "pip.ask": "PiP에게 물어보세요…",
-    "pip.askQuote": "PiP에게 묻기", // SHORT
+    "pip.askQuote": "PiP에게 보내기", // SHORT
     "pip.quoteFrom": "#{id} “{title}”에서",
-    "pip.quoteRemove": "인용 지우기",
+    "pip.quoteGone": "#{session} 세션이 없어졌어요: 그 인용을 지우고 다시 보내세요.",
     "pip.send": "보내기",
     "pip.stop": "PiP 멈추기",
     "pip.fresh": "새로 시작",
@@ -1993,7 +1993,7 @@
     "pip.status.gone": "삭제됨",
     "pip.attachments": "첨부 {count}개",
     "pip.via": "PiP가 보냄",
-    "pip.askAbout": "이 세션을 PiP에게 묻기",
+    "pip.askAbout": "이 세션을 PiP에게 보내기",
     "pip.full": "이 탭에 열린 패널이 너무 많아요. 하나를 닫고 다시 해 주세요",
     "pip.failed": "PiP: {error}",
     "pip.gone": "PiP가 삭제됐어요. 다시 열면 새로 만들어요",
@@ -2593,6 +2593,8 @@
     "quote.removeN": "인용 {n} 지우기",
     "quote.clearAll": "인용 모두 지우기",
     "quote.full": "메시지 하나에 인용은 {n}개까지 붙일 수 있어요.",
+    "quote.toPip": "PiP로 보내기", // SHORT
+    "quote.toPipTitle": "이 인용들을 PiP 입력창 위로 옮겨요",
 
     // ---- render
     // math and diagrams in answers: a drawn ```mermaid / ```math block's head button, the diagram's alt text (Stage 4.7p)
