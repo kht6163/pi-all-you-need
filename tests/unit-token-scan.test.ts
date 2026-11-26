@@ -167,7 +167,7 @@ describe("Stage 1.6 (token scan fails closed)", () => {
   test("R4: the read tool's 50KB cut: a trailing base64url run that may be a token prefix is masked", async () => {
     const { M, fresh } = await setup("t16-read");
     const { createReadTool } = await import("@earendil-works/pi-durable/tools");
-    const { cutTail } = await import("../src/agent.ts");
+    const { readCutTail } = await import("../src/agent.ts");
     const env: any = createConfinedEnv(ws, sh, { fs: sfs });
     const tool: any = createReadTool();
     const LIMIT = 50 * 1024;
@@ -183,7 +183,7 @@ describe("Stage 1.6 (token scan fails closed)", () => {
           const raw: any = await tool.execute({ path: f }, { env }, ctx);
           expect(raw.details.truncation.firstLineExceedsLimit).toBe(true);
           expect(raw.output[0].text.endsWith(t.slice(0, inToken))).toBe(true); // control: the cut splits the token
-          const seen: any = cutTail(call, maskExecDeep(raw)); // what afterTool stores and the model sees
+          const seen: any = readCutTail(call, maskExecDeep(raw)); // what afterTool stores and the model sees
           const text = seen.output[0].text as string;
           expect(text.endsWith("[CUT-REDACTED]")).toBe(true);
           const shown = text.slice(0, -"[CUT-REDACTED]".length);
@@ -200,9 +200,9 @@ describe("Stage 1.6 (token scan fails closed)", () => {
       const raw: any = await tool.execute({ path: f }, { env }, ctx);
       expect(raw.details.truncation.truncated).toBe(true);
       expect(raw.details.truncation.firstLineExceedsLimit).toBe(false);
-      expect(cutTail({ name: "read" }, raw)).toEqual(raw);
+      expect(readCutTail({ name: "read" }, raw)).toEqual(raw);
       // other tools are never touched
-      expect(cutTail({ name: "bash" }, { output: [{ type: "text", text: "abcQQQQ" }], details: { truncation: { firstLineExceedsLimit: true } } }).output[0].text).toBe("abcQQQQ");
+      expect(readCutTail({ name: "bash" }, { output: [{ type: "text", text: "abcQQQQ" }], details: { truncation: { firstLineExceedsLimit: true } } }).output[0].text).toBe("abcQQQQ");
       expect(M.maskCutTail("x abc")).toBe("x [CUT-REDACTED]");
       expect(M.maskCutTail(`x ${"Q".repeat(50)}`)).toBe(`x ${"Q".repeat(8)}[CUT-REDACTED]`);
       expect(M.maskCutTail("ends with space ")).toBe("ends with space ");

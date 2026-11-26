@@ -18,7 +18,7 @@ import { DESIGN_EXTENSION } from "./design/limits.ts"; // design mode's switch (
 import { createDesignTool, designCall, DESIGN_TOOL, type DesignToolDeps } from "./design/tool.ts"; // the design tool (Stage 4.0e, D189)
 import { callPath, CODEMODE_TOOL_NAME, codemodeCalls, countNested, createCodemodeRuntime, fixCodemodeResult, forgetNested, lockedTool, MAX_NESTED_CALLS, onlyOffered, resolveCodeMode, SCRIPT_ONLY_TOOLS, type CodeMode, type CodemodeRuntime, type EffectiveCodeMode } from "./codemode.ts";
 import { transcriptMarkdown } from "./export.ts";
-import { containsKnownSecret, containsKnownSecretDeep, cutTail as cutTailOf, DISPLAY_MAX_CHARS, type MaskMemo, maskAll, maskAllClipped, maskDeep, maskExec, maskExecDeep, scanExhausted } from "./mask.ts";
+import { containsKnownSecret, containsKnownSecretDeep, cutTail, DISPLAY_MAX_CHARS, type MaskMemo, maskAll, maskAllClipped, maskDeep, maskExec, maskExecDeep, scanExhausted } from "./mask.ts";
 import { createStubModels, DEFAULT_MODEL_ID, maskingModels, type ModelResult, observingModels, PROVIDER_ID, responseSpeed, SECRET_REFUSED, STUB_PROVIDER, stubThinkingOn, timingModels } from "./models.ts";
 import { pricingModels, type PriceSource } from "./models.ts"; // estimated prices at request time (Stage 3.4f, src/prices.ts)
 import { CACHE_KEEPER_EXTENSION, createAgentCacheKeeper } from "./cache-keeper.ts"; // prompt cache warming (Stage 3.9w, D181)
@@ -1263,10 +1263,10 @@ export async function openAgent(opts: AgentOptions) {
       // Execution-level masking of every tool result before it is stored or sent to the model: exact known secret values
       // only, so a read result equals the file on disk unless it holds one of the server's own secrets. A nested call's
       // value for the script is built from this masked result, so a script never sees a known secret either.
-      // exact values first (a whole known secret at the cut becomes [REDACTED]), then the cut tail (see cutTail)
+      // exact values first (a whole known secret at the cut becomes [REDACTED]), then the cut tail (see readCutTail)
       afterTool: (call: any, result: any) => {
         if (call?.name === CODEMODE_TOOL_NAME && !call?.parent) { forgetNested(String(call.id)); result = fixCodemodeResult(result); }
-        return cutTail(call, maskExecDeep(result)) as any; // output, details and diagnostics
+        return readCutTail(call, maskExecDeep(result)) as any; // output, details and diagnostics
       },
     }), hook(GenerationTask, { onYield: (async (answer: any, api: any, hookCtx: any) => { titleYield(answer, api); progressSeen(api?.conversationId, answer); return goalYield(answer, api, hookCtx); }) as any, afterTools: (async (assistant: any, _results: any, api: any) => progressAfterTools(assistant, api)) as any }),
     cacheKeeper.hook], // (Stage 3.9w) which conversation a provider session id belongs to
@@ -1973,18 +1973,18 @@ export class InterruptNotSent extends Error {
 // masked (also a tail that is the start of a known secret). Other truncation (by lines, or bytes at a line boundary)
 // only outputs whole lines, which never split a token. The tool's hint `… | tail -c +N` (continue after the shown part)
 // is moved back by the masked bytes, so continuing from it shows them (the rest of the line is read whole).
-export function cutTail(call: any, result: any) {
+export function readCutTail(call: any, result: any) {
   const t = result?.details?.truncation;
   if (call?.name !== "read" || !t?.firstLineExceedsLimit || !Array.isArray(result.output)) return result;
   const out = [...result.output];
   let removed = "";
   let cutText: { from: string; to: string } | undefined;
-  for (let i = out.length - 1; i >= 0; i--) if (out[i]?.type === "text") { const c = cutTailOf(out[i].text); removed = c.removed; if (removed) cutText = { from: out[i].text, to: c.text }; out[i] = { ...out[i], text: c.text }; break; }
+  for (let i = out.length - 1; i >= 0; i--) if (out[i]?.type === "text") { const c = cutTail(out[i].text); removed = c.removed; if (removed) cutText = { from: out[i].text, to: c.text }; out[i] = { ...out[i], text: c.text }; break; }
   if (!removed) return result;
   // (pi-durable 1.5, Stage 4.7j) read's structuredOutput is its text again (what a script's tools.read returns): the
   // same cut; any other string there is cut on its own
   const so = result.structuredOutput;
-  const structured = typeof so !== "string" ? {} : { structuredOutput: so === cutText?.from ? cutText.to : cutTailOf(so).text };
+  const structured = typeof so !== "string" ? {} : { structuredOutput: so === cutText?.from ? cutText.to : cutTail(so).text };
   const bytes = Buffer.byteLength(removed, "utf8");
   const diagnostics = Array.isArray(result.diagnostics)
     ? result.diagnostics.map((d: any) => typeof d?.message === "string" && /tail -c \+\d+/.test(d.message)

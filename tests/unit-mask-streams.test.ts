@@ -111,7 +111,7 @@ describe("Stage 1.6 finish (linear display regexes, cut points, hints, auth warn
     const M = await import("../src/mask.ts");
     const { createToken, Auth } = await import("../src/auth.ts");
     const { createReadTool } = await import("@earendil-works/pi-durable/tools");
-    const { cutTail } = await import("../src/agent.ts");
+    const { readCutTail } = await import("../src/agent.ts");
     const dir = join(tmp, "t16f-hint");
     mkdirSync(dir, { recursive: true });
     const auth = new Auth(dir, 0);
@@ -135,7 +135,7 @@ describe("Stage 1.6 finish (linear display regexes, cut points, hints, auth warn
         const f = join(ws, "cut", `hint-${inToken}-${filler.length}.txt`);
         writeFileSync(f, `${line}\nnext\n`);
         const raw: any = await tool.execute({ path: f }, { env }, ctx);
-        const seen: any = cutTail({ name: "read" }, raw);
+        const seen: any = readCutTail({ name: "read" }, raw);
         const shown: string = seen.output[0].text.slice(0, -"[CUT-REDACTED]".length);
         const msg = seen.diagnostics.find((d: any) => /tail -c \+\d+/.test(d.message)).message as string;
         const n = Number(/tail -c \+(\d+)/.exec(msg)![1]);

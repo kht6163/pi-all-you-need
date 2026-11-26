@@ -525,3 +525,163 @@ describe("Stage 5.3b: a text's head masked before its cut (maskHead), a held lin
     expect(forcedCut("short")).toBe(0);
   });
 });
+
+// Stage 5.6p (review G6): one function for masked text cut to a length. maskAll(x).slice(0, N) cut after masking (no
+// secret shown) but could leave "[REDAC" or half a surrogate pair; maskAll(x.slice(-N)) cut the raw text first and
+// showed the end of a secret the cut split. maskClip masks first and cuts where no marker or pair is split, at either
+// end; a long text is cut first only where that gives the same characters (the property below).
+describe("Stage 5.6p: maskClip (masked first, cut at a marker-safe place, either end), cutHead", () => {
+  const M = require("../src/mask.ts");
+  const S = "p6.clip.secret.0a1b.zz9.qq"; // (dots: no base64url run, no pattern: only the exact value masks it)
+  const SP = "pass phrase 5.6p two-words"; // a known secret with spaces
+  registerSecret(S);
+  registerSecret(SP);
+  const MARKS = ["[REDACTED]", "[CUT-REDACTED]", "[UNSCANNED]"];
+  const high = (c: number) => c >= 0xd800 && c <= 0xdbff;
+  const low = (c: number) => c >= 0xdc00 && c <= 0xdfff;
+
+  test("the start: a marker or a surrogate pair at the cut is left out whole; else the same as maskAll(x).slice(0, N)", () => {
+    const x = `${"a".repeat(195)} ${S} tail`;
+    expect(maskAll(x).slice(0, 200)).toBe(`${"a".repeat(195)} [RED`); // what the old chain showed
+    expect(M.maskClip(x, 200)).toBe(`${"a".repeat(195)} `);
+    expect(M.maskClip(x, 206)).toBe(`${"a".repeat(195)} [REDACTED]`);
+    const e = `${"b".repeat(199)}😀c`;
+    expect(high(e.slice(0, 200).charCodeAt(199))).toBe(true); // half a pair
+    expect(M.maskClip(e, 200)).toBe("b".repeat(199));
+    expect(M.maskClip(e, 201)).toBe(`${"b".repeat(199)}😀`);
+    expect(M.maskClip("short", 200)).toBe("short");
+    expect(M.maskClip(`k ${S}`, 200)).toBe("k [REDACTED]");
+    expect(M.maskClip("abc", 0)).toBe("");
+  });
+
+  test("the end: a known secret across the cut is not shown in part (the old cut-then-mask showed its end); nor a login token's end", () => {
+    const x = `start ${S}${" end".repeat(70)}`;
+    const n = 288; // the cut falls inside S
+    expect(maskAll(x.slice(-n))).toContain(S.slice(-8)); // what cutting first showed
+    const r = M.maskClip(x, n, { end: true });
+    expect([r.length <= n, r.includes(S.slice(-6)), maskAll(x).endsWith(r), r.startsWith(" end")]).toEqual([true, false, true, true]);
+    expect(M.maskClip(x, 290, { end: true })).toBe(`[REDACTED]${" end".repeat(70)}`);
+    // the login token: 43 base64url characters found by their hash; its end alone is not recognized
+    const { randomBytes, createHash } = require("node:crypto");
+    let tok = "";
+    while (!/[AEIMQUYcgkosw048]$/.test(tok)) tok = randomBytes(32).toString("base64url");
+    M.setTokenHashSource(() => new Uint8Array(createHash("sha256").update(tok).digest()));
+    try {
+      const y = `run: ${tok}${" ok".repeat(40)}`;
+      expect(maskAll(y.slice(-140))).toContain(tok.slice(-20)); // its last 20 characters, shown
+      const t = M.maskClip(y, 140, { end: true });
+      expect([t.includes(tok.slice(-8)), t]).toEqual([false, `run: [REDACTED]${" ok".repeat(40)}`]);
+      expect(M.maskClip(y, 125, { end: true })).toBe(" ok".repeat(40)); // (the marker at the cut left out whole)
+    } finally { M.setTokenHashSource(undefined); }
+  });
+
+  test("exec level (exact values only), tidy before the cut, more within the length", () => {
+    const key = "sk-proj-testfixture0000000000000000";
+    expect(M.maskClip(`a ${key} ${S}`, 200, { exec: true })).toBe(`a ${key} [REDACTED]`);
+    expect(M.maskClip(`a ${key} ${S}`, 200)).toBe("a [REDACTED] [REDACTED]");
+    const fold = (s: string) => s.replace(/\s+/g, " ").trim();
+    const x = `  one\n\n two   ${S}\tthree `;
+    expect(M.maskClip(x, 300, { tidy: fold })).toBe(fold(maskAll(x)));
+    expect(M.maskClip(x, 12, { tidy: fold })).toBe("one two ");
+    expect(M.maskClip(x, 14, { tidy: fold, more: "…" })).toBe("one two …"); // (the marker would end at 18)
+    expect(M.maskClip(x, 200, { tidy: fold, more: "…" })).toBe("one two [REDACTED] three");
+    expect(M.maskClip("x".repeat(30), 20, { more: " [...]" })).toBe(`${"x".repeat(14)} [...]`);
+    expect(M.maskClip(`${S} ${"y".repeat(30)}`, 20, { end: true, more: "…" })).toBe(`…${"y".repeat(19)}`);
+  });
+
+  test("cut: \"start\" (a raw text whose start was cut, a ring buffer): its first word, Bearer's credential and a known secret's end go", () => {
+    const tail = "kLm9Qx2Vb7Np4Rt8Yw3Za6Hs1Jd5Fg0KcLm9Qx2Vb7Np4Rt8Yw3Za6Hs1"; // the end of a long key whose start was cut
+    expect(maskAll(`${tail} rest of the line`)).toContain(tail); // no pattern sees it without its start
+    expect(M.maskClip(`${tail} rest of the line`, 2000, { end: true, cut: "start" })).toBe("[CUT-REDACTED] rest of the line");
+    expect(M.cutHead("rer abcdefghijklmnop1234 tail").text).toBe("[CUT-REDACTED] tail"); // "Bea|rer <credential>"
+    expect(M.cutHead("  abcdefghijklmnop1234 tail").text).toBe("[CUT-REDACTED] tail"); // "Bearer|  <credential>"
+    expect(M.cutHead("phrase 5.6p two-words and more").text).toBe("[CUT-REDACTED] and more"); // SP's end, spaces too
+    expect(M.cutHead("x").text).toBe("[CUT-REDACTED]");
+    expect(M.cutHead("").text).toBe("");
+    // without cut the start is the text's own: shown
+    expect(M.maskClip("word rest", 2000, { end: true })).toBe("word rest");
+    // cut: "end" (a capped output): cutTail's rule for the end kept
+    expect(M.maskClip(`ok ${S.slice(0, 12)}`, 2000, { end: true, cut: "end" })).toBe("ok [CUT-REDACTED]");
+    // a kept end longer than maskAll's 1 MiB with no whitespace in it: its last 1 MiB, the cut start marked
+    const big = `a b ${"Q".repeat(M.DISPLAY_MAX_CHARS + 10)}`;
+    expect(maskAll(big).slice(-60)).toMatch(/more characters not shown\]$/); // the old chain's end was the note
+    expect(M.maskClip(big, 300, { end: true })).toBe("[CUT-REDACTED]");
+    expect(M.maskClip(`${big} last words`, 300, { end: true })).toBe(" last words");
+  });
+
+  // The property: for texts dense with secrets (known values with and without spaces, vendor keys, Bearer, URL
+  // passwords, JWTs, surrogate pairs), short ones and ones long enough to be cut before masking, maskClip equals
+  // mask(x), tidy, then cut, except where the old cut split a marker or a pair.
+  test("a long text is cut before masking: a login token past the kept part is not even scanned (masking whole learns it)", () => {
+    const { randomBytes, createHash } = require("node:crypto");
+    let tok = "";
+    while (!/[AEIMQUYcgkosw048]$/.test(tok)) tok = randomBytes(32).toString("base64url");
+    M.setTokenHashSource(() => new Uint8Array(createHash("sha256").update(tok).digest()));
+    try {
+      const x = `head ${"w ".repeat(5000)}${tok} end`;
+      const before = M.knownSecretCount();
+      expect(M.maskClip(x, 50)).toBe(x.slice(0, 50));
+      expect(M.maskClip(x, 50, { exec: true })).toBe(x.slice(0, 50));
+      const z = `${tok} ${"w ".repeat(5000)}end`; // the mirror: a token before a kept end
+      expect(M.maskClip(z, 50, { end: true })).toBe(z.slice(-50));
+      expect(M.knownSecretCount()).toBe(before); // the token was never looked at
+      expect(maskAll(x)).toContain("[REDACTED] end");
+      expect(M.knownSecretCount()).toBe(before + 1); // masking whole finds it (and keeps it as a known value)
+    } finally { M.setTokenHashSource(undefined); }
+  });
+
+  test("property: the same characters as masking whole and cutting, but for a marker or a pair at the cut", () => {
+    let seed = 56_16; // (xorshift: the low bits of the 5.0c generator repeat with a short period)
+    const rnd = (n: number) => { seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5; return (seed >>> 0) % n; };
+    const AN = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+    const run = (n: number) => Array.from({ length: n }, () => AN[rnd(AN.length)]).join("");
+    const piece = () => {
+      switch (rnd(40)) {
+        case 0: return S;
+        case 1: return SP;
+        case 2: return `sk-proj-${run(30 + rnd(20))}`;
+        case 3: return `ghp_${run(36)}`;
+        case 4: return `Bearer ${run(14 + rnd(20))}`;
+        case 5: return `https://u:${run(10)}@h.example/x`;
+        case 6: return `?token=${run(12)}.${run(4)}`;
+        case 7: return JWT_SAMPLE;
+        case 8: return rnd(2) ? "😀" : "𝒳";
+        case 9: return "[REDACTED]";
+        case 10: return run(20 + rnd(60));
+        default: return ["word", "x", "line", "ok", "é", "--", "a.b", "😀ab", "c𝒳"][rnd(9)]!;
+      }
+    };
+    const space = () => [" ", " ", "\n", "  ", "\t", ""][rnd(6)]!;
+    const text = (len: number) => { let t = ""; while (t.length < len) t += piece() + space(); return t; };
+    const fold = (s: string) => s.replace(/\s+/g, " ").trim();
+    const why = { same: 0, marker: 0, pair: 0, other: 0, precut: 0 };
+    const explain = (full: string, r: string, n: number, end: boolean) => {
+      const old = end ? full.slice(-n) : full.slice(0, n);
+      if (r === old) return "same";
+      if (!(end ? old.endsWith(r) : old.startsWith(r))) return "other";
+      if (end) {
+        const cutAt = full.length - r.length; // where r starts in full
+        if (MARKS.some((m) => full.slice(0, cutAt).endsWith(m) && cutAt - m.length < full.length - n)) return "marker";
+        if (r.length === old.length - 1 && low(full.charCodeAt(cutAt - 1))) return "pair";
+        return "other";
+      }
+      if (MARKS.some((m) => full.startsWith(m, r.length) && r.length + m.length > n)) return "marker";
+      if (r.length === n - 1 && high(full.charCodeAt(n - 1))) return "pair";
+      return "other";
+    };
+    for (let k = 0; k < 1500; k++) {
+      const long = k % 5 === 0;
+      const n = long ? 20 + rnd(80) : 5 + rnd(200);
+      const x = text(long ? 4500 + rnd(9000) : 10 + rnd(500));
+      const o = { end: rnd(2) === 1, exec: rnd(4) === 0, tidy: rnd(3) === 0 ? fold : undefined };
+      const full = (o.tidy ?? ((s: string) => s))(o.exec ? maskExec(x) : maskAll(x));
+      const r = M.maskClip(x, n, o);
+      if (long && x.length > Math.max(4 * n, n + 4096)) why.precut++;
+      const w = explain(full, r, n, o.end);
+      why[w as keyof typeof why]++;
+      if (w === "other") throw new Error(`case ${k}: ${JSON.stringify({ n, o: { ...o, tidy: !!o.tidy }, r, full: o.end ? full.slice(-n - 20) : full.slice(0, n + 20) })}`);
+    }
+    expect(why.other).toBe(0);
+    expect([why.marker > 100, why.pair > 10, why.same > 1000, why.precut > 250]).toEqual([true, true, true, true]);
+  });
+});
