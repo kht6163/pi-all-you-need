@@ -69,15 +69,10 @@ describe("lib.js schedule helpers", () => {
 });
 
 describe("scheduled messages in the page", () => {
-  test("every language has the texts, with the same placeholders as English", () => {
+  test("the texts (its keys are there; every language's keys, placeholders and plurals: unit-ui-lib's parity, Stage 5.4m)", () => {
     const dicts: Record<string, Record<string, string>> = (globalThis as any).PiaynLocales;
     const keys = Object.keys(dicts.en).filter((k) => k.startsWith("sched.") || k === "menu.schedules" || k.startsWith("cmd.schedule") || k.startsWith("note.schedule_") || /^err\.(bad_schedule|bad_zone|bad_when|when_|schedule_text|too_many_schedules|no_such_schedule)/.test(k));
-    expect(keys.length).toBeGreaterThanOrEqual(39); // (39 as of Stage 3.0k; a later sched.* key is checked by the loop below too)
-    const holes = (s: string) => [...new Set([...s.matchAll(/\{(\w+)/g)].map((m) => m[1]))].sort();
-    for (const l of Object.keys(dicts)) for (const k of keys) {
-      expect([l, k, typeof dicts[l][k]]).toEqual([l, k, "string"]);
-      expect([l, k, holes(dicts[l][k])]).toEqual([l, k, holes(dicts.en[k])]);
-    }
+    expect(keys.length).toBeGreaterThanOrEqual(39); // (39 as of Stage 3.0k)
   });
 
   const html = htmlSource();

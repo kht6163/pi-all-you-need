@@ -100,13 +100,9 @@ describe("app.d/background.js", () => {
     expect(frag).not.toContain(".style.");
   });
 
-  test("every language has the texts, with English's placeholders", () => {
+  test("the texts (its keys are there; every language's keys, placeholders and plurals: unit-ui-lib's parity, Stage 5.4m)", () => {
     const dicts: Record<string, Record<string, string>> = (globalThis as any).PiaynLocales;
     const keys = Object.keys(dicts.en!).filter((k) => k.startsWith("bg.") || k === "ext.background.title" || k === "ext.background.desc");
     expect(keys.length).toBeGreaterThan(30);
-    for (const l of I18N_LOCALES) for (const k of keys) {
-      const ph = (s: string) => [...String(s).matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
-      expect([l, k, ph(dicts[l]![k]!)]).toEqual([l, k, ph(dicts.en![k]!)]);
-    }
   });
 });

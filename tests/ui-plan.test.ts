@@ -4,7 +4,7 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
-import { appSource, cssSource, fnBody, htmlSource, loadLib, menuEntry } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, htmlSource, loadLib, menuEntry, missingKeys } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -54,11 +54,9 @@ describe("lib.js plan helpers", () => {
 describe("plan mode texts and wiring", () => {
   const dicts = (globalThis as any).PiaynLocales;
   const KEYS = ["menu.planOn", "menu.planOff", "cmd.plan", "cmd.plan.args", "cmd.planArgs", "plan.chip", "plan.chipTitle", "plan.on", "plan.ready", "plan.turnOff", "plan.keep", "plan.approve", "plan.keepHint", "plan.turnedOn", "plan.turnedOff", "plan.failed", "plan.approveFailed", "err.plan_off"];
-  test("every text in every language, placeholders kept", () => {
-    for (const l of I18N_LOCALES) for (const k of KEYS) {
-      expect([l, k, typeof dicts[l][k]]).toEqual([l, k, "string"]);
-      if (k.endsWith("Failed") || k === "plan.failed") expect([l, k, dicts[l][k].includes("{error}")]).toEqual([l, k, true]);
-    }
+  test("every text (its keys are there; every language's keys, placeholders and plurals: unit-ui-lib's parity, Stage 5.4m); the failures name the error", () => {
+    expect(missingKeys(KEYS)).toEqual([]);
+    for (const k of KEYS) if (k.endsWith("Failed") || k === "plan.failed") expect([k, dicts.ko[k].includes("{error}")]).toEqual([k, true]);
   });
 
   const html = htmlSource();

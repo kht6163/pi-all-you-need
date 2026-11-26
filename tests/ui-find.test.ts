@@ -5,7 +5,7 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
-import { appSource, cssSource, fnBody, htmlSource, loadLib, menuEntries, menuEntry, withLocale } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, htmlSource, loadLib, menuEntries, menuEntry, missingKeys, withLocale } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -60,11 +60,8 @@ describe("lib.js find helpers", () => {
 describe("find texts and wiring", () => {
   const dicts = (globalThis as any).PiaynLocales;
   const KEYS = ["find.open", "find.label", "find.placeholder", "find.prev", "find.next", "find.close", "find.searching", "find.none", "find.count", "find.total", "find.newest", "find.failed", "find.badQuery", "find.notShown", "find.you", "find.pi", "find.thinking", "find.note", "find.tool"];
-  test("every text in every language, placeholders kept", () => {
-    for (const l of I18N_LOCALES) for (const k of KEYS) {
-      expect([l, k, typeof dicts[l][k]]).toEqual([l, k, "string"]);
-      for (const p of (dicts.en[k].match(/\{(\w+)[,}]/g) ?? [])) expect([l, k, p, dicts[l][k].includes(p.slice(0, -1))]).toEqual([l, k, p, true]);
-    }
+  test("every text (its keys are there; every language's keys, placeholders and plurals: unit-ui-lib's parity, Stage 5.4m)", () => {
+    expect(missingKeys(KEYS)).toEqual([]);
   });
 
   const html = htmlSource();

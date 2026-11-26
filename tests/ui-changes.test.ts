@@ -74,11 +74,9 @@ describe("the Changes view (lib.js)", () => {
     });
     expect(withLocale("ko", () => UI.requestErrorText("not_revertible", "x", { reason: "conflict" }))).toContain("병합 충돌");
   });
-  test("every language has the Changes keys with the same placeholders", () => {
+  test("the Changes keys (its keys are there; every language's keys, placeholders and plurals: unit-ui-lib's parity, Stage 5.4m)", () => {
     const keys = Object.keys(LOCALES.ko).filter((k) => k.startsWith("changes.") || k.startsWith("note.file_reverted") || ["err.no_such_change", "err.not_revertible", "err.git_failed", "deny.renamed", "deny.conflict", "deny.folder"].includes(k));
-    expect(keys.length).toBeGreaterThanOrEqual(52); // (52 as of Stage 3.0k; a later changes.* key is checked by the loop below too)
-    const holes = (s: string) => [...s.matchAll(/\{(\w+)[},]/g)].map((m) => m[1]).sort().join(",");
-    for (const l of I18N_LOCALES) for (const k of keys) expect([l, k, holes(LOCALES[l][k] ?? "")]).toEqual([l, k, holes(LOCALES.ko[k])]);
+    expect(keys.length).toBeGreaterThanOrEqual(52); // (52 as of Stage 3.0k)
     expect(withLocale("en", () => I18N.t("changes.count", { count: 0 }))).toBe("No uncommitted changes");
     expect(withLocale("en", () => I18N.t("changes.openCount", { count: 3 }))).toBe("Changes: 3 changed files");
     expect(withLocale("en", () => I18N.t("note.file_reverted", { path: "a.txt" }))).toBe("Reverted a.txt to the last commit.");

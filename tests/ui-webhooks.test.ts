@@ -95,17 +95,10 @@ describe("lib.d/webhooks.js", () => {
 });
 
 describe("Settings > Webhooks in the page", () => {
-  test("every language has the texts, with the same placeholders as English", () => {
+  test("the texts (its keys are there; every language's keys, placeholders and plurals: unit-ui-lib's parity, Stage 5.4m)", () => {
     const dicts: Record<string, Record<string, string>> = (globalThis as any).PiaynLocales;
     const keys = Object.keys(dicts.en!).filter((k) => k.startsWith("hook.") || k.startsWith("settings.webhooks") || k.startsWith("ext.webhooks.") || /^err\.(bad_webhook|webhook_|no_such_webhook|too_many_webhooks)/.test(k));
     expect(keys.length).toBe(62);
-    const holes = (s: string) => [...s.matchAll(/\{(\w+)/g)].map((m) => m[1]).sort();
-    for (const loc of Object.keys(dicts)) {
-      for (const k of keys) {
-        expect([loc, k, k in dicts[loc]!]).toEqual([loc, k, true]);
-        expect([loc, k, [...new Set(holes(dicts[loc]![k]!))]]).toEqual([loc, k, [...new Set(holes(dicts.en![k]!))]]);
-      }
-    }
   });
 
   test("index.html: the tab before general, its panel (off banner, made card, list, form, status line), the icon", () => {

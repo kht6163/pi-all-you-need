@@ -93,11 +93,6 @@ describe("the page", () => {
     expect(used.filter((k) => !(k in dicts.en!))).toEqual([]);
     for (const s of ["working", "idle", "failed", "stopped", "deleted"]) expect(`sa.status.${s}` in dicts.en!).toBe(true);
     for (const s of ["answered", "failed", "stopped"]) expect(`sa.reportStatus.${s}` in dicts.en!).toBe(true);
-    const holes = (s: string) => [...s.matchAll(/\{(\w+)/g)].map((m) => m[1]).sort();
-    for (const l of Object.keys(dicts)) for (const k of keys) {
-      expect([l, k, typeof dicts[l]![k]]).toEqual([l, k, "string"]);
-      expect([l, k, holes(dicts[l]![k]!)]).toEqual([l, k, holes(dicts.en![k]!)]);
-    }
   });
 
   test("item types: the spawn card and the folded reports, each right after its fill", () => {

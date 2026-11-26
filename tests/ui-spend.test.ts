@@ -196,11 +196,6 @@ describe("the page", () => {
     // keys built from a value: the ranges, groupings, marks, failures
     for (const k of ["spend.range.today", "spend.range.week", "spend.range.month", "spend.range.all", "spend.by.model", "spend.by.session", "spend.by.project", "spend.deleted", "spend.pip", "spend.team", "spend.removed",
       ...["redirect", "http_error", "too_large", "timeout", "unreachable", "bad_json", "bad_shape", "bad_url"].map((c) => `spend.priceErr.${c}`)]) expect([k, k in dicts.en!]).toEqual([k, true]);
-    const holes = (s: string) => [...s.matchAll(/\{(\w+)/g)].map((m) => m[1]).sort();
-    for (const l of Object.keys(dicts)) for (const k of keys) {
-      expect([l, k, typeof dicts[l]![k]]).toEqual([l, k, "string"]);
-      expect([l, k, holes(dicts[l]![k]!)]).toEqual([l, k, holes(dicts.en![k]!)]);
-    }
     // the estimate is always labelled: the word, and the hint that names list prices
     withLocale("en", () => { expect([I18N.t("spend.estimate"), I18N.t("spend.estimateHint").includes("list prices")]).toEqual(["estimate", true]); });
   });

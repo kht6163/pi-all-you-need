@@ -4,8 +4,9 @@
 // pin: no member, no card, nothing counted toward the relay); the member really runs on it (its meta ownModel, the
 // stub-key provider's answers); the lead's state names a live member's model when it is not the lead's current one (a member's
 // own state does not); a team send checks nothing again (the plan's decision: a member is a session of its own); the
-// instructions' `linked_models` section (order 73) names team members while the "teams" switch is on. Two stub servers
-// (one pinned to the stub model) with PIAYN_STUB_PROVIDERS and a fake stub-key key, started once, "teams" on in both.
+// instructions' `linked_models` section (order 73) names team members while the "teams" switch is on. One stub server
+// with PIAYN_STUB_PROVIDERS and a fake stub-key key, started once, "teams" on (a --model pin's refusal of a member's
+// model: tests/subagents-models.test.ts, on its pinned server, Stage 5.4m).
 // Run: bun test tests/teams-models.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync } from "node:fs";
@@ -25,17 +26,13 @@ const ENV = { HOME: fakeHome, PIAYN_STUB_PROVIDERS: "1", PIAYN_STUB_KEY: STUB_KE
 const KEY = "stub-key/stub-key-model", TEXT = "stub-key/stub-key-text", OAUTH = "stub-oauth/stub-oauth-model";
 const STUB_KEY_MODEL = { provider: "stub-key", modelId: "stub-key-model" };
 const LIST = "/api/settings/subagent-models";
-let srv: Srv, pinned: Srv, c: Client, cp: Client;
+let srv: Srv, c: Client;
 beforeAll(async () => {
-  [srv, pinned] = await Promise.all([
-    startServer({ home: join(tmp, "home"), seedProject: true, env: ENV }),
-    startServer({ home: join(tmp, "pinned"), seedProject: true, env: ENV, args: ["--model", "piayn-stub/stub"] }),
-  ]);
+  srv = await startServer({ home: join(tmp, "home"), seedProject: true, env: ENV });
   c = client(srv.base);
-  cp = client(pinned.base);
-  for (const k of [c, cp]) expect((await k.post("/api/extensions", { id: "teams", on: true })).status).toBe(200);
+  expect((await c.post("/api/extensions", { id: "teams", on: true })).status).toBe(200);
 });
-afterAll(async () => { await Promise.all([srv?.stop(), pinned?.stop()]); });
+afterAll(async () => { await srv?.stop(); });
 
 // D-d: `model` is in the tool's schema whatever the owner's list holds (its bytes never change with the list)
 describe("the tool's schema and text", () => {
@@ -195,18 +192,5 @@ describe("team start {model}", () => {
       sse?.close();
       await c.post(`/api/sessions/${lead}/model`, { provider: "piayn-stub", modelId: "stub" });
     }
-  }, 60_000);
-
-  test("a --model pin runs every session on the pin: a model is refused, no section even with a list, no model in the state", async () => {
-    const lead = await newSession(cp);
-    expect(await setList(cp, KEY, true)).toEqual([KEY]);
-    expect(await section(cp, lead)).toBe("linked_models=(none)");
-    let t = await call(cp, lead, { action: "start", name: "pinned", message: "x", model: KEY });
-    expect([t.status, t.output]).toEqual(["error", "The server pins every session to piayn-stub/stub (--model): leave model out."]);
-    expect((await state(cp, lead)).team).toBeUndefined();
-    t = await call(cp, lead, { action: "start", name: "plain", message: "hi" });
-    expect([t.status, t.output]).toEqual(["done", expect.stringContaining(" on piayn-stub/stub.")]);
-    expect(members(await state(cp, lead))).toEqual([["plain", undefined]]);
-    expect(await setList(cp, KEY, false)).toEqual([]);
   }, 60_000);
 });

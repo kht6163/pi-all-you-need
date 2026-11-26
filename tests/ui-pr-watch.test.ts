@@ -108,11 +108,6 @@ describe("the page", () => {
     expect(used.filter((k) => !(k in dicts.en!))).toEqual([]);
     for (const s of ["watching", "merged", "closed", "gave-up", "expired", "failed"]) expect(`prw.status.${s}` in dicts.en!).toBe(true);
     for (const s of ["pending", "passed", "failed", "none", "unknown"]) expect(`prw.checks.${s}` in dicts.en!).toBe(true);
-    const holes = (s: string) => [...s.matchAll(/\{(\w+)/g)].map((m) => m[1]).sort();
-    for (const l of Object.keys(dicts)) for (const k of keys) {
-      expect([l, k, typeof dicts[l]![k]]).toEqual([l, k, "string"]);
-      expect([l, k, holes(dicts[l]![k]!)]).toEqual([l, k, holes(dicts.en![k]!)]);
-    }
   });
 
   test("registrations: the track's orders (ending in 6), the dialog an overlay, /watch, the card after its fill", () => {

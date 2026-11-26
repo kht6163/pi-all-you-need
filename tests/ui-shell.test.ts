@@ -43,11 +43,6 @@ describe("the page", () => {
     // every shell.* key the fragment uses is in the dictionary
     const used = [...publicSource("app.d/shell.js").matchAll(/t\("(shell\.\w+)"/g)].map((m) => m[1]!);
     expect(used.filter((k) => !(k in dicts.en))).toEqual([]);
-    const holes = (s: string) => [...s.matchAll(/\{(\w+)/g)].map((m) => m[1]).sort();
-    for (const l of Object.keys(dicts)) for (const k of keys) {
-      expect([l, k, typeof dicts[l][k]]).toEqual([l, k, "string"]);
-      expect([l, k, holes(dicts[l][k])]).toEqual([l, k, holes(dicts.en[k])]);
-    }
   });
 
   test("submit: before slash commands (100), after the e2e fragment's (50); the box, draft and history once it started", () => {

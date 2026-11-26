@@ -15,7 +15,8 @@
 // NO_SSH (Stage 3.9a: every test server's ssh and sftp do not exist, no agent socket; only tests/helpers/ssh.ts sshEnv
 // gives a server an ssh, and PIAYN_SSH_SELF stays out of the CLI and the UI); poll / steady, stateOf / pollState /
 // newSession / send and waitLog (Stage 5.4i: the one wait loop and the session helpers; no test file keeps a copy);
-// sseEvents, hostGitFor, client's del and MemStorage (Stage 5.4k: likewise for SSE readers, git, clients, storage).
+// sseEvents, hostGitFor, client's del and MemStorage (Stage 5.4k: likewise for SSE readers, git, clients, storage);
+// missingKeys (Stage 5.4m: a feature's keys there; the languages' parity is one whole-dictionary test).
 // Run:
 //   bun test tests/helpers.test.ts
 import { afterAll, describe, expect, test } from "bun:test";
@@ -27,7 +28,7 @@ import { freePort, NO_ENDPOINTS, NO_HOST_HOME, NO_LSP, NO_MCP, NO_PRICES, NO_PUS
 import { client, newSession, pollState, send, sseEvents, sseState, stateOf, waitReply } from "./helpers/http.ts";
 import { hostGitFor } from "./helpers/git.ts";
 import { poll, steady, tail } from "./helpers/poll.ts";
-import { appSource, between, commandRegs, commandRunner, cssSource, fnBody, htmlSource, libSource, loadLib, missingFrom, publicSource, withLocale } from "./helpers/source.ts";
+import { appSource, between, commandRegs, commandRunner, cssSource, fnBody, htmlSource, libSource, loadLib, missingFrom, missingKeys, publicSource, withLocale } from "./helpers/source.ts";
 import { testSandbox } from "./helpers/sandbox.ts";
 import { FakeEl, fakeDoc, MemStorage, ser } from "./helpers/fakedom.ts";
 import { findChrome, holdRequests, launchBrowser, snapWrapped, type Browser, type Page } from "./helpers/browser.ts";
@@ -109,6 +110,12 @@ describe("source", () => {
     expect(bad).toEqual([]);
     expect(loadLib()).toBe((globalThis as any).PiaynLib);
     expect(loadLib()).toBe(loadLib()); // once per file
+  });
+
+  test("missingKeys (Stage 5.4m): the keys the source dictionary lacks; no test file compares the languages' placeholders itself (tests/unit-ui-lib.test.ts parity does, for the whole dictionary)", () => {
+    expect(missingKeys(["rename.failed", "sample.nokey", "stop"])).toEqual(["sample.nokey"]);
+    const bad = testSources(".test.ts").filter((f) => /^\s*const holes = /m.test(readFileSync(join(ROOT, "tests", f), "utf8")));
+    expect(bad).toEqual([]);
   });
 
   test("fnBody: a function (also async) up to its closing brace at column 0; a missing function or brace throws", () => {

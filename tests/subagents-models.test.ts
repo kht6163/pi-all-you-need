@@ -4,14 +4,15 @@
 // pin); the child really runs on it (its meta ownModel, the stub-key provider's answer in the report); `message` checks
 // the list again for a child still on the spawn's model, and lets a person's own model change stand; the parent's state
 // names a child's model when it is not the parent's; the instructions' `linked_models` section (order 73) only in a
-// top-level session with a list and no pin, the "subagents" switch on. Two stub servers (one pinned to the stub model)
-// with PIAYN_STUB_PROVIDERS and a fake stub-key key, started once. Run: bun test tests/subagents-models.test.ts
+// top-level session with a list and no pin, the "subagents" switch on. Two stub servers (one pinned to the stub model:
+// spawn's and, Stage 5.4m, team start's refusal of a model there) with PIAYN_STUB_PROVIDERS and a fake stub-key key,
+// started once. Run: bun test tests/subagents-models.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { createSubagents, SUBAGENT_GUIDE } from "../src/subagents.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
-import { client, newSession, pollState, send, sseState, stateOf, type Client } from "./helpers/http.ts";
+import { client, newSession, pollState, send, sseState, stateOf, tool, type Client } from "./helpers/http.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
@@ -176,7 +177,7 @@ describe("subagent spawn {model}", () => {
     }
   }, 60_000);
 
-  test("a --model pin runs every session on the pin: a model is refused, no section even with a list, no model in the state", async () => {
+  test("a --model pin runs every session on the pin: a model is refused (subagent spawn and team start), no section even with a list, no model in the state", async () => {
     const parent = await newSession(cp);
     expect(await setList(cp, KEY, true)).toEqual([KEY]);
     expect(await section(cp, parent)).toBe("linked_models=(none)");
@@ -186,6 +187,16 @@ describe("subagent spawn {model}", () => {
     expect([t.status, t.output]).toEqual(["done", expect.stringContaining(" on piayn-stub/stub.")]);
     const st = await until(cp, parent, (s) => !s.busy && reports(s).length === 1 && s);
     expect(st.subagents.map((s: any) => [s.name, s.model])).toEqual([["plain", undefined]]);
+    // (Stage 5.4m) team start on the same pinned server, the same refusal (src/linked-models.ts chooseLinkedModel; this
+    // was a second pinned server's test in tests/teams-models.test.ts): no team made; without a model, on the pin
+    expect((await cp.post("/api/extensions", { id: "teams", on: true })).status).toBe(200);
+    const lead = await newSession(cp);
+    let m = await tool(cp, lead, "team", { action: "start", name: "pinned", message: "x", model: KEY });
+    expect([m.status, m.output]).toEqual(["error", "The server pins every session to piayn-stub/stub (--model): leave model out."]);
+    expect((await state(cp, lead)).team).toBeUndefined();
+    m = await tool(cp, lead, "team", { action: "start", name: "plain", message: "hi" });
+    expect([m.status, m.output]).toEqual(["done", expect.stringContaining(" on piayn-stub/stub.")]);
+    expect((await state(cp, lead)).team.members.map((x: any) => [x.name, x.model])).toEqual([["plain", undefined]]);
     expect(await setList(cp, KEY, false)).toEqual([]);
   }, 60_000);
 });

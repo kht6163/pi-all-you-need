@@ -28,6 +28,21 @@ export function loadLib(publicDir = PUBLIC): any {
   for (const f of fragmentFiles(publicDir, "lib.js")) require(join(publicDir, f));
   return (globalThis as any).PiaynLib;
 }
+let sourceDict: Record<string, unknown> | undefined;
+/**
+ * The keys of `keys` the source dictionary (public/i18n/ko.js, run on a root of its own: no global touched) does not
+ * have as text (Stage 5.4m). A feature's test checks only that its keys are there: that every language has exactly ko's
+ * keys, as text, with the same placeholders and plural forms, is the one whole-dictionary test (tests/unit-ui-lib.test.ts
+ * "parity"), so the features' own loops over the languages and their placeholders went.
+ */
+export function missingKeys(keys: readonly string[]): string[] {
+  if (!sourceDict) {
+    const root: any = {};
+    new Function("window", publicSource("i18n/ko.js"))(root);
+    sourceDict = root.PiaynLocales.ko;
+  }
+  return keys.filter((k) => typeof sourceDict![k] !== "string");
+}
 /**
  * Runs `f` with the i18n runtime (globalThis.PiaynI18n, loaded by the caller) in locale `loc`, not persisted, and puts
  * the locale it found back afterwards, also when `f` throws (Stage 3.3k). The runtime is one global for the whole run

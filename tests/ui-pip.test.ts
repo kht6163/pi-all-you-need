@@ -253,11 +253,6 @@ describe("the page", () => {
     const used = [...frag.matchAll(/"(pip\.[\w.]+|err\.pip_off)"/g)].map((m) => m[1]!);
     expect(used.length).toBeGreaterThan(30);
     expect(used.filter((k) => !(k in dicts.en!))).toEqual([]);
-    const holes = (s: string) => [...new Set([...s.matchAll(/\{(\w+)/g)].map((m) => m[1]))].sort();
-    for (const l of Object.keys(dicts)) for (const k of keys) {
-      expect([l, k, typeof dicts[l]![k]]).toEqual([l, k, "string"]);
-      expect([l, k, holes(dicts[l]![k]!)]).toEqual([l, k, holes(dicts.en![k]!)]);
-    }
   });
 
   test("registrations: hooks, menu and launcher entries, the overlay, the stream handlers (orders ending in 4); the aux kind; /pip", () => {

@@ -4,7 +4,7 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
-import { appSource, cssSource, fnBody, hookFns, htmlSource, loadLib, menuEntries, menuEntry } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, hookFns, htmlSource, loadLib, menuEntries, menuEntry, missingKeys } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -33,16 +33,10 @@ describe("lib.js goal helpers", () => {
 });
 
 describe("goals in the page", () => {
-  test("every language has the goal texts, with the same placeholders as English", () => {
+  test("the goal texts (its keys are there; every language's keys, placeholders and plurals: unit-ui-lib's parity, Stage 5.4m)", () => {
     const dicts: Record<string, Record<string, string>> = (globalThis as any).PiaynLocales;
     const keys = ["menu.goal", "cmd.until", "cmd.until.args", "goal.chip", "goal.chipTries", "goal.chipChecking", "goal.chipTitle", "goal.title", "goal.lead", "goal.leadDrop", "goal.leadStop", "goal.label", "goal.placeholder", "goal.save", "goal.set", "goal.dropped", "err.bad_goal", "err.goal_secret", "err.goal_masked", "note.goal_set", "note.goal_dropped", "note.goal_met", "note.goal_gave_up", "note.goal_failed", "note.goal_cut_off", "note.goal_output"];
-    const holes = (s: string) => [...s.matchAll(/\{(\w+)/g)].map((m) => m[1]).sort();
-    const locales = Object.keys(dicts);
-    expect(locales.length).toBe(I18N_LOCALES.length);
-    for (const l of locales) for (const k of keys) {
-      expect([l, k, typeof dicts[l][k]]).toEqual([l, k, "string"]);
-      expect([l, k, holes(dicts[l][k])]).toEqual([l, k, holes(dicts.en[k])]);
-    }
+    expect(missingKeys(keys)).toEqual([]);
     // the server's note params fill them
     expect(dicts.en["note.goal_failed"]).toContain("{code}");
   });

@@ -12,7 +12,7 @@
 // Run: bun test tests/ui-teams.test.ts
 import { describe, expect, test } from "bun:test";
 import { FakeEl, fakeDoc, ser } from "./helpers/fakedom.ts";
-import { appSource, cssSource, fnBody, hooks, itemTypeRegs, loadLib, menuEntry, overlayRegs, publicSource, withLocale } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, hooks, itemTypeRegs, loadLib, menuEntry, missingKeys, overlayRegs, publicSource, withLocale } from "./helpers/source.ts";
 
 for (const f of ["ko", "en", "ja", "zh-CN"]) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -60,11 +60,6 @@ describe("the page", () => {
     expect(used.filter((k) => !(k in dicts.en!))).toEqual([]);
     for (const k of ["team.list", "team.listLinked"]) expect(k in dicts.en!).toBe(true); // (saTitleKey's)
     for (const s of ["working", "idle", "deleted"]) expect(`team.status.${s}` in dicts.en!).toBe(true);
-    const holes = (s: string) => [...s.matchAll(/\{(\w+)/g)].map((m) => m[1]).sort();
-    for (const l of Object.keys(dicts)) for (const k of keys) {
-      expect([l, k, typeof dicts[l]![k]]).toEqual([l, k, "string"]);
-      expect([l, k, holes(dicts[l]![k]!)]).toEqual([l, k, holes(dicts.en![k]!)]);
-    }
     // the Remove-worktree refusal now names team members too (the same code, subagents' section)
     expect(dicts.en!["err.subagents_in_worktree"]).toContain("team member");
   });
@@ -226,12 +221,8 @@ describe("Stage 3.4w: the users icon, the sidebar's marks, a lead's delete confi
     for (const [hook, order] of [["sessionRow", 12], ["deleteConfirm", 12], ["deleteConfirm", 22]] as const) expect([hook, order, hooks(app, hook).filter((x) => x.order === order).length]).toEqual([hook, order, 1]);
   });
 
-  test("texts: in every language, with English's placeholders; ko in the -요 style", () => {
-    const holes = (x: string) => [...x.matchAll(/\{(\w+)/g)].map((m) => m[1]).sort();
-    for (const l of ["en", "ko", "ja", "zh-CN"]) for (const k of ["team.rowMember", "team.rowLead", "team.deleteMembers", "team.deleteOthers", "sa.deleteChildren"]) {
-      expect([l, k, typeof dicts[l]![k]]).toEqual([l, k, "string"]);
-      expect([l, k, holes(dicts[l]![k]!)]).toEqual([l, k, holes(dicts.en![k]!)]);
-    }
+  test("texts: there (its keys are there; every language's keys, placeholders and plurals: unit-ui-lib's parity, Stage 5.4m); ko in the -요 style", () => {
+    expect(missingKeys(["team.rowMember", "team.rowLead", "team.deleteMembers", "team.deleteOthers", "sa.deleteChildren"])).toEqual([]);
     for (const k of ["team.deleteMembers", "team.deleteOthers", "sa.deleteChildren"]) expect(dicts.ko![k]).toEndWith("요.");
     withLocale("en", () => {
       expect(T("team.deleteMembers", { count: 2, names: "a, b" })).toBe("2 team members working in its worktree (a, b) will be deleted too.");
