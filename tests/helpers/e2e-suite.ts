@@ -148,12 +148,12 @@ export function e2eModuleFile(n: number): void {
         // (Stage 4.8b) lagProbe: a failing step says whether its server's event loop stalled
         startServer({ home: join(tmp, "home"), seedProject: true, lagProbe: true }).then((x) => (srv = x)),
         startServer({ home: join(tmp, "frag-home"), env: { PIAYN_PUBLIC_DIR: pub, ...e2eServerEnv(all) }, seedProject: true, lagProbe: true }).then((x) => (fragSrv = x)),
-        // the browser's language is Korean: the app starts in ko (no stored choice in the fresh profile). (Stage 5.4n) No
-        // back/forward cache: the modules share one tab and two servers' origins, and a page an earlier module left for
-        // the other origin stayed frozen there with the device cache's IndexedDB write of its pagehide (app.d/device-cache.js
-        // dcFlushAll) under way, so the next page of its origin could not open the database at all (device-cache after
-        // agent-defs and archify-card: 4 of 4 runs of that file failed; with this flag, none)
-        launchBrowser(chrome, ["--lang=ko", "--accept-lang=ko", "--disable-features=BackForwardCache"]).then((x) => (browser = x)),
+        // the browser's language is Korean: the app starts in ko (no stored choice in the fresh profile). With the
+        // back/forward cache, as a person's Chrome has it (Stage 5.4n turned it off here: a page an earlier module left
+        // for the other origin stayed frozen there with the device cache's IndexedDB write of its pagehide under way, so
+        // the next page of its origin could not open the database at all; that was the app's, app.d/device-cache.js
+        // dcFlushAll, fixed in Stage 5.5n: tests/e2e.d/device-cache.ts)
+        launchBrowser(chrome, ["--lang=ko", "--accept-lang=ko"]).then((x) => (browser = x)),
       ]);
       for (const r of [s, f, b]) if (r.status === "rejected") throw r.reason;
       const r = await fetch(`${srv!.base}/api/sessions`, { method: "POST", headers: { origin: srv!.base, "content-type": "application/json" }, body: JSON.stringify({ projectId: TEST_PROJECT }) });

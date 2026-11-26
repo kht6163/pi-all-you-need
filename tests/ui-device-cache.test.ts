@@ -119,11 +119,14 @@ describe("lib.d/device-cache.js", () => {
 /** A small in-memory IndexedDB: open (with upgrade), object stores, get / put / delete / getAll, deleteDatabase. */
 function fakeIdb() {
   const dbs = new Map<string, { stores: Map<string, Map<string, any>>; open: Set<any> }>();
+  // (Stage 5.5n) what was asked of it, in order: "open", "tx", "put", "getAll", "commit", ...
+  const asked: string[] = [];
   const later = (f: () => void) => setTimeout(f, 0);
   const req = (f: () => any) => { const r: any = {}; queueMicrotask(() => { try { r.result = f(); r.onsuccess?.(); } catch (e) { r.error = e; r.onerror?.(); } }); return r; };
   return {
-    dbs,
+    dbs, asked,
     open(name: string) {
+      asked.push("open");
       const r: any = {};
       later(() => {
         let d = dbs.get(name);
@@ -133,13 +136,14 @@ function fakeIdb() {
           createObjectStore: (n: string) => d!.stores.set(n, new Map()),
           close: () => d!.open.delete(db),
           transaction(names: string | string[]) {
-            const tx: any = {};
+            asked.push("tx");
+            const tx: any = { commit: () => { asked.push("commit"); } };
             let timer: any;
             const touch = () => { clearTimeout(timer); timer = setTimeout(() => tx.oncomplete?.(), 0); };
             tx.objectStore = (n: string) => {
               const s = d!.stores.get(n)!;
-              const op = (f: () => any) => { touch(); return req(f); };
-              return { get: (k: string) => op(() => structuredClone(s.get(k))), put: (v: any, k: string) => op(() => s.set(k, structuredClone(v))), delete: (k: string) => op(() => s.delete(k)), getAll: () => op(() => [...s.values()].map((v) => structuredClone(v))) };
+              const op = (what: string, f: () => any) => { asked.push(what); touch(); return req(f); };
+              return { get: (k: string) => op("get", () => structuredClone(s.get(k))), put: (v: any, k: string) => op("put", () => s.set(k, structuredClone(v))), delete: (k: string) => op("delete", () => s.delete(k)), getAll: () => op("getAll", () => [...s.values()].map((v) => structuredClone(v))) };
             };
             touch();
             void names;
@@ -159,7 +163,7 @@ function fakeIdb() {
 
 /** The fragment run with stand-ins for what it uses of app.js; `env` changes what it sees. */
 function runFragment(idb: any, lib: object = {}, storage: any = fakeStorage()) {
-  const env: any = { lastMe: me(), current: null, lastState: null, known: [{ id: "1" }, { id: "2" }], painted: [] as any[], col: 0, status: 401, hooks: [] as any[], opened: [] as string[], closed: 0, storage };
+  const env: any = { lastMe: me(), current: null, lastState: null, known: [{ id: "1" }, { id: "2" }], painted: [] as any[], col: 0, status: 401, hooks: [] as any[], opened: [] as string[], closed: 0, storage, listeners: [] as any[], hidden: false };
   const el = () => ({ dataset: {} as Record<string, string>, scrollTop: 0, scrollHeight: 10, get childElementCount() { return env.col; } });
   const nodes: Record<string, any> = { log: el(), col: el() };
   const App = { on: (h: string, fn: any, o: number) => env.hooks.push([h, fn, o]), overlay: (n: string, o: any) => env.hooks.push(["overlay:" + n, o.close]), onSse: (e: string, fn: any) => env.hooks.push(["sse:" + e, fn]) };
@@ -169,7 +173,8 @@ function runFragment(idb: any, lib: object = {}, storage: any = fakeStorage()) {
      const events = { close: () => { env.closed++; } }, openSession = (id) => { env.opened.push(id); };
      ${FRAG.replace(/\blastMe\b/g, "env.lastMe").replace(/\bcurrent\b/g, "env.current").replace(/\blastState\b/g, "env.lastState")}
      return { dcShow, dcSaw, dcSignedOut, dcForget, dcFlushAll, dcCtx, dcMem, dcStream, dcNoHave, resumed: () => dcResumed, pushed: () => dcPushed };`);
-  const api = f(env, { PiaynLib: { ...L, ...lib } }, App, idb, () => {}, { addEventListener: () => {}, hidden: false },
+  const doc = { addEventListener: (t: string, fn: any) => env.listeners.push(["document:" + t, fn]), get hidden() { return env.hidden; } };
+  const api = f(env, { PiaynLib: { ...L, ...lib } }, App, idb, (t: string, fn: any) => env.listeners.push([t, fn]), doc,
     async () => ({ status: env.status }), (cb: () => void) => setTimeout(cb, 0), (id: string) => nodes[id], storage);
   return { env, api, nodes };
 }
@@ -286,6 +291,48 @@ describe("app.d/device-cache.js (a stand-in IndexedDB)", () => {
     expect(idb.dbs.has("piayn-sessions")).toBe(false);
     env.lastMe = me(); // signed in again: a new answer
     expect(api.dcCtx()).toEqual({ build: B, owner: O, device: true });
+  });
+  test("(Stage 5.5n) the tab goes away or hides: what waits is written and committed in that task, nothing of it waiting for an answer; with the database not open yet, no open", async () => {
+    const idb = fakeIdb(), storage = fakeStorage();
+    const { env, api } = runFragment(idb, {}, storage);
+    const on = (t: string) => () => { for (const [n, fn] of env.listeners) if (n === t) fn({ persisted: true }); };
+    const pagehide = on("pagehide"), hide = () => { env.hidden = true; on("document:visibilitychange")(); env.hidden = false; };
+    env.current = "1";
+    api.dcSaw({ items: [{ type: "user", text: "one" }], cursor: CUR });
+    // not open yet (its boot waits for an idle moment): a frozen page would never see the open's answer, and its upgrade
+    // held every later page of the origin out of the database
+    pagehide();
+    hide();
+    expect(idb.asked).toEqual([]);
+    await until(() => idb.asked.includes("getAll")); // (its boot opened it and read what is kept)
+    await tick();
+    idb.asked.length = 0;
+    // open: one transaction, its puts and its commit before the handler returns; the eviction's read comes after
+    for (const leave of [pagehide, hide]) {
+      api.dcSaw({ items: [{ type: "user", text: "two" }], cursor: CUR2 });
+      env.current = "2";
+      api.dcSaw({ items: [{ type: "user", text: "three" }] });
+      env.current = "1";
+      leave();
+      expect(idb.asked).toEqual(["tx", "put", "put", "put", "put", "commit"]);
+      expect(JSON.parse(storage.m.get("piayn.dcHave")!)).toEqual({ 1: CUR2 }); // ("2" has no cursor)
+      await until(() => idb.asked.includes("getAll"));
+      await tick();
+      expect(JSON.parse(idb.dbs.get("piayn-sessions")!.stores.get("views")!.get("1")).items[0].text).toBe("two");
+      idb.asked.length = 0;
+    }
+    // nothing waits: nothing asked
+    pagehide();
+    expect(idb.asked).toEqual([]);
+  });
+  test("(Stage 5.5n) a load's boot that waits for an idle moment does nothing after a sign-out came: the database is not made again", async () => {
+    const idb = fakeIdb();
+    const { api } = runFragment(idb);
+    api.dcCtx(); // (its boot waits for an idle moment)
+    api.dcSignedOut(); // (a 401: the device's copy goes)
+    await tick(60);
+    expect(idb.asked).toEqual([]);
+    expect(idb.dbs.has("piayn-sessions")).toBe(false);
   });
   test("eviction: what every tab keeps stays within DEVICE_CACHE_LIMIT, the session used longest ago first; a state over DEVICE_CACHE_RECORD_MAX stays in memory", async () => {
     const idb = fakeIdb();

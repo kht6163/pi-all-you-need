@@ -14,6 +14,11 @@
 // fires) counts as nothing kept after app.d/device-cache.js DC_OPEN_MS: the stream that named the kept cursor opens
 // again without it and the server's state shows (before, the log stayed empty for good). The stub is taken away and
 // the page reloaded at the end of that step.
+// Stage 5.5n: the page goes for the other server's origin while a state waits for its timer (Chrome keeps it frozen in
+// its back/forward cache): what waited is stored as it goes, and the next page of its origin opens the database. Before,
+// the pagehide's write waited for an answer a frozen page never gets: it was lost, and when it had to open the database
+// first it froze in its upgrade, so no later page of the origin could open it (indexedDB.open answered nothing; the
+// module files ran without the back/forward cache since Stage 5.4n for it). The module ends with the database deleted.
 import { expect } from "bun:test";
 import { holdRequests, type Page } from "../helpers/browser.ts";
 import { freshSession, submit, type E2EStep } from "../helpers/e2e.ts";
@@ -29,6 +34,15 @@ async function settles(page: Page, expr: string, what: string, ms = 8000): Promi
   }
 }
 const answered = `!busy && [...document.querySelectorAll("#col .msg-assistant")].some((n) => n.textContent.includes("stub reply: keep me"))`;
+/** (Stage 5.5n) The page goes to `url` (a new document) and has the app there. */
+async function go(page: Page, url: string, what: string): Promise<void> {
+  await page.eval(`window.__e2eDcAway = true`);
+  await page.send("Page.navigate", { url });
+  await page.until(`!window.__e2eDcAway && document.readyState === "complete" && !document.getElementById("app").hidden && typeof lastMe !== "undefined" && !!lastMe && !!lastMe.cache`, what);
+}
+/** A promise's answer in the page, or `none` if it has not answered in `ms`. */
+const within = (expr: string, ms: number) => `new Promise((res) => { const t = setTimeout(() => res("none"), ${ms}); Promise.resolve(${expr}).then((v) => { clearTimeout(t); res(v); }, (e) => { clearTimeout(t); res(String(e)); }); })`;
+const marked = (sid: string, n: number) => `dcRead(${JSON.stringify(sid)}, false).then((r) => !!r && JSON.parse(r.json).e2eLeft === ${n}, () => false)`;
 
 export default [
   {
@@ -135,6 +149,52 @@ export default [
       } finally {
         await page.eval(`window.fetch = window.__e2eFetch`);
       }
+      expect(page.errors).toEqual([]);
+    },
+  },
+  {
+    name: "device-cache (Stage 5.5n): a page that goes for another origin while a state waits stores it, and leaves the next page of its origin the database",
+    timeout: 40_000,
+    async run(ctx) {
+      const { page } = ctx;
+      const sid = await freshSession(ctx), here = ctx.fragSrv.base;
+      await page.until(`lastState && current === ${JSON.stringify(sid)}`, "the session's state");
+      // the database open (the load's boot opens it): the state that waits for its timer (2 s) is stored as the page goes
+      // (Chrome keeps it frozen in its back/forward cache)
+      await settles(page, `dcOpen().then(() => true, () => false)`, "the database open");
+      await page.eval(`dcSaw({ ...lastState, e2eLeft: 1 })`); // (marked: told from what was stored before)
+      expect(await page.eval<boolean>(`dcTimers.has(${JSON.stringify(sid)})`)).toBe(true);
+      await go(page, `${ctx.srv.base}/`, "the other origin's page");
+      await go(page, `${here}/#${sid}`, "a new page of the origin");
+      await settles(page, marked(sid, 1), "what waited, stored as the page went", 3000);
+      // nothing left behind (no store of this page's later states either: a timer's write would make it again; the frozen
+      // page lets go of it)
+      await page.eval(`dcSignedOut(); dcClear()`);
+      await settles(page, `${hasDb}.then((h) => !h)`, "the database deleted");
+      // a page that goes before its database is open (as in a load's first moments), on an origin that never had the
+      // database (localhost): it opens nothing, and the next page of the origin opens the database at once (before, the
+      // open its pagehide began froze in its upgrade: indexedDB.open answered nothing, dcOpen gave up after a second, and
+      // no later page of the origin had a device cache). There its boot is held back and its opens never answer (as in
+      // the Stage 4.9e step: given up after DC_OPEN_MS) until it is about to go
+      const fresh = `http://localhost:${ctx.fragSrv.port}`;
+      const { identifier } = (await page.send("Page.addScriptToEvaluateOnNewDocument", { source: `if (location.hostname === "localhost") { window.requestIdleCallback = () => 0; const open = indexedDB.open.bind(indexedDB); indexedDB.open = (...a) => (window.__e2eDcOpens = (window.__e2eDcOpens || 0) + 1, window.__e2eDcOpen ? open(...a) : {}); }` })) as { identifier: string };
+      let sid2 = "";
+      try {
+        await go(page, `${fresh}/`, "the app on a new origin");
+        await page.until(`!document.getElementById("new").disabled`, "New");
+        await page.eval(`document.getElementById("new").click()`);
+        await page.until(`/^#\\d+$/.test(location.hash) && current === location.hash.slice(1) && lastState && dcTimers.has(current)`, "a new session there, its state waiting to be stored");
+        sid2 = await page.eval<string>(`current`);
+        await page.until(`dcOpening === null`, "its opens given up");
+        await page.eval(`window.__e2eDcOpen = true`);
+        await go(page, `${ctx.srv.base}/`, "the other origin's page");
+      } finally {
+        await page.send("Page.removeScriptToEvaluateOnNewDocument", { identifier });
+      }
+      await go(page, `${fresh}/#${sid2}`, "a new page of that origin");
+      expect(await page.eval<string>(within(`dcOpen().then(() => "open")`, 3000))).toBe("open");
+      await page.eval(`dcSignedOut(); dcClear()`);
+      await settles(page, `${hasDb}.then((h) => !h)`, "its database deleted");
       expect(page.errors).toEqual([]);
     },
   },

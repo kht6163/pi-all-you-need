@@ -21,6 +21,7 @@ let dcSignedOutMe = null; // lastMe as it was at the last sign-out: no cache und
 let dcBooted = false; // this load's prune and warm-up started
 let dcGen = 0; // bumped by a sign-out: a write begun before it is not made
 let dcOpening = null; // the database being opened (a promise), or null
+let dcDb = null; // the database once open (dcOpening's answer), for a write that may not wait for one (dcFlushAll)
 let dcLoading = null; // { id, p }: the opening session's state on its way from the device (p: the state, or undefined)
 const dcNoHave = new Set(); // sessions whose stream opens again without a cursor or deltas (until their next state)
 let dcSeq = 0; // bumped by every session stream that opens: a state waiting for an older one's kept state is dropped
@@ -29,7 +30,7 @@ let dcPushed = 0; // states made from a push's delta (only what changed since th
 /** What kept sessions are good for now (/api/me cache), or null. The first call of a load starts dcBoot. */
 function dcCtx() {
   const ctx = deviceCacheCtx(lastMe, dcSignedOutMe);
-  if (ctx && !dcBooted) { dcBooted = true; dcIdle(() => dcBoot(ctx)); }
+  if (ctx && !dcBooted) { dcBooted = true; const gen = dcGen; dcIdle(() => dcBoot(ctx, gen)); }
   return ctx;
 }
 function dcIdle(f) { if (typeof requestIdleCallback === "function") requestIdleCallback(() => f(), { timeout: 3000 }); else setTimeout(f, 200); }
@@ -50,7 +51,9 @@ function dcOpen() {
       clearTimeout(timer);
       const db = req.result;
       if (late) { db.close(); return; } // (given up on: nothing uses it)
-      db.onversionchange = () => { db.close(); dcOpening = null; }; // another tab deletes it: let go
+      db.onversionchange = () => { db.close(); dcOpening = null; if (dcDb === db) dcDb = null; }; // another tab deletes it: let go
+      db.onclose = () => { if (dcDb === db) { dcDb = null; dcOpening = null; } }; // (closed by the browser)
+      dcDb = db;
       resolve(db);
     };
     req.onerror = () => { clearTimeout(timer); reject(req.error); };
@@ -81,6 +84,14 @@ async function dcWrite(id, json, info, gen, have) {
   if (gen !== dcGen) return;
   dcIndexEdit((m) => { for (const d of dropped) m.delete(d); if (have && !dropped.includes(id)) m.set(id, have); else m.delete(id); });
 }
+/** Drop the sessions used longest ago until all kept fits (lib deviceCacheEvict), after dcFlushAll's write. */
+async function dcEvict() {
+  const tx = (await dcOpen()).transaction(["views", "info"], "readwrite"), all = tx.objectStore("info");
+  const dropped = deviceCacheEvict(await dcReq(all.getAll()), DEVICE_CACHE_LIMIT);
+  for (const drop of dropped) { all.delete(drop); tx.objectStore("views").delete(drop); }
+  await dcDone(tx);
+  if (dropped.length) dcIndexEdit((m) => { for (const d of dropped) m.delete(d); });
+}
 /** Drop the kept sessions `ids`. */
 async function dcDrop(ids) {
   if (!ids.length) return;
@@ -95,6 +106,7 @@ function dcClear() {
   const idb = dcIdb();
   if (!idb) return;
   dcOpening = null;
+  dcDb = null;
   try { idb.deleteDatabase(DC_DB); } catch {}
 }
 // The cursors of the states kept on the device, by session (Stage 4.5c): in localStorage ("piayn.dcHave", lib
@@ -109,17 +121,22 @@ function dcIndexEdit(f) {
     if (m.size) localStorage.setItem(DC_INDEX, deviceCacheIndexText(m)); else localStorage.removeItem(DC_INDEX);
   } catch {}
 }
-/** A load's first context: records of another owner or build go, the sessions used last come back into memory. */
-async function dcBoot(ctx) {
-  if (!dcIdb()) return;
+/**
+ * A load's first context: records of another owner or build go, the sessions used last come back into memory. Not
+ * after a sign-out (`gen`, Stage 5.5n): one that came while it waited or read would have the database made again.
+ */
+async function dcBoot(ctx, gen) {
+  if (!dcIdb() || gen !== dcGen) return;
   if (!ctx.device) { dcClear(); return; }
   try {
     const infos = await dcReq((await dcOpen()).transaction("info").objectStore("info").getAll());
+    if (gen !== dcGen) return;
     const stale = deviceCacheStale(infos, ctx);
     await dcDrop(stale);
     const kept = new Set(infos.filter((i) => i && !stale.includes(i.id)).map((i) => i.id));
     dcIndexEdit((m) => { for (const id of [...m.keys()]) if (!kept.has(id)) m.delete(id); }); // (a record gone another way)
     for (const id of deviceCacheWarm(infos, ctx).reverse()) { // (oldest use first: the newest ends last in dcMem)
+      if (gen !== dcGen) return;
       if (dcMem.has(id)) continue;
       const r = await dcRead(id, false);
       const now = deviceCacheCtx(lastMe, dcSignedOutMe);
@@ -176,20 +193,48 @@ function dcLater(id) {
   w.timer = setTimeout(() => dcFlush(id), Date.now() - w.first >= 15000 ? 0 : 2000);
   dcTimers.set(id, w);
 }
-function dcFlush(id) {
+/** The session's waiting state as a record to store ({json, info, have}), or null (none, or not to be stored); its timer goes. */
+function dcRecord(id) {
   const w = dcTimers.get(id);
   if (w) clearTimeout(w.timer);
   dcTimers.delete(id);
   const m = dcMem.get(id), ctx = deviceCacheCtx(lastMe, dcSignedOutMe);
-  if (!m || !ctx || !ctx.device || m.owner !== ctx.owner || m.build !== ctx.build || !dcIdb()) return;
+  if (!m || !ctx || !ctx.device || m.owner !== ctx.owner || m.build !== ctx.build || !dcIdb()) return null;
   let json;
-  try { json = JSON.stringify(m.state); } catch { return; }
-  if (json.length > DEVICE_CACHE_RECORD_MAX) return; // (kept in memory only)
-  dcWrite(id, json, { v: DEVICE_CACHE_V, owner: m.owner, build: m.build, size: json.length }, dcGen, deviceCacheHave(m.state)).catch(() => {});
+  try { json = JSON.stringify(m.state); } catch { return null; }
+  if (json.length > DEVICE_CACHE_RECORD_MAX) return null; // (kept in memory only)
+  return { json, info: { v: DEVICE_CACHE_V, owner: m.owner, build: m.build, size: json.length }, have: deviceCacheHave(m.state) };
 }
-function dcFlushAll() { for (const id of [...dcTimers.keys()]) dcFlush(id); }
-addEventListener("pagehide", dcFlushAll);
-document.addEventListener("visibilitychange", () => { if (document.hidden) dcFlushAll(); });
+function dcFlush(id) {
+  const r = dcRecord(id);
+  if (r) dcWrite(id, r.json, r.info, dcGen, r.have).catch(() => {});
+}
+/**
+ * Every state that waits, stored now: when the tab goes away (pagehide) or hides (`leaving`), and for a test. (Stage
+ * 5.5n) With the database open, in one transaction made and committed in this task, nothing of it waiting for an
+ * answer, and the eviction a moment after it. A page the browser keeps (Chrome's back/forward cache) is frozen right
+ * after its pagehide and runs no more JavaScript: dcWrite's eviction read never got its answer there, so its write never
+ * ended (it was lost, its locks held), and one that had to open the database first froze in its upgrade, which held
+ * every later page of the origin out of the database (indexedDB.open answered nothing until that page went; the device
+ * cache dead meanwhile). Not open yet: `leaving` stores nothing now (the timers stay: they store it if the page comes
+ * back or the tab only hid), else each as its timer does.
+ */
+function dcFlushAll(leaving) {
+  const db = dcDb;
+  if (!db) { if (!leaving) for (const id of [...dcTimers.keys()]) dcFlush(id); return; }
+  const recs = [];
+  for (const id of [...dcTimers.keys()]) { const r = dcRecord(id); if (r) recs.push({ id, ...r }); }
+  if (!recs.length) return;
+  try {
+    const tx = db.transaction(["views", "info"], "readwrite");
+    for (const r of recs) { tx.objectStore("views").put(r.json, r.id); tx.objectStore("info").put({ id: r.id, ...r.info, usedAt: Date.now() }, r.id); }
+    if (typeof tx.commit === "function") tx.commit(); // (now: not once its requests' answers are seen, which a frozen page never does)
+  } catch { return; }
+  dcIndexEdit((m) => { for (const r of recs) if (r.have) m.set(r.id, r.have); else m.delete(r.id); });
+  setTimeout(() => dcEvict().catch(() => {}), 0); // (not before a frozen page wakes: what it stored may exceed the limit until then)
+}
+addEventListener("pagehide", () => dcFlushAll(true));
+document.addEventListener("visibilitychange", () => { if (document.hidden) dcFlushAll(true); });
 /** A session deleted (here or elsewhere): what was kept of it goes. */
 function dcForget(id) {
   dcMem.delete(id);
