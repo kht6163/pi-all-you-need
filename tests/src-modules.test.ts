@@ -7,12 +7,19 @@
 //   globals aside, no @types/bun here) are none.
 // - No value-import cycle in src/: a module split from agent.ts imports agent.ts for types only (`import type`), as no
 //   module agent.ts loads imports it back (in a cycle one module's top level runs before the other's exports exist).
+// - What moved (from 5.7s2 on, a row per Stage): the new module exports each name, agent.ts declares none of them, and
+//   agent.ts's export of a name it exported before is the same value (so every module importing it from there is as it
+//   was). The transcript's kinds stay in their order (the moves register them as agent.ts did, A1 -> A2 -> A3).
 // Run: bun test tests/src-modules.test.ts
 import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import ts from "typescript";
-import { ROOT } from "./helpers/env.ts";
+import * as agent from "../src/agent.ts";
+import { cleanEnv, ROOT } from "./helpers/env.ts";
+import { missingFrom } from "./helpers/source.ts";
+
+cleanEnv();
 
 const SRC = join(ROOT, "src");
 const files = (readdirSync(SRC, { recursive: true }) as string[]).filter((f) => f.endsWith(".ts")).map((f) => join(SRC, f)).sort();
@@ -80,8 +87,47 @@ describe("src/ modules (Stage 5.7s1)", () => {
     for (const f of files) if (!index.has(f)) visit(f);
     expect(cycles).toEqual([]);
     // the graph sees agent.ts's imports and its importers (the check is not vacuous)
-    const agent = join(SRC, "agent.ts");
-    expect(graph.get(agent)!.length).toBeGreaterThan(20);
-    expect([...graph].filter(([, ds]) => ds.includes(agent)).map(([f]) => rel(f))).toEqual(expect.arrayContaining(["src/server.ts", "src/features/plan.ts"]));
+    const agentTs = join(SRC, "agent.ts");
+    expect(graph.get(agentTs)!.length).toBeGreaterThan(20);
+    expect([...graph].filter(([, ds]) => ds.includes(agentTs)).map(([f]) => rel(f))).toEqual(expect.arrayContaining(["src/server.ts", "src/features/plan.ts"]));
+  });
+});
+
+/** The names a file declares at its top level (functions, classes, variables, types, enums). */
+function topLevelNames(file: string): Set<string> {
+  const sf = ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.ESNext, false);
+  const out = new Set<string>();
+  for (const st of sf.statements) {
+    if (ts.isVariableStatement(st)) { for (const d of st.declarationList.declarations) if (ts.isIdentifier(d.name)) out.add(d.name.text); }
+    else if ((ts.isFunctionDeclaration(st) || ts.isClassDeclaration(st) || ts.isTypeAliasDeclaration(st) || ts.isInterfaceDeclaration(st) || ts.isEnumDeclaration(st)) && st.name) out.add(st.name.text);
+  }
+  return out;
+}
+
+/**
+ * What moved out of src/agent.ts, a row per Stage: [the module, the names agent.ts exports again (the same values), the
+ * names agent.ts only uses (it never exported them)].
+ */
+const MOVED_FROM_AGENT: [string, string[], string[]][] = [
+  ["transcript.ts", ["entryViewKinds", "noteCodes", "uploadOwner"], ["entryViews", "stamp", "textOf", "userItem"]], // 5.7s2: the table and its helpers
+];
+
+describe("moved out of src/agent.ts (Stage 5.7s2 on)", () => {
+  test("each moved name: its module exports it, agent.ts declares it no more, agent.ts's export is the module's", async () => {
+    const declared = topLevelNames(join(SRC, "agent.ts"));
+    for (const [file, again, used] of MOVED_FROM_AGENT) {
+      const mod = await import(join(SRC, file));
+      for (const name of [...again, ...used]) {
+        expect([file, name, mod[name] !== undefined, declared.has(name)]).toEqual([file, name, true, false]);
+      }
+      for (const name of again) expect([file, name, (agent as any)[name] === mod[name]]).toEqual([file, name, true]);
+    }
+  });
+
+  test("the transcript's kinds keep the order agent.ts registered them in", () => {
+    const before = ["piayn.schedule", "piayn.goal", "piayn.worktree", "piayn.revert", "piayn.branch", "piayn.shell", "piayn.background", "piayn.subagent",
+      "piayn.subagent-report", "piayn.workflow", "piayn.subagent-message", "piayn.pip-report", "piayn.pr-watch", "piayn.pr-watch-report", "piayn.pr-comment",
+      "piayn.team-member", "piayn.team-message", "piayn.spend", "piayn.push", "pi.user", "piayn.user", "pi.assistant", "pi.tool-result", "pi.compaction", "pi.reset"];
+    expect(missingFrom(agent.entryViewKinds(), before)).toEqual([]);
   });
 });

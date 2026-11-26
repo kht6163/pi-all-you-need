@@ -32,7 +32,7 @@ import { CONTEXT_FILES_EXTENSION, createContextFiles } from "./context-files.ts"
 import { extensionDefaults, type ExtensionSettings } from "./features/extensions.ts";
 import { createRememberTool, MEMORY_EXTENSION, memoryCall, memorySection, REMEMBER_TOOL, type MemoryStore } from "./memory.ts";
 import { sectionTable } from "./features/sections.ts";
-import { entryViewTable, type EntryViewContext, type Stamp } from "./features/entry-views.ts";
+import type { EntryViewContext, Stamp } from "./features/entry-views.ts";
 import { toolGuardTable } from "./features/tool-guards.ts"; // beforeTool's guard table (Stage 3.4u)
 import type { CommandSources, Expanded } from "./prompts.ts";
 import { cleanTitle, titleRequest, TITLE_MAX_TOKENS, TITLE_TIMEOUT_MS, wantsTitle } from "./titles.ts";
@@ -43,7 +43,7 @@ import { blockedInPlanMode, blockedReadOnly, PLANNING, planField, READ_ONLY, reg
 import { allDone, createProgressTool, messageText, parseChecklist, PROGRESS_EXTENSION, PROGRESS_SCAN, PROGRESS_TOOL, progressCall, ProgressDoc, progressRow, progressState, shownList, type ProgressRow, type ProgressState, type StepList } from "./progress.ts"; // plan progress (Stage 5.2d, D274; its tool 5.2e, D275)
 import { createMcpTools, GATE_UNREADABLE, gateOf, gatePending, MCP_PROJECT, mcpCardOf, mcpExtensionName, mcpOrigin, noteMcpOrigin, openMcpGate, type McpCard, type McpGate, type McpTools, type McpToolSource } from "./mcp/tools.ts"; // MCP servers' tools (Stage 3.7f; the unattended gate, 3.7g)
 import { checkTail, CHECK_TIMEOUT_MS, COUNTED, CUT_OFF_TAIL, GOAL_ENTRY_KIND, GOAL_PREFIX, GOAL_CHECK_NOTES, GOAL_EVENTS, goalCheckNote, goalContinue, goalEndField, goalEntryText, goalField, GoalRefused, goalSection, MAX_CHECKS, type GoalCheck, type GoalEnd, type GoalEvent, type GoalState, type GoalView } from "./goals.ts";
-import { createScheduleTask, MAX_SCHEDULES, SCHEDULE_ENTRY_KIND, SCHEDULE_GUIDE, ScheduleDoc, ScheduleRefused, scheduledContent, scheduleKind, schedulesField, scheduleNoteText, scheduleSkipText, SCHEDULED_PREFIX, ScheduleLate, SKIP_TEXT, type ScheduleItem, type ScheduleRequest, type ScheduleView, type SendOutcome } from "./schedules.ts";
+import { createScheduleTask, MAX_SCHEDULES, SCHEDULE_ENTRY_KIND, SCHEDULE_GUIDE, ScheduleDoc, ScheduleRefused, scheduledContent, scheduleKind, schedulesField, scheduleNoteText, scheduleSkipText, ScheduleLate, SKIP_TEXT, type ScheduleItem, type ScheduleRequest, type ScheduleView, type SendOutcome } from "./schedules.ts";
 import { nextRepeat } from "./when.ts"; // a resumed repeat's next run (Stage 5.0l)
 import { editTime, handOff, noSuchSchedule, ownItem, ScheduleStale, type ScheduleEdit } from "./schedules.ts"; // edit, pause (Stage 5.0l)
 import { createPip, isPipRelay, PIP_EXTENSION, PIP_RELAY_NOTE, PIP_REPORT_KIND, PIP_REPORT_STATUSES, VIA_PREFIX, type Pip, type PipDeps } from "./pip.ts";
@@ -70,16 +70,8 @@ import type { GhWrite } from "./github-write.ts";
 import { ATTACH_ENTRY_KIND, imageLimitsOf, MAX_ATTACHMENTS, sniffImage, UPLOAD_MAX_BYTES, type AttachmentRef, type ImageContent, type ImageMime, type ModelImageInput } from "./upload.ts";
 import { Refusal } from "./refusal.ts";
 import { NUM_ID } from "./ids.ts";
-
-/**
- * The transcript's entry kind -> item converters (Stage 3.0y, src/features/entry-views.ts): viewItems hands each entry
- * to its kind's converter. A feature registers its kind beside its own code below, with the note codes it emits.
- */
-const entryViews = entryViewTable();
-/** The kinds the transcript shows (tests: the fixture covers each). */
-export const entryViewKinds = (): string[] => entryViews.kinds();
-/** Every note code the transcript can emit (tests: each has a `note.<code>` text in every dictionary). */
-export const noteCodes = (): string[] => entryViews.noteCodes();
+import { entryViews, stamp, textOf, uploadOwner, userItem } from "./transcript.ts"; // the transcript's view (Stage 5.7s2, review R8 S9)
+export { entryViewKinds, noteCodes, uploadOwner } from "./transcript.ts";
 
 export const context = BACKGROUND_CONTEXT;
 
@@ -3750,8 +3742,6 @@ export function queuedEdit(content: unknown, entry: any, convId: string): Edited
 
 /** The goal hook's next message (goalYield): one text part, never a typed message's plain string. */
 const isGoalContinue = (content: any) => Array.isArray(content) && content.length === 1 && content[0]?.type === "text" && typeof content[0].text === "string";
-const textOf = (content: any) => typeof content === "string" ? content
-  : (content ?? []).filter((p: any) => p.type === "text").map((p: any) => p.text).join("");
 /**
  * The session's first message and its first finished answer (Stage 2.5r, the model-written title): the text as the
  * transcript shows it (a typed template / skill: its expansion; attachments: only the typed text), the answer's text,
@@ -3774,42 +3764,6 @@ export async function firstExchange(conv: any, pending?: { taskId: string; answe
   if (text !== undefined && cursor === undefined && pending?.answer?.stopReason === "stop") return { text, answer: textOf(pending.answer.content), taskId: pending.taskId };
   return undefined;
 }
-/**
- * The session whose uploads folder holds an attachment: the <id> of its stored path <prefix>/<id>/<name> (either
- * prefix). A fork's inherited messages hold the source's files (Stage 2.3e), so the thumbnail URL names that session
- * (GET /uploads/<name>?from=<owner>, allowed for the fork's ancestors only). Nothing for a path of another shape.
- */
-export const uploadOwner = (a: any): { owner?: string } => {
-  const m = typeof a?.path === "string" ? /(?:^|\/)(\d{1,15})\/([^/]+)$/.exec(a.path) : null;
-  return m && m[2] === a.name ? { owner: m[1] } : {};
-};
-/**
- * A user item for the UI. A message with attachments (entry kind piayn.user) shows only what the user typed (its first
- * text part, when userText says there was one) plus the references from the entry data: the note for the model and
- * the image parts never go into state (image base64 would be resent on every change).
- */
-const userItem = (content: any, entry: any) => {
-  if (entry?.kind !== ATTACH_ENTRY_KIND) return { type: "user", text: textOf(content) };
-  const data = entry.data ?? {};
-  const first = Array.isArray(content) ? content.find((p: any) => p?.type === "text") : undefined;
-  const text = data.userText ? (typeof content === "string" ? content : String(first?.text ?? "")) : "";
-  const attachments = (Array.isArray(data.attachments) ? data.attachments : []).slice(0, MAX_ATTACHMENTS).map((a: any) => ({
-    name: String(a?.name ?? ""), display: String(a?.display ?? a?.name ?? ""), size: Number(a?.size) || 0, mime: String(a?.mime ?? ""), image: a?.image === true, sent: a?.sent === true,
-    ...uploadOwner(a),
-  }));
-  // a typed template / skill command (Stage 2.5e): what was typed, shown with the text it became folded below it
-  const c = data.command;
-  const command = c && typeof c.typed === "string" && (c.kind === "template" || c.kind === "skill") ? { command: { kind: c.kind, name: String(c.name ?? ""), typed: c.typed } } : {};
-  // a scheduled message (Stage 2.5k): the text without the prefix the model got, and the mark
-  // (one PiP scheduled into a session, Stage 3.3h: its VIA_PREFIX after that prefix goes too, and it is marked via "pip")
-  if (data.scheduled) {
-    const t = text.startsWith(SCHEDULED_PREFIX) ? text.slice(SCHEDULED_PREFIX.length) : text;
-    return { type: "user", text: t.startsWith(VIA_PREFIX) ? t.slice(VIA_PREFIX.length) : t, attachments, ...command, scheduled: true, ...(t.startsWith(VIA_PREFIX) ? { via: "pip" } : {}) };
-  }
-  // a message PiP sent (Stage 3.3h): the text without the prefix the model got, and the mark
-  if (data.via === "pip") return { type: "user", text: text.startsWith(VIA_PREFIX) ? text.slice(VIA_PREFIX.length) : text, attachments, ...command, via: "pip" };
-  return { type: "user", text, attachments, ...command };
-};
 
 export type SummarizeOptions = {
   contextWindow?: (provider: string, modelId: string) => number | undefined;
@@ -3957,17 +3911,6 @@ export function usageSummary(value: any, opts: SummarizeOptions = {}) {
   };
 }
 
-/**
- * An item's origin (Stage 2.3c): the pi-durable entry id it came from and its time `at` (ms): the message timestamp
- * pi-durable / pi-ai stamp on every user, assistant and tool-result message (for a display-only entry without one,
- * `timed.at`), kept only when positive and within the Date range (so the browser can format it). Left out when
- * unknown, so an item without them is what it was before. The client's reconcile keys do not use them
- * (PiaynLib.itemKeys): a live answer, which has no entry yet, keeps its node when it is stored.
- */
-const stamp = (entry: any, timed: any): Stamp => {
-  const id = Number(entry?.id), at = timed?.timestamp ?? timed?.at;
-  return { ...(entry?.id !== undefined && Number.isFinite(id) ? { entryId: id } : {}), ...(typeof at === "number" && Number.isFinite(at) && at > 0 && at <= 8.64e15 ? { at } : {}) };
-};
 /**
  * summarize's items, NOT masked and not clipped (raw tool outputs and texts): summarize masks them; historyItems also
  * counts them per entry without masking (masking every full tool output of each scanned page was its cost). Never sent
