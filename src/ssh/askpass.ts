@@ -17,7 +17,7 @@
 import { randomBytes } from "node:crypto";
 import { chmodSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { maskAll, MIN_SECRET_LENGTH, registerSecret } from "../mask.ts";
+import { maskClip, MIN_SECRET_LENGTH, registerSecret } from "../mask.ts";
 import { SSH_LIMITS, type SshAuthEvent } from "./types.ts";
 
 /** The env variable the askpass reads its attempt's token from (the master's env only). */
@@ -46,7 +46,7 @@ s.on("end", fail);
 `;
 
 /** A question shown in the UI as text (the remote's words are data): masked, no control or format characters, 200 characters. */
-export const promptText = (p: string): string => maskAll(p).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, " ").trim().slice(0, SSH_LIMITS.promptChars);
+export const promptText = (p: string): string => maskClip(p, SSH_LIMITS.promptChars, { tidy: (t) => t.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, " ").trim() });
 
 type Pending = { id: string; ev: Extract<SshAuthEvent, { echo: boolean }>; reply: (answer: string | null) => void };
 export type AuthAttempt = {

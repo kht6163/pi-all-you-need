@@ -31,7 +31,7 @@
 import { createHash } from "node:crypto";
 import { defineDoc, defineTool } from "@earendil-works/pi-durable";
 import { registerExtension } from "./features/extensions.ts";
-import { maskAll } from "./mask.ts";
+import { maskClip } from "./mask.ts";
 import { registerReadOnlyCheck } from "./plan.ts";
 import { Type } from "./schema.ts";
 
@@ -80,10 +80,7 @@ const depthOf = (lead: string): number => { let n = 0; for (const c of lead) n +
 
 /** Masked whole, one line, cut to `n` characters (never through a surrogate pair). */
 export function stepText(s: string, n = STEP_CHARS): string {
-  const one = maskAll(String(s ?? "")).replace(/\s+/g, " ").trim();
-  if (one.length <= n) return one;
-  const cut = one.slice(0, n - 1);
-  return `${/[\uD800-\uDBFF]$/.test(cut) ? cut.slice(0, -1) : cut}…`;
+  return maskClip(String(s ?? ""), n, { tidy: (t) => t.replace(/\s+/g, " ").trim(), more: "…" }); // (never through a marker or a pair)
 }
 
 /** The key of a list: its counts and its steps (state and name), hashed. */

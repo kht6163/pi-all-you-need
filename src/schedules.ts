@@ -40,7 +40,7 @@
  */
 import { defineDoc, defineTask, InboxDoc, type TaskRuntime } from "@earendil-works/pi-durable";
 import { checkMoment, checkRepeat, describeRepeat, knownZone, nextRepeat, outsideWindow, parseWhen, WhenError, type Repeat } from "./when.ts";
-import { maskAll, maskExec } from "./mask.ts";
+import { maskAll, maskClip, maskExec } from "./mask.ts";
 import { HeldDoc } from "./held.ts";
 import { isJsonObject, Refusal } from "./refusal.ts";
 import { terminal as finished } from "./durable-wait.ts";
@@ -147,7 +147,7 @@ export function scheduleRequest(body: any, now: number, serverZone = Intl.DateTi
   if (body.text !== undefined && typeof body.text !== "string") throw new ScheduleRefused("text must be text", "bad_schedule", 400);
   const zone = zoneOf(body) ?? serverZone;
   const parsed = whenRefused(() => parseWhen(body.when, now, zone));
-  if (body.text !== undefined && parsed.rest !== "") throw new ScheduleRefused(`"${maskAll(parsed.rest).slice(0, 200)}" is not part of a time`, "bad_when", 400);
+  if (body.text !== undefined && parsed.rest !== "") throw new ScheduleRefused(`"${maskClip(parsed.rest, 200)}" is not part of a time`, "bad_when", 400);
   const text = textOf(body.text ?? parsed.rest);
   return { next: parsed.next, ...(parsed.every ? { every: parsed.every } : {}), zone, text };
 }
@@ -176,7 +176,7 @@ export function scheduleEdit(body: any): ScheduleEdit {
 export function editTime(time: NonNullable<ScheduleEdit["time"]>, now: number, zone: string): { next: number; every?: Repeat } {
   if ("when" in time) {
     const parsed = whenRefused(() => parseWhen(time.when, now, zone));
-    if (parsed.rest !== "") throw new ScheduleRefused(`"${maskAll(parsed.rest).slice(0, 200)}" is not part of a time`, "bad_when", 400);
+    if (parsed.rest !== "") throw new ScheduleRefused(`"${maskClip(parsed.rest, 200)}" is not part of a time`, "bad_when", 400);
     return { next: parsed.next, ...(parsed.every ? { every: parsed.every } : {}) };
   }
   return timeOfData(time, now, zone);
@@ -350,7 +350,7 @@ export function createScheduleTask(deps: ScheduleTaskDeps) {
             cur.skipped = (Number(cur.skipped) || 0) + 1;
             cur.skippedAt = now;
             cur.next = nextRepeat(cur.every as Repeat, now, cur.zone);
-            await tx.appendEntry(runtime.conversationId, { kind: SCHEDULE_ENTRY_KIND, data: { event: "skipped", id, text: maskAll(String(cur.text ?? "")).slice(0, SKIP_TEXT), ...(skipHeld ? { held: true } : {}), at: now } });
+            await tx.appendEntry(runtime.conversationId, { kind: SCHEDULE_ENTRY_KIND, data: { event: "skipped", id, text: maskClip(String(cur.text ?? ""), SKIP_TEXT), ...(skipHeld ? { held: true } : {}), at: now } });
             skip = JSON.parse(JSON.stringify(cur)) as ScheduleItem;
             return { status: "running", checkpoint: { phase: "wait" } };
           }, context);

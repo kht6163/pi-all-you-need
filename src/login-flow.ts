@@ -8,7 +8,7 @@ import { randomBytes } from "node:crypto";
 import type { AuthEvent, AuthPrompt, AuthType, Credential, LoginOptions, MutableModels } from "@earendil-works/pi-ai";
 import { ModelsError } from "@earendil-works/pi-ai/models";
 import { LoginError } from "./credentials.ts";
-import { containsKnownSecret, errLine, maskAll, MIN_SECRET_LENGTH } from "./mask.ts";
+import { containsKnownSecret, errLine, maskAll, maskClip, MIN_SECRET_LENGTH } from "./mask.ts";
 import { HIDDEN_PROVIDERS, MAX_DEPLOYMENT_MAP, validSecretAnswer, validTextAnswer, type ProviderDirectory } from "./registry.ts";
 
 type Log = (...a: unknown[]) => void;
@@ -72,7 +72,7 @@ export function safeEventUrl(u: unknown): boolean {
 }
 
 /** Masks first, then cuts: cutting first would leave the head of a known secret that crosses the cut unrecognisable. */
-const maskText = (v: unknown, max = 2000) => (typeof v === "string" ? maskAll(v).slice(0, max) : undefined);
+const maskText = (v: unknown, max = 2000) => (typeof v === "string" ? maskClip(v, max) : undefined);
 const bounded = (n: unknown) => (typeof n === "number" && Number.isFinite(n) && n >= 0 && n <= 86_400 ? n : undefined);
 
 export class LoginFlows {
@@ -221,7 +221,7 @@ export class LoginFlows {
 
   private fail(flow: Flow, e: unknown) {
     const code = this.classify(flow, e);
-    let detail = maskAll(String((e as any)?.message ?? e ?? "")).slice(0, 4 * DETAIL_MAX);
+    let detail = maskClip(String((e as any)?.message ?? e ?? ""), 4 * DETAIL_MAX);
     for (const a of flow.answers) if (a.length >= 4) detail = detail.split(a).join("[answer]");
     flow.error = { code, detail: detail.slice(0, DETAIL_MAX) };
     flow.state = "failed";

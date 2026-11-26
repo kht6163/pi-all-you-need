@@ -37,7 +37,7 @@ import { registerExtension } from "./features/extensions.ts";
 import { unfence } from "./fence.ts";
 import { chooseLinkedModel, keyOf, type LinkedModelDeps } from "./linked-models.ts";
 import { LINK_NAME, linkKind, registerLinkKind, type SessionLink } from "./links.ts";
-import { errLine, maskAll, maskExec } from "./mask.ts";
+import { errLine, maskClip } from "./mask.ts";
 import { resolveDef, withDefInstructions, type FoundDef } from "./agent-defs.ts";
 import { createLinkedSession, freeLinkedName } from "./linked-session.ts";
 import { modelFailure, MODEL_FAILED, whyUnanswered, type CardAgent, type StallNews } from "./subagents.ts";
@@ -183,7 +183,7 @@ export async function memberFolder(o: { asked: unknown; leadCwd: string | undefi
   if (typeof a !== "string" || a.length > MAX_CWD || a.includes("\0")) return { refuse: "cwd must be a folder path." };
   const top = o.worktree ?? o.root ?? o.leadCwd;
   if (!o.leadCwd || !top) return { refuse: "This session has no folder: a member starts only in it." };
-  const shown = maskAll(a).slice(0, 300);
+  const shown = maskClip(a, 300);
   const where = o.worktree ? "your worktree" : "the project";
   const topReal = await io.realpath(top), leadReal = await io.realpath(o.leadCwd);
   if (topReal === undefined || leadReal === undefined) return { refuse: "Your folder is gone: a member cannot start in it." };
@@ -197,7 +197,7 @@ export async function memberFolder(o: { asked: unknown; leadCwd: string | undefi
   if (!(await io.isDir(real))) return { refuse: `${shown} is not a folder.` };
   if (real === leadReal) return { cwd: o.leadCwd };
   const rel = relative(topReal, real);
-  return { cwd: rel ? join(top, rel) : top, folder: maskAll(relative(leadReal, real)).slice(0, 300) };
+  return { cwd: rel ? join(top, rel) : top, folder: maskClip(relative(leadReal, real), 300) };
 }
 
 // (Stage 3.8e, D148, after pi-pocket e806009: when to start a member, when not, the first message; Stage 4.7n, D226,
@@ -521,7 +521,7 @@ export function createTeams(deps: TeamDeps) {
           if ((state.relay?.sent ?? 0) >= MAX_RELAYED) return false;
           state.relay = { sent: (state.relay?.sent ?? 0) + 1, at: Date.now() };
           const r = to === LEAD ? undefined : own(state.members, to) as TeamMember | undefined;
-          if (r) { r.asked = maskExec(message.trim()).slice(0, 300); r.askedAt = Date.now(); }
+          if (r) { r.asked = maskClip(message.trim(), 300, { exec: true }); r.askedAt = Date.now(); }
           if (fromLead) await follow(tx, api.conversationId, to, target, requestId);
           return true;
         }, context);
@@ -576,7 +576,7 @@ export function createTeams(deps: TeamDeps) {
           instructions: def ? withDefInstructions(memberInstructions(name), applied!.instructions) : leadOwn ? `${memberInstructions(name)}\n\n${leadOwn}` : memberInstructions(name),
           removeTools: deps.removeTools?.(), toolset,
         });
-        state.members[name] = { sessionId: cid, startedAt: now, asked: maskExec(message.trim()).slice(0, 300), askedAt: now, ...(pick.other ? { model: keyOf(run) } : {}), ...(where.folder ? { folder: where.folder } : {}), ...(def ? { agent: def.name } : {}) };
+        state.members[name] = { sessionId: cid, startedAt: now, asked: maskClip(message.trim(), 300, { exec: true }), askedAt: now, ...(pick.other ? { model: keyOf(run) } : {}), ...(where.folder ? { folder: where.folder } : {}), ...(def ? { agent: def.name } : {}) };
         state.relay = { sent: (state.relay?.sent ?? 0) + 1, at: now };
         // (Stage 5.0h) its first run's end comes back to the lead by itself (tables read above: tx.doc only below)
         await follow(tx, api.conversationId, name, cid, requestId);

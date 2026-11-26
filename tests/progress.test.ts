@@ -62,6 +62,7 @@ describe("parseChecklist", () => {
     const masked = parseChecklist(`- [ ] use ${SECRET} here\n- [ ] ${"x".repeat(STEP_CHARS - 10)} ${SECRET}\n`)!;
     expect(masked.steps[0]!.text).toBe("use [REDACTED] here");
     expect(masked.steps[1]!.text.length).toBeLessThanOrEqual(STEP_CHARS);
+    expect(masked.steps[1]!.text).toBe(`${"x".repeat(STEP_CHARS - 10)} …`); // (Stage 5.6s, maskClip: was "… [REDACTE…")
     expect(masked.steps.map((s) => s.text).join(" ")).not.toContain("ghp_");
   });
 

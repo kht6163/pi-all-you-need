@@ -18,7 +18,7 @@ import { DESIGN_EXTENSION } from "./design/limits.ts"; // design mode's switch (
 import { createDesignTool, designCall, DESIGN_TOOL, type DesignToolDeps } from "./design/tool.ts"; // the design tool (Stage 4.0e, D189)
 import { callPath, CODEMODE_TOOL_NAME, codemodeCalls, countNested, createCodemodeRuntime, fixCodemodeResult, forgetNested, lockedTool, MAX_NESTED_CALLS, onlyOffered, resolveCodeMode, SCRIPT_ONLY_TOOLS, type CodeMode, type CodemodeRuntime, type EffectiveCodeMode } from "./codemode.ts";
 import { transcriptMarkdown } from "./export.ts";
-import { containsKnownSecret, containsKnownSecretDeep, cutTail, DISPLAY_MAX_CHARS, errLine, type MaskMemo, maskAll, maskAllClipped, maskDeep, maskExec, maskExecDeep, scanExhausted } from "./mask.ts";
+import { containsKnownSecret, containsKnownSecretDeep, cutTail, DISPLAY_MAX_CHARS, errLine, maskClip, type MaskMemo, maskAll, maskAllClipped, maskDeep, maskExec, maskExecDeep, scanExhausted } from "./mask.ts";
 import { createStubModels, DEFAULT_MODEL_ID, maskingModels, type ModelResult, observingModels, PROVIDER_ID, responseSpeed, SECRET_REFUSED, STUB_PROVIDER, stubThinkingOn, timingModels } from "./models.ts";
 import { pricingModels, type PriceSource } from "./models.ts"; // estimated prices at request time (Stage 3.4f, src/prices.ts)
 import { CACHE_KEEPER_EXTENSION, createAgentCacheKeeper } from "./cache-keeper.ts"; // prompt cache warming (Stage 3.9w, D181)
@@ -849,10 +849,10 @@ export async function openAgent(opts: AgentOptions) {
     } finally { clearTimeout(timer); titleAborts.delete(ac); }
     if (titlesClosing) return;
     // only a reply that ended by itself: one cut off at the token limit is a model that went on, not a title
-    if (reply?.stopReason !== "stop") { opts.log(`session ${id}: no title (${String(reply?.stopReason ?? "no reply")}${reply?.errorMessage ? `: ${maskAll(String(reply.errorMessage)).slice(0, 200)}` : ""})`); return; }
+    if (reply?.stopReason !== "stop") { opts.log(`session ${id}: no title (${String(reply?.stopReason ?? "no reply")}${reply?.errorMessage ? `: ${maskClip(String(reply.errorMessage), 200)}` : ""})`); return; }
     const raw = cleanTitle(maskAll(textOf(reply.content)));
     let title: string;
-    try { title = maskAll(normalizeTitle(raw ?? "")).slice(0, TITLE_MAX); } catch { opts.log(`session ${id}: no title (the reply was no title)`); return; }
+    try { title = maskClip(normalizeTitle(raw ?? ""), TITLE_MAX); } catch { opts.log(`session ${id}: no title (the reply was no title)`); return; }
     const done = await withSessionLock(id, () => conv.commit(async (tx: any) => {
       const m = await tx.doc(SessionMeta, conv.id);
       // renamed (titleSet), deleted, or changed otherwise meanwhile: the reply is dropped
@@ -1146,7 +1146,7 @@ export async function openAgent(opts: AgentOptions) {
     const title = (set: boolean) => withSessionLock(String(conv.id), () => conv.commit(async (tx: any): Promise<string | undefined> => {
       const m = await tx.doc(SessionMeta, conv.id);
       if (!m.createdAt || m.deletedAt || m.titleSet) return undefined;
-      if (set && !m.title) return (m.title = maskAll(text).replace(/\s+/g, " ").trim().slice(0, TITLE_MAX));
+      if (set && !m.title) return (m.title = maskClip(text, TITLE_MAX, { tidy: (t) => t.replace(/\s+/g, " ").trim() }));
       if (!set && m.title === preTitle) m.title = "";
       return undefined;
     }, context)).catch(() => undefined);
@@ -2182,7 +2182,7 @@ async function sendWith(conv: any, text: string, o: SendOptions) {
         // a title the user set (rename) is never replaced by the first message
         // (an attachment-only message is titled by its file names)
         const titleSrc = command ? command.typed : text.trim() ? text : refs.map((r) => r.display).join(", ");
-        if (!m.title && !m.titleSet) m.title = maskAll(titleSrc).replace(/\s+/g, " ").trim().slice(0, TITLE_MAX);
+        if (!m.title && !m.titleSet) m.title = maskClip(titleSrc, TITLE_MAX, { tidy: (t) => t.replace(/\s+/g, " ").trim() });
         if (m.archivedAt) delete m.archivedAt; // a new message brings an archived session back to the list
         m.updatedAt = Date.now();
         // the unattended gate (Stage 3.7g, D141): a message a person did not send sets it in the commit that queues it,
@@ -2353,7 +2353,7 @@ async function changeMeta(conv: any, change: (m: any) => void, of: ProjectOfFn =
  */
 export async function renameSession(conv: any, raw: unknown, agent?: Pick<Agent, "projectOf"> & Partial<Pick<Agent, "activity" | "rowTags">>) {
   const t = normalizeTitle(raw);
-  return changeMeta(conv, (m) => { m.title = maskAll(t).slice(0, TITLE_MAX); m.titleSet = true; }, agent?.projectOf, statusOf(agent));
+  return changeMeta(conv, (m) => { m.title = maskClip(t, TITLE_MAX); m.titleSet = true; }, agent?.projectOf, statusOf(agent));
 }
 
 /**
@@ -2969,7 +2969,7 @@ entryViews.register(WORKFLOW_ENTRY_KIND, {
   view: (entry, { items }) => {
     const d = entry.data;
     if (!d || typeof d.run !== "string" || !/^wf\d{1,9}$/.test(d.run)) return;
-    items.push({ type: "workflow", run: d.run, ...(typeof d.name === "string" && d.name ? { name: maskAll(d.name).slice(0, 80) } : {}), ...(Number.isSafeInteger(d.nodes) && d.nodes > 0 ? { nodes: d.nodes } : {}), ...stamp(entry, d) });
+    items.push({ type: "workflow", run: d.run, ...(typeof d.name === "string" && d.name ? { name: maskClip(d.name, 80) } : {}), ...(Number.isSafeInteger(d.nodes) && d.nodes > 0 ? { nodes: d.nodes } : {}), ...stamp(entry, d) });
   },
 });
 // the parent agent's message in a subagent (Stage 4.7n, D226; after pi-pocket (MIT) 10303069): the parent's card (item
@@ -3114,7 +3114,7 @@ export async function forkPoint(conv: any, entryId: number): Promise<any> {
 }
 /** The " (fork)" a fork's title ends with (a resend's: " (edit)" / " (retry)"); the source's title is cut so the whole fits TITLE_MAX. */
 const FORK_SUFFIX = " (fork)";
-export const forkTitle = (title: string, suffix = FORK_SUFFIX): string => `${maskAll(title || "(untitled)").slice(0, TITLE_MAX - suffix.length)}${suffix}`;
+export const forkTitle = (title: string, suffix = FORK_SUFFIX): string => `${maskClip(title || "(untitled)", TITLE_MAX - suffix.length)}${suffix}`;
 /** How a branch differs from its source (branchSession): its title suffix, a model of its own, the resend's request id. */
 export type BranchOptions = { suffix?: string; model?: { ref: ModelRef; thinkingLevel: string }; requestId?: string };
 /** How many resend request ids a session's meta remembers (resends). */
@@ -3622,9 +3622,9 @@ export async function compactOutcome(agent: Pick<Agent, "harness" | "pip">, task
   const o = settled?.state?.outcome;
   if (!o) return { outcome: "started" };
   // PiP's own summary failed (Stage 3.4m, src/pip-compact.ts): its hook declined, so the task completed with no entry
-  if (o.status === "completed" && o.result?.entryId === undefined && o.result?.submissionId === undefined) { const why = agent.pip?.compactFailure(taskId); if (why) return { outcome: "failed", error: maskAll(why).slice(0, 300) }; }
+  if (o.status === "completed" && o.result?.entryId === undefined && o.result?.submissionId === undefined) { const why = agent.pip?.compactFailure(taskId); if (why) return { outcome: "failed", error: maskClip(why, 300) }; }
   if (o.status === "completed") return { outcome: o.result?.entryId === undefined && o.result?.submissionId === undefined ? "nothing" : "done" };
-  if (o.status === "failed") return { outcome: "failed", error: maskAll(String(o.error?.message ?? "")).slice(0, 300) };
+  if (o.status === "failed") return { outcome: "failed", error: maskClip(String(o.error?.message ?? ""), 300) };
   return { outcome: "aborted" };
 }
 

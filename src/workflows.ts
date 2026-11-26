@@ -31,7 +31,7 @@ import { onDocValue } from "./durable-views.ts";
 import { BACKGROUND, signalOf, terminal } from "./durable-wait.ts";
 import { createLinkedSession } from "./linked-session.ts";
 import { chooseLinkedModel, keyOf, type LinkedModelDeps } from "./linked-models.ts";
-import { errLine, maskAll, maskExec } from "./mask.ts";
+import { errLine, maskAll, maskClip, maskExec } from "./mask.ts";
 import { pathsOf } from "./path-flavor.ts";
 import type { ProjectBackend } from "./backend.ts";
 import type { HeldItem } from "./held.ts";
@@ -460,7 +460,7 @@ export function createWorkflows(deps: WorkflowDeps) {
       return terminal;
     }, context);
     if (wrote) changed(parentId);
-    if (o.status === "failed") deps.log(`session ${parentId}: workflow ${input.run} node ${input.node} (session ${input.sessionId}) failed: ${maskAll(o.why ?? "").slice(0, 200)}`);
+    if (o.status === "failed") deps.log(`session ${parentId}: workflow ${input.run} node ${input.node} (session ${input.sessionId}) failed: ${maskClip(o.why ?? "", 200)}`);
   };
   /** The node at work again (a held brief the person sent): running, the run follows. */
   const resumed = (runtime: any, context: any, input: NodeInput) => runtime.commit(async (tx: any) => {
@@ -622,7 +622,7 @@ export function createWorkflows(deps: WorkflowDeps) {
               delete n.revive;
               await tx.createTask(NodeTask, { run: rid, node: id, attempt: n.attempt, sessionId: n.sessionId, name, text: `${text}\n\n${footer}`, requestId: `workflow:${parentId}:${rid}:${id}:${n.attempt}`, deps: nd.dependsOn ?? [] }, BACKGROUND(parentId));
               const rec = own(sa.agents, name);
-              if (rec) { rec.asked = maskExec(text.trim()).slice(0, 300); rec.askedAt = now; }
+              if (rec) { rec.asked = maskClip(text.trim(), 300, { exec: true }); rec.askedAt = now; }
               started.push(name);
               continue;
             }
@@ -636,7 +636,7 @@ export function createWorkflows(deps: WorkflowDeps) {
             if (n.sessionId) n.attempts = [...(n.attempts ?? []), n.sessionId].slice(-5);
             n.sessionId = cid;
             sa.agents[name] = {
-              sessionId: cid, reported: [], spawnedAt: now, asked: maskExec(nd.brief.trim()).slice(0, 300), askedAt: now,
+              sessionId: cid, reported: [], spawnedAt: now, asked: maskClip(nd.brief.trim(), 300, { exec: true }), askedAt: now,
               ...(model?.other ? { model: keyOf(model) } : {}), ...(nd.toolset === "read-only" ? { toolset: "read-only" as const } : {}),
               workflow: { run: rid, node: id, attempt: n.attempt },
             };
@@ -1025,7 +1025,7 @@ export function workflowsView(doc: WorkflowsState | undefined, defs: WorkflowDef
         ...(nd.toolset === "read-only" ? { toolset: "read-only" as const } : {}), attempt: n.attempt,
         ...(n.sessionId ? { sessionId: n.sessionId } : {}), ...(n.waitsFor ? { waitsFor: n.waitsFor } : {}), ...(n.scopeWith ? { scopeWith: n.scopeWith } : {}),
         ...(n.queuedAt ? { queuedAt: n.queuedAt } : {}), ...(n.startedAt ? { startedAt: n.startedAt } : {}), ...(n.endedAt ? { endedAt: n.endedAt } : {}),
-        ...(n.error ? { error: maskAll(n.error).slice(0, MAX_ERROR) } : {}), ...(n.output ? { output: maskAll(n.output).slice(0, 200) } : {}),
+        ...(n.error ? { error: maskClip(n.error, MAX_ERROR) } : {}), ...(n.output ? { output: maskClip(n.output, 200) } : {}),
         ...(n.skippedFor ? { skippedFor: n.skippedFor } : {}), ...(n.modelFailed ? { modelFailed: true as const } : {}),
         ...(["failed", "stopped", "cancelled", "skipped"].includes(n.state) ? { retryable: true as const } : {}),
       });
@@ -1077,6 +1077,6 @@ export function runLines(doc: WorkflowsState | undefined, max = 3): RunLine[] {
   const ids = runOrder(Object.keys(doc?.runs ?? {})).filter((id) => runActive(doc!.runs[id]!));
   return ids.slice(-max).map((id) => {
     const r = doc!.runs[id]!, c = nodeCounts(r);
-    return { run: id, ...(r.name ? { name: maskAll(r.name).slice(0, 80) } : {}), wave: currentWave(r), waves: r.waves, done: c.completed, total: c.total, running: c.running + c.held, failed: c.failed + c.stopped, status: r.status };
+    return { run: id, ...(r.name ? { name: maskClip(r.name, 80) } : {}), wave: currentWave(r), waves: r.waves, done: c.completed, total: c.total, running: c.running + c.held, failed: c.failed + c.stopped, status: r.status };
   });
 }

@@ -4,13 +4,13 @@
  * imports subagents.ts). Every string is display-masked (maskAll) before it is cut.
  */
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { maskAll } from "./mask.ts";
+import { maskAll, maskClip } from "./mask.ts";
 
 export type BoardNow = { tool: string; arg?: string } | { text: string } | { thinking: true } | { compacting: true } | { limited: true };
 
 const NOW_TEXT = 120;
 /** A value display-masked, on one line, cut to `n` characters (no ellipsis; the board shows it too). */
-export const clip = (s: unknown, n: number): string => maskAll(String(s ?? "")).replace(/\s+/g, " ").trim().slice(0, n);
+export const clip = (s: unknown, n: number): string => maskClip(String(s ?? ""), n, { tidy: (t) => t.replace(/\s+/g, " ").trim() });
 
 /** The argument a call line shows: the command, path, pattern, ... it names, else its first string; "" when none. */
 export function argLine(args: unknown): string {

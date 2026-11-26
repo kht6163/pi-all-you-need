@@ -5,7 +5,7 @@
  * key verification failed", a refused login also says "Connection closed". Anything unknown is unreachable (failed:
  * retried with a backoff), and its first line, masked, goes to the log only (stderrLine).
  */
-import { maskAll } from "../mask.ts";
+import { maskClip } from "../mask.ts";
 import type { SshReason } from "./types.ts";
 
 export const CLASSIFY: readonly (readonly [RegExp, SshReason])[] = [
@@ -27,7 +27,7 @@ export function classify(stderr: string): SshReason {
 /** ssh's first non-empty line, masked, blanks folded, at most 200 characters: the only part of ssh's stderr logged (§5.10). */
 export function stderrLine(stderr: string): string {
   const line = stderr.split("\n").map((l) => l.trim()).find((l) => l) ?? "";
-  return maskAll(line).replace(/[\p{Cc}\p{Cf}]+/gu, " ").replace(/\s+/g, " ").trim().slice(0, 200);
+  return maskClip(line, 200, { tidy: (t) => t.replace(/[\p{Cc}\p{Cf}]+/gu, " ").replace(/\s+/g, " ").trim() });
 }
 
 /** The mux client's words when the master refused a session (sshd's MaxSessions; spike 3). */

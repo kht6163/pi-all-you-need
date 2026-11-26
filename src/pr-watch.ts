@@ -37,7 +37,7 @@ import { defineDoc, defineExtension, defineTask, defineTool, SessionFailed, Stor
 import { registerExtension } from "./features/extensions.ts";
 import { attribute, clip, oneLine, quoted, unfence } from "./fence.ts";
 import { ghArgs, GhError, GITHUB, isBranch, isHost, isPrNumber, isRepo, LOGIN, parsePr, prUrl, prUrlParts, refHost, refName, sameRef, type Gh, type RepoRef } from "./github.ts";
-import { maskAll, maskExec } from "./mask.ts";
+import { maskAll, maskClip, maskExec } from "./mask.ts";
 import { stripAnsi } from "./shell.ts";
 import { Refusal } from "./refusal.ts";
 import { terminal as finished } from "./durable-wait.ts";
@@ -803,7 +803,7 @@ export function createPrWatch(deps: PrWatchDeps) {
   const afterEnd = (runtime: Runtime, ended: PrWatch | undefined, status: Exclude<PrWatchStatus, "watching">, note?: string) => {
     unlist(Number(runtime.taskId));
     if (ended) {
-      deps.log(`session ${cidOf(runtime)}: PR watch ${refName(ended)}#${ended.number} ended (${status})${note ? `: ${maskAll(note).slice(0, 200)}` : ""}`);
+      deps.log(`session ${cidOf(runtime)}: PR watch ${refName(ended)}#${ended.number} ended (${status})${note ? `: ${maskClip(note, 200)}` : ""}`);
       changed(runtime.conversationId);
     }
   };
@@ -870,7 +870,7 @@ export function createPrWatch(deps: PrWatchDeps) {
     }, context);
     if (!w) return unlist(Number(runtime.taskId));
     if (over) return afterEnd(runtime, w, "failed", text);
-    deps.log(`session ${cidOf(runtime)}: PR watch ${refName(w)}#${w.number} look failed (${errors}): ${maskAll(text).slice(0, 200)}`);
+    deps.log(`session ${cidOf(runtime)}: PR watch ${refName(w)}#${w.number} look failed (${errors}): ${maskClip(text, 200)}`);
     changed(runtime.conversationId);
   };
   /**

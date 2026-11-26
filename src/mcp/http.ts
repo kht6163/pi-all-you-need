@@ -43,7 +43,7 @@ import { readdirSync, readFileSync, readlinkSync } from "node:fs";
 import { isIP } from "node:net";
 import { join, resolve } from "node:path";
 import { classifyHost, egressHeaders, isSelfTarget, normIp, pinAddress, pinnedTarget, type SelfTargets, tlsName, urlHost, urlPort } from "../egress.ts";
-import { maskAll } from "../mask.ts";
+import { maskClip } from "../mask.ts";
 import { expand } from "../home.ts";
 import { addressClass, DNS_TIMEOUT_MS, type LookupFn, refreshOwnAddresses } from "../netproxy.ts";
 import { checkUrl, McpRefused, refuse } from "./config.ts";
@@ -269,7 +269,7 @@ export function createMcpFetch(o: McpFetchOptions): McpFetch {
     }
   };
   /** Masked and cut detail of a public server's text (§4.7); nothing for the others (no read channel, §4.2). */
-  const detail = (text: string) => (pub && text ? `: ${maskAll(text).replace(/\s+/g, " ").slice(0, L.detailChars)}` : "");
+  const detail = (text: string) => (pub && text ? `: ${maskClip(text, L.detailChars, { tidy: (t) => t.replace(/\s+/g, " ") })}` : "");
 
   const mcpFetch = (async (input: string | URL | Request, init: RequestInit = {}) => {
     const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);

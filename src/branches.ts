@@ -10,7 +10,7 @@
 // stash, no force: untracked files go along, and git itself refuses one the switch would overwrite); a new branch from
 // HEAD keeps the changes as they are (nothing is lost, so it is not refused). Text is RAW: the route masks it.
 import { parseStatus } from "./changes.ts";
-import { maskAll } from "./mask.ts";
+import { maskClip } from "./mask.ts";
 import type { ProjectBackend } from "./backend.ts";
 import { git } from "./project-sandbox.ts";
 import { worktreeRootOf } from "./worktrees.ts";
@@ -67,7 +67,7 @@ const UPSTREAM_MS = 5_000;
 
 /** git's stderr for an error: masked, one line, capped, without its hints. */
 const why = (r: { stderr: string; stdout: string; code: number | null; timedOut: boolean }) =>
-  r.timedOut ? "timed out" : maskAll((r.stderr || r.stdout || `exit ${r.code}`).split("\n").filter((l) => !/^\s*hint:/.test(l)).join(" ").replace(/^(?:error|fatal): /, "").trim().replace(/\s+/g, " ")).slice(0, 300);
+  r.timedOut ? "timed out" : maskClip((r.stderr || r.stdout || `exit ${r.code}`).split("\n").filter((l) => !/^\s*hint:/.test(l)).join(" ").replace(/^(?:error|fatal): /, "").trim().replace(/\s+/g, " "), 300);
 
 const run = (sb: ProjectBackend, cwd: string, args: string[]) => git(sb, cwd, args, { timeoutMs: GIT_MS });
 

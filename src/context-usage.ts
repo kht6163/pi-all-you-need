@@ -21,7 +21,7 @@
  */
 import { getCurrentSystemMessage } from "@earendil-works/pi-ai/utils/transcript";
 import { calculateContextTokens } from "@earendil-works/pi-ai/utils/estimate";
-import { maskAll, maskHead } from "./mask.ts";
+import { maskClip } from "./mask.ts";
 
 /** pi-ai's estimate (utils/estimate.ts CHARS_PER_TOKEN, ESTIMATED_IMAGE_CHARS). */
 const CHARS_PER_TOKEN = 3.5, IMAGE_CHARS = 4800;
@@ -78,8 +78,7 @@ export function callLabel(args: unknown): string {
   const a = args && typeof args === "object" ? args as Record<string, unknown> : {};
   const v = LABEL_ARGS.map((k) => a[k]).find((x) => typeof x === "string" && x.trim());
   if (typeof v !== "string") return "";
-  const line = maskHead(v, 2000).replace(/\s+/g, " ").trim(); // (masked before the cut, Stage 5.3b)
-  return line.length > LABEL_MAX ? `${line.slice(0, LABEL_MAX - 1)}…` : line;
+  return maskClip(v, LABEL_MAX, { tidy: (t) => t.replace(/\s+/g, " ").trim(), more: "…" }); // (masked before the cut)
 }
 
 /**
@@ -101,7 +100,7 @@ export function contextBreakdown(view: ContextViewLike, meter: MeterNumbers, ser
     const server = BUILTIN_TOOLS.has(name) ? undefined : serverOf?.(name);
     const kind = BUILTIN_TOOLS.has(name) ? "builtin" : server ? "mcp" : "piayn";
     const k = `${kind}:${server ?? ""}`;
-    const g = groups.get(k) ?? { kind, ...(server ? { server: maskAll(server).slice(0, LABEL_MAX) } : {}), count: 0, tokens: 0, c: 0 };
+    const g = groups.get(k) ?? { kind, ...(server ? { server: maskClip(server, LABEL_MAX) } : {}), count: 0, tokens: 0, c: 0 };
     g.count++;
     g.c += json({ name: tool?.name, description: tool?.description, parameters: tool?.parameters }).length;
     groups.set(k, g);
@@ -160,7 +159,7 @@ export function contextBreakdown(view: ContextViewLike, meter: MeterNumbers, ser
   const f = rawTotal > 0 ? total / rawTotal : 0;
   const tok = (c: number) => Math.round((c / CHARS_PER_TOKEN) * f);
   const byTokens = <T extends { tokens: number }>(a: T, b: T) => b.tokens - a.tokens;
-  const rows = [...results.entries()].map(([name, r]) => ({ name: maskAll(name).slice(0, LABEL_MAX), count: r.count, tokens: tok(r.c) })).sort(byTokens);
+  const rows = [...results.entries()].map(([name, r]) => ({ name: maskClip(name, LABEL_MAX), count: r.count, tokens: tok(r.c) })).sort(byTokens);
   const shown = rows.slice(0, RESULT_TOOLS_MAX);
   const rest = rows.slice(RESULT_TOOLS_MAX);
   if (rest.length) shown.push({ name: "", count: rest.reduce((a, r) => a + r.count, 0), tokens: rest.reduce((a, r) => a + r.tokens, 0) });
@@ -170,7 +169,7 @@ export function contextBreakdown(view: ContextViewLike, meter: MeterNumbers, ser
     .slice(0, LARGEST_MAX)
     .map((o) => {
       const call = calls.get(o.callId);
-      return { entryId: call && Number.isFinite(call.entryId) ? call.entryId : -1, callId: o.callId.slice(0, 200), name: maskAll(o.name).slice(0, LABEL_MAX), label: call ? callLabel(call.args) : "", tokens: tok(o.c) };
+      return { entryId: call && Number.isFinite(call.entryId) ? call.entryId : -1, callId: o.callId.slice(0, 200), name: maskClip(o.name, LABEL_MAX), label: call ? callLabel(call.args) : "", tokens: tok(o.c) };
     });
   const msgTokens = tok(raw.user) + tok(raw.assistant) + tok(raw.thinking);
   return {

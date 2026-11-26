@@ -33,7 +33,7 @@ import { defineDoc, defineExtension, defineTask, defineTool, LiveDoc, InboxDoc }
 import { registerExtension } from "./features/extensions.ts";
 import { chooseLinkedModel, keyOf, type LinkedModelDeps } from "./linked-models.ts";
 import { LINK_NAME, linkKind, registerLinkKind } from "./links.ts";
-import { maskAll, maskExec } from "./mask.ts";
+import { maskClip, maskExec } from "./mask.ts";
 import { unfence } from "./fence.ts";
 import { resolveDef, withDefInstructions, type FoundDef } from "./agent-defs.ts";
 import { boardNow, callArgsIn, runProgress, type BoardNow, type RunProgress } from "./live-now.ts";
@@ -279,8 +279,7 @@ export function childNeedsYou(rec: ChildRecord, live: { busy: boolean; runSettle
 
 /** The start of a queued message, on one line, display-masked, at most 60 characters (pi-pocket opening). */
 function opening(content: unknown): string {
-  const flat = maskAll(textOf(content)).replace(/\s+/g, " ").trim();
-  return flat.length > 60 ? `${flat.slice(0, 59)}…` : flat;
+  return maskClip(textOf(content), 60, { tidy: (t) => t.replace(/\s+/g, " ").trim(), more: "…" });
 }
 /**
  * What waits in a child's queue (Stage 4.9i, D254; after pi-pocket (MIT) #321 d8cfe2bd): each message, whose it is and
@@ -327,7 +326,7 @@ export function childLine(c: ChildView, o: { parentId: string; at: number }): st
   else if (n?.text) parts.push("writing its answer");
   else if (n?.compacting) parts.push("compacting its context");
   else if (n?.limited) parts.push("waiting for its provider's usage limit");
-  if (retry && typeof retry.error === "string") parts.push(`retrying its model request (${maskAll(retry.error).replace(/\s+/g, " ").trim().slice(0, 120)})`);
+  if (retry && typeof retry.error === "string") parts.push(`retrying its model request (${maskClip(retry.error, 120, { tidy: (t) => t.replace(/\s+/g, " ").trim() })})`);
   if (c.lastAt !== undefined) parts.push(`last activity ${span(o.at - c.lastAt)} ago`);
   if (c.stalledSince !== undefined) parts.push(`stalled: no progress since ${clock(c.stalledSince)}`);
   return `${head}: ${parts.join("; ")}${queue}`;
@@ -393,7 +392,7 @@ export function createSubagents(deps: SubagentDeps) {
   };
   /** The report into the parent's outbox and the child's record, in one commit; `next`: the checkpoint then (else the end). */
   const finish = async (runtime: any, context: any, name: string, sessionId: string, report: Report, next?: ReporterState) => {
-    if (report.status === "failed") deps.log(`session ${runtime.conversationId}: subagent ${name} (session ${sessionId}) failed: ${maskAll(report.why ?? "").slice(0, 200)}`);
+    if (report.status === "failed") deps.log(`session ${runtime.conversationId}: subagent ${name} (session ${sessionId}) failed: ${maskClip(report.why ?? "", 200)}`);
     const end = next ? { status: "running", checkpoint: next } : terminal;
     await runtime.commit(async (tx: any) => {
       const state: SubagentsState = await tx.doc(SubagentsDoc, runtime.conversationId);
@@ -611,9 +610,9 @@ export function createSubagents(deps: SubagentDeps) {
         // (Stage 5.6j) its writes and the folder they are from, in its meta (the guard reads them; a restart keeps them)
         ...(writes ? { extraMeta: { writes: { globs: [...writes], ...(typeof parent?.cwd === "string" ? { root: parent.cwd } : {}) } } } : {}),
       });
-      state.agents[name] = { sessionId: cid, reported: [], spawnedAt: now, asked: maskExec(message.trim()).slice(0, 300), askedAt: now, ...(pick.other ? { model: keyOf(run) } : {}), ...(toolset ? { toolset } : {}), ...(def ? { agent: def.name } : {}), ...(writes ? { writes: [...writes] } : {}) };
+      state.agents[name] = { sessionId: cid, reported: [], spawnedAt: now, asked: maskClip(message.trim(), 300, { exec: true }), askedAt: now, ...(pick.other ? { model: keyOf(run) } : {}), ...(toolset ? { toolset } : {}), ...(def ? { agent: def.name } : {}), ...(writes ? { writes: [...writes] } : {}) };
       // its card in the parent's transcript (display-only: the tool's result tells the model; a person's call: what they wrote)
-      await tx.appendEntry(io.conversationId, { kind: SUBAGENT_ENTRY_KIND, data: { name, sessionId: cid, at: now, ...(card ? { agent: card } : {}), ...(by ? { text: maskExec(by.text).slice(0, MAX_CALL_TEXT) } : {}) } });
+      await tx.appendEntry(io.conversationId, { kind: SUBAGENT_ENTRY_KIND, data: { name, sessionId: cid, at: now, ...(card ? { agent: card } : {}), ...(by ? { text: maskClip(by.text, MAX_CALL_TEXT, { exec: true }) } : {}) } });
       await tx.createTask(Reporter, { name, sessionId: cid, message, requestId, ...(by ? {} : { fromAgent: true as const }) }, BACKGROUND(io.conversationId));
       return cid;
     });
@@ -765,7 +764,7 @@ export function createSubagents(deps: SubagentDeps) {
         await api.commit(async (tx: any) => {
           const state: SubagentsState = await tx.doc(SubagentsDoc, api.conversationId);
           const r = own(state.agents, name) as ChildRecord;
-          r.asked = maskExec(message.trim()).slice(0, 300);
+          r.asked = maskClip(message.trim(), 300, { exec: true });
           r.askedAt = Date.now();
           await tx.createTask(Reporter, { name, sessionId: r.sessionId, message, requestId, ...(followUp ? { followUp: true as const } : {}), fromAgent: true as const }, BACKGROUND(api.conversationId));
         }, context);

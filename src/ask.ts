@@ -24,7 +24,7 @@
 import { Type } from "./schema.ts";
 import { defineTool } from "@earendil-works/pi-durable";
 import { registerExtension } from "./features/extensions.ts";
-import { maskAll, maskExec } from "./mask.ts";
+import { maskAll, maskClip, maskExec } from "./mask.ts";
 import { registerReadOnlyCheck } from "./plan.ts";
 
 export const ASK_TOOL = "ask";
@@ -138,7 +138,7 @@ export function askCall(details: any): AskCall | undefined {
   if (!d || typeof d !== "object") return undefined;
   if (d.declined === "declined" || d.declined === "chat") return { declined: d.declined };
   if (!Array.isArray(d.answers) || !d.answers.length || d.answers.length > ASK_LIMITS.questions) return undefined;
-  const s = (v: unknown, max: number) => maskAll(flat(v)).slice(0, max);
+  const s = (v: unknown, max: number) => maskClip(flat(v), max);
   return { answers: d.answers.map((a: any) => ({ header: s(a?.header, ASK_LIMITS.header), question: s(a?.question, ASK_LIMITS.question), answer: s(a?.answer, 4 * ASK_LIMITS.label + ASK_OTHER_MAX + 40) })) };
 }
 

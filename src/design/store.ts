@@ -26,7 +26,7 @@ import { createHash } from "node:crypto";
 import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readlinkSync, readSync, realpathSync, rmSync, unlinkSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { writeFileAtomic } from "../home.ts";
-import { containsKnownSecret, maskAll } from "../mask.ts";
+import { containsKnownSecret, maskAll, maskClip } from "../mask.ts";
 import { scanHtml, type DesignIds } from "./ids.ts";
 import {
   DESIGN_COMMENT_CHARS, DESIGN_COMMENTS, DESIGN_DATA, DESIGN_PER_SESSION, DESIGN_SESSION_BYTES, DESIGN_VERSION_BYTES, DESIGN_VERSIONS,
@@ -244,7 +244,7 @@ export function designStore(deps: DesignStoreDeps) {
           d = { id, source: a.source, name: a.name, createdAt: now, versions: [] };
           idx.designs.push(d);
         }
-        if (typeof a.title === "string" && a.title.trim()) d.title = maskAll(a.title.trim()).slice(0, 200);
+        if (typeof a.title === "string" && a.title.trim()) d.title = maskClip(a.title.trim(), 200);
         if (typeof a.type === "string" && /^[a-z][a-z0-9-]{0,30}$/.test(a.type)) d.type = a.type;
         const n = Math.max(0, ...d.versions.map((v) => v.n)) + 1;
         const scan = scanHtml(a.html);

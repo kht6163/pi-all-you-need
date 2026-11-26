@@ -22,7 +22,7 @@
  */
 import { chmodSync, lstatSync, mkdirSync } from "node:fs";
 import { drain, ghEnv, GhError, ghErrorKind, isPrNumber, isRepo, PIPE_GRACE_MS, refHost, said, STDERR_MAX, ghChecksFor, type GhErrorKind, type GhRunnerOptions, type RepoRef } from "./github.ts";
-import { checkSecrets, errLine, maskAll, registerSecret } from "./mask.ts";
+import { checkSecrets, errLine, maskAll, maskClip, registerSecret } from "./mask.ts";
 import { INVISIBLE_CHARS } from "./memory.ts";
 import { RollingWindow } from "./rate.ts";
 
@@ -260,7 +260,7 @@ export type CommentChecked = {
   counts: { links: number; mentions: number };
 };
 const refusal = (code: string, message: string, params?: Record<string, string | number>): CommentRefusal => ({ ok: false, code, message, ...(params ? { params } : {}) });
-const shown = (s: string, max = 60): string => maskAll(s).replace(/[\p{Cc}\p{Cf}]/gu, "").slice(0, max);
+const shown = (s: string, max = 60): string => maskClip(s, max, { tidy: (t) => t.replace(/[\p{Cc}\p{Cf}]/gu, "") });
 
 /**
  * What a comment may say (Stage 3.5a, D115). Refuses, never rewrites (but `\r\n` / `\r` become `\n`). In order:

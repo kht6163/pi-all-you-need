@@ -50,7 +50,7 @@
  */
 import { chmodSync, closeSync, constants as fsc, fstatSync, lstatSync, mkdirSync, openSync, readlinkSync, readSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
-import { errLine, maskAll, registerSecret } from "./mask.ts";
+import { errLine, maskClip, registerSecret } from "./mask.ts";
 import { Semaphore } from "./semaphore.ts";
 import { PIPE_GRACE_MS } from "./stream-read.ts";
 import { RollingWindow } from "./rate.ts";
@@ -434,7 +434,7 @@ export function sensitiveHostPaths(o: HostPathOptions): HostPath[] {
 }
 
 /** A project's name for the log and the refusal: the one it was given, else its folder's last part (never the path). */
-const nameOf = (p: GuardedProject): string => maskAll(String(p.name || basename(p.path) || "/")).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\s]+/gu, " ").trim().slice(0, 80) || "?";
+const nameOf = (p: GuardedProject): string => maskClip(String(p.name || basename(p.path) || "/"), 80, { tidy: (t) => t.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\s]+/gu, " ").trim() }) || "?";
 
 /** The first project whose folder (as written, or its realpath) equals or holds one of `sensitive`; undefined: none. */
 export function unsafeProject(projects: readonly GuardedProject[], sensitive: readonly HostPath[]): UnsafeProject | undefined {
@@ -556,7 +556,7 @@ export function fileIdentity(path: string | undefined): string | undefined {
 }
 
 /** One line of what gh said on stderr: masked, at most 300 characters. */
-export const said = (stderr: string): string => maskAll(stderr.trim().split("\n").filter((l) => l.trim()).at(-1) ?? "").replace(/\s+/g, " ").slice(0, 300);
+export const said = (stderr: string): string => maskClip(stderr.trim().split("\n").filter((l) => l.trim()).at(-1) ?? "", 300, { tidy: (t) => t.replace(/\s+/g, " ") });
 /** What kind of failure gh's words say. */
 export function ghErrorKind(text: string): GhErrorKind {
   if (/gh auth login|HTTP 401|authentication required|not logged in/i.test(text)) return "signed_out";

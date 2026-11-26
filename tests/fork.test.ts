@@ -66,6 +66,8 @@ describe("summarize: forkable answers", () => {
     const long = forkTitle("x".repeat(200));
     expect(long.length).toBe(TITLE_MAX);
     expect(long.endsWith(" (fork)")).toBe(true);
+    // (Stage 5.6s, maskClip) a marker at the cut is left out whole (it read "… [REDACT (fork)")
+    expect(forkTitle(`${"y".repeat(65)} ghp_${"A1b2C3d4E5f6".repeat(3)}`)).toBe(`${"y".repeat(65)}  (fork)`);
   });
 });
 

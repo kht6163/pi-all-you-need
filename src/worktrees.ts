@@ -14,7 +14,7 @@ import { join } from "node:path";
 import type { ProjectBackend } from "./backend.ts";
 import { POSIX_PATHS, type PathFlavor } from "./path-flavor.ts";
 import { git, GIT_SAFE_ARGS, gitSafeEnv } from "./project-sandbox.ts";
-import { maskAll } from "./mask.ts";
+import { maskClip } from "./mask.ts";
 import { Refusal } from "./refusal.ts";
 import { NUM_ID } from "./ids.ts";
 
@@ -46,7 +46,7 @@ export class WorktreeError extends Refusal {
 
 /** git's stderr for a log line or an error: masked, one line, capped. */
 const why = (r: { stderr: string; stdout: string; code: number | null; timedOut: boolean }) =>
-  r.timedOut ? "timed out" : maskAll((r.stderr || r.stdout || `exit ${r.code}`).trim().replace(/\s+/g, " ")).slice(0, 300);
+  r.timedOut ? "timed out" : maskClip((r.stderr || r.stdout || `exit ${r.code}`).trim().replace(/\s+/g, " "), 300);
 
 /**
  * Can the project at `root` (a real path, the sandbox's root) have worktrees? Its .git is a folder (checked by the

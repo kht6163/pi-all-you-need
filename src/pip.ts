@@ -43,7 +43,7 @@ import { createCourier } from "./courier.ts";
 import { answerText, BACKGROUND, followHeld, settleSubmission, signalOf, terminal, textOf } from "./durable-wait.ts";
 import { oneLine as fenceOneLine, unfence } from "./fence.ts";
 import { registerExtension } from "./features/extensions.ts";
-import { maskAll, maskExec } from "./mask.ts";
+import { maskAll, maskClip, maskExec } from "./mask.ts";
 import { ABOUT_TAG, countOnce, createPipCompaction, type Made } from "./pip-compact.ts";
 import { modelFailure, MODEL_FAILED, whyUnanswered } from "./subagents.ts";
 import { describeRepeat, WHEN_HELP } from "./when.ts";
@@ -374,7 +374,7 @@ export const PIP_INSTRUCTIONS_MAX = 16 * 1024;
 export function pipInstructions(file: string, log: (line: string) => void): () => string | undefined {
   let seen: { key: string; text: string | undefined } | undefined;
   let told = "";
-  const warn = (why: string) => { if (told !== why) { told = why; log(`PiP instructions: cannot read ${file}: ${maskAll(why).slice(0, 200)}`); } };
+  const warn = (why: string) => { if (told !== why) { told = why; log(`PiP instructions: cannot read ${file}: ${maskClip(why, 200)}`); } };
   return () => {
     let fd: number | undefined;
     try {
@@ -523,7 +523,7 @@ export function createPip(deps: PipDeps) {
     const live: any = await read.snapshot(LiveDoc, Number(id), context).catch(() => undefined);
     let why: string | undefined;
     try { why = deps.runFailure(live); } catch { why = undefined; }
-    return why === undefined ? undefined : maskAll(why).replace(/\s+/g, " ").trim().slice(0, 300) || "the run failed";
+    return why === undefined ? undefined : maskClip(why, 300, { tidy: (t) => t.replace(/\s+/g, " ").trim() }) || "the run failed";
   };
   /** The session's newest answer text (masked), or "" (and whether its last run was stopped). */
   const lastWords = async (conv: any, context: any): Promise<string> => {

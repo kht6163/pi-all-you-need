@@ -49,7 +49,7 @@ import { join } from "node:path";
 import { registerExtension } from "../features/extensions.ts";
 import type { GuardedProject } from "../github.ts";
 import { rotatingLog } from "../logfile.ts";
-import { errLine, maskAll } from "../mask.ts";
+import { errLine, maskClip } from "../mask.ts";
 import { Semaphore } from "../semaphore.ts";
 import { commandMoved, configStatus, effectiveServers, isApproved, launchHash, MCP_TEST_TIMEOUT_MS, refuse, statusRefusal, McpRefused, type McpStore, type SecretRow } from "./config.ts";
 import { commandPin, commandPinned, mcpPaths, mcpUnsafe, projectsFromFile, readInstall, SETPRIV, unsafeArg, type McpPaths } from "./host.ts";
@@ -282,13 +282,13 @@ function errorParams(err: McpRefused): { params?: Record<string, unknown> } {
   for (const k of MCP_ERRORS[err.code]?.params ?? []) {
     const v = err.params?.[k];
     if ((typeof v === "number" && Number.isFinite(v)) || typeof v === "boolean") out[k] = v;
-    else if (typeof v === "string") out[k] = maskAll(v).slice(0, PARAM_CHARS[k] ?? 100);
+    else if (typeof v === "string") out[k] = maskClip(v, PARAM_CHARS[k] ?? 100);
   }
   return Object.keys(out).length ? { params: out } : {};
 }
 /** An instance's error from a refusal: its code, the masked message (300) and its params (GET only; event: mcp sends the code). */
 const errorOf = (err: McpRefused, at = Date.now()): NonNullable<McpInstanceView["error"]> =>
-  ({ code: err.code, text: maskAll(String(err.message)).slice(0, 300), at, ...errorParams(err) });
+  ({ code: err.code, text: maskClip(String(err.message), 300), at, ...errorParams(err) });
 /** How long a failed start waits for the exit of a process that is already ending (see the start's catch). */
 const EXIT_SETTLE_MS = 2000;
 /** The stderr ring (§3.2): 400 lines / 128 KiB; the log tail (§2.9): 40 lines / 8 KiB. */
@@ -623,7 +623,7 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
           // a cancel by a person (stop, revoke, delete, close) is no failure; the watch's refusal is the reason it stopped
           const cancelled = j.abort.signal.aborted && !j.refused;
           const err = j.refused ?? (e instanceof McpRefused ? e : refuse("mcp_install_failed", String(e?.message ?? e)));
-          const text = maskAll(err.message).slice(0, 300);
+          const text = maskClip(err.message, 300);
           if (!cancelled) failures.set(id, { code: err.code, text, at: Date.now(), key, ...errorParams(err) });
           line(`piayn: ${cancelled ? "the install was cancelled" : text}`);
           o.log(`mcp ${id}: install ${cancelled ? "cancelled" : `failed (${err.code})`}`);
@@ -719,7 +719,7 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
     })();
     i.listing = run;
     void run.finally(() => { if (i.listing === run) i.listing = undefined; }).catch(() => {});
-    return strict ? run : run.catch((e: any) => { if (!i.stopped) o.log(`mcp ${i.id}: tools/list failed (${maskAll(String(e?.code ?? e?.message ?? e)).slice(0, 120)})`); });
+    return strict ? run : run.catch((e: any) => { if (!i.stopped) o.log(`mcp ${i.id}: tools/list failed (${maskClip(String(e?.code ?? e?.message ?? e), 120)})`); });
   }
   function takeList(id: string, tools: unknown, client?: Client) {
     const s = a?.store.get(id);
@@ -1038,7 +1038,7 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
         // (Stage 3.7r) the protocol version initialize settled on (a date, YYYY-MM-DD; anything else is left out)
         const pv: unknown = (client as any).getNegotiatedProtocolVersion?.();
         const protocol = typeof pv === "string" && /^\d{4}-\d{2}-\d{2}$/.test(pv) ? pv : "";
-        inst.serverInfo = info ? { name: maskAll(String(info.name ?? "")).slice(0, 100), version: maskAll(String(info.version ?? "")).slice(0, 50), protocol } : null;
+        inst.serverInfo = info ? { name: maskClip(String(info.name ?? ""), 100), version: maskClip(String(info.version ?? ""), 50), protocol } : null;
         inst.proxy = wrap(inst, client);
         inst.state = "ready";
         inst.since = inst.readyAt = Date.now();

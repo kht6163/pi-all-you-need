@@ -27,7 +27,7 @@
 // changes nothing of the project).
 import { Type } from "../schema.ts";
 import { defineTool } from "@earendil-works/pi-durable";
-import { errLine, maskExec } from "../mask.ts";
+import { errLine, maskClip, maskExec } from "../mask.ts";
 import { registerReadOnlyCheck } from "../plan.ts";
 import type { CheckRun, DesignChecker } from "./check.ts";
 import { scanHtml } from "./ids.ts";
@@ -225,7 +225,7 @@ export function createDesignTool(deps: DesignToolDeps) {
       if (action === "save") {
         if (given) {
           const r = await Promise.resolve(api?.env?.readTextFile?.(given, context)).catch((e: any) => ({ ok: false, error: e }));
-          if (!r?.ok || typeof r.value !== "string") return fail(`Not run: htmlPath could not be read: ${maskExec(String(r?.error?.message ?? "no such file")).slice(0, 300)}`);
+          if (!r?.ok || typeof r.value !== "string") return fail(`Not run: htmlPath could not be read: ${maskClip(String(r?.error?.message ?? "no such file"), 300, { exec: true })}`);
           if (!r.value.trim() || r.value.length > DESIGN_VERSION_BYTES) return fail(`Not run: the file is empty or longer than ${DESIGN_VERSION_BYTES} characters.`);
           html = r.value;
         }

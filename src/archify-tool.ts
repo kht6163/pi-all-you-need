@@ -28,7 +28,7 @@ import { realpathSync, statSync } from "node:fs";
 import { isAbsolute, join, relative } from "node:path";
 import { ARCHIFY_MOUNT } from "./archify.ts";
 import type { ArchifyJail } from "./features/archify.ts";
-import { maskExec } from "./mask.ts";
+import { maskClip, maskExec } from "./mask.ts";
 
 export const ARCHIFY_TOOL = "archify";
 export const ARCHIFY_TYPES = ["architecture", "workflow", "sequence", "dataflow", "lifecycle", "erd", "class", "tree", "timeline", "waterfall", "explainer"] as const;
@@ -95,7 +95,7 @@ export type FinalizeResult = { r: Awaited<ReturnType<ArchifyJail["run"]>>; recei
  */
 export async function writeCandidate(jail: ArchifyJail, name: string, file: string, text: string, signal?: AbortSignal): Promise<string | undefined> {
   const w = await jail.run(["/bin/bash", "-c", 'mkdir -p -- "$1" && cat > "$2"', "piayn-archify", name, `${name}/${file}`], { stdin: text, timeoutMs: 30_000, signal }).catch((e: any) => ({ code: 1, stderr: String(e?.message ?? e) }) as any);
-  return w.code === 0 ? undefined : maskExec(String(w.stderr ?? "")).slice(0, 300);
+  return w.code === 0 ? undefined : maskClip(String(w.stderr ?? ""), 300, { exec: true });
 }
 /** The candidate file of a type. */
 export const candidateFile = (type: string) => (type === "explainer" ? "candidate.archify.md" : "candidate.json");
@@ -183,7 +183,7 @@ export function createArchifyTool(deps: ArchifyToolDeps) {
       if (given) {
         // the project's file, read as the session's file tools read it (its sandbox, or the SSH host)
         const r = await Promise.resolve(env?.readTextFile?.(given, context)).catch((e: any) => ({ ok: false, error: e }));
-        if (!r?.ok || typeof r.value !== "string") return fail(`Not run: candidatePath could not be read: ${maskExec(String(r?.error?.message ?? "no such file")).slice(0, 300)}`);
+        if (!r?.ok || typeof r.value !== "string") return fail(`Not run: candidatePath could not be read: ${maskClip(String(r?.error?.message ?? "no such file"), 300, { exec: true })}`);
         if (!r.value.trim() || r.value.length > CANDIDATE_MAX) return fail(`Not run: the candidate file is empty or longer than ${CANDIDATE_MAX} characters.`);
         text0 = r.value;
       }
@@ -195,13 +195,13 @@ export function createArchifyTool(deps: ArchifyToolDeps) {
       }
       let f: FinalizeResult;
       try { f = await runFinalize(jail, { type, name, quality, extra, signal, ...(repoReal ? { readOnly: [repoReal] } : {}) }); } catch (e: any) {
-        return fail(`Not run: ${maskExec(String(e?.message ?? "the command could not start")).slice(0, 500)}`);
+        return fail(`Not run: ${maskClip(String(e?.message ?? "the command could not start"), 500, { exec: true })}`);
       }
       const { r, receipt, status, gates, artifact, passed } = f;
       if (r.timedOut) return fail(`finalize did not finish in ${ARCHIFY_TIMEOUT_SEC} s (candidate ${candidateAbs}).`);
       if (r.code === null) return fail("Not run: stopped.");
       if (!receipt) {
-        return fail(`finalize gave no receipt (exit ${r.code}; candidate ${candidateAbs}). Its output:\n${maskExec(r.stdout + (r.stderr ? `\n${r.stderr}` : "")).slice(-4000) || "(none)"}`);
+        return fail(`finalize gave no receipt (exit ${r.code}; candidate ${candidateAbs}). Its output:\n${maskClip(r.stdout + (r.stderr ? `\n${r.stderr}` : ""), 4000, { exec: true, end: true, ...(r.truncated ? { cut: "end" as const } : {}) }) || "(none)"}`);
       }
       // design mode keeps the delivered HTML as a version (Stage 4.0d; also when a later gate failed, Q11)
       if (artifact && word(gates.deliver) === "pass" && deps.onDelivered) await deps.onDelivered(String(api?.conversationId), { type, name, dir: jail.dir, receipt: { status, gates: gateWords(gates) } }).catch(() => {});

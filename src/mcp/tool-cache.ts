@@ -16,7 +16,7 @@ import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { writeFileAtomic } from "../home.ts";
 import { attribute } from "../fence.ts";
-import { maskExec, maskExecDeep } from "../mask.ts";
+import { maskClip, maskExecDeep } from "../mask.ts";
 import { acceptSchema, definitionHash, exposedNames, matchesTool, sha256, stableJson, type McpCachedTools } from "./tools.ts";
 import { MCP_ID, type McpServer, type McpToolsView, type McpToolView } from "./types.ts";
 
@@ -32,7 +32,7 @@ type CacheFile = { version: 1; at: number; instructions?: string; tools: any[]; 
 export type ToolsDiff = { first: boolean; added: string[]; changed: string[]; removed: string[] };
 
 const schemaHash = (def: any) => sha256(stableJson(def?.inputSchema ?? null));
-const textOf = (v: unknown, max = VIEW_TEXT) => maskExec(typeof v === "string" ? v : "").slice(0, max);
+const textOf = (v: unknown, max = VIEW_TEXT) => maskClip(typeof v === "string" ? v : "", max, { exec: true });
 const ackOf = (def: any): Acked => ({ hash: definitionHash(def), description: textOf(def?.description), schemaHash: schemaHash(def) });
 
 /** The cache over `$PIAYN_HOME` (root). `log` gets the change lines. */
@@ -65,7 +65,7 @@ export function createToolCache(o: { root: string; log: (line: string) => void }
     try {
       mkdirSync(dir(id), { recursive: true, mode: 0o700 });
       writeFileAtomic(file(id), JSON.stringify(f));
-    } catch (e: any) { o.log(`mcp ${id}: the tools cache could not be written (${maskExec(String(e?.code ?? e?.message ?? e)).slice(0, 80)})`); }
+    } catch (e: any) { o.log(`mcp ${id}: the tools cache could not be written (${maskClip(String(e?.code ?? e?.message ?? e), 80, { exec: true })})`); }
   };
 
   return {
@@ -82,7 +82,7 @@ export function createToolCache(o: { root: string; log: (line: string) => void }
       if (!MCP_ID.test(id)) return { first: false, added: [], changed: [], removed: [] };
       const tools = (Array.isArray(rawTools) ? rawTools : []).filter((t: any) => t && typeof t === "object" && typeof t.name === "string" && t.name).slice(0, MCP_CACHED_TOOLS).map((t) => maskExecDeep(t));
       const prev = load(id);
-      const ins = typeof instructions === "string" && instructions ? maskExec(instructions).slice(0, MCP_CACHED_INSTRUCTIONS) : undefined;
+      const ins = typeof instructions === "string" && instructions ? maskClip(instructions, MCP_CACHED_INSTRUCTIONS, { exec: true }) : undefined;
       const before = new Map((prev?.tools ?? []).map((t: any) => [t.name as string, definitionHash(t)]));
       const after = new Map(tools.map((t: any) => [t.name as string, definitionHash(t)]));
       const diff: ToolsDiff = {
@@ -96,7 +96,7 @@ export function createToolCache(o: { root: string; log: (line: string) => void }
       save(id, { version: 1, at: Date.now(), ...(ins ? { instructions: ins } : {}), tools, acked });
       if (!diff.first && (diff.added.length || diff.changed.length || diff.removed.length)) {
         const part = (w: string, l: string[]) => (l.length ? ` ${w} ${l.map((n) => attribute(n, 80)).join(", ")}` : ""); // one line: names are the server's
-        o.log(maskExec(`mcp ${serverName} tools changed:${part("new", diff.added)}${part("changed", diff.changed)}${part("removed", diff.removed)}`).slice(0, 200));
+        o.log(maskClip(`mcp ${serverName} tools changed:${part("new", diff.added)}${part("changed", diff.changed)}${part("removed", diff.removed)}`, 200, { exec: true }));
       }
       return diff;
     },
