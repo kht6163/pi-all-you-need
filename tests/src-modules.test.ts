@@ -1,0 +1,87 @@
+// Stage 5.7s1 (review R8 S9, wave 5.7 track S): guards for moving code between src/ modules (src/agent.ts and
+// src/server.ts split into modules that agent.ts and server.ts export again). Bun runs TypeScript without checking it,
+// so a name a moved block still uses that its new file neither declares nor imports fails only when that line runs (a
+// route, a kind's view), and `export { x } from "./m.ts"` makes no name x in the file that writes it (the trial copy:
+// the server did not start, "runFailureWhy is not defined").
+// - Every name src/ uses resolves: the TypeScript compiler's "Cannot find name" diagnostics over src/ (Bun's runtime
+//   globals aside, no @types/bun here) are none.
+// - No value-import cycle in src/: a module split from agent.ts imports agent.ts for types only (`import type`), as no
+//   module agent.ts loads imports it back (in a cycle one module's top level runs before the other's exports exist).
+// Run: bun test tests/src-modules.test.ts
+import { describe, expect, test } from "bun:test";
+import { readdirSync, readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import ts from "typescript";
+import { ROOT } from "./helpers/env.ts";
+
+const SRC = join(ROOT, "src");
+const files = (readdirSync(SRC, { recursive: true }) as string[]).filter((f) => f.endsWith(".ts")).map((f) => join(SRC, f)).sort();
+/** Bun's globals: TypeScript does not know them without Bun's type definitions. */
+const RUNTIME_GLOBALS = new Set(["Bun", "HTMLRewriter"]);
+const rel = (f: string) => f.slice(ROOT.length + 1);
+
+/** The relative modules a file imports for values: import / export ... from, not `import type` and not dynamic import(). */
+function valueImports(file: string): string[] {
+  const sf = ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.ESNext, false);
+  const out: string[] = [];
+  for (const st of sf.statements) {
+    let spec: ts.Expression | undefined;
+    if (ts.isImportDeclaration(st)) {
+      const c = st.importClause;
+      if (c?.isTypeOnly) continue;
+      const named = c?.namedBindings;
+      if (c && !c.name && named && ts.isNamedImports(named) && named.elements.length > 0 && named.elements.every((e) => e.isTypeOnly)) continue;
+      spec = st.moduleSpecifier;
+    } else if (ts.isExportDeclaration(st) && st.moduleSpecifier && !st.isTypeOnly) spec = st.moduleSpecifier;
+    if (spec && ts.isStringLiteral(spec) && spec.text.startsWith(".")) out.push(resolve(dirname(file), spec.text));
+  }
+  return out;
+}
+
+describe("src/ modules (Stage 5.7s1)", () => {
+  test("every name src/ uses is declared or imported in its file (the compiler's Cannot find name: none)", () => {
+    const prog = ts.createProgram(files, {
+      noEmit: true, target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler,
+      allowImportingTsExtensions: true, skipLibCheck: true, types: ["node"], typeRoots: [join(ROOT, "node_modules/@types")], lib: ["lib.esnext.d.ts", "lib.dom.d.ts"],
+    });
+    const missing: string[] = [];
+    let checked = 0;
+    for (const sf of prog.getSourceFiles()) {
+      if (!sf.fileName.startsWith(SRC + "/")) continue;
+      checked++;
+      for (const d of prog.getSemanticDiagnostics(sf)) {
+        const name = /^Cannot find name '([^']+)'/.exec(ts.flattenDiagnosticMessageText(d.messageText, " "))?.[1];
+        if (!name || RUNTIME_GLOBALS.has(name)) continue;
+        missing.push(`${rel(sf.fileName)}:${sf.getLineAndCharacterOfPosition(d.start ?? 0).line + 1} ${name}`);
+      }
+    }
+    expect(checked).toBe(files.length);
+    expect(missing).toEqual([]);
+  }, 120_000);
+
+  test("no value-import cycle in src/ (a module split from agent.ts imports it with import type)", () => {
+    const graph = new Map(files.map((f) => [f, valueImports(f)]));
+    const unresolved = [...graph].flatMap(([f, ds]) => ds.filter((d) => !graph.has(d)).map((d) => `${rel(f)} -> ${rel(d)}`));
+    expect(unresolved).toEqual([]);
+    // Tarjan's strongly connected components: any with more than one module (or a module importing itself) is a cycle
+    let n = 0;
+    const index = new Map<string, number>(), low = new Map<string, number>(), stack: string[] = [], on = new Set<string>(), cycles: string[][] = [];
+    const visit = (v: string) => {
+      index.set(v, n); low.set(v, n); n++; stack.push(v); on.add(v);
+      for (const w of graph.get(v)!) {
+        if (!index.has(w)) { visit(w); low.set(v, Math.min(low.get(v)!, low.get(w)!)); } else if (on.has(w)) low.set(v, Math.min(low.get(v)!, index.get(w)!));
+      }
+      if (low.get(v) !== index.get(v)) return;
+      const c: string[] = [];
+      let w: string;
+      do { w = stack.pop()!; on.delete(w); c.push(rel(w)); } while (w !== v);
+      if (c.length > 1 || graph.get(v)!.includes(v)) cycles.push(c.sort());
+    };
+    for (const f of files) if (!index.has(f)) visit(f);
+    expect(cycles).toEqual([]);
+    // the graph sees agent.ts's imports and its importers (the check is not vacuous)
+    const agent = join(SRC, "agent.ts");
+    expect(graph.get(agent)!.length).toBeGreaterThan(20);
+    expect([...graph].filter(([, ds]) => ds.includes(agent)).map(([f]) => rel(f))).toEqual(expect.arrayContaining(["src/server.ts", "src/features/plan.ts"]));
+  });
+});
