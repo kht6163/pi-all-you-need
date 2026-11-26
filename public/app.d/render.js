@@ -13,7 +13,9 @@
 // - diagrams: Mermaid, in the sandboxed render frame (public/render/frame.js; an opaque origin), securityLevel strict. The
 //   SVG it returns is shown as an <img> of a data: URL: an image runs no script and loads nothing. A diagram is drawn
 //   once its fence has closed (a streaming fence is a code block, then the same node is kept: fillMarkdown's __same),
-//   and once per source and theme (renderDiagrams). A failure leaves the code block (pi-pocket 8187b9a8).
+//   and once per source and theme (renderDiagrams). A failure leaves the code block (pi-pocket 8187b9a8). (Stage 5.7t4,
+//   D310) The SVG the frame gave for a session's log is kept on the device (app.d/device-cache.js dcDiagramKeep): a
+//   reload shows it from there, the same <img>, without making the frame (dcDiagram); Mermaid still runs only there.
 // A drawn block keeps its code block: its Copy copies the source, and a button in its head switches between the two.
 // The answer's Copy and the Markdown export use the source text (unchanged).
 const RENDER_FRAME_URL = "/vendor/render/frame.html";
@@ -129,17 +131,26 @@ function renderTheme() {
   if (set === "light" || set === "dark") return set;
   return window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
 }
-/** The promise of a Mermaid source's drawing as a data: URL, drawn once per source and theme. */
-function renderDiagram(source, theme) {
+/**
+ * The promise of a Mermaid source's drawing as a data: URL, drawn once per source and theme: kept on the device (Stage
+ * 5.7t4, D310: dcDiagram), else drawn in the frame and kept there for the session `keepFor()` names once it is drawn
+ * (a block in a session's log; none: a viewed file's).
+ */
+function renderDiagram(source, theme, keepFor) {
   const key = `${theme}\n${source}`;
   let p = renderDiagrams.get(key);
   if (p) return p;
-  p = renderFrame().then((f) => new Promise((resolve, reject) => {
+  const draw = () => renderFrame().then((f) => new Promise((resolve, reject) => {
     const id = ++renderSeq;
     const timer = setTimeout(() => { renderWaits.delete(id); reject(new Error("timed out")); }, RENDER_DIAGRAM_MS);
     renderWaits.set(id, { resolve, reject, timer });
     f.contentWindow.postMessage({ piaynRender: 1, id, source, theme }, "*");
   })).then((svg) => {
+    const sid = keepFor();
+    if (sid) dcDiagramKeep(key, svg, sid).catch(() => {});
+    return svg;
+  });
+  p = dcDiagram(key).catch(() => undefined).then((kept) => (typeof kept === "string" ? kept : draw())).then((svg) => {
     const url = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
     renderDrawn.set(key, url);
     if (renderDrawn.size > RENDER_KEEP) renderDrawn.delete(renderDrawn.keys().next().value);
@@ -167,7 +178,10 @@ function renderMermaid(wrap) {
   };
   const drawn = renderDrawn.get(`${theme}\n${source}`);
   if (drawn) { show(drawn); return; }
-  renderDiagram(source, theme).then(show, () => { wrap.setAttribute("data-render-failed", ""); }); // the code block stays
+  // (kept on the device: a block in the session's log, not a viewed file's; asked once drawn: a new answer's block is
+  // drawn before its row joins the log)
+  const keepFor = () => (wrap.closest("#log") ? current : null);
+  renderDiagram(source, theme, keepFor).then(show, () => { wrap.setAttribute("data-render-failed", ""); }); // the code block stays
 }
 
 /** Draws the math and the diagrams in `root` (a Markdown container of this page) not drawn yet. */

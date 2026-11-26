@@ -5,8 +5,11 @@
 // sizes through CSSOM, its one style attribute is left out); the diagram is drawn in the
 // sandboxed render frame and shown as an <img> of SVG; the other two stay their code blocks. The head's button
 // switches a drawing to its source and back; the answer's Copy source and the code block's text are the source.
+// (Stage 5.7t4, D310) A diagram drawn for a session's log is kept on the device: a reload shows it as the same image
+// without making the render frame; its head's button still switches to the source.
 import { expect } from "bun:test";
 import { freshSession, submit, tr, type E2EStep } from "../helpers/e2e.ts";
+import { poll } from "../helpers/poll.ts";
 
 const MESSAGE = [
   "inline $x^2+1$ and \\(a_b\\), a price $5 and $10 stays text",
@@ -88,6 +91,30 @@ export default [
       expect(await page.eval<string>(`${ANSWER}.querySelector('.codeblock[data-render="mermaid"]').dataset.view`)).toBe("render");
       // the answer's own text (Copy, export) is still the Markdown source
       expect(await page.eval<boolean>(`${ANSWER}.__text.includes("$$\\n\\\\left(") && ${ANSWER}.__text.includes("\`\`\`mermaid\\ngraph TD")`)).toBe(true);
+      expect(page.errors).toEqual([]);
+    },
+  },
+  {
+    name: "render (Stage 5.7t4, D310): a drawn diagram is kept on the device; a reload shows it without the render frame, its source button still works",
+    timeout: 60_000,
+    async run(ctx) {
+      const { page } = ctx;
+      const sid = await freshSession(ctx);
+      const source = "graph LR\n  K[kept] --> R[reload]";
+      await submit(page, `a diagram to keep\n\n\`\`\`mermaid\n${source}\n\`\`\``); // (the stub's echo starts with its own words: the fence on a line of its own)
+      const IMG = `(() => { const a = [...document.querySelectorAll("#col .msg-assistant")].at(-1); const img = a && a.querySelector('.codeblock[data-render="mermaid"] .cb-render img'); return img && img.complete && img.naturalWidth > 100 ? img : null; })()`;
+      await page.until(`!busy && ${IMG}`, "the diagram drawn", 40_000);
+      const key = JSON.stringify(`${await page.eval<string>("renderTheme()")}\n${source}`);
+      await poll("the diagram kept on the device", () => page.eval<boolean>(`dcDiagram(${key}).then((s) => typeof s === "string" && s.startsWith("<svg"))`), { ms: 10_000 });
+      const src = await page.eval<string>(`${IMG}.getAttribute("src")`);
+      await page.eval(`window.__e2eRenderStale = true`);
+      await page.send("Page.reload", {});
+      await page.until(`!window.__e2eRenderStale && document.readyState === "complete" && current === ${JSON.stringify(sid)} && lastState && ${IMG}`, "the diagram again after the reload", 20_000);
+      expect(await page.eval<[boolean, string]>(`[!!document.querySelector("iframe.render-frame"), ${IMG}.getAttribute("src")]`)).toEqual([false, src]);
+      const wrap = `[...document.querySelectorAll("#col .msg-assistant")].at(-1).querySelector('.codeblock[data-render="mermaid"]')`;
+      await page.eval(`${wrap}.querySelector(".cb-view").click()`);
+      expect(await page.eval<[string, string]>(`[${wrap}.dataset.view, getComputedStyle(${wrap}.querySelector("pre")).display]`)).toEqual(["source", "block"]);
+      expect(await page.eval<boolean>(`!!document.querySelector("iframe.render-frame")`)).toBe(false);
       expect(page.errors).toEqual([]);
     },
   },

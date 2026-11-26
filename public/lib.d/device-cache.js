@@ -18,6 +18,12 @@
   const DEVICE_CACHE_MEMORY = 16;
   /** After a load, the sessions used last read back into memory while idle: at most this many, this many characters. */
   const DEVICE_CACHE_WARM = 6, DEVICE_CACHE_WARM_CHARS = 20 * 1024 * 1024;
+  /**
+   * (Stage 5.7t4, D310) A drawn Mermaid diagram (its SVG text from the render frame) kept on the device: one over this
+   * many characters is not (the frame takes up to 4 MB); all of them within DEVICE_CACHE_DIAGRAM_LIMIT, the one used
+   * longest ago dropped first.
+   */
+  const DEVICE_CACHE_DIAGRAM_MAX = 1024 * 1024, DEVICE_CACHE_DIAGRAM_LIMIT = 16 * 1024 * 1024;
   const HEX16 = /^[0-9a-f]{16}$/, HEX32 = /^[0-9a-f]{32}$/;
 
   /**
@@ -152,6 +158,7 @@
   }
   Object.assign(api, {
     DEVICE_CACHE_V, DEVICE_CACHE_LIMIT, DEVICE_CACHE_RECORD_MAX, DEVICE_CACHE_MEMORY, DEVICE_CACHE_HAVE, DEVICE_CACHE_INDEX_MAX,
+    DEVICE_CACHE_DIAGRAM_MAX, DEVICE_CACHE_DIAGRAM_LIMIT,
     deviceCacheCtx, deviceCacheUsable, deviceCacheStale, deviceCacheEvict, deviceCacheWarm, deviceCacheRemember, deviceCacheShown,
     deviceCacheHave, deviceCacheMerge, deviceCacheIndexRead, deviceCacheIndexText, deviceCacheIsPush, deviceCachePush,
   });

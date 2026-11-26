@@ -118,22 +118,23 @@ describe("lib.d/device-cache.js", () => {
 
 /** A small in-memory IndexedDB: open (with upgrade), object stores, get / put / delete / getAll, deleteDatabase. */
 function fakeIdb() {
-  const dbs = new Map<string, { stores: Map<string, Map<string, any>>; open: Set<any> }>();
+  const dbs = new Map<string, { stores: Map<string, Map<string, any>>; open: Set<any>; version: number }>();
   // (Stage 5.5n) what was asked of it, in order: "open", "tx", "put", "getAll", "commit", ...
   const asked: string[] = [];
   const later = (f: () => void) => setTimeout(f, 0);
   const req = (f: () => any) => { const r: any = {}; queueMicrotask(() => { try { r.result = f(); r.onsuccess?.(); } catch (e) { r.error = e; r.onerror?.(); } }); return r; };
   return {
     dbs, asked,
-    open(name: string) {
+    open(name: string, version = 1) {
       asked.push("open");
       const r: any = {};
       later(() => {
         let d = dbs.get(name);
-        const fresh = !d;
-        if (!d) dbs.set(name, (d = { stores: new Map(), open: new Set() }));
+        const old = d ? d.version : 0;
+        if (!d) dbs.set(name, (d = { stores: new Map(), open: new Set(), version }));
         const db: any = {
-          createObjectStore: (n: string) => d!.stores.set(n, new Map()),
+          objectStoreNames: { contains: (n: string) => d!.stores.has(n) },
+          createObjectStore: (n: string) => { if (d!.stores.has(n)) throw new Error(`ConstraintError: ${n} exists`); d!.stores.set(n, new Map()); },
           close: () => d!.open.delete(db),
           transaction(names: string | string[]) {
             asked.push("tx");
@@ -152,7 +153,8 @@ function fakeIdb() {
         };
         d.open.add(db);
         r.result = db;
-        if (fresh) r.onupgradeneeded?.();
+        // (Stage 5.7t4) an upgrade when the version asked is newer than the database's (none: 0)
+        if (version > old) { d.version = version; r.onupgradeneeded?.({ oldVersion: old, newVersion: version }); }
         r.onsuccess?.();
       });
       return r;
@@ -172,7 +174,7 @@ function runFragment(idb: any, lib: object = {}, storage: any = fakeStorage()) {
      const knownSessions = () => env.known, render = (v, cached) => { env.painted.push([env.current, v, cached]); env.col = v.items.length; }, setView = (e) => { env.view = e; };
      const events = { close: () => { env.closed++; } }, openSession = (id) => { env.opened.push(id); };
      ${FRAG.replace(/\blastMe\b/g, "env.lastMe").replace(/\bcurrent\b/g, "env.current").replace(/\blastState\b/g, "env.lastState")}
-     return { dcShow, dcSaw, dcSignedOut, dcForget, dcFlushAll, dcCtx, dcMem, dcStream, dcNoHave, resumed: () => dcResumed, pushed: () => dcPushed };`);
+     return { dcShow, dcSaw, dcSignedOut, dcForget, dcFlushAll, dcCtx, dcMem, dcStream, dcNoHave, dcDiagram, dcDiagramKeep, resumed: () => dcResumed, pushed: () => dcPushed };`);
   const doc = { addEventListener: (t: string, fn: any) => env.listeners.push(["document:" + t, fn]), get hidden() { return env.hidden; } };
   const api = f(env, { PiaynLib: { ...L, ...lib } }, App, idb, (t: string, fn: any) => env.listeners.push([t, fn]), doc,
     async () => ({ status: env.status }), (cb: () => void) => setTimeout(cb, 0), (id: string) => nodes[id], storage);
@@ -352,6 +354,80 @@ describe("app.d/device-cache.js (a stand-in IndexedDB)", () => {
     await tick();
     expect(idb.dbs.get("piayn-sessions")!.stores.get("info")!.has("5")).toBe(false);
     expect(api.dcMem.has("5")).toBe(true);
+  });
+});
+
+// (Stage 5.7t4, D310) Drawn Mermaid diagrams in the same database (version 2: dviews / dinfo), under the same rules.
+describe("app.d/device-cache.js: drawn diagrams (Stage 5.7t4, D310)", () => {
+  const K1 = "dark\ngraph TD\n  A --> B", K2 = "light\ngraph TD\n  A --> B", SVG = '<svg xmlns="http://www.w3.org/2000/svg"></svg>';
+  const store = (idb: any, n: string) => idb.dbs.get("piayn-sessions")!.stores.get(n)!;
+  test("version 1 to 2: the diagrams' stores are added, the kept sessions stay", async () => {
+    const idb = fakeIdb();
+    const v1 = runFragment(idb);
+    v1.env.current = "1";
+    v1.api.dcSaw({ items: [{ type: "user", text: "kept" }] });
+    v1.api.dcFlushAll();
+    await tick();
+    // as a version 1 database left it (the stores of 4.3d only)
+    const d = idb.dbs.get("piayn-sessions")!;
+    d.version = 1;
+    d.stores.delete("dviews");
+    d.stores.delete("dinfo");
+    for (const db of [...d.open]) db.close();
+    const { env, api } = runFragment(idb);
+    env.current = "1";
+    api.dcShow("1");
+    await until(() => env.painted.length > 0);
+    expect(env.painted[0][1].items[0].text).toBe("kept");
+    expect([d.version, [...d.stores.keys()].sort()]).toEqual([2, ["dinfo", "dviews", "info", "views"]]);
+  });
+
+  test("a diagram kept for its session, owner and build, read back marked used; not over DEVICE_CACHE_DIAGRAM_MAX; the ones used longest ago go past DEVICE_CACHE_DIAGRAM_LIMIT", async () => {
+    const idb = fakeIdb();
+    const { env, api } = runFragment(idb, { DEVICE_CACHE_DIAGRAM_MAX: 100, DEVICE_CACHE_DIAGRAM_LIMIT: 120 });
+    expect(await api.dcDiagram(K1)).toBeUndefined();
+    await api.dcDiagramKeep(K1, SVG, "1");
+    expect(store(idb, "dviews").get(K1)).toBe(SVG);
+    const info = store(idb, "dinfo").get(K1);
+    expect(info).toMatchObject({ id: K1, v: L.DEVICE_CACHE_V, owner: O, build: B, size: SVG.length, sid: "1" });
+    const used = info.usedAt;
+    await tick(5);
+    expect(await api.dcDiagram(K1)).toBe(SVG);
+    expect(store(idb, "dinfo").get(K1).usedAt).toBeGreaterThan(used);
+    expect(await api.dcDiagram(K2)).toBeUndefined(); // (the other theme: another drawing)
+    await api.dcDiagramKeep(K2, "x".repeat(101), "1"); // over the max: not kept
+    expect(store(idb, "dinfo").has(K2)).toBe(false);
+    // a third of 60 past the limit of 120: the one used longest ago (K1, 48) goes
+    await api.dcDiagramKeep(K2, "y".repeat(60), "2");
+    await tick(5);
+    await api.dcDiagramKeep("dark\nz", "z".repeat(60), "2");
+    expect([...store(idb, "dinfo").keys()].sort()).toEqual(["dark\nz", K2].sort());
+    // another owner's answer: none shows; the device off: none kept
+    env.lastMe = me({ owner: O2 });
+    expect(await api.dcDiagram(K2)).toBeUndefined();
+    env.lastMe = me({ device: false });
+    await api.dcDiagramKeep(K1, SVG, "1");
+    expect(store(idb, "dinfo").has(K1)).toBe(false);
+  });
+
+  test("a new build's boot drops them; a deleted session's go with it; a sign-out's 401 deletes them with the database", async () => {
+    const idb = fakeIdb();
+    const a = runFragment(idb);
+    await a.api.dcDiagramKeep(K1, SVG, "1");
+    await a.api.dcDiagramKeep(K2, SVG, "2");
+    a.api.dcForget("2");
+    await until(() => !store(idb, "dinfo").has(K2));
+    expect([...store(idb, "dinfo").keys()]).toEqual([K1]);
+    expect([...store(idb, "dviews").keys()]).toEqual([K1]);
+    const b = runFragment(idb);
+    b.env.lastMe = me({ build: "f".repeat(16) });
+    b.api.dcCtx(); // (its boot)
+    await until(() => store(idb, "dinfo").size === 0);
+    expect(store(idb, "dviews").size).toBe(0);
+    await b.api.dcDiagramKeep(K1, SVG, "1");
+    b.api.dcSignedOut(); // (a 401)
+    await until(() => !idb.dbs.has("piayn-sessions"));
+    expect(await b.api.dcDiagram(K1)).toBeUndefined();
   });
 });
 

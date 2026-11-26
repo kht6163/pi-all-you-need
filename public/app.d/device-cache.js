@@ -13,7 +13,10 @@
 // After a load the sessions used last are read back into memory while idle, and records of another owner or build are
 // dropped (new code clears the cache). A sign-out (the login form, once /api/me answers 401) and a deleted session drop
 // theirs. /api/me cache.device false (PIAYN_SESSION_CACHE=off): memory only, and the database is deleted.
-const { deviceCacheCtx, deviceCacheUsable, deviceCacheStale, deviceCacheEvict, deviceCacheWarm, deviceCacheRemember, deviceCacheShown, deviceCacheHave, deviceCacheMerge, deviceCacheIndexRead, deviceCacheIndexText, deviceCacheIsPush, deviceCachePush, DEVICE_CACHE_V, DEVICE_CACHE_LIMIT, DEVICE_CACHE_RECORD_MAX } = window.PiaynLib;
+// (Stage 5.7t4, D310) The Mermaid diagrams the render frame drew for a session's log are kept in the same database
+// (version 2: `dviews` "<theme>\n<source>" -> the SVG text, `dinfo` -> {id, v, owner, build, size, usedAt, sid}) under
+// the same rules ("drawn diagrams" below).
+const { deviceCacheCtx, deviceCacheUsable, deviceCacheStale, deviceCacheEvict, deviceCacheWarm, deviceCacheRemember, deviceCacheShown, deviceCacheHave, deviceCacheMerge, deviceCacheIndexRead, deviceCacheIndexText, deviceCacheIsPush, deviceCachePush, DEVICE_CACHE_V, DEVICE_CACHE_LIMIT, DEVICE_CACHE_RECORD_MAX, DEVICE_CACHE_DIAGRAM_MAX, DEVICE_CACHE_DIAGRAM_LIMIT } = window.PiaynLib;
 const DC_DB = "piayn-sessions";
 const dcMem = new Map(); // session id -> { state, owner, build }, in use order (the newest last)
 const dcTimers = new Map(); // session id -> { timer, first }: its state waits a moment before it is stored
@@ -41,12 +44,14 @@ function dcIdb() { try { return typeof indexedDB === "undefined" ? null : indexe
 // cursor waited for the device's state for good (dcTake), its log empty. One that answers later is closed unused, and
 // the next call opens it again.
 const DC_OPEN_MS = 1000;
+const DC_STORES = ["views", "info", "dviews", "dinfo"];
 function dcOpen() {
   dcOpening ??= new Promise((resolve, reject) => {
-    const req = dcIdb().open(DC_DB, 1);
+    const req = dcIdb().open(DC_DB, 2);
     let late = false;
     const timer = setTimeout(() => { late = true; reject(new Error("the session cache did not open")); }, DC_OPEN_MS);
-    req.onupgradeneeded = () => { req.result.createObjectStore("views"); req.result.createObjectStore("info"); };
+    // (version 2, Stage 5.7t4: the drawn diagrams' stores; a version 1 database keeps its sessions)
+    req.onupgradeneeded = () => { const db = req.result; for (const s of DC_STORES) if (!db.objectStoreNames.contains(s)) db.createObjectStore(s); };
     req.onsuccess = () => {
       clearTimeout(timer);
       const db = req.result;
@@ -92,11 +97,12 @@ async function dcEvict() {
   await dcDone(tx);
   if (dropped.length) dcIndexEdit((m) => { for (const d of dropped) m.delete(d); });
 }
-/** Drop the kept sessions `ids`. */
+/** Drop the kept sessions `ids`, and the diagrams kept for them (Stage 5.7t4). */
 async function dcDrop(ids) {
   if (!ids.length) return;
-  const tx = (await dcOpen()).transaction(["views", "info"], "readwrite");
+  const tx = (await dcOpen()).transaction(DC_STORES, "readwrite");
   for (const id of ids) { tx.objectStore("info").delete(id); tx.objectStore("views").delete(id); }
+  for (const i of await dcReq(tx.objectStore("dinfo").getAll())) if (i && ids.includes(i.sid)) { tx.objectStore("dinfo").delete(i.id); tx.objectStore("dviews").delete(i.id); }
   await dcDone(tx);
   dcIndexEdit((m) => { for (const id of ids) m.delete(id); });
 }
@@ -133,6 +139,7 @@ async function dcBoot(ctx, gen) {
     if (gen !== dcGen) return;
     const stale = deviceCacheStale(infos, ctx);
     await dcDrop(stale);
+    await dcDiagramsStale(ctx);
     const kept = new Set(infos.filter((i) => i && !stale.includes(i.id)).map((i) => i.id));
     dcIndexEdit((m) => { for (const id of [...m.keys()]) if (!kept.has(id)) m.delete(id); }); // (a record gone another way)
     for (const id of deviceCacheWarm(infos, ctx).reverse()) { // (oldest use first: the newest ends last in dcMem)
@@ -324,6 +331,43 @@ function dcTake(id, seq, have, base) {
     return one(msg);
   };
 }
+// ---- drawn diagrams (Stage 5.7t4, D310) ----------------------------------------------------------------------------
+// A Mermaid diagram the render frame drew for the open session's log (app.d/render.js) is kept on the device too: its
+// SVG text (what the frame gave, shown only as an <img> of a data: URL: D228) by "<theme>\n<source>", for the owner and
+// build /api/me names (the build is the code and bun.lock: Mermaid's version), at most DEVICE_CACHE_DIAGRAM_MAX
+// characters each and DEVICE_CACHE_DIAGRAM_LIMIT in all (the one used longest ago dropped first). A reload shows it
+// without making the frame (its 29 requests). A load's boot drops those of another owner or build, a deleted session's
+// go with it (dcDrop: the session that kept it last), a sign-out's 401 and cache.device false delete the database.
+/** The kept SVG of a diagram (`key`: "<theme>\n<source>"), marked used now; undefined when none is (or none may be). */
+async function dcDiagram(key) {
+  const ctx = dcCtx();
+  if (!ctx || !ctx.device || !dcIdb()) return undefined;
+  const tx = (await dcOpen()).transaction(["dviews", "dinfo"], "readwrite");
+  const [info, svg] = await Promise.all([dcReq(tx.objectStore("dinfo").get(key)), dcReq(tx.objectStore("dviews").get(key))]);
+  const ok = deviceCacheUsable(info, deviceCacheCtx(lastMe, dcSignedOutMe)) && typeof svg === "string";
+  if (ok) tx.objectStore("dinfo").put({ ...info, usedAt: Date.now() }, key);
+  await dcDone(tx);
+  return ok ? svg : undefined;
+}
+/** Keep a diagram the frame drew for session `sid`'s log, then drop the ones used longest ago until all fits. */
+async function dcDiagramKeep(key, svg, sid) {
+  const ctx = dcCtx(), gen = dcGen;
+  if (!ctx || !ctx.device || !dcIdb() || typeof svg !== "string" || svg.length > DEVICE_CACHE_DIAGRAM_MAX) return;
+  const db = await dcOpen();
+  if (gen !== dcGen) return; // signed out meanwhile
+  const tx = db.transaction(["dviews", "dinfo"], "readwrite"), all = tx.objectStore("dinfo");
+  tx.objectStore("dviews").put(svg, key);
+  all.put({ id: key, v: DEVICE_CACHE_V, owner: ctx.owner, build: ctx.build, size: svg.length, usedAt: Date.now(), sid }, key);
+  for (const drop of deviceCacheEvict(await dcReq(all.getAll()), DEVICE_CACHE_DIAGRAM_LIMIT)) { all.delete(drop); tx.objectStore("dviews").delete(drop); }
+  await dcDone(tx);
+}
+/** A load's boot: the diagrams of another owner or build go. */
+async function dcDiagramsStale(ctx) {
+  const tx = (await dcOpen()).transaction(["dviews", "dinfo"], "readwrite");
+  for (const key of deviceCacheStale(await dcReq(tx.objectStore("dinfo").getAll()), ctx)) { tx.objectStore("dinfo").delete(key); tx.objectStore("dviews").delete(key); }
+  await dcDone(tx);
+}
+
 /** A delta this tab cannot use: the session's stream again without a cursor or deltas, unless a full state came meanwhile. */
 function dcAgain(id, seq) {
   dcNoHave.add(id);
