@@ -10,10 +10,9 @@
 // A path whose text holds a known secret is left out (its masked text could not name the file); the route maskDeeps the
 // answer too. Lists are kept briefly per folder and made at most once at a time.
 import { createHash } from "node:crypto";
-import { join, relative } from "node:path";
 import { maskAll } from "./mask.ts";
 import type { ProjectBackend } from "./backend.ts";
-import { POSIX_PATHS } from "./path-flavor.ts";
+import { mapInto, POSIX_PATHS } from "./path-flavor.ts";
 import { git } from "./project-sandbox.ts";
 
 /** The most files a list holds. Past it, the files nearest the folder's top are kept. */
@@ -109,7 +108,7 @@ export async function listFiles(o: FilesTarget, max = MAX_FILES): Promise<FileLi
   try { ({ rootReal, cwdReal: cwd } = await o.sb.locate({ cwd: o.cwd, tilde: false })); } catch { throw new Error("the project folder is gone"); }
   // the root is bound at its own path inside the sandbox (the same as the real one unless that path has a symlink)
   const P = o.sb.path ?? POSIX_PATHS; // (an SSH remote project on Windows: Windows paths, Stage 3.9e2)
-  const at = P === POSIX_PATHS ? (real: string) => { const rel = relative(rootReal, real); return rel ? join(o.root, rel) : o.root; } : (real: string) => { const rel = P.relative(rootReal, real); return rel ? P.join(o.root, rel) : o.root; };
+  const at = mapInto(P, rootReal, o.root);
   const listed = await gitFiles(o.sb, at(cwd));
   let source: FileList["source"] = "git", got: { files: string[]; truncated: boolean };
   if (listed) { const n = nearest(listed.files, max); got = { files: n.files, truncated: n.truncated || listed.truncated }; }

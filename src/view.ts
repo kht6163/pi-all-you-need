@@ -9,9 +9,8 @@
 // No path is refused for its name (no deny rules); the text shown is display-masked (maskAll, and the route maskDeeps
 // the whole answer); image bytes, which are never masked, are refused when they hold a known secret. A folder entry
 // whose name holds a known secret is listed masked and marked `masked` (its path cannot be sent back: not openable).
-import { join, relative } from "node:path";
 import type { ProjectBackend } from "./backend.ts";
-import { POSIX_PATHS } from "./path-flavor.ts";
+import { mapInto, POSIX_PATHS } from "./path-flavor.ts";
 import { containsKnownSecret, maskAll } from "./mask.ts";
 import { b64Bytes, IMAGE_EXTS, isText, sniffImage, UPLOAD_MAX_BYTES, type ImageMime } from "./upload.ts";
 import { Refusal } from "./refusal.ts";
@@ -70,19 +69,28 @@ const extOf = (p: string) => { const b = p.slice(Math.max(p.lastIndexOf("/"), p.
 /** The real path of `path` for this session, confined to the project root. Throws ViewError (400 / 403 / 404). */
 async function locate(o: ViewTarget, path: unknown): Promise<{ real: string; rootReal: string; cwdReal: string; shown: (real: string) => string }> {
   if (typeof path !== "string" || path.length > VIEW_PATH_MAX || path.includes("\0")) throw new ViewError(400, "bad_path", "invalid path");
-  let rootReal: string, cwdReal: string, safe: (p: string) => Promise<string>;
-  // "~" is refused (tilde: false): a project's HOME is a scratch folder the file tools cannot see either
-  try { ({ rootReal, cwdReal, safe } = await o.sb.locate({ cwd: o.cwd, tilde: false })); } catch { throw new ViewError(404, "no_such_file", "the project folder is gone"); }
-  let real: string;
-  try { real = await safe(path === "" ? "." : path); } catch (e: any) {
-    if (String(e?.message ?? "").startsWith("path outside")) throw new ViewError(403, "outside_project", "path outside the project");
-    throw new ViewError(404, "no_such_file", "no such file or folder");
-  }
+  const { real, rootReal, cwdReal } = await confinedPath(o.sb, o.cwd, path, (why) =>
+    why === "gone" ? new ViewError(404, "no_such_file", "the project folder is gone")
+    : why === "outside" ? new ViewError(403, "outside_project", "path outside the project")
+    : new ViewError(404, "no_such_file", "no such file or folder"));
   // the root is bound at its own path inside the sandbox (the same as the real one unless that path has a symlink)
   // (the project's path flavor: an SSH remote project on Windows has Windows paths, Stage 3.9e2)
-  const P = o.sb.path ?? POSIX_PATHS;
-  const shown = P === POSIX_PATHS ? (r: string) => { const rel = relative(rootReal, r); return rel ? join(o.root, rel) : o.root; } : (r: string) => { const rel = P.relative(rootReal, r); return rel ? P.join(o.root, rel) : o.root; };
-  return { real, rootReal, cwdReal, shown };
+  return { real, rootReal, cwdReal, shown: mapInto(o.sb.path ?? POSIX_PATHS, rootReal, o.root) };
+}
+/**
+ * `path` in the session's folder `cwd` (none: the root), confined to the project root by the backend's locate and safe
+ * ("~" refused: a project's HOME is a scratch folder the file tools cannot see either; "" is the folder itself), with
+ * its root's and the folder's realpaths. `refuse` makes the error of a root that is gone, a path outside the root, a
+ * path that cannot be resolved (view and tree: their own codes and words; Stage 5.5m).
+ */
+export async function confinedPath(sb: Pick<ProjectBackend, "locate">, cwd: string | undefined, path: string, refuse: (why: "gone" | "outside" | "missing") => Error): Promise<{ real: string; rootReal: string; cwdReal: string }> {
+  let rootReal: string, cwdReal: string, safe: (p: string) => Promise<string>;
+  try { ({ rootReal, cwdReal, safe } = await sb.locate({ cwd, tilde: false })); } catch { throw refuse("gone"); }
+  let real: string;
+  try { real = await safe(path === "" ? "." : path); } catch (e: any) {
+    throw refuse(String(e?.message ?? "").startsWith("path outside") ? "outside" : "missing");
+  }
+  return { real, rootReal, cwdReal };
 }
 async function info(o: ViewTarget, real: string): Promise<{ kind: string; size: number } | undefined> {
   const r = await o.sb.fs.call("fileInfo", [real]);
@@ -106,7 +114,7 @@ async function readBytes(o: ViewTarget, real: string): Promise<Uint8Array | unde
 export async function viewFile(o: ViewTarget, path: unknown): Promise<FileView> {
   const { real, rootReal, cwdReal, shown } = await locate(o, path);
   const P = o.sb.path ?? POSIX_PATHS;
-  const display = (P === POSIX_PATHS ? relative(cwdReal, real) : P.rel(cwdReal, real)) || ".";
+  const display = P.rel(cwdReal, real) || ".";
   const st = await info(o, real);
   if (!st) throw new ViewError(404, "no_such_file", "no such file or folder");
   const base = { path: shown(real), display, size: st.size, lang: extOf(real) };

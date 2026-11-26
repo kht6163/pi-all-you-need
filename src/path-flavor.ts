@@ -41,3 +41,9 @@ const make = (P: PlatformPath, flavor: "posix" | "win32"): PathFlavor => {
 export const POSIX_PATHS: PathFlavor = make(posix, "posix");
 export const WIN32_PATHS: PathFlavor = make(win32, "win32");
 export const pathsOf = (flavor: "posix" | "win32" | undefined): PathFlavor => (flavor === "win32" ? WIN32_PATHS : POSIX_PATHS);
+/**
+ * A realpath under `rootReal` mapped onto `root`, the root as the backend spells it (Stage 5.5m: files, tree, view,
+ * the agent's sandbox env, a sandboxed run's cwd had it as copies): the root itself for the root, else root + the
+ * relative part (the same path unless the root's path has a symlink).
+ */
+export const mapInto = (P: PathFlavor, rootReal: string, root: string) => (real: string): string => { const rel = P.relative(rootReal, real); return rel ? P.join(root, rel) : root; };

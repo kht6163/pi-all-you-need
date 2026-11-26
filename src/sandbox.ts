@@ -98,6 +98,7 @@ def handle(c):
 while True:
     c, _ = s.accept(); threading.Thread(target=handle, args=(c,), daemon=True).start()
 `;
+import { mapInto, POSIX_PATHS } from "./path-flavor.ts";
 
 // Node 20 (the box's /usr/bin/node) ignores HTTP(S)_PROXY for its built-in fetch. This preload, loaded only in the
 // sandbox via NODE_OPTIONS, points fetch's global dispatcher at the proxy using the undici copy that npm already ships
@@ -845,7 +846,7 @@ export function createConfinedEnv(root: string, shellPath: string, opts: { fs?: 
   const safe = opts.unconfined ? hostPathOf(cwdReal, homePath) : confiner.safe;
   const nodeOpts = { cwd: cwdReal, shellPath, shellEnv: toolEnv(homePath) as any };
   // inside the sandbox the root is bound at `root` (the same path unless the root's path has a symlink)
-  const inSandbox = (real: string) => { const rel = relative(rootReal, real); return rel ? join(root, rel) : root; };
+  const inSandbox = mapInto(POSIX_PATHS, rootReal, root);
   const inner: any = opts.spillDir ? new SpillEnv(nodeOpts, opts.spillDir) : new NodeExecutionEnv(nodeOpts);
   const denied = (path: string, e: any) => err(new FileError("permission_denied", String(e?.message ?? e), path));
   const fs = opts.fs;

@@ -24,6 +24,7 @@ import { LSP_MOUNT, lspPackagesDir } from "./lsp/bundle.ts";
 import { binaryRel, ensureBinary, LSP_BIN_MOUNT, lspBinDir, targetOf } from "./lsp/binaries.ts";
 import { bwrapPath, commandBwrapArgs, cwdInside, FS_CALL_TIMEOUT_MS, FS_HELPER_MAX, groupHasMembers, HelperBudget, hostPidDir, hostShellScript, reapHostSessions, SandboxFs, SCRATCH_HOME, sandboxShellScript, toolEnv, workspaceConfiner, writeSandboxFiles, type HelperProc, type SandboxLayout, type SandboxNet } from "./sandbox.ts";
 import { SHELL_ENV_NAME as ENV_NAME } from "./ids.ts";
+import { mapInto, POSIX_PATHS } from "./path-flavor.ts";
 
 /**
  * host: an SSH remote project's (Stage 3.9b3): it has no sandbox here, get() refuses it (its path is another machine's).
@@ -322,8 +323,7 @@ function sandboxCwd(l: SandboxLayout, rootReal: string, real: string, asked: str
   let isDir = false;
   try { isDir = statSync(real).isDirectory(); } catch {}
   if (!isDir) throw new Error(`not a folder in the project: ${asked}`);
-  const rel = relative(rootReal, real);
-  return rel ? join(l.workspace, rel) : l.workspace;
+  return mapInto(POSIX_PATHS, rootReal, l.workspace)(real);
 }
 /** env(1) and the NAME=VALUE operands before the command, or nothing. */
 const envOperands = (extraEnv: [string, string][]) => (extraEnv.length ? ["/usr/bin/env", ...extraEnv.map(([k, v]) => `${k}=${v}`)] : []);
