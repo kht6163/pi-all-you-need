@@ -955,24 +955,29 @@ no session open (those that need one are dimmed).
 
 ### Done when (goals)
 
-**Done when** (goals): `/until bun test`, the session ⋯ menu's "Done when…" or the header's goal chip set a check
-command for the session. After each of the agent's final answers the server runs it in the project's sandbox, in the
-session's folder (its worktree if any), with the agent's network, 10 minutes at most. Exit 0: a note says the goal is
-met and it is cleared. Otherwise the agent gets the end of the output (exact known secrets masked) as its next message
-and keeps going, 5 checks at most, then a note says it stopped. Stop drops the goal; plan mode skips the check; a check
-cut off by a server restart is not run again (the agent is told so).
+**Done when** (goals): `/until bun test`, the session ⋯ menu's "Done when…" or the header's work chip (Change… / Set a
+goal… in its popover) set a check command for the session. After each of the agent's final answers the server runs it
+in the project's sandbox, in the session's folder (its worktree if any), with the agent's network, 10 minutes at most.
+Exit 0: a note says the goal is met and it is cleared. Otherwise the agent gets the end of the output (exact known
+secrets masked) as its next message and keeps going, 5 checks at most, then a note says it stopped. Stop drops the goal;
+plan mode skips the check; a check cut off by a server restart is not run again (the agent is told so). The work chip
+shows the goal (`◎ Until: bun test`, `◎ 2/5` beside a checklist, accent while it checks) and, once it is met or given
+up, `✓` or `✗` until your next message (or Hide in its popover). When a plan is ready and the session has no goal, the
+plan bar offers "Keep going until this check passes" with the last command you set in that project: checked, Approve
+plan sets the goal before the approved plan starts, so that work is checked.
 
 ### Progress
 
 **Progress** (Stage 5.2d): when the agent writes a checklist (`- [ ] step` open, `- [x] step` done, `- [~] step`
-blocked; `*`, `+`, `1.` and `1)` items too), the header shows a chip such as `☑ 4/10 · Now: write the tests` (on a phone
-the numbers only), the session's row in the sidebar `4/10`, and Running now a pill. The newest agent message that holds
+blocked; `*`, `+`, `1.` and `1)` items too), the header's work chip shows it, such as `☑ 4/10 · Now: write the tests`
+(`☑ 4/10 · ◎ 2/5` with a goal beside it; on a phone the numbers only), the session's row in the sidebar `4/10`, and Running now a pill. The newest agent message that holds
 a checklist counts, also the words of a round that called tools; a message without one keeps the list shown, a newer
 checklist replaces it. Only the outermost checklist items of that message count (a numbered list's checkboxes when
 there are no shallower ones), two at least; code blocks and quoted (`>`) lines are skipped. "Now" is the first open step
 (else, with only blocked ones left, the first blocked one); `[~]` counts in the total but is neither done nor next. A
 list with every step done goes away at your next message. A click on the chip lists the steps; Hide takes the list
-away until the agent writes a new checklist. Plan mode asks for the plan as such a checklist, and an approved plan is
+away until the agent writes a new checklist; under the steps the goal's part (see [Done when](#done-when-goals)). The
+plan chip and bar have their own map icon. Plan mode asks for the plan as such a checklist, and an approved plan is
 carried out with its finished steps marked when the agent reports. Step names are shown masked and cut; nothing is
 added to the prompt.
 
@@ -1432,7 +1437,7 @@ with its own default and warning).
 | `ssh` | off | projects on a host you reach over SSH (Settings > SSH): their tools, `!` commands and git run there as that account, without piayn's sandbox |
 | `lsp` | on | the `lsp` tool: agents ask a language server about code (definitions, references, types, symbols, errors) and rename symbols; an edit gets the errors it added (Settings > LSP shows the servers) |
 | `design` | off | a canvas beside the chat for HTML designs Pi makes and Archify diagrams: device sizes, pinned comments you send to Pi, versions to compare and restore |
-| `progress` | off | the `progress` tool: the agent keeps its list of steps itself, which the header's progress chip shows instead of its answers' checklists (see [Progress](#progress)); about 600 more characters in every session's prompt |
+| `progress` | off | the `progress` tool: the agent keeps its list of steps itself, which the header's work chip shows instead of its answers' checklists (see [Progress](#progress)); about 600 more characters in every session's prompt |
 | `background` | on | the `background` tool: commands the agent does not wait for (see [Background tasks](#background-tasks)) |
 | `ask` | on | the `ask` tool: Pi asks you up to 4 questions on a card above the composer and waits for your answer (never in a turn no person started, a subagent or a team member) |
 
@@ -1782,8 +1787,8 @@ their bodies are never logged; responses are display-masked. Every id in a path 
 | `DELETE /api/sessions/:id/schedules/<id>` | cancel a scheduled message → `{ok, schedules}`; 404 `no_such_schedule` |
 | `PUT /api/sessions/:id/schedules/<id>` | edit a scheduled message in place: `{text?, when? \| next?, every?, zone?, revision?}` → `{ok, schedule, schedules}` (`when` is a time alone here; `zone` applies only with a new time; runs, skips and a pause stay; `revision` counts the edits). 409 `schedule_changed` `{revision}` when `revision` is not the schedule's (edited meanwhile); 404 `no_such_schedule` (409 for a one-time message that was sent just now); the POST's 400 and 413 refusals. The message never goes out twice nor in its old words: the edit hands the schedule to a new task in one step |
 | `POST /api/sessions/:id/schedules/<id>` | pause or resume a scheduled message: `{paused: true \| false}` → `{ok, schedule, changed, schedules}` (`paused` is when it was paused). Paused, it sends nothing (also past its time and across restarts). Resumed, a repeat goes on from its next run still to come; a one-time message whose time passed while paused goes out at once. 400 `bad_schedule`, 404 `no_such_schedule`. People only: PiP and agents do not pause or edit |
-| `POST /api/sessions/:id/progress` | plan progress (Stage 5.2d, the header's progress chip): `{clear: true}` → `{ok}` hides the session's checklist until the agent writes a new one; 400 `bad_progress` for any other body. `/state` and the SSE state carry `progress` (`{done, total, blocked?, now?, nowBlocked?, source: "answer", steps: [{text, state: open\|done\|blocked}]}`, at most 50 steps, names masked and cut) while there is a list; list rows carry `progress: {done, total, blocked?}`, the `sessions` event `progress: {id: [done, total, blocked] \| 0}` for the ones that changed, `GET /api/running` a session's `checklist: {done, total, blocked?, now?, nowBlocked?}`. A fork starts without one |
-| `POST /api/sessions/:id/goal` | the "done when" goal (the header's goal chip, the session ⋯ menu, `/until`): `{command}` → `{ok, goal: {command, tries, max, at}, session}` (replaces any goal, its checks start at 0); `{clear: true}` → `{ok, changed, session}` (drops the goal and how the last one ended). 400 `bad_goal` (empty, not text), 413 `text_too_long` (over 2000 characters), 400 `input_unscannable`, 400 `goal_secret` (holds a known secret value). The command is never logged. `/state`, the SSE state and list rows carry `goal` (`{command, tries, max, at, checking?}`; rows `goal: true`), and once it is met or given up `/state` and the SSE state carry `goalEnd` (`{event: met\|gave_up, at, tries, max}`) until your next message, a new goal or a clear; the transcript shows goal notes (`goal_set`, `goal_failed` with the output folded, `goal_cut_off`, `goal_met`, `goal_gave_up`, `goal_dropped`). A Stop of a running session drops it. A fork starts without one |
+| `POST /api/sessions/:id/progress` | plan progress (Stage 5.2d, the header's work chip): `{clear: true}` → `{ok}` hides the session's checklist until the agent writes a new one; 400 `bad_progress` for any other body. `/state` and the SSE state carry `progress` (`{done, total, blocked?, now?, nowBlocked?, source: "answer", steps: [{text, state: open\|done\|blocked}]}`, at most 50 steps, names masked and cut) while there is a list; list rows carry `progress: {done, total, blocked?}`, the `sessions` event `progress: {id: [done, total, blocked] \| 0}` for the ones that changed, `GET /api/running` a session's `checklist: {done, total, blocked?, now?, nowBlocked?}`. A fork starts without one |
+| `POST /api/sessions/:id/goal` | the "done when" goal (the header's work chip, the session ⋯ menu, `/until`, a plan's approval): `{command}` → `{ok, goal: {command, tries, max, at}, session}` (replaces any goal, its checks start at 0); `{clear: true}` → `{ok, changed, session}` (drops the goal and how the last one ended). 400 `bad_goal` (empty, not text), 413 `text_too_long` (over 2000 characters), 400 `input_unscannable`, 400 `goal_secret` (holds a known secret value). The command is never logged. `/state`, the SSE state and list rows carry `goal` (`{command, tries, max, at, checking?}`; rows `goal: true`), and once it is met or given up `/state` and the SSE state carry `goalEnd` (`{event: met\|gave_up, at, tries, max}`) until your next message, a new goal or a clear; the transcript shows goal notes (`goal_set`, `goal_failed` with the output folded, `goal_cut_off`, `goal_met`, `goal_gave_up`, `goal_dropped`). A Stop of a running session drops it. A fork starts without one |
 | `GET /api/sessions/:id/commands` | the session's prompt templates and skills for the composer's `/` popup: `.pi/prompts/*.md`, `.pi/skills/…/SKILL.md` and `.agents/skills/…/SKILL.md` in the session folder and each folder above it up to the project root (a worktree session: up to its worktree's top, the root's folder standing in for a kind the worktree has none of), then `$PIAYN_HOME/prompts` and `$PIAYN_HOME/skills` (read on the host; files inside those folders only, 64 KB each; first of a name wins). `{commands: [{name, kind: template\|skill, description, argumentHint?, source: project\|global}]}` (a skill as `skill:<name>`; display-masked). Sending `/name args` or `/skill:name text` (`POST /messages`) sends the expanded text: the template with `$1`/`$@`/`$ARGUMENTS` filled, or the skill's instructions in Pi's `<skill>` block then the text (413 `message_too_large` past 265 536 characters); the item keeps `command {kind, name, typed}`, and a resend sends it again with its command (an edited `/name …` is expanded again) |
 | `POST /api/sessions/:id/rename` `{title}` | 1–80 characters after collapsing whitespace (else 400 `title_required` / `title_too_long` `{max}` / `title_unscannable`); stored display-masked; a renamed session keeps its title (the first message no longer sets it); does not change its position. `{ok, session}` (the list row) |
 | `POST /api/sessions/:id/archive` `{archived}` | `true` hides it from the default list, `false` returns it (anything else: 400); does not stop a running session; a new message also un-archives it. `{ok, session}` |

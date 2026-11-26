@@ -1138,7 +1138,6 @@
     "goal.chip": "完了条件: {command}", // SHORT
     "goal.chipTries": "完了条件 ({tries}/{max}): {command}", // SHORT
     "goal.chipChecking": "チェック中: {command}", // SHORT
-    "goal.chipTitle": "完了条件 {command}: 回答のたびに実行し、失敗している間はエージェントが作業を続けます ({max} 回中 {tries} 回チェック済み)。クリックで変更・解除します。",
     "goal.title": "完了条件 — {title}",
     "goal.lead": "エージェントが回答するたびに、このコマンドをセッションのフォルダ (サンドボックス内) で実行します。終了コード 0 なら完了です。それ以外は出力の末尾がエージェントに渡され、作業を続けます。チェックは最大 5 回です。",
     "goal.leadDrop": "空にすると完了条件を解除します。停止しても解除されます。",
@@ -2015,6 +2014,10 @@
     "plan.turnedOff": "プランモードをオフにしました",
     "plan.failed": "プランモードを切り替えられませんでした: {error}",
     "plan.approveFailed": "計画を承認できませんでした: {error}",
+    // (Stage 5.6i, D292) the goal row when the plan is ready
+    "plan.goalCheck": "このチェックが通るまで続ける",
+    "plan.goalHint": "回答のたびにセッションのフォルダで実行します (最大 5 回)",
+    "plan.goalLabel": "チェックコマンド",
     "err.plan_off": "プランモードはオンになっていません",
     "err.not_supervised": "サーバーが piayn serve --supervise で起動されていないため、ここからは再起動できません",
 
@@ -2226,6 +2229,21 @@
     "progress.err.bad": "進捗の要求を理解できませんでした。",
     "progress.card": "進捗 {done}/{total}",
     "progress.cardCleared": "進捗の一覧を消しました: 回答のチェックリストが再び表示されます",
+    // (Stage 5.6i, D292) the work chip's goal part and the popover's goal section
+    "progress.goalHead": "完了条件",
+    "progress.goalTries": "{tries}/{max}", // SHORT
+    "progress.goalMet": "達成", // SHORT
+    "progress.goalGaveUp": "断念", // SHORT
+    "progress.goalState": "{max} 回中 {tries} 回チェック済み",
+    "progress.goalChecking": "チェック中",
+    "progress.goalMetState": "{max} 回中 {tries} 回目のチェックで合格しました",
+    "progress.goalGaveUpState": "チェックが {tries} 回失敗したため断念しました",
+    "progress.goalNone": "完了条件はありません: エージェントは終わったと判断したときに止まります。",
+    "progress.goalChange": "変更…", // SHORT
+    "progress.goalDrop": "解除", // SHORT
+    "progress.goalSet": "設定…", // SHORT
+    "progress.goalFailed": "完了条件を解除できませんでした: {error}",
+    "progress.hideEndTitle": "前回の完了条件の結果を隠します",
     "ext.progress.title": "進捗ツール",
     "ext.progress.desc": "エージェントが自分の手順の一覧を自分で管理します（手順を決め、完了・止まっているを付ける）。ヘッダーの進捗チップ、セッションの行、実行中の画面は回答のチェックリストの代わりにその一覧を表示します。プランモード、サブエージェント・チームメンバー、code mode のスクリプトでも使えます。すべてのセッションのプロンプトが約 600 文字増えます。オフ: 進捗はエージェントのメッセージのチェックリストからのみ。",
 

@@ -1139,7 +1139,6 @@
     "goal.chip": "Until: {command}", // SHORT
     "goal.chipTries": "Until ({tries}/{max}): {command}", // SHORT
     "goal.chipChecking": "Checking: {command}", // SHORT
-    "goal.chipTitle": "Done when {command} passes: it runs after each answer, and while it fails the agent keeps going ({tries} of {max} checks used). Click to change or drop it.",
     "goal.title": "Done when — {title}",
     "goal.lead": "After each of the agent's answers, this command runs in the session's folder (in the sandbox). Exit code 0: done. Otherwise the agent gets the end of its output and keeps going, 5 checks at most.",
     "goal.leadDrop": "Leave it empty to drop the goal. Stop drops it too.",
@@ -2016,6 +2015,10 @@
     "plan.turnedOff": "Plan mode is off",
     "plan.failed": "Couldn't change plan mode: {error}",
     "plan.approveFailed": "Couldn't approve the plan: {error}",
+    // (Stage 5.6i, D292) the goal row when the plan is ready
+    "plan.goalCheck": "Keep going until this check passes",
+    "plan.goalHint": "It runs in the session's folder after each answer, 5 checks at most",
+    "plan.goalLabel": "Check command",
     "err.plan_off": "Plan mode is not on",
     "err.not_supervised": "The server was not started with piayn serve --supervise, so it can't restart from here",
 
@@ -2228,6 +2231,21 @@
     "progress.err.bad": "The progress request was not understood.",
     "progress.card": "Progress {done}/{total}",
     "progress.cardCleared": "Progress list removed: the answers' checklists show again",
+    // (Stage 5.6i, D292) the work chip's goal part and the popover's goal section
+    "progress.goalHead": "Done when",
+    "progress.goalTries": "{tries}/{max}", // SHORT
+    "progress.goalMet": "Goal met", // SHORT
+    "progress.goalGaveUp": "Goal given up", // SHORT
+    "progress.goalState": "{tries} of {max} checks used",
+    "progress.goalChecking": "Checking now",
+    "progress.goalMetState": "Passed after {tries} of {max} checks",
+    "progress.goalGaveUpState": "Given up after {tries} failed checks",
+    "progress.goalNone": "No goal: the agent stops when it thinks the work is done.",
+    "progress.goalChange": "Change…", // SHORT
+    "progress.goalDrop": "Drop", // SHORT
+    "progress.goalSet": "Set a goal…", // SHORT
+    "progress.goalFailed": "Could not drop the goal: {error}",
+    "progress.hideEndTitle": "Hide how the last goal ended",
     "ext.progress.title": "Progress tool",
     "ext.progress.desc": "The agent can keep a list of its steps itself (set the steps, mark them done or blocked); the header's progress chip, the session's row and Running now show that list instead of the checklist in its answers. Allowed in plan mode, for subagents and team members, and in code mode scripts. Adds about 600 characters to every session's prompt. Off: progress comes from the checklists in the agent's messages only.",
 

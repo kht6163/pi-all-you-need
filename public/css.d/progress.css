@@ -1,13 +1,22 @@
-/* ---- plan progress (Stage 5.2d, D274; app.d/progress.js): the head chip, its popover, a list row's "3/7" */
-.prog-wrap{ position:relative; display:inline-flex; flex:none; min-width:0; max-width:32%; }
+/* ---- plan progress (Stage 5.2d, D274; app.d/progress.js): the head chip, its popover, a list row's "3/7". (Stage 5.6i,
+   D292) the chip is the work chip: the progress part, then the goal's (◎ and its words; checking and met accent, given
+   up danger) */
+.work-wrap{ position:relative; display:inline-flex; flex:none; min-width:0; max-width:36%; }
 .progress-chip{ display:inline-flex; align-items:center; gap:4px; min-width:0; max-width:100%; cursor:pointer; }
 .progress-chip .i{ width:12px; height:12px; flex:none; }
+.progress-chip-prog, .progress-chip-goal{ display:inline-flex; align-items:center; gap:4px; min-width:0; }
+.progress-chip-prog{ flex:none; max-width:100%; }
+.progress-chip-prog:not([hidden]) + .progress-chip-goal::before{ content:"\00B7"; margin-right:2px; color:var(--fg-subtle); }
+.goal-chip-text{ white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; font-variant-numeric:tabular-nums; }
+.goal-chip-mark:empty{ display:none; }
+.progress-chip-goal[data-goal=checking], .progress-chip-goal[data-goal=met]{ color:var(--accent); }
+.progress-chip-goal[data-goal=gave_up]{ color:var(--danger); }
 .progress-chip-count{ flex:none; font-variant-numeric:tabular-nums; }
 .progress-chip-now{ white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }
 .progress-chip-count + .progress-chip-now::before{ content:"\00B7"; margin-right:4px; color:var(--fg-subtle); }
 .progress-chip[data-state=done]{ color:var(--accent); }
 .progress-chip:hover, .progress-chip:focus-visible, .progress-chip[aria-expanded=true]{ color:var(--fg); }
-@media (max-width: 599px){ .progress-chip-now{ display:none; } .progress-chip{ padding:4px 6px; } .prog-wrap{ max-width:none; } } /* phones: the numbers only */
+@media (max-width: 599px){ .progress-chip-now{ display:none; } .progress-chip{ padding:4px 6px; } .work-wrap{ max-width:none; } .progress-chip-prog[hidden] + .progress-chip-goal .goal-chip-text{ display:none; } } /* phones: the numbers, the goal's checks beside them, else its mark only */
 .progress-pop{ position:absolute; left:0; top:calc(100% + var(--s-2)); width:max-content; min-width:240px; max-width:min(380px, calc(100vw - 16px)); max-height:min(60vh, 480px); overflow:auto; padding:var(--s-2) var(--s-3); }
 .pp-head{ display:flex; align-items:baseline; justify-content:space-between; gap:var(--s-3); font-size:13px; }
 .pp-title{ font-weight:600; color:var(--fg); }
@@ -23,11 +32,19 @@
 .pp-state{ position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; } /* (the mark's words, for a screen reader) */
 .pp-text{ min-width:0; overflow-wrap:anywhere; }
 .pp-hide{ margin-top:var(--s-2); font-size:12px; }
-@media (hover: none), (pointer: coarse){ .pp-hide{ min-height:44px; } }
+/* (Stage 5.6i) the goal's part: its command, its state, Change… / Drop or Set a goal… */
+.pp-goal{ display:flex; flex-direction:column; gap:2px; margin-top:var(--s-2); padding-top:var(--s-2); border-top:1px solid var(--border); font-size:13px; }
+.pp-goal:first-child{ margin-top:0; padding-top:0; border-top:0; }
+.pp-goal-cmd{ font-family:var(--font-mono); font-size:12px; color:var(--fg); overflow-wrap:anywhere; }
+.pp-goal-state{ margin:0; font-size:12px; color:var(--fg-muted); }
+.pp-goal[data-goal=met] .pp-goal-state, .pp-goal[data-goal=checking] .pp-goal-state{ color:var(--accent); }
+.pp-goal[data-goal=gave_up] .pp-goal-state{ color:var(--danger); }
+.pp-goal-acts{ display:flex; flex-direction:column; margin-top:2px; }
+.pp-goal-acts .link-btn{ font-size:12px; }
+@media (hover: none), (pointer: coarse){ .pp-hide, .pp-goal-acts .link-btn{ min-height:44px; } }
 .s-prog{ flex:none; font:500 11px/1 var(--font-mono); font-variant-numeric:tabular-nums; color:var(--fg-subtle); }
 .s-prog[data-state=done]{ color:var(--accent); }
 .s-prog[data-state=blocked]{ color:var(--danger); }
-.prog-wrap:has(> .progress-chip[hidden]){ display:none; }
 .rn-pill[data-kind="checklist"]{ font-variant-numeric:tabular-nums; }
 /* (Stage 5.2e) the progress tool's card line */
 .prog-call{ margin:0 0 var(--s-2); font-size:13px; color:var(--fg); font-variant-numeric:tabular-nums; }

@@ -1,7 +1,8 @@
 "use strict";
 // Plan progress (Stage 5.2d, D274; src/progress.ts, src/features/progress.ts): the session state's progress made safe
 // to draw, the list rows' numbers patched from a `sessions` event (ev.progress: {id: [done, total, blocked] | 0}), and
-// Running now's pill. public/app.d/progress.js draws the head chip, its popover and the row mark.
+// Running now's pill, (Stage 5.6i) the head's work chip's parts (workChipOf: progress and goal). public/app.d/progress.js
+// draws the head chip, its popover and the row mark.
 (function (root) {
   const api = root.PiaynLib;
   api.registerErrors({ bad_progress: "progress.err.bad" });
@@ -47,5 +48,24 @@
     if (!counts(p)) return null;
     return { done: p.done, total: p.total, blocked: p.blocked || 0, now: typeof p.now === "string" ? p.now : "", nowBlocked: p.nowBlocked === true };
   }
-  Object.assign(api, { progressOf, progressRowOf, applyProgress, progressRunning });
+  /**
+   * (Stage 5.6i, D292) The head's work chip from a session state: {progress (progressOf), goal (the goal set, as lib.js
+   * goalChip reads it: its command, checks used of max, checking while the session works, `key` its own chip text's),
+   * end (how the last goal ended: met | gave_up, its checks, while no goal is set)}, or null when there is none of them.
+   */
+  function workChipOf(state) {
+    const progress = progressOf(state);
+    const c = api.goalChip(state);
+    const goal = c ? { command: c.params.command, tries: c.params.tries, max: c.params.max, checking: c.key === "goal.chipChecking", key: c.key } : null;
+    const e = !goal && state && state.goalEnd;
+    const end = e && (e.event === "met" || e.event === "gave_up") ? { event: e.event, tries: n(e.tries) ? e.tries : 0, max: n(e.max) && e.max > 0 ? e.max : 5 } : null;
+    return progress || goal || end ? { progress, goal, end } : null;
+  }
+  /** The goal part's state word (the chip's data-goal): set, checking, met, gave_up; "" without one. */
+  function workGoalState(w) {
+    if (!w) return "";
+    if (w.goal) return w.goal.checking ? "checking" : "set";
+    return w.end ? w.end.event : "";
+  }
+  Object.assign(api, { progressOf, progressRowOf, applyProgress, progressRunning, workChipOf, workGoalState });
 })(typeof window !== "undefined" ? window : globalThis);

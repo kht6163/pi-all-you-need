@@ -137,8 +137,7 @@ describe("app.js registrations", () => {
       "syncBusy",
       "(state) => renderMeter(state.usage)",
       '(state) => { $("instr-chip").hidden = !state.instructions; }',
-      "syncGoal",
-      "syncSchedules",
+      "syncSchedules", // (Stage 5.6i: syncGoal went, the work chip is app.d/progress.js progState)
       "watchCompaction",
       "syncTitleTip",
       "syncComposer",

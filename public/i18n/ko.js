@@ -1161,7 +1161,6 @@
     "goal.chip": "완료 조건: {command}", // SHORT
     "goal.chipTries": "완료 조건 ({tries}/{max}): {command}", // SHORT
     "goal.chipChecking": "검사 중: {command}", // SHORT
-    "goal.chipTitle": "완료 조건 {command}: 답할 때마다 실행하고, 실패하는 동안 에이전트가 계속 작업해요 ({max}번 중 {tries}번 검사함). 눌러서 바꾸거나 없애요.",
     "goal.title": "완료 조건 — {title}",
     "goal.lead": "에이전트가 답할 때마다 이 명령을 세션 폴더에서(샌드박스 안에서) 실행해요. 종료 코드가 0이면 끝이에요. 아니면 에이전트가 출력의 끝부분을 받아 계속 작업해요. 검사는 최대 5번이에요.",
     "goal.leadDrop": "비워 두면 완료 조건을 없애요. 중지해도 없어져요.",
@@ -2038,6 +2037,10 @@
     "plan.turnedOff": "플랜 모드를 껐어요",
     "plan.failed": "플랜 모드를 바꾸지 못했어요: {error}",
     "plan.approveFailed": "계획을 승인하지 못했어요: {error}",
+    // (Stage 5.6i, D292) the goal row when the plan is ready
+    "plan.goalCheck": "이 검사가 통과할 때까지 계속",
+    "plan.goalHint": "답할 때마다 세션 폴더에서 실행해요 (최대 5번)",
+    "plan.goalLabel": "검사 명령",
     "err.plan_off": "플랜 모드가 켜져 있지 않아요",
     "err.not_supervised": "서버가 piayn serve --supervise로 실행되지 않아 여기서 다시 시작할 수 없어요",
 
@@ -2250,6 +2253,21 @@
     "progress.err.bad": "진행 요청을 이해하지 못했습니다.",
     "progress.card": "진행 {done}/{total}",
     "progress.cardCleared": "진행 목록을 지웠어요: 답의 체크리스트가 다시 보여요",
+    // (Stage 5.6i, D292) the work chip's goal part and the popover's goal section
+    "progress.goalHead": "완료 조건",
+    "progress.goalTries": "{tries}/{max}", // SHORT
+    "progress.goalMet": "조건 통과", // SHORT
+    "progress.goalGaveUp": "조건 포기", // SHORT
+    "progress.goalState": "검사 {max}번 중 {tries}번 썼어요",
+    "progress.goalChecking": "지금 검사 중이에요",
+    "progress.goalMetState": "검사 {max}번 중 {tries}번째에 통과했어요",
+    "progress.goalGaveUpState": "검사가 {tries}번 실패해 포기했어요",
+    "progress.goalNone": "완료 조건이 없어요: 에이전트는 다 됐다고 판단하면 멈춰요.",
+    "progress.goalChange": "바꾸기…", // SHORT
+    "progress.goalDrop": "없애기", // SHORT
+    "progress.goalSet": "정하기…", // SHORT
+    "progress.goalFailed": "완료 조건을 없애지 못했어요: {error}",
+    "progress.hideEndTitle": "지난 완료 조건의 결과를 숨겨요",
     "ext.progress.title": "진행 도구",
     "ext.progress.desc": "에이전트가 자기 단계 목록을 직접 관리해요(단계 정하기, 끝남·막힘 표시). 머리의 진행 칩, 세션 행, 실행 중 화면이 답의 체크리스트 대신 그 목록을 보여 줘요. plan 모드, 서브에이전트·팀원, code mode 스크립트에서도 쓸 수 있어요. 모든 세션의 프롬프트가 약 600자 늘어나요. 끄면: 진행은 에이전트 메시지의 체크리스트에서만 와요.",
 

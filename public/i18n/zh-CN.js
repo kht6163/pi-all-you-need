@@ -1139,7 +1139,6 @@
     "goal.chip": "完成条件：{command}", // SHORT
     "goal.chipTries": "完成条件（{tries}/{max}）：{command}", // SHORT
     "goal.chipChecking": "正在检查：{command}", // SHORT
-    "goal.chipTitle": "完成条件 {command}：每次回答后运行，失败时智能体继续工作（已检查 {tries}/{max} 次）。点击可修改或取消。",
     "goal.title": "完成条件 — {title}",
     "goal.lead": "智能体每次回答后，都会在会话的文件夹（沙箱内）运行此命令。退出码为 0 即完成；否则智能体会收到输出的末尾并继续工作，最多检查 5 次。",
     "goal.leadDrop": "留空即可取消完成条件。停止也会取消。",
@@ -2016,6 +2015,10 @@
     "plan.turnedOff": "计划模式已关闭",
     "plan.failed": "无法切换计划模式：{error}",
     "plan.approveFailed": "无法批准计划：{error}",
+    // (Stage 5.6i, D292) the goal row when the plan is ready
+    "plan.goalCheck": "持续进行，直到此检查通过",
+    "plan.goalHint": "每次回答后在会话的文件夹中运行（最多 5 次）",
+    "plan.goalLabel": "检查命令",
     "err.plan_off": "计划模式未开启",
     "err.not_supervised": "服务器不是通过 piayn serve --supervise 启动的，无法在此重启",
 
@@ -2227,6 +2230,21 @@
     "progress.err.bad": "无法理解此进度请求。",
     "progress.card": "进度 {done}/{total}",
     "progress.cardCleared": "已移除进度列表：回答中的清单将重新显示",
+    // (Stage 5.6i, D292) the work chip's goal part and the popover's goal section
+    "progress.goalHead": "完成条件",
+    "progress.goalTries": "{tries}/{max}", // SHORT
+    "progress.goalMet": "已达成", // SHORT
+    "progress.goalGaveUp": "已放弃", // SHORT
+    "progress.goalState": "已检查 {tries}/{max} 次",
+    "progress.goalChecking": "正在检查",
+    "progress.goalMetState": "第 {tries} 次检查通过（共 {max} 次）",
+    "progress.goalGaveUpState": "检查失败 {tries} 次，已放弃",
+    "progress.goalNone": "没有完成条件：智能体认为完成时就会停止。",
+    "progress.goalChange": "修改…", // SHORT
+    "progress.goalDrop": "取消", // SHORT
+    "progress.goalSet": "设置…", // SHORT
+    "progress.goalFailed": "无法取消完成条件：{error}",
+    "progress.hideEndTitle": "隐藏上一个完成条件的结果",
     "ext.progress.title": "进度工具",
     "ext.progress.desc": "代理可以自己维护步骤列表（设定步骤，标记完成或受阻）；标题栏的进度标签、会话行和“正在运行”会显示该列表，而不是回答中的清单。可在计划模式、子代理和团队成员以及 code mode 脚本中使用。每个会话的提示词约增加 600 个字符。关闭：进度只来自代理消息中的清单。",
 

@@ -496,6 +496,9 @@ kbd{ font:500 11px/1 var(--font-mono); color:var(--fg-subtle); border:1px solid 
 .plan-bar{ max-width:var(--col); margin:0 auto var(--s-2); display:flex; flex-wrap:wrap; align-items:center; gap:var(--s-2); padding:6px var(--s-3); border:1px solid var(--accent); border-radius:var(--r-md); background:var(--surface); font-size:13px; color:var(--fg); }
 .plan-bar > .i{ width:16px; height:16px; color:var(--accent); flex:none; }
 .plan-text{ flex:1 1 12em; min-width:0; }
+/* (Stage 5.6i) the goal row once the plan is ready: its own line, the box then the command */
+.plan-goal{ flex:1 1 100%; display:flex; flex-wrap:wrap; align-items:center; gap:var(--s-2) var(--s-3); }
+.plan-goal .ui-input{ flex:1 1 14em; height:32px; }
 .plan-chip{ display:inline-flex; align-items:center; gap:6px; height:32px; padding:0 10px; border:1px solid var(--border); border-radius:var(--r-full); color:var(--fg-muted); font-size:13px; flex:none; }
 .plan-chip:hover{ background:var(--surface-2); color:var(--fg); }
 .plan-chip .i{ width:14px; height:14px; }
@@ -1095,13 +1098,7 @@ html:lang(ja) body, html:lang(zh) body{ word-break:normal; }
 /* the reset note's handoff, under the note */
 .note .handoff{ margin-top:var(--s-1); padding:var(--s-2) var(--s-3); border-left:2px solid var(--border-strong); font-style:normal; white-space:pre-wrap; overflow-wrap:anywhere; color:var(--fg); }
 .instr-chip{ cursor:pointer; }
-/* the "done when" goal (Stage 2.5j): command and checks in the header, cut with an ellipsis; accent while it checks */
-.goal-chip{ display:inline-flex; align-items:center; gap:4px; min-width:0; max-width:28%; cursor:pointer; }
-.goal-chip .i{ width:12px; height:12px; flex:none; }
-.goal-chip-text{ white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }
-.goal-chip.checking{ color:var(--accent); }
-.goal-chip:hover, .goal-chip:focus-visible{ color:var(--fg); }
-@media (max-width: 599px){ .goal-chip-text{ display:none; } .goal-chip{ padding:4px 6px; } } /* phones: the mark only (the title keeps its room); a tap opens the editor with the command */
+/* (the "done when" goal's header part is the work chip's since Stage 5.6i: css.d/progress.css) */
 /* a list the #ctx-dialog's opener gives (Stage 2.5k; the scheduled messages had it until Stage 5.0m: css.d/schedules.css) */
 .cx-list{ list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:var(--s-2); max-height:40vh; overflow-y:auto; }
 .cx-list[hidden]{ display:none; }

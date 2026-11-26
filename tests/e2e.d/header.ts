@@ -24,7 +24,11 @@ const SHOW = `(() => {
   document.getElementById("title").textContent = "A long session title that keeps going past the edge of a phone";
   for (const id of ${JSON.stringify(PARTS)}) { const e = document.getElementById(id); if (e.dataset.e2eHidden === undefined) e.dataset.e2eHidden = e.hidden ? "1" : ""; e.hidden = false; }
   document.getElementById("wt-branch").textContent = "feature/header";
-  document.getElementById("goal-chip-text").textContent = "bun test";
+  // (Stage 5.6i) the work chip as a session with a list and a goal shows it (its parts' hidden flags kept as PARTS' are)
+  for (const id of ["progress-chip-prog", "progress-chip-goal"]) { const e = document.getElementById(id); if (e.dataset.e2eHidden === undefined) e.dataset.e2eHidden = e.hidden ? "1" : ""; e.hidden = false; }
+  document.getElementById("progress-chip-count").textContent = "3/7";
+  document.getElementById("progress-chip-now").textContent = "Now: write the tests";
+  document.getElementById("goal-chip-text").textContent = "2/5";
   document.getElementById("sched-chip-text").textContent = "2";
   document.getElementById("meter-pct").textContent = "12%";
 })()`;
@@ -50,7 +54,7 @@ export default [
         }
       } finally {
         await page.send("Emulation.clearDeviceMetricsOverride", {});
-        await page.eval(`(() => { for (const id of ${JSON.stringify(PARTS)}) { const e = document.getElementById(id); e.hidden = e.dataset.e2eHidden === "1"; delete e.dataset.e2eHidden; } })()`);
+        await page.eval(`(() => { for (const id of ${JSON.stringify([...PARTS, "progress-chip-prog", "progress-chip-goal"])}) { const e = document.getElementById(id); e.hidden = e.dataset.e2eHidden === "1"; delete e.dataset.e2eHidden; } })()`);
       }
       await page.until(`innerWidth > 899 && !document.getElementById("sidebar").inert`, "the desktop width again");
       // the desktop header is one row again

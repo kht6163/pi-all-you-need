@@ -70,6 +70,15 @@ describe("plan mode texts and wiring", () => {
     expect(html.indexOf('id="plan-chip"')).toBeGreaterThan(html.indexOf('id="model-chip"'));
     expect(menuEntry(app, "sessionMenu", "plan")).toContain('act: "plan", icon: "list-checks", text: t(planOn(s.id) ? "menu.planOff" : "menu.planOn")'); // (Stage 3.0o)
     expect(html).toContain('<symbol id="i-list-checks"');
+    // (Stage 5.6i) the chip and the bar have their own icon, not the progress chip's checklist
+    expect(html).toContain('<symbol id="i-map"');
+    const bar = html.slice(html.indexOf('<div id="plan-bar"'), html.indexOf('id="plan-text"'));
+    expect(bar).toContain('<use href="#i-map"/>');
+    expect(html.slice(html.indexOf('id="plan-chip"'), html.indexOf('data-i18n="plan.chip"'))).toContain('<use href="#i-map"/>');
+    // (Stage 5.6i, D292) the goal row in the bar
+    expect(html).toContain('<div id="plan-goal" class="plan-goal" hidden></div>');
+    expect(html.indexOf('id="plan-goal"')).toBeGreaterThan(html.indexOf('id="plan-approve"'));
+    expect(html.indexOf('id="plan-goal"')).toBeLessThan(html.indexOf('id="esc-hint"'));
   });
 
   test("app.js: the state drives the bar; approve posts {approve, requestId}; /plan, the chip and the menu toggle", () => {
@@ -77,7 +86,22 @@ describe("plan mode texts and wiring", () => {
     const sync = fnBody(app, "syncPlan");
     expect(sync).toContain("planProposed(st, planKept.get(current))");
     expect(sync).toContain('$("plan-approve").hidden = !ready;');
-    expect(app).toContain("JSON.stringify({ approve: true, requestId: uuid() })");
+    expect(app).toContain("JSON.stringify({ approve: true, requestId: uuid(), ...(goal ? { goal } : {}) })");
+    // (Stage 5.6i, D292) once ready and without a goal, the row offers the last goal set in this project; checked and
+    // empty: said, nothing sent; the answer's goal is kept for the next plan
+    expect(sync).toContain("planGoalRow(st, ready);");
+    const row = fnBody(app, "planGoalRow");
+    expect(row).toContain("show = ready && !st.goal;");
+    expect(row).toContain("localStorage.getItem(goalLastKey(currentProjectId()))");
+    expect(row).toContain('last.includes("[REDACTED]") ? "" : last');
+    expect(row).toContain('uiCheck("plan-goal-on", t("plan.goalCheck"), t("plan.goalHint"), planGoal.on,');
+    expect(row).toContain('uiInput({ key: "plan-goal", value: planGoal.text,');
+    expect(app).toContain('if (goal === "") { notice(() => t("err.bad_goal")); return; }');
+    expect(app).toContain("if (r && r.goal) { rememberGoal(pid, r.goal.command);");
+    expect(fnBody(app, "rememberGoal")).toContain('command.includes("[REDACTED]")) return;');
+    expect(app).toContain("const goalLastKey = (pid) => `piayn.goalLast.${pid}`;");
+    expect(css).toContain(".plan-goal{");
+    expect(missingKeys(["plan.goalCheck", "plan.goalHint", "plan.goalLabel"])).toEqual([]);
     expect(fnBody(app, "setPlan")).toContain("JSON.stringify({ on })");
     expect(menuEntry(app, "sessionMenu", "plan")).toContain("run: (s) => setPlan(s.id, !planOn(s.id)).catch(() => {})");
     expect(app).toContain('\nApp.command("plan", async (arg, sid) => {\n');

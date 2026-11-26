@@ -308,7 +308,7 @@ function el(tag, cls, text) { const n = document.createElement(tag); if (cls) n.
 const icon = (name, cls) => window.PiaynLib.icon(document, name, cls); // Lucide icon from the inline sprite
 const { prepareFiles, mentionAt, insertMention, suggestFiles, markedText } = window.PiaynLib;
 const { COMMANDS, parseCommand, commandQuery, suggestCommands, commandText, serverCommands, commandTyped, commandOfItem, matchModels, thinkingFor, thinkingArgQuery, thinkingOptions, reasoningModels } = window.PiaynLib;
-const { planToggle, planProposed, latestAnswerAt, restartedServer, goalChip, scheduleWhen, scheduleCount } = window.PiaynLib; // (scheduleCount: app.d/schedules.js, Stage 5.0m)
+const { planToggle, planProposed, latestAnswerAt, restartedServer, scheduleWhen, scheduleCount } = window.PiaynLib; // (scheduleCount: app.d/schedules.js, Stage 5.0m)
 
 // ---- form controls (user rule 2026-10-22: no native select, no native-looking checkbox, no plain input): a radio
 // segment, a checkbox and a text input in the app's look, shared by the settings fragments (first Settings > MCP, Stage
@@ -7064,6 +7064,29 @@ function syncPlan() {
   $("plan-approve").disabled = planApproving;
   $("plan-keep").hidden = !ready;
   $("plan-off").hidden = ready;
+  planGoalRow(st, ready);
+}
+/**
+ * (Stage 5.6i, D292) The plan bar's goal row, once the plan is ready and the session has no goal: "keep going until this
+ * check passes" and the command (first the last one a person set in this project, rememberGoal), sent with the approval
+ * (POST /plan {approve, goal}). Built once a session and language: typing and the box survive the state's redraws.
+ */
+let planGoal = { sid: null, lang: "", on: false, text: "" };
+function planGoalRow(st, ready) {
+  const row = $("plan-goal"), show = ready && !st.goal;
+  row.hidden = !show;
+  if (!show) return;
+  const lang = I18N.locale();
+  if (planGoal.sid === current && planGoal.lang === lang) return;
+  if (planGoal.sid !== current) {
+    let last = "";
+    try { last = localStorage.getItem(goalLastKey(currentProjectId())) || ""; } catch {}
+    planGoal = { sid: current, lang, on: false, text: last.includes("[REDACTED]") ? "" : last };
+  } else planGoal.lang = lang;
+  row.replaceChildren(
+    uiCheck("plan-goal-on", t("plan.goalCheck"), t("plan.goalHint"), planGoal.on, (on) => { planGoal.on = on; }),
+    uiInput({ key: "plan-goal", value: planGoal.text, oninput: (v) => { planGoal.text = v; }, placeholder: t("goal.placeholder"), mono: true, label: t("plan.goalLabel") }),
+  );
 }
 $("plan-chip").onclick = () => { if (current) setPlan(current, !planOn(current)).catch(() => {}); };
 $("plan-off").onclick = () => { if (current) setPlan(current, false).catch(() => {}); };
@@ -7077,12 +7100,17 @@ $("plan-keep").onclick = () => {
 $("plan-approve").onclick = async () => {
   const sid = current;
   if (!sid || planApproving) return;
+  // (Stage 5.6i) with the goal row's box checked, its command goes with the approval
+  const goal = !$("plan-goal").hidden && planGoal.sid === sid && planGoal.on ? planGoal.text.trim() : undefined;
+  if (goal === "") { notice(() => t("err.bad_goal")); return; }
+  const pid = currentProjectId();
   planApproving = true;
   syncPlan();
   clearNotice();
   try {
-    await api(`/api/sessions/${sid}/plan`, { method: "POST", body: JSON.stringify({ approve: true, requestId: uuid() }) });
+    const r = await api(`/api/sessions/${sid}/plan`, { method: "POST", body: JSON.stringify({ approve: true, requestId: uuid(), ...(goal ? { goal } : {}) }) });
     stick = true;
+    if (r && r.goal) { rememberGoal(pid, r.goal.command); notice(() => t("goal.set", { command: r.goal.command }), "info"); }
   } catch (err) {
     // plan_off: it is off already (an earlier approval went through, or it was turned off elsewhere; the state shows it)
     if (err.code === "plan_off") return;
@@ -7093,27 +7121,24 @@ $("plan-approve").onclick = async () => {
 // ---- "done when" goals (Stage 2.5j; POST /api/sessions/:id/goal {command} | {clear}, src/goals.ts). The state's goal
 // {command, tries, max, at, checking?} (absent: none) comes with /state and the SSE state; the list row has goal: true.
 // After each of the agent's answers the server runs the command; the transcript's goal notes say how it went. The
-// header's #goal-chip shows it (lib.js goalChip) and opens the editor (#ctx-dialog: empty drops it), as do the session
-// ⋯ menu and /until [command]. Stop drops it (server).
-/** The goal chip for the open session's state. */
-function syncGoal(state) {
-  const chip = $("goal-chip"), c = current ? goalChip(state) : null;
-  chip.hidden = !c;
-  if (!c) return;
-  const txt = t(c.key, c.params);
-  if ($("goal-chip-text").textContent !== txt) $("goal-chip-text").textContent = txt;
-  chip.classList.toggle("checking", c.key === "goal.chipChecking");
-  chip.title = t("goal.chipTitle", c.params);
-  chip.setAttribute("aria-label", `${txt}. ${chip.title}`); // (on phones only the mark shows)
-}
-App.on("state", syncGoal, 140);
+// header's work chip shows it (Stage 5.6i, D292: app.d/progress.js, with the plan progress; the wrapper #goal-chip, and
+// state.goalEnd once it was met or given up) and its popover opens the editor (#ctx-dialog: empty drops it), as do the
+// session ⋯ menu and /until [command]. Stop drops it (server).
 App.on("sessionOpen", () => { $("goal-chip").hidden = true; }, 180);
 App.on("sessionClose", () => { $("goal-chip").hidden = true; }, 140);
+/** (Stage 5.6i) Where the last goal a person set in project `pid` is kept (the plan bar offers it): localStorage. */
+const goalLastKey = (pid) => `piayn.goalLast.${pid}`;
+/** Keep `command` (the server's display-masked one) as project `pid`'s last goal; not one with [REDACTED] parts. */
+function rememberGoal(pid, command) {
+  if (!pid || typeof command !== "string" || !command || command.includes("[REDACTED]")) return;
+  try { localStorage.setItem(goalLastKey(pid), command); } catch {}
+}
 /** Set (`{command}`) or drop (`{clear: true}`) session `sid`'s goal; a notice says so. Throws the request's error. */
 async function postGoal(sid, body) {
   const r = await api(`/api/sessions/${sid}/goal`, { method: "POST", body: JSON.stringify(body) });
-  // the answer's goal until the stream's state brings it
-  if (sid === current && lastState) { lastState = { ...lastState }; if (r.goal) lastState.goal = r.goal; else delete lastState.goal; syncGoal(lastState); }
+  if (r.goal) rememberGoal(r.session && r.session.projectId, r.goal.command);
+  // the answer's goal until the stream's state brings it (a clear drops how the last one ended too)
+  if (sid === current && lastState) { lastState = { ...lastState }; if (r.goal) lastState.goal = r.goal; else delete lastState.goal; delete lastState.goalEnd; progState(lastState); }
   if (body.clear) { if (r.changed) notice(() => t("goal.dropped"), "info"); }
   else notice(() => t("goal.set", { command: r.goal ? r.goal.command : "" }), "info");
   refreshSessions().catch(() => {});
@@ -7148,7 +7173,6 @@ async function editGoal(id) {
 }
 App.on("sessionMenu", (menu) => menu.item({ act: "goal", icon: "target", label: "menu.goal", run: (s) => editGoal(s.id) }), 100);
 const GOAL_MAX = 2000; // goals.ts MAX_GOAL_COMMAND
-$("goal-chip").onclick = () => { if (current) editGoal(current); };
 
 // ---- scheduled messages: public/app.d/schedules.js (Stage 5.0m; Stage 2.5k's list in #ctx-dialog became its sheet)
 
