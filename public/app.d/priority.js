@@ -9,7 +9,7 @@
 // it had when it was opened (reading it does not move it under the finger) unless it then needs the person. Rows move
 // between groups when a `sessions` event changes them, not while the focus is in an unfolded card. Every row and group
 // stays a flat child of #sessions (session-tree rule). Failed runs and subagents also get a mark in every view's row.
-const { priorityGroups, priorityNeed, priorityStalled, priorityCount, askSummary } = window.PiaynLib;
+const { priorityGroups, priorityNeed, priorityStalled, priorityStalledText, priorityCount, askSummary } = window.PiaynLib;
 let prioHold = {}; // the open session -> the group it had when opened
 let prioLast = {}; // id -> its group in the last drawing
 const prioOpen = new Set(); // asking rows whose cards are unfolded
@@ -71,15 +71,9 @@ function prioNeedNodes(s) {
   } else if (need === "agents") {
     sub.append(icon("triangle-alert"), el("span", "prio-why", t("priority.agents", { names: s.failedAgents.join(", "), count: s.failedAgents.length })));
   } else if (need === "stalled") {
-    sub.append(icon("triangle-alert"), el("span", "prio-why", prioStalledText(s)));
+    sub.append(icon("triangle-alert"), el("span", "prio-why", priorityStalledText(s)));
   }
   return nodes;
-}
-/** (Stage 5.0j, D265) What the stall watch says of a row: no progress since …, its subagents with none. */
-function prioStalledText(s) {
-  const own = typeof s.stalled === "number" && s.stalled > 0 ? t("priority.stalled", { time: new Date(s.stalled).toLocaleTimeString(I18N.locale(), { hour: "2-digit", minute: "2-digit" }) }) : "";
-  const kids = Array.isArray(s.stalledAgents) && s.stalledAgents.length ? t("priority.stalledAgents", { names: s.stalledAgents.join(", "), count: s.stalledAgents.length }) : "";
-  return [own, kids].filter(Boolean).join(" · ");
 }
 /** (Stage 5.0j) A `sessions` event's stalled sessions {id: since} and parents' stalled subagents {id: [names]} onto the rows (every event names them all). */
 function prioApplyStalled(ev) {
@@ -162,7 +156,7 @@ function prioRowMark(s, line) {
   if (!failed && !priorityStalled(s)) return;
   const m = icon("triangle-alert", failed ? "s-failed" : "s-failed s-stalled");
   m.setAttribute("role", "img");
-  const l = typeof s.failed === "string" ? t("priority.failed", { why: s.failed }) : failed ? t("priority.agents", { names: s.failedAgents.join(", "), count: s.failedAgents.length }) : prioStalledText(s);
+  const l = typeof s.failed === "string" ? t("priority.failed", { why: s.failed }) : failed ? t("priority.agents", { names: s.failedAgents.join(", "), count: s.failedAgents.length }) : priorityStalledText(s);
   m.setAttribute("aria-label", l);
   m.title = l;
   line.append(m);

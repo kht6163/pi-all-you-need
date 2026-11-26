@@ -90,9 +90,10 @@ function sbMeta(a) {
   if (a.queued) parts.push(t("sb.queued", { count: a.queued }));
   return parts.join(" · ");
 }
-function sbStalledChip() {
+/** The stall watch's mark on a working subagent: since when (Stage 5.6c, D291: the Priority view's words), and what it means. */
+function sbStalledChip(a) {
   const c = el("span", "chip sb-stalled", t("sb.stalled"));
-  c.title = t("sb.stalledTitle");
+  c.title = [window.PiaynLib.priorityStalledText({ stalled: a.stalled }), t("sb.stalledTitle")].filter(Boolean).join("\n");
   return c;
 }
 function sbMark(state, needs) {
@@ -221,7 +222,7 @@ function renderBoardMain(rows, phone) {
         tile.title = `${a.name}: ${now}`;
         const th = el("span", "sb-tile-head");
         th.append(sbMark("working", false), el("span", "sb-tile-name", a.name), el("span", "sb-tile-state", t("sb.state.working")));
-        if (a.stalled) th.append(sbStalledChip());
+        if (a.stalled) th.append(sbStalledChip(a));
         tile.append(th, el("span", "sb-tile-now", now));
         const meta = sbMeta(a);
         if (meta) tile.append(el("span", "sb-tile-meta", meta));
@@ -307,7 +308,7 @@ function renderBoardDetail(rows) {
   if (a.state === "working") fact("sb.now", el("dd", "sb-now", sbNow(a)));
   if (a.lastAt) {
     const dd = el("dd", "sb-last", sbLast(a));
-    if (a.stalled) dd.append(" ", sbStalledChip());
+    if (a.stalled) dd.append(" ", sbStalledChip(a));
     fact("sb.last", dd);
   }
   if (a.queued) fact("sb.waiting", el("dd", "sb-queued", t("sb.queuedTitle", { count: a.queued })));
@@ -319,10 +320,12 @@ function renderBoardDetail(rows) {
   open.dataset.sbKey = "open";
   acts.append(open);
   if (a.state === "working") {
-    const stop = el("button", "btn btn-outline sb-stop", t("sb.stop"));
+    // (Stage 5.6c, D276 supplement) a workflow node's Stop cancels the node: it says so
+    const stop = el("button", "btn btn-outline sb-stop", t(a.workflow ? "wf.cancelNode" : "sb.stop"));
     stop.type = "button";
     stop.dataset.sbKey = "stop";
     stop.dataset.act = "stop";
+    if (a.workflow) stop.title = t("wf.cancelNodeTitle");
     acts.append(stop);
   }
   if (boardNeeds(a)) {

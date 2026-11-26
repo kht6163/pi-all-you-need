@@ -182,6 +182,9 @@ describe("app.d/running.js", () => {
     for (const loc of ["ko", "ja", "zh-CN"]) expect([loc, keys(loc)]).toEqual([loc, en]);
     const used = [...frag.matchAll(/t\("(rn\.[\w.]+)"/g)].map((m) => m[1]);
     expect(used.filter((k) => !en.includes(k))).toEqual([]);
+    // (Stage 5.6c, D291) the "No progress" pill says what the Priority view says (one text, lib.d/priority.js), no words of its own
+    expect(frag).toContain('if (r.stalled || r.stalledAgents.length) pill("stalled", t("rn.stalled")).title = window.PiaynLib.priorityStalledText(r);');
+    expect([en.includes("rn.stalledSince"), en.includes("rn.stalledAgents")]).toEqual([false, false]);
     const css = cssSource();
     for (const n of [0, 37, 100]) expect(css).toContain(`.rn-tl [data-x="${n}"]{ left:${n}%; }`);
     expect(css.match(/\.rn-tl \[data-x="\d+"\]\{ left:\d+%; \}/g)?.length).toBe(101);

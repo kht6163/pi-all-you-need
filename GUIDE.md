@@ -1483,9 +1483,8 @@ subagents and members may use is a list you keep in settings > Models. A subagen
 level unless the agent names another, higher or lower: a level its model lacks becomes the nearest lower one it has,
 else its lowest. In plan mode the agent may still start subagents to explore, but each one is read-only (whatever
 toolset it asks for, and for good), and it can give work only to read-only subagents; the `team` tool stays blocked.
-The tool's `list` tells the agent what each subagent at work does, when its transcript last got something ("stalled"
-after 30 minutes with nothing new: settings > Extensions > Subagents, `data/stall.json` `stalledMinutes`,
-`GET`/`POST /api/subagents/settings`) and what waits in its queue; a message to one at work is answered "Queued for …",
+The tool's `list` tells the agent what each subagent at work does, when its transcript last got something, whether the
+stall watch below marks it ("stalled: no progress since 14:05 UTC") and what waits in its queue; a message to one at work is answered "Queued for …",
 since it takes the message only at its next pause. `list` also says how far each one's run has come: "turn 4 (12
 tools), for 3 min" (its answers and the calls they made since its run started; a code-mode script counts as one call;
 "500+" when its run is longer than the first look). A subagent that was asked and has not started yet (just spawned, or
@@ -1493,15 +1492,27 @@ messaged after its answer) is "queued". In the parent's chat a working subagent'
 line, "turn 4 (12 tools) · what it does now · 3m 05s" (the time ticks each second); cards spawned together get their
 counts ("1 working · 2 done") on the first one, and a group of more than five folds its finished cards behind "+K
 done" (working, queued and failed ones always show); the list from the header pill shows the counts too. Running now
-shows a session's subagents and members by state, and a busy session's own run so far. The subagents board shows the same last activity, stalled mark and
+shows a session's subagents and members by state, and a busy session's own run so far. Running now and the subagents
+board are one dialog with two tabs, Sessions and Subagents, each with a count (the sessions at work; the subagents that
+need you): the sidebar's button and the launcher's Running now open the Sessions tab; **Alt+B**, the launcher's
+subagents board, the open session's menu and the subagents list open the Subagents tab; Alt+B on the Sessions tab shows
+the Subagents tab and on the Subagents tab closes the dialog; Esc, Close or one Back closes it whichever tab shows, and
+only the tab shown keeps asking the server. A subagent whose last run failed needs you (the board's Needs you, the
+Subagents tab's count, the Priority view's Needs you) until it works again or you dismiss it on the board; the failure
+and the dismissal hold after a restart (a run you start yourself in a subagent's session is not counted). The subagents
+board shows the same last activity, stalled mark and
 waiting messages, queued ones in their own color, each subagent's model and thinking level (↗ when it is not its
-parent's model), and how long a working one has run, from its run's start (a later message does not reset it). A subagent at work that makes no progress for that long (no new message, call, result or output; a
-wait for a provider's limit does not count, nor time before its call's own `timeout`) is also reported to its parent
+parent's model), and how long a working one has run, from its run's start (a later message does not reset it). A subagent at work that makes no progress for the stalled time (30 minutes: settings > Extensions >
+Subagents, `data/stall.json` `stalledMinutes`, `GET`/`POST /api/subagents/settings`; no new message, call, result or
+output; a wait for a provider's limit or for your answer does not count, nor time before its call's own `timeout`) is
+marked stalled (the board, the tool's `list`, Running now and the Priority view all show that one mark) and reported to its parent
 once, as a "stalled" report that wakes an idle parent; nothing is stopped, and it is told again only after it made
 progress and stalled once more. A team member at work (whoever started its run) is watched the same way: its lead gets
 one team message from it, marked "no progress", which does not count toward the team's 20 messages. While one is
 stalled, Running now shows a "No progress" pill (its own row for a team member, its parent's row for a subagent), and
-the Priority view lists that row under Needs you with a warning mark in every view; both go as soon as it stops working.
+the Priority view lists that row under Needs you with a warning mark in every view; both go as soon as it stops working,
+and the mark goes by the watch's next look (within a minute) once it makes progress. The watch looks once as the server
+starts, so a stall told before a restart is marked again at once (and not told twice).
 
 **Workflows.** The agent can also hand the `subagent` tool a workflow: up to 32 parts (nodes), each a brief for a
 subagent, some waiting on others. A node starts as soon as every node it depends on completed, a slot is free (the
@@ -1528,7 +1539,8 @@ waiting node waits for ("waiting for a", "after a (same files)", "for a free slo
 attempt, Open (its session) and Retry; under it Retry failed and Cancel run (asked first). An ended run's card keeps
 its failed rows ("Show all nodes"). The guide call's card reads "Read the workflow guide". The subagents list groups a
 run's nodes under its head line, a node's own session says "workflow wf1 · node a" by its parent link, the subagents
-board marks a node's tile with its run and node (its Stop cancels that node), Running now shows a session's runs under
+board marks a node's tile with its run and node (its button there is Cancel node: the node ends cancelled and the nodes
+after it are skipped), Running now shows a session's runs under
 way ("Workflow auth · wave 2/4 · 3/8 done, 2 running"), and the Priority view lists a failed node under Needs you only
 once its run is over or paused (while it runs, the agent deals with it).
 

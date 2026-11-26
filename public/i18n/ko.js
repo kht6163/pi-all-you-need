@@ -2667,8 +2667,6 @@
     "rn.asking": "답을 기다리는 중",
     // Stage 5.0j: the stall watch's marks
     "rn.stalled": "진행 없음",
-    "rn.stalledSince": "{time}부터 진행 없음",
-    "rn.stalledAgents": "서브에이전트 {count}개 진행 없음: {names}",
     "rn.idle": "대기",
     "rn.archived": "보관됨",
     "rn.stop": "중지",
@@ -3765,6 +3763,9 @@
     "wf.keep": "그대로 두기", // SHORT
     "wf.retryFailedMsg": "다시 하지 못했습니다: {error}",
     "wf.cancelFailedMsg": "취소하지 못했습니다: {error}",
+    // Stage 5.6c: 서브에이전트 보드에서 workflow 노드의 중지는 그 노드를 취소함
+    "wf.cancelNode": "노드 취소", // SHORT
+    "wf.cancelNodeTitle": "이 노드는 취소로 끝나고 뒤 노드는 건너뜁니다",
     "wf.guideCard": "워크플로 사용법 읽음",
     "wf.boardNode": "{run} · 노드 {node}",
     "wf.boardFactLabel": "워크플로",

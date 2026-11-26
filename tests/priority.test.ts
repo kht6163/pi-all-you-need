@@ -13,10 +13,12 @@ import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { client, newSession, waitReply } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
 import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
-import { appSource, hooks, loadLib, publicSource } from "./helpers/source.ts";
+import { appSource, hooks, loadLib, publicSource, withLocale } from "./helpers/source.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-priority-");
+for (const f of ["ko", "en", "ja", "zh-CN"]) require(`../public/i18n/${f}.js`);
+require("../public/i18n.js");
 
 describe("pure parts", () => {
   test("lastRunFailure (4.7l: pi.live.runFailure): why (masked, cut); not a stop, a reset, nothing to answer, a resent limit, a run going", () => {
@@ -53,6 +55,13 @@ describe("pure parts", () => {
     const st = [{ id: "s1", stalled: 5, busy: true, updatedAt: 20 }, { id: "s2", stalledAgents: ["kid"], linkedBusy: true, updatedAt: 21 }, { id: "f", failedAgents: ["x"], updatedAt: 1 }, { id: "n", stalled: 0, busy: true }];
     expect(L.priorityGroups(st, {}, 0).map((x: any) => [x.group, x.rows.map((r: any) => r.id)])).toEqual([["needs", ["f", "s2", "s1"]], ["working", ["n"]]]);
     expect([L.priorityNeed(st[0]), L.priorityNeed(st[1]), L.priorityNeed({ id: "z", stalledAgents: [] }), L.priorityCount(st, {}, 0)]).toEqual(["stalled", "stalled", "", 3]);
+    // (Stage 5.6c, D291) one text for the stall watch's word: the Priority line, Running now's pill, the board's mark
+    const at = Date.UTC(2026, 0, 1, 14, 5);
+    const words = withLocale("en", () => [L.priorityStalledText({ stalled: at }), L.priorityStalledText({ stalledAgents: ["a", "b"] }), L.priorityStalledText({ stalled: at, stalledAgents: ["a"] }), L.priorityStalledText({ stalled: 0, stalledAgents: [] }), L.priorityStalledText(null), L.fmtClock(at)]);
+    expect(words).toEqual([`No progress since ${words[5]}`, "2 subagents made no progress: a, b", `No progress since ${words[5]} · A subagent made no progress: a`, "", "", words[5]]);
+    expect(withLocale("ko", () => L.priorityStalledText({ stalledAgents: ["a"] }))).toBe("서브에이전트 1개 진행 없음: a");
+    const prio = publicSource("app.d/priority.js"), board = publicSource("app.d/subagents-board.js");
+    expect([prio.includes("function prioStalledText"), prio.split("priorityStalledText(s)").length - 1, board.includes("window.PiaynLib.priorityStalledText({ stalled: a.stalled })")]).toEqual([false, 2, true]);
     expect(L.sideViewChoice("priority")).toBe("priority");
     const r: any = { id: "9" };
     L.applyActivity([r], { busy: [], ended: {}, failed: { "9": "why" }, failedAgents: { "9": ["kid"] } });

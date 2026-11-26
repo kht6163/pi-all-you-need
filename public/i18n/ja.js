@@ -2643,8 +2643,6 @@
     "rn.asking": "あなたの回答待ち",
     // Stage 5.0j: the stall watch's marks
     "rn.stalled": "進捗なし",
-    "rn.stalledSince": "{time} から進捗なし",
-    "rn.stalledAgents": "サブエージェント {count} 件が進捗なし: {names}",
     "rn.idle": "待機",
     "rn.archived": "アーカイブ済み",
     "rn.stop": "停止",
@@ -3741,6 +3739,9 @@
     "wf.keep": "そのままにする", // SHORT
     "wf.retryFailedMsg": "再試行できませんでした: {error}",
     "wf.cancelFailedMsg": "キャンセルできませんでした: {error}",
+    // Stage 5.6c: サブエージェントボードでのワークフローノードの停止はそのノードを取り消す
+    "wf.cancelNode": "ノードを取り消す", // SHORT
+    "wf.cancelNodeTitle": "このノードは取り消しで終わり、後のノードはスキップされます",
     "wf.guideCard": "ワークフローのガイドを読みました",
     "wf.boardNode": "{run} · ノード {node}",
     "wf.boardFactLabel": "ワークフロー",

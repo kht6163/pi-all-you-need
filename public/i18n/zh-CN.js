@@ -2644,8 +2644,6 @@
     "rn.asking": "正在等待你的回答",
     // Stage 5.0j: the stall watch's marks
     "rn.stalled": "没有进展",
-    "rn.stalledSince": "自 {time} 起没有进展",
-    "rn.stalledAgents": "{count} 个子代理没有进展：{names}",
     "rn.idle": "空闲",
     "rn.archived": "已归档",
     "rn.stop": "停止",
@@ -3742,6 +3740,9 @@
     "wf.keep": "保留", // SHORT
     "wf.retryFailedMsg": "无法重试：{error}",
     "wf.cancelFailedMsg": "无法取消：{error}",
+    // Stage 5.6c: 在子代理看板上停止工作流节点即取消该节点
+    "wf.cancelNode": "取消节点", // SHORT
+    "wf.cancelNodeTitle": "此节点以取消结束，其后的节点将被跳过",
     "wf.guideCard": "已读工作流指南",
     "wf.boardNode": "{run} · 节点 {node}",
     "wf.boardFactLabel": "工作流",

@@ -6,7 +6,7 @@
 // the sb.* texts in every language, CSS and CSP. Browser-less (tests/e2e.d/subagents-board.ts opens it in Chrome).
 // Run: bun test tests/ui-subagents-board.test.ts
 import { describe, expect, test } from "bun:test";
-import { appSource, cssSource, fnBody, hooks, loadLib, menuEntry, overlayRegs, publicSource, sseRegs } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, missingKeys, hooks, loadLib, menuEntry, overlayRegs, publicSource, sseRegs } from "./helpers/source.ts";
 
 for (const f of ["ko", "en", "ja", "zh-CN"]) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -171,6 +171,11 @@ describe("app.d/subagents-board.js", () => {
     expect(app).toContain("function boardSoon() { pollSoon(sb, loadBoard); }");
     expect(fnBody(app, "boardDismiss")).toContain('api("/api/subagents/dismiss", { method: "POST", body: JSON.stringify({ parent: a.sid, name: a.name, at: a.answeredAt }) })');
     expect(fnBody(app, "boardStop")).toContain("api(`/api/sessions/${a.id}/abort`, { method: \"POST\" })");
+    // (Stage 5.6c) a workflow node's Stop, which cancels the node, says so
+    const detail = fnBody(app, "renderBoardDetail");
+    expect(detail).toContain('const stop = el("button", "btn btn-outline sb-stop", t(a.workflow ? "wf.cancelNode" : "sb.stop"));');
+    expect(detail).toContain('if (a.workflow) stop.title = t("wf.cancelNodeTitle");');
+    expect(missingKeys(["wf.cancelNode", "wf.cancelNodeTitle"])).toEqual([]);
     expect(frag).not.toMatch(/\.style\b|style=|setProperty|innerHTML|insertAdjacentHTML|fillMarkdown/);
   });
 

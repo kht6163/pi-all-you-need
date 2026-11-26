@@ -234,11 +234,9 @@ function renderRunningMatrix(rows, now) {
     if (r.linked) pill("linked", t("rn.linked"));
     if (r.limited) pill("limited", t("rn.limited"));
     if (r.asking) pill("asking", t("rn.asking"));
-    // (Stage 5.0j, D265) the stall watch's word: no progress since …, or its stalled subagents
-    if (r.stalled || r.stalledAgents.length) {
-      const why = [r.stalled ? t("rn.stalledSince", { time: runningClock(r.stalled, "", I18N.locale(), now) }) : "", r.stalledAgents.length ? t("rn.stalledAgents", { names: r.stalledAgents.join(", "), count: r.stalledAgents.length }) : ""].filter(Boolean).join(" · ");
-      pill("stalled", t("rn.stalled")).title = why;
-    }
+    // (Stage 5.0j, D265) the stall watch's word: no progress since …, or its stalled subagents (Stage 5.6c, D291: the
+    // Priority view's words, lib.d/priority.js priorityStalledText)
+    if (r.stalled || r.stalledAgents.length) pill("stalled", t("rn.stalled")).title = window.PiaynLib.priorityStalledText(r);
     // (Stage 5.2d, D274) its plan progress: the numbers, the step now in the title
     if (r.checklist) pill("checklist", t("progress.rn", { done: r.checklist.done, total: r.checklist.total })).title = r.checklist.now ? t(r.checklist.nowBlocked ? "progress.blockedNow" : "progress.now", { step: r.checklist.now }) : t("progress.allDone");
     if (!r.work) pill("idle", t("rn.idle"));

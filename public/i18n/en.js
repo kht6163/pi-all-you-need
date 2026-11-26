@@ -2645,8 +2645,6 @@
     "rn.asking": "Waiting for your answer",
     // Stage 5.0j: the stall watch's marks
     "rn.stalled": "No progress",
-    "rn.stalledSince": "No progress since {time}",
-    "rn.stalledAgents": "{count, plural, one {A subagent made} other {# subagents made}} no progress: {names}",
     "rn.idle": "Idle",
     "rn.archived": "Archived",
     "rn.stop": "Stop",
@@ -3744,6 +3742,9 @@
     "wf.keep": "Keep it", // SHORT
     "wf.retryFailedMsg": "Could not retry: {error}",
     "wf.cancelFailedMsg": "Could not cancel: {error}",
+    // Stage 5.6c: a workflow node's Stop on the subagents board cancels the node
+    "wf.cancelNode": "Cancel node", // SHORT
+    "wf.cancelNodeTitle": "The node ends cancelled and the nodes after it are skipped",
     "wf.guideCard": "Read the workflow guide",
     "wf.boardNode": "{run} · node {node}",
     "wf.boardFactLabel": "Workflow",

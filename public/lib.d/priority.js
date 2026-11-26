@@ -10,6 +10,8 @@
 //   quiet    Quiet: the rest
 (function (root) {
   const api = root.PiaynLib;
+  const I18N = () => root.PiaynI18n;
+  const tr = (key, params) => (I18N() ? I18N().t(key, params) : key);
   const PRIORITY_GROUPS = ["needs", "ready", "working", "quiet"];
   /** A row's group (rowStatus for the seen marks). */
   function priorityGroup(row, seen, since, marked) {
@@ -21,6 +23,18 @@
   /** (Stage 5.0j) Whether the stall watch calls a row's session, or one of its subagents, stalled. */
   function priorityStalled(row) {
     return !!row && ((typeof row.stalled === "number" && row.stalled > 0) || (Array.isArray(row.stalledAgents) && row.stalledAgents.length > 0));
+  }
+  /**
+   * (Stage 5.6c, D291) What the stall watch says of a row, in words: one text for the Priority view's line, Running now's
+   * "No progress" pill and the subagents board's mark ({stalled} of one subagent): "No progress since 14:05" (its own,
+   * row.stalled; the time in the locale's short form, fmtClock) and its subagents that made none (row.stalledAgents),
+   * " · " between; "" when neither.
+   */
+  function priorityStalledText(row) {
+    if (!row) return "";
+    const own = typeof row.stalled === "number" && row.stalled > 0 ? tr("priority.stalled", { time: api.fmtClock(row.stalled) }) : "";
+    const kids = Array.isArray(row.stalledAgents) && row.stalledAgents.length ? tr("priority.stalledAgents", { names: row.stalledAgents.join(", "), count: row.stalledAgents.length }) : "";
+    return [own, kids].filter(Boolean).join(" · ");
   }
   /** Why a row needs the person, for its order and its line: ask, failed, agents, stalled (else ""). */
   function priorityNeed(row) {
@@ -60,5 +74,5 @@
     for (const r of rows || []) if (r && r.id && priorityGroup(r, seen, since, marked) === "needs") ids.add(r.id);
     return ids.size;
   }
-  Object.assign(api, { PRIORITY_GROUPS, priorityGroup, priorityNeed, priorityStalled, priorityGroups, priorityCount });
+  Object.assign(api, { PRIORITY_GROUPS, priorityGroup, priorityNeed, priorityStalled, priorityStalledText, priorityGroups, priorityCount });
 })(typeof window !== "undefined" ? window : globalThis);
