@@ -155,6 +155,7 @@ const MOVED: [string, string[]][] = [
   ["app.d/viewer.js", ["openFileViewer", "loadFileView", "fileViewBody", "renderFileViewer", "openPathFrom"]],
   ["app.d/find.js", ["openFind", "closeFind", "runFind", "findNode", "findGo", "paintFind", "findMove"]],
   ["app.d/launcher.js", ["syncLaunchBtn", "launcherItems", "launcherSessions", "renderLauncher", "openLauncher", "runLauncher", "renderKeys", "openKeys", "closeKeys"]],
+  ["app.d/attachments.js", ["attMeta", "attachmentChip", "chipFor", "putInComposer", "renderAttachments", "restoreAttached", "ensureSession", "addFiles", "upload", "insertPaste"]],
   ["app.d/ctx-dialog.js", ["renderCtxDialog", "openCtxDialog", "editInstructions", "watchCompaction", "compactDialog", "runCompact", "resetDialog", "runReset"]],
 ];
 /**
