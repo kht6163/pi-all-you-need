@@ -3,6 +3,10 @@
 // a wait past setTimeout's limit in steps), a wake that says a task can run now resumes it soon (pi-durable 1.5.2's own
 // timer was disarmed when a sleep came due with no pass after it: the task slept on), nothing before the app's first
 // resume() or after close; and in an agent: resume() and close() are the app's, a task's sleep wakes it on time.
+// (Stage 5.4w) pi-durable enables scheduling also by submit, compact, abort, Submission.wait, waitForTask and
+// waitForIdle: a wake looks whether scheduling runs (Harness.inspect) and, running, starts the wakes; a sleep's time
+// looks again (enabled since with no new wake); in an agent: waitForTask or waitForIdle alone, a send whose model error is
+// retried, a reopened session's sleeping task.
 // Run: bun test tests/durable-wake.test.ts
 import { describe, expect, test } from "bun:test";
 import { mkdirSync } from "node:fs";
@@ -12,6 +16,7 @@ import { defineExtension, defineTask } from "@earendil-works/pi-durable";
 import * as A from "../src/agent.ts";
 import { createDurableWake, WAKE_STEP_MS } from "../src/durable-wake.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { poll } from "./helpers/poll.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-durable-wake-");
@@ -141,6 +146,71 @@ describe("createDurableWake", () => {
   });
 });
 
+describe("createDurableWake: scheduling enabled by another call than the app's resume() (Stage 5.4w)", () => {
+  // `scheduling`: what Harness.inspect() says (pi-durable 1.5.2 enables it by resume() and also by submit, compact, abort,
+  // Submission.wait, waitForTask, waitForIdle; none of these is the app's resume(), so `start` never ran)
+  const flush = () => new Promise((r) => setTimeout(r, 0)); // (a look answers in a promise)
+  const make = (mode: { v: string }) => {
+    const c = fakeClock(), resumes: number[] = [];
+    let looks = 0;
+    const w = createDurableWake({ now: c.now, resume: () => resumes.push(c.now()), scheduling: () => { looks++; return mode.v; }, setTimer: c.setTimer, clearTimer: c.clearTimer });
+    return { c, w, resumes, looks: () => looks };
+  };
+
+  test("a wake with something to wake for looks: running starts the wakes (the sleep's timer, a resume soon), paused or closing resumes nothing", async () => {
+    const mode = { v: "paused" };
+    const { c, w, resumes, looks } = make(mode);
+    w.onWake({ active: true });
+    await flush();
+    expect([resumes, w.armed(), looks()]).toEqual([[], { soon: false }, 1]);
+    w.onWake({ active: false }); // (nothing to wake for: no look)
+    await flush();
+    expect(looks()).toBe(1);
+    mode.v = "running"; // (a waitForIdle enabled it; its task sleeps)
+    w.onWake({ active: true, at: c.now() + 40 });
+    await flush();
+    expect([looks(), w.armed()]).toEqual([2, { at: c.now() + 40, soon: true }]);
+    c.run(0);
+    expect(resumes).toEqual([c.now()]);
+    c.run(40);
+    expect(resumes.length).toBe(2);
+    // started: later wakes arm without a look
+    w.onWake({ active: false, at: c.now() + 10 });
+    await flush();
+    c.run(10);
+    expect([resumes.length, looks()]).toEqual([3, 2]);
+    // closing, and a close while a look is out: nothing
+    const m2 = { v: "closing" }, b = make(m2);
+    b.w.onWake({ active: true });
+    await flush();
+    m2.v = "running";
+    b.w.onWake({ active: true, at: b.c.now() + 5 });
+    b.w.close();
+    await flush();
+    b.c.run(100);
+    expect([b.resumes, b.c.pending(), b.w.armed(), b.looks()]).toEqual([[], [], { soon: false }, 2]);
+  });
+
+  test("paused at the last wake: the sleep's time looks again (enabled since with no new wake: its timer starts the wakes; still paused: nothing left armed)", async () => {
+    const mode = { v: "paused" };
+    const { c, w, resumes, looks } = make(mode);
+    w.onWake({ active: false, at: c.now() + 50 });
+    await flush();
+    expect([looks(), resumes, c.pending()]).toEqual([1, [], [50]]);
+    c.run(50);
+    await flush();
+    expect([looks(), resumes, c.pending()]).toEqual([2, [], []]); // (the app's resume() makes a due sleep runnable itself)
+    const at = c.now() + 30;
+    w.onWake({ active: false, at });
+    await flush();
+    mode.v = "running"; // (a waitForTask on a reopened session's sleeping task: the wake does not change)
+    c.run(30);
+    await flush();
+    c.run(0);
+    expect([looks(), resumes]).toEqual([4, [at]]);
+  });
+});
+
 describe("in an agent (src/agent.ts)", () => {
   // a task of the test's own that sleeps twice, 30 ms each, then ends (its phases count the wakes)
   const woke: number[] = [];
@@ -157,7 +227,27 @@ describe("in an agent (src/agent.ts)", () => {
       },
     },
   } as any);
-  const ext = defineExtension({ name: "test-durable-wake", tasks: [nap] } as any);
+  // (Stage 5.4w) one that sleeps once, input.ms, then ends (a sleep a reopened Harness finds)
+  const dozed: number[] = [];
+  const doze = defineTask<{ ms: number }, { phase: "run"; n: number }, null>({
+    name: "test.durable-wake-doze",
+    version: 1,
+    initial: () => ({ phase: "run", n: 0 }),
+    phases: {
+      run: async (t: any, runtime: any, context: any) => {
+        const n = t.state.checkpoint?.n ?? 0;
+        dozed.push(Date.now());
+        if (n >= 1) return runtime.commit(() => ({ status: "terminal", outcome: { status: "completed", result: null } }), context);
+        return runtime.sleepUntil(runtime.now() + t.input.ms, { phase: "run", n: 1 }, context);
+      },
+    },
+  } as any);
+  const ext = defineExtension({ name: "test-durable-wake", tasks: [nap, doze] } as any);
+  const open = async (dir: string) => {
+    mkdirSync(dir, { recursive: true });
+    return A.openAgent({ stub: true, dbPath: join(dir, "a.sqlite"), workspace: dir, shellPath: "/bin/sh", modelId: "x", log: () => {}, extraExtensions: [ext] } as any);
+  };
+  const shut = async (agent: any) => { await agent.harness.close(ctx).catch(() => {}); await agent.codemode.close().catch(() => {}); };
 
   test("resume() and close() are the app's: no task runs before resume(); a task's sleeps wake it on time; nothing after close()", async () => {
     const dir = join(tmp, "agent");
@@ -187,5 +277,60 @@ describe("in an agent (src/agent.ts)", () => {
       await agent.harness.close(ctx).catch(() => {});
       await agent.codemode.close().catch(() => {});
     }
+  }, 30_000);
+
+  // (Stage 5.4w) no resume() by the app: pi-durable's other calls enable scheduling (5.4h woke only after resume())
+  test("waitForTask or waitForIdle alone, no resume(): a task's sleeps wake it on time", async () => {
+    for (const how of ["waitForTask", "waitForIdle"]) {
+      const dir = join(tmp, `by-${how}`);
+      const agent: any = await open(dir);
+      try {
+        const c: any = await A.createSession(agent, dir);
+        const before = woke.length;
+        const id = await c.commit((tx: any) => tx.createTask(nap, {}, { ownership: { kind: "conversation" }, conversationId: Number(c.id) }), ctx);
+        const done = how === "waitForTask" ? agent.harness.waitForTask(id, ctx) : c.waitForIdle(ctx);
+        done.catch(() => {}); // (a stall: the close below rejects it)
+        await poll(`${how}: the task's three runs`, () => woke.length - before >= 3, { ms: 5000, last: () => ({ runs: woke.length - before, wake: agent.harness.wake() }) });
+        await done;
+        expect(woke[before + 1]! - woke[before]!).toBeGreaterThanOrEqual(29);
+      } finally { await shut(agent); }
+    }
+  }, 30_000);
+
+  test("a send whose model error is retried, no resume(): the retry's backoff (a sleep) ends and the answer comes", async () => {
+    const dir = join(tmp, "send");
+    const agent: any = await open(dir);
+    try {
+      const c: any = await A.createSession(agent, dir);
+      // a provider limit until 200 ms from now (a 429: retried after the backoff), then "stub reply: limit cleared"
+      await A.sendMessage(c, `STUB_LIMIT:${JSON.stringify({ until: Date.now() + 200 })}`, undefined, undefined, "steer", undefined, undefined, agent.chooseNext);
+      const answer = async () => {
+        const m = [...(await c.context(ctx)).messages].reverse().find((x: any) => x.role === "assistant");
+        return (m?.content ?? []).filter((p: any) => p.type === "text").map((p: any) => p.text).join("");
+      };
+      expect(await poll("the answer after the retry", answer, { ms: 15_000, ok: (t) => t.includes("limit cleared"), last: () => agent.harness.wake() })).toContain("stub reply: limit cleared");
+    } finally { await shut(agent); }
+  }, 30_000);
+
+  test("reopened with a task asleep, scheduling enabled by waitForTask alone (its wake does not change): the sleep's time wakes it", async () => {
+    const dir = join(tmp, "reopen");
+    const first: any = await open(dir);
+    let id: unknown;
+    try {
+      first.harness.resume();
+      const c: any = await A.createSession(first, dir);
+      id = await c.commit((tx: any) => tx.createTask(doze, { ms: 700 }, { ownership: { kind: "conversation" }, background: true, conversationId: Number(c.id) }), ctx);
+      await poll("the doze's first run", () => dozed.length === 1);
+    } finally { await shut(first); }
+    const agent: any = await open(dir);
+    try {
+      // the reopened Harness's wakes delivered while paused (its recovery, then the sleep's `at`)
+      await poll("the reopened Harness's wake", () => { const w = agent.harness.wake(); return !w.active && typeof w.at === "number"; });
+      await Bun.sleep(30); // (its onWake runs in a microtask after the change: delivered before the waitForTask below)
+      const done = agent.harness.waitForTask(id, ctx);
+      done.catch(() => {}); // (a stall: the close below rejects it)
+      await poll("the doze's second run", () => dozed.length === 2, { ms: 5000, last: () => agent.harness.wake() });
+      await done;
+    } finally { await shut(agent); }
   }, 30_000);
 });

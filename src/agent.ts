@@ -1372,8 +1372,10 @@ export async function openAgent(opts: AgentOptions) {
   ];
   // (Stage 5.4h, D284) sleeping tasks are woken by piayn's timer (src/durable-wake.ts): pi-durable's own could be
   // disarmed at the moment a sleep came due and the task slept on; its resume() is the app's (wrapped below)
-  let resumeHarness: (() => void) | undefined;
-  const durableWake = createDurableWake({ now: opts.now ?? Date.now, resume: () => resumeHarness?.(), onError: (e) => opts.log(`durable wake: ${maskAll(String((e as any)?.message ?? e)).slice(0, 200)}`) });
+  // (Stage 5.4w) or pi-durable's own calls that enable scheduling too (submit, waitForIdle, waitForTask, ...): before
+  // the app's resume() a wake looks at Harness.inspect()'s scheduling
+  let resumeHarness: (() => void) | undefined, schedulingOf: (() => Promise<string>) | undefined;
+  const durableWake = createDurableWake({ now: opts.now ?? Date.now, resume: () => resumeHarness?.(), scheduling: () => schedulingOf?.(), onError: (e) => opts.log(`durable wake: ${maskAll(String((e as any)?.message ?? e)).slice(0, 200)}`) });
   const harness = await Harness.open(await openNodeSqliteStorage(opts.dbPath), {
     models,
     registry,
@@ -1403,6 +1405,7 @@ export async function openAgent(opts: AgentOptions) {
     // the app's resume() (the server's after its routes, a test's) starts the wakes; close() ends them first
     const resume0 = harness.resume.bind(harness), close0 = harness.close.bind(harness);
     resumeHarness = resume0;
+    schedulingOf = () => harness.inspect(context).then((i) => i.scheduling);
     (harness as any).resume = () => { resume0(); durableWake.start(); };
     (harness as any).close = (c: any) => { durableWake.close(); return close0(c); };
     harness.subscribeClose(() => durableWake.close()); // (also a Harness a storage failure closes)

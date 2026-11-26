@@ -10,8 +10,17 @@
 // changes: {active: a task can run now or is running (a due sleep among them), at: the earliest sleep not yet due}. Here:
 // a timer for `at` that resumes the Harness when it is due (an early timer arms again), and a resume soon after a wake
 // that says active. resume() is the Harness's own: due sleeps made runnable and one scheduling pass, idempotent, so an
-// extra one changes nothing. Nothing resumes before the app's own first resume() (`start`: the server resumes after
-// its routes, Stage 3.7m) or after `close`.
+// extra one changes nothing. Nothing resumes while scheduling is off (before it starts) or after `close`.
+//
+// (Stage 5.4w, D284) Scheduling starts with the app's own first resume() (`start`: the server resumes after its routes,
+// Stage 3.7m) and also with every pi-durable call that asks for progress (Conversation.submit, compact, abort,
+// Submission.wait, waitForTask, waitForIdle; their resume is the scheduler's own, not the app's): a Harness started only
+// by these (tests that open an agent and send or wait) slept on (5.4h woke only after `start`). Now, before `start`, a
+// wake with something to wake for looks whether scheduling runs (`scheduling`: Harness.inspect()) and, running, starts the
+// wakes; a sleep's `at` is looked at again when it comes (one of these calls enables scheduling without a new wake: a
+// reopened session's sleeping task and a waitForTask), by a timer that only looks, never resumes, and does not keep the
+// process alive (pi-durable keeps no timer while scheduling is off). Paused at its time: nothing more, as the call that
+// enables scheduling makes due sleeps runnable itself.
 import type { Wake } from "@earendil-works/pi-durable";
 
 /**
@@ -25,7 +34,12 @@ export type DurableWakeOptions = {
   now: () => number;
   /** Harness.resume() as pi-durable has it. */
   resume: () => void;
-  /** A resume that threw (the Harness closing or failed): reported, never thrown at a timer. */
+  /**
+   * Whether scheduling runs (Harness.inspect().scheduling: "paused" | "running" | "closing"), asked before `start` (Stage
+   * 5.4w): "running" starts the wakes. Without it only `start` does.
+   */
+  scheduling?: () => string | undefined | Promise<string | undefined>;
+  /** A resume or a look that threw (the Harness closing or failed): reported, never thrown at a timer. */
   onError?: (e: unknown) => void;
   /** Timers (tests); default setTimeout / clearTimeout. */
   setTimer?: (f: () => void, ms: number) => unknown;
@@ -35,7 +49,7 @@ export type DurableWakeOptions = {
 export type DurableWake = {
   /** HarnessOptions.onWake. */
   onWake: (wake: Wake) => void;
-  /** The app's first resume() ran: wakes may resume the Harness from now on. */
+  /** Scheduling runs (the app's first resume(), or a look that saw it running): wakes may resume the Harness from now on. */
   start: () => void;
   /** The Harness closes: no timer left, no resume after this. */
   close: () => void;
@@ -47,35 +61,59 @@ export function createDurableWake(o: DurableWakeOptions): DurableWake {
   const set = o.setTimer ?? ((f: () => void, ms: number) => setTimeout(f, ms));
   const clear = o.clearTimer ?? ((t: unknown) => clearTimeout(t as ReturnType<typeof setTimeout>));
   let started = false, closed = false, last: Wake | undefined;
-  let atTimer: unknown, atFor: number | undefined, soon: unknown;
+  let atTimer: unknown, atFor: number | undefined, atStarted = false, soon: unknown;
+  let looking = false, lookAgain = false;
   const resume = () => {
     if (!started || closed) return;
     try { o.resume(); } catch (e) { o.onError?.(e); }
   };
+  // Before `start`: ask whether scheduling runs; one look at a time (a wake meanwhile looks again after it).
+  const look = () => {
+    if (started || closed || !o.scheduling) return;
+    if (looking) { lookAgain = true; return; }
+    looking = true;
+    lookAgain = false;
+    new Promise<string | undefined>((ok) => ok(o.scheduling!()))
+      .then((s) => { if (s === "running") start(); })
+      .catch((e) => { if (!closed) o.onError?.(e); })
+      .finally(() => { looking = false; if (lookAgain) look(); });
+  };
+  // a timer for `at`: after `start` it resumes; before, it only looks (and does not keep the process alive)
   const armAt = (at: number | undefined) => {
-    if (atFor === at && atTimer !== undefined) return;
+    if (atFor === at && atTimer !== undefined && atStarted === started) return;
     if (atTimer !== undefined) clear(atTimer);
     atTimer = undefined;
     atFor = at;
-    if (at === undefined || closed || !started) return;
+    if (at === undefined || closed || (!started && !o.scheduling)) return;
+    atStarted = started;
+    const setAt = (f: () => void, ms: number) => {
+      const t = set(f, ms);
+      if (!started) (t as { unref?: () => void } | undefined)?.unref?.();
+      return t;
+    };
     const go = () => {
       atTimer = undefined;
       if (closed) return;
       const left = at - o.now();
-      if (left > 0) { atTimer = set(go, Math.min(WAKE_STEP_MS, left)); return; } // (early, or a long wait's next step)
+      if (left > 0) { atTimer = setAt(go, Math.min(WAKE_STEP_MS, left)); return; } // (early, or a long wait's next step)
       atFor = undefined;
-      resume();
+      if (started) resume(); else look();
     };
-    atTimer = set(go, Math.min(WAKE_STEP_MS, Math.max(0, at - o.now())));
+    atTimer = setAt(go, Math.min(WAKE_STEP_MS, Math.max(0, at - o.now())));
   };
   const arm = () => {
-    if (closed || !started || !last) return;
-    armAt(last.at);
+    if (closed || !last) return;
+    armAt(last.at); // (before `start` without `scheduling`: none)
+    if (!started) {
+      if (last.active || last.at !== undefined) look(); // (nothing to wake for: no look)
+      return;
+    }
     if (last.active && soon === undefined) soon = set(() => { soon = undefined; resume(); }, 0);
   };
+  const start = () => { if (started || closed) return; started = true; arm(); };
   return {
     onWake: (wake) => { last = { active: !!wake?.active, ...(typeof wake?.at === "number" ? { at: wake.at } : {}) }; arm(); },
-    start: () => { if (started) return; started = true; arm(); },
+    start,
     close: () => {
       closed = true;
       if (atTimer !== undefined) clear(atTimer);
