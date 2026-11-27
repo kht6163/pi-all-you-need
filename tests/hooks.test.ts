@@ -150,7 +150,8 @@ describe("app.js registrations", () => {
     const o = fnBody(app, "openSession");
     expect(o.indexOf("shownFor = id;\n")).toBeLessThan(o.indexOf('App.emit("sessionOpen", id);'));
     expect(o.indexOf('App.emit("sessionOpen", id);')).toBeLessThan(o.indexOf("if (opened && desktop()) text.focus();"));
-    expect(o.indexOf("if (opened && desktop()) text.focus();")).toBeLessThan(o.indexOf("events = new EventSource("));
+    expect(o.indexOf("if (opened && desktop()) text.focus();")).toBeLessThan(o.indexOf("openStream(id);")); // (Stage 5.7r)
+    expect(fnBody(app, "openStream")).toContain("events = new EventSource(");
     expect(missingFrom(hookFns(app, "sessionOpen"), [
       "closeMention",
       "closeCommands",

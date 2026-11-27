@@ -642,7 +642,7 @@ describe("registrations and app.js", () => {
     // only the fragment draws a cached view; the stream's states render as before, through "sessionStream"'s take when
     // a handler named what the tab kept (Stage 4.5c)
     expect(app).toContain("events.onmessage = (ev) => { const s = via ? via.take(JSON.parse(ev.data)) : JSON.parse(ev.data); if (s) render(s); };");
-    expect(fnBody(app, "openSession")).toContain('try { via = App.first("sessionStream", id) || null; } catch {}');
+    expect(fnBody(app, "openStream")).toContain('try { via = App.first("sessionStream", id) || null; } catch {}'); // (openSession's, Stage 5.7r)
     expect([...app.matchAll(/render\([^()]*, true\)/g)].map((m) => m[0])).toEqual(["render(v, true)"]);
   });
 });

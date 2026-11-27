@@ -1872,6 +1872,13 @@ function openSession(id, title) {
   App.emit("sessionOpen", id);
   // desktop: the composer is ready to type in (a phone would pop its keyboard over the transcript)
   if (opened && desktop()) text.focus();
+  openStream(id);
+}
+/**
+ * The open session's stream (Stage 5.7r: out of openSession, which opens it once the page shows the session, so it can be
+ * opened again by itself, with nothing else of an open).
+ */
+function openStream(id) {
   // EventSource reconnects on its own, so a restarted server reappears here (cookie auth, no token in the URL).
   // "sessionStream" (Stage 4.5c): what this tab kept of the session, so the stream starts with only what is new
   let via = null;

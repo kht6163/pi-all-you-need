@@ -78,7 +78,9 @@ describe("app.js registrations", () => {
   });
 
   test("the streams only attach the registry: no addEventListener on them, their own message / error handlers stay", () => {
-    const o = fnBody(app, "openSession"), l = fnBody(app, "syncListFeed");
+    // (Stage 5.7r: openSession's stream is openStream, which it calls last)
+    const o = fnBody(app, "openStream"), l = fnBody(app, "syncListFeed");
+    expect(fnBody(app, "openSession").trimEnd().endsWith("\n  openStream(id);")).toBe(true);
     expect(app).not.toMatch(/\b(events|listEvents)\.addEventListener\(/);
     // session stream: the state messages first, then the registry, then the list's feed closes (this stream carries it)
     // (Stage 4.5c: what the tab kept goes in the URL, and "sessionStream"'s take sees each state first)
@@ -122,7 +124,7 @@ describe("app.js registrations", () => {
     next("onTitleEvent", line("title", "both"));
     next("onSignInChange", line("providers", "both"));
     next("syncListFeed", line("logout", "list"));
-    next("openSession", line("logout", "session"));
+    next("openStream", line("logout", "session")); // (openSession's stream, Stage 5.7r)
     next("sessionGone", line("gone", "session"));
     // the deleted session's handler: forgets it (no login form), or brings the list's feed back with none open
     const gone = fnBody(app, "sessionGone");
