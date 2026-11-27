@@ -185,7 +185,9 @@ describe("in the agent (harness clock moved ahead)", () => {
       await idleWith(c, 2);
       offset = 22 * MIN;
       await poll("both sent twice", async () => (await sched(agent, c, "1"))?.runs === 2 && (await sched(agent, c, "2"))?.runs === 2);
-      await idleWith(c, 4);
+      // (not a count of scheduled messages: the state is the active context, and which of the first ones the cut keeps
+      // depends on which went first)
+      await poll("answered, nothing queued", async () => { const x = await state(c); return !x.busy && !x.items.some((i: any) => i.queued) && x.items.at(-1)?.type === "assistant"; });
       await c.waitForIdle(ctx);
       expect(await own(agent, c)).toEqual(OWN);
       expect([(await sched(agent, c, "1")).compacting, (await sched(agent, c, "2")).compacting]).toEqual([undefined, undefined]);
