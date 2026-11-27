@@ -77,6 +77,9 @@ export default [
       await page.eval(`${cell(done)}.click()`);
       await page.until(`document.querySelector("#sb-detail .sb-detail-name").textContent === "e2e-sb-done"`, "the done one selected again");
       await page.eval(`document.querySelector("#sb-detail .sb-open").click()`);
+      // (Stage 5.8u, D320) its preview over the board; its Go to session opens it (both close)
+      await page.until(`!document.getElementById("peek").hidden && ${shown} && ${layers(2)}`, "Open: the subagent's preview over the board");
+      await page.eval(`document.getElementById("peek-go").click()`);
       await page.until(`location.hash === "#${done}" && !${shown} && ${layers(0)} && !document.getElementById("app").inert`, "Open opened the subagent's session");
       await page.eval(`location.hash = "#${parent}"`);
       await page.until(`location.hash === "#${parent}" && document.querySelector("#col .sa-card")`, "back in the parent");
@@ -85,6 +88,8 @@ export default [
       await page.until(`${shown} && ${layers(1)} && ${cell(done)}`, "Alt+B opened it again");
       await page.eval(`${cell(done)}.focus()`);
       await page.key("Enter", "Enter", 13, "\r");
+      await page.until(`!document.getElementById("peek").hidden && document.querySelector("#peek-title .peek-name").textContent === "e2e-sb-done" && ${shown} && ${layers(2)}`, "Enter: the subagent's preview over the board");
+      await page.eval(`document.getElementById("peek-go").click()`);
       await page.until(`location.hash === "#${done}" && !${shown} && !document.getElementById("app").inert && !document.getElementById("sa-parent").hidden`, "Enter opened the subagent's session");
       expect(page.errors).toEqual([]);
     },

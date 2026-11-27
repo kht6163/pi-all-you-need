@@ -45,6 +45,10 @@ function wfNodeRow(run, node) {
   if (node.sessionId) {
     const a = el("a", "wf-open", t("sa.open"));
     a.href = `#${node.sessionId}`;
+    // (Stage 5.8u, D320) a plain click previews the node's session over the page (app.d/peek.js); a new tab: its href
+    a.dataset.peek = node.sessionId;
+    a.dataset.peekName = `${run.name || run.id} · ${node.id}`;
+    a.dataset.peekKind = "workflow";
     a.title = t("wf.openTitle", { node: node.id });
     li.append(a);
   }

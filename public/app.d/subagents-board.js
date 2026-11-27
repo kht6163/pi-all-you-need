@@ -11,6 +11,8 @@
 // closes it), the open session's menu (while it has subagents or is one) and the subagents list. Stage 4.9j (D254): a
 // sub-tile and the card say when one at work last did something, "No progress" when the stall watch says so (Stage
 // 5.6a; its time: Settings > Extensions > No progress, Stage 5.6d), and its waiting messages.
+// Stage 5.8u (D320): its opens (the card's Open, a row's and the card's session, a square's second click, Enter) preview
+// the session over the board (app.d/peek.js, one layer more; closed: the board again), Go to session opens it.
 // Data: GET /api/subagents/board (src/features/subagents-board.ts), fetched again while its tab shows: on
 // the `sessions` event (a session started or stopped working), when a stream (re)opens, and on a timer (3 s while one
 // works: what it does now changes without an event; 15 s otherwise). Server strings go in as text only.
@@ -174,6 +176,7 @@ function renderBoardMain(rows, phone) {
     link.href = `#${r.id}`;
     link.dataset.sbKey = `session:${r.id}`;
     link.dataset.go = r.id;
+    sbPeekLink(link, r.id, title, "session");
     link.title = t("sb.openSession", { title });
     const name = el("span", "sb-session-name", title);
     link.append(name);
@@ -290,6 +293,7 @@ function renderBoardDetail(rows) {
   session.href = `#${a.sid}`;
   session.dataset.go = a.sid;
   session.dataset.sbKey = "detail-session";
+  sbPeekLink(session, a.sid, sessionTitle(row ? row.title : ""), "session");
   const sdd = el("dd");
   sdd.append(session);
   fact("sb.session", sdd);
@@ -317,6 +321,8 @@ function renderBoardDetail(rows) {
   open.href = `#${a.id}`;
   open.dataset.go = a.id;
   open.dataset.sbKey = "open";
+  sbPeekLink(open, a.id, a.name, a.workflow ? "workflow" : "subagent");
+  open.title = t("peek.openTitle");
   acts.append(open);
   if (a.state === "working") {
     // (Stage 5.6c, D276 supplement) a workflow node's Stop cancels the node: it says so
@@ -357,10 +363,21 @@ function sbPick(id) {
   sb.unpicked = false;
   renderBoard();
 }
-/** Open a session (a subagent's or a row's): its hash; the board closes on the hashchange (the open one: at once). */
+/**
+ * (Stage 5.8s–5.8u, D320) A board link previews its session over the board (app.d/peek.js: one layer more; its Go to
+ * session opens it and closes both), as a plain click; Ctrl/⌘+click or a new tab: its href.
+ */
+function sbPeekLink(a, id, name, kind) {
+  a.dataset.peek = id;
+  a.dataset.peekName = name;
+  a.dataset.peekKind = kind;
+}
+/** Open a subagent (a square's second click, Enter): its preview over the board (the open session: the board closes). */
 function sbGo(id) {
   if (id === current) { closeRunning(false); return; }
-  location.hash = `#${id}`;
+  let a = null;
+  for (const r of sb && sb.view ? boardRows(sb.view) : []) a = a || r.agents.find((x) => x.id === id) || null;
+  peekOpen(id, { label: a ? a.name : "", kind: a && a.workflow ? "workflow" : "subagent", opener: document.activeElement });
 }
 function sbClick(e) {
   if (!sb) return;

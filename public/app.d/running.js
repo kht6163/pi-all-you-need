@@ -19,6 +19,8 @@
 // numbered: an answer a newer request passed is not shown, and the board kept for the next opening (shown at once
 // while it asks again) is the answer to the newest request (runningTake). A request with no answer after RN_STALE_MS
 // stops holding the next. Server strings go in as text only; pin places are data-x steps (no inline styles: CSP).
+// Stage 5.8u (D320): a row's title previews that session over the board (app.d/peek.js, one layer more; closed: the
+// board again); its Go to session opens it (Ctrl/⌘+click or a new tab: the link's href).
 const { runningView, runningRows, runningCounts, runningTimeline, runningSnippet, runningFolder, runningZoneName, runningClock, runningIn, runningTake } = window.PiaynLib;
 const rnPhone = matchMedia("(max-width: 699px)");
 /** How often the board asks again while one works / otherwise; how long an answer may take before the next ask goes anyway. */
@@ -223,6 +225,10 @@ function renderRunningMatrix(rows, now) {
     const link = el("a", "rn-name");
     link.href = `#${r.id}`;
     link.dataset.go = r.id;
+    // (Stage 5.8u, D320) a plain click previews it over the board (app.d/peek.js); a new tab: its href
+    link.dataset.peek = r.id;
+    link.dataset.peekName = title;
+    link.dataset.peekKind = "session";
     link.dataset.rnKey = `go:${r.id}`;
     link.title = t("rn.openSession", { title });
     link.append(el("span", "rn-name-text", title));

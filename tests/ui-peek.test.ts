@@ -57,6 +57,27 @@ describe("app.d/peek.js", () => {
       expect([s, sync.includes(s)]).toEqual([s, true]);
   });
 
+  // (Stage 5.8u) the boards' opens and a workflow node's: the same preview, over the board one layer more
+  test("(5.8u) the subagents board's, Running now's and a workflow node's opens carry the preview; a square's second click and Enter open it", () => {
+    const board = publicSource("app.d/subagents-board.js"), running = publicSource("app.d/running.js"), wf = publicSource("app.d/workflows.js");
+    const main = fnBody(board, "renderBoardMain"), detail = fnBody(board, "renderBoardDetail");
+    expect(main).toContain('sbPeekLink(link, r.id, title, "session");');
+    expect(detail).toContain('sbPeekLink(session, a.sid, sessionTitle(row ? row.title : ""), "session");');
+    expect(detail).toContain('sbPeekLink(open, a.id, a.name, a.workflow ? "workflow" : "subagent");');
+    expect(fnBody(board, "sbPeekLink")).toContain("a.dataset.peek = id;");
+    const go = fnBody(board, "sbGo");
+    expect(go).toContain("if (id === current) { closeRunning(false); return; }");
+    expect(go).toContain('peekOpen(id, { label: a ? a.name : "", kind: a && a.workflow ? "workflow" : "subagent", opener: document.activeElement });');
+    expect(go).not.toContain("location.hash");
+    const matrix = fnBody(running, "renderRunningMatrix");
+    for (const s of ["link.dataset.peek = r.id;", "link.dataset.peekName = title;", 'link.dataset.peekKind = "session";']) expect([s, matrix.includes(s)]).toEqual([s, true]);
+    const row = fnBody(wf, "wfNodeRow");
+    for (const s of ["a.dataset.peek = node.sessionId;", 'a.dataset.peekKind = "workflow";']) expect([s, row.includes(s)]).toEqual([s, true]);
+    // the boards' own handlers leave another session's link to the preview's delegate (the open session's: the board closes)
+    expect(fnBody(board, "sbClick")).toContain("if (go) { if (go.dataset.go === current) { e.preventDefault(); closeRunning(false); } return; }");
+    expect(fnBody(running, "rnClick")).toContain("if (go) { if (go.dataset.go === current) { e.preventDefault(); closeRunning(false); } return; }");
+  });
+
   test("one click delegate: a plain click on a[data-peek] (not the open session's, not taken already) opens it; any other click is the browser's", () => {
     const at = frag.indexOf('document.addEventListener("click", (e) => {');
     expect(at).toBeGreaterThan(0);

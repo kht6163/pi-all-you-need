@@ -7,6 +7,8 @@
 // Stage 5.8t (D319): a subagent's report shows its answer as Markdown under its own head (a heading, bold, a code block
 // drawn as in an answer), Original shows the text the parent's model got (the head line, the fence) and back, and the
 // report's Open previews the child.
+// Stage 5.8u (D320): over the subagents board the preview is one layer more: the board stays behind it (inert), Esc,
+// Back and the backdrop close the preview only (the focus back on the board's Open), Go to session closes both.
 import { expect } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -113,6 +115,46 @@ export default [
       await page.until(`${SHOWN} && ${layers(1)} && document.querySelector("#peek-title .peek-name").textContent === "e2e-md" && document.querySelector("#peek-log .pip-answer h2")`, "the child's preview, its answer as Markdown");
       await page.key("Escape", "Escape", 27);
       await page.until(`!${SHOWN} && ${layers(0)} && location.hash === "#${psid}"`, "closed");
+    },
+  },
+  {
+    name: "peek (Stage 5.8u, D320): over the subagents board one layer more: Esc, Back and the backdrop close the preview only, the board behind it again; Go to session closes both",
+    async run(ctx) {
+      const { page } = ctx;
+      const psid = await freshSession(ctx);
+      const body = JSON.stringify({ text: `STUB_TOOL:subagent ${JSON.stringify({ action: "spawn", name: "e2e-over", message: "hi" })}` });
+      expect(await page.eval(`fetch("/api/sessions/${psid}/messages", { method: "POST", headers: { "content-type": "application/json" }, body: ${JSON.stringify(body)} }).then((r) => r.status)`)).toBe(202);
+      await page.until(`document.querySelector('#col .sa-card[data-status="idle"]') && document.querySelector("#col details.sa-report")`, "the spawn card and the report");
+      const child = await page.eval<string>(`document.querySelector("#col .sa-card").dataset.sid`);
+      const board = `!document.getElementById("rn-board").hidden`;
+      const cell = `document.querySelector('#sb-main .sb-cell[data-id="${child}"]')`;
+      const open = `document.querySelector("#sb-detail .sb-open")`;
+      await page.eval(`openBoard()`);
+      await page.until(`${board} && ${layers(1)} && ${cell}`, "the board with the child");
+      await page.eval(`${cell}.click()`);
+      await page.until(`${open} && ${open}.dataset.peek === "${child}"`, "the child selected, its Open");
+      const over = `${SHOWN} && ${board} && ${layers(2)} && document.getElementById("rn-board").inert && document.getElementById("app").inert && document.getElementById("rn-board").compareDocumentPosition(document.getElementById("peek")) === Node.DOCUMENT_POSITION_FOLLOWING`;
+      const under = `!${SHOWN} && ${board} && ${layers(1)} && !document.getElementById("rn-board").inert && document.getElementById("app").inert`;
+      // Esc: the preview only; the focus back on the board's Open
+      await page.eval(`(() => { const a = ${open}; a.focus(); a.click(); })()`);
+      await page.until(`${over} && ${LOG}.includes("stub reply: hi")`, "the preview over the board, the board inert behind it");
+      await page.key("Escape", "Escape", 27);
+      await page.until(`${under} && document.activeElement === ${open}`, "Esc: the board again, the focus on its Open");
+      // Back: the preview only
+      await page.eval(`${open}.click()`);
+      await page.until(over, "the preview again");
+      await page.eval(`history.back()`);
+      await page.until(under, "Back: the board again");
+      // the backdrop: the preview only
+      await page.eval(`${open}.click()`);
+      await page.until(over, "the preview a third time");
+      await page.eval(`document.getElementById("peek-backdrop").click()`);
+      await page.until(under, "the backdrop: the board again");
+      // Go to session: both close, the child opens
+      await page.eval(`${open}.click()`);
+      await page.until(over, "the preview a fourth time");
+      await page.eval(`document.getElementById("peek-go").click()`);
+      await page.until(`location.hash === "#${child}" && current === "${child}" && !${SHOWN} && !${board} && ${layers(0)} && !document.getElementById("app").inert && !document.getElementById("rn-board").inert`, "Go to session: the child, nothing over it");
     },
   },
 ] satisfies E2EStep[];

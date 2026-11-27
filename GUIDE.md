@@ -1511,7 +1511,9 @@ shows that session in a preview over the chat instead of leaving it: its convers
 formatted text, a line per run of tool calls), live while it works, and a box under it that sends it a message as its
 own composer would (while it works, your Steer or Queue setting decides; ⌘/Ctrl+Shift+Enter the other); Go to session
 opens it in place of the chat, and Esc, Back, a click outside or Close close the preview. Ctrl/⌘+click (or the
-browser's "open in a new tab") still opens the session itself. The reports card shows each report under its own head
+browser's "open in a new tab") still opens the session itself. A workflow node's Open, and the opens of the subagents
+board (its card's Open, a session's name, a square's double click or Enter) and of Running now (a row's title) show the
+same preview, over the board: closing it shows the board again, and Go to session closes both. The reports card shows each report under its own head
 (who, how, Open: its preview), a subagent's answer as formatted text (code, tables, math and diagrams as in an answer)
 and a workflow's lines too; its Original button shows the text exactly as the agent got it (the head line, the tags
 around the answer), and a team message has the same button. Running now

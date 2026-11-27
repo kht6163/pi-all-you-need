@@ -63,6 +63,9 @@ export default [
       expect(await page.eval<boolean>(`(() => { document.getElementById("rn-btn").click(); return ${shown} && !!${row(idle)}; })()`)).toBe(true);
       await page.until(`${layers(1)} && document.getElementById("rn-board").dataset.fresh === "1"`, "the board asked again");
       await page.eval(`${row(idle)}.querySelector(".rn-name").click()`);
+      // (Stage 5.8u, D320) its preview over the board; its Go to session opens it (both close)
+      await page.until(`!document.getElementById("peek").hidden && ${shown} && ${layers(2)}`, "the title: its preview over the board");
+      await page.eval(`document.getElementById("peek-go").click()`);
       await page.until(`location.hash === "#${idle}" && !${shown} && ${layers(0)} && !document.getElementById("app").inert`, "the title opened the session");
       expect(page.errors).toEqual([]);
     },

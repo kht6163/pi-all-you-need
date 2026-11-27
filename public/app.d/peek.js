@@ -7,7 +7,7 @@
 // message as a person in its own composer does (POST /messages with the busy mode: steer or queue, ⌘/Ctrl+Shift+Enter
 // the other; one request id per message, lib.d/send-id.js), and Go to session (the page's route: the preview and what it
 // opened over close first, then the session opens, so no layer's history entry stays between them). A link opens it with
-// data-peek="<id>" (data-peek-name, data-peek-kind: "subagent" | "team" | "workflow"): its plain click only (lib.d/peek.js
+// data-peek="<id>" (data-peek-name, data-peek-kind: "subagent" | "team" | "workflow" | "session"): its plain click only (lib.d/peek.js
 // plainClick); Ctrl/⌘/Shift/Alt/middle clicks and "open in a new tab" keep the link's href. Esc, Back, the backdrop and
 // Close close it, the focus goes back to the link. Opened over another sheet (a board, Stage 5.8u) it is one layer more:
 // that sheet stays (inert behind it) and shows again when it closes. A deleted session (or one the stream cannot open)
@@ -125,7 +125,7 @@ function peekStart() {
   $("peek-log").replaceChildren();
   $("peek-text").value = peekDrafts.get(peek.id) || "";
   const use = document.querySelector("#peek-title .i use");
-  if (use) use.setAttribute("href", `#i-${peek.kind === "team" ? "users" : peek.kind === "workflow" ? "activity" : "sparkle"}`);
+  if (use) use.setAttribute("href", `#i-${peek.kind === "team" ? "users" : peek.kind === "workflow" ? "activity" : peek.kind === "session" ? "message" : "sparkle"}`);
   $("peek-go").href = `#${peek.id}`;
   try { peek.h = App.openAux("peek", peek.id); }
   catch (err) { peek.h = null; peek.conn = ""; peek.err = () => (err.code === "aux_full" ? t("pip.full") : t("peek.failed", { error: err.message })); }
