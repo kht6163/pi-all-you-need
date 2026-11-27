@@ -14,7 +14,8 @@ import { Type } from "./schema.ts";
 import { defineTool } from "@earendil-works/pi-durable";
 import { fence } from "./export.ts";
 import { registerExtension } from "./features/extensions.ts";
-import { checkSecrets, errLine, maskExec, StreamMasker } from "./mask.ts";
+import { checkSecrets, errLine, maskClip, maskExec, StreamMasker } from "./mask.ts";
+import { ONE_LINE } from "./fence.ts";
 import { stripAnsi } from "./shell.ts";
 import { Refusal } from "./refusal.ts";
 
@@ -158,6 +159,33 @@ export function bgMessage(r: BgRecord, output: string, now = Date.now()): string
   if (r.status === "exited") parts.push(`Read more with the background tool (action output, id ${r.id}).`);
   if (r.status === "quiet") parts.push("If it is a server or watcher that can be quiet, start it again with quietMinutes 0.");
   return parts.join("\n");
+}
+/** (Stage 6.0r, D338) What a lead's list shows of a linked session's tasks: at most this many, and of each in detail the last lines it printed, within this many characters. */
+export const BG_SUPERVISE_MAX = 5;
+export const BG_SUPERVISE_LINES = 3;
+export const BG_SUPERVISE_CHARS = 400;
+/**
+ * (Stage 6.0r, D338; after pi-pocket (MIT) 0.31 beta #407 6ca070cd, its read-only lead supervision) A linked session's
+ * background tasks as its lead's `subagent` / `team` list shows them, read-only (nothing is started, stopped or read for
+ * the session: its own read cursor stays): `detail` false, the running ones, a line each; true (a list by name), its
+ * kept tasks, the newest first, each with the end of what it printed (BG_SUPERVISE_LINES lines, fenced: data, not
+ * instructions; its log is masked as it is written, cut again here with maskClip). At most BG_SUPERVISE_MAX, then how
+ * many more. `tailOf(r)`: the end of r's log, from a line start. The command, one line, exec-masked.
+ */
+export function bgSupervision(tasks: readonly BgRecord[], tailOf: (r: BgRecord) => string, now: number, detail: boolean): string[] {
+  const all = [...tasks].sort((a, b) => b.startedAt - a.startedAt);
+  const pick = detail ? all : all.filter((r) => bgLive(r.status));
+  const out: string[] = [];
+  for (const r of pick.slice(0, BG_SUPERVISE_MAX)) {
+    const ended = !bgLive(r.status) && r.endedAt !== undefined ? `, ended ${bgDuration(now - r.endedAt)} ago` : "";
+    out.push(`  background ${r.id}: ${bgOutcome(r)}, ${bgLive(r.status) ? "for" : "after"} ${ranFor(r, now)}${ended} · ${maskClip(r.command, 160, { ...ONE_LINE, exec: true })}`);
+    if (!detail) continue;
+    const lines = tailOf(r).replace(/\s+$/, "").split("\n").slice(-BG_SUPERVISE_LINES).join("\n");
+    out.push(lines ? `  its last output:\n${fence(maskClip(lines, BG_SUPERVISE_CHARS, { exec: true, end: true, more: "…" }))}` : "  it printed nothing");
+  }
+  const more = pick.length - Math.min(pick.length, BG_SUPERVISE_MAX);
+  if (more > 0) out.push(`  background: ${more} more ${detail ? "older ones" : "running"} not shown`);
+  return out;
 }
 /** Where the next task's part starts in a message of several (bgMessage's head line after a blank line). */
 export const BG_NEXT_PART = /\n\n(?=\[background\] Task bg[a-z0-9]{1,20} )/;
@@ -423,6 +451,8 @@ export type BackgroundToolDeps = {
   read(conversationId: string, id: string): Promise<{ r: BgRecord; text: string; skipped: number } | undefined>;
   list(conversationId: string): Promise<BgRecord[]>;
   stop(conversationId: string, id: string): Promise<BgRecord | undefined>;
+  /** (Stage 6.0r, D338) Session `sessionId`'s tasks as a lead's list shows them (bgSupervision; read-only). */
+  supervise?(sessionId: string, detail: boolean): Promise<string[]>;
 };
 
 const DESCRIPTION = [

@@ -976,6 +976,8 @@ export async function openAgent(opts: AgentOptions) {
   };
   /** Which sessions work and when each last finished (activity.ts); the agent's `activity` below. */
   const activity = new SessionActivity();
+  /** (Stage 6.0r, D338) A linked session's background tasks as its lead's list shows them (src/background.ts bgSupervision). */
+  const superviseBackground = opts.background?.supervise ? (id: string, detail: boolean) => opts.background!.supervise!(id, detail) : undefined;
   const subagents = createSubagents({
     meta: SessionMeta, projectOf: (m) => projectOf(m, opts.legacyProject?.()), log: opts.log, levels: THINKING_LEVELS,
     clampThinking: (ref, level) => clampThinking(ref, level), send: sendInto, harness: () => harnessRef,
@@ -987,6 +989,7 @@ export async function openAgent(opts: AgentOptions) {
     stalledOf: (id) => activity.field(String(id)).stalled, // (list's stalled mark: the stall watch's, Stage 5.6a)
     ...(opts.projectBackend ? { files: opts.projectBackend } : {}), // (workflows' handoff files, Stage 5.2g)
     onWorkflows: (id) => opts.onWorkflows?.(id), // (Stage 5.2h)
+    background: superviseBackground, // (list's background tasks of a child, read-only: Stage 6.0r, D338)
   });
   // the parent's live children by name (none: no section, so a session without children keeps its prompt bytes)
   prompt.register("subagents", { order: 60, render: subagents.section });
@@ -1033,6 +1036,7 @@ export async function openAgent(opts: AgentOptions) {
     models: linkedModelDeps, // (a start's model, Stage 3.4t)
     defs: opts.agentDefs, // (a start's agent definition, Stage 3.9l)
     harness: () => harnessRef, // (the team reporter, Stage 5.0h)
+    background: superviseBackground, // (the lead's list: its members' background tasks, read-only: Stage 6.0r, D338)
   });
   // the lead's members, or a member's lead and peers, by name (no team: no section, the prompt bytes stay)
   prompt.register("team", { order: 72, render: teams.section });

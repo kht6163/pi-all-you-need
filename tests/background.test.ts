@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { summarize } from "../src/agent.ts";
 import { BG_PUSH_MS, BG_QUIET_MS, BgOutput, BgRefused, BgTextPipe, bgCommand, bgDuration, bgMessage, bgOutcome, bgTail, MAX_BG_COMMAND, OutputLog, QuietWatch, type BgRecord, type BgTimers } from "../src/background.ts";
 import { maskAll, registerSecret } from "../src/mask.ts";
+import * as BGS from "../src/background.ts";
 import { bwrapAvailable } from "../src/sandbox.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, newSession, sseEvents, stateOf, type Client } from "./helpers/http.ts";
@@ -46,6 +47,24 @@ describe("src/background.ts", () => {
     expect(m.startsWith("[background] Task bgx1 exited with code 1 after 10m 00s.\nCommand: npm run dev\nIts output:\n\n````\nready ``` x\nerror: port in use\n````")).toBe(true);
     expect(bgMessage(r, "")).toContain("It printed nothing.");
     expect(bgMessage(r, `${"x".repeat(50)}\n`.repeat(200))).toContain("The end of its output");
+  });
+
+  test("(6.0r, D338) bgSupervision: the running ones a line each; in detail the newest kept ones with the end of their output, fenced; at most five", () => {
+    const rec = (id: string, at: number, o: Partial<BgRecord> = {}): BgRecord => ({ id, sid: "9", command: "npm\n run dev", cwd: "/p", startedAt: at, status: "running", code: null, notify: true, readAt: 0, ...o });
+    const list = [rec("bga1", 1000), rec("bgb1", 2000, { status: "exited", code: 1, endedAt: 62_000, command: `echo ${SECRET}` }), ...[3, 4, 5, 6, 7].map((n) => rec(`bgo${n}`, n * 1000, { status: "stopped", endedAt: n * 1000 + 1 }))];
+    const tail = (r: BgRecord) => (r.id === "bgb1" ? "one\ntwo\nthree ``` x\nfour\n\n" : r.id === "bga1" ? "" : "done");
+    expect(BGS.bgSupervision(list, tail, 122_000, false)).toEqual(["  background bga1: running, for 2m 01s · npm run dev"]);
+    const d = BGS.bgSupervision(list, tail, 122_000, true);
+    expect(d.filter((l) => l.startsWith("  background bg")).map((l) => /background (bg\w+):/.exec(l)![1])).toEqual(["bgo7", "bgo6", "bgo5", "bgo4", "bgo3"]);
+    expect(d.at(-1)).toBe("  background: 2 more older ones not shown");
+    const b = BGS.bgSupervision([list[0]!, list[1]!], tail, 122_000, true);
+    expect(b).toEqual([
+      "  background bgb1: exited with code 1, after 1m 00s, ended 1m 00s ago · echo [REDACTED]",
+      "  its last output:\n````\ntwo\nthree ``` x\nfour\n````",
+      "  background bga1: running, for 2m 01s · npm run dev",
+      "  it printed nothing",
+    ]);
+    expect(JSON.stringify(b)).not.toContain(SECRET);
   });
 
   test("(4.9k) the quiet limit: QuietWatch on a monotonic clock; the quiet outcome and its message", async () => {
@@ -414,6 +433,51 @@ describe.skipIf(!bwrapAvailable())("background tasks over HTTP (the project's sa
     expect(st.items.find((i: any) => i.type === "background" && i.task === run).status).toBe("runaway");
     expect(await task(run, id)).toMatchObject({ status: "runaway" });
   }, 40000);
+
+  // (Stage 6.0r, D338; after pi-pocket (MIT) #407 6ca070cd's read-only lead supervision) a lead's subagent and team
+  // lists show its linked sessions' background tasks: the running ones a line each, a name in detail with the end of
+  // what it printed (masked, fenced); another lead sees none of them, a member none of its peers'
+  test("a lead reads its subagent's and its team member's background tasks with list; another lead and a member do not", async () => {
+    /** A tool call through the stub model in session `id`: its result text. */
+    const tool = async (id: string, name: string, args: Record<string, unknown>) => {
+      await idle(id);
+      const before = ((await state(id)).items ?? []).filter((x: any) => x.type === "tool").length;
+      expect((await c.post(`/api/sessions/${id}/messages`, { text: `STUB_TOOL:${name} ${JSON.stringify(args)}` })).status).toBe(202);
+      const st = await until(`the ${name} call`, () => state(id), (st: any) => { const t = (st.items ?? []).filter((x: any) => x.type === "tool"); return t.length > before && t.at(-1).status !== "pending" && t.at(-1).status !== "running"; });
+      return String(st.items.filter((x: any) => x.type === "tool").at(-1).output ?? "");
+    };
+    expect((await c.post("/api/extensions", { id: "teams", on: true })).status).toBe(200);
+    try {
+      const lead = await newSession(c, { projectId: pid }), other = await newSession(c, { projectId: pid });
+      // its subagent starts a task that prints (a secret too) and keeps running
+      const brief = `STUB_TOOL:background ${JSON.stringify({ action: "start", command: `echo kid-out-0; echo kid-out-1; echo kid ${SECRET}; echo kid-out-3; sleep 30` })}`;
+      const spawned = await tool(lead, "subagent", { action: "spawn", name: "bg-kid", message: brief });
+      const kid = /session (\d+)/.exec(spawned)![1];
+      const kt = (await until("the kid's task running", () => tasks(kid), (l: any[]) => l.length === 1 && l[0].status === "running"))[0];
+      await until("its output", async () => (await c.get(`/api/sessions/${kid}/background/${kt.id}`)).j.text, (t: string) => t.includes("kid-out-3"));
+      const all = await tool(lead, "subagent", { action: "list" });
+      expect(all).toMatch(new RegExp(`^bg-kid \\(session ${kid}\\): idle\\n  background ${kt.id}: running, for \\S+ · echo kid-out-0; echo kid-out-1; echo kid \\[REDACTED\\]; echo kid-out-3; sleep 30$`, "m"));
+      expect(all).not.toContain("kid-out-3\n"); // (no output without a name)
+      const one = await tool(lead, "subagent", { action: "list", name: "bg-kid" });
+      expect(one).toContain(`  background ${kt.id}: running, for `);
+      expect(one).toContain("its last output:\n```\nkid-out-1\nkid [REDACTED]\nkid-out-3\n```"); // (its last 3 lines)
+      expect(one).not.toContain(SECRET);
+      // another lead: none of it
+      expect(await tool(other, "subagent", { action: "list" })).toBe("No subagents.");
+      expect(await tool(other, "subagent", { action: "list", name: "bg-kid" })).toBe("No subagent named bg-kid.");
+      // a team member's task: its lead's list shows it; the member's own list (and another lead's) does not
+      const started = await tool(lead, "team", { action: "start", name: "mate", message: "hello" });
+      const mate = /session (\d+)/.exec(started)![1];
+      const mt = /\b(bg[a-z0-9]+)\b/.exec(await tool(mate, "background", { action: "start", command: "echo mate-out; sleep 30" }))![1];
+      await until("the member's output", async () => (await c.get(`/api/sessions/${mate}/background/${mt}`)).j.text, (t: string) => t.includes("mate-out"));
+      const team = await tool(lead, "team", { action: "list" });
+      expect(team).toMatch(new RegExp(`^mate \\(session ${mate}\\): \\w+\\n  background ${mt}: running, for \\S+ · echo mate-out; sleep 30$`, "m"));
+      expect(await tool(lead, "team", { action: "list", name: "mate" })).toContain("its last output:\n```\nmate-out\n```");
+      expect(await tool(mate, "team", { action: "list" })).not.toContain("background");
+      expect(await tool(other, "team", { action: "list" })).not.toContain(mt);
+      for (const [id, t] of [[kid, kt.id], [mate, mt]]) await c.post(`/api/sessions/${id}/background/stop`, { id: t });
+    } finally { expect((await c.post("/api/extensions", { id: "teams", on: null })).status).toBe(200); }
+  }, 60000);
 
   test("a deleted session's task is killed; a restart marks a running task lost", async () => {
     const gone = await newSession(c, { projectId: pid });

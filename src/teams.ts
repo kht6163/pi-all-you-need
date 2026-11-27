@@ -215,7 +215,7 @@ export async function memberFolder(o: { asked: unknown; leadCwd: string | undefi
 // alone, what a brief holds, its language and the model rule: one sentence points there instead of saying them again
 const TEAM_HEAD = "Work with an agent team. A member is a separate session (same project as the lead's; in the lead's folder or a cwd) with its own transcript; the user sees it in the session list and can follow and talk to it. Start one for a long or separate job, or one the user may want to follow or steer";
 const TEAM_BACK = "A member's final answer to the lead's message (or why it failed or stopped) comes to the lead by itself when that run ends: end your turn and wait. Nothing else comes back by itself: others answer only by sending with this tool. Send what was asked for, once; do not poll and do not acknowledge. Messages arrive as the target's next message (after its current work; steer: at its next pause).";
-const TEAM_ACTIONS = `Actions: start (lead only: name, message; model optional, only one the user allows; thinking optional, the lead's when left out; cwd optional, relative to the lead's folder, inside the project (the lead's worktree if it has one)), send (to: "${LEAD}" or a member's name; message; steer optional), list. After ${MAX_RELAYED} messages without the user writing, the team pauses until the user writes. If a call fails, do not work around it: tell the user.`;
+const TEAM_ACTIONS = `Actions: start (lead only: name, message; model optional, only one the user allows; thinking optional, the lead's when left out; cwd optional, relative to the lead's folder, inside the project (the lead's worktree if it has one)), send (to: "${LEAD}" or a member's name; message; steer optional), list (lead: members' background tasks too; name: one in detail). After ${MAX_RELAYED} messages without the user writing, the team pauses until the user writes. If a call fails, do not work around it: tell the user.`;
 export const TEAM_GUIDE = `${TEAM_HEAD}. Work alone when it takes one or two tool calls or needs this conversation. A member does not see your history: its first message holds the goal, paths, what is known, limits, how to verify it, when to stop, and what to send back to whom: answer first, then evidence. Write messages in the user's language and ask for answers in it. ${TEAM_BACK} A member runs on the lead's model unless the user allows others (your instructions list them, passed as model); never pick a model the user did not allow. ${TEAM_ACTIONS}`;
 export const TEAM_GUIDE_WITH_SUBAGENTS = `${TEAM_HEAD}; for a short helper whose report you want back, use a subagent. When to work alone, the brief (also what to send back to whom), its language and the model rule are as for a subagent: a member does not see your history. ${TEAM_BACK} ${TEAM_ACTIONS}`;
 
@@ -253,6 +253,11 @@ export type TeamDeps = {
   defs?: (projectId: string) => Promise<FoundDef[]>;
   /** The open harness (Stage 5.0h: the team reporter waits for a member's run; absent: no reporter, as before). */
   harness?: () => any;
+  /**
+   * (Stage 6.0r, D338) A member's background tasks as the lead's list shows them, read-only (src/background.ts
+   * bgSupervision: the running ones; `detail`, the member named: its kept ones with the end of their output). Absent: none.
+   */
+  background?: (sessionId: string, detail: boolean) => Promise<string[]>;
 };
 
 /** How long a team reporter over the relay count sleeps before it looks again (a person's word or Continue resets it). */
@@ -488,6 +493,9 @@ export function createTeams(deps: TeamDeps) {
       if (action === "list") {
         const lines: string[] = [];
         if (link) lines.push(`${LEAD} (session ${leadId}): ${(await busy(leadId)) ? "working" : "idle"}`);
+        // (Stage 6.0r, D338) the lead (only) reads its members' background tasks; a name: that member's in detail
+        const want = !link && typeof args?.name === "string" ? args.name.trim() : "";
+        if (want && !own(doc.members, want)) return reply(`No member named ${want.slice(0, 60)}.`, true);
         // the live members one line each; the deleted ones (no cap on members since Stage 3.8g: a long-lived team keeps
         // many records) only counted, so the answer stays as long as the team that is there
         let gone = 0;
@@ -496,6 +504,7 @@ export function createTeams(deps: TeamDeps) {
           if (!live) { gone++; continue; }
           const held = await heldCount(api, rec.sessionId, context); // (Stage 5.0d: what a person's Stop holds there)
           lines.push(`${name} (session ${rec.sessionId}${rec.folder ? `, in ${rec.folder}` : ""}): ${memberStatus(rec, { deleted: false, busy: await busy(rec.sessionId) })}${held ? `, held ${held}` : ""}${rec.sessionId === callerId ? " (you)" : ""}`);
+          if (!link && deps.background) lines.push(...await deps.background(rec.sessionId, want === name).catch(() => [] as string[]));
         }
         if (!lines.length && !gone) return reply("No team yet: start a member.");
         if (gone) lines.push(`Deleted members: ${gone} (their names can be used again).`);

@@ -1517,7 +1517,10 @@ minutes, or never; `data/background.json` `{limit, quietMinutes}`, `GET`/`POST /
 start's answer says the value it got. A task that ends by itself, writes too much or is stopped for its silence sends
 the agent one `[background]` message (tasks that end together share one) unless it was started with `notify: false`;
 so does one you stop in the Background panel or Running now ("was stopped by a person": the agent may be waiting for
-it), while the agent's own stop sends nothing. Tasks end when the server restarts.
+it), while the agent's own stop sends nothing. Tasks end when the server restarts. A lead reads its subagents' and team
+members' tasks without touching them: `subagent` `list` (and the lead's `team` `list`) shows each one's running tasks,
+and with a name that one's newest five, each with the last three lines it printed (masked, as data); a lead never sees
+another lead's, nor a member its peers'.
 
 ### Subagents and teams
 

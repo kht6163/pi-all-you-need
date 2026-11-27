@@ -165,7 +165,8 @@ describe("agent guides (D148)", () => {
     expect(SUBAGENT_GUIDE.length).toBeLessThan(2060);
     // (Stage 5.0h, D266: a member's answer that comes back by itself, +126; Stage 5.2a: how to verify it, when to stop +32)
     expect(TEAM_GUIDE.length).toBeLessThan(1720);
-    // (Stage 5.6f: alone 1,609, with the subagent tool 1,340)
+    // (Stage 5.6f: alone 1,609, with the subagent tool 1,340; Stage 6.0r, D338: list's background tasks +59 to 1,668 and
+    // 1,399, the subagent guide's +29 to 1,958)
     expect(TEAM_GUIDE_WITH_SUBAGENTS.length).toBeLessThan(1400);
   });
 

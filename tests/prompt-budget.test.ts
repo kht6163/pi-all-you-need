@@ -31,7 +31,8 @@ const tmp = tmpHome("piayn-prompt-budget-");
  * parenthesis -82; the tool is offered in all three cases): 10,609. Wave 5.2's end (119041d): 10,669. Stage 5.3i (D281:
  * the subagent tool's agent, instructions, extraInstructions and model parameters say only which action takes them, the
  * agent_defs section and the guide say the rest; tool subagent 3,955 -> 3,638): 10,352. Stage 5.6j (D293: the spawn's writes
- * parameter +133, the guide's parallel line -1 and actions "the rest optional" -16, toolset's description -39): 10,429. */
+ * parameter +133, the guide's parallel line -1 and actions "the rest optional" -16, toolset's description -39): 10,429.
+ * Stage 6.0r (D338: the subagent tool's list "; with their background tasks" +29): 10,458. */
 const LIMIT_OFF = 10_900;
 /** Code mode on (the default). Measured in 4.1c: 17,523 (about 4,400 tokens): the off case's tools, section codemode
  * 4,196 (pi-durable's declarations of every tool scripts can call), tool codemode 1,636, preamble 612, cwd 57; 18,554
@@ -41,7 +42,7 @@ const LIMIT_OFF = 10_900;
  * Stage 4.9o (D259): 9,345 measured before, 9,508 with DONE_CHECK; with wave 4.9's #9 (+120) and #10 (+5), about 9,633
  * (background is for scripts here, a line in the codemode section). Wave 4.9's end: 9,590; Stage 5.2a: 9,540. Wave 5.2's
  * end: 9,600; Stage 5.3i (D281: the subagent tool -317, the preamble's codemode line leaves the tools' names to the codemode
- * section, 775 -> 738): 9,246. Stage 5.6j (D293, as off: +77): 9,323. */
+ * section, 775 -> 738): 9,246. Stage 5.6j (D293, as off: +77): 9,323. Stage 6.0r (D338, as off: +29): 9,352. */
 const LIMIT_ON = 9_700;
 /**
  * Code mode only. Measured 2026-11-03 (Stage 4.7o) before D227: 8,480 (section codemode 6,137: pi-durable's declarations,
@@ -52,7 +53,8 @@ const LIMIT_ON = 9_700;
  * offers the same tools, with Pi's own schemas not counted).
  * Stage 4.9o (D259): 14,856 measured before, 15,019 with DONE_CHECK; with wave 4.9's #9 (+120) and #10 (+5), about 15,144.
  * Wave 4.9's end: 15,280 (20 under the limit); Stage 5.2a: 15,230. Wave 5.2's end: 15,290 (10 under). Stage 5.3i (D281,
- * as on: -354): 14,936. Stage 5.6j (D293, as off: +77): 15,013 (287 under).
+ * as on: -354): 14,936. Stage 5.6j (D293, as off: +77): 15,013 (287 under). Stage 6.0r (D338, as off: +29): 15,042
+ * (258 under).
  */
 const LIMIT_ONLY = 15_300;
 /** About 4,000 real tokens at 2.75 characters a token (pi-pocket's budget for its own part, d623bff5). */
