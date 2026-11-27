@@ -37,9 +37,46 @@
 .sa-part-md > :first-child{ margin-top:0; }
 .sa-part-md > :last-child{ margin-bottom:0; }
 .sa-part .sa-cut{ padding:0; }
-.sa-chip{ display:inline-flex; align-items:center; gap:4px; flex:none; cursor:pointer; color:var(--accent); }
-.sa-chip .i{ width:12px; height:12px; flex:none; }
-.sa-chip:hover, .sa-chip:focus-visible{ color:var(--fg); }
+/* (Stage 5.8v, D321) the area: a panel on the right of a wide screen (#app's last column, 280 px; folded: a 44 px rail
+   with its button and how many work), a line above a phone's composer that opens its sheet from the bottom */
+.lp-panel, .lp-line{ display:none; }
+@media (min-width: 900px){
+  .app[data-lp]{ grid-template-columns:var(--sidebar) minmax(0,1fr) var(--lp-w, 280px); }
+  .app[data-lp].side-collapsed{ grid-template-columns:minmax(0,1fr) var(--lp-w, 280px); }
+  .app[data-lp="closed"]{ --lp-w:44px; }
+  .app[data-lp] .lp-panel:not([hidden]){ display:flex; grid-column:-2; grid-row:1; flex-direction:column; min-width:0; min-height:0; border-left:1px solid var(--border); background:var(--surface); }
+}
+@media (max-width: 899px){
+  .lp-line:not([hidden]){ display:flex; align-items:center; gap:6px; width:100%; max-width:var(--col); margin:0 auto var(--s-2); min-height:36px; padding:4px var(--s-3); border:1px solid var(--border); border-radius:var(--r-full); background:var(--surface); color:var(--fg); font-size:13px; text-align:left; }
+}
+.lp-head{ display:flex; align-items:center; gap:var(--s-1); flex:none; height:var(--topbar); padding:0 var(--s-1) 0 var(--s-3); border-bottom:1px solid var(--border); }
+.lp-title{ display:flex; align-items:center; gap:var(--s-2); flex:1; min-width:0; margin:0; font-size:14px; font-weight:600; }
+.lp-title .i{ width:16px; height:16px; flex:none; color:var(--accent); }
+.lp-title .sa-title-text, .lp-sheet-title .sa-title-text{ min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.lp-fold{ position:relative; flex:none; }
+.lp-badge{ position:absolute; top:2px; right:0; min-width:16px; padding:0 4px; border-radius:var(--r-full); background:var(--accent); color:var(--bg); font:600 10px/16px var(--font-sans); text-align:center; font-variant-numeric:tabular-nums; }
+.lp-badge[hidden], .app[data-lp="open"] .lp-badge{ display:none; }
+.lp-body{ flex:1; min-height:0; display:flex; flex-direction:column; overflow-y:auto; overscroll-behavior:contain; }
+.lp-body .sa-counts{ padding:var(--s-2) var(--s-3) 0; }
+.lp-body .sa-rows{ flex:none; overflow:visible; }
+.lp-body .sa-rows .sa-group{ padding-left:var(--s-3); padding-right:var(--s-3); }
+.lp-body .sa-rows .sa-row-link{ padding-left:var(--s-2); padding-right:var(--s-2); }
+.lp-body .sa-rows .sa-progress{ font-size:12px; flex-wrap:wrap; row-gap:0; } /* (narrow: what it does now takes the next line rather than going) */
+.app[data-lp="closed"] .lp-title, .app[data-lp="closed"] .lp-panel .lp-body{ display:none; }
+.app[data-lp="closed"] .lp-head{ justify-content:center; padding:0; }
+.lp-line .i{ width:15px; height:15px; flex:none; color:var(--accent); }
+.lp-line-text{ flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-variant-numeric:tabular-nums; }
+.lp-line .lp-line-chev{ color:var(--fg-muted); }
+/* (the header beside an open panel: its state pill keeps its word on one line) */
+.app[data-lp] .status-pill{ flex:none; white-space:nowrap; }
+.lp-line:focus-visible{ outline:2px solid var(--ring); outline-offset:1px; }
+@media (max-width: 899px) and (pointer: coarse){ .lp-line:not([hidden]){ min-height:44px; } }
+/* the phone's sheet: from the bottom, at most 75% of the screen */
+.lp-sheet{ place-items:end center; padding:0; }
+.lp-sheet-panel{ width:100%; max-width:640px; max-height:min(75vh, 640px); max-height:min(75dvh, 640px); padding:0 0 env(safe-area-inset-bottom); gap:0; border-radius:var(--r-xl) var(--r-xl) 0 0; border-top-color:var(--accent); overflow:hidden; }
+.lp-sheet-head{ display:flex; align-items:center; gap:var(--s-2); flex:none; min-height:48px; padding:0 var(--s-1) 0 var(--s-4); border-bottom:1px solid var(--border); }
+.lp-sheet-title{ display:flex; align-items:center; gap:var(--s-2); flex:1; min-width:0; margin:0; font-size:15px; }
+.lp-sheet-title .i{ flex:none; color:var(--accent); }
 .sa-parent[hidden]{ display:none; }
 .sa-rows .sa-row{ list-style:none; }
 .sa-rows .sa-row > .i, .sa-rows .sa-row-link > .i{ width:15px; height:15px; flex:none; color:var(--fg-muted); }
@@ -47,7 +84,7 @@
 .sa-rows .sa-row-link{ display:flex; align-items:center; gap:var(--s-3); color:inherit; text-decoration:none; }
 .sa-rows .sa-row-link:focus-visible, .sa-rows .sa-row-link:hover{ background:var(--surface-2); outline:none; }
 .sa-rows .ln-detail{ white-space:normal; overflow-wrap:anywhere; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
-@media (max-width: 599px){ .sa-chip-text{ display:none; } .sa-chip{ padding:4px 6px; } .sa-card{ padding:var(--s-2); } }
+@media (max-width: 599px){ .sa-card{ padding:var(--s-2); } }
 .sa-head .sa-more, .sa-parent-more{ width:28px; height:28px; flex:none; border-radius:var(--r-sm); }
 .sa-head .sa-label + .sa-more{ margin-left:auto; }
 .sa-more:hover, .sa-more:focus-visible, .sa-parent-more:hover, .sa-parent-more:focus-visible{ color:var(--fg); background:var(--surface-2); }

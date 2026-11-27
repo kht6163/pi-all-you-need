@@ -1,7 +1,7 @@
 // ---- subagents (Stage 3.2h; adapted from pi-pocket (MIT) web/ subagent views): the parent's view of its children.
 // A spawn leaves a card in the parent's transcript (item type "subagent": the child's name, its live status from the
 // state's `subagents`, what it was asked last, Open → its session), the children's reports come as one folded card
-// (item "subagent-report"), the header's #sa-chip (built here, after #sched-chip) counts the open session's children and
+// (item "subagent-report"), the header's #sa-chip (built here, after #sched-chip; until Stage 5.8v) counted the open session's children and
 // opens the list (an overlay: Esc, Back, the backdrop and Close close it), as do the session menu, the project header
 // menu and the launcher. A child's own session shows a "subagent of <parent>" line under the header (#sa-parent, built
 // after #forked) whose link opens the parent, and whose ⋯ opens the session menu (delete, archive, compact, ...), as a
@@ -13,7 +13,7 @@
 // sessions too: their start cards (item "team-member", the same card with the users icon since Stage 3.4w), the pill
 // (which counts both kinds), the list (one group per kind, the team's with its relay count and Continue) and the session menus' entries
 // are this file's; a member's line under the header (its lead, the other members) is #sa-parent's. This file alone draws
-// #sa-chip, #sa-list and #sa-parent; public/app.d/teams.js draws the team's own parts (message cards, the relay bar).
+// the area (#lp, #lp-line, #lp-sheet; Stage 5.8v, before it #sa-chip and #sa-list) and #sa-parent; public/app.d/teams.js draws the team's own parts (message cards, the relay bar).
 // Stage 3.4s: a child on another model than the open session's (state subagents[].model) shows it as a chip (.sa-model)
 // on its card and its list row. Stage 3.4v: a read-only child (subagents[].toolset, subagentOf.toolset) shows a
 // "read-only" chip (.sa-ro) on its card, its list row and its own #sa-parent line.
@@ -24,6 +24,13 @@
 // list says the same counts (#sa-counts). The same for a lead's members' cards.
 // Stage 5.8s (D320): a card's Open previews the child's session over the page (app.d/peek.js: its conversation live, a
 // box that messages it, Go to session); Ctrl/⌘+click or a new tab still opens it (the link's href).
+// Stage 5.8v (D321; user's decision: cards at the top of a chat that went on were hard to follow): the open session's
+// subagents, members and workflow nodes have an area of their own, which took the header pill's and its list sheet's
+// place (#sa-chip, #sa-list): a panel on the right of a wide screen (#lp, foldable to a rail, remembered per browser),
+// a line above a phone's composer (#lp-line) that opens it as a sheet from the bottom (#lp-sheet). Its rows (#sa-rows:
+// the same groups, relay count and Continue, ⋯) carry each one's state and its progress line (5.2c, ticking); a row's
+// link previews the session. The chat's cards stay as the record of each start, small: their head line (and a group's
+// counts and fold), no progress, task or error line (the area has them).
 const { subagentList, subagentStatusKey, subagentReportKey, subagentCounts, subagentParent, teamMembers, teamParent, teamStatusKey, linkedProgressOf, subagentProgressText, subagentGroupCounts, subagentGroupText, subagentRunFold, fmtElapsed: saElapsed } = window.PiaynLib;
 let saChildren = []; // the open session's linked sessions: its children (state.subagents), then its team (kind "team")
 let saProgress = {}; // their progress by session id (state.linkedProgress, Stage 5.2c)
@@ -38,7 +45,9 @@ function saTitleKey() {
   const team = saChildren.some(saTeam), sub = saChildren.some((s) => !saTeam(s));
   return team && sub ? "team.listLinked" : team ? "team.list" : "sa.list";
 }
-let saOpen = null; // { opener } while the list shows
+let saArea = ""; // (Stage 5.8v) what the area's rows show (drawn again only when it changed)
+let saSheet = null; // (Stage 5.8v) { opener } while a phone's sheet of the area shows
+const saRowMores = new Map(); // a row's ⋯ by session id: the same node every time (an open menu keeps its button)
 
 function saBadge(status, team) {
   const b = el("span", "badge sa-badge", t(team ? teamStatusKey(status) : subagentStatusKey(status)));
@@ -59,13 +68,20 @@ function saMoreButton(cls, row) {
   return b;
 }
 /**
- * A list row's ⋯ (Stage 3.3e): the session menu lives in #app, which the list's overlay makes inert, so the list
- * closes (quietly) and the menu opens at the header pill, which the focus goes back to when the menu closes.
+ * A row's ⋯ (Stage 3.3e): its session menu at it (the panel is in #app, beside the chat). Stage 5.8v: in a phone's
+ * sheet (a modal: #app inert behind it, the menu with it) the sheet closes (quietly) and the menu opens at the line,
+ * which the focus goes back to when the menu closes. The same node every time for the same session.
  */
 function saRowMore(s) {
-  const b = saMoreButton("sa-row-more", () => ({ id: s.id, title: s.name }));
+  const b = saRowMores.get(s.id) || saMoreButton("sa-row-more", () => ({ id: s.id, title: s.name }));
+  saRowMores.set(s.id, b);
   b.dataset.sid = s.id;
-  b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); closeSubagents(false); openMenu({ archived: false, rowless: true, id: s.id, title: s.name }, saChipNode()); };
+  b.onclick = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const row = { archived: false, rowless: true, id: s.id, title: s.name };
+    if (saSheet) { saSheetClose(false); openMenu(row, $("lp-line")); } else openMenu(row, b);
+  };
   saLabelMore(b, s.name);
   return b;
 }
@@ -131,10 +147,9 @@ function saSyncCard(n) {
   const status = s ? s.status : "";
   const model = s && s.model && status !== "deleted" ? s.model : null;
   const ro = !!s && s.toolset === "read-only" && status !== "deleted";
-  // (Stage 5.2c) a working one's progress (its time is ticked apart, saTick); the head of the group it starts
-  const prog = status === "working" ? saProgress[n.dataset.sid] || null : null;
+  // the head of the group it starts (Stage 5.2c); (Stage 5.8v) its progress, task and error are the area's rows'
   const run = n.__saRun || null;
-  const sig = I18N.locale() + JSON.stringify([n.dataset.name, status, s ? s.asked || "" : "", s ? s.error || "" : "", model ? [model.provider, model.modelId, modelRefLabel(model, modelRows)] : "", ro, n.__agent || "", prog, run]);
+  const sig = I18N.locale() + JSON.stringify([n.dataset.name, status, model ? [model.provider, model.modelId, modelRefLabel(model, modelRows)] : "", ro, n.__agent || "", run]);
   if (n.__saSig === sig) return;
   n.__saSig = sig;
   const f = saFocusIn(n); // (before the ⋯ moves into the new head, which takes its focus)
@@ -161,11 +176,7 @@ function saSyncCard(n) {
     saLabelMore(more, n.dataset.name);
     head.append(more);
   }
-  const kids = [...(run ? [saRunHead(run)] : []), head, ...agCardLines(n.__agent)];
-  if (prog) kids.push(saProgressLine(prog));
-  if (s && s.asked) kids.push(el("p", "sa-asked", t("sa.asked", { text: s.asked })));
-  if (s && s.status === "failed" && s.error) kids.push(el("p", "sa-error", s.error));
-  n.replaceChildren(...kids);
+  n.replaceChildren(...(run ? [saRunHead(run)] : []), head, ...agCardLines(n.__agent));
   saFocusBack(n, f);
 }
 /** (Stage 3.9l, D174; app.d/agent-defs.js) a card's line for the agent definition it came from: which, where, who called; what the call replaced. */
@@ -183,11 +194,12 @@ function agCardLines(a) {
   return out;
 }
 /**
- * (Stage 5.2c) A working card's progress line: "turn 4 (12 tools)", what it does now (cut with an ellipsis: the line
+ * (Stage 5.2c) A working one's progress line: "turn 4 (12 tools)", what it does now (cut with an ellipsis: the line
  * keeps its turn and time), and how long its run has gone (from its start, by this browser's clock; saTick moves it).
+ * Stage 5.8v: in the area's rows (`tag` span: inside its link), no more on the cards.
  */
-function saProgressLine(p) {
-  const line = el("div", "sa-progress");
+function saProgressLine(p, tag = "div") {
+  const line = el(tag, "sa-progress");
   for (const part of subagentProgressText(p, Date.now())) {
     const s = el("span", `sa-progress-${part.kind}`, part.text);
     if (part.kind === "now") s.title = part.text;
@@ -238,9 +250,9 @@ function saSyncCards() {
   for (const n of cards) saSyncCard(n);
   saTick();
 }
-/** (Stage 5.2c) The working cards' times, each second while one shows (text only, no redraw). */
+/** (Stage 5.2c) The working ones' times, each second while one shows (text only, no redraw); Stage 5.8v: the area's rows. */
 function saTick() {
-  const times = $("col").querySelectorAll(".sa-progress-elapsed");
+  const times = $("sa-rows").querySelectorAll(".sa-progress-elapsed");
   for (const s of times) { const txt = saElapsed(Date.now() - Number(s.dataset.since)); if (s.textContent !== txt) s.textContent = txt; }
   if (times.length && !saTicker) saTicker = App.tick(saTick);
   else if (!times.length && saTicker) { saTicker(); saTicker = 0; }
@@ -346,35 +358,6 @@ function fillSubagentMessage(n, item) {
 }
 App.itemType("subagent-message", { fill: fillSubagentMessage });
 
-// the header pill: how many children the open session has, how many work
-function saChipNode() {
-  let b = $("sa-chip");
-  if (b) return b;
-  b = el("button", "pill sa-chip");
-  b.id = "sa-chip";
-  b.type = "button";
-  b.hidden = true;
-  b.setAttribute("aria-haspopup", "dialog");
-  b.append(icon("sparkle"), el("span", "sa-chip-text"));
-  b.onclick = () => openSubagents();
-  $("sched-chip").after(b);
-  return b;
-}
-function saSyncChip() {
-  const n = current ? subagentCounts(saChildren) : null, b = saChipNode();
-  b.hidden = !n;
-  if (!n) return;
-  // (Stage 3.3g: a team's members count too; the words and the icon say which kinds)
-  const key = saTitleKey(), team = key !== "sa.list";
-  const txt = n.working ? t("sa.chipWorking", { working: n.working, count: n.count }) : t(key === "sa.list" ? "sa.chip" : key === "team.list" ? "team.chip" : "team.chipLinked", { count: n.count });
-  if (b.lastChild.textContent !== txt) b.lastChild.textContent = txt;
-  const use = b.firstChild && b.firstChild.firstChild;
-  if (use && use.getAttribute("href") !== `#i-${saIcon(team)}`) use.setAttribute("href", `#i-${saIcon(team)}`);
-  const title = t(team ? "team.chipTitle" : "sa.chipTitle");
-  b.title = title;
-  b.setAttribute("aria-label", `${title}: ${txt}`);
-}
-
 // a child's line under the header: whose subagent it is, a link to it
 function saParentNode() {
   let box = $("sa-parent");
@@ -457,68 +440,177 @@ function saSyncParent(state) {
   saFocusBack(box, f);
 }
 
-// the list: the open session's children, each a link to its session
+// ---- the area (Stage 5.8v, D321): the open session's subagents, team members and workflow nodes in a place of their
+// own. A wide screen (900 px and up): a panel on the right (#lp, #app's last column; its button folds it to a rail with
+// how many work, unfolds it; localStorage piayn.linkedPanel "closed" / "open", per browser; with no choice it starts
+// folded below 1200 px, where the chat beside it and the sidebar would squeeze the header). A phone: a line above
+// the composer (#lp-line: "1 working · 2 done", ▸) that opens the same body (#lp-body, moved in while it shows) as a sheet
+// from the bottom (#lp-sheet: Esc, Back, the backdrop and Close close it). A session with none has neither. The rows
+// (#sa-rows) are the old list's (one group per kind, a workflow's nodes under its run, the team's relay count and
+// Continue, each row's ⋯), each with its state and, working, its progress line (5.2c, ticking); a row's link previews
+// its session (app.d/peek.js: over the phone's sheet, one layer more).
+const LP_KEY = "piayn.linkedPanel";
+/** A screen wide enough for the panel beside the sidebar and a chat whose header stays one row (else it starts folded). */
+const lpRoomy = matchMedia("(min-width: 1200px)");
+/** Whether the panel is folded to its rail: this browser's choice ("closed" / "open"), else folded below 1200 px. */
+function saFolded() {
+  let v = null;
+  try { v = localStorage.getItem(LP_KEY); } catch {}
+  return v === "closed" || (v !== "open" && !lpRoomy.matches);
+}
 function buildSubagents() {
-  const { box, back, panel } = sheetFrame({ id: "sa-list", box: "launcher sa-list", panel: "ln-panel sa-panel", title: "sa-title", backdrop: "sa-backdrop" });
-  const head = el("div", "bp-head sa-list-head");
-  const title = el("h2", "cf-title bp-title");
-  title.id = "sa-title";
+  const panel = el("aside", "lp-panel");
+  panel.id = "lp";
+  panel.hidden = true; // (its name: labelSubagents' aria-label)
+  const head = el("div", "lp-head");
+  const title = el("h2", "lp-title");
+  title.id = "lp-title";
   title.append(icon("sparkle"), el("span", "sa-title-text"));
-  const close = el("button", "icon-btn bp-close");
-  close.id = "sa-close";
-  close.type = "button";
-  close.append(icon("x"));
-  head.append(title, close);
+  const fold = el("button", "icon-btn lp-fold");
+  fold.id = "lp-fold";
+  fold.type = "button";
+  fold.append(icon("panel"), el("span", "lp-badge"));
+  fold.onclick = () => saFold(!saFolded(), true);
+  head.append(title, fold);
+  const body = el("div", "lp-body");
+  body.id = "lp-body";
   // (Stage 5.2c) the counts: "3 working · 1 queued · 2 done"
   const counts = el("p", "sa-counts");
   counts.id = "sa-counts";
   counts.hidden = true;
   const list = el("ul", "ln-list sa-rows");
   list.id = "sa-rows";
-  // (Stage 3.8i) every session's subagents: the board (public/app.d/subagents-board.js), from the pill's place
+  // (Stage 3.8i) every session's subagents: the board (public/app.d/subagents-board.js)
   const all = el("button", "chip-btn sa-board-link");
   all.id = "sa-board-link";
   all.type = "button";
   all.append(icon("sparkle"), el("span", "sa-board-text"));
-  all.onclick = () => { closeSubagents(true); openBoard(); };
-  panel.append(head, counts, list, all);
+  all.onclick = () => { saSheetClose(false); openBoard(); };
+  body.append(counts, list, all);
+  panel.append(head, body);
+  $("app").append(panel);
+  // the arrows move between the rows' links (in the panel and in the sheet: the body goes with them)
+  body.addEventListener("keydown", (e) => {
+    if (e.isComposing || e.keyCode === 229 || (e.key !== "ArrowDown" && e.key !== "ArrowUp")) return;
+    const rows = [...list.querySelectorAll("a[href]")];
+    if (!rows.length) return;
+    e.preventDefault();
+    const i = rows.indexOf(document.activeElement);
+    rows[(i < 0 ? (e.key === "ArrowDown" ? 0 : rows.length - 1) : i + (e.key === "ArrowDown" ? 1 : rows.length - 1)) % rows.length].focus();
+  });
+  // a phone's line above the composer, and its sheet
+  const line = el("button", "lp-line");
+  line.id = "lp-line";
+  line.type = "button";
+  line.hidden = true;
+  line.setAttribute("aria-haspopup", "dialog");
+  line.setAttribute("aria-expanded", "false");
+  line.append(icon("sparkle"), el("span", "lp-line-text"), icon("chevron", "lp-line-chev"));
+  line.onclick = () => saSheetOpen();
+  $("queue-bar").before(line);
+  const { box, back, panel: sheet } = sheetFrame({ id: "lp-sheet", box: "lp-sheet", panel: "lp-sheet-panel", title: "lp-sheet-title", backdrop: "lp-sheet-backdrop" });
+  const sh = el("div", "lp-sheet-head");
+  const st = el("h2", "cf-title lp-sheet-title");
+  st.id = "lp-sheet-title";
+  st.append(icon("sparkle"), el("span", "sa-title-text"));
+  const close = el("button", "icon-btn lp-sheet-close");
+  close.id = "sa-close";
+  close.type = "button";
+  close.append(icon("x"));
+  sh.append(st, close);
+  sheet.append(sh);
   document.body.append(box);
-  back.onclick = () => closeSubagents(true);
-  close.onclick = () => closeSubagents(true);
+  back.onclick = () => saSheetClose(true);
+  close.onclick = () => saSheetClose(true);
   box.addEventListener("keydown", (e) => {
-    if (!saOpen || e.isComposing || e.keyCode === 229) return;
-    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeSubagents(true); }
-    else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-      const rows = [...list.querySelectorAll("a[href]")];
-      if (!rows.length) return;
-      e.preventDefault();
-      const i = rows.indexOf(document.activeElement);
-      rows[(i < 0 ? (e.key === "ArrowDown" ? 0 : rows.length - 1) : i + (e.key === "ArrowDown" ? 1 : rows.length - 1)) % rows.length].focus();
-    } else if (e.key === "Tab") trapTab(e, [...panel.querySelectorAll("button, a[href]")]); // the focus stays in the panel
+    if (!saSheet || e.isComposing || e.keyCode === 229) return;
+    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); saSheetClose(true); }
+    else if (e.key === "Tab") trapTab(e, [...sheet.querySelectorAll("button, a[href]")].filter((n) => !n.disabled && n.getClientRects().length)); // the focus stays in the sheet
   });
 }
 buildSubagents();
 function labelSubagents() {
-  document.querySelector("#sa-title .sa-title-text").textContent = t(saTitleKey());
-  const use = document.querySelector("#sa-title .i use");
-  if (use) use.setAttribute("href", `#i-${saIcon(saTitleKey() !== "sa.list")}`);
-  $("sa-rows").setAttribute("aria-label", t(saTitleKey() === "sa.list" ? "sa.listLabel" : "team.listLabel"));
+  const key = saTitleKey(), team = key !== "sa.list";
+  for (const n of document.querySelectorAll("#lp-title .sa-title-text, #lp-sheet-title .sa-title-text")) n.textContent = t(key);
+  for (const use of document.querySelectorAll("#lp-title .i use, #lp-sheet-title .i use, #lp-line > .i:first-child use")) use.setAttribute("href", `#i-${saIcon(team)}`);
+  $("lp").setAttribute("aria-label", t(team ? "team.chipTitle" : "sa.chipTitle"));
+  $("sa-rows").setAttribute("aria-label", t(key === "sa.list" ? "sa.listLabel" : "team.listLabel"));
   $("sa-close").setAttribute("aria-label", t("sa.close"));
   $("sa-close").title = t("sa.close");
+  const folded = saFolded(), fold = $("lp-fold");
+  fold.setAttribute("aria-expanded", String(!folded));
+  fold.setAttribute("aria-controls", "lp-body");
+  fold.title = t(folded ? "sa.panelShow" : "sa.panelHide");
+  fold.setAttribute("aria-label", fold.title);
   document.querySelector("#sa-board-link .sa-board-text").textContent = t("sb.listLink");
 }
 labelSubagents();
+/** The area shows while the open session has a live linked session: the panel (its fold) or the phone's line, their words. */
+function saSyncArea() {
+  const n = current ? subagentCounts(saChildren) : null, app = $("app"), line = $("lp-line");
+  $("lp").hidden = !n;
+  line.hidden = !n;
+  if (!n) { delete app.dataset.lp; saSheetClose(false); return; }
+  app.dataset.lp = saFolded() ? "closed" : "open";
+  labelSubagents();
+  // the line and the rail say how many work: the counts ("1 working · 2 done"); the pill's words for screen readers
+  const key = saTitleKey();
+  const words = n.working ? t("sa.chipWorking", { working: n.working, count: n.count }) : t(key === "sa.list" ? "sa.chip" : key === "team.list" ? "team.chip" : "team.chipLinked", { count: n.count });
+  const counts = subagentGroupText(subagentGroupCounts(saChildren)) || words;
+  const text = line.querySelector(".lp-line-text");
+  if (text.textContent !== counts) text.textContent = counts;
+  line.setAttribute("aria-label", `${t(key)}: ${words}`);
+  line.title = t("sa.lineTitle");
+  const badge = $("lp-fold").querySelector(".lp-badge");
+  badge.textContent = n.working ? String(n.working) : "";
+  badge.hidden = !n.working;
+  renderSubagents();
+}
+/** Folds the panel to its rail (or unfolds it), this browser's choice from now on; `by`: a person's (the focus stays on the button). */
+function saFold(folded, by) {
+  try { localStorage.setItem(LP_KEY, folded ? "closed" : "open"); } catch {}
+  if ($("app").dataset.lp) $("app").dataset.lp = folded ? "closed" : "open";
+  labelSubagents();
+  if (by) $("lp-fold").focus();
+}
+/** The session menu's, the project header menu's and the launcher's "Subagents": the panel unfolded and its first row focused; a phone's sheet. */
+function openSubagents() {
+  if (!hasSubagents()) return;
+  if (mobile.matches) { saSheetOpen(); return; }
+  if (saFolded()) saFold(false, false);
+  ($("sa-rows").querySelector("a[href]") || $("lp-fold")).focus();
+}
+/** A phone's sheet: the area's body moved into it while it shows. */
+function saSheetOpen() {
+  if (saSheet || !hasSubagents()) return;
+  saSheet = { opener: sheetOpener() };
+  document.querySelector("#lp-sheet .lp-sheet-panel").append($("lp-body"));
+  $("lp-line").setAttribute("aria-expanded", "true");
+  sheetShow($("lp-sheet"), "subagents", () => saSheetClose(true));
+  ($("sa-rows").querySelector("a[href]") || $("sa-close")).focus();
+}
+/** Closes it, its body back in the panel; refocus: the focus goes back to where it was opened from. The registry's close is the quiet one. */
+function saSheetClose(refocus) {
+  if (!saSheet) return;
+  const { opener } = saSheet;
+  saSheet = null;
+  sheetHide($("lp-sheet"), "subagents", () => $("lp").append($("lp-body")));
+  $("lp-line").setAttribute("aria-expanded", "false");
+  if (refocus) focusBack(opener);
+}
+App.overlay("subagents", { close: () => saSheetClose(), closeOn: { login: 59, hashchange: 29, "open:overlay": 19, "open:launcher": 39, "open:settings": 39 } });
+mobile.addEventListener("change", () => { if (!mobile.matches) saSheetClose(false); }); // (a phone's sheet only)
+lpRoomy.addEventListener("change", () => saSyncArea()); // (folded or not by the width, while this browser chose neither)
 function renderSubagents() {
-  if (!saOpen) return;
   // only when what it shows changed (states stream while a session works): the focused row stays where it is
   const relay = saTeamRelay();
   const wfg = typeof wfListGroups === "function" ? wfListGroups(saChildren) : []; // (Stage 5.2l: a workflow's nodes, grouped by run; app.d/workflows.js)
-  const sig = I18N.locale() + JSON.stringify([saChildren, relay, wfg.map((g) => [g.head, g.ids])]);
-  if (saOpen.sig === sig) return;
-  saOpen.sig = sig;
-  labelSubagents();
+  const sig = I18N.locale() + JSON.stringify([saChildren, relay, wfg.map((g) => [g.head, g.ids]), saProgress]);
+  if (saArea === sig) return;
+  saArea = sig;
   const fa = document.activeElement && $("sa-rows").contains(document.activeElement) ? document.activeElement : null;
   const focused = !fa ? null : fa.getAttribute("href") ? `a[href="${CSS.escape(fa.getAttribute("href"))}"]` : fa.dataset.sid ? `.sa-row-more[data-sid="${CSS.escape(fa.dataset.sid)}"]` : fa.classList.contains("tm-resume") ? ".tm-resume" : null;
+  const inRun = new Set(wfg.flatMap((g) => g.ids));
   const row = (s) => {
     const team = saTeam(s);
     const li = el("li", "sa-row");
@@ -526,19 +618,25 @@ function renderSubagents() {
     if (team) li.dataset.kind = "team";
     const body = el("span", "ln-text");
     body.append(el("span", "ln-label", s.name));
+    // (Stage 5.8v) working: its progress line (turn, what it does, its time); else what failed, or what it was asked
+    const prog = s.status === "working" ? saProgress[s.id] || null : null;
     const detail = s.status === "failed" && s.error ? s.error : s.asked || "";
-    if (detail) body.append(el("span", "ln-detail", detail));
+    if (prog) body.append(saProgressLine(prog, "span"));
+    else if (detail) body.append(el("span", "ln-detail", detail));
     if (s.status === "deleted") li.append(icon(saIcon(team)), body, saBadge(s.status, team));
     else {
+      // (Stage 5.8v) its link previews the session (app.d/peek.js); a new tab: the href
       const a = el("a", "ln-opt sa-row-link");
       a.href = `#${s.id}`;
-      a.title = t(team ? "team.openTitle" : "sa.openTitle");
+      a.dataset.peek = s.id;
+      a.dataset.peekName = s.name;
+      a.dataset.peekKind = team ? "team" : inRun.has(s.id) ? "workflow" : "subagent";
+      a.title = t("peek.openTitle");
       a.append(icon(saIcon(team)), body, ...(s.model ? [saModelChip(s.model)] : []), ...(s.toolset === "read-only" ? [saReadOnlyChip()] : []), saBadge(s.status, team));
       li.append(a, saRowMore(s)); // (its menu: delete, archive, compact, ...)
     }
     return li;
   };
-  const inRun = new Set(wfg.flatMap((g) => g.ids));
   const subs = saChildren.filter((s) => !saTeam(s) && !inRun.has(s.id)), team = saChildren.filter(saTeam);
   const rows = [];
   // one group per kind when both are there (Stage 3.3g); the team's head says how many messages went without a person
@@ -562,30 +660,16 @@ function renderSubagents() {
   $("sa-counts").textContent = counts;
   $("sa-counts").hidden = !counts;
   $("sa-rows").replaceChildren(...rows);
+  for (const id of [...saRowMores.keys()]) if (!saChildren.some((s) => s.id === id)) saRowMores.delete(id);
   const again = focused && $("sa-rows").querySelector(focused);
-  if (again) again.focus();
+  if (again) again.focus({ preventScroll: true });
+  saTick();
 }
 /** The open lead's relay count for the list's team group ({sent, max, paused}), or null (state.team, Stage 3.3g). */
 function saTeamRelay() {
   const tm = current && lastState ? window.PiaynLib.teamOf(lastState) : null;
   return tm && tm.role === "lead" ? tm.relay : null;
 }
-function openSubagents() {
-  if (saOpen || !current) return;
-  saOpen = { opener: sheetOpener() };
-  renderSubagents();
-  sheetShow($("sa-list"), "subagents", () => closeSubagents(true));
-  ($("sa-rows").querySelector("a[href]") || $("sa-close")).focus();
-}
-/** Closes it; refocus: the focus goes back to where it was opened from. The registry's close is the quiet one. */
-function closeSubagents(refocus) {
-  if (!saOpen) return;
-  const { opener } = saOpen;
-  saOpen = null;
-  sheetHide($("sa-list"), "subagents", () => $("sa-rows").replaceChildren());
-  if (refocus) focusBack(opener);
-}
-App.overlay("subagents", { close: () => closeSubagents(), closeOn: { login: 59, hashchange: 29, "open:overlay": 19, "open:launcher": 39, "open:settings": 39 } });
 const hasSubagents = () => !!current && !!subagentCounts(saChildren);
 // (the entries name what the list holds: subagents, a team, or both, Stage 3.3g)
 const saMenuText = () => t(saTitleKey() === "sa.list" ? "sa.menu" : saTitleKey());
@@ -593,19 +677,18 @@ App.on("launcher", (L) => { if (hasSubagents()) L.act(saMenuText(), saIcon(saTit
 App.on("sessionMenu", (menu, s) => menu.item({ act: "subagents", icon: saIcon(saTitleKey() !== "sa.list"), text: saMenuText(), hidden: s.id !== current || !hasSubagents(), run: () => openSubagents() }), 69); // the open session's, while it has children or a team
 App.on("headMenu", (menu, p) => menu.item({ act: "subagents", icon: saIcon(saTitleKey() !== "sa.list"), text: saMenuText(), hidden: !hasSubagents() || currentProjectId() !== p.id, run: () => openSubagents() }), 19);
 
-/** The open session's state: its children (cards, pill, list) and, for a child, its parent's line. */
+/** The open session's state: its children (cards, the area) and, for a child, its parent's line. */
 function syncSubagents(state) {
   saChildren = current ? [...subagentList(state), ...teamMembers(state)] : [];
   saProgress = current ? linkedProgressOf(state) : {};
   saSyncCards();
-  saSyncChip();
+  saSyncArea();
   saSyncParent(state);
-  renderSubagents();
 }
 App.on("state", syncSubagents, 189);
-App.on("sessionOpen", () => { closeSubagents(); saChildren = []; saSyncChip(); saSyncParent(null); }, 189);
-App.on("sessionClose", () => { closeSubagents(); saChildren = []; saSyncChip(); saSyncParent(null); }, 159);
+App.on("sessionOpen", () => { saChildren = []; saProgress = {}; saSyncArea(); saSyncParent(null); }, 189);
+App.on("sessionClose", () => { saChildren = []; saProgress = {}; saSyncArea(); saSyncParent(null); }, 159);
 // a delete confirmation (Stage 3.4w, D113): the open session's subagents are deleted with it (from the state, no fetch;
 // a subagent is in no list, so another row's delete cannot know them)
 App.on("deleteConfirm", (s, add) => { const n = s.id === current ? subagentCounts(saChildren.filter((c) => !saTeam(c))) : null; if (n) add(() => ["cf-warn", t("sa.deleteChildren", { count: n.count })]); }, 22);
-App.on("relocalize", () => { labelSubagents(); for (const n of $("col").querySelectorAll(".sa-card")) n.__saSig = ""; if (saOpen) saOpen.sig = ""; syncSubagents(lastState); }, 279);
+App.on("relocalize", () => { labelSubagents(); for (const n of $("col").querySelectorAll(".sa-card")) n.__saSig = ""; saArea = ""; syncSubagents(lastState); }, 279);

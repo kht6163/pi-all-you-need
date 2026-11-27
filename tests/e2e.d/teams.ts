@@ -35,16 +35,18 @@ export default [
       const lead = await freshSession(ctx);
       expect(await postFromPage(page, "/api/extensions", { id: "teams", on: true })).toBe(200);
       expect(await page.eval(post(lead, toolCall({ action: "start", name: "e2e-mate", message: "hello mate" })))).toBe(202);
-      await page.until(`document.querySelector('#col .sa-card[data-kind="team"][data-status="idle"] .sa-open') && !document.getElementById("sa-chip").hidden`, "the start card and the pill");
+      await page.until(`document.querySelector('#col .sa-card[data-kind="team"][data-status="idle"] .sa-open') && !document.getElementById("lp").hidden`, "the start card and the area");
       const member = await page.eval(`document.querySelector('#col .sa-card[data-kind="team"]').dataset.sid`) as string;
-      expect(await page.eval(`[document.querySelector('#col .sa-card[data-kind="team"] .sa-label').textContent, document.querySelector('#col .sa-card[data-kind="team"] .sa-head > svg use').getAttribute("href"), document.querySelector("#sa-chip svg use").getAttribute("href")]`)).toEqual([await page.eval(`PiaynI18n.t("team.card", { name: "e2e-mate" })`), "#i-users", "#i-users"]);
-      // the list: the team's group head with its relay count, the member's row
-      await page.eval(`document.getElementById("sa-chip").click()`);
-      await page.until(`!document.getElementById("sa-list").hidden && ${layers(1)} && document.querySelector("#sa-rows .tm-group .tm-relay-count") && document.querySelector('#sa-rows .sa-row[data-kind="team"] .sa-row-link')`, "the list with the team's group");
-      expect(await page.eval(`document.querySelector("#sa-title .sa-title-text").textContent`)).toBe(await page.eval(`PiaynI18n.t("team.list")`));
+      expect(await page.eval(`[document.querySelector('#col .sa-card[data-kind="team"] .sa-label').textContent, document.querySelector('#col .sa-card[data-kind="team"] .sa-head > svg use').getAttribute("href"), document.querySelector("#lp-title svg use").getAttribute("href")]`)).toEqual([await page.eval(`PiaynI18n.t("team.card", { name: "e2e-mate" })`), "#i-users", "#i-users"]);
+      // the area (Stage 5.8v; the list before): the team's group head with its relay count, the member's row; its link
+      // previews the member, Go to session opens it
+      await page.until(`document.querySelector("#sa-rows .tm-group .tm-relay-count") && document.querySelector('#sa-rows .sa-row[data-kind="team"] .sa-row-link')`, "the area with the team's group");
+      expect(await page.eval(`document.querySelector("#lp-title .sa-title-text").textContent`)).toBe(await page.eval(`PiaynI18n.t("team.list")`));
       await page.eval(`document.querySelector('#sa-rows .sa-row[data-kind="team"] .sa-row-link').click()`);
+      await page.until(`!document.getElementById("peek").hidden && ${layers(1)}`, "the member's preview");
+      await page.eval(`document.getElementById("peek-go").click()`);
       // the member's session: in the sidebar like any session, its line names the lead
-      await page.until(`location.hash === "#${member}" && document.getElementById("sa-list").hidden && !document.getElementById("sa-parent").hidden && document.querySelector('#sa-parent .sa-parent-line[data-kind="team"] .sa-parent-link') && document.querySelector('#sessions .s-row[data-id="${member}"]') && document.querySelector("#col .tm-msg")`, "the member's session, listed, its line and its first message");
+      await page.until(`location.hash === "#${member}" && document.getElementById("peek").hidden && !document.getElementById("sa-parent").hidden && document.querySelector('#sa-parent .sa-parent-line[data-kind="team"] .sa-parent-link') && document.querySelector('#sessions .s-row[data-id="${member}"]') && document.querySelector("#col .tm-msg")`, "the member's session, listed, its line and its first message");
       expect(await page.eval(`document.querySelector("#sa-parent .sa-parent-link").getAttribute("href")`)).toBe(`#${lead}`);
       // the sidebar's marks (Stage 3.4w): the member's row and the lead's
       await page.until(`document.querySelector('#sessions .s-row[data-id="${member}"] svg.s-team:not(.lead)') && document.querySelector('#sessions .s-row[data-id="${lead}"] svg.s-team.lead')`, "the member's and the lead's marks");
@@ -71,22 +73,19 @@ export default [
       const lead = await freshSession(ctx);
       expect(await postFromPage(page, "/api/extensions", { id: "teams", on: true })).toBe(200);
       expect(await page.eval(post(lead, toolCall({ action: "start", name: "e2e-pause", message: "hi" })))).toBe(202);
-      await page.until(`document.querySelector('#col .sa-card[data-kind="team"][data-status]') && !document.getElementById("sa-chip").hidden`, "the member started, the pill");
+      await page.until(`document.querySelector('#col .sa-card[data-kind="team"][data-status]') && !document.getElementById("lp").hidden`, "the member started, the area");
       // the bar
       expect(await page.eval(post(lead, flood("e2e-pause")))).toBe(202);
       await page.until(`document.getElementById("tm-bar") && !document.getElementById("tm-bar").hidden`, "the paused bar", 40_000);
       expect(await page.eval(`document.querySelector("#tm-bar .tm-bar-text").textContent`)).toBe(await page.eval(`PiaynI18n.t("team.paused", { max: 20 })`));
       await page.eval(`document.querySelector("#tm-bar .tm-resume-bar").click()`);
       await page.until(`document.getElementById("tm-bar").hidden && !document.getElementById("notice").hidden && document.getElementById("notice").textContent === PiaynI18n.t("team.resumed")`, "resumed from the bar");
-      // the list's Continue
+      // the area's Continue (Stage 5.8v; the list before)
       expect(await page.eval(post(lead, flood("e2e-pause")))).toBe(202);
       await page.until(`!document.getElementById("tm-bar").hidden`, "paused again", 40_000);
-      await page.eval(`document.getElementById("sa-chip").click()`);
-      await page.until(`!document.getElementById("sa-list").hidden && ${layers(1)} && document.querySelector("#sa-rows .tm-resume-list") && document.querySelector('#sa-rows .tm-relay-count[data-paused="true"]')`, "the list's Continue");
+      await page.until(`document.querySelector("#sa-rows .tm-resume-list") && document.querySelector('#sa-rows .tm-relay-count[data-paused="true"]')`, "the area's Continue");
       await page.eval(`document.querySelector("#sa-rows .tm-resume-list").click()`);
-      await page.until(`!document.querySelector("#sa-rows .tm-resume-list") && !document.querySelector('#sa-rows .tm-relay-count[data-paused="true"]') && document.getElementById("tm-bar").hidden`, "resumed from the list");
-      await page.key("Escape", "Escape", 27);
-      await page.until(`document.getElementById("sa-list").hidden && ${layers(0)}`, "the list closed");
+      await page.until(`!document.querySelector("#sa-rows .tm-resume-list") && !document.querySelector('#sa-rows .tm-relay-count[data-paused="true"]') && document.getElementById("tm-bar").hidden`, "resumed from the area");
       expect(page.errors).toEqual([]);
     },
   },
@@ -225,16 +224,13 @@ export default [
         expect(await postFromPage(page, "/api/settings/subagent-models", { subagentModels: [OTHER] })).toBe(200);
         const start = (name: string, model?: string) => ["team", { action: "start", name, message: "hi", ...(model ? { model } : {}) }];
         expect(await page.eval(post(lead, `STUB_CALLS:${JSON.stringify([start("e2e-model", OTHER), start("e2e-lead-model")])}`))).toBe(202);
-        await page.until(`${card("e2e-model")} && ${card("e2e-model")}.querySelector(".sa-model") && ${card("e2e-lead-model")} && ${card("e2e-lead-model")}.querySelector(".sa-badge") && !document.getElementById("sa-chip").hidden`, "the two start cards, the other model's chip");
+        await page.until(`${card("e2e-model")} && ${card("e2e-model")}.querySelector(".sa-model") && ${card("e2e-lead-model")} && ${card("e2e-lead-model")}.querySelector(".sa-badge") && !document.getElementById("lp").hidden`, "the two start cards, the other model's chip");
         expect(await page.eval(`[${card("e2e-model")}.querySelector(".sa-model").title, !!${card("e2e-lead-model")}.querySelector(".sa-model")]`)).toEqual([await title(), false]);
         const [onOther, onLead] = await page.eval<string[]>(`[${card("e2e-model")}.dataset.sid, ${card("e2e-lead-model")}.dataset.sid]`);
-        // the list's team rows: the same chip on the other model's member only
+        // the area's team rows (Stage 5.8v; the list before): the same chip on the other model's member only
         const row = (id: string) => `document.querySelector('#sa-rows .sa-row[data-kind="team"] a.sa-row-link[href="#${id}"]')`;
-        await page.eval(`document.getElementById("sa-chip").click()`);
-        await page.until(`!document.getElementById("sa-list").hidden && ${layers(1)} && ${row(onOther)} && ${row(onLead)}`, "the list with both members");
+        await page.until(`${row(onOther)} && ${row(onLead)}`, "the area with both members");
         expect(await page.eval(`[${row(onOther)}.querySelector(".sa-model") && ${row(onOther)}.querySelector(".sa-model").title, !!${row(onLead)}.querySelector(".sa-model")]`)).toEqual([await title(), false]);
-        await page.key("Escape", "Escape", 27);
-        await page.until(`document.getElementById("sa-list").hidden && ${layers(0)}`, "the list closed");
         expect(page.errors).toEqual([]);
       } finally {
         // the owner's list empty again (the server's default)

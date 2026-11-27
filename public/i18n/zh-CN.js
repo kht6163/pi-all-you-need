@@ -3449,6 +3449,10 @@
     "sa.list": "子代理",
     "sa.listLabel": "此会话的子代理",
     "sa.close": "关闭",
+    // (Stage 5.8v, D321) the area: the panel's fold, the phone's line
+    "sa.panelHide": "收起面板",
+    "sa.panelShow": "展开面板",
+    "sa.lineTitle": "显示列表",
     "sa.none": "此会话没有子代理",
     "sa.menu": "子代理",
     "sa.group": "子代理",

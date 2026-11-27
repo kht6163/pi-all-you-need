@@ -105,8 +105,8 @@ describe("the page", () => {
     expect(app).toContain(`${fnBody(app, "fillSubagentReport")}\n}\n${rep!.line}\n`);
   });
 
-  test("hooks and entries: orders ending in 9 (track 3.2-subagents); the list is an overlay", () => {
-    const mine: [string, string][] = [["state", "syncSubagents"], ["sessionOpen", "() => { closeSubagents(); saChildren = []; saSyncChip(); saSyncParent(null); }"], ["sessionClose", "() => { closeSubagents(); saChildren = []; saSyncChip(); saSyncParent(null); }"]];
+  test("hooks and entries: orders ending in 9 (track 3.2-subagents); the area (Stage 5.8v, D321): the panel, a phone's line and its sheet (an overlay)", () => {
+    const mine: [string, string][] = [["state", "syncSubagents"], ["sessionOpen", "() => { saChildren = []; saProgress = {}; saSyncArea(); saSyncParent(null); }"], ["sessionClose", "() => { saChildren = []; saProgress = {}; saSyncArea(); saSyncParent(null); }"]];
     for (const [hook, fn] of mine) {
       const h = hooks(app, hook).find((x) => x.fn === fn);
       expect([hook, h?.order !== undefined && h.order % 10 === 9]).toEqual([hook, true]);
@@ -118,26 +118,44 @@ describe("the page", () => {
     expect(menuEntry(app, "sessionMenu", "subagents")).toContain('hidden: s.id !== current || !hasSubagents(), run: () => openSubagents()');
     expect(menuEntry(app, "headMenu", "subagents")).toContain("hidden: !hasSubagents() || currentProjectId() !== p.id");
     const ov = overlayRegs(app).find((o) => o.name === "subagents");
-    expect(ov).toMatchObject({ close: "() => closeSubagents()" });
+    expect(ov).toMatchObject({ close: "() => saSheetClose()" });
     expect(Object.values(ov!.closeOn).every((n) => n % 10 === 9)).toBe(true);
     expect(Object.keys(ov!.closeOn).sort()).toEqual(["hashchange", "login", "open:launcher", "open:overlay", "open:settings"]);
-    // opening: the menus close (open:overlay), Back closes it, the page behind goes inert; closing undoes both
-    const open = fnBody(app, "openSubagents");
-    for (const s of ["saOpen = { opener: sheetOpener() };", 'sheetShow($("sa-list"), "subagents", () => closeSubagents(true));']) expect([s, open.includes(s)]).toEqual([s, true]);
-    const close = fnBody(app, "closeSubagents");
-    for (const s of ['sheetHide($("sa-list"), "subagents", ', "if (refocus) focusBack(opener);"]) expect([s, close.includes(s)]).toEqual([s, true]);
-    // Esc closes; Tab stays in the panel; arrows move between the rows
+    // the entries: a wide screen's panel unfolded and its first row focused, a phone's sheet
+    const show = fnBody(app, "openSubagents");
+    for (const s of ["if (mobile.matches) { saSheetOpen(); return; }", "if (saFolded()) saFold(false, false);", '($("sa-rows").querySelector("a[href]") || $("lp-fold")).focus();']) expect([s, show.includes(s)]).toEqual([s, true]);
+    // the sheet: the menus close (open:overlay), Back closes it, the page behind goes inert; the area's body moves in and back
+    const open = fnBody(app, "saSheetOpen");
+    for (const s of ["saSheet = { opener: sheetOpener() };", 'document.querySelector("#lp-sheet .lp-sheet-panel").append($("lp-body"));', 'sheetShow($("lp-sheet"), "subagents", () => saSheetClose(true));']) expect([s, open.includes(s)]).toEqual([s, true]);
+    const close = fnBody(app, "saSheetClose");
+    for (const s of ['sheetHide($("lp-sheet"), "subagents", () => $("lp").append($("lp-body")));', "if (refocus) focusBack(opener);"]) expect([s, close.includes(s)]).toEqual([s, true]);
+    // the panel is #app's (a column beside the chat), the line above the composer, the sheet in the body
     const build = fnBody(app, "buildSubagents");
-    expect(build).toContain('if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeSubagents(true); }');
-    expect(build).toContain('e.key === "Tab"');
-    expect(build).toContain('e.key === "ArrowDown" || e.key === "ArrowUp"');
+    for (const s of ['$("app").append(panel);', '$("queue-bar").before(line);', "document.body.append(box);", "fold.onclick = () => saFold(!saFolded(), true);"]) expect([s, build.includes(s)]).toEqual([s, true]);
+    // Esc closes the sheet; Tab stays in it; arrows move between the rows (panel and sheet: the body's)
+    expect(build).toContain('if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); saSheetClose(true); }');
+    expect(build).toContain('else if (e.key === "Tab") trapTab(e, ');
+    expect(build).toContain('(e.key !== "ArrowDown" && e.key !== "ArrowUp")');
+    // the fold is this browser's: localStorage piayn.linkedPanel "closed" / "open"; with no choice folded below 1200 px
+    expect(fnBody(app, "saFold")).toContain('try { localStorage.setItem(LP_KEY, folded ? "closed" : "open"); } catch {}');
+    expect(fnBody(app, "saFolded")).toContain('return v === "closed" || (v !== "open" && !lpRoomy.matches);');
+    expect(app).toContain('const lpRoomy = matchMedia("(min-width: 1200px)");');
+    expect(app).toContain('const LP_KEY = "piayn.linkedPanel";');
+    // no live linked session: neither the panel nor the line (and no column)
+    const area = fnBody(app, "saSyncArea");
+    for (const s of ['$("lp").hidden = !n;', "line.hidden = !n;", "if (!n) { delete app.dataset.lp; saSheetClose(false); return; }", 'app.dataset.lp = saFolded() ? "closed" : "open";']) expect([s, area.includes(s)]).toEqual([s, true]);
     // a re-render keeps the focused row (states stream while the session works)
-    expect(fnBody(app, "renderSubagents")).toContain("if (saOpen.sig === sig) return;");
-    // (Stage 3.3e) a live row has its ⋯ beside its link (not inside it); a deleted one has neither; the focused ⋯ stays
     const render = fnBody(app, "renderSubagents");
+    expect(render).toContain("if (saArea === sig) return;");
+    // (Stage 3.3e) a live row has its ⋯ beside its link (not inside it); a deleted one has neither; the focused ⋯ stays
     expect(render).toContain("li.append(a, saRowMore(s));");
     expect(render).toContain('if (s.status === "deleted") li.append(icon(saIcon(team)), body, saBadge(s.status, team));'); // (3.3g: by kind)
     expect(render).toContain('`.sa-row-more[data-sid="${CSS.escape(fa.dataset.sid)}"]`');
+    // (Stage 5.8v) a row's link previews its session; working, its progress line (the time ticks)
+    for (const s of ["a.dataset.peek = s.id;", 'a.dataset.peekKind = team ? "team" : inRun.has(s.id) ? "workflow" : "subagent";', 'if (prog) body.append(saProgressLine(prog, "span"));', "saTick();"]) expect([s, render.includes(s)]).toEqual([s, true]);
+    expect(fnBody(app, "saTick")).toContain('const times = $("sa-rows").querySelectorAll(".sa-progress-elapsed");');
+    // the pill and its list sheet are gone (the area does what they did)
+    expect(app).not.toMatch(/\$\("sa-chip"\)|\.id = "sa-chip"|"sa-list"|\bsaOpen\b/);
   });
 
   test("Rename in a rowless menu (Stage 3.3e): the open session's header title, another session's sidebar row while it shows, else hidden", () => {
@@ -168,8 +186,7 @@ describe("the page", () => {
     expect(fromRow.refocus).toBe(false);
   });
 
-  test("the pill and the parent line are built by the fragment (no index.html edit); CSS and no inline style", () => {
-    expect(fnBody(app, "saChipNode")).toContain('$("sched-chip").after(b);');
+  test("the area and the parent line are built by the fragment (no index.html edit); CSS and no inline style", () => {
     expect(fnBody(app, "saParentNode")).toContain('$("forked").after(box);');
     const par = fnBody(app, "saSyncParent");
     expect(par).toContain("a.href = `#${p.sessionId}`;");
@@ -186,7 +203,7 @@ describe("the page", () => {
     // its classes are its own: app.js's #log handler acts on .ans-copy / .tool-full
     expect(frag).not.toMatch(/ans-copy|tool-full|msg-edit|q-withdraw/);
     const css = cssSource();
-    for (const sel of [".sa-card{", ".sa-badge[data-status=working]{", ".tool.sa-report .sa-report-text{", ".sa-chip{", ".sa-rows .sa-row-link{", ".sa-rows .sa-row:has(.sa-row-more){", ".sa-row-more{"]) expect([sel, css.includes(sel)]).toEqual([sel, true]);
+    for (const sel of [".sa-card{", ".sa-badge[data-status=working]{", ".tool.sa-report .sa-report-text{", ".lp-panel, .lp-line{", ".lp-sheet-panel{", ".lp-body{", ".sa-rows .sa-row-link{", ".sa-rows .sa-row:has(.sa-row-more){", ".sa-row-more{"]) expect([sel, css.includes(sel)]).toEqual([sel, true]);
   });
 });
 
@@ -219,11 +236,11 @@ describe("the card and the reports on a fake DOM", () => {
   // (Stage 5.8t) a report's Markdown: what fillMarkdown was given, with the session it loads images from
   const filled: any[] = [];
   const fillMarkdown = (n: any, text: string, sid: string) => { filled.push([text, sid]); n.textContent = text; };
-  const make = (children: any[], progress: Record<string, any> = {}) => new Function("el", "icon", "t", "I18N", "subagentStatusKey", "subagentReportKey", "teamStatusKey", "timeNode", "openMenu", "closeSubagents", "saChipNode", "modelRefLabel", "rows", "children", "document", "progress", "subagentProgressText", "saUnfolded", "saSyncCards", "window", "fillMarkdown", "current",
-    `"use strict";\nlet saChildren = children;\nlet saProgress = progress;\nconst modelRows$ = rows;\n${["saTeam", "saIcon", "saBadge", "saMoreButton", "saRowMore", "saLabelMore", "saModelChip", "saReadOnlyChip", "agCardLines", "saFocusIn", "saFocusBack", "saProgressLine", "saRunHead", "saSyncCard", "fillSubagentCard", "saRawToggle", "saReportPart", "fillSubagentReport"].map((f) => `${fnBody(app, f).replaceAll("modelRows", "modelRows$()")}\n}\n`).join("")}return { fillSubagentCard, fillSubagentReport, saRowMore, set: (c) => { saChildren = c; }, setProgress: (p) => { saProgress = p; }, saSyncCard };`)(
-    el, icon, t, { locale: () => "en" }, UI.subagentStatusKey, UI.subagentReportKey, UI.teamStatusKey, () => null, (s: any, b: any) => menus.push([s, b]), (r: any) => menus.push(["closed", r]), () => "PILL", UI.modelRefLabel, () => modelRows, children, { activeElement: null }, progress, UI.subagentProgressText, new Set(), () => {}, { PiaynLib: UI }, fillMarkdown, "9");
+  const make = (children: any[], progress: Record<string, any> = {}) => new Function("el", "icon", "t", "I18N", "subagentStatusKey", "subagentReportKey", "teamStatusKey", "timeNode", "openMenu", "saSheetClose", "$", "modelRefLabel", "rows", "children", "document", "progress", "subagentProgressText", "saUnfolded", "saSyncCards", "window", "fillMarkdown", "current",
+    `"use strict";\nlet saChildren = children;\nlet saProgress = progress;\nlet saSheet = null;\nconst saRowMores = new Map();\nconst modelRows$ = rows;\n${["saTeam", "saIcon", "saBadge", "saMoreButton", "saRowMore", "saLabelMore", "saModelChip", "saReadOnlyChip", "agCardLines", "saFocusIn", "saFocusBack", "saProgressLine", "saRunHead", "saSyncCard", "fillSubagentCard", "saRawToggle", "saReportPart", "fillSubagentReport"].map((f) => `${fnBody(app, f).replaceAll("modelRows", "modelRows$()")}\n}\n`).join("")}return { fillSubagentCard, fillSubagentReport, saRowMore, set: (c) => { saChildren = c; }, setProgress: (p) => { saProgress = p; }, setSheet: (v) => { saSheet = v; }, saSyncCard };`)(
+    el, icon, t, { locale: () => "en" }, UI.subagentStatusKey, UI.subagentReportKey, UI.teamStatusKey, () => null, (s: any, b: any) => menus.push([s, b]), (r: any) => { menus.push(["closed", r]); }, (id: string) => (id === "lp-line" ? "LINE" : null), UI.modelRefLabel, () => modelRows, children, { activeElement: null }, progress, UI.subagentProgressText, new Set(), () => {}, { PiaynLib: UI }, fillMarkdown, "9");
 
-  test("the spawn card: name, live status, what it was asked, Open; a deleted child has no link; a status change redraws it", () => {
+  test("the spawn card: name, live status, Open; small (Stage 5.8v: no task, error or progress line); a deleted child has no link; a status change redraws it", () => {
     const f = make([{ name: "helper", id: "16", status: "working", asked: "run the tests" }]);
     const n = el("div");
     f.fillSubagentCard(n, { type: "subagent", name: "helper", sessionId: "16" });
@@ -234,7 +251,7 @@ describe("the card and the reports on a fake DOM", () => {
     const more = n.querySelector(".sa-more") as any;
     more.onclick({ preventDefault() {}, stopPropagation() {} });
     expect(menus).toEqual([[{ archived: false, rowless: true, id: "16", title: "helper" }, more]]);
-    expect(s).toContain('<p class="sa-asked">Asked: run the tests</p>');
+    expect(s).not.toMatch(/sa-asked|sa-error|sa-progress/); // (Stage 5.8v: the area's rows have them)
     expect((n.querySelector(".sa-open") as any).href).toBe("#16");
     // (Stage 5.8s, D320) its plain click previews the child (app.d/peek.js): which session, its name and kind
     expect({ ...(n.querySelector(".sa-open") as any).dataset }).toEqual({ peek: "16", peekName: "helper", peekKind: "subagent" });
@@ -242,7 +259,7 @@ describe("the card and the reports on a fake DOM", () => {
     f.saSyncCard(n);
     expect(ser(n)).toContain('<span class="badge sa-badge">Failed</span>');
     expect(n.querySelector(".sa-more")).toBe(more);
-    expect(ser(n)).toContain('<p class="sa-error">model gone</p>');
+    expect(ser(n)).not.toContain("sa-error");
     f.set([{ name: "helper", id: "16", status: "deleted" }]);
     f.saSyncCard(n);
     expect(ser(n)).not.toContain("sa-open");
@@ -257,21 +274,15 @@ describe("the card and the reports on a fake DOM", () => {
   });
 
   // (Stage 5.2c, D273)
-  test("(5.2c) a working card's progress line (turn, now with its ellipsis class, the ticking time); a group's head with its counts and fold", () => {
+  test("(5.2c; 5.8v) a working card has no progress line now (the area's row has it); a group's head with its counts and fold stays", () => {
     const f = make([{ name: "helper", id: "16", status: "working" }], { 16: UI.subagentProgress({ turns: 3, tools: 5, since: 1000, now: { tool: "bash", arg: "ls" } }) });
     const n = el("div");
     withLocale("en", () => f.fillSubagentCard(n, { type: "subagent", name: "helper", sessionId: "16" }));
-    const s = ser(n);
-    expect(s).toMatch(/<div class="sa-progress"><span class="sa-progress-turn">turn 3 \(5 tools\)<\/span><span class="sa-progress-now">bash ls<\/span><span class="sa-progress-elapsed">[^<]+<\/span><\/div>/);
-    expect((n.querySelector(".sa-progress-elapsed") as any).dataset.since).toBe("1000");
-    expect((n.querySelector(".sa-progress-now") as any).title).toBe("bash ls");
-    // more turns: redrawn; not working: no line
-    f.setProgress({ 16: UI.subagentProgress({ turns: 4, tools: 6, since: 1000 }) });
-    f.saSyncCard(n);
-    expect(ser(n)).not.toContain("sa-progress-now");
-    f.set([{ name: "helper", id: "16", status: "idle" }]);
-    f.saSyncCard(n);
     expect(ser(n)).not.toContain("sa-progress");
+    // the progress line itself (the area's row puts it in its link: a span)
+    const line = withLocale("en", () => new Function("el", "subagentProgressText", `${fnBody(app, "saProgressLine")}\n}\nreturn saProgressLine;`)(el, UI.subagentProgressText)(UI.subagentProgress({ turns: 3, tools: 5, since: 1000, now: { tool: "bash", arg: "ls" } }), "span"));
+    expect(ser(line)).toMatch(/^<span class="sa-progress"><span class="sa-progress-turn">turn 3 \(5 tools\)<\/span><span class="sa-progress-now">bash ls<\/span><span class="sa-progress-elapsed">[^<]+<\/span><\/span>$/);
+    expect([(line.querySelector(".sa-progress-elapsed") as any).dataset.since, (line.querySelector(".sa-progress-now") as any).title]).toEqual(["1000", "bash ls"]);
     // the first card of a group: its counts and the fold's button (which says how many it hides)
     (n as any).__saRun = { key: "16", text: "1 working · 6 done", fold: 4, open: false };
     f.saSyncCard(n);
@@ -282,7 +293,7 @@ describe("the card and the reports on a fake DOM", () => {
     expect(group).toContain("n.__saRun = g.length > 1 && i === 0 ?");
     expect(cssSource()).toContain(".sa-card[data-fold]{ display:none; }");
     expect(cssSource()).toMatch(/\.sa-progress-now\{[^}]*text-overflow:ellipsis/);
-    // the time ticks each second while a working card shows (text only), and stops when none does
+    // the time ticks each second while a working one's row shows (text only), and stops when none does
     const tick = fnBody(app, "saTick");
     expect(tick).toContain("if (times.length && !saTicker) saTicker = App.tick(saTick);");
     expect(tick).toContain("else if (!times.length && saTicker) { saTicker(); saTicker = 0; }");
@@ -338,14 +349,19 @@ describe("the card and the reports on a fake DOM", () => {
     expect(narrow).not.toMatch(/\.sa-ro-text\{[^}]*display:none/);
   });
 
-  test("a list row's ⋯ (Stage 3.3e): labelled for its child; a click closes the list quietly, then opens the menu at the pill", () => {
+  test("a row's ⋯ (Stage 3.3e; 5.8v): labelled for its child, the same node again; in the panel the menu opens at it; in a phone's sheet the sheet closes quietly and the menu opens at the line", () => {
     menus.length = 0;
-    const b = make([]).saRowMore({ id: "21", name: "helper", status: "idle" }) as any;
+    const f = make([]);
+    const b = f.saRowMore({ id: "21", name: "helper", status: "idle" }) as any;
     expect(ser(b)).toBe('<button aria-haspopup="menu" aria-expanded="false" aria-label="menu.rowLabel" class="icon-btn sa-row-more"><svg class="i more"></svg></button>');
-    expect(b.dataset.sid).toBe("21");
+    expect([b.dataset.sid, f.saRowMore({ id: "21", name: "helper", status: "working" })]).toEqual(["21", b]);
     let stopped = 0;
     b.onclick({ preventDefault() { stopped++; }, stopPropagation() { stopped++; } });
-    expect([stopped, menus]).toEqual([2, [["closed", false], [{ archived: false, rowless: true, id: "21", title: "helper" }, "PILL"]]]);
+    expect([stopped, menus]).toEqual([2, [[{ archived: false, rowless: true, id: "21", title: "helper" }, b]]]);
+    menus.length = 0;
+    f.setSheet({ opener: null });
+    b.onclick({ preventDefault() {}, stopPropagation() {} });
+    expect(menus).toEqual([["closed", false], [{ archived: false, rowless: true, id: "21", title: "helper" }, "LINE"]]);
   });
 
   test("the reports card: who and how in the summary, the text folded, cut when the server clipped it", () => {

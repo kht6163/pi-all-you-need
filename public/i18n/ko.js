@@ -3472,6 +3472,10 @@
     "sa.list": "서브에이전트",
     "sa.listLabel": "이 세션의 서브에이전트",
     "sa.close": "닫기",
+    // (Stage 5.8v, D321) the area: the panel's fold, the phone's line
+    "sa.panelHide": "패널 접기",
+    "sa.panelShow": "패널 펼치기",
+    "sa.lineTitle": "목록 보기",
     "sa.none": "이 세션에는 서브에이전트가 없어요",
     "sa.menu": "서브에이전트",
     "sa.group": "서브에이전트",

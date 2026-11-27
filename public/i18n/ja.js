@@ -3448,6 +3448,10 @@
     "sa.list": "サブエージェント",
     "sa.listLabel": "このセッションのサブエージェント",
     "sa.close": "閉じる",
+    // (Stage 5.8v, D321) the area: the panel's fold, the phone's line
+    "sa.panelHide": "パネルを畳む",
+    "sa.panelShow": "パネルを開く",
+    "sa.lineTitle": "一覧を表示",
     "sa.none": "このセッションにサブエージェントはありません",
     "sa.menu": "サブエージェント",
     "sa.group": "サブエージェント",

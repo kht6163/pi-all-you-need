@@ -9,6 +9,9 @@
 // report's Open previews the child.
 // Stage 5.8u (D320): over the subagents board the preview is one layer more: the board stays behind it (inert), Esc,
 // Back and the backdrop close the preview only (the focus back on the board's Open), Go to session closes both.
+// Stage 5.8v (D321): the area of a session's subagents: none without any; on a wide screen a panel on the right beside
+// the chat (not over the composer), folded to a rail by its button and kept so after a reload; on a phone a line above
+// the composer that opens the same rows as a sheet from the bottom, a row's preview one layer over it.
 import { expect } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -155,6 +158,54 @@ export default [
       await page.until(over, "the preview a fourth time");
       await page.eval(`document.getElementById("peek-go").click()`);
       await page.until(`location.hash === "#${child}" && current === "${child}" && !${SHOWN} && !${board} && ${layers(0)} && !document.getElementById("app").inert && !document.getElementById("rn-board").inert`, "Go to session: the child, nothing over it");
+    },
+  },
+  {
+    name: "peek (Stage 5.8v, D321): the area: none without subagents; a wide screen's panel beside the chat, folded to a rail and kept after a reload; a phone's line opens it as a sheet, a row's preview over it",
+    timeout: 30_000,
+    async run(ctx) {
+      const { page } = ctx;
+      const psid = await freshSession(ctx);
+      const area = `[document.getElementById("lp").hidden, document.getElementById("lp-line").hidden, document.getElementById("app").dataset.lp || ""]`;
+      expect(await page.eval(area)).toEqual([true, true, ""]);
+      await page.eval(`localStorage.removeItem("piayn.linkedPanel")`);
+      const body = JSON.stringify({ text: `STUB_TOOL:subagent ${JSON.stringify({ action: "spawn", name: "e2e-area", message: "hi" })}` });
+      expect(await page.eval(`fetch("/api/sessions/${psid}/messages", { method: "POST", headers: { "content-type": "application/json" }, body: ${JSON.stringify(body)} }).then((r) => r.status)`)).toBe(202);
+      await page.until(`document.querySelector('#col .sa-card[data-status="idle"]') && document.querySelector("#col details.sa-report") && document.querySelector("#sa-rows .sa-row-link")`, "the card, the report, the area's row");
+      // the panel: the last column, beside the chat (the composer left of it, not under it); the line not on a wide screen
+      const geo = `(() => { const p = document.getElementById("lp").getBoundingClientRect(), m = document.querySelector(".main").getBoundingClientRect(), f = document.getElementById("form").getBoundingClientRect(); return { right: Math.round(innerWidth - p.right), width: Math.round(p.width), gap: Math.round(p.left - m.right), form: f.width > 200 && f.right <= p.left, line: document.getElementById("lp-line").getClientRects().length }; })()`;
+      expect(await page.eval(area)).toEqual([false, false, "open"]);
+      expect(await page.eval(geo)).toEqual({ right: 0, width: 280, gap: 0, form: true, line: 0 });
+      // (this browser has made no choice: unfolded on a screen this wide, 1280 px; folded below 1200 px)
+      expect(await page.eval(`(() => { localStorage.removeItem("piayn.linkedPanel"); return [saFolded(), lpRoomy.matches]; })()`)).toEqual([false, true]);
+      // folded: a 44 px rail, this browser's choice (after a reload too); unfolded again
+      await page.eval(`document.getElementById("lp-fold").click()`);
+      await page.until(`document.getElementById("app").dataset.lp === "closed" && Math.round(document.getElementById("lp").getBoundingClientRect().width) === 44 && document.getElementById("lp-fold").getAttribute("aria-expanded") === "false" && document.activeElement === document.getElementById("lp-fold")`, "folded to its rail");
+      expect(await page.eval(`[localStorage.getItem("piayn.linkedPanel"), document.getElementById("lp-body").getClientRects().length]`)).toEqual(["closed", 0]);
+      await page.send("Page.reload", {});
+      await page.until(`document.readyState === "complete" && current === "${psid}" && document.getElementById("app").dataset.lp === "closed" && document.querySelector("#sa-rows .sa-row-link")`, "folded after a reload");
+      await page.eval(`openSubagents()`);
+      await page.until(`document.getElementById("app").dataset.lp === "open" && document.activeElement && document.activeElement.classList.contains("sa-row-link") && localStorage.getItem("piayn.linkedPanel") === "open"`, "Subagents unfolds it, its row focused");
+      // a phone: no panel; the line above the composer; its sheet from the bottom with the rows; a row's preview over it
+      try {
+        await page.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
+        await page.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+        await page.until(`innerWidth === 390 && document.getElementById("lp-line").getClientRects().length && !document.getElementById("lp").getClientRects().length`, "390 px: the line, no panel");
+        expect(await page.eval(`(() => { const l = document.getElementById("lp-line").getBoundingClientRect(), q = document.getElementById("form").getBoundingClientRect(); return [l.bottom <= q.top + 1, Math.round(l.height) >= 44, document.querySelector("#lp-line .lp-line-text").textContent === PiaynLib.subagentGroupText(PiaynLib.subagentGroupCounts(saChildren)), document.scrollingElement.scrollHeight - innerHeight]; })()`)).toEqual([true, true, true, 0]);
+        await page.eval(`(() => { const b = document.getElementById("lp-line"); b.focus(); b.click(); })()`);
+        await page.until(`!document.getElementById("lp-sheet").hidden && ${layers(1)} && document.getElementById("lp-sheet").contains(document.getElementById("lp-body")) && document.getElementById("lp-line").getAttribute("aria-expanded") === "true" && document.activeElement && document.activeElement.classList.contains("sa-row-link")`, "the sheet with the rows, its row focused");
+        expect(await page.eval(`(() => { const p = document.querySelector("#lp-sheet .lp-sheet-panel").getBoundingClientRect(); return [Math.round(innerHeight - p.bottom), p.top > 0]; })()`)).toEqual([0, true]);
+        await page.eval(`document.querySelector("#sa-rows .sa-row-link").click()`);
+        await page.until(`${SHOWN} && ${layers(2)} && document.getElementById("lp-sheet").inert && !document.getElementById("lp-sheet").hidden`, "the row's preview over the sheet");
+        await page.key("Escape", "Escape", 27);
+        await page.until(`!${SHOWN} && ${layers(1)} && !document.getElementById("lp-sheet").inert`, "Esc: the sheet again");
+        await page.key("Escape", "Escape", 27);
+        await page.until(`document.getElementById("lp-sheet").hidden && ${layers(0)} && document.getElementById("lp").contains(document.getElementById("lp-body")) && document.activeElement === document.getElementById("lp-line")`, "Esc: closed, the rows back in the panel, the focus on the line");
+      } finally {
+        await page.send("Emulation.setTouchEmulationEnabled", { enabled: false });
+        await page.send("Emulation.clearDeviceMetricsOverride", {});
+      }
+      await page.until(`innerWidth > 899 && document.getElementById("lp").getClientRects().length`, "the desktop size, the panel again");
     },
   },
 ] satisfies E2EStep[];

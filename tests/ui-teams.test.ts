@@ -151,7 +151,7 @@ describe("on a fake DOM", () => {
     f.fillSubagentCard(n, { type: "team-member", name: "rev", sessionId: "16" });
     expect([n.className, n.dataset.kind, n.dataset.status]).toEqual(["sa-card", "team", "working"]);
     expect(ser(n)).toContain('<div class="sa-head"><svg class="i users"></svg><span class="sa-label">Team member rev</span><span class="badge sa-badge">Working</span><a class="sa-open">Open</a>');
-    expect(ser(n)).toContain('<p class="sa-asked">sa.asked</p>');
+    expect(ser(n)).not.toContain("sa-asked"); // (Stage 5.8v, D321: small; what it was asked is the area's row's)
     // a subagent of the same session with another id is not this card's (kinds do not mix)
     const m = el("div");
     f.fillSubagentCard(m, { type: "team-member", name: "rev", sessionId: "17" });

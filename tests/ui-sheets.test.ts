@@ -270,7 +270,8 @@ describe("the sheets over the app use them (Stage 5.5o)", () => {
     ["all-designs", "adBuild", "all-designs", "adOpen", 'sheetShow($("all-designs"), "all-designs", () => adClose(true));', "adClose"],
     // (Stage 5.6b, D291: the subagents board is Running now's second tab, its pane: tests/ui-subagents-board.test.ts)
     ["running", "buildRunning", "rn-board", "openRunning", 'sheetShow($("rn-board"), "running-now", () => closeRunning(true));', "closeRunning"],
-    ["subagents", "buildSubagents", "sa-list", "openSubagents", 'sheetShow($("sa-list"), "subagents", () => closeSubagents(true));', "closeSubagents"],
+    // (Stage 5.8v, D321: the subagents list is the area's; a phone's sheet of it)
+    ["subagents", "buildSubagents", "lp-sheet", "saSheetOpen", 'sheetShow($("lp-sheet"), "subagents", () => saSheetClose(true));', "saSheetClose"],
     ["ssh", "sshAskBuild", "ssh-ask", "sshOpenAsk", 'sheetShow(d.box, "ssh-auth", () => closeSshAsk(false));', "closeSshAsk"],
     ["push", "buildPush", "psh-dialog", "openPush", 'sheetShow($("psh-dialog"), "push", () => closePush(true));', "closePush"],
     ["spend", "buildSpendDialog", "spend-dialog", "openSpendDialog", 'sheetShow($("spend-dialog"), "spend", () => closeSpendDialog(true));', "closeSpendDialog"],

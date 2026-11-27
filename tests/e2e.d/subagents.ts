@@ -23,6 +23,9 @@
 // Navigation API's index back where it was, the child's entry ahead); reached another way, the parent replaces it.
 // Stage 5.8s (D320): a card's Open previews the child over the page (tests/e2e.d/peek.ts): the steps that open the
 // child's session press the preview's Go to session after it (goChild).
+// Stage 5.8v (D321): the header pill and its list sheet became the area (a panel beside the chat on this wide page, no
+// layer): its rows (the same chips, the ⋯ menu at the row, the counts), a working row's progress line (no more on the
+// card), a row's link previews the child; the session menu's Subagents focuses the first row.
 import { expect } from "bun:test";
 import type { Page } from "../helpers/browser.ts";
 import { freshSession, layers, menuActs, postFromPage, type E2EStep } from "../helpers/e2e.ts";
@@ -55,16 +58,13 @@ export default [
       await page.eval(`document.querySelector("#col details.sa-report summary").click()`);
       // (Stage 5.8t, D319: its answer as Markdown under its head)
       await page.until(`document.querySelector("#col details.sa-report").open && document.querySelector("#col details.sa-report .sa-part-md").textContent.includes("stub reply: hello sub")`, "the report unfolded");
-      await page.until(`!document.getElementById("sa-chip").hidden`, "the subagents pill");
-      await page.eval(`(() => { const b = document.getElementById("sa-chip"); b.focus(); b.click(); })()`);
-      await page.until(`!document.getElementById("sa-list").hidden && ${layers(1)} && document.activeElement && document.activeElement.classList.contains("sa-row-link")`, "the list, its row focused");
-      expect(await page.eval(`document.querySelectorAll("#sa-rows .sa-row").length`)).toBe(1);
-      await page.key("Escape", "Escape", 27);
-      await page.until(`document.getElementById("sa-list").hidden && ${layers(0)} && document.activeElement === document.getElementById("sa-chip")`, "the list closed, the focus on the pill");
-      await page.eval(`document.getElementById("sa-chip").click()`);
-      await page.until(`!document.getElementById("sa-list").hidden && ${layers(1)}`, "the list again");
-      await page.eval(`document.querySelector("#sa-rows .sa-row-link").click()`);
-      await page.until(`location.hash === "#${child}" && document.getElementById("sa-list").hidden && !document.getElementById("sa-parent").hidden && document.getElementById("col").textContent.includes("stub reply: hello sub")`, "the child's session, its parent line");
+      // (Stage 5.8v) the area: a panel beside the chat (no layer) with the child's row; the menu's Subagents focuses it
+      await page.until(`!document.getElementById("lp").hidden && document.getElementById("app").dataset.lp === "open" && document.querySelector("#sa-rows .sa-row-link")`, "the area's panel with its row");
+      expect(await page.eval(`[document.querySelectorAll("#sa-rows .sa-row").length, document.querySelector("#sa-rows .sa-row-link").dataset.peek, ${layers(0)}]`)).toEqual([1, child, true]);
+      await page.eval(`openSubagents()`);
+      await page.until(`document.activeElement && document.activeElement.classList.contains("sa-row-link") && ${layers(0)}`, "its row focused");
+      await goChild(page, `document.querySelector("#sa-rows .sa-row-link")`);
+      await page.until(`location.hash === "#${child}" && !document.getElementById("sa-parent").hidden && document.getElementById("lp").hidden && document.getElementById("col").textContent.includes("stub reply: hello sub")`, "the child's session, its parent line");
       expect(await page.eval(`document.querySelector("#sa-parent .sa-parent-link").getAttribute("href")`)).toBe(`#${psid}`);
       await page.until(`document.getElementById("title").textContent === "e2e-helper"`, "the child's name in the header (not its first message)");
       // the parent line's ⋯: the open child's session menu (Esc closes it, the focus back on the ⋯)
@@ -82,7 +82,7 @@ export default [
       await page.eval(`document.querySelector('#session-menu [data-act="delete"]').click()`);
       await page.until(`!document.getElementById("confirm").hidden`, "the delete confirmation");
       await page.eval(`document.getElementById("cf-ok").click()`);
-      await page.until(`document.querySelector('#col .sa-card[data-status="deleted"]') && !document.querySelector("#col .sa-card .sa-open") && !document.querySelector("#col .sa-card .sa-more") && document.getElementById("sa-chip").hidden && location.hash === "#${psid}"`, "the child deleted");
+      await page.until(`document.querySelector('#col .sa-card[data-status="deleted"]') && !document.querySelector("#col .sa-card .sa-open") && !document.querySelector("#col .sa-card .sa-more") && document.getElementById("lp").hidden && !document.getElementById("app").dataset.lp && location.hash === "#${psid}"`, "the child deleted");
       expect(page.errors).toEqual([]);
     },
   },
@@ -94,7 +94,7 @@ export default [
       const body = JSON.stringify({ text: `STUB_TOOL:subagent ${JSON.stringify({ action: "spawn", name: "e2e-rowmenu", message: "hi" })}` });
       expect(await page.eval(`fetch("/api/sessions/${psid}/messages", { method: "POST", headers: { "content-type": "application/json" }, body: ${JSON.stringify(body)} }).then((r) => r.status)`)).toBe(202);
       // (Stage 5.0x: idle comes before the child's run too; its report says the run ended, so no redraw races the menu)
-      await page.until(`document.querySelector('#col .sa-card[data-status="idle"] .sa-more') && document.querySelector("#col details.sa-report") && !document.getElementById("sa-chip").hidden`, "the spawn card, the report and the pill");
+      await page.until(`document.querySelector('#col .sa-card[data-status="idle"] .sa-more') && document.querySelector("#col details.sa-report") && !document.getElementById("lp").hidden`, "the spawn card, the report and the area");
       const child = await page.eval(`document.querySelector("#col .sa-card").dataset.sid`) as string;
       // the card's ⋯: the child's menu, Rename hidden (it is in no list; its name is the tool's address)
       await page.eval(`document.querySelector("#col .sa-card .sa-more").click()`);
@@ -105,15 +105,15 @@ export default [
       await page.until(`document.getElementById("session-menu").hidden && ${layers(0)} && document.activeElement === document.querySelector("#col .sa-card .sa-more")`, "the card's menu closed");
       // (Stage 5.0x) the child's state changes (working, then idle again) and the card is redrawn: the focus stays on its ⋯
       expect(await page.eval(`(() => { const n = document.querySelector("#col .sa-card"), s = saChildren.find((x) => x.id === n.dataset.sid), was = s.status; s.status = "working"; saSyncCards(); const mid = n.dataset.status === "working" && document.activeElement === n.querySelector(".sa-more"); s.status = was; saSyncCards(); return [mid, n.dataset.status === was, document.activeElement === n.querySelector(".sa-more")]; })()`)).toEqual([true, true, true]);
-      // the list's row ⋯: the list closes, the menu opens at the pill; Esc puts the focus back on the pill
-      await page.eval(`document.getElementById("sa-chip").click()`);
-      await page.until(`!document.getElementById("sa-list").hidden && ${layers(1)} && document.querySelector("#sa-rows .sa-row .sa-row-more")`, "the list, its row's ⋯");
-      expect(await page.eval(`document.querySelector("#sa-rows .sa-row-more").dataset.sid`)).toBe(child);
-      await page.eval(`document.querySelector("#sa-rows .sa-row-more").click()`);
-      await page.until(`document.getElementById("sa-list").hidden && !document.getElementById("session-menu").hidden && !document.getElementById("app").inert && document.getElementById("sa-chip").getAttribute("aria-expanded") === "true" && ${layers(1)}`, "the child's menu at the pill");
+      // (Stage 5.8v) the area's row ⋯: the menu opens at it; Esc puts the focus back on it
+      const rowMore = `document.querySelector("#sa-rows .sa-row .sa-row-more")`;
+      await page.until(rowMore, "the area's row ⋯");
+      expect(await page.eval(`${rowMore}.dataset.sid`)).toBe(child);
+      await page.eval(`${rowMore}.click()`);
+      await page.until(`!document.getElementById("session-menu").hidden && !document.getElementById("app").inert && ${rowMore}.getAttribute("aria-expanded") === "true" && ${layers(1)}`, "the child's menu at the row");
       expect((await page.eval(menuActs("session-menu")) as string[]).includes("rename:hidden")).toBe(true);
       await page.key("Escape", "Escape", 27);
-      await page.until(`document.getElementById("session-menu").hidden && ${layers(0)} && document.activeElement === document.getElementById("sa-chip")`, "the menu closed, the focus on the pill");
+      await page.until(`document.getElementById("session-menu").hidden && ${layers(0)} && document.activeElement === ${rowMore}`, "the menu closed, the focus on the row's ⋯");
       // the child's parent line: its ⋯'s Rename edits the header's title (Esc keeps it)
       await goChild(page, `document.querySelector("#col .sa-card .sa-open")`);
       await page.until(`location.hash === "#${child}" && !document.getElementById("sa-parent").hidden && document.getElementById("title").textContent === "e2e-rowmenu" && ${layers(0)}`, "the child's session");
@@ -153,12 +153,9 @@ export default [
         // the list: the same chips on the rows
         const row = (id: string) => `(document.querySelector('#sa-rows a.sa-row-link[href="#${id}"]') || null)`;
         const same = await page.eval(`${card("e2e-same")}.dataset.sid`) as string;
-        await page.eval(`document.getElementById("sa-chip").click()`);
-        await page.until(`!document.getElementById("sa-list").hidden && ${layers(1)} && ${row(other)} && ${row(same)}`, "the list with both rows");
+        await page.until(`!document.getElementById("lp").hidden && ${row(other)} && ${row(same)}`, "the area with both rows");
         expect([await page.eval(chips(row(other))), await page.eval(chips(row(same)))]).toEqual([[true, true], [false, false]]);
         expect(await page.eval(`${row(other)}.querySelector(".sa-model").title`)).toBe(await page.eval(`PiaynI18n.t("sa.modelTitle", { model: ${JSON.stringify(OTHER)} })`));
-        await page.key("Escape", "Escape", 27);
-        await page.until(`document.getElementById("sa-list").hidden && ${layers(0)}`, "the list closed");
         // the read-only child's own session: its parent line has the read-only chip
         await goChild(page, `${card("e2e-other")}.querySelector(".sa-open")`);
         await page.until(`location.hash === "#${other}" && !document.getElementById("sa-parent").hidden && document.querySelector("#sa-parent .sa-parent-line .sa-ro")`, "the read-only child's parent line with its chip");
@@ -220,10 +217,10 @@ export default [
     },
   },
   {
-    // (Stage 5.2c, D273) state.linkedProgress drawn: a working card's line (turn and tools, what it does, its ticking
-    // time), a turn's spawns as one group with its counts in its first card, which follow the children; the list's counts;
-    // a long group's fold (the grouping over made-up cards in the page)
-    name: "subagents (Stage 5.2c): a working card's progress line and ticking time; a group's counts in its first card follow the children; the fold",
+    // (Stage 5.2c, D273) state.linkedProgress drawn: a working one's line (turn and tools, what it does, its ticking
+    // time; Stage 5.8v: in the area's row, no more on the card), a turn's spawns as one group with its counts in its first
+    // card, which follow the children; the area's counts; a long group's fold (the grouping over made-up cards in the page)
+    name: "subagents (Stage 5.2c): a working one's progress line and ticking time in the area's row; a group's counts in its first card follow the children; the fold",
     async run(ctx) {
       const { page } = ctx;
       const psid = await freshSession(ctx);
@@ -232,21 +229,21 @@ export default [
       expect(await postFromPage(page, `/api/sessions/${psid}/messages`, { text: `STUB_CALLS:${JSON.stringify(calls)}` })).toBe(202);
       const busy = `document.querySelector('#col .sa-card[data-name="e2e-busy"]')`;
       const counts = (list: [string, number][]) => `PiaynLib.subagentGroupText(${JSON.stringify(list.map(([status, count]) => ({ status, count })))})`;
-      await page.until(`(() => { const c = ${busy}, h = c && c.querySelector(".sa-run-head .sa-run-counts"); return c && c.dataset.status === "working" && c.querySelector(".sa-progress .sa-progress-turn") && c.querySelector(".sa-progress-now") && c.querySelector(".sa-progress-elapsed") && h && h.textContent === ${counts([["working", 1], ["done", 1]])}; })()`, "the working card's line, the group's counts in its first card").catch(async (e) => { throw new Error(`${e.message}\nDBG ${await page.eval(`JSON.stringify([[...document.querySelectorAll("#col .sa-card")].map((c) => [c.dataset.name, c.dataset.status, c.textContent, c.previousElementSibling && c.previousElementSibling.className]), lastState && lastState.linkedProgress, lastState && lastState.subagents])`)}`); });
-      expect(await page.eval(`[${busy}.querySelector(".sa-progress-turn").textContent, ${busy}.querySelector(".sa-progress-now").textContent, document.querySelectorAll("#col .sa-run-head").length, !!document.querySelector('#col .sa-card[data-name="e2e-quick"] .sa-progress')]`))
-        .toEqual([await page.eval(`PiaynI18n.t("sa.progress.turn", { turns: "1" }) + " (" + PiaynI18n.t("sa.progress.tools", { count: 1 }) + ")"`), `bash sleep 30.${tag.slice(-6)}`, 1, false]);
-      // the time ticks by itself (text only: the line is the same node)
-      const line = await page.eval<string>(`(window.__e2eSaLine = ${busy}.querySelector(".sa-progress"), ${busy}.querySelector(".sa-progress-elapsed").textContent)`);
-      await page.until(`${busy}.querySelector(".sa-progress-elapsed").textContent !== ${JSON.stringify(line)} && ${busy}.querySelector(".sa-progress") === window.__e2eSaLine`, "the time ticked");
-      // the list says the counts
-      await page.eval(`document.getElementById("sa-chip").click()`);
-      await page.until(`!document.getElementById("sa-list").hidden && ${layers(1)} && document.getElementById("sa-counts").textContent === ${counts([["working", 1], ["done", 1]])}`, "the list's counts");
-      await page.key("Escape", "Escape", 27);
-      await page.until(`document.getElementById("sa-list").hidden && ${layers(0)}`, "the list closed");
-      // stopped: no line, the counts follow
+      await page.until(`${busy} && ${busy}.dataset.status === "working"`, "the working card");
       const kid = await page.eval<string>(`${busy}.dataset.sid`);
+      const row = `(document.querySelector('#sa-rows a.sa-row-link[href="#${kid}"]') || null)`;
+      await page.until(`(() => { const r = ${row}, h = ${busy}.querySelector(".sa-run-head .sa-run-counts"); return r && r.querySelector(".sa-progress .sa-progress-turn") && r.querySelector(".sa-progress-now") && r.querySelector(".sa-progress-elapsed") && h && h.textContent === ${counts([["working", 1], ["done", 1]])}; })()`, "the working row's line, the group's counts in its first card").catch(async (e) => { throw new Error(`${e.message}\nDBG ${await page.eval(`JSON.stringify([[...document.querySelectorAll("#col .sa-card")].map((c) => [c.dataset.name, c.dataset.status, c.textContent, c.previousElementSibling && c.previousElementSibling.className]), document.getElementById("sa-rows").textContent, lastState && lastState.linkedProgress, lastState && lastState.subagents])`)}`); });
+      expect(await page.eval(`[${row}.querySelector(".sa-progress-turn").textContent, ${row}.querySelector(".sa-progress-now").textContent, document.querySelectorAll("#col .sa-run-head").length, !!document.querySelector("#col .sa-card .sa-progress"), !!document.querySelector('#sa-rows .sa-row:not([data-status="working"]) .sa-progress')]`))
+        .toEqual([await page.eval(`PiaynI18n.t("sa.progress.turn", { turns: "1" }) + " (" + PiaynI18n.t("sa.progress.tools", { count: 1 }) + ")"`), `bash sleep 30.${tag.slice(-6)}`, 1, false, false]);
+      // the time ticks by itself (text only: the line is the same node)
+      const line = await page.eval<string>(`(window.__e2eSaLine = ${row}.querySelector(".sa-progress"), ${row}.querySelector(".sa-progress-elapsed").textContent)`);
+      await page.until(`${row}.querySelector(".sa-progress-elapsed").textContent !== ${JSON.stringify(line)} && ${row}.querySelector(".sa-progress") === window.__e2eSaLine`, "the time ticked");
+      // the area says the counts, and a phone's line would too
+      const both = await page.eval(counts([["working", 1], ["done", 1]]));
+      expect(await page.eval(`[document.getElementById("sa-counts").textContent, document.querySelector("#lp-line .lp-line-text").textContent]`)).toEqual([both, both]);
+      // stopped: no line, the counts follow
       expect(await postFromPage(page, `/api/sessions/${kid}/abort`, {})).toBe(200);
-      await page.until(`${busy}.dataset.status === "stopped" && !${busy}.querySelector(".sa-progress") && ${busy}.querySelector(".sa-run-counts").textContent === ${counts([["done", 1], ["stopped", 1]])}`, "stopped: the counts follow");
+      await page.until(`${busy}.dataset.status === "stopped" && !${row}.querySelector(".sa-progress") && ${busy}.querySelector(".sa-run-counts").textContent === ${counts([["done", 1], ["stopped", 1]])}`, "stopped: the counts follow");
       // a group of 7: its finished cards past the first fold (at work, waiting, failed never), "+K done" opens it
       expect(await page.eval(`(() => {
         const sts = ["idle", "working", "idle", "queued", "failed", "stopped", "idle"], box = document.createElement("div"), keep = saChildren;

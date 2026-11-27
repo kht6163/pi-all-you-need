@@ -159,8 +159,8 @@ describe("app.d/subagents-board.js", () => {
     const key = fnBody(app, "sbKey");
     expect(key).toContain('if (typing && sbInput().value) { e.preventDefault(); e.stopPropagation(); sbInput().value = ""; sb.query = ""; renderBoard(); }');
     expect([key.includes("trapTab("), key.includes("closeRunning")]).toEqual([false, false]);
-    // the subagents list links to it, from the pill's place
-    expect(publicSource("app.d/subagents.js")).toContain("all.onclick = () => { closeSubagents(true); openBoard(); };");
+    // the subagents area links to it (Stage 5.8v: a phone's sheet of it closes first)
+    expect(publicSource("app.d/subagents.js")).toContain("all.onclick = () => { saSheetClose(false); openBoard(); };");
   });
 
   test("the fetch: one at a time, the timer 3 s while one works else 15 s; an event refetches soon; text only, no inline styles", () => {

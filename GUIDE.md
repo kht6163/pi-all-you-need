@@ -1503,10 +1503,17 @@ stall watch below marks it ("stalled: no progress since 14:05 UTC") and what wai
 since it takes the message only at its next pause. `list` also says how far each one's run has come: "turn 4 (12
 tools), for 3 min" (its answers and the calls they made since its run started; a code-mode script counts as one call;
 "500+" when its run is longer than the first look). A subagent that was asked and has not started yet (just spawned, or
-messaged after its answer) is "queued". In the parent's chat a working subagent's (or team member's) card has the same
-line, "turn 4 (12 tools) · what it does now · 3m 05s" (the time ticks each second); cards spawned together get their
-counts ("1 working · 2 done") on the first one, and a group of more than five folds its finished cards behind "+K
-done" (working, queued and failed ones always show); the list from the header pill shows the counts too. A card's Open
+messaged after its answer) is "queued". A session with subagents, team members or workflow nodes has an area of their
+own: on a wide screen a panel on the right beside the chat (its button folds it to a narrow rail that shows how many
+work, and unfolds it; the browser keeps your choice, and with none it starts folded below 1200 px), on a phone a line
+above the message box ("1 working · 2 done ▸") that opens the same list as a sheet from the bottom. It lists each one
+with its state and model, groups a workflow's nodes under its run and the team under its relay count (with Continue
+when paused), and gives a working one the line "turn 4 (12 tools) · what it does now · 3m 05s" (the time ticks each
+second), a failed one its error, the others what they were asked; a row's link previews that session, its ⋯ opens its
+session menu, and the session menu's, the project menu's and the launcher's Subagents open the area. In the chat each
+start stays as a small card (its name, state, Open and ⋯); cards spawned together get their counts ("1 working · 2
+done") on the first one, and a group of more than five folds its finished cards behind "+K done" (working, queued and
+failed ones always show). A card's Open
 shows that session in a preview over the chat instead of leaving it: its conversation (the brief, its answers as
 formatted text, a line per run of tool calls), live while it works, and a box under it that sends it a message as its
 own composer would (while it works, your Steer or Queue setting decides; ⌘/Ctrl+Shift+Enter the other); Go to session
@@ -1520,7 +1527,7 @@ around the answer), and a team message has the same button. Running now
 shows a session's subagents and members by state, and a busy session's own run so far. Running now and the subagents
 board are one dialog with two tabs, Sessions and Subagents, each with a count (the sessions at work; the subagents that
 need you): the sidebar's button and the launcher's Running now open the Sessions tab; **Alt+B**, the launcher's
-subagents board, the open session's menu and the subagents list open the Subagents tab; Alt+B on the Sessions tab shows
+subagents board, the open session's menu and the subagents area's "All sessions' subagents" open the Subagents tab; Alt+B on the Sessions tab shows
 the Subagents tab and on the Subagents tab closes the dialog; Esc, Close or one Back closes it whichever tab shows, and
 only the tab shown keeps asking the server. A subagent whose last run failed needs you (the board's Needs you, the
 Subagents tab's count, the Priority view's Needs you) until it works again or you dismiss it on the board; the failure
@@ -1563,7 +1570,7 @@ card: "Workflow <name>", its status, "wave 2/4 · 3/8 done, 2 running, 1 failed"
 each with a working subagent's progress line; at most 12 rows besides those at work, "+N more" for the rest), what a
 waiting node waits for ("waiting for a", "after a (same files)", "for a free slot"), why one failed, `x2` from a second
 attempt, Open (its session) and Retry; under it Retry failed and Cancel run (asked first). An ended run's card keeps
-its failed rows ("Show all nodes"). The guide call's card reads "Read the workflow guide". The subagents list groups a
+its failed rows ("Show all nodes"). The guide call's card reads "Read the workflow guide". The subagents area groups a
 run's nodes under its head line, a node's own session says "workflow wf1 · node a" by its parent link, the subagents
 board marks a node's tile with its run and node (its button there is Cancel node: the node ends cancelled and the nodes
 after it are skipped), Running now shows a session's runs under

@@ -3451,6 +3451,10 @@
     "sa.list": "Subagents",
     "sa.listLabel": "This session's subagents",
     "sa.close": "Close",
+    // (Stage 5.8v, D321) the area: the panel's fold, the phone's line
+    "sa.panelHide": "Fold the panel",
+    "sa.panelShow": "Open the panel",
+    "sa.lineTitle": "Show the list",
     "sa.none": "This session has no subagents",
     "sa.menu": "Subagents",
     "sa.group": "Subagents",
