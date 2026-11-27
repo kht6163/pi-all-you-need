@@ -14,7 +14,7 @@
 //   bun test tests/mcp-fixtures.test.ts
 import { afterAll, describe, expect, test } from "bun:test";
 import { Client, deserializeMessage, serializeMessage, StreamableHTTPClientTransport, type Transport } from "@modelcontextprotocol/client";
-import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import * as T from "../src/mcp/types.ts";
 import { cleanEnv, ROOT, TAG, tmpHome } from "./helpers/env.ts";
@@ -304,7 +304,13 @@ describe("the fake's argv flags on a raw pipe", () => {
     r.p.kill("SIGKILL");
     expect(await r.p.exited).not.toBe(0);
     process.kill(g, "SIGKILL");
-    await waitFor(() => !existsSync(`/proc/${g}`) || readFileSync(`/proc/${g}/stat`, "utf8").includes(") Z"), 5000, "grandchild gone");
+    // gone or a zombie; the entry can vanish between a look and the read (Stage 6.0w: ENOENT from readFileSync after
+    // existsSync said yes, seen twice in full runs), so a vanished entry is "gone" whichever call sees it
+    const gone = () => {
+      try { return readFileSync(`/proc/${g}/stat`, "utf8").includes(") Z"); }
+      catch (e: any) { if (e?.code === "ENOENT" || e?.code === "ESRCH") return true; throw e; }
+    };
+    await waitFor(gone, 5000, "grandchild gone");
   });
 });
 
