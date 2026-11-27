@@ -11,7 +11,7 @@
 // marked read first and none may work (the counts are the whole list's); the step stops the subagent, takes the hand
 // mark off and puts the view back to Recent in any case.
 import { expect } from "bun:test";
-import { freshSession, postFromPage, submit, tr, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, postFromPage, submit, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
 
 const ASK = `STUB_TOOL:ask ${JSON.stringify({ questions: [{ header: "Scope", question: "How far should the cleanup go?", options: [{ label: "Small" }, { label: "Big" }] }] })}`;
 const IN = (group: string, sid: string) => `(() => { let g = ""; for (const n of document.getElementById("sessions").children) { if (n.classList.contains("prio-group")) g = n.dataset.group; else if (n.dataset.id === ${JSON.stringify(sid)}) return g === ${JSON.stringify(group)}; } return false; })()`;
@@ -49,14 +49,14 @@ export default [
     name: "priority (Stage 4.1e): at 390 px the view fits the drawer; back to Recent",
     async run(ctx) {
       const { page } = ctx;
-      await page.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+      await viewport(page, { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
       try {
         await page.until(`innerWidth === 390`, "phone width");
         await page.eval(`setDrawer(true)`);
         await page.until(`document.querySelector("#sessions .prio-group") && document.getElementById("sessions").getBoundingClientRect().width > 0`, "the drawer shows the view");
         expect(await page.eval<boolean>(`[...document.querySelectorAll("#sessions > *"), document.getElementById("side-view")].every((n) => n.getBoundingClientRect().right <= innerWidth + 0.5)`)).toBe(true);
         await page.eval(`setDrawer(false)`);
-      } finally { await page.send("Emulation.clearDeviceMetricsOverride", {}); }
+      } finally { await viewport(page, null); }
       await page.eval(`document.querySelector('#side-view [data-side="recent"]').click()`);
       await page.until(`!document.querySelector("#sessions .prio-group") && localStorage.getItem("piayn.sideView") === "recent"`, "back to Recent");
       expect(page.errors).toEqual([]);

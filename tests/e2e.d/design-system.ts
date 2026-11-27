@@ -20,7 +20,7 @@
 import { expect } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { freshSession, layers, postFromPage, submit, tr, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, layers, postFromPage, submit, tr, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
 import { designNodes, kiwiFile } from "../helpers/fig.ts";
 
 async function projectOf(ctx: E2ECtx, sid: string): Promise<string> {
@@ -115,7 +115,7 @@ export default [
         await page.eval(`document.getElementById("design-btn").click()`);
         await page.until(`${shown} && ${view}`, "the pill opened the view again");
         // 390 px: the sections stack, nothing overflows sideways
-        await page.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+        await viewport(page, { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
         await page.until(`window.innerWidth === 390 && document.getElementById("sidebar").inert`, "390 px");
         await page.until(`${view} && ${view}.clientWidth <= 390`, "the view at 390 px");
         expect(await page.eval(`(() => { const v = ${view}, d = document.documentElement;
@@ -124,7 +124,7 @@ export default [
           .toEqual([true, true, [], 1]);
         expect(page.errors).toEqual([]);
       } finally {
-        await page.send("Emulation.clearDeviceMetricsOverride", {});
+        await viewport(page, null);
         rmSync(hadPi ? dir : join(root, ".pi"), { recursive: true, force: true });
         rmSync(file, { force: true });
         await postFromPage(page, "/api/extensions", { id: "design", on: null });
@@ -191,13 +191,13 @@ export default [
         await page.eval(`(() => { const p = document.querySelector('#dss [data-token="color.brand"] input[type=color]'); p.value = "#00ff00"; p.dispatchEvent(new Event("input", { bubbles: true })); p.dispatchEvent(new Event("change", { bubbles: true })); })()`);
         await page.until(`${swatch("color.brand")} === "rgb(0, 255, 0)" && ${field("dark|color.brand")}.value === "#00ff00"`, "dark's own value");
         // 390 px: the bar and the fields fit
-        await page.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+        await viewport(page, { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
         await page.until(`window.innerWidth === 390 && document.getElementById("sidebar").inert`, "390 px");
         await page.until(`${view} && ${view}.clientWidth <= 390 && ${view}.dataset.edit === "on"`, "the edit at 390 px");
         expect(await page.eval(`(() => { const v = ${view};
           const wide = [...v.querySelectorAll("*")].filter((n) => n.getBoundingClientRect().right > 391).map((n) => n.className);
           return [document.documentElement.scrollWidth <= 390, v.scrollWidth <= v.clientWidth, wide]; })()`)).toEqual([true, true, []]);
-        await page.send("Emulation.clearDeviceMetricsOverride", {});
+        await viewport(page, null);
         await page.until(`window.innerWidth > 900 && !document.getElementById("sidebar").inert && ${view} && ${view}.dataset.edit === "on"`, "back to the desktop width");
         // Save: the files in place (every other byte as it was), dark's token added under its groups; the bar empty again
         await page.eval(`document.querySelector('#dse-bar [data-act="dse-save"]').click()`);
@@ -217,7 +217,7 @@ export default [
         await page.until(`${view}.dataset.mode === "dark" && ${swatch("color.brand")} === "rgb(0, 255, 0)"`, "dark's saved value after the reload");
         expect(page.errors).toEqual([]);
       } finally {
-        await page.send("Emulation.clearDeviceMetricsOverride", {});
+        await viewport(page, null);
         rmSync(hadPi ? dir : join(root, ".pi"), { recursive: true, force: true });
         await postFromPage(page, "/api/extensions", { id: "design", on: null });
       }
@@ -298,12 +298,12 @@ export default [
         await page.until(`${view}.dataset.mode === "dark" && ${swatch("color.accent")} === "rgb(0, 136, 255)"`, "dark's own value");
         // 390 px: the form and the rows fit
         await click('#dse-bar [data-act="dse-add"]');
-        await page.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+        await viewport(page, { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
         await page.until(`window.innerWidth === 390 && document.getElementById("sidebar").inert && ${view} && ${view}.clientWidth <= 390 && !!document.getElementById("dse-add")`, "390 px");
         expect(await page.eval(`(() => { const v = ${view};
           const wide = [...v.querySelectorAll("*")].filter((n) => n.getBoundingClientRect().right > 391).map((n) => n.className);
           return [document.documentElement.scrollWidth <= 390, v.scrollWidth <= v.clientWidth, wide]; })()`)).toEqual([true, true, []]);
-        await page.send("Emulation.clearDeviceMetricsOverride", {});
+        await viewport(page, null);
         await page.until(`window.innerWidth > 900 && !document.getElementById("sidebar").inert && ${view}.dataset.edit === "on"`, "back to the desktop width");
         await click('#dse-add [data-act="dse-add-cancel"]');
         // Save: the files
@@ -313,7 +313,7 @@ export default [
         expect([Object.keys(doc.color), doc.color.accent, doc.color.primary, doc.space, dk.color.accent]).toEqual([["$type", "ink", "paper", "text", "primary", "accent"], { $value: "#ff8800" }, { $value: "#1a73e8" }, { $type: "dimension", s: { $value: "8px" } }, { $value: "#0088ff" }]);
         expect(page.errors).toEqual([]);
       } finally {
-        await page.send("Emulation.clearDeviceMetricsOverride", {});
+        await viewport(page, null);
         rmSync(hadPi ? dir : join(root, ".pi"), { recursive: true, force: true });
         await postFromPage(page, "/api/extensions", { id: "design", on: null });
       }

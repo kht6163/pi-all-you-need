@@ -3,7 +3,7 @@
 // title to ~1 px at 390 px). The header's optional parts are shown here as a session with all of them would show them
 // (hidden flags off, sample text), then put back; the width is back to the desktop at the end.
 import { expect } from "bun:test";
-import { freshSession, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, viewport, type E2EStep } from "../helpers/e2e.ts";
 
 const PARTS = ["proj-chip", "archived-pill", "wt-pill", "instr-chip", "goal-chip", "sched-chip", "meter", "changes-btn"];
 /** What the header shows at the current width: the title's width, the first row's members, and every shown control hit
@@ -41,7 +41,7 @@ export default [
       await freshSession(ctx);
       try {
         for (const [width, min] of [[390, 120], [320, 72]] as const) {
-          await page.send("Emulation.setDeviceMetricsOverride", { width, height: 844, deviceScaleFactor: 1, mobile: true });
+          await viewport(page, { width, height: 844, deviceScaleFactor: 1, mobile: true });
           await page.until(`innerWidth === ${width} && document.getElementById("sidebar").inert`, `${width} px, the phone layout`);
           // (Stage 3.8l: the parts are shown and measured in one evaluation: the new session's first state can land after
           // freshSession and draw its own title ("New session", ~46 px) and hidden flags over parts shown earlier)
@@ -53,7 +53,7 @@ export default [
           expect(m.bad).toEqual([]);
         }
       } finally {
-        await page.send("Emulation.clearDeviceMetricsOverride", {});
+        await viewport(page, null);
         await page.eval(`(() => { for (const id of ${JSON.stringify([...PARTS, "progress-chip-prog", "progress-chip-goal"])}) { const e = document.getElementById(id); e.hidden = e.dataset.e2eHidden === "1"; delete e.dataset.e2eHidden; } })()`);
       }
       await page.until(`innerWidth > 899 && !document.getElementById("sidebar").inert`, "the desktop width again");

@@ -8,7 +8,7 @@
 // project's sandbox); nothing it leaves runs on (every task is stopped or ends). (Stage 5.5p, D289) Tab stays in the
 // panel, as in the other sheets over the app.
 import { expect } from "bun:test";
-import { freshSession, layers, submit, tabStaysIn, tr, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, layers, submit, tabStaysIn, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
 
 // (Stage 4.1j, D198: with code mode on, the default, background is for scripts only: a codemode script starts it)
 const START = (command: string) => `STUB_CODE:return await tools.background(${JSON.stringify({ action: "start", command })})`;
@@ -62,7 +62,7 @@ export default [
       await submit(page, START("echo card-line; sleep 1.5; exit 2"));
       await page.until(`!document.getElementById("bg-pill").hidden`, "the pill");
       try {
-        await page.send("Emulation.setDeviceMetricsOverride", { width: 360, height: 740, deviceScaleFactor: 1, mobile: true });
+        await viewport(page, { width: 360, height: 740, deviceScaleFactor: 1, mobile: true });
         await page.eval(`document.getElementById("bg-pill").click()`);
         await page.until(`!document.getElementById("bg-panel").hidden && document.querySelector("#bg-list .bg-row-main")`, "the panel");
         // the panel fits the phone's width; the list shows, the output does not
@@ -75,7 +75,7 @@ export default [
         await page.key("Escape", "Escape", 27);
         await page.until(`document.getElementById("bg-panel").hidden`, "closed");
       } finally {
-        await page.send("Emulation.clearDeviceMetricsOverride", {});
+        await viewport(page, null);
       }
       // the agent's message when it ended: a card with how it ended and its output
       // (the step before's person-stop card is above it: Stage 4.9l)

@@ -18,7 +18,7 @@
 // the switch from that tab's list, so the session menu's Usage entry stays hidden after Settings closes. A step that
 // turns the switch off puts it back in a finally that keeps the step's own failure the one reported, then checks it.
 import { expect } from "bun:test";
-import { freshSession, layers, menuActs, submit, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, layers, menuActs, submit, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
 
 const visible = (id: string) => `(() => { const n = document.getElementById(${JSON.stringify(id)}); return !!n && !n.hidden && n.getClientRects().length > 0; })()`;
 let sid = "";
@@ -98,7 +98,7 @@ export default [
       await page.key("Escape", "Escape", 27);
       await page.until(`document.getElementById("spend-dialog").hidden && ${layers(0)} && !document.getElementById("app").inert && document.activeElement === document.querySelector('#sessions .s-row.active .s-more')`, "closed by Esc, the focus on ⋯");
       // 390 px: "/spend" opens it and it fits; Close closes it
-      await page.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 800, deviceScaleFactor: 1, mobile: true });
+      await viewport(page, { width: 390, height: 800, deviceScaleFactor: 1, mobile: true });
       try {
         await submit(page, "/spend");
         await page.until(`${visible("spend-dialog")} && !!document.querySelector("#spd-body .ssp-row")`, "/spend: the dialog at 390 px");
@@ -111,7 +111,7 @@ export default [
         expect(w).toBeLessThanOrEqual(390);
         await page.eval(`document.getElementById("st-close").click()`);
         await page.until(`document.getElementById("settings").hidden`, "settings closed");
-      } finally { await page.send("Emulation.clearDeviceMetricsOverride", {}); }
+      } finally { await viewport(page, null); }
       expect(page.errors).toEqual([]);
     },
   },
@@ -214,10 +214,10 @@ export default [
         await page.key("Escape", "Escape", 27);
         await page.until(`document.getElementById("spend-dialog").hidden && document.activeElement === document.getElementById("spend-chip")`, "closed, the focus on the chip");
         // 390 px: the chip fits the header
-        await page.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 800, deviceScaleFactor: 1, mobile: true });
+        await viewport(page, { width: 390, height: 800, deviceScaleFactor: 1, mobile: true });
         try {
           await page.until(`document.getElementById("spend-chip").getBoundingClientRect().right <= 390 && document.documentElement.scrollWidth <= 390`, "the chip at 390 px");
-        } finally { await page.send("Emulation.clearDeviceMetricsOverride", {}); }
+        } finally { await viewport(page, null); }
         await submit(page, "/spend off");
         await page.until(`${chip} === "" && document.getElementById("notice").textContent === PiaynI18n.t("spend.limit.removed")`, "/spend off");
         // Settings > Spend: the daily limit (Set: the chip's daily scope; No limit), cache reads (Don't count, Count)

@@ -6,7 +6,7 @@
 import { expect } from "bun:test";
 import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { freshSession, layers, postFromPage, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, layers, postFromPage, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
 
 async function projectOf(ctx: E2ECtx, sid: string): Promise<string> {
   const base = ctx.fragSrv.base;
@@ -31,7 +31,7 @@ export default [
       writeFileSync(file, `<!doctype html><title>phone page</title><body><h1 data-pid="t">Hello</h1></body>`);
       try {
         expect(await postFromPage(page, "/api/extensions", { id: "design", on: true })).toBe(200);
-        await page.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+        await viewport(page, { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
         await page.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
         await page.until(`window.innerWidth === 390 && matchMedia("(pointer: coarse)").matches`, "390 px with touch");
         await page.eval(`App.design.open({ path: ${JSON.stringify(file)} }, ${JSON.stringify(sid)})`);
@@ -64,7 +64,7 @@ export default [
         expect(page.errors).toEqual([]);
       } finally {
         await page.send("Emulation.setTouchEmulationEnabled", { enabled: false });
-        await page.send("Emulation.clearDeviceMetricsOverride", {});
+        await viewport(page, null);
         rmSync(file, { force: true });
         await postFromPage(page, "/api/extensions", { id: "design", on: null });
       }
@@ -82,7 +82,7 @@ export default [
         expect(await postFromPage(page, "/api/extensions", { id: "design", on: true })).toBe(200);
         expect(await postFromPage(page, `/api/sessions/${sid}/design/open`, { path: file })).toBe(200);
         writeFileSync(file, `<!doctype html><h1 data-pid="t">Two</h1>`);
-        await page.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+        await viewport(page, { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
         await page.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
         await page.until(`window.innerWidth === 390`, "390 px");
         await page.eval(`App.design.open({ path: ${JSON.stringify(file)} })`);
@@ -100,7 +100,7 @@ export default [
         expect(page.errors).toEqual([]);
       } finally {
         await page.send("Emulation.setTouchEmulationEnabled", { enabled: false });
-        await page.send("Emulation.clearDeviceMetricsOverride", {});
+        await viewport(page, null);
         rmSync(file, { force: true });
         await postFromPage(page, "/api/extensions", { id: "design", on: null });
       }

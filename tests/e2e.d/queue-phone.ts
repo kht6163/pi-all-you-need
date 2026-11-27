@@ -7,7 +7,7 @@
 // the top bar is one row and the composer's chip line waits too, so the log has 120 px or more at 360 x 320 (76 before);
 // at 390 x 844 both are as before.
 import { expect } from "bun:test";
-import { freshSession, postFromPage, submit, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, postFromPage, submit, viewport, type E2EStep } from "../helpers/e2e.ts";
 import type { Page } from "../helpers/browser.ts";
 
 const UA = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36";
@@ -16,7 +16,7 @@ const HOLD = `STUB_HOLD:/nonexistent/piayn-e2e-queue-phone-${process.pid}`;
 const DRAFT = Array.from({ length: 8 }, (_, i) => `line ${i + 1}`).join("\n");
 
 async function size(page: Page, width: number, height: number, mobile: boolean): Promise<void> {
-  await page.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: mobile ? 2 : 1, mobile });
+  await viewport(page, { width, height, deviceScaleFactor: mobile ? 2 : 1, mobile });
   await page.until(`innerWidth === ${width} && innerHeight === ${height}`, `${width} x ${height}`);
   await page.eval(`new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 30))))`);
 }
@@ -74,7 +74,7 @@ export default [
       } finally {
         await page.send("Emulation.setTouchEmulationEnabled", { enabled: false });
         await page.send("Emulation.setUserAgentOverride", { userAgent: "" });
-        await page.send("Emulation.clearDeviceMetricsOverride", {});
+        await viewport(page, null);
         await page.eval(`(async () => { PiaynI18n.setLocale("ko", { persist: false }); await PiaynI18n.ready(); })()`).catch(() => {});
       }
       await page.until(`innerWidth > 899`, "the desktop size");

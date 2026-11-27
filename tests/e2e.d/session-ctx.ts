@@ -5,7 +5,7 @@
 // on another session's row opens the same menu there, inside the screen, and the press does not open that session.
 // The step puts the emulation back (touch off, the size cleared) in any case.
 import { expect } from "bun:test";
-import { freshSession, menuActs, tr, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, menuActs, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
 
 const ROW = (id: string) => `document.querySelector('#sessions .s-row[data-id="${id}"]')`;
 const MENU = `document.getElementById("session-menu")`;
@@ -82,12 +82,12 @@ export default [
       const other = await freshSession(ctx);
       const sid = await freshSession(ctx);
       try {
-        await page.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+        await viewport(page, { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
         await page.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
         await page.until(`window.innerWidth === 390 && matchMedia("(pointer: coarse)").matches`, "390 px with touch");
-        await new Promise((ok) => setTimeout(ok, 400));
         await page.eval(`refreshSessions().then(() => true)`); // (as in the step above)
-        // the drawer open (again, should the resize have closed it) and its slide-in over: the row stays put
+        // the drawer open and its slide-in over: the row stays put (Stage 5.9a: the phone width's resize and media query
+        // change have come in viewport(); a 400 ms sleep here did not cover a tab's first phone emulation, 1.3-1.6 s)
         const at = `(document.body.classList.contains("drawer-open") || (setDrawer(true), false)) && ${ROW(other)} && JSON.stringify(${box(`${ROW(other)}.querySelector("a.session")`)})`;
         let r: Box | null = null;
         for (let i = 0, last = ""; i < 100; i++) {
@@ -117,7 +117,7 @@ export default [
         await page.until(`location.hash === ${JSON.stringify(`#${other}`)} && !${ROW(other)}.dataset.state && localStorage.getItem("piayn.unread.${other}") === null`, "a tap opens it, unread no more");
       } finally {
         await page.send("Emulation.setTouchEmulationEnabled", { enabled: false });
-        await page.send("Emulation.clearDeviceMetricsOverride", {});
+        await viewport(page, null);
       }
       expect(page.errors).toEqual([]);
     },

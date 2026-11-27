@@ -8,7 +8,7 @@
 // the cards count down (the value moves); with every schedule paused the chip says so and counts nothing. (Stage 5.5p,
 // D289) Tab stays in the sheet, as in the other sheets over the app.
 import { expect } from "bun:test";
-import { freshSession, layers, tabStaysIn, tr, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, layers, tabStaysIn, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
 
 const shown = `!document.getElementById("sched-sheet").hidden`;
 const card = (id: string) => `document.querySelector('#sch-list .sch-card[data-id="${id}"]')`;
@@ -91,7 +91,7 @@ export default [
       const { page } = ctx;
       try {
         for (const width of [390, 320]) {
-          await page.send("Emulation.setDeviceMetricsOverride", { width, height: 760, deviceScaleFactor: 1, mobile: true });
+          await viewport(page, { width, height: 760, deviceScaleFactor: 1, mobile: true });
           await page.until(`window.innerWidth === ${width}`, `${width} px`);
           await page.eval(`document.getElementById("sched-chip").click()`);
           await page.until(`${shown} && ${card("2")}`, "the sheet");
@@ -108,7 +108,7 @@ export default [
           await page.until(`!${shown} && ${layers(0)}`, "closed");
         }
       } finally {
-        await page.send("Emulation.clearDeviceMetricsOverride", {});
+        await viewport(page, null);
       }
       for (const id of ["1", "2"]) expect(await page.eval<number>(`fetch("/api/sessions/${sid}/schedules/${id}", { method: "DELETE", headers: { "content-type": "application/json" } }).then((r) => r.status)`)).toBe(200);
       expect(page.errors).toEqual([]);

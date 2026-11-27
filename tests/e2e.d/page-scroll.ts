@@ -9,19 +9,19 @@
 // the focus and a (stand-in) visual viewport is shorter (iOS's keyboard), and goes back when it grows again or the
 // focus leaves. The emulation, the stand-in and the tall element are taken away in any case.
 import { expect } from "bun:test";
-import { freshSession, submit, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, submit, viewport, type E2EStep } from "../helpers/e2e.ts";
 import type { Page } from "../helpers/browser.ts";
 
 const UA = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36";
 
 async function phone(page: Page, width: number, height: number): Promise<void> {
-  await page.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 2, mobile: true });
+  await viewport(page, { width, height, deviceScaleFactor: 2, mobile: true });
   await page.until(`window.innerWidth === ${width} && window.innerHeight === ${height}`, `${width} x ${height}`);
 }
 async function desktopAgain(page: Page): Promise<void> {
   await page.send("Emulation.setTouchEmulationEnabled", { enabled: false });
   await page.send("Emulation.setUserAgentOverride", { userAgent: "" });
-  await page.send("Emulation.clearDeviceMetricsOverride", {});
+  await viewport(page, null);
 }
 
 /** The document's height over the screen's, and where a scroll of it to the end lands (after a frame and a task). */

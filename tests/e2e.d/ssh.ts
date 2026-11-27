@@ -22,7 +22,7 @@ import { expect } from "bun:test";
 import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { freshSession, layers, postFromPage, shown, submit, tr, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, layers, postFromPage, shown, submit, tr, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
 import { removedAtEnd } from "../helpers/env.ts";
 import { fakeSsh, sshEnv } from "../helpers/ssh.ts";
 
@@ -119,12 +119,12 @@ export default [
       // every remote command went over the master (never a direct connection of its own)
       expect(fake.calls().filter((x) => x.mode === "fallback")).toEqual([]);
       // 390 px: the tab does not scroll sideways, the card fits
-      await page.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+      await viewport(page, { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
       try {
         await page.until(`innerWidth === 390 && document.getElementById("sidebar").inert`, "390 px, the app's phone layout");
         const fit = await page.eval<any>(`(() => { const p = document.getElementById("st-ssh"), r = ${card(id)}.getBoundingClientRect(); return { doc: document.documentElement.scrollWidth <= 390, pane: p.scrollWidth <= p.clientWidth, card: r.left >= 0 && r.right <= 390, wide: [...p.querySelectorAll("*")].filter((n) => n.getClientRects().length && n.getBoundingClientRect().right > 390.5).map((n) => n.className) }; })()`);
         expect(fit).toEqual({ doc: true, pane: true, card: true, wide: [] });
-      } finally { await page.send("Emulation.clearDeviceMetricsOverride", {}); }
+      } finally { await viewport(page, null); }
       await page.until(`innerWidth > 390`, "the desktop width again");
       await closeSettings(ctx);
       expect(page.errors).toEqual([]);

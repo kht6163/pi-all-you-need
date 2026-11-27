@@ -14,7 +14,7 @@
 import { expect } from "bun:test";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { freshSession, layers, postFromPage, submit, tr, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, layers, postFromPage, submit, tr, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
 
 export const serverEnv = { PIAYN_ARCHIFY_CHROME: "" };
 
@@ -280,14 +280,14 @@ export default [
         await page.send("Page.reload", {});
         await page.until(`!window.__e2ePnl && document.readyState === "complete" && typeof current !== "undefined" && current === ${JSON.stringify(a)} && ${canvasShown}`, "open in A after the reload");
         // 390 px: not by itself (it would cover the chat)
-        await page.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+        await viewport(page, { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
         try {
           await page.until(`innerWidth === 390`, "390 px");
           await go(b);
           await page.until(canvasHidden, "closed in B at 390 px");
           await go(a);
           expect(await page.eval(canvasHidden)).toBe(true);
-        } finally { await page.send("Emulation.clearDeviceMetricsOverride", {}); }
+        } finally { await viewport(page, null); }
         await page.until(`innerWidth > 900`, "the desktop again");
         await go(b);
         await go(a);

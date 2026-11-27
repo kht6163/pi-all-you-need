@@ -3,7 +3,7 @@
 // the log), Esc and Back close it, its Compact button opens the compaction dialog; at 390 px it is a bottom sheet over a
 // scrim (a click on the scrim closes it) with no sideways scroll. Runs on the fragment server with the stub model.
 import { expect } from "bun:test";
-import { freshSession, layers, submit, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, layers, submit, viewport, type E2EStep } from "../helpers/e2e.ts";
 
 const open = `(() => { const w = document.getElementById("cxp"); return !!w && !w.hidden; })()`;
 const loaded = `${open} && document.querySelector("#cxp-box .cxp-rows")`;
@@ -64,7 +64,7 @@ export default [
     async run(ctx) {
       const { page } = ctx;
       try {
-        await page.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+        await viewport(page, { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
         await page.until(`innerWidth === 390 && document.getElementById("sidebar").inert`, "390 px, the phone layout");
         await page.until(`!document.getElementById("meter").hidden`, "the meter");
         await page.eval(`document.getElementById("meter").click()`);
@@ -79,7 +79,7 @@ export default [
         await page.eval(`(() => { const s = document.querySelector(".cxp-scrim"); s.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })); s.click(); })()`);
         await page.until(`!${open} && ${layers(0)}`, "closed by the scrim");
       } finally {
-        await page.send("Emulation.clearDeviceMetricsOverride", {});
+        await viewport(page, null);
       }
       await page.until(`innerWidth > 899 && !document.getElementById("sidebar").inert`, "the desktop width again");
       expect(page.errors).toEqual([]);

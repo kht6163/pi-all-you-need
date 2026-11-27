@@ -5,7 +5,7 @@
 // button, no layer left). The viewport override is cleared and the sidebar shown again before the step ends.
 // Stage 3.4a: the menu is in the overlay registry: another opener (find, the launcher) and a route change close it.
 import { expect } from "bun:test";
-import { freshSession, layers, submit, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, layers, submit, viewport, type E2EStep } from "../helpers/e2e.ts";
 
 /** The fork menu shows on screen: not hidden, not inert, inside the viewport, and the topmost element at its centre. */
 const onScreen = `(() => {
@@ -36,11 +36,11 @@ export default [
       };
       try {
         // a phone: the drawer is closed (off-screen, inert); the menu opens over the transcript anyway
-        await page.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+        await viewport(page, { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
         await page.until(`innerWidth === 390 && document.getElementById("sidebar").inert && !document.body.classList.contains("drawer-open")`, "390 px, the drawer closed");
         await openAndEsc("#col .msg-assistant .ans-fork", "fork", "390 px Fork");
         await openAndEsc("#col .msg-user .msg-resend", "same", "390 px Resend");
-      } finally { await page.send("Emulation.clearDeviceMetricsOverride", {}); }
+      } finally { await viewport(page, null); }
       // a desktop with the sidebar collapsed (display:none)
       await page.until(`innerWidth > 899 && !document.getElementById("sidebar").inert`, "the desktop width again");
       await page.eval(`document.getElementById("side-close").click()`);
@@ -87,12 +87,12 @@ export default [
         await page.until(`${shut} && ${layers(0)}`, `${w}: a route change closed the menu`);
       };
       try {
-        await page.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+        await viewport(page, { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
         // the sidebar's inert comes from the `mobile` media-query listener, which runs after the resize event in the same
         // rendering update: waiting for it (not only innerWidth) keeps that resize (which closes the menu) out of the step
         await page.until(`innerWidth === 390 && document.getElementById("sidebar").inert && !document.body.classList.contains("drawer-open")`, "390 px, the drawer closed");
         await run("390 px");
-      } finally { await page.send("Emulation.clearDeviceMetricsOverride", {}); }
+      } finally { await viewport(page, null); }
       await page.until(`innerWidth > 899 && !document.getElementById("sidebar").inert`, "the desktop width again");
       await run("desktop");
       expect(page.errors).toEqual([]);

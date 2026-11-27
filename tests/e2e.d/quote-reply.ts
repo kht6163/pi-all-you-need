@@ -8,7 +8,7 @@
 // order and its card shows two; while it is on its way (the POST held) the x and "Remove all" are disabled.
 import { expect } from "bun:test";
 import { holdRequests } from "../helpers/browser.ts";
-import { freshSession, postFromPage, submit, tr, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, postFromPage, submit, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
 
 const OFFER = `document.querySelector(".qr-offer")`;
 const STRIP = `document.querySelector(".qr-strips")`; // (Stage 5.0t: the strips' box, hidden with none)
@@ -85,7 +85,7 @@ export default [
       await submit(page, "phone");
       await page.until(answered("stub reply: phone"), "answered");
       try {
-        await page.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+        await viewport(page, { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
         await page.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
         await page.until(`window.innerWidth === 390 && matchMedia("(pointer: coarse)").matches`, "390 px with touch");
         await page.eval(`document.getElementById("text").blur()`);
@@ -105,7 +105,7 @@ export default [
         expect([sb[0]! >= 0, sb[1]! <= 390]).toEqual([true, true]);
       } finally {
         await page.send("Emulation.setTouchEmulationEnabled", { enabled: false });
-        await page.send("Emulation.clearDeviceMetricsOverride", {});
+        await viewport(page, null);
       }
       expect(page.errors).toEqual([]);
     },

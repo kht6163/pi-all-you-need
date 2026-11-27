@@ -6,7 +6,7 @@
 // editor does not scroll sideways and its bar stays in sight. The definition is deleted at the end (later modules see
 // none). No refused request from the page.
 import { expect } from "bun:test";
-import { freshSession, submit, tr, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, submit, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
 
 const NAME = "e2e-rev";
 const col = `document.getElementById("sag-col")`;
@@ -75,7 +75,7 @@ export default [
     async run(ctx) {
       const { page } = ctx;
       try {
-        await page.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+        await viewport(page, { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
         await page.until(`innerWidth === 390`, "390 px");
         await page.eval(`location.hash = "#settings/agent-defs"`);
         await page.until(`!document.getElementById("st-agent-defs").hidden && !!${card}`, "the tab and the card");
@@ -89,7 +89,7 @@ export default [
         await page.eval(`document.getElementById("cf-ok").click()`);
         await page.until(`!${card} && !${key("ag-name")}`, "deleted");
       } finally {
-        await page.send("Emulation.clearDeviceMetricsOverride", {});
+        await viewport(page, null);
         await page.eval(`location.hash = ""`);
       }
       expect(page.errors).toEqual([]);

@@ -11,7 +11,7 @@
 import { expect } from "bun:test";
 import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { freshSession, layers, postFromPage, submit, tr, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, layers, postFromPage, submit, tr, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
 
 async function projectOf(ctx: E2ECtx, sid: string): Promise<{ id: string; path: string }> {
   const base = ctx.fragSrv.base;
@@ -108,7 +108,7 @@ export default [
     async run(ctx) {
       const { page: p } = ctx;
       try {
-        await p.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+        await viewport(p, { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
         await p.until(`window.innerWidth === 390 && document.getElementById("sidebar").inert`, "390 px");
         await submit(p, "/designs");
         await p.until(`${listShown} && ${layers(1)} && ${row(first, "h-ad-e2e-alpha")}`, "the list at 390 px");
@@ -128,7 +128,7 @@ export default [
         await p.until(`!${listShown} && ${canvasOn(first, "h-ad-e2e-alpha", 2)}`, "the canvas at 390 px");
         expect(await p.eval(`(() => { const r = document.getElementById("design").getBoundingClientRect(); return [Math.round(r.left), Math.round(r.width)]; })()`)).toEqual([0, 390]);
       } finally {
-        await p.send("Emulation.clearDeviceMetricsOverride", {});
+        await viewport(p, null);
       }
       expect(p.errors).toEqual([]);
     },

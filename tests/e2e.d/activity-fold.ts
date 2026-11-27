@@ -5,7 +5,7 @@
 // on stays folded; a group opened by hand stays open as it grows; off again, the others open as before. The choice is
 // kept in this browser (localStorage piayn.foldActivity).
 import { expect } from "bun:test";
-import { freshSession, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, viewport, type E2EStep } from "../helpers/e2e.ts";
 
 /** A state: a finished first turn, then a run of `n` calls (the last running) and, when `think`, a live thinking alone. */
 const STATE = (n: number, think = false) => `(() => {
@@ -48,7 +48,7 @@ export default [
       try {
         await page.eval(`openSettings("general")`);
         for (const width of [390, 360, 320]) {
-          await page.send("Emulation.setDeviceMetricsOverride", { width, height: 740, deviceScaleFactor: 1, mobile: true });
+          await viewport(page, { width, height: 740, deviceScaleFactor: 1, mobile: true });
           await page.until(`${BOX}.closest("label").getClientRects().length > 0 && document.documentElement.clientWidth === ${width}`, "the box in Settings > General");
           const fit = await page.eval<any>(`(() => { const l = ${BOX}.closest("label").getBoundingClientRect(), c = ${BOX}.closest(".st-card").getBoundingClientRect();
             return { inside: l.left >= c.left - 0.5 && l.right <= c.right + 0.5, page: document.documentElement.scrollWidth <= ${width}, tall: l.height >= 32,
@@ -59,7 +59,7 @@ export default [
         await page.until(`${BOX}.checked && localStorage.getItem("piayn.foldActivity") === "1"`, "on and kept");
         await page.eval(`closeSettings()`);
       } finally {
-        await page.send("Emulation.clearDeviceMetricsOverride", {});
+        await viewport(page, null);
       }
       // the single running card the log shows folded at once; a new run's group and live thinking stay folded as they go on
       expect(await page.eval(READ)).toEqual([null, false, null]);

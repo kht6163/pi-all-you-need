@@ -39,7 +39,7 @@ import { expect } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { freshSession, layers, postFromPage, shown, submit, tr, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, layers, postFromPage, shown, submit, tr, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
 
 const pipOpen = `!document.getElementById("pip").hidden`;
 const pipClosed = `document.getElementById("pip").hidden`;
@@ -175,10 +175,10 @@ export default [
       await submit(page, "STUB_LONG:3000");
       await page.until(`!document.getElementById("stop").hidden && ${reachable("stop")}`, "the session works; Stop not under the window");
       // narrower (900-1199px): the window sits above the composer instead
-      await page.send("Emulation.setDeviceMetricsOverride", { width: 1024, height: 768, deviceScaleFactor: 1, mobile: false });
+      await viewport(page, { width: 1024, height: 768, deviceScaleFactor: 1, mobile: false });
       try {
         await page.until(`innerWidth === 1024 && ${pipOpen} && document.getElementById("pip").dataset.form === "window" && ${reachable("stop")}`, "Stop not under the window at 1024px");
-      } finally { await page.send("Emulation.clearDeviceMetricsOverride", {}); }
+      } finally { await viewport(page, null); }
       await page.until(`innerWidth !== 1024 && ${pipOpen}`, "the usual width again");
       await page.eval(`document.getElementById("pip-text").focus()`);
       await page.key("Escape", "Escape", 27);
@@ -285,7 +285,7 @@ export default [
         await page.eval(`location.hash = "#${sid}"`);
         await page.until(`${shown} === "${sid}"`, "back in the session");
         // a phone: the bottom sheet over a scrim, a Back entry of its own
-        await page.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+        await viewport(page, { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
         try {
           await page.until(`matchMedia("(max-width: 899px)").matches`, "a phone's width");
           await page.eval(`document.getElementById("pip-btn").click()`);
@@ -298,7 +298,7 @@ export default [
           await page.until(`${pipOpen} && ${layers(1)}`, "the sheet again");
           await page.eval(`document.getElementById("pip-scrim").click()`);
           await page.until(`${pipClosed} && ${layers(0)}`, "its scrim closed it");
-        } finally { await page.send("Emulation.clearDeviceMetricsOverride", {}); }
+        } finally { await viewport(page, null); }
         await page.until(`!matchMedia("(max-width: 899px)").matches`, "the desktop width again");
         // the switch off: the panel closes and the button goes; on (its default) again: the button is back
         await page.eval(`document.getElementById("pip-btn").click()`);
@@ -389,13 +389,13 @@ export default [
         // narrower than 1200px an empty session's composer sits higher (18vh under it): the window rises above it, the
         // whole composer (its textarea and Send) clear; a wider screen: the stored 600px fits beside the main column
         for (const [w, h] of [[1024, 768], [1100, 1100], [1600, 900]]) {
-          await page.send("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: 1, mobile: false });
+          await viewport(page, { width: w, height: h, deviceScaleFactor: 1, mobile: false });
           try {
             await page.until(`innerWidth === ${w} && innerHeight === ${h} && ${w < 1200 ? `document.documentElement.dataset.view === "empty" && ` : ""}${pipOpen} && ${reachable("send")} && ${reachable("text")}`, `Send and the textarea reachable at ${w} x ${h}`);
             const [p, f] = [await rectOf(ctx, "pip"), await rectOf(ctx, "form")];
             expect(p[2]).toBe(600);
             if (w < 1200) expect(p[1]! + p[3]!).toBeLessThanOrEqual(f[1]!); // (the window ends above the composer)
-          } finally { await page.send("Emulation.clearDeviceMetricsOverride", {}); }
+          } finally { await viewport(page, null); }
         }
         await page.until(`innerWidth === ${iw} && ${pipOpen}`, "the usual width again");
         await page.until(`!document.getElementById("send").hidden && ${reachable("send")}`, "Send not under the docked window");
@@ -453,13 +453,13 @@ export default [
         expect(await rectOf(ctx, "pip")).toEqual(grown);
         // smaller screens: inside them, under the top bar (its head reachable); the stored values stay
         for (const [w, h] of [[1024, 768], [920, 600], [1280, 400]]) {
-          await page.send("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: 1, mobile: false });
+          await viewport(page, { width: w, height: h, deviceScaleFactor: 1, mobile: false });
           try {
             await page.until(`innerWidth === ${w} && innerHeight === ${h} && ${pipOpen}`, `${w} x ${h}`);
             const [l, t, rw, rh] = await rectOf(ctx, "pip");
             expect([w, h, l! >= 8, t! >= 56, l! + rw! <= w - 8, t! + rh! <= h - 8]).toEqual([w, h, true, true, true, true]);
             expect(await page.eval(geoNow)).toEqual(stored);
-          } finally { await page.send("Emulation.clearDeviceMetricsOverride", {}); }
+          } finally { await viewport(page, null); }
         }
         await page.until(`innerWidth === ${iw} && innerHeight === ${ih} && ${pipOpen}`, "the usual size again");
         expect(await rectOf(ctx, "pip")).toEqual(grown);
@@ -543,7 +543,7 @@ export default [
         expect([await geo(), await page.eval(`document.body.dataset.pipAx ?? null`)]).toEqual([null, null]);
         // the phone's sheet: full width, no handles, a drag and a double click on its head change nothing
         await other('{"w":500,"h":500,"x":40,"y":80,"ax":"l","ay":"t"}');
-        await page.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+        await viewport(page, { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
         try {
           await page.until(`matchMedia("(max-width: 899px)").matches && ${pipClosed}`, "a phone's width (the window closed)");
           await page.eval(`document.getElementById("pip-btn").click()`);
@@ -556,7 +556,7 @@ export default [
           expect([await rectOf(ctx, "pip"), await geo()]).toEqual([sheet, '{"w":500,"h":500,"x":40,"y":80,"ax":"l","ay":"t"}']);
           await page.eval(`history.back()`);
           await page.until(`${pipClosed} && ${layers(0)}`, "Back closed the sheet");
-        } finally { await page.send("Emulation.clearDeviceMetricsOverride", {}); }
+        } finally { await viewport(page, null); }
         await page.until(`!matchMedia("(max-width: 899px)").matches`, "the desktop width again");
         // the module leaves the default: nothing stored, docked, the panel closed
         await other(null);
@@ -649,7 +649,7 @@ export default [
       await page.eval(`document.getElementById("pip-close").click()`);
       await page.until(pipClosed, "closed");
       // the phone's sheet: the chip and its menu fit (no sideways scroll); Back closes the sheet and the menu with it
-      await page.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+      await viewport(page, { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
       try {
         await page.until(`matchMedia("(max-width: 899px)").matches`, "a phone's width");
         await page.eval(`document.getElementById("pip-btn").click()`);
@@ -660,7 +660,7 @@ export default [
         expect(await page.eval(`document.documentElement.scrollWidth`)).toBe(390);
         await page.eval(`history.back()`);
         await page.until(`${pipClosed} && ${layers(0)} && document.getElementById("pip-model-menu").hidden`, "Back closed the sheet and its menu");
-      } finally { await page.send("Emulation.clearDeviceMetricsOverride", {}); }
+      } finally { await viewport(page, null); }
       await page.until(`!matchMedia("(max-width: 899px)").matches`, "the desktop width again");
       expect(page.errors).toEqual([]);
     },
@@ -724,7 +724,7 @@ export default [
       await page.eval(`document.getElementById("pip-close").click()`);
       await page.until(pipClosed, "closed");
       // the phone's sheet: the search shows but takes no focus (its keyboard would cover the menu)
-      await page.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+      await viewport(page, { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
       try {
         await page.until(`matchMedia("(max-width: 899px)").matches`, "a phone's width");
         await page.eval(`document.getElementById("pip-btn").click()`);
@@ -735,7 +735,7 @@ export default [
         await page.eval(`history.back()`);
         await page.until(`${pipClosed} && ${layers(0)} && document.getElementById("pip-model-menu").hidden`, "Back closed the sheet and its menu");
       } finally {
-        await page.send("Emulation.clearDeviceMetricsOverride", {});
+        await viewport(page, null);
         // the app's own list again (the next load reads it from the server)
         await page.eval(`(() => { if (window.__e2eRows) modelRows = window.__e2eRows; delete window.__e2eRows; modelsAt = 0; })()`);
       }
@@ -789,7 +789,7 @@ export default [
       await page.eval(`document.getElementById("pip-close").click()`);
       await page.until(pipClosed, "closed");
       // the phone's sheet: the meter beside the chip (no sideways scroll); the dialog over the sheet, Back closes it first
-      await page.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+      await viewport(page, { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
       try {
         await page.until(`matchMedia("(max-width: 899px)").matches`, "a phone's width");
         await page.eval(`document.getElementById("pip-btn").click()`);
@@ -801,7 +801,7 @@ export default [
         await page.until(`document.getElementById("ctx-dialog").hidden && ${layers(1)} && ${pipOpen}`, "Back closed the dialog, the sheet stays");
         await page.eval(`history.back()`);
         await page.until(`${pipClosed} && ${layers(0)}`, "Back closed the sheet");
-      } finally { await page.send("Emulation.clearDeviceMetricsOverride", {}); }
+      } finally { await viewport(page, null); }
       await page.until(`!matchMedia("(max-width: 899px)").matches`, "the desktop width again");
       expect(page.errors).toEqual([]);
     },
@@ -849,7 +849,7 @@ export default [
       await page.eval(`document.getElementById("pip-close").click()`);
       await page.until(pipClosed, "closed");
       // the phone's sheet: the time and Copy in the answer's row, inside the width; Copy answers there too
-      await page.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+      await viewport(page, { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
       try {
         await page.until(`matchMedia("(max-width: 899px)").matches`, "a phone's width");
         await page.eval(`document.getElementById("pip-btn").click()`);
@@ -860,7 +860,7 @@ export default [
         await page.until(`${JSON.stringify(said)}.includes((${answer}).querySelector(".pip-copy span").textContent)`, "Copy answered in the sheet");
         await page.eval(`history.back()`);
         await page.until(`${pipClosed} && ${layers(0)}`, "Back closed the sheet");
-      } finally { await page.send("Emulation.clearDeviceMetricsOverride", {}); }
+      } finally { await viewport(page, null); }
       await page.until(`!matchMedia("(max-width: 899px)").matches`, "the desktop width again");
       expect(page.errors).toEqual([]);
     },
@@ -910,7 +910,7 @@ export default [
       await page.eval(`document.getElementById("pip-close").click()`);
       await page.until(pipClosed, "closed");
       // the phone's sheet: a pasted chip and the bubble's thumbnail inside its width (no sideways scroll)
-      await page.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+      await viewport(page, { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
       try {
         await page.until(`matchMedia("(max-width: 899px)").matches`, "a phone's width");
         await page.eval(`document.getElementById("pip-btn").click()`);
@@ -922,7 +922,7 @@ export default [
         await page.until(`document.getElementById("pip-atts").hidden`, "the sheet's ✕");
         await page.eval(`history.back()`);
         await page.until(`${pipClosed} && ${layers(0)}`, "Back closed the sheet");
-      } finally { await page.send("Emulation.clearDeviceMetricsOverride", {}); }
+      } finally { await viewport(page, null); }
       await page.until(`!matchMedia("(max-width: 899px)").matches`, "the desktop width again");
       expect(page.errors).toEqual([]);
     },
@@ -945,7 +945,7 @@ export default [
         await page.eval(`document.getElementById("pip-btn").click()`);
         await page.until(`${pipOpen} && document.getElementById("pip").dataset.form === "window"`, "the window");
         for (const [w, h, files] of [[1024, 768, false], [920, 600, false], [1600, 900, true]] as const) {
-          await page.send("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: 1, mobile: false });
+          await viewport(page, { width: w, height: h, deviceScaleFactor: 1, mobile: false });
           try {
             await page.until(`innerWidth === ${w} && innerHeight === ${h} && ${pipOpen}`, `${w} x ${h}`);
             if (files) {
@@ -964,7 +964,7 @@ export default [
               await page.eval(`closeFiles(false)`);
               await page.until(`!document.body.classList.contains("files-open")`, "the Files tile closed");
             }
-          } finally { await page.send("Emulation.clearDeviceMetricsOverride", {}); }
+          } finally { await viewport(page, null); }
         }
         expect(page.errors).toEqual([]);
       } finally {

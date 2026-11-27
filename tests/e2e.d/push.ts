@@ -14,7 +14,7 @@
 import { expect } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { freshSession, layers, postFromPage, shown, tr, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, layers, postFromPage, shown, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
 import { gitHttpRemote, gitIn, HTTP_BACKEND, type GitHttpRemote } from "../helpers/git-remote.ts";
 
 /** The loopback remote's port, chosen at load outside the kernel's ephemeral range (the server starts after the load). */
@@ -104,12 +104,12 @@ export default [
         await page.eval(type("release/login"));
         expect(await page.eval(`${act("push")}.disabled`)).toBe(false);
         // 390 px: the dialog fits the screen (no sideways scroll), its Push button is within it once scrolled to
-        await page.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 800, deviceScaleFactor: 1, mobile: true });
+        await viewport(page, { width: 390, height: 800, deviceScaleFactor: 1, mobile: true });
         try {
           await page.until(`window.innerWidth === 390`, "390 px");
           const r = await page.eval<number[]>(`(() => { const b = document.querySelector("#psh-dialog .psh-panel").getBoundingClientRect(); ${act("push")}.scrollIntoView({ block: "nearest" }); const s = ${act("push")}.getBoundingClientRect(); return [b.left, b.right, document.documentElement.scrollWidth, s.left, s.right, s.bottom]; })()`);
           expect([r[0]! >= 0, r[1]! <= 390, r[2]! <= 390, r[3]! >= 0, r[4]! <= 390, r[5]! <= 800]).toEqual([true, true, true, true, true, true]);
-        } finally { await page.send("Emulation.clearDeviceMetricsOverride", {}); }
+        } finally { await viewport(page, null); }
         // Push: exactly the previewed commit lands; the result's compare link (a new tab, no opener)
         await page.eval(`${act("push")}.click()`);
         await page.until(`document.getElementById("psh-body").dataset.phase === "done"`, "pushed", 30_000);

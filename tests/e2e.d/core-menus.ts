@@ -10,7 +10,7 @@
 // Stage 4.8e (D241): a window resize that leaves its size as it was (Chrome sends one late after a load that followed
 // device emulation) closes neither a row's session menu nor the project header menu; a real size change closes them.
 import { expect } from "bun:test";
-import { freshSession, headMenu, layers, shown, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, headMenu, layers, shown, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
 
 /** A real click (CDP mouse pressed + released) at the centre of the first element `sel` matches. */
 async function clickAt(ctx: E2ECtx, sel: string): Promise<void> {
@@ -155,12 +155,6 @@ export default [
       const { page } = ctx;
       await freshSession(ctx);
       const sameSize = `(dispatchEvent(new Event("resize")), [innerWidth, innerHeight].join("x"))`;
-      /** `change` makes the window's size change; waits until its resize event has come (after the app's listeners). */
-      const resized = async (change: () => Promise<unknown>, until: string, what: string) => {
-        await page.eval(`window.__e2eResized = 0, window.__e2eOnResize ??= () => window.__e2eResized++, addEventListener("resize", window.__e2eOnResize)`);
-        await change();
-        await page.until(`window.__e2eResized > 0 && ${until}`, what);
-      };
       const menus: [string, () => Promise<void>][] = [
         ["session-menu", async () => {
           await page.eval(`document.querySelector("#sessions .s-row.active .s-more").click()`);
@@ -174,13 +168,13 @@ export default [
           expect(await page.eval<string>(sameSize)).toBe(await page.eval<string>(`[innerWidth, innerHeight].join("x")`));
           await Bun.sleep(100); // (a close would have been at once: the listener runs inside dispatchEvent)
           expect([id, await page.eval<boolean>(`!document.getElementById("${id}").hidden`)]).toEqual([id, true]);
-          // the window's size changed: it closes (its place would be stale); then the window's own size again
-          await resized(() => page.send("Emulation.setDeviceMetricsOverride", { width: 1100, height: 760, deviceScaleFactor: 1, mobile: false }), `innerWidth === 1100 && document.getElementById("${id}").hidden && ${layers(0)}`, `${id} closed by a real resize`);
-          await resized(() => page.send("Emulation.clearDeviceMetricsOverride", {}), `innerWidth !== 1100`, "the window's own size again");
+          // the window's size changed: it closes (its place would be stale; viewport() waits for that resize event);
+          // then the window's own size again
+          await viewport(page, { width: 1100, height: 760, deviceScaleFactor: 1, mobile: false }, { until: `document.getElementById("${id}").hidden && ${layers(0)}`, what: `${id} closed by a real resize` });
+          await viewport(page, null);
         }
       } finally {
-        await page.send("Emulation.clearDeviceMetricsOverride", {});
-        await page.eval(`window.__e2eOnResize && removeEventListener("resize", window.__e2eOnResize)`).catch(() => {});
+        await viewport(page, null);
       }
       await page.eval(`document.querySelector('#side-view [data-side="recent"]').click()`);
       await page.until(`document.querySelector('#side-view [data-side="recent"]').getAttribute("aria-checked") === "true" && document.querySelector("#sessions .s-row.active")`, "the Recent view again");

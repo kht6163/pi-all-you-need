@@ -23,7 +23,7 @@
 // turns the switch off again, also when it fails (cleanup).
 import { expect } from "bun:test";
 import { join } from "node:path";
-import { freshSession, headMenu, postFromPage, submit, tr, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, headMenu, postFromPage, submit, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
 import { client } from "../helpers/http.ts";
 import { approveForTest, MCP_TEST_BUN } from "../helpers/mcp.ts";
 import type { E2ECtx } from "../helpers/e2e.ts";
@@ -170,7 +170,7 @@ export default [
         return [document.documentElement.scrollWidth <= innerWidth, r.left >= tr.left - 0.5 && r.right <= tr.right + 0.5, span.scrollWidth <= span.clientWidth, Math.min(...icons) >= 40, p.scrollWidth <= p.clientWidth]; })()`;
       try {
         for (const w of [390, 360, 320]) {
-          await page.send("Emulation.setDeviceMetricsOverride", { width: w, height: 844, deviceScaleFactor: 1, mobile: true });
+          await viewport(page, { width: w, height: 844, deviceScaleFactor: 1, mobile: true });
           await page.until(`innerWidth === ${w} && getComputedStyle(document.getElementById("st-tabs")).flexDirection === "row"`, `${w} px`);
           // (waited for, Stage 3.9r: since Stage 3.9p's LSP tab the chosen tab may come into view a frame after the click)
           await page.eval(`document.getElementById("st-tab-mcp").click()`);
@@ -186,16 +186,16 @@ export default [
         // widths set above, or the general click's — could land after a single scrollTo and bring the tab back for good;
         // seen once in four full runs)
         await page.until(`(() => { const t = document.getElementById("st-tabs"); t.scrollTo({ left: 0, behavior: "instant" }); return document.getElementById("st-tab-general").getBoundingClientRect().right > t.getBoundingClientRect().right; })()`, "the chosen tab out of the bar's view");
-        await page.send("Emulation.setDeviceMetricsOverride", { width: 330, height: 844, deviceScaleFactor: 1, mobile: true });
+        await viewport(page, { width: 330, height: 844, deviceScaleFactor: 1, mobile: true });
         await page.until(`innerWidth === 330 && (${tabBar("general")})[1]`, "the chosen tab in view after a resize");
         // 590 px (the widest with icon tabs): Stage 3.9f's twelve visible tabs filled 560 there; since Stage 3.9l's Agent
         // definitions the bar scrolls at every icon width: the chosen tab is in view, whole, the others 40 px or more
-        await page.send("Emulation.setDeviceMetricsOverride", { width: 590, height: 844, deviceScaleFactor: 1, mobile: true });
+        await viewport(page, { width: 590, height: 844, deviceScaleFactor: 1, mobile: true });
         await page.until(`innerWidth === 590`, "590 px");
         await page.eval(`document.getElementById("st-tab-mcp").click()`);
         await page.until(`(${tabBar("mcp")}).every(Boolean)`, "the chosen tab in view at 590 px");
       } finally {
-        await page.send("Emulation.clearDeviceMetricsOverride", {});
+        await viewport(page, null);
       }
       // (the media query's change event, which closes menus (setDrawer(false) > closeMenu), lands after innerWidth: wait for
       // it — the settings tab bar's orientation is set in the same dispatch — or it closes the header menu opened next)
@@ -285,7 +285,7 @@ export default [
           return [s.scrollWidth <= s.clientWidth, ch.right <= innerWidth + 0.5, !p || (pr.right <= innerWidth && pr.width > 20 && !!tail && tr.right <= pr.right + 0.5 && tail.scrollWidth <= Math.ceil(tr.width) && p.textContent.endsWith(tail.textContent)), document.documentElement.scrollWidth <= innerWidth]; })()`);
         const ok = [true, true, true, true];
         const phone = async (width: number) => {
-          await page.send("Emulation.setDeviceMetricsOverride", { width, height: 844, deviceScaleFactor: 1, mobile: true });
+          await viewport(page, { width, height: 844, deviceScaleFactor: 1, mobile: true });
           await page.until(`innerWidth === ${width} && document.getElementById("sidebar").inert`, `${width} px, the app's phone layout (the drawer closed)`);
         };
         const byVerb = (...names: string[]) => `[...document.querySelectorAll("#log .tool")].find((n) => ${JSON.stringify(names)}.includes(n.querySelector(".verb").textContent))`;
@@ -310,7 +310,7 @@ export default [
           await page.until(`!!(${fl}) && (${fl}).dataset.status === "error" && !!(${fl}).querySelector(".smc-tc") && !!(${fl}).querySelector("summary .badge")`, "the failed call, its badges", 30000);
           expect(await fits(fl)).toEqual(ok);
         } finally {
-          await page.send("Emulation.clearDeviceMetricsOverride", {});
+          await viewport(page, null);
         }
         await page.until(`innerWidth > 899 && !document.getElementById("sidebar").inert`, "the desktop width again");
         // Stop in the tab

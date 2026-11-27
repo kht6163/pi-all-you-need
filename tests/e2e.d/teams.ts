@@ -17,7 +17,7 @@
 // The module turns the "teams" switch on (POST /api/extensions) and leaves it on: the other modules use no team tool,
 // and no step pins the offered tools (harmless, README rule 3).
 import { expect } from "bun:test";
-import { freshSession, layers, postFromPage, shown, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, layers, postFromPage, shown, viewport, type E2EStep } from "../helpers/e2e.ts";
 
 /** The stub providers and key for the 3.5w step's second allowed model (rule 4; the same values as subagents.ts'). */
 export const serverEnv = { PIAYN_STUB_PROVIDERS: "1", PIAYN_STUB_KEY: "stub-e2e-key-0000000000000000" };
@@ -189,7 +189,7 @@ export default [
         // (the closed drawer; at 1280 px it is not). The drawer slides in (a 160 ms transform transition): the sizes are
         // measured once it has stopped (no running animation on the sidebar), not halfway (its left edge still < 0)
         expect(await page.eval(`document.getElementById("sidebar").inert`)).toBe(false);
-        await page.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+        await viewport(page, { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
         try {
           await page.until(`innerWidth === 390 && document.getElementById("sidebar").inert`, "390 px, the app's phone layout (the drawer closed)");
           await page.eval(`document.getElementById("menu").click()`);
@@ -204,7 +204,7 @@ export default [
           await page.until(`${toggle}.getAttribute("aria-expanded") === "false" && !${row(a)} && document.body.classList.contains("drawer-open") && ${layers(1)}`, "390 px: folded, the drawer still open");
           await page.key("Escape", "Escape", 27);
           await page.until(`!document.body.classList.contains("drawer-open") && ${layers(0)}`, "Esc: the drawer closed");
-        } finally { await page.send("Emulation.clearDeviceMetricsOverride", {}); }
+        } finally { await viewport(page, null); }
         expect(page.errors).toEqual([]);
       } finally {
         await page.eval(`(() => { try { localStorage.removeItem("${KEY}"); } catch {} const s = document.getElementById("search"); if (s && s.value) { s.value = ""; s.dispatchEvent(new Event("input")); } })()`);

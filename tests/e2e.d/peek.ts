@@ -18,7 +18,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gate, HOLD_HEAD, HOLD_TEXT } from "../helpers/gate.ts";
-import { freshSession, layers, postFromPage, tabStaysIn, tr, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, layers, postFromPage, tabStaysIn, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
 
 // the courier brings a child's answer to an idle parent after 50 ms (src/subagents.ts gatherMs; the subagents module's too)
 export const serverEnv = { PIAYN_SUBAGENT_GATHER_MS: "50" };
@@ -190,7 +190,7 @@ export default [
       // a phone: no panel; the line above the composer; its sheet from the bottom with the rows; a row's preview over it
       try {
         await page.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
-        await page.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+        await viewport(page, { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
         await page.until(`innerWidth === 390 && document.getElementById("lp-line").getClientRects().length && !document.getElementById("lp").getClientRects().length`, "390 px: the line, no panel");
         expect(await page.eval(`(() => { const l = document.getElementById("lp-line").getBoundingClientRect(), q = document.getElementById("form").getBoundingClientRect(); return [l.bottom <= q.top + 1, Math.round(l.height) >= 44, document.querySelector("#lp-line .lp-line-text").textContent === PiaynLib.subagentGroupText(PiaynLib.subagentGroupCounts(saChildren)), document.scrollingElement.scrollHeight - innerHeight]; })()`)).toEqual([true, true, true, 0]);
         await page.eval(`(() => { const b = document.getElementById("lp-line"); b.focus(); b.click(); })()`);
@@ -203,13 +203,13 @@ export default [
         await page.key("Escape", "Escape", 27);
         await page.until(`document.getElementById("lp-sheet").hidden && ${layers(0)} && document.getElementById("lp").contains(document.getElementById("lp-body")) && document.activeElement === document.getElementById("lp-line")`, "Esc: closed, the rows back in the panel, the focus on the line");
         // (Stage 5.8w, D318) a phone's keyboard up (480 px tall or less): no line, the log keeps its room; down: back
-        await page.send("Emulation.setDeviceMetricsOverride", { width: 360, height: 320, deviceScaleFactor: 2, mobile: true });
+        await viewport(page, { width: 360, height: 320, deviceScaleFactor: 2, mobile: true });
         await page.until(`innerHeight === 320 && !document.getElementById("lp-line").getClientRects().length && !document.getElementById("lp-line").hidden`, "360 x 320: no line");
-        await page.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+        await viewport(page, { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
         await page.until(`innerHeight === 844 && document.getElementById("lp-line").getClientRects().length`, "390 x 844: the line again");
       } finally {
         await page.send("Emulation.setTouchEmulationEnabled", { enabled: false });
-        await page.send("Emulation.clearDeviceMetricsOverride", {});
+        await viewport(page, null);
       }
       await page.until(`innerWidth > 899 && document.getElementById("lp").getClientRects().length`, "the desktop size, the panel again");
     },

@@ -10,7 +10,7 @@
 import { expect } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { freshSession, layers, postFromPage, shown, submit, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, layers, postFromPage, shown, submit, viewport, type E2EStep } from "../helpers/e2e.ts";
 
 /** The fragment server's gh: the fake (absolute path), a config folder that does not exist (a real gh would be signed out), short waits. */
 export const serverEnv = { PIAYN_GH: join(import.meta.dir, "..", "fixtures", "fake-gh"), PIAYN_PRWATCH_MS: "200", GH_CONFIG_DIR: "/nonexistent/piayn-e2e-gh" };
@@ -80,7 +80,7 @@ export default [
       await page.until(`document.getElementById("prw-dialog").hidden && ${layers(0)} && !document.getElementById("app").inert`, "closed by Esc");
       // 390 px: the dialog (two rows) fits; #7's own Stop asks in its row, Cancel keeps it, Stop ends it and leaves #8
       const row = (id: string, act: string) => `document.querySelector('#prw-body .prw-row[data-prw-id="${id}"] [data-prw-act="${act}"][data-prw-id="${id}"]')`;
-      await page.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 800, deviceScaleFactor: 1, mobile: true });
+      await viewport(page, { width: 390, height: 800, deviceScaleFactor: 1, mobile: true });
       try {
         await page.eval(`document.getElementById("prw-chip").click()`);
         await page.until(`${visible("prw-dialog")} && document.querySelectorAll("#prw-body .prw-row").length === 2`, "the dialog at 390 px");
@@ -96,7 +96,7 @@ export default [
         await page.until(`document.querySelectorAll("#prw-body .prw-row").length === 1 && !!${row(id8, "stop")} && document.getElementById("prw-chip").textContent.trim() === "PR #8" && !document.getElementById("prw-msg").hidden`, "#7 stopped, #8 left");
         await page.eval(`document.getElementById("prw-close").click()`);
         await page.until(`document.getElementById("prw-dialog").hidden && ${layers(0)}`, "closed");
-      } finally { await page.send("Emulation.clearDeviceMetricsOverride", {}); }
+      } finally { await viewport(page, null); }
       // /watch list: the dialog; /watch stop: the one left, the pill goes; the transcript has the notes
       await submit(page, "/watch list");
       await page.until(`${visible("prw-dialog")} && document.querySelectorAll("#prw-body .prw-row").length === 1`, "opened by /watch list");

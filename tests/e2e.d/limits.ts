@@ -5,7 +5,7 @@
 // "Wait for a limit" card, with "Limits seen lately" under it (Stage 3.9u2). A stopped wait leaves its gate closed on the stub model: the last step turns waiting off and
 // on again (setHours(0) drops every gate), so the next modules reach the stub at once; the setting ends at 6 h.
 import { expect } from "bun:test";
-import { freshSession, postFromPage, submit, tr, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, postFromPage, submit, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
 
 const LINE = `document.querySelector("#col .live-limit")`;
 const ROW = (sid: string) => `document.querySelector('#sessions .s-row[data-id="${sid}"]')`;
@@ -56,11 +56,11 @@ export default [
         await page.eval(`${LINE}.querySelector(".live-retry").click()`);
         await page.until(`${LINE} && ${LINE}.querySelector(".live-retry").disabled && /\\d/.test(${LINE}.querySelector(".live-retry").title)`, "Retry now waits 30 s");
         // a phone's width: the line wraps inside the screen
-        await page.send("Emulation.setDeviceMetricsOverride", { width: 360, height: 740, deviceScaleFactor: 1, mobile: true });
+        await viewport(page, { width: 360, height: 740, deviceScaleFactor: 1, mobile: true });
         try {
           await page.until(`innerWidth === 360`, "phone width");
           expect(await page.eval<boolean>(`${LINE}.querySelector(".live-retry").getBoundingClientRect().right <= innerWidth && ${LINE}.querySelector(".live-stop").getBoundingClientRect().right <= innerWidth && ${LINE}.getBoundingClientRect().right <= innerWidth`)).toBe(true);
-        } finally { await page.send("Emulation.clearDeviceMetricsOverride", {}); }
+        } finally { await viewport(page, null); }
         // (Stage 4.7l) Stop beside Retry now: the composer's Stop, the run and the wait end
         expect(await page.eval<string>(`${LINE}.querySelector(".live-stop").textContent`)).toBe(await tr(page, "limits.stop"));
         await page.eval(`${LINE}.querySelector(".live-stop").click()`);

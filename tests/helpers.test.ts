@@ -32,7 +32,7 @@ import { appSource, between, commandRegs, commandRunner, cssSource, fnBody, html
 import { testSandbox } from "./helpers/sandbox.ts";
 import { FakeEl, fakeDoc, MemStorage, ser } from "./helpers/fakedom.ts";
 import { findChrome, holdRequests, launchBrowser, snapWrapped, type Browser, type Page } from "./helpers/browser.ts";
-import { E2E_DIR, E2E_MODULE_NAME, E2E_RECOVER_MS, E2E_STEP_MS, e2eServerEnv, guardPage, lagSummary, loadE2ESteps, pruneHistory, recoverAfterFailure, reportedErrors, runStep, serverActivity, takeErrors, type E2ECtx } from "./helpers/e2e.ts";
+import { E2E_DIR, E2E_MODULE_NAME, E2E_RECOVER_MS, E2E_STEP_MS, e2eServerEnv, guardPage, lagSummary, loadE2ESteps, pruneHistory, recoverAfterFailure, reportedErrors, runStep, serverActivity, takeErrors, viewport, type E2ECtx } from "./helpers/e2e.ts";
 import { E2E_FILES, E2E_FRAGMENTS, E2E_WEIGHT_NEW, E2E_WEIGHTS, e2eModuleName, e2eShare, e2eWeights } from "./helpers/e2e-suite.ts";
 
 cleanEnv();
@@ -681,6 +681,46 @@ describe("browser (Stage 3.0g)", () => {
     }
     expect(page.errors).toEqual([]);
   }, E2E_STEP_MS);
+  test.skipIf(!chrome)("viewport (Stage 5.9a): after a size change it waits for the page's late resize and its media query change (innerWidth alone does not); an unchanged size waits for no resize", async () => {
+    const { page } = await shared();
+    // the page's listeners get the trusted resize and the media query change of its rendering update 400 ms late, in
+    // one task: as after a tab's first phone emulation in headless Chrome (1.3-1.6 s, Stage 5.8c)
+    const html = `<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><script>
+      let pending = null; const queued = [], mq = matchMedia("(max-width: 899px)"); window.seen = [];
+      addEventListener("resize", (e) => { if (!e.isTrusted) return; e.stopImmediatePropagation(); pending ??= setTimeout(() => { pending = null; dispatchEvent(new Event("resize")); for (const f of queued.splice(0)) f(); }, 400); }, true);
+      addEventListener("resize", () => seen.push("resize " + innerWidth));
+      mq.addEventListener("change", () => { const f = () => seen.push("phone " + mq.matches); if (pending) queued.push(f); else f(); });
+    </script><p>sizes</p>`;
+    const srv = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response(html, { headers: { "content-type": "text/html" } }) });
+    const phone = { width: 390, height: 844, deviceScaleFactor: 1, mobile: true };
+    try {
+      await page.send("Page.navigate", { url: `http://127.0.0.1:${srv.port}/` });
+      await page.until(`location.protocol === "http:" && document.readyState === "complete" && window.seen`, "the page");
+      const own = await page.eval<number>("innerWidth");
+      // the old wait: innerWidth is 390 at once, the page has seen nothing yet
+      await page.send("Emulation.setDeviceMetricsOverride", phone);
+      await page.until("innerWidth === 390", "390 px");
+      expect(await page.eval("seen")).toEqual([]);
+      await page.until("seen.length === 2", "the late resize");
+      expect(await page.eval("seen.splice(0)")).toEqual(["resize 390", "phone true"]);
+      // viewport(): back, and to a phone again, each seen in full when it returns (the until after it too)
+      await viewport(page, null, { until: `innerWidth === ${own}`, what: "its own width" });
+      expect(await page.eval("seen.splice(0)")).toEqual([`resize ${own}`, "phone false"]);
+      await viewport(page, phone);
+      expect(await page.eval("seen.splice(0)")).toEqual(["resize 390", "phone true"]);
+      await viewport(page, phone); // (the same size: no resize to wait for)
+      await viewport(page, null);
+      await viewport(page, null);
+      expect(await page.eval("seen")).toEqual([`resize ${own}`, "phone false"]);
+      await expect(viewport(page, null, { until: "false", what: "never", ms: 200 })).rejects.toThrow(`the viewport at the window's own size (${own}x`);
+    } finally {
+      await page.send("Emulation.clearDeviceMetricsOverride", {});
+      await page.send("Page.navigate", { url: "about:blank" });
+      await page.until(`location.href === "about:blank" && document.readyState === "complete"`, "about:blank");
+      srv.stop(true);
+    }
+    expect(page.errors).toEqual([]);
+  }, E2E_STEP_MS);
   test.skipIf(!chrome)("Page.key (Stage 3.5x): text is what the keyDown types (a letter; \"\\r\" with Enter submits an <input>'s form); without it only key handlers see the press", async () => {
     const { page } = await shared();
     await page.eval(`document.body.innerHTML = '<form><input id="in"></form>'; window.seen = []; document.forms[0].addEventListener("submit", (e) => { e.preventDefault(); seen.push("submit"); }); document.getElementById("in").addEventListener("keydown", (e) => seen.push(e.key)); document.getElementById("in").focus(); true`);
@@ -874,6 +914,10 @@ describe("browser e2e step modules (Stage 3.3b)", () => {
   // The calls a module must not make (they would register outside the browser describe or start something at load),
   // in code only (codeText); a method of that name (`/x/.test(s)`) is not one.
   const forbidden = (src: string) => [...codeText(src).matchAll(/(?<![.\w$])(test|it|describe|beforeAll|afterAll|beforeEach|afterEach|startServer|spawnServe|launchBrowser|tmpHome|freePort)\b(?:\.\w+)?\s*\(/g)].map((m) => m[1]);
+  // (README rule 12, Stage 5.9a) a module changes the page's size through viewport() (it waits for the resize event and
+  // the frames after it), never by the Emulation commands themselves; incoming.ts keeps its own wait (Stage 5.8c)
+  const sendsSize = (src: string) => /["'`]Emulation\.(?:set|clear)DeviceMetricsOverride["'`]/.test(src);
+  const OWN_SIZE_WAIT = new Set(["incoming.ts"]);
 
   test("tests/e2e.d: every module loads with a valid shape (steps named once, serverEnv without conflicts), starts with freshSession, calls no test() / server / Chrome and takes only expect from bun:test", () => {
     for (const [s, want] of [["test(\"x\", () => {});", ["test"]], ["describe.skip(\"x\", f)", ["describe"]], ["await startServer({})", ["startServer"]], ["/^#\\d+$/.test(location.hash)", []],
@@ -881,6 +925,8 @@ describe("browser e2e step modules (Stage 3.3b)", () => {
       ['{ name: "it (the pill) opens", run }', []], ["page.eval(`it (x) ${it(1)}`)", ["it"]], ["const u = \"http://x\"; test(u)", ["test"]],
       ["const r = /[/]it (x)/.test(s); a / b; it(2)", ["it"]], ["x(`${f({ a: 1 })} test (`); describe()", ["describe"]]] as const) expect([s, forbidden(s)]).toEqual([s, [...want]]);
     expect(codeText("a(\"//\"); // c\n/* d\ne */ b")).toBe("a(\"  \");     \n    \n     b"); // lines and code columns kept
+    expect([sendsSize(`await page.send("Emulation.setDeviceMetricsOverride", { width: 390 })`), sendsSize("p.send('Emulation.clearDeviceMetricsOverride', {})"),
+      sendsSize("await viewport(page, { width: 390, height: 844, deviceScaleFactor: 1, mobile: true }); await viewport(page, null)")]).toEqual([true, true, false]);
     const all = readdirSync(E2E_DIR);
     // a .ts that the loader would skip (its name) is a mistake, not a silent no-op; README.md is the only other file
     expect(all.filter((f) => f !== "README.md" && !E2E_MODULE_NAME.test(f))).toEqual([]);
@@ -891,6 +937,7 @@ describe("browser e2e step modules (Stage 3.3b)", () => {
     for (const m of mods) {
       const src = readFileSync(join(E2E_DIR, m.file), "utf8");
       for (const name of forbidden(src)) bad.push(`${m.file}: calls ${name}(`);
+      if (sendsSize(src) && !OWN_SIZE_WAIT.has(m.file)) bad.push(`${m.file}: sends Emulation.*DeviceMetricsOverride itself (README rule 12: viewport())`);
       for (const [, names] of src.matchAll(/import\s*\{([^}]*)\}\s*from\s*["']bun:test["']/g))
         for (const n of names!.split(",").map((x) => x.trim()).filter(Boolean)) if (n !== "expect" && !n.startsWith("type ")) bad.push(`${m.file}: imports ${n} from bun:test`);
       if (/import\s+(?!type\b)[^{;]*from\s*["']bun:test["']/.test(src)) bad.push(`${m.file}: a default or namespace import of bun:test`);

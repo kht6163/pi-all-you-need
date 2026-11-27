@@ -4,7 +4,7 @@
 // among them) is at least 44 px high; with no touch at the default size the close button stays 36 x 36 and the segments
 // under 40 px. The step puts the emulation back (touch off, the size cleared) in any case, and closes Settings.
 import { expect } from "bun:test";
-import { freshSession, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, viewport, type E2EStep } from "../helpers/e2e.ts";
 
 /** #st-close's size and the visible tab's segment heights. */
 const sizes = `(() => { const c = document.getElementById("st-close").getBoundingClientRect();
@@ -27,7 +27,7 @@ export default [
         await page.until(`document.getElementById("settings").hidden && location.hash === ${JSON.stringify(`#${sid}`)}`, "settings closed");
       };
       try {
-        await page.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+        await viewport(page, { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
         await page.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
         await page.until(`window.innerWidth === 390 && ${coarse}`, "390 px with touch");
         for (const tab of ["general", "extensions"]) {
@@ -38,7 +38,7 @@ export default [
         await close();
       } finally {
         await page.send("Emulation.setTouchEmulationEnabled", { enabled: false });
-        await page.send("Emulation.clearDeviceMetricsOverride", {});
+        await viewport(page, null);
       }
       // no touch at the desktop's size: as before
       await page.until(`window.innerWidth > 899 && !${coarse}`, "the desktop size with no touch");

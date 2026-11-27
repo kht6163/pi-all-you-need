@@ -58,7 +58,8 @@ export default [
 
 Helpers in `tests/helpers/e2e.ts`: `freshSession(ctx, server?)`, `layers(n)`, `shown`, `listed`, `menuActs(id)`,
 `headMenu(page)`, `submit(page, text)` (the composer), `tr(page, key, params?)` (`PiaynI18n.t` in the page),
-`postFromPage(page, path, body)` (a POST that is meant to succeed), `E2E_STEP_MS`.
+`postFromPage(page, path, body)` (a POST that is meant to succeed), `viewport(page, size | null, { until? })` (rule 12),
+`E2E_STEP_MS`.
 
 ## Rules
 
@@ -110,10 +111,13 @@ Checked by `tests/helpers.test.ts` ("browser e2e step modules") unless marked *(
     (rule 9). Its last step deletes that session and removes the project (`POST /api/projects/<id>/remove`), even when an
     earlier step failed (keep the ids in a module variable; return early when there are none), and turns off any switch
     it turned on: later modules click New in the fragment server's own project. Example: `pr-watch.ts`.
-12. **A width change waits for the app's sign, not `innerWidth`** *(by hand)*. After `Emulation.setDeviceMetricsOverride`
-    `innerWidth` is new at once, but the app's media query listeners run at the next rendering update (app.js `mobile`
-    "change" closes the drawer). Wait for what the listener does (at 390 px: `#sidebar` inert), and measure a panel
-    that slides in once `getAnimations()` on it is empty. Example: `teams.ts` (Stage 3.6c).
+12. **A size change goes through `viewport(page, size)`** (`null`: the window's own size again; Stage 5.9a).
+    After `Emulation.setDeviceMetricsOverride` `innerWidth` is new at once, but the resize event and the app's media
+    query listeners (app.js `mobile` "change" closes the drawer and the menus) run at the next rendering update, which
+    headless Chrome delays by 1.3-1.6 s after a tab's first phone emulation: `viewport()` waits for the resize at the
+    new size and two frames after it (then its `until`), in the step's `finally` too. A module never sends the two
+    Emulation commands itself (`incoming.ts` still does, with its own wait: Stage 5.8c). Measure a panel that slides
+    in once `getAnimations()` on it is empty. Example: `teams.ts` (Stage 3.6c).
 13. **A request held back with DevTools goes through `holdRequests`** *(by hand)*. `holdRequests(page, pattern)`
     (`tests/helpers/browser.ts`) turns the Fetch domain on; wait for `hold.paused()` before judging what the page shows
     without the request, and let it go with `hold.release()` (it continues each paused request by its id, then turns

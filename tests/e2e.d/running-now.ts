@@ -7,7 +7,7 @@
 // that session (the board closes). At 390 px, opened from the drawer's button: one column filling the screen, nothing
 // wider than it. The schedule is cancelled at the end.
 import { expect } from "bun:test";
-import { freshSession, layers, postFromPage, tr, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, layers, postFromPage, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
 
 const shown = `!document.getElementById("rn-board").hidden`;
 const row = (id: string) => `document.querySelector('#rn-matrix .rn-row[data-sid="${id}"]')`;
@@ -76,7 +76,7 @@ export default [
       const { page } = ctx;
       await freshSession(ctx);
       try {
-        await page.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+        await viewport(page, { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
         await page.until(`window.innerWidth === 390 && document.getElementById("sidebar").inert`, "390 px, the drawer closed");
         await page.eval(`document.getElementById("menu").click()`);
         await page.until(`document.body.classList.contains("drawer-open") && document.getElementById("rn-btn").getClientRects().length`, "the drawer with the button");
@@ -92,7 +92,7 @@ export default [
         await page.key("Escape", "Escape", 27);
         await page.until(`!${shown} && ${layers(0)}`, "Esc closed it");
       } finally {
-        await page.send("Emulation.clearDeviceMetricsOverride", {});
+        await viewport(page, null);
       }
       const del = await page.eval<number>(`fetch("/api/sessions/${idle}/schedules/${sched}", { method: "DELETE", headers: { "content-type": "application/json" } }).then((r) => r.status)`);
       expect(del).toBe(200);

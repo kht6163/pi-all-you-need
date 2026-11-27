@@ -109,6 +109,36 @@ export async function manifestFetched(page: Page, ms = 5000): Promise<void> {
   await within(page.send("Page.getAppManifest", {}), ms).catch((e: any) => { throw new Error(`the page's manifest not fetched: ${e?.message ?? e}`); });
 }
 
+/** What viewport() sets: Emulation.setDeviceMetricsOverride's size (CSS px), scale and whether it is a phone. */
+export type ViewportSize = { width: number; height: number; deviceScaleFactor: number; mobile: boolean };
+/** The page's resize log (installed once per document by viewport(), emptied at each call): "<w>x<h>" per resize event. */
+const VIEWPORT_ARM = `(() => { const v = window.__e2eViewport || (window.__e2eViewport = { log: [] }); if (!v.on) { v.on = () => v.log.push(innerWidth + "x" + innerHeight); addEventListener("resize", v.on); } v.log = []; return innerWidth + "x" + innerHeight; })()`;
+/** Two animation frames: the rendering update that ran the resize and its media query listeners, then one more. */
+const TWO_FRAMES = `new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))`;
+
+/**
+ * (Stage 5.9a) The page's viewport set to `size` (Emulation.setDeviceMetricsOverride; null: the window's own again,
+ * Emulation.clearDeviceMetricsOverride) and the change landed in the page. innerWidth and innerHeight read the new size
+ * as soon as the command returns, but the resize event, the media query "change" listeners (app.js `mobile`: the drawer
+ * and every menu close; the 699 px ones draw the boards again; pip closes a form that no longer fits) run at the page's
+ * next rendering update, which headless Chrome delays by 1.3-1.6 s after a tab's first phone emulation (Stage 5.8c,
+ * D313) and under load by more: a step that waited for innerWidth alone opened a menu or a sheet that the late resize
+ * then closed (incoming). This waits for a resize event at the new size (when the size changed), then two frames (the
+ * media query listeners run in the resize's update, before its frame callbacks), then `o.until` (a module's own sign,
+ * e.g. `#sidebar` inert; `o.what` names it). In a step's finally too: on a page that works it ends within those frames.
+ */
+export async function viewport(page: Page, size: ViewportSize | null, o: { until?: string; what?: string; ms?: number } = {}): Promise<void> {
+  const ms = o.ms ?? 8000;
+  const before = await page.eval<string>(VIEWPORT_ARM);
+  if (size) await page.send("Emulation.setDeviceMetricsOverride", size);
+  else await page.send("Emulation.clearDeviceMetricsOverride", {});
+  const now = size ? `${size.width}x${size.height}` : await page.eval<string>(`innerWidth + "x" + innerHeight`);
+  const label = `the viewport at ${size ? now : `the window's own size (${now})`}`;
+  if (now !== before) await page.until(`window.__e2eViewport.log.includes(${JSON.stringify(now)}) && innerWidth + "x" + innerHeight === ${JSON.stringify(now)}`, `${label}: its resize event`, ms);
+  await within(page.eval(TWO_FRAMES), ms).catch((e: any) => { throw new Error(`${label}: two frames after it did not come: ${e?.message ?? e}`); });
+  if (o.until) await page.until(o.until, `${label}: ${o.what ?? o.until}`, ms);
+}
+
 /**
  * A module's starting point (each module's first step calls it; it never relies on where an earlier module left the
  * page): a fresh load of `server`'s app (a marker left in the old document must be gone, so a load that only changed

@@ -14,7 +14,7 @@
 // on pr-comment's block, nothing overflows at 390 px; the switch goes back to its default (also when the step fails).
 import { expect } from "bun:test";
 import type { Page } from "../helpers/browser.ts";
-import { freshSession, postFromPage, tr, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, postFromPage, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
 
 const FORGET = `pushOn = null; spendOn = null; tagsOn = null; dsnOn = null; hmOn = null;`;
 const KNOWN = `[pushOn, spendOn, tagsOn, dsnOn, hmOn]`;
@@ -96,11 +96,11 @@ export default [
         await page.until(`document.activeElement === ${block("pr-comment")}.querySelector('[aria-checked="true"]')`, "pr-comment's switch focused");
         expect(await page.eval(`(() => { const r = ${block("pr-comment")}.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; })()`)).toBe(true);
         // a phone: nothing wider than the card or the page
-        await page.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+        await viewport(page, { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
         await page.until(`innerWidth === 390`, "390 px");
         await page.until(`(() => { const g = ${group}; return !!g && document.documentElement.scrollWidth <= innerWidth && g.scrollWidth <= g.clientWidth && [...g.querySelectorAll(".se-sub")].every((s) => s.scrollWidth <= s.clientWidth); })()`, "no overflow at 390 px");
       } finally {
-        await page.send("Emulation.clearDeviceMetricsOverride", {});
+        await viewport(page, null);
         expect(await postFromPage(page, "/api/extensions", { id: "push", on: null })).toBe(200);
       }
       expect((await server()).get("push")).toBe(false);

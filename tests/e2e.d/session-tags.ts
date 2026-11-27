@@ -9,7 +9,7 @@
 // one drawn (asked before b was made) is left out - b's row and its open ⋯ menu stay; the search and launcher checks on
 // b do not depend on the temp folder's random name (the project's path is searched too).
 import { expect } from "bun:test";
-import { freshSession, layers, postFromPage, tr, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, layers, postFromPage, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
 
 const row = (id: string) => `document.querySelector('#sessions .s-row[data-id="${id}"]')`;
 const chips = (id: string) => `[...(${row(id)}?.querySelectorAll(".s-tags .s-tag") || [])].map((n) => n.textContent).join(",")`;
@@ -162,10 +162,10 @@ export default [
     timeout: 30_000,
     async run(ctx) {
       const { page } = ctx;
-      await page.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 800, deviceScaleFactor: 1, mobile: true });
+      await viewport(page, { width: 390, height: 800, deviceScaleFactor: 1, mobile: true });
       try {
-        // (the phone media query too: its change handler closes the drawer, and under load it can land after
-        // innerWidth already reads 390 — so the wait opens the drawer again until it stays open)
+        // (the phone media query's change handler closed the drawer the step before left open; viewport() waited for
+        // it: open it again)
         await page.until(`innerWidth === 390 && matchMedia("(max-width: 899px)").matches`, "390 px");
         await page.until(`(document.body.classList.contains("drawer-open") || (setDrawer(true), false))`, "the drawer");
         // (still open from the step before, where Clear left it open: the button closes it, then opens it again)
@@ -180,7 +180,7 @@ export default [
         await page.until(`document.getElementById("tag-filter").hidden`, "the strip closed");
         await page.eval(`setDrawer(false)`);
       } finally {
-        await page.send("Emulation.clearDeviceMetricsOverride", {});
+        await viewport(page, null);
       }
       expect(await postFromPage(page, "/api/extensions", { id: "session-tags", on: false })).toBe(200);
       await page.until(`!${visible("#tag-filter-btn")} && !document.querySelector("#sessions .s-tags")`, "nothing of it with the switch off");

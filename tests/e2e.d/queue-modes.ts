@@ -6,7 +6,7 @@
 // submit while the message before is still on its way is not sent and says so (the POST held with holdRequests).
 import { expect } from "bun:test";
 import { holdRequests } from "../helpers/browser.ts";
-import { freshSession, postFromPage, submit, tr, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, postFromPage, submit, tr, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
 
 const BTN = (mode: string) => `document.querySelector('#queue-bar [data-mode="${mode}"]')`;
 // a real Enter key press (CDP modifiers: Ctrl 2, Meta 4, Shift 8); `text` "\\r" is what a plain Enter types
@@ -190,7 +190,7 @@ export default [
       await page.until(`${bubble("line one\n\nline two")} && ${users} === 1 && document.getElementById("text").value === ""`, "Ctrl+Enter sent the lines as one message");
       await page.until(answered("stub reply: line one"), "answered");
       try {
-        await page.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+        await viewport(page, { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
         await page.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
         await page.until(`matchMedia("(pointer: coarse)").matches`, "a touch screen");
         expect(await page.eval<string | null>(`document.getElementById("text").getAttribute("enterkeyhint")`)).toBe("enter");
@@ -207,7 +207,7 @@ export default [
         await page.until(answered("stub reply: touch one"), "answered on touch");
       } finally {
         await page.send("Emulation.setTouchEmulationEnabled", { enabled: false });
-        await page.send("Emulation.clearDeviceMetricsOverride", {});
+        await viewport(page, null);
       }
       expect(page.errors).toEqual([]);
     },

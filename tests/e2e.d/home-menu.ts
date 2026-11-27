@@ -5,7 +5,7 @@
 // (sessionClose: its stream ends, current null; the hash and the header follow) and opens it again at the end; the
 // emulation is put back in any case.
 import { expect } from "bun:test";
-import { freshSession, layers, tr, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, layers, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
 
 const BTN = `document.getElementById("home-menu")`;
 const shownNow = `(${BTN}.getClientRects().length > 0)`;
@@ -31,7 +31,7 @@ export default [
         await page.until(`!document.getElementById("launcher").hidden && ${layers(1)}`, "the launcher");
         await page.key("Escape", "Escape", 27);
         await page.until(`document.getElementById("launcher").hidden && ${layers(0)} && document.activeElement === ${BTN}`, "closed, the focus back on the button");
-        await page.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+        await viewport(page, { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
         await page.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
         await page.until(`window.innerWidth === 390 && matchMedia("(pointer: coarse)").matches`, "390 px with touch");
         const r = await page.eval<number[]>(`(() => { const b = ${BTN}.getBoundingClientRect(), m = document.getElementById("menu").getBoundingClientRect(), hit = getComputedStyle(${BTN}, "::before");
@@ -43,7 +43,7 @@ export default [
         expect(r[4]).toBe(1);
       } finally {
         await page.send("Emulation.setTouchEmulationEnabled", { enabled: false });
-        await page.send("Emulation.clearDeviceMetricsOverride", {});
+        await viewport(page, null);
       }
       await page.eval(`openSession(${JSON.stringify(sid)})`);
       await page.until(`!${shownNow}`, "hidden again with the session open");

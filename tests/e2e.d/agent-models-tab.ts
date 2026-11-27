@@ -9,7 +9,7 @@
 // 44 x 44; at 760 px every tab name is whole (the bar scrolls). The server's list is empty again at the end (later
 // modules see none). No refused request from the page.
 import { expect } from "bun:test";
-import { freshSession, postFromPage, tr, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, postFromPage, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
 
 const STUB = "piayn-stub/stub";
 const ROW = `document.querySelector('#sml-list input[name="sml-model"][value="${STUB}"]')`;
@@ -112,7 +112,7 @@ export default [
       const { page } = ctx;
       expect(await postFromPage(page, "/api/settings/subagent-models", { model: STUB, on: true })).toBe(200);
       try {
-        await page.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+        await viewport(page, { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
         await page.until(`innerWidth === 390 && matchMedia("(max-width: 599px)").matches`, "390 px");
         // the Models tab chosen: the Subagents & team tab is an icon with a dot (its number visually hidden)
         await page.eval(`document.getElementById("st-tab-models").click()`);
@@ -140,14 +140,14 @@ export default [
         expect(await page.eval(`[...document.querySelectorAll("#sml-chips .sml-x")].map((x) => { const r = x.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)]; })`)).toEqual([[44, 44], [44, 44]]);
         // 760 px (a row of named tabs): every name whole (the bar scrolls instead), the badge a pill, no sideways page
         await page.send("Emulation.setTouchEmulationEnabled", { enabled: false });
-        await page.send("Emulation.setDeviceMetricsOverride", { width: 760, height: 844, deviceScaleFactor: 1, mobile: false });
+        await viewport(page, { width: 760, height: 844, deviceScaleFactor: 1, mobile: false });
         await page.until(`innerWidth === 760 && !matchMedia("(max-width: 599px)").matches`, "760 px");
         await page.eval(`document.getElementById("st-tab-models").click()`);
         await page.until(`!document.getElementById("st-models").hidden`, "the Models tab at 760 px");
         expect(await page.eval(`[[...document.querySelectorAll("#st-tabs [role=tab] span")].filter((s) => s.scrollWidth > s.clientWidth + 1).length, getComputedStyle(document.getElementById("sml-badge")).fontSize, document.documentElement.scrollWidth <= innerWidth]`)).toEqual([0, "11px", true]);
       } finally {
         await page.send("Emulation.setTouchEmulationEnabled", { enabled: false });
-        await page.send("Emulation.clearDeviceMetricsOverride", {});
+        await viewport(page, null);
         await page.eval(`(() => { const q = document.getElementById("sml-q"); q.value = ""; smlState = { ...smlState, list: smlState.list.filter((k) => !k.includes("xxxx")) }; smlRender(); })()`);
         expect(await postFromPage(page, "/api/settings/subagent-models", { model: STUB, on: false })).toBe(200); // (none allowed again)
       }

@@ -6,7 +6,7 @@
 // subagent's session (the board closes), and so does Enter on a square. At 390 px it is one column filling the screen, nothing wider than it.
 // Stage 5.6b (D291): it is Running now's second tab (#rn-board, data-tab subagents): the tabs, their counts, one layer.
 import { expect } from "bun:test";
-import { freshSession, layers, postFromPage, tr, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, layers, postFromPage, tr, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
 
 const altB = async (ctx: E2ECtx) => {
   for (const type of ["keyDown", "keyUp"]) await ctx.page.send("Input.dispatchKeyEvent", { type, key: "b", code: "KeyB", modifiers: 1, windowsVirtualKeyCode: 66, nativeVirtualKeyCode: 66 });
@@ -100,7 +100,7 @@ export default [
       const { page } = ctx;
       await freshSession(ctx);
       try {
-        await page.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+        await viewport(page, { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
         await page.until(`window.innerWidth === 390`, "390 px");
         await altB(ctx);
         await page.until(`${shown} && ${layers(1)} && ${cell(done)} && document.querySelector("#sb-detail .sb-detail-name")`, "the board at 390 px with a card");
@@ -116,7 +116,7 @@ export default [
         await altB(ctx);
         await page.until(`!${shown} && ${layers(0)}`, "Alt+B closed it");
       } finally {
-        await page.send("Emulation.clearDeviceMetricsOverride", {});
+        await viewport(page, null);
       }
       expect(page.errors).toEqual([]);
     },

@@ -4,7 +4,7 @@
 // question and the call's card lists the answers. A second card at 390 px fits the screen and is declined. A third one
 // is left by writing in the chat instead.
 import { expect } from "bun:test";
-import { freshSession, submit, tr, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, submit, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
 
 const QUESTIONS = [
   { header: "Database", question: "Which database should the service use for its records?", options: [{ label: "Postgres", description: "One server" }, { label: "SQLite", description: "A file" }] },
@@ -56,7 +56,7 @@ export default [
     timeout: 30_000,
     async run(ctx) {
       const { page } = ctx;
-      await page.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+      await viewport(page, { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
       try {
         await page.until(`innerWidth === 390`, "phone width");
         await submit(page, ASK);
@@ -67,7 +67,7 @@ export default [
         await page.eval(`${CARD}.querySelector(".ask-decline").click()`);
         await page.until(`!${CARD}`, "declined", 15_000);
         await page.until(`[...document.querySelectorAll("#col .ask-call[data-state=declined]")].length === 1`, "the call says declined");
-      } finally { await page.send("Emulation.clearDeviceMetricsOverride", {}); }
+      } finally { await viewport(page, null); }
       expect(page.errors).toEqual([]);
     },
   },
