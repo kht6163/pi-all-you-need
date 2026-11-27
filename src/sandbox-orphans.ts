@@ -14,8 +14,9 @@
 //   even one whose home is somewhere inside this one's), nor any other bwrap (a project's folder is bound at its own
 //   path, a scratch HOME from homes/).
 // So another home's (its server gone too), another user's and a live server's are never touched. Each is killed as
-// killSandbox() kills a run() (project-sandbox.ts killSandboxPid: SIGSTOP, its children, then it), its start time
-// checked again just before and after the stop. Not here: push's jail (it binds data/push folders at their own paths,
+// killSandbox() kills a run() (project-sandbox.ts killSandboxPid: SIGSTOP, its children, then it), all of the above and
+// its start time read again just before and after the stop (Stage 5.8j); a zombie is left to init; nothing when this
+// process is pid 1 itself (a container without an init: its own live sandboxes would have it for their parent). Not here: push's jail (it binds data/push folders at their own paths,
 // has no fwd.py, and its git ends by itself). The server logs the count.
 import { readdirSync, readFileSync, readlinkSync } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -30,11 +31,11 @@ export type ProcRow = { pid: number; ppid: number; start: string; uids: number[]
  * bind, archify, design and lsp binds) and how many arguments each takes. Reading stops at anything else: the command,
  * or an option the server never gives (whatever follows it is not read as options: fewer matches, never more).
  */
-const BWRAP_OPTIONS: Record<string, number> = {
+const BWRAP_OPTIONS: ReadonlyMap<string, number> = new Map(Object.entries({
   "--bind": 2, "--ro-bind": 2, "--ro-bind-try": 2, "--symlink": 2, "--setenv": 2,
   "--proc": 1, "--dev": 1, "--tmpfs": 1, "--chdir": 1, "--hostname": 1,
   "--unshare-all": 0, "--die-with-parent": 0, "--new-session": 0, "--clearenv": 0,
-};
+})); // (a Map: an argv word like "constructor" is no option)
 const BINDS = new Set(["--bind", "--ro-bind", "--ro-bind-try"]);
 
 /**
@@ -45,7 +46,7 @@ export function bwrapBinds(argv: readonly string[]): { binds: [string, string][]
   const binds: [string, string][] = [];
   let i = 1;
   for (; i < argv.length; ) {
-    const n = BWRAP_OPTIONS[argv[i]!];
+    const n = BWRAP_OPTIONS.get(argv[i]!);
     if (n === undefined || i + n >= argv.length) break;
     if (BINDS.has(argv[i]!)) binds.push([argv[i + 1]!, argv[i + 2]!]);
     i += 1 + n;
@@ -62,12 +63,15 @@ export function isOrphanSandbox(p: ProcRow, o: { runDir: string; uid: number; bw
   return bwrapBinds(p.argv).binds.some(([src, dst]) => resolve(src) === src && dirname(src) === run && src !== run && dst.startsWith("/run/piayn/"));
 }
 
-/** /proc's row of a process whose parent is pid 1 (the reaper's first filter), or undefined (another parent, gone, unreadable). */
+/**
+ * /proc's row of a live process whose parent is pid 1 (the reaper's first filter), or undefined (another parent, gone,
+ * a zombie: init reaps it, nothing to kill; unreadable).
+ */
 function orphanRow(pid: number): ProcRow | undefined {
   try {
     const st = readFileSync(`/proc/${pid}/stat`, "utf8");
     const f = st.slice(st.lastIndexOf(")") + 2).split(" ");
-    if (f[1] !== "1") return undefined;
+    if (f[1] !== "1" || f[0] === "Z" || f[0] === "X") return undefined;
     const uids = (/^Uid:\s+(.*)$/m.exec(readFileSync(`/proc/${pid}/status`, "utf8"))?.[1] ?? "").trim().split(/\s+/).map(Number);
     const exe = readlinkSync(`/proc/${pid}/exe`);
     const argv = readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0");
@@ -75,20 +79,14 @@ function orphanRow(pid: number): ProcRow | undefined {
     return { pid, ppid: 1, start: f[19]!, uids, exe, argv };
   } catch { return undefined; }
 }
-/** Whether pid is still the process with that start time and parent pid 1. */
-function stillOrphan(pid: number, start: string): boolean {
-  try {
-    const st = readFileSync(`/proc/${pid}/stat`, "utf8");
-    const f = st.slice(st.lastIndexOf(")") + 2).split(" ");
-    return f[1] === "1" && f[19] === start;
-  } catch { return false; }
-}
 
 /**
  * Kills the sandboxes a dead server of this home left (the home whose data/run is `runDir`; the head of this file) and
  * says how many. `bwrap`: the program to look for (default sandbox.ts bwrapPath(); none found: nothing to look for).
  */
 export function reapOrphanSandboxes(runDir: string, o: { bwrap?: string } = {}): number {
+  // (pid 1 itself, e.g. a container without an init: its own live sandboxes would have it for their parent)
+  if (process.pid === 1) return 0;
   let bwrap: string;
   try { bwrap = o.bwrap ?? bwrapPath(); } catch { return 0; }
   const uid = process.getuid?.();
@@ -97,12 +95,15 @@ export function reapOrphanSandboxes(runDir: string, o: { bwrap?: string } = {}):
   try { names = readdirSync("/proc"); } catch { return 0; }
   // the whole list first: a killed outer bwrap's pid 1, still dying when the scan came to it, would have PPID 1 by then
   const found: ProcRow[] = [];
+  const is = (p: ProcRow | undefined): p is ProcRow => !!p && isOrphanSandbox(p, { runDir, uid, bwrap });
   for (const n of names) {
     if (!/^\d+$/.test(n)) continue;
     const p = orphanRow(Number(n));
-    if (p && isOrphanSandbox(p, { runDir, uid, bwrap })) found.push(p);
+    if (is(p)) found.push(p);
   }
+  // read again just before and after the stop: the same process (start time), still all of the above
+  const still = (p: ProcRow) => { const now = orphanRow(p.pid); return is(now) && now.start === p.start; };
   let killed = 0;
-  for (const p of found) if (stillOrphan(p.pid, p.start) && killSandboxPid(p.pid, () => stillOrphan(p.pid, p.start))) killed++;
+  for (const p of found) if (still(p) && killSandboxPid(p.pid, () => still(p))) killed++;
   return killed;
 }

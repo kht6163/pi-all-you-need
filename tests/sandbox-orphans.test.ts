@@ -68,6 +68,14 @@ describe("which process is an orphaned sandbox of this home", () => {
     expect(isOrphanSandbox(yes["a command sandbox"]!, { ...o, runDir: `${RUN}/` })).toBe(true);
   });
 
+  test("a word an object has (constructor, __proto__, toString) is no option: the reading stops there (Stage 5.8j)", () => {
+    for (const w of ["constructor", "__proto__", "toString", "hasOwnProperty"]) {
+      expect([w, bwrapBinds([BW, w, ...ENTRY, ...CMD])]).toEqual([w, { binds: [], end: 1 }]);
+      expect([w, bwrapBinds([BW, ...ENTRY, w, ...ENTRY])]).toEqual([w, { binds: [[`${RUN}/entry.sh`, "/run/piayn/entry.sh"]], end: 4 }]);
+      expect([w, isOrphanSandbox(row([w, ...ENTRY, ...TAIL]), o)]).toEqual([w, false]);
+    }
+  });
+
   test("the server's own sandbox argv reads to its command", () => {
     const runDir = join(tmp, "parse", "run");
     for (const l of [{ workspace: "/p", net: "off" as const, runDir }, { workspace: "/p", net: "proxy" as const, proxySocket: join(runDir, "proxy", "proxy.sock"), runDir, home: { src: join(tmp, "parse", "homes", "p1"), dst: "/run/piayn/home" }, readOnly: ["/q"] }]) {
