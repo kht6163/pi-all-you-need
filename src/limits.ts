@@ -3,6 +3,8 @@
 // text, and the status and headers the request's `fetch` saw) and gives one verdict. Nothing here waits, stores, or
 // sends: src/limit-gate.ts does that. Only the error text is certain to reach this code; headers come from the
 // recording fetch (limit-gate.ts) for the adapters that take one, or from a request's onResponse.
+// (Stage 6.0a, D328; pi-pocket 0.30.1 #370) A Claude Fable limit is Fable's alone: a claim that names it, and an Anthropic
+// 429 for a Fable model with no claim of the windows every model shares (five_hour, seven_day), hold that model only.
 // A leaf module (no imports).
 
 /** The headers worth keeping from a response: limits and times, never a key or a token. */
@@ -58,6 +60,8 @@ export type Classified =
 
 export type LimitInput = {
     provider: string;
+    /** The request's model (Stage 6.0a, D328: an Anthropic 429 for Claude Fable without a shared claim is Fable's). */
+    modelId?: string;
     /** `AssistantMessage.errorMessage`. */
     message: string;
     facts?: ResponseFacts | undefined;
@@ -219,14 +223,27 @@ function retryAfter(headers: Record<string, string>, now: number): number | unde
     return Number.isNaN(date) ? undefined : date;
 }
 
-/** The reset a response's headers tell, if any, and the scope it speaks for. */
+/** The Claude models that have their own subscription pool (Stage 6.0a, D328; pi-ai 1.6.1: claude-fable-5, -5-1, -5-2). */
+const FABLE_MODEL = /^claude-fable(?:-|$)/i;
+/** A claim for one model's cap (seven_day_opus, five_hour_fable): the model's, not the sign-in's. */
+const MODEL_CLAIM = /opus|sonnet|haiku|fable/i;
+/** The claims that name the windows every model of the sign-in shares. */
+const SHARED_CLAIM = /^(?:five_hour|seven_day)$/i;
+
+/**
+ * The reset a response's headers tell, if any, and the scope it speaks for. `fable429`: a 429 of Anthropic's for a Claude
+ * Fable model (Stage 6.0a, D328; pi-pocket 0.30.1 #370): Fable has its own pool, so a subscription 429 from it without a
+ * claim of the shared windows holds Fable only, not every model of the sign-in.
+ */
 function fromHeaders(
     headers: Record<string, string>,
     now: number,
+    fable429 = false,
 ): { resetAt?: number; account: boolean; model: boolean; long?: true } {
     // Claude subscription: windows that cover the sign-in. A claim for one model's cap (seven_day_opus) is the model's.
     const unified = headers["anthropic-ratelimit-unified-status"];
-    const claim = headers["anthropic-ratelimit-unified-representative-claim"] ?? "";
+    const claim = headers["anthropic-ratelimit-unified-representative-claim"]?.trim() ?? "";
+    const modelLimit = MODEL_CLAIM.test(claim) || (fable429 && !SHARED_CLAIM.test(claim));
 
     // The windows by name: a rejected 5-hour window waits for its reset; a rejected 7-day window is days away.
     const week = headers["anthropic-ratelimit-unified-7d-status"] === "rejected";
@@ -241,8 +258,8 @@ function fromHeaders(
 
         return {
             ...(reset === undefined ? {} : { resetAt: reset }),
-            account: !/opus|sonnet|haiku/i.test(claim),
-            model: /opus|sonnet|haiku/i.test(claim),
+            account: !modelLimit,
+            model: modelLimit,
             ...(week ? { long: true as const } : {}),
         };
     }
@@ -256,8 +273,8 @@ function fromHeaders(
             // no window status by name: the claim names the window that decided (five_hour, seven_day, seven_day_opus)
             return {
                 ...(reset === undefined ? {} : { resetAt: reset }),
-                account: !/opus|sonnet|haiku/i.test(claim),
-                model: /opus|sonnet|haiku/i.test(claim),
+                account: !modelLimit,
+                model: modelLimit,
                 ...(/seven_day|\b7d\b|week/i.test(claim) ? { long: true as const } : {}),
             };
         }
@@ -480,7 +497,8 @@ export function classify(input: LimitInput): Classified {
     }
 
     const headers = facts?.headers ?? {};
-    const fromHeader = fromHeaders(headers, now);
+    const fable429 = status === 429 && input.provider === "anthropic" && FABLE_MODEL.test(input.modelId ?? "");
+    const fromHeader = fromHeaders(headers, now, fable429);
 
     // A conflict is a refusal of this request, not of load: it waits only when the response itself says when to try
     // again (a header). pi-durable's own short retries still cover a conflict that clears at once.

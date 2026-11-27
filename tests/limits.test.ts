@@ -12,6 +12,7 @@ import { isRetryableAssistantError } from "@earendil-works/pi-ai/utils/retry";
 import { classify, durationMs, limitLike, resetHeaderAt, responseFacts } from "../src/limits.ts";
 import { isLimitResend, LIMIT_HANDLE, LimitGate, MANUAL_GAP_MS, parseSimulate, refusalText, SEEN_MAX, SIM_KINDS, simulatedResponse, span } from "../src/limit-gate.ts";
 import { createLimits, limitTuning } from "../src/features/limits.ts";
+import { tmpHome } from "./helpers/env.ts";
 
 const now0 = Date.parse("2026-10-23T12:00:00Z");
 const ask = (message: string, status?: number, headers: Record<string, string> = {}, provider = "p") =>
@@ -545,5 +546,82 @@ describe("observations and simulated limits (Stage 3.9u2)", () => {
     expect(l.gate.simulations()).toMatchObject([{ kind: "codex", seconds: 60 }]);
     expect(logs.some((x) => x.includes("PIAYN_LIMIT_SIMULATE left out: bogus"))).toBe(true);
     expect(createLimits({ file: join(tmpdir(), `piayn-limits-none-${process.pid}`, "limits.json"), log: () => {} }).gate.simulations()).toEqual([]);
+  });
+});
+
+// ---- Stage 6.0a (D328): a Claude Fable limit holds Fable only (pi-pocket 0.30.1 #370) --------------------------------
+
+describe("Claude Fable limits (Stage 6.0a, D328)", () => {
+  const tmp6a = tmpHome("piayn-limits-6a-");
+  const AMBIGUOUS = "429 This request would exceed your account's rate limit. Please try again later.";
+  const unified = { "anthropic-ratelimit-unified-status": "rejected", "anthropic-ratelimit-unified-reset": epoch(3_600_000) };
+  const fable = (message: string, status: number | undefined, headers: Record<string, string>, provider = "anthropic", modelId = "claude-fable-5-2") =>
+    classify({ provider, modelId, message, now: now0, ...(status === undefined ? {} : { facts: responseFacts(status, new Headers(headers)) }) }) as any;
+
+  test("a claim that names Fable is the model's, in each window (pi-pocket ea549298)", () => {
+    for (const [window, claim, long] of [["unified", "fable", false], ["unified-5h", "five_hour_fable", false], ["unified-7d", "seven_day_fable", true]] as const) {
+      const v = fable("429 rate_limit_error", 429, { [`anthropic-ratelimit-${window}-status`]: "rejected", [`anthropic-ratelimit-${window}-reset`]: epoch(3_600_000), "anthropic-ratelimit-unified-representative-claim": claim }, "p", "m");
+      expect(v).toMatchObject({ type: "limit", scope: "model", resetAt: now0 + 3_600_000, source: "header", backoff: false });
+      expect(v.long === true).toBe(long);
+    }
+  });
+
+  test("an Anthropic 429 for a Fable model without a shared claim stays on Fable; five_hour / seven_day stay the sign-in's (fa2265f9, 1584cf20)", () => {
+    // pi-ai 1.6.1's Fable ids for provider anthropic: claude-fable-5, -5-1, -5-2
+    for (const id of ["claude-fable-5", "claude-fable-5-1", "claude-fable-5-2"]) expect(fable(AMBIGUOUS, 429, unified, "anthropic", id).scope).toBe("model");
+    for (const claim of ["unknown_window", " five_hour_fable "]) expect(fable(AMBIGUOUS, 429, { ...unified, "anthropic-ratelimit-unified-representative-claim": claim }).scope).toBe("model");
+    expect(fable(AMBIGUOUS, 429, { ...unified, "anthropic-ratelimit-unified-representative-claim": "five_hour" })).toMatchObject({ type: "limit", scope: "account", resetAt: now0 + 3_600_000 });
+    expect(fable(AMBIGUOUS, 429, { ...unified, "anthropic-ratelimit-unified-representative-claim": "seven_day" })).toMatchObject({ type: "limit", scope: "account", long: true });
+    // a named window with no claim stays on Fable too: only a claim makes it shared
+    expect(fable(AMBIGUOUS, 429, { "anthropic-ratelimit-unified-5h-status": "rejected" }).scope).toBe("model");
+    // another model, another provider, or not a 429: as before (the sign-in's)
+    for (const [provider, id, status] of [["anthropic", "claude-opus-5-5", 429], ["other", "claude-fable-5-2", 429], ["anthropic", "claude-fablex", 429], ["anthropic", "claude-fable-5-2", 503]] as const) {
+      expect(fable(AMBIGUOUS, status, unified, provider, id)).toMatchObject({ type: "limit", scope: "account" });
+    }
+  });
+
+  test("the gate: a Fable wait does not hold Opus; an Opus limit of the sign-in still holds the next model", async () => {
+    const g = setup([{ error: AMBIGUOUS, status: 429, headers: unified }, { text: "opus answer" }, { error: AMBIGUOUS, status: 429, headers: unified }]);
+    const at = (id: string) => ({ provider: "anthropic", id, api: "faux" });
+    const ask6 = (id: string) => g.models.streamSimple(at(id), CTX, { sessionId: "s1" }).result();
+    expect((await ask6("claude-fable-5-2")).stopReason).toBe("deferred");
+    expect(g.gate.gates().map((x) => x.key)).toEqual(["anthropic/claude-fable-5-2"]);
+    const opus = await ask6("claude-opus-5-5");
+    expect(opus.stopReason).toBe("stop");
+    expect(opus.content[0].text).toBe("opus answer");
+    expect(g.inner.calls.length).toBe(2);
+    // Opus's own 429 of the sign-in: the account gate holds Haiku, which is not sent
+    expect((await ask6("claude-opus-5-5")).stopReason).toBe("deferred");
+    expect(g.gate.gates().map((x) => x.key).sort()).toEqual(["anthropic", "anthropic/claude-fable-5-2"]);
+    expect((await ask6("claude-haiku-4-5")).stopReason).toBe("deferred");
+    expect(g.inner.calls.length).toBe(3);
+  });
+
+  test("limits.json version 2: an Anthropic gate of the sign-in kept by version 1 is dropped once, its waiter goes at its next look; other gates stay (3709b4fa)", async () => {
+    const file = join(tmp6a, "limits.json");
+    const kept = (provider: string) => ({ key: provider, scope: "account", provider, kind: "reset", what: "usage", since: now0, until: now0 + 3_600_000, subscription: true, tries: 1, state: "waiting" });
+    const wid = `${LIMIT_HANDLE}old-1`;
+    const waiters = [{ id: wid, key: "anthropic", conv: "7", since: now0, tries: 1, seenAt: now0 }, { id: `${LIMIT_HANDLE}old-2`, key: "openai", conv: "8", since: now0, tries: 1, seenAt: now0 }];
+    const v1 = JSON.stringify({ version: 1, hours: 12, gates: [kept("anthropic"), kept("openai")], waiters, seen: [] });
+    writeFileSync(file, v1);
+    const rebuilt = { messages: [{ role: "user", content: "again", timestamp: 0 }] };
+    const h = setup([{ text: "fable answer" }], { file, rebuild: async () => ({ context: rebuilt, sessionId: "s1" }) });
+    expect(h.gate.hours()).toBe(12);
+    expect(h.gate.gates().map((x) => x.provider)).toEqual(["openai"]);
+    expect(h.gate.waitFor("7")).toBeUndefined();
+    expect(h.gate.waitFor("8")).toMatchObject({ provider: "openai", scope: "account" });
+    // the waiter of the dropped gate: its next look sends the request (rebuilt), no wait
+    const fableModel = { provider: "anthropic", id: "claude-fable-5-2", api: "faux" };
+    const back = await h.models.fetchDeferred(fableModel, { provider: "anthropic", modelId: "claude-fable-5-2", api: "faux", id: wid, pollAfterMs: 1000 }, {});
+    expect(back.stopReason).toBe("stop");
+    expect(h.inner.calls.length).toBe(1);
+    expect(h.inner.calls[0].context).toBe(rebuilt);
+    const saved = JSON.parse(readFileSync(file, "utf8"));
+    expect(saved.version).toBe(2);
+    expect(saved.gates.map((x: any) => x.key)).toEqual(["openai"]);
+    expect(saved.waiters.map((x: any) => x.key)).toEqual(["openai"]);
+    // version 2 keeps an Anthropic gate of the sign-in (a five_hour claim): dropped once only
+    writeFileSync(file, v1.replace('"version":1', '"version":2'));
+    expect(setup([], { file }).gate.gates().map((x) => x.provider).sort()).toEqual(["anthropic", "openai"]);
   });
 });

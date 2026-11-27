@@ -608,7 +608,7 @@ export class LimitGate {
       const attempt = await this.#attempt(inner, model, context, options, out, () => { if (canary) this.#open(canary); });
       if (attempt.type === "done") { this.#forget(w); return; }
       const text = String(attempt.message.errorMessage ?? "");
-      const verdict = classify({ provider: String(model?.provider ?? ""), message: text, facts: attempt.facts, now: this.#now(), contextOverflow: isContextOverflow(attempt.message) });
+      const verdict = classify({ provider: String(model?.provider ?? ""), modelId: String(model?.id ?? ""), message: text, facts: attempt.facts, now: this.#now(), contextOverflow: isContextOverflow(attempt.message) });
       if (verdict.type === "other" || isAborted(signal)) {
         const status = attempt.facts?.status;
         if (verdict.type === "other" && !isAborted(signal) && ((status !== undefined && SEEN_STATUS.has(status)) || limitLike(text))) this.#observe(model, attempt, { decision: "fail", why: `not waited for: ${verdict.why}` });
@@ -1036,18 +1036,22 @@ export class LimitGate {
     }));
     const waiters = [...this.#waiters.values()].map((w) => { w.savedSeen = w.seenAt; return { id: w.id, key: w.key, conv: w.conv, since: w.since, tries: w.tries, told: w.told, seenAt: w.seenAt, reasoning: w.reasoning }; });
     try {
-      writeFileSync(`${file}.tmp`, JSON.stringify({ version: 1, hours: this.#hours, gates, waiters, seen: this.#observed }), { mode: 0o600 });
+      writeFileSync(`${file}.tmp`, JSON.stringify({ version: 2, hours: this.#hours, gates, waiters, seen: this.#observed }), { mode: 0o600 });
       renameSync(`${file}.tmp`, file);
     } catch (e) { this.#deps.log("limits not saved:", String((e as any)?.message ?? e)); }
   }
 
-  /** The hours, gates and waiters of the last run. A missing, unreadable or odd file means no limit is known. */
+  /**
+   * The hours, gates and waiters of the last run. A missing, unreadable or odd file means no limit is known. Version 1
+   * (before Stage 6.0a, D328) may hold a Claude Fable limit as the whole sign-in's: its Anthropic gates of the sign-in are
+   * dropped, once (the next save is version 2); one canary finds out again, and their waiters send at their next look.
+   */
   #load(): void {
     const file = this.#deps.file;
     if (!file) return;
     let saved: any;
     try { saved = JSON.parse(readFileSync(file, "utf8")); } catch { return; }
-    if (!saved || saved.version !== 1) return;
+    if (!saved || (saved.version !== 1 && saved.version !== 2)) return;
     if ((LIMIT_HOURS as readonly number[]).includes(saved.hours)) this.#hours = saved.hours;
     const now = this.#now();
     const text = (v: unknown, max = 300) => (typeof v === "string" && v.length <= max ? v : undefined);
@@ -1059,6 +1063,7 @@ export class LimitGate {
       if (this.#hours <= 0 || since > now + 60_000 || since < now - 7 * 86_400_000 || until > since + 25 * 3_600_000) continue;
       const modelId = text(each.modelId, 200);
       if (key !== (each.scope === "account" ? provider : `${provider}/${modelId ?? ""}`)) continue;
+      if (saved.version === 1 && provider === "anthropic" && each.scope === "account") continue;
       const refusing = each.state === "refusing";
       if (refusing && until <= now) continue;
       const what: LimitWhat = each.what === "usage" || each.what === "overload" ? each.what : "rate";
