@@ -8,6 +8,7 @@
 import { attachWorktree, branchSession, checkModelChoice, checkSendable, context, deleteSession, deleteSessionLocked, forkPoint, ForkRefused, forkSession, imageInput, InputRejected, resendFork, resendPoint, resendText, sendMessage, SessionGone, sessionProject, sessionWorktree, withSessionLock, worktreeField, type Agent, type ProviderChecks } from "../agent.ts";
 import type { Backends } from "../backend.ts";
 import { maskAll, maskDeep } from "../mask.ts";
+import { personRequest } from "../mcp/tools.ts";
 import type { Project, ProjectStore } from "../projects.ts";
 import { ExpansionTooLarge, type Expanded } from "../prompts.ts";
 import { badRequestId, refusalBody } from "../refusal.ts";
@@ -177,8 +178,9 @@ export function registerForkRoutes({ sessionRoute, json, log, agent, codedError,
       // the fork has its own model (own) or the source's choice: chooseNext picks under the lock, as POST /messages.
       // A send refused after all (the checks above make that rare): a fork this request made goes again (no empty
       // "(edit)" session left behind; the source's resends keep its id, which then finds no live session).
+      // (Stage 6.0g, D332) a person's message: its request id marked so (a repeat carries the same mark)
       try {
-        await sendMessage(forked, expanded?.text ?? text, { requestId, thinkingLevel: agent.thinkingLevel, whenBusy: "steer", attachments: prepared, model: own ? undefined : next, choose: agent.chooseNext, command: expanded });
+        await sendMessage(forked, expanded?.text ?? text, { requestId: personRequest(requestId), thinkingLevel: agent.thinkingLevel, whenBusy: "steer", attachments: prepared, model: own ? undefined : next, choose: agent.chooseNext, command: expanded });
       } catch (e) {
         if (!again) await undoFork(id, forked, pid, made);
         throw e;

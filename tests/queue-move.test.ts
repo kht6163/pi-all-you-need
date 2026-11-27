@@ -175,7 +175,7 @@ describe("the interrupt task (in-process)", () => {
     const { openAgent, createSession, sendMessage, summarize, stoppedTasks, context, SessionMeta } = await import("../src/agent.ts");
     const { REPORT_ENTRY_KIND } = await import("../src/subagents.ts");
     const { InterruptsDoc } = await import("../src/queue-move.ts");
-    const { mcpOrigin } = await import("../src/mcp/tools.ts");
+    const { mcpOrigin, personRequest } = await import("../src/mcp/tools.ts");
     const dir = join(tmp, "inproc-composer");
     mkdirSync(dir, { recursive: true });
     const agent = await openAgent({ stub: true, dbPath: join(dir, "q.sqlite"), workspace: dir, shellPath: "/bin/sh", modelId: "x", log() {} });
@@ -192,16 +192,16 @@ describe("the interrupt task (in-process)", () => {
     try {
       // the composer's Interrupt with a report batch, a webhook's and a schedule's message queued
       const conv: any = await createSession(agent, dir);
-      await sendMessage(conv, long.hold, "c-0");
+      await sendMessage(conv, long.hold, personRequest("c-0")); // (a person's: Stage 6.0g, D332)
       await live(conv);
       const rep = await sendMessage(conv, "[subagent kid] done", "subagent-reports:7:1", undefined, "followUp", undefined, undefined, undefined, undefined, undefined, report("kid"));
       const hook = await sendMessage(conv, "from a webhook", "hook-w1", undefined, "followUp");
       const sch = await sendMessage(conv, "scheduled one", "schedule:3:1", undefined, "followUp");
       // the unattended gate waits for the webhook's message (set by its send): it follows the new request id
       expect((await h.snapshot(SessionMeta, conv.id, context)).mcpGate.pending).toEqual(["subagent-reports:7:1", "hook-w1", "schedule:3:1"]);
-      const sent = await sendMessage(conv, "now this", "c-1", undefined, "steer", undefined, undefined, undefined, undefined, undefined, undefined, how);
+      const sent = await sendMessage(conv, "now this", personRequest("c-1"), undefined, "steer", undefined, undefined, undefined, undefined, undefined, undefined, how);
       expect(typeof sent.id).toBe("string");
-      expect((await rec(conv, "c-1"))?.id).toBe(Number(sent.id));
+      expect((await rec(conv, personRequest("c-1")))?.id).toBe(Number(sent.id));
       expect((await h.snapshot(InterruptsDoc, conv.id, context))?.pending ?? {}).toEqual({}); // the receipt went with the send
       const rids = [`subagent-reports:7:1~${rep.id}`, `hook-w1~${hook.id}`, `schedule:3:1~${sch.id}`];
       expect(rids.map((r) => mcpOrigin(r))).toEqual(["subagent", "webhook", "schedule"]);

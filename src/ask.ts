@@ -13,7 +13,8 @@
 //
 // Who can be asked: only a session a person works in. Refused at once (no card, a plain text result the model reads):
 // a turn a person did not start (meta.mcpGate, the D141 classification of src/mcp/tools.ts mcpOrigin: a webhook, a
-// schedule, a PR watch report, a team message, subagents' reports, a background task's, a message PiP sends), a subagent
+// schedule, a PR watch report, a team message, subagents' reports, a background task's, a message PiP sends; since Stage
+// 6.0g, D332, fail closed: any message without a person's route's mark, mcp/tools.ts personRequest), a subagent
 // or a team member (meta.parent: they work for another agent; their sessions also have the tool removed, agent.ts) and
 // PiP (meta.pip; its conversation never selects this extension). Plan mode and read-only sessions allow it (it changes
 // nothing: registerReadOnlyCheck below).

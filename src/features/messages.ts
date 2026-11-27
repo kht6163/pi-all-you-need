@@ -8,6 +8,7 @@ import { imageInput, InputRejected, InterruptNotSent, notePersonMessage, QueueCh
 import type { createAgentDefs } from "../agent-defs.ts";
 import { ProjectError } from "../projects.ts";
 import { ExpansionTooLarge, type expandCommand, type Expanded } from "../prompts.ts";
+import { personRequest } from "../mcp/tools.ts";
 import { looseRequestId, refusalBody } from "../refusal.ts";
 import { UploadError, type Uploads } from "../upload.ts";
 import type { registerPipRoutes } from "./pip.ts";
@@ -47,6 +48,9 @@ export function registerMessageRoutes({ sessionRoute, json, log, agent, codedErr
     }
     if (typeof body?.text !== "string" || (!body.text.trim() && !atts.length)) return json(400, { error: "text is required", code: "text_required" });
     const requestId = looseRequestId(body.requestId);
+    // (Stage 6.0g, D332) a person's message: the request id the send carries is marked a person's (the client's id, so a
+    // retry is the same submission); the MCP unattended gate and ask take nothing else for a person's (fail closed)
+    const mark = personRequest(requestId);
     // What happens when the session is busy (see WhenBusy in agent.ts). The default keeps the old behavior for every
     // existing client (QA, curl); an idle session ignores it. "interrupt" (Stage 3.8b, D145; HTTP only, a person's
     // message; Stage 5.0a, D262: the queue stays): once nothing refuses the message (model gate, uploads, expansion,
@@ -79,7 +83,7 @@ export function registerMessageRoutes({ sessionRoute, json, log, agent, codedErr
           const g = await modelGate(conv); // (no usable model: refused as a message would be; the child runs on this session's)
           if (g.refuse) return g.refuse;
           await notePersonMessage(String(conv.id)); // a person writes (Agent Teams' relay count, as a message)
-          const r = await agent.callAgent(conv, def.name, work, body.text, `person:${requestId ?? crypto.randomUUID()}`);
+          const r = await agent.callAgent(conv, def.name, work, body.text, mark);
           if ("refuse" in r) return json(409, { error: r.refuse, code: "agent_call_refused", params: { name: def.name } });
           return json(202, { agentCall: { name: r.name, sessionId: r.sessionId, agent: def.name } });
         } catch (e) {
@@ -109,7 +113,7 @@ export function registerMessageRoutes({ sessionRoute, json, log, agent, codedErr
       // a typed prompt template or skill is sent as the text it expands to (expandFor)
       expanded = await expandFor(conv, body.text);
       await notePersonMessage(String(conv.id)); // a person writes (agent.ts onPersonMessage, Stage 3.3g: Agent Teams' relay count)
-      const sent = await sendMessage(conv, expanded?.text ?? body.text, { requestId, thinkingLevel: agent.thinkingLevel, whenBusy: interrupt ? "steer" : whenBusy, attachments: prepared, model: next, choose: agent.chooseNext, command: expanded, interrupt, context: about });
+      const sent = await sendMessage(conv, expanded?.text ?? body.text, { requestId: mark, thinkingLevel: agent.thinkingLevel, whenBusy: interrupt ? "steer" : whenBusy, attachments: prepared, model: next, choose: agent.chooseNext, command: expanded, interrupt, context: about });
       return json(202, { ...sent, images: { sent: prepared?.images.length ?? 0, skipped: prepared?.skipped ?? 0 } });
     } catch (e) {
       if (e instanceof UploadError) return json(e.status, refusalBody(e, "none"));

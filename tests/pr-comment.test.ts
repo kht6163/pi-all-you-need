@@ -22,7 +22,7 @@ import { proposalView } from "../src/features/pr-comment.ts";
 import { allowedGhArgs, GhError, type Gh } from "../src/github.ts";
 import { allowedGhWriteArgs, GhWriteError, type GhWrite } from "../src/github-write.ts";
 import { registerSecret } from "../src/mask.ts";
-import type { McpToolSource } from "../src/mcp/tools.ts";
+import { personRequest, type McpToolSource } from "../src/mcp/tools.ts";
 import { BOOT, createPrComment, PR_COMMENT_EXTENSION, PrCommentDoc, prCommentHash, PrCommentRefused, prCommentNote, prCommentNoteMessage, statusOf } from "../src/pr-comment.ts";
 import type { SessionRemotes } from "../src/pr-watch.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
@@ -128,9 +128,9 @@ describe("the tool and the owner's decision in a bare agent", () => {
     return c;
   };
   const items = async (c: any) => { const v = await viewState(c, ctx); const s = A.summarize(v.value); v.dispose?.(); return s; };
-  /** One pr_comment call (requestId: a webhook's "hook-…" makes a turn a person did not start). */
+  /** One pr_comment call (requestId: a webhook's "hook-…" makes a turn a person did not start; none: a person's, Stage 6.0g). */
   const call = async (c: any, args: unknown, requestId?: string) => {
-    await A.sendMessage(c, `STUB_TOOL:pr_comment ${JSON.stringify(args)}`, requestId, undefined, "steer", undefined, undefined, agent.chooseNext);
+    await A.sendMessage(c, `STUB_TOOL:pr_comment ${JSON.stringify(args)}`, requestId ?? personRequest(), undefined, "steer", undefined, undefined, agent.chooseNext);
     await c.waitForIdle(ctx);
     return (await items(c)).items.filter((i: any) => i.type === "tool").at(-1);
   };

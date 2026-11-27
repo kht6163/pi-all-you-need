@@ -34,6 +34,8 @@ describe("lib.d/pr-comment.js", () => {
     // links only to the PR and its comment on github.com; unknown values fall back
     const odd = UI.prCommentState(raw({ url: "javascript:alert(1)", commentUrl: "https://evil.example/acme/api/pull/12#issuecomment-5", status: "hacked", auto: "x", error: "<b>", hash: "zz", firstRepo: undefined }));
     expect([odd.url, odd.commentUrl, odd.status, odd.auto, odd.error, odd.hash, odd.firstRepo]).toEqual(["", "", "unknown", "", "", "", true]);
+    // (Stage 6.0g, D332) every source the server names keeps its hint, "unknown" too
+    for (const s of require("../src/pr-comment.ts").PRC_AUTO as string[]) expect([s, UI.prCommentState(raw({ auto: s })).auto]).toEqual([s, s]);
     for (const bad of [null, {}, raw({ id: 0 }), raw({ nonce: "x" }), raw({ number: "12" }), raw({ repo: "../x" }), raw({ body: 5 })]) expect(UI.prCommentState(bad)).toBeNull();
     const list = UI.prCommentList({ proposals: [raw(), null, raw({ id: 4, nonce: "ffffffffffff" })] });
     expect(list.map((x: any) => x.id)).toEqual([3, 4]);
@@ -83,7 +85,7 @@ describe("lib.d/pr-comment.js", () => {
       expect([l, dicts[l]!["ext.pr-comment.desc"]!.includes("--auth off")]).toEqual([l, true]);
     }
     expect(dicts.en!["ext.pr-comment.desc"]).toContain("tailnet peers, local processes on this machine, enabled host MCP servers");
-    for (const s of ["webhook", "pr-watch", "schedule", "team", "subagent", "pip", "background"]) for (const l of I18N_LOCALES) expect([l, s, typeof dicts[l]![`prc.auto.${s}`]]).toEqual([l, s, "string"]);
+    for (const s of ["webhook", "pr-watch", "schedule", "team", "subagent", "pip", "background", "unknown"]) for (const l of I18N_LOCALES) expect([l, s, typeof dicts[l]![`prc.auto.${s}`]]).toEqual([l, s, "string"]);
     for (const s of ["pending", "posting", "posted", "rejected", "failed", "unknown", "missing"]) for (const l of I18N_LOCALES) expect([l, s, typeof dicts[l]![`prc.badge.${s}`]]).toEqual([l, s, "string"]);
   });
 });

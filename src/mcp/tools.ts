@@ -32,7 +32,8 @@
  *   initialize instructions of servers with `instructions` on, fenced. tool_search (src/mcp/tool-search.ts over pi-durable's, Stage 4.1b) joins the extension when
  *   any tool is deferred (§5.7: over 20 tools or about 6000 tokens of definitions, for servers on "auto").
  * - The unattended gate (§5.9, Stage 3.7g, D141): a message a person did not send (mcpOrigin: a webhook, a PR watch
- *   report, a schedule, a team message, subagents' reports, a message PiP sends, a background task's: 3.9z) sets the session's meta.mcpGate
+ *   report, a schedule, a team message, subagents' reports, a message PiP sends, a background task's: 3.9z; since Stage
+ *   6.0g, D332, fail closed: any message without the mark a person's route writes, personRequest) sets the session's meta.mcpGate
  *   (noteMcpOrigin, in src/agent.ts sendMessage's meta commit, before the message is queued); a person's message
  *   (src/agent.ts onPersonMessage notes it) opens it in its own send's meta commit once admitted (openMcpGate), unless a
  *   message that set it is still queued (its turn has not started). While it is set, only servers with `unattended` on
@@ -374,7 +375,30 @@ export function deferPlan(servers: DeferInput): { deferred: Set<string>; search:
 }
 
 // ---- turns a person did not start (§5.9, the unattended gate: Stage 3.7g, D141)
-/** Where a turn's message came from, by its request id and its entry (src/agent.ts sendMessage). */
+/**
+ * The request id mark of a person's message (Stage 6.0g, D332, fail closed): only the routes a person uses write it
+ * (personRequest: POST /messages, with its @agent call; a resend's fork; a plan's approval; tests/mcp-sources.test.ts
+ * keeps it there). A message without it is never a person's, whatever path sent it.
+ */
+const PERSON_REQUEST = "person:";
+/** A person's message's request id: the client's (so a retry is the same submission) or a new one, marked a person's. */
+export const personRequest = (clientId?: string): string => `${PERSON_REQUEST}${clientId ?? crypto.randomUUID()}`;
+/**
+ * A parent agent's message to its linked session (Stage 6.0g, D332): a subagent's task or message (src/subagents.ts
+ * `subagent:<task>`), a workflow node's brief or steer (src/workflows.ts `workflow:…`). Not a person's ("subagent"), but
+ * while the link lives the parent's gate is the child's (execute, one level), so it leaves the child's own (noteMcpOrigin).
+ */
+export const fromParentAgent = (requestId: unknown): boolean => typeof requestId === "string" && /^(?:subagent|workflow):/.test(requestId);
+/** A live link to a parent (the meta's `parent`, as agent.ts mcpGates reads it): not ended, a session id. */
+const liveLink = (meta: any): boolean => {
+  const l = meta?.parent;
+  return !!l && typeof l === "object" && !l.ended && /^\d+$/.test(String(l.sessionId));
+};
+/**
+ * Where a turn's message came from, by its request id and its entry (src/agent.ts sendMessage). Fail closed (Stage
+ * 6.0g, D332): a person only by the routes' mark; every other path by its prefix (a moved or held one keeps it,
+ * `<first>~<n>`); anything else (no id, a client's, one from before 6.0g, a path that forgot its prefix) "unknown".
+ */
 export function mcpOrigin(requestId: unknown, entry?: { kind?: string; data?: Record<string, unknown> }): McpOrigin {
   const r = typeof requestId === "string" ? requestId : "";
   if (r.startsWith("hook-")) return "webhook";
@@ -385,8 +409,11 @@ export function mcpOrigin(requestId: unknown, entry?: { kind?: string; data?: Re
   // a background task's message when it ended (src/features/background.ts, requestId "background:<task>"): its own
   // origin since Stage 3.9z (D184; 3.9v called it "schedule"), unattended as every one but "person"
   if (r.startsWith("background:")) return "background";
-  if (entry?.data?.via === "pip") return "pip";
-  return "person";
+  // PiP's message into a session (its via mark, `pip-send:`) and its reports into its own conversation (`pip-reports:`)
+  if (entry?.data?.via === "pip" || r.startsWith("pip-")) return "pip";
+  if (fromParentAgent(r)) return "subagent";
+  if (r.startsWith(PERSON_REQUEST)) return "person";
+  return "unknown";
 }
 /**
  * SessionMeta.mcpGate: set while the session's turns are not a person's (the last such message's origin and time).
@@ -402,11 +429,13 @@ export const gatePending = (g: McpGate | undefined): string[] => Array.isArray(g
 /**
  * sendMessage's line (src/agent.ts, in its meta commit, after the queue cap): a message a person did not send sets the
  * gate (or renews its source and time) and adds its request id to pending; a person's leaves it as it is (openMcpGate,
- * after a person's message noted by onPersonMessage, opens it).
+ * after a person's message noted by onPersonMessage, opens it). A parent agent's message to a session that has a live
+ * link leaves it too (fromParentAgent: the parent's gate governs; Stage 6.0g, D332); with no live link it sets it.
  */
 export function noteMcpOrigin(meta: { mcpGate?: McpGate }, requestId: unknown, entry?: { kind?: string; data?: Record<string, unknown> }, now = Date.now()): void {
   const source = mcpOrigin(requestId, entry);
   if (source === "person") return;
+  if (source === "subagent" && fromParentAgent(requestId) && liveLink(meta)) return;
   const rid = typeof requestId === "string" && requestId ? requestId : "";
   let pending = [...gatePending(meta.mcpGate).filter((x) => x !== rid), rid];
   if (pending.length > MCP_GATE_PENDING) pending = ["", ...pending.slice(-(MCP_GATE_PENDING - 1)).filter((x) => x !== "")];

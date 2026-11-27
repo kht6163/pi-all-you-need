@@ -70,4 +70,20 @@ describe("MCP sources", () => {
   test("no MCP CLI: bin/piayn.ts and src/cli-help.ts name no mcp command", () => {
     for (const p of ["bin/piayn.ts", "src/cli-help.ts"]) expect([p, /\bmcp\b/i.test(readFileSync(join(ROOT, p), "utf8"))]).toEqual([p, false]);
   });
+
+  // Stage 6.0g (D332, fail closed): a message is a person's only by the mark the routes a person uses write
+  // (src/mcp/tools.ts personRequest); no other code writes it, so a new path that forgets its prefix is not a person's
+  test("only a person's routes mark a message as a person's: POST /messages (and its @agent call), a resend's fork, a plan's approval", () => {
+    const ROUTES = ["src/features/fork.ts", "src/features/messages.ts", "src/features/plan.ts"];
+    const code = (t: string) => t.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");
+    expect(files.filter((f) => /\bpersonRequest\(/.test(code(f.text)) && f.path !== "src/mcp/tools.ts").map((f) => f.path)).toEqual(ROUTES);
+    // nothing builds the mark by hand
+    expect(files.filter((f) => /["'`]person:/.test(code(f.text)) && f.path !== "src/mcp/tools.ts").map((f) => f.path)).toEqual([]);
+    // every send in those routes carries it
+    for (const p of ROUTES) {
+      const t = code(files.find((f) => f.path === p)!.text);
+      const sends = t.match(/\bsendMessage\([^\n]*/g) ?? [];
+      expect([p, sends.length > 0, sends.filter((s) => !/\brequestId: (?:mark|personRequest\()/.test(s))]).toEqual([p, true, []]);
+    }
+  });
 });

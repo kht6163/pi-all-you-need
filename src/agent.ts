@@ -1901,8 +1901,9 @@ async function sendWith(conv: any, text: string, o: SendOptions) {
   const { thinkingLevel, whenBusy = "steer", attachments, model, choose, command, scheduled, entry: input } = o;
   const how = { interrupt: o.interrupt, context: o.context };
   // a person's message noted by onPersonMessage (the unattended gate, Stage 3.7g): taken now, so one refused below
-  // (InputRejected, SendRefused, QueueFull) opens nothing; only a send that looks like a person's takes the note
-  // (an Interrupt keeps a receipt by its request id: one without gets its own, a person's as before)
+  // (InputRejected, SendRefused, QueueFull) opens nothing; only a send marked a person's takes the note (Stage 6.0g,
+  // D332: src/mcp/tools.ts personRequest, which the routes a person uses write)
+  // (an Interrupt keeps a receipt by its request id: one without gets its own, not a person's: POST /messages marks every send)
   if (how.interrupt && requestId === undefined) requestId = `interrupt:${crypto.randomUUID()}`;
   const personNoted = mcpOrigin(requestId, input) === "person" && mcpPersonNoted.delete(String(conv?.id));
   const refs = attachments?.refs ?? [];

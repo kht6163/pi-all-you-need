@@ -4,6 +4,7 @@
  */
 import { clearGoal, QueueFull, SendRefused, SessionGone, sendMessage, sessionPlan, sessionWorking, setGoal, setPlanMode, submittedRequest, type Agent } from "../agent.ts";
 import { goalCommand, GoalRefused } from "../goals.ts";
+import { personRequest } from "../mcp/tools.ts";
 import { PLAN_APPROVED, PLAN_APPROVED_TOOL } from "../plan.ts";
 import { PROGRESS_EXTENSION } from "../progress.ts";
 import type { Json, Log, SessionRouteFn } from "./route.ts";
@@ -57,9 +58,11 @@ export function registerPlanRoutes({ sessionRoute, json, log, agent, modelGate, 
         return json(200, { ok: true, on: body.on, changed: r.changed, session: r.row, ...(r.plan ? { plan: r.plan } : {}) });
       }
       const requestId = looseRequestId(body.requestId);
+      // (Stage 6.0g, D332) the approval is a person's message: its request id marked so (it opens no gate, D141)
+      const mark = personRequest(requestId);
       // plan mode off: an approval sent again with the requestId of one that went through gets that one's answer
       const planOff = async () => {
-        const done = requestId !== undefined ? await submittedRequest(conv, requestId) : undefined;
+        const done = requestId !== undefined ? await submittedRequest(conv, mark) : undefined;
         return done !== undefined ? json(202, { ok: true, approved: true, id: done }) : json(409, { error: "plan mode is not on", code: "plan_off" });
       };
       const prev = (await sessionPlan(agent, conv)).plan;
@@ -75,7 +78,7 @@ export function registerPlanRoutes({ sessionRoute, json, log, agent, modelGate, 
       if (set) { log(`session ${id} goal set with the plan's approval (${goal!.length} characters)`); await pushGoal(); }
       let sent: any;
       const approved = extensions?.isEnabled(PROGRESS_EXTENSION) ? PLAN_APPROVED_TOOL : PLAN_APPROVED;
-      try { sent = await sendMessage(conv, approved, { requestId, thinkingLevel: agent.thinkingLevel, whenBusy: "followUp", model: g.next, choose: agent.chooseNext }); }
+      try { sent = await sendMessage(conv, approved, { requestId: mark, thinkingLevel: agent.thinkingLevel, whenBusy: "followUp", model: g.next, choose: agent.chooseNext }); }
       catch (e) {
         // the plan mode it was, with its time (a new one would hide the plan answered before it: planProposed)
         const back = await setPlanMode(conv, true, agent, prev.at).catch(() => undefined);

@@ -67,7 +67,8 @@ export const context = BACKGROUND_CONTEXT;
 //   after its first answer: set once, whether it then asked the model or not, so it never asks twice (also not after a
 //   restart that cut the request off). Absent: not looked at yet. A fork copies no meta field but its own (forkSession).
 // - mcpGate: the unattended gate (Stage 3.7g, D141; src/mcp/tools.ts) {source, at}: set by a message a person did not
-//   send (a webhook, a PR watch report, a schedule, a team message, subagents' reports, PiP; sendMessage's meta commit,
+//   send (a webhook, a PR watch report, a schedule, a team message, subagents' reports, PiP; since Stage 6.0g, D332, any
+//   without a person's route's mark, mcp/tools.ts personRequest, as "unknown"; sendMessage's meta commit,
 //   before the message is queued; pending: their request ids), opened by a person's message (onPersonMessage notes it,
 //   its sendMessage opens the gate once admitted, unless one of the pending messages is still queued). While set, only
 //   MCP servers with `unattended` on run (the tool guard mcp_turn; a subagent or team member also follows its parent's).

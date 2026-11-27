@@ -120,7 +120,7 @@ describe("hold in-process: origins, reports, editing", () => {
   test("a webhook's message and a report batch are held as theirs (origin, entry), not editable, and go under their prefixes", async () => {
     const A = await import("../src/agent.ts");
     const { REPORT_ENTRY_KIND } = await import("../src/subagents.ts");
-    const { mcpOrigin } = await import("../src/mcp/tools.ts");
+    const { mcpOrigin, personRequest } = await import("../src/mcp/tools.ts");
     const dir = join(tmp, "inproc");
     mkdirSync(dir, { recursive: true });
     const agent = await A.openAgent({ stub: true, dbPath: join(dir, "h.sqlite"), workspace: dir, shellPath: "/bin/sh", modelId: "x", log() {} });
@@ -129,24 +129,27 @@ describe("hold in-process: origins, reports, editing", () => {
     const view = async (conv: any) => { const v = await viewState(conv, A.context); const r = A.summarize(v.value); v.dispose?.(); return r; };
     try {
       const conv: any = await A.createSession(agent, dir);
-      await A.sendMessage(conv, LONG, "p-0");
+      await A.sendMessage(conv, LONG, personRequest("p-0")); // (a person's: Stage 6.0g, D332)
       for (let i = 0; i < 200 && !(await view(conv)).items.some((x: any) => x.type === "assistant" && x.live); i++) await Bun.sleep(20);
       const hook = await A.sendMessage(conv, "from a webhook", "hook-w9", undefined, "followUp");
       const rep = await A.sendMessage(conv, "[subagent kid] done", "subagent-reports:3:1", undefined, "followUp", undefined, undefined, undefined, undefined, undefined, { kind: REPORT_ENTRY_KIND, data: { reports: [{ name: "kid", sessionId: "9", status: "answered" }] } });
-      const mine = await A.sendMessage(conv, "my own", "p-1", undefined, "steer");
-      expect(await agent.held.hold(conv)).toBe(3);
+      const mine = await A.sendMessage(conv, "my own", personRequest("p-1"), undefined, "steer");
+      // (Stage 6.0g, D332) one no route marked a person's (as one held from before 6.0g): unknown, not editable
+      const bare = await A.sendMessage(conv, "an old one", "p-2", undefined, "followUp");
+      expect(await agent.held.hold(conv)).toBe(4);
       await A.stopSession(conv);
       await conv.waitForIdle(A.context);
       const v = await agent.held.view(h, conv.id);
-      expect(v.map((x: any) => [x.key, x.from, x.editable, x.mode])).toEqual([[hook.id, "webhook", false, "followUp"], [rep.id, "subagent", false, "followUp"], [mine.id, "person", true, "steer"]]);
+      expect(v.map((x: any) => [x.key, x.from, x.editable, x.mode])).toEqual([[hook.id, "webhook", false, "followUp"], [rep.id, "subagent", false, "followUp"], [mine.id, "person", true, "steer"], [bare.id, "unknown", false, "followUp"]]);
       expect(await agent.held.edit(conv, hook.id)).toBe("not_editable");
       expect(await agent.held.edit(conv, rep.id)).toBe("not_editable");
-      expect(await A.sendHeld(agent, conv, undefined)).toBe(3);
+      expect(await agent.held.edit(conv, bare.id)).toBe("not_editable");
+      expect(await A.sendHeld(agent, conv, undefined)).toBe(4);
       await conv.waitForIdle(A.context);
       for (let i = 0; i < 300 && !(await view(conv)).items.some((x: any) => x.type === "user" && !x.queued && x.text === "from a webhook"); i++) await Bun.sleep(20);
       await conv.waitForIdle(A.context);
       const rec = async (rid: string) => conv.commit((tx: any) => tx.submissionByRequest(conv.id, rid), A.context);
-      for (const [rid, origin] of [[`hook-w9~${hook.id}`, "webhook"], [`subagent-reports:3:1~${rep.id}`, "subagent"], [`p-1~${mine.id}`, "person"]] as const) {
+      for (const [rid, origin] of [[`hook-w9~${hook.id}`, "webhook"], [`subagent-reports:3:1~${rep.id}`, "subagent"], [`person:p-1~${mine.id}`, "person"], [`p-2~${bare.id}`, "unknown"]] as const) {
         expect((await rec(rid))?.status).toBeDefined();
         expect(mcpOrigin(rid)).toBe(origin);
       }

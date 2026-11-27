@@ -61,7 +61,7 @@ const plain = <T>(x: T): T => JSON.parse(JSON.stringify(x));
 
 export type PrcStatus = "pending" | "posting" | "posted" | "rejected" | "failed" | "unknown";
 /** Where the turn that proposed it may have come from (meta.mcpGate's source, Stage 3.7g). */
-export const PRC_AUTO = ["webhook", "pr-watch", "schedule", "team", "subagent", "pip", "background"] as const;
+export const PRC_AUTO = ["webhook", "pr-watch", "schedule", "team", "subagent", "pip", "background", "unknown"] as const;
 export type PrcAuto = typeof PRC_AUTO[number];
 export type PrCommentProposal = {
   /** The session's number for it (the model's [3]); nonce: 12 hex, its card's proof that it is this call's (fork, resend). */

@@ -273,24 +273,40 @@ describe("deferPlan, mcpOrigin, the section (§5.6, §5.7, §5.9)", () => {
     expect([forced.search, [...forced.deferred]]).toEqual([true, ["t0"]]);
   });
 
-  test("mcpOrigin: request id prefixes and PiP's via mark; anything else is a person", () => {
-    const rows: [unknown, any, string][] = [
-      ["hook-abc", undefined, "webhook"], ["prwatch:1:2", undefined, "pr-watch"], ["schedule:7:3", undefined, "schedule"],
-      ["team:9:x", undefined, "team"], ["subagent-reports:4", undefined, "subagent"], ["r1", { kind: "piayn.user", data: { via: "pip" } }, "pip"],
-      ["background:bgx1", undefined, "background"],
-      ["r1", undefined, "person"], [undefined, undefined, "person"], [42, undefined, "person"],
+  // Stage 6.0g (D332, fail closed): only the mark a person's route writes (personRequest: "person:<the client's id>") is a
+  // person's; every path's request id below, by what sends it. Anything no path marked is "unknown" (not a person's).
+  test("mcpOrigin (6.0g, D332): a person only by the routes' mark; every other path by its prefix; anything else unknown, never a person", () => {
+    const PIP = { kind: "piayn.user", data: { via: "pip" } };
+    const rows: [string, unknown, any, string][] = [
+      // a person's paths: POST /messages (the message box: steer, followUp, a steer into a run, Interrupt; a queued or held
+      // one edited and sent again), a resend's fork, a plan's approval, an @agent call's subagent; moved or held, kept
+      ["the message box", "person:6f1e0c2a-9b7d-4f3e-8a1b-2c3d4e5f6a7b", undefined, "person"],
+      ["a resend's fork", "person:resend:ab12", undefined, "person"], ["a plan's approval", "person:9a", undefined, "person"],
+      ["an @agent call", "person:x", undefined, "person"], ["moved by an Interrupt, held by a Stop", "person:h-1~12", undefined, "person"],
+      // the server's own paths
+      ["a webhook", "hook-abc", undefined, "webhook"], ["PR watch", "prwatch:1-2", undefined, "pr-watch"], ["a schedule", "schedule:7-3", undefined, "schedule"],
+      ["a team message", "team:9", undefined, "team"], ["a member's answer", "team:answer:4:k", undefined, "team"], ["a stalled member", "team:stall:4:1", undefined, "team"],
+      ["subagents' reports", "subagent-reports:4:1", undefined, "subagent"], ["a background task's end", "background:bgx1", undefined, "background"],
+      ["PiP's message", "pip-send:5", PIP, "pip"], ["PiP's mark outranks a person's", "person:r1", PIP, "pip"], ["PiP's reports", "pip-reports:3:1", undefined, "pip"],
+      ["a parent's message to its subagent", "subagent:12", undefined, "subagent"], ["a workflow node's", "workflow:1:r:n:1", undefined, "subagent"],
+      ["a workflow steer", "workflow:1:r:n:steer:5", undefined, "subagent"], ["a moved webhook's", "hook-w9~5", undefined, "webhook"],
+      // no mark: not a person's (an id from before 6.0g, a client's, a path that forgot its prefix)
+      ["a pre-6.0g person's", "6f1e0c2a-9b7d-4f3e-8a1b-2c3d4e5f6a7b", undefined, "unknown"], ["a pre-6.0g resend", "resend:ab12", undefined, "unknown"],
+      ["a bare id", "r1", undefined, "unknown"], ["no id", undefined, undefined, "unknown"], ["not a string", 42, undefined, "unknown"],
+      ["Interrupt's own id", "interrupt:x", undefined, "unknown"], ["a moved one with no id", "queue-move:3:0", undefined, "unknown"],
+      ["the mark's case", "Person:x", undefined, "unknown"], ["not at the start", " person:x", undefined, "unknown"], ["no colon", "personx", undefined, "unknown"],
     ];
-    for (const [r, e, want] of rows) expect([r, mcpOrigin(r, e)]).toEqual([r, want]);
+    for (const [what, r, e, want] of rows) expect([what, mcpOrigin(r, e)]).toEqual([what, want]);
   });
 
   // Stage 3.7g (D141): what sendMessage's line writes, which servers pass, the one refusal text
   test("the unattended gate's helpers: noteMcpOrigin sets or renews with pending ids (a person's message leaves it), openMcpGate, runsUnattended, the text", () => {
     const m: any = {};
-    noteMcpOrigin(m, "r1", undefined, 5);
+    noteMcpOrigin(m, "person:r1", undefined, 5);
     expect(m).toEqual({});
     noteMcpOrigin(m, "hook-a-b", undefined, 10);
     expect(m.mcpGate).toEqual({ source: "webhook", at: 10, pending: ["hook-a-b"] });
-    noteMcpOrigin(m, "r2", undefined, 20); // a person-looking send: only a noted person's message opens it
+    noteMcpOrigin(m, "person:r2", undefined, 20); // a person's send: only a noted person's message opens it
     expect(m.mcpGate).toEqual({ source: "webhook", at: 10, pending: ["hook-a-b"] });
     noteMcpOrigin(m, "r3", { kind: "piayn.user", data: { via: "pip" } }, 30);
     expect(m.mcpGate).toEqual({ source: "pip", at: 30, pending: ["hook-a-b", "r3"] });
@@ -318,6 +334,35 @@ describe("deferPlan, mcpOrigin, the section (§5.6, §5.7, §5.9)", () => {
       runsUnattended({ unattended: true, stdio: stdio(true) }), runsUnattended({ unattended: "yes" as any }),
     ]).toEqual([false, true, true, false, false]);
     expect(mcpGateText("docs", "schedule")).toBe("MCP server docs does not run in turns a person did not start (schedule); the user can allow it in Settings > MCP");
+  });
+
+  // Stage 6.0g (D332): an unmarked message sets the gate; a parent agent's message leaves its live-linked child's own gate
+  // (the parent's gate governs it, execute, one level), but sets it in a session with no live link
+  test("the gate (6.0g, D332): a message no path marked sets it as unknown; a parent's message only where no live link makes the parent's gate the child's", async () => {
+    const { personRequest } = await import("../src/mcp/tools.ts") as any;
+    expect(typeof personRequest).toBe("function");
+    expect([personRequest("abc"), mcpOrigin(personRequest("abc"))]).toEqual(["person:abc", "person"]);
+    expect(personRequest()).toMatch(/^person:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+    const plain: any = {};
+    noteMcpOrigin(plain, "r1", undefined, 3);
+    expect(plain.mcpGate).toEqual({ source: "unknown", at: 3, pending: ["r1"] });
+    const none: any = {};
+    noteMcpOrigin(none, undefined, undefined, 4);
+    expect(none.mcpGate).toEqual({ source: "unknown", at: 4, pending: [""] });
+    const link = (parent: unknown) => { const m: any = { parent }; return m; };
+    const rows: [string, unknown, string, string | undefined][] = [
+      ["a live link", { sessionId: "7", kind: "subagent", name: "kid" }, "subagent:12", undefined],
+      ["a workflow node's live link", { sessionId: "7", kind: "subagent", name: "n" }, "workflow:7:r:n:1", undefined],
+      ["an ended link", { sessionId: "7", kind: "subagent", name: "kid", ended: 5 }, "subagent:12", "subagent"],
+      ["no link", undefined, "subagent:12", "subagent"], ["a link with no session", { kind: "subagent" }, "workflow:7:r:n:1", "subagent"],
+      ["a live link: a team message still sets it", { sessionId: "7", kind: "team", name: "m" }, "team:9", "team"],
+      ["a live link: an unmarked one still sets it", { sessionId: "7", kind: "subagent", name: "kid" }, "r1", "unknown"],
+    ];
+    for (const [what, parent, rid, want] of rows) {
+      const m = link(parent);
+      noteMcpOrigin(m, rid, undefined, 9);
+      expect([what, m.mcpGate?.source]).toEqual([what, want]);
+    }
   });
 
   test("execute's gates: a parent's gate or a failed read refuses a server without unattended (no acquire); one with it runs", async () => {

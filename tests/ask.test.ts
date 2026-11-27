@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { AskBoard, askCall, ASK_MEMO, checkAnswers, CHAT, createAskTool, DECLINED, LINKED, normalizeQuestions, NOT_A_SESSION, replyOf, UNATTENDED, type AskCard } from "../src/ask.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { gate } from "./helpers/gate.ts";
 import { client, newSession, pollState, stateOf, stubTools, waitReply } from "./helpers/http.ts";
 import { appSource, fnBody, hooks, loadLib, publicSource } from "./helpers/source.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
@@ -287,6 +288,56 @@ describe("the Ask card over HTTP", () => {
     for (let i = 0; i < 200 && ((await state(d)).asks || (await state(d)).busy); i++) await Bun.sleep(20);
     expect((await state(d)).asks).toBeUndefined();
   });
+
+  // Stage 6.0g (D332, fail closed): a message is a person's only by its route's mark (src/mcp/tools.ts personRequest), so
+  // every way a person sends must still make a turn that may ask (an unmarked one may not: tests/mcp-tools.test.ts,
+  // tests/mcp-agent.test.ts). The run they come into is a held stub answer (tests/helpers/gate.ts).
+  test("a person's paths (6.0g, D332): followUp, a steer into a run, Interrupt, a queued one edited and sent again, a held one sent, a resend's fork: each turn may ask", async () => {
+    const post = async (id: string, body: Record<string, unknown>) => { const r = await c.post(`/api/sessions/${id}/messages`, body); expect([body.whenBusy, r.status]).toEqual([body.whenBusy, 202]); return r.j; };
+    const live = (id: string) => pollState(c, id, (st) => st.busy && st.items.some((i: any) => i.type === "assistant" && i.live), { what: "the held run" });
+    const asks = async (what: string, id: string) => {
+      const k = await card(id);
+      expect([what, typeof k.id, k.questions.length]).toEqual([what, "string", 2]);
+      expect((await c.post(`/api/sessions/${id}/abort`, {})).status).toBe(200);
+      await pollState(c, id, (st) => !st.busy && !st.asks, { what: `${what}: stopped` });
+    };
+    const busy = async (name: string) => { const id = await newSession(c, { projectId: pid }); const g = gate(HOME, name); await post(id, { text: g.hold }); await live(id); return { id, g }; };
+    // a follow-up into an idle session
+    const f = await newSession(c, { projectId: pid });
+    await post(f, { text: askText, whenBusy: "followUp" });
+    await asks("followUp", f);
+    // a steer into a run: it reaches the model once the held answer ends
+    const s1 = await busy("paths-steer");
+    await post(s1.id, { text: askText, whenBusy: "steer" });
+    s1.g.open();
+    await asks("steer", s1.id);
+    // Interrupt
+    const i1 = await busy("paths-interrupt");
+    await post(i1.id, { text: askText, whenBusy: "interrupt" });
+    await asks("interrupt", i1.id);
+    // a queued one taken back to the box and sent again
+    const e1 = await busy("paths-edit");
+    const q = await post(e1.id, { text: askText, whenBusy: "followUp" });
+    const back = await c.post(`/api/sessions/${e1.id}/queue/${q.id}`, { mode: "edit" });
+    expect([back.status, back.j.text]).toEqual([200, askText]);
+    await post(e1.id, { text: back.j.text, whenBusy: "followUp" });
+    e1.g.open();
+    await asks("edited", e1.id);
+    // held by a Stop, then sent
+    const h1 = await busy("paths-held");
+    await post(h1.id, { text: askText, whenBusy: "followUp" });
+    expect((await c.post(`/api/sessions/${h1.id}/abort`, {})).j.held).toBe(1);
+    await pollState(c, h1.id, (st) => !st.busy && st.held?.[0]?.from === "person", { what: "held as a person's" });
+    expect((await c.post(`/api/sessions/${h1.id}/held`, { action: "send" })).j).toEqual({ sent: 1 });
+    await asks("held", h1.id);
+    // a resend's fork
+    const r0 = await newSession(c, { projectId: pid });
+    await post(r0, { text: "hello" });
+    const u = (await waitReply(c, r0, "stub reply: hello")).state.items.find((i: any) => i.type === "user");
+    const fork = await c.post(`/api/sessions/${r0}/resend`, { entryId: u.entryId, text: askText, requestId: "paths-resend" });
+    expect(fork.status).toBe(201);
+    await asks("resend", String(fork.j.id));
+  }, 60_000);
 
   test("plan mode allows it", async () => {
     const id = await newSession(c, { projectId: pid });

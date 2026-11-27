@@ -1395,7 +1395,7 @@ not while idle; the Esc that closes the drawer or clears the search box does not
 **Stop and Esc Esc hold the queued messages** instead of dropping them (also a Stop by PiP's `session_stop` and a
 spend limit's stop; the hint and the Stop tooltip say so while some are queued): the queue bar's held group, above
 the Steer / Queue toggle, says how many wait, with **View** (each one's start, who it is from: you, a team member, a schedule, a webhook, subagent
-reports, PiP, a background task, PR watch or the parent agent, and its mode) and **Send all**; in the list each one has
+reports, PiP, a background task, PR watch, the parent agent or unknown, and its mode) and **Send all**; in the list each one has
 **Send**, **Edit** (your own messages only: back into the message box, its files too) and **×** (cancel sending it,
 as for a queued one). Sending
 goes in their order, each as it was queued (its mode; a webhook's or a team's message keeps its author, so MCP servers
@@ -1709,7 +1709,11 @@ a `mcpServers` JSON fragment, a remote URL, or a README command line:
   timer stops it. Sessions receive tools as `mcp__<server>__<tool>` (or through `tool_search` when a project has more
   than 32 MCP tools), with outputs wrapped in `<mcp-result>` fences. In turns not started by a person typing in the
   session (webhooks, PR watch, schedules, subagent or team messages, PiP relays), only servers with `unattended` enabled
-  may be called (`mcp_turn` guard).
+  may be called (`mcp_turn` guard). A message counts as a person's only when it came through a person's own action: the
+  message box (also Steer, Interrupt, and a queued or held message edited and sent again, or sent from the held list),
+  Resend, a plan's approval, or an `@agent` call. Anything else counts as not a person's, including a message that was
+  held across the update that brought this rule (it shows as from "Unknown" and cannot be edited); the same rule decides
+  when `ask` may show its card.
 
 ## HTTP
 

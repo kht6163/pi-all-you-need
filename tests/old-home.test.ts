@@ -66,7 +66,8 @@ describe("a home pi-durable 1.5.2 wrote", () => {
     const done = await stateOf(c, ids().done!);
     expect([texts(done, "user"), texts(done, "assistant")]).toEqual([["hello from the old home"], ["stub reply: hello from the old home"]]);
     const held = await stateOf(c, ids().held!);
-    expect([held.busy, (held.held ?? []).map((h: any) => `${h.text}:${h.mode}:${h.from}`)]).toEqual([false, ["held first:steer:person", "held second:followUp:person"]]);
+    // (Stage 6.0g, D332) held before the person's mark: their ids have none, so they are not a person's (fail closed)
+    expect([held.busy, (held.held ?? []).map((h: any) => `${h.text}:${h.mode}:${h.from}:${h.editable}`)]).toEqual([false, ["held first:steer:unknown:false", "held second:followUp:unknown:false"]]);
     const parent = await stateOf(c, ids().subagent!);
     expect((parent.subagents ?? []).map((x: any) => [x.name, String(x.id)])).toEqual([["helper", ids().child]]);
     expect(reports(parent).length).toBe(1);

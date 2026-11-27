@@ -8,8 +8,8 @@
     held_gone: "held.err.gone", held_not_editable: "held.err.notEditable", held_text_masked: "held.err.masked",
     held_queue_full: "held.err.full", bad_held_action: "held.err.bad",
   });
-  /** Who a held message can be from (the server's HeldFrom); anything else reads as a person's. */
-  const HELD_FROM = ["person", "team", "schedule", "webhook", "subagent", "pip", "background", "prWatch", "agent"];
+  /** Who a held message can be from (the server's HeldFrom); anything else reads as unknown (Stage 6.0g, D332: never a person's). */
+  const HELD_FROM = ["person", "team", "schedule", "webhook", "subagent", "pip", "background", "prWatch", "agent", "unknown"];
   /** state.held as items to draw: only well-formed ones, in their order. */
   function heldItems(held) {
     if (!Array.isArray(held)) return [];
@@ -17,7 +17,7 @@
       key: h.key,
       mode: h.mode === "steer" ? "steer" : "followUp",
       text: typeof h.text === "string" ? h.text : "",
-      from: HELD_FROM.includes(h.from) ? h.from : "person",
+      from: HELD_FROM.includes(h.from) ? h.from : "unknown",
       editable: h.editable === true,
     }));
   }

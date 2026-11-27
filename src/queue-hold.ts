@@ -13,7 +13,8 @@
  * submission (pi-durable's admit(tx), 1.5.2's submit(tx), reads tables, so one commit admits one input: a crash
  * between two leaves the rest held, never one twice — its request id is kept). It goes as it was queued: its mode, entry and request id, and
  * the MCP unattended gate follows the request id's origin (a person's Send gives a webhook's or a team's words no
- * person's trust). Edit (a person's own message only, editQueued's rule) and drop take it out for good.
+ * person's trust; Stage 6.0g, D332: one without a person's mark, as one held before 6.0g, is "unknown": its Send sets
+ * the gate, it cannot be edited). Edit (a person's own message only, editQueued's rule) and drop take it out for good.
  */
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { InboxDoc } from "@earendil-works/pi-durable";
@@ -26,8 +27,11 @@ const context = BACKGROUND_CONTEXT;
 const plain = <T>(x: T): T => (x === undefined ? x : JSON.parse(JSON.stringify(x)));
 /** At most this many characters of a held message's text in the state (as a queued one's). */
 export const HELD_TEXT_MAX = 4000;
-/** Who a held message is from, for its label (src/mcp/tools.ts mcpOrigin, and the parent agent's message in a child). */
-export type HeldFrom = "person" | "team" | "schedule" | "webhook" | "subagent" | "pip" | "background" | "prWatch" | "agent";
+/**
+ * Who a held message is from, for its label (src/mcp/tools.ts mcpOrigin, and the parent agent's message in a child).
+ * "unknown" (Stage 6.0g, D332): no person's mark, as one held from before 6.0g (not editable; its Send sets the gate).
+ */
+export type HeldFrom = "person" | "team" | "schedule" | "webhook" | "subagent" | "pip" | "background" | "prWatch" | "agent" | "unknown";
 /** A held message in the session's state. */
 export type HeldView = { key: string; mode: "steer" | "followUp"; text: string; from: HeldFrom; editable: boolean };
 /** What an edit gives back (agent.ts EditedQueued's shape). */

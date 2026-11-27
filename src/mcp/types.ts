@@ -193,7 +193,8 @@ export type McpInstanceState = (typeof MCP_INSTANCE_STATES)[number];
 
 /** Where a turn came from (§5.9 mcpOrigin): anything but "person" closes the unattended gate. */
 /** ("background": a background task's message when it ended, Stage 3.9z, D184; no person sent it.) */
-export type McpOrigin = "person" | "webhook" | "pr-watch" | "schedule" | "team" | "subagent" | "pip" | "background";
+/** ("unknown": a message no path marked, Stage 6.0g, D332: fail closed, never a person's.) */
+export type McpOrigin = "person" | "webhook" | "pr-watch" | "schedule" | "team" | "subagent" | "pip" | "background" | "unknown";
 
 // ---- the view the UI reads (§2.9 McpView; no OS pid, path, URL path or query, session id or secret value)
 
