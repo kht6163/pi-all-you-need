@@ -450,55 +450,6 @@ describe("masking", () => {
 // result on disjoint values; where values overlap or one holds another, every known value is gone from the output (the
 // loop's result depended on the order: a shorter value inside a longer one, registered first, left the rest of the
 // longer one in the text). The cost ratio against the loop: tests/timing.serial.test.ts.
-describe("Stage 5.0c: exact values by one regular expression", () => {
-  const { containsKnownSecret, checkSecrets, longestKnownSecret } = require("../src/mask.ts");
-  const oldLoop = (text: string, values: string[]) => { let out = text; for (const s of values) if (out.includes(s)) out = out.split(s).join("[REDACTED]"); return out; };
-  let seed = 50_3;
-  const rnd = (n: number) => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n; };
-  const CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789.*+?^${}()|[]\\/-_~";
-  const word = (n: number) => Array.from({ length: n }, () => CHARS[rnd(CHARS.length)]).join("");
-
-  test("disjoint random values (regex characters too): the same text as the old loop; contains / check / longest agree", () => {
-    const values = Array.from({ length: 300 }, (_, i) => `k50c${i}#${word(16 + rnd(30))}`); // ("#" + a unique index: disjoint)
-    for (const v of values) expect(registerSecret(v)).toBe(true);
-    for (let k = 0; k < 200; k++) {
-      const parts: string[] = [];
-      for (let j = 0; j < 12; j++) parts.push(rnd(3) === 0 ? values[rnd(values.length)]! : word(rnd(40)).replace(/#/g, ""));
-      const text = parts.join(rnd(2) ? " " : "");
-      const got = maskExec(text);
-      expect(got).toBe(oldLoop(text, values));
-      expect(containsKnownSecret(text)).toBe(got !== text);
-      expect(checkSecrets(text)).toBe(got !== text ? "secret" : "ok");
-    }
-    expect(longestKnownSecret()).toBeGreaterThanOrEqual(Math.max(...values.map((v) => v.length)));
-    expect(maskExec("nothing known here")).toBe("nothing known here");
-  });
-
-  test("more values than one expression holds (64 KB of source each): every group masks, in the longest-first order", () => {
-    const many = Array.from({ length: 2500 }, (_, i) => `grp50c-${String(i).padStart(4, "0")}-${word(30).replace(/#/g, "")}`); // (about 100 KB)
-    for (const v of many) registerSecret(v);
-    const text = `a ${many[0]} b ${many[1250]} c ${many[2499]} d`;
-    expect(maskExec(text)).toBe("a [REDACTED] b [REDACTED] c [REDACTED] d");
-    expect(containsKnownSecret(`x${many[2400]}y`)).toBe(true);
-  });
-
-  test("a value inside another and overlapping values: no known value is left, the longer one wins", () => {
-    const inner = "inner-5.0c-secret-0042", outer = `outer(${inner})+tail-5.0c`;
-    expect(registerSecret(inner)).toBe(true); // registered first: the old loop masked only this part of `outer`
-    expect(registerSecret(outer)).toBe(true);
-    expect(oldLoop(`x ${outer} y`, [inner, outer])).toBe("x outer([REDACTED])+tail-5.0c y");
-    expect(maskExec(`x ${outer} y`)).toBe("x [REDACTED] y");
-    expect(maskExec(`x ${inner} y`)).toBe("x [REDACTED] y");
-    const a = "overlap-5.0c-AAAA-BBBB", b = "BBBB-CCCC-5.0c-overlap";
-    registerSecret(a); registerSecret(b);
-    for (const text of [`${a.slice(0, -4)}${b}`, `${a}-${b}`, `${b}${a}`]) {
-      const got = maskExec(text);
-      for (const v of [inner, outer, a, b]) expect(got.includes(v)).toBe(false);
-      expect(maskExec(got)).toBe(got); // nothing more to mask
-    }
-  });
-});
-
 describe("Stage 5.3b: a text's head masked before its cut (maskHead), a held line cut where no secret straddles (forcedCut)", () => {
   // dots keep it out of a base64url run and of the patterns: only the exact value masks it
   const S = "b5.head.secret.7d2e.qq9.zz";
@@ -1177,5 +1128,57 @@ describe("Stage 5.9p: an MCP result's raw cuts hide the fragment a known value o
     expect([parts(raw.slice(-200), K), raw.endsWith("\n[the MCP result was cut at 4 MiB]"), raw.length > MCP_LIMITS.rawResultBytes - 2000]).toEqual([[], true, true]);
     // (whole lines: a line cut leaves a run ending at it as it is; no cut: the text as it was)
     expect([limitText("a\nb\nc\nd", undefined, 2), limitText("a\nb", 100, 5)]).toEqual(["a\nb\n[the MCP result was cut here: it is longer than this tool's output limit]", "a\nb"]);
+  });
+});
+
+// (Stage 5.9q) Last in the file: its second test registers 2,500 known values (every later masking call loops over the
+// known set: maskClip's cut marks and cut first, cutHead / cutTail; with them the 5.6p property took 3.3 s of the
+// default 5 s, and over 5 s under the parallel suite's load).
+describe("Stage 5.0c: exact values by one regular expression", () => {
+  const { containsKnownSecret, checkSecrets, longestKnownSecret } = require("../src/mask.ts");
+  const oldLoop = (text: string, values: string[]) => { let out = text; for (const s of values) if (out.includes(s)) out = out.split(s).join("[REDACTED]"); return out; };
+  let seed = 50_3;
+  const rnd = (n: number) => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n; };
+  const CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789.*+?^${}()|[]\\/-_~";
+  const word = (n: number) => Array.from({ length: n }, () => CHARS[rnd(CHARS.length)]).join("");
+
+  test("disjoint random values (regex characters too): the same text as the old loop; contains / check / longest agree", () => {
+    const values = Array.from({ length: 300 }, (_, i) => `k50c${i}#${word(16 + rnd(30))}`); // ("#" + a unique index: disjoint)
+    for (const v of values) expect(registerSecret(v)).toBe(true);
+    for (let k = 0; k < 200; k++) {
+      const parts: string[] = [];
+      for (let j = 0; j < 12; j++) parts.push(rnd(3) === 0 ? values[rnd(values.length)]! : word(rnd(40)).replace(/#/g, ""));
+      const text = parts.join(rnd(2) ? " " : "");
+      const got = maskExec(text);
+      expect(got).toBe(oldLoop(text, values));
+      expect(containsKnownSecret(text)).toBe(got !== text);
+      expect(checkSecrets(text)).toBe(got !== text ? "secret" : "ok");
+    }
+    expect(longestKnownSecret()).toBeGreaterThanOrEqual(Math.max(...values.map((v) => v.length)));
+    expect(maskExec("nothing known here")).toBe("nothing known here");
+  });
+
+  test("more values than one expression holds (64 KB of source each): every group masks, in the longest-first order", () => {
+    const many = Array.from({ length: 2500 }, (_, i) => `grp50c-${String(i).padStart(4, "0")}-${word(30).replace(/#/g, "")}`); // (about 100 KB)
+    for (const v of many) registerSecret(v);
+    const text = `a ${many[0]} b ${many[1250]} c ${many[2499]} d`;
+    expect(maskExec(text)).toBe("a [REDACTED] b [REDACTED] c [REDACTED] d");
+    expect(containsKnownSecret(`x${many[2400]}y`)).toBe(true);
+  });
+
+  test("a value inside another and overlapping values: no known value is left, the longer one wins", () => {
+    const inner = "inner-5.0c-secret-0042", outer = `outer(${inner})+tail-5.0c`;
+    expect(registerSecret(inner)).toBe(true); // registered first: the old loop masked only this part of `outer`
+    expect(registerSecret(outer)).toBe(true);
+    expect(oldLoop(`x ${outer} y`, [inner, outer])).toBe("x outer([REDACTED])+tail-5.0c y");
+    expect(maskExec(`x ${outer} y`)).toBe("x [REDACTED] y");
+    expect(maskExec(`x ${inner} y`)).toBe("x [REDACTED] y");
+    const a = "overlap-5.0c-AAAA-BBBB", b = "BBBB-CCCC-5.0c-overlap";
+    registerSecret(a); registerSecret(b);
+    for (const text of [`${a.slice(0, -4)}${b}`, `${a}-${b}`, `${b}${a}`]) {
+      const got = maskExec(text);
+      for (const v of [inner, outer, a, b]) expect(got.includes(v)).toBe(false);
+      expect(maskExec(got)).toBe(got); // nothing more to mask
+    }
   });
 });
