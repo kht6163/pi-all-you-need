@@ -1,0 +1,126 @@
+/**
+ * A person's message: its route (moved out of src/server.ts in Stage 5.7s15, review R8 S9, unchanged): POST
+ * /api/sessions/<id>/messages (its text and attachments, whenBusy steer / followUp / interrupt, PiP's quoted passages,
+ * an "@<agent>" call, the send gate, a typed template or skill), registered by registerMessageRoutes with
+ * src/server.ts sessionRoute where the handler was. fetch()'s own checks of this path (MESSAGES_POST) stay there.
+ */
+import { imageInput, InputRejected, InterruptNotSent, notePersonMessage, QueueChanging, QueueFull, sendMessage, SendRefused, SessionGone, sessionProject, sessionWorktree, type Agent } from "../agent.ts";
+import type { createAgentDefs } from "../agent-defs.ts";
+import { ProjectError } from "../projects.ts";
+import { ExpansionTooLarge, type expandCommand, type Expanded } from "../prompts.ts";
+import { looseRequestId, refusalBody } from "../refusal.ts";
+import { UploadError, type Uploads } from "../upload.ts";
+import type { registerPipRoutes } from "./pip.ts";
+import type { CodedError, Json, Log, SessionRouteFn } from "./route.ts";
+
+export type MessageRouteDeps = {
+  sessionRoute: SessionRouteFn; json: Json; log: Log; agent: Agent; codedError: CodedError;
+  /** src/server.ts modelGate: the send gate (the model the next message uses must be usable, else its 409). */
+  modelGate: (conv: any) => Promise<{ next?: { provider: string; modelId: string }; refuse?: Response }>;
+  /** src/server.ts uploadsFor: the session's uploads (the message's attachments, checked and prepared again). */
+  uploadsFor: (conv: any) => Promise<Uploads>;
+  /** src/server.ts expandFor: a typed template or skill as the text it sends. */
+  expandFor: (conv: any, text: string) => Promise<Expanded | undefined>;
+  /** src/features/pip.ts registerPipRoutes' about: the quoted passages the owner sends PiP. */
+  pipRoutes: Pick<ReturnType<typeof registerPipRoutes>, "about">;
+  /** src/agent-defs.ts createAgentDefs: the definitions an "@<agent>" call may name. */
+  agentDefs: Pick<ReturnType<typeof createAgentDefs>, "effective">;
+  /** src/server.ts readBody and MAX_REQUEST_BODY: the body read with its cap (passed: importing server.ts would make a value-import cycle). */
+  readBody: (req: Request, max: number) => Promise<string | undefined>;
+  MAX_REQUEST_BODY: number;
+};
+
+export function registerMessageRoutes({ sessionRoute, json, log, agent, codedError, modelGate, uploadsFor, expandFor, pipRoutes, agentDefs, readBody, MAX_REQUEST_BODY }: MessageRouteDeps): void {
+  sessionRoute("messages", {}, async ({ req, conv, id, gone }) => {
+    if (req.method !== "POST") return;
+    const raw = await readBody(req, MAX_REQUEST_BODY);
+    if (raw === undefined) return json(413, { error: "request too large", code: "message_too_large" });
+    if (raw.length > 200_000) return json(413, { error: "message too large", code: "message_too_large" });
+    // (so InputRejected below cannot happen over HTTP: 200 KB is far below the token-scan budget; see agent.ts. A
+    // typed template / skill's expansion is capped too: prompts.ts EXPANDED_MAX, 413 message_too_large)
+    let body: any;
+    try { body = JSON.parse(raw); } catch { return json(400, { error: "invalid JSON", code: "bad_json_body" }); }
+    // attachments: references to files uploaded before (POST /uploads); text may be empty when there are some
+    const atts = body?.attachments === undefined ? [] : body.attachments;
+    if (!Array.isArray(atts) || atts.length > 10 || !atts.every((a: any) => typeof a?.name === "string" && a.name.length <= 200 && (a.display === undefined || (typeof a.display === "string" && a.display.length <= 1024)))) {
+      return json(400, { error: atts?.length > 10 ? "at most 10 attachments per message" : "invalid attachments", code: Array.isArray(atts) && atts.length > 10 ? "too_many_attachments" : "bad_attachment" });
+    }
+    if (typeof body?.text !== "string" || (!body.text.trim() && !atts.length)) return json(400, { error: "text is required", code: "text_required" });
+    const requestId = looseRequestId(body.requestId);
+    // What happens when the session is busy (see WhenBusy in agent.ts). The default keeps the old behavior for every
+    // existing client (QA, curl); an idle session ignores it. "interrupt" (Stage 3.8b, D145; HTTP only, a person's
+    // message; Stage 5.0a, D262: the queue stays): once nothing refuses the message (model gate, uploads, expansion,
+    // send gates), a working session's queue leaves with a task that stops the run (as POST /abort: the goal loop ended,
+    // "Stopped."), sends the message, then queues the others again; the answer waits for that task (sendMessage's
+    // how.interrupt, src/queue-move.ts). A retried requestId stops nothing; 409 interrupt_not_sent: the task sent nothing.
+    const whenBusy = body.whenBusy ?? "steer";
+    if (whenBusy !== "steer" && whenBusy !== "followUp" && whenBusy !== "interrupt") return json(400, { error: 'whenBusy must be "steer", "followUp" or "interrupt"' });
+    const interrupt = whenBusy === "interrupt" ? agent.interrupter : undefined;
+    // (Stage 5.0u, #17, D271; 5.6m, D296) about: {session} or {sessions}: the owner sends PiP quoted passages of those sessions (features/pip.ts)
+    let about: string | undefined;
+    if (body.about !== undefined) {
+      const a = await pipRoutes.about(conv, body.about, body.text);
+      if ("refuse" in a) return a.refuse;
+      about = a.part;
+    }
+    // "@<agent> <work>" (Stage 3.9l, D174): a person calls one of the agent definitions at once (src/subagents.ts
+    // spawnByPerson): its subagent starts with the rest as its work, nothing goes to this session's model now (the report
+    // comes back to it as any child's). Only a name that is a definition this session may call: anything else ("@file",
+    // "@./x") is a message as before.
+    const call = /^@([a-z0-9][a-z0-9-]{0,39})(?=\s|$)([\s\S]*)$/.exec(body.text);
+    if (call) {
+      const pid = await sessionProject(agent, conv).catch(() => "");
+      const def = (await agentDefs.effective(pid || undefined).catch(() => [])).find((d) => d.name === call[1] && d.use.includes("subagent"));
+      if (def) {
+        if (atts.length) return json(400, { error: "an @agent call takes no attachments", code: "agent_call_attachments" });
+        const work = call[2]!.trim();
+        if (!work) return json(400, { error: `say what ${def.name} should do after @${def.name}`, code: "agent_call_empty", params: { name: def.name } });
+        try {
+          const g = await modelGate(conv); // (no usable model: refused as a message would be; the child runs on this session's)
+          if (g.refuse) return g.refuse;
+          await notePersonMessage(String(conv.id)); // a person writes (Agent Teams' relay count, as a message)
+          const r = await agent.callAgent(conv, def.name, work, body.text, `person:${requestId ?? crypto.randomUUID()}`);
+          if ("refuse" in r) return json(409, { error: r.refuse, code: "agent_call_refused", params: { name: def.name } });
+          return json(202, { agentCall: { name: r.name, sessionId: r.sessionId, agent: def.name } });
+        } catch (e) {
+          if (e instanceof SessionGone) return gone();
+          throw e;
+        }
+      }
+    }
+    // No usable model: refused up front (pi-durable would otherwise end the run with "model not available"). The
+    // model is the session's own (POST /model) or the default; English messages, the web UI shows the codes in its
+    // own language (params.model for model_unavailable, params.provider for needs_sign_in).
+    let next: { provider: string; modelId: string } | undefined;
+    try {
+      const g = await modelGate(conv);
+      if (g.refuse) return g.refuse;
+      next = g.next;
+    } catch (e) {
+      if (e instanceof SessionGone) return gone();
+      throw e;
+    }
+    let expanded: ReturnType<typeof expandCommand>;
+    try {
+      // re-checked and prepared now (exists, plain file, image sniffed again, image parts for a vision model), in
+      // the session's project (409 project_unavailable when its folder cannot be used)
+      // (a session in its worktree gets absolute paths: relative ones would resolve inside the worktree)
+      const prepared = atts.length ? await (await uploadsFor(conv)).forMessage(id, atts, await imageInput(agent, conv, next), !!(await sessionWorktree(agent, conv))) : undefined;
+      // a typed prompt template or skill is sent as the text it expands to (expandFor)
+      expanded = await expandFor(conv, body.text);
+      await notePersonMessage(String(conv.id)); // a person writes (agent.ts onPersonMessage, Stage 3.3g: Agent Teams' relay count)
+      const sent = await sendMessage(conv, expanded?.text ?? body.text, { requestId, thinkingLevel: agent.thinkingLevel, whenBusy: interrupt ? "steer" : whenBusy, attachments: prepared, model: next, choose: agent.chooseNext, command: expanded, interrupt, context: about });
+      return json(202, { ...sent, images: { sent: prepared?.images.length ?? 0, skipped: prepared?.skipped ?? 0 } });
+    } catch (e) {
+      if (e instanceof UploadError) return json(e.status, refusalBody(e, "none"));
+      if (e instanceof ExpansionTooLarge) return json(413, { error: e.message, code: e.code });
+      if (e instanceof ProjectError) return codedError(e);
+      if (e instanceof InputRejected) { log(`message rejected in session ${conv.id}: ${(expanded?.text ?? body.text).length} chars not fully scannable`); return json(400, { error: e.message, code: e.code }); }
+      if (e instanceof QueueFull) return json(409, { error: e.message, code: e.code, params: e.params });
+      if (e instanceof QueueChanging || e instanceof InterruptNotSent) return json(409, { error: e.message, code: e.code });
+      if (e instanceof SendRefused) return json(e.status, refusalBody(e, "none"));
+      if (e instanceof SessionGone) return gone();
+      throw e;
+    }
+  });
+}

@@ -16,6 +16,7 @@ import { registerDebugRoutes } from "../src/features/debug.ts";
 import { registerFilesRoutes } from "../src/features/files.ts";
 import { registerForkRoutes } from "../src/features/fork.ts";
 import { registerGoalRoutes } from "../src/features/goals.ts";
+import { registerMessageRoutes } from "../src/features/messages.ts";
 import { registerPlanRoutes } from "../src/features/plan.ts";
 import { registerProjectRoutes } from "../src/features/projects.ts";
 import { registerProviderRoutes } from "../src/features/providers.ts";
@@ -103,6 +104,7 @@ const MOVED_ROUTES: [string, (deps: any) => void, { verbs: string[]; opts: Sessi
   ["registerChangesRoutes", registerChangesRoutes, [{ verbs: ["changes"], opts: { sub: /^(?:diff|revert)$/ } }]], // 5.7s12
   ["registerFilesRoutes", registerFilesRoutes, ["export", "folder", ["view", "raw", "html", "download"], "files", "commands"].map((v) => ({ verbs: typeof v === "string" ? [v] : v, opts: {} }))], // 5.7s13
   ["registerForkRoutes", registerForkRoutes, [{ verbs: ["fork"], opts: {} }, { verbs: ["resend"], opts: {} }]], // 5.7s14
+  ["registerMessageRoutes", registerMessageRoutes, [{ verbs: ["messages"], opts: {} }]], // 5.7s15
 ];
 
 describe("session route modules moved out of src/server.ts (Stage 5.7s9 on)", () => {
