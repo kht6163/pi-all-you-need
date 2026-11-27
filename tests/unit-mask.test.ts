@@ -1141,3 +1141,41 @@ describe("Stage 5.9o: whyUnanswered and waitingOn cut by maskClip, their \"]\" r
     expect([why.same > 300, why.marker > 30, why.pair > 0]).toEqual([true, true, true]);
   });
 });
+
+// Stage 5.9p (D327; this wave's security review): an MCP result was cut raw (its output limit, its 4 MiB) before the
+// agent's afterTool exec-masked it: a known value across the cut showed its start to the model (and a multi-line one
+// its first lines at a line cut). The kept head is exec-masked and the cut's fragment hidden (maskClip's cut "end":
+// cutTail; a line cut only a known value's start, no run ends there). (src/lsp/tool.ts: tests/lsp.test.ts.)
+describe("Stage 5.9p: an MCP result's raw cuts hide the fragment a known value or a token left", () => {
+  const K = "mcp.secret.5-9p.0a1b2c3d4e", ML = "mcp-pem-line-one-5.9p-aaaa\nmcp-pem-line-two-5.9p-bbbb";
+  registerSecret(K);
+  registerSecret(ML);
+  const base = { nested: true, server: "docs", tool: "search", maskPatterns: false };
+  const textOf = (r: any) => r.output[0].text as string;
+  const parts = (o: string, s: string) => Array.from({ length: s.length - 5 }, (_, i) => s.slice(i, i + 6)).filter((p) => o.includes(p));
+  // (the review of these commits) the same class: a language server's error message, cut at 2000 raw (the lsp tool
+  // gives it to the model as it is), and pip's quoted, which cleaned a text (a line break or a tab to a space) before
+  // masking it, so a known value holding one no longer matched
+  test("an LSP server's error message and pip's quoted value", async () => {
+    const { LspClient } = require("../src/lsp/client.ts");
+    const client = new LspClient({ write() {}, end() {} }, { onNotify() {}, onRequest() {}, onBroken() {} });
+    const asked = client.request("x", {}).then(() => "", (e: Error) => e.message);
+    const body = JSON.stringify({ jsonrpc: "2.0", id: 1, error: { code: 1, message: `${"e ".repeat(995)}${K} more` } });
+    client.data(new TextEncoder().encode(`Content-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`));
+    expect(await asked).toBe(`${"e ".repeat(995)}[REDACTED]`); // (before: "… mcp.secre")
+    const { quoted } = require("../src/pip.ts");
+    expect([quoted(`title ${ML} end`, 200), parts(quoted(`title ${ML} end`, 200), ML)]).toEqual(["“title [REDACTED] end”", []]);
+  });
+  test("the output limit's byte cut and line cut, and the raw 4 MiB cut", () => {
+    const { convertResult, limitText } = require("../src/mcp/tools.ts");
+    const { MCP_LIMITS } = require("../src/mcp/types.ts");
+    const bytes = textOf(convertResult({ content: [{ type: "text", text: `${"a ".repeat(450)}${K} tail` }] }, { ...base, maxBytes: 910 }));
+    expect([parts(bytes, K), bytes]).toEqual([[], `${"a ".repeat(450)}[CUT-REDACTED]\n[the MCP result was cut here: it is longer than this tool's output limit]`]);
+    const lines = textOf(convertResult({ content: [{ type: "text", text: `one\n${ML}\nafter` }] }, { ...base, maxLines: 2 }));
+    expect([parts(lines, ML), lines]).toEqual([[], "one\n[CUT-REDACTED]\n[the MCP result was cut here: it is longer than this tool's output limit]"]);
+    const raw = textOf(convertResult({ content: [{ type: "text", text: `${"r ".repeat(MCP_LIMITS.rawResultBytes / 2 - 5)}${K}` }] }, base));
+    expect([parts(raw.slice(-200), K), raw.endsWith("\n[the MCP result was cut at 4 MiB]"), raw.length > MCP_LIMITS.rawResultBytes - 2000]).toEqual([[], true, true]);
+    // (whole lines: a line cut leaves a run ending at it as it is; no cut: the text as it was)
+    expect([limitText("a\nb\nc\nd", undefined, 2), limitText("a\nb", 100, 5)]).toEqual(["a\nb\n[the MCP result was cut here: it is longer than this tool's output limit]", "a\nb"]);
+  });
+});

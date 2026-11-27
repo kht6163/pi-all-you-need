@@ -48,7 +48,7 @@ import { createMcpToolSearchTool, TOOL_SEARCH_TOOL_NAME } from "./tool-search.ts
 import { compile } from "@earendil-works/pi-schema";
 import { formats } from "@earendil-works/pi-schema/formats";
 import { attribute, CLIPPED, ONE_LINE, oneLine, quoted, unfence } from "../fence.ts";
-import { containsKnownSecret, maskClip, maskExecDeep, maskSecrets } from "../mask.ts";
+import { containsKnownSecret, forcedCut, maskClip, maskExecDeep, maskSecrets } from "../mask.ts";
 import { sniffImage, UPLOAD_MAX_BYTES } from "../upload.ts";
 import { MCP_LIMITS, MCP_NAME, MCP_NAME_MAX, type McpConfigStatus, type McpInstanceView, type McpOrigin, type McpServer } from "./types.ts";
 
@@ -233,19 +233,31 @@ function checkImage(data: unknown, mime: unknown): { image: McpContent } | { why
 export function mcpFence(server: string, tool: string, text: string): string {
   return `<mcp-result server="${attribute(server)}" tool="${attribute(tool)}">\n${unfence(text, "mcp-result")}\n</mcp-result>`;
 }
-/** The text cut to maxBytes (UTF-8) and maxLines, the head kept, with a note at the cut. */
+/**
+ * (Stage 5.9p, D327) The kept head of a raw cut, exec-masked with the cut's fragment hidden (maskClip's cut "end":
+ * cutTail, a known value's start of any characters and a token's start): the agent's afterTool masks the result after
+ * this cut, when what the cut split can no longer be recognized. `atLine`: the cut is at a line break (whole lines: no
+ * run ends at it), so only a known value's start is looked for.
+ */
+const keptHead = (t: string, atLine = false): string => {
+  if (!atLine) return maskClip(t, Infinity, { exec: true, cut: "end" });
+  const m = maskClip(`${t}\n`, Infinity, { exec: true, cut: "end" });
+  return m.endsWith("\n") ? m.slice(0, -1) : m;
+};
+/** The text cut to maxBytes (UTF-8) and maxLines, the head kept (keptHead), with a note at the cut. */
 export function limitText(text: string, maxBytes?: number, maxLines?: number): string {
-  let t = text, cut = false;
+  let t = text, cut = false, atLine = false;
   if (maxLines !== undefined) {
     let at = -1, n = 0;
     while (n < maxLines && (at = t.indexOf("\n", at + 1)) !== -1) n++;
-    if (at !== -1 && n >= maxLines) { t = t.slice(0, at); cut = true; }
+    if (at !== -1 && n >= maxLines) { t = t.slice(0, at); cut = atLine = true; }
   }
   if (maxBytes !== undefined && Buffer.byteLength(t, "utf8") > maxBytes) {
     t = Buffer.from(t, "utf8").subarray(0, Math.max(0, maxBytes)).toString("utf8").replace(/\uFFFD$/, "");
     cut = true;
+    atLine = false;
   }
-  return cut ? `${t}\n[the MCP result was cut here: it is longer than this tool's output limit]` : text;
+  return cut ? `${keptHead(t, atLine)}\n[the MCP result was cut here: it is longer than this tool's output limit]` : text;
 }
 /**
  * An MCP CallToolResult as the tool's result (§5.5): one text item (fenced for a call the model made, plain for a
@@ -262,7 +274,11 @@ export function convertResult(raw: any, o: ConvertOpts): Converted {
     const n = Buffer.byteLength(t, "utf8");
     if (bytes + n > MCP_LIMITS.rawResultBytes) {
       const room = Math.max(0, MCP_LIMITS.rawResultBytes - bytes);
-      parts.push(Buffer.from(t, "utf8").subarray(0, room).toString("utf8").replace(/�$/, ""));
+      // (Stage 5.9p) without the end a known value's or a token's start may be (forcedCut keeps back at least the longest
+      // known value's length and 42 characters, before any secret across it): never masked whole here, 4 MiB; limitText's
+      // cut, within 511 KiB, comes before it anyway
+      const head = Buffer.from(t, "utf8").subarray(0, room).toString("utf8").replace(/�$/, "");
+      parts.push(head.slice(0, forcedCut(head)));
       parts.push(`[the MCP result was cut at ${MCP_LIMITS.rawResultBytes / 1024 / 1024} MiB]`);
       cut = true;
       return;

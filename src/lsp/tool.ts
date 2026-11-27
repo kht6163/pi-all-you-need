@@ -11,6 +11,7 @@ import { defineTool } from "@earendil-works/pi-durable";
 import { Type } from "../schema.ts";
 import { relative } from "node:path";
 import { registerExtension } from "../features/extensions.ts";
+import { clipMasked, errLine, maskClip, maskExec } from "../mask.ts";
 import { LspError } from "./client.ts";
 import { fileUri, uriPath, type LspInstance, type LspManager, type LspTarget } from "./manager.ts";
 
@@ -37,7 +38,9 @@ export type LspToolDeps = {
 
 const fail = (text: string) => ({ output: [{ type: "text" as const, text }], isError: true });
 const ok = (text: string) => ({ output: [{ type: "text" as const, text }] });
-const errText = (e: any) => e instanceof LspError ? e.message : String(e?.message ?? e).slice(0, 500);
+// (Stage 5.9p, D327) the source text and messages this tool cuts are masked whole first (exec level): afterTool masks
+// the result after the cut, when a known value the cut split can no longer be recognized
+const errText = (e: any) => e instanceof LspError ? e.message : errLine(e, 500, { exec: true });
 
 type Resolved = { t: LspTarget; inst: LspInstance; abs: string; languageId: string };
 async function resolve(deps: LspToolDeps, api: any, path: unknown): Promise<Resolved | string> {
@@ -45,7 +48,7 @@ async function resolve(deps: LspToolDeps, api: any, path: unknown): Promise<Reso
   const t = await deps.target(String(api?.conversationId)).catch((e) => String(e?.message ?? e));
   if (typeof t === "string") return `No language server: ${t}`;
   let abs: string;
-  try { abs = await (await t.backend.locate({ cwd: t.folder })).safe(path); } catch (e: any) { return `Not a file of the project: ${String(e?.message ?? e).slice(0, 300)}`; }
+  try { abs = await (await t.backend.locate({ cwd: t.folder })).safe(path); } catch (e: any) { return `Not a file of the project: ${errLine(e, 300, { exec: true })}`; }
   const f = deps.manager.forPath(t, abs);
   if ("why" in f) return f.why;
   return { t, inst: f.inst, abs, languageId: f.languageId };
@@ -71,7 +74,7 @@ function position(text: string, line: unknown, symbol: unknown): { line: number;
   const esc = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const m = new RegExp(`(?<![\\w$])${esc}(?![\\w$])`).exec(s);
   const at = m ? m.index : s.indexOf(name);
-  if (at < 0) return `"${name}" is not on line ${line}: ${s.trim().slice(0, 200)}`;
+  if (at < 0) return `"${name}" is not on line ${line}: ${maskClip(s.trim(), 200, { exec: true })}`;
   return { line: l, character: at };
 }
 
@@ -97,7 +100,7 @@ async function locations(r: Resolved, result: any, max: number): Promise<string[
       }
       text = texts.get(p);
     }
-    out.push(`${shown(r.t, p)}:${line + 1}:${col + 1}${text !== undefined ? `  ${lineAt(text, line).trim().slice(0, 200)}` : ""}`);
+    out.push(`${shown(r.t, p)}:${line + 1}:${col + 1}${text !== undefined ? `  ${maskClip(lineAt(text, line).trim(), 200, { exec: true })}` : ""}`);
   }
   if (list.length > max) out.push(`… ${list.length - max} more`);
   return out;
@@ -106,7 +109,8 @@ function hoverText(h: any): string {
   const c = h?.contents;
   const one = (x: any): string => typeof x === "string" ? x : typeof x?.value === "string" ? (x.language ? "```" + x.language + "\n" + x.value + "\n```" : x.value) : "";
   const s = (Array.isArray(c) ? c.map(one) : [one(c)]).filter(Boolean).join("\n\n").trim();
-  return s.length > MAX_HOVER ? `${s.slice(0, MAX_HOVER)}\n…` : s;
+  const m = maskExec(s);
+  return m.length > MAX_HOVER ? `${clipMasked(m, MAX_HOVER)}\n…` : m;
 }
 function symbolLines(r: Resolved, result: any): string[] {
   const out: string[] = [];
@@ -121,7 +125,7 @@ function symbolLines(r: Resolved, result: any): string[] {
   walk(Array.isArray(result) ? result : [], 0);
   return out;
 }
-const diagLine = (r: Resolved, path: string, d: any) => `${shown(r.t, path)}:${Number(d?.range?.start?.line) + 1}:${Number(d?.range?.start?.character) + 1} ${SEVERITY[d?.severity ?? 1] ?? "error"}: ${String(d?.message ?? "").replace(/\s+/g, " ").slice(0, 400)}${d?.code !== undefined ? ` [${d?.source ? `${d.source} ` : ""}${d.code}]` : ""}`;
+const diagLine = (r: Resolved, path: string, d: any) => `${shown(r.t, path)}:${Number(d?.range?.start?.line) + 1}:${Number(d?.range?.start?.character) + 1} ${SEVERITY[d?.severity ?? 1] ?? "error"}: ${maskClip(String(d?.message ?? ""), 400, { exec: true, tidy: (m) => m.replace(/\s+/g, " ") })}${d?.code !== undefined ? ` [${d?.source ? `${d.source} ` : ""}${d.code}]` : ""}`;
 
 export function createLspTools(deps: LspToolDeps) {
   const lsp = defineTool({

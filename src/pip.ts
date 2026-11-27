@@ -154,9 +154,11 @@ export function oneLine(text: unknown, max = LINE_CHARS): string {
 /** Someone else's words (a title, a schedule's text) as data: display-masked, one line, in curly quotes (inner ones
  * straightened), and no fence tag in it (a title cannot open or close the session-output fence next to it). Invisible
  * format characters (bidi overrides, zero width, tags: \p{Cf}) go and control or line/paragraph separators become spaces
- * first, as fence.ts quoted does (Stage 5.0q; after pi-pocket (MIT) a9506f54). */
+ * first, as fence.ts quoted does (Stage 5.0q; after pi-pocket (MIT) a9506f54). (Stage 5.9p) The known values are masked
+ * before that cleaning (one holding a line break or a tab no longer matched after it), the display patterns after it
+ * (one split by an invisible character is joined first). */
 export function quoted(text: unknown, max = 120): string {
-  const plain = String(text ?? "").replace(/\p{Cf}/gu, "").replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, " ");
+  const plain = maskExec(String(text ?? "")).replace(/\p{Cf}/gu, "").replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, " ");
   return `“${unfence(maskClip(plain, max, { tidy: (s) => lineTidy(s.replace(/[“”]/g, '"')), more: "…" }), SESSION_FENCE)}”`;
 }
 /** A repeat's skipped turns in PiP's schedule lines (Stage 4.9m, D257): ", skipped 3 (its last message waited)", or nothing. */

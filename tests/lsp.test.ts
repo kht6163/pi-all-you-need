@@ -6,7 +6,7 @@
 // Run:
 //   bun test tests/lsp.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
@@ -24,6 +24,8 @@ cleanEnv();
 const tmp = tmpHome("piayn-lsp-");
 let srv: Srv, c: Client, root = "", pid = "", sid = "";
 let rust: ReturnType<typeof rustRelease>;
+// (Stage 5.9p) a value the server knows (PIAYN_STUB_SECRET): the lsp tool's cut lines show no part of it
+const SECRET = "lsp.secret.5-9p.0a1b2c3d4e";
 const git = (cwd: string, ...a: string[]) => spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main", ...a], { cwd, encoding: "utf8" });
 const servers = async () => (await c.get("/api/lsp")).j.servers as any[];
 const state = () => JSON.parse(readFileSync(join(root, ".fake-lsp-state.json"), "utf8"));
@@ -39,7 +41,7 @@ beforeAll(async () => {
   rust = rustRelease(tmp);
   // code mode off: the stub model calls lsp / lsp_rename directly (with code mode on, the default, they are for scripts
   // only: Stage 4.1j, D198)
-  srv = await startServer({ home: join(tmp, "home"), env: { ...lspEnv(lspFixture(tmp)), ...rust.env }, args: ["--code-mode", "off"] });
+  srv = await startServer({ home: join(tmp, "home"), env: { ...lspEnv(lspFixture(tmp)), ...rust.env, PIAYN_STUB_SECRET: SECRET }, args: ["--code-mode", "off"] });
   c = client(srv.base);
   pid = (await c.post("/api/projects", { path: root })).j.id;
   sid = String((await c.post("/api/sessions", { projectId: pid })).j.id);
@@ -68,6 +70,18 @@ describe("language servers", () => {
     expect(list).toEqual([expect.objectContaining({ key: `${pid}:typescript`, projectId: pid, serverId: "typescript", server: "typescript-language-server", version: "fake-lsp 1.0", state: "running", folders: [root], openDocs: 2, typescript: "shipped", restarts: 0 })]);
     expect(list[0].memoryMB).toBeGreaterThan(0);
   }, 60_000);
+
+  test("(Stage 5.9p) a source line and a diagnostic cut for the model are masked whole first: a known value across the cut shows no part", async () => {
+    // (written here, not by the tool: a tool call holding a known value is refused) the value across the line's cut at
+    // 200 and the diagnostic's at 400; cut first, afterTool's masking could not see it (its first characters showed)
+    writeFileSync(join(root, "src", "k.ts"), `// ${"x".repeat(185)} ${SECRET} tail\n// ${"y".repeat(380)} ${SECRET} ERROR\n`);
+    const parts = (o: string) => Array.from({ length: SECRET.length - 5 }, (_, i) => SECRET.slice(i, i + 6)).filter((p) => o.includes(p));
+    const line = (await tool(c, sid, "lsp", { action: "hover", path: "src/k.ts", line: 1, symbol: "zzz" })).output;
+    expect([line.startsWith(`"zzz" is not on line 1: // ${"x".repeat(185)} `), parts(line)]).toEqual([true, []]);
+    const diags = (await tool(c, sid, "lsp", { action: "diagnostics", path: "src/k.ts" })).output;
+    expect([diags.includes(`fake error: // ${"y".repeat(380)} `), parts(diags)]).toEqual([true, []]);
+    rmSync(join(root, "src", "k.ts"));
+  }, 30_000);
 
   test("an edit that adds an error gets it appended; one that adds none gets nothing; diagnostics then list it", async () => {
     const e = await tool(c, sid, "edit", { path: "src/a.ts", edits: [{ oldText: "  return x + 1;", newText: "  return x + 1; // ERROR here" }] });

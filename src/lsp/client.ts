@@ -5,6 +5,8 @@
 // A frame over MAX_MESSAGE, a header without Content-Length or a body that is not JSON closes the pipe (the server is
 // then restarted by its manager): a confused server never makes this process hold an unbounded buffer.
 
+import { maskClip } from "../mask.ts";
+
 /** The largest message read from a server (a workspace's symbols or a big file's diagnostics stay well under it). */
 export const MAX_MESSAGE = 64 * 1024 * 1024;
 /** A request with no answer after this long is failed (the caller's own timeout may be shorter). */
@@ -116,7 +118,8 @@ export class LspClient {
     const p = typeof msg.id === "number" ? this.pending.get(msg.id) : undefined;
     if (!p) return;
     clearTimeout(p.timer);
-    if (msg.error) p.reject(new LspError("server_error", String(msg.error?.message ?? "error").slice(0, 2000)));
+    // (Stage 5.9p) the server's message masked whole (exec) before its cut: the lsp tool gives it to the model as it is
+    if (msg.error) p.reject(new LspError("server_error", maskClip(String(msg.error?.message ?? "error"), 2000, { exec: true })));
     else p.resolve(msg.result);
   }
 }
