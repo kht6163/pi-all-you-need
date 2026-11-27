@@ -199,7 +199,7 @@ stat=$(cat /proc/$$/stat); rest=\${stat##*) }; read -r -a f <<< "$rest"
 if [ "\${f[2]}" != "$$" ]; then exec /usr/bin/setsid "$0" "$@"; fi
 printf '%s %s %s\\n' "$$" "\${f[2]}" "\${f[19]}" > ${q(pgidDir)}/$$
 # env -i: not even bwrap itself (pid 1 in the sandbox, readable via /proc/1/environ) keeps any inherited variable.
-exec /usr/bin/env -i ${q(bwrapPath())} ${commandBwrapArgs(runDir, l).map(q).join(" ")} /bin/bash /run/piayn/entry.sh "$@"
+exec ${pdeathPrefix().map((a) => `${q(a)} `).join("")}/usr/bin/env -i ${q(bwrapPath())} ${commandBwrapArgs(runDir, l).map(q).join(" ")} /bin/bash /run/piayn/entry.sh "$@"
 `;
 }
 /**
@@ -225,6 +225,19 @@ exec ${setpriv}/usr/bin/env -i ${pairs} /bin/bash ${q(join(runDir, "entry-host.s
 /** Where a host-mode project's shell records its sessions (Stage 4.7c; a folder the sandbox reaper's file loop skips). */
 export const hostPidDir = (pgidDir: string, id: string) => join(pgidDir, "host", id);
 const SETPRIV = "/usr/bin/setpriv";
+/**
+ * What goes in front of every bwrap the server starts (Stage 5.8g, D314: the bash tool's shell, the file helper, run()
+ * and spawnLong(); push's jail has its own): util-linux setpriv arms the parent-death signal, so the outer bwrap dies
+ * with the server from its first instruction on. bwrap's own --die-with-parent arms it only after its clone() (the
+ * first millisecond or two after the spawn, longer under load): a server that died before that left the whole sandbox
+ * running with PPID 1, its command too. Nothing when there is no setpriv (as hostShellScript). It cannot cover the
+ * sandbox's pid 1: a clone() clears the signal and bwrap arms it there only once its setup is done (and only after its
+ * parent wrote it a go-ahead: an outer bwrap gone before that leaves it waiting for good), so a server that dies
+ * meanwhile still leaves that one behind, with PPID 1, its command running (fwd.py keeps it for good).
+ */
+export function pdeathPrefix(): string[] {
+  return existsSync(SETPRIV) ? [SETPRIV, "--pdeathsig", "KILL", "--"] : [];
+}
 const ENTRY_HOST_SH = `#!/bin/bash
 # Host-mode entry (Stage 4.7c): no sandbox and no proxy forwarder; files the agent writes are normal 644/755 files.
 umask 022
@@ -603,7 +616,7 @@ export class SandboxFs {
     if (!this.layout) throw new Error("file helper: no sandbox layout");
     const args = bwrapArgs({ ...this.layout, net: "off" }, { ...toolEnv(this.layout.workspace), HOME: "/tmp" },
       ["--ro-bind", this.helperJs, "/run/piayn/fs-helper.js"]);
-    return Bun.spawn(["/usr/bin/env", "-i", bwrapPath(), ...args, process.execPath, "/run/piayn/fs-helper.js", this.layout.workspace], {
+    return Bun.spawn([...pdeathPrefix(), "/usr/bin/env", "-i", bwrapPath(), ...args, process.execPath, "/run/piayn/fs-helper.js", this.layout.workspace], {
       stdin: "pipe", stdout: "pipe", stderr: "ignore",
     }) as unknown as HelperProc;
   }

@@ -22,7 +22,7 @@ import { BackendError, type Located, type PathKind, type ProjectBackend } from "
 import { hostToolEnv } from "./host-mode.ts";
 import { LSP_MOUNT, lspPackagesDir } from "./lsp/bundle.ts";
 import { binaryRel, ensureBinary, LSP_BIN_MOUNT, lspBinDir, targetOf } from "./lsp/binaries.ts";
-import { bwrapPath, commandBwrapArgs, cwdInside, FS_CALL_TIMEOUT_MS, FS_HELPER_MAX, groupHasMembers, HelperBudget, hostPidDir, hostShellScript, reapHostSessions, SandboxFs, SCRATCH_HOME, sandboxShellScript, toolEnv, workspaceConfiner, writeSandboxFiles, type HelperProc, type SandboxLayout, type SandboxNet } from "./sandbox.ts";
+import { bwrapPath, commandBwrapArgs, cwdInside, FS_CALL_TIMEOUT_MS, FS_HELPER_MAX, groupHasMembers, HelperBudget, hostPidDir, hostShellScript, pdeathPrefix, reapHostSessions, SandboxFs, SCRATCH_HOME, sandboxShellScript, toolEnv, workspaceConfiner, writeSandboxFiles, type HelperProc, type SandboxLayout, type SandboxNet } from "./sandbox.ts";
 import { SHELL_ENV_NAME as ENV_NAME } from "./ids.ts";
 import { mapInto, POSIX_PATHS } from "./path-flavor.ts";
 
@@ -329,11 +329,12 @@ function sandboxCwd(l: SandboxLayout, rootReal: string, real: string, asked: str
 const envOperands = (extraEnv: [string, string][]) => (extraEnv.length ? ["/usr/bin/env", ...extraEnv.map(([k, v]) => `${k}=${v}`)] : []);
 /**
  * The command line: a host-mode project's shell script (Stage 4.7c: pidfile, env -i, entry-host.sh, in the real folder)
- * or bwrap with the layout, entry.sh (umask 022) and `exec "$@"` (no shell parses argv); `tag` is $0.
+ * or bwrap with the layout, entry.sh (umask 022) and `exec "$@"` (no shell parses argv); `tag` is $0. bwrap under
+ * setpriv --pdeathsig KILL when there is one (Stage 5.8g: dies with the server from the start, sandbox.ts pdeathPrefix).
  */
 const launchArgv = (sb: ProjectSandbox, layout: SandboxLayout, cwd: string, tag: string, operands: readonly string[]) => sb.unsandboxed
   ? [sb.shellPath, "-c", 'exec "$@"', tag, ...operands]
-  : ["/usr/bin/env", "-i", bwrapPath(), ...commandBwrapArgs(sb.layout.runDir, layout, cwd), "/bin/bash", "/run/piayn/entry.sh", "-c", 'exec "$@"', tag, ...operands];
+  : [...pdeathPrefix(), "/usr/bin/env", "-i", bwrapPath(), ...commandBwrapArgs(sb.layout.runDir, layout, cwd), "/bin/bash", "/run/piayn/entry.sh", "-c", 'exec "$@"', tag, ...operands];
 
 /**
  * Runs argv in the project's sandbox, the same layout as the agent's bash (the project root read-write, the project's
