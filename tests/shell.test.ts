@@ -42,13 +42,36 @@ describe("src/shell.ts", () => {
     expect(shellOutput(`a ${SECRET} b\n`, false)).toBe("a [REDACTED] b\n");
     // the end run() kept may start inside a secret: that first part line goes
     expect(shellOutput(`${SECRET.slice(9)}\nnext\n`, true)).toBe("next\n");
-    // a kept end with no line break: only as much as the longest known secret goes (not all of it)
+    // a kept end with no line break: as much as the longest known secret goes, at least the 42 characters a token's end
+    // may hold of a base64url run it starts with (Stage 5.9r), not all of it
     const long = "y".repeat(500);
     expect(longestKnownSecret()).toBeGreaterThanOrEqual(SECRET.length);
-    expect(shellOutput(long, true)).toBe("y".repeat(500 - longestKnownSecret()));
+    expect(shellOutput(long, true)).toBe("y".repeat(500 - Math.max(longestKnownSecret(), 42)));
     expect(shellOutput("short", true)).toBe("");
     expect(tailLines("short", 10)).toEqual({ text: "short", clipped: false });
     expect(tailLines("line one\nline two\nthree", 12)).toEqual({ text: "three", clipped: true });
+  });
+
+  // Stage 5.9r (D327; this wave's security review): the kept end's first line went, but a known value may hold line
+  // breaks (a PEM in a secret env value): the rest of it showed; and a kept end without one dropped only as many
+  // characters as the longest known value has, fewer than a login token's end (42) when the known values are short (this
+  // file's are, run alone: 7 of the token's characters showed).
+  test("(Stage 5.9r) a kept end's start: past a known value's end holding line breaks; without a line break, a token's end", () => {
+    const { createHash, randomBytes } = require("node:crypto");
+    const M = require("../src/mask.ts");
+    let tok = "";
+    while (!/^[A-Za-z0-9]/.test(tok) || !/[AEIMQUYcgkosw048]$/.test(tok)) tok = randomBytes(32).toString("base64url");
+    M.setTokenHashSource(() => new Uint8Array(createHash("sha256").update(tok).digest()));
+    try {
+      const r = shellOutput(`${tok.slice(1)}|after the token`, true); // its first character cut: no hash finds the rest
+      expect([r, Array.from({ length: 37 }, (_, i) => tok.slice(i + 1, i + 7)).filter((p) => r.includes(p))]).toEqual(["|after the token", []]);
+    } finally { M.setTokenHashSource(undefined); }
+    const ML = "shell-pem-line-one-5.9r-aaaa\nshell-pem-line-two-5.9r-bbbb\nshell-pem-line-three-5.9r";
+    registerSecret(ML, "test");
+    expect(shellOutput(`${ML.slice(12)}\nnext\n`, true)).toBe("next\n"); // (before: its second and third lines, then next)
+    expect(shellOutput(`${ML.slice(-10)} tail\nnext\n`, true)).toBe("next\n"); // (its end inside the first line: as before)
+    expect(shellOutput(`${ML.slice(-28)}\nnext\n`, true)).toBe("next\n"); // (its last line whole: then the line break)
+    expect(shellOutput(`\nnext\n`, true)).toBe("next\n");
   });
 
   test("terminal escapes are stripped (colors, titles, links), also one inside a secret before masking", () => {

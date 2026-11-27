@@ -380,13 +380,24 @@ export function cutHead(text: string): { text: string; removed: string } {
     let to = first.length;
     const word = first.trim();
     if (word && (/(?:Bearer|Basic)$/.test(word) || "Bearer".endsWith(word) || "Basic".endsWith(word))) to += /^\s*\S*/.exec(text.slice(to))![0].length;
+    to = knownEndAt(text, to);
+    if (to === 0) return { text, removed: "" };
+    return { text: `[CUT-REDACTED]${text.slice(to)}`, removed: text.slice(0, to) };
+}
+
+/**
+ * (Stage 5.9r, D327; cutHead's rule) How many characters at the start of `text` are the end of a known secret whose start
+ * a raw cut took (any characters: whitespace and line breaks too), the longest; `from` if none is longer. Exec-masked text
+ * (whole known secrets already replaced).
+ */
+export function knownEndAt(text: string, from = 0): number {
+    let to = from;
     for (const sec of known) {
         for (let k = Math.min(sec.length - 1, text.length); k > to; k--) {
             if (text.startsWith(sec.slice(sec.length - k))) { to = k; break; }
         }
     }
-    if (to === 0) return { text, removed: "" };
-    return { text: `[CUT-REDACTED]${text.slice(to)}`, removed: text.slice(0, to) };
+    return to;
 }
 
 /**
