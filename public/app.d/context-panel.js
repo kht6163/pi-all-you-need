@@ -256,7 +256,7 @@ async function cxpJump(sid, eid, call) {
   }
   if (node.tagName === "DETAILS" && !node.open) { node.open = true; node.dataset.user = "1"; } // (its card opened, as find does)
   const smooth = !matchMedia("(prefers-reduced-motion: reduce)").matches;
-  node.scrollIntoView({ block: "center", behavior: smooth ? "smooth" : "auto" });
+  landLog(() => node.scrollIntoView({ block: "center", behavior: smooth ? "smooth" : "auto" })); // (on the items' real heights)
   for (const n of $("log").querySelectorAll("[data-cxp-hit]")) delete n.dataset.cxpHit;
   node.dataset.cxpHit = "1";
   setTimeout(() => { delete node.dataset.cxpHit; }, 2400);

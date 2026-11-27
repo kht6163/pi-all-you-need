@@ -1,0 +1,135 @@
+// Stage 5.7p (D303; review R8 P6): the log on the items' real heights. The steps draw a made-up long log in the page
+// (render(), the app's own; nothing is sent or stored; only the step's states are drawn: the session's own late ones are
+// dropped, as in activity-fold): it opens at its end; an item that grows later (an image, a diagram, a skipped item drawn)
+// is followed at the end while the log follows, not right after a hand in the log; Jump to latest lands at the end; Find
+// puts a match far up in the log's middle (smooth, and with reduced motion); Load earlier keeps the place read, also
+// without scroll anchoring (iOS Safari).
+import { expect } from "bun:test";
+import { freshSession, type E2EStep } from "../helpers/e2e.ts";
+
+/** 400 items: 200 questions and answers of different lengths (answer 20 holds "lvneedle"). */
+const ITEMS = `(() => { const items = []; for (let i = 0; i < 200; i++) {
+  items.push({ type: "user", text: "question " + i, entryId: 1000 + 2 * i });
+  items.push({ type: "assistant", text: "answer " + i + " " + "word ".repeat(40 + (i % 7) * 40) + (i === 20 ? " lvneedle" : ""), entryId: 1001 + 2 * i });
+} return items; })()`;
+/** Only states marked e2eLV are drawn from here on (the session's own late ones would draw its real, empty log). */
+const ONLY_MINE = `(() => { const real = render; render = function (state, cached) { if (state && state.e2eLV) return real(state, cached); window.__e2eLVDropped = (window.__e2eLVDropped || 0) + 1; }; })()`;
+const DRAW = (earlier = false) => `render({ ...lastState, items: ${ITEMS}, busy: false, live: null, earlier: ${earlier}, e2eLV: true })`;
+/** How far the log is from its end (px), and whether it follows. */
+const GAP = `(() => { const l = document.getElementById("log"); return { gap: Math.round(l.scrollHeight - l.scrollTop - l.clientHeight), stick }; })()`;
+const AT_END = `(() => { const l = document.getElementById("log"); return { end: l.scrollHeight - l.scrollTop - l.clientHeight < 2, stick }; })()`;
+const FRAMES = `new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(1))))`;
+/** The last item grows by a long paragraph, as an image or a diagram does when it loads. */
+const GROW = `(() => { const p = document.createElement("p"); p.textContent = "grown ".repeat(1500); document.querySelector("#col > [data-key]:last-child").append(p); })()`;
+/** Where `key`'s item is against the log's middle (px; 0: centered). */
+const OFF_CENTER = (key: string) => `(() => { const l = document.getElementById("log").getBoundingClientRect(), n = document.querySelector('#col > [data-key="${key}"]').getBoundingClientRect();
+  return Math.round((n.top + n.height / 2) - (l.top + l.height / 2)); })()`;
+
+export default [
+  {
+    name: "log visibility (Stage 5.7p): a long log opens at its end, an item that grows later is followed there (not right after a hand in the log), Jump to latest lands at the end",
+    timeout: 30_000,
+    async run(ctx) {
+      const { page } = ctx;
+      await freshSession(ctx);
+      await page.until(`!!lastState && !!current`, "the session's state");
+      await page.eval(ONLY_MINE);
+      await page.eval(DRAW());
+      await page.until(`document.querySelectorAll("#col > [data-key]").length >= 400`, "the 400 items");
+      await page.eval(FRAMES);
+      expect(await page.eval<any>(GAP)).toMatchObject({ stick: true });
+      expect((await page.eval<any>(GAP)).gap).toBeLessThan(2);
+      // grown later, no state: followed (the log's ResizeObserver; before 5.7p it stayed where the state put it)
+      await page.eval(GROW);
+      await page.eval(FRAMES);
+      expect(await page.eval<any>(AT_END)).toEqual({ end: true, stick: true });
+      // a hand in the log: its time is taken; within 500 ms of one, a growth is not followed; later it is again
+      await page.eval(`document.getElementById("log").dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }))`);
+      expect(await page.eval<number>(`performance.now() - logTouchedAt`)).toBeLessThan(5000);
+      await page.eval(`logTouchedAt = performance.now() + 60000`); // (just touched, whatever the load: no clock in the check)
+      await page.eval(GROW);
+      await page.eval(FRAMES);
+      expect((await page.eval<any>(GAP)).gap).toBeGreaterThan(100);
+      await page.eval(`logTouchedAt = -Infinity`);
+      await page.eval(GROW);
+      await page.eval(FRAMES);
+      expect(await page.eval<any>(AT_END)).toEqual({ end: true, stick: true });
+      // scrolled to the top: not following; Jump to latest (smooth) lands at the end and follows again
+      await page.eval(`(() => { const l = document.getElementById("log"); l.scrollTop = 0; l.dispatchEvent(new Event("scroll")); })()`);
+      await page.until(`!stick && !document.getElementById("jump-latest").hidden`, "Jump to latest shown");
+      await page.eval(`document.getElementById("jump-latest").click()`);
+      await page.until(`(() => { const l = document.getElementById("log"); return stick && l.scrollHeight - l.scrollTop - l.clientHeight < 2 && !l.classList.contains("log-drawn"); })()`, "at the end, following, every item drawn no more", 5000);
+      expect(page.errors).toEqual([]);
+    },
+  },
+  {
+    name: "log visibility (Stage 5.7p): Find puts a match far up in the log's middle, smooth and with reduced motion",
+    timeout: 30_000,
+    async run(ctx) {
+      const { page } = ctx;
+      await freshSession(ctx);
+      await page.until(`!!lastState && !!current`, "the session's state");
+      await page.eval(ONLY_MINE);
+      await page.eval(DRAW());
+      await page.until(`document.querySelectorAll("#col > [data-key]").length >= 400`, "the 400 items");
+      await page.eval(FRAMES);
+      const key = await page.eval<string>(`document.querySelector('#col > [data-eid="1041"]').dataset.key`);
+      // (the server found it: its match, as runFind keeps it; findGo places it)
+      const go = `(() => { openFind(); Object.assign(find, { sid: current, q: "lvneedle", matches: [{ entryId: 1041, type: "assistant", n: 0 }], total: 1, i: -1 }); return findGo(0, false); })()`;
+      // the scroll at rest: the same place for 10 frames in a row (a smooth scroll moves every frame), at most 5 s
+      const settled = `new Promise((r) => { const l = document.getElementById("log"); let last = -1, same = 0; setTimeout(() => r(false), 5000);
+        const f = () => { same = l.scrollTop === last ? same + 1 : 0; last = l.scrollTop; if (same >= 10 && !l.classList.contains("log-drawn")) r(true); else requestAnimationFrame(f); }; requestAnimationFrame(f); })`;
+      try {
+        for (const reduce of [false, true]) {
+          await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: reduce ? "reduce" : "no-preference" }] });
+          await page.eval(`(() => { const l = document.getElementById("log"); l.scrollTop = l.scrollHeight; l.dispatchEvent(new Event("scroll")); })()`);
+          await page.eval(FRAMES);
+          await page.eval(go);
+          await page.until(`document.querySelector('#col > [data-key="${key}"]').dataset.find === "1"`, "the match marked");
+          expect([reduce, await page.eval<boolean>(settled)]).toEqual([reduce, true]);
+          expect([reduce, Math.abs(await page.eval<number>(OFF_CENTER(key))) < 4]).toEqual([reduce, true]);
+          await page.eval(`closeFind(false)`);
+        }
+      } finally {
+        await page.send("Emulation.setEmulatedMedia", { features: [] });
+      }
+      expect(page.errors).toEqual([]);
+    },
+  },
+  {
+    name: "log visibility (Stage 5.7p): Load earlier keeps the place read, with scroll anchoring and without",
+    timeout: 30_000,
+    async run(ctx) {
+      const { page } = ctx;
+      await freshSession(ctx);
+      await page.until(`!!lastState && !!current`, "the session's state");
+      await page.eval(ONLY_MINE);
+      // the history's page: 60 earlier items (the server's GET /history answer, made up in the page for this session)
+      await page.eval(`(() => { const real = window.fetch; window.__e2eLVFetch = real;
+        window.fetch = (u, o) => String(u).includes("/history?before=") ? Promise.resolve(new Response(JSON.stringify({ hasMore: false,
+          items: Array.from({ length: 60 }, (_, i) => ({ type: i % 2 ? "assistant" : "user", text: "earlier " + i + " " + "word ".repeat(30 + (i % 5) * 50), entryId: 100 + i })) }),
+          { headers: { "content-type": "application/json" } })) : real(u, o); })()`);
+      try {
+        for (const anchor of ["auto", "none"]) {
+          await page.eval(`(() => { resetEarlier(current); document.getElementById("log").style.overflowAnchor = "${anchor}"; })()`);
+          await page.eval(DRAW(true));
+          await page.until(`document.querySelectorAll("#col > [data-key]").length >= 400 && !document.getElementById("earlier-btn").hidden`, "the items and Load earlier");
+          // read near item 100: scrolled there (not following), its place against the log's top noted once drawn
+          await page.eval(`(() => { const l = document.getElementById("log"), n = document.querySelector('#col > [data-eid="1100"]');
+            l.scrollTop += n.getBoundingClientRect().top - l.getBoundingClientRect().top - 60; l.dispatchEvent(new Event("scroll")); })()`);
+          await page.eval(FRAMES);
+          const top = `document.querySelector('#col > [data-eid="1100"]').getBoundingClientRect().top - document.getElementById("log").getBoundingClientRect().top`;
+          const before = await page.eval<number>(top);
+          expect(await page.eval<boolean>(`stick`)).toBe(false);
+          await page.eval(`document.getElementById("earlier-btn").click()`);
+          await page.until(`document.querySelectorAll("#hist > [data-key]").length >= 60 && !earlier.loading`, "the earlier items in #hist");
+          await page.eval(FRAMES);
+          expect([anchor, Math.abs((await page.eval<number>(top)) - before) < 2]).toEqual([anchor, true]);
+        }
+      } finally {
+        await page.eval(`(() => { if (window.__e2eLVFetch) window.fetch = window.__e2eLVFetch; document.getElementById("log").style.overflowAnchor = ""; })()`);
+      }
+      expect(page.errors).toEqual([]);
+    },
+  },
+] satisfies E2EStep[];

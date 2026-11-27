@@ -128,7 +128,7 @@ async function findGo(i, load) {
   }
   for (const d of node.querySelectorAll("details")) if (!d.open && findRanges(d.textContent, needle, 1).length) d.open = true;
   const smooth = !matchMedia("(prefers-reduced-motion: reduce)").matches;
-  node.scrollIntoView({ block: "center", behavior: smooth ? "smooth" : "auto" });
+  landLog(() => node.scrollIntoView({ block: "center", behavior: smooth ? "smooth" : "auto" })); // (on the items' real heights)
   paintFind();
 }
 function queueFindPaint() {

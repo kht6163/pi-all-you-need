@@ -2666,11 +2666,36 @@ function syncJump() {
 App.on("state", () => { if (stick) $("log").scrollTop = $("log").scrollHeight; }, 70);
 App.on("state", syncJump, 80);
 $("log").addEventListener("scroll", () => { const log = $("log"); stick = atBottom(log.scrollHeight, log.scrollTop, log.clientHeight); syncJump(); }, { passive: true });
-$("jump-latest").onclick = () => {
+// (Stage 5.7p, D303; review R8 P6) The end moves after the state's scroll when an item's height comes later: an item off
+// screen is laid out with an estimate until it is drawn (content-visibility, app.css), an image or a diagram grows when it
+// loads. While the log follows (stick), a change of #col's or #hist's size puts it at its end again; not within 500 ms of
+// a person's hand in the log (a card opened at the end stays where it was opened; the next state follows, as before).
+let logTouchedAt = -Infinity;
+for (const ev of ["pointerdown", "wheel", "touchstart", "keydown"]) $("log").addEventListener(ev, () => { logTouchedAt = performance.now(); }, { passive: true });
+const logEnd = new ResizeObserver(() => {
+  if (!stick || performance.now() - logTouchedAt < 500) return;
   const log = $("log");
+  if (log.scrollHeight - log.scrollTop - log.clientHeight > 0.5) log.scrollTop = log.scrollHeight;
+});
+logEnd.observe($("col"));
+logEnd.observe($("hist"));
+/**
+ * (Stage 5.7p, D303) A scroll that lands on a place in the log (Jump to latest, Find's match, the context panel's jump):
+ * every item is drawn for it (#log.log-drawn: none skipped, app.css), so the place and the end are the real ones, not
+ * estimates of items never drawn; two frames later items off screen may be skipped again, with the sizes they were drawn
+ * at (contain-intrinsic-size: auto), so the place stays. `scroll(log)` scrolls.
+ */
+let landSeq = 0;
+function landLog(scroll) {
+  const log = $("log"), seq = ++landSeq;
+  log.classList.add("log-drawn");
+  try { scroll(log); }
+  finally { requestAnimationFrame(() => requestAnimationFrame(() => { if (seq === landSeq) log.classList.remove("log-drawn"); })); }
+}
+$("jump-latest").onclick = () => {
   stick = true;
   syncJump();
-  log.scrollTo({ top: log.scrollHeight, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  landLog((log) => log.scrollTo({ top: log.scrollHeight, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }));
   $("text").focus({ preventScroll: true });
 };
 let statusKey = "status.idle";
