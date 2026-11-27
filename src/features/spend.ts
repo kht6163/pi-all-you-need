@@ -12,6 +12,9 @@
  *   days: 1 = today (server-local), 7 / 30 = that many days up to today, 0 = everything kept; another value: today.
  *   by: another value: model. Rows by session fold subagents (and task-owned conversations) into the session they work
  *   for (`folded`: how many); by project, the session's project (`removed`: a project that is gone, its id as the key).
+ *   (Stage 6.0q, D336) By session, a team member's row has `lead` (its lead's id), and `teams: [{lead, title, deleted?,
+ *   ...numbers (the lead and its members, each counted once), members: [{key, ...numbers, title, role: "lead" |
+ *   "member", name?, ...marks}] (the lead first; at most 50), more?}]` (at most 50, the most tokens first), with no limit set.
  *   Costs are integer micro-dollars and estimates (list prices); `unpriced` counts the tokens whose cost was 0.
  * - GET /api/sessions/<id>/spend -> 200 {ok, enabled, used, own, models: [rows by model], children: [{id, name, tokens,
  *   deleted?}] (at most 50; moreChildren: how many more)}: the session's lifetime usage, its subagents' included (used),

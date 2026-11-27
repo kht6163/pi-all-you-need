@@ -3153,6 +3153,11 @@
     "spend.deleted": "削除済み", // SHORT
     "spend.pip": "PiP", // SHORT
     "spend.team": "チーム", // SHORT
+    "spend.lead": "リーダー", // SHORT
+    "spend.teams": "チームの合計",
+    "spend.teamsHint": "チームのリーダーとメンバーを合わせて、それぞれのサブエージェントは一度だけ数えます。上限がなくても表示します。",
+    "spend.teamOf": "{title} のチーム",
+    "spend.teamCount": "メンバー {count} 人", // SHORT
     "spend.notSession": "その他の会話",
     "spend.untitled": "無題のセッション",
     "spend.folded": "サブエージェント {count} 件を含む",

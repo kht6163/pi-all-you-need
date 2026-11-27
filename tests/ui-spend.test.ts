@@ -68,6 +68,22 @@ describe("lib.d/spend.js", () => {
     expect([UI.SPEND_RANGES, UI.SPEND_GROUPS]).toEqual([[1, 7, 30, 0], ["model", "session", "project"]]);
   });
 
+  test("(Stage 6.0q, D336) spendView's teams by session: the lead first, each row's bar its share of the team, malformed dropped; a member row's lead", () => {
+    const team = { lead: "3", title: "Lead", tokens: 40, costMicro: 9, members: [{ key: "3", tokens: 30, title: "Lead", role: "lead", folded: 1 }, { key: "4", tokens: 10, title: "mate", role: "member", name: "mate", team: true }, { tokens: 5 }], more: 2 };
+    const v = UI.spendView({ by: "session", rows: [{ key: "4", tokens: 10, team: true, lead: "3" }, { key: "5", tokens: 1, lead: "../x" }], teams: [team, { lead: "x", members: [] }, { lead: "6" }, null] });
+    expect(v.rows.map((r: any) => r.lead)).toEqual(["3", undefined]);
+    expect(v.teams).toEqual([{ lead: "3", title: "Lead", input: 0, output: 0, cacheRead: 0, cacheWrite: 0, tokens: 40, costMicro: 9, unpriced: 0, more: 2, members: [
+      { key: "3", input: 0, output: 0, cacheRead: 0, cacheWrite: 0, tokens: 30, costMicro: 0, unpriced: 0, title: "Lead", folded: 1, role: "lead", pct: 75 },
+      { key: "4", input: 0, output: 0, cacheRead: 0, cacheWrite: 0, tokens: 10, costMicro: 0, unpriced: 0, title: "mate", team: true, role: "member", name: "mate", pct: 25 }] }]);
+    // by model or project: none
+    expect(UI.spendView({ by: "model", teams: [team] }).teams).toEqual([]);
+    withLocale("en", () => {
+      expect(UI.spendRowLabel(v.teams[0].members[0], "session")).toEqual({ label: "Lead", link: "3", marks: ["spend.lead"], folded: 1 });
+      expect(UI.spendRowLabel(v.teams[0].members[1], "session")).toEqual({ label: "mate", link: "4", marks: [], folded: 0 });
+      expect(UI.spendRowLabel(v.rows[0], "session").marks).toEqual(["spend.team"]);
+    });
+  });
+
   test("spendRowLabel: models by key, sessions by title (a link while not deleted), marks, other conversations, projects", () => {
     withLocale("en", () => {
       expect(UI.spendRowLabel({ key: "a/b" }, "model")).toEqual({ label: "a/b", link: "", marks: [] });
@@ -319,9 +335,10 @@ describe("a row on a fake DOM", () => {
   }
   const doc = { ...fakeDoc, createElement: (t: string) => new El(t.toUpperCase()) };
   const el = (tag: string, cls?: string, text?: string) => { const n = doc.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; };
-  const make = (prices: unknown) => new Function("el", "t", "spendCount", "spendCost", "spendRowLabel", "priceSourceText", "ssp", "window", "fmtBilled",
-    `"use strict";\nconst fmtTok = (n) => window.PiaynLib.fmtTokens(n);\n${fnBody(app, "spendTokNode")}\n}\n${fnBody(app, "spendCostNode")}\n}\n${fnBody(app, "spendRowNode")}\n}\nreturn spendRowNode;`)(
+  const build = (prices: unknown, name: string) => new Function("el", "t", "spendCount", "spendCost", "spendRowLabel", "priceSourceText", "ssp", "window", "fmtBilled",
+    `"use strict";\nconst fmtTok = (n) => window.PiaynLib.fmtTokens(n);\n${fnBody(app, "spendTokNode")}\n}\n${fnBody(app, "spendCostNode")}\n}\n${fnBody(app, "spendRowNode")}\n}\n${fnBody(app, "spendTeamsNode")}\n}\nreturn ${name};`)(
     el, (k: string, p?: object) => I18N.t(k, p), UI.spendCount, UI.spendCost, UI.spendRowLabel, UI.priceSourceText, { prices }, { PiaynLib: UI }, UI.fmtBilled);
+  const make = (prices: unknown) => build(prices, "spendRowNode");
 
   test("a session row: its link, marks, tokens, \"—\" with its tooltip, the bar's bucket; a deleted one is no link", () => {
     withLocale("en", () => {
@@ -335,6 +352,19 @@ describe("a row on a fake DOM", () => {
       expect(((n.children[0] as El).children[3] as El).title).toBe(I18N.t("spend.priceNone"));
       const dead = row({ key: "13", title: "Old", tokens: 10, costMicro: 5_000_000, deleted: true, pct: 5 }, "session");
       expect(ser(dead)).toContain('<span class="ssp-name">Old</span><span class="ssp-mark">deleted</span><span class="ssp-tok">10</span><span class="ssp-cost">≈$5.00</span>');
+    });
+  });
+
+  test("(Stage 6.0q) the teams card: a team's total and member count, then its rows (the lead first, marked), the bars their share", () => {
+    withLocale("en", () => {
+      const v = UI.spendView({ by: "session", teams: [{ lead: "3", title: "Lead work", tokens: 1500, costMicro: 2_000_000, members: [{ key: "3", title: "Lead work", tokens: 1000, role: "lead" }, { key: "4", title: "mate", tokens: 500, role: "member", team: true }], more: 1 }] });
+      const s = ser(build(null, "spendTeamsNode")(v.teams));
+      expect(s).toContain('<h3 class="card-title">Team totals</h3>');
+      expect(s).toContain('<div class="ssp-row-head ssp-team-head"><span class="ssp-name">Team of Lead work</span><span class="ssp-mark">2 members</span><span class="ssp-tok">1.5k</span><span class="ssp-cost">≈$2.00</span></div>');
+      expect(s).toContain('<a class="ssp-name">Lead work</a><span class="ssp-mark">lead</span><span class="ssp-tok">1k</span>');
+      expect(s).toContain('<a class="ssp-name">mate</a><span class="ssp-tok">500</span>');
+      expect(s).toContain('<li class="field-hint ssp-empty">1 more</li>');
+      expect(v.teams[0].members.map((r: any) => r.pct)).toEqual([65, 35]);
     });
   });
 

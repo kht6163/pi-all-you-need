@@ -1690,8 +1690,9 @@ session's shows it as it was when opened.
 Tokens are the main measure; dollars are shown only as estimates (`≈$`) for models whose prices are known. Prices come
 from the public `https://models.dev/api.json` list. Settings > Spend
 shows use by day, model, session or project; a session's Usage dialog and `/spend` show one session (its subagents
-included). Token limits per session and per day stop a run that goes over them; `/spend <tokens>` or `/spend off` sets
-the session's limit.
+included). By session, **Team totals** adds each agent team: its lead and members together (each with its own
+subagents, counted once), then the lead's and each member's own use, with or without any limit. Token limits per
+session and per day stop a run that goes over them; `/spend <tokens>` or `/spend off` sets the session's limit.
 
 ### Memory
 
@@ -1809,7 +1810,7 @@ their bodies are never logged; responses are display-masked. Every id in a path 
 | `GET /api/memory?project=<id>` / `POST /api/memory` | project notes and proposals (`approve`, `reject`, `add`, `edit`, `delete`; `409 memory_changed` when the target note changed) |
 | `GET` / `POST /api/webhooks`, `POST /api/webhooks/:id`, `DELETE /api/webhooks/:id`, `POST /hook/:id[/:secret]` | manage webhooks (Settings > Webhooks) and receive GitHub (`X-Hub-Signature-256`) or generic webhook deliveries (every failure on `/hook/*` answers 404) |
 | `GET /api/prices`, `POST /api/prices` `{on}`, `POST /api/prices/refresh` | `models.dev` estimated price table status, toggle and manual refresh (at most once a minute) |
-| `GET` / `POST /api/spend` | server-wide token and estimated-cost ledger (by day, model, session and project) and the daily token limit (`{dailyLimit: tokens \| null}`) |
+| `GET` / `POST /api/spend` | server-wide token and estimated-cost ledger (by day, model, session and project) and the daily token limit (`{dailyLimit: tokens \| null}`); by session, a team member's row has `lead` and the answer has `teams` (each team's total, its lead's row first, then its members') |
 | `GET /api/pip`, `POST /api/pip/open`, `POST /api/pip/limits` | PiP assistant session status, create/open (`{id}`), and reset PiP's turn/send limits |
 | `GET` / `POST /api/mcp`, `POST /api/mcp/import`, `POST /api/mcp/latest`, `POST /api/mcp/runtimes`, `POST /api/mcp/ack` | list and create MCP servers, parse/apply pasted configs, check the latest `npm`/PyPI version before adding, set runtime paths, or acknowledge external config changes (clearing all approvals) |
 | `POST` / `DELETE /api/mcp/:id`, `GET` / `POST /api/mcp/:id/approve` `{hash \| null}`, `POST /api/mcp/:id/enable` `{on}`, `POST /api/mcp/:id/project` `{projectId, on}` | edit or delete an MCP server, inspect or approve/revoke its `launchHash`, toggle it globally or per project (turning the switch on, enabling or approving an `ok` server, or turning a global server on in a project starts it once to list its tools) |

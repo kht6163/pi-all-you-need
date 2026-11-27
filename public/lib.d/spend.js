@@ -73,26 +73,45 @@
     const marks = [];
     if (row.deleted) marks.push("spend.deleted");
     if (row.pip) marks.push("spend.pip");
-    if (row.team) marks.push("spend.team");
+    if (row.team && row.role !== "member") marks.push("spend.team");
+    if (row.role === "lead") marks.push("spend.lead"); // (Stage 6.0q: in a team's rows)
     if (row.session === false) return { label: t("spend.notSession"), link: "", marks };
-    return { label: row.title || t("spend.untitled"), link: row.deleted ? "" : sessionLinkId(row.key), marks, folded: n0(row.folded) };
+    return { label: row.title || row.name || t("spend.untitled"), link: row.deleted ? "" : sessionLinkId(row.key), marks, folded: n0(row.folded) };
+  }
+  /** One row of GET /api/spend (malformed: null): its key, numbers, title and marks (no `pct` yet). */
+  const spendRow = (r) => (r && typeof r === "object" && typeof r.key === "string" ? {
+    key: s0(r.key, 300), ...nums(r), title: s0(r.title, 300),
+    ...(r.deleted === true ? { deleted: true } : {}), ...(r.pip === true ? { pip: true } : {}), ...(r.team === true ? { team: true } : {}),
+    ...(r.session === false ? { session: false } : {}), ...(r.removed === true ? { removed: true } : {}),
+    ...(n0(r.folded) ? { folded: n0(r.folded) } : {}), ...(n0(r.other) ? { other: n0(r.other) } : {}),
+    // (Stage 6.0q) a team member's lead (its id); in a team's rows, the lead's own row and a member's name
+    ...(sessionLinkId(r.lead) ? { lead: sessionLinkId(r.lead) } : {}), ...(r.role === "lead" || r.role === "member" ? { role: r.role } : {}),
+    ...(typeof r.name === "string" && r.name ? { name: s0(r.name, 60) } : {}),
+  } : null);
+  /**
+   * (Stage 6.0q, D336; after pi-pocket (MIT) 73fb61d2) GET /api/spend's `teams` by session (malformed dropped): [{lead,
+   * title, deleted?, …numbers, members: [rows, the lead's first, each with `pct` of the team's tokens], more}], the
+   * largest first as the server sent them.
+   */
+  function spendTeams(list) {
+    return (Array.isArray(list) ? list : []).filter((x) => x && typeof x === "object" && sessionLinkId(x.lead) && Array.isArray(x.members)).slice(0, 50).map((x) => {
+      const total = nums(x);
+      const members = x.members.map(spendRow).filter(Boolean).slice(0, 50);
+      for (const r of members) r.pct = pctBucket(r.tokens, total.tokens);
+      return { lead: sessionLinkId(x.lead), title: s0(x.title, 300), ...(x.deleted === true ? { deleted: true } : {}), ...total, members, more: n0(x.more) };
+    });
   }
   /**
    * GET /api/spend's answer as the tab shows it (malformed parts dropped): {enabled, loaded, days, by, from, to, since,
-   * totals, rows: [{key, …numbers, title, …marks, pct}], series: [{date, tokens, costMicro, pct}], before?, prices?}.
-   * `pct`: the share of the largest row (day), bucketed (pctBucket).
+   * totals, rows: [{key, …numbers, title, …marks, pct}], series: [{date, tokens, costMicro, pct}], before?, prices?,
+   * teams (by session, Stage 6.0q: spendTeams)}. `pct`: the share of the largest row (day), bucketed (pctBucket).
    */
   function spendView(body) {
     const b = body && typeof body === "object" ? body : {};
     const by = SPEND_GROUPS.includes(b.by) ? b.by : "model";
     const range = b.range && typeof b.range === "object" ? b.range : {};
     const days = SPEND_RANGES.includes(range.days) ? range.days : 1;
-    const rows = (Array.isArray(b.rows) ? b.rows : []).filter((r) => r && typeof r === "object" && typeof r.key === "string").slice(0, 200).map((r) => ({
-      key: s0(r.key, 300), ...nums(r), title: s0(r.title, 300),
-      ...(r.deleted === true ? { deleted: true } : {}), ...(r.pip === true ? { pip: true } : {}), ...(r.team === true ? { team: true } : {}),
-      ...(r.session === false ? { session: false } : {}), ...(r.removed === true ? { removed: true } : {}),
-      ...(n0(r.folded) ? { folded: n0(r.folded) } : {}), ...(n0(r.other) ? { other: n0(r.other) } : {}),
-    }));
+    const rows = (Array.isArray(b.rows) ? b.rows : []).map(spendRow).filter(Boolean).slice(0, 200);
     const top = rows.reduce((m, r) => Math.max(m, r.tokens), 0);
     for (const r of rows) r.pct = pctBucket(r.tokens, top);
     const series = (Array.isArray(b.series) ? b.series : []).filter((d) => d && typeof d.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d.date)).slice(-400)
@@ -102,7 +121,7 @@
     const before = b.before && typeof b.before === "object" && n0(b.before.tokens) ? { ...nums(b.before), since: n0(b.before.since) } : null;
     return {
       enabled: b.enabled !== false, loaded: b.loaded !== false, days, by, from: s0(range.from, 10), to: s0(range.to, 10), since: n0(b.since),
-      totals: nums(b.totals), rows, series, before, prices: b.prices && typeof b.prices === "object" ? b.prices : null,
+      totals: nums(b.totals), rows, series, before, prices: b.prices && typeof b.prices === "object" ? b.prices : null, teams: by === "session" ? spendTeams(b.teams) : [],
       // Stage 3.4i: the daily limit (0: none) and today's tokens toward it; whether cache reads count
       limits: { daily: n0(b.limits && b.limits.daily), todayUsed: n0(b.limits && b.limits.todayUsed) },
       settings: { cacheReads: b.settings && b.settings.cacheReads === "exclude" ? "exclude" : "count" },
@@ -215,5 +234,5 @@
   }
   Object.assign(api, { SPEND_MAX_LIMIT, parseTokenLimit, limitState, raiseLimit, spendLimitView });
 
-  Object.assign(api, { SPEND_RANGES, SPEND_GROUPS, spendCount, fmtEst, fmtBilled, allBilled, spendCost, pctBucket, spendRowLabel, spendView, spendSessionView, priceStatusView, priceErrorText, priceList, priceSourceText });
+  Object.assign(api, { SPEND_RANGES, SPEND_GROUPS, spendCount, fmtEst, fmtBilled, allBilled, spendCost, pctBucket, spendRowLabel, spendView, spendTeams, spendSessionView, priceStatusView, priceErrorText, priceList, priceSourceText });
 })(typeof window !== "undefined" ? window : globalThis);

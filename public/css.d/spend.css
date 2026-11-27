@@ -5,8 +5,12 @@
 .ssp-body{ display:flex; flex-direction:column; gap:var(--s-4); min-width:0; }
 .ssp-seg{ align-self:flex-start; max-width:100%; flex-wrap:wrap; }
 .ssp-off{ margin:0; }
-.ssp-totals, .ssp-prices{ display:flex; flex-direction:column; gap:var(--s-2); min-width:0; }
-.ssp-totals > .card-title, .ssp-prices > .card-title{ margin:0; }
+.ssp-totals, .ssp-prices, .ssp-teams{ display:flex; flex-direction:column; gap:var(--s-2); min-width:0; }
+.ssp-totals > .card-title, .ssp-prices > .card-title, .ssp-teams > .card-title{ margin:0; }
+/* Stage 6.0q: a team's total, then its rows (the lead first) */
+.ssp-team{ display:flex; flex-direction:column; gap:var(--s-2); min-width:0; padding-top:var(--s-2); border-top:1px solid var(--border); }
+.ssp-team-head .ssp-name{ font-weight:600; }
+.ssp-team-rows{ padding-left:var(--s-3); }
 .ssp-big{ margin:0; display:flex; align-items:baseline; gap:var(--s-2); }
 .ssp-big-n{ font-size:28px; font-weight:600; line-height:1.1; font-variant-numeric:tabular-nums; color:var(--fg); }
 .ssp-big-unit{ color:var(--fg-muted); font-size:14px; }

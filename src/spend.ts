@@ -65,6 +65,9 @@ export const KEEP_DAYS = 400;
 export const MAX_ROWS = 200;
 /** Most child conversations a session's view lists. */
 export const MAX_CHILDREN = 50;
+/** (Stage 6.0q) Most teams a view by session lists, and most rows of one (its lead included; the total counts them all). */
+export const MAX_TEAMS = 50;
+export const MAX_TEAM_ROWS = 50;
 /** The ranges GET /api/spend takes (days; 0: everything). */
 export const RANGES = [1, 7, 30, 0] as const;
 export const GROUPS = ["model", "session", "project"] as const;
@@ -175,6 +178,8 @@ type ConvInfo = {
   /** Its link's name (a subagent's or team member's). */
   name?: string;
   team?: true;
+  /** (Stage 6.0q, D336) A team member's lead (its link's session). */
+  lead?: string;
   title?: string;
   projectId?: string;
   /** A piayn session (meta.createdAt). */
@@ -255,7 +260,7 @@ export function createSpendLedger(o: SpendLedgerOptions) {
     if (p && typeof p.sessionId === "string") {
       if (typeof p.name === "string") i.name = p.name.slice(0, 60);
       if (hiddenLink(p)) i.parent = p.sessionId;
-      else if (linkKind(p) === "team") i.team = true;
+      else if (linkKind(p) === "team") { i.team = true; i.lead = p.sessionId; }
     }
   };
   const noteOwner = (cid: string, rec: any) => {
@@ -637,7 +642,36 @@ export function createSpendLedger(o: SpendLedgerOptions) {
 
   const sessionLabel = (cid: string) => {
     const x = index.get(cid);
-    return { title: x?.title ?? "", ...(x?.projectId !== undefined ? { projectId: x.projectId } : {}), ...(x?.deleted ? { deleted: true } : {}), ...(x?.pip ? { pip: true } : {}), ...(x?.team ? { team: true } : {}), ...(!x?.session ? { session: false } : {}) };
+    return { title: x?.title ?? "", ...(x?.projectId !== undefined ? { projectId: x.projectId } : {}), ...(x?.deleted ? { deleted: true } : {}), ...(x?.pip ? { pip: true } : {}), ...(x?.team ? { team: true, ...(x.lead ? { lead: x.lead } : {}) } : {}), ...(!x?.session ? { session: false } : {}) };
+  };
+  /**
+   * (Stage 6.0q, D336; after pi-pocket (MIT) 0.31 beta #401 c8fbc1a8) The teams among session rows `bySession` (each root
+   * with what folds into it): a lead whose member has a row, its total (the lead's row, its subagents folded in once,
+   * and each member's), and its rows, the lead first (`role: "lead"`) then its members (`role: "member"`, their link's
+   * `name`) by tokens, at most MAX_TEAM_ROWS (`more`: how many past them). Shown with no limit set; a limit counts as
+   * before (limitsFor).
+   */
+  const teamsOf = (bySession: Map<string, Row>, label: (key: string) => Record<string, unknown>) => {
+    const members = new Map<string, string[]>();
+    for (const root of bySession.keys()) {
+      const lead = index.get(root)?.lead;
+      if (lead !== undefined && lead !== root) (members.get(lead) ?? (members.set(lead, []), members.get(lead)!)).push(root);
+    }
+    const teams = [...members].map(([lead, ids]) => {
+      const total = zero();
+      const rowOf = (key: string, own: Record<string, unknown>) => {
+        const r = bySession.get(key) ?? zero();
+        addRow(total, r);
+        const { lead: _lead, ...l } = label(key) as Record<string, unknown>;
+        return { ...viewRow(key, r), ...l, ...own };
+      };
+      const head = rowOf(lead, { role: "lead" });
+      const rest = ids.map((id) => rowOf(id, { role: "member", ...(index.get(id)?.name ? { name: index.get(id)!.name } : {}) })).sort((a, b) => b.tokens - a.tokens || b.costMicro - a.costMicro || (a.key < b.key ? -1 : 1));
+      const shown = rest.slice(0, MAX_TEAM_ROWS - 1);
+      return { ...viewRow(lead, total), lead, title: index.get(lead)?.title ?? "", ...(index.get(lead)?.deleted ? { deleted: true } : {}), members: [head, ...shown], ...(rest.length > shown.length ? { more: rest.length - shown.length } : {}) };
+    });
+    teams.sort((a, b) => b.tokens - a.tokens || b.costMicro - a.costMicro || (a.lead < b.lead ? -1 : 1));
+    return teams.slice(0, MAX_TEAMS);
   };
 
   /**
@@ -670,6 +704,7 @@ export function createSpendLedger(o: SpendLedgerOptions) {
       if (q.by !== "model") for (const [cid, rows] of Object.entries(st.counted)) { const r = zero(); for (const x of Object.values(rows)) addRow(r, x); byConv.set(cid, r); }
     }
     let rows: any[];
+    let teams: ReturnType<typeof teamsOf> | undefined;
     if (q.by === "model") rows = top(byModel);
     else {
       const bySession = new Map<string, Row>(), folded = new Map<string, number>();
@@ -678,7 +713,8 @@ export function createSpendLedger(o: SpendLedgerOptions) {
         addRow(bySession.get(root) ?? (bySession.set(root, zero()), bySession.get(root)!), r);
         if (root !== cid) folded.set(root, (folded.get(root) ?? 0) + 1);
       }
-      if (q.by === "session") rows = top(bySession, (k) => ({ ...sessionLabel(k), ...(folded.get(k) ? { folded: folded.get(k) } : {}) }));
+      const label = (k: string) => ({ ...sessionLabel(k), ...(folded.get(k) ? { folded: folded.get(k) } : {}) });
+      if (q.by === "session") { rows = top(bySession, label); teams = teamsOf(bySession, label); }
       else {
         const byProject = new Map<string, Row>();
         for (const [root, r] of bySession) {
@@ -689,7 +725,7 @@ export function createSpendLedger(o: SpendLedgerOptions) {
         rows = top(byProject, (k) => { const name = k ? p.projectName?.(k) : undefined; return { title: name ?? "", ...(k && name === undefined ? { removed: true } : {}) }; });
       }
     }
-    return { range: { days: q.days, from, to }, by: q.by, since: st.since, totals: totalsOf(total), rows, series, ...(before ? { before } : {}) };
+    return { range: { days: q.days, from, to }, by: q.by, since: st.since, totals: totalsOf(total), rows, series, ...(before ? { before } : {}), ...(teams ? { teams } : {}) };
   };
 
   /** A session's lifetime usage (its own and the conversations folded into it), per model, and its children. */

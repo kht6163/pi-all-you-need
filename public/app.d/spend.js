@@ -105,6 +105,32 @@ function spendRowNode(row, by) {
   li.append(head, bar);
   return li;
 }
+/**
+ * (Stage 6.0q, D336; after pi-pocket (MIT) 73fb61d2) By session, the teams (spendView's `teams`): a card with each team's
+ * total (its lead and members, each counted once; no limit needed) and its rows, the lead first, each bar its share of
+ * the team. Nothing without a team in the range.
+ */
+function spendTeamsNode(teams) {
+  const card = el("section", "card st-card ssp-teams");
+  const h = el("h3", "card-title", t("spend.teams"));
+  h.id = "ssp-teams-h";
+  card.setAttribute("aria-labelledby", h.id);
+  card.append(h, el("p", "field-hint", t("spend.teamsHint")));
+  for (const team of teams) {
+    const box = el("div", "ssp-team");
+    box.dataset.key = team.lead;
+    const head = el("div", "ssp-row-head ssp-team-head");
+    const name = team.title || t("spend.untitled");
+    head.append(el("span", "ssp-name", t("spend.teamOf", { title: name })), el("span", "ssp-mark", t("spend.teamCount", { count: team.members.length - 1 + team.more })), spendTokNode("ssp-tok", team.tokens), spendCostNode(team));
+    const list = el("ul", "ssp-rows ssp-team-rows");
+    list.setAttribute("aria-label", t("spend.teamOf", { title: name }));
+    list.append(...team.members.map((r) => spendRowNode(r, "session")));
+    if (team.more) list.append(el("li", "field-hint ssp-empty", t("spend.otherRows", { count: team.more })));
+    box.append(head, list);
+    card.append(box);
+  }
+  return card;
+}
 /** A row of role="radio" buttons (`opts`: [value, i18n key]); pick(value) on a choice. */
 function spendSeg(label, opts, chosen, key, pick) {
   const seg = el("div", "seg st-seg ssp-seg");
@@ -178,6 +204,7 @@ function renderSpendTab() {
     kids.push(card, spendLimitsCard(v));
     // the rows
     kids.push(spendSeg("spend.by", SPEND_GROUPS.map((g) => [g, GROUP_KEYS[g]]), ssp.by, "by", (g) => pickSpend({ by: g })));
+    if (v.by === "session" && v.teams.length) kids.push(spendTeamsNode(v.teams)); // (Stage 6.0q)
     const list = el("ul", "ssp-rows");
     list.setAttribute("aria-label", t(GROUP_KEYS[v.by]));
     if (v.rows.length) list.append(...v.rows.map((r) => spendRowNode(r, v.by)));

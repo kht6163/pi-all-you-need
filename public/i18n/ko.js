@@ -3177,6 +3177,11 @@
     "spend.deleted": "삭제됨", // SHORT
     "spend.pip": "PiP", // SHORT
     "spend.team": "팀", // SHORT
+    "spend.lead": "리더", // SHORT
+    "spend.teams": "팀 합계",
+    "spend.teamsHint": "팀의 리더와 팀원을 함께, 각자의 서브에이전트는 한 번만 세요. 한도가 없어도 보여요.",
+    "spend.teamOf": "{title}의 팀",
+    "spend.teamCount": "팀원 {count}명", // SHORT
     "spend.notSession": "그 밖의 대화",
     "spend.untitled": "제목 없는 세션",
     "spend.folded": "서브에이전트 {count}개 포함",

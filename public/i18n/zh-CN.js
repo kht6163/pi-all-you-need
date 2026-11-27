@@ -3154,6 +3154,11 @@
     "spend.deleted": "已删除", // SHORT
     "spend.pip": "PiP", // SHORT
     "spend.team": "团队", // SHORT
+    "spend.lead": "负责人", // SHORT
+    "spend.teams": "团队合计",
+    "spend.teamsHint": "团队的负责人和成员合在一起，各自的子代理只计一次。没有上限也会显示。",
+    "spend.teamOf": "{title} 的团队",
+    "spend.teamCount": "{count} 名成员", // SHORT
     "spend.notSession": "其他对话",
     "spend.untitled": "无标题会话",
     "spend.folded": "含 {count} 个子代理",

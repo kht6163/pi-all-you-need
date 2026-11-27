@@ -211,8 +211,14 @@ describe("the ledger (stub agent)", () => {
     const rowOf = (c: any) => bySession.rows.find((r: any) => r.key === String(c.id)) as any;
     expect(rowOf(s1)).toMatchObject({ tokens: day(s1.id) + s, folded: 1, projectId: "pa" });
     expect(rowOf(sub)).toBeUndefined();
-    expect(rowOf(member)).toMatchObject({ tokens: m, team: true, projectId: "pb" });
+    expect(rowOf(member)).toMatchObject({ tokens: m, team: true, projectId: "pb", lead: String(s1.id) });
     expect(rowOf(pip)).toMatchObject({ tokens: p, pip: true });
+    // (Stage 6.0q, D336; pi-pocket c8fbc1a8) the team's total by session, with no limit set: the lead (its subagents
+    // folded in, counted once) first, then its members by their names; by model and project there are no teams
+    expect(bySession.teams).toEqual([expect.objectContaining({ lead: String(s1.id), tokens: rowOf(s1).tokens + m, costMicro: rowOf(s1).costMicro + rowOf(member).costMicro,
+      members: [expect.objectContaining({ key: String(s1.id), tokens: rowOf(s1).tokens, role: "lead", folded: 1 }), expect.objectContaining({ key: String(member.id), role: "member", name: "mate", tokens: m, team: true })] })]);
+    expect(bySession.teams![0].members[1].lead).toBeUndefined(); // (the row's lead id is the team's)
+    expect(ledger!.summary({ days: 1, by: "model" }).teams).toBeUndefined();
     expect(rowOf(fork)).toMatchObject({ tokens: f, title: expect.stringContaining("fork") });
     const byProject = ledger!.summary({ days: 1, by: "project" }, { projectOf: (meta) => agent.projectOf(meta), projectName: (id) => ({ pa: "Alpha" } as any)[id] });
     expect(byProject.rows.map((r: any) => [r.key, r.title, r.removed])).toEqual([["pa", "Alpha", undefined], ["pb", "", true]].sort((a, b) => (a[0] === "pa" ? -1 : 1)));

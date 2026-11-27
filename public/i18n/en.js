@@ -3155,6 +3155,11 @@
     "spend.deleted": "deleted", // SHORT
     "spend.pip": "PiP", // SHORT
     "spend.team": "team", // SHORT
+    "spend.lead": "lead", // SHORT
+    "spend.teams": "Team totals",
+    "spend.teamsHint": "A team's lead and its members together, each with its own subagents counted once. Shown with or without a limit.",
+    "spend.teamOf": "Team of {title}",
+    "spend.teamCount": "{count, plural, one {# member} other {# members}}", // SHORT
     "spend.notSession": "Other conversations",
     "spend.untitled": "Untitled session",
     "spend.folded": "{count, plural, one {# subagent in it} other {# subagents in it}}",
