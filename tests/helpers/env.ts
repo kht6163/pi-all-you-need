@@ -33,11 +33,41 @@ export function cleanEnv() {
 export const TAG = `${process.pid}${String(Math.floor(Math.random() * 1e6)).padStart(6, "0")}`;
 
 /**
- * A fresh temp directory under the OS temp dir ($TMPDIR), realpath-normalized, removed after the file's tests: the
- * root for a test file's PIAYN_HOMEs, fake HOME and projects. Call it at module scope (it registers an afterAll).
+ * (Stage 5.8f) The folders made at load that are still there: tmpHome's (until its afterAll) and removedAtEnd's.
+ * tests/helpers/preload.ts removes what is left once the test file's own hooks are done.
+ */
+const left = new Set<string>();
+
+/**
+ * A fresh temp directory under the OS temp dir ($TMPDIR), realpath-normalized, removed after the tests of the scope it
+ * is called in: the root for a test file's PIAYN_HOMEs, fake HOME and projects. Call it at module scope or in a
+ * describe(), not in a hook (it registers an afterAll; registered in a hook, that runs as soon as the hook ends).
+ * (Stage 5.8f) bun runs a file's or a describe's hooks only when a test of it runs, and a test process runs no "exit"
+ * handler: the folder of a scope a -t filter left out stayed (`bun test tests/e2e -t '<module>:'` left an empty one in
+ * each e2e file without that module). Such a folder is removed at the end of the file's run (removeLeftFolders).
  */
 export function tmpHome(prefix: string): string {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), prefix)));
-  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+  left.add(dir);
+  afterAll(() => { rmSync(dir, { recursive: true, force: true }); left.delete(dir); });
   return dir;
+}
+
+/**
+ * (Stage 5.8f) `dir`, removed at the end of the test file's run if it is still there: a folder a module makes at load
+ * without a scope of its own (tests/e2e.d/*.ts). Returns `dir`.
+ */
+export function removedAtEnd(dir: string): string {
+  left.add(dir);
+  return dir;
+}
+
+/**
+ * (Stage 5.8f) Removes the folders tmpHome and removedAtEnd made in this process that are still there (none of another
+ * run's: no name pattern is looked for). tests/helpers/preload.ts's afterAll, after the file's own hooks: after each file
+ * of a --parallel run, after the last of a serial one, and also when a -t filter left out every test of the file.
+ */
+export function removeLeftFolders(): void {
+  for (const d of left) rmSync(d, { recursive: true, force: true });
+  left.clear();
 }

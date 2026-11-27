@@ -23,17 +23,19 @@ import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { freshSession, layers, postFromPage, shown, submit, tr, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
+import { removedAtEnd } from "../helpers/env.ts";
 import { fakeSsh, sshEnv } from "../helpers/ssh.ts";
 
 /** True while process `pid` exists (signal 0: a check only; EPERM: someone else's, alive). */
 const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch (e: any) { return e?.code === "EPERM"; } };
 // bun test runs no process "exit" handler and a module may not register afterAll: the cleanup step removes this load's
-// folder, and a load removes the folders of processes that are gone (a filtered run, the shape test's load, a crash)
+// folder, the test file's end removes it when that step did not run (Stage 5.8f, removedAtEnd: a filtered run, the shape
+// test's load), and a load removes the folders of processes that are gone (a crash)
 for (const d of readdirSync(tmpdir())) {
   const m = /^piayn-e2e-ssh-(\d+)-/.exec(d);
   if (m && Number(m[1]) !== process.pid && !alive(Number(m[1]))) rmSync(join(tmpdir(), d), { recursive: true, force: true });
 }
-const FAKE_ROOT = mkdtempSync(join(tmpdir(), `piayn-e2e-ssh-${process.pid}-`));
+const FAKE_ROOT = removedAtEnd(mkdtempSync(join(tmpdir(), `piayn-e2e-ssh-${process.pid}-`)));
 const HOSTNAME = "192.0.2.97";
 const ALIAS = "e2ebox";
 const fake = fakeSsh(FAKE_ROOT, {

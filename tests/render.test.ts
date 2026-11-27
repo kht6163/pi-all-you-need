@@ -144,8 +144,11 @@ describe("served under /vendor/ (src/vendor.ts)", () => {
 
 describe("through the server: before the Origin check, after the Host check", () => {
   let srv: Srv;
-  beforeAll(async () => { srv = await startServer({ home: tmpHome("piayn-render-") }); });
+  // (Stage 5.8f) the server stops before tmpHome's afterAll removes its home (called in the beforeAll, its afterAll ran as
+  // soon as that hook ended)
   afterAll(async () => { await srv?.stop(); });
+  const home = tmpHome("piayn-render-");
+  beforeAll(async () => { srv = await startServer({ home }); });
   test("the frame's module scripts come with Origin: null; the API still refuses it; a wrong Host is refused", async () => {
     const r = await fetch(`${srv.base}/vendor/mermaid/mermaid.esm.min.mjs`, { headers: { origin: "null" } });
     expect([r.status, r.headers.get("access-control-allow-origin")]).toEqual([200, "*"]);

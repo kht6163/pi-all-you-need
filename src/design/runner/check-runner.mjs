@@ -222,6 +222,39 @@ async function checkViewport(cdp, url, size, out) {
   }
 }
 
+// (Stage 5.8f) Chrome is started as the leader of its own process group (detached: setsid), and its processes (the
+// zygotes, the GPU process, the network and storage services, the renderers) stay in that group: the profile is removed
+// once the whole group is gone. Killing the browser process alone and removing the profile at once left it behind,
+// Default/ written again by the processes still shutting down, and Chrome's singleton folder ($TMPDIR/.com.google.Chrome.*)
+// with it. (The crash handlers make their own sessions; they write under $HOME, not into the profile.)
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const groupAlive = (pgid) => { try { process.kill(-pgid, 0); return true; } catch (e) { return e?.code === "EPERM"; } };
+/** Waits up to `ms` for the browser process to have exited and its group to be empty; true when it is. */
+async function groupGone(child, ms) {
+  const end = Date.now() + ms;
+  while ((child.exitCode === null && child.signalCode === null) || groupAlive(child.pid)) {
+    if (Date.now() > end) return false;
+    await sleep(20);
+  }
+  return true;
+}
+/** Browser.close, then (not gone within 5 s) SIGKILL to the group; true when every process of it ended. */
+async function stopBrowser(cdp, child) {
+  if (!child.pid) return true; // (never started)
+  try { await cdp.send("Browser.close", {}, undefined, 3000); } catch {}
+  if (await groupGone(child, 5000)) return true;
+  try { process.kill(-child.pid, "SIGKILL"); } catch {}
+  return groupGone(child, 3000);
+}
+/** Removes the profile; once more when something wrote into it again meanwhile. */
+async function removeProfile(profile) {
+  for (let i = 0; i < 2; i++) {
+    try { rmSync(profile, { recursive: true, force: true }); } catch {}
+    await sleep(100);
+    if (!existsSync(profile)) return;
+  }
+}
+
 async function main() {
   const o = args(process.argv.slice(2));
   const sizes = String(o.viewports ?? "").split(",").filter((s) => /^\d{2,4}x\d{2,4}$/.test(s));
@@ -238,7 +271,7 @@ async function main() {
     "--force-device-scale-factor=1", `--user-data-dir=${profile}`, "about:blank",
   ];
   if (process.env.DESIGN_CHROME_NO_SANDBOX === "1") flags.unshift("--no-sandbox");
-  const child = spawn(chrome, flags, { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"] });
+  const child = spawn(chrome, flags, { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"], detached: true });
   const cdp = new Cdp(child);
   const viewports = [];
   let reason;
@@ -246,9 +279,8 @@ async function main() {
     await cdp.send("Target.getTargets", {}, undefined, 30000);
     for (const s of sizes) viewports.push(await checkViewport(cdp, `file://${page}`, s, out));
   } catch (e) { reason = `the browser could not check the page: ${cut(e?.message)}`; }
-  try { await cdp.send("Browser.close", {}, undefined, 3000); } catch {}
-  try { child.kill("SIGKILL"); } catch {}
-  try { rmSync(profile, { recursive: true, force: true }); } catch {}
+  await stopBrowser(cdp, child);
+  await removeProfile(profile);
   if (reason) { print({ status: "skipped", reason, viewports }); return; }
   const bad = viewports.some((v) => v.errors.length || v.blocked.length || v.overflow.length);
   print({ status: bad ? "fail" : "pass", viewports });

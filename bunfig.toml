@@ -1,3 +1,5 @@
 [test]
 # only our own suite (example/ holds reference projects with their own tests)
 root = "tests"
+# (Stage 5.8f) its afterAll removes the temp folders a file made at load whose own hooks did not run (a -t filter)
+preload = ["./tests/helpers/preload.ts"]

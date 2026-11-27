@@ -2,10 +2,11 @@
 // the page copy gets the canvas's CSP first; the runner's output is read back with only known fields, cut, masked,
 // without the run folder's path and with the server's own verdict; the card's designCall keeps only what it may show;
 // no Chrome (PIAYN_ARCHIFY_CHROME="") means no runner env and a skipped answer; the runner itself (run here on the host,
-// skipped without Chrome) passes a clean page and fails one that throws, loads from outside or is too wide.
+// skipped without Chrome) passes a clean page and fails one that throws, loads from outside or is too wide, and leaves no
+// Chrome process or file behind (Stage 5.8f).
 // Run: bun test tests/design-check.test.ts
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { chromeDir } from "../src/archify.ts";
 import { CHECK_CSP, readRunnerOutput, withCheckCsp } from "../src/design/check.ts";
@@ -78,22 +79,35 @@ describe("the check's pieces", () => {
 });
 
 describe("the runner", () => {
+  // (Stage 5.8f) each run gets its own temp folder (Chrome's profile and its singleton folder go there) and HOME, as in
+  // the sandbox; `left` is what a run left in the temp folder, the processes whose command line names it and what the
+  // folder holds after 500 ms more
   const runner = (page: string, env: Record<string, string>) => {
-    const dir = join(tmp, `r${Math.random().toString(36).slice(2)}`);
-    mkdirSync(dir, { recursive: true });
+    const dir = join(tmp, `r${Math.random().toString(36).slice(2)}`), t = join(dir, "tmp");
+    mkdirSync(t, { recursive: true });
+    mkdirSync(join(dir, "home"));
     writeFileSync(join(dir, "page.html"), withCheckCsp(page));
-    const r = Bun.spawnSync(["/usr/local/bin/bun", RUNNER, "--page", join(dir, "page.html"), "--out", join(dir, "out"), "--viewports", "390x844,1280x800"], { env: { PATH: "/usr/bin:/bin", ...env } });
-    return { dir, out: JSON.parse(r.stdout.toString()) };
+    const r = Bun.spawnSync(["/usr/local/bin/bun", RUNNER, "--page", join(dir, "page.html"), "--out", join(dir, "out"), "--viewports", "390x844,1280x800"], { env: { PATH: "/usr/bin:/bin", TMPDIR: t, HOME: join(dir, "home"), ...env } });
+    const procs = readdirSync("/proc").filter((p) => /^\d+$/.test(p) && (() => { try { return readFileSync(`/proc/${p}/cmdline`, "utf8").includes(t); } catch { return false; } })());
+    const left = async () => ({ procs, files: readdirSync(t), later: (await Bun.sleep(500), readdirSync(t)) });
+    return { dir, out: JSON.parse(r.stdout.toString()), left };
   };
+  const clean = { procs: [], files: [], later: [] };
   test("no browser: skipped", () => {
     expect(runner("<p>x</p>", {}).out).toEqual({ status: "skipped", reason: "no browser", viewports: [] });
   });
-  test.skipIf(!chrome)("a clean page passes with two screenshots; a broken one fails with each item", () => {
+  // (Stage 5.8f) and leaves nothing in its temp folder: it waits for every Chrome process to end before it removes the
+  // profile (it killed the browser process alone and removed it at once, and Chrome's other processes then wrote Default/
+  // and the singleton folder stayed: two piayn-design-check-* and two .com.google.Chrome.* folders in /tmp per run here)
+  test.skipIf(!chrome)("a clean page passes with two screenshots; a broken one fails with each item; no Chrome process or file is left", async () => {
     const env = { DESIGN_CHROME: join(chrome ?? "", "chrome"), DESIGN_CHROME_NO_SANDBOX: "1" };
     const ok = runner(`<!doctype html><html><head><style>body{margin:0;color:#111;background:#fff}</style></head><body><h1 data-pid="a">Hi</h1></body></html>`, env);
     expect([ok.out.status, ok.out.viewports.map((v: any) => v.shot), ok.out.viewports[0].pids]).toEqual(["pass", ["390x844.png", "1280x800.png"], 1]);
     expect(readFileSync(join(ok.dir, "out", "390x844.png")).subarray(1, 4).toString()).toBe("PNG");
-    const bad = runner(`<!doctype html><html><head><style>.w{width:900px}</style></head><body><p data-pid="d">a</p><p data-pid="d" style="color:#ddd">b</p><div class="w">w</div><script>fetch("https://example.com/").catch(()=>{});throw new Error("boom")</script></body></html>`, env).out;
+    expect(await ok.left()).toEqual(clean);
+    const badRun = runner(`<!doctype html><html><head><style>.w{width:900px}</style></head><body><p data-pid="d">a</p><p data-pid="d" style="color:#ddd">b</p><div class="w">w</div><script>fetch("https://example.com/").catch(()=>{});throw new Error("boom")</script></body></html>`, env);
+    expect(await badRun.left()).toEqual(clean);
+    const bad = badRun.out;
     const phone = bad.viewports[0];
     expect([bad.status, phone.errors[0], phone.blocked.length, phone.overflow, phone.duplicatePids, phone.lowContrast]).toEqual(["fail", expect.stringContaining("uncaught: Error: boom"), 1, ["div.w (right edge 908 px)"], ["d"], 1]);
     expect(bad.viewports[1].overflow).toEqual([]);

@@ -71,6 +71,41 @@ describe("env", () => {
     expect(TAG.slice(0, -6)).toBe(String(process.pid));
     expect(existsSync(join(ROOT, "bin", "piayn.ts"))).toBe(true);
   });
+
+  // (Stage 5.8f) bun runs a file's or a describe's beforeAll / afterAll only when a test of it runs, and a test process
+  // runs no "exit" handler: a folder made when tmpHome was called (at load) and removed by its afterAll stayed behind in
+  // every scope a -t filter left out (`bun test tests/e2e -t '<module>:'` loads the four e2e files; the three without the
+  // module each left an empty piayn-e2e-* folder, some 5,500 of them in /tmp). The run here has the repository's
+  // bunfig.toml (its preload, tests/helpers/preload.ts), as every bun test started at the root.
+  test("tmpHome (Stage 5.8f): a file or describe a -t filter leaves out leaves no folder; one that runs has its folder in its tests and removes it after them; a filtered run of the e2e files leaves none", () => {
+    const fx = join(tmp, "tmphome-fx");
+    mkdirSync(fx);
+    writeFileSync(join(fx, "fx.test.ts"), [
+      `import { describe, expect, test } from "bun:test";`,
+      `import { existsSync } from "node:fs";`,
+      `import { tmpHome } from ${JSON.stringify(join(ROOT, "tests", "helpers", "env.ts"))};`,
+      `const top = tmpHome("piayn-fx-top-");`,
+      `describe("kept", () => { const d = tmpHome("piayn-fx-kept-"); test("kept: its folders are there", () => { expect([existsSync(top), existsSync(d)]).toEqual([true, true]); }); });`,
+      `describe("left out", () => { tmpHome("piayn-fx-out-"); test("left out: a test", () => {}); });`,
+    ].join("\n"));
+    // (its own temp folder: what a run leaves is seen there alone; a parallel worker's id is not passed on)
+    const run = (name: string, cwd: string, ...files: string[]) => {
+      const t = join(tmp, `tmphome-${name}`);
+      mkdirSync(t);
+      const env: Record<string, string | undefined> = { ...process.env, TMPDIR: t };
+      delete env.BUN_TEST_WORKER_ID;
+      const r = Bun.spawnSync([process.execPath, "test", ...files], { cwd, env, stdout: "pipe", stderr: "pipe" });
+      return { name, code: r.exitCode, left: readdirSync(t).sort(), out: r.exitCode === 0 ? "" : tail(r.stderr.toString(), 800) };
+    };
+    const fxFile = join(fx, "fx.test.ts");
+    expect(run("kept", ROOT, fxFile, "-t", "kept:")).toEqual({ name: "kept", code: 0, left: [], out: "" });
+    expect(run("none", ROOT, fxFile, "-t", "no such test").left).toEqual([]);
+    // (with tests/e2e.d/ssh.ts's folder, made when the modules load; without Chrome the e2e files skip and make none)
+    expect(run("e2e", ROOT, "tests/e2e", "-t", "no such e2e step").left).toEqual([]);
+    // no test file calls it in a hook (tests/render.test.ts did: its afterAll ran as soon as the beforeAll ended, and
+    // the server's home was removed under it)
+    expect(testSources(".ts").filter((f) => /\b(beforeAll|beforeEach|afterEach)\([^\n]*\btmpHome\(/.test(readFileSync(join(ROOT, "tests", f), "utf8")))).toEqual([]);
+  }, 60_000);
 });
 
 describe("source", () => {
