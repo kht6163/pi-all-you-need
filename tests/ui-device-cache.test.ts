@@ -190,7 +190,7 @@ function runFragment(idb: any, lib: object = {}, storage: any = fakeStorage()) {
      const knownSessions = () => env.known, render = (v, cached) => { env.painted.push([env.current, v, cached]); env.col = v.items.length; }, setView = (e) => { env.view = e; };
      const events = { close: () => { env.closed++; } }, openSession = (id) => { env.opened.push(id); };
      ${FRAG.replace(/\blastMe\b/g, "env.lastMe").replace(/\bcurrent\b/g, "env.current").replace(/\blastState\b/g, "env.lastState")}
-     return { dcShow, dcSaw, dcSignedOut, dcForget, dcFlushAll, dcCtx, dcMem, dcStream, dcNoHave, dcDiagram, dcDiagramKeep, resumed: () => dcResumed, pushed: () => dcPushed, grown: () => dcGrown };`);
+     return { dcShow, dcSaw, dcSignedOut, dcForget, dcFlushAll, dcCtx, dcMem, dcStream, dcNoHave, dcNoCursor, dcDiagram, dcDiagramKeep, resumed: () => dcResumed, pushed: () => dcPushed, grown: () => dcGrown };`);
   const doc = { addEventListener: (t: string, fn: any) => env.listeners.push(["document:" + t, fn]), get hidden() { return env.hidden; } };
   const api = f(env, { PiaynLib: { ...L, ...lib } }, App, idb, (t: string, fn: any) => env.listeners.push([t, fn]), doc,
     async () => ({ status: env.status }), (cb: () => void) => setTimeout(cb, 0), (id: string) => nodes[id], storage);
@@ -561,7 +561,7 @@ describe("app.d/device-cache.js: only what is new (Stage 4.5c)", () => {
     await tick();
     expect(again.env.painted.filter((p: any) => !p[2])).toEqual([]);
   });
-  test("a delta that does not fit, or a device state the cursor did not name: the stream again without a cursor", async () => {
+  test("a delta that does not fit, or a device state the cursor did not name: the stream again without a cursor, still asking for deltas (Stage 5.7t7)", async () => {
     const idb = fakeIdb(), storage = fakeStorage();
     const first = runFragment(idb, {}, storage);
     first.env.current = "1";
@@ -578,10 +578,12 @@ describe("app.d/device-cache.js: only what is new (Stage 4.5c)", () => {
     expect(via.take({ ...delta, cursor: CUR })).toBe(null);
     await until(() => env.opened.length > 0);
     expect([env.closed, env.opened]).toEqual([1, ["1"]]);
-    expect(api.dcNoHave.has("1")).toBe(true);
-    expect(api.dcStream("1")).toBeUndefined(); // (until the session's next state)
+    // (Stage 5.7t7, D311) only the cursor was wrong: the stream again without it, the deltas still asked for (before:
+    // none, and every push of that stream came whole: 17.9 MB for one 38 KB answer)
+    expect([api.dcNoCursor.has("1"), api.dcNoHave.has("1")]).toEqual([true, false]);
+    expect(api.dcStream("1").query).toBe("delta=2"); // (until the session's next state)
     api.dcSaw({ items: [], busy: false });
-    expect(api.dcNoHave.has("1")).toBe(false);
+    expect(api.dcNoCursor.has("1")).toBe(false);
     // from memory: a delta past the kept items
     const m = runFragment(fakeIdb());
     m.env.current = "1";

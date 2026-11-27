@@ -27,6 +27,7 @@ let dcOpening = null; // the database being opened (a promise), or null
 let dcDb = null; // the database once open (dcOpening's answer), for a write that may not wait for one (dcFlushAll)
 let dcLoading = null; // { id, p }: the opening session's state on its way from the device (p: the state, or undefined)
 const dcNoHave = new Set(); // sessions whose stream opens again without a cursor or deltas (until their next state)
+const dcNoCursor = new Set(); // (Stage 5.7t7) sessions whose stream opens again without a cursor, with deltas (until their next state)
 let dcSeq = 0; // bumped by every session stream that opens: a state waiting for an older one's kept state is dropped
 let dcResumed = 0; // states made from only what was new (a delta), since the load
 let dcPushed = 0; // states made from a push's delta (only what changed since the one before, Stage 4.6a), since the load
@@ -186,7 +187,7 @@ function dcPaint(id, state) {
 function dcSaw(state) {
   delete $("log").dataset.cached;
   const id = current, ctx = dcCtx();
-  if (id) dcNoHave.delete(id);
+  if (id) { dcNoHave.delete(id); dcNoCursor.delete(id); }
   if (!id || !ctx || !state || !Array.isArray(state.items)) return;
   dcRemember(id, state, ctx);
   if (ctx.device && dcIdb()) dcLater(id);
@@ -277,12 +278,14 @@ App.onSse("open", () => { dcCtx(); }, { stream: "both", order: 137 }); // a load
 // mismatch it is the full state, as before. The kept state is the one in memory (dcMem), or the one on its way from the
 // device (dcShow), whose cursor the index names (a stream opens before the device answers). A delta that comes before
 // that state waits for it; one that does not fit, or a state that is not the one the cursor named (another tab stored a
-// newer one meanwhile), opens the stream again without a cursor (dcAgain).
+// newer one meanwhile), opens the stream again without a cursor (dcAgain; since Stage 5.7t7 with the deltas still asked
+// for: only the cursor was wrong).
 // Every push (Stage 4.6a, D212): the stream also asks for every later state as only what changed (delta=1), whether
 // or not this tab kept the session and also with the device cache off (the stream's last state is in memory anyway):
 // each state it sends names itself (rev), a later one names the state it extends (delta.base) and is merged only into
 // that one, the state this stream's message before made (lib deviceCachePush); one that does not fit opens the stream
-// again as before 4.6a (dcAgain: no cursor, no deltas), unless a whole state comes first. (Stage 5.7t6, D311) It asks
+// again as before 4.6a (dcAgain: no cursor, no deltas: a push that does not fit is a fault of the protocol), unless a
+// whole state comes first. (Stage 5.7t6, D311) It asks
 // delta=2: a streaming item (a live answer, thinking, a running call's output) also comes as what it grew by
 // (delta.grow, lib deviceCachePush); a server that does not know "2" sends every state whole, as without the flag.
 /** The session's stream opens (openSession): {query, take} (deltas, and what this tab kept of it), or nothing. */
@@ -291,7 +294,7 @@ function dcStream(id) {
   if (dcNoHave.has(id)) return undefined;
   const ctx = dcCtx();
   let have = "", base = null;
-  if (ctx && knownSessions().some((s) => s.id === id)) {
+  if (ctx && !dcNoCursor.has(id) && knownSessions().some((s) => s.id === id)) {
     const m = dcMem.get(id);
     if (m && m.owner === ctx.owner && m.build === ctx.build) { have = deviceCacheHave(m.state); base = m.state; }
     else if (dcLoading && dcLoading.id === id) { have = dcIndexRead().get(id) || ""; base = dcLoading.p; }
@@ -314,7 +317,7 @@ function dcTake(id, seq, have, base) {
     const push = deviceCacheIsPush(msg);
     let s = null;
     try { s = push ? deviceCachePush(last, msg) : have && deviceCacheHave(kept) === have ? deviceCacheMerge(kept, msg) : null; } catch {}
-    if (!s) { dcAgain(id, seq); return null; }
+    if (!s) { dcAgain(id, seq, push ? "push" : "have"); return null; }
     if (push) { dcPushed++; if (msg.delta.grow !== undefined) dcGrown++; }
     else dcResumed++;
     last = s;
@@ -371,11 +374,16 @@ async function dcDiagramsStale(ctx) {
   await dcDone(tx);
 }
 
-/** A delta this tab cannot use: the session's stream again without a cursor or deltas, unless a full state came meanwhile. */
-function dcAgain(id, seq) {
-  dcNoHave.add(id);
+/**
+ * A delta this tab cannot use: the session's stream again, unless a full state came meanwhile. (Stage 5.7t7, D311) By
+ * its cause: a `have` delta (the kept state is not the one its cursor named, or the delta does not fit it) opens it
+ * without the cursor, still asking for deltas; a push's (a base or a growth that does not fit: a fault of the protocol)
+ * without a cursor or deltas, as before. Either until the session's next state (dcSaw).
+ */
+function dcAgain(id, seq, why) {
+  (why === "have" ? dcNoCursor : dcNoHave).add(id);
   setTimeout(() => {
-    if (current !== id || dcSeq !== seq || !dcNoHave.has(id)) return;
+    if (current !== id || dcSeq !== seq || !(dcNoHave.has(id) || dcNoCursor.has(id))) return;
     if (events) events.close();
     openSession(id);
   }, 0);
