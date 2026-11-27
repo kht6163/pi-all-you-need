@@ -1,9 +1,10 @@
 // The built-in Archify skill (Stage 3.8n, src/archify.ts): the vendored package as adapted for piayn, the skill in the
 // command finder (switch, mount paths, order), the read-only mount and its environment in a real sandbox, the file tools
-// reading it, and one real `finalize` (with Chrome's browser-check when the host has Chrome). Explicit only (Stage 3.9h,
+// reading it, one real `finalize` (with Chrome's browser-check when the host has Chrome) and visual-check's browser closed
+// with nothing left in its TMPDIR (Stage 5.9j). Explicit only (Stage 3.9h,
 // D170): the skill is a /skill:archify command, never in the system prompt's skill list.
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ARCHIFY_ID, ARCHIFY_MOUNT, archifyBinds, archifyDir, archifyEnv, archifySkills } from "../src/archify.ts";
 import { extensions } from "../src/features/extensions.ts";
@@ -83,6 +84,31 @@ describe("the skill in the command finder", () => {
     const set = createCommandSources(undefined, on(true)).find(r2, r2);
     expect(set.skills.map((s) => `${s.name}:${s.source}:${s.description}`)).toEqual(["archify:project:mine"]);
   });
+});
+
+// (Stage 5.9j) visual-check's browser on the host (a host-mode project runs finalize there; in a project's sandbox its
+// private /tmp goes with it): closed, it leaves nothing in its TMPDIR - upstream's SIGTERM to Chrome's main process left
+// Chrome's singleton folder (.com.google.Chrome.*) at every browser-check (scripts/vendor-archify.ts patch 5). Its own
+// TMPDIR (the profile is made in os.tmpdir() of this process, the singleton folder in Chrome's) and HOME.
+describe.skipIf(!CHROME)("visual-check's browser, closed (Stage 5.9j)", () => {
+  test("nothing left in its TMPDIR then or 500 ms later, and no process names it (Browser.close before the signals)", async () => {
+    const { ChromeVisualBrowser } = await import(join(pkg, "bin", "visual-check.mjs"));
+    const dir = join(tmp, "visual-check"), tdir = join(dir, "tmp"), hdir = join(dir, "home");
+    for (const d of [tdir, hdir]) mkdirSync(d, { recursive: true });
+    const was = process.env.TMPDIR;
+    process.env.TMPDIR = tdir;
+    let b: any;
+    try { b = new ChromeVisualBrowser("/opt/google/chrome/chrome", { env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: hdir, TMPDIR: tdir } }); } finally {
+      if (was === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = was;
+    }
+    expect(String(b.profileRoot).startsWith(`${tdir}/archify-visual-check-profile-`)).toBe(true);
+    await b.sessionPromise;
+    await b.close();
+    const named = () => Bun.spawnSync(["pgrep", "-f", tdir]).stdout.toString().trim();
+    expect([readdirSync(tdir), named()]).toEqual([[], ""]);
+    await Bun.sleep(500); // (a negative check: a Chrome process still running would write its profile or folder again)
+    expect([readdirSync(tdir), named()]).toEqual([[], ""]);
+  }, 30_000);
 });
 
 describe("in the sandbox", async () => {

@@ -1895,6 +1895,16 @@ export class ChromeVisualBrowser {
   }
 
   async finishClose() {
+    // piayn (scripts/vendor-archify.ts): Chrome is asked to close over the DevTools pipe first. The signals alone (to its
+    // main process) left Chrome's singleton folder ($TMPDIR/.com.google.Chrome.*) behind at every check.
+    if (this.child.exitCode === null && this.child.signalCode === null) {
+      let timer, onExit;
+      const exited = new Promise((resolve) => { onExit = resolve; this.child.once('exit', onExit); });
+      this.cdp.send('Browser.close', {}, undefined, this.shutdownTimeoutMs).catch(() => {});
+      await Promise.race([exited, new Promise((resolve) => { timer = setTimeout(resolve, this.shutdownTimeoutMs); })]);
+      clearTimeout(timer);
+      this.child.removeListener('exit', onExit);
+    }
     this.cdp.failAll(new Error('visual-check finished'));
     try {
       if (this.child.exitCode === null && this.child.signalCode === null) {

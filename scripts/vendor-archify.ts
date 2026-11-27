@@ -13,7 +13,8 @@
 //  - artifacts go to the session's Archify folder on the server through the archify tool (Stage 3.8p, 3.8r, 3.9m), not
 //    .archify/ (and nothing in the project folder);
 //  - the skill is a /skill:archify command only (Stage 3.9h, D170: `disable-model-invocation: true`, so the system
-//    prompt's skill list leaves it out and the model never picks it by itself).
+//    prompt's skill list leaves it out and the model never picks it by itself);
+//  - visual-check closes its Chrome over the DevTools pipe before signalling it (Stage 5.9j): nothing left in TMPDIR.
 // Every patch must match (an upstream change that moves the text fails here, to be adapted by hand), and PIAYN.md
 // records the source commit and these changes. Run it again to take a newer upstream version.
 import { cpSync, existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -86,6 +87,27 @@ patch("SKILL.md",
   "to the global rules file of the current agent (such as `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md` or `~/.config/devin/AGENTS.md`) and name the file",
   "to the project's `AGENTS.md` (piayn reads it as project context; create it at the project root when there is none) and name the file");
 
+// 5. visual-check's browser (Stage 5.9j): upstream ends Chrome with SIGTERM (then SIGKILL) to its main process alone and
+// then removes the profile; Chrome then left its singleton folder ($TMPDIR/.com.google.Chrome.*: SingletonSocket and
+// SingletonCookie) at every browser-check - on the host (a host-mode project's /tmp) one per finalize; in a project's
+// sandbox it went with the sandbox's private /tmp. Browser.close first (Chrome ends its own processes and that folder);
+// the signals stay for a Chrome that has not closed within shutdownTimeoutMs.
+patch("bin/visual-check.mjs",
+  "  async finishClose() {\n    this.cdp.failAll(new Error('visual-check finished'));\n",
+  `  async finishClose() {
+    // piayn (scripts/vendor-archify.ts): Chrome is asked to close over the DevTools pipe first. The signals alone (to its
+    // main process) left Chrome's singleton folder ($TMPDIR/.com.google.Chrome.*) behind at every check.
+    if (this.child.exitCode === null && this.child.signalCode === null) {
+      let timer, onExit;
+      const exited = new Promise((resolve) => { onExit = resolve; this.child.once('exit', onExit); });
+      this.cdp.send('Browser.close', {}, undefined, this.shutdownTimeoutMs).catch(() => {});
+      await Promise.race([exited, new Promise((resolve) => { timer = setTimeout(resolve, this.shutdownTimeoutMs); })]);
+      clearTimeout(timer);
+      this.child.removeListener('exit', onExit);
+    }
+    this.cdp.failAll(new Error('visual-check finished'));
+`);
+
 writeFileSync(join(dst, "PIAYN.md"), `# Archify in piayn
 
 This folder is [Archify](https://github.com/tt-a1i/archify) ${version} (MIT, see LICENSE and THIRD_PARTY_NOTICES.md),
@@ -103,6 +125,8 @@ Settings > Extensions > Archify). Changes from upstream:
 - finalize runs through piayn's \`archify\` tool (a repair passes the corrected candidate again);
 - \`disable-model-invocation: true\`: only the user's \`/skill:archify\` starts it (not in the system prompt's skill list);
 - artifacts go to the session's Archify folder on the piayn server (\`$PIAYN_HOME/data/archify/<session>\`, deleted with
-  the session) through the \`archify\` tool, instead of \`.archify/\` in the working directory: nothing in the project.
+  the session) through the \`archify\` tool, instead of \`.archify/\` in the working directory: nothing in the project;
+- \`bin/visual-check.mjs\` closes its Chrome with the DevTools \`Browser.close\` before the signals (upstream's SIGTERM to
+  the main process left Chrome's singleton folder \`$TMPDIR/.com.google.Chrome.*\` at every browser-check).
 `);
 console.log(`vendor/archify: Archify ${version} (${commit.slice(0, 12)}), ${commands} commands rewritten`);
