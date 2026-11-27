@@ -10,8 +10,8 @@
  * person's) — those withdraw as before.
  *
  * A held message goes only when a person sends it: all (in their order) or one, each in its own commit with its
- * submission (pi-durable 1.5.2's submit(tx) reads tables, so one commit admits one input: a crash between two leaves the
- * rest held, never one twice — its request id is kept). It goes as it was queued: its mode, entry and request id, and
+ * submission (pi-durable's admit(tx), 1.5.2's submit(tx), reads tables, so one commit admits one input: a crash
+ * between two leaves the rest held, never one twice — its request id is kept). It goes as it was queued: its mode, entry and request id, and
  * the MCP unattended gate follows the request id's origin (a person's Send gives a webhook's or a team's words no
  * person's trust). Edit (a person's own message only, editQueued's rule) and drop take it out for good.
  */
@@ -110,7 +110,7 @@ export function createQueueHold(deps: QueueHoldDeps) {
         if (at < 0) return false; // (dropped or sent meanwhile)
         const it: HeldItem = plain(doc.items[at]);
         // reads first: the admission is the commit's first table write; the docs after it
-        await conv.submit(tx, { type: "input", content: it.content, requestId: it.requestId, whenBusy: it.mode, ...(it.entry ? { entry: it.entry } : {}) });
+        await conv.admit(tx, { type: "input", content: it.content, requestId: it.requestId, whenBusy: it.mode, ...(it.entry ? { entry: it.entry } : {}) });
         doc.items.splice(at, 1);
         noteMcpOrigin(meta, it.requestId, it.entry as any); // (its own origin: a person's leaves the gate as it is)
         if (meta.archivedAt) delete meta.archivedAt;

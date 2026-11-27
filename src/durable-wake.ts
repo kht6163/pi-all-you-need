@@ -1,10 +1,13 @@
 // Sleeping durable tasks woken by piayn's own timer (Stage 5.4h, D284; a leaf module: src/agent.ts wires it to the
-// Harness). pi-durable 1.5.2 keeps one timer for the earliest sleep (scheduler #armTimer) and computes it again on every
-// change (#scheduleWake, a microtask); a sleep whose time has come is left out of that computation (Harness.wake() `at`
+// Harness). pi-durable 1.5.2–1.6.1 keeps one timer for the earliest sleep (scheduler #armTimer) and computes it again on
+// every change (#scheduleWake, a microtask); a sleep whose time has come is left out of that computation (Harness.wake() `at`
 // names only sleeps not yet due: a scheduling pass is to pick a due one up). A computation that runs at the moment a
 // sleep comes due, with no pass after it, disarms the timer and the task sleeps on until something else changes:
 // measured on a PR watch after a restart (its sleep due 1 ms after resume(), asleep 10 s later, the session idle; one
-// more resume(): a look 15 ms later), 5 of 252 runs of tests/pr-watch.test.ts under fsync load.
+// more resume(): a look 15 ms later), 5 of 252 runs of tests/pr-watch.test.ts under fsync load. (Stage 5.8b) The same in
+// 1.6.1: a deterministic repro (fake clock and timers, a reopened Harness resumed 1 ms before a sleep is due, the clock
+// reaching it k microtasks later) leaves the task asleep for k = 25..53 of 0..80 on both (D312; an issue for pi-durable is
+// for a person to file). So this stays.
 //
 // With HarnessOptions.onWake the Harness arms no timer for sleeps and tells the host what wake() says whenever it
 // changes: {active: a task can run now or is running (a due sleep among them), at: the earliest sleep not yet due}. Here:
@@ -13,7 +16,7 @@
 // extra one changes nothing. Nothing resumes while scheduling is off (before it starts) or after `close`.
 //
 // (Stage 5.4w, D284) Scheduling starts with the app's own first resume() (`start`: the server resumes after its routes,
-// Stage 3.7m) and also with every pi-durable call that asks for progress (Conversation.submit, compact, abort,
+// Stage 3.7m) and also with every pi-durable call that asks for progress (Conversation.submit and admit, compact, abort,
 // Submission.wait, waitForTask, waitForIdle; their resume is the scheduler's own, not the app's): a Harness started only
 // by these (tests that open an agent and send or wait) slept on (5.4h woke only after `start`). Now, before `start`, a
 // wake with something to wake for looks whether scheduling runs (`scheduling`: Harness.inspect()) and, running, starts the

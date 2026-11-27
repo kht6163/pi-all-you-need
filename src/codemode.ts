@@ -70,10 +70,10 @@ const refusedResult = () => ({ output: [], isError: true, diagnostics: [{ severi
  * and no script runs past the cap; see there.
  */
 /**
- * `namespaces` (Stage 3.7f, MCP): read on every codemode section render and script start (pi-durable reads its options'
- * `namespaces` each time), so the MCP servers' tools are grouped by server as servers come and go.
+ * `namespaces` (Stage 3.7f, MCP): read on every codemode section render and script start, so the MCP servers' tools
+ * are grouped by server as servers come and go (Stage 5.8b: through namespacedAgent, pi-durable 1.6 reads no prefixes).
  */
-export function createCodemodeRuntime(opts: { maxWorkers?: number; memoryMiB?: number; timeoutMs?: number; log?: (...a: unknown[]) => void; namespaces?: () => { name: string; prefix: string; description?: string }[] } = {}) {
+export function createCodemodeRuntime(opts: { maxWorkers?: number; memoryMiB?: number; timeoutMs?: number; log?: (...a: unknown[]) => void; namespaces?: () => PrefixNamespace[] } = {}) {
   const env = Number(process.env.PIAYN_CODEMODE_WORKERS);
   const max = opts.maxWorkers ?? (Number.isInteger(env) && env >= 1 && env <= 16 ? env : 4);
   const cap = opts.timeoutMs ?? CODEMODE_TIMEOUT_MS;
@@ -95,8 +95,9 @@ export function createCodemodeRuntime(opts: { maxWorkers?: number; memoryMiB?: n
   // inlineBudget: pi-durable's estimated tokens (4 characters each) of the declarations the section lists, 8,000
   // characters: about 2,900 real tokens (tool schemas and this prose run at about 2.75 characters a token; Stage 4.7o,
   // D227, after pi-pocket (MIT) d623bff5), so the "only" list stays within pi's default of about 3,000 tokens
-  const base = createCodemodeExtension({ sandbox: guarded, models: false, inlineBudget: 2000, get namespaces() { return opts.namespaces?.() ?? []; } });
+  const base = createCodemodeExtension({ sandbox: guarded, models: false, inlineBudget: 2000 });
   const tool0: any = base.tools!.find((t) => t.name === CODEMODE_TOOL_NAME)!;
+  const namespaces = (): PrefixNamespace[] => opts.namespaces?.() ?? [];
   // Output files (the full text of a cut output, image copies) are not kept (spec D9): the script's env refuses the temp
   // directory, so nothing is written anywhere and the result says the output was cut. Nested calls are untouched
   // (api.executeTool builds their env itself).
@@ -115,11 +116,16 @@ export function createCodemodeRuntime(opts: { maxWorkers?: number; memoryMiB?: n
         if ((await offered).has(name)) return;
         for (const img of found) if (images.length < MAX_NESTED_IMAGES) images.push(img);
       };
-      const result = await tool0.execute(args, guardedApi(api, refusedArgs, opts.log, onNested), context);
+      // (Stage 5.8b) the script's namespaces as the section's: what pi-durable 1.5.2 grouped by prefix (callable tools, the
+      // deferred ones too, as its start data had them)
+      const agent = async (c: any) => { const a = await api.agent(c); return namespacedAgent(a, (a?.callable ?? []).filter((t: any) => !String(t?.name).startsWith(INTERNAL_PREFIX)), namespaces()); };
+      const result = await tool0.execute(args, guardedApi(api, refusedArgs, opts.log, onNested, agent), context);
       return images.length && result && Array.isArray(result.output) ? { ...result, output: [...result.output, ...images] } : result;
     },
   };
-  const extension = { ...base, tools: [tool], sections: (base.sections ?? []).map((s: any) => (s?.key === "codemode" ? { ...s, render: (input: any) => codemodeSectionFor(s, input) } : s)) };
+  // (Stage 5.8b) the section groups the tools it lists (callable, not deferred) by namespacedAgent's extensions
+  const sectionOf = (s: any) => ({ render: (input: any) => s.render(input?.agent ? { ...input, agent: namespacedAgent(input.agent, (input.agent.callable ?? []).filter((t: any) => !String(t?.name).startsWith(INTERNAL_PREFIX) && t?.deferred !== true), namespaces()) } : input) });
+  const extension = { ...base, tools: [tool], sections: (base.sections ?? []).map((s: any) => (s?.key === "codemode" ? { ...s, render: (input: any) => codemodeSectionFor(sectionOf(s), input) } : s)) };
   return { sandbox, guarded, extension, tool, stats: () => ({ workers: live, max }), close: () => sandbox.close() };
 }
 
@@ -138,6 +144,33 @@ export function codemodeOnSection(names: readonly string[]): string {
 }
 /** pi-durable's reserved names of code mode's internal tools (its CODEMODE_INTERNAL_PREFIX, not exported): never named. */
 const INTERNAL_PREFIX = "pi.codemode.";
+
+/** A code mode namespace piayn names by its tools' name prefix (the MCP servers': src/mcp/tools.ts namespaces()). */
+export type PrefixNamespace = { name: string; prefix: string; description?: string };
+/** The names of the extensions namespacedAgent makes (never installed or selected). */
+export const NAMESPACE_EXTENSION_PREFIX = "piayn-codemode-namespace:";
+/**
+ * (Stage 5.8b, D312) pi-durable 1.6 takes a tool's code mode namespace from the extension that brings it
+ * (`Extension.namespace`; a tool several extensions name belongs to the first), no longer from name prefixes, and lists
+ * every namespace of the agent's extensions. piayn's MCP tools come in one extension per project holding every server's
+ * tools, so the agent the codemode section and a script's start read gets, ahead of its own extensions, one extension per
+ * namespace that has one of `tools` (the longest prefix wins, as 1.5.2's namespaceOf), declaring it and naming those
+ * tools: the groups, names and one-line descriptions 1.5.2 gave by prefix. A namespace without one of `tools` is left out
+ * (1.5.2 had no header for it). Nothing is installed or selected; without a namespace, the agent as it is.
+ */
+export function namespacedAgent(agent: any, tools: readonly any[], namespaces: readonly PrefixNamespace[]): any {
+  if (!agent || !namespaces.length) return agent;
+  const groups = new Map<PrefixNamespace, any[]>();
+  for (const t of tools) {
+    const name = String(t?.name ?? "");
+    let found: PrefixNamespace | undefined;
+    for (const ns of namespaces) if (name.startsWith(ns.prefix) && (!found || ns.prefix.length > found.prefix.length)) found = ns;
+    if (found) groups.set(found, [...(groups.get(found) ?? []), t]);
+  }
+  if (!groups.size) return agent;
+  const own = [...groups].map(([ns, list]) => ({ name: `${NAMESPACE_EXTENSION_PREFIX}${ns.name}`, namespace: { name: ns.name, description: ns.description ?? "" }, tools: list }));
+  return { ...agent, extensions: [...own, ...(agent.extensions ?? [])] };
+}
 
 /** A tool scripts cannot call (`callers` without "tools"): the model's only. */
 export const modelOnly = (t: any): boolean => Array.isArray(t?.callers) && !t.callers.includes("tools");
@@ -275,7 +308,7 @@ function maskOutcome(result: any) {
  * refused here, before pi-durable creates its task (whose stored input would hold the raw arguments): the same error
  * the beforeTool hook gives, logged the same way, deterministic on a resume.
  */
-function guardedApi(api: any, refusedArgs: WeakSet<object>, log?: (...a: unknown[]) => void, onNested?: (name: string, result: any) => Promise<void>) {
+function guardedApi(api: any, refusedArgs: WeakSet<object>, log?: (...a: unknown[]) => void, onNested?: (name: string, result: any) => Promise<void>, agent?: (context: any) => Promise<any>) {
   const env = api?.env;
   const guarded = env && new Proxy(env, {
     get(t, p, r) {
@@ -297,6 +330,7 @@ function guardedApi(api: any, refusedArgs: WeakSet<object>, log?: (...a: unknown
     get(t, p, r) {
       if (p === "env" && guarded) return guarded;
       if (p === "executeTool") return executeTool;
+      if (p === "agent" && agent) return agent;
       const v = Reflect.get(t, p, r);
       return typeof v === "function" ? v.bind(t) : v;
     },

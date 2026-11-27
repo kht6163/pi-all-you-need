@@ -618,9 +618,10 @@ export async function openAgent(opts: AgentOptions) {
    * After a final answer: run the goal's check and say how it went. Counted once per answer (the generation task):
    * a restart that runs the hook again finds the check in the task's memo; one cut off by the restart (the started
    * memo without a result) is not run again. Plan mode skips it (the agent only proposes; the check waits until the
-   * plan is approved). Returns the next user message while the check fails and checks are left.
+   * plan is approved). Returns the next user message while the check fails and checks are left (an onYield result is
+   * tagged since pi-durable 1.6.1: kind "continue").
    */
-  const goalYield = async (_answer: any, api: any, hookCtx: any): Promise<{ continue: { type: "text"; text: string }[] } | undefined> => {
+  const goalYield = async (_answer: any, api: any, hookCtx: any): Promise<{ kind: "continue"; continue: { type: "text"; text: string }[] } | undefined> => {
     if (!opts.runGoalCheck || !harnessRef) return undefined;
     const id = String(api.conversationId);
     const meta: any = await api.snapshot(SessionMeta, api.conversationId, context).catch(() => undefined);
@@ -665,7 +666,7 @@ export async function openAgent(opts: AgentOptions) {
     }
     if (now.fresh) opts.log(`session ${id} goal check ${now.tries} of ${now.max} failed (exit code ${check.code})`);
     // as content parts: a typed pi.user message is plain text (sendMessage), so the transcript can tell them apart (viewItems)
-    return { continue: [{ type: "text", text: goalContinue(check, now.tries, now.max) }] };
+    return { kind: "continue", continue: [{ type: "text", text: goalContinue(check, now.tries, now.max) }] };
   };
   // (Stage 5.6h, D292) a person's next message clears how the last goal ended (as a finished progress list): one read,
   // a commit only when there is one
@@ -1921,9 +1922,10 @@ async function sendWith(conv: any, text: string, o: SendOptions) {
     // `input`: an entry of a feature's own kind (Stage 3.2h: a subagent report), its text the content
     const entry = input ? { entry: { kind: input.kind, data: input.data } } : refs.length || command || scheduled || about.length ? { entry: { kind: ATTACH_ENTRY_KIND, data: { userText: text.trim() ? 1 : 0, attachments: refs, ...cmd, ...sched } } } : {};
     const draft = { type: "input", content, requestId, whenBusy, ...entry };
-    // One commit admits the message together with piayn's own meta writes (Stage 4.7m, D225: pi-durable 1.5's
-    // Conversation.submit(tx, draft)), so a crash or a refusal leaves neither: no title, unattended gate or tool flag
-    // without the message they were written for, and the queue cap is checked in the commit that queues.
+    // One commit admits the message together with piayn's own meta writes (Stage 4.7m, D225: pi-durable's
+    // Conversation.admit(tx, draft), 1.5's submit(tx, draft)), so a crash or a refusal leaves neither: no title,
+    // unattended gate or tool flag without the message they were written for, and the queue cap is checked in the commit
+    // that queues.
     const interrupter = how.interrupt, requests = new Map<number, string | undefined>();
     let idleOnly = !!cmWanted;
     for (let attempt = 0; ; attempt++) {
@@ -1972,7 +1974,7 @@ async function sendWith(conv: any, text: string, o: SendOptions) {
           // the gate's pending messages left the queue with the others and come back behind this one, renamed
           if (stillQueued) stillQueued = stillQueued.flatMap((rid) => (rid === "" ? (made.taken.others.length ? [""] : []) : made.taken.renamed.has(rid) ? [made.taken.renamed.get(rid)!] : []));
         } else {
-          try { id = await conv.submit(tx, idleOnly ? { ...draft, whenIdle: "reject" } : draft); }
+          try { id = await conv.admit(tx, idleOnly ? { ...draft, whenIdle: "reject" } : draft); }
           catch (e) { if (idleOnly && e instanceof ConversationIdle) return { idle: true }; throw e; }
         }
         // a title the user set (rename) is never replaced by the first message

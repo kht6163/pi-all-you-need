@@ -173,7 +173,7 @@ export function createQueueMove(deps: QueueMoveDeps) {
             try {
               await runtime.commit(async (tx: any) => {
                 const receipts = await tx.doc(InterruptsDoc, id);
-                try { await conv.submit(tx, { type: "input", content, requestId, whenBusy: "steer", ...(cm ? { whenIdle: "reject" } : {}), ...(entry ? { entry } : {}) }); }
+                try { await conv.admit(tx, { type: "input", content, requestId, whenBusy: "steer", ...(cm ? { whenIdle: "reject" } : {}), ...(entry ? { entry } : {}) }); }
                 catch (e) { if (cm && e instanceof ConversationIdle) { idle = true; return undefined; } throw e; }
                 delete receipts.pending[requestId];
                 return undefined;

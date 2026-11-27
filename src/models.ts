@@ -162,8 +162,13 @@ export function buildCliproxyProvider(p: RawProvider, keyPath?: string) {
     // ownedBy / hidden: piayn's own fields (provider page grouping), not pi-ai's.
     const { apiKey: _drop, headers, ownedBy: _o, hidden: _h, ...rest } = m;
     const h = { ...(resolveHeaders(p.headers, "provider") ?? {}), ...(resolveHeaders(headers, `model ${m.id}`) ?? {}) };
+    // (Stage 5.8b, D312) pi-ai 1.6 gives a reasoning openai-completions model's system prompt the "developer" role only
+    // on api.openai.com (1.5: on every host it did not know as non-standard, CLIProxyAPI's too): CLIProxyAPI's models keep
+    // "developer", what the proxy took until now; models.json's own compat.supportsDeveloperRole wins
+    const role = api === "openai-completions" && rest.compat?.supportsDeveloperRole === undefined ? { compat: { ...(rest.compat ?? {}), supportsDeveloperRole: true } } : {};
     return {
       ...rest,
+      ...role,
       ...(Object.keys(h).length ? { headers: h } : {}),
       api,
       provider: PROVIDER_ID,

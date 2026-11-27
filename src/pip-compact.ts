@@ -10,7 +10,7 @@
  * replaced by "[left out: what a session said]" and other tools' results by "[left out: what it returned]".
  *
  * The hook never throws (except when the compaction is stopped): pi-durable catches a throwing hook and writes its
- * default summary, which is exactly what must not happen. On a failure it declines (`{decline: true}`, the compaction
+ * default summary, which is exactly what must not happen. On a failure it declines (`{kind: "decline"}`, the compaction
  * completes with no entry) and keeps why, by task, for agent.ts compactOutcome ("failed") and the state key pipCompact
  * (src/features/pip.ts). After a failure, a threshold compaction is declined without a model call for RETRY_AFTER_MS
  * (no paid retry after every answer while the model is down); a manual or overflow one always tries.
@@ -243,16 +243,20 @@ export function createPipCompaction(deps: PipCompactionDeps) {
     return made.summary;
   };
 
-  /** pi-durable CompactionHooks.beforeCompact for PiP's conversation: its own summary, or a decline (never a throw). */
-  const beforeCompact = async (compaction: { reason?: string; messages: readonly SourceMessage[]; instructions?: string; firstKept?: unknown }, api: any, ctx: any): Promise<{ summary: string } | { decline: true }> => {
+  /**
+   * pi-durable CompactionHooks.beforeCompact for PiP's conversation: its own summary, or a decline (never a throw). Tagged
+   * (pi-durable 1.6.1: `{kind: "summary", summary}` | `{kind: "decline"}`; an untagged result is not read at all, and
+   * pi-durable would write its own summary instead).
+   */
+  const beforeCompact = async (compaction: { reason?: string; messages: readonly SourceMessage[]; instructions?: string; firstKept?: unknown }, api: any, ctx: any): Promise<{ kind: "summary"; summary: string } | { kind: "decline" }> => {
     const taskId = Number(api?.taskId);
     const signal = signalOf(api, ctx);
     // the wait is this conversation's: a deleted PiP's failure does not hold back its successor's threshold compactions
-    if (compaction?.reason === "threshold" && lastFailure && lastFailure.conversationId === String(Number(api?.conversationId)) && deps.now() - lastFailure.at < RETRY_AFTER_MS) return { decline: true };
+    if (compaction?.reason === "threshold" && lastFailure && lastFailure.conversationId === String(Number(api?.conversationId)) && deps.now() - lastFailure.at < RETRY_AFTER_MS) return { kind: "decline" };
     try {
       const summary = await write(compaction, api, ctx, signal);
       if (lastFailure) { lastFailure = undefined; changed(); }
-      return { summary };
+      return { kind: "summary", summary };
     } catch (e: any) {
       // stopped: the compaction ends aborted, with no summary of anyone's
       if (signal?.aborted) throw e;
@@ -262,7 +266,7 @@ export function createPipCompaction(deps: PipCompactionDeps) {
       lastFailure = { taskId, error: why, at: deps.now(), conversationId: String(Number(api?.conversationId)) };
       deps.log(`PiP session ${String(api?.conversationId ?? "?")}: its context was not compacted: ${why.slice(0, 200)}`);
       changed();
-      return { decline: true };
+      return { kind: "decline" };
     }
   };
 
