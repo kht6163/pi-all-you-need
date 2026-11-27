@@ -1952,6 +1952,22 @@
     "esc.hintQueue": "{count, plural, other {Esc를 한 번 더 누르면 정지 (대기 중인 메시지 #개는 보류돼요)}}",
     "setup.link": "설정하기", // SHORT
 
+    // ---- peek
+    // the preview of a linked session (Stage 5.8s, D320; app.d/peek.js): a subagent's, member's or node's Open shows it over the page
+    "peek.openTitle": "여기서 그 세션 미리보기 (Ctrl/⌘+클릭: 새 탭)",
+    "peek.go": "세션으로 이동", // SHORT
+    "peek.goTitle": "이 화면을 떠나 그 세션으로 가요 (Ctrl/⌘+클릭: 새 탭)",
+    "peek.close": "미리보기 닫기",
+    "peek.log": "대화",
+    "peek.loading": "불러오는 중…",
+    "peek.empty": "아직 메시지가 없어요",
+    "peek.gone": "삭제됐거나 열 수 없는 세션이에요",
+    "peek.failed": "미리보기를 열지 못했어요: {error}",
+    "peek.textLabel": "이 세션에 보낼 메시지",
+    "peek.placeholder": "{name}에게 메시지",
+    "peek.placeholderBusy": "{name}에게 메시지 · 작업 중: {mode}",
+    "peek.send": "보내기", // SHORT
+
     // ---- pip
     // PiP (Stage 3.3h): 모든 세션을 돌보는 비서; Settings > Extensions의 "pip" 스위치 (패널: Stage 3.3i)
     "ext.pip.title": "PiP 비서",

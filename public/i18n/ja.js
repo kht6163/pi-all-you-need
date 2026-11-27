@@ -1929,6 +1929,22 @@
     "esc.hintQueue": "{count, plural, other {もう一度 Esc で停止(待機中のメッセージ#件は保留されます)}}",
     "setup.link": "設定する", // SHORT
 
+    // ---- peek
+    // the preview of a linked session (Stage 5.8s, D320; app.d/peek.js): a subagent's, member's or node's Open shows it over the page
+    "peek.openTitle": "ここでそのセッションをプレビュー (Ctrl/⌘+クリック: 新しいタブ)",
+    "peek.go": "セッションへ移動", // SHORT
+    "peek.goTitle": "この画面からそのセッションへ移動 (Ctrl/⌘+クリック: 新しいタブ)",
+    "peek.close": "プレビューを閉じる",
+    "peek.log": "会話",
+    "peek.loading": "読み込み中…",
+    "peek.empty": "まだメッセージはありません",
+    "peek.gone": "このセッションは削除されたか、開けません",
+    "peek.failed": "プレビューを開けませんでした: {error}",
+    "peek.textLabel": "このセッションへのメッセージ",
+    "peek.placeholder": "{name} へのメッセージ",
+    "peek.placeholderBusy": "{name} へのメッセージ · 作業中: {mode}",
+    "peek.send": "送信", // SHORT
+
     // ---- pip
     // PiP (Stage 3.3h): すべてのセッションを見るアシスタント; 設定 > 拡張機能の "pip" スイッチ (パネル: Stage 3.3i)
     "ext.pip.title": "PiP アシスタント",

@@ -232,6 +232,8 @@ describe("the card and the reports on a fake DOM", () => {
     expect(menus).toEqual([[{ archived: false, rowless: true, id: "16", title: "helper" }, more]]);
     expect(s).toContain('<p class="sa-asked">Asked: run the tests</p>');
     expect((n.querySelector(".sa-open") as any).href).toBe("#16");
+    // (Stage 5.8s, D320) its plain click previews the child (app.d/peek.js): which session, its name and kind
+    expect({ ...(n.querySelector(".sa-open") as any).dataset }).toEqual({ peek: "16", peekName: "helper", peekKind: "subagent" });
     f.set([{ name: "helper", id: "16", status: "failed", error: "model gone" }]);
     f.saSyncCard(n);
     expect(ser(n)).toContain('<span class="badge sa-badge">Failed</span>');

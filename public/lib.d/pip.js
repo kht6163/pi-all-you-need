@@ -36,11 +36,13 @@
    * status }], text }, { kind: "note", text, code, params }, and { kind: "working", compacting } while it works (before
    * the queued messages, as in the main log). Thinking is left out. Only the last `max` rows. `at` (Stage 3.4q): the
    * item's time when it has one (a number; a queued message has none), for the panel's message times.
+   * `more(item, key, at)` (Stage 5.8s, D320: the preview of a subagent's session, app.d/peek.js): an item of another type
+   * than those above may become a row of its own (returned; undefined: as before, a note when it has text). PiP gives none.
    */
-  function pipRows(state, max = PIP_ROWS) {
+  function pipRows(state, max = PIP_ROWS, more) {
     const items = state && Array.isArray(state.items) ? state.items.filter((it) => it && typeof it === "object") : [];
     const keys = api.itemKeys(items), rows = [];
-    let steps = null;
+    let steps = null, row;
     items.forEach((it, i) => {
       const key = keys[i], at = typeof it.at === "number" && Number.isFinite(it.at) && !it.queued ? { at: it.at } : {};
       if (it.type === "thinking") return; // (a run of steps goes on through it)
@@ -65,6 +67,8 @@
         const reports = (Array.isArray(it.reports) ? it.reports : []).filter((r) => r && ID.test(String(r.sessionId)))
           .map((r) => ({ sessionId: String(r.sessionId), title: str(r.title), status: PIP_REPORT_STATUSES.includes(r.status) ? r.status : "answered" }));
         rows.push({ kind: "report", key, reports, text: str(it.text) });
+      } else if (more && (row = more(it, key, at))) {
+        rows.push(row);
       } else if (str(it.text)) {
         rows.push({ kind: "note", key, text: it.text, code: it.type === "note" ? str(it.code) : "", params: it.params && typeof it.params === "object" ? it.params : {} });
       }

@@ -1506,7 +1506,12 @@ tools), for 3 min" (its answers and the calls they made since its run started; a
 messaged after its answer) is "queued". In the parent's chat a working subagent's (or team member's) card has the same
 line, "turn 4 (12 tools) · what it does now · 3m 05s" (the time ticks each second); cards spawned together get their
 counts ("1 working · 2 done") on the first one, and a group of more than five folds its finished cards behind "+K
-done" (working, queued and failed ones always show); the list from the header pill shows the counts too. Running now
+done" (working, queued and failed ones always show); the list from the header pill shows the counts too. A card's Open
+shows that session in a preview over the chat instead of leaving it: its conversation (the brief, its answers as
+formatted text, a line per run of tool calls), live while it works, and a box under it that sends it a message as its
+own composer would (while it works, your Steer or Queue setting decides; ⌘/Ctrl+Shift+Enter the other); Go to session
+opens it in place of the chat, and Esc, Back, a click outside or Close close the preview. Ctrl/⌘+click (or the
+browser's "open in a new tab") still opens the session itself. Running now
 shows a session's subagents and members by state, and a busy session's own run so far. Running now and the subagents
 board are one dialog with two tabs, Sessions and Subagents, each with a count (the sessions at work; the subagents that
 need you): the sidebar's button and the launcher's Running now open the Sessions tab; **Alt+B**, the launcher's

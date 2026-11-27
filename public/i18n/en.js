@@ -1930,6 +1930,22 @@
     "esc.hintQueue": "{count, plural, one {Press Esc again to stop (the queued message is held for you to send)} other {Press Esc again to stop (the # queued messages are held for you to send)}}",
     "setup.link": "Set up", // SHORT
 
+    // ---- peek
+    // the preview of a linked session (Stage 5.8s, D320; app.d/peek.js): a subagent's, member's or node's Open shows it over the page
+    "peek.openTitle": "Preview its session here (Ctrl/⌘+click: a new tab)",
+    "peek.go": "Go to session", // SHORT
+    "peek.goTitle": "Leave this page for its session (Ctrl/⌘+click: a new tab)",
+    "peek.close": "Close the preview",
+    "peek.log": "Its conversation",
+    "peek.loading": "Loading…",
+    "peek.empty": "No messages yet",
+    "peek.gone": "This session was deleted or cannot be opened",
+    "peek.failed": "The preview could not open: {error}",
+    "peek.textLabel": "Message to this session",
+    "peek.placeholder": "Message {name}",
+    "peek.placeholderBusy": "Message {name} · it works: {mode}",
+    "peek.send": "Send", // SHORT
+
     // ---- pip
     // PiP (Stage 3.3h): the owner's assistant over every session; the "pip" switch in Settings > Extensions (the panel: Stage 3.3i)
     "ext.pip.title": "PiP assistant",

@@ -21,7 +21,10 @@
 // parent line, saSyncParent) itself with the focus on its ⋯: the focus stays there.
 // Stage 4.9f (D249): the parent line's link goes up: opened from the parent, it goes back to the parent's entry (the
 // Navigation API's index back where it was, the child's entry ahead); reached another way, the parent replaces it.
+// Stage 5.8s (D320): a card's Open previews the child over the page (tests/e2e.d/peek.ts): the steps that open the
+// child's session press the preview's Go to session after it (goChild).
 import { expect } from "bun:test";
+import type { Page } from "../helpers/browser.ts";
 import { freshSession, layers, menuActs, postFromPage, type E2EStep } from "../helpers/e2e.ts";
 
 // the fragment server's courier waits 50 ms, not its default, for more reports before it brings a child's answer to an
@@ -31,6 +34,12 @@ import { freshSession, layers, menuActs, postFromPage, type E2EStep } from "../h
 // Stage 5.2c: the linked sessions' progress is pushed every 300 ms here (src/features/subagents.ts PROGRESS_MS 3 s).
 export const serverEnv = { PIAYN_SUBAGENT_GATHER_MS: "50", PIAYN_STUB_PROVIDERS: "1", PIAYN_STUB_KEY: "stub-e2e-key-0000000000000000", PIAYN_SUBAGENT_PROGRESS_MS: "300" };
 const OTHER = "stub-key/stub-key-model";
+/** (Stage 5.8s) A card's Open (`open`: its expression), then the preview's Go to session: the child's session opens. */
+async function goChild(page: Page, open: string) {
+  await page.eval(`${open}.click()`);
+  await page.until(`!document.getElementById("peek").hidden && ${layers(1)}`, "the child's preview");
+  await page.eval(`document.getElementById("peek-go").click()`);
+}
 
 export default [
   {
@@ -105,7 +114,7 @@ export default [
       await page.key("Escape", "Escape", 27);
       await page.until(`document.getElementById("session-menu").hidden && ${layers(0)} && document.activeElement === document.getElementById("sa-chip")`, "the menu closed, the focus on the pill");
       // the child's parent line: its ⋯'s Rename edits the header's title (Esc keeps it)
-      await page.eval(`document.querySelector("#col .sa-card .sa-open").click()`);
+      await goChild(page, `document.querySelector("#col .sa-card .sa-open")`);
       await page.until(`location.hash === "#${child}" && !document.getElementById("sa-parent").hidden && document.getElementById("title").textContent === "e2e-rowmenu" && ${layers(0)}`, "the child's session");
       // (Stage 5.0x) the parent line redrawn with the focus on its ⋯ (another parent title, then back): the focus stays there
       expect(await page.eval(`(() => { const box = document.getElementById("sa-parent"), b = box.querySelector(".sa-parent-more"); b.focus(); saSyncParent({ ...lastState, subagentOf: { ...lastState.subagentOf, title: "e2e other title" } }); const mid = box.textContent.includes("e2e other title") && document.activeElement === b; saSyncParent(lastState); return [mid, !box.textContent.includes("e2e other title"), document.activeElement === b]; })()`)).toEqual([true, true, true]);
@@ -150,7 +159,7 @@ export default [
         await page.key("Escape", "Escape", 27);
         await page.until(`document.getElementById("sa-list").hidden && ${layers(0)}`, "the list closed");
         // the read-only child's own session: its parent line has the read-only chip
-        await page.eval(`${card("e2e-other")}.querySelector(".sa-open").click()`);
+        await goChild(page, `${card("e2e-other")}.querySelector(".sa-open")`);
         await page.until(`location.hash === "#${other}" && !document.getElementById("sa-parent").hidden && document.querySelector("#sa-parent .sa-parent-line .sa-ro")`, "the read-only child's parent line with its chip");
         expect(await page.eval(`document.querySelector("#sa-parent .sa-ro").title`)).toBe(await page.eval(`PiaynI18n.t("sa.readOnlyTitle")`));
         // the other child's parent line: no chip
@@ -194,7 +203,7 @@ export default [
       const inParent = `location.hash === "#${psid}" && current === "${psid}" && document.getElementById("sa-parent").hidden`;
       // opened from the parent (its card's Open: an entry over the parent's), then up: back to the parent's entry, so
       // Back from the parent no longer opens the child again (before: main -> child -> main)
-      await page.eval(`document.querySelector("#col .sa-card .sa-open").click()`);
+      await goChild(page, `document.querySelector("#col .sa-card .sa-open")`);
       await page.until(inChild, "the child, its parent line");
       expect(await page.eval<number>(at)).toBe(start + 1);
       await page.eval(`document.querySelector("#sa-parent .sa-parent-link").click()`);

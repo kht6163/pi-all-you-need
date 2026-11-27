@@ -1930,6 +1930,22 @@
     "esc.hintQueue": "{count, plural, other {再按一次 Esc 停止（排队中的 # 条消息会被保留）}}",
     "setup.link": "去设置", // SHORT
 
+    // ---- peek
+    // the preview of a linked session (Stage 5.8s, D320; app.d/peek.js): a subagent's, member's or node's Open shows it over the page
+    "peek.openTitle": "在此预览该会话（Ctrl/⌘+点击：新标签页）",
+    "peek.go": "转到会话", // SHORT
+    "peek.goTitle": "离开此页面，转到该会话（Ctrl/⌘+点击：新标签页）",
+    "peek.close": "关闭预览",
+    "peek.log": "对话",
+    "peek.loading": "加载中…",
+    "peek.empty": "还没有消息",
+    "peek.gone": "该会话已删除或无法打开",
+    "peek.failed": "无法打开预览：{error}",
+    "peek.textLabel": "发给此会话的消息",
+    "peek.placeholder": "发消息给 {name}",
+    "peek.placeholderBusy": "发消息给 {name} · 运行中：{mode}",
+    "peek.send": "发送", // SHORT
+
     // ---- pip
     // PiP (Stage 3.3h)：照看所有会话的助手；设置 > 扩展中的 "pip" 开关（面板：Stage 3.3i）
     "ext.pip.title": "PiP 助手",

@@ -1,0 +1,35 @@
+/* ---- the preview of a linked session (Stage 5.8s, D320; public/app.d/peek.js): a modal over the page (#confirm's
+   scaffolding: .confirm, .cf-backdrop, .cf-panel), its head (the name, its work, Go to session, Close), its conversation
+   (PiP's rows: css.d/pip.css .pip-msg / .pip-bubble / .pip-md / .pip-steps / .pip-note; a message from the parent or the
+   team: css.d/teams.css .tm-msg) and a box that sends it a message; a phone's fills the screen. */
+.peek{ place-items:center; }
+.peek-panel{ width:min(760px, 100%); height:min(86vh, 860px); max-height:100%; padding:0; gap:0; border-top-color:var(--accent); overflow:hidden; }
+.peek-head{ display:flex; align-items:center; gap:var(--s-2); flex:none; min-height:48px; padding:var(--s-2) var(--s-2) var(--s-2) var(--s-4); border-bottom:1px solid var(--border); }
+.peek-title{ display:flex; align-items:center; gap:var(--s-2); min-width:0; flex:1; margin:0; font-size:16px; }
+.peek-title .i{ flex:none; color:var(--accent); }
+.peek-name{ min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.peek-state{ flex:none; font-size:12px; color:var(--fg-muted); white-space:nowrap; }
+.peek-state[data-busy]{ color:var(--accent); }
+.peek-state[hidden]{ display:none; }
+.peek-go{ flex:none; display:inline-flex; align-items:center; gap:6px; white-space:nowrap; text-decoration:none; }
+.peek-go .i{ width:14px; height:14px; }
+.peek-close{ flex:none; }
+.peek-log{ flex:1; min-height:0; overflow-y:auto; overscroll-behavior:contain; display:flex; flex-direction:column; gap:var(--s-2); padding:var(--s-3) var(--s-4); font-size:14px; }
+.peek-log:focus-visible{ outline:2px solid var(--accent); outline-offset:-2px; }
+.peek-line{ flex:none; margin:0; padding:6px var(--s-4); border-top:1px solid var(--border); font-size:13px; color:var(--danger); }
+.peek-line[hidden]{ display:none; }
+.peek-form{ flex:none; display:flex; align-items:flex-end; gap:var(--s-2); padding:var(--s-2) var(--s-3) var(--s-3) var(--s-4); border-top:1px solid var(--border); }
+.peek-text{ flex:1; min-width:0; min-height:44px; max-height:min(160px, 24dvh); resize:none; padding:8px 10px; border:1px solid var(--border); border-radius:var(--r-lg); background:var(--surface); color:var(--fg); font:15px/1.45 var(--font-sans); }
+.peek-text:focus{ outline:2px solid var(--accent); outline-offset:-1px; border-color:transparent; }
+.peek-text::placeholder{ color:var(--fg-subtle); }
+.peek-form[data-sending] .peek-text{ opacity:.6; }
+.peek-send{ flex:none; }
+/* a phone: the whole screen, the safe areas kept */
+@media (max-width: 699px){
+  .peek{ padding:0; }
+  .peek-panel{ width:100%; height:100%; border-radius:0; padding:0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+  .peek-head{ padding-left:var(--s-3); }
+  .peek-log{ padding:var(--s-2) var(--s-3); }
+  .peek-text{ font-size:16px; }
+}
+@media (hover: none), (pointer: coarse){ .peek-go, .peek-close{ min-height:44px; min-width:44px; justify-content:center; } }

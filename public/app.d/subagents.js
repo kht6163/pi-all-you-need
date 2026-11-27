@@ -22,6 +22,8 @@
 // one after another (a turn's spawns) heads its first card with its counts (.sa-run-head: "1 working · 2 done"), and a
 // group of more than 5 folds its finished cards behind "+K done" (those at work, waiting or failed never fold); the
 // list says the same counts (#sa-counts). The same for a lead's members' cards.
+// Stage 5.8s (D320): a card's Open previews the child's session over the page (app.d/peek.js: its conversation live, a
+// box that messages it, Go to session); Ctrl/⌘+click or a new tab still opens it (the link's href).
 const { subagentList, subagentStatusKey, subagentReportKey, subagentCounts, subagentParent, teamMembers, teamParent, teamStatusKey, linkedProgressOf, subagentProgressText, subagentGroupCounts, subagentGroupText, subagentRunFold, fmtElapsed: saElapsed } = window.PiaynLib;
 let saChildren = []; // the open session's linked sessions: its children (state.subagents), then its team (kind "team")
 let saProgress = {}; // their progress by session id (state.linkedProgress, Stage 5.2c)
@@ -144,9 +146,13 @@ function saSyncCard(n) {
   if (ro) head.append(saReadOnlyChip());
   if (status) head.append(saBadge(status, team));
   if (status !== "deleted") {
+    // (Stage 5.8s, D320) its plain click previews the session over the page (app.d/peek.js); a new tab: the href
     const open = el("a", "sa-open", t("sa.open"));
     open.href = `#${n.dataset.sid}`;
-    open.title = t(team ? "team.openTitle" : "sa.openTitle");
+    open.dataset.peek = n.dataset.sid;
+    open.dataset.peekName = n.dataset.name;
+    open.dataset.peekKind = team ? "team" : "subagent";
+    open.title = t("peek.openTitle");
     head.append(open);
   }
   // the child's session menu (delete frees its place): the same node every time, so an open menu keeps its button
