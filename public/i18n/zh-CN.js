@@ -462,6 +462,24 @@
     "diff.label": "改动内容",
     "diff.more": "… {count, plural, other {还有 # 行}}",
 
+    // ---- cleanup
+    // 删除时随工作树一起丢失的内容（删除确认，Stage 6.0k）
+    "cleanup.wtChecking": "正在检查工作树… 其中未提交的更改会一起删除。",
+    "cleanup.wtNote": "工作树文件夹也会被删除。分支 {branch} 及其提交会保留。",
+    "cleanup.wtChanges": "其中 {count, plural, other {# 处未提交的更改}}将丢失。",
+    "cleanup.wtChangesMore": "其中超过 {count} 处未提交的更改将丢失。",
+    "cleanup.wtEnv": "{count, plural, other {# 个被 git 忽略的 env 文件}}也将丢失：{paths}",
+    "cleanup.wtChangesUnknown": "无法检查未提交的更改。如有，会一起删除。",
+    "cleanup.wtEnvUnknown": "无法检查被 git 忽略的 env 文件（文件太多或耗时太久）。如有，会一起删除。",
+    "cleanup.wtUnknown": "无法检查工作树。其中如有未提交的更改或 env 文件，会一起删除。",
+    "cleanup.totalChecking": "正在检查这些会话的工作树…",
+    "cleanup.totalFailed": "无法检查这些会话的工作树。其中如有未提交的更改或 env 文件，会一起删除。",
+    "cleanup.total": "{count, plural, other {# 个工作树文件夹}}也会被删除。分支和提交会保留。",
+    "cleanup.totalChanges": "其中 {count, plural, other {# 处未提交的更改}}将丢失。",
+    "cleanup.totalChangesMore": "其中超过 {count} 处未提交的更改将丢失。",
+    "cleanup.totalEnv": "{count, plural, other {# 个被 git 忽略的 env 文件}}也将丢失。",
+    "cleanup.totalUnknown": "{count, plural, other {# 个工作树}}无法检查。其中如有未提交的更改或 env 文件，会一起删除。",
+
     // ---- cliproxy
     // settings > providers: the CLIProxyAPI card
     "pv.lede": "填写 CLIProxyAPI 地址和 API 密钥后，即可加载所有可用模型。",

@@ -42,6 +42,7 @@ export const E2E_WEIGHTS: Record<string, number> = {
   "stream-park": 600, // (Stage 5.7f2: measured alone)
   "queue-phone": 2600, // (Stage 5.8n: measured alone)
   peek: 1300, // (Stage 5.8s: measured alone)
+  cleanup: 700, // (Stage 6.0k: measured alone)
 };
 /** What a module missing from E2E_WEIGHTS weighs (ms): about a middle one's time. */
 export const E2E_WEIGHT_NEW = 1500;

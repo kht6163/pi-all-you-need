@@ -461,6 +461,24 @@
     "diff.label": "変更内容",
     "diff.more": "… {count, plural, other {あと#行}}",
 
+    // ---- cleanup
+    // 削除でワークツリーと一緒に失われるもの (削除の確認, Stage 6.0k)
+    "cleanup.wtChecking": "ワークツリーを確認しています… 中のコミットしていない変更は一緒に削除されます。",
+    "cleanup.wtNote": "ワークツリーのフォルダも削除されます。ブランチ {branch} とそのコミットは残ります。",
+    "cleanup.wtChanges": "中の{count, plural, other {コミットしていない変更 # 件}}が失われます。",
+    "cleanup.wtChangesMore": "中のコミットしていない変更 {count} 件以上が失われます。",
+    "cleanup.wtEnv": "{count, plural, other {git が無視している env ファイル # 個}}も失われます: {paths}",
+    "cleanup.wtChangesUnknown": "コミットしていない変更を確認できませんでした。あれば一緒に削除されます。",
+    "cleanup.wtEnvUnknown": "git が無視している env ファイルを確認できませんでした (ファイルが多すぎるか、時間がかかりすぎ)。あれば一緒に削除されます。",
+    "cleanup.wtUnknown": "ワークツリーを確認できませんでした。コミットしていない変更や env ファイルがあれば一緒に削除されます。",
+    "cleanup.totalChecking": "セッションのワークツリーを確認しています…",
+    "cleanup.totalFailed": "セッションのワークツリーを確認できませんでした。コミットしていない変更や env ファイルがあれば一緒に削除されます。",
+    "cleanup.total": "{count, plural, other {ワークツリーのフォルダ # 個}}も削除されます。ブランチとコミットは残ります。",
+    "cleanup.totalChanges": "中の{count, plural, other {コミットしていない変更 # 件}}が失われます。",
+    "cleanup.totalChangesMore": "中のコミットしていない変更 {count} 件以上が失われます。",
+    "cleanup.totalEnv": "{count, plural, other {git が無視している env ファイル # 個}}も失われます。",
+    "cleanup.totalUnknown": "{count, plural, other {ワークツリー # 個}}は確認できませんでした。コミットしていない変更や env ファイルがあれば一緒に削除されます。",
+
     // ---- cliproxy
     // settings > providers: the CLIProxyAPI card
     "pv.lede": "CLIProxyAPI のアドレスと API キーを入力すると、使えるモデルをすべて読み込みます。",

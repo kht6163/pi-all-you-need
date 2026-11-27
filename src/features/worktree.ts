@@ -1,12 +1,14 @@
 /**
  * Remove the session's worktree: its route (Stage 2.3b; moved out of src/server.ts in Stage 5.7s11, review R8 S9,
  * unchanged): DELETE /api/sessions/<id>/worktree, registered by registerWorktreeRoutes with src/server.ts sessionRoute
- * where the handler was. The worktree's state field stays in server.ts (its sessionState.register line).
+ * where the handler was. The worktree's state field stays in server.ts (its sessionState.register line). GET (Stage
+ * 6.0k, D333): what deleting the session would lose with it (src/worktree-loss.ts), for the delete confirmation.
  */
 import { detachWorktree, SessionGone, sessionOccupied, sessionProject, sessionRow, sessionWorktree, withSessionLock, worktreeSharers, type Agent } from "../agent.ts";
 import type { Backends } from "../backend.ts";
 import { maskAll } from "../mask.ts";
 import type { ProjectStore } from "../projects.ts";
+import { worktreeLoss } from "../worktree-loss.ts";
 import { removeWorktree, WorktreeError } from "../worktrees.ts";
 import type { CodedError, Json, Log, SessionRouteFn } from "./route.ts";
 
@@ -23,7 +25,23 @@ export function registerWorktreeRoutes({ sessionRoute, json, log, agent, codedEr
   // project_unavailable. The folder goes (forced: uncommitted changes in it too) and
   // git prunes its record; the branch stays. The session works in the project root again, and a note says so.
   // -> 200 {ok, branch, session (the list row)}; 500 worktree_remove_failed (nothing changed in the session).
+  // What deleting the session would lose with its worktree (Stage 6.0k, D333): GET -> 200 {branch, loss}
+  // (src/worktree-loss.ts worktreeLoss: its uncommitted changes, the env files git ignores; a part not known: null; a
+  // folder already gone: loss.gone); 404 no_worktree (none of its own: none, or a linked session's in its parent's), 409
+  // project_unavailable. No lock: a look, not a change (git with no optional locks, in the project's sandbox or on its
+  // SSH host). The worktree may still stay after a delete (a team member that stays works in it): this says what would go.
   sessionRoute("worktree", {}, async ({ req, len, conv, id, gone }) => {
+    if (req.method === "GET") {
+      try {
+        const wt = await sessionWorktree(agent, conv);
+        if (!wt || wt.shared) throw new WorktreeError(404, "no_worktree", "this session has no worktree");
+        const p = projects.resolveFor({ conversationId: conv.id, projectId: (await sessionProject(agent, conv)) || null });
+        return json(200, { branch: maskAll(wt.branch), loss: await worktreeLoss(backends.get(p), wt.path) });
+      } catch (e) {
+        if (e instanceof SessionGone) return gone();
+        return codedError(e);
+      }
+    }
     if (req.method !== "DELETE") return;
     if (len > 1024) return json(413, { error: "request too large" });
     try {

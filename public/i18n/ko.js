@@ -484,6 +484,24 @@
     "diff.label": "변경 내용",
     "diff.more": "… {count, plural, other {#줄 더}}",
 
+    // ---- cleanup
+    // 삭제할 때 워크트리와 함께 사라지는 것 (삭제 확인 창, Stage 6.0k)
+    "cleanup.wtChecking": "워크트리를 확인하는 중이에요… 그 안의 커밋하지 않은 변경은 함께 지워져요.",
+    "cleanup.wtNote": "워크트리 폴더도 함께 지워져요. 브랜치 {branch}와 그 커밋은 남아요.",
+    "cleanup.wtChanges": "그 안의 {count, plural, other {커밋하지 않은 변경 #개}}가 사라져요.",
+    "cleanup.wtChangesMore": "그 안의 커밋하지 않은 변경 {count}개 넘게 사라져요.",
+    "cleanup.wtEnv": "{count, plural, other {git이 무시하는 env 파일 #개}}도 사라져요: {paths}",
+    "cleanup.wtChangesUnknown": "커밋하지 않은 변경을 확인하지 못했어요. 있다면 함께 지워져요.",
+    "cleanup.wtEnvUnknown": "git이 무시하는 env 파일을 확인하지 못했어요(파일이 너무 많거나 오래 걸림). 있다면 함께 지워져요.",
+    "cleanup.wtUnknown": "워크트리를 확인하지 못했어요. 커밋하지 않은 변경이나 env 파일이 있다면 함께 지워져요.",
+    "cleanup.totalChecking": "세션들의 워크트리를 확인하는 중이에요…",
+    "cleanup.totalFailed": "세션들의 워크트리를 확인하지 못했어요. 커밋하지 않은 변경이나 env 파일이 있다면 함께 지워져요.",
+    "cleanup.total": "{count, plural, other {워크트리 폴더 #개}}도 함께 지워져요. 브랜치와 커밋은 남아요.",
+    "cleanup.totalChanges": "그 안의 {count, plural, other {커밋하지 않은 변경 #개}}가 사라져요.",
+    "cleanup.totalChangesMore": "그 안의 커밋하지 않은 변경 {count}개 넘게 사라져요.",
+    "cleanup.totalEnv": "{count, plural, other {git이 무시하는 env 파일 #개}}도 사라져요.",
+    "cleanup.totalUnknown": "{count, plural, other {워크트리 #개}}는 확인하지 못했어요. 커밋하지 않은 변경이나 env 파일이 있다면 함께 지워져요.",
+
     // ---- cliproxy
     // settings > providers: the CLIProxyAPI card
     "pv.lede": "CLIProxyAPI 주소와 API 키를 넣으면 쓸 수 있는 모델을 모두 불러와요.",

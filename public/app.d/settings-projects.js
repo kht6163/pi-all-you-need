@@ -249,19 +249,22 @@ function renameProjectInRow(p) {
  * Delete a project together with its sessions (the sidebar's project menu, settings > projects): count its sessions
  * (GET /api/projects?counts=1: every session, archived ones too, not the capped sidebar lists), confirm in #confirm,
  * then POST remove {sessions: "delete"}. The deleted sessions leave this tab's lists; an open one among them closes as
- * a deleted session does (its own `gone` shows no notice). The folder and its files stay (the confirmation says so).
+ * a deleted session does (its own `gone` shows no notice). The folder and its files stay (the confirmation says so), but
+ * the sessions' worktrees go (Stage 6.0k, D333: what they hold that would be lost, app.d/cleanup.js cleanupProjectAsk).
  */
 async function deleteProject(p, from) {
   const inSettings = from === "settings", name = projectLabel(p);
   const say = (fn, kind) => { if (inSettings) setSpMsg(fn, kind); else notice(fn, kind); };
   const failed = (err) => { if (!loggedOut(err)) say(() => t("project.deleteFailed", { error: pkErr(err) }), "error"); };
   let c;
+  const wt = cleanupProjectAsk(p.id);
   try {
     const r = await api("/api/projects?counts=1");
     const row = (Array.isArray(r.projects) ? r.projects : []).find((x) => x.id === p.id);
     if (!row) { failed({ code: "no_such_project", message: "" }); refreshSessions().catch(() => {}); return; }
     c = row.sessions || { active: 0, archived: 0 };
   } catch (err) { failed(err); return; }
+  await cleanupSoon(wt);
   // the counts the user confirmed go with the request (expect): sessions created, unarchived or deleted elsewhere while
   // the dialog was open make the server refuse (409 project_changed, nothing deleted) with the fresh counts, and the
   // confirmation is asked again with them (changed: its first line says so)
@@ -274,6 +277,7 @@ async function deleteProject(p, from) {
       body: () => [
         ...(was ? [["cf-warn", t("err.project_changed", { active, archived })]] : []),
         total ? ["cf-warn", t("project.deleteSessions", { total, active, archived })] : ["", t("project.deleteNoSessions")],
+        ...(total ? cleanupProjectLines(wt) : []),
         ["cf-note", t("project.deleteKeeps")],
       ],
       ok: () => t("project.deleteYes"),

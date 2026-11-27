@@ -462,6 +462,24 @@
     "diff.label": "Changes",
     "diff.more": "… {count, plural, one {# more line} other {# more lines}}",
 
+    // ---- cleanup
+    // what a delete loses with a worktree (the delete confirmations, Stage 6.0k)
+    "cleanup.wtChecking": "Checking its worktree… Uncommitted changes in it are deleted with it.",
+    "cleanup.wtNote": "Its worktree folder is deleted too. The branch {branch} and its commits stay.",
+    "cleanup.wtChanges": "{count, plural, one {# uncommitted change} other {# uncommitted changes}} in it will be lost.",
+    "cleanup.wtChangesMore": "More than {count} uncommitted changes in it will be lost.",
+    "cleanup.wtEnv": "{count, plural, one {# env file} other {# env files}} that git ignores will be lost too: {paths}",
+    "cleanup.wtChangesUnknown": "Its uncommitted changes could not be checked: any there are lost with it.",
+    "cleanup.wtEnvUnknown": "The env files git ignores in it could not be checked (too many files, or too slow): any there are lost with it.",
+    "cleanup.wtUnknown": "Its worktree could not be checked: uncommitted changes or env files in it are lost with it.",
+    "cleanup.totalChecking": "Checking the sessions' worktrees…",
+    "cleanup.totalFailed": "The sessions' worktrees could not be checked: uncommitted changes or env files in them are lost with them.",
+    "cleanup.total": "{count, plural, one {# worktree folder is} other {# worktree folders are}} deleted with them. Their branches and commits stay.",
+    "cleanup.totalChanges": "{count, plural, one {# uncommitted change} other {# uncommitted changes}} in them will be lost.",
+    "cleanup.totalChangesMore": "More than {count} uncommitted changes in them will be lost.",
+    "cleanup.totalEnv": "{count, plural, one {# env file} other {# env files}} that git ignores will be lost too.",
+    "cleanup.totalUnknown": "{count, plural, one {# worktree} other {# worktrees}} could not be checked: uncommitted changes or env files in them are lost too.",
+
     // ---- cliproxy
     // settings > providers: the CLIProxyAPI card
     "pv.lede": "Enter the CLIProxyAPI address and API key to load every model you can use.",
