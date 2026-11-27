@@ -461,6 +461,7 @@ kbd{ font:500 11px/1 var(--font-mono); color:var(--fg-subtle); border:1px solid 
 /* (Stage 4.8i) at most 28% of the visible height: with a phone's keyboard up (interactive-widget=resizes-content) a
    200 px box, the two-row top bar and the composer's rows were taller than the screen, and the page scrolled */
 .composer textarea::placeholder{ color:var(--fg-subtle); }
+
 .composer-row{ display:flex; align-items:center; justify-content:flex-end; gap:var(--s-2); margin-top:var(--s-2); }
 .hint{ margin-right:auto; font-size:12px; color:var(--fg-subtle); }
 .send{ display:inline-grid; place-items:center; width:36px; height:36px; border-radius:var(--r-full); background:var(--primary); color:var(--primary-fg); }
@@ -498,6 +499,16 @@ kbd{ font:500 11px/1 var(--font-mono); color:var(--fg-subtle); border:1px solid 
 .seg-interrupt[aria-pressed=true]{ background:var(--danger-soft); color:var(--danger); } /* Interrupt chosen: the next message stops the run (3.8b) */
 .seg-btn:focus-visible, .link-btn:focus-visible, .q-withdraw:focus-visible{ outline:2px solid var(--ring); outline-offset:1px; }
 .queue-count{ margin-left:auto; }
+/* (Stage 5.8n, D317) the bar stays one line on a phone: no label wraps (at 360 px a word broke in two, "Stee / r"
+   and the Korean Steer too, and the bar took three lines' height); the count gives way first (an ellipsis), and below 380 px the
+   buttons' sides are narrower (390 px as before) */
+.queue-row .seg, .queue-row .seg-btn, .queue-row .link-btn{ flex:none; white-space:nowrap; }
+.queue-count{ min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+@media (max-width: 379px){
+  .queue-row{ gap:6px; }
+  .queue-row .seg-btn{ padding-left:10px; padding-right:10px; }
+  .queue-row .link-btn{ padding:0 var(--s-1); }
+}
 .link-btn{ font-size:13px; color:var(--fg-muted); text-decoration:underline; }
 .esc-hint{ max-width:var(--col); margin:0 auto var(--s-2); font-size:13px; color:var(--fg-muted); }
 .paste-hint{ margin:2px 0 0; font-size:12px; color:var(--fg-muted); }
@@ -612,7 +623,17 @@ kbd{ font:500 11px/1 var(--font-mono); color:var(--fg-subtle); border:1px solid 
   .composer-wrap{ padding-left:calc(var(--s-3) + env(safe-area-inset-left)); padding-right:calc(var(--s-3) + env(safe-area-inset-right)); }
   .sidebar{ padding-left:env(safe-area-inset-left); }
 }
-
+/* (Stage 5.8n, D317) a low screen (a phone's keyboard up): the text field shows two lines at most (the rest scrolls inside
+   it) and the composer's spacing is tighter, so the log keeps its room while the agent works with messages queued (at
+   360 x 320 it had none); a taller screen as before (28% / 200 px). After the phone blocks above (their paddings) */
+@media (max-height: 480px){
+  .composer textarea{ max-height:calc(3em + 12px); }
+}
+@media (max-height: 480px) and (max-width: 899px){
+  .composer-wrap{ padding-top:var(--s-1); padding-bottom:calc(var(--s-2) + env(safe-area-inset-bottom)); }
+  .composer{ padding-top:var(--s-1); padding-bottom:var(--s-1); row-gap:var(--s-1); }
+  .queue-bar{ margin-bottom:var(--s-1); }
+}
 /* ---------- settings (#settings/<tab>): a dialog over the app (the sidebar and the chat are inert behind it). Desktop:
    a large centered panel, tabs in a column on the left. Below 900px (the drawer breakpoint): full screen, tabs as a
    segmented row on top. Existing tokens only, light and dark. ---------- */
