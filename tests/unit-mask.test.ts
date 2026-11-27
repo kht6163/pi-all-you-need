@@ -1022,3 +1022,82 @@ describe("Stage 5.9m: fence cuts of masked text are maskClip's (ONE_LINE, CLIPPE
     expect(found).toEqual([]);
   });
 });
+
+// Stage 5.9n (D327): text masked whole, then cut later by a plain slice: the state's items (masked once through the
+// memo; src/transcript.ts clipItems and summarize's error and detail cuts), queue-hold's view, live-now's last words,
+// archify's receipt. Nothing masking hid could show (the cut keeps part of the whole masked text), but a marker or a
+// surrogate pair at the cut was split ("…[REDA", "CTED] …"). clipMasked is maskClip's cut alone; each site keeps its
+// length ("…" after max characters where it had it).
+describe("Stage 5.9n: masked text cut later is clipMasked's (no marker or pair split, else the old bytes)", () => {
+  const M = require("../src/mask.ts");
+  // (the security review) a run failure's detail was cut at 4000 before it was masked (summarize masks the item, the
+  // session list's caller runFailureWhy's line): a known value across that cut showed its start
+  test("a run failure's detail is masked whole before its 4000 cut", () => {
+    const T = require("../src/transcript.ts");
+    const K = "run.fail.5-9n.secret.0a1b2c";
+    registerSecret(K);
+    const live = { runFailure: { reason: "faulted", detail: `${"w ".repeat(1995)}${K} rest` } };
+    expect(T.runFailureWhy(live)).toBe(`an internal error stopped it: ${"w ".repeat(1995)}[REDACTED]`); // (before: "… run.fail.5")
+    expect(T.runFailureItem(live).detail).toBe(`${"w ".repeat(1995)}[REDACTED]`);
+  });
+  test("clipItems: a kept end and a kept start with a marker or a pair at the cut", () => {
+    const T = require("../src/transcript.ts");
+    const N = T.MAX_TOOL_OUTPUT, C = T.MAX_CALL_OUTPUT, H = T.MAX_SUMMARY_SHOWN;
+    const items = T.clipItems([
+      { type: "tool", output: `[REDACTED]${"y".repeat(N - 5)}`, calls: [{ output: `😀${"c".repeat(C - 1)}` }] },
+      { type: "shell", output: `[UNSCANNED]${"s".repeat(N - 3)}` },
+      { type: "subagent-report", text: `${"a".repeat(N - 4)}[REDACTED] b` },
+      { type: "note", summary: `${"n".repeat(H - 1)}😀 more` },
+      { type: "user", queued: true, text: `${"q".repeat(3998)}[CUT-REDACTED]` },
+    ]);
+    // (before: "CTED]yyy", a lone low surrogate, "ED]sss", "aaa[RED…", "nnn\ud83d…", "qqq[C…")
+    expect([items[0].output, items[0].truncated, items[0].calls[0].output, items[1].output, items[1].clipped]).toEqual(["y".repeat(N - 5), true, "c".repeat(C - 1), "s".repeat(N - 3), true]);
+    expect([items[2].text, items[2].clipped, items[3].summary, items[4].text]).toEqual([`${"a".repeat(N - 4)}…`, true, `${"n".repeat(H - 1)}…`, `${"q".repeat(3998)}…`]);
+    // the old bytes where no marker or pair is at the cut: the end, or the start and "…" (max + 1 characters)
+    const plain = T.clipItems([{ type: "tool", output: `z${"y".repeat(N)}` }, { type: "pr-event", text: `${"p".repeat(N)}xyz` }]);
+    expect([plain[0].output, plain[1].text]).toEqual(["y".repeat(N), `${"p".repeat(N)}…`]);
+  });
+
+  test("summarize: the compaction's and the retry's error and a run failure's detail", () => {
+    const T = require("../src/transcript.ts");
+    const e = (n: number) => `${"e".repeat(n - 4)}[REDACTED] after`;
+    const live = { compactionFailure: { taskId: 3, trigger: "auto", error: e(300) }, compactions: [], generation: { retry: { at: 1, error: e(T.MAX_RETRY_ERROR) }, attempt: 1 } };
+    const s = T.summarize({ entries: [], docs: { "pi.live": live } }, { now: () => 1 });
+    expect([s.compactionFailure.error, s.live.retry.error]).toEqual(["e".repeat(296), "e".repeat(T.MAX_RETRY_ERROR - 4)]); // (before: "…[RED")
+    const f = T.summarize({ entries: [], docs: { "pi.live": { runFailure: { reason: "faulted", detail: e(T.RUN_FAILURE_DETAIL) } } } }, {});
+    expect(f.items.find((i: any) => i.type === "run-failure").detail).toBe("e".repeat(T.RUN_FAILURE_DETAIL - 4));
+  });
+
+  test("queue-hold's view and live-now's last words", async () => {
+    const { createQueueHold, HELD_TEXT_MAX } = require("../src/queue-hold.ts");
+    const held = createQueueHold({ agentMessageKind: "agent-message", textOf: (c: unknown) => String(c), edit: () => "not editable" });
+    const read = { snapshot: async () => ({ items: [{ key: "k1", mode: "followUp", content: `${"h".repeat(HELD_TEXT_MAX - 3)}[REDACTED]`, entry: {} }] }) };
+    expect((await held.view(read, 1))[0].text).toBe(`${"h".repeat(HELD_TEXT_MAX - 3)}…`); // (before: "hhh[RE…")
+    const { boardNow } = require("../src/live-now.ts");
+    const now = await boardNow({ run: {}, generation: { message: { content: [{ type: "text", text: `start [REDACTED]${" w".repeat(58)}` }] } } }, async () => undefined);
+    expect(now).toEqual({ text: `…${" w".repeat(58)}` }); // (before: "…TED] w w …")
+  });
+
+  test("clipMasked: either end, more, the lengths maskClip takes; it masks nothing", () => {
+    const S = "p9.clipmasked.secret.0a1b.zz";
+    registerSecret(S);
+    expect([M.clipMasked("abcdef", 4), M.clipMasked("abcdef", 4, { end: true }), M.clipMasked("abcdef", 4, { more: "…" }), M.clipMasked("abcdef", 4, { end: true, more: "…" })]).toEqual(["abcd", "cdef", "abc…", "…def"]);
+    expect([M.clipMasked("abc", NaN), M.clipMasked("abc", Infinity), M.clipMasked("abcdef", 1, { more: " [...]" }), M.clipMasked(`x ${S}`, 100)]).toEqual(["", "abc", " ", `x ${S}`]);
+    expect([M.clipMasked("ab[REDACTED]", 8), M.clipMasked("[REDACTED]ab", 8, { end: true })]).toEqual(["ab", "ab"]);
+    // the old slices' characters, but for a marker or a pair at the cut (left out whole)
+    const { rnd, text } = secretTexts(59_14, [S]);
+    const why = { same: 0, marker: 0, pair: 0 };
+    for (let k = 0; k < 600; k++) {
+      const m = maskAll(text(10 + rnd(400))), n = 1 + rnd(300), end = rnd(2) === 1;
+      const old = end ? m.slice(-n) : m.slice(0, n), r = M.clipMasked(m, n, { end });
+      if (r === old) { why.same++; continue; }
+      const at = end ? m.length - r.length : r.length; // where the new cut is
+      expect(end ? old.endsWith(r) : old.startsWith(r)).toBe(true);
+      const marker = ["[REDACTED]", "[CUT-REDACTED]", "[UNSCANNED]"].some((x) => (end ? m.slice(0, at).endsWith(x) && at - x.length < m.length - n : m.startsWith(x, at) && at + x.length > n));
+      const pair = r.length === Math.min(n, m.length) - 1 && (end ? m.charCodeAt(at - 1) >= 0xdc00 && m.charCodeAt(at - 1) <= 0xdfff : m.charCodeAt(at) >= 0xd800 && m.charCodeAt(at) <= 0xdbff);
+      expect(marker || pair).toBe(true);
+      why[marker ? "marker" : "pair"]++;
+    }
+    expect([why.same > 300, why.marker > 20, why.pair > 0]).toEqual([true, true, true]);
+  });
+});

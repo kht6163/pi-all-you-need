@@ -18,7 +18,7 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { InboxDoc } from "@earendil-works/pi-durable";
 import { HeldDoc, type HeldItem } from "./held.ts";
-import { maskAll } from "./mask.ts";
+import { clipMasked, maskAll } from "./mask.ts";
 import { mcpOrigin, noteMcpOrigin } from "./mcp/tools.ts";
 import { queuedRequestIds, takeQueued } from "./queue-move.ts";
 
@@ -155,7 +155,7 @@ export function createQueueHold(deps: QueueHoldDeps) {
       const from = fromOf(it);
       const text = maskAll(deps.textOf(it.content, it.entry));
       const editable = from === "person" && typeof deps.edit(it.content, it.entry, String(id)) !== "string";
-      return { key: String(it.key), mode: it.mode, text: text.length > HELD_TEXT_MAX ? `${text.slice(0, HELD_TEXT_MAX)}…` : text, from, editable };
+      return { key: String(it.key), mode: it.mode, text: text.length > HELD_TEXT_MAX ? `${clipMasked(text, HELD_TEXT_MAX)}…` : text, from, editable };
     });
   }
 

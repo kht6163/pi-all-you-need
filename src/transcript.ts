@@ -14,7 +14,7 @@ import { entryViewTable, type Stamp } from "./features/entry-views.ts";
 import { GOAL_CHECK_NOTES, GOAL_ENTRY_KIND, GOAL_EVENTS, GOAL_PREFIX, goalCheckNote, goalEntryText, MAX_CHECKS, type GoalEvent } from "./goals.ts";
 import { NUM_ID } from "./ids.ts";
 import { isLimitResend } from "./limit-gate.ts";
-import { containsKnownSecret, DISPLAY_MAX_CHARS, maskAll, maskAllClipped, maskClip, maskDeep, type MaskMemo } from "./mask.ts";
+import { clipMasked, containsKnownSecret, DISPLAY_MAX_CHARS, maskAll, maskAllClipped, maskClip, maskDeep, type MaskMemo } from "./mask.ts";
 import { mcpCardOf, type McpCard } from "./mcp/tools.ts";
 import { memoryCall, REMEMBER_TOOL } from "./memory.ts";
 import { responseSpeed } from "./models.ts";
@@ -393,19 +393,21 @@ export function runFailureItem(live: any): Record<string, unknown> | undefined {
   const rf = live?.runFailure;
   if (live?.run !== undefined || !rf || typeof rf.reason !== "string" || !(rf.reason in RUN_FAILURE_TEXT)) return undefined;
   const reason: string = rf.reason;
-  const raw = typeof rf.detail === "string" ? rf.detail.slice(0, 4000) : "";
+  // (Stage 5.9n) masked whole (exec) before the 4000 cut: summarize's display masking and its clipMasked after it see no
+  // part of a known value the cut split
+  const raw = typeof rf.detail === "string" ? maskClip(rf.detail, 4000, { exec: true }) : "";
   const detail = reason === "model_error" && !isLimitResend({ stopReason: "error", errorMessage: raw }) ? "" : raw;
   return { type: "run-failure", reason, ...(detail ? { detail } : {}), ...(CONTINUABLE.has(reason) ? { continuable: true } : {}), text: RUN_FAILURE_TEXT[reason] };
 }
 /**
  * The session list's line for a failed run (agent.activity's `failed`, src/features/priority.ts), from pi.live's
  * runFailure: undefined for none, a Stop, a reset, nothing to answer, and a handed-back limit request (as the transcript
- * hides its note). Not masked, not cut: the caller does both.
+ * hides its note). The detail exec-masked and cut to 4000 (Stage 5.9n); the caller display-masks and cuts it.
  */
 export function runFailureWhy(live: any): string | undefined {
   const rf = live?.runFailure;
   if (live?.run !== undefined || !rf || !CONTINUABLE.has(rf.reason)) return undefined;
-  const detail = typeof rf.detail === "string" ? rf.detail.slice(0, 4000) : "";
+  const detail = typeof rf.detail === "string" ? maskClip(rf.detail, 4000, { exec: true }) : ""; // (Stage 5.9n: masked whole before the cut)
   if (rf.reason === "model_error") return isLimitResend({ stopReason: "error", errorMessage: detail }) ? undefined : detail || "the model failed";
   const line = RUN_FAILURE_TEXT[rf.reason]!.replace(/^The run (?:ended|stopped)(?:: | )/, "").replace(/\.$/, "");
   return detail ? `${line}: ${detail}` : line;
@@ -743,10 +745,10 @@ export function summarize(value: any, opts: SummarizeOptions = {}) {
     instructions: typeof value.docs?.["pi.agent"]?.instructions === "string" && value.docs["pi.agent"].instructions !== "",
     ...(liveLine ? { live: liveLine } : {}),
   });
-  if (masked.compactionFailure) masked.compactionFailure.error = masked.compactionFailure.error.slice(0, 300);
-  if (masked.live?.retry) masked.live.retry.error = masked.live.retry.error.slice(0, MAX_RETRY_ERROR);
+  if (masked.compactionFailure) masked.compactionFailure.error = clipMasked(masked.compactionFailure.error, 300);
+  if (masked.live?.retry) masked.live.retry.error = clipMasked(masked.live.retry.error, MAX_RETRY_ERROR);
   if (opts.full) return masked;
-  for (const it of masked.items) if (it.type === "run-failure" && typeof it.detail === "string") it.detail = it.detail.slice(0, RUN_FAILURE_DETAIL);
+  for (const it of masked.items) if (it.type === "run-failure" && typeof it.detail === "string") it.detail = clipMasked(it.detail, RUN_FAILURE_DETAIL);
   clipItems(masked.items);
   // earlier: the conversation has entries this state does not show (cut by the window: MAX_ITEMS, or before the view's
   // window, pi-durable 1.5's `before`; or before a compaction's or a reset's head marker, which activeEntries puts
@@ -798,12 +800,13 @@ export const MAX_EDIT_DIFF = 16000;
 /**
  * The per-item cuts of masked items (state and history: they are resent / paged, never the export): a long tool output
  * keeps its end and is marked truncated (with its resultEntryId the UI loads the whole of it, GET /entry/<id>); long
- * notes and queued texts keep their start.
+ * notes and queued texts keep their start. (Stage 5.9n, D327) Cut by clipMasked: the items are masked whole already
+ * (through the memo), and a cut there splits no marker ([REDACTED]) and no surrogate pair.
  */
 export function clipItems(items: any[]) {
   for (const item of items) {
     // (a call's output is only its running tail: codemode.ts keeps none once it is done, so there is no full one to load)
-    if (item.type === "tool" && Array.isArray(item.calls)) for (const c of item.calls) if (typeof c.output === "string" && c.output.length > MAX_CALL_OUTPUT) { c.output = c.output.slice(-MAX_CALL_OUTPUT); c.truncated = true; }
+    if (item.type === "tool" && Array.isArray(item.calls)) for (const c of item.calls) if (typeof c.output === "string" && c.output.length > MAX_CALL_OUTPUT) { c.output = clipMasked(c.output, MAX_CALL_OUTPUT, { end: true }); c.truncated = true; }
     // an edit's diff keeps its start, whole lines only: a line cut in half would read as a line of its own
     if (item.type === "tool" && typeof item.diff === "string" && item.diff.length > MAX_EDIT_DIFF) {
       const end = item.diff.lastIndexOf("\n", MAX_EDIT_DIFF);
@@ -812,25 +815,25 @@ export function clipItems(items: any[]) {
       else { item.diffMore = item.diff.split("\n").length - item.diff.slice(0, end).split("\n").length; item.diff = item.diff.slice(0, end); }
     }
     if (item.type === "tool" && typeof item.output === "string") {
-      if (item.output.length > MAX_TOOL_OUTPUT) { item.output = item.output.slice(-MAX_TOOL_OUTPUT); item.truncated = true; }
+      if (item.output.length > MAX_TOOL_OUTPUT) { item.output = clipMasked(item.output, MAX_TOOL_OUTPUT, { end: true }); item.truncated = true; }
     }
     // a command's card (Stage 3.1c) the same way, marked clipped (its own truncated: run() kept only the end); GET
     // /shell/<entryId> has all that was kept
-    else if (item.type === "shell" && typeof item.output === "string" && item.output.length > MAX_TOOL_OUTPUT) { item.output = item.output.slice(-MAX_TOOL_OUTPUT); item.clipped = true; }
+    else if (item.type === "shell" && typeof item.output === "string" && item.output.length > MAX_TOOL_OUTPUT) { item.output = clipMasked(item.output, MAX_TOOL_OUTPUT, { end: true }); item.clipped = true; }
     // subagents' reports (Stage 3.2h) keep their start: the children's sessions hold the whole answers
-    else if (item.type === "subagent-report" && typeof item.text === "string" && item.text.length > MAX_TOOL_OUTPUT) { item.text = `${item.text.slice(0, MAX_TOOL_OUTPUT)}…`; item.clipped = true; }
+    else if (item.type === "subagent-report" && typeof item.text === "string" && item.text.length > MAX_TOOL_OUTPUT) { item.text = `${clipMasked(item.text, MAX_TOOL_OUTPUT)}…`; item.clipped = true; }
     // PiP's reports (Stage 3.3h) the same way: the sessions hold the whole answers
-    else if (item.type === "pip-report" && typeof item.text === "string" && item.text.length > MAX_TOOL_OUTPUT) { item.text = `${item.text.slice(0, MAX_TOOL_OUTPUT)}…`; item.clipped = true; }
+    else if (item.type === "pip-report" && typeof item.text === "string" && item.text.length > MAX_TOOL_OUTPUT) { item.text = `${clipMasked(item.text, MAX_TOOL_OUTPUT)}…`; item.clipped = true; }
     // a PR watch's message (Stage 3.3j) the same way: its start (the GitHub page has the rest)
-    else if (item.type === "pr-event" && typeof item.text === "string" && item.text.length > MAX_TOOL_OUTPUT) { item.text = `${item.text.slice(0, MAX_TOOL_OUTPUT)}…`; item.clipped = true; }
+    else if (item.type === "pr-event" && typeof item.text === "string" && item.text.length > MAX_TOOL_OUTPUT) { item.text = `${clipMasked(item.text, MAX_TOOL_OUTPUT)}…`; item.clipped = true; }
     // a team message (Stage 3.3g) the same way: the sender's tool call and the target's session hold all of it
-    else if (item.type === "team-message" && typeof item.text === "string" && item.text.length > MAX_TOOL_OUTPUT) { item.text = `${item.text.slice(0, MAX_TOOL_OUTPUT)}…`; item.clipped = true; }
+    else if (item.type === "team-message" && typeof item.text === "string" && item.text.length > MAX_TOOL_OUTPUT) { item.text = `${clipMasked(item.text, MAX_TOOL_OUTPUT)}…`; item.clipped = true; }
     // a parent's message in a subagent (Stage 4.7n) the same way: the parent's tool call holds all of it
-    else if (item.type === "subagent-message" && typeof item.text === "string" && item.text.length > MAX_TOOL_OUTPUT) { item.text = `${item.text.slice(0, MAX_TOOL_OUTPUT)}…`; item.clipped = true; }
-    else if (item.type === "note" && typeof item.handoff === "string" && item.handoff.length > 4000) item.handoff = `${item.handoff.slice(0, 4000)}…`;
-    else if (item.type === "note" && typeof item.summary === "string" && item.summary.length > MAX_SUMMARY_SHOWN) item.summary = `${item.summary.slice(0, MAX_SUMMARY_SHOWN)}…`;
+    else if (item.type === "subagent-message" && typeof item.text === "string" && item.text.length > MAX_TOOL_OUTPUT) { item.text = `${clipMasked(item.text, MAX_TOOL_OUTPUT)}…`; item.clipped = true; }
+    else if (item.type === "note" && typeof item.handoff === "string" && item.handoff.length > 4000) item.handoff = `${clipMasked(item.handoff, 4000)}…`;
+    else if (item.type === "note" && typeof item.summary === "string" && item.summary.length > MAX_SUMMARY_SHOWN) item.summary = `${clipMasked(item.summary, MAX_SUMMARY_SHOWN)}…`;
     // up to 10 queued messages of up to 200 KB each would otherwise go out in full on every state change
-    else if (item.queued && typeof item.text === "string" && item.text.length > 4000) item.text = `${item.text.slice(0, 4000)}…`;
+    else if (item.queued && typeof item.text === "string" && item.text.length > 4000) item.text = `${clipMasked(item.text, 4000)}…`;
   }
   return items;
 }

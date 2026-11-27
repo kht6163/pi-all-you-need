@@ -4,7 +4,8 @@
  * imports subagents.ts). Every string is display-masked (maskAll) before it is cut.
  */
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { maskAll, maskClip } from "./mask.ts";
+import { lineTidy } from "./fence.ts";
+import { maskClip } from "./mask.ts";
 
 export type BoardNow = { tool: string; arg?: string } | { text: string } | { thinking: true } | { compacting: true } | { limited: true };
 
@@ -43,9 +44,11 @@ export async function boardNow(live: any, findArgs: (callId: string) => Promise<
   const last = parts[parts.length - 1];
   if (last?.type === "toolCall" && typeof last.name === "string") return withArg(clip(last.name, 60), argLine(last.arguments));
   if (last?.type === "text" && typeof last.text === "string") {
-    // the end of what it writes: masked whole first (a cut must not split a secret), then its last characters
-    const words = maskAll(last.text).replace(/\s+/g, " ").trim();
-    if (words) return { text: words.length > NOW_TEXT ? `…${words.slice(-NOW_TEXT)}` : words };
+    // the end of what it writes: masked whole first (a cut must not split a secret), then its last characters ("…" and
+    // NOW_TEXT of them; Stage 5.9n: maskClip, so a long answer is not masked whole on every look and one over 1 MiB
+    // shows its end, not maskAll's note)
+    const words = maskClip(last.text, NOW_TEXT + 1, { end: true, tidy: lineTidy, more: "…" });
+    if (words) return { text: words };
   }
   return { thinking: true };
 }

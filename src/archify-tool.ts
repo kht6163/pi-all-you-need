@@ -28,7 +28,7 @@ import { realpathSync, statSync } from "node:fs";
 import { isAbsolute, join, relative } from "node:path";
 import { ARCHIFY_MOUNT } from "./archify.ts";
 import type { ArchifyJail } from "./features/archify.ts";
-import { maskClip, maskExec } from "./mask.ts";
+import { clipMasked, maskClip, maskExec } from "./mask.ts";
 
 export const ARCHIFY_TOOL = "archify";
 export const ARCHIFY_TYPES = ["architecture", "workflow", "sequence", "dataflow", "lifecycle", "erd", "class", "tree", "timeline", "waterfall", "explainer"] as const;
@@ -209,7 +209,7 @@ export function createArchifyTool(deps: ArchifyToolDeps) {
       const next = passed ? " The card shows the user a preview; link the artifact in your reply."
         : ` Repair: call again with name "${name}" and the corrected complete candidate.`;
       const body = maskExec(JSON.stringify(receipt));
-      const text = `${line}${next}\n\nReceipt:\n${body.length > RECEIPT_MAX ? `${body.slice(0, RECEIPT_MAX)}… (cut)` : body}`;
+      const text = `${line}${next}\n\nReceipt:\n${body.length > RECEIPT_MAX ? `${clipMasked(body, RECEIPT_MAX)}… (cut)` : body}`;
       const details = { archify: { status, type, ...(artifact ? { artifact } : {}), gates: gateWords(gates), diagnostics: Array.isArray(receipt.diagnostics) ? receipt.diagnostics.length : 0 } };
       return { output: [{ type: "text" as const, text }], ...(passed ? {} : { isError: true }), details };
     },

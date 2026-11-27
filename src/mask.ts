@@ -505,14 +505,8 @@ const PRECUT_SLACK = 16;
  */
 export function maskClip(text: string, max: number, o: ClipOptions = {}): string {
     const tidy = o.tidy ?? ((s: string) => s);
-    const more = o.more ?? "";
-    const n = max >= 0 ? (max === Infinity ? max : Math.floor(max)) : 0; // (NaN: 0)
-    const finish = (s: string) => {
-        if (s.length <= n) return s;
-        const keep = n - more.length;
-        if (keep <= 0) return o.end ? more.slice(more.length - n) : more.slice(0, n);
-        return o.end ? `${more}${s.slice(tailAt(s, keep))}` : `${s.slice(0, headAt(s, keep))}${more}`;
-    };
+    const n = clipLength(max);
+    const finish = (s: string) => clipMasked(s, n, o);
     const cutStart = o.cut === "start" || o.cut === "both", cutEnd = o.cut === "end" || o.cut === "both";
     // masked, the raw cut's fragment marked on each side the result still holds (`start`, `end`: that side is the text's
     // own; `from`: a cut made here): on exec-masked text, as cutTail expects (a pattern inside a cut known secret would
@@ -545,6 +539,23 @@ export function maskClip(text: string, max: number, o: ClipOptions = {}): string
         }
     }
     return finish(masked(text, true, true));
+}
+
+function clipLength(max: number): number {
+    return max >= 0 ? (max === Infinity ? max : Math.floor(max)) : 0; // (NaN: 0)
+}
+/**
+ * (Stage 5.9n, D327) maskClip's cut alone, for text that is masked whole already: maskDeep's or a MaskMemo's result
+ * (src/transcript.ts: the state's items are masked once, through the memo, then cut), or maskAll / maskExec of the whole
+ * text kept in a variable for more than the cut. At most `max` characters, the start kept (with `end` the end), cut where
+ * it splits no marker and no surrogate pair, `more` where it cut. It masks nothing: a raw text goes to maskClip.
+ */
+export function clipMasked(masked: string, max: number, o: { end?: boolean; more?: string } = {}): string {
+    const n = clipLength(max), more = o.more ?? "";
+    if (masked.length <= n) return masked;
+    const keep = n - more.length;
+    if (keep <= 0) return o.end ? more.slice(more.length - n) : more.slice(0, n);
+    return o.end ? `${more}${masked.slice(tailAt(masked, keep))}` : `${masked.slice(0, headAt(masked, keep))}${more}`;
 }
 
 /**
