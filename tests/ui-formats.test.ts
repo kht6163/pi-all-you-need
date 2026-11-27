@@ -1,7 +1,10 @@
 // The time formats and the workflow progress the parts share (Stage 5.5x, review F5): lib.js fmtClock (MCP's "stops at"
 // and SSH's "next try" times, their two identical clock copies before), dayNames exported (the schedule editor's day
 // buttons made the same names itself), fullTime for MCP's and webhooks' dates (the same options written out), and
-// lib.d/workflows.js wfProgress (the card's head and Running now's line built the same parts); each as before.
+// lib.d/workflows.js wfProgress (the card's head and Running now's line built the same parts); each as before. Stage
+// 5.8l (D316, review fe-dup §9): the counts' words, lib.d/subagents.js countsText (a group's line, Running now's agents
+// and the subagents board's rows built them each), and a workflow's "wave · progress", lib.d/workflows.js wfProgressText
+// (the card's head and Running now's line); the same bytes as the copies before, in every language.
 // Run: bun test tests/ui-formats.test.ts
 import { expect, test } from "bun:test";
 import { I18N_LOCALES } from "../src/static.ts";
@@ -41,8 +44,58 @@ test("wfProgress: done, then at work and failed when there are; the card's head 
     expect(UI.runningWorkflowText({ name: "w", run: 3, wave: 2, waves: 3, done: 2, total: 5, running: 1, failed: 0 })).toBe(`${I18N.t("wf.card", { name: "w" })} · ${I18N.t("wf.wave", { current: 2, total: 3 })} · ${I18N.t("wf.done", { done: 2, total: 5 })}, ${I18N.t("wf.running", { count: 1 })}`);
     expect(UI.runningWorkflowText({ run: 3, wave: 4, waves: 3, done: 1, total: 5, running: 0, failed: 2 })).toBe(`${I18N.t("wf.cardRun", { run: 3 })} · ${I18N.t("wf.wave", { current: 3, total: 3 })} · ${I18N.t("wf.done", { done: 1, total: 5 })}, ${I18N.t("wf.failed", { count: 2 })}`);
   });
-  // (lib.d's functions are indented in its IIFE: the line after each one's head)
+  // (lib.d's functions are indented in its IIFE: the line after each one's head; Stage 5.8l: both through wfProgressText)
   const lib = publicSource("lib.d/workflows.js"), after = (head: string) => lib.slice(lib.indexOf(head)).split("\n").slice(0, 4).join("\n");
-  expect([after("  function wfHead(run) {").includes("wfProgress("), after("  function runningWorkflowText(w) {").includes("wfProgress(")]).toEqual([true, true]);
+  expect([after("  function wfHead(run) {").includes("wfProgressText("), after("  function runningWorkflowText(w) {").includes("wfProgressText(")]).toEqual([true, true]);
+  expect([after("  function wfProgressText(").includes("wfProgress("), lib.split('tr("wf.wave"').length - 1]).toEqual([true, 1]);
   expect(lib.split('parts.push(tr("wf.running"').length - 1).toBe(1);
+});
+
+// the copies before Stage 5.8l, as they were written (app.d/subagents-board.js's row, lib.d/subagents.js subagentGroupText,
+// lib.d/workflows.js wfHead and runningWorkflowText with wfProgress)
+const OLD = {
+  board: (counts: any) => UI.BOARD_STATES.filter((k: string) => counts[k] > 0).map((k: string) => I18N.t(`sb.count.${k}`, { count: counts[k] })).join(" · "),
+  group: (list: any[]) => list.map((c) => I18N.t(`sa.count.${c.status}`, { count: c.count })).join(" · "),
+  progress: (done: number, total: number, running: number, failed: number) => [I18N.t("wf.done", { done, total }), ...(running ? [I18N.t("wf.running", { count: running })] : []), ...(failed ? [I18N.t("wf.failed", { count: failed })] : [])].join(", "),
+  head(run: any) { const c = UI.wfCounts(run); return `${I18N.t("wf.wave", { current: Math.min(run.waves.current, run.waves.total), total: run.waves.total })} · ${OLD.progress(c.completed, c.total, c.running + c.held, c.failed + c.stopped)}`; },
+  running: (w: any) => `${w.name ? I18N.t("wf.card", { name: w.name }) : I18N.t("wf.cardRun", { run: w.run })} · ${I18N.t("wf.wave", { current: Math.min(w.wave, w.waves), total: w.waves })} · ${OLD.progress(w.done, w.total, w.running, w.failed)}`,
+};
+/** Every way of 0, 1 or 3 of each name. */
+const spreads = (names: string[]) => names.reduce<Record<string, number>[]>((acc, k) => acc.flatMap((o) => [0, 1, 3].map((n) => ({ ...o, [k]: n }))), [{}]);
+
+test("countsText (Stage 5.8l, D316): the board's rows, a group's line and Running now's agents say what their own copies said, in every language", () => {
+  const states = ["working", "queued", "idle", "done", "failed", "stopped", "deleted"];
+  let n = 0;
+  for (const loc of I18N_LOCALES) withLocale(loc, () => {
+    for (const counts of spreads(UI.BOARD_STATES)) { n++; expect([loc, counts, UI.countsText(counts, UI.BOARD_STATES, "sb")]).toEqual([loc, counts, OLD.board(counts)]); }
+    for (const s of spreads(states)) {
+      // a group's cards (subagentGroupCounts) and a Running now row's agents (runningView: the server's counts)
+      const group = UI.subagentGroupCounts(Object.entries(s).flatMap(([status, k]) => Array.from({ length: k }, () => ({ status }))));
+      const row = UI.runningView({ sessions: [{ id: "7", title: "t", agents: s }] }).sessions[0].agents || [];
+      for (const list of [group, row]) { n++; expect([loc, list, UI.subagentGroupText(list)]).toEqual([loc, list, OLD.group(list)]); }
+    }
+    expect(UI.countsText(null, UI.BOARD_STATES)).toBe("");
+    expect(UI.countsText({ working: 2 }, ["working"])).toBe(I18N.t("sa.count.working", { count: 2 })); // (sa.count.* by default)
+  });
+  expect(n).toBeGreaterThan(4 * 243);
+  // one copy: the board's row asks countsText, no other page code builds a count.<state> key (countsText's own line)
+  expect(publicSource("app.d/subagents-board.js")).toContain('window.PiaynLib.countsText(r.counts, window.PiaynLib.BOARD_STATES, "sb")');
+  const code = uiSources().filter((x) => x.name.endsWith(".js")).map((x) => x.src).join("\n");
+  expect(code.split("count.${").length - 1).toBe(1);
+});
+
+test("wfProgressText (Stage 5.8l, D316): the card's head and Running now's line say what their own copies said, in every language", () => {
+  const node = (state: string) => ({ id: `n${Math.random()}`, state });
+  for (const loc of I18N_LOCALES) withLocale(loc, () => {
+    for (const k of spreads(["completed", "running", "held", "failed", "stopped", "pending"])) {
+      const nodes = Object.entries(k).flatMap(([state, m]) => Array.from({ length: m }, () => node(state)));
+      for (const [current, total] of [[1, 1], [2, 4], [5, 3]]) {
+        const run = { waves: { current, total }, nodes };
+        expect([loc, k, current, total, UI.wfHead(run)]).toEqual([loc, k, current, total, OLD.head(run)]);
+      }
+    }
+    for (const w of [{ run: "wf2", name: "", wave: 1, waves: 1, done: 0, total: 1, running: 0, failed: 0 }, { run: "wf3", name: "auth", wave: 6, waves: 4, done: 3, total: 8, running: 2, failed: 1 }, { run: "wf4", name: "x", wave: 2, waves: 2, done: 2, total: 2, running: 0, failed: 3 }]) {
+      expect([loc, UI.runningWorkflowText(w)]).toEqual([loc, OLD.running(w)]);
+    }
+  });
 });

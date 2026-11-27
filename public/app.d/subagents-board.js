@@ -178,8 +178,7 @@ function renderBoardMain(rows, phone) {
     const name = el("span", "sb-session-name", title);
     link.append(name);
     if (r.archived) link.append(el("span", "chip sb-archived", t("sb.archived")));
-    const parts = window.PiaynLib.BOARD_STATES.filter((k) => r.counts[k] > 0).map((k) => t(`sb.count.${k}`, { count: r.counts[k] }));
-    const summary = el("span", "sb-row-summary", parts.join(" · "));
+    const summary = el("span", "sb-row-summary", window.PiaynLib.countsText(r.counts, window.PiaynLib.BOARD_STATES, "sb"));
     if (r.needs) summary.dataset.tone = "failed"; else if (r.counts.working) summary.dataset.tone = "working";
     link.append(summary);
     const cells = el("div", "sb-cells");

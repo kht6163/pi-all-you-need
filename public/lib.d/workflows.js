@@ -52,7 +52,6 @@
     for (const n of (run && run.nodes) || []) { c[n.state]++; c.total++; }
     return c;
   }
-  /** The head line: "wave 2/4 · 3/8 done, 2 running, 1 failed" (a zero running or failed left out; stopped counts as failed). */
   /** (Stage 5.5x) "3 of 5 done, 1 running, 1 failed": the done count, then those at work and those that failed when there are. */
   function wfProgress(done, total, running, failed) {
     const parts = [tr("wf.done", { done, total })];
@@ -60,9 +59,14 @@
     if (failed) parts.push(tr("wf.failed", { count: failed }));
     return parts.join(", ");
   }
+  /** (Stage 5.8l, D316) "wave 2/4 · 3/8 done, 2 running, 1 failed" (the wave no past the last): the card's head and Running now's line. */
+  function wfProgressText({ wave, waves, done, total, running, failed }) {
+    return `${tr("wf.wave", { current: Math.min(wave, waves), total: waves })} · ${wfProgress(done, total, running, failed)}`;
+  }
+  /** The card's head line: wfProgressText of its nodes (held counts as at work, stopped as failed). */
   function wfHead(run) {
     const c = wfCounts(run);
-    return `${tr("wf.wave", { current: Math.min(run.waves.current, run.waves.total), total: run.waves.total })} · ${wfProgress(c.completed, c.total, c.running + c.held, c.failed + c.stopped)}`;
+    return wfProgressText({ wave: run.waves.current, waves: run.waves.total, done: c.completed, total: c.total, running: c.running + c.held, failed: c.failed + c.stopped });
   }
   /** A node's rank in the card: at work (oldest start first), held, waiting, failed, done (newest first), then the rest. */
   const RANK = { running: 0, held: 1, queued: 2, pending: 3, failed: 4, stopped: 4, completed: 5, cancelled: 6, skipped: 6 };
@@ -129,12 +133,12 @@
   }
   /** Its line: "Workflow auth · wave 2/4 · 3/8 done, 2 running, 1 failed". */
   function runningWorkflowText(w) {
-    return `${w.name ? tr("wf.card", { name: w.name }) : tr("wf.cardRun", { run: w.run })} · ${tr("wf.wave", { current: Math.min(w.wave, w.waves), total: w.waves })} · ${wfProgress(w.done, w.total, w.running, w.failed)}`;
+    return `${w.name ? tr("wf.card", { name: w.name }) : tr("wf.cardRun", { run: w.run })} · ${wfProgressText(w)}`;
   }
   /** (Stage 5.2l) A board subagent's workflow node ({run, node, attempt}), or null. */
   function boardWorkflow(w) {
     return w && typeof w.run === "string" && /^wf\d{1,9}$/.test(w.run) && typeof w.node === "string" && ID.test(w.node) ? { run: w.run, node: w.node, attempt: Number.isSafeInteger(w.attempt) && w.attempt > 0 ? w.attempt : 1 } : null;
   }
   api.registerErrors({ no_such_workflow: "err.no_such_workflow", no_such_node: "err.no_such_node", node_not_retryable: "err.node_not_retryable", workflow_ended: "err.workflow_ended", bad_workflow: "err.bad_workflow" });
-  Object.assign(api, { runningWorkflows, runningWorkflowText, boardWorkflow, workflowRuns, wfCounts, wfHead, wfOrder, wfRows, wfNodeLine, wfAttempt, wfEnded, WF_ROWS, WF_SYMBOL });
+  Object.assign(api, { runningWorkflows, runningWorkflowText, boardWorkflow, workflowRuns, wfCounts, wfProgressText, wfHead, wfOrder, wfRows, wfNodeLine, wfAttempt, wfEnded, WF_ROWS, WF_SYMBOL });
 })(typeof window !== "undefined" ? window : globalThis);

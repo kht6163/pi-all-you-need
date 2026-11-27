@@ -119,10 +119,21 @@
     if (list.length <= SUBAGENT_RUN_FOLD) return [];
     return list.slice(1).filter((s) => s && ["idle", "done", "stopped", "deleted"].includes(s.status)).map((s) => s.id);
   }
-  /** Those counts in words: "3 working · 1 queued · 2 done" (sa.count.*); "" for none. */
-  function subagentGroupText(counts) { return (counts || []).map((c) => tr(`sa.count.${c.status}`, { count: c.count })).join(" · "); }
+  /**
+   * (Stage 5.8l, D316) Counts in words, in `order`: "3 working · 1 queued · 2 done" from {state: count} (a zero or missing
+   * one left out; "" for none), each as `scope`.count.<state> (sa.count.*; the board's own row: sb.count.*). The one copy: a
+   * group's line (subagentGroupText), Running now's agents and the subagents board's rows.
+   */
+  function countsText(counts, order, scope = "sa") {
+    return (order || []).filter((k) => !!counts && counts[k] > 0).map((k) => tr(`${scope}.count.${k}`, { count: counts[k] })).join(" · ");
+  }
+  /** Those counts ([{status, count}], subagentGroupCounts' or Running now's: one each, in that order) in words (countsText). */
+  function subagentGroupText(counts) {
+    const list = counts || [];
+    return countsText(Object.fromEntries(list.map((c) => [c.status, c.count])), list.map((c) => c.status));
+  }
 
   // Remove worktree while subagents of the session work in it (src/server.ts worktree route)
   api.registerErrors({ subagents_in_worktree: "err.subagents_in_worktree" });
-  Object.assign(api, { subagentList, subagentStatusKey, subagentReportKey, subagentCounts, subagentParent, subagentProgress, linkedProgressOf, subagentNowText, subagentProgressText, subagentGroupCounts, subagentGroupText, subagentRunFold, SUBAGENT_GROUP_ORDER, SUBAGENT_RUN_FOLD });
+  Object.assign(api, { subagentList, subagentStatusKey, subagentReportKey, subagentCounts, subagentParent, subagentProgress, linkedProgressOf, subagentNowText, subagentProgressText, subagentGroupCounts, subagentGroupText, countsText, subagentRunFold, SUBAGENT_GROUP_ORDER, SUBAGENT_RUN_FOLD });
 })(typeof window !== "undefined" ? window : globalThis);
