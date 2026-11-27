@@ -38,7 +38,7 @@ import { spendAllows } from "./cache-keeper.ts"; // prompt cache warming (Stage 
 import { stallSettings } from "./stall.ts"; // when a linked session at work counts as stalled (Stage 4.9i, D254)
 import { Auth } from "./auth.ts";
 import { acquireLock } from "./lock.ts";
-import { RESTART_CODE } from "./supervise.ts";
+import { announceStopping, RESTART_CODE } from "./supervise.ts";
 import { versionInfo } from "./version.ts";
 import { createMaskMemo, errLine, maskAll, maskDeep, type MaskMemo, registerSecret, MIN_SECRET_LENGTH, setMaskLog, setTokenHashSource, takeShortSecretWarnings } from "./mask.ts";
 import { type ModelResult, PROVIDER_ID, thinkingWarning } from "./models.ts";
@@ -1626,6 +1626,9 @@ export async function serve(opts: ServeOptions) {
     if (closing) return;
     closing = true;
     log(`${sig}: shutting down`);
+    // (Stage 6.0c, D330) the supervisor hears the code first: a teardown or an exit that hangs is killed after its stop
+    // watch and still restarts (75) or stops (0)
+    if (supervised) await announceStopping(code);
     await teardown(true);
     process.exit(code);
   };

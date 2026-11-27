@@ -234,7 +234,10 @@ arguments and `PIAYN_SUPERVISED=1`). The child is started again **at once** when
 backoff of 1 s, 2 s, 4 s, … up to 30 s (a run of 60 s or more starts the count again; `PIAYN_SUPERVISE_BACKOFF_MS`
 changes the first step, for tests). It stops with the child's code when the child exits 0, exits 2 (bad arguments), 3
 (the home is locked by another piayn) or 4 (the port is in use), or fails before its first start completed. Ctrl+C / SIGTERM / SIGHUP go to the
-child and the supervisor exits once it has (a second one kills it); a child whose supervisor is gone stops too. Without
+child and the supervisor exits once it has (a second one kills it); a child whose supervisor is gone stops too. Before it
+closes, the child tells the supervisor the code it will exit with; a child that has not exited **30 s** later (a close or
+an exit that hangs) is killed (SIGKILL) and that code still decides: a restart starts it again, a stop ends supervision
+(`PIAYN_SUPERVISE_STOP_MS` changes the 30 s, for tests). Without
 `--supervise` the restart route answers 409 `not_supervised` and the settings card is hidden. `PIAYN_SUPERVISED=1`
 counts only together with the supervisor's IPC channel, so the variable left in a shell does not turn restarts on.
 

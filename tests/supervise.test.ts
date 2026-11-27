@@ -7,7 +7,7 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { childArgs, MAX_BACKOFF_MS, nextStep, RESTART_CODE, STABLE_MS, supervise, type SuperviseState } from "../src/supervise.ts";
+import { childArgs, createStopWatchdog, MAX_BACKOFF_MS, nextStep, RESTART_CODE, STABLE_MS, STOP_KILL_MS, supervise, type SuperviseState } from "../src/supervise.ts";
 import { I18N_LOCALES } from "../src/static.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { poll } from "./helpers/poll.ts";
@@ -123,6 +123,84 @@ setTimeout(() => {}, 10000);
     expect(await supervise({ cmd: [BUN, bad], base: 10, log: (l) => lines.push(l) })).toBe(1);
     expect(lines).toEqual(["the server could not start (code 1); exiting"]);
   });
+
+  // (Stage 6.0c, D330; pi-pocket 0.31 beta #395) run 1 says ready, then that it is stopping with code <argv 3>, then
+  // <argv 4>: "hang" (a teardown that never ends: it ends itself after 20 s, for an old supervisor) or "crash" (exit 1);
+  // run 2 says ready and exits 0
+  const stopping = join(tmp, "stopping.ts");
+  writeFileSync(stopping, `
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+const [f, code, then] = process.argv.slice(2);
+const n = (existsSync(f) ? Number(readFileSync(f, "utf8")) : 0) + 1;
+writeFileSync(f, String(n));
+process.send?.({ type: "ready" });
+if (n === 1) setTimeout(() => {
+  process.send?.({ type: "stopping", code: Number(code) });
+  writeFileSync(f + ".pid", String(process.pid));
+  if (then === "crash") setTimeout(() => process.exit(1), 50);
+  else setTimeout(() => process.exit(9), 20000);
+}, 50);
+else setTimeout(() => process.exit(0), 50);
+`);
+  const stopRun = async (name: string, code: number, then: "hang" | "crash") => {
+    const counter = join(tmp, `count-${name}`), lines: string[] = [];
+    const t0 = Date.now();
+    const exit = await supervise({ cmd: [BUN, stopping, counter, String(code), then], base: 10, stopMs: 300, log: (l) => lines.push(l.replace(/pid \d+/, "pid N")) });
+    return { exit, runs: readFileSync(counter, "utf8"), lines, ms: Date.now() - t0, first: Number(readFileSync(`${counter}.pid`, "utf8")) };
+  };
+
+  test("a child that said it is stopping (75) and does not exit is killed after stopMs, and starts again at once (Stage 6.0c, D330)", async () => {
+    const r = await stopRun("hang75", RESTART_CODE, "hang");
+    expect([r.exit, r.runs]).toEqual([0, "2"]);
+    expect(r.lines).toEqual(["the server did not stop within 0.3 s after it said it was stopping (code 75): killed it", "restarting the server", "server up again (pid N)", "the server stopped (code 0); exiting"]);
+    expect(alive(r.first)).toBe(false);
+    expect(r.ms).toBeGreaterThanOrEqual(300);
+  }, 15_000);
+
+  test("stopping with 0 and hanging: killed, and supervision ends with 0; a crash after saying it keeps its own code (Stage 6.0c)", async () => {
+    const stop = await stopRun("hang0", 0, "hang");
+    expect([stop.exit, stop.runs]).toEqual([0, "1"]);
+    expect(stop.lines).toEqual(["the server did not stop within 0.3 s after it said it was stopping (code 0): killed it", "the server stopped (code 0); exiting"]);
+    const crash = await stopRun("crash", RESTART_CODE, "crash");
+    expect([crash.exit, crash.runs]).toEqual([0, "2"]);
+    expect(crash.lines[0]).toBe("the server stopped (code 1); starting it again in 0.01 s");
+    expect(crash.lines.join("\n")).not.toContain("killed it");
+  }, 15_000);
+});
+
+describe("createStopWatchdog (Stage 6.0c, D330; pi-pocket 3d2506b7)", () => {
+  const timers: { fn: () => void; ms: number; live: boolean }[] = [];
+  const schedule = (fn: () => void, ms: number) => { const t = { fn, ms, live: true }; timers.push(t); return () => { t.live = false; }; };
+  const fire = () => { for (const t of timers.splice(0)) if (t.live) t.fn(); };
+
+  test("a normal exit, a crash or another signal before the time cancels the kill and stays as it was", () => {
+    for (const [code, signal] of [[75, null], [1, null], [null, "SIGABRT"], [null, "SIGKILL"]] as const) {
+      let kills = 0;
+      const w = createStopWatchdog(() => { kills++; return true; }, { ms: 1000, schedule });
+      w.noteStopping(75);
+      expect(timers.at(-1)!.ms).toBe(1000);
+      expect(w.resolveExit(code, signal)).toEqual({ code, signal });
+      fire();
+      expect(kills).toBe(0);
+    }
+  });
+
+  test("only its own kill that ended the child by SIGKILL gives the announced code; the first code counts; no timer without one", () => {
+    for (const intended of [0, 75]) for (const sent of [true, false]) for (const [code, signal, hard] of [[null, "SIGKILL", true], [null, "SIGABRT", false], [0, null, false], [1, null, false]] as const) {
+      let kills = 0;
+      const w = createStopWatchdog(() => { kills++; return sent; }, { ms: 1000, schedule });
+      w.noteStopping(intended);
+      w.noteStopping(23);
+      expect(timers.filter((t) => t.live).length).toBe(1);
+      fire();
+      expect(kills).toBe(1);
+      expect(w.resolveExit(code, signal)).toEqual(sent && hard ? { code: intended, signal: null } : { code, signal });
+    }
+    const quiet = createStopWatchdog(() => { throw new Error("no kill"); }, { schedule });
+    expect(quiet.resolveExit(null, "SIGKILL")).toEqual({ code: null, signal: "SIGKILL" });
+    expect(timers.length).toBe(0);
+    expect(STOP_KILL_MS).toBe(30_000);
+  });
 });
 
 // ---- a real server ----------------------------------------------------------------------------------------------
@@ -165,6 +243,45 @@ describe("serve --supervise", () => {
       expect(await s.p.exited).toBe(0);
       expect(alive(pid3)).toBe(false); // the supervisor waited for its child
     } finally { s.p.kill("SIGKILL"); await s.p.exited; }
+  }, 90000);
+
+  test("POST /api/restart of a server whose exit never ends: the supervisor kills it after its stop watch and starts it again (Stage 6.0c, D330)", async () => {
+    // a preload (the supervised child only, its first run): process.exit(75) does not end the process (pi-pocket #395: a
+    // closed server whose exit waits on a stuck file call); it ends by itself after 60 s (an old supervisor waits for it)
+    const entered = join(tmp, "hang-entered"), expired = join(tmp, "hang-expired"), preload = join(tmp, "hang-exit.ts");
+    writeFileSync(preload, `
+import { existsSync, writeFileSync } from "node:fs";
+if (process.env.PIAYN_SUPERVISED === "1" && !existsSync(${JSON.stringify(entered)})) {
+  const exit = process.exit.bind(process);
+  process.exit = ((code?: number) => {
+    if (code !== 75) return exit(code);
+    writeFileSync(${JSON.stringify(entered)}, String(process.pid));
+    setTimeout(() => { writeFileSync(${JSON.stringify(expired)}, ""); exit(code); }, 60_000);
+  }) as typeof process.exit;
+}
+`);
+    const s = await serveProc(join(tmp, "home-hang"), ["--supervise"], { PIAYN_SUPERVISE_STOP_MS: "3000", PIAYN_SUPERVISE_BACKOFF_MS: "50", BUN_OPTIONS: `--preload ${preload}` });
+    let pid1 = 0;
+    try {
+      await poll("the first start", () => listening(s.out()).length === 1, { ms: 30_000, every: 50 });
+      [pid1] = listening(s.out());
+      expect(await restart(s.base)).toEqual({ status: 200, j: { ok: true } });
+      await poll("the exit that hangs", () => existsSync(entered), { ms: 30_000, every: 50 });
+      expect(readFileSync(entered, "utf8")).toBe(String(pid1));
+      await poll("the start after the kill", () => listening(s.out()).length === 2, { ms: 30_000, every: 50 });
+      expect(alive(pid1)).toBe(false);
+      expect(existsSync(expired)).toBe(false);
+      expect(s.out()).toContain("the server did not stop within 3 s after it said it was stopping (code 75): killed it");
+      expect(s.out()).toContain("restarting the server");
+      expect(s.out()).not.toMatch(/starting it again in/); // the announced 75, not a crash's backoff
+      await poll("the new process to answer", async () => !!(await me(s.base)), { ms: 30_000, every: 50 });
+      s.p.kill("SIGTERM");
+      expect(await s.p.exited).toBe(0);
+    } finally {
+      s.p.kill("SIGKILL");
+      await s.p.exited;
+      if (pid1 && alive(pid1)) process.kill(pid1, "SIGKILL");
+    }
   }, 90000);
 
   test("SIGUSR2 to the supervisor restarts the server", async () => {

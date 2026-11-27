@@ -11,10 +11,17 @@
 // on, and before that the signal's default action ends it — a first start that dies so ended supervision for good.
 // One that comes earlier (or between runs) waits and goes to the next child that says ready.
 // The child stops on its own when this process goes away (IPC "disconnect", see serve in server.ts).
+// (Stage 6.0c, D330; pi-pocket 0.31 beta #395 c650fbd3 / 3d2506b7) Before it closes, the child says so with the code it
+// will exit with (IPC {type: "stopping", code}: announceStopping, from server.ts shutdown). A child that has not exited
+// stopMs (STOP_KILL_MS, 30 s) later (a teardown that hangs, or an exit that does) is killed (SIGKILL), and the code it
+// announced decides what comes next (75: started again at once; 0: supervision ends), not the kill. A crash, or a kill
+// from elsewhere, stays what it was.
 // Modelled on pi-pocket's launcher (src/launcher/main.ts startServer / restartServer, MIT); no code copied.
 import type { Subprocess } from "bun";
 
 export const RESTART_CODE = 75;
+/** How long a child that said it is stopping may take to exit before it is killed (Stage 6.0c, D330). */
+export const STOP_KILL_MS = 30_000;
 /** Exit codes that end supervision even after the server was up: usage errors, a held PIAYN_HOME lock, a taken port. */
 export const FATAL_CODES: readonly number[] = [2, 3, 4];
 export const STABLE_MS = 60_000;
@@ -39,7 +46,50 @@ export function nextStep(st: SuperviseState, exit: ExitInfo, base = 1000): Step 
 /** argv without --supervise (the child's command line). */
 export const childArgs = (argv: readonly string[]) => argv.filter((a) => a !== "--supervise");
 
-type Opts = { cmd: string[]; env?: Record<string, string | undefined>; base?: number; log?: (line: string) => void };
+export type StopWatchdog = {
+  /** The child said it is stopping with this code: the first one counts, and its time starts. */
+  noteStopping(code: number): void;
+  /** The child exited: the timer goes; the announced code instead of the exit only when this watch's kill ended it. */
+  resolveExit(code: number | null, signal: string | null): { code: number | null; signal: string | null };
+};
+
+/**
+ * (Stage 6.0c, D330; pi-pocket 3d2506b7 createStopWatchdog) One child's stop watch: `ms` after it said it is stopping,
+ * `kill()` (true when the kill went). `schedule` (tests): run fn after ms, returning a cancel.
+ */
+export function createStopWatchdog(kill: () => boolean, o: { ms?: number; schedule?: (fn: () => void, ms: number) => () => void } = {}): StopWatchdog {
+  const schedule = o.schedule ?? ((fn: () => void, ms: number) => { const t = setTimeout(fn, ms); return () => clearTimeout(t); });
+  let cancel: (() => void) | undefined;
+  let intended: number | undefined;
+  let forced = false;
+  return {
+    noteStopping(code) {
+      if (intended !== undefined) return;
+      intended = code;
+      cancel = schedule(() => { cancel = undefined; forced = kill(); }, o.ms ?? STOP_KILL_MS);
+    },
+    resolveExit(code, signal) {
+      cancel?.();
+      cancel = undefined;
+      return forced && intended !== undefined && signal === "SIGKILL" ? { code: intended, signal: null } : { code, signal };
+    },
+  };
+}
+
+/**
+ * (Stage 6.0c) The supervised child, before it closes: tell the supervisor the code it will exit with. Waits at most
+ * 250 ms for the message to go (a broken channel is not waited on); nothing without the IPC channel.
+ */
+export function announceStopping(code: number): Promise<void> {
+  return new Promise<void>((resolve) => {
+    if (!process.connected || typeof process.send !== "function") return resolve();
+    const fallback = setTimeout(resolve, 250);
+    const done = () => { clearTimeout(fallback); resolve(); };
+    try { process.send({ type: "stopping", code }, () => done()); } catch { done(); }
+  });
+}
+
+type Opts = { cmd: string[]; env?: Record<string, string | undefined>; base?: number; log?: (line: string) => void; /** Stage 6.0c: STOP_KILL_MS. */ stopMs?: number };
 
 /** Run cmd under supervision until it ends for good; resolves to the exit code for this process. */
 export function supervise(opts: Opts): Promise<number> {
@@ -60,14 +110,28 @@ export function supervise(opts: Opts): Promise<number> {
     if (timer) clearTimeout(timer);
     finish(code);
   };
+  const stopMs = opts.stopMs ?? STOP_KILL_MS;
   const start = () => {
     timer = undefined;
     const startedAt = Date.now();
-    const proc = Bun.spawn(opts.cmd, {
+    let announced: number | undefined;
+    // (Stage 6.0c) only this child, after it said it is stopping
+    const watch = createStopWatchdog(() => {
+      if (child !== proc) return false;
+      try { proc.kill("SIGKILL"); } catch { return false; }
+      log(`the server did not stop within ${stopMs / 1000} s after it said it was stopping (code ${announced}): killed it`);
+      return true;
+    }, { ms: stopMs });
+    const proc: Subprocess = Bun.spawn(opts.cmd, {
       env: { ...(opts.env ?? process.env), PIAYN_SUPERVISED: "1" },
       stdio: ["inherit", "inherit", "inherit"],
       ipc(msg) {
-        if (msg?.type !== "ready" || child !== proc) return;
+        if (child !== proc) return;
+        if (msg?.type === "stopping") {
+          if (Number.isInteger(msg.code) && announced === undefined) { announced = msg.code; watch.noteStopping(msg.code); }
+          return;
+        }
+        if (msg?.type !== "ready") return;
         if (st.everReady) log(`server up again (pid ${proc.pid})`);
         st.everReady = true;
         ready = proc;
@@ -76,10 +140,11 @@ export function supervise(opts: Opts): Promise<number> {
     });
     child = proc;
     proc.exited.then(() => {
+      const exit = watch.resolveExit(proc.exitCode, proc.signalCode ?? null);
       if (child !== proc) return;
       child = undefined;
-      const step = nextStep(st, { code: proc.exitCode, signal: proc.signalCode ?? null, ranMs: Date.now() - startedAt }, base);
-      const how = proc.signalCode ? proc.signalCode : `code ${proc.exitCode}`;
+      const step = nextStep(st, { ...exit, ranMs: Date.now() - startedAt }, base);
+      const how = exit.signal ? exit.signal : `code ${exit.code}`;
       if (step.action === "exit") {
         if (!st.quitting) log(`${step.reason} (${how}); exiting`);
         end(step.code);
