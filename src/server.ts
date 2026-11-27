@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { homedir } from "node:os";
 import { deviceId, ensureDirs, modelsJsonPath, resolvePaths } from "./home.ts";
 import type { CodeMode } from "./codemode.ts";
+import type { AuthMode } from "./serve-settings.ts";
 import { COMPACTION_FILE, compactionReader } from "./compaction.ts"; // data/compaction.json (Stage 3.9x, D182)
 import { archiveSession, context, createSession, deleteSession, deleteSessionLocked, getSession, imageInput, listSessions, openAgent, projectSessions, renameSession, sessionModelInfo, sessionProject, sessionOccupied, setSessionModel, runStartedAt, stoppedTasks, stopSession, summarize, historyItems, toolResultText, toolResultImage, MAX_HISTORY_LIMIT, searchSession, MAX_SEARCH_QUERY, clearGoal, forkedFromInfo, isForkAncestor, attachWorktree, sessionWorktree, worktreeField, worktreeSharers, sessionFolder, withSessionLock, SessionGone, TitleInvalid, type Agent, type ThinkingLevel } from "./agent.ts";
 import { PROJECT_ID, ProjectError, ProjectStore, within, type Project } from "./projects.ts";
@@ -150,14 +151,8 @@ const LOGIN_STATUS: Record<string, number> = {
  * (the session list, feed and routes); src/features/route.ts routeTable refuses them.
  */
 export const INLINE_AREAS: readonly string[] = ["login", "logout", "sessions"];
-export type AuthMode = "off" | "token";
-/** Parses --auth / PIAYN_AUTH: "off" (alias "none") or "token"; undefined/empty means "off". Throws on anything else. */
-export function parseAuthMode(v: string | undefined): AuthMode {
-  const m = (v ?? "").trim().toLowerCase();
-  if (m === "" || m === "off" || m === "none") return "off";
-  if (m === "token") return "token";
-  throw new Error(`--auth must be "off" or "token" (got ${v})`);
-}
+/** --auth / PIAYN_AUTH (src/serve-settings.ts, Stage 5.9h: bin/piayn.ts checks it there, before anything loads). */
+export { parseAuthMode, type AuthMode } from "./serve-settings.ts";
 export const MAX_REQUEST_BODY = 1024 * 1024; // 1 MiB; messages are capped at 200 KB below; uploads have their own cap
 
 /**

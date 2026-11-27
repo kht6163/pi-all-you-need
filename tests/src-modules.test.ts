@@ -121,11 +121,13 @@ const MOVED_FROM_AGENT: [string, string[], string[]][] = [
     "RESENDS_KEEP", "resendText"], []], // 5.7s6
   ["context-ops.ts", ["compactOutcome", "compactSession", "ContextRefused", "contextText", "MAX_HANDOFF", "MAX_INSTRUCTIONS", "resetSession",
     "sessionInstructions", "setSessionInstructions"], []], // 5.7s7
+  ["serve-settings.ts", ["THINKING_LEVELS"], []], // 5.9h: what bin/piayn.ts checks before anything loads
 ];
 /** What moved out of src/server.ts, as MOVED_FROM_AGENT. */
 const MOVED_FROM_SERVER: [string, string[], string[]][] = [
   ["bind.ts", ["addrClass", "bindRefusal", "canonicalHost", "checkPort", "ipv6Hextets", "isWildcardHost", "listenError", "normHostPort", "originFor",
     "PortInUse"], []], // 5.7s8
+  ["serve-settings.ts", ["parseAuthMode"], []], // 5.9h
 ];
 /** The kinds src/transcript.ts registers (entryViews.register's first argument as written), agent.ts none of them. */
 const KINDS_IN_TRANSCRIPT = [
@@ -157,6 +159,11 @@ describe("moved out of src/agent.ts and src/server.ts (Stage 5.7s2 on)", () => {
       for (const name of [...again, ...used]) expect([file, name, mod[name] !== undefined, declared.has(name)]).toEqual([file, name, true, false]);
       for (const name of again) expect([file, name, (server as any)[name] === mod[name]]).toEqual([file, name, true]);
     }
+  });
+
+  test("(5.9h) src/codemode.ts exports src/serve-settings.ts's CODE_MODES and declares it no more", async () => {
+    const [codemode, settings] = [await import("../src/codemode.ts"), await import("../src/serve-settings.ts")];
+    expect([codemode.CODE_MODES === settings.CODE_MODES, topLevelNames(join(SRC, "codemode.ts")).has("CODE_MODES")]).toEqual([true, false]);
   });
 
   test("src/transcript.ts registers the moved kinds, agent.ts none of them", () => {

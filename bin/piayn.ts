@@ -37,6 +37,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { earlyRequest, helpText } from "../src/cli-help.ts";
 import { ensureDirs, initHome, modelsJsonPath, resolvePaths } from "../src/home.ts";
+import { CODE_MODES, parseAuthMode, THINKING_LEVELS } from "../src/serve-settings.ts"; // (Stage 5.9h: not the server's modules)
 
 const argv = process.argv.slice(2);
 // --help / --version first: no home directory, no settings checks, no server module.
@@ -71,15 +72,12 @@ if (cmd === "serve") {
   const p = flag("port", process.env.PIAYN_PORT || undefined) ?? "8788";
   if (!/^\d{1,5}$/.test(p) || Number(p) > 65535) fail(`--port must be a number from 0 to 65535 (got ${p})`, 2);
   port = Number(p);
-  const { parseAuthMode } = await import("../src/server.ts");
   try { authMode = parseAuthMode(flag("auth", process.env.PIAYN_AUTH || undefined)); } catch (e: any) { fail(e.message, 2); } // flag > env > "off"
   const net = flag("sandbox-net", process.env.PIAYN_SANDBOX_NET || undefined);
   if (net !== undefined && net !== "proxy" && net !== "allowlist" && net !== "off") fail(`--sandbox-net must be "proxy", "allowlist" or "off" (got ${net})`, 2);
   sandboxNet = net as typeof sandboxNet;
-  const { THINKING_LEVELS } = await import("../src/agent.ts");
   thinking = flag("thinking", process.env.PIAYN_THINKING || undefined) ?? "off"; // flag > env > default "off"
   if (!(THINKING_LEVELS as readonly string[]).includes(thinking)) fail(`--thinking must be one of ${THINKING_LEVELS.join("|")} (got ${thinking})`, 2);
-  const { CODE_MODES } = await import("../src/codemode.ts");
   codeMode = flag("code-mode", process.env.PIAYN_CODE_MODE || undefined); // flag > env > the saved setting
   if (codeMode !== undefined && !(CODE_MODES as readonly string[]).includes(codeMode)) fail(`--code-mode must be one of ${CODE_MODES.join("|")} (got ${codeMode})`, 2);
 }

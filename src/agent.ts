@@ -66,6 +66,7 @@ import type { GhWrite } from "./github-write.ts";
 import { ATTACH_ENTRY_KIND, imageLimitsOf, type AttachmentRef, type ImageContent, type ModelImageInput } from "./upload.ts";
 import { Refusal } from "./refusal.ts";
 import { NUM_ID } from "./ids.ts";
+import { THINKING_LEVELS } from "./serve-settings.ts"; // --thinking's values, checked before anything loads (Stage 5.9h)
 export { compactOutcome, compactSession, ContextRefused, contextText, MAX_HANDOFF, MAX_INSTRUCTIONS, resetSession, sessionInstructions, setSessionInstructions } from "./context-ops.ts"; // the context by hand (Stage 5.7s7, review R8 S9)
 export type { CompactOutcome } from "./context-ops.ts";
 export { branchSession, forkedFromInfo, forkPoint, ForkRefused, forkSession, forkTitle, isForkAncestor, resendFork, resendPoint, RESENDS_KEEP, resendText } from "./fork.ts"; // fork and resend (Stage 5.7s6, review R8 S9)
@@ -298,11 +299,8 @@ export type AgentOptions = {
   /** (Stage 5.2d, D274) A session's plan progress changed (src/progress.ts): its row's numbers now (undefined: none). */
   onProgress?: (conversationId: string, row: ProgressRow | undefined) => void;
 };
-/**
- * Thinking levels `piayn serve --thinking` accepts (pi-ai's list). "off" sends no reasoning option at all. The level a
- * request uses is clampThinkingLevel(model, level): the nearest level the model supports.
- */
-export const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
+/** Thinking levels `piayn serve --thinking` accepts (src/serve-settings.ts, Stage 5.9h: bin/piayn.ts reads them there). */
+export { THINKING_LEVELS };
 export type ThinkingLevel = (typeof THINKING_LEVELS)[number];
 /**
  * The preamble's third line (Stage 4.9o, D259; after pi-pocket (MIT) 66821341, its words): work is checked before the

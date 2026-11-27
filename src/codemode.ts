@@ -10,16 +10,11 @@
 import { CodemodeSandbox, toCodemodeIdentifier } from "@earendil-works/pi-codemode";
 import { CODEMODE_TOOL_NAME, createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
 import { containsKnownSecretDeep, maskExec, maskExecDeep } from "./mask.ts";
+import { CODE_MODES } from "./serve-settings.ts"; // --code-mode's values, checked before anything loads (Stage 5.9h)
 
 export { CODEMODE_TOOL_NAME };
-/**
- * The setting (Settings -> Models, data/provider.json "codeMode", --code-mode / PIAYN_CODE_MODE):
- * - off: the model calls read / write / edit / bash directly;
- * - on: it may also call `codemode` (a script that calls those tools) — the default since Stage 3.9w2 (D186; before, off);
- * - only: it is offered only `codemode`; scripts still call the four tools;
- * - auto: per model, from the catalog's tool_mode (resolveCodeMode).
- */
-export const CODE_MODES = ["off", "on", "only", "auto"] as const;
+/** The setting's values: off, on, only, auto (src/serve-settings.ts, Stage 5.9h: bin/piayn.ts reads them there). */
+export { CODE_MODES };
 export type CodeMode = (typeof CODE_MODES)[number];
 /** The setting when none is saved (Stage 3.9w2, D186: long work fits in one script; before, "off"). */
 export const DEFAULT_CODE_MODE: CodeMode = "on";

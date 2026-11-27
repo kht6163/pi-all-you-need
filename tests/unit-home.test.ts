@@ -363,12 +363,21 @@ describe("Stage 1.5", () => {
     expect(head).toContain("X-Keep: yes\r\n");
     expect(head.match(/^Connection:/gim)).toEqual(["Connection:"]);
   });
-  test("invalid --sandbox-net / --thinking exit 2 without creating the home directory", () => {
-    for (const [args, env] of [[["--sandbox-net", "wide"], {}], [["--thinking", "huge"], {}], [[], { PIAYN_THINKING: "nope" }], [[], { PIAYN_SANDBOX_NET: "open" }]] as Array<[string[], Record<string, string>]>) {
+  // (Stage 5.9h) and before the server's modules load: the check imported src/server.ts, agent.ts and codemode.ts for
+  // their values (about 140 ms of each run, 4 runs here: 0.6 s alone, over 5 s once under load 42); now
+  // src/serve-settings.ts. The preload lists what the process loaded (tests/fixtures/loaded-modules.ts).
+  test("invalid --sandbox-net / --thinking / --code-mode / --auth exit 2 without creating the home directory or loading the server", () => {
+    const preload = { BUN_OPTIONS: `--preload ${join(ROOT, "tests/fixtures/loaded-modules.ts")}` };
+    for (const [args, env] of [[["--sandbox-net", "wide"], {}], [["--thinking", "huge"], {}], [[], { PIAYN_THINKING: "nope" }], [[], { PIAYN_SANDBOX_NET: "open" }],
+      [["--code-mode", "most"], {}], [[], { PIAYN_AUTH: "basic" }]] as Array<[string[], Record<string, string>]>) {
       const h = join(tmp, `never-${args.join("") || Object.keys(env)[0]}`);
-      const r = cli(["serve", "--home", h, ...args], env);
+      const r = cli(["serve", "--home", h, ...args], { ...env, ...preload });
       expect([args, r.code]).toEqual([args, 2]);
       expect(existsSync(h)).toBe(false);
+      const loaded = JSON.parse(/^loaded-modules: (.*)$/m.exec(r.out)?.[1] ?? "null") as string[] | null;
+      const src = (loaded ?? []).filter((f) => f.startsWith(join(ROOT, "src") + "/")).map((f) => f.slice(ROOT.length + 1));
+      // (the old check: 219 of src/ and 582 in all)
+      expect([args, loaded !== null, src.filter((f) => ["src/server.ts", "src/agent.ts", "src/codemode.ts"].includes(f)), src.length < 10]).toEqual([args, true, [], true]);
     }
   });
 });
