@@ -5,7 +5,15 @@
 // schedules sheet (one layer), whose Esc gives the focus back to the row's ⋯; a schedule's line opens that sheet at its
 // card; a hook's Show in settings lands on its card in Settings > Webhooks with its Edit button focused. At 390 px the
 // sheet sits at the bottom, full width, nothing wider. Everything made is deleted at the end (also when a step fails).
+// Stage 5.8c: the waits that made it fail under load. (1) After the width changes the step waits for what the app does
+// on that resize (the drawer's media query makes the sidebar inert; coding rules §2, 4.8e), not innerWidth only:
+// innerWidth is 390 at once, but headless Chrome can hold the page's next frame back (about 1 s after a tab's first
+// phone emulation when the page drew nothing just before; up to 150 ms under load), and the resize and the media
+// query change that frame brings close a session menu opened meanwhile (onViewportResize, setDrawer - as they should:
+// a real size change). Each opening also waits two frames and sees the menu still open. (2) The sheet asks for the
+// switches when it opens: PR watch and the webhooks group show them once that answer is in (held back on the first).
 import { expect } from "bun:test";
+import { holdRequests } from "../helpers/browser.ts";
 import { freshSession, layers, tabStaysIn, type E2EStep } from "../helpers/e2e.ts";
 
 const shown = `!document.getElementById("inc-sheet").hidden`;
@@ -38,11 +46,17 @@ export default [
         const open = async () => {
           await page.until(`!!${more}`, "the open session's row");
           await page.eval(`${more}.click()`);
-          await page.until(`!document.getElementById("session-menu").hidden && !!document.querySelector('#session-menu [data-act="incoming"]')`, "the session menu");
+          const menu = `!document.getElementById("session-menu").hidden && !!document.querySelector('#session-menu [data-act="incoming"]')`;
+          await page.until(menu, "the session menu");
+          // (an event the last width change left for the next frame would close it there, not under the click below)
+          await page.eval(`new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))`);
+          expect(["the menu after two frames", await page.eval<boolean>(menu)]).toEqual(["the menu after two frames", true]);
           await page.eval(`document.querySelector('#session-menu [data-act="incoming"]').click()`);
           await page.until(`${shown} && ${layers(1)} && document.getElementById("app").inert && !!${key("sched:1")} && !!document.querySelector('#inc-body [data-inc="hooks"] .inc-hook')`, "the sheet with its groups");
         };
-        await open();
+        const held = await holdRequests(page, "*/api/extensions*");
+        try { await open(); } finally { await held.release(); }
+        await page.until(`!!${key(switches.get("pr-watch") === false ? "prw-ext" : "prw-open")} && !!${key("hooks-ext")} === ${switches.get("webhooks") === false}`, "PR watch and the webhooks as their switches are");
         // what it lists: the schedule (its text, the time), this session's hook only, PR watch as its switch is
         expect(await page.eval(`[${key("sched:1")}.querySelector(".inc-text").textContent, ${key("sched:1")}.querySelector(".inc-when").textContent.length > 0,
           [...document.querySelectorAll('#inc-body .inc-hook .inc-name')].map((n) => n.textContent), !!${key("prw-ext")}, !!${key("prw-open")}, !!${key("hooks-ext")}]`))
@@ -68,7 +82,7 @@ export default [
         // a phone: at the bottom, full width, nothing wider than the screen; Esc closes it
         try {
           await page.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
-          await page.until(`innerWidth === 390`, "390 px");
+          await page.until(`innerWidth === 390 && document.getElementById("sidebar").inert && !document.body.classList.contains("drawer-open")`, "390 px, the drawer closed");
           await open();
           const m = await page.eval(`(() => {
             const p = document.querySelector("#inc-sheet .inc-pnl").getBoundingClientRect();
@@ -81,7 +95,7 @@ export default [
         } finally {
           await page.send("Emulation.clearDeviceMetricsOverride", {});
         }
-        await page.until(`innerWidth > 899`, "the desktop width again");
+        await page.until(`innerWidth > 899 && !document.getElementById("sidebar").inert`, "the desktop width again");
         expect(page.errors).toEqual([]);
       } finally {
         for (const id of hooks) expect([id, await del(`/api/webhooks/${id}`)]).toEqual([id, 200]);
