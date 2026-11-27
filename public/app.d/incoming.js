@@ -6,12 +6,14 @@
 // subagent's), Settings > Webhooks at the hook's card (openWebhook) or its create form set to this session
 // (openWebhookNew), Settings > Extensions at a switch that is off. The open session's sheet follows its state (the
 // `state` hook); another session's is what it was when opened (GET /state). The webhooks and the switches are read
-// when it opens. No timer: the header chip keeps the live countdown. A modal sheet (#app inert, a back-stack layer:
-// Esc, Back, the backdrop and Close close it); a phone gets it at the bottom, full width.
+// when it opens; until the switches answer, PR watch is neither on nor off (its watches and a loading line: Stage 5.9g,
+// D325 - before, it was drawn as on and turned off a moment later). No timer: the header chip keeps the live countdown.
+// A modal sheet (#app inert, a back-stack layer: Esc, Back, the backdrop and Close close it); a phone gets it at the
+// bottom, full width.
 const { incomingView } = window.PiaynLib;
 /**
  * The open sheet: {sid, opener, state (null: not known yet), stateErr (its GET's error), hooks (GET /api/webhooks' body;
- * undefined: loading, null: failed), switches (GET /api/extensions' body, null: not known)} or null.
+ * undefined: loading, null: failed), switches (GET /api/extensions' body; undefined: loading, null: failed)} or null.
  */
 let inc = null;
 function incBuild() {
@@ -52,7 +54,7 @@ function incLabel() {
 function openIncoming(id) {
   const sid = String(id);
   const fresh = !inc, opener = inc ? inc.opener : sheetOpener();
-  inc = { sid, opener, state: sid === current && lastState ? lastState : null, stateErr: null, hooks: undefined, switches: null };
+  inc = { sid, opener, state: sid === current && lastState ? lastState : null, stateErr: null, hooks: undefined, switches: undefined };
   if (fresh) sheetShow($("inc-sheet"), "incoming", () => closeIncoming(true));
   incLabel();
   incRender();
@@ -65,7 +67,7 @@ async function incLoad(me) {
   const jobs = [];
   if (!me.state) jobs.push(api(`/api/sessions/${encodeURIComponent(me.sid)}/state`).then((s) => take(() => { me.state = s; }), (err) => { if (!loggedOut(err)) take(() => { me.stateErr = err; }); }));
   jobs.push(api("/api/webhooks").then((r) => take(() => { me.hooks = r; }), (err) => { if (!loggedOut(err)) take(() => { me.hooks = null; }); }));
-  jobs.push(extSwitches().then((r) => take(() => { me.switches = r; }), () => {}));
+  jobs.push(extSwitches().then((r) => take(() => { me.switches = r; }), (err) => { if (!loggedOut(err)) take(() => { me.switches = null; }); }));
   await Promise.all(jobs);
 }
 function closeIncoming(refocus) {
@@ -151,6 +153,8 @@ function incPrw(v) {
     }
     sec.append(ul);
   }
+  // (the switches not answered yet: the place held, neither state's line or button)
+  if (v.mode === "wait") { sec.append(incLine("inc.loading")); return sec; }
   if (v.mode === "off") {
     sec.append(incLine("inc.prw.off"), incActs(incButton("prw-ext", t("inc.openExtensions"), () => incGo(false, () => openExtension("pr-watch")))));
     return sec;

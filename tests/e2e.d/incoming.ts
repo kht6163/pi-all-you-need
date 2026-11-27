@@ -12,13 +12,20 @@
 // query change that frame brings close a session menu opened meanwhile (onViewportResize, setDrawer - as they should:
 // a real size change). Each opening also waits two frames and sees the menu still open. (2) The sheet asks for the
 // switches when it opens: PR watch and the webhooks group show them once that answer is in (held back on the first).
+// Stage 5.9g (D325): until that answer PR watch is neither on nor off (its watches and a loading line; before, it was
+// drawn as on and turned "off" a moment later when the switch is off): seen in the sheet's first frame at every
+// opening (in the click's own task: no answer can be in yet) and, on the first, still so while the answer is held.
 import { expect } from "bun:test";
 import { holdRequests } from "../helpers/browser.ts";
 import { freshSession, layers, tabStaysIn, type E2EStep } from "../helpers/e2e.ts";
+import { poll } from "../helpers/poll.ts";
 
 const shown = `!document.getElementById("inc-sheet").hidden`;
 const key = (k: string) => `document.querySelector('#inc-body [data-inc-key="${k}"]')`;
 const more = `document.querySelector('#sessions .s-row.active .s-more')`;
+/** PR watch's group as drawn: its buttons' keys and whether its last line is the loading one. */
+const prwShape = `(() => { const g = document.querySelector('#inc-body [data-inc="prw"]'); return g && { keys: [...g.querySelectorAll("[data-inc-key]")].map((n) => n.dataset.incKey), loading: g.lastElementChild.textContent === t("inc.loading") }; })()`;
+const WAIT = { keys: [], loading: true };
 
 export default [
   {
@@ -51,11 +58,20 @@ export default [
           // (an event the last width change left for the next frame would close it there, not under the click below)
           await page.eval(`new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))`);
           expect(["the menu after two frames", await page.eval<boolean>(menu)]).toEqual(["the menu after two frames", true]);
-          await page.eval(`document.querySelector('#session-menu [data-act="incoming"]').click()`);
+          // (the sheet's first frame: the click's own task, before any answer of its GETs can be taken)
+          const first = await page.eval<unknown>(`(() => { document.querySelector('#session-menu [data-act="incoming"]').click(); return ${prwShape}; })()`);
+          expect(["PR watch in the sheet's first frame", first]).toEqual(["PR watch in the sheet's first frame", WAIT]);
           await page.until(`${shown} && ${layers(1)} && document.getElementById("app").inert && !!${key("sched:1")} && !!document.querySelector('#inc-body [data-inc="hooks"] .inc-hook')`, "the sheet with its groups");
         };
+        await page.until(`!extSwitchesLoad`, "no GET of the switches under way");
         const held = await holdRequests(page, "*/api/extensions*");
-        try { await open(); } finally { await held.release(); }
+        try {
+          // (one that began before the hold took hold ends: the sheet's own GET is then a held one, or joins one)
+          await poll("the switches' GET held or none under way", async () => held.ids.length > 0 || (await page.eval<boolean>(`!extSwitchesLoad`)));
+          await open();
+          await held.paused();
+          expect(["PR watch while the switches are held back", await page.eval<unknown>(prwShape)]).toEqual(["PR watch while the switches are held back", WAIT]);
+        } finally { await held.release(); }
         await page.until(`!!${key(switches.get("pr-watch") === false ? "prw-ext" : "prw-open")} && !!${key("hooks-ext")} === ${switches.get("webhooks") === false}`, "PR watch and the webhooks as their switches are");
         // what it lists: the schedule (its text, the time), this session's hook only, PR watch as its switch is
         expect(await page.eval(`[${key("sched:1")}.querySelector(".inc-text").textContent, ${key("sched:1")}.querySelector(".inc-when").textContent.length > 0,

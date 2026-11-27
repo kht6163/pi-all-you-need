@@ -23,13 +23,15 @@
    * What the sheet shows of session `sid` (a string): {schedules, prw, hooks}.
    * - schedules {items, more}: at most INCOMING_MAX of the state's schedules, in its order (soonest first), each {id,
    *   when (the next time and how it repeats, in `lang`), text (one line), paused, skipped}; more: how many are left out.
-   * - prw {mode, items}: mode "sub" (a subagent or team member: its parent watches; no items), "off" (the switch is off:
-   *   the watches wait), "list" or "none"; items: lib.d/pr-watch.js prWatchViews of the state.
+   * - prw {mode, items}: mode "sub" (a subagent or team member: its parent watches; no items), "wait" (the switches not
+   *   answered yet: neither on nor off, Stage 5.9g, D325), "off" (the switch is off: the watches wait), "list" or "none";
+   *   items: lib.d/pr-watch.js prWatchViews of the state.
    * - hooks {mode, items}: mode "loading" (`hooks` undefined), "failed" (null), "off" (the webhooks switch is off: the
    *   addresses answer 404; items still listed), "list" or "none"; items: the hooks whose session is `sid`, each {id,
    *   name, kind, meta (webhookMeta without the session part)}.
    * `state`: the session's state (null: not known, nothing listed); `hooks`: GET /api/webhooks' body; `switches`: GET
-   * /api/extensions' body (null: not known, so not "off").
+   * /api/extensions' body (undefined: not answered yet; null: its GET failed - like a body without the row, not "off":
+   * the PR watch dialog reads its own).
    */
   function incomingView({ state, hooks, switches, sid, lang, when }) {
     const st = state && typeof state === "object" ? state : {};
@@ -46,7 +48,7 @@
     };
     const sub = !!(st.prWatchRefused || st.subagentOf);
     const watches = sub ? [] : api.prWatchViews(st);
-    const prw = { mode: sub ? "sub" : switchOn(switches, "pr-watch") === false ? "off" : watches.length ? "list" : "none", items: watches };
+    const prw = { mode: sub ? "sub" : switches === undefined ? "wait" : switchOn(switches, "pr-watch") === false ? "off" : watches.length ? "list" : "none", items: watches };
     let hk;
     if (hooks === undefined) hk = { mode: "loading", items: [] };
     else if (hooks === null) hk = { mode: "failed", items: [] };

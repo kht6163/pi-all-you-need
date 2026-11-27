@@ -40,8 +40,12 @@ describe("lib.d/incoming.js incomingView", () => {
     const st = { prWatches: [watch(1), watch(2, { status: "merged" })] };
     expect(UI.incomingView({ state: st, switches: on({ "pr-watch": true }), sid: "1" }).prw.mode).toBe("list");
     expect(UI.incomingView({ state: st, switches: on({ "pr-watch": true }), sid: "1" }).prw.items.map((w: any) => [w.number, w.status])).toEqual([[7, "watching"], [8, "merged"]]);
-    // the switch off: the watches wait (still listed); not known (no switches): not "off"
-    expect([UI.incomingView({ state: st, switches: on({ "pr-watch": false }), sid: "1" }).prw.mode, UI.incomingView({ state: st, switches: null, sid: "1" }).prw.mode]).toEqual(["off", "list"]);
+    // the switch off: the watches wait (still listed); its GET failed (null) or no such row: not "off"
+    expect([UI.incomingView({ state: st, switches: on({ "pr-watch": false }), sid: "1" }).prw.mode, UI.incomingView({ state: st, switches: null, sid: "1" }).prw.mode, UI.incomingView({ state: st, switches: on({}), sid: "1" }).prw.mode]).toEqual(["off", "list", "list"]);
+    // (Stage 5.9g, D325) not answered yet (undefined): neither on nor off - the watches listed, the place held (before,
+    // "list" / "none": drawn as on, then "off" a moment later when the switch is off)
+    expect([UI.incomingView({ state: st, switches: undefined, sid: "1" }).prw, UI.incomingView({ state: {}, sid: "1" }).prw]).toEqual([{ mode: "wait", items: UI.prWatchViews(st) }, { mode: "wait", items: [] }]);
+    expect(UI.incomingView({ state: { subagentOf: "3" }, sid: "1" }).prw).toEqual({ mode: "sub", items: [] });
     expect(UI.incomingView({ state: {}, switches: on({ "pr-watch": true }), sid: "1" }).prw).toEqual({ mode: "none", items: [] });
     for (const st2 of [{ prWatchRefused: "prw_subagent", prWatches: [watch(1)] }, { subagentOf: "3" }]) expect(UI.incomingView({ state: st2, switches: on({ "pr-watch": false }), sid: "1" }).prw).toEqual({ mode: "sub", items: [] });
   });
@@ -140,6 +144,18 @@ describe("app.d/incoming.js", () => {
     expect(x.calls).toEqual(["close:false", "ext:pr-watch"]);
     const sub = x.h.incPrw(UI.incomingView({ state: { subagentOf: "9" }, sid: "1" }).prw);
     expect([x.keys(sub), sub.textContent.includes(I18N.t("inc.prw.sub"))]).toEqual([[], true]);
+    // (Stage 5.9g, D325) the switch not answered yet: the watches and a loading line, no button of either state (the open
+    // session's dialog, Open Extensions) and no line of either (none, off, elsewhere)
+    for (const [sid, state] of [["1", st], ["1", {}], ["2", {}]] as const) {
+      x = harness({ sid, current: "1", state });
+      const wait = x.h.incPrw(UI.incomingView({ state, switches: undefined, sid }).prw);
+      const text = wait.textContent;
+      expect([sid, x.keys(wait), text.endsWith(I18N.t("inc.loading")), text.includes(I18N.t("prw.pr", { number: 7, repo: "o/n" })),
+        ["inc.prw.none", "inc.prw.off", "inc.prw.elsewhere"].filter((k) => text.includes(I18N.t(k)))]).toEqual([sid, [], true, state === st, []]);
+    }
+    // the sheet starts with the switches not answered (undefined), and a failed GET is null (not "off": the dialog says)
+    expect(fnBody(app, "openIncoming")).toContain("hooks: undefined, switches: undefined };");
+    expect(fnBody(app, "incLoad")).toContain("jobs.push(extSwitches().then((r) => take(() => { me.switches = r; }), (err) => { if (!loggedOut(err)) take(() => { me.switches = null; }); }));");
     // the state not known yet, or its GET failed
     x = harness({ sid: "2", current: "1", state: null, stateErr: { code: "no_such_session", message: "gone" } });
     expect(x.h.incPrw(UI.incomingView({ state: null, sid: "2" }).prw).textContent).toContain(I18N.t("inc.stateFailed", { error: "no_such_session: gone" }));
