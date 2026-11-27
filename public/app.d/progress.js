@@ -164,14 +164,14 @@ async function progHide() {
     if (sid === current && !loggedOut(err)) notice(() => t("progress.failed", { error: requestErrorText(err.code, err.message, err.params) }));
   } finally { progBusy = false; }
 }
-/** Change… / Set a goal…: the goal editor (#ctx-dialog; app.js editGoal), the popover closed first. */
+/** Change… / Set a goal…: the goal editor (#ctx-dialog; app.d/plan.js editGoal), the popover closed first. */
 function workGoalEdit() {
   if (!current) return;
   const sid = current;
   progClose(false);
   editGoal(sid);
 }
-/** Drop: POST /goal {clear: true} (app.js postGoal says so); a refusal says why. */
+/** Drop: POST /goal {clear: true} (app.d/plan.js postGoal says so); a refusal says why. */
 async function workGoalDrop() {
   if (progBusy || !current) return;
   const sid = current;

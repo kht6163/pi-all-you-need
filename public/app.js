@@ -205,9 +205,9 @@ App.tick = (fn) => {
 };
 document.addEventListener("visibilitychange", () => { if (!document.hidden && tickFns.size) tickRun(); else tickArm(); });
 let current = null, events = null, busy = false, compacting = false, sending = false;
-let mention = null; // the composer's @ popup while it shows: { sid, m: {start, end, query}, items, pick } (see "@ file mentions")
-let cmdPop = null; // the composer's / command popup while it shows: { q, items, pick } (see "slash commands"); { arg, items, pick, key } for "/thinking <level>" (Stage 3.6h)
-// plan mode (see "plan mode" below; here because syncHeader runs before that part of the file): the newest answer's time
+let mention = null; // the composer's @ popup while it shows: { sid, m: {start, end, query}, items, pick } (see public/app.d/mentions.js)
+let cmdPop = null; // the composer's / command popup while it shows: { q, items, pick } (see public/app.d/commands.js); { arg, items, pick, key } for "/thinking <level>" (Stage 3.6h)
+// plan mode (see public/app.d/plan.js; here because syncHeader reads them and the fragment loads after app.js): the newest answer's time
 // per session when "Keep planning" was chosen, and an approval in flight
 const planKept = new Map();
 let planApproving = false;
@@ -222,7 +222,7 @@ let busyMode = "steer", queuedCount = 0, escAt = 0, escTimer = 0;
 // never remembered: a send, the agent going idle or another session puts it back to busyMode.
 let sendInterrupt = false;
 try { const m = localStorage.getItem("piayn-busy-mode"); if (m === "steer" || m === "followUp") busyMode = m; } catch {}
-// Attachments (see the attachments section below): per-session drafts in memory, the server's limits from /api/me.
+// Attachments (see public/app.d/attachments.js): per-session drafts in memory, the server's limits from /api/me.
 const { formatBytes, uploadUrl, attachmentList, uploadErrorText, requestErrorText, RETRYABLE, pasteName } = window.PiaynLib;
 let vision = true, meVision = true, uploadMax = 10 * 1024 * 1024, attKey = 0, uploadChain = Promise.resolve(), creating = null;
 const drafts = new Map(); // session id -> [{ key, sid, file, uploadName, display, size, status: reading|uploading|done|error, progress, name, image, code, detail, xhr }]
@@ -236,9 +236,9 @@ const putsWaiting = [];
 // moves into the session that opens next (the one the first attachment or message creates).
 const texts = new Map(); // session id -> unsent composer text
 // Stage 2.4e: the composer text is also mirrored to localStorage (piayn.draft.<sid>, "new" with no session open; see
-// "drafts and history" below), so a reload or a server restart keeps it. Memory stays the source of truth (storage lags
+// public/app.d/drafts.js), so a reload or a server restart keeps it. Memory stays the source of truth (storage lags
 // by the debounce and may refuse). Attachments: since Stage 4.6b the references of finished uploads only (never bytes,
-// piayn.attached.<sid>; see the attachments section).
+// piayn.attached.<sid>; see public/app.d/attachments.js).
 const { readDraft, writeDraft, pruneDrafts, rememberSent, readSent, historyList, browseHistory } = window.PiaynLib;
 const store = () => { try { return localStorage; } catch { return null; } };
 let shownFor; // whose text the composer holds: a session id, null (no session open) or undefined (none yet since the load)
@@ -1295,7 +1295,7 @@ App.on("sessionClose", syncListFeed, 190); // its stream carried the list's even
 addEventListener("storage", (e) => { if (e.key === null || e.key.startsWith("piayn.seen") || e.key.startsWith("piayn.unread.")) { seen = readSeen(store()); since = seenSince(store()) ?? since; marked = readUnread(store()); syncRowStates(); } });
 
 // The session search filters the list as typed. In the search box: Enter opens the first match, Esc clears it and returns
-// to the composer. (Cmd+K / Ctrl+K opens the launcher since Stage 2.5u; see "the launcher" below.)
+// to the composer. (Cmd+K / Ctrl+K opens the launcher since Stage 2.5u; see public/app.d/launcher.js.)
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 $("search").addEventListener("input", renderSessions);
 $("search").addEventListener("keydown", (e) => {
@@ -2772,7 +2772,7 @@ App.on("state", syncDayTimer, 30);
 // items end; when the live window moves past it (new items, a compaction) the dropped items are fetched back
 // (PiaynLib.mergeEarlier), or the loaded ones are dropped if a gap would remain.
 let earlier = { sid: null, items: [], hasMore: true, loading: false, anchor: undefined };
-// find in session's state (below; declared here: resetEarlier closes it)
+// find in session's state (public/app.d/find.js; declared here: resetEarlier closes it)
 let find = { sid: null, q: "", matches: [], total: 0, i: -1, seq: 0, loading: false, error: "", timer: 0 };
 let findObserver = null, findPaintQueued = false;
 function resetEarlier(sid) {

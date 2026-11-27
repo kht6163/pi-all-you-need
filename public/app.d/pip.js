@@ -19,7 +19,7 @@
 // it. PiP's model (Stage 3.4o, D110): a chip under its box (the model its next message uses) opens PiP's own
 // model menu inside the panel, on PiP's GET / POST /api/sessions/<id>/model (the composer's model menu stays the open
 // session's); the change applies to PiP's next message. PiP's context (Stage 3.4p, D110): a meter at the foot's right end
-// (how full PiP's context is, app.js meterView) is its compact button: the context dialog (app.js openCtxDialog) on PiP's
+// (how full PiP's context is, app.js meterView) is its compact button: the context dialog (app.d/ctx-dialog.js openCtxDialog) on PiP's
 // POST /api/sessions/<id>/compact, and "/compact [what to keep]" typed in PiP's box does the same without the dialog
 // (PiP's context, never the open session's); the outcome, a summary still running, and later a failed one (its own
 // summary declined: state pipCompact, Stage 3.4m; or pi-durable's compactionFailure) are lines under PiP's log. Stage
@@ -44,7 +44,7 @@ let pipErrKind = ""; // "" (an error) or "info" (a compaction's outcome: not an 
 let pipSeq = 0, pipSending = false, pipRemadeAt = 0;
 // (Stage 4.9d, D248) the box's own words on their way (not "/pip <text>"): the box holds still until the send ended
 let pipBoxGoing = false;
-// the images attached to PiP's next message (Stage 3.5f; this tab's memory only), each app.js upload()'s entry:
+// the images attached to PiP's next message (Stage 3.5f; this tab's memory only), each app.d/attachments.js upload()'s entry:
 // { key, sid, file, uploadName, display, size, status: reading | uploading | done | error, progress, name, image, code, detail, xhr, removed, li, meta }
 let pipAtts = [];
 // (Stage 5.0r) the chips on their way with the message being sent: their ✕ does nothing until the send ended (a retry
@@ -545,7 +545,7 @@ function pipImagesOnlyText() {
 }
 /**
  * Files for PiP's next message (the paperclip, a drop, a paste): its images are uploaded at once into PiP's folder
- * through app.js's enqueueUpload / upload (the composer's queue: one at a time per tab), at most PIP_MAX_IMAGES; any
+ * through app.d/attachments.js's enqueueUpload / upload (the composer's queue: one at a time per tab), at most PIP_MAX_IMAGES; any
  * other file gets the line. PiP is made first when it does not exist yet.
  */
 async function pipAddFiles(files, pasted) {
@@ -594,11 +594,11 @@ function pipAttMeta(a) {
   if (a.status !== "error") return attMeta(a);
   return a.code === "login" ? t("att.loginRequired") : requestErrorText(a.code, a.detail);
 }
-/** One chip, the composer's markup (.att-chip; app.js chipFor): rebuilt when its status changes, else its meta only. */
+/** One chip, the composer's markup (.att-chip; app.d/attachments.js chipFor): rebuilt when its status changes, else its meta only. */
 function pipAttChip(a) {
   if (a.li && a.li.__st === a.status) { a.meta.textContent = pipAttMeta(a); return a.li; }
   const refocus = !!a.li && typeof a.li.matches === "function" && a.li.matches(":focus-within");
-  // (Stage 5.5z) the composer's chip (app.js attachmentChip): PiP's images, its own list and send
+  // (Stage 5.5z) the composer's chip (app.d/attachments.js attachmentChip): PiP's images, its own list and send
   const { li, x } = attachmentChip(a, { sid: a.sid, meta: pipAttMeta, doneIcon: "image", retry: a.status === "error" && !!a.file && (RETRYABLE.has(a.code) || a.code === "login"), after: pipAttsTick, remove: () => {
     if (pipGoing.has(a)) return; // on its way with the message (Stage 5.0r)
     a.removed = true;
@@ -1010,8 +1010,8 @@ function pipModelKeys(e) {
   }
 }
 // ---- PiP's context (Stage 3.4p, D110): the meter, its compact dialog, "/compact" in PiP's box, the outcome lines
-// (lib.d pipCompactCmd / pipCompactNews; the dialog is app.js openCtxDialog, the request PiP's own POST /compact: never
-// app.js compactDialog / runCompact, which follow the open session)
+// (lib.d pipCompactCmd / pipCompactNews; the dialog is app.d/ctx-dialog.js openCtxDialog, the request PiP's own POST /compact: never
+// app.d/ctx-dialog.js compactDialog / runCompact, which follow the open session)
 let pipCompactFor = null; // the PiP id the two below belong to (another PiP: they start again)
 let pipCompactSeen; // the newest failed compaction task this panel knows (undefined: none learned yet; the first state only learns it)
 let pipCompactPending = null; // the panel's manual compaction: null, "post", "told" or a task id still summarizing (lib.d pipCompactNews)
