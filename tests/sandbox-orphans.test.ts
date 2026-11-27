@@ -7,8 +7,10 @@
 // server gives bwrap (read off its own spawns) started with pid 1 for its parent from the start — an outer bwrap (with
 // the proxy: its fwd.py) and a sandbox's pid 1 whose outer is gone — of this home, killed by a server's start (its log
 // line counts them); of another home, and this home's live run (its parent this process), left. With the code before
-// there is no such kill (the server's line is not there, the orphans live on). Skipped where bwrap cannot run or where
-// an orphan does not get pid 1 for a parent (a subreaper above this process). Run:
+// there is no such kill (the server's line is not there, the orphans live on). And the test helpers (Stage 5.8i): a test
+// server's home is never started again, so tests/helpers/server.ts does the same once the server has exited, stopped or
+// killed (an orphan of its home started while it ran is gone after; with the code before it lives on). Skipped where
+// bwrap cannot run or where an orphan does not get pid 1 for a parent (a subreaper above this process). Run:
 //   bun test tests/sandbox-orphans.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, readdirSync, readFileSync, readlinkSync } from "node:fs";
@@ -18,7 +20,7 @@ import { killSandbox, ProjectSandboxes, run, spawnLong } from "../src/project-sa
 import { bwrapBinds, isOrphanSandbox, type ProcRow } from "../src/sandbox-orphans.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { poll } from "./helpers/poll.ts";
-import { startServer, waitLog } from "./helpers/server.ts";
+import { spawnServe, startServer, waitLog } from "./helpers/server.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-orphans-");
@@ -117,7 +119,7 @@ async function launchOrphan(argv: string[]): Promise<void> {
 describe.skipIf(!bwrapAvailable() || !orphansGoToInit())("a server's start kills this home's orphaned sandboxes, and only those", () => {
   const sock = join(tmp, "proxy.sock");
   let listener: ReturnType<typeof Bun.listen> | undefined;
-  const homes = ["h1", "h2"].map((h) => join(tmp, h));
+  const homes = ["h1", "h2", "h3", "h4"].map((h) => join(tmp, h));
   const sbs = homes.map((h) => new ProjectSandboxes({ runDir: join(h, "data", "run"), pgids: join(h, "data", "run", "pgids"), helperJs: join(h, "data", "run", "fs-helper.js"), net: "proxy", proxySocket: sock, homesDir: join(h, "homes") }));
   const folder = (i: number) => join(homes[i]!, "workspace");
   const sb = (i: number) => sbs[i]!.get({ id: "porphanaaaa", path: folder(i) });
@@ -175,7 +177,7 @@ describe.skipIf(!bwrapAvailable() || !orphansGoToInit())("a server's start kills
     for (const s of sbs) s.stop();
     listener?.stop(true);
     // whatever a failing test left of these (by their marks, read again now)
-    for (const n of [1, 2, 3, 4]) for (const p of procs(mark(n))) try { process.kill(p.pid, "SIGKILL"); } catch {}
+    for (const n of [1, 2, 3, 4, 5, 6]) for (const p of procs(mark(n))) try { process.kill(p.pid, "SIGKILL"); } catch {}
     for (const p of procs(tmp, true)) try { process.kill(p.pid, "SIGKILL"); } catch {}
   });
 
@@ -201,4 +203,18 @@ describe.skipIf(!bwrapAvailable() || !orphansGoToInit())("a server's start kills
       expect(procs(mark(4)).some((p) => p.argv[0] === "sleep")).toBe(true);
     } finally { await s.stop(); }
   }, 30_000);
+
+  test("the test helpers: a test server's exit, stopped or killed, takes its home's orphans with it", async () => {
+    // an orphan of its home started while the server runs: its start did not see it, and its next start never comes
+    const plant = async (i: number, m: string) => {
+      await launchOrphan(await argvOf(await spawnLong(sb(i), ["sleep", m]), m));
+      await orphaned(m);
+    };
+    const s = await startServer({ home: homes[2]!, seedProject: true });
+    try { await plant(2, mark(5)); } finally { await s.stop(); }
+    await poll("stop(): the orphan gone", () => !procs(mark(5)).length, { ms: 5000, last: () => procs(mark(5)) });
+    const k = await spawnServe({ home: homes[3]! });
+    try { await plant(3, mark(6)); } finally { k.p.kill("SIGKILL"); await k.p.exited; }
+    await poll("killed: the orphan gone", () => !procs(mark(6)).length, { ms: 5000, last: () => procs(mark(6)) });
+  }, 40_000);
 });

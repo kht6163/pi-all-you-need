@@ -1,7 +1,8 @@
 // A real piayn server for HTTP tests (Stage 3.0a): `bin/piayn.ts serve` in a child process, PIAYN_STUB=1 by default,
 // on a free loopback port. Replaces the per-file startServer / freePort copies.
 import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { reapOrphanSandboxes } from "../../src/sandbox-orphans.ts";
 import { ROOT } from "./env.ts";
 import { poll, tail } from "./poll.ts";
 
@@ -62,6 +63,20 @@ export type ServerOptions = {
 };
 
 const ATTEMPTS = 3;
+
+/**
+ * (Stage 5.8i, D314) Once a test server has exited, however it ended (stop(), a test's own kill, a crash, a failed
+ * start): the sandboxes it left with PPID 1 (a sandbox's pid 1 that was setting up when it died; src/sandbox-orphans.ts
+ * says which are its home's). A server's next start on the same home kills them, but a test home is never started
+ * again. Registered right after the spawn, so it runs before stop() (or any later await of `exited`) goes on.
+ */
+function reapAfterExit(p: { exited: Promise<unknown> }, home: string): void {
+  void p.exited.then(() => {
+    let real = resolve(home);
+    try { real = realpathSync(home); } catch {} // (the server's own: resolvePaths realpaths the home)
+    try { reapOrphanSandboxes(join(real, "data", "run")); } catch {}
+  });
+}
 
 /**
  * Every test server's gh unless the test gives its own (Stage 3.3j): none (PR watch answers prw_gh_missing), and a gh
@@ -160,6 +175,7 @@ async function startOnce(o: ServerOptions, port: number): Promise<{ srv: Srv } |
   const probe = o.lagProbe ? ["--preload", join(import.meta.dir, "lag-probe.ts")] : [];
   const p = Bun.spawn([o.bin ?? process.execPath, ...probe, join(ROOT, "bin/piayn.ts"), "serve", "--home", o.home, "--host", host, "--port", String(port), ...(o.args ?? [])],
     { env: e, stdout: "pipe", stderr: "pipe" });
+  reapAfterExit(p, o.home);
   let out = "";
   const dec = new TextDecoder();
   const reader = (p.stdout as ReadableStream<Uint8Array>).getReader();
@@ -204,6 +220,7 @@ export async function spawnServe(o: Omit<ServerOptions, "host" | "seedProject">)
     for (const [k, v] of Object.entries({ ...process.env, PIAYN_STUB: "1", ...NO_GH, ...NO_PRICES, ...NO_CACHE_KEEPER, ...NO_MCP, ...NO_PUSH, ...NO_SSH, ...NO_LSP, ...NO_HOST_HOME, ...NO_ENDPOINTS, ...o.env })) if (v !== undefined) e[k] = v;
     const p = Bun.spawn([o.bin ?? process.execPath, join(ROOT, "bin/piayn.ts"), "serve", "--home", o.home, "--host", "127.0.0.1", "--port", String(port), ...(o.args ?? [])],
       { env: e, stdout: "pipe", stderr: "pipe" });
+    reapAfterExit(p, o.home);
     let out = "";
     const dec = new TextDecoder();
     for (const s of [p.stdout, p.stderr]) (async () => { try { for await (const c of s as ReadableStream<Uint8Array>) out += dec.decode(c); } catch {} })();
