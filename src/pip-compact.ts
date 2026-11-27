@@ -21,8 +21,8 @@
  */
 import { AgentDoc, ProviderDoc, type CompactionSettings } from "@earendil-works/pi-durable";
 import { compactionPolicyFor } from "./compaction.ts";
-import { clip, unfence } from "./fence.ts";
-import { errLine, maskAll } from "./mask.ts";
+import { clip, CLIPPED, unfence } from "./fence.ts";
+import { errLine, maskClip } from "./mask.ts";
 import { signalOf } from "./durable-wait.ts";
 
 /** The longest summary: tokens the model may write, and characters kept. */
@@ -236,7 +236,7 @@ export function createPipCompaction(deps: PipCompactionDeps) {
         throw new Error(`PiP's summary failed: ${message?.errorMessage ?? (message?.stopReason === "length" ? "it ran out of room" : String(message?.stopReason ?? "no answer"))}`);
       }
       // placed between <summary> tags by pi-durable, and read back as PiP's notes: neither fence may end early
-      const text = unfence(unfence(clip(maskAll(summary), SUMMARY_CHARS), "summary"), FENCE);
+      const text = unfence(unfence(maskClip(summary, SUMMARY_CHARS, CLIPPED), "summary"), FENCE);
       made = await api.memo(memoName, { summary: text, model: key, usage: plainUsage(message?.usage) }, ctx) as Made;
     }
     await deps.count(id, countKey, made, ctx);

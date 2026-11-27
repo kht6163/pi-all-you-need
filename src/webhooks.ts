@@ -30,9 +30,9 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { registerExtension } from "./features/extensions.ts";
-import { clip, unfence } from "./fence.ts";
+import { CLIPPED, unfence } from "./fence.ts";
 import { writeFileAtomic } from "./home.ts";
-import { errLine, maskAll, registerSecret } from "./mask.ts";
+import { errLine, maskAll, maskClip, registerSecret } from "./mask.ts";
 import { isJsonObject, Refusal } from "./refusal.ts";
 import { readAllCapped } from "./stream-read.ts";
 import { NUM_ID } from "./ids.ts";
@@ -389,7 +389,7 @@ export function payloadText(content: { raw: string; json?: unknown }): string {
   const text = content.json === undefined ? content.raw : JSON.stringify(trimPayload(content.json));
   // masked whole first (a cut must not leave half a secret), then cut, then defanged (unfence keeps the length, so the
   // cut is the same; and it never runs over more than PAYLOAD_CHARS)
-  return unfence(clip(maskAll(text), PAYLOAD_CHARS), PAYLOAD_TAG);
+  return unfence(maskClip(text, PAYLOAD_CHARS, CLIPPED), PAYLOAD_TAG);
 }
 
 /** A value made safe for the fence's attribute: one line, without quotes or angle brackets, short. */

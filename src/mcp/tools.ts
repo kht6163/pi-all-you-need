@@ -47,8 +47,8 @@ import { defineExtension } from "@earendil-works/pi-durable";
 import { createMcpToolSearchTool, TOOL_SEARCH_TOOL_NAME } from "./tool-search.ts";
 import { compile } from "@earendil-works/pi-schema";
 import { formats } from "@earendil-works/pi-schema/formats";
-import { attribute, clip, oneLine, quoted, unfence } from "../fence.ts";
-import { containsKnownSecret, maskExec, maskExecDeep, maskSecrets } from "../mask.ts";
+import { attribute, CLIPPED, ONE_LINE, oneLine, quoted, unfence } from "../fence.ts";
+import { containsKnownSecret, maskClip, maskExecDeep, maskSecrets } from "../mask.ts";
 import { sniffImage, UPLOAD_MAX_BYTES } from "../upload.ts";
 import { MCP_LIMITS, MCP_NAME, MCP_NAME_MAX, type McpConfigStatus, type McpInstanceView, type McpOrigin, type McpServer } from "./types.ts";
 
@@ -197,7 +197,7 @@ export function acceptSchema(raw: unknown): SchemaVerdict {
     };
     walk(schema, true);
     if (why) return { ok: false, reason: why };
-    try { compile(schema as any, { formats, coerce: true, unresolvedRefs: "reject" }); } catch (e: any) { return { ok: false, reason: `the schema does not compile (${oneLine(maskExec(String(e?.message ?? e)), 120)})` }; }
+    try { compile(schema as any, { formats, coerce: true, unresolvedRefs: "reject" }); } catch (e: any) { return { ok: false, reason: `the schema does not compile (${maskClip(String(e?.message ?? e), 120, { ...ONE_LINE, exec: true })})` }; }
     return { ok: true, schema: deepFreeze(schema) };
   } catch (e: any) {
     if (e instanceof RangeError) return { ok: false, reason: "the schema is nested too deeply" };
@@ -435,7 +435,7 @@ export function mcpSectionText(servers: readonly SectionServer[], o: { deferred:
   for (const s of servers) lines.push(`- ${s.name} (tools ${toolPrefix(s.name)}*)${s.unavailable ? ` (unavailable: ${s.unavailable})` : ""}`);
   for (const s of servers) {
     if (!s.instructions) continue;
-    lines.push(`<mcp-server-instructions server="${attribute(s.name)}">\n${unfence(clip(maskExec(s.instructions), MCP_INSTRUCTIONS_CHARS), "mcp-server-instructions")}\n</mcp-server-instructions>`);
+    lines.push(`<mcp-server-instructions server="${attribute(s.name)}">\n${unfence(maskClip(s.instructions, MCP_INSTRUCTIONS_CHARS, { ...CLIPPED, exec: true }), "mcp-server-instructions")}\n</mcp-server-instructions>`);
   }
   return lines.join("\n");
 }
@@ -535,12 +535,9 @@ export function createMcpTools(o: {
     // (§5.13-5); the server's tool name only quoted
     const data = (text: string) => (nested ? text : `\n${mcpFence(entry.serverName, entry.original, text)}`);
     const tool = quoted(entry.original, 80);
-    // text the server chose: exact secrets masked, the secret patterns too for a server with maskPatterns (§5.5, T13),
-    // masked before it is clipped
-    const serverText = (err: any, max: number) => {
-      const t = maskExec(String(err?.message ?? err));
-      return clip(s?.maskPatterns ? maskSecrets(t).text : t, max);
-    };
+    // text the server chose: exact secrets masked, the secret patterns too for a server with maskPatterns (§5.5, T13:
+    // the display level), masked whole before it is clipped
+    const serverText = (err: any, max: number) => maskClip(String(err?.message ?? err), max, { ...CLIPPED, exec: !s?.maskPatterns });
     if (!e || !s) return fail(`MCP server ${entry.serverName} is not available in this project any more`, base);
     if (e.status.config !== "ok") return fail(`MCP server ${s.name} is not available now (${e.status.config})`, base);
     if (matchesTool(s.tools.disabled, entry.original)) return fail(`the MCP tool ${tool} of ${s.name} is turned off in Settings > MCP`, base);
@@ -625,7 +622,7 @@ export function createMcpTools(o: {
     states.set(pid, st);
     if (!MCP_PROJECT.test(pid)) return st;
     let eff: McpEffectiveServer[] = [];
-    try { eff = source.effective(pid).filter((e) => e.status.config === "ok"); } catch (e: any) { o.log(`mcp: project ${pid}: the servers could not be read (${oneLine(maskExec(String(e?.message ?? e)), 200)})`); }
+    try { eff = source.effective(pid).filter((e) => e.status.config === "ok"); } catch (e: any) { o.log(`mcp: project ${pid}: the servers could not be read (${maskClip(String(e?.message ?? e), 200, { ...ONE_LINE, exec: true })})`); }
     type Built = { reg: any; sig: unknown[]; server: McpServer };
     const built: Built[] = [];
     const defer: DeferInput = [];
@@ -643,7 +640,7 @@ export function createMcpTools(o: {
         const input = accepted(def.inputSchema);
         if (!input.ok) continue;
         const output = def.outputSchema !== undefined ? accepted(def.outputSchema) : undefined;
-        const description = clip(maskExec(String(def.description ?? def.title ?? "")), MCP_DESCRIPTION_CHARS);
+        const description = maskClip(String(def.description ?? def.title ?? ""), MCP_DESCRIPTION_CHARS, { ...CLIPPED, exec: true });
         const entry: Entry = { serverId: server.id, serverName: server.name, original: def.name, scope: server.scope, transport: server.transport };
         st.index.set(name, entry);
         const structured = !!output?.ok;

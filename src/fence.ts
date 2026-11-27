@@ -6,6 +6,8 @@
  * Moved out of src/memory.ts (Stage 3.1b `unfence`), which had the same rule without the invisible characters.
  */
 
+import type { ClipOptions } from "./mask.ts";
+
 /**
  * Characters nobody sees, for a regular expression's `[…]` (as src/memory.ts INVISIBLE): controls, format characters
  * (zero-width, bidi, tags), private use, unassigned, lone surrogates, the variation selectors and the blank letters.
@@ -31,11 +33,19 @@ export function unfence(text: string, tag: string): string {
 // ---- inline values and clips (Stage 3.3j, PR watch; adapted from pi-pocket (MIT) src/server/fence.ts quoted /
 // attribute / clip). Text from elsewhere (a PR's title, a check's name, a login) that a message carries OUTSIDE a fence.
 
+/** oneLine's tidy: whitespace runs (line breaks too) become one space, trimmed. */
+export const lineTidy = (text: string): string => text.replace(/\s+/g, " ").trim();
+
 /** One line of at most `max` characters: whitespace runs (line breaks too) become one space; longer is cut with "…". */
 export function oneLine(text: string, max: number): string {
-  const line = text.replace(/\s+/g, " ").trim();
+  const line = lineTidy(text);
   return line.length > max ? `${line.slice(0, Math.max(0, max - 1))}…` : line;
 }
+
+/** quoted's cleaning: invisible format characters go, controls and line or paragraph separators become spaces. */
+const quoteClean = (text: string): string => text.replace(/\p{Cf}/gu, "").replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, " ");
+/** A line already cut in quoted's curly quotes: no tag (every `<` becomes `‹`), its own curly quotes straightened. */
+export const quote = (line: string): string => `“${line.replace(/</g, "‹").replace(/[“”]/g, '"')}”`;
 
 /**
  * Text from elsewhere where the model reads it outside a fence: one line (controls and line separators become spaces),
@@ -43,8 +53,7 @@ export function oneLine(text: string, max: number): string {
  * `‹`), in curly quotes it cannot close (its own become `"`). The message around it says such values are data.
  */
 export function quoted(text: string, max = 120): string {
-  const line = oneLine(text.replace(/\p{Cf}/gu, "").replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, " "), max);
-  return `“${line.replace(/</g, "‹").replace(/[“”]/g, '"')}”`;
+  return quote(oneLine(quoteClean(text), max));
 }
 
 /** A value made safe for a fence tag's attribute (`<tag x="…">`): one line, no quote, angle bracket or invisible character. */
@@ -57,3 +66,15 @@ export function clip(text: string, max: number): string {
   const t = text.trim();
   return t.length > max ? `${t.slice(0, Math.max(0, max - 1))}…` : t;
 }
+
+// (Stage 5.9m, D327) The same cuts of text that is masked: src/mask.ts maskClip(text, max, ONE_LINE) (CLIPPED, and
+// quote(maskClip(text, max, QUOTED)) for quoted) masks the whole text, tidies it as these do and cuts it where no marker
+// ([REDACTED]) or surrogate pair is split, "…" where it cut; oneLine(maskAll(text), max) left "[REDAC…". Add `exec:
+// true` for the execution level ({ ...ONE_LINE, exec: true }). tests/unit-mask.test.ts keeps a fence cut of masked text
+// out of src/.
+/** maskClip's options for oneLine's cut. */
+export const ONE_LINE: Readonly<ClipOptions> = Object.freeze({ tidy: lineTidy, more: "…" });
+/** maskClip's options for clip's cut. */
+export const CLIPPED: Readonly<ClipOptions> = Object.freeze({ tidy: (t: string) => t.trim(), more: "…" });
+/** maskClip's options for quoted's cut (then quote() it). */
+export const QUOTED: Readonly<ClipOptions> = Object.freeze({ tidy: (t: string) => lineTidy(quoteClean(t)), more: "…" });

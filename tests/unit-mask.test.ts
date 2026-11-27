@@ -879,3 +879,146 @@ describe("Stage 5.6t: no mask(...).slice( in src/ (maskClip instead), its except
     expect([".slice(0, 2)", '.replace(/a(/g, "(").trim().slice(0, 9)', " .trimEnd()\n  .slice(-3)", ".length.slice(1)", '.split("\\n").slice(-1)'].map(after)).toEqual([true, true, true, false, false]);
   });
 });
+
+// Stage 5.9m (D327; D297's rest): src/fence.ts's cuts of masked text, oneLine(mask(x), n), clip(mask(x), n) and
+// quoted(maskAll(x), n), masked whole first but cut with no regard for markers ("[REDAC…"); PR watch's safeLine also cut
+// the raw text at 5 max before its patterns were masked (headSafe), so a pattern secret across that cut showed in part
+// when masking shrank what came before. Now maskClip with fence.ts's options (ONE_LINE, CLIPPED, QUOTED): the same
+// characters as masking whole, tidying and cutting, but for a marker or a surrogate pair at the cut.
+/** Each call of a fence cut (oneLine, pip.ts's fenceOneLine, clip, quoted, attribute) in code, with its first argument's code. */
+function fenceCuts(src: string): { line: number; fn: string; first: string; text: string }[] {
+  const code = codeOnly(src);
+  const out: { line: number; fn: string; first: string; text: string }[] = [];
+  for (const m of code.matchAll(/\b(oneLine|fenceOneLine|clip|quoted|attribute)\(/g)) {
+    if (/\bfunction\s+$/.test(code.slice(Math.max(0, m.index! - 12), m.index))) continue; // its definition
+    let depth = 0, j = m.index! + m[0].length - 1, comma = -1;
+    for (; j < code.length; j++) {
+      const c = code[j]!;
+      if ("([{".includes(c)) depth++;
+      else if (")]}".includes(c)) { if (--depth === 0) break; }
+      else if (c === "," && depth === 1 && comma < 0) comma = j;
+    }
+    const start = m.index! + m[0].length;
+    out.push({ line: code.slice(0, m.index).split("\n").length, fn: m[1]!, first: code.slice(start, comma < 0 ? j : comma), text: src.slice(m.index!, j + 1).replace(/\s*\n\s*/g, " ") });
+  }
+  return out;
+}
+const MASKED_ARG = /\b(maskAll|maskExec|maskSecrets)\(/;
+/** Texts dense with secrets (known values, vendor keys, Bearer, URL passwords, JWTs, markers, surrogate pairs, spacing). */
+function secretTexts(seed: number, known: string[]) {
+  const rnd = (n: number) => { seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5; return (seed >>> 0) % n; };
+  const AN = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+  const run = (n: number) => Array.from({ length: n }, () => AN[rnd(AN.length)]).join("");
+  const piece = () => {
+    switch (rnd(36)) {
+      case 0: return known[rnd(known.length)]!;
+      case 1: return `sk-proj-${run(30 + rnd(20))}`;
+      case 2: return `Bearer ${run(14 + rnd(20))}`;
+      case 3: return `https://u:${run(6)}.${run(6)}@h.example/x`;
+      case 4: return JWT_SAMPLE;
+      case 5: return rnd(2) ? "😀" : "𝒳";
+      case 6: return "[REDACTED]";
+      case 7: return ["“q”", "<b>", "\u200b", "\u0007", "]"][rnd(5)]!;
+      default: return ["word", "x", "line", "ok", "é", "--", "a.b", "😀ab", "c𝒳"][rnd(9)]!;
+    }
+  };
+  const space = () => [" ", " ", "\n", "  ", "\t", ""][rnd(6)]!;
+  return { rnd, text: (len: number) => { let t = ""; while (t.length < len) t += piece() + space(); return t; } };
+}
+
+describe("Stage 5.9m: fence cuts of masked text are maskClip's (ONE_LINE, CLIPPED, QUOTED), no new copy", () => {
+  const M = require("../src/mask.ts");
+  const F = require("../src/fence.ts");
+  const S = "p9.fence.secret.0a1b.zz9.qq";
+  registerSecret(S);
+  const MARKS = ["[REDACTED]", "[CUT-REDACTED]", "[UNSCANNED]"];
+
+  test("the sites: a marker at the cut is left out whole (webhooks, pip, the mcp section, PR watch)", () => {
+    const { payloadText, PAYLOAD_CHARS } = require("../src/webhooks.ts");
+    expect(payloadText({ raw: `${"p".repeat(PAYLOAD_CHARS - 6)} ${S}` })).toBe(`${"p".repeat(PAYLOAD_CHARS - 6)} …`); // (was " [RED…")
+    expect(require("../src/pip.ts").quoted(`${"a".repeat(115)} ${S}`, 120)).toBe(`“${"a".repeat(115)} …”`);
+    const { mcpSectionText, MCP_INSTRUCTIONS_CHARS } = require("../src/mcp/tools.ts");
+    expect(mcpSectionText([{ name: "srv", instructions: `${"i".repeat(MCP_INSTRUCTIONS_CHARS - 6)} ${S}` }], { deferred: false, only: false })).toContain(`${"i".repeat(MCP_INSTRUCTIONS_CHARS - 6)} …\n</mcp-server-instructions>`);
+    const { describeWatch } = require("../src/pr-watch.ts");
+    const w = { repo: "o/r", head: "o/r", number: 7, url: "https://github.com/o/r/pull/7", title: `${"t".repeat(115)} ${S}`, status: "watching", sent: 0, max: 5 };
+    expect(describeWatch(w)).toStartWith(`PR #7 “${"t".repeat(115)} …” (`);
+  });
+
+  test("PR watch's safeLine: a URL password across its old 5 max raw cut is not shown in part when masking shrank the start", () => {
+    const { safeLine, headSafe } = require("../src/pr-watch.ts");
+    const keys = Array.from({ length: 14 }, (_, i) => `sk-proj-${"Ab3x9Qz7".repeat(8).slice(i % 8, i % 8 + 60)} `).join("");
+    const x = `${keys}https://user:pw.secret.value.xyz.longer.part.more@example.com/x`;
+    expect(x.indexOf("pw.secret") < 1000 && x.indexOf("@example") > 1000).toBe(true); // across the old cut (max(1000, 5 x 200))
+    expect(F.oneLine(maskAll(headSafe(maskExec(x), 1000)), 200)).toContain("user:pw.secret"); // what it showed
+    expect(safeLine(x, 200)).toBe(`${"[REDACTED] ".repeat(14)}https://user:[REDACTED]@example.com/x`);
+  });
+
+  // Each option set against the chain it replaces (the sites: pip's and mcp's error lines, workflows' node output and
+  // error, mcp's log line: ONE_LINE; pip-compact, webhooks, mcp's instructions, descriptions and server text: CLIPPED;
+  // PR watch's quoted values: QUOTED; pip's quoted: its own tidy; safeLine: ONE_LINE): the old result was the whole
+  // masked and tidied text cut, so the new one differs only where that cut split a marker or a pair.
+  test("property: each option set gives the old chain's characters but for a marker or a pair at the cut", () => {
+    const { unfence } = F;
+    const P = require("../src/pip.ts");
+    const { safeLine } = require("../src/pr-watch.ts");
+    const { rnd, text } = secretTexts(59_13, [S, "pass phrase 5.9m two-words"]);
+    registerSecret("pass phrase 5.9m two-words");
+    const clean = (t: string) => t.replace(/\p{Cf}/gu, "").replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, " ");
+    const quoteOf = (line: string) => `“${line.replace(/</g, "‹").replace(/[“”]/g, '"')}”`;
+    const pipTidy = (t: string) => t.replace(/[“”]/g, '"').replace(/\s+/g, " ").trim();
+    // [name, the old chain, the new call, the whole text masked and tidied, wrap]
+    const sets: [string, (x: string, n: number) => string, (x: string, n: number) => string, (x: string) => string, (s: string) => string][] = [
+      ["ONE_LINE", (x, n) => F.oneLine(maskAll(x), n), (x, n) => M.maskClip(x, n, F.ONE_LINE), (x) => F.lineTidy(maskAll(x)), (s) => s],
+      ["ONE_LINE exec", (x, n) => F.oneLine(maskExec(x), n), (x, n) => M.maskClip(x, n, { ...F.ONE_LINE, exec: true }), (x) => F.lineTidy(maskExec(x)), (s) => s],
+      ["CLIPPED", (x, n) => F.clip(maskAll(x), n), (x, n) => M.maskClip(x, n, F.CLIPPED), (x) => maskAll(x).trim(), (s) => s],
+      ["CLIPPED exec", (x, n) => F.clip(maskExec(x), n), (x, n) => M.maskClip(x, n, { ...F.CLIPPED, exec: true }), (x) => maskExec(x).trim(), (s) => s],
+      ["CLIPPED, patterns on exec (mcp serverText)", (x, n) => F.clip(M.maskSecrets(maskExec(x)).text, n), (x, n) => M.maskClip(x, n, F.CLIPPED), (x) => maskAll(x).trim(), (s) => s],
+      ["QUOTED", (x, n) => F.quoted(maskAll(x), n), (x, n) => F.quote(M.maskClip(x, n, F.QUOTED)), (x) => F.lineTidy(clean(maskAll(x))), quoteOf],
+      ["pip quoted", (x, n) => `“${unfence(F.oneLine(maskAll(clean(x)).replace(/[“”]/g, '"'), n), P.SESSION_FENCE)}”`, (x, n) => P.quoted(x, n), (x) => pipTidy(maskAll(clean(x))), (s) => `“${unfence(s, P.SESSION_FENCE)}”`],
+      // (safeLine's old chain as it was for a text of at most 5 max characters, GitHub's titles; past that see above)
+      ["safeLine", (x, n) => F.oneLine(maskAll(x), n), (x, n) => safeLine(x, n), (x) => F.lineTidy(maskAll(x)), (s) => s],
+    ];
+    for (const [name, old, now, whole, wrap] of sets) {
+      const why = { same: 0, marker: 0, pair: 0, other: 0 };
+      for (let k = 0; k < 400; k++) {
+        const n = 5 + rnd(150);
+        const x = text(k % 10 === 0 ? 4400 + rnd(5000) : 10 + rnd(300));
+        const full = whole(x), r = now(x, n), o = old(x, n), keep = n - 1;
+        // the old chain: the whole cut, "…" where it was cut
+        expect(o).toBe(wrap(full.length <= n ? full : `${full.slice(0, keep)}…`));
+        let w: keyof typeof why = "other";
+        if (r === o) w = "same";
+        else if (full.length > n) {
+          // where the new cut is, and why it is before the old one
+          for (let c = keep - 1; c >= 0; c--) {
+            if (r !== wrap(`${full.slice(0, c)}…`)) continue;
+            if (MARKS.some((m) => full.startsWith(m, c) && c + m.length > keep)) w = "marker";
+            else if (c === keep - 1 && full.charCodeAt(c) >= 0xd800 && full.charCodeAt(c) <= 0xdbff) w = "pair";
+            break;
+          }
+        }
+        why[w]++;
+        if (w === "other") throw new Error(`${name}, case ${k}: ${JSON.stringify({ n, r, o })}`);
+      }
+      expect([name, why.other, why.marker > 10, why.same > 200]).toEqual([name, 0, true, true]);
+    }
+  });
+
+  test("the lexer: the first argument of each fence cut, not its definition, comments or strings", () => {
+    const src = 'a(oneLine(maskAll(x), 2)); clip(y, maskExec(z).length); // clip(maskAll(q), 1)\nexport function oneLine(text: string, max: number) {}\nconst t = `${quoted(maskExec(w), 9)} clip(maskAll(v), 3)`; attribute(s ? maskSecrets(t).text : t, 3); fenceOneLine(f(maskAll(g, [1, 2])), 4);';
+    expect(fenceCuts(src).map((c) => [c.fn, MASKED_ARG.test(c.first)])).toEqual([["oneLine", true], ["clip", false], ["quoted", true], ["attribute", true], ["fenceOneLine", true]]);
+  });
+
+  test("src/: no oneLine, clip, quoted or attribute of masked text (maskClip with ONE_LINE, CLIPPED or QUOTED instead)", () => {
+    const found: string[] = [];
+    let cuts = 0;
+    for (const f of srcFiles()) {
+      for (const c of fenceCuts(readFileSync(join(ROOT, "src", f), "utf8"))) {
+        cuts++;
+        if (MASKED_ARG.test(c.first)) found.push(`src/${f}:${c.line} ${c.text.slice(0, 120)}`);
+      }
+    }
+    expect(cuts).toBeGreaterThan(50); // (the lexer sees the calls)
+    expect(found).toEqual([]);
+  });
+});

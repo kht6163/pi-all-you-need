@@ -38,7 +38,7 @@ import type { HeldItem } from "./held.ts";
 import type { ChildRecord, PendingReport, SubagentsState } from "./subagents.ts";
 import { WORKFLOW_GUIDE, WORKFLOW_GUIDE_VERSION } from "./workflow-guide.ts";
 import { compileWorkflow, diffFingerprints, downstream, globCovers, graphErrorsText, writesOverlap, type WorkflowDef, type WorkflowNodeInput } from "./workflow-graph.ts";
-import { oneLine } from "./fence.ts";
+import { ONE_LINE, oneLine } from "./fence.ts";
 
 /** Runs of one session that are not over (running or paused) at once. */
 export const MAX_ACTIVE_WORKFLOWS = 4;
@@ -444,8 +444,8 @@ export function createWorkflows(deps: WorkflowDeps) {
       if (!run || !n || n.attempt !== input.attempt || n.sessionId !== input.sessionId || (n.state !== "running" && n.state !== "held")) return terminal;
       n.state = o.status === "answered" ? "completed" : o.status === "stopped" ? "stopped" : "failed";
       n.endedAt = now;
-      if (o.status === "answered") { n.output = oneLine(maskExec(o.answer ?? ""), MAX_OUTPUT); delete n.error; }
-      else if (o.status === "failed") n.error = oneLine(maskExec(o.why ?? "it failed"), MAX_ERROR);
+      if (o.status === "answered") { n.output = maskClip(o.answer ?? "", MAX_OUTPUT, { ...ONE_LINE, exec: true }); delete n.error; }
+      else if (o.status === "failed") n.error = maskClip(o.why ?? "it failed", MAX_ERROR, { ...ONE_LINE, exec: true });
       else n.error = oneLine(o.why ?? "it was stopped", MAX_ERROR);
       if (o.modelFailed) { n.modelFailed = true; run.pauseWhy = "model"; }
       const rec = own(sa.agents, input.name);

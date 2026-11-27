@@ -41,7 +41,7 @@ import { Type } from "./schema.ts";
 import { CompactionTask, defineDoc, defineExtension, defineTask, defineTool, hook, InboxDoc, LiveDoc, section, UsageDoc } from "@earendil-works/pi-durable";
 import { createCourier } from "./courier.ts";
 import { answerText, BACKGROUND, followHeld, settleSubmission, signalOf, terminal, textOf } from "./durable-wait.ts";
-import { oneLine as fenceOneLine, unfence } from "./fence.ts";
+import { oneLine as fenceOneLine, lineTidy, ONE_LINE, unfence } from "./fence.ts";
 import { registerExtension } from "./features/extensions.ts";
 import { maskAll, maskClip, maskExec } from "./mask.ts";
 import { ABOUT_TAG, countOnce, createPipCompaction, type Made } from "./pip-compact.ts";
@@ -157,7 +157,7 @@ export function oneLine(text: unknown, max = LINE_CHARS): string {
  * first, as fence.ts quoted does (Stage 5.0q; after pi-pocket (MIT) a9506f54). */
 export function quoted(text: unknown, max = 120): string {
   const plain = String(text ?? "").replace(/\p{Cf}/gu, "").replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, " ");
-  return `“${unfence(oneLine(maskAll(plain).replace(/[“”]/g, '"'), max), SESSION_FENCE)}”`;
+  return `“${unfence(maskClip(plain, max, { tidy: (s) => lineTidy(s.replace(/[“”]/g, '"')), more: "…" }), SESSION_FENCE)}”`;
 }
 /** A repeat's skipped turns in PiP's schedule lines (Stage 4.9m, D257): ", skipped 3 (its last message waited)", or nothing. */
 export const skippedNote = (s: { skipped?: unknown }) => Number.isSafeInteger(s.skipped) && (s.skipped as number) > 0 ? `, skipped ${s.skipped} (its last message waited)` : "";
@@ -730,7 +730,7 @@ export function createPip(deps: PipDeps) {
       sub = await deps.send(s.id, message, `pip-send:${String(api.taskId)}`, undefined, { whenBusy: steer ? "steer" : "followUp", via: true });
     } catch (e: any) {
       const code = errCode(e);
-      return { ok: false, why: code === "queue_full" ? `${named(s.id, s.title)} has a full queue of waiting messages; wait for it.` : code === "shell_running" ? `A command runs in ${named(s.id, s.title)}; try again when it is done.` : `The message was not sent: ${oneLine(maskAll(String(e?.message ?? e)), 200)}` };
+      return { ok: false, why: code === "queue_full" ? `${named(s.id, s.title)} has a full queue of waiting messages; wait for it.` : code === "shell_running" ? `A command runs in ${named(s.id, s.title)}; try again when it is done.` : `The message was not sent: ${maskClip(String(e?.message ?? e), 200, ONE_LINE)}` };
     }
     if (sub === undefined) return { ok: false, why: `${named(s.id, s.title)} is gone.` };
     deps.log(`PiP session ${api.conversationId}: message sent to session ${s.id}`);
@@ -850,7 +850,7 @@ export function createPip(deps: PipDeps) {
       let made: { id: string; branch?: string };
       try { made = await server.newSession(p.id, { worktree: args?.worktree === true }); } catch (e: any) {
         await giveCap(api, "starts", context); // (no session was made)
-        return reply(`The session was not started (${errCode(e) || "error"}): ${oneLine(maskAll(String(e?.message ?? e)), 300)}`, true);
+        return reply(`The session was not started (${errCode(e) || "error"}): ${maskClip(String(e?.message ?? e), 300, ONE_LINE)}`, true);
       }
       const want = typeof args?.title === "string" ? oneLine(args.title, 200) : "";
       let title = "", untitled = "";
@@ -1008,7 +1008,7 @@ export function createPip(deps: PipDeps) {
         deps.log(`PiP session ${api.conversationId}: scheduled message ${v.id} for session ${s.id}`);
         return reply(`Scheduled ${v.id} for ${who}: ${v.every ? `${describeRepeat(v.every)}, first` : "at"} ${new Date(v.next).toISOString()}.`, false, { action: "schedule", sessionId: s.id });
       } catch (e: any) {
-        return reply(`Not scheduled (${errCode(e) || "error"}): ${oneLine(maskAll(String(e?.message ?? e)), 300)}`, true);
+        return reply(`Not scheduled (${errCode(e) || "error"}): ${maskClip(String(e?.message ?? e), 300, ONE_LINE)}`, true);
       }
     },
   });

@@ -35,7 +35,7 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { Type } from "./schema.ts";
 import { defineDoc, defineExtension, defineTask, defineTool, SessionFailed, StorageRequestError, type TaskRuntime } from "@earendil-works/pi-durable";
 import { registerExtension } from "./features/extensions.ts";
-import { attribute, clip, oneLine, quoted, unfence } from "./fence.ts";
+import { attribute, clip, ONE_LINE, oneLine, quote, QUOTED, quoted, unfence } from "./fence.ts";
 import { ghArgs, GhError, GITHUB, isBranch, isHost, isPrNumber, isRepo, LOGIN, parsePr, prUrl, prUrlParts, refHost, refName, sameRef, type Gh, type RepoRef } from "./github.ts";
 import { maskAll, maskClip, maskExec } from "./mask.ts";
 import { stripAnsi } from "./shell.ts";
@@ -283,8 +283,13 @@ export function headSafe(text: string, max: number): string {
   if (B64.test(text[max]!)) while (e > 0 && B64.test(text[e - 1]!)) e--;
   return text.slice(0, e);
 }
-/** A value from GitHub as one line of at most `max` characters: masked BEFORE it is cut (a cut must not leave half a secret). */
-export const safeLine = (text: string, max: number): string => oneLine(maskAll(headSafe(maskExec(text), Math.max(1000, max * 5))), max);
+/**
+ * A value from GitHub as one line of at most `max` characters: masked BEFORE it is cut (a cut must not leave half a
+ * secret). Stage 5.9m (D327): masked whole by maskClip, which cuts a long text first only where that masks the same; the
+ * raw cut at 5 max before the patterns (headSafe) showed the start of a URL password, a JWT or a credential with dots
+ * across it when masking shrank what came before below `max`.
+ */
+export const safeLine = (text: string, max: number): string => maskClip(text, max, ONE_LINE);
 /** A failed check's log for the message: cleaned, masked (its end), its last LOG_CHARS, the fence's tags defused. */
 export function logText(raw: string, max = LOG_CHARS): string {
   // known secrets first, over the whole log (a cut must not leave part of one, whatever characters it holds), then
@@ -364,9 +369,9 @@ export function composeReport(w: PrWatch, look: Look, logs: { name: string; text
 /** How a watch reads in one line (the tool's status; values quoted). */
 export function describeWatch(w: PrWatch | undefined): string {
   if (!w) return NO_WATCH;
-  const head = `PR #${w.number} ${quoted(maskAll(w.title), 120)} (${w.url})`;
-  if (w.status !== "watching") return `${head}: the watch ended (${w.status}${w.note ? `: ${quoted(maskAll(w.note), 200)}` : ""}).`;
-  return `${head}: watching; checks ${w.checks ?? "not looked at yet"}; ${w.sent} of ${w.max} messages sent${w.note ? `; ${quoted(maskAll(w.note), 200)}` : ""}.`;
+  const head = `PR #${w.number} ${quote(maskClip(w.title, 120, QUOTED))} (${w.url})`;
+  if (w.status !== "watching") return `${head}: the watch ended (${w.status}${w.note ? `: ${quote(maskClip(w.note, 200, QUOTED))}` : ""}).`;
+  return `${head}: watching; checks ${w.checks ?? "not looked at yet"}; ${w.sent} of ${w.max} messages sent${w.note ? `; ${quote(maskClip(w.note, 200, QUOTED))}` : ""}.`;
 }
 const NO_WATCH = "No PR is watched in this session.";
 /** The session's watches, one line each, oldest first (the tool's status, Stage 3.4k). */
@@ -758,7 +763,7 @@ export function createPrWatch(deps: PrWatchDeps) {
   };
   /** The end of a failed check's log, when GitHub Actions ran it; a line saying why not otherwise. */
   const fetchLog = async (w: PrWatch, c: Check, signal?: AbortSignal): Promise<string> => {
-    if (!c.job) return c.url && /^https:\/\/\S{1,300}$/.test(c.url) ? `(no log here: see ${quoted(maskAll(c.url), 300)})` : "(no log: this check did not run on GitHub Actions)";
+    if (!c.job) return c.url && /^https:\/\/\S{1,300}$/.test(c.url) ? `(no log here: see ${quote(maskClip(c.url, 300, QUOTED))})` : "(no log: this check did not run on GitHub Actions)";
     try {
       const t = logText(await deps.gh(ghArgs.jobLog(w, c.job), signal));
       return t || "(the log is empty)";
@@ -1233,7 +1238,7 @@ export function createPrWatch(deps: PrWatchDeps) {
         if (action !== "start") return reply("Unknown action: start, status or stop.", true);
         const pr = typeof args?.pr === "string" ? args.pr : undefined;
         const r = await start(cid, { pr, by: "agent" }, commit);
-        return reply(r.created ? `Watching PR #${r.watch.number} ${quoted(maskAll(r.watch.title), 120)} (${r.watch.url}). Messages starting "${PR_WATCH_PREFIX}" will come while you are idle; at most ${MAX_SENT}.` : `Already watching PR #${r.watch.number} (${r.watch.url}).`);
+        return reply(r.created ? `Watching PR #${r.watch.number} ${quote(maskClip(r.watch.title, 120, QUOTED))} (${r.watch.url}). Messages starting "${PR_WATCH_PREFIX}" will come while you are idle; at most ${MAX_SENT}.` : `Already watching PR #${r.watch.number} (${r.watch.url}).`);
       } catch (e) {
         const x = refusal(e, action === "stop" ? "stop" : "start", cid);
         return reply(`Could not ${action === "stop" ? "stop" : "start"} the watch: ${maskAll(x.message)} (${x.code}).`, true);
