@@ -21,6 +21,7 @@ import { ID_SUB, routeTable, type RouteFn, type RouteHandler, type RouteOpts, ty
 import { registerScheduleRoutes } from "../src/features/schedules.ts";
 import { registerSettingsRoutes } from "../src/features/settings.ts";
 import type { RegisterStateFn } from "../src/features/state.ts";
+import { registerWorktreeRoutes } from "../src/features/worktree.ts";
 import { INLINE_AREAS } from "../src/server.ts";
 
 cleanEnv();
@@ -95,6 +96,7 @@ describe("server feature modules (Stage 3.0m)", () => {
 const MOVED_ROUTES: [string, (deps: any) => void, { verbs: string[]; opts: SessionRouteOpts }[]][] = [
   ["registerQueueRoutes", registerQueueRoutes, [{ verbs: ["queue"], opts: { sub: ID_SUB } }]], // 5.7s9
   ["registerContextOpsRoutes", registerContextOpsRoutes, [{ verbs: ["compact", "reset", "instructions"], opts: {} }]], // 5.7s10
+  ["registerWorktreeRoutes", registerWorktreeRoutes, [{ verbs: ["worktree"], opts: {} }]], // 5.7s11
 ];
 
 describe("session route modules moved out of src/server.ts (Stage 5.7s9 on)", () => {

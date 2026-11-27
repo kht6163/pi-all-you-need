@@ -6,7 +6,7 @@ import { homedir } from "node:os";
 import { deviceId, ensureDirs, modelsJsonPath, resolvePaths } from "./home.ts";
 import type { CodeMode } from "./codemode.ts";
 import { COMPACTION_FILE, compactionReader } from "./compaction.ts"; // data/compaction.json (Stage 3.9x, D182)
-import { archiveSession, context, createSession, deleteSession, deleteSessionLocked, exportSession, getSession, imageInput, listSessions, openAgent, projectSessions, renameSession, sendMessage, sessionModelInfo, sessionProject, sessionOccupied, sessionEdits, noteRevert, setSessionModel, runStartedAt, stoppedTasks, stopSession, summarize, historyItems, toolResultText, toolResultImage, MAX_HISTORY_LIMIT, searchSession, MAX_SEARCH_QUERY, clearGoal, forkPoint, forkSession, branchSession, resendPoint, resendText, resendFork, checkSendable, checkModelChoice, forkedFromInfo, isForkAncestor, ForkRefused, attachWorktree, detachWorktree, sessionWorktree, worktreeField, worktreeSharers, sessionFolder, withSessionLock, sessionRow, InputRejected, QueueFull, SessionGone, TitleInvalid, type Agent, type ThinkingLevel } from "./agent.ts";
+import { archiveSession, context, createSession, deleteSession, deleteSessionLocked, exportSession, getSession, imageInput, listSessions, openAgent, projectSessions, renameSession, sendMessage, sessionModelInfo, sessionProject, sessionOccupied, sessionEdits, noteRevert, setSessionModel, runStartedAt, stoppedTasks, stopSession, summarize, historyItems, toolResultText, toolResultImage, MAX_HISTORY_LIMIT, searchSession, MAX_SEARCH_QUERY, clearGoal, forkPoint, forkSession, branchSession, resendPoint, resendText, resendFork, checkSendable, checkModelChoice, forkedFromInfo, isForkAncestor, ForkRefused, attachWorktree, sessionWorktree, worktreeField, worktreeSharers, sessionFolder, withSessionLock, InputRejected, QueueFull, SessionGone, TitleInvalid, type Agent, type ThinkingLevel } from "./agent.ts";
 import { PROJECT_ID, ProjectError, ProjectStore, within, type Project } from "./projects.ts";
 import { LEGACY_SCAN_FILE, migrateLegacyDefault } from "./legacy.ts";
 import { ProjectSandboxes } from "./project-sandbox.ts";
@@ -101,6 +101,7 @@ import { registerSubagentRoutes } from "./features/subagents.ts";
 import { registerTeamRoutes } from "./features/teams.ts";
 import { registerWebhookRoutes } from "./features/webhooks.ts";
 import { registerWorkflowRoutes } from "./features/workflows.ts";
+import { registerWorktreeRoutes } from "./features/worktree.ts";
 // core-module imports that came with features (Stage 3.1b/3.1c), alphabetical by path
 import { SendRefused } from "./agent.ts"; // (a send gate's refusal: 409 shell_running while a "!" command runs, Stage 3.1c)
 import { notePersonMessage } from "./agent.ts"; // (a person's message taken: Agent Teams' relay count, Stage 3.3g)
@@ -1528,41 +1529,8 @@ export async function serve(opts: ServeOptions) {
   });
   registerQueueRoutes({ sessionRoute, json, log, agent }); // withdraw, move and edit queued messages (Stage 5.7s9: src/features/queue.ts)
   registerContextOpsRoutes({ sessionRoute, json, log, agent, modelGate }); // compact, reset, instructions (Stage 5.7s10: src/features/context-ops.ts)
-  // Remove the session's worktree (Stage 2.3b): DELETE, so the global checks apply (Origin, application/json); no
-  // body. Under the session lock: refused while the session works (409 session_busy: an answer, queued messages or a
-  // "!" command, agent.ts sessionOccupied, Stage 3.3a; its tools would lose their
-  // folder), 409 subagents_in_worktree {count} while linked sessions of it work there (Stage 3.2h), 404 no_worktree, 409
-  // project_unavailable. The folder goes (forced: uncommitted changes in it too) and
-  // git prunes its record; the branch stays. The session works in the project root again, and a note says so.
-  // -> 200 {ok, branch, session (the list row)}; 500 worktree_remove_failed (nothing changed in the session).
   sessionState.register("worktree", { order: 20, load: async (conv) => worktreeField({ worktree: await sessionWorktree(agent, conv) }) }); // in /state
-  sessionRoute("worktree", {}, async ({ req, len, conv, id, gone }) => {
-    if (req.method !== "DELETE") return;
-    if (len > 1024) return json(413, { error: "request too large" });
-    try {
-      const wt = await withSessionLock(String(conv.id), async () => {
-        const wt = await sessionWorktree(agent, conv);
-        if (!wt || wt.shared) throw new WorktreeError(404, "no_worktree", "this session has no worktree"); // (shared: a linked session in its parent's, Stage 3.2h)
-        if (await sessionOccupied(conv)) throw new WorktreeError(409, "session_busy", "the session is working: stop it first");
-        // its linked sessions (subagents, Stage 3.2h; team members, 3.3g) working in it: their folder would go under them; moving them out would
-        // take their locks while this one's is held. None can be spawned meanwhile: only this session's model spawns (not working).
-        const kids = (await worktreeSharers(agent, String(conv.id), wt.path)).length;
-        if (kids) throw new WorktreeError(409, "subagents_in_worktree", "linked sessions of this session work in its worktree: delete them first", { count: kids });
-        const p = projects.resolveFor({ conversationId: conv.id, projectId: (await sessionProject(agent, conv)) || null });
-        try { await removeWorktree(backends.get(p), p.path, wt); } catch (e: any) {
-          log(`session ${id}: removing its worktree failed: ${maskAll(String(e?.message ?? e))}`);
-          throw new WorktreeError(500, "worktree_remove_failed", String(e?.message ?? e));
-        }
-        await detachWorktree(conv, p.path, wt);
-        return wt;
-      });
-      log(`session ${id}: worktree removed (branch ${maskAll(wt.branch)} kept)`);
-      return json(200, { ok: true, branch: maskAll(wt.branch), session: await sessionRow(agent, conv) });
-    } catch (e) {
-      if (e instanceof SessionGone) return gone();
-      return codedError(e);
-    }
-  });
+  registerWorktreeRoutes({ sessionRoute, json, log, agent, codedError, projects, backends }); // remove the session's worktree (Stage 5.7s11: src/features/worktree.ts)
   // The branch picker (Stage 3.1e, src/features/branches.ts): GET / POST /api/sessions/<id>/branches in the session's
   // folder (its worktree, else the project root); a switch drops the project's cached heads (headsChanged).
   registerBranchRoutes({ sessionRoute, json, log, agent, codedError, headsChanged, sharedProjects, folderOf });
