@@ -233,7 +233,8 @@ const SETPRIV = "/usr/bin/setpriv";
  * running with PPID 1, its command too. Nothing when there is no setpriv (as hostShellScript). It cannot cover the
  * sandbox's pid 1: a clone() clears the signal and bwrap arms it there only once its setup is done (and only after its
  * parent wrote it a go-ahead: an outer bwrap gone before that leaves it waiting for good), so a server that dies
- * meanwhile still leaves that one behind, with PPID 1, its command running (fwd.py keeps it for good).
+ * meanwhile still leaves that one behind, with PPID 1, its command running (fwd.py keeps it for good); the next start
+ * kills those (Stage 5.8h, sandbox-orphans.ts).
  */
 export function pdeathPrefix(): string[] {
   return existsSync(SETPRIV) ? [SETPRIV, "--pdeathsig", "KILL", "--"] : [];

@@ -545,6 +545,20 @@ export function killSandbox(proc: Subprocess): void {
   try { proc.kill("SIGKILL"); } catch {}
 }
 /**
+ * killSandbox() for a bwrap that is not this process's child (Stage 5.8h: an orphan a dead server left,
+ * src/sandbox-orphans.ts), by pid: SIGSTOP it, then `same()` again (still the process the caller checked: its start
+ * time; a pid that came round between the check and the stop is someone else's: sent SIGCONT and left), wait until it
+ * has stopped, SIGKILL its children (under an outer bwrap: the sandbox's pid 1), then it. False when it was not killed.
+ */
+export function killSandboxPid(pid: number, same: () => boolean): boolean {
+  try { process.kill(pid, "SIGSTOP"); } catch { return false; }
+  if (!same()) { try { process.kill(pid, "SIGCONT"); } catch {} return false; }
+  waitStopped(pid);
+  for (const c of childPids(pid)) { try { process.kill(c, "SIGKILL"); } catch {} }
+  try { process.kill(pid, "SIGKILL"); } catch {}
+  return true;
+}
+/**
  * Kills a host-mode command (Stage 4.7c): its whole process group (it leads one: spawned detached, its shell script
  * checks), also after the leader exited (a background child it left still holds the output pipes: a run's timeout
  * then ends it), then the process itself in case the group signal could not be sent. A child that left the group

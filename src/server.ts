@@ -45,6 +45,7 @@ import { ProviderError, ProviderStore } from "./provider.ts";
 import { createAllowlist, startProxy } from "./netproxy.ts";
 import { rotatingLog } from "./logfile.ts";
 import { buildFsHelper, bwrapAvailable, createConfinedEnv, DEFAULT_SANDBOX_NET, reapProcessGroups, type SandboxNet } from "./sandbox.ts";
+import { reapOrphanSandboxes } from "./sandbox-orphans.ts";
 import { loadStatic, SECURITY_HEADERS } from "./static.ts";
 import { MAX_UPLOAD_BODY, UPLOAD_CONCURRENCY, UPLOAD_MAX_BYTES, UploadError, Uploads } from "./upload.ts";
 import { loadVendor } from "./vendor.ts";
@@ -273,6 +274,8 @@ export async function serve(opts: ServeOptions) {
 
   const reaped = reapProcessGroups(paths.pgids);
   log(`startup: reaped ${reaped.killed.length} leftover sandbox process group(s) ${JSON.stringify(reaped.killed)}, pruned ${reaped.pruned} pidfile(s)`);
+  // (Stage 5.8h, D314) a sandbox a dead server of this home left with PPID 1 (src/sandbox-orphans.ts), before any is started
+  log(`startup: killed ${reapOrphanSandboxes(paths.run)} orphaned sandbox(es) of this home`);
   const mcp = createMcpManager({ paths, log: (l) => log(l) }); // MCP servers (Stage 3.7b, src/mcp/manager.ts): the store comes with registerMcpRoutes
   mcp.reapLeftovers(); // MCP processes a previous run left (Stage 3.7c; whatever the switch says)
   // Spilled tool output never outlives a tool call; anything left from a crash is wiped here.
