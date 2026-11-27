@@ -7,7 +7,8 @@
 // ("in 30m check the build") and New; a card per schedule (when, the message, skipped, a Paused badge, Pause / Resume).
 // A card opens its editor in its place: the message (6 rows), When (Once / On days / Every, buttons with aria-pressed;
 // Every may run only between two times), quick chips, the next times it goes out (lib.d/schedules.js schedPreview),
-// Save, Cancel, Pause / Resume, Delete (asked again in the editor). The editor's draft is never rebuilt from a state
+// Save, Cancel, Pause / Resume, Delete (asked again in the editor). (Stage 6.0p, D335) A repeat's editor has "Compact
+// first" (compactBefore: each sending starts on the last run and what was said since), and its card says it. The editor's draft is never rebuilt from a state
 // push: an edit elsewhere (another revision) or the schedule gone says so and turns Save off. Its time (and this
 // browser's zone) is sent only when it changed. A phone gets the sheet at the bottom, full width.
 const SCHED_MAX = 4100; // schedules.ts MAX_SCHEDULE_TEXT, plus the time in front (quick add)
@@ -244,6 +245,8 @@ function schCard(s, sig) {
   const late = s.paused && !s.every && Number(s.next) <= serverNow();
   // (Stage 4.9m, D257) a repeat that skipped turns while its last message waited: how many, and the last one
   if (w.skipped) { const k = el("span", "sch-skipped", t("sched.skipped", w.skipped)); k.title = t("sched.skippedWhy"); main.append(k); }
+  // (Stage 6.0p, D335) a repeat that compacts before each sending
+  if (s.every && s.compactBefore) { const k = el("span", "sch-compacts", t("sched.compacts")); k.title = t("sched.ed.compactHint"); main.append(k); }
   main.append(el("span", "sch-text", s.text));
   main.onclick = () => schEdit(String(s.id));
   const acts = el("div", "sch-card-acts");
@@ -388,6 +391,8 @@ function schEditorFill() {
     }
   }
   kids.push(body);
+  // (Stage 6.0p, D335) a repeat only: a one-time message has no run before it to compact
+  if (d.kind !== "once") kids.push(uiCheck("sch-compact", t("sched.ed.compact"), t("sched.ed.compactHint"), d.compact, (on) => { d.compact = on; schEditorSync(); }));
   const prev = el("p", "sch-ed-preview");
   prev.setAttribute("aria-live", "polite");
   const warn = el("p", "sch-ed-warn");
@@ -462,13 +467,16 @@ async function schSave() {
   if (time && time.error) { e.msg = () => t(time.error); schEditorSync(); return; }
   const zone = browserZone();
   let body;
-  if (!e.id) body = { text, ...time, ...(zone ? { zone } : {}) };
+  // (Stage 6.0p, D335) compactBefore: a repeat's (the server keeps it for a repeat only)
+  const compact = d.kind !== "once" && !!d.compact;
+  if (!e.id) body = { text, ...time, ...(zone ? { zone } : {}), ...(compact ? { compactBefore: true } : {}) };
   else {
     body = { revision: Number(e.base.revision) || 0 };
     // the text as the state shows it (display-masked) is sent only when it was changed
     if (text !== String(e.base.text || "").trim()) body.text = text;
     if (time) Object.assign(body, time, zone ? { zone } : {});
-    if (body.text === undefined && !time) { const id = e.id; schEditEnd(); schFocusCard(id); return; }
+    if (compact !== (e.base.compactBefore === true)) body.compactBefore = compact;
+    if (body.text === undefined && !time && body.compactBefore === undefined) { const id = e.id; schEditEnd(); schFocusCard(id); return; }
   }
   e.busy = true; e.msg = null; schEditorSync();
   try {

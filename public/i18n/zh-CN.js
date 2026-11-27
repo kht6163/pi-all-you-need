@@ -2771,6 +2771,7 @@
     "sched.windowDays": "{days} {from}–{to}",
     "sched.skipped": "已跳过 {count} 次 · 最近 {at}",
     "sched.skippedWhy": "上一条消息仍在队列中等待或因停止而被保留时，这一轮不发送而是跳过。",
+    "sched.compacts": "发送前压缩", // SHORT
     "sched.new": "新建", // SHORT
     "sched.close": "关闭",
     "sched.launcher": "定时消息",
@@ -2804,6 +2805,8 @@
     "sched.ed.unit.days": "天", // SHORT
     "sched.ed.between": "仅在此时段",
     "sched.ed.betweenHint": "仅在所选星期的这个时段内发送。",
+    "sched.ed.compact": "发送前压缩",
+    "sched.ed.compactHint": "每次发送前，把上一条消息之前的对话全部总结，这样每次运行都从上次运行及之后的对话开始。适合把状态保存在文件中的定期任务。",
     "sched.ed.from": "开始",
     "sched.ed.to": "结束",
     "sched.ed.preview": "下次：{times}",

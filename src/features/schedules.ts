@@ -27,6 +27,7 @@ export function registerScheduleRoutes({ sessionRoute, json, log, agent, registe
   //   {min} / when_too_far / when_passed {at} / when_ambiguous / schedule_text_required / input_unscannable, 413
   //   text_too_long {max}, 409 too_many_schedules {max}.
   //   (Stage 5.0l) Or the time as data instead of `when`: {text, next?, every?, zone?} (schedules.ts timeOfData).
+  //   (Stage 6.0p, D335) compactBefore?: a repeat compacts before each sending (PUT takes it too, alone as well).
   // - DELETE /schedules/<id> -> 200 {ok, schedules}; 404 no_such_schedule.
   // - (Stage 5.0l, D268) PUT /schedules/<id> {text?, when? | next?, every?, zone?, revision?} -> 200 {ok, schedule,
   //   schedules}: edited in place (agent.ts updateSchedule; `when` is a time alone here). 404 no_such_schedule (409 for a

@@ -225,8 +225,8 @@ export function registerPipRoutes({ route, json, log, agent, file, extensions, p
     },
     stop: async (id) => stopRun(await sessionOf(id), id),
     archive: async (id, archived) => { await archiveSession(await sessionOf(id), archived, agent); },
-    scheduleAdd: async (id, when, text) => {
-      const v = await addSchedule(agent, await sessionOf(id), scheduleRequest({ when, text }, agent.now()));
+    scheduleAdd: async (id, when, text, compactBefore) => {
+      const v = await addSchedule(agent, await sessionOf(id), scheduleRequest({ when, text, ...(compactBefore ? { compactBefore: true } : {}) }, agent.now()));
       await refreshState(id, "schedules").catch(() => {});
       return v;
     },

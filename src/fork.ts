@@ -3,6 +3,7 @@
 // src/agent.ts for types only (tests/src-modules.test.ts: no value-import cycle).
 import { AgentDoc, configure } from "@earendil-works/pi-durable";
 import type { Agent } from "./agent.ts";
+import { ScheduleDoc } from "./schedules.ts";
 import { linkInstructions, withoutLinkInstructions } from "./links.ts";
 import { maskAll, maskClip } from "./mask.ts";
 import type { ModelRef } from "./provider.ts";
@@ -91,6 +92,10 @@ export async function branchSession(agent: Agent, src: any, at: number | undefin
   const child = linkInstructions(meta.parent);
   if (at !== undefined) return src.fork(at, { ownership: { kind: "ownerless" }, agent: { cwd: root.path, ...model, ...(child !== undefined ? { tools: null } : {}) }, init: async (tx: any, id: any) => {
     await init(tx, id);
+    // (Stage 6.0p, D335) a repeat of the source compacts now: its cut is in the settings a fork takes, so the fork gets
+    // the source's own ones back (the schedules stay the source's: a fork starts with none, nothing would give them back)
+    const marked = Object.values(((await tx.doc(ScheduleDoc, src.id)) as any)?.items ?? {}).find((x: any) => x?.compacting !== undefined) as any;
+    if (marked) await configure(tx, id, { compaction: marked.compacting.restore ?? null });
     // the instructions as of the entry: the linked session's part dropped while it is still there (a person's own stay)
     if (child !== undefined) {
       const a: any = await tx.doc(AgentDoc, id).catch(() => undefined);

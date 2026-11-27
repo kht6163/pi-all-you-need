@@ -37,10 +37,20 @@
  * old text out. One sent just before an edit (its request admitted, the schedule not yet moved on): a repeat moves on
  * in the edit's commit (runs + 1, its next run), a one-time one is gone (409 no_such_schedule). A paused one's task
  * looks again every tick and sends nothing. Cancel reads and removes in one commit, then aborts the task it had.
+ *
+ * (Stage 6.0p, D335; after pi-pocket (MIT) 0.30.0 #342 0352a97d, R1-E1 a0f2e896, R1-E2 65e1a5b6) A repeat set to compact
+ * first (`compactBefore`) summarizes everything before the message it sent last (`last`, its request id) before its next
+ * sending, so each run starts on its last run and what was said since, not on all the runs before it. The cut is exact:
+ * the session's own keepRecentTokens (and its model's, which beats it) is set to the estimate of that message and all
+ * after it (agent.ts's `cut`) for the compaction (the new phase `compact`), then given back. A first sending, a busy
+ * session (a run, a queued message, a compaction, a "!" command), another schedule of the session compacting (its
+ * `compacting` mark: two cuts at once would take each other's for the session's own settings), or a failed compaction
+ * sends without it; a throw while it waits, an abort, and a fork made meanwhile (fork.ts) keep the session's own
+ * settings. The task's name, version and its other phases are as they were.
  */
-import { defineDoc, defineTask, InboxDoc, type TaskRuntime } from "@earendil-works/pi-durable";
+import { AgentDoc, configure, defineDoc, defineTask, InboxDoc, type CompactionSettings, type TaskRuntime } from "@earendil-works/pi-durable";
 import { checkMoment, checkRepeat, describeRepeat, knownZone, nextRepeat, outsideWindow, parseWhen, WhenError, type Repeat } from "./when.ts";
-import { maskAll, maskClip, maskExec } from "./mask.ts";
+import { errLine, maskAll, maskClip, maskExec } from "./mask.ts";
 import { HeldDoc } from "./held.ts";
 import { isJsonObject, Refusal } from "./refusal.ts";
 import { terminal as finished } from "./durable-wait.ts";
@@ -66,11 +76,13 @@ export const SCHEDULE_GUIDE = `Messages that start with "${SCHEDULED_PREFIX.trim
  * sent message is stored), when it goes out next, its repeat, the time zone its clock times mean, when it was set up,
  * how many times it went out, and its task. skipped / skippedAt (Stage 4.9m): how many turns a repeat skipped because
  * its last message still waited, and when the last one was (absent: none). paused (Stage 5.0l): when a person paused
- * it (absent: it runs); revision: how many times it was edited (absent: never).
+ * it (absent: it runs); revision: how many times it was edited (absent: never). (Stage 6.0p, D335) compactBefore: a
+ * repeat compacts before each sending; last: the request id of its last sending (the cut's message); compacting: set while
+ * it compacts, with the session's own settings that come back (`restore`, null for none; fork.ts reads it).
  */
-export type ScheduleItem = { id: string; text: string; next: number; every?: Repeat; zone: string; createdAt: number; runs: number; taskId: number; skipped?: number; skippedAt?: number; paused?: number; revision?: number };
+export type ScheduleItem = { id: string; text: string; next: number; every?: Repeat; zone: string; createdAt: number; runs: number; taskId: number; skipped?: number; skippedAt?: number; paused?: number; revision?: number; compactBefore?: true; last?: string; compacting?: { restore: CompactionSettings | null } };
 /** The browser's view of it: the text display-masked, no task id. */
-export type ScheduleView = { id: string; text: string; next: number; every?: Repeat; zone: string; createdAt: number; runs: number; skipped?: number; skippedAt?: number; paused?: number; revision?: number };
+export type ScheduleView = { id: string; text: string; next: number; every?: Repeat; zone: string; createdAt: number; runs: number; skipped?: number; skippedAt?: number; paused?: number; revision?: number; compactBefore?: true };
 /** The characters of a schedule's text a skip line keeps (display-masked first). */
 export const SKIP_TEXT = 60;
 
@@ -90,8 +102,14 @@ export class ScheduleRefused extends Refusal {
   constructor(message: string, code: string, status: number, params?: Record<string, unknown>) { super(code, status, message, params); }
 }
 
-/** What POST /schedules asks for, read and checked (scheduleRequest). */
-export type ScheduleRequest = { next: number; every?: Repeat; zone: string; text: string };
+/** What POST /schedules asks for, read and checked (scheduleRequest). compactBefore (Stage 6.0p): a repeat's only. */
+export type ScheduleRequest = { next: number; every?: Repeat; zone: string; text: string; compactBefore?: boolean };
+/** (Stage 6.0p) `compactBefore` as a body gives it: true, false or absent (anything else: 400 bad_schedule). */
+function compactOf(body: any): { compactBefore?: boolean } {
+  if (body?.compactBefore === undefined) return {};
+  if (typeof body.compactBefore !== "boolean") throw new ScheduleRefused("compactBefore must be true or false", "bad_schedule", 400);
+  return { compactBefore: body.compactBefore };
+}
 /** A WhenError as the refusal the routes answer with (400, its code and params). */
 function whenRefused<T>(f: () => T): T {
   try { return f(); } catch (e) {
@@ -135,13 +153,15 @@ export function timeOfData(at: ScheduleTimeData, now: number, zone: string): { n
  * POST /schedules' body {when, text?, zone?}: `when` starts with the time (when.ts), followed by the message unless
  * `text` is given. `zone`: the browser's time zone (default: the server's). Or (Stage 5.0l) the time as data instead of
  * `when`: {text, next?, every?, zone?} (timeOfData). Refused: bad_schedule (not text), bad_zone, a WhenError's code (400,
- * its params), schedule_text_required (no message), text_too_long (413, params.max).
+ * its params), schedule_text_required (no message), text_too_long (413, params.max). (Stage 6.0p) compactBefore?: a
+ * boolean (a one-time message's is not kept: it has no run before).
  */
 export function scheduleRequest(body: any, now: number, serverZone = Intl.DateTimeFormat().resolvedOptions().timeZone): ScheduleRequest {
+  const compact = compactOf(body);
   if (body && typeof body === "object" && body.when === undefined && (body.next !== undefined || body.every !== undefined)) {
     const zone = zoneOf(body) ?? serverZone;
     const text = textOf(body.text);
-    return { ...timeOfData(timeData(body), now, zone), zone, text };
+    return { ...timeOfData(timeData(body), now, zone), zone, text, ...compact };
   }
   if (typeof body?.when !== "string" || !body.when.trim() || body.when.length > MAX_SCHEDULE_TEXT + 200) throw new ScheduleRefused("say when, then the message: in 30m check the build", "bad_schedule", 400);
   if (body.text !== undefined && typeof body.text !== "string") throw new ScheduleRefused("text must be text", "bad_schedule", 400);
@@ -149,7 +169,7 @@ export function scheduleRequest(body: any, now: number, serverZone = Intl.DateTi
   const parsed = whenRefused(() => parseWhen(body.when, now, zone));
   if (body.text !== undefined && parsed.rest !== "") throw new ScheduleRefused(`"${maskClip(parsed.rest, 200)}" is not part of a time`, "bad_when", 400);
   const text = textOf(body.text ?? parsed.rest);
-  return { next: parsed.next, ...(parsed.every ? { every: parsed.every } : {}), zone, text };
+  return { next: parsed.next, ...(parsed.every ? { every: parsed.every } : {}), zone, text, ...compact };
 }
 
 /**
@@ -157,10 +177,11 @@ export function scheduleRequest(body: any, now: number, serverZone = Intl.DateTi
  * words: `when` alone, `in 2h`, `every weekday 8:00`; or as data: next?, every?), the zone that time means (default:
  * the schedule's own), and the revision the edit was made from (another edit since: 409 schedule_changed).
  */
-export type ScheduleEdit = { text?: string; time?: { when: string } | ScheduleTimeData; zone?: string; revision?: number };
-/** PUT /schedules/<id>'s body {text?, when? | next?, every?, zone?, revision?}, checked (nothing to change: bad_schedule). */
+export type ScheduleEdit = { text?: string; time?: { when: string } | ScheduleTimeData; zone?: string; revision?: number; compactBefore?: boolean };
+/** PUT /schedules/<id>'s body {text?, when? | next?, every?, zone?, revision?, compactBefore?}, checked (nothing to change: bad_schedule). */
 export function scheduleEdit(body: any): ScheduleEdit {
   if (!isJsonObject(body)) throw new ScheduleRefused("a JSON object is required", "bad_schedule", 400);
+  const compact = compactOf(body);
   const text = body.text === undefined ? undefined : textOf(body.text);
   if (body.revision !== undefined && !(Number.isSafeInteger(body.revision) && body.revision >= 0)) throw new ScheduleRefused("revision must be a whole number", "bad_schedule", 400);
   const zone = zoneOf(body);
@@ -169,8 +190,8 @@ export function scheduleEdit(body: any): ScheduleEdit {
     if (typeof body.when !== "string" || !body.when.trim() || body.when.length > 200 || body.next !== undefined || body.every !== undefined) throw new ScheduleRefused("say when, as words (when) or as data (next, every), not both", "bad_schedule", 400);
     time = { when: body.when };
   } else if (body.next !== undefined || body.every !== undefined) time = timeData(body);
-  if (text === undefined && time === undefined) throw new ScheduleRefused("say what changes: text, or when", "bad_schedule", 400);
-  return { ...(text !== undefined ? { text } : {}), ...(time ? { time } : {}), ...(zone !== undefined ? { zone } : {}), ...(body.revision !== undefined ? { revision: body.revision } : {}) };
+  if (text === undefined && time === undefined && compact.compactBefore === undefined) throw new ScheduleRefused("say what changes: text, or when", "bad_schedule", 400);
+  return { ...(text !== undefined ? { text } : {}), ...(time ? { time } : {}), ...(zone !== undefined ? { zone } : {}), ...(body.revision !== undefined ? { revision: body.revision } : {}), ...compact };
 }
 /** An edit's new time in `zone` at `now`: the words (nothing may follow the time: bad_when) or the data (timeOfData). */
 export function editTime(time: NonNullable<ScheduleEdit["time"]>, now: number, zone: string): { next: number; every?: Repeat } {
@@ -221,7 +242,7 @@ export async function scheduleCheck(tx: any, conversationId: unknown, id: string
 export function schedulesField(doc: any): { schedules?: ScheduleView[] } {
   const items: ScheduleItem[] = Object.values(doc?.items ?? {});
   if (!items.length) return {};
-  return { schedules: items.sort((a, b) => a.next - b.next || Number(a.id) - Number(b.id)).map((s) => ({ id: String(s.id), text: maskAll(String(s.text ?? "")), next: Number(s.next) || 0, ...(s.every ? { every: s.every } : {}), zone: String(s.zone ?? ""), createdAt: Number(s.createdAt) || 0, runs: Number(s.runs) || 0, ...skipField(s), ...editField(s) })) };
+  return { schedules: items.sort((a, b) => a.next - b.next || Number(a.id) - Number(b.id)).map((s) => ({ id: String(s.id), text: maskAll(String(s.text ?? "")), next: Number(s.next) || 0, ...(s.every ? { every: s.every } : {}), zone: String(s.zone ?? ""), createdAt: Number(s.createdAt) || 0, runs: Number(s.runs) || 0, ...skipField(s), ...editField(s), ...(s.every && s.compactBefore === true ? { compactBefore: true as const } : {}) })) };
 }
 /** A schedule's pause and edits for the browser (Stage 5.0l): {paused} while paused, {revision} once edited. */
 const editField = (s: any): { paused?: number; revision?: number } => ({
@@ -280,10 +301,27 @@ export type ScheduleTaskDeps = {
   onLate?: (conversationId: string, item: ScheduleItem) => void;
   /** How often a sleeping schedule looks again (default SCHEDULE_TICK_MS). */
   tickMs?: number;
+  /** (Stage 6.0p) The server's log (a compacting repeat's lines: ids and counts, never the text). */
+  log?: (line: string) => void;
+  /**
+   * (Stage 6.0p, D335) Where a compacting repeat of session `conversationId` cuts before its sending, its last sending
+   * being request `last` (agent.ts): "busy" (a run, a queued message, a compaction, a "!" command), "none" (that message
+   * is not in the context, or nothing comes before it), or {keep: the estimated tokens of that message and all after it,
+   * model: "provider/modelId" the compaction runs on (the one a send would choose, applied)}.
+   */
+  cut?: (conversationId: string, last: string) => Promise<{ keep: number; model: string } | "busy" | "none">;
+  /** Starts the session's compaction (Conversation.compact, no focus); its task id. Throws when it cannot. */
+  compact?: (conversationId: string) => Promise<number>;
+  /** Waits until a compaction's summary (write submission `submissionId`) is placed. */
+  placed?: (submissionId: unknown, context: any) => Promise<void>;
 };
 
 type Input = { scheduleId: string };
-type State = { phase: "wait" } | { phase: "send" };
+/**
+ * (Stage 6.0p) `compact`: compacting before a sending, with the session's own compaction settings as they were before
+ * (`restore`, null for none) and, once started, the compaction's task. `send` after it: `compacted`, so not again.
+ */
+type State = { phase: "wait" } | { phase: "send"; compacted?: true } | { phase: "compact"; restore: CompactionSettings | null; compaction?: number };
 type Runtime = TaskRuntime<Input, State, null, object>;
 
 /** Whether `runtime`'s task is the one that sends `item` now (Stage 5.0l: an edit or a pause hands it to a new task). */
@@ -295,10 +333,53 @@ async function stored(runtime: Runtime, id: string, context: any): Promise<Sched
   return owned(item, runtime) ? item : undefined;
 }
 
+/** A deep copy of the session's compaction settings in a commit (AgentDoc.compaction; null for none). */
+const settingsCopy = (s: unknown): CompactionSettings | null => (s === undefined || s === null ? null : JSON.parse(JSON.stringify(s)));
+/** The cut: the session's own settings with keepRecentTokens `keep`, for `model` too (a model's value beats the general one). */
+export function cutSettings(own: CompactionSettings | null, keep: number, model: string): CompactionSettings {
+  const per: any = own?.modelOverrides ?? {};
+  return { ...own, keepRecentTokens: keep, modelOverrides: { ...per, [model]: { ...(Object.hasOwn(per, model) ? per[model] : {}), keepRecentTokens: keep } } };
+}
+
 /** The durable task behind every schedule (pi-pocket's pocket.schedule): wait until its time, send, repeat or end. */
 export function createScheduleTask(deps: ScheduleTaskDeps) {
   const tick = deps.tickMs ?? SCHEDULE_TICK_MS;
   const changed = (runtime: Runtime) => { try { deps.onChange?.(String(runtime.conversationId)); } catch {} };
+  const log = (line: string) => { try { deps.log?.(line); } catch {} };
+  /**
+   * (Stage 6.0p, D335) Before a compacting repeat's sending (pi-pocket's #startCompaction): the cut set and the phase
+   * moved on to compact in one commit, the session's own settings kept in the checkpoint and the mark. Whether it moved
+   * on; not when the session is busy, nothing comes before its last message, another schedule of it compacts, or the
+   * schedule is no longer this task's (the send that follows finds that).
+   */
+  const startCompaction = async (item: ScheduleItem, runtime: Runtime, context: any): Promise<boolean> => {
+    const cid = String(runtime.conversationId), id = item.id;
+    const last = item.last ?? sendingRequest(item.taskId, item.runs - 1);
+    let cut: Awaited<ReturnType<NonNullable<ScheduleTaskDeps["cut"]>>>;
+    try { cut = await deps.cut!(cid, last); } catch (e) {
+      if (runtime.signal?.aborted) throw e;
+      log(`session ${cid} scheduled message ${id} sends without compacting first: ${errLine(e)}`);
+      return false;
+    }
+    if (cut === "busy") log(`session ${cid} scheduled message ${id} sends without compacting first: the session is busy`);
+    if (typeof cut === "string") return false;
+    let moved = false, other = false;
+    await runtime.commit(async (tx) => {
+      const items = (await tx.doc(ScheduleDoc, runtime.conversationId)).items;
+      const cur = ownItem(items, id);
+      if (!owned(cur, runtime) || cur.paused !== undefined) return undefined;
+      // (R1-E1) another schedule of this session compacts now: its cut is in the settings, not the session's own
+      if (Object.values(items).some((x) => x?.compacting !== undefined)) { other = true; return undefined; }
+      const restore = settingsCopy((await tx.doc(AgentDoc, runtime.conversationId)).compaction);
+      cur.compacting = { restore };
+      await configure(tx, runtime.conversationId, { compaction: cutSettings(restore, cut.keep, cut.model) });
+      moved = true;
+      return { status: "running", checkpoint: { phase: "compact", restore } };
+    }, context);
+    if (other) log(`session ${cid} scheduled message ${id} sends without compacting first: another scheduled message of the session compacts`);
+    if (moved) log(`session ${cid} scheduled message ${id} compacts first (${cut.keep} tokens kept)`);
+    return moved;
+  };
   return defineTask<Input, State, null>({
     name: "piayn.schedule",
     version: 1,
@@ -319,6 +400,8 @@ export function createScheduleTask(deps: ScheduleTaskDeps) {
         if (item === undefined) return runtime.commit(() => finished, context);
         if (item.paused !== undefined) return runtime.commit(() => ({ status: "running", checkpoint: { phase: "wait" } }), context);
         const requestId = sendingRequest(item.taskId, item.runs);
+        // (Stage 6.0p) compacted before this sending already (or its own request is in: a rerun after a crash)
+        let compacted = (task.state.checkpoint as Extract<State, { phase: "send" }>).compacted === true;
         // A repeat decides in one commit whether this turn goes (in this order): (1) its own request is in already (a
         // rerun after a crash between the send and the commit below): it counts as sent, so it goes on to that commit
         // (were the late check first, the next window's send would reuse this request id and be swallowed as a retry);
@@ -335,6 +418,7 @@ export function createScheduleTask(deps: ScheduleTaskDeps) {
             const cur = ownItem(doc.items, id);
             if (!owned(cur, runtime)) { ended = true; return finished; }
             if (cur.paused !== undefined) { ended = true; return { status: "running", checkpoint: { phase: "wait" } }; }
+            if (own !== undefined) compacted = true;
             if (own !== undefined || cur.every === undefined) return undefined;
             const now = runtime.now();
             if (outsideWindow(cur.every as Repeat, now, cur.zone)) {
@@ -360,6 +444,8 @@ export function createScheduleTask(deps: ScheduleTaskDeps) {
             changed(runtime);
             return;
           }
+          // (Stage 6.0p, D335) a repeat set to compact first, not its first sending: the cut, then the compact phase
+          if (!compacted && item.compactBefore === true && item.runs > 0 && deps.cut && deps.compact && await startCompaction(item, runtime, context)) return;
         }
         let outcome: SendOutcome;
         const check = (tx: any) => scheduleCheck(tx, runtime.conversationId, id, runtime.taskId, runtime.now());
@@ -378,6 +464,8 @@ export function createScheduleTask(deps: ScheduleTaskDeps) {
           // "stale" while still its own: paused meanwhile; it waits (a resume hands it on)
           if (outcome === "stale") return { status: "running", checkpoint: { phase: "wait" } };
           if (cur.every === undefined) { delete doc.items[id]; return finished; }
+          // (Stage 6.0p) the message a compacting repeat's next sending cuts at
+          if (outcome === "sent") cur.last = requestId;
           // (Stage 4.9n) "late": the commit that sends found it past its window's end (rolled back): the next window, same runs
           if (outcome !== "late") cur.runs += 1;
           cur.next = nextRepeat(cur.every as Repeat, runtime.now(), cur.zone);
@@ -385,10 +473,50 @@ export function createScheduleTask(deps: ScheduleTaskDeps) {
         }, context);
         changed(runtime);
       },
+      // (Stage 6.0p, D335; pi-pocket's #compact with R1-E2) compact, wait until the summary is placed, give the session its
+      // own settings back, and send. A compaction that fails or finds nothing sends all the same; a wait that throws is
+      // logged and does too (a stop or a restart ends the phase: the abort, or the phase again, gives them back). A
+      // restart before the compaction's task is in the checkpoint starts another (it finds nothing once the first is placed).
+      compact: async (task, runtime, context) => {
+        const id = task.input.scheduleId, cid = String(runtime.conversationId);
+        const state = task.state.checkpoint as Extract<State, { phase: "compact" }>;
+        if (state.compaction === undefined) {
+          let compaction: number | undefined;
+          try { compaction = await deps.compact!(cid); } catch (e) {
+            if (runtime.signal?.aborted) throw e;
+            log(`session ${cid} scheduled message ${id} did not compact first: ${errLine(e)}`);
+          }
+          if (compaction !== undefined) return runtime.commit(() => ({ status: "running", checkpoint: { ...state, compaction } }), context);
+        } else {
+          try {
+            const outcome: any = (await runtime.waitForTask(state.compaction as any, context))?.state?.outcome;
+            const submissionId = outcome?.status === "completed" ? outcome.result?.submissionId : undefined;
+            // the summary goes in once the session is idle: the message goes after it
+            if (submissionId !== undefined) await deps.placed?.(submissionId, context);
+            else if (outcome?.status !== "completed") log(`session ${cid} scheduled message ${id} did not compact first: its compaction ${String(outcome?.status ?? "ended")}`);
+          } catch (e) {
+            if (runtime.signal?.aborted) throw e;
+            log(`session ${cid} scheduled message ${id} did not wait for its compaction: ${errLine(e)}`);
+          }
+        }
+        await runtime.commit(async (tx) => {
+          await configure(tx, runtime.conversationId, { compaction: state.restore });
+          const cur = ownItem((await tx.doc(ScheduleDoc, runtime.conversationId)).items, id);
+          if (cur) delete cur.compacting;
+          return { status: "running", checkpoint: { phase: "send", compacted: true } };
+        }, context);
+      },
     },
     abort: async (task, runtime, context) => {
       await runtime.commit(async (tx) => {
         const doc = await tx.doc(ScheduleDoc, runtime.conversationId);
+        // (Stage 6.0p) stopped while it compacted: the session gets its own settings back, and the mark goes
+        const checkpoint = (task.state as { checkpoint?: State }).checkpoint;
+        if (checkpoint?.phase === "compact") {
+          await configure(tx, runtime.conversationId, { compaction: checkpoint.restore });
+          const cur = ownItem(doc.items, task.input.scheduleId);
+          if (cur) delete cur.compacting;
+        }
         // (Stage 5.0l) handed off by an edit or a pause: the schedule is the new task's, and stays
         if (owned(ownItem(doc.items, task.input.scheduleId), runtime)) delete doc.items[task.input.scheduleId];
         return { status: "terminal", outcome: { status: "aborted" } };

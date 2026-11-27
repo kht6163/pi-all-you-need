@@ -3,7 +3,8 @@
 // scheduleCount, /schedule, the refusal codes) stay in lib.js's "scheduled messages" section (Stage 2.5k).
 // - schedDraft(item, now): an editor's draft from a schedule (or a new one): {text, kind "once" | "days" | "every",
 //   date "YYYY-MM-DD", time "HH:MM" (this browser's clock), days [0..6] (on days), amount + unit (every), win (only
-//   between), from, to, wdays}. A repeat at a clock time shows its own zone's clock.
+//   between), from, to, wdays, compact (Stage 6.0p, D335: a repeat compacts before each sending)}. A repeat at a clock
+//   time shows its own zone's clock.
 // - schedDraftTime(d, now): the time it says, as PUT / POST take it as data ({next} | {every[, next]}), or {error: key}.
 // - schedTimeKey(d): what of the draft is its time (an edit sends the time, and this browser's zone, only when it changed).
 // - schedPreview(time, now, zone, n): the next n times the draft goes out (src/when.ts's rules: lib.d/running.js).
@@ -28,13 +29,14 @@
   /** The draft of a new schedule: once, at the next whole hour. */
   function freshDraft(now) {
     const at = Math.ceil((now + MINUTE) / HOUR) * HOUR;
-    return { text: "", kind: "once", ...localParts(at), days: [1, 2, 3, 4, 5], amount: 1, unit: "hours", win: false, from: "09:00", to: "17:00", wdays: [1, 2, 3, 4, 5] };
+    return { text: "", kind: "once", ...localParts(at), days: [1, 2, 3, 4, 5], amount: 1, unit: "hours", win: false, from: "09:00", to: "17:00", wdays: [1, 2, 3, 4, 5], compact: false };
   }
   /** An editor's draft from schedule `s` (as /state gives it), or a new one's when `s` is absent. */
   function schedDraft(s, now) {
     const d = freshDraft(now);
     if (!s || typeof s !== "object") return d;
     d.text = typeof s.text === "string" ? s.text : "";
+    d.compact = s.compactBefore === true;
     const next = Number(s.next);
     if (Number.isFinite(next) && next > 0) Object.assign(d, localParts(next));
     const e = s.every;

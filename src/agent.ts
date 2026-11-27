@@ -69,6 +69,7 @@ import { NUM_ID } from "./ids.ts";
 import { THINKING_LEVELS } from "./serve-settings.ts"; // --thinking's values, checked before anything loads (Stage 5.9h)
 export { compactOutcome, compactSession, ContextRefused, contextText, MAX_HANDOFF, MAX_INSTRUCTIONS, resetSession, sessionInstructions, setSessionInstructions } from "./context-ops.ts"; // the context by hand (Stage 5.7s7, review R8 S9)
 export type { CompactOutcome } from "./context-ops.ts";
+import { applyNextChoice, compactionRunning, keepFrom } from "./context-ops.ts"; // a compacting repeat's cut (Stage 6.0p, D335)
 export { branchSession, forkedFromInfo, forkPoint, ForkRefused, forkSession, forkTitle, isForkAncestor, resendFork, resendPoint, RESENDS_KEEP, resendText } from "./fork.ts"; // fork and resend (Stage 5.7s6, review R8 S9)
 export type { BranchOptions, ResendCommand, ResendPoint } from "./fork.ts";
 import { checkSendable, context, forkedField, getSession, InputRejected, linkField, normalizeTitle, ownOf, projectOf, readModelChoice, redactions, sessionBusy, SessionGone, SessionMeta, TITLE_MAX, withSessionLock, worktreeField, type OwnModel, type SessionWorktree } from "./session-base.ts"; // a session's base (Stage 5.7s5, review R8 S9)
@@ -865,7 +866,31 @@ export async function openAgent(opts: AgentOptions) {
     }
   };
   const scheduleTask = createScheduleTask({
-    send: sendScheduled, onChange: (id) => opts.onSchedule?.(id), tickMs: opts.scheduleTickMs,
+    send: sendScheduled, onChange: (id) => opts.onSchedule?.(id), tickMs: opts.scheduleTickMs, log: opts.log,
+    // (Stage 6.0p, D335) a repeat that compacts first: where it cuts and the compaction, under the session lock as a
+    // manual one (context-ops.ts compactSession): busy (a run, a queued message, a "!" command, a compaction) sends
+    // without; the model a send would choose is applied first, so the cut is that model's
+    cut: async (cid, last) => {
+      const conv = await harnessRef?.conversation(Number(cid) as any, context).catch(() => undefined);
+      if (!conv) return "none";
+      return withSessionLock(cid, async () => {
+        const cur = await conv.agent(context);
+        const choice = await readModelChoice(conv, cur); // SessionGone when deleted (the send that follows finds it)
+        if (await sessionOccupied(conv) || await compactionRunning(conv)) return "busy" as const;
+        const keep = await keepFrom(conv, last);
+        if (!keep) return "none" as const;
+        const model = await applyNextChoice({ chooseNext }, conv, cur, choice);
+        return model ? { keep, model: `${model.provider}/${model.modelId}` } : "none" as const;
+      });
+    },
+    compact: async (cid) => {
+      const conv = await harnessRef.conversation(Number(cid) as any, context);
+      return withSessionLock(cid, async () => {
+        if (await compactionRunning(conv)) throw new Error("a compaction is already running");
+        return Number(await conv.compact(undefined, context));
+      });
+    },
+    placed: async (sub, ctx) => { await (await harnessRef?.submission(sub, ctx))?.wait(ctx); },
     // (Stage 4.9m, D257) a repeat skipped its turn: its last message still waits (ids and the count, never the text)
     // (Stage 5.1b) one a person's Stop held says so
     onSkip: (cid, item, held) => opts.log(`session ${cid} scheduled message ${item.id} skipped (${scheduleKind(item)}): ${held ? "its last one is held by a Stop" : "its last one still waits in the queue"} (${item.skipped} skipped)`),
@@ -2275,7 +2300,8 @@ export async function addSchedule(agent: Pick<Agent, "scheduleTask" | "now">, co
     if (Object.keys(doc.items).length >= MAX_SCHEDULES) throw new ScheduleRefused(`a session can have ${MAX_SCHEDULES} scheduled messages at most`, "too_many_schedules", 409, { max: MAX_SCHEDULES });
     const id = String(Number(doc.nextId) || 1);
     const taskId = await tx.createTask(agent.scheduleTask, { scheduleId: id }, { ownership: { kind: "conversation" }, background: true, conversationId: conv.id });
-    const item: ScheduleItem = { id, text: maskExec(req.text), next: req.next, ...(req.every ? { every: req.every } : {}), zone: req.zone, createdAt: agent.now(), runs: 0, taskId: Number(taskId) };
+    // (Stage 6.0p, D335) compactBefore: a repeat's only (a one-time message has no run before it)
+    const item: ScheduleItem = { id, text: maskExec(req.text), next: req.next, ...(req.every ? { every: req.every } : {}), zone: req.zone, createdAt: agent.now(), runs: 0, taskId: Number(taskId), ...(req.every && req.compactBefore === true ? { compactBefore: true as const } : {}) };
     doc.nextId = Number(id) + 1;
     doc.items[id] = item;
     return schedulesField({ items: { [id]: item } }).schedules![0];
@@ -2328,6 +2354,9 @@ export async function updateSchedule(agent: Pick<Agent, "scheduleTask" | "now" |
       if (time.every) item.every = time.every; else delete item.every;
       item.zone = zone;
     }
+    // (Stage 6.0p, D335) compactBefore: kept for a repeat only
+    if (edit.compactBefore !== undefined) { if (edit.compactBefore) item.compactBefore = true; else delete item.compactBefore; }
+    if (item.every === undefined) delete item.compactBefore;
     return { old, view: scheduleView(item) };
   }, context));
   if (!opts.keepOld) await agent.harness.abortTask(r.old as any, context).catch(() => undefined);

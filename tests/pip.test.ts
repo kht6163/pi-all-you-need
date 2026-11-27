@@ -529,6 +529,11 @@ describe("over HTTP (stub server)", () => {
     expect((await state(pip)).schedules).toEqual([expect.objectContaining({ text: "tell me what changed" })]);
     expect((await call("session_schedule", { action: "cancel", session: "self", id: "1" })).output).toBe("Cancelled scheduled message 1 for yourself.");
     expect((await call("session_schedule", { action: "add", session: "self", when: "whenever", message: "x" })).output).toStartWith("Not scheduled (");
+    // (Stage 6.0p, D335) a repeat that compacts first: said when added and listed
+    expect((await call("session_schedule", { action: "add", session: "self", when: "every day 9:00", message: "the weekly look", compact_before: true })).output).toMatch(/^Scheduled 2 for yourself: every day at 09:00, first \d{4}-.*, compacts first\.$/);
+    expect((await state(pip)).schedules).toEqual([expect.objectContaining({ text: "the weekly look", compactBefore: true })]);
+    expect((await call("session_schedule", { action: "list", session: "self" })).output).toMatch(/^2: every day at 09:00, next .*, compacts first · “the weekly look”$/);
+    await call("session_schedule", { action: "cancel", session: "self", id: "2" });
   }, 30_000);
 
   test("PiP's Stop while a report batch waits in its queue: the batch is dropped", async () => {
@@ -565,7 +570,8 @@ describe("over HTTP (stub server)", () => {
     const m0 = await c.post(`/api/sessions/${pip}/messages`, { text: `STUB_TOOL:session_send ${JSON.stringify({ session: h, message: "while off" })}`, whenBusy: "followUp" });
     expect(m0.status).toBe(202);
     const hItems = (await state(h)).items.length;
-    const nTools = tools(await state(pip)).length;
+    // (Stage 6.0p) the newest card before, by its entry: the state's items are a window, so a count stops growing once full
+    const lastTool = Number(tools(await state(pip)).at(-1)?.entryId ?? 0);
     expect((await c.post("/api/extensions", { id: "pip", on: false })).status).toBe(200);
     try {
       // the report is taken back out of the queue (it would start a turn); the owner's message stays
@@ -578,7 +584,7 @@ describe("over HTTP (stub server)", () => {
       expect([m.status, m.j.code]).toEqual([409, "pip_off"]);
       // the turn that started while on: its tool call is refused, h gets nothing
       pg.open();
-      const card = await until(pip, (s) => { const t = tools(s); return !s.busy && t.length > nTools && !["pending", "running"].includes(t.at(-1).status) ? t.at(-1) : undefined; }, 20_000);
+      const card = await until(pip, (s) => { const t = tools(s); return !s.busy && Number(t.at(-1)?.entryId ?? 0) > lastTool && !["pending", "running"].includes(t.at(-1).status) ? t.at(-1) : undefined; }, 20_000);
       expect([card.name, card.status]).toEqual(["session_send", "error"]);
       expect(card.output).toContain("PiP is turned off in Settings > Extensions; nothing was done.");
       expect((await state(h)).items.length).toBe(hItems);

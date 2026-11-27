@@ -2772,6 +2772,7 @@
     "sched.windowDays": "{from} to {to} on {days}",
     "sched.skipped": "Skipped {count, plural, one {# time} other {# times}} · last {at}",
     "sched.skippedWhy": "While its last message still waits in the queue or is held by a Stop, a turn is skipped instead of queueing another.",
+    "sched.compacts": "Compacts first", // SHORT
     "sched.new": "New", // SHORT
     "sched.close": "Close",
     "sched.launcher": "Scheduled messages",
@@ -2805,6 +2806,8 @@
     "sched.ed.unit.days": "days", // SHORT
     "sched.ed.between": "Only between",
     "sched.ed.betweenHint": "It runs only inside these hours, on the days picked.",
+    "sched.ed.compact": "Compact first",
+    "sched.ed.compactHint": "Before each sending, everything before its last message is summarized, so each run starts on the last run and what was said since. For a regular job that keeps its state in files.",
     "sched.ed.from": "From",
     "sched.ed.to": "To",
     "sched.ed.preview": "Next: {times}",

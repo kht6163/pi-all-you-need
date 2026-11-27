@@ -118,6 +118,10 @@ describe("scheduled messages in the page", () => {
     expect(fnBody(app, "schRender")).toContain("e.id === String(s.id)) { out.push(e.node); continue; }");
     expect(fnBody(app, "schEditorSync")).toContain('e.state === "changed" ? t("sched.ed.changed")');
     expect(fnBody(app, "schDelete")).toContain("if (!e.del) { e.del = true;");
+    // (Stage 6.0p, D335) a repeat's editor has Compact first; Save sends it (an edit: when it changed); the card says it
+    expect(fill).toContain('if (d.kind !== "once") kids.push(uiCheck("sch-compact", t("sched.ed.compact"), t("sched.ed.compactHint"), d.compact,');
+    for (const k of ["...(compact ? { compactBefore: true } : {})", "if (compact !== (e.base.compactBefore === true)) body.compactBefore = compact;", "body.compactBefore === undefined) {"]) expect([k, save.includes(k)]).toEqual([k, true]);
+    expect(card).toContain('if (s.every && s.compactBefore) { const k = el("span", "sch-compacts", t("sched.compacts"));');
     // (Stage 5.0n) the server's clock from the session list and the sessions events; one timer, only while something counts down and the tab shows
     expect(fnBody(app, "refreshSessions")).toContain("noteServerClock(listed && listed.now);");
     expect(fnBody(app, "onActivity")).toContain("noteServerClock(ev && ev.now);");
@@ -136,7 +140,8 @@ describe("lib.d/schedules.js (Stage 5.0m): the editor's draft and its time", () 
   const now = new Date(2026, 9, 4, 10, 17).getTime();
   const local = (y: number, m: number, d: number, h: number, mi: number) => new Date(y, m - 1, d, h, mi).getTime();
   test("schedDraft: a new one (once, the next whole hour) and each kind from a schedule", () => {
-    expect(UI.schedDraft(undefined, now)).toMatchObject({ text: "", kind: "once", date: "2026-10-04", time: "11:00", days: [1, 2, 3, 4, 5], amount: 1, unit: "hours", win: false });
+    expect(UI.schedDraft(undefined, now)).toMatchObject({ text: "", kind: "once", date: "2026-10-04", time: "11:00", days: [1, 2, 3, 4, 5], amount: 1, unit: "hours", win: false, compact: false });
+    expect(UI.schedDraft({ text: "x", next: now, every: { minutes: 90 }, compactBefore: true }, now).compact).toBe(true); // (Stage 6.0p)
     expect(UI.schedDraft({ text: "x", next: local(2026, 10, 5, 8, 30), zone: "UTC" }, now)).toMatchObject({ text: "x", kind: "once", date: "2026-10-05", time: "08:30" });
     expect(UI.schedDraft({ text: "x", next: now, every: { at: "09:15", days: [1, 3] }, zone: "UTC" }, now)).toMatchObject({ kind: "days", time: "09:15", days: [1, 3] });
     expect(UI.schedDraft({ text: "x", next: now, every: { at: "09:15" }, zone: "UTC" }, now).days).toEqual([0, 1, 2, 3, 4, 5, 6]);

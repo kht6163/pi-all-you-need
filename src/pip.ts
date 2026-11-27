@@ -165,6 +165,8 @@ export function quoted(text: unknown, max = 120): string {
 export const skippedNote = (s: { skipped?: unknown }) => Number.isSafeInteger(s.skipped) && (s.skipped as number) > 0 ? `, skipped ${s.skipped} (its last message waited)` : "";
 /** A paused schedule in PiP's schedule lines (Stage 5.0l, D268: people pause and resume; PiP only sees it): ", paused", or nothing. */
 export const pausedNote = (s: { paused?: unknown }) => Number(s.paused) > 0 ? ", paused" : "";
+/** (Stage 6.0p, D335) A repeat that compacts first in PiP's schedule lines: ", compacts first", or nothing. */
+export const compactNote = (s: { compactBefore?: unknown }) => s.compactBefore === true ? ", compacts first" : "";
 /** (Stage 5.6m, D296) The most quoted passages one message to PiP names the sessions of (public/lib.d/quote-reply.js QUOTES_MAX). */
 export const ABOUT_MAX = 10;
 /** "1", "1 and 3", "1, 2 and 4". */
@@ -427,8 +429,8 @@ export type PipServer = {
   /** POST /abort's body (server.ts stopRun): whether a run was stopped (the queue is withdrawn either way). */
   stop(id: string): Promise<boolean>;
   archive(id: string, archived: boolean): Promise<void>;
-  scheduleAdd(id: string, when: string, text: string): Promise<{ id: string; next: number; every?: any }>;
-  scheduleList(id: string): Promise<{ id: string; text: string; next: number; every?: any; skipped?: number; paused?: number }[]>;
+  scheduleAdd(id: string, when: string, text: string, compactBefore?: boolean): Promise<{ id: string; next: number; every?: any; compactBefore?: true }>;
+  scheduleList(id: string): Promise<{ id: string; text: string; next: number; every?: any; skipped?: number; paused?: number; compactBefore?: true }[]>;
   scheduleCancel(id: string, scheduleId: string): Promise<boolean>;
 };
 export type PipDeps = {
@@ -813,7 +815,7 @@ export function createPip(deps: PipDeps) {
       const head = [named(s.id, s.title), live.busy ? "working" : "idle", ...(live.queued ? [`${live.queued} message(s) waiting`] : []),
         `project ${quoted(pname, 60)}`, ...(r.branch ? [`worktree ⎇ ${quoted(r.branch, 80)}`] : []), ...(s.meta.archivedAt ? ["archived"] : [])].join(" · ");
       const extra: string[] = [];
-      for (const sc of r.schedules) extra.push(`scheduled ${sc.id}: ${sc.every ? `${describeRepeat(sc.every)}, next` : "at"} ${new Date(sc.next).toISOString()}${skippedNote(sc)}${pausedNote(sc)} · ${oneLine(sc.text, 200)}`);
+      for (const sc of r.schedules) extra.push(`scheduled ${sc.id}: ${sc.every ? `${describeRepeat(sc.every)}, next` : "at"} ${new Date(sc.next).toISOString()}${skippedNote(sc)}${pausedNote(sc)}${compactNote(sc)} · ${oneLine(sc.text, 200)}`);
       if (r.subagents.length) extra.push(`subagents: ${r.subagents.map((a) => `${oneLine(a.name, 40)} (#${a.id}, ${a.status})`).join(", ")}`);
       // the last answer in parts (Stage 4.1a, D190): past its start, only that answer (the rest was in the first read)
       const from = Math.max(0, Math.floor(Number(args?.answerFrom)) || 0);
@@ -977,6 +979,8 @@ export function createPip(deps: PipDeps) {
       when: Type.Optional(Type.String({ description: "add: when it goes out, such as in 30m, tomorrow 9:00 or every weekday 8:00" })),
       message: Type.Optional(Type.String({ description: "add: what the agent there gets then, self-contained" })),
       id: Type.Optional(Type.String({ description: "cancel: the schedule's id, from list" })),
+      // (Stage 6.0p, D335; pi-pocket's compact_before)
+      compact_before: Type.Optional(Type.Boolean({ description: "add, a repeat: before each sending, summarize everything before its last message, so each run starts on the last run and what was said since. For a regular job whose state is kept in files" })),
     }),
     replay: "unsafe",
     callers: ["model"],
@@ -989,7 +993,7 @@ export function createPip(deps: PipDeps) {
       const action = String(args?.action ?? "");
       if (action === "list") {
         const items = await server.scheduleList(s.id);
-        return reply(items.length ? items.map((x) => `${x.id}: ${x.every ? `${describeRepeat(x.every)}, next` : "at"} ${new Date(x.next).toISOString()}${skippedNote(x)}${pausedNote(x)} · ${quoted(x.text, 200)}`).join("\n") : `Nothing is scheduled for ${who}.`);
+        return reply(items.length ? items.map((x) => `${x.id}: ${x.every ? `${describeRepeat(x.every)}, next` : "at"} ${new Date(x.next).toISOString()}${skippedNote(x)}${pausedNote(x)}${compactNote(x)} · ${quoted(x.text, 200)}`).join("\n") : `Nothing is scheduled for ${who}.`);
       }
       if (action !== "add" && action !== "cancel") return reply(`Unknown action ${oneLine(action, 20)}: add, list or cancel.`, true);
       const off = offNow();
@@ -1006,9 +1010,9 @@ export function createPip(deps: PipDeps) {
       if (!message || !when) return reply("add needs when and a message.", true);
       if (!(await takeCap(api, "actions", context))) return reply(tooMany("actions", actionsMax), true);
       try {
-        const v = await server.scheduleAdd(s.id, when, self ? message : `${VIA_PREFIX}${message}`);
+        const v = await server.scheduleAdd(s.id, when, self ? message : `${VIA_PREFIX}${message}`, args?.compact_before === true);
         deps.log(`PiP session ${api.conversationId}: scheduled message ${v.id} for session ${s.id}`);
-        return reply(`Scheduled ${v.id} for ${who}: ${v.every ? `${describeRepeat(v.every)}, first` : "at"} ${new Date(v.next).toISOString()}.`, false, { action: "schedule", sessionId: s.id });
+        return reply(`Scheduled ${v.id} for ${who}: ${v.every ? `${describeRepeat(v.every)}, first` : "at"} ${new Date(v.next).toISOString()}${compactNote(v)}.`, false, { action: "schedule", sessionId: s.id });
       } catch (e: any) {
         return reply(`Not scheduled (${errCode(e) || "error"}): ${maskClip(String(e?.message ?? e), 300, ONE_LINE)}`, true);
       }

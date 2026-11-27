@@ -2,6 +2,7 @@
 // again): a manual compaction and how it went, a new context, and the session's instructions for the model. It imports
 // src/agent.ts for types only (tests/src-modules.test.ts: no value-import cycle).
 import { LiveDoc } from "@earendil-works/pi-durable";
+import { estimateMessageTokens } from "@earendil-works/pi-ai/utils/estimate";
 import type { Agent } from "./agent.ts";
 import { maskAll, maskClip, maskExec, scanExhausted } from "./mask.ts";
 import { Refusal } from "./refusal.ts";
@@ -43,8 +44,39 @@ async function requireLive(conv: any): Promise<void> {
   }, context);
 }
 /** Whether a compaction (manual or automatic) is running in the session (pi.live compactions). */
-async function compactionRunning(conv: any): Promise<boolean> {
+export async function compactionRunning(conv: any): Promise<boolean> {
   return conv.commit(async (tx: any) => ((await tx.doc(LiveDoc, conv.id)).compactions ?? []).length > 0, context);
+}
+/**
+ * The model and level a send would use now applied to `conv` (agent.chooseNext over `choice`, readModelChoice's under the
+ * session lock; the code mode only when idle, as sendMessage): a manual compaction's, and (Stage 6.0p, D335) a
+ * compacting repeat's, whose cut is that model's. The session's model now.
+ */
+export async function applyNextChoice(agent: Pick<Agent, "chooseNext">, conv: any, cur: any, choice: Awaited<ReturnType<typeof readModelChoice>>): Promise<{ provider: string; modelId: string } | undefined> {
+  const want = agent.chooseNext(cur, choice.modelSet, choice.own, choice.meta);
+  const change: Record<string, unknown> = {};
+  if (want.thinkingLevel && cur.thinkingLevel !== want.thinkingLevel) change.thinkingLevel = want.thinkingLevel;
+  if (want.model && (cur.model?.provider !== want.model.provider || cur.model?.modelId !== want.model.modelId)) change.model = { provider: want.model.provider, modelId: want.model.modelId };
+  const cm = want.codeModeChange && !(await sessionBusy(conv)) ? want.codeModeChange : undefined;
+  if (change.thinkingLevel || change.model || cm) await conv.configure({ ...change, ...(cm ?? {}) }, context);
+  return (change.model as { provider: string; modelId: string } | undefined) ?? cur.model;
+}
+/**
+ * (Stage 6.0p, D335; after pi-pocket (MIT) 0352a97d #startCompaction) The tokens a compaction of `conv` keeps to cut at
+ * the message of request `last` (a compacting repeat's last sending): the estimate of its entry's model messages and all
+ * after it in the context. pi-durable keeps the newest keepRecentTokens and cuts at the first entry it may from there,
+ * which is that message. 0: it is not in the context (gone, or moved by an Interrupt under another request id), or
+ * nothing comes before it.
+ */
+export async function keepFrom(conv: any, last: string): Promise<number> {
+  const record: any = await conv.commit((tx: any) => tx.submissionByRequest(conv.id, last), context);
+  if (record?.entry === undefined) return 0;
+  const view: any = await conv.context(context);
+  const from = view.entries.findIndex((e: any) => e.id === record.entry);
+  if (from <= (view.head === undefined ? 0 : 1)) return 0;
+  let keep = 0;
+  for (const messages of view.contributions.slice(from)) for (const m of messages) { try { keep += estimateMessageTokens(m); } catch {} }
+  return keep;
 }
 
 /**
@@ -58,14 +90,9 @@ export async function compactSession(agent: Pick<Agent, "chooseNext">, conv: any
   const focus = contextText(raw, "instructions", MAX_INSTRUCTIONS);
   return withSessionLock(String(conv.id), async () => {
     const cur = await conv.agent(context);
-    const { modelSet, own, meta } = await readModelChoice(conv, cur); // SessionGone when deleted
+    const choice = await readModelChoice(conv, cur); // SessionGone when deleted
     if (await compactionRunning(conv)) throw new ContextRefused("a compaction is already running", "compacting", 409);
-    const want = agent.chooseNext(cur, modelSet, own, meta);
-    const change: Record<string, unknown> = {};
-    if (want.thinkingLevel && cur.thinkingLevel !== want.thinkingLevel) change.thinkingLevel = want.thinkingLevel;
-    if (want.model && (cur.model?.provider !== want.model.provider || cur.model?.modelId !== want.model.modelId)) change.model = { provider: want.model.provider, modelId: want.model.modelId };
-    const cm = want.codeModeChange && !(await sessionBusy(conv)) ? want.codeModeChange : undefined;
-    if (change.thinkingLevel || change.model || cm) await conv.configure({ ...change, ...(cm ?? {}) }, context);
+    await applyNextChoice(agent, conv, cur, choice);
     return Number(await conv.compact(focus ? maskExec(focus) : undefined, context));
   });
 }

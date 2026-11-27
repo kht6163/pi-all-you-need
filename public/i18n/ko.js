@@ -2794,6 +2794,7 @@
     "sched.windowDays": "{days} {from}–{to}",
     "sched.skipped": "{count}번 건너뜀 · 마지막 {at}",
     "sched.skippedWhy": "지난 메시지가 아직 대기열에 있거나 중지로 보류돼 있으면 그 회차는 보내지 않고 건너뛰어요.",
+    "sched.compacts": "보내기 전 압축", // SHORT
     "sched.new": "새 예약", // SHORT
     "sched.close": "닫기",
     "sched.launcher": "예약 메시지",
@@ -2827,6 +2828,8 @@
     "sched.ed.unit.days": "일", // SHORT
     "sched.ed.between": "이 시간에만",
     "sched.ed.betweenHint": "고른 요일의 이 시간 안에서만 보내요.",
+    "sched.ed.compact": "보내기 전에 압축",
+    "sched.ed.compactHint": "매번 보내기 전에 지난 메시지 앞의 대화를 모두 요약해요. 지난 실행과 그 뒤의 이야기에서 시작하니, 상태를 파일에 두는 정기 작업에 맞아요.",
     "sched.ed.from": "시작",
     "sched.ed.to": "끝",
     "sched.ed.preview": "다음: {times}",

@@ -2770,6 +2770,7 @@
     "sched.windowDays": "{days} {from}〜{to}",
     "sched.skipped": "{count} 回スキップ · 最後 {at}",
     "sched.skippedWhy": "前のメッセージがまだキューで待っているか停止で保留されている間は、その回を送らずにスキップします。",
+    "sched.compacts": "送信前に圧縮", // SHORT
     "sched.new": "新規", // SHORT
     "sched.close": "閉じる",
     "sched.launcher": "予約メッセージ",
@@ -2803,6 +2804,8 @@
     "sched.ed.unit.days": "日", // SHORT
     "sched.ed.between": "この時間帯のみ",
     "sched.ed.betweenHint": "選んだ曜日のこの時間帯にだけ送ります。",
+    "sched.ed.compact": "送信前に圧縮",
+    "sched.ed.compactHint": "送るたびに、前回のメッセージより前の会話をすべて要約します。前回の実行とその後のやり取りから始まるので、状態をファイルに持つ定期作業に向いています。",
     "sched.ed.from": "開始",
     "sched.ed.to": "終了",
     "sched.ed.preview": "次回: {times}",

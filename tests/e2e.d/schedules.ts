@@ -66,10 +66,13 @@ export default [
       await page.eval(type('#sch-list .sch-editing [data-ui-key="sch-amount"]', "2"));
       await page.eval(`${editor}.querySelector('[data-ui-key="sch-unit:hours"]').click()`);
       await page.until(`${editor}.querySelector('[data-ui-key="sch-unit:hours"]').getAttribute("aria-pressed") === "true" && !${editor}.querySelector(".sch-ed-preview").classList.contains("bad") && !${editor}.querySelector(".sch-save").disabled`, "every 2 hours, a preview");
+      // (Stage 6.0p, D335) a repeat may compact first (a one-time message's editor has no such box)
+      await page.eval(`${editor}.querySelector('[data-ui-key="sch-compact"]').click()`);
+      await page.until(`${editor}.querySelector('[data-ui-key="sch-compact"]').checked`, "Compact first checked");
       await page.eval(`${editor}.querySelector(".sch-save").click()`);
-      await page.until(`!${editor} && ${card("2")}`, "the new card");
+      await page.until(`!${editor} && ${card("2")} && ${card("2")}.querySelector(".sch-compacts") && !${card("1")}.querySelector(".sch-compacts")`, "the new card, compacting first");
       list = await schedules(fragSrv.base);
-      expect(list.find((s) => s.id === "2")).toMatchObject({ text: "e2e repeat", every: { minutes: 120 } });
+      expect(list.find((s) => s.id === "2")).toMatchObject({ text: "e2e repeat", every: { minutes: 120 }, compactBefore: true });
       // Esc leaves an open editor first (its card focused), then the sheet
       await page.eval(`${card("2")}.querySelector(".sch-card-main").click()`);
       await page.until(`${editor} && ${editor}.querySelector('[data-ui-key="sch-kind:every"]').getAttribute("aria-pressed") === "true"`, "the repeat's editor");
