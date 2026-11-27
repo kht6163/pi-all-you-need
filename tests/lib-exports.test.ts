@@ -10,8 +10,9 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { I18N_LOCALES } from "../src/static.ts";
 import { ROOT } from "./helpers/env.ts";
-import { libSource, loadLib, missingFrom } from "./helpers/source.ts";
+import { libSource, loadLib, missingFrom, publicSource } from "./helpers/source.ts";
 
 const UI = loadLib();
 const fixture = (name: string) => readFileSync(join(ROOT, "tests", "fixtures", name), "utf8").split("\n").filter(Boolean);
@@ -20,14 +21,20 @@ const fixture = (name: string) => readFileSync(join(ROOT, "tests", "fixtures", n
  * A fresh copy of lib.js (as served: its lib.d fragments too) run against its own root, with the closure's
  * REQUEST_ERRORS (not an export) and the register functions handed out: the page's PiaynLib, and this file's, are never
  * changed by the tests below. (The register functions are exports too since Stage 3.0h, for the lib.d fragments.)
+ * `locale` (Stage 5.8k): the i18n runtime and the four dictionaries in that root first, as the page has them (`I18N`,
+ * `dicts`), started in that language (the root's browser language: no switch of a runtime); without it a text is its key.
  */
-function freshLib() {
+function freshLib(locale = "") {
   const anchor = "root.PiaynLib = api;";
   const src = libSource();
   expect(src.split(anchor).length).toBe(2);
-  const root: any = {};
-  new Function("window", src.replace(anchor, `${anchor} root.inner = { REQUEST_ERRORS, registerCommand, registerErrors, registerSettingsTab, registerShortcut };`))(root);
-  return { lib: root.PiaynLib, ...root.inner };
+  const root: any = locale ? { navigator: { languages: [locale] } } : {};
+  if (locale) {
+    for (const f of [...I18N_LOCALES.map((l) => `i18n/${l}.js`), "i18n.js"]) new Function("window", publicSource(f))(root);
+    expect(root.PiaynI18n.init()).toBe(locale);
+  }
+  new Function("window", src.replace(anchor, `${anchor} root.inner = { REQUEST_ERRORS, UPLOAD_ERRORS, registerCommand, registerErrors, registerSettingsTab, registerShortcut };`))(root);
+  return { lib: root.PiaynLib, I18N: root.PiaynI18n, dicts: root.PiaynLocales, ...root.inner };
 }
 
 /** The keys of an object literal's body as written (full-line comments left out; values are strings). */
@@ -99,6 +106,35 @@ describe("lib.js registries (Stage 3.0e)", () => {
     expect([...keys].sort()).toEqual(Object.keys(freshLib().REQUEST_ERRORS).sort());
     const names = UI.COMMANDS.map((c: any) => c.name);
     expect(names.filter((n: string, i: number) => names.indexOf(n) !== i)).toEqual([]);
+  });
+
+  // (Stage 5.8k, D315) requestErrorText and errText said different things for a code with an err.<code> text but no
+  // entry (the server's words against the text): an entry is needed only for a code whose text is another key
+  const PARAMS = { reason: "project_missing", max: 7, min: 1, count: 2, name: "X_NAME", names: ["A", "B"], client: "cursor", paths: "a.yml", places: "b.bin", status: 503, field: "f", index: 2 };
+  test("requestErrorText: a code with no entry reads its err.<code> text when the dictionaries have one, in every language (the server's words otherwise); attachment codes keep theirs", () => {
+    const own = (o: object, k: string) => Object.prototype.hasOwnProperty.call(o, k);
+    for (const l of I18N_LOCALES) {
+      const f = freshLib(l);
+      const free = Object.keys(f.dicts.ko).filter((k) => k.startsWith("err.")).map((k) => k.slice(4))
+        .filter((c) => /^[a-z_]{1,40}$/.test(c) && !own(f.REQUEST_ERRORS, c) && !f.UPLOAD_ERRORS.has(c));
+      expect(free.length).toBeGreaterThan(0);
+      for (const c of free) expect([l, c, f.lib.requestErrorText(c, "SERVER", PARAMS)]).toEqual([l, c, f.I18N.t(`err.${c}`, PARAMS)]);
+      expect(f.lib.requestErrorText("fs", "SERVER")).toBe(f.I18N.t("upload.err.fs")); // (err.fs is there too: the attachment's text first, as before)
+      for (const c of ["no_such_code_here", "toString", "constructor", "__proto__", "err", "", "Login_busy"]) expect([l, c, f.lib.requestErrorText(c, "SERVER")]).toEqual([l, c, "SERVER"]);
+    }
+  });
+
+  test("requestErrorText: an entry that names its own code's err.<code> key says what the code says without it (same params, every language)", () => {
+    for (const l of I18N_LOCALES) {
+      const f = freshLib(l);
+      const same = Object.entries(f.REQUEST_ERRORS as Record<string, string>).filter(([c, k]) => k === `err.${c}`).map(([c]) => c);
+      expect(same.length).toBeGreaterThan(0);
+      const texts = () => same.map((c) => [l, c, f.lib.requestErrorText(c, "SERVER", PARAMS)]);
+      const before = texts();
+      for (const c of same) delete f.REQUEST_ERRORS[c];
+      expect(texts()).toEqual(before);
+      expect(before.filter(([, , x]) => x === "SERVER" || String(x).startsWith("err."))).toEqual([]); // (each has its text)
+    }
   });
 
   test("SETTINGS_TABS and SHORTCUTS: the Stage 3.0e entries keep their order, general the last tab", () => {

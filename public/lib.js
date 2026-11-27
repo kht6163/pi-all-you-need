@@ -1802,14 +1802,21 @@
   };
   /** Adds a feature's request error codes next to its own code (Stage 3.0e; a section below this one). */
   const registerErrors = (codes) => Object.assign(REQUEST_ERRORS, codes);
-  /** Localized text for an error of POST /messages, /rename or /archive: own codes, then attachment codes, else the server's message. */
+  /**
+   * Localized text for a failed request's error code: a registered code's key, then an attachment code's, then the
+   * code's own "err.<code>" when the dictionaries have it (Stage 5.8k, D315: as errText reads it; an entry is needed
+   * only for a code whose text is another key), else the server's message. params pass through; params.reason (a
+   * deny.<code> key) is localized.
+   */
   function requestErrorText(code, message, params) {
-    if (typeof code === "string" && Object.prototype.hasOwnProperty.call(REQUEST_ERRORS, code)) {
+    const own = typeof code === "string" && Object.prototype.hasOwnProperty.call(REQUEST_ERRORS, code);
+    if (!own && typeof code === "string" && UPLOAD_ERRORS.has(code)) return t(`upload.err.${code}`);
+    const key = own ? REQUEST_ERRORS[code] : typeof code === "string" && /^[a-z_]{1,40}$/.test(code) && I18N() && I18N().has(`err.${code}`) ? `err.${code}` : "";
+    if (key) {
       const p = params && typeof params === "object" ? { ...params } : {};
       if (typeof p.reason === "string" && /^[a-z_]{1,40}$/.test(p.reason)) p.reason = t(`deny.${p.reason}`);
-      return t(REQUEST_ERRORS[code], p);
+      return t(key, p);
     }
-    if (typeof code === "string" && UPLOAD_ERRORS.has(code)) return t(`upload.err.${code}`);
     return message || code || t("error.unknown");
   }
   /** Errors worth a retry button (the same file may succeed later). */
