@@ -6,7 +6,8 @@
 // is left behind: the module ends with the database deleted.
 // Stage 4.5c (D210): the reload's stream names the kept state's cursor (?have=, from the index in localStorage), so its
 // first state is only what is new (a delta: dcResumed), and what the log ends with is the server's full state.
-// Stage 4.6a (D212): the stream also asks for every later state as only what changed (&delta=1): a streaming answer's
+// Stage 4.6a (D212): the stream also asks for every later state as only what changed (&delta=1; &delta=2 since Stage
+// 5.7t6, D311: its streaming item as what it grew by): a streaming answer's
 // pushes come as deltas (dcPushed), merged into the stream's last state, and the log ends with the server's full state.
 // Stage 4.8c (D239): the stream is held with holdRequests (tests/helpers/browser.ts): paused for sure before the page is
 // judged, let go by its id (a bare Fetch.disable can leave a request Chrome has not paused yet hung for good).
@@ -83,16 +84,18 @@ export default [
     },
   },
   {
-    name: "device-cache (Stage 4.6a): a streaming answer's pushes come as only what changed, merged into the server's state",
+    name: "device-cache (Stage 4.6a, 5.7t6): a streaming answer's pushes come as only what changed (its text as what it grew by), merged into the server's state",
     timeout: 30_000,
     async run(ctx) {
       const { page } = ctx;
       const sid = await page.eval<string>(`current`);
-      expect(await page.eval<string>(`events.url`)).toMatch(new RegExp(`/api/sessions/${sid}/events\\?have=1\\.[^&]+&delta=1$`));
-      const before = await page.eval<number>(`dcPushed`);
+      expect(await page.eval<string>(`events.url`)).toMatch(new RegExp(`/api/sessions/${sid}/events\\?have=1\\.[^&]+&delta=2$`));
+      const before = await page.eval<number>(`dcPushed`), grownBefore = await page.eval<number>(`dcGrown`);
       await submit(page, "STUB_LONG:300");
       await page.until(`!busy && [...document.querySelectorAll("#col .msg-assistant")].some((n) => n.textContent.includes("w300"))`, "the long answer");
       expect(await page.eval<number>(`dcPushed`)).toBeGreaterThan(before + 2);
+      // (Stage 5.7t6, D311) delta=2: the streaming answer came as what it grew by, push after push
+      expect(await page.eval<number>(`dcGrown`)).toBeGreaterThan(grownBefore + 2);
       expect(await page.eval<boolean>(`fetch("/api/sessions/${sid}/state").then((r) => r.json()).then((st) => JSON.stringify(st.items) === JSON.stringify(lastState.items) && !("delta" in lastState) && typeof lastState.rev === "string" && !dcNoHave.has(current))`)).toBe(true);
       expect(await page.eval<number>(`[...document.querySelectorAll("#col .msg-assistant")].length`)).toBe(2);
       expect(page.errors).toEqual([]);

@@ -30,6 +30,7 @@ const dcNoHave = new Set(); // sessions whose stream opens again without a curso
 let dcSeq = 0; // bumped by every session stream that opens: a state waiting for an older one's kept state is dropped
 let dcResumed = 0; // states made from only what was new (a delta), since the load
 let dcPushed = 0; // states made from a push's delta (only what changed since the one before, Stage 4.6a), since the load
+let dcGrown = 0; // of those, the ones whose streaming item came as what it grew by (Stage 5.7t6, D311), since the load
 /** What kept sessions are good for now (/api/me cache), or null. The first call of a load starts dcBoot. */
 function dcCtx() {
   const ctx = deviceCacheCtx(lastMe, dcSignedOutMe);
@@ -281,7 +282,9 @@ App.onSse("open", () => { dcCtx(); }, { stream: "both", order: 137 }); // a load
 // or not this tab kept the session and also with the device cache off (the stream's last state is in memory anyway):
 // each state it sends names itself (rev), a later one names the state it extends (delta.base) and is merged only into
 // that one, the state this stream's message before made (lib deviceCachePush); one that does not fit opens the stream
-// again as before 4.6a (dcAgain: no cursor, no deltas), unless a whole state comes first.
+// again as before 4.6a (dcAgain: no cursor, no deltas), unless a whole state comes first. (Stage 5.7t6, D311) It asks
+// delta=2: a streaming item (a live answer, thinking, a running call's output) also comes as what it grew by
+// (delta.grow, lib deviceCachePush); a server that does not know "2" sends every state whole, as without the flag.
 /** The session's stream opens (openSession): {query, take} (deltas, and what this tab kept of it), or nothing. */
 function dcStream(id) {
   const seq = ++dcSeq;
@@ -293,7 +296,7 @@ function dcStream(id) {
     if (m && m.owner === ctx.owner && m.build === ctx.build) { have = deviceCacheHave(m.state); base = m.state; }
     else if (dcLoading && dcLoading.id === id) { have = dcIndexRead().get(id) || ""; base = dcLoading.p; }
   }
-  return { query: `${have ? `have=${encodeURIComponent(have)}&` : ""}delta=1`, take: dcTake(id, seq, have, have ? base : null) };
+  return { query: `${have ? `have=${encodeURIComponent(have)}&` : ""}delta=2`, take: dcTake(id, seq, have, have ? base : null) };
 }
 App.on("sessionStream", dcStream, 156);
 /**
@@ -312,7 +315,7 @@ function dcTake(id, seq, have, base) {
     let s = null;
     try { s = push ? deviceCachePush(last, msg) : have && deviceCacheHave(kept) === have ? deviceCacheMerge(kept, msg) : null; } catch {}
     if (!s) { dcAgain(id, seq); return null; }
-    if (push) dcPushed++;
+    if (push) { dcPushed++; if (msg.delta.grow !== undefined) dcGrown++; }
     else dcResumed++;
     last = s;
     return s;
