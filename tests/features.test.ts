@@ -10,6 +10,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { cleanEnv, ROOT } from "./helpers/env.ts";
 import { registerAboutRoutes } from "../src/features/about.ts";
+import { registerContextOpsRoutes } from "../src/features/context-ops.ts";
 import { registerDebugRoutes } from "../src/features/debug.ts";
 import { registerGoalRoutes } from "../src/features/goals.ts";
 import { registerPlanRoutes } from "../src/features/plan.ts";
@@ -93,6 +94,7 @@ describe("server feature modules (Stage 3.0m)", () => {
  */
 const MOVED_ROUTES: [string, (deps: any) => void, { verbs: string[]; opts: SessionRouteOpts }[]][] = [
   ["registerQueueRoutes", registerQueueRoutes, [{ verbs: ["queue"], opts: { sub: ID_SUB } }]], // 5.7s9
+  ["registerContextOpsRoutes", registerContextOpsRoutes, [{ verbs: ["compact", "reset", "instructions"], opts: {} }]], // 5.7s10
 ];
 
 describe("session route modules moved out of src/server.ts (Stage 5.7s9 on)", () => {
