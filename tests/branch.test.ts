@@ -224,8 +224,8 @@ describe("branch in /state and the SSE state", () => {
     writeFileSync(join(G, "a.txt"), "a\n");
     hostGit(G, ["init", "-q"]); hostGit(G, ["add", "-A"]); hostGit(G, ["commit", "-qm", "init"]);
     const { id } = await session(G);
-    expect((await get(`/api/sessions/${id}/state`)).j).toMatchObject({ branch: "main" });
-    expect("detached" in (await get(`/api/sessions/${id}/state`)).j).toBe(false);
+    // the first state may come before the head read (branchPending, HEAD_WAIT_MS; seen under load in wave 5.8): wait for it
+    expect("detached" in await stateUntil(id, (st) => st.branch === "main")).toBe(false);
     hostGit(G, ["checkout", "-qb", "feature/x"]);
     expect((await stateUntil(id, (st) => st.branch === "feature/x")).branch).toBe("feature/x");
     const sha = hostGit(G, ["rev-parse", "HEAD"]).trim();
