@@ -19,14 +19,19 @@
 # With $GH_CONFIG_DIR a folder, every call first runs `git status` where it was started, then is recorded in $GH_CONFIG_DIR/gh.log: cwd, GH_HOST, GH_REPO,
 # GH_PROMPT_DISABLED, GIT_CONFIG_KEY_0, then the arguments, NUL-separated, the call ended by a 0x1e byte, and after that
 # byte (Stage 3.4j) whether GH_TOKEN / GITHUB_TOKEN / GH_ENTERPRISE_TOKEN came with it: "tok"/"" each, NUL-separated, ended
-# by a 0x1f byte (tests/pr-watch-http.test.ts reads both).
+# by a 0x1f byte (tests/pr-watch-http.test.ts reads both). A record is one write (Stage 5.9i): a gh killed while writing it
+# (src/github.ts SIGKILLs a stopped watch's call) leaves all of it or none.
 d="${GH_CONFIG_DIR:-/nonexistent}/fake"
 if [ -n "${GH_CONFIG_DIR:-}" ] && [ -d "$GH_CONFIG_DIR" ]; then
   # as a real gh may: a git in its own cwd with the environment it was given (a cwd in a project, or a missing GIT_DIR /
   # GIT_CONFIG_* in ghEnv, would let that project's hostile .git/config run: the HTTP test's fsmonitor marker)
   git status --porcelain >/dev/null 2>&1 || true
-  { printf '%s\0' "$PWD" "${GH_HOST-<unset>}" "${GH_REPO-<unset>}" "${GH_PROMPT_DISABLED-<unset>}" "${GIT_CONFIG_KEY_0-<unset>}" "$@"; printf '\036'
-    printf '%s\0' "${GH_TOKEN:+tok}" "${GITHUB_TOKEN:+tok}" "${GH_ENTERPRISE_TOKEN:+tok}"; printf '\037'; } >> "$GH_CONFIG_DIR/gh.log"
+  # (Stage 5.9i) one printf, so one write(2) to the O_APPEND log: four printfs were four writes, and a call killed
+  # between them left a record without its 0x1f, inside whose token part the next call's whole record was read (the
+  # Enterprise test's records() then missed the gate's `config get`, wave 5.6 and 5.8)
+  f=""; for _ in 1 2 3 4 5 "$@"; do f="$f%s\\0"; done
+  printf "$f\\036%s\\0%s\\0%s\\0\\037" "$PWD" "${GH_HOST-<unset>}" "${GH_REPO-<unset>}" "${GH_PROMPT_DISABLED-<unset>}" "${GIT_CONFIG_KEY_0-<unset>}" "$@" \
+    "${GH_TOKEN:+tok}" "${GITHUB_TOKEN:+tok}" "${GH_ENTERPRISE_TOKEN:+tok}" >> "$GH_CONFIG_DIR/gh.log"
 fi
 answer() {
   if [ -f "$d/$1.fail" ]; then cat "$d/$1.fail" >&2; exit 1; fi

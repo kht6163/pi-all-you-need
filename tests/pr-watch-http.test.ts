@@ -348,3 +348,22 @@ describe.skipIf(!hasGit)("PR watch over HTTP (fake gh)", () => {
     } finally { await plain.stop(); }
   }, 30_000);
 });
+
+// (Stage 5.9i) The "Enterprise remote" test's intermittent empty `named` (wave 5.6) and missing gate: the fake wrote a
+// record in four write(2)s, and a stopped watch's look (src/github.ts SIGKILLs its gh on the abort) killed between them
+// left a record without its 0x1f, in whose token part records() then read the next call's whole record. strace counts
+// the writes to gh.log (skipped where strace cannot trace its child).
+const straceOk = !!Bun.which("strace") && Bun.spawnSync(["strace", "-o", "/dev/null", "true"]).exitCode === 0;
+describe.skipIf(!straceOk)("the fake gh's record (Stage 5.9i)", () => {
+  test("one write(2) per gh.log record (a call killed while writing leaves all of it or none), the same bytes as before", () => {
+    const dir = join(tmp, "one-write");
+    mkdirSync(dir, { recursive: true });
+    const trace = join(dir, "trace"), log = join(dir, "gh.log");
+    writeFileSync(log, "");
+    const args = ["pr", "view", "7", "--repo", "ghe.example.com/o/n", "--json", "number,url%s\\0x"];
+    const r = Bun.spawnSync(["strace", "-qq", "-e", "trace=write", "-P", log, "-o", trace, FAKE_GH, ...args], { env: { PATH: process.env.PATH ?? "/usr/bin:/bin", GH_CONFIG_DIR: dir, GH_TOKEN: "x" }, cwd: dir });
+    expect(r.exitCode).toBe(0);
+    const writes = readFileSync(trace, "utf8").split("\n").filter((l) => /^write\(/.test(l));
+    expect([writes.length, readFileSync(log, "latin1")]).toEqual([1, `${[dir, "<unset>", "<unset>", "<unset>", "<unset>", ...args].join("\0")}\0\x1etok\0\0\0\x1f`]);
+  });
+});
