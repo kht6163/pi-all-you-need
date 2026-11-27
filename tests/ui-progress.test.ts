@@ -32,7 +32,7 @@ function workPage() {
   const el = (tag: string, cls?: string, text?: string) => { const n: any = fakeDoc.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; };
   const env: Record<string, unknown> = {
     $: (id: string) => ids.get(id), el, t: (k: string, p?: any) => withLocale("en", () => I18N.t(k, p)), document: { activeElement: null },
-    progressOf: UI.progressOf, workChipOf: UI.workChipOf, workGoalState: UI.workGoalState, applyProgress: () => new Set(), knownSessions: () => [], progRows: () => {},
+    progressOf: UI.progressOf, workChipOf: UI.workChipOf, workGoalState: UI.workGoalState, applyProgress: () => new Set(), knownSessions: () => [], progRows: () => {}, progHeardRows: () => {},
     progHide: () => {}, workGoalEdit: () => {}, workGoalDrop: () => {},
   };
   const fns = ["progState", "workGoalText", "workGoalLine", "progPaint", "ppButton", "progFill"].map((n) => `${fnBody(app0, n)}\n}\n`).join("");
@@ -79,6 +79,37 @@ describe("plan progress (Stage 5.2d)", () => {
     expect(UI.progressRowOf({})).toBeNull();
   });
 
+  test("(Stage 5.9c, D324) numbers the rows took from a sessions event or the open session's state are kept as a row patch: a list the server made before them, taken after, gets them again; the same numbers add no patch", () => {
+    const rows: any[] = [{ id: "1" }, { id: "2" }], heard: ((rows: any[]) => void)[] = [], drawn: string[][] = [];
+    const env: Record<string, unknown> = { applyProgress: UI.applyProgress, knownSessions: () => rows, progRows: (ids: Set<string>) => drawn.push([...ids]), heardRows: (p: (rows: any[]) => void) => heard.push(p),
+      progressOf: UI.progressOf, workChipOf: () => null, progPaint: () => {} };
+    const fns = ["progHeardRows", "onProgressActivity", "progState"].map((n) => `${fnBody(app0, n)}\n}\n`).join("");
+    const h = new Function(...Object.keys(env), `let progNow = null, workNow = null, current = "2";\nconst progHeard = { event: "", state: "" };\n${fns}return { on: onProgressActivity, state: progState };`)(...Object.values(env));
+    h.on({ data: JSON.stringify({ busy: ["1"], progress: { 1: [1, 3, 1] } }) });
+    expect([rows[0].progress, drawn, heard.length]).toEqual([{ done: 1, total: 3, blocked: 1 }, [["1"]], 1]);
+    h.on({ data: JSON.stringify({ busy: [], progress: { 1: [1, 3, 1] } }) }); // (every event carries the recent numbers: the same, no patch)
+    h.on({ data: JSON.stringify({ busy: [] }) });
+    h.on({ data: "not json" });
+    expect(heard.length).toBe(1);
+    // the list the server made before that event (the row had no numbers then), taken after it: the patch puts them back
+    const stale: any[] = [{ id: "1" }, { id: "2", progress: { done: 1, total: 2 } }];
+    for (const p of heard) p(stale);
+    expect(stale.map((r) => r.progress)).toEqual([{ done: 1, total: 3, blocked: 1 }, { done: 1, total: 2 }]);
+    // numbers gone (0) are a change too
+    h.on({ data: JSON.stringify({ progress: { 1: 0 } }) });
+    expect([heard.length, rows[0].progress]).toEqual([2, undefined]);
+    heard[1]!(stale);
+    expect(stale[0].progress).toBeUndefined();
+    // the open session's own state: its row's numbers, kept the same way (each push with the same numbers: no patch)
+    const state = { progress: { done: 2, total: 4, now: "c", source: "answer", steps: [] } };
+    h.state(state);
+    h.state(state);
+    expect([rows[1].progress, heard.length]).toEqual([{ done: 2, total: 4 }, 3]);
+    const stale2: any[] = [{ id: "2" }];
+    heard[2]!(stale2);
+    expect(stale2[0].progress).toEqual({ done: 2, total: 4 });
+  });
+
   test("Running now: a session's progress read safely, only when it has one", () => {
     const v = UI.runningView({ sessions: [{ id: "1", title: "A", busy: true, checklist: { done: 1, total: 2, now: "b" } }, { id: "2", title: "B", busy: true, checklist: { done: 5, total: 2 } }] });
     expect(v.sessions[0].checklist).toEqual({ done: 1, total: 2, blocked: 0, now: "b", nowBlocked: false });
@@ -93,7 +124,7 @@ describe("plan progress (Stage 5.2d)", () => {
     expect(hookFns(app, "sessionRow")).toContain("progRow");
     for (const hook of ["sessionOpen", "sessionClose"]) expect(hookFns(app, hook)).toContain("() => { progNow = null; workNow = null; progClose(false); progPaint(); }");
     expect(hookFns(app, "relocalize")).toContain('() => { progKey = ""; progPaint(); }');
-    expect(sseRegs(app).find((r) => r.event === "sessions" && r.fn.includes("applyProgress"))).toMatchObject({ stream: "both", order: 162 });
+    expect(sseRegs(app).find((r) => r.event === "sessions" && r.fn.includes("onProgressActivity"))).toMatchObject({ stream: "both", order: 162 });
     expect(overlayRegs(app).find((r) => r.name === "progress")?.closeOn).toMatchObject({ "open:menu": 22, login: 12, hashchange: 22 });
     const html = htmlSource();
     expect(html.indexOf('id="progress-chip"')).toBeGreaterThan(html.indexOf('id="goal-chip"'));

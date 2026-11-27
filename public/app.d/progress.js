@@ -19,7 +19,9 @@ function progState(state) {
   progPaint();
   const own = progNow ? { done: progNow.done, total: progNow.total, ...(progNow.blocked ? { blocked: progNow.blocked } : {}) } : undefined;
   const ev = { progress: { [current]: own ? [own.done, own.total, own.blocked || 0] : 0 } };
-  if (current) progRows(applyProgress(knownSessions().filter((r) => r && r.id === current), ev));
+  if (!current) return;
+  progHeardRows(ev); // (Stage 5.9c, D324: as a `sessions` event's numbers, onProgressActivity)
+  progRows(applyProgress(knownSessions().filter((r) => r && r.id === current), ev));
 }
 App.on("state", progState, 42);
 App.on("sessionOpen", () => { progNow = null; workNow = null; progClose(false); progPaint(); }, 42);
@@ -214,7 +216,29 @@ function progRows(ids) {
     else line.insertBefore(m, line.querySelector(".s-state"));
   }
 }
-App.onSse("sessions", (ev) => { try { progRows(applyProgress(knownSessions(), JSON.parse(ev.data))); } catch {} }, { stream: "both", order: 162 }); // (after the row status's, 10)
+/**
+ * (Stage 5.9c, D324) Numbers the rows took from an event (a `sessions` event's progress part, or the open session's own
+ * state, progState) are kept as a row patch too (app.js heardRows, as titles and tags, D243): a list the server made
+ * before them and taken after (the send asks the list once its POST is answered, while the answer is on its way) gets
+ * them again (replayRows) instead of taking the row's mark away until the next event. A patch only when they changed
+ * (every `sessions` event carries the recent numbers; a state push comes with each streamed piece): `progHeard` per
+ * source, the last numbers as text.
+ */
+const progHeard = { event: "", state: "" };
+function progHeardRows(ev, from = "state") {
+  const got = ev && ev.progress && typeof ev.progress === "object" ? JSON.stringify(ev.progress) : "";
+  if (!got || got === progHeard[from]) return;
+  progHeard[from] = got;
+  heardRows((rows) => { applyProgress(rows, ev); });
+}
+function onProgressActivity(ev) {
+  try {
+    const data = JSON.parse(ev.data);
+    progHeardRows(data, "event");
+    progRows(applyProgress(knownSessions(), data));
+  } catch {}
+}
+App.onSse("sessions", onProgressActivity, { stream: "both", order: 162 }); // (after the row status's, 10)
 
 // ---- the progress tool's card (Stage 5.2e, D275): the list a call left ("Progress 3/7 · Now: …") or that it removed it
 function progCallCard(n, item, body) {

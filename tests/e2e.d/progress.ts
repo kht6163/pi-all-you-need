@@ -132,4 +132,27 @@ export default [
       expect(page.errors).toEqual([]);
     },
   },
+  {
+    name: "progress (Stage 5.9c, D324): a list the server made while the checklist answer was on its way, taken after the row mark came, keeps the mark",
+    timeout: 30_000,
+    async run(ctx) {
+      const { page } = ctx;
+      const sid = await freshSession(ctx);
+      // every list the page asks from now on: the server answers it, the page holds the answer back until let go
+      await page.eval(`(() => { const f = window.fetch; window.__e2eLists = []; window.__e2eListFetch = f;
+        window.fetch = (u, o) => { const p = f(u, o); if (String(u) !== "/api/sessions") return p; const l = { made: false }; window.__e2eLists.push(l); return p.then((r) => { l.made = true; return new Promise((go) => { l.go = () => go(r); }); }); }; })()`);
+      try {
+        // the checklist, then words enough that the answer is still on its way when the send's own list is made (the
+        // send asks the list once its POST is answered: that list has no numbers for the row)
+        await submit(page, `Plan:\n- [x] a\n- [ ] b\n- [~] c\n\n${"more ".repeat(400)}`);
+        await page.until(`!busy && !sending && ${ROW_MARK(sid)} && window.__e2eLists.length > 0 && window.__e2eLists.every((l) => l.made)`, "the row mark from the sessions event, the send's list answered and held");
+      } finally {
+        await page.eval(`(() => { window.fetch = window.__e2eListFetch; for (const l of window.__e2eLists) if (l.go) l.go(); })()`);
+      }
+      // taken now, after the event: the row keeps the numbers the event gave it
+      await page.until(`listOrder.taken === listOrder.asked`, "the held lists taken");
+      expect(await page.eval<string | null>(`(${ROW_MARK(sid)} || {}).textContent || null`)).toBe("1/3");
+      expect(page.errors).toEqual([]);
+    },
+  },
 ] satisfies E2EStep[];
