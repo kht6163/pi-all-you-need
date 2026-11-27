@@ -1371,7 +1371,10 @@ not go, the composer says so and keeps the text. Queued bubbles are dimmed with 
 (끼어들기 대기 / 대기열) and an x that withdraws one; 모두 취소 withdraws all (a message already placed cannot be
 withdrawn: a soft notice says so). On a phone the bar stays one line: its labels never wrap, the count shortens with
 an ellipsis if it must, and on a low screen (480 px tall or less: a phone's keyboard up) the message box shows two lines
-of text (the rest scrolls inside it) with tighter spacing, so the chat keeps some room. Withdrawn text is not put back into the composer (the bubble shows display-masked
+of text (the rest scrolls inside it) with tighter spacing, so the chat keeps some room; there the top bar is one row
+(the meter, Changes, PiP and the work and schedule chips come back with the keyboard down; the session menu, the
+launcher and Alt+A reach them meanwhile), and on a phone the model and plan chips under the box and the subagents
+line wait too (/model, /plan and the session menu still work). Withdrawn text is not put back into the composer (the bubble shows display-masked
 text). Queued text is shown up to 4000 characters; at most 10 messages can wait (the 11th send is refused, the text
 stays in the composer). **Esc twice within 1 s** stops the run: not during IME composition, not on key auto-repeat,
 not while idle; the Esc that closes the drawer or clears the search box does not count; the first press shows a hint.

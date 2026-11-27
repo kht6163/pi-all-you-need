@@ -633,6 +633,10 @@ kbd{ font:500 11px/1 var(--font-mono); color:var(--fg-subtle); border:1px solid 
   .composer-wrap{ padding-top:var(--s-1); padding-bottom:calc(var(--s-2) + env(safe-area-inset-bottom)); }
   .composer{ padding-top:var(--s-1); padding-bottom:var(--s-1); row-gap:var(--s-1); }
   .queue-bar{ margin-bottom:var(--s-1); }
+  /* (Stage 5.8w, D318; user's decision) the top bar is one row: its first row's parts only (the menu, the project, the
+     title, the state, +); the row below it (the meter, Changes, PiP, the work and schedule chips, the pills) waits until
+     the keyboard goes down: each has another way in (the session menu, the launcher, Alt+A, /compact) */
+  .topbar::after, .topbar > :not(:is(#menu, #proj-chip, .title, .status-pill, #new-top, .home-menu)){ display:none; }
 }
 /* ---------- settings (#settings/<tab>): a dialog over the app (the sidebar and the chat are inert behind it). Desktop:
    a large centered panel, tabs in a column on the left. Below 900px (the drawer breakpoint): full screen, tabs as a
@@ -921,6 +925,11 @@ textarea.flow-input{ height:auto; min-height:40px; padding:var(--s-2) var(--s-3)
   .model-chip{ order:5; height:30px; max-width:calc(100% - var(--s-2)); margin:-2px 0 2px; }
   .composer:has(#plan-chip:not([hidden])) .model-chip{ max-width:calc(100% - 7em); } /* (room for the plan chip beside it) */
   .plan-chip{ order:5; height:30px; margin:-2px 0 2px; }
+}
+/* (Stage 5.8w, D318) a phone with its keyboard up: that chip line waits too, as the top bar's second row does (the model:
+   /model or the line again once the keyboard goes down; plan mode: the session menu, /plan); the text field keeps its row */
+@media (max-width: 599px) and (max-height: 480px){
+  .composer::after, .composer .model-chip, .composer .plan-chip{ display:none; }
 }
 /* Japanese and Chinese have no spaces between words: keep-all (for Korean) would not break their lines at all */
 html:lang(ja) body, html:lang(zh) body{ word-break:normal; }

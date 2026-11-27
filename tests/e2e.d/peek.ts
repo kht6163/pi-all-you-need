@@ -11,7 +11,8 @@
 // Back and the backdrop close the preview only (the focus back on the board's Open), Go to session closes both.
 // Stage 5.8v (D321): the area of a session's subagents: none without any; on a wide screen a panel on the right beside
 // the chat (not over the composer), folded to a rail by its button and kept so after a reload; on a phone a line above
-// the composer that opens the same rows as a sheet from the bottom, a row's preview one layer over it.
+// the composer that opens the same rows as a sheet from the bottom, a row's preview one layer over it. Stage 5.8w (D318):
+// no line on a low screen (a phone's keyboard up).
 import { expect } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -201,6 +202,11 @@ export default [
         await page.until(`!${SHOWN} && ${layers(1)} && !document.getElementById("lp-sheet").inert`, "Esc: the sheet again");
         await page.key("Escape", "Escape", 27);
         await page.until(`document.getElementById("lp-sheet").hidden && ${layers(0)} && document.getElementById("lp").contains(document.getElementById("lp-body")) && document.activeElement === document.getElementById("lp-line")`, "Esc: closed, the rows back in the panel, the focus on the line");
+        // (Stage 5.8w, D318) a phone's keyboard up (480 px tall or less): no line, the log keeps its room; down: back
+        await page.send("Emulation.setDeviceMetricsOverride", { width: 360, height: 320, deviceScaleFactor: 2, mobile: true });
+        await page.until(`innerHeight === 320 && !document.getElementById("lp-line").getClientRects().length && !document.getElementById("lp-line").hidden`, "360 x 320: no line");
+        await page.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+        await page.until(`innerHeight === 844 && document.getElementById("lp-line").getClientRects().length`, "390 x 844: the line again");
       } finally {
         await page.send("Emulation.setTouchEmulationEnabled", { enabled: false });
         await page.send("Emulation.clearDeviceMetricsOverride", {});

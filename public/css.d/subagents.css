@@ -71,6 +71,9 @@
 .app[data-lp] .status-pill{ flex:none; white-space:nowrap; }
 .lp-line:focus-visible{ outline:2px solid var(--ring); outline-offset:1px; }
 @media (max-width: 899px) and (pointer: coarse){ .lp-line:not([hidden]){ min-height:44px; } }
+/* (Stage 5.8w, D318) a low screen (a phone's keyboard up, 480 px or less): no line (the log keeps its room); the
+   session menu's Subagents opens the sheet, and the line is back once the keyboard goes down */
+@media (max-width: 899px) and (max-height: 480px){ .lp-line:not([hidden]){ display:none; } }
 /* the phone's sheet: from the bottom, at most 75% of the screen */
 .lp-sheet{ place-items:end center; padding:0; }
 .lp-sheet-panel{ width:100%; max-width:640px; max-height:min(75vh, 640px); max-height:min(75dvh, 640px); padding:0 0 env(safe-area-inset-bottom); gap:0; border-radius:var(--r-xl) var(--r-xl) 0 0; border-top-color:var(--accent); overflow:hidden; }

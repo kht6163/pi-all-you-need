@@ -3,7 +3,9 @@
 // wraps: at 360 px "Steer" broke as "Stee / r" and "끼어들기" as "끼어들 / 기", and the bar took three lines' height),
 // the text field shows two lines (the rest scrolls inside it), and the log keeps its room (it had none at 360 x 320,
 // 40 px at 360 x 380); the document never scrolls. A tall phone (390 x 844) and a desktop keep the 200 px field. The
-// held answer is stopped, the emulation and the language put back in any case.
+// held answer is stopped, the emulation and the language put back in any case. Stage 5.8w (D318): at 480 px tall or less
+// the top bar is one row and the composer's chip line waits too, so the log has 120 px or more at 360 x 320 (76 before);
+// at 390 x 844 both are as before.
 import { expect } from "bun:test";
 import { freshSession, postFromPage, submit, type E2EStep } from "../helpers/e2e.ts";
 import type { Page } from "../helpers/browser.ts";
@@ -32,7 +34,8 @@ const MEASURE = `(() => {
   const text = document.getElementById("text");
   return { parts: parts.map((n) => n.textContent), wrapped: parts.filter((n) => lines(n) > 1).map((n) => n.textContent),
     spread: Math.round(Math.max(...mid) - Math.min(...mid)), field: Math.round(text.getBoundingClientRect().height), scrolls: text.scrollHeight > text.clientHeight,
-    log: Math.round(document.getElementById("log").getBoundingClientRect().height), over: document.scrollingElement.scrollHeight - innerHeight };
+    log: Math.round(document.getElementById("log").getBoundingClientRect().height), over: document.scrollingElement.scrollHeight - innerHeight,
+    bar: Math.round(document.querySelector(".topbar").getBoundingClientRect().height), meter: document.getElementById("meter").getClientRects().length > 0, chip: document.getElementById("model-chip").getClientRects().length > 0 };
 })()`;
 
 export default [
@@ -57,7 +60,9 @@ export default [
           // every part shown (Steer, Queue, Interrupt, the count, Cancel all), none wrapped, on one line
           expect([loc, m.parts.length, m.wrapped, m.spread <= 4]).toEqual([loc, 5, [], true]);
           // two lines of the draft (24 px each and the field's padding), the rest inside it; the log keeps room
-          expect([loc, m.field <= 64, m.scrolls, m.log >= 64, m.over]).toEqual([loc, true, true, true, 0]);
+          expect([loc, m.field <= 64, m.scrolls, m.log >= 120, m.over]).toEqual([loc, true, true, true, 0]);
+          // (Stage 5.8w) the top bar one row (its meter row waits), the composer's chip line too
+          expect([loc, m.bar <= 56, m.meter, m.chip]).toEqual([loc, true, false, false]);
         }
         await language(page, "ko");
         await size(page, 360, 380, true);
@@ -65,7 +70,7 @@ export default [
         // a tall phone and a desktop: the field as before (the draft's eight lines up to 200 px), the bar one line
         await size(page, 390, 844, true);
         const tall = await page.eval<any>(MEASURE);
-        expect([tall.field >= 190, tall.wrapped, tall.spread <= 4, tall.over]).toEqual([true, [], true, 0]);
+        expect([tall.field >= 190, tall.wrapped, tall.spread <= 4, tall.over, tall.bar > 56, tall.meter, tall.chip]).toEqual([true, [], true, 0, true, true, true]);
       } finally {
         await page.send("Emulation.setTouchEmulationEnabled", { enabled: false });
         await page.send("Emulation.setUserAgentOverride", { userAgent: "" });
