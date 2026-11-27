@@ -1,0 +1,85 @@
+/**
+ * The Changes view's route (Stage 2.5a, src/changes.ts; moved out of src/server.ts in Stage 5.7s12, review R8 S9,
+ * unchanged): GET /api/sessions/<id>/changes, /changes/diff, POST /changes/revert, registered by registerChangesRoutes
+ * with src/server.ts sessionRoute where the handler was.
+ */
+import { noteRevert, SessionGone, sessionEdits, sessionOccupied, sessionProject, sessionWorktree, withSessionLock, type Agent } from "../agent.ts";
+import type { Backends } from "../backend.ts";
+import { changesIn, ChangesError, diffOf, maskChanges, revertFile, type Changes } from "../changes.ts";
+import { maskAll, maskAllClipped } from "../mask.ts";
+import type { ProjectStore } from "../projects.ts";
+import { refusalBody } from "../refusal.ts";
+import type { BranchFolder } from "./branches.ts";
+import type { CodedError, Json, Log, SessionRouteFn } from "./route.ts";
+
+export type ChangesRouteDeps = {
+  sessionRoute: SessionRouteFn; json: Json; log: Log; agent: Agent; codedError: CodedError;
+  projects: Pick<ProjectStore, "resolveFor">; backends: Pick<Backends, "get">;
+  /** src/server.ts folderOf: the session's folder (its worktree, else the project root) and its backend. */
+  folderOf: (conv: any) => Promise<BranchFolder>;
+  /** src/server.ts folderSessions (features/branches.ts folderSharing): the other sessions working in that folder. */
+  folderSessions: (f: BranchFolder, except: string) => Promise<{ pids: string[]; sessions: any[] }>;
+};
+
+export function registerChangesRoutes({ sessionRoute, json, log, agent, codedError, projects, backends, folderOf, folderSessions }: ChangesRouteDeps): void {
+  const changesLooks = new Map<string, Promise<Changes>>(); // GET /api/sessions/:id/changes under way, by session
+  // The Changes view (Stage 2.5a, src/changes.ts): the session folder's uncommitted changes (git in the project's
+  // sandbox, in the session's folder: its worktree if any) and the files the agent edited in the session (its tool
+  // calls; also outside git). GET /changes -> {git, noCommits?, files: [{path, from?, status: M|A|D|R|??, added?,
+  // removed?, byPi, masked?}], more, piOnly: [{path, entryId, masked?}]} (paths display-masked; a masked one cannot be
+  // asked for). One look at a time per session (a second request shares it). GET /changes/diff?path= -> {path,
+  // status, diff, truncated} (git diff HEAD / --no-index for a new file, --no-ext-diff --no-textconv, at most
+  // MAX_DIFF bytes, display-masked). POST /changes/revert {path} -> {ok, path, kind: restored | deleted}: under the
+  // session lock, refused while the session works (409 session_busy; an answer, queued messages or a "!" command:
+  // agent.ts sessionOccupied, Stage 3.3a) and while another session working in the same folder does (409 sessions_busy
+  // {busy}: the project root's sessions, or a worktree's owner and its linked sessions; features/branches.ts folderSharing).
+  // Only the caller's lock is held (nested session locks are branches.ts' withLocks' alone): another session can start
+  // work right after the check, as it could right after the revert. A transcript note tells the agent.
+  // 404 no_such_change (not a path git lists as changed), 409 not_revertible {reason}, 400 bad_path, 500 git_failed.
+  sessionRoute("changes", { sub: /^(?:diff|revert)$/ }, async ({ req, url, len, smallJson, conv, id, sub, gone }) => {
+    if (!((req.method === "GET" && sub !== "revert") || (req.method === "POST" && sub === "revert"))) return;
+    try {
+      const p = projects.resolveFor({ conversationId: conv.id, projectId: (await sessionProject(agent, conv)) || null });
+      const target = { sb: backends.get(p), root: p.path, cwd: (await sessionWorktree(agent, conv))?.path };
+      if (sub === undefined) {
+        let look = changesLooks.get(id);
+        if (!look) {
+          look = (async () => maskChanges(await changesIn(target, await sessionEdits(conv))))();
+          changesLooks.set(id, look);
+          look.finally(() => { if (changesLooks.get(id) === look) changesLooks.delete(id); }).catch(() => {});
+        }
+        return json(200, await look);
+      }
+      if (sub === "diff") {
+        const d = await diffOf(target, url.searchParams.get("path"));
+        const shown = maskAllClipped(d.diff);
+        return json(200, { path: maskAll(d.path), status: d.status, diff: shown.text, truncated: d.truncated || shown.truncated });
+      }
+      if (len > 8192) return json(413, { error: "request too large" });
+      const { body, error } = await smallJson(8192);
+      if (error) return error;
+      const path = (body as any)?.path;
+      const kind = await withSessionLock(String(conv.id), async () => {
+        if (await sessionOccupied(conv)) throw new ChangesError(409, "session_busy", "the session is working: stop it first");
+        // One look at the folder for the check and the revert (a Remove worktree before the lock changes it).
+        const f = await folderOf(conv);
+        let busy = 0;
+        for (const c of (await folderSessions(f, String(conv.id))).sessions) if (await sessionOccupied(c)) busy++;
+        if (busy) throw new ChangesError(409, "sessions_busy", "another session working in this folder is busy: stop it first", { busy });
+        const kind = await revertFile({ sb: f.sb, root: f.root, cwd: f.worktree ? f.cwd : undefined }, path);
+        await noteRevert(conv, path, kind);
+        return kind;
+      });
+      changesLooks.delete(id);
+      log(`session ${id}: reverted ${maskAll(String(path))} (${kind})`);
+      return json(200, { ok: true, path: maskAll(String(path)), kind });
+    } catch (e) {
+      if (e instanceof ChangesError) {
+        if (e.code === "git_failed") log(`session ${id}: changes: ${maskAll(e.message)}`);
+        return json(e.status, refusalBody(e, "message"));
+      }
+      if (e instanceof SessionGone) return gone();
+      return codedError(e);
+    }
+  });
+}

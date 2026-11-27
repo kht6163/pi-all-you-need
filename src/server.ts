@@ -6,7 +6,7 @@ import { homedir } from "node:os";
 import { deviceId, ensureDirs, modelsJsonPath, resolvePaths } from "./home.ts";
 import type { CodeMode } from "./codemode.ts";
 import { COMPACTION_FILE, compactionReader } from "./compaction.ts"; // data/compaction.json (Stage 3.9x, D182)
-import { archiveSession, context, createSession, deleteSession, deleteSessionLocked, exportSession, getSession, imageInput, listSessions, openAgent, projectSessions, renameSession, sendMessage, sessionModelInfo, sessionProject, sessionOccupied, sessionEdits, noteRevert, setSessionModel, runStartedAt, stoppedTasks, stopSession, summarize, historyItems, toolResultText, toolResultImage, MAX_HISTORY_LIMIT, searchSession, MAX_SEARCH_QUERY, clearGoal, forkPoint, forkSession, branchSession, resendPoint, resendText, resendFork, checkSendable, checkModelChoice, forkedFromInfo, isForkAncestor, ForkRefused, attachWorktree, sessionWorktree, worktreeField, worktreeSharers, sessionFolder, withSessionLock, InputRejected, QueueFull, SessionGone, TitleInvalid, type Agent, type ThinkingLevel } from "./agent.ts";
+import { archiveSession, context, createSession, deleteSession, deleteSessionLocked, exportSession, getSession, imageInput, listSessions, openAgent, projectSessions, renameSession, sendMessage, sessionModelInfo, sessionProject, sessionOccupied, setSessionModel, runStartedAt, stoppedTasks, stopSession, summarize, historyItems, toolResultText, toolResultImage, MAX_HISTORY_LIMIT, searchSession, MAX_SEARCH_QUERY, clearGoal, forkPoint, forkSession, branchSession, resendPoint, resendText, resendFork, checkSendable, checkModelChoice, forkedFromInfo, isForkAncestor, ForkRefused, attachWorktree, sessionWorktree, worktreeField, worktreeSharers, sessionFolder, withSessionLock, InputRejected, QueueFull, SessionGone, TitleInvalid, type Agent, type ThinkingLevel } from "./agent.ts";
 import { PROJECT_ID, ProjectError, ProjectStore, within, type Project } from "./projects.ts";
 import { LEGACY_SCAN_FILE, migrateLegacyDefault } from "./legacy.ts";
 import { ProjectSandboxes } from "./project-sandbox.ts";
@@ -39,7 +39,7 @@ import { Auth } from "./auth.ts";
 import { acquireLock } from "./lock.ts";
 import { RESTART_CODE } from "./supervise.ts";
 import { versionInfo } from "./version.ts";
-import { createMaskMemo, errLine, maskAll, maskAllClipped, maskDeep, type MaskMemo, registerSecret, MIN_SECRET_LENGTH, setMaskLog, setTokenHashSource, takeShortSecretWarnings } from "./mask.ts";
+import { createMaskMemo, errLine, maskAll, maskDeep, type MaskMemo, registerSecret, MIN_SECRET_LENGTH, setMaskLog, setTokenHashSource, takeShortSecretWarnings } from "./mask.ts";
 import { type ModelResult, PROVIDER_ID, thinkingWarning } from "./models.ts";
 import { ProviderError, ProviderStore } from "./provider.ts";
 import { createAllowlist, startProxy } from "./netproxy.ts";
@@ -52,7 +52,6 @@ import { DOWNLOADS_PER_PROJECT, HTML_PREVIEW_HEADERS, openDownload, rawHtml, raw
 import { loadVendor } from "./vendor.ts";
 import { FILES_QUERY_MAX, FileLists, filterFiles } from "./files.ts";
 import { commandRows, createCommandSources, expandCommand, ExpansionTooLarge, type Expanded } from "./prompts.ts";
-import { changesIn, ChangesError, diffOf, maskChanges, revertFile, type Changes } from "./changes.ts";
 // Feature modules (src/features/<x>.ts): one import each, alphabetical by path — parallel tracks insert at their slot (docs/coding-rules.md §4, server.ts format)
 import { registerAboutRoutes } from "./features/about.ts";
 import { registerAgentDefRoutes } from "./features/agent-defs.ts";
@@ -61,6 +60,7 @@ import { archifyFolders } from "./features/archify.ts";
 import { createAskBoard, registerAskRoutes } from "./features/ask.ts";
 import { backgroundService, registerBackgroundRoutes } from "./features/background.ts";
 import { folderSharing, registerBranchRoutes, type BranchFolder } from "./features/branches.ts";
+import { registerChangesRoutes } from "./features/changes.ts";
 import { registerContextOpsRoutes } from "./features/context-ops.ts";
 import { registerContextUsageRoutes } from "./features/context-usage.ts";
 import { registerDebugRoutes } from "./features/debug.ts";
@@ -323,7 +323,6 @@ export async function serve(opts: ServeOptions) {
   const designs = designStore({ dataDir: paths.data, log, changed: (cid) => { void refreshState(cid, "design").catch(() => {}); } }); // each session's designs on the server (Stage 4.0a, D189; refreshState is defined below, called only later)
   const designCheck = designChecker({ store: designs, sandboxes, homesDir: paths.homes, log }); // an HTML design's self-check in its own sandbox (Stage 4.0e, D189)
   const fileLists = new FileLists(); // GET /api/sessions/:id/files (src/files.ts)
-  const changesLooks = new Map<string, Promise<Changes>>(); // GET /api/sessions/:id/changes under way, by session
   const heads = new HeadCache(); // the header's branch (src/branch.ts): /state and the SSE state
   // GET /state's fields after the summary, and the SSE state's after the branch (Stage 3.0w, src/features/state.ts):
   // each feature registers its key next to its code, in its old place (order); refreshState pushes a changed one.
@@ -1262,65 +1261,7 @@ export async function serve(opts: ServeOptions) {
     return { pid: p.id, sb: backends.get(p), root: p.path, cwd: wt?.path ?? p.path, worktree: !!wt, ...(wt?.owner ? { owner: wt.owner } : {}) };
   };
   const folderSessions = folderSharing(agent, sharedProjects);
-  // The Changes view (Stage 2.5a, src/changes.ts): the session folder's uncommitted changes (git in the project's
-  // sandbox, in the session's folder: its worktree if any) and the files the agent edited in the session (its tool
-  // calls; also outside git). GET /changes -> {git, noCommits?, files: [{path, from?, status: M|A|D|R|??, added?,
-  // removed?, byPi, masked?}], more, piOnly: [{path, entryId, masked?}]} (paths display-masked; a masked one cannot be
-  // asked for). One look at a time per session (a second request shares it). GET /changes/diff?path= -> {path,
-  // status, diff, truncated} (git diff HEAD / --no-index for a new file, --no-ext-diff --no-textconv, at most
-  // MAX_DIFF bytes, display-masked). POST /changes/revert {path} -> {ok, path, kind: restored | deleted}: under the
-  // session lock, refused while the session works (409 session_busy; an answer, queued messages or a "!" command:
-  // agent.ts sessionOccupied, Stage 3.3a) and while another session working in the same folder does (409 sessions_busy
-  // {busy}: the project root's sessions, or a worktree's owner and its linked sessions; features/branches.ts folderSharing).
-  // Only the caller's lock is held (nested session locks are branches.ts' withLocks' alone): another session can start
-  // work right after the check, as it could right after the revert. A transcript note tells the agent.
-  // 404 no_such_change (not a path git lists as changed), 409 not_revertible {reason}, 400 bad_path, 500 git_failed.
-  sessionRoute("changes", { sub: /^(?:diff|revert)$/ }, async ({ req, url, len, smallJson, conv, id, sub, gone }) => {
-    if (!((req.method === "GET" && sub !== "revert") || (req.method === "POST" && sub === "revert"))) return;
-    try {
-      const p = projects.resolveFor({ conversationId: conv.id, projectId: (await sessionProject(agent, conv)) || null });
-      const target = { sb: backends.get(p), root: p.path, cwd: (await sessionWorktree(agent, conv))?.path };
-      if (sub === undefined) {
-        let look = changesLooks.get(id);
-        if (!look) {
-          look = (async () => maskChanges(await changesIn(target, await sessionEdits(conv))))();
-          changesLooks.set(id, look);
-          look.finally(() => { if (changesLooks.get(id) === look) changesLooks.delete(id); }).catch(() => {});
-        }
-        return json(200, await look);
-      }
-      if (sub === "diff") {
-        const d = await diffOf(target, url.searchParams.get("path"));
-        const shown = maskAllClipped(d.diff);
-        return json(200, { path: maskAll(d.path), status: d.status, diff: shown.text, truncated: d.truncated || shown.truncated });
-      }
-      if (len > 8192) return json(413, { error: "request too large" });
-      const { body, error } = await smallJson(8192);
-      if (error) return error;
-      const path = (body as any)?.path;
-      const kind = await withSessionLock(String(conv.id), async () => {
-        if (await sessionOccupied(conv)) throw new ChangesError(409, "session_busy", "the session is working: stop it first");
-        // One look at the folder for the check and the revert (a Remove worktree before the lock changes it).
-        const f = await folderOf(conv);
-        let busy = 0;
-        for (const c of (await folderSessions(f, String(conv.id))).sessions) if (await sessionOccupied(c)) busy++;
-        if (busy) throw new ChangesError(409, "sessions_busy", "another session working in this folder is busy: stop it first", { busy });
-        const kind = await revertFile({ sb: f.sb, root: f.root, cwd: f.worktree ? f.cwd : undefined }, path);
-        await noteRevert(conv, path, kind);
-        return kind;
-      });
-      changesLooks.delete(id);
-      log(`session ${id}: reverted ${maskAll(String(path))} (${kind})`);
-      return json(200, { ok: true, path: maskAll(String(path)), kind });
-    } catch (e) {
-      if (e instanceof ChangesError) {
-        if (e.code === "git_failed") log(`session ${id}: changes: ${maskAll(e.message)}`);
-        return json(e.status, refusalBody(e, "message"));
-      }
-      if (e instanceof SessionGone) return gone();
-      return codedError(e);
-    }
-  });
+  registerChangesRoutes({ sessionRoute, json, log, agent, codedError, projects, backends, folderOf, folderSessions }); // the Changes view (Stage 5.7s12: src/features/changes.ts)
   // Earlier items than the state holds (agent.ts historyItems): ?before=<entryId> (items of older entries; omitted:
   // from the newest), ?limit= (1..400, default 200). {items, hasMore}, masked and clipped like the state.
   sessionRoute("history", {}, async ({ req, url, conv }) => {
