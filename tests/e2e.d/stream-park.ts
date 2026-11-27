@@ -1,4 +1,4 @@
-// Stage 5.7f1 (D304; review R8 P11): the open session's stream rests while the tab is hidden (public/app.d/stream-park.js).
+// Stage 5.7f2 (D304; review R8 P11): the open session's stream rests while the tab is hidden (public/app.d/stream-park.js).
 // The step makes the page hidden (document.hidden defined on the document, a visibilitychange sent) and ends the minute
 // itself (streamPark()): the session's stream is closed and the list's feed open. A message sent meanwhile by another
 // client (a POST from the test process) is answered with nothing drawn here. Shown again, the same session's stream opens
@@ -15,7 +15,7 @@ const answered = (word: string) => `!busy && [...document.querySelectorAll("#col
 
 export default [
   {
-    name: "stream park (Stage 5.7f1): hidden a minute, the session's stream rests and the list's feed is open; shown, it opens again with ?have=, only what is new, the same nodes, no sessionOpen",
+    name: "stream park (Stage 5.7f2): hidden a minute, the session's stream rests and the list's feed is open; shown, it opens again with ?have=, only what is new, the same nodes, no sessionOpen",
     timeout: 45_000,
     async run(ctx) {
       const { page, fragSrv } = ctx;

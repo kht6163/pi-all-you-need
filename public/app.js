@@ -1876,7 +1876,7 @@ function openSession(id, title) {
 }
 /**
  * The open session's stream (Stage 5.7r: out of openSession, which opens it once the page shows the session, so it can be
- * opened again by itself, with nothing else of an open: app.d/stream-park.js after a hidden tab's rest, Stage 5.7f1).
+ * opened again by itself, with nothing else of an open: app.d/stream-park.js after a hidden tab's rest, Stage 5.7f2).
  */
 function openStream(id) {
   // EventSource reconnects on its own, so a restarted server reappears here (cookie auth, no token in the URL).

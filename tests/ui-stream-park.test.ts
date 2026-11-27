@@ -1,4 +1,4 @@
-// Stage 5.7f1 (D304; review R8 P11): the open session's stream rests while the tab is hidden (public/app.d/stream-park.js).
+// Stage 5.7f2 (D304; review R8 P11): the open session's stream rests while the tab is hidden (public/app.d/stream-park.js).
 // The fragment runs on a stand-in document, timers and app (its own code as served; openStream and syncListFeed are
 // stand-ins that record): a minute hidden closes the stream and opens the list's feed, shown again the same session's
 // stream opens by itself; shown before the minute nothing happens; another open, a close or the login form meanwhile
@@ -34,7 +34,7 @@ function harness() {
   return { env, app, vis, run, emit, timers };
 }
 
-describe("the open session's stream rests while the tab is hidden (Stage 5.7f1)", () => {
+describe("the open session's stream rests while the tab is hidden (Stage 5.7f2)", () => {
   test("a minute hidden: the stream closes and the list's feed opens; shown: the same session's stream opens again, once", () => {
     const h = harness();
     h.app.open("7");

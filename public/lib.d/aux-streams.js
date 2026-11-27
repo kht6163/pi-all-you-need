@@ -13,7 +13,7 @@
   const AUX_RESERVED = ["message", "open", "error", "gone", "logout"];
   const CALLBACKS = ["open", "down", "closed"];
   const CLOSED = 2; // EventSource.CLOSED: the browser will not retry
-  /** How long a hidden tab keeps a stream open: the aux streams' parkMs, and the open session's own (Stage 5.7f1, D304). */
+  /** How long a hidden tab keeps a stream open: the aux streams' parkMs, and the open session's own (Stage 5.7f2, D304). */
   const STREAM_PARK_MS = 60000;
   /**
    * The aux stream registry. Pure: `env` injects the browser.

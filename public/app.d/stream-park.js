@@ -1,4 +1,4 @@
-// ---- the open session's stream rests while the tab is hidden (Stage 5.7f1, D304; review R8 P11): as the panels' aux
+// ---- the open session's stream rests while the tab is hidden (Stage 5.7f2, D304; review R8 P11): as the panels' aux
 // streams do (D96, lib aux-streams.js STREAM_PARK_MS, a minute). Hidden that long, the session's stream closes and the
 // list's own feed opens (syncListFeed): its `sessions` events keep the rows, the tab's count and the favicon, as for any
 // session not open. Shown again, the same session's stream opens again by itself (openStream, app.js), with the device
