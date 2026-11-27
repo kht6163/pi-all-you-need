@@ -97,6 +97,19 @@ export async function pruneHistory(page: Page): Promise<void> {
 }
 
 /**
+ * (Stage 5.8e) The page's web app manifest fetched for its document: Chrome fetches /manifest.webmanifest after every
+ * load (a 304 revalidation, no-cache), and a step that leaves the document (Page.reload, Page.navigate) while that fetch
+ * is under way cuts it (net::ERR_ABORTED); when its answer had already reached the page, Chrome parses the body it has,
+ * none, and logs "Manifest: Line: 1, column: 1, Syntax error." (lang-load twice in full runs: the fragment server's
+ * event loop stalled between that fetch and the step's reload). Page.getAppManifest joins the fetch under way (no second
+ * request) or answers at once when it is done. Only on a document that has committed (after a wait for the app): asked
+ * while a navigation is under way, Chrome never answers; this then rejects after `ms`.
+ */
+export async function manifestFetched(page: Page, ms = 5000): Promise<void> {
+  await within(page.send("Page.getAppManifest", {}), ms).catch((e: any) => { throw new Error(`the page's manifest not fetched: ${e?.message ?? e}`); });
+}
+
+/**
  * A module's starting point (each module's first step calls it; it never relies on where an earlier module left the
  * page): a fresh load of `server`'s app (a marker left in the old document must be gone, so a load that only changed
  * the hash does not count), New enabled; New clicked, a session that did not exist before (the ids listed over HTTP
