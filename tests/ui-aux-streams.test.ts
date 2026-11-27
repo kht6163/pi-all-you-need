@@ -107,7 +107,7 @@ describe("auxStreamRegistry: opening and routing", () => {
     for (const id of ["7a", "", "1".repeat(16), null, undefined, "-1"]) expect(() => reg.openAux("k", id)).toThrow("bad session id");
     expect(sources.length).toBe(0);
     const h = reg.openAux("k", 7);
-    expect([sources.length, sources[0]!.url, h.kind, h.id, h.status]).toEqual([1, "/api/sessions/7/events", "k", "7", "connecting"]);
+    expect([sources.length, sources[0]!.url, h.kind, h.id, h.status]).toEqual([1, "/api/sessions/7/events?delta=2", "k", "7", "connecting"]);
     const s = sources[0]!;
     expect([typeof s.onmessage, typeof s.onerror]).toEqual(["function", "function"]);
     expect([...s.listeners.keys()]).toEqual(["open", "gone", "logout", "ping"]);
@@ -127,6 +127,35 @@ describe("auxStreamRegistry: opening and routing", () => {
     s.fire("ping", "p");
     expect(seen).toEqual(["open:12", 'state:12:{"items":[1]}']);
     expect(pings).toEqual(["12:p"]);
+  });
+
+  test("(Stage 5.7t8, D311) deltas: each later state merged into the connection's last (a push, a growth), so state gets every full state; one that does not fit reconnects at once without deltas, the next connection asks again", async () => {
+    const { reg, sources, last, seen, probes, settle, tick } = withKind();
+    const h = reg.openAux("k", 4);
+    const s = last();
+    s.fire("open");
+    const first = { busy: true, items: [{ type: "user", text: "q", entryId: 3 }, { type: "assistant", text: "a", live: true }], rev: "x.1" };
+    s.fire("message", JSON.stringify(first));
+    s.fire("message", JSON.stringify({ busy: true, items: [], rev: "x.2", delta: { base: "x.1", from: 0, to: 1, grow: { key: "text", at: 1, text: "bc" } } }));
+    s.fire("message", JSON.stringify({ busy: false, items: [{ type: "assistant", text: "abc", entryId: 4 }], rev: "x.3", delta: { base: "x.2", from: 0, to: 1 } }));
+    expect(seen.slice(1)).toEqual([
+      `state:4:${JSON.stringify(first)}`,
+      `state:4:${JSON.stringify({ busy: true, items: [first.items[0], { type: "assistant", text: "abc", live: true }], rev: "x.2" })}`,
+      `state:4:${JSON.stringify({ busy: false, items: [first.items[0], { type: "assistant", text: "abc", entryId: 4 }], rev: "x.3" })}`,
+    ]);
+    // another base: nothing to state, the stream again at once without deltas (its first message is the whole state)
+    s.fire("message", JSON.stringify({ busy: false, items: [], rev: "x.5", delta: { base: "x.4", from: 0, to: 1 } }));
+    expect([seen.length, sources.length, s.closed, last().url, h.status]).toEqual([4, 2, true, "/api/sessions/4/events", "connecting"]);
+    last().fire("open");
+    last().fire("message", JSON.stringify({ busy: false, items: [{ n: 1 }] }));
+    expect(seen.at(-1)).toBe('state:4:{"busy":false,"items":[{"n":1}]}');
+    // its next connection (a reconnect after a hard failure) asks for deltas again
+    last().fail(2);
+    probes[0]!.resolve("ok");
+    await settle();
+    tick(1000);
+    expect([sources.length, last().url]).toEqual([3, "/api/sessions/4/events?delta=2"]);
+    h.close();
   });
 
   test("the same kind and id give the same handle (one source); at most max open: aux_full, nothing opened; a close frees a place", () => {
@@ -280,7 +309,7 @@ describe("auxStreamRegistry: lifecycle", () => {
     expect(sources.length).toBe(2);
     env.hiddenNow = false;
     reg.auxVisibility();
-    expect([sources.length, sources[2]!.url, sources[3]!.url, a.status, b.status]).toEqual([4, "/api/sessions/1/events", "/api/sessions/2/events", "connecting", "connecting"]);
+    expect([sources.length, sources[2]!.url, sources[3]!.url, a.status, b.status]).toEqual([4, "/api/sessions/1/events?delta=2", "/api/sessions/2/events?delta=2", "connecting", "connecting"]);
     sources[2]!.fire("open");
     expect(seen).toEqual(["open:1", "down:1:parked", "open:1"]);
   });

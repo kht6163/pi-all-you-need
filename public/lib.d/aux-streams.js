@@ -32,7 +32,10 @@
    * else reopens after the next backoff step (reset on open). At most `max` open (a third throws code "aux_full"); the
    * same kind and id again gives the open handle. Hidden for parkMs: every source closes ("parked"); auxVisibility() on
    * show and auxWake() reopen them (the server's first message after a connect is the full state). A callback that
-   * throws is reported, never stops the layer.
+   * throws is reported, never stops the layer. (Stage 5.7t8, D311) A stream asks `?delta=2`, as the session's own: each
+   * later state as only what changed and a streaming item as what it grew by, merged here into the connection's last
+   * state (lib deviceCachePush), so `state` still gets every full state; one that does not fit reconnects at once without
+   * deltas (that connection only: the next one asks again). A server that does not know "2" sends every state whole.
    */
   function auxStreamRegistry(env) {
     const max = env.max ?? 2, parkMs = env.parkMs ?? 60000;
@@ -103,14 +106,22 @@
     function connect(r) {
       detach(r);
       const seq = r.seq, h = r.h;
-      const s = env.open(`/api/sessions/${h.id}/events`);
+      const deltas = !r.plain;
+      r.plain = false;
+      const s = env.open(`/api/sessions/${h.id}/events${deltas ? "?delta=2" : ""}`);
       r.source = s;
       h.status = "connecting";
       const mine = () => r.seq === seq;
+      let last = null; // (the state this connection's message before made: a delta's base)
       s.onmessage = (ev) => {
         if (!mine()) return;
         let state;
         try { state = JSON.parse(ev.data); } catch { return; }
+        if (deltas) {
+          state = api.deviceCachePush(last, state);
+          if (state === null) { r.plain = true; connect(r); return; } // (a delta that does not fit: again, whole states)
+          last = state;
+        }
         run(h, "state", r.spec.state, state, h);
       };
       s.onerror = () => { if (mine()) failed(r, seq); };
@@ -148,7 +159,7 @@
         const had = live.find((r) => r.h.kind === kind && r.h.id === sid);
         if (had) return had.h;
         if (live.length >= max) throw Object.assign(new Error(`aux streams: at most ${max} open`), { code: "aux_full" });
-        const r = { spec, source: null, seq: 0, timer: null, step: 0, down: false };
+        const r = { spec, source: null, seq: 0, timer: null, step: 0, down: false, plain: false };
         r.h = { kind, id: sid, status: "connecting", close: (why = "owner") => end(r, why) };
         live.push(r);
         try { connect(r); } catch (err) { detach(r); live.splice(live.indexOf(r), 1); r.h.status = "closed"; throw err; } // (no source: no place taken)
