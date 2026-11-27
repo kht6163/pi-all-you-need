@@ -13,6 +13,8 @@
   const AUX_RESERVED = ["message", "open", "error", "gone", "logout"];
   const CALLBACKS = ["open", "down", "closed"];
   const CLOSED = 2; // EventSource.CLOSED: the browser will not retry
+  /** How long a hidden tab keeps a stream open: the aux streams' parkMs, and the open session's own (Stage 5.7f1, D304). */
+  const STREAM_PARK_MS = 60000;
   /**
    * The aux stream registry. Pure: `env` injects the browser.
    *   env = { open(url) -> source (an EventSource: addEventListener, onmessage, onerror, close(), readyState),
@@ -38,7 +40,7 @@
    * deltas (that connection only: the next one asks again). A server that does not know "2" sends every state whole.
    */
   function auxStreamRegistry(env) {
-    const max = env.max ?? 2, parkMs = env.parkMs ?? 60000;
+    const max = env.max ?? 2, parkMs = env.parkMs ?? STREAM_PARK_MS;
     const backoff = env.backoff ?? [1000, 2000, 4000, 8000, 16000, 30000];
     const report = env.report || ((what, err) => console.error(what, err));
     const kinds = new Map(); // kind -> spec
@@ -186,5 +188,5 @@
       auxList: () => live.map((r) => r.h),
     };
   }
-  Object.assign(api, { auxStreamRegistry });
+  Object.assign(api, { auxStreamRegistry, STREAM_PARK_MS });
 })(typeof window !== "undefined" ? window : globalThis);
