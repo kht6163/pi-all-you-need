@@ -160,6 +160,7 @@ const MOVED: [string, string[]][] = [
   ["app.d/fork.js", ["closeForkMenu", "openForkMenu", "forkFrom", "openResendMenu", "showResendModels", "resendFrom", "editAndResend", "lookupLineage", "syncForked"]],
   ["app.d/plan.js", ["planOn", "setPlan", "syncPlan", "planGoalRow", "rememberGoal", "postGoal", "editGoal"]],
   ["app.d/picker.js", ["openPicker", "closePicker", "pickerGo", "showListing", "renderPlaces", "renderPicker", "syncPickerFoot", "pickerSelect", "pickerMkdir", "pickerTypeAhead"]],
+  ["app.d/mentions.js", ["loadFileList", "closeMention", "updateMention", "renderMention", "pickMention", "mentionKey"]],
   ["app.d/ctx-dialog.js", ["renderCtxDialog", "openCtxDialog", "editInstructions", "watchCompaction", "compactDialog", "runCompact", "resetDialog", "runReset"]],
 ];
 /**
@@ -298,16 +299,17 @@ describe("guards", () => {
     expect(loadTimeReads([app("const x = 1;\n"), frag("const y = x;\n")])).toEqual([]);
   });
 
-  test("loadTimeReads() on the page: app.js's composer section cut into a fragment would be caught (its const text, read while app.js loads)", () => {
+  test("loadTimeReads() on the page: app.js's composer section cut into a fragment would be caught (its const text, read while the page's scripts before it load)", () => {
     const base = readFileSync(join(PUBLIC, "app.js"), "utf8");
-    const from = base.indexOf("\n// ---- composer:"), to = base.indexOf("\n// ---- @ file mentions");
+    const from = base.indexOf("\n// ---- composer:"), to = base.indexOf("\n// ---- ", from + 1); // (to the next section's head)
     expect([from > 0, to > from]).toEqual([true, true]);
     const frags = fragmentFiles(PUBLIC, "app.js");
     const units = [{ name: "app.js", src: base.slice(0, from + 1) + base.slice(to + 1) },
       ...[...frags, "app.d/composer.js"].sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)))
         .map((f) => ({ name: f, src: f === "app.d/composer.js" ? base.slice(from + 1, to + 1) : readFileSync(join(PUBLIC, f), "utf8") }))];
     const got = loadTimeReads(units).filter((l) => !LOAD_READS_OK.some((ok) => ok.test(l)));
-    expect(got.filter((l) => l.endsWith(" -> text (declared in app.d/composer.js)") || l === "app.js: text (declared in app.d/composer.js)").length).toBeGreaterThan(0);
+    // (app.js or a fragment named before it: attachments.js's paste listener, for one)
+    expect(got.filter((l) => /(?:: | -> )text \(declared in app\.d\/composer\.js\)$/.test(l)).length).toBeGreaterThan(0);
   });
 
   test("problems(): the parsing grows with the page, not with its square (Stage 5.1n: the public/ guard ran past 5 s under load)", () => {
