@@ -412,8 +412,11 @@ export type ClipOptions = {
     /** Keep the end (the last `max` characters) instead of the start. */
     end?: boolean;
     /** Applied after masking and before the cut (whitespace folded, controls replaced, trimmed). It must not change a
-     * marker ([REDACTED]); one that does (subagents.ts's `]` to `)`) keeps its own chain. */
+     * marker ([REDACTED]): the cut must see them. */
     tidy?: (s: string) => string;
+    /** (Stage 5.9o, D327) Applied to the cut text, `more` included: a rule that changes a marker (subagents.ts
+     * whyUnanswered's `]` to `)`, a report's head ends at one; stall.ts waitingOn's). It must not lengthen the text. */
+    after?: (s: string) => string;
     /** The raw text was already cut on that side (a ring buffer kept its end: "start"; a capped output its start, or a
      * stream read while it is written: "end"; both): the fragment there is replaced by [CUT-REDACTED] when it is in what
      * is kept: cutHead; at the end cutTail with exec, else the last word (cutLastWord). */
@@ -506,7 +509,7 @@ const PRECUT_SLACK = 16;
 export function maskClip(text: string, max: number, o: ClipOptions = {}): string {
     const tidy = o.tidy ?? ((s: string) => s);
     const n = clipLength(max);
-    const finish = (s: string) => clipMasked(s, n, o);
+    const finish = o.after ? (s: string) => o.after!(clipMasked(s, n, o)) : (s: string) => clipMasked(s, n, o);
     const cutStart = o.cut === "start" || o.cut === "both", cutEnd = o.cut === "end" || o.cut === "both";
     // masked, the raw cut's fragment marked on each side the result still holds (`start`, `end`: that side is the text's
     // own; `from`: a cut made here): on exec-masked text, as cutTail expects (a pattern inside a cut known secret would

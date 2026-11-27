@@ -9,8 +9,9 @@
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { lineTidy } from "./fence.ts";
 import { writeFileAtomic } from "./home.ts";
-import { maskAll } from "./mask.ts";
+import { maskClip } from "./mask.ts";
 
 /** The default: 30 minutes. */
 export const STALLED_MINUTES = 30;
@@ -69,7 +70,8 @@ export function progressPrint(live: any): string {
 /** What a conversation at work waits on (pi-pocket waitingOn): its running call, a retry of its model request, or its model. */
 export function waitingOn(live: any): { what: string; callId?: string } {
   const call = (Array.isArray(live?.tools) ? live.tools : []).find((t: any) => t?.status === "running");
-  if (call) return { what: `its ${maskAll(String(call.name ?? "tool")).replace(/[\s\]]+/g, " ").trim().slice(0, 60)} call`, callId: String(call.callId) };
+  // one line in a notice's "[...]": no "]" (Stage 5.9o: it goes after the cut, which sees the markers whole)
+  if (call) return { what: `its ${maskClip(String(call.name ?? "tool"), 60, { tidy: lineTidy, after: (s) => s.replace(/[\s\]]+/g, " ").trim() })} call`, callId: String(call.callId) };
   return { what: live?.generation?.retry ? "a retry of its model request" : "its model" };
 }
 

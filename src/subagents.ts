@@ -33,8 +33,8 @@ import { defineDoc, defineExtension, defineTask, defineTool, LiveDoc, InboxDoc }
 import { registerExtension } from "./features/extensions.ts";
 import { chooseLinkedModel, keyOf, type LinkedModelDeps } from "./linked-models.ts";
 import { LINK_NAME, linkKind, registerLinkKind } from "./links.ts";
-import { maskClip, maskExec } from "./mask.ts";
-import { unfence } from "./fence.ts";
+import { maskClip } from "./mask.ts";
+import { lineTidy, unfence } from "./fence.ts";
 import { resolveDef, withDefInstructions, type FoundDef } from "./agent-defs.ts";
 import { boardNow, callArgsIn, runProgress, type BoardNow, type RunProgress } from "./live-now.ts";
 import { ACTIVITY_ENTRIES, clock, lastProgressAt, span, type StallMark } from "./stall.ts";
@@ -136,8 +136,8 @@ export function whyUnanswered(reason: string, detail: unknown): string {
   if (reason === "aborted") return "it was stopped";
   if (reason === "no_model") return "its model is not available here";
   const text = typeof detail === "string" && detail.trim() !== "" ? detail : reason;
-  // one line, and no "]", which ends a report's head
-  return maskExec(text).replace(/\s+/g, " ").replace(/]/g, ")").trim().slice(0, 200);
+  // one line, and no "]", which ends a report's head (Stage 5.9o: after the cut, which sees the markers whole)
+  return maskClip(text, 200, { exec: true, tidy: lineTidy, after: (s) => s.replace(/]/g, ")") });
 }
 /**
  * What a provider says when the model or its account is the problem (pi-pocket PROVIDER_TROUBLE). Read only when a run

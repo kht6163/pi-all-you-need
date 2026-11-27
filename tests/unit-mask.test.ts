@@ -858,10 +858,8 @@ describe("Stage 5.6q: no raw cut inside a masking call (src/)", () => {
 // either end (errLine for an error's message). The exceptions are this exact list: a tidy that changes "]" (a report's
 // head ends at one) hides the marker from a marker-safe cut, so those two keep their chain.
 describe("Stage 5.6t: no mask(...).slice( in src/ (maskClip instead), its exceptions fixed", () => {
-  const EXCEPTIONS = [
-    'src/stall.ts maskAll(String(call.name ?? "tool")).replace(/[\\s\\]]+/g, " ").trim()', // waitingOn: the call's name in "[...]"
-    'src/subagents.ts maskExec(text).replace(/\\s+/g, " ").replace(/]/g, ")").trim()', // whyUnanswered: a report head's line
-  ];
+  // (Stage 5.9o: waitingOn and whyUnanswered, the two exceptions, now cut by maskClip with `after`)
+  const EXCEPTIONS: string[] = [];
   test("every maskAll / maskExec call cut after masking is in the list", () => {
     const found: string[] = [];
     for (const f of srcFiles()) {
@@ -1099,5 +1097,47 @@ describe("Stage 5.9n: masked text cut later is clipMasked's (no marker or pair s
       why[marker ? "marker" : "pair"]++;
     }
     expect([why.same > 300, why.marker > 20, why.pair > 0]).toEqual([true, true, true]);
+  });
+});
+
+// Stage 5.9o (D327): the two exceptions of 5.6t. Their tidy changed the markers' "]" (a report's head and a stall
+// notice end at one), so a marker-safe cut could not see them and they kept their own chain ("[REDA" at the cut).
+// maskClip's `after` runs on the cut text: the tidy before the cut keeps the markers, the "]" rule comes after.
+describe("Stage 5.9o: whyUnanswered and waitingOn cut by maskClip, their \"]\" rule after the cut (no exceptions left)", () => {
+  const M = require("../src/mask.ts");
+  const S = "p9.after.secret.0a1b.zz9.qq";
+  registerSecret(S);
+  test("a marker at the cut is left out whole; \"]\" still goes; `after` runs on the cut text", () => {
+    const { whyUnanswered } = require("../src/subagents.ts");
+    const { waitingOn } = require("../src/stall.ts");
+    expect(whyUnanswered("error", `${"e".repeat(195)} ${S} tail`)).toBe(`${"e".repeat(195)} `); // (before: " [RED")
+    expect([whyUnanswered("error", `a]\n b ${S}`), whyUnanswered("error", "  "), whyUnanswered("aborted", "x")]).toEqual(["a) b [REDACTED)", "error", "it was stopped"]);
+    const on = (name: string) => waitingOn({ tools: [{ status: "running", name, callId: "c1" }] }).what;
+    expect(on(`${"t".repeat(55)} ${S}`)).toBe(`its ${"t".repeat(55)} call`); // (before: " [RED call")
+    expect([on("a]b"), on(`x ${S} y`), on(" tool]\n")]).toEqual(["its a b call", "its x [REDACTED y call", "its tool call"]);
+    expect(M.maskClip(`${"x".repeat(30)} ${S}`, 20, { more: "…", after: (s: string) => s.toUpperCase() })).toBe(`${"X".repeat(19)}…`);
+  });
+  test("property: the old chain's characters but for a marker or a pair at the cut (waitingOn: or fewer, where \"]\" and spaces merged)", () => {
+    const { whyUnanswered } = require("../src/subagents.ts");
+    const { waitingOn } = require("../src/stall.ts");
+    const { rnd, text } = secretTexts(59_15, [S]);
+    const MARKS = ["[REDACTED]", "[CUT-REDACTED]", "[UNSCANNED]"];
+    const why = { same: 0, marker: 0, pair: 0, shorter: 0 };
+    for (let k = 0; k < 800; k++) {
+      const x = text(5 + rnd(k % 2 ? 120 : 400));
+      const [old, now, n, full] = k % 2
+        ? [maskAll(x).replace(/[\s\]]+/g, " ").trim().slice(0, 60), waitingOn({ tools: [{ status: "running", name: x }] }).what.slice(4, -5), 60, maskAll(x).replace(/\s+/g, " ").trim()]
+        : [maskExec(x).replace(/\s+/g, " ").replace(/]/g, ")").trim().slice(0, 200), whyUnanswered("error", x), 200, maskExec(x).replace(/\s+/g, " ").trim()];
+      if (x.trim() === "") continue;
+      if (now === old) { why.same++; continue; }
+      expect(old.startsWith(now)).toBe(true); // a prefix of the old
+      // where the new cut is in the text before the "]" rule, and why
+      const after = (s: string) => (k % 2 ? s.replace(/[\s\]]+/g, " ").trim() : s.replace(/]/g, ")"));
+      const cut = full.length > n ? [...Array(n + 1).keys()].reverse().find((c) => MARKS.some((m) => full.startsWith(m, c) && c + m.length > n)) : undefined;
+      if (cut !== undefined && after(full.slice(0, cut)) === now) why.marker++;
+      else if (full.length > n && full.charCodeAt(n - 1) >= 0xd800 && full.charCodeAt(n - 1) <= 0xdbff && after(full.slice(0, n - 1)) === now) why.pair++;
+      else { expect(k % 2).toBe(1); why.shorter++; }
+    }
+    expect([why.same > 300, why.marker > 30, why.pair > 0]).toEqual([true, true, true]);
   });
 });
