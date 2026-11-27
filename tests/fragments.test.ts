@@ -161,6 +161,7 @@ const MOVED: [string, string[]][] = [
   ["app.d/plan.js", ["planOn", "setPlan", "syncPlan", "planGoalRow", "rememberGoal", "postGoal", "editGoal"]],
   ["app.d/picker.js", ["openPicker", "closePicker", "pickerGo", "showListing", "renderPlaces", "renderPicker", "syncPickerFoot", "pickerSelect", "pickerMkdir", "pickerTypeAhead"]],
   ["app.d/mentions.js", ["loadFileList", "closeMention", "updateMention", "renderMention", "pickMention", "mentionKey"]],
+  ["app.d/drafts.js", ["scheduleDraft", "flushDraft", "showNewDraft", "pruneStaleDrafts", "sessionSent", "historyKey"]],
   ["app.d/ctx-dialog.js", ["renderCtxDialog", "openCtxDialog", "editInstructions", "watchCompaction", "compactDialog", "runCompact", "resetDialog", "runReset"]],
 ];
 /**
