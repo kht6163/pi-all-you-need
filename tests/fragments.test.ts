@@ -162,6 +162,7 @@ const MOVED: [string, string[]][] = [
   ["app.d/picker.js", ["openPicker", "closePicker", "pickerGo", "showListing", "renderPlaces", "renderPicker", "syncPickerFoot", "pickerSelect", "pickerMkdir", "pickerTypeAhead"]],
   ["app.d/mentions.js", ["loadFileList", "closeMention", "updateMention", "renderMention", "pickMention", "mentionKey"]],
   ["app.d/drafts.js", ["scheduleDraft", "flushDraft", "showNewDraft", "pruneStaleDrafts", "sessionSent", "historyKey"]],
+  ["app.d/commands.js", ["loadCommands", "closeCommands", "updateCommands", "renderCommands", "commandKey", "runCommand", "clearCommandText", "submitCommand"]],
   ["app.d/ctx-dialog.js", ["renderCtxDialog", "openCtxDialog", "editInstructions", "watchCompaction", "compactDialog", "runCompact", "resetDialog", "runReset"]],
 ];
 /**
