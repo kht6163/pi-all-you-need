@@ -17,7 +17,7 @@
 // The module turns the "teams" switch on (POST /api/extensions) and leaves it on: the other modules use no team tool,
 // and no step pins the offered tools (harmless, README rule 3).
 import { expect } from "bun:test";
-import { freshSession, layers, postFromPage, shown, viewport, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, layers, leave, postFromPage, shown, viewport, type E2EStep } from "../helpers/e2e.ts";
 
 /** The stub providers and key for the 3.5w step's second allowed model (rule 4; the same values as subagents.ts'). */
 export const serverEnv = { PIAYN_STUB_PROVIDERS: "1", PIAYN_STUB_KEY: "stub-e2e-key-0000000000000000" };
@@ -162,7 +162,7 @@ export default [
         await page.until(`${toggle}.getAttribute("aria-expanded") === "false" && !${row(a)} && document.activeElement === ${toggle} && ${stored}.includes("${lead}")`, "folded by Space");
         // a reload keeps the fold
         await page.eval(`window.__e2eTreeStale = true`);
-        await page.send("Page.reload", {});
+        await leave(page);
         await page.until(`!window.__e2eTreeStale && document.readyState === "complete" && !document.getElementById("app").hidden && ${toggle} && ${toggle}.getAttribute("aria-expanded") === "false" && !${row(a)} && !${row(b)}`, "still folded after the reload");
         // opening a member unfolds its lead (and stores that)
         await page.eval(`location.hash = "#${a}"`);

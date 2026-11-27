@@ -3,7 +3,7 @@
 // leaves the stored list; while a message is on its way the box dims and holds still (read-only, its files dimmed and
 // their ✕ off) and a file added meanwhile stays for the next message.
 import { expect } from "bun:test";
-import { freshSession, postFromPage, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, leave, postFromPage, type E2EStep } from "../helpers/e2e.ts";
 
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 const CHIPS = `[...document.querySelectorAll("#attachments .att-chip")].map((li) => li.dataset.status + ":" + li.querySelector(".att-name").textContent + (li.hasAttribute("data-going") ? ":going" : ""))`;
@@ -30,7 +30,7 @@ export default [
       await page.until(`[...document.querySelectorAll("#col .msg-user")].some((n) => n.querySelector("img"))`, "the message with its file");
       await page.eval(`localStorage.setItem("piayn.attached.${sid}", JSON.stringify([...JSON.parse(localStorage.getItem("piayn.attached.${sid}")), { name: "sent.png", display: "sent.png", size: 70, image: true }, { name: "gone.png", display: "gone.png", size: 5, image: true }]))`);
       await page.eval(`window.__e2eAttStale = true`);
-      await page.send("Page.reload", {});
+      await leave(page);
       await page.until(`!window.__e2eAttStale && document.readyState === "complete" && current === ${JSON.stringify(sid)} && ${CHIPS}.length === 2`, "the kept chips back after the reload");
       expect(await page.eval<string[]>(CHIPS)).toEqual(["done:shot.png", "done:notes.txt"]);
       expect(await page.eval<boolean>(`!!document.querySelector("#attachments .att-chip img.att-thumb")`)).toBe(true);

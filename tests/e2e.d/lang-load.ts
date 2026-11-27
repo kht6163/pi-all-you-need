@@ -10,7 +10,7 @@
 // fetch held back: the page stays until it is let go.
 import { expect } from "bun:test";
 import { holdRequests, type Hold, type Page } from "../helpers/browser.ts";
-import { freshSession, manifestFetched, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, leave, manifestFetched, type E2EStep } from "../helpers/e2e.ts";
 import { steady } from "../helpers/poll.ts";
 
 const DICTS = `Object.keys(window.PiaynLocales || {}).sort().join()`;
@@ -18,8 +18,8 @@ const COOKIE = `(document.cookie.split("; ").find((c) => c.startsWith("piayn-lan
 const TAGS = `[...document.querySelectorAll('script[src*="/assets/i18n/"]')].length`;
 const PICK = (l: string) => `(() => { const s = document.getElementById("lang-select"); s.value = ${JSON.stringify(l)}; s.dispatchEvent(new Event("change")); })()`;
 const LOADED = `!window.__e2eLangStale && document.readyState === "complete" && !document.getElementById("app").hidden && window.PiaynLib`;
-/** A reload once the manifest fetch of the page it leaves is done (Stage 5.8e). */
-const reload = async (page: Page) => { await manifestFetched(page); await page.send("Page.reload", {}); };
+/** A reload once the manifest fetch of the page it leaves is done (Stage 5.8e; since 5.9b the shared leave()). */
+const reload = (page: Page) => leave(page);
 
 export default [
   {

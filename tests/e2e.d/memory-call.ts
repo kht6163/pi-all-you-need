@@ -6,7 +6,7 @@
 // (held back here by DevTools) and after.
 import { expect } from "bun:test";
 import { holdRequests } from "../helpers/browser.ts";
-import { freshSession, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, leave, type E2EStep } from "../helpers/e2e.ts";
 
 export default [
   {
@@ -44,8 +44,9 @@ export default [
       const r = await page.eval(`fetch("/api/memory/${pid}/${id}", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "approve", expect: { text: "E2E call note: build with make." } }) }).then((r) => r.status)`);
       expect(r).toBe(200);
       await page.until(`${state(2)} === "applied"`, "applied, from another client's decision");
-      // a reload shows the same
-      await page.send("Page.navigate", { url: `${ctx.fragSrv.base}/#${msid}` });
+      // a reload shows the same (Stage 5.9b: a reload; Page.navigate to the URL the page was at, its hash the same, was a
+      // same-document navigation that loaded nothing)
+      await leave(page);
       await page.until(`document.readyState === "complete" && ${state(0)} === "approved" && ${state(1)} === "kept" && ${state(2)} === "applied"`, "the same after a reload");
       expect(await page.eval(`document.querySelectorAll("#log .mem-call button").length`)).toBe(0);
       // the notes cannot be fetched (offline, a restart): one request, no loop from the cards' own render; the next

@@ -22,7 +22,7 @@
 // module files ran without the back/forward cache since Stage 5.4n for it). The module ends with the database deleted.
 import { expect } from "bun:test";
 import { holdRequests, type Page } from "../helpers/browser.ts";
-import { freshSession, submit, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, leave, submit, type E2EStep } from "../helpers/e2e.ts";
 
 const kept = (sid: string) => `dcRead(${JSON.stringify(sid)}, false).then((r) => !!r, () => false)`;
 const hasDb = `indexedDB.databases().then((l) => l.some((d) => d.name === "piayn-sessions"))`;
@@ -38,7 +38,7 @@ const answered = `!busy && [...document.querySelectorAll("#col .msg-assistant")]
 /** (Stage 5.5n) The page goes to `url` (a new document) and has the app there. */
 async function go(page: Page, url: string, what: string): Promise<void> {
   await page.eval(`window.__e2eDcAway = true`);
-  await page.send("Page.navigate", { url });
+  await leave(page, url);
   await page.until(`!window.__e2eDcAway && document.readyState === "complete" && !document.getElementById("app").hidden && typeof lastMe !== "undefined" && !!lastMe && !!lastMe.cache`, what);
 }
 /** A promise's answer in the page, or `none` if it has not answered in `ms`. */
@@ -64,7 +64,7 @@ export default [
       const hold = await holdRequests(page, `*/api/sessions/${sid}/events*`);
       try {
         await page.eval(`window.__e2eDcStale = true`);
-        await page.send("Page.reload", {});
+        await leave(page);
         await hold.paused();
         await page.until(`!window.__e2eDcStale && document.readyState === "complete" && current === ${JSON.stringify(sid)} && document.getElementById("log").dataset.cached === "1" && ${answered.replace("!busy && ", "")}`, "the answer from the device");
         expect(await page.eval<[unknown, string]>(`[lastState, document.documentElement.dataset.view]`)).toEqual([null, "chat"]);
@@ -116,7 +116,7 @@ export default [
       const { identifier } = (await page.send("Page.addScriptToEvaluateOnNewDocument", { source: `indexedDB.open = function () { window.__e2eIdbOpens = (window.__e2eIdbOpens || 0) + 1; return {}; };` })) as { identifier: string };
       try {
         await page.eval(`window.__e2eDcStale = true`);
-        await page.send("Page.reload", {});
+        await leave(page);
         await page.until(`!window.__e2eDcStale && document.readyState === "complete" && current === ${JSON.stringify(sid)} && window.__e2eIdbOpens > 0`, "the page again, the open asked");
         await page.until(`lastState && document.getElementById("log").dataset.cached === undefined && document.querySelectorAll("#col .msg-assistant").length === 2`, "the server's state, without the device", 10_000).catch(async (e) => {
           const had = await page.eval<string>(`JSON.stringify({ lastState: !!lastState, answers: document.querySelectorAll("#col .msg-assistant").length, noHave: [...dcNoHave], resumed: dcResumed, url: events && events.url })`).catch((x) => `unknown: ${x}`);
@@ -127,7 +127,7 @@ export default [
       }
       // the device as usual again (the next step reads it)
       await page.eval(`window.__e2eDcStale = true`);
-      await page.send("Page.reload", {});
+      await leave(page);
       await page.until(`!window.__e2eDcStale && document.readyState === "complete" && current === ${JSON.stringify(sid)} && lastState && !window.__e2eIdbOpens`, "the page with its own IndexedDB");
       await settles(page, kept(sid), "kept on the device");
       expect(page.errors).toEqual([]);

@@ -18,7 +18,7 @@
 // the switch from that tab's list, so the session menu's Usage entry stays hidden after Settings closes. A step that
 // turns the switch off puts it back in a finally that keeps the step's own failure the one reported, then checks it.
 import { expect } from "bun:test";
-import { freshSession, layers, menuActs, submit, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, layers, leave, menuActs, submit, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
 
 const visible = (id: string) => `(() => { const n = document.getElementById(${JSON.stringify(id)}); return !!n && !n.hidden && n.getClientRects().length > 0; })()`;
 let sid = "";
@@ -156,10 +156,10 @@ export default [
       let reset = 0;
       try {
         // a reload on Settings > Extensions: spend's own GET at the stream's open is skipped there; the tab's list is the source
-        await page.send("Page.navigate", { url: `${ctx.fragSrv.base}/#settings/extensions` }); // (only the hash: no load)
+        await page.eval(`location.hash = "#settings/extensions"`); // (only the hash: no load)
         await page.until(`!document.getElementById("settings").hidden`, "Settings > Extensions");
         await page.eval(`window.__e2eStale = true`);
-        await page.send("Page.reload", {});
+        await leave(page);
         await page.until(`!window.__e2eStale && document.readyState === "complete" && !document.getElementById("settings").hidden && !!document.querySelector('#se-list [data-ext="spend"]')`, "Settings > Extensions loaded afresh, its list shown");
         await page.until(`spendOn === false`, "the switch from the tab's list");
         await page.eval(`document.getElementById("st-close").click()`);

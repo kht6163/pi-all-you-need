@@ -39,7 +39,7 @@ import { expect } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { freshSession, layers, postFromPage, shown, submit, tr, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, layers, leave, postFromPage, shown, submit, tr, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
 
 const pipOpen = `!document.getElementById("pip").hidden`;
 const pipClosed = `document.getElementById("pip").hidden`;
@@ -198,7 +198,7 @@ export default [
       await page.until(`document.getElementById("launcher").hidden && ${layers(0)} && ${pipOpen}`, "opened from the launcher");
       // a reload keeps it open (sessionStorage), on PiP's same conversation
       await page.eval(`window.__e2ePipStale = true`);
-      await page.send("Page.reload", {});
+      await leave(page);
       await page.until(`!window.__e2ePipStale && document.readyState === "complete" && document.getElementById("pip") && ${pipOpen} && [...document.querySelectorAll("#pip-log .pip-answer")].some((n) => n.textContent.includes("stub reply: hello pip"))`, "open again after the reload");
       await page.eval(`document.getElementById("pip-close").click()`);
       await page.until(`${pipClosed} && sessionStorage.getItem("piayn.pip.open") === null`, "closed by its button");
@@ -274,7 +274,7 @@ export default [
         // a reload on #<PiP's id> (this browser knows it): the panel, no page — and none of a page's requests (a 409 from
         // GET /changes would be a page error)
         await page.eval(`history.replaceState(history.state, "", "#${pip}"), window.__e2ePipStale = true`);
-        await page.send("Page.reload", {});
+        await leave(page);
         await page.until(`!window.__e2ePipStale && document.readyState === "complete" && document.getElementById("pip") && ${pipOpen} && location.hash !== "#${pip}" && ${shown} !== "${pip}"`, "the panel after a reload on PiP's id");
         await page.eval(`document.getElementById("pip-close").click()`);
         await page.until(pipClosed, "closed");
@@ -330,7 +330,7 @@ export default [
         // (1) a reload on #<PiP's id> in a browser that has not stored it (another device, cleared storage; a stale id
         // is the same): its /state says it is PiP, so the newest session opens instead and the panel waits for PiP's state
         await page.eval(`sessionStorage.setItem("e2e.pipHold", "1"), localStorage.removeItem("piayn.pip.id"), history.replaceState(history.state, "", "#${pip}"), window.__e2ePipStale = true`);
-        await page.send("Page.reload", {});
+        await leave(page);
         await page.until(`!window.__e2ePipStale && document.readyState === "complete" && window.__e2ePipHits && location.hash === "#${sid}" && ${shown} === "${sid}" && pipNow.id === null`, "the newest session open instead, PiP's id still unknown");
         expect(await page.eval<string>(hits)).toBe("[]");
         expect(await page.eval(`[!!document.getElementById("pip") && !document.getElementById("pip").hidden, sessionStorage.getItem("piayn.pip.open")]`)).toEqual([false, "1"]);
@@ -340,7 +340,7 @@ export default [
         await page.until(pipClosed, "closed");
         // (2) a hash change to #<PiP's id> before GET /api/pip has answered (pipRoute does not know the id yet)
         await page.eval(`window.__e2ePipStale = true`);
-        await page.send("Page.reload", {});
+        await leave(page);
         await page.until(`!window.__e2ePipStale && document.readyState === "complete" && window.__e2ePipHits && ${shown} === "${sid}" && pipNow.id === null`, "the session again, PiP's id unknown");
         await page.eval(`location.hash = "#${pip}"`);
         await page.until(`location.hash === "#${sid}" && sessionStorage.getItem("piayn.pip.open") === "1"`, "the address back, the panel asked for");
@@ -374,7 +374,7 @@ export default [
         const padClosed = await pad();
         // 3.4n's stepped size in this browser (7 and 8: 600 x 680): moved to the new key at the load, the old one gone
         await page.eval(`localStorage.setItem("piayn.pip.size", '{"w":7,"h":8}'), window.__e2ePipStale = true`);
-        await page.send("Page.reload", {});
+        await leave(page);
         await page.until(`!window.__e2ePipStale && document.readyState === "complete" && document.getElementById("pip-btn") && !document.getElementById("pip-btn").hidden`, "the page again");
         expect(await page.eval(`[localStorage.getItem("piayn.pip.geo"), localStorage.getItem("piayn.pip.size")]`)).toEqual(['{"w":600,"h":680}', null]);
         expect((await page.eval<unknown[]>(geoNow)).slice(0, 2)).toEqual([null, null]);
@@ -447,7 +447,7 @@ export default [
         const stored = await page.eval<unknown[]>(geoNow);
         // a reload: the same place and size from the load on
         await page.eval(`window.__e2ePipStale = true`);
-        await page.send("Page.reload", {});
+        await leave(page);
         await page.until(`!window.__e2ePipStale && document.readyState === "complete" && document.getElementById("pip") && ${pipOpen}`, "open again after the reload");
         expect(await page.eval(geoNow)).toEqual(stored);
         expect(await rectOf(ctx, "pip")).toEqual(grown);
@@ -1027,7 +1027,7 @@ export default [
       try {
         // the 5.0u store, as a tab kept it: after the reload it is the list's (and the key is gone)
         await page.eval(`sessionStorage.setItem("piayn.pip.quote", JSON.stringify({ sid: ${JSON.stringify(sid)}, title: "old title", text: "the old one" }))`);
-        await page.send("Page.reload", {});
+        await leave(page);
         await page.until(`document.readyState === "complete" && window.PiaynLib && document.getElementById("pip-btn") && !document.getElementById("pip-btn").hidden && location.hash === ${JSON.stringify(`#${sid}`)}`, "reloaded");
         expect(await page.eval(`[sessionStorage.getItem("piayn.pip.quote"), JSON.parse(localStorage.getItem("piayn.pip.quotes"))]`)).toEqual([null, [{ sid, title: "old title", text: "the old one" }]]);
         await page.eval(`openPip()`);

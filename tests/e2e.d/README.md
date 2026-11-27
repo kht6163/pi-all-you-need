@@ -59,7 +59,7 @@ export default [
 Helpers in `tests/helpers/e2e.ts`: `freshSession(ctx, server?)`, `layers(n)`, `shown`, `listed`, `menuActs(id)`,
 `headMenu(page)`, `submit(page, text)` (the composer), `tr(page, key, params?)` (`PiaynI18n.t` in the page),
 `postFromPage(page, path, body)` (a POST that is meant to succeed), `viewport(page, size | null, { until? })` (rule 12),
-`E2E_STEP_MS`.
+`leave(page, url?)` (rule 14), `E2E_STEP_MS`.
 
 ## Rules
 
@@ -123,6 +123,12 @@ Checked by `tests/helpers.test.ts` ("browser e2e step modules") unless marked *(
     without the request, and let it go with `hold.release()` (it continues each paused request by its id, then turns
     Fetch off). Never a bare `Fetch.disable` for it: a request that has started but that Chrome has not paused yet hangs
     for good when the domain goes off (Stage 4.8c: device-cache's stream under load). Example: `device-cache.ts`.
+14. **The page leaves its document through `leave(page, url?)`** (Stage 5.9b). Chrome fetches the web app manifest
+    after every load, and a reload or a navigation while that fetch is under way cuts it: "Manifest: Line: 1, column:
+    1, Syntax error." when its answer had reached the page (Stage 5.8e, lang-load). `leave()` waits for that fetch
+    (`manifestFetched`), reloads (or goes to `url`) and returns once the new document has committed; `freshSession`
+    waits for it too. A module never sends `Page.reload` or `Page.navigate` itself; a change of the hash alone is
+    `location.hash = ...` in the page (it loads nothing).
 
 Run: `bun test --parallel tests/e2e` (the main file and the module files side by side, about 30 s;
 `CHROME_BIN=/path/to/chrome` when Chrome is not on PATH), `bun test tests/e2e -t '<module>:'` for one module (only the

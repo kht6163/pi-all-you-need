@@ -4,7 +4,7 @@
 // question and the call's card lists the answers. A second card at 390 px fits the screen and is declined. A third one
 // is left by writing in the chat instead.
 import { expect } from "bun:test";
-import { freshSession, submit, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, leave, submit, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
 
 const QUESTIONS = [
   { header: "Database", question: "Which database should the service use for its records?", options: [{ label: "Postgres", description: "One server" }, { label: "SQLite", description: "A file" }] },
@@ -100,7 +100,7 @@ export default [
       const kept = await page.eval<any>(KEPT);
       expect([kept?.v, Object.values(kept?.cards ?? {}).map((c: any) => [c.picked, c.other])]).toEqual([1, [[[["Postgres"], ["CLI"]], ["", "and the tests"]]]]);
       await page.eval(`window.__e2eAskReload = true`);
-      await page.send("Page.reload", {});
+      await leave(page);
       await page.until(`!window.__e2eAskReload && document.readyState === "complete" && current === ${JSON.stringify(sid)} && ${CARD} && ${CARD}.querySelectorAll(".ask-q").length === 2`, "the card again after the reload", 15_000);
       const pressed = `[...${CARD}.querySelectorAll('.ask-opt[aria-pressed="true"]')].map((b) => b.dataset.label)`;
       await page.until(`${pressed}.join() === "Postgres,CLI"`, "the picks are back");

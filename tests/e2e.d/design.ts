@@ -14,7 +14,7 @@
 import { expect } from "bun:test";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { freshSession, layers, postFromPage, submit, tr, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, layers, leave, postFromPage, submit, tr, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
 
 export const serverEnv = { PIAYN_ARCHIFY_CHROME: "" };
 
@@ -202,7 +202,7 @@ export default [
         expect(((await (await fetch(`${ctx.fragSrv.base}/api/sessions/${sid}/design/h-pins/comments`)).json()) as any).comments[0].sentAt).toBeGreaterThan(0);
         // a reload keeps it (the files are the truth): the canvas comes back with the session (Stage 5.0w: it was open),
         // the comment is there, marked sent
-        await page.send("Page.reload", {});
+        await leave(page);
         await page.until(`document.readyState === "complete" && document.getElementById("design-btn") && !document.getElementById("design-btn").hidden && ${canvasShown}`, "the canvas back after the reload");
         await page.until(`document.querySelectorAll("#design .cm-list .cm").length === 1 && document.querySelector("#design .cm-list .cm").textContent.includes(${JSON.stringify(await tr(page, "design.sent"))})`, "the comment after the reload");
         expect(page.errors).toEqual([]);
@@ -277,7 +277,7 @@ export default [
         expect(await page.eval(`document.getElementById("design").contains(document.activeElement)`)).toBe(false); // (put back without the focus)
         // a reload on A: open again (once the switch is known)
         await page.eval(`window.__e2ePnl = 1`);
-        await page.send("Page.reload", {});
+        await leave(page);
         await page.until(`!window.__e2ePnl && document.readyState === "complete" && typeof current !== "undefined" && current === ${JSON.stringify(a)} && ${canvasShown}`, "open in A after the reload");
         // 390 px: not by itself (it would cover the chat)
         await viewport(page, { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });

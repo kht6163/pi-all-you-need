@@ -20,7 +20,7 @@
 import { expect } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { freshSession, layers, postFromPage, submit, tr, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, layers, leave, postFromPage, submit, tr, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
 import { designNodes, kiwiFile } from "../helpers/fig.ts";
 
 async function projectOf(ctx: E2ECtx, sid: string): Promise<string> {
@@ -208,7 +208,7 @@ export default [
         await page.eval(`document.querySelector('#dse-bar [data-act="dse-done"]').click()`);
         await page.until(`${view}.dataset.edit === "off" && !!document.querySelector('#dss [data-act="dse-edit"]')`, "Done");
         // a reload: the System view shows the saved values (default and dark)
-        await page.send("Page.reload", {});
+        await leave(page);
         await page.until(`document.readyState === "complete" && typeof current === "string" && current === ${JSON.stringify(sid)}`, "the session after the reload");
         await page.eval(`App.design.open({ system: true }, ${JSON.stringify(sid)})`);
         await page.until(`${view} && ${view}.dataset.edit === "off" && ${swatch("color.brand")} === "rgb(255, 0, 0)"`, "the saved value after the reload");

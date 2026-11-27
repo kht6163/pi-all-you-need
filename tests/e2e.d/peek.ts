@@ -18,7 +18,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gate, HOLD_HEAD, HOLD_TEXT } from "../helpers/gate.ts";
-import { freshSession, layers, postFromPage, tabStaysIn, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, layers, leave, postFromPage, tabStaysIn, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
 
 // the courier brings a child's answer to an idle parent after 50 ms (src/subagents.ts gatherMs; the subagents module's too)
 export const serverEnv = { PIAYN_SUBAGENT_GATHER_MS: "50" };
@@ -183,7 +183,7 @@ export default [
       await page.eval(`document.getElementById("lp-fold").click()`);
       await page.until(`document.getElementById("app").dataset.lp === "closed" && Math.round(document.getElementById("lp").getBoundingClientRect().width) === 44 && document.getElementById("lp-fold").getAttribute("aria-expanded") === "false" && document.activeElement === document.getElementById("lp-fold")`, "folded to its rail");
       expect(await page.eval(`[localStorage.getItem("piayn.linkedPanel"), document.getElementById("lp-body").getClientRects().length]`)).toEqual(["closed", 0]);
-      await page.send("Page.reload", {});
+      await leave(page);
       await page.until(`document.readyState === "complete" && current === "${psid}" && document.getElementById("app").dataset.lp === "closed" && document.querySelector("#sa-rows .sa-row-link")`, "folded after a reload");
       await page.eval(`openSubagents()`);
       await page.until(`document.getElementById("app").dataset.lp === "open" && document.activeElement && document.activeElement.classList.contains("sa-row-link") && localStorage.getItem("piayn.linkedPanel") === "open"`, "Subagents unfolds it, its row focused");

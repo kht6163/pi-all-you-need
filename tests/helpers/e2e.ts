@@ -109,6 +109,22 @@ export async function manifestFetched(page: Page, ms = 5000): Promise<void> {
   await within(page.send("Page.getAppManifest", {}), ms).catch((e: any) => { throw new Error(`the page's manifest not fetched: ${e?.message ?? e}`); });
 }
 
+/**
+ * (Stage 5.9b) The page leaves its document: Page.reload, or Page.navigate to `url` (another document; a change of the
+ * hash alone leaves nothing: `location.hash = ...` in the page). Its manifest fetch is waited for first
+ * (manifestFetched, Stage 5.8e: a leave while it is under way can log "Manifest: Line: 1, column: 1, Syntax error."),
+ * and this returns once the new document has committed (a marker left in the old one is gone), so the step's own wait
+ * for the app there does not pass on the old one. A module never sends the two commands itself (tests/e2e.d/README.md
+ * rule 14).
+ */
+export async function leave(page: Page, url?: string): Promise<void> {
+  await manifestFetched(page);
+  await page.eval(`window.__e2eLeaving = true`);
+  if (url === undefined) await page.send("Page.reload", {});
+  else await page.send("Page.navigate", { url });
+  await page.until(`!window.__e2eLeaving`, `the page left for ${url ?? "its reload"}`);
+}
+
 /** What viewport() sets: Emulation.setDeviceMetricsOverride's size (CSS px), scale and whether it is a phone. */
 export type ViewportSize = { width: number; height: number; deviceScaleFactor: number; mobile: boolean };
 /** The page's resize log (installed once per document by viewport(), emptied at each call): "<w>x<h>" per resize event. */
@@ -148,6 +164,13 @@ export async function viewport(page: Page, size: ViewportSize | null, o: { until
  */
 export async function freshSession(ctx: E2ECtx, server: Srv = ctx.fragSrv): Promise<string> {
   const { page } = ctx;
+  // (Stage 5.9b) the page an earlier module left: its manifest fetch done first (as leave(); a module that ended right
+  // after a load cut it here). Not a failure when it does not answer: Chrome answers with an error, or not at all, while
+  // a navigation is under way, and that navigation cuts the fetch anyway (5.8e kept freshSession out for this)
+  await manifestFetched(page).catch((e: any) => {
+    page.events.push(`${new Date().toISOString()} freshSession went on without the manifest: ${String(e?.message ?? e).slice(0, 160)}`);
+    if (page.events.length > 50) page.events.shift();
+  });
   await page.eval(`window.__e2eStale = true`);
   // (Stage 4.0b) the session history starts empty: Chrome keeps at most 50 entries, and once a run of modules had
   // filled them a pushed entry dropped the oldest, so a layer's Back landed on another module's page (webhooks, pip)

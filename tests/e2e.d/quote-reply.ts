@@ -8,7 +8,7 @@
 // order and its card shows two; while it is on its way (the POST held) the x and "Remove all" are disabled.
 import { expect } from "bun:test";
 import { holdRequests } from "../helpers/browser.ts";
-import { freshSession, postFromPage, submit, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, leave, postFromPage, submit, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
 
 const OFFER = `document.querySelector(".qr-offer")`;
 const STRIP = `document.querySelector(".qr-strips")`; // (Stage 5.0t: the strips' box, hidden with none)
@@ -134,7 +134,7 @@ export default [
       expect(await page.eval<boolean>(`!document.querySelector(".qr-clear").hidden`)).toBe(true);
       // a reload keeps them (localStorage piayn.quotes.<id>)
       await page.eval(`window.__e2eQr = 1`);
-      await page.send("Page.reload", {});
+      await leave(page);
       await page.until(`!window.__e2eQr && document.readyState === "complete" && typeof current !== "undefined" && current === ${JSON.stringify(sid)} && ${STRIPS}.length === 2`, "two strips after the reload");
       // on its way (the POST held): the x and "Remove all" disabled; once taken, both leave and the card shows two blocks
       const hold = await holdRequests(page, `*/api/sessions/${sid}/messages*`);

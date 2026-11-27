@@ -6,7 +6,7 @@
 import { expect } from "bun:test";
 import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { freshSession, layers, tr, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, layers, leave, tr, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
 
 const ARCHIFY = join(import.meta.dir, "..", "..", "vendor", "archify");
 async function projectOf(ctx: E2ECtx, sid: string): Promise<string> {
@@ -109,7 +109,7 @@ export default [
         // the frame runs in its own process, out of this page's reach (its console too): the same response, opened as
         // the page itself, is just as sandboxed (the CSP header) and shows its DOM and its CSP errors here
         const src = await page.eval<string>(`document.querySelector("#fv-body iframe.fv-frame").src`);
-        await page.send("Page.navigate", { url: src });
+        await leave(page, src);
         await page.until(`location.pathname.endsWith("/html") && document.readyState === "complete" && document.querySelectorAll("svg").length > 0`, "the diagram drawn");
         expect(await page.eval(`[String(origin), (() => { try { localStorage.length; return "storage"; } catch { return "no storage"; } })()]`)).toEqual(["null", "no storage"]);
         await Bun.sleep(300); // the viewer's scripts settle (a late violation would show)

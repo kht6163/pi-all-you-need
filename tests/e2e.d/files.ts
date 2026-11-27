@@ -13,7 +13,7 @@
 import { expect } from "bun:test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { freshSession, layers, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, layers, leave, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
 
 const row = (p: string) => `[...document.querySelectorAll("#ft-tree .ft-row")].find((b) => b.dataset.path === ${JSON.stringify(p)})`;
 /** Alt+E with the focus nowhere (the composer would keep the key). */
@@ -142,7 +142,7 @@ export default [
         await page.until(open, "open in A");
         // a reload on A: open again
         await page.eval(`window.__e2ePnl = 1`);
-        await page.send("Page.reload", {});
+        await leave(page);
         await page.until(`!window.__e2ePnl && document.readyState === "complete" && typeof current !== "undefined" && current === ${JSON.stringify(a)} && ${open}`, "open in A after the reload");
         // 390 px: B closes it, A does not open it (it would cover the chat); its record stays
         await viewport(page, { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });

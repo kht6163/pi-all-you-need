@@ -32,7 +32,7 @@ import { appSource, between, commandRegs, commandRunner, cssSource, fnBody, html
 import { testSandbox } from "./helpers/sandbox.ts";
 import { FakeEl, fakeDoc, MemStorage, ser } from "./helpers/fakedom.ts";
 import { findChrome, holdRequests, launchBrowser, snapWrapped, type Browser, type Page } from "./helpers/browser.ts";
-import { E2E_DIR, E2E_MODULE_NAME, E2E_RECOVER_MS, E2E_STEP_MS, e2eServerEnv, guardPage, lagSummary, loadE2ESteps, pruneHistory, recoverAfterFailure, reportedErrors, runStep, serverActivity, takeErrors, viewport, type E2ECtx } from "./helpers/e2e.ts";
+import { E2E_DIR, E2E_MODULE_NAME, E2E_RECOVER_MS, E2E_STEP_MS, e2eServerEnv, guardPage, lagSummary, leave, loadE2ESteps, pruneHistory, recoverAfterFailure, reportedErrors, runStep, serverActivity, takeErrors, viewport, type E2ECtx } from "./helpers/e2e.ts";
 import { E2E_FILES, E2E_FRAGMENTS, E2E_WEIGHT_NEW, E2E_WEIGHTS, e2eModuleName, e2eShare, e2eWeights } from "./helpers/e2e-suite.ts";
 
 cleanEnv();
@@ -721,6 +721,45 @@ describe("browser (Stage 3.0g)", () => {
     }
     expect(page.errors).toEqual([]);
   }, E2E_STEP_MS);
+  test.skipIf(!chrome)("leave (Stage 5.9b): the page stays while its manifest fetch is under way (a bare Page.reload goes at once), then goes, and leave returns on the new document", async () => {
+    const { page } = await shared();
+    const srv = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (req) => {
+      const p = new URL(req.url).pathname;
+      return p === "/m.webmanifest" ? new Response('{"name":"m"}', { headers: { "content-type": "application/manifest+json" } })
+        : new Response(`<!doctype html><link rel="manifest" href="/m.webmanifest"><p>${p}</p>`, { headers: { "content-type": "text/html" } });
+    } });
+    const at = (p: string) => `http://127.0.0.1:${srv.port}${p}`;
+    const hold = await holdRequests(page, "*/m.webmanifest");
+    try {
+      await page.send("Page.navigate", { url: at("/a") });
+      await hold.paused(1);
+      await page.until(`location.pathname === "/a" && document.readyState === "complete"`, "/a, its manifest fetch held");
+      // the old way: a bare reload leaves at once, the fetch still held
+      await page.eval(`window.__mark = 1`);
+      await page.send("Page.reload", {});
+      await page.until(`window.__mark === undefined && document.readyState === "complete"`, "/a again, at once");
+      await hold.paused(2);
+      // leave(): the page stays while the fetch is held; once let go it goes, and leave returns on the new document
+      await page.eval(`window.__mark = 1`);
+      const going = leave(page, at("/b"));
+      going.catch(() => {}); // (awaited below)
+      expect(await steady("the page while its manifest fetch is held", () => page.eval<boolean>(`window.__mark === 1`), 300)).toBe(true);
+      await hold.release(2);
+      await going;
+      expect(await page.eval(`[window.__mark === undefined, location.pathname]`)).toEqual([true, "/b"]);
+      // nothing held: a reload goes as soon as the fetch is done
+      await page.until(`document.readyState === "complete"`, "/b loaded");
+      await page.eval(`window.__mark = 1`);
+      await leave(page);
+      expect(await page.eval(`[window.__mark === undefined, location.pathname]`)).toEqual([true, "/b"]);
+    } finally {
+      await hold.release(Math.max(1, hold.ids.length), 500).catch(() => {});
+      await page.send("Page.navigate", { url: "about:blank" });
+      await page.until(`location.href === "about:blank" && document.readyState === "complete"`, "about:blank");
+      srv.stop(true);
+    }
+    expect(page.errors).toEqual([]);
+  }, E2E_STEP_MS);
   test.skipIf(!chrome)("Page.key (Stage 3.5x): text is what the keyDown types (a letter; \"\\r\" with Enter submits an <input>'s form); without it only key handlers see the press", async () => {
     const { page } = await shared();
     await page.eval(`document.body.innerHTML = '<form><input id="in"></form>'; window.seen = []; document.forms[0].addEventListener("submit", (e) => { e.preventDefault(); seen.push("submit"); }); document.getElementById("in").addEventListener("keydown", (e) => seen.push(e.key)); document.getElementById("in").focus(); true`);
@@ -918,6 +957,8 @@ describe("browser e2e step modules (Stage 3.3b)", () => {
   // the frames after it), never by the Emulation commands themselves; incoming.ts keeps its own wait (Stage 5.8c)
   const sendsSize = (src: string) => /["'`]Emulation\.(?:set|clear)DeviceMetricsOverride["'`]/.test(src);
   const OWN_SIZE_WAIT = new Set(["incoming.ts"]);
+  // (README rule 14, Stage 5.9b) a module leaves its page through leave() (the manifest fetch first, then the new document)
+  const leavesPage = (src: string) => /["'`]Page\.(?:reload|navigate)["'`]/.test(src);
 
   test("tests/e2e.d: every module loads with a valid shape (steps named once, serverEnv without conflicts), starts with freshSession, calls no test() / server / Chrome and takes only expect from bun:test", () => {
     for (const [s, want] of [["test(\"x\", () => {});", ["test"]], ["describe.skip(\"x\", f)", ["describe"]], ["await startServer({})", ["startServer"]], ["/^#\\d+$/.test(location.hash)", []],
@@ -927,6 +968,7 @@ describe("browser e2e step modules (Stage 3.3b)", () => {
     expect(codeText("a(\"//\"); // c\n/* d\ne */ b")).toBe("a(\"  \");     \n    \n     b"); // lines and code columns kept
     expect([sendsSize(`await page.send("Emulation.setDeviceMetricsOverride", { width: 390 })`), sendsSize("p.send('Emulation.clearDeviceMetricsOverride', {})"),
       sendsSize("await viewport(page, { width: 390, height: 844, deviceScaleFactor: 1, mobile: true }); await viewport(page, null)")]).toEqual([true, true, false]);
+    expect([leavesPage(`await page.send("Page.reload", {})`), leavesPage("p.send('Page.navigate', { url })"), leavesPage("await leave(page); await leave(page, url); location.reload")]).toEqual([true, true, false]);
     const all = readdirSync(E2E_DIR);
     // a .ts that the loader would skip (its name) is a mistake, not a silent no-op; README.md is the only other file
     expect(all.filter((f) => f !== "README.md" && !E2E_MODULE_NAME.test(f))).toEqual([]);
@@ -938,6 +980,7 @@ describe("browser e2e step modules (Stage 3.3b)", () => {
       const src = readFileSync(join(E2E_DIR, m.file), "utf8");
       for (const name of forbidden(src)) bad.push(`${m.file}: calls ${name}(`);
       if (sendsSize(src) && !OWN_SIZE_WAIT.has(m.file)) bad.push(`${m.file}: sends Emulation.*DeviceMetricsOverride itself (README rule 12: viewport())`);
+      if (leavesPage(src)) bad.push(`${m.file}: sends Page.reload / Page.navigate itself (README rule 14: leave())`);
       for (const [, names] of src.matchAll(/import\s*\{([^}]*)\}\s*from\s*["']bun:test["']/g))
         for (const n of names!.split(",").map((x) => x.trim()).filter(Boolean)) if (n !== "expect" && !n.startsWith("type ")) bad.push(`${m.file}: imports ${n} from bun:test`);
       if (/import\s+(?!type\b)[^{;]*from\s*["']bun:test["']/.test(src)) bad.push(`${m.file}: a default or namespace import of bun:test`);

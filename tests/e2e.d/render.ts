@@ -8,7 +8,7 @@
 // (Stage 5.7t4, D310) A diagram drawn for a session's log is kept on the device: a reload shows it as the same image
 // without making the render frame; its head's button still switches to the source.
 import { expect } from "bun:test";
-import { freshSession, submit, tr, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, leave, submit, tr, type E2EStep } from "../helpers/e2e.ts";
 import { poll } from "../helpers/poll.ts";
 
 const MESSAGE = [
@@ -108,7 +108,7 @@ export default [
       await poll("the diagram kept on the device", () => page.eval<boolean>(`dcDiagram(${key}).then((s) => typeof s === "string" && s.startsWith("<svg"))`), { ms: 10_000 });
       const src = await page.eval<string>(`${IMG}.getAttribute("src")`);
       await page.eval(`window.__e2eRenderStale = true`);
-      await page.send("Page.reload", {});
+      await leave(page);
       await page.until(`!window.__e2eRenderStale && document.readyState === "complete" && current === ${JSON.stringify(sid)} && lastState && ${IMG}`, "the diagram again after the reload", 20_000);
       expect(await page.eval<[boolean, string]>(`[!!document.querySelector("iframe.render-frame"), ${IMG}.getAttribute("src")]`)).toEqual([false, src]);
       const wrap = `[...document.querySelectorAll("#col .msg-assistant")].at(-1).querySelector('.codeblock[data-render="mermaid"]')`;
