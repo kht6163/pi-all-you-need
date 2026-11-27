@@ -61,11 +61,19 @@ export default [
       await page.eval(DRAW());
       await page.until(`document.querySelectorAll("#col > [data-key]").length >= 400`, "the 400 items");
       // (Stage 5.7q) the items near the end are drawn after the state's scroll: the log comes to its end as they are
-      await page.until(`(() => { const l = document.getElementById("log"); return stick && l.scrollHeight - l.scrollTop - l.clientHeight < 2; })()`, "the log at its end, following", 3000);
-      // grown later, no state: followed (the log's ResizeObserver; before 5.7p it stayed where the state put it)
+      // (the items are laid out at the frames after the drawing: the end is read once they were, twice in a row)
+      const END = `(() => { const l = document.getElementById("log"); return stick && l.scrollHeight - l.scrollTop - l.clientHeight < 2; })()`;
+      await page.until(END, "the log at its end, following", 3000);
+      await page.eval(FRAMES);
+      await page.until(END, "the log at its end, following, a frame later", 3000);
+      // grown later, no state: followed (the log's ResizeObserver; before 5.7p it stayed where the state put it). Its
+      // scroll events are noted for the failure's message (a frame's order is the browser's)
+      await page.eval(`(() => { const l = document.getElementById("log"); window.__e2eLVScrolls = [];
+        l.addEventListener("scroll", () => window.__e2eLVScrolls.push([Math.round(l.scrollTop), Math.round(l.scrollHeight - l.scrollTop - l.clientHeight), stick, Math.round(performance.now() - logTouchedAt)])); })()`);
       await page.eval(GROW);
       await page.eval(FRAMES);
-      expect(await page.eval<any>(AT_END)).toEqual({ end: true, stick: true });
+      try { await page.until(END, "the grown end followed", 2000); }
+      catch (e) { throw new Error(`${(e as Error).message}: ${JSON.stringify(await page.eval(`({ scrolls: window.__e2eLVScrolls, touched: Math.round(performance.now() - logTouchedAt), drawn: document.getElementById("log").classList.contains("log-drawn"), dropped: window.__e2eLVDropped || 0 })`))}`); }
       // a hand in the log: its time is taken; within 500 ms of one, a growth is not followed; later it is again
       await page.eval(`document.getElementById("log").dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }))`);
       expect(await page.eval<number>(`performance.now() - logTouchedAt`)).toBeLessThan(5000);

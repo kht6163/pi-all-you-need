@@ -33,6 +33,9 @@ export default [
       await page.until(`!!lastState && !!current`, "the session's state");
       await page.eval(STATE(30));
       await page.until(`${GROUPS}.length === 2`, "two groups");
+      // (Stage 5.7q) a log item drawn for the first time is laid out at the next frame (content-visibility: until then the
+      // new group counts as 120px and its cards have no place): what is read from here is what a person sees
+      await page.eval(`new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(1))))`);
       let r = await page.eval<any[]>(READ);
       expect(r[0]).toEqual({ open: false, steps: 24, last: "t:a29", button: await tr(page, "toolGroup.earlier", { count: 12 }), shown: false });
       expect(r[1]).toEqual({ open: true, steps: 24, last: "t:b29", button: await tr(page, "toolGroup.earlier", { count: 12 }), shown: true });
