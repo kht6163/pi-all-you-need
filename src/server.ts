@@ -6,7 +6,7 @@ import { homedir } from "node:os";
 import { deviceId, ensureDirs, modelsJsonPath, resolvePaths } from "./home.ts";
 import type { CodeMode } from "./codemode.ts";
 import { COMPACTION_FILE, compactionReader } from "./compaction.ts"; // data/compaction.json (Stage 3.9x, D182)
-import { archiveSession, context, createSession, deleteSession, deleteSessionLocked, exportSession, getSession, imageInput, listSessions, openAgent, projectSessions, renameSession, sendMessage, sessionModelInfo, sessionProject, sessionOccupied, setSessionModel, runStartedAt, stoppedTasks, stopSession, summarize, historyItems, toolResultText, toolResultImage, MAX_HISTORY_LIMIT, searchSession, MAX_SEARCH_QUERY, clearGoal, forkPoint, forkSession, branchSession, resendPoint, resendText, resendFork, checkSendable, checkModelChoice, forkedFromInfo, isForkAncestor, ForkRefused, attachWorktree, sessionWorktree, worktreeField, worktreeSharers, sessionFolder, withSessionLock, InputRejected, QueueFull, SessionGone, TitleInvalid, type Agent, type ThinkingLevel } from "./agent.ts";
+import { archiveSession, context, createSession, deleteSession, deleteSessionLocked, getSession, imageInput, listSessions, openAgent, projectSessions, renameSession, sendMessage, sessionModelInfo, sessionProject, sessionOccupied, setSessionModel, runStartedAt, stoppedTasks, stopSession, summarize, historyItems, toolResultText, toolResultImage, MAX_HISTORY_LIMIT, searchSession, MAX_SEARCH_QUERY, clearGoal, forkPoint, forkSession, branchSession, resendPoint, resendText, resendFork, checkSendable, checkModelChoice, forkedFromInfo, isForkAncestor, ForkRefused, attachWorktree, sessionWorktree, worktreeField, worktreeSharers, sessionFolder, withSessionLock, InputRejected, QueueFull, SessionGone, TitleInvalid, type Agent, type ThinkingLevel } from "./agent.ts";
 import { PROJECT_ID, ProjectError, ProjectStore, within, type Project } from "./projects.ts";
 import { LEGACY_SCAN_FILE, migrateLegacyDefault } from "./legacy.ts";
 import { ProjectSandboxes } from "./project-sandbox.ts";
@@ -45,13 +45,10 @@ import { ProviderError, ProviderStore } from "./provider.ts";
 import { createAllowlist, startProxy } from "./netproxy.ts";
 import { rotatingLog } from "./logfile.ts";
 import { buildFsHelper, bwrapAvailable, createConfinedEnv, DEFAULT_SANDBOX_NET, reapProcessGroups, type SandboxNet } from "./sandbox.ts";
-import { attachmentDisposition, exportFileName } from "./export.ts";
 import { loadStatic, SECURITY_HEADERS } from "./static.ts";
 import { MAX_UPLOAD_BODY, UPLOAD_CONCURRENCY, UPLOAD_MAX_BYTES, UploadError, Uploads } from "./upload.ts";
-import { DOWNLOADS_PER_PROJECT, HTML_PREVIEW_HEADERS, openDownload, rawHtml, rawImage, viewFile, ViewError } from "./view.ts";
 import { loadVendor } from "./vendor.ts";
-import { FILES_QUERY_MAX, FileLists, filterFiles } from "./files.ts";
-import { commandRows, createCommandSources, expandCommand, ExpansionTooLarge, type Expanded } from "./prompts.ts";
+import { createCommandSources, expandCommand, ExpansionTooLarge, type Expanded } from "./prompts.ts";
 // Feature modules (src/features/<x>.ts): one import each, alphabetical by path — parallel tracks insert at their slot (docs/coding-rules.md §4, server.ts format)
 import { registerAboutRoutes } from "./features/about.ts";
 import { registerAgentDefRoutes } from "./features/agent-defs.ts";
@@ -67,6 +64,7 @@ import { registerDebugRoutes } from "./features/debug.ts";
 import { designArchifyDelivered, registerDesignRoutes } from "./features/design.ts";
 import { registerEndpointRoutes } from "./features/endpoints.ts";
 import { extensionSettings, registerExtensionRoutes } from "./features/extensions.ts";
+import { registerFilesRoutes } from "./features/files.ts";
 import { registerFilesTreeRoutes } from "./features/files-tree.ts";
 import { registerGoalRoutes } from "./features/goals.ts";
 import { registerHeldRoutes } from "./features/held.ts";
@@ -322,7 +320,6 @@ export async function serve(opts: ServeOptions) {
   const archify = archifyFolders({ dataDir: paths.data, homesDir: paths.homes, projects, sandboxes, log }); // each session's Archify folder on the server, removed with it (Stage 3.8p, 3.9m)
   const designs = designStore({ dataDir: paths.data, log, changed: (cid) => { void refreshState(cid, "design").catch(() => {}); } }); // each session's designs on the server (Stage 4.0a, D189; refreshState is defined below, called only later)
   const designCheck = designChecker({ store: designs, sandboxes, homesDir: paths.homes, log }); // an HTML design's self-check in its own sandbox (Stage 4.0e, D189)
-  const fileLists = new FileLists(); // GET /api/sessions/:id/files (src/files.ts)
   const heads = new HeadCache(); // the header's branch (src/branch.ts): /state and the SSE state
   // GET /state's fields after the summary, and the SSE state's after the branch (Stage 3.0w, src/features/state.ts):
   // each feature registers its key next to its code, in its old place (order); refreshState pushes a changed one.
@@ -1110,9 +1107,6 @@ export async function serve(opts: ServeOptions) {
       return codedError(e);
     }
   });
-  // The whole transcript as a Markdown download (src/export.ts; every entry, not the state's 400-item window,
-  // display-masked). Like an upload's image, a request another site starts (Sec-Fetch-Site other than same-origin /
-  // none) is refused: with auth off there is no cookie to stop a foreign page's link.
   /** The session's folder as the export names it (and the session menu's Copy folder path, Stage 4.1f): its worktree or
    * own folder (sessionFolder), else its project's root; an SSH remote project's "<host>:<path>" (Stage 3.9e2); with no
    * project its worktree's, if any. */
@@ -1121,129 +1115,9 @@ export async function serve(opts: ServeOptions) {
     const folder = p ? (await sessionFolder(agent, conv, p.path, remotePaths(p))) ?? p.path : (await sessionWorktree(agent, conv))?.path;
     return p?.host && folder !== undefined ? `${sshRemote?.hostName(p.host) ?? p.host}:${folder}` : folder;
   };
-  sessionRoute("export", {}, async ({ req, conv, id, gone }) => {
-    if (req.method !== "GET") return;
-    const sfs = req.headers.get("sec-fetch-site");
-    if (sfs !== null && sfs !== "same-origin" && sfs !== "none") return json(403, { error: "cross-site export request" });
-    let title: string, markdown: string;
-    const folder = await shownFolder(conv);
-    try { ({ title, markdown } = await exportSession(agent, conv, folder)); } catch (e) {
-      if (e instanceof SessionGone) return gone();
-      throw e;
-    }
-    // (Stage 5.0p, D269) filename* percent-encodes ' ( ) * too (RFC 5987; encodeURIComponent left them)
-    return new Response(markdown, { status: 200, headers: { ...SECURITY_HEADERS, "content-type": "text/markdown; charset=utf-8", "cache-control": "private, no-store", "content-disposition": attachmentDisposition(exportFileName(title, id), exportFileName(title, id, true)) } });
-  });
-  // The session's folder as text (Stage 4.1f, D194: the session menu's Copy folder path): GET /folder -> {path}
-  // (shownFolder, display-masked as every path the browser gets; "" for none). Read-only, nothing logged; a JSON GET,
-  // which another site's page cannot read (no CORS).
-  sessionRoute("folder", {}, async ({ req, conv, gone }) => {
-    if (req.method !== "GET") return;
-    try { return json(200, { path: maskAll((await shownFolder(conv)) ?? "") }); } catch (e) {
-      if (e instanceof SessionGone) return gone();
-      throw e;
-    }
-  });
-  // The file viewer (Stage 2.4a, src/view.ts): GET /view?path= -> a FileView of the session's file or folder (a
-  // relative path from the session's folder, its worktree if any; confined to the project root by realpath; text
-  // display-masked); GET /raw?path= -> an image's bytes (sniffed png/jpeg/gif/webp, never SVG), which an <img> loads:
-  // like an upload's thumbnail, a request another site starts (Sec-Fetch-Site) is refused. GET /html?path= (Stage
-  // 3.8o) -> an .html/.htm file's display-masked text for the viewer's preview <iframe>, as a sandboxed document with
-  // an opaque origin and no network (view.ts HTML_PREVIEW_HEADERS); same-site only, like /raw. ?check=1 (Stage 4.7w,
-  // D233): the same checks and read, 204 without the page (the viewer cannot read its sandboxed frame's answer, so it
-  // asks this way why a frame stays blank). A file the server may not read: 403 file_no_access on /raw and /html too.
-  // An absolute path inside the session's Archify folder on the server (Stage 3.9m) is read there instead, through that
-  // folder's own sandbox (src/features/archify.ts viewTarget), whatever the project (an SSH host's too).
-  /** Downloads under way per project (Stage 5.0p): at most DOWNLOADS_PER_PROJECT each. */
-  const downloads = new Map<string, number>();
-  // GET /download?path= (Stage 5.0p, D269; after pi-pocket (MIT) c94cbcf4, a698f7bb): a regular file's bytes as they
-  // are (never masked: a person's own file, as opening the session's folder gives it; the inline /raw still refuses a
-  // file holding a secret), read through the project's backend reader and streamed (view.ts openDownload: 404
-  // not_a_file, 413 download_too_large over 512 MiB, 403 file_no_access), as an attachment named by its masked last part
-  // (filename* RFC 5987). Same-site only, like /raw; ?check=1: the checks and the open, 204. At most DOWNLOADS_PER_PROJECT
-  // at once per project (429 download_busy: the helpers left for the tools). Logged: the byte count only, no path.
-  sessionRoute(["view", "raw", "html", "download"], {}, async ({ req, url, conv, id, verb, gone }) => {
-    if (req.method !== "GET") return;
-    if (verb === "raw" || verb === "html" || verb === "download") {
-      const sfs = req.headers.get("sec-fetch-site");
-      if (sfs !== null && sfs !== "same-origin" && sfs !== "none") return json(403, { error: "cross-site image request" });
-    }
-    try {
-      const path = url.searchParams.get("path") ?? "";
-      // the session's Archify folder on the server (Stage 3.9m: an artifact's Preview and links, local or remote project)
-      const own = archify.viewTarget(conv.id, path);
-      const p = own ? undefined : projects.resolveFor({ conversationId: conv.id, projectId: (await sessionProject(agent, conv)) || null });
-      const target = own ?? { sb: backends.get(p!), root: p!.path, cwd: await sessionFolder(agent, conv, p!.path, remotePaths(p!)) };
-      if (verb === "view") return json(200, maskDeep(await viewFile(target, path)));
-      if (verb === "download") {
-        const key = own ? `archify:${conv.id}` : `project:${p!.id}`;
-        const check = url.searchParams.get("check") === "1";
-        if (!check && (downloads.get(key) ?? 0) >= DOWNLOADS_PER_PROJECT) return json(429, { error: `at most ${DOWNLOADS_PER_PROJECT} downloads at once per project`, code: "download_busy" });
-        if (!check) downloads.set(key, (downloads.get(key) ?? 0) + 1);
-        let held = !check;
-        const free = () => { if (!held) return; held = false; const n = (downloads.get(key) ?? 1) - 1; if (n > 0) downloads.set(key, n); else downloads.delete(key); };
-        try {
-          const d = await openDownload(target, path, check);
-          if (check || !d.body) return new Response(null, { status: 204, headers: { ...SECURITY_HEADERS, "cache-control": "private, no-store" } });
-          log(`session ${id}: file download (${d.size} bytes)`);
-          // the slot is held until the stream ends, fails or the client goes
-          const reader = d.body.getReader();
-          const body = new ReadableStream<Uint8Array>({
-            async pull(c) { try { const r = await reader.read(); if (r.done) { free(); c.close(); } else c.enqueue(r.value); } catch (e) { free(); c.error(e); } },
-            async cancel(why) { free(); await reader.cancel(why).catch(() => {}); },
-          }, { highWaterMark: 0 });
-          return new Response(body, { status: 200, headers: { ...SECURITY_HEADERS, "content-type": "application/octet-stream", "content-length": String(d.size), "cache-control": "private, no-store", "cross-origin-resource-policy": "same-origin", "content-disposition": attachmentDisposition(maskAll(d.name)) } });
-        } catch (e) { free(); throw e; }
-      }
-      if (verb === "html") {
-        const page = await rawHtml(target, path);
-        if (page === undefined) return json(404, { error: "no such page", code: "no_such_file" });
-        if (url.searchParams.get("check") === "1") return new Response(null, { status: 204, headers: { ...SECURITY_HEADERS, "cache-control": "private, no-store" } });
-        return new Response(page, { status: 200, headers: HTML_PREVIEW_HEADERS });
-      }
-      const img = await rawImage(target, path, (l) => log(`session ${id}: ${l}`));
-      if (!img) return json(404, { error: "no such image", code: "no_such_file" });
-      return new Response(img.bytes, { status: 200, headers: { ...SECURITY_HEADERS, "content-type": img.mime, "cache-control": "private, no-store", "cross-origin-resource-policy": "same-origin", "content-disposition": "inline" } });
-    } catch (e) {
-      if (e instanceof ViewError) return json(e.status, refusalBody(e, "none"));
-      if (e instanceof SessionGone) return gone();
-      return codedError(e);
-    }
-  });
-  // The session folder's files for @ mentions (Stage 2.4c, src/files.ts): GET /files -> {files, truncated, version,
-  // source} (git ls-files in the project's sandbox, else a capped walk; kept a few seconds per folder). ?since=<version>
-  // -> {same: true, version} while the list is unchanged. ?q= (optional): only the paths holding q (any case), a
-  // prefilter for clients that do not want the whole list; the composer ranks the whole list itself (lib.js).
-  sessionRoute("files", {}, async ({ req, url, conv, gone }) => {
-    if (req.method !== "GET") return;
-    const q = url.searchParams.get("q") ?? "", since = url.searchParams.get("since");
-    if (q.length > FILES_QUERY_MAX || q.includes("\0")) return json(400, { error: "invalid q", code: "bad_query" });
-    try {
-      const p = projects.resolveFor({ conversationId: conv.id, projectId: (await sessionProject(agent, conv)) || null });
-      const cwd = await sessionFolder(agent, conv, p.path, remotePaths(p));
-      const list = await fileLists.get(`${p.id}\0${cwd ?? ""}`, { sb: backends.get(p), root: p.path, cwd });
-      if (since !== null && since === list.version && !q) return json(200, { same: true, version: list.version });
-      return json(200, maskDeep(filterFiles(list, q)));
-    } catch (e) {
-      if (e instanceof SessionGone) return gone();
-      return codedError(e);
-    }
-  });
+  registerFilesRoutes({ sessionRoute, json, log, agent, codedError, projects, backends, archify, shownFolder, remotePaths, sessionCommands }); // export, folder, the viewer, files, commands (Stage 5.7s13: src/features/files.ts)
   // The Files tile's folder listing (Stage 3.1d): src/features/files-tree.ts.
   registerFilesTreeRoutes({ sessionRoute, json, codedError, agent, projects, backends });
-  // Prompt templates and skills of the session's folder and $PIAYN_HOME (Stage 2.5e, src/prompts.ts), for the composer's
-  // slash popup: GET /commands -> {commands: [{name, kind: template | skill, description, argumentHint?, source:
-  // project | global}]} (a skill's name is "skill:<name>"; display-masked). Sending "/name args" or
-  // "/skill:name text" expands it (POST /messages).
-  sessionRoute("commands", {}, async ({ req, conv, gone }) => {
-    if (req.method !== "GET") return;
-    try {
-      return json(200, maskDeep({ commands: commandRows(await sessionCommands(conv)) }));
-    } catch (e) {
-      if (e instanceof SessionGone) return gone();
-      return codedError(e);
-    }
-  });
   /**
    * A session's folder (its project, sandbox, root, and where it works: its worktree, else the root) and the projects
    * whose folder overlaps a root (inside it, outside its session worktrees, or holding it): for the branch picker
