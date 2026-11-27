@@ -1,10 +1,9 @@
 "use strict";
 // The Ask card (Stage 4.1d, D192; src/ask.ts): what a card's picks and own words make (the answer POST /ask takes, and
-// whether every question has one), the error codes of the route, and a card's one-line summary (the questions, for a
+// whether every question has one) and a card's one-line summary (the questions, for a
 // Priority row, Stage 4.1e). public/app.d/ask.js draws the card.
 (function (root) {
   const api = root.PiaynLib;
-  api.registerErrors({ ask_gone: "err.ask_gone", bad_ask_answer: "err.bad_ask_answer" });
 
   /** At most this many characters of a person's own words (the server's ASK_OTHER_MAX). */
   const ASK_OTHER_MAX = 500;

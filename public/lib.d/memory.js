@@ -1,18 +1,13 @@
 "use strict";
 // Settings > Memory (Stage 3.1b; pi-pocket's Memory sheet): a project's notes, from GET /api/memory/<project>
 // (src/features/memory.ts). The agent's proposals wait for the owner (approve / edit / reject); approved notes go into
-// the project's sessions' system prompt. The tab (before general), its error codes, and the helpers
+// the project's sessions' system prompt. The tab (before general) and the helpers
 // public/app.d/memory.js renders with. Stage 3.2f: changes the agent proposed to notes in force (a note's `proposal`)
 // wait with the proposals; memoryCallState says what a remember call's card shows (waiting, or what became of it).
 (function (root) {
   const api = root.PiaynLib;
   const t = (key, params) => (root.PiaynI18n ? root.PiaynI18n.t(key, params) : key);
   api.registerSettingsTab("memory");
-  api.registerErrors({
-    bad_memory: "err.bad_memory", memory_too_long: "err.memory_too_long", no_such_memory: "err.no_such_memory",
-    too_many_memories: "err.too_many_memories", too_many_proposals: "err.too_many_proposals", memory_exists: "err.memory_exists",
-    memory_changed: "err.memory_changed",
-  });
 
   const MEMORY_DEFAULT_LIMITS = { text: 300, approved: 40, pending: 20 };
   /** One note from the server (a malformed one is null). */

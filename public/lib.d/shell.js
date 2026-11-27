@@ -26,6 +26,5 @@
     const code = item && typeof item.code === "number" ? item.code : null;
     return { key: "shell.exit", params: { code: code === null ? "?" : code }, tone: code === 0 ? "done" : "error" };
   }
-  api.registerErrors({ bad_shell: "err.bad_shell", shell_secret: "err.shell_secret", shell_running: "err.shell_running" });
   Object.assign(api, { parseShell, shellBadge });
 })(typeof window !== "undefined" ? window : globalThis);

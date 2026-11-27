@@ -1,7 +1,7 @@
 "use strict";
 // Settings > SSH (Stage 3.9f, D166; the wiki's SSH remote projects design §9, §4.4–§4.6): the SSH hosts from GET /api/ssh
-// (src/features/ssh.ts). The tab (between spend and webhooks: lib.d names sort it there, before general), every error code
-// of src/ssh/types.ts SSH_ERRORS (err.<code>, already in the dictionaries since 3.9a), and the pure helpers
+// (src/features/ssh.ts). The tab (between spend and webhooks: lib.d names sort it there, before general), the list of
+// src/ssh/types.ts SSH_ERRORS' codes (each reads its err.<code>, in the dictionaries since 3.9a), and the pure helpers
 // public/app.d/ssh.js renders with: the view's shape check (sshView: only known fields), the live event's merge (sshMerge:
 // rev / boot as mcpMerge), the destination parser of the add form (sshParseDest: an alias, user@host, user@host:port or
 // host:port split into {dest, user?, port?}; an IPv6 literal only through a config alias — the rules of types.ts, mirrored
@@ -16,21 +16,6 @@
   const I18N = () => root.PiaynI18n;
   const t = (key, params) => (I18N() ? I18N().t(key, params) : key);
   api.registerSettingsTab("ssh");
-  // SSH_ERRORS (src/ssh/types.ts), each with its text err.<code>. One literal, as tests/lib-exports.test.ts reads every registerErrors call.
-  api.registerErrors({
-    ssh_unreachable: "err.ssh_unreachable", ssh_timeout: "err.ssh_timeout", ssh_dns: "err.ssh_dns", ssh_helper_failed: "err.ssh_helper_failed",
-    ssh_auth_failed: "err.ssh_auth_failed", ssh_host_key_unknown: "err.ssh_host_key_unknown", ssh_host_key_changed: "err.ssh_host_key_changed",
-    ssh_config_error: "err.ssh_config_error", ssh_config_changed: "err.ssh_config_changed", ssh_client_missing: "err.ssh_client_missing",
-    ssh_client_too_old: "err.ssh_client_too_old", ssh_runtime_missing: "err.ssh_runtime_missing", ssh_runtime_too_old: "err.ssh_runtime_too_old",
-    ssh_os_unsupported: "err.ssh_os_unsupported", ssh_unsafe_project: "err.ssh_unsafe_project", ssh_socket_path_long: "err.ssh_socket_path_long",
-    ssh_remote_is_server: "err.ssh_remote_is_server", ssh_auth_needed: "err.ssh_auth_needed", ssh_sftp_unavailable: "err.ssh_sftp_unavailable",
-    ssh_off: "err.ssh_off", ssh_no_host: "err.ssh_no_host", ssh_unreadable: "err.ssh_unreadable", no_such_host: "err.no_such_host",
-    no_such_prompt: "err.no_such_prompt", host_exists: "err.host_exists", host_in_use: "err.host_in_use", too_many_hosts: "err.too_many_hosts",
-    bad_dest: "err.bad_dest", bad_host_name: "err.bad_host_name", bad_user: "err.bad_user", bad_port: "err.bad_port", bad_runtime: "err.bad_runtime",
-    bad_channels: "err.bad_channels", bad_idle: "err.bad_idle", bad_host_shell: "err.bad_host_shell", ssh_stale: "err.ssh_stale", ssh_busy: "err.ssh_busy",
-    remote_unsupported: "err.remote_unsupported", resolve_rate: "err.resolve_rate", key_install_failed: "err.key_install_failed",
-    admin_authorized_keys: "err.admin_authorized_keys", no_public_key: "err.no_public_key",
-  });
   const SSH_ERROR_CODES = Object.freeze([
     "ssh_unreachable", "ssh_timeout", "ssh_dns", "ssh_helper_failed", "ssh_auth_failed", "ssh_host_key_unknown", "ssh_host_key_changed",
     "ssh_config_error", "ssh_config_changed", "ssh_client_missing", "ssh_client_too_old", "ssh_runtime_missing", "ssh_runtime_too_old",

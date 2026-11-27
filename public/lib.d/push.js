@@ -2,8 +2,8 @@
 // Push (Stage 3.5e, D116; src/push.ts, src/features/push.ts): what POST /api/sessions/<id>/push answers, read safely
 // (a preview at its target check or ready, a push's result); the warnings grouped by kind (one acknowledgement each);
 // the compare page's address only on github.com; "/push"'s argument; a refusal's params made flat for its text (paths,
-// places, kinds); the request error codes (push_*, bad_push; gh_* are PR watch's, lib.d/pr-watch.js;
-// project_unavailable is lib.js'). The dialog: public/app.d/push.js.
+// places, kinds; the request error codes push_*, bad_push and PR watch's gh_* read their err.<code> texts, Stage 5.8l).
+// The dialog: public/app.d/push.js.
 (function (root) {
   const api = root.PiaynLib;
   const I18N = () => root.PiaynI18n;
@@ -103,18 +103,6 @@
     return api.requestErrorText(code, message, flat);
   }
   api.registerCommand({ name: "push", args: "[origin|upstream]", session: true });
-  api.registerErrors({
-    bad_push: "err.bad_push", push_off: "err.push_off", push_subagent: "err.push_subagent", push_busy: "err.push_busy", push_running: "err.push_running",
-    push_detached: "err.push_detached", push_branch_name: "err.push_branch_name", push_no_remote: "err.push_no_remote", push_host_unsupported: "err.push_host_unsupported",
-    push_moved: "err.push_moved", push_no_access: "err.push_no_access", push_archived: "err.push_archived", push_too_large: "err.push_too_large",
-    push_default_branch: "err.push_default_branch", push_branch_exists: "err.push_branch_exists", push_empty_remote: "err.push_empty_remote",
-    push_up_to_date: "err.push_up_to_date", push_behind: "err.push_behind", push_no_commits: "err.push_no_commits", push_not_ff: "err.push_not_ff",
-    push_unrelated: "err.push_unrelated", push_ci_files: "err.push_ci_files", push_secret: "err.push_secret", push_lfs: "err.push_lfs",
-    push_unscannable: "err.push_unscannable", push_bad_objects: "err.push_bad_objects", push_retype: "err.push_retype", push_ack: "err.push_ack",
-    push_no_preview: "err.push_no_preview", push_expired: "err.push_expired", push_changed: "err.push_changed", push_remote_changed: "err.push_remote_changed",
-    push_rejected: "err.push_rejected", push_gh_busy: "err.push_gh_busy", push_gh_missing: "err.push_gh_missing", push_gh_signed_out: "err.push_gh_signed_out",
-    push_git_missing: "err.push_git_missing", push_git_changed: "err.push_git_changed", push_failed: "err.push_failed",
-  });
   api.registerExtensionGroup("github", "push"); // its switch on Settings > Extensions' GitHub card (Stage 5.6k, D294)
   Object.assign(api, { pushPreview, pushResult, pushWarningGroups, pushRetypeOk, pushArg, pushErrorText, pushCompareUrl });
 })(typeof window !== "undefined" ? window : globalThis);

@@ -124,6 +124,5 @@
     return String(e.code || "") === "KeyE";
   }
   api.registerShortcut("keys.sessions", "Alt E", "keys.files");
-  api.registerErrors({ not_a_folder: "err.not_a_folder" });
   Object.assign(api, { FILES_OPEN_MAX, treeUrl, treeStatusUrl, readTreeMarks, treeMarksNotes, treeRunEnded, treeJoin, treeParents, readOpenFolders, writeOpenFolders, treeRows, treeWanted, filesShortcut });
 })(typeof window !== "undefined" ? window : globalThis);

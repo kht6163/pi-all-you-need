@@ -1,8 +1,8 @@
 "use strict";
 // PR comment (Stage 3.5b, D115; src/pr-comment.ts, src/features/pr-comment.ts): the proposals GET /api/sessions/<id>/
 // pr-comment answers, read safely; the one a pr_comment call's card shows (its id AND its nonce: a fork or a resend
-// shows calls of proposals that are not this session's); what the card warns about; the confirm dialog's rows; the
-// request error codes (prc_*; gh_unsafe_project / gh_unsafe_config / gh_changed are PR watch's, lib.d/pr-watch.js).
+// shows calls of proposals that are not this session's); what the card warns about; the confirm dialog's rows (its
+// request error codes prc_* and PR watch's gh_unsafe_project / gh_unsafe_config / gh_changed read their err.<code> texts).
 // The card: public/app.d/pr-comment.js.
 (function (root) {
   const api = root.PiaynLib;
@@ -86,15 +86,6 @@
     rows.push(["cf-warn prc-cf-w", t("prc.botsWarn")]);
     return rows;
   }
-  api.registerErrors({
-    bad_pr_comment: "err.bad_pr_comment", prc_no_such: "err.prc_no_such", prc_off: "err.prc_off", prc_busy: "err.prc_busy", prc_decided: "err.prc_decided",
-    prc_changed: "err.prc_changed", prc_subagent: "err.prc_subagent", prc_moved: "err.prc_moved", prc_not_open: "err.prc_not_open", prc_no_access: "err.prc_no_access",
-    prc_gh_busy: "err.prc_gh_busy", prc_gh_missing: "err.prc_gh_missing", prc_gh_signed_out: "err.prc_gh_signed_out", prc_gh_failed: "err.prc_gh_failed",
-    prc_gh_refused: "err.prc_gh_refused", prc_unknown: "err.prc_unknown",
-    // (the body's refusals: src/github-write.ts checkCommentBody, again at the post: a secret registered since)
-    prc_too_long: "err.prc_too_long", prc_empty: "err.prc_empty", prc_mention: "err.prc_mention", prc_mention_other: "err.prc_mention_other", prc_hidden: "err.prc_hidden",
-    prc_secret: "err.prc_secret", prc_secret_like: "err.prc_secret_like", prc_bot_command: "err.prc_bot_command", prc_command: "err.prc_command", prc_image: "err.prc_image",
-  });
   api.registerExtensionGroup("github", "pr-comment"); // its switch on Settings > Extensions' GitHub card (Stage 5.6k, D294)
   Object.assign(api, { prCommentState, prCommentList, prCommentFind, prCommentStats, prCommentWarnings, prCommentReason, prCommentConfirmRows });
 })(typeof window !== "undefined" ? window : globalThis);

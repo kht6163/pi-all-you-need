@@ -423,7 +423,6 @@
   /** POST /messages' about.sessions for the quotes sent: each one's session, in order (src/features/pip.ts). */
   const aboutSessions = (list) => (Array.isArray(list) ? list.map((q) => q.sid) : []);
   api.registerShortcut("keys.general", "Alt A", "keys.pip");
-  api.registerErrors({ pip_off: "err.pip_off", pip_images_only: "err.pip_images_only", bad_about: "err.bad_about", about_not_pip: "err.about_not_pip", no_such_session: "err.no_such_session" });
   api.registerCommand({ name: "pip", args: true }); // its runner: App.command("pip", …) in app.d/pip.js (no session needed)
   Object.assign(api, { PIP_ROWS, PIP_TOOLS, PIP_IMAGE_TYPES, PIP_MAX_IMAGES, pipImageFiles, pipDragKind, pipToolKey, pipRows, pipRefs, pipUnread, pipInfo, pipSwitch, pipShortcut, PIP_GEO, pipGeoRead, pipGeoText, pipGeoCss, pipRiseCss, pipGeoDrag, pipGeoPlace, pipGeoKey, pipModelLabel, pipModelOptions, pipCompactCmd, pipCompactFailure, pipCompactNews, pipQuoteRead, pipQuoteItem, pipQuoteKey, PIP_QUOTES_KEY, PIP_OLD_QUOTE_KEY, readPipQuotes, writePipQuotes, pipQuotesMigrate, aboutSessions });
 })(typeof window !== "undefined" ? window : globalThis);

@@ -15,7 +15,7 @@
 // Run:
 //   bun test tests/ssh-fixtures.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import * as T from "../src/ssh/types.ts";
 import { I18N_LOCALES } from "../src/static.ts";
@@ -102,14 +102,16 @@ describe("the contract (src/ssh/types.ts)", () => {
     expect([T.SSH_ERRORS.ssh_busy.status, T.SSH_ERRORS.resolve_rate.status, T.SSH_ERRORS.no_such_host.status]).toEqual([503, 429, 404]);
     expect([...T.SSH_REMOTE_OFF]).toEqual(["push", "mcp_project"]);
     // the front's request error codes are one map (public/lib.js registerErrors): an SSH code must not mean something
-    // else already (the shell's bad_shell is why the host's field is bad_host_shell)
+    // else already (the shell's bad_shell is why the host's field is bad_host_shell). Since Stage 5.8l (D315) a code
+    // whose text is its own err.<code> has no entry (one dictionary key per code: a second feature's same code fails the
+    // dictionaries' duplicate-key check), so an entry here is a code read under another key: none may be an SSH code
     const taken = new Set<string>();
-    for (const f of ["public/lib.js", ...["mcp", "push", "shell", "pr-watch", "pr-comment", "memory", "spend", "subagents", "pip", "session-tags"].map((n) => `public/lib.d/${n}.js`)]) {
+    for (const f of ["public/lib.js", ...readdirSync(join(ROOT, "public/lib.d")).filter((n) => n.endsWith(".js")).map((n) => `public/lib.d/${n}`)]) {
       const src = readFileSync(join(ROOT, f), "utf8");
       for (const m of src.matchAll(/^\s*([a-z_]+): "[a-z.]+\.[a-zA-Z_]+",?/gm)) taken.add(m[1]!);
-      for (const m of src.matchAll(/[{,]\s*([a-z_]+): "(?:err|[a-z]+\.err)\.[a-zA-Z_]+"/g)) taken.add(m[1]!);
+      for (const m of src.matchAll(/[{,]\s*([a-z_]+): "[a-z]+(?:\.[a-z]+)*\.[a-zA-Z_]+"/g)) taken.add(m[1]!);
     }
-    expect(taken.size).toBeGreaterThan(100);
+    expect(taken.size).toBeGreaterThan(50);
     expect(codes.map(([c]) => c).filter((c) => taken.has(c))).toEqual([]);
   });
 

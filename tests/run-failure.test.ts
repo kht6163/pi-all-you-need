@@ -11,7 +11,7 @@ import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, stateOf, waitReply } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
-import { appSource, itemTypeRegs, publicSource } from "./helpers/source.ts";
+import { appSource, itemTypeRegs, missingKeys, publicSource } from "./helpers/source.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-runfail-");
@@ -58,7 +58,7 @@ describe("pure parts", () => {
     expect(itemTypeRegs(appSource()).find((r) => r.type === "run-failure")).toMatchObject({ make: "", fill: "fillRunFailure" });
     expect(frag).toContain("/continue`, { method: \"POST\"");
     expect(frag).not.toContain("innerHTML");
-    expect(publicSource("lib.d/run-failure.js")).toContain('not_continuable: "err.not_continuable"');
+    expect(missingKeys(["err.not_continuable"])).toEqual([]); // (Continue's refusal: requestErrorText reads it, Stage 5.8l)
     const lim = publicSource("app.d/limits.js");
     expect(lim).toContain('el("button", "btn btn-outline live-retry live-stop")');
     expect(lim).toContain("s.onclick = () => stop();");

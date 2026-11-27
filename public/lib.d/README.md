@@ -15,7 +15,7 @@ registries take entries through the exported `registerCommand`, `registerErrors`
   /** … */
   function myHelper(x) { return t("my.key", { x }); }
   api.registerCommand({ name: "mine", args: true, session: true }); // its runner: App.command("mine", …) in app.d (Stage 3.2b)
-  api.registerErrors({ my_code: "err.my_code" });
+  api.registerErrors({ my_code: "my.err.code" }); // only a code whose text is not its err.<code> (Stage 5.8l: requestErrorText reads err.my_code)
   Object.assign(api, { myHelper });
 })(typeof window !== "undefined" ? window : globalThis);
 ```

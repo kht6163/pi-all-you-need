@@ -1,16 +1,11 @@
 "use strict";
 // Agent definitions (Stage 3.9l, D174; src/agent-defs.ts, src/features/agent-defs.ts): the subagents and team members the
-// user defines ahead, global ($PIAYN_HOME/agents) or a project's (.piayn/agents). The tab (after Subagents & team), its
-// error codes, and the helpers public/app.d/agent-defs.js renders with: a definition from the server, the editor's
+// user defines ahead, global ($PIAYN_HOME/agents) or a project's (.piayn/agents). The tab (after Subagents & team) and
+// the helpers public/app.d/agent-defs.js renders with: a definition from the server, the editor's
 // draft and its body, the card's chips, the composer's @ matches.
 (function (root) {
   const api = root.PiaynLib;
   api.registerSettingsTab("agent-defs", "models"); // (lib.d/subagent-models.js, loaded after this file, puts agent-models right after models: this tab ends up after it)
-  api.registerErrors({
-    bad_agent_def: "err.bad_agent_def", bad_agent_scope: "err.bad_agent_scope", agent_def_exists: "err.agent_def_exists",
-    agent_def_io: "err.agent_def_io", agent_call_empty: "err.agent_call_empty", agent_call_refused: "err.agent_call_refused",
-    agent_call_attachments: "err.agent_call_attachments",
-  });
 
   const NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
   const USES = ["subagent", "team"], LOCKS = ["model", "thinking", "toolset", "instructions"];

@@ -1,8 +1,8 @@
 "use strict";
 // Settings > MCP (Stage 3.7h, D142; docs/mcp-design.md §6, docs/mcp.md): the MCP servers from GET /api/mcp
-// (src/features/mcp.ts). The tab (between extensions and memory: lib.d names sort it there, before general), the error
-// codes of src/mcp/types.ts MCP_ERRORS (every one but too_large, the server's request-size code with a text of its own),
-// and the pure helpers public/app.d/mcp.js renders with: the view's shape check (mcpView: only known fields, so a value,
+// (src/features/mcp.ts). The tab (between extensions and memory: lib.d names sort it there, before general), the list
+// of src/mcp/types.ts MCP_ERRORS' codes (every one but too_large, the server's request-size code with a text of its own;
+// each reads its err.<code>), and the pure helpers public/app.d/mcp.js renders with: the view's shape check (mcpView: only known fields, so a value,
 // secret, token or URL the server should never send is dropped), a card's status line (mcpStatus, in §6.2's order), the
 // install, approval and secrets lines, the confirm dialog's paragraphs (mcpApprovalBody: every leaf of the approve spec,
 // one row each, the hash's first 12 characters last; mcpAckBody), the project view's line (mcpEffectiveText), the live
@@ -18,43 +18,10 @@
   const I18N = () => root.PiaynI18n;
   const t = (key, params) => (I18N() ? I18N().t(key, params) : key);
   api.registerSettingsTab("mcp");
-  // MCP_ERRORS (src/mcp/types.ts) but too_large, each with its text err.<code>; secret_in_args and client_install_line
-  // (Stage 3.7r) are import issues (src/mcp/import.ts). One literal, as tests/lib-exports.test.ts reads every registerErrors call.
+  // The import issues secret_in_args and client_install_line (Stage 3.7r, src/mcp/import.ts) read the texts of
+  // mcp_secret_in_args and mcp_client_install_line; MCP_ERRORS (src/mcp/types.ts) read their own err.<code> (Stage 5.8l).
   api.registerErrors({
-    bad_mcp: "err.bad_mcp", mcp_bad_name: "err.mcp_bad_name", mcp_bad_command: "err.mcp_bad_command",
-    mcp_bad_args: "err.mcp_bad_args", mcp_bad_env: "err.mcp_bad_env",
-    mcp_env_must_be_plain: "err.mcp_env_must_be_plain", mcp_env_reserved: "err.mcp_env_reserved",
-    mcp_bad_pass_env: "err.mcp_bad_pass_env", mcp_plain_looks_secret: "err.mcp_plain_looks_secret",
-    mcp_secret_not_secret: "err.mcp_secret_not_secret", mcp_secret_in_args: "err.mcp_secret_in_args",
-    mcp_unpinnable: "err.mcp_unpinnable", mcp_version_needed: "err.mcp_version_needed",
-    mcp_bad_url: "err.mcp_bad_url", mcp_url_userinfo: "err.mcp_url_userinfo", mcp_url_scheme: "err.mcp_url_scheme",
-    mcp_bad_header: "err.mcp_bad_header", mcp_header_reserved: "err.mcp_header_reserved",
-    mcp_secret_required: "err.mcp_secret_required", mcp_project_only: "err.mcp_project_only",
-    mcp_immutable: "err.mcp_immutable", mcp_bad_limits: "err.mcp_bad_limits", mcp_bad_tools: "err.mcp_bad_tools",
-    mcp_import_empty: "err.mcp_import_empty", mcp_shell_syntax: "err.mcp_shell_syntax",
-    no_such_mcp: "err.no_such_mcp", mcp_no_project: "err.mcp_no_project", mcp_name_taken: "err.mcp_name_taken",
-    mcp_too_many: "err.mcp_too_many", mcp_changed: "err.mcp_changed", mcp_approval_stale: "err.mcp_approval_stale",
-    mcp_file_unusable: "err.mcp_file_unusable", mcp_config_changed: "err.mcp_config_changed",
-    mcp_needs_approval: "err.mcp_needs_approval", mcp_needs_value: "err.mcp_needs_value", mcp_off: "err.mcp_off",
-    mcp_disabled: "err.mcp_disabled", mcp_installing: "err.mcp_installing",
-    mcp_not_installed: "err.mcp_not_installed", mcp_pin_changed: "err.mcp_pin_changed",
-    mcp_command_moved: "err.mcp_command_moved", mcp_unsafe_project: "err.mcp_unsafe_project",
-    mcp_unsafe_arg: "err.mcp_unsafe_arg", mcp_too_many_running: "err.mcp_too_many_running",
-    mcp_transport_missing: "err.mcp_transport_missing", mcp_installer_missing: "err.mcp_installer_missing",
-    mcp_sdk_missing: "err.mcp_sdk_missing", mcp_runtime_missing: "err.mcp_runtime_missing",
-    mcp_spawn_failed: "err.mcp_spawn_failed", mcp_start_timeout: "err.mcp_start_timeout",
-    mcp_exited: "err.mcp_exited", mcp_message_too_large: "err.mcp_message_too_large",
-    mcp_protocol: "err.mcp_protocol", mcp_backoff: "err.mcp_backoff", mcp_broken: "err.mcp_broken",
-    mcp_install_failed: "err.mcp_install_failed", mcp_timeout: "err.mcp_timeout", mcp_busy: "err.mcp_busy",
-    mcp_address_denied: "err.mcp_address_denied", mcp_address_mixed: "err.mcp_address_mixed",
-    mcp_address_class_changed: "err.mcp_address_class_changed", mcp_self_target: "err.mcp_self_target",
-    mcp_dns_failed: "err.mcp_dns_failed", mcp_cross_origin: "err.mcp_cross_origin", mcp_redirect: "err.mcp_redirect",
-    mcp_tls: "err.mcp_tls", mcp_unreachable: "err.mcp_unreachable", mcp_too_large: "err.mcp_too_large",
-    mcp_event_too_large: "err.mcp_event_too_large", mcp_stream_flood: "err.mcp_stream_flood",
-    mcp_request_too_large: "err.mcp_request_too_large", mcp_unauthorized: "err.mcp_unauthorized",
-    mcp_http_error: "err.mcp_http_error", mcp_bad_content_type: "err.mcp_bad_content_type",
-    mcp_bad_session_id: "err.mcp_bad_session_id", mcp_session_expired: "err.mcp_session_expired",
-    mcp_reconnect_budget: "err.mcp_reconnect_budget", secret_in_args: "err.mcp_secret_in_args",
+    secret_in_args: "err.mcp_secret_in_args",
     client_install_line: "err.mcp_client_install_line",
   });
   const MCP_ERROR_CODES = Object.freeze([

@@ -104,20 +104,6 @@
     return { start: a };
   }
   api.registerCommand({ name: "watch", args: true, session: true }); // its runner: App.command("watch", …) in app.d/pr-watch.js
-  api.registerErrors({
-    prw_off: "err.prw_off", prw_subagent: "err.prw_subagent", prw_bad_pr: "err.prw_bad_pr", prw_not_session_repo: "err.prw_not_session_repo",
-    prw_no_remote: "err.prw_no_remote", prw_no_pr: "err.prw_no_pr", prw_ambiguous: "err.prw_ambiguous", prw_not_open: "err.prw_not_open",
-    prw_no_access: "err.prw_no_access", prw_too_many: "err.prw_too_many", prw_gh_missing: "err.prw_gh_missing",
-    prw_gh_signed_out: "err.prw_gh_signed_out", prw_gh_busy: "err.prw_gh_busy", prw_gh_failed: "err.prw_gh_failed", prw_unavailable: "err.prw_unavailable",
-    // (Stage 3.4z: no gh while a registered project holds what gh depends on; params.project = its name)
-    gh_unsafe_project: "err.gh_unsafe_project",
-    // (the review of 3.4z: gh's config sets http_unix_socket; gh's binary changed since the server started)
-    gh_unsafe_config: "err.gh_unsafe_config", gh_changed: "err.gh_changed",
-    // (Stage 3.4j: gh has no stored login for the Enterprise host; params.host = that host)
-    prw_host_signed_out: "err.prw_host_signed_out",
-    // (Stage 3.4k: a session's own cap, params.max; several watched and none named, params.numbers "#7, #8")
-    prw_session_full: "err.prw_session_full", prw_which: "err.prw_which",
-  });
   api.registerExtensionGroup("github", "pr-watch"); // its switch on Settings > Extensions' GitHub card (Stage 5.6k, D294)
   Object.assign(api, { prWatchViews, prWatchSummary, prWatchStatusKey, prWatchChecksKey, prWatchArg, prWatchUrl });
 })(typeof window !== "undefined" ? window : globalThis);

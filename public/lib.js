@@ -1765,42 +1765,21 @@
   function uploadErrorText(code, fallback) {
     return typeof code === "string" && UPLOAD_ERRORS.has(code) ? t(`upload.err.${code}`) : t("upload.failed", { detail: fallback || code || t("error.unknown") });
   }
-  // Errors of a message send, rename or archive with a text of their own (code -> dictionary key; params pass through).
+  // Request error codes whose text is under another key than their own "err.<code>" (code -> dictionary key; params pass
+  // through): a message send, a rename, a queued message's move or edit. A code with an "err.<code>" text needs no entry
+  // (Stage 5.8l, D315: requestErrorText reads it, with the same params: params.reason, a deny.<code> key as
+  // project_unavailable's, worktree_unavailable's or not_revertible's, is localized as well).
   // "too_large" here is the request-size cap answering a message POST: the message is too long, not a file.
   const REQUEST_ERRORS = {
     message_too_large: "send.err.message_too_large", too_large: "send.err.message_too_large", text_required: "send.err.text_required",
     bad_json_body: "send.err.bad_json_body", input_unscannable: "send.err.input_unscannable", queue_full: "send.err.queue_full",
     title_required: "rename.err.title_required", title_too_long: "rename.err.title_too_long", title_unscannable: "rename.err.title_unscannable",
-    // the session's model: its provider needs a new sign-in (send gate), or a model choice was refused
-    needs_sign_in: "err.needs_sign_in", unknown_model: "err.unknown_model", bad_thinking: "err.bad_thinking", model_pinned: "err.model_pinned",
-    // the session's context (POST /compact, /reset, /instructions): text caps (params.max), a compaction already running,
-    // and the send gate on compact (a summary is a model request)
-    text_too_long: "err.text_too_long", bad_text: "err.bad_text", compacting: "err.compacting", instructions_masked: "err.instructions_masked",
-    provider_unconfigured: "err.provider_unconfigured", model_unavailable: "err.model_unavailable",
-    // projects and the folder picker (/api/projects*, /api/fs*, POST /api/sessions {projectId}); params.reason
-    // (project_unavailable) is a deny.<code> key (requestErrorText localizes it)
-    no_such_project: "err.no_such_project", project_exists: "err.project_exists", project_in_use: "err.project_in_use",
-    project_in_use_unknown: "err.project_in_use_unknown", project_required: "err.project_required", project_unavailable: "err.project_unavailable",
-    // project delete ({sessions: "delete"}): params.busy / params.deleted + total / params.active + archived (the fresh counts)
-    project_busy: "err.project_busy", project_delete_failed: "err.project_delete_failed", bad_remove_mode: "err.bad_remove_mode",
-    project_changed: "err.project_changed",
-    projects_unreadable: "err.projects_unreadable", too_many_projects: "err.too_many_projects", path_missing: "err.path_missing",
-    path_exists: "err.path_exists", path_not_absolute: "err.path_not_absolute", not_directory: "err.not_directory", path_loop: "err.path_loop",
-    path_no_access: "err.path_no_access", bad_name: "err.bad_name", bad_color: "err.bad_color", bad_path: "err.bad_path",
-    // per-session worktrees (POST /api/sessions {worktree: true}, DELETE /api/sessions/:id/worktree); params.reason of
-    // worktree_unavailable is a deny.<code> key too (not_git, not_toplevel, not_main, no_commits)
-    worktree_unavailable: "err.worktree_unavailable", worktree_failed: "err.worktree_failed", worktree_remove_failed: "err.worktree_remove_failed",
-    no_worktree: "err.no_worktree", session_busy: "err.session_busy", bad_worktree: "err.bad_worktree",
-    // fork from an answer (POST /api/sessions/:id/fork)
-    not_forkable: "err.not_forkable", no_such_entry: "err.no_such_entry", bad_entry: "err.bad_entry",
-    // send a message again (POST /api/sessions/:id/resend)
-    not_resendable: "err.not_resendable", text_masked: "err.text_masked", bad_request_id: "err.bad_request_id",
     // move a queued message (POST /api/sessions/:id/queue/<id>, Stage 3.8c)
     queue_already_sent: "queue.moveGone", queue_changing: "queue.moveChanging", queue_not_movable: "queue.moveNotMovable", bad_queue_move: "queue.moveBad",
     interrupt_not_sent: "queue.interruptNotSent", // (the composer's Interrupt sent nothing, Stage 5.0a)
     queue_not_editable: "queue.editNotEditable", queue_text_masked: "queue.editMasked", // (Stage 4.1g)
   };
-  /** Adds a feature's request error codes next to its own code (Stage 3.0e; a section below this one). */
+  /** Adds a feature's request error codes next to its own code (Stage 3.0e; a section below this one): only a code whose text is another key than its err.<code> (Stage 5.8l). */
   const registerErrors = (codes) => Object.assign(REQUEST_ERRORS, codes);
   /**
    * Localized text for a failed request's error code: a registered code's key, then an attachment code's, then the
@@ -2405,12 +2384,6 @@
   // raw: true -> an image's bytes (/raw); "html" -> an HTML file for the sandboxed preview frame (/html, Stage 3.8o)
   // (Stage 5.0p) "download" -> the file's bytes as an attachment (/download, D269)
   const viewUrl = (sid, path, raw) => `/api/sessions/${encodeURIComponent(sid)}/${raw === "html" ? "html" : raw === "download" ? "download" : raw ? "raw" : "view"}?path=${encodeURIComponent(path)}`;
-  // the file viewer (GET /api/sessions/:id/view; bad_path is the projects')
-  registerErrors({ outside_project: "err.outside_project", no_such_file: "err.no_such_file" });
-  // a folder or file the server may not read (403, Stage 4.7r, D230): the Files tree and the viewer say so
-  registerErrors({ folder_no_access: "err.folder_no_access", file_no_access: "err.file_no_access" });
-  // the viewer's Download (Stage 5.0p, D269): not a regular file, over 512 MiB, two downloads of the project under way
-  registerErrors({ not_a_file: "err.not_a_file", download_too_large: "err.download_too_large", download_busy: "err.download_busy" });
   Object.assign(api, { looksLikePath, markPath, splitLine, fromBase, dirOf, viewerLang, isMarkdown, viewUrl });
 
   // ---- the Changes view (Stage 2.5a; after pi-pocket (MIT) web/diff.js DiffReview) ---------------------------------
@@ -2443,9 +2416,6 @@
       .filter((h) => h.lines.length || h.header);
     return capHunks(hunks, 0, CHANGE_DIFF_LINES);
   }
-  // GET /api/sessions/:id/changes*, POST /changes/revert (session_busy is the worktrees'); params.reason of not_revertible
-  // is a deny.<code> key (renamed, conflict, folder)
-  registerErrors({ no_such_change: "err.no_such_change", not_revertible: "err.not_revertible", git_failed: "err.git_failed" });
   Object.assign(api, { CHANGE_DIFF_LINES, changesUrl, CHANGE_STATUS, changeRows, changeCount, isBinaryDiff, changeHunks });
 
   // ---- earlier history (Stage 2.3d; adapted from pi-pocket (MIT) transcript.js History) ---------------------------
@@ -2760,8 +2730,6 @@
     return undefined;
   }
   registerCommand({ name: "plan", args: true, session: true });
-  // POST /api/sessions/:id/plan {approve} (session_busy is the worktrees')
-  registerErrors({ plan_off: "err.plan_off" });
   Object.assign(api, { planToggle, planProposed, latestAnswerAt });
   // ---- "done when" goals (Stage 2.5j): the state's goal {command, tries, max, at, checking?} (absent: none) ------------
   /**
@@ -2776,8 +2744,6 @@
     return { key: params.tries > 0 ? "goal.chipTries" : "goal.chip", params };
   }
   registerCommand({ name: "until", args: true, session: true });
-  // POST /api/sessions/:id/goal (text_too_long is the context's, input_unscannable the send's)
-  registerErrors({ bad_goal: "err.bad_goal", goal_secret: "err.goal_secret", goal_masked: "err.goal_masked" });
   Object.assign(api, { goalChip });
   // ---- scheduled messages (Stage 2.5k): the state's schedules [{id, text, next, every?, zone, createdAt, runs}] ---------
   /** The day names of `lang` (0 Sunday … 6 Saturday), short. */
@@ -2832,15 +2798,6 @@
     return state && Array.isArray(state.schedules) ? state.schedules.length : 0;
   }
   registerCommand({ name: "schedule", args: true, session: true });
-  // POST /api/sessions/:id/schedules, DELETE /schedules/<id> (text_too_long is the context's, input_unscannable the send's)
-  registerErrors({
-    bad_schedule: "err.bad_schedule", bad_zone: "err.bad_zone", bad_when: "err.bad_when", when_too_often: "err.when_too_often", when_too_far: "err.when_too_far",
-    when_passed: "err.when_passed", when_ambiguous: "err.when_ambiguous", schedule_text_required: "err.schedule_text_required",
-    too_many_schedules: "err.too_many_schedules", no_such_schedule: "err.no_such_schedule", schedule_changed: "err.schedule_changed",
-    // (Stage 4.9n) a time window
-    when_window_bad: "err.when_window_bad", when_window_same: "err.when_window_same", when_window_days: "err.when_window_days",
-    when_window_clock: "err.when_window_clock", when_window_long: "err.when_window_long",
-  });
   Object.assign(api, { scheduleWhen, scheduleCount, dayNames });
   /**
    * Settings > General > Restart server (Stage 2.5g): whether an /api/me answer comes from a new server process (its

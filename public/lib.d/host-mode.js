@@ -1,6 +1,6 @@
 "use strict";
 // Host-mode projects (Stage 4.7c, D220; src/host-mode.ts, POST /api/projects/:id/sandbox): what a project row's
-// sandbox line says and what its button does, and the route's error texts. The row and the dialog:
+// sandbox line says and what its button does. The row and the dialog:
 // public/app.d/host-mode.js.
 (function (root) {
   const api = root.PiaynLib;
@@ -29,9 +29,5 @@
   function hostModeConfirmRows(p, t) {
     return [["hm-path", String((p && p.path) || "")], ["", t("hm.confirmWhat")], ["", t("hm.confirmAuth")], ["", t("hm.confirmBack")]];
   }
-  api.registerErrors({
-    host_projects_off: "err.host_projects_off", sandbox_confirm: "err.sandbox_confirm", bad_sandbox: "err.bad_sandbox",
-    host_unsafe_project: "err.host_unsafe_project", host_overlap: "err.host_overlap", host_remote_project: "err.host_remote_project",
-  });
   Object.assign(api, { hostModeLine, hostModeAction, hostModeConfirmRows });
 })(typeof window !== "undefined" ? window : globalThis);

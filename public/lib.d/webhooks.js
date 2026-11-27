@@ -1,18 +1,13 @@
 "use strict";
 // Settings > Webhooks (Stage 3.2g; adapted from pi-pocket (MIT) web/sheets/hooks.js): the hooks from GET /api/webhooks
 // (src/features/webhooks.ts). Each turns posts from another service into messages to one session. The tab (before
-// general), its error codes, and the helpers public/app.d/webhooks.js renders with. A hook's secret (and a generic
+// general) and the helpers public/app.d/webhooks.js renders with. A hook's secret (and a generic
 // hook's address, which holds it) reaches the page only in the answer to a create or a rotate. Stage 3.4y: a GitHub
 // hook's event filter (webhookEvents / webhookEventsText: the form's text and the server's list) and its ignored count.
 (function (root) {
   const api = root.PiaynLib;
   const t = (key, params) => (root.PiaynI18n ? root.PiaynI18n.t(key, params) : key);
   api.registerSettingsTab("webhooks");
-  api.registerErrors({
-    bad_webhook: "err.bad_webhook", bad_webhook_name: "err.bad_webhook_name", webhook_too_long: "err.webhook_too_long",
-    no_such_webhook: "err.no_such_webhook", too_many_webhooks: "err.too_many_webhooks", webhook_no_session: "err.webhook_no_session",
-    bad_webhook_events: "err.bad_webhook_events",
-  });
 
   const WEBHOOK_DEFAULT_LIMITS = { hooks: 20, name: 60, instructions: 2000, perHour: 30, payload: 8000, events: 30 };
   /** One hook from the server (a malformed one is null). */

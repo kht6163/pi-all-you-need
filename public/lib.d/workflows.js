@@ -139,6 +139,5 @@
   function boardWorkflow(w) {
     return w && typeof w.run === "string" && /^wf\d{1,9}$/.test(w.run) && typeof w.node === "string" && ID.test(w.node) ? { run: w.run, node: w.node, attempt: Number.isSafeInteger(w.attempt) && w.attempt > 0 ? w.attempt : 1 } : null;
   }
-  api.registerErrors({ no_such_workflow: "err.no_such_workflow", no_such_node: "err.no_such_node", node_not_retryable: "err.node_not_retryable", workflow_ended: "err.workflow_ended", bad_workflow: "err.bad_workflow" });
   Object.assign(api, { runningWorkflows, runningWorkflowText, boardWorkflow, workflowRuns, wfCounts, wfProgressText, wfHead, wfOrder, wfRows, wfNodeLine, wfAttempt, wfEnded, WF_ROWS, WF_SYMBOL });
 })(typeof window !== "undefined" ? window : globalThis);

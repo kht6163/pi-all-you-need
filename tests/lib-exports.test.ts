@@ -83,13 +83,15 @@ describe("lib.js registries (Stage 3.0e)", () => {
     expect(section("// ---- scheduled messages")).toContain('registerCommand({ name: "schedule", args: true, session: true });');
   });
 
-  test("REQUEST_ERRORS: the Stage 3.0e codes, keys and order are kept (later codes may come anywhere); each one has its text", () => {
-    const { lib, REQUEST_ERRORS } = freshLib();
+  test("REQUEST_ERRORS: the Stage 3.0e codes still read their keys' texts; those under another key than their err.<code> keep their entries, in order (later codes may come anywhere)", () => {
+    const f = freshLib("en");
     const want = fixture("request-errors.txt").map((l) => l.split(" "));
-    // the snapshot is an ordered subsequence of the map (same key per code)
-    expect(missingFrom(Object.entries(REQUEST_ERRORS) as string[][], want, (a, b) => a[0] === b[0] && a[1] === b[1])).toEqual([]);
-    // no runtime here: requestErrorText gives the dictionary key itself
-    for (const [code, key] of want) expect([code, lib.requestErrorText(code, "x")]).toEqual([code, key]);
+    // the snapshot's entries under another key are an ordered subsequence of the map (same key per code); since Stage
+    // 5.8l a code whose key is its own err.<code> has none (requestErrorText reads that key without one)
+    const entries = want.filter(([c, k]) => k !== `err.${c}`);
+    expect(entries.length).toBeGreaterThan(0);
+    expect(missingFrom(Object.entries(f.REQUEST_ERRORS) as string[][], entries, (a, b) => a[0] === b[0] && a[1] === b[1])).toEqual([]);
+    for (const [code, key] of want) expect([code, f.lib.requestErrorText(code, "x")]).toEqual([code, f.I18N.t(key)]);
   });
 
   test("REQUEST_ERRORS codes and COMMANDS names are unique: every code in the literal and in all registerErrors({…}) once (a merge of two branches registering one code would override silently)", () => {
@@ -118,23 +120,15 @@ describe("lib.js registries (Stage 3.0e)", () => {
       const free = Object.keys(f.dicts.ko).filter((k) => k.startsWith("err.")).map((k) => k.slice(4))
         .filter((c) => /^[a-z_]{1,40}$/.test(c) && !own(f.REQUEST_ERRORS, c) && !f.UPLOAD_ERRORS.has(c));
       expect(free.length).toBeGreaterThan(0);
-      for (const c of free) expect([l, c, f.lib.requestErrorText(c, "SERVER", PARAMS)]).toEqual([l, c, f.I18N.t(`err.${c}`, PARAMS)]);
+      const shown = { ...PARAMS, reason: f.I18N.t(`deny.${PARAMS.reason}`) }; // (params.reason is a deny.<code> key, localized as for an entry)
+      for (const c of free) expect([l, c, f.lib.requestErrorText(c, "SERVER", PARAMS)]).toEqual([l, c, f.I18N.t(`err.${c}`, shown)]);
       expect(f.lib.requestErrorText("fs", "SERVER")).toBe(f.I18N.t("upload.err.fs")); // (err.fs is there too: the attachment's text first, as before)
       for (const c of ["no_such_code_here", "toString", "constructor", "__proto__", "err", "", "Login_busy"]) expect([l, c, f.lib.requestErrorText(c, "SERVER")]).toEqual([l, c, "SERVER"]);
     }
   });
 
-  test("requestErrorText: an entry that names its own code's err.<code> key says what the code says without it (same params, every language)", () => {
-    for (const l of I18N_LOCALES) {
-      const f = freshLib(l);
-      const same = Object.entries(f.REQUEST_ERRORS as Record<string, string>).filter(([c, k]) => k === `err.${c}`).map(([c]) => c);
-      expect(same.length).toBeGreaterThan(0);
-      const texts = () => same.map((c) => [l, c, f.lib.requestErrorText(c, "SERVER", PARAMS)]);
-      const before = texts();
-      for (const c of same) delete f.REQUEST_ERRORS[c];
-      expect(texts()).toEqual(before);
-      expect(before.filter(([, , x]) => x === "SERVER" || String(x).startsWith("err."))).toEqual([]); // (each has its text)
-    }
+  test("no entry names its own code's err.<code> key (Stage 5.8l: requestErrorText reads that text without one, with the same params; 357 such entries went)", () => {
+    expect(Object.entries(freshLib().REQUEST_ERRORS as Record<string, string>).filter(([c, k]) => k === `err.${c}`)).toEqual([]);
   });
 
   test("SETTINGS_TABS and SHORTCUTS: the Stage 3.0e entries keep their order, general the last tab", () => {

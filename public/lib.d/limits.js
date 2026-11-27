@@ -1,12 +1,11 @@
 "use strict";
 // Waiting out provider limits (Stage 3.9u, D179; pi-pocket 0.21.0 / 0.24.0): what a session's waiting line says, from
-// its state's `limit` (src/features/limits.ts: numbers and fixed words only), the error codes of Retry now and the
-// setting, the setting's choices, and the lines of "Limits seen lately" (Stage 3.9u2). public/app.d/limits.js draws them.
+// its state's `limit` (src/features/limits.ts: numbers and fixed words only), the setting's choices
+// (the error codes of Retry now and the setting read their err.<code> texts, Stage 5.8l), and the lines of "Limits seen lately" (Stage 3.9u2). public/app.d/limits.js draws them.
 (function (root) {
   const api = root.PiaynLib;
   const I18N = () => root.PiaynI18n;
   const t = (key, params) => (I18N() ? I18N().t(key, params) : key);
-  api.registerErrors({ limit_none: "err.limit_none", limit_soon: "err.limit_soon", bad_limit_hours: "err.bad_limit_hours" });
 
   /** The "Wait for a limit" choices: [hours, label] (0: Off). */
   const LIMIT_CHOICES = [0, 1, 6, 12, 24];

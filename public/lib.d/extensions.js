@@ -1,6 +1,6 @@
 "use strict";
 // Settings > Extensions (Stage 3.1a; pi-pocket's Extensions sheet): the on/off switches of optional features, from
-// GET /api/extensions (src/features/extensions.ts). The tab (before general), its error codes, and the helpers
+// GET /api/extensions (src/features/extensions.ts). The tab (before general) and the helpers
 // public/app.d/extensions.js renders with. A switch's texts are `ext.<id>.title` / `ext.<id>.desc` in the dictionaries.
 (function (root) {
   const api = root.PiaynLib;
@@ -8,7 +8,6 @@
   const t = (key, params) => (I18N() ? I18N().t(key, params) : key);
   const has = (key) => !!(I18N() && I18N().has(key));
   api.registerSettingsTab("extensions");
-  api.registerErrors({ unknown_extension: "err.unknown_extension", bad_extension: "err.bad_extension" });
 
   /**
    * The switches GET /api/extensions listed, as the tab shows them: {id, on, default, set, title, desc}, in the server's

@@ -66,6 +66,5 @@
   }
   // the list's search and the launcher find a session by its tags (rows carry them only while the switch is on)
   api.registerSessionWords((s) => rowTags(s).join(" "));
-  api.registerErrors({ session_tags_off: "err.session_tags_off", bad_tags: "err.bad_tags", tag_secret: "err.tag_secret", tags_not_here: "err.tags_not_here" });
   Object.assign(api, { TAG_MAX, TAG_MAX_CHARS, tagName, tagList, rowTags, hasTags, knownTags, toggleTag, readTagFilter, writeTagFilter });
 })(typeof window !== "undefined" ? window : globalThis);

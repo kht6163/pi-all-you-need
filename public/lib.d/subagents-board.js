@@ -158,7 +158,6 @@
     return String(e.code || "") === "KeyB";
   }
   api.registerShortcut("keys.general", "Alt B", "sb.keys");
-  api.registerErrors({ no_such_subagent: "err.no_such_subagent", subagent_not_failed: "err.subagent_not_failed", bad_stall_setting: "err.bad_stall_setting" });
   /** (Stage 4.9j, D254) The choices of Settings > Extensions > Subagents "stalled after" (minutes), the saved one too. */
   const STALL_CHOICES = [10, 15, 30, 60, 120, 240];
   function stallChoices(saved) {

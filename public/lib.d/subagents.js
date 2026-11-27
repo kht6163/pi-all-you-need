@@ -132,8 +132,5 @@
     const list = counts || [];
     return countsText(Object.fromEntries(list.map((c) => [c.status, c.count])), list.map((c) => c.status));
   }
-
-  // Remove worktree while subagents of the session work in it (src/server.ts worktree route)
-  api.registerErrors({ subagents_in_worktree: "err.subagents_in_worktree" });
   Object.assign(api, { subagentList, subagentStatusKey, subagentReportKey, subagentCounts, subagentParent, subagentProgress, linkedProgressOf, subagentNowText, subagentProgressText, subagentGroupCounts, subagentGroupText, countsText, subagentRunFold, SUBAGENT_GROUP_ORDER, SUBAGENT_RUN_FOLD });
 })(typeof window !== "undefined" ? window : globalThis);

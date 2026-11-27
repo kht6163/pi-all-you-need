@@ -75,10 +75,6 @@
     for (const t of Array.isArray(running) ? running : []) if (t && typeof t.sessionId === "string") out[t.sessionId] = (out[t.sessionId] || 0) + 1;
     return out;
   }
-  api.registerErrors({
-    bad_background: "err.bad_background", background_limit: "err.background_limit", no_such_task: "err.no_such_task",
-    bad_background_limit: "err.bad_background_limit", bad_background_quiet: "err.bad_background_quiet", background_off: "err.background_off", background_remote: "err.background_remote",
-  });
   /** (Stage 4.9k, D255) Settings > Extensions > Background "stopped after no output for" (minutes; 0: never), the saved one too. */
   const BG_QUIET_CHOICES = [0, 15, 30, 60, 120, 240, 480];
   function bgQuietChoices(saved) {

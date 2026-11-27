@@ -70,10 +70,5 @@
     return { key, params };
   }
   api.registerCommand({ name: "branch", args: true, session: true }); // its runner: App.command("branch", …) in app.d/branch.js
-  api.registerErrors({
-    branch_unavailable: "err.branch_unavailable", bad_branch: "err.bad_branch", no_such_branch: "err.no_such_branch",
-    branch_exists: "err.branch_exists", branch_in_use: "err.branch_in_use", uncommitted_changes: "err.uncommitted_changes",
-    sessions_busy: "err.sessions_busy",
-  });
   Object.assign(api, { branchesUrl, asBranchName, branchBlock, branchRows, branchStep, branchCommandArg, branchTrack });
 })(typeof window !== "undefined" ? window : globalThis);
