@@ -1,0 +1,46 @@
+/* ---- the archived sessions' cleanup (Stage 6.0l, D334; public/app.d/cleanup.js): a modal sheet (#confirm's scaffolding:
+   .confirm, .cf-backdrop, .cf-panel) with the age choice, the plan's lines, the sessions and the two ways (the question
+   asked in it); Settings > Projects' card under the project list. A phone gets the sheet at the bottom, full width. No
+   inline styles (CSP). */
+.cu-pnl{ width:min(620px, 100%); max-height:min(88vh, 900px); padding:var(--s-4); gap:var(--s-3); border-top-color:var(--danger); }
+.cu-pnl:focus{ outline:none; }
+.cu-head{ display:flex; align-items:center; gap:var(--s-2); }
+.cu-title{ display:flex; align-items:center; gap:var(--s-2); flex:1; min-width:0; margin:0; font-size:16px; }
+.cu-title .i{ color:var(--fg-muted); flex:none; }
+.cu-title-text{ overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.cu-close{ flex:none; }
+.cu-lead{ margin:0; font-size:12px; color:var(--fg-muted); overflow-wrap:anywhere; }
+.cu-body{ display:flex; flex-direction:column; gap:var(--s-2); min-width:0; min-height:0; }
+.cu-age{ display:flex; flex-wrap:wrap; align-items:center; gap:var(--s-2); }
+.cu-age-label{ font-size:13px; color:var(--fg-muted); }
+.cu-note{ margin:0; font-size:13px; overflow-wrap:anywhere; }
+.cu-note.cf-note, .cu-note.cu-progress{ color:var(--fg-muted); }
+.cu-note.cf-warn{ color:var(--warning); }
+.cu-note.cu-error{ color:var(--danger); }
+.cu-note.cu-done{ color:var(--success); }
+.cu-note.cu-sum{ font-weight:600; }
+.cu-list{ list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:var(--s-1); min-width:0; max-height:min(40vh, 360px); overflow:auto; border-top:1px solid var(--border); border-bottom:1px solid var(--border); padding:var(--s-1) 0; }
+.cu-row{ display:flex; flex-direction:column; gap:2px; min-width:0; padding:var(--s-1) var(--s-2); border-radius:var(--r-md); }
+.cu-row:nth-child(odd){ background:var(--surface-2); }
+.cu-name{ font-size:14px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.cu-meta{ font-size:12px; color:var(--fg-muted); overflow-wrap:anywhere; }
+.cu-wt{ display:flex; flex-wrap:wrap; align-items:center; gap:4px var(--s-2); font-size:12px; color:var(--fg-muted); min-width:0; }
+.cu-wt .i{ width:12px; height:12px; flex:none; }
+.cu-branch{ font-family:var(--font-mono); overflow-wrap:anywhere; min-width:0; }
+.cu-badge{ padding:0 6px; border:1px solid var(--border-strong); border-radius:var(--r-full); font-size:11px; line-height:18px; white-space:nowrap; }
+.cu-badge.cu-warn{ border-color:var(--warning); color:var(--warning); }
+.cu-acts{ display:flex; flex-wrap:wrap; gap:var(--s-2); justify-content:flex-end; }
+.cu-ask{ display:flex; flex-direction:column; gap:var(--s-2); flex:1; min-width:0; padding:var(--s-3); border:1px solid var(--warning); border-radius:var(--r-md); }
+.cu-ask-acts{ display:flex; flex-wrap:wrap; gap:var(--s-2); justify-content:flex-end; }
+.cu-card{ margin-top:var(--s-4); }
+.cu-open{ align-self:flex-start; display:inline-flex; align-items:center; gap:var(--s-2); }
+
+/* a phone: the sheet at the bottom, full width */
+@media (max-width: 599px){
+  .cu-board{ place-items:end stretch; padding:0; }
+  .cu-pnl{ width:100%; max-height:92dvh; border-radius:var(--r-xl) var(--r-xl) 0 0; padding:var(--s-3); }
+  .cu-list{ max-height:40dvh; }
+}
+@media (hover: none), (pointer: coarse){
+  .cu-acts .btn, .cu-ask-acts .btn, .cu-open{ min-height:44px; }
+}

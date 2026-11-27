@@ -3,8 +3,12 @@
 // process, and changes a file, adds one and an env file in that worktree. The session's ⋯ > Delete: the confirmation
 // says the worktree folder goes (the branch stays), the 2 uncommitted changes and the env file that go with it (hook
 // deleteConfirm 6: GET /api/sessions/:id/worktree, git in the sandbox); Cancel keeps it. The project's delete
-// (deleteProject): the confirmation adds up its sessions' worktrees (GET /api/cleanup/worktrees); Delete deletes the
-// project, the session and its worktree folder. Its last step removes what is left (rule 11).
+// (deleteProject): the confirmation adds up its sessions' worktrees (GET /api/cleanup/worktrees); Cancel keeps it.
+// Stage 6.0l (D334): the archived sessions' cleanup sheet from Settings > Projects' card: that session and a second clean
+// one archived; at 30 days none match, at any age both (the dirty one's marks, the warnings); Remove worktrees asks in
+// the sheet (Esc goes back to the list), then removes both folders; Delete sessions deletes both; Esc closes the sheet,
+// the focus back on the card's button. Its last step removes the project (rule 11). The fragment server's other modules
+// archive no session (the step checks the sheet lists its two only, else it stops before acting).
 import { expect } from "bun:test";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -13,6 +17,8 @@ import { freshSession, layers, tr, type E2EStep } from "../helpers/e2e.ts";
 let made: { sid: string; pid: string; wt: string } | undefined;
 const ROW = (id: string) => `document.querySelector('#sessions .s-row[data-id="${id}"]')`;
 const lines = `[...document.querySelectorAll("#cf-body p")].map((p) => [p.className, p.textContent])`;
+const notes = `[...document.querySelectorAll("#cu-body .cu-note")].map((p) => p.textContent)`;
+const H = (base: string) => ({ origin: base, "content-type": "application/json" });
 
 export default [
   {
@@ -21,7 +27,7 @@ export default [
     async run(ctx) {
       const { page } = ctx;
       await freshSession(ctx);
-      const base = ctx.fragSrv.base, H = { origin: base, "content-type": "application/json" };
+      const base = ctx.fragSrv.base;
       const repo = join(ctx.tmp, "cu-repo"), gitHome = join(ctx.tmp, "cu-home");
       for (const d of [repo, gitHome]) mkdirSync(d, { recursive: true });
       writeFileSync(join(repo, "a.txt"), "x\n");
@@ -31,9 +37,9 @@ export default [
         if (r.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
       };
       for (const a of [["init", "-q"], ["add", "-A"], ["commit", "-qm", "init"]]) git(...a);
-      const p = await (await fetch(`${base}/api/projects`, { method: "POST", headers: H, body: JSON.stringify({ path: repo }) })).json() as any;
+      const p = await (await fetch(`${base}/api/projects`, { method: "POST", headers: H(base), body: JSON.stringify({ path: repo }) })).json() as any;
       const pid = String(p.project?.id ?? p.id);
-      const s = await (await fetch(`${base}/api/sessions`, { method: "POST", headers: H, body: JSON.stringify({ projectId: pid, worktree: true }) })).json() as any;
+      const s = await (await fetch(`${base}/api/sessions`, { method: "POST", headers: H(base), body: JSON.stringify({ projectId: pid, worktree: true }) })).json() as any;
       const sid = String(s.id), wt = join(repo, ".piayn", "worktrees", sid);
       made = { sid, pid, wt };
       writeFileSync(join(wt, "a.txt"), "x\ny\n");
@@ -55,8 +61,7 @@ export default [
     },
   },
   {
-    name: "cleanup (Stage 6.0k): the project's Delete adds up its sessions' worktrees; Delete deletes them",
-    timeout: 30_000,
+    name: "cleanup (Stage 6.0k): the project's Delete adds up its sessions' worktrees; Cancel keeps them",
     async run(ctx) {
       const { page } = ctx;
       if (!made) throw new Error("no project from the step before");
@@ -66,20 +71,66 @@ export default [
       await page.until(`!document.getElementById("confirm").hidden && ${lines}.some((l) => l[1] === ${JSON.stringify(env)})`, "the project's confirmation with the worktrees' lines");
       const got = await page.eval<string[][]>(lines);
       expect(got.slice(1, 4)).toEqual([["cf-note", total], ["cf-warn", changes], ["cf-warn", env]]);
-      await page.eval(`document.getElementById("cf-ok").click()`);
-      await page.until(`document.getElementById("confirm").hidden && !projects.some((x) => x.id === ${JSON.stringify(pid)})`, "the project deleted");
-      expect(existsSync(wt)).toBe(false);
-      made = undefined;
+      await page.eval(`document.getElementById("cf-cancel").click()`);
+      await page.until(`document.getElementById("confirm").hidden && projects.some((x) => x.id === ${JSON.stringify(pid)})`, "kept");
+      expect(existsSync(wt)).toBe(true);
       expect(page.errors).toEqual([]);
     },
   },
   {
-    name: "cleanup (Stage 6.0k): what is left removed (the session, the project)",
+    name: "cleanup (Stage 6.0l): Settings > Projects' card opens the archived sessions' cleanup; 30 days: none, any: both; Remove worktrees asks in the sheet, then removes them; Delete sessions deletes them",
+    timeout: 60_000,
+    async run(ctx) {
+      const { page } = ctx;
+      if (!made) throw new Error("no project from the steps before");
+      const base = ctx.fragSrv.base, { pid, sid, wt } = made;
+      const s2 = await (await fetch(`${base}/api/sessions`, { method: "POST", headers: H(base), body: JSON.stringify({ projectId: pid, worktree: true }) })).json() as any;
+      const sid2 = String(s2.id), wt2 = join(wt, "..", sid2);
+      for (const x of [sid, sid2]) expect((await fetch(`${base}/api/sessions/${x}/archive`, { method: "POST", headers: H(base), body: JSON.stringify({ archived: true }) })).status).toBe(200);
+      await page.eval(`openSettings("projects")`);
+      await page.until(`!!document.getElementById("cu-open") && document.getElementById("cu-open").getClientRects().length > 0`, "the card under the projects");
+      await page.eval(`(() => { const b = document.getElementById("cu-open"); b.focus(); b.click(); })()`); // (a click focuses a button; .click() alone does not)
+      const none = await tr(page, "cleanup.none");
+      await page.until(`!document.getElementById("cu-sheet").hidden && ${notes}.includes(${JSON.stringify(none)})`, "the sheet at 30 days: none");
+      expect(await page.eval(`document.getElementById("app").inert`)).toBe(true);
+      await page.eval(`document.querySelector('#cu-body [data-ui-key="cu-days:0"]').click()`);
+      await page.until(`document.querySelectorAll("#cu-body .cu-row").length === 2`, "any age: the two archived sessions");
+      // only this module's sessions (else it stops before acting on another module's)
+      expect(await page.eval<string[]>(`[...document.querySelectorAll("#cu-body .cu-row")].map((r) => r.dataset.id)`)).toEqual([sid, sid2]);
+      expect(await page.eval<string[]>(`[...document.querySelectorAll('#cu-body .cu-row[data-id="${sid}"] .cu-badge')].map((b) => b.textContent)`)).toEqual([await tr(page, "cleanup.rowChanges", { count: 2 }), await tr(page, "cleanup.rowEnv", { count: 1 })]);
+      const got = await page.eval<string[]>(notes);
+      for (const want of [await tr(page, "cleanup.summary", { count: 2 }), await tr(page, "cleanup.totalChanges", { count: 2 }), await tr(page, "cleanup.totalEnv", { count: 1 })]) expect([want, got.includes(want)]).toEqual([want, true]);
+      // Remove worktrees: asked in the sheet (Cancel focused); Esc goes back to the list
+      await page.eval(`document.querySelector('#cu-body [data-cu="worktrees"]').click()`);
+      await page.until(`!!document.querySelector("#cu-body .cu-ask") && document.activeElement === document.getElementById("cu-no")`, "asked, Cancel focused");
+      expect(await page.eval(`document.querySelector("#cu-body .cu-ask").textContent.includes(${JSON.stringify(await tr(page, "cleanup.total", { count: 2 }))})`)).toBe(true);
+      await page.key("Escape", "Escape", 27);
+      await page.until(`!document.querySelector("#cu-body .cu-ask") && !document.getElementById("cu-sheet").hidden && document.activeElement === document.querySelector('#cu-body [data-cu="worktrees"]')`, "Esc: back to the list");
+      await page.eval(`document.querySelector('#cu-body [data-cu="worktrees"]').click()`);
+      await page.until(`!!document.querySelector('#cu-body [data-cu="yes"]')`, "asked again");
+      await page.eval(`document.querySelector('#cu-body [data-cu="yes"]').click()`);
+      const removed = await tr(page, "cleanup.doneWorktrees", { count: 2 });
+      await page.until(`${notes}.includes(${JSON.stringify(removed)}) && document.querySelectorAll("#cu-body .cu-row").length === 2 && !document.querySelector("#cu-body .cu-wt")`, "the worktrees removed; the plan again");
+      expect([existsSync(wt), existsSync(wt2), existsSync(join(wt, "..", ".."))]).toEqual([false, false, true]);
+      // Delete sessions
+      await page.eval(`document.querySelector('#cu-body [data-cu="sessions"]').click()`);
+      await page.until(`!!document.querySelector('#cu-body [data-cu="yes"]')`, "asked to delete");
+      await page.eval(`document.querySelector('#cu-body [data-cu="yes"]').click()`);
+      const deleted = await tr(page, "cleanup.doneSessions", { count: 2 });
+      await page.until(`${notes}.includes(${JSON.stringify(deleted)}) && ${notes}.includes(${JSON.stringify(none)})`, "the sessions deleted; none left");
+      for (const x of [sid, sid2]) expect((await fetch(`${base}/api/sessions/${x}/state`)).status).toBe(404);
+      await page.key("Escape", "Escape", 27);
+      await page.until(`document.getElementById("cu-sheet").hidden && !document.getElementById("app").inert && document.activeElement === document.getElementById("cu-open")`, "Esc closed it, the focus back on the card's button");
+      expect(page.errors).toEqual([]);
+    },
+  },
+  {
+    name: "cleanup (Stage 6.0k): what is left removed (the project and its sessions)",
     async run(ctx) {
       if (!made) return;
-      const H = { origin: ctx.fragSrv.base, "content-type": "application/json" };
-      await fetch(`${ctx.fragSrv.base}/api/sessions/${made.sid}/delete`, { method: "POST", headers: H, body: "{}" });
-      await fetch(`${ctx.fragSrv.base}/api/projects/${made.pid}/remove`, { method: "POST", headers: H, body: JSON.stringify({ sessions: "delete" }) });
+      const base = ctx.fragSrv.base;
+      await fetch(`${base}/api/sessions/${made.sid}/delete`, { method: "POST", headers: H(base), body: "{}" });
+      await fetch(`${base}/api/projects/${made.pid}/remove`, { method: "POST", headers: H(base), body: JSON.stringify({ sessions: "delete" }) });
       made = undefined;
     },
   },

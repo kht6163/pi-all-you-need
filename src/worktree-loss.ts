@@ -98,12 +98,26 @@ export async function worktreeLoss(b: Pick<ProjectBackend, "run" | "kind" | "pat
   return { changes, env };
 }
 
+/** A size look ends after this long (Stage 6.0l): its size is then not known. */
+export const SIZE_TIMEOUT_MS = 5_000;
+/**
+ * The disk space the folder `path` takes, in bytes (Stage 6.0l, D334: what the archived sessions' cleanup frees): `du
+ * -sk .` in that folder through the backend (the project's sandbox; an SSH project's host), at most `timeoutMs`; links
+ * not followed. null when not known: no du (a Windows host), a failure, too slow.
+ */
+export async function folderBytes(b: Pick<ProjectBackend, "run" | "path">, path: string, o: { timeoutMs?: number } = {}): Promise<number | null> {
+  if (b.path?.flavor === "win32") return null;
+  const r = await b.run(["du", "-sk", "."], { cwd: path, timeoutMs: o.timeoutMs ?? SIZE_TIMEOUT_MS, maxBytes: 4096 }).catch(() => undefined);
+  const m = r && r.code === 0 && !r.timedOut ? /^(\d+)\s/.exec(r.stdout) : null;
+  return m ? Number(m[1]) * 1024 : null;
+}
+
 /**
  * Several worktrees' looks (a project delete, the archived sessions' cleanup): at most `parallel` at once, none started
  * after `budgetMs` (those answer undefined: not known), each one's failure undefined too. In the order of `jobs`.
  */
-export async function lossesWithin(jobs: readonly (() => Promise<WorktreeLoss>)[], o: { budgetMs: number; parallel: number }): Promise<(WorktreeLoss | undefined)[]> {
-  const out: (WorktreeLoss | undefined)[] = jobs.map(() => undefined);
+export async function lossesWithin<T = WorktreeLoss>(jobs: readonly (() => Promise<T>)[], o: { budgetMs: number; parallel: number }): Promise<(T | undefined)[]> {
+  const out: (T | undefined)[] = jobs.map(() => undefined);
   const until = Date.now() + o.budgetMs;
   let next = 0;
   const worker = async () => {

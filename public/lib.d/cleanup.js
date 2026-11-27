@@ -4,6 +4,7 @@
 // /api/cleanup/worktrees?project=, added up). A worktree goes with its uncommitted changes and the files git ignores
 // (env files: keys in no commit); the lines say what goes, and Delete still deletes (the user's decision). A part the
 // server could not look at says so (never "nothing"). Each line is [class, key, params] for public/app.d/cleanup.js.
+// Stage 6.0l (D334): the archived sessions' cleanup sheet's pieces (cleanupPlanView, cleanupRowMarks, cleanupBatches).
 (function (root) {
   const api = root.PiaynLib;
   /**
@@ -42,5 +43,48 @@
     if (n(tot.unknown)) out.push(["cf-warn", "cleanup.totalUnknown", { count: n(tot.unknown) }]);
     return out;
   }
-  Object.assign(api, { cleanupSessionLines, cleanupTotalLines });
+  // ---- the archived sessions' cleanup (Stage 6.0l, D334; after pi-pocket (MIT) 0.30.0 #367): GET /api/cleanup's plan
+  /** The ages the sheet offers (days not used; 0: any), in its order, and the one it starts on. */
+  const CLEANUP_AGES = [7, 30, 90, 0];
+  const CLEANUP_AGE_FIRST = 30;
+  /** How many sessions one POST /api/cleanup takes: the sheet shows its progress between them. */
+  const CLEANUP_BATCH = 10;
+  /**
+   * What the sheet acts on in a plan: every session's id (Delete), those with a worktree of their own (Remove worktrees),
+   * and the totals (what is missing counts 0).
+   */
+  function cleanupPlanView(plan) {
+    const sessions = plan && Array.isArray(plan.sessions) ? plan.sessions.filter((s) => s && typeof s.id === "string") : [];
+    const n = (v) => (Number.isSafeInteger(v) && v > 0 ? v : 0), tot = (plan && plan.totals) || {};
+    return {
+      sessions,
+      ids: sessions.map((s) => s.id),
+      worktreeIds: sessions.filter((s) => s.worktree).map((s) => s.id),
+      bytes: n(tot.bytes),
+      bytesUnknown: n(tot.bytesUnknown),
+      more: !!(plan && plan.more),
+      totals: { worktrees: n(tot.worktrees), changes: n(tot.changes), changesMore: !!tot.changesMore, env: n(tot.env), unknown: n(tot.unknown) },
+    };
+  }
+  /**
+   * One row's worktree marks, [class, key, params] each: its uncommitted changes and its env files git ignores when
+   * there are any, or that they were not checked; none for a row without a worktree or with its folder gone.
+   */
+  function cleanupRowMarks(s) {
+    const w = s && s.worktree;
+    if (!w || (w.loss && w.loss.gone)) return [];
+    const l = w.loss;
+    if (!l || !l.changes || !l.env) return [["cu-warn", "cleanup.rowUnknown"]];
+    const out = [];
+    if (l.changes.count > 0) out.push(["cu-warn", "cleanup.rowChanges", { count: l.changes.count }]);
+    if (l.env.count > 0) out.push(["cu-warn", "cleanup.rowEnv", { count: l.env.count }]);
+    return out;
+  }
+  /** `ids` in batches of `n` (one POST each), in order. */
+  function cleanupBatches(ids, n = CLEANUP_BATCH) {
+    const out = [];
+    for (let i = 0; i < ids.length; i += n) out.push(ids.slice(i, i + n));
+    return out;
+  }
+  Object.assign(api, { cleanupSessionLines, cleanupTotalLines, CLEANUP_AGES, CLEANUP_AGE_FIRST, CLEANUP_BATCH, cleanupPlanView, cleanupRowMarks, cleanupBatches });
 })(typeof window !== "undefined" ? window : globalThis);

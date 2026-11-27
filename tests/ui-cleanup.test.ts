@@ -5,7 +5,7 @@
 // confirmation said nothing about a worktree and the project delete said its folder's files are all kept.
 // Browser-less (tests/e2e.d/cleanup.ts runs it in Chrome). Run: bun test tests/ui-cleanup.test.ts
 import { describe, expect, test } from "bun:test";
-import { appSource, fnBody, hooks, loadLib, missingKeys, publicSource, withLocale } from "./helpers/source.ts";
+import { appSource, fnBody, hooks, loadLib, missingKeys, overlayRegs, publicSource, withLocale } from "./helpers/source.ts";
 
 for (const f of ["ko", "en", "ja", "zh-CN"]) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -72,7 +72,8 @@ describe("app.d/cleanup.js: the session delete's lines (hook deleteConfirm 6)", 
     const App = { on: (name: string, fn: any) => { if (name === "deleteConfirm") handler = fn; } };
     const api = (path: string) => { asked.push(path); return answer(path); };
     const tt = (k: string, p: any) => `${k}${p ? JSON.stringify(p) : ""}`;
-    const fns = new Function("App", "api", "renderConfirm", "t", "window", "setTimeout", `${frag}\nreturn { cleanupSoon, cleanupProjectAsk, cleanupProjectLines, wait: CLEANUP_WAIT_MS };`)(
+    const part = frag.slice(0, frag.indexOf("\n// ---- the archived sessions' cleanup sheet")); // (the delete's lines: the sheet below needs a page)
+    const fns = new Function("App", "api", "renderConfirm", "t", "window", "setTimeout", `${part}\nreturn { cleanupSoon, cleanupProjectAsk, cleanupProjectLines, wait: CLEANUP_WAIT_MS };`)(
       App, api, () => { redraws++; }, tt, { PiaynLib: UI }, (f: () => void) => { timers.push(f); return 0; });
     /** What removeSession does with the handler: the added values, each raced with 1.5 s, then each a line or none. */
     const confirm = async (s: any) => {
@@ -125,6 +126,60 @@ describe("app.d/cleanup.js: the session delete's lines (hook deleteConfirm 6)", 
     await me.done;
     expect([b.redraws(), b.fns.cleanupProjectLines(me)]).toEqual([1, [["cf-note", 'cleanup.total{"count":2}'], ["cf-warn", 'cleanup.totalChanges{"count":1}']]]);
     expect(b.fns.wait).toBeLessThan(1500); // (deleteConfirm's own limit: the slots are always in time)
+  });
+});
+
+describe("the archived sessions' cleanup (Stage 6.0l, D334)", () => {
+  const PLAN = {
+    days: 30, more: true,
+    sessions: [
+      { id: "3", title: "a", projectId: "p", updatedAt: 1, worktree: { branch: "piayn/3", bytes: 2048, loss: { changes: { count: 2 }, env: { count: 1, paths: [".env"] } } } },
+      { id: "4", title: "b", projectId: "p", updatedAt: 2 },
+      { id: "5", title: "c", projectId: "p", updatedAt: 3, worktree: { branch: "piayn/5", bytes: null, loss: null } },
+      { id: "6", title: "d", projectId: "p", updatedAt: 4, worktree: { branch: "piayn/6", bytes: null, loss: { gone: true, changes: { count: 0 }, env: { count: 0, paths: [] } } } },
+      { bad: 1 },
+    ],
+    totals: { sessions: 4, worktrees: 3, changes: 2, env: 1, unknown: 1, bytes: 2048, bytesUnknown: 1 },
+  };
+  test("cleanupPlanView: every session (Delete), those with a worktree (Remove worktrees), the totals; a bad plan is empty", () => {
+    const v = UI.cleanupPlanView(PLAN);
+    expect([v.ids, v.worktreeIds, v.bytes, v.bytesUnknown, v.more, v.totals]).toEqual([["3", "4", "5", "6"], ["3", "5", "6"], 2048, 1, true, { worktrees: 3, changes: 2, changesMore: false, env: 1, unknown: 1 }]);
+    for (const bad of [null, {}, { sessions: "x", totals: { bytes: -1 } }]) expect([UI.cleanupPlanView(bad).ids, UI.cleanupPlanView(bad).bytes]).toEqual([[], 0]);
+  });
+  test("cleanupRowMarks: a row's changes and env files, \"not checked\" when not known, none without a worktree or with it gone", () => {
+    expect(PLAN.sessions.map((s) => UI.cleanupRowMarks(s))).toEqual([
+      [["cu-warn", "cleanup.rowChanges", { count: 2 }], ["cu-warn", "cleanup.rowEnv", { count: 1 }]], [], [["cu-warn", "cleanup.rowUnknown"]], [], [],
+    ]);
+  });
+  test("cleanupBatches: CLEANUP_BATCH at a time, in order; the ages offered", () => {
+    const ids = Array.from({ length: 23 }, (_, i) => String(i));
+    expect([UI.CLEANUP_BATCH, UI.cleanupBatches(ids).map((b: string[]) => b.length), UI.cleanupBatches(ids).flat()]).toEqual([10, [10, 10, 3], ids]);
+    expect([UI.CLEANUP_AGES, UI.CLEANUP_AGE_FIRST, UI.cleanupBatches([])]).toEqual([[7, 30, 90, 0], 30, []]);
+  });
+  test("its ways in and its layer: Settings > Projects (settingsTab 26), the launcher (86); the overlay closes as the other sheets'", () => {
+    expect([hooks(frag, "settingsTab").map((h) => h.order), hooks(frag, "launcher").map((h) => h.order), hooks(frag, "relocalize").map((h) => h.order)]).toEqual([[26], [86], [306]]);
+    for (const [hook, order] of [["settingsTab", 26], ["launcher", 86], ["relocalize", 306]] as const) expect([hook, hooks(app, hook).filter((h) => h.order === order).length]).toEqual([hook, 1]);
+    const o = overlayRegs(frag);
+    expect(o.map((x) => [x.name, x.closeOn])).toEqual([["cleanup", { login: 86, hashchange: 46, "open:overlay": 46, "open:launcher": 56, "open:settings": 56, settings: 66 }]]);
+    for (const [occ, n] of Object.entries(o[0]!.closeOn)) expect([occ, overlayRegs(app).filter((x) => x.closeOn[occ] === n).length]).toEqual([occ, 1]);
+  });
+  test("the question is asked in the sheet (confirmDanger would close it), the run goes in batches, a run is not left by Esc or the backdrop", () => {
+    expect(frag.includes("confirmDanger(")).toBe(false);
+    const run = fnBody(frag, "cuRun");
+    expect(run).toContain("for (const batch of cleanupBatches(ids))");
+    expect(run).toContain('api("/api/cleanup", { method: "POST", body: JSON.stringify({ ids: batch, mode }) })');
+    expect(run).toContain("forgetSession(id, false)");
+    expect(fnBody(frag, "cuBuild")).toContain('if (cu.step === "ask") cuStep("list"); else if (cu.step !== "run") closeCleanup(true);');
+  });
+  test("the texts: every key in the dictionary; English reads right", () => {
+    const keys = [...frag.matchAll(/t\("(cleanup\.[\w.]+)"/g), ...publicSource("lib.d/cleanup.js").matchAll(/"(cleanup\.[\w.]+)"/g)].map((m) => m[1]!);
+    expect(keys.length).toBeGreaterThan(30);
+    expect(missingKeys(keys)).toEqual([]);
+    withLocale("en", () => {
+      expect(I18N.t("cleanup.summary", { count: 1 })).toBe("1 archived session matches, the oldest first.");
+      expect(I18N.t("cleanup.askWorktrees", { count: 2, size: "1.0 MB" })).toBe("Remove the worktrees of 2 archived sessions? About 1.0 MB is freed. The sessions stay and work in the project folder.");
+      expect(I18N.t("cleanup.days", { count: 7 })).toBe("7 days");
+    });
   });
 });
 

@@ -17,6 +17,33 @@ export type WorktreeRouteDeps = {
   projects: Pick<ProjectStore, "resolveFor">; backends: Pick<Backends, "get">;
 };
 
+/**
+ * Removes session `conv`'s own worktree (DELETE below; the archived sessions' cleanup, Stage 6.0l): under its lock,
+ * refused (WorktreeError) when it has none (404 no_worktree), works (409 session_busy) or its linked sessions work there
+ * (409 subagents_in_worktree {count}); the folder goes, the branch stays, the session works in the project root again
+ * (a note). 500 worktree_remove_failed: nothing changed in the session. Returns the worktree it had.
+ */
+export async function removeSessionWorktree({ log, agent, projects, backends }: Pick<WorktreeRouteDeps, "log" | "agent" | "projects" | "backends">, conv: any, id: string): Promise<{ path: string; branch: string }> {
+  const wt = await withSessionLock(String(conv.id), async () => {
+    const wt = await sessionWorktree(agent, conv);
+    if (!wt || wt.shared) throw new WorktreeError(404, "no_worktree", "this session has no worktree"); // (shared: a linked session in its parent's, Stage 3.2h)
+    if (await sessionOccupied(conv)) throw new WorktreeError(409, "session_busy", "the session is working: stop it first");
+    // its linked sessions (subagents, Stage 3.2h; team members, 3.3g) working in it: their folder would go under them; moving them out would
+    // take their locks while this one's is held. None can be spawned meanwhile: only this session's model spawns (not working).
+    const kids = (await worktreeSharers(agent, String(conv.id), wt.path)).length;
+    if (kids) throw new WorktreeError(409, "subagents_in_worktree", "linked sessions of this session work in its worktree: delete them first", { count: kids });
+    const p = projects.resolveFor({ conversationId: conv.id, projectId: (await sessionProject(agent, conv)) || null });
+    try { await removeWorktree(backends.get(p), p.path, wt); } catch (e: any) {
+      log(`session ${id}: removing its worktree failed: ${maskAll(String(e?.message ?? e))}`);
+      throw new WorktreeError(500, "worktree_remove_failed", String(e?.message ?? e));
+    }
+    await detachWorktree(conv, p.path, wt);
+    return wt;
+  });
+  log(`session ${id}: worktree removed (branch ${maskAll(wt.branch)} kept)`);
+  return wt;
+}
+
 export function registerWorktreeRoutes({ sessionRoute, json, log, agent, codedError, projects, backends }: WorktreeRouteDeps): void {
   // Remove the session's worktree (Stage 2.3b): DELETE, so the global checks apply (Origin, application/json); no
   // body. Under the session lock: refused while the session works (409 session_busy: an answer, queued messages or a
@@ -45,23 +72,7 @@ export function registerWorktreeRoutes({ sessionRoute, json, log, agent, codedEr
     if (req.method !== "DELETE") return;
     if (len > 1024) return json(413, { error: "request too large" });
     try {
-      const wt = await withSessionLock(String(conv.id), async () => {
-        const wt = await sessionWorktree(agent, conv);
-        if (!wt || wt.shared) throw new WorktreeError(404, "no_worktree", "this session has no worktree"); // (shared: a linked session in its parent's, Stage 3.2h)
-        if (await sessionOccupied(conv)) throw new WorktreeError(409, "session_busy", "the session is working: stop it first");
-        // its linked sessions (subagents, Stage 3.2h; team members, 3.3g) working in it: their folder would go under them; moving them out would
-        // take their locks while this one's is held. None can be spawned meanwhile: only this session's model spawns (not working).
-        const kids = (await worktreeSharers(agent, String(conv.id), wt.path)).length;
-        if (kids) throw new WorktreeError(409, "subagents_in_worktree", "linked sessions of this session work in its worktree: delete them first", { count: kids });
-        const p = projects.resolveFor({ conversationId: conv.id, projectId: (await sessionProject(agent, conv)) || null });
-        try { await removeWorktree(backends.get(p), p.path, wt); } catch (e: any) {
-          log(`session ${id}: removing its worktree failed: ${maskAll(String(e?.message ?? e))}`);
-          throw new WorktreeError(500, "worktree_remove_failed", String(e?.message ?? e));
-        }
-        await detachWorktree(conv, p.path, wt);
-        return wt;
-      });
-      log(`session ${id}: worktree removed (branch ${maskAll(wt.branch)} kept)`);
+      const wt = await removeSessionWorktree({ log, agent, projects, backends }, conv, id);
       return json(200, { ok: true, branch: maskAll(wt.branch), session: await sessionRow(agent, conv) });
     } catch (e) {
       if (e instanceof SessionGone) return gone();

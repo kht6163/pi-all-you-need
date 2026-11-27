@@ -930,6 +930,18 @@ export async function serve(opts: ServeOptions) {
     return { next };
   };
   /**
+   * A session's delete (POST /api/sessions/:id/delete; the archived sessions' cleanup, Stage 6.0l): hidden for good
+   * (tombstone) and stopped (queued messages withdrawn); open streams get `event: gone`; then its worktree folder goes
+   * (the branch stays). Throws SessionGone when it was deleted meanwhile.
+   */
+  const deleteWhole = async (conv: any, id: string) => {
+    const wt = await sessionWorktree(agent, conv), pid = await sessionProject(agent, conv);
+    await deleteSession(conv);
+    closeStreamsOf(id);
+    log(`session ${id} deleted`);
+    await dropWorktree(id, pid, wt);
+  };
+  /**
    * Deletes every session of a project (remove {sessions: "delete"}; inside the store's exclusive section, so none can be
    * created meanwhile). `expect` ({active, archived}, the counts the user confirmed): when the project's sessions no
    * longer match them (one created, unarchived or deleted elsewhere while the dialog was open), 409 project_changed with
@@ -1057,7 +1069,7 @@ export async function serve(opts: ServeOptions) {
   registerProviderRoutes({ route, json, log, codedError, agent, directory, flows, credentials, provider, defaultInfo, stub: !!opts.stub });
   registerEndpointRoutes({ route, json, log, endpoints, directory }); // OpenAI-compatible endpoints of Settings > Providers (Stage 4.7q, D229)
   registerProjectRoutes({ route, json, log, codedError, agent, directory, projects, commands, refState, purgeSessions, uploadsCache, sandboxes, backends, ssh: () => ssh.remote, hostModes });
-  registerCleanupRoutes({ route, json, codedError, agent, projects, backends }); // what deleting sessions loses with their worktrees (Stage 6.0k, D333)
+  registerCleanupRoutes({ route, json, log, codedError, agent, projects, backends, deleteWhole }); // what deleting sessions loses with their worktrees (Stage 6.0k, D333); the archived sessions' cleanup (Stage 6.0l, D334)
   registerSettingsRoutes({ route, json, codedError, provider });
   registerSubagentModelRoutes({ route, json, codedError, provider, agent }); // /api/settings/subagent-models (Stage 3.4r)
   registerSubagentBoardRoutes({ route, json, log, agent, stall }); // /api/subagents/board, /api/subagents/dismiss (Stage 3.8i), /api/subagents/settings (Stage 4.9i)
@@ -1302,11 +1314,7 @@ export async function serve(opts: ServeOptions) {
       }
       // delete: hidden for good (tombstone) and stopped (queued messages withdrawn); open streams get `event: gone`;
       // then its worktree folder goes (the branch stays)
-      const wt = await sessionWorktree(agent, conv), pid = await sessionProject(agent, conv);
-      await deleteSession(conv);
-      closeStreamsOf(id);
-      log(`session ${id} deleted`);
-      await dropWorktree(id, pid, wt);
+      await deleteWhole(conv, id);
       return json(200, { ok: true });
     } catch (e) {
       if (e instanceof TitleInvalid) return json(400, { error: e.message, code: e.code, ...(e.params ? { params: e.params } : {}) });
