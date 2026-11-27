@@ -7,6 +7,13 @@
   const I18N = () => root.PiaynI18n;
   const t = (key, params) => (I18N() ? I18N().t(key, params) : key);
 
+  /**
+   * The waiting line's words by the wait's `what` (src/limit-gate.ts LimitWhat; Stage 6.0b, D329: a restart, server
+   * errors, a timeout, a conflict, and this conversation alone besides usage, rate and overload). Another: rate.
+   */
+  const LIMIT_WAIT_KEYS = { usage: "limits.waitUsage", rate: "limits.waitRate", overload: "limits.waitOverload", restart: "limits.waitRestart", server: "limits.waitServer", timeout: "limits.waitTimeout", conflict: "limits.waitConflict", request: "limits.waitRequest" };
+  const limitWaitKey = (what) => (typeof what === "string" && Object.prototype.hasOwnProperty.call(LIMIT_WAIT_KEYS, what) ? LIMIT_WAIT_KEYS[what] : "limits.waitRate");
+
   /** The "Wait for a limit" choices: [hours, label] (0: Off). */
   const LIMIT_CHOICES = [0, 1, 6, 12, 24];
   const limitChoices = () => LIMIT_CHOICES.map((h) => [h, h === 0 ? t("limits.off") : t("limits.hours", { count: h })]);
@@ -27,7 +34,7 @@
   function limitLine(limit, now, off) {
     if (!limit || typeof limit !== "object" || !Number.isFinite(limit.until)) return null;
     const name = typeof limit.name === "string" && limit.name ? limit.name.slice(0, 60) : "?";
-    const key = limit.what === "usage" ? "limits.waitUsage" : limit.what === "overload" ? "limits.waitOverload" : "limits.waitRate";
+    const key = limitWaitKey(limit.what);
     const shift = Number.isFinite(off) ? off : 0;
     const until = limit.until + shift, left = until - now;
     const probing = limit.probing === true;
@@ -61,5 +68,5 @@
     return parts.join(" · ");
   }
 
-  Object.assign(api, { LIMIT_CHOICES, limitChoices, limitTime, limitLine, limitNotice, limitSeenLine });
+  Object.assign(api, { LIMIT_CHOICES, LIMIT_WAIT_KEYS, limitChoices, limitTime, limitLine, limitNotice, limitSeenLine });
 })(typeof window !== "undefined" ? window : globalThis);

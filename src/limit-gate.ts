@@ -36,7 +36,14 @@ import { isContextOverflow } from "@earendil-works/pi-ai/utils/overflow";
 // fixed words; never another header value, never the request or the provider's text). And the owner may arm a
 // simulated limit (`simulate`, PIAYN_LIMIT_SIMULATE or POST /api/limits/simulate): the next request (of one session, or
 // any) is not sent; it fails with a response shaped as the provider's (`simulatedResponse`), so the whole path runs.
-import { classify, type Classified, resetHeaderAt, limitLike, responseFacts, type ResponseFacts, type Scope, type Source } from "./limits.ts";
+//
+// (Stage 6.0b, D329; pi-pocket 0.30.0 #347 8da38fdd) A 5xx that says the provider could not continue this request's
+// conversation (classify `request`: a gateway such as CLIProxyAPI can send previous_response / conversation not found as
+// one) closes no shared gate: that request alone backs off (`Waiter.retry`, its own time and tries, memory only: a
+// restart hands it to the generation's own retry); a shared gate's canary that meets it frees the gate for the next
+// waiter without opening it. The wording (LimitWhat) tells a restart, server errors, a timeout and a conflict apart from
+// load; a 5xx's body is read from a copy (errorHint: at most HINT_BYTES and HINT_MS) for its hint.
+import { classify, type Classified, type ErrorHint, resetHeaderAt, limitLike, messageStatus, responseFacts, type ResponseFacts, type Scope, serverErrorHint, type Source } from "./limits.ts";
 import { NUM_ID } from "./ids.ts";
 
 /** The handle id prefix of a limit wait (a pi-ai DeferredHandle's `id`): every other deferred handle is a provider's. */
@@ -92,8 +99,15 @@ export const DEFAULT_TUNING: LimitTuning = {
   staleMs: 60 * 60_000,
 };
 
-/** What kind of limit, for the words the browser shows (never the provider's own text). */
-export type LimitWhat = "usage" | "rate" | "overload";
+/**
+ * What kind of limit, for the words the browser shows (never the provider's own text). Stage 6.0b: restart (a 503 of a
+ * server draining or restarting), server (other 5xx), timeout (408), conflict (409 with a time), request (this request's
+ * conversation could not continue: it waits alone).
+ */
+export type LimitWhat = "usage" | "rate" | "overload" | "restart" | "server" | "timeout" | "conflict" | "request";
+export const LIMIT_WHATS: readonly LimitWhat[] = ["usage", "rate", "overload", "restart", "server", "timeout", "conflict", "request"];
+/** Whose wait: the sign-in's, the model's, or (Stage 6.0b) this request's alone. */
+export type GateScope = Scope | "request";
 
 /** One failed response the gate looked at (Stage 3.9u2, D188): numbers, header names and fixed words only. */
 export type LimitSeen = {
@@ -114,7 +128,7 @@ export type LimitSeen = {
   /** The reset the provider gave, when it gave one. */
   resetAt?: number;
   what?: LimitWhat;
-  scope?: Scope;
+  scope?: GateScope;
   /** Why, in piayn's fixed words. */
   why: string;
   /** A simulated limit (its kind): the provider was not asked. */
@@ -211,7 +225,7 @@ export type WaitView = {
   /** The provider as people know it (Claude, ChatGPT, ...). */
   name: string;
   modelId?: string;
-  scope: Scope;
+  scope: GateScope;
   what: LimitWhat;
   /** `reset`: until a known time. `backoff`: no time is known; it tries again. */
   kind: "reset" | "backoff";
@@ -227,9 +241,10 @@ export type WaitView = {
   retryAt: number;
 };
 
+/** A shared gate (in #gates, kept in the file), or (scope "request") one request's own backoff (its Waiter's `retry`). */
 type Gate = {
   key: string;
-  scope: Scope;
+  scope: GateScope;
   provider: string;
   modelId?: string;
   kind: "reset" | "backoff";
@@ -271,6 +286,11 @@ type Waiter = {
   reasoning?: string;
   /** seenAt as last written to the file (a poll that changes nothing else writes it at most every few minutes). */
   savedSeen?: number;
+  /**
+   * (Stage 6.0b) Its own backoff after the provider could not continue its conversation: a gate of scope "request",
+   * apart from the shared gates' time and tries, never in the file (a waiter without a key is not saved).
+   */
+  retry?: Gate;
 };
 
 /** The request a waiter sends again when it may (memory only: a restart forgets it). */
@@ -306,22 +326,82 @@ const NAMES: Record<string, string> = { anthropic: "Claude", "openai-codex": "Ch
 /** The provider as people know it. */
 export const providerName = (provider: string): string => NAMES[provider] ?? provider;
 
-/** What a limit is, in fixed words: the plan's usage, the rate, or a provider that is overloaded. */
-function whatOf(verdict: { scope: Scope; reason: string }): LimitWhat {
-  if (verdict.scope === "account") return "usage";
-  return /overload|unavailable|busy|capacity|high demand|\b5\d\d\b/i.test(verdict.reason) ? "overload" : "rate";
+/**
+ * What a limit is, in fixed words (Stage 6.0b; pi-pocket describeLimit): a restart, the plan's usage, an overload, server
+ * errors, a timeout, a conflict, the rate; from the status the response had (or the text starts with) and what its body
+ * or text says (`hint`), never from the provider's other words.
+ */
+function whatOf(scope: GateScope, message: string, facts: ResponseFacts | undefined): LimitWhat {
+  if (scope === "request") return "request";
+  const status = facts !== undefined && facts.status >= 400 ? facts.status : messageStatus(message);
+  const hint = facts?.hint ?? serverErrorHint(status, message);
+  if (hint === "restart") return "restart";
+  if (scope === "account") return "usage";
+  if (status === 529 || hint === "overload") return "overload";
+  if (status !== undefined && status >= 500) return "server";
+  if (status === 408) return "timeout";
+  if (status === 409) return "conflict";
+  if (status === undefined && /server[ _-]error|internal[ _-]error|service.*unavailable/i.test(message)) return "server";
+  return "rate";
 }
+const WHAT_WORDS: Record<LimitWhat, (name: string) => string> = {
+  usage: (n) => `${n}'s usage limit`,
+  rate: (n) => `${n}'s rate limit`,
+  overload: (n) => `${n} is overloaded`,
+  restart: (n) => `${n} is restarting`,
+  server: (n) => `${n} returned server errors`,
+  timeout: (n) => `${n} timed out`,
+  conflict: (n) => `${n} reported a request conflict`,
+  request: (n) => `${n} could not continue this conversation`,
+};
 /** The gate's fixed English wording (errors, the log): never the provider's text. */
 function describe(gate: { provider: string; what: LimitWhat }): string {
-  const name = providerName(gate.provider);
-  return gate.what === "usage" ? `${name}'s usage limit` : gate.what === "overload" ? `${name} is overloaded` : `${name}'s rate limit`;
+  return (WHAT_WORDS[gate.what] ?? WHAT_WORDS.rate)(providerName(gate.provider));
+}
+const triesExhausted = (tries: number) => `it did not clear after ${tries} ${tries === 1 ? "try" : "tries"}`;
+
+/** (Stage 6.0b) How much of a 5xx body is read for its hint, and for how long. */
+export const HINT_BYTES = 8 * 1024;
+export const HINT_MS = 1000;
+/**
+ * (Stage 6.0b, D329) What a 5xx response's body says (not a 529's: an overload): a copy (clone) of it is read, at most
+ * `bytes` and `ms` (an unfinished body is not waited for), then cancelled; the adapter reads the response itself. Any
+ * other status: undefined, nothing copied (a streamed answer is never teed).
+ */
+export async function errorHint(response: Response, limits: { bytes: number; ms: number } = { bytes: HINT_BYTES, ms: HINT_MS }): Promise<ErrorHint | undefined> {
+  const status = response.status;
+  if (status < 500 || status >= 600 || status === 529) return undefined;
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+  try { reader = response.clone().body?.getReader(); } catch { return undefined; }
+  if (!reader) return undefined;
+  const r = reader;
+  // (not awaited: cancelling one branch of a teed body can wait for the other)
+  const cancel = () => void r.cancel().catch(() => {});
+  const timer = setTimeout(cancel, limits.ms);
+  (timer as any).unref?.();
+  const decoder = new TextDecoder();
+  let bytes = 0, text = "";
+  try {
+    for (;;) {
+      const { done, value } = await r.read();
+      if (done) return serverErrorHint(status, text + decoder.decode());
+      bytes += value.byteLength;
+      if (bytes > limits.bytes) return undefined;
+      text += decoder.decode(value, { stream: true });
+    }
+  } catch {
+    return undefined; // a copy that cannot be read: the adapter's error and the status still reach classify
+  } finally {
+    clearTimeout(timer);
+    cancel();
+  }
 }
 
 /** A failure the gate did not wait for is still observed with one of these statuses. */
 const SEEN_STATUS = new Set([429, 503, 529]);
 /** Why a limit is waited for, in fixed words: what it is, whose, and where its time came from. */
-function waitWhy(gate: { provider: string; what: LimitWhat }, verdict: Extract<Classified, { type: "limit" }>): string {
-  const whose = verdict.scope === "account" ? "the whole sign-in" : "the model";
+function waitWhy(gate: { provider: string; what: LimitWhat }, verdict: { scope: GateScope; resetAt?: number; source?: Source; subscription?: true }): string {
+  const whose = verdict.scope === "account" ? "the whole sign-in" : verdict.scope === "request" ? "this request only" : "the model";
   const how = verdict.resetAt !== undefined
     ? `reset from the ${verdict.source === "header" ? "response headers" : verdict.source === "body" ? "error's body fields" : "error text"}`
     : verdict.subscription ? "no reset time: a usage limit, tried again every few minutes" : "no reset time: backing off";
@@ -407,12 +487,12 @@ export class LimitGate {
     this.#changed([...this.#waiters.values()]);
   }
 
-  /** The wait a session's run is in (not one a gate refuses), for its waiting line. */
+  /** The wait a session's run is in (not one a gate refuses), for its waiting line: a shared gate's, or its own backoff. */
   waitFor(conv: string): WaitView | undefined {
     this.#gc();
     for (const w of this.#waiters.values()) {
-      if (w.conv !== String(conv) || w.key === undefined) continue;
-      const gate = this.#gates.get(w.key);
+      if (w.conv !== String(conv)) continue;
+      const gate = this.#gateOf(w);
       if (gate && gate.state !== "refusing") return this.#view(gate);
     }
     return undefined;
@@ -422,7 +502,7 @@ export class LimitGate {
     this.#gc();
     const out = new Map<string, number>();
     for (const w of this.#waiters.values()) {
-      const gate = w.key === undefined ? undefined : this.#gates.get(w.key);
+      const gate = this.#gateOf(w);
       if (w.conv === undefined || !gate || gate.state === "refusing") continue;
       out.set(w.conv, Math.min(out.get(w.conv) ?? Infinity, gate.until));
     }
@@ -434,13 +514,18 @@ export class LimitGate {
    */
   retryNow(conv: string): "ok" | "none" | "soon" {
     for (const w of this.#waiters.values()) {
-      if (w.conv !== String(conv) || w.key === undefined) continue;
-      const gate = this.#gates.get(w.key);
+      if (w.conv !== String(conv)) continue;
+      const gate = this.#gateOf(w);
       if (!gate || gate.state === "refusing") continue;
       const now = this.#now();
       if (gate.state !== "waiting" || now - (gate.manualAt ?? -Infinity) < MANUAL_GAP_MS) return "soon";
       gate.until = now;
       gate.manualAt = now;
+      if (gate === w.retry) {
+        // (Stage 6.0b) its own backoff: the try counts (there is no shared gate to keep from giving up)
+        this.#changed([w]);
+        return "ok";
+      }
       gate.manual = true;
       this.#save();
       this.#changed(this.#at(gate));
@@ -500,7 +585,7 @@ export class LimitGate {
    * One observation: a failed response the gate read as a limit (and what it decided), or another failure that looks
    * like one (status 429 / 503 / 529, limit words). Logged as one line and kept (the last SEEN_MAX).
    */
-  #observe(model: any, attempt: { message: any; facts: ResponseFacts | undefined; simulated?: SimKind }, d: { decision: "wait" | "fail"; why: string; until?: number; verdict?: Extract<Classified, { type: "limit" }>; what?: LimitWhat }): void {
+  #observe(model: any, attempt: { message: any; facts: ResponseFacts | undefined; simulated?: SimKind }, d: { decision: "wait" | "fail"; why: string; until?: number; verdict?: Extract<Classified, { type: "limit" }>; what?: LimitWhat; scope?: GateScope }): void {
     const now = this.#now();
     const status = attempt.facts?.status;
     const names = Object.keys(attempt.facts?.headers ?? {}).sort().slice(0, 40);
@@ -514,7 +599,7 @@ export class LimitGate {
       at: now, provider: String(model?.provider ?? "").slice(0, 100), modelId: String(model?.id ?? "").slice(0, 200), api: String(model?.api ?? "").slice(0, 100),
       ...(typeof status === "number" ? { status } : {}), headers: names, resets, decision: d.decision,
       ...(d.until === undefined ? {} : { until: d.until }), ...(v?.resetAt === undefined ? {} : { resetAt: v.resetAt }),
-      ...(d.what === undefined ? {} : { what: d.what }), ...(v ? { scope: v.scope } : {}), why: d.why.slice(0, 400),
+      ...(d.what === undefined ? {} : { what: d.what }), ...((d.scope ?? v?.scope) === undefined ? {} : { scope: d.scope ?? v!.scope }), why: d.why.slice(0, 400),
       ...(attempt.simulated ? { simulated: attempt.simulated } : {}),
     };
     this.#observed.push(seen);
@@ -588,6 +673,12 @@ export class LimitGate {
         this.#forget(w);
         return this.#pipe(inner.streamSimple(model, context, options), out);
       }
+      // (Stage 6.0b) its own backoff first (the provider could not continue its conversation): then the shared gates
+      const own = w.retry;
+      if (own && own.until > this.#now()) {
+        this.#park(own, w, { model, context, options });
+        return end(this.#deferred(model, own, w));
+      }
       const gate = this.#closed(model);
       let canary: Gate | undefined;
       if (gate) {
@@ -616,14 +707,27 @@ export class LimitGate {
         this.#forget(w);
         return this.#flush(attempt, out);
       }
-      const limited = this.#limited(model, verdict, w, canary);
-      const what = whatOf(verdict);
+      const provider = () => { const p = text.replace(/\s+/g, " ").trim().slice(0, 300); return p ? ` Provider: ${p}` : ""; };
+      if (verdict.type === "request") {
+        // (Stage 6.0b) this conversation only: a gate it was the canary of may let its next waiter try (this failure
+        // says nothing of that limit); the request backs off alone
+        if (canary) this.#free(canary, w);
+        const own = this.#retryAlone(model, w);
+        if (own.state === "refusing") {
+          this.#observe(model, attempt, { decision: "fail", why: own.refusal!, what: "request", scope: "request" });
+          this.#forget(w);
+          return this.#flush(attempt, out, `${own.refusal}${provider()}`);
+        }
+        this.#observe(model, attempt, { decision: "wait", until: own.until, why: waitWhy(own, own), what: "request", scope: "request" });
+        continue; // the next turn meets its own time and parks
+      }
+      const what = whatOf(verdict.scope, text, attempt.facts);
+      const limited = this.#limited(model, verdict, w, canary, what);
       if (limited.state === "refusing") this.#observe(model, attempt, { decision: "fail", why: limited.refusal ?? refusalText(limited, "it did not clear"), verdict, what });
       else this.#observe(model, attempt, { decision: "wait", until: limited.until, why: waitWhy(limited, verdict), verdict, what });
       if (limited.state === "refusing") {
         this.#forget(w);
-        const provider = String(attempt.message.errorMessage ?? "").replace(/\s+/g, " ").trim().slice(0, 300);
-        return this.#flush(attempt, out, `${limited.refusal ?? refusalText(limited, "it did not clear")}${provider ? ` Provider: ${provider}` : ""}`);
+        return this.#flush(attempt, out, `${limited.refusal ?? refusalText(limited, "it did not clear")}${provider()}`);
       }
       // the next turn meets the gate closed and parks
     }
@@ -647,6 +751,8 @@ export class LimitGate {
       return { type: "failed", message: message(model, this.#now(), "error", { errorMessage: shape.text }), held: [], facts: responseFacts(shape.status, new Headers(shape.headers)), simulated: sim.kind };
     }
     let facts: ResponseFacts | undefined;
+    // (Stage 6.0b) what the recorded 5xx's body says (errorHint), for the response it came with
+    let hint: Promise<{ status: number; hint: ErrorHint | undefined }> | undefined;
     const record = (status: number, headers: any) => {
       try {
         const h = headers && typeof headers.forEach === "function" ? headers : { forEach: (f: (v: string, k: string) => void) => { for (const [k, v] of Object.entries(headers ?? {})) f(String(v), k); } };
@@ -655,8 +761,13 @@ export class LimitGate {
     };
     const base = options?.fetch;
     const fetchRecording = async (input: any, init: any) => {
+      // (Stage 6.0b) an adapter that tries again itself: a later failure (one with no response) is not read by this one
+      facts = undefined;
+      hint = undefined;
       const response = await (base ?? globalThis.fetch)(input, init);
       record(response.status, response.headers);
+      // (the copy is taken now, before the adapter reads the body)
+      hint = errorHint(response).then((h) => ({ status: response.status, hint: h }), () => ({ status: response.status, hint: undefined }));
       return response;
     };
     const onResponse = options?.onResponse;
@@ -697,6 +808,8 @@ export class LimitGate {
       out.end(terminal);
       return { type: "done" };
     }
+    const read = hint === undefined ? undefined : await hint;
+    if (facts !== undefined && read?.hint !== undefined && read.status === facts.status) facts = { ...facts, hint: read.hint };
     return { type: "failed", message: terminal, held, facts };
   }
 
@@ -812,29 +925,60 @@ export class LimitGate {
 
   /** The waiters parked at a gate. */
   #at(gate: Gate): Waiter[] { return [...this.#waiters.values()].filter((w) => w.key === gate.key); }
+  /** The gate a waiter waits at: its shared gate, or (Stage 6.0b) its own backoff. */
+  #gateOf(w: Waiter): Gate | undefined { return w.key !== undefined ? this.#gates.get(w.key) : w.retry; }
 
-  /** A waiting request at `gate`: remembered (its request), kept in the file, its session told. */
+  /**
+   * A waiting request at `gate`: remembered (its request), kept in the file, its session told. At its own backoff
+   * (`w.retry`, Stage 6.0b) it is at no shared gate: not in the file, not counted with a gate's waiters.
+   */
   #park(gate: Gate, w: Waiter, held: Held): void {
     const first = !this.#waiters.has(w.id);
-    w.key = gate.key;
+    const alone = gate === w.retry;
+    const wasAt = w.key;
+    if (alone) delete w.key;
+    else { w.key = gate.key; w.since ??= gate.since; }
     w.seenAt = this.#now();
-    w.since ??= gate.since;
     const { signal: _s, telemetry: _t, fetch: _f, onResponse: _o, ...options } = held.options ?? {};
     this.#held.set(w.id, { model: held.model, context: held.context, options });
     if (typeof options.reasoning === "string" && REASONING.test(options.reasoning)) w.reasoning = options.reasoning;
     this.#waiters.set(w.id, w);
     if (gate.canary === w.id) this.#free(gate, w);
-    this.#save();
+    if (!alone || wasAt !== undefined) this.#save();
     if (w.conv !== undefined) { this.#changed([w]); this.#tell(gate, w); return; }
-    if (!first || w.sessionId === undefined || !this.#deps.conversationOf) { this.#changed(this.#at(gate)); return; }
+    if (!first || w.sessionId === undefined || !this.#deps.conversationOf) { this.#changed(alone ? [w] : this.#at(gate)); return; }
     void Promise.resolve(this.#deps.conversationOf(w.sessionId)).then((conv) => {
       if (conv === undefined || !this.#waiters.has(w.id)) return;
       w.conv = String(conv);
-      this.#save();
+      if (w.key !== undefined) this.#save();
       this.#changed([w]);
-      const g = w.key === undefined ? undefined : this.#gates.get(w.key);
+      const g = this.#gateOf(w);
       if (g) this.#tell(g, w);
     }, () => {});
+  }
+
+  /**
+   * (Stage 6.0b, D329) The provider could not continue this request's conversation: it backs off alone (its own gate of
+   * scope "request" in `w.retry`, with its own time and tries, apart from the shared gates' `w.since` / `w.tries`), at
+   * the backoff steps, at most maxBackoffMs (and the owner's longest wait) and maxTries; past them it refuses (its why).
+   */
+  #retryAlone(model: any, w: Waiter): Gate {
+    const tuning = this.#tuning, now = this.#now();
+    const provider = String(model?.provider ?? ""), modelId = String(model?.id ?? "");
+    const own: Gate = (w.retry ??= { key: `request:${w.id}`, scope: "request", provider, modelId, kind: "backoff", what: "request", since: now, until: now, tries: 0, state: "waiting" });
+    own.tries++;
+    const deadline = own.since + Math.min(tuning.maxBackoffMs, this.#hours * 3_600_000);
+    const why = own.tries > tuning.maxTries ? triesExhausted(tuning.maxTries) : now >= deadline ? `it did not clear in ${span(now - own.since)}` : undefined;
+    if (why !== undefined) {
+      own.state = "refusing";
+      own.refusal = refusalText(own, why);
+      return own;
+    }
+    const step = Math.max(0, Math.min(own.tries - 1, tuning.backoffMs.length - 1));
+    const delay = tuning.backoffMs[step]! * (0.8 + this.#random() * 0.4);
+    own.until = Math.min(now + Math.max(Number.isFinite(delay) ? delay : 0, tuning.minWaitMs), deadline);
+    own.state = "waiting";
+    return own;
   }
 
   /** A long wait (longWaitMs or more) is told once per wait. */
@@ -884,7 +1028,7 @@ export class LimitGate {
   }
 
   /** A request failed on a limit: open its key's gate (or move it on). A gate that gives up refuses. */
-  #limited(model: any, verdict: Extract<Classified, { type: "limit" }>, w: Waiter, held: Gate | undefined): Gate {
+  #limited(model: any, verdict: Extract<Classified, { type: "limit" }>, w: Waiter, held: Gate | undefined, what: LimitWhat): Gate {
     const tuning = this.#tuning, now = this.#now();
     const provider = String(model?.provider ?? ""), modelId = String(model?.id ?? "");
     w.since ??= now;
@@ -916,14 +1060,14 @@ export class LimitGate {
       return gate;
     }
     if (!gate) {
-      gate = { key, scope: verdict.scope, provider, ...(verdict.scope === "model" ? { modelId } : {}), kind: "backoff", what: whatOf(verdict), since: Math.min(now, w.since, owned?.since ?? now), until: now, tries: 0, state: "waiting" };
+      gate = { key, scope: verdict.scope, provider, ...(verdict.scope === "model" ? { modelId } : {}), kind: "backoff", what, since: Math.min(now, w.since, owned?.since ?? now), until: now, tries: 0, state: "waiting" };
       this.#gates.set(key, gate);
       // the provider's own text goes to the owner's log only
       this.#deps.log(`limit at ${key}: ${verdict.reason}`);
     }
     if (!manual) gate.tries++;
     gate.since = Math.min(gate.since, w.since);
-    gate.what = whatOf(verdict);
+    gate.what = what;
     if (gate.canary === w.id || gate.canary === undefined) { delete gate.canary; delete gate.canarySince; }
     if (verdict.subscription) gate.subscription = true;
     const max = this.#hours * 3_600_000;
@@ -944,7 +1088,7 @@ export class LimitGate {
       delete gate.source;
       if (now >= deadline) why = `it did not clear in ${span(now - gate.since)}`;
     }
-    if (why === undefined && !gate.subscription && Math.max(gate.tries, w.tries) > tuning.maxTries) why = `it did not clear after ${tuning.maxTries} tries`;
+    if (why === undefined && !gate.subscription && Math.max(gate.tries, w.tries) > tuning.maxTries) why = triesExhausted(tuning.maxTries);
     if (why !== undefined) { this.#giveUp(gate, why); return gate; }
     gate.until = Number.isFinite(until) ? until : now + tuning.minWaitMs;
     gate.state = "waiting";
@@ -1034,7 +1178,8 @@ export class LimitGate {
       key: g.key, scope: g.scope, provider: g.provider, modelId: g.modelId, kind: g.kind, what: g.what, since: g.since, until: g.until,
       resetAt: g.resetAt, source: g.source, subscription: g.subscription, tries: g.tries, state: g.state === "refusing" ? "refusing" : "waiting", refusal: g.refusal, manualAt: g.manualAt,
     }));
-    const waiters = [...this.#waiters.values()].map((w) => { w.savedSeen = w.seenAt; return { id: w.id, key: w.key, conv: w.conv, since: w.since, tries: w.tries, told: w.told, seenAt: w.seenAt, reasoning: w.reasoning }; });
+    // (a waiter at its own backoff, Stage 6.0b, has no key: not kept, a restart hands it to the generation's retry)
+    const waiters = [...this.#waiters.values()].filter((w) => w.key !== undefined).map((w) => { w.savedSeen = w.seenAt; return { id: w.id, key: w.key, conv: w.conv, since: w.since, tries: w.tries, told: w.told, seenAt: w.seenAt, reasoning: w.reasoning }; });
     try {
       writeFileSync(`${file}.tmp`, JSON.stringify({ version: 2, hours: this.#hours, gates, waiters, seen: this.#observed }), { mode: 0o600 });
       renameSync(`${file}.tmp`, file);
@@ -1066,7 +1211,7 @@ export class LimitGate {
       if (saved.version === 1 && provider === "anthropic" && each.scope === "account") continue;
       const refusing = each.state === "refusing";
       if (refusing && until <= now) continue;
-      const what: LimitWhat = each.what === "usage" || each.what === "overload" ? each.what : "rate";
+      const what: LimitWhat = LIMIT_WHATS.includes(each.what) && each.what !== "request" ? each.what : "rate";
       const gate: Gate = {
         key, scope: each.scope, provider, ...(modelId === undefined ? {} : { modelId }), kind: each.kind, what, since, until,
         ...(num(each.resetAt) === undefined ? {} : { resetAt: num(each.resetAt) }),
@@ -1091,8 +1236,8 @@ export class LimitGate {
         at, provider, modelId, api, headers: names, resets, decision: each.decision, why,
         ...(num(each.status) === undefined ? {} : { status: num(each.status) }), ...(num(each.until) === undefined ? {} : { until: num(each.until) }),
         ...(num(each.resetAt) === undefined ? {} : { resetAt: num(each.resetAt) }),
-        ...(each.what === "usage" || each.what === "rate" || each.what === "overload" ? { what: each.what } : {}),
-        ...(each.scope === "account" || each.scope === "model" ? { scope: each.scope } : {}),
+        ...(LIMIT_WHATS.includes(each.what) ? { what: each.what } : {}),
+        ...(each.scope === "account" || each.scope === "model" || each.scope === "request" ? { scope: each.scope } : {}),
         ...((SIM_KINDS as readonly unknown[]).includes(each.simulated) ? { simulated: each.simulated } : {}),
       });
     }

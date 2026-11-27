@@ -9,10 +9,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import { isRetryableAssistantError } from "@earendil-works/pi-ai/utils/retry";
-import { classify, durationMs, limitLike, resetHeaderAt, responseFacts } from "../src/limits.ts";
-import { isLimitResend, LIMIT_HANDLE, LimitGate, MANUAL_GAP_MS, parseSimulate, refusalText, SEEN_MAX, SIM_KINDS, simulatedResponse, span } from "../src/limit-gate.ts";
+import { classify, durationMs, limitLike, messageStatus, resetHeaderAt, responseFacts, serverErrorHint } from "../src/limits.ts";
+import { errorHint, HINT_BYTES, HINT_MS, isLimitResend, LIMIT_HANDLE, LimitGate, MANUAL_GAP_MS, parseSimulate, refusalText, SEEN_MAX, SIM_KINDS, simulatedResponse, span } from "../src/limit-gate.ts";
 import { createLimits, limitTuning } from "../src/features/limits.ts";
+import { I18N_LOCALES } from "../src/static.ts";
 import { tmpHome } from "./helpers/env.ts";
+import { loadLib, missingKeys, withLocale } from "./helpers/source.ts";
 
 const now0 = Date.parse("2026-10-23T12:00:00Z");
 const ask = (message: string, status?: number, headers: Record<string, string> = {}, provider = "p") =>
@@ -70,8 +72,11 @@ describe("classify", () => {
 
 // ---- the gate --------------------------------------------------------------------------------------------------------
 
-type Reply = { error?: string; status?: number; headers?: Record<string, string>; text?: string; words?: number };
-/** A fake Models: each streamSimple takes the next scripted reply (an error before content, or a text answer). */
+type Reply = { error?: string; status?: number; headers?: Record<string, string>; text?: string; words?: number; fetched?: boolean };
+/**
+ * A fake Models: each streamSimple takes the next scripted reply (an error before content, or a text answer). `fetched`
+ * (Stage 6.0b): it asks `options.fetch` first and reads the whole body, as an adapter does (the gate records that fetch).
+ */
 function fakeModels(replies: Reply[]) {
   const calls: any[] = [];
   return {
@@ -81,7 +86,8 @@ function fakeModels(replies: Reply[]) {
       const r = replies.shift() ?? { text: "ok" };
       const s = createAssistantMessageEventStream();
       const base = { role: "assistant", api: model.api, provider: model.provider, model: model.id, usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }, timestamp: 0 };
-      queueMicrotask(() => {
+      queueMicrotask(async () => {
+        if (r.fetched) await (await options.fetch("http://fake.invalid/v1/messages", {})).text();
         if (r.status) options?.onResponse?.({ status: r.status, headers: r.headers ?? {} }, model);
         s.push({ type: "start", partial: { ...base, content: [] } } as any);
         if (r.error !== undefined) {
@@ -117,11 +123,11 @@ const MODEL = { provider: "anthropic", id: "claude", api: "faux" };
 const CTX = { messages: [{ role: "user", content: "hi", timestamp: 0 }] };
 const TUNING = { resetJitterMs: [0, 0] as [number, number], minWaitMs: 1000, sliceMs: 15_000, followMs: [2000, 2000] as [number, number] };
 
-function setup(replies: Reply[], o: { file?: string; hours?: number; partial?: (conv: string, m: any) => Promise<void>; rebuild?: (conv: string) => Promise<any> } = {}) {
+function setup(replies: Reply[], o: { file?: string; hours?: number; partial?: (conv: string, m: any) => Promise<void>; rebuild?: (conv: string) => Promise<any>; tuning?: Record<string, unknown>; conversationOf?: (s: string) => string } = {}) {
   let now = now0;
   const changed: string[][] = [], told: any[] = [], logs: string[] = [];
   const inner = fakeModels(replies);
-  const gate = new LimitGate({ now: () => now, random: () => 0.5, log: (...a) => logs.push(a.map(String).join(" ")), tuning: TUNING, ...(o.file ? { file: o.file } : {}), conversationOf: () => "7", changed: (c) => changed.push(c), longWait: (c, v) => told.push({ c, v }), ...(o.partial ? { partial: o.partial } : {}), ...(o.rebuild ? { rebuild: o.rebuild } : {}) });
+  const gate = new LimitGate({ now: () => now, random: () => 0.5, log: (...a) => logs.push(a.map(String).join(" ")), tuning: { ...TUNING, ...o.tuning }, ...(o.file ? { file: o.file } : {}), conversationOf: o.conversationOf ?? (() => "7"), changed: (c) => changed.push(c), longWait: (c, v) => told.push({ c, v }), ...(o.partial ? { partial: o.partial } : {}), ...(o.rebuild ? { rebuild: o.rebuild } : {}) });
   if (o.hours !== undefined) gate.setHours(o.hours);
   const models: any = gate.wrap(inner);
   return { gate, inner, models, changed, told, logs, clock: { get: () => now, set: (t: number) => { now = t; }, add: (ms: number) => { now += ms; } } };
@@ -623,5 +629,179 @@ describe("Claude Fable limits (Stage 6.0a, D328)", () => {
     // version 2 keeps an Anthropic gate of the sign-in (a five_hour claim): dropped once only
     writeFileSync(file, v1.replace('"version":1', '"version":2'));
     expect(setup([], { file }).gate.gates().map((x) => x.provider).sort()).toEqual(["anthropic", "openai"]);
+  });
+});
+
+// ---- Stage 6.0b (D329): a conversation the provider could not continue backs off alone (pi-pocket 0.30.0 #347) ------
+
+describe("a conversation's failure backs off alone (Stage 6.0b, D329)", () => {
+  const tmp6b = tmpHome("piayn-limits-6b-");
+  /** A model whose adapter takes the recording fetch (the gate reads a copy of a 5xx body). */
+  const API = { provider: "anthropic", id: "claude", api: "anthropic-messages" };
+  const http = (status: number, body: string) => async () => new Response(body, { status });
+  const OWNER = JSON.stringify({ error: { code: "previous_response_owner_unavailable", message: "Private response ID: r123" } });
+  const OWNER_TEXT = "502 Previous response owner account is unavailable; retry later.";
+  const bySession = (s: string) => (s === "s1" ? "7" : "8");
+  const ask6b = (g: ReturnType<typeof setup>, session: string, fetch?: () => Promise<Response>) => g.models.streamSimple(API, CTX, { sessionId: session, ...(fetch ? { fetch } : {}) }).result();
+
+  test("classify: a 5xx about this request's conversation is `request`; the same words in a 4xx, and load, are not (pi-pocket 8da38fdd)", () => {
+    for (const message of ["Previous response owner account is unavailable; retry later.", "Invalid conversation ID"]) {
+      expect(ask(message, 502, { "retry-after": "30" })).toEqual({ type: "request" });
+      expect(ask(message, 400).type).toBe("other");
+    }
+    for (const [message, status] of [["Bad Gateway", 502], ["conversation service unavailable", 503], ["529 overloaded_error", 529], ["Too many requests", 429]] as const) {
+      expect(ask(message, status)).toMatchObject({ type: "limit", scope: "model" });
+    }
+    // the body's hint (the recording fetch read it) decides when the adapter kept only a message
+    expect(classify({ provider: "p", message: "Private response ID: r123", now: now0, facts: { status: 502, headers: {}, hint: "request" } })).toEqual({ type: "request" });
+    expect(classify({ provider: "p", message: "Invalid conversation ID", now: now0, facts: { status: 502, headers: {}, hint: "overload" } }).type).toBe("limit");
+    // the status at the start of the text (an adapter that takes no fetch)
+    expect(ask(`502 ${OWNER}`)).toEqual({ type: "request" });
+    expect(ask("HTTP 503: conversation not found")).toEqual({ type: "request" });
+    expect(ask(`529 ${OWNER}`).type).toBe("limit");
+  });
+
+  test("serverErrorHint and messageStatus: known codes, shapes and words only", () => {
+    const j = (error: object) => JSON.stringify({ error });
+    for (const code of ["previous_response_not_found", "conversation_not_found", "invalid_previous_response_id", "conversation_owner_account_unavailable", "expired_conversation"]) expect(serverErrorHint(502, j({ code }))).toBe("request");
+    expect(serverErrorHint(502, j({ type: "invalid_request_error", param: "previous_response_id", message: "x" }))).toBe("request");
+    expect(serverErrorHint(502, j({ type: "invalid_request_error", param: "model", message: "x" }))).toBeUndefined();
+    expect(serverErrorHint(502, j({ type: "overloaded_error", code: "conversation_not_found" }))).toBe("overload");
+    expect(serverErrorHint(503, "Server is draining: try again")).toBe("restart");
+    expect(serverErrorHint(502, "Server is draining")).toBeUndefined(); // a restart is a 503's
+    expect(serverErrorHint(503, '{"error":{"type":"overloaded_error"}}')).toBe("overload");
+    expect(serverErrorHint(502, "the conversation was long; Bad Gateway")).toBeUndefined();
+    for (const [text, status] of [["502 Bad Gateway", 502], ["HTTP 503: x", 503], ["  429 too many", 429], ["404", 404]] as const) expect(messageStatus(text)).toBe(status);
+    for (const text of ["5025 bytes", "abc 502", "200 OK", "502x"]) expect(messageStatus(text)).toBeUndefined();
+  });
+
+  test("errorHint: a copy of a 5xx body, at most 8 KiB and 1 s; the adapter still reads the whole body; other statuses are not read", async () => {
+    const r1 = new Response(OWNER, { status: 502 });
+    expect(await errorHint(r1)).toBe("request");
+    expect(await r1.text()).toBe(OWNER);
+    const big = " ".repeat(HINT_BYTES) + "conversation not found";
+    const r2 = new Response(big, { status: 502 });
+    expect(await errorHint(r2)).toBeUndefined(); // past 8 KiB: not read further
+    expect((await r2.text()).length).toBe(big.length);
+    expect(await errorHint(new Response(" ".repeat(HINT_BYTES - 100) + "conversation not found", { status: 502 }))).toBe("request");
+    for (const status of [200, 429, 529]) expect(await errorHint(new Response(OWNER, { status }))).toBeUndefined();
+    // a body that never ends: the copy is cancelled at the time limit, what was read decides (here: nothing whole)
+    const endless = new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode('{"error":{"code":"conversation_not_found"')); } });
+    const t0 = performance.now();
+    expect(await errorHint(new Response(endless, { status: 502 }), { bytes: HINT_BYTES, ms: 200 })).toBeUndefined();
+    expect(performance.now() - t0).toBeGreaterThanOrEqual(150); // (it waited for the limit; the test's own timeout bounds it)
+    expect([HINT_BYTES, HINT_MS]).toEqual([8192, 1000]);
+  });
+
+  test("the gate: session 1's conversation failure backs off alone, never in the file; session 2 on the same model is sent; it gives up after maxTries, not retried (pi-pocket 8da38fdd)", async () => {
+    const file = join(tmp6b, "alone.json");
+    const g = setup([
+      { fetched: true, error: "Private response ID: r123" }, // s1: the 502's body says it (the adapter kept only the message)
+      { text: "two" }, // s2
+      { error: OWNER_TEXT, status: 502 }, // s1 again, then once more: it gives up
+      { error: OWNER_TEXT, status: 502 },
+    ], { file, conversationOf: bySession, tuning: { backoffMs: [15_000], maxTries: 2 } });
+    const first = await ask6b(g, "s1", http(502, OWNER));
+    expect(first.stopReason).toBe("deferred");
+    expect(first.deferred.pollAfterMs).toBe(15_000);
+    await settle();
+    expect(g.gate.waitFor("7")).toMatchObject({ scope: "request", what: "request", kind: "backoff", provider: "anthropic", modelId: "claude", until: now0 + 15_000, tries: 1, probing: false });
+    expect(g.gate.gates()).toEqual([]);
+    expect([...g.gate.waits().keys()]).toEqual(["7"]);
+    expect(g.changed.flat()).toContain("7");
+    expect(JSON.parse(readFileSync(file, "utf8")).waiters).toEqual([]);
+    expect(g.gate.seen()[0]).toMatchObject({ status: 502, decision: "wait", until: now0 + 15_000, what: "request", scope: "request", why: "Claude could not continue this conversation (this request only), no reset time: backing off" });
+    // session 2, the same model: sent and answered
+    const second = await ask6b(g, "s2");
+    expect(second.stopReason).toBe("stop");
+    expect(g.inner.calls.length).toBe(2);
+    // session 1's look before its time: deferred again, not sent
+    expect((await g.models.fetchDeferred(API, first.deferred, {})).stopReason).toBe("deferred");
+    expect(g.inner.calls.length).toBe(2);
+    g.clock.add(15_000);
+    expect((await g.models.fetchDeferred(API, first.deferred, {})).stopReason).toBe("deferred");
+    expect(g.inner.calls.length).toBe(3);
+    expect(g.gate.waitFor("7")).toMatchObject({ scope: "request", tries: 2, until: now0 + 30_000 });
+    // Retry now moves its own time (the try counts: no shared gate to keep from giving up)
+    expect(g.gate.retryNow("7")).toBe("ok");
+    expect(g.gate.retryNow("7")).toBe("soon");
+    const gaveUp = await g.models.fetchDeferred(API, first.deferred, {});
+    expect(gaveUp.stopReason).toBe("error");
+    expect(gaveUp.errorMessage).toBe(`Claude could not continue this conversation: quota exceeded. Not waiting: it did not clear after 2 tries. Provider: ${OWNER_TEXT}`);
+    expect(isRetryableAssistantError(gaveUp)).toBe(false);
+    expect(g.inner.calls.length).toBe(4);
+    expect(g.gate.waitFor("7")).toBeUndefined();
+    expect(g.gate.gates()).toEqual([]);
+    expect(g.gate.seen()[0]).toMatchObject({ decision: "fail", scope: "request", what: "request" });
+    // a restart while it waits alone: nothing kept, the generation's own retry sends it (a note the transcript hides)
+    const k = setup([{ error: OWNER_TEXT, status: 502 }], { file, conversationOf: bySession });
+    const third = await ask6b(k, "s1");
+    expect(third.stopReason).toBe("deferred");
+    const h = setup([], { file, conversationOf: bySession });
+    const back = await h.models.fetchDeferred(API, third.deferred, {});
+    expect(isLimitResend(back)).toBe(true);
+  });
+
+  test("a shared gate's canary that meets a conversation's failure frees the gate for the next waiter, without opening it", async () => {
+    const g = setup([
+      { error: "529 overloaded_error", status: 529 }, // s1: the model's gate (backoff 15 s)
+      { error: OWNER_TEXT, status: 502 }, // s1, the canary after Retry now: its own conversation
+      { text: "two" }, // s2: its turn
+    ], { conversationOf: bySession });
+    const a = await ask6b(g, "s1");
+    const b = await ask6b(g, "s2");
+    expect([a.stopReason, b.stopReason]).toEqual(["deferred", "deferred"]);
+    await settle();
+    expect(g.inner.calls.length).toBe(1);
+    expect(g.gate.retryNow("7")).toBe("ok");
+    expect((await g.models.fetchDeferred(API, a.deferred, {})).stopReason).toBe("deferred");
+    expect(g.inner.calls.length).toBe(2);
+    expect(g.gate.waitFor("7")).toMatchObject({ scope: "request", what: "request" });
+    expect(g.gate.waitFor("8")).toMatchObject({ scope: "model", what: "overload", probing: false });
+    expect(g.gate.gates()).toMatchObject([{ key: "anthropic/claude", state: "waiting", waiters: 1 }]); // not opened
+    // the next waiter's look: the gate is due, it goes, answers, and the gate opens
+    expect((await g.models.fetchDeferred(API, b.deferred, {})).stopReason).toBe("stop");
+    expect(g.gate.gates()).toEqual([]);
+    expect(g.gate.waitFor("7")).toMatchObject({ scope: "request" });
+  });
+
+  test("the words: a restart, server errors, an overload, a timeout, a conflict, the rate; giving up says the same, never the provider's text but to the request that met it (pi-pocket 8da38fdd)", async () => {
+    for (const [status, body, again, what, words, headers] of [
+      [502, "Bad Gateway: private detail", "Bad Gateway: private detail", "server", "Claude returned server errors", {}],
+      [503, "Server is draining: private detail", "Server is draining: private detail", "restart", "Claude is restarting", {}],
+      [503, '{"error":{"type":"overloaded_error"}}', '{"error":{"type":"overloaded_error"}}', "overload", "Claude is overloaded", {}],
+      [529, "private detail", "private detail", "overload", "Claude is overloaded", {}],
+      [429, "private detail", "private detail", "rate", "Claude's rate limit", {}],
+      [408, "Request timed out (server_error)", "Request timed out (server_error)", "timeout", "Claude timed out", {}],
+      [409, "409 Conflict", "409 Conflict", "conflict", "Claude reported a request conflict", { "retry-after": "5" }],
+    ] as const) {
+      const g = setup([{ fetched: true, error: body, status, headers }, { error: again, status, headers }], { tuning: { maxTries: 1 } });
+      const first = await ask6b(g, "s1", http(status, body));
+      expect(first.stopReason).toBe("deferred");
+      expect(g.gate.waitFor("7")).toMatchObject({ what });
+      g.clock.add(10 * 60_000);
+      const failed = await g.models.fetchDeferred(API, first.deferred, {});
+      expect(failed.errorMessage).toBe(`${words}: quota exceeded. Not waiting: it did not clear after 1 try. Provider: ${again}`);
+      const behind = await ask6b(g, "s1");
+      expect(behind.errorMessage).toBe(`${words}: quota exceeded. Not waiting: it did not clear after 1 try.`);
+      expect(g.inner.calls.length).toBe(2);
+    }
+  });
+
+  test("the waiting line's words for each kind, in every language (lib.d/limits.js limitLine); another kind reads as the rate", () => {
+    for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
+    require("../public/i18n.js");
+    const UI = loadLib();
+    const kinds = ["usage", "rate", "overload", "restart", "server", "timeout", "conflict", "request"];
+    expect(Object.keys(UI.LIMIT_WAIT_KEYS)).toEqual(kinds);
+    expect(missingKeys(Object.values(UI.LIMIT_WAIT_KEYS) as string[])).toEqual([]);
+    const line = (what: unknown) => UI.limitLine({ until: now0 + 60_000, name: "Claude", what }, now0, 0).what;
+    expect(withLocale("en", () => kinds.map(line))).toEqual([
+      "Waiting for Claude's usage limit", "Waiting for Claude's rate limit", "Claude is overloaded: waiting", "Claude is restarting: waiting",
+      "Claude returned server errors: waiting", "Claude timed out: waiting", "Claude reported a request conflict: waiting",
+      "Claude could not continue this conversation: this session waits alone",
+    ]);
+    for (const loc of I18N_LOCALES) withLocale(loc, () => { for (const k of kinds) expect(line(k)).toContain("Claude"); expect(new Set(kinds.map(line)).size).toBe(kinds.length); });
+    for (const odd of ["__proto__", "constructor", 5, undefined]) expect(withLocale("en", () => line(odd))).toBe("Waiting for Claude's rate limit");
   });
 });

@@ -5,14 +5,23 @@
 // recording fetch (limit-gate.ts) for the adapters that take one, or from a request's onResponse.
 // (Stage 6.0a, D328; pi-pocket 0.30.1 #370) A Claude Fable limit is Fable's alone: a claim that names it, and an Anthropic
 // 429 for a Fable model with no claim of the windows every model shares (five_hour, seven_day), hold that model only.
+// (Stage 6.0b, D329; pi-pocket 0.30.0 #347) A 5xx that says the provider could not continue this request's conversation
+// (previous_response / conversation not found, invalid or unavailable) is `request`: no shared gate; that request backs
+// off alone. `serverErrorHint` reads it, a restart (503 draining) and an overload from a small error body or the text.
 // A leaf module (no imports).
 
 /** The headers worth keeping from a response: limits and times, never a key or a token. */
 const KEPT_HEADER =
     /^(retry-after(-ms)?|anthropic-ratelimit-.+|x-ratelimit-.+|x-codex-.+|x-should-retry)$/;
 
-/** What a failed request's response said: its status, and only the headers that tell about limits, by lowercase name. */
-export type ResponseFacts = { status: number; headers: Record<string, string> };
+/** What a 5xx's body says (Stage 6.0b): this request's conversation, a restart, or an overload. */
+export type ErrorHint = "request" | "restart" | "overload";
+
+/**
+ * What a failed request's response said: its status, and only the headers that tell about limits, by lowercase name;
+ * `hint`: what a small 5xx body said (src/limit-gate.ts reads a copy of it; the body itself is not kept).
+ */
+export type ResponseFacts = { status: number; headers: Record<string, string>; hint?: ErrorHint };
 
 /** The facts of a response: its status and the limit headers. Anything else is dropped here. */
 export function responseFacts(
@@ -44,6 +53,8 @@ export type Source = "header" | "body" | "text";
 export type Classified =
     /** Not a limit, or one that waiting does not clear (a sign-in, billing, a bad request): the error goes on as it is. */
     | { type: "other"; why: string }
+    /** (Stage 6.0b) Only this request's conversation could not continue: the account and the model must not wait. */
+    | { type: "request" }
     /** A limit. `resetAt` (epoch ms) when its end is known; otherwise `backoff`: only trying again tells. */
     | {
           type: "limit";
@@ -102,6 +113,67 @@ const TRANSIENT =
     /overloaded|server[ _-]busy|servers are currently busy|high demand|at capacity|rate[ _.-]?limit|too many requests|\b(?:429|500|502|503|504|520|524|529)\b|service[ _-]?(?:is[ _-])?(?:temporarily[ _-])?unavailable|server[ _-]?error|internal[ _-]?error|retry delay|resource[ _-]?exhausted|throttl|slow_down|exhausted your capacity/i;
 
 const TRANSIENT_STATUS = new Set([429, 500, 502, 503, 504, 520, 524, 529]);
+
+// (Stage 6.0b, D329; pi-pocket 8da38fdd) Known shapes of "this conversation cannot go on" and of a restart, not any
+// mention of a conversation in a provider's text.
+const STATUS_PREFIX = /^\s*(?:HTTP\s+)?([45]\d\d)(?=[:\s]|$)[:\s]*/i;
+const CONVERSATION_CODE =
+    /^(?:(?:invalid|unknown|missing|expired)_(?:previous_response|conversation)(?:_id)?|(?:previous_response|conversation)(?:_(?:id|owner(?:_account)?))?_(?:invalid|missing|expired|not_found|unavailable))$/i;
+const CONVERSATION_TEXT =
+    /\b(?:(?:invalid|unknown|missing|expired|no such) (?:previous response|conversation)|(?:previous response|conversation)(?: id| owner(?: account)?)? (?:is )?(?:unavailable|invalid|missing|expired|not found|does not exist))\b/i;
+const RESTART = /\b(?:server|service) (?:is )?(?:draining|restarting)\b/i;
+const OVERLOAD = /\boverloaded(?:_error)?\b|server[ _-]busy|servers are currently busy|high demand|at capacity/i;
+
+/** The HTTP status some adapters put at the start of their error text (`502 …`, `HTTP 503: …`). */
+export function messageStatus(message: string): number | undefined {
+    const match = STATUS_PREFIX.exec(message);
+
+    return match === null ? undefined : Number(match[1]);
+}
+
+/**
+ * What an error says, from its body or its text (a status at its start is skipped): `request` (this conversation could
+ * not continue: a known error code, an invalid_request_error about previous_response_id / conversation_id, or the known
+ * words), `restart` (a 503 of a server or service draining or restarting), `overload`; undefined: none of these.
+ */
+export function serverErrorHint(status: number | undefined, text: string): ErrorHint | undefined {
+    const body = text.replace(STATUS_PREFIX, "").trim();
+    let message = body;
+    let codes: string[] = [];
+
+    if (body.startsWith("{")) {
+        type Detail = { code?: unknown; type?: unknown; param?: unknown; message?: unknown };
+
+        try {
+            const parsed = JSON.parse(body) as Detail & { error?: Detail };
+            const error = parsed.error ?? parsed;
+
+            codes = [error.code, error.type].filter((value): value is string => typeof value === "string");
+            message = typeof error.message === "string" ? error.message : "";
+
+            if (
+                !codes.some((code) => OVERLOAD.test(code)) &&
+                (codes.some((code) => CONVERSATION_CODE.test(code)) ||
+                    (codes.includes("invalid_request_error") &&
+                        (error.param === "previous_response_id" || error.param === "conversation_id")))
+            ) {
+                return "request";
+            }
+        } catch {
+            // a body cut short: its ordinary text can still say what happened
+        }
+    }
+
+    if (status === 503 && RESTART.test(message)) {
+        return "restart";
+    }
+
+    if (OVERLOAD.test(message) || codes.some((code) => OVERLOAD.test(code))) {
+        return "overload";
+    }
+
+    return CONVERSATION_TEXT.test(message) ? "request" : undefined;
+}
 
 /**
  * The usage limits that providers send as a 429, or as a 403 with a reset time: only these shapes (not any "usage
@@ -458,6 +530,21 @@ export function classify(input: LimitInput): Classified {
 
     if (status !== undefined && !statusWaits(status) && !(status === 403 && usageShape)) {
         return { type: "other", why: `HTTP ${status}` };
+    }
+
+    // (Stage 6.0b) A gateway can send a conversation's failure as a 5xx: it stays out of shared gates, even with a
+    // Retry-After. A real 529 still holds the model; an ordinary 4xx follows the rules above and below.
+    const reported = status ?? messageStatus(message);
+
+    if (
+        reported !== undefined &&
+        reported >= 500 &&
+        reported < 600 &&
+        reported !== 529 &&
+        statusWaits(reported) &&
+        (facts?.hint ?? serverErrorHint(reported, message)) === "request"
+    ) {
+        return { type: "request" };
     }
 
     if ((SIGN_IN.test(message) && !(status === 403 && usageShape)) || status === 401) {
