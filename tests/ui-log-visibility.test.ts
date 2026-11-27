@@ -5,14 +5,25 @@
 // and lets them be skipped again two frames later. Run:
 //   bun test tests/ui-log-visibility.test.ts
 import { describe, expect, test } from "bun:test";
-import { appSource, between, fnBody } from "./helpers/source.ts";
+import { appSource, between, cssSource, fnBody } from "./helpers/source.ts";
 
 const app = appSource();
+
+describe("the log's items skip layout and paint out of view (Stage 5.7q)", () => {
+  test("app.css: #col's and #hist's items content-visibility auto (120px until drawn, 8px of clip margin), visible under #log.log-drawn, only where scroll anchoring is", () => {
+    const css = cssSource();
+    const rule = between(css, "@supports (overflow-anchor:auto){", "\n}\n");
+    expect(rule).toContain("#col > [data-key], #hist > [data-key]{ content-visibility:auto; contain-intrinsic-size:auto 120px; overflow-clip-margin:8px; }");
+    expect(rule).toContain("#log.log-drawn :is(#col, #hist) > [data-key]{ content-visibility:visible; }");
+    // nowhere else: Safari (no scroll anchoring) keeps its log as before
+    expect(css.split("content-visibility:auto").length - 1).toBe(2); // (and .s-row's, Stage 5.0b)
+  });
+});
 
 describe("the log's end and landing (Stage 5.7p)", () => {
   test("a ResizeObserver on #col and #hist puts a following log at its end, not within 500 ms of a hand in the log", () => {
     const ro = between(app, "const logEnd = new ResizeObserver(", "\n});\n");
-    expect(ro).toContain("if (!stick || performance.now() - logTouchedAt < 500) return;");
+    expect(ro).toContain('if (!stick || log.classList.contains("log-drawn") || performance.now() - logTouchedAt < 500) return;');
     expect(ro).toContain("log.scrollTop = log.scrollHeight;");
     expect(app).toContain("logEnd.observe($(\"col\"));\nlogEnd.observe($(\"hist\"));");
     // the hand: a pointer, a wheel, a touch or a key in the log takes the time (passive: scrolling is never held)

@@ -3,7 +3,9 @@
 // dropped, as in activity-fold): it opens at its end; an item that grows later (an image, a diagram, a skipped item drawn)
 // is followed at the end while the log follows, not right after a hand in the log; Jump to latest lands at the end; Find
 // puts a match far up in the log's middle (smooth, and with reduced motion); Load earlier keeps the place read, also
-// without scroll anchoring (iOS Safari).
+// without scroll anchoring (iOS Safari). Stage 5.7q: the items are content-visibility auto (an item off screen has an
+// estimated height until drawn), and all of the above holds; in view, every part of every kind of row is where it is with
+// every item drawn (no containment: #log.log-drawn).
 import { expect } from "bun:test";
 import { freshSession, type E2EStep } from "../helpers/e2e.ts";
 
@@ -21,6 +23,28 @@ const AT_END = `(() => { const l = document.getElementById("log"); return { end:
 const FRAMES = `new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(1))))`;
 /** The last item grows by a long paragraph, as an image or a diagram does when it loads. */
 const GROW = `(() => { const p = document.createElement("p"); p.textContent = "grown ".repeat(1500); document.querySelector("#col > [data-key]:last-child").append(p); })()`;
+/** A log of every kind of row: questions, answers with a list, a table and code, thinking, tool cards, groups of calls. */
+const MIXED = `(() => { const items = [], fence = "\\u0060\\u0060\\u0060"; for (let i = 0; i < 40; i++) {
+  const e = 5000 + i * 10;
+  items.push({ type: "user", text: "question " + i + (i % 3 ? "" : "\\nsecond line\\nthird line"), entryId: e });
+  if (i % 4 === 1) items.push({ type: "thinking", text: "thinking " + i + " " + "idea ".repeat(30), entryId: e + 1 });
+  if (i % 4 === 2) for (let k = 0; k < 3; k++) items.push({ type: "tool", id: "t" + i + "-" + k, name: "read", args: { path: "src/f" + k + ".ts" }, status: "done", output: "line\\n".repeat(5 + k), entryId: e + 2 + k });
+  if (i % 4 === 3) items.push({ type: "tool", id: "b" + i, name: "bash", args: { command: "ls -la" }, status: "done", output: "a\\nb\\nc", entryId: e + 5 });
+  items.push({ type: "assistant", text: "answer " + i + "\\n\\n- one\\n- two\\n\\n| a | b |\\n|---|---|\\n| 1 | 2 |\\n\\n" + fence + "js\\nconst x = " + i + ";\\n" + fence + "\\n\\n" + "word ".repeat(20 + (i % 5) * 30), entryId: e + 6 });
+} render({ ...lastState, items, busy: false, live: null, earlier: false, e2eLV: true }); })()`;
+/**
+ * The parts of the items in view, each against its item's box (with the item's size), as drawn now and with every item
+ * drawn (#log.log-drawn: no containment), and the items' content-visibility in each case.
+ */
+const PARTS = `(() => { const log = document.getElementById("log"), lr = log.getBoundingClientRect();
+  const take = () => [...document.querySelectorAll("#col > [data-key]")].filter((n) => { const r = n.getBoundingClientRect(); return r.bottom > lr.top && r.top < lr.bottom; })
+    .map((n) => { const r = n.getBoundingClientRect(); return [n.dataset.key, Math.round(r.width), Math.round(r.height), ...[...n.querySelectorAll("*")].map((c) => { const q = c.getBoundingClientRect(); return [Math.round(q.left - r.left), Math.round(q.top - r.top), Math.round(q.width), Math.round(q.height)].join(","); })]; });
+  const cv = () => [...new Set([...document.querySelectorAll("#col > [data-key]")].map((n) => getComputedStyle(n).contentVisibility))];
+  const plain = take(), plainCv = cv();
+  log.classList.add("log-drawn");
+  const drawn = take(), drawnCv = cv();
+  log.classList.remove("log-drawn");
+  return { same: JSON.stringify(plain) === JSON.stringify(drawn), items: plain.length, parts: plain.reduce((n, p) => n + p.length - 3, 0), plainCv, drawnCv }; })()`;
 /** Where `key`'s item is against the log's middle (px; 0: centered). */
 const OFF_CENTER = (key: string) => `(() => { const l = document.getElementById("log").getBoundingClientRect(), n = document.querySelector('#col > [data-key="${key}"]').getBoundingClientRect();
   return Math.round((n.top + n.height / 2) - (l.top + l.height / 2)); })()`;
@@ -36,9 +60,8 @@ export default [
       await page.eval(ONLY_MINE);
       await page.eval(DRAW());
       await page.until(`document.querySelectorAll("#col > [data-key]").length >= 400`, "the 400 items");
-      await page.eval(FRAMES);
-      expect(await page.eval<any>(GAP)).toMatchObject({ stick: true });
-      expect((await page.eval<any>(GAP)).gap).toBeLessThan(2);
+      // (Stage 5.7q) the items near the end are drawn after the state's scroll: the log comes to its end as they are
+      await page.until(`(() => { const l = document.getElementById("log"); return stick && l.scrollHeight - l.scrollTop - l.clientHeight < 2; })()`, "the log at its end, following", 3000);
       // grown later, no state: followed (the log's ResizeObserver; before 5.7p it stayed where the state put it)
       await page.eval(GROW);
       await page.eval(FRAMES);
@@ -128,6 +151,28 @@ export default [
         }
       } finally {
         await page.eval(`(() => { if (window.__e2eLVFetch) window.fetch = window.__e2eLVFetch; document.getElementById("log").style.overflowAnchor = ""; })()`);
+      }
+      expect(page.errors).toEqual([]);
+    },
+  },
+  {
+    name: "log visibility (Stage 5.7q): the log's items are content-visibility auto (visible while a scroll lands); in view each part of every kind of row is where it is with every item drawn",
+    timeout: 30_000,
+    async run(ctx) {
+      const { page } = ctx;
+      await freshSession(ctx);
+      await page.until(`!!lastState && !!current`, "the session's state");
+      await page.eval(ONLY_MINE);
+      await page.eval(MIXED);
+      await page.until(`document.querySelectorAll("#col > .tool-group").length >= 5 && !!document.querySelector("#col > details.reasoning")`, "every kind of row");
+      // at the end, in the middle, at the top: in view, the same parts at the same places
+      for (const at of ["end", "middle", "top"]) {
+        await page.eval(`(() => { const l = document.getElementById("log"); l.scrollTop = ${at === "end" ? "l.scrollHeight" : at === "top" ? "0" : "l.scrollHeight / 2"}; l.dispatchEvent(new Event("scroll")); })()`);
+        await page.eval(FRAMES);
+        const r = await page.eval<any>(PARTS);
+        expect([at, r.same, r.plainCv, r.drawnCv]).toEqual([at, true, ["auto"], ["visible"]]);
+        expect(r.items).toBeGreaterThan(1);
+        expect(r.parts).toBeGreaterThan(20);
       }
       expect(page.errors).toEqual([]);
     },

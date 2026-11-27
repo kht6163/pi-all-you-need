@@ -128,6 +128,15 @@ kbd{ font:500 11px/1 var(--font-mono); color:var(--fg-subtle); border:1px solid 
    link's focus ring is drawn inside it. */
 .s-row{ content-visibility:auto; contain-intrinsic-size:auto 52px; }
 .s-row .session:focus-visible{ outline-offset:-2px; }
+/* (Stage 5.7q, D303; review R8 P6) The log's items out of view skip layout and paint too, where scroll anchoring keeps
+   the place read (not Safari: its log is as before). An item not drawn yet counts as 120px, then as the size it was drawn
+   at; app.js keeps a following log at its end (a ResizeObserver on #col and #hist) and has every item drawn while a
+   scroll lands (landLog: #log.log-drawn). Paint containment clips at the item's box: what is drawn past it (a nested
+   match's or a focus ring's outline, at most 6px) stays within overflow-clip-margin. */
+@supports (overflow-anchor:auto){
+  #col > [data-key], #hist > [data-key]{ content-visibility:auto; contain-intrinsic-size:auto 120px; overflow-clip-margin:8px; }
+  #log.log-drawn :is(#col, #hist) > [data-key]{ content-visibility:visible; }
+}
 .s-row .session{ flex:1; min-width:0; }
 .s-more{ position:absolute; right:4px; top:50%; transform:translateY(-50%); width:28px; height:28px; display:grid; place-items:center; border-radius:var(--r-sm); color:var(--fg-muted); opacity:0; }
 .s-row:hover .s-more, .s-row:focus-within .s-more, .s-row.active .s-more, .s-more[aria-expanded=true]{ opacity:1; }

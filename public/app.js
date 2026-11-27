@@ -2673,8 +2673,9 @@ $("log").addEventListener("scroll", () => { const log = $("log"); stick = atBott
 let logTouchedAt = -Infinity;
 for (const ev of ["pointerdown", "wheel", "touchstart", "keydown"]) $("log").addEventListener(ev, () => { logTouchedAt = performance.now(); }, { passive: true });
 const logEnd = new ResizeObserver(() => {
-  if (!stick || performance.now() - logTouchedAt < 500) return;
   const log = $("log");
+  // (while a scroll lands every item is drawn: the sizes change for it, and the landing places the log, landLog)
+  if (!stick || log.classList.contains("log-drawn") || performance.now() - logTouchedAt < 500) return;
   if (log.scrollHeight - log.scrollTop - log.clientHeight > 0.5) log.scrollTop = log.scrollHeight;
 });
 logEnd.observe($("col"));
