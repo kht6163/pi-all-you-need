@@ -111,6 +111,10 @@ addEventListener("popstate", () => backStack.onPop());
 // - "quoteStrips" (row, sid, count): app.d/quote-reply.js qrShow, each time the strips are drawn: row the strips' row
 //   (Remove all's), sid the open session (null: none), count its waiting quotes; a feature puts its own button in the
 //   row once and shows it for them (app.d/pip.js: Send to PiP)
+// Stage 6.0f (D331): the page's own streams:
+// - "streamOpen" (source, stream): openStream and syncListFeed, last, once they made an EventSource and set its
+//   handlers: source the new EventSource, stream "session" (the open session's) or "list" (the list's feed). A
+//   feature watches it (app.d/stream-watch.js: one gone quiet is made again)
 // The list: one name per line (a new hook takes its own line; JSON: no trailing comma, no comment inside).
 const App = window.PiaynLib.hookRegistry([
   "state",
@@ -143,7 +147,8 @@ const App = window.PiaynLib.hookRegistry([
   "pickerFoot",
   "notAPage",
   "quoteOffer",
-  "quoteStrips"
+  "quoteStrips",
+  "streamOpen"
 ]);
 // Log item types (Stage 3.0n; lib.js itemTypeRegistry): makeItem / fillItem build and fill a row through its type's
 // spec, registered next to the feature's code with App.itemType("<type>", { make, fill }) at the top level, on one line.
@@ -167,6 +172,10 @@ Object.assign(App, window.PiaynLib.overlayRegistry());
 // the command's entry (name, args, session; the popup's list) is lib's registerCommand. runCommand runs
 // App.commandRun(name). A name registered twice throws; tests/ui-commands.test.ts pairs the runners with COMMANDS.
 Object.assign(App, window.PiaynLib.commandRegistry());
+// Streams gone quiet (Stage 6.0f, D331; lib.d/stream-watch.js streamWatcher): the page's one watcher (it keeps the
+// server's ping period for the next stream), whose watch the aux streams below and the page's own (app.d/stream-watch.js,
+// hook "streamOpen") take: a stream that hears nothing for 2.5 ping periods (or in its first 10 s) is made again.
+App.streamWatch = window.PiaynLib.streamWatcher({ now: () => Date.now(), later: (f, ms) => setTimeout(f, ms), clear: (id) => clearTimeout(id) }).watch;
 // Auxiliary session streams (Stage 3.3d, D96; lib.d/aux-streams.js auxStreamRegistry): a panel (PiP; later a subagent's
 // preview) streams another session next to the open one's stream and the list's feed. A feature declares its kind once,
 // next to its own code, with App.auxStream("<kind>", { state, open, down, closed, on }) at the top level, on one line,
@@ -178,6 +187,7 @@ Object.assign(App, window.PiaynLib.auxStreamRegistry({
   open: (url) => new EventSource(url),
   probe: (id) => checkSession(id, [], fetchState).then((r) => r.status, () => "error"), // (both declared below; called only after a stream failed)
   later: (f, ms) => setTimeout(f, ms), clear: (id) => clearTimeout(id), hidden: () => document.hidden,
+  watch: App.streamWatch, // (Stage 6.0f: a stream gone quiet made again)
 }));
 document.addEventListener("visibilitychange", () => App.auxVisibility());
 addEventListener("online", () => App.auxWake());
@@ -1288,6 +1298,7 @@ function syncListFeed() {
     const r = await fetch("/api/me", { credentials: "same-origin" }).catch(() => null);
     if (r && r.status === 401) showLogin();
   };
+  App.emit("streamOpen", listEvents, "list"); // (Stage 6.0f: watched, app.d/stream-watch.js)
 }
 App.onSse("logout", () => { if (listEvents) listEvents.close(); listEvents = null; showLogin(); }, { stream: "list", order: 40 }); // the server ended the feed: logged out or token rotated
 App.on("sessionClose", syncListFeed, 190); // its stream carried the list's events
@@ -1893,6 +1904,7 @@ function openStream(id) {
     const r = await fetch("/api/me", { credentials: "same-origin" }).catch(() => null);
     if (r && r.status === 401) showLogin();
   };
+  App.emit("streamOpen", events, "session"); // (Stage 6.0f: watched, app.d/stream-watch.js)
 }
 App.onSse("logout", () => { events.close(); showLogin(); }, { stream: "session", order: 40 }); // server closed the stream: logged out or token rotated
 // The session was deleted (here or in another tab): the same outcome as a 404 "missing", never the login form.

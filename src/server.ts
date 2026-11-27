@@ -155,6 +155,14 @@ export const INLINE_AREAS: readonly string[] = ["login", "logout", "sessions"];
 /** --auth / PIAYN_AUTH (src/serve-settings.ts, Stage 5.9h: bin/piayn.ts checks it there, before anything loads). */
 export { parseAuthMode, type AuthMode } from "./serve-settings.ts";
 export const MAX_REQUEST_BODY = 1024 * 1024; // 1 MiB; messages are capped at 200 KB below; uploads have their own cap
+/**
+ * The event streams' ping (Stage 6.0f, D331; after pi-pocket (MIT) 0.30.0 fdd0bd2a / 0860fde3): a named event the page
+ * sees, with its period, as a stream opens and every period after (a session's /events, the list's /api/sessions/events).
+ * public/lib.d/stream-watch.js makes a stream that hears nothing for 2.5 periods again (before: a ": ping" comment
+ * every 15 s, which the page never saw, so a half-open stream kept the tab's state old until a reload).
+ */
+export const SSE_PING_MS = 15_000;
+const SSE_PING = `event: ping\ndata: {"every":${SSE_PING_MS}}\n\n`;
 
 /**
  * Reads a request body as text, stopping at max bytes (undefined: over the cap; "" when there is no body). Bun's
@@ -1220,12 +1228,16 @@ export async function serve(opts: ServeOptions) {
         const send = (s: string) => { try { controller.enqueue(enc.encode(`data: ${s}\n\n`)); } catch { close(); } };
         req.signal.addEventListener("abort", () => close(), { once: true }); // (not `close`: the Event would become ev)
         streams.add(entry);
+        // (Stage 6.0f) the ping at once and every period from here on: a stream that dies before its first period, or
+        // whose first state takes long to build, is watched too
+        const pingNow = () => { try { controller.enqueue(enc.encode(SSE_PING)); } catch { close(); } };
+        pingNow();
+        if (!closed) ping = setInterval(pingNow, SSE_PING_MS);
         if (goneIds.has(id)) { close("gone"); return; }
         const d = await attach(id, conv, send, have, deltas, grows);
         if (closed) { d(); return; } // the client went away while the view was opening
         detach = d;
         entry.notify!(JSON.stringify(agent.activity.snapshot())); // what the list may have missed while this stream was down
-        ping = setInterval(() => { try { controller.enqueue(enc.encode(": ping\n\n")); } catch { close(); } }, 15_000);
         if (req.signal.aborted) close();
       },
       cancel() { cleanup?.(); },
@@ -1488,8 +1500,10 @@ export async function serve(opts: ServeOptions) {
             cleanup = close;
             req.signal.addEventListener("abort", () => close(), { once: true });
             streams.add(entry);
+            const pingNow = () => { try { controller.enqueue(enc.encode(SSE_PING)); } catch { close(); } };
+            pingNow(); // (Stage 6.0f) at once, then every period: the page sees it (public/lib.d/stream-watch.js)
             entry.notify!(JSON.stringify(agent.activity.snapshot()));
-            ping = setInterval(() => { try { controller.enqueue(enc.encode(": ping\n\n")); } catch { close(); } }, 15_000);
+            if (!closed) ping = setInterval(pingNow, SSE_PING_MS);
             if (req.signal.aborted) close();
           },
           cancel() { cleanup?.(); },

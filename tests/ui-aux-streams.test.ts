@@ -17,8 +17,11 @@ type Src = {
   fire(event: string, data?: string): void; fail(readyState: number): void;
 };
 
-/** A fake browser for one registry: sources made, a timer queue run by tick(ms), a settable probe answer and visibility. */
-function fakeEnv(opts: { max?: number; parkMs?: number } = {}) {
+/**
+ * A fake browser for one registry: sources made, a timer queue run by tick(ms), a settable probe answer and visibility.
+ * `watch` (Stage 6.0f): the page's stream watcher (lib.d/stream-watch.js) on the same clock.
+ */
+function fakeEnv(opts: { max?: number; parkMs?: number; watch?: boolean } = {}) {
   const sources: Src[] = [];
   let now = 0, nextId = 1;
   const timers = new Map<number, { at: number; fn: () => void }>();
@@ -46,8 +49,11 @@ function fakeEnv(opts: { max?: number; parkMs?: number } = {}) {
     clear(id: number) { timers.delete(id); },
     hidden: () => env.hiddenNow,
     report: (...a: unknown[]) => { reported.push(a); },
+    now: () => now,
     ...opts,
+    watch: undefined as unknown,
   };
+  if (opts.watch) env.watch = lib.streamWatcher(env).watch;
   /** Moves the clock by `ms`, running the timers that come due, in time order. */
   const tick = (ms: number) => {
     const end = now + ms;
@@ -67,7 +73,7 @@ function fakeEnv(opts: { max?: number; parkMs?: number } = {}) {
 }
 
 /** A registry with kind `k` declared; `seen` gets every callback as text. */
-function withKind(opts: { max?: number; parkMs?: number } = {}, extra: Record<string, unknown> = {}) {
+function withKind(opts: { max?: number; parkMs?: number; watch?: boolean } = {}, extra: Record<string, unknown> = {}) {
   const f = fakeEnv(opts);
   const reg = lib.auxStreamRegistry(f.env);
   const seen: string[] = [];
@@ -90,19 +96,20 @@ describe("auxStreamRegistry: declaring a kind", () => {
     expect(() => reg.auxStream("s1", {})).toThrow("aux stream s1: state must be a function");
     expect(() => reg.auxStream("s1", undefined)).toThrow("state must be a function");
     for (const c of ["open", "down", "closed"]) expect(() => reg.auxStream("s1", { state, [c]: 1 })).toThrow(`aux stream s1: ${c} must be a function`);
-    for (const ev of ["message", "open", "error", "gone", "logout", ""]) expect(() => reg.auxStream("s1", { state, on: { [ev]: () => {} } })).toThrow("is not allowed");
-    expect(() => reg.auxStream("s1", { state, on: { ping: 1 } })).toThrow("on.ping must be a function");
+    // ("ping": the layer's since Stage 6.0f, the server's ping the stream watch hears)
+    for (const ev of ["message", "open", "error", "gone", "logout", "ping", ""]) expect(() => reg.auxStream("s1", { state, on: { [ev]: () => {} } })).toThrow("is not allowed");
+    expect(() => reg.auxStream("s1", { state, on: { note: 1 } })).toThrow("on.note must be a function");
     expect(() => reg.auxStream("s1", { state, on: [] })).toThrow("on must be an object");
     // none of the refused ones was registered: the name is still free, and opening it before throws
     expect(() => reg.openAux("s1", 1)).toThrow("aux stream s1: not registered");
-    reg.auxStream("s1", { state, on: { ping: () => {} } });
+    reg.auxStream("s1", { state, on: { note: () => {} } });
     expect(() => reg.openAux("s1", 1)).not.toThrow();
   });
 });
 
 describe("auxStreamRegistry: opening and routing", () => {
   test("unknown kind and bad ids open nothing; a stream listens to its lifecycle events only (not the main streams' broadcasts)", () => {
-    const { reg, sources, pending } = withKind({}, { on: { ping: () => {} } });
+    const { reg, sources, pending } = withKind({}, { on: { note: () => {} } });
     expect(() => reg.openAux("nope", 7)).toThrow("aux stream nope: not registered");
     for (const id of ["7a", "", "1".repeat(16), null, undefined, "-1"]) expect(() => reg.openAux("k", id)).toThrow("bad session id");
     expect(sources.length).toBe(0);
@@ -110,21 +117,21 @@ describe("auxStreamRegistry: opening and routing", () => {
     expect([sources.length, sources[0]!.url, h.kind, h.id, h.status]).toEqual([1, "/api/sessions/7/events?delta=2", "k", "7", "connecting"]);
     const s = sources[0]!;
     expect([typeof s.onmessage, typeof s.onerror]).toEqual(["function", "function"]);
-    expect([...s.listeners.keys()]).toEqual(["open", "gone", "logout", "ping"]);
+    expect([...s.listeners.keys()]).toEqual(["open", "gone", "logout", "note"]);
     for (const ev of ["sessions", "providers", "title", "extensions", "message", "error"]) expect([ev, s.listeners.has(ev)]).toEqual([ev, false]); // the isolation pin
     expect(pending()).toEqual([]); // a visible tab arms no park timer
   });
 
   test("states go to the kind's state with the handle; bad JSON is dropped; open once; a named event to its on handler", () => {
     const pings: string[] = [];
-    const { reg, last, seen } = withKind({}, { on: { ping: (ev: any, h: any) => pings.push(`${h.id}:${ev.data}`) } });
+    const { reg, last, seen } = withKind({}, { on: { note: (ev: any, h: any) => pings.push(`${h.id}:${ev.data}`) } });
     const h = reg.openAux("k", "12");
     const s = last();
     s.fire("open");
     expect(h.status).toBe("open");
     s.fire("message", '{"items":[1]}');
     s.fire("message", "{not json");
-    s.fire("ping", "p");
+    s.fire("note", "p");
     expect(seen).toEqual(["open:12", 'state:12:{"items":[1]}']);
     expect(pings).toEqual(["12:p"]);
   });
@@ -370,6 +377,61 @@ describe("auxStreamRegistry: lifecycle", () => {
       expect(String(spy.mock.calls[0]![0])).toBe("aux stream k 1: state failed");
     } finally { spy.mockRestore(); }
     expect(h.status).toBe("open");
+  });
+});
+
+// Stage 6.0f (D331): each aux stream is watched as the main ones (lib.d/stream-watch.js, env.watch): quiet 2.5 ping
+// periods or nothing in its first 10 s, it is made again (down once, open again); back from the background with 1.5
+// periods missed, at once; parked or closed, its watch ends. Without env.watch nothing is watched (as before).
+describe("auxStreamRegistry: a stream gone quiet (Stage 6.0f)", () => {
+  const ping = (every = 1000) => JSON.stringify({ every });
+  test("quiet 2.5 periods: closed and made again (down once, then open); its states heard keep it; nothing at all in 10 s too", () => {
+    const { reg, sources, last, seen, tick } = withKind({ watch: true });
+    const h = reg.openAux("k", 5);
+    const s = last();
+    s.fire("open");
+    s.fire("ping", ping());
+    tick(2000);
+    s.fire("message", '{"n":1}'); // (a state: heard)
+    tick(2000);
+    expect(sources.length).toBe(1);
+    tick(1000);
+    expect([sources.length, s.closed, h.status, last().url]).toEqual([2, true, "connecting", "/api/sessions/5/events?delta=2"]);
+    expect(seen).toEqual(["open:5", 'state:5:{"n":1}', "down:5:down"]);
+    last().fire("open");
+    expect([h.status, seen.at(-1)]).toEqual(["open", "open:5"]);
+    // a new one that hears nothing: quiet again at 2.5 periods (the period known), not only at 10 s
+    tick(3000);
+    expect(sources.length).toBe(3);
+    // with no period known yet (a new registry): only the first-word watch, at 10 s
+    const b = withKind({ watch: true });
+    b.reg.openAux("k", 6);
+    b.tick(9999);
+    expect(b.sources.length).toBe(1);
+    b.tick(1);
+    expect([b.sources.length, b.sources[0]!.closed]).toEqual([2, true]);
+  });
+
+  test("shown with 1.5 periods missed: made again at once; parked or closed: its watch ends (no timer left)", () => {
+    const { reg, sources, last, tick, env, pending } = withKind({ watch: true, parkMs: 60000 });
+    const h = reg.openAux("k", 5);
+    last().fire("open");
+    last().fire("ping", ping(10_000));
+    env.hiddenNow = true;
+    reg.auxVisibility();
+    // (a frozen page: no timer ran) the clock past 1.5 periods, under the park's minute
+    const at = env.now();
+    env.now = () => at + 16_000;
+    env.hiddenNow = false;
+    reg.auxVisibility();
+    expect([sources.length, sources[0]!.closed, h.status]).toEqual([2, true, "connecting"]);
+    env.now = () => at;
+    h.close();
+    expect(pending()).toEqual([]);
+    const g = reg.openAux("k", 6);
+    g.close();
+    tick(100_000);
+    expect(sources.length).toBe(3);
   });
 });
 

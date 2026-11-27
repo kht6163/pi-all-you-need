@@ -286,6 +286,7 @@ describe("app.js registrations", () => {
       notAPage: ["", "id", "id, state"], // (Stage 4.7z)
       quoteOffer: ["", "row", "row, passage"], // (Stage 5.0u)
       quoteStrips: ["", "row", "row, sid", "row, sid, count"], // (Stage 5.6n)
+      streamOpen: ["", "source", "source, stream"], // (Stage 6.0f)
     };
     const declared = JSON.parse(/const App = window\.PiaynLib\.hookRegistry\((\[[^\]]*\])\);/.exec(app)![1]!);
     expect(Object.keys(ok).sort()).toEqual([...declared].sort());

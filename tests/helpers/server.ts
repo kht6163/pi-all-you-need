@@ -6,7 +6,8 @@ import { reapOrphanSandboxes } from "../../src/sandbox-orphans.ts";
 import { ROOT } from "./env.ts";
 import { poll, tail } from "./poll.ts";
 
-export type Srv = { base: string; port: number; stop: () => Promise<void>; log: () => string };
+/** A started server: its URL and port, its process id (Stage 6.0f: a test that pauses it with SIGSTOP), its stop and output. */
+export type Srv = { base: string; port: number; pid: number; stop: () => Promise<void>; log: () => string };
 
 /**
  * Waits until a server's log has `want` (a part of a line, or a pattern) and returns the log then (Stage 5.4i). The log
@@ -201,7 +202,8 @@ async function startOnce(o: ServerOptions, port: number): Promise<{ srv: Srv } |
   }
   (async () => { try { for (;;) { const { value, done } = await (pending ?? reader.read()); pending = undefined; if (done) break; out += dec.decode(value); } } catch {} })();
   const base = `http://${host.includes(":") ? `[${host}]` : host}:${port}`;
-  return { srv: { base, port, log: () => out, stop: async () => { p.kill("SIGTERM"); await p.exited; } } };
+  // (stop: SIGCONT first, Stage 6.0f: a server a test left stopped with SIGSTOP would never take the SIGTERM)
+  return { srv: { base, port, pid: p.pid, log: () => out, stop: async () => { try { p.kill("SIGCONT"); } catch {} p.kill("SIGTERM"); await p.exited; } } };
 }
 
 export type Proc = { p: ReturnType<typeof Bun.spawn>; port: number; base: string; out: () => string };

@@ -9,8 +9,8 @@
   const api = root.PiaynLib;
   const KIND = /^[a-z][a-z0-9-]{0,31}$/;
   const SESSION_ID = /^\d{1,15}$/;
-  /** Events the layer handles itself: a kind's `on` map may not name them. */
-  const AUX_RESERVED = ["message", "open", "error", "gone", "logout"];
+  /** Events the layer handles itself: a kind's `on` map may not name them ("ping": the stream's watch, Stage 6.0f). */
+  const AUX_RESERVED = ["message", "open", "error", "gone", "logout", "ping"];
   const CALLBACKS = ["open", "down", "closed"];
   const CLOSED = 2; // EventSource.CLOSED: the browser will not retry
   /** How long a hidden tab keeps a stream open: the aux streams' parkMs, and the open session's own (Stage 5.7f2, D304). */
@@ -21,6 +21,8 @@
    *           probe(id) -> Promise<"ok"|"missing"|"login"|"error"> (GET /state after a hard failure),
    *           later(fn, ms) -> timer, clear(timer), hidden() -> boolean (document.hidden),
    *           report?(what, err) (a callback threw; default console.error),
+   *           watch?(source, stale) -> { heard(), shown(), stop() } (lib.d/stream-watch.js streamWatcher's watch: a
+   *           stream gone quiet, Stage 6.0f, D331; none: not watched),
    *           max = 2, parkMs = 60000, backoff = [1000, 2000, 4000, 8000, 16000, 30000] }
    * Returns { auxStream(kind, spec), openAux(kind, id) -> handle, closeAux(why, { kind, id }?), auxVisibility(),
    * auxWake(), auxList() }.
@@ -38,6 +40,8 @@
    * later state as only what changed and a streaming item as what it grew by, merged here into the connection's last
    * state (lib deviceCachePush), so `state` still gets every full state; one that does not fit reconnects at once without
    * deltas (that connection only: the next one asks again). A server that does not know "2" sends every state whole.
+   * (Stage 6.0f, D331) With env.watch each connection is watched: quiet (2.5 ping periods, or nothing in its first
+   * 10 s) it is made again at once (down, then open as any reconnect); shown again after 1.5 periods missed, too.
    */
   function auxStreamRegistry(env) {
     const max = env.max ?? 2, parkMs = env.parkMs ?? STREAM_PARK_MS;
@@ -53,6 +57,8 @@
     // stops whatever the record runs (its source, its backoff timer); a later event of the old source is ignored
     const detach = (r) => {
       r.seq++;
+      if (r.watch) r.watch.stop();
+      r.watch = null;
       if (r.source) { try { r.source.close(); } catch {} }
       r.source = null;
       if (r.timer != null) env.clear(r.timer);
@@ -101,6 +107,7 @@
     }
     // what is parked (when the tab shows) or waiting for its next backoff step reopens at once
     function wake() {
+      for (const r of live.slice()) if (r.watch && !env.hidden()) r.watch.shown(); // (a quiet one made again at once)
       for (const r of live.slice()) {
         if (r.h.status === "parked" ? !env.hidden() : r.h.status === "down" && r.timer != null) connect(r);
       }
@@ -117,6 +124,7 @@
       let last = null; // (the state this connection's message before made: a delta's base)
       s.onmessage = (ev) => {
         if (!mine()) return;
+        if (r.watch) r.watch.heard();
         let state;
         try { state = JSON.parse(ev.data); } catch { return; }
         if (deltas) {
@@ -134,6 +142,8 @@
       });
       s.addEventListener("gone", () => { if (mine()) end(r, "gone"); });
       s.addEventListener("logout", () => { if (mine()) end(r, "logout"); });
+      // (Stage 6.0f) gone quiet: made again at once
+      r.watch = env.watch ? env.watch(s, () => { if (!mine()) return; lost(r, "down"); connect(r); }) : null;
       for (const [event, fn] of Object.entries(r.spec.on)) s.addEventListener(event, (ev) => { if (mine()) run(h, event, fn, ev, h); });
       armPark();
     }
@@ -161,7 +171,7 @@
         const had = live.find((r) => r.h.kind === kind && r.h.id === sid);
         if (had) return had.h;
         if (live.length >= max) throw Object.assign(new Error(`aux streams: at most ${max} open`), { code: "aux_full" });
-        const r = { spec, source: null, seq: 0, timer: null, step: 0, down: false, plain: false };
+        const r = { spec, source: null, seq: 0, timer: null, step: 0, down: false, plain: false, watch: null };
         r.h = { kind, id: sid, status: "connecting", close: (why = "owner") => end(r, why) };
         live.push(r);
         try { connect(r); } catch (err) { detach(r); live.splice(live.indexOf(r), 1); r.h.status = "closed"; throw err; } // (no source: no place taken)

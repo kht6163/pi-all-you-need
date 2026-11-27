@@ -1,0 +1,52 @@
+// Stage 6.0f (D331; after pi-pocket (MIT) 0.30.0 fdd0bd2a / a305b52e / 0860fde3 / 686bcef5): a session's stream that
+// goes quiet is made again. The step stops the fragment server with SIGSTOP: its streams stay open and say nothing, as a
+// half-open connection after a network change or a short sleep does (the browser's EventSource never errs). The page
+// is told pings come every 500 ms (one ping event it dispatches on its own stream: the server's are 15 s apart, 2.5
+// periods would be 37.5 s), so within 1.25 s of silence it closes the quiet stream and opens the session's stream again
+// (that request waits while the server is stopped). The server goes on (SIGCONT): the new stream brings the state, its
+// own first ping sets the server's period back, and a message another client sends is drawn. Before 6.0f no stream was
+// opened while the server was stopped. The page's EventSource is wrapped to see what it opens (restored after).
+import { expect } from "bun:test";
+import { freshSession, submit, type E2EStep } from "../helpers/e2e.ts";
+
+const answered = (word: string) => `!busy && [...document.querySelectorAll("#col .msg-assistant")].some((n) => n.textContent.includes(${JSON.stringify(word)}))`;
+
+export default [
+  {
+    name: "stream-watch (Stage 6.0f): the session's stream quiet 2.5 ping periods (its server stopped) is closed and opened again; the server back, the new one draws what comes",
+    timeout: 30_000,
+    async run(ctx) {
+      const { page, fragSrv } = ctx;
+      const sid = await freshSession(ctx);
+      await submit(page, "before the quiet");
+      await page.until(answered("before the quiet"), "the first answer", 15000);
+      await page.until(`!sending && !!events && events.readyState === 1`, "the session's stream open");
+      await page.eval(`(() => { window.__e2eSwUrls = []; const ES = window.EventSource; window.__e2eSwES = ES;
+        window.EventSource = class extends ES { constructor(url, o) { super(url, o); window.__e2eSwUrls.push(String(url)); } };
+        window.__e2eSwOld = events; })()`);
+      let stopped = false;
+      try {
+        // stopped first (no real ping can come after), then the period the page watches by: 500 ms (as a server pinging
+        // that often would say)
+        process.kill(fragSrv.pid, "SIGSTOP");
+        stopped = true;
+        await page.eval(`events.dispatchEvent(new MessageEvent("ping", { data: JSON.stringify({ every: 500 }) }))`);
+        await page.until(`window.__e2eSwUrls.some((u) => u.startsWith("/api/sessions/${sid}/events")) && window.__e2eSwOld.readyState === 2 && events !== window.__e2eSwOld`,
+          "a new stream of the session while the server is stopped (the quiet one closed)", 6000);
+        process.kill(fragSrv.pid, "SIGCONT");
+        stopped = false;
+        await page.until(`!!events && events.readyState === 1 && events !== window.__e2eSwOld`, "the new stream open", 10000);
+        const url = await page.eval<string>(`window.__e2eSwUrls.filter((u) => u.startsWith("/api/sessions/${sid}/events")).at(-1)`);
+        expect(url).toMatch(new RegExp(`^/api/sessions/${sid}/events(\\?|$)`));
+        // another client's message, drawn through the new stream
+        const r = await fetch(`${fragSrv.base}/api/sessions/${sid}/messages`, { method: "POST", headers: { origin: fragSrv.base, "content-type": "application/json" }, body: JSON.stringify({ text: "after the quiet" }) });
+        expect(r.status).toBe(202);
+        await page.until(answered("after the quiet"), "the answer drawn", 15000);
+      } finally {
+        if (stopped) process.kill(fragSrv.pid, "SIGCONT");
+        await page.eval(`(() => { if (window.__e2eSwES) window.EventSource = window.__e2eSwES; })()`);
+      }
+      expect(page.errors).toEqual([]);
+    },
+  },
+] satisfies E2EStep[];

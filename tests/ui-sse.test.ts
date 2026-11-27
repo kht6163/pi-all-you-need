@@ -89,6 +89,9 @@ describe("app.js registrations", () => {
     expect(o.indexOf("  syncListFeed(); // (closes the list's own feed")).toBeLessThan(o.indexOf("events.onerror = async () => {"));
     expect(o).toContain('setStatus("status.reconnecting", false);');
     expect(l).toContain('listEvents = new EventSource("/api/sessions/events");\n  App.attachSse(listEvents, "list");\n  listEvents.onerror = async () => {');
+    // (Stage 6.0f) each emits "streamOpen" last, its handlers set: the stream watched (app.d/stream-watch.js)
+    expect(o.trimEnd().endsWith('\n  App.emit("streamOpen", events, "session"); // (Stage 6.0f: watched, app.d/stream-watch.js)')).toBe(true);
+    expect(l.trimEnd().endsWith('\n  App.emit("streamOpen", listEvents, "list"); // (Stage 6.0f: watched, app.d/stream-watch.js)')).toBe(true);
   });
 
   test("each stream listens to the events it did before the registry, with the same handlers, in the same order", () => {
