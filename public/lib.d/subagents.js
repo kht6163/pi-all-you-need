@@ -121,11 +121,11 @@
   }
   /**
    * (Stage 5.8l, D316) Counts in words, in `order`: "3 working · 1 queued · 2 done" from {state: count} (a zero or missing
-   * one left out; "" for none), each as `scope`.count.<state> (sa.count.*; the board's own row: sb.count.*). The one copy: a
-   * group's line (subagentGroupText), Running now's agents and the subagents board's rows.
+   * one left out; "" for none), each sa.count.<state>. The one copy: a group's line (subagentGroupText), Running now's
+   * agents and the subagents board's rows (Stage 5.8m: the board's own sb.count.* went, the same words everywhere).
    */
-  function countsText(counts, order, scope = "sa") {
-    return (order || []).filter((k) => !!counts && counts[k] > 0).map((k) => tr(`${scope}.count.${k}`, { count: counts[k] })).join(" · ");
+  function countsText(counts, order) {
+    return (order || []).filter((k) => !!counts && counts[k] > 0).map((k) => tr(`sa.count.${k}`, { count: counts[k] })).join(" · ");
   }
   /** Those counts ([{status, count}], subagentGroupCounts' or Running now's: one each, in that order) in words (countsText). */
   function subagentGroupText(counts) {

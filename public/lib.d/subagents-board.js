@@ -7,6 +7,8 @@
   /** The states, most urgent first: the order of the bar, the pills, a row's squares and its summary (Stage 5.2b, D273:
    * queued, asked and not yet at work). */
   const BOARD_STATES = ["failed", "working", "queued", "stopped", "done"];
+  /** (Stage 5.8m, D316) A state's word: a subagent card's (sa.status.*), "done" the board's own (a card says "idle"). */
+  const boardStateKey = (state) => (state === "done" ? "sb.state.done" : `sa.status.${state}`);
   /** A row's sub-tiles before "Show N more": two rows of three on a wide screen, three in a phone's column. */
   const BOARD_TILES = 6;
   const BOARD_TILES_PHONE = 3;
@@ -163,5 +165,5 @@
     const n = Number(saved);
     return Number.isSafeInteger(n) && n >= 1 && n <= 10080 && !STALL_CHOICES.includes(n) ? [...STALL_CHOICES, n].sort((a, b) => a - b) : STALL_CHOICES.slice();
   }
-  Object.assign(api, { boardProgress, boardModel, boardModelText, STALL_CHOICES, stallChoices, BOARD_STATES, BOARD_TILES, BOARD_TILES_PHONE, boardView, boardNeeds, boardNowText, boardMatches, boardRows, boardCounts, boardNeedsList, boardTiles, boardGrid, boardMove, boardBar, boardShortcut });
+  Object.assign(api, { boardProgress, boardModel, boardModelText, STALL_CHOICES, stallChoices, BOARD_STATES, boardStateKey, BOARD_TILES, BOARD_TILES_PHONE, boardView, boardNeeds, boardNowText, boardMatches, boardRows, boardCounts, boardNeedsList, boardTiles, boardGrid, boardMove, boardBar, boardShortcut });
 })(typeof window !== "undefined" ? window : globalThis);

@@ -6,7 +6,7 @@
 // the sb.* texts in every language, CSS and CSP. Browser-less (tests/e2e.d/subagents-board.ts opens it in Chrome).
 // Run: bun test tests/ui-subagents-board.test.ts
 import { describe, expect, test } from "bun:test";
-import { appSource, cssSource, fnBody, missingKeys, hooks, loadLib, menuEntry, overlayRegs, publicSource, sseRegs } from "./helpers/source.ts";
+import { appSource, cssSource, fnBody, missingKeys, hooks, loadLib, menuEntry, overlayRegs, publicSource, sseRegs, withLocale } from "./helpers/source.ts";
 
 for (const f of ["ko", "en", "ja", "zh-CN"]) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -185,11 +185,23 @@ describe("app.d/subagents-board.js", () => {
     expect(en.length).toBeGreaterThan(40);
     for (const loc of ["ko", "ja", "zh-CN"]) expect([loc, keys(loc)]).toEqual([loc, en]);
     expect([en.includes("sb.title"), en.includes("sb.close")]).toEqual([false, false]); // (Stage 5.6b: the tab's name, the board's Close)
-    for (const k of ["sb.menu", "sb.keys", "sb.needs", "sb.dismiss", "sb.state.failed", "sb.state.working", "sb.state.stopped", "sb.state.done", "sb.count.done", "sb.listLink", "sb.state.queued", "sb.count.queued"]) expect([k, en.includes(k)]).toEqual([k, true]);
+    for (const k of ["sb.menu", "sb.keys", "sb.needs", "sb.dismiss", "sb.state.done", "sb.listLink"]) expect([k, en.includes(k)]).toEqual([k, true]);
     const css = cssSource();
     for (const w of [5, 50, 100]) expect(css).toContain(`.sb-seg[data-w="${w}"]{ flex-grow:${w}; }`);
     expect(css).toContain('.sb-cell[data-state="failed"], .sb-mark[data-state="failed"], .sb-seg[data-state="failed"]{ background:var(--danger); }');
     expect(css).toMatch(/@media \(max-width: 699px\)\{[^]*\.sb-body\{ display:flex; flex-direction:column;/);
     expect(css).toMatch(/@media \(pointer: coarse\)\{\n  \.sb-cell\{ width:44px; height:44px; \}/);
+  });
+
+  test("(Stage 5.8m, D316) the board says a state and a row's counts in the cards' words (sa.status.*, sa.count.*): its own copies are gone (zh-CN done, ja stopped had other words)", () => {
+    const L = (globalThis as any).PiaynLocales;
+    for (const loc of ["ko", "en", "ja", "zh-CN"]) expect([loc, Object.keys(L[loc]).filter((k) => /^sb\.(count\.|state\.(?!done$))/.test(k))]).toEqual([loc, []]);
+    expect(UI.BOARD_STATES.map(UI.boardStateKey)).toEqual(["sa.status.failed", "sa.status.working", "sa.status.queued", "sa.status.stopped", "sb.state.done"]);
+    expect(missingKeys(UI.BOARD_STATES.map(UI.boardStateKey))).toEqual([]);
+    withLocale("zh-CN", () => expect([UI.countsText({ done: 2, stopped: 1 }, UI.BOARD_STATES), UI.subagentGroupText([{ status: "done", count: 2 }])]).toEqual(["1 个已停止 · 2 个已完成", "2 个已完成"]));
+    withLocale("ja", () => expect([(globalThis as any).PiaynI18n.t(UI.boardStateKey("stopped")), (globalThis as any).PiaynI18n.t(UI.subagentStatusKey("stopped"))]).toEqual(["停止済み", "停止済み"]));
+    // the fragment asks for the words, it does not name the board's own keys
+    expect([frag.includes("sb.state.${"), frag.includes("sb.count"), frag.split("window.PiaynLib.boardStateKey(").length - 1]).toEqual([false, false, 2]);
+    expect(frag).toContain("window.PiaynLib.countsText(r.counts, window.PiaynLib.BOARD_STATES)");
   });
 });

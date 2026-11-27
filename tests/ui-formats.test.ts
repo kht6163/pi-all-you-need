@@ -51,10 +51,9 @@ test("wfProgress: done, then at work and failed when there are; the card's head 
   expect(lib.split('parts.push(tr("wf.running"').length - 1).toBe(1);
 });
 
-// the copies before Stage 5.8l, as they were written (app.d/subagents-board.js's row, lib.d/subagents.js subagentGroupText,
+// the copies before Stage 5.8l, as they were written (lib.d/subagents.js subagentGroupText,
 // lib.d/workflows.js wfHead and runningWorkflowText with wfProgress)
 const OLD = {
-  board: (counts: any) => UI.BOARD_STATES.filter((k: string) => counts[k] > 0).map((k: string) => I18N.t(`sb.count.${k}`, { count: counts[k] })).join(" · "),
   group: (list: any[]) => list.map((c) => I18N.t(`sa.count.${c.status}`, { count: c.count })).join(" · "),
   progress: (done: number, total: number, running: number, failed: number) => [I18N.t("wf.done", { done, total }), ...(running ? [I18N.t("wf.running", { count: running })] : []), ...(failed ? [I18N.t("wf.failed", { count: failed })] : [])].join(", "),
   head(run: any) { const c = UI.wfCounts(run); return `${I18N.t("wf.wave", { current: Math.min(run.waves.current, run.waves.total), total: run.waves.total })} · ${OLD.progress(c.completed, c.total, c.running + c.held, c.failed + c.stopped)}`; },
@@ -63,11 +62,15 @@ const OLD = {
 /** Every way of 0, 1 or 3 of each name. */
 const spreads = (names: string[]) => names.reduce<Record<string, number>[]>((acc, k) => acc.flatMap((o) => [0, 1, 3].map((n) => ({ ...o, [k]: n }))), [{}]);
 
-test("countsText (Stage 5.8l, D316): the board's rows, a group's line and Running now's agents say what their own copies said, in every language", () => {
+test("countsText (Stage 5.8l, D316): a group's line and Running now's agents say what their own copy said, the board's rows (Stage 5.8m) what a group's line says for the same counts, in every language", () => {
   const states = ["working", "queued", "idle", "done", "failed", "stopped", "deleted"];
   let n = 0;
   for (const loc of I18N_LOCALES) withLocale(loc, () => {
-    for (const counts of spreads(UI.BOARD_STATES)) { n++; expect([loc, counts, UI.countsText(counts, UI.BOARD_STATES, "sb")]).toEqual([loc, counts, OLD.board(counts)]); }
+    for (const counts of spreads(UI.BOARD_STATES)) {
+      n++;
+      const asList = UI.BOARD_STATES.filter((k: string) => counts[k] > 0).map((k: string) => ({ status: k, count: counts[k] }));
+      expect([loc, counts, UI.countsText(counts, UI.BOARD_STATES)]).toEqual([loc, counts, UI.subagentGroupText(asList)]);
+    }
     for (const s of spreads(states)) {
       // a group's cards (subagentGroupCounts) and a Running now row's agents (runningView: the server's counts)
       const group = UI.subagentGroupCounts(Object.entries(s).flatMap(([status, k]) => Array.from({ length: k }, () => ({ status }))));
@@ -75,11 +78,11 @@ test("countsText (Stage 5.8l, D316): the board's rows, a group's line and Runnin
       for (const list of [group, row]) { n++; expect([loc, list, UI.subagentGroupText(list)]).toEqual([loc, list, OLD.group(list)]); }
     }
     expect(UI.countsText(null, UI.BOARD_STATES)).toBe("");
-    expect(UI.countsText({ working: 2 }, ["working"])).toBe(I18N.t("sa.count.working", { count: 2 })); // (sa.count.* by default)
+    expect(UI.countsText({ working: 2 }, ["working"])).toBe(I18N.t("sa.count.working", { count: 2 }));
   });
   expect(n).toBeGreaterThan(4 * 243);
   // one copy: the board's row asks countsText, no other page code builds a count.<state> key (countsText's own line)
-  expect(publicSource("app.d/subagents-board.js")).toContain('window.PiaynLib.countsText(r.counts, window.PiaynLib.BOARD_STATES, "sb")');
+  expect(publicSource("app.d/subagents-board.js")).toContain('window.PiaynLib.countsText(r.counts, window.PiaynLib.BOARD_STATES)');
   const code = uiSources().filter((x) => x.name.endsWith(".js")).map((x) => x.src).join("\n");
   expect(code.split("count.${").length - 1).toBe(1);
 });

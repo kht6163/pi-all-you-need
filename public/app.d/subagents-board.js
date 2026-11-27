@@ -64,7 +64,7 @@ function labelBoard() {
 labelBoard();
 
 /** A state's words; a failure someone dismissed says so. */
-function sbStateText(a) { return a.state === "failed" && a.dismissed ? t("sb.dismissed") : t(`sb.state.${a.state}`); }
+function sbStateText(a) { return a.state === "failed" && a.dismissed ? t("sb.dismissed") : t(window.PiaynLib.boardStateKey(a.state)); }
 /** What a working subagent does now, in words; before the server knows, what it was asked. */
 function sbNow(a) { return window.PiaynLib.subagentNowText(a.now, a.asked); } // (Stage 5.2c: lib.d/subagents.js, the cards' line too)
 /** The server's clock now (the answer's `now` moved by the local time since it came). */
@@ -156,7 +156,7 @@ function renderBoardSummary(counts) {
     pills.append(b);
   };
   pill("all", t("sb.all"), counts.total);
-  for (const k of window.PiaynLib.BOARD_STATES) if (counts[k] > 0) pill(k, t(`sb.state.${k}`), counts[k]);
+  for (const k of window.PiaynLib.BOARD_STATES) if (counts[k] > 0) pill(k, t(window.PiaynLib.boardStateKey(k)), counts[k]);
   box.replaceChildren(bar, pills);
 }
 function renderBoardMain(rows, phone) {
@@ -178,7 +178,7 @@ function renderBoardMain(rows, phone) {
     const name = el("span", "sb-session-name", title);
     link.append(name);
     if (r.archived) link.append(el("span", "chip sb-archived", t("sb.archived")));
-    const summary = el("span", "sb-row-summary", window.PiaynLib.countsText(r.counts, window.PiaynLib.BOARD_STATES, "sb"));
+    const summary = el("span", "sb-row-summary", window.PiaynLib.countsText(r.counts, window.PiaynLib.BOARD_STATES));
     if (r.needs) summary.dataset.tone = "failed"; else if (r.counts.working) summary.dataset.tone = "working";
     link.append(summary);
     const cells = el("div", "sb-cells");
@@ -220,7 +220,7 @@ function renderBoardMain(rows, phone) {
         tile.setAttribute("aria-label", t("sb.tileLabel", { name: a.name, now }));
         tile.title = `${a.name}: ${now}`;
         const th = el("span", "sb-tile-head");
-        th.append(sbMark("working", false), el("span", "sb-tile-name", a.name), el("span", "sb-tile-state", t("sb.state.working")));
+        th.append(sbMark("working", false), el("span", "sb-tile-name", a.name), el("span", "sb-tile-state", t("sa.status.working")));
         if (a.stalled) th.append(sbStalledChip(a));
         tile.append(th, el("span", "sb-tile-now", now));
         const meta = sbMeta(a);
