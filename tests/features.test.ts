@@ -15,6 +15,7 @@ import { registerGoalRoutes } from "../src/features/goals.ts";
 import { registerPlanRoutes } from "../src/features/plan.ts";
 import { registerProjectRoutes } from "../src/features/projects.ts";
 import { registerProviderRoutes } from "../src/features/providers.ts";
+import { registerQueueRoutes } from "../src/features/queue.ts";
 import { ID_SUB, routeTable, type RouteFn, type RouteHandler, type RouteOpts, type SessionRouteFn, type SessionRouteOpts } from "../src/features/route.ts";
 import { registerScheduleRoutes } from "../src/features/schedules.ts";
 import { registerSettingsRoutes } from "../src/features/settings.ts";
@@ -82,6 +83,28 @@ describe("server feature modules (Stage 3.0m)", () => {
     const refresh = server.slice(at, server.indexOf("\n  };\n", at));
     expect(refresh.indexOf("not a hub contributor")).toBeGreaterThan(0);
     expect(refresh.indexOf("not a hub contributor")).toBeLessThan(refresh.indexOf("of hubs"));
+  });
+});
+
+/**
+ * Stage 5.7s9 on (review R8 S9): src/server.ts's session route blocks moved into feature modules, a row per Stage: the
+ * module registers exactly the verbs (and shapes) server.ts registered, and server.ts calls it once and no longer holds
+ * a handler of those verbs. What the routes answer is pinned by their own tests (queue-hold, queue-move, ...).
+ */
+const MOVED_ROUTES: [string, (deps: any) => void, { verbs: string[]; opts: SessionRouteOpts }[]][] = [
+  ["registerQueueRoutes", registerQueueRoutes, [{ verbs: ["queue"], opts: { sub: ID_SUB } }]], // 5.7s9
+];
+
+describe("session route modules moved out of src/server.ts (Stage 5.7s9 on)", () => {
+  test("each registers the verbs server.ts registered; server.ts calls it once and has no handler of them", () => {
+    const server = readFileSync(join(ROOT, "src/server.ts"), "utf8");
+    for (const [name, register, want] of MOVED_ROUTES) {
+      expect([name, registered(register)]).toEqual([name, want]);
+      expect([name, server.split(`${name}({ sessionRoute,`).length - 1]).toEqual([name, 1]);
+      for (const verb of want.flatMap((w) => w.verbs)) {
+        expect([verb, server.includes(`sessionRoute("${verb}"`), new RegExp(`sessionRoute\\(\\[[^\\]]*"${verb}"`).test(server)]).toEqual([verb, false, false]);
+      }
+    }
   });
 });
 
