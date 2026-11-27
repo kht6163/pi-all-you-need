@@ -13,6 +13,10 @@ a.tm-from:hover, a.tm-from:focus-visible{ color:var(--accent); }
 .tm-head .msg-time{ margin-left:auto; font-size:12px; color:var(--fg-subtle); }
 .tm-body{ min-width:0; overflow-wrap:anywhere; }
 .tm-cut{ margin:0; font-size:12px; color:var(--fg-muted); }
+/* (Stage 5.8t, D319) its Original toggle (css.d/subagents.css .sa-raw) at the head's end, and the text it shows */
+.tm-head .sa-raw{ margin-left:auto; }
+.tm-head .msg-time + .sa-raw{ margin-left:0; }
+.tm-raw-text{ max-height:360px; overflow:auto; border-radius:var(--r-sm); font-size:12px; }
 .tm-bar{ max-width:var(--col); margin:0 auto var(--s-2); display:flex; align-items:center; gap:var(--s-2); padding:6px var(--s-3); border:1px solid var(--warning); border-radius:var(--r-md); background:var(--surface); font-size:13px; color:var(--fg-muted); min-width:0; }
 .tm-bar[hidden]{ display:none; }
 .tm-bar > .i{ width:15px; height:15px; flex:none; color:var(--warning); }

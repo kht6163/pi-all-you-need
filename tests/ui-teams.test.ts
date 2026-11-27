@@ -122,6 +122,7 @@ describe("on a fake DOM", () => {
     type = "";
     disabled = false;
     onclick: any = null;
+    focus() {} // (Stage 5.8t: the Original toggle keeps the focus once redrawn)
     querySelector(sel: string): El | null {
       for (const c of this.children as El[]) {
         if (sel.startsWith(".") ? (c.className || "").split(" ").includes(sel.slice(1)) : c.nodeName === sel.toUpperCase()) return c;
@@ -138,7 +139,7 @@ describe("on a fake DOM", () => {
   const icon = (name: string, cls?: string) => el("svg", `i ${name}${cls ? ` ${cls}` : ""}`);
   const filled: any[] = [];
   texts["sa.modelTitle"] = "Other model: {model}";
-  const env = { el, icon, t, I18N: { locale: () => "en" }, timeNode: () => null, modelRefLabel: UI.modelRefLabel, modelRows: null, fillMarkdown: (n: any, text: string, sid: string) => { filled.push([text, sid]); n.textContent = text; }, current: "9", openMenu: () => {}, subagentStatusKey: UI.subagentStatusKey, teamStatusKey: UI.teamStatusKey, document: { activeElement: null } };
+  const env = { el, icon, t, I18N: { locale: () => "en" }, timeNode: () => null, modelRefLabel: UI.modelRefLabel, modelRows: null, fillMarkdown: (n: any, text: string, sid: string) => { filled.push([text, sid]); n.textContent = text; }, current: "9", openMenu: () => {}, subagentStatusKey: UI.subagentStatusKey, teamStatusKey: UI.teamStatusKey, document: { activeElement: null }, window: { PiaynLib: UI } };
   const make = (names: string[], extra: string, children: any[] = []) => {
     const keys = Object.keys(env);
     return new Function(...keys, "children", `"use strict";\nlet saChildren = children;\nlet saProgress = {};\nconst teamResume = () => {};\n${names.map((f) => `${fnBody(app, f)}\n}\n`).join("")}${extra}`)(...keys.map((k) => (env as any)[k]), children);
@@ -169,14 +170,24 @@ describe("on a fake DOM", () => {
   });
 
   test("a team message: from (a link to the sender) and to, the message as Markdown in this session, the cut note", () => {
-    const f = make(["fillTeamMessage"], "return { fillTeamMessage };");
+    const f = make(["saRawToggle", "fillTeamMessage"], "return { fillTeamMessage };");
     const n = el("div");
     filled.length = 0;
-    f.fillTeamMessage(n, { type: "team-message", from: "rev", fromId: "16", to: "lead", text: "**done**", clipped: true, at: 1 });
+    const item = { type: "team-message", from: "rev", fromId: "16", to: "lead", text: "**done**", lead: "Team member \"rev\" (session 16) finished its run.", clipped: true, at: 1 };
+    f.fillTeamMessage(n, item);
     expect([n.className, n.dataset.from]).toEqual(["tm-msg", "team"]);
-    expect(ser(n)).toContain('<div class="tm-head"><svg class="i message"></svg><a class="tm-from">From rev</a><span class="tm-to">to the lead</span></div><div class="md tm-body">**done**</div><p class="tm-cut">start only</p>');
+    // (Stage 5.8t, D319) its Original toggle, not pressed: the message as Markdown
+    const toggle = '<button aria-pressed="false" class="chip-btn sa-raw">report.raw</button>';
+    expect(ser(n)).toContain(`<div class="tm-head"><svg class="i message"></svg><a class="tm-from">From rev</a><span class="tm-to">to the lead</span>${toggle}</div><div class="md tm-body">**done**</div><p class="tm-cut">start only</p>`);
     expect((n.querySelector(".tm-from") as any).href).toBe("#16");
     expect(filled).toEqual([["**done**", "9"]]);
+    // pressed: the whole text as the target's model got it (the lines around the fence too), no Markdown; again: back
+    (n.querySelector(".sa-raw") as any).onclick({ preventDefault() {}, stopPropagation() {} });
+    expect(ser(n)).toContain(`<button aria-pressed="true" class="chip-btn sa-raw">report.raw</button></div><pre class="term tm-raw-text">${UI.teamRawText(item).replace(/</g, "&lt;")}</pre>`);
+    expect(UI.teamRawText(item)).toBe('Team member "rev" (session 16) finished its run.\n<team-message>\n**done**\n</team-message>');
+    expect(filled).toEqual([["**done**", "9"]]);
+    (n.querySelector(".sa-raw") as any).onclick({ preventDefault() {}, stopPropagation() {} });
+    expect(ser(n)).toContain(`${toggle}</div><div class="md tm-body">**done**</div>`);
     const l = el("div");
     f.fillTeamMessage(l, { type: "team-message", from: "lead", fromId: "", to: "rev", text: "go" });
     expect(ser(l)).toContain('<span class="tm-from">From the lead</span><span class="tm-to">to rev</span>');

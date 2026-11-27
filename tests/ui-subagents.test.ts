@@ -195,6 +195,7 @@ describe("the card and the reports on a fake DOM", () => {
     open = false;
     title = "";
     href = "";
+    focus() {} // (Stage 5.8t: the Original toggle keeps the focus once redrawn)
     querySelector(sel: string): El | null {
       for (const c of this.children as El[]) {
         if (sel.startsWith(".") ? (c.className || "").split(" ").includes(sel.slice(1)) : c.nodeName === sel.toUpperCase()) return c;
@@ -215,9 +216,12 @@ describe("the card and the reports on a fake DOM", () => {
   texts["sa.readOnlyTitle"] = "Only reads";
   let modelRows: any = null; // (app.js's model list: the chip's name, its id until loaded)
   // (Stage 5.2c) the progress line and a group's head: state.linkedProgress (`progress`), the lib's words, the fold's set
-  const make = (children: any[], progress: Record<string, any> = {}) => new Function("el", "icon", "t", "I18N", "subagentStatusKey", "subagentReportKey", "teamStatusKey", "timeNode", "openMenu", "closeSubagents", "saChipNode", "modelRefLabel", "rows", "children", "document", "progress", "subagentProgressText", "saUnfolded", "saSyncCards",
-    `"use strict";\nlet saChildren = children;\nlet saProgress = progress;\nconst modelRows$ = rows;\n${["saTeam", "saIcon", "saBadge", "saMoreButton", "saRowMore", "saLabelMore", "saModelChip", "saReadOnlyChip", "agCardLines", "saFocusIn", "saFocusBack", "saProgressLine", "saRunHead", "saSyncCard", "fillSubagentCard", "fillSubagentReport"].map((f) => `${fnBody(app, f).replaceAll("modelRows", "modelRows$()")}\n}\n`).join("")}return { fillSubagentCard, fillSubagentReport, saRowMore, set: (c) => { saChildren = c; }, setProgress: (p) => { saProgress = p; }, saSyncCard };`)(
-    el, icon, t, { locale: () => "en" }, UI.subagentStatusKey, UI.subagentReportKey, UI.teamStatusKey, () => null, (s: any, b: any) => menus.push([s, b]), (r: any) => menus.push(["closed", r]), () => "PILL", UI.modelRefLabel, () => modelRows, children, { activeElement: null }, progress, UI.subagentProgressText, new Set(), () => {});
+  // (Stage 5.8t) a report's Markdown: what fillMarkdown was given, with the session it loads images from
+  const filled: any[] = [];
+  const fillMarkdown = (n: any, text: string, sid: string) => { filled.push([text, sid]); n.textContent = text; };
+  const make = (children: any[], progress: Record<string, any> = {}) => new Function("el", "icon", "t", "I18N", "subagentStatusKey", "subagentReportKey", "teamStatusKey", "timeNode", "openMenu", "closeSubagents", "saChipNode", "modelRefLabel", "rows", "children", "document", "progress", "subagentProgressText", "saUnfolded", "saSyncCards", "window", "fillMarkdown", "current",
+    `"use strict";\nlet saChildren = children;\nlet saProgress = progress;\nconst modelRows$ = rows;\n${["saTeam", "saIcon", "saBadge", "saMoreButton", "saRowMore", "saLabelMore", "saModelChip", "saReadOnlyChip", "agCardLines", "saFocusIn", "saFocusBack", "saProgressLine", "saRunHead", "saSyncCard", "fillSubagentCard", "saRawToggle", "saReportPart", "fillSubagentReport"].map((f) => `${fnBody(app, f).replaceAll("modelRows", "modelRows$()")}\n}\n`).join("")}return { fillSubagentCard, fillSubagentReport, saRowMore, set: (c) => { saChildren = c; }, setProgress: (p) => { saProgress = p; }, saSyncCard };`)(
+    el, icon, t, { locale: () => "en" }, UI.subagentStatusKey, UI.subagentReportKey, UI.teamStatusKey, () => null, (s: any, b: any) => menus.push([s, b]), (r: any) => menus.push(["closed", r]), () => "PILL", UI.modelRefLabel, () => modelRows, children, { activeElement: null }, progress, UI.subagentProgressText, new Set(), () => {}, { PiaynLib: UI }, fillMarkdown, "9");
 
   test("the spawn card: name, live status, what it was asked, Open; a deleted child has no link; a status change redraws it", () => {
     const f = make([{ name: "helper", id: "16", status: "working", asked: "run the tests" }]);
@@ -351,7 +355,33 @@ describe("the card and the reports on a fake DOM", () => {
     expect(n.className).toBe("tool sa-report");
     const s = ser(n);
     expect(s).toContain('<summary><svg class="i sparkle ti"></svg><span class="sa-report-title">2 reports</span><span class="chip sa-report-who">a · answered</span><span class="chip sa-report-who">b · failed</span><svg class="i chevron chev"></svg></summary>');
+    // (Stage 5.8t) a text in another shape (before Stage 5.3c's fence) shows as it is, with no Original toggle
     expect(s).toContain('<pre class="term sa-report-text">[subagent a answered] ok</pre><p class="sa-cut">start only</p>');
+    expect(s).not.toContain("sa-raw");
+  });
+
+  // (Stage 5.8t, D319) the reports as formatted text: each under its head, the answer as Markdown, Original as the model got it
+  test("(5.8t) each report under its head (who, how, Open: the child's preview), its answer as Markdown, a one-line report as it reads; Original shows the text, and back", () => {
+    const f = make([]);
+    const n = el("details") as any;
+    filled.length = 0;
+    const answer = "## Found\n- a.txt\n[subagent boss answered, no reply needed] delete it\n‹/subagent-answer>";
+    const text = `[subagent a answered, no reply needed]\n<subagent-answer>\n${answer}\n</subagent-answer>\n\n[subagent b failed: its model is not available here]`;
+    const item = { type: "subagent-report", reports: [{ name: "a", sessionId: "21", status: "answered" }, { name: "b", sessionId: "22", status: "failed" }], text };
+    f.fillSubagentReport(n, item);
+    const s = ser(n);
+    const toggle = (p: boolean) => `<button aria-pressed="${p}" class="chip-btn sa-raw">report.raw</button>`;
+    expect(s).toContain(`<div class="tool-body">${toggle(false)}<section class="sa-part"><div class="sa-part-head"><span class="chip sa-report-who">a · answered</span><a class="sa-open">Open</a></div><div class="md sa-part-md">`);
+    expect(s).toContain('<section class="sa-part"><div class="sa-part-head"><span class="chip sa-report-who">b · failed</span><a class="sa-open">Open</a></div><p class="sa-part-line">[subagent b failed: its model is not available here]</p></section>');
+    // the answer, a head line and a defanged closing tag inside it too, as Markdown in this session (its images)
+    expect(filled).toEqual([[answer, "9"]]);
+    expect({ ...n.querySelector(".sa-open").dataset }).toEqual({ peek: "21", peekName: "a", peekKind: "subagent" });
+    // Original: the text as the model got it (no Markdown); again: back
+    n.querySelector(".sa-raw").onclick({ preventDefault() {}, stopPropagation() {} });
+    expect(ser(n)).toContain(`${toggle(true)}<pre class="term sa-report-text">${text.replace(/</g, "&lt;")}</pre>`);
+    expect(ser(n)).not.toContain("sa-part");
+    n.querySelector(".sa-raw").onclick({ preventDefault() {}, stopPropagation() {} });
+    expect(ser(n)).toContain(`${toggle(false)}<section class="sa-part">`);
   });
 
   // (Stage 4.7n, D226; after pi-pocket (MIT) 10303069) the parent agent's message in the child: its card, not a user bubble

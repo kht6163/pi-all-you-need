@@ -115,9 +115,17 @@ export function teamMessageText(m: { from: string; fromId: string; message: stri
 }
 /** The message inside a team message's text (what teamMessageText fenced), or the whole text when it has no fence. */
 export function teamMessageBody(text: string): string {
+  return teamMessageParts(text).body;
+}
+/**
+ * (Stage 5.8t, D319) A team message's text in its parts: the lines before its fence (`lead`), the message inside it
+ * (`body`) and what follows the fence (`tail`, "" today); a text with no fence is all body (no lead). So the browser shows
+ * the body as Markdown and, behind its Original toggle, the whole text as the model got it: lead + the fence + body.
+ */
+export function teamMessageParts(text: string): { lead?: string; body: string; tail?: string } {
   const open = `\n<${MESSAGE_TAG}>\n`, close = `\n</${MESSAGE_TAG}>`;
   const a = text.indexOf(open), b = text.lastIndexOf(close);
-  return a !== -1 && b > a ? text.slice(a + open.length, b) : text;
+  return a !== -1 && b > a ? { lead: text.slice(0, a), body: text.slice(a + open.length, b), tail: text.slice(b + close.length) } : { body: text };
 }
 
 /** Longest final answer a member's run reports to its lead (Stage 5.0h, D266; pi-pocket MAX_REPORT): the rest is in its session. */

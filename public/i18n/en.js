@@ -2623,6 +2623,12 @@
     "render.showMath": "Math", // SHORT
     "render.diagram": "Mermaid diagram",
 
+    // ---- reports
+    // a report's text as formatted text, and the text the agent got (Stage 5.8t, D319; app.d/subagents.js, app.d/teams.js)
+    "report.raw": "Original", // SHORT
+    "report.rawTitle": "The text as the agent got it",
+    "report.answerCut": "Cut here: the rest is in its session",
+
     // ---- resend
     // resend (Stage 2.3f): a user message sent again in a new session, edited or to another model; Retry on errors
     "resend.edit": "Edit and send again",

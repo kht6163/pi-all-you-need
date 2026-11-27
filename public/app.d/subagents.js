@@ -246,9 +246,54 @@ function saTick() {
   else if (!times.length && saTicker) { saTicker(); saTicker = 0; }
 }
 
-/** The parent's reports (one message): who reported what, the text folded under it. */
+/** (Stage 5.8t) The Original toggle of a report or a team message: pressed, the text as the model got it. */
+function saRawToggle(pressed, toggle) {
+  const b = el("button", "chip-btn sa-raw", t("report.raw"));
+  b.type = "button";
+  b.title = t("report.rawTitle");
+  b.setAttribute("aria-pressed", String(pressed));
+  b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); toggle(); };
+  return b;
+}
+/** (Stage 5.8t) One report of a batch (lib reportParts): its head, then its answer or its line. */
+function saReportPart(p) {
+  const box = el("section", "sa-part");
+  box.dataset.kind = p.kind;
+  box.dataset.status = p.status;
+  const head = el("div", "sa-part-head");
+  const who = el("span", "chip sa-report-who", p.kind === "workflow" ? t("wf.cardRun", { run: p.name }) : `${p.name} · ${t(subagentReportKey(p.status))}`);
+  who.dataset.status = p.status;
+  head.append(who);
+  // a child's report: its session's preview (app.d/peek.js); a workflow's report names its run, the open session
+  if (p.kind !== "workflow" && p.sessionId) {
+    const a = el("a", "sa-open", t("sa.open"));
+    a.href = `#${p.sessionId}`;
+    a.dataset.peek = p.sessionId;
+    a.dataset.peekName = p.name;
+    a.dataset.peekKind = "subagent";
+    a.title = t("peek.openTitle");
+    head.append(a);
+  }
+  box.append(head);
+  if (p.kind !== "answer") box.append(el("p", "sa-part-line", p.head));
+  if (p.body) {
+    const md = el("div", "md sa-part-md");
+    box.append(md);
+    fillMarkdown(md, p.body, current);
+  }
+  if (p.cut && p.kind === "answer") box.append(el("p", "sa-cut", t("report.answerCut")));
+  return box;
+}
+/**
+ * The parent's reports (one message): who reported what, the text folded under it. Stage 5.8t (D319): each report under
+ * its own head (who, how; a child's Open previews its session), its answer as Markdown (every answer's renderer), a
+ * one-line report (failed, stopped, stalled) and a workflow's head as they read, the rest of a workflow's report as
+ * Markdown; Original shows the text as the model got it (the batch as it was, lib.d/report-view.js reportParts reads
+ * it back; a text in another shape, from before Stage 5.3c, shows as it is).
+ */
 function fillSubagentReport(n, item) {
   n.className = "tool sa-report";
+  n.__saItem = item;
   const s = n.querySelector("summary") || n.appendChild(el("summary"));
   const list = Array.isArray(item.reports) ? item.reports : [];
   const parts = [icon("sparkle", "ti"), el("span", "sa-report-title", t("sa.report", { count: list.length || 1 }))];
@@ -263,7 +308,11 @@ function fillSubagentReport(n, item) {
   const kids = [];
   const when = timeNode(item.at);
   if (when) kids.push(when);
-  kids.push(el("pre", "term sa-report-text", item.text || ""));
+  const reps = window.PiaynLib.reportParts(item.text || "", list, item.clipped === true);
+  const raw = !reps || n.__saRaw === true;
+  if (reps) kids.push(saRawToggle(raw, () => { n.__saRaw = !raw; fillSubagentReport(n, n.__saItem); n.querySelector(".sa-raw").focus(); }));
+  if (raw) kids.push(el("pre", "term sa-report-text", item.text || ""));
+  else for (const p of reps) kids.push(saReportPart(p));
   if (item.clipped) kids.push(el("p", "sa-cut", t("sa.reportCut")));
   body.replaceChildren(...kids);
 }

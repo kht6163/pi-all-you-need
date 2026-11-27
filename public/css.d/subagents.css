@@ -22,6 +22,21 @@
 .tool.sa-report .tool-body .msg-time{ display:block; padding:2px var(--s-2); font-size:12px; color:var(--fg-subtle); text-align:right; }
 .tool.sa-report .sa-report-text{ white-space:pre-wrap; overflow-wrap:anywhere; }
 .sa-cut{ margin:0; padding:var(--s-2) var(--s-3); font-size:12px; color:var(--fg-muted); }
+/* (Stage 5.8t, D319) the reports as formatted text: each under its head (who, how, Open), its answer as Markdown, a
+   one-line report as it reads; Original (also a team message's, css.d/teams.css) shows the text as the model got it */
+.tool.sa-report .tool-body:has(> .sa-part){ max-height:min(70vh, 720px); }
+.sa-raw{ padding:2px 10px; font-size:12px; color:var(--fg-muted); white-space:nowrap; }
+.sa-raw[aria-pressed="true"]{ color:var(--accent); border-color:var(--accent); }
+.tool.sa-report .tool-body > .sa-raw{ display:block; margin:var(--s-2) var(--s-3) 0 auto; }
+.sa-part{ display:flex; flex-direction:column; gap:var(--s-1); padding:var(--s-2) var(--s-3); min-width:0; }
+.sa-part + .sa-part{ border-top:1px solid var(--border); }
+.sa-part-head{ display:flex; align-items:center; gap:var(--s-2); min-width:0; font-size:13px; }
+.sa-part-line{ margin:0; font-size:12px; color:var(--fg-muted); overflow-wrap:anywhere; }
+.sa-part[data-status=failed] .sa-part-line{ color:var(--danger); }
+.sa-part-md{ min-width:0; overflow-wrap:anywhere; font-size:14px; line-height:1.55; }
+.sa-part-md > :first-child{ margin-top:0; }
+.sa-part-md > :last-child{ margin-bottom:0; }
+.sa-part .sa-cut{ padding:0; }
 .sa-chip{ display:inline-flex; align-items:center; gap:4px; flex:none; cursor:pointer; color:var(--accent); }
 .sa-chip .i{ width:12px; height:12px; flex:none; }
 .sa-chip:hover, .sa-chip:focus-visible{ color:var(--fg); }

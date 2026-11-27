@@ -53,7 +53,8 @@ export default [
       const child = await page.eval(`document.querySelector("#col .sa-card").dataset.sid`) as string;
       expect(await page.eval(`[document.querySelector("#col .sa-card .sa-label").textContent, document.querySelector("#col .sa-card .sa-open").getAttribute("href")]`)).toEqual([await page.eval(`PiaynI18n.t("sa.card", { name: "e2e-helper" })`), `#${child}`]);
       await page.eval(`document.querySelector("#col details.sa-report summary").click()`);
-      await page.until(`document.querySelector("#col details.sa-report").open && document.querySelector("#col .sa-report-text").textContent.includes("stub reply: hello sub")`, "the report unfolded");
+      // (Stage 5.8t, D319: its answer as Markdown under its head)
+      await page.until(`document.querySelector("#col details.sa-report").open && document.querySelector("#col details.sa-report .sa-part-md").textContent.includes("stub reply: hello sub")`, "the report unfolded");
       await page.until(`!document.getElementById("sa-chip").hidden`, "the subagents pill");
       await page.eval(`(() => { const b = document.getElementById("sa-chip"); b.focus(); b.click(); })()`);
       await page.until(`!document.getElementById("sa-list").hidden && ${layers(1)} && document.activeElement && document.activeElement.classList.contains("sa-row-link")`, "the list, its row focused");

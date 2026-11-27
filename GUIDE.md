@@ -1511,7 +1511,10 @@ shows that session in a preview over the chat instead of leaving it: its convers
 formatted text, a line per run of tool calls), live while it works, and a box under it that sends it a message as its
 own composer would (while it works, your Steer or Queue setting decides; ⌘/Ctrl+Shift+Enter the other); Go to session
 opens it in place of the chat, and Esc, Back, a click outside or Close close the preview. Ctrl/⌘+click (or the
-browser's "open in a new tab") still opens the session itself. Running now
+browser's "open in a new tab") still opens the session itself. The reports card shows each report under its own head
+(who, how, Open: its preview), a subagent's answer as formatted text (code, tables, math and diagrams as in an answer)
+and a workflow's lines too; its Original button shows the text exactly as the agent got it (the head line, the tags
+around the answer), and a team message has the same button. Running now
 shows a session's subagents and members by state, and a busy session's own run so far. Running now and the subagents
 board are one dialog with two tabs, Sessions and Subagents, each with a count (the sessions at work; the subagents that
 need you): the sidebar's button and the launcher's Running now open the Sessions tab; **Alt+B**, the launcher's

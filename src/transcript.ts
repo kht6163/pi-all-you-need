@@ -28,7 +28,7 @@ import { context } from "./session-base.ts";
 import { SHELL_ENTRY_KIND, SHELL_STATUSES, type ShellStatus } from "./shell.ts";
 import { SPEND_ENTRY_KIND, spendStopText } from "./spend.ts";
 import { REPORT_ENTRY_KIND, SUBAGENT_ENTRY_KIND, SUBAGENT_MESSAGE_KIND, SUBAGENT_TOOL, type ReportStatus } from "./subagents.ts";
-import { MEMBER_ENTRY_KIND, MESSAGE_ENTRY_KIND, TEAM_NOTES, teamMessageBody } from "./teams.ts";
+import { MEMBER_ENTRY_KIND, MESSAGE_ENTRY_KIND, TEAM_NOTES, teamMessageParts } from "./teams.ts";
 import { ATTACH_ENTRY_KIND, MAX_ATTACHMENTS, sniffImage, UPLOAD_MAX_BYTES, type ImageMime } from "./upload.ts";
 import { WORKFLOW_ENTRY_KIND, workflowCall } from "./workflows.ts";
 
@@ -327,7 +327,10 @@ entryViews.register(MESSAGE_ENTRY_KIND, {
     const str = (v: unknown) => (typeof v === "string" ? v.slice(0, 80) : "");
     // (Stage 5.0h, D266) note: the end of a member's run told to its lead (its answer, a failure, a stop)
     const note = TEAM_NOTES.includes(d.note) ? { note: d.note } : {};
-    items.push({ type: "team-message", from: str(d.from), fromId: NUM_ID.test(String(d.fromId ?? "")) ? String(d.fromId) : "", to: str(d.to), ...note, text: teamMessageBody(textOf(message?.content)), ...src });
+    // (Stage 5.8t, D319) the lines around its fence too (lead, a tail when there is one): the card's Original shows the
+    // whole text as the target's model got it (display only)
+    const { lead, body, tail } = teamMessageParts(textOf(message?.content));
+    items.push({ type: "team-message", from: str(d.from), fromId: NUM_ID.test(String(d.fromId ?? "")) ? String(d.fromId) : "", to: str(d.to), ...note, text: body, ...(lead !== undefined ? { lead } : {}), ...(tail ? { tail } : {}), ...src });
   },
 });
 // Spend's token limits (Stage 3.4i, src/features/spend.ts): a run that crossed a limit was stopped (a note, display-only:

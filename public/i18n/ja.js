@@ -2621,6 +2621,12 @@
     "render.showMath": "数式", // SHORT
     "render.diagram": "Mermaid 図",
 
+    // ---- reports
+    // a report's text as formatted text, and the text the agent got (Stage 5.8t, D319; app.d/subagents.js, app.d/teams.js)
+    "report.raw": "原文", // SHORT
+    "report.rawTitle": "エージェントが受け取ったままの文",
+    "report.answerCut": "ここまでです。残りはそのセッションにあります",
+
     // ---- resend
     // 再送信 (Stage 2.3f): ユーザーのメッセージを新しいセッションで再送信（編集、別のモデル）、エラーから再試行
     "resend.edit": "編集して再送信",

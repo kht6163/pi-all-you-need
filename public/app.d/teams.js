@@ -9,13 +9,18 @@
 // goes with it (hook deleteConfirm, GET /team).
 const { teamPaused } = window.PiaynLib;
 
-/** A team message's card: from (a link to the sender's session) -> to, the message, its time. */
+/**
+ * A team message's card: from (a link to the sender's session) -> to, the message, its time. Stage 5.8t (D319): its
+ * Original (app.d/subagents.js saRawToggle) shows the whole text as the target's model got it (lib.d/report-view.js
+ * teamRawText: the lines around its fence too) in place of the Markdown.
+ */
 function fillTeamMessage(n, item) {
   n.className = "tm-msg";
   n.dataset.from = "team";
   n.__tmItem = item;
+  const raw = n.__tmRaw === true;
   const note = ["answer", "failed", "stopped", "stalled"].includes(item.note) ? item.note : "";
-  const sig = I18N.locale() + JSON.stringify([item.from, item.fromId, item.to, item.clipped === true, item.at, note]);
+  const sig = I18N.locale() + JSON.stringify([item.from, item.fromId, item.to, item.clipped === true, item.at, note, raw]);
   if (n.__tmSig !== sig) {
     n.__tmSig = sig;
     const head = el("div", "tm-head");
@@ -33,11 +38,13 @@ function fillTeamMessage(n, item) {
     if (note) { const b = el("span", "tm-note", t(`team.note.${note}`)); b.dataset.note = note; b.title = t("team.noteTitle"); head.append(b); }
     const when = timeNode(item.at);
     if (when) head.append(when);
-    const body = el("div", "md tm-body");
+    head.append(saRawToggle(raw, () => { n.__tmRaw = !raw; fillTeamMessage(n, n.__tmItem); n.querySelector(".sa-raw").focus(); }));
+    const body = raw ? el("pre", "term tm-raw-text") : el("div", "md tm-body");
     n.replaceChildren(head, body);
     if (item.clipped) n.append(el("p", "tm-cut", t("team.cut")));
   }
-  fillMarkdown(n.querySelector(".tm-body"), item.text || "", current);
+  if (raw) { const pre = n.querySelector(".tm-raw-text"), txt = window.PiaynLib.teamRawText(item); if (pre.textContent !== txt) pre.textContent = txt; }
+  else fillMarkdown(n.querySelector(".tm-body"), item.text || "", current);
 }
 App.itemType("team-message", { fill: fillTeamMessage });
 

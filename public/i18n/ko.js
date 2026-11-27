@@ -2645,6 +2645,12 @@
     "render.showMath": "수식", // SHORT
     "render.diagram": "Mermaid 다이어그램",
 
+    // ---- reports
+    // a report's text as formatted text, and the text the agent got (Stage 5.8t, D319; app.d/subagents.js, app.d/teams.js)
+    "report.raw": "원문", // SHORT
+    "report.rawTitle": "에이전트가 받은 글 그대로",
+    "report.answerCut": "여기까지예요. 나머지는 그 세션에 있어요",
+
     // ---- resend
     // 재전송 (Stage 2.3f): 사용자 메시지를 새 세션에서 다시 보내기 (편집, 다른 모델), 오류에서 다시 시도
     "resend.edit": "편집해서 다시 보내기",

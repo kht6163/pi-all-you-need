@@ -2622,6 +2622,12 @@
     "render.showMath": "公式", // SHORT
     "render.diagram": "Mermaid 图表",
 
+    // ---- reports
+    // a report's text as formatted text, and the text the agent got (Stage 5.8t, D319; app.d/subagents.js, app.d/teams.js)
+    "report.raw": "原文", // SHORT
+    "report.rawTitle": "代理收到的原文",
+    "report.answerCut": "到此为止；其余内容在该会话中",
+
     // ---- resend
     // 重新发送 (Stage 2.3f)：在新会话中重新发送用户消息（编辑、换模型），从错误处重试
     "resend.edit": "编辑并重新发送",
