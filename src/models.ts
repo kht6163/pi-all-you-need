@@ -624,7 +624,10 @@ function stubReply(context: any, options?: any) {
   const all = context.messages ?? [];
   const msgs = all.filter((m: any) => m?.role !== "system");
   const last = msgs[msgs.length - 1];
-  const lastUser = [...msgs].reverse().find((m: any) => m.role === "user");
+  // (Stage 6.0t) a time-gap note right after the person's message (src/time-gap.ts, "[note] …"): the stub answers the message
+  const noteAfter = last?.role === "user" && textOfMsg(last).startsWith("[note] ") && msgs[msgs.length - 2]?.role === "user";
+  const prompt = noteAfter ? msgs[msgs.length - 2] : last;
+  const lastUser = noteAfter ? prompt : [...msgs].reverse().find((m: any) => m.role === "user");
   // PiP's own summary (Stage 3.4m, src/pip-compact.ts): what reached the summarizer, so a test can see a session's fenced
   // text left out (PIP_CANARY) and the decline path (STUB_PIP_SUMMARY_FAIL)
   if (all.some((m: any) => m?.role === "system" && /^You write the notes PiP/.test(textOfMsg(m)))) {
@@ -662,7 +665,7 @@ function stubReply(context: any, options?: any) {
   }
   if (last?.role === "toolResult") return fauxAssistantMessage(`tool finished: ${(textOfMsg(last) || JSON.stringify(last.content ?? "")).slice(0, 2000)}`);
   // (Stage 5.2g) a workflow node's brief ends with the server's line (src/workflows.ts nodeFooter): the brief alone
-  const typed = textOfMsg(last).replace(NODE_FOOTER, "");
+  const typed = textOfMsg(prompt).replace(NODE_FOOTER, "");
   const skillReq = typed.startsWith("<skill ") ? /^<skill [^>]*>[\s\S]*?\n<\/skill>\n\n(STUB_[\s\S]*)$/.exec(typed) : null;
   const input = skillReq ? skillReq[1] : typed;
   const bash = /^STUB_BASH:([\s\S]+)$/.exec(input.trim());

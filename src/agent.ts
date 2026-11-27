@@ -70,6 +70,7 @@ import { THINKING_LEVELS } from "./serve-settings.ts"; // --thinking's values, c
 export { compactOutcome, compactSession, ContextRefused, contextText, MAX_HANDOFF, MAX_INSTRUCTIONS, resetSession, sessionInstructions, setSessionInstructions } from "./context-ops.ts"; // the context by hand (Stage 5.7s7, review R8 S9)
 export type { CompactOutcome } from "./context-ops.ts";
 import { applyNextChoice, compactionRunning, keepFrom } from "./context-ops.ts"; // a compacting repeat's cut (Stage 6.0p, D335)
+import { TIME_GAP_EXTENSION, timeGapEntry } from "./time-gap.ts"; // the time-gap note (Stage 6.0t, D337)
 export { branchSession, forkedFromInfo, forkPoint, ForkRefused, forkSession, forkTitle, isForkAncestor, resendFork, resendPoint, RESENDS_KEEP, resendText } from "./fork.ts"; // fork and resend (Stage 5.7s6, review R8 S9)
 export type { BranchOptions, ResendCommand, ResendPoint } from "./fork.ts";
 import { checkSendable, context, forkedField, getSession, InputRejected, linkField, normalizeTitle, ownOf, projectOf, readModelChoice, redactions, sessionBusy, SessionGone, SessionMeta, TITLE_MAX, withSessionLock, worktreeField, type OwnModel, type SessionWorktree } from "./session-base.ts"; // a session's base (Stage 5.7s5, review R8 S9)
@@ -1452,6 +1453,8 @@ export async function openAgent(opts: AgentOptions) {
     cacheKeeper: cacheKeeper.keeper,
     /** The harness clock (AgentOptions.now): when.ts reads times against it. */
     now: (): number => (opts.now ?? Date.now)(),
+    /** (Stage 6.0t, D337) A person's message's SendOptions.timeGap in session `cid`: the clock now, or undefined with the "time-gap" switch off. */
+    timeGap: (cid: string): { now: number } | undefined => (ext.isEnabled(TIME_GAP_EXTENSION, cid) ? { now: (opts.now ?? Date.now)() } : undefined),
     /** PiP's tools and tasks (Stage 3.3h; AgentOptions.pip): src/features/pip.ts attaches the server's part. */
     pip,
     /** The MCP tools (Stage 3.7f; AgentOptions.mcp): the project extensions, the section; undefined without opts.mcp. */
@@ -1899,6 +1902,12 @@ export type SendOptions = {
   requestId?: string; thinkingLevel?: ThinkingLevel; whenBusy?: WhenBusy; attachments?: MessageAttachments; model?: ModelRef; choose?: ChooseNext;
   command?: Expanded; scheduled?: { id: string; check?: (tx: any) => Promise<"ok" | "late" | "stale"> }; entry?: { kind: string; data: Record<string, unknown> };
   interrupt?: Interrupter; context?: string;
+  /**
+   * (Stage 6.0t, D337; src/time-gap.ts) The time-gap note may follow this message: the harness clock now (Agent.timeGap,
+   * undefined while the "time-gap" switch is off). Only a person's message (D332's mark), not an Interrupt, that goes in
+   * at once (no run, nothing queued; not PiP's) gets it, in the commit that admits it.
+   */
+  timeGap?: { now: number };
 };
 async function sendWith(conv: any, text: string, o: SendOptions) {
   let requestId = o.requestId;
@@ -1912,6 +1921,8 @@ async function sendWith(conv: any, text: string, o: SendOptions) {
   const personNoted = mcpOrigin(requestId, input) === "person" && mcpPersonNoted.delete(String(conv?.id));
   const refs = attachments?.refs ?? [];
   checkSendable(text);
+  // (Stage 6.0t, D337) the time-gap note this message may get (read before the commit: the session's newest entries)
+  const gapAsked = !!o.timeGap && !how.interrupt && mcpOrigin(requestId, input) === "person";
   // Under the session lock: a delete of this session runs entirely before or after this send (see withSessionLock).
   const out = await withSessionLock(String(conv.id), async (): Promise<{ id: string } | { task: number; started: boolean }> => {
     checkSendGates(String(conv.id)); // (SendRefused: a "!" command runs in the session, Stage 3.1c)
@@ -1956,6 +1967,7 @@ async function sendWith(conv: any, text: string, o: SendOptions) {
     // that queues.
     const interrupter = how.interrupt, requests = new Map<number, string | undefined>();
     let idleOnly = !!cmWanted;
+    const gapNote = gapAsked ? await timeGapEntry(conv, o.timeGap!.now, context).catch(() => undefined) : undefined;
     for (let attempt = 0; ; attempt++) {
       if (interrupter && requestId !== undefined) await interrupter.requestIds(conv, requests);
       const r: { again: true } | { full: true } | { idle: true } | { id: unknown } | { task: number; started: boolean } = await conv.commit(async (tx: any) => {
@@ -1968,7 +1980,10 @@ async function sendWith(conv: any, text: string, o: SendOptions) {
         // writes nothing), so it is never refused. The cap bounds the display size of the state, not a security bound.
         // Queued writes (compaction summary, reset) are not the user's messages and do not count.
         const known = requestId !== undefined && await tx.submissionByRequest(conv.id, requestId);
-        const queued = (await tx.doc(InboxDoc, conv.id)).items.filter((i: any) => i.mode !== "write").length;
+        const inbox = (await tx.doc(InboxDoc, conv.id)).items;
+        const queued = inbox.filter((i: any) => i.mode !== "write").length;
+        // (Stage 6.0t, D337) the note only with a message placed at once: no run and nothing in the inbox now (a retry: none)
+        const gapNow = gapNote && !known && !m.pip && inbox.length === 0 && (await tx.doc(LiveDoc, conv.id)).run === undefined ? gapNote : undefined;
         // (Stage 4.9n, D258; after pi-pocket (MIT) f23f6240) a windowed repeat whose window shut meanwhile: rolled back
         // (a retry of an admitted request id still goes through: it writes nothing)
         // (Stage 5.0l, D268) and one no longer its task's, or paused, the same way: an edit between the task's read and
@@ -2004,6 +2019,8 @@ async function sendWith(conv: any, text: string, o: SendOptions) {
         } else {
           try { id = await conv.admit(tx, idleOnly ? { ...draft, whenIdle: "reject" } : draft); }
           catch (e) { if (idleOnly && e instanceof ConversationIdle) return { idle: true }; throw e; }
+          // (Stage 6.0t) placed by this admission (its run's input): the note right after it, for the model, in this commit
+          if (gapNow && ((await tx.doc(LiveDoc, conv.id)).run?.inputs ?? []).includes(id)) await tx.appendEntry(conv.id, gapNow);
         }
         // a title the user set (rename) is never replaced by the first message
         // (an attachment-only message is titled by its file names)

@@ -3653,6 +3653,12 @@
     "think.pickModel": "推論に対応したモデルに切り替えるとレベルを選べます",
     "think.reasoningModels": "推論に対応したモデル",
 
+    // ---- time-gap
+    "ext.time-gap.title": "時間のメモ",
+    "ext.time-gap.desc": "3 時間以上静かだったセッションに書くと、Pi はメッセージの後にどのくらい経ったかの短いメモを受け取り、古い実行の状態を今のものと取り違えません。すぐに入る自分のメッセージにだけ(キュー、割り込み、予約、Webhook、チーム、PiP のものは除く)一度だけ付き、システムプロンプトはそのままです。オフ: メモなし。",
+    "note.time_gap_hours": "前のメッセージから約 {count} 時間",
+    "note.time_gap_days": "前のメッセージから約 {count} 日",
+
     // ---- topbar
     // sidebar footer, top bar
     "status.idle": "待機中", // SHORT

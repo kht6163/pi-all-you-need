@@ -1489,6 +1489,7 @@ with its own default and warning).
 | `progress` | off | the `progress` tool: the agent keeps its list of steps itself, which the header's work chip shows instead of its answers' checklists (see [Progress](#progress)); about 600 more characters in every session's prompt |
 | `background` | on | the `background` tool: commands the agent does not wait for (see [Background tasks](#background-tasks)) |
 | `ask` | on | the `ask` tool: Pi asks you up to 4 questions on a card above the composer and waits for your answer (never in a turn no person started, a subagent or a team member) |
+| `time-gap` | on | after your message in a session quiet for 3 hours or more, a short note for the model on about how long it has been (see [Time-gap note](#time-gap-note)) |
 
 ### Shell commands (`!cmd`)
 
@@ -1521,6 +1522,15 @@ it), while the agent's own stop sends nothing. Tasks end when the server restart
 members' tasks without touching them: `subagent` `list` (and the lead's `team` `list`) shows each one's running tasks,
 and with a name that one's newest five, each with the last three lines it printed (masked, as data); a lead never sees
 another lead's, nor a member its peers'.
+
+### Time-gap note
+
+With `time-gap` on (the default), when you write in a session that was quiet for 3 hours or more (since its last
+message, answer or tool result), the model gets one short line right after your message: "[note] About 5 hours have
+passed since the previous message in this session." (hours below 36, then days), so it does not take an old run's
+state for now. The transcript shows it as a small note. It goes only with your own message that goes in at once: not
+with a queued one, an Interrupt, a scheduled message, a webhook's, a team's, a report or PiP's, and only once (it is
+stored with the message). The system prompt does not change, so the prompt cache of earlier requests stays.
 
 ### Subagents and teams
 

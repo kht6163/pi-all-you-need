@@ -3677,6 +3677,12 @@
     "think.pickModel": "추론을 지원하는 모델로 바꾸면 수준을 고를 수 있어요",
     "think.reasoningModels": "추론을 지원하는 모델",
 
+    // ---- time-gap
+    "ext.time-gap.title": "시간 메모",
+    "ext.time-gap.desc": "3시간 넘게 조용하던 세션에 쓰면, Pi가 메시지 뒤에 대략 얼마나 지났는지 짧은 메모를 받아 예전 실행의 상태를 지금으로 알지 않아요. 바로 들어가는 내 메시지에만(대기열·끼어들기·예약·웹훅·팀·PiP 메시지는 아님) 한 번 붙고, 시스템 프롬프트는 그대로예요. 끄면 메모가 없어요.",
+    "note.time_gap_hours": "지난 메시지 뒤 약 {count}시간이 지났어요",
+    "note.time_gap_days": "지난 메시지 뒤 약 {count}일이 지났어요",
+
     // ---- topbar
     // sidebar footer, top bar
     "status.idle": "대기", // SHORT

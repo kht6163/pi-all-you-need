@@ -3654,6 +3654,12 @@
     "think.pickModel": "切换到支持推理的模型即可选择级别",
     "think.reasoningModels": "支持推理的模型",
 
+    // ---- time-gap
+    "ext.time-gap.title": "时间备注",
+    "ext.time-gap.desc": "在安静了 3 小时以上的会话里写消息时，Pi 会在你的消息后收到一条简短备注，说明大约过了多久，这样它不会把旧运行的状态当成现在。只给立即进入的你自己的消息（排队、插话、定时、Webhook、团队、PiP 的消息除外）加一次，系统提示词不变。关闭：不加备注。",
+    "note.time_gap_hours": "距上一条消息约 {count} 小时",
+    "note.time_gap_days": "距上一条消息约 {count} 天",
+
     // ---- topbar
     // sidebar footer, top bar
     "status.idle": "空闲", // SHORT

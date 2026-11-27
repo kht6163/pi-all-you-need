@@ -113,7 +113,9 @@ export function registerMessageRoutes({ sessionRoute, json, log, agent, codedErr
       // a typed prompt template or skill is sent as the text it expands to (expandFor)
       expanded = await expandFor(conv, body.text);
       await notePersonMessage(String(conv.id)); // a person writes (agent.ts onPersonMessage, Stage 3.3g: Agent Teams' relay count)
-      const sent = await sendMessage(conv, expanded?.text ?? body.text, { requestId: mark, thinkingLevel: agent.thinkingLevel, whenBusy: interrupt ? "steer" : whenBusy, attachments: prepared, model: next, choose: agent.chooseNext, command: expanded, interrupt, context: about });
+      // (Stage 6.0t, D337) the time-gap note may follow it (not an Interrupt's; sendMessage decides: placed at once only)
+      const timeGap = interrupt ? undefined : agent.timeGap(String(conv.id));
+      const sent = await sendMessage(conv, expanded?.text ?? body.text, { requestId: mark, thinkingLevel: agent.thinkingLevel, whenBusy: interrupt ? "steer" : whenBusy, attachments: prepared, model: next, choose: agent.chooseNext, command: expanded, interrupt, context: about, ...(timeGap ? { timeGap } : {}) });
       return json(202, { ...sent, images: { sent: prepared?.images.length ?? 0, skipped: prepared?.skipped ?? 0 } });
     } catch (e) {
       if (e instanceof UploadError) return json(e.status, refusalBody(e, "none"));

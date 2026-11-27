@@ -2179,6 +2179,46 @@
        "timestamp": 1760000090343
       }
      ]
+    },
+    {
+     "id": 380,
+     "kind": "piayn.time-gap",
+     "data": {
+      "ms": 14405000,
+      "at": 1760000093380
+     },
+     "model": [
+      {
+       "role": "user",
+       "content": [
+        {
+         "type": "text",
+         "text": "[note] About 4 hours have passed since the previous message in this session."
+        }
+       ],
+       "timestamp": 1760000093380
+      }
+     ]
+    },
+    {
+     "id": 381,
+     "kind": "piayn.time-gap",
+     "data": {
+      "ms": 180000000,
+      "at": 1760000093381
+     },
+     "model": [
+      {
+       "role": "user",
+       "content": [
+        {
+         "type": "text",
+         "text": "[note] About 2 days have passed since the previous message in this session."
+        }
+       ],
+       "timestamp": 1760000093381
+      }
+     ]
     }
    ],
    "docs": {
@@ -3532,6 +3572,26 @@
     "entryId": 340,
     "at": 1760000090000,
     "resultEntryId": 343
+   },
+   {
+    "type": "note",
+    "code": "time_gap_hours",
+    "params": {
+     "count": 4
+    },
+    "text": "About 4 hours since the previous message.",
+    "entryId": 380,
+    "at": 1760000093380
+   },
+   {
+    "type": "note",
+    "code": "time_gap_days",
+    "params": {
+     "count": 2
+    },
+    "text": "About 2 days since the previous message.",
+    "entryId": 381,
+    "at": 1760000093381
    },
    {
     "type": "thinking",

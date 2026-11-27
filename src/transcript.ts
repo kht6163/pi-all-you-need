@@ -23,6 +23,7 @@ import { PR_COMMENT_ENTRY_KIND, PR_COMMENT_TOOL, prCommentCall, prCommentNote } 
 import { PR_REPORT_ENTRY_KIND, PR_WATCH_ENTRY_KIND, prUrlParts } from "./pr-watch.ts";
 import { progressCall, PROGRESS_TOOL } from "./progress.ts";
 import { PUSH_ENTRY_KIND, pushNote } from "./push.ts";
+import { TIME_GAP_ENTRY_KIND, timeGapOf } from "./time-gap.ts";
 import { SCHEDULE_ENTRY_KIND, SCHEDULED_PREFIX, scheduleNoteText, scheduleSkipText, SKIP_TEXT } from "./schedules.ts";
 import { context } from "./session-base.ts";
 import { SHELL_ENTRY_KIND, SHELL_STATUSES, type ShellStatus } from "./shell.ts";
@@ -353,6 +354,16 @@ entryViews.register(PUSH_ENTRY_KIND, {
     const n = pushNote(entry.data);
     if (!n) return;
     items.push({ type: "note", code: "push_done", params: n.params, text: n.text, ...stamp(entry, entry.data) });
+  },
+});
+// The time-gap note (Stage 6.0t, D337; src/time-gap.ts): after a person's message in a session quiet for hours, its
+// write entry tells the model (a [note] message, placed with the message: no new turn); the transcript shows a small note.
+entryViews.register(TIME_GAP_ENTRY_KIND, {
+  notes: ["time_gap_hours", "time_gap_days"],
+  view: (entry, { items, message }) => {
+    const g = timeGapOf(Number(entry.data?.ms));
+    if (!g) return;
+    items.push({ type: "note", code: `time_gap_${g.unit}`, params: { count: g.count }, text: `About ${g.count} ${g.unit} since the previous message.`, ...stamp(entry, message ?? entry.data) });
   },
 });
 

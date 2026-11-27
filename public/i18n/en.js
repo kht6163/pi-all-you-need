@@ -3656,6 +3656,12 @@
     "think.pickModel": "Switch to a model with thinking levels to choose one",
     "think.reasoningModels": "Models with thinking levels",
 
+    // ---- time-gap
+    "ext.time-gap.title": "Time-gap note",
+    "ext.time-gap.desc": "When you write in a session that was quiet for 3 hours or more, Pi gets a short note after your message saying about how long it has been, so it does not take an old run's state for now. Only your own message that goes in at once (not a queued one, an Interrupt, a schedule's, a webhook's, a team's or PiP's), once; the system prompt stays as it was. Off: no note.",
+    "note.time_gap_hours": "About {count, plural, one {# hour} other {# hours}} since the previous message",
+    "note.time_gap_days": "About {count, plural, one {# day} other {# days}} since the previous message",
+
     // ---- topbar
     // sidebar footer, top bar
     "status.idle": "Idle", // SHORT
