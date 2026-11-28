@@ -10,8 +10,8 @@
  * task (createScheduleTask) and adds / cancels / lists them; server.ts has the routes. Adapted from pi-pocket (MIT)
  * src/server/schedules.ts and extensions/schedules.ts: the phases, the request ids, the limits and the guide are taken
  * over; collaboration (by, requestedBy), PiP, spend limits, the extension switch and the agent's own schedule tool are
- * left out. The wait phase looks at its schedule again every tickMs (a cancel or a delete ends it even without the
- * abort, and a clock that jumps, as after a suspend or in tests, is noticed).
+ * left out. (Stage 6.1g, D341) The wait phase sleeps until the schedule's time, tickMs at most (SCHEDULE_TICK_MS, 15
+ * minutes: before, a minute), and a paused one until a ScheduleChanged signal only (below).
  *
  * (Stage 4.9m, D257; after pi-pocket (MIT) 0.28.1 #307 a58fde47, 9983ea0f) A repeat whose last message still waits in
  * the session's queue skips its turn instead of queueing one more: skipped counts up (it is never reset), the turn's
@@ -36,7 +36,21 @@
  * (scheduleCheck: still its own, not paused, its window open), so an edit between the read and the send never lets the
  * old text out. One sent just before an edit (its request admitted, the schedule not yet moved on): a repeat moves on
  * in the edit's commit (runs + 1, its next run), a one-time one is gone (409 no_such_schedule). A paused one's task
- * looks again every tick and sends nothing. Cancel reads and removes in one commit, then aborts the task it had.
+ * sends nothing. Cancel reads and removes in one commit, then aborts the task it had.
+ *
+ * (Stage 6.1g, D341; pi-durable 1.6 signals) How a task sleeps: until the schedule's time, but SCHEDULE_TICK_MS at most
+ * (the safety net: a change that reaches no task is seen at the next look, later but never wrong; a clock that jumps is
+ * noticed by src/durable-wake.ts's steps), on no signal: a sleep that ends at its time marks the signal keys it listed
+ * expired in the task's memos, one more per sleep for as long as the task lives (a repeat lives for months). A paused
+ * one sleeps on a ScheduleChanged key only (a fresh one each time: a key serves one wait), with no time: no look and
+ * no commit while paused (before, one every minute). Every commit that takes a schedule from its task wakes it there
+ * if it sleeps on that signal (wakeScheduleTasks: handOff for an edit, a pause and a resume, cancelSchedule, and
+ * clearSchedules for a deleted session), and the old task is aborted after the commit as before (a deleted session's
+ * by openAgent's delete hook, endScheduleTasks): a crash between the commit and the abort leaves no paused task asleep
+ * for good, and one sleeping until its time ends there. The wait phase decides in one commit, so a change commits either
+ * before it (the schedule is no longer its own: it ends) or after it (it finds the task asleep on its key). The task's
+ * name, version, checkpoints and phases are as they were: a task of the old code sleeping until its tick wakes then and
+ * goes on this way. pi-durable before 1.6 reads a sleep with no time as due: there the paused task only looks again.
  *
  * (Stage 6.0p, D335; after pi-pocket (MIT) 0.30.0 #342 0352a97d, R1-E1 a0f2e896, R1-E2 65e1a5b6) A repeat set to compact
  * first (`compactBefore`) summarizes everything before the message it sent last (`last`, its request id) before its next
@@ -48,7 +62,9 @@
  * sends without it; a throw while it waits, an abort, and a fork made meanwhile (fork.ts) keep the session's own
  * settings. The task's name, version and its other phases are as they were.
  */
-import { AgentDoc, configure, defineDoc, defineTask, InboxDoc, type CompactionSettings, type TaskRuntime } from "@earendil-works/pi-durable";
+import { randomUUID } from "node:crypto";
+import { AgentDoc, configure, defineDoc, defineSignal, defineTask, InboxDoc, type CompactionSettings, type TaskRuntime } from "@earendil-works/pi-durable";
+import { str } from "@earendil-works/pi-schema";
 import { checkMoment, checkRepeat, describeRepeat, knownZone, nextRepeat, outsideWindow, parseWhen, WhenError, type Repeat } from "./when.ts";
 import { errLine, maskAll, maskClip, maskExec } from "./mask.ts";
 import { HeldDoc } from "./held.ts";
@@ -61,8 +77,18 @@ export const SCHEDULED_PREFIX = "[scheduled] ";
 export const MAX_SCHEDULES = 50;
 /** Longest scheduled message (pi-pocket's MAX_TEXT). */
 export const MAX_SCHEDULE_TEXT = 4000;
-/** How often a sleeping schedule looks at itself again (a cancel, a delete, a clock jump). */
-export const SCHEDULE_TICK_MS = 60_000;
+/**
+ * The longest a schedule's task sleeps before it looks at its schedule again (Stage 6.1g, D341: 15 minutes, a minute
+ * before): only the safety net, for a change no commit woke it for (a paused one sleeps with no time; header).
+ */
+export const SCHEDULE_TICK_MS = 15 * 60_000;
+/**
+ * (Stage 6.1g, D341) What wakes a paused schedule's task: a commit that took its schedule from it says what it did
+ * ("handed-off", "cancelled", "deleted"). Its keys are fresh per sleep (the wait phase); the task reads the schedule again.
+ */
+export const ScheduleChanged = defineSignal({ name: "piayn.schedule-changed", version: 1, schema: str({ maxLength: 40 }) });
+/** The durable task's name (TaskRecord.kind): a deleted session's live ones are found by it (endScheduleTasks). */
+export const SCHEDULE_TASK = "piayn.schedule";
 /**
  * The transcript entry of a scheduled message that could not be sent (event "failed"), or of a repeat's skipped turn
  * (event "skipped", Stage 4.9m): src/transcript.ts registers its entry view (a note; consecutive skips of one schedule: one).
@@ -214,7 +240,8 @@ export const sendingRequest = (taskId: number | string, runs: number) => `schedu
  * becomes the new task's, and the old task's id is returned (the caller aborts it after the commit; until then, or for
  * ever after a crash, it finds the schedule no longer its own and ends without sending). Its current sending already in
  * (admitted, the old task not yet moved on): a repeat counts it and moves on to its next run now, a one-time one is gone
- * (409 no_such_schedule; nothing is written). `tx`: the conversation's commit; read before any write of it.
+ * (409 no_such_schedule; nothing is written). `tx`: the conversation's commit; read before any write of it. (Stage
+ * 6.1g, D341) The old task, paused and asleep, is woken in this commit (wakeScheduleTasks).
  */
 export async function handOff(tx: any, conversationId: unknown, item: ScheduleItem, task: unknown, now: number): Promise<number> {
   const sent = await tx.submissionByRequest(conversationId, sendingRequest(item.taskId, item.runs));
@@ -224,8 +251,56 @@ export async function handOff(tx: any, conversationId: unknown, item: ScheduleIt
     item.next = nextRepeat(item.every, now, item.zone);
   }
   const old = Number(item.taskId);
+  await wakeScheduleTasks(tx, [old], "handed-off");
   item.taskId = Number(await tx.createTask(task, { scheduleId: item.id }, { ownership: { kind: "conversation" }, background: true, conversationId }));
   return old;
+}
+/** (Stage 6.1g, D341) A schedule task asleep on a ScheduleChanged key: [its id, the key]. */
+export type ScheduleWake = readonly [number, string];
+/**
+ * (Stage 6.1g, D341) Of tasks `taskIds` whose schedules a commit takes from them, those asleep on ScheduleChanged (a
+ * paused one): the tasks are read (a table read: before the commit's first table write). One sleeping until its time
+ * lists no key and is left to the abort after the commit (or, after a crash, to its time).
+ */
+export async function readWakes(tx: any, taskIds: readonly unknown[]): Promise<ScheduleWake[]> {
+  const records: any[] = await Promise.all(taskIds.map((id) => tx.task(Number(id))));
+  const keys: ScheduleWake[] = [];
+  for (const r of records) {
+    if (r?.state?.status !== "sleeping" || r.abortRequested) continue;
+    for (const s of Array.isArray(r.state.signals) ? r.state.signals : []) if (s?.signal === ScheduleChanged.name) keys.push([Number(r.id), String(s.key)]);
+  }
+  return keys;
+}
+/**
+ * (Stage 6.1g, D341) Deliver ScheduleChanged `why` under `wakes` (readWakes): each wakes, reads its schedule again and
+ * ends. Every delivery is started now, synchronously (pi-durable's tx.signal reads the task before it writes, and no
+ * read may follow a table write): a commit with other signals starts them in the same turn (Promise.all of both).
+ */
+export const sendWakes = (tx: any, wakes: readonly ScheduleWake[], why: string): Promise<unknown> => Promise.all(wakes.map(([id, key]) => tx.signal(id, ScheduleChanged, key, why)));
+/** (Stage 6.1g, D341) readWakes then sendWakes, in a commit that sends no other signal (handOff, cancelSchedule). */
+export async function wakeScheduleTasks(tx: any, taskIds: readonly unknown[], why: string): Promise<void> {
+  await sendWakes(tx, await readWakes(tx, taskIds), why);
+}
+/**
+ * (Stage 6.1g, D341) A deleted session's schedules, in its delete's commit (agent.ts deleteSessionLocked): every one
+ * removed; the paused ones' tasks read (readWakes), for the commit to wake (sendWakes, with its other signals): a crash
+ * before the abort after it leaves none asleep for good. The rest end by endScheduleTasks after the commit, or at their
+ * next look.
+ */
+export async function clearSchedules(tx: any, conversationId: unknown): Promise<ScheduleWake[]> {
+  const sched: { items: Record<string, ScheduleItem> } = await tx.doc(ScheduleDoc, conversationId);
+  const wakes = await readWakes(tx, Object.values(sched.items).map((s) => s.taskId));
+  for (const k of Object.keys(sched.items)) delete sched.items[k];
+  return wakes;
+}
+/**
+ * (Stage 6.1g, D341) After session `conversationId` was deleted (openAgent's delete hook): abort its schedule tasks still
+ * live (its delete's commit took every schedule from them), so one sleeping until its time ends now, not at its next
+ * look. A task of the old code (none of the session's schedules points at it any more) is found by its name too.
+ */
+export async function endScheduleTasks(harness: any, conversationId: string, context: any): Promise<void> {
+  const live = ((await harness.inspect(context))?.tasks ?? []).filter((t: any) => t?.record?.kind === SCHEDULE_TASK && String(t.record.conversationId) === conversationId && !t.record.abortRequested);
+  await Promise.all(live.map((t: any) => harness.abortTask(t.record.id, context).catch(() => undefined)));
 }
 /**
  * (Stage 5.0l, D268) The check in the commit that sends a schedule's message (sendMessage's `scheduled.check`): "stale"
@@ -299,7 +374,10 @@ export type ScheduleTaskDeps = {
   onSkip?: (conversationId: string, item: ScheduleItem, held: boolean) => void;
   /** A windowed repeat came due late past its window's end and waits for the next run (Stage 4.9n): the server logs it. */
   onLate?: (conversationId: string, item: ScheduleItem) => void;
-  /** How often a sleeping schedule looks again (default SCHEDULE_TICK_MS). */
+  /**
+   * The longest a schedule that is not paused sleeps before it looks again (default SCHEDULE_TICK_MS; tests shorten it,
+   * so a harness clock they move ahead is seen at the next look).
+   */
   tickMs?: number;
   /** (Stage 6.0p) The server's log (a compacting repeat's lines: ids and counts, never the text). */
   log?: (line: string) => void;
@@ -381,18 +459,25 @@ export function createScheduleTask(deps: ScheduleTaskDeps) {
     return moved;
   };
   return defineTask<Input, State, null>({
-    name: "piayn.schedule",
+    name: SCHEDULE_TASK,
     version: 1,
     initial: () => ({ phase: "wait" }),
     phases: {
-      // ends asleep (pi-durable 1.4's durable sleep: no invocation held, kept across a restart) until its time or a tick
+      // ends asleep (pi-durable 1.4's durable sleep: no invocation held, kept across a restart) until its time or a tick;
+      // (Stage 6.1g, D341) decided in one commit: a change commits before it (not its own: it ends) or after it (finds it
+      // asleep on its key). Woken early (a signal, a look) it only decides again
       wait: async (task, runtime, context) => {
-        const item = await stored(runtime, task.input.scheduleId, context);
-        if (item === undefined) return runtime.commit(() => finished, context);
-        // (Stage 5.0l) paused: nothing goes; a resume hands it to a new task, so this one only looks again each tick
-        if (item.paused !== undefined) return runtime.sleepUntil(runtime.now() + tick, { phase: "wait" }, context);
-        if (runtime.now() >= item.next) return runtime.commit(() => ({ status: "running", checkpoint: { phase: "send" } }), context);
-        return runtime.sleepUntil(Math.min(item.next, runtime.now() + tick), { phase: "wait" }, context);
+        await runtime.commit(async (tx) => {
+          const cur = ownItem((await tx.doc(ScheduleDoc, runtime.conversationId)).items, task.input.scheduleId);
+          if (!owned(cur, runtime)) return finished;
+          // (Stage 5.0l) paused: nothing goes; a resume, an edit, a cancel or the session's delete takes it from this task
+          // and wakes it (ScheduleChanged), so it sleeps with no time: no look, no commit while paused
+          if (cur.paused !== undefined) return { status: "sleeping", checkpoint: { phase: "wait" }, signals: [ScheduleChanged.key(randomUUID())] };
+          const now = runtime.now();
+          if (now >= cur.next) return { status: "running", checkpoint: { phase: "send" } };
+          // until its time, a tick at most (the safety net), on no signal (one per sleep would pile up in its memos)
+          return { status: "sleeping", checkpoint: { phase: "wait" }, until: Math.min(cur.next, now + tick) };
+        }, context);
       },
       send: async (task, runtime, context) => {
         const id = task.input.scheduleId;

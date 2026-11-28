@@ -45,6 +45,7 @@ import { checkTail, CHECK_TIMEOUT_MS, COUNTED, CUT_OFF_TAIL, GOAL_ENTRY_KIND, go
 import { createScheduleTask, MAX_SCHEDULES, SCHEDULE_ENTRY_KIND, SCHEDULE_GUIDE, ScheduleDoc, ScheduleRefused, scheduledContent, scheduleKind, schedulesField, ScheduleLate, type ScheduleItem, type ScheduleRequest, type ScheduleView, type SendOutcome } from "./schedules.ts";
 import { nextRepeat } from "./when.ts"; // a resumed repeat's next run (Stage 5.0l)
 import { editTime, handOff, noSuchSchedule, ownItem, ScheduleStale, type ScheduleEdit } from "./schedules.ts"; // edit, pause (Stage 5.0l)
+import { clearSchedules, endScheduleTasks, sendWakes, wakeScheduleTasks } from "./schedules.ts"; // a paused task woken by the change, a deleted session's tasks (Stage 6.1g, D341)
 import { createPip, isPipRelay, PIP_EXTENSION, PIP_RELAY_NOTE, VIA_PREFIX, type Pip, type PipDeps } from "./pip.ts";
 import { defsSection } from "./agent-defs.ts";
 import { blockedWrite } from "./workflows.ts";
@@ -278,7 +279,11 @@ export type AgentOptions = {
   onGoal?: (conversationId: string) => void;
   /** The harness clock (pi-durable HarnessOptions.now; default Date.now): schedules sleep on it. Tests move it ahead. */
   now?: () => number;
-  /** How often a sleeping schedule looks at itself again (default schedules.ts SCHEDULE_TICK_MS; tests shorten it). */
+  /**
+   * The longest a schedule's task sleeps before it looks at itself again (default schedules.ts SCHEDULE_TICK_MS, 15
+   * minutes since Stage 6.1g; tests shorten it: a harness clock they move ahead is seen at the next look). A paused one
+   * sleeps until a change wakes it.
+   */
   scheduleTickMs?: number;
   /**
    * Stop session `id`'s run `only` as POST /abort does (Stage 3.8c: a queued message's Interrupt, src/queue-move.ts;
@@ -1321,6 +1326,14 @@ export async function openAgent(opts: AgentOptions) {
   // server shares it (src/model-images.ts); a deleted session's prepared images go
   const modelImages = new ModelImages({ processor: () => createNodePhotonImages() });
   onSessionDeleted(async (cid) => { modelImages.forget(String(cid)); });
+  // (Stage 6.1g, D341) a deleted session's schedule tasks end now: its delete's commit took their schedules (and woke a
+  // paused one), the rest would sleep until their time or tick. Only a session this Harness holds deleted (the hooks
+  // are the process's: another agent's conversation may have the same id); gone with this Harness
+  const unScheduled = onSessionDeleted(async (cid) => {
+    const m: any = await harness.snapshot(SessionMeta, Number(cid) as any, context).catch(() => undefined);
+    if (m?.deletedAt) await endScheduleTasks(harness, String(cid), context);
+  });
+  harness.subscribeClose(() => unScheduled());
   /**
    * What a send applies, under the session lock (sendMessage's `choose`): with --model the pin (a session's own thinking
    * level is kept, clamped); a session with its own model keeps it and only a level it no longer supports is clamped;
@@ -2331,18 +2344,20 @@ export async function addSchedule(agent: Pick<Agent, "scheduleTask" | "now">, co
  * Cancel a scheduled message: it is removed and its task aborted. false when the session has no such schedule.
  * (Stage 5.0l, D268; after pi-pocket (MIT) 3ba2feaa) Read and removed in one commit, so an edit that hands it to a new
  * task in between cannot leave that task behind: the task aborted is the one it had when it was removed (and any task,
- * finding it gone, sends nothing more).
+ * finding it gone, sends nothing more). (Stage 6.1g, D341) A paused one's task is woken in that commit
+ * (wakeScheduleTasks: it sleeps with no time). `keepOld`: tests only, a crash between the commit and the abort.
  */
-export async function cancelSchedule(agent: Pick<Agent, "harness">, conv: any, id: string): Promise<boolean> {
+export async function cancelSchedule(agent: Pick<Agent, "harness">, conv: any, id: string, opts: { keepOld?: boolean } = {}): Promise<boolean> {
   const taskId: number | undefined = await conv.commit(async (tx: any) => {
     const doc = await tx.doc(ScheduleDoc, conv.id);
     const item = ownItem(doc.items, id);
     if (item === undefined) return undefined;
+    await wakeScheduleTasks(tx, [item.taskId], "cancelled");
     delete doc.items[id];
     return Number(item.taskId);
   }, context);
   if (taskId === undefined) return false;
-  await agent.harness.abortTask(taskId as any, context).catch(() => undefined);
+  if (!opts.keepOld) await agent.harness.abortTask(taskId as any, context).catch(() => undefined);
   return true;
 }
 /** A schedule as the browser sees it, from a commit's item (a deep copy: the draft is gone after the commit). */
@@ -2387,9 +2402,9 @@ export async function updateSchedule(agent: Pick<Agent, "scheduleTask" | "now" |
  * nothing and keeps its place (paused = when). Resumed, a repeat goes on from its next run still to come; a one-time
  * one whose time passed while paused goes out now. A change hands it to a new task (as an edit), so a sending under
  * way when it was paused is the last. `changed`: whether this call changed it (decided in the commit). Refused as
- * updateSchedule (no_such_schedule, SessionGone). Under the session lock.
+ * updateSchedule (no_such_schedule, SessionGone). Under the session lock. `keepOld`: tests only (as updateSchedule's).
  */
-export async function pauseSchedule(agent: Pick<Agent, "scheduleTask" | "now" | "harness">, conv: any, id: string, paused: boolean): Promise<{ schedule: ScheduleView; changed: boolean }> {
+export async function pauseSchedule(agent: Pick<Agent, "scheduleTask" | "now" | "harness">, conv: any, id: string, paused: boolean, opts: { keepOld?: boolean } = {}): Promise<{ schedule: ScheduleView; changed: boolean }> {
   const r = await withSessionLock(String(conv.id), () => conv.commit(async (tx: any) => {
     const m = await tx.doc(SessionMeta, conv.id);
     if (!m.createdAt || m.deletedAt) throw new SessionGone("no such session");
@@ -2405,7 +2420,7 @@ export async function pauseSchedule(agent: Pick<Agent, "scheduleTask" | "now" | 
     }
     return { old, view: scheduleView(item) };
   }, context));
-  if (r.old !== undefined) await agent.harness.abortTask(r.old as any, context).catch(() => undefined);
+  if (r.old !== undefined && !opts.keepOld) await agent.harness.abortTask(r.old as any, context).catch(() => undefined);
   return { schedule: r.view, changed: r.old !== undefined };
 }
 /** A goal set / dropped note (display-only: the goal section tells the model). */
@@ -2485,13 +2500,15 @@ export async function deleteSessionLocked(conv: any): Promise<void> {
     if (!m.createdAt || m.deletedAt) throw new SessionGone("no such session");
     m.deletedAt = Date.now();
     delete m.archivedAt;
-    // its schedules end (Stage 2.5k): each task finds its schedule gone at its next look (schedules.ts SCHEDULE_TICK_MS)
-    const sched = await tx.doc(ScheduleDoc, conv.id);
-    for (const k of Object.keys(sched.items)) delete sched.items[k];
+    // its schedules end (Stage 2.5k): (Stage 6.1g, D341) a paused one's task is woken here (it sleeps with no time), the
+    // others are aborted by openAgent's delete hook (schedules.ts endScheduleTasks), or after a crash at their next look.
+    // Their tasks are read now, their signals started below with the held messages' (a signal is a table write: every
+    // read of this commit first, then all its deliveries at once)
+    const wakes = await clearSchedules(tx, conv.id);
     // what a Stop held goes with it (Stage 5.0d): a reporter following one hears it withdrawn (Stage 6.1m, D343: one
     // following by notify is told it is gone, before this commit's first table write)
     const held = await tx.doc(HeldDoc, conv.id);
-    await Promise.all(held.items.filter((it: any) => it.notify).map((it: any) => tx.signal(it.notify.taskId, MessageGone, it.notify.key, { why: "gone" })));
+    await Promise.all([sendWakes(tx, wakes, "deleted"), ...held.items.filter((it: any) => it.notify).map((it: any) => tx.signal(it.notify.taskId, MessageGone, it.notify.key, { why: "gone" }))]);
     if (held.items.length) held.items = [];
   }, context);
   for (const hook of deleteHooks) await hook(String(conv.id)).catch(() => {});

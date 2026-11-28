@@ -5,7 +5,9 @@
 // before the repeat's time, PIAYN_CLOCK_OFFSET_MS): each old task wakes (its tick passed) and goes on in this code's
 // way. The repeat goes out at its time; the paused ones send nothing though the one-time message's time passed, and
 // resumed it goes out at once; the watch looks again and tells the agent of a check that failed meanwhile (the fake gh,
-// tests/fixtures/fake-gh). Nothing is blocked (task_too_old, migration_failed).
+// tests/fixtures/fake-gh). Nothing is blocked (task_too_old, migration_failed). (Stage 6.1g, D341) Each schedule task of
+// the old code, once woken, sleeps this code's way: the repeat until its next run (not a minute), the one still paused
+// on a piayn.schedule-changed signal with no time (the home's database read while the server runs).
 //   bun test tests/old-home-tick.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
@@ -13,6 +15,7 @@ import { join } from "node:path";
 import { Database } from "bun:sqlite";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
 import { client, pollState, stateOf, type Client } from "./helpers/http.ts";
+import { poll } from "./helpers/poll.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
@@ -39,6 +42,8 @@ function sleepTasks(dbPath: string): Map<number, any> {
 }
 
 let s: Srv, c: Client, fx: any, dueWall = 0, oldTasks = new Map<number, any>();
+/** Session `cid`'s live task of `kind` that sleeps now, from the running server's database (the first, by id). */
+const sleeping = (kind: string, cid: string) => poll(`a sleeping ${kind} task of session ${cid}`, () => [...sleepTasks(join(home, "data", "piayn.sqlite")).values()].find((t) => t.kind === kind && String(t.conversationId) === cid && t.state.status === "sleeping"), { ms: LATE });
 const ids = () => fx.sessions as Record<string, string>;
 const texts = (st: any, type: string) => (st.items ?? []).filter((i: any) => i.type === type).map((i: any) => String(i.text));
 const ghCalls = (): string[][] => (existsSync(join(cfg, "gh.log"))
@@ -91,6 +96,9 @@ describe("a home whose schedules and PR watch slept with the 60 s tick (piayn 0e
     expect(st.items.find((i: any) => i.type === "user")?.scheduled).toBe(true);
     const v = (await stateOf(c, ids().repeat!)).schedules?.[0];
     expect([v?.runs, v?.next >= fx.scheduleAt + 10 * MIN, v?.next < fx.scheduleAt + 10 * MIN + LATE]).toEqual([1, true, true]);
+    // (Stage 6.1g) the old task (the same one: it was never handed off) sleeps until that run, on no signal
+    const t = await sleeping("piayn.schedule", ids().repeat!);
+    expect([oldTasks.has(t.id), t.state.until, t.state.signals]).toEqual([true, v.next, undefined]);
   }, 30_000);
 
   test("the paused ones sent nothing (the one-time message's time passed); resumed, it goes out at once; the other stays paused", async () => {
@@ -101,6 +109,9 @@ describe("a home whose schedules and PR watch slept with the 60 s tick (piayn 0e
     const st = await pollState(c, ids().paused!, (x) => !x.busy && texts(x, "assistant").length === 1 && x, { ms: LATE });
     expect(texts(st, "user")).toEqual(["paused once from the old home"]);
     expect((st.schedules ?? []).map((x: any) => [x.id, typeof x.paused])).toEqual([["2", "number"]]);
+    // (Stage 6.1g) the one still paused: its old task, woken by its old tick, sleeps on its signal only
+    const t = await sleeping("piayn.schedule", ids().paused!);
+    expect([oldTasks.has(t.id), t.state.until, t.state.signals?.map((x: any) => x.signal)]).toEqual([true, undefined, ["piayn.schedule-changed"]]);
   }, 30_000);
 
   test("the watch looks again after the restart and tells the agent of the check that failed meanwhile, once", async () => {

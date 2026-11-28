@@ -1001,7 +1001,8 @@ header's clock chip set up a message that goes to the session later or on repeat
 in the browser's time zone, repeats at most every 10 minutes, a year ahead at most, 50 per session). At its time it is
 sent as the session's next message (queued as a follow-up while the agent works), marked "Scheduled", also with no
 browser open; each is a durable task, so a server restart keeps it, and one whose time passed while the server was
-down goes out at once (never twice). The chip, the menu entry, the launcher's "Scheduled messages" and `/schedule`
+down goes out at once (never twice). Waiting, it holds no process and writes nothing until its time (it looks once
+every 15 minutes at most); a paused one not even that, until you resume, edit or delete it. The chip, the menu entry, the launcher's "Scheduled messages" and `/schedule`
 alone open the session's schedules sheet (at the bottom, full width, on a phone): quick add in the same words at the
 top, New, and a card per schedule with when it goes out next, how many turns it skipped, a Paused badge and Pause /
 Resume. A card opens its editor in its place: the message, When (Once on a date and time with quick chips "in 30m",
