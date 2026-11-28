@@ -13,7 +13,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { DEFAULT_IMAGE_LIMITS, type ImageLimits, type ImageProcessor, type PreparedImage } from "@earendil-works/pi-durable/tools";
-import { checkSecrets, containsKnownSecret, maskAll } from "./mask.ts";
+import { checkSecrets, containsKnownSecret, longestKnownSecret, maskAll } from "./mask.ts";
 import { fileStamp, ModelImages, type PrepSource } from "./model-images.ts";
 import { workspaceConfiner } from "./sandbox.ts";
 import { POSIX_PATHS, type PathFlavor } from "./path-flavor.ts";
@@ -76,10 +76,10 @@ function splitExt(base: string): [string, string] {
  * nothing is left. forcedExt replaces the extension (an image is stored with the extension its bytes say). Always
  * matches STORED_NAME.
  */
-export function slugName(original: string, forcedExt?: string): string {
+export function slugName(original: string, forcedExt?: string, stemMax = 80): string {
   const [stem0, ext0] = splitExt(baseOf(String(original ?? "")));
   let stem = trimEdges(stem0.replace(SLUG_RUN, "_"));
-  stem = trimEdges(stem.slice(0, 80)) || "file";
+  stem = trimEdges(stem.slice(0, stemMax)) || "file";
   const ext = forcedExt ?? ext0;
   return ext ? `${stem}.${ext}` : stem;
 }
@@ -90,10 +90,10 @@ export function candidateName(slug: string, i: number): string {
   return `${stem}-${i}${ext ? `.${ext}` : ""}`;
 }
 /** The original name for display (bubbles, the model note): basename, no control/format characters (bidi overrides). */
-export function displayName(original: string, fallback: string): string {
+export function displayName(original: string, fallback: string, max = 200): string {
   // whitespace (tabs, newlines) becomes one space first; then other control and format characters go
   const s = baseOf(String(original ?? "")).replace(/\s+/g, " ").replace(/[\p{Cc}\p{Cf}]/gu, "").trim();
-  return Array.from(s).slice(0, 200).join("") || fallback;
+  return Array.from(s).slice(0, max).join("") || fallback;
 }
 /** No NUL byte and valid UTF-8. */
 export function isText(bytes: Uint8Array): boolean {
@@ -103,6 +103,16 @@ export function isText(bytes: Uint8Array): boolean {
 /** A name that holds a known secret, or that display masking would change (it looks like a key). */
 export const unsafeName = (s: string) => containsKnownSecret(s) || maskAll(s) !== s;
 /**
+ * (Stage 6.2k, D345) A name judged before its cut and its cleaning too: the stored name's stem is cut at 80 characters
+ * and its other characters become "_", the shown one is cut at 200: a known value (or a key pattern) across the cut, or
+ * holding a character the cleaning changes, left its start in a name that then passed. The original's basename and the
+ * uncut form are judged as far as a value across the cut can reach (the longest known value, at least 4096 characters).
+ */
+const unsafeBefore = (original: string, cut: (reach: number) => string, at: number): boolean => {
+  const reach = at + Math.max(4096, longestKnownSecret());
+  return unsafeName(cut(reach)) || unsafeName(baseOf(String(original ?? "")).slice(0, reach));
+};
+/**
  * The stored name for an upload. The slug keeps every [A-Za-z0-9._-] character, so the slug of a secret-shaped name
  * is usually the secret itself: such a slug is replaced by a neutral "file.<ext>" ("file" when even the extension is
  * unsafe). piayn never writes a known secret into the workspace, and that covers file NAMES too (the agent could read
@@ -111,14 +121,14 @@ export const unsafeName = (s: string) => containsKnownSecret(s) || maskAll(s) !=
  */
 export function safeSlug(original: string, forcedExt?: string): string {
   const slug = slugName(original, forcedExt);
-  if (!unsafeName(slug)) return slug;
+  if (!unsafeName(slug) && !unsafeBefore(original, (n) => slugName(original, forcedExt, n), 80)) return slug;
   const [, ext] = splitExt(slug);
   return ext && !unsafeName(`file.${ext}`) ? `file.${ext}` : "file";
 }
 // A display name is shown and sent to the model: an unsafe one is replaced by the (safe) stored name.
 const safeDisplay = (raw: string, slug: string) => {
   const d = displayName(raw, slug);
-  return unsafeName(d) ? slug : d;
+  return unsafeName(d) || unsafeBefore(raw, (n) => displayName(raw, slug, n), 200) ? slug : d;
 };
 
 export class UploadError extends Refusal {

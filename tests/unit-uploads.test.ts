@@ -230,6 +230,32 @@ describe("Feature 3: uploads", () => {
     } finally { h.stop(); }
   }, 30000);
 
+  // Stage 6.2k (D345): the stored name's stem is cut at 80 characters and cleaned, the shown one cut at 200, then judged:
+  // a known value across the cut left its start in the name (the workspace's file name and the model's note)
+  test("(Stage 6.2k) a known value or a key across the name's cut, or changed by its cleaning: neither name holds a part of it", async () => {
+    const { Uploads, slugName, displayName } = await import("../src/upload.ts");
+    const w = join(tmp, "f3-62k");
+    mkdirSync(w, { recursive: true });
+    const up = new Uploads({ fs: rawHelper(w), workspace: w, log: () => {}, images: (async () => undefined) as any, perSession: 9 });
+    // synthetic, at most 42 characters (tests/shell.test.ts "5.9r" in a serial run); K2 holds characters the cleaning changes
+    const K = "Q62k.upload.Vb8Nm3Xz", K2 = "Q62k:upload:Hj5Rt9Lw";
+    registerSecret(K, "upload name test value");
+    registerSecret(K2, "upload name test value");
+    const x = new TextEncoder().encode("x");
+    const across80 = `${"a".repeat(70)}${K}.txt`, across200 = `${"b".repeat(190)}${K} c.txt`;
+    // control: the old names held its first 10 characters
+    expect([slugName(across80).includes(K.slice(0, 10)), displayName(across200, "f").includes(K.slice(0, 10))]).toEqual([true, true]);
+    const a = await up.save("9", across80, x), b = await up.save("9", across200, x);
+    for (const r of [a, b]) expect([JSON.stringify(r).includes(K.slice(0, 6)), r.name.startsWith("file"), r.display.startsWith("file")]).toEqual([false, true, true]);
+    // a value the cleaning changes (":" and " " become "_"; before: "x_Q62k_upload_Hj5Rt9Lw_y.txt", also shown), and a
+    // credential whose pattern the cleaning breaks (before: "report_Bearer_AbCdEfGhIjKlMnOp.txt")
+    expect([slugName(`x ${K2} y.txt`), slugName("report Bearer AbCdEfGhIjKlMnOp.txt")]).toEqual(["x_Q62k_upload_Hj5Rt9Lw_y.txt", "report_Bearer_AbCdEfGhIjKlMnOp.txt"]);
+    const c = await up.save("9", `x ${K2} y.txt`, x), d = await up.save("9", "report Bearer AbCdEfGhIjKlMnOp.txt", x);
+    for (const r of [c, d]) expect([JSON.stringify(r).includes("Hj5Rt9Lw") || JSON.stringify(r).includes("AbCdEfGh"), r.name.startsWith("file"), r.display.startsWith("file")]).toEqual([false, true, true]);
+    // an ordinary long name: as before
+    expect(await up.save("9", `${"n".repeat(120)}.md`, x)).toMatchObject({ name: `${"n".repeat(80)}.md`, display: `${"n".repeat(120)}.md` });
+  });
+
   test("Uploads for PiP (Stage 3.5f, D118): images only (before the secret scan), a note without paths, 4 a message, the newest `keep` kept, removeAll", async () => {
     const { Uploads, UploadError } = await import("../src/upload.ts");
     const w = join(tmp, "f3-pip");
