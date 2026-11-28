@@ -9,7 +9,9 @@
  *   write never).
  * - interrupt: in ONE commit the message leaves the queue together with every other queued message but writes (a
  *   subagent's or PiP's report batch too, Stage 5.0a: left in the queue, the stop withdrew it and its courier dropped
- *   it as withdrawn), each settled unanswered/aborted (`takeQueued`), and a background task is created carrying the
+ *   it as withdrawn), each settled unanswered/aborted (`takeQueued`; Stage 6.1k, D342: with the request id it goes out
+ *   with again and the task that sends it, `movedSettlement`, so a reporter in another session follows it), and a
+ *   background task is created carrying the
  *   message, the live run's task id at that moment and the others (content, mode, request id, entry). The task stops
  *   only that run (when it still runs: Stop's record for the "Stopped." note, the goal loop ended, as POST /abort;
  *   `deps.stop`), sends the message, then queues the others again in their order with their modes. Every one goes under
@@ -87,8 +89,18 @@ export async function queuedRequestIds(h: any, conv: any, into: Map<number, stri
     into.set(Number(it.id), rec?.requestId);
   }
 }
-/** What `takeQueued` took: the others to queue again (in order) and their request ids old -> new. */
-export type Taken = { others: Requeue[]; renamed: Map<string, string> };
+/** What `takeQueued` took: the others to queue again (in order), their request ids old -> new, and their submission ids
+ * (in the order of `others`). */
+export type Taken = { others: Requeue[]; renamed: Map<string, string>; ids: number[] };
+/**
+ * (Stage 6.1k, D342) How a message an Interrupt takes out of the queue is settled: unanswered/aborted, as a Stop's, with
+ * where it went in its detail: `moved`, the request id it goes out with again, and `by`, the interrupt task that sends it.
+ * A reporter waiting for it in another session follows it there (src/durable-wait.ts settleSubmission): before, it
+ * read "aborted" as stopped and the answer of the message that went again came back to nobody. Without `by` (a Stop's
+ * hold, src/queue-hold.ts): no detail, as before (the held list says where it is).
+ */
+export const movedSettlement = (requestId: string, by?: number) =>
+  by === undefined ? { status: "unanswered", reason: "aborted" } : { status: "unanswered", reason: "aborted", detail: { moved: requestId, by } };
 /** The composer's Interrupt in sendMessage's commit (Stage 5.0a, D262): see `interrupter` in createQueueMove. */
 export type Interrupter = {
   /** Request ids of the queued inputs, read before the commit (a commit cannot read a submission by its id). */
@@ -109,9 +121,10 @@ export type Interrupter = {
  * comes back in their order with their modes and entries (a report batch's copy keeps its kind and request id prefix:
  * still its courier's "subagent" / PiP's report, D146 supplement). Each goes under `movedRequestId(first, tag ?? its own
  * id)`; the MCP unattended gate's pending ids follow (`meta`, a draft of this commit). "again": an input queued since
- * `requests` was read (nothing written).
+ * `requests` was read (nothing written). `later`: they stay in `items`, unsettled, until `settleTaken` (an Interrupt's
+ * commit settles them once its task is made, naming it).
  */
-export function takeQueued(tx: any, items: any[], meta: any, requests: Map<number, string | undefined>, o: { except?: number; tag?: number } = {}): Taken | "again" {
+export function takeQueued(tx: any, items: any[], meta: any, requests: Map<number, string | undefined>, o: { except?: number; tag?: number; later?: true } = {}): Taken | "again" {
   const others: Requeue[] = [];
   const taken: number[] = [];
   const renamed = new Map<string, string>();
@@ -128,10 +141,18 @@ export function takeQueued(tx: any, items: any[], meta: any, requests: Map<numbe
   // writes: the MCP unattended gate keeps waiting for the same messages under their new request ids
   const gate = gateOf(meta);
   if (gate && gatePending(gate).some((p) => renamed.has(p))) meta.mcpGate = { ...gate, pending: gatePending(gate).map((p) => renamed.get(p) ?? p) };
+  const out: Taken = { others, renamed, ids: taken };
+  if (!o.later) settleTaken(tx, items, out);
+  return out;
+}
+/** What `takeQueued` took leaves `items`, settled unanswered/aborted; `by`: the interrupt task that sends them again
+ * (each record then says where it went: movedSettlement). */
+export function settleTaken(tx: any, items: any[], taken: Taken, by?: number): void {
+  const rid = new Map(taken.ids.map((id, i) => [id, taken.others[i]!.requestId]));
   for (let i = items.length - 1; i >= 0; i--) {
-    if (taken.includes(Number(items[i].id))) { tx.settleSubmission(items[i].id, { status: "unanswered", reason: "aborted" }); items.splice(i, 1); }
+    const r = rid.get(Number(items[i].id));
+    if (r !== undefined) { tx.settleSubmission(items[i].id, movedSettlement(r, by)); items.splice(i, 1); }
   }
-  return { others, renamed };
 }
 
 export function createQueueMove(deps: QueueMoveDeps) {
@@ -231,17 +252,19 @@ export function createQueueMove(deps: QueueMoveDeps) {
         if (items.some((o: any) => o.mode !== "write" && !requests.has(Number(o.id)))) return "again";
         const first = requests.get(sid);
         const run = live.run?.taskId === undefined ? undefined : Number(live.run.taskId);
-        // writes: the others (and the gate's pending ids), then the message itself
-        const taken = takeQueued(tx, items, meta, requests, { except: sid, tag: sid });
+        // writes: the task, the others (and the gate's pending ids), then the message itself, each settled naming the
+        // task and the request id it goes out with again (Stage 6.1k, D342)
+        const taken = takeQueued(tx, items, meta, requests, { except: sid, tag: sid, later: true });
         if (taken === "again") return "again";
         const requestId = movedRequestId(first, sid, taken.others.length);
+        const input: InterruptInput = { content: plain(item.content), requestId, ...(item.entry ? { entry: plain(item.entry) } : {}), ...(run !== undefined ? { run } : {}), others: taken.others };
+        const task = Number(await tx.createTask(InterruptTask, input, { ownership: { kind: "conversation" }, background: true, conversationId: conv.id }));
+        settleTaken(tx, items, taken, task);
         const gate = gateOf(meta);
         if (first !== undefined && gate && gatePending(gate).includes(first)) meta.mcpGate = { ...gate, pending: gatePending(gate).map((p) => (p === first ? requestId : p)) };
         const at = items.findIndex((it: any) => Number(it.id) === sid);
-        tx.settleSubmission(items[at].id, { status: "unanswered", reason: "aborted" });
+        tx.settleSubmission(items[at].id, movedSettlement(requestId, task));
         items.splice(at, 1);
-        const input: InterruptInput = { content: plain(item.content), requestId, ...(item.entry ? { entry: plain(item.entry) } : {}), ...(run !== undefined ? { run } : {}), others: taken.others };
-        await tx.createTask(InterruptTask, input, { ownership: { kind: "conversation" }, background: true, conversationId: conv.id });
         return "moved";
       }, context);
       if (r !== "again") return r;
@@ -259,10 +282,11 @@ export function createQueueMove(deps: QueueMoveDeps) {
       const items = (await tx.doc(InboxDoc, conv.id)).items;
       const receipts = await tx.doc(InterruptsDoc, conv.id);
       if (items.some((o: any) => o.mode !== "write" && !requests.has(Number(o.id)))) return "again";
-      const taken = takeQueued(tx, items, meta, requests);
+      const taken = takeQueued(tx, items, meta, requests, { later: true });
       if (taken === "again") return "again";
       const input: InterruptInput = { content: message.content, requestId: message.requestId, ...(message.entry ? { entry: message.entry } : {}), ...(run !== undefined ? { run } : {}), others: taken.others };
       const task = Number(await tx.createTask(InterruptTask, input, { ownership: { kind: "conversation" }, background: true, conversationId: conv.id }));
+      settleTaken(tx, items, taken, task); // (Stage 6.1k: each names the task and its new request id)
       receipts.pending[message.requestId] = task;
       return { task, taken };
     },

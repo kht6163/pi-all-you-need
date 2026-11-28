@@ -747,6 +747,21 @@ describe("(Stage 5.0h, D266) the end of a member's run comes back to the lead by
     expect(notes(await quiet(lead)).filter(([f]: any) => f === "holdy").length).toBe(5);
   }, 90_000);
 
+  // (Stage 6.1k, D342) a person's Interrupt in the member takes the lead's queued message out of the queue and queues it
+  // again under a new request id (src/queue-move.ts takeQueued): the reporter follows it there, so the lead gets its
+  // answer (before: "stopped", and the answer came back to nobody)
+  test("(6.1k) a person's Interrupt in a member moves the lead's queued message: the lead gets its answer, not \"stopped\"", async () => {
+    const lead = await newSession(c);
+    const m = await start(lead, "movy", "hi");
+    await busyWith(m, `sleep 30.${TAG}`);
+    expect(failed(await call(lead, { action: "send", to: "movy", message: "moved one", steer: true }))).toBe(false);
+    await until(m, (st) => (st.items ?? []).some((x: any) => x.queued));
+    expect((await c.post(`/api/sessions/${m}/messages`, { text: "the person's interrupt", whenBusy: "interrupt" })).status).toBe(202);
+    await answered(lead, "movy", 2);
+    expect(teamMsgs(await state(lead)).filter((x: any) => x.from === "movy").at(-1)).toMatchObject({ note: "answer", text: expect.stringContaining("moved one") });
+    expect(notes(await quiet(lead)).filter(([f]: any) => f === "movy")).toEqual([["movy", "answer"], ["movy", "answer"]]);
+  }, 60_000);
+
   test("over the relay count the answers wait until Continue, then come, each counted", async () => {
     const lead = await newSession(c);
     const m = await start(lead, "slowpoke", "hi");

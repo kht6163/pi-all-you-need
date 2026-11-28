@@ -52,16 +52,56 @@ export const textOf = (content: any): string => typeof content === "string" ? co
 /**
  * How a submission ended: pi-durable's settled value; `withdrawn`: it was left queued in a session gone idle and taken
  * back here; `held`: a person's Stop took it out of the queue to hold it, its item in the session's held list (follow it
- * with followHeld).
+ * with followHeld). `id` (Stage 6.1k): the submission that settled, when an Interrupt moved the first one (see
+ * settleSubmission).
  */
-export type Settled = { settled: any; withdrawn: boolean; held?: HeldItem };
+export type Settled = { settled: any; withdrawn: boolean; held?: HeldItem; id?: number };
+
+/** The most Interrupts one message is followed through (each moves it once); past it, it reads as stopped. */
+export const MAX_MOVES = 1000;
+/**
+ * (Stage 6.1k, D342) Where a message a person's Interrupt took out of the queue went (src/queue-move.ts
+ * movedSettlement: settled unanswered/aborted, its detail the request id it goes out with again and the interrupt task
+ * that sends it), or undefined (not moved so: a Stop, a Stop's hold, a record from before 6.1k).
+ */
+export function movedOf(settled: any): { requestId: string; by: number } | undefined {
+  const d = settled?.status === "unanswered" && settled.reason === "aborted" ? settled.detail : undefined;
+  return d && typeof d === "object" && typeof d.moved === "string" && Number.isSafeInteger(d.by) ? { requestId: d.moved, by: d.by } : undefined;
+}
 
 /**
  * Waits until submission `subId` of session `sessionId` is settled. pi-durable leaves a failed run's inbox alone: a
  * message still queued once the session is idle would wait for a boundary that never comes, so it is withdrawn
  * (pi-pocket's reporter does the same). undefined: there is no such submission.
+ *
+ * (Stage 6.1k, D342) A person's Interrupt there takes the queued message out and queues it again under a new request
+ * id: the wait goes on with the submission it went out as once its interrupt task has sent it (a message moved again
+ * is followed again), so the reporter tells that one's answer. One its task never sent (the session deleted
+ * meanwhile): settled as it was, aborted (stopped).
  */
 export async function settleSubmission(harness: any, runtime: any, sessionId: string | number, subId: number, context: any): Promise<Settled | undefined> {
+  let id = subId, last: Settled | undefined;
+  for (let moves = 0; ; moves++) {
+    const s = await settleOnce(harness, runtime, sessionId, id, context);
+    if (!s) return last; // (none: the first one never arrived; a later one cannot be read, as it was)
+    last = id === subId ? s : { ...s, id };
+    const moved = !s.held && !s.withdrawn && moves < MAX_MOVES ? movedOf(s.settled) : undefined;
+    const next = moved ? await movedTo(harness, runtime, sessionId, moved, context) : undefined;
+    if (next === undefined) return last;
+    id = next;
+  }
+}
+/** The submission a moved message went out as, once its interrupt task ended (undefined: it was not sent). */
+async function movedTo(harness: any, runtime: any, sessionId: string | number, moved: { requestId: string; by: number }, context: any): Promise<number | undefined> {
+  const closing = () => !!(runtime?.signal?.aborted || context?.abortSignal?.aborted);
+  try { await harness.waitForTask(moved.by, context); } catch (e) { if (closing()) throw e; } // (gone: looked for below)
+  const c: any = await harness.conversation(Number(sessionId), context).catch(() => undefined);
+  if (!c) return undefined;
+  let sent: any;
+  try { sent = await c.commit((tx: any) => tx.submissionByRequest(c.id, moved.requestId), context); } catch (e) { if (closing()) throw e; }
+  return sent === undefined ? undefined : Number(sent.id);
+}
+async function settleOnce(harness: any, runtime: any, sessionId: string | number, subId: number, context: any): Promise<Settled | undefined> {
   const sub = await harness.submission(subId, context);
   if (!sub) return undefined;
   const watch: any = await runtime.watchDoc(LiveDoc, Number(sessionId) as any, context);

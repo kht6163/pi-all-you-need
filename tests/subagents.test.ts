@@ -338,6 +338,45 @@ describe("over HTTP (stub server)", () => {
     await until(parent, (st) => !st.busy && told(st, /holdee answered, no reply needed\]\n<subagent-answer>\nstub reply: second follow-up/));
   }, 60_000);
 
+  // (Stage 6.1k, D342) a person's Interrupt in the child takes the parent's queued message out of the queue (settled
+  // unanswered/aborted) and queues it again under a new request id behind the Interrupt (src/queue-move.ts takeQueued):
+  // the reporter followed the first submission only, so the parent heard "stopped" and the answer of the message that
+  // went again came back to nobody
+  test("(6.1k) a person's Interrupt in a child moves the parent's queued message: the parent gets its answer, not \"stopped\"", async () => {
+    const parent = await newSession(c);
+    const kid = await spawn(parent, "mover", `STUB_BASH:sleep 30.${TAG}`);
+    const told = (st: any, re: RegExp) => reports(st).filter((r: any) => re.test(String(r.text ?? ""))).length;
+    const stopped = (st: any) => reports(st).flatMap((r: any) => r.reports).filter((x: any) => x.name === "mover" && x.status === "stopped").length;
+    const answer = (m: string) => new RegExp(`mover answered, no reply needed\\]\\n<subagent-answer>\\nstub reply: ${m}\\n`);
+    const busy = async () => until(kid, (s) => s.busy && lastTool(s)?.status === "running");
+    const queuedId = async (text: string) => until(kid, (s) => s.items.find((i: any) => i.queued && i.text === text)?.id);
+    // the composer's Interrupt: the run stops (the spawn's message: stopped), the parent's queued message goes after it
+    await busy();
+    expect((await call(parent, { action: "message", name: "mover", message: "first queued", followUp: true })).output).toStartWith("Queued for mover");
+    await queuedId("first queued");
+    expect((await c.post(`/api/sessions/${kid}/messages`, { text: "the person's interrupt", whenBusy: "interrupt" })).status).toBe(202);
+    await until(parent, (st) => !st.busy && told(st, answer("first queued")) === 1);
+    expect(stopped(await state(parent))).toBe(1);
+    // another queued message's Interrupt: the parent's goes behind it (its request id tagged with the moved one's id)
+    await call(parent, { action: "message", name: "mover", message: `STUB_BASH:sleep 31.${TAG}` });
+    await busy();
+    await call(parent, { action: "message", name: "mover", message: "second queued", followUp: true });
+    await queuedId("second queued");
+    expect((await c.post(`/api/sessions/${kid}/messages`, { text: "the person's queued one", whenBusy: "followUp" })).status).toBe(202);
+    expect((await c.post(`/api/sessions/${kid}/queue/${await queuedId("the person's queued one")}`, { mode: "interrupt" })).j).toEqual({ moved: true });
+    await until(parent, (st) => !st.busy && told(st, answer("second queued")) === 1);
+    expect(stopped(await state(parent))).toBe(2);
+    // the parent's own message sent now as an Interrupt from the queue
+    await call(parent, { action: "message", name: "mover", message: `STUB_BASH:sleep 32.${TAG}` });
+    await busy();
+    await call(parent, { action: "message", name: "mover", message: "third queued", followUp: true });
+    expect((await c.post(`/api/sessions/${kid}/queue/${await queuedId("third queued")}`, { mode: "interrupt" })).j).toEqual({ moved: true });
+    await until(parent, (st) => !st.busy && told(st, answer("third queued")) === 1);
+    await until(kid, (s) => !s.busy);
+    expect(stopped(await state(parent))).toBe(3);
+    expect(reports(await state(parent)).flatMap((r: any) => r.reports).length).toBe(6); // (each told once: three stopped, three answered)
+  }, 60_000);
+
   test("at most 8 live children; a deleted one frees its place (and its name)", async () => {
     const parent = await newSession(c);
     const names = Array.from({ length: MAX_CHILDREN + 1 }, (_, i) => `c${i}`);

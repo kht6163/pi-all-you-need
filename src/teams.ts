@@ -324,7 +324,9 @@ export function createTeams(deps: TeamDeps) {
   const outcome = async (runtime: any, name: string, memberId: string, subId: number, context: any): Promise<TeamReport> => {
     const s = await settleSubmission(deps.harness!(), runtime, memberId, subId, context);
     if (!s) return { note: "failed", key: `s${subId}`, text: teamAnswerText({ name, sessionId: memberId, note: "failed", body: "the message never arrived" }) };
-    if (s.held) return { note: "stopped", key: `h${subId}`, text: teamAnswerText({ name, sessionId: memberId, note: "stopped", held: "waits" }), follow: { key: String(s.held.key), request: String(s.held.requestId) }, free: true };
+    // (Stage 6.1k) the submission that settled: another than subId when a person's Interrupt moved the message
+    const sid = s.id ?? subId;
+    if (s.held) return { note: "stopped", key: `h${sid}`, text: teamAnswerText({ name, sessionId: memberId, note: "stopped", held: "waits" }), follow: { key: String(s.held.key), request: String(s.held.requestId) }, free: true };
     const { settled, withdrawn } = s;
     if (settled.status === "done") {
       const body = await answerText(deps.harness!(), memberId, settled, context);
@@ -333,7 +335,7 @@ export function createTeams(deps: TeamDeps) {
     // one report per run end: the run's task when pi.live names this message among the failed run's inputs
     const live: any = await runtime.snapshot(LiveDoc, Number(memberId) as any, context).catch(() => undefined);
     const f = live?.runFailure;
-    const key = f && Array.isArray(f.inputs) && f.inputs.map(Number).includes(subId) ? `r${Number(f.taskId)}` : `s${subId}`;
+    const key = f && Array.isArray(f.inputs) && f.inputs.map(Number).includes(sid) ? `r${Number(f.taskId)}` : `s${sid}`;
     if (!withdrawn && settled.reason === "aborted") return { note: "stopped", key, text: teamAnswerText({ name, sessionId: memberId, note: "stopped" }) };
     const why = withdrawn ? "it went idle without taking the message; send it again" : whyUnanswered(settled.reason, settled.detail);
     return { note: "failed", key, text: teamAnswerText({ name, sessionId: memberId, note: "failed", body: why, modelFailed: !withdrawn && modelFailure(settled.reason, settled.detail) }) };

@@ -688,6 +688,21 @@ describe("over HTTP (stub server)", () => {
     expect(await nth(u, 2)).toMatchObject({ status: "stopped", text: `${REPORT_HEAD}“STUB_LONG:3000” (#${u}) was stopped by the user, who withdrew your message.` });
     await until(pip, (s) => !s.busy && s);
   }, 60_000);
+  // (Stage 6.1k, D342) a person's Interrupt in the session takes PiP's queued message out of the queue and queues it again
+  // under a new request id (src/queue-move.ts takeQueued): the follow goes on with it, so PiP gets its answer (before:
+  // "stopped", and the answer came back to nobody)
+  test("(6.1k) PiP's message moved by a person's Interrupt: PiP gets its answer, not \"stopped\"", async () => {
+    await ensurePip();
+    const t = await busyRead();
+    expect((await call("session_send", { session: t, message: "moved for later" })).output).toStartWith(`Sent to “STUB_LONG:3000” (#${t})`);
+    await until(t, (s) => s.items.some((i: any) => i.queued));
+    expect((await c.post(`/api/sessions/${t}/messages`, { text: "the person's interrupt", whenBusy: "interrupt" })).status).toBe(202);
+    const got = await until(pip, (st) => reportsOn(st, t).length >= 1 && reportsOn(st, t), 20_000);
+    expect(got[0]).toMatchObject({ status: "answered", text: expect.stringContaining("moved for later") });
+    await until(t, (s) => !s.busy && s);
+    await until(pip, (s) => !s.busy && s);
+    expect(reportsOn(await state(pip), t).length).toBe(1);
+  }, 60_000);
   // (Stage 5.6m, D296) about: {sessions: [...]}, one id per quote: PiP's model gets one element per session in one part;
   // {sessions: [a]} is {session: a} byte for byte; the shapes refused; a gone session named (params.session). At the
   // describe's end: the tests above count on PiP's conversation as they left it (5.0q)
