@@ -8,7 +8,7 @@
  *                             (a refresh less than a minute ago), 502 {code} when the fetch failed (the old table stays)
  * Numbers and ids only (ids masked like every browser-bound text).
  */
-import { maskDeep } from "../mask.ts";
+import { errLine, maskDeep } from "../mask.ts";
 import { PROVIDER_ID, zeroCost } from "../models.ts";
 import { createPriceBook, PriceError, type PriceBook, type Rates } from "../prices.ts";
 import type { Json, Log, RouteFn } from "./route.ts";
@@ -42,7 +42,7 @@ export function registerPriceRoutes({ route, json, log, agent, prices }: PriceRo
     }
     if (req.method !== "GET") return json(405, { error: "method not allowed" });
     let list: readonly any[] = [];
-    try { list = await agent.registry.getAvailable(); } catch (e: any) { log(`prices: model list unavailable (${String(e?.message ?? e).slice(0, 120)})`); }
+    try { list = await agent.registry.getAvailable(); } catch (e: any) { log(`prices: model list unavailable (${errLine(e, 120)})`); }
     const counts = { models: 0, catalog: 0, modelsDev: 0, none: 0, cliproxy: 0, cliproxyPriced: 0 };
     const models: any[] = [];
     for (const m of list) {

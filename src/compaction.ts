@@ -19,6 +19,7 @@
  */
 import { DEFAULT_COMPACTION_POLICY, type CompactionPolicy, type CompactionSettings } from "@earendil-works/pi-durable";
 import { readFileSync, statSync } from "node:fs";
+import { errLine } from "./mask.ts";
 
 /** The file's name in the data folder. */
 export const COMPACTION_FILE = "compaction.json";
@@ -85,7 +86,7 @@ export function compactionReader(file: string, log: (line: string) => void): () 
     seen = stamp;
     if (stamp === "none") return (value = {});
     let raw: unknown;
-    try { raw = JSON.parse(readFileSync(file, "utf8")); } catch (e: any) { warn(`compaction.json is left out: ${String(e?.message ?? e).slice(0, 120)}`); return (value = {}); }
+    try { raw = JSON.parse(readFileSync(file, "utf8")); } catch (e: any) { warn(`compaction.json is left out: ${errLine(e, 120)}`); return (value = {}); }
     return (value = compactionSettings(raw, warn));
   };
 }

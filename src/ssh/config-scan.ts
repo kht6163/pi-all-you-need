@@ -21,6 +21,7 @@ import { closeSync, constants as fsc, fstatSync, openSync, readdirSync, readSync
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import type { HostPath } from "../github.ts";
 import { SSH_LIMITS } from "./types.ts";
+import { maskClip } from "../mask.ts"; // (Stage 6.2l, D345: an ssh config line or word masked whole before its cut in a message)
 
 export type ConfigScan = {
   /** the config files read, as found (the first one, then each Include in order) */
@@ -96,7 +97,7 @@ export function lineOf(raw: string): [string, string] | undefined {
   const line = raw.replace(/^\s+/, "");
   if (!line || line.startsWith("#")) return undefined;
   const m = /^([A-Za-z0-9]+)(?:\s*=\s*|\s+|$)(.*)$/s.exec(line);
-  if (!m) return fail(`a line ssh would not read: ${line.slice(0, 80)}`);
+  if (!m) return fail(`a line ssh would not read: ${maskClip(line, 80)}`);
   return [m[1]!.toLowerCase(), m[2]!.trim()];
 }
 
@@ -108,9 +109,9 @@ export function lineOf(raw: string): [string, string] | undefined {
 function expand(p: string, o: ScanOptions, cut: boolean): string {
   let s = p;
   if (s === "~" || s.startsWith("~/")) s = o.home + s.slice(1);
-  else if (s.startsWith("~")) fail(`~user paths are not checked: ${p.slice(0, 80)}`);
+  else if (s.startsWith("~")) fail(`~user paths are not checked: ${maskClip(p, 80)}`);
   s = s.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (_, v: string) => o.env[v] ?? fail(`\${${v}} is not set`));
-  if (s.includes("${")) fail(`a \${ ssh would not expand: ${p.slice(0, 80)}`);
+  if (s.includes("${")) fail(`a \${ ssh would not expand: ${maskClip(p, 80)}`);
   let out = "";
   for (let i = 0; i < s.length; i++) {
     if (s[i] !== "%") { out += s[i]; continue; }
@@ -119,7 +120,7 @@ function expand(p: string, o: ScanOptions, cut: boolean): string {
     else if (t === "d") out += o.home;
     else if (t === "u") out += o.user;
     else {
-      if (!cut) fail(`a host token in a path that must be known: ${p.slice(0, 80)}`);
+      if (!cut) fail(`a host token in a path that must be known: ${maskClip(p, 80)}`);
       return `${out}x`; // (a stand-in name in the token's folder: callers take its folder)
     }
   }
@@ -169,14 +170,14 @@ export function scanSshConfig(o: ScanOptions): ConfigScan {
     while (words[0] === "exec") words.shift();
     const first = words[0];
     if (!first) fail(`${where}: an empty command`);
-    if (SHELLISH.test(first!) || first!.includes("%")) fail(`${where}: the program "${first!.slice(0, 80)}" is not a plain file name`);
+    if (SHELLISH.test(first!) || first!.includes("%")) fail(`${where}: the program "${maskClip(first!, 80)}" is not a plain file name`);
     let file: string;
     if (first!.includes("/") || first!.startsWith("~")) {
       file = expand(first!, o, false);
-      if (!isAbsolute(file)) fail(`${where}: the program "${first!.slice(0, 80)}" is not an absolute path`);
+      if (!isAbsolute(file)) fail(`${where}: the program "${maskClip(first!, 80)}" is not an absolute path`);
     } else {
       const found = Bun.which(first!, { PATH, cwd: "/" });
-      if (!found || !found.startsWith("/")) fail(`${where}: the program "${first!.slice(0, 80)}" is not on ${PATH}`);
+      if (!found || !found.startsWith("/")) fail(`${where}: the program "${maskClip(first!, 80)}" is not on ${PATH}`);
       file = found!;
     }
     add(dirname(file), "a program the ssh config runs");
@@ -222,7 +223,7 @@ export function scanSshConfig(o: ScanOptions): ConfigScan {
           const w = splitWords(rest)[0] ?? "";
           if (/^(none|internal)$/i.test(w) || w === "") continue;
           const p = expand(w, o, false);
-          if (!isAbsolute(p)) fail(`${key} "${w.slice(0, 80)}" is not an absolute path`);
+          if (!isAbsolute(p)) fail(`${key} "${maskClip(w, 80)}" is not an absolute path`);
           add(dirname(p), "a library the ssh config loads");
           add(dirname(realOr(p)), "a library the ssh config loads");
         } else if (key === "match") {

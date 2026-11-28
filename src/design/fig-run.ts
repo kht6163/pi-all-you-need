@@ -16,6 +16,7 @@
 //   by the decoder's own limits (the file 10 MiB, 48 MiB after decompression, 2 million values) and the deadline.
 // - Errors are FigError notes as before: the decoder's reason, "reading it took longer than N s" at the deadline, the
 //   worker failing or stopping.
+import { maskClip } from "../mask.ts";
 import { FIG_LIMITS, FigError, type FigLimits } from "./fig.ts";
 import type { FigJob } from "./fig-worker.ts";
 import type { FigTokens } from "./scan-fig.ts";
@@ -65,7 +66,7 @@ function runOne(bytes: Uint8Array, file: string, limits: FigLimits, spin: boolea
     };
     const timer = setTimeout(() => finish(() => reject(new FigError(`reading it took longer than ${limits.ms / 1000} s`))), Math.max(0, limits.ms) + FIG_RUN.graceMs);
     w.onmessage = (e: MessageEvent) => finish(() => { try { resolve(answerOf(e.data)); } catch (err) { reject(err); } });
-    w.onerror = (e: ErrorEvent) => { e.preventDefault?.(); finish(() => reject(new FigError(`the Figma reader failed (${String(e.message ?? "").slice(0, 120)})`))); };
+    w.onerror = (e: ErrorEvent) => { e.preventDefault?.(); finish(() => reject(new FigError(`the Figma reader failed (${maskClip(String(e.message ?? ""), 120, { exec: true })})`))); };
     w.addEventListener("close", () => finish(() => reject(new FigError("the Figma reader stopped before it answered"))));
     const own = bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength && bytes.buffer instanceof ArrayBuffer;
     const buffer = own ? (bytes.buffer as ArrayBuffer) : (bytes.slice().buffer as ArrayBuffer);

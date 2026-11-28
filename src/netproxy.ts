@@ -22,6 +22,7 @@ import { lookup } from "node:dns/promises";
 import { chmodSync, existsSync, readFileSync, rmSync, statSync } from "node:fs";
 import net from "node:net";
 import { networkInterfaces } from "node:os";
+import { maskClip } from "./mask.ts";
 
 const V4_DENY: Array<[string, number]> = [
   ["0.0.0.0", 8], ["10.0.0.0", 8], ["100.64.0.0", 10], ["127.0.0.0", 8], ["169.254.0.0", 16], ["172.16.0.0", 12],
@@ -189,7 +190,7 @@ export function createAllowlist(file: string, warn: (line: string) => void = () 
       const host = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/;
       if (line.startsWith("*.") && host.test(line.slice(2))) suffixes.push(line.slice(1)); // ".example.com"
       else if (host.test(line) || net.isIP(line.replace(/^\[|\]$/g, ""))) exact.add(line.replace(/^\[|\]$/g, ""));
-      else warn(`allowlist ${file}:${i + 1}: ignoring unparseable entry ${JSON.stringify(raw.trim().slice(0, 80))}`);
+      else warn(`allowlist ${file}:${i + 1}: ignoring unparseable entry ${JSON.stringify(maskClip(raw.trim(), 80))}`);
     });
   };
   return {
@@ -229,7 +230,7 @@ export function startProxy(socketPath: string, log: ProxyLog, opts: ProxyOptions
     const deny = (code: number, why: string, what: string) => {
       log(`proxy deny ${what}: ${why}`);
       // Summary for server.log: target and reason category only (no resolved addresses).
-      try { opts.onDeny?.(what.slice(0, 300), why.replace(/\s+(?=[0-9a-f:.]*[.:])[0-9a-f:.]+$/i, "")); } catch {}
+      try { opts.onDeny?.(maskClip(what, 300), why.replace(/\s+(?=[0-9a-f:.]*[.:])[0-9a-f:.]+$/i, "")); } catch {}
       const msg = code === 403 ? "destination not allowed" : "bad request";
       if (!client.destroyed) client.end(`HTTP/1.1 ${code} ${code === 403 ? "Forbidden" : "Bad Request"}\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\npiayn proxy: ${msg}\n`);
     };

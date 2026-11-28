@@ -22,6 +22,21 @@ const home = join(tmp, "home");
 const DEF = (over: Partial<FoundDef> = {}): FoundDef => ({ name: "reviewer", description: "reviews", use: ["subagent", "team"], lock: [], instructions: "Review it.", scope: "project", ...over });
 
 describe("the pure parts", () => {
+  // Stage 6.2l (D345): the broken file's line was cut raw at 60 inside the message (and the message raw at 200), then
+  // masked by the route: a known value across the cut showed its first characters in Settings > Agents
+  test("(Stage 6.2l) a broken file's error: a known value on its line is masked whole before the cut", async () => {
+    const { globalPlace } = await import("../src/agent-defs.ts");
+    const { registerSecret } = await import("../src/mask.ts");
+    const K = "Q62l.agentdef.Rp3Ws8Yz"; // synthetic, at most 42 characters (tests/shell.test.ts "5.9r" in a serial run)
+    registerSecret(K, "agent def test value");
+    const dir = join(tmp, "defs-62l");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "leaky.md"), `---\n${"x".repeat(50)} ${K}\n---\nbody`);
+    const r = await globalPlace(dir).read();
+    expect(r.broken.map((b) => b.file)).toEqual(["leaky.md"]);
+    expect([r.broken[0]!.error.includes(K.slice(0, 6)), r.broken[0]!.error.startsWith('front matter line without "key:": xxx')]).toEqual([false, true]);
+  });
+
   test("a file: parsed, written back the same; what is refused", () => {
     const d = checkDef({ name: "reviewer", description: "Reviews: diffs, \"risks\"", model: "anthropic/claude-x", thinking: "medium", toolset: "read-only", use: ["team", "subagent"], lock: ["toolset"], instructions: "\n\nLine one.\n\nLine two.  \n" });
     expect(d).toEqual({ name: "reviewer", description: "Reviews: diffs, \"risks\"", model: "anthropic/claude-x", thinking: "medium", toolset: "read-only", use: ["subagent", "team"], lock: ["toolset"], instructions: "Line one.\n\nLine two." });

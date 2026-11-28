@@ -29,6 +29,7 @@ import type { ProjectBackend } from "./backend.ts";
 import { LINK_NAME } from "./links.ts";
 import { pathsOf } from "./path-flavor.ts";
 import { Refusal } from "./refusal.ts";
+import { errLine, maskClip } from "./mask.ts";
 
 export const DEF_USES = ["subagent", "team"] as const;
 export type DefUse = (typeof DEF_USES)[number];
@@ -113,7 +114,7 @@ export function parseDef(text: string, file: string): AgentDef {
   for (const line of m[1]!.split("\n")) {
     if (!line.trim() || line.trimStart().startsWith("#")) continue;
     const i = line.indexOf(":");
-    if (i <= 0) throw bad("file", `front matter line without "key:": ${line.slice(0, 60)}`);
+    if (i <= 0) throw bad("file", `front matter line without "key:": ${maskClip(line, 60)}`);
     const key = line.slice(0, i).trim();
     if (!["name", "description", "model", "thinking", "toolset", "use", "lock"].includes(key)) continue; // (unknown keys: left alone)
     fields[key] = fmValue(line.slice(i + 1));
@@ -165,7 +166,7 @@ export function globalPlace(dir: string): DefPlace {
           if (!st.isFile()) { out.broken.push({ file: n, error: "not a plain file" }); continue; }
           if (st.size > DEF_LIMITS.fileBytes) { out.broken.push({ file: n, error: "file too large" }); continue; }
           out.defs.push(parseDef(readFileSync(p, "utf8"), m[1]!));
-        } catch (e: any) { out.broken.push({ file: n, error: String(e?.message ?? e).slice(0, 200) }); }
+        } catch (e: any) { out.broken.push({ file: n, error: errLine(e, 200) }); }
       }
       return sorted(out);
     },
@@ -186,7 +187,7 @@ export function globalPlace(dir: string): DefPlace {
 }
 
 const okValue = (r: any) => (r && r.ok ? r.value : undefined);
-const fsErr = (r: any, what: string) => new AgentDefError(`${what}: ${String(r?.error?.message ?? r?.error?.code ?? "failed").slice(0, 200)}`, "agent_def_io", 500);
+const fsErr = (r: any, what: string) => new AgentDefError(`${what}: ${maskClip(String(r?.error?.message ?? r?.error?.code ?? "failed"), 200)}`, "agent_def_io", 500);
 
 /**
  * <root>/.piayn/agents of a project, through its backend (the file helper: the sandbox for a local project, the host
@@ -220,7 +221,7 @@ export function projectPlace(b: ProjectBackend): DefPlace {
           const r: any = await b.fs.call("readTextFile", [p]);
           if (!r?.ok || typeof r.value !== "string") throw fsErr(r, "cannot read it");
           out.defs.push(parseDef(r.value, FILE.exec(e.name)![1]!));
-        } catch (err: any) { out.broken.push({ file: e.name, error: String(err?.message ?? err).slice(0, 200) }); }
+        } catch (err: any) { out.broken.push({ file: e.name, error: errLine(err, 200) }); }
       }
       return sorted(out);
     },

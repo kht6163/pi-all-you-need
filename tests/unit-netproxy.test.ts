@@ -174,6 +174,15 @@ describe("sandbox network", async () => {
     expect(warns.length).toBe(4);
     expect(warns.join("\n")).toMatch(/:5: ignoring unparseable entry "not a host"/);
   });
+  test("(Stage 6.2l, D345) an unparseable entry's warning: masked whole before its 80-character cut (a URL password across it showed its start)", async () => {
+    const { maskAll } = await import("../src/mask.ts");
+    const f = join(nrun, "allow-62l.txt");
+    const entry = `https://${"u".repeat(60)}:pw-Zq81-Xc47-Lv20@host.example`; // (the log's own maskAll runs on the warning)
+    writeFileSync(f, `${entry}\n`);
+    const warns: string[] = [];
+    createAllowlist(f, (w) => warns.push(maskAll(w))).allows("x.example");
+    expect([warns.length, warns[0]!.includes("pw-Zq"), warns[0]!.includes("ignoring unparseable entry")]).toEqual([1, false, true]);
+  });
   test("allowlist mode offline: unlisted and listed-internal targets blocked", async () => {
     const listFile = join(nrun, "allow-off.txt");
     writeFileSync(listFile, "127.0.0.1\nlocalhost.\n");

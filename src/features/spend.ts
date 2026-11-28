@@ -57,7 +57,7 @@
  */
 import { InboxDoc, LiveDoc } from "@earendil-works/pi-durable";
 import { context, onSessionDeleted, registerSendGate, SendRefused, SessionMeta, type Agent } from "../agent.ts";
-import { maskDeep } from "../mask.ts";
+import { errLine, maskDeep } from "../mask.ts";
 import type { PriceBook } from "../prices.ts";
 import { createSpendLedger, GROUPS, localDate, RANGES, SPEND_ENTRY_KIND, SPEND_EXTENSION, validLimit, type Group, type SpendLedger } from "../spend.ts";
 import type { ExtensionSettings } from "./extensions.ts";
@@ -244,7 +244,7 @@ export function registerSpendRoutes({ route, sessionRoute, json, log, agent, ext
       if (!(await stopRun(conv, cid)) && !w.queued) return;
       log(`session ${cid}: stopped at the ${scope} token limit (${used} of ${limit} tokens)`);
       await conv.submit({ type: "write", entry: { kind: SPEND_ENTRY_KIND, data: { event: "stopped", scope, limit, used, at: agent.now() } } }, context);
-    } catch (e: any) { if (!closed) log(`session ${cid}: not stopped at its token limit (${String(e?.message ?? e).slice(0, 160)})`); }
+    } catch (e: any) { if (!closed) log(`session ${cid}: not stopped at its token limit (${errLine(e, 160)})`); }
   };
 
   // on again: the usage while it was off is booked on that day; on or off, the limits apply or not from now

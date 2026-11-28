@@ -408,7 +408,7 @@ export function createWorkflows(deps: WorkflowDeps) {
     const dir = P.join(loc.cwdReal, ...WORKFLOWS_DIR.split("/"), rid);
     if (create) {
       const r: any = await p.b.fs.call("createDir", [dir, { recursive: true }]);
-      if (!r?.ok) throw new Error(`cannot make ${WORKFLOWS_DIR}/${rid}: ${String(r?.error?.message ?? r?.error?.code ?? "failed").slice(0, 120)}`);
+      if (!r?.ok) throw new Error(`cannot make ${WORKFLOWS_DIR}/${rid}: ${maskClip(String(r?.error?.message ?? r?.error?.code ?? "failed"), 120, { exec: true })}`);
     }
     const real = await loc.safe(dir);
     return { P, dir: real, safe: loc.safe };
@@ -431,7 +431,7 @@ export function createWorkflows(deps: WorkflowDeps) {
     let body = text;
     if (Buffer.byteLength(body) > MAX_HANDOFF) body = `${Buffer.from(body).subarray(0, MAX_HANDOFF).toString("utf8").replace(/\uFFFD$/, "")}\n… (cut: the rest is in the node's session)`;
     const r: any = await p.b.fs.call("writeFile", [target, body]);
-    if (!r?.ok) throw new Error(`cannot write ${node}.md: ${String(r?.error?.message ?? r?.error?.code ?? "failed").slice(0, 120)}`);
+    if (!r?.ok) throw new Error(`cannot write ${node}.md: ${maskClip(String(r?.error?.message ?? r?.error?.code ?? "failed"), 120, { exec: true })}`);
   };
 
   // ---- the node task: one attempt of one node ----

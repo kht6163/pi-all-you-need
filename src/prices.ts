@@ -35,6 +35,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { writeFileAtomic } from "./home.ts";
 import { ProviderError, readCapped } from "./provider.ts";
 import { Refusal } from "./refusal.ts";
+import { errLine } from "./mask.ts";
 
 export const PRICES_URL = "https://models.dev/api.json";
 export const PRICES_TTL_MS = 24 * 3600_000;
@@ -384,13 +385,13 @@ export function createPriceBook(o: PriceBookOptions): PriceBook {
       use(unpackTable(raw.providers));
       if (!count) fetchedAt = undefined;
     } catch (e: any) {
-      log(`prices: ${o.file} unreadable (${String(e?.message ?? e).slice(0, 120)}); starting without a price table`);
+      log(`prices: ${o.file} unreadable (${errLine(e, 120)}); starting without a price table`);
     }
   }
   const save = () => {
     try {
       writeFileAtomic(o.file, JSON.stringify({ v: 1, source: "models.dev", on, ...(fetchedAt !== undefined ? { fetchedAt } : {}), count, ...(lastError ? { lastError } : {}), providers: packTable(table) }));
-    } catch (e: any) { log(`prices: cannot write ${o.file}: ${String(e?.message ?? e).slice(0, 120)}`); }
+    } catch (e: any) { log(`prices: cannot write ${o.file}: ${errLine(e, 120)}`); }
   };
   const status = (): PriceStatus => ({ source: "models.dev", on, fetchable: !!src.url, ...(fetchedAt !== undefined ? { fetchedAt } : {}), count, ...(lastError ? { lastError: { ...lastError } } : {}), refreshing: !!inflight, active: active() });
 

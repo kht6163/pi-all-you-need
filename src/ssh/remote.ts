@@ -23,7 +23,7 @@ import { ProjectError, type Project } from "../projects.ts";
 import type { LongProc, RunOptions, RunResult } from "../project-sandbox.ts";
 import { checkScript, installScript, lspArchive, LSP_REMOTE_DIR, memoryScript } from "../lsp/remote.ts";
 import { binaryRel, ensureBinary, hostBinaryScript, hostCheckScript, targetOf, type BinaryName } from "../lsp/binaries.ts";
-import { maskClip } from "../mask.ts";
+import { errLine, maskClip } from "../mask.ts";
 import { HelperStartError, type SandboxFs } from "../sandbox.ts";
 import { createRemoteEnv, type RemoteExec } from "./env.ts";
 import { createRemoteFiles, sshHostSection, type RemoteFiles } from "./remote-files.ts";
@@ -167,7 +167,7 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
     };
     try { await ensureHelper(h); } catch (e) {
       const c = codeOf(e);
-      o.log(`[ssh ${nameOf(hostId)}] the helper could not be installed: ${String((e as any)?.message ?? e).slice(0, 200)}`);
+      o.log(`[ssh ${nameOf(hostId)}] the helper could not be installed: ${errLine(e, 200)}`);
       return { reason: c === "ssh_sftp_unavailable" ? "sftp_unavailable" : "helper_failed" };
     }
     let captured: { env: Record<string, string>; source: HostInfo["envSource"] };
@@ -199,7 +199,7 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
     try { await authorizeRemote({ open, family: i.family, runtime: i.runtime, bundle: await bundle(), serverId: o.hosts.server() }, line); }
     catch (e) {
       if (e instanceof HelperError && e.code === "admin_authorized_keys") throw new SshError("admin_authorized_keys", e.message);
-      throw new SshError("key_install_failed", String((e as any)?.message ?? e).slice(0, 300));
+      throw new SshError("key_install_failed", errLine(e, 300));
     }
   });
 

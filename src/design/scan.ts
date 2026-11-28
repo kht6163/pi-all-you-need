@@ -37,6 +37,7 @@ import { FigError, FIG_LIMITS } from "./fig.ts";
 import { readFigIsolated } from "./fig-run.ts";
 import type { FigTokens } from "./scan-fig.ts";
 import { loadSystem, SEGMENT, SYSTEM_DIR, tokenCss, MODE, MAX_MODES, type TokenType } from "./system.ts";
+import { maskClip } from "../mask.ts";
 
 export type ScanEntry = { name: string; kind: string; size?: number };
 /**
@@ -58,7 +59,8 @@ const FEW = 12;
 const MAX_VARS = 1500;
 const EXAMPLES = 3;
 
-const clip = (s: string, n = 60) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+// (Stage 6.2l, D345) values from the project's files, masked whole before the cut (exec: the draft is the model's and stored)
+const clip = (s: string, n = 60) => maskClip(s, n, { exec: true, more: "…" });
 const okName = (n: string) => !!n && n !== "." && n !== ".." && !/[\\/\0\n\r]/.test(n);
 
 // ---- reading -------------------------------------------------------------------------------------------------------------

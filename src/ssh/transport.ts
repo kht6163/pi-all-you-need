@@ -44,6 +44,7 @@ import {
   type SshAuthEvent, type SshHostStatus, type SshReason,
 } from "./types.ts";
 import type { GuardedProject } from "../github.ts";
+import { errLine, maskClip } from "../mask.ts";
 
 /** A channel request with what 3.9e knows about the turn: `interactive` — a person waits for it (the auth relay, 3.9c2). */
 export type SshOpenRequest = SshChannelRequest & { interactive?: boolean };
@@ -199,7 +200,7 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
     onAnswered: (id) => { if (stateOf(id).state === "auth") states.set(id, "connecting"); },
     onGiveUp: (id) => { const c = conns.get(id); if (c?.master) killMaster(c.master); },
   });
-  try { relay.start(); } catch (e: any) { o.log(`ssh: the login relay could not start (${String(e?.message ?? e).slice(0, 200)}): a host that asks for a password fails auth_failed`); }
+  try { relay.start(); } catch (e: any) { o.log(`ssh: the login relay could not start (${errLine(e, 200)}): a host that asks for a password fails auth_failed`); }
   if (reaped.killed.length || reaped.removed) o.log(`ssh: startup reaped ${reaped.killed.length} leftover master(s), removed ${reaped.removed} file(s)`);
   const clientP = checkClient({ from: env, cwd: run }).catch((): ClientState => ({ ok: false, reason: "client_missing" }));
   const ctxOf = async (): Promise<SshRunContext | undefined> => { const c = await clientP; return c.ok ? { ssh: c.ssh, cwd: run, from: env } : undefined; };
@@ -269,7 +270,7 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
   const latchAll = (a: Exclude<GuardAnswer, { ok: true }>) => {
     const params = a.reason === "unsafe_project" ? { ...a.params } : undefined;
     if (a.reason === "unsafe_project") o.log(`ssh: not run while project "${a.params.project}" holds ${a.params.what} (remove that project; every SSH host waits)`);
-    else o.log(`ssh: the ssh config cannot be checked (${a.detail.slice(0, 300)}): every SSH host waits until it is fixed`);
+    else o.log(`ssh: the ssh config cannot be checked (${maskClip(a.detail, 300)}): every SSH host waits until it is fixed`);
     for (const h of o.hosts.list()) {
       const c = conn(h.id);
       if (stateOf(h.id).state === "off") continue;
@@ -575,7 +576,7 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
       conns.delete(id);
       states.delete(id);
       scans.delete(id);
-      try { known.forget(id); } catch (e: any) { o.log(`ssh: the host's known_hosts lines could not be removed (${String(e?.message ?? e).slice(0, 200)})`); }
+      try { known.forget(id); } catch (e: any) { o.log(`ssh: the host's known_hosts lines could not be removed (${errLine(e, 200)})`); }
     },
     edited: (id) => {
       const h = o.hosts.get(id);

@@ -14,6 +14,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { join, posix, win32 } from "node:path";
 import { rmSync, writeFileSync } from "node:fs";
+import { maskClip } from "../mask.ts";
 import { RUN_MAX_BYTES, RUN_TIMEOUT_MS, type RunOptions, type RunResult } from "../project-sandbox.ts";
 import { HelperStartError, SandboxFs, type HelperProc, type HelperSpawn, type PoolOptions } from "../sandbox.ts";
 import { POSIX, WIN32 } from "./confine.ts";
@@ -358,7 +359,7 @@ function readyOf(f: Frame): { ok: true; value: unknown } | { ok: false; code: st
     const extra: Record<string, unknown> = {};
     if (Number.isInteger(e.status)) extra.status = e.status;
     if (e.params && typeof e.params === "object" && !Array.isArray(e.params)) extra.params = e.params;
-    return { ok: false, code: e.code, message: e.message.slice(0, 500), extra };
+    return { ok: false, code: e.code, message: maskClip(e.message, 500, { exec: true }), extra };
   }
   throw new FrameError("bad_json", "a ready frame of the wrong shape");
 }

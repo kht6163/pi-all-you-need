@@ -21,6 +21,7 @@ import { SESSION_REFUSED } from "./classify.ts";
 import { SshError } from "./errors.ts";
 import { spawnCheck, type SshRunContext } from "./run.ts";
 import { SSH_LIMITS, type SshChannel, type SshChannelRequest } from "./types.ts";
+import { errLine } from "../mask.ts";
 
 export type Slot = { kind: "short" | "long"; session?: string };
 
@@ -161,7 +162,7 @@ class MuxChannel implements SshChannel {
       const cmd = this.h.setpriv ? [this.h.setpriv, "--pdeathsig", "KILL", "--", this.h.ctx.ssh.real, ...argv] : [this.h.ctx.ssh.real, ...argv];
       p = Bun.spawn(cmd, { cwd: this.h.ctx.cwd, env: madeEnv(this.h.ctx.from), stdin: "pipe", stdout: "pipe", stderr: "pipe" });
     } catch (e: any) {
-      const msg = new TextEncoder().encode(`piayn: the channel could not start: ${String(e?.message ?? e).slice(0, 200)}\n`);
+      const msg = new TextEncoder().encode(`piayn: the channel could not start: ${errLine(e, 200)}\n`);
       this.finish({ code: 255, signal: null }, msg);
       return;
     }

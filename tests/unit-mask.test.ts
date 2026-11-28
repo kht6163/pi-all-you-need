@@ -1131,6 +1131,27 @@ describe("Stage 5.9p: an MCP result's raw cuts hide the fragment a known value o
   });
 });
 
+// Stage 6.2l (D345): an error's message cut raw (String(e?.message ?? e).slice(0, N), e.message.slice(...)) and masked
+// later by the log or the route: a known value or a pattern across the cut showed its start. errLine (or maskClip on
+// the message) masks whole first. The exception: the remote helper (piayn-remote.mjs runs on the host, without mask.ts;
+// its message is spawn's own, about argv[0], and the server masks the command's output whole).
+describe("Stage 6.2l: no raw cut of an error's message in src/ (errLine instead)", () => {
+  const EXCEPTIONS = ["src/ssh/remote-run.ts"];
+  const RAW_MESSAGE_CUT = /\bmessage\b(?:\s*\?\?\s*(?:[\w$.?]+|"[^"\n]*"|'[^'\n]*'))*\s*\)*\s*\.slice\(/g;
+  test("the pattern: the message cut after ?? and parentheses, not a name that only holds the word", () => {
+    const hits = (s: string) => [...codeOnly(s).matchAll(RAW_MESSAGE_CUT)].length;
+    expect([hits("String(e?.message ?? e).slice(0, 2)"), hits("e.message.slice(0, 9)"), hits('String(r?.error?.message ?? r?.error?.code ?? "failed").slice(0, 1)'), hits("errLine(e, 200)"), hits("messages.slice(1)"), hits('"the message".slice(0)')]).toEqual([1, 1, 1, 0, 0, 0]);
+  });
+  test("src/: every such cut is in the list", () => {
+    const found = new Set<string>();
+    for (const f of srcFiles()) {
+      const code = codeOnly(readFileSync(join(ROOT, "src", f), "utf8"));
+      for (const m of code.matchAll(RAW_MESSAGE_CUT)) found.add(`src/${f}`);
+    }
+    expect([...found].sort()).toEqual(EXCEPTIONS);
+  });
+});
+
 // (Stage 5.9q) Last in the file: its second test registers 2,500 known values (every later masking call loops over the
 // known set: maskClip's cut marks and cut first, cutHead / cutTail; with them the 5.6p property took 3.3 s of the
 // default 5 s, and over 5 s under the parallel suite's load).

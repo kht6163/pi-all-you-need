@@ -11,7 +11,7 @@
 // session of a project gets the same bytes.
 import { posix, win32 } from "node:path";
 import { CONTEXT_FILE_MAX, CONTEXT_FILE_NAMES, CONTEXT_TOTAL_MAX, cappedText, formatContextFiles, readBytesFor, type ContextFile } from "../context-files.ts";
-import { errLine, maskAll } from "../mask.ts";
+import { errLine, maskAll, maskClip } from "../mask.ts";
 import { COMMAND_FILE_MAX, firstOfName, formatSkills, parseFrontmatter, skillFrom, templateName, templateOf, type CommandSet, type Parsed, type PromptTemplate, type Skill } from "../prompts.ts";
 import type { FsCalls } from "../backend.ts";
 import type { SshPlatform } from "./types.ts";
@@ -49,7 +49,7 @@ export function createRemoteFiles(o: { fs: (root: string) => FsCalls; flavor: ()
   const value = async (fs: FsCalls, m: string, arg: unknown, c?: readonly string[]): Promise<any> => {
     const r = await fs.call(m, [arg], c as any);
     if (r?.ok) return r.value;
-    throw new Error(`${r?.error?.code ?? "unknown"}: ${String(r?.error?.message ?? "remote file helper error").slice(0, 200)}`);
+    throw new Error(`${r?.error?.code ?? "unknown"}: ${maskClip(String(r?.error?.message ?? "remote file helper error"), 200, { exec: true })}`);
   };
   const read = async (fs: FsCalls, f: Found, want: number): Promise<{ bytes: Uint8Array; size: number }> => {
     const key = `${f.real}\0${f.size}\0${f.mtimeMs}\0${want}`;

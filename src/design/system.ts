@@ -38,6 +38,7 @@
 // and the ones that refer to them), and for a mode named dark `@media (prefers-color-scheme: dark) { :root:not([data-
 // theme]) { … } }`. A reference becomes var(--other), so a mode's change reaches every token built on it. Pure: the
 // same files give the same bytes.
+import { maskClip } from "../mask.ts"; // (Stage 6.2l, D345: a token's description is masked whole before its cut; not in the CSS)
 
 export const SYSTEM_DIR = ".pi/design";
 export const MAX_FILE_BYTES = 512 * 1024;
@@ -284,7 +285,7 @@ function walk(node: any, path: string[], inherited: string | undefined, file: st
     if ("$value" in child) {
       if (out.size >= MAX_TOKENS) { issues.push({ file, message: `more than ${MAX_TOKENS} tokens: the rest left out` }); return; }
       const ext = isObj(child.$extensions) ? (isObj(child.$extensions.piayn) ? child.$extensions.piayn : isObj(child.$extensions["com.pi-pocket"]) ? child.$extensions["com.pi-pocket"] : {}) : {};
-      out.set(here.join("."), { name: here.join("."), path: here, ...(typeof child.$type === "string" || type ? { type: typeof child.$type === "string" ? child.$type : type } : {}), value: child.$value, ...(typeof child.$description === "string" ? { description: child.$description.slice(0, 300) } : {}), ext });
+      out.set(here.join("."), { name: here.join("."), path: here, ...(typeof child.$type === "string" || type ? { type: typeof child.$type === "string" ? child.$type : type } : {}), value: child.$value, ...(typeof child.$description === "string" ? { description: maskClip(child.$description, 300, { exec: true }) } : {}), ext });
     } else walk(child, here, type, file, out, issues, depth + 1);
   }
 }

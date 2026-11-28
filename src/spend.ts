@@ -48,6 +48,7 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { defineDoc, UsageDoc } from "@earendil-works/pi-durable";
 import { registerExtension } from "./features/extensions.ts";
 import { hiddenLink, linkKind } from "./links.ts";
+import { errLine } from "./mask.ts";
 
 /** The switch (Settings > Extensions): on by default (counting is local; off: no counting, no prices). */
 export const SPEND_EXTENSION = "spend";
@@ -357,7 +358,7 @@ export function createSpendLedger(o: SpendLedgerOptions) {
         for (const [x] of cids) dirtyCounted.add(x);
         if (head) dirtyHead = true;
         if (lim) dirtyLimits = true;
-        if (phase !== "closed") o.log(`spend: not written (${String(e?.message ?? e).slice(0, 160)}); kept for the next write`);
+        if (phase !== "closed") o.log(`spend: not written (${errLine(e, 160)}); kept for the next write`);
       } finally { writing = undefined; }
     })();
     await writing;
@@ -370,7 +371,7 @@ export function createSpendLedger(o: SpendLedgerOptions) {
     const ids = [...booked];
     booked.clear();
     if (!o.onBooked || phase === "closed") return;
-    try { o.onBooked(ids); } catch (e: any) { o.log(`spend: limit check failed (${String(e?.message ?? e).slice(0, 160)})`); }
+    try { o.onBooked(ids); } catch (e: any) { o.log(`spend: limit check failed (${errLine(e, 160)})`); }
   };
 
   /** Books the queued ledger values in commit order. */
@@ -409,7 +410,7 @@ export function createSpendLedger(o: SpendLedgerOptions) {
   // would book nothing more until a restart: what one commit throws is logged (the first few) and the next is read
   let unread = 0;
   const onCommit = (pub: any) => {
-    try { readCommit(pub); } catch (e: any) { if (++unread <= 20) o.log(`spend: a commit was not read (${String(e?.message ?? e).slice(0, 160)})`); }
+    try { readCommit(pub); } catch (e: any) { if (++unread <= 20) o.log(`spend: a commit was not read (${errLine(e, 160)})`); }
   };
   // (pi-durable 1.5, Stage 4.7j: subscribeCommits became observeCommits, an observer with advance and end)
   const observation = h.observeCommits({ advance: onCommit, end: () => {} });
@@ -505,7 +506,7 @@ export function createSpendLedger(o: SpendLedgerOptions) {
     if (doc) st = { ...initial(), ...structuredClone(doc) };
     limitsKnown = true;
   })().catch((e: any) => {
-    if (phase !== "closed") o.log(`spend: the limits were not read (${String(e?.message ?? e).slice(0, 160)})`);
+    if (phase !== "closed") o.log(`spend: the limits were not read (${errLine(e, 160)})`);
   })]).finally(() => endRead()));
   /** Reads the doc and, with the switch on, books what the ledger missed (see sync). Once. */
   const load = (): Promise<void> => (loadP ??= (async () => {
@@ -521,13 +522,13 @@ export function createSpendLedger(o: SpendLedgerOptions) {
     if ((phase as string) !== "closed") scanned = true; // (a scan cut short by close returns early: not scanned)
   })().catch((e: any) => {
     if ((phase as string) === "closed") return; // (a scan cut short by close: the harness closing under it)
-    o.log(`spend: load failed (${String(e?.message ?? e).slice(0, 160)}); counting starts at the next start`);
+    o.log(`spend: load failed (${errLine(e, 160)}); counting starts at the next start`);
   }).finally(() => { loaded = true; endRead(); endLoad(); }));
 
   /** The switch turned on: book the gap (the usage while it was off) on today. */
   const resume = (): Promise<void> => {
     if (phase !== "ready" || !enabled()) return Promise.resolve();
-    return runSync().catch((e: any) => { if ((phase as string) !== "closed") o.log(`spend: resume failed (${String(e?.message ?? e).slice(0, 160)})`); });
+    return runSync().catch((e: any) => { if ((phase as string) !== "closed") o.log(`spend: resume failed (${errLine(e, 160)})`); });
   };
 
   // ---- token limits (Stage 3.4i) ----
