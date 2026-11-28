@@ -193,6 +193,12 @@ export type Notify = { taskId: number; key: string };
  * deleteSessionLocked). Sent under the key its follower sleeps on (the held message's request id).
  */
 export const MessageGone = defineSignal({ name: "piayn.message-gone", version: 1, schema: obj({ why: union([lit("withdrawn"), lit("gone")]) }) });
+/**
+ * (Stage 6.1o) A held message a person sent: told to its follower right after the commit that admits it (an admission
+ * must be its commit's first table write), under the key it sleeps on. Only a follower that shows the message at work
+ * again listens (a workflow node held by a Stop: its node runs again); the others wake at its settle.
+ */
+export const HeldSent = defineSignal({ name: "piayn.held-sent", version: 1, schema: obj({}) });
 /** The notify a message this task sends carries: keyed by the message's request id (unique in the session it goes to). */
 export const notifyFor = (runtime: any, requestId: string): Notify => ({ taskId: Number(runtime.taskId), key: requestId });
 /** A task's sleep until the message under request id `key` settles or is gone (no `until`: nothing expires, D284 aside). */

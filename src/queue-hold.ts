@@ -20,9 +20,9 @@
  */
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { InboxDoc } from "@earendil-works/pi-durable";
-import { MessageGone } from "./durable-wait.ts";
+import { HeldSent, MessageGone } from "./durable-wait.ts";
 import { HeldDoc, type HeldItem } from "./held.ts";
-import { clipMasked, maskAll } from "./mask.ts";
+import { clipMasked, errLine, maskAll } from "./mask.ts";
 import { mcpOrigin, noteMcpOrigin } from "./mcp/tools.ts";
 import { queuedRequestIds, takeQueued } from "./queue-move.ts";
 
@@ -110,7 +110,9 @@ export function createQueueHold(deps: QueueHoldDeps) {
     if (typeof keys === "string") return keys;
     let n = 0;
     for (const k of keys) {
+      let follower: HeldItem["notify"];
       const sent: boolean = await conv.commit(async (tx: any) => {
+        follower = undefined;
         const meta = await tx.doc(deps.meta, conv.id);
         if (!meta.createdAt || meta.deletedAt) throw deps.gone();
         const doc = await tx.doc(HeldDoc, conv.id);
@@ -123,9 +125,12 @@ export function createQueueHold(deps: QueueHoldDeps) {
         noteMcpOrigin(meta, it.requestId, it.entry as any); // (its own origin: a person's leaves the gate as it is)
         if (meta.archivedAt) delete meta.archivedAt;
         meta.updatedAt = Date.now();
+        follower = it.notify;
         return true;
       }, context);
       if (sent) n++;
+      // (Stage 6.1o) its follower hears it went (a workflow node runs again); a crash before it: it hears at the settle
+      if (sent && follower) await deps.harness().signal(follower.taskId, HeldSent, follower.key, {}, context).catch((e: any) => deps.log(`session ${conv.id}: a held message's follower not told it went (${errLine(e)})`));
     }
     return n;
   }

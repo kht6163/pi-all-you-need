@@ -547,8 +547,9 @@ export function createSubagents(deps: SubagentDeps) {
   const workflows = createWorkflows({
     meta: deps.meta, subagentsDoc: SubagentsDoc, log: deps.log, harness: deps.harness, projectOf: deps.projectOf,
     levels: deps.levels, models, maxChildren: MAX_CHILDREN, messageKind: SUBAGENT_MESSAGE_KIND, childInstructions,
-    removeTools: () => [tool, ...(deps.removeTools?.() ?? [])], send: (id, text, requestId, signal, entry) => deps.send(id, text, requestId, signal, entry), stop: deps.stop,
+    removeTools: () => [tool, ...(deps.removeTools?.() ?? [])], send: (id, text, requestId, signal, entry, how) => deps.send(id, text, requestId, signal, entry, how), stop: deps.stop,
     outcomeOf: (runtime, context, sid, subId) => outcomeOf(runtime, context, sid, subId) as any, whileHeld,
+    reportOf: (context, sid, s) => reportOf(context, sid, s) as any, // (Stage 6.1o: a node followed by notify)
     errorOutcome: (e, signal) => errorReport(e, signal) as any, putReports, modelFailed: MODEL_FAILED,
     ...(deps.files ? { files: deps.files } : {}), onChange: (id) => { changed(id); try { deps.onWorkflows?.(id); } catch {} },
   });

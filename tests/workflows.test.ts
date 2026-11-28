@@ -362,7 +362,9 @@ describe("Stage 5.2i: plan mode, the writes guard, the subagent actions and the 
     // a person keeps its session busy; the agent's send revives the node, whose brief waits in that queue
     await send(c, solo, `STUB_BASH:sleep 20.${TAG}`);
     await until(solo, (s) => s.busy && s.items.some((x: any) => x.type === "tool" && x.status === "running"));
-    await call(parent, wf("send", { run: "wf1", node: "solo", message: "after your work" }));
+    // (Stage 6.1o) the brief works on a command until the test opens its gate, so the run is seen at work again once sent
+    const again = gate(folder(), "held-solo");
+    await call(parent, wf("send", { run: "wf1", node: "solo", message: `STUB_BASH:${again.cmd}` }));
     let abort: any;
     await poll("a held brief", async () => (abort = (await c.post(`/api/sessions/${solo}/abort`, {})).j).held >= 1, { every: 100, last: () => abort });
     st = await until(parent, (s) => !s.busy && wfReports(s).length === 2 && s, 30_000);
@@ -370,8 +372,12 @@ describe("Stage 5.2i: plan mode, the writes guard, the subagent actions and the 
     expect(st.workflows.find((r: any) => r.id === "wf1")).toMatchObject({ status: "paused", pauseWhy: "held" });
     await until(solo, (s) => !s.busy);
     expect((await c.post(`/api/sessions/${solo}/held`, { action: "send" })).j).toEqual({ sent: 1 });
+    // sent: the node runs again before its brief is answered (Stage 6.1o: the held brief's Send wakes its node task)
+    st = await until(parent, (s) => { const r = s.workflows?.find((x: any) => x.id === "wf1"); return r?.status === "running" && r.nodes.find((n: any) => n.id === "solo")?.state === "running" && s; });
+    expect(wfReports(st).length).toBe(2);
+    again.open();
     st = await until(parent, (s) => !s.busy && wfReports(s).length === 3 && s, 30_000);
-    expect(wfReports(st)[2]).toContain("- solo: stub reply: after your work");
+    expect(wfReports(st)[2]).toStartWith("[workflow wf1 completed: 1/1 nodes");
   }, 60_000);
 });
 

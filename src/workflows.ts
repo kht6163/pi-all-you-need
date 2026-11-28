@@ -26,9 +26,9 @@
  *
  * Nothing here imports src/subagents.ts or src/agent.ts (they import this): what it needs comes in WorkflowDeps.
  */
-import { defineDoc, defineTask, LiveDoc } from "@earendil-works/pi-durable";
+import { defineDoc, defineTask, LiveDoc, SubmissionSettled } from "@earendil-works/pi-durable";
 import { onDocValue } from "./durable-views.ts";
-import { BACKGROUND, signalOf, terminal } from "./durable-wait.ts";
+import { BACKGROUND, HeldSent, MessageGone, notifyFor, parkUntilEnded, signalOf, sleepFor, submissionOf, terminal, withdrawStranded, wokeFor, type Notify, type Settled } from "./durable-wait.ts";
 import { createLinkedSession } from "./linked-session.ts";
 import { chooseLinkedModel, keyOf, type LinkedModelDeps } from "./linked-models.ts";
 import { errLine, maskAll, maskClip, maskExec } from "./mask.ts";
@@ -350,10 +350,12 @@ export type WorkflowDeps = {
   removeTools: () => any[];
   /** Stops session `id`'s current work (src/subagents.ts SubagentDeps.stop). */
   stop: (id: string) => Promise<void>;
-  /** src/subagents.ts SubagentDeps.send. */
-  send: (id: string, text: string, requestId: string, signal: AbortSignal | undefined, entry?: { kind: string; data: Record<string, unknown> }) => Promise<string | undefined>;
+  /** src/subagents.ts SubagentDeps.send (`how.notify`, Stage 6.1o: the node task that follows it). */
+  send: (id: string, text: string, requestId: string, signal: AbortSignal | undefined, entry?: { kind: string; data: Record<string, unknown> }, how?: { notify?: Notify }) => Promise<string | undefined>;
   /** How a submission of a child ended (src/subagents.ts outcomeOf). */
   outcomeOf: (runtime: any, context: any, sessionId: string, subId: number) => Promise<NodeOutcome | { held: HeldItem }>;
+  /** (Stage 6.1o) The outcome of a settled message (src/subagents.ts reportOf: outcomeOf's mapping). */
+  reportOf: (context: any, sessionId: string, s: Settled) => Promise<NodeOutcome>;
   /** Waits while a held message is in child `sid`'s held list (src/subagents.ts whileHeld). */
   whileHeld: (runtime: any, sid: number, key: string, context: any) => Promise<void>;
   /** A delivery's error as an outcome (src/subagents.ts errorReport). */
@@ -377,7 +379,12 @@ function wakeKey(doc: any, sa: any, meta: any): string {
 
 /** The node task's input. */
 type NodeInput = { run: string; node: string; attempt: number; sessionId: string; name: string; text: string; requestId: string; deps: string[] };
-type NodeCheckpoint = { phase: "deliver" } | { phase: "follow"; key: string; request: string };
+// (Stage 6.1o, D343) A node task made from 6.1o on starts at "send": its brief goes out with a notify keyed by its request
+// id and the task sleeps on it (src/durable-wait.ts sleepFor; no invocation while the node works). "settle" reads what
+// woke it; a person's Stop held the brief: the node is held and the task sleeps on the held brief's request id in "held",
+// where the person's Send (HeldSent) makes the node run again; an Interrupt moved it: "moved" once the interrupt task
+// ended. "deliver" and "follow" stay with their old waits for a task made before (same name, version, phases).
+type NodeCheckpoint = { phase: "deliver" } | { phase: "follow"; key: string; request: string } | { phase: "send" } | { phase: "settle"; key: string } | { phase: "moved"; key: string } | { phase: "held"; key: string };
 
 export function createWorkflows(deps: WorkflowDeps) {
   const changed = (id: unknown) => { try { deps.onChange(String(id)); } catch {} };
@@ -493,24 +500,94 @@ export function createWorkflows(deps: WorkflowDeps) {
     }
     await record(runtime, context, input, out);
   };
+  /** What it depends on must be there (a person or an agent may have removed a file): recorded failed when not. */
+  const depsThere = async (runtime: any, context: any, input: NodeInput, place: Place | undefined): Promise<boolean> => {
+    if (!place) return true;
+    for (const d of input.deps) {
+      if (!(await handoffThere(place, input.run, d))) {
+        await record(runtime, context, input, { status: "failed", why: `handoff_missing: ${handoffPath(input.run, d)} is not there` });
+        return false;
+      }
+    }
+    return true;
+  };
+  // ---- (Stage 6.1o, D343) the brief followed by notify ----
+  const settleOn = (key: string) => sleepFor<NodeCheckpoint>({ phase: "settle", key }, key);
+  /** Held by a person's Stop: also woken by its Send, which makes the node run again. */
+  const heldOn = (key: string) => ({ status: "sleeping" as const, checkpoint: { phase: "held" as const, key }, signals: [SubmissionSettled.key(key), MessageGone.key(key), HeldSent.key(key)] });
+  /** What woke a sleep on `key`, to its end: an outcome recorded, or the next sleep or wait. */
+  const woke = async (runtime: any, context: any, input: NodeInput, key: string, again: (key: string) => any) => {
+    const signal = signalOf(runtime, context);
+    let o: NodeOutcome;
+    try {
+      const w = await wokeFor(runtime, key, context);
+      if (!w) { await runtime.commit(() => again(key), context); return; } // (nothing came for it yet)
+      if (w.kind === "moved") {
+        if (await parkUntilEnded<NodeCheckpoint>(runtime, deps.harness(), { phase: "moved", key: w.requestId }, w.by, context)) return;
+        return afterMove(runtime, context, input, w.requestId);
+      }
+      if (w.kind === "held") {
+        // the node held, as the old follow did, in the commit that puts the task to sleep on the held brief
+        await runtime.commit(async (tx: any) => {
+          const doc: WorkflowsState = await tx.doc(WorkflowDoc, runtime.conversationId);
+          const n = own(own(doc.runs, input.run)?.nodes, input.node);
+          if (n && n.attempt === input.attempt && n.sessionId === input.sessionId && n.state === "running") { n.state = "held"; doc.tick++; }
+          return heldOn(w.requestId);
+        }, context);
+        changed(runtime.conversationId);
+        return;
+      }
+      o = w.kind === "gone" ? { status: "stopped", why: w.why === "gone" ? "its session was deleted" : "the user withdrew its brief" } : await deps.reportOf(context, input.sessionId, w.s);
+    } catch (e: any) { o = deps.errorOutcome(e, signal); }
+    await settle(runtime, context, input, o, await placeOf(runtime.conversationId, context));
+  };
+  /** The submission a moved brief went out as: slept on; none (its task never sent it): stopped, as 6.1k. */
+  const afterMove = async (runtime: any, context: any, input: NodeInput, key: string) => {
+    let sub: number | undefined;
+    try { sub = await submissionOf(deps.harness(), input.sessionId, key, context); }
+    catch (e: any) { return settle(runtime, context, input, deps.errorOutcome(e, signalOf(runtime, context)), await placeOf(runtime.conversationId, context)); }
+    if (sub === undefined) return settle(runtime, context, input, { status: "stopped" }, await placeOf(runtime.conversationId, context));
+    await woke(runtime, context, input, key, settleOn); // (settled already: recorded now, without a sleep)
+  };
   const NodeTask = defineTask<NodeInput, NodeCheckpoint, null>({
     name: "piayn.workflow-node",
     version: 1,
-    initial: () => ({ phase: "deliver" }),
+    initial: () => ({ phase: "send" }),
     phases: {
+      // (Stage 6.1o) the brief with this task's notify; then a sleep until it settles
+      send: async (task, runtime, context) => {
+        const input = task.input;
+        const signal = signalOf(runtime, context);
+        const place = await placeOf(runtime.conversationId, context);
+        if (!(await depsThere(runtime, context, input, place))) return;
+        let subId: string | undefined;
+        try { subId = await deps.send(input.sessionId, input.text, input.requestId, signal, { kind: deps.messageKind, data: { fromId: String(runtime.conversationId) } }, { notify: notifyFor(runtime, input.requestId) }); }
+        catch (e: any) { return settle(runtime, context, input, deps.errorOutcome(e, signal), place); }
+        if (subId === undefined) return settle(runtime, context, input, { status: "stopped", why: "its session was deleted" }, place);
+        // (queued behind what a failed run left in an idle session: taken back now)
+        await withdrawStranded(deps.harness(), Number(input.sessionId), context, Number(subId)).catch((e) => { if (signal?.aborted) throw e; });
+        await woke(runtime, context, input, input.requestId, settleOn); // (settled already: recorded now, without a sleep)
+      },
+      settle: async (task, runtime, context) => woke(runtime, context, task.input, (task.state.checkpoint as { key: string }).key, settleOn),
+      // (held by a person's Stop) sent: the node runs again and the task sleeps on the brief's settle; else as settle
+      held: async (task, runtime, context) => {
+        const input = task.input;
+        const { key } = task.state.checkpoint as { key: string };
+        const sent = await runtime.readSignal(HeldSent, key, context);
+        if (sent?.kind === "value" && !(await runtime.readSignal(SubmissionSettled, key, context))) {
+          await resumed(runtime, context, input);
+          changed(runtime.conversationId);
+          await runtime.commit(() => sleepFor<NodeCheckpoint>({ phase: "settle", key }, key), context);
+          return;
+        }
+        return woke(runtime, context, input, key, heldOn);
+      },
+      moved: async (task, runtime, context) => afterMove(runtime, context, task.input, (task.state.checkpoint as { key: string }).key),
       deliver: async (task, runtime, context) => {
         const input = task.input;
         const signal = signalOf(runtime, context);
         const place = await placeOf(runtime.conversationId, context);
-        // what it depends on must be there (a person or an agent may have removed a file)
-        if (place) {
-          for (const d of input.deps) {
-            if (!(await handoffThere(place, input.run, d))) {
-              await record(runtime, context, input, { status: "failed", why: `handoff_missing: ${handoffPath(input.run, d)} is not there` });
-              return;
-            }
-          }
-        }
+        if (!(await depsThere(runtime, context, input, place))) return;
         let o: NodeOutcome | { held: HeldItem };
         try {
           const subId = await deps.send(input.sessionId, input.text, input.requestId, signal, { kind: deps.messageKind, data: { fromId: String(runtime.conversationId) } });
