@@ -728,6 +728,16 @@ export class StreamMasker {
     flush() {
         if (this.pending) { const out = this.pending; this.pending = ""; this.hasWs = false; this.emit(this.mask(out)); }
     }
+    /**
+     * (Stage 6.2f, D345) Drops what is held, unmasked and never emitted, and returns it: output that will never be shown
+     * (src/bash-tool.ts: what came before an SSH host's window skip is outside the window for good).
+     */
+    discard(): string {
+        const out = this.pending;
+        this.pending = "";
+        this.hasWs = false;
+        return out;
+    }
     private release(cut: number) {
         const out = this.pending.slice(0, cut);
         this.pending = this.pending.slice(cut);

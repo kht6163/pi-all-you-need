@@ -21,6 +21,21 @@ export const BASH_MAX_TIMEOUT_SEC = 1800;
 export const bashTimeout = (asked: unknown, def: number, max: number): number => Math.min(typeof asked === "number" && asked > 0 ? asked : def, max);
 export type SafeBashOptions = { defaultTimeoutSec?: number; maxTimeoutSec?: number; maxBytes?: number; maxLines?: number; spillDir?: string };
 
+/** Output an environment omitted (pi-durable ShellOutputSkip: an SSH host's window, src/ssh/remote-run.ts windowCut). */
+export type OutputSkip = { bytes: number; newlines: number; endsWithNewline: boolean };
+/** Text dropped as a skip. */
+const skipOf = (text: string): OutputSkip => {
+  let n = 0;
+  for (let i = text.indexOf("\n"); i !== -1; i = text.indexOf("\n", i + 1)) n++;
+  return { bytes: Buffer.byteLength(text, "utf8"), newlines: n, endsWithNewline: text.endsWith("\n") };
+};
+/** Two omissions one after the other as one: the counts added, the later one's end (an empty one changes nothing). */
+const joinSkips = (a: OutputSkip | undefined, b: OutputSkip): OutputSkip | undefined => {
+  if (b.bytes <= 0) return a;
+  if (!a || a.bytes <= 0) return { bytes: b.bytes, newlines: b.newlines, endsWithNewline: b.endsWithNewline };
+  return { bytes: a.bytes + b.bytes, newlines: a.newlines + b.newlines, endsWithNewline: b.endsWithNewline };
+};
+
 export function createSafeBashTool(opts: SafeBashOptions) {
   return safeBash(createBashTool({
     // cwd stays pi-durable's (the env's cwd: the project root); HOME is the sandbox's (createConfinedEnv piaynHome)
@@ -47,17 +62,30 @@ export function safeBash<B extends ReturnType<typeof createBashTool>>(base: B, o
     outputLimits: { ...(base as any).outputLimits, retain: "tail", maxBytes: opts.maxBytes ?? 16 * 1024, maxLines: opts.maxLines ?? 400 },
     execute: async (args: any, api: any, context: any) => {
       const timeout = bashTimeout(args.timeout, defaultTimeout, maxTimeout);
-      let skipped = 0;
+      // (Stage 6.2f, D345) an omission goes with the next text emitted, before it (pi-durable's OutputBuffer.push(chunk,
+      // skipped)): `skipped += skip` added an object to a number ("0[object Object]": NaN counts, truncated lost) and
+      // put the text held back before a skip after it. That text can never be in the window (what follows a skip is
+      // more than the window): it is dropped, counted in the skip.
+      let skipped: OutputSkip | undefined;
       const masker = new StreamMasker((text) => {
         const s = skipped;
-        skipped = 0;
+        skipped = undefined;
         s ? api.output(text, s) : api.output(text);
       });
+      const skip = (s: OutputSkip) => {
+        skipped = joinSkips(skipped, skipOf(masker.discard()));
+        skipped = joinSkips(skipped, { bytes: Number(s.bytes) || 0, newlines: Number(s.newlines) || 0, endsWithNewline: s.endsWithNewline === true });
+      };
+      /** Everything held out now, an omission at the end too (it counts, with no text after it). */
+      const flush = () => {
+        masker.flush();
+        if (skipped) { const s = skipped; skipped = undefined; api.output("", s); }
+      };
       let spillPath: string | undefined;
       const maskedApi = new Proxy(api, {
         get(t, p, r) {
-          if (p === "output") return (text: string, skip?: number) => { if (skip) skipped += skip; masker.push(String(text)); };
-          if (p === "retainedOutput") return () => { masker.flush(); return t.retainedOutput(); };
+          if (p === "output") return (text: string, s?: OutputSkip) => { if (s && typeof s === "object") skip(s); masker.push(String(text)); };
+          if (p === "retainedOutput") return () => { flush(); return t.retainedOutput(); };
           if (p === "diagnostic") return (d: any) => {
             const m = /^Full output: (.+)$/.exec(d?.message ?? "");
             if (m) { spillPath = m[1]; return t.diagnostic({ ...d, message: "Output exceeded the limit; only the tail is kept." }); }
@@ -75,7 +103,7 @@ export function safeBash<B extends ReturnType<typeof createBashTool>>(base: B, o
         }
         return result;
       } finally {
-        try { masker.flush(); } catch {}
+        try { flush(); } catch {}
         if (spillPath && opts.spillDir && spillPath.startsWith(opts.spillDir + sep)) rmSync(dirname(spillPath), { recursive: true, force: true });
       }
     },
