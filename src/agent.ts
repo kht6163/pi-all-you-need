@@ -9,7 +9,7 @@ import { ARCHIFY_ID } from "./archify.ts";
 import { ARCHIFY_TOOL, createArchifyTool, type ArchifyToolDeps } from "./archify-tool.ts";
 import { ASK_EXTENSION, ASK_TOOL, createAskTool, type AskBoard } from "./ask.ts"; // the Ask card (Stage 4.1d, D192)
 import { BACKGROUND_EXTENSION, createBackgroundTool, type BackgroundToolDeps } from "./background.ts"; // background tasks (Stage 3.9v, D180)
-import { createLspTools, LSP_EXTENSION, type LspToolDeps } from "./lsp/tool.ts";
+import { createLspTools, LSP_EXTENSION, withLspCheck, type LspToolDeps } from "./lsp/tool.ts";
 import { createSafeBashTool } from "./bash-tool.ts";
 import { reservingReader, type CompactionSettings } from "./compaction.ts"; // when a model's context compacts (Stage 3.9x, D182)
 import { DESIGN_EXTENSION } from "./design/limits.ts"; // design mode's switch (Stage 4.0a, D189)
@@ -1143,24 +1143,13 @@ export async function openAgent(opts: AgentOptions) {
   // The language servers' tools (Stage 3.9p, D176): created once; installed while the lsp switch is on (below). A write
   // or an edit that worked gets the errors it added to its file appended (src/lsp/tool.ts afterEdit), inside its lock.
   const lspTools = opts.lsp ? createLspTools(opts.lsp) : undefined;
-  function withLspCheck<T extends { name: string; execute: (...a: any[]) => any }>(tool: T): T {
-    if (!lspTools) return tool;
-    return {
-      ...tool,
-      execute: async (args: any, api: any, c: any) => {
-        const res = await tool.execute(args, api, c);
-        if (res?.isError || !Array.isArray(res?.output) || !ext.isEnabled(LSP_EXTENSION)) return res;
-        const note = await lspTools.afterEdit(api, callPath(tool.name, args)?.path, c?.abortSignal).catch(() => undefined);
-        return note ? { ...res, output: [...res.output, { type: "text", text: `\n\n${note}` }] } : res;
-      },
-    };
-  }
+  const lspChecked = <T extends { name: string; execute: (...a: any[]) => any }>(tool: T): T => withLspCheck(tool, lspTools, () => ext.isEnabled(LSP_EXTENSION));
   const piayn = defineExtension({
     name: "piayn",
     tasks: [scheduleTask as any, queueMove.task as any],
     // Same names: they replace CodingTools' tools. Each runs behind the session's read/write lock (codemode.ts): a
     // script's nested calls may run in parallel, and bash / write / edit must never race another tool (read is shared).
-    tools: [lockedTool(ct.get("read"), "shared"), lockedTool(withLspCheck(ct.get("write")), "exclusive"), lockedTool(withLspCheck(ct.get("edit")), "exclusive"),
+    tools: [lockedTool(ct.get("read"), "shared"), lockedTool(lspChecked(ct.get("write")), "exclusive"), lockedTool(lspChecked(ct.get("edit")), "exclusive"),
       lockedTool(createSafeBashTool({ spillDir: opts.spillDir }) as any, "exclusive")],
     hooks: [hook(ToolTask, {
       // A tool call whose arguments held an exact known secret (write/edit content, oldText/newText, a bash command, a

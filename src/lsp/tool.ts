@@ -12,6 +12,7 @@ import { Type } from "../schema.ts";
 import { relative } from "node:path";
 import { registerExtension } from "../features/extensions.ts";
 import { clipMasked, errLine, maskClip, maskExec } from "../mask.ts";
+import { callPath } from "../codemode.ts";
 import { LspError } from "./client.ts";
 import { fileUri, uriPath, type LspInstance, type LspManager, type LspTarget } from "./manager.ts";
 
@@ -280,6 +281,25 @@ export function createLspTools(deps: LspToolDeps) {
     } catch { return undefined; }
   };
   return { lsp, rename, afterEdit };
+}
+
+/**
+ * A write or an edit with the errors it added to its file appended (afterEdit; src/agent.ts wraps write and edit with it,
+ * inside their lock): while `on()` (the lsp switch) and the result is a success with output. Anything else, a park too
+ * (pi-durable 1.6: no output; Stage 6.1c, tests/park-guards.test.ts), is returned as it is; `cancel` and the rest of the
+ * tool are kept. Without the language servers (`check` undefined): the tool itself. (Moved here from agent.ts in 6.1c.)
+ */
+export function withLspCheck<T extends { name: string; execute: (...a: any[]) => any }>(tool: T, check: { afterEdit: (api: any, path: unknown, signal?: AbortSignal) => Promise<string | undefined> } | undefined, on: () => boolean): T {
+  if (!check) return tool;
+  return {
+    ...tool,
+    execute: async (args: any, api: any, c: any) => {
+      const res = await tool.execute(args, api, c);
+      if (res?.isError || !Array.isArray(res?.output) || !on()) return res;
+      const note = await check.afterEdit(api, callPath(tool.name, args)?.path, c?.abortSignal).catch(() => undefined);
+      return note ? { ...res, output: [...res.output, { type: "text", text: `\n\n${note}` }] } : res;
+    },
+  };
 }
 
 /**

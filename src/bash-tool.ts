@@ -22,9 +22,7 @@ export const bashTimeout = (asked: unknown, def: number, max: number): number =>
 export type SafeBashOptions = { defaultTimeoutSec?: number; maxTimeoutSec?: number; maxBytes?: number; maxLines?: number; spillDir?: string };
 
 export function createSafeBashTool(opts: SafeBashOptions) {
-  const maxTimeout = opts.maxTimeoutSec ?? BASH_MAX_TIMEOUT_SEC;
-  const defaultTimeout = Math.min(opts.defaultTimeoutSec ?? BASH_DEFAULT_TIMEOUT_SEC, maxTimeout);
-  const base = createBashTool({
+  return safeBash(createBashTool({
     // cwd stays pi-durable's (the env's cwd: the project root); HOME is the sandbox's (createConfinedEnv piaynHome)
     prepare: (execution, api: any) => {
       // an SSH remote project's env (Stage 3.9e1, src/ssh/env.ts): the host's captured login environment stays (review I5)
@@ -32,7 +30,17 @@ export function createSafeBashTool(opts: SafeBashOptions) {
       execution.inheritEnv = false;
       execution.env = toolEnv(String(api?.env?.piaynHome ?? api?.env?.cwd ?? "/"));
     },
-  });
+  }), opts);
+}
+
+/**
+ * piayn's bash around pi-durable's `base`: its timeout, output caps and the streamed output's masking. What `base`
+ * returns goes back as it is (a park too: pi-durable 1.6, Stage 6.1c, tests/park-guards.test.ts), but for the spill
+ * file's path; `cancel` and the rest of the tool are kept.
+ */
+export function safeBash<B extends ReturnType<typeof createBashTool>>(base: B, opts: SafeBashOptions): B {
+  const maxTimeout = opts.maxTimeoutSec ?? BASH_MAX_TIMEOUT_SEC;
+  const defaultTimeout = Math.min(opts.defaultTimeoutSec ?? BASH_DEFAULT_TIMEOUT_SEC, maxTimeout);
   return {
     ...base,
     description: `${base.description.replace(/ If truncated, full output is saved to a temp file\./, "")} Runs in a sandbox that only sees the project folder. The timeout is ${defaultTimeout}s unless you pass \`timeout\` (seconds): give a long build, install or test run the time it needs, up to ${maxTimeout}s. Start servers, watchers and anything that should keep running with the background tool instead.`,

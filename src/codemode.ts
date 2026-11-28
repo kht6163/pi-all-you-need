@@ -57,7 +57,26 @@ export type CodemodeRuntime = ReturnType<typeof createCodemodeRuntime>;
 export const CODEMODE_TIMEOUT_MS = 30 * 60_000;
 /** The error a nested call with a known secret in its arguments gets (the same text as the beforeTool refusal). */
 export const SECRET_REFUSAL = "refused: arguments contain a secret value";
-const refusedResult = () => ({ output: [], isError: true, diagnostics: [{ severity: "error", code: "blocked", message: `Tool call blocked: ${SECRET_REFUSAL}` }] });
+const refusedResult = (why = SECRET_REFUSAL) => ({ output: [], isError: true, diagnostics: [{ severity: "error", code: "blocked", message: `Tool call blocked: ${why}` }] });
+
+/**
+ * (Stage 6.1c, D339) Tools whose execute may park (pi-durable 1.6 ToolPark: sleep until a time or a signal, or wait for
+ * tasks, then run again once woken; the Ask card, src/ask.ts) are marked with parkingTool. A script cannot wait for a
+ * wake: pi-durable's code mode awaits a nested call to its end, so a parked one would hold the script's worker and its
+ * time cap (CODEMODE_TIMEOUT_MS, timeout_ms) until it woke, and a resume past them fails. So guardedApi refuses a
+ * script's call to a marked tool before it runs (after pi-pocket (MIT) fbad1090 src/server/extensions/codemode.ts
+ * parked(), which cancels a park its own code mode already got: in pi-durable's a nested call's park cannot be taken
+ * back). A parking tool for the model alone (callers ["model"], as ask) is never a script's anyway.
+ */
+const PARKS = Symbol.for("piayn.tool.parks");
+export function parkingTool<T extends object>(tool: T): T {
+  (tool as any)[PARKS] = true;
+  return tool;
+}
+/** Whether `tool` is marked as one that may park (a wrapper that spreads the tool keeps the mark). */
+export const parksCall = (tool: unknown): boolean => !!tool && typeof tool === "object" && (tool as any)[PARKS] === true;
+/** The refusal a script's call to a parking tool gets (the nested call's error, "Tool call blocked: ..."). */
+export const PARK_REFUSAL = (name: string) => `refused: ${name} waits to be woken (a person's answer, a signal), which a script cannot do: call it directly`;
 /**
  * One sandbox per process. Workers alive across all sessions are capped (default 4, PIAYN_CODEMODE_WORKERS 1-16): a
  * full cap fails the call at once. A worker is released on its actual exit (Bun: may lag the result).
@@ -313,10 +332,17 @@ function guardedApi(api: any, refusedArgs: WeakSet<object>, log?: (...a: unknown
       return typeof v === "function" ? v.bind(t) : v;
     },
   });
+  // (Stage 6.1c) the callable tools that may park, read once per script run (its agent's)
+  let parking: Promise<Set<string>> | undefined;
   const executeTool = async (name: string, args: any, ctx: any, o: any) => {
     if ((args && typeof args === "object" && refusedArgs.has(args)) || containsKnownSecretDeep(args ?? {})) {
       log?.(`tool call refused: ${String(name).slice(0, 40)} (nested in codemode) in session ${api?.conversationId ?? "?"}: arguments contain a secret value`);
       return refusedResult();
+    }
+    parking ??= Promise.resolve(api.agent(ctx)).then((a: any) => new Set<string>((a?.callable ?? []).filter(parksCall).map((t: any) => String(t?.name))), () => new Set<string>());
+    if ((await parking).has(String(name))) {
+      log?.(`tool call refused: ${String(name).slice(0, 40)} (nested in codemode) in session ${api?.conversationId ?? "?"}: it may park`);
+      return refusedResult(PARK_REFUSAL(String(name)));
     }
     const r = await api.executeTool(name, args, ctx, o);
     if (onNested) await onNested(name, r).catch(() => {});
