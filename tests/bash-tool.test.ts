@@ -146,6 +146,11 @@ describe("an SSH host's window start (Stage 6.2g, D345)", () => {
     expect([parts(res.structuredOutput.output, PEM), parts(kept.text, PEM), kept.text.includes("after 0\n")]).toEqual([[], [], true]);
   });
 
+  test("(review) a skip with no text after it: the next text's start is judged as the window's start", async () => {
+    const { res } = await run([["x".repeat(100)], ["", { bytes: 30_000, newlines: 0, endsWithNewline: false }], [`${KNOWN.slice(6)} ${"y".repeat(100)}`]]);
+    expect([parts(res.structuredOutput.output, KNOWN), res.structuredOutput.output]).toEqual([[], ` ${"y".repeat(100)}`]);
+  });
+
   test("a cut that splits nothing loses nothing: the same as before (and as the whole output)", async () => {
     const raw = `${"line one two three\n".repeat(3000)}`;
     const { kept } = await run(windowed([raw]));

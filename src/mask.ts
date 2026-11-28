@@ -425,34 +425,67 @@ const multiLineKnown = (): string[] => {
 /** A side of a text that is whole lines of a longer one, cut off there at a line break. */
 export type LineSide = "start" | "end" | "both";
 /**
+ * A known value's parts that a cut at a line break can leave (lineCutAt): its end from just after each of its line
+ * breaks, its start up to each one (the break, or a "\r" before it, kept or not); each also as exec masking shows it
+ * (another known value inside it masked: the text lineCutAt sees is exec-masked). Remade when the set grew.
+ */
+let lineParts: { size: number; parts: { ends: string[]; starts: string[] }[] } = { size: -1, parts: [] };
+const linePartsOf = () => {
+    if (lineParts.size !== known.size) {
+        const size = known.size;
+        const parts = multiLineKnown().map((v) => {
+            const ends = new Set<string>(), starts = new Set<string>();
+            // (the masked forms only for a value that holds another known value or a token: each is a masking)
+            const inner = containsKnownSecret(v.slice(1)) || containsKnownSecret(v.slice(0, -1));
+            const add = (set: Set<string>, part: string) => { set.add(part); if (inner) set.add(maskExec(part)); };
+            for (let i = v.indexOf("\n"); i !== -1; i = v.indexOf("\n", i + 1)) {
+                const rest = v.slice(i + 1);
+                if (rest) add(ends, rest);
+                // (a start shorter than the value: one with its last line break is the whole value, masked whole)
+                for (const p of [v.slice(0, i), v.slice(0, i + 1), v[i - 1] === "\r" ? v.slice(0, i - 1) : ""]) if (p && p.length < v.length) add(starts, p);
+            }
+            return { ends: [...ends], starts: [...starts] };
+        });
+        lineParts = { size, parts };
+    }
+    return lineParts.parts;
+};
+/** Letters and digits a part needs to count, outside markers (a JSON credential's "}" or "{" line is no secret, and
+ * common in code; a part another value's masking made "[REDACTED]" holds nothing of the value). */
+const LINE_PART_MIN = 8;
+const meaningful = (s: string): boolean => {
+    let n = 0;
+    for (const c of s.replace(/\[(?:CUT-)?REDACTED\]|\[UNSCANNED\]/g, "")) if (/[\p{L}\p{N}]/u.test(c) && ++n >= LINE_PART_MIN) return true;
+    return false;
+};
+/**
  * (Stage 6.2h, D345) For exec-masked text that is whole lines of a longer raw text cut off at a line break before it
  * (`side` "start"), after it ("end") or both: how many characters at its start and at its end are part of a known value
  * holding a line break (a PEM in a secret env value) that such a cut split, which no exact match recognizes any more.
- * At the start: the value's end from just after one of its line breaks; at the end: its start up to one of them (the
- * break, or a "\r" before it, kept or not); `whole`: the text lies inside one (both sides, from after a break to one).
- * A value without a line break is never split at a line break. A part that is only whitespace counts as none.
+ * At the start: the value's end from just after one of its line breaks (also when the text ends where that end does,
+ * before the value's own last line break: a trimmed text); at the end: its start up to one of them; `whole`: the text
+ * lies inside one (both sides, from after a break to one). Each also as exec masking shows it. A value without a line
+ * break is never split at a line break. A part with fewer than 8 letters or digits counts as none.
  */
 export function lineCutAt(text: string, side: LineSide): { head: number; tail: number; whole: boolean } {
     let head = 0, tail = 0;
-    const vals = multiLineKnown();
-    if (!vals.length || !text) return { head, tail, whole: false };
+    if (!text || !multiLineKnown().length) return { head, tail, whole: false };
     const atStart = side !== "end", atEnd = side !== "start";
-    const some = (s: string) => s.trim() !== "";
-    for (const v of vals) {
-        for (let i = v.indexOf("\n"); i !== -1; i = v.indexOf("\n", i + 1)) {
-            if (atStart) {
-                const rest = v.slice(i + 1);
-                if (rest.length > head && some(rest) && text.startsWith(rest)) head = rest.length;
-                if (atEnd && rest.length > text.length && some(text) && rest.startsWith(text) && (text.endsWith("\n") || /^\r?\n/.test(rest.slice(text.length)))) return { head: text.length, tail: 0, whole: true };
-            }
-            if (atEnd) {
-                for (const p of [v.slice(0, i), v.slice(0, i + 1), v[i - 1] === "\r" ? v.slice(0, i - 1) : ""]) {
-                    if (p.length > tail && some(p) && text.endsWith(p)) tail = p.length;
+    const whole = { head: text.length, tail: 0, whole: true };
+    for (const { ends, starts } of linePartsOf()) {
+        if (atStart) {
+            for (const r of ends) {
+                if (r.length > head && text.startsWith(r) && meaningful(r)) head = r.length;
+                if (r.length > text.length && r.startsWith(text)) {
+                    const after = r.slice(text.length);
+                    // inside it (both sides cut at its line breaks), or its whole end without its last line break
+                    if (((atEnd && (text.endsWith("\n") || /^\r?\n/.test(after))) || /^\r?\n$/.test(after)) && meaningful(text)) return whole;
                 }
             }
         }
+        if (atEnd) for (const p of starts) if (p.length > tail && text.endsWith(p) && meaningful(p)) tail = p.length;
     }
-    return head + tail >= text.length && (head || tail) ? { head: text.length, tail: 0, whole: true } : { head, tail, whole: false };
+    return head + tail >= text.length && (head || tail) ? whole : { head, tail, whole: false };
 }
 /**
  * (Stage 6.2h, D345) lineCutAt's parts replaced by [CUT-REDACTED] (the whole text by one when it lies inside a value).

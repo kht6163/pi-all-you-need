@@ -247,11 +247,12 @@ describe("Feature 3: uploads", () => {
     expect([slugName(across80).includes(K.slice(0, 10)), displayName(across200, "f").includes(K.slice(0, 10))]).toEqual([true, true]);
     const a = await up.save("9", across80, x), b = await up.save("9", across200, x);
     for (const r of [a, b]) expect([JSON.stringify(r).includes(K.slice(0, 6)), r.name.startsWith("file"), r.display.startsWith("file")]).toEqual([false, true, true]);
-    // a value the cleaning changes (":" and " " become "_"; before: "x_Q62k_upload_Hj5Rt9Lw_y.txt", also shown), and a
-    // credential whose pattern the cleaning breaks (before: "report_Bearer_AbCdEfGhIjKlMnOp.txt")
-    expect([slugName(`x ${K2} y.txt`), slugName("report Bearer AbCdEfGhIjKlMnOp.txt")]).toEqual(["x_Q62k_upload_Hj5Rt9Lw_y.txt", "report_Bearer_AbCdEfGhIjKlMnOp.txt"]);
-    const c = await up.save("9", `x ${K2} y.txt`, x), d = await up.save("9", "report Bearer AbCdEfGhIjKlMnOp.txt", x);
-    for (const r of [c, d]) expect([JSON.stringify(r).includes("Hj5Rt9Lw") || JSON.stringify(r).includes("AbCdEfGh"), r.name.startsWith("file"), r.display.startsWith("file")]).toEqual([false, true, true]);
+    // a known value the cleaning changes (":" and " " become "_"; before: "x_Q62k_upload_Hj5Rt9Lw_y.txt", also shown)
+    expect(slugName(`x ${K2} y.txt`)).toBe("x_Q62k_upload_Hj5Rt9Lw_y.txt");
+    const c = await up.save("9", `x ${K2} y.txt`, x);
+    expect([JSON.stringify(c).includes("Hj5Rt9Lw"), c.name.startsWith("file"), c.display.startsWith("file")]).toEqual([false, true, true]);
+    // (review) the original's patterns are not judged: an ordinary name with "Basic " stays as it was stored before
+    expect((await up.save("9", "Basic Accounting.xlsx", x)).name).toBe("Basic_Accounting.xlsx");
     // an ordinary long name: as before
     expect(await up.save("9", `${"n".repeat(120)}.md`, x)).toMatchObject({ name: `${"n".repeat(80)}.md`, display: `${"n".repeat(120)}.md` });
   });

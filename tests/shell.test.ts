@@ -88,8 +88,9 @@ describe("src/shell.ts", () => {
     const both = runOutput({ stdout: pad(`${SECRET.slice(20)}\nout\n`, SHELL_MAX_BYTES), stderr, truncated: true });
     expect([both.startsWith("out\n"), both.includes(SECRET.slice(20)), both.includes(SECRET.slice(9))]).toEqual([true, false, false]);
     for (const [o, t] of [[`${SECRET.slice(9)}\nnext\n`, true], ["whole\n", false]] as const) expect(runOutput({ stdout: o, stderr: "", truncated: t })).toBe(shellOutput(o, t));
-    // nothing cut: stdout then stderr, masked
+    // nothing cut: stdout then stderr, masked; (review) a value across the junction is masked as the joined call did
     expect(runOutput({ stdout: "a\n", stderr: `b ${SECRET}\n`, truncated: false })).toBe("a\nb [REDACTED]\n");
+    expect(runOutput({ stdout: `out ${SECRET.slice(0, 12)}`, stderr: `${SECRET.slice(12)} err\n`, truncated: false })).toBe("out [REDACTED] err\n");
   });
 
   test("terminal escapes are stripped (colors, titles, links), also one inside a secret before masking", () => {

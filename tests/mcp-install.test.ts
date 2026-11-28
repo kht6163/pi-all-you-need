@@ -185,7 +185,8 @@ describe("pure parts", () => {
   }, 30_000);
 
   test("(Stage 6.2h, D345) runHost: the lines of a known value with line breaks show none of it (before: each line as it was)", async () => {
-    const ML = "Q62i install BEGIN\nIn5In5In5In5\nQ62i install END"; // synthetic, at most 42 characters
+    const ML = "Q62i instBEGIN\nIn5In5In5In5\nQ62i instEND"; // synthetic, at most 42 characters (tests/shell.test.ts "5.9r")
+    expect(ML.length).toBeLessThanOrEqual(42);
     registerSecret(ML, "install test value with line breaks");
     const script = "console.log('setup: ' + process.env.M + ' done'); console.log('next line')";
     const root = join(tmp, "lines62h");

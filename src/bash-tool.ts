@@ -76,12 +76,18 @@ export function safeBash<B extends ReturnType<typeof createBashTool>>(base: B, o
       // line, or at a line break), before this masking: the rest of a known value or a login token it split is no longer
       // recognized (exact match, hash) and was in the model's output. It is dropped too, counted in the skip (rawCutStart:
       // a known value's end, line breaks too; the base64url run it starts with, up to 42 characters).
+      // (a skip with no text after it, or a text all dropped: the next text starts where the cut was, judged then)
+      let startPending = false;
+      const cutStart = (text: string): string => {
+        const cut = rawCutStart(text);
+        if (cut > 0) skipped = joinSkips(skipped, skipOf(text.slice(0, cut)));
+        startPending = cut === text.length;
+        return text.slice(cut);
+      };
       const skip = (s: OutputSkip, text: string): string => {
         skipped = joinSkips(skipped, skipOf(masker.discard()));
         skipped = joinSkips(skipped, { bytes: Number(s.bytes) || 0, newlines: Number(s.newlines) || 0, endsWithNewline: s.endsWithNewline === true });
-        const cut = rawCutStart(text);
-        if (cut > 0) skipped = joinSkips(skipped, skipOf(text.slice(0, cut)));
-        return text.slice(cut);
+        return cutStart(text);
       };
       /** Everything held out now, an omission at the end too (it counts, with no text after it). */
       const flush = () => {
@@ -91,7 +97,7 @@ export function safeBash<B extends ReturnType<typeof createBashTool>>(base: B, o
       let spillPath: string | undefined;
       const maskedApi = new Proxy(api, {
         get(t, p, r) {
-          if (p === "output") return (text: string, s?: OutputSkip) => { masker.push(s && typeof s === "object" ? skip(s, String(text)) : String(text)); };
+          if (p === "output") return (text: string, s?: OutputSkip) => { masker.push(s && typeof s === "object" ? skip(s, String(text)) : startPending ? cutStart(String(text)) : String(text)); };
           if (p === "retainedOutput") return () => { flush(); return t.retainedOutput(); };
           if (p === "diagnostic") return (d: any) => {
             const m = /^Full output: (.+)$/.exec(d?.message ?? "");

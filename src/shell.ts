@@ -79,7 +79,8 @@ export function shellOutput(raw: string, truncated: boolean): string {
 export function runOutput(r: { stdout: string; stderr: string; truncated: boolean }, maxBytes = SHELL_MAX_BYTES): string {
   if (!r.stderr) return shellOutput(r.stdout, r.truncated);
   const cut = (s: string) => r.truncated && Buffer.byteLength(s, "utf8") >= maxBytes - 3;
-  return shellOutput(r.stdout, cut(r.stdout)) + shellOutput(r.stderr, cut(r.stderr));
+  // (masked again joined: a known value across the junction, stdout's end and stderr's start, as the joined call masked it)
+  return maskExec(shellOutput(r.stdout, cut(r.stdout)) + shellOutput(r.stderr, cut(r.stderr)));
 }
 
 /** A command's outcome as stored in its entry (`command` and `output` exec-masked). */

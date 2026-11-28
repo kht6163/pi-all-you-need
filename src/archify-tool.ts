@@ -133,7 +133,8 @@ export function finalizeOutput(r: { stdout?: string; stderr?: string; truncated?
   const e = maskClip(err, Infinity, { exec: true, ...(cut(err) ? { cut: "end" as const } : {}) });
   if (e.length >= max) return clipMasked(e, max, { end: true });
   const room = max - e.length - 1;
-  return `${room > 0 ? maskClip(out, room, { exec: true, end: true, ...(cut(out) ? { cut: "end" as const } : {}) }) : ""}\n${e}`;
+  // (masked again joined: a known value across "\n" between them, as the joined call masked it)
+  return maskExec(`${room > 0 ? maskClip(out, room, { exec: true, end: true, ...(cut(out) ? { cut: "end" as const } : {}) }) : ""}\n${e}`);
 }
 /** A receipt's gates as fixed words (the card's and a design version's). */
 export const gateWords = (gates: Record<string, any>) => Object.fromEntries(GATES.filter((g) => word(gates?.[g])).map((g) => [g, gates[g] as string]));

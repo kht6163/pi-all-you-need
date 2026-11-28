@@ -121,7 +121,8 @@ describe("pure parts", () => {
   });
 
   test("(Stage 6.2h, D345) stderrLine: a line of a known value with line breaks shows none of it (before: each line as it was)", () => {
-    const ML = "Q62i stdio BEGIN\nSt0St0St0St0\nQ62i stdio END"; // synthetic, at most 42 characters (tests/shell.test.ts "5.9r")
+    const ML = "Q62i stdioBEGIN\nSt0St0St0St0\nQ62i stdioEND"; // synthetic, at most 42 characters (tests/shell.test.ts "5.9r")
+    expect(ML.length).toBeLessThanOrEqual(42);
     registerSecret(ML, "stdio test value with line breaks");
     const [a, b, c] = ML.split("\n");
     expect([stderrLine(a!), stderrLine(b!), stderrLine(`${c} (boot)`), stderrLine(`key: ${a}`)]).toEqual(["[CUT-REDACTED]", "[CUT-REDACTED]", "[CUT-REDACTED] (boot)", "key: [CUT-REDACTED]"]);

@@ -105,13 +105,12 @@ export const unsafeName = (s: string) => containsKnownSecret(s) || maskAll(s) !=
 /**
  * (Stage 6.2k, D345) A name judged before its cut and its cleaning too: the stored name's stem is cut at 80 characters
  * and its other characters become "_", the shown one is cut at 200: a known value (or a key pattern) across the cut, or
- * holding a character the cleaning changes, left its start in a name that then passed. The original's basename and the
- * uncut form are judged as far as a value across the cut can reach (the longest known value, at least 4096 characters).
+ * a known value holding a character the cleaning changes, left its start in a name that then passed. The uncut form is
+ * judged as far as a value across the cut can reach (the longest known value, at least 4096 characters, counted after
+ * the cleaning), the original's basename for known values only (its patterns: "Basic Accounting.xlsx" is a name).
  */
-const unsafeBefore = (original: string, cut: (reach: number) => string, at: number): boolean => {
-  const reach = at + Math.max(4096, longestKnownSecret());
-  return unsafeName(cut(reach)) || unsafeName(baseOf(String(original ?? "")).slice(0, reach));
-};
+const unsafeBefore = (original: string, cut: (reach: number) => string, at: number): boolean =>
+  unsafeName(cut(at + Math.max(4096, longestKnownSecret()))) || containsKnownSecret(baseOf(String(original ?? "")));
 /**
  * The stored name for an upload. The slug keeps every [A-Za-z0-9._-] character, so the slug of a secret-shaped name
  * is usually the secret itself: such a slug is replaced by a neutral "file.<ext>" ("file" when even the extension is

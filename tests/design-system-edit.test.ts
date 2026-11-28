@@ -41,6 +41,21 @@ const DARK_TEXT = "{\n\t\"color\": {\n\t\t\"gray\": {\n\t\t\t\"900\": { \"$value
 const filesOf = (o: Record<string, string>) => new Map(Object.entries(o));
 const sysOf = async (files: Map<string, string>) => (await loadSystem(memoryFs(files)))!;
 
+// Stage 6.2p (D345, the review of 6.2l): src/design/system.ts's own clip cut the files' text raw into its messages (a
+// JSON.parse error quotes the file; a name, a value), which reach the model through the design tool's answer: a known
+// value across the cut showed its start
+describe("src/design/system.ts messages (Stage 6.2p)", () => {
+  test("a tokens file's JSON error quoting a known value across the 120 cut shows no part of it", async () => {
+    const { registerSecret } = await import("../src/mask.ts");
+    const K = "Q62pDesignTz4Wq8Lm7"; // synthetic, at most 42 characters (tests/shell.test.ts "5.9r" in a serial run); one word
+    registerSecret(K, "design test value");
+    const bad = `{"color": {"x": ${"y".repeat(65)}${K}} }`; // (an unquoted word: JSON.parse quotes it in its message)
+    const s = await loadSystem(memoryFs(new Map([["tokens.json", bad]])));
+    const msgs = JSON.stringify([...(s?.errors ?? []), ...(s?.warnings ?? [])]);
+    expect([msgs.includes("not JSON"), msgs.includes(K.slice(0, 6))]).toEqual([true, false]);
+  });
+});
+
 describe("src/design/system-edit.ts", () => {
   test("systemEditsOf: base and edits checked into new objects; bad shapes 400 bad_system_edit", () => {
     const ok = systemEditsOf({ base: { "tokens.json": H("a") }, edits: [{ mode: "default", path: "color.gray.900", value: "#000000" }] });

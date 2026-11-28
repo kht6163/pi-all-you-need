@@ -11,7 +11,7 @@
  *   address to connect to (an IPv4 first); an IP literal must itself be in the class.
  * - isSelfTarget: piayn's own and the service targets (ports on loopback-class addresses, hosts on every port).
  * - egressHeaders / pinnedTarget / tlsName: the request to exactly the checked IP, Host and TLS serverName the name.
- * Imports only node:net and src/netproxy.ts.
+ * Imports only node:net and src/netproxy.ts (which imports src/mask.ts, a module without imports: Stage 6.2l).
  */
 import { isIP } from "node:net";
 import { type AddressClass, addressClass, type LookupFn, resolveChecked } from "./netproxy.ts";

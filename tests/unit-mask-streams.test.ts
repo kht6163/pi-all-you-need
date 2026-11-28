@@ -389,26 +389,38 @@ describe("Stage 6.2h (D345): line cuts of a known value that holds line breaks",
   // synthetic (not a real key): a PEM-like value in a secret env value, its lines alone unrecognizable by exact match;
   // at most 42 characters (a token's end; the known set never shrinks: the files after this one in a serial run keep
   // it), registered when this block runs
-  const PEM = "Q62h BEGIN\nMq3Mq3\nVx7Vx7\nLp9Lp9\nQ62h END";
+  // (each line with 8 letters or digits: a shorter part, a JSON credential's "}", is no secret and is common in code)
+  const PEM = "Q62hBEGINx\nMq3Mq3Mq3\nVx7Vx7Vx7\nQ62hENDxx";
   const LINES = PEM.split("\n");
-  beforeAll(() => { expect(PEM.length).toBeLessThanOrEqual(42); registerSecret(PEM, "test value with line breaks"); });
+  // the review's cases: a JSON credential (its "{" and "}" lines), a value holding another known value (masked first), a
+  // value ending in a line break
+  const JSONV = '{\n "k": "Zq8Wv4Lm2Np6"\n}', INNER = "Kq62hInner123456", OUTER = `Q62hOUTER\nsec=${INNER}\nNn7tail8x`, TRAIL = "Q62hTrailA1\nQ62hTrailB2\n";
+  beforeAll(() => {
+    for (const v of [PEM, JSONV, INNER, OUTER, TRAIL]) { expect(v.length).toBeLessThanOrEqual(42); registerSecret(v, "test value with line breaks"); }
+  });
   /** The value's 6-character pieces that are in `o` (not only dashes or spaces). */
   const parts = (o: string) => Array.from({ length: PEM.length - 5 }, (_, i) => PEM.slice(i, i + 6)).filter((p) => /[^-\s]/.test(p) && !p.includes("\n") && o.includes(p));
 
   test("lineCut: the value's end at a cut start, its start at a cut end, all of a text inside it; else the text as it is", async () => {
     const { lineCut, lineCutAt } = await import("../src/mask.ts");
-    const tail3 = LINES.slice(3).join("\n"), head3 = LINES.slice(0, 3).join("\n");
+    const tail3 = LINES.slice(2).join("\n"), head3 = LINES.slice(0, 2).join("\n");
     expect(lineCut(`${tail3}\nafter\nmore`, "start")).toBe("[CUT-REDACTED]\nafter\nmore");
     expect(lineCut(`before\nkey = ${head3}`, "end")).toBe("before\nkey = [CUT-REDACTED]"); // (a value may start inside a line)
     expect(lineCut(`before\n${head3}\n`, "end")).toBe("before\n[CUT-REDACTED]"); // its line break kept
-    expect(lineCut(LINES.slice(2, 4).join("\n"), "both")).toBe("[CUT-REDACTED]");
-    expect(lineCut(`${LINES.slice(2, 4).join("\n")}\n`, "both")).toBe("[CUT-REDACTED]");
+    expect(lineCut(LINES.slice(1, 3).join("\n"), "both")).toBe("[CUT-REDACTED]");
+    expect(lineCut(`${LINES.slice(1, 3).join("\n")}\n`, "both")).toBe("[CUT-REDACTED]");
     expect(lineCut(`${tail3}\nmid\n${head3}`, "both")).toBe("[CUT-REDACTED]\nmid\n[CUT-REDACTED]");
     // a side that was not cut is not judged; nothing of the value: as it is; a whole value is exec-masked before
     expect([lineCut(`${tail3}\nafter`, "end"), lineCut(`before\n${head3}`, "start"), lineCut("plain\ntext", "both"), lineCut("[REDACTED]\nx", "both")]).toEqual([`${tail3}\nafter`, `before\n${head3}`, "plain\ntext", "[REDACTED]\nx"]);
     // a line inside the value but not a whole line of it (not where a line cut lands), and \r\n lines
     expect(lineCut(LINES[2]!.slice(1), "both")).toBe(LINES[2]!.slice(1));
     expect(lineCutAt("x", "both")).toEqual({ head: 0, tail: 0, whole: false });
+    // (review) a JSON credential's "}" or "{" line is code too: kept; its key line is not
+    expect([lineCut("}\nfoo();\n", "start"), lineCut("const x = {", "end"), lineCut(' "k": "Zq8Wv4Lm2Np6"\n}\nnext', "start")]).toEqual(["}\nfoo();\n", "const x = {", "[CUT-REDACTED]\nnext"]);
+    // (review) another known value inside the split one is exec-masked before: the part still goes (before: "Nn7tail8x")
+    expect(lineCut(maskExec(`sec=${INNER}\nNn7tail8x\nmore`), "start")).toBe("[CUT-REDACTED]\nmore");
+    // (review) a text that ends where the value's end does, before its own last line break (gh's stderr trimmed)
+    expect(lineCut("Q62hTrailB2", "start")).toBe("[CUT-REDACTED]");
   });
 
   test("the read tool: offset, limit and the line limit inside the value show none of its lines (before: they were the model's)", async () => {
@@ -419,21 +431,24 @@ describe("Stage 6.2h (D345): line cuts of a known value that holds line breaks",
     const tool: any = createReadTool();
     mkdirSync(join(ws, "lines62h"), { recursive: true });
     const f = join(ws, "lines62h", "env.txt");
-    // the value from line 11 to line 15; 2000 lines (the read's line limit) end inside it with 1996 before it
+    // the value from line 11 to line 14; 2000 lines (the read's line limit) end inside it with 1997 before it
     const before = Array.from({ length: 10 }, (_, i) => `line ${i + 1}`).join("\n");
     writeFileSync(f, `${before}\nKEY=${PEM}\nafter 1\nafter 2\n`);
     const big = join(ws, "lines62h", "big.txt");
-    writeFileSync(big, `${Array.from({ length: 1996 }, (_, i) => `row ${i}`).join("\n")}\n${PEM}\nend\n`);
+    writeFileSync(big, `${Array.from({ length: 1997 }, (_, i) => `row ${i}`).join("\n")}\n${PEM}\nend\n`);
     const read = async (path: string, args: Record<string, unknown> = {}) => {
       const raw: any = await tool.execute({ path, ...args }, { env }, ctx);
       return { raw: raw.output[0].text as string, seen: readCutTail({ name: "read", arguments: { path, ...args } }, maskExecDeep(raw)) as any };
     };
     const cases: [string, Record<string, unknown>, string][] = [
       [f, { offset: 13 }, "[CUT-REDACTED]\nafter 1\nafter 2\n"], // starts inside it
-      [f, { limit: 13 }, `${before}\nKEY=[CUT-REDACTED]`], // ends inside it
-      [f, { offset: 13, limit: 2 }, "[CUT-REDACTED]"], // inside it
-      [f, { offset: 12, limit: 5 }, "[CUT-REDACTED]\nafter 1"], // its end, then a line
-      [big, {}, `${Array.from({ length: 1996 }, (_, i) => `row ${i}`).join("\n")}\n[CUT-REDACTED]`], // the 2000-line limit
+      [f, { limit: 12 }, `${before}\nKEY=[CUT-REDACTED]`], // ends inside it
+      [f, { offset: 12, limit: 2 }, "[CUT-REDACTED]"], // inside it
+      [f, { offset: 12, limit: 4 }, "[CUT-REDACTED]\nafter 1"], // its end, then a line
+      // (second review) a fractional limit or offset: read.js's diagnostic prints them as given ("4.5 more lines … 13.5")
+      [f, { limit: 12.5 }, `${before}\nKEY=[CUT-REDACTED]`],
+      [f, { offset: 12.5, limit: 2 }, "[CUT-REDACTED]"],
+      [big, {}, `${Array.from({ length: 1997 }, (_, i) => `row ${i}`).join("\n")}\n[CUT-REDACTED]`], // the 2000-line limit
     ];
     for (const [path, args, want] of cases) {
       const { raw, seen } = await read(path, args);
@@ -441,7 +456,7 @@ describe("Stage 6.2h (D345): line cuts of a known value that holds line breaks",
       expect([JSON.stringify(args), seen.output[0].text, seen.structuredOutput, parts(JSON.stringify(seen))]).toEqual([JSON.stringify(args), want, want, []]);
     }
     // the whole file, and a range that cuts no value: the read as it is, byte for byte (the value masked whole)
-    for (const args of [{}, { offset: 2, limit: 3 }, { offset: 16 }]) {
+    for (const args of [{}, { offset: 2, limit: 3 }, { offset: 15 }]) {
       const raw: any = await tool.execute({ path: f, ...args }, { env }, ctx);
       expect(readCutTail({ name: "read", arguments: { path: f, ...args } }, maskExecDeep(raw))).toEqual(maskExecDeep(raw));
     }
@@ -453,14 +468,14 @@ describe("Stage 6.2h (D345): line cuts of a known value that holds line breaks",
     const { maskClip } = await import("../src/mask.ts");
     const old = (s: string) => maskClip(s.trim(), 200, { exec: true });
     for (const l of LINES.slice(1)) expect([l.slice(0, 8), sourceLine(l), parts(old(l)).length > 0]).toEqual([l.slice(0, 8), "[CUT-REDACTED]", true]);
-    expect(sourceLine(`${LINES[4]}  // end`)).toBe("[CUT-REDACTED]  // end");
+    expect(sourceLine(`${LINES[3]}  // end`)).toBe("[CUT-REDACTED]  // end");
     expect(sourceLine(`const k = \`${LINES[0]}`)).toBe("const k = `[CUT-REDACTED]");
     for (const l of ["  export function foo(x: number) {", "x".repeat(500), "", `  ${"é".repeat(300)}`]) expect(sourceLine(l)).toBe(old(l));
   });
 
   test("gh's last stderr line (said): the end of the value shows none of it (before: its last line); a plain one as before", async () => {
     const { said } = await import("../src/github.ts");
-    expect([said(`gh: failed to read the config:\nkey = ${PEM}\n`), said(`warning: x\n${LINES[4]} (then)`), said("a\nHTTP 404: Not Found\n")]).toEqual(["[CUT-REDACTED]", "[CUT-REDACTED] (then)", "HTTP 404: Not Found"]);
+    expect([said(`gh: failed to read the config:\nkey = ${PEM}\n`), said(`warning: x\n${LINES[3]} (then)`), said("a\nHTTP 404: Not Found\n"), said(`gh: error\n${TRAIL}`)]).toEqual(["[CUT-REDACTED]", "[CUT-REDACTED] (then)", "HTTP 404: Not Found", "[CUT-REDACTED]"]);
   });
 
   test("property: lines of a text with values in it, cut anywhere at line breaks: each split value's part (by position) is [CUT-REDACTED], the rest as exec masking whole shows it; maskClip's lines the same, then cut", async () => {

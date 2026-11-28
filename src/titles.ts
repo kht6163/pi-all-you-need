@@ -3,7 +3,8 @@
 // after its first answer, when that message is long (wantsTitle), the session's own model is asked once for a 3-6 word
 // title (agent.ts writeTitle: the request, maskAll, cleanTitle, normalizeTitle, and a commit that keeps a rename). Never
 // another model picked on the side (nobody chose it, and it may cost what nobody agreed to). A reply that is no title (a
-// model thinking aloud, or cut off) leaves the first one. A leaf module: models.ts reads TITLE_PROMPT for the stub.
+// model thinking aloud, or cut off) leaves the first one. A leaf module (but src/mask.ts, which imports nothing): models.ts
+// reads TITLE_PROMPT for the stub.
 import { clipMasked } from "./mask.ts"; // (Stage 6.2n, D345: the request's message and answer, masked, cut where no marker or pair splits)
 
 /** First messages this long (words) or longer get a written title; shorter single-line ones are a title already. */

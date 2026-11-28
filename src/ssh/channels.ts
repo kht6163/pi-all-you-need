@@ -162,7 +162,8 @@ class MuxChannel implements SshChannel {
       const cmd = this.h.setpriv ? [this.h.setpriv, "--pdeathsig", "KILL", "--", this.h.ctx.ssh.real, ...argv] : [this.h.ctx.ssh.real, ...argv];
       p = Bun.spawn(cmd, { cwd: this.h.ctx.cwd, env: madeEnv(this.h.ctx.from), stdin: "pipe", stdout: "pipe", stderr: "pipe" });
     } catch (e: any) {
-      const msg = new TextEncoder().encode(`piayn: the channel could not start: ${errLine(e, 200)}\n`);
+      // (the channel's stderr: the host's output, which the model may read: exec level, Stage 6.2l)
+      const msg = new TextEncoder().encode(`piayn: the channel could not start: ${errLine(e, 200, { exec: true })}\n`);
       this.finish({ code: 255, signal: null }, msg);
       return;
     }

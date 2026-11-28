@@ -48,6 +48,10 @@ describe("finalizeOutput (a finalize without a receipt)", () => {
     expect(old(r).includes(KNOWN.slice(0, 11))).toBe(true);
     const now = finalizeOutput(r);
     expect([now.includes(KNOWN.slice(0, 6)), now.endsWith("o [CUT-REDACTED]\nfinalize: failed\n"), now.length <= 4000]).toEqual([false, true, true]);
+    // (review) a value with a line break across the "\n" between them: masked as the joined call did
+    const ML = "Q62jP1xxxxxxx\nQ62jP2yyyyyyy";
+    registerSecret(ML, "archify test value with a line break");
+    expect(finalizeOutput({ stdout: `x ${ML.split("\n")[0]}`, stderr: `${ML.split("\n")[1]} y`, truncated: false })).toBe("x [REDACTED] y");
     // not truncated, a long stderr, no stderr, empty: the old output byte for byte
     for (const x of [{ stdout: `a ${KNOWN} b\n`, stderr: "err", truncated: false }, { stdout: "x".repeat(9000), stderr: `${"y".repeat(3990)} ${KNOWN}`, truncated: false },
       { stdout: "x".repeat(9000), stderr: "z".repeat(5000), truncated: false }, { stdout: `p ${KNOWN.slice(0, 9)}`, stderr: "", truncated: true }, { stdout: "", stderr: "", truncated: false }, { stdout: "", stderr: "only", truncated: false }]) {

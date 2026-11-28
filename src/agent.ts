@@ -1858,8 +1858,9 @@ export function readCutTail(call: any, result: any) {
   return { ...result, output: out, ...structured, diagnostics };
 }
 
-/** read's diagnostic when a limit stopped before the file's end (pi-durable 1.6 tools/read.js). */
-const READ_MORE_LINES = /^\d+ more lines in file\. Use offset=\d+ to continue\.$/;
+/** read's diagnostic when a limit stopped before the file's end (pi-durable 1.6-1.7 tools/read.js; its numbers as the
+ * call gave them: a limit or an offset may be fractional or negative, "5.5 more lines … offset=13.5"). */
+const READ_MORE_LINES = /^\S+ more lines in file\. Use offset=\S+ to continue\.$/;
 /** readCutTail's line cuts: the read's text (and its structuredOutput, the same text) with lineCut on the cut sides. */
 function readLineCut(call: any, result: any) {
   const t = result?.details?.truncation;

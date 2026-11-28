@@ -37,8 +37,9 @@
 // The compiled CSS: `:root { --<path joined by -> : value }`, then `[data-theme="<mode>"]` per mode (the tokens it changes
 // and the ones that refer to them), and for a mode named dark `@media (prefers-color-scheme: dark) { :root:not([data-
 // theme]) { … } }`. A reference becomes var(--other), so a mode's change reaches every token built on it. Pure: the
-// same files give the same bytes.
-import { maskClip } from "../mask.ts"; // (Stage 6.2l, D345: a token's description is masked whole before its cut; not in the CSS)
+// same files give the same CSS bytes (a token's description, not in the CSS, is masked with the known values of the
+// moment: Stage 6.2l, D345).
+import { maskClip } from "../mask.ts"; // (Stage 6.2l, D345: a token's description is masked whole before its cut)
 
 export const SYSTEM_DIR = ".pi/design";
 export const MAX_FILE_BYTES = 512 * 1024;
@@ -67,7 +68,9 @@ export type DesignSystem = {
 };
 
 const isObj = (v: unknown): v is Record<string, any> => !!v && typeof v === "object" && !Array.isArray(v);
-const clip = (s: string, n = 60) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+// (Stage 6.2p, D345) the files' text in a message (a value, a name, JSON.parse's error quoting the file) masked whole
+// before its cut (exec: the design tool's answer is the model's), the same length; it was cut raw
+const clip = (s: string, n = 60) => maskClip(s, n, { exec: true, more: "…" });
 const REF = /^\{([A-Za-z0-9_.-]{1,400})\}$/;
 
 // ---- values ------------------------------------------------------------------------------------------------------------
