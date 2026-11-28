@@ -1241,6 +1241,38 @@ describe("Stage 5.9p: an MCP result's raw cuts hide the fragment a known value o
   });
 });
 
+// Stage 6.2o (D345; D327's candidate "the cost of the known-value loops"): knownEndAt, cutTail and cutLastWord tried every
+// length k of every known value (values times their length: with 1000 values of 1.5 KB, rawCutStart took 21 ms, a
+// cut-marked maskClip 5 ms; 3000: 59 and 15). Now only the places where the value holds the text's first (last)
+// character. The same results: the old loops are the reference, over values and texts of three Greek letters (many
+// partial matches; no other known value of this file can match their ends).
+describe("Stage 6.2o: the known-value loops try only where the text's end character is, with the old results", () => {
+  const M = require("../src/mask.ts");
+  let seed = 62_15;
+  const rnd = (n: number) => { seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5; return (seed >>> 0) % n; };
+  const G = "αβγ";
+  const greek = (n: number) => Array.from({ length: n }, () => G[rnd(3)]).join("");
+  // (at most 42 characters: tests/shell.test.ts "5.9r" is not after this file, but stay short as every test file does)
+  const VALS = Array.from({ length: 40 }, () => greek(16 + rnd(27)));
+  const refEndAt = (text: string, from = 0) => { let to = from; for (const sec of VALS) for (let k = Math.min(sec.length - 1, text.length); k > to; k--) if (text.startsWith(sec.slice(sec.length - k))) { to = k; break; } return to; };
+  const refPrefix = (text: string, over: number) => { let best = over; for (const sec of VALS) for (let k = Math.min(sec.length - 1, text.length); k > best; k--) if (text.endsWith(sec.slice(0, k))) { best = k; break; } return best; };
+  test("property: knownEndAt, cutTail and the display cut end (cutLastWord) give the old loops' results", () => {
+    for (const v of VALS) M.registerSecret(v, "6.2o loop test value");
+    for (let k = 0; k < 3000; k++) {
+      // a text that starts with a value's end and ends with a value's start, more often than chance
+      const v = VALS[rnd(VALS.length)]!, w = VALS[rnd(VALS.length)]!;
+      const x = `${rnd(2) ? v.slice(rnd(v.length)) : ""}${greek(rnd(30))}${rnd(3) ? " " : ""}${greek(rnd(20))}${rnd(2) ? w.slice(0, 1 + rnd(w.length - 1)) : ""}`;
+      const m = M.maskExec(x);
+      const from = rnd(4) === 0 ? rnd(Math.max(1, m.length)) : 0;
+      expect([k, M.knownEndAt(m, from)]).toEqual([k, refEndAt(m, from)]);
+      const t = refPrefix(m, 0);
+      expect([k, M.cutTail(m).text]).toEqual([k, t ? `${m.slice(0, m.length - t)}[CUT-REDACTED]` : m]);
+      const lw = refPrefix(m, /\S*$/.exec(m)![0].length);
+      expect([k, M.maskClip(x, Infinity, { cut: "end" })]).toEqual([k, maskAll(lw ? `${m.slice(0, m.length - lw)}[CUT-REDACTED]` : m)]);
+    }
+  });
+});
+
 // Stage 6.2l (D345): an error's message cut raw (String(e?.message ?? e).slice(0, N), e.message.slice(...)) and masked
 // later by the log or the route: a known value or a pattern across the cut showed its start. errLine (or maskClip on
 // the message) masks whole first. The exception: the remote helper (piayn-remote.mjs runs on the host, without mask.ts;

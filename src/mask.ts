@@ -358,9 +358,8 @@ export function cutTail(text: string): { text: string; removed: string } {
     let from = text.length;
     if (text.length - i > 0) from = i + Math.max(0, text.length - i - (TOKEN_LENGTH - 1)); // a full token was already checked
     for (const sec of known) {
-        for (let k = Math.min(sec.length - 1, text.length); k > 0 && text.length - k < from; k--) {
-            if (text.endsWith(sec.slice(0, k))) { from = text.length - k; break; }
-        }
+        const k = knownPrefixAt(text, sec, text.length - from);
+        if (k) from = text.length - k;
     }
     if (from === text.length) return { text, removed: "" };
     return { text: `${text.slice(0, from)}[CUT-REDACTED]`, removed: text.slice(from) };
@@ -392,12 +391,29 @@ export function cutHead(text: string): { text: string; removed: string } {
  */
 export function knownEndAt(text: string, from = 0): number {
     let to = from;
+    if (!text) return to;
     for (const sec of known) {
-        for (let k = Math.min(sec.length - 1, text.length); k > to; k--) {
-            if (text.startsWith(sec.slice(sec.length - k))) { to = k; break; }
+        // (Stage 6.2o, D345) only where the value holds the text's first character: k from the longest, as before
+        const first = text[0]!, jMax = sec.length - to - 1;
+        for (let j = sec.indexOf(first, Math.max(1, sec.length - text.length)); j !== -1 && j <= jMax; j = sec.indexOf(first, j + 1)) {
+            if (text.startsWith(sec.slice(j))) { to = sec.length - j; break; }
         }
     }
     return to;
+}
+
+/**
+ * (Stage 6.2o, D345) The longest k over `over` (and below the value's length, at most the text's) with `text` ending in
+ * `sec`'s first k characters, 0: none. cutTail's and cutLastWord's rule; it tries only the places in `sec` where the
+ * text's last character is (it tried every k: values times their length, slow with thousands of long known values).
+ */
+function knownPrefixAt(text: string, sec: string, over: number): number {
+    if (!text) return 0;
+    const last = text[text.length - 1]!;
+    for (let p = sec.lastIndexOf(last, Math.min(sec.length - 1, text.length) - 1); p >= 0 && p + 1 > over; p = p > 0 ? sec.lastIndexOf(last, p - 1) : -1) {
+        if (text.endsWith(sec.slice(0, p + 1))) return p + 1;
+    }
+    return 0;
 }
 
 /** The known values that hold a line break (remade when the set grew). */
@@ -471,9 +487,8 @@ export function rawCutStart(text: string): number {
 function cutLastWord(text: string): { text: string; removed: string } {
     let to = /\S*$/.exec(text)![0].length;
     for (const sec of known) {
-        for (let k = Math.min(sec.length - 1, text.length); k > to; k--) {
-            if (text.endsWith(sec.slice(0, k))) { to = k; break; }
-        }
+        const k = knownPrefixAt(text, sec, to);
+        if (k) to = k;
     }
     if (to === 0) return { text, removed: "" };
     return { text: `${text.slice(0, text.length - to)}[CUT-REDACTED]`, removed: text.slice(text.length - to) };
