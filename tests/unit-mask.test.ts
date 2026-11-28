@@ -972,6 +972,66 @@ describe("Stage 5.9m: fence cuts of masked text are maskClip's (ONE_LINE, CLIPPE
   });
 });
 
+// Stage 6.2m (D345; D327's candidate 9, D93.8): PR watch's composeReport cut each value from GitHub raw on its
+// exec-masked text first (shown = maskAll(headSafe(maskExec(s), 1000)), the body at 70,000), then quoted / attribute /
+// clip / oneLine cut the masked text: a pattern secret across the first cut showed its start when masking shrank what
+// came before below the second cut (about 920 characters), and the second split markers ("[REDAC…"). shownValue masks
+// whole and cuts by maskClip with fence.ts's options; a value over the cap is still cut first (a huge one costs little)
+// and that cut's end marked.
+describe("Stage 6.2m: PR watch's report values are maskClip's (shownValue), a raw cut's end marked", () => {
+  const M = require("../src/mask.ts");
+  const F = require("../src/fence.ts");
+  const MARKS = ["[REDACTED]", "[CUT-REDACTED]", "[UNSCANNED]"];
+  test("a URL password across the old 1000 cut, after keys that masking shrank: no part of it (before: its start in the title)", () => {
+    const { shownValue, headSafe, composeReport } = require("../src/pr-watch.ts");
+    const keys = Array.from({ length: 14 }, (_, i) => `sk-proj-${"Ab3x9Qz7".repeat(8).slice(i % 8, i % 8 + 60)} `).join("");
+    const title = `${keys}https://user:pw.secret.value.xyz.longer.part.more@example.com/x`;
+    expect(title.indexOf("pw.secret") < 1000 && title.indexOf("@example") > 1000).toBe(true);
+    expect(F.quoted(maskAll(headSafe(maskExec(title), 1000)), 200)).toContain("user:pw.secret"); // what it showed
+    const v = F.quote(shownValue(title, 200, F.QUOTED));
+    expect([v.includes("pw.secret"), v.startsWith(`“${"[REDACTED] ".repeat(14)}`)]).toEqual([false, true]);
+    // through the report: the title, a check's name, a remark's where and body
+    const w = { repo: "o/n", head: "o/n", number: 1, url: "https://github.com/o/n/pull/1", title, branch: "b", base: "main", by: "u", createdAt: 0, taskId: 1, status: "watching", next: 0, sent: 0, max: 10, since: "2026-01-01T00:00:00.000Z", seen: [], lastNewsAt: 0, errors: 0 };
+    const r = composeReport(w, { state: "OPEN", title, head: "abc1234def", base: "main", mergeable: "MERGEABLE", checks: [{ name: title, state: "failed" }], remarks: [{ id: "c1", kind: "comment", who: "u", at: 1, text: title, where: title }], ignored: 0 }, [{ name: title, text: "log" }]);
+    expect(JSON.stringify(r).includes("pw.secret")).toBe(false);
+  });
+  test("property: each option set gives the old chain's characters but for a marker or a pair at the cut (values up to the cap)", () => {
+    const { shownValue, headSafe } = require("../src/pr-watch.ts");
+    const S = "p62m.report.secret.0a1b.zz9";
+    registerSecret(S);
+    const { rnd, text } = secretTexts(62_13, [S]);
+    const old = (x: string, cap: number) => maskAll(headSafe(maskExec(x), cap));
+    const sets: [string, (x: string, n: number) => string, (x: string, n: number) => string, (x: string) => string][] = [
+      ["quoted", (x, n) => F.quoted(old(x, 1000), n), (x, n) => F.quote(shownValue(x, n, F.QUOTED)), (x) => F.lineTidy(maskAll(x).replace(/\p{Cf}/gu, "").replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, " "))],
+      ["attribute", (x, n) => F.attribute(old(x, 1000), n), (x, n) => shownValue(x, n, F.ATTRIBUTE), (x) => F.lineTidy(maskAll(x).replace(/[<>"\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, " "))],
+      ["clip", (x, n) => F.clip(old(x, 70_000), n), (x, n) => shownValue(x, n, F.CLIPPED, 70_000), (x) => maskAll(x).trim()],
+      ["oneLine", (x, n) => F.oneLine(old(x, 1000), n), (x, n) => shownValue(x, n, F.ONE_LINE), (x) => F.lineTidy(maskAll(x))],
+    ];
+    for (const [name, oldChain, now, whole] of sets) {
+      const why = { same: 0, marker: 0, pair: 0, other: 0 };
+      for (let k = 0; k < 300; k++) {
+        const n = 5 + rnd(150);
+        const x = text(10 + rnd(900));
+        const full = whole(x), r = now(x, n), o = oldChain(x, n), keep = n - 1;
+        const wrap = name === "quoted" ? (s: string) => `“${s.replace(/</g, "‹").replace(/[“”]/g, '"')}”` : (s: string) => s;
+        let w: keyof typeof why = "other";
+        if (r === o) w = "same";
+        else if (full.length > n) {
+          for (let c = keep - 1; c >= 0; c--) {
+            if (r !== wrap(`${full.slice(0, c)}…`)) continue;
+            if (MARKS.some((m) => full.startsWith(m, c) && c + m.length > keep)) w = "marker";
+            else if (c === keep - 1 && full.charCodeAt(c) >= 0xd800 && full.charCodeAt(c) <= 0xdbff) w = "pair";
+            break;
+          }
+        }
+        why[w]++;
+        if (w === "other") throw new Error(`${name}, case ${k}: ${JSON.stringify({ n, r, o })}`);
+      }
+      expect([name, why.other, why.marker > 5, why.same > 150]).toEqual([name, 0, true, true]);
+    }
+  });
+});
+
 // Stage 5.9n (D327): text masked whole, then cut later by a plain slice: the state's items (masked once through the
 // memo; src/transcript.ts clipItems and summarize's error and detail cuts), queue-hold's view, live-now's last words,
 // archify's receipt. Nothing masking hid could show (the cut keeps part of the whole masked text), but a marker or a

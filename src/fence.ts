@@ -78,3 +78,5 @@ export const ONE_LINE: Readonly<ClipOptions> = Object.freeze({ tidy: lineTidy, m
 export const CLIPPED: Readonly<ClipOptions> = Object.freeze({ tidy: (t: string) => t.trim(), more: "…" });
 /** maskClip's options for quoted's cut (then quote() it). */
 export const QUOTED: Readonly<ClipOptions> = Object.freeze({ tidy: (t: string) => lineTidy(quoteClean(t)), more: "…" });
+/** (Stage 6.2m, D345) maskClip's options for attribute's cut. */
+export const ATTRIBUTE: Readonly<ClipOptions> = Object.freeze({ tidy: (t: string) => lineTidy(t.replace(/[<>"\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, " ")), more: "…" });
