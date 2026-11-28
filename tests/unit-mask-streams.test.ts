@@ -2,7 +2,7 @@
 // whitespace secrets in streams (1.6 review 3), PEM shown as is and bounded stream holding (Stage 1.9).
 // Run: bun test tests/unit-mask-streams.test.ts (split out of unit.test.ts in Stage 3.0b; every unit-*.test.ts file
 // builds its own temp root, ports and sandbox).
-import { describe, expect, test } from "bun:test";
+import { beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
@@ -384,4 +384,146 @@ describe("Stage 1.9 (PEM private-key display masking removed; streams hold only 
     expect(s.items.find((x: any) => x.type === "assistant").text).toBe(`here:\n${b64}`);
   });
 });
+
+describe("Stage 6.2h (D345): line cuts of a known value that holds line breaks", () => {
+  // synthetic (not a real key): a PEM-like value in a secret env value, its lines alone unrecognizable by exact match;
+  // at most 42 characters (a token's end; the known set never shrinks: the files after this one in a serial run keep
+  // it), registered when this block runs
+  const PEM = "Q62h BEGIN\nMq3Mq3\nVx7Vx7\nLp9Lp9\nQ62h END";
+  const LINES = PEM.split("\n");
+  beforeAll(() => { expect(PEM.length).toBeLessThanOrEqual(42); registerSecret(PEM, "test value with line breaks"); });
+  /** The value's 6-character pieces that are in `o` (not only dashes or spaces). */
+  const parts = (o: string) => Array.from({ length: PEM.length - 5 }, (_, i) => PEM.slice(i, i + 6)).filter((p) => /[^-\s]/.test(p) && !p.includes("\n") && o.includes(p));
+
+  test("lineCut: the value's end at a cut start, its start at a cut end, all of a text inside it; else the text as it is", async () => {
+    const { lineCut, lineCutAt } = await import("../src/mask.ts");
+    const tail3 = LINES.slice(3).join("\n"), head3 = LINES.slice(0, 3).join("\n");
+    expect(lineCut(`${tail3}\nafter\nmore`, "start")).toBe("[CUT-REDACTED]\nafter\nmore");
+    expect(lineCut(`before\nkey = ${head3}`, "end")).toBe("before\nkey = [CUT-REDACTED]"); // (a value may start inside a line)
+    expect(lineCut(`before\n${head3}\n`, "end")).toBe("before\n[CUT-REDACTED]"); // its line break kept
+    expect(lineCut(LINES.slice(2, 4).join("\n"), "both")).toBe("[CUT-REDACTED]");
+    expect(lineCut(`${LINES.slice(2, 4).join("\n")}\n`, "both")).toBe("[CUT-REDACTED]");
+    expect(lineCut(`${tail3}\nmid\n${head3}`, "both")).toBe("[CUT-REDACTED]\nmid\n[CUT-REDACTED]");
+    // a side that was not cut is not judged; nothing of the value: as it is; a whole value is exec-masked before
+    expect([lineCut(`${tail3}\nafter`, "end"), lineCut(`before\n${head3}`, "start"), lineCut("plain\ntext", "both"), lineCut("[REDACTED]\nx", "both")]).toEqual([`${tail3}\nafter`, `before\n${head3}`, "plain\ntext", "[REDACTED]\nx"]);
+    // a line inside the value but not a whole line of it (not where a line cut lands), and \r\n lines
+    expect(lineCut(LINES[2]!.slice(1), "both")).toBe(LINES[2]!.slice(1));
+    expect(lineCutAt("x", "both")).toEqual({ head: 0, tail: 0, whole: false });
+  });
+
+  test("the read tool: offset, limit and the line limit inside the value show none of its lines (before: they were the model's)", async () => {
+    const { createReadTool } = await import("@earendil-works/pi-durable/tools");
+    const { readCutTail } = await import("../src/agent.ts");
+    const { maskExecDeep } = await import("../src/mask.ts");
+    const env: any = createConfinedEnv(ws, sh, { fs: sfs });
+    const tool: any = createReadTool();
+    mkdirSync(join(ws, "lines62h"), { recursive: true });
+    const f = join(ws, "lines62h", "env.txt");
+    // the value from line 11 to line 15; 2000 lines (the read's line limit) end inside it with 1996 before it
+    const before = Array.from({ length: 10 }, (_, i) => `line ${i + 1}`).join("\n");
+    writeFileSync(f, `${before}\nKEY=${PEM}\nafter 1\nafter 2\n`);
+    const big = join(ws, "lines62h", "big.txt");
+    writeFileSync(big, `${Array.from({ length: 1996 }, (_, i) => `row ${i}`).join("\n")}\n${PEM}\nend\n`);
+    const read = async (path: string, args: Record<string, unknown> = {}) => {
+      const raw: any = await tool.execute({ path, ...args }, { env }, ctx);
+      return { raw: raw.output[0].text as string, seen: readCutTail({ name: "read", arguments: { path, ...args } }, maskExecDeep(raw)) as any };
+    };
+    const cases: [string, Record<string, unknown>, string][] = [
+      [f, { offset: 13 }, "[CUT-REDACTED]\nafter 1\nafter 2\n"], // starts inside it
+      [f, { limit: 13 }, `${before}\nKEY=[CUT-REDACTED]`], // ends inside it
+      [f, { offset: 13, limit: 2 }, "[CUT-REDACTED]"], // inside it
+      [f, { offset: 12, limit: 5 }, "[CUT-REDACTED]\nafter 1"], // its end, then a line
+      [big, {}, `${Array.from({ length: 1996 }, (_, i) => `row ${i}`).join("\n")}\n[CUT-REDACTED]`], // the 2000-line limit
+    ];
+    for (const [path, args, want] of cases) {
+      const { raw, seen } = await read(path, args);
+      expect([JSON.stringify(args), parts(raw).length > 0]).toEqual([JSON.stringify(args), true]); // control: the cut split it
+      expect([JSON.stringify(args), seen.output[0].text, seen.structuredOutput, parts(JSON.stringify(seen))]).toEqual([JSON.stringify(args), want, want, []]);
+    }
+    // the whole file, and a range that cuts no value: the read as it is, byte for byte (the value masked whole)
+    for (const args of [{}, { offset: 2, limit: 3 }, { offset: 16 }]) {
+      const raw: any = await tool.execute({ path: f, ...args }, { env }, ctx);
+      expect(readCutTail({ name: "read", arguments: { path: f, ...args } }, maskExecDeep(raw))).toEqual(maskExecDeep(raw));
+    }
+    rmSync(join(ws, "lines62h"), { recursive: true, force: true });
+  });
+
+  test("the lsp tool's source line: a line of the value shows none of it (before: the line itself); other lines as before", async () => {
+    const { sourceLine } = await import("../src/lsp/tool.ts");
+    const { maskClip } = await import("../src/mask.ts");
+    const old = (s: string) => maskClip(s.trim(), 200, { exec: true });
+    for (const l of LINES.slice(1)) expect([l.slice(0, 8), sourceLine(l), parts(old(l)).length > 0]).toEqual([l.slice(0, 8), "[CUT-REDACTED]", true]);
+    expect(sourceLine(`${LINES[4]}  // end`)).toBe("[CUT-REDACTED]  // end");
+    expect(sourceLine(`const k = \`${LINES[0]}`)).toBe("const k = `[CUT-REDACTED]");
+    for (const l of ["  export function foo(x: number) {", "x".repeat(500), "", `  ${"é".repeat(300)}`]) expect(sourceLine(l)).toBe(old(l));
+  });
+
+  test("property: lines of a text with values in it, cut anywhere at line breaks: each split value's part (by position) is [CUT-REDACTED], the rest as exec masking whole shows it; maskClip's lines the same, then cut", async () => {
+    const { clipMasked, lineCut, maskAll, maskClip } = await import("../src/mask.ts");
+    const { lines: fuzz, VALUES } = lineFuzz();
+    let split = 0;
+    for (let k = 0; k < 1500; k++) {
+      const c = fuzz(k);
+      const want = c.expected();
+      if (want !== maskExec(c.piece)) split++;
+      expect([k, lineCut(maskExec(c.piece), c.side)]).toEqual([k, want]);
+      for (const n of [40, 300, 100_000]) {
+        expect([k, n, maskClip(c.piece, n, { exec: true, lines: c.side })]).toEqual([k, n, clipMasked(want, n)]);
+        expect([k, n, maskClip(c.piece, n, { lines: c.side })]).toEqual([k, n, clipMasked(maskAll(want), n)]);
+      }
+    }
+    expect(VALUES.length).toBeGreaterThan(3);
+    expect(split).toBeGreaterThan(200); // most cases split one
+  });
+});
+
+/**
+ * (Stage 6.2h) Cases for the line-cut property (also run outside the suite at a larger count): a raw text of filler lines
+ * (some long, for maskClip's cut first) with known values that hold line breaks placed in it (a value may start inside
+ * a line and end inside one), a random range of its lines as the piece, and what lineCut must give by position: for
+ * every value occurrence across the piece's start or end, its part in the piece is [CUT-REDACTED] (all of it, one, when
+ * an occurrence holds the whole piece), the rest exec-masked whole.
+ */
+function lineFuzz() {
+  let seed = 0x62e;
+  const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
+  const pick = (n: number) => Math.floor(rnd() * n);
+  const word = (n: number) => Array.from({ length: n }, () => "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"[pick(56)]).join("");
+  // values of 2-3 lines of random words (16 to 42 characters: see the block's PEM), one with \r\n
+  const VALUES = Array.from({ length: 6 }, (_, i) => Array.from({ length: 2 + (i % 2) }, () => `v${i}${word(6 + pick(5))}`).join(i === 3 ? "\r\n" : "\n"));
+  for (const v of VALUES) { expect(v.length).toBeLessThanOrEqual(42); expect(registerSecret(v, "line-cut fuzz value")).toBe(true); }
+  const lines = (k: number) => {
+    seed = 0x62e + k * 7919;
+    let raw = "";
+    const at: [number, number][] = [];
+    const nLines = 3 + pick(30);
+    for (let i = 0; i < nLines; i++) {
+      if (i) raw += "\n";
+      const r = rnd();
+      if (r < 0.3) { const v = VALUES[pick(VALUES.length)]!; const pre = rnd() < 0.3 ? `k${i}=` : ""; raw += pre; at.push([raw.length, raw.length + v.length]); raw += v + (rnd() < 0.3 ? ` # ${word(4)}` : ""); }
+      else raw += rnd() < 0.1 ? `${word(6)} `.repeat(800 + pick(200)) : `line ${i} ${word(pick(12))}`;
+    }
+    const all = raw.split("\n");
+    const a = pick(all.length), b = a + 1 + pick(all.length - a);
+    let ps = 0;
+    for (let i = 0; i < a; i++) ps += all[i]!.length + 1;
+    let piece = all.slice(a, b).join("\n");
+    let pe = ps + piece.length;
+    // the end sometimes with its line break (as a read of whole lines may give)
+    if (b < all.length && rnd() < 0.3) { piece += "\n"; pe += 1; }
+    const side = a > 0 && b < all.length ? "both" as const : a > 0 ? "start" as const : b < all.length ? "end" as const : "both" as const;
+    const cutStart = a > 0, cutEnd = b < all.length;
+    const expected = () => {
+      let head = 0, tail = 0;
+      for (const [s, e] of at) {
+        if (cutStart && s < ps && e > ps) { if (e >= pe) return "[CUT-REDACTED]"; head = Math.max(head, e - ps); }
+        if (cutEnd && s < pe && e > pe) { if (s <= ps) return "[CUT-REDACTED]"; tail = Math.max(tail, pe - s); }
+      }
+      if (head + tail >= piece.length && (head || tail)) return "[CUT-REDACTED]";
+      return `${head ? "[CUT-REDACTED]" : ""}${maskExec(piece.slice(head, piece.length - tail))}${tail ? "[CUT-REDACTED]" : ""}`;
+    };
+    return { piece, side, expected };
+  };
+  return { lines, VALUES };
+}
 const randomBytesHex = (n: number) => require("node:crypto").randomBytes(n).toString("hex").slice(0, n * 2);

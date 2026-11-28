@@ -400,6 +400,55 @@ export function knownEndAt(text: string, from = 0): number {
     return to;
 }
 
+/** The known values that hold a line break (remade when the set grew). */
+let multiLine: { size: number; vals: string[] } = { size: -1, vals: [] };
+const multiLineKnown = (): string[] => {
+    if (multiLine.size !== known.size) multiLine = { size: known.size, vals: [...known].filter((v) => v.includes("\n")) };
+    return multiLine.vals;
+};
+/** A side of a text that is whole lines of a longer one, cut off there at a line break. */
+export type LineSide = "start" | "end" | "both";
+/**
+ * (Stage 6.2h, D345) For exec-masked text that is whole lines of a longer raw text cut off at a line break before it
+ * (`side` "start"), after it ("end") or both: how many characters at its start and at its end are part of a known value
+ * holding a line break (a PEM in a secret env value) that such a cut split, which no exact match recognizes any more.
+ * At the start: the value's end from just after one of its line breaks; at the end: its start up to one of them (the
+ * break, or a "\r" before it, kept or not); `whole`: the text lies inside one (both sides, from after a break to one).
+ * A value without a line break is never split at a line break. A part that is only whitespace counts as none.
+ */
+export function lineCutAt(text: string, side: LineSide): { head: number; tail: number; whole: boolean } {
+    let head = 0, tail = 0;
+    const vals = multiLineKnown();
+    if (!vals.length || !text) return { head, tail, whole: false };
+    const atStart = side !== "end", atEnd = side !== "start";
+    const some = (s: string) => s.trim() !== "";
+    for (const v of vals) {
+        for (let i = v.indexOf("\n"); i !== -1; i = v.indexOf("\n", i + 1)) {
+            if (atStart) {
+                const rest = v.slice(i + 1);
+                if (rest.length > head && some(rest) && text.startsWith(rest)) head = rest.length;
+                if (atEnd && rest.length > text.length && some(text) && rest.startsWith(text) && (text.endsWith("\n") || /^\r?\n/.test(rest.slice(text.length)))) return { head: text.length, tail: 0, whole: true };
+            }
+            if (atEnd) {
+                for (const p of [v.slice(0, i), v.slice(0, i + 1), v[i - 1] === "\r" ? v.slice(0, i - 1) : ""]) {
+                    if (p.length > tail && some(p) && text.endsWith(p)) tail = p.length;
+                }
+            }
+        }
+    }
+    return head + tail >= text.length && (head || tail) ? { head: text.length, tail: 0, whole: true } : { head, tail, whole: false };
+}
+/**
+ * (Stage 6.2h, D345) lineCutAt's parts replaced by [CUT-REDACTED] (the whole text by one when it lies inside a value).
+ * Exec-masked text; without a known value that holds a line break, the text as it is.
+ */
+export function lineCut(text: string, side: LineSide): string {
+    const { head, tail } = lineCutAt(text, side);
+    if (head >= text.length && head > 0) return "[CUT-REDACTED]";
+    if (!head && !tail) return text;
+    return `${head ? "[CUT-REDACTED]" : ""}${text.slice(head, text.length - tail)}${tail ? "[CUT-REDACTED]" : ""}`;
+}
+
 /**
  * (Stage 6.2g, D345) How many of the first characters of `text`, whose start a raw cut took (a window that keeps the end
  * of a longer output), may be the rest of a known value or of a login token the cut split: no exact match or hash
@@ -446,6 +495,10 @@ export type ClipOptions = {
      * stream read while it is written: "end"; both): the fragment there is replaced by [CUT-REDACTED] when it is in what
      * is kept: cutHead; at the end cutTail with exec, else the last word (cutLastWord). */
     cut?: "start" | "end" | "both";
+    /** (Stage 6.2h, D345) The raw text is whole lines of a longer one, cut off at a line break on that side (a source
+     * line, a stderr line): the part of a known value with line breaks such a cut split is replaced by [CUT-REDACTED]
+     * (lineCut, on exec-masked text before the display patterns). */
+    lines?: LineSide;
     /** Put where the text was cut ("…", " [...]"), the result still at most `max` characters. */
     more?: string;
 };
@@ -536,13 +589,16 @@ export function maskClip(text: string, max: number, o: ClipOptions = {}): string
     const n = clipLength(max);
     const finish = o.after ? (s: string) => o.after!(clipMasked(s, n, o)) : (s: string) => clipMasked(s, n, o);
     const cutStart = o.cut === "start" || o.cut === "both", cutEnd = o.cut === "end" || o.cut === "both";
+    const lineStart = o.lines === "start" || o.lines === "both", lineEnd = o.lines === "end" || o.lines === "both";
     // masked, the raw cut's fragment marked on each side the result still holds (`start`, `end`: that side is the text's
     // own; `from`: a cut made here): on exec-masked text, as cutTail expects (a pattern inside a cut known secret would
     // hide that it is one), then the display patterns
     const masked = (raw: string, start: boolean, end: boolean, from = false) => {
         const head = from || (start && cutStart), tail = end && cutEnd;
-        if (!head && !tail) return tidy(o.exec ? maskExec(raw) : maskAll(raw));
+        const ls = start && lineStart, le = end && lineEnd;
+        if (!head && !tail && !ls && !le) return tidy(o.exec ? maskExec(raw) : maskAll(raw));
         let m = maskExec(raw);
+        if (ls || le) m = lineCut(m, ls && le ? "both" : ls ? "start" : "end");
         if (head) m = cutHead(m).text;
         if (tail) m = (o.exec ? cutTail(m) : cutLastWord(m)).text;
         return tidy(o.exec ? m : maskAll(m));
@@ -550,8 +606,9 @@ export function maskClip(text: string, max: number, o: ClipOptions = {}): string
     const limit = Math.max(4 * n, n + 4096);
     if (text.length > limit) {
         // a cut made first leaves whole what the marks would hide (judged on the raw text: its first word, its end)
-        const headPart = cutStart ? cutHead(text).removed.length : 0;
-        const tailPart = cutEnd ? (o.exec ? cutTail(text) : cutLastWord(text)).removed.length : 0;
+        const lines = o.lines ? lineCutAt(text, o.lines) : { head: 0, tail: 0 };
+        const headPart = Math.max(cutStart ? cutHead(text).removed.length : 0, lines.head);
+        const tailPart = Math.max(cutEnd ? (o.exec ? cutTail(text) : cutLastWord(text)).removed.length : 0, lines.tail);
         const c = o.end
             ? tailPrecut(text, Math.max(text.length - limit, headPart), text.length - Math.max(n, tailPart))
             : headPrecut(text, Math.max(n, headPart), Math.min(limit, text.length - tailPart - 1));

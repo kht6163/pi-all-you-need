@@ -63,6 +63,11 @@ const shown = (t: LspTarget, p: string) => {
   return r && !r.startsWith("../") ? r : r || ".";
 };
 const lineAt = (text: string, line: number) => (text.split(/\r\n|\n|\r/)[line] ?? "");
+/**
+ * A file's line as the tool shows it: masked whole (exec), trimmed, at most 200 characters. (Stage 6.2h, D345) It is cut
+ * from its file at line breaks: the part of a known value with line breaks (a PEM) on it is hidden (maskClip lines).
+ */
+export const sourceLine = (line: string): string => maskClip(line, 200, { exec: true, lines: "both", tidy: (s) => s.trim() });
 
 /** The 0-based position of `symbol` on 1-based `line` (its first whole-word occurrence, else its first occurrence). */
 function position(text: string, line: unknown, symbol: unknown): { line: number; character: number } | string {
@@ -75,7 +80,7 @@ function position(text: string, line: unknown, symbol: unknown): { line: number;
   const esc = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const m = new RegExp(`(?<![\\w$])${esc}(?![\\w$])`).exec(s);
   const at = m ? m.index : s.indexOf(name);
-  if (at < 0) return `"${name}" is not on line ${line}: ${maskClip(s.trim(), 200, { exec: true })}`;
+  if (at < 0) return `"${name}" is not on line ${line}: ${sourceLine(s)}`;
   return { line: l, character: at };
 }
 
@@ -101,7 +106,7 @@ async function locations(r: Resolved, result: any, max: number): Promise<string[
       }
       text = texts.get(p);
     }
-    out.push(`${shown(r.t, p)}:${line + 1}:${col + 1}${text !== undefined ? `  ${maskClip(lineAt(text, line).trim(), 200, { exec: true })}` : ""}`);
+    out.push(`${shown(r.t, p)}:${line + 1}:${col + 1}${text !== undefined ? `  ${sourceLine(lineAt(text, line))}` : ""}`);
   }
   if (list.length > max) out.push(`… ${list.length - max} more`);
   return out;

@@ -16,7 +16,7 @@ import { DESIGN_EXTENSION } from "./design/limits.ts"; // design mode's switch (
 import { createDesignTool, DESIGN_TOOL, type DesignToolDeps } from "./design/tool.ts"; // the design tool (Stage 4.0e, D189)
 import { callPath, CODEMODE_TOOL_NAME, countNested, createCodemodeRuntime, fixCodemodeResult, forgetNested, lockedTool, MAX_NESTED_CALLS, onlyOffered, resolveCodeMode, SCRIPT_ONLY_TOOLS, type CodeMode, type CodemodeRuntime, type EffectiveCodeMode } from "./codemode.ts";
 import { transcriptMarkdown } from "./export.ts";
-import { containsKnownSecretDeep, cutTail, errLine, maskClip, maskAll, maskAllClipped, maskExec, maskExecDeep } from "./mask.ts";
+import { containsKnownSecretDeep, cutTail, errLine, lineCut, maskClip, maskAll, maskAllClipped, maskExec, maskExecDeep } from "./mask.ts";
 import { createStubModels, DEFAULT_MODEL_ID, maskingModels, type ModelResult, observingModels, PROVIDER_ID, SECRET_REFUSED, STUB_PROVIDER, stubThinkingOn, timingModels } from "./models.ts";
 import { pricingModels, type PriceSource } from "./models.ts"; // estimated prices at request time (Stage 3.4f, src/prices.ts)
 import { CACHE_KEEPER_EXTENSION, createAgentCacheKeeper } from "./cache-keeper.ts"; // prompt cache warming (Stage 3.9w, D181)
@@ -1830,9 +1830,16 @@ export class InterruptNotSent extends Error {
 // masked (also a tail that is the start of a known secret). Other truncation (by lines, or bytes at a line boundary)
 // only outputs whole lines, which never split a token. The tool's hint `… | tail -c +N` (continue after the shown part)
 // is moved back by the masked bytes, so continuing from it shows them (the rest of the line is read whole).
+// (Stage 6.2h, D345) Whole lines are cut at line breaks: before the first one shown (offset past 1) and after the last
+// (truncated by lines or bytes, or a limit before the file's end). Such a cut splits only a known value that holds a line
+// break (a PEM in a secret env value), whose lines shown alone no exact match recognizes: they are replaced by
+// [CUT-REDACTED] (src/mask.ts lineCut).
 export function readCutTail(call: any, result: any) {
+  if (call?.name !== "read" || !Array.isArray(result?.output)) return result;
+  const lined = readLineCut(call, result);
   const t = result?.details?.truncation;
-  if (call?.name !== "read" || !t?.firstLineExceedsLimit || !Array.isArray(result.output)) return result;
+  if (!t?.firstLineExceedsLimit) return lined;
+  result = lined;
   const out = [...result.output];
   let removed = "";
   let cutText: { from: string; to: string } | undefined;
@@ -1849,6 +1856,25 @@ export function readCutTail(call: any, result: any) {
       : d)
     : result.diagnostics;
   return { ...result, output: out, ...structured, diagnostics };
+}
+
+/** read's diagnostic when a limit stopped before the file's end (pi-durable 1.6 tools/read.js). */
+const READ_MORE_LINES = /^\d+ more lines in file\. Use offset=\d+ to continue\.$/;
+/** readCutTail's line cuts: the read's text (and its structuredOutput, the same text) with lineCut on the cut sides. */
+function readLineCut(call: any, result: any) {
+  const t = result?.details?.truncation;
+  const offset = Number(call?.arguments?.offset);
+  // (read.js: the first line is offset - 1, truncated toward zero; 0 or none: the file's start)
+  const start = Number.isFinite(offset) && Math.trunc(Math.max(0, offset - 1)) > 0;
+  const end = !t?.firstLineExceedsLimit && (t?.truncated === true || (Array.isArray(result.diagnostics) && result.diagnostics.some((d: any) => typeof d?.message === "string" && READ_MORE_LINES.test(d.message))));
+  if (!start && !end) return result;
+  const side = start && end ? "both" : start ? "start" : "end";
+  let changed = false;
+  const cutText = (s: string) => { const c = lineCut(s, side); if (c !== s) changed = true; return c; };
+  const output = result.output.map((x: any) => x?.type === "text" && typeof x.text === "string" ? { ...x, text: cutText(x.text) } : x);
+  const so = result.structuredOutput;
+  const structured = typeof so === "string" ? { structuredOutput: cutText(so) } : {};
+  return changed ? { ...result, output, ...structured } : result;
 }
 
 /** What the upload layer adds to a message (Uploads.forMessage): references, image parts, the note for the model. */
