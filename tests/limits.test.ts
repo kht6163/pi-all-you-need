@@ -573,7 +573,7 @@ describe("Claude Fable limits (Stage 6.0a, D328)", () => {
   });
 
   test("an Anthropic 429 for a Fable model without a shared claim stays on Fable; five_hour / seven_day stay the sign-in's (fa2265f9, 1584cf20)", () => {
-    // pi-ai 1.6.1's Fable ids for provider anthropic: claude-fable-5, -5-1, -5-2
+    // pi-ai 1.6.1–1.7.0's Fable ids for provider anthropic: claude-fable-5, -5-1, -5-2
     for (const id of ["claude-fable-5", "claude-fable-5-1", "claude-fable-5-2"]) expect(fable(AMBIGUOUS, 429, unified, "anthropic", id).scope).toBe("model");
     for (const claim of ["unknown_window", " five_hour_fable "]) expect(fable(AMBIGUOUS, 429, { ...unified, "anthropic-ratelimit-unified-representative-claim": claim }).scope).toBe("model");
     expect(fable(AMBIGUOUS, 429, { ...unified, "anthropic-ratelimit-unified-representative-claim": "five_hour" })).toMatchObject({ type: "limit", scope: "account", resetAt: now0 + 3_600_000 });

@@ -295,7 +295,7 @@ function retryAfter(headers: Record<string, string>, now: number): number | unde
     return Number.isNaN(date) ? undefined : date;
 }
 
-/** The Claude models that have their own subscription pool (Stage 6.0a, D328; pi-ai 1.6.1: claude-fable-5, -5-1, -5-2). */
+/** The Claude models that have their own subscription pool (Stage 6.0a, D328; pi-ai 1.6.1–1.7.0: claude-fable-5, -5-1, -5-2). */
 const FABLE_MODEL = /^claude-fable(?:-|$)/i;
 /** A claim for one model's cap (seven_day_opus, five_hour_fable): the model's, not the sign-in's. */
 const MODEL_CLAIM = /opus|sonnet|haiku|fable/i;

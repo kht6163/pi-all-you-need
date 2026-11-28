@@ -2,9 +2,10 @@
 // and anthropic-messages models and a saved endpoint, in conversations of one to three requests whose scripted answers
 // carry reasoning fields (reasoning_content, reasoning, reasoning_text, reasoning_details, reasoning_opaque), signed and
 // redacted thinking, tool calls, images (tests/helpers/request-bytes.ts). Every request body equals what
-// tests/fixtures/request-bytes.json pins (written by scripts/request-bytes-fixture.ts with pi-ai 1.6.1). An upgrade of
-// pi-ai, chord or pi-durable that changes these bytes fails here with the case named: write the fixture again only in a
-// change whose D says what a model now receives.
+// tests/fixtures/request-bytes.json pins (written by scripts/request-bytes-fixture.ts with pi-ai 1.6.1, Stage 6.2a). An
+// upgrade of pi-ai, chord or pi-durable that changes these bytes fails here with the case named: write the fixture again
+// only in a change whose D says what a model now receives. (Stage 6.2b, D344) pi-ai 1.7.0 changes one of the 26: the
+// second request of "reasoning_text with reasoning_opaque" replays the answer's reasoning_opaque (+34 B); the rest equal.
 //   bun test tests/request-bytes.test.ts
 import { afterAll, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
