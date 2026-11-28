@@ -14,6 +14,7 @@ import { entryViewTable, type Stamp } from "./features/entry-views.ts";
 import { GOAL_CHECK_NOTES, GOAL_ENTRY_KIND, GOAL_EVENTS, GOAL_PREFIX, goalCheckNote, goalEntryText, MAX_CHECKS, type GoalEvent } from "./goals.ts";
 import { NUM_ID } from "./ids.ts";
 import { isLimitResend } from "./limit-gate.ts";
+import { parked } from "./live-now.ts";
 import { clipMasked, containsKnownSecret, DISPLAY_MAX_CHARS, maskAll, maskAllClipped, maskClip, maskDeep, type MaskMemo } from "./mask.ts";
 import { mcpCardOf, type McpCard } from "./mcp/tools.ts";
 import { memoryCall, REMEMBER_TOOL } from "./memory.ts";
@@ -609,7 +610,9 @@ function viewItems(value: any, opts: SummarizeOptions): any[] {
   if (live.generation?.message) assistant(live.generation.message, true);
   for (const running of live.tools ?? []) {
     const tool = tools.get(running.callId);
-    if (tool && running.status !== "done") Object.assign(tool, { status: running.status, output: String(running.output ?? "") });
+    // (Stage 6.1b, D339) a parked call (sleeping, waiting: an Ask card's until the person answers) is still at work:
+    // shown as running, as it was while it held its invocation (the call's card, a kept Ask answer, the counts)
+    if (tool && running.status !== "done") Object.assign(tool, { status: parked(running.status) ? "running" : running.status, output: String(running.output ?? "") });
   }
   // A script's card lists its tool calls (codemode.ts codemodeCalls): live slots until its result exists, then the
   // result's details.calls. Targets only, never full arguments (state is resent on every tick).

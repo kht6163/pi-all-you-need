@@ -25,7 +25,7 @@ import { LiveDoc } from "@earendil-works/pi-durable";
 import { context, SessionMeta, type Agent } from "../agent.ts";
 import { linkKind } from "../links.ts";
 import { errLine, maskClip } from "../mask.ts";
-import { ACTIVITY_ENTRIES, callTimeoutMs, lastProgressAt, progressPrint, STALL_LOOK_MS, stallStep, waitingOn, type StallItem, type StallSeen, type StallSettings } from "../stall.ts";
+import { ACTIVITY_ENTRIES, callTimeoutMs, lastProgressAt, progressPrint, STALL_LOOK_MS, stallPaused, stallStep, waitingOn, type StallItem, type StallSeen, type StallSettings } from "../stall.ts";
 import { SubagentsDoc, type ChildRecord, type StallNews } from "../subagents.ts";
 import { TeamDoc, type TeamMember } from "../teams.ts";
 import type { Log } from "./route.ts";
@@ -66,7 +66,7 @@ export function registerStallWatch({ agent, log, stall, lookMs }: StallWatchDeps
     const lastAt = lastProgressAt(items);
     return {
       key: id, print: progressPrint(live), kind, parent, name, on: on.what,
-      paused: f.limited === true || f.asking === true || live.generation?.deferred !== undefined,
+      paused: stallPaused(f, live), // (Stage 6.1b: a parked call's wake too)
       ...(lastAt !== undefined ? { lastAt } : {}), ...(rec.askedAt ? { askedAt: rec.askedAt } : {}),
       ...(timeoutMs !== undefined ? { timeoutMs } : {}), ...(rec.stall ? { stored: rec.stall } : {}),
     };

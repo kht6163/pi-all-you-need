@@ -9,6 +9,14 @@ import { maskClip } from "./mask.ts";
 
 export type BoardNow = { tool: string; arg?: string } | { text: string } | { thinking: true } | { compacting: true } | { limited: true };
 
+/**
+ * (Stage 6.1b, D339) A parked tool call's slot status (pi-durable 1.6 tool park: `sleeping` until a time or a signal,
+ * as an Ask card waits for the person's answer; `waiting` for tasks it owns). It holds no invocation, yet it is still
+ * the call its run is at: shown as running (src/transcript.ts), the call a board names (boardNow) and the call the
+ * stall watch sees (src/stall.ts waitingOn).
+ */
+export const parked = (status: unknown): boolean => status === "sleeping" || status === "waiting";
+
 const NOW_TEXT = 120;
 /** A value display-masked, on one line, cut to `n` characters (no ellipsis; the board shows it too). */
 export const clip = (s: unknown, n: number): string => maskClip(String(s ?? ""), n, { tidy: (t) => t.replace(/\s+/g, " ").trim() });
@@ -23,18 +31,19 @@ export function argLine(args: unknown): string {
 }
 
 /**
- * What a working session does this moment, from its pi.live doc (pi-durable LiveState): a nested call that runs
- * (codemode's), the call of the round that runs (or waits first), the answer it streams (its last words, or the call it
- * is writing), a compaction, else thinking. `findArgs(callId)`: a model-issued call's arguments (in its assistant entry,
+ * What a working session does this moment, from its pi.live doc (pi-durable LiveState): a nested call that runs or is
+ * parked (codemode's), the call of the round that runs (else one parked, Stage 6.1b; else one that waits first), the
+ * answer it streams (its last words, or the call it is writing), a compaction, else thinking. `findArgs(callId)`: a model-issued call's arguments (in its assistant entry,
  * not in pi.live). undefined: nothing runs.
  */
 export async function boardNow(live: any, findArgs: (callId: string) => Promise<unknown>): Promise<BoardNow | undefined> {
   if (!live || typeof live !== "object") return undefined;
   const nested: any[] = Array.isArray(live.nestedTools) ? live.nestedTools : [];
-  const inner = [...nested].reverse().find((s) => s?.status === "running" && typeof s.name === "string");
+  const inner = [...nested].reverse().find((s) => (s?.status === "running" || parked(s?.status)) && typeof s.name === "string");
   if (inner) return withArg(clip(inner.name, 60), argLine(inner.arguments));
   const tools: any[] = Array.isArray(live.tools) ? live.tools : [];
-  const slot = tools.find((s) => s?.status === "running" && typeof s.name === "string") ?? tools.find((s) => s?.status === "pending" && typeof s.name === "string");
+  const named = (s: any) => typeof s?.name === "string";
+  const slot = tools.find((s) => s?.status === "running" && named(s)) ?? tools.find((s) => parked(s?.status) && named(s)) ?? tools.find((s) => s?.status === "pending" && named(s));
   if (slot) return withArg(clip(slot.name, 60), typeof slot.callId === "string" ? argLine(await findArgs(slot.callId).catch(() => undefined)) : "");
   if (Array.isArray(live.compactions) && live.compactions.length) return { compacting: true };
   if (live.run === undefined) return undefined;

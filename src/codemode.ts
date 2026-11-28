@@ -9,6 +9,7 @@
 // pi-coding-agent does in its dist/config.js).
 import { CodemodeSandbox, toCodemodeIdentifier } from "@earendil-works/pi-codemode";
 import { CODEMODE_TOOL_NAME, createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
+import { parked } from "./live-now.ts";
 import { containsKnownSecretDeep, maskExec, maskExecDeep } from "./mask.ts";
 import { CODE_MODES } from "./serve-settings.ts"; // --code-mode's values, checked before anything loads (Stage 5.9h)
 
@@ -503,7 +504,8 @@ export function codemodeCalls(callId: string, live: any, details: any, done: boo
   } else {
     for (const s of Array.isArray(live?.nestedTools) ? live.nestedTools : []) {
       if (s?.parentCallId !== callId) continue;
-      const status = s.status !== "done" ? (s.status === "running" ? "running" : "pending") : s.summary?.isError ? "error" : "ok";
+      // (Stage 6.1b) a parked nested call (src/live-now.ts parked) is at work too
+      const status = s.status !== "done" ? (s.status === "running" || parked(s.status) ? "running" : "pending") : s.summary?.isError ? "error" : "ok";
       // masked before compactTarget cuts it (a secret split by the cut would no longer match)
       const args = maskExecDeep(s.arguments);
       rows.push({ id: rowId(s.callId), name: String(s.name ?? ""), target: compactTarget(String(s.name ?? ""), args), ...callPath(String(s.name ?? ""), args), status,

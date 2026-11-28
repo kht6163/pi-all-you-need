@@ -11,6 +11,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { lineTidy } from "./fence.ts";
 import { writeFileAtomic } from "./home.ts";
+import { parked } from "./live-now.ts";
 import { maskClip } from "./mask.ts";
 
 /** The default: 30 minutes. */
@@ -67,12 +68,26 @@ export function progressPrint(live: any): string {
   return JSON.stringify([live?.run?.taskId ?? null, live?.run?.turns ?? null, live?.generation?.attempt ?? null, message, calls(live?.tools), calls(live?.nestedTools), Array.isArray(live?.compactions) ? live.compactions.length : 0]);
 }
 
-/** What a conversation at work waits on (pi-pocket waitingOn): its running call, a retry of its model request, or its model. */
-export function waitingOn(live: any): { what: string; callId?: string } {
-  const call = (Array.isArray(live?.tools) ? live.tools : []).find((t: any) => t?.status === "running");
+/**
+ * What a conversation at work waits on (pi-pocket waitingOn): its running call, else a parked one (Stage 6.1b, D339:
+ * `parked`, src/live-now.ts: it sleeps until a time or a signal, an Ask card's until the person answers, or waits for
+ * tasks it owns: a wait, not a stall), a retry of its model request, or its model.
+ */
+export function waitingOn(live: any): { what: string; callId?: string; parked?: true } {
+  const tools: any[] = Array.isArray(live?.tools) ? live.tools : [];
+  const call = tools.find((t: any) => t?.status === "running") ?? tools.find((t: any) => parked(t?.status));
   // one line in a notice's "[...]": no "]" (Stage 5.9o: it goes after the cut, which sees the markers whole)
-  if (call) return { what: `its ${maskClip(String(call.name ?? "tool"), 60, { tidy: lineTidy, after: (s) => s.replace(/[\s\]]+/g, " ").trim() })} call`, callId: String(call.callId) };
+  if (call) return { what: `its ${maskClip(String(call.name ?? "tool"), 60, { tidy: lineTidy, after: (s) => s.replace(/[\s\]]+/g, " ").trim() })} call`, callId: String(call.callId), ...(parked(call.status) ? { parked: true as const } : {}) };
   return { what: live?.generation?.retry ? "a retry of its model request" : "its model" };
+}
+
+/**
+ * Whether a conversation at work waits for something that is no stall (StallItem.paused): the person (an Ask card: the
+ * row's `asking`), a provider's limit (the row's `limited`, or its generation's deferred response) or, since Stage 6.1b,
+ * the wake of its parked call (waitingOn's `parked`).
+ */
+export function stallPaused(row: { limited?: boolean; asking?: boolean }, live: any): boolean {
+  return row.limited === true || row.asking === true || live?.generation?.deferred !== undefined || waitingOn(live).parked === true;
 }
 
 /**
@@ -109,7 +124,7 @@ export type StallItem = {
   lastAt?: number;
   /** The last message sent to it (a message starts the wait over). */
   askedAt?: number;
-  /** It waits for a person (an Ask card) or a provider's limit: no stall, and no quiet time. */
+  /** It waits for a person (an Ask card), a provider's limit or its parked call's wake (Stage 6.1b): no stall, and no quiet time. */
   paused?: boolean;
   /** The running call's own timeout (callTimeoutMs): no stall before it. */
   timeoutMs?: number;
