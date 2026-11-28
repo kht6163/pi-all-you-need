@@ -798,8 +798,29 @@ describe("a look or a send that throws (Stage 3.3n; a fake task runtime)", () =>
     const n = logs.length;
     r = runtime(doc, { reads: 1, docs: 1 });
     await sendIn(r.rt);
-    expect([r.results.at(-1), doc.watches[0]!.errors, doc.watches[0]!.status]).toEqual([{ status: "sleeping", until: clock + T.tick, checkpoint: { phase: "wait" } }, 0, "watching"]);
+    expect([r.results.at(-1), doc.watches[0]!.errors, doc.watches[0]!.status]).toEqual([{ status: "sleeping", until: clock + T.retry, checkpoint: { phase: "wait" } }, 0, "watching"]);
     expect(logs.slice(n)).toEqual(["session 5: PR watch could not record a failure: the store could not be read"]);
+  });
+
+  test("(Stage 6.1h, D341) the wait phase sleeps until the watch's next look, the tick (15 minutes) at most, not a minute; a failed read looks again a minute later (T.retry)", async () => {
+    expect(PR_WATCH_TIMING.tick).toBe(15 * 60_000);
+    const pw3 = createPrWatch({ gh: fakeGh, meta: A.SessionMeta, harness: () => undefined, log: () => {}, enabled: () => true, working: async () => false, send: async () => "sent", now: () => clock });
+    const ph: any = (pw3.task as any).definition.phases;
+    const out: any[] = [];
+    const rt = (next: number, fail = false) => ({
+      conversationId: 5, taskId: 9, signal: undefined, now: () => clock,
+      snapshot: async (d: unknown) => { if (fail) throw new Error("the store could not be read"); return d === PrWatchDoc ? { watches: [watchOf({ next })] } : { createdAt: 1 }; },
+      sleepUntil: async (until: number, checkpoint: unknown) => { out.push({ status: "sleeping", until, checkpoint }); },
+      commit: async (fn: (tx: any) => unknown) => { out.push(await fn({})); },
+    });
+    const T0 = PR_WATCH_TIMING, slept = { status: "sleeping", checkpoint: { phase: "wait" } };
+    for (const after of [T0.soon, T0.quiet, T0.retryMax, T0.rateLimited, 2 * 3_600_000]) await ph.wait({ state: { checkpoint: { phase: "wait" } } }, rt(clock + after), ctx);
+    await ph.wait({ state: { checkpoint: { phase: "wait" } } }, rt(clock), ctx);
+    await ph.wait({ state: { checkpoint: { phase: "wait" } } }, rt(clock + T0.quiet, true), ctx);
+    expect(out).toEqual([
+      { ...slept, until: clock + T0.soon }, { ...slept, until: clock + T0.quiet }, { ...slept, until: clock + T0.retryMax }, { ...slept, until: clock + T0.rateLimited }, { ...slept, until: clock + T0.tick },
+      { status: "running", checkpoint: { phase: "look" } }, { ...slept, until: clock + T0.retry },
+    ]);
   });
 
   test("Stage 3.4k: two watches of a session ready at once send one message, the other looks again soon; each task finds its own entry; an end empties its told ids, stamps endedAt, prunes the oldest ended", async () => {

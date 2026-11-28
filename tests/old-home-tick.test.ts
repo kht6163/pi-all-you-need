@@ -7,7 +7,8 @@
 // resumed it goes out at once; the watch looks again and tells the agent of a check that failed meanwhile (the fake gh,
 // tests/fixtures/fake-gh). Nothing is blocked (task_too_old, migration_failed). (Stage 6.1g, D341) Each schedule task of
 // the old code, once woken, sleeps this code's way: the repeat until its next run (not a minute), the one still paused
-// on a piayn.schedule-changed signal with no time (the home's database read while the server runs).
+// on a piayn.schedule-changed signal with no time (the home's database read while the server runs). (Stage 6.1h) The
+// watch's old task, once it looked and told, sleeps until its next look.
 //   bun test tests/old-home-tick.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
@@ -121,6 +122,10 @@ describe("a home whose schedules and PR watch slept with the 60 s tick (piayn 0e
     expect(ev.text).toContain("FAIL parser.test.ts after the restart");
     expect(st.prWatches?.[0]).toMatchObject({ id: fx.watch.id, number: 7, status: "watching", sent: 1, checks: "failed" });
     expect(ghCalls().some((a) => a[0] === "pr" && a[1] === "view" && a[2] === "7")).toBe(true);
+    // (Stage 6.1h) the old task (the same one) sleeps until its next look, on no signal
+    const t = await sleeping("piayn.pr-watch", ids().watch!);
+    const w = (await stateOf(c, ids().watch!)).prWatches?.[0];
+    expect([t.id, t.state.until, t.state.signals]).toEqual([fx.watch.id, w?.next, undefined]);
     // nothing this code could not take
     expect(s.log()).not.toMatch(/task_too_old|migration_failed|definition_missing/);
   }, 30_000);

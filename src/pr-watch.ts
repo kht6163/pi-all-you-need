@@ -97,7 +97,11 @@ export type PrWatchTiming = {
   retry: number; retryMax: number;
   /** GitHub said "rate limited" (not counted as a failure). */
   rateLimited: number;
-  /** How often a sleeping watch looks at itself again (a stop, a delete, a clock jump). */
+  /**
+   * The longest a watch sleeps before it looks at itself again (Stage 6.1h, D341: 15 minutes, a minute before): a
+   * safety net only, as every look is due sooner (soon, quiet, retry, rateLimited); a stop or a delete aborts the task,
+   * and a deleted session is seen at the next look; a clock that jumps is noticed by src/durable-wake.ts's steps.
+   */
   tick: number;
   /** Failures for this long (MIN_ERRORS at least) end a watch. */
   failWindow: number;
@@ -105,7 +109,7 @@ export type PrWatchTiming = {
   quietEnd: number;
 };
 export const PR_WATCH_TIMING: PrWatchTiming = {
-  soon: 60_000, quiet: 3 * 60_000, retry: 60_000, retryMax: 5 * 60_000, rateLimited: 15 * 60_000, tick: 60_000,
+  soon: 60_000, quiet: 3 * 60_000, retry: 60_000, retryMax: 5 * 60_000, rateLimited: 15 * 60_000, tick: 15 * 60_000,
   failWindow: 3_600_000, quietEnd: 14 * 24 * 3_600_000,
 };
 /** Every interval `ms` (tests), the windows as they are. */
@@ -885,7 +889,8 @@ export function createPrWatch(deps: PrWatchDeps) {
    * send's checkpoint (its message) is dropped: the next look composes it again (nothing is told before a send commits).
    * An unknown conversation (StorageRequestError) ends the task; an abort or a failed Session (SessionFailed: nothing
    * commits any more, a reopen runs the phase again) is thrown on. When the failure cannot be written either, the task
-   * waits a tick and goes back to wait, as wait does with a failed read; if even that commit throws, it is thrown.
+   * waits T.retry (Stage 6.1h: the tick before, a minute then) and goes back to wait, as wait does with a failed read;
+   * if even that commit throws, it is thrown.
    */
   const guarded = async (runtime: Runtime, context: any, step: () => Promise<unknown>) => {
     const thrown = (e: unknown) => e instanceof SessionFailed || !!runtime.signal?.aborted || !!context?.abortSignal?.aborted;
@@ -897,7 +902,7 @@ export function createPrWatch(deps: PrWatchDeps) {
         if (thrown(e2)) throw e2;
         if (e2 instanceof StorageRequestError) return gone();
         deps.log(`session ${cidOf(runtime)}: PR watch could not record a failure: ${why(e2)}`);
-        return runtime.sleepUntil(runtime.now() + T.tick, { phase: "wait" }, context);
+        return runtime.sleepUntil(runtime.now() + T.retry, { phase: "wait" }, context);
       }
     }
   };
@@ -993,9 +998,10 @@ export function createPrWatch(deps: PrWatchDeps) {
     initial: () => ({ phase: "wait" }),
     phases: {
       // ends asleep (pi-durable 1.4's durable sleep: no invocation held, kept across a restart) until its look or a tick
+      // (Stage 6.1h, D341: 15 minutes, so in effect its look; before, a minute: three sleeps to a quiet look, not one)
       wait: async (_task, runtime, context) => {
         // a read that fails is not a deleted session (a throw would fault the task and leave the doc "watching"): look
-        // again a tick later; only an unknown conversation (StorageRequestError) is gone
+        // again T.retry later (a minute); only an unknown conversation (StorageRequestError) is gone
         let w: PrWatch | undefined, meta: any;
         try {
           w = await mine(runtime, context);
@@ -1004,7 +1010,7 @@ export function createPrWatch(deps: PrWatchDeps) {
           if (runtime.signal?.aborted || context?.abortSignal?.aborted) throw e;
           if (e instanceof StorageRequestError) { unlist(Number(runtime.taskId)); return runtime.commit(() => finished, context); }
           deps.log(`session ${cidOf(runtime)}: PR watch could not read its session: ${why(e)}`);
-          return runtime.sleepUntil(runtime.now() + T.tick, { phase: "wait" }, context);
+          return runtime.sleepUntil(runtime.now() + T.retry, { phase: "wait" }, context);
         }
         if (!w || w.status !== "watching" || !meta?.createdAt || meta.deletedAt) { unlist(Number(runtime.taskId)); return runtime.commit(() => finished, context); }
         live.set(Number(runtime.taskId), cidOf(runtime));
