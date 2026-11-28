@@ -15,9 +15,12 @@
  * the MCP unattended gate follows the request id's origin (a person's Send gives a webhook's or a team's words no
  * person's trust; Stage 6.0g, D332: one without a person's mark, as one held before 6.0g, is "unknown": its Send sets
  * the gate, it cannot be edited). Edit (a person's own message only, editQueued's rule) and drop take it out for good.
+ * (Stage 6.1m, D343) A message a reporter follows by notify keeps its follower, keyed by the request id it goes out
+ * with (HeldItem.notify): a Send admits it with it, a drop or an edit signals MessageGone (src/durable-wait.ts).
  */
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { InboxDoc } from "@earendil-works/pi-durable";
+import { MessageGone } from "./durable-wait.ts";
 import { HeldDoc, type HeldItem } from "./held.ts";
 import { clipMasked, maskAll } from "./mask.ts";
 import { mcpOrigin, noteMcpOrigin } from "./mcp/tools.ts";
@@ -79,7 +82,8 @@ export function createQueueHold(deps: QueueHoldDeps) {
         const taken = takeQueued(tx, items, meta, requests);
         if (taken === "again") return "again";
         const now = Date.now();
-        taken.others.forEach((o, i) => doc.items.push({ key: keys[i]!, content: o.content, mode: o.mode, requestId: o.requestId, ...(o.entry ? { entry: o.entry } : {}), heldAt: now }));
+        // (Stage 6.1m, D343) a message a task follows keeps its follower (keyed by the request id it goes out with)
+        taken.others.forEach((o, i) => doc.items.push({ key: keys[i]!, content: o.content, mode: o.mode, requestId: o.requestId, ...(o.entry ? { entry: o.entry } : {}), heldAt: now, ...(o.notify ? { notify: o.notify } : {}) }));
         return taken.others.length;
       }, context);
       if (r !== "again") return r;
@@ -114,7 +118,7 @@ export function createQueueHold(deps: QueueHoldDeps) {
         if (at < 0) return false; // (dropped or sent meanwhile)
         const it: HeldItem = plain(doc.items[at]);
         // reads first: the admission is the commit's first table write; the docs after it
-        await conv.admit(tx, { type: "input", content: it.content, requestId: it.requestId, whenBusy: it.mode, ...(it.entry ? { entry: it.entry } : {}) });
+        await conv.admit(tx, { type: "input", content: it.content, requestId: it.requestId, whenBusy: it.mode, ...(it.entry ? { entry: it.entry } : {}), ...(it.notify ? { notify: it.notify } : {}) });
         doc.items.splice(at, 1);
         noteMcpOrigin(meta, it.requestId, it.entry as any); // (its own origin: a person's leaves the gate as it is)
         if (meta.archivedAt) delete meta.archivedAt;
@@ -132,10 +136,15 @@ export function createQueueHold(deps: QueueHoldDeps) {
       const doc = await tx.doc(HeldDoc, conv.id);
       const at = doc.items.findIndex((it: HeldItem) => it.key === key);
       if (at < 0) return false;
+      await gone(tx, doc.items[at]);
       doc.items.splice(at, 1);
       return true;
     }, context);
   }
+  /** (Stage 6.1m, D343) Its follower hears it is withdrawn (in the commit that takes it, before its first table write). */
+  const gone = async (tx: any, it: HeldItem) => {
+    if (it.notify) await tx.signal(it.notify.taskId, MessageGone, it.notify.key, { why: "withdrawn" });
+  };
 
   /** Take held message `key` back to the composer (a person's own words, editQueued's rule), in one commit. */
   async function edit(conv: any, key: string): Promise<HeldEdit | "gone" | "not_editable" | "masked"> {
@@ -147,6 +156,7 @@ export function createQueueHold(deps: QueueHoldDeps) {
       if (fromOf(it) !== "person") return "not_editable";
       const r = deps.edit(plain(it.content), plain(it.entry), String(conv.id));
       if (typeof r === "string") return r;
+      await gone(tx, it);
       doc.items.splice(at, 1);
       return r;
     }, context);

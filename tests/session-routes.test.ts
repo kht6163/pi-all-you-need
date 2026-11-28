@@ -206,7 +206,10 @@ describe("global routes by path (Stage 3.0v)", () => {
     expect([typeof st.j.streams, typeof st.j.hubs]).toEqual(["number", "number"]);
     const sb = await call("GET", "/api/debug/sandboxes", { auth: true });
     expect([sb.status, Object.keys(sb.j)]).toEqual([200, ["pools", "helpers", "budget", "pids", "codemode"]]);
-    for (const path of ["/api/debug/streams", "/api/debug/sandboxes"]) {
+    // (Stage 6.1m) the live durable tasks by kind and state, and the reporters' waits
+    const tk = await call("GET", "/api/debug/tasks", { auth: true });
+    expect([tk.status, Object.keys(tk.j), Object.keys(tk.j.waits)]).toEqual([200, ["tasks", "waits"], ["watches", "submissionWaits", "polls"]]);
+    for (const path of ["/api/debug/streams", "/api/debug/sandboxes", "/api/debug/tasks"]) {
       for (const method of ["POST", "PUT", "DELETE"]) {
         expect([method, path, await call(method, path, { auth: true, body: "{}" })]).toEqual([method, path, { status: 404, j: { error: "not found" } }]);
       }

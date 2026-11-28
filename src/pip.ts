@@ -442,9 +442,10 @@ export type PipDeps = {
    * Sends `text` into session `id` (agent.ts sendMessage under its lock, the model a typed message gets). via: a message
    * of PiP's (VIA_PREFIX for the model, the transcript's mark); entry: the input's own entry (PiP's reports). wait: a send
    * gate's refusal that says when it is over (pip_off, a "!" command) is waited for instead of thrown. The submission id,
-   * or undefined when the session is gone. Throws a refusal (queue_full, shell_running, ...) with its code.
+   * or undefined when the session is gone. Throws a refusal (queue_full, shell_running, ...) with its code. notify
+   * (Stage 6.1m, D343): the follow that waits for its answer (src/durable-wait.ts notifyFor).
    */
-  send: (id: string, text: string, requestId: string, signal: AbortSignal | undefined, o: { whenBusy: "steer" | "followUp"; via?: boolean; entry?: { kind: string; data: Record<string, unknown> }; wait?: boolean }) => Promise<string | undefined>;
+  send: (id: string, text: string, requestId: string, signal: AbortSignal | undefined, o: { whenBusy: "steer" | "followUp"; via?: boolean; entry?: { kind: string; data: Record<string, unknown> }; wait?: boolean; notify?: { taskId: number; key: string } }) => Promise<string | undefined>;
   /** The switch: off, every tool that acts refuses (a run that started before it went off acts no more). */
   enabled: () => boolean;
   gatherMs?: number;

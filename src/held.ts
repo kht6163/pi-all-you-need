@@ -18,6 +18,11 @@ export type HeldItem = {
   /** pi-durable's InputEntry, when it had one (a report batch, an attachment message, a scheduled one, ...). */
   entry?: { kind: string; data: unknown };
   heldAt: number;
+  /**
+   * (Stage 6.1m, D343) The task following it (pi-durable notify, keyed by `requestId`): a Send admits it with this, a
+   * drop or an edit (and the session's delete) signals MessageGone (src/durable-wait.ts). Absent: nobody follows it so.
+   */
+  notify?: { taskId: number; key: string };
 };
 
 /** The held messages of a session, in their order. SQLite like every doc: kept across a restart; a fork starts empty. */

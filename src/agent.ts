@@ -36,6 +36,7 @@ import type { CommandSources, Expanded } from "./prompts.ts";
 import { cleanTitle, titleRequest, TITLE_MAX_TOKENS, TITLE_TIMEOUT_MS, wantsTitle } from "./titles.ts";
 import { SessionActivity, type RowStatus } from "./activity.ts";
 import { viewOnce } from "./durable-views.ts"; // a view read once (pi-durable 1.5: no viewState, Stage 4.7j)
+import { MessageGone } from "./durable-wait.ts"; // (Stage 6.1m, D343) a deleted session's held messages: their followers told
 import { createDurableWake } from "./durable-wake.ts"; // sleeping tasks woken by piayn's timer (Stage 5.4h, D284)
 import { blockedInPlanMode, blockedReadOnly, PLANNING, planField, READ_ONLY, registerReadOnlyCheck, type PlanState } from "./plan.ts";
 import { allDone, createProgressTool, messageText, parseChecklist, PROGRESS_EXTENSION, PROGRESS_SCAN, ProgressDoc, progressRow, progressState, shownList, type ProgressRow, type ProgressState, type StepList } from "./progress.ts"; // plan progress (Stage 5.2d, D274; its tool 5.2e, D275)
@@ -961,11 +962,12 @@ export async function openAgent(opts: AgentOptions) {
   // `how` (Stage 3.3g, teams.ts): a team message queues as a follow-up (whenBusy) and waits for a send gate at most
   // `waitMs` (a tool call must not hang on a long command); subagents' reports and messages steer (a message with
   // followUp, Stage 3.4v, queues as a follow-up) and wait for it.
-  const sendInto = async (cid: string, text: string, requestId: string, signal: AbortSignal | undefined, entry?: { kind: string; data: Record<string, unknown> }, how: { whenBusy?: WhenBusy; waitMs?: number } = {}): Promise<string | undefined> => {
+  // `how.notify` (Stage 6.1m, D343): the reporter that follows the message (src/durable-wait.ts notifyFor)
+  const sendInto = async (cid: string, text: string, requestId: string, signal: AbortSignal | undefined, entry?: { kind: string; data: Record<string, unknown> }, how: { whenBusy?: WhenBusy; waitMs?: number; notify?: { taskId: number; key: string } } = {}): Promise<string | undefined> => {
     const conv = await harnessRef?.conversation(Number(cid) as any, context).catch(() => undefined);
     if (!conv) return undefined;
     // a "!" command runs in the session (registerSendGate): the message waits for it, as a scheduled one does
-    try { return (await sendWaiting(() => sendMessage(conv, text, { requestId, whenBusy: how.whenBusy ?? "steer", choose: chooseNext, entry }), { signal, waitMs: how.waitMs })).id; }
+    try { return (await sendWaiting(() => sendMessage(conv, text, { requestId, whenBusy: how.whenBusy ?? "steer", choose: chooseNext, entry, ...(how.notify ? { notify: how.notify } : {}) }), { signal, waitMs: how.waitMs })).id; }
     catch (e) { if (e instanceof SessionGone) return undefined; throw e; }
   };
   // the models a linked session may run on besides its session's own (Stage 3.4s, D111: src/linked-models.ts; the owner's
@@ -1086,7 +1088,7 @@ export async function openAgent(opts: AgentOptions) {
     // a send gate that says when it is over (pip_off while the switch is off, a "!" command): waited for when asked; a
     // refusal thrown at once takes the title back (one after a wait, or a deleted session, does not)
     try {
-      return (await sendWaiting(() => sendMessage(conv, o.via ? `${VIA_PREFIX}${text}` : text, { requestId, whenBusy: o.whenBusy, choose: chooseNext, entry }), {
+      return (await sendWaiting(() => sendMessage(conv, o.via ? `${VIA_PREFIX}${text}` : text, { requestId, whenBusy: o.whenBusy, choose: chooseNext, entry, ...(o.notify ? { notify: o.notify } : {}) }), {
         signal, wait: !!o.wait, giveUp: async (e) => { if (preTitle && !(e instanceof SessionGone)) await title(false); },
       })).id;
     } catch (e) { if (e instanceof SessionGone) return undefined; throw e; }
@@ -1908,6 +1910,12 @@ export type SendOptions = {
    * at once (no run, nothing queued; not PiP's) gets it, in the commit that admits it.
    */
   timeGap?: { now: number };
+  /**
+   * (Stage 6.1m, D343; pi-durable 1.6 SubmissionDraft.notify) The task following this message (a reporter in another
+   * session, src/durable-wait.ts notifyFor): woken under `key` in the commit that settles it. A retry of an admitted
+   * request id keeps the first one's.
+   */
+  notify?: { taskId: number; key: string };
 };
 async function sendWith(conv: any, text: string, o: SendOptions) {
   let requestId = o.requestId;
@@ -1960,7 +1968,7 @@ async function sendWith(conv: any, text: string, o: SendOptions) {
     const sched = scheduled ? { scheduled: { id: String(scheduled.id) } } : {};
     // `input`: an entry of a feature's own kind (Stage 3.2h: a subagent report), its text the content
     const entry = input ? { entry: { kind: input.kind, data: input.data } } : refs.length || command || scheduled || about.length ? { entry: { kind: ATTACH_ENTRY_KIND, data: { userText: text.trim() ? 1 : 0, attachments: refs, ...cmd, ...sched } } } : {};
-    const draft = { type: "input", content, requestId, whenBusy, ...entry };
+    const draft = { type: "input", content, requestId, whenBusy, ...entry, ...(o.notify ? { notify: o.notify } : {}) };
     // One commit admits the message together with piayn's own meta writes (Stage 4.7m, D225: pi-durable's
     // Conversation.admit(tx, draft), 1.5's submit(tx, draft)), so a crash or a refusal leaves neither: no title,
     // unattended gate or tool flag without the message they were written for, and the queue cap is checked in the commit
@@ -2490,8 +2498,10 @@ export async function deleteSessionLocked(conv: any): Promise<void> {
     // its schedules end (Stage 2.5k): each task finds its schedule gone at its next look (schedules.ts SCHEDULE_TICK_MS)
     const sched = await tx.doc(ScheduleDoc, conv.id);
     for (const k of Object.keys(sched.items)) delete sched.items[k];
-    // what a Stop held goes with it (Stage 5.0d): a reporter following one hears it withdrawn
+    // what a Stop held goes with it (Stage 5.0d): a reporter following one hears it withdrawn (Stage 6.1m, D343: one
+    // following by notify is told it is gone, before this commit's first table write)
     const held = await tx.doc(HeldDoc, conv.id);
+    await Promise.all(held.items.filter((it: any) => it.notify).map((it: any) => tx.signal(it.notify.taskId, MessageGone, it.notify.key, { why: "gone" })));
     if (held.items.length) held.items = [];
   }, context);
   for (const hook of deleteHooks) await hook(String(conv.id)).catch(() => {});

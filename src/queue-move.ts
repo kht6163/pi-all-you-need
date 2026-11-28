@@ -34,12 +34,13 @@ import { gatePending, gateOf } from "./mcp/tools.ts";
 import { errLine } from "./mask.ts";
 import { PIP_REPORT_KIND } from "./pip.ts";
 import { REPORT_ENTRY_KIND } from "./subagents.ts";
-import { terminal as finished } from "./durable-wait.ts";
+import { terminal as finished, type Notify } from "./durable-wait.ts";
 
-/** A queued message queued again behind the moved one. */
-export type Requeue = { content: unknown; mode: "steer" | "followUp"; requestId: string; entry?: { kind: string; data: unknown } };
-/** The interrupt task's input: the moved message, the run it stops (none: nothing ran), the others in their order. */
-export type InterruptInput = { content: unknown; requestId: string; entry?: { kind: string; data: unknown }; run?: number; others: Requeue[] };
+/** A queued message queued again behind the moved one; `notify` (Stage 6.1m, D343): the task following it, keyed by its new request id. */
+export type Requeue = { content: unknown; mode: "steer" | "followUp"; requestId: string; entry?: { kind: string; data: unknown }; notify?: Notify };
+/** The interrupt task's input: the moved message, the run it stops (none: nothing ran), the others in their order;
+ * `notify` (Stage 6.1m): the task following the moved message, keyed by its new request id. */
+export type InterruptInput = { content: unknown; requestId: string; entry?: { kind: string; data: unknown }; run?: number; others: Requeue[]; notify?: Notify };
 /** The composer's Interrupts not yet admitted as messages (Stage 5.0a, D262; pi-pocket (MIT) a60b9594 InterruptsDoc):
  * request id -> the task carrying it. A retry finds the same task, also after a restart. */
 export const InterruptsDoc = defineDoc<{ pending: Record<string, number> }>({
@@ -83,12 +84,18 @@ export type QueueMoveDeps = {
  * commit that takes them (the Interrupts here, src/queue-hold.ts's hold). */
 export async function queuedRequestIds(h: any, conv: any, into: Map<number, string | undefined>): Promise<void> {
   const items: any[] = (await h.snapshot(InboxDoc, conv.id, context))?.items ?? [];
+  const notes = NOTIFIES.get(into) ?? new Map<number, Notify>();
+  NOTIFIES.set(into, notes);
   for (const it of items) {
     if (it.mode === "write" || into.has(Number(it.id))) continue;
     const rec = await (await h.submission(it.id, context))?.status(context);
     into.set(Number(it.id), rec?.requestId);
+    const n = notifyOf(rec?.notify);
+    if (n) notes.set(Number(it.id), n);
   }
 }
+/** The notify of queued input `id` among those `requests` was read for, if a task follows it (queuedRequestIds). */
+export const queuedNotify = (requests: Map<number, string | undefined>, id: number): Notify | undefined => NOTIFIES.get(requests)?.get(id);
 /** What `takeQueued` took: the others to queue again (in order), their request ids old -> new, and their submission ids
  * (in the order of `others`). */
 export type Taken = { others: Requeue[]; renamed: Map<string, string>; ids: number[] };
@@ -97,10 +104,20 @@ export type Taken = { others: Requeue[]; renamed: Map<string, string>; ids: numb
  * where it went in its detail: `moved`, the request id it goes out with again, and `by`, the interrupt task that sends it.
  * A reporter waiting for it in another session follows it there (src/durable-wait.ts settleSubmission): before, it
  * read "aborted" as stopped and the answer of the message that went again came back to nobody. Without `by` (a Stop's
- * hold, src/queue-hold.ts): no detail, as before (the held list says where it is).
+ * hold, src/queue-hold.ts): {held: the request id it goes out with when a person sends it} (Stage 6.1m, D343: a
+ * reporter following by notify sleeps on it; the older wait finds it in the held list).
  */
 export const movedSettlement = (requestId: string, by?: number) =>
-  by === undefined ? { status: "unanswered", reason: "aborted" } : { status: "unanswered", reason: "aborted", detail: { moved: requestId, by } };
+  ({ status: "unanswered", reason: "aborted", detail: by === undefined ? { held: requestId } : { moved: requestId, by } });
+/**
+ * (Stage 6.1m, D343) The notify of each queued input `queuedRequestIds` read (the task following it), by the map of
+ * request ids it filled: takeQueued carries it to the message's next submission under its new request id.
+ */
+const NOTIFIES = new WeakMap<Map<number, string | undefined>, Map<number, Notify>>();
+const notifyOf = (n: unknown): Notify | undefined => {
+  const o = n as any;
+  return o && Number.isSafeInteger(o.taskId) && typeof o.key === "string" ? { taskId: o.taskId, key: o.key } : undefined;
+};
 /** The composer's Interrupt in sendMessage's commit (Stage 5.0a, D262): see `interrupter` in createQueueMove. */
 export type Interrupter = {
   /** Request ids of the queued inputs, read before the commit (a commit cannot read a submission by its id). */
@@ -136,7 +153,8 @@ export function takeQueued(tx: any, items: any[], meta: any, requests: Map<numbe
     const rid = movedRequestId(first, o.tag ?? n, others.length);
     if (first !== undefined) renamed.set(first, rid);
     taken.push(n);
-    others.push({ content: plain(it.content), mode: it.mode, requestId: rid, ...(it.entry ? { entry: plain(it.entry) } : {}) });
+    const follower = queuedNotify(requests, n); // (Stage 6.1m) its follower goes with it, keyed by the new request id
+    others.push({ content: plain(it.content), mode: it.mode, requestId: rid, ...(it.entry ? { entry: plain(it.entry) } : {}), ...(follower ? { notify: { taskId: follower.taskId, key: rid } } : {}) });
   }
   // writes: the MCP unattended gate keeps waiting for the same messages under their new request ids
   const gate = gateOf(meta);
@@ -162,7 +180,7 @@ export function createQueueMove(deps: QueueMoveDeps) {
     initial: () => ({ phase: "send" }),
     phases: {
       send: async (task: any, runtime: any, ctx: any) => {
-        const { content, requestId, entry, run, others } = task.input as InterruptInput;
+        const { content, requestId, entry, run, others, notify } = task.input as InterruptInput;
         const id = runtime.conversationId;
         const cid = String(id);
         let sent = false, running = false, gone = false;
@@ -194,7 +212,7 @@ export function createQueueMove(deps: QueueMoveDeps) {
             try {
               await runtime.commit(async (tx: any) => {
                 const receipts = await tx.doc(InterruptsDoc, id);
-                try { await conv.admit(tx, { type: "input", content, requestId, whenBusy: "steer", ...(cm ? { whenIdle: "reject" } : {}), ...(entry ? { entry } : {}) }); }
+                try { await conv.admit(tx, { type: "input", content, requestId, whenBusy: "steer", ...(cm ? { whenIdle: "reject" } : {}), ...(entry ? { entry } : {}), ...(notify ? { notify } : {}) }); }
                 catch (e) { if (cm && e instanceof ConversationIdle) { idle = true; return undefined; } throw e; }
                 delete receipts.pending[requestId];
                 return undefined;
@@ -209,7 +227,7 @@ export function createQueueMove(deps: QueueMoveDeps) {
         // in their order, behind it: a request id already admitted finds its submission (nothing is sent twice)
         for (const o of others ?? []) {
           if (!conv) break;
-          try { await conv.submit({ type: "input", content: o.content, requestId: o.requestId, whenBusy: o.mode, ...(o.entry ? { entry: o.entry } : {}) }, context); }
+          try { await conv.submit({ type: "input", content: o.content, requestId: o.requestId, whenBusy: o.mode, ...(o.entry ? { entry: o.entry } : {}), ...(o.notify ? { notify: o.notify } : {}) }, context); }
           catch (e: any) { failed("a queued message was not queued again after an Interrupt", e); }
         }
         // a message that was not sent leaves no receipt: a retry of its request makes a new handoff (pi-pocket 5da1c7e1)
@@ -257,7 +275,8 @@ export function createQueueMove(deps: QueueMoveDeps) {
         const taken = takeQueued(tx, items, meta, requests, { except: sid, tag: sid, later: true });
         if (taken === "again") return "again";
         const requestId = movedRequestId(first, sid, taken.others.length);
-        const input: InterruptInput = { content: plain(item.content), requestId, ...(item.entry ? { entry: plain(item.entry) } : {}), ...(run !== undefined ? { run } : {}), others: taken.others };
+        const follower = queuedNotify(requests, sid);
+        const input: InterruptInput = { content: plain(item.content), requestId, ...(item.entry ? { entry: plain(item.entry) } : {}), ...(run !== undefined ? { run } : {}), others: taken.others, ...(follower ? { notify: { taskId: follower.taskId, key: requestId } } : {}) };
         const task = Number(await tx.createTask(InterruptTask, input, { ownership: { kind: "conversation" }, background: true, conversationId: conv.id }));
         settleTaken(tx, items, taken, task);
         const gate = gateOf(meta);

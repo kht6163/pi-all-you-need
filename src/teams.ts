@@ -31,7 +31,7 @@ import { join, relative, resolve } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { Type } from "./schema.ts";
 import { defineDoc, defineExtension, defineTask, defineTool, LiveDoc } from "@earendil-works/pi-durable";
-import { answerText, BACKGROUND, followHeld, pause, settleSubmission, signalOf, terminal } from "./durable-wait.ts";
+import { answerText, BACKGROUND, followHeld, pause, polling, settleSubmission, signalOf, terminal } from "./durable-wait.ts";
 import { onDocValue } from "./durable-views.ts";
 import { registerExtension } from "./features/extensions.ts";
 import { unfence } from "./fence.ts";
@@ -350,7 +350,7 @@ export function createTeams(deps: TeamDeps) {
       wait: async (task, runtime, context) => {
         const { name, memberId, requestId } = task.input;
         const signal = signalOf(runtime, context);
-        const subId = await findSent(memberId, requestId, signal, context);
+        const subId = await polling(() => findSent(memberId, requestId, signal, context)); // (counted: Stage 6.1m)
         if (subId === undefined) { await runtime.commit(() => terminal, context); return; } // (the message did not go)
         const report = await outcome(runtime, name, memberId, subId, context);
         await runtime.commit(() => ({ status: "running", checkpoint: { phase: "tell", report } }), context);

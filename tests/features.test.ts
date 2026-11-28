@@ -140,7 +140,7 @@ describe("global routes (Stage 3.0v)", () => {
     // Stage 3.4d: fetch()'s old inline version / me / restart blocks, each one exact path (their answers: session-routes)
     expect(routed(registerAboutRoutes)).toEqual(["version", "me", "restart"].map((x) => ({ paths: [`/api/${x}`], opts: {} })));
     // Stage 3.4e: fetch()'s old inline debug lines, each one exact path, registered whether or not PIAYN_STUB is set
-    expect(routed(registerDebugRoutes)).toEqual(["streams", "sandboxes"].map((x) => ({ paths: [`/api/debug/${x}`], opts: {} })));
+    expect(routed(registerDebugRoutes)).toEqual(["streams", "sandboxes", "tasks"].map((x) => ({ paths: [`/api/debug/${x}`], opts: {} }))); // (tasks: Stage 6.1m)
   });
 
   test("debug routes: 404 not found without PIAYN_STUB (any method) and for a non-GET with it; GET with it answers (Stage 3.4e)", async () => {
@@ -156,7 +156,7 @@ describe("global routes (Stage 3.0v)", () => {
       return [r.status, method === "HEAD" ? null : await r.json()];
     };
     const off = handlers(false), on = handlers(true);
-    expect([...off.keys()]).toEqual(["/api/debug/streams", "/api/debug/sandboxes"]);
+    expect([...off.keys()]).toEqual(["/api/debug/streams", "/api/debug/sandboxes", "/api/debug/tasks"]);
     for (const [path, h] of off) {
       for (const method of ["GET", "POST", "DELETE"]) expect([path, method, await answer(path, h, method)]).toEqual([path, method, [404, { error: "not found" }]]);
     }
