@@ -871,6 +871,36 @@ describe("e2e step recovery (Stage 4.8b)", () => {
     } finally { console.error = quiet; }
   });
 
+  test("runStep's emulation (Stage 6.2s): a failed step's device and touch emulation is undone at once (its own finally, a late page call, is refused); a step that passes leaves it to its own finally", async () => {
+    const { page, sent } = fakePage();
+    const none = { base: "http://127.0.0.1:1", log: () => "" } as unknown as Srv;
+    const ctx = { page, srv: none, fragSrv: none, tmp, projDir: tmp, sid: "1" } as E2ECtx;
+    const quiet = console.error;
+    console.error = () => {};
+    try {
+      await runStep(ctx, "a: passes", async (cx) => { await cx.page.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true }); await cx.page.send("Emulation.clearDeviceMetricsOverride", {}); }, 1000);
+      expect(sent).toEqual(["Emulation.setDeviceMetricsOverride", "Emulation.clearDeviceMetricsOverride"]);
+      sent.length = 0;
+      // a step that runs out of time at a phone's size (it ends only once runStep gave up on it): its finally's late
+      // call is refused, runStep undoes what it set
+      let late: unknown, release = () => {};
+      const hung = new Promise<void>((r) => { release = r; });
+      await expect(runStep(ctx, "a: runs over", async (cx) => {
+        await cx.page.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+        await cx.page.send("Emulation.setTouchEmulationEnabled", { enabled: true });
+        try { await hung; } finally { try { await cx.page.send("Emulation.clearDeviceMetricsOverride", {}); late = "ran"; } catch (e: any) { late = e.message; } }
+      }, 300)).rejects.toThrow("the step did not finish in 300 ms");
+      release();
+      for (const end = Date.now() + 3000; late === undefined && Date.now() < end;) await Bun.sleep(20);
+      expect(String(late)).toContain("a late page call refused");
+      expect(sent).toEqual(["Emulation.setDeviceMetricsOverride", "Emulation.setTouchEmulationEnabled", "Emulation.clearDeviceMetricsOverride", "Emulation.setTouchEmulationEnabled"]);
+      // one that throws: the same, nothing else (no navigation, no Fetch: the module's next steps see its page)
+      sent.length = 0;
+      await expect(runStep(ctx, "a: throws", async () => { throw new Error("its own"); }, 1000)).rejects.toThrow("its own");
+      expect(sent).toEqual(["Emulation.clearDeviceMetricsOverride", "Emulation.setTouchEmulationEnabled"]);
+    } finally { console.error = quiet; }
+  });
+
   test("lagSummary: the lag probe's lines in a server log", () => {
     expect(lagSummary("piayn listening\n")).toBe("no event-loop stall of 200 ms or more");
     expect(lagSummary("piayn listening\npiayn-lag 250 ms at 2026-11-03T09:00:00.100Z\nx\npiayn-lag 1200 ms at 2026-11-03T09:00:05.250Z\n")).toBe("2 event-loop stalls of 200 ms or more, worst 1200 ms; last: 250 ms at 09:00:00.100, 1200 ms at 09:00:05.250");

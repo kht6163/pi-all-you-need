@@ -269,6 +269,19 @@ export function lagSummary(log: string): string {
 export async function recoverAfterFailure(ctx: E2ECtx): Promise<string> {
   return within(recovery(ctx), RECOVERY_MS).catch((x) => `not in time: ${x?.message ?? x}`);
 }
+/**
+ * (Stage 6.2s) What a failed step's finally would have undone (every step that sets them clears them there), sent by
+ * runStep on the step's behalf: no device metrics, no touch emulation. Nothing else: the page, its layers and requests
+ * stay as the failure left them for the module's next steps (D238); recoverAfterFailure does the rest at the module's
+ * end. Returns what failed ("": all done).
+ */
+async function undoEmulation(page: Page): Promise<string> {
+  const failed: string[] = [];
+  for (const [method, params] of [["Emulation.clearDeviceMetricsOverride", {}], ["Emulation.setTouchEmulationEnabled", { enabled: false }]] as const) {
+    try { await within(page.send(method, params), 3000); } catch (x: any) { failed.push(`${method} failed: ${String(x?.message ?? x).slice(0, 120)}`); }
+  }
+  return failed.join("; ");
+}
 /** recoverAfterFailure's bound (< E2E_RECOVER_MS, the slack a module step's bun timeout has over its own). */
 const RECOVERY_MS = 11000;
 async function recovery(ctx: E2ECtx): Promise<string> {
@@ -310,7 +323,10 @@ async function recovery(ctx: E2ECtx): Promise<string> {
  * rethrown as it was; the module file then runs recoverAfterFailure before the next module's first step (the rest of
  * this module's steps see the page as the failure left it, as before). (Stage 4.8f) A step that ran through fails when
  * page.errors is not empty at its end (an error that came in during it, or since the step before ended); a failed step's
- * page errors are taken (takeErrors): each is reported once, and the steps after it start with none.
+ * page errors are taken (takeErrors): each is reported once, and the steps after it start with none. (Stage 6.2s) A failed
+ * step's device and touch emulation is undone at once (undoEmulation): its own finally (viewport(page, null), touch off)
+ * is a late page call that guardPage refuses, and the module's next steps started at a phone's size (pip 3.4o run over in
+ * its phone sheet: 3.5r and every step after it failed in freshSession).
  */
 export async function runStep(ctx: E2ECtx, name: string, run: (ctx: E2ECtx) => Promise<void>, timeout = E2E_STEP_MS): Promise<void> {
   const started = Date.now(), g = guardPage(ctx.page);
@@ -342,6 +358,8 @@ export async function runStep(ctx: E2ECtx, name: string, run: (ctx: E2ECtx) => P
       `[e2e]   main server: ${lagSummary(ctx.srv.log())}; fragment server: ${lagSummary(ctx.fragSrv.log())}`,
     ].join("\n"));
     takeErrors(ctx.page, name); // (this failure reports them: the next steps start with none)
+    const undone = await undoEmulation(ctx.page);
+    if (undone) console.error(`[e2e]   emulation: ${undone}`);
     throw e;
   } finally { clearTimeout(timer); }
 }

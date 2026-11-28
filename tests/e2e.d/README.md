@@ -13,7 +13,9 @@ Each step is its own bun test, named `<module>: <step name>`, with its own timeo
 test and the later modules still run (each starts afresh). (Stage 4.8b) `runStep` (`tests/helpers/e2e.ts`) ends a step
 at its own timeout (bun's is `E2E_RECOVER_MS` later) and then refuses its late page calls, prints the page's and the
 servers' state (times, latencies, running and limit-waiting sessions, the servers' event-loop stalls from
-`tests/helpers/lag-probe.ts`, a crashed renderer or a dialog), and before the next module's first step
+`tests/helpers/lag-probe.ts`, a crashed renderer or a dialog), undoes the step's device and touch emulation (Stage
+6.2s: its own finally is one of those late calls; the module's next steps would start at a phone's size), and before
+the next module's first step
 `recoverAfterFailure` stops every run still going on both servers, drops the limit gates and resets the page (no device
 or touch emulation, no paused requests, `about:blank`): what one module left cannot fail the next. (Stage 4.8f) A page
 error fails the step it came in (`runStep` checks `page.errors` at every step's end, so one that comes late lands on
