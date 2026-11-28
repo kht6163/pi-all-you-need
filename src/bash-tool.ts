@@ -4,7 +4,8 @@
 // only (API key, $ENV header values, login token; vendor patterns and heuristics are display-only, see mask.ts), and
 // the last 128 characters are held back until more output arrives or the command ends, so a secret split across two
 // chunks is still caught. Spilled full-output files (unmasked) live in $PIAYN_HOME/data/run/spill (700) and are
-// deleted as soon as the tool finishes.
+// deleted as soon as the tool finishes; the model is never told of them (Stage 6.2x, D346: a cut output ends with
+// pi-durable's own notice instead, "Output truncated to its end: N lines, M bytes dropped", see keepOutput).
 import { rmSync } from "node:fs";
 import { dirname, sep } from "node:path";
 import { createBashTool } from "@earendil-works/pi-durable/tools";
@@ -35,6 +36,25 @@ const joinSkips = (a: OutputSkip | undefined, b: OutputSkip): OutputSkip | undef
   if (!a || a.bytes <= 0) return { bytes: b.bytes, newlines: b.newlines, endsWithNewline: b.endsWithNewline };
   return { bytes: a.bytes + b.bytes, newlines: a.newlines + b.newlines, endsWithNewline: b.endsWithNewline };
 };
+
+/**
+ * (Stage 6.2x, D346) A bash result as afterTool returns it: `masked` (its exec-masked copy) with the output array
+ * pi-durable gave the hook. pi-durable ends a result whose streamed output its tail window cut with its notice ("Output
+ * truncated to its end: N lines, M bytes dropped"; harness/tool.js finalResult, and afterHarnessResult for an
+ * interrupted call's slot) only while every afterTool hook kept that array (`final.output === output`); the copy lost it,
+ * so the model got the window's lines without a word that they were the end. bash never returns an output of its own
+ * (pi-durable's bash: the retained window), so the array is the one pi-durable made for this call (finalResult's, an
+ * interrupted call's fromSlot, a refused call's []): the masked items are written into it, all of them (the notice
+ * needs the array, not its items; review). The counts are pi-durable's buffer's: of the output as it reached it,
+ * exec-masked by the stream (a known value counts as its marker), and an SSH host's skips as its helper counted them
+ * (what never crossed, raw). An array that cannot be written (none from pi-durable): the masked copy, no notice.
+ */
+export function keepOutput<R>(given: R, masked: R): R {
+  const out = (given as any)?.output, m = (masked as any)?.output;
+  if (!Array.isArray(out) || !Array.isArray(m) || out === m) return masked;
+  try { out.splice(0, out.length, ...m); } catch { return masked; }
+  return { ...masked, output: out };
+}
 
 export function createSafeBashTool(opts: SafeBashOptions) {
   return safeBash(createBashTool({
@@ -100,8 +120,17 @@ export function safeBash<B extends ReturnType<typeof createBashTool>>(base: B, o
           if (p === "output") return (text: string, s?: OutputSkip) => { masker.push(s && typeof s === "object" ? skip(s, String(text)) : startPending ? cutStart(String(text)) : String(text)); };
           if (p === "retainedOutput") return () => { flush(); return t.retainedOutput(); };
           if (p === "diagnostic") return (d: any) => {
-            const m = /^Full output: (.+)$/.exec(d?.message ?? "");
-            if (m) { spillPath = m[1]; return t.diagnostic({ ...d, message: "Output exceeded the limit; only the tail is kept." }); }
+            // the spill's "Full output: <path>": this server's file (outside the sandbox, removed below), never the model's.
+            // (Stage 6.2x, D346) Not passed on at all: it said "Output exceeded the limit; only the tail is kept." past
+            // pi-durable's spill thresholds (2000 lines, 50 KiB), and such an output is past the window too (400 lines,
+            // 16 KiB), which pi-durable's notice reports with its counts (keepOutput): one notice, not two (unless the
+            // masking shrank it within the window: then the model has all of it, and no notice). (review: by its code too,
+            // and a path with a line break is still the spill's)
+            const msg = String(d?.message ?? "");
+            if (d?.code === "full_output" || msg.startsWith("Full output: ")) {
+              if (msg.startsWith("Full output: ")) spillPath = msg.slice("Full output: ".length);
+              return;
+            }
             return t.diagnostic(d);
           };
           const v = Reflect.get(t, p, r);

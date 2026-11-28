@@ -10,7 +10,7 @@ import { ARCHIFY_TOOL, createArchifyTool, type ArchifyToolDeps } from "./archify
 import { ASK_EXTENSION, ASK_TOOL, createAskTool, type AskToolDeps } from "./ask.ts"; // the Ask card (Stage 4.1d, D192)
 import { BACKGROUND_EXTENSION, createBackgroundTool, type BackgroundToolDeps } from "./background.ts"; // background tasks (Stage 3.9v, D180)
 import { createLspTools, LSP_EXTENSION, withLspCheck, type LspToolDeps } from "./lsp/tool.ts";
-import { createSafeBashTool } from "./bash-tool.ts";
+import { createSafeBashTool, keepOutput } from "./bash-tool.ts";
 import { reservingReader, type CompactionSettings } from "./compaction.ts"; // when a model's context compacts (Stage 3.9x, D182)
 import { DESIGN_EXTENSION } from "./design/limits.ts"; // design mode's switch (Stage 4.0a, D189)
 import { createDesignTool, DESIGN_TOOL, type DesignToolDeps } from "./design/tool.ts"; // the design tool (Stage 4.0e, D189)
@@ -1192,9 +1192,11 @@ export async function openAgent(opts: AgentOptions) {
       // only, so a read result equals the file on disk unless it holds one of the server's own secrets. A nested call's
       // value for the script is built from this masked result, so a script never sees a known secret either.
       // exact values first (a whole known secret at the cut becomes [REDACTED]), then the cut tail (see readCutTail)
+      // (Stage 6.2x, D346) bash's in the output array pi-durable gave: it keeps its notice of a cut output (keepOutput)
       afterTool: (call: any, result: any) => {
         if (call?.name === CODEMODE_TOOL_NAME && !call?.parent) { forgetNested(String(call.id)); result = fixCodemodeResult(result); }
-        return readCutTail(call, maskExecDeep(result)) as any; // output, details and diagnostics
+        const masked = readCutTail(call, maskExecDeep(result)); // output, details and diagnostics
+        return (call?.name === "bash" ? keepOutput(result, masked) : masked) as any;
       },
     }), hook(GenerationTask, { onYield: (async (answer: any, api: any, hookCtx: any) => { titleYield(answer, api); progressSeen(api?.conversationId, answer); return goalYield(answer, api, hookCtx); }) as any, afterTools: (async (assistant: any, _results: any, api: any) => progressAfterTools(assistant, api)) as any }),
     cacheKeeper.hook], // (Stage 3.9w) which conversation a provider session id belongs to

@@ -6,7 +6,7 @@
 import { beforeAll, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { OutputBuffer } from "@earendil-works/chord/output";
-import { BASH_DEFAULT_TIMEOUT_SEC, BASH_MAX_TIMEOUT_SEC, bashTimeout, createSafeBashTool, safeBash } from "../src/bash-tool.ts";
+import { BASH_DEFAULT_TIMEOUT_SEC, BASH_MAX_TIMEOUT_SEC, bashTimeout, createSafeBashTool, keepOutput, safeBash } from "../src/bash-tool.ts";
 import { CODEMODE_TIMEOUT_MS, DEFAULT_CODE_MODE } from "../src/codemode.ts";
 import { registerSecret, setTokenHashSource } from "../src/mask.ts";
 import { utf8Length, windowCut } from "../src/ssh/remote-run.ts";
@@ -156,5 +156,37 @@ describe("an SSH host's window start (Stage 6.2g, D345)", () => {
     const { kept } = await run(windowed([raw]));
     const all = whole(raw);
     expect([kept.text === all.text, kept.droppedBytes, kept.droppedLines]).toEqual([true, all.droppedBytes, all.droppedLines]);
+  });
+});
+
+// Stage 6.2x (D346): the agent's afterTool returns a bash result in the output array pi-durable gave it, so pi-durable keeps
+// its notice of a cut output (the stored results: tests/bash-truncation.test.ts)
+describe("keepOutput (Stage 6.2x, D346)", () => {
+  test("the masked result in the given output array (its items the masked ones); else the masked copy as it is", () => {
+    const items = [{ type: "text", text: "kept end\n" }, { type: "text", text: "a value b" }];
+    const given = { output: [...items], structuredOutput: { output: "x" } };
+    const array = given.output;
+    const masked = { output: [{ ...items[0]! }, { type: "text", text: "a [REDACTED] b" }], structuredOutput: { output: "y" } };
+    const kept = keepOutput(given, masked);
+    // the same array holding the masked copy's items, the rest the masked copy's
+    expect([kept.output === array, array.length, array[0] === masked.output[0], array[1] === masked.output[1], kept.structuredOutput]).toEqual([true, 2, true, true, { output: "y" }]);
+    // no array, a frozen one (cannot be written): the masked copy as it is
+    for (const g of [{ output: undefined }, { output: Object.freeze([...items]) }] as any[]) expect(keepOutput(g, masked)).toBe(masked);
+  });
+
+  test("the spill's diagnostic is not passed on (its code or its words; a path with a line break too); others are", async () => {
+    const seen: any[] = [];
+    const base = {
+      name: "bash", description: "", parameters: {},
+      execute: async (_args: any, a: any) => {
+        a.diagnostic({ severity: "info", code: "full_output", message: "Full output: /spill/pi-output-x/output.log" });
+        a.diagnostic({ severity: "info", code: "other", message: "Full output: /spill/a\nb/output.log" });
+        a.diagnostic({ severity: "warn", code: "other", message: "kept" });
+        return { structuredOutput: { output: "", truncated: false, exitCode: 0 } };
+      },
+    };
+    const api = { output() {}, retainedOutput: () => ({ text: "", truncated: false }), diagnostic: (d: any) => { seen.push(d); } };
+    await safeBash(base as any, {}).execute({ command: "x" }, api, {});
+    expect(seen).toEqual([{ severity: "warn", code: "other", message: "kept" }]);
   });
 });

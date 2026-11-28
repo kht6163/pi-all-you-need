@@ -116,6 +116,20 @@ describe("a remote project", () => {
     } finally { rmSync(join(root, "long.txt"), { force: true }); }
   }, 30_000);
 
+  test("(Stage 6.2x) a long output on the host: the window, then pi-durable's notice with the host's skips counted; within it as it was", async () => {
+    // (D346; the local sandbox and the counts' rules: tests/bash-truncation.test.ts) the host's helper sends only the
+    // window's tail and the rest as a skip (src/ssh/remote-run.ts windowCut; never a spill): the same notice and counts
+    // as the whole output kept locally; before, no notice at all
+    const seq = (a: number, b: number) => Array.from({ length: b - a + 1 }, (_, i) => `${a + i}\n`).join("");
+    const notice = (lines: number, bytes: number) => `<harness>\n[warn] Output truncated to its end: ${lines} lines, ${bytes} bytes dropped\n</harness>`;
+    const run = async (command: string) => {
+      const [b] = await runTools(c, sid, `STUB_BASH:${command}`);
+      return (await c.get(`/api/sessions/${sid}/entry/${b.resultEntryId}`)).j.text as string;
+    };
+    expect(await run("seq 1 3000")).toBe(seq(2601, 3000) + notice(2600, Buffer.byteLength(seq(1, 2600))));
+    expect(await run("seq 1 10")).toBe(seq(1, 10));
+  }, 30_000);
+
   test("!cmd, the viewer, the Files tile, @ files, the Changes view and uploads on the host", async () => {
     const sh = await c.post(`/api/sessions/${sid}/shell`, { command: "echo bang-$((6*7)); pwd" });
     expect(sh.status).toBe(202);
