@@ -15,6 +15,8 @@ import { join } from "node:path";
 import { childLine, childQueued, childStatus, MAX_CHILDREN, MAX_REPORT, modelFailure, MODEL_FAILED, queueNote, reportText, SUBAGENT_MESSAGE_KIND, SUBAGENT_NAME, whyUnanswered } from "../src/subagents.ts";
 import { lastProgressAt, span, stallSettings, STALLED_MINUTES } from "../src/stall.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
+import { gate } from "./helpers/gate.ts";
+import { poll } from "./helpers/poll.ts";
 import { hostGitFor } from "./helpers/git.ts";
 import { client, newSession, pollState, send, sseState, stateOf, stubTools, type Client } from "./helpers/http.ts";
 import { startServer, TEST_PROJECT, waitLog, type Srv } from "./helpers/server.ts";
@@ -591,4 +593,41 @@ describe("a restart while a child works", () => {
       expect(reports(st)[0].text).toStartWith("[subagent slow answered, no reply needed]\n<subagent-answer>\nw1 w2");
     } finally { await s2.stop(); }
   }, 90_000);
+});
+
+// (Stage 6.1n, D343) A reporter made from 6.1n on follows its message by pi-durable's notify: while the child works it
+// holds no invocation and no watch (before: one invocation, a watch of the child's pi.live and a submission wait each,
+// for as long as the child worked). A message left queued in a child gone idle (its run failed) is still taken back and
+// told as before (src/features/stranded.ts instead of the reporter's own watch). Its own server: the counts are the
+// server's (GET /api/debug/tasks).
+describe("(6.1n) the reporter's wait", () => {
+  test("while the child works its reporters sleep (no invocation, no watch); a message a failed run left queued is told 'went idle'", async () => {
+    const h3 = join(tmp, "home-notify");
+    const s3 = await startServer({ home: h3, seedProject: true, env: ENV });
+    try {
+      const c3 = client(s3.base);
+      const wait = (id: string, pick: (s: any) => any, ms = 20_000) => pollState(c3, id, pick, { ms });
+      const counts = async () => { const j = (await c3.get("/api/debug/tasks")).j; return { reporters: j.tasks["piayn.subagent-reporter"] ?? {}, waits: j.waits }; };
+      const g = gate(join(h3, "workspace"), "strand");
+      const parent = await newSession(c3);
+      const step = async (args: unknown) => { const n = (await stateOf(c3, parent)).items.length; await send(c3, parent, toolMsg(args)); await wait(parent, (s) => !s.busy && s.items.length > n); };
+      await step(spawnArgs("strander", `STUB_BASH:${g.cmd}`));
+      const kid = await wait(parent, (s) => (s.subagents ?? [])[0]?.id);
+      await wait(kid, (s) => s.busy && (s.items ?? []).filter((x: any) => x.type === "tool").at(-1)?.status === "running");
+      // a steer its run takes after the call (its model then fails) and a follow-up behind it
+      await step({ action: "message", name: "strander", message: "STUB_FAIL:the child's model fails" });
+      await step({ action: "message", name: "strander", message: "after the failure", followUp: true });
+      await wait(kid, (s) => (s.items ?? []).filter((i: any) => i.queued).length === 2);
+      // three messages followed, none of them holding anything open
+      const want = JSON.stringify({ reporters: { sleeping: 3 }, waits: { watches: 0, submissionWaits: 0, polls: 0 } });
+      expect(await poll("the reporters asleep", counts, { ok: (v) => JSON.stringify(v) === want })).toEqual(JSON.parse(want));
+      g.open();
+      const st = await wait(parent, (s) => !s.busy && reports(s).flatMap((r: any) => r.reports).length >= 3 && s, 30_000);
+      const told = reports(st).flatMap((r: any) => String(r.text).split("\n\n"));
+      expect(told.filter((t: string) => t.startsWith("[subagent strander failed: ")).length).toBe(3);
+      expect(told).toContain("[subagent strander failed: it went idle without taking the message; send it again]");
+      await waitLog(s3, /session \d+: 1 followed message\(s\) left queued while it is idle taken back/);
+      await poll("the reporters ended", counts, { ok: (v) => !Object.keys(v.reporters).length });
+    } finally { await s3.stop(); }
+  }, 60_000);
 });

@@ -226,17 +226,36 @@ export async function wokeFor(runtime: any, key: string, context: any): Promise<
   const st = await runtime.readSignal(SubmissionSettled, key, context);
   return st?.kind === "value" ? followedOf(st.value) : undefined;
 }
-/** The submission of session `sessionId` under request id `requestId`, if any (a moved message's, once its task ended). */
+/** The submission of session `sessionId` under request id `requestId`, if any (a moved message's, once its task ended).
+ * Throws what reading it throws (a session that is not there has none). */
 export async function submissionOf(harness: any, sessionId: string | number, requestId: string, context: any): Promise<number | undefined> {
-  const c: any = await harness.conversation(Number(sessionId), context).catch(() => undefined);
+  const c: any = await harness.conversation(Number(sessionId), context);
   const sub: any = c ? await c.commit((tx: any) => tx.submissionByRequest(c.id, requestId), context) : undefined;
   return sub === undefined ? undefined : Number(sub.id);
 }
 /**
+ * (Stage 6.1n) The task parks (waitForMove, no invocation) until task `by` ends (an Interrupt's task that sends a moved
+ * message again; the tool call that sends the message, teams and PiP), then resumes at `checkpoint`: true. A wait the
+ * scheduler refuses (that task's record gone, say): it waits for the task here instead and the caller goes on: false.
+ */
+export async function parkUntilEnded<C>(runtime: any, harness: any, checkpoint: C, by: number, context: any): Promise<boolean> {
+  const closing = () => !!(runtime?.signal?.aborted || context?.abortSignal?.aborted);
+  try { await runtime.commit(() => waitForMove(checkpoint, by), context); return true; }
+  catch (e) { if (closing()) throw e; }
+  try { await harness.waitForTask(by, context); } catch (e) { if (closing()) throw e; }
+  return false;
+}
+/** Whether task `taskId` still lives (a follower that ended, or was aborted, follows nothing any more). */
+const followerLives = async (harness: any, taskId: number, context: any): Promise<boolean> => {
+  const st = (await harness.getTask(taskId, context).catch(() => undefined))?.state?.status;
+  return st === "pending" || st === "running" || st === "waiting" || st === "sleeping";
+};
+/**
  * Takes back the queued messages of session `conversationId` that a sender follows by notify while nothing runs there
  * (pi-durable keeps a failed run's queue, and a message sent to a session idle with such a queue queues behind it):
  * each settled IDLE_SETTLEMENT, so its follower hears the session went idle without taking it, as its own wait used to
- * tell. `only`: that submission alone. Queued messages nobody follows (a person's) stay. How many.
+ * tell. `only`: that submission alone. Queued messages nobody follows (a person's, or one whose follower ended) stay.
+ * How many.
  */
 export async function withdrawStranded(harness: any, conversationId: number, context: any, only?: number): Promise<number> {
   const live: any = await harness.snapshot(LiveDoc, conversationId, context).catch(() => undefined);
@@ -246,7 +265,8 @@ export async function withdrawStranded(harness: any, conversationId: number, con
   for (const it of items) {
     if (it.mode === "write" || (only !== undefined && Number(it.id) !== only)) continue;
     const rec: any = await (await harness.submission(it.id, context))?.status(context);
-    if (rec?.status === "queued" && rec.notify) ids.push(Number(it.id));
+    // (one whose follower ended, its sender gone: it stays, as a queued message nobody follows)
+    if (rec?.status === "queued" && rec.notify && (await followerLives(harness, Number(rec.notify.taskId), context))) ids.push(Number(it.id));
   }
   if (!ids.length) return 0;
   const conv: any = await harness.conversation(conversationId, context).catch(() => undefined);

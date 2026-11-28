@@ -40,7 +40,7 @@ import { boardNow, callArgsIn, runProgress, type BoardNow, type RunProgress } fr
 import { ACTIVITY_ENTRIES, clock, lastProgressAt, span, type StallMark } from "./stall.ts";
 import { createCourier } from "./courier.ts";
 import { createLinkedSession, freeLinkedName } from "./linked-session.ts";
-import { answerText, BACKGROUND, followHeld, settleSubmission, signalOf, terminal, textOf, whileHeld } from "./durable-wait.ts";
+import { answerText, BACKGROUND, followHeld, notifyFor, parkUntilEnded, settleSubmission, signalOf, sleepFor, submissionOf, terminal, textOf, whileHeld, withdrawStranded, wokeFor, type Notify, type Settled } from "./durable-wait.ts";
 import { heldCount, type HeldItem } from "./held.ts";
 import type { ProjectBackend } from "./backend.ts";
 import { activeNodes, createWorkflows, WORKFLOW_CHILD_NAME, WorkflowDoc } from "./workflows.ts";
@@ -206,8 +206,9 @@ export type SubagentDeps = {
    * typed message's, send gates waited for), steered while it works; `entry`: the input's entry (the parent's reports).
    * The submission id, or undefined when the session is gone. Throws a refusal (queue_full, ...) with its code.
    * `how.whenBusy` (Stage 3.4v): "followUp" queues it after the work the session does now (a message's followUp).
+   * `how.notify` (Stage 6.1n, D343): the reporter that follows it (src/durable-wait.ts notifyFor).
    */
-  send: (id: string, text: string, requestId: string, signal: AbortSignal | undefined, entry?: { kind: string; data: Record<string, unknown> }, how?: { whenBusy?: "steer" | "followUp" }) => Promise<string | undefined>;
+  send: (id: string, text: string, requestId: string, signal: AbortSignal | undefined, entry?: { kind: string; data: Record<string, unknown> }, how?: { whenBusy?: "steer" | "followUp"; notify?: Notify }) => Promise<string | undefined>;
   /** Stops session `id` (agent.ts stopSession: its transcript says "Stopped."). */
   stop: (id: string) => Promise<void>;
   /** The open harness. */
@@ -368,13 +369,23 @@ export function createSubagents(deps: SubagentDeps) {
   // (src/queue-hold.ts: key = its submission id there, request = the request id it goes out with when sent); the parent
   // was told at once, and the reporter waits until the held message leaves the held list: sent (its answer is reported
   // as any other) or withdrawn (reported so). The task's version stays: a task made before has no "follow" phase to run.
-  type ReporterState = { phase: "deliver" } | { phase: "follow"; key: string; request: string };
+  // (Stage 6.1n, D343) A reporter made from 6.1n on starts at "send" and holds no invocation while the child works: the
+  // message goes out with a notify keyed by its request id and the reporter sleeps on it (src/durable-wait.ts
+  // sleepFor); "settle" reads what woke it (a person's Stop held it: the parent is told, then it sleeps on the request id
+  // the held message goes out with; an Interrupt moved it: "moved" once the interrupt task ended, then it sleeps on the
+  // new request id). "deliver" and "follow" stay, with their own waits, for a reporter made before (D266: same name,
+  // version and phases; nothing to migrate).
+  type ReporterState = { phase: "deliver" } | { phase: "follow"; key: string; request: string } | { phase: "send" } | { phase: "settle"; key: string } | { phase: "moved"; key: string };
   type Report = { status: ReportStatus; why?: string; answer?: string; answerId?: number; modelFailed?: boolean; heldAs?: "waits" | "withdrawn" };
   /** How submission `subId` of child `sessionId` ended: a report, or held by a person's Stop (the held item). The wait is src/durable-wait.ts's (Stage 5.3d). */
   const outcomeOf = async (runtime: any, context: any, sessionId: string, subId: number): Promise<Report | { held: HeldItem }> => {
     const s = await settleSubmission(deps.harness(), runtime, sessionId, subId, context);
     if (!s) return { status: "failed", why: "the message never arrived" };
     if (s.held) return { held: s.held };
+    return reportOf(context, sessionId, s);
+  };
+  /** The report of a settled message (settleSubmission's or, Stage 6.1n, the notify's record: src/durable-wait.ts followedOf). */
+  const reportOf = async (context: any, sessionId: string, s: Settled): Promise<Report> => {
     const { settled, withdrawn } = s;
     if (settled.status === "unanswered") {
       const failed = !withdrawn && modelFailure(settled.reason, settled.detail);
@@ -395,10 +406,13 @@ export function createSubagents(deps: SubagentDeps) {
     // (shell_running: a fallback; deps.send waits for a send gate that says when it is done, as a "!" command's does)
     return { status: "failed", why: code === "queue_full" ? "its queue of messages is full; wait for it" : code === "shell_running" ? "a command runs in its session" : whyUnanswered("error", String(e?.message ?? e)) };
   };
-  /** The report into the parent's outbox and the child's record, in one commit; `next`: the checkpoint then (else the end). */
-  const finish = async (runtime: any, context: any, name: string, sessionId: string, report: Report, next?: ReporterState) => {
+  /**
+   * The report into the parent's outbox and the child's record, in one commit; `next`: the checkpoint then, or (Stage
+   * 6.1n) the task state then (a sleep: the reporter follows a held message by notify); else the end.
+   */
+  const finish = async (runtime: any, context: any, name: string, sessionId: string, report: Report, next?: ReporterState | { status: string }) => {
     if (report.status === "failed") deps.log(`session ${runtime.conversationId}: subagent ${name} (session ${sessionId}) failed: ${maskClip(report.why ?? "", 200)}`);
-    const end = next ? { status: "running", checkpoint: next } : terminal;
+    const end = !next ? terminal : "status" in next ? next : { status: "running", checkpoint: next };
     await runtime.commit(async (tx: any) => {
       const state: SubagentsState = await tx.doc(SubagentsDoc, runtime.conversationId);
       const meta = await tx.doc(deps.meta, runtime.conversationId);
@@ -422,11 +436,61 @@ export function createSubagents(deps: SubagentDeps) {
     if ("held" in o) return finish(runtime, context, name, sessionId, { status: "stopped", heldAs: "waits" }, { phase: "follow", key: String(o.held.key), request: String(o.held.requestId) });
     return finish(runtime, context, name, sessionId, o);
   };
+  /** (Stage 6.1n, D343) The reporter's sleep on the message under request id `key` (src/durable-wait.ts sleepFor). */
+  const settleOn = (key: string) => sleepFor<ReporterState>({ phase: "settle", key }, key);
+  /** An Interrupt moved it under request id `key`: a wait for its task `by` (no invocation), then afterMove (a wait the
+   * scheduler refuses: after that task ended, in this invocation). */
+  const movedOn = async (runtime: any, context: any, name: string, sessionId: string, key: string, by: number) => {
+    if (await parkUntilEnded<ReporterState>(runtime, deps.harness(), { phase: "moved", key }, by, context)) return;
+    await afterMove(runtime, context, name, sessionId, key);
+  };
+  /** The submission a moved message went out as: slept on; none (its task never sent it): stopped, as 6.1k. */
+  const afterMove = async (runtime: any, context: any, name: string, sessionId: string, key: string) => {
+    let sub: number | undefined;
+    try { sub = await submissionOf(deps.harness(), sessionId, key, context); }
+    catch (e: any) { return finish(runtime, context, name, sessionId, errorReport(e, signalOf(runtime, context))); }
+    if (sub === undefined) return finish(runtime, context, name, sessionId, { status: "stopped" });
+    await settleNow(runtime, context, name, sessionId, key);
+  };
+  /** What came for the message under `key`, reported (settled already: at once); nothing yet: a sleep on it ("settle"). */
+  const settleNow = async (runtime: any, context: any, name: string, sessionId: string, key: string): Promise<void> => {
+    const signal = signalOf(runtime, context);
+    let o: Report;
+    try {
+      const w = await wokeFor(runtime, key, context);
+      if (!w) { await runtime.commit(() => settleOn(key), context); return; } // (nothing came for it yet)
+      if (w.kind === "moved") return await movedOn(runtime, context, name, sessionId, w.requestId, w.by);
+      if (w.kind === "held") return finish(runtime, context, name, sessionId, { status: "stopped", heldAs: "waits" }, settleOn(w.requestId));
+      o = w.kind === "gone" ? (w.why === "gone" ? { status: "stopped" } : { status: "stopped", heldAs: "withdrawn" }) : await reportOf(context, sessionId, w.s);
+    } catch (e: any) { o = errorReport(e, signal); }
+    await finish(runtime, context, name, sessionId, o);
+  };
   const Reporter = defineTask<ReporterInput, ReporterState, null>({
     name: "piayn.subagent-reporter",
     version: 1,
-    initial: () => ({ phase: "deliver" }),
+    initial: () => ({ phase: "send" }),
     phases: {
+      // (Stage 6.1n) the message with this reporter's notify; then a sleep until it settles (no invocation, no watch)
+      send: async (reporter, runtime, context) => {
+        const { name, sessionId, message, requestId, followUp, fromAgent } = reporter.input;
+        const signal = signalOf(runtime, context);
+        let subId: string | undefined;
+        try {
+          const entry = fromAgent ? { kind: SUBAGENT_MESSAGE_KIND, data: { fromId: String(runtime.conversationId) } } : undefined;
+          subId = await deps.send(sessionId, message, requestId, signal, entry, { ...(followUp ? { whenBusy: "followUp" as const } : {}), notify: notifyFor(runtime, requestId) });
+        } catch (e: any) { return finish(runtime, context, name, sessionId, errorReport(e, signal)); }
+        if (subId === undefined) return finish(runtime, context, name, sessionId, { status: "stopped" }); // (the child was deleted)
+        // (queued behind what a failed run left in an idle child: taken back now, as the old wait did at its start)
+        await withdrawStranded(deps.harness(), Number(sessionId), context, Number(subId)).catch((e) => { if (signal?.aborted) throw e; });
+        await settleNow(runtime, context, name, sessionId, requestId);
+      },
+      // (Stage 6.1n) woken: what came for the message under `key`
+      settle: async (reporter, runtime, context) => settleNow(runtime, context, reporter.input.name, reporter.input.sessionId, (reporter.state.checkpoint as { key: string }).key),
+      // (Stage 6.1n) the interrupt task that moved it ended: the submission it went out as again (none: stopped, 6.1k)
+      moved: async (reporter, runtime, context) => {
+        const { name, sessionId } = reporter.input;
+        await afterMove(runtime, context, name, sessionId, (reporter.state.checkpoint as { key: string }).key);
+      },
       deliver: async (reporter, runtime, context) => {
         const { name, sessionId, message, requestId, followUp, fromAgent } = reporter.input;
         const signal = signalOf(runtime, context);

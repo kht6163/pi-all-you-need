@@ -77,24 +77,32 @@ describe("a followed message (notify)", () => {
     await conv.waitForIdle(A.context);
   }, 30_000);
 
-  test("a followed message left queued in a session gone idle (a failed run keeps its queue) is taken back; a person's stays; a busy session's are not", async () => {
+  test("a followed message left queued in a session gone idle (a failed run keeps its queue) is taken back; a person's, and one whose follower ended, stay; a busy session's are not", async () => {
     const { withdrawStranded, IDLE_SETTLEMENT } = await import("../src/durable-wait.ts");
-    const { InboxDoc } = await import("@earendil-works/pi-durable");
+    const { InboxDoc, LiveDoc } = await import("@earendil-works/pi-durable");
+    // a live task to follow with (another session's held run; deliveries to it change nothing it reads)
+    const other = await A.createSession(agent, dir);
+    await send(other, gate(tmp, "s-other").hold, "o-0", "steer");
+    await live(other);
+    const L = Number((await h.snapshot(LiveDoc, other.id, A.context)).run.taskId);
     const conv = await A.createSession(agent, dir);
     const g = gate(dir, "s-cmd");
     await send(conv, `STUB_BASH:${g.cmd}`, "s-0", "steer");
     await until("the command runs", async () => (await view(conv)).items.some((x: any) => x.type === "tool" && x.status === "running"));
     await send(conv, "STUB_FAIL:the model fails", "s-f", "steer"); // (placed after the call: its request fails, the run with it)
-    const z = await send(conv, "followed", "s-z", "followUp", { taskId: T, key: "s-z" });
+    const z = await send(conv, "followed", "s-z", "followUp", { taskId: L, key: "s-z" });
     const p = await send(conv, "a person's", "s-p");
+    const e = await send(conv, "its follower ended", "s-e", "followUp", { taskId: T, key: "s-e" });
     expect(await withdrawStranded(h, Number(conv.id), A.context)).toBe(0); // (at work)
     g.open();
     await conv.waitForIdle(A.context);
-    expect(((await h.snapshot(InboxDoc, conv.id, A.context))?.items ?? []).map((it: any) => Number(it.id))).toEqual([Number(z.id), Number(p.id)]);
+    const queued = async () => ((await h.snapshot(InboxDoc, conv.id, A.context))?.items ?? []).map((it: any) => Number(it.id));
+    expect(await queued()).toEqual([Number(z.id), Number(p.id), Number(e.id)]);
     expect(await withdrawStranded(h, Number(conv.id), A.context)).toBe(1);
     const r = await rec(z.id);
     expect([r?.status, r?.reason, r?.detail]).toEqual(["unanswered", IDLE_SETTLEMENT.reason, IDLE_SETTLEMENT.detail]);
-    expect(((await h.snapshot(InboxDoc, conv.id, A.context))?.items ?? []).map((it: any) => Number(it.id))).toEqual([Number(p.id)]);
-    expect([(await rec(p.id))?.status, await withdrawStranded(h, Number(conv.id), A.context)]).toEqual(["queued", 0]);
+    expect(await queued()).toEqual([Number(p.id), Number(e.id)]);
+    expect([(await rec(p.id))?.status, (await rec(e.id))?.status, await withdrawStranded(h, Number(conv.id), A.context)]).toEqual(["queued", "queued", 0]);
+    await other.abort(A.context);
   }, 30_000);
 });
