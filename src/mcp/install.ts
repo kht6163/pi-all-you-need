@@ -240,8 +240,9 @@ export type RunOptions = {
 };
 export type RunResult = { code: number | null; signal: string | null; stdout: string; timedOut: boolean; aborted: boolean };
 /** One output line as the log keeps it: masked first (exact secrets and patterns), then cut to 2000 characters, " [...]"
- * after (maskClip, Stage 5.6q; it was maskHead's 8192, Stage 5.3b). */
-const outLine = (raw: string, cut?: "start" | "end" | "both") => maskClip(raw, 2000 + OUT_MORE.length, { more: OUT_MORE, ...(cut ? { cut } : {}) });
+ * after (maskClip, Stage 5.6q; it was maskHead's 8192, Stage 5.3b). `cut`: the sides that are a forced cut's; (Stage 6.2h,
+ * D345) `lines`: the sides cut at a line break (the part of a known value with line breaks there is hidden). */
+const outLine = (raw: string, cut?: "start" | "end" | "both", lines?: "start" | "end" | "both") => maskClip(raw, 2000 + OUT_MORE.length, { more: OUT_MORE, ...(cut ? { cut } : {}), ...(lines ? { lines } : {}) });
 const OUT_MORE = " [...]";
 /**
  * Runs one host program as 3.7c runs a server (§3.2): the run record before the spawn, `setpriv --pdeathsig KILL --`
@@ -276,13 +277,13 @@ export async function runHost(o: RunOptions): Promise<RunResult> {
         if (keep && o.capture && kept < o.capture) { const t = dec.decode(chunk, { stream: true }); const take = t.slice(0, o.capture - kept); stdout += take; kept += take.length; pending += t; }
         else pending += dec.decode(chunk, { stream: true });
         let nl: number;
-        while ((nl = pending.indexOf("\n")) >= 0) { const l = pending.slice(0, nl).replace(/\r$/, ""); pending = pending.slice(nl + 1); if (l.trim()) o.line?.(outLine(l, carried ? "start" : undefined)); carried = false; }
+        while ((nl = pending.indexOf("\n")) >= 0) { const l = pending.slice(0, nl).replace(/\r$/, ""); pending = pending.slice(nl + 1); if (l.trim()) o.line?.(carried ? outLine(l, "start", "end") : outLine(l, undefined, "both")); carried = false; }
         // a long line without a newline goes out in parts, cut where no known secret or token straddles (forcedCut): the
         // rest starts the next part (a cut at 8192 showed a secret's end there, Stage 5.3b)
         // (no such place: all of it; either way the part's ends are cuts: marked, Stage 5.6q)
-        if (pending.length > 8192) { const cut = forcedCut(pending); o.line?.(outLine(cut > 0 ? pending.slice(0, cut) : pending, carried ? "both" : "end")); pending = cut > 0 ? pending.slice(cut) : ""; carried = true; }
+        if (pending.length > 8192) { const cut = forcedCut(pending); o.line?.(outLine(cut > 0 ? pending.slice(0, cut) : pending, carried ? "both" : "end", carried ? undefined : "start")); pending = cut > 0 ? pending.slice(cut) : ""; carried = true; }
       }
-      if (pending.trim()) o.line?.(outLine(pending, carried ? "start" : undefined));
+      if (pending.trim()) o.line?.(outLine(pending, carried ? "start" : undefined, carried ? undefined : "start"));
     } catch {}
   };
   const readers = Promise.all([lines(proc.stdout as ReadableStream<Uint8Array>, true), lines(proc.stderr as ReadableStream<Uint8Array>, false)]);

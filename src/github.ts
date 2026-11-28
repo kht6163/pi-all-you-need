@@ -556,7 +556,8 @@ export function fileIdentity(path: string | undefined): string | undefined {
 }
 
 /** One line of what gh said on stderr: masked, at most 300 characters. */
-export const said = (stderr: string): string => maskClip(stderr.trim().split("\n").filter((l) => l.trim()).at(-1) ?? "", 300, { tidy: (t) => t.replace(/\s+/g, " ") });
+// (Stage 6.2h, D345: the last line is cut from the rest at a line break; maskClip lines hides a known value's part there)
+export const said = (stderr: string): string => maskClip(stderr.trim().split("\n").filter((l) => l.trim()).at(-1) ?? "", 300, { tidy: (t) => t.replace(/\s+/g, " "), lines: "start" });
 /** What kind of failure gh's words say. */
 export function ghErrorKind(text: string): GhErrorKind {
   if (/gh auth login|HTTP 401|authentication required|not logged in/i.test(text)) return "signed_out";

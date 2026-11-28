@@ -183,6 +183,18 @@ describe("pure parts", () => {
     expect(lines.filter((l) => l.includes(cred.slice(10)))).toEqual([]);
     expect(lines.at(-1)).toBe("[CUT-REDACTED] and the rest of the line");
   }, 30_000);
+
+  test("(Stage 6.2h, D345) runHost: the lines of a known value with line breaks show none of it (before: each line as it was)", async () => {
+    const ML = "Q62i install BEGIN\nIn5In5In5In5\nQ62i install END"; // synthetic, at most 42 characters
+    registerSecret(ML, "install test value with line breaks");
+    const script = "console.log('setup: ' + process.env.M + ' done'); console.log('next line')";
+    const root = join(tmp, "lines62h");
+    const lines: string[] = [];
+    const r = await runHost({ argv: [BUN, "-e", script], cwd: tmp, env: { PATH: "/usr/bin:/bin", HOME: fakeHome, M: ML }, nonce: newNonce(), id: "lines62h", setpriv: null,
+      mp: mcpPaths({ root, run: join(root, "run"), logs: join(root, "logs") }), timeoutMs: 20_000, line: (l) => lines.push(l), runtime: "bun" });
+    expect(r.code).toBe(0);
+    expect(lines).toEqual(["setup: [CUT-REDACTED]", "[CUT-REDACTED]", "[CUT-REDACTED] done", "next line"]);
+  }, 30_000);
 });
 
 describe("npm", () => {

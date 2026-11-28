@@ -81,9 +81,11 @@ export class LineSplitter {
  * A stderr line as the ring and the log keep it: masked whole first (exact secrets and patterns), then cut to
  * STDERR_LINE characters, " [...]" after (maskClip, Stage 5.6q: no raw cut before masking, so no [CUT-REDACTED]).
  * `cut`: the line goes on past `raw` (a part over STDERR_LINE_RAW without its end): its end may be a secret's start.
+ * (Stage 6.2h, D345) A line is cut from the stream at line breaks: the part of a known value with line breaks on it is
+ * hidden (maskClip lines).
  */
 export function stderrLine(raw: string, cut = false): string {
-  return maskClip(raw, STDERR_LINE + LINE_MORE.length, { more: LINE_MORE, ...(cut ? { cut: "end" as const } : {}) });
+  return maskClip(raw, STDERR_LINE + LINE_MORE.length, { more: LINE_MORE, ...(cut ? { cut: "end" as const, lines: "start" as const } : { lines: "both" as const }) });
 }
 const LINE_MORE = " [...]";
 

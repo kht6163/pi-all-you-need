@@ -458,6 +458,11 @@ describe("Stage 6.2h (D345): line cuts of a known value that holds line breaks",
     for (const l of ["  export function foo(x: number) {", "x".repeat(500), "", `  ${"é".repeat(300)}`]) expect(sourceLine(l)).toBe(old(l));
   });
 
+  test("gh's last stderr line (said): the end of the value shows none of it (before: its last line); a plain one as before", async () => {
+    const { said } = await import("../src/github.ts");
+    expect([said(`gh: failed to read the config:\nkey = ${PEM}\n`), said(`warning: x\n${LINES[4]} (then)`), said("a\nHTTP 404: Not Found\n")]).toEqual(["[CUT-REDACTED]", "[CUT-REDACTED] (then)", "HTTP 404: Not Found"]);
+  });
+
   test("property: lines of a text with values in it, cut anywhere at line breaks: each split value's part (by position) is [CUT-REDACTED], the rest as exec masking whole shows it; maskClip's lines the same, then cut", async () => {
     const { clipMasked, lineCut, maskAll, maskClip } = await import("../src/mask.ts");
     const { lines: fuzz, VALUES } = lineFuzz();

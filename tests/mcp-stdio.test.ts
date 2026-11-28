@@ -120,6 +120,15 @@ describe("pure parts", () => {
     expect(at).toBe(`${"b".repeat(1995)}  [...]`); // was "bbb… [[CUT-REDACTED] [...]" (cut inside [REDACTED], then cutTail)
   });
 
+  test("(Stage 6.2h, D345) stderrLine: a line of a known value with line breaks shows none of it (before: each line as it was)", () => {
+    const ML = "Q62i stdio BEGIN\nSt0St0St0St0\nQ62i stdio END"; // synthetic, at most 42 characters (tests/shell.test.ts "5.9r")
+    registerSecret(ML, "stdio test value with line breaks");
+    const [a, b, c] = ML.split("\n");
+    expect([stderrLine(a!), stderrLine(b!), stderrLine(`${c} (boot)`), stderrLine(`key: ${a}`)]).toEqual(["[CUT-REDACTED]", "[CUT-REDACTED]", "[CUT-REDACTED] (boot)", "key: [CUT-REDACTED]"]);
+    // a part whose line goes on: its start is a line's start, its end a cut's; other lines as before
+    expect([stderrLine(`${c} then`, true), stderrLine("plain line")]).toEqual(["[CUT-REDACTED] [CUT-REDACTED]", "plain line"]);
+  });
+
   test("nextMcpStep: 1, 2, 4 ... 60 s; a stable run starts again; 5 ends before initialize in a row or 8 crashes in 10 minutes: broken", () => {
     let st = { failures: 0, beforeInit: 0, times: [] as number[] };
     const delays: number[] = [];
