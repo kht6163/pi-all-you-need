@@ -73,6 +73,7 @@ export class SessionActivity {
   private ended = new Map<string, number>();
   private pending: Record<string, number> = {};
   private listeners = new Set<(e: ActivityEvent) => void>();
+  private graphFns = new Set<(graph: Graph) => void>();
   private timer: ReturnType<typeof setTimeout> | undefined;
   private state: GraphState | undefined;
   private unsubscribe: (() => void) | undefined;
@@ -93,10 +94,22 @@ export class SessionActivity {
     this.state?.dispose?.();
     this.state = undefined;
     this.listeners.clear();
+    this.graphFns.clear();
+  }
+
+  /**
+   * (Stage 6.1d) `fn` gets every task graph value this follows, at once the current one (src/features/ask.ts: the
+   * sessions whose Ask calls are parked). A listener's failure is its own. Returns the unsubscribe.
+   */
+  watchGraph(fn: (graph: Graph) => void): () => void {
+    this.graphFns.add(fn);
+    if (this.state) { try { fn(this.state.value); } catch { /* its own */ } }
+    return () => { this.graphFns.delete(fn); };
   }
 
   /** A new graph value: sessions that left the busy set ended now; a changed set is pushed (coalesced). */
   update(graph: Graph) {
+    for (const fn of this.graphFns) { try { fn(graph); } catch { /* its own */ } }
     const next = busyConversations(graph);
     let changed = next.size !== this.busy.size;
     const at = this.now();

@@ -7,7 +7,7 @@ import { type ImageProcessor } from "@earendil-works/pi-durable/tools";
 import { createNodePhotonImages } from "@earendil-works/pi-durable/images/node";
 import { ARCHIFY_ID } from "./archify.ts";
 import { ARCHIFY_TOOL, createArchifyTool, type ArchifyToolDeps } from "./archify-tool.ts";
-import { ASK_EXTENSION, ASK_TOOL, createAskTool, type AskBoard } from "./ask.ts"; // the Ask card (Stage 4.1d, D192)
+import { ASK_EXTENSION, ASK_TOOL, createAskTool, type AskToolDeps } from "./ask.ts"; // the Ask card (Stage 4.1d, D192)
 import { BACKGROUND_EXTENSION, createBackgroundTool, type BackgroundToolDeps } from "./background.ts"; // background tasks (Stage 3.9v, D180)
 import { createLspTools, LSP_EXTENSION, withLspCheck, type LspToolDeps } from "./lsp/tool.ts";
 import { createSafeBashTool } from "./bash-tool.ts";
@@ -240,10 +240,11 @@ export type AgentOptions = {
   archifyDelivered?: ArchifyToolDeps["onDelivered"];
   archifyJail?: ArchifyToolDeps["jail"];
   /**
-   * The Ask cards' board (Stage 4.1d, D192, src/ask.ts): the ask tool while the "ask" switch is on (a subagent or a
-   * team member never gets it). Absent (tests of a bare agent): no tool.
+   * The Ask card (Stage 4.1d, D192, src/ask.ts): the ask tool while the "ask" switch is on (a subagent or a team member
+   * never gets it), with these options (Stage 6.1d, D339: the card is the call parked on its answer, no board; `closed`
+   * hears of a parked call a Stop or a delete ended). Absent (tests of a bare agent): no tool.
    */
-  ask?: AskBoard;
+  ask?: Pick<AskToolDeps, "closed">;
   /**
    * Design mode's store and self-check (Stage 4.0e, src/design/tool.ts), for the design tool while the "design" switch
    * is on (it runs only in a session with meta.design). Absent (tests): no tool.
@@ -953,7 +954,7 @@ export async function openAgent(opts: AgentOptions) {
   // ---- the Ask card (Stage 4.1d, D192, src/ask.ts) ----
   // The ask tool in an extension of its own (below: installed while the "ask" switch is on, as memory's tool). A subagent
   // or a team member has it removed at its spawn / start (removeTools) and refused by execute (meta.parent).
-  const askTool = opts.ask ? createAskTool({ board: opts.ask, meta: (api: any) => api?.snapshot?.(SessionMeta, api.conversationId, context), ...(opts.now ? { now: opts.now } : {}) }) : undefined;
+  const askTool = opts.ask ? createAskTool({ ...opts.ask, meta: (api: any) => api?.snapshot?.(SessionMeta, api.conversationId, context) }) : undefined;
   // ---- subagents (Stage 3.2h, subagents.ts; adapted from pi-pocket (MIT) extensions/subagents.ts) ----
   // The `subagent` tool in an extension of its own (in the default selection, installed while the "subagents" switch is
   // on, as memory's tool); its reporter and courier tasks in another, always installed, so reports go on while the switch
@@ -1229,7 +1230,7 @@ export async function openAgent(opts: AgentOptions) {
   /** The design tool (Stage 4.0e, src/design/tool.ts) follows the design switch the same way (it runs only where meta.design is set). */
   const designExt = opts.design ? defineExtension({ name: "piayn-design", tools: [createDesignTool({ ...opts.design, opened: async (api: any) => (await api?.snapshot?.(SessionMeta, api.conversationId, context))?.design === true }) as any] }) : undefined;
   switched(DESIGN_EXTENSION, designExt);
-  /** The ask tool (Stage 4.1d, src/ask.ts) follows the ask switch the same way (a card waiting meanwhile still takes its answer). */
+  /** The ask tool (Stage 4.1d, src/ask.ts) follows the ask switch the same way (Stage 6.1d: the cards waiting when it goes off are declined, src/features/ask.ts). */
   const askExt = askTool ? defineExtension({ name: "piayn-ask", tools: [askTool as any] }) : undefined;
   switched(ASK_EXTENSION, askExt);
   /** The language servers' tools (Stage 3.9p) follow the lsp switch the same way. */

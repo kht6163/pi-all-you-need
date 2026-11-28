@@ -56,7 +56,7 @@ import { registerAboutRoutes } from "./features/about.ts";
 import { registerAgentDefRoutes } from "./features/agent-defs.ts";
 import { registerAllDesignsRoutes } from "./features/all-designs.ts";
 import { archifyFolders } from "./features/archify.ts";
-import { createAskBoard, registerAskRoutes } from "./features/ask.ts";
+import { askToolOptions, registerAskRoutes } from "./features/ask.ts";
 import { backgroundService, registerBackgroundRoutes } from "./features/background.ts";
 import { folderSharing, registerBranchRoutes, type BranchFolder } from "./features/branches.ts";
 import { registerChangesRoutes } from "./features/changes.ts";
@@ -444,13 +444,12 @@ export async function serve(opts: ServeOptions) {
   const ghRunners = githubRunners({ runDir: paths.run, log, home: paths.root, projects: () => projects.list() });
   // Waiting out provider limits (Stage 3.9u, D179, src/features/limits.ts): the gate over data/limits.json (600)
   const limits = createLimits({ file: join(paths.data, "limits.json"), log, ...(clockOffset ? { now: () => Date.now() + clockOffset } : {}), tuning: limitTuning(process.env.PIAYN_LIMIT_TUNING), simulate: process.env.PIAYN_LIMIT_SIMULATE }); // (3.9u2) simulated limits armed at start
-  const askBoard = createAskBoard(); // the Ask cards waiting for the person (Stage 4.1d, D192, src/features/ask.ts)
   // openAgent's options: one option per line, alphabetical — parallel tracks insert at their slot (docs/coding-rules.md §4, server.ts format)
   const agent: Agent = await openAgent({
     agentDefs: (pid) => agentDefs.effective(pid || undefined), // the user's agent definitions (Stage 3.9l, D174)
     archifyDelivered: designArchifyDelivered({ store: designs, extensions, archifyFolder: (cid) => archify.folderOf(cid), log }), // a delivered Archify diagram kept as a design version (Stage 4.0d, D189)
     archifyJail: (id) => archify.jail(id), // the session's Archify folder and its sandbox (Stage 3.9m, src/features/archify.ts)
-    ask: askBoard, // the Ask cards waiting for the person (Stage 4.1d, D192)
+    ask: askToolOptions(log), // the Ask card (Stage 4.1d, D192; Stage 6.1d, D339: its call parks on the answer)
     background: background.tool, // the background tool (Stage 3.9v, D180)
     commands,
     compaction: compactionReader(join(paths.data, COMPACTION_FILE), log), // when a model's context compacts, per model too (Stage 3.9x, D182)
@@ -1298,7 +1297,7 @@ export async function serve(opts: ServeOptions) {
   registerSessionTagRoutes({ sessionRoute, json, log, agent, extensions, notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); } }); // session tags (Stage 3.8h, D151)
   registerDesignRoutes({ sessionRoute, json, log, codedError, store: designs, checker: designCheck, extensions, registerState: sessionState.register, archifyFolder: (cid) => archify.folderOf(cid), archifyJail: (cid) => archify.jail(cid), viewTarget: async (conv) => { const p = projects.resolveFor({ conversationId: conv.id, projectId: (await sessionProject(agent, conv)) || null }); return { sb: backends.get(p), root: p.path, cwd: await sessionFolder(agent, conv, p.path, remotePaths(p)) }; } }); // design mode (Stage 4.0a, D189)
   registerContextUsageRoutes({ sessionRoute, json, agent }); // the meter's context detail (Stage 3.9i, D171)
-  registerAskRoutes({ sessionRoute, json, log, agent, board: askBoard, registerState: sessionState.register, refreshState }); // the Ask card (Stage 4.1d, D192)
+  registerAskRoutes({ sessionRoute, json, log, agent, extensions, registerState: sessionState.register, refreshState }); // the Ask card (Stage 4.1d, D192)
   registerPriority({ agent, log }); // the list rows' failed runs and failed subagents (Stage 4.1e, D193)
   registerRunningRoutes({ route, json, agent, folderOf: shownFolder }); // GET /api/running: the Running now board (Stage 4.5a, D208)
   registerStallWatch({ agent, log, stall }); // a linked session at work with no progress: its parent told once (Stage 5.0g, D265)

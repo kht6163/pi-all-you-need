@@ -3,7 +3,9 @@
 // fixture.json in it names the sessions and their cards as that server showed them): three sessions whose run waited on
 // an Ask card when the server stopped. This checkout opens it: each card waits again with the same id (`taskId:callId`,
 // so a browser's kept answer, D260, fits it) and questions, the rows ask, and each takes what the person does: an answer
-// (returned once), a message in the chat instead, a Stop.
+// (returned once), a message in the chat instead, a Stop. Since Stage 6.1d (D339) the old calls run once more after the
+// update and park on their answer: a restart then keeps each card as it is (the same time; nothing asks again), and a
+// Stop runs the parked call's cancel.
 //   bun test tests/old-home-ask.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
@@ -11,7 +13,7 @@ import { join } from "node:path";
 import { CHAT } from "../src/ask.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
 import { client, pollState, send, stateOf, waitReply, type Client } from "./helpers/http.ts";
-import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
+import { startServer, TEST_PROJECT, waitLog, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-old-home-ask-");
@@ -21,6 +23,9 @@ mkdirSync(fakeHome, { recursive: true });
 
 let s: Srv, c: Client, fx: any;
 const ids = () => fx.sessions as Record<string, string>;
+const start = async () => { s = await startServer({ home, env: { HOME: fakeHome, PIAYN_STUB_TPS: "4000", PIAYN_STALL_LOOK_MS: "3600000" } }); c = client(s.base); };
+/** The cards this checkout showed after the update (6.1d: kept as they are across a restart). */
+const shown: Record<string, any> = {};
 beforeAll(async () => {
   mkdirSync(home, { recursive: true });
   const tar = Bun.spawnSync(["tar", "-xzf", join(ROOT, "tests/fixtures/old-home-ask.tar.gz"), "-C", home]);
@@ -31,8 +36,7 @@ beforeAll(async () => {
   const projects = JSON.parse(readFileSync(pf, "utf8"));
   projects.projects[0].path = realpathSync(join(home, "workspace"));
   writeFileSync(pf, JSON.stringify(projects), { mode: 0o600 });
-  s = await startServer({ home, env: { HOME: fakeHome, PIAYN_STUB_TPS: "4000", PIAYN_STALL_LOOK_MS: "3600000" } });
-  c = client(s.base);
+  await start();
 }, 40_000);
 afterAll(async () => { await s?.stop(); });
 
@@ -50,6 +54,7 @@ describe("a home 0e0a383 wrote, with Ask cards waiting", () => {
     for (const k of ["answer", "chat", "stop"]) {
       const got = await card(ids()[k]!);
       expect([k, got.id, got.callId, got.questions]).toEqual([k, fx.cards[k].id, fx.cards[k].callId, fx.cards[k].questions]);
+      shown[k] = got;
       const st = await stateOf(c, ids()[k]!);
       expect([k, st.busy, asks(st).map((i: any) => [i.id, i.status])]).toEqual([k, true, [[fx.cards[k].callId, "running"]]]);
     }
@@ -57,6 +62,16 @@ describe("a home 0e0a383 wrote, with Ask cards waiting", () => {
     const asking = (Array.isArray(rows) ? rows : rows.sessions ?? []).filter((r: any) => r.asking).map((r: any) => String(r.id)).sort();
     expect(asking).toEqual(Object.values(ids()).sort());
   }, 30_000);
+
+  // (Stage 6.1d, D339) the old calls parked once they ran again: a restart now keeps each card as it is
+  test("a restart after the update keeps every card as it was (the same id and time: nothing asked again), the rows asking at once", async () => {
+    await s.stop();
+    await start();
+    const rows = (await c.get(`/api/sessions?projectId=${TEST_PROJECT}`)).j;
+    const asking = (Array.isArray(rows) ? rows : rows.sessions ?? []).filter((r: any) => r.asking).map((r: any) => String(r.id)).sort();
+    expect(asking).toEqual(Object.values(ids()).sort());
+    for (const k of ["answer", "chat", "stop"]) expect([k, (await stateOf(c, ids()[k]!)).asks]).toEqual([k, [shown[k]]]);
+  }, 40_000);
 
   test("an answer goes back to the call once; the card leaves", async () => {
     const id = ids().answer!;
@@ -83,6 +98,7 @@ describe("a home 0e0a383 wrote, with Ask cards waiting", () => {
     expect((await c.post(`/api/sessions/${id}/abort`, {})).status).toBe(200);
     const st = await pollState(c, id, (x) => !x.busy && !x.asks && x, { ms: 15_000, what: "stopped" });
     expect(asks(st).map((i: any) => i.status)).not.toContain("running");
+    await waitLog(s, `session ${id}: ask card closed (its call was stopped)`); // (6.1d) the parked call's cancel
     expect(s.log()).not.toMatch(/task_too_old|migration_failed|definition_missing|invalid_park/);
   }, 30_000);
 });

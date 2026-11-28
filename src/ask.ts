@@ -7,9 +7,17 @@
 // then declined as "chat", so the message, queued as a steer, reaches the model right after). The answer comes back as
 // one `header: answer` line per question.
 //
-// Durable: the tool is replay "safe". The cards wait in this process's memory (AskBoard); after a restart pi-durable runs
-// the tool call again and the same card (id `${taskId}:${callId}`) waits again. An answer given is kept in the call's
-// memo (ASK_MEMO) before it is returned, so a call run again after the answer returns it without asking twice.
+// Durable (Stage 6.1d, D339; before, D192: the cards waited in this process's memory and a restart asked again): the
+// call parks (pi-durable 1.6 tool park) on its answer's signal, AskAnswer under the call's id, with no deadline, and holds
+// no invocation while it waits. The card is the parked call itself: its pi.live slot (`sleeping`) and its arguments in
+// the round's assistant entry (src/features/ask.ts reads both; the id stays `${taskId}:${callId}`), so a restart keeps
+// it as it was and nothing runs again. The answer is delivered as the signal (src/features/ask.ts: the card's answer, a
+// message in the chat, the switch turned off); pi-durable keeps it in the call's task, also when it comes before the
+// call parked, and wakes the call, whose execute runs again, reads it (checked against the card once more) and keeps the
+// reply in the call's memo (ASK_MEMO) before it is returned, so a call run again after that returns it without asking
+// twice. Stop and a session's delete abort the parked call: its cancel only tells the server (a log line). A call that
+// waited in an older server's memory runs again after the update and parks (tests/old-home-ask.test.ts).
+// A script cannot wait for a wake: the tool is marked parkingTool (src/codemode.ts) besides being the model's only.
 //
 // Who can be asked: only a session a person works in. Refused at once (no card, a plain text result the model reads):
 // a turn a person did not start (meta.mcpGate, the D141 classification of src/mcp/tools.ts mcpOrigin: a webhook, a
@@ -23,7 +31,8 @@
 // Its description is fixed (no per-session value, D158: every session's prompt-cache prefix stays the same); no prompt
 // section. Switch "ask" (Settings > Extensions, order 57, on by default).
 import { Type } from "./schema.ts";
-import { defineTool } from "@earendil-works/pi-durable";
+import { defineSignal, defineTool, type SignalToken } from "@earendil-works/pi-durable";
+import { parkingTool } from "./codemode.ts";
 import { registerExtension } from "./features/extensions.ts";
 import { maskAll, maskClip, maskExec } from "./mask.ts";
 import { registerReadOnlyCheck } from "./plan.ts";
@@ -38,8 +47,6 @@ registerReadOnlyCheck((tool) => tool === ASK_TOOL);
 export const ASK_MEMO = "piayn.ask";
 /** At most this many characters of a person's own words for one question. */
 export const ASK_OTHER_MAX = 500;
-/** At most this many cards wait in the whole server (one more is refused, as a session's runaway would be). */
-export const ASK_MAX_CARDS = 200;
 export const ASK_LIMITS = { questions: 4, options: [2, 4] as const, header: 12, question: 300, label: 60, description: 160 };
 
 const DESCRIPTION = [
@@ -54,15 +61,70 @@ export const CHAT = "The person did not pick an answer on the card and wrote a m
 export const UNATTENDED = (source: string) => `Not asked: no person is waiting in this turn (it was started by ${source}). Decide yourself, say what you chose and why, or put the question in your final answer.`;
 export const LINKED = "Not asked: a subagent or a team member cannot ask the person (you work for another agent). Put the question in your report.";
 export const NOT_A_SESSION = "Not asked: this conversation has no person to ask.";
-export const TOO_MANY = "Not asked: too many questions wait for answers on this server now. Decide yourself, or ask in plain text.";
 
 export type AskOption = { label: string; description?: string };
 export type AskQuestion = { header: string; question: string; options: AskOption[]; multiSelect: boolean };
-/** A waiting card (GET /state's `asks`, masked on the way out). */
-export type AskCard = { id: string; sessionId: string; callId: string; questions: AskQuestion[]; createdAt: number };
+/**
+ * A waiting card (GET /state's `asks`, masked on the way out): its parked call's tool task and call id (id
+ * `${taskId}:${callId}`), its questions, and when the model asked (its assistant entry's time).
+ */
+export type AskCard = { id: string; sessionId: string; taskId: number; callId: string; questions: AskQuestion[]; createdAt: number };
 /** One question's answer as the card sends it: the labels picked and / or the person's own words. */
 export type GivenAnswer = { picked: string[]; other?: string };
 export type AskOutcome = { kind: "answered"; answers: GivenAnswer[] } | { kind: "declined" } | { kind: "chat" };
+
+/** A card's id: its call's tool task and call id (the same since Stage 4.1d: a browser's kept answer, D260, fits it). */
+export const askCardId = (taskId: unknown, callId: unknown) => `${taskId}:${callId}`;
+
+const Given = Type.Object({
+  picked: Type.Array(Type.String({ maxLength: ASK_LIMITS.label }), { maxItems: ASK_LIMITS.options[1] }),
+  other: Type.Optional(Type.String({ maxLength: ASK_OTHER_MAX })),
+}, { additionalProperties: false });
+/**
+ * (Stage 6.1d, D339) The person's answer to a card: delivered to the parked call's tool task (harness.signal, by
+ * src/features/ask.ts only: the card's answer after checkAnswers, "chat", "declined") under the call's id, the key its
+ * park sleeps on. pi-durable checks the value against this schema and keeps it in the task's memos until the call reads
+ * it; the call checks the answers against its card once more.
+ */
+export const AskAnswer = defineSignal({
+  name: "piayn.ask-answer",
+  version: 1,
+  schema: Type.Union([
+    Type.Object({ kind: Type.Literal("answered"), answers: Type.Array(Given, { minItems: 1, maxItems: ASK_LIMITS.questions }) }, { additionalProperties: false }),
+    Type.Object({ kind: Type.Literal("declined") }, { additionalProperties: false }),
+    Type.Object({ kind: Type.Literal("chat") }, { additionalProperties: false }),
+  ]),
+}) as unknown as SignalToken<AskOutcome>;
+
+/**
+ * (Stage 6.1d) The sessions whose Ask calls are parked on their answer now, from pi-durable's task graph (a tool task
+ * sleeping on AskAnswer): session id -> those tasks' ids, in order. The list rows' `asking` and when a session's cards
+ * are loaded again (src/features/ask.ts).
+ */
+export function askingOf(graph: any): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  for (const [id, n] of Object.entries<any>(graph?.tasks ?? {})) {
+    const st = n?.state;
+    if (st?.status !== "sleeping" || !Array.isArray(st.signals) || !st.signals.some((s: any) => s?.signal === AskAnswer.name)) continue;
+    const sid = String(n.conversationId);
+    out.set(sid, [...(out.get(sid) ?? []), id]);
+  }
+  for (const ids of out.values()) ids.sort((a, b) => Number(a) - Number(b));
+  return out;
+}
+
+/**
+ * The outcome a woken call reads: its signal's value, the answers checked against the card again (only the card's labels
+ * and one line of own words; src/features/ask.ts checked them before it sent them). Anything else (no value, an expired
+ * key, answers that do not fit): declined, so a value the card did not offer never reaches the model.
+ */
+export function outcomeOf(questions: AskQuestion[], got: unknown): AskOutcome {
+  const v: any = (got as any)?.kind === "value" ? (got as any).value : undefined;
+  if (v?.kind === "chat") return { kind: "chat" };
+  if (v?.kind !== "answered") return { kind: "declined" };
+  const r = checkAnswers({ questions }, v.answers);
+  return "error" in r ? { kind: "declined" } : { kind: "answered", answers: r.answers };
+}
 /** What the call gives back, kept in its memo; `answers` is what its card shows under the call. */
 export type AskReply = { text: string; answers?: { header: string; question: string; answer: string }[]; declined?: "declined" | "chat" };
 
@@ -143,67 +205,6 @@ export function askCall(details: any): AskCall | undefined {
   return { answers: d.answers.map((a: any) => ({ header: s(a?.header, ASK_LIMITS.header), question: s(a?.question, ASK_LIMITS.question), answer: s(a?.answer, 4 * ASK_LIMITS.label + ASK_OTHER_MAX + 40) })) };
 }
 
-/** The waiting cards of this process: a call waits on its card until it is settled (answered, declined) or aborted. */
-export class AskBoard {
-  #cards = new Map<string, { card: AskCard; settle: Set<(o: AskOutcome) => void> }>();
-  #listeners = new Set<(sessionId: string) => void>();
-
-  /** Waits on `card` (the same id again: on the same card) until it is settled; rejects when `signal` aborts. */
-  wait(card: AskCard, signal?: AbortSignal): Promise<AskOutcome> {
-    if (signal?.aborted) return Promise.reject(signal.reason ?? new Error("aborted"));
-    let e = this.#cards.get(card.id);
-    if (!e) {
-      if (this.#cards.size >= ASK_MAX_CARDS) return Promise.reject(new AskFull());
-      e = { card, settle: new Set() };
-      this.#cards.set(card.id, e);
-      this.#changed(card.sessionId);
-    }
-    const entry = e;
-    return new Promise<AskOutcome>((resolve, reject) => {
-      const done = (o: AskOutcome) => { signal?.removeEventListener("abort", aborted); resolve(o); };
-      const aborted = () => {
-        entry.settle.delete(done);
-        if (!entry.settle.size && this.#cards.get(card.id) === entry) { this.#cards.delete(card.id); this.#changed(card.sessionId); }
-        reject(signal?.reason ?? new Error("aborted"));
-      };
-      entry.settle.add(done);
-      signal?.addEventListener("abort", aborted, { once: true });
-    });
-  }
-  /** The session's waiting cards, oldest first. */
-  list(sessionId: string): AskCard[] {
-    return [...this.#cards.values()].map((e) => e.card).filter((c) => c.sessionId === sessionId).sort((a, b) => a.createdAt - b.createdAt);
-  }
-  get(sessionId: string, id: string): AskCard | undefined {
-    const c = this.#cards.get(id)?.card;
-    return c && c.sessionId === sessionId ? c : undefined;
-  }
-  /** The sessions with a waiting card. */
-  sessions(): string[] { return [...new Set([...this.#cards.values()].map((e) => e.card.sessionId))]; }
-  /** Settles one card (false: it does not wait, or not in that session). */
-  settle(sessionId: string, id: string, o: AskOutcome): boolean {
-    const e = this.#cards.get(id);
-    if (!e || e.card.sessionId !== sessionId) return false;
-    this.#cards.delete(id);
-    for (const f of e.settle) f(o);
-    this.#changed(sessionId);
-    return true;
-  }
-  /** Settles every card of the session (a message in the chat, the session deleted); returns how many. */
-  settleSession(sessionId: string, o: AskOutcome): number {
-    let n = 0;
-    for (const c of this.list(sessionId)) if (this.settle(sessionId, c.id, o)) n++;
-    return n;
-  }
-  /** Called with the session whose cards changed; returns the unsubscribe. */
-  onChange(fn: (sessionId: string) => void): () => void {
-    this.#listeners.add(fn);
-    return () => { this.#listeners.delete(fn); };
-  }
-  #changed(sessionId: string) { for (const f of this.#listeners) { try { f(sessionId); } catch {} } }
-}
-export class AskFull extends Error { constructor() { super("too many cards wait"); } }
-
 /** A card as GET /state and the SSE state carry it: every model text display-masked. */
 export function cardView(c: AskCard) {
   const m = (s: string) => maskAll(s);
@@ -213,11 +214,57 @@ export function cardView(c: AskCard) {
   };
 }
 
+/** The call's slot status while it is a card (parked on its answer). */
+const WAITS = "sleeping";
+/** The calls of a pi.live doc that are Ask calls with a task: parked on their answer, and with `running` also those not parked yet. */
+export function askSlots(live: any, running = false): { taskId: number; callId: string }[] {
+  return (Array.isArray(live?.tools) ? live.tools : [])
+    .filter((s: any) => s?.name === ASK_TOOL && Number.isSafeInteger(s.taskId) && typeof s.callId === "string" && (s.status === WAITS || (running && s.status === "running")))
+    .map((s: any) => ({ taskId: Number(s.taskId), callId: String(s.callId) }));
+}
+/** At most this many of a session's newest entries are read for its waiting calls' questions (the round's assistant entry, then its results). */
+export const ASK_ENTRIES = 512;
+/** A page of a conversation's entries, newest first (Conversation.entries({order: "descending"}, n, cursor)). */
+export type EntryPage = (cursor: unknown) => Promise<{ items?: readonly any[]; next?: unknown } | undefined>;
+/**
+ * (Stage 6.1d) A session's waiting cards, read from where they are kept: its pi.live doc (`live`: the Ask calls parked
+ * on their answer) and its newest entries (`page`, newest first, until every call is found or ASK_ENTRIES: the round's
+ * assistant entry holds each call's questions and the time the model asked). In the slots' order. A call whose
+ * questions do not read is left out (it never parked: execute refuses them first).
+ */
+export async function askCards(sessionId: string, live: any, page: EntryPage): Promise<AskCard[]> {
+  const slots = askSlots(live);
+  if (!slots.length) return [];
+  const found = new Map<string, { args: any; at: number }>();
+  let cursor: unknown, seen = 0;
+  while (seen < ASK_ENTRIES) {
+    const p = await page(cursor);
+    const items = p?.items ?? [];
+    for (const e of items) {
+      for (const m of Array.isArray(e?.model) ? e.model : []) {
+        if (m?.role !== "assistant" || !Array.isArray(m.content)) continue;
+        for (const c of m.content) if (c?.type === "toolCall" && typeof c.id === "string" && !found.has(c.id)) found.set(c.id, { args: c.arguments, at: Number(m.timestamp) || 0 });
+      }
+    }
+    seen += items.length;
+    if (slots.every((s) => found.has(s.callId)) || !items.length || p?.next === undefined || p.next === null) break;
+    cursor = p.next;
+  }
+  const out: AskCard[] = [];
+  for (const s of slots) {
+    const f = found.get(s.callId);
+    const questions = f ? normalizeQuestions(f.args?.questions) : "";
+    if (typeof questions === "string") continue;
+    out.push({ id: askCardId(s.taskId, s.callId), sessionId, taskId: s.taskId, callId: s.callId, questions, createdAt: f!.at });
+  }
+  return out;
+}
+
 export type AskToolDeps = {
-  board: AskBoard;
   /** The call's session meta (agent.ts: SessionMeta; undefined: not a piayn session). */
   meta: (api: any) => Promise<any>;
-  now?: () => number;
+  /** (Stage 6.1d) A parked call ended by a Stop or its session's delete (its cancel): the session and the card's id. */
+  closed?: (sessionId: string, cardId: string) => void;
 };
 
 const Option = Type.Object({
@@ -233,11 +280,12 @@ const Question = Type.Object({
 
 export function createAskTool(deps: AskToolDeps) {
   const text = (t: string, more: Record<string, unknown> = {}) => ({ output: [{ type: "text" as const, text: t }], ...more });
-  return defineTool({
+  const result = (reply: AskReply) => text(reply.text, { details: { ask: reply.answers ? { answers: reply.answers } : { declined: reply.declined } } });
+  return parkingTool(defineTool({
     name: ASK_TOOL,
     description: DESCRIPTION,
     parameters: Type.Object({ questions: Type.Array(Question, { minItems: 1, maxItems: ASK_LIMITS.questions }) }),
-    // the card's id comes from the call: after a restart the same card waits again, unless the answer is in the memo
+    // (a call cut off while it runs runs again: it parks again, or returns the reply kept in its memo)
     replay: "safe",
     callers: ["model"],
     execute: async (args: any, api: any, context: any) => {
@@ -245,21 +293,22 @@ export function createAskTool(deps: AskToolDeps) {
       if (typeof questions === "string") return text(questions, { isError: true });
       // an answer given before a restart (or a rerun): returned again, the card never shows
       const kept = await api.memo(ASK_MEMO, context) as AskReply | undefined;
-      if (kept) return text(kept.text, { details: { ask: kept.answers ? { answers: kept.answers } : { declined: kept.declined } } });
+      if (kept) return result(kept);
+      const key = String(api.callId);
+      // woken: by its answer, the only thing it sleeps for (Stage 6.1d)
+      if (api.wake !== undefined) {
+        const got = await api.readSignal(AskAnswer, key, context).catch(() => undefined);
+        return result(await api.memo(ASK_MEMO, replyOf(questions, outcomeOf(questions, got)), context) as AskReply);
+      }
       const meta = await deps.meta(api).catch(() => undefined);
       if (!meta?.createdAt || meta.deletedAt || meta.pip) return text(NOT_A_SESSION);
       if (meta.parent) return text(LINKED);
       const gate = meta.mcpGate;
       if (gate && typeof gate === "object" && typeof gate.source === "string") return text(UNATTENDED(gate.source));
-      const sessionId = String(api.conversationId);
-      const card: AskCard = { id: `${api.taskId}:${api.callId}`, sessionId, callId: String(api.callId), questions, createdAt: (deps.now ?? Date.now)() };
-      let outcome: AskOutcome;
-      try { outcome = await deps.board.wait(card, context?.abortSignal); } catch (e) {
-        if (e instanceof AskFull) return text(TOO_MANY);
-        throw e;
-      }
-      const reply = await api.memo(ASK_MEMO, replyOf(questions, outcome), context) as AskReply;
-      return text(reply.text, { details: { ask: reply.answers ? { answers: reply.answers } : { declined: reply.declined } } });
+      // the card: parked on its answer, no deadline (an answer that came first wakes it at once)
+      return { kind: "sleep" as const, signals: [AskAnswer.key(key)] };
     },
-  });
+    // a Stop or a delete aborted the parked call: nothing of it outside the task to clean up, only told
+    cancel: async (_args: any, api: any) => { deps.closed?.(String(api.conversationId), askCardId(api.taskId, api.callId)); },
+  }));
 }

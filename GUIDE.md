@@ -1385,6 +1385,8 @@ messages show image thumbnails (a link opens the full image) and file chips abov
 An Ask card's picks and own words not sent yet are kept in this browser's `localStorage` (`piayn.ask.<session id>`, the
 newest 8 cards of a session, 7 days), so a reload, the tab opened again or a server restart shows them again; they are
 forgotten once the answer is sent, the call ends or the session is deleted (own words are kept unmasked, as drafts are).
+The card itself is kept by the server with the waiting call: a restart shows the same card at once and you can answer
+it right away (nothing is asked again).
 
 ### Long pastes and long messages
 
@@ -1489,7 +1491,7 @@ with its own default and warning).
 | `design` | off | a canvas beside the chat for HTML designs Pi makes and Archify diagrams: device sizes, pinned comments you send to Pi, versions to compare and restore |
 | `progress` | off | the `progress` tool: the agent keeps its list of steps itself, which the header's work chip shows instead of its answers' checklists (see [Progress](#progress)); about 600 more characters in every session's prompt |
 | `background` | on | the `background` tool: commands the agent does not wait for (see [Background tasks](#background-tasks)) |
-| `ask` | on | the `ask` tool: Pi asks you up to 4 questions on a card above the composer and waits for your answer (never in a turn no person started, a subagent or a team member) |
+| `ask` | on | the `ask` tool: Pi asks you up to 4 questions on a card above the composer and waits for your answer (never in a turn no person started, a subagent or a team member). A waiting card stays as it is across a server restart or update, for as long as it takes, any number of them; turning the switch off ends the cards that wait (the call reads that the tool is not available) |
 | `time-gap` | on | after your message in a session quiet for 3 hours or more, a short note for the model on about how long it has been (see [Time-gap note](#time-gap-note)) |
 
 ### Shell commands (`!cmd`)

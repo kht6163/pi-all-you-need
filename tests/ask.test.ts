@@ -1,17 +1,27 @@
 // The Ask card (Stage 4.1d, D192; src/ask.ts, src/features/ask.ts): the questions checked and flattened, the answers
-// checked against the card, the reply lines, the board of waiting cards, the tool's refusals (a turn no person started,
-// a subagent / team member, PiP) and its memo (an answer given is returned again, never asked twice); over HTTP: the
-// card in /state and the list row's `asking`, an answer / a decline / a message in the chat / Stop, the route's
-// refusals, plan mode, and a restart that shows the same card again and returns its answer once.
+// checked against the card, the reply lines, the tool's refusals (a turn no person started, a subagent / team member,
+// PiP) and its memo (an answer given is returned again, never asked twice); since Stage 6.1d (D339) the call parks on
+// its answer's signal (pi-durable 1.6: no invocation held, no card in the server's memory, no server-wide cap) and a
+// wake reads the answer: in an agent, an answer that comes before the call parks, a second answer (duplicate) and one
+// after the call ended (closed); over HTTP: the card in /state and the list row's `asking`, an answer / a decline / a
+// message in the chat / Stop (the call's cancel), the route's refusals, plan mode, the switch turned off while a card
+// waits, and a restart that keeps the same card (its time too) and returns its answer once.
 // Run: bun test tests/ask.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { AskBoard, askCall, ASK_MEMO, checkAnswers, CHAT, createAskTool, DECLINED, LINKED, normalizeQuestions, NOT_A_SESSION, replyOf, UNATTENDED, type AskCard } from "../src/ask.ts";
+import { defineExtension, LiveDoc } from "@earendil-works/pi-durable";
+import * as A from "../src/agent.ts";
+import { askCall, AskAnswer, askingOf, ASK_MEMO, checkAnswers, CHAT, createAskTool, DECLINED, LINKED, normalizeQuestions, NOT_A_SESSION, replyOf, UNATTENDED } from "../src/ask.ts";
+import { parksCall } from "../src/codemode.ts";
+import { viewState } from "../src/durable-views.ts";
+import { personRequest } from "../src/mcp/tools.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { gate } from "./helpers/gate.ts";
-import { client, newSession, pollState, stateOf, stubTools, waitReply } from "./helpers/http.ts";
+import { client, newSession, pollState, sseState, stateOf, stubTools, waitReply } from "./helpers/http.ts";
+import { poll } from "./helpers/poll.ts";
 import { appSource, fnBody, hooks, loadLib, publicSource } from "./helpers/source.ts";
-import { startServer, type Srv } from "./helpers/server.ts";
+import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-ask-");
@@ -55,36 +65,31 @@ describe("questions, answers and replies", () => {
     expect(askCall({ ask: { declined: "chat" } })).toEqual({ declined: "chat" });
     expect(askCall({ other: 1 })).toBeUndefined();
   });
-  test("the board: the same id waits on one card; settle, settle a session, abort", async () => {
-    const b = new AskBoard(), changed: string[] = [];
-    b.onChange((s) => changed.push(s));
-    const card = (id: string, sessionId = "1"): AskCard => ({ id, sessionId, callId: id, questions: [], createdAt: 1 });
-    const one = b.wait(card("t:1")), again = b.wait(card("t:1"));
-    expect(b.list("1").map((c) => c.id)).toEqual(["t:1"]);
-    expect(b.settle("2", "t:1", { kind: "declined" })).toBe(false); // another session's id
-    expect(b.settle("1", "t:1", { kind: "declined" })).toBe(true);
-    expect(await one).toEqual({ kind: "declined" });
-    expect(await again).toEqual({ kind: "declined" });
-    const ac = new AbortController(), gone = b.wait(card("t:2"), ac.signal);
-    const c3 = b.wait(card("t:3"));
-    expect(b.sessions()).toEqual(["1"]);
-    ac.abort(new Error("stopped"));
-    await expect(gone).rejects.toThrow("stopped");
-    expect(b.list("1").map((c) => c.id)).toEqual(["t:3"]);
-    expect(b.settleSession("1", { kind: "chat" })).toBe(1);
-    expect(await c3).toEqual({ kind: "chat" });
-    expect(b.sessions()).toEqual([]);
-    expect(changed.length).toBe(6); // t:1 in and out, t:2 and t:3 in, t:2 aborted, t:3 out
+  test("askingOf (Stage 6.1d): the sessions whose tool tasks sleep on the answer's signal, and those tasks", () => {
+    const sleeping = (signals: any[]) => ({ status: "sleeping", phase: "parked", signals });
+    const graph = { tasks: {
+      "7": { kind: "pi.tool", conversationId: 5, state: sleeping([{ signal: AskAnswer.name, key: "c1" }]) },
+      "9": { kind: "pi.tool", conversationId: 5, state: sleeping([{ signal: AskAnswer.name, key: "c2" }]) },
+      "8": { kind: "pi.tool", conversationId: 6, state: { status: "running", phase: "execute" } },
+      "10": { kind: "pi.tool", conversationId: 6, state: sleeping([{ signal: "other", key: "c3" }]) },
+      "11": { kind: "piayn.schedule", conversationId: 7, state: { status: "sleeping", phase: "wait", until: 5 } },
+    } };
+    expect([...askingOf(graph)]).toEqual([["5", ["7", "9"]]]);
+    expect([...askingOf(undefined)]).toEqual([]);
   });
 });
 
-describe("the tool's refusals and memo (no server)", () => {
-  const board = new AskBoard();
-  const fakeApi = (meta: any, memo = new Map<string, unknown>()) => ({
-    taskId: 7, callId: "call-1", conversationId: 5, meta,
-    memo: async (name: string, ...rest: any[]) => { if (rest.length > 1) { memo.set(name, rest[0]); return rest[0]; } return memo.get(name); },
-  });
-  const tool: any = createAskTool({ board, meta: async (api: any) => api.meta });
+describe("the tool's refusals, park and memo (no server)", () => {
+  const fakeApi = (meta: any, o: { memo?: Map<string, unknown>; callId?: string; wake?: unknown; signal?: unknown } = {}) => {
+    const memo = o.memo ?? new Map<string, unknown>();
+    return {
+      taskId: 7, callId: o.callId ?? "call-1", conversationId: 5, meta, wake: o.wake, checkpoint: undefined,
+      memo: async (name: string, ...rest: any[]) => { if (rest.length > 1) { if (!memo.has(name)) memo.set(name, rest[0]); return memo.get(name); } return memo.get(name); },
+      readSignal: async (token: any, key: string) => (token === AskAnswer && key === (o.callId ?? "call-1") ? o.signal : undefined),
+    };
+  };
+  const closed: string[] = [];
+  const tool: any = createAskTool({ meta: async (api: any) => api.meta, closed: (sid, id) => closed.push(`${sid} ${id}`) });
   const run = (api: any) => tool.execute({ questions: QUESTIONS }, api, {});
   const live = { createdAt: 1 };
   test("a turn no person started, a subagent or team member, PiP: refused at once, no card", async () => {
@@ -92,23 +97,72 @@ describe("the tool's refusals and memo (no server)", () => {
     expect((await run(fakeApi({ ...live, parent: { sessionId: "3", kind: "subagent" } }))).output[0].text).toBe(LINKED);
     expect((await run(fakeApi({ ...live, pip: true }))).output[0].text).toBe(NOT_A_SESSION);
     expect((await run(fakeApi(undefined))).output[0].text).toBe(NOT_A_SESSION);
-    expect(board.sessions()).toEqual([]);
   });
-  test("an answer is kept in the memo before it is returned; a rerun returns it without a card", async () => {
+  // (Stage 6.1d) before, the call waited in the server's memory (a board of at most 200 cards for the whole server)
+  test("a fresh call parks at once on its answer's signal (key: the call's id); 201 of them, no cap; scripts cannot call it", async () => {
+    const first = await Promise.race([run(fakeApi(live)), Bun.sleep(500).then(() => "still waiting")]);
+    expect(first).toEqual({ kind: "sleep", signals: [AskAnswer.key("call-1")] });
+    const many = await Promise.race([Promise.all(Array.from({ length: 201 }, (_, i) => run(fakeApi(live, { callId: `c${i}` })))), Bun.sleep(2000).then(() => [])]);
+    expect([many.length, many.every((p: any, i: number) => p?.kind === "sleep" && p.signals[0].key === `c${i}`)]).toEqual([201, true]);
+    expect([tool.callers, parksCall(tool)]).toEqual([["model"], true]);
+  });
+  test("woken: the answer read from its signal, checked against the card, kept in the memo; a rerun returns it; Stop's cancel says so", async () => {
     const memo = new Map<string, unknown>();
-    const p = run(fakeApi(live, memo));
-    for (let i = 0; i < 100 && !board.list("5").length; i++) await Bun.sleep(5);
-    const [card] = board.list("5");
-    expect(card?.id).toBe("7:call-1");
-    board.settle("5", card!.id, { kind: "answered", answers: [{ picked: ["SQLite"] }, { picked: [], other: "all" }] });
-    const r = await p;
+    const answered = { kind: "value", value: { kind: "answered", answers: [{ picked: ["SQLite"] }, { picked: [], other: "all" }] } };
+    const r = await run(fakeApi(live, { memo, wake: { reason: "signal", signal: AskAnswer.name, key: "call-1" }, signal: answered }));
     expect(r.output[0].text).toBe('Database: SQLite\nParts: Other: "all"');
     expect((memo.get(ASK_MEMO) as any).text).toBe(r.output[0].text);
-    const again = await run(fakeApi(live, memo));
-    expect(again.output[0].text).toBe(r.output[0].text);
-    expect(again.details).toEqual(r.details);
-    expect(board.sessions()).toEqual([]);
+    const again = await run(fakeApi(live, { memo }));
+    expect([again.output[0].text, again.details]).toEqual([r.output[0].text, r.details]);
+    // chat, declined; an answer that does not fit the card, or none: declined (never a value the card did not offer)
+    const woken = (signal: unknown) => run(fakeApi(live, { wake: { reason: "signal" }, signal })).then((x: any) => x.output[0].text);
+    expect(await woken({ kind: "value", value: { kind: "chat" } })).toBe(CHAT);
+    expect(await woken({ kind: "value", value: { kind: "declined" } })).toBe(DECLINED);
+    expect(await woken({ kind: "value", value: { kind: "answered", answers: [{ picked: ["MySQL"] }, { picked: ["UI"] }] } })).toBe(DECLINED);
+    expect(await woken(undefined)).toBe(DECLINED);
+    expect(await woken({ kind: "expired" })).toBe(DECLINED);
+    await tool.cancel({ questions: QUESTIONS }, fakeApi(live, { callId: "call-9" }), {});
+    expect(closed).toEqual(["5 7:call-9"]);
   });
+});
+
+// (Stage 6.1d, D339) the call parked on its answer's signal, in an agent: pi-durable delivers and keeps the answer
+describe("the Ask call in an agent (signals)", () => {
+  const ctx = A.context;
+  test("an answer before the call parks wakes it at once; a second answer is a duplicate, one after the call ended is closed", async () => {
+    const dir = join(tmp, "agent");
+    mkdirSync(dir, { recursive: true });
+    let release!: () => void;
+    const held = new Promise<void>((r) => { release = r; });
+    let hold = true;
+    // the tool's meta read is held (the call runs, not parked yet) while the first answer comes
+    const ask = createAskTool({ meta: async () => { if (hold) await held; return { createdAt: 1 }; } });
+    const agent = await A.openAgent({ stub: true, dbPath: join(dir, "a.sqlite"), workspace: dir, shellPath: "/bin/sh", modelId: "x", log: () => {}, extraExtensions: [defineExtension({ name: "t-ask", tools: [ask as any] }) as any] } as any);
+    agent.harness.resume();
+    try {
+      const c: any = await A.createSession(agent, dir);
+      const slot = (status: string) => poll(`the ask slot ${status}`, async () => ((await agent.harness.snapshot(LiveDoc, c.id, ctx))?.tools ?? []).find((s: any) => s?.name === "ask" && s.status === status && s.taskId !== undefined), { ms: 10_000 });
+      const lastTool = async () => { const v = await viewState(c, ctx); const s = A.summarize(v.value); v.dispose?.(); return [...s.items].reverse().find((i: any) => i.type === "tool" && i.name === "ask"); };
+      await A.sendMessage(c, `STUB_TOOL:ask ${JSON.stringify({ questions: QUESTIONS })}`, { requestId: personRequest("ask-early"), choose: agent.chooseNext });
+      const s1: any = await slot("running");
+      expect(await agent.harness.signal(s1.taskId, AskAnswer, s1.callId, { kind: "answered", answers: [{ picked: ["Postgres"] }, { picked: ["Redis"] }] }, ctx)).toBe("delivered");
+      release();
+      await c.waitForIdle(ctx);
+      expect(String((await lastTool())?.output)).toBe("Database: Postgres\nParts: Redis");
+      expect(await agent.harness.signal(s1.taskId, AskAnswer, s1.callId, { kind: "declined" }, ctx)).toBe("closed");
+      // parked first: delivered, then a duplicate
+      hold = false;
+      await A.sendMessage(c, `STUB_TOOL:ask ${JSON.stringify({ questions: QUESTIONS })}`, { requestId: personRequest("ask-late"), choose: agent.chooseNext });
+      const s2: any = await slot("sleeping");
+      const value = { kind: "answered", answers: [{ picked: ["SQLite"] }, { picked: ["Postgres", "Redis"] }] };
+      const [a, b] = await Promise.all([agent.harness.signal(s2.taskId, AskAnswer, s2.callId, value, ctx), agent.harness.signal(s2.taskId, AskAnswer, s2.callId, { kind: "chat" }, ctx)]);
+      expect([a, b]).toEqual(["delivered", "duplicate"]);
+      // a value the signal's schema refuses never reaches the call
+      expect(await agent.harness.signal(s2.taskId, AskAnswer, s2.callId, { kind: "answered", answers: "x" } as any, ctx)).toBe("invalid");
+      await c.waitForIdle(ctx);
+      expect(String((await lastTool())?.output)).toBe("Database: SQLite\nParts: Postgres; Redis");
+    } finally { await agent.harness.close(ctx).catch(() => {}); await agent.codemode.close().catch(() => {}); }
+  }, 30_000);
 });
 
 describe("the card's UI (lib.d/ask.js, app.d/ask.js)", () => {
@@ -226,7 +280,8 @@ describe("the Ask card over HTTP", () => {
   const card = (id: string, ms = 10_000) => pollState(c, id, (st) => st.asks?.[0], { ms, what: "the card" });
   const asked = async (id: string) => { expect((await c.post(`/api/sessions/${id}/messages`, { text: askText })).status).toBe(202); return card(id); };
   const answer = (id: string, body: unknown) => c.post(`/api/sessions/${id}/ask`, body);
-  const start = async () => { s = await startServer({ home: HOME, seedProject: true }); c = client(s.base); };
+  const SECRET = "ask-stub-secret-value-5e1d9c7a3b2f4068"; // (the server registers it: a known secret)
+  const start = async () => { s = await startServer({ home: HOME, seedProject: true, env: { PIAYN_STUB_SECRET: SECRET } }); c = client(s.base); };
   beforeAll(async () => {
     await start();
     pid = (await c.get("/api/projects")).j.projects[0].id;
@@ -260,7 +315,9 @@ describe("the Ask card over HTTP", () => {
     expect((await answer(sid, "x".repeat(17 * 1024))).status).toBe(413);
     expect((await c.post(`/api/sessions/${sid}/ask`, { id: id.id, decline: true }, { "content-type": "application/json" })).status).toBe(403);
     expect((await state(sid)).asks.length).toBe(1);
-    expect((await answer(sid, { id: id.id, answers: [{ picked: ["SQLite"] }, { picked: ["Redis", "Postgres"], other: "a cache too" }] })).j).toEqual({ ok: true });
+    // (Stage 6.1d) two answers at once: one is taken, the other finds it answered (409)
+    const both = await Promise.all([1, 2].map(() => answer(sid, { id: id.id, answers: [{ picked: ["SQLite"] }, { picked: ["Redis", "Postgres"], other: "a cache too" }] })));
+    expect(both.map((x) => [x.status, x.j.code ?? x.j.ok]).sort()).toEqual([[200, true], [409, "ask_gone"]]);
     const r = await waitReply(c, sid, "tool finished");
     expect(r.text).toContain('Database: SQLite\nParts: Postgres; Redis; Other: "a cache too"');
     expect(r.state.asks).toBeUndefined();
@@ -285,8 +342,39 @@ describe("the Ask card over HTTP", () => {
     const d = await newSession(c, { projectId: pid });
     await asked(d);
     expect((await c.post(`/api/sessions/${d}/abort`, {})).status).toBe(200);
-    for (let i = 0; i < 200 && ((await state(d)).asks || (await state(d)).busy); i++) await Bun.sleep(20);
-    expect((await state(d)).asks).toBeUndefined();
+    await pollState(c, d, (st) => !st.asks && !st.busy, { what: "stopped" });
+    // (Stage 6.1d) the parked call's cancel ran
+    await waitLog(s, `session ${d}: ask card closed (its call was stopped)`);
+  });
+
+  // (Stage 6.1d) the card is read from the parked call: the hub loads it again as the call parks, wakes and ends
+  test("the open session's stream: the card comes, and goes once answered or Stopped", async () => {
+    const id = await newSession(c, { projectId: pid });
+    const ev = await sseState(s.base, id);
+    try {
+      for (const end of ["answer", "stop"]) {
+        expect((await c.post(`/api/sessions/${id}/messages`, { text: askText })).status).toBe(202);
+        const k = (await ev.until((x) => x.asks?.[0])).asks[0];
+        expect([k.id.endsWith(`:${k.callId}`), k.questions.length]).toEqual([true, 2]);
+        if (end === "answer") expect((await answer(id, { id: k.id, answers: [{ picked: ["SQLite"] }, { picked: ["Redis"] }] })).status).toBe(200);
+        else expect((await c.post(`/api/sessions/${id}/abort`, {})).status).toBe(200);
+        await ev.until((x) => !x.asks && !x.busy);
+      }
+    } finally { ev.close(); }
+  });
+
+  // (Stage 6.1d, D339) a parked call needs its tool to run once woken: the switch turned off ends the waiting cards now
+  test("the switch turned off while a card waits: the card ends, the session goes idle", async () => {
+    const id = await newSession(c, { projectId: pid });
+    await asked(id);
+    try {
+      expect((await c.post("/api/extensions", { id: "ask", on: false })).status).toBe(200);
+      const st = await pollState(c, id, (x) => !x.asks && !x.busy && x, { what: "ended" });
+      const t = st.items.find((x: any) => x.type === "tool" && x.name === "ask");
+      // (the woken call no longer finds its tool: pi-durable ends it so)
+      expect([t.status, String(t.output)]).toEqual(["error", "<harness>\n[error] Tool ask is not available\n</harness>"]);
+      await waitLog(s, `session ${id}: 1 ask card(s) declined: the ask switch went off`);
+    } finally { expect((await c.post("/api/extensions", { id: "ask", on: null })).status).toBe(200); }
   });
 
   // Stage 6.0g (D332, fail closed): a message is a person's only by its route's mark (src/mcp/tools.ts personRequest), so
@@ -339,6 +427,16 @@ describe("the Ask card over HTTP", () => {
     await asks("resend", String(fork.j.id));
   }, 60_000);
 
+  // (Stage 6.1d) the answer is a signal kept in the call's task: the person's own words are masked before it is stored
+  test("own words holding a known secret: masked in the reply and never stored as they were", async () => {
+    const id = await newSession(c, { projectId: pid });
+    const k = await asked(id);
+    expect((await answer(id, { id: k.id, answers: [{ other: `use ${SECRET} here` }, { picked: ["Redis"] }] })).status).toBe(200);
+    expect((await waitReply(c, id, "tool finished")).text).toContain('Database: Other: "use [REDACTED] here"');
+    const raw = ["", "-wal"].map((x) => { try { return readFileSync(join(HOME, "data", `piayn.sqlite${x}`)).toString("latin1"); } catch { return ""; } }).join("");
+    expect([raw.length > 0, raw.includes(SECRET)]).toEqual([true, false]);
+  });
+
   test("plan mode allows it", async () => {
     const id = await newSession(c, { projectId: pid });
     expect((await c.post(`/api/sessions/${id}/plan`, { on: true })).status).toBe(200);
@@ -347,13 +445,14 @@ describe("the Ask card over HTTP", () => {
     expect((await waitReply(c, id, "tool finished")).text).toContain("Database: Other");
   });
 
-  test("a restart shows the same card again; its answer is returned once, never asked again", async () => {
+  // (Stage 6.1d, D339) before, the card was gone until the call ran again, then a new card with a new time (asked again)
+  test("a restart keeps the card (the same id, the same time); its answer is returned once, never asked again", async () => {
     const id = await newSession(c, { projectId: pid });
     const before = await asked(id);
     await s.stop();
     await start();
     const after = await card(id, 20_000);
-    expect(after.id).toBe(before.id);
+    expect([after.id, after.createdAt, after.questions]).toEqual([before.id, before.createdAt, before.questions]);
     expect((await answer(id, { id: after.id, answers: [{ picked: ["Postgres"] }, { picked: ["SQLite"] }] })).status).toBe(200);
     expect((await waitReply(c, id, "tool finished", 20_000)).text).toContain("Database: Postgres\nParts: SQLite");
     await s.stop();
