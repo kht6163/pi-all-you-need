@@ -35,6 +35,21 @@ const until = async (what: string, f: () => Promise<unknown>) => { for (let i = 
 const live = (conv: any) => until("a live answer", async () => (await view(conv)).items.some((x: any) => x.type === "assistant" && x.live));
 const send = (conv: any, text: string, requestId: string, whenBusy = "followUp", notify?: unknown) => A.sendMessage(conv, text, { requestId, whenBusy, ...(notify ? { notify } : {}) });
 
+// (D266, D343) the reporters' durable contract: a stored task goes on in its phase after an update, so the name, the
+// version and every phase a stored one may be in stay; a new one starts at the phase that follows by notify (the team
+// reporter's: tests/teams.test.ts)
+describe("the reporters' tasks", () => {
+  test("name, version, first checkpoint and phases: the subagent reporter and the workflow node", async () => {
+    const { createSubagents } = await import("../src/subagents.ts");
+    const { createWorkflows } = await import("../src/workflows.ts");
+    const deps: any = { meta: {}, projectOf: () => "", log: () => {}, levels: ["off"], clampThinking: (_r: unknown, l: string) => l, send: async () => undefined, stop: async () => {}, harness: () => undefined, enabled: () => true, removeTools: () => [] };
+    const r: any = (createSubagents(deps).Reporter as any).definition;
+    expect([r.name, r.version, r.initial({}), Object.keys(r.phases)]).toEqual(["piayn.subagent-reporter", 1, { phase: "send" }, ["send", "settle", "moved", "deliver", "follow"]]);
+    const n: any = (createWorkflows({ ...deps, subagentsDoc: {}, models: {}, maxChildren: 8, messageKind: "k", childInstructions: () => "", onChange: () => {} }).NodeTask as any).definition;
+    expect([n.name, n.version, n.initial({}), Object.keys(n.phases)]).toEqual(["piayn.workflow-node", 1, { phase: "send" }, ["send", "settle", "held", "moved", "deliver", "follow"]]);
+  });
+});
+
 describe("a followed message (notify)", () => {
   test("a send carries its follower; a Stop's hold keeps it under the held request id and a Send admits it so; a drop signals (nothing fails)", async () => {
     const conv = await A.createSession(agent, dir);

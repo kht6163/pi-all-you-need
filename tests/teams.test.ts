@@ -126,8 +126,10 @@ describe("the pure parts", () => {
   test("the team reporter keeps its task's name, version, first checkpoint and phases (RELAY_HELD is \"held\")", () => {
     expect(RELAY_HELD).toBe("held");
     const d: any = (createTeams({ meta: {}, projectOf: () => "", log: () => {}, levels: ["off"], clampThinking: (_r: unknown, l: string) => l, send: async () => undefined, stop: async () => {}, harness: () => undefined, enabled: () => true, removeTools: () => [] } as any).TeamReporter as any).definition;
-    expect([d.name, d.version, d.initial()]).toEqual(["piayn.team-reporter", 1, { phase: "wait" }]);
-    expect(Object.keys(d.phases)).toEqual(["wait", "follow", "tell", "held", "send"]);
+    // (Stage 6.1p, D343) a new reporter starts at "call" (it follows its message by notify); the phases a stored one may
+    // be in stay, under the same name and version
+    expect([d.name, d.version, d.initial()]).toEqual(["piayn.team-reporter", 1, { phase: "call" }]);
+    expect(Object.keys(d.phases)).toEqual(["call", "sent", "settle", "moved", "wait", "follow", "tell", "held", "send"]);
   });
 
   test("statuses, the message text and its fence, the member's instructions, the tool's own checks", async () => {
@@ -809,5 +811,39 @@ describe("(Stage 5.0h, D266) the end of a member's run comes back to the lead by
     expect((await state(m)).linkedProgress).toBeUndefined();
     expect((await c.post(`/api/sessions/${m}/abort`, {})).status).toBe(200);
     await until(lead, (st) => !st.linkedProgress);
+  }, 60_000);
+});
+
+// (Stage 6.1p, D343) A team reporter made from 6.1p on follows the lead's message by pi-durable's notify: while the
+// member works it holds no invocation, no watch and no poll (before: findSent's polls while the call ran, then one
+// invocation, a watch of the member's pi.live and a submission wait, for as long as the member worked). Its own server:
+// the counts are the server's (GET /api/debug/tasks).
+describe("(6.1p) the team reporter's wait", () => {
+  test("while the member works the lead's message is followed by a sleeping reporter; its answer comes back once", async () => {
+    const h4 = join(tmp, "home-notify");
+    const s4 = await startServer({ home: h4, seedProject: true, env: ENV });
+    try {
+      const c4 = client(s4.base);
+      expect((await c4.post("/api/extensions", { id: "teams", on: true })).status).toBe(200);
+      const wait = (id: string, pick: (s: any) => any, ms = 20_000) => pollState(c4, id, pick, { ms });
+      const counts = async () => { const j = (await c4.get("/api/debug/tasks")).j; return { reporters: j.tasks["piayn.team-reporter"] ?? {}, waits: j.waits }; };
+      const g = gate(join(h4, "workspace"), "member-work");
+      const lead = await newSession(c4);
+      const call4 = async (args: unknown) => { const n = (await stateOf(c4, lead)).items.length; await send(c4, lead, toolMsg(args)); return wait(lead, (s) => !s.busy && s.items.length > n && s); };
+      const st = await call4({ action: "start", name: "sleepy", message: "hi" });
+      const m = /\(session (\d+)\)/.exec(String(tools(st).at(-1)?.output))?.[1] ?? "";
+      await wait(lead, (s) => !s.busy && notes(s).length === 1);
+      await send(c4, m, `STUB_BASH:${g.cmd}`);
+      await wait(m, (s) => s.busy && tools(s).at(-1)?.status === "running");
+      await call4({ action: "send", to: "sleepy", message: "after your command" });
+      await wait(m, (s) => (s.items ?? []).some((x: any) => x.queued));
+      const want = JSON.stringify({ reporters: { sleeping: 1 }, waits: { watches: 0, submissionWaits: 0, polls: 0 } });
+      expect(await poll("the reporter asleep", counts, { ok: (v) => JSON.stringify(v) === want })).toEqual(JSON.parse(want));
+      g.open();
+      const done = await wait(lead, (s) => !s.busy && notes(s).length === 2 && s, 30_000);
+      expect(notes(done)).toEqual([["sleepy", "answer"], ["sleepy", "answer"]]);
+      expect(String(teamMsgs(done).filter((x: any) => x.note).at(-1).text)).toContain("after your command");
+      await poll("the reporter ended", counts, { ok: (v) => !Object.keys(v.reporters).length });
+    } finally { await s4.stop(); }
   }, 60_000);
 });

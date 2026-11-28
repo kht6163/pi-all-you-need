@@ -31,7 +31,7 @@ import { join, relative, resolve } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { Type } from "./schema.ts";
 import { defineDoc, defineExtension, defineTask, defineTool, LiveDoc } from "@earendil-works/pi-durable";
-import { answerText, BACKGROUND, followHeld, pause, polling, settleSubmission, signalOf, terminal } from "./durable-wait.ts";
+import { answerText, BACKGROUND, followHeld, parkUntilEnded, pause, polling, settleSubmission, signalOf, sleepFor, submissionOf, terminal, withdrawStranded, wokeFor, type Notify, type Settled } from "./durable-wait.ts";
 import { onDocValue } from "./durable-views.ts";
 import { registerExtension } from "./features/extensions.ts";
 import { unfence } from "./fence.ts";
@@ -236,9 +236,10 @@ export type TeamDeps = {
   /**
    * Sends `text` into session `id` (agent.ts sendInto: sendMessage under the session lock, the model a typed message
    * would get, a send gate waited for at most `how.waitMs`) as an input of `entry`'s kind. The submission id, or undefined
-   * when the session is gone. Throws a refusal (queue_full, shell_running, ...) with its code.
+   * when the session is gone. Throws a refusal (queue_full, shell_running, ...) with its code. `how.notify` (Stage 6.1p,
+   * D343): the team reporter that follows it (src/durable-wait.ts notifyFor).
    */
-  send: (id: string, text: string, requestId: string, signal: AbortSignal | undefined, entry: { kind: string; data: Record<string, unknown> }, how: { whenBusy: "steer" | "followUp"; waitMs?: number }) => Promise<string | undefined>;
+  send: (id: string, text: string, requestId: string, signal: AbortSignal | undefined, entry: { kind: string; data: Record<string, unknown> }, how: { whenBusy: "steer" | "followUp"; waitMs?: number; notify?: Notify }) => Promise<string | undefined>;
   /** The switch: off, no section (the tool is uninstalled by agent.ts). */
   enabled: () => boolean;
   /** Tools a member never gets (the subagent tool), read when one starts. */
@@ -273,9 +274,10 @@ const FIND_MS = 300;
 /**
  * What a team reporter tells the lead, and the key of the run's end it tells (one report per run end). `follow` (Stage
  * 5.3d): a person's Stop held the message; once told, the reporter follows it (phase "follow"). `free`: not counted
- * toward MAX_RELAYED (a held or withdrawn message's notice: a person's doing, as the stall watch's notice).
+ * toward MAX_RELAYED (a held or withdrawn message's notice: a person's doing, as the stall watch's notice). `sleep`
+ * (Stage 6.1p, D343): a held message a reporter follows by notify; once told, it sleeps on this request id ("settle").
  */
-type TeamReport = { note: TeamNote; key: string; text: string; follow?: { key: string; request: string }; free?: boolean };
+type TeamReport = { note: TeamNote; key: string; text: string; follow?: { key: string; request: string }; free?: boolean; sleep?: string };
 
 const own = (o: Record<string, any>, k: string) => (Object.hasOwn(o, k) ? o[k] : undefined);
 const reply = (text: string, isError = false, details?: Record<string, unknown>) => ({ output: [{ type: "text" as const, text }], ...(isError ? { isError: true } : {}), ...(details ? { details } : {}) });
@@ -301,7 +303,13 @@ export function createTeams(deps: TeamDeps) {
   // MCP gate's "team" origin), so a restart never tells it twice.
   type ReporterInput = { name: string; memberId: string; requestId: string };
   // (RELAY_HELD is the relay count's wait; "follow", Stage 5.3d, a message a person's Stop held)
-  type ReporterState = { phase: "wait" } | { phase: "tell"; report: TeamReport } | { phase: typeof RELAY_HELD; report: TeamReport } | { phase: "send"; report: TeamReport } | { phase: "follow"; key: string; request: string };
+  // (Stage 6.1p, D343) A reporter made from 6.1p on starts at "call": a wait (no invocation) for the tool call that sends
+  // the message, which carries this reporter's notify keyed by its request id; "sent": its submission, then a sleep on
+  // it (none: the message did not go); "settle": what woke it, told through "tell" as before (a held message: told it
+  // waits, then a sleep on the request id it goes out with; an Interrupt's move: "moved" once its task ended). "wait"
+  // (findSent's polls, then its own wait) and "follow" stay for a reporter made before (same name, version, phases).
+  type ReporterState = { phase: "wait" } | { phase: "tell"; report: TeamReport } | { phase: typeof RELAY_HELD; report: TeamReport } | { phase: "send"; report: TeamReport } | { phase: "follow"; key: string; request: string }
+    | { phase: "call" } | { phase: "sent" } | { phase: "settle"; key: string } | { phase: "moved"; key: string };
   /** The submission the tool call sends under `requestId` into `memberId`: its id, or undefined once that call ended without one. */
   const findSent = async (memberId: string, requestId: string, signal: AbortSignal | undefined, context: any): Promise<number | undefined> => {
     const call = Number(/^team:(\d+)$/.exec(requestId)?.[1]);
@@ -327,6 +335,10 @@ export function createTeams(deps: TeamDeps) {
     // (Stage 6.1k) the submission that settled: another than subId when a person's Interrupt moved the message
     const sid = s.id ?? subId;
     if (s.held) return { note: "stopped", key: `h${sid}`, text: teamAnswerText({ name, sessionId: memberId, note: "stopped", held: "waits" }), follow: { key: String(s.held.key), request: String(s.held.requestId) }, free: true };
+    return reportFor(runtime, name, memberId, s, sid, context);
+  };
+  /** What the lead is told of a settled message (outcome's or, Stage 6.1p, the notify's record): `sid` its submission. */
+  const reportFor = async (runtime: any, name: string, memberId: string, s: Settled, sid: number, context: any): Promise<TeamReport> => {
     const { settled, withdrawn } = s;
     if (settled.status === "done") {
       const body = await answerText(deps.harness!(), memberId, settled, context);
@@ -340,13 +352,56 @@ export function createTeams(deps: TeamDeps) {
     const why = withdrawn ? "it went idle without taking the message; send it again" : whyUnanswered(settled.reason, settled.detail);
     return { note: "failed", key, text: teamAnswerText({ name, sessionId: memberId, note: "failed", body: why, modelFailed: !withdrawn && modelFailure(settled.reason, settled.detail) }) };
   };
-  /** After the report: the follow of a held message, or the end. */
-  const after = (report: TeamReport) => report.follow ? { status: "running", checkpoint: { phase: "follow", ...report.follow } } : terminal;
+  /** After the report: the follow of a held message (Stage 6.1p: by notify, a sleep on it), or the end. */
+  const after = (report: TeamReport) => report.sleep ? settleOn(report.sleep) : report.follow ? { status: "running", checkpoint: { phase: "follow", ...report.follow } } : terminal;
+  /** (Stage 6.1p) The reporter's sleep on the message under request id `key` (src/durable-wait.ts sleepFor). */
+  const settleOn = (key: string) => sleepFor<ReporterState>({ phase: "settle", key }, key);
+  const tell = (runtime: any, context: any, report: TeamReport) => runtime.commit(() => ({ status: "running", checkpoint: { phase: "tell", report } }), context);
+  /** A moved message's submission (once its interrupt task ended): slept on; none, its task never sent it: stopped. */
+  const afterMove = async (runtime: any, context: any, name: string, memberId: string, key: string) => {
+    const sub = await submissionOf(deps.harness!(), memberId, key, context);
+    if (sub === undefined) return tell(runtime, context, { note: "stopped", key: `x${key}`, text: teamAnswerText({ name, sessionId: memberId, note: "stopped" }) });
+    await settleNow(runtime, context, name, memberId, key);
+  };
+  /** What came for the message under `key`, told through "tell" (settled already: at once); nothing yet: a sleep on it. */
+  const settleNow = async (runtime: any, context: any, name: string, memberId: string, key: string): Promise<void> => {
+    const w = await wokeFor(runtime, key, context);
+    if (!w) { await runtime.commit(() => settleOn(key), context); return; } // (nothing came for it yet)
+    if (w.kind === "moved") {
+      if (await parkUntilEnded<ReporterState>(runtime, deps.harness!(), { phase: "moved", key: w.requestId }, w.by, context)) return;
+      return afterMove(runtime, context, name, memberId, w.requestId);
+    }
+    if (w.kind === "gone") {
+      if (w.why === "gone") { await runtime.commit(() => terminal, context); return; } // (the member was deleted)
+      return tell(runtime, context, { note: "stopped", key: `w${key}`, text: teamAnswerText({ name, sessionId: memberId, note: "stopped", held: "withdrawn" }), free: true });
+    }
+    if (w.kind === "held") return tell(runtime, context, { note: "stopped", key: `h${w.id}`, text: teamAnswerText({ name, sessionId: memberId, note: "stopped", held: "waits" }), sleep: w.requestId, free: true });
+    await tell(runtime, context, await reportFor(runtime, name, memberId, w.s, Number(w.s.id), context));
+  };
   const TeamReporter = defineTask<ReporterInput, ReporterState, null>({
     name: "piayn.team-reporter",
     version: 1,
-    initial: () => ({ phase: "wait" }),
+    initial: () => ({ phase: "call" }),
     phases: {
+      // (Stage 6.1p) until the call that sends the message ends (no invocation; made in that call's commit)
+      call: async (task, runtime, context) => {
+        const call = Number(/^team:(\d+)$/.exec(task.input.requestId)?.[1]);
+        const next: ReporterState = { phase: "sent" };
+        if (Number.isSafeInteger(call) && (await parkUntilEnded<ReporterState>(runtime, deps.harness!(), next, call, context))) return;
+        await runtime.commit(() => ({ status: "running", checkpoint: next }), context);
+      },
+      // (Stage 6.1p) the call ended: the message it sent (with this reporter's notify), slept on; none: it did not go
+      sent: async (task, runtime, context) => {
+        const { memberId, requestId } = task.input;
+        const sub = await submissionOf(deps.harness!(), memberId, requestId, context);
+        if (sub === undefined) { await runtime.commit(() => terminal, context); return; }
+        // (queued behind what a failed run left in an idle member: taken back now, as the old wait did at its start)
+        await withdrawStranded(deps.harness!(), Number(memberId), context, sub).catch((e) => { if (signalOf(runtime, context)?.aborted) throw e; });
+        await settleNow(runtime, context, task.input.name, memberId, requestId);
+      },
+      // (Stage 6.1p) woken: what came for the message under `key`, told through "tell"
+      settle: async (task, runtime, context) => settleNow(runtime, context, task.input.name, task.input.memberId, (task.state.checkpoint as { key: string }).key),
+      moved: async (task, runtime, context) => afterMove(runtime, context, task.input.name, task.input.memberId, (task.state.checkpoint as { key: string }).key),
       wait: async (task, runtime, context) => {
         const { name, memberId, requestId } = task.input;
         const signal = signalOf(runtime, context);
@@ -427,15 +482,17 @@ export function createTeams(deps: TeamDeps) {
     },
     abort: (_t, runtime, context) => runtime.commit(() => ({ status: "terminal", outcome: { status: "aborted" } }), context),
   });
-  /** A team reporter for the lead's message `requestId` to member `name`, in commit `tx` of the lead's conversation. */
-  const follow = async (tx: any, leadConv: any, name: string, memberId: string, requestId: string) => {
-    if (deps.harness) await tx.createTask(TeamReporter, { name, memberId, requestId }, BACKGROUND(leadConv));
+  /** A team reporter for the lead's message `requestId` to member `name`, in commit `tx` of the lead's conversation: its
+   * notify (Stage 6.1p: the message goes out with it), or undefined (no reporter: a bare createTeams). */
+  const follow = async (tx: any, leadConv: any, name: string, memberId: string, requestId: string): Promise<Notify | undefined> => {
+    if (!deps.harness) return undefined;
+    return { taskId: Number(await tx.createTask(TeamReporter, { name, memberId, requestId }, BACKGROUND(leadConv))), key: requestId };
   };
 
-  /** Sends one team message; a refusal as the tool's error text (undefined: sent). */
-  const deliver = async (target: string, to: string, from: string, fromId: string, message: string, requestId: string, steer: boolean, signal: AbortSignal | undefined): Promise<string | undefined> => {
+  /** Sends one team message; a refusal as the tool's error text (undefined: sent). `notify`: its reporter (Stage 6.1p). */
+  const deliver = async (target: string, to: string, from: string, fromId: string, message: string, requestId: string, steer: boolean, signal: AbortSignal | undefined, notify?: Notify): Promise<string | undefined> => {
     try {
-      const sub = await deps.send(target, teamMessageText({ from, fromId, message }), requestId, signal, { kind: MESSAGE_ENTRY_KIND, data: { from, fromId, to } }, { whenBusy: steer ? "steer" : "followUp", waitMs });
+      const sub = await deps.send(target, teamMessageText({ from, fromId, message }), requestId, signal, { kind: MESSAGE_ENTRY_KIND, data: { from, fromId, to } }, { whenBusy: steer ? "steer" : "followUp", waitMs, ...(notify ? { notify } : {}) });
       return sub === undefined ? `${to} was deleted.` : undefined;
     } catch (e: any) {
       if (signal?.aborted) throw e;
@@ -535,17 +592,19 @@ export function createTeams(deps: TeamDeps) {
         // counted on the lead's record first: a team over the cap sends nothing. (Stage 5.0h) The lead's message to a
         // member: its team reporter in the same commit (the end of the run that takes it comes back by itself)
         const fromLead = !link && to !== LEAD;
+        let notify: Notify | undefined;
         const ok: boolean = await api.commit(async (tx: any) => {
+          notify = undefined;
           const state: TeamState = await tx.doc(TeamDoc, Number(leadId));
           if ((state.relay?.sent ?? 0) >= MAX_RELAYED) return false;
           state.relay = { sent: (state.relay?.sent ?? 0) + 1, at: Date.now() };
           const r = to === LEAD ? undefined : own(state.members, to) as TeamMember | undefined;
           if (r) { r.asked = maskClip(message.trim(), 300, { exec: true }); r.askedAt = Date.now(); }
-          if (fromLead) await follow(tx, api.conversationId, to, target, requestId);
+          if (fromLead) notify = await follow(tx, api.conversationId, to, target, requestId);
           return true;
         }, context);
         if (!ok) { changed(leadId); return reply(paused, true); }
-        const why = await deliver(target, to, me, callerId, message, requestId, args?.steer === true, signal);
+        const why = await deliver(target, to, me, callerId, message, requestId, args?.steer === true, signal, notify);
         changed(leadId);
         if (why) return reply(why, true);
         const back = fromLead && deps.harness ? "Its final answer comes back to you by itself when the run that takes this message ends: end your turn and wait; do not poll." : "Nothing comes back by itself: it answers only if it sends you something; do not poll.";
@@ -579,7 +638,9 @@ export function createTeams(deps: TeamDeps) {
       if ("refuse" in where) return reply(`${where.refuse}${DONT}`, true);
       const leadOwn = typeof lead?.instructions === "string" && lead.instructions.trim() ? lead.instructions : "";
       const now = Date.now();
+      let notify: Notify | undefined;
       const made: { id?: string; why?: string } = await api.commit(async (tx: any) => {
+        notify = undefined;
         // reads first: the record, and the meta of a member of that name (another call may have started one meanwhile).
         // No count of members (Stage 3.8g, D150): the relay count below bounds starts without the user
         const state: TeamState = await tx.doc(TeamDoc, api.conversationId);
@@ -598,7 +659,7 @@ export function createTeams(deps: TeamDeps) {
         state.members[name] = { sessionId: cid, startedAt: now, asked: maskClip(message.trim(), 300, { exec: true }), askedAt: now, ...(pick.other ? { model: keyOf(run) } : {}), ...(where.folder ? { folder: where.folder } : {}), ...(def ? { agent: def.name } : {}) };
         state.relay = { sent: (state.relay?.sent ?? 0) + 1, at: now };
         // (Stage 5.0h) its first run's end comes back to the lead by itself (tables read above: tx.doc only below)
-        await follow(tx, api.conversationId, name, cid, requestId);
+        notify = await follow(tx, api.conversationId, name, cid, requestId);
         // its card in the lead's transcript (display-only: the tool's result tells the model)
         await tx.appendEntry(api.conversationId, { kind: MEMBER_ENTRY_KIND, data: { name, sessionId: cid, at: now, ...(card ? { agent: card } : {}) } });
         return { id: cid };
@@ -606,7 +667,7 @@ export function createTeams(deps: TeamDeps) {
       if (!made.id) { changed(callerId); return reply(made.why!, true); }
       deps.log(`session ${callerId}: team member ${name} started as session ${made.id} (${run.provider}/${run.modelId}${pick.other ? ", not the lead's" : ""}, thinking ${thinking}${where.folder ? `, in ${where.folder}` : ""}${toolset ? ", read-only" : ""}${def ? `, agent definition ${def.name} (${def.scope})${applied!.over.length ? ` replaced: ${applied!.over.join(", ")}` : ""}` : ""})`);
       changed(callerId);
-      const why = await deliver(made.id, name, LEAD, callerId, message, requestId, false, signal);
+      const why = await deliver(made.id, name, LEAD, callerId, message, requestId, false, signal, notify);
       changed(callerId);
       if (why) return reply(`Started ${name} (session ${made.id}), but the first message did not go: ${why}`, true, { action, name, sessionId: made.id });
       return reply(`Started ${name} (session ${made.id})${where.folder ? ` in ${where.folder}` : ""} on ${run.provider}/${run.modelId}${pick.note}${toolset ? ", read-only" : ""}${def ? `, from the agent definition ${def.name}${applied!.over.length ? ` (replaced: ${applied!.over.join(", ")})` : ""}` : ""}. ${deps.harness ? "Its final answer comes back to you by itself when its run ends; do not ask it to report, and do not poll. Send to it only for more work or a question." : "Nothing comes back by itself: ask it to send you what it finds."}`, false, { action, name, sessionId: made.id });
