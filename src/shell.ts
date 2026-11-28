@@ -70,6 +70,18 @@ export function shellOutput(raw: string, truncated: boolean): string {
   return t;
 }
 
+/**
+ * (Stage 6.2j, D345) run()'s two streams as the stored output: stdout, then stderr. Each keeps its own end (keepTail, at
+ * most `maxBytes` bytes each): bash puts stderr into stdout (`exec 2>&1`), but PowerShell on an SSH host keeps them
+ * apart, and a cut stderr's start, in the middle of the text, was not judged (shellOutput saw the joined text's start
+ * only). A stream is cut when run() truncated and it holds the cap (a cut character decoded as U+FFFD: 3 bytes less).
+ */
+export function runOutput(r: { stdout: string; stderr: string; truncated: boolean }, maxBytes = SHELL_MAX_BYTES): string {
+  if (!r.stderr) return shellOutput(r.stdout, r.truncated);
+  const cut = (s: string) => r.truncated && Buffer.byteLength(s, "utf8") >= maxBytes - 3;
+  return shellOutput(r.stdout, cut(r.stdout)) + shellOutput(r.stderr, cut(r.stderr));
+}
+
 /** A command's outcome as stored in its entry (`command` and `output` exec-masked). */
 export type ShellData = {
   command: string; context: boolean; status: ShellStatus; code: number | null; ms: number; output: string;

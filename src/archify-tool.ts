@@ -118,6 +118,23 @@ export async function runFinalize(jail: ArchifyJail, o: { type: string; name: st
   const artifact = typeof receipt.artifact?.path === "string" ? receipt.artifact.path : undefined;
   return { r, receipt, status, gates, ...(artifact ? { artifact } : {}), passed: status === "pass" && r.code === 0 };
 }
+/**
+ * (Stage 6.2j, D345) A finalize's output for its failure message: the last `max` characters of stdout, a line break and
+ * stderr, exec-masked. run() keeps each stream's start (at most OUTPUT_MAX bytes): a cut stdout's end, in the middle
+ * when stderr follows, may be the start of a known value or a login token, which is marked there (maskClip cut "end"
+ * on each stream's own end; before, only the joined text's end). A stream is cut when run() truncated and it holds the
+ * cap (a cut character decoded as U+FFFD: 3 bytes less).
+ */
+export function finalizeOutput(r: { stdout?: string; stderr?: string; truncated?: boolean }, max = 4000): string {
+  const out = r.stdout ?? "", err = r.stderr ?? "";
+  const cut = (s: string) => r.truncated === true && Buffer.byteLength(s, "utf8") >= OUTPUT_MAX - 3;
+  if (!err) return maskClip(out, max, { exec: true, end: true, ...(r.truncated ? { cut: "end" as const } : {}) });
+  // stderr masked whole (at most OUTPUT_MAX; a failure's message): what of stdout is left in the last `max` characters
+  const e = maskClip(err, Infinity, { exec: true, ...(cut(err) ? { cut: "end" as const } : {}) });
+  if (e.length >= max) return clipMasked(e, max, { end: true });
+  const room = max - e.length - 1;
+  return `${room > 0 ? maskClip(out, room, { exec: true, end: true, ...(cut(out) ? { cut: "end" as const } : {}) }) : ""}\n${e}`;
+}
 /** A receipt's gates as fixed words (the card's and a design version's). */
 export const gateWords = (gates: Record<string, any>) => Object.fromEntries(GATES.filter((g) => word(gates?.[g])).map((g) => [g, gates[g] as string]));
 
@@ -201,7 +218,7 @@ export function createArchifyTool(deps: ArchifyToolDeps) {
       if (r.timedOut) return fail(`finalize did not finish in ${ARCHIFY_TIMEOUT_SEC} s (candidate ${candidateAbs}).`);
       if (r.code === null) return fail("Not run: stopped.");
       if (!receipt) {
-        return fail(`finalize gave no receipt (exit ${r.code}; candidate ${candidateAbs}). Its output:\n${maskClip(r.stdout + (r.stderr ? `\n${r.stderr}` : ""), 4000, { exec: true, end: true, ...(r.truncated ? { cut: "end" as const } : {}) }) || "(none)"}`);
+        return fail(`finalize gave no receipt (exit ${r.code}; candidate ${candidateAbs}). Its output:\n${finalizeOutput(r) || "(none)"}`);
       }
       // design mode keeps the delivered HTML as a version (Stage 4.0d; also when a later gate failed, Q11)
       if (artifact && word(gates.deliver) === "pass" && deps.onDelivered) await deps.onDelivered(String(api?.conversationId), { type, name, dir: jail.dir, receipt: { status, gates: gateWords(gates) } }).catch(() => {});

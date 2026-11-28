@@ -15,7 +15,7 @@ import { summarize } from "../src/agent.ts";
 import { longestKnownSecret, registerSecret } from "../src/mask.ts";
 import { bwrapAvailable } from "../src/sandbox.ts";
 import { scheduleRequest } from "../src/schedules.ts";
-import { MAX_SHELL_COMMAND, SHELL_CONTEXT_CHARS, SHELL_MAX_BYTES, ShellRefused, shellCommand, shellMessage, shellOutput, stripAnsi, tailLines, type ShellData } from "../src/shell.ts";
+import { MAX_SHELL_COMMAND, runOutput, SHELL_CONTEXT_CHARS, SHELL_MAX_BYTES, ShellRefused, shellCommand, shellMessage, shellOutput, stripAnsi, tailLines, type ShellData } from "../src/shell.ts";
 import { registerShellRoutes } from "../src/features/shell.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { hostGitFor } from "./helpers/git.ts";
@@ -72,6 +72,24 @@ describe("src/shell.ts", () => {
     expect(shellOutput(`${ML.slice(-10)} tail\nnext\n`, true)).toBe("next\n"); // (its end inside the first line: as before)
     expect(shellOutput(`${ML.slice(-28)}\nnext\n`, true)).toBe("next\n"); // (its last line whole: then the line break)
     expect(shellOutput(`\nnext\n`, true)).toBe("next\n");
+  });
+
+  // Stage 6.2j (D345): PowerShell on an SSH host keeps stderr apart from stdout; run() keeps each stream's end, so a cut
+  // stderr's start was in the middle of the joined text, where shellOutput did not look: a known value's end showed
+  test("(Stage 6.2j) runOutput: each cut stream's start is judged (a cut stderr after stdout); one stream as shellOutput", () => {
+    const pad = (s: string, bytes: number) => `${s}${"e".repeat(Math.max(0, bytes - Buffer.byteLength(s)))}`;
+    const stderr = pad(`${SECRET.slice(9)} first line\nerror: the next line\n`, SHELL_MAX_BYTES);
+    const r = { stdout: "ok\n", stderr, truncated: true };
+    // before: the joined text's start only (stdout's first line went; the value's end in the middle stayed)
+    expect(shellOutput(r.stdout + r.stderr, true).includes(SECRET.slice(9))).toBe(true);
+    const out = runOutput(r);
+    expect([out.includes(SECRET.slice(9)), out.startsWith("ok\nerror: the next line\n")]).toEqual([false, true]);
+    // stdout cut too: both starts; one stream (bash: stderr into stdout): shellOutput's own
+    const both = runOutput({ stdout: pad(`${SECRET.slice(20)}\nout\n`, SHELL_MAX_BYTES), stderr, truncated: true });
+    expect([both.startsWith("out\n"), both.includes(SECRET.slice(20)), both.includes(SECRET.slice(9))]).toEqual([true, false, false]);
+    for (const [o, t] of [[`${SECRET.slice(9)}\nnext\n`, true], ["whole\n", false]] as const) expect(runOutput({ stdout: o, stderr: "", truncated: t })).toBe(shellOutput(o, t));
+    // nothing cut: stdout then stderr, masked
+    expect(runOutput({ stdout: "a\n", stderr: `b ${SECRET}\n`, truncated: false })).toBe("a\nb [REDACTED]\n");
   });
 
   test("terminal escapes are stripped (colors, titles, links), also one inside a secret before masking", () => {

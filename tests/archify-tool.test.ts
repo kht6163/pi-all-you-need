@@ -13,7 +13,8 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { archifyCall } from "../src/archify-tool.ts";
+import { archifyCall, finalizeOutput } from "../src/archify-tool.ts";
+import { maskClip, registerSecret } from "../src/mask.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, runTools, stubTools, waitReply } from "./helpers/http.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
@@ -32,6 +33,26 @@ describe("archifyCall", () => {
       .toEqual({ status: "pass", type: "workflow", artifact: "/p/x.html", gates: { validate: "pass", deliver: "pass" }, diagnostics: 2 });
     expect(archifyCall({ archify: { status: "pass", type: "workflow", artifact: "rel.html", gates: {}, diagnostics: -1 } })).toEqual({ status: "pass", type: "workflow", gates: {}, diagnostics: 0 });
     for (const d of [undefined, {}, { archify: { status: "Pass!", type: "workflow" } }, { archify: { status: "pass" } }]) expect(archifyCall(d)).toBeUndefined();
+  });
+});
+
+// Stage 6.2j (D345): run() keeps each stream's start; a cut stdout's end was in the middle of "stdout\nstderr", where the
+// old maskClip's cut "end" (the joined text's end) did not look: the start of a known value there showed to the model
+describe("finalizeOutput (a finalize without a receipt)", () => {
+  const KNOWN = "Q62j.archify.Lm4Np7Qr2"; // synthetic, at most 42 characters (tests/shell.test.ts "5.9r" in a serial run)
+  const MAX = 1024 * 1024;
+  const old = (r: { stdout: string; stderr: string; truncated: boolean }) => maskClip(r.stdout + (r.stderr ? `\n${r.stderr}` : ""), 4000, { exec: true, end: true, ...(r.truncated ? { cut: "end" as const } : {}) });
+  test("a cut stdout's end before stderr: the known value's start there goes (before: shown); else the old output", () => {
+    registerSecret(KNOWN, "archify test value");
+    const r = { stdout: `${"o".repeat(MAX - 12)} ${KNOWN.slice(0, 11)}`, stderr: "finalize: failed\n", truncated: true };
+    expect(old(r).includes(KNOWN.slice(0, 11))).toBe(true);
+    const now = finalizeOutput(r);
+    expect([now.includes(KNOWN.slice(0, 6)), now.endsWith("o [CUT-REDACTED]\nfinalize: failed\n"), now.length <= 4000]).toEqual([false, true, true]);
+    // not truncated, a long stderr, no stderr, empty: the old output byte for byte
+    for (const x of [{ stdout: `a ${KNOWN} b\n`, stderr: "err", truncated: false }, { stdout: "x".repeat(9000), stderr: `${"y".repeat(3990)} ${KNOWN}`, truncated: false },
+      { stdout: "x".repeat(9000), stderr: "z".repeat(5000), truncated: false }, { stdout: `p ${KNOWN.slice(0, 9)}`, stderr: "", truncated: true }, { stdout: "", stderr: "", truncated: false }, { stdout: "", stderr: "only", truncated: false }]) {
+      expect(finalizeOutput(x)).toBe(old(x));
+    }
   });
 });
 

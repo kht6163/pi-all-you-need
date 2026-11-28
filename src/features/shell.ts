@@ -28,7 +28,7 @@ import { context, getSession, noteShell, onSessionDeleted, registerSendGate, Sen
 import { errLine, maskAll, maskExec } from "../mask.ts";
 import { shellArgv, type Backends } from "../backend.ts";
 import { ProjectError, type ProjectStore } from "../projects.ts";
-import { SHELL_MAX_BYTES, SHELL_TIMEOUT_MS, ShellRefused, shellCommand, shellOutput, type ShellData, type ShellStatus } from "../shell.ts";
+import { runOutput, SHELL_MAX_BYTES, SHELL_TIMEOUT_MS, ShellRefused, shellCommand, type ShellData, type ShellStatus } from "../shell.ts";
 import type { Json, Log, SessionRouteFn } from "./route.ts";
 import type { RefreshStateFn, RegisterStateFn } from "./state.ts";
 import { badRequestId, isJsonObject, objectRequired, refusalBody } from "../refusal.ts";
@@ -104,7 +104,7 @@ export function registerShellRoutes({ sessionRoute, json, log, agent, projects, 
       const b = backends.get(p);
       const res = await b.run(shellArgv(b, r.command), { cwd, net: true, timeoutMs, maxBytes: SHELL_MAX_BYTES, keepTail: true, signal: r.ac.signal });
       const status: ShellStatus = res.timedOut ? "timeout" : r.stopped ? "stopped" : res.code === null ? "killed" : "done";
-      return { ...base, status, code: res.code, ms: Date.now() - t0, output: shellOutput(res.stdout + res.stderr, res.truncated), ...(res.truncated ? { truncated: true } : {}), at: r.at };
+      return { ...base, status, code: res.code, ms: Date.now() - t0, output: runOutput(res), ...(res.truncated ? { truncated: true } : {}), at: r.at };
     } catch (e: any) {
       // (a stop before the sandbox started: run() rejects with "aborted")
       if (r.stopped) return { ...base, status: "stopped", code: null, ms: Date.now() - t0, output: "" };
