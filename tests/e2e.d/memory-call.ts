@@ -45,9 +45,12 @@ export default [
       expect(r).toBe(200);
       await page.until(`${state(2)} === "applied"`, "applied, from another client's decision");
       // a reload shows the same (Stage 5.9b: a reload; Page.navigate to the URL the page was at, its hash the same, was a
-      // same-document navigation that loaded nothing)
+      // same-document navigation that loaded nothing). (Stage 6.2q) From the server's state, its notes' load ended: the
+      // cards can show first from the device's copy (app.d/device-cache.js dcPaint, no state hook runs for it), and the
+      // server's first state then fetches the notes once more (syncMemChip: its memory signature is new to this
+      // document) — a GET that came within the 100 ms below was counted as the cards' own (__memGets 2)
       await leave(page);
-      await page.until(`document.readyState === "complete" && ${state(0)} === "approved" && ${state(1)} === "kept" && ${state(2)} === "applied"`, "the same after a reload");
+      await page.until(`document.readyState === "complete" && ${state(0)} === "approved" && ${state(1)} === "kept" && ${state(2)} === "applied" && !!lastState && document.getElementById("log").dataset.cached === undefined && !memCalls.loading`, "the same after a reload (the server's state, its notes loaded)");
       expect(await page.eval(`document.querySelectorAll("#log .mem-call button").length`)).toBe(0);
       // the notes cannot be fetched (offline, a restart): one request, no loop from the cards' own render; the next
       // change (here an explicit load) fetches them again and the cards come back
