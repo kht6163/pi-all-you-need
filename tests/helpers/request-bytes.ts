@@ -1,0 +1,225 @@
+// The request bodies piayn's own providers send (Stage 6.2a, D344): CLIProxyAPI's openai-completions and anthropic-messages
+// models (src/models.ts buildCliproxyProvider) and an endpoint saved under Settings > Providers (src/endpoints.ts
+// buildProvider), each request read as the bytes a scripted model server on 127.0.0.1 receives. A case is a conversation
+// of one to three requests: each request's answer is scripted (an OpenAI chat.completion.chunk stream or an Anthropic
+// message stream with reasoning fields, signed thinking, tool calls), and the next request carries what pi-ai made of it
+// (its replay of thinking, signatures, tool calls and their results). tests/fixtures/request-bytes.json pins the bodies
+// (tests/request-bytes.test.ts); scripts/request-bytes-fixture.ts writes it again. An upgrade of pi-ai that changes
+// what a model receives through these paths fails there, with the case named.
+import { createModels } from "@earendil-works/pi-ai/models";
+import { EndpointStore, type Endpoint } from "../../src/endpoints.ts";
+import { buildCliproxyProvider } from "../../src/models.ts";
+
+/** A scripted model server: each POST is answered by the next queued body (an SSE text); every request's raw body is kept. */
+export function scriptedModels() {
+  const bodies: { path: string; body: string }[] = [];
+  const queue: string[] = [];
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(req) {
+      const path = new URL(req.url).pathname;
+      if (req.method !== "POST") return Response.json({ error: { message: "not found" } }, { status: 404 });
+      bodies.push({ path, body: await req.text() });
+      const sse = queue.shift();
+      if (sse === undefined) return Response.json({ error: { message: "no scripted answer" } }, { status: 500 });
+      return new Response(sse, { headers: { "content-type": "text/event-stream" } });
+    },
+  });
+  return { base: `http://127.0.0.1:${server.port}`, bodies, queue, stop: () => server.stop(true) };
+}
+type Scripted = ReturnType<typeof scriptedModels>;
+
+/** An OpenAI chat.completion.chunk stream of `deltas` (the last one's finish reason `finish`), then usage and [DONE]. */
+export function openaiStream(deltas: Record<string, unknown>[], finish = "stop"): string {
+  const chunk = (delta: unknown, finish_reason: string | null) =>
+    `data: ${JSON.stringify({ id: "chatcmpl-1", object: "chat.completion.chunk", created: 1, model: "m", choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+  return deltas.map((d) => chunk(d, null)).join("") + chunk({}, finish)
+    + `data: ${JSON.stringify({ id: "chatcmpl-1", object: "chat.completion.chunk", created: 1, model: "m", choices: [], usage: { prompt_tokens: 11, completion_tokens: 7, total_tokens: 18 } })}\n\n`
+    + "data: [DONE]\n\n";
+}
+
+/** One OpenAI tool call delta. */
+const callDelta = (id: string, name: string, args: string) => ({ tool_calls: [{ index: 0, id, type: "function", function: { name, arguments: args } }] });
+
+/** An Anthropic message stream of `blocks` (thinking with its signature, redacted thinking, text, tool use). */
+export function anthropicStream(blocks: ({ thinking: string; signature: string } | { redacted: string } | { text: string } | { tool: { id: string; name: string; input: unknown } })[], stop = "end_turn"): string {
+  const ev = (type: string, data: Record<string, unknown>) => `event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`;
+  let out = ev("message_start", { message: { id: "msg_1", type: "message", role: "assistant", model: "m", content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 11, output_tokens: 1, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 } } });
+  blocks.forEach((b, index) => {
+    if ("thinking" in b) {
+      out += ev("content_block_start", { index, content_block: { type: "thinking", thinking: "", signature: "" } });
+      out += ev("content_block_delta", { index, delta: { type: "thinking_delta", thinking: b.thinking } });
+      out += ev("content_block_delta", { index, delta: { type: "signature_delta", signature: b.signature } });
+    } else if ("redacted" in b) {
+      out += ev("content_block_start", { index, content_block: { type: "redacted_thinking", data: b.redacted } });
+    } else if ("text" in b) {
+      out += ev("content_block_start", { index, content_block: { type: "text", text: "" } });
+      out += ev("content_block_delta", { index, delta: { type: "text_delta", text: b.text } });
+    } else {
+      out += ev("content_block_start", { index, content_block: { type: "tool_use", id: b.tool.id, name: b.tool.name, input: {} } });
+      out += ev("content_block_delta", { index, delta: { type: "input_json_delta", partial_json: JSON.stringify(b.tool.input) } });
+    }
+    out += ev("content_block_stop", { index });
+  });
+  out += ev("message_delta", { delta: { stop_reason: stop, stop_sequence: null }, usage: { output_tokens: 7 } });
+  return out + ev("message_stop", {});
+}
+
+const T = 1_760_000_000_000;
+const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+const READ_TOOL = { name: "read", description: "Read a file.", parameters: { type: "object", properties: { path: { type: "string", description: "The file." } }, required: ["path"], additionalProperties: false } };
+const NOTE_TOOL = { name: "note", description: "Keep a note.", parameters: { type: "object", properties: { text: { type: "string" } }, required: ["text"] } };
+/** The leading system message, as pi-durable gives it: the base prompt, named sections and the tools. */
+const system = (sections: Record<string, string> = { preamble: "<preamble>Work carefully.</preamble>", cwd: "<cwd>/work</cwd>" }) =>
+  ({ role: "system", content: "You are a test agent.", sections, toolsAdded: [READ_TOOL, NOTE_TOOL], timestamp: T });
+const user = (content: unknown, at = 1) => ({ role: "user", content, timestamp: T + at });
+const result = (toolCallId: string, toolName: string, content: unknown[], at = 3) => ({ role: "toolResult", toolCallId, toolName, content, isError: false, timestamp: T + at });
+
+type Turn = { messages: any[]; options?: Record<string, unknown>; answer: string };
+
+/**
+ * Runs `turns` against `model`: each turn's request goes out with the messages so far (the earlier assistant answers in
+ * place), its scripted answer comes back; returns each request's raw body.
+ */
+async function converse(reg: any, srv: Scripted, provider: string, modelId: string, turns: ((answers: any[]) => Turn)[]) {
+  const model = reg.getModel(provider, modelId);
+  if (!model) throw new Error(`no model ${provider}/${modelId}`);
+  const answers: any[] = [];
+  const bodies: string[] = [];
+  for (const turn of turns) {
+    const t = turn(answers);
+    srv.queue.push(t.answer);
+    const from = srv.bodies.length;
+    const s = reg.streamSimple(model, { messages: t.messages }, t.options ?? {});
+    for await (const _ of s) { /* drain */ }
+    const msg = await s.result();
+    if (msg.stopReason === "error" || msg.stopReason === "aborted") throw new Error(`${provider}/${modelId}: ${msg.errorMessage}`);
+    answers.push(msg);
+    if (srv.bodies.length !== from + 1) throw new Error(`${provider}/${modelId}: ${srv.bodies.length - from} requests for one turn`);
+    bodies.push(srv.bodies[from]!.body);
+  }
+  return bodies;
+}
+
+/** The cases: name -> the raw request bodies, in order. */
+export async function requestBytes(keyEnv: string): Promise<Record<string, string[]>> {
+  const srv = scriptedModels();
+  try {
+    const reg: any = createModels();
+    reg.setProvider(buildCliproxyProvider({
+      baseUrl: `${srv.base}/v1`, api: "openai-completions", apiKey: `$${keyEnv}`, models: [
+        { id: "gpt-thinker", reasoning: true, contextWindow: 200000, maxTokens: 32000 },
+        { id: "gpt-plain", input: ["text", "image"] },
+        { id: "claude-thinker", api: "anthropic-messages", baseUrl: srv.base, reasoning: true, input: ["text", "image"], contextWindow: 200000, maxTokens: 64000 },
+      ],
+    }) as any);
+    const store = new EndpointStore({ dataDir: "/nonexistent-request-bytes", log: () => {}, deps: { env: {}, self: () => ({ ports: new Set<number>(), hosts: new Set<string>() }) } });
+    const ep: Endpoint = {
+      id: "ep-bytes", name: "Bytes", baseUrl: `${srv.base}/v1`, net: "loopback", noKey: true, createdAt: T, updatedAt: T,
+      models: [
+        { id: "ep-thinker", thinking: [{ level: "off", value: "" }, { level: "low", value: "low" }, { level: "high", value: "high" }] },
+        { id: "ep-plain", images: true, maxTokens: 4096 },
+      ] as any,
+    };
+    reg.setProvider(store.buildProvider(ep));
+
+    const out: Record<string, string[]> = {};
+    const run = async (name: string, provider: string, modelId: string, turns: ((answers: any[]) => Turn)[]) => {
+      out[name] = await converse(reg, srv, provider, modelId, turns);
+    };
+    const C = "cliproxyapi";
+    const o = (reasoning: string | undefined, sessionId: string, extra: Record<string, unknown> = {}) => ({ ...(reasoning ? { reasoning } : {}), sessionId, ...extra });
+
+    // CLIProxyAPI, openai-completions: reasoning_content, a tool call, its result; a later system message changes a section
+    {
+      const m0 = [system(), user("Read a.txt.")];
+      await run("cliproxy openai: reasoning_content, a tool call and its result", C, "gpt-thinker", [
+        () => ({ messages: m0, options: o("high", "s-oa-1"), answer: openaiStream([{ role: "assistant", reasoning_content: "I should read it." }, { reasoning_content: " First." }, callDelta("call_1", "read", '{"path":"a.txt"}')], "tool_calls") }),
+        (a) => ({ messages: [...m0, a[0], result("call_1", "read", [{ type: "text", text: "hello" }])], options: o("high", "s-oa-1"), answer: openaiStream([{ role: "assistant", content: "It says hello." }]) }),
+        (a) => ({ messages: [...m0, a[0], result("call_1", "read", [{ type: "text", text: "hello" }]), a[1], { role: "system", content: "", sections: { cwd: "<cwd>/work/sub</cwd>" }, toolsRemoved: [{ name: "note" }], timestamp: T + 5 }, user("And now?", 6)], options: o("low", "s-oa-1"), answer: openaiStream([{ role: "assistant", content: "Done." }]) }),
+      ]);
+    }
+    // the plain `reasoning` field and `reasoning_text`
+    for (const field of ["reasoning", "reasoning_text"]) {
+      const m0 = [system(), user(`Think (${field}).`)];
+      await run(`cliproxy openai: the ${field} field, then a follow-up`, C, "gpt-thinker", [
+        () => ({ messages: m0, options: o("medium", `s-oa-${field}`), answer: openaiStream([{ role: "assistant", [field]: "Thinking it over." }, { content: "Here." }]) }),
+        (a) => ({ messages: [...m0, a[0], user("More.", 4)], options: o("medium", `s-oa-${field}`), answer: openaiStream([{ role: "assistant", content: "More." }]) }),
+      ]);
+    }
+    // reasoning_details (OpenRouter's form): text and encrypted entries, with a tool call
+    {
+      const m0 = [system(), user("Use a tool.")];
+      await run("cliproxy openai: reasoning_details with a tool call", C, "gpt-thinker", [
+        () => ({ messages: m0, options: o("high", "s-oa-details"), answer: openaiStream([
+          { role: "assistant", reasoning_details: [{ type: "reasoning.text", text: "Plan: ", index: 0 }] },
+          { reasoning_details: [{ type: "reasoning.text", text: "read.", index: 0, signature: "sig-1" }] },
+          { reasoning_details: [{ type: "reasoning.encrypted", id: "rs_1", data: "ZW5jcnlwdGVk", index: 1 }] },
+          callDelta("call_2", "read", '{"path":"b.txt"}'),
+        ], "tool_calls") }),
+        (a) => ({ messages: [...m0, a[0], result("call_2", "read", [{ type: "text", text: "bee" }])], options: o("high", "s-oa-details"), answer: openaiStream([{ role: "assistant", content: "bee" }]) }),
+      ]);
+    }
+    // reasoning_text with reasoning_opaque (GitHub Copilot's chat completions form; CLIProxyAPI proxies Copilot from v8.1.0)
+    {
+      const m0 = [system(), user("Opaque.")];
+      await run("cliproxy openai: reasoning_text with reasoning_opaque", C, "gpt-thinker", [
+        () => ({ messages: m0, options: o("high", "s-oa-opaque"), answer: openaiStream([{ role: "assistant", reasoning_text: "Hidden plan." }, { reasoning_opaque: "b3BhcXVlLTE=" }, { content: "Visible." }]) }),
+        (a) => ({ messages: [...m0, a[0], user("Again.", 4)], options: o("high", "s-oa-opaque"), answer: openaiStream([{ role: "assistant", content: "Again." }]) }),
+      ]);
+    }
+    // the levels a reasoning model is asked at (none, minimal, xhigh), one request each
+    for (const level of [undefined, "minimal", "xhigh"]) {
+      await run(`cliproxy openai: level ${level ?? "none"}`, C, "gpt-thinker", [
+        () => ({ messages: [system(), user("Level.")], options: o(level, `s-oa-level-${level}`), answer: openaiStream([{ role: "assistant", content: "ok" }]) }),
+      ]);
+    }
+    // a plain model: an image in the message and in a tool's result, no session (no cache key)
+    {
+      const m0 = [system(), user([{ type: "text", text: "Look." }, { type: "image", data: PNG, mimeType: "image/png" }])];
+      await run("cliproxy openai plain: images in a message and a tool result", C, "gpt-plain", [
+        () => ({ messages: m0, answer: openaiStream([{ role: "assistant", content: "" }, callDelta("call_3", "read", '{"path":"p.png"}')], "tool_calls") }),
+        (a) => ({ messages: [...m0, a[0], result("call_3", "read", [{ type: "text", text: "an image" }, { type: "image", data: PNG, mimeType: "image/png" }])], answer: openaiStream([{ role: "assistant", content: "A dot." }]) }),
+      ]);
+    }
+
+    // CLIProxyAPI, anthropic-messages: signed and redacted thinking, a tool call, its result
+    {
+      const m0 = [system(), user("Read c.txt.")];
+      await run("cliproxy anthropic: signed thinking, a tool call and its result", C, "claude-thinker", [
+        () => ({ messages: m0, options: o("high", "s-an-1"), answer: anthropicStream([{ thinking: "I will read c.txt.", signature: "c2lnbmF0dXJlLTE=" }, { redacted: "cmVkYWN0ZWQ=" }, { text: "Reading." }, { tool: { id: "toolu_1", name: "read", input: { path: "c.txt" } } }], "tool_use") }),
+        (a) => ({ messages: [...m0, a[0], result("toolu_1", "read", [{ type: "text", text: "sea" }])], options: o("high", "s-an-1"), answer: anthropicStream([{ thinking: "Got it.", signature: "c2lnbmF0dXJlLTI=" }, { text: "It says sea." }]) }),
+        (a) => ({ messages: [...m0, a[0], result("toolu_1", "read", [{ type: "text", text: "sea" }]), a[1], user("Thanks.", 6)], options: o("high", "s-an-1"), answer: anthropicStream([{ text: "Welcome." }]) }),
+      ]);
+    }
+    // no thinking, a long cache, an image; then a cache of none
+    {
+      const m0 = [system(), user([{ type: "text", text: "Picture." }, { type: "image", data: PNG, mimeType: "image/png" }])];
+      await run("cliproxy anthropic: no thinking, long and no cache, an image", C, "claude-thinker", [
+        () => ({ messages: m0, options: o(undefined, "s-an-2", { cacheRetention: "long" }), answer: anthropicStream([{ text: "A dot." }]) }),
+        (a) => ({ messages: [...m0, a[0], user("Bye.", 4)], options: o("low", "s-an-2", { cacheRetention: "none" }), answer: anthropicStream([{ text: "Bye." }]) }),
+      ]);
+    }
+
+    // an endpoint: the owner's thinking levels (off sends nothing, low and high their values), reasoning_content replayed
+    {
+      const m0 = [system(), user("Endpoint.")];
+      await run("endpoint: the owner's levels and reasoning_content", "ep-bytes", "ep-thinker", [
+        () => ({ messages: m0, options: o("off", "s-ep-1"), answer: openaiStream([{ role: "assistant", content: "off" }]) }),
+        (a) => ({ messages: [...m0, a[0], user("Low.", 4)], options: o("low", "s-ep-1"), answer: openaiStream([{ role: "assistant", reasoning_content: "low thoughts" }, { content: "low" }]) }),
+        (a) => ({ messages: [...m0, a[0], user("Low.", 4), a[1], user("High.", 6)], options: o("high", "s-ep-1"), answer: openaiStream([{ role: "assistant", content: "high" }]) }),
+      ]);
+    }
+    {
+      const m0 = [system(), user([{ type: "text", text: "See." }, { type: "image", data: PNG, mimeType: "image/png" }])];
+      await run("endpoint plain: an image, a tool call and its result", "ep-bytes", "ep-plain", [
+        () => ({ messages: m0, options: o(undefined, "s-ep-2"), answer: openaiStream([{ role: "assistant", content: "" }, callDelta("call_4", "note", '{"text":"n"}')], "tool_calls") }),
+        (a) => ({ messages: [...m0, a[0], result("call_4", "note", [{ type: "text", text: "kept" }])], options: o(undefined, "s-ep-2"), answer: openaiStream([{ role: "assistant", content: "Kept." }]) }),
+      ]);
+    }
+    return out;
+  } finally {
+    srv.stop();
+  }
+}
