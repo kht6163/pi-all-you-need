@@ -1032,6 +1032,56 @@ describe("Stage 6.2m: PR watch's report values are maskClip's (shownValue), a ra
   });
 });
 
+// Stage 6.2n (D345; D327's candidate "markers only"): more masked text cut later by a plain slice, so a marker or a
+// surrogate pair at the cut split ("[REDAC", "ACTED]", a lone half): !cmd's tail for the model (tailLines), a background
+// task's (bgTail), a goal check's (checkTail: "]" stayed), the export's start and end (clipped), a team member's and a
+// subagent's answer (teamAnswerText, reportText), PiP's answer part (answerPart), the title request (titleRequest).
+// clipMasked's cut instead: the old characters but for the marker or pair at the cut.
+describe("Stage 6.2n: more cuts of masked text are clipMasked's (no marker or pair split, else the old bytes)", () => {
+  const broken = (s: string) => /[\[\]]|ACTED|UNSCAN|REDAC/.test(s.replace(/\[REDACTED\]|\[CUT-REDACTED\]|\[UNSCANNED\]/g, ""))
+    || /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(s);
+  test("property: each site against its old slice, over masked texts dense with markers and pairs", () => {
+    const { tailLines } = require("../src/shell.ts");
+    const { bgTail } = require("../src/background.ts");
+    const { checkTail, TAIL_CHARS } = require("../src/goals.ts");
+    const { clipped, EXPORT_MAX_OUTPUT } = require("../src/export.ts");
+    const { teamAnswerText } = require("../src/teams.ts");
+    const { reportText } = require("../src/subagents.ts");
+    const { answerPart } = require("../src/pip.ts");
+    const { titleRequest } = require("../src/titles.ts");
+    let seed = 62_14;
+    const rnd = (n: number) => { seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5; return (seed >>> 0) % n; };
+    const PIECES = ["[REDACTED]", "[CUT-REDACTED]", "[UNSCANNED]", "😀", "𝒳", "word", "x", "line", "ok", "é", "a.b", "😀ab"];
+    const text = (len: number) => { let t = ""; while (t.length < len) t += PIECES[rnd(PIECES.length)]! + [" ", "", "\n", "  "][rnd(4)]!; return t; };
+    const half = EXPORT_MAX_OUTPUT / 2;
+    // [name, the old code, the new site, a length to cut around]
+    const sites: [string, (x: string) => string, (x: string) => string, number][] = [
+      ["tailLines", (x) => { const t = x.slice(-200), nl = t.indexOf("\n"); return nl >= 0 && nl < t.length - 1 ? t.slice(nl + 1) : t; }, (x) => tailLines(x, 200).text, 200],
+      ["tailLines one line", (x) => x.replace(/\n/g, " ").slice(-200), (x) => tailLines(x.replace(/\n/g, " "), 200).text, 200],
+      ["bgTail one line", (x) => x.replace(/\n/g, " ").replace(/\s+$/, "").slice(-150), (x) => bgTail(x.replace(/\n/g, " "), 150).text, 150],
+      ["checkTail", (x) => { let t = maskExec(x).trim(); if (t.length > TAIL_CHARS) t = t.slice(-TAIL_CHARS).replace(/^[A-Za-z0-9_-]+/, "").replace(/^\s+/, ""); return t; }, (x) => checkTail(x), TAIL_CHARS],
+      ["clipped", (x) => `${x.slice(0, half)}\n… ${x.length - EXPORT_MAX_OUTPUT} characters left out …\n${x.slice(-half)}`, (x) => clipped(x), EXPORT_MAX_OUTPUT],
+      ["teamAnswerText", (x) => x.trim().slice(0, 6000), (x) => /<team-message>\n([\s\S]*?)\n… \(/.exec(teamAnswerText({ name: "m", sessionId: "1", note: "answered" as any, body: x }))?.[1] ?? "", 6000],
+      ["reportText", (x) => x.slice(0, 20_000), (x) => /<subagent-answer>\n([\s\S]*)\n<\/subagent-answer>/.exec(reportText({ name: "c", status: "answered", answer: x }))?.[1] ?? "", 20_000],
+      ["answerPart", (x) => { let end = Math.min(x.length, 12_000); if (end < x.length && end > 0 && /[\uD800-\uDBFF]/.test(x.charAt(end - 1))) end -= 1; return x.slice(0, end); }, (x) => answerPart(x, 0, "s").text, 12_000],
+      ["titleRequest", (x) => x.trim().slice(0, 3000), (x) => /<message>\n([\s\S]*?)\n<\/message>/.exec(titleRequest(x))?.[1] ?? "", 3000],
+    ];
+    for (const [name, old, now, n] of sites) {
+      const why = { same: 0, marker: 0 };
+      for (let k = 0; k < 150; k++) {
+        const x = text(n + 1 + rnd(400));
+        const o = old(x), r = now(x);
+        if (o === r) { why.same++; continue; }
+        // a different result: the old cut split a marker or a pair, the new one did not
+        expect([name, k, broken(o), broken(r)]).toEqual([name, k, true, false]);
+        why.marker++;
+      }
+      // (tailLines with line breaks drops the cut's first line anyway: a split marker there showed only without one)
+      expect([name, why.marker > 5 || name === "tailLines", why.same > 10]).toEqual([name, true, true]);
+    }
+  });
+});
+
 // Stage 5.9n (D327): text masked whole, then cut later by a plain slice: the state's items (masked once through the
 // memo; src/transcript.ts clipItems and summarize's error and detail cuts), queue-hold's view, live-now's last words,
 // archify's receipt. Nothing masking hid could show (the cut keeps part of the whole masked text), but a marker or a

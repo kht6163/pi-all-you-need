@@ -8,7 +8,7 @@
 // This file: the command check, the output's tail, the entry data and the model message (no I/O). The route, the
 // running state and the run itself: src/features/shell.ts; the entry's view: src/agent.ts.
 import { fence } from "./export.ts";
-import { checkSecrets, knownEndAt, longestKnownSecret, maskExec, TOKEN_LENGTH } from "./mask.ts";
+import { checkSecrets, clipMasked, knownEndAt, longestKnownSecret, maskExec, TOKEN_LENGTH } from "./mask.ts";
 import { Refusal } from "./refusal.ts";
 
 /** The transcript entry kind of a command's outcome (a durable contract: never renamed). */
@@ -92,10 +92,13 @@ export type ShellData = {
   at: number;
 };
 
-/** The end of `text` within `max` characters, from a line start (whole lines read better than a cut one). */
+/**
+ * The end of `text` within `max` characters, from a line start (whole lines read better than a cut one). (Stage 6.2n,
+ * D345) `text` is masked: the cut leaves a marker or a surrogate pair out whole (clipMasked).
+ */
 export function tailLines(text: string, max: number): { text: string; clipped: boolean } {
   if (text.length <= max) return { text, clipped: false };
-  const t = text.slice(-max), nl = t.indexOf("\n");
+  const t = clipMasked(text, max, { end: true }), nl = t.indexOf("\n");
   return { text: nl >= 0 && nl < t.length - 1 ? t.slice(nl + 1) : t, clipped: true };
 }
 

@@ -8,7 +8,7 @@ import { randomBytes } from "node:crypto";
 import type { AuthEvent, AuthPrompt, AuthType, Credential, LoginOptions, MutableModels } from "@earendil-works/pi-ai";
 import { ModelsError } from "@earendil-works/pi-ai/models";
 import { LoginError } from "./credentials.ts";
-import { containsKnownSecret, errLine, maskAll, maskClip, MIN_SECRET_LENGTH } from "./mask.ts";
+import { clipMasked, containsKnownSecret, errLine, maskAll, maskClip, MIN_SECRET_LENGTH } from "./mask.ts";
 import { HIDDEN_PROVIDERS, MAX_DEPLOYMENT_MAP, validSecretAnswer, validTextAnswer, type ProviderDirectory } from "./registry.ts";
 
 type Log = (...a: unknown[]) => void;
@@ -223,7 +223,7 @@ export class LoginFlows {
     const code = this.classify(flow, e);
     let detail = maskClip(String((e as any)?.message ?? e ?? ""), 4 * DETAIL_MAX);
     for (const a of flow.answers) if (a.length >= 4) detail = detail.split(a).join("[answer]");
-    flow.error = { code, detail: detail.slice(0, DETAIL_MAX) };
+    flow.error = { code, detail: clipMasked(detail, DETAIL_MAX) }; // (Stage 6.2n, D345: no marker or pair split)
     flow.state = "failed";
     this.log(`login failed ${flow.providerId} ${code}`);
     this.finish(flow);

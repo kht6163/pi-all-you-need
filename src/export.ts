@@ -3,7 +3,7 @@
 // well on GitHub or in any Markdown viewer. Built from summarize's items with opts.full (the whole history, not the
 // 400-item window; the same notes, statuses and attachment names the UI shows), which are display-masked already; each
 // section goes through maskAll once more before it is joined. The model's thinking is left out, as are queued inputs.
-import { maskAll } from "./mask.ts";
+import { clipMasked, maskAll } from "./mask.ts";
 
 /** Tool output and written files beyond this keep their start and end. */
 export const EXPORT_MAX_OUTPUT = 4000;
@@ -28,8 +28,9 @@ export function fence(text: string, language = ""): string {
 /** Text over EXPORT_MAX_OUTPUT: its start and end with a count of what was left out between them. */
 export function clipped(text: string): string {
   if (text.length <= EXPORT_MAX_OUTPUT) return text;
-  const half = EXPORT_MAX_OUTPUT / 2;
-  return `${text.slice(0, half)}\n… ${text.length - EXPORT_MAX_OUTPUT} characters left out …\n${text.slice(-half)}`;
+  // (Stage 6.2n, D345) the masked text's start and end, each cut where no marker or surrogate pair splits (clipMasked)
+  const half = EXPORT_MAX_OUTPUT / 2, head = clipMasked(text, half), tail = clipMasked(text, half, { end: true });
+  return `${head}\n… ${text.length - head.length - tail.length} characters left out …\n${tail}`;
 }
 
 const escHtml = (s: string) => s.replace(/[&<>]/g, (c) => `&#${c.charCodeAt(0)};`);

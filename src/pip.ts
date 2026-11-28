@@ -43,7 +43,7 @@ import { createCourier } from "./courier.ts";
 import { answerText, BACKGROUND, followHeld, parkUntilEnded, settleSubmission, signalOf, sleepFor, submissionOf, terminal, textOf, withdrawStranded, wokeFor, type Notify, type Settled } from "./durable-wait.ts";
 import { oneLine as fenceOneLine, lineTidy, ONE_LINE, unfence } from "./fence.ts";
 import { registerExtension } from "./features/extensions.ts";
-import { maskAll, maskClip, maskExec } from "./mask.ts";
+import { clipMasked, maskAll, maskClip, maskExec } from "./mask.ts";
 import { ABOUT_TAG, countOnce, createPipCompaction, type Made } from "./pip-compact.ts";
 import { modelFailure, MODEL_FAILED, whyUnanswered } from "./subagents.ts";
 import { describeRepeat, WHEN_HELP } from "./when.ts";
@@ -219,8 +219,8 @@ export const fenced = (text: string) => `<${SESSION_FENCE}>\n${unfence(text, SES
  */
 export function answerPart(text: string, from: number, sessionId: string): { text: string; note?: string } {
   const start = Math.max(0, Math.min(text.length, Math.floor(from) || 0));
-  let end = Math.min(text.length, start + ANSWER_CHARS);
-  if (end < text.length && end > start && /[\uD800-\uDBFF]/.test(text.charAt(end - 1))) end -= 1;
+  // (Stage 6.2n, D345: nor a marker; clipMasked's cut)
+  const end = start + clipMasked(text.slice(start), ANSWER_CHARS).length;
   const left = text.length - end;
   return { text: text.slice(start, end), ...(left > 0 ? { note: `[… ${left} more characters: read them with session_read, session ${sessionId}, answerFrom ${end}]` } : {}) };
 }

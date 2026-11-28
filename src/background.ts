@@ -14,7 +14,7 @@ import { Type } from "./schema.ts";
 import { defineTool } from "@earendil-works/pi-durable";
 import { fence } from "./export.ts";
 import { registerExtension } from "./features/extensions.ts";
-import { checkSecrets, errLine, maskClip, maskExec, StreamMasker } from "./mask.ts";
+import { checkSecrets, clipMasked, errLine, maskClip, maskExec, StreamMasker } from "./mask.ts";
 import { ONE_LINE } from "./fence.ts";
 import { stripAnsi } from "./shell.ts";
 import { Refusal } from "./refusal.ts";
@@ -139,11 +139,12 @@ export function bgOutcome(r: Pick<BgRecord, "status" | "code" | "error"> & { qui
 }
 const ranFor = (r: BgRecord, now: number) => bgDuration((r.endedAt ?? now) - r.startedAt);
 
-/** The end of `text` within `max` characters, from a line start when one is near. */
+/** The end of `text` (masked) within `max` characters, from a line start when one is near (Stage 6.2n, D345: the cut
+ * leaves a marker or a surrogate pair out whole, clipMasked). */
 export function bgTail(text: string, max: number): { text: string; clipped: boolean } {
   const t = text.replace(/\s+$/, "");
   if (t.length <= max) return { text: t, clipped: false };
-  const cut = t.slice(-max), nl = cut.indexOf("\n");
+  const cut = clipMasked(t, max, { end: true }), nl = cut.indexOf("\n");
   return { text: nl >= 0 && nl < cut.length - 1 ? cut.slice(nl + 1) : cut, clipped: true };
 }
 

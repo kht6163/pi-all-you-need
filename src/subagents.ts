@@ -33,7 +33,7 @@ import { defineDoc, defineExtension, defineTask, defineTool, LiveDoc, InboxDoc }
 import { registerExtension } from "./features/extensions.ts";
 import { chooseLinkedModel, keyOf, type LinkedModelDeps } from "./linked-models.ts";
 import { LINK_NAME, linkKind, registerLinkKind } from "./links.ts";
-import { maskClip } from "./mask.ts";
+import { clipMasked, maskClip } from "./mask.ts";
 import { lineTidy, unfence } from "./fence.ts";
 import { resolveDef, withDefInstructions, type FoundDef } from "./agent-defs.ts";
 import { boardNow, callArgsIn, runProgress, type BoardNow, type RunProgress } from "./live-now.ts";
@@ -156,7 +156,7 @@ export const MODEL_FAILED = "Its model or provider failed. Do not start it again
 export function reportText(r: { name: string; status: ReportStatus; why?: string; answer?: string; modelFailed?: boolean; heldAs?: "waits" | "withdrawn" }): string {
   if (r.status === "answered") {
     const a = r.answer ?? "", cut = a.length > MAX_REPORT;
-    return `${REPORT_PREFIX}${r.name} answered, no reply needed]\n<${REPORT_TAG}>\n${unfence(cut ? a.slice(0, MAX_REPORT) : a, REPORT_TAG)}\n</${REPORT_TAG}>${cut ? "\n… (cut: the rest is in its session)" : ""}`;
+    return `${REPORT_PREFIX}${r.name} answered, no reply needed]\n<${REPORT_TAG}>\n${unfence(cut ? clipMasked(a, MAX_REPORT) : a, REPORT_TAG)}\n</${REPORT_TAG}>${cut ? "\n… (cut: the rest is in its session)" : ""}`;
   }
   // (Stage 5.0d, D263) a person's Stop held the message: it waits there; or the person withdrew it
   if (r.status === "stopped" && r.heldAs === "waits") return `${REPORT_PREFIX}${r.name} was stopped by the user; your message waits there, held, until the user sends or withdraws it; its answer then comes by itself]`;

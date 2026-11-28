@@ -9,7 +9,7 @@
  * taken over; Lancet Guard, spend limits, collaboration (by, activity) and the met / gave-up states that stay until
  * dismissed are left out (piayn clears the goal and writes a transcript note instead).
  */
-import { checkSecrets, maskExec } from "./mask.ts";
+import { checkSecrets, clipMasked, maskExec } from "./mask.ts";
 import { Refusal } from "./refusal.ts";
 
 /** How many checks a goal gets before the agent stops trying (pi-pocket's MAX_CHECKS). */
@@ -96,7 +96,8 @@ export const CUT_OFF_TAIL = "The check was cut off by a server restart and did n
  */
 export function checkTail(output: string, extra = ""): string {
   let t = maskExec(output).trim();
-  if (t.length > TAIL_CHARS) t = t.slice(-TAIL_CHARS).replace(/^[A-Za-z0-9_-]+/, "").replace(/^\s+/, "");
+  // (Stage 6.2n, D345: the cut leaves a marker or a surrogate pair out whole; "]" of a split [REDACTED] stayed)
+  if (t.length > TAIL_CHARS) t = clipMasked(t, TAIL_CHARS, { end: true }).replace(/^[A-Za-z0-9_-]+/, "").replace(/^\s+/, "");
   return `${t}${extra ? `${t ? "\n" : ""}${extra}` : ""}`;
 }
 

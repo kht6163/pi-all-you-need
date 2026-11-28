@@ -4,6 +4,7 @@
 // title (agent.ts writeTitle: the request, maskAll, cleanTitle, normalizeTitle, and a commit that keeps a rename). Never
 // another model picked on the side (nobody chose it, and it may cost what nobody agreed to). A reply that is no title (a
 // model thinking aloud, or cut off) leaves the first one. A leaf module: models.ts reads TITLE_PROMPT for the stub.
+import { clipMasked } from "./mask.ts"; // (Stage 6.2n, D345: the request's message and answer, masked, cut where no marker or pair splits)
 
 /** First messages this long (words) or longer get a written title; shorter single-line ones are a title already. */
 export const LONG_WORDS = 9;
@@ -54,8 +55,8 @@ export function wantsTitle(text: string): boolean {
 
 /** The request's one user message: the prompt, the first message and the start of the first answer, each cut. */
 export function titleRequest(message: string, answer = ""): string {
-  const a = answer.trim() ? `\n\nThe assistant's first answer began (for context only; name the session after the message):\n<answer>\n${answer.trim().slice(0, ANSWER_CHARS)}\n</answer>` : "";
-  return `${TITLE_PROMPT}\n\n<message>\n${message.trim().slice(0, READ_CHARS)}\n</message>${a}`;
+  const a = answer.trim() ? `\n\nThe assistant's first answer began (for context only; name the session after the message):\n<answer>\n${clipMasked(answer.trim(), ANSWER_CHARS)}\n</answer>` : "";
+  return `${TITLE_PROMPT}\n\n<message>\n${clipMasked(message.trim(), READ_CHARS)}\n</message>${a}`;
 }
 
 /**

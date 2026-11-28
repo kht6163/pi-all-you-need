@@ -10,7 +10,7 @@
 import { CodemodeSandbox, toCodemodeIdentifier } from "@earendil-works/pi-codemode";
 import { CODEMODE_TOOL_NAME, createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
 import { parked } from "./live-now.ts";
-import { containsKnownSecretDeep, maskExec, maskExecDeep } from "./mask.ts";
+import { clipMasked, containsKnownSecretDeep, maskExec, maskExecDeep } from "./mask.ts";
 import { CODE_MODES } from "./serve-settings.ts"; // --code-mode's values, checked before anything loads (Stage 5.9h)
 
 export { CODEMODE_TOOL_NAME };
@@ -512,7 +512,8 @@ export const MAX_CALL_ROWS = 256;
 /** Rows kept before the gap (public/app.js CALL_ROWS_HEAD puts the "N more calls" line there). */
 export const CALL_ROWS_HEAD = 50;
 const rowId = (callId: unknown) => String(callId ?? "").split("/").pop()!.replace(/^c(?=\d+$)/, "");
-const cutErr = (e: unknown) => (typeof e === "string" && e ? e.slice(0, 300) : undefined);
+// (Stage 6.2n, D345: a nested call's error, masked, cut where no marker or surrogate pair splits)
+const cutErr = (e: unknown) => (typeof e === "string" && e ? clipMasked(e, 300) : undefined);
 
 /**
  * The script's calls for its card. Before the result exists: from pi.live.nestedTools (the slots below this call, in
