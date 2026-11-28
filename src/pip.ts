@@ -40,7 +40,7 @@ import { closeSync, constants as fsc, fstatSync, openSync, readSync } from "node
 import { Type } from "./schema.ts";
 import { CompactionTask, defineDoc, defineExtension, defineTask, defineTool, hook, InboxDoc, LiveDoc, section, UsageDoc } from "@earendil-works/pi-durable";
 import { createCourier } from "./courier.ts";
-import { answerText, BACKGROUND, followHeld, settleSubmission, signalOf, terminal, textOf } from "./durable-wait.ts";
+import { answerText, BACKGROUND, followHeld, parkUntilEnded, settleSubmission, signalOf, sleepFor, submissionOf, terminal, textOf, withdrawStranded, wokeFor, type Notify, type Settled } from "./durable-wait.ts";
 import { oneLine as fenceOneLine, lineTidy, ONE_LINE, unfence } from "./fence.ts";
 import { registerExtension } from "./features/extensions.ts";
 import { maskAll, maskClip, maskExec } from "./mask.ts";
@@ -470,7 +470,8 @@ const errCode = (e: any): string => (typeof e?.code === "string" ? e.code : "");
 /** A positive whole number from the environment (tests lower the caps), else `def`. */
 const envCap = (name: string, def: number) => (Number.isInteger(Number(process.env[name])) && Number(process.env[name]) > 0 ? Number(process.env[name]) : def);
 /** A task that has not ended (pi-durable task states). */
-const liveTask = (t: any) => { const st = t?.state?.status; return st === "pending" || st === "running" || st === "waiting"; };
+// (Stage 6.1q) "sleeping": a follow that waits for its message by notify holds no invocation, and is still live
+const liveTask = (t: any) => { const st = t?.state?.status; return st === "pending" || st === "running" || st === "waiting" || st === "sleeping"; };
 
 export function createPip(deps: PipDeps) {
   const now = deps.now ?? Date.now;
@@ -561,7 +562,13 @@ export function createPip(deps: PipDeps) {
   });
 
   // ---- the follow: one message's answer (or the run's end) into PiP's outbox ----
-  type FollowInput = { key: string; sessionId: string; title: string; submissionId?: string };
+  // (Stage 6.1q, D343) `requestId`: a follow made from 6.1q on for PiP's message, before the call sends it with the
+  // follow's notify (keyed by that request id); it starts at "call" (a wait, no invocation, for that call), then "sent"
+  // (the message's submission, slept on; none: the message did not go, the follow ends without a report), "settle"
+  // (what woke it, as awaitAnswer's outcome; held: told it waits, then a sleep on the request id it goes out with) and
+  // "moved" (an Interrupt's task ended). "wait" and "follow" stay for a follow made before and for one of a session's
+  // work (session_follow: no message), with their old waits (same name, version, phases).
+  type FollowInput = { key: string; sessionId: string; title: string; submissionId?: string; requestId?: string };
   type Outcome = { status: PipReportStatus; why?: string; answer?: string; modelFailed?: boolean; heldAs?: "waits" | "withdrawn" };
   /** A held message the follow goes on with (Stage 5.3d): its key in the session's held list and its request id. */
   type Held = { key: string; request: string };
@@ -573,6 +580,10 @@ export function createPip(deps: PipDeps) {
     const s = await settleSubmission(deps.harness(), runtime, sessionId, Number(subId), context);
     if (!s) return { status: "failed", why: "the message never arrived" };
     if (s.held) return { status: "stopped", heldAs: "waits", held: { key: String(s.held.key), request: String(s.held.requestId) } };
+    return outcomeOf(sessionId, s, context);
+  };
+  /** The outcome of a settled message (awaitAnswer's or, Stage 6.1q, the notify's record). */
+  const outcomeOf = async (sessionId: string, s: Settled, context: any): Promise<Outcome> => {
     const { settled, withdrawn } = s;
     if (settled.status === "unanswered") {
       if (withdrawn) return { status: "failed", why: "it went idle without taking your message; send it again" };
@@ -592,7 +603,7 @@ export function createPip(deps: PipDeps) {
    * The report into PiP's outbox (one commit; a batch still in PiP's queue takes it too). `next`: a held message the
    * follow goes on with (phase "follow"; the record stays open), else the follow is done.
    */
-  const place = async (runtime: any, context: any, input: FollowInput, out: Outcome, next?: Held) => {
+  const place = async (runtime: any, context: any, input: FollowInput, out: Outcome, next?: Held | { status: string }) => {
     const { key, sessionId, title } = input;
     const text = reportText({ sessionId, title, ...out });
     let placed = false;
@@ -620,18 +631,85 @@ export function createPip(deps: PipDeps) {
       state.outbox = [...taken, ...(state.outbox ?? []), { sessionId, title, status: out.status, text }];
       if (!liveTask(courierTask)) state.courier = Number(await tx.createTask(Courier, null, BACKGROUND(runtime.conversationId)));
       placed = true;
-      return next ? { status: "running", checkpoint: { phase: "follow", ...next } } : terminal;
+      return !next ? terminal : "status" in next ? next : { status: "running", checkpoint: { phase: "follow", ...next } };
     }, context);
     deps.log(placed ? `PiP session ${runtime.conversationId}: report on session ${sessionId} (${out.status})` : `PiP session ${runtime.conversationId}: no report on session ${sessionId} (PiP is gone, or it was reported)`);
   };
   /** A follow's outcome with what it goes on with split off. */
   const split = (o: Outcome & { held?: Held }): [Outcome, Held | undefined] => { const { held, ...out } = o; return [out, held]; };
+  type FollowState = { phase: "wait" } | ({ phase: "follow" } & Held) | { phase: "call" } | { phase: "sent" } | { phase: "settle"; key: string } | { phase: "moved"; key: string };
+  /** (Stage 6.1q) The follow's sleep on the message under request id `key` (src/durable-wait.ts sleepFor). */
+  const settleOn = (key: string) => sleepFor<FollowState>({ phase: "settle", key }, key);
+  /** The target was deleted meanwhile: its report says so (as wait and follow do). */
+  const goneNow = async (runtime: any, sessionId: string, context: any) => { const m: any = await metaOf(runtime, sessionId, context); return !m?.createdAt || m.deletedAt; };
+  /** (Stage 6.1q) The follow ends without a report (its message did not go): its record done. */
+  const quietEnd = (runtime: any, context: any, key: string) => runtime.commit(async (tx: any) => {
+    const state: PipState = await tx.doc(PipDoc, runtime.conversationId);
+    const rec = Object.hasOwn(state.follows, key) ? state.follows[key] : undefined;
+    if (rec && !rec.doneAt) rec.doneAt = now();
+    return terminal;
+  }, context);
+  /** Why the follow could not go on, as its report (the old wait's words; the harness closing throws on). */
+  const couldNot = (e: any, runtime: any, context: any): Outcome => {
+    if (signalOf(runtime, context)?.aborted) throw e;
+    return { status: "failed", why: `could not follow it: ${whyUnanswered("error", String(e?.message ?? e))}` };
+  };
+  /** A moved message's submission (once its interrupt task ended): slept on; none, its task never sent it: stopped. */
+  const afterMove = async (runtime: any, context: any, input: FollowInput, key: string) => {
+    let sub: number | undefined;
+    try { sub = await submissionOf(deps.harness(), input.sessionId, key, context); }
+    catch (e: any) { return place(runtime, context, input, couldNot(e, runtime, context)); }
+    if (sub === undefined) return place(runtime, context, input, (await goneNow(runtime, input.sessionId, context)) ? { status: "gone" } : { status: "stopped" });
+    await settleNow(runtime, context, input, key);
+  };
+  /** (Stage 6.1q) What came for the message under `key` (nothing yet: a sleep on it), into PiP's outbox as awaitAnswer's outcome. */
+  const settleNow = async (runtime: any, context: any, input: FollowInput, key: string): Promise<void> => {
+    const { sessionId } = input;
+    const signal = signalOf(runtime, context);
+    let out: Outcome, next: { status: string } | undefined;
+    try {
+      const w = await wokeFor(runtime, key, context);
+      if (!w) { await runtime.commit(() => settleOn(key), context); return; } // (nothing came for it yet)
+      if (w.kind === "moved") {
+        if (await parkUntilEnded<FollowState>(runtime, deps.harness(), { phase: "moved", key: w.requestId }, w.by, context)) return;
+        return afterMove(runtime, context, input, w.requestId);
+      }
+      if (w.kind === "held") { out = { status: "stopped", heldAs: "waits" }; next = settleOn(w.requestId); }
+      else if (w.kind === "gone") out = w.why === "gone" ? { status: "gone" } : { status: "stopped", heldAs: "withdrawn" };
+      else out = await outcomeOf(sessionId, w.s, context);
+      if (await goneNow(runtime, sessionId, context)) { out = { status: "gone" }; next = undefined; }
+    } catch (e: any) {
+      out = couldNot(e, runtime, context);
+      next = undefined;
+    }
+    await place(runtime, context, input, out, next);
+  };
   // ("follow", Stage 5.3d: a message a person's Stop held; the task's name, version and "wait" are as before)
-  const Follow = defineTask<FollowInput, { phase: "wait" } | ({ phase: "follow" } & Held), null>({
+  const Follow = defineTask<FollowInput, FollowState, null>({
     name: "piayn.pip-follow",
     version: 1,
-    initial: () => ({ phase: "wait" }),
+    initial: (input: FollowInput) => (input?.requestId !== undefined ? { phase: "call" } : { phase: "wait" }),
     phases: {
+      // (Stage 6.1q) until the call that sends PiP's message ends (key pip:<that call's task id>; no invocation)
+      call: async (follow, runtime, context) => {
+        const call = Number(/^pip:(\d+)$/.exec(follow.input.key)?.[1]);
+        const next: FollowState = { phase: "sent" };
+        if (Number.isSafeInteger(call) && (await parkUntilEnded<FollowState>(runtime, deps.harness(), next, call, context))) return;
+        await runtime.commit(() => ({ status: "running", checkpoint: next }), context);
+      },
+      // (Stage 6.1q) the call ended: the message it sent with this follow's notify, slept on; none: it did not go
+      sent: async (follow, runtime, context) => {
+        const { sessionId, requestId, key } = follow.input;
+        let sub: number | undefined;
+        try { sub = requestId === undefined ? undefined : await submissionOf(deps.harness(), sessionId, requestId, context); }
+        catch (e: any) { return place(runtime, context, follow.input, couldNot(e, runtime, context)); }
+        if (sub === undefined) return quietEnd(runtime, context, key);
+        await withdrawStranded(deps.harness(), Number(sessionId), context, sub).catch((e) => { if (signalOf(runtime, context)?.aborted) throw e; });
+        await settleNow(runtime, context, follow.input, requestId!); // (settled already: told now, without a sleep)
+      },
+      // (Stage 6.1q) woken: what came for the message under `key`, into PiP's outbox as awaitAnswer's outcome
+      settle: async (follow, runtime, context) => settleNow(runtime, context, follow.input, (follow.state.checkpoint as { key: string }).key),
+      moved: async (follow, runtime, context) => afterMove(runtime, context, follow.input, (follow.state.checkpoint as { key: string }).key),
       wait: async (follow, runtime, context) => {
         const { sessionId, submissionId } = follow.input;
         const signal = signalOf(runtime, context);
@@ -707,10 +785,11 @@ export function createPip(deps: PipDeps) {
   /** The switch went off (maybe while this run went on): no tool acts. */
   const offNow = () => (deps.enabled() ? undefined : reply("PiP is turned off in Settings > Extensions; nothing was done. Tell the owner.", true));
   /** A follow of `s` for this tool call (key pip:<task id>): "ok", "exists" or "full". */
-  const startFollow = (api: any, context: any, s: PipSession, submissionId?: string): Promise<"ok" | "exists" | "full"> => api.commit(async (tx: any) => {
+  // (Stage 6.1q) `requestId`: the follow of PiP's message this call is about to send with its notify (`taskId`: the follow)
+  const startFollow = (api: any, context: any, s: PipSession, submissionId?: string, requestId?: string): Promise<{ r: "ok" | "exists" | "full"; taskId?: number }> => api.commit(async (tx: any) => {
     const state: PipState = await tx.doc(PipDoc, api.conversationId);
     const key = `pip:${String(api.taskId)}`;
-    if (Object.hasOwn(state.follows, key)) return "exists";
+    if (Object.hasOwn(state.follows, key)) return { r: "exists", taskId: Number(state.follows[key]!.taskId) };
     // reads first (task records are table reads): a follow whose task ended without saying so (its last commit failed)
     // counts as done, so it never holds a place for good
     const open = Object.values(state.follows).filter((f) => !f.doneAt);
@@ -719,10 +798,10 @@ export function createPip(deps: PipDeps) {
     const t = now();
     for (const f of ended) f.doneAt = t;
     for (const [k, f] of Object.entries(state.follows)) if (f.doneAt && t - f.doneAt > FOLLOW_MEMORY_MS) delete state.follows[k];
-    if (open.length - ended.length >= maxFollows) return "full";
-    const taskId = await tx.createTask(Follow, { key, sessionId: s.id, title: maskAll(s.title), ...(submissionId !== undefined ? { submissionId } : {}) }, BACKGROUND(api.conversationId));
+    if (open.length - ended.length >= maxFollows) return { r: "full" };
+    const taskId = await tx.createTask(Follow, { key, sessionId: s.id, title: maskAll(s.title), ...(submissionId !== undefined ? { submissionId } : {}), ...(requestId !== undefined ? { requestId } : {}) }, BACKGROUND(api.conversationId));
     state.follows[key] = { taskId: Number(taskId), sessionId: s.id, at: t };
-    return "ok";
+    return { r: "ok", taskId: Number(taskId) };
   }, context);
   const status = async (api: any, s: PipSession, context: any) => {
     const m: any = await metaOf(api, s.id, context);
@@ -731,17 +810,28 @@ export function createPip(deps: PipDeps) {
   /** Sends PiP's message into `s` (followUp unless steer) and follows it unless report is false. */
   const sendAndFollow = async (api: any, context: any, s: PipSession, message: string, steer: boolean, report: boolean): Promise<{ ok: true; following: boolean } | { ok: false; why: string }> => {
     let sub: string | undefined;
+    const requestId = `pip-send:${String(api.taskId)}`;
+    // (Stage 6.1q, D343) the follow first, so the message goes out with its notify; a send that fails leaves it to end
+    // by itself, without a report, once this call ends
+    const f = report ? await startFollow(api, context, s, undefined, requestId) : undefined;
+    const notify: Notify | undefined = f?.taskId !== undefined ? { taskId: f.taskId, key: requestId } : undefined;
+    // (a send that did not go: its follow is done at once, so it holds no place while this call ends)
+    const unfollow = () => f?.taskId === undefined ? Promise.resolve() : api.commit(async (tx: any) => {
+      const state: PipState = await tx.doc(PipDoc, api.conversationId);
+      const rec = Object.hasOwn(state.follows, `pip:${String(api.taskId)}`) ? state.follows[`pip:${String(api.taskId)}`] : undefined;
+      if (rec && !rec.doneAt) rec.doneAt = now();
+    }, context).catch(() => {});
     try {
-      sub = await deps.send(s.id, message, `pip-send:${String(api.taskId)}`, undefined, { whenBusy: steer ? "steer" : "followUp", via: true });
+      sub = await deps.send(s.id, message, requestId, undefined, { whenBusy: steer ? "steer" : "followUp", via: true, ...(notify ? { notify } : {}) });
     } catch (e: any) {
+      await unfollow();
       const code = errCode(e);
       return { ok: false, why: code === "queue_full" ? `${named(s.id, s.title)} has a full queue of waiting messages; wait for it.` : code === "shell_running" ? `A command runs in ${named(s.id, s.title)}; try again when it is done.` : `The message was not sent: ${maskClip(String(e?.message ?? e), 200, ONE_LINE)}` };
     }
-    if (sub === undefined) return { ok: false, why: `${named(s.id, s.title)} is gone.` };
+    if (sub === undefined) { await unfollow(); return { ok: false, why: `${named(s.id, s.title)} is gone.` }; }
     deps.log(`PiP session ${api.conversationId}: message sent to session ${s.id}`);
     if (!report) return { ok: true, following: false };
-    const f = await startFollow(api, context, s, sub);
-    return { ok: true, following: f !== "full" };
+    return { ok: true, following: f !== undefined && f.r !== "full" };
   };
 
   const sessionsTool: any = defineTool({
@@ -924,7 +1014,7 @@ export function createPip(deps: PipDeps) {
       if (!(await lookedLately(api, s.id, context))) return reply(notLooked(s), true);
       if (!(await takeCap(api, "actions", context))) return reply(tooMany("actions", actionsMax), true);
       const f = await startFollow(api, context, s);
-      if (f === "full") { await giveCap(api, "actions", context); return reply(`You follow ${maxFollows} runs already, the most at once; wait for some reports.`, true); }
+      if (f.r === "full") { await giveCap(api, "actions", context); return reply(`You follow ${maxFollows} runs already, the most at once; wait for some reports.`, true); }
       return reply(`Following ${named(s.id, s.title)}; a report comes back when its run ends.\n${await status(api, s, context)}`, false, { action: "follow", sessionId: s.id });
     },
   });

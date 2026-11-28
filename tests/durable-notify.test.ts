@@ -48,6 +48,13 @@ describe("the reporters' tasks", () => {
     const n: any = (createWorkflows({ ...deps, subagentsDoc: {}, models: {}, maxChildren: 8, messageKind: "k", childInstructions: () => "", onChange: () => {} }).NodeTask as any).definition;
     expect([n.name, n.version, n.initial({}), Object.keys(n.phases)]).toEqual(["piayn.workflow-node", 1, { phase: "send" }, ["send", "settle", "held", "moved", "deliver", "follow"]]);
   });
+  test("PiP's follow: a follow of PiP's message starts at call, one of a session's work (no message) at wait, as before", async () => {
+    const { createPip } = await import("../src/pip.ts");
+    const f: any = (createPip({ meta: {}, log: () => {}, harness: () => undefined, enabled: () => true, now: () => 1, send: async () => undefined } as any).Follow as any).definition;
+    expect([f.name, f.version, f.initial({ key: "pip:1", sessionId: "2", title: "", requestId: "pip-send:1" }), f.initial({ key: "pip:1", sessionId: "2", title: "" }), f.initial({ key: "pip:1", sessionId: "2", title: "", submissionId: "3" })])
+      .toEqual(["piayn.pip-follow", 1, { phase: "call" }, { phase: "wait" }, { phase: "wait" }]);
+    expect(Object.keys(f.phases)).toEqual(["call", "sent", "settle", "moved", "wait", "follow"]);
+  });
 });
 
 describe("a followed message (notify)", () => {

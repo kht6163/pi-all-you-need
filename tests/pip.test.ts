@@ -834,3 +834,31 @@ describe("a second server: a restart, the caps", () => {
 });
 
 test("PIP_TOOL_EXT is the extension name PiP's agent selects", () => { expect(PIP_TOOL_EXT).toBe("piayn-pip"); });
+
+// (Stage 6.1q, D343) A follow of PiP's message made from 6.1q on follows it by pi-durable's notify: while the session
+// works it holds no invocation and no watch (before: one invocation, a watch of the session's pi.live and a submission
+// wait, for as long as it worked). Its own server: the counts are the server's (GET /api/debug/tasks).
+describe("(6.1q) the follow's wait", () => {
+  test("while the session works PiP's message is followed by a sleeping follow; its answer comes back once", async () => {
+    const h5 = join(tmp, "home-notify");
+    const s5 = await startServer({ home: h5, seedProject: true, env: ENV });
+    try {
+      const c5 = client(s5.base);
+      const p5 = String((await c5.post("/api/pip/open", {})).j.id);
+      const counts = async () => { const j = (await c5.get("/api/debug/tasks")).j; return { follows: j.tasks["piayn.pip-follow"] ?? {}, waits: j.waits }; };
+      const g = gate(join(h5, "workspace"), "pip-work");
+      const t = await newSession(c5);
+      await send(c5, t, `STUB_BASH:${g.cmd}`);
+      await until(t, (s) => s.busy && tools(s).at(-1)?.status === "running", 15_000, c5);
+      await call("session_read", { session: t }, c5, p5);
+      expect(String((await call("session_send", { session: t, message: "after your command" }, c5, p5)).output)).toStartWith("Sent to");
+      await until(t, (s) => s.items.some((i: any) => i.queued), 15_000, c5);
+      const want = JSON.stringify({ follows: { sleeping: 1 }, waits: { watches: 0, submissionWaits: 0, polls: 0 } });
+      expect(await poll("the follow asleep", counts, { ok: (v) => JSON.stringify(v) === want })).toEqual(JSON.parse(want));
+      g.open();
+      const r = await until(p5, (st) => !st.busy && reportsOn(st, t).length >= 1 && reportsOn(st, t), 20_000, c5);
+      expect(r.map((x: any) => [x.status, x.text.includes("after your command")])).toEqual([["answered", true]]);
+      await poll("the follow ended", counts, { ok: (v) => !Object.keys(v.follows).length });
+    } finally { await s5.stop(); }
+  }, 60_000);
+});
