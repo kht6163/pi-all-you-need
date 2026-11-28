@@ -563,7 +563,7 @@ function forwardPriced(inner: any, stamp: PriceStamp, cost?: Rates) {
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Stub model for tests (PIAYN_STUB=1): no network, deterministic replies driven by the last message.
-//   "STUB_BASH:<cmd>"  -> calls bash with <cmd>, then summarizes the result
+//   "STUB_BASH:<cmd>"  -> calls bash with <cmd>, then summarizes the result (Stage 6.2w: also a team message's text)
 //   "STUB_TOOL:<name> <json args>" -> calls any tool (read/write/edit) with those arguments
 //   "STUB_CALLS:<json [[name, args], ...]>" -> one answer that calls several tools at once (Stage 3.2h: subagents spawned together)
 //   "STUB_READ_EDIT:<path>" -> read, then edit the first line exactly as the read result showed it
@@ -668,7 +668,10 @@ function stubReply(context: any, options?: any) {
   const typed = textOfMsg(prompt).replace(NODE_FOOTER, "");
   const skillReq = typed.startsWith("<skill ") ? /^<skill [^>]*>[\s\S]*?\n<\/skill>\n\n(STUB_[\s\S]*)$/.exec(typed) : null;
   const input = skillReq ? skillReq[1] : typed;
-  const bash = /^STUB_BASH:([\s\S]+)$/.exec(input.trim());
+  // (Stage 5.0h: also as the text of a team message, so a member's run on a lead's message can fail; Stage 6.2w: or run
+  // a command, so a member started with one works until it ends)
+  const teamText = /\n<team-message>\n([\s\S]*)\n<\/team-message>$/.exec(typed)?.[1];
+  const bash = /^STUB_BASH:([\s\S]+)$/.exec(input.trim()) ?? (teamText !== undefined ? /^STUB_BASH:([\s\S]+)$/.exec(teamText.trim()) : null);
   if (bash) return fauxAssistantMessage(fauxToolCall("bash", { command: bash[1], timeout: 60 }), { stopReason: "toolUse" });
   const stool = /^STUB_SECRET_TOOL:(\w+) ([\s\S]+)$/.exec(input.trim());
   if (stool) {
@@ -749,8 +752,6 @@ function stubReply(context: any, options?: any) {
     }
     return fauxAssistantMessage(`${key}=${v ?? "(none)"}`);
   }
-  // (Stage 5.0h: also as the text of a team message, so a member's run on a lead's message can fail)
-  const teamText = /\n<team-message>\n([\s\S]*)\n<\/team-message>$/.exec(typed)?.[1];
   const limit = /^STUB_LIMIT:(\{[\s\S]*\})$/.exec(input.trim()) ?? (teamText !== undefined ? /^STUB_LIMIT:(\{[\s\S]*\})$/.exec(teamText.trim()) : null);
   if (limit) {
     let o: any = {};

@@ -387,7 +387,14 @@ describe("over HTTP (stub server)", () => {
     await send(c, lead, `STUB_CALLS:${JSON.stringify(starts)}`);
     const all = await until(lead, (s) => { const t = tools(s).slice(before); return !s.busy && t.length === 12 && t.every(done) && t; }, 30_000);
     expect(all.map((x: any) => [String(x.output).startsWith("Started many-"), failed(x)])).toEqual(Array(12).fill([true, false]));
-    expect((await until(lead, (s) => s.team?.members?.length === 12 && s)).team.relay.sent).toBe(12);
+    // (Stage 6.2w) the twelve are at work on the gate before the count is read: the stub runs a team message's STUB_BASH
+    // (it answered the whole message at once before, so a member's answer, counted by its reporter, could come before
+    // this look: 13 under load)
+    const ids: string[] = (await until(lead, (s) => s.team?.members?.length === 12 && s)).team.members.map((m: any) => m.id);
+    const answers = (s: any) => (s.items ?? []).filter((x: any) => x.type === "assistant" && String(x.text ?? "").trim()).length;
+    const atWork = await Promise.all(ids.map((id) => until(id, (s) => (s.busy && tools(s).at(-1)?.status === "running") || answers(s) ? s : undefined)));
+    expect(atWork.map((s: any) => [s.busy, tools(s).at(-1)?.status, answers(s)])).toEqual(Array(12).fill([true, "running", 0]));
+    expect((await state(lead)).team.relay.sent).toBe(12);
     work.open();
     // their answers: 8 more count (the team pauses at 20), the other 4 wait (Stage 5.0h): once the twelve are idle and the
     // team is paused, no answer can be counted any more (only a person's word or Continue sets the count back)
