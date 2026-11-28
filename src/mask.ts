@@ -401,6 +401,20 @@ export function knownEndAt(text: string, from = 0): number {
 }
 
 /**
+ * (Stage 6.2g, D345) How many of the first characters of `text`, whose start a raw cut took (a window that keeps the end
+ * of a longer output), may be the rest of a known value or of a login token the cut split: no exact match or hash
+ * recognizes them without their start. The end of a known value (knownEndAt: any characters, line breaks too) or the
+ * base64url run the text starts with, up to the 42 characters a token's end may hold, whichever reaches further; 0:
+ * nothing. Raw or exec-masked text alike (only its start is judged). The exec level's cut start (cutHead, the display
+ * marks', drops the first word whole).
+ */
+export function rawCutStart(text: string): number {
+    let run = 0;
+    while (run < TOKEN_LENGTH - 1 && run < text.length && IS_B64[text.charCodeAt(run)]) run++;
+    return Math.max(knownEndAt(text), run);
+}
+
+/**
  * cutTail for the display level (maskClip's cut "end" without exec): the last word whole when the text does not end in
  * whitespace (cutTail's 42 characters would leave the start of a long key or a Bearer credential too short for its
  * pattern, visible), or a tail equal to the start of a known secret, whichever reaches further. Exec-masked text.

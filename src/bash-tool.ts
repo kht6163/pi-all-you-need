@@ -8,7 +8,7 @@
 import { rmSync } from "node:fs";
 import { dirname, sep } from "node:path";
 import { createBashTool } from "@earendil-works/pi-durable/tools";
-import { StreamMasker } from "./mask.ts";
+import { rawCutStart, StreamMasker } from "./mask.ts";
 import { toolEnv } from "./sandbox.ts";
 
 /**
@@ -72,9 +72,16 @@ export function safeBash<B extends ReturnType<typeof createBashTool>>(base: B, o
         skipped = undefined;
         s ? api.output(text, s) : api.output(text);
       });
-      const skip = (s: OutputSkip) => {
+      // (Stage 6.2g, D345) the text after a skip starts where the host cut the raw output (windowCut: by bytes in a long
+      // line, or at a line break), before this masking: the rest of a known value or a login token it split is no longer
+      // recognized (exact match, hash) and was in the model's output. It is dropped too, counted in the skip (rawCutStart:
+      // a known value's end, line breaks too; the base64url run it starts with, up to 42 characters).
+      const skip = (s: OutputSkip, text: string): string => {
         skipped = joinSkips(skipped, skipOf(masker.discard()));
         skipped = joinSkips(skipped, { bytes: Number(s.bytes) || 0, newlines: Number(s.newlines) || 0, endsWithNewline: s.endsWithNewline === true });
+        const cut = rawCutStart(text);
+        if (cut > 0) skipped = joinSkips(skipped, skipOf(text.slice(0, cut)));
+        return text.slice(cut);
       };
       /** Everything held out now, an omission at the end too (it counts, with no text after it). */
       const flush = () => {
@@ -84,7 +91,7 @@ export function safeBash<B extends ReturnType<typeof createBashTool>>(base: B, o
       let spillPath: string | undefined;
       const maskedApi = new Proxy(api, {
         get(t, p, r) {
-          if (p === "output") return (text: string, s?: OutputSkip) => { if (s && typeof s === "object") skip(s); masker.push(String(text)); };
+          if (p === "output") return (text: string, s?: OutputSkip) => { masker.push(s && typeof s === "object" ? skip(s, String(text)) : String(text)); };
           if (p === "retainedOutput") return () => { flush(); return t.retainedOutput(); };
           if (p === "diagnostic") return (d: any) => {
             const m = /^Full output: (.+)$/.exec(d?.message ?? "");

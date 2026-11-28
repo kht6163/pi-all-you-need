@@ -1,11 +1,14 @@
 // Stage 3.9w2 (D186): the bash tool's timeout — 120 s unless the model passes `timeout`, up to 1800 s — and code mode on by
 // default (src/codemode.ts DEFAULT_CODE_MODE; the store's default and storage: tests/server-providers-settings.test.ts).
 // Stage 6.2f (D345): an SSH host's window (src/ssh/remote-run.ts windowCut: only the tail of a long output crosses, the
-// rest announced as a skip) reaches the model's output with the skips' counts added up.
-import { describe, expect, test } from "bun:test";
+// rest announced as a skip) reaches the model's output with the skips' counts added up; Stage 6.2g: the window's start,
+// cut in the raw text before the masking, shows no part of a known value or a login token it split.
+import { beforeAll, describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { OutputBuffer } from "@earendil-works/chord/output";
 import { BASH_DEFAULT_TIMEOUT_SEC, BASH_MAX_TIMEOUT_SEC, bashTimeout, createSafeBashTool, safeBash } from "../src/bash-tool.ts";
 import { CODEMODE_TIMEOUT_MS, DEFAULT_CODE_MODE } from "../src/codemode.ts";
+import { registerSecret, setTokenHashSource } from "../src/mask.ts";
 import { utf8Length, windowCut } from "../src/ssh/remote-run.ts";
 
 describe("bash timeout (Stage 3.9w2)", () => {
@@ -96,5 +99,57 @@ describe("an SSH host's window (Stage 6.2f, D345)", () => {
   test("a skip with no text after it (the stream's last flush) still counts", async () => {
     const { kept } = await run([["a\n".repeat(10)], ["", { bytes: 500, newlines: 20, endsWithNewline: true }]]);
     expect([kept.text, kept.droppedBytes, kept.droppedLines]).toEqual(["", 520, 30]);
+  });
+});
+
+describe("an SSH host's window start (Stage 6.2g, D345)", () => {
+  // synthetic values (none is a real key): one line, and one with line breaks (a PEM in a secret env value); both at
+  // most 42 characters, registered when this block runs (the known set never shrinks: a serial `bun test` keeps them
+  // for the files after this one, and tests/shell.test.ts "5.9r" needs the known values no longer than a token's end)
+  const KNOWN = "Q62g.known.Q7zK4pV9xW";
+  const PEM = "Q62g BEGIN\nAb3Ab3Ab3A\nCd5Cd5Cd5C\nQ62g END";
+  beforeAll(() => {
+    expect(PEM.length).toBeLessThanOrEqual(42);
+    registerSecret(KNOWN, "test known value");
+    registerSecret(PEM, "test known value with line breaks");
+  });
+  /** The pieces of `v` of at least 6 characters that are in `o` (a whole value is masked, its parts are not). */
+  const parts = (o: string, v: string) => Array.from({ length: v.length - 5 }, (_, i) => v.slice(i, i + 6)).filter((p) => !/^[-\s]*$/.test(p) && o.includes(p));
+  /** A long line with `v` across the byte window's cut (`over` of its characters before it). */
+  const across = (v: string, over: number) => `${"x".repeat(30_000)}${v}${"y".repeat(LIMITS.maxBytes + 1 + over - v.length)}`;
+
+  test("a known value across the byte cut: no part of its end is in the model's output (before: its last characters were)", async () => {
+    const raw = across(KNOWN, 10);
+    expect(raw.length - windowCut(raw, LIMITS.maxBytes, LIMITS.maxLines)).toBe(LIMITS.maxBytes + 1); // the cut is inside it
+    const { res, kept } = await run(windowed([raw]));
+    expect([parts(res.structuredOutput.output, KNOWN), parts(kept.text, KNOWN), kept.text.endsWith("y".repeat(100))]).toEqual([[], [], true]);
+    // the dropped characters are counted: every byte of the output is kept or dropped
+    expect([kept.droppedBytes, res.structuredOutput.truncated]).toEqual([utf8Length(raw) - utf8Length(kept.text), true]);
+  });
+
+  test("a login token across the byte cut: the base64url run the window starts with goes (up to 42 characters)", async () => {
+    const token = `${"Tk9".repeat(14)}A`; // 43 characters ending in one a token may end in
+    setTokenHashSource(() => new Uint8Array(createHash("sha256").update(token).digest()));
+    try {
+      const raw = `${"z ".repeat(15_000)}${token}${" w".repeat(Math.ceil((LIMITS.maxBytes + 1 + 15 - token.length) / 2))}`;
+      const { res } = await run(windowed([raw]));
+      expect([parts(res.structuredOutput.output, token), res.structuredOutput.output.startsWith(" w w")]).toEqual([[], true]);
+    } finally { setTokenHashSource(undefined); }
+  });
+
+  test("a value with line breaks across the line cut: none of its lines (before: its last lines were)", async () => {
+    const pemLines = PEM.split("\n").length;
+    const raw = `${Array.from({ length: 600 }, (_, i) => `row ${i}`).join("\n")}\n${PEM}\n${Array.from({ length: LIMITS.maxLines - 2 }, (_, i) => `after ${i}`).join("\n")}\n`;
+    const cut = windowCut(raw, LIMITS.maxBytes, LIMITS.maxLines);
+    expect(cut > raw.indexOf(PEM) && cut < raw.indexOf(PEM) + PEM.length && pemLines > 3).toBe(true); // the line cut is inside it
+    const { res, kept } = await run(windowed([raw]));
+    expect([parts(res.structuredOutput.output, PEM), parts(kept.text, PEM), kept.text.includes("after 0\n")]).toEqual([[], [], true]);
+  });
+
+  test("a cut that splits nothing loses nothing: the same as before (and as the whole output)", async () => {
+    const raw = `${"line one two three\n".repeat(3000)}`;
+    const { kept } = await run(windowed([raw]));
+    const all = whole(raw);
+    expect([kept.text === all.text, kept.droppedBytes, kept.droppedLines]).toEqual([true, all.droppedBytes, all.droppedLines]);
   });
 });

@@ -26,6 +26,8 @@ const home = join(tmp, "home");
 let srv: Srv, c: Client, f: FakeSsh;
 let rust: ReturnType<typeof rustRelease>;
 let hostId = "", pid = "", rhome = "", root = "";
+// (Stage 6.2g) a value the server knows (PIAYN_STUB_SECRET; synthetic): the bash tool's window on the host shows no part
+const SECRET = "ssh.window.6-2g.Kq4Zp8Vx2W";
 
 const git = (cwd: string, ...a: string[]) => spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main", ...a], { cwd, encoding: "utf8" });
 const row = async () => (await c.get("/api/projects")).j.projects.find((p: any) => p.id === pid);
@@ -46,7 +48,7 @@ beforeAll(async () => {
   writeFileSync(join(home, SSH_PATHS.projects), JSON.stringify({ v: 1, projects: [{ id: "pnohost0001", host: "hnosuchhost", path: "/home/u/p", name: "", color: null, createdAt: 2, lastUsed: 2 }] }), { mode: 0o600 });
   rust = rustRelease(tmp);
   // code mode off: the stub model calls lsp directly (with code mode on, the default, it is for scripts only: Stage 4.1j, D198)
-  srv = await startServer({ home, env: { ...sshEnv(f), ...lspEnv(lspFixture(tmp)), ...rust.env, PIAYN_ARCHIFY_CHROME: "" }, seedProject: true, args: ["--code-mode", "off"] });
+  srv = await startServer({ home, env: { ...sshEnv(f), ...lspEnv(lspFixture(tmp)), ...rust.env, PIAYN_ARCHIFY_CHROME: "", PIAYN_STUB_SECRET: SECRET }, seedProject: true, args: ["--code-mode", "off"] });
   c = client(srv.base);
   expect((await c.post("/api/extensions", { id: "ssh", on: true })).status).toBe(200);
   const r = await c.post("/api/ssh/resolve", { dest: "devbox" });
@@ -99,6 +101,20 @@ describe("a remote project", () => {
     // every remote command went over the master (no fallback connection)
     expect(f.calls().filter((x) => x.mode === "fallback")).toEqual([]);
   }, 60_000);
+
+  test("(Stage 6.2g) the bash tool's window on the host: a known value the host's raw cut split shows no part", async () => {
+    // (written here: a tool call holding a known value is refused) one long line, the value across the start of the
+    // window's last 16 KiB + 1 byte (src/ssh/remote-run.ts windowCut) by 10 characters; before, its last characters
+    // were the model's output's first ones (the counts: tests/bash-tool.test.ts)
+    writeFileSync(join(root, "long.txt"), `${"x".repeat(30_000)}${SECRET}${"y".repeat(16 * 1024 + 1 + 10 - SECRET.length)}`);
+    try {
+      const [b] = await runTools(c, sid, "STUB_BASH:cat long.txt");
+      expect([b.status, b.truncated]).toEqual(["done", true]);
+      const all = (await c.get(`/api/sessions/${sid}/entry/${b.resultEntryId}`)).j.text as string;
+      const parts = Array.from({ length: SECRET.length - 5 }, (_, i) => SECRET.slice(i, i + 6)).filter((p) => all.includes(p));
+      expect([parts, all.includes("y".repeat(16_000))]).toEqual([[], true]);
+    } finally { rmSync(join(root, "long.txt"), { force: true }); }
+  }, 30_000);
 
   test("!cmd, the viewer, the Files tile, @ files, the Changes view and uploads on the host", async () => {
     const sh = await c.post(`/api/sessions/${sid}/shell`, { command: "echo bang-$((6*7)); pwd" });
