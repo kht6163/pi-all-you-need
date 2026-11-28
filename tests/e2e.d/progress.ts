@@ -97,11 +97,13 @@ export default [
       await page.until(`!busy && !sending && !${PROG}.hidden && ${GOAL}.dataset.goal === "met"`, "the progress and the goal met", 20_000);
       expect(await page.eval<string[]>(`[document.getElementById("progress-chip-count").textContent, document.getElementById("goal-chip-mark").textContent, document.getElementById("goal-chip-text").textContent, document.getElementById("progress-chip-now").hidden ? "now hidden" : "now shown"]`)).toEqual(["1/2", "✓", "", "now hidden"]);
       expect(await page.eval<string>(`${CHIP}.title`)).toContain(await tr(page, "progress.goalMetState", { tries: 1, max: 5 }));
-      // Hide: the list goes; the end stays alone ("Goal met"); Hide again: the end goes (POST /goal {clear}), the chip too
+      // Hide: the list goes; the end stays alone ("Goal met"); Hide again: the end goes (POST /goal {clear}), the chip too.
+      // (Stage 6.2r) The popover closes once Hide's POST answers (progHide), which can come after the state push that
+      // drew the end alone: a click on the chip before it closed the open popover (progOpen's second click)
       await page.eval(`${CHIP}.click()`);
       await page.until(`!${POP}.hidden`, "the popover");
       await page.eval(`${POP}.querySelector(".pp-hide").click()`);
-      await page.until(`${PROG}.hidden && !${WRAP}.hidden && ${GOAL}.dataset.goal === "met" && document.getElementById("goal-chip-text").textContent === ${JSON.stringify(await tr(page, "progress.goalMet"))}`, "the end alone");
+      await page.until(`${PROG}.hidden && !${WRAP}.hidden && ${GOAL}.dataset.goal === "met" && document.getElementById("goal-chip-text").textContent === ${JSON.stringify(await tr(page, "progress.goalMet"))} && ${POP}.hidden`, "the end alone, the popover closed");
       await page.eval(`${CHIP}.click()`);
       await page.until(`!${POP}.hidden && ${POP}.querySelector(".pp-hide")`, "the popover with Hide");
       await page.eval(`${POP}.querySelector(".pp-hide").click()`);
