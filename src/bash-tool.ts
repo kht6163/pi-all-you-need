@@ -22,6 +22,25 @@ export const BASH_MAX_TIMEOUT_SEC = 1800;
 export const bashTimeout = (asked: unknown, def: number, max: number): number => Math.min(typeof asked === "number" && asked > 0 ? asked : def, max);
 export type SafeBashOptions = { defaultTimeoutSec?: number; maxTimeoutSec?: number; maxBytes?: number; maxLines?: number; spillDir?: string };
 
+/**
+ * The window of a call's output the model gets (its outputLimits, retain "tail": pi-durable keeps the last lines in an
+ * OutputBuffer of these limits, and an SSH host's helper sends only that tail, harness/tool.js outputWindow) unless
+ * SafeBashOptions sets others.
+ */
+export const BASH_MAX_LINES = 400;
+export const BASH_MAX_BYTES = 16 * 1024;
+/**
+ * (Stage 6.2y, D347) pi-durable's sentence of its own limits (truncate.ts DEFAULT_MAX_LINES, DEFAULT_MAX_BYTES: 2000
+ * lines, 50KB, which are its spill's thresholds), and of the spill's temp file after it: the model read "last 2000 lines
+ * or 50KB" and got 400 lines, 16 KiB. The description says the window's own (a cut one ends with pi-durable's notice,
+ * "Output truncated to its end: N lines, M bytes dropped", Stage 6.2x). (The temp file's sentence goes on its own too:
+ * a pi-durable that words the first one otherwise leaves its numbers, which tests/bash-tool.test.ts names; review.)
+ */
+const LIMITS_SENTENCE = /Output is truncated to last \d+ lines or [\d.]+KB \(whichever is hit first\)\.( If truncated, full output is saved to a temp file\.)?/;
+/** The window as the description says it: whole KiB as pi-durable writes its own ("16KB"), else bytes. */
+const limitsSentence = (maxLines: number, maxBytes: number) =>
+  `Output is truncated to last ${maxLines} lines or ${maxBytes % 1024 === 0 ? `${maxBytes / 1024}KB` : `${maxBytes} bytes`} (whichever is hit first).`;
+
 /** Output an environment omitted (pi-durable ShellOutputSkip: an SSH host's window, src/ssh/remote-run.ts windowCut). */
 export type OutputSkip = { bytes: number; newlines: number; endsWithNewline: boolean };
 /** Text dropped as a skip. */
@@ -76,10 +95,11 @@ export function createSafeBashTool(opts: SafeBashOptions) {
 export function safeBash<B extends ReturnType<typeof createBashTool>>(base: B, opts: SafeBashOptions): B {
   const maxTimeout = opts.maxTimeoutSec ?? BASH_MAX_TIMEOUT_SEC;
   const defaultTimeout = Math.min(opts.defaultTimeoutSec ?? BASH_DEFAULT_TIMEOUT_SEC, maxTimeout);
+  const maxBytes = opts.maxBytes ?? BASH_MAX_BYTES, maxLines = opts.maxLines ?? BASH_MAX_LINES;
   return {
     ...base,
-    description: `${base.description.replace(/ If truncated, full output is saved to a temp file\./, "")} Runs in a sandbox that only sees the project folder. The timeout is ${defaultTimeout}s unless you pass \`timeout\` (seconds): give a long build, install or test run the time it needs, up to ${maxTimeout}s. Start servers, watchers and anything that should keep running with the background tool instead.`,
-    outputLimits: { ...(base as any).outputLimits, retain: "tail", maxBytes: opts.maxBytes ?? 16 * 1024, maxLines: opts.maxLines ?? 400 },
+    description: `${base.description.replace(LIMITS_SENTENCE, () => limitsSentence(maxLines, maxBytes)).replace(/ If truncated, full output is saved to a temp file\./, "")} Runs in a sandbox that only sees the project folder. The timeout is ${defaultTimeout}s unless you pass \`timeout\` (seconds): give a long build, install or test run the time it needs, up to ${maxTimeout}s. Start servers, watchers and anything that should keep running with the background tool instead.`,
+    outputLimits: { ...(base as any).outputLimits, retain: "tail", maxBytes, maxLines },
     execute: async (args: any, api: any, context: any) => {
       const timeout = bashTimeout(args.timeout, defaultTimeout, maxTimeout);
       // (Stage 6.2f, D345) an omission goes with the next text emitted, before it (pi-durable's OutputBuffer.push(chunk,

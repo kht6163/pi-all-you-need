@@ -3,9 +3,11 @@
 // Stage 6.2f (D345): an SSH host's window (src/ssh/remote-run.ts windowCut: only the tail of a long output crosses, the
 // rest announced as a skip) reaches the model's output with the skips' counts added up; Stage 6.2g: the window's start,
 // cut in the raw text before the masking, shows no part of a known value or a login token it split.
+// Stage 6.2y (D347): the description says the window the model gets (400 lines, 16KB), not pi-durable's defaults.
 import { beforeAll, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { OutputBuffer } from "@earendil-works/chord/output";
+import { createBashTool } from "@earendil-works/pi-durable/tools";
 import { BASH_DEFAULT_TIMEOUT_SEC, BASH_MAX_TIMEOUT_SEC, bashTimeout, createSafeBashTool, keepOutput, safeBash } from "../src/bash-tool.ts";
 import { CODEMODE_TIMEOUT_MS, DEFAULT_CODE_MODE } from "../src/codemode.ts";
 import { registerSecret, setTokenHashSource } from "../src/mask.ts";
@@ -26,6 +28,33 @@ describe("bash timeout (Stage 3.9w2)", () => {
     // options still narrow it; a default above the cap is the cap
     const n = createSafeBashTool({ defaultTimeoutSec: 900, maxTimeoutSec: 300 }).description;
     expect([n.includes("The timeout is 300s"), n.includes("up to 300s")]).toEqual([true, true]);
+  });
+
+  test("(Stage 6.2y, D347) the description's window is the one the model gets: the tool's limits, as pi-durable's buffer keeps them", () => {
+    // pi-durable's own sentence names its default limits (2000 lines, 50KB: the spill's thresholds); the model gets the
+    // tail window of the tool's outputLimits (harness/tool.js: an OutputBuffer of them, and an SSH host's window is the
+    // same limits, outputWindow). Before: "last 2000 lines or 50KB" for a window of 400 lines, 16 KiB.
+    const sentence = /Output is truncated to last (\d+) lines or (\d+)(KB| bytes) \(whichever is hit first\)\./;
+    const said = (d: string) => { const m = sentence.exec(d); return m ? [Number(m[1]), Number(m[2]) * (m[3] === "KB" ? 1024 : 1)] : undefined; };
+    const base = createBashTool({}).description;
+    const tool: any = createSafeBashTool({});
+    expect(said(tool.description)).toEqual([tool.outputLimits.maxLines, tool.outputLimits.maxBytes]);
+    expect(said(tool.description)).toEqual([400, 16 * 1024]);
+    expect(said(tool.description)).not.toEqual(said(base));
+    expect(tool.description).not.toContain("temp file");
+    // what a buffer of those limits keeps: the last 400 lines, the last 16 KiB of one long line
+    const lines = new OutputBuffer(tool.outputLimits);
+    lines.push(Array.from({ length: 1000 }, (_, i) => `${i + 1}\n`).join(""));
+    const long = new OutputBuffer(tool.outputLimits);
+    long.push("a".repeat(100_000));
+    expect([lines.snapshot().text.split("\n").length - 1, Buffer.byteLength(long.snapshot().text)]).toEqual(said(tool.description)!);
+    // other limits: the description follows them (whole KiB as pi-durable writes them, else bytes)
+    const n: any = createSafeBashTool({ maxLines: 100, maxBytes: 4096 });
+    expect([said(n.description), n.outputLimits.maxLines, n.outputLimits.maxBytes]).toEqual([[100, 4096], 100, 4096]);
+    expect(said(createSafeBashTool({ maxBytes: 1000 }).description)).toEqual([400, 1000]);
+    // the rest as it was (pi-durable's words without the temp file, then piayn's): only that sentence changed
+    const head = base.replace(" If truncated, full output is saved to a temp file.", "").replace(sentence, "S");
+    expect(tool.description.replace(sentence, "S").startsWith(`${head} Runs in a sandbox that only sees the project folder.`)).toBe(true);
   });
 
   test("a code mode script may wait on the longest bash call; code mode is on by default", () => {
