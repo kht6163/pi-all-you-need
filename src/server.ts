@@ -350,7 +350,7 @@ export async function serve(opts: ServeOptions) {
     const contextRoot = t.cwd !== undefined ? worktreeRootOf(p.path, t.cwd) : undefined;
     // a team member's folder inside a worktree that is gone (Stage 3.8f): the worktree's top, not the project root's checkout
     const cwd = t.cwd !== undefined && contextRoot !== undefined && t.cwd !== contextRoot && !isDir(t.cwd) && isDir(contextRoot) ? contextRoot : t.cwd;
-    return createConfinedEnv(p.path, sb.shellPath, { fs: sb.fs, spillDir: paths.spill, homePath: sb.homePath, cwd, ...(contextRoot ? { contextRoot } : {}), ...(sb.unsandboxed ? { unconfined: true } : {}) });
+    return createConfinedEnv(p.path, sb.shellPath, { fs: sb.fs, spillDir: paths.spill, homePath: sb.homePath, cwd, ...(contextRoot ? { contextRoot } : {}), ...(sb.unsandboxed ? { unconfined: true } : {}), log: (l) => log(`[${p.id}] ${l}`) });
   };
   /**
    * After a session is deleted: its worktree folder goes (forced; git prunes its record), its branch stays. Best effort:

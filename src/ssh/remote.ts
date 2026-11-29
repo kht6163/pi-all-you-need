@@ -506,7 +506,7 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
       const flavor = (plat?.flavor ?? "posix") as "posix" | "win32";
       return createRemoteEnv({
         hostId, name: nameOf(hostId), root: p.path, ...(eo.cwd !== undefined ? { cwd: eo.cwd } : {}), ...(eo.contextRoot !== undefined ? { contextRoot: eo.contextRoot } : {}),
-        flavor, home: infos.get(hostId)?.platform.home ?? plat?.home ?? p.path, fs: b.fs, spillDir: o.spillDir,
+        flavor, home: infos.get(hostId)?.platform.home ?? plat?.home ?? p.path, fs: b.fs, spillDir: o.spillDir, log: (l) => o.log(`[${p.id}] ${l}`),
         exec: (argv, xo) => (b as any).exec(argv, xo),
         shellArgv: (script) => {
           const i = infos.get(hostId), pl = i?.platform ?? plat;

@@ -9,7 +9,7 @@
 //   in a NEW folder under the server's spill folder (the bash tool removes the spill file's folder), timeout and abort
 //   kill the remote group, options.env over the host's captured login environment but never its PATH, TZ or HOME;
 // - createTemp*: the server's spill folder (the spill's own use); openTextLineReader / openDirReader / watch:
-//   not_supported, as locally;
+//   not_supported, as locally; a failure of the spill folder says its error code, not its path (Stage 6.2z, spillFailure);
 // - piaynRoot / piaynContextRoot / piaynHome as locally (the remote root, the worktree top, the account's home) and
 //   piaynRemote {hostId, name}: the bash tool leaves the environment alone, the preamble and Archify know the env is remote;
 // - the read methods answer a path under /run/piayn/archify from this machine's copy (Stage 3.9m, sandbox.ts withBuiltinReads).
@@ -18,7 +18,9 @@ import { join, posix, win32 } from "node:path";
 import { randomUUID } from "node:crypto";
 import { err, ExecutionError, FileError, ok } from "@earendil-works/pi-durable/env";
 import type { FsCalls } from "../backend.ts";
-import { withBuiltinReads } from "../sandbox.ts";
+import { maskClip } from "../mask.ts";
+import { ONE_LINE } from "../fence.ts";
+import { spillFailure, withBuiltinReads } from "../sandbox.ts";
 import type { ShellOutputSkip } from "./helper-client.ts";
 import type { SshRunExit } from "./types.ts";
 
@@ -45,6 +47,8 @@ export type RemoteEnvOptions = {
   shellArgv: (script: string) => string[];
   /** the server's spill folder (700): createTemp* and the spill of an exec without a window */
   spillDir: string;
+  /** the server's log: a spill folder's failure as Node gave it (Stage 6.2z) */
+  log?: (line: string) => void;
   /** remote project files for the prompt sections (3.9e2) */
   files?: unknown;
 };
@@ -88,6 +92,11 @@ export function createRemoteEnv(o: RemoteEnvOptions): any {
   /** the cwd candidates of every call: the session's folder, its worktree's top, the root (the helper takes the first that exists) */
   const c = [...new Set([cwd, contextRoot, o.root])];
   const running = new Set<AbortController>();
+  /** (Stage 6.2z) a spill folder's failure: its error code for the tool, Node's message (the path in it) for the log */
+  const spillFailed = (e: unknown) => {
+    o.log?.(`spill folder: ${maskClip(String((e as any)?.message ?? e), 400, ONE_LINE)}`);
+    return spillFailure(e);
+  };
 
   const fileOp = (name: string) => async (path: string, ...rest: any[]) => {
     const ctx = rest[rest.length - 1];
@@ -130,14 +139,14 @@ export function createRemoteEnv(o: RemoteEnvOptions): any {
       const x = aborted(ctx);
       if (x) return x;
       if (!safeNamePart(prefix)) return err(new FileError("permission_denied", "invalid temp prefix"));
-      try { return ok(await mkdtemp(join(o.spillDir, (prefix as string | undefined) ?? "tmp-"))); } catch (e: any) { return err(new FileError("unknown", String(e?.message ?? e))); }
+      try { return ok(await mkdtemp(join(o.spillDir, (prefix as string | undefined) ?? "tmp-"))); } catch (e) { return err(new FileError("unknown", spillFailed(e))); }
     },
     async createTempFile(to: any, ctx: any) {
       if (!safeNamePart(to?.prefix) || !safeNamePart(to?.suffix)) return err(new FileError("permission_denied", "invalid temp file name"));
       const dir = await env.createTempDir("tmp-", ctx);
       if (!dir.ok) return dir;
       const file = join(dir.value, `${to?.prefix ?? ""}${randomUUID()}${to?.suffix ?? ""}`);
-      try { await writeFile(file, "", { mode: 0o600 }); return ok(file); } catch (e: any) { return err(new FileError("unknown", String(e?.message ?? e))); }
+      try { await writeFile(file, "", { mode: 0o600 }); return ok(file); } catch (e) { return err(new FileError("unknown", spillFailed(e))); }
     },
     async exec(command: string | readonly string[], options: any, ctx: any) {
       const signal: AbortSignal | undefined = ctx?.abortSignal;
@@ -218,7 +227,7 @@ export function createRemoteEnv(o: RemoteEnvOptions): any {
         const sp = spillPath && !spillError ? spillPath : undefined;
         if (exit.timedOut) { const x = new ExecutionError("timeout", `timed out after ${timeout}s`); if (sp) x.spillPath = sp; return err(x); }
         if (ac.signal.aborted) { const x = new ExecutionError("aborted", "aborted"); if (sp) x.spillPath = sp; return err(x); }
-        if (spillError) return err(new ExecutionError("unknown", `Failed to preserve complete shell output: ${String((spillError as any)?.message ?? spillError)}`));
+        if (spillError) return err(new ExecutionError("unknown", `Failed to preserve complete shell output: ${spillFailed(spillError)}`));
         const exitCode = exit.code ?? (exit.signal ? 128 + signalNumber(exit.signal) : 1);
         return ok({ exitCode, ...(sp ? { spillPath: sp } : {}) });
       } finally {

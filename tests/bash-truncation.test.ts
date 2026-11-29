@@ -8,16 +8,23 @@
 // cut output has pi-durable's notice, one, with counts only; an output within the limits has the same bytes as before.
 // The counts are of the output as it reached the buffer: exec-masked (a known value counts as its marker).
 // The SSH host's window (its skips' counts): tests/ssh-remote.test.ts "(Stage 6.2x)".
+// Stage 6.2z (D346): when the server's spill folder ($PIAYN_HOME/data/run/spill) cannot be used, or the project's shell
+// script cannot be started, the error the model, the stored result and the card get names no server path (before:
+// Node's message, "ENOTDIR: not a directory, mkdtemp '<the spill folder>/tmp-XXXXXX'", and "Custom shell path not
+// found: <data/run/sh/<id>>"); the server's log keeps it.
 // Run:
 //   bun test tests/bash-truncation.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import * as A from "../src/agent.ts";
 import { registerSecret } from "../src/mask.ts";
+import { ExecutionError } from "@earendil-works/pi-durable/env";
+import { createConfinedEnv, ownExecFailure } from "../src/sandbox.ts";
+import { createRemoteEnv } from "../src/ssh/env.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { client, runTools, type Client } from "./helpers/http.ts";
-import { startServer, type Srv } from "./helpers/server.ts";
+import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
 const ctx = A.context;
@@ -36,6 +43,7 @@ const text = (t: string) => ({ type: "text", text: t });
 describe("in process: the stored tool result (exactly what the model reads)", () => {
   type Opened = Awaited<ReturnType<typeof A.openAgent>>;
   let agent: Opened, conv: any;
+  const logs: string[] = [];
   const dir = join(tmp, "ws");
   const spill = join(tmp, "spill");
   beforeAll(async () => {
@@ -47,7 +55,7 @@ describe("in process: the stored tool result (exactly what the model reads)", ()
     const tps = process.env.PIAYN_STUB_TPS;
     process.env.PIAYN_STUB_TPS = "4000";
     try {
-      agent = await A.openAgent({ stub: true, dbPath: join(tmp, "a.sqlite"), workspace: dir, shellPath: "/bin/sh", modelId: "x", log: () => {}, codeMode: "off", spillDir: spill });
+      agent = await A.openAgent({ stub: true, dbPath: join(tmp, "a.sqlite"), workspace: dir, shellPath: "/bin/sh", modelId: "x", log: (l) => { logs.push(l); }, codeMode: "off", spillDir: spill });
     } finally { if (tps === undefined) delete process.env.PIAYN_STUB_TPS; else process.env.PIAYN_STUB_TPS = tps; }
     agent.harness.resume();
     conv = await A.createSession(agent, dir);
@@ -114,6 +122,108 @@ describe("in process: the stored tool result (exactly what the model reads)", ()
     expect(JSON.stringify([message, data])).not.toContain(SECRET);
     expect(JSON.stringify([message, data])).not.toContain(tmp);
   }, 30_000);
+
+  test("(Stage 6.2z) the spill folder cannot be used: the error names no server path; the log keeps it", async () => {
+    // a file where the folder was: the spill's mkdtemp fails (ENOTDIR) once the output passes 2000 lines
+    rmSync(spill, { recursive: true, force: true });
+    writeFileSync(spill, "");
+    logs.length = 0;
+    try {
+      const { message, data } = await bash("seq 1 3000");
+      // (before: "... output: ENOTDIR: not a directory, mkdtemp '<tmp>/spill/tmp-XXXXXX'")
+      const failed = "Failed to preserve complete shell output: the server's spill folder could not be used (ENOTDIR)";
+      expect([message.isError, message.content.slice(1)]).toEqual([true, [text(notice(2600, bytes(seq(1, 2600)), [`[error] ${failed}`]))]]);
+      expect(data.diagnostics.map((d: any) => d.message)).toEqual([failed, expect.stringMatching(/^Output truncated/)]);
+      expect(JSON.stringify([message, data])).not.toContain(tmp);
+      // the server's log has Node's message, the folder's path in it
+      expect(logs.filter((l) => l.startsWith("spill folder: ENOTDIR") && l.includes(spill))).toHaveLength(1);
+    } finally {
+      rmSync(spill, { force: true });
+      mkdirSync(spill, { recursive: true, mode: 0o700 });
+    }
+  }, 30_000);
+});
+
+describe("(Stage 6.2z) the envs' own failures name no server path", () => {
+  const ctx2 = A.context;
+  const dir = join(tmp, "envs");
+  const blocked = join(tmp, "envs-spill");
+  beforeAll(() => {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(blocked, ""); // the spill folder's path is a file
+  });
+
+  test("a local project: the spill folder (createTempDir, createTempFile), the shell script missing or not executable", async () => {
+    const logs: string[] = [];
+    const env: any = createConfinedEnv(dir, "/bin/sh", { spillDir: blocked, log: (l) => { logs.push(l); } });
+    const d = await env.createTempDir("pi-x-", ctx2);
+    const f = await env.createTempFile({ prefix: "pi-output-", suffix: ".log" }, ctx2);
+    // (before: "ENOTDIR: not a directory, mkdtemp '<tmp>/envs-spill/pi-x-XXXXXX'")
+    expect([d.ok, d.error.message, f.ok, f.error.message]).toEqual([false, "the server's spill folder could not be used (ENOTDIR)", false, "the server's spill folder could not be used (ENOTDIR)"]);
+    // the shell script (data/run/sh/<id>) gone, or not executable (before: "Custom shell path not found: <path>")
+    const script = join(tmp, "envs-sh");
+    const gone: any = createConfinedEnv(dir, join(tmp, "no-such-sh"), { spillDir: blocked, log: (l) => { logs.push(l); } });
+    writeFileSync(script, "#!/bin/sh\necho hi\n", { mode: 0o600 });
+    const unrunnable: any = createConfinedEnv(dir, script, { spillDir: blocked, log: (l) => { logs.push(l); } });
+    const x = await gone.exec("echo hi", {}, ctx2), y = await unrunnable.exec("echo hi", {}, ctx2);
+    expect([x.ok, x.error.code, x.error.message]).toEqual([false, "shell_unavailable", "The project's shell could not be started (shell_unavailable)"]);
+    expect([y.ok, y.error.code, y.error.message]).toEqual([false, "spawn_error", "The project's shell could not be started (EACCES)"]);
+    // the log keeps Node's messages, the paths in them; an env without spillDir as before (the host's temp folder)
+    expect([logs.length, logs.every((l) => l.includes(tmp))]).toEqual([4, true]);
+    const plain: any = createConfinedEnv(dir, "/bin/sh");
+    const t = await plain.createTempDir("pi-x-", ctx2);
+    expect(t.ok).toBe(true);
+    rmSync(t.value, { recursive: true, force: true });
+    expect((await plain.exec("echo hi", { onOutput: () => {} }, ctx2)).ok).toBe(true);
+    // (review) the project's folder gone: its own message, though its path holds the shell's ("/bin/sh" in .../bin/shop)
+    const shop = join(tmp, "bin", "shop");
+    mkdirSync(shop, { recursive: true });
+    const lost: any = createConfinedEnv(shop, "/bin/sh", { log: (l) => { logs.push(l); } });
+    rmSync(shop, { recursive: true });
+    const w = await lost.exec("echo hi", {}, ctx2);
+    expect([w.ok, w.error.code, w.error.message]).toEqual([false, "spawn_error", `Working directory does not exist: ${shop}\nCannot execute bash commands.`]);
+    expect(logs).toHaveLength(4);
+  });
+
+  test("which exec failures are the server's own (ownExecFailure): the spill's, the shell script's; the rest as they are", () => {
+    const spillDir = join(tmp, "run", "spill");
+    const o = { spillDir, shell: join(tmp, "run", "sh", "p1") };
+    const node = (code: string, message: string, path?: string) => Object.assign(new Error(message), { code, ...(path ? { path } : {}) });
+    const own = (e: any) => { const r = ownExecFailure(e, o); return r && [r.what, r.error.code, r.error.message, r.error.spillPath]; };
+    // the spill file's stream (after createTempFile made it): pi-durable's words, Node's message
+    const stream = new ExecutionError("unknown", `Failed to preserve complete shell output: EACCES: permission denied, open '${spillDir}/tmp-a/pi-output-b.log'`, node("EACCES", "x"));
+    expect(own(stream)).toEqual(["spill folder", "unknown", "Failed to preserve complete shell output: the server's spill folder could not be used (EACCES)", undefined]);
+    // pi-durable's words whatever follows (the folder's path in another form, none); the folder named without them;
+    // already said (createTempDir's, createTempFile's): as it is
+    expect(own(new ExecutionError("unknown", `Failed to preserve complete shell output: ENOSPC: no space left on device, open '${tmp}//run/./spill/x'`))?.[2]).toBe("Failed to preserve complete shell output: the server's spill folder could not be used");
+    expect(own(new ExecutionError("unknown", `EACCES: permission denied, open '${spillDir}/tmp-a/x'`, node("EACCES", "x")))?.[2]).toBe("Failed to preserve complete shell output: the server's spill folder could not be used (EACCES)");
+    expect(own(new ExecutionError("unknown", "Failed to preserve complete shell output: the server's spill folder could not be used (ENOTDIR)"))).toBeUndefined();
+    // the shell script: missing, or a spawn error of it (Bun's message; Node's "spawn <path> EACCES")
+    expect(own(new ExecutionError("shell_unavailable", `Custom shell path not found: ${o.shell}`))).toEqual(["shell", "shell_unavailable", "The project's shell could not be started (shell_unavailable)", undefined]);
+    expect(own(new ExecutionError("spawn_error", `EACCES: permission denied, posix_spawn '${o.shell}'`, node("EACCES", "x", o.shell)))?.[2]).toBe("The project's shell could not be started (EACCES)");
+    expect(own(new ExecutionError("spawn_error", `spawn ${o.shell} ENOENT`, node("ENOENT", "x", o.shell)))?.[2]).toBe("The project's shell could not be started (ENOENT)");
+    // the rest as they are: another program's spawn error, the folder gone, a timeout, an abort, a callback's error
+    for (const e of [new ExecutionError("spawn_error", "spawn git ENOENT", node("ENOENT", "x", "git")), new ExecutionError("spawn_error", `Working directory does not exist: ${o.shell}x\nCannot execute bash commands.`, node("ENOENT", "x", `${o.shell}x`)),
+      new ExecutionError("timeout", "timeout:5"), new ExecutionError("aborted", "aborted"), new ExecutionError("callback_error", "boom"), new ExecutionError("shell_unavailable", `Custom shell path not found: ${o.shell}x`)]) expect(own(e)).toBeUndefined();
+  });
+
+  test("an SSH remote project: the spill of an exec without a window, createTempDir, createTempFile", async () => {
+    const logs: string[] = [];
+    const env: any = createRemoteEnv({
+      hostId: "h1", name: "devbox", root: "/r", flavor: "posix", home: "/r", spillDir: blocked, log: (l) => { logs.push(l); },
+      fs: { call: async () => ({ ok: false, error: { code: "not_supported", message: "no" } }) } as any,
+      shellArgv: (s: string) => ["sh", "-c", s],
+      exec: async (_argv, o) => { o.onOutput("stdout", new TextEncoder().encode("x\n".repeat(3000))); return { code: 0, signal: null, truncated: false, timedOut: false }; },
+    });
+    const r = await env.exec("seq 1 3000", { spill: { afterBytes: 100, afterLines: 10 }, onOutput: () => {} }, ctx2);
+    const d = await env.createTempDir("pi-x-", ctx2);
+    const f = await env.createTempFile({ prefix: "pi-output-", suffix: ".log" }, ctx2);
+    // (before: Node's message, "ENOTDIR: not a directory, mkdtemp '<tmp>/envs-spill/pi-output-XXXXXX'")
+    const failed = "the server's spill folder could not be used (ENOTDIR)";
+    expect([r.ok, r.error.message]).toEqual([false, `Failed to preserve complete shell output: ${failed}`]);
+    expect([d.ok, d.error.message, f.ok, f.error.message]).toEqual([false, failed, false, failed]);
+    expect([logs.length, logs.every((l) => l.startsWith("spill folder: ENOTDIR") && l.includes(blocked))]).toEqual([3, true]);
+  });
 });
 
 describe("over HTTP: a project's sandbox", () => {
@@ -138,5 +248,23 @@ describe("over HTTP: a project's sandbox", () => {
     expect(await run("seq 1 3000")).toBe(seq(2601, 3000) + notice(2600, bytes(seq(1, 2600))));
     expect(readdirSync(join(home, "data", "run", "spill"))).toEqual([]);
     expect(await run("seq 1 10")).toBe(seq(1, 10));
+  }, 60_000);
+
+  test("(Stage 6.2z) the spill folder cannot be used: the stored result and the card name no server path; the log does", async () => {
+    const spill = join(home, "data", "run", "spill");
+    rmSync(spill, { recursive: true, force: true });
+    writeFileSync(spill, "");
+    try {
+      const [b] = await runTools(c, sid, "STUB_BASH:seq 1 3000");
+      const all = (await c.get(`/api/sessions/${sid}/entry/${b.resultEntryId}`)).j.text as string;
+      const failed = "[error] Failed to preserve complete shell output: the server's spill folder could not be used (ENOTDIR)";
+      expect([b.status, all.endsWith(notice(2600, bytes(seq(1, 2600)), [failed])), all.endsWith(b.output)]).toEqual(["error", true, true]);
+      expect(JSON.stringify([b, all])).not.toContain(home);
+      await waitLog(s, `[ptestproj01] spill folder: ENOTDIR: not a directory, mkdtemp '${spill}/tmp-`);
+    } finally {
+      rmSync(spill, { force: true });
+      mkdirSync(spill, { recursive: true, mode: 0o700 });
+    }
+    expect(await run("seq 1 3000")).toBe(seq(2601, 3000) + notice(2600, bytes(seq(1, 2600))));
   }, 60_000);
 });

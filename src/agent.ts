@@ -1290,7 +1290,7 @@ export async function openAgent(opts: AgentOptions) {
       // PiP (Stage 3.3h, src/pip.ts): no project and no folder, so no environment (its tools need none; its made-up
       // project would fail every tool call and every request's sections with project_removed); also without envFor
       if (meta?.pip) return undefined;
-      if (!opts.envFor) return createConfinedEnv(target.cwd ?? opts.workspace!, opts.shellPath ?? "/bin/sh", { fs: opts.fs, spillDir: opts.spillDir });
+      if (!opts.envFor) return createConfinedEnv(target.cwd ?? opts.workspace!, opts.shellPath ?? "/bin/sh", { fs: opts.fs, spillDir: opts.spillDir, log: (l) => opts.log(l) });
       // A piayn session (meta.createdAt) is bound to its stored project (the legacy project when it has none): the same
       // rule as listSessions / countByProject (projectOf), so a folder added as a project later never captures such a
       // session. Only conversations without piayn meta (subagents) are matched by their cwd in resolveFor.
