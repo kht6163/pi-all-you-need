@@ -3,14 +3,16 @@
 // $XDG_CONFIG_HOME/systemd/user), the fake systemctl / journalctl (tests/helpers/systemctl.ts: PIAYN_SYSTEMCTL /
 // PIAYN_JOURNALCTL) and, first on PATH, a trap whose systemctl / journalctl / loginctl / systemd-run record any call
 // (piayn never looks them up there). Nothing here touches the real ~/.config/systemd/user or the user's systemd
-// manager. Run:
+// manager. (Stage 6.7b, D362) install goes to the end: the fake's start runs a pretend server that holds the service's
+// home lock (server-lock), and this file's own 127.0.0.1 listener answers its address. Run:
 //   bun test tests/service.test.ts
-import { describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
 import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { networkInterfaces } from "node:os";
 import { join } from "node:path";
 import { COMMANDS, earlyRequest, helpText } from "../src/cli-help.ts";
 import { SERVICE_ENV, SERVICE_FLAGS, SERVICE_VALUE_OPTIONS, unitText } from "../src/service.ts";
+import { acquireLock } from "../src/lock.ts";
 import { FATAL_CODES } from "../src/supervise.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { piaynCli } from "./helpers/server.ts";
@@ -20,9 +22,15 @@ cleanEnv();
 
 const ROOT = join(import.meta.dir, "..");
 const BUN = process.execPath;
+// (before tmpHome's: the pretend servers' pids are in the folder it removes)
+const worldsMade: World[] = [];
+afterAll(() => { for (const w of worldsMade) w.sd.end(); });
+/** The address every live install waits for (any answer counts, with the service's home lock held). */
+const web = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => Response.json({ version: "fake" }) });
+afterAll(() => web.stop(true));
 const tmp = tmpHome("piayn-service-");
 
-type World = { dir: string; home: string; sd: FakeSystemd; unit: string; path: string };
+type World = { dir: string; home: string; sd: FakeSystemd; unit: string; path: string; serverHome: string };
 let worlds = 0;
 /** A fake HOME, a fake user manager reading its unit folder, and its PATH trap first on PATH. */
 function world(): World {
@@ -30,7 +38,32 @@ function world(): World {
   mkdirSync(home, { recursive: true });
   const units = join(home, ".config", "systemd", "user");
   const sd = fakeSystemd(join(dir, "systemd"), units);
-  return { dir, home, sd, unit: join(units, "piayn.service"), path: `${sd.trap}:/usr/bin:/bin` };
+  const w = { dir, home, sd, unit: join(units, "piayn.service"), path: `${sd.trap}:/usr/bin:/bin`, serverHome: join(dir, "piayn-home") };
+  worldsMade.push(w);
+  return w;
+}
+/**
+ * The serve options of an install that comes up: the world's own home (whose lock the fake's pretend server holds once
+ * started) and this file's listener.
+ */
+function live(w: World, ...more: string[]): string[] {
+  mkdirSync(join(w.serverHome, "data"), { recursive: true });
+  w.sd.set("server-lock", join(w.serverHome, "data", "piayn.lock"));
+  return ["--home", w.serverHome, "--host", "127.0.0.1", "--port", String(web.port), ...more];
+}
+const liveExec = (w: World, extra = "") => `ExecStart=${BUN} ${ROOT}/bin/piayn.ts serve --supervise --home ${w.serverHome} --host 127.0.0.1 --port ${web.port}${extra}`;
+/** systemctl's calls without the wait's looks (how many there are depends on timing). */
+const steps = (w: World) => w.sd.verbs().filter((v) => !v.includes("-p ActiveState -p SubState"));
+/** cli, but not blocking this process (the listener must answer meanwhile); `cmd` a wrapper's argv before bun's. */
+async function run(w: World, args: string[], env: Record<string, string> = {}, cmd: string[] = []) {
+  const p = Bun.spawn([...cmd, BUN, join(ROOT, "bin/piayn.ts"), ...args], { env: { PATH: w.path, HOME: w.home, ...w.sd.env, ...env }, cwd: w.home, stdout: "pipe", stderr: "pipe" });
+  const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
+  return { code: await p.exited, out, err };
+}
+/** The unit `service print` shows, put where install writes it (without running install: an uninstall test's). */
+function place(w: World) {
+  mkdirSync(join(w.unit, ".."), { recursive: true });
+  writeFileSync(w.unit, cli(w, ["service", "print", ...SERVE]).out);
 }
 /** No program was run: neither the fake systemctl / journalctl nor any on PATH. */
 const untouched = (w: World) => w.sd.calls().length === 0 && w.sd.trapped().length === 0;
@@ -46,7 +79,7 @@ describe("the unit", () => {
   test("unitText: serve --supervise from this checkout, KillMode=mixed (Stage 6.5l), restarts on a failure, PATH and the given settings only", () => {
     const text = unitText({ exec: "/usr/local/bin/bun", repo: "/srv/piayn", serve: ["--host", "100.64.0.7", "--port", "18790"], env: { PATH: "/usr/bin:/bin", PIAYN_HOME: "/var/piayn" } });
     expect(text).toBe(`# piayn's systemd user service, written by \`piayn service install\` (src/service.ts; Stage 6.4n, D350).
-# Change it with \`piayn service install --force ...\`; piayn never runs systemctl.
+# Change it with \`piayn service install ...\` again: it writes this file, reloads systemd and restarts the service.
 [Unit]
 Description=piayn (Pi All You Need) server
 # A user manager has no network-online.target: this orders nothing there. A bind address that is not up yet
@@ -126,54 +159,141 @@ describe("piayn service", () => {
     expect([existsSync(join(w.home, ".config")), existsSync(join(w.home, "piayn-home")), untouched(w)]).toEqual([false, false, true]);
   }, 30_000);
 
-  test("install writes it (644) and prints what to run; the same again changes nothing; another refuses with the difference; --force replaces it", () => {
+  test("install, to the end (Stage 6.7b, D362): writes it (644), daemon-reload, enable --now, waits for the address; the same again starts nothing; other options replace piayn's unit (the changed lines shown) and restart it", async () => {
     const w = world();
-    const first = cli(w, ["service", "install", ...SERVE]);
+    const args = live(w);
+    const first = await run(w, ["service", "install", ...args], { USER: "piayn-test-nolinger" });
     expect([first.code, first.err]).toEqual([0, ""]);
     const text = readFileSync(w.unit, "utf8");
-    expect(text).toBe(cli(w, ["service", "print", ...SERVE]).out);
+    expect(text).toBe(cli(w, ["service", "print", ...args]).out);
+    expect(text).toContain(`\n${liveExec(w)}\n`);
     expect(statSync(w.unit).mode & 0o777).toBe(0o644);
-    expect(first.out).toContain(`wrote ${w.unit}`);
-    for (const line of ["systemctl --user daemon-reload", "systemctl --user enable --now piayn", "journalctl --user -u piayn -f", "systemctl --user disable --now piayn"]) expect(first.out).toContain(line);
-    expect(first.out).toContain(`${BUN} ${ROOT}/bin/piayn.ts service uninstall`);
+    expect(steps(w)).toEqual(["daemon-reload", "show piayn.service -p FragmentPath --value", "is-active piayn.service", "enable --now piayn.service"]);
+    expect(w.sd.unit("piayn.service")).toEqual({ fragment: w.unit, active: "active", enabled: true, starts: 1 });
+    const self = `${BUN} ${ROOT}/bin/piayn.ts`;
+    for (const line of [`wrote ${w.unit}`, "systemctl --user daemon-reload", "systemctl --user enable --now piayn.service", `waiting for piayn at http://127.0.0.1:${web.port}/ ...`,
+      `piayn runs as the systemd user service piayn.service at http://127.0.0.1:${web.port}/`, "journalctl --user -u piayn -f", "systemctl --user status piayn", "systemctl --user restart piayn", `systemctl --user disable --now piayn && ${self} service uninstall && systemctl --user daemon-reload`, `${self} service install <the serve options you want>`,
+      "run `loginctl enable-linger` once", "a key your models.json names as $VAR is not copied"]) expect([line, first.out.includes(line)]).toEqual([line, true]);
+    expect(first.out).not.toContain("piayn does not run systemctl");
 
-    const same = cli(w, ["service", "install", ...SERVE]);
-    expect([same.code, same.out.includes("already"), readFileSync(w.unit, "utf8")]).toEqual([0, true, text]);
+    // the same again: the home's lock is the running unit's own (its MainPID), nothing is written, reloaded or restarted
+    const same = await run(w, ["service", "install", ...args]);
+    expect([same.code, same.err, same.out.includes(`${w.unit} is already this unit`), readFileSync(w.unit, "utf8")]).toEqual([0, "", true, text]);
+    expect(steps(w).slice(4)).toEqual(["show piayn.service -p MainPID --value", "show piayn.service -p FragmentPath --value", "is-active piayn.service", "enable piayn.service"]);
+    expect(w.sd.unit("piayn.service").starts).toBe(1);
+    expect(same.out).not.toContain("loginctl"); // (no USER: unknown counts as lingering)
 
-    const other = cli(w, ["service", "install", "--host", "100.64.0.7", "--port", "18791"]);
-    expect(other.code).toBe(1);
-    expect(other.err).toContain(`- ${exec()}`);
-    expect(other.err).toContain(`+ ${exec().replace("18790", "18791")}`);
-    expect(other.err).toContain("--force");
-    expect(other.err).not.toContain("- WorkingDirectory"); // only the lines that differ
-    expect(readFileSync(w.unit, "utf8")).toBe(text);
+    // other options: piayn's own unit is replaced without --force, what changed is shown, and the running service restarted
+    const other = await run(w, ["service", "install", ...live(w, "--thinking", "high")]);
+    expect([other.code, other.err]).toEqual([0, ""]);
+    expect(other.out).toContain(`replaced ${w.unit}; what changed:\n  - ${liveExec(w)}\n  + ${liveExec(w, " --thinking high")}\n`);
+    expect(other.out).not.toContain("- WorkingDirectory"); // only the lines that differ
+    expect(steps(w).slice(8)).toEqual(["show piayn.service -p MainPID --value", "daemon-reload", "show piayn.service -p FragmentPath --value", "is-active piayn.service", "enable piayn.service", "restart piayn.service"]);
+    expect(w.sd.unit("piayn.service").starts).toBe(2);
 
     // (a umask that leaves others nothing still gives the usual 644)
-    const forced = Bun.spawnSync(["sh", "-c", 'umask 077; exec "$@"', "sh", BUN, join(ROOT, "bin/piayn.ts"), "service", "install", "--force", "--host", "100.64.0.7", "--port", "18791"], { env: { PATH: w.path, HOME: w.home, ...w.sd.env }, cwd: w.home, stdout: "pipe", stderr: "pipe", timeout: 30_000 });
-    expect(forced.exitCode).toBe(0);
-    expect(readFileSync(w.unit, "utf8")).toContain(`\n${exec().replace("18790", "18791")}\n`);
-    expect(statSync(w.unit).mode & 0o777).toBe(0o644);
-    expect(forced.stdout.toString()).toContain("systemctl --user daemon-reload && systemctl --user restart piayn");
+    const masked = await run(w, ["service", "install", ...args], {}, ["sh", "-c", 'umask 077; exec "$@"', "sh"]);
+    expect(masked.code).toBe(0);
+    expect([readFileSync(w.unit, "utf8"), statSync(w.unit).mode & 0o777]).toEqual([text, 0o644]);
+    expect(w.sd.trapped()).toEqual([]);
+  }, 60_000);
 
-    // a unit that piayn did not write is not replaced without --force either
+  test("install: a file piayn did not write, or a link there (systemctl link), is replaced only with --force; what a link pointed to is left as it was", async () => {
+    const w = world();
+    const args = live(w);
+    mkdirSync(join(w.unit, ".."), { recursive: true });
     writeFileSync(w.unit, "[Service]\nExecStart=/bin/true\n");
-    const foreign = cli(w, ["service", "install", ...SERVE]);
-    expect([foreign.code, foreign.err.includes("--force"), foreign.err.includes("piayn did not write it"), readFileSync(w.unit, "utf8")]).toEqual([1, true, true, "[Service]\nExecStart=/bin/true\n"]);
-    // a link there (systemctl link): kept without --force; --force puts a file in its place, what it pointed to untouched
+    const foreign = await run(w, ["service", "install", ...args]);
+    expect([foreign.code, foreign.err.includes("--force"), foreign.err.includes("piayn did not write it"), readFileSync(w.unit, "utf8"), w.sd.calls()]).toEqual([1, true, true, "[Service]\nExecStart=/bin/true\n", []]);
     const target = join(w.dir, "linked.service");
     writeFileSync(target, "[Service]\nExecStart=/bin/true\n");
     rmSync(w.unit);
     symlinkSync(target, w.unit);
-    const linked = cli(w, ["service", "install", ...SERVE]);
-    expect([linked.code, linked.err.includes("a link"), lstatSync(w.unit).isSymbolicLink()]).toEqual([1, true, true]);
-    expect(cli(w, ["service", "install", "--force", ...SERVE]).code).toBe(0);
-    expect([lstatSync(w.unit).isFile(), readFileSync(w.unit, "utf8") === text, readFileSync(target, "utf8")]).toEqual([true, true, "[Service]\nExecStart=/bin/true\n"]);
-    expect(untouched(w)).toBe(true);
+    const linked = await run(w, ["service", "install", ...args]);
+    expect([linked.code, linked.err.includes("a link"), lstatSync(w.unit).isSymbolicLink(), w.sd.calls()]).toEqual([1, true, true, []]);
+    const forced = await run(w, ["service", "install", "--force", ...args]);
+    expect([forced.code, forced.err]).toEqual([0, ""]);
+    expect([lstatSync(w.unit).isFile(), readFileSync(w.unit, "utf8") === cli(w, ["service", "print", ...args]).out, readFileSync(target, "utf8")]).toEqual([true, true, "[Service]\nExecStart=/bin/true\n"]);
+    expect(steps(w)).toEqual(["daemon-reload", "show piayn.service -p FragmentPath --value", "is-active piayn.service", "enable --now piayn.service"]);
   }, 60_000);
+
+  test("install: refused before anything is written or started while another piayn holds the home the service would use (a tmux server's: the service would exit 3)", async () => {
+    const w = world();
+    const args = live(w);
+    const lock = acquireLock(join(w.serverHome, "data", "piayn.lock"));
+    try {
+      const r = await run(w, ["service", "install", ...args]);
+      expect(r.code).toBe(1);
+      expect(r.err).toContain(`the home ${w.serverHome} is in use by another piayn (pid ${process.pid}): stop it first`);
+      expect(r.err).toContain("nothing was written");
+      expect([existsSync(w.unit), steps(w)]).toEqual([false, ["show piayn.service -p MainPID --value"]]); // (only: whose is it?)
+    } finally { lock.release(); }
+    // the default home is ~/.piayn of this HOME, else $PIAYN_HOME's
+    mkdirSync(join(w.home, ".piayn", "data"), { recursive: true });
+    const lock2 = acquireLock(join(w.home, ".piayn", "data", "piayn.lock"));
+    try {
+      const r = await run(w, ["service", "install", "--host", "127.0.0.1", "--port", String(web.port)]);
+      expect([r.code, r.err.includes(`the home ${join(w.home, ".piayn")} is in use`), existsSync(w.unit)]).toEqual([1, true, false]);
+      const env = await run(w, ["service", "install", "--host", "127.0.0.1", "--port", String(web.port)], { PIAYN_HOME: "~/.piayn" });
+      expect([env.code, env.err.includes(`the home ${join(w.home, ".piayn")} is in use`)]).toEqual([1, true]);
+    } finally { lock2.release(); }
+  }, 60_000);
+
+  test("install: systemd's manager reads other unit folders (its XDG_CONFIG_HOME differs): said, and nothing enabled or started", async () => {
+    const w = world();
+    w.sd.set("unitdir", `${join(w.dir, "elsewhere")}\n`);
+    const r = await run(w, ["service", "install", ...live(w)], { XDG_CONFIG_HOME: join(w.home, ".config") });
+    expect(r.code).toBe(1);
+    expect(r.err).toContain(`systemd's user manager does not see ${w.unit}: it reads its own unit folders, and its XDG_CONFIG_HOME differs from this shell's (here: ${join(w.home, ".config")})`);
+    expect([existsSync(w.unit), steps(w)]).toEqual([true, ["daemon-reload", "show piayn.service -p FragmentPath --value"]]);
+    // another file of that name that comes first for it
+    mkdirSync(join(w.dir, "elsewhere"));
+    writeFileSync(join(w.dir, "elsewhere", "piayn.service"), "[Service]\n");
+    const first = await run(w, ["service", "install", ...live(w)]);
+    expect([first.code, first.err.includes(`systemd loads piayn.service from ${join(w.dir, "elsewhere", "piayn.service")}, not from ${w.unit}`)]).toEqual([1, true]);
+    expect(w.sd.unit("piayn.service").enabled).toBe(false);
+  }, 60_000);
+
+  test("install: a start that fails (systemd: failed) or does not answer in time: systemd's status and the journal's last 30 lines, exit 1; a systemctl step that fails stops there", async () => {
+    const w = world();
+    const args = live(w);
+    w.sd.set("start-state", "failed");
+    w.sd.set("journal", Array.from({ length: 40 }, (_, i) => `journal line ${i + 1}`).join("\n") + "\n");
+    const failed = await run(w, ["service", "install", ...args]);
+    expect(failed.code).toBe(1);
+    expect(failed.err).toContain(`piayn did not come up at http://127.0.0.1:${web.port}/: systemd says it is failed (failed)`);
+    expect(failed.out).toContain("     Active: failed (failed)");
+    expect([failed.out.includes("journal line 11\n"), failed.out.includes("journal line 40\n"), failed.out.includes("journal line 10\n")]).toEqual([true, true, false]);
+    expect(failed.out).toContain("The service stays installed and enabled (systemd starts it again after a failure). Fix what its log says, then `systemctl --user restart piayn`.");
+    expect(w.sd.verbs().slice(-2)).toEqual(["status piayn.service --no-pager -n 0", "journalctl -u piayn.service --no-pager -n 30"]);
+    // it runs, and its address answers, but nothing holds its home's lock (another program has the port): the limit
+    w.sd.set("start-state", undefined);
+    w.sd.set("server-lock", undefined);
+    const other = await run(w, ["service", "install", ...args, "--thinking", "low"], { PIAYN_SERVICE_WAIT_MS: "1000" });
+    expect([other.code, other.err.includes("something answers there, but no piayn holds the home's lock (is the port another program's?)")]).toEqual([1, true]);
+    // nothing answers (127.0.0.2: this file's listener is on 127.0.0.1 only)
+    const silent = await run(w, ["service", "install", "--home", w.serverHome, "--host", "127.0.0.2", "--port", String(web.port)], { PIAYN_SERVICE_WAIT_MS: "1000" });
+    expect([silent.code, silent.err.includes("piayn did not come up at http://127.0.0.2:"), silent.err.includes("it did not answer within 1 s")]).toEqual([1, true, true]);
+    // a step that fails: what systemctl said, and nothing after it (it runs: enable, then it would restart)
+    w.sd.set("fail/enable", "Failed to enable unit: Access denied\n");
+    const fails = await run(w, ["service", "install", ...live(w, "--thinking", "minimal")]);
+    expect(fails.code).toBe(1);
+    expect(fails.err).toContain("systemctl --user enable piayn.service failed (exit 1: Failed to enable unit: Access denied). The unit is at");
+    expect(w.sd.verbs().at(-1)).toBe("enable piayn.service");
+  }, 60_000);
+
+  test("install: PIAYN_SERVICE_UNIT (a check's transient unit) is refused: install and uninstall only ever act on piayn.service", async () => {
+    const w = world();
+    for (const sub of ["install", "uninstall"]) {
+      const r = await run(w, ["service", sub], { PIAYN_SERVICE_UNIT: "piayn-test-x.service" });
+      expect([sub, r.code, r.err.includes(`PIAYN_SERVICE_UNIT is set: service ${sub} only ever acts on piayn.service`)]).toEqual([sub, 2, true]);
+    }
+    expect([existsSync(w.unit), untouched(w)]).toEqual([false, true]);
+  }, 30_000);
 
   test("uninstall: refused while enabled (a .wants link) or for a unit piayn did not write; removes it otherwise; nothing to remove is fine", () => {
     const w = world();
-    expect(cli(w, ["service", "install", ...SERVE]).code).toBe(0);
+    place(w);
     const wants = join(w.home, ".config", "systemd", "user", "default.target.wants");
     mkdirSync(wants);
     symlinkSync(w.unit, join(wants, "piayn.service"));
@@ -190,7 +310,7 @@ describe("piayn service", () => {
     writeFileSync(w.unit, "[Service]\nExecStart=/bin/true\n");
     const foreign = cli(w, ["service", "uninstall"]);
     expect([foreign.code, foreign.err.includes("--force"), existsSync(w.unit)]).toEqual([1, true, true]);
-    expect(cli(w, ["service", "install", "--force", ...SERVE]).code).toBe(0);
+    place(w);
 
     // a link (systemctl link) or a folder there: not removed without --force; a folder never
     const target = join(w.dir, "linked.service");
@@ -205,7 +325,7 @@ describe("piayn service", () => {
     expect([folder.code, folder.err.includes("is a folder"), lstatSync(w.unit).isDirectory()]).toEqual([1, true, true]);
     expect(cli(w, ["service", "install", "--force", ...SERVE]).code).toBe(1);
     rmSync(w.unit, { recursive: true });
-    expect(cli(w, ["service", "install", ...SERVE]).code).toBe(0);
+    place(w);
 
     const gone = cli(w, ["service", "uninstall"]);
     expect([gone.code, gone.err, existsSync(w.unit)]).toEqual([0, "", false]);
@@ -217,7 +337,7 @@ describe("piayn service", () => {
     expect(untouched(w)).toBe(true);
   }, 60_000);
 
-  test("the environment: piayn's settings copied when set (a relative home resolved), keys and test switches never; $XDG_CONFIG_HOME when absolute", () => {
+  test("the environment: piayn's settings copied when set (a relative home resolved), keys and test switches never; $XDG_CONFIG_HOME when absolute", async () => {
     const w = world();
     const r = cli(w, ["service", "print", "--home", "~/ph"], { PIAYN_HOME: "rel/home", PIAYN_MODELS_JSON: "~/m.json", PIAYN_THINKING: "high", CLIPROXYAPI_API_KEY: "sk-unit-secret", PIAYN_HDR_X_KEY: "hdr-unit-secret", PIAYN_STUB: "1", PIAYN_GH: "/x/gh", PIAYN_SANDBOX_NET: "off" });
     expect(r.code).toBe(0);
@@ -228,9 +348,13 @@ describe("piayn service", () => {
     expect(r.err).toContain("PIAYN_SANDBOX_NET is set here and not given to the service");
 
     const xdg = join(w.dir, "xdg");
-    expect(cli(w, ["service", "install", ...SERVE], { XDG_CONFIG_HOME: xdg }).code).toBe(0);
+    w.sd.set("unitdir", `${join(xdg, "systemd", "user")}\n`); // (a manager with the same XDG_CONFIG_HOME)
+    const inXdg = await run(w, ["service", "install", ...live(w)], { XDG_CONFIG_HOME: xdg });
+    expect([inXdg.code, inXdg.err]).toEqual([0, ""]);
     expect([existsSync(join(xdg, "systemd", "user", "piayn.service")), existsSync(w.unit)]).toEqual([true, false]);
-    expect(cli(w, ["service", "install", ...SERVE], { XDG_CONFIG_HOME: "relative" }).code).toBe(0);
+    w.sd.set("unitdir", `${join(w.home, ".config", "systemd", "user")}\n`);
+    const relative = await run(w, ["service", "install", ...live(w)], { XDG_CONFIG_HOME: "relative" });
+    expect([relative.code, relative.err]).toEqual([0, ""]);
     expect(existsSync(w.unit)).toBe(true);
   }, 60_000);
 

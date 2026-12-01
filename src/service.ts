@@ -1,25 +1,32 @@
 // `piayn service install|uninstall|print` (Stage 6.4n, D350; D348: the server runs as a systemd user service, so
 // every process it starts is in the unit's cgroup and ends with it: Stage 6.5l, D354, KillMode=mixed — a stop's SIGTERM
 // goes to the supervisor only, which stops the server (its commands' runs end "interrupted") and what it left, then
-// systemd SIGKILLs anything still there). piayn writes or
-// shows the unit file only: it never runs systemctl (the user switches production over, and runs the commands it
-// prints). The unit goes to $XDG_CONFIG_HOME/systemd/user/piayn.service (an absolute XDG_CONFIG_HOME, else
-// ~/.config). It runs `<this bun> <this checkout>/bin/piayn.ts serve --supervise <the serve options given>` in this
-// checkout, with PATH and the piayn settings of the installing shell that are set (SERVICE_ENV: none is a secret; a
-// key a models.json names as $VAR is never written, the user gives it to the service). The serve options and those
-// settings are checked as serve checks them (checkServe: a unit that cannot start would be started again and again).
-// A unit that is there already is replaced only with --force (else the lines that differ are shown); uninstall leaves
-// an enabled unit alone (it says to disable it first) and, without --force, one piayn did not write.
-// A leaf module: node:fs, the serve settings, the bind rules and PATH's absolute entries only (bin/piayn.ts loads it
-// before any home exists).
-import { chmodSync, closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeSync } from "node:fs";
+// systemd SIGKILLs anything still there). The unit goes to $XDG_CONFIG_HOME/systemd/user/piayn.service (an absolute
+// XDG_CONFIG_HOME, else ~/.config). It runs `<this bun> <this checkout>/bin/piayn.ts serve --supervise <the serve
+// options given>` in this checkout, with PATH and the piayn settings of the installing shell that are set (SERVICE_ENV:
+// none is a secret; a key a models.json names as $VAR is never written, the user gives it to the service). The serve
+// options and those settings are checked as serve checks them (checkServe: a unit that cannot start would be started
+// again and again).
+// (Stage 6.7b, D362; D350 said piayn only prints the systemctl commands) install goes to the end, one command: nothing
+// is written while another piayn holds the home the service would use (a tmux server: the service would exit 3), the
+// unit is written (one piayn wrote is replaced and what changed shown; another file or a link only with --force),
+// systemd reloads it and must load it from that file (else its XDG_CONFIG_HOME differs), then `enable --now` (or, when
+// it runs, enable + restart), and the address must answer with the home's lock held (30 s; else systemd's status and
+// the last journal lines, exit 1). systemctl runs through src/service-ctl.ts only. Uninstall leaves an enabled unit
+// alone (it says to disable it first) and, without --force, one piayn did not write.
+// A leaf module: node:fs, node:http, the serve settings, the bind rules, PATH's absolute entries, the home lock and
+// src/service-ctl.ts (bin/piayn.ts loads it before any home exists).
+import { chmodSync, closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeSync } from "node:fs";
+import { get as httpGet } from "node:http";
 import { isAbsolute, join, resolve } from "node:path";
 import { bindRefusal } from "./bind.ts";
+import { lockHolder } from "./lock.ts";
 import { absolutePathEntries } from "./search-path.ts";
 import { CODE_MODES, parseAuthMode, THINKING_LEVELS } from "./serve-settings.ts";
+import { CTL_JOB_MS, CTL_QUERY_MS, type CtlResult, runJournalctl, runSystemctl, SERVICE_UNIT, type SystemctlCall, systemctlArgs } from "./service-ctl.ts";
 
 export const SERVICE_NAME = "piayn";
-const UNIT = `${SERVICE_NAME}.service`;
+const UNIT = SERVICE_UNIT;
 /** The first line of every unit piayn writes (uninstall and install without --force know theirs by it). */
 const HEADER = "# piayn's systemd user service, written by `piayn service install` (src/service.ts; Stage 6.4n, D350).";
 /** serve's options `service install` / `print` pass on: with a value, then without (--supervise is always there). */
@@ -94,7 +101,7 @@ export function unitText(s: UnitSpec): string {
   const cmd = [programWord(s.exec), execWord("the checkout", join(s.repo, "bin", "piayn.ts")), "serve", "--supervise", ...s.serve.map((a) => execWord(`serve's ${a.slice(0, 40)}`, a))];
   return [
     HEADER,
-    "# Change it with `piayn service install --force ...`; piayn never runs systemctl.",
+    "# Change it with `piayn service install ...` again: it writes this file, reloads systemd and restarts the service.",
     "[Unit]",
     "Description=piayn (Pi All You Need) server",
     "# A user manager has no network-online.target: this orders nothing there. A bind address that is not up yet",
@@ -219,24 +226,33 @@ export type ServiceIo = {
 
 const lstatMaybe = (f: string) => { try { return lstatSync(f); } catch { return undefined; } };
 const readMaybe = (f: string) => { try { return readFileSync(f, "utf8"); } catch { return undefined; } };
+const realMaybe = (f: string) => { try { return realpathSync(f); } catch { return f; } };
+/** A process's parent (/proc/<pid>/stat), or 0. */
+const parentOf = (pid: number) => { const s = readMaybe(`/proc/${pid}/stat`) ?? ""; return Number(s.slice(s.lastIndexOf(")") + 2).split(" ")[1]) || 0; };
 
-/** `piayn service ...`: the exit code (0 done, 1 refused, 2 usage). */
-export function serviceCommand(args: readonly string[], io: ServiceIo): number {
+/** How long install waits for the server to answer (PIAYN_SERVICE_WAIT_MS: tests). */
+export const SERVICE_WAIT_MS = 30_000;
+/** The journal lines a failed start shows. */
+export const FAILED_LOG_LINES = 30;
+
+/** `piayn service ...`: the exit code (0 done, 1 refused or failed, 2 usage). */
+export async function serviceCommand(args: readonly string[], io: ServiceIo): Promise<number> {
   const say = (t: string) => io.out(`${t}\n`), complain = (t: string) => io.err(`piayn: ${t}\n`);
   let p: ServiceArgs;
   let text = "";
   let dir: string;
+  const home = io.env.HOME ?? "";
+  // the paths serve resolves from its working directory (the checkout, not this folder): made absolute from here
+  const env: Record<string, string | undefined> = { ...io.env };
   try {
-    const home = io.env.HOME ?? "";
     p = parseServiceArgs(args, { cwd: io.cwd, home });
-    // the paths serve resolves from its working directory (the checkout, not this folder): made absolute from here
-    const env: Record<string, string | undefined> = { ...io.env };
     for (const k of ["PIAYN_HOME", "PIAYN_MODELS_JSON"]) env[k] = env[k]?.trim() ? absolute(env[k]!, { cwd: io.cwd, home }) : undefined;
     if (p.sub !== "uninstall") {
       checkServe(p.values, env);
       text = unitText({ exec: io.exec, repo: io.repo, serve: p.serve, env });
     }
     dir = unitDir(io.env);
+    if (p.sub !== "print" && io.env.PIAYN_SERVICE_UNIT) throw new Usage(`PIAYN_SERVICE_UNIT is set: service ${p.sub} only ever acts on ${SERVICE_UNIT} (the variable names a check's transient unit, for start, stop, restart, status and logs)`);
   } catch (e: any) {
     complain(e?.message ?? String(e));
     return 2;
@@ -262,38 +278,135 @@ export function serviceCommand(args: readonly string[], io: ServiceIo): number {
     say("  systemctl --user daemon-reload");
     return 0;
   }
-  if (st) {
-    if (old === text) { say(`${file} is already this unit: nothing changed`); return 0; }
-    if (!p.force) {
+
+  // (Stage 6.7b, D362) install, to the end; systemctl as it goes (each said, but the looks)
+  const systemctl = async (c: SystemctlCall, ms = CTL_QUERY_MS, quiet = false): Promise<CtlResult> => {
+    if (!quiet) say(`systemctl ${systemctlArgs(c).join(" ")}`);
+    return runSystemctl(c, { env: io.env, timeoutMs: ms });
+  };
+  // nothing is written while another piayn holds the home the service would use (the service would exit 3): only the
+  // unit's own server may (its main process, the supervisor, or that one's child, the server)
+  const serveHome = p.values.has("home") ? absolute(p.values.get("home")!, { cwd: io.cwd, home }) : env.PIAYN_HOME ?? join(home, ".piayn");
+  const lock = join(serveHome, "data", "piayn.lock");
+  const holder = lockHolder(lock);
+  const main = holder ? Number((await systemctl({ verb: "show", unit: UNIT, props: ["MainPID"] }, CTL_QUERY_MS, true)).out.trim()) || 0 : 0;
+  if (holder && !(main > 0 && holder.pid > 0 && (holder.pid === main || parentOf(holder.pid) === main))) {
+    complain(`the home ${serveHome} is in use by another piayn${holder.pid ? ` (pid ${holder.pid})` : ""}: stop it first (Ctrl+C where it runs, such as its tmux window), then run this again; nothing was written`);
+    return 1;
+  }
+  let written = false;
+  if (old !== text) {
+    if (st && !(ours(old) && !st.isSymbolicLink()) && !p.force) {
       complain(`${file} is there and differs${what}; not replaced (--force replaces it):`);
       if (old !== undefined) io.err(`${lineDiff(old, text).join("\n")}\n`);
       return 1;
     }
+    const tmp = join(dir, `.${UNIT}.${process.pid}.tmp`);
+    try {
+      mkdirSync(dir, { recursive: true });
+      rmSync(tmp, { force: true });
+      const fd = openSync(tmp, "wx", 0o644); // (O_EXCL: never through a link left there)
+      try { writeSync(fd, text); fsyncSync(fd); } finally { closeSync(fd); }
+      chmodSync(tmp, 0o644); // (whatever the umask)
+      renameSync(tmp, file);
+    } catch (e: any) {
+      rmSync(tmp, { force: true });
+      complain(`could not write ${file}: ${e?.code ?? e?.message ?? e}`);
+      return 1;
+    }
+    written = true;
+    if (old === undefined) say(`wrote ${file}`);
+    else {
+      say(`replaced ${file}; what changed:`);
+      for (const l of lineDiff(old, text)) say(`  ${l}`);
+    }
+  } else say(`${file} is already this unit`);
+
+  // systemd: load it (the manager's own unit folders must be the ones it was written to), enable it, start or restart it
+  const failed = (c: SystemctlCall, r: CtlResult) => {
+    const why = r.missing ? r.err : `${r.timedOut ? "it did not finish in time" : `exit ${r.code}`}${r.err.trim() ? `: ${r.err.trim().split("\n").slice(-3).join(" / ")}` : ""}`;
+    complain(`systemctl ${systemctlArgs(c).join(" ")} failed (${why}). The unit is at ${file}; nothing more was done.`);
+    return 1;
+  };
+  const fragment = async () => (await systemctl({ verb: "show", unit: UNIT, props: ["FragmentPath"] }, CTL_QUERY_MS, true)).out.trim();
+  let loaded = written ? "" : await fragment();
+  if (written || realMaybe(loaded) !== realMaybe(file)) {
+    const reload: SystemctlCall = { verb: "daemon-reload" };
+    const r = await systemctl(reload);
+    if (r.code !== 0) return failed(reload, r);
+    loaded = await fragment();
   }
-  const tmp = join(dir, `.${UNIT}.${process.pid}.tmp`);
-  try {
-    mkdirSync(dir, { recursive: true });
-    rmSync(tmp, { force: true });
-    const fd = openSync(tmp, "wx", 0o644); // (O_EXCL: never through a link left there)
-    try { writeSync(fd, text); fsyncSync(fd); } finally { closeSync(fd); }
-    chmodSync(tmp, 0o644); // (whatever the umask)
-    renameSync(tmp, file);
-  } catch (e: any) {
-    rmSync(tmp, { force: true });
-    complain(`could not write ${file}: ${e?.code ?? e?.message ?? e}`);
+  if (realMaybe(loaded) !== realMaybe(file)) {
+    complain(loaded
+      ? `systemd loads ${UNIT} from ${loaded}, not from ${file}: that file comes first for it (remove it, or change that one); nothing was started`
+      : `systemd's user manager does not see ${file}: it reads its own unit folders, and its XDG_CONFIG_HOME differs from this shell's${io.env.XDG_CONFIG_HOME ? ` (here: ${io.env.XDG_CONFIG_HOME})` : ""} (systemctl --user show-environment); nothing was started`);
     return 1;
   }
-  say(`wrote ${file}`);
-  say("piayn does not run systemctl. Next, yourself:");
-  if (st) say(`  systemctl --user daemon-reload && systemctl --user restart ${SERVICE_NAME}      (if it runs; else as below)`);
-  else say(`  (stop a piayn server that uses the same home first, e.g. Ctrl+C where it runs: the service would exit 3)`);
-  say("  systemctl --user daemon-reload");
-  say(`  systemctl --user enable --now ${SERVICE_NAME}`);
-  say(`  journalctl --user -u ${SERVICE_NAME} -f      (its log)`);
-  if (!lingers(io.env)) say(`  loginctl enable-linger      (so it starts at boot and keeps running after you log out)`);
-  say(`Undo: systemctl --user disable --now ${SERVICE_NAME} && ${self} service uninstall && systemctl --user daemon-reload`);
+  const running = (await systemctl({ verb: "is-active", unit: UNIT }, CTL_QUERY_MS, true)).out.trim() === "active";
+  const steps: SystemctlCall[] = !running ? [{ verb: "enable", unit: UNIT, now: true }] : written ? [{ verb: "enable", unit: UNIT }, { verb: "restart", unit: UNIT }] : [{ verb: "enable", unit: UNIT }];
+  for (const c of steps) {
+    const r = await systemctl(c, CTL_JOB_MS);
+    if (r.code !== 0) return failed(c, r);
+  }
+
+  // up: the address answers and the home's lock is held (a piayn took it; another program on the port never does)
+  const host = p.values.get("host") ?? env.PIAYN_HOST ?? "127.0.0.1";
+  const port = Number(p.values.get("port") ?? (env.PIAYN_PORT || "8788"));
+  const addr = `http://${host.includes(":") ? `[${host}]` : host}:${port}/`;
+  if (port === 0) say(`port 0: the server takes a port the system picks; its log says which (journalctl --user -u ${SERVICE_NAME})`);
+  else {
+    say(`waiting for piayn at ${addr} ...`);
+    const ms = Number(io.env.PIAYN_SERVICE_WAIT_MS) > 0 ? Number(io.env.PIAYN_SERVICE_WAIT_MS) : SERVICE_WAIT_MS;
+    const up = await waitUp({ host, port, lock, ms, env: io.env });
+    if (!up.ok) {
+      complain(`piayn did not come up at ${addr}: ${up.why}`);
+      const status = await systemctl({ verb: "status", unit: UNIT, lines: 0 }, CTL_QUERY_MS, true);
+      if (status.out.trim()) io.out(`${status.out.trimEnd()}\n`);
+      const log = await runJournalctl({ unit: UNIT, lines: FAILED_LOG_LINES }, { env: io.env });
+      if (log.out.trim()) io.out(`${log.out.trimEnd()}\n`);
+      say(`The service stays installed and enabled (systemd starts it again after a failure). Fix what its log says, then \`systemctl --user restart ${SERVICE_NAME}\`.`);
+      return 1;
+    }
+  }
+  say(`piayn runs as the systemd user service ${UNIT}${port ? ` at ${addr}` : ""}; it starts again after a crash and when you log in.`);
+  say(`  its log:     journalctl --user -u ${SERVICE_NAME} -f`);
+  say(`  its state:   systemctl --user status ${SERVICE_NAME}`);
+  say(`  restart it:  systemctl --user restart ${SERVICE_NAME}      (or in the app: Settings > General > Restart server)`);
+  say(`  change it:   ${self} service install <the serve options you want>`);
+  say(`  undo:        systemctl --user disable --now ${SERVICE_NAME} && ${self} service uninstall && systemctl --user daemon-reload`);
+  if (!lingers(io.env)) say("note: to have it start at boot and keep running after you log out, run `loginctl enable-linger` once (piayn does not: it is a setting of your account in systemd-logind, not of this service, and it may ask for a password)");
   say(`The service has systemd's environment with ${["PATH", ...SERVICE_ENV.filter((k) => k !== "PATH" && text.includes(`"${k}=`))].join(", ")} from here; a key your models.json names as $VAR is not copied (give it with \`systemctl --user edit ${SERVICE_NAME}\`: Environment=NAME=value).`);
   return 0;
+}
+
+/** Whether something answers HTTP at host:port (GET /api/version, any status), within 1 s. node:http: no proxy. */
+export function answers(host: string, port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const req = httpGet({ host, port, path: "/api/version", timeout: 1000, agent: false }, (res) => { res.resume(); resolve(true); });
+    req.on("timeout", () => { req.destroy(); resolve(false); });
+    req.on("error", () => resolve(false));
+  });
+}
+
+/**
+ * Waits up to `ms` for the server: the home's lock held and the address answering, at two looks in a row (a server that
+ * cannot have the port holds the lock for a moment only before it exits 4, and systemd starts it again 5 s later).
+ * Gives up early when systemd says the unit failed or waits to start it again (every fourth look, a second apart).
+ */
+async function waitUp(o: { host: string; port: number; lock: string; ms: number; env: Record<string, string | undefined> }): Promise<{ ok: true } | { ok: false; why: string }> {
+  const until = Date.now() + o.ms;
+  let good = 0, other = false;
+  for (let n = 1; Date.now() < until; n++) {
+    const held = !!lockHolder(o.lock), answered = await answers(o.host, o.port);
+    if (held && answered) { if (++good >= 2) return { ok: true }; } else { good = 0; if (answered) other = true; }
+    if (n % 4 === 0) {
+      const r = await runSystemctl({ verb: "show", unit: UNIT, props: ["ActiveState", "SubState"] }, { env: o.env });
+      const [active, sub] = r.out.split("\n");
+      if (r.code === 0 && (active === "failed" || active === "inactive" || sub === "auto-restart")) return { ok: false, why: `systemd says it is ${active} (${sub})` };
+    }
+    await Bun.sleep(250);
+  }
+  return { ok: false, why: other ? `something answers there, but no piayn holds the home's lock (is the port another program's?)` : `it did not answer within ${Math.round(o.ms / 1000)} s` };
 }
 
 /** A word for the shell lines it prints (single quotes unless plain). */

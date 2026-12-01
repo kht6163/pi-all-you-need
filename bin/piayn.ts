@@ -32,7 +32,9 @@
 //         (scripts alongside the tools), only (scripts only), auto (per model, from CLIProxyAPI's tool_mode).
 //   piayn service install|uninstall|print [--force] [serve options]
 //                                       the systemd user unit that runs `serve --supervise` (src/service.ts, Stage
-//                                       6.4n, D350): written or shown, never a systemctl run; no home is made
+//                                       6.4n, D350): install writes it, reloads systemd, enables and starts it and
+//                                       waits for the address (Stage 6.7b, D362: systemctl through
+//                                       src/service-ctl.ts); print shows it; no home is made
 //   piayn version | --version | -V      print the version (package.json + git commit + bun; src/version.ts)
 //   piayn help [command] | --help | -h  every command and option (src/cli-help.ts; kept in step with this file by
 //                                       tests/cli.test.ts). Both run before anything touches the filesystem.
@@ -71,7 +73,7 @@ if (argv.includes("--workspace")) fail("--workspace was removed: there is no def
 // (Stage 6.4n) service: its --home is the service's serve option, so before initHome (no home is made)
 if (cmd === "service") {
   const { serviceCommand } = await import("../src/service.ts");
-  process.exit(serviceCommand(argv.slice(1), { exec: process.execPath, repo: join(import.meta.dir, ".."), env: process.env, cwd: process.cwd(), out: (t) => process.stdout.write(t), err: (t) => process.stderr.write(t) }));
+  process.exit(await serviceCommand(argv.slice(1), { exec: process.execPath, repo: join(import.meta.dir, ".."), env: process.env, cwd: process.cwd(), out: (t) => process.stdout.write(t), err: (t) => process.stderr.write(t) }));
 }
 
 // serve settings are validated here too, before initHome: an invalid value must not create a home directory.

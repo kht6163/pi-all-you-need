@@ -7,11 +7,27 @@ import { processStartTime } from "./reap.ts";
 
 export class LockHeld extends Error {}
 
-const LOCK_EX = 2, LOCK_NB = 4;
+const LOCK_EX = 2, LOCK_NB = 4, LOCK_UN = 8;
 let libc: { symbols: { flock: (fd: number, op: number) => number } } | undefined;
 function flock(fd: number, op: number): number {
   libc ??= dlopen("libc.so.6", { flock: { args: [FFIType.i32, FFIType.i32], returns: FFIType.i32 } }) as any;
   return libc!.symbols.flock(fd, op);
+}
+
+/**
+ * (Stage 6.7b, D362) Whether another process holds the lock at path, without taking it for longer than a try and without
+ * writing or making anything (`piayn service install` asks before it writes the unit): undefined when the file is not
+ * there or the lock is free; else the pid its file names (0 when none).
+ */
+export function lockHolder(path: string): { pid: number } | undefined {
+  let fd: number;
+  try { fd = openSync(path, "r"); } catch { return undefined; }
+  try {
+    if (flock(fd, LOCK_EX | LOCK_NB) === 0) { flock(fd, LOCK_UN); return undefined; }
+    let pid = 0;
+    try { pid = Number(readFileSync(path, "utf8").trim().split(/\s+/)[0]) || 0; } catch {}
+    return { pid: Number.isSafeInteger(pid) && pid > 0 ? pid : 0 };
+  } finally { closeSync(fd); }
 }
 
 export function acquireLock(path: string): { release: () => void; tookOverStale: boolean } {

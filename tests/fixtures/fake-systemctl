@@ -9,9 +9,14 @@
 #   units/<u>.fragment      a loaded unit: its file (written by daemon-reload)
 #   units/<u>.active        active | inactive | failed | auto-restart (none: inactive)
 #   units/<u>.enabled       there when enabled
-#   units/<u>.starts        how many times it was started (MainPID is 40000 + that)
+#   units/<u>.starts        how many times it was started (MainPID is 40000 + that, or the server's below)
+#   units/<u>.mainpid       the pretend server's pid while it runs (see server-lock)
 #   start-state             what a start leaves a unit in (default active): failed or auto-restart play a server that
 #                           exits at once (systemctl's start itself succeeds, as for Type=simple)
+#   server-lock             a lock file: an active start runs a pretend supervisor (flock, the unit's MainPID, in a
+#                           session of its own) whose child, the pretend server, holds the lock as piayn's does (its
+#                           pid in the file); stop, restart and disable --now end both (they end by themselves after
+#                           30 s; tests/helpers/systemctl.ts end() ends them too)
 #   fail/<verb>             that verb fails: the file's text on stderr, exit fail/<verb>.code (default 1)
 #   sleep                   seconds every call sleeps first (a limit's test)
 #   journal                 what journalctl prints (its last -n lines)
@@ -53,11 +58,25 @@ loaded() { [ -f "$U.fragment" ]; }
 state() { cat "$U.active" 2>/dev/null || echo inactive; }
 active_state() { case $(state) in active) echo active;; failed) echo failed;; auto-restart) echo activating;; *) echo inactive;; esac; }
 sub_state() { case $(state) in active) echo running;; failed) echo failed;; auto-restart) echo auto-restart;; *) echo dead;; esac; }
+stop_server() {
+  [ -f "$U.mainpid" ] || return 0
+  local pid; pid=$(cat "$U.mainpid"); rm -f "$U.mainpid"
+  kill -- "-$pid" 2>/dev/null
+  for _ in $(seq 1 200); do kill -0 -- "-$pid" 2>/dev/null || return 0; sleep 0.01; done
+  kill -9 -- "-$pid" 2>/dev/null
+}
 start() {
+  stop_server
   local n=$(( $(cat "$U.starts" 2>/dev/null || echo 0) + 1 ))
   echo "$n" > "$U.starts"
   cat "$S/start-state" 2>/dev/null > "$U.active" || echo active > "$U.active"
   [ -s "$U.active" ] || echo active > "$U.active"
+  if [ "$(state)" = active ] && [ -f "$S/server-lock" ]; then
+    # (setsid: not a group leader here, so no fork: its pid is the session's, flock's, the MainPID; flock forks the
+    # server, which holds the lock it inherited and writes its pid as piayn's lock file has it)
+    nohup setsid flock -n "$(cat "$S/server-lock")" sh -c 'printf "%s 0\n" "$$" > "$1"; exec sleep 30' sh "$(cat "$S/server-lock")" >/dev/null 2>&1 &
+    echo $! > "$U.mainpid"
+  fi
 }
 case $verb in
   daemon-reload)
@@ -72,7 +91,7 @@ case $verb in
         LoadState) if loaded; then echo loaded; else echo not-found; fi;;
         ActiveState) active_state;;
         SubState) sub_state;;
-        MainPID) if [ "$(state)" = active ]; then echo $(( 40000 + $(cat "$U.starts" 2>/dev/null || echo 0) )); else echo 0; fi;;
+        MainPID) if [ "$(state)" != active ]; then echo 0; elif [ -f "$U.mainpid" ]; then cat "$U.mainpid"; else echo $(( 40000 + $(cat "$U.starts" 2>/dev/null || echo 0) )); fi;;
         NRestarts) echo 0;;
         UnitFileState) if ! loaded; then echo; elif [ -f "$U.enabled" ]; then echo enabled; else echo disabled; fi;;
         *) echo "fake systemctl: unknown property $p" >&2; exit 64;;
@@ -93,14 +112,14 @@ case $verb in
     if ! loaded && [ ! -f "$U.enabled" ]; then echo "Failed to disable unit: Unit file $u does not exist." >&2; exit 1; fi
     [ -f "$U.enabled" ] && echo "Removed '.../default.target.wants/$u'." >&2
     rm -f "$U.enabled"
-    if [ -n "$now" ]; then echo inactive > "$U.active"; fi
+    if [ -n "$now" ]; then stop_server; echo inactive > "$U.active"; fi
     exit 0;;
   start|restart)
     loaded || { echo "Failed to $verb $u: Unit $u not found." >&2; exit 5; }
     start; exit 0;;
   stop)
     if ! loaded && [ "$(state)" = inactive ]; then echo "Failed to stop $u: Unit $u not loaded." >&2; exit 5; fi
-    echo inactive > "$U.active"; exit 0;;
+    stop_server; echo inactive > "$U.active"; exit 0;;
   reset-failed)
     if ! loaded && [ "$(state)" = inactive ]; then echo "Failed to reset failed state of unit $u: Unit $u not loaded." >&2; exit 1; fi
     [ "$(state)" = failed ] && echo inactive > "$U.active"

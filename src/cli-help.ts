@@ -71,10 +71,12 @@ piayn service uninstall [--force]
   command you add to the unit, such as ExecStartPost=, is stopped then too; systemd SIGKILLs anything still there)
   and Restart=on-failure.
   It gets this shell's PATH and the PIAYN_* settings set here (no key: give those with systemctl --user edit piayn).
-  piayn never runs systemctl: it prints the commands (systemctl --user daemon-reload,
-  systemctl --user enable --now piayn, journalctl --user -u piayn -f).
 
-  install     write the unit; one that is there and differs is shown and kept unless --force
+  install     one command to a running service: refused while another piayn uses the same home (stop it
+              first); writes the unit (one piayn wrote is replaced and the changed lines shown; another file
+              only with --force), runs systemctl --user daemon-reload and systemctl --user enable --now piayn
+              (enable and restart when it runs), and waits up to 30 s for the address to answer (else
+              systemd's status and the last 30 log lines, exit 1). Run it again to change the options
   print       print the unit, write nothing
   uninstall   remove the unit; not while it is enabled (systemctl --user disable --now piayn first), nor one
               piayn did not write unless --force
@@ -104,7 +106,7 @@ export function helpText(cmd?: string): string {
     "  init             create the home directory; --import-pi copies Pi's models.json",
     "  token            create a login token (for --auth token)",
     "  import-pi-auth   copy Pi's built-in provider sign-ins into piayn",
-    "  service          write or show the systemd user unit that runs the server (install, uninstall, print)",
+    "  service          run the server as a systemd user service (install, uninstall, print)",
     "  version          print the version",
     "  help [command]   show help",
     "",

@@ -5,7 +5,7 @@
 // manager: every test server and CLI run of the helpers has /nonexistent programs (tests/helpers/server.ts
 // NO_SYSTEMCTL), and a test's environment has no XDG_RUNTIME_DIR or DBUS_SESSION_BUS_ADDRESS (cleanEnv, NO_SESSION), so
 // even the real systemctl could not connect (tests/service-ctl.test.ts proves it).
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./env.ts";
 
@@ -31,6 +31,8 @@ export type FakeSystemd = {
   set(name: string, text: string | undefined): void;
   /** A unit's state as the fake keeps it: loaded (its file), active, enabled, starts. */
   unit(u: string): { fragment: string | undefined; active: string; enabled: boolean; starts: number };
+  /** Ends the pretend servers still running (server-lock: a flock and its `sleep 30` in a session); an afterAll calls it. */
+  end(): void;
 };
 
 const read = (f: string) => { try { return readFileSync(f, "utf8"); } catch { return undefined; } };
@@ -68,6 +70,17 @@ export function fakeSystemd(dir: string, unitDir: string): FakeSystemd {
     unit(u) {
       const b = join(dir, "units", u);
       return { fragment: read(`${b}.fragment`)?.trim(), active: read(`${b}.active`)?.trim() ?? "inactive", enabled: existsSync(`${b}.enabled`), starts: Number(read(`${b}.starts`) ?? 0) };
+    },
+    end() {
+      let names: string[] = [];
+      try { names = readdirSync(join(dir, "units")).filter((n) => n.endsWith(".mainpid")); } catch {}
+      for (const n of names) {
+        const pid = Number(read(join(dir, "units", n)));
+        // (its session, only while that pid is still the fake's flock: not a pid that came round again)
+        const cmd = read(`/proc/${pid}/cmdline`) ?? "";
+        if (Number.isSafeInteger(pid) && pid > 1 && cmd.startsWith("flock\0")) try { process.kill(-pid, "SIGKILL"); } catch {}
+        rmSync(join(dir, "units", n), { force: true });
+      }
     },
   };
 }
