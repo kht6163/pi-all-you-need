@@ -65,6 +65,8 @@ stop_server() {
   for _ in $(seq 1 200); do kill -0 -- "-$pid" 2>/dev/null || return 0; sleep 0.01; done
   kill -9 -- "-$pid" 2>/dev/null
 }
+# (a stop leaves a failed unit failed: only reset-failed forgets that)
+stop_unit() { stop_server; [ "$(state)" = failed ] || echo inactive > "$U.active"; }
 start() {
   stop_server
   local n=$(( $(cat "$U.starts" 2>/dev/null || echo 0) + 1 ))
@@ -112,14 +114,14 @@ case $verb in
     if ! loaded && [ ! -f "$U.enabled" ]; then echo "Failed to disable unit: Unit file $u does not exist." >&2; exit 1; fi
     [ -f "$U.enabled" ] && echo "Removed '.../default.target.wants/$u'." >&2
     rm -f "$U.enabled"
-    if [ -n "$now" ]; then stop_server; echo inactive > "$U.active"; fi
+    if [ -n "$now" ]; then stop_unit; fi
     exit 0;;
   start|restart)
     loaded || { echo "Failed to $verb $u: Unit $u not found." >&2; exit 5; }
     start; exit 0;;
   stop)
     if ! loaded && [ "$(state)" = inactive ]; then echo "Failed to stop $u: Unit $u not loaded." >&2; exit 5; fi
-    stop_server; echo inactive > "$U.active"; exit 0;;
+    stop_unit; exit 0;;
   reset-failed)
     if ! loaded && [ "$(state)" = inactive ]; then echo "Failed to reset failed state of unit $u: Unit $u not loaded." >&2; exit 1; fi
     [ "$(state)" = failed ] && echo inactive > "$U.active"

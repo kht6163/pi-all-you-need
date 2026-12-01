@@ -12,11 +12,12 @@
 // unit is written (one piayn wrote is replaced and what changed shown; another file or a link only with --force),
 // systemd reloads it and must load it from that file (else its XDG_CONFIG_HOME differs), then `enable --now` (or, when
 // it runs, enable + restart), and the address must answer with the home's lock held (30 s; else systemd's status and
-// the last journal lines, exit 1). systemctl runs through src/service-ctl.ts only. Uninstall leaves an enabled unit
-// alone (it says to disable it first) and, without --force, one piayn did not write.
+// the last journal lines, exit 1). systemctl runs through src/service-ctl.ts only. (Stage 6.7c) Uninstall too:
+// `disable --now` (when systemd knows the unit), the file removed (one piayn did not write, or a link, only with
+// --force), daemon-reload, and reset-failed when it had failed.
 // A leaf module: node:fs, node:http, the serve settings, the bind rules, PATH's absolute entries, the home lock and
 // src/service-ctl.ts (bin/piayn.ts loads it before any home exists).
-import { chmodSync, closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, writeSync } from "node:fs";
 import { get as httpGet } from "node:http";
 import { isAbsolute, join, resolve } from "node:path";
 import { bindRefusal } from "./bind.ts";
@@ -266,24 +267,38 @@ export async function serviceCommand(args: readonly string[], io: ServiceIo): Pr
   if (st?.isDirectory()) { complain(`${file} is a folder: not touched`); return 1; }
   const old = st?.isFile() ? readMaybe(file) : undefined;
   const what = st?.isSymbolicLink() ? " (a link: systemctl link makes those)" : ours(old) ? "" : " (piayn did not write it)";
-  if (p.sub === "uninstall") {
-    if (!st) { say(`no unit at ${file}: nothing to remove`); return 0; }
-    const links = enabledLinks([dir, ...(io.env.XDG_RUNTIME_DIR && isAbsolute(io.env.XDG_RUNTIME_DIR) ? [join(io.env.XDG_RUNTIME_DIR, "systemd", "user")] : [])]);
-    if (links.length) { complain(`${UNIT} is enabled (${links.join(", ")}): run \`systemctl --user disable --now ${SERVICE_NAME}\` first, then this again`); return 1; }
-    if (!ours(old) && !p.force) { complain(`${file}${what}: not removed (--force removes it)`); return 1; }
-    rmSync(file, { force: true }); // (a link itself, not what it points to)
-    say(`removed ${file}`);
-    say("piayn does not run systemctl. Next, yourself:");
-    say(`  systemctl --user stop ${SERVICE_NAME}      (only if it still runs)`);
-    say("  systemctl --user daemon-reload");
-    return 0;
-  }
-
-  // (Stage 6.7b, D362) install, to the end; systemctl as it goes (each said, but the looks)
+  // systemctl as it goes (each said, but the looks)
   const systemctl = async (c: SystemctlCall, ms = CTL_QUERY_MS, quiet = false): Promise<CtlResult> => {
     if (!quiet) say(`systemctl ${systemctlArgs(c).join(" ")}`);
     return runSystemctl(c, { env: io.env, timeoutMs: ms });
   };
+  const failed = (c: SystemctlCall, r: CtlResult, after: string) => {
+    const why = r.missing ? r.err : `${r.timedOut ? "it did not finish in time" : `exit ${r.code}`}${r.err.trim() ? `: ${r.err.trim().split("\n").slice(-3).join(" / ")}` : ""}`;
+    complain(`systemctl ${systemctlArgs(c).join(" ")} failed (${why}). ${after}`);
+    return 1;
+  };
+  if (p.sub === "uninstall") {
+    // (Stage 6.7c, D362) to the end: disable --now (when systemd knows it), remove the file, daemon-reload, reset-failed
+    if (!st) { say(`no unit at ${file}: nothing to remove`); return 0; }
+    if (!ours(old) && !p.force) { complain(`${file}${what}: not removed (--force removes it)`); return 1; }
+    const known = (await systemctl({ verb: "show", unit: UNIT, props: ["LoadState"] }, CTL_QUERY_MS, true)).out.trim() === "loaded";
+    if (known) {
+      const off: SystemctlCall = { verb: "disable", unit: UNIT, now: true };
+      const r = await systemctl(off, CTL_JOB_MS);
+      if (r.code !== 0) return failed(off, r, `${file} is still there.`);
+    }
+    rmSync(file, { force: true }); // (a link itself, not what it points to)
+    say(`removed ${file}`);
+    const reload: SystemctlCall = { verb: "daemon-reload" };
+    const r = await systemctl(reload);
+    if (r.code !== 0) return failed(reload, r, "The unit file is gone; systemd forgets it at its next reload.");
+    // a unit that had failed stays in the manager's memory as failed until this
+    if ((await systemctl({ verb: "show", unit: UNIT, props: ["ActiveState"] }, CTL_QUERY_MS, true)).out.trim() === "failed") await systemctl({ verb: "reset-failed", unit: UNIT });
+    say(`piayn's systemd service is gone: nothing of it runs, or starts at login. Run piayn again with \`${self} serve ...\`, or as a service with \`${self} service install ...\`.`);
+    return 0;
+  }
+
+  // (Stage 6.7b, D362) install, to the end
   // nothing is written while another piayn holds the home the service would use (the service would exit 3): only the
   // unit's own server may (its main process, the supervisor, or that one's child, the server)
   const serveHome = p.values.has("home") ? absolute(p.values.get("home")!, { cwd: io.cwd, home }) : env.PIAYN_HOME ?? join(home, ".piayn");
@@ -323,17 +338,13 @@ export async function serviceCommand(args: readonly string[], io: ServiceIo): Pr
   } else say(`${file} is already this unit`);
 
   // systemd: load it (the manager's own unit folders must be the ones it was written to), enable it, start or restart it
-  const failed = (c: SystemctlCall, r: CtlResult) => {
-    const why = r.missing ? r.err : `${r.timedOut ? "it did not finish in time" : `exit ${r.code}`}${r.err.trim() ? `: ${r.err.trim().split("\n").slice(-3).join(" / ")}` : ""}`;
-    complain(`systemctl ${systemctlArgs(c).join(" ")} failed (${why}). The unit is at ${file}; nothing more was done.`);
-    return 1;
-  };
+  const after = `The unit is at ${file}; nothing more was done.`;
   const fragment = async () => (await systemctl({ verb: "show", unit: UNIT, props: ["FragmentPath"] }, CTL_QUERY_MS, true)).out.trim();
   let loaded = written ? "" : await fragment();
   if (written || realMaybe(loaded) !== realMaybe(file)) {
     const reload: SystemctlCall = { verb: "daemon-reload" };
     const r = await systemctl(reload);
-    if (r.code !== 0) return failed(reload, r);
+    if (r.code !== 0) return failed(reload, r, after);
     loaded = await fragment();
   }
   if (realMaybe(loaded) !== realMaybe(file)) {
@@ -346,7 +357,7 @@ export async function serviceCommand(args: readonly string[], io: ServiceIo): Pr
   const steps: SystemctlCall[] = !running ? [{ verb: "enable", unit: UNIT, now: true }] : written ? [{ verb: "enable", unit: UNIT }, { verb: "restart", unit: UNIT }] : [{ verb: "enable", unit: UNIT }];
   for (const c of steps) {
     const r = await systemctl(c, CTL_JOB_MS);
-    if (r.code !== 0) return failed(c, r);
+    if (r.code !== 0) return failed(c, r, after);
   }
 
   // up: the address answers and the home's lock is held (a piayn took it; another program on the port never does)
@@ -373,7 +384,7 @@ export async function serviceCommand(args: readonly string[], io: ServiceIo): Pr
   say(`  its state:   systemctl --user status ${SERVICE_NAME}`);
   say(`  restart it:  systemctl --user restart ${SERVICE_NAME}      (or in the app: Settings > General > Restart server)`);
   say(`  change it:   ${self} service install <the serve options you want>`);
-  say(`  undo:        systemctl --user disable --now ${SERVICE_NAME} && ${self} service uninstall && systemctl --user daemon-reload`);
+  say(`  undo:        ${self} service uninstall`);
   if (!lingers(io.env)) say("note: to have it start at boot and keep running after you log out, run `loginctl enable-linger` once (piayn does not: it is a setting of your account in systemd-logind, not of this service, and it may ask for a password)");
   say(`The service has systemd's environment with ${["PATH", ...SERVICE_ENV.filter((k) => k !== "PATH" && text.includes(`"${k}=`))].join(", ")} from here; a key your models.json names as $VAR is not copied (give it with \`systemctl --user edit ${SERVICE_NAME}\`: Environment=NAME=value).`);
   return 0;
@@ -411,17 +422,6 @@ async function waitUp(o: { host: string; port: number; lock: string; ms: number;
 
 /** A word for the shell lines it prints (single quotes unless plain). */
 const shellWord = (v: string) => (PLAIN_WORD.test(v) ? v : `'${v.replaceAll("'", `'\\''`)}'`);
-
-/** The links systemctl enable makes to the unit (*.wants, *.requires, *.upholds) in these unit folders. */
-function enabledLinks(dirs: string[]): string[] {
-  const out: string[] = [];
-  for (const dir of dirs) {
-    let names: string[] = [];
-    try { names = readdirSync(dir).filter((n) => /\.(wants|requires|upholds)$/.test(n)); } catch { continue; }
-    for (const n of names) if (lstatMaybe(join(dir, n, UNIT))) out.push(join(dir, n, UNIT));
-  }
-  return out;
-}
 
 /** Whether systemd keeps the user's manager without a login (loginctl enable-linger). Unknown counts as yes. */
 function lingers(env: Record<string, string | undefined>): boolean {

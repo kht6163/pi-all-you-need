@@ -78,8 +78,8 @@ piayn service uninstall [--force]
               (enable and restart when it runs), and waits up to 30 s for the address to answer (else
               systemd's status and the last 30 log lines, exit 1). Run it again to change the options
   print       print the unit, write nothing
-  uninstall   remove the unit; not while it is enabled (systemctl --user disable --now piayn first), nor one
-              piayn did not write unless --force
+  uninstall   one command back: systemctl --user disable --now piayn, removes the unit (one piayn did not
+              write only with --force), systemctl --user daemon-reload (and reset-failed when it had failed)
 
 Serve options passed on (checked as serve checks them): --host ADDR, --port N, --auth off|token, --model REF,
   --thinking LEVEL, --code-mode MODE, --allowed-host LIST, --home DIR (made absolute), --secure-cookie;

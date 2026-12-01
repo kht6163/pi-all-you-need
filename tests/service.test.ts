@@ -172,7 +172,7 @@ describe("piayn service", () => {
     expect(w.sd.unit("piayn.service")).toEqual({ fragment: w.unit, active: "active", enabled: true, starts: 1 });
     const self = `${BUN} ${ROOT}/bin/piayn.ts`;
     for (const line of [`wrote ${w.unit}`, "systemctl --user daemon-reload", "systemctl --user enable --now piayn.service", `waiting for piayn at http://127.0.0.1:${web.port}/ ...`,
-      `piayn runs as the systemd user service piayn.service at http://127.0.0.1:${web.port}/`, "journalctl --user -u piayn -f", "systemctl --user status piayn", "systemctl --user restart piayn", `systemctl --user disable --now piayn && ${self} service uninstall && systemctl --user daemon-reload`, `${self} service install <the serve options you want>`,
+      `piayn runs as the systemd user service piayn.service at http://127.0.0.1:${web.port}/`, "journalctl --user -u piayn -f", "systemctl --user status piayn", "systemctl --user restart piayn", `undo:        ${self} service uninstall\n`, `${self} service install <the serve options you want>`,
       "run `loginctl enable-linger` once", "a key your models.json names as $VAR is not copied"]) expect([line, first.out.includes(line)]).toEqual([line, true]);
     expect(first.out).not.toContain("piayn does not run systemctl");
 
@@ -291,50 +291,63 @@ describe("piayn service", () => {
     expect([existsSync(w.unit), untouched(w)]).toEqual([false, true]);
   }, 30_000);
 
-  test("uninstall: refused while enabled (a .wants link) or for a unit piayn did not write; removes it otherwise; nothing to remove is fine", () => {
+  test("uninstall, to the end (Stage 6.7c, D362): disable --now, the file removed, daemon-reload; reset-failed for a unit that had failed; nothing to remove is fine", async () => {
+    const w = world();
+    expect((await run(w, ["service", "install", ...live(w)])).code).toBe(0);
+    const before = w.sd.verbs().length;
+    const gone = await run(w, ["service", "uninstall"]);
+    expect([gone.code, gone.err, existsSync(w.unit)]).toEqual([0, "", false]);
+    expect(w.sd.verbs().slice(before)).toEqual(["show piayn.service -p LoadState --value", "disable --now piayn.service", "daemon-reload", "show piayn.service -p ActiveState --value"]);
+    expect(w.sd.unit("piayn.service")).toEqual({ fragment: undefined, active: "inactive", enabled: false, starts: 1 });
+    for (const line of ["systemctl --user disable --now piayn.service", `removed ${w.unit}`, "systemctl --user daemon-reload", "piayn's systemd service is gone", `${BUN} ${ROOT}/bin/piayn.ts service install ...`]) expect([line, gone.out.includes(line)]).toEqual([line, true]);
+    const none = await run(w, ["service", "uninstall"]);
+    expect([none.code, none.out, w.sd.verbs().length]).toEqual([0, `no unit at ${w.unit}: nothing to remove\n`, before + 4]);
+
+    // one that had failed (systemd keeps it, failed, until reset-failed)
+    expect((await run(w, ["service", "install", ...live(w)])).code).toBe(0);
+    w.sd.set("units/piayn.service.active", "failed\n");
+    const n = w.sd.verbs().length;
+    expect((await run(w, ["service", "uninstall"])).code).toBe(0);
+    expect(w.sd.verbs().slice(n)).toEqual(["show piayn.service -p LoadState --value", "disable --now piayn.service", "daemon-reload", "show piayn.service -p ActiveState --value", "reset-failed piayn.service"]);
+    expect(w.sd.trapped()).toEqual([]);
+  }, 60_000);
+
+  test("uninstall: a file piayn did not write, or a link, only with --force (what a link pointed to stays); a folder never; one systemd does not know is only removed; a disable that fails removes nothing", async () => {
     const w = world();
     place(w);
-    const wants = join(w.home, ".config", "systemd", "user", "default.target.wants");
-    mkdirSync(wants);
-    symlinkSync(w.unit, join(wants, "piayn.service"));
-    const enabled = cli(w, ["service", "uninstall"]);
-    expect([enabled.code, enabled.err.includes("systemctl --user disable --now piayn"), existsSync(w.unit)]).toEqual([1, true, true]);
-    rmSync(join(wants, "piayn.service"));
-    // enabled for this boot only (systemctl --user enable --runtime: $XDG_RUNTIME_DIR/systemd/user), or required
-    const runtime = join(w.dir, "run"), req = join(runtime, "systemd", "user", "default.target.requires");
-    mkdirSync(req, { recursive: true });
-    symlinkSync(w.unit, join(req, "piayn.service"));
-    const runtimeEnabled = cli(w, ["service", "uninstall"], { XDG_RUNTIME_DIR: runtime });
-    expect([runtimeEnabled.code, runtimeEnabled.err.includes("default.target.requires"), existsSync(w.unit)]).toEqual([1, true, true]);
-
     writeFileSync(w.unit, "[Service]\nExecStart=/bin/true\n");
-    const foreign = cli(w, ["service", "uninstall"]);
-    expect([foreign.code, foreign.err.includes("--force"), existsSync(w.unit)]).toEqual([1, true, true]);
-    place(w);
+    const foreign = await run(w, ["service", "uninstall"]);
+    expect([foreign.code, foreign.err.includes("piayn did not write it): not removed (--force removes it)"), existsSync(w.unit), w.sd.calls()]).toEqual([1, true, true, []]);
+    // (systemd has never loaded it: this fake's daemon-reload did not run, so no disable)
+    const forced = await run(w, ["service", "uninstall", "--force"]);
+    expect([forced.code, existsSync(w.unit)]).toEqual([0, false]);
+    expect(w.sd.verbs()).toEqual(["show piayn.service -p LoadState --value", "daemon-reload", "show piayn.service -p ActiveState --value"]);
 
-    // a link (systemctl link) or a folder there: not removed without --force; a folder never
     const target = join(w.dir, "linked.service");
-    writeFileSync(target, readFileSync(w.unit, "utf8"));
-    rmSync(w.unit);
+    writeFileSync(target, cli(w, ["service", "print", ...SERVE]).out);
     symlinkSync(target, w.unit);
-    expect(cli(w, ["service", "uninstall"]).code).toBe(1);
-    expect(cli(w, ["service", "uninstall", "--force"]).code).toBe(0);
+    const linked = await run(w, ["service", "uninstall"]);
+    expect([linked.code, linked.err.includes("a link"), lstatSync(w.unit).isSymbolicLink()]).toEqual([1, true, true]);
+    expect((await run(w, ["service", "uninstall", "--force"])).code).toBe(0);
     expect([existsSync(w.unit), existsSync(target)]).toEqual([false, true]);
-    mkdirSync(w.unit);
-    const folder = cli(w, ["service", "uninstall", "--force"]);
-    expect([folder.code, folder.err.includes("is a folder"), lstatSync(w.unit).isDirectory()]).toEqual([1, true, true]);
-    expect(cli(w, ["service", "install", "--force", ...SERVE]).code).toBe(1);
-    rmSync(w.unit, { recursive: true });
-    place(w);
 
-    const gone = cli(w, ["service", "uninstall"]);
-    expect([gone.code, gone.err, existsSync(w.unit)]).toEqual([0, "", false]);
-    expect(gone.out).toContain(`removed ${w.unit}`);
-    expect(gone.out).toContain("systemctl --user daemon-reload");
-    const none = cli(w, ["service", "uninstall"]);
-    expect([none.code, none.out.includes("no unit")]).toEqual([0, true]);
-    expect(lstatSync(wants).isDirectory()).toBe(true); // (systemctl's folder is left alone)
-    expect(untouched(w)).toBe(true);
+    mkdirSync(w.unit);
+    const n = w.sd.calls().length;
+    for (const args of [["service", "uninstall", "--force"], ["service", "install", "--force", ...SERVE]]) {
+      const folder = await run(w, args);
+      expect([args[1], folder.code, folder.err.includes("is a folder: not touched"), lstatSync(w.unit).isDirectory()]).toEqual([args[1], 1, true, true]);
+    }
+    expect(w.sd.calls().length).toBe(n);
+    rmSync(w.unit, { recursive: true });
+
+    // a disable that fails: what systemctl said, the file kept, nothing after it
+    expect((await run(w, ["service", "install", ...live(w)])).code).toBe(0);
+    w.sd.set("fail/disable", "Failed to disable unit: Access denied\n");
+    const m = w.sd.verbs().length;
+    const denied = await run(w, ["service", "uninstall"]);
+    expect([denied.code, denied.err.includes("systemctl --user disable --now piayn.service failed (exit 1: Failed to disable unit: Access denied)"), existsSync(w.unit)]).toEqual([1, true, true]);
+    expect(w.sd.verbs().slice(m)).toEqual(["show piayn.service -p LoadState --value", "disable --now piayn.service"]);
+    expect(w.sd.trapped()).toEqual([]);
   }, 60_000);
 
   test("the environment: piayn's settings copied when set (a relative home resolved), keys and test switches never; $XDG_CONFIG_HOME when absolute", async () => {
