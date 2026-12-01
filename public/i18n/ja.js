@@ -1238,33 +1238,6 @@
     // the top bar's menu button with no session open (Stage 4.7s): opens the launcher
     "home.menu": "操作と設定 ({keys})",
 
-    // ---- host-mode
-    // projects without a sandbox (Stage 4.7c, D220): the host-projects switch, Settings > Projects' sandbox line and its dialog
-    "ext.host-projects.title": "サンドボックスなしのプロジェクト",
-    "ext.host-projects.desc": "オンの間は新しく追加するローカルプロジェクトがサンドボックスなしで始まり、設定 > プロジェクトでプロジェクトごとにサンドボックスをオフにしたりオンに戻したりできます(既存のプロジェクトはそれぞれの設定のまま)。サンドボックスなしのプロジェクトの bash、ファイルツール、バックグラウンドタスク、!コマンド、言語サーバーは、このマシン上でサーバーを実行しているアカウントとして直接動きます。実際の HOME(~/.ssh、git・gh のサインイン)、ネットワーク、プロジェクト外のパスにも届きます。--auth off では、このサーバーに届く誰でも(tailnet のピア、このマシンのローカルプロセス)そのようなプロジェクトを通じてこのマシンでコマンドを実行できます。オフにすると、すべてのプロジェクトがサンドボックス内で動きます(プロジェクトの設定は残ります)。",
-    "hm.line.sandbox": "サンドボックス内で実行",
-    "hm.line.host": "サンドボックスオフ:このマシンで直接実行",
-    "hm.line.switchOff": "サンドボックスオフに設定済み。今はサンドボックス内で実行(設定 > 拡張機能でオフ)",
-    "hm.line.unsafe": "サンドボックスオフに設定済み。今はサンドボックス内で実行(プロジェクト「{project}」が piayn のデータフォルダーか HOME を含みます)",
-    "hm.line.overlap": "サンドボックスオフに設定済み。今はサンドボックス内で実行(サンドボックス内のプロジェクト「{project}」とフォルダーが重なります)",
-    "hm.turnOff": "サンドボックスをオフ",
-    "hm.turnOn": "サンドボックスをオン",
-    "hm.confirmTitle": "「{name}」のサンドボックスをオフにしますか?",
-    "hm.confirmWhat": "このプロジェクトの bash、ファイルツール、バックグラウンドタスク、!コマンド、言語サーバーが、このマシン上でサーバーを実行しているアカウントとして直接動きます。実際の HOME(~/.ssh、git・gh のサインイン)、piayn 自身のキーファイル、ネットワーク、プロジェクト外のパスにも届きます。モデルが悪い指示に従うと、このマシンの何でも変更できます。",
-    "hm.confirmAuth": "--auth off では、このサーバーに届く誰でもこのプロジェクトを通じてこのマシンでコマンドを実行できます。",
-    "hm.confirmBack": "ここでいつでもオンに戻せます。設定 > 拡張機能の「サンドボックスなしのプロジェクト」をオフにすると、すべてのプロジェクトがすぐにサンドボックスに戻ります。",
-    "hm.confirmOk": "サンドボックスをオフ",
-    "hm.cancel": "キャンセル",
-    "hm.savedOff": "「{name}」のサンドボックスをオフにしました",
-    "hm.savedOn": "「{name}」のサンドボックスをオンに戻しました",
-    "hm.pickerNote": "「サンドボックスなしのプロジェクト」がオンのため、このフォルダーはサンドボックスなしで追加されます。ツールはこのマシンで直接動きます(設定 > プロジェクトでオンに戻せます)。",
-    "err.host_projects_off": "設定 > 拡張機能で「サンドボックスなしのプロジェクト」がオフです。",
-    "err.sandbox_confirm": "確認したフォルダーがこのプロジェクトのフォルダーと違います。一覧を再読み込みしてやり直してください。",
-    "err.bad_sandbox": "リクエストが正しくありません。",
-    "err.host_unsafe_project": "プロジェクト「{project}」が piayn のデータフォルダー($PIAYN_HOME/data)か、サンドボックスなしのコマンドが使う HOME を含む(またはデータフォルダーの中にある)ため、どのプロジェクトもサンドボックスをオフにできません。そのプロジェクトを一覧から外してください(フォルダーは削除されません)。",
-    "err.host_overlap": "サンドボックス内で動くプロジェクト「{project}」がこのプロジェクトのフォルダーを含むかその中にあるため、サンドボックスをオフにできません。そのプロジェクトを一覧から外すか、そのプロジェクトのサンドボックスもオフにしてください。",
-    "err.host_remote_project": "SSH リモートプロジェクトには、このマシンのサンドボックスがありません。",
-
     // ---- incoming
     // A session's "Incoming automation" sheet (Stage 5.6l, public/app.d/incoming.js): its scheduled messages, PR watches and webhooks, read only
     "inc.menu": "受信する自動化…",

@@ -23,7 +23,7 @@ function openExtension(id) {
 }
 /**
  * GET /api/extensions for everyone who asks while one is under way (Stage 5.3k, review fe-perf §2): the features that read
- * their switch when a stream opens (push, spend, session-tags, design, host-mode), ssh's first look, and this tab's
+ * their switch when a stream opens (push, spend, session-tags, design; host-mode's until Stage 6.5b), ssh's first look, and this tab's
  * load, so a stream's open sends one, not one each (five on every session switch). Shared only while it runs; each caller
  * keeps its own guard against an older answer (a seq, the list's revision). The answer is read, never changed.
  */

@@ -8,7 +8,10 @@
 // stTabIntoView, settingsTab 17; css.d/extensions.css), checked in a real page by tests/e2e.d/mcp.ts at 390 / 360 / 320 px.
 import { describe, expect, test } from "bun:test";
 import { I18N_LOCALES } from "../src/static.ts";
-import { appSource, between, cssSource, extSwitchSource, fnBody, hookFns, hooks, htmlSource, loadLib, missingFrom, missingKeys, publicSource, sseFns, sseRegs, withLocale } from "./helpers/source.ts";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { ROOT } from "./helpers/env.ts";
+import { appSource, between, cssSource, extSwitchSource, fnBody, hookFns, hooks, htmlSource, isDictionary, loadLib, missingFrom, missingKeys, publicSource, sseFns, sseRegs, uiSources, withLocale } from "./helpers/source.ts";
 import { FakeEl, fakeDoc } from "./helpers/fakedom.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -78,8 +81,8 @@ describe("Settings > Extensions: a group's card (GitHub)", () => {
   test("extensionGroups: the members on one entry where the first stands, in the server's order (also apart, or one alone)", () => {
     for (const f of ["pr-watch", "push", "pr-comment"]) expect(publicSource(`lib.d/${f}.js`)).toContain(`api.registerExtensionGroup("github", "${f}");`);
     const ids = (out: any[]) => out.map((g) => (g.group ? `${g.group}[${g.rows.map((r: any) => r.id).join(",")}]` : g.row.id));
-    expect(ids(UI.extensionGroups([row("memory"), row("webhooks"), row("pr-watch"), row("push"), row("pr-comment"), row("host-projects")])))
-      .toEqual(["memory", "webhooks", "github[pr-watch,push,pr-comment]", "host-projects"]);
+    expect(ids(UI.extensionGroups([row("memory"), row("webhooks"), row("pr-watch"), row("push"), row("pr-comment"), row("subagents")])))
+      .toEqual(["memory", "webhooks", "github[pr-watch,push,pr-comment]", "subagents"]);
     expect(ids(UI.extensionGroups([row("push"), row("mcp"), row("pr-watch")]))).toEqual(["github[push,pr-watch]", "mcp"]);
     expect(ids(UI.extensionGroups([row("pr-comment")]))).toEqual(["github[pr-comment]"]);
     expect([UI.extensionGroups(null), UI.extensionGroups([])]).toEqual([[], []]);
@@ -206,15 +209,15 @@ describe("Settings > Extensions in the page", () => {
     expect([first, h.extEventBody(ev) === first, h.extEventBody(ev) === first, reads]).toEqual([list, true, true, 1]);
     expect(h.extEventBody({ data: "{" })).toBeNull();
     // every reader of the switches uses them: no other GET of the list, no handler of the event parses it itself
-    for (const f of ["push", "spend", "session-tags", "design", "host-mode", "ssh", "extensions"]) {
+    for (const f of ["push", "spend", "session-tags", "design", "ssh", "extensions"]) {
       const src = publicSource(`app.d/${f}.js`);
       expect([f, [...src.matchAll(/api\("\/api\/extensions"\)/g)].length]).toEqual([f, f === "extensions" ? 1 : 0]);
     }
     const handlers = sseRegs(app).filter((r) => r.event === "extensions").map((r) => r.fn);
-    for (const fn of ["onExtensionsEvent", "onMemSwitch", "onMcpSwitch", "onPipSwitch", "onPushSwitch", "onSpendSwitch", "onTagSwitch", "hmSwitch", "onDesignSwitch", "onSshSwitch"]) expect(handlers).toContain(fn);
+    for (const fn of ["onExtensionsEvent", "onMemSwitch", "onMcpSwitch", "onPipSwitch", "onPushSwitch", "onSpendSwitch", "onTagSwitch", "onDesignSwitch", "onSshSwitch"]) expect(handlers).toContain(fn);
     for (const fn of handlers.filter((f) => /^\w+$/.test(f))) expect([fn, fnBody(app, fn).includes("JSON.parse(ev.data)"), fnBody(app, fn).includes("extEventBody(ev)")]).toEqual([fn, false, true]);
     // a stream's open: the switch readers share it, also while Settings > Extensions shows (that tab's load joins it)
-    for (const fn of ["loadPushSwitch", "loadSpendSwitch", "loadTagSwitch", "onDesignStreamOpen", "hmStreamOpen"]) {
+    for (const fn of ["loadPushSwitch", "loadSpendSwitch", "loadTagSwitch", "onDesignStreamOpen"]) {
       expect([fn, fnBody(app, fn).includes("await extSwitches()"), fnBody(app, fn).includes('settingsTab === "extensions"')]).toEqual([fn, true, false]);
     }
   });
@@ -258,5 +261,23 @@ describe("Settings > Extensions in the page", () => {
     expect(open[0]!.order % 10).toBe(3);
     for (const stream of ["session", "list"] as const) expect(sseFns(app, stream, "open")).toContain("onExtensionsStreamOpen");
     expect(fnBody(app, "onExtensionsStreamOpen")).toEndWith('{\n  if (page === "settings" && settingsTab === "extensions") loadExtensions();');
+  });
+
+  // Stage 6.5b (D353): the host mode's switch "host-projects" (Stage 4.7c, D220) went from the server in 6.5a; its page
+  // went with it: the three fragments, Settings > Projects' sandbox line, button and dialog, the topbar chip's shield,
+  // the folder picker's note, the switch's texts and the route's codes in every language, the shield-off icon
+  test("(Stage 6.5b) no host mode in the page: no fragment, no handler, no texts, no icon", () => {
+    const sources = uiSources();
+    expect(sources.map((s) => s.name).filter((n) => /host-mode/.test(n))).toEqual([]);
+    expect(["app.d/host-mode.js", "lib.d/host-mode.js", "css.d/host-mode.css"].filter((f) => existsSync(join(ROOT, "public", f)))).toEqual([]);
+    const app = appSource();
+    for (const h of ["projectRow", "projectChip", "pickerFoot"]) expect([h, hookFns(app, h)]).toEqual([h, []]);
+    expect(sseRegs(app).filter((r) => /^hm[A-Z]/.test(r.fn)).map((r) => r.fn)).toEqual([]);
+    expect(["host-projects", "/sandbox`", "hostMode", "shield-off", "sp-sandbox", "hm-chip", "hm-pk-note"].filter((w) => sources.some((s) => !isDictionary(s.name) && s.src.includes(w)))).toEqual([]);
+    expect(Object.keys(UI).filter((k) => /^hostMode/.test(k))).toEqual([]);
+    for (const loc of I18N_LOCALES) {
+      const d = publicSource(`i18n/${loc}.js`);
+      expect([loc, [...d.matchAll(/^\s*"((?:ext\.host-projects|hm)\.[\w.-]+|err\.(?:host_projects_off|sandbox_confirm|bad_sandbox|host_unsafe_project|host_overlap|host_remote_project))":/gm)].map((m) => m[1]), d.includes("// ---- host-mode")]).toEqual([loc, [], false]);
+    }
   });
 });
