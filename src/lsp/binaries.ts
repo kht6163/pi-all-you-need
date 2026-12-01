@@ -2,8 +2,8 @@
 // D177; the owner's choice 2026-10-26: "install the Rust language server on that computer", not detect one): today
 // rust-analyzer. The server downloads the official release asset for the target's OS and CPU (a pinned version, each
 // asset's sha256 pinned here), checks the hash, and keeps it in $PIAYN_HOME/data/lsp/bin/<name>-<version>/<target>/
-// (the gzip as downloaded, then the unpacked executable). A local project's sandbox binds that folder read-only at
-// LSP_BIN_MOUNT; an SSH host gets the unpacked binary uploaded over the run mode (src/ssh/remote.ts lspBinary) into
+// (the gzip as downloaded, then the unpacked executable). A local project's server runs it from there (Stage 6.4a: a
+// sandbox bound that folder read-only before); an SSH host gets the unpacked binary uploaded over the run mode (src/ssh/remote.ts lspBinary) into
 // ~/.cache/piayn/lsp/bin/: the host itself needs no network and no toolchain.
 // Egress (AGENTS.md: reviewed like the others): HTTPS GET of the pinned URL only, redirects followed only to GitHub's
 // release-asset hosts, 120 s, at most 64 MiB, refused unless the sha256 matches. PIAYN_LSP_BIN_MANIFEST (tests: a JSON
@@ -13,8 +13,6 @@ import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-/** Where a local sandbox sees the downloaded binaries (read-only). */
-export const LSP_BIN_MOUNT = "/run/piayn/lsp-bin";
 export type LspTarget = "linux-x64" | "linux-arm64" | "darwin-x64" | "darwin-arm64";
 export type BinaryManifest = { version: string; assets: Partial<Record<LspTarget, { url: string; sha256: string }>> };
 
@@ -124,7 +122,7 @@ export function ensureBinary(name: BinaryName, target: LspTarget): Promise<{ dir
   return p;
 }
 
-/** A binary's place relative to the folder (for LSP_BIN_MOUNT and an SSH host's copy). */
+/** A binary's place relative to the folder (here and in an SSH host's copy). */
 export const binaryRel = (name: BinaryName, version: string, target: LspTarget) => `${name}-${version}/${target}`;
 const REL = /^[a-z-]+-[0-9A-Za-z.-]+\/[a-z0-9-]+$/;
 /** The SSH host's install of a binary: the gzip on stdin, unpacked beside a .ok mark; prints "ok <home>". */

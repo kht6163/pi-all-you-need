@@ -13,7 +13,6 @@ import { summarize } from "../src/agent.ts";
 import { BG_PUSH_MS, BG_QUIET_MS, BgOutput, BgRefused, BgTextPipe, bgCommand, bgDuration, bgMessage, bgOutcome, bgTail, MAX_BG_COMMAND, OutputLog, QuietWatch, type BgRecord, type BgTimers } from "../src/background.ts";
 import { maskAll, registerSecret } from "../src/mask.ts";
 import * as BGS from "../src/background.ts";
-import { bwrapAvailable } from "../src/sandbox.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, newSession, sseEvents, stateOf, type Client } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
@@ -201,7 +200,7 @@ describe("src/background.ts", () => {
   });
 });
 
-describe.skipIf(!bwrapAvailable())("background tasks over HTTP (the project's sandbox)", () => {
+describe("background tasks over HTTP (the project's sandbox)", () => {
   const home = join(tmp, "home");
   const P = join(tmp, "proj");
   mkdirSync(P, { recursive: true });

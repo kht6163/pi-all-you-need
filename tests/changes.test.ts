@@ -10,7 +10,6 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { join } from "node:path";
 import { parseNumstat, parseStatus, piEdits } from "../src/changes.ts";
 import { sessionEdits, summarize, REVERT_ENTRY_KIND } from "../src/agent.ts";
-import { bwrapAvailable } from "../src/sandbox.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { hostGitFor } from "./helpers/git.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
@@ -297,7 +296,7 @@ describe("GET /changes, /changes/diff, POST /changes/revert", () => {
     expect((await post(`/api/sessions/${a}/changes/revert`, { path: "new.txt" })).j).toEqual({ ok: true, path: "new.txt", kind: "deleted" });
   }, 60000);
 
-  test.skipIf(!hasGit || !bwrapAvailable())("revert is refused while a \"!\" command runs: its own (409 session_busy) or another root session's (409 sessions_busy)", async () => {
+  test.skipIf(!hasGit)("revert is refused while a \"!\" command runs: its own (409 session_busy) or another root session's (409 sessions_busy)", async () => {
     const B = busyRepo("busy-shell");
     const a = await session(B), b = await session(B);
     expect((await post(`/api/sessions/${a}/shell`, { command: `sleep 30.${TAG}` })).status).toBe(202);

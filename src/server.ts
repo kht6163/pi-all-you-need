@@ -46,7 +46,6 @@ import { createHostKeys, GH_START_WAIT_MS, piAgentDir, piAgentLabel } from "./ho
 import { type ModelResult, PROVIDER_ID, thinkingWarning } from "./models.ts";
 import { ProviderError, ProviderStore } from "./provider.ts";
 import { rotatingLog } from "./logfile.ts";
-import { bwrapAvailable } from "./sandbox.ts";
 import { createConfinedEnv } from "./confined-env.ts";
 import { buildFsHelper } from "./fs-pool.ts";
 import { reapProcessGroups } from "./reap.ts";
@@ -266,11 +265,11 @@ export async function serve(opts: ServeOptions) {
   // with no stored token currentTokenHash() is undefined and the sliding-window scan is skipped entirely.
   setTokenHashSource(() => auth.currentTokenHash());
   setMaskLog((l) => log(l)); // token-scan budget exhaustion notices (lengths only)
-  if (!bwrapAvailable()) { lock.release(); throw new Error("bubblewrap (bwrap) is not usable here; refusing to run tools unsandboxed"); }
 
   const reaped = reapProcessGroups(paths.pgids);
   log(`startup: reaped ${reaped.killed.length} leftover sandbox process group(s) ${JSON.stringify(reaped.killed)}, pruned ${reaped.pruned} pidfile(s)`);
-  // (Stage 5.8h, D314) a sandbox a dead server of this home left with PPID 1 (src/sandbox-orphans.ts), before any is started
+  // (Stage 5.8h, D314) a sandbox a dead server of this home left with PPID 1 (src/sandbox-orphans.ts; Stage 6.4e, D351:
+  // the server starts none any more, this stays one release for what an older version left)
   log(`startup: killed ${reapOrphanSandboxes(paths.run)} orphaned sandbox(es) of this home`);
   const mcp = createMcpManager({ paths, log: (l) => log(l) }); // MCP servers (Stage 3.7b, src/mcp/manager.ts): the store comes with registerMcpRoutes
   mcp.reapLeftovers(); // MCP processes a previous run left (Stage 3.7c; whatever the switch says)
@@ -1044,7 +1043,7 @@ export async function serve(opts: ServeOptions) {
   const { route, find: findRoute } = routeTable(INLINE_AREAS);
   registerLspRoutes({ route, json, log, manager: lsp.manager, enabled: () => extensions.isEnabled(LSP_EXTENSION) }); // Settings > LSP (Stage 3.9p)
   registerAboutRoutes({ route, json, log, agent, directory, provider, refState, defaultInfo, auth: authMode, supervised, boot: BOOT_ID, stub: !!opts.stub, pinned: !!opts.modelId, restart: () => void shutdown("restart", RESTART_CODE), cache: deviceCache }); // /api/version, /api/me, /api/restart (Stage 3.4d); /api/me's cache (Stage 4.3d)
-  registerDebugRoutes({ route, json, stub: !!opts.stub, streamCount: () => streams.size, hubStats, hubWork, sandboxes, agent }); // /api/debug/streams, /api/debug/sandboxes, PIAYN_STUB only (Stage 3.4e)
+  registerDebugRoutes({ route, json, stub: !!opts.stub, streamCount: () => streams.size, hubStats, hubWork, agent }); // /api/debug/streams, /api/debug/tasks, PIAYN_STUB only (Stage 3.4e)
   registerProviderRoutes({ route, json, log, codedError, agent, directory, flows, credentials, provider, defaultInfo, stub: !!opts.stub });
   registerEndpointRoutes({ route, json, log, endpoints, directory }); // OpenAI-compatible endpoints of Settings > Providers (Stage 4.7q, D229)
   registerProjectRoutes({ route, json, log, codedError, agent, directory, projects, commands, refState, purgeSessions, uploadsCache, sandboxes, backends, ssh: () => ssh.remote, hostModes });

@@ -9,7 +9,6 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { bwrapAvailable } from "../src/sandbox.ts";
 import { createConfinedEnv } from "../src/confined-env.ts";
 import { worktreeRootOf } from "../src/worktrees.ts";
 import { summarize, WORKTREE_ENTRY_KIND } from "../src/agent.ts";
@@ -149,7 +148,7 @@ describe("worktrees in the web UI (browser-less: lib.js / i18n, source checks of
   });
 });
 
-describe.skipIf(!bwrapAvailable() || !hasGit)("per-session worktrees over HTTP", () => {
+describe.skipIf(!hasGit)("per-session worktrees over HTTP", () => {
   const home = join(tmp, "home1");
   const P = join(tmp, "repo"), Q = join(tmp, "plain"), SUB = join(P, "inner"), WT = join(tmp, "linked");
   let s: Srv, c: Client, pid = "", qid = "", sid = "", sid2 = "";

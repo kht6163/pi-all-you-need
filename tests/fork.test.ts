@@ -9,7 +9,6 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { bwrapAvailable } from "../src/sandbox.ts";
 import { forkTitle, summarize, TITLE_MAX, uploadOwner } from "../src/agent.ts";
 import { I18N_LOCALES } from "../src/static.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
@@ -227,7 +226,7 @@ describe("POST /api/sessions/:id/fork", () => {
   }, 60000);
 });
 
-describe.skipIf(!bwrapAvailable() || !hasGit)("forks with their own git worktree", () => {
+describe.skipIf(!hasGit)("forks with their own git worktree", () => {
   const home = join(tmp, "home2");
   const R = join(tmp, "repo");
   let s: Srv, c: Client, pid = "";

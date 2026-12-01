@@ -8,13 +8,11 @@
 // the sandboxes that made those orphans.) Run:
 //   bun test tests/sandbox-orphans.test.ts
 import { describe, expect, test } from "bun:test";
-import { join } from "node:path";
-import { commandBwrapArgs } from "../src/sandbox.ts";
-import { bwrapBinds, isOrphanSandbox, type ProcRow } from "../src/sandbox-orphans.ts";
-import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { realpathSync } from "node:fs";
+import { bwrapBinds, bwrapPath, isOrphanSandbox, reapOrphanSandboxes, type ProcRow } from "../src/sandbox-orphans.ts";
+import { cleanEnv } from "./helpers/env.ts";
 
 cleanEnv();
-const tmp = tmpHome("piayn-orphans-");
 
 describe("which process is an orphaned sandbox of this home", () => {
   const RUN = "/home/u/.piayn/data/run", BW = "/usr/bin/bwrap", o = { runDir: RUN, uid: 1000, bwrap: BW };
@@ -66,14 +64,15 @@ describe("which process is an orphaned sandbox of this home", () => {
       expect([w, isOrphanSandbox(row([w, ...ENTRY, ...TAIL]), o)]).toEqual([w, false]);
     }
   });
-
-  test("the server's own sandbox argv reads to its command", () => {
-    const runDir = join(tmp, "parse", "run");
-    for (const l of [{ workspace: "/p", net: "off" as const, runDir }, { workspace: "/p", net: "proxy" as const, proxySocket: join(runDir, "proxy", "proxy.sock"), runDir, home: { src: join(tmp, "parse", "homes", "p1"), dst: "/run/piayn/home" }, readOnly: ["/q"] }]) {
-      const argv = ["/usr/bin/bwrap", ...commandBwrapArgs(runDir, l), ...CMD];
-      const { binds, end } = bwrapBinds(argv);
-      expect(argv.slice(end)).toEqual(CMD);
-      expect(binds).toContainEqual([join(runDir, "entry.sh"), "/run/piayn/entry.sh"]);
-    }
+  // (Stage 6.4e) src/sandbox.ts and its bwrapPath are gone: the reaper resolves the program itself, and without one
+  // looks for nothing (a host with no bwrap starts as it does)
+  test("bwrapPath: PIAYN_BWRAP's real path, else none when it names nothing; then the start reaps nothing", () => {
+    const was = process.env.PIAYN_BWRAP;
+    try {
+      process.env.PIAYN_BWRAP = "/usr/bin/../bin/true";
+      expect(bwrapPath()).toBe(realpathSync("/usr/bin/true"));
+      process.env.PIAYN_BWRAP = "/nonexistent/piayn-no-bwrap";
+      expect([bwrapPath(), reapOrphanSandboxes("/nonexistent/piayn-run")]).toEqual([undefined, 0]);
+    } finally { if (was === undefined) delete process.env.PIAYN_BWRAP; else process.env.PIAYN_BWRAP = was; }
   });
 });

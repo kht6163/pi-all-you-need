@@ -1,5 +1,4 @@
-// The commands' shell and environment (Stage 6.3n, D348: moved out of src/sandbox.ts, which exports them again, so they
-// stay when the sandbox goes): the tool environment (toolEnv: the bash tool's, run()'s and spawnLong()'s, the base of a
+// The commands' shell and environment (Stage 6.3n, D348: moved out of src/sandbox.ts, gone since Stage 6.4e, D351): the tool environment (toolEnv: the bash tool's, run()'s and spawnLong()'s, the base of a
 // host-mode command's, src/host-mode.ts), a host-mode project's shell script (hostShellScript, its pidfile folder
 // hostPidDir, its entry entry-host.sh) and the parent-death prefix of what the server starts (pdeathPrefix).
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
@@ -22,7 +21,7 @@ export const TOOL_ENV_ALLOWLIST = ["PATH", "HOME", "LANG", "TERM", "TZ"] as cons
 
 const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 
-/** The tool environment; `home` is HOME inside the sandbox (SCRATCH_HOME for a project; the root for a layout without a home: tests). */
+/** The tool environment with `home` as HOME (the base of what src/host-mode.ts hostToolEnv gives every project's commands). */
 export function toolEnv(home: string): Record<string, string> {
   return {
     PATH: "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",

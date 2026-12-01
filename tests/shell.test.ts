@@ -13,7 +13,6 @@ import { join } from "node:path";
 import * as A from "../src/agent.ts";
 import { summarize } from "../src/agent.ts";
 import { longestKnownSecret, registerSecret } from "../src/mask.ts";
-import { bwrapAvailable } from "../src/sandbox.ts";
 import { scheduleRequest } from "../src/schedules.ts";
 import { MAX_SHELL_COMMAND, runOutput, SHELL_CONTEXT_CHARS, SHELL_MAX_BYTES, ShellRefused, shellCommand, shellMessage, shellOutput, stripAnsi, tailLines, type ShellData } from "../src/shell.ts";
 import { registerShellRoutes } from "../src/features/shell.ts";
@@ -348,7 +347,7 @@ describe("!cmd over HTTP (the project's sandbox)", () => {
     expect((await c.post(`/api/sessions/${id}/shell/stop`, {})).status).toBe(404);
   }, 40000);
 
-  test.skipIf(!Bun.which("git") || !bwrapAvailable())("a session in its own worktree runs commands there", async () => {
+  test.skipIf(!Bun.which("git"))("a session in its own worktree runs commands there", async () => {
     const R = join(tmp, "repo");
     mkdirSync(R, { recursive: true });
     const hostGit = hostGitFor(tmp);

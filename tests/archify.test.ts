@@ -6,7 +6,7 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { ARCHIFY_ID, ARCHIFY_MOUNT, archifyBinds, archifyDir, archifyEnv, archifySkills } from "../src/archify.ts";
+import { ARCHIFY_ID, ARCHIFY_MOUNT, archifyDir, archifySkills } from "../src/archify.ts";
 import { extensions } from "../src/features/extensions.ts";
 import { createCommandSources, expandCommand, formatSkills } from "../src/prompts.ts";
 import { builtinPath, createConfinedEnv } from "../src/confined-env.ts";
@@ -111,17 +111,8 @@ describe.skipIf(!CHROME)("visual-check's browser, closed (Stage 5.9j)", () => {
   }, 30_000);
 });
 
-describe("in the sandbox", async () => {
-  const { ws, sh, sfs, sandbox } = await testSandbox(tmp);
-
-  test("binds and environment: the package read-only at the mount; Chrome and its variables only when the host has it", () => {
-    const binds = archifyBinds();
-    expect(binds.slice(0, 3)).toEqual(["--ro-bind", pkg, ARCHIFY_MOUNT]);
-    expect(binds.includes("/opt/google/chrome")).toBe(CHROME);
-    expect(archifyEnv()).toEqual({ ARCHIFY_UPDATE_CHECK_DISABLED: "1", ...(CHROME ? { ARCHIFY_CHROME: "/opt/google/chrome/chrome", ARCHIFY_CHROME_NO_SANDBOX: "1" } : {}) });
-    const r = sandbox(`head -3 ${ARCHIFY_MOUNT}/SKILL.md; echo $ARCHIFY_UPDATE_CHECK_DISABLED; touch ${ARCHIFY_MOUNT}/x 2>/dev/null && echo WRITABLE; echo done`);
-    expect(r.out).toBe("---\nname: archify\ndisable-model-invocation: true\n1\ndone\n");
-  });
+describe("the file tools (Stage 6.4e: the commands no longer see the package at the mount; the archify tool runs it)", async () => {
+  const { ws, sh, sfs } = await testSandbox(tmp);
 
   test("the file tools read the package at the mount (paths named there), never write it; other paths stay confined", async () => {
     const env: any = createConfinedEnv(ws, sh, { fs: sfs });
@@ -147,13 +138,4 @@ describe("in the sandbox", async () => {
     expect(builtinPath(`${ARCHIFY_MOUNT}x/SKILL.md`, ws)).toBeUndefined();
     expect(builtinPath(`${ARCHIFY_MOUNT}/SKILL.md`, ws)).toEqual({ host: join(pkg, "SKILL.md"), pkg, mount: ARCHIFY_MOUNT });
   });
-
-  test(`finalize renders a workflow in the sandbox with bun${CHROME ? ", Chrome's browser-check included" : " (no Chrome: browser-check skipped)"}`, () => {
-    writeFileSync(join(ws, "c.json"), read("examples/agent-tool-call.workflow.json"));
-    const r = sandbox(`bun ${ARCHIFY_MOUNT}/bin/archify.mjs finalize workflow c.json out.html --json`);
-    const receipt = JSON.parse(r.out.slice(r.out.indexOf("{")));
-    expect(receipt.gates).toEqual({ validate: "pass", deliver: "pass", check: "pass", "browser-check": CHROME ? "pass" : "skipped" });
-    expect(receipt.update?.status).not.toBe("current"); // no update check (disabled)
-    expect(readFileSync(join(ws, "out.html"), "utf8")).toContain("<html");
-  }, 60000);
 });

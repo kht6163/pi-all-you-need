@@ -28,7 +28,6 @@
 // Run: bun test tests/teams.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
-import { bwrapAvailable } from "../src/sandbox.ts";
 import { join } from "node:path";
 import { clipItems, MAX_TOOL_OUTPUT, searchText } from "../src/agent.ts";
 import { transcriptMarkdown } from "../src/export.ts";
@@ -607,17 +606,15 @@ describe("over HTTP (stub server)", () => {
     // the browser's file features follow it: the viewer's ".", a "!" command's folder
     const v = await c.get(`/api/sessions/${m}/view?path=.`);
     expect([v.status, v.j.kind, v.j.path, v.j.display]).toEqual([200, "dir", `${ws}/pkg/sub`, "."]);
-    if (bwrapAvailable()) {
-      const shells = (s: any) => (s.items ?? []).filter((x: any) => x.type === "shell");
-      expect((await c.post(`/api/sessions/${m}/shell`, { command: "pwd", context: false })).status).toBe(202);
-      const sh = await until(m, (s) => !s.shell && shells(s).length === 1 && shells(s)[0]);
-      expect([sh.status, sh.output]).toEqual(["done", `${ws}/pkg/sub\n`]);
-      // ...and its agent's own bash tool
-      const before = tools(await state(m)).length;
-      await send(c, m, `STUB_TOOL:bash ${JSON.stringify({ command: "pwd" })}`);
-      const b = await until(m, (s) => { const x = tools(s); return !s.busy && x.length > before && done(x.at(-1)) && x.at(-1); });
-      expect(String(b.output).trim()).toBe(`${ws}/pkg/sub`);
-    }
+    const shells = (s: any) => (s.items ?? []).filter((x: any) => x.type === "shell");
+    expect((await c.post(`/api/sessions/${m}/shell`, { command: "pwd", context: false })).status).toBe(202);
+    const sh = await until(m, (s) => !s.shell && shells(s).length === 1 && shells(s)[0]);
+    expect([sh.status, sh.output]).toEqual(["done", `${ws}/pkg/sub\n`]);
+    // ...and its agent's own bash tool
+    const before = tools(await state(m)).length;
+    await send(c, m, `STUB_TOOL:bash ${JSON.stringify({ command: "pwd" })}`);
+    const b = await until(m, (s) => { const x = tools(s); return !s.busy && x.length > before && done(x.at(-1)) && x.at(-1); });
+    expect(String(b.output).trim()).toBe(`${ws}/pkg/sub`);
     // a link inside the project: started where it points; an absolute path inside; a blank cwd: the lead's folder
     expect((await call(lead, { action: "start", name: "via-link", message: "hi", cwd: "in-link" })).output).toStartWith("Started via-link (session ");
     expect((await call(lead, { action: "list" })).output).toContain(", in pkg/sub): ");

@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { chromeDir } from "../src/archify.ts";
 import { builtinPath } from "../src/confined-env.ts";
 import { CHECK_CSP, readRunnerOutput, withCheckCsp } from "../src/design/check.ts";
-import { designBinds, designRunEnv, designSkills, DESIGN_RUNNER_MOUNT, DESIGN_SKILL_MOUNT } from "../src/design/mounts.ts";
+import { designRunEnv, designSkills, DESIGN_SKILL_MOUNT } from "../src/design/mounts.ts";
 import { chromeTmp, chromeWrapper } from "../src/host-chrome.ts";
 import { hostRun } from "../src/host-launch.ts";
 import { checkText, designCall } from "../src/design/tool.ts";
@@ -68,9 +68,7 @@ describe("the check's pieces", () => {
     expect(checkText({ status: "skipped", reason: "no browser", viewports: [] })).toBe("Check: skipped (no browser). The page was not rendered; read it over for errors yourself.");
   });
 
-  test("the mounts: the runner and the skill read-only; the check's environment on the host; the skill only while the switch is on, its references read from the host copy", () => {
-    const binds = designBinds();
-    expect(binds.slice(0, 6)).toEqual(["--ro-bind", expect.stringMatching(/src\/design\/runner$/), DESIGN_RUNNER_MOUNT, "--ro-bind", expect.stringMatching(/src\/design\/skill$/), DESIGN_SKILL_MOUNT]);
+  test("the check's environment on the host; the skill only while the switch is on, its references read from the host copy (Stage 6.4e: no mounts)", () => {
     expect(designSkills(() => false)).toEqual([]);
     expect(designSkills((id) => id === "design")).toEqual([{ dir: expect.stringMatching(/src\/design\/skill$/), mount: DESIGN_SKILL_MOUNT }]);
     expect(readFileSync(join(designSkills(() => true)[0]!.dir, "SKILL.md"), "utf8")).toContain("disable-model-invocation: true");

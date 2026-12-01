@@ -1,5 +1,5 @@
-// The address rules (Stage 6.3l, D348: moved out of src/netproxy.ts, which exports them again, so they stay when the
-// sandbox's egress proxy goes): which addresses the proxy denies, their classes, and one checked resolution.
+// The address rules (Stage 6.3l, D348: moved out of src/netproxy.ts, the sandbox's egress proxy, gone since Stage 6.4d,
+// D351): which addresses are denied, their classes, and one checked resolution.
 // - Denied: loopback, private, CGNAT (incl. Tailscale), link-local, multicast/reserved/broadcast (224.0.0.0+), unspecified,
 //   documentation/benchmark ranges, IPv6 ULA/link-local/site-local/multicast, IPv4-mapped/compatible, NAT64 and 6to4
 //   with a denied embedded IPv4 (local-use NAT64 64:ff9b:1::/48 and Teredo always), discard-only 100::/64, ORCHIDv2
@@ -7,7 +7,7 @@
 // - addressClass sorts what isDeniedAddress denies into loopback / tailnet / private / never (public is exactly what
 //   the proxy allows); resolveChecked resolves a name once and checks every address (`allow`: default the proxy's).
 // Users: the server's own egress (src/egress.ts: remote MCP, src/mcp/http.ts; the OpenAI-compatible endpoints,
-// src/endpoints.ts), the MCP settings (src/mcp/config.ts) and the proxy (src/netproxy.ts). Imports node's only.
+// src/endpoints.ts) and the MCP settings (src/mcp/config.ts). Imports node's only.
 import { lookup } from "node:dns/promises";
 import net from "node:net";
 import { networkInterfaces } from "node:os";

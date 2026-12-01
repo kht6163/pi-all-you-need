@@ -20,7 +20,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { bwrapAvailable } from "../src/sandbox.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
 import { poll } from "./helpers/poll.ts";
 import { gitHttpRemote, gitIn, HTTP_BACKEND, FAKE_GH_TOKEN, type GitHttpRemote } from "./helpers/git-remote.ts";
@@ -53,7 +52,7 @@ describe("the route's source", () => {
   });
 });
 
-describe.skipIf(!bwrapAvailable() || !HTTP_BACKEND)("push over HTTP (fake gh, loopback git-http-backend)", () => {
+describe.skipIf(!HTTP_BACKEND)("push over HTTP (fake gh, loopback git-http-backend)", () => {
   let s: Srv, c: Client, remote: GitHttpRemote, pid = "";
   const env = () => ({ HOME: fakeHome, PIAYN_GH: FAKE_GH, GH_CONFIG_DIR: cfg, GH_TOKEN: undefined, GITHUB_TOKEN: undefined, PIAYN_PUSH_REMOTE: `http://127.0.0.1:${remote.port}/` });
   beforeAll(async () => {

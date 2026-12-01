@@ -140,15 +140,14 @@ describe("global routes (Stage 3.0v)", () => {
     // Stage 3.4d: fetch()'s old inline version / me / restart blocks, each one exact path (their answers: session-routes)
     expect(routed(registerAboutRoutes)).toEqual(["version", "me", "restart"].map((x) => ({ paths: [`/api/${x}`], opts: {} })));
     // Stage 3.4e: fetch()'s old inline debug lines, each one exact path, registered whether or not PIAYN_STUB is set
-    expect(routed(registerDebugRoutes)).toEqual(["streams", "sandboxes", "tasks"].map((x) => ({ paths: [`/api/debug/${x}`], opts: {} }))); // (tasks: Stage 6.1m)
+    expect(routed(registerDebugRoutes)).toEqual(["streams", "tasks"].map((x) => ({ paths: [`/api/debug/${x}`], opts: {} }))); // (tasks: Stage 6.1m; sandboxes went in 6.4e)
   });
 
   test("debug routes: 404 not found without PIAYN_STUB (any method) and for a non-GET with it; GET with it answers (Stage 3.4e)", async () => {
     const handlers = (stub: boolean) => {
       const got = new Map<string, RouteHandler>();
       const json = (status: number, body: unknown) => Response.json(body, { status });
-      const sandboxes = { pools: 1, helpers: 2, helperPids: () => [4] };
-      registerDebugRoutes({ route: (p, _o, h) => { got.set(p as string, h); }, json, stub, streamCount: () => 5, hubStats: () => ({ hubs: 6 }), sandboxes: sandboxes as any, agent: { codemode: { stats: () => ({ n: 7 }) } } as any });
+      registerDebugRoutes({ route: (p, _o, h) => { got.set(p as string, h); }, json, stub, streamCount: () => 5, hubStats: () => ({ hubs: 6 }), agent: { codemode: { stats: () => ({ n: 7 }) } } as any });
       return got;
     };
     const answer = async (path: string, h: RouteHandler, method: string) => {
@@ -156,7 +155,7 @@ describe("global routes (Stage 3.0v)", () => {
       return [r.status, method === "HEAD" ? null : await r.json()];
     };
     const off = handlers(false), on = handlers(true);
-    expect([...off.keys()]).toEqual(["/api/debug/streams", "/api/debug/sandboxes", "/api/debug/tasks"]);
+    expect([...off.keys()]).toEqual(["/api/debug/streams", "/api/debug/tasks"]);
     for (const [path, h] of off) {
       for (const method of ["GET", "POST", "DELETE"]) expect([path, method, await answer(path, h, method)]).toEqual([path, method, [404, { error: "not found" }]]);
     }
@@ -165,7 +164,6 @@ describe("global routes (Stage 3.0v)", () => {
       expect([path, (await answer(path, h, "HEAD"))[0]]).toEqual([path, 404]);
     }
     expect(await answer("/api/debug/streams", on.get("/api/debug/streams")!, "GET")).toEqual([200, { streams: 5, hubs: 6 }]);
-    expect(await answer("/api/debug/sandboxes", on.get("/api/debug/sandboxes")!, "GET")).toEqual([200, { pools: 1, helpers: 2, pids: [4], codemode: { n: 7 } }]);
   });
 
   test("routeTable: exact and tree paths, nearest tree above; bad, inline and overlapping paths throw", async () => {

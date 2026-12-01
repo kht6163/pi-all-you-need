@@ -7,7 +7,6 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { bwrapAvailable } from "../src/sandbox.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { client, sseEvents } from "./helpers/http.ts";
 import { piaynCli, startServer, waitLog, type Srv } from "./helpers/server.ts";
@@ -95,7 +94,7 @@ describe("delete a project together with its sessions (POST /api/projects/:id/re
     expect([ok.status, [...ok.j.deleted].sort()]).toEqual([200, [s1, s2].sort()]);
   }, 60000);
 
-  test.skipIf(!bwrapAvailable())("refused while one of its sessions runs a \"!\" command (409 project_busy, Stage 3.3a): nothing is deleted; once it stops the project goes", async () => {
+  test("refused while one of its sessions runs a \"!\" command (409 project_busy, Stage 3.3a): nothing is deleted; once it stops the project goes", async () => {
     const e = (await c.post("/api/projects", { path: S })).j;
     const s1 = (await c.post("/api/sessions", { projectId: e.id })).j.id;
     const shell = async () => !!(await c.get(`/api/sessions/${s1}/state`)).j.shell;

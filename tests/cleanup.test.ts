@@ -9,7 +9,6 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { CLEANUP_MAX } from "../src/features/cleanup.ts";
 import { WIN32_PATHS } from "../src/path-flavor.ts";
-import { bwrapAvailable } from "../src/sandbox.ts";
 import { folderBytes } from "../src/worktree-loss.ts";
 import type { RunOptions, RunResult } from "../src/project-sandbox.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
@@ -38,7 +37,7 @@ describe("folderBytes through a backend", () => {
   });
 });
 
-describe.skipIf(!bwrapAvailable() || !Bun.which("git"))("GET / POST /api/cleanup over HTTP (a sandboxed repository)", () => {
+describe.skipIf(!Bun.which("git"))("GET / POST /api/cleanup over HTTP (a sandboxed repository)", () => {
   const P = join(tmp, "repo");
   let s: Srv, c: Client, pid = "";
   const id: Record<string, string> = {};

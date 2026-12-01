@@ -8,7 +8,7 @@
 // - its parent is pid 1: a live server's sandbox is that server's child (its pid 1 the outer bwrap's), and nothing in a
 //   sandbox can get the host's pid 1 for a parent (an orphan in a pid namespace goes to that namespace's pid 1);
 // - it is this process's user (the real, effective, saved and filesystem uid);
-// - its program is bwrap (/proc/<pid>/exe is bwrapPath(), or that path " (deleted)" after an upgrade; never argv[0]);
+// - its program is bwrap (/proc/<pid>/exe is bwrapPath() below, or that path " (deleted)" after an upgrade; never argv[0]);
 // - its argv, read as bwrap reads its options, binds a file right in this home's data/run at /run/piayn/... (entry.sh:
 //   every command sandbox; fs-helper.js: every file helper). No sandbox of another home has that (its own data/run,
 //   even one whose home is somewhere inside this one's), nor any other bwrap (a project's folder is bound at its own
@@ -20,16 +20,25 @@
 // has no fwd.py, and its git ends by itself). The server logs the count.
 // (Stage 6.4a, D351) The server starts no sandbox any more; this stays for one release so the first start after an
 // upgrade still kills what the old version left (wave 6.5 or later removes it with its kill below).
-import { readdirSync, readFileSync, readlinkSync } from "node:fs";
+import { readdirSync, readFileSync, readlinkSync, realpathSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import { bwrapPath } from "./sandbox.ts";
+
+/**
+ * The bwrap an older version started (Stage 6.4e: src/sandbox.ts bwrapPath, gone with it, resolved it the same way):
+ * PIAYN_BWRAP, else bwrap on /usr/bin:/bin:/usr/local/bin, by its real path; undefined when there is none.
+ */
+export function bwrapPath(): string | undefined {
+  const found = process.env.PIAYN_BWRAP ?? Bun.which("bwrap", { PATH: "/usr/bin:/bin:/usr/local/bin" });
+  if (!found) return undefined;
+  try { return realpathSync(found); } catch { return undefined; }
+}
 
 /** What the reaper reads of a process: its parent, start time (stat field 22), the four uids, program and argv. */
 export type ProcRow = { pid: number; ppid: number; start: string; uids: number[]; exe: string; argv: string[] };
 
 /**
- * The bwrap options the server's sandboxes are built of (sandbox.ts bwrapArgs, commandBwrapArgs, the file helper's
- * bind, archify, design and lsp binds) and how many arguments each takes. Reading stops at anything else: the command,
+ * The bwrap options the server's sandboxes were built of (until Stage 6.4e: src/sandbox.ts bwrapArgs, commandBwrapArgs,
+ * the file helper's bind, archify, design and lsp binds) and how many arguments each takes. Reading stops at anything else: the command,
  * or an option the server never gives (whatever follows it is not read as options: fewer matches, never more).
  */
 const BWRAP_OPTIONS: ReadonlyMap<string, number> = new Map(Object.entries({
@@ -83,13 +92,13 @@ function orphanRow(pid: number): ProcRow | undefined {
 
 /**
  * Kills the sandboxes a dead server of this home left (the home whose data/run is `runDir`; the head of this file) and
- * says how many. `bwrap`: the program to look for (default sandbox.ts bwrapPath(); none found: nothing to look for).
+ * says how many. `bwrap`: the program to look for (default bwrapPath(); none found: nothing to look for).
  */
 export function reapOrphanSandboxes(runDir: string, o: { bwrap?: string } = {}): number {
   // (pid 1 itself, e.g. a container without an init: its own live sandboxes would have it for their parent)
   if (process.pid === 1) return 0;
-  let bwrap: string;
-  try { bwrap = o.bwrap ?? bwrapPath(); } catch { return 0; }
+  const bwrap = o.bwrap ?? bwrapPath();
+  if (!bwrap) return 0;
   const uid = process.getuid?.();
   if (uid === undefined) return 0;
   let names: string[];

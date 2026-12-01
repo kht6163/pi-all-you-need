@@ -211,7 +211,8 @@ describe("moved out of src/agent.ts and src/server.ts (Stage 5.7s2 on)", () => {
 
   test("(6.4b) src/fs-pool.ts hostHelperPool is a HelperPool whose helpers start on this computer unless the pool's spawn says otherwise; SandboxFs is gone", async () => {
     const { HelperPool, hostHelperPool } = await import("../src/fs-pool.ts");
-    expect([topLevelNames(join(SRC, "fs-pool.ts")).has("SandboxFs"), topLevelNames(join(SRC, "sandbox.ts")).has("SandboxFs"), topLevelNames(join(SRC, "sandbox.ts")).has("HelperPool")]).toEqual([false, false, false]);
+    // (Stage 6.4e) src/sandbox.ts and src/netproxy.ts are gone altogether
+    expect([topLevelNames(join(SRC, "fs-pool.ts")).has("SandboxFs"), existsSync(join(SRC, "sandbox.ts")), existsSync(join(SRC, "netproxy.ts"))]).toEqual([false, false, false]);
     // a helper that cannot start (no such bundle): the call's answer
     const bare = hostHelperPool("/nowhere/fs-helper.js", { timeoutMs: 2000 });
     expect(bare).toBeInstanceOf(HelperPool);

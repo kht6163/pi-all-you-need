@@ -11,7 +11,6 @@ import { join } from "node:path";
 import { BackendError, Backends, type Located, type PathKind, type ProjectBackend } from "../src/backend.ts";
 import { listFiles } from "../src/files.ts";
 import { localLocate, localPathKind, localRepoAbove, ProjectSandboxes, type RunOptions, type RunResult } from "../src/project-sandbox.ts";
-import { bwrapAvailable } from "../src/sandbox.ts";
 import { buildFsHelper } from "../src/fs-pool.ts";
 import { listTree } from "../src/tree.ts";
 import { Uploads } from "../src/upload.ts";
@@ -57,7 +56,7 @@ describe("the local backend's host checks (localLocate, localPathKind, localRepo
   });
 });
 
-describe.skipIf(!bwrapAvailable())("a local project's sandbox is its backend", async () => {
+describe("a local project's sandbox is its backend", async () => {
   const runDir = join(tmp, "run");
   mkdirSync(join(runDir, "pgids"), { recursive: true });
   const helperJs = join(runDir, "fs-helper.js");

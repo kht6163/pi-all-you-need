@@ -27,7 +27,6 @@ import { createGitHost, gitRemote, MIRROR_CONFIG, PushError } from "../src/git-h
 import { registerSecret } from "../src/mask.ts";
 import { ProjectSandboxes } from "../src/project-sandbox.ts";
 import { bundleHead, createPush, lsRemoteHeads, parseDiffstat, porcelainFor, PUSH_ENTRY_KIND, pushNoteText } from "../src/push.ts";
-import { bwrapAvailable } from "../src/sandbox.ts";
 import { buildFsHelper } from "../src/fs-pool.ts";
 import { cleanEnv, ROOT, TAG, tmpHome } from "./helpers/env.ts";
 import { gitHttpRemote, gitIn, HTTP_BACKEND } from "./helpers/git-remote.ts";
@@ -69,7 +68,7 @@ describe("the pure parts", () => {
   });
 });
 
-describe.skipIf(!bwrapAvailable() || !HTTP_BACKEND)("preview and push", async () => {
+describe.skipIf(!HTTP_BACKEND)("preview and push", async () => {
   const home = join(tmp, "home"), data = join(home, "data"), runDir = join(data, "run");
   mkdirSync(join(runDir, "pgids"), { recursive: true });
   const helperJs = join(runDir, "fs-helper.js");

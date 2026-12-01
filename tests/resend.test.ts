@@ -10,7 +10,6 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { bwrapAvailable } from "../src/sandbox.ts";
 import { forkTitle, InputRejected, resendText, summarize, TITLE_MAX } from "../src/agent.ts";
 import { setTokenHashSource } from "../src/mask.ts";
 import { I18N_LOCALES } from "../src/static.ts";
@@ -259,7 +258,7 @@ describe("POST /api/sessions/:id/resend", () => {
   }, 60000);
 });
 
-describe.skipIf(!bwrapAvailable() || !hasGit)("resend with its own git worktree", () => {
+describe.skipIf(!hasGit)("resend with its own git worktree", () => {
   const home = join(tmp, "home2");
   const R = join(tmp, "repo");
   let s: Srv;

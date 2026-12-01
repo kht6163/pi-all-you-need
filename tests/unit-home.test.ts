@@ -10,7 +10,6 @@ import { acquireLock, LockHeld } from "../src/lock.ts";
 import { maskExec, registerSecret } from "../src/mask.ts";
 import { maskingModels, needsThinkingOff } from "../src/models.ts";
 import { rotatingLog } from "../src/logfile.ts";
-import { bwrapPath } from "../src/sandbox.ts";
 import { hostHelperPool } from "../src/fs-pool.ts";
 import { createConfinedEnv } from "../src/confined-env.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
@@ -30,7 +29,7 @@ const mode = (p: string) => (statSync(p).mode & 0o777).toString(8);
 const cli = (args: string[], env: Record<string, string | undefined> = {}) => piaynCli(args, env, tmp);
 // A sandbox exactly like the server's (tests/helpers/sandbox.ts): the default project (workspace) inside a fake
 // PIAYN_HOME under tmp. Only the project folder is bound; nothing inside it is hidden (no path masks).
-const { home, ws, layout, sh, helperJs, sandbox } = await testSandbox(tmp);
+const { home, ws, sh, helperJs, sandbox } = await testSandbox(tmp);
 
 describe("PIAYN_HOME", () => {
   test("precedence --home > PIAYN_HOME > ~/.piayn, realpath-normalized, created 700", () => {
@@ -200,10 +199,6 @@ describe("misc", () => {
     expect(existsSync(`${f}.3`)).toBe(false);
     for (const x of [f, `${f}.1`, `${f}.2`]) expect(statSync(x).size).toBeLessThanOrEqual(200);
     expect(readFileSync(f, "utf8")).toContain("line 99");
-  });
-  test("one bwrap path for everything", () => {
-    expect(readFileSync(sh, "utf8")).toContain(bwrapPath());
-    expect(readFileSync(join(ROOT, "src", "sandbox.ts"), "utf8").match(/\/usr\/bin\/bwrap/g)).toBeNull();
   });
 });
 

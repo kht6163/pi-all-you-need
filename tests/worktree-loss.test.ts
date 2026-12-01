@@ -7,7 +7,6 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { bwrapAvailable } from "../src/sandbox.ts";
 import { addLosses, ENV_LIST_MAX, ENV_PATHS_SHOWN, isEnvFile, LOSS_MAX_BYTES, lossesWithin, statusEntries, worktreeLoss, type WorktreeLoss } from "../src/worktree-loss.ts";
 import type { RunOptions, RunResult } from "../src/project-sandbox.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
@@ -108,7 +107,7 @@ describe("worktreeLoss through a backend (no file of the worktree read by the se
   });
 });
 
-describe.skipIf(!bwrapAvailable() || !hasGit)("GET /api/sessions/:id/worktree and /api/cleanup/worktrees over HTTP (a sandboxed repository)", () => {
+describe.skipIf(!hasGit)("GET /api/sessions/:id/worktree and /api/cleanup/worktrees over HTTP (a sandboxed repository)", () => {
   const P = join(tmp, "repo");
   let s: Srv, c: Client, pid = "", dirty = "", clean = "", plain = "";
   const wt = (id: string) => join(P, ".piayn", "worktrees", id);

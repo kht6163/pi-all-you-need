@@ -650,17 +650,15 @@ describe("parallel runs (Stage 3.0c)", () => {
   });
 });
 
-describe("sandbox and fake DOM (Stage 3.0b)", () => {
-  test("testSandbox: one sandbox per root (own home, workspace and fs helper); the home's marker stays outside", async () => {
+describe("test projects and fake DOM (Stage 3.0b)", () => {
+  test("testSandbox: one project per root (own home, workspace and entry), on this computer, HOME the workspace (Stage 6.4e)", async () => {
     const a = await testSandbox(join(tmp, "sb-a"));
     const b = await testSandbox(join(tmp, "sb-b"));
     expect([a.home, a.ws, a.helperJs]).toEqual([join(tmp, "sb-a", "sbhome"), join(tmp, "sb-a", "sbhome", "workspace"), join(tmp, "sb-a", "sbhome", "data", "run", "fs-helper.js")]);
     expect(b.ws).not.toBe(a.ws);
     expect(readFileSync(join(a.home, "models.json"), "utf8")).toBe('{"secret":"in-home"}');
     writeFileSync(join(a.ws, "only-a.txt"), "a");
-    expect(a.sandbox("pwd; cat only-a.txt").out).toBe(`${a.ws}\na`);
-    const outside = a.sandbox("cat ../models.json");
-    expect([outside.code === 0, outside.out.includes("in-home")]).toEqual([false, false]);
+    expect(a.sandbox("pwd; cat only-a.txt; echo; echo $HOME; readlink /proc/self/ns/pid").out).toBe(`${a.ws}\na\n${a.ws}\n${readlinkSync("/proc/self/ns/pid")}\n`);
     expect(b.sandbox("cat only-a.txt").code).not.toBe(0); // b's workspace is its own
     expect(existsSync(a.sh) && existsSync(b.sh)).toBe(true);
   }, 30000);

@@ -96,8 +96,9 @@ describe("a remote project", () => {
     // outside the project: the path tools are confined by the helper
     const [o] = await runTools(c, sid, `STUB_TOOL:read ${JSON.stringify({ path: join(rhome, "..", "..", "..", "..", "etc", "hostname") })}`);
     expect([o.status, o.output]).toEqual(["error", expect.stringContaining("outside the project")]);
-    // no local sandbox was ever made for the remote project (fail-safe, 3.9b3)
-    expect((await c.get("/api/debug/sandboxes")).j.pools).toBe(0);
+    // no local entry (shell script) was ever made for the remote project (fail-safe, 3.9b3; Stage 6.4e: read on disk,
+    // /api/debug/sandboxes is gone)
+    expect(existsSync(join(home, "data", "run", "sh", pid))).toBe(false);
     // every remote command went over the master (no fallback connection)
     expect(f.calls().filter((x) => x.mode === "fallback")).toEqual([]);
   }, 60_000);

@@ -8,7 +8,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { bwrapAvailable } from "../src/sandbox.ts";
 import { stateTable } from "../src/features/state.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { hostGitFor } from "./helpers/git.ts";
@@ -69,7 +68,7 @@ describe("the state registry (unit)", () => {
   });
 });
 
-describe.skipIf(!bwrapAvailable() || !hasGit)("GET /state and the SSE state: key order and values", () => {
+describe.skipIf(!hasGit)("GET /state and the SSE state: key order and values", () => {
   const home = join(tmp, "home");
   const R = join(tmp, "repo");
   let s: Srv, c: Client, pid = "", a = "", fa = "", entryId = 0;

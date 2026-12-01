@@ -2,8 +2,8 @@
 // the environment they are given (nothing of the server's), setpriv --pdeathsig KILL first (the program dies with the
 // server), its own process group with a group file data/run/pgids/<tag>-<pid> while it runs (the boot reap kills a
 // group a dead server left), a group kill on its time limit, an abort, and when the leader exits (what it left behind),
-// its output capped. Then a stub server whose bwrap passes only its start probe (src/sandbox.ts bwrapAvailable) and
-// logs anything else: push (its jail steps, Stage 6.3f) works with a host-mode project, and nothing asks for bwrap.
+// its output capped. Then a stub server whose bwrap passes only the start probe the server made until Stage 6.4e
+// (src/sandbox.ts bwrapAvailable, gone) and logs anything else: push (its jail steps, Stage 6.3f) works with a host-mode project, and nothing asks for bwrap.
 // Run: bun test tests/host-launch.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
@@ -19,7 +19,7 @@ import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
 import { FAKE_GH_TOKEN, gitHttpRemote, gitIn, HTTP_BACKEND, type GitHttpRemote } from "./helpers/git-remote.ts";
 import { client, pollState, runTools, type Client } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
-import { hostHomeOf, startServer, waitLog, type Srv } from "./helpers/server.ts";
+import { hostHomeOf, startServer, TEST_PROJECT, waitLog, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-host-launch-");
@@ -235,7 +235,7 @@ describe("an Archify request's file, written by the server (Stage 6.3g, src/feat
   });
 });
 
-// A fake bwrap: bwrapAvailable's start probe (its last argument /bin/true) passes, anything else is logged and fails.
+// A fake bwrap: the old start probe (its last argument /bin/true) passes, anything else is logged and fails.
 const bwrapLog = join(tmp, "bwrap.log");
 const fakeBwrap = join(tmp, "bin", "bwrap");
 mkdirSync(join(tmp, "bin"), { recursive: true });
@@ -360,5 +360,20 @@ describe.skipIf(!HTTP_BACKEND)("a server whose bwrap passes only its start probe
     const v = await c.get(`/api/sessions/${id}/view?path=${encodeURIComponent(join(folder, "a.md"))}`);
     expect([v.status, v.j.text]).toEqual([200, "# the artifact\n"]);
     expect(existsSync(bwrapLog) ? readFileSync(bwrapLog, "utf8") : "").toBe("");
+  }, 60_000);
+});
+
+// (Stage 6.4e, D351) the server no longer needs bwrap at all: one with none starts (before: "bubblewrap (bwrap) is not
+// usable here; refusing to run tools unsandboxed") and a project's bash runs
+describe("a server on a computer without bwrap (Stage 6.4e)", () => {
+  let s: Srv | undefined;
+  afterAll(async () => { await s?.stop(); });
+  test("starts, and a project's bash runs on this computer", async () => {
+    s = await startServer({ home: join(tmp, "no-bwrap-home"), seedProject: true, env: { PIAYN_BWRAP: join(tmp, "no-such-bwrap") } });
+    const c = client(s.base);
+    const id = String((await c.post("/api/sessions", { projectId: TEST_PROJECT })).j.id);
+    const [b] = await runTools(c, id, `STUB_TOOL:bash ${JSON.stringify({ command: "readlink /proc/self/ns/pid" })}`);
+    expect([b.status, String(b.output).trim()]).toEqual(["done", readlinkSync("/proc/self/ns/pid")]);
+    await waitLog(s, "startup: killed 0 orphaned sandbox(es) of this home");
   }, 60_000);
 });
