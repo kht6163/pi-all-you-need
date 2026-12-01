@@ -23,7 +23,7 @@ import {
   type HttpTransportOptions, type McpFetchOptions, type SelfTargets,
 } from "../src/mcp/http.ts";
 import { registerSecret } from "../src/mask.ts";
-import { refreshOwnAddresses } from "../src/netproxy.ts";
+import { refreshOwnAddresses } from "../src/addresses.ts";
 import { cleanEnv, ROOT, TAG, tmpHome } from "./helpers/env.ts";
 import { client } from "./helpers/http.ts";
 import { approveForTest, fakeMcpHttp, waitFor } from "./helpers/mcp.ts";

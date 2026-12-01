@@ -45,7 +45,7 @@ import { join, resolve } from "node:path";
 import { classifyHost, egressHeaders, isSelfTarget, normIp, pinAddress, pinnedTarget, type SelfTargets, tlsName, urlHost, urlPort } from "../egress.ts";
 import { maskClip } from "../mask.ts";
 import { expand } from "../home.ts";
-import { addressClass, DNS_TIMEOUT_MS, type LookupFn, refreshOwnAddresses } from "../netproxy.ts";
+import { addressClass, DNS_TIMEOUT_MS, type LookupFn, refreshOwnAddresses } from "../addresses.ts";
 import { checkUrl, McpRefused, refuse } from "./config.ts";
 import { registerTransport, type TransportContext } from "./manager.ts";
 import { MCP_LIMITS, type McpErrorCode, type McpNet } from "./types.ts";
@@ -194,7 +194,7 @@ export function serviceTargets(): SelfTargets {
   return { ports: new Set<number>([...ownListenPorts(), ...CDP_PORTS, ...devtoolsPorts(), ...DOCKER_PORTS]), hosts: new Set(SERVICE_HOSTS.map(normIp)) };
 }
 let ownAt = 0;
-/** This box's own addresses (netproxy's set, loopback class) read again at most every 2 s. */
+/** This box's own addresses (src/addresses.ts's set, loopback class) read again at most every 2 s. */
 const refreshOwn = () => { if (Date.now() - ownAt > 2000) { ownAt = Date.now(); try { refreshOwnAddresses(); } catch {} } };
 
 /** selfTargets for one home, computed at most every 2 s (the /proc scans take ~20 ms). */

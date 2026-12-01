@@ -5,7 +5,8 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { addressClass, createAllowlist, HEAD_DEADLINE_MS, isDeniedAddress, isOwnAddress, refreshOwnAddresses, resolveChecked, startProxy, upstreamHead } from "../src/netproxy.ts";
+import { createAllowlist, HEAD_DEADLINE_MS, startProxy, upstreamHead } from "../src/netproxy.ts";
+import { addressClass, isDeniedAddress, isOwnAddress, refreshOwnAddresses, resolveChecked } from "../src/addresses.ts";
 import { writeSandboxShell } from "../src/sandbox.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
 import { testSandbox } from "./helpers/sandbox.ts";

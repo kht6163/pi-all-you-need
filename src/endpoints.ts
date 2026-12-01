@@ -17,7 +17,7 @@
  * - the URL's origin must be the endpoint's; http(s) only; https for a public address (a key over plain http to the
  *   internet is refused);
  * - the host is resolved once per request (5 s) and every address must be in the class the endpoint was saved with
- *   (public, loopback, tailnet, private: netproxy addressClass, the remote MCP policy); a "never" address (link-local
+ *   (public, loopback, tailnet, private: addresses.ts addressClass, the remote MCP policy); a "never" address (link-local
  *   with 169.254.169.254, multicast, reserved, mapped, ...) is always refused; a non-public class is saved only after the
  *   owner confirmed it (allowLocal: 409 ep_confirm_local first);
  * - piayn's own listening ports, DevTools, docker's TCP port and Tailscale's / the clouds' service addresses are refused
@@ -41,7 +41,7 @@ import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completio
 import { classifyHost, egressHeaders, isSelfTarget, pinAddress, pinnedTarget, type SelfTargets, tlsName, urlHost, urlPort } from "./egress.ts";
 import { writeFileAtomic } from "./home.ts";
 import { maskAll, MIN_SECRET_LENGTH, registerSecret } from "./mask.ts";
-import { DNS_TIMEOUT_MS, type LookupFn, refreshOwnAddresses } from "./netproxy.ts";
+import { DNS_TIMEOUT_MS, type LookupFn, refreshOwnAddresses } from "./addresses.ts";
 import { ENDPOINT_PREFIX, isEndpointId } from "./registry.ts";
 import { Refusal } from "./refusal.ts";
 import { readResponseCapped } from "./stream-read.ts";
@@ -64,7 +64,7 @@ export const ENDPOINT_LIMITS = {
   discoverBytes: 5 * 1024 * 1024,
   dnsMs: DNS_TIMEOUT_MS,
 };
-/** An endpoint's address class: netproxy addressClass without "never" (never saved). */
+/** An endpoint's address class: addresses.ts addressClass without "never" (never saved). */
 export type EndpointNet = "public" | "loopback" | "tailnet" | "private";
 /** Pi's thinking levels in order (a model's thinkingLevelMap names what each sends). */
 export const ENDPOINT_THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;

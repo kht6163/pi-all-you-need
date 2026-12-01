@@ -22,7 +22,7 @@ import { isIP } from "node:net";
 import { delimiter, isAbsolute, join } from "node:path";
 import { writeFileAtomic } from "../home.ts";
 import { errLine, maskAll, maskSecrets, MIN_SECRET_LENGTH, registerSecret } from "../mask.ts";
-import { addressClass, refreshOwnAddresses } from "../netproxy.ts";
+import { addressClass, refreshOwnAddresses } from "../addresses.ts";
 import {
   LAUNCH_KINDS, MCP_DOC_VERSION, MCP_ERRORS, MCP_ID, MCP_LIMIT_DEFAULTS, MCP_LIMIT_RANGES, MCP_LIMITS, MCP_NAME, MCP_NAME_MAX,
   MCP_PROJECT_PLACEHOLDER, MCP_TOOL_PATTERN, MCP_DOCKER_START_SEC,
@@ -580,7 +580,7 @@ export function checkUrl(raw: unknown): URL {
 }
 /**
  * The address class of an URL's host as far as it shows without resolving: "localhost" (and *.localhost) loopback, an
- * IP literal its netproxy addressClass (public exactly when the sandbox proxy would allow it; this box's own addresses
+ * IP literal its addresses.ts addressClass (public exactly when the sandbox proxy would allow it; this box's own addresses
  * loopback; "never": 400 mcp_address_denied), any other name public. The routes pass classifyTarget's class instead
  * (Stage 3.7j, ValidateCtx.net: every resolved address of the name), so this answer for a name is the in-process one.
  */

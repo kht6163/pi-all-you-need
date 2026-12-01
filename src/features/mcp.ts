@@ -39,7 +39,7 @@ import { classifyEnv, launchDisplay, parseImport, previewOf, type ImportCandidat
 import { installLineClient, parseLaunch, refuseInstallLine } from "../mcp/launch.ts";
 import { MCP_EXTENSION, type McpManagerImpl } from "../mcp/manager.ts";
 import { MCP_ID, MCP_LIMITS, type McpEvent, type McpListResponse, type McpNet, type McpServer, type McpView } from "../mcp/types.ts";
-import type { LookupFn } from "../netproxy.ts";
+import type { LookupFn } from "../addresses.ts";
 import { PROJECT_ID, type ProjectStore } from "../projects.ts";
 import type { ExtensionSettings } from "./extensions.ts";
 import type { Json, Log, RouteFn } from "./route.ts";

@@ -171,7 +171,7 @@ describe("misc", () => {
     expect(existsSync(h)).toBe(false);
   });
   test("DNS: a lookup slower than the timeout fails as 'dns timeout'; the late answer is discarded", async () => {
-    const { resolveChecked } = await import("../src/netproxy.ts");
+    const { resolveChecked } = await import("../src/addresses.ts");
     let unhandled = 0;
     const onUnhandled = () => { unhandled++; };
     process.on("unhandledRejection", onUnhandled);

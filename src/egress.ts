@@ -4,17 +4,17 @@
  * endpointFetch and classifyEndpoint, D229) use these, one copy; each caller keeps its own refusals (codes ep_* /
  * mcp_*, statuses, messages: the `refuse` callbacks) and its own order of the other checks (origin, scheme, the
  * test-only net limit, when its own addresses are read again, whether a public target is checked against the self
- * targets). The address rules themselves are src/netproxy.ts's (addressClass, resolveChecked: the sandbox proxy's).
+ * targets). The address rules themselves are src/addresses.ts's (addressClass, resolveChecked: the sandbox proxy's).
  * - classifyHost: a saved address's class (at a save): an IP literal as it is, a name resolved once (all addresses,
  *   within the deadline); none "never", all in one class.
  * - pinAddress: every request: the host resolved again (resolveChecked), every address in the saved class, and the one
  *   address to connect to (an IPv4 first); an IP literal must itself be in the class.
  * - isSelfTarget: piayn's own and the service targets (ports on loopback-class addresses, hosts on every port).
  * - egressHeaders / pinnedTarget / tlsName: the request to exactly the checked IP, Host and TLS serverName the name.
- * Imports only node:net and src/netproxy.ts (which imports src/mask.ts, a module without imports: Stage 6.2l).
+ * Imports only node:net and src/addresses.ts (which imports node's only: Stage 6.3l; src/netproxy.ts before, 6.2l).
  */
 import { isIP } from "node:net";
-import { type AddressClass, addressClass, type LookupFn, resolveChecked } from "./netproxy.ts";
+import { type AddressClass, addressClass, type LookupFn, resolveChecked } from "./addresses.ts";
 
 /** A class an address may be saved with (never is never saved). */
 export type SavedClass = Exclude<AddressClass, "never">;
