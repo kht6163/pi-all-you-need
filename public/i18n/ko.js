@@ -3256,7 +3256,7 @@
     "err.ssh_auth_failed": "SSH 호스트가 로그인을 거절했어요(키 또는 비밀번호).",
     "err.ssh_host_key_unknown": "SSH 호스트의 키를 아직 믿지 않았어요. 설정 > SSH에서 지문을 확인해 주세요.",
     "err.ssh_host_key_changed": "SSH 호스트의 키가 바뀌었어요. 다시 연결하기 전에 설정 > SSH에서 확인해 주세요.",
-    "err.ssh_config_error": "SSH 설정(~/.ssh/config)에 오류가 있거나, piayn이 확인할 수 없는 프로그램을 실행해요.",
+    "err.ssh_config_error": "ssh 클라이언트가 이 호스트의 SSH 설정(~/.ssh/config)을 쓸 수 없거나, 그 ProxyJump를 piayn이 다시 만들 수 없어요.",
     "err.ssh_config_changed": "이 호스트의 SSH 설정이 바뀌었어요. 설정 > SSH에서 새 요약을 승인해 주세요.",
     "err.ssh_client_missing": "서버에 ssh 클라이언트가 없어요.",
     "err.ssh_client_too_old": "서버의 ssh 클라이언트({version})가 너무 오래됐어요. OpenSSH {min} 이상이 필요해요.",

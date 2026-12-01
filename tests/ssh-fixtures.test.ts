@@ -246,7 +246,7 @@ describe("the fake ssh (tests/fixtures/fake-ssh)", () => {
     const cfg = join(f.dir, "match-config");
     writeFileSync(cfg, `${SSH_CONFIG_MARK}\nMatch exec "touch ${marker}"\n  User matched\n`);
     expect((await fake(f, ["-F", cfg, "-G", "x"])).out).toContain("user matched\n");
-    expect(existsSync(marker)).toBe(true); // a config's Match exec runs when it is read: piayn's guard is static, before
+    expect(existsSync(marker)).toBe(true); // a config's Match exec runs when it is read (as ssh -G does; the summary's flag is a static read)
     expect((await fake(f, ["-F", join(f.dir, "missing-config"), "-G", "x"])).code).toBe(0);
   });
 

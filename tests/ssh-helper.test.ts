@@ -199,6 +199,18 @@ describe("remote command strings and the probe (§6.2)", () => {
     expect(await ensureHelper(h2)).toBe("installed");
     expect(readFileSync(join(other.home, bundle.path)).equals(Buffer.from(bundle.bytes))).toBe(true);
   });
+
+  test("the server's bundle is pinned when the server starts (Stage 3.9j, D172): whatever the switch, before the transport, never built again", () => {
+    // a project at the piayn checkout (piayn developed in piayn) changes no byte a host runs before a restart
+    // (moved here from tests/ssh-guard.test.ts, gone with the SSH guard in Stage 6.6c, D358)
+    const feature = readFileSync(join(ROOT, "src", "features", "ssh.ts"), "utf8");
+    const reg = feature.slice(feature.indexOf("export function registerSshRoutes"));
+    expect(reg.indexOf("remoteHelperBundle().catch(")).toBeGreaterThan(0);
+    expect(reg.indexOf("remoteHelperBundle().catch(")).toBeLessThan(reg.indexOf("createSshTransport("));
+    const client = readFileSync(join(ROOT, "src", "ssh", "helper-client.ts"), "utf8");
+    const fn = client.slice(client.indexOf("export function remoteHelperBundle"), client.indexOf("export function remoteHelperBundle") + 200);
+    expect(fn).not.toContain("pinned = undefined");
+  });
 });
 
 // ---- fs mode --------------------------------------------------------------------------------------------------------

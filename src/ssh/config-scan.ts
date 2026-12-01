@@ -1,59 +1,63 @@
 /**
- * The static read of the owner's ssh config (Stage 3.9c, D162; the wiki's SSH remote projects design §5.6, Q9, review
- * S4): whether the config can be checked (src/ssh/guard.ts: config_error otherwise) and whether it has a Match exec,
- * found WITHOUT running ssh. `ssh -G` would run the config's `Match exec` before the guard it is meant to feed, and it
- * prints %h / ~ unexpanded. (The folders it collects were the list the guard kept out of every local project until
- * Stage 6.6a, D355: no caller reads them now.)
+ * The static read of the owner's ssh config (Stage 3.9c, D161; since Stage 6.6c, D358, it checks nothing): whether the
+ * config or one of its Includes has a `Match exec` (the resolve summary's matchExec, the confirm dialog's "these
+ * settings run a program": `ssh -G` does not say, and it runs it), and the add form's Host names (configAliases).
+ * Runs nothing.
+ *
+ * Until Stage 6.6c this read was the SSH config guard (D162): a config it could not check (a program it could not
+ * resolve to an absolute file on /usr/bin:/bin, a shell construct or a token in a command's first word, an Include past
+ * its caps, a file that was not a regular one) latched every host config_error before any ssh ran, because a SANDBOXED
+ * agent could have changed through its project folder what the next ssh would run on this machine. Since Stage 6.4a
+ * (D351; D348) every local agent runs on this computer as the server's user with the real HOME: it can write
+ * ~/.ssh/config and every program it names whatever piayn checks, so the check protected nothing and only stopped every
+ * host for an ordinary config (a ProxyCommand `$HOME/bin/proxy %h %p`, a `Match exec "[ -e ~/.vpn ]"`, another Host's
+ * program). What ssh itself cannot use, ssh says, for that host alone: its `-G` fails (config_error,
+ * src/ssh/resolve.ts) or its master does (the stderr classified, src/ssh/classify.ts: a ProxyCommand that cannot run
+ * is mostly unreachable).
  *
  * Read: PIAYN_SSH_CONFIG or ~/.ssh/config of the account's pw_dir, and every Include (absolute, ~, ${ENV}, %d / %u,
- * a relative name in ~/.ssh, glob(7) wildcards; depth 16, 64 files, 256 KiB each; every line, whatever Host / Match
- * block it is in: a condition is decided at connect time). Collected:
- * - every config file's folder (as found and its realpath's), and ~/.ssh;
- * - the folder of every file a keyword names (IdentityFile, CertificateFile, UserKnownHostsFile, GlobalKnownHostsFile,
- *   RevokedHostKeys, IdentityAgent, ControlPath; ~, %d, %u, %%, ${ENV} expanded as ssh does; a path with a host's token
- *   %h / %n / … counts from the folder before that token's segment);
- * - the folder of the program of ProxyCommand, KnownHostsCommand, LocalCommand, Match exec (its first word looked up
- *   on /usr/bin:/bin, the made env's PATH, as ssh's /bin/sh would; a link's target folder too) and of the library of
- *   PKCS11Provider / SecurityKeyProvider; also the folder of every later word of such a command that is a path (a
- *   script the program runs). A program that cannot be resolved to an absolute file (not on that PATH, a shell
- *   construct, a token in it) is a config_error: there is no showing it does not run from a folder an agent can write.
- * Runs nothing; a file that is not a regular file, too big, or unreadable is a config_error too.
+ * a relative name in ~/.ssh, glob(7) wildcards, a host's token such as %h as a wildcard: every file it could be; every
+ * line, whatever Host / Match block it is in: a condition is decided at connect time). Bounded, on the server's thread
+ * (SSH_LIMITS.scan: Include depth 16, as ssh's own, 64 files, 256 KiB each; LOOK_MAX names in all) and never an error:
+ * a missing file, a line or a quote ssh would not read and an unset ${VAR} (ssh fails on it: -G) are skipped; a file
+ * that is there but will not do (not a regular file — a FIFO is never waited for —, too big, unreadable), ~user and a cap
+ * reached make matchExec true (its Match exec cannot be ruled out: the dialog warns rather than hides).
  */
-import { closeSync, constants as fsc, fstatSync, openSync, readdirSync, readSync, realpathSync, statSync } from "node:fs";
-import { dirname, isAbsolute, join, resolve } from "node:path";
-import type { HostPath } from "../github.ts";
+import { closeSync, constants as fsc, fstatSync, openSync, readdirSync, readSync, statSync } from "node:fs";
+import { isAbsolute, join } from "node:path";
 import { SSH_LIMITS } from "./types.ts";
-import { maskClip } from "../mask.ts"; // (Stage 6.2l, D345: an ssh config line or word masked whole before its cut in a message)
+import { maskClip } from "../mask.ts"; // (Stage 6.2l, D345: an ssh config line masked whole before its cut in a message)
 
-export type ConfigScan = {
-  /** the config files read, as found (the first one, then each Include in order) */
+export type ConfigRead = {
+  /** the config files read, as found (the first one, then each Include in order; what the tests look at) */
   files: string[];
-  folders: HostPath[];
-  /** why the config cannot be checked (config_error; English, for the log) */
-  error?: string;
-  /** whether a Match exec is there (the resolve summary's matchExec: -G does not say) */
+  /** whether a Match exec is there, or may be (the resolve summary's matchExec: -G does not say) */
   matchExec: boolean;
 };
-export type ScanOptions = {
+export type ReadOptions = {
   /** the config ssh reads (PIAYN_SSH_CONFIG), else ~/.ssh/config */
   file?: string;
-  /** the account's pw_dir (what ~ is to ssh) and its name (%u) */
+  /** the account's pw_dir (what ~ and %d are to ssh) and its name (%u) */
   home: string;
   user: string;
-  /** the environment ${VAR} reads (the server's: ssh gets the made env, but a config's ${HOME} means the same) */
+  /** the environment ${VAR} reads (ssh's: the made env, src/ssh/binary.ts madeEnv) */
   env: Record<string, string | undefined>;
-  /** the folder a relative IdentityFile is taken from (ssh's cwd: data/run/ssh) */
-  cwd: string;
-  /** where a program's bare name is looked up (default /usr/bin:/bin) */
-  path?: string;
 };
 
-/** A reason the config cannot be checked; `located` once it names its file and line. */
-class ScanError extends Error { constructor(message: string, readonly located = false) { super(message); } }
+/** A line or a word ssh would not read (configAliases and readSshConfig skip it). */
+class ScanError extends Error {}
 const fail = (msg: string): never => { throw new ScanError(msg); };
 
-/** A config file's text: null when it is missing; throws when it will not do. Non-blocking open: a FIFO never waits. */
+/**
+ * A config file's text: null when it is missing; throws when it will not do. Looked at before it is opened (a device is
+ * never opened), then opened non-blocking and looked at again (a FIFO never waits).
+ */
 function readFile(file: string): string | null {
+  try { if (!statSync(file).isFile()) fail(`${file}: not a regular file`); } catch (e: any) {
+    if (e instanceof ScanError) throw e;
+    if (e?.code === "ENOENT" || e?.code === "ENOTDIR") return null;
+    return fail(`${file}: cannot be read (${e?.code ?? "error"})`);
+  }
   let fd: number;
   try { fd = openSync(file, fsc.O_RDONLY | fsc.O_NONBLOCK); } catch (e: any) {
     if (e?.code === "ENOENT" || e?.code === "ENOTDIR") return null;
@@ -103,153 +107,100 @@ export function lineOf(raw: string): [string, string] | undefined {
   return [m[1]!.toLowerCase(), m[2]!.trim()];
 }
 
+/** How many names one read may look at in all (glob candidates and files tried): it runs on the server's thread. */
+export const LOOK_MAX = SSH_LIMITS.scan.files * 64;
+/** What a read has left to look at, and whether a Match exec cannot be ruled out. */
+type ReadState = { look: number; unsure: boolean };
+
 /**
- * A path from the config as ssh would expand it: ~ (the account's home; ~user is refused), ${VAR}, %d, %u and %%.
- * Any other token depends on the host (%h, %n, %C …): `cut` allows it and keeps the folder of its segment (a file per
- * host lives there; the answer is a stand-in name in that folder); otherwise it is refused.
+ * An Include path as ssh would expand it: ~ (the account's home), ${VAR}, %d, %u and %%; any other token (%h, %n, %C ...
+ * depend on the host) becomes the wildcard `*`. Undefined: ~user (unsure) or an unset ${VAR} (ssh fails on it).
  */
-function expand(p: string, o: ScanOptions, cut: boolean): string {
+function expand(p: string, o: ReadOptions, st: ReadState): string | undefined {
   let s = p;
   if (s === "~" || s.startsWith("~/")) s = o.home + s.slice(1);
-  else if (s.startsWith("~")) fail(`~user paths are not checked: ${maskClip(p, 80)}`);
-  s = s.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (_, v: string) => o.env[v] ?? fail(`\${${v}} is not set`));
-  if (s.includes("${")) fail(`a \${ ssh would not expand: ${maskClip(p, 80)}`);
+  else if (s.startsWith("~")) { st.unsure = true; return undefined; }
+  let unset = false;
+  s = s.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (_, v: string) => o.env[v] ?? ((unset = true), ""));
+  if (unset || s.includes("${")) return undefined;
   let out = "";
   for (let i = 0; i < s.length; i++) {
     if (s[i] !== "%") { out += s[i]; continue; }
     const t = s[++i];
-    if (t === "%") out += "%";
-    else if (t === "d") out += o.home;
-    else if (t === "u") out += o.user;
-    else {
-      if (!cut) fail(`a host token in a path that must be known: ${maskClip(p, 80)}`);
-      return `${out}x`; // (a stand-in name in the token's folder: callers take its folder)
-    }
+    out += t === "%" ? "%" : t === "d" ? o.home : t === "u" ? o.user : "*";
   }
   return out;
 }
 
 const GLOB = /[*?[]/;
-/** glob(7) over one absolute pattern: wildcards in any segment, sorted, dot names only when the pattern says so. */
-function globFiles(pattern: string): string[] {
+/** One glob(7) segment as a test of a name; a bracket it cannot read (`x[`, `[z-a]`) is taken literally, as glob does. */
+function segTest(seg: string): (n: string) => boolean {
+  try {
+    const re = new RegExp(`^${seg.replace(/[.+^${}()|\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".").replace(/\[!/g, "[^")}$`);
+    return (n) => re.test(n);
+  } catch { return (n) => n === seg; }
+}
+/**
+ * glob(7) over one absolute pattern: wildcards in any segment, sorted, dot names only when the pattern says so; every
+ * name looked at counts against st.look (past it: what was found so far, unsure).
+ */
+function globFiles(pattern: string, st: ReadState): string[] {
   if (!GLOB.test(pattern)) return [pattern];
   const segs = pattern.split("/").filter(Boolean);
   let bases = ["/"];
   for (const seg of segs) {
     const next: string[] = [];
     if (!GLOB.test(seg)) { for (const b of bases) next.push(join(b, seg)); bases = next; continue; }
-    const re = new RegExp(`^${seg.replace(/[.+^${}()|\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".").replace(/\[!/g, "[^")}$`);
+    const test = segTest(seg);
     for (const b of bases) {
       let names: string[] = [];
       try { names = readdirSync(b); } catch { continue; }
-      for (const n of names.sort()) if ((seg.startsWith(".") || !n.startsWith(".")) && re.test(n)) next.push(join(b, n));
+      if ((st.look -= names.length) < 0) { st.unsure = true; return []; }
+      for (const n of names.sort()) if ((seg.startsWith(".") || !n.startsWith(".")) && test(n)) next.push(join(b, n));
     }
     bases = next;
   }
   return bases;
 }
 
-const FILE_KEYS = new Set(["identityfile", "certificatefile", "userknownhostsfile", "globalknownhostsfile", "revokedhostkeys", "identityagent", "controlpath"]);
-const COMMAND_KEYS = new Set(["proxycommand", "knownhostscommand", "localcommand"]);
-const LIBRARY_KEYS = new Set(["pkcs11provider", "securitykeyprovider"]);
-/** Words of a command that are shell, not a program: a first word like these cannot be resolved to a file. */
-const SHELLISH = /[$`;&|<>(){}*?[\]!\\'"=]/;
-
-/** Reads the config and its includes and collects the folders (see the module comment). Runs nothing. */
-export function scanSshConfig(o: ScanOptions): ConfigScan {
+/** Reads the config and its Includes for a Match exec (see the module comment). Runs nothing; never throws. */
+export function readSshConfig(o: ReadOptions): ConfigRead {
   const files: string[] = [];
-  const folders: HostPath[] = [];
   let matchExec = false;
-  const add = (p: string, what: string) => {
-    const a = resolve(p);
-    for (const v of new Set([a, realOr(a)])) if (!folders.some((f) => f.path === v)) folders.push({ path: v, what });
-  };
-  const PATH = o.path ?? "/usr/bin:/bin";
+  const st: ReadState = { look: LOOK_MAX, unsure: false };
   const sshDir = join(o.home, ".ssh");
-  add(sshDir, "~/.ssh");
-  const program = (cmd: string, where: string) => {
-    const words = splitWords(cmd);
-    while (words[0] === "exec") words.shift();
-    const first = words[0];
-    if (!first) fail(`${where}: an empty command`);
-    if (SHELLISH.test(first!) || first!.includes("%")) fail(`${where}: the program "${maskClip(first!, 80)}" is not a plain file name`);
-    let file: string;
-    if (first!.includes("/") || first!.startsWith("~")) {
-      file = expand(first!, o, false);
-      if (!isAbsolute(file)) fail(`${where}: the program "${maskClip(first!, 80)}" is not an absolute path`);
-    } else {
-      const found = Bun.which(first!, { PATH, cwd: "/" });
-      if (!found || !found.startsWith("/")) fail(`${where}: the program "${maskClip(first!, 80)}" is not on ${PATH}`);
-      file = found!;
-    }
-    add(dirname(file), "a program the ssh config runs");
-    add(dirname(realOr(file)), "a program the ssh config runs");
-    // a script the program runs (bash ~/bin/proxy.sh %h): every later word that is a path counts as well
-    for (const w of words.slice(1)) if (w.startsWith("/") || w.startsWith("~/")) add(dirname(expand(w, o, true)), "a file the ssh config's command uses");
-  };
   const visit = (file: string, depth: number) => {
-    if (depth > SSH_LIMITS.scan.depth) fail(`Include nested over ${SSH_LIMITS.scan.depth} levels`);
-    if (files.length >= SSH_LIMITS.scan.files) fail(`over ${SSH_LIMITS.scan.files} config files`);
-    const text = readFile(file);
+    if (depth > SSH_LIMITS.scan.depth || files.length >= SSH_LIMITS.scan.files || --st.look < 0) { st.unsure = true; return; }
+    let text: string | null;
+    // (there but will not do: ssh may still read it)
+    try { text = readFile(file); } catch { st.unsure = true; return; }
     if (text === null) return;
     files.push(file);
-    add(dirname(file), "the ssh config's folder");
-    add(dirname(realOr(file)), "the ssh config's folder");
-    const lines = text.split(/\r?\n/);
-    for (let n = 0; n < lines.length; n++) {
-      const where = `${file}: line ${n + 1}`;
+    for (const raw of text.split(/\r?\n/)) {
       let kv: [string, string] | undefined;
-      try { kv = lineOf(lines[n]!); } catch (e) { throw new ScanError(`${where}: ${(e as Error).message}`, true); }
-      if (!kv) continue;
-      const [key, rest] = kv;
+      let words: string[];
       try {
-        if (key === "include") {
-          for (const w of splitWords(rest)) {
-            const p = expand(w, o, false);
-            const abs = isAbsolute(p) ? p : join(sshDir, p);
-            for (const f of globFiles(abs)) {
-              try { if (!statSync(f).isFile()) continue; } catch { continue; }
-              visit(f, depth + 1);
-            }
-          }
-        } else if (FILE_KEYS.has(key)) {
-          for (const w of splitWords(rest)) {
-            if (/^(none|SSH_AUTH_SOCK)$/i.test(w)) continue;
-            // IdentityAgent $SOCK: the variable's value; a relative file is taken from ssh's cwd (and ~/.ssh, to be safe)
-            const p = expand(key === "identityagent" && /^\$[A-Za-z_]\w*$/.test(w) ? (o.env[w.slice(1)] ?? fail(`${w} is not set`)) : w, o, true);
-            for (const f of isAbsolute(p) ? [p] : [join(o.cwd, p), join(sshDir, p)]) add(dirname(f), "a file the ssh config names");
-          }
-        } else if (COMMAND_KEYS.has(key)) {
-          if (!/^none$/i.test(rest)) program(rest, key);
-        } else if (LIBRARY_KEYS.has(key)) {
-          const w = splitWords(rest)[0] ?? "";
-          if (/^(none|internal)$/i.test(w) || w === "") continue;
-          const p = expand(w, o, false);
-          if (!isAbsolute(p)) fail(`${key} "${maskClip(w, 80)}" is not an absolute path`);
-          add(dirname(p), "a library the ssh config loads");
-          add(dirname(realOr(p)), "a library the ssh config loads");
-        } else if (key === "match") {
-          const words = splitWords(rest);
-          for (let i = 0; i < words.length; i++) if (/^!?exec$/i.test(words[i]!)) { matchExec = true; program(words[i + 1] ?? fail("Match exec without a command"), "Match exec"); }
+        kv = lineOf(raw);
+        if (!kv || (kv[0] !== "match" && kv[0] !== "include")) continue;
+        words = splitWords(kv[1]);
+      } catch { continue; }
+      if (kv[0] === "match") {
+        // (exec "cmd" and, from OpenSSH 9.9, exec=cmd; negated or not)
+        if (words.some((w) => /^!?exec(=|$)/i.test(w))) matchExec = true;
+        continue;
+      }
+      for (const w of words) {
+        const p = expand(w, o, st);
+        if (p === undefined) continue;
+        for (const f of globFiles(isAbsolute(p) ? p : join(sshDir, p), st)) {
+          try { if (!statSync(f).isFile()) continue; } catch { continue; }
+          visit(f, depth + 1);
         }
-      } catch (e) {
-        if (e instanceof ScanError && !e.located) throw new ScanError(`${where}: ${e.message}`, true);
-        throw e;
       }
     }
   };
-  try {
-    visit(o.file ?? join(sshDir, "config"), 0);
-    return { files, folders, matchExec };
-  } catch (e) {
-    if (e instanceof ScanError) return { files, folders, error: e.message, matchExec };
-    throw e;
-  }
-}
-
-/** A path's realpath, links followed; one that does not exist: as written (the guard compares both forms). */
-function realOr(p: string): string {
-  try { return realpathSync(p); } catch { return p; }
+  try { visit(o.file ?? join(sshDir, "config"), 0); } catch { st.unsure = true; }
+  return { files, matchExec: matchExec || st.unsure };
 }
 
 /**

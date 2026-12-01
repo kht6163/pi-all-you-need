@@ -3232,7 +3232,7 @@
     "err.ssh_auth_failed": "SSH ホストがログインを拒否しました(鍵またはパスワード)。",
     "err.ssh_host_key_unknown": "SSH ホストの鍵はまだ信頼されていません。設定 > SSH でフィンガープリントを確認してください。",
     "err.ssh_host_key_changed": "SSH ホストの鍵が変わりました。再接続の前に設定 > SSH で確認してください。",
-    "err.ssh_config_error": "SSH 設定(~/.ssh/config)にエラーがあるか、piayn が確認できないプログラムを実行します。",
+    "err.ssh_config_error": "ssh クライアントがこのホストの SSH 設定(~/.ssh/config)を使えないか、その ProxyJump を piayn が組み立て直せません。",
     "err.ssh_config_changed": "このホストの SSH 設定が変わりました。設定 > SSH で新しい概要を承認してください。",
     "err.ssh_client_missing": "サーバーに ssh クライアントがありません。",
     "err.ssh_client_too_old": "サーバーの ssh クライアント({version})が古すぎます。OpenSSH {min} 以降が必要です。",

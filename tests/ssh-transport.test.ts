@@ -2,15 +2,18 @@
 // fake ssh — a master up (its argv, the made env, its own group, the pidfile), channels that run remote commands
 // (no config, no fallback), the channel budget (short slots, a session's long runs, a reclaim, ssh_busy for that
 // request only), a refusal lowering the limit, every failure classified and failed (backoff on a fake clock) or
-// latched, config_changed on a changed config, the config guard's latch and its end (no project compared since Stage
-// 6.6a, D355: tests/ssh-routes.test.ts "(Stage 6.6a, D355)"), socket_path_long, remote_is_server,
-// the client missing or too old, the ProxyJump chain rebuilt, a dropped master, the probe hook, the idle exit, the
-// switch off, the startup reap. With the private sshd (skipped without one): a real master and channel through
-// -F /dev/null, a ProxyJump chain through two sshds rebuilt by piayn, sshd's MaxSessions refusal.
+// latched, config_changed on a changed config, no static check of the owner's config (Stage 6.6c, D358: a ProxyCommand
+// and a Match exec with shell syntax and programs outside /usr/bin:/bin connect, ssh's own config error is that host's;
+// no project compared since Stage 6.6a, D355: tests/ssh-routes.test.ts "(Stage 6.6a, D355)"), socket_path_long,
+// remote_is_server, the client missing or too old, the ProxyJump chain rebuilt, a dropped master, the probe hook, the
+// idle exit, the switch off, the startup reap. With the private sshd (skipped without one): a real master and channel
+// through -F /dev/null, a ProxyJump chain through two sshds rebuilt by piayn, the owner's ProxyCommand and Match exec
+// run by the system ssh, sshd's MaxSessions refusal.
 // Run:
 //   bun test tests/ssh-transport.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { userInfo } from "node:os";
 import { join } from "node:path";
 import { procStat } from "../src/mcp/procs.ts";
 import { SshHosts } from "../src/ssh/hosts.ts";
@@ -21,7 +24,7 @@ import { SSH_ENV, SSH_PATHS, type SshChannel } from "../src/ssh/types.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { poll } from "./helpers/poll.ts";
 import { waitLog } from "./helpers/server.ts";
-import { fakeSsh, sshEnv, type FakeSsh, type FakeSshOptions } from "./helpers/ssh.ts";
+import { fakeSsh, SSH_CONFIG_MARK, sshEnv, type FakeSsh, type FakeSshOptions } from "./helpers/ssh.ts";
 import { privateSshd, sshdAvailable, type PrivateSshd } from "./helpers/sshd.ts";
 
 cleanEnv();
@@ -267,28 +270,44 @@ describe("failures (§5.5): classified from ssh's own words; failed ones back of
     expect((await b.t.connect(hid)).state).toBe("ready");
   });
 
-  test("the config guard: a config the static scan cannot check latches every host config_error before any -G (logged, no params), refuses a resolve, a scan and a channel; fixed, [test] connects", async () => {
-    const f = fakeSsh(tmp, { config: "Host devbox\n  HostName 192.0.2.13\nHost other\n  HostName 192.0.2.14\n" });
+  test("(Stage 6.6c, D358) no static check of the owner's config: a ProxyCommand and a Match exec with shell syntax and programs outside /usr/bin:/bin, and another Host's program that is nowhere, stop no host (ssh runs them: the scan, the master, -G); ssh's own config error stays that host's", async () => {
+    const bin = join(tmp, `owner-bin-${TAG}`), me = userInfo().username;
+    mkdirSync(join(bin, me), { recursive: true });
+    const proxied = join(tmp, `proxied-${TAG}`), matched = join(tmp, `matched-${TAG}`);
+    // the owner's proxy (the fake ssh's ProxyCommand protocol: its first line says where it forwards) and a Match exec's program
+    writeFileSync(join(bin, me, "piayn-proxy"), `#!/bin/sh\nprintf '%s %s\\n' "$1" "$2" >> '${proxied}'\necho "fake-ssh-forward $1:$2"\nexec cat >/dev/null\n`, { mode: 0o755 });
+    writeFileSync(join(bin, "piayn-onvpn"), `#!/bin/sh\ntouch '${matched}'\n`, { mode: 0o755 });
+    const f = fakeSsh(tmp, {
+      hostKeys: true,
+      config: [
+        "Host devbox", "  HostName 192.0.2.60", `  ProxyCommand ${bin}/$USER/piayn-proxy %h %p`, "Host other", "  HostName 192.0.2.61",
+        `Match exec "[ -d ${bin} ] && PATH=${bin}:/usr/bin:/bin piayn-onvpn"`, "  User via-match", "Host elsewhere", `  ProxyCommand no-such-proxy-${TAG} %h`, "",
+      ].join("\n"),
+    });
     const b = rig({}, { f });
-    const hid = await b.add("devbox"), oid = await b.add("other");
-    await b.t.connect(oid);
-    const good = readFileSync(f.config, "utf8");
-    // (any line counts, whatever Host block it is in: a condition is decided at connect time)
-    writeFileSync(f.config, `${good}Host elsewhere\n  ProxyCommand no-such-proxy-${TAG} %h\n`);
-    const before = f.calls().length;
-    expect(await b.t.connect(hid)).toMatchObject({ state: "latched", reason: "config_error" });
-    expect(b.t.state(oid)).toMatchObject({ state: "latched", reason: "config_error" });
-    expect(await refusedCode(b.t.channels.open(hid, { command: "true", kind: "short" }))).toBe("ssh_config_error");
-    expect(await refusedCode(b.t.resolve({ dest: "devbox" }))).toBe("ssh_config_error");
-    expect(await refusedCode(b.t.scan(hid))).toBe("ssh_config_error");
-    // (none of them ran ssh: no -G, no master, no scan)
-    expect(f.calls().slice(before).map((c) => c.mode)).toEqual([]);
-    expect(b.logs.some((l) => l.startsWith("ssh: the ssh config cannot be checked (") && l.includes("is not on /usr/bin:/bin"))).toBe(true);
-    expect(b.t.detail(hid)).toEqual({}); // (GET /api/ssh's per-host params: none for this reason)
-    writeFileSync(f.config, good);
-    expect((await b.t.connect(hid)).state).toBe("ready");
-    expect((await b.t.channels.open(hid, { command: "true", kind: "short" }).then((c) => c.exited)).code).toBe(0);
-    expect(await refusedCode(b.t.resolve({ dest: "devbox" }))).toBe("ok");
+    const r1 = await b.t.resolve({ dest: "devbox" });
+    // (-G ran the Match exec: its User; the summary still says a Match exec is there)
+    expect([r1.summary.user, r1.summary.proxyCommand, r1.summary.matchExec, existsSync(matched)]).toEqual(["via-match", true, true, true]);
+    const hid = (await b.hosts.add({ dest: "devbox" }, { approved: r1.hash, addedBy: "t" })).id;
+    const oid = await b.add("other");
+    // the host-key scan goes through the owner's ProxyCommand too; the keys trusted, both connect
+    for (const id of [hid, oid]) await b.t.trust(id, (await b.t.scan(id)).map((k) => k.sha256), false);
+    expect([(await b.t.connect(hid)).state, (await b.t.connect(oid)).state]).toEqual(["ready", "ready"]);
+    expect(readFileSync(proxied, "utf8")).toBe("192.0.2.60 22\n192.0.2.60 22\n"); // the scan's connection, then the master's
+    expect(await text((await b.t.channels.open(hid, { command: "echo proxied", kind: "short" })).stdout)).toBe("proxied\n");
+    expect(b.logs.filter((l) => /cannot be checked|config_error/.test(l))).toEqual([]);
+    // ssh's own error in the config ("Bad configuration option"): that host latched config_error, the other stays ready
+    await b.t.disconnect(oid);
+    f.fail("badconfig@other");
+    expect(await b.t.connect(oid)).toMatchObject({ state: "latched", reason: "config_error" });
+    expect(b.t.state(hid)!.state).toBe("ready");
+    expect(await text((await b.t.channels.open(hid, { command: "echo still", kind: "short" })).stdout)).toBe("still\n");
+    f.fail("");
+    expect((await b.t.connect(oid)).state).toBe("ready");
+    // the summary's Match exec reads ${VAR} of an Include from ssh's made env (USER), not the server's (sshEnv has none)
+    const f2 = fakeSsh(tmp, { config: `Host x\n  HostName 192.0.2.62\nInclude ${bin}/\${USER}.conf\n` });
+    writeFileSync(join(bin, `${me}.conf`), 'Match exec "true"\n');
+    expect((await rig({}, { f: f2 }).t.resolve({ dest: "x" })).summary.matchExec).toBe(true);
   });
 
   test("socket_path_long, remote_is_server (without the tests' self switch), client_missing, client_too_old", async () => {
@@ -367,6 +386,36 @@ describe.skipIf(!sshdAvailable)("with the private sshd (the system ssh)", () => 
     await waitLog(hop, "Accepted publickey");
     await b.t.disconnect(hid);
     expect(b.t.state(hid)!.state).toBe("idle");
+  }, 30_000);
+
+  test("(Stage 6.6c, D358) the system ssh runs the owner's ProxyCommand and Match exec with shell syntax and programs outside /usr/bin:/bin (nothing checks them first): a real master and channel through them", async () => {
+    const bin = join(tmp, `relay-bin-${TAG}`), me = userInfo().username;
+    mkdirSync(join(bin, me), { recursive: true });
+    const relayed = join(tmp, `relayed-${TAG}`), matched = join(tmp, `sshd-matched-${TAG}`);
+    // a plain TCP relay with bash's /dev/tcp (ssh runs a ProxyCommand as `exec <it>` with /bin/sh, the made env's PATH);
+    // its reading half ends with it (ssh signals the proxy's pid only: a `cat` left behind would hold the connection)
+    writeFileSync(join(bin, me, "piayn-relay"), [
+      "#!/bin/bash", `printf '%s %s\\n' "$1" "$2" >> '${relayed}'`, 'exec 3<>"/dev/tcp/$1/$2" || exit 1', "cat <&3 & r=$!", `echo "$$ $r" > '${relayed}.pids'`,
+      "trap 'kill $r 2>/dev/null' EXIT HUP TERM", "cat >&3", "",
+    ].join("\n"), { mode: 0o755 });
+    writeFileSync(join(bin, "piayn-onvpn"), `#!/bin/sh\ntouch '${matched}'\n`, { mode: 0o755 });
+    const config = join(hop.dir, `owner-config-${TAG}`);
+    writeFileSync(config, [SSH_CONFIG_MARK, hop.hostBlock.trimEnd(), `  ProxyCommand ${bin}/$USER/piayn-relay %h %p`, `Match exec "[ -d ${bin} ] && PATH=${bin}:/usr/bin:/bin piayn-onvpn"`, "  ConnectionAttempts 1", ""].join("\n"), { mode: 0o600 });
+    const b = rig({}, { env: sshEnv({ kind: "sshd", bin: hop.bin, config }) });
+    const r = await b.t.resolve({ dest: hop.alias });
+    expect([r.summary.proxyCommand, r.summary.matchExec, existsSync(matched)]).toEqual([true, true, true]);
+    const hid = (await b.hosts.add({ dest: hop.alias }, { approved: r.hash, addedBy: "t" })).id;
+    expect((await b.t.connect(hid)).state).toBe("ready");
+    expect(readFileSync(relayed, "utf8")).toBe(`127.0.0.1 ${hop.port}\n`);
+    const ch = await b.t.channels.open(hid, { command: 'cat; echo " $HOME"', kind: "short" });
+    await ch.write(enc("relayed"));
+    ch.end();
+    expect([await text(ch.stdout), (await ch.exited).code]).toEqual([`relayed ${hop.home}\n`, 0]);
+    await b.t.disconnect(hid);
+    // (nothing of the relay is left: its connection ended with the master, so did sshd's session)
+    const pids = readFileSync(`${relayed}.pids`, "utf8").trim().split(" ");
+    expect(pids.length).toBe(2);
+    await poll("the relay gone", () => pids.every((p) => !existsSync(`/proc/${p}`)), { ms: 5000 });
   }, 30_000);
 
   test("sftp over the master (3.9d's install: sftpArgs, the batch on stdin, a short slot); no master: null", async () => {

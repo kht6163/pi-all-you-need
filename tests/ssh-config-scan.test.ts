@@ -1,34 +1,30 @@
-// The static ssh config scan (Stage 3.9c, D162; the wiki's SSH remote projects design §5.6, review S4): the folders the
-// SSH guard keeps out of local projects, read from the config and every Include without running anything — an Include
-// outside ~/.ssh (absolute, ~, ${ENV}, a glob, a relative name), the folders of the file keywords (with %d / %u / ~
-// expanded and a host token cutting the path), the program folders of ProxyCommand / KnownHostsCommand / LocalCommand /
-// Match exec and the library folders of PKCS11Provider / SecurityKeyProvider, a command's script argument, an
-// unresolvable command or a file that will not do -> an error (config_error), the caps; a marker file proves no
-// command ran. The aliases list of GET /api/ssh/aliases.
+// The static read of the owner's ssh config (Stage 3.9c, D161; since Stage 6.6c, D358, it checks nothing): whether a
+// Match exec is there (the resolve summary's matchExec), read from the config and every Include without running
+// anything — an Include outside ~/.ssh (absolute, ~, ${ENV}, %d / %u, a glob, a relative name), a marker file proves no
+// command ran; nothing in the config is an error any more (shell syntax, a program on no PATH, a file that will not do,
+// the caps: skipped, the rest still read; tests/ssh-transport.test.ts "(Stage 6.6c, D358)" connects through such a
+// config). The aliases list of GET /api/ssh/aliases.
 // Run:
 //   bun test tests/ssh-config-scan.test.ts
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { destOk } from "../src/ssh/argv.ts";
-import { configAliases, lineOf, scanSshConfig, splitWords } from "../src/ssh/config-scan.ts";
+import { configAliases, lineOf, LOOK_MAX, readSshConfig, splitWords } from "../src/ssh/config-scan.ts";
 import { SSH_LIMITS } from "../src/ssh/types.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-ssh-scan-");
 let n = 0;
-/** A fake account: its home with ~/.ssh, the run folder, and a config written there. */
+/** A fake account: its home with ~/.ssh and a config written there (and other files under the home). */
 function account(config: string, files: Record<string, string> = {}) {
   const home = join(tmp, `acct-${++n}`);
   mkdirSync(join(home, ".ssh"), { recursive: true });
-  const run = join(home, "piayn", "data", "run", "ssh");
-  mkdirSync(run, { recursive: true });
   for (const [p, body] of Object.entries(files)) { mkdirSync(join(home, p, ".."), { recursive: true }); writeFileSync(join(home, p), body); }
   writeFileSync(join(home, ".ssh", "config"), config);
-  return { home, run, scan: (env: Record<string, string> = {}) => scanSshConfig({ home, user: "alice", env: { HOME: home, ...env }, cwd: run }) };
+  return { home, read: (env: Record<string, string> = {}) => readSshConfig({ home, user: "alice", env: { HOME: home, ...env } }) };
 }
-const paths = (s: ReturnType<typeof scanSshConfig>) => s.folders.map((f) => f.path);
 
 describe("the config's words", () => {
   test("lines (Key value, Key=value, Key = value, comments) and words (quotes, a comment after them)", () => {
@@ -42,103 +38,91 @@ describe("the config's words", () => {
   });
 });
 
-describe("scanSshConfig", () => {
-  test("~/.ssh and the config's folder always; nothing else for an empty config; a missing config is no error", () => {
-    const a = account("");
-    const s = a.scan();
-    expect([s.error, s.files, paths(s)]).toEqual([undefined, [join(a.home, ".ssh", "config")], [join(a.home, ".ssh")]]);
-    const none = scanSshConfig({ file: join(tmp, "no-such-config"), home: a.home, user: "alice", env: {}, cwd: a.run });
-    expect([none.error, none.files]).toEqual([undefined, []]);
+describe("readSshConfig", () => {
+  test("a Match exec anywhere (in a Host block, negated, upper case, exec=cmd, in an Include) is found; none: false; a missing config: no files", () => {
+    expect(account("Host a\n  Match host b exec \"true\"\n").read().matchExec).toBe(true);
+    expect(account("Match !EXEC \"true\"\n").read().matchExec).toBe(true);
+    expect([account("Match exec=true\n").read().matchExec, account("Match host x !exec=\"test -e /x\"\n").read().matchExec]).toEqual([true, true]);
+    expect(account("Match host executor\nHost exec\n").read().matchExec).toBe(false);
+    expect(account("Host x\n  ProxyCommand none\nMatch host y\n").read()).toMatchObject({ matchExec: false });
+    const inc = account("Include more.conf\n", { ".ssh/more.conf": "Match exec \"test -e /x\"\n" });
+    expect(inc.read()).toEqual({ files: [join(inc.home, ".ssh", "config"), join(inc.home, ".ssh", "more.conf")], matchExec: true });
+    expect(readSshConfig({ file: join(tmp, "no-such-config"), home: tmp, user: "alice", env: {} })).toEqual({ files: [], matchExec: false });
   });
 
-  test("every Include: absolute outside ~/.ssh, ~, ${ENV}, a glob (sorted, no dot files), a relative name in ~/.ssh; their folders and their file keywords", () => {
+  test("every Include in ssh's order: absolute outside ~/.ssh, ~, ${ENV}, %d / %u, a glob (sorted, no dot files), a relative name in ~/.ssh, in any block", () => {
     const ext = join(tmp, `ext-${TAG}`);
     mkdirSync(join(ext, "conf.d"), { recursive: true });
-    writeFileSync(join(ext, "conf.d", "b.conf"), "IdentityFile /keys/b/id\n");
+    writeFileSync(join(ext, "conf.d", "b.conf"), "User b\n");
     writeFileSync(join(ext, "conf.d", "a.conf"), `Include ${join(ext, "deeper.conf")}\n`);
-    writeFileSync(join(ext, "conf.d", ".hidden.conf"), "IdentityFile /keys/hidden/id\n");
-    writeFileSync(join(ext, "deeper.conf"), "CertificateFile /certs/c.pub\n");
-    writeFileSync(join(ext, "byenv.conf"), "UserKnownHostsFile /kh/one /kh/two\n");
+    writeFileSync(join(ext, "conf.d", ".hidden.conf"), "Match exec true\n");
+    writeFileSync(join(ext, "deeper.conf"), "User d\n");
+    writeFileSync(join(ext, "byenv.conf"), "User e\n");
     const a = account([
-      "Host x", `  Include ${join(ext, "conf.d", "*.conf")}`, "Include ~/inc/home.conf", "Include ${EXT}/byenv.conf", "Include local.conf", "",
-    ].join("\n"), { "inc/home.conf": "IdentityAgent ~/agent/sock\n", ".ssh/local.conf": "ControlPath ~/.cm/%C\nRevokedHostKeys %d/revoked/list\n" });
-    const s = a.scan({ EXT: ext });
-    expect(s.error).toBeUndefined();
-    expect(s.files).toEqual([join(a.home, ".ssh", "config"), join(ext, "conf.d", "a.conf"), join(ext, "deeper.conf"), join(ext, "conf.d", "b.conf"), join(a.home, "inc", "home.conf"), join(ext, "byenv.conf"), join(a.home, ".ssh", "local.conf")]);
-    for (const p of [join(ext, "conf.d"), ext, join(a.home, "inc"), "/keys/b", "/certs", "/kh", join(a.home, "agent"), join(a.home, ".cm"), join(a.home, "revoked")]) expect([p, paths(s).includes(p)]).toEqual([p, true]);
-    expect(paths(s).includes("/keys/hidden")).toBe(false); // a glob's * skips dot files, as glob(7)
+      "Host x", `  Include ${join(ext, "conf.d", "*.conf")}`, "Include ~/inc/home.conf", "Include ${EXT}/byenv.conf", "Include %d/inc/%u.conf", "Include local.conf", "",
+    ].join("\n"), { "inc/home.conf": "User h\n", "inc/alice.conf": "User u\n", ".ssh/local.conf": "User l\n" });
+    expect(a.read({ EXT: ext })).toEqual({
+      files: [
+        join(a.home, ".ssh", "config"), join(ext, "conf.d", "a.conf"), join(ext, "deeper.conf"), join(ext, "conf.d", "b.conf"), join(a.home, "inc", "home.conf"),
+        join(ext, "byenv.conf"), join(a.home, "inc", "alice.conf"), join(a.home, ".ssh", "local.conf"),
+      ],
+      matchExec: false, // (the dot file's Match exec: a glob's * skips dot files, as glob(7))
+    });
   });
 
-  test("file keywords: %d / %u / ~ expanded, a host token cuts the path to the folder its segment is in, a relative IdentityFile counts from ssh's cwd and ~/.ssh, none / SSH_AUTH_SOCK skipped", () => {
-    const a = account([
-      "IdentityFile ~/.keys/%u/id", "IdentityFile /srv/%h/key", "IdentityFile rel/key", "UserKnownHostsFile /kh/%n/known /other/known",
-      "IdentityAgent SSH_AUTH_SOCK", "IdentityAgent none", "IdentityAgent $AGENT", "ControlPath none", "GlobalKnownHostsFile /g/k%%h",
-    ].join("\n"));
-    const s = a.scan({ AGENT: "/run/agent/s.sock" });
-    expect(s.error).toBeUndefined();
-    for (const p of [join(a.home, ".keys", "alice"), "/srv", join(a.run, "rel"), join(a.home, ".ssh", "rel"), "/kh", "/other", "/run/agent", "/g"]) expect([p, paths(s).includes(p)]).toEqual([p, true]);
-    // ${VAR} that is not set: ssh fails on it, so does the scan
-    expect(account("IdentityFile ${NOPE_" + TAG + "}/k").scan().error).toContain("is not set");
-    expect(account("IdentityFile ~bob/k").scan().error).toContain("~user");
-  });
-
-  test("programs: ProxyCommand / KnownHostsCommand / LocalCommand / Match exec on /usr/bin:/bin (a link's target folder too), a script argument's folder, PKCS11Provider / SecurityKeyProvider; nothing runs", () => {
+  test("runs nothing: the marker of a Match exec, a ProxyCommand, a LocalCommand and a KnownHostsCommand is never made", () => {
     const marker = join(tmp, `ran-${TAG}`);
-    const bin = join(tmp, `bin-${TAG}`);
-    mkdirSync(join(bin, "real"), { recursive: true });
-    writeFileSync(join(bin, "real", "proxy"), `#!/bin/sh\ntouch ${marker}\n`, { mode: 0o755 });
-    symlinkSync(join(bin, "real", "proxy"), join(bin, "proxy"));
     const a = account([
-      `Host a`, `  ProxyCommand exec ${join(bin, "proxy")} %h %p`, `Host b`, `  ProxyCommand sh ~/scripts/hop.sh %h`,
-      `KnownHostsCommand /opt/khc/bin/khc %H`, `LocalCommand touch ${marker}`, `Match host x exec "test -e ${marker}"`, `  User y`,
-      `Match !exec "/usr/local/sbin/check %h"`, "PKCS11Provider /usr/lib/pkcs11/opensc.so", "SecurityKeyProvider ~/sk/libsk.so", "SecurityKeyProvider internal",
+      `Match exec "touch ${marker}"`, `Host a`, `  ProxyCommand touch ${marker}`, `  LocalCommand touch ${marker}`, `  KnownHostsCommand /usr/bin/touch ${marker}`, "",
     ].join("\n"));
-    const s = a.scan();
-    expect(s.error).toBeUndefined();
-    expect(s.matchExec).toBe(true);
-    for (const p of [bin, join(bin, "real"), "/usr/bin", join(a.home, "scripts"), "/opt/khc/bin", "/usr/local/sbin", "/usr/lib/pkcs11", join(a.home, "sk")]) expect([p, paths(s).includes(p)]).toEqual([p, true]);
-    expect(existsSync(marker)).toBe(false); // the scan ran none of them
-    expect(account("ProxyCommand none").scan().matchExec).toBe(false);
+    expect(a.read().matchExec).toBe(true);
+    expect(existsSync(marker)).toBe(false);
   });
 
-  test("an unresolvable command or library is a config error: not on the fixed PATH, a shell construct, a token, relative", () => {
-    for (const [line, says] of [
-      [`ProxyCommand no-such-program-${TAG} %h`, "is not on /usr/bin:/bin"],
-      ["ProxyCommand $(cat /x)", "not a plain file name"],
-      ["ProxyCommand `id`", "not a plain file name"],
-      ["Match exec \"FOO=1 nc\"", "not a plain file name"],
-      ["KnownHostsCommand ./khc", "is not an absolute path"],
-      ["ProxyCommand bin/%h-proxy", "not a plain file name"],
-      ["LocalCommand ~bob/run", "~user"],
-      ["PKCS11Provider libopensc.so", "is not an absolute path"],
-      ["Match exec", "without a command"],
-    ] as const) {
-      const s = account(`Host h\n  ${line}\n`).scan();
-      expect([line, typeof s.error, s.error?.includes(says), s.error?.includes("config: line 2")]).toEqual([line, "string", true, true]);
-    }
+  test("(Stage 6.6c, D358) nothing is an error: what the guard refused (shell syntax, a program on no PATH, a token, ~user, a relative library) is read; a line, a quote or a ${VAR} ssh itself fails on is skipped", () => {
+    // each of these was a config_error of every host until 6.6c: read, the Match exec after them found
+    const odd = account([
+      `ProxyCommand $HOME/bin/proxy-${TAG} %h %p`, `Host h`, `  ProxyCommand no-such-program-${TAG} %h`, "  KnownHostsCommand ./khc", "  LocalCommand ~bob/run",
+      "  PKCS11Provider libopensc.so", "  IdentityFile ${NOPE_" + TAG + "}/k", `Match exec "[ -e ~/.vpn ] && PATH=$HOME/bin:$PATH onvpn"`, "",
+    ].join("\n"));
+    expect(odd.read()).toEqual({ files: [join(odd.home, ".ssh", "config")], matchExec: true });
+    // ssh fails on these (-G: that host's config_error): skipped, nothing else made of them
+    const bad = account(["  =bad", `Match exec "open`, "Include ${NOPE_" + TAG + "}/x.conf", "Include no-such-file.conf", "Host ok", ""].join("\n"));
+    expect(bad.read()).toEqual({ files: [join(bad.home, ".ssh", "config")], matchExec: false });
   });
 
-  test("a config that will not do: a folder or a FIFO in its place, over the size cap, too many files, Include too deep, a line ssh cannot read", () => {
-    const a = account("");
+  test("(Stage 6.6c, D358) a host's token in an Include is a wildcard (every file it could be is read); a bracket glob cannot read is literal; never a throw", () => {
+    const a = account("Include hosts/%h.conf x[ a[z-a]\n", { ".ssh/hosts/devbox.conf": "Match exec \"onvpn\"\n", ".ssh/x[": "User x\n", ".ssh/a[z-a]": "User a\n" });
+    expect(a.read()).toEqual({ files: [join(a.home, ".ssh", "config"), join(a.home, ".ssh", "hosts", "devbox.conf"), join(a.home, ".ssh", "x["), join(a.home, ".ssh", "a[z-a]")], matchExec: true });
+  });
+
+  test("(Stage 6.6c, D358) what may hold a Match exec but cannot be read makes matchExec true (the dialog warns rather than hides): a folder, a FIFO (never waited for) or a file over the cap, ~user, the depth, file and look caps", () => {
     const dir = join(tmp, `cfgdir-${TAG}`);
     mkdirSync(dir);
-    expect(scanSshConfig({ file: dir, home: a.home, user: "u", env: {}, cwd: a.run }).error).toContain("not a regular file");
     const fifo = join(tmp, `fifo-${TAG}`);
     Bun.spawnSync(["mkfifo", fifo]);
-    expect(scanSshConfig({ file: fifo, home: a.home, user: "u", env: {}, cwd: a.run }).error).toContain("not a regular file");
     const big = join(tmp, `big-${TAG}`);
     writeFileSync(big, `# ${"x".repeat(SSH_LIMITS.scan.fileBytes)}\n`);
-    expect(scanSshConfig({ file: big, home: a.home, user: "u", env: {}, cwd: a.run }).error).toContain("over 262144 bytes");
+    for (const f of [dir, fifo, big]) expect([f, readSshConfig({ file: f, home: tmp, user: "u", env: {} })]).toEqual([f, { files: [], matchExec: true }]);
+    const inc = account(`Include ${big}\n`);
+    expect(inc.read()).toEqual({ files: [join(inc.home, ".ssh", "config")], matchExec: true });
+    expect(account("Include ~bob/x.conf\n").read().matchExec).toBe(true);
+    // an Include loop stops at the depth cap (ssh's own 16), a glob of many files at the file cap
     const loop = join(tmp, `loop-${TAG}.conf`);
     writeFileSync(loop, `Include ${loop}\n`);
-    expect(scanSshConfig({ file: loop, home: a.home, user: "u", env: {}, cwd: a.run }).error).toMatch(/Include nested over 16 levels|over 64 config files/);
+    expect(readSshConfig({ file: loop, home: tmp, user: "u", env: {} })).toMatchObject({ matchExec: true, files: { length: SSH_LIMITS.scan.depth + 1 } });
     const many = join(tmp, `many-${TAG}`);
     mkdirSync(many);
     for (let i = 0; i < 70; i++) writeFileSync(join(many, `c${String(i).padStart(2, "0")}.conf`), "");
     const top = join(tmp, `many-${TAG}.conf`);
     writeFileSync(top, `Include ${many}/*.conf\n`);
-    expect(scanSshConfig({ file: top, home: a.home, user: "u", env: {}, cwd: a.run }).error).toContain("over 64 config files");
-    expect(account("Host x\n  =bad\n").scan().error).toContain("line 2");
+    expect(readSshConfig({ file: top, home: tmp, user: "u", env: {} })).toMatchObject({ matchExec: true, files: { length: SSH_LIMITS.scan.files } });
+    // a glob over a folder of more names than one read looks at: nothing of it read
+    const wide = join(tmp, `wide-${TAG}`);
+    mkdirSync(wide);
+    for (let i = 0; i <= LOOK_MAX; i++) writeFileSync(join(wide, `n${i}`), "");
+    const w = account(`Include ${wide}/*\n`);
+    expect(w.read()).toEqual({ files: [join(w.home, ".ssh", "config")], matchExec: true });
   });
 });
 

@@ -1,7 +1,7 @@
 /**
  * One ssh master per host (Stage 3.9c, D161; the wiki's SSH remote projects design §5.3): the process, its readiness
- * and its end. The transport (src/ssh/transport.ts) decides when one starts (after the client check, the guard, the
- * resolve and its hash, the self check) and what its state is.
+ * and its end. The transport (src/ssh/transport.ts) decides when one starts (after the client check, the socket path,
+ * the resolve and its hash, the self check) and what its state is.
  *
  * - spawn: `setpriv --pdeathsig KILL --` in front when setpriv is there (the server dying kills it; src/mcp/stdio.ts),
  *   detached (its own session and process group: a ProxyCommand chain's children go with a group kill — pdeathsig does

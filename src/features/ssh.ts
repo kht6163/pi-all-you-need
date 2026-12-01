@@ -9,7 +9,8 @@
  *        [host (no addedBy) + {state, reason?, params?, since, retryAt?, login?, projects, summary?}], questions (the
  *        open login questions), rev (the host list's), boot} (the switch off: the list with every state off).
  * - GET  /api/ssh/aliases -> {aliases}: the config's top-level Host names without a wildcard (no Include; 256 KiB).
- * - POST /api/ssh/resolve {dest, user?, port?} -> SshResolveSummary: the guard, then `ssh -G` (no connection).
+ * - POST /api/ssh/resolve {dest, user?, port?} -> SshResolveSummary: `ssh -G` (no connection; no static check of the
+ *        config before it since Stage 6.6c, D358).
  * - POST /api/ssh/hosts {dest, user?, port?, name?, runtime?, channels?, idleMin?, shell?, expect} -> 201 {ok, host}:
  *        resolved again, 409 ssh_stale unless the hash is `expect` (what the confirm dialog showed); a first connection
  *        starts in the background (its result comes as `event: ssh`).
@@ -83,7 +84,8 @@ export function registerSshRoutes(d: SshRouteDeps): SshFeature {
   const env = d.env ?? process.env;
   // (Stage 3.9j, D172) the remote helper bundle, built now from the sources the server started with and pinned, whatever
   // the switch: what a host runs cannot change before a restart (a project at the piayn checkout, piayn developed in
-  // piayn, was refused by the SSH guard before; since Stage 6.6a, D355, the guard compares no project at all)
+  // piayn, was refused by the SSH guard before; since Stage 6.6a, D355, no project is compared, and since Stage 6.6c,
+  // D358, there is no SSH guard at all)
   remoteHelperBundle().catch((e) => log(`ssh: cannot bundle the remote helper (SSH installs fail until a restart): ${e instanceof Error ? e.message : String(e)}`));
   const enabled = () => extensions.isEnabled(SSH_EXTENSION);
   const hosts = new SshHosts({ file: join(d.home, SSH_PATHS.hosts), log: (l) => log(l) });

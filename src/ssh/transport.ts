@@ -7,13 +7,14 @@
  * - the switch on (else ssh_off), the host there (no_such_host);
  * - latched: the reason's refusal; failed before its retryAt: the reason's refusal; connecting: waits for that start;
  *   ready: goes on;
- * - else a start: the client (client_missing / client_too_old), the socket path (socket_path_long), the config guard
- *   before the config-reading -G (config_error: every host is latched and every master stopped; no project is compared
- *   since Stage 6.6a, D355), the resolve
- *   and its hash against the approved one (config_changed), the resolved name against this machine (remote_is_server;
- *   the tests' self switch lets the fake and the private sshd through), the guard again, the master (src/ssh/master.ts)
- *   with the rebuilt ProxyJump chain, its readiness (failed / latched by what its stderr says), then the probe (a hook:
- *   3.9d / 3.9e give the helper's; by default a short channel's echo), then ready.
+ * - else a start: the client (client_missing / client_too_old), the socket path (socket_path_long), the resolve (-G of
+ *   the host and its hops: what ssh cannot use in the owner's config is that host's config_error) and its hash against
+ *   the approved one (config_changed), the resolved name against this machine (remote_is_server; the tests' self switch
+ *   lets the fake and the private sshd through), the master (src/ssh/master.ts) with the rebuilt ProxyJump chain, its
+ *   readiness (failed / latched by what its stderr says), then the probe (a hook: 3.9d / 3.9e give the helper's; by
+ *   default a short channel's echo), then ready.
+ * No static check of the owner's config runs before ssh any more (Stage 6.6c, D358; no project is compared since Stage
+ * 6.6a, D355): a config ssh can use connects, whatever programs and shell it runs (src/ssh/config-scan.ts says why).
  * Every master logs in through the auth relay (3.9c2, src/ssh/askpass.ts): keys first as the config says, then a
  * question to the UI (state auth); a request with a person (`interactive`) waits for the answer, one without fails at
  * once with ssh_auth_needed while the question stays up; a cancel or the time running out ends it auth_needed. The
@@ -32,9 +33,8 @@ import { fingerprint, knownState, PiaynKnownHosts, scannedKeys, type ScannedKey 
 import { checkClient, madeEnv, setprivPath, stillPinned, type ClientState } from "./binary.ts";
 import { classify, stderrLine } from "./classify.ts";
 import { ChannelBudget, openChannel } from "./channels.ts";
-import { scanSshConfig } from "./config-scan.ts";
+import { readSshConfig } from "./config-scan.ts";
 import { reasonError, SshError } from "./errors.ts";
-import { createSshGuard, type GuardAnswer, type SshGuard } from "./guard.ts";
 import type { SshHosts } from "./hosts.ts";
 import { killMaster, reapMasters, socketPath, socketPathOk, spawnMaster, stopMaster, waitReady, type MasterProc } from "./master.ts";
 import { isThisMachine, ResolveFailed, resolveTarget, type Resolved } from "./resolve.ts";
@@ -44,7 +44,7 @@ import {
   SSH_ENV, SSH_LIMITS, SSH_PATHS, SSH_REASONS, type SshChannel, type SshChannelRequest, type SshChannels, type SshEvent, type SshHost,
   type SshAuthEvent, type SshHostStatus, type SshReason,
 } from "./types.ts";
-import { errLine, maskClip } from "../mask.ts";
+import { errLine } from "../mask.ts";
 
 /** A channel request with what 3.9e knows about the turn: `interactive` — a person waits for it (the auth relay, 3.9c2). */
 export type SshOpenRequest = SshChannelRequest & { interactive?: boolean };
@@ -135,10 +135,8 @@ export type SshTransport = {
   forget(hostId: string): Promise<void>;
   /** A host's settings changed (an edit): its budget follows, a latch clears. */
   edited(hostId: string): void;
-  /** The route's resolve (the client and guard first; no connection). */
+  /** The route's resolve (the client first; no connection). */
   resolve(t: Target): Promise<Resolved>;
-  /** The full guard now (the route's resolve and the scan go through it). */
-  guard(): GuardAnswer;
   /** The switch changed. */
   setEnabled(on: boolean): Promise<void>;
   setProbe(p: SshProbe | undefined): void;
@@ -206,7 +204,6 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
     if (!c.ok) o.log(`ssh: ${c.reason === "client_missing" ? "no ssh client found" : `the ssh client is too old (${c.params.version}, at least ${c.params.min})`}: every SSH host is ${c.reason}`);
     if (c.ok && !setpriv) o.log(`ssh: ${"/usr/bin/setpriv"} is missing: a master is not killed with the server (the next start reaps it)`);
   });
-  const guard: SshGuard = createSshGuard({ home: o.home, env, userHome: u.homedir, user: u.username, config });
 
   const nameOf = (id: string) => o.hosts.get(id)?.name ?? id;
   const say = (id: string, text: string) => o.log(`[ssh ${nameOf(id)}] ${text}`);
@@ -258,17 +255,6 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
     }
   };
 
-  // ---- the guard's latch ------------------------------------------------------------------------------------------
-  const latchAll = (a: Exclude<GuardAnswer, { ok: true }>) => {
-    o.log(`ssh: the ssh config cannot be checked (${maskClip(a.detail, 300)}): every SSH host waits until it is fixed`);
-    for (const h of o.hosts.list()) {
-      const c = conn(h.id);
-      if (stateOf(h.id).state === "off") continue;
-      void stop(c, "keep");
-      states.set(h.id, "latched", a.reason);
-    }
-  };
-
   // ---- a start ----------------------------------------------------------------------------------------------------
   const fail = (id: string, reason: SshReason, params?: Record<string, unknown>, line?: string) => {
     states.set(id, isFailedReason(reason) ? "failed" : "latched", reason, params);
@@ -291,8 +277,6 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
     const ctx: SshRunContext = { ssh: cl.ssh, cwd: run, from: env };
     const sock = socketPath(run, id);
     if (!socketPathOk(sock) || !socketPathOk(knownHosts.replace(/\/[^/]*$/, "/x"))) return fail(id, "socket_path_long");
-    const g = guard.check();
-    if (!g.ok) { latchAll(g); return; }
     const target: Target = { ...(config ? { config } : {}), dest: h.dest, ...(h.user ? { user: h.user } : {}), ...(h.port ? { port: h.port } : {}) };
     let r: Resolved;
     try { r = await resolveTarget(ctx, target, { home: u.homedir, matchExec: false }); } catch (e) {
@@ -302,8 +286,6 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
     if (gone()) return;
     if (r.hash !== h.approved) return fail(id, "config_changed");
     if (!allowSelf && isThisMachine(r.summary.hostname)) return fail(id, "remote_is_server");
-    const g2 = guard.check();
-    if (!g2.ok) { latchAll(g2); return; }
     const files = [...r.knownHosts, knownHosts];
     let argv: string[];
     try {
@@ -455,8 +437,6 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
       // the hops first, in order: each one is reached through the ones before it (they must be trusted already)
       const steps: { t: Target; via: Hop[] }[] = [...r.hops.map((hop, i) => ({ t: { ...(config ? { config } : {}), ...hop }, via: r.hops.slice(0, i) })), { t: target, via: r.hops }];
       for (const step of steps) {
-        const g = guard.check();
-        if (!g.ok) throw reasonError(g.reason);
         const proxy = step.via.length ? hopProxyCommand({ ssh: ctx.ssh.real, ...(config ? { config } : {}), knownHosts: all, hops: step.via }) : undefined;
         let keys: Awaited<ReturnType<typeof scanOne>>;
         try { keys = await scanOne(ctx, step.t, proxy); } catch (e) { if (out.length) break; throw e; }
@@ -570,17 +550,15 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
     resolve: async (t) => {
       const cl = await clientP;
       if (!cl.ok) throw reasonError(cl.reason, cl.reason === "client_too_old" ? cl.params : undefined);
-      const g = guard.check();
-      if (!g.ok) throw reasonError(g.reason);
-      const scan = scanSshConfig({ file: config, home: u.homedir, user: u.username, env, cwd: run });
+      // (the summary's Match exec: a static read that runs nothing and stops nothing; -G runs the config as ssh will)
+      const { matchExec } = readSshConfig({ file: config, home: u.homedir, user: u.username, env: madeEnv(env) });
       try {
-        return await resolveTarget({ ssh: cl.ssh, cwd: run, from: env }, { ...(config ? { config } : {}), ...t }, { home: u.homedir, matchExec: scan.matchExec });
+        return await resolveTarget({ ssh: cl.ssh, cwd: run, from: env }, { ...(config ? { config } : {}), ...t }, { home: u.homedir, matchExec });
       } catch (e) {
         if (e instanceof ResolveFailed) { o.log(`ssh: resolve failed (${e.reason}): ${e.line}`); throw reasonError(e.reason); }
         throw e;
       }
     },
-    guard: () => guard.check(),
     setEnabled: async (on) => {
       const ids = o.hosts.list().map((h) => h.id);
       if (!on) {

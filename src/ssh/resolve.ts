@@ -5,7 +5,17 @@
  * sha256 of every -G output that affects the master (the target's and each hop's, in order). A master compares this
  * hash with the approved one every time it starts (config_changed, review S7).
  *
- * Every -G here runs after the guard (the caller's): it runs the owner's config, Match exec included.
+ * Every -G here runs the owner's config, Match exec included (nothing checks it first since Stage 6.6c, D358): what ssh
+ * cannot use fails the -G, that host's config_error (src/ssh/classify.ts).
+ *
+ * The ProxyJump chain is rebuilt (hopProxyCommand, §5.3) for piayn's own work, not as a limit on the config:
+ * OpenSSH's own ProxyJump starts the hop as `ssh [-l] [-p] [-J] [-F] [-v] -W '[%h]:%p' hop`, with none of the master's
+ * -o options (§5.2), so a hop would not read piayn's known_hosts (the host-key scan trusts each hop there, in chain
+ * order: src/ssh/hostkeys.ts) nor keep StrictHostKeyChecking, BatchMode, ControlPath=none and
+ * ForkAfterAuthentication=no as the master's own work needs them. Each hop's -G goes into the approved hash
+ * (config_changed). SSH_LIMITS.hops: the chain is one ProxyCommand string nested a level per hop and quoted again at
+ * every level (4 hops about 3.3 KB, 8 about 29 KB, 9 past argv.ts proxyOk's 32 KiB); a hop other than
+ * [user@]host[:port] of plain characters (an ssh:// URI, an IPv6 literal) is not rebuilt: that host's config_error.
  */
 import { createHash } from "node:crypto";
 import { isIP } from "node:net";
@@ -61,7 +71,7 @@ export class ResolveFailed extends Error {
   constructor(readonly reason: SshReason, readonly line: string) { super(`ssh -G failed (${reason}): ${line}`); }
 }
 
-/** Runs -G for the target and its hops (see the module comment). `matchExec`: whether the config has a Match exec (the static scan). */
+/** Runs -G for the target and its hops (see the module comment). `matchExec`: whether the config has a Match exec (config-scan.ts readSshConfig). */
 export async function resolveTarget(ctx: SshRunContext, t: Target, o: { home: string; matchExec: boolean }): Promise<Resolved> {
   const g1 = async (x: Target) => {
     const r = await runShort(ctx, "resolve", resolveArgs(x), { timeoutMs: 15_000, outMax: SSH_LIMITS.scan.fileBytes });

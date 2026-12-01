@@ -3233,7 +3233,7 @@
     "err.ssh_auth_failed": "SSH 主机拒绝了登录（密钥或密码）。",
     "err.ssh_host_key_unknown": "尚未信任 SSH 主机的密钥：请在设置 > SSH 中核对其指纹。",
     "err.ssh_host_key_changed": "SSH 主机的密钥已变更：重新连接前请在设置 > SSH 中确认。",
-    "err.ssh_config_error": "SSH 设置（~/.ssh/config）有错误，或会运行 piayn 无法检查的程序。",
+    "err.ssh_config_error": "ssh 客户端无法使用该主机的 SSH 设置（~/.ssh/config），或 piayn 无法重建其 ProxyJump。",
     "err.ssh_config_changed": "此主机的 SSH 设置已变更：请在设置 > SSH 中批准新的摘要。",
     "err.ssh_client_missing": "服务器上没有 ssh 客户端。",
     "err.ssh_client_too_old": "服务器的 ssh 客户端（{version}）过旧：需要 OpenSSH {min} 或更高版本。",

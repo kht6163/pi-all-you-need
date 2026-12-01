@@ -3235,7 +3235,7 @@
     "err.ssh_auth_failed": "The SSH host refused the login (key or password).",
     "err.ssh_host_key_unknown": "The SSH host's key is not trusted yet: check its fingerprint in Settings > SSH.",
     "err.ssh_host_key_changed": "The SSH host's key has changed: check it in Settings > SSH before connecting again.",
-    "err.ssh_config_error": "The SSH settings (~/.ssh/config) have an error, or run a program piayn cannot check.",
+    "err.ssh_config_error": "The ssh client cannot use this host's SSH settings (~/.ssh/config), or piayn cannot rebuild its ProxyJump.",
     "err.ssh_config_changed": "This host's SSH settings changed: approve the new summary in Settings > SSH.",
     "err.ssh_client_missing": "The server has no ssh client.",
     "err.ssh_client_too_old": "The server's ssh client ({version}) is too old: OpenSSH {min} or later is needed.",
