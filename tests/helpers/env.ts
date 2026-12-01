@@ -21,6 +21,9 @@ export const AMBIENT_CREDENTIAL = /(_API_KEY|_TOKEN|_TOKEN_FILE|_SECRET|_SECRET_
 export const SESSION_VARS = [
   "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "SSH_AUTH_SOCK", "SSH_AGENT_PID", "GPG_AGENT_INFO", "GNOME_KEYRING_CONTROL", "GNOME_KEYRING_PID",
   "KRB5CCNAME", "DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "TMUX", "TMUX_PANE",
+  // (Stage 6.4o) what systemd gives a unit's processes: a test run from inside one never hands them on
+  // (src/service-cgroup.ts serviceCgroup reads the first two)
+  "INVOCATION_ID", "SYSTEMD_EXEC_PID", "JOURNAL_STREAM",
 ] as const;
 
 /**

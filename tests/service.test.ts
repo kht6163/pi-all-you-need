@@ -56,7 +56,8 @@ Environment="PATH=/usr/bin:/bin"
 Environment="PIAYN_HOME=/var/piayn"
 ExecStart=/usr/local/bin/bun /srv/piayn/bin/piayn.ts serve --supervise --host 100.64.0.7 --port 18790
 SyslogIdentifier=piayn
-# Every process the server starts is in this unit's cgroup: all of them end with the unit.
+# Every process the server starts is in this unit's cgroup: all of them end with the unit, and serve --supervise
+# stops what a server left there before it starts the server again (src/service-cgroup.ts).
 KillMode=control-group
 Restart=on-failure
 RestartSec=5

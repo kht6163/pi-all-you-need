@@ -29,7 +29,9 @@ Options:
                         a name without a port means the bound port. A foreign Host gets 421
   --secure-cookie       mark the login cookie Secure (behind an HTTPS proxy; env PIAYN_SECURE_COOKIE=1)
   --supervise           run the server as a child and start it again on request (exit 75: Settings > General >
-                        Restart server, POST /api/restart, SIGUSR2) or after a crash (backoff 1 s ... 30 s)
+                        Restart server, POST /api/restart, SIGUSR2) or after a crash (backoff 1 s ... 30 s); as
+                        piayn's systemd service (piayn help service) it first stops what the old server left in
+                        the service's cgroup
 
 Signals: SIGINT, SIGTERM and SIGHUP stop the server gracefully (exit 0); SIGUSR2 restarts it under --supervise.
 Exit codes: 0 stopped, 1 error, 2 bad option, 3 the home is in use by another piayn, 4 the port is in use.
@@ -64,7 +66,9 @@ piayn service uninstall [--force]
   Run the server as a systemd user service (src/service.ts): the unit file piayn.service in
   $XDG_CONFIG_HOME/systemd/user (default ~/.config/systemd/user) starts
   \`<this bun> <this checkout>/bin/piayn.ts serve --supervise <serve options>\` in this checkout, with
-  KillMode=control-group (every process the server started ends with the service) and Restart=on-failure.
+  KillMode=control-group (every process the server started ends with the service; inside it, serve --supervise stops
+  what a server left in its cgroup before it starts the server again, so a command you add to the unit, such as
+  ExecStartPost=, is stopped then too) and Restart=on-failure.
   It gets this shell's PATH and the PIAYN_* settings set here (no key: give those with systemctl --user edit piayn).
   piayn never runs systemctl: it prints the commands (systemctl --user daemon-reload,
   systemctl --user enable --now piayn, journalctl --user -u piayn -f).

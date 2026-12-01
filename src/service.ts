@@ -103,7 +103,8 @@ export function unitText(s: UnitSpec): string {
     ...env,
     `ExecStart=${cmd.join(" ")}`,
     "SyslogIdentifier=piayn",
-    "# Every process the server starts is in this unit's cgroup: all of them end with the unit.",
+    "# Every process the server starts is in this unit's cgroup: all of them end with the unit, and serve --supervise",
+    "# stops what a server left there before it starts the server again (src/service-cgroup.ts).",
     "KillMode=control-group",
     "Restart=on-failure",
     // (systemd's start limit, 5 starts in 10 s, is never reached 5 s apart)

@@ -15,6 +15,8 @@
 //         (exit 75: POST /api/restart, Settings > General > Restart server, or SIGUSR2) or after a crash (backoff 1 s,
 //         2 s, 4 s ... 30 s). Ctrl+C / SIGTERM stop both. PIAYN_SUPERVISE_BACKOFF_MS changes the first backoff (tests).
 //         A child that said it is stopping and has not exited 30 s later is killed (Stage 6.0c; PIAYN_SUPERVISE_STOP_MS, tests).
+//         As the main process of a piayn systemd service (piayn service install), what a server leaves in the service's
+//         cgroup is stopped before it starts again (Stage 6.4o, src/service-cgroup.ts); never outside one.
 //     --auth off (default; env PIAYN_AUTH=off, alias "none"): no login screen, no token, no cookie. The bind address
 //         must be loopback (127.0.0.0/8, ::1, localhost) or Tailscale (100.64.0.0/10, fd7a:115c:a1e0::/48), and every
 //         request's peer address must be loopback/Tailscale too. Anyone on the tailnet (incl. shared-in users) and any
@@ -142,7 +144,11 @@ if (cmd === "init") {
 } else if (cmd === "serve" && argv.includes("--supervise")) {
   // the settings above were checked here already: a typo exits 2 before any child runs
   const { supervise, childArgs } = await import("../src/supervise.ts");
-  process.exit(await supervise({ cmd: [process.execPath, import.meta.path, ...childArgs(argv)], base: Number(process.env.PIAYN_SUPERVISE_BACKOFF_MS) || undefined, stopMs: Number(process.env.PIAYN_SUPERVISE_STOP_MS) || undefined }));
+  // (Stage 6.4o, D350) the main process of a piayn systemd service only: what a server leaves in its cgroup is stopped
+  const { reapCgroup, serviceCgroup } = await import("../src/service-cgroup.ts");
+  const service = serviceCgroup();
+  const cgroup = service && { unit: service.unit, reap: () => reapCgroup(service) };
+  process.exit(await supervise({ cmd: [process.execPath, import.meta.path, ...childArgs(argv)], base: Number(process.env.PIAYN_SUPERVISE_BACKOFF_MS) || undefined, stopMs: Number(process.env.PIAYN_SUPERVISE_STOP_MS) || undefined, cgroup }));
 } else if (cmd === "serve") {
   const { serve } = await import("../src/server.ts");
   const { LockHeld } = await import("../src/lock.ts");

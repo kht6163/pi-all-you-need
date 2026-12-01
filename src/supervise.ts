@@ -16,8 +16,12 @@
 // stopMs (STOP_KILL_MS, 30 s) later (a teardown that hangs, or an exit that does) is killed (SIGKILL), and the code it
 // announced decides what comes next (75: started again at once; 0: supervision ends), not the kill. A crash, or a kill
 // from elsewhere, stays what it was.
+// (Stage 6.4o, D350) As the main process of a piayn systemd service (bin/piayn.ts: src/service-cgroup.ts
+// serviceCgroup), what a server that ended left in the service's cgroup is stopped (opts.cgroup.reap: SIGTERM, then
+// SIGKILL) before the server is started again. Never outside one (a tmux window, a login shell): nothing is passed then.
 // Modelled on pi-pocket's launcher (src/launcher/main.ts startServer / restartServer, MIT); no code copied.
 import type { Subprocess } from "bun";
+import type { ReapResult } from "./service-cgroup.ts";
 
 export const RESTART_CODE = 75;
 /** How long a child that said it is stopping may take to exit before it is killed (Stage 6.0c, D330). */
@@ -89,7 +93,18 @@ export function announceStopping(code: number): Promise<void> {
   });
 }
 
-type Opts = { cmd: string[]; env?: Record<string, string | undefined>; base?: number; log?: (line: string) => void; /** Stage 6.0c: STOP_KILL_MS. */ stopMs?: number };
+type Opts = {
+  cmd: string[]; env?: Record<string, string | undefined>; base?: number; log?: (line: string) => void; /** Stage 6.0c: STOP_KILL_MS. */ stopMs?: number;
+  /** (Stage 6.4o) The systemd service whose main process this is: its unit, and what stops the rest of its cgroup. */
+  cgroup?: { unit: string; reap: () => Promise<ReapResult> };
+};
+
+/** The log line of a reap that stopped something, else undefined. */
+export function reapLine(unit: string, r: ReapResult): string | undefined {
+  if (!r.termed && !r.killed && !r.left.length) return undefined;
+  const n = Math.max(r.termed, r.killed);
+  return `stopped ${n} process${n === 1 ? "" : "es"} the server left in ${unit}'s cgroup${r.killed ? ` (${r.killed} after SIGKILL)` : ""}${r.left.length ? `; ${r.left.length} still there (${r.left.slice(0, 5).join(" ")})` : ""}`;
+}
 
 /** Run cmd under supervision until it ends for good; resolves to the exit code for this process. */
 export function supervise(opts: Opts): Promise<number> {
@@ -111,6 +126,7 @@ export function supervise(opts: Opts): Promise<number> {
     finish(code);
   };
   const stopMs = opts.stopMs ?? STOP_KILL_MS;
+  if (opts.cgroup) log(`running as the systemd service ${opts.cgroup.unit}: what a server leaves in its cgroup is stopped before it starts again`);
   const start = () => {
     timer = undefined;
     const startedAt = Date.now();
@@ -139,7 +155,7 @@ export function supervise(opts: Opts): Promise<number> {
       },
     });
     child = proc;
-    proc.exited.then(() => {
+    proc.exited.then(async () => {
       const exit = watch.resolveExit(proc.exitCode, proc.signalCode ?? null);
       if (child !== proc) return;
       child = undefined;
@@ -151,6 +167,11 @@ export function supervise(opts: Opts): Promise<number> {
         return;
       }
       st.failures = step.failures;
+      if (opts.cgroup) {
+        // (Stage 6.4o) before the next server: what this one left (a stop that comes meanwhile ends supervision as usual)
+        try { const line = reapLine(opts.cgroup.unit, await opts.cgroup.reap()); if (line) log(line); } catch (e: any) { log(`could not stop what the server left in ${opts.cgroup.unit}'s cgroup: ${e?.message ?? e}`); }
+        if (st.quitting) return;
+      }
       if (step.delay === 0) log("restarting the server");
       else log(`the server stopped (${how}); starting it again in ${step.delay / 1000} s`);
       timer = setTimeout(() => { if (!st.quitting) start(); }, step.delay);
