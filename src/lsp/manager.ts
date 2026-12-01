@@ -15,7 +15,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import type { ProjectBackend } from "../backend.ts";
 import { maskAll, maskClip } from "../mask.ts";
 import type { LongProc } from "../project-sandbox.ts";
-import { lspPackage, LSP_PACKAGES } from "./bundle.ts";
+import { lspPackage, lspPackagesDir, LSP_PACKAGES } from "./bundle.ts";
+import { lspBinDir } from "./binaries.ts";
 import { LspClient, LspError } from "./client.ts";
 import { hasCargo, rustProject } from "./rust-project.ts";
 import { serverFor, type LspServerDef, type LspServerId } from "./servers.ts";
@@ -109,13 +110,13 @@ export class LspInstance {
     if (this.def.bundled) {
       if (!b.lspHost) return this.unavailable(`${this.def.name} is not available for this project`);
       if (b.kind === "local" && LSP_PACKAGES.some((n) => !lspPackage(n))) return this.unavailable(`${this.def.name} is not installed with piayn (run bun install in piayn's folder)`);
-      try { host = await b.lspHost(); } catch (e: any) { return this.unavailable(`${this.def.name}: ${maskClip(String(e?.message ?? e), 300)}`); }
+      try { host = await b.lspHost(); } catch (e: any) { return this.unavailable(`${this.def.name}: ${maskClip(hidePaths(String(e?.message ?? e)), 300)}`); }
     }
     if (!b.spawn) return this.unavailable(`${this.def.name} cannot run for this project`);
     let binary: string | undefined;
     if (this.def.binary) {
       if (!b.lspBinary) return this.unavailable(`${this.def.name} cannot be installed for this project`);
-      try { binary = await b.lspBinary(this.def.binary); } catch (e: any) { return this.unavailable(`${this.def.name} could not be installed: ${maskClip(String(e?.message ?? e), 300)}`); }
+      try { binary = await b.lspBinary(this.def.binary); } catch (e: any) { return this.unavailable(`${this.def.name} could not be installed: ${maskClip(hidePaths(String(e?.message ?? e)), 300)}`); }
     }
     let projectTs: string | undefined;
     if (this.def.id === "typescript") {
@@ -131,7 +132,7 @@ export class LspInstance {
     }
     let proc: LongProc;
     try { proc = await b.spawn(argv, { cwd: root, env: { ...(host.env ?? {}), LANG: "C.UTF-8", LC_ALL: "C.UTF-8" } }); }
-    catch (e: any) { return this.fail(`could not start: ${maskClip(String(e?.message ?? e), 300)}`); }
+    catch (e: any) { return this.fail(`could not start: ${maskClip(hidePaths(String(e?.message ?? e)), 300)}`); }
     this.proc = proc;
     this.startedAt = Date.now();
     this.stopping = false;
@@ -182,7 +183,7 @@ export class LspInstance {
       this.log(`lsp: ${this.def.name} started for project ${this.project.id}${this.typescript ? ` (typescript: ${this.typescript})` : ""}`);
     } catch (e: any) {
       if (this.proc === proc) {
-        this.lastError ??= `initialize failed: ${maskClip(String(e?.message ?? e), 300)}`;
+        this.lastError ??= `initialize failed: ${maskClip(hidePaths(String(e?.message ?? e)), 300)}`;
         proc.kill();
         await proc.exited.catch(() => null);
       }
@@ -190,10 +191,10 @@ export class LspInstance {
   }
 
   private unavailable(why: string): void {
-    this.state = "unavailable"; this.lastError = why; this.failedAt = Date.now();
+    this.state = "unavailable"; this.lastError = hidePaths(why); this.failedAt = Date.now();
   }
   private fail(why: string): void {
-    this.state = "failed"; this.lastError = why; this.failedAt = Date.now(); this.crashes++;
+    this.state = "failed"; this.lastError = hidePaths(why); this.failedAt = Date.now(); this.crashes++;
   }
   private exited(proc: LongProc, code: number | null): void {
     if (this.proc !== proc) return;
@@ -203,7 +204,7 @@ export class LspInstance {
     if (this.stopping) { this.state = "stopped"; this.stopping = false; return; }
     // the last line of the ring masked whole (a credential or a known secret may run across lines; a cut ring's fragment
     // marked), then cut
-    const tail = maskClip(maskClip(this.stderrTail.trim(), Infinity, this.stderrCut ? { cut: "start" } : {}).split("\n").at(-1) ?? "", 300);
+    const tail = maskClip(hidePaths(maskClip(this.stderrTail.trim(), Infinity, this.stderrCut ? { cut: "start" } : {}).split("\n").at(-1) ?? ""), 300);
     if (code === 127) { this.unavailable(`${commandName(this.def)} was not found where the project is${tail ? `: ${tail}` : ""}`); return; }
     const ran = this.startedAt ? Date.now() - this.startedAt : 0;
     this.fail(this.lastError ?? `exited${code === null ? " (killed)" : ` with code ${code}`}${tail ? `: ${tail}` : ""}`);
@@ -453,4 +454,19 @@ export function treeRssMB(pid: number): number | undefined {
     try { const m = /VmRSS:\s+(\d+)/.exec(readFileSync(`/proc/${p}/status`, "utf8")); if (m) { kb += Number(m[1]); any = true; } } catch {}
   }
   return any ? Math.round(kb / 1024) : undefined;
+}
+
+/**
+ * (Stage 6.4i, D351) The server's own folders a local language server runs from, named instead of shown in a failure
+ * the model and the page read (LspError, lastError): piayn's packages (lspPackagesDir: piayn's node_modules) and the
+ * binaries it installed (lspBinDir: $PIAYN_HOME/data/lsp/bin). Until Stage 6.4a a sandbox saw them at /run/piayn/lsp and
+ * /run/piayn/lsp-bin, so no server path reached those texts. Applied to the raw text before its cut, and once more to
+ * the whole message.
+ */
+export function hidePaths(text: string): string {
+  let out = text;
+  for (const [dir, name] of [[lspBinDir(), "<piayn's language server binaries>"], [lspPackagesDir(), "<piayn's language server packages>"]] as const) {
+    if (dir && dir.length > 1) out = out.split(dir).join(name);
+  }
+  return out;
 }

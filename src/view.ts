@@ -4,8 +4,9 @@
 // /api/sessions/:id/html?path= an HTML file for the viewer's sandboxed preview (Stage 3.8o, HTML_PREVIEW_HEADERS).
 // A relative path resolves against the session's folder (its worktree when it has one, Stage 2.3b, else the project
 // root); every path, relative or absolute, is confined to the PROJECT ROOT by realpath (symlinks followed), the same
-// check the file tools make (workspaceConfiner). The reads themselves go through the project's sandbox file helper
-// (fileInfo, listDir, readBinaryFile), so a symlink swapped in after the check still cannot reach outside the project.
+// check the file tools make (workspaceConfiner). The reads themselves go through the project's file helper (fileInfo,
+// listDir, readBinaryFile; Stage 6.4b, D351: on this computer, so a symlink swapped in after the check is followed, as
+// the agent's own tools could read the target anyway, D348).
 // No path is refused for its name (no deny rules); the text shown is display-masked (maskAll, and the route maskDeeps
 // the whole answer); image bytes, which are never masked, are refused when they hold a known secret. A folder entry
 // whose name holds a known secret is listed masked and marked `masked` (its path cannot be sent back: not openable).
@@ -41,7 +42,7 @@ export const HTML_PREVIEW_HEADERS = {
 };
 
 /**
- * `path`: the absolute path as the sandbox sees it (the project root's own path + the part inside it), which the viewer
+ * `path`: the absolute path (the project root's own path + the part inside it), which the viewer
  * sends back to open an entry or the parent folder (a relative one would resolve against the worktree again);
  * `display`: relative to the session's folder ("." for it; "../.." up from a worktree to the root's files), as the
  * agent's tools name it.
@@ -73,7 +74,7 @@ async function locate(o: ViewTarget, path: unknown): Promise<{ real: string; roo
     why === "gone" ? new ViewError(404, "no_such_file", "the project folder is gone")
     : why === "outside" ? new ViewError(403, "outside_project", "path outside the project")
     : new ViewError(404, "no_such_file", "no such file or folder"));
-  // the root is bound at its own path inside the sandbox (the same as the real one unless that path has a symlink)
+  // the root as stored (the same as the real one unless that path has a symlink)
   // (the project's path flavor: an SSH remote project on Windows has Windows paths, Stage 3.9e2)
   return { real, rootReal, cwdReal, shown: mapInto(o.sb.path ?? POSIX_PATHS, rootReal, o.root) };
 }

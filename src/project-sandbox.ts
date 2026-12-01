@@ -505,8 +505,12 @@ export const GIT_SAFE_ENV: Record<string, string> = { GIT_TERMINAL_PROMPT: "0", 
  * worktree add) would run whenever the server looks. The agent's own git (its bash) keeps the user's config; the global
  * attributes and ignore files are still read (they name no program: drivers come from config). Not on an SSH host: the
  * account's config is its own there (safe.directory on a shared machine) and nothing crosses a boundary (D159).
+ * (Stage 6.4i, D351) GIT_NO_LAZY_FETCH=1: a local project's git has this computer's network since 6.4a; in a partial
+ * clone a status, diff or worktree add the server runs would fetch a missing object from the remote the agent's config
+ * names (its transport, an upload-pack command) and wait for it. In the sandbox it had no network; an SSH host's git
+ * gets the same (src/ssh/remote.ts). The agent's own git keeps its lazy fetches.
  */
-export const GIT_LOCAL_ENV: Record<string, string> = { GIT_CONFIG_GLOBAL: "/dev/null" };
+export const GIT_LOCAL_ENV: Record<string, string> = { GIT_CONFIG_GLOBAL: "/dev/null", GIT_NO_LAZY_FETCH: "1" };
 /** GIT_SAFE_ENV, with GIT_LOCAL_ENV unless the backend is an SSH host's: the environment of every git the server runs. */
 export function gitSafeEnv(b: { kind?: ProjectBackend["kind"] }): Record<string, string> {
   return b.kind === "ssh" ? GIT_SAFE_ENV : { ...GIT_SAFE_ENV, ...GIT_LOCAL_ENV };

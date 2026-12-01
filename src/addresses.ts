@@ -86,8 +86,8 @@ export function isOwnAddress(ip: string): boolean {
 
 export type AddressClass = "public" | "loopback" | "tailnet" | "private" | "never";
 /**
- * The class of an address for remote MCP servers (Stage 3.7e, docs/mcp-design.md §4.2). Public is exactly what the
- * sandbox proxy allows (`addressClass(ip) === "public"` <=> `!isDeniedAddress(ip)`, tests/unit-netproxy.test.ts); the
+ * The class of an address for remote MCP servers (Stage 3.7e, docs/mcp-design.md §4.2). Public is exactly what
+ * isDeniedAddress allows (`addressClass(ip) === "public"` <=> `!isDeniedAddress(ip)`, tests/unit-addresses.test.ts); the
  * denied rest is loopback (127/8, ::1 and this box's own addresses, its tailnet IP too), tailnet (100.64/10,
  * fd7a:115c:a1e0::/48), private (10/8, 172.16/12, 192.168/16, the rest of fc00::/7) or never (unspecified, link-local
  * with 169.254.169.254, multicast and reserved, documentation and benchmark ranges, IPv4-mapped and -compatible, NAT64

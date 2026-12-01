@@ -1,7 +1,9 @@
-// Runs INSIDE the bwrap sandbox (bundled to data/run/fs-helper.js at server start). Serves the file operations of
-// read/write/edit over JSON lines on stdin/stdout. Because it runs in the sandbox's mount namespace, where only the
-// project folder (plus read-only /usr and a few /etc files) exists, a symlink swapped in after the host's path check can
-// never reach a host path outside the project: there is nothing there to reach (no TOCTOU window to the host fs).
+// The file helper (bundled to data/run/fs-helper.js at server start): serves the file operations of read/write/edit
+// over JSON lines on stdin/stdout, on this computer (Stage 6.4b, D351: one pool for every project, src/fs-pool.ts
+// hostHelperPool). It is a process of its own so a FIFO, a device or a huge file can only hang or fill it, never the
+// server (the per-call timeout kills it). (Until Stage 6.4b it ran in each project's bwrap sandbox, whose mount
+// namespace held only the project: a symlink swapped in after the host's path check could reach nothing outside it.
+// The file tools are not confined now, D348.)
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { createFsOps } from "./fs-ops.ts";
 

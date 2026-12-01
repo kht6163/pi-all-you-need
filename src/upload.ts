@@ -6,8 +6,8 @@
 //    later needs no re-upload.
 // 2. POST /messages {text, attachments:[{name, display}]} references those files: forMessage re-checks them, tells the
 //    agent their paths in a note, and (for a model that declares image input) adds the images as ImageContent parts.
-// One Uploads per project (server.ts). Every operation goes through that project's sandbox file helper (SandboxFs:
-// createDir, listDir, fileInfo, readBinaryFile, createNewFile); the host only does the same realpath/lstat confinement the tools use.
+// One Uploads per project (server.ts). Every operation goes through the server's file helpers (Stage 6.4b: one pool on
+// this computer: createDir, listDir, fileInfo, readBinaryFile, createNewFile), after the realpath/lstat confinement below.
 // Stage 4.6b (D213): an image upload is made ready for the model at once (prepareAhead, src/model-images.ts), and a
 // send makes the images it still needs side by side; GET /uploads?names= (present) says which stored files are still there.
 import { existsSync } from "node:fs";
@@ -209,7 +209,7 @@ export class Uploads {
   /**
    * The session's directory, refused unless it is exactly <root>/<prefix>/<id> after realpath: a symlink the agent
    * planted at any component (.piayn, uploads, uploads/<id>) is never followed. (The helper then creates inside it; a
-   * swap after this check can only point inside the sandbox's view, i.e. the project, as for the file tools.)
+   * swap after this check is followed: the helper runs on this computer since Stage 6.4b, D351.)
    */
   private async dir(id: string): Promise<string> {
     const want = this.join(this.conf.rootReal, this.prefix, id);

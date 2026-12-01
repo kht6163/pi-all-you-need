@@ -29,8 +29,8 @@
  *    session's uploads are kept on purpose (agent.ts): those are the user's files, these are Archify's working copies.
  */
 import { randomBytes } from "node:crypto";
-import { closeSync, constants, existsSync, lstatSync, mkdirSync, openSync, renameSync, rmSync, writeSync } from "node:fs";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { closeSync, constants, existsSync, lstatSync, mkdirSync, openSync, realpathSync, renameSync, rmSync, writeSync } from "node:fs";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { onSessionDeleted } from "../agent.ts";
 import { archifyReal, archifyRunEnv } from "../archify.ts";
 import { chromeTmp, dropChromeTmp, hostChrome } from "../host-chrome.ts";
@@ -57,6 +57,11 @@ export type ArchifyJail = {
   write: (name: string, file: string, text: string) => Promise<string | undefined>;
   /** bin/archify.mjs `args` in the folder, on the host (see the head of this file). Rejects when it cannot start. */
   archify: (args: readonly string[], o?: ArchifyRunOptions) => Promise<HostRunResult>;
+};
+
+/** Whether `path`'s real path is inside `root`'s (both resolved; false when either is gone). */
+const insideReal = (path: string, root: string) => {
+  try { const p = realpathSync(path), r = realpathSync(root); return p.startsWith(r.endsWith(sep) ? r : r + sep); } catch { return false; }
 };
 
 /** A request's folder name (src/archify-tool.ts NAME) and the files written in it. */
@@ -104,6 +109,9 @@ export function archifyFolders(deps: { dataDir: string; homesDir: string; runDir
     for (const p of deps.projects.list()) {
       const old = join(p.path, LEGACY_FOLDERS, String(Number(cid)));
       try { lstatSync(old); } catch { continue; } // (only whether to run the removal; rm runs in the project's folder)
+      // (Stage 6.4i, D351) only a folder inside the project by real path: a .piayn link a cloned repository holds would
+      // turn rm toward another folder of this computer (in the sandbox it pointed nowhere the rm could reach)
+      if (!insideReal(old, p.path)) { deps.log(`archify folder of session ${cid} in a project: left (not inside the project by its real path)`); continue; }
       try {
         const r = await sandboxRun(deps.sandboxes.get(p), ["rm", "-rf", "--", old], { timeoutMs: 60_000 });
         if (r.code !== 0) deps.log(`archify folder of session ${cid} in a project: rm failed: ${maskClip(r.stderr, 300)}`);

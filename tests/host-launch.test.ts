@@ -375,5 +375,6 @@ describe("a server on a computer without bwrap (Stage 6.4e)", () => {
     const [b] = await runTools(c, id, `STUB_TOOL:bash ${JSON.stringify({ command: "readlink /proc/self/ns/pid" })}`);
     expect([b.status, String(b.output).trim()]).toEqual(["done", readlinkSync("/proc/self/ns/pid")]);
     await waitLog(s, "startup: killed 0 orphaned sandbox(es) of this home");
+    expect(s.log()).not.toContain("warning: no /usr/bin/set"); // (Stage 6.4i: setsid and setpriv are here)
   }, 60_000);
 });

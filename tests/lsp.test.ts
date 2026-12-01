@@ -16,7 +16,8 @@ import { lspEnv, lspFixture, rustRelease } from "./helpers/lsp.ts";
 import { ensureBinary, setLspBinDir } from "../src/lsp/binaries.ts";
 import { poll } from "./helpers/poll.ts";
 import { hostHomeOf, startServer, type Srv } from "./helpers/server.ts";
-import { LspInstance } from "../src/lsp/manager.ts";
+import { hidePaths, LspInstance } from "../src/lsp/manager.ts";
+import { lspPackagesDir } from "../src/lsp/bundle.ts";
 import { applyEdits } from "../src/lsp/tool.ts";
 import { registerSecret } from "../src/mask.ts";
 import { readOnlyCall } from "../src/plan.ts";
@@ -232,6 +233,15 @@ describe("(Stage 5.6q) a server's stderr and last error: masked whole before any
     const { st, error } = await run(`error: request failed, header Authorization: Bearer\n${cred}\n`);
     expect(st.lastError).toBe("exited with code 1: error: request failed, header Authorization: Bearer [REDACTED]");
     expect(String((error as Error)?.message)).not.toContain(cred);
+  });
+
+  // (Stage 6.4i, D351) the server's own folders a local server runs from are named, not shown (the model reads lastError)
+  test("a failure naming piayn's packages or binaries folder: named, not shown, also when the path runs past the cut", async () => {
+    const pkgs = lspPackagesDir()!, bins = join(tmp, "data-lsp-bin");
+    setLspBinDir(bins, () => {});
+    expect(hidePaths(`spawn ${pkgs}/typescript-language-server/lib/cli.mjs ENOENT; ${bins}/rust-analyzer-1/x`)).toBe("spawn <piayn's language server packages>/typescript-language-server/lib/cli.mjs ENOENT; <piayn's language server binaries>/rust-analyzer-1/x");
+    const { st, error } = await run("", new Error(`${"p".repeat(290)} ${pkgs}/basedpyright/langserver.index.js`));
+    for (const shown of [st.lastError!, String((error as Error)?.message)]) expect([shown.includes(pkgs), shown.includes(pkgs.slice(0, 8))]).toEqual([false, false]);
   });
 
   test("a start that fails: its message masked before its 300-character cut (it showed a known secret's start)", async () => {

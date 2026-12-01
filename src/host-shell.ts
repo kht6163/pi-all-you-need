@@ -55,15 +55,11 @@ exec ${setpriv}/usr/bin/env -i ${pairs} /bin/bash ${q(join(runDir, "entry-host.s
 export const hostPidDir = (pgidDir: string, id: string) => join(pgidDir, "host", id);
 const SETPRIV = "/usr/bin/setpriv";
 /**
- * What goes in front of every bwrap the server starts (Stage 5.8g, D314: the bash tool's shell, the file helper, run()
- * and spawnLong(); push's jail has its own): util-linux setpriv arms the parent-death signal, so the outer bwrap dies
- * with the server from its first instruction on. bwrap's own --die-with-parent arms it only after its clone() (the
- * first millisecond or two after the spawn, longer under load): a server that died before that left the whole sandbox
- * running with PPID 1, its command too. Nothing when there is no setpriv (as hostShellScript). It cannot cover the
- * sandbox's pid 1: a clone() clears the signal and bwrap arms it there only once its setup is done (and only after its
- * parent wrote it a go-ahead: an outer bwrap gone before that leaves it waiting for good), so a server that dies
- * meanwhile still leaves that one behind, with PPID 1, its command running (fwd.py keeps it for good); the next start
- * kills those (Stage 5.8h, sandbox-orphans.ts).
+ * What goes in front of a program the server starts and that must die with it (Stage 5.8g, D314, for the bwraps then;
+ * Stage 6.4b, D351: the file helpers, src/fs-pool.ts hostHelper): util-linux setpriv arms the parent-death signal
+ * (SIGKILL), so the program dies with the server from its first instruction on, even a server killed outright. Only
+ * that process: what it starts gets no such signal (the projects' commands are their session's: src/reap.ts, and the
+ * service's cgroup, D350). Nothing when there is no setpriv (the server's start warns).
  */
 export function pdeathPrefix(): string[] {
   return existsSync(SETPRIV) ? [SETPRIV, "--pdeathsig", "KILL", "--"] : [];

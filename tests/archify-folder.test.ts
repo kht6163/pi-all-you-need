@@ -106,4 +106,19 @@ describe("the session's Archify folder", () => {
     expect((await c.post(`/api/sessions/${n}/delete`, {})).status).toBe(200);
     expect(s.log()).not.toContain(`archify folder of session ${n}`);
   }, 60000);
+
+  // (Stage 6.4i, D351) the removal runs on this computer now: a project whose .piayn is a link (a cloned repository's)
+  // must not turn it toward another folder
+  test("Stage 3.8p's folder in a project whose .piayn is a link outside it: left, logged; the link's target untouched", async () => {
+    const Q = join(tmp, "proj-linked"), far = join(tmp, "far-piayn");
+    mkdirSync(Q, { recursive: true });
+    const q = (await c.post("/api/projects", { path: Q })).j.id;
+    const id = await newSession(c, { projectId: q });
+    mkdirSync(join(far, "archify", id), { recursive: true });
+    writeFileSync(join(far, "archify", id, "keep.json"), "{}");
+    symlinkSync(far, join(Q, ".piayn"));
+    expect((await c.post(`/api/sessions/${id}/delete`, {})).status).toBe(200);
+    await waitLog(s, `archify folder of session ${id} in a project: left (not inside the project by its real path)`);
+    expect(readFileSync(join(far, "archify", id, "keep.json"), "utf8")).toBe("{}");
+  }, 60000);
 });

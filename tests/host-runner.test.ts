@@ -283,6 +283,18 @@ describe("a project's entry", () => {
     let seen = "";
     const ex = await env.exec("readlink /proc/self/ns/pid", { onOutput: (t: string) => { seen += t; } }, { abortSignal: new AbortController().signal });
     expect([ex.ok, seen.trim()]).toEqual([true, OUR_PIDNS]);
+    // (Stage 6.4i) an argv goes through that shell too (quoted into one command), so it gets the project's environment
+    // only, never the server's (a bypass would hand it this process's whole environment)
+    let names = "";
+    const ax = await env.exec(["env"], { onOutput: (t: string) => { names += t; } }, { abortSignal: new AbortController().signal });
+    const keys = names.trim().split("\n").map((l) => l.slice(0, l.indexOf("=")));
+    expect([ax.ok, keys.includes("HOSTRUN_LEAK"), keys.filter((k) => !["PWD", "SHLVL", "_", "OLDPWD"].includes(k)).sort()]).toEqual([true, false, Object.keys(sb.env).sort()]);
+    // the file helpers: exactly the commands' environment, none of the server's variables (/proc of each)
+    expect(sb.fs.helperPids.length).toBeGreaterThan(0);
+    for (const pid of sb.fs.helperPids) {
+      const henv = readFileSync(`/proc/${pid}/environ`, "utf8").split("\0").filter(Boolean).map((l) => l.slice(0, l.indexOf("=")));
+      expect([pid, henv.sort()]).toEqual([pid, Object.keys(sb.env).sort()]);
+    }
   });
 
   test("release() kills what the project's shell runs on this computer: the agent's bash and its background child", async () => {
@@ -427,7 +439,7 @@ describe("git()", () => {
     const seen: Record<string, string | undefined>[] = [];
     const fake = (kind?: "local" | "ssh") => ({ ...(kind ? { kind } : {}), run: async (_a: readonly string[], o?: { env?: Record<string, string> }) => { seen.push(o?.env ?? {}); return { code: 0, stdout: "", stderr: "", truncated: false, timedOut: false }; } });
     for (const k of ["local", "ssh", undefined] as const) await git(fake(k), undefined, ["status"], { env: { X: "1" } });
-    expect(seen.map((e) => [e.GIT_CONFIG_GLOBAL ?? null, e.GIT_CONFIG_NOSYSTEM, e.X])).toEqual([["/dev/null", "1", "1"], [null, "1", "1"], ["/dev/null", "1", "1"]]);
+    expect(seen.map((e) => [e.GIT_CONFIG_GLOBAL ?? null, e.GIT_CONFIG_NOSYSTEM, e.X, e.GIT_NO_LAZY_FETCH ?? null])).toEqual([["/dev/null", "1", "1", "1"], [null, "1", "1", null], ["/dev/null", "1", "1", "1"]]);
     expect([gitSafeEnv({ kind: "local" }).GIT_CONFIG_GLOBAL, gitSafeEnv({ kind: "ssh" }).GIT_CONFIG_GLOBAL]).toEqual(["/dev/null", undefined]);
   });
 });

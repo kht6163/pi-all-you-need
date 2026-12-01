@@ -8,9 +8,10 @@
 // the sandboxes that made those orphans.) Run:
 //   bun test tests/sandbox-orphans.test.ts
 import { describe, expect, test } from "bun:test";
-import { realpathSync } from "node:fs";
-import { bwrapBinds, bwrapPath, isOrphanSandbox, reapOrphanSandboxes, type ProcRow } from "../src/sandbox-orphans.ts";
-import { cleanEnv } from "./helpers/env.ts";
+import { existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { bwrapBinds, bwrapPath, dropSandboxFiles, isOrphanSandbox, reapOrphanSandboxes, type ProcRow } from "../src/sandbox-orphans.ts";
+import { cleanEnv, tmpHome } from "./helpers/env.ts";
 
 cleanEnv();
 
@@ -74,5 +75,24 @@ describe("which process is an orphaned sandbox of this home", () => {
       process.env.PIAYN_BWRAP = "/nonexistent/piayn-no-bwrap";
       expect([bwrapPath(), reapOrphanSandboxes("/nonexistent/piayn-run")]).toEqual([undefined, 0]);
     } finally { if (was === undefined) delete process.env.PIAYN_BWRAP; else process.env.PIAYN_BWRAP = was; }
+  });
+});
+
+// (Stage 6.4f, 6.4i) the files an older version's sandbox kept in data/run: those four names only, a link removed (never
+// followed: its target and what is in it stay), the rest of data/run left
+describe("dropSandboxFiles", () => {
+  const tmp = tmpHome("piayn-dropsb-");
+  test("removes entry.sh, fwd.py, node-proxy.cjs and proxy/ (a link as a link); keeps the others; nothing there: nothing", () => {
+    const run = join(tmp, "run"), far = join(tmp, "far");
+    mkdirSync(join(run, "sh"), { recursive: true });
+    mkdirSync(far, { recursive: true });
+    writeFileSync(join(far, "keep.txt"), "far\n");
+    for (const f of ["entry.sh", "fwd.py", "entry-host.sh", "fs-helper.js", "sh/p1"]) writeFileSync(join(run, f), "x");
+    symlinkSync(far, join(run, "proxy"));
+    symlinkSync(join(far, "keep.txt"), join(run, "node-proxy.cjs"));
+    expect(dropSandboxFiles(run)).toEqual(["entry.sh", "fwd.py", "node-proxy.cjs", "proxy"]);
+    expect(["entry.sh", "fwd.py", "node-proxy.cjs", "proxy"].map((f) => existsSync(join(run, f)))).toEqual([false, false, false, false]);
+    expect([readFileSync(join(far, "keep.txt"), "utf8"), ...["entry-host.sh", "fs-helper.js", "sh/p1"].map((f) => existsSync(join(run, f)))]).toEqual(["far\n", true, true, true]);
+    expect(dropSandboxFiles(run)).toEqual([]);
   });
 });

@@ -273,6 +273,10 @@ export async function serve(opts: ServeOptions) {
   log(`startup: killed ${reapOrphanSandboxes(paths.run)} orphaned sandbox(es) of this home`);
   // (Stage 6.4f, D351) and the files its sandbox kept in data/run (entry.sh, fwd.py, node-proxy.cjs, proxy/)
   { const gone = dropSandboxFiles(paths.run); if (gone.length) log(`startup: removed the old sandbox's files from data/run: ${gone.join(", ")}`); }
+  // (Stage 6.4i, D351) what the projects' commands run through (util-linux): the start said "bwrap is not usable" before
+  for (const [bin, what] of [["/usr/bin/setsid", "the projects' commands cannot start (their shell script runs it)"], ["/usr/bin/setpriv", "the file helpers and the projects' commands will not die with the server"]] as const) {
+    if (!existsSync(bin)) log(`warning: no ${bin}: ${what}`);
+  }
   const mcp = createMcpManager({ paths, log: (l) => log(l) }); // MCP servers (Stage 3.7b, src/mcp/manager.ts): the store comes with registerMcpRoutes
   mcp.reapLeftovers(); // MCP processes a previous run left (Stage 3.7c; whatever the switch says)
   // No tool writes a spill (Stage 6.4s, D352: the envs drop pi-durable's spill); what an older version or a crash left

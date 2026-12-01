@@ -73,7 +73,8 @@ export async function checkWorktreeSupport(sb: ProjectBackend, root: string): Pr
 /**
  * "/.piayn/" in <root>/.git/info/exclude (appended once, never a tracked .gitignore): the main checkout's git status
  * does not list the worktrees (or the uploads folder), and `ls-files --others` never copies them into a new worktree.
- * Written inside the sandbox (the agent may have made info/exclude a link: there it can only point inside the root).
+ * Written by the project's run() on this computer (Stage 6.4a: the agent may have made info/exclude a link, which is
+ * followed, as the agent's own tools could write there anyway, D348).
  */
 async function excludeDataFolder(sb: ProjectBackend, root: string): Promise<void> {
   if (sb.batch) return sb.batch.appendExclude(); // an SSH remote project: the host's helper (Stage 3.9e1; it may have no bash)
