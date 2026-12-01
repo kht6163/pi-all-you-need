@@ -784,22 +784,39 @@ describe("browser (Stage 3.0g)", () => {
   }, E2E_STEP_MS);
   test.skipIf(!chrome)("pruneHistory (Stage 5.4p): the history emptied also while a Back is under way (Chrome refuses that moment: \"History cannot be pruned\", freshSession's flake)", async () => {
     const { page } = await shared();
-    const srv = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (req) => new URL(req.url).pathname === "/" ? new Response("<p>history</p>", { headers: { "content-type": "text/html" } }) : new Response(null, { status: 204 }) });
+    // (Stage 6.6k) the traversal is held under way: Back to /a, whose document the server answers only once let go (no
+    // back/forward cache for it: an unload handler; no-store). It raced a same-document Back to the call before, and
+    // with this file's Chrome on bound cores busy with other work no try of ten met it once in 15 runs (refused 0). No
+    // favicon (its request, made after a load, went out after the step's about:blank, from an opaque origin to loopback:
+    // a console error that the later tests' checks met).
+    let hold = false, held = false, release = () => {};
+    const doc = (s: string) => new Response(`<link rel="icon" href="data:,"><p>${s}</p><script>addEventListener("unload", () => {})</script>`, { headers: { "content-type": "text/html", "cache-control": "no-store" } });
+    const srv = Bun.serve({
+      hostname: "127.0.0.1", port: 0,
+      fetch: async (req) => {
+        const p = new URL(req.url).pathname;
+        if (p === "/a" && hold) { held = true; await new Promise<void>((r) => { release = r; }); }
+        return p === "/a" || p === "/b" ? doc(p) : new Response(null, { status: 204 });
+      },
+    });
     try {
-      await page.send("Page.navigate", { url: `http://127.0.0.1:${srv.port}/` });
-      await page.until(`location.protocol === "http:" && document.readyState === "complete"`, "the page");
-      const back = `history.pushState({}, "", "#a"); history.pushState({}, "", "#b"); history.back()`;
-      // the race, forced: a traversal under way (the bare call is refused; once seen, every try below meets one too)
-      let refused = 0;
-      for (let i = 0; i < 10 && !refused; i++) {
-        await page.eval(back);
-        refused += await page.send("Page.resetNavigationHistory", {}).then(() => 0, (e) => (/History cannot be pruned/.test(String(e)) ? 1 : 0));
+      for (const p of ["/a", "/b"]) {
+        await page.send("Page.navigate", { url: `http://127.0.0.1:${srv.port}${p}` });
+        await page.until(`location.pathname === ${JSON.stringify(p)} && document.readyState === "complete"`, p);
       }
-      expect(refused).toBe(1);
-      await page.eval(back);
-      await pruneHistory(page);
-      expect((await page.send("Page.getNavigationHistory", {})).entries.length).toBe(1);
+      hold = true;
+      await page.eval(`history.back()`);
+      await poll("Back's request for /a, held", () => held);
+      // the bare call is refused while the traversal is under way; pruneHistory tries again until it is not
+      expect(await page.send("Page.resetNavigationHistory", {}).then(() => "pruned", (e) => String(e))).toContain("History cannot be pruned");
+      let pruned = false;
+      const pruning = pruneHistory(page).then(() => { pruned = true; });
+      expect(await steady("pruneHistory, while Back is under way", () => pruned, 300)).toBe(false);
+      release();
+      await pruning;
+      expect([await page.eval(`location.pathname`), (await page.send("Page.getNavigationHistory", {})).entries.length]).toEqual(["/a", 1]);
     } finally {
+      release();
       await page.send("Page.navigate", { url: "about:blank" });
       await page.until(`location.href === "about:blank" && document.readyState === "complete"`, "about:blank");
       srv.stop(true);
