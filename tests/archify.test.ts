@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { ARCHIFY_ID, ARCHIFY_MOUNT, archifyBinds, archifyDir, archifyEnv, archifySkills } from "../src/archify.ts";
 import { extensions } from "../src/features/extensions.ts";
 import { createCommandSources, expandCommand, formatSkills } from "../src/prompts.ts";
-import { builtinPath, createConfinedEnv } from "../src/sandbox.ts";
+import { builtinPath, createConfinedEnv } from "../src/confined-env.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { testSandbox } from "./helpers/sandbox.ts";
 

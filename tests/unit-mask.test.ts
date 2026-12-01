@@ -8,7 +8,7 @@ import { dirname, join } from "node:path";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import { forcedCut, maskAll, maskDeep, maskExec, maskExecDeep, maskHead, registerSecret } from "../src/mask.ts";
 import { maskMessage, maskingModels, needsThinkingOff, resolveHeaders } from "../src/models.ts";
-import { createConfinedEnv } from "../src/sandbox.ts";
+import { createConfinedEnv } from "../src/confined-env.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
 import { testSandbox } from "./helpers/sandbox.ts";
 import { tokenScanWorst } from "./helpers/timing-cases.ts";

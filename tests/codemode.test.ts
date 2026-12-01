@@ -13,7 +13,7 @@ import { offeredAsWanted, offeredFilter } from "../src/agent.ts";
 import { ARCHIFY_TOOL } from "../src/archify-tool.ts";
 import { BACKGROUND_TOOL } from "../src/background.ts";
 import { LSP_RENAME_TOOL, LSP_TOOL } from "../src/lsp/tool.ts";
-import { createConfinedEnv } from "../src/sandbox.ts";
+import { createConfinedEnv } from "../src/confined-env.ts";
 import { registerSecret } from "../src/mask.ts";
 import { tmpHome } from "./helpers/env.ts";
 import { poll } from "./helpers/poll.ts";

@@ -598,7 +598,7 @@ const nothing = (v: unknown) => v === undefined || v === null;
 /**
  * The strict pool's shape check (PoolOptions.check) of every fs-mode answer: an error is {code, message, path?}
  * strings only; a value is exactly the shape of its method — so a `{__b64}` the client would turn into bytes appears
- * only where bytes belong (sandbox.ts decodeValue decodes any), and a path the helper returns (absolutePath,
+ * only where bytes belong (confined-env.ts decodeValue decodes any), and a path the helper returns (absolutePath,
  * canonicalPath, fileInfo, listDir, confine) is inside `root` again.
  */
 export function fsAnswerCheck(root: string, flavor: "posix" | "win32" = "posix") {

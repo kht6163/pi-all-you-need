@@ -1,4 +1,4 @@
-// The remote helper's root confinement (Stage 3.9d, D163; the wiki's SSH remote projects design §6.4): src/sandbox.ts
+// The remote helper's root confinement (Stage 3.9d, D163; the wiki's SSH remote projects design §6.4): src/confined-env.ts
 // confinePath ported as it is — the realpath walk up to the first existing ancestor, a dangling link on the way
 // refused, the result inside the root — over an injected file system and path flavor, so it bundles into the helper
 // (node built-ins only) and runs against fake file systems in tests. tests/unit-confine.test.ts runs ONE table against

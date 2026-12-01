@@ -7,7 +7,8 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, statSync,
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
-import { bwrapArgs, createConfinedEnv, SandboxFs, writeSandboxShell } from "../src/sandbox.ts";
+import { bwrapArgs, SandboxFs, writeSandboxShell } from "../src/sandbox.ts";
+import { createConfinedEnv } from "../src/confined-env.ts";
 import { processStartTime, reapProcessGroups } from "../src/reap.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { testSandbox } from "./helpers/sandbox.ts";

@@ -179,7 +179,7 @@ const escapeXml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").
 /**
  * The system prompt's skills section (pi's formatSkillsForPrompt): the skills the model may load itself, by name,
  * description and path. Only the project's and the built-in ones (read-only in every sandbox, which the file tools
- * read: sandbox.ts builtinRead): the global ones ($PIAYN_HOME/skills) are outside the project, where the
+ * read: confined-env.ts builtinRead): the global ones ($PIAYN_HOME/skills) are outside the project, where the
  * tools cannot read; they run as /skill:name, which sends their text. undefined when there are none.
  */
 export function formatSkills(skills: readonly Skill[]): string | undefined {

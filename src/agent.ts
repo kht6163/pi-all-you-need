@@ -23,7 +23,7 @@ import { CACHE_KEEPER_EXTENSION, createAgentCacheKeeper } from "./cache-keeper.t
 import { InMemoryCredentialStore, type CredentialStore } from "@earendil-works/pi-ai";
 import { ProviderError, type ModelRef, type ProviderStore } from "./provider.ts";
 import { buildRegistry, createStubProviders, modelsGeneration, resolveThinking } from "./registry.ts";
-import { createConfinedEnv } from "./sandbox.ts";
+import { createConfinedEnv } from "./confined-env.ts";
 import type { HelperPool } from "./fs-pool.ts";
 import type { PathFlavor } from "./path-flavor.ts";
 import { within } from "./projects.ts";
@@ -503,7 +503,7 @@ export async function openAgent(opts: AgentOptions) {
     },
   });
   // The project's AGENTS.md / CLAUDE.md files (context-files.ts), from the cwd up to the project root (env.piaynRoot,
-  // sandbox.ts), read on the host and masked; cached on mtime so the text is the same between turns. None: no section.
+  // confined-env.ts), read on the host and masked; cached on mtime so the text is the same between turns. None: no section.
   // Its switch: "context-files" in Settings > Extensions (registered in context-files.ts, default on).
   prompt.register("project_context", {
     order: 10,

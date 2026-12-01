@@ -182,7 +182,7 @@ export const HOST_IO: FolderIo = {
  * checkout: its worktree (`worktree`) when it has one, else the project root (`root`; absent, as in a bare openAgent:
  * the lead's folder), and, under the project root, not inside its .piayn folder (the other sessions' worktrees go with
  * their owners). The member stays in the lead's project and sandbox (meta.projectId); its tools are confined to the
- * project root as every session's (src/sandbox.ts cwdInside, workspaceConfiner) whatever this answered. `cwd`: the
+ * project root as every session's (src/confined-env.ts cwdInside, workspaceConfiner) whatever this answered. `cwd`: the
  * path as the sandbox sees it (the checkout's own path + the part inside it), `folder`: relative to the lead's folder
  * (display-masked; absent when it is the lead's folder). A refusal is the tool's error text.
  */

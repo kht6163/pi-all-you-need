@@ -22,7 +22,8 @@ import { BackendError, type Located, type PathKind, type ProjectBackend } from "
 import { hostToolEnv } from "./host-mode.ts";
 import { LSP_MOUNT, lspPackagesDir } from "./lsp/bundle.ts";
 import { binaryRel, ensureBinary, LSP_BIN_MOUNT, lspBinDir, targetOf } from "./lsp/binaries.ts";
-import { bwrapPath, commandBwrapArgs, cwdInside, SandboxFs, SCRATCH_HOME, sandboxShellScript, workspaceConfiner, writeSandboxFiles, type SandboxLayout, type SandboxNet } from "./sandbox.ts";
+import { bwrapPath, commandBwrapArgs, SandboxFs, SCRATCH_HOME, sandboxShellScript, writeSandboxFiles, type SandboxLayout, type SandboxNet } from "./sandbox.ts";
+import { cwdInside, workspaceConfiner } from "./confined-env.ts";
 import { FS_CALL_TIMEOUT_MS, FS_HELPER_MAX, HelperBudget, type HelperProc } from "./fs-pool.ts";
 import { hostPidDir, hostShellScript, pdeathPrefix, toolEnv } from "./host-shell.ts";
 import { groupHasMembers, reapHostSessions } from "./reap.ts";
@@ -42,7 +43,7 @@ export type SandboxProject = { id: string; path: string; host?: string; sandboxO
  */
 export type ProjectSandbox = ProjectBackend & { kind: "local"; layout: SandboxLayout; shellPath: string; fs: SandboxFs; homePath: string; running: Set<() => void>; unsandboxed?: { env: Record<string, string> } };
 
-/** A local project's root, its session folder and its confiner (the host realpath walk; src/sandbox.ts workspaceConfiner). */
+/** A local project's root, its session folder and its confiner (the host realpath walk; src/confined-env.ts workspaceConfiner). */
 export async function localLocate(root: string, o: { cwd?: string; tilde?: boolean } = {}): Promise<Located> {
   let rootReal: string;
   try { rootReal = realpathSync(root); } catch { throw new BackendError("root_missing", "the project folder is gone"); }
@@ -95,7 +96,7 @@ function localSandbox(root: string, parts: Pick<ProjectSandbox, "layout" | "shel
 /**
  * A host-mode project's file helper (Stage 4.7c): fs-helper.js started on this computer (no bwrap), with the host
  * environment only (env -i), in the project's folder. It serves calls on any path: a host-mode project's file tools are
- * not confined (sandbox.ts createConfinedEnv `unconfined`); it is still a helper so a FIFO or a huge file can only hang
+ * not confined (confined-env.ts createConfinedEnv `unconfined`); it is still a helper so a FIFO or a huge file can only hang
  * or fill it, never the server (the per-call timeout kills it).
  */
 function hostHelper(helperJs: string, root: string, env: Record<string, string>): HelperProc {

@@ -15,7 +15,7 @@ import { join } from "node:path";
 import { DEFAULT_IMAGE_LIMITS, type ImageLimits, type ImageProcessor, type PreparedImage } from "@earendil-works/pi-durable/tools";
 import { checkSecrets, containsKnownSecret, longestKnownSecret, maskAll } from "./mask.ts";
 import { fileStamp, ModelImages, type PrepSource } from "./model-images.ts";
-import { workspaceConfiner } from "./sandbox.ts";
+import { workspaceConfiner } from "./confined-env.ts";
 import { POSIX_PATHS, type PathFlavor } from "./path-flavor.ts";
 import { Refusal } from "./refusal.ts";
 

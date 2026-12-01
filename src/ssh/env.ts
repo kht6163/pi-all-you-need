@@ -1,5 +1,5 @@
 // The tools' ExecutionEnv of an SSH remote project (Stage 3.9e1, D165; the wiki's SSH remote projects design §7.3): what
-// src/sandbox.ts createConfinedEnv is for a local project, on the project's host. Built for every tool call and
+// src/confined-env.ts createConfinedEnv is for a local project, on the project's host. Built for every tool call and
 // section render (pi-durable makes the env per call), so building it does no remote work: every operation goes to
 // the host when it is called and fails there with a clean error (ssh_<reason>, ssh_busy) when the host cannot be used.
 // - the path methods and renameFile: the remote fs pool (the helper confines every path to the root, relative ones
@@ -12,7 +12,7 @@
 //   not_supported, as locally; a failure of the spill folder says its error code, not its path (Stage 6.2z, spillFailure);
 // - piaynRoot / piaynContextRoot / piaynHome as locally (the remote root, the worktree top, the account's home) and
 //   piaynRemote {hostId, name}: the bash tool leaves the environment alone, the preamble and Archify know the env is remote;
-// - the read methods answer a path under /run/piayn/archify from this machine's copy (Stage 3.9m, sandbox.ts withBuiltinReads).
+// - the read methods answer a path under /run/piayn/archify from this machine's copy (Stage 3.9m, confined-env.ts withBuiltinReads).
 import { appendFile, mkdtemp, writeFile } from "node:fs/promises";
 import { join, posix, win32 } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -20,7 +20,8 @@ import { err, ExecutionError, FileError, ok } from "@earendil-works/pi-durable/e
 import type { FsCalls } from "../backend.ts";
 import { maskClip } from "../mask.ts";
 import { ONE_LINE } from "../fence.ts";
-import { spillFailure, withBuiltinReads } from "../sandbox.ts";
+import { withBuiltinReads } from "../confined-env.ts";
+import { spillFailure } from "../spill-env.ts";
 import type { ShellOutputSkip } from "./helper-client.ts";
 import type { SshRunExit } from "./types.ts";
 

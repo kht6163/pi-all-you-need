@@ -3,7 +3,7 @@
 // HelperPool drives it like the local helper, plus what a remote host needs because there is no mount namespace there:
 // - the start line {root, nonce}: the root must be its own real path and a folder ({"ready": false, "reason":
 //   "project_missing" | "project_replaced"} otherwise; the server caches it as the project's state, §5.5);
-// - every path argument confined to the root inside the helper (src/ssh/confine.ts, the port of sandbox.ts
+// - every path argument confined to the root inside the helper (src/ssh/confine.ts, the port of confined-env.ts
 //   confinePath), relative ones against the first existing folder of the request's `c`;
 // - the batch methods that save round trips over SSH (scanContext, readCapped, scanCommands, walk, kind, head,
 //   repoAbove, confine), each the walk its local counterpart does (named at each);
@@ -26,7 +26,7 @@ const testBuild = typeof PIAYN_TEST_BUILD !== "undefined" && PIAYN_TEST_BUILD;
 
 const IO: ConfineIo & { stat(p: string): Promise<{ isDirectory(): boolean }> } = { realpath, lstat, stat };
 
-/** The methods whose first argument is a path (sandbox.ts PATH_METHODS, the reader's open, an upload's create). */
+/** The methods whose first argument is a path (confined-env.ts PATH_METHODS, the reader's open, an upload's create). */
 const ONE_PATH = new Set(["absolutePath", "readTextFile", "readTextLines", "readBinaryFile", "writeFile", "appendFile", "truncateFile",
   "flushFile", "fileInfo", "listDir", "canonicalPath", "exists", "createDir", "remove", "openBinaryReader", "createNewFile"]);
 const READER = new Set(["r.info", "r.read", "r.scanLines", "r.close"]);

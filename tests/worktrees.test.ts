@@ -9,7 +9,8 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { bwrapAvailable, createConfinedEnv } from "../src/sandbox.ts";
+import { bwrapAvailable } from "../src/sandbox.ts";
+import { createConfinedEnv } from "../src/confined-env.ts";
 import { worktreeRootOf } from "../src/worktrees.ts";
 import { summarize, WORKTREE_ENTRY_KIND } from "../src/agent.ts";
 import { I18N_LOCALES } from "../src/static.ts";

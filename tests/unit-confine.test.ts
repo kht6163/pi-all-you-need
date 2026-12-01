@@ -1,5 +1,5 @@
 // Root confinement, two implementations, one table (Stage 3.9d, D163; the wiki's SSH remote projects design §6.4): the
-// local file tools' src/sandbox.ts confinePath and the SSH remote helper's port src/ssh/confine.ts confineWith (over
+// local file tools' src/confined-env.ts confinePath and the SSH remote helper's port src/ssh/confine.ts confineWith (over
 // node:fs/promises and path.posix, as the helper runs it on Linux and macOS) must answer every case the same — the
 // path, or the same refusal (outside, a dangling link on the way, "~" refused, an invalid path) or file system error.
 // Run: bun test tests/unit-confine.test.ts
@@ -7,7 +7,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { lstat, realpath, stat } from "node:fs/promises";
 import { join } from "node:path";
-import { confinePath } from "../src/sandbox.ts";
+import { confinePath } from "../src/confined-env.ts";
 import { confineWith, folderOf, POSIX } from "../src/ssh/confine.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 

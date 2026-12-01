@@ -143,6 +143,9 @@ const MOVED_FROM_SANDBOX: [string, string, string[], string[], string[]][] = [
   ["sandbox.ts", "host-shell.ts", ["hostPidDir", "hostShellScript", "pdeathPrefix", "TOOL_ENV_ALLOWLIST", "toolEnv"], [], ["ENTRY_HOST_SH", "q", "SETPRIV"]], // 6.3n: the commands' shell and environment
   ["sandbox.ts", "fs-pool.ts", ["buildFsHelper", "FS_CALL_TIMEOUT_MS", "FS_HELPER_MAX", "HelperBudget", "HelperStartError", "ReaderLease"], ["HelperProc", "HelperSpawn", "PoolOptions"],
     ["FS_HELPER_MAX_IDLE", "FS_HELPER_READY_MS", "FS_READER_IDLE_MS", "Helper", "startCode"]], // 6.3o: the file helper pool (its class: HelperPool, below)
+  ["sandbox.ts", "spill-env.ts", ["ownExecFailure", "spillFailure"], [], ["errnoOf", "logLine", "PRESERVE_FAILED", "SAFE_NAME_PART", "safeNamePart", "SPILL_UNUSABLE", "SpillEnv"]], // 6.3p: the spill
+  ["sandbox.ts", "confined-env.ts", ["builtinPath", "confinePath", "createConfinedEnv", "cwdInside", "withBuiltinReads", "workspaceConfiner"], [],
+    ["builtinRead", "checkInside", "decodeValue", "hostPathOf", "inside", "PATH_METHODS", "READ_METHODS", "toResult"]], // 6.3p: the tools' env
 ];
 /** The names a file exports again from `to` (export { x, type T } from "./to" / export type { T } from "./to"). */
 function exportsFrom(file: string, to: string): Set<string> {

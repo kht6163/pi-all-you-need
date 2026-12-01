@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import { maskAll, maskExec, maskExecDeep, registerSecret } from "../src/mask.ts";
 import { maskMessage, maskingModels } from "../src/models.ts";
-import { createConfinedEnv } from "../src/sandbox.ts";
+import { createConfinedEnv } from "../src/confined-env.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { testSandbox } from "./helpers/sandbox.ts";
 
