@@ -33,6 +33,7 @@ overview, screenshots and a quick start, see the [README](README.md).
 - [Security model](#security-model)
   - [Auth modes](#auth-modes)
   - [Provider page (CLIProxyAPI address and key)](#provider-page-cliproxyapi-address-and-key)
+  - [OpenAI-compatible endpoints (what is sent where)](#openai-compatible-endpoints-what-is-sent-where)
   - [Built-in providers and sign-ins](#built-in-providers-and-sign-ins)
   - [Request checks](#request-checks)
   - [Login token (`--auth token`)](#login-token---auth-token)
@@ -163,8 +164,8 @@ off (`ssh_unsafe_project`: their guard still compares the projects); `gh`, push 
 > the exact values of known keys in what it reads, nothing more.
 >
 > **WARNING:** any peer allowed to reach piayn (with `--auth off`: every allowed loopback / Tailscale peer, no login)
-> can run such an agent, browse every folder the server user can read and open **any host folder as a project**. Use
-> `--auth token` whenever anyone but you can reach the port.
+> can run such an agent, browse every folder the server user can read and open **any host folder as a project** (all
+> but piayn's own state). Use `--auth token` whenever anyone but you can reach the port.
 >
 > What the agent writes runs later as you too: git hooks (`.git/hooks/*`), `.git/config` entries git executes
 > (`core.fsmonitor`, `core.pager`, `core.hooksPath`, `core.sshCommand`, aliases, filters), `.envrc` with direnv,
@@ -454,8 +455,9 @@ workspace (it ignores the session's cwd); `data/projects.json` and `homes/` are 
 A version **with the sandbox** (before Stage 6.4) reading a home this version used runs every project in its
 bubblewrap sandbox again (it needs `bwrap` and a Bun under `/usr`, and its scratch `homes/<id>`), except the projects
 whose sandbox its host mode had turned off: `projects.json`'s `sandboxOff` is kept as it was written, so they come back
-as they were (this version keeps the field and changes nothing for it). That version writes the sandbox's files again
-on its first start.
+as they were (this version keeps the field and changes nothing for it), and so does the `host-projects` switch, which
+this version leaves in `extensions.json` without listing it (Stage 6.5a). That version writes the sandbox's files again
+on its first start, and a project's `homes/<id>` deleted from the cleanup card again on first use.
 
 ### The old default project (Stage 2.1i)
 
@@ -766,10 +768,17 @@ logs a warning naming where it came from (never the value).
 
 ### Projects: what the agent can reach
 
-**Projects** (`src/projects.ts`). A project is **any host folder** the server user can read and enter: **there are no
-path rules** (user's decision). `/`, `$HOME`, `$PIAYN_HOME` and its `data/`, `logs/`, `homes/`, credential folders
-(`~/.ssh`, `~/.gnupg`, `~/.aws`, ...), system and runtime folders (`/usr`, `/tmp`, `/proc`, ...), a folder inside or
-containing another project: all are accepted. Only validity is checked, on the `realpath` (symlinks resolved first): an
+**Projects** (`src/projects.ts`). A project is **any host folder** the server user can read and enter, with **one
+rule** (Stage 6.5i, D354): piayn's own state is never a project. `$PIAYN_HOME` itself and its `data/`, `logs/`,
+`homes/`, `mcp/` (and `models.json`), or anything inside them, also through a link, are refused (400
+`project_in_piayn_home`): every command, worktree and cleanup of such a project would run over piayn's sessions, keys
+and run files. A folder that holds them (`$HOME` when piayn lives in `~/.piayn`, `/`) is added only after a warning
+(409 `project_holds_piayn_home` until the request says `holdsHome: true`; the folder picker shows the warning at the
+first 열기 and adds the folder at the second; the server logs it with the peer). Any other folder is accepted (user's
+decision): credential folders (`~/.ssh`, `~/.gnupg`, `~/.aws`, ...), system and runtime folders (`/usr`, `/tmp`,
+`/proc`, ...), another folder inside `$PIAYN_HOME` (the old `workspace/`, one of yours), a folder inside or containing
+another project. A project an older version added against the rule is kept and works; the start logs a warning line
+for it. Only validity is checked, on the `realpath` (symlinks resolved first): an
 absolute path that exists, is a directory, and is readable and searchable (`path_no_access` otherwise); one project per
 realpath (`project_exists`). **Write access is not required**: a read-only folder becomes a project whose writes fail;
 the folder picker marks it read-only (the `writable` flag of `GET /api/fs`) but still opens it. The folder picker
@@ -819,7 +828,7 @@ To keep the agent away from your own files and sign-ins, run piayn as a user of 
 > server's user. With `--auth off` that is every allowed peer without a login: every process and user on this machine
 > with a loopback bind, and with a Tailscale bind every device your tailnet ACLs let reach the port (shared-in nodes
 > and users included). They can also browse every folder the server user can read (`GET /api/fs`) and open any of them
-> as a project. Use `--auth token` whenever anyone but you can reach the port.
+> as a project (all but piayn's own state). Use `--auth token` whenever anyone but you can reach the port.
 
 **Every tool call re-checks its project**: the stored realpath must still resolve to itself (a component swapped for a
 symlink: `project_replaced`) and exist as a directory (`project_missing`); otherwise the call ends with a clean tool
@@ -884,9 +893,9 @@ command's leader and the file helpers get `setpriv --pdeathsig`, so they die wit
 groups and sessions are SIGKILLed only if the leader still has the recorded pgid and start time (a reused PID is never
 hit). A child that leaves its session (`setsid`, a daemon, `systemd-run --user`) is out of reach of all that: run the
 server as a **systemd user service** (see [Running as a systemd user service](#running-as-a-systemd-user-service)) and
-every process it started, those included, ends with the service, and its supervisor clears what a server left behind
-before it starts the server again. For one release the start also kills the bubblewrap sandboxes an older piayn left
-running for this home (orphans only, logged as a count). Interrupted tool calls are not rerun; the model and the UI
+every process it started, those included, ends with the service: its supervisor clears what a server left behind
+before it starts the server again and when the service stops. For one release the start also kills the bubblewrap
+sandboxes an older piayn left running for this home (orphans only, logged as a count). Interrupted tool calls are not rerun; the model and the UI
 see "interrupted" (the UI derives it from pi-durable's tool-result diagnostics codes `interrupted`/`abandoned`;
 `aborted` shows as aborted). Unhandled rejections are logged (masked); an uncaught exception is logged (masked) and the
 process exits 70 so a supervisor restarts it cleanly. The start warns when `/usr/bin/setsid` (the projects' shells need
@@ -1502,7 +1511,6 @@ with its own default and warning).
 | `pr-watch` | off | watches a session's GitHub pull requests with a read-only `gh` |
 | `push` | off | server-side GitHub push dialog (`/push`, session menu): previews commits, diffstat and warnings from a quarantine repository and pushes from a server mirror |
 | `pr-comment` | off | the `pr_comment` tool: the agent proposes a comment on the session's PR; only a comment you approve in the confirmation dialog is posted with `gh` |
-| `host-projects` | off | changes nothing since Stage 6.4: every local project's tools run on this computer as the server's user (see [Projects: what the agent can reach](#projects-what-the-agent-can-reach)); the switch and settings > Projects' sandbox row go away in this release |
 | `subagents` | on | the `subagent` tool (spawn / message / stop / list): named background helper sessions in the same project that report back to their parent |
 | `teams` | off | the `team` tool: the lead starts named members, which are real sessions listed in the sidebar under their lead; a member's answer to the lead's message comes back to the lead by itself |
 | `session-tags` | off | labels on sessions: chips on their rows, a filter by the list's search that keeps the sessions with every chosen tag, and the search and the launcher find sessions by them (edit them from a session's ⋯ menu or the launcher); off hides them, they stay stored |

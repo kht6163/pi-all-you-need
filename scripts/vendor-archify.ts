@@ -116,13 +116,16 @@ This folder is [Archify](https://github.com/tt-a1i/archify) ${version} (MIT, see
 the skill package \`archify/\` of upstream commit \`${commit}\`, imported by \`scripts/vendor-archify.ts\`. Do not edit it
 by hand: change the script and run it again.
 
-piayn mounts it read-only at \`${MOUNT}\` in every project's sandbox and lists it as a built-in skill (src/archify.ts,
-Settings > Extensions > Archify). Changes from upstream:
+piayn lists it as a built-in skill (src/archify.ts, Settings > Extensions > Archify). Its instructions name the package
+\`${MOUNT}\`: the agent's file tools read that name from this folder (src/confined-env.ts builtinPath; nothing is at
+that path on the computer), bash in a local project runs it from this folder, which the /skill:archify message names
+(src/prompts.ts skillMessage), and the \`archify\` tool runs Archify on the piayn server from this folder
+(src/features/archify.ts). Changes from upstream:
 
 - \`examples/*.html\` (rendered example pages, unused at run time) left out;
 - commands in the .md files run \`bun ${MOUNT}/...\` instead of \`node bin/...\` (${commands} commands);
-- the update awareness section, its mentions and references/update-awareness.md removed (the sandbox sets
-  \`ARCHIFY_UPDATE_CHECK_DISABLED=1\`: the version is piayn's);
+- the update awareness section, its mentions and references/update-awareness.md removed (the \`archify\` tool runs it
+  with \`ARCHIFY_UPDATE_CHECK_DISABLED=1\`: the version is piayn's);
 - the explainer opt-in line goes to the project's AGENTS.md;
 - finalize runs through piayn's \`archify\` tool (a repair passes the corrected candidate again);
 - \`disable-model-invocation: true\`: only the user's \`/skill:archify\` starts it (not in the system prompt's skill list);

@@ -24,9 +24,10 @@ where they left off.
   `kill -9`, a session resumes where it stopped.
 - **Live tool cards.** `read` / `write` / `edit` / `bash` calls stream in as they run, with line diffs for edits,
   syntax highlighting, and a Changes view where you can revert one file.
-- **Projects on your computer.** Any host folder can be a project. Each session's tools start in that folder and run on
-  this computer as the user piayn runs as, with its home folder, sign-ins and network (there is no sandbox: read
-  [Security](#security)). A session can also get its own git worktree, and a branch picker switches branches.
+- **Projects on your computer.** Any host folder can be a project, except piayn's own state folder. Each session's
+  tools start in that folder and run on this computer as the user piayn runs as, with its home folder, sign-ins and
+  network (there is no sandbox: read [Security](#security)). A session can also get its own git worktree, and a branch
+  picker switches branches.
 - **Many providers.** About 40 built-in pi-ai providers (Anthropic, OpenAI, Google, xAI, OpenRouter, Groq, Mistral,
   DeepSeek, GitHub Copilot, Amazon Bedrock, …), added with an API key or a subscription sign-in (Claude Pro/Max,
   ChatGPT, GitHub Copilot, SuperGrok). **CLIProxyAPI** is supported too: piayn fetches every model it offers.
@@ -167,8 +168,8 @@ piayn runs an agent that can read, change and run things on your machine, so che
 
 > **WARNING:** any peer allowed to reach piayn (with `--auth off`: every allowed loopback / Tailscale peer, no login)
 > can run that agent, and so run commands on your machine as the server's user. It can also browse every folder that
-> user can read and open **any host folder as a project**. Use `--auth token` whenever anyone but you can reach the
-> port.
+> user can read and open **any host folder as a project** (all but piayn's own state). Use `--auth token` whenever
+> anyone but you can reach the port.
 
 > **WARNING:** what the agent writes can run later as you: git hooks (`.git/hooks/*`), `.git/config` entries git
 > executes (`core.fsmonitor`, `core.pager`, `core.hooksPath`, `core.sshCommand`, aliases, filters), `.envrc` with
