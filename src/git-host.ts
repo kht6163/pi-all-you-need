@@ -33,18 +33,20 @@
  * every GIT_* replaced, PATH /usr/bin:/bin) are pinned byte for byte by tests/git-host.test.ts. The order of the two
  * credential settings matters (review S2): `credential.helper=` first clears every helper, then the scoped one.
  *
- * Guard (each call, and again right before each spawn): the server's shared gh checks (createGhChecks, Stage 3.5a: the
- * D117 guard, gh's pinned file, gh's config), then push's own: no registered project may hold the push mirrors
- * (data/push), gh's working folder, git's folder or git's helpers folder (`git --exec-path`), and none may lie INSIDE
- * data/push (review A4: D117 looks one way only); git's file must be the one found at start, and its path (a link,
- * maybe) must still lead to it (push_git_changed). Both places run git's real file, never the path as found, and a
- * project that held git's folder or git's helpers folder keeps git off until the server restarts (Stage 3.7x).
+ * Checks (each call, and again right before each spawn): the server's shared gh checks (createGhChecks, Stage 3.5a:
+ * gh's pinned file, gh's config), then push's own: git's file must be the one found at start, and its path (a link,
+ * maybe) must still lead to it (push_git_changed). Both places run git's real file, never the path as found. (Stage
+ * 6.5j, D354: the projects are no longer compared — D117's guard and push's own, no project holding data/push, gh's
+ * working folder, git's folder or git's helpers folder, none inside data/push, and the git latch of Stage 3.7x, kept a
+ * sandboxed agent from planting what this git would read; every project's agent runs as the server's user since 6.4a.
+ * The mirrors' own checks (mirrorState: no link anywhere, the server's uid, its own names, MIRROR_CONFIG's bytes)
+ * stay.)
  * Nothing here imports src/agent.ts or src/server.ts.
  */
 import { spawnSync } from "node:child_process";
 import { chmodSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { dirname, isAbsolute, join, resolve } from "node:path";
-import { drain, fileIdentity, ghEnv, GhError, holds, hostGuardAll, isBranch, isRepo, PIPE_GRACE_MS, projectInside, STDERR_MAX, type GhChecks, type GuardedProject, type UnsafeProject } from "./github.ts";
+import { isAbsolute, join, resolve } from "node:path";
+import { drain, fileIdentity, ghEnv, GhError, holds, isBranch, isRepo, PIPE_GRACE_MS, STDERR_MAX, type GhChecks } from "./github.ts";
 import { writeFileAtomic } from "./home.ts";
 import { errLine, maskAll, registerSecret } from "./mask.ts";
 import { hostSpawn, type HostProc } from "./host-launch.ts";
@@ -444,21 +446,17 @@ export function quarantinePack(q: string, uid = process.getuid?.()): { pack: str
 // ---- the runner
 export type GitResult = { code: number | null; stdout: string; stderr: string; timedOut: boolean; large: boolean; stopped: boolean };
 export type GitHostOptions = {
-  /** $PIAYN_HOME (the guard's root) and its data folder (data/push, data/run/gh) and run folder (data/run/pgids). */
-  home: string;
+  /** $PIAYN_HOME's data folder (data/push, data/run/gh) and run folder (data/run/pgids). */
   dataDir: string;
   runDir: string;
-  /** The registered projects (the server's own list, read at each call). */
-  projects: () => readonly GuardedProject[];
   /** The server's one set of gh checks (src/github.ts createGhChecks, Stage 3.5a): its gh path is the credential helper. */
   checks: GhChecks;
-  /** The server's environment (default process.env): the gh variables and the guard's folders come from it. */
+  /** The server's environment (default process.env): the gh variables come from it. */
   env?: Record<string, string | undefined>;
   /** Where pushes go (default GitHub; tests: gitRemote("http://127.0.0.1:<port>/")). */
   remote?: GitRemote;
   /** The git found at start (default gitHostPath(env)); null: none (tests of the missing git). */
   git?: { path: string; real: string } | null;
-  uid?: number;
   log?: (line: string) => void;
   concurrency?: number;
   /** Tests: shorter time limits per step. */
@@ -482,7 +480,7 @@ export type GitHost = {
   readonly pushDir: string;
   readonly tmpDir: string;
   readonly homeDir: string;
-  /** The guard and the pins (throws PushError); `remote`: a step that runs gh's credential helper. */
+  /** The checks and the pins (throws PushError); `remote`: a step that runs gh's credential helper. */
   check(remote: boolean): void;
   /** A host step: init (its folder in gitDir), lsRemote, fetchRemote, push, dropRefs. */
   host(step: GitStep, args: readonly string[], o: GitRun): Promise<GitResult>;
@@ -496,18 +494,16 @@ export type GitHost = {
 export function pushErrorOf(e: unknown): PushError {
   if (e instanceof PushError) return e;
   if (e instanceof GhError) {
-    if (e.kind === "unsafe_project" && e.params) return new PushError(409, "gh_unsafe_project", e.message, { project: e.params.project });
     if (e.kind === "unsafe_config") return new PushError(409, "gh_unsafe_config", e.message);
     if (e.kind === "changed") return new PushError(409, "gh_changed", e.message);
   }
   return new PushError(502, "push_failed", "git could not be run (see the server log)");
 }
 
-/** The server's host git for push (it makes one): the git found now, the guard, the allowlist, the limits. */
+/** The server's host git for push (it makes one): the git found now, the checks, the allowlist, the limits. */
 export function createGitHost(o: GitHostOptions): GitHost {
   const from = o.env ?? process.env;
   const remote = o.remote ?? GITHUB_REMOTE;
-  const uid = o.uid ?? process.getuid?.();
   const pushDir = join(o.dataDir, "push"), tmpDir = join(pushDir, "tmp"), homeDir = join(pushDir, "home");
   const ghCwd = join(o.runDir, "gh"), pgids = join(o.runDir, "pgids");
   const found = o.git === undefined ? gitHostPath(from) : o.git ?? undefined;
@@ -526,34 +522,9 @@ export function createGitHost(o: GitHostOptions): GitHost {
   const pinned = fileIdentity(git?.real), pinnedPath = fileIdentity(git?.path);
   const gh = o.checks.path;
   for (const k of ["GH_TOKEN", "GITHUB_TOKEN"]) if (from[k]) registerSecret(from[k], `${k} (gh)`);
-  const unsafe = hostGuardAll({
-    home: o.home, projects: o.projects, envs: [ghEnv(from), from], binaries: () => [gh], uid,
-    extra: [
-      { path: ghCwd, what: "gh's working folder" }, { path: pushDir, what: "the push mirrors" },
-      ...(git ? [{ path: dirname(git.path), what: "git's folder" }, { path: dirname(git.real), what: "git's folder" }] : []),
-      ...(execPath ? [{ path: execPath, what: "git's helpers folder" }] : []),
-    ],
-  });
-  /** A project inside data/push (review A4: D117 only asks whether a project holds a folder; gh's working folder: the shared checks). */
-  const inside = (): UnsafeProject | undefined => projectInside(o.projects(), [{ path: pushDir, what: "the push mirrors" }]);
-  /**
-   * A project that held git's folder or git's helpers folder: git stays off until the server restarts (Stage 3.7x, as gh's
-   * folder in createGhChecks: what that project's agent could put there is never checked), whatever else it held first.
-   */
-  let heldGit: UnsafeProject | undefined;
-  let refusedFor = "";
   const check = (needsGh: boolean) => {
     if (!git) throw new PushError(503, "push_git_missing", `git ${GIT_MIN_VERSION.join(".")} or newer under /usr is not there for the server (or prlimit / setpriv is missing)`);
-    // (the latch before the shared checks: a project that holds $PIAYN_HOME too is refused there first)
-    const was = heldGit, all = was ? [] : unsafe();
-    heldGit ??= all.find((x) => x.what === "git's folder" || x.what === "git's helpers folder");
     try { o.checks.check(); } catch (e) { throw pushErrorOf(e); }
-    const u = was ?? all[0] ?? inside();
-    if (u) {
-      if (refusedFor !== u.project) { refusedFor = u.project; o.log?.(`push: git not run while project "${u.project}" holds ${u.what} (remove that project${heldGit ? "; git stays off until the server restarts" : ""})`); }
-      throw new PushError(409, "gh_unsafe_project", `refused: project "${u.project}" holds ${u.what}; git is not run while it is a project`, { project: u.project });
-    }
-    if (refusedFor) { refusedFor = ""; o.log?.("push: git runs again (no project holds what it depends on)"); }
     if (fileIdentity(git.real) !== pinned || fileIdentity(git.path) !== pinnedPath) throw new PushError(409, "push_git_changed", "refused: git's file changed since the server started; restart the server");
     if (needsGh && (!gh || !GH_PATH.test(gh))) throw new PushError(503, "push_gh_missing", "gh is not installed for the server (it signs push in to GitHub)");
     if (needsGh && !o.checks.configDir) throw new PushError(503, "push_gh_missing", "gh's config folder is not known to the server");
@@ -605,7 +576,7 @@ export function createGitHost(o: GitHostOptions): GitHost {
     r.signal?.throwIfAborted();
     await take(r.signal);
     try {
-      check(s.proto === "remote"); // again with the slot: the projects may have changed while it waited
+      check(s.proto === "remote"); // again with the slot: gh's config or git's file may have changed while it waited
       ownFolder(ghCwd);
       ownFolder(pushDir); // (before its home: a data/push planted as a link is never followed)
       ownFolder(homeDir);

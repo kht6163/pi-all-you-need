@@ -10,9 +10,9 @@
  * - The runner (`createGhWriteRunner`) is the read runner's twin, apart from it: its own budget (GH_WRITES_PER_HOUR),
  *   one at a time, 60 s then SIGKILL, stdout 1 MiB (over: killed, never parsed cut), stderr's end, the read runner's
  *   environment (`ghEnv`: GH_HOST github.com, GH_TOKEN / GITHUB_TOKEN only) and working folder ($PIAYN_HOME/data/run/gh,
- *   never through a link). The checks (the unsafe-project guard, gh's pinned file, gh's config: src/github.ts
- *   createGhChecks) are the SERVER'S instance when given (`checks`), so a latch one runner set holds for all: run before
- *   the budget, and again once the call has its slot. `home` and `projects` stay required (D117).
+ *   never through a link). The checks (gh's pinned file, gh's config: src/github.ts createGhChecks; the unsafe-project
+ *   guard went in Stage 6.5j, D354) are the SERVER'S instance when given (`checks`): run before the budget, and again
+ *   once the call has its slot.
  * - No signal: a closed browser never kills a post halfway (a kill leaves "posted or not?").
  * - What a failure means (GhWriteError.sent): "no" = no comment, sure (refused before gh ran, or gh said GitHub answered
  *   4xx, or gh's exit code 4: no login, nothing sent); "maybe" = anything else after gh started (a timeout, an answer too
@@ -103,7 +103,7 @@ export function createGhWriteRunner(o: GhRunnerOptions & { timeoutMs?: number })
 
   return async (args, payload) => {
     if (!allowedGhWriteArgs(args)) throw new GhWriteError("failed", "refused: not an allowed gh call", "no");
-    // before the budget and any spawn: no gh while a project holds what it depends on (the server's checks)
+    // before the budget and any spawn: gh's file and config (the server's checks)
     try { check(); } catch (e) { throw no(e); }
     if (!o.path) throw new GhWriteError("missing", "gh is not installed for the server (or PIAYN_GH is not an executable file)", "no");
     if (!commentPayload(payload)) throw new GhWriteError("failed", `refused: the payload must be {"body": text}, at most ${GH_WRITE_IN_MAX} bytes, a body that passes the comment checks`, "no");
@@ -117,7 +117,7 @@ export function createGhWriteRunner(o: GhRunnerOptions & { timeoutMs?: number })
     try {
       let p: ReturnType<typeof Bun.spawn>;
       try {
-        // again now that it has its slot: the project list (or gh's config) may have changed while it waited
+        // again now that it has its slot: gh's config or file may have changed while it waited
         check();
         try { mkdirSync(o.cwd, { recursive: true, mode: 0o700 }); } catch {}
         // never through a link (a chmod or a cwd that follows one into somebody's folder)

@@ -12,9 +12,9 @@
 // - refusals: another repository, a closed PR, gh's account without push, a bad body, PiP's conversation (409
 //   project_unavailable, no gh run; Stage 3.3l); DELETE stops (a note) and
 //   dismisses; a deleted session's watch ends; gh's own words on a failure in the log only;
-// - Stage 3.4z: a second project holding the fake gh's config folder: no gh run for any session (a start 409
-//   gh_unsafe_project {project}, a running watch's look fails with the project's name), removed: gh runs again; gh's
-//   config left with an http_unix_socket: 409 gh_unsafe_config, no gh run;
+// - Stage 6.5j (D354; Stage 3.4z's guard gone): a second project holding the fake gh's config folder, and one holding
+//   $PIAYN_HOME, stop no gh call (a start 201, a running watch's looks go on); gh's config left with an
+//   http_unix_socket: 409 gh_unsafe_config, no gh run;
 // - a test server without a gh of its own (helpers NO_GH): prw_gh_missing, no gh run;
 // - Stage 3.4j: a project whose origin is on an Enterprise host the fake gh has a login for (fake/host-<H>): watched on
 //   that host, its first gh call `config get -h H user`, no GH_TOKEN / GITHUB_TOKEN with any of its calls (the server has
@@ -227,30 +227,20 @@ describe.skipIf(!hasGit)("PR watch over HTTP (fake gh)", () => {
     expect((await c.get(`/api/sessions/${pip}/watch`)).j).toEqual({ ok: true, enabled: true, maxSent: expect.any(Number), maxPerSession: 5 });
   }, 30_000);
 
-  test("Stage 3.4z: a second project holding gh's config folder: no gh is run for any session (a running watch's looks fail with its name, a start is 409 gh_unsafe_project {project}); removed: gh runs again", async () => {
+  test("Stage 6.5j (D354): projects holding gh's config folder and $PIAYN_HOME stop no gh call (D117's guard is gone: every project's agent runs as the server's user); gh's config with an http_unix_socket still does", async () => {
     const id = await mk(), other = await mk();
     expect((await c.post(`/api/sessions/${id}/watch`, {})).status).toBe(201);
     await poll("a look", async () => (await state(id)).prWatches?.[0]?.checks === "passed", { ms: 10_000 });
-    // the attack's shape: a project whose sandboxed agent could write gh's config (an http_unix_socket of its own)
-    const q = await c.post("/api/projects", { path: cfg, name: "dotfiles" });
-    expect(q.status).toBe(201);
-    const qid = String(q.j.project?.id ?? q.j.id);
-    const note = "gh is not run while project “dotfiles” holds the server's or gh's own files: remove that project from the list, then check gh's config.yml, hosts.yml and the gh binary";
-    await poll("a refused look", async () => (await state(id)).prWatches?.[0]?.note === note, { ms: 10_000 });
+    // the old attack's shape (a project whose sandboxed agent could write gh's config) and a project at a folder that
+    // holds $PIAYN_HOME (the owner's ~ kind, added with holdsHome: Stage 6.5i)
+    const q = await c.post("/api/projects", { path: cfg, name: "dotfiles" }), o = await c.post("/api/projects", { path: tmp, name: "outer", holdsHome: true });
+    expect([q.status, o.status]).toEqual([201, 201]);
     const ran = calls().length;
-    const r = await c.post(`/api/sessions/${other}/watch`, { pr: "7" });
-    expect(r).toMatchObject({ status: 409, j: { code: "gh_unsafe_project", params: { project: "dotfiles" }, error: note } });
-    expect((await state(id)).prWatches[0]).toMatchObject({ status: "watching", note });
-    await Bun.sleep(300); // (a negative check: several look intervals of PIAYN_PRWATCH_MS, no gh may run)
-    expect(calls().length).toBe(ran);
-    const lines = s.log().split("\n").filter((l) => l.includes("dotfiles"));
-    expect(lines.some((l) => l.includes(`gh: not run while project "dotfiles" holds gh's config folder`))).toBe(true);
-    expect(lines.some((l) => l.includes(`session ${other}: PR watch start refused (gh_unsafe_project: project “dotfiles”)`))).toBe(true);
-    expect(lines.join("\n")).not.toContain(cfg);
-    // the list is read at each call: the project removed, gh runs again
-    expect((await c.post(`/api/projects/${qid}/remove`, {})).status).toBe(200);
     expect((await c.post(`/api/sessions/${other}/watch`, { pr: "7" })).status).toBe(201);
-    expect(calls().length).toBeGreaterThan(ran);
+    await poll("the watches' looks go on", async () => calls().length > ran + 2 && (await state(id)).prWatches?.[0]?.status === "watching", { ms: 10_000 });
+    expect(String((await state(id)).prWatches[0].note ?? "")).not.toContain("not run");
+    expect(s.log()).not.toContain("not run while project");
+    for (const x of [q, o]) expect((await c.post(`/api/projects/${String(x.j.id)}/remove`, {})).status).toBe(200);
     for (const x of [id, other]) expect((await del(`/api/sessions/${x}/watch`)).j).toMatchObject({ ok: true, stopped: true });
     // what such a project could leave behind (the review of 3.4z): gh's config with an http_unix_socket — no gh is run
     writeFileSync(join(cfg, "config.yml"), "http_unix_socket: /nowhere/s.sock\n");

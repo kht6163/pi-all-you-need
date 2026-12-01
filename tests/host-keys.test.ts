@@ -191,9 +191,9 @@ describe("(Stage 6.4u) gh's token: the argv, hosts.yml, the reader, the rounds",
     return dir;
   };
   /** The server's checks and the reader over the fake gh with config `dir` (GH_TOKEN set: never passed on). */
-  const readerFor = (dir: string, o: { projects?: { path: string; name: string }[]; perHour?: number; path?: string } = {}) => {
+  const readerFor = (dir: string, o: { perHour?: number; path?: string } = {}) => {
     const env = ghEnv({ PATH: process.env.PATH, HOME: join(tmp, "gh-home"), GH_CONFIG_DIR: dir, GH_TOKEN: `ghp_${fake("env")}` });
-    const checks = createGhChecks({ path: o.path ?? FAKE_GH, cwd: join(dir, "run"), home: join(tmp, "gh-piayn-home"), projects: () => o.projects ?? [], env, log: () => {} });
+    const checks = createGhChecks({ path: o.path ?? FAKE_GH, cwd: join(dir, "run"), env, log: () => {} });
     return createGhTokenReader({ checks, env, ...(o.perHour ? { perHour: o.perHour } : {}) });
   };
   const records = (dir: string) => { try { return readFileSync(join(dir, "gh.log"), "latin1").split("\x1f").filter(Boolean).map((r) => { const [a, b] = r.split("\x1e"); return { args: a!.split("\0").slice(5, -1), tokens: b!.split("\0").slice(0, 3) }; }); } catch { return []; } };
@@ -226,7 +226,7 @@ describe("(Stage 6.4u) gh's token: the argv, hosts.yml, the reader, the rounds",
     expect([ghHostsOf("{ not: [yaml"), ghHostsOf(bomb), ghHostsOf("- a\n- b\n"), ghHostsOf("")]).toEqual([[], [], [], []]);
   });
 
-  test("the reader: the stored token per host and account, without GH_TOKEN and never a refresh; nothing for none stored, a token that is no token, no gh, a project that holds gh's config, the budget", async () => {
+  test("the reader: the stored token per host and account, without GH_TOKEN and never a refresh; nothing for none stored, a token that is no token, no gh, gh's config with an http_unix_socket (the server's checks), the budget", async () => {
     const dir = ghFolder("gh-reader", "github.com:\n    users:\n        alice:\n", { "github.com": `gho_${fake("r1")}`, "github.com-alice": `gho_${fake("r2")}`, "ghe.example.com": "two words\nand lines that are no token" });
     const read = readerFor(dir);
     expect(await read("github.com")).toBe(`gho_${fake("r1")}`);
@@ -235,9 +235,10 @@ describe("(Stage 6.4u) gh's token: the argv, hosts.yml, the reader, the rounds",
     const r = records(dir);
     expect(r.map((x) => x.args)).toEqual([["auth", "token", "--hostname", "github.com", "--no-refresh"], ["auth", "token", "--hostname", "github.com", "--user", "alice", "--no-refresh"], ["auth", "token", "--hostname", "github.com", "--user", "bob", "--no-refresh"], ["auth", "token", "--hostname", "ghe.example.com", "--no-refresh"], ["auth", "token", "--hostname", "ghe.other.example", "--no-refresh"]]);
     expect(r.every((x) => x.tokens.join("") === "")).toBe(true); // (GH_TOKEN, GITHUB_TOKEN, GH_ENTERPRISE_TOKEN: none)
-    // no gh; a project that holds gh's config folder (the runners' guard, D117); the budget
+    // no gh; gh's config sending its requests to a socket (the server's checks; Stage 6.5j, D354: no project guard); the budget
     expect(await readerFor(dir, { path: join(tmp, "no-gh") })("github.com")).toBeUndefined();
-    expect(await readerFor(dir, { projects: [{ path: dir, name: "holds-gh" }] })("github.com")).toBeUndefined();
+    writeFileSync(join(dir, "config.yml"), "http_unix_socket: /nowhere/s.sock\n");
+    try { expect(await readerFor(dir)("github.com")).toBeUndefined(); } finally { rmSync(join(dir, "config.yml")); }
     const once = readerFor(dir, { perHour: 1 });
     expect([await once("github.com"), await once("github.com")]).toEqual([`gho_${fake("r1")}`, undefined]);
   });

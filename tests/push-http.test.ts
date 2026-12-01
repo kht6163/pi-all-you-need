@@ -15,10 +15,12 @@
 // - PiP's conversation 409 project_unavailable, a subagent's session (GET refused, POST 409 push_subagent), a busy
 //   session 409 push_busy;
 // - a removed project's mirrors and record go; the start sweep (an unknown project's mirror and data/push/tmp go, none
-//   when the project list cannot be read); the server's one gh runner (a source pin: PR watch's budget).
+//   when the project list cannot be read); the server's one gh runner (a source pin: PR watch's budget);
+// - (Stage 6.5j, D354) projects that hold gh's config folder and $PIAYN_HOME (with its data/push) no longer stop a push;
+//   gh's config with an http_unix_socket still does (409 gh_unsafe_config).
 // Run: bun test tests/push-http.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
 import { poll } from "./helpers/poll.ts";
@@ -142,6 +144,23 @@ describe.skipIf(!HTTP_BACKEND)("push over HTTP (fake gh, loopback git-http-backe
     expect(remoteHead("feat")).toBe(later);
     await waitLog(s, `session ${id}: pushed ${later.slice(0, 7)} to acme/api:feat (1 commit, fast-forward) from 127.0.0.1`);
     expect(await act(id, { action: "preview" })).toMatchObject({ status: 409, j: { code: "push_up_to_date" } });
+  }, 60_000);
+
+  test("Stage 6.5j (D354): projects that hold gh's config folder and $PIAYN_HOME do not stop a push (D117's guard is gone); gh's config with an http_unix_socket still does", async () => {
+    const extra = [(await c.post("/api/projects", { path: cfg, name: "ghconf" })).j, (await c.post("/api/projects", { path: tmp, name: "outer", holdsHome: true })).j];
+    try {
+      expect(extra.map((x) => typeof x.id)).toEqual(["string", "string"]);
+      const id = await mk();
+      const sha = commit("g.txt", "guard\n");
+      const pv = (await act(id, { action: "preview" })).j.preview;
+      expect(pv).toMatchObject({ stage: "ready", sha });
+      expect(await act(id, { action: "push", token: pv.token, sha, acks: [] })).toMatchObject({ status: 200, j: { pushed: { sha } } });
+      expect(remoteHead("feat")).toBe(sha);
+      expect(s.log()).not.toContain("not run while project");
+      writeFileSync(join(cfg, "config.yml"), "http_unix_socket: /nowhere/s.sock\n");
+      try { expect(await act(id, { action: "preview" })).toMatchObject({ status: 409, j: { code: "gh_unsafe_config" } }); }
+      finally { rmSync(join(cfg, "config.yml")); }
+    } finally { for (const x of extra) await c.post(`/api/projects/${x.id}/remove`, {}); }
   }, 60_000);
 
   test("two pushes with one token: one lands, the twin is refused at once (409 push_running); a cancel with the switch off still drops the mirror's refs", async () => {

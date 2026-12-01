@@ -9,7 +9,7 @@
  * The flow (every git that touches GitHub or the agent's objects is src/git-host.ts's; the agent's repository is only
  * ever read with the SANDBOXED git, in the session's folder, with GIT_NO_LAZY_FETCH=1):
  * - preview, stage 1 (no host git): the switch, the session (not a subagent's, not PiP's: its folder answers
- *   project_unavailable), the guard, the session not busy, the budget; the branch (`symbolic-ref`, whole name) and the
+ *   project_unavailable), the checks (gh's pin and config, git's file), the session not busy, the budget; the branch (`symbolic-ref`, whole name) and the
  *   remote (`origin` / `upstream`, github.com only) from the sandbox; GitHub's view of the repository (gh `api
  *   repos/R`: full_name, push access, archived, private, size); the branch policy (never the default branch, any case;
  *   isPushBranch). Then the target against data/push.json: a first or changed target stops here (stage "target") until
@@ -26,7 +26,7 @@
  *   token, GitHub token shapes: refused; Git LFS: refused; secret-like patterns: a warning to acknowledge); the pack
  *   moved into the mirror only when all passed.
  * - push: the token, the same commit, every warning kind acknowledged, the branch typed when its name looks like a
- *   deployment branch; the guard, the budget, the lock; the commit still in the mirror; GitHub's view again; the mirror
+ *   deployment branch; the checks, the budget, the lock; the commit still in the mirror; GitHub's view again; the mirror
  *   checked; ls-remote again (the branch must be as previewed: push_remote_changed, reviews A6 / B10); then `git push`
  *   with `--force-with-lease=refs/heads/<b>:<previewed id or empty>`; the mirror's refs dropped; data/push.json; the
  *   transcript note; one log line with the peer.
@@ -221,7 +221,7 @@ export type PushSession = {
 export type PushDeps = {
   /** The switch (Stage 3.5e: `push`, off by default). */
   enabled(): boolean;
-  /** The server's host git (createGitHost: the guard, the allowlist, the jail). */
+  /** The server's host git (createGitHost: the checks, the allowlist, the jail). */
   gitHost: GitHost;
   /** The server's gh read runner (shared with PR watch: one budget). */
   gh: Gh;
@@ -284,7 +284,6 @@ function asPushError(e: unknown): unknown {
     if (e.kind === "signed_out") return new PushError(503, "push_gh_signed_out", "gh is signed out for the server process (gh auth login)");
     if (e.kind === "budget" || e.kind === "rate_limited") return new PushError(429, "push_gh_busy", "GitHub is busy or the server's gh call budget is used up: try again later", { retryAfter: 60 });
     if (e.kind === "not_found") return new PushError(403, "push_no_access", "gh's account cannot see this repository");
-    if (e.kind === "unsafe_project" && e.params) return new PushError(409, "gh_unsafe_project", e.message, { project: e.params.project });
     if (e.kind === "unsafe_config") return new PushError(409, "gh_unsafe_config", e.message);
     if (e.kind === "changed") return new PushError(409, "gh_changed", e.message);
     return new PushError(502, "push_failed", "GitHub could not be asked (see the server log)");

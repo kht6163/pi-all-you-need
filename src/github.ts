@@ -34,21 +34,17 @@
  *   anything but src/host-keys.ts.
  * - Limits: 60 s per call (job logs 120 s), then SIGKILL; stdout 4 MiB for JSON (over: refused, never parsed cut), job
  *   logs 8 MiB keeping the end; stderr 64 KiB; two gh processes at a time; GH_CALLS_PER_HOUR calls an hour in all.
- * - Not while a project holds what gh depends on (Stage 3.4z, D117; security review S1): every call is refused, before
- *   the budget and before any spawn, while ANY registered project's folder equals or contains $PIAYN_HOME, gh's config
- *   folder, gh's own folder, $XDG_RUNTIME_DIR or tmux's socket folder (`hostGuard`, computed from the project list at
- *   each call): that project's sandboxed agent could write gh's config (an `http_unix_socket` of its own: the token) or
- *   the server's files, whichever session asks. gh's working folder counts too (a project inside $PIAYN_HOME/data
- *   holding it), and a folder that does not exist yet is compared through its parents' links. The runner takes the
- *   project list, so no caller can leave it out; it checks again once a call has its slot (a call that waited for one
- *   of the two never spawns into a list that changed meanwhile). The checks are one instance the server makes once
- *   (createGhChecks, Stage 3.5a, D115) and gives to every host runner: this read runner, the write runner
- *   (src/github-write.ts: ONE write argv, a PR comment the owner approved) and Stage 3.5's host git, so a latch is the
- *   server's.
- * - What such a project could have left behind (review of 3.4z): gh's config.yml / hosts.yml must not set
- *   `http_unix_socket` (`ghConfigUnsafe`, read before each spawn: the key, or a YAML escape that could spell it), and
- *   gh's file must be the one the server started with (`fileIdentity`: realpath, device, inode, size, mtime, ctime).
- *   A project that held gh's own folder keeps gh off until the server restarts (its gh cannot be checked).
+ * - The checks before every call (createGhChecks; one instance the server makes once, Stage 3.5a, D115, and gives to
+ *   every host runner: this read runner, the write runner (src/github-write.ts: ONE write argv, a PR comment the owner
+ *   approved), Stage 3.5's host git and the token reader, so a logged refusal is the server's), before the budget and
+ *   any spawn, and again once a call has its slot (a call that waited never spawns into a config that changed
+ *   meanwhile): gh's config.yml / hosts.yml must not set `http_unix_socket` (`ghConfigUnsafe`: the key, or a YAML escape
+ *   that could spell it; it would send gh's requests, the token with them, to a socket), and gh's file must be the one
+ *   the server started with (`fileIdentity`: realpath, device, inode, size, mtime, ctime). (Stage 3.4z's unsafe-project
+ *   guard, D117 — no gh while a registered project held $PIAYN_HOME, gh's config or own folder, $XDG_RUNTIME_DIR, the
+ *   D-Bus or tmux socket folder or gh's working folder — is gone since Stage 6.5j, D354: it kept a SANDBOXED agent from
+ *   writing those through its project; since 6.4a every project's agent runs as the server's user and reaches them
+ *   whatever the list says, so it only refused gh for a project at ~ or /.)
  * Nothing here imports src/agent.ts or src/server.ts.
  */
 import { chmodSync, closeSync, constants as fsc, fstatSync, lstatSync, mkdirSync, openSync, readlinkSync, readSync, realpathSync, statSync } from "node:fs";
@@ -71,11 +67,11 @@ export const STDERR_MAX = 64 * 1024;
 
 /**
  * Why a call to gh failed: missing (no gh), signed_out, rate_limited, not_found, budget (our hourly budget),
- * unsafe_project (hostGuard: `params.project` is the project's name), unsafe_config (gh's config sets
- * http_unix_socket), changed (gh's file is not the one the server started with), host (gh has no stored login for the
- * Enterprise host the call names: `host` is that host, Stage 3.4j), failed.
+ * unsafe_config (gh's config sets http_unix_socket), changed (gh's file is not the one the server started with), host
+ * (gh has no stored login for the Enterprise host the call names: `host` is that host, Stage 3.4j), failed. (Stage 6.5j,
+ * D354: unsafe_project went with the unsafe-project guard; `params` is set by nothing since.)
  */
-export type GhErrorKind = "missing" | "signed_out" | "rate_limited" | "not_found" | "budget" | "unsafe_project" | "unsafe_config" | "changed" | "host" | "failed";
+export type GhErrorKind = "missing" | "signed_out" | "rate_limited" | "not_found" | "budget" | "unsafe_config" | "changed" | "host" | "failed";
 export class GhError extends Error {
   constructor(readonly kind: GhErrorKind, message: string, readonly params?: { project: string; what: string }, readonly host?: string) { super(message); }
 }
@@ -350,7 +346,7 @@ const withoutTokens = (env: Record<string, string>): Record<string, string> => {
 /**
  * The gh to run, found once when the server starts: PIAYN_GH (an absolute path to an executable file: the owner's
  * override, and the tests' fake; resolved with realpath, Stage 3.4z) or `gh` on the server's PATH (as found: a snap's
- * gh is a link that must keep its name; hostGuard checks the link's folder and its target's). Undefined: none (PR watch
+ * gh is a link that must keep its name; its file is pinned through it, createGhChecks). Undefined: none (PR watch
  * answers prw_gh_missing).
  */
 export function ghPath(from: Record<string, string | undefined> = process.env): string | undefined {
@@ -366,12 +362,15 @@ export function ghPath(from: Record<string, string | undefined> = process.env): 
   return found && found.startsWith("/") ? found : undefined;
 }
 
-// ---- the unsafe-project guard (Stage 3.4z, D117; security review S1)
+// ---- the unsafe-project guard's folders (Stage 3.4z, D117; security review S1). Since Stage 6.5j (D354) no gh, push or
+// token call looks at the projects; what is left here serves MCP's argument guard (sensitiveHostPaths, holds: an
+// argument reaching piayn's own files) and the guards that still compare projects (src/mcp/host.ts, src/ssh/guard.ts,
+// src/host-mode.ts) until they go too.
 /** A registered project as the guard sees it (src/projects.ts Project: its folder and its name). */
 export type GuardedProject = { readonly path: string; readonly name: string };
 /** A folder a host process of the server depends on, and what it is (for the log and the note: never shown as a path). */
 export type HostPath = { path: string; what: string };
-/** Which project made hostGuard refuse (its name: the one the user gave, else its folder's last part) and why. */
+/** Which project made a guard refuse (its name: the one the user gave, else its folder's last part) and why. */
 export type UnsafeProject = { project: string; what: string };
 export type HostPathOptions = {
   /** $PIAYN_HOME (the server's data: projects.json, the sandbox's runtime folder, gh's cwd, Stage 3.5's mirrors). */
@@ -404,11 +403,12 @@ const abs = (v: string | undefined): string | undefined => (typeof v === "string
 export const holds = (outer: string, inner: string): boolean => outer === inner || inner.startsWith(outer.endsWith("/") ? outer : `${outer}/`);
 
 /**
- * The folders a project must not hold while the server runs gh (and, from Stage 3.5, a host git): $PIAYN_HOME; gh's
- * config folder ($GH_CONFIG_DIR, else $XDG_CONFIG_HOME/gh, else $HOME/.config/gh: hosts.yml, config.yml with its
- * http_unix_socket); gh's folder (and its target's when gh is a link: a gh the agent can replace); $XDG_RUNTIME_DIR and
- * the D-Bus socket's folder (the keyring that holds gh's token); tmux's socket folder (/tmp/tmux-<uid>, $TMUX_TMPDIR's,
- * the running tmux's: the `piayn` session). Each one as written and as its realpath.
+ * The server's sensitive folders (Stage 3.4z; since Stage 6.5j, D354, no gh or push call compares them with the
+ * projects; MCP's argument guard and the SSH and host-mode guards still use them): $PIAYN_HOME; gh's config folder
+ * ($GH_CONFIG_DIR, else $XDG_CONFIG_HOME/gh, else $HOME/.config/gh: hosts.yml, config.yml with its http_unix_socket);
+ * the binaries' folders (and their targets' when they are links); $XDG_RUNTIME_DIR and the D-Bus socket's folder (the
+ * keyring that holds gh's token); tmux's socket folder (/tmp/tmux-<uid>, $TMUX_TMPDIR's, the running tmux's: the
+ * `piayn` session); `extra`. Each one as written and as its realpath.
  */
 export function sensitiveHostPaths(o: HostPathOptions): HostPath[] {
   const out: HostPath[] = [];
@@ -476,27 +476,6 @@ export function projectInside(projects: readonly GuardedProject[], dirs: readonl
   }
   return undefined;
 }
-
-export type HostGuardOptions = Omit<HostPathOptions, "binaries"> & {
-  /** The registered projects, read at each call (src/projects.ts ProjectStore.list). */
-  projects: () => readonly GuardedProject[];
-  binaries: () => readonly (string | undefined)[];
-};
-/**
- * The server-wide guard for every host process the server runs for GitHub (Stage 3.4z): a function that answers which
- * project makes it unsafe now (undefined: none), computed from the project list and the folders at each call (a few
- * realpath calls: no cache to go stale when a project is added or a link changes).
- */
-export function hostGuard(o: HostGuardOptions): () => UnsafeProject | undefined {
-  return () => unsafeProject(o.projects(), sensitiveHostPaths({ home: o.home, envs: o.envs, binaries: o.binaries(), uid: o.uid, extra: o.extra }));
-}
-/** hostGuard's every match (unsafeProjects): what a latch is decided from (Stage 3.7x). Empty: none. */
-export function hostGuardAll(o: HostGuardOptions): () => UnsafeProject[] {
-  return () => unsafeProjects(o.projects(), sensitiveHostPaths({ home: o.home, envs: o.envs, binaries: o.binaries(), uid: o.uid, extra: o.extra }));
-}
-/** The refusal hostGuard's answer becomes (kind unsafe_project; the name in its params, never a path). */
-export const unsafeError = (u: UnsafeProject): GhError =>
-  new GhError("unsafe_project", `refused: project "${u.project}" holds ${u.what}; gh is not run while it is a project`, { project: u.project, what: u.what });
 
 /** gh's config folder as gh finds it in its environment: GH_CONFIG_DIR, else $XDG_CONFIG_HOME/gh, else ~/.config/gh. */
 export function ghConfigDir(env: Record<string, string | undefined>): string | undefined {
@@ -604,12 +583,6 @@ export type GhRunnerOptions = {
   path: string | undefined;
   /** The empty folder gh runs in ($PIAYN_HOME/data/run/gh): made 700 when needed. */
   cwd: string;
-  /** $PIAYN_HOME and the registered projects (read at each call): the unsafe-project guard (hostGuard, Stage 3.4z). */
-  home: string;
-  projects: () => readonly GuardedProject[];
-  /** The server's environment for the guard's folders (default process.env; gh's own env is read too). */
-  hostEnv?: Record<string, string | undefined>;
-  uid?: number;
   env?: Record<string, string>;
   log?: (line: string) => void;
   perHour?: number;
@@ -621,8 +594,8 @@ export type GhRunnerOptions = {
   hostsKept?: number;
   /**
    * The server's one set of checks (Stage 3.5a, D115: createGhChecks, made with this runner's path, cwd and env): the
-   * read runner, the write runner (src/github-write.ts) and a host git share its latch, its pin and its logged refusal.
-   * Absent: the runner makes its own (tests, old callers; `home` and `projects` stay required).
+   * read runner, the write runner (src/github-write.ts) and a host git share its pin and its logged refusal.
+   * Absent: the runner makes its own (tests, old callers).
    */
   checks?: GhChecks;
 };
@@ -630,32 +603,25 @@ export type GhRunnerOptions = {
 /**
  * What keeps gh from running now (Stage 3.5a: out of createGhRunner): `check()` throws the GhError, else returns. `path`,
  * `cwd` and `configDir` are what it was made for: a runner given these checks must run that gh, in that folder, with
- * that config (ghChecksFor), or the pin and the guard would have looked at another one.
+ * that config (ghChecksFor), or the pin and the config check would have looked at another one.
  */
 export type GhChecks = { check(): void; readonly path: string | undefined; readonly cwd: string; readonly configDir: string | undefined };
-export type GhChecksOptions = Pick<GhRunnerOptions, "path" | "cwd" | "home" | "projects" | "hostEnv" | "uid" | "log"> & {
+export type GhChecksOptions = Pick<GhRunnerOptions, "path" | "cwd" | "log"> & {
   /** gh's environment (default ghEnv()): its config folder is the one checked. */
   env?: Record<string, string>;
 };
 /**
  * The checks every host gh call passes (Stage 3.4z; Stage 3.5a, D115: one instance the server makes once and gives to
- * every runner, so a latch or a logged refusal is the server's, not one runner's): the unsafe-project guard
- * (hostGuard), gh's file as the server started with it (fileIdentity), gh's config without http_unix_socket
- * (ghConfigUnsafe). A project that held gh's own folder keeps gh off until the server restarts, for every runner
- * (Stage 3.7x: whatever else it held first, e.g. a project that is the user's $HOME). A project that lies inside gh's
- * working folder is refused too (Stage 3.7x: the guard only asks whether a project holds a folder).
+ * every runner, so a logged refusal is the server's, not one runner's): gh's file as the server started with it
+ * (fileIdentity), gh's config without http_unix_socket (ghConfigUnsafe). (Stage 6.5j, D354: no project list — D117's
+ * unsafe-project guard, its gh's-folder latch and the project inside gh's working folder are gone: they stopped a
+ * sandboxed agent, and every project's agent runs as the server's user since 6.4a.)
  */
 export function createGhChecks(o: GhChecksOptions): GhChecks {
   const env = o.env ?? ghEnv();
-  const unsafe = hostGuardAll({ home: o.home, projects: o.projects, envs: [env, o.hostEnv ?? process.env], binaries: () => [o.path], uid: o.uid ?? process.getuid?.(),
-    extra: [{ path: o.cwd, what: "gh's working folder" }] });
-  /** A project inside gh's working folder (Stage 3.7x: D101's empty folder; push's host git runs there too). */
-  const inside = () => projectInside(o.projects(), [{ path: o.cwd, what: "gh's working folder" }]);
   /** gh's file as the server started with it (a gh replaced since is never run: restart the server after checking it). */
   const pinned = fileIdentity(o.path);
-  /** A project that held gh's own folder: gh stays off until the server restarts (that gh cannot be checked). */
-  let heldGh: UnsafeProject | undefined;
-  /** What refused last ("" once a call passes): logged once each, the project by name only, never a path or the config. */
+  /** What refused last ("" once a call passes): logged once each, never a path or the config. */
   let refusedFor = "";
   const refuse = (key: string, line: string, e: GhError): never => {
     if (refusedFor !== key) { refusedFor = key; o.log?.(line); }
@@ -663,17 +629,10 @@ export function createGhChecks(o: GhChecksOptions): GhChecks {
   };
   /** Everything that keeps gh from running now: before the budget, and again once the call has its slot. */
   const check = () => {
-    // (the latch from every match, not only the first: Stage 3.7x; the refusal names the first, or the latch once set)
-    const was = heldGh, all = was ? [] : unsafe();
-    heldGh ??= all.find((x) => x.what === "gh's folder");
-    const u = was ?? all[0] ?? inside();
-    if (u) {
-      refuse(`project:${u.project}`, `gh: not run while project "${u.project}" holds ${u.what} (remove that project, then check gh's config.yml, hosts.yml and the gh binary${heldGh ? "; gh stays off until the server restarts" : ""})`, unsafeError(u));
-    }
     if (o.path && fileIdentity(o.path) !== pinned) refuse("changed", "gh: not run: gh's file changed since the server started (check it, then restart the server)", new GhError("changed", "refused: gh's file changed since the server started; restart the server"));
     const bad = ghConfigUnsafe(ghConfigDir(env));
     if (bad) refuse(`config:${bad}`, `gh: not run: gh's ${bad} sets http_unix_socket (or cannot be checked): remove that line`, new GhError("unsafe_config", `refused: gh's ${bad} sets http_unix_socket (or cannot be checked)`));
-    if (refusedFor) { refusedFor = ""; o.log?.("gh: runs again (no project holds what gh depends on; gh's config and file checked)"); }
+    if (refusedFor) { refusedFor = ""; o.log?.("gh: runs again (gh's config and file checked)"); }
   };
   return { check, path: o.path, cwd: o.cwd, configDir: ghConfigDir(env) };
 }
@@ -683,7 +642,7 @@ export function createGhChecks(o: GhChecksOptions): GhChecks {
  * working folder and gh config), else its own.
  */
 export function ghChecksFor(o: GhRunnerOptions, env: Record<string, string>): GhChecks {
-  if (!o.checks) return createGhChecks({ path: o.path, cwd: o.cwd, home: o.home, projects: o.projects, env, hostEnv: o.hostEnv, uid: o.uid, log: o.log });
+  if (!o.checks) return createGhChecks({ path: o.path, cwd: o.cwd, env, log: o.log });
   if (o.checks.path !== o.path || o.checks.cwd !== o.cwd || o.checks.configDir !== ghConfigDir(env)) {
     throw new Error("gh runner: the shared checks were made for another gh, working folder or gh config");
   }
@@ -722,7 +681,7 @@ export type GhTokenReader = (host: string, user?: string, signal?: AbortSignal) 
 /**
  * The stored-token reader (Stage 6.4u, D352): the token gh keeps for a host (and account), for src/host-keys.ts to
  * register with the masking (src/server.ts is the only one that makes it: tests/host-keys.test.ts). The server's checks
- * (the unsafe-project guard, gh's pinned file, gh's config: refused, undefined), its own budget
+ * (gh's pinned file, gh's config: refused, undefined), its own budget
  * (GH_TOKEN_ASKS_PER_HOUR), one at a time, GH_TOKEN_TIMEOUT_MS then SIGKILL (and on the caller's signal), gh's
  * environment WITHOUT GH_TOKEN / GITHUB_TOKEN (gh would print that instead of the stored one; the runners register
  * them; never the Enterprise ones: ghEnv passes none), the runners' working folder (never through a link). Undefined
@@ -798,13 +757,13 @@ export const GH_HOST_ASKS_PER_HOUR = 60;
 const exitedErrors = new WeakSet<GhError>();
 
 /**
- * The runner (the server makes one at start): the allowlist check, the guard, the Enterprise host gate (Stage 3.4j), the
+ * The runner (the server makes one at start): the allowlist check, the checks, the Enterprise host gate (Stage 3.4j), the
  * budget, two at a time, the limits.
  */
 export function createGhRunner(o: GhRunnerOptions): Gh {
   const env = o.env ?? ghEnv();
   for (const k of ["GH_TOKEN", "GITHUB_TOKEN"]) if (env[k]) registerSecret(env[k], `${k} (gh)`);
-  // the guard, the pin, the config check (Stage 3.5a: the server's shared instance when given)
+  // the pin, the config check (Stage 3.5a: the server's shared instance when given)
   const { check } = ghChecksFor(o, env);
   const perHour = o.perHour ?? GH_CALLS_PER_HOUR, now = o.now ?? Date.now;
   const calls = new RollingWindow(perHour, 3_600_000);
@@ -826,8 +785,8 @@ export function createGhRunner(o: GhRunnerOptions): Gh {
     }
     await take(signal);
     try {
-      // again now that it has its slot: the project list (or gh's config) may have changed while it waited; a refusal
-      // gives this call's budget back
+      // again now that it has its slot: gh's config or file may have changed while it waited; a refusal gives this
+      // call's budget back
       try { check(); } catch (e) { if (t !== undefined) calls.giveBack(t); throw e; }
       if (!told.has("")) { told.add(""); o.log?.(`gh: ${o.path}`); }
       try { mkdirSync(o.cwd, { recursive: true, mode: 0o700 }); } catch {}
@@ -893,7 +852,7 @@ export function createGhRunner(o: GhRunnerOptions): Gh {
       p = (async () => {
         // signed in: gh names its user there AND hosts.yml has the host (config get falls back to a top-level `user:`).
         // Not signed in only when gh ran and said so (exit non-zero, or no login); any other failure (a timeout, the
-        // guard, gh missing) is thrown as it is and not remembered
+        // checks, gh missing) is thrown as it is and not remembered
         let ok: boolean;
         try { ok = LOGIN.test((await exec(ghArgs.hostUser(h), undefined, envHost, false)).trim()) && ghHostListed(ghConfigDir(envHost), h); }
         catch (e) { if (!(e instanceof GhError && exitedErrors.has(e))) throw e; ok = false; }
@@ -921,7 +880,7 @@ export function createGhRunner(o: GhRunnerOptions): Gh {
 
   return async (args, signal) => {
     if (!allowedGhArgs(args)) throw new GhError("failed", "refused: not an allowed gh call");
-    // before the budget and any spawn: no gh while a project holds what it depends on (Stage 3.4z)
+    // before the budget and any spawn: gh's file and config (createGhChecks)
     check();
     if (!o.path) throw new GhError("missing", "gh is not installed for the server (or PIAYN_GH is not an executable file)");
     signal?.throwIfAborted();

@@ -14,8 +14,8 @@
  *   fetch of a large repository): their requests have no idle timeout (srv.timeout(req, 0), review B3), and the
  *   request's signal is the flow's: a dropped connection (the dialog's Cancel aborts its fetch) kills the host git's
  *   group and the jail at once. The peer's address goes into the push's log line (user decision 2).
- * - Refusals {error, code, params?}: src/push.ts / src/git-host.ts PushError (push_*, gh_unsafe_project {project},
- *   gh_unsafe_config, gh_changed, project_unavailable), English and fixed; nothing git or gh said (the server log has it,
+ * - Refusals {error, code, params?}: src/push.ts / src/git-host.ts PushError (push_*, gh_unsafe_config, gh_changed,
+ *   project_unavailable), English and fixed; nothing git or gh said (the server log has it,
  *   masked, one line). Anything else is logged (masked) and answered 502 push_failed.
  * - The switch "push" (order 37, off by default: user decision 1 A): its description warns that with --auth off anyone
  *   who can reach the server can push under the owner's GitHub account (user decision 2).
@@ -49,8 +49,8 @@ export type PushRouteDeps = {
   extensions: Pick<ExtensionSettings, "isEnabled">;
   /** src/server.ts folderOf: the session's project sandbox and folder (its worktree, else the root; PiP's: project_unavailable). */
   folderOf: (conv: any) => Promise<BranchFolder>;
-  projects: Pick<ProjectStore, "onRemoved" | "knownIds" | "list"> & { readonly unreadable: boolean };
-  /** The server's gh (githubRunners): its checks (the guard, gh's pin and config) and its read runner. */
+  projects: Pick<ProjectStore, "onRemoved" | "knownIds"> & { readonly unreadable: boolean };
+  /** The server's gh (githubRunners): its checks (gh's pin and config) and its read runner. */
   gh: { checks: GhChecks; gh: Gh };
   /** $PIAYN_HOME, its data folder and its run folder. */
   paths: { root: string; data: string; run: string };
@@ -68,7 +68,7 @@ export function registerPushRoutes({ sessionRoute, json, log, agent, extensions,
   if ("refused" in r) log(`push: PIAYN_PUSH_REMOTE refused (${maskAll(r.refused)}): push runs no git`);
   else if (env.PIAYN_PUSH_REMOTE) log(`push: pushes go to ${r.remote.base} (tests only: PIAYN_PUSH_REMOTE) instead of GitHub`);
   const gitHost = createGitHost({
-    home: paths.root, dataDir: paths.data, runDir: paths.run, projects: () => projects.list(), checks: gh.checks, env, log,
+    dataDir: paths.data, runDir: paths.run, checks: gh.checks, env, log,
     ...("refused" in r ? { git: null } : { remote: r.remote }),
   });
   const conversation = async (sid: string) => {

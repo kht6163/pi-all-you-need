@@ -11,7 +11,8 @@
 // - outcomes: a write GitHub rate limited (HTTP 429) -> 429, pending again, posted on the next try; HTTP 422 -> failed
 //   (prc_gh_refused); HTTP 502 -> unknown (prc_unknown, no Post button left); an answer naming an /issues/ address ->
 //   unknown; the repository replaced (another id) -> 409 prc_moved {what: "id"} with no write;
-// - a second project holding gh's config folder: 409 gh_unsafe_project, still pending, no gh run;
+// - (Stage 6.5j, D354) a second project holding gh's config folder no longer stops the post (posted); gh's config
+//   with an http_unix_socket: 409 gh_unsafe_config, still pending, no gh run;
 // - a removed project's repositories are forgotten. (Stage 6.4a, D351: the tools' commands run on this computer and
 //   can reach the server like any local program, D348: the sandbox's check went.)
 // Run: bun test tests/pr-comment-http.test.ts
@@ -175,18 +176,23 @@ describe.skipIf(!hasGit)("PR comment over HTTP (fake gh)", () => {
     expect(await act(id, { action: "reject", id: 99 })).toMatchObject({ status: 404, j: { code: "prc_no_such" } });
   }, 60_000);
 
-  test("a second project holding gh's config: 409 gh_unsafe_project, still pending, no gh run", async () => {
+  test("Stage 6.5j (D354): a second project holding gh's config no longer stops a post; gh's config with an http_unix_socket: 409 gh_unsafe_config, still pending, no gh run", async () => {
     const id = await mk();
     await propose(id, { body: "Guarded.", pr: "42" });
-    const g = (await list(id)).find((x) => x.number === 42);
+    await propose(id, { body: "Not with that config.", pr: "43" });
+    const g = (await list(id)).find((x) => x.number === 42), g2 = (await list(id)).find((x) => x.number === 43);
     const q = await c.post("/api/projects", { path: cfg, name: "dotfiles" });
     expect(q.status).toBe(201);
     const qid = String(q.j.project?.id ?? q.j.id);
-    const ran = calls().length;
-    expect(await act(id, { action: "post", id: g.id, expect: g.hash })).toMatchObject({ status: 409, j: { code: "gh_unsafe_project", params: { project: "dotfiles" } } });
-    expect(calls().length).toBe(ran);
-    expect((await list(id)).find((x) => x.number === 42)).toMatchObject({ status: "pending", error: "gh_unsafe_project" });
-    expect((await c.post(`/api/projects/${qid}/remove`, {})).status).toBe(200);
+    try {
+      expect((await act(id, { action: "post", id: g.id, expect: g.hash })).j.proposal).toMatchObject({ status: "posted" });
+      writeFileSync(join(cfg, "config.yml"), "http_unix_socket: /nowhere/s.sock\n");
+      const ran = calls().length;
+      try { expect(await act(id, { action: "post", id: g2.id, expect: g2.hash })).toMatchObject({ status: 409, j: { code: "gh_unsafe_config" } }); }
+      finally { rmSync(join(cfg, "config.yml")); }
+      expect(calls().length).toBe(ran);
+      expect((await list(id)).find((x) => x.number === 43)).toMatchObject({ status: "pending", error: "gh_unsafe_config" });
+    } finally { expect((await c.post(`/api/projects/${qid}/remove`, {})).status).toBe(200); }
   }, 40_000);
 
   test("a removed project's repositories are forgotten", async () => {

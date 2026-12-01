@@ -17,7 +17,7 @@
  * Refusals {error, code, params?}: 409 prw_off / prw_subagent / prw_session_full {max} / prw_which {numbers} /
  * prw_ambiguous / prw_not_open
  * {state} / prw_too_many {max} / project_unavailable {reason: "project_removed"} (PiP's conversation, Stage 3.3l) /
- * gh_unsafe_project {project} (a registered project holds what gh depends on: no gh is run, Stage 3.4z) / gh_unsafe_config
+ * gh_unsafe_config
  * (gh's config sets http_unix_socket) / gh_changed (gh's binary changed since the server started), 400 prw_bad_pr / prw_not_session_repo, 404 prw_no_remote / prw_no_pr, 403
  * prw_no_access / prw_host_signed_out {host} (Stage 3.4j), 503 prw_gh_missing / prw_gh_signed_out / prw_gh_busy / prw_unavailable, 502 prw_gh_failed. Messages
  * are English, fixed and masked; no gh output is in any answer (what gh said on a failure goes to the server log, one
@@ -48,18 +48,17 @@ import type { BranchFolder } from "./branches.ts";
 import type { ExtensionSettings } from "./extensions.ts";
 import type { Json, Log, SessionRouteFn } from "./route.ts";
 import type { RefreshStateFn, RegisterStateFn } from "./state.ts";
-import type { Gh, GhChecks, GuardedProject } from "../github.ts";
+import type { Gh, GhChecks } from "../github.ts";
 import { isJsonObject, refusalBody } from "../refusal.ts";
 
 /**
- * The server's gh (Stage 3.5a, D115; src/server.ts makes them once): ONE set of checks (createGhChecks: the
- * unsafe-project guard, gh's pinned file, gh's config; refused while a registered project holds $PIAYN_HOME, gh's
- * config or the like, Stage 3.4z) and ONE read runner on it (600 calls an hour, two at a time, the Enterprise host gate)
- * for PR watch, PR comment (Stage 3.5b) and push (Stage 3.5d-e): a latch, a budget and a gate are the server's, never
- * one feature's. Stage 3.5b: and ONE write runner (src/github-write.ts: PR comment's posts, 20 an hour, one at a time). gh is found once now (PIAYN_GH or gh on the server's PATH) and runs in $PIAYN_HOME/data/run/gh.
+ * The server's gh (Stage 3.5a, D115; src/server.ts makes them once): ONE set of checks (createGhChecks: gh's pinned
+ * file, gh's config; Stage 6.5j, D354: no project list — the unsafe-project guard is gone) and ONE read runner on it
+ * (600 calls an hour, two at a time, the Enterprise host gate) for PR watch, PR comment (Stage 3.5b) and push (Stage
+ * 3.5d-e): a budget and a gate are the server's, never one feature's. Stage 3.5b: and ONE write runner (src/github-write.ts: PR comment's posts, 20 an hour, one at a time). gh is found once now (PIAYN_GH or gh on the server's PATH) and runs in $PIAYN_HOME/data/run/gh.
  */
-export function githubRunners(o: { runDir: string; log: Log; home: string; projects: () => readonly GuardedProject[] }): { checks: GhChecks; gh: Gh; ghWrite: GhWrite } {
-  const base = { path: ghPath(), cwd: join(o.runDir, "gh"), home: o.home, projects: o.projects, log: (l: string) => o.log(l) };
+export function githubRunners(o: { runDir: string; log: Log }): { checks: GhChecks; gh: Gh; ghWrite: GhWrite } {
+  const base = { path: ghPath(), cwd: join(o.runDir, "gh"), log: (l: string) => o.log(l) };
   const checks = createGhChecks(base);
   // (Stage 3.5b: the one write runner, PR comment's, on the same checks and the same gh, folder and environment)
   return { checks, gh: createGhRunner({ ...base, checks }), ghWrite: createGhWriteRunner({ ...base, checks }) };

@@ -12,7 +12,7 @@
  * - POST /api/sessions/<id>/pr-comment {action: "post", id, expect} (expect: the proposal's hash, 64 hex, REQUIRED) |
  *   {action: "reject", id} (1 KB) -> 200 {ok, proposal, proposals}. Refusals {error, code, params?}: 400 bad_pr_comment,
  *   404 prc_no_such, 409 prc_off / prc_busy / prc_decided / prc_changed / prc_subagent / prc_moved {what} / prc_not_open
- *   {state} / project_unavailable / gh_unsafe_project {project} / gh_unsafe_config / gh_changed, 403 prc_no_access, 422
+ *   {state} / project_unavailable / gh_unsafe_config / gh_changed, 403 prc_no_access, 422
  *   the body's refusals (src/github-write.ts checkCommentBody: prc_secret, prc_hidden {cp}, …), 429 prc_gh_busy
  *   {retryAfter}, 503 prc_gh_missing / prc_gh_signed_out, 502 prc_gh_failed / prc_gh_refused / prc_unknown. Messages are
  *   English and fixed; gh's own words are in the server log only (masked), the body never (S3: the peer address is).

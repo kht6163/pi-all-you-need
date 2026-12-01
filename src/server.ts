@@ -412,9 +412,9 @@ export async function serve(opts: ServeOptions) {
   let teamsChanged = (_id: string) => {}; // a lead's team changed (Stage 3.3g): set once the hubs exist
   // Estimated prices (Stage 3.4f, src/prices.ts): models.dev's list in data/prices.json (600), fetched after listen
   const prices = createPriceBook({ file: join(paths.data, "prices.json"), log, stub: !!opts.stub, url: process.env.PIAYN_PRICES_URL, active: () => extensions.isEnabled(SPEND_EXTENSION) });
-  // The server's gh (Stage 3.5a, D115): one set of checks and one read runner (src/github.ts; refused while a project
-  // holds what gh depends on, 3.4z), shared by every feature that runs the host's gh
-  const ghRunners = githubRunners({ runDir: paths.run, log, home: paths.root, projects: () => projects.list() });
+  // The server's gh (Stage 3.5a, D115): one set of checks and one read runner (src/github.ts: gh's pinned file and
+  // config), shared by every feature that runs the host's gh
+  const ghRunners = githubRunners({ runDir: paths.run, log });
   // The owner's keys outside this home (Stage 6.4t, D352, src/host-keys.ts): Pi's files (~/.pi/agent) read now, before
   // any run resumes, and as they change; their secret values registered for masking (never logged; a file that will not
   // do is left unread, the server runs on). Stage 6.4u: and gh's tokens (hosts.yml's, and what gh keeps in the keyring:

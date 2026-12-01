@@ -9,17 +9,17 @@
 //   (no gh, no token, the mirror as the alternate);
 // - isPushBranch, the version check, gitHostPath (only under /usr);
 // - the mirror and quarantine allowlists (lstat: links, planted files, a changed config);
-// - the runner: refusals without a spawn (allowlist, a project holding data/push / git's folder / git's helpers folder /
-//   gh's config, a project inside data/push, no git), prlimit + setpriv on every spawn, a pgid file while a git runs,
+// - the runner: refusals without a spawn (allowlist, gh's config with http_unix_socket, no git; Stage 6.5j, D354: no
+//   project list), prlimit + setpriv on every spawn, a pgid file while a git runs,
 //   a jail step on the host (Stage 6.3f, D349: no bwrap, none needed: the jail's environment as the whole environment,
 //   the quarantine repository as cwd, the mirror untouched through the alternate, killed with its group), and
 //   (git-http-backend behind a loopback server) gh's credential helper as the only credential: a ~/.netrc in the
 //   server's HOME is never read, an abort kills the group.
 // Run: bun test tests/git-host.test.ts
-import { afterAll, describe, expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { chmodSync, copyFileSync, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { createGhChecks, ghEnv, type GuardedProject } from "../src/github.ts";
+import { createGhChecks, ghEnv } from "../src/github.ts";
 import {
   allowedGitHostArgs, createGitHost, GIT_HOST_CONFIG, GITHUB_REMOTE, gitHostArgs, gitHostEnv, gitHostPath, gitHostPrefix, gitJailEnv, gitRemote,
   gitVersionOk, isPushBranch, MIRROR_CONFIG, mirrorState, PushError, quarantinePack, remoteUrl, dropRefsInput, type GitHost,
@@ -321,19 +321,17 @@ describe("the runner", () => {
   mkdirSync(serverHome, { recursive: true });
   writeFileSync(join(serverHome, ".netrc"), "machine 127.0.0.1 login evil password evil\n");
   const from = { ...process.env, HOME: serverHome, GH_CONFIG_DIR: ghDir, GH_TOKEN: "piayn-test-gh-token-value" };
-  let projects: GuardedProject[] = [];
-  const checks = createGhChecks({ path: gh, cwd: join(runDir, "gh"), home, projects: () => projects, env: ghEnv(from), hostEnv: from });
+  const checks = createGhChecks({ path: gh, cwd: join(runDir, "gh"), env: ghEnv(from) });
   const spawns: { where: string; argv: readonly string[]; env: Record<string, string> }[] = [];
   const logs: string[] = [];
   const make = (o: Partial<Parameters<typeof createGitHost>[0]> = {}): GitHost => createGitHost({
-    home, dataDir: data, runDir, projects: () => projects, checks, env: from, log: (l) => logs.push(l), onSpawn: (where, argv, env) => spawns.push({ where, argv, env }), ...o,
+    dataDir: data, runDir, checks, env: from, log: (l) => logs.push(l), onSpawn: (where, argv, env) => spawns.push({ where, argv, env }), ...o,
   });
   const host = make();
   const mirror = join(host.pushDir, "pabcdefghij", "acme__api.git");
   const q = join(host.tmpDir, "q-1");
-  afterAll(() => { projects = []; });
 
-  test("refusals before any spawn: the allowlist, no git, a project that holds what git depends on or lies inside data/push", async () => {
+  test("refusals before any spawn: the allowlist, no git, gh's config (the shared checks); no project is compared (Stage 6.5j, D354)", async () => {
     const before = spawns.length;
     const code = async (p: Promise<unknown>) => { try { await p; return "ran"; } catch (e: any) { return e instanceof PushError ? `${e.code}${e.params?.project ? ` ${e.params.project}` : ""}: ${e.message}` : String(e); } };
     expect(await code(host.host("push", ["push", "--force", "x"], { gitDir: mirror }))).toBe("push_failed: refused: not an allowed git call");
@@ -343,27 +341,14 @@ describe("the runner", () => {
     expect(await code(host.host("lsRemote", gitHostArgs.lsRemote(host.remote, "acme/api", "feat", "main"), { gitDir: join(tmp, "elsewhere.git") }))).toBe("push_failed: refused: not a repository of the server's");
     expect(await code(host.jail("revParse", gitHostArgs.revParse(H), { q: join(tmp, "q"), mirror }))).toBe("push_failed: refused: not a repository of the server's");
     expect(await code(make({ git: null }).host("init", gitHostArgs.init(mirror), {}))).toMatch(/^push_git_missing: /);
-    const cases: [GuardedProject, string][] = [
-      [{ path: data, name: "holds-data" }, 'gh_unsafe_project holds-data: refused: project "holds-data" holds gh\'s working folder; gh is not run while it is a project'],
-      [{ path: join(host.pushDir, "x"), name: "inside" }, 'gh_unsafe_project inside: refused: project "inside" holds the push mirrors; git is not run while it is a project'],
-      [{ path: join(host.pushDir, "pabcdefghij", "acme__api.git", "objects"), name: "deep" }, 'gh_unsafe_project deep: refused: project "deep" holds the push mirrors; git is not run while it is a project'],
-      [{ path: "/usr/bin", name: "usrbin" }, 'gh_unsafe_project usrbin: refused: project "usrbin" holds git\'s folder; git is not run while it is a project'],
-      [{ path: host.execPath!, name: "core" }, 'gh_unsafe_project core: refused: project "core" holds git\'s helpers folder; git is not run while it is a project'],
-      [{ path: ghDir, name: "ghconf" }, 'gh_unsafe_project ghconf: refused: project "ghconf" holds gh\'s config folder; gh is not run while it is a project'],
-      [{ path: bin, name: "ghbin" }, 'gh_unsafe_project ghbin: refused: project "ghbin" holds gh\'s folder; gh is not run while it is a project'],
-    ];
-    const got: string[] = [];
-    for (const [p, _] of cases) {
-      projects = [{ path: join(tmp, "fine"), name: "fine" }, p];
-      // (git's folders latch until a restart, Stage 3.7x: each such case on a host of its own)
-      const h = p.name === "ghbin" ? make({ checks: createGhChecks({ path: gh, cwd: join(runDir, "gh"), home, projects: () => projects, env: ghEnv(from), hostEnv: from }) }) : p.name === "usrbin" || p.name === "core" ? make() : host;
-      got.push(await code(h.host("init", gitHostArgs.init(mirror), {})));
-    }
-    projects = [];
-    expect(got).toEqual(cases.map(([, w]) => w));
+    // the shared gh checks (gh's config sending its requests to a socket): refused before git, gh's words never shown
+    writeFileSync(join(ghDir, "config.yml"), "http_unix_socket: /nowhere/s.sock\n");
+    try { expect(await code(host.host("init", gitHostArgs.init(mirror), {}))).toBe("gh_unsafe_config: refused: gh's config.yml sets http_unix_socket (or cannot be checked)"); }
+    finally { rmSync(join(ghDir, "config.yml")); }
     expect(spawns.length).toBe(before);
-    expect(logs.some((l) => l.includes('push: git not run while project "inside" holds the push mirrors'))).toBe(true);
     expect(existsSync(mirror)).toBe(false);
+    // (Stage 6.5j, D354) the host takes no project list: no project holding data/push, gh's working folder, git's or gh's
+    // folders or lying inside data/push refuses it any more (tests/push-http.test.ts pushes with such projects listed)
     // git's file as found at start: a git changed since is never run (a copy outside /usr stands in for it here)
     mkdirSync(join(tmp, "copied"), { recursive: true });
     const copy = join(tmp, "copied", "git"); // (named git: "git-copy" would be read as `git copy`)
@@ -377,7 +362,7 @@ describe("the runner", () => {
     expect(await code(h.host("init", gitHostArgs.init(join(h.pushDir, "pchanged000", "o2__n.git")), {}))).toBe("push_git_changed: refused: git's file changed since the server started; restart the server");
   });
 
-  test("Stage 3.7x: git found through a link runs its real file; the link repointed is push_git_changed; a project that held git's folder keeps git off until a restart, also when it held $PIAYN_HOME first", async () => {
+  test("Stage 3.7x: git found through a link runs its real file; the link repointed is push_git_changed (Stage 6.5j: the latch of a project that held git's folder is gone)", async () => {
     const code = async (p: Promise<unknown>) => { try { await p; return "ran"; } catch (e: any) { return e instanceof PushError ? `${e.code}${e.params?.project ? ` ${e.params.project}` : ""}` : String(e); } };
     const real = gitHostPath({ PATH: "/usr/bin:/bin" })!.real;
     const lbin = join(tmp, "linked", ".local", "bin"), link = join(lbin, "git");
@@ -400,30 +385,7 @@ describe("the runner", () => {
     expect(await code(h1.host("init", gitHostArgs.init(m("b")), {}))).toBe("push_git_changed");
     rmSync(link);
     symlinkSync(real, link);
-    // a project that holds git's folder (the link's): refused, and still after it is removed (no spawn at all)
-    const h2 = make({ git: found });
-    projects = [{ path: join(tmp, "linked", ".local"), name: "dotlocal" }];
-    expect(await code(h2.host("init", gitHostArgs.init(m("c")), {}))).toBe("gh_unsafe_project dotlocal");
-    projects = [];
-    expect(await code(h2.host("init", gitHostArgs.init(m("c")), {}))).toBe("gh_unsafe_project dotlocal");
-    expect(logs).toContain('push: git not run while project "dotlocal" holds git\'s folder (remove that project; git stays off until the server restarts)');
-    // a project that is the user's home: it holds $PIAYN_HOME first (and git's folder): the latch all the same
-    const uhome = join(tmp, "linked");
-    const h3 = make({ git: found, home: join(uhome, ".piayn") });
-    projects = [{ path: uhome, name: "home" }];
-    expect(await code(h3.host("init", gitHostArgs.init(m("d")), {}))).toBe("gh_unsafe_project home");
-    expect(logs).toContain('push: git not run while project "home" holds PIAYN_HOME (remove that project; git stays off until the server restarts)');
-    projects = [];
-    expect(await code(h3.host("init", gitHostArgs.init(m("d")), {}))).toBe("gh_unsafe_project home");
-    // as in production: the shared gh checks have the same $PIAYN_HOME and refuse first; git's latch is set all the same
-    const shared = createGhChecks({ path: gh, cwd: join(runDir, "gh"), home: join(uhome, ".piayn"), projects: () => projects, env: ghEnv(from), hostEnv: from });
-    const h4 = make({ git: found, home: join(uhome, ".piayn"), checks: shared });
-    projects = [{ path: uhome, name: "home2" }];
-    expect(await code(h4.host("init", gitHostArgs.init(m("d")), {}))).toBe("gh_unsafe_project home2");
-    projects = [];
-    expect(() => shared.check()).not.toThrow(); // (gh's own checks pass again: gh is outside that project)
-    expect(await code(h4.host("init", gitHostArgs.init(m("d")), {}))).toBe("gh_unsafe_project home2");
-    // (a host without the latch runs as before)
+    // the link back where it was: a new host runs it (one pinned at start never takes a changed file again)
     expect((await make({ git: found }).host("init", gitHostArgs.init(m("e")), {})).code).toBe(0);
     expect(spawns.length).toBe(n0 + 1);
   });

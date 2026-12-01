@@ -159,8 +159,6 @@ function ghRefusal(e: unknown): PrCommentRefused {
     if (e.kind === "missing") return new PrCommentRefused("gh is not installed for the server", "prc_gh_missing", 503);
     if (e.kind === "signed_out") return new PrCommentRefused("gh is signed out for the server process (gh auth login)", "prc_gh_signed_out", 503);
     if (e.kind === "budget" || e.kind === "rate_limited") return new PrCommentRefused("GitHub is busy (rate limited) or the server's gh call budget is used up: try again later", "prc_gh_busy", 429);
-    // (Stage 3.4z, D117: no gh while a project holds what it depends on; its name only)
-    if (e.kind === "unsafe_project" && e.params) return new PrCommentRefused(`gh is not run while project ${JSON.stringify(e.params.project.slice(0, 80))} holds the server's or gh's own files: remove that project from the list`, "gh_unsafe_project", 409, { project: e.params.project.slice(0, 80) });
     if (e.kind === "unsafe_config") return new PrCommentRefused("gh is not run while gh's config.yml or hosts.yml sets http_unix_socket (or cannot be checked)", "gh_unsafe_config", 409);
     if (e.kind === "changed") return new PrCommentRefused("gh is not run: gh's binary changed since the server started; check it, then restart the server", "gh_changed", 409);
   }
@@ -409,7 +407,7 @@ export function createPrComment(deps: PrCommentDeps) {
       changed(cid);
       return out;
     };
-    /** A refusal's params as a proposal keeps them (the card's text: gh_unsafe_project's project). */
+    /** A refusal's params as a proposal keeps them (short names and values only). */
     const params = (o: Record<string, string | number>) => Object.fromEntries(Object.entries(o).slice(0, 4).map(([k, v]) => [k.slice(0, 20), typeof v === "number" ? v : String(v).slice(0, 80)]));
     /** Not posted, worth another try: pending again (the card offers Post again). */
     const again = async (r: PrCommentRefused, what: unknown): Promise<never> => {
@@ -461,7 +459,7 @@ export function createPrComment(deps: PrCommentDeps) {
       catch (e) {
         if (!(e instanceof GhWriteError && e.sent === "no")) lastPost.set(prKey, t);
         if (e instanceof GhWriteError && e.sent === "no") {
-          if (["budget", "rate_limited", "signed_out", "missing", "unsafe_project", "unsafe_config", "changed"].includes(e.kind)) return await again(ghRefusal(e), e);
+          if (["budget", "rate_limited", "signed_out", "missing", "unsafe_config", "changed"].includes(e.kind)) return await again(ghRefusal(e), e);
           // GitHub answered 4xx: it refused this comment (403, 404, 410, 422)
           if (e.http) return await fail(new PrCommentRefused("GitHub refused the comment", "prc_gh_refused", 502), e);
           // refused before GitHub was asked (the server's side: its working folder, the payload's re-check, a spawn error)

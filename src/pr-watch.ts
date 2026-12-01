@@ -197,12 +197,11 @@ export class PrWatchRefused extends Refusal {
   constructor(message: string, code: string, status: number, params?: Record<string, unknown>) { super(code, status, message, params); }
 }
 /**
- * Why gh is not run (src/github.ts createGhRunner's checks, Stage 3.4z): the refusal's message and a look's note; the
- * project's name quoted, never a path or what gh's config says.
+ * Why gh is not run (src/github.ts createGhRunner's checks, Stage 3.4z): the refusal's message and a look's note, never
+ * a path or what gh's config says. (Stage 6.5j, D354: no project refuses gh any more.)
  */
 const unsafeText = (e: GhError): string | undefined =>
-  e.kind === "unsafe_project" && e.params ? `gh is not run while project ${quoted(e.params.project, 80)} holds the server's or gh's own files: remove that project from the list, then check gh's config.yml, hosts.yml and the gh binary${e.params.what === "gh's folder" ? " (gh stays off until the server restarts)" : ""}`
-  : e.kind === "unsafe_config" ? "gh is not run while gh's config.yml or hosts.yml sets http_unix_socket (or cannot be checked): remove that setting"
+  e.kind === "unsafe_config" ? "gh is not run while gh's config.yml or hosts.yml sets http_unix_socket (or cannot be checked): remove that setting"
   : e.kind === "changed" ? "gh is not run: gh's binary changed since the server started; check it, then restart the server"
   : undefined;
 /** Why an Enterprise host's call is refused (Stage 3.4j): the refusal's message and a look's note. */
@@ -214,9 +213,7 @@ export function refusalOf(e: unknown): PrWatchRefused {
     if (e.kind === "missing") return new PrWatchRefused("gh is not installed for the server", "prw_gh_missing", 503);
     if (e.kind === "signed_out") return new PrWatchRefused("gh is signed out for the server process (gh auth login)", "prw_gh_signed_out", 503);
     if (e.kind === "budget" || e.kind === "rate_limited") return new PrWatchRefused("GitHub is busy (rate limited) or the server's gh call budget is used up: try again later", "prw_gh_busy", 503);
-    // (Stage 3.4z, D117: no gh while a project holds what it depends on; the project's name only, never a path)
-    if (e.kind === "unsafe_project" && e.params) return new PrWatchRefused(unsafeText(e)!, "gh_unsafe_project", 409, { project: e.params.project });
-    // (the review of 3.4z: what a project could have left behind in gh's config or binary)
+    // (the review of 3.4z: gh's config sending gh's requests to a socket, a gh replaced since the start)
     if (e.kind === "unsafe_config") return new PrWatchRefused(unsafeText(e)!, "gh_unsafe_config", 409);
     if (e.kind === "changed") return new PrWatchRefused(unsafeText(e)!, "gh_changed", 409);
     // (Stage 3.4j, D107: an Enterprise host gh has no stored login for. The host comes from a git remote the agent can
@@ -653,7 +650,6 @@ export function createPrWatch(deps: PrWatchDeps) {
     const r = refusalOf(e);
     if (!(e instanceof PrWatchRefused) && r.code === "prw_gh_failed") deps.log(`session ${cid}: PR watch ${where}: ${why(e)}`);
     if (!(e instanceof PrWatchRefused) && r.code === "prw_gh_busy") deps.log(`session ${cid}: PR watch ${where} refused (prw_gh_busy: ${busyWhy(e)})`);
-    if (r.code === "gh_unsafe_project") deps.log(`session ${cid}: PR watch ${where} refused (gh_unsafe_project: project ${quoted(String(r.params?.project ?? ""), 80)})`);
     if (r.code === "gh_unsafe_config" || r.code === "gh_changed") deps.log(`session ${cid}: PR watch ${where} refused (${r.code})`);
     // (Stage 3.4j: the session id and the host only, masked: refusalOf masked it already; again here for any other maker)
     if (r.code === "prw_host_signed_out") deps.log(`session ${cid}: PR watch ${where} refused (prw_host_signed_out: ${maskAll(String(r.params?.host ?? ""))})`);

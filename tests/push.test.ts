@@ -16,13 +16,13 @@
 //   sandbox HOME): nothing runs, the remote gets exactly the previewed commit, the mirror keeps the server's config;
 //   git's fsck refusing a `.GIT` tree; borrowing objects between targets (review B1: a private A's history into a
 //   public B through a shallow commit) refused and A's blob never reaching B; a promisor remote never lazily fetched;
-//   a planted mirror made again; the remote changed between preview and push (reviews A6 / B10); the guard; the
+//   a planted mirror made again; the remote changed between preview and push (reviews A6 / B10); gh's config check; the
 //   switch, a subagent's session, a busy session, the hourly budget, expiry, an abort that kills what runs.
 // Run: bun test tests/push.test.ts
 import { afterAll, describe, expect, test } from "bun:test";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { createGhChecks, createGhRunner, ghEnv, type GuardedProject } from "../src/github.ts";
+import { createGhChecks, createGhRunner, ghEnv } from "../src/github.ts";
 import { createGitHost, gitRemote, MIRROR_CONFIG, PushError } from "../src/git-host.ts";
 import { registerSecret } from "../src/mask.ts";
 import { ProjectSandboxes } from "../src/project-sandbox.ts";
@@ -83,14 +83,13 @@ describe.skipIf(!HTTP_BACKEND)("preview and push", async () => {
   const ghDir = join(tmp, "ghconf");
   mkdirSync(join(ghDir, "fake"), { recursive: true });
   const from = { ...process.env, GH_CONFIG_DIR: ghDir };
-  let projects: GuardedProject[] = [];
-  const checks = createGhChecks({ path: ghBin, cwd: join(runDir, "gh"), home, projects: () => projects, env: ghEnv(from), hostEnv: from });
-  const gh = createGhRunner({ path: ghBin, cwd: join(runDir, "gh"), home, projects: () => projects, checks, env: ghEnv(from), hostEnv: from });
+  const checks = createGhChecks({ path: ghBin, cwd: join(runDir, "gh"), env: ghEnv(from) });
+  const gh = createGhRunner({ path: ghBin, cwd: join(runDir, "gh"), checks, env: ghEnv(from) });
   const remote = gitHttpRemote(join(tmp, "remote"));
   afterAll(() => remote.stop());
   const spawns: { where: string; argv: readonly string[] }[] = [];
   const logs: string[] = [];
-  const gitHost = createGitHost({ home, dataDir: data, runDir, projects: () => projects, checks, env: from, remote: gitRemote(remote.base), onSpawn: (where, argv) => spawns.push({ where, argv }) });
+  const gitHost = createGitHost({ dataDir: data, runDir, checks, env: from, remote: gitRemote(remote.base), onSpawn: (where, argv) => spawns.push({ where, argv }) });
   let on = true, clock = Date.now();
   type Sc = { name: string; repo: string; sid: string; pid: string; dir: string; sub: boolean; busy: boolean; entries: any[] };
   const scs = new Map<string, Sc>();
@@ -517,7 +516,7 @@ describe.skipIf(!HTTP_BACKEND)("preview and push", async () => {
     try { expect(await code(ready(mv))).toBe("push_gh_signed_out"); } finally { rmSync(join(ghDir, "fake", "token")); }
   }, 60000);
 
-  test("the gates: the switch, a subagent's or a busy session, the guard, the budget, expiry, a cancel, an abort", async () => {
+  test("the gates: the switch, a subagent's or a busy session, the shared gh checks (gh's config), the budget, expiry, a cancel, an abort", async () => {
     const sc = scenario("gates");
     commit(sc, "a", "a\n");
     on = false;
@@ -530,11 +529,9 @@ describe.skipIf(!HTTP_BACKEND)("preview and push", async () => {
     expect(await code(ready(sc))).toBe("push_busy");
     sc.busy = false;
     const before = spawns.length;
-    projects = [{ path: join(data, "push", "x"), name: "inside" }];
-    expect(await code(ready(sc))).toBe("gh_unsafe_project");
-    projects = [{ path: data, name: "outer" }];
-    expect(await code(ready(sc))).toBe("gh_unsafe_project");
-    projects = [];
+    // (Stage 6.5j, D354: no project list any more; gh's config sending its requests to a socket still stops it)
+    writeFileSync(join(ghDir, "config.yml"), "http_unix_socket: /nowhere/s.sock\n");
+    try { expect(await code(ready(sc))).toBe("gh_unsafe_config"); } finally { rmSync(join(ghDir, "config.yml")); }
     expect(spawns.length).toBe(before);
     // expiry (the clock), then cancel
     const pv = await ready(sc);
@@ -671,7 +668,7 @@ describe.skipIf(!HTTP_BACKEND)("preview and push", async () => {
     } finally { p2.stop(); }
 
     // a jail step out of time: git failed (502), not the agent's objects (422)
-    const quick = createGitHost({ home, dataDir: data, runDir, projects: () => projects, checks, env: from, remote: gitRemote(remote.base), timeouts: { fetchBundle: 1 } });
+    const quick = createGitHost({ dataDir: data, runDir, checks, env: from, remote: gitRemote(remote.base), timeouts: { fetchBundle: 1 } });
     const p3 = createPush({ enabled: () => true, gitHost: quick, gh, dataDir: data, perHour: 10_000, session: async () => ({ sub: false, occupied: () => false }), folderOf: async (sid) => { const s = [...scs.values()].find((x) => x.sid === sid)!; return { pid: s.pid, sb: sbs.get({ id: s.pid, path: s.dir }), cwd: s.dir }; } });
     try {
       const sc = scenario("slowjail");

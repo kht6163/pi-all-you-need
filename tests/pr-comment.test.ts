@@ -196,8 +196,8 @@ describe("the tool and the owner's decision in a bare agent", () => {
     // gh's refusals: their codes, never gh's words
     fake.fail = new GhError("budget", "waiting: at most 600 gh calls an hour");
     expect((await call(c, { body: "x" })).output).toContain("(prc_gh_busy).");
-    fake.fail = new GhError("unsafe_project", "x", { project: "dotfiles", what: "gh's folder" });
-    expect((await call(c, { body: "x" })).output).toContain("(gh_unsafe_project).");
+    fake.fail = new GhError("unsafe_config", "x");
+    expect((await call(c, { body: "x" })).output).toContain("(gh_unsafe_config).");
     fake.fail = new GhError("failed", "HTTP 500 odd words XYZZY");
     expect((await call(c, { body: "x" })).output).toBe("Nothing was proposed: GitHub could not be asked (see the server log) (prc_gh_failed).");
     fake.fail = undefined;
@@ -369,11 +369,12 @@ describe("the tool and the owner's decision in a bare agent", () => {
     expect(await code(post(c, 1, (await h(1)).hash))).toBe("502 prc_gh_failed");
     expect([(await h(1)).status, (await h(1)).error]).toEqual(["pending", "prc_gh_failed"]);
     step();
-    // a refusal with params (a project holding gh's files): kept for the card's text, gone with the next try
-    fake.write = async () => { throw new GhWriteError("unsafe_project", "refused", "no", { project: "Proj A", what: "gh" }); };
-    expect(await code(post(c, 1, (await h(1)).hash))).toBe('409 gh_unsafe_project {"project":"Proj A"}');
-    expect([(await h(1)).status, (await h(1)).error, (await h(1)).errorParams]).toEqual(["pending", "gh_unsafe_project", { project: "Proj A" }]);
-    expect(proposalView(await h(1), false)).toMatchObject({ error: "gh_unsafe_project", errorParams: { project: "Proj A" } });
+    // the server's checks refused (gh's config; Stage 6.5j, D354: no project refuses any more, so no gh refusal has params):
+    // pending again, gone with the next try
+    fake.write = async () => { throw new GhWriteError("unsafe_config", "refused", "no"); };
+    expect(await code(post(c, 1, (await h(1)).hash))).toBe("409 gh_unsafe_config");
+    expect([(await h(1)).status, (await h(1)).error, (await h(1)).errorParams]).toEqual(["pending", "gh_unsafe_config", undefined]);
+    expect(proposalView(await h(1), false)).toMatchObject({ error: "gh_unsafe_config" });
     fake.write = undefined;
     step();
     expect((await post(c, 1, (await h(1)).hash)).status).toBe("posted");
