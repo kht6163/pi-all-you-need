@@ -1,6 +1,6 @@
 // The remote helper's fs mode (Stage 3.9d, D163; the wiki's SSH remote projects design §6.3, §6.4): the JSON line
 // protocol of src/fs-helper.ts ({"ready": true}, {id, m, a, c?} -> {id, r}, bytes as {"__b64"}) over src/fs-ops.ts, so
-// SandboxFs drives it like the local helper, plus what a remote host needs because there is no mount namespace there:
+// HelperPool drives it like the local helper, plus what a remote host needs because there is no mount namespace there:
 // - the start line {root, nonce}: the root must be its own real path and a folder ({"ready": false, "reason":
 //   "project_missing" | "project_replaced"} otherwise; the server caches it as the project's state, §5.5);
 // - every path argument confined to the root inside the helper (src/ssh/confine.ts, the port of sandbox.ts
@@ -392,7 +392,7 @@ export function fsMode(): void {
       write({ ready: true });
       return;
     }
-    if (msg?.m === "ping" && msg.id === undefined) return; // keep-alive (SandboxFs pingMs): no answer
+    if (msg?.m === "ping" && msg.id === undefined) return; // keep-alive (HelperPool pingMs): no answer
     const { id, m, a, c } = msg ?? {};
     if (typeof m !== "string" || !Array.isArray(a ?? [])) { write({ id, r: fail("invalid", "bad request") }); return; }
     ops.call(m, a ?? [], c).then(

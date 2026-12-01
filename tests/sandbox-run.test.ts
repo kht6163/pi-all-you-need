@@ -6,7 +6,8 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { buildFsHelper, bwrapAvailable, SCRATCH_HOME } from "../src/sandbox.ts";
+import { bwrapAvailable, SCRATCH_HOME } from "../src/sandbox.ts";
+import { buildFsHelper } from "../src/fs-pool.ts";
 import { git, GIT_SAFE_ARGS, ProjectSandboxes, run } from "../src/project-sandbox.ts";
 import { TAG, tmpHome } from "./helpers/env.ts";
 

@@ -245,7 +245,7 @@ const readdirIds = (d: string) => (existsSync(d) ? require("node:fs").readdirSyn
 
 describe("ProjectSandboxes: per-project pools, shared helper budget", () => {
   test("two projects used at once never exceed the budget; a budget waiter in B proceeds when A frees a helper; stop() leaves no helper", async () => {
-    const { buildFsHelper } = await import("../src/sandbox.ts");
+    const { buildFsHelper } = await import("../src/fs-pool.ts");
     const { ProjectSandboxes } = await import("../src/project-sandbox.ts");
     const run = join(tmp, "psb", "run");
     mkdirSync(join(run, "pgids"), { recursive: true });

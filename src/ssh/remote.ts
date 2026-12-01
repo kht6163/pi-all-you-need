@@ -24,7 +24,7 @@ import type { LongProc, RunOptions, RunResult } from "../project-sandbox.ts";
 import { checkScript, installScript, lspArchive, LSP_REMOTE_DIR, memoryScript } from "../lsp/remote.ts";
 import { binaryRel, ensureBinary, hostBinaryScript, hostCheckScript, targetOf, type BinaryName } from "../lsp/binaries.ts";
 import { errLine, maskClip } from "../mask.ts";
-import { HelperStartError, type SandboxFs } from "../sandbox.ts";
+import { HelperStartError, type HelperPool } from "../fs-pool.ts";
 import { createRemoteEnv, type RemoteExec } from "./env.ts";
 import { createRemoteFiles, sshHostSection, type RemoteFiles } from "./remote-files.ts";
 import type { CommandSet } from "../prompts.ts";
@@ -135,7 +135,7 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
   const missing = new Map<string, string>();
   /** a marked project's look on the host (Stage 3.9n, 3.9o): when the last one started, the one in flight */
   const looked = new Map<string, { at: number; p?: Promise<void> }>();
-  type Entry = { hostId: string; root: string; pool: SandboxFs; flavor: "posix" | "win32" };
+  type Entry = { hostId: string; root: string; pool: HelperPool; flavor: "posix" | "win32" };
   const pools = new Map<string, Entry>();
   let bundleP: Promise<HelperBundle> | undefined;
   const bundle = () => (bundleP ??= remoteHelperBundle());

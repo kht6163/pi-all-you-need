@@ -7,14 +7,14 @@
 import { ProjectError, type Project } from "./projects.ts";
 import type { BinaryName } from "./lsp/binaries.ts";
 import type { LongProc, ProjectSandboxes, RunOptions, RunResult } from "./project-sandbox.ts";
-import type { SandboxFs } from "./sandbox.ts";
+import type { HelperPool } from "./fs-pool.ts";
 import type { PathFlavor } from "./path-flavor.ts";
 
 /** What is at a path (lstat: a symbolic link is "link", whatever it points to, unless followed; "missing": nothing there). */
 export type PathKind = "file" | "dir" | "link" | "other" | "missing";
 
 /** The project's file helper pool (the tools' env, the viewer, uploads, the branch display). */
-export type FsCalls = Pick<SandboxFs, "call" | "openReader">;
+export type FsCalls = Pick<HelperPool, "call" | "openReader">;
 
 /**
  * A project folder's checks before a file call: the root's real path, the session folder (`cwd` when it is an existing

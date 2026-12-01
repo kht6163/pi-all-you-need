@@ -7,7 +7,8 @@ import { readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
-import { buildFsHelper, createConfinedEnv, SandboxFs } from "../src/sandbox.ts";
+import { createConfinedEnv, SandboxFs } from "../src/sandbox.ts";
+import { buildFsHelper } from "../src/fs-pool.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { testSandbox } from "./helpers/sandbox.ts";
 

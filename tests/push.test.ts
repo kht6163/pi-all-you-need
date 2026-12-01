@@ -27,7 +27,8 @@ import { createGitHost, gitRemote, MIRROR_CONFIG, PushError } from "../src/git-h
 import { registerSecret } from "../src/mask.ts";
 import { ProjectSandboxes } from "../src/project-sandbox.ts";
 import { bundleHead, createPush, lsRemoteHeads, parseDiffstat, porcelainFor, PUSH_ENTRY_KIND, pushNoteText } from "../src/push.ts";
-import { buildFsHelper, bwrapAvailable } from "../src/sandbox.ts";
+import { bwrapAvailable } from "../src/sandbox.ts";
+import { buildFsHelper } from "../src/fs-pool.ts";
 import { cleanEnv, ROOT, TAG, tmpHome } from "./helpers/env.ts";
 import { gitHttpRemote, gitIn, HTTP_BACKEND } from "./helpers/git-remote.ts";
 

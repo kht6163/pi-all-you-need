@@ -15,7 +15,8 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, readdirSync, readFileSync, readlinkSync } from "node:fs";
 import { join } from "node:path";
-import { buildFsHelper, bwrapAvailable, bwrapPath, commandBwrapArgs } from "../src/sandbox.ts";
+import { bwrapAvailable, bwrapPath, commandBwrapArgs } from "../src/sandbox.ts";
+import { buildFsHelper } from "../src/fs-pool.ts";
 import { killSandbox, ProjectSandboxes, run, spawnLong } from "../src/project-sandbox.ts";
 import { bwrapBinds, isOrphanSandbox, type ProcRow } from "../src/sandbox-orphans.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";

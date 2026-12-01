@@ -141,6 +141,8 @@ const MOVED_FROM_SANDBOX: [string, string, string[], string[], string[]][] = [
     ["AddressClass", "LookupFn", "Resolved"], ["ownAddresses", "V4_DENY", "v4Denied", "v4FromWords", "v4int", "V4_RANGES"]], // 6.3l: the address rules
   ["sandbox.ts", "reap.ts", ["groupHasMembers", "processStartTime", "reapHostSessions", "reapProcessGroups"], [], ["procStat", "procTable"]], // 6.3m: the reapers
   ["sandbox.ts", "host-shell.ts", ["hostPidDir", "hostShellScript", "pdeathPrefix", "TOOL_ENV_ALLOWLIST", "toolEnv"], [], ["ENTRY_HOST_SH", "q", "SETPRIV"]], // 6.3n: the commands' shell and environment
+  ["sandbox.ts", "fs-pool.ts", ["buildFsHelper", "FS_CALL_TIMEOUT_MS", "FS_HELPER_MAX", "HelperBudget", "HelperStartError", "ReaderLease"], ["HelperProc", "HelperSpawn", "PoolOptions"],
+    ["FS_HELPER_MAX_IDLE", "FS_HELPER_READY_MS", "FS_READER_IDLE_MS", "Helper", "startCode"]], // 6.3o: the file helper pool (its class: HelperPool, below)
 ];
 /** The names a file exports again from `to` (export { x, type T } from "./to" / export type { T } from "./to"). */
 function exportsFrom(file: string, to: string): Set<string> {
@@ -197,6 +199,21 @@ describe("moved out of src/agent.ts and src/server.ts (Stage 5.7s2 on)", () => {
       for (const name of again) expect([from, name, mod[name] !== undefined, old[name] === mod[name]]).toEqual([from, name, true, true]);
       for (const name of types) expect([from, name, reexported.has(name)]).toEqual([from, name, true]);
     }
+  });
+
+  test("(6.3o) src/sandbox.ts SandboxFs is src/fs-pool.ts HelperPool whose helpers start in bwrap unless the pool's spawn says otherwise", async () => {
+    const [{ SandboxFs }, { HelperPool }] = [await import("../src/sandbox.ts"), await import("../src/fs-pool.ts")];
+    expect([topLevelNames(join(SRC, "fs-pool.ts")).has("SandboxFs"), topLevelNames(join(SRC, "sandbox.ts")).has("HelperPool")]).toEqual([false, false]);
+    // without a layout the bwrap helper cannot start: the call's answer, as before the split
+    const bare = new SandboxFs("/nowhere/fs-helper.js", undefined, () => {}, 2000);
+    expect(bare).toBeInstanceOf(HelperPool);
+    expect(await bare.call("exists", ["/"])).toEqual({ ok: false, error: { code: "unknown", message: "file helper: no sandbox layout" } });
+    bare.stop();
+    // a pool's own spawn is used instead (the SSH remote helper's, a host-mode project's)
+    let spawned = 0;
+    const own = new SandboxFs("", undefined, () => {}, 2000, { spawn: async () => { spawned++; throw new Error("own spawn"); } });
+    expect([await own.call("exists", ["/"]), spawned]).toEqual([{ ok: false, error: { code: "unknown", message: "own spawn" } }, 1]);
+    own.stop();
   });
 
   test("src/transcript.ts registers the moved kinds, agent.ts none of them", () => {

@@ -22,7 +22,8 @@ import { BackendError, type Located, type PathKind, type ProjectBackend } from "
 import { hostToolEnv } from "./host-mode.ts";
 import { LSP_MOUNT, lspPackagesDir } from "./lsp/bundle.ts";
 import { binaryRel, ensureBinary, LSP_BIN_MOUNT, lspBinDir, targetOf } from "./lsp/binaries.ts";
-import { bwrapPath, commandBwrapArgs, cwdInside, FS_CALL_TIMEOUT_MS, FS_HELPER_MAX, HelperBudget, SandboxFs, SCRATCH_HOME, sandboxShellScript, workspaceConfiner, writeSandboxFiles, type HelperProc, type SandboxLayout, type SandboxNet } from "./sandbox.ts";
+import { bwrapPath, commandBwrapArgs, cwdInside, SandboxFs, SCRATCH_HOME, sandboxShellScript, workspaceConfiner, writeSandboxFiles, type SandboxLayout, type SandboxNet } from "./sandbox.ts";
+import { FS_CALL_TIMEOUT_MS, FS_HELPER_MAX, HelperBudget, type HelperProc } from "./fs-pool.ts";
 import { hostPidDir, hostShellScript, pdeathPrefix, toolEnv } from "./host-shell.ts";
 import { groupHasMembers, reapHostSessions } from "./reap.ts";
 import { SHELL_ENV_NAME as ENV_NAME } from "./ids.ts";

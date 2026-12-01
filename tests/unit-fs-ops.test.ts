@@ -14,7 +14,8 @@ import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { browseDirs, makeDir, normalizeInputPath, ProjectError as BrowseProjectError } from "../src/fs-browse.ts";
 import { createFsOps, MAX_FILE_BYTES } from "../src/fs-ops.ts";
 import { ProjectError } from "../src/projects.ts";
-import { HelperStartError, SandboxFs, type HelperProc } from "../src/sandbox.ts";
+import { SandboxFs } from "../src/sandbox.ts";
+import { HelperStartError, type HelperProc } from "../src/fs-pool.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
 
 cleanEnv();
@@ -217,7 +218,7 @@ describe("SandboxFs: a helper of its own spawn, the request line, the strict mod
   });
 
   test("stop() during a spawn that waits: the late helper is dropped, the budget slot comes back", async () => {
-    const { HelperBudget } = await import("../src/sandbox.ts");
+    const { HelperBudget } = await import("../src/fs-pool.ts");
     const budget = new HelperBudget(1);
     const h = scripted("", 300);
     const fs = new SandboxFs("", undefined, () => {}, 2000, { spawn: h.spawn, budget });

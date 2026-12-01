@@ -3,7 +3,8 @@
 import { afterAll } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { buildFsHelper, SandboxFs, writeSandboxShell } from "../../src/sandbox.ts";
+import { SandboxFs, writeSandboxShell } from "../../src/sandbox.ts";
+import { buildFsHelper } from "../../src/fs-pool.ts";
 
 export type TestSandbox = Awaited<ReturnType<typeof testSandbox>>;
 

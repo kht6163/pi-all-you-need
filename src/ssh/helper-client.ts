@@ -5,7 +5,7 @@
 // checked runtime path, §6.2), the probe and its parser, the install and its hash check, and the clients of the
 // helper's modes over an SshChannel (src/ssh/types.ts; the transport, 3.9c, opens them):
 // - runRemote / runStream: the run mode, RunResult as src/project-sandbox.ts run() gives it;
-// - fsHelperSpawn / remoteFsPool: the fs mode as a SandboxFs helper (src/sandbox.ts PoolOptions.spawn), the junk
+// - fsHelperSpawn / remoteFsPool: the fs mode as a HelperPool helper (src/fs-pool.ts PoolOptions.spawn), the junk
 //   before the sync line stripped, strict ids, fsAnswerCheck on every answer, the line cap, pings;
 // - frameCall: browse / env / reap / hash (one `r` frame answers).
 // Nothing the helper sends is trusted: the sync line within SSH_LIMITS.syncBytes, frames of the expected types and at
@@ -16,7 +16,7 @@ import { join, posix, win32 } from "node:path";
 import { rmSync, writeFileSync } from "node:fs";
 import { maskClip } from "../mask.ts";
 import { RUN_MAX_BYTES, RUN_TIMEOUT_MS, type RunOptions, type RunResult } from "../project-sandbox.ts";
-import { HelperStartError, SandboxFs, type HelperProc, type HelperSpawn, type PoolOptions } from "../sandbox.ts";
+import { HelperPool, HelperStartError, type HelperProc, type HelperSpawn, type PoolOptions } from "../fs-pool.ts";
 import { POSIX, WIN32 } from "./confine.ts";
 import { encodeFrame, FrameDecoder, FrameError, frameJson, FROM_HELPER, jsonFrame, NONCE, SyncStripper, type Frame } from "./frames.ts";
 import {
@@ -549,7 +549,7 @@ export async function runRemote(ch: SshChannel, params: HelperRunParams, o: { st
 const openCode = (e: any) => (typeof e?.code === "string" && /^[a-z_]{1,40}$/.test(e.code) ? e.code : "ssh_helper_failed");
 
 /**
- * A SandboxFs spawn (src/sandbox.ts PoolOptions.spawn) of fs-mode helpers over `open`: one channel per helper, the
+ * A HelperPool spawn (src/fs-pool.ts PoolOptions.spawn) of fs-mode helpers over `open`: one channel per helper, the
  * start line {root, nonce}, what comes before the sync line dropped (more than syncBytes of it: the helper fails to
  * start). A channel the transport refuses is a HelperStartError with its code (ssh_busy keeps its meaning).
  */
@@ -643,13 +643,13 @@ export function fsAnswerCheck(root: string, flavor: "posix" | "win32" = "posix")
 }
 
 /**
- * A remote project's file helper pool (§7.2): SandboxFs over fs-mode channels with the remote values — at most
+ * A remote project's file helper pool (§7.2): HelperPool over fs-mode channels with the remote values — at most
  * fsHelpers.max helpers, fsHelpers.idle kept, ready within fsHelpers.readyMs, a call within fsHelpers.callMs; strict
  * ids, fsAnswerCheck, the line cap, a ping every heartbeatMs.
  */
-export function remoteFsPool(spawn: HelperSpawn, root: string, log?: (l: string) => void, over: PoolOptions = {}, flavor: "posix" | "win32" = "posix"): SandboxFs {
+export function remoteFsPool(spawn: HelperSpawn, root: string, log?: (l: string) => void, over: PoolOptions = {}, flavor: "posix" | "win32" = "posix"): HelperPool {
   const L = SSH_LIMITS.fsHelpers;
-  return new SandboxFs("", undefined, log, L.callMs, {
+  return new HelperPool(log, L.callMs, {
     max: L.max, maxIdle: L.idle, readyMs: L.readyMs, spawn, strict: true, check: fsAnswerCheck(root, flavor), lineMax: SSH_LIMITS.lineBytes,
     pingMs: SSH_LIMITS.heartbeatMs, ...over,
   });

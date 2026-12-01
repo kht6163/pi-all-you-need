@@ -23,7 +23,8 @@ import { CACHE_KEEPER_EXTENSION, createAgentCacheKeeper } from "./cache-keeper.t
 import { InMemoryCredentialStore, type CredentialStore } from "@earendil-works/pi-ai";
 import { ProviderError, type ModelRef, type ProviderStore } from "./provider.ts";
 import { buildRegistry, createStubProviders, modelsGeneration, resolveThinking } from "./registry.ts";
-import { createConfinedEnv, type SandboxFs } from "./sandbox.ts";
+import { createConfinedEnv } from "./sandbox.ts";
+import type { HelperPool } from "./fs-pool.ts";
 import type { PathFlavor } from "./path-flavor.ts";
 import { within } from "./projects.ts";
 import { CONTEXT_FILES_EXTENSION, createContextFiles } from "./context-files.ts";
@@ -210,7 +211,7 @@ export type AgentOptions = {
   provider?: ProviderStore;
   /** Without a provider store: a fixed model id (tests). */
   modelId?: string;
-  fs?: SandboxFs; spillDir?: string; stub?: boolean; netNote?: string;
+  fs?: HelperPool; spillDir?: string; stub?: boolean; netNote?: string;
   /** `piayn serve --thinking` / PIAYN_THINKING (default "off"); see THINKING_LEVELS. */
   thinkingLevel?: ThinkingLevel;
   /** Built-in providers' credentials (data/credentials.json); default: in memory (tests). */

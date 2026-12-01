@@ -9,7 +9,8 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { buildFsHelper, bwrapAvailable } from "../src/sandbox.ts";
+import { bwrapAvailable } from "../src/sandbox.ts";
+import { buildFsHelper } from "../src/fs-pool.ts";
 import { ProjectSandboxes, RUN_KILL_GRACE_MS, run, type RunResult } from "../src/project-sandbox.ts";
 import { TAG, tmpHome } from "./helpers/env.ts";
 
