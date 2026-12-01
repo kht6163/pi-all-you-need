@@ -2,8 +2,9 @@
 // ssh (sshEnv) and the switch `ssh` (49, default off; on in auth off — Q11's accepted risk): GET /api/ssh, aliases,
 // resolve, add (expect: the summary's hash), edit, approve after config_changed, test, disconnect, remove (host_in_use
 // while a remote project uses it), the SSH_ERRORS codes with their statuses and params, `event: ssh` on an open
-// stream, the peer in the log, the switch off, and the shared per-minute cap of the config-reading calls (last: it
-// holds for a minute). Since Stage 6.6a (D355) a local project holding $PIAYN_HOME and the ssh folders stops nothing.
+// stream, the peer in the log, the switch off, and the shared per-minute cap of the config-reading calls, [test]
+// included since Stage 6.6u (last: it holds for a minute). Since Stage 6.6a (D355) a local project holding $PIAYN_HOME
+// and the ssh folders stops nothing. A ProxyJump piayn cannot rebuild answers its why (Stage 6.6u, D359).
 // Run:
 //   bun test tests/ssh-routes.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
@@ -25,7 +26,7 @@ const events: any[] = [];
 const ac = new AbortController();
 
 beforeAll(async () => {
-  f = fakeSsh(tmp, { config: "Host devbox\n  HostName 192.0.2.50\nHost other\n  HostName 192.0.2.51\nHost *.wild\n  User w\n" });
+  f = fakeSsh(tmp, { config: "Host devbox\n  HostName 192.0.2.50\nHost other\n  HostName 192.0.2.51\nHost *.wild\n  User w\nHost far*\n  ProxyJump a,b,c,d,e\nHost uri*\n  ProxyJump ssh://jump.example\n" });
   // a host a remote project uses (seeded: the id is known), and that project
   mkdirSync(join(home, "data", "ssh"), { recursive: true, mode: 0o700 });
   writeFileSync(join(home, SSH_PATHS.hosts), JSON.stringify({ v: 1, serverId: "0123456789abcdef", hosts: [{ id: USED, name: "used", dest: "used.example", approved: "0".repeat(64), createdAt: 1, addedBy: "seed" }] }), { mode: 0o600 });
@@ -69,6 +70,9 @@ describe("/api/ssh", () => {
     for (const [body, code] of [[{ dest: "-oProxyCommand=x" }, "bad_dest"], [{ dest: "devbox", user: "a b" }, "bad_user"], [{ dest: "u@devbox", user: "v" }, "bad_user"], [{ dest: "devbox", port: 70000 }, "bad_port"], [{}, "bad_dest"]] as const) {
       expect([body, await c.post("/api/ssh/resolve", body)]).toEqual([body, { status: 400, j: { error: expect.any(String), code } }]);
     }
+    // (Stage 6.6u, D359) a ProxyJump piayn cannot rebuild: config_error with why (until 6.6u no params: the add form said "ssh -G")
+    expect(await c.post("/api/ssh/resolve", { dest: "far1" })).toEqual({ status: 503, j: { error: expect.any(String), code: "ssh_config_error", params: { jump: "hops", hops: 5, max: 4 } } });
+    expect(await c.post("/api/ssh/resolve", { dest: "uri1" })).toEqual({ status: 503, j: { error: expect.any(String), code: "ssh_config_error", params: { jump: "form" } } });
   });
 
   test("add: 409 ssh_stale unless expect is the summary's hash; 201 with the host, a first connection in the background (event: ssh), the peer logged; the same target again: host_exists {id, name}", async () => {
@@ -155,11 +159,16 @@ describe("/api/ssh", () => {
     expect((await c.post("/api/extensions", { id: "ssh", on: true })).status).toBe(200);
   });
 
-  test("resolve, add and approve share the per-minute cap: 429 resolve_rate {retryInSec}", async () => {
+  test("(Stage 6.6u, D359) resolve, add, approve and [test] share the per-minute cap: 429 resolve_rate {retryInSec}; a test past it starts nothing", async () => {
+    // (until 6.6u [test] had no cap: each one cleared the backoff and ran -G and a master, as often as a caller liked)
     let r: { status: number; j: any } = { status: 0, j: {} };
-    for (let i = 0; i < 40 && r.status !== 429; i++) r = await c.post("/api/ssh/resolve", { dest: "other" });
+    for (let i = 0; i < 40 && r.status !== 429; i++) r = await c.post(`/api/ssh/hosts/${USED}/test`, {});
     expect(r).toEqual({ status: 429, j: { error: expect.any(String), code: "resolve_rate", params: { retryInSec: expect.any(Number) } } });
     expect(r.j.params.retryInSec).toBeGreaterThanOrEqual(1);
+    const before = f.calls().length;
+    expect((await c.post(`/api/ssh/hosts/${USED}/test`, {})).j.code).toBe("resolve_rate");
+    expect((await c.post("/api/ssh/resolve", { dest: "other" })).j.code).toBe("resolve_rate");
     expect((await c.post("/api/ssh/hosts", { dest: "other", expect: "0".repeat(64) })).j.code).toBe("resolve_rate");
+    expect(f.calls().length).toBe(before);
   }, 20_000);
 });

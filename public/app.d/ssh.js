@@ -20,7 +20,7 @@
 // attributes and css.d/ssh.css (CSP: no .style). Registrations (design §11.4, §11.6): settingsPane ssh, settingsTab 19,
 // sessionOpen 199, relocalize 299, pickerPlaces 19, SSE ssh 159 / extensions 169 / open 179 / ssh-auth 189 (both
 // streams), the overlay ssh-auth (login 79, hashchange 39, open:overlay 29, settings 49, open:settings 59).
-const { sshView, sshMerge, sshSummaryOf, sshDestText, sshDraftBody, sshEditDraft, sshEditBody, sshStateLine, sshPlatformText, sshSummaryBody, sshKeyBody, sshInstallKeyBody, sshAuthOf, sshTimeLeft, sshAnswerFits, sshProjectHost, sshPickerHosts, sshVisible } = window.PiaynLib;
+const { sshView, sshMerge, sshSummaryOf, sshDestText, sshDraftBody, sshEditDraft, sshEditBody, sshStateLine, sshPlatformText, sshSummaryBody, sshKeyBody, sshInstallKeyBody, sshAuthOf, sshTimeLeft, sshAnswerFits, sshProjectHost, sshPickerHosts, sshVisible, sshJumpFix } = window.PiaynLib;
 let sshData = null, sshBusy = false, sshSeq = 0, sshMsg = null, sshLoadFailed = false, sshLoading = false, sshFailedAt = 0;
 let sshFailCode = "", sshFailParams = null;
 /**
@@ -52,7 +52,8 @@ function setSshMsg(fn, kind) {
 }
 /** A live region's text: set only when it changes, so a render does not announce it again. */
 function sshSetText(n, text) { if (n.textContent !== text) n.textContent = text; }
-const sshErrText = (code, params, message) => requestErrorText(code, message || "", params || undefined);
+// (Stage 6.6u, D359) a ProxyJump piayn cannot rebuild: the error's text, then why (lib.d sshJumpFix)
+function sshErrText(code, params, message) { return [requestErrorText(code, message || "", params || undefined), sshJumpFix(code, params)].filter(Boolean).join(" "); }
 const sshFailed = (err) => () => (err.code ? sshErrText(err.code, err.params, err.message) : t("ssh.failed"));
 /** A host's buttons are off while any change of the tab or one of that host's is in flight. */
 const sshDis = (h) => sshBusy || (!!h && sshHostBusy.has(h.id));

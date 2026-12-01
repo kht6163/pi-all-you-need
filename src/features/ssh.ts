@@ -16,7 +16,8 @@
  *        starts in the background (its result comes as `event: ssh`).
  * - POST /api/ssh/hosts/<id> {name?, runtime?, channels?, idleMin?, shell?} -> {ok, host} (also with the switch off).
  * - POST /api/ssh/hosts/<id>/approve {expect} -> {ok, host}: a new summary after config_changed.
- * - POST /api/ssh/hosts/<id>/test -> {ok, status, host}: the latch and the backoff cleared, a connection (waited for).
+ * - POST /api/ssh/hosts/<id>/test -> {ok, status, host}: the latch and the backoff cleared, a connection (waited for);
+ *        its start takes the cap below, and past it nothing is cleared (Stage 6.6u, D359).
  * - POST /api/ssh/hosts/<id>/disconnect -> {ok} (also off). POST /api/ssh/hosts/<id>/remove -> {ok} (also off;
  *        409 host_in_use {count} while remote projects use it).
  * - (3.9c2, D169) POST /api/ssh/hosts/<id>/scan -> {keys: [{host, type, sha256, known, previous?, source?}]} (the hops
@@ -26,8 +27,12 @@
  * - (3.9c2) POST /api/ssh/auth/<id> {answer} -> {ok} (one use, 1 KiB; 404 no_such_prompt), /cancel {} -> {ok}.
  *        `event: ssh-auth` {id, hostId, prompt, echo, expires} / {id, done: true} on both streams (never the answer).
  * A host's answer (add, edit, approve, test, trust) is its view at the top level and as `host`.
- * - resolve, add, approve (and 3.9c2's scan) run the owner's config: SSH_LIMITS.resolvePerMin a minute together, 429
- *        resolve_rate {retryInSec} past it.
+ * - resolve, add, approve and 3.9c2's scan and install-key run the owner's config (-G, its Match exec), and so does every
+ *        master start (-G, the master's ProxyCommand, a login on the remote), whatever asked for it: [test], the add's
+ *        first connection, a request on a host a disconnect, an edit or the switch made startable again (Stage 6.6u,
+ *        D359; src/ssh/transport.ts take): SSH_LIMITS.resolvePerMin a minute together, 429 resolve_rate {retryInSec}
+ *        past it, before anything runs. One budget: it caps how often requests make this server run the owner's config,
+ *        whichever way they ask (two would let a caller double it); a person's add, key check and test take five.
  * The switch off (409 ssh_off) refuses everything but the list, an edit, disconnect and remove.
  * `event: ssh` {hosts: [{id, state, reason?, since, retryAt?}], rev, boot} on both streams at every state change.
  * Logs name hosts and peers, never ssh's output beyond its first masked line (src/ssh/classify.ts stderrLine).
@@ -48,7 +53,6 @@ import { createSshTransport, type SshTransport } from "../ssh/transport.ts";
 import { SSH_ENV, SSH_HOST_ID, SSH_LIMITS, SSH_PATHS, type SshHost } from "../ssh/types.ts";
 import { registerExtension, type ExtensionSettings } from "./extensions.ts";
 import type { Json, Log, RouteFn } from "./route.ts";
-import { RollingWindow } from "../rate.ts";
 import { HEX64 } from "../ids.ts";
 
 export const SSH_EXTENSION = "ssh";
@@ -114,13 +118,9 @@ export function registerSshRoutes(d: SshRouteDeps): SshFeature {
   // event: ssh-auth {id, hostId, prompt, echo, expires} / {id, done: true}: a login question for every tab (never its answer)
   transport.onAuth((e) => d.notify?.(JSON.stringify(e), "ssh-auth"));
 
-  // resolve, add, approve, scan: the owner's config runs (Match exec): SSH_LIMITS.resolvePerMin a minute
-  const calls = new RollingWindow(SSH_LIMITS.resolvePerMin, 60_000);
-  const rate = () => {
-    const t = Date.now();
-    if (calls.full(t)) throw new SshError("resolve_rate", "too many ssh config reads a minute", { retryInSec: calls.retryAfterSec(t) });
-    calls.add(t);
-  };
+  // resolve, add, approve, scan, install-key: the owner's config runs (-G, Match exec): one of SSH_LIMITS.resolvePerMin a
+  // minute, the budget every master start takes too (the transport's, Stage 6.6u: see the module comment)
+  const rate = () => transport.take();
   const remoteCount = (id: string) => d.projects.listAll().filter((p) => p.host === id).length;
   /** A host as the tab shows it: its fields, its state, its reason's params, how its master logged in, its projects. */
   const view = (h: StoredHost) => {
@@ -221,6 +221,7 @@ export function registerSshRoutes(d: SshRouteDeps): SshFeature {
       if (verb === "test") {
         on();
         hostOf(id);
+        // (Stage 6.6u, D359) its start takes the budget (transport.ts connect: refused before the latch goes)
         const status = await transport.connect(id, { interactive: true });
         return json(200, maskDeep({ ...hostAnswer(hostOf(id)), status }));
       }

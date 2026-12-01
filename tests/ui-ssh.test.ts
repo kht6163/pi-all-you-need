@@ -164,6 +164,24 @@ describe("lib.d/ssh.js: pure helpers", () => {
     expect(UI.sshPlatformText(V({ platform: { ...host().platform, os: "windows", shell: "pwsh", runtime: null } }))).toBe("Windows · x64 · pwsh");
   }));
 
+  test("(Stage 6.6u, D359) a ProxyJump piayn cannot rebuild says why: config_error's fix by its params (too many hops, a hop it cannot rebuild), else ssh -G; the add form's error line carries the same words", () => {
+    // (until 6.6u every config_error said "check it with ssh -G", which shows nothing wrong with such a ProxyJump)
+    const V = (o: Record<string, any>) => UI.sshView(list([host(o)])).hosts[0];
+    for (const l of I18N_LOCALES) withLocale(l, () => {
+      const fix = (params?: Record<string, unknown>) => UI.sshStateLine(V({ state: "latched", reason: "config_error", dest: "devbox", ...(params ? { params } : {}) }), true, false).fix;
+      const hops = I18N.t("ssh.fix.jumpHops", { hops: 5, max: 4 }), form = I18N.t("ssh.fix.jumpForm"), g = I18N.t("ssh.fix.config_error", { dest: "devbox" });
+      expect([l, fix({ jump: "hops", hops: 5, max: 4 }), fix({ jump: "form" }), fix(), fix({ jump: "other" })]).toEqual([l, hops, form, g, g]);
+      expect([l, new Set([hops, form, g]).size, hops.includes("5") && hops.includes("4"), /\{\w+\}/.test(hops + form)]).toEqual([l, 3, true, false]);
+      expect([l, UI.sshJumpFix("ssh_config_error", { jump: "hops", hops: 5, max: 4 }), UI.sshJumpFix("ssh_config_error", { jump: "form" })]).toEqual([l, hops, form]);
+      expect([l, UI.sshJumpFix("ssh_config_error", null), UI.sshJumpFix("ssh_config_error", { jump: "x" }), UI.sshJumpFix("ssh_dns", { jump: "form" })]).toEqual([l, "", "", ""]);
+    });
+    // the add form's message (a resolve refused with those params): the error's text, then that line; nothing more for others
+    const errText = new Function("requestErrorText", "sshJumpFix", `${fnBody(publicSource("app.d/ssh.js"), "sshErrText")}\n}\nreturn sshErrText;`)(
+      (code: string, message: string, params: unknown) => `E(${code},${message},${JSON.stringify(params ?? null)})`, (code: string, params: any) => (params?.jump ? `J(${code},${params.jump})` : ""));
+    expect(errText("ssh_config_error", { jump: "form" })).toBe('E(ssh_config_error,,{"jump":"form"}) J(ssh_config_error,form)');
+    expect([errText("ssh_dns"), errText("bad_dest", null, "m")]).toEqual(["E(ssh_dns,,null)", "E(bad_dest,m,null)"]);
+  });
+
   test("sshSummaryBody: the warnings first (no sandbox, auth off, the owner's ProxyCommand), every row, the hash's 12 characters; what moved since the approved summary", () => withLocale("en", () => {
     const rows = UI.sshSummaryBody(summary({ proxyJump: ["bastion", "inner"], proxyCommand: true, hostname: "dev\u202eexample" }), { auth: "off" });
     const tx = texts(rows);

@@ -3264,7 +3264,7 @@
     "err.ssh_stale": "对话框打开期间主机设置已变更：请重新确认。",
     "err.ssh_busy": "SSH 主机繁忙（所有通道都在使用中）：请稍后重试。",
     "err.remote_unsupported": "远程（SSH）项目中不可用的功能（{feature}）。",
-    "err.resolve_rate": "SSH 查询过于频繁：请在 {retryInSec} 秒后重试。",
+    "err.resolve_rate": "SSH 查询或连接尝试过于频繁：请在 {retryInSec} 秒后重试。",
     "err.key_install_failed": "未能在主机上添加公钥。",
     "err.admin_authorized_keys": "此 Windows 账户是管理员：请手动将密钥添加到 C:\\ProgramData\\ssh\\administrators_authorized_keys。",
     "err.no_public_key": "服务器用户的 SSH 密钥旁没有公钥（.pub）。",
@@ -3452,6 +3452,8 @@
     "ssh.fix.config_changed": "~/.ssh/config 已更改：请用 [批准新设置] 查看新的摘要。",
     "ssh.fix.auth_needed": "需要登录：点击 [连接] 并回答问题。",
     "ssh.fix.config_error": "在服务器终端中用 ssh -G {dest} 检查设置。",
+    "ssh.fix.jumpHops": "该主机的 ProxyJump 有 {hops} 个跳板主机；piayn 最多只能重建 {max} 个。请在 ~/.ssh/config 中减少跳板主机。",
+    "ssh.fix.jumpForm": "piayn 只能按 [user@]host[:port] 的形式重建 ProxyJump 的每个跳板主机：对写法不同的跳板主机（ssh:// 地址、IPv6 地址、含其他字符的用户名），请添加带 HostName（如有，也带 User 和 Port）的 Host 别名，并在 ProxyJump 中使用该别名。",
     "ssh.fix.sftp_unavailable": "请在主机的 sshd 中开启 SFTP 子系统。",
 
     // ---- subagents

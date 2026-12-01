@@ -3266,7 +3266,7 @@
     "err.ssh_stale": "The host's settings changed while the dialog was open: check them again.",
     "err.ssh_busy": "The SSH host is busy (every channel in use): try again in a moment.",
     "err.remote_unsupported": "Not available in a remote (SSH) project ({feature}).",
-    "err.resolve_rate": "Too many SSH lookups: try again in {retryInSec} s.",
+    "err.resolve_rate": "Too many SSH lookups and connection attempts: try again in {retryInSec} s.",
     "err.key_install_failed": "The public key could not be added on the host.",
     "err.admin_authorized_keys": "This Windows account is an administrator: add the key to C:\\ProgramData\\ssh\\administrators_authorized_keys by hand.",
     "err.no_public_key": "The server user has no public key (.pub) next to its SSH key.",
@@ -3454,6 +3454,8 @@
     "ssh.fix.config_changed": "~/.ssh/config changed: review the new summary with [Approve new settings].",
     "ssh.fix.auth_needed": "Sign-in needed: press [Connect] and answer the question.",
     "ssh.fix.config_error": "Check the settings with ssh -G {dest} in the server's terminal.",
+    "ssh.fix.jumpHops": "Its ProxyJump lists {hops} hops; piayn rebuilds a chain of at most {max}. Shorten it in ~/.ssh/config.",
+    "ssh.fix.jumpForm": "piayn rebuilds each ProxyJump hop as [user@]host[:port]: for a hop written another way (an ssh:// address, an IPv6 address, a user name with other characters), add a Host alias with its HostName (and its User and Port when it has them) and name that alias in ProxyJump.",
     "ssh.fix.sftp_unavailable": "Turn on the SFTP subsystem in the host's sshd.",
 
     // ---- subagents

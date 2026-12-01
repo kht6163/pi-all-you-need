@@ -3263,7 +3263,7 @@
     "err.ssh_stale": "ダイアログを開いている間にホストの設定が変わりました。もう一度確認してください。",
     "err.ssh_busy": "SSH ホストが混み合っています(すべてのチャネルが使用中)。少し後にもう一度お試しください。",
     "err.remote_unsupported": "リモート(SSH)プロジェクトでは使えない機能です({feature})。",
-    "err.resolve_rate": "SSH の照会が多すぎます。{retryInSec} 秒後にもう一度お試しください。",
+    "err.resolve_rate": "SSH の照会や接続の試行が多すぎます。{retryInSec} 秒後にもう一度お試しください。",
     "err.key_install_failed": "ホストに公開鍵を追加できませんでした。",
     "err.admin_authorized_keys": "この Windows アカウントは管理者です。鍵を C:\\ProgramData\\ssh\\administrators_authorized_keys に手動で追加してください。",
     "err.no_public_key": "サーバーユーザーの SSH 鍵の隣に公開鍵(.pub)がありません。",
@@ -3451,6 +3451,8 @@
     "ssh.fix.config_changed": "~/.ssh/config が変わりました。[新しい設定を承認] で新しい要約を確認してください。",
     "ssh.fix.auth_needed": "認証が必要です。[接続] を押して質問に答えてください。",
     "ssh.fix.config_error": "サーバーのターミナルで ssh -G {dest} で設定を確認してください。",
+    "ssh.fix.jumpHops": "ProxyJump の経由ホストが {hops} 台あります。piayn が組み立て直せるのは {max} 台までです。~/.ssh/config で減らしてください。",
+    "ssh.fix.jumpForm": "piayn は ProxyJump の経由ホストを [user@]host[:port] の形でしか組み立て直せません。別の書き方の経由ホスト(ssh:// アドレス、IPv6 アドレス、ほかの文字を含むユーザー名)には HostName(あれば User と Port も)を持つ Host 別名を作り、ProxyJump ではその別名を使ってください。",
     "ssh.fix.sftp_unavailable": "ホストの sshd で SFTP サブシステムを有効にしてください。",
 
     // ---- subagents

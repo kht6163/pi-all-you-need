@@ -66,9 +66,13 @@ export type Resolved = {
   /** the owner's known_hosts files of the target and every hop (as -G gives them), each once */
   knownHosts: string[];
 };
-/** A resolve that failed: the reason (config_error mostly) and ssh's first line (masked) for the log. */
+/**
+ * A resolve that failed: the reason (config_error mostly) and ssh's first line (masked) for the log; `params` (Stage
+ * 6.6u, D359): why piayn cannot rebuild the ProxyJump ({jump: "hops", hops, max} or {jump: "form"}), so the owner is not
+ * sent to `ssh -G`, which finds nothing wrong with such a chain.
+ */
 export class ResolveFailed extends Error {
-  constructor(readonly reason: SshReason, readonly line: string) { super(`ssh -G failed (${reason}): ${line}`); }
+  constructor(readonly reason: SshReason, readonly line: string, readonly params?: Record<string, unknown>) { super(`ssh -G failed (${reason}): ${line}`); }
 }
 
 /** Runs -G for the target and its hops (see the module comment). `matchExec`: whether the config has a Match exec (config-scan.ts readSshConfig). */
@@ -82,11 +86,11 @@ export async function resolveTarget(ctx: SshRunContext, t: Target, o: { home: st
   const g = parseG(out);
   const jump = one(g, "proxyjump");
   const specs = jump && jump.toLowerCase() !== "none" ? jump.split(",").map((s) => s.trim()).filter(Boolean) : [];
-  if (specs.length > SSH_LIMITS.hops) throw new ResolveFailed("config_error", `ProxyJump has ${specs.length} hops (at most ${SSH_LIMITS.hops})`);
+  if (specs.length > SSH_LIMITS.hops) throw new ResolveFailed("config_error", `ProxyJump has ${specs.length} hops (at most ${SSH_LIMITS.hops})`, { jump: "hops", hops: specs.length, max: SSH_LIMITS.hops });
   const hops: Hop[] = [];
   for (const s of specs) {
     const h = parseHop(s);
-    if (!h) throw new ResolveFailed("config_error", "a ProxyJump hop piayn cannot rebuild (only [user@]host[:port] of plain characters)");
+    if (!h) throw new ResolveFailed("config_error", "a ProxyJump hop piayn cannot rebuild (only [user@]host[:port] of plain characters)", { jump: "form" });
     hops.push(h);
   }
   const outs = [out];

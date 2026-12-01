@@ -368,7 +368,7 @@ describe("failures (§5.5): classified from ssh's own words; failed ones back of
     expect(await old.t.client()).toEqual({ ok: false, reason: "client_too_old", params: { version: "8.6", min: "8.7" } });
   });
 
-  test("a ProxyJump chain rebuilt as ProxyCommands (every hop with the fixed options); a failing hop fails the master; more than 4 hops: config_error", async () => {
+  test("a ProxyJump chain rebuilt as ProxyCommands (every hop with the fixed options); a failing hop fails the master; more than 4 hops or a hop it cannot rebuild: config_error with why (Stage 6.6u)", async () => {
     const f = fakeSsh(tmp, { config: "Host target\n  HostName 192.0.2.30\n  ProxyJump j1,j2\nHost j1\n  HostName 192.0.2.31\nHost j2\n  HostName 192.0.2.32\nHost far\n  ProxyJump a,b,c,d,e\n" });
     const b = rig({}, { f });
     const r1 = await b.t.resolve({ dest: "target" });
@@ -385,6 +385,49 @@ describe("failures (§5.5): classified from ssh's own words; failed ones back of
     f.fail("dns@192.0.2.31");
     expect(await b.t.connect(hid)).toMatchObject({ state: "failed", reason: "dns" });
     expect(await refusedCode(b.t.resolve({ dest: "far" }))).toBe("ssh_config_error");
+    // (Stage 6.6u, D359) the refusal and the host's state say why: too many hops, a hop piayn cannot write again
+    const why = async (p: Promise<unknown>) => { try { await p; return null; } catch (e: any) { return [e.code, e.params]; } };
+    expect(await why(b.t.resolve({ dest: "far" }))).toEqual(["ssh_config_error", { jump: "hops", hops: 5, max: 4 }]);
+    f.fail("");
+    writeFileSync(f.config, readFileSync(f.config, "utf8").replace("ProxyJump j1,j2", "ProxyJump ssh://j1.example"));
+    expect(await why(b.t.resolve({ dest: "target" }))).toEqual(["ssh_config_error", { jump: "form" }]);
+    expect(await b.t.connect(hid)).toMatchObject({ state: "latched", reason: "config_error" });
+    expect(b.t.detail(hid)).toEqual({ params: { jump: "form" } });
+    expect(b.logs.at(-1)).toContain("a ProxyJump hop piayn cannot rebuild");
+  });
+
+  test("(Stage 6.6u, D359) every master start takes the config-run budget the routes' take() uses, whatever made the host startable (a disconnect, an edit or the switch clearing a latch, [test]): past it the request fails resolve_rate, nothing starts and a latch stays", async () => {
+    // (until 6.6u only the routes' -G and scans counted: a disconnect or an edit, then a tool call, started a master as often as asked)
+    const f = fakeSsh(tmp, { config: "Host devbox\n  HostName 192.0.2.67\n" });
+    const b = rig({}, { f, clock: true, runsPerMin: 3 });
+    const hid = await b.add("devbox");
+    const masters = () => f.calls().filter((c) => c.mode === "master").length;
+    const open = async () => { const ch = await b.t.channels.open(hid, { command: "true", kind: "short" }); await ch.exited; };
+    await open();
+    await b.t.disconnect(hid);
+    await open();
+    await b.t.disconnect(hid);
+    b.t.take(); // (a route's -G: the third)
+    const refused = async (p: Promise<unknown>) => { try { await p; return null; } catch (e: any) { return [e.code, e.params?.retryInSec >= 1 && e.params?.retryInSec <= 60]; } };
+    expect([await refused(open()), masters(), b.t.state(hid)!.state]).toEqual([["resolve_rate", true], 2, "idle"]);
+    expect(() => b.t.take()).toThrow("too many runs");
+    // a minute on: a latched host; [test] past the budget keeps the latch, an edit or the switch clears it but starts nothing
+    b.clock.now += 60_001;
+    f.fail("auth");
+    expect(await b.t.connect(hid)).toMatchObject({ state: "latched", reason: "auth_failed" });
+    b.t.take(); b.t.take();
+    expect([await refused(b.t.connect(hid)), b.t.state(hid)]).toEqual([["resolve_rate", true], expect.objectContaining({ state: "latched", reason: "auth_failed" })]);
+    b.t.edited(hid);
+    expect([b.t.state(hid)!.state, await refused(open())]).toEqual(["idle", ["resolve_rate", true]]);
+    await b.t.setEnabled(false);
+    await b.t.setEnabled(true);
+    expect([await refused(open()), masters()]).toEqual([["resolve_rate", true], 3]);
+    f.fail("");
+    b.clock.now += 60_001;
+    expect((await b.t.connect(hid)).state).toBe("ready");
+    // (a ready host's [test] starts nothing and takes nothing)
+    b.t.take(); b.t.take();
+    expect([(await b.t.connect(hid)).state, masters()]).toEqual(["ready", 4]);
   });
 
   test("startup reap: a master a previous run left (its pidfile) is killed, its files removed", async () => {

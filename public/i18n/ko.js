@@ -3287,7 +3287,7 @@
     "err.ssh_stale": "창을 연 사이 호스트 설정이 바뀌었어요. 다시 확인해 주세요.",
     "err.ssh_busy": "SSH 호스트가 바빠요(채널을 모두 쓰는 중). 잠시 뒤 다시 해 주세요.",
     "err.remote_unsupported": "원격(SSH) 프로젝트에서는 쓸 수 없는 기능이에요({feature}).",
-    "err.resolve_rate": "SSH 조회가 너무 잦아요. {retryInSec}초 뒤 다시 해 주세요.",
+    "err.resolve_rate": "SSH 조회·연결 시도가 너무 잦아요. {retryInSec}초 뒤 다시 해 주세요.",
     "err.key_install_failed": "호스트에 공개키를 추가하지 못했어요.",
     "err.admin_authorized_keys": "이 Windows 계정은 관리자예요. 키를 C:\\ProgramData\\ssh\\administrators_authorized_keys에 직접 추가해 주세요.",
     "err.no_public_key": "서버 사용자의 SSH 키 옆에 공개키(.pub)가 없어요.",
@@ -3475,6 +3475,8 @@
     "ssh.fix.config_changed": "~/.ssh/config가 바뀌었어요. [새 설정 승인]으로 새 요약을 확인하세요.",
     "ssh.fix.auth_needed": "인증이 필요해요. [연결]을 눌러 질문에 답하세요.",
     "ssh.fix.config_error": "서버 터미널에서 ssh -G {dest}로 설정을 확인하세요.",
+    "ssh.fix.jumpHops": "ProxyJump의 경유 호스트가 {hops}개예요. piayn은 {max}개까지만 다시 만들 수 있어요. ~/.ssh/config에서 줄여 주세요.",
+    "ssh.fix.jumpForm": "piayn은 ProxyJump의 경유 호스트를 [user@]host[:port] 꼴로만 다시 만들어요. 다르게 쓴 경유 호스트(ssh:// 주소, IPv6 주소, 다른 문자가 든 사용자 이름)는 HostName(있으면 User와 Port도)을 가진 Host 별칭을 만들고 ProxyJump에 그 별칭을 쓰세요.",
     "ssh.fix.sftp_unavailable": "호스트의 sshd에서 SFTP 서브시스템을 켜 주세요.",
 
     // ---- subagents

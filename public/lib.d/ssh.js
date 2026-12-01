@@ -238,6 +238,16 @@
   }
   /** The reasons with a "how to fix it" line of their own (ssh.fix.<reason>; the others: the reason's text says it). */
   const FIXES = ["host_key_unknown", "host_key_changed", "auth_failed", "runtime_missing", "remote_is_server", "config_changed", "auth_needed", "config_error", "sftp_unavailable"];
+  /**
+   * (Stage 6.6u, D359) A ProxyJump piayn cannot rebuild (src/ssh/resolve.ts): ssh_config_error's params say why, too
+   * many hops ({jump: "hops", hops, max}) or a hop it cannot write again ({jump: "form"}); its own line instead of
+   * "check it with ssh -G", which finds nothing wrong there. "" for anything else. The add form's message adds it too.
+   */
+  function sshJumpFix(code, params) {
+    if (code !== "ssh_config_error" || !isObj(params)) return "";
+    if (params.jump === "hops") return t("ssh.fix.jumpHops", { hops: num(params.hops), max: num(params.max) });
+    return params.jump === "form" ? t("ssh.fix.jumpForm") : "";
+  }
   /** The dot's tone of a state (ok, busy, warn, danger, muted). */
   const sshTone = (state) => ({ ready: "ok", connecting: "busy", auth: "busy", failed: "warn", latched: "danger" })[state] || "muted";
   /**
@@ -261,7 +271,7 @@
       return out("failed", "warn", [t("ssh.st.failed"), why, next].filter(Boolean).join(" · "), ["retry"]);
     }
     // latched: the owner has to act
-    const fix = h.reason && FIXES.includes(h.reason) ? t(`ssh.fix.${h.reason}`, { dest: sshDestText(h) }) : "";
+    const fix = sshJumpFix(`ssh_${h.reason}`, h.params) || (h.reason && FIXES.includes(h.reason) ? t(`ssh.fix.${h.reason}`, { dest: sshDestText(h) }) : "");
     const act = h.reason === "host_key_unknown" || h.reason === "host_key_changed" ? ["hostKey"] : h.reason === "config_changed" ? ["approve"] : h.reason === "auth_needed" ? ["connect"] : ["retry"];
     return out("latched", "danger", [t("ssh.st.latched"), why].filter(Boolean).join(" · "), act, fix);
   }
@@ -388,7 +398,7 @@
   /** The mirrored rules, for tests/ui-ssh.test.ts to pin against src/ssh/types.ts. */
   const SSH_RULES = Object.freeze({ SSH_HOST_ID, SSH_HOST_NAME_MAX, SSH_DEST, SSH_DEST_MAX, SSH_USER, SSH_RUNTIME_POSIX, SSH_RUNTIME_WIN32, SSH_HOST_STATES, SSH_FAILED_REASONS, SSH_LATCHED_REASONS, SSH_SHELL_CHOICES, SSH_OSES, SSH_FORM_LIMITS });
   Object.assign(api, {
-    sshView, sshMerge, sshSummaryOf, sshParseDest, sshDestText, sshDraftBody, sshEditDraft, sshEditBody, sshStateLine, sshReasonText, sshTone,
+    sshView, sshMerge, sshSummaryOf, sshParseDest, sshDestText, sshDraftBody, sshEditDraft, sshEditBody, sshStateLine, sshReasonText, sshJumpFix, sshTone,
     sshPlatformText, sshSummaryBody, sshKeyBody, sshInstallKeyBody, sshAuthOf, sshTimeLeft, sshAnswerFits, sshProjectHost, sshPickerHosts,
     sshVisible, sshRuntimeOk, SSH_ERROR_CODES, SSH_RULES,
   });

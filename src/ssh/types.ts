@@ -149,7 +149,10 @@ export const SSH_LIMITS = {
   backoffMs: { first: 2_000, max: 60_000 },
   /** ProxyJump hops rebuilt as a ProxyCommand chain (§5.3) */
   hops: 4,
-  /** `ssh -G` and scan calls per minute (they run the owner's config, Match exec included; S11) */
+  /**
+   * the runs of the owner's config requests cause a minute, together (Match exec included; S11): the routes' -G and
+   * scans (resolve, add, approve, scan, install-key) and (Stage 6.6u, D359) every master start (src/ssh/transport.ts take)
+   */
   resolvePerMin: 30,
   /** a control socket path in bytes (ssh adds a temporary suffix) */
   socketPath: 100,
@@ -299,7 +302,8 @@ export const SSH_ERRORS = {
   ssh_auth_failed: reason(),
   ssh_host_key_unknown: reason(),
   ssh_host_key_changed: reason(),
-  ssh_config_error: reason(),
+  // (Stage 6.6u, D359) a ProxyJump piayn cannot rebuild: jump "hops" (hops, max) or "form"; ssh's own errors: none
+  ssh_config_error: reason("jump", "hops", "max"),
   ssh_config_changed: reason(),
   ssh_client_missing: reason(),
   ssh_client_too_old: reason("version", "min"),

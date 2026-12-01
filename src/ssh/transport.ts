@@ -45,6 +45,7 @@ import {
   type SshAuthEvent, type SshHostStatus, type SshReason,
 } from "./types.ts";
 import { errLine } from "../mask.ts";
+import { RollingWindow } from "../rate.ts";
 
 /** A channel request with what 3.9e knows about the turn: `interactive` — a person waits for it (the auth relay, 3.9c2). */
 export type SshOpenRequest = SshChannelRequest & { interactive?: boolean };
@@ -81,6 +82,8 @@ export type SshTransportOptions = {
   channelWaitMs?: number;
   /** tests: a login attempt's time (SSH_LIMITS.authMs) */
   authMs?: number;
+  /** tests: the runs of the owner's config a minute (SSH_LIMITS.resolvePerMin) */
+  runsPerMin?: number;
   /** tests: setpriv's path, or null for none (default: /usr/bin/setpriv when there) */
   setpriv?: string | null;
 };
@@ -127,7 +130,15 @@ export type SshTransport = {
   onState(cb: (s: SshHostStatus) => void): () => void;
   host(id: string): SshHost | undefined;
   readonly hosts: SshHosts;
-  /** [test] / a new host: clears the latch and the backoff, then starts (waits for the answer). */
+  /**
+   * (Stage 6.6u, D359) One run of the owner's config a route makes (-G, a scan): one of SSH_LIMITS.resolvePerMin a minute,
+   * the budget every master start takes too; throws SshError resolve_rate {retryInSec} past it.
+   */
+  take(): void;
+  /**
+   * [test] / a new host: clears the latch and the backoff, then starts (waits for the answer). Past the budget (a start
+   * would be needed and none is left): resolve_rate, the latch and the backoff kept (Stage 6.6u).
+   */
   connect(hostId: string, o?: { interactive?: boolean }): Promise<SshHostStatus>;
   /** Stops a host's master (idle; a latch stays). */
   disconnect(hostId: string): Promise<void>;
@@ -175,6 +186,13 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
   const setpriv = o.setpriv === null ? undefined : (o.setpriv ?? setprivPath());
   const u = userInfo();
   const states = new HostStates(now);
+  // (Stage 6.6u, D359) the runs of the owner's config requests cause, a minute, together: the routes' -G and scans
+  // (take(): resolve, add, approve, scan, install-key) and every master start (ensureReady: -G of the host and its hops,
+  // the master's ProxyCommand, a login on the remote), whatever asked for it (review S11's budget, until 6.6u the
+  // routes' alone: a [test], or a disconnect or an edit and then a tool call, started a master as often as asked)
+  const runs = new RollingWindow(o.runsPerMin ?? SSH_LIMITS.resolvePerMin, 60_000);
+  const rateError = () => new SshError("resolve_rate", "too many runs of the ssh config a minute", { retryInSec: runs.retryAfterSec(now()) });
+  const take = () => { const t = now(); if (runs.full(t)) throw rateError(); runs.add(t); };
   const conns = new Map<string, Conn>();
   let closed = false;
   let probe: SshProbe | undefined;
@@ -283,7 +301,7 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
     const target: Target = { ...(config ? { config } : {}), dest: h.dest, ...(h.user ? { user: h.user } : {}), ...(h.port ? { port: h.port } : {}) };
     let r: Resolved;
     try { r = await resolveTarget(ctx, target, { home: u.homedir, matchExec: false }); } catch (e) {
-      if (e instanceof ResolveFailed) return fail(id, e.reason, undefined, e.line);
+      if (e instanceof ResolveFailed) return fail(id, e.reason, e.params, e.line);
       return fail(id, "config_error", undefined, stderrLine(String((e as Error)?.message ?? e)));
     }
     if (gone()) return;
@@ -387,7 +405,12 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
       if (cur.state === "failed" && now() < (cur.retryAt ?? 0)) throw reasonError(cur.reason!, cur.params);
       if (cur.state === "ready" && c.master && !c.master.done()) return c;
       if (cur.state === "auth" && !opts.interactive) throw reasonError("auth_needed");
-      if (!c.starting) c.starting = start(c, opts).catch((e) => fail(id, "unreachable", undefined, stderrLine(String(e?.message ?? e)))).finally(() => { c.starting = undefined; });
+      if (!c.starting) {
+        // (Stage 6.6u) every start takes the budget, whatever made the host startable (a disconnect, an edit or the switch
+        // clearing a latch, [test], a backoff run out): past it this request fails resolve_rate and the host stays as it is
+        take();
+        c.starting = start(c, opts).catch((e) => fail(id, "unreachable", undefined, stderrLine(String(e?.message ?? e)))).finally(() => { c.starting = undefined; });
+      }
       // a request without a person waits for the start, not for an answer: a question fails it at once (the question stays up)
       if (opts.interactive) await c.starting;
       else {
@@ -521,12 +544,16 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
     },
     host: (id) => o.hosts.get(id),
     hosts: o.hosts,
+    take,
     connect: async (id, opts = {}) => {
       if (!o.hosts.get(id)) throw new SshError("no_such_host", "no such host");
       if (closed || !o.enabled()) throw new SshError("ssh_off", "SSH is off (Settings > Extensions)");
       const s = stateOf(id);
+      // (Stage 6.6u) a start would be needed and the budget is spent: refused before the latch and the backoff go
+      const c = conns.get(id);
+      if (!(c?.starting || (s.state === "ready" && c?.master && !c.master.done())) && runs.full(now())) throw rateError();
       if (s.state === "latched" || s.state === "failed" || s.state === "off") { states.resetFailures(id); states.set(id, "idle"); }
-      try { await ensureReady(id, opts); } catch (e) { if (!(e instanceof SshError)) throw e; }
+      try { await ensureReady(id, opts); } catch (e) { if (!(e instanceof SshError) || e.code === "resolve_rate") throw e; }
       return transport.state(id)!;
     },
     disconnect: async (id) => {
@@ -558,7 +585,7 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
       try {
         return await resolveTarget(runCtx(cl.ssh), { ...(config ? { config } : {}), ...t }, { home: u.homedir, matchExec });
       } catch (e) {
-        if (e instanceof ResolveFailed) { o.log(`ssh: resolve failed (${e.reason}): ${e.line}`); throw reasonError(e.reason); }
+        if (e instanceof ResolveFailed) { o.log(`ssh: resolve failed (${e.reason}): ${e.line}`); throw reasonError(e.reason, e.params); }
         throw e;
       }
     },
