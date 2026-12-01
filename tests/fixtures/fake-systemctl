@@ -1,0 +1,117 @@
+#!/usr/bin/env bash
+# A fake systemctl and journalctl for piayn's service tests (Stage 6.7a, D362): it never reaches a systemd manager. Run
+# through the wrappers tests/helpers/systemctl.ts fakeSystemd writes (PIAYN_SYSTEMCTL / PIAYN_JOURNALCTL name them: the
+# environment piayn gives the program, src/service-ctl.ts ctlEnv, has none of a test's variables), which run
+#   FAKE_SYSTEMD=<state folder> fake-systemctl systemctl|journalctl <arguments>
+# The state folder ($S) is a pretend user manager:
+#   unitdir                 the folder its daemon-reload reads units from (one line; the test's unit folder, or another
+#                           to play a manager whose XDG_CONFIG_HOME differs)
+#   units/<u>.fragment      a loaded unit: its file (written by daemon-reload)
+#   units/<u>.active        active | inactive | failed | auto-restart (none: inactive)
+#   units/<u>.enabled       there when enabled
+#   units/<u>.starts        how many times it was started (MainPID is 40000 + that)
+#   start-state             what a start leaves a unit in (default active): failed or auto-restart play a server that
+#                           exits at once (systemctl's start itself succeeds, as for Type=simple)
+#   fail/<verb>             that verb fails: the file's text on stderr, exit fail/<verb>.code (default 1)
+#   sleep                   seconds every call sleeps first (a limit's test)
+#   journal                 what journalctl prints (its last -n lines)
+# Every call is recorded in $S/calls with one write (a test may end it): the program, its arguments, 0x1e between them,
+# then 0x1d and its PATH, XDG_RUNTIME_DIR and DBUS_SESSION_BUS_ADDRESS ("<unset>" when not set), 0x1d between them,
+# then 0x1f and a newline.
+S="${FAKE_SYSTEMD:?fake-systemctl: FAKE_SYSTEMD is not set}"
+prog="$1"; shift
+f="%s"; for _ in "$@"; do f="$f\\036%s"; done
+printf "$f\\035%s\\035%s\\035%s\\037\\n" "$prog" "$@" "${PATH-<unset>}" "${XDG_RUNTIME_DIR-<unset>}" "${DBUS_SESSION_BUS_ADDRESS-<unset>}" >> "$S/calls"
+if [ -f "$S/sleep" ]; then sleep "$(cat "$S/sleep")"; fi
+mkdir -p "$S/units"
+
+if [ "$prog" = journalctl ]; then
+  [ "$1" = --user ] || { echo "fake journalctl: --user missing" >&2; exit 64; }
+  n=10
+  while [ $# -gt 0 ]; do case $1 in -n) n=$2; shift;; esac; shift; done
+  if [ -f "$S/journal" ]; then tail -n "$n" "$S/journal"; else echo "-- No entries --"; fi
+  exit 0
+fi
+[ "$prog" = systemctl ] || { echo "fake-systemctl: systemctl or journalctl, not $prog" >&2; exit 64; }
+[ "$1" = --user ] || { echo "fake systemctl: --user missing" >&2; exit 64; }
+shift
+now=; props=(); lines=; args=()
+while [ $# -gt 0 ]; do
+  case $1 in
+    --no-block|--no-pager|--value) ;;
+    --now) now=1;;
+    -p) props+=("$2"); shift;;
+    -n) lines=$2; shift;;
+    -*) echo "fake systemctl: unknown option $1" >&2; exit 64;;
+    *) args+=("$1");;
+  esac
+  shift
+done
+verb="${args[0]}"; u="${args[1]}"; U="$S/units/$u"
+if [ -f "$S/fail/$verb" ]; then cat "$S/fail/$verb" >&2; exit "$(cat "$S/fail/$verb.code" 2>/dev/null || echo 1)"; fi
+loaded() { [ -f "$U.fragment" ]; }
+state() { cat "$U.active" 2>/dev/null || echo inactive; }
+active_state() { case $(state) in active) echo active;; failed) echo failed;; auto-restart) echo activating;; *) echo inactive;; esac; }
+sub_state() { case $(state) in active) echo running;; failed) echo failed;; auto-restart) echo auto-restart;; *) echo dead;; esac; }
+start() {
+  local n=$(( $(cat "$U.starts" 2>/dev/null || echo 0) + 1 ))
+  echo "$n" > "$U.starts"
+  cat "$S/start-state" 2>/dev/null > "$U.active" || echo active > "$U.active"
+  [ -s "$U.active" ] || echo active > "$U.active"
+}
+case $verb in
+  daemon-reload)
+    for g in "$S"/units/*.fragment; do [ -e "$g" ] || continue; [ -f "$(cat "$g")" ] || rm -f "$g"; done
+    dir="$(cat "$S/unitdir" 2>/dev/null)"
+    for g in "$dir"/*.service; do [ -f "$g" ] || continue; echo "$g" > "$S/units/$(basename "$g").fragment"; done
+    exit 0;;
+  show)
+    for p in "${props[@]}"; do
+      case $p in
+        FragmentPath) cat "$U.fragment" 2>/dev/null || echo;;
+        LoadState) if loaded; then echo loaded; else echo not-found; fi;;
+        ActiveState) active_state;;
+        SubState) sub_state;;
+        MainPID) if [ "$(state)" = active ]; then echo $(( 40000 + $(cat "$U.starts" 2>/dev/null || echo 0) )); else echo 0; fi;;
+        NRestarts) echo 0;;
+        UnitFileState) if ! loaded; then echo; elif [ -f "$U.enabled" ]; then echo enabled; else echo disabled; fi;;
+        *) echo "fake systemctl: unknown property $p" >&2; exit 64;;
+      esac
+    done
+    exit 0;;
+  is-active) active_state; [ "$(active_state)" = active ]; exit $(( $? ? 3 : 0 ));;
+  is-enabled)
+    if ! loaded; then echo "Failed to get unit file state for $u: No such file or directory" >&2; exit 1; fi
+    if [ -f "$U.enabled" ]; then echo enabled; exit 0; else echo disabled; exit 1; fi;;
+  enable)
+    loaded || { echo "Failed to enable unit: Unit file $u does not exist." >&2; exit 1; }
+    [ -f "$U.enabled" ] || echo "Created symlink '.../default.target.wants/$u' → '$(cat "$U.fragment")'." >&2
+    touch "$U.enabled"
+    if [ -n "$now" ]; then start; fi
+    exit 0;;
+  disable)
+    if ! loaded && [ ! -f "$U.enabled" ]; then echo "Failed to disable unit: Unit file $u does not exist." >&2; exit 1; fi
+    [ -f "$U.enabled" ] && echo "Removed '.../default.target.wants/$u'." >&2
+    rm -f "$U.enabled"
+    if [ -n "$now" ]; then echo inactive > "$U.active"; fi
+    exit 0;;
+  start|restart)
+    loaded || { echo "Failed to $verb $u: Unit $u not found." >&2; exit 5; }
+    start; exit 0;;
+  stop)
+    if ! loaded && [ "$(state)" = inactive ]; then echo "Failed to stop $u: Unit $u not loaded." >&2; exit 5; fi
+    echo inactive > "$U.active"; exit 0;;
+  reset-failed)
+    if ! loaded && [ "$(state)" = inactive ]; then echo "Failed to reset failed state of unit $u: Unit $u not loaded." >&2; exit 1; fi
+    [ "$(state)" = failed ] && echo inactive > "$U.active"
+    exit 0;;
+  status)
+    loaded || { echo "Unit $u could not be found." >&2; exit 4; }
+    echo "● $u - piayn (Pi All You Need) server"
+    echo "     Loaded: loaded ($(cat "$U.fragment"); $([ -f "$U.enabled" ] && echo enabled || echo disabled))"
+    echo "     Active: $(active_state) ($(sub_state))"
+    if [ -n "$lines" ] && [ "$lines" -gt 0 ] && [ -f "$S/journal" ]; then echo; tail -n "$lines" "$S/journal"; fi
+    [ "$(active_state)" = active ] && exit 0
+    exit 3;;
+  *) echo "fake systemctl: unknown verb $verb" >&2; exit 64;;
+esac

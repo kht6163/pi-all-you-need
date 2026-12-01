@@ -403,7 +403,7 @@ describe("parallel runs (Stage 3.0c)", () => {
   test("NO_PRICES (Stage 3.4f, 3.7o): every test server gets PIAYN_PRICES_URL=off unless the test names its own; a test names only off or a loopback http: URL written out in full", () => {
     expect(NO_PRICES).toEqual({ PIAYN_PRICES_URL: "off" });
     const helper = readFileSync(join(ROOT, "tests/helpers/server.ts"), "utf8");
-    expect(helper.match(/PIAYN_STUB: "1", \.\.\.NO_GH, \.\.\.NO_PRICES, \.\.\.NO_CACHE_KEEPER, \.\.\.NO_MCP, \.\.\.NO_PUSH, \.\.\.NO_SSH, \.\.\.NO_SESSION, \.\.\.NO_LSP, \.\.\.hostHomeEnv\(home\), \.\.\.NO_ENDPOINTS, \.\.\.NO_PI_DIR, \.\.\.env \}/g)?.length).toBe(1); // serverEnv, before the test's env
+    expect(helper.match(/PIAYN_STUB: "1", \.\.\.NO_GH, \.\.\.NO_PRICES, \.\.\.NO_CACHE_KEEPER, \.\.\.NO_MCP, \.\.\.NO_PUSH, \.\.\.NO_SSH, \.\.\.NO_SYSTEMCTL, \.\.\.NO_SESSION, \.\.\.NO_LSP, \.\.\.hostHomeEnv\(home\), \.\.\.NO_ENDPOINTS, \.\.\.NO_PI_DIR, \.\.\.env \}/g)?.length).toBe(1); // serverEnv, before the test's env
     expect(helper.match(/const e = serverEnv\(o\.home, o\.env\);/g)?.length).toBe(2); // (Stage 6.3a) startServer and spawnServe build theirs with it
     expect(serverEnv(join(tmp, "prices-env")).PIAYN_PRICES_URL).toBe("off");
     // every value a test file or shared helper gives PIAYN_PRICES_URL (object key or assignment): "off" or a loopback http:

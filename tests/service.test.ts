@@ -1,8 +1,9 @@
 // `piayn service install|uninstall|print` (Stage 6.4n, D350): the systemd user unit that runs `serve --supervise`
 // (src/service.ts). Every run here has a fake HOME (the unit goes to <fake HOME>/.config/systemd/user, or
-// $XDG_CONFIG_HOME/systemd/user) and a fake systemctl / journalctl / loginctl first on PATH that records any call:
-// piayn only prints the systemctl commands, it never runs one. Nothing here touches the real ~/.config/systemd/user or
-// the user's systemd manager. Run:
+// $XDG_CONFIG_HOME/systemd/user), the fake systemctl / journalctl (tests/helpers/systemctl.ts: PIAYN_SYSTEMCTL /
+// PIAYN_JOURNALCTL) and, first on PATH, a trap whose systemctl / journalctl / loginctl / systemd-run record any call
+// (piayn never looks them up there). Nothing here touches the real ~/.config/systemd/user or the user's systemd
+// manager. Run:
 //   bun test tests/service.test.ts
 import { describe, expect, test } from "bun:test";
 import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
@@ -13,6 +14,7 @@ import { SERVICE_ENV, SERVICE_FLAGS, SERVICE_VALUE_OPTIONS, unitText } from "../
 import { FATAL_CODES } from "../src/supervise.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { piaynCli } from "./helpers/server.ts";
+import { fakeSystemd, type FakeSystemd } from "./helpers/systemctl.ts";
 
 cleanEnv();
 
@@ -20,19 +22,21 @@ const ROOT = join(import.meta.dir, "..");
 const BUN = process.execPath;
 const tmp = tmpHome("piayn-service-");
 
-type World = { dir: string; home: string; bin: string; calls: string; unit: string; path: string };
+type World = { dir: string; home: string; sd: FakeSystemd; unit: string; path: string };
 let worlds = 0;
-/** A fake HOME and a bin folder whose systemctl, journalctl and loginctl only write their arguments to `calls`. */
+/** A fake HOME, a fake user manager reading its unit folder, and its PATH trap first on PATH. */
 function world(): World {
-  const dir = join(tmp, `w${++worlds}`), home = join(dir, "home"), bin = join(dir, "bin"), calls = join(dir, "calls");
+  const dir = join(tmp, `w${++worlds}`), home = join(dir, "home");
   mkdirSync(home, { recursive: true });
-  mkdirSync(bin);
-  for (const name of ["systemctl", "journalctl", "loginctl", "systemd-run"]) writeFileSync(join(bin, name), `#!/bin/sh\necho "${name} $*" >> '${calls}'\n`, { mode: 0o755 });
-  return { dir, home, bin, calls, unit: join(home, ".config", "systemd", "user", "piayn.service"), path: `${bin}:/usr/bin:/bin` };
+  const units = join(home, ".config", "systemd", "user");
+  const sd = fakeSystemd(join(dir, "systemd"), units);
+  return { dir, home, sd, unit: join(units, "piayn.service"), path: `${sd.trap}:/usr/bin:/bin` };
 }
-/** bin/piayn.ts with only PATH and HOME (plus `env`), in the fake HOME: { code, out, err }. */
+/** No program was run: neither the fake systemctl / journalctl nor any on PATH. */
+const untouched = (w: World) => w.sd.calls().length === 0 && w.sd.trapped().length === 0;
+/** bin/piayn.ts with only PATH, HOME and the fake systemd (plus `env`), in the fake HOME: { code, out, err }. */
 function cli(w: World, args: string[], env: Record<string, string> = {}) {
-  const r = Bun.spawnSync([BUN, join(ROOT, "bin/piayn.ts"), ...args], { env: { PATH: w.path, HOME: w.home, ...env }, cwd: w.home, stdout: "pipe", stderr: "pipe", timeout: 30_000 });
+  const r = Bun.spawnSync([BUN, join(ROOT, "bin/piayn.ts"), ...args], { env: { PATH: w.path, HOME: w.home, ...w.sd.env, ...env }, cwd: w.home, stdout: "pipe", stderr: "pipe", timeout: 30_000 });
   return { code: r.exitCode, out: r.stdout.toString(), err: r.stderr.toString() };
 }
 const SERVE = ["--host", "100.64.0.7", "--port", "18790"];
@@ -119,7 +123,7 @@ describe("piayn service", () => {
     expect(r.out).toContain(`\n${exec(` --home ${join(w.home, "piayn-home")}`)}\n`);
     expect(r.out).toContain(`\nWorkingDirectory=${ROOT}\n`);
     expect(r.out).toContain(`\nEnvironment="PATH=${w.path}"\n`);
-    expect([existsSync(join(w.home, ".config")), existsSync(join(w.home, "piayn-home")), existsSync(w.calls)]).toEqual([false, false, false]);
+    expect([existsSync(join(w.home, ".config")), existsSync(join(w.home, "piayn-home")), untouched(w)]).toEqual([false, false, true]);
   }, 30_000);
 
   test("install writes it (644) and prints what to run; the same again changes nothing; another refuses with the difference; --force replaces it", () => {
@@ -145,7 +149,7 @@ describe("piayn service", () => {
     expect(readFileSync(w.unit, "utf8")).toBe(text);
 
     // (a umask that leaves others nothing still gives the usual 644)
-    const forced = Bun.spawnSync(["sh", "-c", 'umask 077; exec "$@"', "sh", BUN, join(ROOT, "bin/piayn.ts"), "service", "install", "--force", "--host", "100.64.0.7", "--port", "18791"], { env: { PATH: w.path, HOME: w.home }, cwd: w.home, stdout: "pipe", stderr: "pipe", timeout: 30_000 });
+    const forced = Bun.spawnSync(["sh", "-c", 'umask 077; exec "$@"', "sh", BUN, join(ROOT, "bin/piayn.ts"), "service", "install", "--force", "--host", "100.64.0.7", "--port", "18791"], { env: { PATH: w.path, HOME: w.home, ...w.sd.env }, cwd: w.home, stdout: "pipe", stderr: "pipe", timeout: 30_000 });
     expect(forced.exitCode).toBe(0);
     expect(readFileSync(w.unit, "utf8")).toContain(`\n${exec().replace("18790", "18791")}\n`);
     expect(statSync(w.unit).mode & 0o777).toBe(0o644);
@@ -164,7 +168,7 @@ describe("piayn service", () => {
     expect([linked.code, linked.err.includes("a link"), lstatSync(w.unit).isSymbolicLink()]).toEqual([1, true, true]);
     expect(cli(w, ["service", "install", "--force", ...SERVE]).code).toBe(0);
     expect([lstatSync(w.unit).isFile(), readFileSync(w.unit, "utf8") === text, readFileSync(target, "utf8")]).toEqual([true, true, "[Service]\nExecStart=/bin/true\n"]);
-    expect(existsSync(w.calls)).toBe(false);
+    expect(untouched(w)).toBe(true);
   }, 60_000);
 
   test("uninstall: refused while enabled (a .wants link) or for a unit piayn did not write; removes it otherwise; nothing to remove is fine", () => {
@@ -210,7 +214,7 @@ describe("piayn service", () => {
     const none = cli(w, ["service", "uninstall"]);
     expect([none.code, none.out.includes("no unit")]).toEqual([0, true]);
     expect(lstatSync(wants).isDirectory()).toBe(true); // (systemctl's folder is left alone)
-    expect(existsSync(w.calls)).toBe(false);
+    expect(untouched(w)).toBe(true);
   }, 60_000);
 
   test("the environment: piayn's settings copied when set (a relative home resolved), keys and test switches never; $XDG_CONFIG_HOME when absolute", () => {
@@ -273,7 +277,7 @@ describe("piayn service", () => {
     expect(cli(w, ["service", "print", "--host", "10.0.0.1", "--auth", "token"], { PIAYN_ALLOW_HOST: "10.0.0.1" }).code).toBe(0);
     // --supervise is always there, once
     expect(cli(w, ["service", "print", "--supervise", ...SERVE]).out).toContain(`\n${exec()}\n`);
-    expect([existsSync(join(w.home, ".config")), existsSync(w.calls)]).toEqual([false, false]);
+    expect([existsSync(join(w.home, ".config")), untouched(w)]).toEqual([false, true]);
   }, 60_000);
 
   // (Stage 6.4p) scripts/service-check.sh runs against the real user manager, but only when asked, and only on units of
@@ -283,7 +287,7 @@ describe("piayn service", () => {
     expect(statSync(script).mode & 0o111).not.toBe(0);
     const w = world();
     const r = Bun.spawnSync([script], { env: { PATH: w.path, HOME: w.home }, stdout: "pipe", stderr: "pipe", timeout: 30_000 });
-    expect([r.exitCode, r.stdout.toString().startsWith("skip: PIAYN_SERVICE_CHECK=1"), r.stderr.toString(), existsSync(w.calls)]).toEqual([0, true, "", false]);
+    expect([r.exitCode, r.stdout.toString().startsWith("skip: PIAYN_SERVICE_CHECK=1"), r.stderr.toString(), untouched(w)]).toEqual([0, true, "", true]);
     const text = readFileSync(script, "utf8");
     const code = text.split("\n").filter((l) => !/^\s*#/.test(l)).join("\n");
     // every unit it names is piayn-test-$ID…: the names it starts (systemd-run --unit=) and the ones it stops (UNITS)

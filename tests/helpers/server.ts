@@ -44,7 +44,7 @@ export type ServerOptions = {
   home: string;
   /**
    * Extra environment over serverEnv's (process.env, PIAYN_STUB=1, NO_GH, NO_PRICES, NO_CACHE_KEEPER, NO_MCP, NO_PUSH,
-   * NO_SSH, NO_SESSION, NO_LSP, hostHomeEnv(home), NO_ENDPOINTS, NO_PI_DIR); undefined unsets a variable. HOME is <home>/test-host-home unless
+   * NO_SSH, NO_SYSTEMCTL, NO_SESSION, NO_LSP, hostHomeEnv(home), NO_ENDPOINTS, NO_PI_DIR); undefined unsets a variable. HOME is <home>/test-host-home unless
    * given (Stage 6.3a).
    */
   env?: Record<string, string | undefined>;
@@ -193,6 +193,14 @@ export const NO_SSH = {
   PIAYN_SSH_SELF: undefined,
   SSH_AUTH_SOCK: undefined,
 } as const;
+/**
+ * Every test server's and CLI run's systemctl and journalctl unless the test gives its own (Stage 6.7a, D362;
+ * src/service-ctl.ts): programs that do not exist (`piayn service ...` and a supervisor that would restart its unit get
+ * "not there"), and no PIAYN_SERVICE_UNIT. A service test takes the fake's wrappers from tests/helpers/systemctl.ts
+ * fakeSystemd; tests/service-ctl.test.ts checks that no other test file gives these variables a value. (Behind it:
+ * NO_SESSION, so even the real systemctl could not reach the user manager.)
+ */
+export const NO_SYSTEMCTL = { PIAYN_SYSTEMCTL: "/nonexistent/piayn-test-systemctl", PIAYN_JOURNALCTL: "/nonexistent/piayn-test-journalctl", PIAYN_SERVICE_UNIT: undefined } as const;
 
 /**
  * Every test server's login session unless the test gives its own (Stage 6.3b, wave 6.3 T0): none of the developer's
@@ -209,7 +217,7 @@ export const NO_SESSION: Readonly<Record<(typeof SESSION_VARS)[number], undefine
  */
 export function serverEnv(home: string, env: Record<string, string | undefined> = {}): Record<string, string> {
   const e: Record<string, string> = {};
-  for (const [k, v] of Object.entries({ ...process.env, PIAYN_STUB: "1", ...NO_GH, ...NO_PRICES, ...NO_CACHE_KEEPER, ...NO_MCP, ...NO_PUSH, ...NO_SSH, ...NO_SESSION, ...NO_LSP, ...hostHomeEnv(home), ...NO_ENDPOINTS, ...NO_PI_DIR, ...env })) if (v !== undefined) e[k] = v;
+  for (const [k, v] of Object.entries({ ...process.env, PIAYN_STUB: "1", ...NO_GH, ...NO_PRICES, ...NO_CACHE_KEEPER, ...NO_MCP, ...NO_PUSH, ...NO_SSH, ...NO_SYSTEMCTL, ...NO_SESSION, ...NO_LSP, ...hostHomeEnv(home), ...NO_ENDPOINTS, ...NO_PI_DIR, ...env })) if (v !== undefined) e[k] = v;
   return e;
 }
 
@@ -297,11 +305,12 @@ export async function spawnServe(o: Omit<ServerOptions, "host" | "seedProject">)
 
 /**
  * Runs `bin/piayn.ts <args>` to completion (Stage 3.0q): `env` over process.env (undefined unsets; PIAYN_STUB is not
- * added; Stage 6.3b: NO_SESSION; Stage 6.4t: NO_PI_DIR_CLI), in `cwd`. Returns the exit code and stdout + stderr.
+ * added; Stage 6.3b: NO_SESSION; Stage 6.4t: NO_PI_DIR_CLI; Stage 6.7a: NO_SYSTEMCTL), in `cwd`. Returns the exit code and
+ * stdout + stderr.
  */
 export function piaynCli(args: string[], env: Record<string, string | undefined> = {}, cwd?: string): { code: number | null; out: string } {
   const e: Record<string, string> = {};
-  for (const [k, v] of Object.entries({ ...process.env, ...NO_SESSION, ...NO_PI_DIR_CLI, ...env })) if (v !== undefined) e[k] = v;
+  for (const [k, v] of Object.entries({ ...process.env, ...NO_SESSION, ...NO_PI_DIR_CLI, ...NO_SYSTEMCTL, ...env })) if (v !== undefined) e[k] = v;
   const r = Bun.spawnSync([process.execPath, join(ROOT, "bin/piayn.ts"), ...args], { env: e, cwd });
   return { code: r.exitCode, out: r.stdout.toString() + r.stderr.toString() };
 }
