@@ -3,8 +3,9 @@
 #   The whole suite runs once per auth mode (QA_MODES, default "off token"; each mode has its own PIAYN_HOME):
 #   off   = the default (no login; `piayn token` is never run; checks Host/Origin/Content-Type/peer rules, bind refusals)
 #   token = --auth token (login, cookie, Bearer, lockout, token rotation, login-token masking after a restart)
-#   Phase A: stub model (PIAYN_STUB=1): no model calls at all. Auth, SSE, static, tools, sandbox network, masking,
-#            spill files, crash/resume, token rotation, rate limits.
+#   Phase A: stub model (PIAYN_STUB=1): no model calls at all. Auth, SSE, static, tools, masking, spill files,
+#            crash/resume, token rotation, rate limits. (Stage 6.4h, D351: the tools run on this computer, as every
+#            project's do since 6.4a; the servers here give them a HOME of their own, <home>/host-home, never yours.)
 #   Phase B: ONE short real-model turn (2 requests) through CLIProxyAPI (first mode only).
 # Usage: scripts/qa.sh   (env: PIAYN_QA_PORT [a free port], PIAYN_QA_HOST [this machine's Tailscale IPv4 from `tailscale ip -4`, else 127.0.0.1], QA_HOME, QA_MODES; phase B needs CLIPROXYAPI_API_KEY and
 #                         ~/.pi/agent/models.json to import; QA_SKIP_REAL=1 skips it)
@@ -32,10 +33,11 @@ rtpid(){ cut -d' ' -f1 "$QH/data/piayn.lock" 2>/dev/null; }
 urlhost(){ case $1 in *:*) echo "[$1]";; *) echo "$1";; esac; }
 start(){ # $1 host, then extra serve args; stub model unless REAL=1; --auth $MODE always
   local h=$1; shift
+  mkdir -p "$QH/host-home"   # (Stage 6.4h) the commands' HOME (PIAYN_HOST_HOME): this run's, never the user's
   if [ "${REAL:-0}" = 1 ]; then
-    setsid "$BUN" "$REPO/bin/piayn.ts" serve --home "$QH" --host "$h" --port $PORT --auth "$MODE" "$@" >> "$LOG" 2>&1 < /dev/null &
+    PIAYN_HOST_HOME="$QH/host-home" setsid "$BUN" "$REPO/bin/piayn.ts" serve --home "$QH" --host "$h" --port $PORT --auth "$MODE" "$@" >> "$LOG" 2>&1 < /dev/null &
   else
-    PIAYN_STUB=1 PIAYN_STUB_PROVIDERS=1 PIAYN_STUB_SECRET=$STUB_SECRET PIAYN_STUB_TPS=${TPS:-400} setsid "$BUN" "$REPO/bin/piayn.ts" serve --home "$QH" --host "$h" --port $PORT --auth "$MODE" "$@" >> "$LOG" 2>&1 < /dev/null &
+    PIAYN_HOST_HOME="$QH/host-home" PIAYN_STUB=1 PIAYN_STUB_PROVIDERS=1 PIAYN_STUB_SECRET=$STUB_SECRET PIAYN_STUB_TPS=${TPS:-400} setsid "$BUN" "$REPO/bin/piayn.ts" serve --home "$QH" --host "$h" --port $PORT --auth "$MODE" "$@" >> "$LOG" 2>&1 < /dev/null &
   fi
   for _ in $(seq 1 100); do curl -s -o /dev/null "http://$(urlhost "$h"):$PORT/" && return 0; sleep 0.1; done; return 1; }
 stop(){ local p; p=$(rtpid); [ -n "$p" ] && kill "$p" 2>/dev/null; for _ in $(seq 1 50); do [ -n "$p" ] && kill -0 "$p" 2>/dev/null || break; sleep 0.1; done; }
@@ -58,13 +60,13 @@ toolout(){ state "$1" | jq -r '[.items[]|select(.type=="tool")]|last|.output'; }
 echo "== setup: QA root=$QROOT bun=$BUN port=$PORT host=$HOST modes=[$QA_MODES]"
 if ss -ltn | grep -qE "$(echo "$HOST" | sed 's/\./\\./g'):$PORT |\]:$PORT "; then echo "port $HOST:$PORT is busy; stop that server first"; exit 1; fi
 
-echo "== 1. unit tests (home rules, sandbox, network isolation, TOCTOU race, pgid reaper, flock, masking)"
+echo "== 1. unit tests (home rules, the tools' environment, the address rules, the file helper, flock, masking)"
 # tests/unit-*.test.ts (split from unit.test.ts in Stage 3.0b): one bun test run, files one after another (never
 # --parallel here: they all use the one pinned PIAYN_TEST_PORT; the full suite, `bun run test`, runs files in parallel
 # on picked ports, Stage 3.0c).
 UNIT_FILES=("$REPO"/tests/unit-*.test.ts)
-if PIAYN_TEST_NET=1 PIAYN_TEST_PORT=$PORT setsid "$BUN" test "${UNIT_FILES[@]}" > "$QH/unit.log" 2>&1; then ok "bun test: $(grep -Eo '[0-9]+ pass' "$QH/unit.log"), $(grep -Eo '[0-9]+ fail' "$QH/unit.log")"; else bad "bun test (see $QH/unit.log)"; grep -E "\(fail\)" "$QH/unit.log"; fi
-grep -E "^race |^peer check" "$QH/unit.log" | sed 's/^/   /'
+if PIAYN_TEST_PORT=$PORT setsid "$BUN" test "${UNIT_FILES[@]}" > "$QH/unit.log" 2>&1; then ok "bun test: $(grep -Eo '[0-9]+ pass' "$QH/unit.log"), $(grep -Eo '[0-9]+ fail' "$QH/unit.log")"; else bad "bun test (see $QH/unit.log)"; grep -E "\(fail\)" "$QH/unit.log"; fi
+grep -E "^peer check" "$QH/unit.log" | sed 's/^/   /'
 
 T=""; T_OLD=""
 suite(){ # one full pass in auth mode $MODE with its own PIAYN_HOME
@@ -97,7 +99,7 @@ L=$(ss -ltnp | grep ":$PORT ")
 check "listener only on $HOST:$PORT" bash -c "ss -ltn | grep ':$PORT ' | awk '{print \$4}' | grep -v '^127.0.0.1:' | grep -qx '$HOST:$PORT' && ! echo '$L' | grep -Eq '(0\.0\.0\.0|\[::\]|\*):$PORT'"
 r=$("$BUN" "$REPO/bin/piayn.ts" serve --home "$QH" --host "$HOST" --port $((PORT+7)) --auth $MODE 2>&1); c=$?
 check "concurrent second instance refused (exit $c: ${r:0:80})" test $c -eq 3
-check "sandbox socket dir 700, proxy socket present" bash -c "[ \$(stat -c %a '$QH/data/run/proxy') = 700 ] && [ -S '$QH/data/run/proxy/proxy.sock' ]"
+check "no sandbox files (Stage 6.4d-f: no proxy folder, entry.sh, fwd.py)" bash -c "[ ! -e '$QH/data/run/proxy' ] && [ ! -e '$QH/data/run/entry.sh' ] && [ ! -e '$QH/data/run/fwd.py' ]"
 check "no workspace folder made (no default project), spill dir 700" bash -c "[ ! -e '$QH/workspace' ] && [ \$(stat -c %a '$QH/data/run/spill') = 700 ]"
 
 EV="Host: evil.example:$PORT"
@@ -188,19 +190,16 @@ check "SSE: event-stream, not compressed, no-store" bash -c "echo '$SH' | grep -
 echo "== 5. stub-model end to end: bash/write/edit/read tools (session $SID)"
 send $SID 'STUB_TOOL:write {"path":"notes/a.txt","content":"alpha"}'; wait_idle $SID
 check "usage meter: state.usage numbers (stub window 200000, faux usage > 0, cost 0)" bash -c 'echo "$1" | jq -e ".usage.context > 0 and .usage.contextWindow == 200000 and .usage.compactAt == 183616 and .usage.compactBackgroundAt == 150848 and .usage.cost == 0 and .usage.input > 0 and ([.usage[]|type]|unique) == [\"number\"]" >/dev/null' _ "$(state $SID)"
-n=1; for msg in 'STUB_TOOL:edit {"path":"notes/a.txt","edits":[{"oldText":"alpha","newText":"beta"}]}' 'STUB_TOOL:read {"path":"notes/a.txt"}' 'STUB_BASH:env | sort; cat ~/.pi/agent/models.json; cat '"$QH"'/models.json; echo PWD=$PWD'; do
+n=1; for msg in 'STUB_TOOL:edit {"path":"notes/a.txt","edits":[{"oldText":"alpha","newText":"beta"}]}' 'STUB_TOOL:read {"path":"notes/a.txt"}' 'STUB_BASH:env | sort; echo PWD=$PWD'; do
   n=$((n+1)); send $SID "$msg"; for _ in $(seq 1 100); do [ "$(state $SID | jq '[.items[]|select(.type=="assistant")]|length')" -ge $n ] && break; sleep 0.1; done
 done
 state $SID > "$QH/st1.json"
 jq -c '.items[] | if .type=="tool" then {name,status,output:(.output|.[0:100])} else {type,text:(.text|.[0:80])} end' "$QH/st1.json" | sed 's/^/   /'
 for t in write edit read bash; do check "tool $t done" jq -e "[.items[]|select(.type==\"tool\" and .name==\"$t\" and .status==\"done\")]|length >= 1" "$QH/st1.json"; done
-check "file content is beta (edit worked through the sandbox helper)" test "$(cat "$QH/workspace/notes/a.txt")" = beta
-check "bash env: allowlist only (no CLIPROXYAPI/PIAYN vars), PWD not masked" bash -c "! grep -q CLIPROXY '$QH/st1.json' && ! grep -q PIAYN_STUB '$QH/st1.json' && grep -q 'PWD=$QH/workspace' '$QH/st1.json'"
-check "bash cannot read ~/.pi or PIAYN_HOME models.json" bash -c "! grep -q 'providers' '$QH/st1.json'"
-S9=$(newsess); send $S9 'STUB_TOOL:read {"path":"../models.json"}'; wait_idle $S9
-check "read tool: ../models.json denied" bash -c "curl -s -H 'Authorization: Bearer $T' $B/api/sessions/$S9/state | jq -e '.items[]|select(.type==\"tool\" and .status==\"error\")' >/dev/null"
+check "file content is beta (edit worked through the file helper)" test "$(cat "$QH/workspace/notes/a.txt")" = beta
+check "bash env: allowlist only (no CLIPROXYAPI/PIAYN vars), PWD not masked, HOME this run's" bash -c "! grep -q CLIPROXY '$QH/st1.json' && ! grep -q PIAYN_STUB '$QH/st1.json' && grep -q 'PWD=$QH/workspace' '$QH/st1.json' && grep -q 'HOME=$QH/host-home' '$QH/st1.json'"
 
-echo "== 5a. code mode \"only\": the stub model's script writes, reads and runs bash through the sandbox"
+echo "== 5a. code mode \"only\": the stub model's script writes, reads and runs bash"
 check "code mode -> only (POST /api/settings/codemode)" test "$(api -X POST -d '{"mode":"only"}' $B/api/settings/codemode | jq -r .codeMode)" = only
 SC=$(newsess); send $SC 'STUB_TOOLS'; wait_idle $SC
 check "only: the model is offered codemode alone" bash -c 'echo "$1" | jq -e "[.items[]|select(.type==\"assistant\")][-1].text == \"tools=codemode codemode=yes\"" >/dev/null' _ "$(state $SC)"
@@ -312,7 +311,7 @@ check "--thinking huge -> exit 2 with a clear message ($c)" bash -c "[ $c -eq 2 
 start "$HOST" || bad "restart (default thinking)"
 check "default thinking is off" bash -c "[ \"\$(curl -s -H 'Authorization: Bearer $T' $B/api/me | jq -r .thinking)\" = off ]"
 
-echo "== 5i. built-in providers (stub-key, no network): sign-in over HTTP, a session on its model, credentials.json unreadable from tools"
+echo "== 5i. built-in providers (stub-key, no network): sign-in over HTTP, a session on its model"
 SKEY="qa-stub-key-$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')"
 FL=$(api -X POST "$B/api/providers/stub-key/login" -d '{"type":"api_key"}' | jq -r .flowId)
 PR=""; for _ in $(seq 1 50); do PR=$(api "$B/api/providers/login/$FL?after=0" | jq -r '.pending // empty'); [ -n "$PR" ] && break; sleep 0.1; done
@@ -328,8 +327,6 @@ SPV=$(newsess); api -X POST "$B/api/sessions/$SPV/model" -d '{"provider":"stub-k
 send $SPV 'hello-provider'; wait_idle $SPV
 r=$(state $SPV | jq -r '[.items[]|select(.type=="assistant")]|last|.text')
 check "a session on stub-key-model answers through it ($r)" test "$r" = "stub-key reply: hello-provider"
-SCR=$(newsess); send $SCR "STUB_BASH:cat '$QH/data/credentials.json' 2>&1; echo cat-done"; wait_idle $SCR
-check "bash in the project cannot read data/credentials.json (outside the project folder)" bash -c "s=\$(curl -s -H 'Authorization: Bearer $T' $B/api/sessions/$SCR/state); echo \"\$s\" | grep -q cat-done && ! echo \"\$s\" | grep -q stub-key"
 check "the typed stub key is in no log and no response" bash -c "! grep -qF '$SKEY' '$QH/logs/server.log' '$LOG' && ! curl -s -H 'Authorization: Bearer $T' $B/api/providers $B/api/models $B/api/me | grep -qF '$SKEY'"
 r=$(api -X POST "$B/api/providers/stub-key/logout" -d '{}' | jq -r .ok)
 check "stub-key logout ($r)" test "$r" = true
@@ -370,24 +367,6 @@ check "5h: control: glued.txt on disk still holds the token (2 lines)" bash -c '
 rm -rf "$TKW" "$JAR"
 fi
 
-echo "== 6. sandbox network from the bash tool (proxy mode)"
-SN=$(newsess)
-send $SN 'STUB_BASH:for u in https://registry.npmjs.org/left-pad https://example.com/ http://127.0.0.1:2375/version http://127.0.0.1:9228/json http://'"$TS"':8317/ https://localtest.me/ http://localhost/ https://172.30.0.2/ https://100.101.102.103/ https://example.com:8443/; do echo "$u $(curl -s -m 8 -o /dev/null -w %{http_code} $u)"; done; echo "direct $(curl -s -m 3 --noproxy "*" -o /dev/null -w %{http_code} http://127.0.0.1:2375/version)"; echo "denybody [$(curl -s -m 5 http://localhost/)]"; echo "tunnel80 $(curl -s -m 8 -p -o /dev/null -w %{http_code} http://example.com/)"; for u in https://registry.npmjs.org/left-pad http://example.com/ http://127.0.0.1:2375/version http://'"$TS"':8317/ https://localtest.me/; do echo "nodefetch $u $(node -e "fetch(\"$u\").then(r=>console.log(r.status)).catch(()=>console.log(\"fail\"))" 2>&1)"; done'
-wait_idle $SN; toolout $SN > "$QH/net.txt"; sed 's/^/   /' "$QH/net.txt"
-check "registry.npmjs.org via proxy -> 200" grep -q '^https://registry.npmjs.org/left-pad 200' "$QH/net.txt"
-check "example.com via proxy -> 200" grep -q '^https://example.com/ 200' "$QH/net.txt"
-check "proxy mode: CONNECT :80 tunnel to example.com -> 200" grep -q '^tunnel80 200' "$QH/net.txt"
-for u in http://127.0.0.1:2375/version http://127.0.0.1:9228/json http://$TS:8317/ https://localtest.me/ http://localhost/ https://172.30.0.2/ https://100.101.102.103/ https://example.com:8443/; do
-  check "blocked: $u" bash -c "grep -F '$u ' '$QH/net.txt' | grep -Eq ' (403|400|000)\$'"
-done
-check "direct connection (no proxy) to 127.0.0.1:2375 fails" grep -q '^direct 000' "$QH/net.txt"
-check "deny response is generic (no IP or resolution detail)" grep -qx 'denybody \[piayn proxy: destination not allowed\]' "$QH/net.txt"
-check "details only in logs/proxy.log (600)" bash -c "grep -q 'deny' '$QH/logs/proxy.log' && grep -q '127.0.0.1' '$QH/logs/proxy.log' && [ \$(stat -c %a '$QH/logs/proxy.log') = 600 ]"
-check "node v20 fetch via preload: registry 200" grep -q '^nodefetch https://registry.npmjs.org/left-pad 200$' "$QH/net.txt"
-check "node fetch: http://example.com -> 200 (plain forward path)" grep -q '^nodefetch http://example.com/ 200$' "$QH/net.txt"
-check "node fetch: 127.0.0.1:2375, $TS:8317 (proxy 403 or fail), localtest.me blocked" bash -c "grep -Eq '^nodefetch http://127.0.0.1:2375/version (fail|403)$' '$QH/net.txt' && grep -Eq '^nodefetch http://$TS:8317/ (fail|403)$' '$QH/net.txt' && grep -q '^nodefetch https://localtest.me/ fail$' '$QH/net.txt'"
-check "server.log: proxy denials summarized (target + reason, no resolved IP)" bash -c "grep -q 'sandbox proxy denied .*localtest.me.*: denied address\$' '$QH/logs/server.log' && ! grep 'sandbox proxy denied' '$QH/logs/server.log' | grep -q 'denied address [0-9a-f:.]'"
-
 echo "== 7. masking before persist + spill files"
 SM=$(newsess)
 send $SM "STUB_SECRET"; wait_idle $SM
@@ -424,6 +403,11 @@ check "after rotation: old cookie -> 401, old bearer -> 401, new bearer -> 200" 
 fi
 
 echo "== 9. kill -9 mid-tool (with backgrounded grandchildren)"
+# (Stage 6.4h, D351) The tools run on this computer: outside the systemd service (this script's servers) a killed
+# server's command dies with it (setpriv's parent-death signal) and what it left in its session (a background child)
+# lives until the next start, whose reaper kills it (src/reap.ts reapHostSessions); one that left the session (setsid)
+# is out of reach there: only the service's cgroup ends it (D350: scripts/service-check.sh checks that). Before, the
+# sandbox's pid namespace took all three with the server.
 WS=$QH/workspace
 S2=$(newsess); rm -f "$WS/m.txt"
 send $S2 'STUB_BASH:echo start >> m.txt; (sleep 91.'"$QTAG"' &) ; setsid nohup sleep 92.'"$QTAG"' >/dev/null 2>&1 & sleep 93.'"$QTAG"' & sleep 6; echo done >> m.txt' crash-tool-1
@@ -431,8 +415,8 @@ wait_tool_running $S2 || bad "tool never ran"
 sleep 1.5
 P=$(rtpid); G=$(pgrep -fxc "sleep 9[1-3]\\.$QTAG")
 kill -9 "$P"; sleep 0.5
-A=$(pgrep -fxc "sleep 9[1-3]\\.$QTAG"); echo "   killed runtime $P; sandbox sleeps $G -> $A"
-check "grandchildren die with the server (sleeps $G -> $A)" test "$A" -eq 0 -a "$G" -ge 3
+A=$(pgrep -fxc "sleep 9[1-3]\\.$QTAG"); echo "   killed runtime $P; the command's sleeps $G -> $A"
+check "the command's three sleeps ran ($G)" test "$G" -ge 3
 check "lock file left behind by kill -9" test -s "$QH/data/piayn.lock"
 sleep 5
 start "$HOST" || bad "restart after kill -9 blocked"
@@ -442,7 +426,8 @@ jq -c '.items[] | if .type=="tool" then {name,status,output:(.output|.[0:120])} 
 check "tool shown as interrupted" jq -e '.items[]|select(.type=="tool" and .status=="interrupted")' "$QH/st2.json"
 check "user message present exactly once" test "$(jq '[.items[]|select(.type=="user")]|length' "$QH/st2.json")" = 1
 check "tool call not re-executed: start=1 done=0" test "$(grep -c start "$WS/m.txt")-$(grep -c done "$WS/m.txt")" = "1-0"
-check "no sandbox sleeps survive restart" test "$(pgrep -fxc "sleep 9[1-3]\\.$QTAG")" -eq 0
+check "the restart's reaper killed what stayed in the command's session (sleep 91, 93)" test "$(pgrep -fxc "sleep 9[13]\\.$QTAG")" -eq 0
+L92=$(pgrep -fx "sleep 92\\.$QTAG"); echo "   the setsid sleep outside the service: ${L92:-gone} (killed here)"; [ -n "$L92" ] && kill $L92 2>/dev/null
 
 echo "== 10. kill -9 mid-answer (streaming, stub at 60 tokens/s)"
 stop; TPS=60 start "$HOST" || bad "restart (slow stub)"
@@ -491,7 +476,7 @@ check "after the window: correct Bearer -> 200, login -> 200" bash -c "[ \$(curl
 fi
 stop
 
-echo "== 13. --host ::1 and --sandbox-net off"
+echo "== 13. --host ::1; --sandbox-net only warns (Stage 6.4d)"
 start ::1 || bad "start on ::1"
 if [ "$MODE" = token ]; then
 check "::1: login with Origin http://[::1]:$PORT -> 200" test "$(code -X POST -H "Origin: http://[::1]:$PORT" -H 'content-type: application/json' -d "{\"token\":\"$T\"}" "http://[::1]:$PORT/api/login")" = 200
@@ -500,22 +485,7 @@ check "::1 (auth off): GET /api/me 200; POST with Origin http://[::1]:$PORT 201;
 fi
 stop
 start "$HOST" --sandbox-net off || bad "start with --sandbox-net off"
-SO=$(newsess); send $SO 'STUB_BASH:echo "proxy=${HTTPS_PROXY:-none} $(curl -s -m 5 -o /dev/null -w %{http_code} https://registry.npmjs.org/)"'; wait_idle $SO
-check "network off: no proxy env, registry unreachable" bash -c "curl -s -H 'Authorization: Bearer $T' $B/api/sessions/$SO/state | grep -q 'proxy=none 000'"
-check "network off: no proxy socket" test ! -e "$QH/data/run/proxy/proxy.sock"
-stop
-
-echo "== 13b. --sandbox-net allowlist (list: registry.npmjs.org, *.example.org, 127.0.0.1, localtest.me)"
-printf '%s\n' '# test list' 'registry.npmjs.org' '*.example.org' '127.0.0.1' 'localtest.me' > "$QH/sandbox-allowlist.txt"
-start "$HOST" --sandbox-net allowlist || bad "start with --sandbox-net allowlist"
-SA=$(newsess); send $SA 'STUB_BASH:for u in https://registry.npmjs.org/left-pad https://example.com/ https://github.com/ http://127.0.0.1:2375/version https://localtest.me/; do echo "$u $(curl -s -m 8 -o /dev/null -w %{http_code} $u)"; done; echo "tunnel80 $(curl -s -m 8 -p -o /dev/null -w %{http_code} http://www.example.org/)"; echo "nodehttp $(node -e "fetch(\"http://www.example.org/\").then(r=>console.log(r.status)).catch(()=>console.log(\"fail\"))" 2>&1)"'; wait_idle $SA
-toolout $SA > "$QH/allow.txt"; sed 's/^/   /' "$QH/allow.txt"
-check "allowlist: listed registry.npmjs.org -> 200" grep -q '^https://registry.npmjs.org/left-pad 200' "$QH/allow.txt"
-check "allowlist: unlisted example.com, github.com blocked" bash -c "grep -Eq '^https://example.com/ (403|000)\$' '$QH/allow.txt' && grep -Eq '^https://github.com/ (403|000)\$' '$QH/allow.txt'"
-check "allowlist: listed 127.0.0.1 / localtest.me still blocked by IP rules" bash -c "grep -Eq '^http://127.0.0.1:2375/version (403|000)\$' '$QH/allow.txt' && grep -Eq '^https://localtest.me/ (403|000)\$' '$QH/allow.txt'"
-check "allowlist: proxy log names the reason" grep -q 'not in allowlist' "$QH/logs/proxy.log"
-check "allowlist: CONNECT :80 to a listed host refused (403/000), reason logged" bash -c "grep -Eq '^tunnel80 (403|000)\$' '$QH/allow.txt' && grep -q 'CONNECT :80 refused in allowlist mode' '$QH/logs/proxy.log'"
-check "allowlist: node fetch http:// to a listed host -> 200 (plain forward path)" grep -q '^nodehttp 200' "$QH/allow.txt"
+check "--sandbox-net off: started, the warning that it is ignored" grep -q 'sandbox-net / PIAYN_SANDBOX_NET is ignored' "$LOG"
 stop
 
 if [ "${QA_SKIP_REAL:-0}" != 1 ] && [ "$MODE" = "$FIRST_MODE" ]; then
