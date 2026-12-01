@@ -3,11 +3,11 @@
  * unchanged): GET /api/sessions/<id>/changes, /changes/diff, POST /changes/revert, registered by registerChangesRoutes
  * with src/server.ts sessionRoute where the handler was.
  */
-import { noteRevert, SessionGone, sessionEdits, sessionOccupied, sessionProject, sessionWorktree, withSessionLock, type Agent } from "../agent.ts";
+import { getSession, noteRevert, SessionGone, sessionEdits, sessionOccupied, sessionProject, sessionWorktree, withSessionLock, type Agent } from "../agent.ts";
 import type { Backends } from "../backend.ts";
 import { changesIn, ChangesError, diffOf, maskChanges, revertFile, type Changes } from "../changes.ts";
 import { maskAll, maskAllClipped } from "../mask.ts";
-import type { ProjectStore } from "../projects.ts";
+import { ProjectError, type ProjectStore } from "../projects.ts";
 import { refusalBody } from "../refusal.ts";
 import type { BranchFolder } from "./branches.ts";
 import type { CodedError, Json, Log, SessionRouteFn } from "./route.ts";
@@ -20,6 +20,23 @@ export type ChangesRouteDeps = {
   /** src/server.ts folderSessions (features/branches.ts folderSharing): the other sessions working in that folder. */
   folderSessions: (f: BranchFolder, except: string) => Promise<{ pids: string[]; sessions: any[] }>;
 };
+
+/**
+ * (Stage 6.6v, D360) Whether a failure of the session folder's git (500 git_failed, or a command that could not run any
+ * more) came from the session or its project going while it ran: removing a project (its sessions with it) kills its
+ * commands in flight (src/project-runner.ts release), so a look under way ended "git status failed: " with no reason, a
+ * 500 and a log line. The answer a request made after it gets: the session's 404 (`gone`), else the project's 409
+ * project_unavailable {reason}; undefined when both are still there (the failure stands). The Changes view's routes and
+ * the Files marks (src/features/files-tree.ts).
+ */
+export async function goneMeanwhile(d: { agent: Agent; projects: Pick<ProjectStore, "resolveFor">; codedError: CodedError }, conv: any, id: string, gone: () => Response): Promise<Response | undefined> {
+  if (!(await getSession(d.agent, id))) return gone();
+  try { d.projects.resolveFor({ conversationId: conv.id, projectId: (await sessionProject(d.agent, conv)) || null }); }
+  catch (e) { if (e instanceof ProjectError) return d.codedError(e); throw e; }
+  return undefined;
+}
+/** The failures goneMeanwhile looks behind: git_failed, or anything but a refusal of the request itself. */
+export const gitMayHaveDied = (e: unknown): boolean => (e instanceof ChangesError ? e.code === "git_failed" : !(e instanceof ProjectError || e instanceof SessionGone || (e as any)?.status !== undefined));
 
 export function registerChangesRoutes({ sessionRoute, json, log, agent, codedError, projects, backends, folderOf, folderSessions }: ChangesRouteDeps): void {
   const changesLooks = new Map<string, Promise<Changes>>(); // GET /api/sessions/:id/changes under way, by session
@@ -35,7 +52,8 @@ export function registerChangesRoutes({ sessionRoute, json, log, agent, codedErr
   // {busy}: the project root's sessions, or a worktree's owner and its linked sessions; features/branches.ts folderSharing).
   // Only the caller's lock is held (nested session locks are branches.ts' withLocks' alone): another session can start
   // work right after the check, as it could right after the revert. A transcript note tells the agent.
-  // 404 no_such_change (not a path git lists as changed), 409 not_revertible {reason}, 400 bad_path, 500 git_failed.
+  // 404 no_such_change (not a path git lists as changed), 409 not_revertible {reason}, 400 bad_path, 500 git_failed (Stage 6.6v,
+  // D360: the session's 404 or the project's 409 project_unavailable when it went while git ran, goneMeanwhile).
   sessionRoute("changes", { sub: /^(?:diff|revert)$/ }, async ({ req, url, len, smallJson, conv, id, sub, gone }) => {
     if (!((req.method === "GET" && sub !== "revert") || (req.method === "POST" && sub === "revert"))) return;
     try {
@@ -74,6 +92,7 @@ export function registerChangesRoutes({ sessionRoute, json, log, agent, codedErr
       log(`session ${id}: reverted ${maskAll(String(path))} (${kind})`);
       return json(200, { ok: true, path: maskAll(String(path)), kind });
     } catch (e) {
+      if (gitMayHaveDied(e)) { const meanwhile = await goneMeanwhile({ agent, projects, codedError }, conv, id, gone); if (meanwhile) return meanwhile; }
       if (e instanceof ChangesError) {
         if (e.code === "git_failed") log(`session ${id}: changes: ${maskAll(e.message)}`);
         return json(e.status, refusalBody(e, "message"));

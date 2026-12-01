@@ -6,7 +6,7 @@
 // with PIAYN_STUB=1 on 127.0.0.1 (random port) with a temp PIAYN_HOME and HOME. Run:
 //   bun test tests/changes.test.ts
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseNumstat, parseStatus, piEdits } from "../src/changes.ts";
 import { sessionEdits, summarize, REVERT_ENTRY_KIND } from "../src/agent.ts";
@@ -308,6 +308,31 @@ describe("GET /changes, /changes/diff, POST /changes/revert", () => {
     expect((await post(`/api/sessions/${a}/shell/stop`, {})).j).toEqual({ ok: true, stopped: true });
     await until(a, (st) => !st.shell);
     expect((await post(`/api/sessions/${b}/changes/revert`, { path: "new.txt" })).j.kind).toBe("deleted");
+  }, 60000);
+
+  /** The git processes running `status` in `dir` (their cwd, a realpath), read from /proc. */
+  const gitStatusIn = (dir: string) => readdirSync("/proc").filter((n) => /^\d+$/.test(n)).filter((n) => {
+    try {
+      const argv = readFileSync(`/proc/${n}/cmdline`, "utf8").split("\0");
+      return readlinkSync(`/proc/${n}/cwd`) === dir && argv[0] === "git" && argv.includes("status");
+    } catch { return false; }
+  });
+  test.skipIf(!hasGit)("(Stage 6.6v, D360) a look whose git the removal of its project (its sessions with it) ended answers as a request after it: 404 no such session, not 500 git_failed (Changes and the Files marks)", async () => {
+    const G = join(tmp, "deadgit");
+    mkdirSync(G, { recursive: true });
+    writeFileSync(join(G, "a.txt"), "a\n");
+    hostGit(G, ["init", "-q"]); hostGit(G, ["add", "-A"]); hostGit(G, ["commit", "-qm", "init"]);
+    // git status reads the index, rev-parse does not: a FIFO there with no writer holds the looks' status until the
+    // project's removal kills it (as the page's count, e2e pr-comment's cleanup until 6.6l, met it by chance)
+    rmSync(join(G, ".git", "index"));
+    expect(Bun.spawnSync(["mkfifo", join(G, ".git", "index")]).exitCode).toBe(0);
+    const sid = await session(G);
+    const looks = [get(`/api/sessions/${sid}/changes`), get(`/api/sessions/${sid}/tree/status`)];
+    for (let i = 0; gitStatusIn(G).length < 2; i++) { if (i > 500) throw new Error("the looks' git status never started"); await Bun.sleep(20); }
+    expect((await post(`/api/projects/${pids.get(G)}/remove`, { sessions: "delete" })).status).toBe(200);
+    const [c, t] = await Promise.all(looks);
+    expect([c.status, c.j, t.status, t.j]).toEqual([404, { error: "no such session" }, 404, { error: "no such session" }]);
+    expect(gitStatusIn(G)).toEqual([]);
   }, 60000);
 
   test("stop", async () => { await s.stop(); });
