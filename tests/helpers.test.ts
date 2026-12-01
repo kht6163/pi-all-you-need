@@ -1397,3 +1397,30 @@ describe("HTTP client and CLI (Stage 3.0q)", () => {
     }
   });
 });
+
+// (Stage 6.4g) a test server goes with the test process that started it, whatever ends that process: two servers of
+// tests/server-projects-http.test.ts were left running for an hour after a failed run (started in its first test,
+// stopped in its last, which the failure skipped). tests/helpers/server.ts starts each under setpriv's parent-death
+// signal (SIGTERM), so even a test process killed outright takes its servers with it.
+describe.skipIf(!existsSync("/usr/bin/setpriv"))("a test server outlives no test process (Stage 6.4g)", () => {
+  test("its test process SIGKILLed: the server it started (startServer) and one spawnServe started go too", async () => {
+    const dir = join(tmp, "orphan-servers");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "child.ts"), `
+      import { spawnServe, startServer } from ${JSON.stringify(join(ROOT, "tests/helpers/server.ts"))};
+      const a = await startServer({ home: ${JSON.stringify(join(dir, "home-a"))} });
+      const b = await spawnServe({ home: ${JSON.stringify(join(dir, "home-b"))} });
+      console.log("pids " + a.pid + " " + b.p.pid);
+      setInterval(() => {}, 1 << 30);
+    `);
+    const child = Bun.spawn([process.execPath, join(dir, "child.ts")], { stdout: "pipe", stderr: "ignore", env: process.env });
+    const reader = (child.stdout as ReadableStream<Uint8Array>).getReader();
+    let out = "";
+    const pids = await poll("the child's servers", async () => { const { value } = await reader.read(); out += new TextDecoder().decode(value ?? new Uint8Array()); return /pids (\d+) (\d+)/.exec(out)?.slice(1).map(Number); }, { ms: 30_000 });
+    const alive = (pid: number) => { try { return !/^\d+ \(.*\) Z/.test(readFileSync(`/proc/${pid}/stat`, "utf8")); } catch { return false; } };
+    expect(pids.map(alive)).toEqual([true, true]);
+    child.kill("SIGKILL");
+    await child.exited;
+    try { await poll("both servers gone", () => !pids.some(alive), { ms: 10_000, last: () => pids.filter(alive) }); } finally { for (const p of pids) if (alive(p)) try { process.kill(p, "SIGKILL"); } catch {} }
+  }, 60_000);
+});

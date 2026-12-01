@@ -70,6 +70,15 @@ export type ServerOptions = {
 const ATTEMPTS = 3;
 
 /**
+ * (Stage 6.4g) In front of every test server: util-linux setpriv arms the parent-death signal, so a server goes (SIGTERM:
+ * it stops as it would, its projects' sessions with it) when the test process that started it ends however it ends.
+ * A test that failed before its own stop() (one that starts the server in its first test and stops it in its last)
+ * left the server running for good, PPID 1, its home already removed (two such servers of tests/server-projects-http,
+ * an hour old, Stage 6.4a's development). The same process (setpriv execs the server), so `pid` and signals are as before.
+ */
+const WITH_TEST: readonly string[] = existsSync("/usr/bin/setpriv") ? ["/usr/bin/setpriv", "--pdeathsig", "TERM", "--"] : [];
+
+/**
  * (Stage 6.3c, wave 6.3 T0) Once a test server has exited, however it ended (stop(), a test's own kill, a crash, a
  * failed start): the sessions its projects' shells left running (src/host-shell.ts hostShellScript: a background child
  * once its command's shell has ended), recorded in <home>/data/run/pgids/host/<project id>/<pid>. The server kills them
@@ -226,7 +235,7 @@ async function startOnce(o: ServerOptions, port: number): Promise<{ srv: Srv } |
   if (o.seedProject) seedTestProject(o.home);
   const e = serverEnv(o.home, o.env);
   const probe = o.lagProbe ? ["--preload", join(import.meta.dir, "lag-probe.ts")] : [];
-  const p = Bun.spawn([o.bin ?? process.execPath, ...probe, join(ROOT, "bin/piayn.ts"), "serve", "--home", o.home, "--host", host, "--port", String(port), ...(o.args ?? [])],
+  const p = Bun.spawn([...WITH_TEST, o.bin ?? process.execPath, ...probe, join(ROOT, "bin/piayn.ts"), "serve", "--home", o.home, "--host", host, "--port", String(port), ...(o.args ?? [])],
     { env: e, stdout: "pipe", stderr: "pipe" });
   reapAfterExit(p, o.home);
   let out = "";
@@ -271,7 +280,7 @@ export async function spawnServe(o: Omit<ServerOptions, "host" | "seedProject">)
   for (let attempt = 1; ; attempt++) {
     const port = o.port ?? (o.pickPort ?? freePort)();
     const e = serverEnv(o.home, o.env);
-    const p = Bun.spawn([o.bin ?? process.execPath, join(ROOT, "bin/piayn.ts"), "serve", "--home", o.home, "--host", "127.0.0.1", "--port", String(port), ...(o.args ?? [])],
+    const p = Bun.spawn([...WITH_TEST, o.bin ?? process.execPath, join(ROOT, "bin/piayn.ts"), "serve", "--home", o.home, "--host", "127.0.0.1", "--port", String(port), ...(o.args ?? [])],
       { env: e, stdout: "pipe", stderr: "pipe" });
     reapAfterExit(p, o.home);
     let out = "";

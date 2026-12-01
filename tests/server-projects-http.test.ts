@@ -5,7 +5,7 @@
 // a session always needs a project (400 project_required). The server runs with PIAYN_STUB=1 on 127.0.0.1 (random
 // port) with a temp PIAYN_HOME and HOME. Run:
 //   bun test tests/server-projects-http.test.ts
-import { describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
@@ -32,6 +32,9 @@ describe("projects over HTTP", () => {
   let s: Srv;
   let c: ReturnType<typeof client>;
   let a: any, b: any;
+  // (Stage 6.4g) stopped whatever a test did: started by the first test, its stop() at the last test's end was skipped
+  // whenever a test before it failed, and the server lived on (stop() a second time just waits for the exit)
+  afterAll(async () => { await s?.stop(); });
 
   test("start; GET /api/projects: no project at all (no default), the colors; no workspace folder is made", async () => {
     s = await startServer({ home, env: SERVER_ENV });
