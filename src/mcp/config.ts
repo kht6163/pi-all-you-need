@@ -285,7 +285,6 @@ export function statusRefusal(st: McpConfigStatus): McpRefused | null {
     case "config_changed": return refuse("mcp_config_changed", "the MCP config files changed outside piayn; accept the change first");
     case "needs_value": return refuse("mcp_needs_value", "a secret value is missing", st.params);
     case "needs_approval": return refuse("mcp_needs_approval", "this MCP server needs approval first");
-    case "unsafe_project": return refuse("mcp_unsafe_project", "a registered project holds what MCP depends on", st.params); // (no guard answers it since Stage 6.5k)
     case "unsafe_arg": return refuse("mcp_unsafe_arg", "an argument reaches piayn's own files", st.params);
     case "command_moved": return refuse("mcp_command_moved", "the command is not the approved file any more", st.params);
     case "needs_install": return refuse("mcp_not_installed", "this MCP server is not installed");

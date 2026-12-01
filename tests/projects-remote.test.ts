@@ -9,7 +9,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Backends, type ProjectBackend } from "../src/backend.ts";
-import { unsafeProjects, sensitiveHostPaths } from "../src/github.ts";
+import { holds, sensitiveHostPaths } from "../src/github.ts";
 import { ProjectRunners } from "../src/project-runner.ts";
 import { ProjectError, ProjectStore } from "../src/projects.ts";
 import { SSH_PATHS } from "../src/ssh/types.ts";
@@ -98,13 +98,14 @@ describe("the store: two files, one id space, list() local only", () => {
     expect(JSON.parse(readFileSync(h.file, "utf8")).projects.map((p: any) => p.id)).toEqual(["plocalaaaaa"]);
   });
 
-  test("the host guards walk list(): a remote project at / does not make this machine's $PIAYN_HOME unsafe (regression)", () => {
+  test("list() is this machine's projects alone: a remote project at / holds none of its sensitive folders (regression of the host guards, which walked it until 6.5j–6.6a; MCP's warnings still do)", () => {
     const h = home(remoteDoc(R({ path: "/" })));
     const s = new ProjectStore({ file: h.file, remoteFile: h.remoteFile });
     s.load();
     const sensitive = sensitiveHostPaths({ home: h.dir, envs: [{}], binaries: [] });
-    expect(unsafeProjects(s.list(), sensitive)).toEqual([]);
-    expect(unsafeProjects(s.listAll(), sensitive).length).toBeGreaterThan(0); // (what listAll would have done)
+    const holding = (list: { path: string }[]) => list.filter((p) => sensitive.some((x) => holds(p.path, x.path)));
+    expect(holding(s.list())).toEqual([]);
+    expect(holding(s.listAll()).length).toBeGreaterThan(0); // (what listAll would have done)
   });
 });
 

@@ -361,7 +361,6 @@ describe("scope merge and config state (§2.7)", () => {
       [s, { configChanged: true, missing: () => ["API_KEY"] }, "config_changed"],
       [s, { missing: () => ["API_KEY"] }, "needs_value"],
       [s, { install: () => "needs_install" }, "needs_approval"], // not approved: install never comes first
-      [approved, { guard: () => ({ config: "unsafe_project", params: { project: "p", what: "x" } }), moved: () => "command" }, "unsafe_project"],
       [approved, { guard: () => ({ config: "unsafe_arg", params: { index: 0 } }), moved: () => "command" }, "unsafe_arg"],
       [approved, { moved: () => "command", install: () => "needs_install" }, "command_moved"],
       [approved, { install: () => "needs_install" }, "needs_install"],

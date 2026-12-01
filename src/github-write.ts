@@ -41,7 +41,7 @@ export const GH_WRITE_IN_MAX = 64 * 1024;
  * ran (the allowlist, the checks, the payload, the working folder, a spawn error) is false: the cause is the server's.
  */
 export class GhWriteError extends GhError {
-  constructor(kind: GhErrorKind, message: string, readonly sent: "no" | "maybe", params?: { project: string; what: string }, readonly http = false) { super(kind, message, params); }
+  constructor(kind: GhErrorKind, message: string, readonly sent: "no" | "maybe", readonly http = false) { super(kind, message); }
 }
 /** Runs gh with the argv ghWriteArgs built and `payload` on stdin; resolves to its stdout (RAW), rejects with a GhWriteError. */
 export type GhWrite = (args: readonly string[], payload: string) => Promise<string>;
@@ -99,7 +99,7 @@ export function createGhWriteRunner(o: GhRunnerOptions & { timeoutMs?: number })
   const waiting: (() => void)[] = [];
   /** A refusal before gh runs: surely no comment. */
   const no = (e: unknown): GhWriteError =>
-    e instanceof GhWriteError ? e : e instanceof GhError ? new GhWriteError(e.kind, e.message, "no", e.params) : new GhWriteError("failed", String((e as any)?.message ?? e), "no");
+    e instanceof GhWriteError ? e : e instanceof GhError ? new GhWriteError(e.kind, e.message, "no") : new GhWriteError("failed", String((e as any)?.message ?? e), "no");
 
   return async (args, payload) => {
     if (!allowedGhWriteArgs(args)) throw new GhWriteError("failed", "refused: not an allowed gh call", "no");
@@ -145,7 +145,7 @@ export function createGhWriteRunner(o: GhRunnerOptions & { timeoutMs?: number })
           const why = said(err.text) || `gh exited ${code}`;
           // the whole of what gh said (its end), not only the last line: a status on an earlier line counts too
           const http = /\bHTTP 4\d\d\b/.test(err.text), refused = http || code === 4;
-          throw new GhWriteError(code === 4 ? "signed_out" : ghErrorKind(why), why, refused ? "no" : "maybe", undefined, http);
+          throw new GhWriteError(code === 4 ? "signed_out" : ghErrorKind(why), why, refused ? "no" : "maybe", http);
         }
         return out.text;
       } finally { clearTimeout(timer); }

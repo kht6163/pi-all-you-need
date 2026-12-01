@@ -19,7 +19,7 @@
   const SSH_ERROR_CODES = Object.freeze([
     "ssh_unreachable", "ssh_timeout", "ssh_dns", "ssh_helper_failed", "ssh_auth_failed", "ssh_host_key_unknown", "ssh_host_key_changed",
     "ssh_config_error", "ssh_config_changed", "ssh_client_missing", "ssh_client_too_old", "ssh_runtime_missing", "ssh_runtime_too_old",
-    "ssh_os_unsupported", "ssh_unsafe_project", "ssh_socket_path_long", "ssh_remote_is_server", "ssh_auth_needed", "ssh_sftp_unavailable",
+    "ssh_os_unsupported", "ssh_socket_path_long", "ssh_remote_is_server", "ssh_auth_needed", "ssh_sftp_unavailable",
     "ssh_off", "ssh_no_host", "ssh_unreadable", "no_such_host", "no_such_prompt", "host_exists", "host_in_use", "too_many_hosts", "bad_dest",
     "bad_host_name", "bad_user", "bad_port", "bad_runtime", "bad_channels", "bad_idle", "bad_host_shell", "ssh_stale", "ssh_busy",
     "remote_unsupported", "resolve_rate", "key_install_failed", "admin_authorized_keys", "no_public_key",
@@ -36,7 +36,7 @@
   const SSH_FAILED_REASONS = Object.freeze(["unreachable", "timeout", "dns", "helper_failed"]);
   const SSH_LATCHED_REASONS = Object.freeze([
     "auth_failed", "host_key_unknown", "host_key_changed", "config_error", "config_changed", "client_missing", "client_too_old",
-    "runtime_missing", "runtime_too_old", "os_unsupported", "unsafe_project", "socket_path_long", "remote_is_server", "auth_needed",
+    "runtime_missing", "runtime_too_old", "os_unsupported", "socket_path_long", "remote_is_server", "auth_needed",
     "sftp_unavailable",
   ]);
   const SSH_REASONS = Object.freeze([...SSH_FAILED_REASONS, ...SSH_LATCHED_REASONS]);

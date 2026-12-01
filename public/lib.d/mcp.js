@@ -32,7 +32,7 @@
     "mcp_bad_tools", "mcp_import_empty", "mcp_shell_syntax", "no_such_mcp", "mcp_no_project", "mcp_name_taken",
     "mcp_too_many", "mcp_changed", "mcp_approval_stale", "mcp_file_unusable", "mcp_config_changed",
     "mcp_needs_approval", "mcp_needs_value", "mcp_off", "mcp_disabled", "mcp_installing", "mcp_not_installed",
-    "mcp_pin_changed", "mcp_command_moved", "mcp_unsafe_project", "mcp_unsafe_arg", "mcp_too_many_running",
+    "mcp_pin_changed", "mcp_command_moved", "mcp_unsafe_arg", "mcp_too_many_running",
     "mcp_transport_missing", "mcp_installer_missing", "mcp_sdk_missing", "mcp_runtime_missing", "mcp_spawn_failed",
     "mcp_start_timeout", "mcp_exited", "mcp_message_too_large", "mcp_protocol", "mcp_backoff", "mcp_broken",
     "mcp_install_failed", "mcp_timeout", "mcp_busy", "mcp_address_denied", "mcp_address_mixed",
@@ -52,7 +52,7 @@
   const isObj = (x) => !!x && typeof x === "object" && !Array.isArray(x);
   const oneOf = (x, list, d) => (list.includes(x) ? x : d);
   const WARNINGS = ["agent_writable_file", "docker_privileged", "docker_host_mount", "docker_socket", "docker_host_net", "cleartext", "shared_global"];
-  const CONFIG_STATES = ["switch_off", "disabled", "file_unusable", "config_changed", "needs_value", "needs_approval", "unsafe_project", "unsafe_arg", "command_moved", "needs_install", "pin_changed", "ok"];
+  const CONFIG_STATES = ["switch_off", "disabled", "file_unusable", "config_changed", "needs_value", "needs_approval", "unsafe_arg", "command_moved", "needs_install", "pin_changed", "ok"];
   const INSTANCE_STATES = ["stopped", "starting", "ready", "stopping", "backoff", "broken", "installing", "install_failed", "error"];
   const LIMIT_KEYS = ["startSec", "callSec", "callMaxMin", "idleMin", "outputKiB"];
   /** (Stage 3.7r) src/mcp/types.ts MCP_LIMIT_RANGES (inclusive; tests/ui-mcp.test.ts pins them equal): the edit form's min / max. */
@@ -160,7 +160,6 @@
       enabled: b.enabled === true, auth: b.auth === "token" ? "token" : "off",
       fileProblem: b.fileProblem === "unreadable" || b.fileProblem === "newer" ? b.fileProblem : null,
       configChanged: isObj(b.configChanged) && typeof b.configChanged.at === "number" ? { at: b.configChanged.at } : null,
-      unsafe: isObj(b.unsafe) ? { project: str(b.unsafe.project), what: str(b.unsafe.what) } : null,
       rev: num(b.rev), boot: str(b.boot),
       runtimes: Object.fromEntries(["node", "npm", "uv", "docker"].map((k) => [k, runtimeOf(rt[k])])),
       servers: Array.isArray(b.servers) ? b.servers.map(serverOf).filter(Boolean) : [],
@@ -201,7 +200,7 @@
   }
   /**
    * A card's status (design §6.2, first that holds): switch off › server off › off in this project › shadowed › config
-   * status (file, outside change, values, approval, unsafe project, unsafe argument, command moved, install, pin) ›
+   * status (file, outside change, values, approval, unsafe argument, command moved, install, pin) ›
    * never listed (Stage 3.7r: no tools yet, [Test] gets them) › the instance (broken, error, backoff, starting, running /
    * connected, stopped). {id, tone, text, stale}; tone is the
    * dot's colour (ok, warn, danger, busy, muted). `inst`: the instance shown (null: none yet).
@@ -217,7 +216,6 @@
     if (c === "config_changed") return out("config_changed", "warn");
     if (c === "needs_value") return out("needs_value", "warn", { names: strs(p.names).join(", ") });
     if (c === "needs_approval") return out("needs_approval", "warn");
-    if (c === "unsafe_project") return out("unsafe_project", "danger", { project: str(p.project) });
     if (c === "unsafe_arg") return out("unsafe_arg", "danger", { index: num(p.index) }); // (the server's index, as err.mcp_unsafe_arg)
     if (c === "command_moved") return out("command_moved", "warn");
     if (s.install.state === "installing" || (inst && inst.state === "installing")) return out("installing", "busy");

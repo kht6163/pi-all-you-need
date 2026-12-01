@@ -63,7 +63,7 @@ export type SshRouteDeps = {
   /** $PIAYN_HOME */
   home: string;
   extensions: Pick<ExtensionSettings, "isEnabled" | "onChange">;
-  projects: Pick<ProjectStore, "list" | "listAll" | "get"> & Partial<Pick<ProjectStore, "setRemote">>;
+  projects: Pick<ProjectStore, "listAll" | "get"> & Partial<Pick<ProjectStore, "setRemote">>;
   /** (Stage 3.9e1) the server's backends: a remote project's backend comes from here (absent: none, tests) */
   backends?: Pick<Backends, "setRemote">;
   /** the server's spill folder (a remote env's spill and temp files; default data/run/spill under home) */

@@ -381,7 +381,7 @@ const posts = (h: Harness) => h.calls.filter((c: any) => c.method === "POST").ma
 describe("app.d/ssh.js on a fake DOM", () => {
   test("the cards: a host's strings stay text, nothing the server must not send is drawn, each state's buttons; the switch-off banner", async () => {
     const hosts = [
-      host({ name: EVIL, dest: "dev.example", user: "u", port: 2222, state: "latched", reason: "unsafe_project", params: { project: EVIL, what: "~/.ssh" }, password: SECRET }),
+      host({ name: EVIL, dest: "dev.example", user: "u", port: 2222, state: "latched", reason: "os_unsupported", params: { os: EVIL }, password: SECRET }),
       host({ id: HID2, name: "b", dest: "b", state: "ready", login: "password", runtime: "/opt/bun", projects: 2 }),
     ];
     const h = harness((path) => (path === "/api/ssh" ? list(hosts, { token: SECRET, publicKey: { type: "ssh-ed25519", sha256: "SHA256:pk", private: SECRET } }) : {}));

@@ -116,7 +116,7 @@ export const SSH_FAILED_REASONS = ["unreachable", "timeout", "dns", "helper_fail
 /** Reasons of `latched`: the owner has to act (the settings tab says what to do). */
 export const SSH_LATCHED_REASONS = [
   "auth_failed", "host_key_unknown", "host_key_changed", "config_error", "config_changed", "client_missing", "client_too_old",
-  "runtime_missing", "runtime_too_old", "os_unsupported", "unsafe_project", "socket_path_long", "remote_is_server", "auth_needed",
+  "runtime_missing", "runtime_too_old", "os_unsupported", "socket_path_long", "remote_is_server", "auth_needed",
   "sftp_unavailable",
 ] as const;
 export type SshReason = (typeof SSH_FAILED_REASONS)[number] | (typeof SSH_LATCHED_REASONS)[number];
@@ -310,7 +310,6 @@ export const SSH_ERRORS = {
   ssh_runtime_missing: reason(),
   ssh_runtime_too_old: reason("runtime", "min"),
   ssh_os_unsupported: reason("os"),
-  ssh_unsafe_project: reason("project", "what"),
   ssh_socket_path_long: reason(),
   ssh_remote_is_server: reason(),
   ssh_auth_needed: reason(),

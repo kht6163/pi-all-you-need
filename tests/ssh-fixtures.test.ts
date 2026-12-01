@@ -73,7 +73,7 @@ describe("the contract (src/ssh/types.ts)", () => {
     expect(T.SSH_HOST_STATES).toEqual(["off", "idle", "connecting", "auth", "ready", "failed", "latched"]);
     expect([...T.SSH_FAILED_REASONS]).toEqual(["unreachable", "timeout", "dns", "helper_failed"]);
     expect(T.SSH_LATCHED_REASONS.filter((r) => (T.SSH_FAILED_REASONS as readonly string[]).includes(r))).toEqual([]);
-    expect(T.SSH_REASONS.length).toBe(19);
+    expect(T.SSH_REASONS.length).toBe(18); // (Stage 6.6q: unsafe_project went)
     expect(new Set(T.SSH_REASONS).size).toBe(T.SSH_REASONS.length);
     // Q11 (2nd decision): auth off is a risk taken, not a reason; ssh_missing / ssh_too_old are client_* (ssh_ssh_* read badly)
     for (const gone of ["auth_off", "ssh_missing", "ssh_too_old"]) expect((T.SSH_REASONS as readonly string[]).includes(gone)).toBe(false);
@@ -93,8 +93,8 @@ describe("the contract (src/ssh/types.ts)", () => {
       if (e.group === "reason") expect([c, e.status]).toEqual([c, 503]);
       if (c.startsWith("bad_")) expect([c, e.status, e.group]).toEqual([c, 400, "request"]);
     }
-    expect(codes.length).toBe(42);
-    expect(T.SSH_ERRORS.ssh_unsafe_project.params).toEqual(["project", "what"]);
+    expect(codes.length).toBe(41);
+    expect("ssh_unsafe_project" in T.SSH_ERRORS).toBe(false); // (Stage 6.6q: made by nothing since 6.6a, D355)
     expect(T.SSH_ERRORS.ssh_client_too_old.params).toEqual(["version", "min"]);
     expect(T.SSH_ERRORS.ssh_runtime_too_old.params).toEqual(["runtime", "min"]);
     expect(T.SSH_ERRORS.host_exists.params).toEqual(["id", "name"]);

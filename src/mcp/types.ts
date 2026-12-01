@@ -174,20 +174,20 @@ export const MCP_LIMITS = {
 /**
  * configStatus(server, ctx): the first that holds, in this order (approval comes before install). (Stage 6.5k, D354:
  * unsafe_project, with McpView.unsafe and the code mcp_unsafe_project, is no longer produced — the unsafe-project guard
- * is gone; the names stay in the contract for the UI's lists until those are cleaned up.)
+ * is gone; Stage 6.6q took the names, and McpListResponse.unsafe, out of the contract and the UI: no stored state holds
+ * them.)
  */
 export const MCP_CONFIG_STATES = [
   "switch_off", "disabled", "file_unusable", "config_changed", "needs_value", "needs_approval",
-  "unsafe_project", "unsafe_arg", "command_moved", "needs_install", "pin_changed", "ok",
+  "unsafe_arg", "command_moved", "needs_install", "pin_changed", "ok",
 ] as const;
 export type McpConfigState = (typeof MCP_CONFIG_STATES)[number];
-/** configStatus's answer; params by state: needs_value {names}, unsafe_project {project, what}, unsafe_arg {index}, command_moved {what}. */
+/** configStatus's answer; params by state: needs_value {names}, unsafe_arg {index}, command_moved {what}. */
 export type McpConfigStatus =
   | { config: "needs_value"; params: { names: string[] } }
-  | { config: "unsafe_project"; params: { project: string; what: string } }
   | { config: "unsafe_arg"; params: { index: number } }
   | { config: "command_moved"; params: { what: string } }
-  | { config: Exclude<McpConfigState, "needs_value" | "unsafe_project" | "unsafe_arg" | "command_moved">; params?: undefined };
+  | { config: Exclude<McpConfigState, "needs_value" | "unsafe_arg" | "command_moved">; params?: undefined };
 
 /** A running instance's state (McpManager). http uses "starting" for connecting and "stopped" for idle (one enum). */
 export const MCP_INSTANCE_STATES = [
@@ -326,7 +326,6 @@ export type McpListResponse = {
   auth: "off" | "token";
   fileProblem?: "unreadable" | "newer";
   configChanged?: { at: number };
-  unsafe?: { project: string; what: string };
   limits: typeof MCP_LIMITS;
   rev: number;
   boot: string;
@@ -420,7 +419,6 @@ export const MCP_ERRORS = {
   mcp_not_installed: c409(),
   mcp_pin_changed: c409(),
   mcp_command_moved: c409("what"),
-  mcp_unsafe_project: c409("project", "what"),
   mcp_unsafe_arg: c409("index"),
   mcp_too_many_running: c409(),
   mcp_transport_missing: c409(),

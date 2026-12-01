@@ -381,7 +381,7 @@ describe("the tool and the owner's decision in a bare agent", () => {
     expect([(await h(1)).error, (await h(1)).errorParams]).toEqual([undefined, undefined]);
     step();
     // GitHub refused it (422): failed, with a note
-    fake.write = async () => { throw new GhWriteError("failed", "HTTP 422: Validation Failed", "no", undefined, true); };
+    fake.write = async () => { throw new GhWriteError("failed", "HTTP 422: Validation Failed", "no", true); };
     expect(await code(post(c, 2, (await h(2)).hash))).toBe("502 prc_gh_refused");
     expect([(await h(2)).status, (await h(2)).error]).toEqual(["failed", "prc_gh_refused"]);
     step();

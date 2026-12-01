@@ -209,9 +209,6 @@ function renderMcp() {
     go.onclick = () => openExtension("mcp"); // (Stage 3.7r: the Extensions tab scrolled to the MCP card, its switch focused)
     off.replaceChildren(el("span", "", t("mcp.off")), go);
   }
-  $("smc-unsafe").hidden = !(d && d.unsafe);
-  // (a project's id or its name, whichever the server gives: the name shows)
-  if (d && d.unsafe) mcpSetText($("smc-unsafe"), t("mcp.unsafe", { project: (projects.find((p) => p.id === d.unsafe.project) || {}).name || d.unsafe.project }));
   const ch = $("smc-changed");
   ch.hidden = !(d && d.configChanged);
   if (!ch.hidden) ch.replaceChildren(el("span", "smc-changed-text", t("mcp.changed")), mcpBtn("ack", t("mcp.accept"), "btn-outline", () => mcpAck()));

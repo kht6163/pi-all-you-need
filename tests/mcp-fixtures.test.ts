@@ -156,12 +156,12 @@ describe("the dependency and the contract (src/mcp/types.ts)", () => {
       expect([c, /^(?:mcp_[a-z_]+|bad_mcp|no_such_mcp|too_large)$/.test(c)]).toEqual([c, true]);
     }
     const n = (g: string) => codes.filter(([, e]) => e.group === g).length;
-    expect([n("config"), n("not_found"), n("conflict"), n("size"), n("runtime"), n("remote")]).toEqual([25, 2, 19, 1, 12, 19]);
+    expect([n("config"), n("not_found"), n("conflict"), n("size"), n("runtime"), n("remote")]).toEqual([25, 2, 18, 1, 12, 19]); // (Stage 6.6q: mcp_unsafe_project went)
     expect(codes.some(([, e]) => (e.status as number | null) === 403)).toBe(false);
     for (const gone of ["mcp_approve_cli", "mcp_ack_cli"]) expect(gone in T.MCP_ERRORS).toBe(false);
     expect([T.MCP_ERRORS.mcp_changed.params, T.MCP_ERRORS.mcp_pin_changed.status]).toEqual([[], 409]);
     expect(T.MCP_ERRORS.mcp_bad_limits.params).toEqual(["field", "min", "max"]);
-    expect(T.MCP_ERRORS.mcp_unsafe_project.params).toEqual(["project", "what"]);
+    expect("mcp_unsafe_project" in T.MCP_ERRORS).toBe(false); // (Stage 6.6q: made by nothing since 6.5k, D354)
     expect(T.MCP_ERRORS.mcp_secret_required.params).toEqual(["names"]);
     expect(T.MCP_ERRORS.mcp_http_error.params).toEqual(["status"]);
   });

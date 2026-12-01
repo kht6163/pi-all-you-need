@@ -90,7 +90,8 @@ describe("lib.d/mcp.js: pure helpers", () => {
     expect(v.servers[0].secrets).toEqual({ env: [{ name: "API_TOKEN", set: true, short: false }], headers: [{ name: "X-Key", set: false, short: false }], bearer: { name: "bearer", set: true, short: true } });
     expect(v.servers[0].env).toEqual([{ name: "DEBUG", value: "1" }]); // plain values stay (they are in mcp.json and the hash)
     for (const b of [null, {}, { servers: "x" }]) expect(UI.mcpView(b)).toMatchObject({ enabled: false, servers: [], configChanged: null });
-    expect(UI.mcpView({ configChanged: { at: 7 }, fileProblem: "newer", unsafe: { project: "p", what: "home" } })).toMatchObject({ configChanged: { at: 7 }, fileProblem: "newer", unsafe: { project: "p", what: "home" } });
+    expect(UI.mcpView({ configChanged: { at: 7 }, fileProblem: "newer", unsafe: { project: "p", what: "home" } })).toMatchObject({ configChanged: { at: 7 }, fileProblem: "newer" });
+    expect("unsafe" in UI.mcpView({ unsafe: { project: "p", what: "home" } })).toBe(false); // (Stage 6.6q: no server sends it since 6.5k)
   });
 
   test("mcpStatus: design §6.2's order — switch, off, off here, shadowed, config states, install, then the instance", () => {
@@ -101,7 +102,7 @@ describe("lib.d/mcp.js: pure helpers", () => {
       expect(st({ enabled: false, effective: "shadowed" })).toBe("off");
       expect(st({ effective: "off-here", status: { config: "needs_approval" } })).toBe("off_here");
       expect(st({ effective: "shadowed", status: { config: "needs_approval" } })).toBe("shadowed");
-      const order = ["file_unusable", "config_changed", "needs_value", "needs_approval", "unsafe_project", "unsafe_arg", "command_moved", "needs_install", "pin_changed"];
+      const order = ["file_unusable", "config_changed", "needs_value", "needs_approval", "unsafe_arg", "command_moved", "needs_install", "pin_changed"];
       for (const c of order) expect(st({ status: { config: c, params: { names: ["A"], project: "P", index: 0, what: "x" } } })).toBe(c);
       // installing / failed come before "needs install" and the pin
       expect(st({ status: { config: "needs_install" }, install: { state: "installing" } })).toBe("installing");
@@ -493,7 +494,7 @@ describe("index.html, CSS and the registrations", () => {
     expect(html.indexOf('<section id="st-mcp"')).toBeLessThan(html.indexOf('<section id="st-memory"'));
     expect((html.match(/<symbol id="i-server"/g) ?? []).length).toBe(1);
     const pane = html.slice(html.indexOf('<section id="st-mcp"'), html.indexOf("</section>", html.indexOf('<section id="st-mcp"')));
-    for (const id of ["smc-title", "smc-lede", "smc-scope-wrap", "smc-add-btn", "smc-off", "smc-unsafe", "smc-changed", "smc-file", "smc-runtimes", "smc-msg", "smc-add", "smc-list"]) expect(html).toContain(`id="${id}"`);
+    for (const id of ["smc-title", "smc-lede", "smc-scope-wrap", "smc-add-btn", "smc-off", "smc-changed", "smc-file", "smc-runtimes", "smc-msg", "smc-add", "smc-list"]) expect(html).toContain(`id="${id}"`);
     expect(pane).not.toContain("<select");
     const frag = publicSource("app.d/mcp.js");
     expect(frag).not.toMatch(/el\("select"|createElement\("select"|innerHTML|insertAdjacentHTML|fillMarkdown|\.style\./);

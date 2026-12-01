@@ -18,7 +18,7 @@
   const COMMENT_URL = /^https:\/\/github\.com\/[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}\/pull\/\d{1,9}#issuecomment-\d{1,20}$/;
   const s0 = (x, max) => (typeof x === "string" ? x.slice(0, max) : "");
   const n0 = (x) => (Number.isSafeInteger(x) && x >= 0 ? x : 0);
-  /** A refusal's params as the server kept them (gh_unsafe_project's project): plain names and short values only. */
+  /** A refusal's params as the server kept them (gh_unsafe_project's project: made by no server since Stage 6.5j, D354, but a proposal an older version stored may carry it): plain names and short values only. */
   const params0 = (o) => (o && typeof o === "object" && !Array.isArray(o)
     ? Object.fromEntries(Object.entries(o).filter(([k, v]) => /^[a-z][A-Za-z]{0,19}$/.test(k) && (typeof v === "string" || Number.isSafeInteger(v))).slice(0, 4).map(([k, v]) => [k, typeof v === "string" ? v.slice(0, 80) : v]))
     : {});

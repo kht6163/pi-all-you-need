@@ -30,7 +30,7 @@ import { join } from "node:path";
 import * as A from "../src/agent.ts";
 import { extensionDefaults } from "../src/features/extensions.ts";
 import { attribute, clip, oneLine, quoted, unfence } from "../src/fence.ts";
-import { allowedGhArgs, argvHost, createGhRunner, ghArgs, ghEnv, GhError, ghErrorKind, ghHostListed, ghPath, holds, isBranch, isHost, LOGIN, parsePr, parseRemote, prUrl, prUrlParts, refName, sameRef, sameRepo, sensitiveHostPaths, unsafeProject, type Gh, type GuardedProject } from "../src/github.ts";
+import { allowedGhArgs, argvHost, createGhRunner, ghArgs, ghEnv, GhError, ghErrorKind, ghHostListed, ghPath, holds, isBranch, isHost, LOGIN, parsePr, parseRemote, prUrl, prUrlParts, refName, sameRef, sameRepo, sensitiveHostPaths, type Gh, type HostPath } from "../src/github.ts";
 import { defineDoc, SessionFailed, StorageRequestError } from "@earendil-works/pi-durable";
 import { maskAll, registerSecret } from "../src/mask.ts";
 import { viewState } from "../src/durable-views.ts";
@@ -275,7 +275,7 @@ describe("the read-only allowlist and the runner", () => {
     expect([out.every((o) => String(o).startsWith("x:")), Date.now() - t0 < 2000]).toEqual([true, true]);
   }, 20_000);
 
-  test("Stage 3.4z: the unsafe-project guard's folders, equals or holds (whole segments, links followed); a project inside PIAYN_HOME is fine (what MCP's and SSH's guards still use); Stage 6.5j (D354): the gh runner takes no project list and runs gh whatever a project holds", async () => {
+  test("Stage 3.4z: the server's sensitive folders, equals or holds (whole segments, links followed); a folder inside PIAYN_HOME holds none (what MCP's argument guard still uses); Stage 6.5j (D354): the gh runner takes no project list and runs gh whatever a project holds", async () => {
     const dir = join(tmp, "guard");
     const home = join(dir, "piayn-home"), xdg = join(dir, "xdg"), cfg = join(xdg, "gh"), bin = join(dir, "bin"), links = join(dir, "links"), runUser = join(dir, "run-user"), tmuxTmp = join(dir, "tmuxtmp");
     for (const d of [home, join(home, "workspace"), cfg, bin, links, runUser, join(dir, "elsewhere")]) mkdirSync(d, { recursive: true });
@@ -298,21 +298,26 @@ describe("the read-only allowlist and the runner", () => {
     // equals or holds, by whole path segments
     expect([holds("/tmp", "/tmp/tmux-1000"), holds("/", "/x"), holds("/x", "/x"), holds("/tmp/tmux-100", "/tmp/tmux-1000"), holds("/tmp/tmux-1000x", "/tmp/tmux-1000"), holds("/tmp/tmux-1000/a", "/tmp/tmux-1000")])
       .toEqual([true, true, true, false, false, false]);
-    const P = (path: string, name = "") => ({ path, name });
+    // (Stage 6.6q: the guard's own comparison, unsafeProject, is gone with its last caller; the first sensitive folder a
+    // folder holds, as written or through its realpath, by whole segments)
+    const held = (folder: string, sensitive: HostPath[]) => {
+      const forms = new Set([folder, (() => { try { return realpathSync(folder); } catch { return folder; } })()]);
+      return sensitive.find((s) => [...forms].some((f) => holds(f, s.path)))?.what;
+    };
     expect([
-      unsafeProject([P(join(dir, "elsewhere"), "fine"), P(xdg, "dotfiles")], paths), // holds gh's config folder
-      unsafeProject([P(cfg, "gh-config")], paths), // is it
-      unsafeProject([P(dir)], paths), // holds them all: named after its folder (no name given)
-      unsafeProject([P(join(home, "workspace"), "legacy"), P(join(cfg, "sub"), "inside"), P(join(dir, "elsewhere"), "fine"), P("relative/x", "odd")], paths), // inside one is fine
-    ]).toEqual([{ project: "dotfiles", what: "gh's config folder" }, { project: "gh-config", what: "gh's config folder" }, { project: "guard", what: "PIAYN_HOME" }, undefined]);
-    // a project given as a link: its realpath counts; a name is one masked line
+      held(xdg, paths), // holds gh's config folder
+      held(cfg, paths), // is it
+      held(dir, paths), // holds them all: PIAYN_HOME first
+      [join(home, "workspace"), join(cfg, "sub"), join(dir, "elsewhere")].map((f) => held(f, paths)), // inside one: none
+    ]).toEqual(["gh's config folder", "gh's config folder", "PIAYN_HOME", [undefined, undefined, undefined]]);
+    // a folder given as a link: its realpath counts
     symlinkSync(dir, join(tmp, "guard-link"));
-    expect(unsafeProject([P(join(tmp, "guard-link"), `two\nlines ${TOKEN}`)], paths)).toEqual({ project: "two lines [REDACTED]", what: "PIAYN_HOME" });
+    expect(held(join(tmp, "guard-link"), paths)).toBe("PIAYN_HOME");
     // the shape of the production layout (a project in ~/project, PIAYN_HOME ~/.piayn, gh in /usr/bin): nothing trips;
-    // a project at $HOME, /tmp or / does
+    // a folder at $HOME, /tmp or / does
     const prod = sensitiveHostPaths({ home: "/home/u/.piayn", envs: [{ HOME: "/home/u", XDG_RUNTIME_DIR: "/run/user/1000", DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/1000/bus" }], binaries: ["/usr/bin/gh"], uid: 1000 });
-    expect([unsafeProject([P("/home/u/project/app"), P("/home/u/.piayn/workspace")], prod), unsafeProject([P("/home/u")], prod)?.what, unsafeProject([P("/tmp")], prod)?.what, unsafeProject([P("/")], prod)?.what])
-      .toEqual([undefined, "PIAYN_HOME", "tmux's socket folder", "PIAYN_HOME"]);
+    expect(["/home/u/project/app", "/home/u/.piayn/workspace", "/home/u", "/tmp", "/"].map((f) => held(f, prod)))
+      .toEqual([undefined, undefined, "PIAYN_HOME", "tmux's socket folder", "PIAYN_HOME"]);
 
     // the runner (Stage 6.5j, D354): no project list; the checks refuse before the budget (one call an hour) and any spawn
     // (gh's config sending its requests to a socket); gh, found through the link, then runs within its budget
@@ -334,15 +339,14 @@ describe("the read-only allowlist and the runner", () => {
     const dir = realpathSync(join(tmp, "guard2"));
     const home = join(dir, "piayn-home"), proj = join(dir, "dotfiles"), h = join(dir, "h"), h2 = join(dir, "h2"), bin = join(dir, "bin"), cfg = join(dir, "ghcfg");
     for (const d of [home, join(proj, "cfg"), join(proj, "x"), h, join(h2, ".config"), bin, cfg]) mkdirSync(d, { recursive: true });
-    const P = (path: string, name = ""): GuardedProject => ({ path, name });
     // ~/.config a link into a project and ~/.config/gh not made yet (gh signed in through GH_TOKEN): the project holds it
     symlinkSync(join(proj, "cfg"), join(h, ".config"));
     const linked = sensitiveHostPaths({ home, envs: [{ HOME: h }], binaries: [] });
     expect(linked.filter((p) => p.what === "gh's config folder").map((p) => p.path)).toEqual([join(h, ".config", "gh"), join(proj, "cfg", "gh")]);
-    expect(unsafeProject([P(proj, "dotfiles")], linked)).toEqual({ project: "dotfiles", what: "gh's config folder" });
+    expect(linked.filter((p) => holds(proj, p.path)).map((p) => p.what)).toEqual(["gh's config folder"]);
     // ~/.config/gh a link to a folder a project could still make: through its target
     symlinkSync(join(proj, "x", "gh"), join(h2, ".config", "gh"));
-    expect(unsafeProject([P(proj, "dotfiles")], sensitiveHostPaths({ home, envs: [{ HOME: h2 }], binaries: [] }))).toEqual({ project: "dotfiles", what: "gh's config folder" });
+    expect(sensitiveHostPaths({ home, envs: [{ HOME: h2 }], binaries: [] }).filter((p) => holds(proj, p.path)).map((p) => p.what)).toEqual(["gh's config folder"]);
 
     const ghBin = join(bin, "gh"), starts = join(dir, "starts"), release = join(dir, "release");
     writeFileSync(ghBin, `#!/bin/bash\necho x >> ${JSON.stringify(starts)}\nwhile [ ! -e ${JSON.stringify(release)} ]; do sleep 0.02; done\nprintf ok\n`);
@@ -670,7 +674,7 @@ const notFound = () => new GhError("not_found", "HTTP 404: Not Found");
 const fakeGh: Gh = async (args) => {
   if (!allowedGhArgs(args)) throw new Error(`not allowed: ${args.join(" ")}`);
   const h = argvHost(args);
-  if (h !== undefined && !fake.hosts.has(h)) { fake.refusedHosts.push(h); throw new GhError("host", `gh is not signed in to ${h}`, undefined, h); }
+  if (h !== undefined && !fake.hosts.has(h)) { fake.refusedHosts.push(h); throw new GhError("host", `gh is not signed in to ${h}`, h); }
   fake.calls.push([...args]);
   // the argv without its host; api paths keyed by refName (pr / run: their --repo value is refName already)
   const a = args[0] === "api" && args[1] === "--hostname" ? ["api", ...args.slice(3)] : [...args];
@@ -1316,9 +1320,9 @@ describe("the watch in an agent (stub model, fake gh, harness clock)", () => {
     expect([refused.status, refused.code, refused.params, refused.message]).toEqual([403, "prw_host_signed_out", { host: "[REDACTED].example" }, "gh is not signed in to [REDACTED].example"]);
     expect(logs.at(-1)).toBe(`session ${c4.id}: PR watch start refused (prw_host_signed_out: [REDACTED].example)`);
     expect(logs.some((l) => l.includes(label))).toBe(false);
-    const e = refusalOf(new GhError("host", "gh is not signed in to ghe9.example.com", undefined, "ghe9.example.com"));
+    const e = refusalOf(new GhError("host", "gh is not signed in to ghe9.example.com", "ghe9.example.com"));
     expect([e.status, e.code, e.params, e.message]).toEqual([403, "prw_host_signed_out", { host: "ghe9.example.com" }, "gh is not signed in to ghe9.example.com"]);
-    expect(refusalOf(new GhError("host", "x", undefined, "Not A Host")).code).toBe("prw_gh_failed"); // (only a host that passed isHost is shown)
+    expect(refusalOf(new GhError("host", "x", "Not A Host")).code).toBe("prw_gh_failed"); // (only a host that passed isHost is shown)
     expect(fake.calls.every((a) => allowedGhArgs(a))).toBe(true);
   }, 30_000);
 

@@ -69,11 +69,11 @@ export const STDERR_MAX = 64 * 1024;
  * Why a call to gh failed: missing (no gh), signed_out, rate_limited, not_found, budget (our hourly budget),
  * unsafe_config (gh's config sets http_unix_socket), changed (gh's file is not the one the server started with), host
  * (gh has no stored login for the Enterprise host the call names: `host` is that host, Stage 3.4j), failed. (Stage 6.5j,
- * D354: unsafe_project went with the unsafe-project guard; `params` is set by nothing since.)
+ * D354: unsafe_project went with the unsafe-project guard; Stage 6.6q: its `params` too, set by nothing since.)
  */
 export type GhErrorKind = "missing" | "signed_out" | "rate_limited" | "not_found" | "budget" | "unsafe_config" | "changed" | "host" | "failed";
 export class GhError extends Error {
-  constructor(readonly kind: GhErrorKind, message: string, readonly params?: { project: string; what: string }, readonly host?: string) { super(message); }
+  constructor(readonly kind: GhErrorKind, message: string, readonly host?: string) { super(message); }
 }
 /** Runs gh with an argv `ghArgs` built; resolves to its stdout (RAW: mask before showing), rejects with a GhError. */
 export type Gh = (args: readonly string[], signal?: AbortSignal) => Promise<string>;
@@ -362,18 +362,17 @@ export function ghPath(from: Record<string, string | undefined> = process.env): 
   return found && found.startsWith("/") ? found : undefined;
 }
 
-// ---- the unsafe-project guard's folders (Stage 3.4z, D117; security review S1). Since Stage 6.5j (D354) no gh, push or
-// token call looks at the projects, since 6.5k no MCP server, since 6.6a (D355) no SSH host; what is left here serves
-// MCP's argument guard (sensitiveHostPaths, holds: an argument reaching piayn's own files). (unsafeProject,
-// unsafeProjects and projectInside have no caller in src/ now: tests only, until the next name clean-up.)
-/** A registered project as the guard sees it (src/projects.ts Project: its folder and its name). */
+// ---- the server's sensitive folders (Stage 3.4z, D117's unsafe-project guard then; security review S1). Since Stage
+// 6.5j (D354) no gh, push or token call looks at the projects, since 6.5k no MCP server, since 6.6a (D355) no SSH host;
+// what is left here serves MCP's argument guard (sensitiveHostPaths, holds: an argument reaching piayn's own files).
+// (Stage 6.6q: the guard's project comparisons unsafeProject, unsafeProjects and projectInside, which nothing called any
+// more, are gone.)
+/** A registered project as MCP's warnings see it (src/projects.ts Project: its folder and its name; src/mcp/host.ts). */
 export type GuardedProject = { readonly path: string; readonly name: string };
 /** A folder a host process of the server depends on, and what it is (for the log and the note: never shown as a path). */
 export type HostPath = { path: string; what: string };
-/** Which project made a guard refuse (its name: the one the user gave, else its folder's last part) and why. */
-export type UnsafeProject = { project: string; what: string };
 export type HostPathOptions = {
-  /** $PIAYN_HOME (the server's data: projects.json, the sandbox's runtime folder, gh's cwd, Stage 3.5's mirrors). */
+  /** $PIAYN_HOME (the server's data: projects.json, its run folder, gh's cwd, Stage 3.5's mirrors). */
   home: string;
   /** The environments to read the folders from (gh's own and the server's: every folder named in any of them counts). */
   envs: readonly Record<string, string | undefined>[];
@@ -434,47 +433,6 @@ export function sensitiveHostPaths(o: HostPathOptions): HostPath[] {
     add(dirname(realOr(b!)), "gh's folder");
   }
   return out;
-}
-
-/** A project's name for the log and the refusal: the one it was given, else its folder's last part (never the path). */
-const nameOf = (p: GuardedProject): string => maskClip(String(p.name || basename(p.path) || "/"), 80, { tidy: (t) => t.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\s]+/gu, " ").trim() }) || "?";
-
-/** The first project whose folder (as written, or its realpath) equals or holds one of `sensitive`; undefined: none. */
-export function unsafeProject(projects: readonly GuardedProject[], sensitive: readonly HostPath[]): UnsafeProject | undefined {
-  for (const p of projects) {
-    if (typeof p?.path !== "string" || !isAbsolute(p.path)) continue;
-    const folders = new Set([resolve(p.path), realOr(p.path)]);
-    for (const s of sensitive) for (const f of folders) if (holds(f, s.path)) return { project: nameOf(p), what: s.what };
-  }
-  return undefined;
-}
-/**
- * Every (project, folder) pair unsafeProject would refuse for, in its order (the first is unsafeProject's answer; Stage
- * 3.7x): a latch ("gh's folder", git's folders) is decided from all of them, not only the first (a project that is the
- * user's $HOME holds $PIAYN_HOME first, and gh's ~/.local/bin too).
- */
-export function unsafeProjects(projects: readonly GuardedProject[], sensitive: readonly HostPath[]): UnsafeProject[] {
-  const out: UnsafeProject[] = [];
-  for (const p of projects) {
-    if (typeof p?.path !== "string" || !isAbsolute(p.path)) continue;
-    const folders = new Set([resolve(p.path), realOr(p.path)]);
-    for (const s of sensitive) if ([...folders].some((f) => holds(f, s.path))) out.push({ project: nameOf(p), what: s.what });
-  }
-  return out;
-}
-/**
- * The first project that lies INSIDE one of `dirs` (as written or its realpath, either side): D117's guard looks one way
- * only (a project holding a folder), so a folder whose contents a host process uses also refuses a project in it (Stage
- * 3.7x: gh's working folder, as push's review A4 did for data/push). Undefined: none.
- */
-export function projectInside(projects: readonly GuardedProject[], dirs: readonly HostPath[]): UnsafeProject | undefined {
-  const forms = dirs.flatMap((d) => (abs(d.path) ? [...new Set([resolve(d.path), realOr(d.path)])].map((path) => ({ path, what: d.what })) : []));
-  for (const p of projects) {
-    if (typeof p?.path !== "string" || !isAbsolute(p.path)) continue;
-    const folders = new Set([resolve(p.path), realOr(p.path)]);
-    for (const d of forms) for (const f of folders) if (holds(d.path, f)) return { project: nameOf(p), what: d.what };
-  }
-  return undefined;
 }
 
 /** gh's config folder as gh finds it in its environment: GH_CONFIG_DIR, else $XDG_CONFIG_HOME/gh, else ~/.config/gh. */
@@ -887,7 +845,7 @@ export function createGhRunner(o: GhRunnerOptions): Gh {
     // an Enterprise host: only one gh has a stored login for (before the budget and the call's own slot)
     const h = argvHost(args);
     if (h !== undefined && !isHost(h)) throw new GhError("failed", "refused: not an allowed gh call");
-    if (h !== undefined && !(await signedIn(h, signal))) throw new GhError("host", `gh is not signed in to ${h}`, undefined, h);
+    if (h !== undefined && !(await signedIn(h, signal))) throw new GhError("host", `gh is not signed in to ${h}`, h);
     return exec(args, signal, h !== undefined || args[0] === "config" ? envHost : env, true);
   };
 }
