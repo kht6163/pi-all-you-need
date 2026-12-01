@@ -159,10 +159,10 @@ export const SSH_LIMITS = {
   /** ssh's own stderr kept per spawn (masked, for classify only) */
   stderrBytes: 4096,
   /**
-   * the static read of the config (src/ssh/config-scan.ts: the summary's Match exec, no check since Stage 6.6c, D358):
+   * the static read of the config (src/ssh/config-read.ts, config-scan.ts until Stage 6.6s: the summary's Match exec, no check since Stage 6.6c, D358):
    * Include depth, files, bytes per file (also -G's output cap); GET /api/ssh/aliases reads this much of ~/.ssh/config
    */
-  scan: { depth: 16, files: 64, fileBytes: 262_144 },
+  configRead: { depth: 16, files: 64, fileBytes: 262_144 },
   aliasBytes: 262_144,
   /** the helper protocol (§6.3): a frame's payload, a JSON line, the junk before the sync line, the probe's output */
   frameBytes: 16 * 1024 * 1024,

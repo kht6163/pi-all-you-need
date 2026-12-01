@@ -5,12 +5,12 @@
 // the caps: skipped, the rest still read; tests/ssh-transport.test.ts "(Stage 6.6c, D358)" connects through such a
 // config). The aliases list of GET /api/ssh/aliases.
 // Run:
-//   bun test tests/ssh-config-scan.test.ts
+//   bun test tests/ssh-config-read.test.ts
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { destOk } from "../src/ssh/argv.ts";
-import { configAliases, lineOf, LOOK_MAX, readSshConfig, splitWords } from "../src/ssh/config-scan.ts";
+import { configAliases, lineOf, LOOK_MAX, readSshConfig, splitWords } from "../src/ssh/config-read.ts";
 import { SSH_LIMITS } from "../src/ssh/types.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 
@@ -102,7 +102,7 @@ describe("readSshConfig", () => {
     const fifo = join(tmp, `fifo-${TAG}`);
     Bun.spawnSync(["mkfifo", fifo]);
     const big = join(tmp, `big-${TAG}`);
-    writeFileSync(big, `# ${"x".repeat(SSH_LIMITS.scan.fileBytes)}\n`);
+    writeFileSync(big, `# ${"x".repeat(SSH_LIMITS.configRead.fileBytes)}\n`);
     for (const f of [dir, fifo, big]) expect([f, readSshConfig({ file: f, home: tmp, user: "u", env: {} })]).toEqual([f, { files: [], matchExec: true }]);
     const inc = account(`Include ${big}\n`);
     expect(inc.read()).toEqual({ files: [join(inc.home, ".ssh", "config")], matchExec: true });
@@ -110,13 +110,13 @@ describe("readSshConfig", () => {
     // an Include loop stops at the depth cap (ssh's own 16), a glob of many files at the file cap
     const loop = join(tmp, `loop-${TAG}.conf`);
     writeFileSync(loop, `Include ${loop}\n`);
-    expect(readSshConfig({ file: loop, home: tmp, user: "u", env: {} })).toMatchObject({ matchExec: true, files: { length: SSH_LIMITS.scan.depth + 1 } });
+    expect(readSshConfig({ file: loop, home: tmp, user: "u", env: {} })).toMatchObject({ matchExec: true, files: { length: SSH_LIMITS.configRead.depth + 1 } });
     const many = join(tmp, `many-${TAG}`);
     mkdirSync(many);
     for (let i = 0; i < 70; i++) writeFileSync(join(many, `c${String(i).padStart(2, "0")}.conf`), "");
     const top = join(tmp, `many-${TAG}.conf`);
     writeFileSync(top, `Include ${many}/*.conf\n`);
-    expect(readSshConfig({ file: top, home: tmp, user: "u", env: {} })).toMatchObject({ matchExec: true, files: { length: SSH_LIMITS.scan.files } });
+    expect(readSshConfig({ file: top, home: tmp, user: "u", env: {} })).toMatchObject({ matchExec: true, files: { length: SSH_LIMITS.configRead.files } });
     // a glob over a folder of more names than one read looks at: nothing of it read
     const wide = join(tmp, `wide-${TAG}`);
     mkdirSync(wide);

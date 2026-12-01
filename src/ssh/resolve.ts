@@ -75,10 +75,10 @@ export class ResolveFailed extends Error {
   constructor(readonly reason: SshReason, readonly line: string, readonly params?: Record<string, unknown>) { super(`ssh -G failed (${reason}): ${line}`); }
 }
 
-/** Runs -G for the target and its hops (see the module comment). `matchExec`: whether the config has a Match exec (config-scan.ts readSshConfig). */
+/** Runs -G for the target and its hops (see the module comment). `matchExec`: whether the config has a Match exec (config-read.ts readSshConfig). */
 export async function resolveTarget(ctx: SshRunContext, t: Target, o: { home: string; matchExec: boolean }): Promise<Resolved> {
   const g1 = async (x: Target) => {
-    const r = await runShort(ctx, "resolve", resolveArgs(x), { timeoutMs: 15_000, outMax: SSH_LIMITS.scan.fileBytes });
+    const r = await runShort(ctx, "resolve", resolveArgs(x), { timeoutMs: 15_000, outMax: SSH_LIMITS.configRead.fileBytes });
     if (r.code !== 0) throw new ResolveFailed(r.timedOut ? "config_error" : classify(r.err) === "unreachable" ? "config_error" : classify(r.err), stderrLine(r.err) || (r.timedOut ? "timed out" : `exit ${r.code}`));
     return r.out;
   };

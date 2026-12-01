@@ -1,5 +1,6 @@
 /**
- * The static read of the owner's ssh config (Stage 3.9c, D161; since Stage 6.6c, D358, it checks nothing): whether the
+ * The static read of the owner's ssh config (Stage 3.9c, D161; since Stage 6.6c, D358, it checks nothing; src/ssh/config-scan.ts,
+ * its ScanError and SSH_LIMITS.scan until Stage 6.6s named it after the check it was): whether the
  * config or one of its Includes has a `Match exec` (the resolve summary's matchExec, the confirm dialog's "these
  * settings run a program": `ssh -G` does not say, and it runs it), and the add form's Host names (configAliases).
  * Runs nothing.
@@ -18,7 +19,7 @@
  * Read: PIAYN_SSH_CONFIG or ~/.ssh/config of the account's pw_dir, and every Include (absolute, ~, ${ENV}, %d / %u,
  * a relative name in ~/.ssh, glob(7) wildcards, a host's token such as %h as a wildcard: every file it could be; every
  * line, whatever Host / Match block it is in: a condition is decided at connect time). Bounded, on the server's thread
- * (SSH_LIMITS.scan: Include depth 16, as ssh's own, 64 files, 256 KiB each; LOOK_MAX names in all) and never an error:
+ * (SSH_LIMITS.configRead: Include depth 16, as ssh's own, 64 files, 256 KiB each; LOOK_MAX names in all) and never an error:
  * a missing file, a line or a quote ssh would not read and an unset ${VAR} (ssh fails on it: -G) are skipped; a file
  * that is there but will not do (not a regular file — a FIFO is never waited for —, too big, unreadable), ~user and a cap
  * reached make matchExec true (its Match exec cannot be ruled out: the dialog warns rather than hides).
@@ -45,8 +46,8 @@ export type ReadOptions = {
 };
 
 /** A line or a word ssh would not read (configAliases and readSshConfig skip it). */
-class ScanError extends Error {}
-const fail = (msg: string): never => { throw new ScanError(msg); };
+class Unreadable extends Error {}
+const fail = (msg: string): never => { throw new Unreadable(msg); };
 
 /**
  * A config file's text: null when it is missing; throws when it will not do. Looked at before it is opened (a device is
@@ -54,7 +55,7 @@ const fail = (msg: string): never => { throw new ScanError(msg); };
  */
 function readFile(file: string): string | null {
   try { if (!statSync(file).isFile()) fail(`${file}: not a regular file`); } catch (e: any) {
-    if (e instanceof ScanError) throw e;
+    if (e instanceof Unreadable) throw e;
     if (e?.code === "ENOENT" || e?.code === "ENOTDIR") return null;
     return fail(`${file}: cannot be read (${e?.code ?? "error"})`);
   }
@@ -66,7 +67,7 @@ function readFile(file: string): string | null {
   try {
     const st = fstatSync(fd);
     if (!st.isFile()) fail(`${file}: not a regular file`);
-    const max = SSH_LIMITS.scan.fileBytes;
+    const max = SSH_LIMITS.configRead.fileBytes;
     if (st.size > max) fail(`${file}: over ${max} bytes`);
     const buf = Buffer.alloc(max + 1);
     let n = 0;
@@ -108,7 +109,7 @@ export function lineOf(raw: string): [string, string] | undefined {
 }
 
 /** How many names one read may look at in all (glob candidates and files tried): it runs on the server's thread. */
-export const LOOK_MAX = SSH_LIMITS.scan.files * 64;
+export const LOOK_MAX = SSH_LIMITS.configRead.files * 64;
 /** What a read has left to look at, and whether a Match exec cannot be ruled out. */
 type ReadState = { look: number; unsure: boolean };
 
@@ -170,7 +171,7 @@ export function readSshConfig(o: ReadOptions): ConfigRead {
   const st: ReadState = { look: LOOK_MAX, unsure: false };
   const sshDir = join(o.home, ".ssh");
   const visit = (file: string, depth: number) => {
-    if (depth > SSH_LIMITS.scan.depth || files.length >= SSH_LIMITS.scan.files || --st.look < 0) { st.unsure = true; return; }
+    if (depth > SSH_LIMITS.configRead.depth || files.length >= SSH_LIMITS.configRead.files || --st.look < 0) { st.unsure = true; return; }
     let text: string | null;
     // (there but will not do: ssh may still read it)
     try { text = readFile(file); } catch { st.unsure = true; return; }

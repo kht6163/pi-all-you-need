@@ -14,7 +14,7 @@
  *   readiness (failed / latched by what its stderr says), then the probe (a hook: 3.9d / 3.9e give the helper's; by
  *   default a short channel's echo), then ready.
  * No static check of the owner's config runs before ssh any more (Stage 6.6c, D358; no project is compared since Stage
- * 6.6a, D355): a config ssh can use connects, whatever programs and shell it runs (src/ssh/config-scan.ts says why).
+ * 6.6a, D355): a config ssh can use connects, whatever programs and shell it runs (src/ssh/config-read.ts says why).
  * Every master logs in through the auth relay (3.9c2, src/ssh/askpass.ts): keys first as the config says, then a
  * question to the UI (state auth); a request with a person (`interactive`) waits for the answer, one without fails at
  * once with ssh_auth_needed while the question stays up; a cancel or the time running out ends it auth_needed. The
@@ -33,7 +33,7 @@ import { fingerprint, knownState, PiaynKnownHosts, scannedKeys, type ScannedKey 
 import { checkClient, madeEnv, setprivPath, stillPinned, type ClientState } from "./binary.ts";
 import { classify, stderrLine } from "./classify.ts";
 import { ChannelBudget, openChannel } from "./channels.ts";
-import { readSshConfig } from "./config-scan.ts";
+import { readSshConfig } from "./config-read.ts";
 import { reasonError, SshError } from "./errors.ts";
 import type { SshHosts } from "./hosts.ts";
 import { killMaster, reapMasters, socketPath, socketPathOk, spawnMaster, stopMaster, waitReady, type MasterProc } from "./master.ts";

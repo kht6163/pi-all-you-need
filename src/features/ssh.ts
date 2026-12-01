@@ -44,7 +44,7 @@ import { maskDeep } from "../mask.ts";
 import type { Backends } from "../backend.ts";
 import type { ProjectStore } from "../projects.ts";
 import { destOk } from "../ssh/argv.ts";
-import { configAliases, readAliasesFile } from "../ssh/config-scan.ts";
+import { configAliases, readAliasesFile } from "../ssh/config-read.ts";
 import { SshError } from "../ssh/errors.ts";
 import { SshHosts, type StoredHost } from "../ssh/hosts.ts";
 import { remoteHelperBundle } from "../ssh/helper-client.ts";

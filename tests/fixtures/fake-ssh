@@ -149,7 +149,7 @@ function readConfig(host) {
       continue;
     }
     if (!on) continue;
-    if (k === "include") continue; // the fake reads one file (src/ssh/config-scan.ts reads Includes statically: the summary's Match exec)
+    if (k === "include") continue; // the fake reads one file (src/ssh/config-read.ts reads Includes statically: the summary's Match exec)
     if (k === "identityfile") { ids.push(v); continue; }
     if (!opts.has(k)) opts.set(k, v.replace(/^"(.*)"$/, "$1"));
   }
