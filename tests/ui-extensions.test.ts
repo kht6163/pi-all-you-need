@@ -272,6 +272,9 @@ describe("Settings > Extensions in the page", () => {
     expect(["app.d/host-mode.js", "lib.d/host-mode.js", "css.d/host-mode.css"].filter((f) => existsSync(join(ROOT, "public", f)))).toEqual([]);
     const app = appSource();
     for (const h of ["projectRow", "projectChip", "pickerFoot"]) expect([h, hookFns(app, h)]).toEqual([h, []]);
+    // (Stage 6.6r) and the three seams themselves: not in the hooks' list, emitted nowhere in the page
+    const declared: string[] = JSON.parse(/const App = window\.PiaynLib\.hookRegistry\((\[[^\]]*\])\);/.exec(app)![1]!);
+    expect(["projectRow", "projectChip", "pickerFoot"].filter((h) => declared.includes(h) || sources.some((s) => s.src.includes(`emit("${h}"`)))).toEqual([]);
     expect(sseRegs(app).filter((r) => /^hm[A-Z]/.test(r.fn)).map((r) => r.fn)).toEqual([]);
     expect(["host-projects", "/sandbox`", "hostMode", "shield-off", "sp-sandbox", "hm-chip", "hm-pk-note"].filter((w) => sources.some((s) => !isDictionary(s.name) && s.src.includes(w)))).toEqual([]);
     expect(Object.keys(UI).filter((k) => /^hostMode/.test(k))).toEqual([]);

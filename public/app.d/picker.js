@@ -219,7 +219,6 @@ function syncPickerFoot() {
   if (proj) sq.dataset.color = projectColor(proj);
   const ok = !!tg;
   $("pk-sel-why").textContent = !tg ? "" : proj ? t("picker.isProject", { name: projectLabel(proj) }) : tg.writable === false ? t("picker.readOnly") : "";
-  App.emit("pickerFoot", tg, p, $("pk-sel-why")); // (Stage 4.7g) a feature's note (none since Stage 6.5b)
   $("pk-open").disabled = !ok || !!(p && p.busy);
 }
 function pickerSelect(b) {

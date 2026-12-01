@@ -70,7 +70,6 @@ function spRow(p) {
   const rename = spButton("icon-btn", "pencil", t("settings.projects.rename"), "rename");
   const remove = spButton("icon-btn sp-remove", "trash", t("project.delete"), "remove");
   acts.append(colorBtn, modelBtn, rename, remove);
-  App.emit("projectRow", p, txt, acts); // (Stage 4.7c) a feature's own line and button (none since Stage 6.5b)
   main.append(projSq(p, "sp-sq"), txt, acts);
   row.append(main);
   if (spColor === p.id) {

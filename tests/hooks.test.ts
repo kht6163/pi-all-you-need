@@ -281,8 +281,6 @@ describe("app.js registrations", () => {
       composeText: ["", "x"], // (Stage 4.1h)
       sessionView: ["", "view", "view, ctx"], // (Stage 4.1e)
       sessionStream: ["", "id", "sid"], // (Stage 4.5c)
-      projectRow: ["", "p", "p, txt", "p, txt, acts"], // (Stage 4.7c)
-      projectChip: ["", "p", "p, chip"], pickerFoot: ["", "tg", "tg, pk", "tg, pk, why"], // (Stage 4.7g)
       notAPage: ["", "id", "id, state"], // (Stage 4.7z)
       quoteOffer: ["", "row", "row, passage"], // (Stage 5.0u)
       quoteStrips: ["", "row", "row, sid", "row, sid, count"], // (Stage 5.6n)

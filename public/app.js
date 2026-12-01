@@ -88,17 +88,8 @@ addEventListener("popstate", () => backStack.onPop());
 //   server sends only what is new; Stage 4.6a: also "delta=1", every later state as only what changed) and takes each
 //   state the stream sends (take(state): the state to draw, or null for none now). None (or a throw): the stream as
 //   before (app.d/device-cache.js)
-// Stage 4.7c (D220): Settings > Projects' rows:
-// - "projectRow" (p, txt, acts): spRow, after it built a project's row: a feature adds a line of its own under the
-//   row's text (txt, its .sp-text) and a button among its actions (acts, .sp-actions; data-act of its own: the list's
-//   click handler leaves unknown ones alone, the focus comes back by it). No handler since Stage 6.5b (D353: the host
-//   mode's sandbox line and button, app.d/host-mode.js, are gone); the same for the two below
-// Stage 4.7g: the topbar's project chip and the folder picker's foot:
-// - "projectChip" (p, chip): syncProjectChip, after it filled the chip (p the project it shows, null while it is
-//   hidden): a feature adds a mark of its own to it and to its label (the host mode's shield until Stage 6.5b)
-// - "pickerFoot" (tg, pk, why): syncPickerFoot, after the selected folder's line: tg the folder Open takes (null: none;
-//   tg.projectId when it is a project already), pk the picker (pk.host: an SSH host's folder), why the line's note
-//   (#pk-sel-why, refilled at every sync): a feature appends a note of its own (the host mode's until Stage 6.5b)
+// (Stage 4.7c's "projectRow" and 4.7g's "projectChip" and "pickerFoot", the host mode's seams, had no handler since
+// Stage 6.5b, D353: gone since Stage 6.6r)
 // Stage 4.7z (D236): a session that is not a page:
 // - "notAPage" (id, state): through App.first, before a session opens as a page: a handler that returns true takes the
 //   id (its own view shows it, e.g. PiP's panel) and nothing opens. From openSession (no state: what the page knows)
@@ -143,9 +134,6 @@ const App = window.PiaynLib.hookRegistry([
   "composeText",
   "sessionView",
   "sessionStream",
-  "projectRow",
-  "projectChip",
-  "pickerFoot",
   "notAPage",
   "quoteOffer",
   "quoteStrips",
@@ -1424,7 +1412,7 @@ radioGroup($("side-view"), (b) => setSideView(b.dataset.side));
 function syncProjectChip() {
   const chip = $("proj-chip"), pid = current ? currentProjectId() : newTarget(), p = pid ? projectById(pid) : null;
   chip.hidden = !p;
-  if (!p) { App.emit("projectChip", null, chip); return; }
+  if (!p) return;
   const name = projectLabel(p), down = p.available === false;
   chip.querySelector(".proj-sq").dataset.color = projectColor(p);
   if ($("proj-chip-name").textContent !== name) $("proj-chip-name").textContent = name;
@@ -1432,7 +1420,6 @@ function syncProjectChip() {
   chip.title = `${label} · ${p.display || p.path}`;
   chip.setAttribute("aria-label", label);
   chip.classList.toggle("warn", down);
-  App.emit("projectChip", p, chip); // (Stage 4.7g) a feature's mark (none since Stage 6.5b)
 }
 $("proj-chip").onclick = () => {
   const pid = current ? currentProjectId() : newTarget();
