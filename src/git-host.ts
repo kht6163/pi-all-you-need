@@ -5,16 +5,20 @@
  * `data/push/<pid>/<owner>__<name>.git`, or a fresh quarantine repository `data/push/tmp/q-<hex>` per preview), never on
  * a repository the sandboxed agent can write, and writes to GitHub in one step only (push).
  *
- * Two places a git runs (§4.1, §4.4):
- * - on the host (`host`): init, ls-remote, fetch from GitHub, push, update-ref of the mirror's own refs. Under
- *   `prlimit --as 2 GiB --fsize PUSH_MIRROR_MAX --nofile 256` and `setpriv --pdeathsig KILL`, in its own process group
- *   (detached) with a group file data/run/pgids/push-<pid> (the sandbox's format: the boot reap and the 60 s prune kill
- *   what a dead server left), killed as a group (killGroup: git-remote-https and gh's credential helper too). Its cwd is
- *   gh's empty working folder (data/run/gh), its HOME the empty data/push/home (no ~/.netrc, review A3).
- * - in a minimal jail (`jail`): everything that parses objects the agent made (the bundle fetch, rev-parse, merge-base,
- *   rev-list, log, diff-tree, cat-file, show-index). bwrap with no network, no gh, no token, no project, no $PIAYN_HOME
- *   but the quarantine repository (read-write) and the mirror (read-only, its objects as an alternate set by the server's
- *   own environment variable); killed with killSandbox (src/project-sandbox.ts, D78).
+ * Two kinds of step (§4.1, §4.4), both started by src/host-launch.ts hostSpawn (Stage 6.3f, D349): under
+ * `prlimit --as 2 GiB --fsize PUSH_MIRROR_MAX --nofile 256` and `setpriv --pdeathsig KILL`, in its own process group
+ * (detached) with a group file data/run/pgids/push-<pid> (the boot reap and the 60 s prune kill what a dead server
+ * left), killed as a group (git-remote-https and gh's credential helper too):
+ * - `host`: init, ls-remote, fetch from GitHub, push, update-ref of the mirror's own refs. Its cwd is gh's empty working
+ *   folder (data/run/gh), its HOME the empty data/push/home (no ~/.netrc, review A3).
+ * - `jail` (the name kept): everything that parses objects the agent made (the bundle fetch, rev-parse, merge-base,
+ *   rev-list, log, diff-tree, cat-file, show-index), on the quarantine repository with the mirror's objects as an
+ *   alternate (the server's own environment variable), cwd and HOME the quarantine repository, gitJailEnv only: no gh,
+ *   no token, no D-Bus, no protocol but the bundle's file one, no credential helper. Until Stage 6.3f it ran in a bwrap
+ *   jail (no network, nothing of the computer but /usr, the quarantine repository and the mirror read-only); since D348
+ *   (the agent has the server account's rights) that jail no longer kept anything from the agent, and the steps' checks
+ *   (CI paths, secrets, the CAS lease, LFS, the allowlists below) are the owner's review of what goes out, not a
+ *   boundary (D349).
  *
  * Every argv is one the builders (`gitHostArgs`) make from checked values, and the runner rebuilds it again before any
  * spawn (`allowedGitHostArgs`): 40-hex object ids, branch names isPushBranch takes (`refs/heads/<b>` whole), the URL the
@@ -38,15 +42,12 @@
  * Nothing here imports src/agent.ts or src/server.ts.
  */
 import { spawnSync } from "node:child_process";
-import { chmodSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
-import type { Subprocess } from "bun";
 import { drain, fileIdentity, ghEnv, GhError, holds, hostGuardAll, isBranch, isRepo, PIPE_GRACE_MS, projectInside, STDERR_MAX, type GhChecks, type GuardedProject, type UnsafeProject } from "./github.ts";
 import { writeFileAtomic } from "./home.ts";
 import { errLine, maskAll, registerSecret } from "./mask.ts";
-import { killGroup, procStat } from "./mcp/procs.ts";
-import { killSandbox } from "./project-sandbox.ts";
-import { bwrapArgs, bwrapPath } from "./sandbox.ts";
+import { hostSpawn, type HostProc } from "./host-launch.ts";
 import { Semaphore } from "./semaphore.ts";
 import { Refusal } from "./refusal.ts";
 
@@ -326,7 +327,7 @@ export function gitHostEnv(proto: Proto, remote: GitRemote, o: { from: Record<st
   return { ...env, HOME: o.pushHome, PATH: "/usr/bin:/bin", LC_ALL: "C", ...GIT_FIXED, GIT_ALLOW_PROTOCOL: proto === "none" ? "" : proto === "file" ? "file" : remote.protocol };
 }
 /**
- * A jail git's environment (bwrap --setenv after --clearenv): PATH, LANG, LC_ALL, HOME = the quarantine repository, the
+ * A jail step git's environment (its whole environment): PATH, LANG, LC_ALL, HOME = the quarantine repository, the
  * fixed GIT_*, GIT_ALLOW_PROTOCOL, and the mirror's objects as the alternate (the server's value, never a repository's
  * config). No gh, no token, no D-Bus, nothing of the server's environment.
  */
@@ -337,7 +338,10 @@ export function gitJailEnv(proto: Proto, q: string, mirror: string): Record<stri
 // ---- the binary
 /**
  * The git to run, found when the server starts: PIAYN_GIT (an absolute path to an executable file) or `git` on the
- * server's PATH (absolute entries only), resolved with realpath, which must be under /usr/ (the jail sees /usr only).
+ * server's PATH (absolute entries only), resolved with realpath, which must be under /usr/. (Until Stage 6.3f because
+ * the jail saw /usr only; kept in D349 because a file under /usr is root's: a git found in a folder of the user's on
+ * the PATH, ~/.local/bin say, is one any agent could have put there before the server started, and push runs it with
+ * gh's credential helper.)
  */
 export function gitHostPath(from: Record<string, string | undefined> = process.env): { path: string; real: string } | undefined {
   let found: string | undefined;
@@ -560,21 +564,25 @@ export function createGitHost(o: GitHostOptions): GitHost {
   const take = (signal?: AbortSignal) => slots.take(signal);
   const give = () => slots.give();
 
-  /** One process: its output read (a consumer, or up to the step's cap), killed on time, abort, a cap or a stop. */
-  const spawnRead = async (step: GitStep, argv: string[], spawnOpts: { cwd?: string; env: Record<string, string>; detached: boolean }, r: GitRun, kill: (p: Subprocess) => void, after?: (p: Subprocess) => void) => {
+  /**
+   * One git (host-launch.ts hostSpawn: prlimit, setpriv, its own group and group file): its output read (a consumer, or
+   * up to the step's cap), killed with its group on time, abort, a cap or a stop, and when it ends (what it left).
+   */
+  const spawnRead = async (step: GitStep, args: string[], cwd: string, env: Record<string, string>, r: GitRun) => {
     const s = GIT_STEPS[step];
     const stdin = r.stdin === undefined ? "ignore" : typeof r.stdin === "string" ? new TextEncoder().encode(r.stdin) : r.stdin;
-    o.onSpawn?.(s.where, argv, spawnOpts.env);
-    let p: Subprocess;
-    try { p = Bun.spawn(argv, { ...spawnOpts, stdin, stdout: "pipe", stderr: "pipe" }); }
+    const launch = { argv: [git!.real, ...args], env, cwd, pgids, tag: "push", prefix: [PRLIMIT, `--as=${GIT_HOST_AS}`, `--fsize=${PUSH_MIRROR_MAX}`, "--nofile=256", "--"], requirePdeath: true, stdin };
+    let h: HostProc;
+    try { h = hostSpawn(launch); }
     catch (e: any) { throw new PushError(503, "push_git_missing", `git could not start: ${errLine(e)}`); }
-    after?.(p);
+    const p = h.proc;
     let why: "" | "timeout" | "abort" | "large" | "stop" = "";
-    const stop = (w: typeof why) => { if (!why) why = w; kill(p); };
+    const stop = (w: typeof why) => { if (!why) why = w; h.kill(); };
     const timer = setTimeout(() => stop("timeout"), o.timeouts?.[step] ?? s.timeoutMs);
     const onAbort = () => stop("abort");
     if (r.signal?.aborted) onAbort(); else r.signal?.addEventListener("abort", onAbort, { once: true });
     try {
+      o.onSpawn?.(s.where, h.argv, env);
       const cut = p.exited.then(() => Bun.sleep(PIPE_GRACE_MS));
       const out = r.consume ? consumeAll(p.stdout as ReadableStream<Uint8Array>, s.max, cut, r.consume, (w) => stop(w)) : drain(p.stdout as ReadableStream<Uint8Array>, s.max, false, cut, () => stop("large")).then((d) => d.text);
       const [stdout, err, code] = await Promise.all([out, drain(p.stderr as ReadableStream<Uint8Array>, STDERR_MAX, true, cut), p.exited]);
@@ -583,7 +591,8 @@ export function createGitHost(o: GitHostOptions): GitHost {
     } finally {
       clearTimeout(timer);
       r.signal?.removeEventListener("abort", onAbort);
-      kill(p); // (what a finished leader left in its group; nothing once all is gone)
+      h.kill(); // (what a finished leader left in its group; nothing once all is gone)
+      h.release();
     }
   };
 
@@ -601,17 +610,7 @@ export function createGitHost(o: GitHostOptions): GitHost {
       ownFolder(pushDir); // (before its home: a data/push planted as a link is never followed)
       ownFolder(homeDir);
       const env = gitHostEnv(s.proto, remote, { from, pushHome: homeDir, ghConfigDir: o.checks.configDir });
-      const argv = [PRLIMIT, `--as=${GIT_HOST_AS}`, `--fsize=${PUSH_MIRROR_MAX}`, "--nofile=256", "--", SETPRIV, "--pdeathsig", "KILL", "--", git!.real,
-        ...(step === "init" ? [] : gitHostPrefix(r.gitDir!, s.proto, remote, s.proto === "remote" ? gh : undefined)), ...args];
-      let start = "", pid = 0;
-      const killer = (p: Subprocess) => { if (start) killGroup(p.pid, start, "SIGKILL"); else { try { p.kill("SIGKILL"); } catch {} } };
-      try {
-        return await spawnRead(step, argv, { cwd: ghCwd, env, detached: true }, r, killer, (p) => {
-          pid = p.pid;
-          start = procStat(pid)?.start ?? "";
-          if (start) { try { mkdirSync(pgids, { recursive: true }); writeFileSync(join(pgids, `push-${pid}`), `${pid} ${pid} ${start}\n`, { mode: 0o600 }); } catch {} }
-        });
-      } finally { if (pid) rmSync(join(pgids, `push-${pid}`), { force: true }); }
+      return await spawnRead(step, [...(step === "init" ? [] : gitHostPrefix(r.gitDir!, s.proto, remote, s.proto === "remote" ? gh : undefined)), ...args], ghCwd, env, r);
     } finally { give(); }
   };
 
@@ -625,11 +624,12 @@ export function createGitHost(o: GitHostOptions): GitHost {
     await take(r.signal);
     try {
       check(false);
-      const env = gitJailEnv(s.proto, r.q, r.mirror);
-      const binds = ["--ro-bind", r.mirror, r.mirror, ...(r.bundle ? ["--ro-bind", r.bundle, r.bundle] : [])];
-      const argv = [PRLIMIT, `--as=${GIT_HOST_AS}`, `--fsize=${PUSH_MIRROR_MAX}`, "--nofile=256", "--", SETPRIV, "--pdeathsig", "KILL", "--",
-        bwrapPath(), ...bwrapArgs({ workspace: r.q, net: "off", runDir: o.runDir }, env, binds, r.q), git!.real, ...gitHostPrefix(r.q, s.proto, remote), ...args];
-      return await spawnRead(step, argv, { env: { PATH: "/usr/bin:/bin" }, detached: false }, r, (p) => killSandbox(p));
+      // (Stage 6.3f, D349: on the host as a host step is, with the jail's environment, in the quarantine repository,
+      // which must be a folder already: init made it; never followed through a link)
+      let isDir = false;
+      try { const st = lstatSync(r.q); isDir = st.isDirectory() && !st.isSymbolicLink(); } catch {}
+      if (!isDir) throw new PushError(502, "push_failed", "refused: not a repository of the server's");
+      return await spawnRead(step, [...gitHostPrefix(r.q, s.proto, remote), ...args], r.q, gitJailEnv(s.proto, r.q, r.mirror), r);
     } finally { give(); }
   };
 

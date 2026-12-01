@@ -1476,7 +1476,7 @@ with its own default and warning).
 | `memory` | on | project notes: the agent's `remember` tool only *proposes* a note; only notes you approve (under the call, or in settings > Memory) go into later sessions' prompts of that project |
 | `webhooks` | off | addresses other services POST to; each delivery becomes a session's next message |
 | `pr-watch` | off | watches a session's GitHub pull requests with a read-only `gh` |
-| `push` | off | server-side GitHub push dialog (`/push`, session menu): previews commits, diffstat and warnings in a sandbox jail and pushes from a server mirror |
+| `push` | off | server-side GitHub push dialog (`/push`, session menu): previews commits, diffstat and warnings from a quarantine repository and pushes from a server mirror |
 | `pr-comment` | off | the `pr_comment` tool: the agent proposes a comment on the session's PR; only a comment you approve in the confirmation dialog is posted with `gh` |
 | `host-projects` | off | a local project you add while it is on starts without a sandbox, and settings > Projects turns a project's sandbox off (after a confirmation) or back on: such a project's tools run on this machine as you (see [Projects without a sandbox](#projects-without-a-sandbox)) |
 | `subagents` | on | the `subagent` tool (spawn / message / stop / list): named background helper sessions in the same project that report back to their parent |
@@ -1682,8 +1682,10 @@ the agent's repository directly:
 1. **Target check**: on a first or changed target repository for the project (`data/push.json`), you type `<owner>/<name>`
    before the server fetches anything from it.
 2. **Quarantine preview**: the sandbox creates a thin bundle (`run({stdoutTo})`), the server checks its header, and a
-   networkless `bwrap` jail fetches it with strict `fsck` into a temporary quarantine repository against a per-project ×
-   target bare mirror (`data/push/<pid>/<owner>__<name>.git`). Changes to `.github/workflows/**` or
+   `git` on the server with no network protocol, no sign-in and none of the server's environment (under `prlimit`, in a
+   process group of its own) fetches it with strict `fsck` into a temporary quarantine repository against a per-project ×
+   target bare mirror (`data/push/<pid>/<owner>__<name>.git`). These checks are your review of what goes out before
+   you press Push. Changes to `.github/workflows/**` or
    `.github/actions/**` (including when a new branch forked from an older commit of the default branch whose workflows
    differ from the current tip), Git LFS objects and known secrets or GitHub token shapes are refused; other CI/config
    files, secret-like patterns and large diffs require per-kind acknowledgement checkboxes, and deployment-like branch
@@ -1896,7 +1898,7 @@ their bodies are never logged; responses are display-masked. Every id in a path 
 | `GET` / `POST /api/sessions/:id/team` | the session's team status (lead and members) and continuing after the 20-message personless relay cap |
 | `GET` / `POST /api/sessions/:id/watch` `{pr?}`, `DELETE /api/sessions/:id/watch[/:watchId]` | list, start or stop PR watches on the session's repository (up to 5 per session) |
 | `GET` / `POST /api/sessions/:id/pr-comment` `{action: "post", id, expect} \| {action: "reject", id}` | list the session's PR comment proposals, post an approved proposal (`expect` = the proposal's 64-hex SHA-256), or reject one |
-| `GET` / `POST /api/sessions/:id/push` `{action: "preview" \| "push" \| "cancel", …}` | check whether push is enabled for the session, preview a branch push in the quarantine jail, push the previewed commit from the mirror, or cancel a preview |
+| `GET` / `POST /api/sessions/:id/push` `{action: "preview" \| "push" \| "cancel", …}` | check whether push is enabled for the session, preview a branch push in a quarantine repository, push the previewed commit from the mirror, or cancel a preview |
 
 rename / archive / delete are JSON POSTs under the same global rules as every state-changing request (Origin
 required, `application/json`, else 403 / 415) and each caps its body at 4 KB (**413**); the delete body is ignored

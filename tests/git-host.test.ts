@@ -10,9 +10,11 @@
 // - isPushBranch, the version check, gitHostPath (only under /usr);
 // - the mirror and quarantine allowlists (lstat: links, planted files, a changed config);
 // - the runner: refusals without a spawn (allowlist, a project holding data/push / git's folder / git's helpers folder /
-//   gh's config, a project inside data/push, no git), prlimit + setpriv on every spawn, a pgid file while a host git
-//   runs, the jail seeing the mirror read-only through the alternate, and (git-http-backend behind a loopback server) gh's
-//   credential helper as the only credential: a ~/.netrc in the server's HOME is never read, an abort kills the group.
+//   gh's config, a project inside data/push, no git), prlimit + setpriv on every spawn, a pgid file while a git runs,
+//   a jail step on the host (Stage 6.3f, D349: no bwrap, none needed: the jail's environment as the whole environment,
+//   the quarantine repository as cwd, the mirror untouched through the alternate, killed with its group), and
+//   (git-http-backend behind a loopback server) gh's credential helper as the only credential: a ~/.netrc in the
+//   server's HOME is never read, an abort kills the group.
 // Run: bun test tests/git-host.test.ts
 import { afterAll, describe, expect, test } from "bun:test";
 import { chmodSync, copyFileSync, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
@@ -22,8 +24,8 @@ import {
   allowedGitHostArgs, createGitHost, GIT_HOST_CONFIG, GITHUB_REMOTE, gitHostArgs, gitHostEnv, gitHostPath, gitHostPrefix, gitJailEnv, gitRemote,
   gitVersionOk, isPushBranch, MIRROR_CONFIG, mirrorState, PushError, quarantinePack, remoteUrl, dropRefsInput, type GitHost,
 } from "../src/git-host.ts";
-import { bwrapAvailable } from "../src/sandbox.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
+import { poll } from "./helpers/poll.ts";
 import { FAKE_GH_TOKEN, gitHttpRemote, gitIn, HTTP_BACKEND } from "./helpers/git-remote.ts";
 
 cleanEnv();
@@ -225,7 +227,7 @@ describe("the prefix and the environments", () => {
     const fake = join(tmp, "fakegit");
     writeFileSync(fake, "#!/bin/sh\n");
     chmodSync(fake, 0o755);
-    expect(gitHostPath({ PIAYN_GIT: fake })).toBeUndefined(); // (not under /usr: the jail could not run it)
+    expect(gitHostPath({ PIAYN_GIT: fake })).toBeUndefined(); // (not under /usr: a folder of the user's, D349)
     expect(gitHostPath({ PATH: `${tmp}:relative` })).toBeUndefined();
     expect(gitHostPath({ PIAYN_GIT: "relative/git" })).toBeUndefined();
   });
@@ -303,7 +305,7 @@ describe("the mirror's and the quarantine repository's allowlists", () => {
   });
 });
 
-describe.skipIf(!bwrapAvailable())("the runner", () => {
+describe("the runner", () => {
   const home = join(tmp, "home");
   const data = join(home, "data"), runDir = join(data, "run");
   mkdirSync(join(runDir, "pgids"), { recursive: true });
@@ -426,7 +428,7 @@ describe.skipIf(!bwrapAvailable())("the runner", () => {
     expect(spawns.length).toBe(n0 + 1);
   });
 
-  test("a host step: prlimit and setpriv, its own group with a pgid file while it runs, gh's working folder as cwd; a jail step reads the mirror read-only", async () => {
+  test("a host step: prlimit and setpriv, its own group with a pgid file while it runs, gh's working folder as cwd; a jail step on the host (Stage 6.3f): no bwrap, the jail's environment only, the mirror untouched, killed with its group", async () => {
     mkdirSync(join(host.pushDir, "pabcdefghij"), { recursive: true });
     const r = await host.host("init", gitHostArgs.init(mirror), {});
     expect(r.code).toBe(0);
@@ -450,18 +452,39 @@ describe.skipIf(!bwrapAvailable())("the runner", () => {
     mkdirSync(host.tmpDir, { recursive: true });
     expect((await host.host("init", gitHostArgs.init(q), {})).code).toBe(0);
     const before = mirrorState(mirror);
-    const j = await host.jail("revParse", gitHostArgs.revParse(sha), { q, mirror });
+    // (no bwrap on this computer as far as the server knows: a jail step does not need one)
+    const was = process.env.PIAYN_BWRAP;
+    process.env.PIAYN_BWRAP = join(tmp, "no-bwrap");
+    let j;
+    try { j = await host.jail("revParse", gitHostArgs.revParse(sha), { q, mirror }); } finally { if (was === undefined) delete process.env.PIAYN_BWRAP; else process.env.PIAYN_BWRAP = was; }
     expect({ code: j.code, out: j.stdout.trim() }).toEqual({ code: 0, out: sha });
     const js = spawns.at(-1)!;
     expect(js.where).toBe("jail");
-    expect(js.env).toEqual({ PATH: "/usr/bin:/bin" }); // bwrap's own environment (review B11d); the git's is --setenv after --clearenv
-    const setenv = js.argv.flatMap((a, i) => (a === "--setenv" ? [`${js.argv[i + 1]}=${js.argv[i + 2]}`] : []));
-    expect(setenv.some((e) => /^(GH_|GITHUB_TOKEN|DBUS|XDG_)/.test(e))).toBe(false);
-    expect(setenv).toContain(`GIT_ALTERNATE_OBJECT_DIRECTORIES=${mirror}/objects`);
-    expect(js.argv.join(" ")).toContain(`--ro-bind ${mirror} ${mirror}`);
-    expect(js.argv.join(" ")).toContain(`--bind ${q} ${q}`);
-    expect(js.argv.slice(0, 9)).toEqual(["/usr/bin/prlimit", `--as=${2 * 1024 ** 3}`, `--fsize=${2 * 1024 ** 3}`, "--nofile=256", "--", "/usr/bin/setpriv", "--pdeathsig", "KILL", "--"]);
+    // the whole environment: the jail's (no gh, no token, no D-Bus, nothing of the server's), the mirror as the alternate
+    expect(js.env).toEqual(gitJailEnv("none", q, mirror));
+    expect(js.argv).toEqual(["/usr/bin/prlimit", `--as=${2 * 1024 ** 3}`, `--fsize=${2 * 1024 ** 3}`, "--nofile=256", "--", "/usr/bin/setpriv", "--pdeathsig", "KILL", "--",
+      gitHostPath({ PATH: "/usr/bin:/bin" })!.real, ...gitHostPrefix(q, "none", host.remote), ...gitHostArgs.revParse(sha)]);
     expect(mirrorState(mirror)).toEqual(before);
+    // a jail step leads its own group with its group file (seen when it was spawned: not reaped before this process's
+    // loop runs again); stopped by its consumer, the group is killed and the file goes
+    let seen: { file?: string; pid?: number; pgid?: number } = {};
+    const hj = make({ onSpawn: (where, argv, env) => {
+      spawns.push({ where, argv, env });
+      const file = readdirSync(join(runDir, "pgids")).find((n) => n.startsWith("push-"));
+      const pid = Number(file?.slice(5)), st = readFileSync(`/proc/${pid}/stat`, "utf8");
+      seen = { file, pid, pgid: Number(st.slice(st.lastIndexOf(")") + 2).split(" ")[2]) };
+    } });
+    const b = await hj.jail("catBatch", gitHostArgs.catBatch(), { q, mirror, stdin: `${sha}\n`, consume: async () => false });
+    expect([b.stopped, b.code, seen.file, seen.pgid]).toEqual([true, null, `push-${seen.pid}`, seen.pid]);
+    expect(readdirSync(join(runDir, "pgids")).filter((n) => n.startsWith("push-"))).toEqual([]);
+    await poll("the stopped git gone", () => !existsSync(`/proc/${seen.pid}`), { ms: 3000 });
+    // a quarantine repository that is a link (or not there): refused before a spawn
+    const n0 = spawns.length;
+    symlinkSync(q, join(host.tmpDir, "q-link"));
+    for (const qq of [join(host.tmpDir, "q-link"), join(host.tmpDir, "q-missing")]) {
+      await expect(host.jail("revParse", gitHostArgs.revParse(sha), { q: qq, mirror })).rejects.toThrow("refused: not a repository of the server's");
+    }
+    expect(spawns.length).toBe(n0);
     // an aborted signal: nothing spawned
     const n = spawns.length;
     await expect(host.jail("revParse", gitHostArgs.revParse(sha), { q, mirror, signal: AbortSignal.abort() })).rejects.toThrow();
