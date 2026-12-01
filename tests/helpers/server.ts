@@ -3,7 +3,7 @@
 import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { reapOrphanSandboxes } from "../../src/sandbox-orphans.ts";
-import { ROOT } from "./env.ts";
+import { ROOT, SESSION_VARS } from "./env.ts";
 import { poll, tail } from "./poll.ts";
 
 /** A started server: its URL and port, its process id (Stage 6.0f: a test that pauses it with SIGSTOP), its stop and output. */
@@ -44,7 +44,7 @@ export type ServerOptions = {
   home: string;
   /**
    * Extra environment over serverEnv's (process.env, PIAYN_STUB=1, NO_GH, NO_PRICES, NO_CACHE_KEEPER, NO_MCP, NO_PUSH,
-   * NO_SSH, NO_LSP, hostHomeEnv(home), NO_ENDPOINTS); undefined unsets a variable. HOME is <home>/test-host-home unless
+   * NO_SSH, NO_SESSION, NO_LSP, hostHomeEnv(home), NO_ENDPOINTS); undefined unsets a variable. HOME is <home>/test-host-home unless
    * given (Stage 6.3a).
    */
   env?: Record<string, string | undefined>;
@@ -170,12 +170,21 @@ export const NO_SSH = {
 } as const;
 
 /**
+ * Every test server's login session unless the test gives its own (Stage 6.3b, wave 6.3 T0): none of the developer's
+ * session variables (tests/helpers/env.ts SESSION_VARS: D-Bus and gh's keyring behind it, XDG_RUNTIME_DIR, an ssh or
+ * gpg agent, a keyring, Kerberos, a display, tmux). A server passes XDG_RUNTIME_DIR, DBUS_SESSION_BUS_ADDRESS and
+ * SSH_AUTH_SOCK on to its host-mode projects' commands (src/host-mode.ts HOST_ENV_PASS, the product's choice for the
+ * owner's sign-ins): a test server has none to pass. piaynCli unsets them too.
+ */
+export const NO_SESSION: Readonly<Record<(typeof SESSION_VARS)[number], undefined>> = Object.freeze(Object.fromEntries(SESSION_VARS.map((k) => [k, undefined])) as Record<(typeof SESSION_VARS)[number], undefined>);
+
+/**
  * The environment of a test server (startServer, spawnServe): process.env, PIAYN_STUB=1 and the NO_* defaults, then the
  * test's `env` (undefined unsets a variable).
  */
 export function serverEnv(home: string, env: Record<string, string | undefined> = {}): Record<string, string> {
   const e: Record<string, string> = {};
-  for (const [k, v] of Object.entries({ ...process.env, PIAYN_STUB: "1", ...NO_GH, ...NO_PRICES, ...NO_CACHE_KEEPER, ...NO_MCP, ...NO_PUSH, ...NO_SSH, ...NO_LSP, ...hostHomeEnv(home), ...NO_ENDPOINTS, ...env })) if (v !== undefined) e[k] = v;
+  for (const [k, v] of Object.entries({ ...process.env, PIAYN_STUB: "1", ...NO_GH, ...NO_PRICES, ...NO_CACHE_KEEPER, ...NO_MCP, ...NO_PUSH, ...NO_SSH, ...NO_SESSION, ...NO_LSP, ...hostHomeEnv(home), ...NO_ENDPOINTS, ...env })) if (v !== undefined) e[k] = v;
   return e;
 }
 
@@ -263,11 +272,11 @@ export async function spawnServe(o: Omit<ServerOptions, "host" | "seedProject">)
 
 /**
  * Runs `bin/piayn.ts <args>` to completion (Stage 3.0q): `env` over process.env (undefined unsets; PIAYN_STUB is not
- * added), in `cwd`. Returns the exit code and stdout + stderr.
+ * added; Stage 6.3b: NO_SESSION), in `cwd`. Returns the exit code and stdout + stderr.
  */
 export function piaynCli(args: string[], env: Record<string, string | undefined> = {}, cwd?: string): { code: number | null; out: string } {
   const e: Record<string, string> = {};
-  for (const [k, v] of Object.entries({ ...process.env, ...env })) if (v !== undefined) e[k] = v;
+  for (const [k, v] of Object.entries({ ...process.env, ...NO_SESSION, ...env })) if (v !== undefined) e[k] = v;
   const r = Bun.spawnSync([process.execPath, join(ROOT, "bin/piayn.ts"), ...args], { env: e, cwd });
   return { code: r.exitCode, out: r.stdout.toString() + r.stderr.toString() };
 }

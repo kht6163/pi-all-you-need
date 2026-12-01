@@ -12,13 +12,26 @@ export const ROOT = join(import.meta.dir, "..", "..");
 export const AMBIENT_CREDENTIAL = /(_API_KEY|_TOKEN|_TOKEN_FILE|_SECRET|_SECRET_ACCESS_KEY|_KEY_ID)$|^(AWS|AZURE|GOOGLE|GCLOUD|CLOUDFLARE|OPENAI|ANTHROPIC|GEMINI|XAI|GROQ|MISTRAL|OPENROUTER|COPILOT|VERTEX|BEDROCK)_/;
 
 /**
+ * (Stage 6.3b, wave 6.3 T0) The variables of the developer's login session: the D-Bus session bus (gh's token in the
+ * keyring behind it), XDG_RUNTIME_DIR (its sockets, systemctl --user), an ssh or gpg agent, a keyring, Kerberos
+ * tickets, a display, the tmux server the shell runs in. A test reaches none of them: cleanEnv() drops them from the test
+ * process (so in-process code — src/host-mode.ts hostToolEnv reads process.env — never passes them on) and every test
+ * server's environment unsets them (tests/helpers/server.ts NO_SESSION).
+ */
+export const SESSION_VARS = [
+  "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "SSH_AUTH_SOCK", "SSH_AGENT_PID", "GPG_AGENT_INFO", "GNOME_KEYRING_CONTROL", "GNOME_KEYRING_PID",
+  "KRB5CCNAME", "DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "TMUX", "TMUX_PANE",
+] as const;
+
+/**
  * Environment independence: piayn settings exported in the caller's shell (PIAYN_STUB=1, PIAYN_HOME, PIAYN_THINKING,
  * PIAYN_SANDBOX_NET, ...) and ambient provider credentials must not change what a test sees. Every test sets the
  * variables it depends on explicitly; only PIAYN_TEST_NET (selects the network tests), PIAYN_TEST_PORT (the
  * unit-*.test.ts files' server port) and PIAYN_BWRAP (where bwrap lives) are taken from the caller. Call it at the top of a test file, after
- * the imports (as the per-file loops it replaces ran).
+ * the imports (as the per-file loops it replaces ran). (Stage 6.3b) The login session's variables (SESSION_VARS) go too.
  */
 export function cleanEnv() {
+  for (const k of SESSION_VARS) delete process.env[k];
   for (const k of Object.keys(process.env)) if (k.startsWith("PIAYN_") && k !== "PIAYN_TEST_NET" && k !== "PIAYN_TEST_PORT" && k !== "PIAYN_BWRAP") delete process.env[k];
   for (const k of Object.keys(process.env)) if (AMBIENT_CREDENTIAL.test(k) && !/^(PIAYN|CLIPROXYAPI)_/.test(k)) delete process.env[k];
   // the host's gh settings (Stage 3.3j, PR watch): a test's server never sees the caller's GitHub host, repository or token

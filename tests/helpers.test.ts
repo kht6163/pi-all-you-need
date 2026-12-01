@@ -24,8 +24,8 @@ import { accessSync, constants, existsSync, mkdirSync, readdirSync, readFileSync
 import { userInfo } from "node:os";
 import { join } from "node:path";
 import { I18N_LOCALES, loadStatic, minifyScript, STATIC_ASSETS } from "../src/static.ts";
-import { cleanEnv, ROOT, TAG, tmpHome } from "./helpers/env.ts";
-import { freePort, hostHomeOf, NO_ENDPOINTS, NO_LSP, NO_MCP, NO_PRICES, NO_PUSH, NO_SSH, piaynCli, serverEnv, spawnServe, startServer, TEST_PROJECT, waitLog, type Srv } from "./helpers/server.ts";
+import { cleanEnv, ROOT, SESSION_VARS, TAG, tmpHome } from "./helpers/env.ts";
+import { freePort, hostHomeOf, NO_ENDPOINTS, NO_LSP, NO_MCP, NO_PRICES, NO_PUSH, NO_SESSION, NO_SSH, piaynCli, serverEnv, spawnServe, startServer, TEST_PROJECT, waitLog, type Srv } from "./helpers/server.ts";
 import { client, newSession, pollState, send, sseEvents, sseState, stateOf, waitReply } from "./helpers/http.ts";
 import { hostGitFor } from "./helpers/git.ts";
 import { poll, steady, tail } from "./helpers/poll.ts";
@@ -62,6 +62,29 @@ describe("env", () => {
     } finally {
       for (const k of Object.keys(set)) delete process.env[k];
       for (const [k, v] of Object.entries(before)) if (k in set) process.env[k] = v;
+    }
+  });
+
+  test("(Stage 6.3b) the login session's variables: cleanEnv drops them from the test process; every test server's environment (NO_SESSION) and piaynCli's unset them; a test may give its own", () => {
+    // the variables gh's keyring (D-Bus), systemctl --user (XDG_RUNTIME_DIR), an ssh agent and tmux are reached through
+    expect(missingFrom([...SESSION_VARS], ["XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "SSH_AUTH_SOCK", "TMUX"])).toEqual([]);
+    expect(NO_SESSION).toEqual(Object.fromEntries(SESSION_VARS.map((k) => [k, undefined])));
+    const set = Object.fromEntries(SESSION_VARS.map((k) => [k, `/session/${k}`]));
+    const before = Object.fromEntries(SESSION_VARS.map((k) => [k, process.env[k]]));
+    try {
+      Object.assign(process.env, set);
+      const e = serverEnv(join(tmp, "session-env"));
+      expect(SESSION_VARS.filter((k) => k in e)).toEqual([]);
+      expect(serverEnv(join(tmp, "session-env"), { XDG_RUNTIME_DIR: "/run/user/own" }).XDG_RUNTIME_DIR).toBe("/run/user/own");
+      const probe = join(tmp, "session-env-keys.ts");
+      writeFileSync(probe, 'process.stderr.write(`env-keys: ${JSON.stringify(Object.keys(process.env))}\\n`);\n');
+      const cli = piaynCli(["nope"], { BUN_OPTIONS: `--preload ${probe}` });
+      const keys = JSON.parse(/^env-keys: (.*)$/m.exec(cli.out)?.[1] ?? "null") as string[];
+      expect([cli.code, keys.includes("PATH"), SESSION_VARS.filter((k) => keys.includes(k))]).toEqual([2, true, []]);
+      cleanEnv();
+      expect(SESSION_VARS.filter((k) => k in process.env)).toEqual([]);
+    } finally {
+      for (const [k, v] of Object.entries(before)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
     }
   });
 
@@ -379,7 +402,7 @@ describe("parallel runs (Stage 3.0c)", () => {
   test("NO_PRICES (Stage 3.4f, 3.7o): every test server gets PIAYN_PRICES_URL=off unless the test names its own; a test names only off or a loopback http: URL written out in full", () => {
     expect(NO_PRICES).toEqual({ PIAYN_PRICES_URL: "off" });
     const helper = readFileSync(join(ROOT, "tests/helpers/server.ts"), "utf8");
-    expect(helper.match(/PIAYN_STUB: "1", \.\.\.NO_GH, \.\.\.NO_PRICES, \.\.\.NO_CACHE_KEEPER, \.\.\.NO_MCP, \.\.\.NO_PUSH, \.\.\.NO_SSH, \.\.\.NO_LSP, \.\.\.hostHomeEnv\(home\), \.\.\.NO_ENDPOINTS, \.\.\.env \}/g)?.length).toBe(1); // serverEnv, before the test's env
+    expect(helper.match(/PIAYN_STUB: "1", \.\.\.NO_GH, \.\.\.NO_PRICES, \.\.\.NO_CACHE_KEEPER, \.\.\.NO_MCP, \.\.\.NO_PUSH, \.\.\.NO_SSH, \.\.\.NO_SESSION, \.\.\.NO_LSP, \.\.\.hostHomeEnv\(home\), \.\.\.NO_ENDPOINTS, \.\.\.env \}/g)?.length).toBe(1); // serverEnv, before the test's env
     expect(helper.match(/const e = serverEnv\(o\.home, o\.env\);/g)?.length).toBe(2); // (Stage 6.3a) startServer and spawnServe build theirs with it
     expect(serverEnv(join(tmp, "prices-env")).PIAYN_PRICES_URL).toBe("off");
     // every value a test file or shared helper gives PIAYN_PRICES_URL (object key or assignment): "off" or a loopback http:
