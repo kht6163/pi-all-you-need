@@ -29,7 +29,7 @@ const tmp = tmpHome("piayn-prompt-");
 type Opened = Awaited<ReturnType<typeof A.openAgent>>;
 
 // ---- the expected sections (literal text; the feature constants PLANNING and SCHEDULE_GUIDE are imported) ----
-/** (Stage 4.9o, D259) the preamble's third line in every project kind (local, SSH, host mode): check before "done". */
+/** (Stage 4.9o, D259) the preamble's third line in every project kind (local, SSH): check before "done". */
 const DONE_CHECK = "Before you say work is done, check it: run its tests, build, or app, and read the result. Say plainly what you did not check; never claim a check you did not run.";
 const PRE = `You are piayn, a concise coding agent. Work in the project directory (the cwd section).\nbash and the file tools act on this computer as its user (the user's HOME, the network, paths outside the project too). Change nothing outside the project unless asked. Never rerun a command that was interrupted unless asked.\n${DONE_CHECK}`;
 const CODEMODE_HINT = "Prefer one codemode script that batches independent tool calls (`await Promise.allSettled([...])`) over many single calls; its calls run on this computer too. In codemode scripts check `exitCode` of `tools.bash`.";

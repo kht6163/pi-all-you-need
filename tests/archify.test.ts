@@ -7,6 +7,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ARCHIFY_ID, ARCHIFY_MOUNT, archifyDir, archifyReal, archifySkills } from "../src/archify.ts";
+import { createArchifyTool } from "../src/archify-tool.ts";
 import { extensions } from "../src/features/extensions.ts";
 import { createCommandSources, expandCommand, formatSkills } from "../src/prompts.ts";
 import { builtinPath, createConfinedEnv } from "../src/confined-env.ts";
@@ -26,8 +27,11 @@ describe("vendor/archify", () => {
     expect(skill).toContain(`bun ${ARCHIFY_MOUNT}/bin/archify.mjs finalize <type>`);
     // (Stage 6.5e, D353) the mount is the file tools' name only (nothing is there on this computer): bash, in a local
     // project, runs the package from the folder the skill's first line names; bash reaches the artifacts now too
-    expect(skill).toContain(`your file tools read the package at \`${ARCHIFY_MOUNT}\` (read-only); bash, in a local project, runs it from the folder that the line above names for bash, so put that folder in place of \`${ARCHIFY_MOUNT}\` in a command you run with bash`);
+    expect(skill).toContain(`your file tools read the package at \`${ARCHIFY_MOUNT}\` (read-only). Nothing is there for bash: in a local project, bash runs the package from the folder the \`References are relative to\` line names for bash, so put that folder in place of \`${ARCHIFY_MOUNT}\` in a command you run with bash (an SSH project's bash cannot run them). Every command below runs with \`bun\`, not \`node\`.`);
     expect(skill).not.toContain("bash cannot reach");
+    // (6.5f) the archify tool's own description said the same of the folder
+    const tool = createArchifyTool({ jail: async () => undefined, invoked: async () => true }) as any;
+    expect([tool.description.includes("Use it instead of running finalize with bash."), /not reachable|cannot reach/.test(tool.description)]).toEqual([true, false]);
     expect(skill).not.toContain("Do not run the commands below with bash");
     expect(skill).toContain("Never run `finalize` with bash: its commands below show what the tool runs.");
     for (const f of ["SKILL.md", "references/delivery-contract.md", "references/explainer-authoring.md", "references/brand-marks.md"]) {

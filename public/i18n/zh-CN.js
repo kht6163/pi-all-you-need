@@ -1185,7 +1185,7 @@
     "goal.chipTries": "完成条件（{tries}/{max}）：{command}", // SHORT
     "goal.chipChecking": "正在检查：{command}", // SHORT
     "goal.title": "完成条件 — {title}",
-    "goal.lead": "智能体每次回答后，都会像代理的 bash 一样在会话的文件夹中运行此命令。退出码为 0 即完成；否则智能体会收到输出的末尾并继续工作，最多检查 5 次。",
+    "goal.lead": "智能体每次回答后，都会像智能体的 bash 一样在会话的文件夹中运行此命令。退出码为 0 即完成；否则智能体会收到输出的末尾并继续工作，最多检查 5 次。",
     "goal.leadDrop": "留空即可取消完成条件。停止也会取消。",
     "goal.leadStop": "停止会取消完成条件。",
     "goal.label": "检查命令",
@@ -3217,7 +3217,7 @@
     // SSH_ERRORS (err.<code>; a host reason is ssh_<reason>) and a remote project row's reasons (deny.ssh_<reason>,
     // deny.ssh_off, deny.ssh_no_host)
     "ext.ssh.title": "SSH 远程项目",
-    "ext.ssh.desc": "项目也可以位于通过 SSH 连接的主机上（设置 > SSH）：其工具、! 命令和 git 在那台主机上以该账户运行，拥有该账户的全部权限（piayn 会在 ~/.cache/piayn 安装一个小助手）。远程项目不能使用 push、Archify 和项目 MCP 服务器。关闭：不建立 SSH 连接，远程项目不可用。",
+    "ext.ssh.desc": "项目也可以位于通过 SSH 连接的主机上（设置 > SSH）：其工具、! 命令和 git 在那台主机上以该账户运行，拥有该账户的全部权限（piayn 会在 ~/.cache/piayn 安装一个小助手）。远程项目不能使用 push 和项目 MCP 服务器。关闭：不建立 SSH 连接，远程项目不可用。",
     "err.ssh_unreachable": "无法连接 SSH 主机。",
     "err.ssh_timeout": "SSH 连接超时。",
     "err.ssh_dns": "无法解析 SSH 主机名。",

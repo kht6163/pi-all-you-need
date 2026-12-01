@@ -287,8 +287,14 @@ describe("Settings > Extensions in the page", () => {
   test("(Stage 6.5c) no text in any language says sandbox", () => {
     for (const loc of I18N_LOCALES) {
       const src = publicSource(`i18n/${loc}.js`);
-      const said = [...src.matchAll(/^\s*"([^"]+)": "(.*)",?$/gm)].filter((m) => /sandbox|샌드박스|サンドボックス|沙箱|沙盒/i.test(m[2]!)).map((m) => m[1]);
+      // (every value: one with a comment after it too, escapes kept; the count is the dictionary's whole key set)
+      const values = [...src.matchAll(/^\s*"([^"]+)":\s*"((?:[^"\\]|\\.)*)"/gm)];
+      expect([loc, values.length]).toEqual([loc, Object.keys((globalThis as any).PiaynLocales[loc]).length]);
+      const said = values.filter((m) => /sandbox|샌드박스|サンドボックス|沙箱|沙盒/i.test(m[2]!)).map((m) => m[1]);
       expect([loc, said]).toEqual([loc, []]);
+      // (6.5f) ext.ssh.desc, rewritten in 6.5c, no longer says Archify is off for remote projects: it runs on this
+      // server for them since Stage 3.9m (D175; src/ssh/types.ts SSH_REMOTE_OFF is push and project MCP servers)
+      expect([loc, values.find((m) => m[1] === "ext.ssh.desc")![2]!.includes("Archify")]).toEqual([loc, false]);
     }
   });
 });

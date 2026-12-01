@@ -1,5 +1,6 @@
 // Makes tests/fixtures/old-home-sandbox.tar.gz (Stage 6.4f, D351): a PIAYN_HOME of the last version with the bwrap
-// sandbox (made on main 02b567f, Stage 6.3i: run it on such a checkout; on a later one it makes that checkout's home),
+// sandbox (made on main 02b567f, Stage 6.3i: run it on such a checkout; since Stage 6.5a, D353, a later one stops at
+// "the switch": the host-projects switch and its route are gone),
 // so tests/old-home-sandbox.test.ts can open it with the host-only runner and see what an upgrade keeps, drops and
 // reads. The stub model only, no key, no gh, no network.
 //

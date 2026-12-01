@@ -2962,7 +2962,7 @@
     "settings.codeMode.only": "コードモードのみ",
     "settings.codeMode.auto": "モデルの指定に従う",
     "settings.codeMode.hint.off": "モデルは read、write、edit、bash を1つずつ呼び出します。",
-    "settings.codeMode.hint.on": "モデルは、複数のツールを一度に呼び出す短い JavaScript スクリプトも書けます。ツールはこのモードがないときと同じように、同じ秘密値チェックを経て実行されます。",
+    "settings.codeMode.hint.on": "モデルは、複数のツールを一度に呼び出す短い JavaScript スクリプトも書けます。ツールはこのモードがないときと変わらず、秘密値チェックを経て実行されます。",
     "settings.codeMode.hint.only": "モデルにはスクリプトツールと、スクリプトから呼べないツール (質問、メモリ、サブエージェントなど) だけが渡され、ほかのツール呼び出しはすべてスクリプトを経由します。この方式向けに調整されたモデル (Codex 系) に最適です。このモードではモデルは画像ファイルを見られません。",
     "settings.codeMode.hint.auto": "モデルごとのヒントに従います: プロバイダーがコードモード専用と示したモデルは「コードモードのみ」、コードモードと示したモデルは「オン」、それ以外はオフ。CLIProxyAPI はすべてのモデルをコードモード専用と示します。",
     "settings.codeMode.modelHint": "このモデルのプロバイダーはコードモードのみを推奨しています",
@@ -3216,7 +3216,7 @@
     // SSH_ERRORS (err.<code>; a host reason is ssh_<reason>) and a remote project row's reasons (deny.ssh_<reason>,
     // deny.ssh_off, deny.ssh_no_host)
     "ext.ssh.title": "SSH リモートプロジェクト",
-    "ext.ssh.desc": "SSH で接続するホスト（設定 > SSH）のフォルダもプロジェクトにできます。ツール・! コマンド・git はそのホストでそのアカウントとして、そのすべての権限で動きます（piayn が ~/.cache/piayn に小さなヘルパーを入れます）。リモートプロジェクトでは push・Archify・プロジェクトの MCP サーバーは使えません。オフ: SSH 接続は行わず、リモートプロジェクトは使えません。",
+    "ext.ssh.desc": "SSH で接続するホスト（設定 > SSH）のフォルダもプロジェクトにできます。ツール・! コマンド・git はそのホストでそのアカウントとして、そのすべての権限で動きます（piayn が ~/.cache/piayn に小さなヘルパーを入れます）。リモートプロジェクトでは push とプロジェクトの MCP サーバーは使えません。オフ: SSH 接続は行わず、リモートプロジェクトは使えません。",
     "err.ssh_unreachable": "SSH ホストに接続できません。",
     "err.ssh_timeout": "SSH 接続がタイムアウトしました。",
     "err.ssh_dns": "SSH ホスト名を解決できません。",

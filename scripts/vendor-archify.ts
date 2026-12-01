@@ -9,7 +9,7 @@
 //    at ARCHIFY_MOUNT (src/archify.ts), where the file tools read it (until Stage 6.4e, D351, every sandbox had bun but
 //    no node and the package mounted read-only there); since Stage 6.5e (D353) a command run with bash takes the folder
 //    the /skill:archify message names instead of the mount (nothing is at the mount on this computer);
-//  - no update awareness: piayn pins the version (the sandbox sets ARCHIFY_UPDATE_CHECK_DISABLED=1), so the section, the
+//  - no update awareness: piayn pins the version (its own runs set ARCHIFY_UPDATE_CHECK_DISABLED=1), so the section, the
 //    sentences that point at it and references/update-awareness.md go;
 //  - the explainer opt-in line goes to the project's AGENTS.md (piayn's context file), not another agent's rules file;
 //  - artifacts go to the session's Archify folder on the server through the archify tool (Stage 3.8p, 3.8r, 3.9m), not
@@ -62,7 +62,7 @@ patch("SKILL.md", "---\nname: archify\n", "---\nname: archify\ndisable-model-inv
 // 2. Where the package is.
 patch("SKILL.md",
   "Replace `bin/archify.mjs` in every command with the installed package's absolute path, or its path relative to your working directory; CLI input and output paths resolve from that directory.",
-  `In piayn, Archify is built in: your file tools read the package at \`${MOUNT}\` (read-only); bash, in a local project, runs it from the folder that the line above names for bash, so put that folder in place of \`${MOUNT}\` in a command you run with bash. Every command below runs it with \`bun\` as written, not \`node\`. CLI input and output paths resolve from your working directory.`);
+  `In piayn, Archify is built in: your file tools read the package at \`${MOUNT}\` (read-only). Nothing is there for bash: in a local project, bash runs the package from the folder the \`References are relative to\` line names for bash, so put that folder in place of \`${MOUNT}\` in a command you run with bash (an SSH project's bash cannot run them). Every command below runs with \`bun\`, not \`node\`. CLI input and output paths resolve from your working directory.`);
 
 // 3. No update awareness.
 patch("SKILL.md", "\n\n`finalize` includes a bounded update check in its delivery receipt; see Update awareness.", "");

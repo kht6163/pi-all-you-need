@@ -552,11 +552,12 @@ describe("what GitHub says, read", () => {
     const failing = L({ checks: [{ name: 'lint "x" <y>\n', state: "failed", job: "1" }, { name: "test", state: "failed" }] });
     const r = composeReport(W(), failing, [{ name: 'lint "x" <y>\n', text: "error 1" }, { name: "test", text: "(no log)" }])!;
     expect(r.text.startsWith(`${PR_WATCH_PREFIX} PR #12 “Fix the parser” (https://github.com/o/n/pull/12) needs attention.`)).toBe(true);
-    // (Stage 6.5d, D353) the session runs on this computer as the user: no "may not be able to push" (the sandbox's), the
-    // same fallback when a push or a comment fails; the tool's guide likewise
-    expect(r.text).toContain("\n\nFix what you can on branch “feat-x” and commit. If pushing to GitHub or commenting there fails, say what is ready and the user will push and reply. Never merge or close the PR.");
-    expect([r.text, PR_WATCH_GUIDE].map((s) => /may not be able/.test(s))).toEqual([false, false]);
-    expect(PR_WATCH_GUIDE).toEndWith(" When a push or a comment on GitHub fails from here, the user does it.");
+    // (Stage 6.5d, D353) the session runs on this computer as the user: no "may not be able to push" (the sandbox's: it
+    // never could, so the user always pushed); (6.5f) and it does not try: pushing and replying stay the user's (piayn's
+    // Push, D116; an approved PR comment, D115), as they were in the sandbox; the tool's guide likewise
+    expect(r.text).toContain("\n\nFix what you can on branch “feat-x” and commit, then say what is ready: the user pushes and replies on GitHub. Never merge or close the PR.");
+    expect([r.text, PR_WATCH_GUIDE].map((s) => /may not be able|git push/.test(s))).toEqual([false, false]);
+    expect(PR_WATCH_GUIDE).toEndWith(" Pushing to GitHub and commenting there are the user's: say what is ready.");
     expect(r.text).toContain('Checks failed on abc1234: “lint "x" ‹y>”, “test”.\n<github-data kind="ci-log" check="lint x y">\nerror 1\n</github-data>');
     expect([r.failedSha, r.data.failed, r.data.sha, r.data.conflict]).toEqual(["abc1234def5678", ['lint "x" <y>', "test"], "abc1234", false]);
     expect(composeReport(W({ failedSha: "abc1234def5678" }), failing, [])).toBeUndefined(); // told already for this commit

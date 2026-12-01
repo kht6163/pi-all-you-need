@@ -5,7 +5,7 @@
 // the server's own HOME and its commands' HOME are a writable folder of the test's home (<home>/test-host-home), never
 // the developer's (6.3a); the variables of the developer's login session (the D-Bus session bus and gh's keyring
 // behind it, XDG_RUNTIME_DIR and systemctl --user, an ssh agent, tmux, a display) reach neither, though the test process has them (6.3b). A second server killed outright
-// (SIGKILL: no shutdown of its own) while a host-mode command's background child runs: the helper kills that child
+// (SIGKILL: no shutdown of its own) while a project command's background child runs: the helper kills that child
 // once the server has exited (6.3c: tests/helpers/server.ts reapAfterExit, src/reap.ts reapHostSessions).
 // Run:
 //   bun test tests/test-isolation.test.ts
@@ -43,7 +43,7 @@ const environOf = (pid: number) => Object.fromEntries(readFileSync(`/proc/${pid}
 const alive = (pid: number) => { try { return !/^\S+ Z/.test(readFileSync(`/proc/${pid}/stat`, "utf8").replace(/^\d+ \(.*\) /, "x ")); } catch { return false; } };
 
 /** A stub server with the helper's defaults only and a session in its test project. */
-async function hostModeServer(home: string) {
+async function stubServer(home: string) {
   const srv = await startServer({ home, seedProject: true });
   const c = client(srv.base);
   const s = await c.post("/api/sessions", { projectId: TEST_PROJECT });
@@ -56,7 +56,7 @@ describe("a test server with the helper's defaults", () => {
   const home = join(root, "home");
   const mark = `.piayn-testiso-${TAG}`;
   let srv: Srv, c: ReturnType<typeof client>, sid: string;
-  beforeAll(async () => { ({ srv, c, sid } = await hostModeServer(home)); }, 30_000);
+  beforeAll(async () => { ({ srv, c, sid } = await stubServer(home)); }, 30_000);
   afterAll(async () => {
     await srv?.stop();
     // (on the old code a command could have reached the developer's HOME: nothing of this test's is left there)
@@ -101,7 +101,7 @@ describe("(Stage 6.3c) a test server killed outright", () => {
   });
 
   test("what its host-mode commands left running (a background child whose shell has ended) is killed once it has exited", async () => {
-    const s = await hostModeServer(home);
+    const s = await stubServer(home);
     srv = s.srv;
     const t = await sh(s.c, s.sid, `sleep 63.${TAG} > /dev/null 2>&1 & echo "child=$!"`);
     child = Number(/child=(\d+)/.exec(String(t.output))?.[1]);

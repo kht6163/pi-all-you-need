@@ -2986,7 +2986,7 @@
     "settings.codeMode.only": "코드 모드만",
     "settings.codeMode.auto": "모델 설정 따르기",
     "settings.codeMode.hint.off": "모델이 read, write, edit, bash를 하나씩 호출해요.",
-    "settings.codeMode.hint.on": "모델이 여러 도구를 한 번에 호출하는 짧은 JavaScript 스크립트도 쓸 수 있어요. 도구는 이 모드가 없을 때와 똑같이 같은 비밀값 검사를 거쳐 실행돼요.",
+    "settings.codeMode.hint.on": "모델이 여러 도구를 한 번에 호출하는 짧은 JavaScript 스크립트도 쓸 수 있어요. 도구는 이 모드가 없을 때처럼 실행되고, 비밀값 검사도 그대로예요.",
     "settings.codeMode.hint.only": "모델에는 스크립트 도구와 스크립트가 부를 수 없는 도구(질문, 메모리, 서브에이전트 등)만 주어지고 나머지 도구 호출은 모두 스크립트를 거쳐요. 이 방식에 맞춰진 모델(Codex 계열)에 가장 잘 맞아요. 이 모드에서는 모델이 이미지 파일을 볼 수 없어요.",
     "settings.codeMode.hint.auto": "모델별 힌트를 따라요: 제공자가 코드 모드 전용으로 표시한 모델은 \"코드 모드만\", 코드 모드로 표시한 모델은 \"켜기\", 나머지는 끄기. CLIProxyAPI는 모든 모델을 코드 모드 전용으로 표시해요.",
     "settings.codeMode.modelHint": "이 모델의 제공자는 코드 모드 전용을 권장해요",
@@ -3240,7 +3240,7 @@
     // SSH_ERRORS (err.<code>; a host reason is ssh_<reason>) and a remote project row's reasons (deny.ssh_<reason>,
     // deny.ssh_off, deny.ssh_no_host)
     "ext.ssh.title": "SSH 원격 프로젝트",
-    "ext.ssh.desc": "SSH로 접속하는 호스트(설정 > SSH)에 있는 폴더도 프로젝트가 될 수 있어요. 도구·! 명령·git은 그 호스트에서 그 계정의 모든 권한으로 돌아요(piayn이 ~/.cache/piayn에 작은 helper를 설치). 원격 프로젝트에서는 push·Archify·프로젝트 MCP 서버가 꺼져요. 끄면 SSH 연결을 만들지 않고 원격 프로젝트를 쓸 수 없어요.",
+    "ext.ssh.desc": "SSH로 접속하는 호스트(설정 > SSH)에 있는 폴더도 프로젝트가 될 수 있어요. 도구·! 명령·git은 그 호스트에서 그 계정의 모든 권한으로 돌아요(piayn이 ~/.cache/piayn에 작은 helper를 설치). 원격 프로젝트에서는 push와 프로젝트 MCP 서버가 꺼져요. 끄면 SSH 연결을 만들지 않고 원격 프로젝트를 쓸 수 없어요.",
     "err.ssh_unreachable": "SSH 호스트에 연결할 수 없어요.",
     "err.ssh_timeout": "SSH 연결 시간이 초과됐어요.",
     "err.ssh_dns": "SSH 호스트 이름을 찾을 수 없어요.",

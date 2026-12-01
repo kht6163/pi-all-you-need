@@ -10,7 +10,7 @@
 // request (`name`, a folder inside the session's) and passes the complete candidate (`candidate`, written to
 // <name>/candidate.json, or candidate.archify.md for an explainer), or `candidatePath` (a file of the session's
 // project, read through the session's env and written there the same way), or nothing (the stored candidate again);
-// a repair passes the corrected complete candidate (the model's file tools do not reach the folder). It delivers
+// a repair passes the corrected complete candidate (the folder is the server's, not the project's). It delivers
 // <name>/<name>.html by running
 //   bun <archify's package>/bin/archify.mjs finalize <type> <candidate> <name>/<name>.html --quality <q> --json [--repo-root r] [--out-dir <name>/d]
 // as an argv (no shell parsing) in the folder, on the host (Stage 6.3g, D349: src/features/archify.ts jail's archify:
@@ -48,9 +48,8 @@ const GUIDE = [
   "Delivers an Archify diagram or explainer (the archify skill: read its SKILL.md first for how to write the candidate):",
   "writes the candidate you pass into this session's Archify folder (on the piayn server, deleted with the session) and",
   "runs finalize there: validate, deliver the standalone HTML, strict check and a real-browser check. The card shows the",
-  "user the result with a preview. Use it instead of running finalize with bash (the folder is not reachable from your",
-  "file tools or bash). A failed gate comes back with its receipt: pass the corrected complete candidate and call again",
-  "with the same name.",
+  "user the result with a preview. Use it instead of running finalize with bash. A failed gate comes back with its",
+  "receipt: pass the corrected complete candidate and call again with the same name.",
   "Only for a request the user started with /skill:archify: otherwise do not call it (answer in text, e.g. a Mermaid code block).",
 ].join(" ");
 /** The refusal in a session that never sent /skill:archify. */

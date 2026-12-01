@@ -3219,7 +3219,7 @@
     // SSH_ERRORS (err.<code>; a host reason is ssh_<reason>) and a remote project row's reasons (deny.ssh_<reason>,
     // deny.ssh_off, deny.ssh_no_host)
     "ext.ssh.title": "SSH remote projects",
-    "ext.ssh.desc": "Projects can live on a host you reach over SSH (Settings > SSH): their tools, ! commands and git run there as that account, with all of its rights, through a small helper piayn installs in ~/.cache/piayn. Push, Archify and project MCP servers are off for them. Off: no SSH connection is made and remote projects are unavailable.",
+    "ext.ssh.desc": "Projects can live on a host you reach over SSH (Settings > SSH): their tools, ! commands and git run there as that account, with all of its rights, through a small helper piayn installs in ~/.cache/piayn. Push and project MCP servers are off for them. Off: no SSH connection is made and remote projects are unavailable.",
     "err.ssh_unreachable": "Could not reach the SSH host.",
     "err.ssh_timeout": "The SSH connection timed out.",
     "err.ssh_dns": "The SSH host's name could not be resolved.",

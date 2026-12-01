@@ -455,8 +455,8 @@ export async function openAgent(opts: AgentOptions) {
     render: async (input: any) => {
       const cm = (input?.agent?.extensions ?? []).some((e: any) => e?.name === "codemode");
       // ("only": the codemode section's first line says the tools scripts call are not offered, Stage 4.7o, D227)
-      // an SSH remote project (Stage 3.9e2, §7.3): its own words (no sandbox there; the ssh_host section says where);
-      // a local project's bytes are the ones below, unchanged
+      // an SSH remote project (Stage 3.9e2, §7.3): its own words (the ssh_host section says where); a local project's
+      // are the ones after it
       if (await remoteOf(input)) {
         return [
           "You are piayn, a concise coding agent. Work in the project directory (the cwd section) on the SSH host the ssh_host section names.",

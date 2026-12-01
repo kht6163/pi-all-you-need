@@ -10,8 +10,8 @@
 //   default). Read with provider.ts readDefaultModel (a malformed one is dropped); POST /api/projects/:id/model checks
 //   the model before it is stored. An older binary drops it on its next write.
 // - sandboxOff (Stage 4.7c, D220, optional, local projects only): when the owner turned the project's sandbox off (ms),
-//   an older version's host mode. Since Stage 6.5a (D353) nothing sets it and nothing reads it: it is read and written
-//   back as it is, so an older version going back finds its setting (every local project runs on this computer since
+//   an older version's host mode. Since Stage 6.5a (D353) nothing sets it and nothing acts on it: it is only kept (read
+//   and written back as it is), so an older version going back finds its setting (every local project runs on this computer since
 //   Stage 6.4a, D351). An older binary drops it on its next write.
 // - A project path is ANY existing host folder the server can read and enter (no deny list, user's decision): /, $HOME,
 //   credential folders (~/.ssh, ...), system folders, a folder inside or containing another project. Only validity is

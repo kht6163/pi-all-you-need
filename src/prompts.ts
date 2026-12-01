@@ -155,8 +155,8 @@ export function fillTemplate(content: string, args: readonly string[], max = EXP
 }
 /**
  * pi's message for /skill:name (agent-session.js _expandSkillCommand): the instructions in a <skill> block, then the
- * text. A global skill ($PIAYN_HOME/skills) has no "References are relative to" line: its folder is outside what the
- * sandboxed tools could read, so it must be self-contained. A built-in skill whose commands bash runs (hostDir, Stage
+ * text. A global skill ($PIAYN_HOME/skills) has no "References are relative to" line: its folder was outside what the
+ * sandboxed tools could read (until Stage 6.4e), so it is written to be self-contained. A built-in skill whose commands bash runs (hostDir, Stage
  * 6.5e) names that folder there too: the file tools read it at its mount, where nothing is for bash.
  */
 export function skillMessage(skill: Pick<Skill, "name" | "path" | "baseDir" | "body" | "hostDir"> & { source?: Source }, request: string): string {
@@ -325,7 +325,7 @@ export function createCommandSources(home?: string, builtins: () => readonly Bui
   };
 
   const isDir = (p: string) => { try { return statSync(p).isDirectory(); } catch { return false; } };
-  /** The built-in skills (this server's read-only packages), named as every sandbox sees them (their mount). */
+  /** The built-in skills (this server's read-only packages), named at their mount (where the file tools read them). */
   const builtinSkills = (skills: Skill[]) => {
     for (const b of builtins()) {
       const real = realOf(b.dir), from = skills.length;
