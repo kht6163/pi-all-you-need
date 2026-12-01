@@ -5,15 +5,15 @@
 // - the path methods and renameFile: the remote fs pool (the helper confines every path to the root, relative ones
 //   against the first existing folder of [cwd, contextRoot, root]); the binary reader: a leased helper;
 // - exec: the run mode (posix: bash, or sh when the host has none; Windows: Git bash or PowerShell, Q13), the output
-//   decoded per stream, the bash tool's window sent to the helper (only the tail crosses SSH), the spill (no window)
-//   in a NEW folder under the server's spill folder (the bash tool removes the spill file's folder), timeout and abort
+//   decoded per stream, the bash tool's window sent to the helper (only the tail crosses SSH), no spill (Stage 6.4s,
+//   D352: pi-durable's `spill` is not taken, so nothing of the output is written on this server), timeout and abort
 //   kill the remote group, options.env over the host's captured login environment but never its PATH, TZ or HOME;
-// - createTemp*: the server's spill folder (the spill's own use); openTextLineReader / openDirReader / watch:
+// - createTemp*: the server's spill folder; openTextLineReader / openDirReader / watch:
 //   not_supported, as locally; a failure of the spill folder says its error code, not its path (Stage 6.2z, spillFailure);
 // - piaynRoot / piaynContextRoot / piaynHome as locally (the remote root, the worktree top, the account's home) and
 //   piaynRemote {hostId, name}: the bash tool leaves the environment alone, the preamble and Archify know the env is remote;
 // - the read methods answer a path under /run/piayn/archify from this machine's copy (Stage 3.9m, confined-env.ts withBuiltinReads).
-import { appendFile, mkdtemp, writeFile } from "node:fs/promises";
+import { mkdtemp, writeFile } from "node:fs/promises";
 import { join, posix, win32 } from "node:path";
 import { randomUUID } from "node:crypto";
 import { err, ExecutionError, FileError, ok } from "@earendil-works/pi-durable/env";
@@ -46,7 +46,7 @@ export type RemoteEnvOptions = {
   exec: RemoteExec;
   /** the argv of a shell command string on this host (posix: bash / sh -c; Windows: windowsShellArgv) */
   shellArgv: (script: string) => string[];
-  /** the server's spill folder (700): createTemp* and the spill of an exec without a window */
+  /** the server's spill folder (700): createTemp* */
   spillDir: string;
   /** the server's log: a spill folder's failure as Node gave it (Stage 6.2z) */
   log?: (line: string) => void;
@@ -164,7 +164,8 @@ export function createRemoteEnv(o: RemoteEnvOptions): any {
       const dir = typeof options?.cwd === "string" ? P.resolve(cwd, options.cwd) : undefined;
       const cwds = dir === undefined ? c : [...new Set([dir, ...c])];
       const window = options?.window ? { maxBytes: Math.max(1, Math.floor(options.window.maxBytes)), maxLines: Math.max(1, Math.floor(options.window.maxLines)), minIntervalMs: Math.max(0, Number(options.window.minIntervalMs) || 0) } : undefined;
-      const spill = window ? undefined : options?.spill;
+      // (Stage 6.4s, D352) options.spill is not taken: an exec without a window wrote the whole raw output, before any
+      // masking, under the server's spill folder once it passed pi-durable's thresholds
       const ac = new AbortController();
       const onAbort = () => ac.abort();
       signal?.addEventListener("abort", onAbort);
@@ -175,33 +176,11 @@ export function createRemoteEnv(o: RemoteEnvOptions): any {
         if (callbackError || (!text && !skipped)) return;
         try { options?.onOutput?.(text, ctx, skipped ? { stream, skipped } : { stream }); } catch (e: any) { callbackError = new ExecutionError("callback_error", String(e?.message ?? e)); ac.abort(); }
       };
-      // spill (no window): the whole output into a new folder under the spill folder once it passes the thresholds
-      let seen = 0, lines = 0, spillPath: string | undefined, spillChain: Promise<unknown> = Promise.resolve(), spillError: unknown;
-      const prefix: Uint8Array[] = [];
-      const toSpill = (bytes: Uint8Array) => {
-        if (!spill) return;
-        if (spillPath === undefined) {
-          seen += bytes.length;
-          for (const b of bytes) if (b === 10) lines++;
-          if (seen <= spill.afterBytes && lines <= spill.afterLines) { prefix.push(bytes); return; }
-          prefix.push(bytes);
-          const parts = prefix.splice(0);
-          spillPath = "";
-          spillChain = (async () => {
-            const d = await mkdtemp(join(o.spillDir, "pi-output-"));
-            spillPath = join(d, "output.log");
-            await writeFile(spillPath, Buffer.concat(parts), { mode: 0o600 });
-          })().catch((e) => { spillError = e; });
-          return;
-        }
-        spillChain = spillChain.then(() => (spillError ? undefined : appendFile(spillPath!, bytes))).catch((e) => { spillError = e; });
-      };
       // argv form: a program that could not start (the helper's exit 127 / 126 with its one message) is spawn_error;
       // that message is held until it is clear it is the only output
       let held: { stream: "stdout" | "stderr"; bytes: Uint8Array }[] | undefined = argvForm ? [] : undefined;
       const release = () => { if (held) { const h = held; held = undefined; for (const x of h) deliver(x.stream, decoders[x.stream].decode(x.bytes, { stream: true })); } };
       const onOutput = (stream: "stdout" | "stderr", bytes: Uint8Array, skipped?: ShellOutputSkip) => {
-        toSpill(bytes);
         if (held && stream === "stderr" && !skipped && held.reduce((n, x) => n + x.bytes.length, bytes.length) <= 512) { held.push({ stream, bytes }); return; }
         release();
         deliver(stream, decoders[stream].decode(bytes, { stream: true }), skipped);
@@ -223,14 +202,11 @@ export function createRemoteEnv(o: RemoteEnvOptions): any {
         }
         release();
         for (const s of ["stdout", "stderr"] as const) deliver(s, decoders[s].decode());
-        await spillChain;
         if (callbackError) return err(callbackError);
-        const sp = spillPath && !spillError ? spillPath : undefined;
-        if (exit.timedOut) { const x = new ExecutionError("timeout", `timed out after ${timeout}s`); if (sp) x.spillPath = sp; return err(x); }
-        if (ac.signal.aborted) { const x = new ExecutionError("aborted", "aborted"); if (sp) x.spillPath = sp; return err(x); }
-        if (spillError) return err(new ExecutionError("unknown", `Failed to preserve complete shell output: ${spillFailed(spillError)}`));
+        if (exit.timedOut) return err(new ExecutionError("timeout", `timed out after ${timeout}s`));
+        if (ac.signal.aborted) return err(new ExecutionError("aborted", "aborted"));
         const exitCode = exit.code ?? (exit.signal ? 128 + signalNumber(exit.signal) : 1);
-        return ok({ exitCode, ...(sp ? { spillPath: sp } : {}) });
+        return ok({ exitCode });
       } finally {
         signal?.removeEventListener("abort", onAbort);
         running.delete(ac);

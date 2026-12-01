@@ -286,7 +286,8 @@ export async function serve(opts: ServeOptions) {
   log(`startup: killed ${reapOrphanSandboxes(paths.run)} orphaned sandbox(es) of this home`);
   const mcp = createMcpManager({ paths, log: (l) => log(l) }); // MCP servers (Stage 3.7b, src/mcp/manager.ts): the store comes with registerMcpRoutes
   mcp.reapLeftovers(); // MCP processes a previous run left (Stage 3.7c; whatever the switch says)
-  // Spilled tool output never outlives a tool call; anything left from a crash is wiped here.
+  // No tool writes a spill (Stage 6.4s, D352: the envs drop pi-durable's spill); what an older version or a crash left
+  // here (a command's raw output) is wiped.
   rmSync(paths.spill, { recursive: true, force: true });
   mkdirSync(paths.spill, { recursive: true, mode: 0o700 });
 

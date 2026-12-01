@@ -12,10 +12,15 @@
 // script cannot be started, the error the model, the stored result and the card get names no server path (before:
 // Node's message, "ENOTDIR: not a directory, mkdtemp '<the spill folder>/tmp-XXXXXX'", and "Custom shell path not
 // found: <data/run/sh/<id>>"); the server's log keeps it.
+// Stage 6.4s (D352, D348): no spill. pi-durable's bash asks its env to write the whole output to a temp file once it
+// passes 2000 lines or 50 KiB (env/node.js exec's `spill`): the raw output, before any masking, in the server's spill
+// folder until the call ended (the model never read it: Stage 6.2x). The envs piayn makes (src/spill-env.ts SpillEnv, a
+// local project's; src/ssh/env.ts, an SSH host's) now drop that option, so nothing of a command's output is written to
+// disk; the window and pi-durable's notice are as they were, and the spill folder's state no longer matters to bash.
 // Run:
 //   bun test tests/bash-truncation.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import * as A from "../src/agent.ts";
 import { registerSecret } from "../src/mask.ts";
@@ -25,7 +30,8 @@ import { ownExecFailure } from "../src/spill-env.ts";
 import { createRemoteEnv } from "../src/ssh/env.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { client, runTools, type Client } from "./helpers/http.ts";
-import { startServer, waitLog, type Srv } from "./helpers/server.ts";
+import { poll, steady } from "./helpers/poll.ts";
+import { startServer, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
 const ctx = A.context;
@@ -124,25 +130,42 @@ describe("in process: the stored tool result (exactly what the model reads)", ()
     expect(JSON.stringify([message, data])).not.toContain(tmp);
   }, 30_000);
 
-  test("(Stage 6.2z) the spill folder cannot be used: the error names no server path; the log keeps it", async () => {
-    // a file where the folder was: the spill's mkdtemp fails (ENOTDIR) once the output passes 2000 lines
+  test("(Stage 6.4s) no spill: a spill folder that cannot be used changes nothing past the thresholds (before: the error)", async () => {
+    // a file where the folder was: the spill's mkdtemp failed (ENOTDIR) once the output passed 2000 lines (Stage 6.2z's
+    // error, "Failed to preserve complete shell output: the server's spill folder could not be used (ENOTDIR)")
     rmSync(spill, { recursive: true, force: true });
     writeFileSync(spill, "");
     logs.length = 0;
     try {
       const { message, data } = await bash("seq 1 3000");
-      // (before: "... output: ENOTDIR: not a directory, mkdtemp '<tmp>/spill/tmp-XXXXXX'")
-      const failed = "Failed to preserve complete shell output: the server's spill folder could not be used (ENOTDIR)";
-      expect([message.isError, message.content.slice(1)]).toEqual([true, [text(notice(2600, bytes(seq(1, 2600)), [`[error] ${failed}`]))]]);
-      expect(data.diagnostics.map((d: any) => d.message)).toEqual([failed, expect.stringMatching(/^Output truncated/)]);
-      expect(JSON.stringify([message, data])).not.toContain(tmp);
-      // the server's log has Node's message, the folder's path in it
-      expect(logs.filter((l) => l.startsWith("spill folder: ENOTDIR") && l.includes(spill))).toHaveLength(1);
+      expect([message.isError, message.content]).toEqual([false, [text(seq(2601, 3000)), text(notice(2600, bytes(seq(1, 2600))))]]);
+      expect(data.diagnostics.map((d: any) => d.code)).toEqual(["truncated"]);
+      expect(logs.filter((l) => l.startsWith("spill folder:"))).toEqual([]);
     } finally {
       rmSync(spill, { force: true });
       mkdirSync(spill, { recursive: true, mode: 0o700 });
     }
   }, 30_000);
+
+  test("(Stage 6.4s) no spill: a command past the thresholds writes nothing of its output to disk while it runs (before: the raw output, known value and all)", async () => {
+    // (written here: a command holding a known value is refused before it runs) 3000 lines, about 120 KB: past the
+    // pipe's buffer, so `cat` ends only once the server has read past the spill thresholds (2000 lines, 50 KiB)
+    writeFileSync(join(dir, "big.txt"), Array.from({ length: 3000 }, (_, i) => `${i + 1} ${SECRET}\n`).join(""));
+    const flag = join(dir, `.big-done-${TAG}`), go = join(dir, `.big-go-${TAG}`);
+    const filesUnder = (d: string): string[] => readdirSync(d, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => join(e.parentPath, e.name));
+    const sent = bash(`cat big.txt; touch '${flag}'; i=0; until [ -e '${go}' ] || [ $i -ge 600 ]; do sleep 0.05; i=$((i+1)); done`);
+    let failed: unknown;
+    try {
+      await poll("the command's output read", () => existsSync(flag), { ms: 20_000 });
+      // (a spill started at the thresholds held the rest of the output until its file was made: on the old code it is there now)
+      await steady("no file in the spill folder", () => filesUnder(spill).length, 300);
+      expect(filesUnder(spill)).toEqual([]);
+    } catch (e) { failed = e; } finally { writeFileSync(go, ""); }
+    const { message } = await sent; // (the call ends before the harness closes, whatever failed)
+    if (failed) throw failed;
+    expect(JSON.stringify(message)).not.toContain(SECRET);
+    expect(filesUnder(spill)).toEqual([]);
+  }, 40_000);
 });
 
 describe("(Stage 6.2z) the envs' own failures name no server path", () => {
@@ -152,6 +175,17 @@ describe("(Stage 6.2z) the envs' own failures name no server path", () => {
   beforeAll(() => {
     mkdirSync(dir, { recursive: true });
     writeFileSync(blocked, ""); // the spill folder's path is a file
+  });
+
+  test("(Stage 6.4s) a local project's exec with pi-durable's spill thresholds: no file, the raw output nowhere on disk (before: the spill file, unmasked)", async () => {
+    const spillDir = join(tmp, "envs-spill-ok");
+    mkdirSync(spillDir, { recursive: true, mode: 0o700 });
+    const env: any = createConfinedEnv(dir, "/bin/sh", { spillDir });
+    writeFileSync(join(dir, "k.txt"), `${SECRET}\n`.repeat(50));
+    let seen = "";
+    const r = await env.exec("cat k.txt", { spill: { afterBytes: 100, afterLines: 10 }, onOutput: (t: string) => { seen += t; } }, ctx2);
+    expect([r.ok, r.value?.exitCode, "spillPath" in (r.value ?? {}), seen]).toEqual([true, 0, false, `${SECRET}\n`.repeat(50)]);
+    expect(readdirSync(spillDir, { recursive: true })).toEqual([]);
   });
 
   test("a local project: the spill folder (createTempDir, createTempFile), the shell script missing or not executable", async () => {
@@ -208,29 +242,41 @@ describe("(Stage 6.2z) the envs' own failures name no server path", () => {
       new ExecutionError("timeout", "timeout:5"), new ExecutionError("aborted", "aborted"), new ExecutionError("callback_error", "boom"), new ExecutionError("shell_unavailable", `Custom shell path not found: ${o.shell}x`)]) expect(own(e)).toBeUndefined();
   });
 
-  test("an SSH remote project: the spill of an exec without a window, createTempDir, createTempFile", async () => {
+  test("an SSH remote project: an exec without a window writes no spill (Stage 6.4s; before: the raw output in the spill folder), createTempDir, createTempFile", async () => {
     const logs: string[] = [];
-    const env: any = createRemoteEnv({
-      hostId: "h1", name: "devbox", root: "/r", flavor: "posix", home: "/r", spillDir: blocked, log: (l) => { logs.push(l); },
+    const spillDir = join(tmp, "envs-ssh-spill");
+    mkdirSync(spillDir, { recursive: true, mode: 0o700 });
+    const remote = (folder: string): any => createRemoteEnv({
+      hostId: "h1", name: "devbox", root: "/r", flavor: "posix", home: "/r", spillDir: folder, log: (l) => { logs.push(l); },
       fs: { call: async () => ({ ok: false, error: { code: "not_supported", message: "no" } }) } as any,
       shellArgv: (s: string) => ["sh", "-c", s],
-      exec: async (_argv, o) => { o.onOutput("stdout", new TextEncoder().encode("x\n".repeat(3000))); return { code: 0, signal: null, truncated: false, timedOut: false }; },
+      exec: async (_argv, o) => { o.onOutput("stdout", new TextEncoder().encode(`${SECRET}\n`.repeat(3000))); return { code: 0, signal: null, truncated: false, timedOut: false }; },
     });
+    let seen = 0;
+    const ok = await remote(spillDir).exec("cat k.txt", { spill: { afterBytes: 100, afterLines: 10 }, onOutput: (t: string) => { seen += t.length; } }, ctx2);
+    expect([ok.ok, ok.value?.exitCode, "spillPath" in (ok.value ?? {}), seen]).toEqual([true, 0, false, (SECRET.length + 1) * 3000]);
+    expect(readdirSync(spillDir, { recursive: true })).toEqual([]);
+    // a spill folder that cannot be used: the exec as well (before: "Failed to preserve complete shell output: ...")
+    const env = remote(blocked);
     const r = await env.exec("seq 1 3000", { spill: { afterBytes: 100, afterLines: 10 }, onOutput: () => {} }, ctx2);
+    expect([r.ok, r.value?.exitCode]).toEqual([true, 0]);
     const d = await env.createTempDir("pi-x-", ctx2);
     const f = await env.createTempFile({ prefix: "pi-output-", suffix: ".log" }, ctx2);
-    // (before: Node's message, "ENOTDIR: not a directory, mkdtemp '<tmp>/envs-spill/pi-output-XXXXXX'")
+    // (Stage 6.2z; before: Node's message, "ENOTDIR: not a directory, mkdtemp '<tmp>/envs-spill/pi-x-XXXXXX'")
     const failed = "the server's spill folder could not be used (ENOTDIR)";
-    expect([r.ok, r.error.message]).toEqual([false, `Failed to preserve complete shell output: ${failed}`]);
     expect([d.ok, d.error.message, f.ok, f.error.message]).toEqual([false, failed, false, failed]);
-    expect([logs.length, logs.every((l) => l.startsWith("spill folder: ENOTDIR") && l.includes(blocked))]).toEqual([3, true]);
+    expect([logs.length, logs.every((l) => l.startsWith("spill folder: ENOTDIR") && l.includes(blocked))]).toEqual([2, true]);
   });
 });
 
 describe("over HTTP: a project's sandbox", () => {
   const home = join(tmp, "home");
+  /** (Stage 6.4s) what a crashed server left in the spill folder (its raw output) */
+  const leftover = join(home, "data", "run", "spill", "pi-output-left", "output.log");
   let s: Srv, c: Client, sid = "";
   beforeAll(async () => {
+    mkdirSync(join(leftover, ".."), { recursive: true, mode: 0o700 });
+    writeFileSync(leftover, `left ${SECRET}\n`);
     s = await startServer({ home, seedProject: true, env: { PIAYN_STUB_TPS: "4000" } });
     c = client(s.base);
     sid = String((await c.post("/api/sessions", { projectId: "ptestproj01" })).j.id);
@@ -244,6 +290,11 @@ describe("over HTTP: a project's sandbox", () => {
     return all;
   };
 
+  test("(Stage 6.4s) what was left in the spill folder is gone once the server has started", () => {
+    expect(existsSync(leftover)).toBe(false);
+    expect(readdirSync(join(home, "data", "run", "spill"))).toEqual([]);
+  });
+
   test("a long output and one past the spill thresholds: the window, then the notice; within the limits as it was", async () => {
     expect(await run("seq 1 1000")).toBe(seq(601, 1000) + notice(600, bytes(seq(1, 600))));
     expect(await run("seq 1 3000")).toBe(seq(2601, 3000) + notice(2600, bytes(seq(1, 2600))));
@@ -251,17 +302,15 @@ describe("over HTTP: a project's sandbox", () => {
     expect(await run("seq 1 10")).toBe(seq(1, 10));
   }, 60_000);
 
-  test("(Stage 6.2z) the spill folder cannot be used: the stored result and the card name no server path; the log does", async () => {
+  test("(Stage 6.4s) a spill folder that cannot be used: the same window and notice (before: Stage 6.2z's error, the log's line)", async () => {
     const spill = join(home, "data", "run", "spill");
     rmSync(spill, { recursive: true, force: true });
     writeFileSync(spill, "");
     try {
       const [b] = await runTools(c, sid, "STUB_BASH:seq 1 3000");
       const all = (await c.get(`/api/sessions/${sid}/entry/${b.resultEntryId}`)).j.text as string;
-      const failed = "[error] Failed to preserve complete shell output: the server's spill folder could not be used (ENOTDIR)";
-      expect([b.status, all.endsWith(notice(2600, bytes(seq(1, 2600)), [failed])), all.endsWith(b.output)]).toEqual(["error", true, true]);
-      expect(JSON.stringify([b, all])).not.toContain(home);
-      await waitLog(s, `[ptestproj01] spill folder: ENOTDIR: not a directory, mkdtemp '${spill}/tmp-`);
+      expect([b.status, all]).toEqual(["done", seq(2601, 3000) + notice(2600, bytes(seq(1, 2600)))]);
+      expect(s.log()).not.toContain("spill folder:");
     } finally {
       rmSync(spill, { force: true });
       mkdirSync(spill, { recursive: true, mode: 0o700 });

@@ -3,14 +3,15 @@
 // conformance suite. Skipped there: openDirReader and watch (not_supported in piayn, as for a local project), and
 // "binary reader follows symlinks unless noFollow refuses the final one" (the helper confines a path by its real path
 // before it opens it, as createConfinedEnv does locally: a link inside the project is followed). Plus what the
-// suite does not cover: options.env never sets the host's PATH / TZ / HOME, the spill of an exec without a window goes
-// to a new folder under the server's spill folder, cleanup() kills what runs, and a host that cannot be reached gives
+// suite does not cover: options.env never sets the host's PATH / TZ / HOME, an exec without a window writes no spill
+// (Stage 6.4s, D352: before, the whole output went to a new folder under the server's spill folder), cleanup() kills
+// what runs, and a host that cannot be reached gives
 // clean ssh_<reason> errors from every kind of call while the env itself is still built.
 // Run:
 //   bun test tests/ssh-remote-env.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createEnvConformance } from "@earendil-works/pi-durable/testing";
 import type { Project } from "../src/projects.ts";
@@ -87,15 +88,13 @@ describe("beyond the suite", () => {
     expect(out).toMatch(new RegExp(`^${rhome} bar\\n/usr/local/bin:/usr/bin:/bin(:|\\n)`)); // (no TZ: echo drops the empty word)
   });
 
-  test("an exec without a window past its spill thresholds: the whole output in a new folder under the spill folder", async () => {
+  test("an exec without a window past its spill thresholds: all of it streamed, no spill (Stage 6.4s, D352; before: the whole output in a new folder under the spill folder)", async () => {
     const { env } = fresh();
-    let seen = 0;
-    const r = await env.exec("seq 1 3000", { spill: { afterBytes: 100, afterLines: 10 }, onOutput: (s: string) => { seen += s.length; } }, ctx);
-    expect(r.ok).toBe(true);
-    const path = r.value.spillPath as string;
-    expect(dirname(dirname(path))).toBe(spill);
-    expect(readFileSync(path, "utf8")).toBe(`${Array.from({ length: 3000 }, (_, i) => i + 1).join("\n")}\n`);
-    expect(seen).toBe(readFileSync(path, "utf8").length);
+    let seen = "";
+    const r = await env.exec("seq 1 3000", { spill: { afterBytes: 100, afterLines: 10 }, onOutput: (s: string) => { seen += s; } }, ctx);
+    expect([r.ok, r.value.exitCode, "spillPath" in r.value]).toEqual([true, 0, false]);
+    expect(seen).toBe(`${Array.from({ length: 3000 }, (_, i) => i + 1).join("\n")}\n`);
+    expect(readdirSync(spill, { recursive: true })).toEqual([]);
   });
 
   test("the key installer (3.9c2's install-key): the public key into the host's authorized_keys, once", async () => {

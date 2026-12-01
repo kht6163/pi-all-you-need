@@ -674,8 +674,9 @@ logs a warning naming where it came from (never the value).
   header value from `"$VAR"`, a passphrase) are never released in pieces (live partials and live bash output alike). Each streamed block is masked incrementally
   (only the newly released part; 1 MiB in 4 KB steps: ~3 ms instead of ~200 ms). Streaming partials carry **no tool-call
   arguments** (an empty object until the call is complete; partial JSON could hold a secret's prefix); the completed
-  call and the final message are exact-masked. Spilled full bash output lives only in `data/run/spill/`
-  (700) and is deleted when the tool call ends.
+  call and the final message are exact-masked. A command's output is never written to a file (no spill): the model
+  gets the last 400 lines / 16 KB and a notice of what was dropped; what an older version left in `data/run/spill/`
+  is deleted when the server starts.
 - **Tradeoff**: the server's own secrets never reach SQLite/WAL, the UI or logs. Anything else that merely looks
   like a credential (a vendor-shaped key in a file the agent reads, `db_password = hunter2xyz`, a JWT) **is stored
   in SQLite and sent to the model as is**; the UI and logs hide the vendor-shaped ones (`db_password = hunter2xyz`

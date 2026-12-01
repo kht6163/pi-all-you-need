@@ -1,7 +1,8 @@
 // The tools' local env base (Stage 6.3p, D348: moved out of src/sandbox.ts, which exports spillFailure and ownExecFailure
-// again, so it stays when the sandbox goes): SpillEnv, pi-durable's NodeExecutionEnv whose temp and spill files go to
-// the server's spill folder and whose own failures name none of the server's files (Stage 6.2z, D346), spillFailure
-// (src/ssh/env.ts too) and ownExecFailure. src/confined-env.ts createConfinedEnv builds on it.
+// again, so it stays when the sandbox goes): SpillEnv, pi-durable's NodeExecutionEnv whose temp files go to the
+// server's spill folder, whose exec writes no spill (Stage 6.4s, D352) and whose own failures name none of the server's
+// files (Stage 6.2z, D346), spillFailure (src/ssh/env.ts too) and ownExecFailure. src/confined-env.ts
+// createConfinedEnv builds on it.
 import { randomUUID } from "node:crypto";
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -40,10 +41,11 @@ const PRESERVE_FAILED = "Failed to preserve complete shell output: ";
 const logLine = (e: unknown) => maskClip(String((e as any)?.message ?? e), 400, ONE_LINE);
 
 /**
- * NodeExecutionEnv whose temp/spill files go to spillDir (700) instead of the host /tmp (without one: the host's, as
- * NodeExecutionEnv's), and whose own failures name none of the server's files (Stage 6.2z, D346): the spill folder
- * (spillFailure) and the project's shell script (data/run/sh/<id>: "Custom shell path not found: <path>", a spawn
- * error "EACCES: permission denied, posix_spawn '<path>'"); the whole message goes to `log`.
+ * NodeExecutionEnv whose temp files go to spillDir (700) instead of the host /tmp (without one: the host's, as
+ * NodeExecutionEnv's), whose exec writes no spill (Stage 6.4s, D352: see exec), and whose own failures name none of
+ * the server's files (Stage 6.2z, D346): the spill folder (spillFailure) and the project's shell script
+ * (data/run/sh/<id>: "Custom shell path not found: <path>", a spawn error "EACCES: permission denied, posix_spawn
+ * '<path>'"); the whole message goes to `log`.
  */
 class SpillEnv extends NodeExecutionEnv {
   readonly #shell: string;
@@ -71,9 +73,14 @@ class SpillEnv extends NodeExecutionEnv {
     const file = join(dir.value, `${o?.prefix ?? ""}${randomUUID()}${o?.suffix ?? ""}`);
     try { await writeFile(file, ""); return ok(file); } catch (e) { return this.#spillFailed(e); }
   }
-  /** pi-durable's exec, its own failures as ownExecFailure says them. */
+  /**
+   * pi-durable's exec without its spill, its own failures as ownExecFailure says them. (Stage 6.4s, D352) pi-durable's
+   * bash asks for the whole output in a temp file once it passes 2000 lines or 50 KiB (`spill`): the raw output, before
+   * any masking, in the spill folder until the call ended, and the model never read it (Stage 6.2x). Without the
+   * option NodeExecutionEnv writes nothing; the output still streams to onOutput, the window and its notice as before.
+   */
   override async exec(command: string | readonly string[], options: any, context: any): Promise<any> {
-    const r: any = await super.exec(command, options, context);
+    const r: any = await super.exec(command, options?.spill === undefined ? options : { ...options, spill: undefined }, context);
     if (r?.ok !== false) return r;
     const own = ownExecFailure(r.error, { spillDir: this.#spillDir, shell: this.#shell });
     if (!own) return r;
