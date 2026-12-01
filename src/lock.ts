@@ -3,7 +3,7 @@
 // a dead owner look alive. The file also holds "pid starttime" of the owner, only for messages.
 import { closeSync, ftruncateSync, openSync, readFileSync, writeSync } from "node:fs";
 import { dlopen, FFIType } from "bun:ffi";
-import { processStartTime } from "./sandbox.ts";
+import { processStartTime } from "./reap.ts";
 
 export class LockHeld extends Error {}
 

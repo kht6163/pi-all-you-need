@@ -29,7 +29,7 @@ export function removeRun(mp: McpPaths, nonce: string): void {
   rmSync(runFile(mp, nonce), { force: true });
 }
 const pgidFile = (mp: McpPaths, pid: number) => join(mp.pgids, `mcp-${pid}`);
-/** data/run/pgids/mcp-<pid>: "pid pgid start" (src/sandbox.ts's format). */
+/** data/run/pgids/mcp-<pid>: "pid pgid start" (the format src/reap.ts reapProcessGroups reads). */
 export function writePgid(mp: McpPaths, pid: number, pgid: number, start: string): void {
   writeFileSync(pgidFile(mp, pid), `${pid} ${pgid} ${start}\n`, { mode: 0o600 });
 }

@@ -16,7 +16,8 @@ import { startServer, TEST_PROJECT, waitLog, type Srv } from "./helpers/server.t
 import { createHostModes, HOST_PATH, hostToolEnv } from "../src/host-mode.ts";
 import { git, gitSafeEnv, ProjectSandboxes } from "../src/project-sandbox.ts";
 import { ProjectStore } from "../src/projects.ts";
-import { buildFsHelper, createConfinedEnv, hostPidDir, hostShellScript, reapProcessGroups } from "../src/sandbox.ts";
+import { buildFsHelper, createConfinedEnv, hostPidDir, hostShellScript } from "../src/sandbox.ts";
+import { reapProcessGroups } from "../src/reap.ts";
 
 cleanEnv();
 const OUR_PIDNS = readlinkSync("/proc/self/ns/pid");

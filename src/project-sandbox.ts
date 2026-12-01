@@ -13,7 +13,7 @@
 // project's entry when it changed (as release() does): its helpers and its run() / spawnLong() commands in flight are
 // killed with the old entry (a language server or a background task stops); leaving host mode (and release(), the
 // kill switch) also kills every session its shell still runs on this computer, the agent's bash commands too
-// (sandbox.ts reapHostSessions).
+// (reap.ts reapHostSessions).
 import { chmodSync, closeSync, existsSync, fchmodSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative } from "node:path";
@@ -22,7 +22,8 @@ import { BackendError, type Located, type PathKind, type ProjectBackend } from "
 import { hostToolEnv } from "./host-mode.ts";
 import { LSP_MOUNT, lspPackagesDir } from "./lsp/bundle.ts";
 import { binaryRel, ensureBinary, LSP_BIN_MOUNT, lspBinDir, targetOf } from "./lsp/binaries.ts";
-import { bwrapPath, commandBwrapArgs, cwdInside, FS_CALL_TIMEOUT_MS, FS_HELPER_MAX, groupHasMembers, HelperBudget, hostPidDir, hostShellScript, pdeathPrefix, reapHostSessions, SandboxFs, SCRATCH_HOME, sandboxShellScript, toolEnv, workspaceConfiner, writeSandboxFiles, type HelperProc, type SandboxLayout, type SandboxNet } from "./sandbox.ts";
+import { bwrapPath, commandBwrapArgs, cwdInside, FS_CALL_TIMEOUT_MS, FS_HELPER_MAX, HelperBudget, hostPidDir, hostShellScript, pdeathPrefix, SandboxFs, SCRATCH_HOME, sandboxShellScript, toolEnv, workspaceConfiner, writeSandboxFiles, type HelperProc, type SandboxLayout, type SandboxNet } from "./sandbox.ts";
+import { groupHasMembers, reapHostSessions } from "./reap.ts";
 import { SHELL_ENV_NAME as ENV_NAME } from "./ids.ts";
 import { mapInto, POSIX_PATHS } from "./path-flavor.ts";
 
