@@ -1,5 +1,5 @@
 // Sandboxes a dead server of this $PIAYN_HOME left behind (Stage 5.8h, D314). Every bwrap the server starts dies with
-// it (setpriv --pdeathsig KILL in front, sandbox.ts pdeathPrefix; bwrap's own --die-with-parent) but for two windows:
+// it (setpriv --pdeathsig KILL in front, host-shell.ts pdeathPrefix; bwrap's own --die-with-parent) but for two windows:
 // the sandbox's pid 1 while bwrap sets it up (a clone() clears the death signal and bwrap arms it there only once its
 // setup is done: a server dying in those few ms leaves it with PPID 1, running the command — with the proxy, fwd.py
 // keeps it for good — or waiting for good for the outer bwrap's go-ahead), and the first fraction of a millisecond

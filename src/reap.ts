@@ -1,6 +1,6 @@
 // The reapers (Stage 6.3m, D348: moved out of src/sandbox.ts, which exports them again, so they stay when the sandbox
 // goes): the process groups recorded as "pid pgid starttime" files (the sandboxes', MCP's and push's; reapProcessGroups)
-// and the host-mode projects' sessions (src/sandbox.ts hostShellScript; reapHostSessions), a process's start time
+// and the host-mode projects' sessions (src/host-shell.ts hostShellScript; reapHostSessions), a process's start time
 // (src/lock.ts) and whether a group still has members (a killed leader's group signal, src/project-sandbox.ts).
 import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";

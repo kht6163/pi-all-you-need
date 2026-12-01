@@ -7,7 +7,7 @@
 // run() / git() (below) run one argv-based command in a project's sandbox for the server itself (git status, branch,
 // file lists): infrastructure for worktrees, the branch display and @ mentions.
 // A host-mode project (Stage 4.7c, D220, src/host-mode.ts: the owner turned its sandbox off and the switch is on) gets
-// the same object without bwrap: its shell script runs commands on this computer (sandbox.ts hostShellScript), its
+// the same object without bwrap: its shell script runs commands on this computer (host-shell.ts hostShellScript), its
 // file helpers are the same helper started on the host, run() / spawnLong() go through that script (its own process
 // group, killed as a whole), HOME is the user's. get() decides the mode on every call (hostMode) and replaces the
 // project's entry when it changed (as release() does): its helpers and its run() / spawnLong() commands in flight are
@@ -22,7 +22,8 @@ import { BackendError, type Located, type PathKind, type ProjectBackend } from "
 import { hostToolEnv } from "./host-mode.ts";
 import { LSP_MOUNT, lspPackagesDir } from "./lsp/bundle.ts";
 import { binaryRel, ensureBinary, LSP_BIN_MOUNT, lspBinDir, targetOf } from "./lsp/binaries.ts";
-import { bwrapPath, commandBwrapArgs, cwdInside, FS_CALL_TIMEOUT_MS, FS_HELPER_MAX, HelperBudget, hostPidDir, hostShellScript, pdeathPrefix, SandboxFs, SCRATCH_HOME, sandboxShellScript, toolEnv, workspaceConfiner, writeSandboxFiles, type HelperProc, type SandboxLayout, type SandboxNet } from "./sandbox.ts";
+import { bwrapPath, commandBwrapArgs, cwdInside, FS_CALL_TIMEOUT_MS, FS_HELPER_MAX, HelperBudget, SandboxFs, SCRATCH_HOME, sandboxShellScript, workspaceConfiner, writeSandboxFiles, type HelperProc, type SandboxLayout, type SandboxNet } from "./sandbox.ts";
+import { hostPidDir, hostShellScript, pdeathPrefix, toolEnv } from "./host-shell.ts";
 import { groupHasMembers, reapHostSessions } from "./reap.ts";
 import { SHELL_ENV_NAME as ENV_NAME } from "./ids.ts";
 import { mapInto, POSIX_PATHS } from "./path-flavor.ts";
@@ -331,7 +332,7 @@ const envOperands = (extraEnv: [string, string][]) => (extraEnv.length ? ["/usr/
 /**
  * The command line: a host-mode project's shell script (Stage 4.7c: pidfile, env -i, entry-host.sh, in the real folder)
  * or bwrap with the layout, entry.sh (umask 022) and `exec "$@"` (no shell parses argv); `tag` is $0. bwrap under
- * setpriv --pdeathsig KILL when there is one (Stage 5.8g: dies with the server from the start, sandbox.ts pdeathPrefix).
+ * setpriv --pdeathsig KILL when there is one (Stage 5.8g: dies with the server from the start, host-shell.ts pdeathPrefix).
  */
 const launchArgv = (sb: ProjectSandbox, layout: SandboxLayout, cwd: string, tag: string, operands: readonly string[]) => sb.unsandboxed
   ? [sb.shellPath, "-c", 'exec "$@"', tag, ...operands]

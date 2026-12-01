@@ -10,7 +10,7 @@ import { rmSync } from "node:fs";
 import { dirname, sep } from "node:path";
 import { createBashTool } from "@earendil-works/pi-durable/tools";
 import { rawCutStart, StreamMasker } from "./mask.ts";
-import { toolEnv } from "./sandbox.ts";
+import { toolEnv } from "./host-shell.ts";
 
 /**
  * Timeouts (Stage 3.9w2, D186): a call without `timeout` gets BASH_DEFAULT_TIMEOUT_SEC; the model may pass a longer one

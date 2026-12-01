@@ -44,7 +44,7 @@ export type HostModeState = { set: boolean; active: boolean; reason?: HostModeRe
 /** What the decision reads of a project. */
 export type HostModeProject = { id: string; path: string; name: string; host?: string; sandboxOff?: number };
 
-/** The PATH of a host-mode command: the sandbox's (src/sandbox.ts toolEnv), so the same programs answer. */
+/** The PATH of a host-mode command: the sandbox's (src/host-shell.ts toolEnv), so the same programs answer. */
 export const HOST_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 /**
  * The server's variables a host-mode command gets as they are, when set (the user's session: gh's keyring over D-Bus,

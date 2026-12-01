@@ -140,6 +140,7 @@ const MOVED_FROM_SANDBOX: [string, string, string[], string[], string[]][] = [
   ["netproxy.ts", "addresses.ts", ["addressClass", "DNS_TIMEOUT_MS", "isDeniedAddress", "isOwnAddress", "refreshOwnAddresses", "resolveChecked", "v6Words"],
     ["AddressClass", "LookupFn", "Resolved"], ["ownAddresses", "V4_DENY", "v4Denied", "v4FromWords", "v4int", "V4_RANGES"]], // 6.3l: the address rules
   ["sandbox.ts", "reap.ts", ["groupHasMembers", "processStartTime", "reapHostSessions", "reapProcessGroups"], [], ["procStat", "procTable"]], // 6.3m: the reapers
+  ["sandbox.ts", "host-shell.ts", ["hostPidDir", "hostShellScript", "pdeathPrefix", "TOOL_ENV_ALLOWLIST", "toolEnv"], [], ["ENTRY_HOST_SH", "q", "SETPRIV"]], // 6.3n: the commands' shell and environment
 ];
 /** The names a file exports again from `to` (export { x, type T } from "./to" / export type { T } from "./to"). */
 function exportsFrom(file: string, to: string): Set<string> {

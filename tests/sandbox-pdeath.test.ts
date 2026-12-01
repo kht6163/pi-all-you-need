@@ -1,5 +1,5 @@
 // Every bwrap the server starts dies with the server from the start (Stage 5.8g, D314): setpriv --pdeathsig KILL in
-// front of it (src/sandbox.ts pdeathPrefix) for run(), spawnLong(), the file helper and the bash tool's shell script.
+// front of it (src/host-shell.ts pdeathPrefix) for run(), spawnLong(), the file helper and the bash tool's shell script.
 // bwrap's own --die-with-parent arms the signal only after its clone(): a server killed in the first millisecond or
 // two (longer under load) left the whole sandbox, its command too, running with PPID 1. The proof without that race: a
 // fake bwrap (PIAYN_BWRAP) that never arms anything, started by a stand-in server (tests/fixtures/sandbox-stand-in.ts)
