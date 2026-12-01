@@ -4,6 +4,8 @@
 // rest announced as a skip) reaches the model's output with the skips' counts added up; Stage 6.2g: the window's start,
 // cut in the raw text before the masking, shows no part of a known value or a login token it split.
 // Stage 6.2y (D347): the description says the window the model gets (400 lines, 16KB), not pi-durable's defaults.
+// Stage 6.6b (D356): the `timeout` argument's description says the default and the cap a call runs with, not
+// pi-durable's "no default timeout".
 import { beforeAll, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { OutputBuffer } from "@earendil-works/chord/output";
@@ -57,6 +59,26 @@ describe("bash timeout (Stage 3.9w2)", () => {
     const head = base.replace(" If truncated, full output is saved to a temp file.", "").replace(sentence, "S");
     expect(tool.description.replace(sentence, "S").startsWith(`${head} The timeout is `)).toBe(true);
     expect(tool.description).not.toContain("sandbox");
+  });
+
+  test("(Stage 6.6b, D356) the `timeout` argument's description says the default and the cap a call runs with (pi-durable's: \"no default timeout\")", () => {
+    const desc = (t: any): string => t.parameters.properties.timeout.description;
+    const nums = (s: string) => (s.match(/\d+/g) ?? []).map(Number);
+    const base: any = createBashTool({});
+    const tool: any = createSafeBashTool({});
+    expect(desc(base)).toBe("Timeout in seconds (optional, no default timeout)");
+    expect(desc(tool)).toBe("Timeout in seconds (optional, default 120, at most 1800)");
+    // the numbers are what a call runs with: none asked, the default; more than the cap, the cap
+    const max = Number.MAX_SAFE_INTEGER;
+    expect(nums(desc(tool))).toEqual([bashTimeout(undefined, BASH_DEFAULT_TIMEOUT_SEC, BASH_MAX_TIMEOUT_SEC), bashTimeout(max, BASH_DEFAULT_TIMEOUT_SEC, BASH_MAX_TIMEOUT_SEC)]);
+    // other limits: it follows them (a default above the cap is the cap), as the tool's description does
+    expect(nums(desc(createSafeBashTool({ defaultTimeoutSec: 900, maxTimeoutSec: 300 })))).toEqual([300, 300]);
+    expect(nums(desc(createSafeBashTool({ defaultTimeoutSec: 30 })))).toEqual([30, 1800]);
+    // only that description changed: the rest of the schema is pi-durable's, and pi-durable's own object is untouched
+    const blank = (p: any) => ({ ...p, properties: { ...p.properties, timeout: { ...p.properties.timeout, description: "" } } });
+    expect(blank(tool.parameters)).toEqual(blank(base.parameters));
+    expect(desc(createBashTool({}))).toBe(desc(base));
+    expect(tool.parameters).not.toBe(base.parameters);
   });
 
   test("a code mode script may wait on the longest bash call; code mode is on by default", () => {

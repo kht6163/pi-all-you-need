@@ -23,6 +23,17 @@ export const BASH_DEFAULT_TIMEOUT_SEC = 120;
 export const BASH_MAX_TIMEOUT_SEC = 1800;
 /** The timeout one call runs with: the model's `timeout` when it is a positive number, else the default; never over the cap. */
 export const bashTimeout = (asked: unknown, def: number, max: number): number => Math.min(typeof asked === "number" && asked > 0 ? asked : def, max);
+/**
+ * (Stage 6.6b, D356) The `timeout` argument as the model reads it: pi-durable's says "Timeout in seconds (optional, no
+ * default timeout)", but a call without one runs `def` seconds and none runs longer than `max` (bashTimeout).
+ */
+export const timeoutArgText = (def: number, max: number) => `Timeout in seconds (optional, default ${def}, at most ${max})`;
+/** `parameters` with that description on its `timeout` (copies: pi-durable's schema object is one for every tool). */
+const withTimeoutArg = <P>(parameters: P, def: number, max: number): P => {
+  const p = parameters as any, t = p?.properties?.timeout;
+  if (!t || typeof t !== "object") return parameters;
+  return { ...p, properties: { ...p.properties, timeout: { ...t, description: timeoutArgText(def, max) } } };
+};
 export type SafeBashOptions = { defaultTimeoutSec?: number; maxTimeoutSec?: number; maxBytes?: number; maxLines?: number; spillDir?: string };
 
 /**
@@ -102,6 +113,7 @@ export function safeBash<B extends ReturnType<typeof createBashTool>>(base: B, o
   return {
     ...base,
     description: `${base.description.replace(LIMITS_SENTENCE, () => limitsSentence(maxLines, maxBytes)).replace(/ If truncated, full output is saved to a temp file\./, "")} The timeout is ${defaultTimeout}s unless you pass \`timeout\` (seconds): give a long build, install or test run the time it needs, up to ${maxTimeout}s. Start servers, watchers and anything that should keep running with the background tool instead.`,
+    parameters: withTimeoutArg(base.parameters, defaultTimeout, maxTimeout),
     outputLimits: { ...(base as any).outputLimits, retain: "tail", maxBytes, maxLines },
     execute: async (args: any, api: any, context: any) => {
       const timeout = bashTimeout(args.timeout, defaultTimeout, maxTimeout);
