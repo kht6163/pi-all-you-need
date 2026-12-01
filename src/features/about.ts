@@ -9,7 +9,6 @@ import type { DeviceCacheInfo } from "../device-cache.ts";
 import { maskDeep } from "../mask.ts";
 import type { ProviderStore } from "../provider.ts";
 import type { ProviderDirectory } from "../registry.ts";
-import type { SandboxNet } from "../sandbox.ts";
 import { UPLOAD_MAX_BYTES } from "../upload.ts";
 import { versionInfo } from "../version.ts";
 import type { Json, Log, RouteFn } from "./route.ts";
@@ -20,8 +19,8 @@ export type AboutRouteDeps = {
   refState: (ref: { provider: string; modelId: string } | undefined) => Promise<string>;
   /** src/server.ts defaultInfo: the default model with its effective thinking level, or null. */
   defaultInfo: () => unknown;
-  /** Fixed at start: the auth mode, `serve --supervise`, this process's boot id, the sandbox network mode. */
-  auth: "off" | "token"; supervised: boolean; boot: string; sandboxNet: SandboxNet;
+  /** Fixed at start: the auth mode, `serve --supervise`, this process's boot id. */
+  auth: "off" | "token"; supervised: boolean; boot: string;
   /** PIAYN_STUB: the stub provider counts as configured and ready. */
   stub: boolean;
   /** --model / PIAYN_MODEL pins the model (the provider page cannot change it). */
@@ -32,7 +31,7 @@ export type AboutRouteDeps = {
   cache: () => DeviceCacheInfo;
 };
 
-export function registerAboutRoutes({ route, json, log, agent, directory, provider, refState, defaultInfo, auth, supervised, boot, sandboxNet, stub, pinned, restart, cache }: AboutRouteDeps): void {
+export function registerAboutRoutes({ route, json, log, agent, directory, provider, refState, defaultInfo, auth, supervised, boot, stub, pinned, restart, cache }: AboutRouteDeps): void {
   // Settings > General > About: package.json's version, the git commit, Bun's version (src/version.ts; no paths)
   route("/api/version", {}, async ({ req }) => {
     if (req.method !== "GET") return json(405, { error: "method not allowed" });
@@ -51,7 +50,7 @@ export function registerAboutRoutes({ route, json, log, agent, directory, provid
     const configured = stub || sum.configured > 0;
     const st = await refState(ref);
     return json(200, maskDeep({
-      ok: true, auth, supervised, boot, model: ref ? `${ref.provider}/${ref.modelId}` : "", thinking: agent.thinkingLevel, sandboxNet, vision, uploadMax: UPLOAD_MAX_BYTES,
+      ok: true, auth, supervised, boot, model: ref ? `${ref.provider}/${ref.modelId}` : "", thinking: agent.thinkingLevel, vision, uploadMax: UPLOAD_MAX_BYTES,
       provider: {
         configured, status: stub ? "ready" : provider.status, modelAvailable: st === "ok", modelState: st, pinned,
         modelSource: stub && !provider.modelSource() ? "default" : provider.modelSource(), default: defaultInfo(),

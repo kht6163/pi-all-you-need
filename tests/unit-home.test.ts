@@ -9,13 +9,12 @@ import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import { acquireLock, LockHeld } from "../src/lock.ts";
 import { maskExec, registerSecret } from "../src/mask.ts";
 import { maskingModels, needsThinkingOff } from "../src/models.ts";
-import { upstreamHead } from "../src/netproxy.ts";
 import { rotatingLog } from "../src/logfile.ts";
 import { bwrapPath } from "../src/sandbox.ts";
 import { hostHelperPool } from "../src/fs-pool.ts";
 import { createConfinedEnv } from "../src/confined-env.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
-import { piaynCli, startServer } from "./helpers/server.ts";
+import { piaynCli, spawnServe, startServer } from "./helpers/server.ts";
 import { testSandbox } from "./helpers/sandbox.ts";
 
 // Environment independence (tests/helpers/env.ts cleanEnv): only PIAYN_TEST_NET, PIAYN_TEST_PORT and PIAYN_BWRAP are taken
@@ -358,19 +357,12 @@ describe("Stage 1.5", () => {
       expect(maskExec(`c ${t1}`)).toBe("c [REDACTED]"); // an old token once seen stays masked (in memory only)
     } finally { setTokenHashSource(undefined); }
   });
-  test("plain HTTP: headers named in Connection are dropped too (never Content-Length)", () => {
-    const head = upstreamHead("POST", new URL("http://example.com/x"), "HTTP/1.1", ["Connection: close, X-Hop-Secret", "X-Hop-Secret: 1", "Connection: Content-Length", "Content-Length: 5", "X-Keep: yes"]);
-    expect(head).not.toContain("X-Hop-Secret");
-    expect(head).toContain("Content-Length: 5\r\n");
-    expect(head).toContain("X-Keep: yes\r\n");
-    expect(head.match(/^Connection:/gim)).toEqual(["Connection:"]);
-  });
   // (Stage 5.9h) and before the server's modules load: the check imported src/server.ts, agent.ts and codemode.ts for
   // their values (about 140 ms of each run, 4 runs here: 0.6 s alone, over 5 s once under load 42); now
   // src/serve-settings.ts. The preload lists what the process loaded (tests/fixtures/loaded-modules.ts).
-  test("invalid --sandbox-net / --thinking / --code-mode / --auth exit 2 without creating the home directory or loading the server", () => {
+  test("invalid --thinking / --code-mode / --auth exit 2 without creating the home directory or loading the server", () => {
     const preload = { BUN_OPTIONS: `--preload ${join(ROOT, "tests/fixtures/loaded-modules.ts")}` };
-    for (const [args, env] of [[["--sandbox-net", "wide"], {}], [["--thinking", "huge"], {}], [[], { PIAYN_THINKING: "nope" }], [[], { PIAYN_SANDBOX_NET: "open" }],
+    for (const [args, env] of [[["--thinking", "huge"], {}], [[], { PIAYN_THINKING: "nope" }],
       [["--code-mode", "most"], {}], [[], { PIAYN_AUTH: "basic" }]] as Array<[string[], Record<string, string>]>) {
       const h = join(tmp, `never-${args.join("") || Object.keys(env)[0]}`);
       const r = cli(["serve", "--home", h, ...args], { ...env, ...preload });
@@ -382,4 +374,14 @@ describe("Stage 1.5", () => {
       expect([args, loaded !== null, src.filter((f) => ["src/server.ts", "src/agent.ts", "src/codemode.ts"].includes(f)), src.length < 10]).toEqual([args, true, [], true]);
     }
   });
+  // (Stage 6.4d, D351) the sandbox's network mode is gone: the flag and the variable are ignored for one release, with a
+  // warning, whatever their value (a script or service unit that still passes one keeps starting; before, "wide" exited 2)
+  test("--sandbox-net and PIAYN_SANDBOX_NET: a warning that they are ignored, and the server starts", async () => {
+    for (const [args, env] of [[["--sandbox-net", "wide"], {}], [[], { PIAYN_SANDBOX_NET: "off" }]] as Array<[string[], Record<string, string>]>) {
+      const p = await spawnServe({ home: join(tmp, `sbnet-${args.join("") || "env"}`), args, env });
+      try {
+        expect([args, p.out().includes("piayn listening"), p.out().includes("piayn: --sandbox-net / PIAYN_SANDBOX_NET is ignored")]).toEqual([args, true, true]);
+      } finally { p.p.kill(); await p.p.exited; }
+    }
+  }, 60_000);
 });

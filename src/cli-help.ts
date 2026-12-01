@@ -24,7 +24,7 @@ Options:
   --thinking LEVEL      default reasoning level: off|minimal|low|medium|high|xhigh|max (env PIAYN_THINKING; default off;
                         each request uses the nearest level its model supports)
   --code-mode MODE      off|on|only|auto: overrides the saved code mode for this process (env PIAYN_CODE_MODE)
-  --sandbox-net MODE    proxy|allowlist|off: the sandbox's network (env PIAYN_SANDBOX_NET)
+  --sandbox-net MODE    ignored, with a warning (env PIAYN_SANDBOX_NET too): the sandbox and its network mode are gone
   --allowed-host LIST   extra Host header names to accept, NAME[:PORT][,...] (merged with env PIAYN_ALLOWED_HOSTS);
                         a name without a port means the bound port. A foreign Host gets 421
   --secure-cookie       mark the login cookie Secure (behind an HTTPS proxy; env PIAYN_SECURE_COOKIE=1)

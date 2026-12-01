@@ -9,7 +9,7 @@
 //                                       data/credentials.json (600; values never printed; the server must be stopped).
 //                                       OAuth entries only with --include-oauth: the refresh token is then SHARED with
 //                                       Pi, and whichever side refreshes first makes the other sign in again.
-//   piayn serve [--host 127.0.0.1|<Tailscale IP>] [--port 8788] [--model PROVIDER/ID or a CLIProxyAPI ID (pins the model for every session; default: the saved default)] [--sandbox-net proxy|allowlist|off] [--thinking off|minimal|low|medium|high|xhigh|max]
+//   piayn serve [--host 127.0.0.1|<Tailscale IP>] [--port 8788] [--model PROVIDER/ID or a CLIProxyAPI ID (pins the model for every session; default: the saved default)] [--thinking off|minimal|low|medium|high|xhigh|max]
 //               [--code-mode off|on|only|auto] [--auth off|token] [--allowed-host NAME[:PORT][,…]] [--secure-cookie] [--supervise]
 //     --supervise: run the server as a child of this process (src/supervise.ts) and start it again when it asks to
 //         (exit 75: POST /api/restart, Settings > General > Restart server, or SIGUSR2) or after a crash (backoff 1 s,
@@ -75,7 +75,6 @@ if (cmd === "service") {
 }
 
 // serve settings are validated here too, before initHome: an invalid value must not create a home directory.
-let sandboxNet: "proxy" | "allowlist" | "off" | undefined; // undefined: DEFAULT_SANDBOX_NET in src/sandbox.ts
 let thinking = "off";
 let codeMode: string | undefined;
 let authMode: "off" | "token" = "off";
@@ -85,9 +84,9 @@ if (cmd === "serve") {
   if (!/^\d{1,5}$/.test(p) || Number(p) > 65535) fail(`--port must be a number from 0 to 65535 (got ${p})`, 2);
   port = Number(p);
   try { authMode = parseAuthMode(flag("auth", process.env.PIAYN_AUTH || undefined)); } catch (e: any) { fail(e.message, 2); } // flag > env > "off"
-  const net = flag("sandbox-net", process.env.PIAYN_SANDBOX_NET || undefined);
-  if (net !== undefined && net !== "proxy" && net !== "allowlist" && net !== "off") fail(`--sandbox-net must be "proxy", "allowlist" or "off" (got ${net})`, 2);
-  sandboxNet = net as typeof sandboxNet;
+  // (Stage 6.4d, D351) the sandbox's network mode is gone with the sandbox: --sandbox-net and PIAYN_SANDBOX_NET are
+  // read for one release only to say so (a script or unit that still passes one keeps starting); then removed
+  if (flag("sandbox-net", process.env.PIAYN_SANDBOX_NET || undefined) !== undefined) console.error("piayn: --sandbox-net / PIAYN_SANDBOX_NET is ignored: there is no sandbox any more (the tools run on this computer); remove it");
   thinking = flag("thinking", process.env.PIAYN_THINKING || undefined) ?? "off"; // flag > env > default "off"
   if (!(THINKING_LEVELS as readonly string[]).includes(thinking)) fail(`--thinking must be one of ${THINKING_LEVELS.join("|")} (got ${thinking})`, 2);
   codeMode = flag("code-mode", process.env.PIAYN_CODE_MODE || undefined); // flag > env > the saved setting
@@ -164,7 +163,6 @@ if (cmd === "init") {
       allowedOrigins: (process.env.PIAYN_ALLOWED_ORIGINS ?? "").split(",").map((x) => x.trim()).filter(Boolean),
       allowedHosts: [flag("allowed-host") ?? "", process.env.PIAYN_ALLOWED_HOSTS ?? ""].join(",").split(",").map((x) => x.trim()).filter(Boolean),
       auth: authMode,
-      sandboxNet,
       thinkingLevel: thinking as any,
       codeMode: codeMode as any,
       stub: process.env.PIAYN_STUB === "1", // tests only: deterministic local stub model, no model calls

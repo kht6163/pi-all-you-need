@@ -45,9 +45,8 @@ import { createGhTokenReader } from "./github.ts"; // gh's stored token, read fo
 import { createHostKeys, GH_START_WAIT_MS, piAgentDir, piAgentLabel } from "./host-keys.ts"; // the owner's keys outside this home masked (Stage 6.4t, D352)
 import { type ModelResult, PROVIDER_ID, thinkingWarning } from "./models.ts";
 import { ProviderError, ProviderStore } from "./provider.ts";
-import { createAllowlist, startProxy } from "./netproxy.ts";
 import { rotatingLog } from "./logfile.ts";
-import { bwrapAvailable, DEFAULT_SANDBOX_NET, type SandboxNet } from "./sandbox.ts";
+import { bwrapAvailable } from "./sandbox.ts";
 import { createConfinedEnv } from "./confined-env.ts";
 import { buildFsHelper } from "./fs-pool.ts";
 import { reapProcessGroups } from "./reap.ts";
@@ -131,7 +130,7 @@ export type ServeOptions = {
   host: string; port: number; home: string;
   /** --model / PIAYN_MODEL: pins the model (the provider page cannot change it). Undefined: the page's choice. */
   modelId?: string; modelSource?: "flag" | "env";
-  allowedOrigins: string[]; sandboxNet?: SandboxNet; stub?: boolean; thinkingLevel?: ThinkingLevel;
+  allowedOrigins: string[]; stub?: boolean; thinkingLevel?: ThinkingLevel;
   /** --code-mode / PIAYN_CODE_MODE: overrides the saved code mode (Settings > Models) for this process. */
   codeMode?: CodeMode;
   /** Always mark the session cookie Secure (use behind an https front end). Otherwise Secure only on https requests. */
@@ -185,15 +184,12 @@ const COOKIE = "piayn_session";
 const UPLOAD_POST = /^\/api\/sessions\/\d+\/uploads$/;
 const MESSAGES_POST = /^\/api\/sessions\/\d+\/messages$/;
 let writeLog: ((line: string) => void) | undefined;
-let writeProxyLog: ((line: string) => void) | undefined;
 const stamp = () => `[${new Date().toISOString()}] [pid ${process.pid}]`;
 const log = (...a: unknown[]) => {
   const line = `${stamp()} ${a.map((x) => maskAll(typeof x === "string" ? x : JSON.stringify(x))).join(" ")}`;
   console.log(line);
   writeLog?.(line);
 };
-/** Proxy decisions go to their own size-capped file (logs/proxy.log, 1 MiB, 2 old files kept), not the console. */
-const proxyLog = (l: string) => writeProxyLog?.(`${stamp()} ${maskAll(l)}`);
 
 // Last-resort handlers: log (masked) instead of dying silently or printing a secret-bearing stack.
 let handlersInstalled = false;
@@ -206,14 +202,6 @@ function installCrashHandlers() {
     process.exit(70); // state may be inconsistent: exit nonzero; the flock is released by the kernel, restart resumes
   });
 }
-
-const ALLOWLIST_TEMPLATE = `# piayn sandbox allowlist (used with --sandbox-net allowlist / PIAYN_SANDBOX_NET=allowlist).
-# One host per line; "#" starts a comment. "example.com" allows exactly that host; "*.example.com" allows every
-# subdomain (not example.com itself). The IP deny rules (private, loopback, CGNAT, this box, ...) still apply.
-# Edits take effect immediately (no restart). Nothing is allowed until you add entries, for example:
-# registry.npmjs.org
-# *.github.com
-`;
 
 /** This process's id in /api/me (boot): the web UI's restart waits for a different one. */
 const BOOT_ID = crypto.randomUUID();
@@ -237,8 +225,6 @@ export async function serve(opts: ServeOptions) {
   const paths = resolvePaths(opts.home);
   ensureDirs(paths);
   writeLog = rotatingLog(join(paths.logs, "server.log"), { maxBytes: 10 * 1024 * 1024, keep: 2 });
-  writeProxyLog = rotatingLog(join(paths.logs, "proxy.log"), { maxBytes: 1024 * 1024, keep: 2 });
-  const net: SandboxNet = opts.sandboxNet ?? DEFAULT_SANDBOX_NET;
   const lock = acquireLock(join(paths.data, "piayn.lock"));
   if (lock.tookOverStale) log("took over a stale lock (previous process is gone)");
   try { checkPort(opts.host, opts.port); } catch (e) { lock.release(); throw e; }
@@ -293,20 +279,6 @@ export async function serve(opts: ServeOptions) {
   rmSync(paths.spill, { recursive: true, force: true });
   mkdirSync(paths.spill, { recursive: true, mode: 0o700 });
 
-  // Sandbox egress: the proxy listens only on a unix socket under data/run/proxy (700), bind-mounted into sandboxes.
-  let proxy: { close: () => void } | undefined;
-  const proxySocket = join(paths.proxyDir, "proxy.sock");
-  const allowlistFile = join(paths.root, "sandbox-allowlist.txt");
-  if (net !== "off") {
-    let allowHost: ((h: string) => boolean) | undefined;
-    if (net === "allowlist") {
-      if (!existsSync(allowlistFile)) writeFileSync(allowlistFile, ALLOWLIST_TEMPLATE, { mode: 0o600 });
-      const list = createAllowlist(allowlistFile, (w) => { log(w); proxyLog(w); });
-      allowHost = (h) => list.allows(h);
-      log(`sandbox allowlist ${allowlistFile}: ${list.size()} entr${list.size() === 1 ? "y" : "ies"} (re-read on change)`);
-    }
-    try { proxy = await startProxy(proxySocket, proxyLog, { allowHost, onDeny: (target, reason) => log(`sandbox proxy denied ${target}: ${reason}`) }); } catch (e: any) { lock.release(); throw new Error(`sandbox proxy: ${e.message}`); }
-  } else rmSync(proxySocket, { force: true });
   // File tools run their I/O in a helper on this computer (fs-helper.js, bundled once per start). One entry (shell
   // script + helper pool) per project, created on first use (project-sandbox.ts; Stage 6.4a, D351: every local project
   // runs on this computer, as a host-mode project did).
@@ -336,7 +308,7 @@ export async function serve(opts: ServeOptions) {
   // GET /state's fields after the summary, and the SSE state's after the branch (Stage 3.0w, src/features/state.ts):
   // each feature registers its key next to its code, in its old place (order); refreshState pushes a changed one.
   const sessionState = stateTable();
-  log(`PIAYN_HOME ${paths.root}; ${projects.list().length} project(s); sandbox network ${net}`);
+  log(`PIAYN_HOME ${paths.root}; ${projects.list().length} project(s)`);
   /** The tools' environment of one conversation: its project (checked on every build) in that project's sandbox. */
   // The conversation's cwd is its project's root, or its worktree inside the root (Stage 2.3b): the tools work there
   // (a cwd outside the root, or gone, falls back to the root), the context files' walk stops at the worktree's top.
@@ -1071,7 +1043,7 @@ export async function serve(opts: ServeOptions) {
   // fetch()'s own inline areas (INLINE_AREAS) cannot be registered, so a feature can never shadow them.
   const { route, find: findRoute } = routeTable(INLINE_AREAS);
   registerLspRoutes({ route, json, log, manager: lsp.manager, enabled: () => extensions.isEnabled(LSP_EXTENSION) }); // Settings > LSP (Stage 3.9p)
-  registerAboutRoutes({ route, json, log, agent, directory, provider, refState, defaultInfo, auth: authMode, supervised, boot: BOOT_ID, sandboxNet: net, stub: !!opts.stub, pinned: !!opts.modelId, restart: () => void shutdown("restart", RESTART_CODE), cache: deviceCache }); // /api/version, /api/me, /api/restart (Stage 3.4d); /api/me's cache (Stage 4.3d)
+  registerAboutRoutes({ route, json, log, agent, directory, provider, refState, defaultInfo, auth: authMode, supervised, boot: BOOT_ID, stub: !!opts.stub, pinned: !!opts.modelId, restart: () => void shutdown("restart", RESTART_CODE), cache: deviceCache }); // /api/version, /api/me, /api/restart (Stage 3.4d); /api/me's cache (Stage 4.3d)
   registerDebugRoutes({ route, json, stub: !!opts.stub, streamCount: () => streams.size, hubStats, hubWork, sandboxes, agent }); // /api/debug/streams, /api/debug/sandboxes, PIAYN_STUB only (Stage 3.4e)
   registerProviderRoutes({ route, json, log, codedError, agent, directory, flows, credentials, provider, defaultInfo, stub: !!opts.stub });
   registerEndpointRoutes({ route, json, log, endpoints, directory }); // OpenAI-compatible endpoints of Settings > Providers (Stage 4.7q, D229)
@@ -1355,7 +1327,6 @@ export async function serve(opts: ServeOptions) {
     sandboxes.stop();
     await mcp.close().catch(() => {}); // (Stage 3.7b) every MCP instance stopped, the config watch closed
     await ssh.close().catch(() => {}); // (Stage 3.9c) every SSH master stopped
-    proxy?.close();
     prices.close();
     limits.gate.close(); // (Stage 3.9u) the refusing gates' timers
     // the title jobs end at once now (aborted, or cut before their request); waited for so no commit lands on a closing

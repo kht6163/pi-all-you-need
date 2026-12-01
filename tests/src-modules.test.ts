@@ -14,7 +14,7 @@
 //   src/netproxy.ts: the same checks, its types too (exported again from the new module by name).
 // Run: bun test tests/src-modules.test.ts
 import { describe, expect, test } from "bun:test";
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import ts from "typescript";
 import * as agent from "../src/agent.ts";
@@ -194,8 +194,13 @@ describe("moved out of src/agent.ts and src/server.ts (Stage 5.7s2 on)", () => {
     expect([codemode.CODE_MODES === settings.CODE_MODES, topLevelNames(join(SRC, "codemode.ts")).has("CODE_MODES")]).toEqual([true, false]);
   });
 
-  test("(6.3l on) each name moved out of src/sandbox.ts and src/netproxy.ts: the new module declares it, the old one no more and exports it again", async () => {
+  test("(6.3l on) each name moved out of src/sandbox.ts and src/netproxy.ts: the new module declares it, the old one no more and exports it again; (6.4d on) an old module that is gone, nothing", async () => {
     for (const [from, to, again, types, used] of MOVED_FROM_SANDBOX) {
+      if (!existsSync(join(SRC, from))) {
+        const newNames = topLevelNames(join(SRC, to));
+        for (const name of [...again, ...types, ...used]) expect([to, name, newNames.has(name)]).toEqual([to, name, true]);
+        continue;
+      }
       const [old, mod] = [await import(join(SRC, from)), await import(join(SRC, to))];
       const [oldNames, newNames, reexported] = [topLevelNames(join(SRC, from)), topLevelNames(join(SRC, to)), exportsFrom(join(SRC, from), to)];
       for (const name of [...again, ...types, ...used]) expect([to, name, newNames.has(name), oldNames.has(name)]).toEqual([to, name, true, false]);
