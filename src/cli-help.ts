@@ -2,7 +2,7 @@
 // and the environment variables that stand in for them. A leaf module (bin/piayn.ts prints these before anything touches
 // the filesystem). tests/cli.test.ts checks that every option bin/piayn.ts reads is listed under its command.
 
-export const COMMANDS = ["serve", "init", "token", "import-pi-auth", "version", "help"] as const;
+export const COMMANDS = ["serve", "init", "token", "import-pi-auth", "service", "version", "help"] as const;
 export type Command = (typeof COMMANDS)[number];
 
 const GLOBAL = `Global options:
@@ -58,13 +58,33 @@ Options:
                       makes the other sign in again
   --force             replace entries that are already stored`;
 
+const SERVICE = `piayn service install [--force] [serve options]
+piayn service print [serve options]
+piayn service uninstall [--force]
+  Run the server as a systemd user service (src/service.ts): the unit file piayn.service in
+  $XDG_CONFIG_HOME/systemd/user (default ~/.config/systemd/user) starts
+  \`<this bun> <this checkout>/bin/piayn.ts serve --supervise <serve options>\` in this checkout, with
+  KillMode=control-group (every process the server started ends with the service) and Restart=on-failure.
+  It gets this shell's PATH and the PIAYN_* settings set here (no key: give those with systemctl --user edit piayn).
+  piayn never runs systemctl: it prints the commands (systemctl --user daemon-reload,
+  systemctl --user enable --now piayn, journalctl --user -u piayn -f).
+
+  install     write the unit; one that is there and differs is shown and kept unless --force
+  print       print the unit, write nothing
+  uninstall   remove the unit; not while it is enabled (systemctl --user disable --now piayn first), nor one
+              piayn did not write unless --force
+
+Serve options passed on (checked as serve checks them): --host ADDR, --port N, --auth off|token, --model REF,
+  --thinking LEVEL, --code-mode MODE, --allowed-host LIST, --home DIR (made absolute), --secure-cookie;
+  --supervise is always there. See piayn help serve.`;
+
 const VERSION = `piayn version   (also: piayn --version, piayn -V)
   Print the version: package.json's version, the git commit of this checkout (when there is one) and Bun's version.`;
 
 const HELP = `piayn help [command]
   Show this help, or one command's.`;
 
-const TEXT: Record<Command, string> = { serve: SERVE, init: INIT, token: TOKEN, "import-pi-auth": IMPORT, version: VERSION, help: HELP };
+const TEXT: Record<Command, string> = { serve: SERVE, init: INIT, token: TOKEN, "import-pi-auth": IMPORT, service: SERVICE, version: VERSION, help: HELP };
 
 /** The help for one command, or the overview (every command, then the global options). */
 export function helpText(cmd?: string): string {
@@ -79,6 +99,7 @@ export function helpText(cmd?: string): string {
     "  init             create the home directory; --import-pi copies Pi's models.json",
     "  token            create a login token (for --auth token)",
     "  import-pi-auth   copy Pi's built-in provider sign-ins into piayn",
+    "  service          write or show the systemd user unit that runs the server (install, uninstall, print)",
     "  version          print the version",
     "  help [command]   show help",
     "",

@@ -1,0 +1,312 @@
+// `piayn service install|uninstall|print` (Stage 6.4n, D350; D348: the server runs as a systemd user service, so
+// every process it starts is in the unit's cgroup and KillMode=control-group ends them all with it). piayn writes or
+// shows the unit file only: it never runs systemctl (the user switches production over, and runs the commands it
+// prints). The unit goes to $XDG_CONFIG_HOME/systemd/user/piayn.service (an absolute XDG_CONFIG_HOME, else
+// ~/.config). It runs `<this bun> <this checkout>/bin/piayn.ts serve --supervise <the serve options given>` in this
+// checkout, with PATH and the piayn settings of the installing shell that are set (SERVICE_ENV: none is a secret; a
+// key a models.json names as $VAR is never written, the user gives it to the service). The serve options and those
+// settings are checked as serve checks them (checkServe: a unit that cannot start would be started again and again).
+// A unit that is there already is replaced only with --force (else the lines that differ are shown); uninstall leaves
+// an enabled unit alone (it says to disable it first) and, without --force, one piayn did not write.
+// A leaf module: node:fs, the serve settings and the bind rules only (bin/piayn.ts loads it before any home exists).
+import { chmodSync, closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeSync } from "node:fs";
+import { isAbsolute, join, resolve } from "node:path";
+import { bindRefusal } from "./bind.ts";
+import { CODE_MODES, parseAuthMode, THINKING_LEVELS } from "./serve-settings.ts";
+
+export const SERVICE_NAME = "piayn";
+const UNIT = `${SERVICE_NAME}.service`;
+/** The first line of every unit piayn writes (uninstall and install without --force know theirs by it). */
+const HEADER = "# piayn's systemd user service, written by `piayn service install` (src/service.ts; Stage 6.4n, D350).";
+/** serve's options `service install` / `print` pass on: with a value, then without (--supervise is always there). */
+export const SERVICE_VALUE_OPTIONS = ["host", "port", "auth", "model", "thinking", "code-mode", "allowed-host", "home"] as const;
+export const SERVICE_FLAGS = ["secure-cookie"] as const;
+/**
+ * The installing shell's variables a unit gets when they are set (a systemd user manager has its own environment: a
+ * PATH without ~/.bun/bin or ~/.local/bin, none of these). serve's settings (cli-help.ts) and PATH; no key, no test
+ * switch.
+ */
+export const SERVICE_ENV = ["PATH", "PIAYN_HOME", "PIAYN_HOST", "PIAYN_PORT", "PIAYN_AUTH", "PIAYN_ALLOW_HOST", "PIAYN_ALLOWED_HOSTS", "PIAYN_ALLOWED_ORIGINS", "PIAYN_SECURE_COOKIE", "PIAYN_MODEL", "PIAYN_THINKING", "PIAYN_CODE_MODE", "PIAYN_MODELS_JSON", "PIAYN_SESSION_CACHE"] as const;
+
+const CONTROL = /[\x00-\x1f\x7f]/;
+function plain(what: string, v: string): string {
+  if (CONTROL.test(v)) throw new Error(`${what} has a control character`);
+  return v;
+}
+/** systemd's specifiers: % starts one everywhere in a unit (%% is a %). */
+const specifiers = (v: string) => v.replaceAll("%", "%%");
+const PLAIN_WORD = /^[A-Za-z0-9_@%+=:,./-]+$/;
+/**
+ * One argument of ExecStart= (systemd.service "Command lines"): % and $ doubled (specifiers, variables), and a word with
+ * anything but plain characters in double quotes with \ and " escaped (systemd unquotes and C-unescapes it; a quoted
+ * ";" is a word, only a bare one ends the command). Control characters (a newline would start a line of the unit's
+ * own) are refused.
+ */
+export function execWord(what: string, v: string): string {
+  plain(what, v);
+  const e = v.replace(/[%$]/g, (c) => c + c);
+  return PLAIN_WORD.test(e) ? e : `"${e.replace(/[\\"]/g, (c) => `\\${c}`)}"`;
+}
+/**
+ * A folder or program path the unit names: absolute, without a control character, a \ (an odd number of them at the
+ * end of WorkingDirectory= would continue the line), a quote or a $ (systemd refuses those in a program path and does
+ * not undo $$ there), nor white space at either end (systemd trims WorkingDirectory=).
+ */
+function unitPath(what: string, p: string): string {
+  plain(what, p);
+  if (!isAbsolute(p)) throw new Error(`${what} must be absolute (got ${p})`);
+  if (/[\\"'$]/.test(p) || p.trim() !== p) throw new Error(`${what} has a character the unit cannot hold (\\, a quote, $ or white space at an end): ${p}`);
+  return p;
+}
+/** The program, ExecStart='s first word: % doubled, in double quotes when it has a space (nothing else to escape). */
+const programWord = (p: string) => (PLAIN_WORD.test(p) ? specifiers(p) : `"${specifiers(p)}"`);
+/** One Environment= line: the assignment in double quotes, \ and " escaped, % doubled ($ means nothing there). */
+const envLine = (k: string, v: string) => `Environment="${specifiers(`${k}=${plain(k, v)}`).replace(/[\\"]/g, (c) => `\\${c}`)}"`;
+/** PATH's absolute entries, each once: an empty entry or "." would be the unit's working directory (the checkout). */
+const absolutePath = (v: string) => [...new Set(v.split(":").filter((p) => isAbsolute(p) && !CONTROL.test(p)))].join(":");
+
+export type UnitSpec = {
+  /** The bun that runs it (bin/piayn.ts: process.execPath). */
+  exec: string;
+  /** The checkout (bin/piayn.ts's parent folder): the working directory and bin/piayn.ts. */
+  repo: string;
+  /** serve's options after `serve --supervise`, as given (a --home already absolute). */
+  serve: readonly string[];
+  /** The installing shell's environment: SERVICE_ENV's that are set and not empty. */
+  env: Record<string, string | undefined>;
+};
+
+/** The unit file. Throws on what systemd could not take as one value (see execWord). */
+export function unitText(s: UnitSpec): string {
+  unitPath("the bun path", s.exec);
+  unitPath("the checkout", s.repo);
+  const env: string[] = [];
+  for (const k of SERVICE_ENV) {
+    const v = s.env[k];
+    if (v === undefined || v === "") continue;
+    const value = k === "PATH" ? absolutePath(v) : v;
+    if (value) env.push(envLine(k, value));
+  }
+  const cmd = [programWord(s.exec), execWord("the checkout", join(s.repo, "bin", "piayn.ts")), "serve", "--supervise", ...s.serve.map((a) => execWord(`serve's ${a.slice(0, 40)}`, a))];
+  return [
+    HEADER,
+    "# Change it with `piayn service install --force ...`; piayn never runs systemctl.",
+    "[Unit]",
+    "Description=piayn (Pi All You Need) server",
+    "# A user manager has no network-online.target: this orders nothing there. A bind address that is not up yet",
+    "# (Tailscale after boot) fails the start (exit 1) and Restart= below starts it again.",
+    "After=network-online.target",
+    "",
+    "[Service]",
+    "Type=simple",
+    `WorkingDirectory=${specifiers(s.repo)}`,
+    ...env,
+    `ExecStart=${cmd.join(" ")}`,
+    "SyslogIdentifier=piayn",
+    "# Every process the server starts is in this unit's cgroup: all of them end with the unit.",
+    "KillMode=control-group",
+    "Restart=on-failure",
+    // (systemd's start limit, 5 starts in 10 s, is never reached 5 s apart)
+    "RestartSec=5",
+    "# 2: a bad option, 3: the home is in use by another piayn; starting again changes neither.",
+    "RestartPreventExitStatus=2 3",
+    "",
+    "[Install]",
+    "WantedBy=default.target",
+    "",
+  ].join("\n");
+}
+
+/** Where the user manager looks for the user's own units: $XDG_CONFIG_HOME/systemd/user when absolute, else ~/.config. */
+export function unitDir(env: Record<string, string | undefined>): string {
+  const xdg = env.XDG_CONFIG_HOME;
+  if (xdg && isAbsolute(xdg)) return join(xdg, "systemd", "user");
+  if (!env.HOME || !isAbsolute(env.HOME)) throw new Error("HOME is not set to an absolute folder");
+  return join(env.HOME, ".config", "systemd", "user");
+}
+
+class Usage extends Error {}
+
+export type ServiceArgs = { sub: "install" | "uninstall" | "print"; force: boolean; serve: string[]; values: Map<string, string> };
+
+/** `service <sub> [options]`: the subcommand, --force and serve's options (each once: serve takes the first). */
+export function parseServiceArgs(args: readonly string[], o: { cwd: string; home: string }): ServiceArgs {
+  const sub = args[0];
+  if (sub !== "install" && sub !== "uninstall" && sub !== "print") throw new Usage(`service needs install, uninstall or print (got ${sub === undefined ? "nothing" : JSON.stringify(sub.slice(0, 40))}; see piayn help service)`);
+  let force = false;
+  const serve: string[] = [];
+  const values = new Map<string, string>();
+  for (let i = 1; i < args.length; i++) {
+    const a = args[i];
+    if (a === "--force" && sub !== "print") { force = true; continue; }
+    const name = a.startsWith("--") ? a.slice(2) : undefined;
+    if (sub !== "uninstall" && name === "supervise") continue; // always there
+    if (sub !== "uninstall" && name !== undefined && (SERVICE_FLAGS as readonly string[]).includes(name)) { if (!serve.includes(a)) serve.push(a); continue; }
+    if (sub !== "uninstall" && name === "sandbox-net") throw new Usage("service does not pass --sandbox-net on: the sandbox and its network setting go away in this release (wave 6.4)");
+    if (sub === "uninstall" || name === undefined || !(SERVICE_VALUE_OPTIONS as readonly string[]).includes(name)) {
+      throw new Usage(name === undefined ? `service ${sub}: unexpected argument ${JSON.stringify(a.slice(0, 40))}` : `service ${sub} does not take ${a.slice(0, 40)}${sub === "uninstall" ? " (only --force)" : sub === "print" && name === "force" ? "" : " (serve's options: piayn help service)"}`);
+    }
+    const v = args[i + 1];
+    if (v === undefined || v.startsWith("--")) throw new Usage(`--${name} needs a value`);
+    i++;
+    if (values.has(name)) throw new Usage(`--${name} is given twice (serve would take the first)`);
+    if (CONTROL.test(v)) throw new Usage(`--${name} has a control character`);
+    if (name === "home" && !v.trim()) throw new Usage("--home needs a non-empty directory");
+    values.set(name, v);
+    serve.push(a, name === "home" ? absolute(v, o) : v);
+  }
+  return { sub, force, serve, values };
+}
+
+/**
+ * What serve would refuse when the unit starts it, from these options and the environment the unit copies (the option
+ * first, else its variable, else the default; bin/piayn.ts and src/bind.ts bindRefusal): a unit that cannot start would
+ * be started again every RestartSec.
+ */
+export function checkServe(values: Map<string, string>, env: Record<string, string | undefined>): void {
+  // " (from PIAYN_X)" when the value is the variable's
+  const from = (opt: string) => (values.has(opt) ? "" : ` (from PIAYN_${opt.toUpperCase().replace("-", "_")})`);
+  const port = values.get("port") ?? (env.PIAYN_PORT || undefined);
+  if (port !== undefined && (!/^\d{1,5}$/.test(port) || Number(port) > 65535)) throw new Usage(`--port must be a number from 0 to 65535 (got ${port})${from("port")}`);
+  let mode: ReturnType<typeof parseAuthMode>;
+  try { mode = parseAuthMode(values.get("auth") ?? (env.PIAYN_AUTH || undefined)); } catch (e: any) { throw new Usage(`${e.message}${from("auth")}`); }
+  const thinking = values.get("thinking") ?? (env.PIAYN_THINKING || undefined);
+  if (thinking !== undefined && !(THINKING_LEVELS as readonly string[]).includes(thinking)) throw new Usage(`--thinking must be one of ${THINKING_LEVELS.join("|")} (got ${thinking})${from("thinking")}`);
+  const codeMode = values.get("code-mode") ?? (env.PIAYN_CODE_MODE || undefined);
+  if (codeMode !== undefined && !(CODE_MODES as readonly string[]).includes(codeMode)) throw new Usage(`--code-mode must be one of ${CODE_MODES.join("|")} (got ${codeMode})${from("code-mode")}`);
+  const host = values.get("host") ?? env.PIAYN_HOST ?? "127.0.0.1";
+  const refused = bindRefusal(host, mode, (env.PIAYN_ALLOW_HOST ?? "").trim());
+  if (refused) throw new Usage(`${refused} (${values.has("host") ? "--host" : env.PIAYN_HOST !== undefined ? "from PIAYN_HOST" : "the default host"})`);
+}
+
+/** A path as serve would take it from here (home.ts initHome: ~ expanded, a relative one from this folder). */
+function absolute(p: string, o: { cwd: string; home: string }): string {
+  return resolve(o.cwd, p === "~" ? o.home : p.startsWith("~/") ? join(o.home, p.slice(2)) : p);
+}
+
+/** The lines that differ, old (-) then new (+), in order (a longest common subsequence of lines). */
+export function lineDiff(a: string, b: string): string[] {
+  const x = a.split("\n"), y = b.split("\n");
+  const n = x.length, m = y.length;
+  const L = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(0));
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) L[i][j] = x[i] === y[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+  const out: string[] = [];
+  let i = 0, j = 0;
+  while (i < n || j < m) {
+    if (i < n && j < m && x[i] === y[j]) { i++; j++; }
+    else if (i < n && (j === m || L[i + 1][j] >= L[i][j + 1])) out.push(`- ${x[i++]}`);
+    else out.push(`+ ${y[j++]}`);
+  }
+  return out;
+}
+
+export type ServiceIo = {
+  /** process.execPath */
+  exec: string;
+  /** the checkout */
+  repo: string;
+  env: Record<string, string | undefined>;
+  cwd: string;
+  out: (text: string) => void;
+  err: (text: string) => void;
+};
+
+const lstatMaybe = (f: string) => { try { return lstatSync(f); } catch { return undefined; } };
+const readMaybe = (f: string) => { try { return readFileSync(f, "utf8"); } catch { return undefined; } };
+
+/** `piayn service ...`: the exit code (0 done, 1 refused, 2 usage). */
+export function serviceCommand(args: readonly string[], io: ServiceIo): number {
+  const say = (t: string) => io.out(`${t}\n`), complain = (t: string) => io.err(`piayn: ${t}\n`);
+  let p: ServiceArgs;
+  let text = "";
+  let dir: string;
+  try {
+    const home = io.env.HOME ?? "";
+    p = parseServiceArgs(args, { cwd: io.cwd, home });
+    // the paths serve resolves from its working directory (the checkout, not this folder): made absolute from here
+    const env: Record<string, string | undefined> = { ...io.env };
+    for (const k of ["PIAYN_HOME", "PIAYN_MODELS_JSON"]) env[k] = env[k]?.trim() ? absolute(env[k]!, { cwd: io.cwd, home }) : undefined;
+    if (p.sub !== "uninstall") {
+      checkServe(p.values, env);
+      text = unitText({ exec: io.exec, repo: io.repo, serve: p.serve, env });
+    }
+    dir = unitDir(io.env);
+  } catch (e: any) {
+    complain(e?.message ?? String(e));
+    return 2;
+  }
+  if (p.sub !== "uninstall" && io.env.PIAYN_SANDBOX_NET) complain(`note: PIAYN_SANDBOX_NET is set here and not given to the service (the sandbox and its network setting go away in this release)`);
+  if (p.sub === "print") { io.out(text); return 0; }
+  const file = join(dir, UNIT);
+  const self = `${shellWord(io.exec)} ${shellWord(join(io.repo, "bin", "piayn.ts"))}`;
+  const ours = (t: string | undefined) => t !== undefined && t.split("\n", 1)[0] === HEADER;
+  const st = lstatMaybe(file);
+  if (st?.isDirectory()) { complain(`${file} is a folder: not touched`); return 1; }
+  const old = st?.isFile() ? readMaybe(file) : undefined;
+  const what = st?.isSymbolicLink() ? " (a link: systemctl link makes those)" : ours(old) ? "" : " (piayn did not write it)";
+  if (p.sub === "uninstall") {
+    if (!st) { say(`no unit at ${file}: nothing to remove`); return 0; }
+    const links = enabledLinks([dir, ...(io.env.XDG_RUNTIME_DIR && isAbsolute(io.env.XDG_RUNTIME_DIR) ? [join(io.env.XDG_RUNTIME_DIR, "systemd", "user")] : [])]);
+    if (links.length) { complain(`${UNIT} is enabled (${links.join(", ")}): run \`systemctl --user disable --now ${SERVICE_NAME}\` first, then this again`); return 1; }
+    if (!ours(old) && !p.force) { complain(`${file}${what}: not removed (--force removes it)`); return 1; }
+    rmSync(file, { force: true }); // (a link itself, not what it points to)
+    say(`removed ${file}`);
+    say("piayn does not run systemctl. Next, yourself:");
+    say(`  systemctl --user stop ${SERVICE_NAME}      (only if it still runs)`);
+    say("  systemctl --user daemon-reload");
+    return 0;
+  }
+  if (st) {
+    if (old === text) { say(`${file} is already this unit: nothing changed`); return 0; }
+    if (!p.force) {
+      complain(`${file} is there and differs${what}; not replaced (--force replaces it):`);
+      if (old !== undefined) io.err(`${lineDiff(old, text).join("\n")}\n`);
+      return 1;
+    }
+  }
+  const tmp = join(dir, `.${UNIT}.${process.pid}.tmp`);
+  try {
+    mkdirSync(dir, { recursive: true });
+    rmSync(tmp, { force: true });
+    const fd = openSync(tmp, "wx", 0o644); // (O_EXCL: never through a link left there)
+    try { writeSync(fd, text); fsyncSync(fd); } finally { closeSync(fd); }
+    chmodSync(tmp, 0o644); // (whatever the umask)
+    renameSync(tmp, file);
+  } catch (e: any) {
+    rmSync(tmp, { force: true });
+    complain(`could not write ${file}: ${e?.code ?? e?.message ?? e}`);
+    return 1;
+  }
+  say(`wrote ${file}`);
+  say("piayn does not run systemctl. Next, yourself:");
+  if (st) say(`  systemctl --user daemon-reload && systemctl --user restart ${SERVICE_NAME}      (if it runs; else as below)`);
+  else say(`  (stop a piayn server that uses the same home first, e.g. Ctrl+C where it runs: the service would exit 3)`);
+  say("  systemctl --user daemon-reload");
+  say(`  systemctl --user enable --now ${SERVICE_NAME}`);
+  say(`  journalctl --user -u ${SERVICE_NAME} -f      (its log)`);
+  if (!lingers(io.env)) say(`  loginctl enable-linger      (so it starts at boot and keeps running after you log out)`);
+  say(`Undo: systemctl --user disable --now ${SERVICE_NAME} && ${self} service uninstall && systemctl --user daemon-reload`);
+  say(`The service has systemd's environment with ${["PATH", ...SERVICE_ENV.filter((k) => k !== "PATH" && text.includes(`"${k}=`))].join(", ")} from here; a key your models.json names as $VAR is not copied (give it with \`systemctl --user edit ${SERVICE_NAME}\`: Environment=NAME=value).`);
+  return 0;
+}
+
+/** A word for the shell lines it prints (single quotes unless plain). */
+const shellWord = (v: string) => (PLAIN_WORD.test(v) ? v : `'${v.replaceAll("'", `'\\''`)}'`);
+
+/** The links systemctl enable makes to the unit (*.wants, *.requires, *.upholds) in these unit folders. */
+function enabledLinks(dirs: string[]): string[] {
+  const out: string[] = [];
+  for (const dir of dirs) {
+    let names: string[] = [];
+    try { names = readdirSync(dir).filter((n) => /\.(wants|requires|upholds)$/.test(n)); } catch { continue; }
+    for (const n of names) if (lstatMaybe(join(dir, n, UNIT))) out.push(join(dir, n, UNIT));
+  }
+  return out;
+}
+
+/** Whether systemd keeps the user's manager without a login (loginctl enable-linger). Unknown counts as yes. */
+function lingers(env: Record<string, string | undefined>): boolean {
+  const user = env.USER ?? env.LOGNAME;
+  if (!user || !/^[A-Za-z0-9._-]+$/.test(user)) return true;
+  return existsSync(`/var/lib/systemd/linger/${user}`);
+}

@@ -28,6 +28,9 @@
 //     --thinking: the default level; each request uses the nearest level its model supports (clampThinkingLevel).
 //     --code-mode (env PIAYN_CODE_MODE): overrides the saved code mode (Settings > Models) for this process: off, on
 //         (scripts alongside the tools), only (scripts only), auto (per model, from CLIProxyAPI's tool_mode).
+//   piayn service install|uninstall|print [--force] [serve options]
+//                                       the systemd user unit that runs `serve --supervise` (src/service.ts, Stage
+//                                       6.4n, D350): written or shown, never a systemctl run; no home is made
 //   piayn version | --version | -V      print the version (package.json + git commit + bun; src/version.ts)
 //   piayn help [command] | --help | -h  every command and option (src/cli-help.ts; kept in step with this file by
 //                                       tests/cli.test.ts). Both run before anything touches the filesystem.
@@ -59,9 +62,15 @@ const flag = (name: string, def?: string) => {
 const fail = (msg: string, code = 1): never => { console.error(`piayn: ${msg}`); process.exit(code); };
 
 // Validate the command before anything touches the filesystem: a typo must not create a home directory.
-if (!["init", "token", "serve", "import-pi-auth"].includes(cmd)) fail(`unknown command "${cmd}" (use serve, init, token, import-pi-auth, version or help; see piayn --help)`, 2);
+if (!["init", "token", "serve", "import-pi-auth", "service"].includes(cmd)) fail(`unknown command "${cmd}" (use serve, init, token, import-pi-auth, service, version or help; see piayn --help)`, 2);
 // Removed in Stage 2.1i with the default project (PIAYN_WORKSPACE is simply ignored): projects are added in the web UI.
 if (argv.includes("--workspace")) fail("--workspace was removed: there is no default project any more; add project folders in the web UI", 2);
+
+// (Stage 6.4n) service: its --home is the service's serve option, so before initHome (no home is made)
+if (cmd === "service") {
+  const { serviceCommand } = await import("../src/service.ts");
+  process.exit(serviceCommand(argv.slice(1), { exec: process.execPath, repo: join(import.meta.dir, ".."), env: process.env, cwd: process.cwd(), out: (t) => process.stdout.write(t), err: (t) => process.stderr.write(t) }));
+}
 
 // serve settings are validated here too, before initHome: an invalid value must not create a home directory.
 let sandboxNet: "proxy" | "allowlist" | "off" | undefined; // undefined: DEFAULT_SANDBOX_NET in src/sandbox.ts
