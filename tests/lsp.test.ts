@@ -250,3 +250,59 @@ describe("(Stage 5.6q) a server's stderr and last error: masked whole before any
     expect(String((error as Error)?.message)).not.toContain(S.slice(0, 6)); // (the lsp tool's answer to the model)
   });
 });
+
+// Stage 6.6i (D357): a server that crashed (exit 3, a line on stderr) refuses the next write (EPIPE) before this process
+// sees its exit; the write's failure killed it (a null exit) and became its last error, "protocol error: write failed:
+// EPIPE: broken pipe, write", instead of its exit code and stderr (tests/lsp.test.ts "a crash, then a person's restart"
+// met it under load: wave 6.2's one, here 2 of 12 runs of the file with two busy loops on its core). In process: a fake
+// process whose writes throw EPIPE once it "died", its exit given only when the test says.
+describe("(Stage 6.6i) a write that meets a server's crash before its exit is seen", () => {
+  const enc = new TextEncoder(), dec = new TextDecoder();
+  const def: any = { id: "fake", name: "fake-ls", exts: {}, bundled: false, start: () => ({ argv: ["fake-ls"], init: {} }) };
+  /** A running instance over a fake process that answers initialize; `die(err)` makes it refuse writes and write `err`. */
+  const running = async () => {
+    let exit!: (c: number | null) => void, out!: ReadableStreamDefaultController<Uint8Array>, errOut!: ReadableStreamDefaultController<Uint8Array>;
+    let dead = false, kills = 0;
+    const exited = new Promise<number | null>((r) => { exit = r; });
+    const proc = {
+      pid: 1, end() {}, kill() { kills++; exit(null); },
+      write(b: Uint8Array) {
+        if (dead) throw Object.assign(new Error("EPIPE: broken pipe, write"), { code: "EPIPE" }); // (Bun's FileSink, measured)
+        const msg = JSON.parse(dec.decode(b).split("\r\n\r\n")[1]!);
+        if (msg.method !== "initialize") return;
+        const body = JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { capabilities: {}, serverInfo: { name: "fake-ls" } } });
+        out.enqueue(enc.encode(`Content-Length: ${enc.encode(body).length}\r\n\r\n${body}`));
+      },
+      stdout: new ReadableStream<Uint8Array>({ start(c) { out = c; } }),
+      stderr: new ReadableStream<Uint8Array>({ start(c) { errOut = c; } }),
+      exited: exited.finally(() => { try { out.close(); } catch {} try { errOut.close(); } catch {} }),
+    };
+    const backend: any = { kind: "local", spawn: async () => proc, pathKind: async () => "missing" };
+    const i = new LspInstance("k", { id: "p1", path: tmp }, backend, def, () => {});
+    await i.ready();
+    expect(i.status().state).toBe("running");
+    const die = async (err: string) => { dead = true; errOut.enqueue(enc.encode(err)); await poll("the stderr read", () => i.stderrTail.includes(err.trim())); };
+    return { i, exit, die, kills: () => kills };
+  };
+
+  test("a crash met by a request's write: the last error is its exit code and stderr (it was the write's EPIPE, the server killed)", async () => {
+    const { i, exit, die, kills } = await running();
+    await die("panic: the fake server crashed\n");
+    const asked = await i.request("textDocument/documentSymbol", { textDocument: { uri: "file:///x.py" } }).then(() => "answered", (e: Error) => e.message);
+    expect(asked).toBe("write failed: EPIPE: broken pipe, write"); // (the call's own answer: its write failed)
+    exit(3); // (its exit, seen now)
+    const st = await poll("the crash recorded", () => (i.status().state === "failed" ? i.status() : undefined));
+    expect([st.lastError, st.restarts, kills()]).toEqual(["exited with code 3: panic: the fake server crashed", 1, 0]);
+  });
+
+  test("a server that stops reading but lives on: killed after WRITE_GRACE_MS, the write's failure its last error", async () => {
+    const { WRITE_GRACE_MS } = await import("../src/lsp/manager.ts");
+    const { i, die, kills } = await running();
+    await die("still here\n");
+    const at = performance.now();
+    await i.request("textDocument/hover", {}).catch(() => undefined);
+    expect([i.status().state, kills()]).toEqual(["running", 0]); // (not at once: an exit may still come)
+    const st = await poll("the kill", () => (i.status().state === "failed" ? i.status() : undefined), { ms: WRITE_GRACE_MS + 5000 });
+    expect([st.lastError, kills(), performance.now() - at >= WRITE_GRACE_MS - 5]).toEqual(["protocol error: write failed: EPIPE: broken pipe, write", 1, true]);
+  }, 10_000);
+});

@@ -43,6 +43,11 @@ const UNAVAILABLE_RETRY_MS = 5 * 60_000;
 const MAX_BACKOFF_MS = 60_000;
 /** How long a request waits for a server still loading its workspace (rust-analyzer's serverStatus). */
 const LOAD_WAIT_MS = 90_000;
+/**
+ * (Stage 6.6i, D357) How long a running server whose stdin refused a write (EPIPE) may take to exit by itself before it
+ * is killed for that write: a server that has just exited refuses writes before this process sees its exit.
+ */
+export const WRITE_GRACE_MS = 1000;
 
 export const fileUri = (p: string) => pathToFileURL(p).href;
 export const uriPath = (u: string): string | undefined => { try { return u.startsWith("file:") ? fileURLToPath(u) : undefined; } catch { return undefined; } };
@@ -139,7 +144,19 @@ export class LspInstance {
     const client = new LspClient({ write: (x) => proc.write(x), end: () => proc.end() }, {
       onNotify: (m, p) => this.notified(m, p),
       onRequest: (m, p) => this.serverRequest(m, p),
-      onBroken: (why) => { this.lastError = `protocol error: ${why}`; proc.kill(); },
+      onBroken: (why, write) => {
+        // (Stage 6.6i, D357) a write the server no longer reads, while it runs: most often it has just exited (a crash)
+        // and the write came before its exit was seen, so its exit code and stderr are why it stopped, not the write
+        // ("protocol error: write failed: EPIPE" hid them). It gets WRITE_GRACE_MS to exit; one still there then is
+        // killed for the write. A bad frame, or a failed write while it starts, kills it at once.
+        if (write && this.state === "running") {
+          const t = setTimeout(() => { if (this.proc === proc) this.lastError = `protocol error: ${why}`; proc.kill(); }, WRITE_GRACE_MS);
+          (t as any).unref?.();
+          void proc.exited.then(() => clearTimeout(t), () => clearTimeout(t));
+          return;
+        }
+        this.lastError = `protocol error: ${why}`; proc.kill();
+      },
     });
     this.client = client;
     void (async () => { try { for await (const c of proc.stdout as any) client.data(c); } catch {} })();

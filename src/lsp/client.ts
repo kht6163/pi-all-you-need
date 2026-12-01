@@ -34,8 +34,11 @@ export class LspClient {
       onNotify: (method: string, params: any) => void;
       /** A request from the server: its result (a throw answers an error). */
       onRequest: (method: string, params: any) => unknown;
-      /** The pipe is unusable (a bad frame): the caller kills the server. */
-      onBroken: (why: string) => void;
+      /**
+       * The pipe is unusable: a bad frame (the caller kills the server), or (`write`, Stage 6.6i) a write the server's
+       * stdin refused (EPIPE: it stopped reading, which a server that has just exited does before its exit is seen).
+       */
+      onBroken: (why: string, write: boolean) => void;
     },
   ) {}
 
@@ -98,11 +101,11 @@ export class LspClient {
   private send(msg: unknown): void {
     const body = new TextEncoder().encode(JSON.stringify(msg));
     const head = new TextEncoder().encode(`Content-Length: ${body.length}\r\n\r\n`);
-    try { this.pipe.write(concat(head, body)); } catch (e) { this.broken(`write failed: ${String((e as any)?.message ?? e)}`); }
+    try { this.pipe.write(concat(head, body)); } catch (e) { this.broken(`write failed: ${String((e as any)?.message ?? e)}`, true); }
   }
-  private broken(why: string): void {
+  private broken(why: string, write = false): void {
     this.close(why);
-    this.o.onBroken(why);
+    this.o.onBroken(why, write);
   }
   private dispatch(msg: any): void {
     if (!msg || typeof msg !== "object") return;
