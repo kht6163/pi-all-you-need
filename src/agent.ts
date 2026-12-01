@@ -264,7 +264,7 @@ export type AgentOptions = {
    */
   agentDefs?: (projectId: string) => Promise<import("./agent-defs.ts").FoundDef[]>;
   /**
-   * Runs a session's goal check (Stage 2.5j, goals.ts; the server: project-sandbox.ts run() in the session's project and
+   * Runs a session's goal check (Stage 2.5j, goals.ts; the server: project-runner.ts run() in the session's project and
    * folder): `output` is stdout and stderr together, RAW (the hook exec-masks it), at most its end; `code` null when it
    * was killed (timeout, `signal`). Absent: goals are never checked (a goal can still be set).
    */

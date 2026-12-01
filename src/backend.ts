@@ -1,12 +1,12 @@
 // What the server does with a project's folder, behind one seam (Stage 3.9b2, D164; the wiki's SSH remote projects design
 // §7.1): run a command there, call the file helper there, find the root's real path and confine a path to it, tell what
-// is at a path. A local project's backend is its ProjectSandbox (src/project-sandbox.ts: its commands on this computer
+// is at a path. A local project's backend is its ProjectRunner (src/project-runner.ts: its commands on this computer
 // since Stage 6.4a, the helper pool, host realpath checks); an SSH remote project's (3.9e) does the same on its
 // host. Code that works on a project's files takes a ProjectBackend, never a sandbox or a host path check of its own, so
 // a remote project goes through the same lines. Types only here, plus Backends (the one place a project gets its backend).
 import { ProjectError, type Project } from "./projects.ts";
 import type { BinaryName } from "./lsp/binaries.ts";
-import type { LongProc, ProjectSandboxes, RunOptions, RunResult } from "./project-sandbox.ts";
+import type { LongProc, ProjectRunners, RunOptions, RunResult } from "./project-runner.ts";
 import type { HelperPool } from "./fs-pool.ts";
 import type { PathFlavor } from "./path-flavor.ts";
 
@@ -32,7 +32,7 @@ export interface ProjectBackend {
   /** The project's stored path (a real path when it was added). */
   readonly root: string;
   readonly fs: FsCalls;
-  /** An argv in the project's folder (src/project-sandbox.ts run(): its options and result). */
+  /** An argv in the project's folder (src/project-runner.ts run(): its options and result). */
   run(argv: readonly string[], opts?: RunOptions): Promise<RunResult>;
   /** Throws when the root is gone (an Error whose code is "root_missing"). */
   locate(o?: { cwd?: string; tilde?: boolean }): Promise<Located>;
@@ -54,7 +54,7 @@ export interface ProjectBackend {
   batch?: RemoteBatch;
   /**
    * A long-lived process in the project's folder with piped stdio (Stage 3.9p: a language server; local:
-   * src/project-sandbox.ts spawnLong; an SSH host: the run mode, Stage 3.9q). Absent: the backend has none.
+   * src/project-runner.ts spawnLong; an SSH host: the run mode, Stage 3.9q). Absent: the backend has none.
    */
   spawn?(argv: readonly string[], opts?: { cwd?: string; env?: Record<string, string>; net?: boolean }): Promise<LongProc>; // (net: Stage 3.9v; a local command has this computer's network whatever it says, Stage 6.4a)
   /**
@@ -100,10 +100,10 @@ export type RemoteBackends = {
  */
 export class Backends {
   private remote: RemoteBackends | undefined;
-  constructor(private sandboxes: ProjectSandboxes) {}
+  constructor(private runners: ProjectRunners) {}
   setRemote(r: RemoteBackends | undefined): void { this.remote = r; }
   get(p: Pick<Project, "id" | "path" | "host">): ProjectBackend {
-    if (!p.host) return this.sandboxes.get(p);
+    if (!p.host) return this.runners.get(p);
     if (!this.remote) throw new ProjectError(409, "project_unavailable", "the project is on an SSH host and SSH is off (ssh_off)", { reason: "ssh_off" });
     return this.remote.get(p as Project);
   }
@@ -113,6 +113,6 @@ export class Backends {
     if (!this.remote) throw new ProjectError(409, "project_unavailable", "the project is on an SSH host and SSH is off (ssh_off)", { reason: "ssh_off" });
     return this.remote.env(p, o);
   }
-  /** A removed project: its remote pool goes (a local one goes with ProjectSandboxes.release). */
+  /** A removed project: its remote pool goes (a local one goes with ProjectRunners.release). */
   release(id: string): void { this.remote?.release(id); }
 }

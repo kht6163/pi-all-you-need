@@ -1,7 +1,7 @@
 // Projects over HTTP (Stage 3.0q: split out of server-projects.test.ts): /api/projects*, /api/fs*, sessions per project,
 // the tools in the session's project on this computer (Stage 6.4a, D351: its folder, the commands' HOME, umask 022, no
 // confinement), the project's AGENTS.md, uploads per project, remove rules, a deleted project folder, and the shared
-// helper budget (ProjectSandboxes). There is no default project:
+// helper budget (ProjectRunners). There is no default project:
 // a session always needs a project (400 project_required). The server runs with PIAYN_STUB=1 on 127.0.0.1 (random
 // port) with a temp PIAYN_HOME and HOME. Run:
 //   bun test tests/server-projects-http.test.ts
@@ -254,10 +254,10 @@ describe("projects over HTTP", () => {
   }, 60000);
 });
 
-describe("ProjectSandboxes: one helper pool for every project (Stage 6.4b)", () => {
+describe("ProjectRunners: one helper pool for every project (Stage 6.4b)", () => {
   test("two projects' calls at once share the pool and never exceed its helpers; a waiter proceeds when a helper is free; stop() leaves no helper", async () => {
     const { buildFsHelper } = await import("../src/fs-pool.ts");
-    const { ProjectSandboxes } = await import("../src/project-sandbox.ts");
+    const { ProjectRunners } = await import("../src/project-runner.ts");
     const run = join(tmp, "psb", "run");
     mkdirSync(join(run, "pgids"), { recursive: true });
     const helperJs = join(run, "fs-helper.js");
@@ -265,7 +265,7 @@ describe("ProjectSandboxes: one helper pool for every project (Stage 6.4b)", () 
     const PA = join(tmp, "psbA"), PB = join(tmp, "psbB");
     mkdirSync(PA, { recursive: true });
     mkdirSync(PB, { recursive: true });
-    const sbs = new ProjectSandboxes({ runDir: run, pgids: join(run, "pgids"), helperJs, hostHome: testHome, poolMax: 3, poolIdle: 1 });
+    const sbs = new ProjectRunners({ runDir: run, pgids: join(run, "pgids"), helperJs, hostHome: testHome, poolMax: 3, poolIdle: 1 });
     try {
       const a = sbs.get({ id: "paaaaaaaaaa", path: PA });
       const b = sbs.get({ id: "pbbbbbbbbbb", path: PB });

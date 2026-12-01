@@ -1,11 +1,11 @@
 // SSH remote projects wired into the server (Stage 3.9e1, D165, D168; the wiki's SSH remote projects design §7): the
 // transport's hooks (the probe run on a master that just came up, the reclaim of idle fs helpers, the key installer),
 // what the server knows about each host after its probe (its shell family, runtime, platform, captured login
-// environment), and a ProjectBackend per remote project — the same seam src/project-sandbox.ts is for a local one, so
+// environment), and a ProjectBackend per remote project — the same seam src/project-runner.ts is for a local one, so
 // every module that works on a project's files goes through the same lines (src/backend.ts).
 //
 // Nothing here ever touches this machine's folder of a remote project's path: the paths go to the host's helper only
-// (the fail-safes of 3.9b3: ProjectStore.list() is local only, ProjectSandboxes.get refuses a remote project).
+// (the fail-safes of 3.9b3: ProjectStore.list() is local only, ProjectRunners.get refuses a remote project).
 //
 // A host's state decides a remote project's row (check: available while its host is idle / connecting / auth / ready
 // or failed past its retryAt; else unavailable ssh_<reason>; the switch off ssh_off; its host gone ssh_no_host), plus
@@ -20,7 +20,7 @@ import { posix, win32 } from "node:path";
 import { pathsOf } from "../path-flavor.ts";
 import { BackendError, type FsCalls, type Located, type PathKind, type ProjectBackend, type RemoteBackends } from "../backend.ts";
 import { ProjectError, type Project } from "../projects.ts";
-import type { LongProc, RunOptions, RunResult } from "../project-sandbox.ts";
+import type { LongProc, RunOptions, RunResult } from "../project-runner.ts";
 import { checkScript, installScript, lspArchive, LSP_REMOTE_DIR, memoryScript } from "../lsp/remote.ts";
 import { binaryRel, ensureBinary, hostBinaryScript, hostCheckScript, targetOf, type BinaryName } from "../lsp/binaries.ts";
 import { errLine, maskClip } from "../mask.ts";

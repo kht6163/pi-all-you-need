@@ -14,7 +14,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { ProjectBackend } from "../backend.ts";
 import { maskAll, maskClip } from "../mask.ts";
-import type { LongProc } from "../project-sandbox.ts";
+import type { LongProc } from "../project-runner.ts";
 import { lspPackage, lspPackagesDir, LSP_PACKAGES } from "./bundle.ts";
 import { lspBinDir } from "./binaries.ts";
 import { LspClient, LspError } from "./client.ts";

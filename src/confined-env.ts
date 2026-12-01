@@ -1,7 +1,7 @@
 // The tools' env of a local project (Stage 6.3p, D348: moved out of src/sandbox.ts, gone since Stage 6.4e, D351): createConfinedEnv (pi-durable's env over src/spill-env.ts SpillEnv as the tools get it:
 // paths confined to the project root and run in its helper pool, or a host-mode project's unconfined paths; commands
 // through the project's shell script), the host-side realpath confinement (confinePath, workspaceConfiner, cwdInside:
-// the upload routes and src/project-sandbox.ts too) and the built-in folders' reads (the Archify package and, since
+// the upload routes and src/project-runner.ts too) and the built-in folders' reads (the Archify package and, since
 // Stage 6.3h, the design skill's folder: builtinPath, withBuiltinReads: an SSH remote project's env, src/ssh/env.ts).
 import { realpathSync, statSync } from "node:fs";
 import { lstat, realpath } from "node:fs/promises";

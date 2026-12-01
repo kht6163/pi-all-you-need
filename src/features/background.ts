@@ -2,7 +2,7 @@
  * Background tasks on the server side (Stage 3.9v, D180; src/background.ts has the log, the texts and the tool).
  *
  * A task is `bash -c "exec 2>&1\n<command>"` in the session's project folder through the project's backend
- * (ProjectBackend.spawn = project-sandbox.ts spawnLong: on this computer with the environment and folder the agent's
+ * (ProjectBackend.spawn = project-runner.ts spawnLong: on this computer with the environment and folder the agent's
  * bash has, Stage 6.4a; the session's worktree when it has one). It leads its own process group, so a stop
  * (killGroup) ends every process that stayed in it; one that left (setsid) is the project's session reaper's and the
  * service's (D350). Its output goes through BgOutput (BgTextPipe: escapes
@@ -22,7 +22,7 @@
  * the tasks that end a moment after (one courier per session, tellSoon). The agent's own stop sends nothing; a person's
  * stop of a notify task is told (Stage 4.9l, D256: the agent may be waiting for it; record `by: "person"`).
  *
- * A task's process group dies with the server (ProjectSandboxes.stop; the service's cgroup, D350): a server stop marks every running task "lost" at once,
+ * A task's process group dies with the server (ProjectRunners.stop; the service's cgroup, D350): a server stop marks every running task "lost" at once,
  * and a start finds the ones a crash left "running" and marks them so too (nothing pretends they still run). Records
  * (tasks.json) and logs stay across a restart; a message not sent yet is sent after it. Stage 4.6f (D217): a message's
  * request id is stored with its tasks before it goes (tellId), so a restart between the send and the mark sends the same
@@ -53,7 +53,7 @@ import { BACKGROUND_ENTRY_KIND, BACKGROUND_EXTENSION, BG_DISPLAY_TAIL, BG_SUPERV
 import { shellArgv, type Backends } from "../backend.ts";
 import { writeFileAtomic } from "../home.ts";
 import { errLine, maskAll, maskExec } from "../mask.ts";
-import type { LongProc } from "../project-sandbox.ts";
+import type { LongProc } from "../project-runner.ts";
 import { ProjectError, type ProjectStore } from "../projects.ts";
 import type { ExtensionSettings } from "./extensions.ts";
 import type { Json, Log, RouteFn, SessionRouteFn } from "./route.ts";

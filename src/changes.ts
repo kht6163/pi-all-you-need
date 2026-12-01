@@ -3,7 +3,7 @@
 // wrote or edited in the session (read from its tool calls: nothing new is stored), and, when the folder is a git
 // repository, every uncommitted change there with its +/- counts, one file's diff on request, and a per-file revert.
 // The folder is the session's (its worktree, Stage 2.3b, else the project root). Every git command runs in the
-// project's sandbox (project-sandbox.ts git(): no hooks, no fsmonitor, no pager, no network, literal pathspecs) with
+// project's sandbox (project-runner.ts git(): no hooks, no fsmonitor, no pager, no network, literal pathspecs) with
 // --no-ext-diff --no-textconv; a revert's deletes are git's too (git clean / git rm): the server never touches the
 // project's files from the host. git never looks for a repository above the session folder (GIT_CEILING_DIRECTORIES:
 // its parent), so `rev-parse --show-toplevel` either is the session folder or fails (a folder that is not a repository:
@@ -15,7 +15,7 @@
 import { dirname, isAbsolute, relative, resolve } from "node:path";
 import { maskAll } from "./mask.ts";
 import type { ProjectBackend } from "./backend.ts";
-import { git, GIT_SAFE_ARGS, gitSafeEnv, type RunResult } from "./project-sandbox.ts";
+import { git, GIT_SAFE_ARGS, gitSafeEnv, type RunResult } from "./project-runner.ts";
 import { Refusal } from "./refusal.ts";
 
 /** How git sees a change: M modified, A added (in the index, not in HEAD), D deleted, R renamed / copied, ?? untracked. */

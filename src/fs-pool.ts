@@ -2,7 +2,7 @@
 // (src/fs-helper.ts) one call per helper, with an optional budget across pools (HelperBudget), binary readers' leases
 // (ReaderLease), timeouts and backoff. How a helper starts is the pool's `spawn`: hostHelperPool's, the helper on this
 // computer (Stage 6.4b, D351: the one pool every local project, PiP's uploads and the Archify viewer share,
-// src/project-sandbox.ts ProjectSandboxes.fs), or the SSH remote helper's channel (src/ssh/helper-client.ts remoteFsPool).
+// src/project-runner.ts ProjectRunners.fs), or the SSH remote helper's channel (src/ssh/helper-client.ts remoteFsPool).
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pdeathPrefix } from "./host-shell.ts";

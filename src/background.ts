@@ -1,6 +1,6 @@
 // Background tasks (Stage 3.9v, D180; adapted from pi-pocket (MIT) 0.24.0–0.26.0 src/server/background.ts and
 // extensions/background.ts): a command the agent starts and does not wait for (a dev server, a watcher, a long build or
-// test run). It runs in the session's project folder exactly as the agent's bash does (project-sandbox.ts spawnLong:
+// test run). It runs in the session's project folder exactly as the agent's bash does (project-runner.ts spawnLong:
 // on this computer, the same environment, the session's folder; Stage 6.4a), its output goes
 // through the bash tool's masking (ANSI stripped, then StreamMasker: known secrets masked before anything is kept) into a
 // size-capped log on disk (OutputLog: segments, the oldest dropped whole), and when it ends by itself the agent gets a

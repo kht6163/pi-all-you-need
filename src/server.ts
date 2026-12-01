@@ -10,7 +10,7 @@ import { COMPACTION_FILE, compactionReader } from "./compaction.ts"; // data/com
 import { archiveSession, context, createSession, deleteSession, deleteSessionLocked, getSession, imageInput, listSessions, openAgent, projectSessions, renameSession, sessionModelInfo, sessionProject, sessionOccupied, setSessionModel, runStartedAt, stoppedTasks, stopSession, summarize, historyItems, toolResultText, toolResultImage, MAX_HISTORY_LIMIT, searchSession, MAX_SEARCH_QUERY, clearGoal, forkedFromInfo, isForkAncestor, attachWorktree, sessionWorktree, worktreeField, worktreeSharers, sessionFolder, withSessionLock, SessionGone, TitleInvalid, type Agent, type ThinkingLevel } from "./agent.ts";
 import { PROJECT_ID, ProjectError, ProjectStore, within, type Project } from "./projects.ts";
 import { LEGACY_SCAN_FILE, migrateLegacyDefault } from "./legacy.ts";
-import { ProjectSandboxes } from "./project-sandbox.ts";
+import { ProjectRunners } from "./project-runner.ts";
 import { Backends, shellArgv, type ProjectBackend } from "./backend.ts";
 import { SshError } from "./ssh/errors.ts";
 import type { SshRemote } from "./ssh/remote.ts";
@@ -289,14 +289,14 @@ export async function serve(opts: ServeOptions) {
   mkdirSync(paths.spill, { recursive: true, mode: 0o700 });
 
   // File tools run their I/O in a helper on this computer (fs-helper.js, bundled once per start). One entry (shell
-  // script + helper pool) per project, created on first use (project-sandbox.ts; Stage 6.4a, D351: every local project
+  // script + helper pool) per project, created on first use (project-runner.ts; Stage 6.4a, D351: every local project
   // runs on this computer, as a host-mode project did).
   const helperJs = join(paths.run, "fs-helper.js");
   try { await buildFsHelper(helperJs); } catch (e) { lock.release(); throw e; }
   const hostHome = process.env.PIAYN_HOST_HOME || homedir(); // HOME of the projects' commands (PIAYN_HOST_HOME: another one, tests)
-  const sandboxes = new ProjectSandboxes({ runDir: paths.run, pgids: paths.pgids, helperJs, log: (l) => log(l), hostHome });
+  const runners = new ProjectRunners({ runDir: paths.run, pgids: paths.pgids, helperJs, log: (l) => log(l), hostHome });
   // a project's folder (Stage 3.9b2, src/backend.ts): every local project's backend is its sandbox
-  const backends = new Backends(sandboxes);
+  const backends = new Backends(runners);
   let sshRemote: SshRemote | undefined; // the SSH feature's remote projects (Stage 3.9e; set where its routes are registered)
   /** An SSH remote project's path flavor (sessionFolder's `remote`), false for a local project (Stage 3.9e2). */
   const remotePaths = (p: Project) => (p.host ? (backends.get(p).path ?? true) : false);
@@ -308,7 +308,7 @@ export async function serve(opts: ServeOptions) {
     try { b = backends.get(p); } catch { return { realpath: async () => undefined, isDir: async () => false }; }
     return { realpath: (x) => b.realpath(x), isDir: async (x) => (await b.pathKind(x, { follow: true })) === "dir" };
   };
-  const archify = archifyFolders({ dataDir: paths.data, homesDir: paths.homes, runDir: paths.run, pgids: paths.pgids, projects, sandboxes, log }); // each session's Archify folder on the server, removed with it (Stage 3.8p, 3.9m); its finalize on the host (6.3g)
+  const archify = archifyFolders({ dataDir: paths.data, homesDir: paths.homes, runDir: paths.run, pgids: paths.pgids, projects, runners, log }); // each session's Archify folder on the server, removed with it (Stage 3.8p, 3.9m); its finalize on the host (6.3g)
   const designs = designStore({ dataDir: paths.data, log, changed: (cid) => { void refreshState(cid, "design").catch(() => {}); } }); // each session's designs on the server (Stage 4.0a, D189; refreshState is defined below, called only later)
   const designCheck = designChecker({ store: designs, homesDir: paths.homes, runDir: paths.run, pgids: paths.pgids, log }); // an HTML design's self-check on the host (Stage 4.0e, D189; 6.3h)
   const heads = new HeadCache(); // the header's branch (src/branch.ts): /state and the SSE state
@@ -329,7 +329,7 @@ export async function serve(opts: ServeOptions) {
       return backends.remoteEnv(found, { ...(t.cwd !== undefined ? { cwd: t.cwd } : {}), ...(contextRoot ? { contextRoot } : {}), session: String(t.conversationId) });
     }
     const p = projects.resolveFor(t); // throws ProjectError project_unavailable: the tool call ends with a clean error
-    const sb = sandboxes.get(p);
+    const sb = runners.get(p);
     const contextRoot = t.cwd !== undefined ? worktreeRootOf(p.path, t.cwd) : undefined;
     // a team member's folder inside a worktree that is gone (Stage 3.8f): the worktree's top, not the project root's checkout
     const cwd = t.cwd !== undefined && contextRoot !== undefined && t.cwd !== contextRoot && !isDir(t.cwd) && isDir(contextRoot) ? contextRoot : t.cwd;
@@ -522,7 +522,7 @@ export async function serve(opts: ServeOptions) {
       uploadsCache.set(p.id, { fs: b.fs, up });
       return up;
     }
-    const sb = sandboxes.get(p);
+    const sb = runners.get(p);
     const hit = uploadsCache.get(p.id);
     if (hit && hit.fs === sb.fs) return hit.up;
     const up = new Uploads({ fs: sb.fs, workspace: p.path, prefix: ".piayn/uploads", ...(p.legacy ? { legacyPrefix: "uploads" } : {}), log: (l) => log(l), images: agent.images, prep: agent.modelImages });
@@ -1053,7 +1053,7 @@ export async function serve(opts: ServeOptions) {
   registerDebugRoutes({ route, json, stub: !!opts.stub, streamCount: () => streams.size, hubStats, hubWork, agent }); // /api/debug/streams, /api/debug/tasks, PIAYN_STUB only (Stage 3.4e)
   registerProviderRoutes({ route, json, log, codedError, agent, directory, flows, credentials, provider, defaultInfo, stub: !!opts.stub });
   registerEndpointRoutes({ route, json, log, endpoints, directory }); // OpenAI-compatible endpoints of Settings > Providers (Stage 4.7q, D229)
-  registerProjectRoutes({ route, json, log, codedError, agent, directory, projects, commands, refState, purgeSessions, uploadsCache, sandboxes, backends, ssh: () => ssh.remote });
+  registerProjectRoutes({ route, json, log, codedError, agent, directory, projects, commands, refState, purgeSessions, uploadsCache, runners, backends, ssh: () => ssh.remote });
   registerCleanupRoutes({ route, json, log, codedError, agent, projects, backends, deleteWhole, homesDir: paths.homes }); // what deleting sessions loses with their worktrees (Stage 6.0k, D333); the archived sessions' cleanup (Stage 6.0l, D334); the old per-project HOME folders (Stage 6.5o, D354)
   registerSettingsRoutes({ route, json, codedError, provider });
   registerSubagentModelRoutes({ route, json, codedError, provider, agent }); // /api/settings/subagent-models (Stage 3.4r)
@@ -1067,7 +1067,7 @@ export async function serve(opts: ServeOptions) {
   registerAllDesignsRoutes({ route, json, agent, store: designs, extensions }); // /api/design/all: every session's designs (Stage 4.5b, D209)
   // Webhooks (Stage 3.2g): Settings > Webhooks (/api/webhooks) and the posts of other services (/hook/..., fetch()'s one branch below)
   const webhooks = registerWebhookRoutes({ route, json, log, agent, file: join(paths.data, "webhooks.json"), extensions });
-  const pipRoutes = registerPipRoutes({ route, json, log, agent, file: join(paths.data, "pip.json"), extensions, projects, newSession, stopRun, refreshState, registerState: sessionState.register, sandboxes, uploadsDir: join(paths.data, "pip") }); // PiP (Stage 3.3h; its uploads: Stage 3.5f)
+  const pipRoutes = registerPipRoutes({ route, json, log, agent, file: join(paths.data, "pip.json"), extensions, projects, newSession, stopRun, refreshState, registerState: sessionState.register, runners, uploadsDir: join(paths.data, "pip") }); // PiP (Stage 3.3h; its uploads: Stage 3.5f)
   // runs the server stopped go on from here (Stage 3.7m: after registerMcpRoutes's attach, above; nothing awaits between)
   agent.harness.resume();
 
@@ -1330,7 +1330,7 @@ export async function serve(opts: ServeOptions) {
     agent.closeProgress(); // (Stage 5.2d) no new progress job; one under way is waited for below
     await lsp.close().catch(() => {}); // (Stage 3.9p) every language server asked to shut down, at most 3 s
     background.close(); // (Stage 3.9v) running background tasks marked lost: the sandbox stop below ends them
-    sandboxes.stop();
+    runners.stop();
     await mcp.close().catch(() => {}); // (Stage 3.7b) every MCP instance stopped, the config watch closed
     await ssh.close().catch(() => {}); // (Stage 3.9c) every SSH master stopped
     prices.close();

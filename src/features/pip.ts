@@ -31,7 +31,7 @@ import { addSchedule, archiveSession, cancelSchedule, context, getSession, histo
 import { writeFileAtomic } from "../home.ts";
 import { errLine, maskAll, maskClip } from "../mask.ts";
 import { ABOUT_MAX, aboutContext, PIP_EXTENSION, PIP_PROJECT, PIP_TITLE, PIP_TOOL_EXT, PIP_UPLOADS_KEEP, type PipServer } from "../pip.ts";
-import type { ProjectSandboxes } from "../project-sandbox.ts";
+import type { ProjectRunners } from "../project-runner.ts";
 import { ProjectError, type ProjectStore } from "../projects.ts";
 import { scheduleRequest } from "../schedules.ts";
 import { childStatus, SubagentsDoc, type ChildRecord } from "../subagents.ts";
@@ -53,13 +53,13 @@ export type PipRouteDeps = {
   stopRun: (conv: any, id: string) => Promise<boolean>;
   refreshState: RefreshStateFn;
   registerState: RegisterStateFn;
-  /** The server's projects: PiP's uploads use their file helpers (Stage 3.5f; Stage 6.4b: the one pool, ProjectSandboxes.fs). */
-  sandboxes: Pick<ProjectSandboxes, "fs">;
+  /** The server's projects: PiP's uploads use their file helpers (Stage 3.5f; Stage 6.4b: the one pool, ProjectRunners.fs). */
+  runners: Pick<ProjectRunners, "fs">;
   /** $PIAYN_HOME/data/pip (Stage 3.5f): PiP's uploads are in its uploads/<PiP's id>/. */
   uploadsDir: string;
 };
 
-export function registerPipRoutes({ route, json, log, agent, file, extensions, projects, newSession, stopRun, refreshState, registerState, sandboxes, uploadsDir }: PipRouteDeps): { pipId: () => string | undefined; uploadsFor: (pid: string | undefined) => Uploads | undefined; about: (conv: any, raw: any, text: string) => Promise<{ part: string } | { refuse: Response }> } {
+export function registerPipRoutes({ route, json, log, agent, file, extensions, projects, newSession, stopRun, refreshState, registerState, runners, uploadsDir }: PipRouteDeps): { pipId: () => string | undefined; uploadsFor: (pid: string | undefined) => Uploads | undefined; about: (conv: any, raw: any, text: string) => Promise<{ part: string } | { refuse: Response }> } {
   const pip = agent.pip;
   if (!pip) throw new Error("registerPipRoutes: the agent has no PiP (openAgent pip: true)");
   const enabled = () => extensions.isEnabled(PIP_EXTENSION);
@@ -165,7 +165,7 @@ export function registerPipRoutes({ route, json, log, agent, file, extensions, p
       plain = realpathSync(uploadsDir) === join(realpathSync(dirname(uploadsDir)), basename(uploadsDir));
     } catch {}
     if (!plain) throw new ProjectError(409, "project_unavailable", "PiP's uploads folder is not a plain folder", { reason: "project_replaced" });
-    const fs = sandboxes.fs;
+    const fs = runners.fs;
     if (uploadsHit && uploadsHit.fs === fs) return uploadsHit.up;
     const up = new Uploads({ fs, workspace: uploadsDir, prefix: "uploads", imagesOnly: true, noPaths: true, maxAttachments: MAX_MODEL_IMAGES, keep: PIP_UPLOADS_KEEP, images: agent.images, prep: agent.modelImages, log: (l) => log(l) });
     uploadsHit = { fs, up };

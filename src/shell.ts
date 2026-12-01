@@ -1,7 +1,7 @@
 // Commands people run themselves from the composer (Stage 3.1c), as in pi's terminal app and pi-pocket (adapted from
 // pi-pocket (MIT) src/server/shell.ts and web/composer.js): "!cmd" runs in the session's folder and the agent sees the
 // command and (the end of) its output from its next request on; "!!cmd" runs the same way but only the people here see
-// it. The command runs in the project's bwrap sandbox (project-sandbox.ts run(), `bash -c`, the project's network as
+// it. The command runs in the project's bwrap sandbox (project-runner.ts run(), `bash -c`, the project's network as
 // the agent's own bash has it, the session's worktree when it has one), one at a time per session, never while the
 // agent works. Its outcome is a transcript entry (SHELL_ENTRY_KIND), so it survives a reload, the history, the export
 // and a fork; with "!" the entry carries the model message (shellMessage) the next request sees.

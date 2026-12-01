@@ -8,7 +8,7 @@
 // itself goes through the project's sandbox file helper (fileInfo, listDir), so a link swapped in after the check still
 // cannot reach outside the project.
 // Hiding (a listing default, not a refusal: with all=1 everything is listed, the hidden ones marked `ignored`): inside a
-// git repository what git ignores (`git check-ignore` in the project's sandbox, project-sandbox.ts git(): no hooks, no
+// git repository what git ignores (`git check-ignore` in the project's sandbox, project-runner.ts git(): no hooks, no
 // fsmonitor) plus .git; outside one, hidden (dot) entries and the dependency folders the mention walk skips (files.ts
 // WALK_SKIP), so the tree hides what the @ list leaves out. piayn's data folder (.piayn/ at the project root) is hidden
 // too. Errors carry fixed texts (never a path). Entry names holding a known secret are masked and marked `masked`, as
@@ -17,7 +17,7 @@ import { maskAll } from "./mask.ts";
 import type { ProjectBackend } from "./backend.ts";
 import { mapInto, POSIX_PATHS } from "./path-flavor.ts";
 import { confinedPath } from "./view.ts";
-import { git } from "./project-sandbox.ts";
+import { git } from "./project-runner.ts";
 import { WALK_SKIP } from "./files.ts";
 import { Refusal } from "./refusal.ts";
 

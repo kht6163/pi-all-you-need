@@ -7,10 +7,10 @@
 import { spawn } from "node:child_process";
 import { join } from "node:path";
 import { writeFileSync } from "node:fs";
-import { ProjectSandboxes, run, spawnLong } from "../../src/project-sandbox.ts";
+import { ProjectRunners, run, spawnLong } from "../../src/project-runner.ts";
 
 const [kind, runDir, folder, tag] = process.argv.slice(2) as [string, string, string, string];
-const sbs = new ProjectSandboxes({ runDir, pgids: join(runDir, "pgids"), helperJs: join(runDir, "fs-helper.js"), hostHome: folder, hostEnv: (h) => ({ PATH: "/usr/bin:/bin", HOME: h }) });
+const sbs = new ProjectRunners({ runDir, pgids: join(runDir, "pgids"), helperJs: join(runDir, "fs-helper.js"), hostHome: folder, hostEnv: (h) => ({ PATH: "/usr/bin:/bin", HOME: h }) });
 const sb = sbs.get({ id: "pstandinaaa", path: folder });
 const cmd = ["sleep", `600.${tag}`];
 if (kind === "run") void run(sb, cmd, { timeoutMs: 600_000 }).catch(() => {});

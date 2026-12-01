@@ -2,7 +2,7 @@
 // second file (data/ssh/projects.json) so projects.json never holds a path of another machine (an older binary would
 // read it as a local folder); one id space; list() is the local projects only (every walk that treats a path as this
 // machine's: the host guards, the startup check, Archify, MCP) and listAll() the user's list; a remote project is
-// checked by the SSH feature (unavailable ssh_off without it) and never reaches a local sandbox (ProjectSandboxes.get,
+// checked by the SSH feature (unavailable ssh_off without it) and never reaches a local sandbox (ProjectRunners.get,
 // Backends.get refuse it); folder overlap is per machine; a team start's cwd check goes through the project's io.
 // Run: bun test tests/projects-remote.test.ts
 import { describe, expect, test } from "bun:test";
@@ -10,7 +10,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Backends, type ProjectBackend } from "../src/backend.ts";
 import { unsafeProjects, sensitiveHostPaths } from "../src/github.ts";
-import { ProjectSandboxes } from "../src/project-sandbox.ts";
+import { ProjectRunners } from "../src/project-runner.ts";
 import { ProjectError, ProjectStore } from "../src/projects.ts";
 import { SSH_PATHS } from "../src/ssh/types.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
@@ -109,10 +109,10 @@ describe("the store: two files, one id space, list() local only", () => {
 });
 
 describe("a remote project never reaches a local sandbox", () => {
-  test("ProjectSandboxes.get refuses it; Backends.get answers 409 ssh_off until the SSH feature gives remote backends", () => {
+  test("ProjectRunners.get refuses it; Backends.get answers 409 ssh_off until the SSH feature gives remote backends", () => {
     const run = join(tmp, "sbrun");
     mkdirSync(join(run, "pgids"), { recursive: true });
-    const sbs = new ProjectSandboxes({ runDir: run, pgids: join(run, "pgids"), helperJs: join(run, "fs-helper.js"), net: "off", homesDir: join(tmp, "homes") });
+    const sbs = new ProjectRunners({ runDir: run, pgids: join(run, "pgids"), helperJs: join(run, "fs-helper.js"), net: "off", homesDir: join(tmp, "homes") });
     try {
       expect(() => sbs.get({ id: "premoteaaaa", path: tmp, host: H })).toThrow("is on an SSH host: it has no local sandbox");
       const b = new Backends(sbs);

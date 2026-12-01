@@ -18,7 +18,7 @@
  *    processes stay in the group of whoever started it).
  * hostRun() is a whole run with its output: capped, a time limit, an abort, and what the leader left in its group
  * killed when it exits. The output is RAW: mask it before it reaches a log, the browser or the model.
- * Nothing here imports src/sandbox.ts, src/project-sandbox.ts, src/agent.ts or src/server.ts.
+ * Nothing here imports src/sandbox.ts, src/project-runner.ts, src/agent.ts or src/server.ts.
  */
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";

@@ -9,7 +9,7 @@ export { ENTRY_HOST_SH, q as shellQuote };
 
 /**
  * (Stage 6.4a) The run folder (700), the pidfile folder (700) and entry-host.sh, which every project's shell script
- * runs (src/project-sandbox.ts ProjectSandboxes).
+ * runs (src/project-runner.ts ProjectRunners).
  */
 export function writeHostFiles(runDir: string, pgidDir: string): void {
   mkdirSync(runDir, { recursive: true, mode: 0o700 });
@@ -37,7 +37,7 @@ export function toolEnv(home: string): Record<string, string> {
  * variables), under setpriv --pdeathsig KILL when there is one (the server dying kills the leader), through
  * entry-host.sh (umask 022). It leads its own session (setsid) and records "pid pgid starttime" in
  * <pgidDir>/host/<project id>/<pid>: reapHostSessions kills every process still in that session (a background child
- * too, after the leader died) at the next start, and ProjectSandboxes when the project's mode changes, it is removed or
+ * too, after the leader died) at the next start, and ProjectRunners when the project's mode changes, it is removed or
  * the server stops (the kill switch). run() / spawnLong() and the bash tool all start commands through it.
  */
 export function hostShellScript(runDir: string, pgidDir: string, env: Record<string, string>, id: string): string {

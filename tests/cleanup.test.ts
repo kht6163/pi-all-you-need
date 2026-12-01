@@ -11,7 +11,7 @@ import { CLEANUP_MAX } from "../src/features/cleanup.ts";
 import { oldHomes, treeBytes } from "../src/old-homes.ts";
 import { WIN32_PATHS } from "../src/path-flavor.ts";
 import { folderBytes } from "../src/worktree-loss.ts";
-import type { RunOptions, RunResult } from "../src/project-sandbox.ts";
+import type { RunOptions, RunResult } from "../src/project-runner.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { hostGitFor } from "./helpers/git.ts";
 import { client, type Client } from "./helpers/http.ts";

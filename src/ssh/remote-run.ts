@@ -1,5 +1,5 @@
 // The remote helper's run mode (Stage 3.9d, D163; the wiki's SSH remote projects design §6.5): one argv in the
-// project's folder for the server's run() (src/project-sandbox.ts RunOptions / RunResult) and the bash tool's exec.
+// project's folder for the server's run() (src/project-runner.ts RunOptions / RunResult) and the bash tool's exec.
 // - The command is spawned detached, so it leads its own process group; a pidfile ~/.cache/piayn/<serverId>/run/
 //   <nonce>.json {pid, pgid, start} lets the reaper (§6.6) kill it if this helper dies first.
 // - The output caps are applied here, before anything crosses SSH: the first (or with keepTail the last) maxBytes of
@@ -33,7 +33,7 @@ export type RunIn = {
   maxBytes: number; keepTail: boolean; window?: RunWindow; nonce: string; serverId: string;
 };
 
-/** The parameters as run() checks them (src/project-sandbox.ts), or the reason they are refused. */
+/** The parameters as run() checks them (src/project-runner.ts), or the reason they are refused. */
 export function checkRunParams(p: any): { ok: true; value: RunIn } | { ok: false; message: string } {
   const bad = (message: string) => ({ ok: false as const, message });
   if (!p || typeof p !== "object") return bad("bad parameters");

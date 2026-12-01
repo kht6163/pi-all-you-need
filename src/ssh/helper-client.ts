@@ -4,7 +4,7 @@
 // command strings (one fixed template per shell family whose only variable parts are a hex token, a mode name and a
 // checked runtime path, §6.2), the probe and its parser, the install and its hash check, and the clients of the
 // helper's modes over an SshChannel (src/ssh/types.ts; the transport, 3.9c, opens them):
-// - runRemote / runStream: the run mode, RunResult as src/project-sandbox.ts run() gives it;
+// - runRemote / runStream: the run mode, RunResult as src/project-runner.ts run() gives it;
 // - fsHelperSpawn / remoteFsPool: the fs mode as a HelperPool helper (src/fs-pool.ts PoolOptions.spawn), the junk
 //   before the sync line stripped, strict ids, fsAnswerCheck on every answer, the line cap, pings;
 // - frameCall: browse / env / reap / hash (one `r` frame answers).
@@ -15,7 +15,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { join, posix, win32 } from "node:path";
 import { rmSync, writeFileSync } from "node:fs";
 import { maskClip } from "../mask.ts";
-import { RUN_MAX_BYTES, RUN_TIMEOUT_MS, type RunOptions, type RunResult } from "../project-sandbox.ts";
+import { RUN_MAX_BYTES, RUN_TIMEOUT_MS, type RunOptions, type RunResult } from "../project-runner.ts";
 import { HelperPool, HelperStartError, type HelperProc, type HelperSpawn, type PoolOptions } from "../fs-pool.ts";
 import { POSIX, WIN32 } from "./confine.ts";
 import { encodeFrame, FrameDecoder, FrameError, frameJson, FROM_HELPER, jsonFrame, NONCE, SyncStripper, type Frame } from "./frames.ts";
@@ -413,7 +413,7 @@ export type RunStreamOptions = {
 const hasNul = (s: string) => s.includes("\0");
 
 /**
- * The run mode's params from run()'s arguments (src/project-sandbox.ts RunOptions), checked the same way: argv not
+ * The run mode's params from run()'s arguments (src/project-runner.ts RunOptions), checked the same way: argv not
  * empty, no NUL, a command name not starting with "-"; env names; stdoutTo is refused remotely (remote_unsupported).
  * `cwd` (absolute or relative to the root) or the candidates of `cwds` ([cwd, contextRoot, root]): the first existing
  * folder inside the root, checked by the helper. `env`: the host's captured login environment (§6.8), under the
@@ -529,7 +529,7 @@ export async function runStream(ch: SshChannel, params: HelperRunParams, o: RunS
 }
 
 /**
- * run() on an open run-mode channel: the RunResult of src/project-sandbox.ts (code null when killed, timedOut, the
+ * run() on an open run-mode channel: the RunResult of src/project-runner.ts (code null when killed, timedOut, the
  * output decoded once from its bytes, truncated). RAW output, as run()'s: mask before showing or logging.
  */
 export async function runRemote(ch: SshChannel, params: HelperRunParams, o: { stdin?: string | Uint8Array; signal?: AbortSignal; graceMs?: number } = {}): Promise<RunResult> {

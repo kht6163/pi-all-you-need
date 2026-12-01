@@ -5,7 +5,7 @@
 // the worktree and its administrative folder (<root>/.git/worktrees/<name>) are inside it, so no sandbox mount changes.
 // Hence the requirement: the project root is the repository's top level with a real .git folder (not a worktree or a
 // submodule of a repository elsewhere, whose git dir the sandbox would not see).
-// Every git command runs in the project's sandbox through project-sandbox.ts git() (no hooks, no fsmonitor, no
+// Every git command runs in the project's sandbox through project-runner.ts git() (no hooks, no fsmonitor, no
 // prompt): the repository's config and hooks are the agent's to write. A worktree starts with the source folder as it
 // is: its HEAD, its uncommitted changes to tracked files (stash create + stash apply) and its new files (untracked, not
 // ignored; copied inside the sandbox, at most MAX_COPIED_BYTES together). Ignored files (node_modules) are not copied.
@@ -13,7 +13,7 @@
 import { join } from "node:path";
 import type { ProjectBackend } from "./backend.ts";
 import { POSIX_PATHS, type PathFlavor } from "./path-flavor.ts";
-import { git, GIT_SAFE_ARGS, gitSafeEnv } from "./project-sandbox.ts";
+import { git, GIT_SAFE_ARGS, gitSafeEnv } from "./project-runner.ts";
 import { maskClip } from "./mask.ts";
 import { Refusal } from "./refusal.ts";
 import { NUM_ID } from "./ids.ts";

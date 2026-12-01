@@ -82,7 +82,7 @@ const WITH_TEST: readonly string[] = existsSync("/usr/bin/setpriv") ? ["/usr/bin
  * (Stage 6.3c, wave 6.3 T0) Once a test server has exited, however it ended (stop(), a test's own kill, a crash, a
  * failed start): the sessions its projects' shells left running (src/host-shell.ts hostShellScript: a background child
  * once its command's shell has ended), recorded in <home>/data/run/pgids/host/<project id>/<pid>. The server kills them
- * when it stops (ProjectSandboxes.stop) and its next start does (src/reap.ts reapProcessGroups), but not a server that
+ * when it stops (ProjectRunners.stop) and its next start does (src/reap.ts reapProcessGroups), but not a server that
  * died outright (SIGKILL, a crash), and a test home is never started again: reapHostSessions kills them here as that
  * next start would (never this test process's own session or group). Registered right after the spawn, so it runs
  * before stop() (or any later await of `exited`) goes on. (Stage 5.8i's sandboxes left with PPID 1 went with the

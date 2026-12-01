@@ -119,7 +119,7 @@ export function reapOrphanSandboxes(runDir: string, o: { bwrap?: string } = {}):
 }
 
 /**
- * Kills an orphaned bwrap by pid (Stage 5.8h; until Stage 6.4a in project-sandbox.ts, beside the kill of a live
+ * Kills an orphaned bwrap by pid (Stage 5.8h; until Stage 6.4a in project-sandbox.ts (now project-runner.ts), beside the kill of a live
  * run()'s sandbox): SIGSTOP it, then `same()` again (still the process the caller checked: its start time; a pid that
  * came round between the check and the stop is someone else's: sent SIGCONT and left), wait until it has stopped,
  * SIGKILL its children (under an outer bwrap: the sandbox's pid 1, which ends everything in its pid namespace), then

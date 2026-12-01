@@ -1,9 +1,10 @@
-// One entry per local project (Stage 6.4a, D351: every local project's tools run on this computer, the way a host-mode
+// The projects' runner (src/project-sandbox.ts and ProjectSandboxes until Stage 6.6n, which renamed them alone). One
+// entry per local project (Stage 6.4a, D351: every local project's tools run on this computer, the way a host-mode
 // project's did since Stage 4.7c (D220) — the bwrap sandbox is gone, D348): its bash shell script (data/run/sh/<id>,
 // 700: src/host-shell.ts hostShellScript — its own session, recorded under data/run/pgids/host/<id>, exactly hostToolEnv's
 // environment, setpriv's parent-death signal, umask 022) and run() / spawnLong() through that script (each command its
 // own process group, killed as a whole). Every entry's file calls go to ONE pool of file helpers on this computer
-// (Stage 6.4b, D351: ProjectSandboxes.fs, fs-pool.ts hostHelperPool, at most FS_HELPER_MAX = 8 helpers, 2 kept idle,
+// (Stage 6.4b, D351: ProjectRunners.fs, fs-pool.ts hostHelperPool, at most FS_HELPER_MAX = 8 helpers, 2 kept idle,
 // each under setpriv's parent-death signal; before, every project had a pool of bwrap helpers that bound its root
 // only, 32 pools of 4 under a budget of 16), shared with PiP's uploads and the Archify viewer. An entry unused for 10
 // minutes is dropped, and at most 32 exist (the least recently used idle one goes first). HOME is the user's
@@ -29,14 +30,14 @@ import { SHELL_ENV_NAME as ENV_NAME } from "./ids.ts";
 /**
  * host: an SSH remote project's (Stage 3.9b3): it does not run here, get() refuses it (its path is another machine's).
  */
-export type SandboxProject = { id: string; path: string; host?: string };
+export type RunnerProject = { id: string; path: string; host?: string };
 /**
  * A local project's entry, which is also its ProjectBackend (src/backend.ts, Stage 3.9b2): run() in its folder, its
  * helper pool, the host's realpath checks of its root (localLocate, localPathKind, localRepoAbove). `env`: the whole
  * environment its commands get (host-mode.ts hostToolEnv); `homePath` their HOME. `running`: the kill functions of the
  * run() / spawnLong() commands in flight (killed when the entry goes).
  */
-export type ProjectSandbox = ProjectBackend & { kind: "local"; shellPath: string; shellScript: string; fs: HelperPool; homePath: string; env: Record<string, string>; running: Set<() => void> };
+export type ProjectRunner = ProjectBackend & { kind: "local"; shellPath: string; shellScript: string; fs: HelperPool; homePath: string; env: Record<string, string>; running: Set<() => void> };
 
 /** A local project's root, its session folder and its confiner (the host realpath walk; src/confined-env.ts workspaceConfiner). */
 export async function localLocate(root: string, o: { cwd?: string; tilde?: boolean } = {}): Promise<Located> {
@@ -61,8 +62,8 @@ export async function localRepoAbove(root: string): Promise<boolean> {
   }
 }
 /** The entry of a project, with its backend methods. */
-function localSandbox(root: string, parts: Pick<ProjectSandbox, "shellPath" | "shellScript" | "fs" | "homePath" | "env" | "running">): ProjectSandbox {
-  const sb: ProjectSandbox = {
+function localRunner(root: string, parts: Pick<ProjectRunner, "shellPath" | "shellScript" | "fs" | "homePath" | "env" | "running">): ProjectRunner {
+  const sb: ProjectRunner = {
     kind: "local", envId: "node:local", root, ...parts,
     run: (argv, opts) => run(sb, argv, opts),
     locate: (o) => localLocate(root, o),
@@ -87,7 +88,7 @@ function localSandbox(root: string, parts: Pick<ProjectSandbox, "shellPath" | "s
   };
   return sb;
 }
-export type ProjectSandboxesOptions = {
+export type ProjectRunnersOptions = {
   runDir: string; pgids: string; helperJs: string;
   /**
    * `hostHome`: HOME of the commands (default the user's, os.homedir(); tests: a temporary folder); `hostEnv`: their
@@ -103,9 +104,9 @@ export type ProjectSandboxesOptions = {
   timeoutMs?: number;
 };
 
-type Entry = { path: string; sb: ProjectSandbox; written: string; lastUsed: number };
+type Entry = { path: string; sb: ProjectRunner; written: string; lastUsed: number };
 
-export class ProjectSandboxes {
+export class ProjectRunners {
   private entries = new Map<string, Entry>();
   /**
    * (Stage 6.4b, D351) The file helpers every entry, PiP's uploads (src/features/pip.ts) and the Archify viewer
@@ -116,7 +117,7 @@ export class ProjectSandboxes {
   private env: Record<string, string>;
   private timer: ReturnType<typeof setInterval>;
   private stopped = false;
-  constructor(private o: ProjectSandboxesOptions) {
+  constructor(private o: ProjectRunnersOptions) {
     writeHostFiles(o.runDir, o.pgids);
     mkdirSync(join(o.runDir, "sh"), { recursive: true, mode: 0o700 });
     rmSync(join(o.runDir, "sandbox-sh"), { force: true }); // the single shell of piayn before projects
@@ -128,19 +129,19 @@ export class ProjectSandboxes {
   }
 
   /** The project's entry, created on first use (its shell script; its file calls go to the one pool). */
-  get(p: SandboxProject): ProjectSandbox {
+  get(p: RunnerProject): ProjectRunner {
     if (this.stopped) throw new Error("sandboxes stopped");
     // fail-safe (D160): a remote project's path must never become this machine's folder of the same name
     if (p.host) throw new Error(`project ${p.id} is on an SSH host: it has no local sandbox`);
     const old = this.entries.get(p.id);
-    if (old && old.path !== p.path) { stopSandbox(old.sb); this.entries.delete(p.id); }
+    if (old && old.path !== p.path) { stopRunner(old.sb); this.entries.delete(p.id); }
     let e = this.entries.get(p.id);
     if (!e) {
       if (this.entries.size >= (this.o.maxPools ?? 32)) this.evictOne();
       const shellPath = join(this.o.runDir, "sh", p.id);
       mkdirSync(hostPidDir(this.o.pgids, p.id), { recursive: true, mode: 0o700 });
       const shellScript = hostShellScript(this.o.runDir, this.o.pgids, this.env, p.id);
-      e = { path: p.path, sb: localSandbox(p.path, { shellPath, shellScript, fs: this.fs, homePath: this.hostHome, env: this.env, running: new Set() }), written: "", lastUsed: Date.now() };
+      e = { path: p.path, sb: localRunner(p.path, { shellPath, shellScript, fs: this.fs, homePath: this.hostHome, env: this.env, running: new Set() }), written: "", lastUsed: Date.now() };
       this.entries.set(p.id, e);
     }
     e.lastUsed = Date.now();
@@ -165,9 +166,9 @@ export class ProjectSandboxes {
    * entry exists or an entry that is still current (not released, replaced or stopped: stop()/release() could not
    * kill its commands any more). The output is raw (see run()). Every failure is a rejection, never a synchronous throw.
    */
-  async run(target: SandboxProject | ProjectSandbox | string, argv: readonly string[], opts: RunOptions = {}): Promise<RunResult> {
+  async run(target: RunnerProject | ProjectRunner | string, argv: readonly string[], opts: RunOptions = {}): Promise<RunResult> {
     if (this.stopped) throw new Error("sandboxes stopped");
-    let sb: ProjectSandbox;
+    let sb: ProjectRunner;
     if (typeof target === "string") {
       const e = this.entries.get(target);
       if (!e) throw new Error(`no sandbox for project ${target}`);
@@ -182,13 +183,13 @@ export class ProjectSandboxes {
   /** Drops the least recently used entry with no run() in flight. */
   private evictOne(): void {
     for (const [id, e] of this.entries) {
-      if (e.sb.running.size === 0) { stopSandbox(e.sb); this.entries.delete(id); return; }
+      if (e.sb.running.size === 0) { stopRunner(e.sb); this.entries.delete(id); return; }
     }
   }
   /** Drops entries unused for idleMs (their shell scripts stay: get() makes the entry again). */
   sweep(now = Date.now()): void {
     for (const [id, e] of [...this.entries]) {
-      if (e.sb.running.size === 0 && now - e.lastUsed > (this.o.idleMs ?? 600_000)) { stopSandbox(e.sb); this.entries.delete(id); }
+      if (e.sb.running.size === 0 && now - e.lastUsed > (this.o.idleMs ?? 600_000)) { stopRunner(e.sb); this.entries.delete(id); }
     }
   }
   /**
@@ -198,7 +199,7 @@ export class ProjectSandboxes {
    */
   release(id: string): void {
     const e = this.entries.get(id);
-    if (e) { stopSandbox(e.sb); this.entries.delete(id); }
+    if (e) { stopRunner(e.sb); this.entries.delete(id); }
     rmSync(join(this.o.runDir, "sh", id), { force: true });
     reapHostSessions(hostPidDir(this.o.pgids, id), { one: true });
   }
@@ -209,7 +210,7 @@ export class ProjectSandboxes {
   stop(): void {
     this.stopped = true;
     clearInterval(this.timer);
-    for (const e of this.entries.values()) stopSandbox(e.sb);
+    for (const e of this.entries.values()) stopRunner(e.sb);
     this.entries.clear();
     this.fs.stop();
     reapHostSessions(join(this.o.pgids, "host")); // every session the projects' shells still run ends with the server
@@ -222,7 +223,7 @@ export class ProjectSandboxes {
  * Kills an entry's run() and spawnLong() commands (an idle sweep too: the agent's bash commands keep running; release()
  * kills those). The file helpers are the pool's, shared.
  */
-function stopSandbox(sb: ProjectSandbox): void {
+function stopRunner(sb: ProjectRunner): void {
   for (const kill of [...sb.running]) kill();
 }
 
@@ -299,7 +300,7 @@ const envOperands = (extraEnv: [string, string][]) => (extraEnv.length ? ["/usr/
  * `tag` is $0. The script's text is run (bash -c), not its file: a command in flight when the project is removed
  * (release() deletes the file) still starts, as it did in a sandbox, instead of failing with ENOENT (Stage 6.4a).
  */
-const launchArgv = (sb: ProjectSandbox, tag: string, operands: readonly string[]) => ["/bin/bash", "-c", sb.shellScript, sb.shellPath, "-c", 'exec "$@"', tag, ...operands];
+const launchArgv = (sb: ProjectRunner, tag: string, operands: readonly string[]) => ["/bin/bash", "-c", sb.shellScript, sb.shellPath, "-c", 'exec "$@"', tag, ...operands];
 
 /**
  * Runs argv in the project's folder on this computer, the way the agent's bash runs (the project's shell script: its
@@ -312,7 +313,7 @@ const launchArgv = (sb: ProjectSandbox, tag: string, operands: readonly string[]
  * The output is RAW: anything shown in the browser or written to a log must go through maskAll (display) or maskExec
  * first; never hand stdout/stderr to a log line as they are.
  */
-export async function run(sb: ProjectSandbox, argv: readonly string[], opts: RunOptions = {}): Promise<RunResult> {
+export async function run(sb: ProjectRunner, argv: readonly string[], opts: RunOptions = {}): Promise<RunResult> {
   const extraEnv = checkLaunch(argv, opts.env, false);
   const real = await commandCwd(sb.root, opts.cwd);
   const env = envOperands(extraEnv);
@@ -423,7 +424,7 @@ export async function run(sb: ProjectSandbox, argv: readonly string[], opts: Run
  * A long-lived process in the project's folder with its stdin, stdout and stderr as pipes (Stage 3.9p: a language
  * server, src/lsp/manager.ts; Stage 3.9v: a background task): the project's shell script as run() uses it (its own
  * session and process group, the project's environment plus `env`), argv exec'd as it is. It runs until kill(), the
- * entry stopping (ProjectSandboxes release / stop: it is one of sb.running) or its own exit; `exited` answers the exit
+ * entry stopping (ProjectRunners release / stop: it is one of sb.running) or its own exit; `exited` answers the exit
  * status (null: killed). `pid` is the leader's (the process tree a monitor reads). RAW output: mask before showing it.
  */
 export type LongProc = {
@@ -437,7 +438,7 @@ export type LongProc = {
   /** The process tree's resident memory (MB), when the backend can read it remotely (Stage 3.9q: an SSH host's ps). */
   memoryMB?(): Promise<number | undefined>;
 };
-export async function spawnLong(sb: ProjectSandbox, argv: readonly string[], opts: { cwd?: string; env?: Record<string, string>; net?: boolean } = {}): Promise<LongProc> {
+export async function spawnLong(sb: ProjectRunner, argv: readonly string[], opts: { cwd?: string; env?: Record<string, string>; net?: boolean } = {}): Promise<LongProc> {
   const extraEnv = checkLaunch(argv, opts.env, true);
   const real = await commandCwd(sb.root, opts.cwd);
   const cmd = launchArgv(sb, "piayn-long", [...envOperands(extraEnv), ...argv]);

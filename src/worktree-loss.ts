@@ -8,7 +8,7 @@
 // too slow, too much to list) answers null for that part: the confirmation says it could not check (fail closed).
 import type { ProjectBackend } from "./backend.ts";
 import { maskClip } from "./mask.ts";
-import { git } from "./project-sandbox.ts";
+import { git } from "./project-runner.ts";
 
 /** Each git look ends after this long; its part is then not known. */
 export const LOSS_TIMEOUT_MS = 8_000;

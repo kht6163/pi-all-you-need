@@ -7,7 +7,7 @@
  *
  *  - `jail(conversationId)` (agent.ts AgentOptions.archifyJail, used by the archify tool, src/archify-tool.ts, and design
  *    mode's restore and label edits) makes the folder (700, on the host: every parent is the server's own) and answers
- *    it with two things (Stage 6.3g, D349: on the host; until then a sandbox of its own, a ProjectSandboxes entry whose
+ *    it with two things (Stage 6.3g, D349: on the host; until then a sandbox of its own, a ProjectRunners entry whose
  *    only read-write folder was this one, no network):
  *    - `write(name, file, text)`: a request's candidate, written by the server (writeRequestFile: the request's folder
  *      never through a link, the file made O_CREAT|O_EXCL|O_NOFOLLOW under a new name and renamed over the old one, so
@@ -21,7 +21,7 @@
  *      the call names (--repo-root) is read where it is (Archify's own code reads it).
  *  - `viewTarget(conversationId, path)`: the viewer's target (src/view.ts) for an absolute path inside the session's
  *    folder (the card's Preview, a Markdown link to the artifact): the server's file helpers read it (Stage 6.4b,
- *    D351: ProjectSandboxes.fs, on this computer; until then the bwrap helpers of an entry `archify-<session id>`),
+ *    D351: ProjectRunners.fs, on this computer; until then the bwrap helpers of an entry `archify-<session id>`),
  *    confined to the folder by realpath; undefined for any other path (the project's viewer as before).
  *  - a deleted session's folder is removed (rm on the host: rmSync never follows a link inside), with its HOME;
  *    archiving keeps it. The folders Stage 3.8p made inside projects (<root>/.piayn/archify/<id>) are still removed
@@ -36,7 +36,7 @@ import { archifyReal, archifyRunEnv } from "../archify.ts";
 import { chromeTmp, dropChromeTmp, hostChrome } from "../host-chrome.ts";
 import { hostRun, type HostRunResult } from "../host-launch.ts";
 import { maskAll, maskClip } from "../mask.ts";
-import { localLocate, run as sandboxRun, type ProjectSandboxes } from "../project-sandbox.ts";
+import { localLocate, run as projectRun, type ProjectRunners } from "../project-runner.ts";
 import type { ProjectStore } from "../projects.ts";
 import type { ViewTarget } from "../view.ts";
 import type { Log } from "./route.ts";
@@ -46,7 +46,7 @@ export const ARCHIFY_DATA = "archify";
 /** The folder Stage 3.8p made per session inside a project (removed with its session; nothing makes it any more). */
 export const LEGACY_FOLDERS = join(".piayn", "archify");
 /** The homes/ folder of a session's Archify runs (a project id never has a "-"). */
-export const archifySandboxId = (conversationId: string) => `archify-${Number(conversationId)}`;
+export const archifyHomeId = (conversationId: string) => `archify-${Number(conversationId)}`;
 
 /** An Archify run's limits (src/archify-tool.ts runFinalize). */
 export type ArchifyRunOptions = { timeoutMs?: number; maxBytes?: number; signal?: AbortSignal };
@@ -95,12 +95,12 @@ export function writeRequestFile(dir: string, name: string, file: string, text: 
   }
 }
 
-export function archifyFolders(deps: { dataDir: string; homesDir: string; runDir: string; pgids: string; projects: ProjectStore; sandboxes: ProjectSandboxes; log: Log }) {
+export function archifyFolders(deps: { dataDir: string; homesDir: string; runDir: string; pgids: string; projects: ProjectStore; runners: ProjectRunners; log: Log }) {
   const top = join(deps.dataDir, ARCHIFY_DATA);
   const folderOf = (conversationId: string) => join(top, String(Number(conversationId)));
 
   onSessionDeleted(async (cid) => {
-    const id = archifySandboxId(cid), dir = folderOf(cid);
+    const id = archifyHomeId(cid), dir = folderOf(cid);
     try {
       if (existsSync(dir)) { rmSync(dir, { recursive: true, force: true }); deps.log(`archify folder of session ${cid} removed (session deleted)`); }
       rmSync(join(deps.homesDir, id), { recursive: true, force: true });
@@ -113,7 +113,7 @@ export function archifyFolders(deps: { dataDir: string; homesDir: string; runDir
       // turn rm toward another folder of this computer (in the sandbox it pointed nowhere the rm could reach)
       if (!insideReal(old, p.path)) { deps.log(`archify folder of session ${cid} in a project: left (not inside the project by its real path)`); continue; }
       try {
-        const r = await sandboxRun(deps.sandboxes.get(p), ["rm", "-rf", "--", old], { timeoutMs: 60_000 });
+        const r = await projectRun(deps.runners.get(p), ["rm", "-rf", "--", old], { timeoutMs: 60_000 });
         if (r.code !== 0) deps.log(`archify folder of session ${cid} in a project: rm failed: ${maskClip(r.stderr, 300)}`);
       } catch (e: any) { deps.log(`archify folder of session ${cid} in a project: ${maskAll(String(e?.message ?? e))}`); }
     }
@@ -123,7 +123,7 @@ export function archifyFolders(deps: { dataDir: string; homesDir: string; runDir
   const archify = async (conversationId: string, dir: string, args: readonly string[], o: ArchifyRunOptions): Promise<HostRunResult> => {
     const pkg = archifyReal();
     if (!pkg) throw new Error("Archify's package is not there");
-    const home = join(deps.homesDir, archifySandboxId(conversationId));
+    const home = join(deps.homesDir, archifyHomeId(conversationId));
     mkdirSync(home, { recursive: true, mode: 0o700 });
     const tmp = chromeTmp("archify");
     try {
@@ -152,7 +152,7 @@ export function archifyFolders(deps: { dataDir: string; homesDir: string; runDir
       if (!/^\d+$/.test(String(conversationId)) || typeof path !== "string" || !isAbsolute(path) || path.includes("\0")) return undefined;
       const dir = folderOf(conversationId), rel = relative(dir, resolve(path));
       if (rel.startsWith("..") || isAbsolute(rel)) return undefined;
-      return { sb: { fs: deps.sandboxes.fs, locate: (o) => localLocate(dir, o) }, root: dir };
+      return { sb: { fs: deps.runners.fs, locate: (o) => localLocate(dir, o) }, root: dir };
     },
   };
 }

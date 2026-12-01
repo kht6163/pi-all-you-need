@@ -788,7 +788,7 @@ entries / 2 s per listing, small bodies, the Origin and Content-Type checks). Ea
 creation and its tools start in that folder (its worktree if it has one).
 
 **There is no sandbox** (since Stage 6.4, D348 / D351: bubblewrap and its network proxy are gone). The tools of a local
-project run **on this computer, as the user the server runs as** (`src/project-sandbox.ts`, `src/host-shell.ts`):
+project run **on this computer, as the user the server runs as** (`src/project-runner.ts`, `src/host-shell.ts`):
 bash, the file tools (any path: relative ones against the session's folder, `~` your real `HOME`), background tasks,
 `!cmd`, goal checks, language servers and piayn's own git calls in the project's folders. piayn's own git (the Changes
 view, the Files tile, branches, worktrees, the delete confirmation) runs with `core.fsmonitor=false`,

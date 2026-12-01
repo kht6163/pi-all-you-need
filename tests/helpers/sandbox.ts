@@ -1,7 +1,7 @@
 // A project exactly like the server's, for the masking, tool-env and file-helper unit tests (Stage 3.0b: moved out of
 // unit.test.ts so every unit-*.test.ts file builds its own). Call it at module scope (it registers an afterAll).
 // (Stage 6.3d) testHostSandbox: its pair for a project without a sandbox (host mode). (Stage 6.4e, D351) The sandbox is
-// gone: both are a ProjectSandboxes entry on this computer (src/project-sandbox.ts), testSandbox's HOME its workspace (as
+// gone: both are a ProjectRunners entry on this computer (src/project-runner.ts), testSandbox's HOME its workspace (as
 // the bare sandbox layout it built had), testHostSandbox's a HOME of its own.
 import { afterAll } from "bun:test";
 import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
@@ -12,7 +12,7 @@ import { createConfinedEnv } from "../../src/confined-env.ts";
 export type TestSandbox = Awaited<ReturnType<typeof testSandbox>>;
 export type TestHostSandbox = Awaited<ReturnType<typeof testHostSandbox>>;
 
-/** A ProjectSandboxes entry for `ws` in a fake PIAYN_HOME `home` (registers an afterAll that stops it). */
+/** A ProjectRunners entry for `ws` in a fake PIAYN_HOME `home` (registers an afterAll that stops it). */
 async function entry(home: string, ws: string, id: string, hostHome: string) {
   const runDir = join(home, "data", "run"), pgids = join(runDir, "pgids");
   for (const d of [pgids, ws, hostHome]) mkdirSync(d, { recursive: true, mode: 0o700 });
@@ -21,8 +21,8 @@ async function entry(home: string, ws: string, id: string, hostHome: string) {
   await buildFsHelper(helperJs, true); // test build: keeps the __sleep RPC
   // (loaded here: a file of these helpers alone does not load the server's project modules, which register a switch)
   const { hostToolEnv } = await import("../../src/host-mode.ts");
-  const { ProjectSandboxes } = await import("../../src/project-sandbox.ts");
-  const sbs = new ProjectSandboxes({ runDir, pgids, helperJs, hostHome, hostEnv: (h) => hostToolEnv(h, {}) });
+  const { ProjectRunners } = await import("../../src/project-runner.ts");
+  const sbs = new ProjectRunners({ runDir, pgids, helperJs, hostHome, hostEnv: (h) => hostToolEnv(h, {}) });
   afterAll(() => sbs.stop());
   const project = { id, path: realpathSync(ws) };
   const sb = sbs.get(project);
@@ -63,7 +63,7 @@ export const HOST_SANDBOX_PROJECT = "phostsbtest";
  * SESSION_VARS). `run` is the entry's run(); `env()` the tool environment the server gives (createConfinedEnv
  * unconfined: a path outside the workspace or "~", the HOME above, is the host's). After the scope (it registers an
  * afterAll, so call it at module scope or in a describe) every session its shell still runs is killed
- * (ProjectSandboxes.stop), a background child too.
+ * (ProjectRunners.stop), a background child too.
  */
 export async function testHostSandbox(root: string) {
   const home = join(root, "hshome");

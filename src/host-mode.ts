@@ -1,7 +1,7 @@
 // The environment of every local project's commands (Stage 4.7c, D220: once a host-mode project's; Stage 6.4a, D351:
 // every local project's tools run on this computer as the server's user, with the user's real HOME, the host's network
 // and every path the user can reach): hostToolEnv, the PATH and the server's variables they get (HOST_PATH,
-// HOST_ENV_PASS). src/project-sandbox.ts gives it to every project's shell (src/host-shell.ts) and file helpers.
+// HOST_ENV_PASS). src/project-runner.ts gives it to every project's shell (src/host-shell.ts) and file helpers.
 //
 // Stage 6.5a (D353): the host mode itself is gone — the switch "host-projects" (Settings > Extensions), the decision
 // and its guards (the data folder, the HOME, overlapping projects), POST /api/projects/:id/sandbox and the rows'

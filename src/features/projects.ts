@@ -21,7 +21,7 @@ export type ProjectRouteDeps = {
   purgeSessions: (pid: string, expect?: { active: number; archived: number }) => Promise<string[]>;
   /** The removed project's cached Uploads and its sandbox helpers (src/server.ts uploadsCache, sandboxes). */
   uploadsCache: { delete(id: string): unknown };
-  sandboxes: { release(id: string): unknown };
+  runners: { release(id: string): unknown };
   /** (Stage 3.9e1) the remote projects' pools (released with the project) and the SSH feature's remote side (the picker on a host) */
   backends?: { release(id: string): unknown };
   ssh?: () => Pick<SshRemote, "browse" | "prompt"> | undefined;
@@ -44,7 +44,7 @@ export function remoteBrowseResult(v: any, byPath: ReadonlyMap<string, string>, 
   return { path: v.path, display: v.display, parent: v.parent, home: v.home, writable: v.writable === true, ...(pid ? { projectId: pid } : {}), dirs, ...(v.truncated === true ? { truncated: true as const } : {}), host };
 }
 
-export function registerProjectRoutes({ route, json, log, codedError, agent, directory, projects, commands, refState, purgeSessions, uploadsCache, sandboxes, backends, ssh }: ProjectRouteDeps): void {
+export function registerProjectRoutes({ route, json, log, codedError, agent, directory, projects, commands, refState, purgeSessions, uploadsCache, runners, backends, ssh }: ProjectRouteDeps): void {
   /** The SSH feature's remote side for a request naming a host (none: SSH is off). */
   const remoteFor = (host: unknown) => {
     if (typeof host !== "string" || !/^h[a-z0-9]{10}$/.test(host)) throw new SshError("no_such_host", "no such host");
@@ -150,7 +150,7 @@ export function registerProjectRoutes({ route, json, log, codedError, agent, dir
       const deleted = await projects.remove(id, async () => { const r = await sessionCounts(); return r.complete ? (r.counts.get(id) ?? { active: 0, archived: 0 }) : undefined; },
         b.sessions === "delete" ? (pid) => purgeSessions(pid, ex === undefined ? undefined : { active: ex.active, archived: ex.archived }) : undefined);
       uploadsCache.delete(id);
-      sandboxes.release(id);
+      runners.release(id);
       backends?.release(id);
       log(`project ${id} removed from the list${deleted?.length ? ` with ${deleted.length} session(s)` : ""} (its folder is kept)`);
       return json(200, { ok: true, deleted: deleted ?? [] });

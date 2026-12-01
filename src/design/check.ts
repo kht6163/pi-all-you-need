@@ -39,7 +39,7 @@ import { readInsideBytes, type DesignStore, type DesignVersion } from "./store.t
 export const CHECK_TIMEOUT_MS = 60_000;
 const OUTPUT_MAX = 1024 * 1024;
 const SHOT_MAX = 16 * 1024 * 1024;
-export const designSandboxId = (cid: string) => `design-${Number(cid)}`;
+export const designHomeId = (cid: string) => `design-${Number(cid)}`;
 
 /** The canvas's CSP as a <meta> can carry it (no sandbox, frame-ancestors: header-only). */
 export const CHECK_CSP = "default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; worker-src blob:; connect-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'";
@@ -111,7 +111,7 @@ export function designChecker(deps: DesignCheckerDeps) {
   };
 
   onSessionDeleted(async (cid) => {
-    try { rmSync(join(deps.homesDir, designSandboxId(cid)), { recursive: true, force: true }); } catch {}
+    try { rmSync(join(deps.homesDir, designHomeId(cid)), { recursive: true, force: true }); } catch {}
   });
 
   /** Renders the page (an HTML design's version `n`) on the host (see the head of this file); no store write. */
@@ -124,7 +124,7 @@ export function designChecker(deps: DesignCheckerDeps) {
     const run = deps.store.startRun(cid, withCheckCsp(html));
     let tmp: string | undefined;
     try {
-      const home = join(deps.homesDir, designSandboxId(cid));
+      const home = join(deps.homesDir, designHomeId(cid));
       mkdirSync(home, { recursive: true, mode: 0o700 });
       tmp = chromeTmp("design");
       const argv = [process.execPath, join(runner, "check-runner.mjs"), "--page", "run/page.html", "--out", "run/out", "--viewports", sizes.join(",")];

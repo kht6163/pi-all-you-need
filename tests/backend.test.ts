@@ -1,5 +1,5 @@
 // The project backend seam (Stage 3.9b2, D164; the wiki's SSH remote projects design §7.1): src/backend.ts. A local
-// project's backend is its ProjectSandbox (kind local, run() in the bwrap sandbox, the host's realpath checks of its root:
+// project's backend is its ProjectRunner (kind local, run() in the bwrap sandbox, the host's realpath checks of its root:
 // locate / pathKind / repoAbove — what the server did before), and the modules that work on a project's files
 // (worktrees, viewer, Files tile, @ files, changes, branches, uploads) go through the backend only: driven by a fake
 // backend whose root does not exist on this machine, they still answer from what the backend says — the line an SSH
@@ -10,7 +10,7 @@ import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { BackendError, Backends, type Located, type PathKind, type ProjectBackend } from "../src/backend.ts";
 import { listFiles } from "../src/files.ts";
-import { localLocate, localPathKind, localRepoAbove, ProjectSandboxes, type RunOptions, type RunResult } from "../src/project-sandbox.ts";
+import { localLocate, localPathKind, localRepoAbove, ProjectRunners, type RunOptions, type RunResult } from "../src/project-runner.ts";
 import { buildFsHelper } from "../src/fs-pool.ts";
 import { listTree } from "../src/tree.ts";
 import { Uploads } from "../src/upload.ts";
@@ -61,7 +61,7 @@ describe("a local project's sandbox is its backend", async () => {
   mkdirSync(join(runDir, "pgids"), { recursive: true });
   const helperJs = join(runDir, "fs-helper.js");
   await buildFsHelper(helperJs, true);
-  const sbs = new ProjectSandboxes({ runDir, pgids: join(runDir, "pgids"), helperJs, net: "off", homesDir: join(tmp, "homes") });
+  const sbs = new ProjectRunners({ runDir, pgids: join(runDir, "pgids"), helperJs, net: "off", homesDir: join(tmp, "homes") });
   afterAll(() => sbs.stop());
   const P = join(tmp, "sbproj");
   mkdirSync(P, { recursive: true });
@@ -182,7 +182,7 @@ describe("the modules go through the backend only (a fake one whose root is not 
   test("no host file-system call left in the modules that work on a project's files (they take a ProjectBackend)", () => {
     for (const f of ["worktrees", "view", "tree", "files", "changes", "branches", "branch"]) {
       const src = readFileSync(join(ROOT, "src", `${f}.ts`), "utf8").replace(/^\s*\/\/.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, "");
-      expect([f, /from "node:fs(?:\/promises)?"/.test(src), /\b(?:workspaceConfiner|cwdInside|confinePath)\b/.test(src), /\bProjectSandbox\b/.test(src)]).toEqual([f, false, false, false]);
+      expect([f, /from "node:fs(?:\/promises)?"/.test(src), /\b(?:workspaceConfiner|cwdInside|confinePath)\b/.test(src), /\bProjectRunner\b/.test(src)]).toEqual([f, false, false, false]);
     }
   });
 });

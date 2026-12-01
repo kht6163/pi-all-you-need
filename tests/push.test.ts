@@ -25,7 +25,7 @@ import { join } from "node:path";
 import { createGhChecks, createGhRunner, ghEnv } from "../src/github.ts";
 import { createGitHost, gitRemote, MIRROR_CONFIG, PushError } from "../src/git-host.ts";
 import { registerSecret } from "../src/mask.ts";
-import { ProjectSandboxes } from "../src/project-sandbox.ts";
+import { ProjectRunners } from "../src/project-runner.ts";
 import { bundleHead, createPush, lsRemoteHeads, parseDiffstat, porcelainFor, PUSH_ENTRY_KIND, pushNoteText } from "../src/push.ts";
 import { buildFsHelper } from "../src/fs-pool.ts";
 import { cleanEnv, ROOT, TAG, tmpHome } from "./helpers/env.ts";
@@ -73,7 +73,7 @@ describe.skipIf(!HTTP_BACKEND)("preview and push", async () => {
   mkdirSync(join(runDir, "pgids"), { recursive: true });
   const helperJs = join(runDir, "fs-helper.js");
   await buildFsHelper(helperJs, true);
-  const sbs = new ProjectSandboxes({ runDir, pgids: join(runDir, "pgids"), helperJs, net: "off", homesDir: join(home, "homes") });
+  const sbs = new ProjectRunners({ runDir, pgids: join(runDir, "pgids"), helperJs, net: "off", homesDir: join(home, "homes") });
   afterAll(() => sbs.stop());
   const bin = join(tmp, "bin");
   mkdirSync(bin, { recursive: true });

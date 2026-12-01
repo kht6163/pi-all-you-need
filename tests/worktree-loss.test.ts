@@ -8,7 +8,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { addLosses, ENV_LIST_MAX, ENV_PATHS_SHOWN, isEnvFile, LOSS_MAX_BYTES, lossesWithin, statusEntries, worktreeLoss, type WorktreeLoss } from "../src/worktree-loss.ts";
-import type { RunOptions, RunResult } from "../src/project-sandbox.ts";
+import type { RunOptions, RunResult } from "../src/project-runner.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { hostGitFor } from "./helpers/git.ts";
 import { client, type Client } from "./helpers/http.ts";

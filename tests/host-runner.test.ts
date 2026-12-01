@@ -1,4 +1,4 @@
-// The projects' runner (Stage 6.4a, D351, src/project-sandbox.ts: every local project's tools run on this computer, the
+// The projects' runner (Stage 6.4a, D351, src/project-runner.ts: every local project's tools run on this computer, the
 // way a host-mode project's did since Stage 4.7c): what tests/sandbox-run.test.ts, sandbox-launch.test.ts,
 // sandbox-run-kill.test.ts and host-mode.test.ts's "ProjectSandboxes in host mode" checked of the server's own commands,
 // now on the host. A project's entry: its shell script (its own session recorded under data/run/pgids/host/<id>,
@@ -13,7 +13,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { HOST_PATH, hostToolEnv } from "../src/host-mode.ts";
-import { git, GIT_SAFE_ARGS, gitSafeEnv, ProjectSandboxes, run, RUN_KILL_GRACE_MS, spawnLong, type ProjectSandbox, type RunResult } from "../src/project-sandbox.ts";
+import { git, GIT_SAFE_ARGS, gitSafeEnv, ProjectRunners, run, RUN_KILL_GRACE_MS, spawnLong, type ProjectRunner, type RunResult } from "../src/project-runner.ts";
 import { createConfinedEnv } from "../src/confined-env.ts";
 import { buildFsHelper } from "../src/fs-pool.ts";
 import { hostPidDir, hostShellScript } from "../src/host-shell.ts";
@@ -35,12 +35,12 @@ const P = join(tmp, "proj");
 for (const d of [pgids, hostHome, outside, join(P, "sub", "deep")]) mkdirSync(d, { recursive: true });
 writeFileSync(join(P, "hello.txt"), "hi\n");
 const proj = { id: "prunaaaaaaa", path: realpathSync(P) };
-let sbs: ProjectSandboxes, sb: ProjectSandbox;
+let sbs: ProjectRunners, sb: ProjectRunner;
 beforeAll(async () => {
   const helperJs = join(runDir, "fs-helper.js");
   await buildFsHelper(helperJs, true);
   process.env.HOSTRUN_LEAK = "leaked"; // a server variable that must not reach a command
-  sbs = new ProjectSandboxes({ runDir, pgids, helperJs, hostHome, hostEnv: (h) => hostToolEnv(h, {}) });
+  sbs = new ProjectRunners({ runDir, pgids, helperJs, hostHome, hostEnv: (h) => hostToolEnv(h, {}) });
   sb = sbs.get(proj);
 });
 afterAll(() => { sbs?.stop(); delete process.env.HOSTRUN_LEAK; for (const m of ["31.", "40.", "41."]) for (const pid of withMark(`${m}${TAG}`)) try { process.kill(pid, "SIGKILL"); } catch {} });
@@ -185,12 +185,12 @@ describe("a project's entry", () => {
       import { mkdirSync, statSync } from "node:fs";
       import { join } from "node:path";
       import { buildFsHelper } from ${JSON.stringify(join(src, "fs-pool.ts"))};
-      import { ProjectSandboxes, run } from ${JSON.stringify(join(src, "project-sandbox.ts"))};
+      import { ProjectRunners, run } from ${JSON.stringify(join(src, "project-runner.ts"))};
       process.on("SIGXFSZ", () => {});
       const d = ${JSON.stringify(dir)}, runDir = join(d, "run");
       mkdirSync(join(runDir, "pgids"), { recursive: true });
       await buildFsHelper(join(runDir, "fs-helper.js"), true);
-      const sbs = new ProjectSandboxes({ runDir, pgids: join(runDir, "pgids"), helperJs: join(runDir, "fs-helper.js"), hostHome: d, hostEnv: () => ({ PATH: ${JSON.stringify(HOST_PATH)}, HOME: d }) });
+      const sbs = new ProjectRunners({ runDir, pgids: join(runDir, "pgids"), helperJs: join(runDir, "fs-helper.js"), hostHome: d, hostEnv: () => ({ PATH: ${JSON.stringify(HOST_PATH)}, HOME: d }) });
       const sb = sbs.get({ id: "prunefbigaa", path: join(d, "proj") });
       const f = join(d, "out.bin"), t0 = Date.now();
       let res;
@@ -308,7 +308,7 @@ describe("a project's entry", () => {
     sbs.release(proj.id);
     await until(() => !alive(child), 3000, "the background child killed");
     await pending; // (the bash call ends: killed)
-    // an entry kept after release() (or after its project's path changed) runs nothing through ProjectSandboxes:
+    // an entry kept after release() (or after its project's path changed) runs nothing through ProjectRunners:
     // nothing could kill it; a run() already holding it (a look in flight when its project went) still starts: it runs
     // the script's text, not its file (release() deleted that; the e2e push module's /changes got ENOENT)
     await expect(sbs.run(old, ["true"])).rejects.toThrow(/sandbox released/);

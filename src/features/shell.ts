@@ -4,7 +4,7 @@
  *
  * POST /api/sessions/<id>/shell {command, context?} (4 KB + the command's cap): starts the command and answers 202
  * {ok, run: {id, command (display-masked), context, at}} at once; it runs in the background in the session's project
- * sandbox (project-sandbox.ts run(): `bash -c` with stderr into stdout, the session's worktree or project root, the
+ * sandbox (project-runner.ts run(): `bash -c` with stderr into stdout, the session's worktree or project root, the
  * project's network as the agent's bash has it, SHELL_TIMEOUT_MS, the last SHELL_MAX_BYTES kept). When it ends its
  * outcome is a transcript entry (agent.ts noteShell; with context the agent's message too). context defaults to true
  * ("!"); false is "!!". Refused: 400 bad_shell / shell_secret / input_unscannable, 413 text_too_long {max}, 409

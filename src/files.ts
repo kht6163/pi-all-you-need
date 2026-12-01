@@ -2,7 +2,7 @@
 // src/server/files.ts listFiles / FileLists). GET /api/sessions/:id/files answers with one FileList; the browser
 // matches it itself as people type (public/lib.js suggestFiles), so typing never waits on the network.
 // The folder is the session's (its worktree when it has one, Stage 2.3b, else the project root). In a git repository
-// the list is git's, run in the project's sandbox (project-sandbox.ts git(): no hooks, no fsmonitor, no network): the
+// the list is git's, run in the project's sandbox (project-runner.ts git(): no hooks, no fsmonitor, no network): the
 // tracked files and the untracked ones it does not ignore. Elsewhere (or when git fails or lists nothing) it is a
 // walk through the project's sandbox file helper (listDir), nearest folders first, with caps on files and time; the
 // walk skips hidden folders and dependency folders (a listing heuristic, not a refusal: nothing is denied by name, and
@@ -13,7 +13,7 @@ import { createHash } from "node:crypto";
 import { maskAll } from "./mask.ts";
 import type { ProjectBackend } from "./backend.ts";
 import { mapInto, POSIX_PATHS } from "./path-flavor.ts";
-import { git } from "./project-sandbox.ts";
+import { git } from "./project-runner.ts";
 
 /** The most files a list holds. Past it, the files nearest the folder's top are kept. */
 export const MAX_FILES = 50_000;

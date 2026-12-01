@@ -44,7 +44,7 @@ import { ghArgs, GhError, parseRemote, refHost, said, sameRepo, type Gh } from "
 import { dropRefsInput, gitHostArgs, HEX40, isPushBranch, MIRROR_CONFIG, mirrorState, ownFolder, PUSH_MIRROR_MAX, PushError, quarantinePack, type GitHost, type GitResult } from "./git-host.ts";
 import { writeFileAtomic } from "./home.ts";
 import { checkSecrets, maskAll, maskExec, maskSecrets } from "./mask.ts";
-import { git as sandboxGit, type RunResult } from "./project-sandbox.ts";
+import { git as projectGit, type RunResult } from "./project-runner.ts";
 import { LEGACY_DEFAULT_ID, PROJECT_ID } from "./projects.ts";
 import { RollingWindow } from "./rate.ts";
 
@@ -379,7 +379,7 @@ export function createPush(d: PushDeps): Push {
 
   // ---- sandbox git (the agent's repository: only ever the sandboxed git, in the session's folder)
   const sbGit = (f: Stage1["f"], args: string[], signal?: AbortSignal, more: { timeoutMs?: number; maxBytes?: number; stdoutTo?: string } = {}) =>
-    sandboxGit(f.sb, f.cwd, args, { env: { GIT_NO_LAZY_FETCH: "1" }, net: false, timeoutMs: more.timeoutMs ?? 10_000, maxBytes: more.maxBytes ?? 4096, signal, ...(more.stdoutTo ? { stdoutTo: more.stdoutTo } : {}) });
+    projectGit(f.sb, f.cwd, args, { env: { GIT_NO_LAZY_FETCH: "1" }, net: false, timeoutMs: more.timeoutMs ?? 10_000, maxBytes: more.maxBytes ?? 4096, signal, ...(more.stdoutTo ? { stdoutTo: more.stdoutTo } : {}) });
 
   // ---- stage 1
   const stage1 = async (sid: string, remoteWanted: "origin" | "upstream" | undefined, signal: AbortSignal | undefined, consume: boolean): Promise<Stage1> => {
