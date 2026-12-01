@@ -145,7 +145,7 @@ describe("in the sandbox", async () => {
     expect((await env.readTextFile(`${ARCHIFY_MOUNT}/../../../etc/passwd`, ctx)).ok).toBe(false); // normalized: /etc/passwd
     expect(builtinPath(`${ARCHIFY_MOUNT}/../home/x`, ws)).toBeUndefined();
     expect(builtinPath(`${ARCHIFY_MOUNT}x/SKILL.md`, ws)).toBeUndefined();
-    expect(builtinPath(`${ARCHIFY_MOUNT}/SKILL.md`, ws)).toEqual({ host: join(pkg, "SKILL.md"), pkg });
+    expect(builtinPath(`${ARCHIFY_MOUNT}/SKILL.md`, ws)).toEqual({ host: join(pkg, "SKILL.md"), pkg, mount: ARCHIFY_MOUNT });
   });
 
   test(`finalize renders a workflow in the sandbox with bun${CHROME ? ", Chrome's browser-check included" : " (no Chrome: browser-check skipped)"}`, () => {

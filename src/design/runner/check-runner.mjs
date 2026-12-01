@@ -1,7 +1,12 @@
-// Design mode's self-check runner (Stage 4.0e, D189; spec §12). Runs with bun inside the session's design sandbox
-// (src/design/check.ts: bwrap, no network, the session's design work/ folder its only writable path) and is given only
-// a copy of the page (the server put the canvas's CSP into it as a <meta>). No dependencies: Chrome is driven over
-// --remote-debugging-pipe (fd 3 / 4, as Archify's browser-check, vendor/archify/bin/visual-check.mjs).
+// Design mode's self-check runner (Stage 4.0e, D189; spec §12). Runs with bun on the host (Stage 6.3h, D349; until then
+// in a bwrap sandbox: src/design/check.ts), in the session's design work/ folder, and is given only a copy of the page
+// (the server put the canvas's CSP into it as a <meta>). No dependencies: Chrome is driven over --remote-debugging-pipe
+// (fd 3 / 4, as Archify's browser-check, vendor/archify/bin/visual-check.mjs). Chrome (DESIGN_CHROME: the server's
+// wrapper, src/host-chrome.ts, no network) gets every request it makes paused (CDP Fetch on the browser, its every
+// target): the page's own file:// URL goes on, anything else fails (another file, an address; a popup's or a worker's
+// too, were one let open: headless Chrome's popup blocker stops a popup no one clicked); no Fetch, no check (skipped).
+// A page whose main frame goes anywhere else (the error page of a blocked navigation, a blob: or about: document) is
+// not measured or shot: a blocked item says where it went (its scheme).
 //
 //   bun /run/piayn/design/check-runner.mjs --page <run>/page.html --out <run>/out --viewports 390x844,1280x800
 //
@@ -14,6 +19,7 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 
 const MAX_HEIGHT = 4000;
 const LIST_MAX = 20;
@@ -179,11 +185,17 @@ async function checkViewport(cdp, url, size, out) {
   const { targetId } = await cdp.send("Target.createTarget", { url: "about:blank" });
   const { sessionId } = await cdp.send("Target.attachToTarget", { targetId, flatten: true });
   const errors = [], blocked = [], urls = new Map();
+  // (Stage 6.3h) where the page's main frame went: anything but the page itself (Chrome's error page for a blocked
+  // navigation, a blob: or about: document) is neither measured nor shot
+  let away;
   const add = (list, v) => { if (list.length < LIST_MAX) list.push(v); };
   const off = cdp.on((m) => {
     if (m.sessionId !== sessionId) return;
     const p = m.params ?? {};
-    if (m.method === "Runtime.exceptionThrown") add(errors, `uncaught: ${cut(p.exceptionDetails?.exception?.description ?? p.exceptionDetails?.text)}`);
+    if (m.method === "Page.frameNavigated" && !p.frame?.parentId) {
+      const to = String(p.frame?.unreachableUrl || p.frame?.url || "");
+      if (to !== url && !away) away = /^[a-z][a-z0-9+.-]*:/i.exec(to)?.[0] ?? "another address";
+    } else if (m.method === "Runtime.exceptionThrown") add(errors, `uncaught: ${cut(p.exceptionDetails?.exception?.description ?? p.exceptionDetails?.text)}`);
     else if (m.method === "Runtime.consoleAPICalled" && (p.type === "error" || p.type === "assert")) add(errors, `console.${p.type}: ${cut((p.args ?? []).map((a) => a.value ?? a.description ?? "").join(" "))}`);
     else if (m.method === "Log.entryAdded" && p.entry?.level === "error" && p.entry.source !== "network") {
       // a CSP violation is a blocked load: the canvas blocks it the same way
@@ -201,6 +213,10 @@ async function checkViewport(cdp, url, size, out) {
     await cdp.send("Page.navigate", { url }, sessionId);
     await loaded;
     await new Promise((r) => setTimeout(r, 300)); // (errors of the first timers)
+    if (away) {
+      add(blocked, `the page went away from itself (${away})`);
+      return { size, errors, blocked, overflow: [], pids: 0, duplicatePids: [], lowContrast: 0, height: h };
+    }
     const ev = await cdp.send("Runtime.evaluate", { expression: MEASURE, returnByValue: true }, sessionId);
     const m = ev.result?.value ?? {};
     const height = Math.min(MAX_HEIGHT, Math.max(h, Math.ceil(Number(m.height) || h)));
@@ -226,7 +242,9 @@ async function checkViewport(cdp, url, size, out) {
 // zygotes, the GPU process, the network and storage services, the renderers) stay in that group: the profile is removed
 // once the whole group is gone. Killing the browser process alone and removing the profile at once left it behind,
 // Default/ written again by the processes still shutting down, and Chrome's singleton folder ($TMPDIR/.com.google.Chrome.*)
-// with it. (The crash handlers make their own sessions; they write under $HOME, not into the profile.)
+// with it. (The crash handlers make their own sessions; they write under $HOME, not into the profile.) When the runner
+// itself is killed (Stage 6.3h: the server's launcher kills the runner's group on its time limit or an abort), Chrome,
+// in a group of its own, goes with it by its parent-death signal (the server's wrapper starts it under setpriv).
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const groupAlive = (pgid) => { try { process.kill(-pgid, 0); return true; } catch (e) { return e?.code === "EPERM"; } };
 /** Waits up to `ms` for the browser process to have exited and its group to be empty; true when it is. */
@@ -273,11 +291,20 @@ async function main() {
   if (process.env.DESIGN_CHROME_NO_SANDBOX === "1") flags.unshift("--no-sandbox");
   const child = spawn(chrome, flags, { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"], detached: true });
   const cdp = new Cdp(child);
+  const pageUrl = pathToFileURL(page).href;
+  // (Stage 6.3h) the browser's every request: the page's own goes on, any other fails
+  cdp.on((m) => {
+    if (m.method !== "Fetch.requestPaused" || m.sessionId) return;
+    const p = m.params ?? {};
+    const own = p.request?.url === pageUrl;
+    cdp.send(own ? "Fetch.continueRequest" : "Fetch.failRequest", own ? { requestId: p.requestId } : { requestId: p.requestId, errorReason: "BlockedByClient" }).catch(() => {});
+  });
   const viewports = [];
   let reason;
   try {
     await cdp.send("Target.getTargets", {}, undefined, 30000);
-    for (const s of sizes) viewports.push(await checkViewport(cdp, `file://${page}`, s, out));
+    await cdp.send("Fetch.enable", { patterns: [{ urlPattern: "*" }] });
+    for (const s of sizes) viewports.push(await checkViewport(cdp, pageUrl, s, out));
   } catch (e) { reason = `the browser could not check the page: ${cut(e?.message)}`; }
   await stopBrowser(cdp, child);
   await removeProfile(profile);

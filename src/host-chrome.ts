@@ -1,7 +1,7 @@
 /**
- * Chrome for the server's own checks (Stage 6.3g, D349): Archify's browser check (src/features/archify.ts) runs the
- * host's Chrome (src/archify.ts chromeDir) without bwrap, through a wrapper the server writes, data/run/chrome-host
- * (700):
+ * Chrome for the server's own checks (Stage 6.3g, D349): Archify's browser check (src/features/archify.ts) and, since
+ * Stage 6.3h, design mode's self-check (src/design/check.ts) run the host's Chrome (src/archify.ts chromeDir) without
+ * bwrap, through a wrapper the server writes, data/run/chrome-host (700):
  *
  *   exec setpriv --pdeathsig KILL -- <chrome> <CHROME_NET_FLAGS> "$@"
  *
@@ -69,16 +69,17 @@ const probes = new Map<string, Promise<boolean>>();
 /**
  * Whether Chrome starts with its own sandbox here: `wrapper` run headless on about:blank (--dump-dom) without
  * --no-sandbox, in a folder of its own (chromeTmp: its HOME, TMPDIR and profile, removed after), 30 s at most. Once
- * per wrapper (its path and text: the Chrome it runs) per server run (the answer is logged); a probe that timed out or
- * found nothing to run is not kept (the next check asks again).
+ * per wrapper (its path and text: the Chrome it runs) per server run (the answer is logged). undefined: not known (the
+ * probe timed out, or found nothing to run): not kept, the next check asks again, and this one runs no browser
+ * (hostChrome) rather than one without its sandbox.
  */
-export function chromeSandbox(wrapper: string, o: { pgids: string; log?: (line: string) => void }): Promise<boolean> {
+export function chromeSandbox(wrapper: string, o: { pgids: string; log?: (line: string) => void }): Promise<boolean | undefined> {
   let text = "";
   try { text = readFileSync(wrapper, "utf8"); } catch {}
   const key = `${wrapper}\0${text}`;
   let p = probes.get(key);
   if (!p) {
-    const asked = (async (): Promise<{ ok: boolean; keep: boolean }> => {
+    const asked = (async (): Promise<{ ok: boolean | undefined }> => {
       let dir: string | undefined;
       try {
         dir = chromeTmp("chrome");
@@ -86,29 +87,34 @@ export function chromeSandbox(wrapper: string, o: { pgids: string; log?: (line: 
           argv: [wrapper, "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--disable-background-networking", `--user-data-dir=${join(dir, "profile")}`, "--dump-dom", "about:blank"],
           env: { PATH: "/usr/bin:/bin", HOME: dir, TMPDIR: dir, LANG: "C.UTF-8" }, cwd: dir, pgids: o.pgids, tag: "chrome", timeoutMs: 30_000, maxBytes: 64 * 1024,
         });
-        const ok = r.code === 0 && r.stdout.includes("<html");
-        o.log?.(ok ? "chrome: its own sandbox starts here (the server's checks use it)"
-          : `chrome: its own sandbox did not start here (${r.timedOut ? "timed out" : `exit ${r.code}`}): the server's checks run it with --no-sandbox, still without network`);
-        // (kept: a Chrome that ran and failed; not: a time limit, or no program to run, setpriv's 126 / 127)
-        return { ok, keep: ok || (!r.timedOut && r.code !== null && r.code !== 126 && r.code !== 127) };
+        if (r.code === 0 && r.stdout.includes("<html")) { o.log?.("chrome: its own sandbox starts here (the server's checks use it)"); return { ok: true }; }
+        // (not known: a time limit, or no program to run, setpriv's 126 / 127)
+        if (r.timedOut || r.code === null || r.code === 126 || r.code === 127) {
+          o.log?.(`chrome: its sandbox probe gave no answer (${r.timedOut ? "timed out" : `exit ${r.code}`}): this check runs no browser, the next asks again`);
+          return { ok: undefined };
+        }
+        o.log?.(`chrome: its own sandbox did not start here (exit ${r.code}): the server's checks run it with --no-sandbox, still without network`);
+        return { ok: false };
       } catch (e: any) {
-        o.log?.(`chrome: its sandbox probe could not run (${typeof e?.code === "string" ? e.code : "error"}): this check runs it with --no-sandbox, still without network`);
-        return { ok: false, keep: false };
+        o.log?.(`chrome: its sandbox probe could not run (${typeof e?.code === "string" ? e.code : "error"}): this check runs no browser, the next asks again`);
+        return { ok: undefined };
       } finally { if (dir) { try { rmSync(dir, { recursive: true, force: true }); } catch {} } }
     })();
-    p = asked.then((a) => { if (!a.keep && probes.get(key) === p) probes.delete(key); return a.ok; });
+    p = asked.then((a) => { if (a.ok === undefined && probes.get(key) === p) probes.delete(key); return a.ok; });
     probes.set(key, p);
   }
   return p;
 }
 
 /**
- * The Chrome a check runs (none: the host has no Chrome, src/archify.ts chromeDir): the wrapper written in `runDir` for
- * it, and whether its own sandbox starts (the probe).
+ * The Chrome a check runs: the wrapper written in `runDir` for it, and whether its own sandbox starts (the probe). None
+ * when the host has no Chrome (src/archify.ts chromeDir) or the probe gave no answer (never one without its sandbox
+ * that nobody found to need --no-sandbox).
  */
 export async function hostChrome(o: { runDir: string; pgids: string; log?: (line: string) => void }): Promise<{ path: string; sandbox: boolean } | undefined> {
   const d = chromeDir();
   if (!d) return undefined;
   const path = chromeWrapper(o.runDir, join(d, "chrome"));
-  return { path, sandbox: await chromeSandbox(path, { pgids: o.pgids, ...(o.log ? { log: o.log } : {}) }) };
+  const sandbox = await chromeSandbox(path, { pgids: o.pgids, ...(o.log ? { log: o.log } : {}) });
+  return sandbox === undefined ? undefined : { path, sandbox };
 }

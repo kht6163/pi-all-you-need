@@ -2,14 +2,15 @@
 // stays when the sandbox goes): createConfinedEnv (pi-durable's env over src/spill-env.ts SpillEnv as the tools get it:
 // paths confined to the project root and run in its helper pool, or a host-mode project's unconfined paths; commands
 // through the project's shell script), the host-side realpath confinement (confinePath, workspaceConfiner, cwdInside:
-// the upload routes and src/project-sandbox.ts too) and the built-in Archify package's reads (builtinPath,
-// withBuiltinReads: an SSH remote project's env, src/ssh/env.ts).
+// the upload routes and src/project-sandbox.ts too) and the built-in folders' reads (the Archify package and, since
+// Stage 6.3h, the design skill's folder: builtinPath, withBuiltinReads: an SSH remote project's env, src/ssh/env.ts).
 import { realpathSync, statSync } from "node:fs";
 import { lstat, realpath } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { err, FileError, ok } from "@earendil-works/pi-durable/env";
 import { ARCHIFY_MOUNT, archifyReal } from "./archify.ts";
+import { DESIGN_SKILL_MOUNT, designSkillDir } from "./design/mounts.ts";
 import type { HelperPool } from "./fs-pool.ts";
 import { shellQuote as q, toolEnv } from "./host-shell.ts";
 import { mapInto, POSIX_PATHS } from "./path-flavor.ts";
@@ -228,34 +229,40 @@ export function withBuiltinReads<T extends Record<string, any>>(env: T, cwd: str
 const READ_METHODS = ["absolutePath", "canonicalPath", "readTextFile", "readTextLines", "readBinaryFile", "fileInfo", "listDir", "exists", "openBinaryReader"];
 
 /**
- * A path under ARCHIFY_MOUNT (absolute, or relative to `cwd`; normalized) as the host path of the built-in Archify
- * package (src/archify.ts), when it stays inside the package by realpath (a missing one: by its normalized path, so the
- * read reports it missing); undefined for any other path or with no package.
+ * The built-in read-only folders and their host copies: the Archify package (src/archify.ts) and, since Stage 6.3h, the
+ * design skill's folder (src/design/mounts.ts: its SKILL.md says "References are relative to" it, and a host-mode or
+ * an SSH project has nothing there; a sandbox has it bound, but the file tools' confinement refused it).
  */
-export function builtinPath(path: string, cwd: string): { host: string; pkg: string } | undefined {
+const builtinFolders = (): { mount: string; dir: string | undefined }[] => [{ mount: ARCHIFY_MOUNT, dir: archifyReal() }, { mount: DESIGN_SKILL_MOUNT, dir: designSkillDir() }];
+/**
+ * A path under a built-in folder's mount (absolute, or relative to `cwd`; normalized) as its host path, when it stays
+ * inside the host copy by realpath (a missing one: by its normalized path, so the read reports it missing); undefined
+ * for any other path or with no copy. `pkg`: the host copy, `mount`: where it is named.
+ */
+export function builtinPath(path: string, cwd: string): { host: string; pkg: string; mount: string } | undefined {
   const full = resolve(cwd, path);
-  if (!inside(full, ARCHIFY_MOUNT)) return undefined;
-  const pkg = archifyReal();
-  if (!pkg) return undefined;
-  const host = join(pkg, relative(ARCHIFY_MOUNT, full));
+  const f = builtinFolders().find((x) => inside(full, x.mount));
+  if (!f?.dir) return undefined;
+  const pkg = f.dir;
+  const host = join(pkg, relative(f.mount, full));
   let real = host;
   try { real = realpathSync(host); } catch {}
-  return inside(real, pkg) ? { host: real, pkg } : undefined;
+  return inside(real, pkg) ? { host: real, pkg, mount: f.mount } : undefined;
 }
 
 /**
- * A read method that answers a path under ARCHIFY_MOUNT from the host copy (piayn's own read-only files: no sandbox
- * helper, no project confinement), host paths in the answer named as the sandbox sees them; any other path goes to
- * `regular` (the confined method). Writes under the mount stay refused (outside the project).
+ * A read method that answers a path under a built-in folder's mount (builtinPath) from the host copy (piayn's own
+ * read-only files: no sandbox helper, no project confinement), host paths in the answer named as the sandbox sees them;
+ * any other path goes to `regular` (the confined method). Writes under the mount stay refused (outside the project).
  */
 function builtinRead(target: any, value: any, regular: (...a: any[]) => any, cwd: string) {
   return async (path: unknown, ...rest: unknown[]) => {
     const b = typeof path === "string" ? builtinPath(path, cwd) : undefined;
     if (!b) return regular(path, ...rest);
-    const named = (v: any): any => typeof v === "string" ? (inside(v, b.pkg) ? join(ARCHIFY_MOUNT, relative(b.pkg, v)) : v)
+    const named = (v: any): any => typeof v === "string" ? (inside(v, b.pkg) ? join(b.mount, relative(b.pkg, v)) : v)
       : Array.isArray(v) ? v.map(named) : v && typeof v === "object" && Object.getPrototypeOf(v) === Object.prototype ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, named(x)])) : v;
     const r = await value.call(target, b.host, ...rest);
-    if (r && typeof r === "object" && "ok" in r) return r.ok ? ok(named(r.value)) : err(new FileError(r.error?.code ?? "unknown", String(r.error?.message ?? "").split(b.pkg).join(ARCHIFY_MOUNT), path as string));
+    if (r && typeof r === "object" && "ok" in r) return r.ok ? ok(named(r.value)) : err(new FileError(r.error?.code ?? "unknown", String(r.error?.message ?? "").split(b.pkg).join(b.mount), path as string));
     return r;
   };
 }

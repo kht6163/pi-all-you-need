@@ -126,10 +126,11 @@ describe("Chrome for the checks (Stage 6.3g, src/host-chrome.ts)", () => {
     expect(readFileSync(`${bad}.log`, "utf8")).not.toContain("--no-sandbox");
     expect(readFileSync(`${good}.log`, "utf8")).toContain("--headless=new");
     expect(logs.sort()).toEqual(["chrome: its own sandbox did not start here (exit 1): the server's checks run it with --no-sandbox, still without network", "chrome: its own sandbox starts here (the server's checks use it)"]);
-    // a probe that cannot run is not kept: the next check asks again
+    // a probe with no answer (nothing to run, a time limit) is not known: not kept, the next check asks again, and
+    // hostChrome then gives no browser rather than one without its sandbox
     const gone = join(tmp, "fakes", "missing");
-    expect([await chromeSandbox(gone, { pgids }), await chromeSandbox(gone, { pgids, log: (l) => logs.push(l) })]).toEqual([false, false]);
-    expect(logs.at(-1)).toMatch(/^chrome: its own sandbox did not start here \(exit \d+\)|^chrome: its sandbox probe could not run/);
+    expect([await chromeSandbox(gone, { pgids }), await chromeSandbox(gone, { pgids, log: (l) => logs.push(l) })]).toEqual([undefined, undefined]);
+    expect(logs.at(-1)).toMatch(/^chrome: its sandbox probe (gave no answer \(exit 127\)|could not run)/);
   });
 
   // (a page's fetch, image, navigation and a WebRTC STUN request to loopback: through the wrapper none arrives; the
@@ -277,6 +278,20 @@ describe.skipIf(!HTTP_BACKEND)("a server whose bwrap passes only its start probe
     // nothing of the finalize (bun, Chrome) still runs in the session's folder
     const inFolder = () => readdirSync("/proc").filter((p) => /^\d+$/.test(p)).filter((p) => { try { return readlinkSync(`/proc/${p}/cwd`).startsWith(folder); } catch { return false; } });
     expect(inFolder()).toEqual([]);
+    expect(existsSync(bwrapLog) ? readFileSync(bwrapLog, "utf8") : "").toBe("");
+  }, 130_000);
+
+  // (Stage 6.3h; the host's Chrome when it has one)
+  test(`design: a saved page is checked on the host${CHROME ? " (phone and desktop pass, two screenshots)" : " (no browser: skipped)"}; the design skill's references read at its mount; bwrap never asked`, async () => {
+    expect((await c.post("/api/extensions", { id: "design", on: true })).status).toBe(200);
+    const id = String((await c.post("/api/sessions", { projectId: pid })).j.id);
+    const page = `<!doctype html><html><head><meta charset="utf-8"><title>Plans</title><style>body{margin:0;font:16px sans-serif;color:#111;background:#fff}</style></head><body><h1 data-pid="hero">Plans</h1></body></html>`;
+    const [t] = await runTools(c, id, `/skill:design STUB_TOOL:design ${JSON.stringify({ action: "save", name: "plans", title: "Plans", html: page })}`, 120_000);
+    expect([t.status, t.design?.check]).toEqual(["done", { status: CHROME ? "pass" : "skipped", errors: 0, blocked: 0, overflow: 0 }]);
+    expect(t.output).toContain(CHROME ? "Check (phone 390x844, desktop 1280x800): pass." : "Check: skipped (no browser)");
+    expect(t.images ?? 0).toBe(CHROME ? 2 : 0);
+    const [r] = await runTools(c, id, `STUB_TOOL:read ${JSON.stringify({ path: "/run/piayn/design-skill/references/design-system.md" })}`);
+    expect([r.status, String(r.output).length > 100]).toEqual(["done", true]);
     expect(existsSync(bwrapLog) ? readFileSync(bwrapLog, "utf8") : "").toBe("");
   }, 130_000);
 });

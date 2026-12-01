@@ -1,18 +1,24 @@
 // Design mode's self-check pieces (Stage 4.0e, D189; src/design/check.ts, mounts.ts, tool.ts, runner/check-runner.mjs):
 // the page copy gets the canvas's CSP first; the runner's output is read back with only known fields, cut, masked,
 // without the run folder's path and with the server's own verdict; the card's designCall keeps only what it may show;
-// no Chrome (PIAYN_ARCHIFY_CHROME="") means no runner env and a skipped answer; the runner itself (run here on the host,
-// skipped without Chrome) passes a clean page and fails one that throws, loads from outside or is too wide, and leaves no
-// Chrome process or file behind (Stage 5.8f).
+// the runner's environment (Stage 6.3h: on the host, the server's Chrome wrapper, --no-sandbox only when Chrome's own
+// sandbox does not start); the runner itself (run here on the host, skipped without Chrome) passes a clean page and
+// fails one that throws, loads from outside or is too wide, and leaves no Chrome process or file behind (Stage 5.8f);
+// it lets nothing but its page's own URL through (Stage 6.3h: a page that goes to another file or address shows
+// Chrome's error page, a blocked request, and nothing arrives), and killed by the launcher it takes its Chrome along.
 // Run: bun test tests/design-check.test.ts
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { chromeDir } from "../src/archify.ts";
+import { builtinPath } from "../src/confined-env.ts";
 import { CHECK_CSP, readRunnerOutput, withCheckCsp } from "../src/design/check.ts";
-import { designBinds, designChromeEnv, designSkills, DESIGN_RUNNER_MOUNT, DESIGN_SKILL_MOUNT } from "../src/design/mounts.ts";
+import { designBinds, designRunEnv, designSkills, DESIGN_RUNNER_MOUNT, DESIGN_SKILL_MOUNT } from "../src/design/mounts.ts";
+import { chromeTmp, chromeWrapper } from "../src/host-chrome.ts";
+import { hostRun } from "../src/host-launch.ts";
 import { checkText, designCall } from "../src/design/tool.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { poll } from "./helpers/poll.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-design-check-");
@@ -62,7 +68,7 @@ describe("the check's pieces", () => {
     expect(checkText({ status: "skipped", reason: "no browser", viewports: [] })).toBe("Check: skipped (no browser). The page was not rendered; read it over for errors yourself.");
   });
 
-  test("the mounts: the runner and the skill read-only; no Chrome: no runner env; the skill only while the switch is on", () => {
+  test("the mounts: the runner and the skill read-only; the check's environment on the host; the skill only while the switch is on, its references read from the host copy", () => {
     const binds = designBinds();
     expect(binds.slice(0, 6)).toEqual(["--ro-bind", expect.stringMatching(/src\/design\/runner$/), DESIGN_RUNNER_MOUNT, "--ro-bind", expect.stringMatching(/src\/design\/skill$/), DESIGN_SKILL_MOUNT]);
     expect(designSkills(() => false)).toEqual([]);
@@ -71,10 +77,15 @@ describe("the check's pieces", () => {
     // (Stage 4.2a) start from what exists; a screen of the project is redesigned from itself, v1 as it is today
     const skill = readFileSync(join(designSkills(() => true)[0]!.dir, "SKILL.md"), "utf8");
     for (const s of ["2. Start from what exists", "## A screen that exists", "**Version 1 is the screen as it is today**", "save it under a new `name`"]) expect(skill).toContain(s);
-    const was = process.env.PIAYN_ARCHIFY_CHROME;
-    process.env.PIAYN_ARCHIFY_CHROME = "";
-    try { expect(designChromeEnv()).toBeUndefined(); } finally { if (was === undefined) delete process.env.PIAYN_ARCHIFY_CHROME; else process.env.PIAYN_ARCHIFY_CHROME = was; }
-    if (chrome) expect(designChromeEnv()).toEqual({ DESIGN_CHROME: join(chrome, "chrome"), DESIGN_CHROME_NO_SANDBOX: "1" });
+    // (Stage 6.3h) the check's whole environment on the host: the wrapper, --no-sandbox only when Chrome's own does not start
+    const base = { PATH: "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", HOME: "/h", LANG: "C.UTF-8", TERM: "dumb", TZ: process.env.TZ ?? "Asia/Seoul", TMPDIR: "/t", DESIGN_CHROME: "/run/chrome-host" };
+    expect(designRunEnv("/h", "/t", { path: "/run/chrome-host", sandbox: true })).toEqual(base);
+    expect(designRunEnv("/h", "/t", { path: "/run/chrome-host", sandbox: false })).toEqual({ ...base, DESIGN_CHROME_NO_SANDBOX: "1" });
+    // (Stage 6.3h) the skill's references are read from the host copy at the mount (a host-mode or SSH project has none there)
+    const skillDir = designSkills(() => true)[0]!.dir;
+    expect(builtinPath(`${DESIGN_SKILL_MOUNT}/references/design-system.md`, "/")).toEqual({ host: join(skillDir, "references", "design-system.md"), pkg: skillDir, mount: DESIGN_SKILL_MOUNT });
+    expect(builtinPath(`${DESIGN_SKILL_MOUNT}/../home/x`, "/")).toBeUndefined();
+    expect(builtinPath(`${DESIGN_SKILL_MOUNT}x/SKILL.md`, "/")).toBeUndefined();
   });
 });
 
@@ -112,4 +123,64 @@ describe("the runner", () => {
     expect([bad.status, phone.errors[0], phone.blocked.length, phone.overflow, phone.duplicatePids, phone.lowContrast]).toEqual(["fail", expect.stringContaining("uncaught: Error: boom"), 1, ["div.w (right edge 908 px)"], ["d"], 1]);
     expect(bad.viewports[1].overflow).toEqual([]);
   }, 60000);
+
+  // (Stage 6.3h) on the host the page could reach any file the server's account reads and any address: the runner lets
+  // only its page's own URL through. The secret page next to it holds four data-pid elements: had the navigation to it
+  // loaded, the measurement would count them; a loopback server would see the fetch and the navigation.
+  test.skipIf(!chrome)("nothing but the page itself: a navigation to another file and a request to an address are blocked, nothing arrives", async () => {
+    const hits: string[] = [];
+    const srv = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch(req) { hits.push(new URL(req.url).pathname); return new Response("ok"); } });
+    try {
+      const secretDir = join(tmp, "secret");
+      mkdirSync(secretDir, { recursive: true });
+      writeFileSync(join(secretDir, "s.html"), `<p data-pid="s1">a</p><p data-pid="s2">b</p><p data-pid="s3">c</p><p data-pid="s4">d</p>`);
+      const env = { DESIGN_CHROME: join(chrome ?? "", "chrome"), DESIGN_CHROME_NO_SANDBOX: "1" };
+      const r = runner(`<!doctype html><html><body><h1 data-pid="a">x</h1><script>window.open("http://127.0.0.1:${srv.port}/popup"); location.href = "file://${join(secretDir, "s.html")}";</script></body></html>`, env);
+      const phone = r.out.viewports[0];
+      // (measured: the page or Chrome's error page, never the secret page's four)
+      expect([r.out.status, phone.pids === 4, phone.blocked.some((b: string) => b.includes("s.html"))]).toEqual(["fail", false, true]);
+      expect(phone.shot).toBeUndefined(); // (the page went away from itself: no measurement, no screenshot)
+      expect(phone.blocked).toContain("the page went away from itself (file:)"); // (Chrome's error page for that file's URL)
+      expect(hits).toEqual([]);
+      expect(await r.left()).toEqual(clean);
+      // text before the first element puts the CSP <meta> in the body, where Chrome ignores it: a file's image and
+      // script are still refused (Fetch); a blob: document the page opens in its own frame is not measured
+      writeFileSync(join(secretDir, "s.js"), "console.error('LEAKED-JS')");
+      Bun.spawnSync(["cp", join(import.meta.dir, "..", "public", "icon-192.png"), join(secretDir, "s.png")]);
+      const sub = runner(`lead text<img src="file://${join(secretDir, "s.png")}" onload="console.error('LEAKED-IMG')"><script src="file://${join(secretDir, "s.js")}"></script>`, env);
+      const all = JSON.stringify(sub.out);
+      expect([all.includes("LEAKED"), sub.out.viewports[0].blocked.some((b: string) => b.includes("s.png")), sub.out.status]).toEqual([false, true, "fail"]);
+      const blob = runner(`<p data-pid="a">x</p><script>location.href = URL.createObjectURL(new Blob(['<p data-pid="b1">1</p><p data-pid="b2">2</p><img src="file://${join(secretDir, "s.png")}">'], { type: "text/html" }));</script>`, env);
+      expect([blob.out.status, blob.out.viewports[0].shot, blob.out.viewports[0].blocked.includes("the page went away from itself (blob:)")]).toEqual(["fail", undefined, true]);
+      expect(await sub.left()).toEqual(clean);
+      expect(await blob.left()).toEqual(clean);
+    } finally { srv.stop(true); }
+  }, 60000);
+
+  // (Stage 6.3h, review) what a page may use without a request: a blob: image and a blob: worker still pass
+  test.skipIf(!chrome)("a page that draws a blob: image and runs a blob: worker passes (the browser's request filter lets them be)", () => {
+    const env = { DESIGN_CHROME: join(chrome ?? "", "chrome"), DESIGN_CHROME_NO_SANDBOX: "1" };
+    const ok = runner(`<!doctype html><html><head><style>body{margin:0;color:#111;background:#fff}</style></head><body><h1 data-pid="a">Hi</h1><img id="i" alt=""><script>
+      const svg = new Blob(['<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10" fill="#123"/></svg>'], { type: "image/svg+xml" });
+      const i = document.getElementById("i"); i.onerror = () => console.error("blob image failed"); i.src = URL.createObjectURL(svg);
+      const w = new Worker(URL.createObjectURL(new Blob(["postMessage(1)"], { type: "text/javascript" }))); w.onerror = () => console.error("blob worker failed");
+    </script></body></html>`, env);
+    expect([ok.out.status, ok.out.viewports.map((v: any) => [v.errors, v.blocked])]).toEqual(["pass", [[[], []], [[], []]]]);
+  }, 60000);
+
+  // (Stage 6.3h) the launcher kills the runner's group on the check's time limit: Chrome, in a group of its own, goes with
+  // it by its parent-death signal (the server's wrapper)
+  test.skipIf(!chrome)("killed by the launcher on its time limit, the runner takes its Chrome along (the wrapper's parent-death signal)", async () => {
+    const dir = join(tmp, "killed"), t = chromeTmp("designtest");
+    mkdirSync(join(dir, "home"), { recursive: true });
+    mkdirSync(join(tmp, "run"), { recursive: true });
+    writeFileSync(join(dir, "page.html"), withCheckCsp("<p>slow</p><script>for (;;) {}</script>"));
+    try {
+      const wrapper = chromeWrapper(join(tmp, "run"), join(chrome ?? "", "chrome"));
+      const r = await hostRun({ argv: [process.execPath, RUNNER, "--page", join(dir, "page.html"), "--out", join(dir, "out"), "--viewports", "390x844"], env: designRunEnv(join(dir, "home"), t, { path: wrapper, sandbox: true }), cwd: dir, pgids: join(tmp, "pgids"), tag: "design", timeoutMs: 4000, maxBytes: 65536 });
+      expect([r.code, r.timedOut]).toEqual([null, true]);
+      const named = () => readdirSync("/proc").filter((p) => /^\d+$/.test(p) && (() => { try { return readFileSync(`/proc/${p}/cmdline`, "utf8").includes(t); } catch { return false; } })());
+      await poll("no process names the run's TMPDIR", () => named().length === 0, { ms: 5000, last: named });
+    } finally { rmSync(t, { recursive: true, force: true }); }
+  }, 30000);
 });

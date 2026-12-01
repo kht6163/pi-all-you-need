@@ -1,32 +1,39 @@
 // Design mode's self-check (Stage 4.0e, D189; spec §12): an HTML design's version rendered at phone and desktop sizes
 // (tablet when asked) in a private headless Chrome that gets only the page.
 //
-//  - The sandbox: a ProjectSandboxes entry design-<session id> (as Archify's archify-<id>, src/features/archify.ts)
-//    whose workspace, its only read-write folder, is the session's design work/ folder; no network (run()'s default:
-//    --unshare-all, no proxy); its own scratch HOME (homes/design-<id>); 60 s, 1 MiB of output. It sees piayn's
-//    read-only binds of every command sandbox (src/design/mounts.ts: the runner at /run/piayn/design, Chrome) and
-//    nothing of the project, the app, its cookies or tokens: the page is copied in by the server.
+//  - Where (Stage 6.3h, D349; until then a bwrap sandbox of its own, design-<session id>, its only read-write folder
+//    the session's design work/ folder, no network): on the host through src/host-launch.ts hostRun, the runner's host
+//    copy with the server's bun, in the session's design work/ folder, its own process group (setpriv: it dies with
+//    the server; killed with its Chrome on the time limit, an abort and when it ends), src/design/mounts.ts
+//    designRunEnv as its whole environment: HOME homes/design-<id>, a TMPDIR of its own per run (src/host-chrome.ts
+//    chromeTmp, /tmp/piayn-host-design-XXXXXX: Chrome's profile and singleton socket; removed after), Chrome through
+//    src/host-chrome.ts's wrapper (no network; its own sandbox when it starts here). 60 s, 1 MiB of output. The runner
+//    lets the page's own file:// URL through and fails every other request Chrome makes, of every target (CDP Fetch
+//    on the browser): no other file, no address, whatever the page does (it is the model's or the user's HTML).
+//    Nothing of the project, the app, its cookies or tokens is given: the page is copied in by the server.
 //  - The page: the version's HTML with the canvas's CSP put first as a <meta> (CHECK_CSP: what a meta may carry of the
 //    canvas's header, src/view.ts HTML_PREVIEW_HEADERS), so it renders under the same rules as in the canvas (inline
 //    only, no outside address), written to work/run/page.html (src/design/store.ts startRun).
 //  - The runner (src/design/runner/check-runner.mjs) prints one JSON result; its screenshots are read back from
 //    work/run/out by the server (store.ts readInsideBytes: not a link, the opened file inside the session's folder — not
-//    "inside out/", a folder the sandbox could have swapped for a link; a PNG by its signature, sniffImage)
+//    "inside out/", a folder the runner could have swapped for a link; a PNG by its signature, sniffImage)
 //    and stored with the version (check/<id>/v<n>/ by store.saveCheck, which also sets the version's check {status, at}).
-//    Every string of the result is cut and masked; the run folder's path is taken out of it.
+//    Every string of the result is cut and masked; the run folder's path (and its TMPDIR's) is taken out of it.
 //  - status: pass (no console error or uncaught exception, no blocked request, nothing wider than the viewport), fail,
 //    or skipped (no Chrome on the host: PIAYN_ARCHIFY_CHROME, src/archify.ts chromeDir; the browser could not run; the
 //    run timed out).
-//  - One check at a time per session. A deleted session's sandbox is released and its scratch HOME removed (its folder
-//    goes with the design store's own hook, src/features/design.ts).
-import { rmSync } from "node:fs";
+//  - One check at a time per session. A deleted session's HOME is removed (its folder goes with the design store's own
+//    hook, src/features/design.ts).
+import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { onSessionDeleted } from "../agent.ts";
+import { chromeTmp, hostChrome } from "../host-chrome.ts";
+import { hostRun } from "../host-launch.ts";
 import { maskClip } from "../mask.ts";
-import { run as sandboxRun, type ProjectSandboxes } from "../project-sandbox.ts";
 import { sniffImage } from "../upload.ts";
 import { DEFAULT_VIEWPORTS, isViewport, VIEWPORTS, type Viewport } from "./limits.ts";
-import { DESIGN_RUNNER_MOUNT, designChromeEnv } from "./mounts.ts";
+import { designRunEnv, designRunnerDir } from "./mounts.ts";
 import { readInsideBytes, type DesignStore, type DesignVersion } from "./store.ts";
 
 export const CHECK_TIMEOUT_MS = 60_000;
@@ -59,13 +66,18 @@ export type CheckRun = { result: CheckResult; shots: { name: string; bytes: Uint
 const strList = (v: unknown, clean: (s: string) => string, max = 20): string[] => Array.isArray(v) ? v.filter((x) => typeof x === "string").slice(0, max).map(clean) : [];
 const count = (v: unknown) => Number.isSafeInteger(v) && (v as number) >= 0 ? (v as number) : 0;
 
-/** The runner's output as a CheckResult: only known fields, every string cut and masked, only the sizes asked for. */
-export function readRunnerOutput(stdout: string, sizes: readonly string[], runDir: string): CheckResult | undefined {
+/**
+ * The runner's output as a CheckResult: only known fields, every string cut and masked, only the sizes asked for; the
+ * run folder's path taken out (and `tmp`'s, the run's TMPDIR, when given).
+ */
+export function readRunnerOutput(stdout: string, sizes: readonly string[], runDir: string, tmp?: string): CheckResult | undefined {
   const at = stdout.indexOf("{");
   let j: any;
   try { j = at >= 0 ? JSON.parse(stdout.slice(at)) : undefined; } catch { return undefined; }
   if (!j || typeof j !== "object") return undefined;
-  const clean = (s: string) => maskClip(s.split(`file://${runDir}/`).join("").split(`${runDir}/`).join(""), 300);
+  // (Chrome names files by their URL, percent-encoded: a home with a space or non-ASCII letters too)
+  const enc = `${pathToFileURL(runDir).href}/`;
+  const clean = (s: string) => maskClip((tmp ? s.split(`${tmp}/`).join("") : s).split(enc).join("").split(`file://${runDir}/`).join("").split(`${runDir}/`).join(""), 300);
   const viewports: ViewportCheck[] = [];
   for (const size of sizes) {
     const v = Array.isArray(j.viewports) ? j.viewports.find((x: any) => x?.size === size) : undefined;
@@ -85,7 +97,7 @@ export function readRunnerOutput(stdout: string, sizes: readonly string[], runDi
   return { status: bad ? "fail" : "pass", viewports };
 }
 
-export type DesignCheckerDeps = { store: DesignStore; sandboxes: ProjectSandboxes; homesDir: string; log: (...a: unknown[]) => void };
+export type DesignCheckerDeps = { store: DesignStore; homesDir: string; runDir: string; pgids: string; log: (...a: unknown[]) => void };
 
 export function designChecker(deps: DesignCheckerDeps) {
   const chains = new Map<string, Promise<unknown>>();
@@ -99,23 +111,25 @@ export function designChecker(deps: DesignCheckerDeps) {
   };
 
   onSessionDeleted(async (cid) => {
-    const id = designSandboxId(cid);
-    deps.sandboxes.release(id);
-    try { rmSync(join(deps.homesDir, id), { recursive: true, force: true }); } catch {}
+    try { rmSync(join(deps.homesDir, designSandboxId(cid)), { recursive: true, force: true }); } catch {}
   });
 
-  /** Renders the page (an HTML design's version `n`) in the sandbox; no store write. */
+  /** Renders the page (an HTML design's version `n`) on the host (see the head of this file); no store write. */
   const render = async (cid: string, html: string, sizes: readonly string[], signal?: AbortSignal): Promise<{ result: CheckResult; shots: { name: string; bytes: Uint8Array }[] }> => {
-    const env = designChromeEnv();
-    if (!env) return { result: { status: "skipped", reason: "no browser", viewports: [] }, shots: [] };
+    const runner = designRunnerDir();
+    const chrome = runner ? await hostChrome({ runDir: deps.runDir, pgids: deps.pgids, log: (l) => deps.log(l) }) : undefined;
+    if (!runner || !chrome) return { result: { status: "skipped", reason: "no browser", viewports: [] }, shots: [] };
     const run = deps.store.startRun(cid, withCheckCsp(html));
+    let tmp: string | undefined;
     try {
-      const sb = deps.sandboxes.get({ id: designSandboxId(cid), path: run.work });
-      const argv = ["bun", `${DESIGN_RUNNER_MOUNT}/check-runner.mjs`, "--page", "run/page.html", "--out", "run/out", "--viewports", sizes.join(",")];
-      const r = await sandboxRun(sb, argv, { timeoutMs: CHECK_TIMEOUT_MS, maxBytes: OUTPUT_MAX, env, ...(signal ? { signal } : {}) });
+      const home = join(deps.homesDir, designSandboxId(cid));
+      mkdirSync(home, { recursive: true, mode: 0o700 });
+      tmp = chromeTmp("design");
+      const argv = [process.execPath, join(runner, "check-runner.mjs"), "--page", "run/page.html", "--out", "run/out", "--viewports", sizes.join(",")];
+      const r = await hostRun({ argv, env: designRunEnv(home, tmp, chrome), cwd: run.work, pgids: deps.pgids, tag: "design", timeoutMs: CHECK_TIMEOUT_MS, maxBytes: OUTPUT_MAX, ...(signal ? { signal } : {}) });
       if (r.timedOut) return { result: { status: "skipped", reason: `the check did not finish in ${CHECK_TIMEOUT_MS / 1000} s`, viewports: [] }, shots: [] };
       if (r.code === null) return { result: { status: "skipped", reason: "stopped", viewports: [] }, shots: [] };
-      const result = readRunnerOutput(r.stdout, sizes, run.dir);
+      const result = readRunnerOutput(r.stdout, sizes, run.dir, tmp);
       if (!result) {
         deps.log(`design check of session ${cid}: no result (exit ${r.code}): ${maskClip(r.stderr, 300, { end: true, ...(r.truncated ? { cut: "end" as const } : {}) })}`);
         return { result: { status: "skipped", reason: "the check gave no result", viewports: [] }, shots: [] };
@@ -123,12 +137,15 @@ export function designChecker(deps: DesignCheckerDeps) {
       const shots: { name: string; bytes: Uint8Array }[] = [];
       for (const v of result.viewports) {
         if (!v.shot) continue;
-        // (base: the session's folder, which the sandbox never sees — not run/ or out/, which it could have made links)
+        // (base: the session's folder — not run/ or out/, which the runner could have made links)
         const b = readInsideBytes(deps.store.folderOf(cid), join(run.dir, "out", v.shot), SHOT_MAX);
         if (b && sniffImage(b) === "image/png") shots.push({ name: v.shot, bytes: b }); else delete v.shot;
       }
       return { result, shots };
-    } finally { deps.store.endRun(cid); }
+    } finally {
+      if (tmp) { try { rmSync(tmp, { recursive: true, force: true }); } catch {} }
+      deps.store.endRun(cid);
+    }
   };
 
   return {
