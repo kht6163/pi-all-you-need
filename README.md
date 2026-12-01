@@ -2,7 +2,7 @@
 
 # Pi All You Need
 
-**A self-hosted web coding agent for one person: durable sessions, sandboxed projects, every tool call in view.**
+**A self-hosted web coding agent for one person: durable sessions, any project folder, every tool call in view.**
 
 [English](README.md) | [한국어](README.ko.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md)
 
@@ -24,10 +24,9 @@ where they left off.
   `kill -9`, a session resumes where it stopped.
 - **Live tool cards.** `read` / `write` / `edit` / `bash` calls stream in as they run, with line diffs for edits,
   syntax highlighting, and a Changes view where you can revert one file.
-- **Projects in a sandbox.** Any host folder can be a project. Each session's tools run in a
-  [bubblewrap](https://github.com/containers/bubblewrap) sandbox that sees only that folder, with network access only
-  through an egress proxy (`proxy` by default, or `allowlist`), or none at all with `off`. A session can also get its
-  own git worktree, and a branch picker switches branches.
+- **Projects on your computer.** Any host folder can be a project. Each session's tools start in that folder and run on
+  this computer as the user piayn runs as, with its home folder, sign-ins and network (there is no sandbox: read
+  [Security](#security)). A session can also get its own git worktree, and a branch picker switches branches.
 - **Many providers.** About 40 built-in pi-ai providers (Anthropic, OpenAI, Google, xAI, OpenRouter, Groq, Mistral,
   DeepSeek, GitHub Copilot, Amazon Bedrock, …), added with an API key or a subscription sign-in (Claude Pro/Max,
   ChatGPT, GitHub Copilot, SuperGrok). **CLIProxyAPI** is supported too: piayn fetches every model it offers.
@@ -42,7 +41,7 @@ where they left off.
   incoming POSTs into messages, **PR watch** (follows a session's GitHub pull requests with a read-only `gh`), **PR
   comments** (the agent proposes a comment and you approve the exact bytes before `gh` posts it), and **Push to GitHub**
   (preview commits, diffstat and warnings in a dialog and push from a server mirror with `git`, never from the agent's
-  sandbox). Webhooks, PR watch, PR comments and push are optional and off by default.
+  repository directly). Webhooks, PR watch, PR comments and push are optional and off by default.
 - **MCP servers.** Connect stdio MCP servers (commands, or pinned `npm` / PyPI / Docker packages installed and run on
   the host after you approve their exact launch spec in **Settings > MCP**) and remote Streamable HTTP MCP servers,
   globally or per project (optional and off by default).
@@ -53,8 +52,8 @@ where they left off.
 - **Four languages.** The UI is in Korean, English, Japanese and Simplified Chinese, with light, dark and system themes.
 - **Works on phones.** A phone layout with a drawer, safe-area padding, and a web app manifest so you can add it to your
   home screen.
-- **Secrets stay masked.** Known keys and the login token are masked before anything is stored, shown or sent to the
-  model, and a tool call that contains one is refused.
+- **Secrets stay masked.** Known keys (piayn's own, the ones in Pi's `~/.pi/agent` files, gh's tokens) and the login
+  token are masked before anything is stored, shown or sent to the model, and a tool call that contains one is refused.
 
 ## Screenshots
 
@@ -90,8 +89,7 @@ where they left off.
 
 ## Requirements
 
-- **Linux** with [bubblewrap](https://github.com/containers/bubblewrap) (`bwrap` on `PATH`, or set `PIAYN_BWRAP`).
-  All tool calls run inside it.
+- **Linux** with bash and util-linux (`setsid`, `setpriv`). systemd, if you want to run piayn as a user service.
 - **[Bun](https://bun.sh) 1.4** or newer. piayn has no native modules: SQLite is Bun's `node:sqlite`.
 - **git**, for worktrees, branches and the Changes view.
 - Optional: [Tailscale](https://tailscale.com) to reach piayn from your other devices, the GitHub CLI `gh` (signed in)
@@ -112,13 +110,26 @@ bun bin/piayn.ts serve --host 127.0.0.1 --port 8788      # or --host <your Tails
    paste a key, or **Sign in with …** to use a subscription. For CLIProxyAPI, enter its address and key on its card and
    press **Load models**. The first provider you add becomes the default model.
 3. **Add a project.** Press **New session**. The folder picker opens. Choose a folder, such as your repository, and the
-   session starts there. Its tools can see only that folder.
+   session starts there. Its tools start in that folder, but they can reach the rest of the computer too (see
+   [Security](#security)).
 4. **Chat.** Choose a model with the model chip in the composer, type `/` to see the commands, and press **Esc** twice
    to stop a run.
 
 `piayn --help` lists every command and option (`piayn help serve` shows one command), and `piayn --version` prints the
 version, the git commit and Bun's version. Run `bun link` once to get the `piayn` command. Until then, use
 `bun bin/piayn.ts`.
+
+To keep it running (started at boot, restarted after a crash, and every process it started stopped with it), install
+it as a systemd user service. piayn writes only the unit file and prints the commands; it never runs `systemctl`:
+
+```bash
+bun bin/piayn.ts service install --host <your Tailscale IP> --port 8788   # ~/.config/systemd/user/piayn.service
+systemctl --user daemon-reload && systemctl --user enable --now piayn
+journalctl --user -u piayn -f                                            # its log
+```
+
+Stop a server you started by hand first. [Running as a systemd user service](GUIDE.md#running-as-a-systemd-user-service)
+in the guide has the details and how to undo it.
 
 ## Configuration
 
@@ -133,7 +144,6 @@ The main options of `serve`, as a flag or an environment variable (a flag wins o
 | `--model PROVIDER/ID` | `PIAYN_MODEL` | pins one model for every session |
 | `--thinking LEVEL` | `PIAYN_THINKING` | default thinking level (`off` … `max`) |
 | `--code-mode MODE` | `PIAYN_CODE_MODE` | `off`, `on`, `only` or `auto` for this process |
-| `--sandbox-net MODE` | `PIAYN_SANDBOX_NET` | the sandbox's network: `proxy` (default), `allowlist` or `off` |
 | `--allowed-host LIST` | `PIAYN_ALLOWED_HOSTS` | extra Host names, e.g. your MagicDNS name (flag and variable are merged) |
 | `--supervise` | | restart on request (Settings > General) or after a crash |
 
@@ -147,22 +157,23 @@ piayn runs an agent that can read, change and run things on your machine, so che
 
 - With the default `--auth off`, the server accepts connections only from loopback and Tailscale addresses. It refuses
   to bind any other address.
-- Every tool call runs in a bubblewrap sandbox. The sandbox has private namespaces, sees only the session's project
-  folder (plus a read-only `/usr` and a few `/etc` files), and reaches the network only through piayn's proxy. That
-  proxy never connects to loopback, private or Tailscale addresses.
+- **There is no sandbox.** The agent's tools run on this computer as the user piayn runs as, with that user's home
+  folder, files, sign-ins and network. The agent can read and change anything that user can (your other projects,
+  `~/.ssh`, piayn's own `$PIAYN_HOME/data/` with provider keys and sign-ins), send it anywhere, and call piayn's own
+  API, so it can also switch extensions on, approve an MCP server or confirm a push. The confirmation dialogs keep you
+  in the loop; they do not stop an agent that follows bad instructions (a web page, a file, an MCP server's answer).
+  Known keys are masked in what it reads, which hides their exact values and nothing more. To keep the agent away
+  from your own files, run piayn as a separate user.
 
 > **WARNING:** any peer allowed to reach piayn (with `--auth off`: every allowed loopback / Tailscale peer, no login)
-> can browse every folder the server user can read and open **any host folder as a project, including your whole home
-> folder and piayn's own `$PIAYN_HOME/data/`** (provider keys and sign-ins, the login token hash, the session
-> database) or `~/.ssh`. There, the agent can read and change those files and send them out through the egress proxy;
-> if you turn on the optional MCP, PR comment or push extensions, any allowed peer can also approve and run a host MCP
-> server or post and push under your GitHub account. Use `--auth token` whenever anyone but you can reach the port.
+> can run that agent, and so run commands on your machine as the server's user. It can also browse every folder that
+> user can read and open **any host folder as a project**. Use `--auth token` whenever anyone but you can reach the
+> port.
 
-> **WARNING:** the sandbox confines the agent, not what *you* later run in its project. Anything it writes there runs
-> **outside the sandbox, as you**, once you act on it: git hooks (`.git/hooks/*`), `.git/config` entries git executes
-> (`core.fsmonitor`, `core.pager`, `core.hooksPath`, `core.sshCommand`, aliases, filters), `.envrc` with direnv, editor
-> task/launch files, `Makefile` and `package.json` scripts. Before you run git or other tools in a project an agent
-> worked in, check `git config --local -l` and `.git/hooks`, or run git as
+> **WARNING:** what the agent writes can run later as you: git hooks (`.git/hooks/*`), `.git/config` entries git
+> executes (`core.fsmonitor`, `core.pager`, `core.hooksPath`, `core.sshCommand`, aliases, filters), `.envrc` with
+> direnv, editor task/launch files, `Makefile` and `package.json` scripts. Before you run git or other tools in a
+> project an agent worked in, check `git config --local -l` and `.git/hooks`, or run git as
 > `git -c core.fsmonitor=false -c core.hooksPath=/dev/null ...`.
 
 To require a login:
@@ -172,17 +183,18 @@ bun bin/piayn.ts token                                          # prints a new l
 bun bin/piayn.ts serve --auth token --host <your Tailscale IP>  # paste the token in the UI
 ```
 
-The full security model (request checks, masking, the sandbox and its network, uploads) is in the
+The full security model (request checks, masking, what the agent can reach, uploads) is in the
 [guide](GUIDE.md#security-model).
 
 ## Documentation
 
 [GUIDE.md](GUIDE.md) is the full reference:
 
-- [Quick start and every option](GUIDE.md#quick-start): help, exit codes, models, thinking, code mode, supervision
+- [Quick start and every option](GUIDE.md#quick-start): help, exit codes, models, thinking, code mode, supervision,
+  the systemd service
 - [Providers and models](GUIDE.md#providers-and-models): API keys, subscription sign-ins, CLIProxyAPI, importing from Pi
 - [PIAYN_HOME](GUIDE.md#piayn_home-all-runtime-state): every file piayn writes
-- [Security model](GUIDE.md#security-model): auth modes, request checks, masking, sandbox, network
+- [Security model](GUIDE.md#security-model): auth modes, request checks, masking, what the agent can reach
 - [Web UI](GUIDE.md#web-ui): settings, projects, sessions, shortcuts, attachments, languages
 - [Agents, automation and extensions](GUIDE.md#agents-automation-and-extensions): subagents, teams, PiP, PR watch, PR
   comments, push, webhooks, spend, MCP servers

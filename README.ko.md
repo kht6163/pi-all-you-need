@@ -2,7 +2,7 @@
 
 # Pi All You Need
 
-**한 사람을 위한 셀프 호스팅 웹 코딩 에이전트: 죽어도 이어지는 세션, 샌드박스에 갇힌 프로젝트, 눈앞에 보이는 모든 도구 호출.**
+**한 사람을 위한 셀프 호스팅 웹 코딩 에이전트: 죽어도 이어지는 세션, 어떤 폴더든 프로젝트로, 눈앞에 보이는 모든 도구 호출.**
 
 [English](README.md) | [한국어](README.ko.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md)
 
@@ -24,9 +24,9 @@ piayn(Pi All You Need)은 **Bun**과
   죽었더라도 세션은 멈춘 자리에서 다시 이어져요.
 - **실시간 도구 카드.** `read` / `write` / `edit` / `bash` 호출이 실행되는 동안 그대로 흘러 들어와요. 편집은 줄 단위
   diff로, 코드는 문법 강조로 보여 주고, **변경 사항** 화면에서는 파일 하나만 골라 되돌릴 수 있어요.
-- **샌드박스 안의 프로젝트.** 호스트의 어떤 폴더든 프로젝트가 될 수 있어요. 세션의 도구는 그 폴더만 보이는
-  [bubblewrap](https://github.com/containers/bubblewrap) 샌드박스 안에서 돌고, 네트워크는 egress 프록시(기본값 `proxy`,
-  또는 `allowlist`)를 거쳐서만 나가고, `off`면 네트워크가 아예 없어요. 세션마다 자기 git worktree를 줄 수도 있고, 브랜치 선택기로 브랜치를 바꿀 수 있어요.
+- **내 컴퓨터의 프로젝트.** 호스트의 어떤 폴더든 프로젝트가 될 수 있어요. 세션의 도구는 그 폴더에서 시작해 이 컴퓨터에서
+  piayn을 실행한 사용자로 돌아요. 그 사용자의 홈 폴더, 로그인 정보, 네트워크를 그대로 써요(샌드박스는 없어요: [보안](#보안)을
+  읽어 주세요). 세션마다 자기 git worktree를 줄 수도 있고, 브랜치 선택기로 브랜치를 바꿀 수 있어요.
 - **다양한 프로바이더.** pi-ai에 내장된 프로바이더 약 40개(Anthropic, OpenAI, Google, xAI, OpenRouter, Groq, Mistral,
   DeepSeek, GitHub Copilot, Amazon Bedrock 등)를 API 키나 구독 로그인(Claude Pro/Max, ChatGPT, GitHub Copilot,
   SuperGrok)으로 추가할 수 있어요. **CLIProxyAPI**도 지원해요: piayn이 거기서 제공하는 모델을 모두 불러와요.
@@ -48,8 +48,8 @@ piayn(Pi All You Need)은 **Bun**과
   붙여넣기, 그리고 내가 승인하는 프로젝트 메모리가 있어요.
 - **네 가지 언어.** UI는 한국어, 영어, 일본어, 중국어 간체로 쓸 수 있고, 라이트·다크·시스템 테마를 지원해요.
 - **휴대폰에서도.** 서랍(drawer)이 있는 휴대폰 레이아웃, safe-area 여백, 홈 화면에 추가할 수 있는 웹 앱 매니페스트를 갖췄어요.
-- **비밀 값은 가려진 채로.** 알려진 키와 로그인 토큰은 저장하거나 보여 주거나 모델에 보내기 전에 가려지고, 그런 값이 들어간
-  도구 호출은 거절돼요.
+- **비밀 값은 가려진 채로.** 알려진 키(piayn의 키, Pi의 `~/.pi/agent` 파일에 든 키, gh 토큰)와 로그인 토큰은 저장하거나
+  보여 주거나 모델에 보내기 전에 가려지고, 그런 값이 들어간 도구 호출은 거절돼요.
 
 ## 스크린샷
 
@@ -85,8 +85,7 @@ piayn(Pi All You Need)은 **Bun**과
 
 ## 요구 사항
 
-- [bubblewrap](https://github.com/containers/bubblewrap)이 설치된 **Linux**(`PATH`에 `bwrap`이 있거나 `PIAYN_BWRAP`를
-  지정). 모든 도구 호출이 그 안에서 돌아요.
+- bash와 util-linux(`setsid`, `setpriv`)가 있는 **Linux**. piayn을 사용자 서비스로 돌리려면 systemd도요.
 - **[Bun](https://bun.sh) 1.4** 이상. piayn에는 네이티브 모듈이 없어요: SQLite는 Bun의 `node:sqlite`를 써요.
 - **git**: worktree, 브랜치, **변경 사항** 화면에 필요해요.
 - 선택: 다른 기기에서 piayn에 접속하려면 [Tailscale](https://tailscale.com), PR 감시·PR 댓글·Push에는 로그인된 GitHub CLI `gh`,
@@ -107,11 +106,23 @@ bun bin/piayn.ts serve --host 127.0.0.1 --port 8788      # or --host <your Tails
    붙여 넣거나, **…(으)로 로그인**을 눌러 구독으로 로그인해요. CLIProxyAPI라면 카드에 주소와 키를 넣고 **모델 불러오기**를
    눌러요. 처음 추가한 프로바이더가 기본 모델이 돼요.
 3. **프로젝트 추가.** **새 세션**을 누르면 폴더 선택기가 열려요. 저장소 같은 폴더를 고르면 거기서 세션이 시작돼요. 세션의
-   도구는 그 폴더만 볼 수 있어요.
+   도구는 그 폴더에서 시작하지만, 컴퓨터의 다른 곳에도 닿을 수 있어요([보안](#보안) 참고).
 4. **대화.** 입력창의 모델 칩으로 모델을 고르고, `/`를 입력하면 명령 목록이 보여요. 실행을 멈추려면 **Esc**를 두 번 눌러요.
 
 `piayn --help`는 모든 명령과 옵션을 보여 주고(`piayn help serve`는 명령 하나만), `piayn --version`은 버전, git 커밋,
 Bun 버전을 출력해요. `bun link`를 한 번 실행하면 `piayn` 명령이 생겨요. 그전까지는 `bun bin/piayn.ts`를 쓰면 돼요.
+
+계속 돌게 하려면(부팅할 때 시작, 크래시 뒤 재시작, piayn이 띄운 프로세스는 piayn과 함께 종료) systemd 사용자 서비스로
+설치하세요. piayn은 unit 파일만 쓰고 할 명령을 보여 줄 뿐, `systemctl`을 직접 실행하지 않아요:
+
+```bash
+bun bin/piayn.ts service install --host <your Tailscale IP> --port 8788   # ~/.config/systemd/user/piayn.service
+systemctl --user daemon-reload && systemctl --user enable --now piayn
+journalctl --user -u piayn -f                                            # its log
+```
+
+손으로 띄운 서버가 있으면 먼저 멈추세요. 자세한 내용과 되돌리는 법은 가이드의
+[Running as a systemd user service(영어)](GUIDE.md#running-as-a-systemd-user-service)에 있어요.
 
 ## 설정
 
@@ -126,7 +137,6 @@ Bun 버전을 출력해요. `bun link`를 한 번 실행하면 `piayn` 명령이
 | `--model PROVIDER/ID` | `PIAYN_MODEL` | 모든 세션에 모델 하나를 고정 |
 | `--thinking LEVEL` | `PIAYN_THINKING` | 기본 추론 수준(`off` … `max`) |
 | `--code-mode MODE` | `PIAYN_CODE_MODE` | 이 프로세스의 코드 모드: `off`, `on`, `only`, `auto` |
-| `--sandbox-net MODE` | `PIAYN_SANDBOX_NET` | 샌드박스 네트워크: `proxy`(기본값), `allowlist`, `off` |
 | `--allowed-host LIST` | `PIAYN_ALLOWED_HOSTS` | 추가로 허용할 Host 이름(예: MagicDNS 이름). 플래그와 환경 변수가 합쳐져요 |
 | `--supervise` | | 요청이 있을 때(**설정 > 일반**)나 크래시 뒤에 재시작 |
 
@@ -140,19 +150,19 @@ piayn은 내 컴퓨터에서 파일을 읽고 바꾸고 명령을 실행할 수 
 확인하세요.
 
 - 기본값인 `--auth off`에서는 서버가 loopback과 Tailscale 주소의 연결만 받아요. 다른 주소에는 바인드하지 않아요.
-- 모든 도구 호출은 bubblewrap 샌드박스 안에서 돌아요. 샌드박스는 자기만의 namespace를 갖고, 세션의 프로젝트 폴더만
-  보며(그 밖에는 읽기 전용 `/usr`와 `/etc`의 파일 몇 개뿐), 네트워크는 piayn의 프록시를 거쳐서만 나가요. 이 프록시는
-  loopback, 사설, Tailscale 주소로는 절대 연결하지 않아요.
+- **샌드박스는 없어요.** 에이전트의 도구는 이 컴퓨터에서 piayn을 실행한 사용자로 돌고, 그 사용자의 홈 폴더, 파일, 로그인 정보,
+  네트워크를 그대로 써요. 에이전트는 그 사용자가 할 수 있는 것은 무엇이든 읽고 바꿀 수 있고(다른 프로젝트, `~/.ssh`,
+  프로바이더 키와 로그인 정보가 든 piayn 자신의 `$PIAYN_HOME/data/`도), 어디로든 보낼 수 있고, piayn 자신의 API도 부를 수
+  있어요. 그래서 확장을 켜거나 MCP 서버를 승인하거나 push를 확정할 수도 있어요. 확인 창은 내가 흐름을 보게 해 줄 뿐, 나쁜
+  지시(웹 페이지, 파일, MCP 서버의 답)를 따르는 에이전트를 막는 벽이 아니에요. 에이전트가 읽는 내용에서 알려진 키는 가려지지만,
+  그건 정확히 그 값만 숨겨요. 에이전트가 내 파일에 닿지 않게 하려면 piayn을 따로 만든 사용자로 실행하세요.
 
 > **WARNING:** piayn에 접속이 허용된 상대라면 누구든(`--auth off`에서는 허용된 loopback / Tailscale 상대 전부, 로그인 없이)
-> 서버 사용자가 읽을 수 있는 모든 폴더를 둘러볼 수 있고, **호스트의 어떤 폴더든 프로젝트로 열 수 있어요. 홈 폴더 전체나 piayn
-> 자신의 `$PIAYN_HOME/data/`**(프로바이더 키와 로그인 정보, 로그인 토큰 해시, 세션 데이터베이스), `~/.ssh`도 예외가
-> 아니에요. 그러면 에이전트가 그 파일들을 읽고 바꾸고, egress 프록시를 통해 밖으로 보낼 수 있어요. 선택 기능인 MCP, PR 댓글,
-> Push 확장을 켜 두면 접속 가능한 상대가 호스트 MCP 서버를 승인해 실행하거나 내 GitHub 계정으로 댓글을 달고 push할 수도 있어요.
-> 나 말고 다른 누군가가 이 포트에 닿을 수 있다면 반드시 `--auth token`을 쓰세요.
+> 그 에이전트를 부릴 수 있고, 그러니 이 컴퓨터에서 서버 사용자로 명령을 실행할 수 있어요. 그 사용자가 읽을 수 있는 모든 폴더를
+> 둘러보고 **호스트의 어떤 폴더든 프로젝트로 열 수도 있어요**. 나 말고 다른 누군가가 이 포트에 닿을 수 있다면 반드시
+> `--auth token`을 쓰세요.
 
-> **WARNING:** 샌드박스가 가두는 것은 에이전트이지, 나중에 *내가* 그 프로젝트에서 실행하는 것이 아니에요. 에이전트가 거기에
-> 써 둔 것은 내가 손대는 순간 **샌드박스 밖에서, 내 권한으로** 실행돼요: git hook(`.git/hooks/*`), git이 실행하는
+> **WARNING:** 에이전트가 써 둔 것은 나중에 내 권한으로 실행될 수 있어요: git hook(`.git/hooks/*`), git이 실행하는
 > `.git/config` 항목(`core.fsmonitor`, `core.pager`, `core.hooksPath`, `core.sshCommand`, alias, filter), direnv의
 > `.envrc`, 에디터의 task/launch 파일, `Makefile`과 `package.json` 스크립트 같은 것들이요. 에이전트가 작업한 프로젝트에서
 > git이나 다른 도구를 실행하기 전에 `git config --local -l`과 `.git/hooks`를 확인하거나, git을
@@ -165,17 +175,17 @@ bun bin/piayn.ts token                                          # prints a new l
 bun bin/piayn.ts serve --auth token --host <your Tailscale IP>  # paste the token in the UI
 ```
 
-요청 검사, 마스킹, 샌드박스와 그 네트워크, 업로드까지 포함한 전체 보안 모델은
+요청 검사, 마스킹, 에이전트가 닿는 범위, 업로드까지 포함한 전체 보안 모델은
 [가이드(영어)](GUIDE.md#security-model)에 있어요.
 
 ## 문서
 
 [GUIDE.md](GUIDE.md)가 전체 레퍼런스예요(영어).
 
-- [Quick start와 모든 옵션](GUIDE.md#quick-start): 도움말, 종료 코드, 모델, 추론 수준, 코드 모드, 감독(supervise)
+- [Quick start와 모든 옵션](GUIDE.md#quick-start): 도움말, 종료 코드, 모델, 추론 수준, 코드 모드, 감독(supervise), systemd 서비스
 - [프로바이더와 모델](GUIDE.md#providers-and-models): API 키, 구독 로그인, CLIProxyAPI, Pi에서 가져오기
 - [PIAYN_HOME](GUIDE.md#piayn_home-all-runtime-state): piayn이 쓰는 모든 파일
-- [보안 모델](GUIDE.md#security-model): 인증 모드, 요청 검사, 마스킹, 샌드박스, 네트워크
+- [보안 모델](GUIDE.md#security-model): 인증 모드, 요청 검사, 마스킹, 에이전트가 닿는 범위
 - [웹 UI](GUIDE.md#web-ui): 설정, 프로젝트, 세션, 단축키, 첨부, 언어
 - [에이전트, 자동화, 확장](GUIDE.md#agents-automation-and-extensions): 서브에이전트, 팀, PiP, PR 감시, PR 댓글, Push, 웹훅, 사용량, MCP 서버
 - [HTTP API](GUIDE.md#http): `GET /api/version`을 포함한 모든 경로
