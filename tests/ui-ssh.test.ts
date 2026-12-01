@@ -138,6 +138,11 @@ describe("lib.d/ssh.js: pure helpers", () => {
     expect(m.view.hosts.map((h: any) => [h.state, h.reason, h.since, h.retryAt, h.params])).toEqual([["failed", "timeout", 9, 99, null], ["latched", "runtime_too_old", 1, null, { runtime: "node", min: "20" }]]);
     const same = UI.sshMerge(m.view, ev([{ id: HID, state: "failed", reason: "timeout", since: 9, retryAt: 99 }, { id: HID2, state: "latched", reason: "runtime_too_old", since: 1 }]));
     expect(same.view).toBe(m.view);
+    // (Stage 6.6x, D361) the event's params (whitelisted as GET's): a host latched in the background says why at once;
+    // an event without them (an older server's) keeps the view's while the reason stays
+    const j = UI.sshMerge(m.view, ev([{ id: HID, state: "latched", reason: "config_error", since: 10, params: { jump: "hops", hops: 5, max: 4, x: { deep: 1 } } }, { id: HID2, state: "latched", reason: "runtime_too_old", since: 1 }]));
+    expect([j.changed, j.view.hosts.map((h: any) => h.params)]).toEqual([[HID], [{ jump: "hops", hops: 5, max: 4 }, { runtime: "node", min: "20" }]]);
+    expect(UI.sshMerge(j.view, ev([{ id: HID, state: "latched", reason: "config_error", since: 10, params: { jump: "hops", hops: 5, max: 4 } }, { id: HID2, state: "latched", reason: "runtime_too_old", since: 1 }])).view).toBe(j.view);
   });
 
   test("sshStateLine: each state's text and actions; a failed host's next try; a blocked one's reason (its params filled), fix and button", () => withLocale("en", () => {

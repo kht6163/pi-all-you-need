@@ -63,8 +63,10 @@ export class HostStates {
     const s = this.map.get(id);
     return s && { id: s.id, state: s.state, ...(s.reason ? { reason: s.reason } : {}), since: s.since, ...(s.retryAt !== undefined ? { retryAt: s.retryAt } : {}) };
   }
+  /** `event: ssh`: the public views, a failed or latched host's params with it (Stage 6.6x, D361: as GET's detail). */
   event(ids: readonly string[]): SshEvent {
-    return { hosts: ids.map((id) => this.view(id)).filter((x): x is SshHostStatus => !!x), rev: this.revNo, boot: this.boot };
+    const withParams = (v: SshHostStatus) => { const s = this.map.get(v.id); return s?.params && (s.state === "failed" || s.state === "latched") ? { ...v, params: s.params } : v; };
+    return { hosts: ids.map((id) => this.view(id)).filter((x): x is SshHostStatus => !!x).map(withParams), rev: this.revNo, boot: this.boot };
   }
   on(fn: (s: SshHostStatus) => void): () => void { this.listeners.add(fn); return () => { this.listeners.delete(fn); }; }
   private emit(s: HostStatusFull): void {

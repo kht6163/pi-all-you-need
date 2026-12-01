@@ -18,6 +18,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { userInfo } from "node:os";
 import { join } from "node:path";
+import { registerSecret } from "../src/mask.ts";
 import { procStat } from "../src/mcp/procs.ts";
 import { resolveArgs, scanArgs } from "../src/ssh/argv.ts";
 import { madeEnv } from "../src/ssh/binary.ts";
@@ -25,7 +26,7 @@ import { SshHosts } from "../src/ssh/hosts.ts";
 import { pidFile, reapMasters } from "../src/ssh/master.ts";
 import { endGroup, runShort } from "../src/ssh/run.ts";
 import { backoffMs, HostStates } from "../src/ssh/state.ts";
-import { createSshTransport, type SshTransport, type SshTransportOptions } from "../src/ssh/transport.ts";
+import { createSshTransport, sshEventText, type SshTransport, type SshTransportOptions } from "../src/ssh/transport.ts";
 import { SSH_ENV, SSH_PATHS, type SshChannel } from "../src/ssh/types.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { poll } from "./helpers/poll.ts";
@@ -394,6 +395,14 @@ describe("failures (§5.5): classified from ssh's own words; failed ones back of
     expect(await b.t.connect(hid)).toMatchObject({ state: "latched", reason: "config_error" });
     expect(b.t.detail(hid)).toEqual({ params: { jump: "form" } });
     expect(b.logs.at(-1)).toContain("a ProxyJump hop piayn cannot rebuild");
+    // (Stage 6.6x, D361) `event: ssh` carries a failed or latched host's params as GET does: a card latched in the
+    // background (a tool call's connect) says why at once, not "check it with ssh -G" until the list is read again
+    expect(b.t.event().hosts.find((h) => h.id === hid)).toMatchObject({ state: "latched", reason: "config_error", params: { jump: "form" } });
+    const SECRET = "sk-ssh-event-params-0123456789abcdef";
+    registerSecret(SECRET);
+    const ev = { hosts: [{ id: hid, state: "latched" as const, reason: "os_unsupported" as const, since: 1, params: { os: `x ${SECRET}` } }, { id: "h0000000000", state: "ready" as const, since: 2 }], rev: 3, boot: "b" };
+    expect(JSON.parse(sshEventText(ev))).toEqual({ ...ev, hosts: [{ ...ev.hosts[0], params: { os: "x [REDACTED]" } }, ev.hosts[1]] }); // (masked as GET's answers)
+    expect(sshEventText({ hosts: [ev.hosts[1]], rev: 3, boot: "b" })).toBe(JSON.stringify({ hosts: [ev.hosts[1]], rev: 3, boot: "b" })); // (no params: the same bytes)
   });
 
   test("(Stage 6.6u, D359) every master start takes the config-run budget the routes' take() uses, whatever made the host startable (a disconnect, an edit or the switch clearing a latch, [test]): past it the request fails resolve_rate, nothing starts and a latch stays", async () => {

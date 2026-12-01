@@ -276,8 +276,11 @@ export type SshResolveSummary = {
 /** POST /api/ssh/hosts/:id/scan: a key the scan connection saw (§5.9). */
 export type SshScanKey = { host: string; type: string; sha256: string; known: "no" | "same" | "changed" };
 export type SshHostStatus = { id: string; state: SshHostState; reason?: SshReason; since: number; retryAt?: number };
-/** `event: ssh` on both streams (a global event, like extensions). */
-export type SshEvent = { hosts: SshHostStatus[]; rev: number; boot: string };
+/**
+ * `event: ssh` on both streams (a global event, like extensions). (Stage 6.6x, D361) A failed or latched host carries its
+ * reason's params as GET /api/ssh has them (masked by the route): a card latched in the background says why at once.
+ */
+export type SshEvent = { hosts: (SshHostStatus & { params?: Record<string, unknown> })[]; rev: number; boot: string };
 /** `event: ssh-auth` on both streams: a login question (answered once, by any tab) and its end. The answer never comes back. */
 export type SshAuthEvent = { id: string; hostId: string; prompt: string; echo: boolean; expires: number } | { id: string; done: true };
 

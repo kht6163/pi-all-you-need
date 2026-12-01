@@ -49,7 +49,7 @@ import { SshError } from "../ssh/errors.ts";
 import { SshHosts, type StoredHost } from "../ssh/hosts.ts";
 import { remoteHelperBundle } from "../ssh/helper-client.ts";
 import { createSshRemote, type SshRemote } from "../ssh/remote.ts";
-import { createSshTransport, type SshTransport } from "../ssh/transport.ts";
+import { createSshTransport, sshEventText, type SshTransport } from "../ssh/transport.ts";
 import { SSH_ENV, SSH_HOST_ID, SSH_LIMITS, SSH_PATHS, type SshHost } from "../ssh/types.ts";
 import { registerExtension, type ExtensionSettings } from "./extensions.ts";
 import type { Json, Log, RouteFn } from "./route.ts";
@@ -105,13 +105,14 @@ export function registerSshRoutes(d: SshRouteDeps): SshFeature {
   d.projects.setRemote?.({ check: (p) => remote.check(p), hostName: (id) => remote.hostName(id), display: (p) => remote.display(p), freshen: () => remote.freshen() });
   d.backends?.setRemote(remote);
 
-  // event: ssh {hosts, rev, boot}: one per tick however many states changed in it
+  // event: ssh {hosts, rev, boot}: one per tick however many states changed in it (a failed or latched host's params
+  // masked, Stage 6.6x, D361)
   // (also after a change of the list: its rev moved, so a tab reloads it)
   let queued = false;
   const push = () => {
     if (queued) return;
     queued = true;
-    queueMicrotask(() => { queued = false; d.notify?.(JSON.stringify(transport.event()), "ssh"); });
+    queueMicrotask(() => { queued = false; d.notify?.(sshEventText(transport.event()), "ssh"); });
   };
   transport.onState(push);
   extensions.onChange((v) => { if (v.id === SSH_EXTENSION) void transport.setEnabled(v.on); });

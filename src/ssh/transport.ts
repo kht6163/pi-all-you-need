@@ -44,8 +44,14 @@ import {
   SSH_ENV, SSH_LIMITS, SSH_PATHS, SSH_REASONS, type SshChannel, type SshChannelRequest, type SshChannels, type SshEvent, type SshHost,
   type SshAuthEvent, type SshHostStatus, type SshReason,
 } from "./types.ts";
-import { errLine } from "../mask.ts";
+import { errLine, maskDeep } from "../mask.ts";
 import { RollingWindow } from "../rate.ts";
+
+/**
+ * `event: ssh` as the streams send it (src/features/ssh.ts): JSON, a host's reason params masked as GET /api/ssh's answer is
+ * (maskDeep; Stage 6.6x, D361: the event carries them). A host without params: the bytes as before.
+ */
+export const sshEventText = (ev: SshEvent): string => JSON.stringify({ ...ev, hosts: ev.hosts.map((h) => (h.params ? { ...h, params: maskDeep(h.params) } : h)) });
 
 /** A channel request with what 3.9e knows about the turn: `interactive` — a person waits for it (the auth relay, 3.9c2). */
 export type SshOpenRequest = SshChannelRequest & { interactive?: boolean };
@@ -98,7 +104,7 @@ export type SshTransport = {
   ready(hostId: string, o?: { interactive?: boolean }): Promise<void>;
   /** A host's state (undefined: no such host). */
   state(hostId: string): SshHostStatus | undefined;
-  /** Every listed host's state: the SSE `event: ssh` payload (rev: the host list's, SshHosts.rev). */
+  /** Every listed host's state: the SSE `event: ssh` payload (rev: the host list's, SshHosts.rev; Stage 6.6x: a failed or latched host's params, raw: sshEventText masks them). */
   event(): SshEvent;
   /** A failed or latched host's reason params ({version, min}, {os} …); how its live master logged in. */
   detail(hostId: string): { params?: Record<string, unknown>; login?: "password" | "key" };

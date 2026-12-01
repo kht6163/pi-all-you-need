@@ -116,7 +116,7 @@
     };
   }
   /**
-   * `event: ssh` {hosts: [{id, state, reason?, since, retryAt?}], rev, boot} against the view shown: {view, reload,
+   * `event: ssh` {hosts: [{id, state, reason?, params?, since, retryAt?}], rev, boot} against the view shown: {view, reload,
    * changed}. Another boot, a revision past the view's (a host added, edited or removed), or a host the event and the view
    * do not share: reload (a GET when the tab shows). An older revision: nothing. The same revision: the states merged in
    * place (no request); `changed` lists the hosts whose state or reason moved.
@@ -135,10 +135,12 @@
       const e = got.get(h.id);
       const state = oneOf(e.state, SSH_HOST_STATES, h.state);
       const reason = (state === "failed" || state === "latched") && SSH_REASONS.includes(e.reason) ? e.reason : null;
-      if (state === h.state && reason === h.reason && num(e.since, h.since) === h.since && numOrNull(e.retryAt) === h.retryAt) return h;
+      // (Stage 6.6x, D361) the event's params when it has them (a host latched in the background says why at once); an
+      // older server's event has none: kept while the reason stays
+      const params = !reason ? null : isObj(e.params) ? paramsOf(e.params) : reason === h.reason ? h.params : null;
+      if (state === h.state && reason === h.reason && num(e.since, h.since) === h.since && numOrNull(e.retryAt) === h.retryAt && JSON.stringify(params) === JSON.stringify(h.params)) return h;
       if (state !== h.state || reason !== h.reason) changed.push(h.id);
-      // (a reason's params are only in GET: kept while the reason stays)
-      return { ...h, state, reason, params: reason && reason === h.reason ? h.params : null, since: num(e.since, h.since), retryAt: numOrNull(e.retryAt) };
+      return { ...h, state, reason, params, since: num(e.since, h.since), retryAt: numOrNull(e.retryAt) };
     });
     return { view: changed.length || hosts.some((h, i) => h !== view.hosts[i]) ? { ...view, hosts } : view, reload: false, changed };
   }
