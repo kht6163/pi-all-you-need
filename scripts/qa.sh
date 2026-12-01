@@ -7,6 +7,12 @@
 #            crash/resume, token rotation, rate limits. (Stage 6.4h, D351: the tools run on this computer, as every
 #            project's do since 6.4a; the servers here give them a HOME of their own, <home>/host-home, never yours.)
 #   Phase B: ONE short real-model turn (2 requests) through CLIProxyAPI (first mode only).
+#   (Stage 6.5m, D354) Every server and CLI call runs with ISOLATE: a HOME of this run's ($QROOT/home), no Pi folder
+#   (PI_CODING_AGENT_DIR: none), no gh (PIAYN_GH, GH_CONFIG_DIR: none, no GH_TOKEN / GITHUB_TOKEN) and none of your login
+#   session's variables (the tests' SESSION_VARS: the projects' commands get XDG_RUNTIME_DIR, DBUS_SESSION_BUS_ADDRESS
+#   and SSH_AUTH_SOCK otherwise, src/host-mode.ts HOST_ENV_PASS: your keyring, ssh agent and user manager): a server
+#   reads $HOME/.pi/agent and asks gh for its token to mask them (src/host-keys.ts, Stage 6.4t/6.4u), and PR watch and
+#   push would run your signed-in gh. The one exception is phase B's import of your ~/.pi/agent/models.json (step 14).
 # Usage: scripts/qa.sh   (env: PIAYN_QA_PORT [a free port], PIAYN_QA_HOST [this machine's Tailscale IPv4 from `tailscale ip -4`, else 127.0.0.1], QA_HOME, QA_MODES; phase B needs CLIPROXYAPI_API_KEY and
 #                         ~/.pi/agent/models.json to import; QA_SKIP_REAL=1 skips it)
 set -uo pipefail
@@ -16,6 +22,8 @@ BUN=$(bun -e 'console.log(process.execPath)')   # the real binary: /usr/local/bi
 QROOT=${QA_HOME:-$(mktemp -d /tmp/piayn-qa-home.XXXXXX)}
 QA_MODES=${QA_MODES:-off token}; FIRST_MODE=${QA_MODES%% *}
 QH=$QROOT/unit; mkdir -p "$QH"
+QHOME=$QROOT/home; mkdir -p "$QHOME"   # (Stage 6.5m) the servers' and the CLI's HOME: never yours
+ISOLATE=(env -u GH_TOKEN -u GITHUB_TOKEN -u XDG_RUNTIME_DIR -u DBUS_SESSION_BUS_ADDRESS -u SSH_AUTH_SOCK -u SSH_AGENT_PID -u GPG_AGENT_INFO -u GNOME_KEYRING_CONTROL -u GNOME_KEYRING_PID -u KRB5CCNAME -u DISPLAY -u WAYLAND_DISPLAY -u XAUTHORITY -u TMUX -u TMUX_PANE -u INVOCATION_ID -u SYSTEMD_EXEC_PID -u JOURNAL_STREAM HOME="$QHOME" PI_CODING_AGENT_DIR=/nonexistent/piayn-qa-pi-agent PIAYN_GH=/nonexistent/piayn-qa-gh GH_CONFIG_DIR=/nonexistent/piayn-qa-gh-config)
 # Default host: this machine's Tailscale IPv4 (`tailscale ip -4`), else 127.0.0.1.
 TS_DEFAULT=$(tailscale ip -4 2>/dev/null | head -n1); TS_DEFAULT=${TS_DEFAULT:-127.0.0.1}
 HOST=${PIAYN_QA_HOST:-${QA_HOST:-$TS_DEFAULT}}; TS=${PIAYN_QA_TAILSCALE:-$TS_DEFAULT}
@@ -28,16 +36,16 @@ PASS=0; FAIL=0
 ok()   { echo "PASS  $*"; PASS=$((PASS+1)); }
 bad()  { echo "FAIL  $*"; FAIL=$((FAIL+1)); }
 check(){ local name=$1; shift; if "$@" >/dev/null; then ok "$name"; else bad "$name"; fi; }
-piayn(){ "$BUN" "$REPO/bin/piayn.ts" "$@" --home "$QH"; }
+piayn(){ "${ISOLATE[@]}" "$BUN" "$REPO/bin/piayn.ts" "$@" --home "$QH"; }
 rtpid(){ cut -d' ' -f1 "$QH/data/piayn.lock" 2>/dev/null; }
 urlhost(){ case $1 in *:*) echo "[$1]";; *) echo "$1";; esac; }
 start(){ # $1 host, then extra serve args; stub model unless REAL=1; --auth $MODE always
   local h=$1; shift
   mkdir -p "$QH/host-home"   # (Stage 6.4h) the commands' HOME (PIAYN_HOST_HOME): this run's, never the user's
   if [ "${REAL:-0}" = 1 ]; then
-    PIAYN_HOST_HOME="$QH/host-home" setsid "$BUN" "$REPO/bin/piayn.ts" serve --home "$QH" --host "$h" --port $PORT --auth "$MODE" "$@" >> "$LOG" 2>&1 < /dev/null &
+    PIAYN_HOST_HOME="$QH/host-home" setsid "${ISOLATE[@]}" "$BUN" "$REPO/bin/piayn.ts" serve --home "$QH" --host "$h" --port $PORT --auth "$MODE" "$@" >> "$LOG" 2>&1 < /dev/null &
   else
-    PIAYN_HOST_HOME="$QH/host-home" PIAYN_STUB=1 PIAYN_STUB_PROVIDERS=1 PIAYN_STUB_SECRET=$STUB_SECRET PIAYN_STUB_TPS=${TPS:-400} setsid "$BUN" "$REPO/bin/piayn.ts" serve --home "$QH" --host "$h" --port $PORT --auth "$MODE" "$@" >> "$LOG" 2>&1 < /dev/null &
+    PIAYN_HOST_HOME="$QH/host-home" PIAYN_STUB=1 PIAYN_STUB_PROVIDERS=1 PIAYN_STUB_SECRET=$STUB_SECRET PIAYN_STUB_TPS=${TPS:-400} setsid "${ISOLATE[@]}" "$BUN" "$REPO/bin/piayn.ts" serve --home "$QH" --host "$h" --port $PORT --auth "$MODE" "$@" >> "$LOG" 2>&1 < /dev/null &
   fi
   for _ in $(seq 1 100); do curl -s -o /dev/null "http://$(urlhost "$h"):$PORT/" && return 0; sleep 0.1; done; return 1; }
 stop(){ local p; p=$(rtpid); [ -n "$p" ] && kill "$p" 2>/dev/null; for _ in $(seq 1 50); do [ -n "$p" ] && kill -0 "$p" 2>/dev/null || break; sleep 0.1; done; }
@@ -77,27 +85,27 @@ piayn init | sed 's/^/   /'
 if [ "$MODE" = token ]; then T=$(piayn token); else check "auth off: no login token was ever created (no data/auth.json)" test ! -e "$QH/data/auth.json"; fi
 
 echo "== 2. startup rules"
-r=$("$BUN" "$REPO/bin/piayn.ts" serve --home "$QH" --host 0.0.0.0 --port $PORT --auth $MODE 2>&1); c=$?
+r=$("${ISOLATE[@]}" "$BUN" "$REPO/bin/piayn.ts" serve --home "$QH" --host 0.0.0.0 --port $PORT --auth $MODE 2>&1); c=$?
 check "bind 0.0.0.0 refused with a clear message (exit $c)" bash -c "[ $c -ne 0 ] && echo '$r' | grep -q 'refusing to bind 0.0.0.0'"
 if [ "$MODE" = off ]; then
   for hb in "::|binds all interfaces" "172.30.0.2|private LAN" "192.168.1.10|private LAN" "8.8.8.8|public" "100.128.0.1|public" "fd7a:115c:a1e1::1|unique-local" "my-box.example-tailnet.ts.net|a hostname" "fe80::1%lo|zone" " 127.0.0.1|whitespace"; do
     h=${hb%%|*}; why=${hb#*|}
-    r=$(PIAYN_STUB=1 "$BUN" "$REPO/bin/piayn.ts" serve --home "$QH" --host "$h" --port $PORT 2>&1); c=$?
+    r=$("${ISOLATE[@]}" PIAYN_STUB=1 "$BUN" "$REPO/bin/piayn.ts" serve --home "$QH" --host "$h" --port $PORT 2>&1); c=$?
     check "auth off (default): bind $h refused, exit $c: $(echo "$r" | grep -o 'refusing to bind [^:]*: [^.]*' | head -1)" bash -c '[ "$1" -ne 0 ] && echo "$2" | grep -q "$3"' _ "$c" "$r" "$why"
   done
 else
-  r=$(PIAYN_STUB=1 "$BUN" "$REPO/bin/piayn.ts" serve --home "$QH" --host 172.30.0.2 --port $PORT --auth token 2>&1); c=$?
+  r=$("${ISOLATE[@]}" PIAYN_STUB=1 "$BUN" "$REPO/bin/piayn.ts" serve --home "$QH" --host 172.30.0.2 --port $PORT --auth token 2>&1); c=$?
   check "auth token: LAN IP without PIAYN_ALLOW_HOST refused (as in 1.7)" bash -c '[ "$1" -ne 0 ] && echo "$2" | grep -q PIAYN_ALLOW_HOST' _ "$c" "$r"
 fi
-r=$("$BUN" "$REPO/bin/piayn.ts" serve --home "$QH" --host "$HOST" --port $PORT --auth $MODE --workspace "$HOME" 2>&1); c=$?
+r=$("${ISOLATE[@]}" "$BUN" "$REPO/bin/piayn.ts" serve --home "$QH" --host "$HOST" --port $PORT --auth $MODE --workspace "$QHOME" 2>&1); c=$?
 check "--workspace removed (no default project): exit 2 with a clear message" bash -c "[ $c -eq 2 ] && echo '$r' | grep -q 'workspace was removed'"
-r=$(PIAYN_HOME= "$BUN" "$REPO/bin/piayn.ts" serve --home "" 2>&1); c=$?
+r=$("${ISOLATE[@]}" PIAYN_HOME= "$BUN" "$REPO/bin/piayn.ts" serve --home "" 2>&1); c=$?
 check "empty --home: clear error, no stack trace" bash -c "[ $c -ne 0 ] && echo '$r' | grep -q 'non-empty' && ! echo '$r' | grep -q '    at '"
 start "$HOST" || { bad "server did not start"; tail "$LOG"; exit 1; }
 B=http://$(urlhost "$HOST"):$PORT; O="Origin: $B"
 L=$(ss -ltnp | grep ":$PORT ")
 check "listener only on $HOST:$PORT" bash -c "ss -ltn | grep ':$PORT ' | awk '{print \$4}' | grep -v '^127.0.0.1:' | grep -qx '$HOST:$PORT' && ! echo '$L' | grep -Eq '(0\.0\.0\.0|\[::\]|\*):$PORT'"
-r=$("$BUN" "$REPO/bin/piayn.ts" serve --home "$QH" --host "$HOST" --port $((PORT+7)) --auth $MODE 2>&1); c=$?
+r=$("${ISOLATE[@]}" "$BUN" "$REPO/bin/piayn.ts" serve --home "$QH" --host "$HOST" --port $((PORT+7)) --auth $MODE 2>&1); c=$?
 check "concurrent second instance refused (exit $c: ${r:0:80})" test $c -eq 3
 check "no sandbox files (Stage 6.4d-f: no proxy folder, entry.sh, fwd.py)" bash -c "[ ! -e '$QH/data/run/proxy' ] && [ ! -e '$QH/data/run/entry.sh' ] && [ ! -e '$QH/data/run/fwd.py' ]"
 check "no workspace folder made (no default project), spill dir 700" bash -c "[ ! -e '$QH/workspace' ] && [ \$(stat -c %a '$QH/data/run/spill') = 700 ]"
@@ -306,7 +314,7 @@ send $STL 'STUB_REASONING'; sleep 0.3; wait_idle $STL
 r=$(state $STL | jq -r '[.items[]|select(.type=="assistant")]|last|.text')
 check "env PIAYN_THINKING=low applies, existing session switched ($r)" test "$r" = "reasoning=low"
 stop
-r=$("$BUN" "$REPO/bin/piayn.ts" serve --home "$QH" --host "$HOST" --port $PORT --thinking huge 2>&1); c=$?
+r=$("${ISOLATE[@]}" "$BUN" "$REPO/bin/piayn.ts" serve --home "$QH" --host "$HOST" --port $PORT --thinking huge 2>&1); c=$?
 check "--thinking huge -> exit 2 with a clear message ($c)" bash -c "[ $c -eq 2 ] && echo '$r' | grep -q 'thinking must be one of off|minimal|low|medium|high|xhigh|max'"
 start "$HOST" || bad "restart (default thinking)"
 check "default thinking is off" bash -c "[ \"\$(curl -s -H 'Authorization: Bearer $T' $B/api/me | jq -r .thinking)\" = off ]"
@@ -490,7 +498,7 @@ stop
 
 if [ "${QA_SKIP_REAL:-0}" != 1 ] && [ "$MODE" = "$FIRST_MODE" ]; then
   echo "== 14. ONE short real-model turn (CLIProxyAPI)"
-  piayn init --import-pi --force | sed 's/^/   /'
+  "$BUN" "$REPO/bin/piayn.ts" init --import-pi --force --home "$QH" | sed 's/^/   /'   # (the owner's ~/.pi/agent/models.json: phase B's one read of it)
   [ "$(stat -c %a "$QH/models.json")" = 600 ] && ok "models.json 600" || bad "models.json perms"
   REAL=1 start "$HOST" || bad "start (real model)"
   SR=$(newsess)
