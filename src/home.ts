@@ -47,7 +47,7 @@ export function resolvePaths(home = piaynHome()) {
   const data = join(root, "data");
   return {
     root, data, logs: join(root, "logs"), homes: join(root, "homes"), projectsFile: join(data, "projects.json"), run: join(data, "run"), pgids: join(data, "run", "pgids"),
-    spill: join(data, "run", "spill"), proxyDir: join(data, "run", "proxy"),
+    spill: join(data, "run", "spill"),
     /** The old default project's folder (legacy.ts reads it; nothing creates it any more). */
     legacyWorkspace: join(root, "workspace"),
     /** The UI files (index.html, app.js, ...). PIAYN_PUBLIC_DIR (tests only: tests/e2e.test.ts serves a copy with fragments) replaces it. */
@@ -102,5 +102,5 @@ export function writeFileAtomic(path: string, text: string, mode = 0o600): void 
 export function ensureDirs(p: Paths) {
   process.umask(0o077);
   mkdirSync(p.root, { recursive: true, mode: 0o700 }); // PIAYN_HOME itself: mode set at creation only (see initHome)
-  for (const d of [p.data, p.logs, p.run, p.pgids, p.spill, p.proxyDir, p.homes]) { mkdirSync(d, { recursive: true, mode: 0o700 }); chmodSync(d, 0o700); }
+  for (const d of [p.data, p.logs, p.run, p.pgids, p.spill, p.homes]) { mkdirSync(d, { recursive: true, mode: 0o700 }); chmodSync(d, 0o700); }
 }

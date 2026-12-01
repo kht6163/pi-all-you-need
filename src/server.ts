@@ -49,7 +49,7 @@ import { rotatingLog } from "./logfile.ts";
 import { createConfinedEnv } from "./confined-env.ts";
 import { buildFsHelper } from "./fs-pool.ts";
 import { reapProcessGroups } from "./reap.ts";
-import { reapOrphanSandboxes } from "./sandbox-orphans.ts";
+import { dropSandboxFiles, reapOrphanSandboxes } from "./sandbox-orphans.ts";
 import { loadStatic, SECURITY_HEADERS } from "./static.ts";
 import { MAX_UPLOAD_BODY, UPLOAD_CONCURRENCY, UPLOAD_MAX_BYTES, UploadError, Uploads } from "./upload.ts";
 import { loadVendor } from "./vendor.ts";
@@ -271,6 +271,8 @@ export async function serve(opts: ServeOptions) {
   // (Stage 5.8h, D314) a sandbox a dead server of this home left with PPID 1 (src/sandbox-orphans.ts; Stage 6.4e, D351:
   // the server starts none any more, this stays one release for what an older version left)
   log(`startup: killed ${reapOrphanSandboxes(paths.run)} orphaned sandbox(es) of this home`);
+  // (Stage 6.4f, D351) and the files its sandbox kept in data/run (entry.sh, fwd.py, node-proxy.cjs, proxy/)
+  { const gone = dropSandboxFiles(paths.run); if (gone.length) log(`startup: removed the old sandbox's files from data/run: ${gone.join(", ")}`); }
   const mcp = createMcpManager({ paths, log: (l) => log(l) }); // MCP servers (Stage 3.7b, src/mcp/manager.ts): the store comes with registerMcpRoutes
   mcp.reapLeftovers(); // MCP processes a previous run left (Stage 3.7c; whatever the switch says)
   // No tool writes a spill (Stage 6.4s, D352: the envs drop pi-durable's spill); what an older version or a crash left

@@ -20,8 +20,8 @@
 // has no fwd.py, and its git ends by itself). The server logs the count.
 // (Stage 6.4a, D351) The server starts no sandbox any more; this stays for one release so the first start after an
 // upgrade still kills what the old version left (wave 6.5 or later removes it with its kill below).
-import { readdirSync, readFileSync, readlinkSync, realpathSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 
 /**
  * The bwrap an older version started (Stage 6.4e: src/sandbox.ts bwrapPath, gone with it, resolved it the same way):
@@ -166,3 +166,22 @@ function childPids(pid: number): number[] {
   } catch {}
   return out;
 }
+
+/**
+ * The files an older version's sandbox kept in data/run (`runDir`) that nothing reads any more (Stage 6.4f, D351): the
+ * in-sandbox entry (entry.sh), the proxy's forwarder (fwd.py) and Node preload (node-proxy.cjs), the proxy's socket
+ * folder (proxy/). Removed at the start, before anything else runs (a link there is removed, never followed); the
+ * names that were there, for the log. entry-host.sh and sh/ stay: the projects' shells use them. Kept, the owner's or
+ * a later cleanup's: sandbox-allowlist.txt, homes/ (the scratch HOMEs), logs/proxy.log.
+ */
+export function dropSandboxFiles(runDir: string): string[] {
+  const gone: string[] = [];
+  for (const name of SANDBOX_FILES) {
+    const p = join(runDir, name);
+    try { lstatSync(p); } catch { continue; }
+    try { rmSync(p, { recursive: true, force: true }); gone.push(name); } catch {}
+  }
+  return gone;
+}
+/** What dropSandboxFiles removes (in data/run). */
+export const SANDBOX_FILES = ["entry.sh", "fwd.py", "node-proxy.cjs", "proxy"] as const;
