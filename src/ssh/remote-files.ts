@@ -31,7 +31,7 @@ export function sshHostSection(name: string, platform: SshPlatform | undefined):
   const os = platform ? ({ linux: "Linux", darwin: "macOS", windows: "Windows" } as const)[platform.os] ?? platform.os : undefined;
   const what = os ? ` (${os}${platform!.arch ? ` ${maskAll(platform!.arch)}` : ""})` : "";
   const lines = [
-    `Remote project: this session's tools run on the SSH host "${maskAll(name)}"${what} as its user account, without a sandbox — the sandbox notes in the tool descriptions do not apply here. Paths, programs and the network are that host's; nothing on the piayn server is reachable. The account's files outside the project folder are reachable from bash: work inside the project folder unless the user asks otherwise.`,
+    `Remote project: this session's tools run on the SSH host "${maskAll(name)}"${what} as its user account. Paths, programs and the network are that host's; nothing on the piayn server is reachable. The account's files outside the project folder are reachable from bash: work inside the project folder unless the user asks otherwise.`,
   ];
   if (platform?.os === "windows") lines.push(`On this host the bash tool and ! commands run in ${maskAll(platform.shell)} (bash or PowerShell); paths are Windows paths.`);
   return lines.join(" ");

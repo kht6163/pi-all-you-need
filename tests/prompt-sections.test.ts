@@ -31,11 +31,10 @@ type Opened = Awaited<ReturnType<typeof A.openAgent>>;
 // ---- the expected sections (literal text; the feature constants PLANNING and SCHEDULE_GUIDE are imported) ----
 /** (Stage 4.9o, D259) the preamble's third line in every project kind (local, SSH, host mode): check before "done". */
 const DONE_CHECK = "Before you say work is done, check it: run its tests, build, or app, and read the result. Say plainly what you did not check; never claim a check you did not run.";
-const PRE = `You are piayn, a concise coding agent. Work in the project directory (the cwd section); tools cannot reach files outside it.\nbash runs in a sandbox with no network credentials. Never rerun a command that was interrupted unless asked.\n${DONE_CHECK}`;
-const CODEMODE_HINT = "Prefer one codemode script that batches independent tool calls (`await Promise.allSettled([...])`) over many single calls; its calls run in the same sandbox. In codemode scripts check `exitCode` of `tools.bash`.";
-const NET = "Network: off in this test.";
-/** A plain agent's preamble: the two lines, then the empty net note (the join leaves a trailing newline). */
-const PLAIN_PREAMBLE = `${PRE}\n`;
+const PRE = `You are piayn, a concise coding agent. Work in the project directory (the cwd section).\nThis project runs without a sandbox: bash and the file tools act on this computer as its user (the user's HOME, the network, paths outside the project too). Change nothing outside the project unless asked. Never rerun a command that was interrupted unless asked.\n${DONE_CHECK}`;
+const CODEMODE_HINT = "Prefer one codemode script that batches independent tool calls (`await Promise.allSettled([...])`) over many single calls; its calls run on this computer too. In codemode scripts check `exitCode` of `tools.bash`.";
+/** A plain agent's preamble: its three lines (Stage 6.4c, D351: a host-mode project's words for every local project, no net note). */
+const PLAIN_PREAMBLE = PRE;
 const projectContext = (ws: string) => `<project_context>\nProject instructions from the project's context files (AGENTS.md / CLAUDE.md), the project root's first and a deeper folder's after it (the deeper one wins where they disagree). Follow them for work in this project unless the user says otherwise.\n\n<file path="${ws}/AGENTS.md">\nUse tabs.\n</file>\n</project_context>`;
 const skills = (ws: string) => `<skills>\nThe following skills provide specialized instructions for specific tasks.\nRead a skill's file (the read tool) when the task matches its description.\nWhen a skill file references a relative path, resolve it against the skill directory (parent of SKILL.md / dirname of the path) and use that absolute path in tool commands.\n\n<available_skills>\n  <skill>\n    <name>demo</name>\n    <description>A demo skill</description>\n    <location>${ws}/.pi/skills/demo/SKILL.md</location>\n  </skill>\n</available_skills>\n</skills>`;
 const PLAN = `<plan_mode>\n${PLANNING}\n</plan_mode>`;
@@ -98,7 +97,7 @@ beforeAll(async () => {
   writeFileSync(join(fullWs, "AGENTS.md"), "Use tabs.\n");
   writeFileSync(join(fullWs, ".pi/skills/demo/SKILL.md"), "---\nname: demo\ndescription: A demo skill\n---\nDo it.\n");
   mkdirSync(join(tmp, "home"), { recursive: true });
-  full = await A.openAgent({ stub: true, dbPath: join(tmp, "full.sqlite"), workspace: fullWs, shellPath: "/bin/sh", modelId: "x", log: () => {}, codeMode: () => mode, netNote: NET, commands: createCommandSources(join(tmp, "home")), extraExtensions: [capture as any] });
+  full = await A.openAgent({ stub: true, dbPath: join(tmp, "full.sqlite"), workspace: fullWs, shellPath: "/bin/sh", modelId: "x", log: () => {}, codeMode: () => mode, commands: createCommandSources(join(tmp, "home")), extraExtensions: [capture as any] });
   full.harness.resume();
 });
 afterAll(async () => {
@@ -151,7 +150,7 @@ describe("the system prompt's sections are byte-identical to the pre-registry as
     ]);
   });
 
-  test("context files, skills, net note and code mode on; then code mode only", async () => {
+  test("context files, skills and code mode on; then code mode only", async () => {
     mode = "on";
     const on: any = await A.createSession(full, fullWs);
     await turn(full, on);
@@ -160,9 +159,9 @@ describe("the system prompt's sections are byte-identical to the pre-registry as
     await turn(full, only);
     mode = "on";
     const rest = (preamble: string, codemode: string) => [["", [["preamble", preamble], ["project_context", projectContext(fullWs)], ["skills", skills(fullWs)], ["cwd", cwd(fullWs)], ["codemode", codemode]]]];
-    expect(stripCodemode(lastSystem(on))).toEqual(rest(`${PRE}\n${CODEMODE_HINT}\n${NET}`, await codemodeOn(on)));
+    expect(stripCodemode(lastSystem(on))).toEqual(rest(`${PRE}\n${CODEMODE_HINT}`, await codemodeOn(on)));
     // (Stage 4.7o, D227: the preamble's hint is the same in "only"; the codemode section's first line says the rest)
-    expect(stripCodemode(lastSystem(only))).toEqual(rest(`${PRE}\n${CODEMODE_HINT}\n${NET}`, "<codemode …>"));
+    expect(stripCodemode(lastSystem(only))).toEqual(rest(`${PRE}\n${CODEMODE_HINT}`, "<codemode …>"));
     // (Stage 5.3i, D281) the hint no longer names the tools scripts call: the codemode section does, in both
     const codemodeOf = (c: any) => String(lastSystem(c)[0][1].find(([k]: any) => k === "codemode")[1]);
     for (const n of ["read", "write", "edit", "bash"]) expect([n, codemodeOf(on).includes(`tools.${n}`), codemodeOf(only).includes(`### \`${n}\``)]).toEqual([n, true, true]);
@@ -177,7 +176,7 @@ describe("the system prompt's sections are byte-identical to the pre-registry as
     await A.setSessionInstructions(c, "Answer in one line.");
     await turn(full, c);
     expect(stripCodemode(lastSystem(c))).toEqual([["", [
-      ["preamble", `${PRE}\n${CODEMODE_HINT}\n${NET}`],
+      ["preamble", `${PRE}\n${CODEMODE_HINT}`],
       ["project_context", projectContext(fullWs)],
       ["plan_mode", PLAN],
       ["goal", GOAL],

@@ -52,9 +52,11 @@ describe("bash timeout (Stage 3.9w2)", () => {
     const n: any = createSafeBashTool({ maxLines: 100, maxBytes: 4096 });
     expect([said(n.description), n.outputLimits.maxLines, n.outputLimits.maxBytes]).toEqual([[100, 4096], 100, 4096]);
     expect(said(createSafeBashTool({ maxBytes: 1000 }).description)).toEqual([400, 1000]);
-    // the rest as it was (pi-durable's words without the temp file, then piayn's): only that sentence changed
+    // the rest as it was (pi-durable's words without the temp file, then piayn's): only that sentence changed (Stage
+    // 6.4c, D351: and piayn's first, "Runs in a sandbox that only sees the project folder.", went with the sandbox)
     const head = base.replace(" If truncated, full output is saved to a temp file.", "").replace(sentence, "S");
-    expect(tool.description.replace(sentence, "S").startsWith(`${head} Runs in a sandbox that only sees the project folder.`)).toBe(true);
+    expect(tool.description.replace(sentence, "S").startsWith(`${head} The timeout is `)).toBe(true);
+    expect(tool.description).not.toContain("sandbox");
   });
 
   test("a code mode script may wait on the longest bash call; code mode is on by default", () => {

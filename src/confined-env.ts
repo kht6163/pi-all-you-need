@@ -100,9 +100,10 @@ export function cwdInside(rootReal: string, cwd: string | undefined): string {
  * commands run via the project's shell script. `homePath`: HOME inside the sandbox (default: the root; only a bare
  * agent in tests); with another HOME (a scratch home the file tools cannot see) "~" paths are refused. The env answers
  * `piaynHome` with it (the bash tool's environment).
- * `unconfined` (Stage 4.7c, D220: a host-mode project, src/host-mode.ts): the file tools take any path the user can
- * reach (relative ones against the session's folder, "~" the user's HOME = homePath), the commands' folder may be
- * outside the root too; the env answers `piaynHostMode` true (the preamble says so).
+ * `unconfined` (Stage 4.7c, D220: a host-mode project; Stage 6.4a, D351: every local project the server runs): the
+ * file tools take any path the user can reach (relative ones against the session's folder, "~" the user's HOME =
+ * homePath), the commands' folder may be outside the root too; the env answers `piaynHostMode` true. Without it (tests
+ * only now) paths are confined to the root.
  */
 export function createConfinedEnv(root: string, shellPath: string, opts: { fs?: HelperPool; spillDir?: string; homePath?: string; cwd?: string; contextRoot?: string; unconfined?: boolean; log?: (line: string) => void } = {}) {
   const rootReal0 = realpathSync(root);

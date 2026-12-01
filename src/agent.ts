@@ -173,11 +173,6 @@ export type AgentOptions = {
   /** How a team start's cwd is checked in a project's folder (Stage 3.9b3, src/teams.ts FolderIo: the project's backend). */
   projectIo?: (projectId: string) => import("./teams.ts").FolderIo | undefined;
   /**
-   * Whether a project's tools run without the sandbox now (Stage 4.7c, D220, src/host-mode.ts): its sessions' preamble
-   * says so instead of the sandbox's words. Absent: never.
-   */
-  projectHostMode?: (projectId: string) => boolean;
-  /**
    * An SSH remote project's prompt side (Stage 3.9e, D165; undefined: a local project). Whether a session is remote is
    * decided from its project, never from its env (review I1): the project_context and skills sections of a remote
    * project never read this machine's folder of the same path.
@@ -211,7 +206,7 @@ export type AgentOptions = {
   provider?: ProviderStore;
   /** Without a provider store: a fixed model id (tests). */
   modelId?: string;
-  fs?: HelperPool; spillDir?: string; stub?: boolean; netNote?: string;
+  fs?: HelperPool; spillDir?: string; stub?: boolean;
   /** `piayn serve --thinking` / PIAYN_THINKING (default "off"); see THINKING_LEVELS. */
   thinkingLevel?: ThinkingLevel;
   /** Built-in providers' credentials (data/credentials.json); default: in memory (tests). */
@@ -438,13 +433,6 @@ export async function openAgent(opts: AgentOptions) {
     const e = input?.env?.piaynRemote;
     return e && typeof e.hostId === "string" ? { hostId: e.hostId } : undefined;
   };
-  /** A host-mode project's session (Stage 4.7c): its project's mode now, else its env's word (a session without meta). */
-  const hostModeOf = async (input: any): Promise<boolean> => {
-    const m: any = opts.projectHostMode ? await sectionMeta(input) : undefined;
-    const pid = m?.createdAt ? projectOf(m, opts.legacyProject?.()) : "";
-    if (pid) return opts.projectHostMode!(pid);
-    return input?.env?.piaynHostMode === true;
-  };
   /** Where a remote session's prompt files are looked for: its env's folders (the remote env), else its project's root. */
   const remoteWhere = (input: any, r: RemotePrompt): { cwd: string; root: string; top?: string } | undefined => {
     const env = input?.env;
@@ -479,26 +467,15 @@ export async function openAgent(opts: AgentOptions) {
           ] : []),
         ].join("\n");
       }
-      // a host-mode project (Stage 4.7c, D220): no sandbox, so not the sandbox's words (decided from the session's
-      // project, as the remote case; a local project's bytes below stay unchanged)
-      if (await hostModeOf(input)) {
-        return [
-          "You are piayn, a concise coding agent. Work in the project directory (the cwd section).",
-          "This project runs without a sandbox: bash and the file tools act on this computer as its user (the user's HOME, the network, paths outside the project too). Change nothing outside the project unless asked. Never rerun a command that was interrupted unless asked.",
-          DONE_CHECK,
-          ...(cm ? [
-            `Prefer one codemode script that batches independent tool calls (\`await Promise.allSettled([...])\`) over many single calls; its calls run on this computer too. In codemode scripts check \`exitCode\` of \`tools.bash\`.`,
-          ] : []),
-        ].join("\n");
-      }
+      // a local project (Stage 6.4a-c, D351: every one runs on this computer): the words a host-mode project's sessions
+      // had since Stage 4.7c (D220), byte for byte; the sandbox's words and its network note (netNote) are gone
       return [
-        "You are piayn, a concise coding agent. Work in the project directory (the cwd section); tools cannot reach files outside it.",
-        "bash runs in a sandbox with no network credentials. Never rerun a command that was interrupted unless asked.",
+        "You are piayn, a concise coding agent. Work in the project directory (the cwd section).",
+        "This project runs without a sandbox: bash and the file tools act on this computer as its user (the user's HOME, the network, paths outside the project too). Change nothing outside the project unless asked. Never rerun a command that was interrupted unless asked.",
         DONE_CHECK,
         ...(cm ? [
-          `Prefer one codemode script that batches independent tool calls (\`await Promise.allSettled([...])\`) over many single calls; its calls run in the same sandbox. In codemode scripts check \`exitCode\` of \`tools.bash\`.`,
+          `Prefer one codemode script that batches independent tool calls (\`await Promise.allSettled([...])\`) over many single calls; its calls run on this computer too. In codemode scripts check \`exitCode\` of \`tools.bash\`.`,
         ] : []),
-        opts.netNote ?? "",
       ].join("\n");
     },
   });

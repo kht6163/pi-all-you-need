@@ -372,11 +372,6 @@ export async function serve(opts: ServeOptions) {
     } catch (e: any) { log(`session ${sid}: its worktree ${maskAll(wt.path)} was not removed: ${maskAll(String(e?.message ?? e))}`); }
   };
 
-  const netNote = net === "proxy"
-    ? "Network: only public HTTP(S) through a filtering proxy (already configured via HTTPS_PROXY); local/private addresses are blocked."
-    : net === "allowlist"
-      ? "Network: only HTTPS/HTTP to allowlisted public hosts through a filtering proxy (already configured via HTTPS_PROXY)."
-      : "Network: none (sandbox networking is off).";
   const dbPath = join(paths.data, "piayn.sqlite");
   // No tool environment is built before the startup migration of the old default project's sessions (legacy.ts) is done:
   // a tool call resumed by Harness.open waits for it.
@@ -473,7 +468,6 @@ export async function serve(opts: ServeOptions) {
     mcp, // MCP servers (Stage 3.7b: accepted, used from Stage 3.7f)
     memory,
     modelPrices: prices,
-    netNote,
     ...(clockOffset ? { now: () => Date.now() + clockOffset } : {}), // now: only with PIAYN_CLOCK_OFFSET_MS (tests); no other option sets it
     onGoal: (id) => goalChanged(id),
     onMemory: (pid) => memoryChanged(pid),
@@ -488,7 +482,6 @@ export async function serve(opts: ServeOptions) {
     pipInstructions: join(paths.data, "pip.md"), // the owner's standing instructions for PiP (Stage 4.3c, D205)
     prComment: { gh: ghRunners.gh, ghWrite: ghRunners.ghWrite }, // PR comment (Stage 3.5b): the server's read runner (PR watch's) and its one write runner
     projectBackend: (id) => { const p = projects.get(id); if (!p) return undefined; try { return backends.get(p); } catch { return undefined; } }, // workflows' handoff files (Stage 5.2g, D276)
-    projectHostMode: (id) => { const p = projects.get(id); return !!p && hostModes!.active(p); }, // a host-mode project's preamble (Stage 4.7c, D220)
     projectIo: (id) => folderIo(id), // a team start's cwd checked in the project's folder (Stage 3.9b3: its backend)
     projectModel: (id) => projects.get(id)?.defaultModel,
     projectPath: (id) => projects.get(id)?.path, // a team member's cwd stays inside it (Stage 3.8f)

@@ -1,5 +1,6 @@
 // The bash tool: cwd = the session's project root (set by pi-durable from the env), hard timeout cap, smaller output cap, allowlisted environment.
-// The command itself runs through the environment's shell, which in piayn is the bwrap sandbox (see sandbox.ts).
+// The command itself runs through the environment's shell: the project's shell script on this computer (Stage 6.4a,
+// src/host-shell.ts hostShellScript), or an SSH host's.
 // Streamed output is masked at the execution level before it reaches pi.live / the transcript: exact known secret values
 // only (API key, $ENV header values, login token; vendor patterns and heuristics are display-only, see mask.ts), and
 // the last 128 characters are held back until more output arrives or the command ends, so a secret split across two
@@ -100,7 +101,7 @@ export function safeBash<B extends ReturnType<typeof createBashTool>>(base: B, o
   const maxBytes = opts.maxBytes ?? BASH_MAX_BYTES, maxLines = opts.maxLines ?? BASH_MAX_LINES;
   return {
     ...base,
-    description: `${base.description.replace(LIMITS_SENTENCE, () => limitsSentence(maxLines, maxBytes)).replace(/ If truncated, full output is saved to a temp file\./, "")} Runs in a sandbox that only sees the project folder. The timeout is ${defaultTimeout}s unless you pass \`timeout\` (seconds): give a long build, install or test run the time it needs, up to ${maxTimeout}s. Start servers, watchers and anything that should keep running with the background tool instead.`,
+    description: `${base.description.replace(LIMITS_SENTENCE, () => limitsSentence(maxLines, maxBytes)).replace(/ If truncated, full output is saved to a temp file\./, "")} The timeout is ${defaultTimeout}s unless you pass \`timeout\` (seconds): give a long build, install or test run the time it needs, up to ${maxTimeout}s. Start servers, watchers and anything that should keep running with the background tool instead.`,
     outputLimits: { ...(base as any).outputLimits, retain: "tail", maxBytes, maxLines },
     execute: async (args: any, api: any, context: any) => {
       const timeout = bashTimeout(args.timeout, defaultTimeout, maxTimeout);

@@ -131,7 +131,7 @@ describe("the win32 path flavor", () => {
 
 describe("the ssh_host section (§7.6)", () => {
   const linux: SshPlatform = { os: "linux", arch: "x86_64", flavor: "posix", home: "/home/u", family: "posix", shell: "bash", runtime: { kind: "node", path: "/usr/bin/node", version: "24.1.0" } };
-  const base = "as its user account, without a sandbox — the sandbox notes in the tool descriptions do not apply here. Paths, programs and the network are that host's; nothing on the piayn server is reachable. The account's files outside the project folder are reachable from bash: work inside the project folder unless the user asks otherwise.";
+  const base = "as its user account. Paths, programs and the network are that host's; nothing on the piayn server is reachable. The account's files outside the project folder are reachable from bash: work inside the project folder unless the user asks otherwise.";
   test("its bytes: the host's name, its stored OS and arch; Windows adds the shell; before a probe neither", () => {
     expect(sshHostSection("devbox", linux)).toBe(`Remote project: this session's tools run on the SSH host "devbox" (Linux x86_64) ${base}`);
     expect(sshHostSection("mac", { ...linux, os: "darwin", arch: "arm64" })).toBe(`Remote project: this session's tools run on the SSH host "mac" (macOS arm64) ${base}`);

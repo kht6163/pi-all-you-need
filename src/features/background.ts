@@ -22,15 +22,15 @@
  * the tasks that end a moment after (one courier per session, tellSoon). The agent's own stop sends nothing; a person's
  * stop of a notify task is told (Stage 4.9l, D256: the agent may be waiting for it; record `by: "person"`).
  *
- * The sandbox dies with the server (bwrap --die-with-parent): a server stop marks every running task "lost" at once,
+ * A task's process group dies with the server (ProjectSandboxes.stop; the service's cgroup, D350): a server stop marks every running task "lost" at once,
  * and a start finds the ones a crash left "running" and marks them so too (nothing pretends they still run). Records
  * (tasks.json) and logs stay across a restart; a message not sent yet is sent after it. Stage 4.6f (D217): a message's
  * request id is stored with its tasks before it goes (tellId), so a restart between the send and the mark sends the same
  * batch under the same id again, which the conversation places once (an admitted request id is an idempotent retry):
  * an end is told once, never twice and never not at all.
  *
- * Refused: an SSH remote project's session (its processes would run on the host, outside piayn's sandbox and beyond its
- * reach to stop them: background_remote), the switch off (background_off), the session's limit (background_limit). Plan
+ * Refused: an SSH remote project's session (its processes would run on the host, beyond piayn's reach to stop them:
+ * background_remote), the switch off (background_off), the session's limit (background_limit). Plan
  * mode and read-only sessions block the tool (plan.ts: it is not in ALWAYS_ALLOWED), as the other tool guards do.
  *
  * Routes:
@@ -158,7 +158,7 @@ export class BackgroundTasks {
     };
   }
 
-  /** Starts `command` in the session's folder and sandbox (see the head comment); throws BgRefused when it cannot. */
+  /** Starts `command` in the session's folder (see the head comment); throws BgRefused when it cannot. */
   async start(conversationId: string, command: string, notify: boolean, quietMinutes?: number): Promise<BgRecord> {
     if (this.closing) throw new BgRefused("The server is stopping.", "background_off");
     if (!this.enabled()) throw new BgRefused("Background tasks are off (Settings > Extensions).", "background_off");
@@ -173,7 +173,7 @@ export class BackgroundTasks {
       if (e instanceof ProjectError) throw new BgRefused(maskAll(e.message), e.code, e.status);
       throw e;
     }
-    if (p.host) throw new BgRefused("Background tasks are not available for a project on an SSH host: their processes would run on the host, outside piayn's sandbox. Run the command with bash instead (with a timeout), or start it on the host yourself.", "background_remote");
+    if (p.host) throw new BgRefused("Background tasks are not available for a project on an SSH host: their processes would run on the host, where piayn cannot stop them. Run the command with bash instead (with a timeout), or start it on the host yourself.", "background_remote");
     const b = this.deps.backends.get(p);
     if (!b.spawn) throw new BgRefused("This project cannot run background tasks.", "background_remote");
     const cwd = (await sessionFolder(agent, conv, p.path, false)) ?? p.path;
