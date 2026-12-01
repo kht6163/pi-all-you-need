@@ -155,8 +155,9 @@ what is inside them are refused (`project_in_piayn_home`: every command, worktre
 run over piayn's sessions and keys), and a folder that holds them (`$HOME`, `/`) is added only after a warning (the
 folder picker shows it; press 열기 again). Another folder inside `$PIAYN_HOME` (the old `workspace/`, your own) is a
 folder like any other. A project an older version added there is kept, and the server logs a warning about it at
-every start. While a project holds `$PIAYN_HOME` (or `~/.ssh`, the ssh client's folder…), **SSH remote projects** stay
-off (`ssh_unsafe_project`: their guard still compares the projects); `gh`, push and MCP no longer do.
+every start. `gh`, push, MCP and **SSH remote projects** (since Stage 6.6a) no longer compare the project list with what
+they depend on: a project that holds `$PIAYN_HOME`, `~/.ssh` or the ssh client's folder stops none of them (MCP still
+refuses an argument that reaches piayn's own files).
 > **WARNING:** the agent has your account's power. It can read and change every file the server user can (your other
 > projects, `~/.ssh`, `~/.pi`, piayn's own `$PIAYN_HOME/data/` with provider keys and sign-ins), reach every address
 > this computer can, and call piayn's own API (switch extensions on, approve an MCP server, confirm a push).

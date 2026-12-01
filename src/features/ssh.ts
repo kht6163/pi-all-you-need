@@ -82,16 +82,14 @@ export function registerSshRoutes(d: SshRouteDeps): SshFeature {
   const { route, json, log, extensions } = d;
   const env = d.env ?? process.env;
   // (Stage 3.9j, D172) the remote helper bundle, built now from the sources the server started with and pinned, whatever
-  // the switch: the SSH guard no longer refuses a project at the piayn checkout (piayn developed in piayn), since what a
-  // host runs cannot change before a restart
+  // the switch: what a host runs cannot change before a restart (a project at the piayn checkout, piayn developed in
+  // piayn, was refused by the SSH guard before; since Stage 6.6a, D355, the guard compares no project at all)
   remoteHelperBundle().catch((e) => log(`ssh: cannot bundle the remote helper (SSH installs fail until a restart): ${e instanceof Error ? e.message : String(e)}`));
   const enabled = () => extensions.isEnabled(SSH_EXTENSION);
   const hosts = new SshHosts({ file: join(d.home, SSH_PATHS.hosts), log: (l) => log(l) });
   hosts.load();
   const transport = createSshTransport({
     home: d.home, hosts, enabled, env, log: (l) => log(l),
-    // the guard's projects: the local ones only (a remote project's path is not this machine's, §5.6)
-    projects: () => d.projects.list().map((p) => ({ path: p.path, name: p.name })),
     ...d.transport,
   });
 

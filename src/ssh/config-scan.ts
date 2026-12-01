@@ -1,7 +1,9 @@
 /**
  * The static read of the owner's ssh config (Stage 3.9c, D162; the wiki's SSH remote projects design §5.6, Q9, review
- * S4): the folders the guard (src/ssh/guard.ts) keeps out of every local project, found WITHOUT running ssh. `ssh -G`
- * would run the config's `Match exec` before the guard it is meant to feed, and it prints %h / ~ unexpanded.
+ * S4): whether the config can be checked (src/ssh/guard.ts: config_error otherwise) and whether it has a Match exec,
+ * found WITHOUT running ssh. `ssh -G` would run the config's `Match exec` before the guard it is meant to feed, and it
+ * prints %h / ~ unexpanded. (The folders it collects were the list the guard kept out of every local project until
+ * Stage 6.6a, D355: no caller reads them now.)
  *
  * Read: PIAYN_SSH_CONFIG or ~/.ssh/config of the account's pw_dir, and every Include (absolute, ~, ${ENV}, %d / %u,
  * a relative name in ~/.ssh, glob(7) wildcards; depth 16, 64 files, 256 KiB each; every line, whatever Host / Match

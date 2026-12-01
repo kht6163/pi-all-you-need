@@ -2,7 +2,8 @@
 // fake ssh — a master up (its argv, the made env, its own group, the pidfile), channels that run remote commands
 // (no config, no fallback), the channel budget (short slots, a session's long runs, a reclaim, ssh_busy for that
 // request only), a refusal lowering the limit, every failure classified and failed (backoff on a fake clock) or
-// latched, config_changed on a changed config, the guard's latch and its end, socket_path_long, remote_is_server,
+// latched, config_changed on a changed config, the config guard's latch and its end (no project compared since Stage
+// 6.6a, D355: tests/ssh-routes.test.ts "(Stage 6.6a, D355)"), socket_path_long, remote_is_server,
 // the client missing or too old, the ProxyJump chain rebuilt, a dropped master, the probe hook, the idle exit, the
 // switch off, the startup reap. With the private sshd (skipped without one): a real master and channel through
 // -F /dev/null, a ProxyJump chain through two sshds rebuilt by piayn, sshd's MaxSessions refusal.
@@ -32,7 +33,7 @@ const text = (s: ReadableStream<Uint8Array>) => new Response(s).text();
 const enc = (s: string) => new TextEncoder().encode(s);
 let n = 0;
 
-type Rig = { f: FakeSsh; home: string; run: string; hosts: SshHosts; t: SshTransport; logs: string[]; clock: { now: number }; projects: { path: string; name: string }[]; on: { v: boolean }; add: (dest: string, extra?: Record<string, unknown>) => Promise<string> };
+type Rig = { f: FakeSsh; home: string; run: string; hosts: SshHosts; t: SshTransport; logs: string[]; clock: { now: number }; on: { v: boolean }; add: (dest: string, extra?: Record<string, unknown>) => Promise<string> };
 /** A transport over a fake ssh in a fresh home (a fake clock only when asked: the backoff tests). */
 function rig(fo: FakeSshOptions = {}, o: Partial<SshTransportOptions> & { clock?: boolean; env?: Record<string, string | undefined>; f?: FakeSsh } = {}): Rig {
   const f = o.f ?? fakeSsh(tmp, { config: "Host devbox\n  HostName 192.0.2.5\n", ...fo });
@@ -41,10 +42,9 @@ function rig(fo: FakeSshOptions = {}, o: Partial<SshTransportOptions> & { clock?
   hosts.load();
   const logs: string[] = [];
   const clock = { now: Date.now() };
-  const projects: { path: string; name: string }[] = [];
   const on = { v: true };
   const t = createSshTransport({
-    home, hosts, projects: () => projects, enabled: () => on.v, log: (l) => logs.push(l), env: o.env ?? sshEnv(f),
+    home, hosts, enabled: () => on.v, log: (l) => logs.push(l), env: o.env ?? sshEnv(f),
     readyMs: 10_000, ...(o.clock ? { now: () => clock.now } : {}), ...o,
   });
   rigs.push(t);
@@ -52,7 +52,7 @@ function rig(fo: FakeSshOptions = {}, o: Partial<SshTransportOptions> & { clock?
     const r = await t.resolve({ dest, ...(extra.user ? { user: extra.user as string } : {}), ...(extra.port ? { port: extra.port as number } : {}) });
     return (await hosts.add({ dest, ...extra }, { approved: r.hash, addedBy: "test" })).id;
   };
-  return { f, home, run: join(home, SSH_PATHS.run), hosts, t, logs, clock, projects, on, add };
+  return { f, home, run: join(home, SSH_PATHS.run), hosts, t, logs, clock, on, add };
 }
 const refusedCode = async (p: Promise<unknown>) => { try { await p; return "ok"; } catch (e: any) { return e?.code ?? String(e); } };
 
@@ -267,20 +267,26 @@ describe("failures (§5.5): classified from ssh's own words; failed ones back of
     expect((await b.t.connect(hid)).state).toBe("ready");
   });
 
-  test("the guard: a local project holding $PIAYN_HOME latches every host unsafe_project {project, what} before any -G; gone, the next request connects", async () => {
+  test("the config guard: a config the static scan cannot check latches every host config_error before any -G (logged, no params), refuses a resolve, a scan and a channel; fixed, [test] connects", async () => {
     const f = fakeSsh(tmp, { config: "Host devbox\n  HostName 192.0.2.13\nHost other\n  HostName 192.0.2.14\n" });
     const b = rig({}, { f });
     const hid = await b.add("devbox"), oid = await b.add("other");
     await b.t.connect(oid);
+    const good = readFileSync(f.config, "utf8");
+    // (any line counts, whatever Host block it is in: a condition is decided at connect time)
+    writeFileSync(f.config, `${good}Host elsewhere\n  ProxyCommand no-such-proxy-${TAG} %h\n`);
     const before = f.calls().length;
-    b.projects.push({ path: b.home, name: "Home" });
-    expect(await b.t.connect(hid)).toMatchObject({ state: "latched", reason: "unsafe_project" });
-    expect(b.t.state(oid)).toMatchObject({ state: "latched", reason: "unsafe_project" });
-    expect(f.calls().slice(before).filter((c) => c.mode === "resolve" || c.mode === "master")).toEqual([]);
-    try { await b.t.channels.open(hid, { command: "true", kind: "short" }); } catch (e: any) { expect([e.code, e.params]).toEqual(["ssh_unsafe_project", { project: "Home", what: "PIAYN_HOME" }]); }
-    expect(b.logs.some((l) => l.includes('project "Home" holds PIAYN_HOME'))).toBe(true);
-    expect(b.t.detail(hid)).toEqual({ params: { project: "Home", what: "PIAYN_HOME" } }); // (GET /api/ssh's per-host params)
-    b.projects.pop();
+    expect(await b.t.connect(hid)).toMatchObject({ state: "latched", reason: "config_error" });
+    expect(b.t.state(oid)).toMatchObject({ state: "latched", reason: "config_error" });
+    expect(await refusedCode(b.t.channels.open(hid, { command: "true", kind: "short" }))).toBe("ssh_config_error");
+    expect(await refusedCode(b.t.resolve({ dest: "devbox" }))).toBe("ssh_config_error");
+    expect(await refusedCode(b.t.scan(hid))).toBe("ssh_config_error");
+    // (none of them ran ssh: no -G, no master, no scan)
+    expect(f.calls().slice(before).map((c) => c.mode)).toEqual([]);
+    expect(b.logs.some((l) => l.startsWith("ssh: the ssh config cannot be checked (") && l.includes("is not on /usr/bin:/bin"))).toBe(true);
+    expect(b.t.detail(hid)).toEqual({}); // (GET /api/ssh's per-host params: none for this reason)
+    writeFileSync(f.config, good);
+    expect((await b.t.connect(hid)).state).toBe("ready");
     expect((await b.t.channels.open(hid, { command: "true", kind: "short" }).then((c) => c.exited)).code).toBe(0);
     expect(await refusedCode(b.t.resolve({ dest: "devbox" }))).toBe("ok");
   });

@@ -114,8 +114,6 @@ export type ChannelHost = {
   reclaim?: () => Promise<boolean>;
   /** the wait for a slot (SSH_LIMITS.channelWaitMs; tests) */
   waitMs?: number;
-  /** before every spawn ($PIAYN_HOME only: a channel reads no config); throws to refuse */
-  check: () => void;
   refused: (limit: number) => void;
 };
 
@@ -156,7 +154,6 @@ class MuxChannel implements SshChannel {
   private attempt(): void {
     let p: ReturnType<typeof Bun.spawn>;
     try {
-      this.h.check();
       const argv = channelArgs(this.h.sock, this.req.command);
       spawnCheck(this.h.ctx, "channel", argv);
       const cmd = this.h.setpriv ? [this.h.setpriv, "--pdeathsig", "KILL", "--", this.h.ctx.ssh.real, ...argv] : [this.h.ctx.ssh.real, ...argv];

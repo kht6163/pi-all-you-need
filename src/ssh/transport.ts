@@ -5,10 +5,11 @@
  *
  * A request on a host (channels.open, the [test] button) goes through ensureReady:
  * - the switch on (else ssh_off), the host there (no_such_host);
- * - latched: the reason's refusal (unsafe_project is checked again first: the project list may have changed);
- *   failed before its retryAt: the reason's refusal; connecting: waits for that start; ready: goes on;
- * - else a start: the client (client_missing / client_too_old), the socket path (socket_path_long), the guard before
- *   the config-reading -G (unsafe_project / config_error: every host is latched and every master stopped), the resolve
+ * - latched: the reason's refusal; failed before its retryAt: the reason's refusal; connecting: waits for that start;
+ *   ready: goes on;
+ * - else a start: the client (client_missing / client_too_old), the socket path (socket_path_long), the config guard
+ *   before the config-reading -G (config_error: every host is latched and every master stopped; no project is compared
+ *   since Stage 6.6a, D355), the resolve
  *   and its hash against the approved one (config_changed), the resolved name against this machine (remote_is_server;
  *   the tests' self switch lets the fake and the private sshd through), the guard again, the master (src/ssh/master.ts)
  *   with the rebuilt ProxyJump chain, its readiness (failed / latched by what its stderr says), then the probe (a hook:
@@ -43,7 +44,6 @@ import {
   SSH_ENV, SSH_LIMITS, SSH_PATHS, SSH_REASONS, type SshChannel, type SshChannelRequest, type SshChannels, type SshEvent, type SshHost,
   type SshAuthEvent, type SshHostStatus, type SshReason,
 } from "./types.ts";
-import type { GuardedProject } from "../github.ts";
 import { errLine, maskClip } from "../mask.ts";
 
 /** A channel request with what 3.9e knows about the turn: `interactive` — a person waits for it (the auth relay, 3.9c2). */
@@ -68,12 +68,10 @@ export type SshTransportOptions = {
   /** $PIAYN_HOME */
   home: string;
   hosts: SshHosts;
-  /** the local projects (ProjectStore.list), read at each guard check */
-  projects: () => readonly GuardedProject[];
   /** the switch */
   enabled: () => boolean;
   log: (line: string) => void;
-  /** the server's environment (the variables of SSH_ENV, SSH_AUTH_SOCK, the guard's folders); process.env by default */
+  /** the server's environment (the variables of SSH_ENV, SSH_AUTH_SOCK, the config's ${VAR}); process.env by default */
   env?: Record<string, string | undefined>;
   now?: () => number;
   /** tests: the master's readiness time (SSH_LIMITS.readyMs) and a host's idle time (its idleMin minutes) */
@@ -99,7 +97,7 @@ export type SshTransport = {
   state(hostId: string): SshHostStatus | undefined;
   /** Every listed host's state: the SSE `event: ssh` payload (rev: the host list's, SshHosts.rev). */
   event(): SshEvent;
-  /** A failed or latched host's reason params ({project, what}, {version, min}); how its live master logged in. */
+  /** A failed or latched host's reason params ({version, min}, {os} …); how its live master logged in. */
   detail(hostId: string): { params?: Record<string, unknown>; login?: "password" | "key" };
   /** `event: ssh-auth` (the login questions; their answers never come back). */
   onAuth(cb: (e: SshAuthEvent) => void): () => void;
@@ -208,13 +206,7 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
     if (!c.ok) o.log(`ssh: ${c.reason === "client_missing" ? "no ssh client found" : `the ssh client is too old (${c.params.version}, at least ${c.params.min})`}: every SSH host is ${c.reason}`);
     if (c.ok && !setpriv) o.log(`ssh: ${"/usr/bin/setpriv"} is missing: a master is not killed with the server (the next start reaps it)`);
   });
-  /** the client once checked (the guard's binary folders) */
-  let clientCache: ClientState | undefined;
-  void clientP.then((c) => { clientCache = c; });
-  const guard: SshGuard = createSshGuard({
-    home: o.home, projects: o.projects, env, userHome: u.homedir, user: u.username, config, uid: process.getuid?.(),
-    binaries: () => (clientCache?.ok ? [clientCache.ssh.path, clientCache.ssh.real, clientCache.sftp?.path, clientCache.sftp?.real] : []),
-  });
+  const guard: SshGuard = createSshGuard({ home: o.home, env, userHome: u.homedir, user: u.username, config });
 
   const nameOf = (id: string) => o.hosts.get(id)?.name ?? id;
   const say = (id: string, text: string) => o.log(`[ssh ${nameOf(id)}] ${text}`);
@@ -268,14 +260,12 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
 
   // ---- the guard's latch ------------------------------------------------------------------------------------------
   const latchAll = (a: Exclude<GuardAnswer, { ok: true }>) => {
-    const params = a.reason === "unsafe_project" ? { ...a.params } : undefined;
-    if (a.reason === "unsafe_project") o.log(`ssh: not run while project "${a.params.project}" holds ${a.params.what} (remove that project; every SSH host waits)`);
-    else o.log(`ssh: the ssh config cannot be checked (${maskClip(a.detail, 300)}): every SSH host waits until it is fixed`);
+    o.log(`ssh: the ssh config cannot be checked (${maskClip(a.detail, 300)}): every SSH host waits until it is fixed`);
     for (const h of o.hosts.list()) {
       const c = conn(h.id);
       if (stateOf(h.id).state === "off") continue;
       void stop(c, "keep");
-      states.set(h.id, "latched", a.reason, params);
+      states.set(h.id, "latched", a.reason);
     }
   };
 
@@ -379,10 +369,6 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
     if (!ctx) throw reasonError("client_missing");
     return openChannel({
       ctx, sock: socketPath(run, c.id), setpriv, budget: c.budget, waitMs: o.channelWaitMs, reclaim: reclaim ? () => reclaim!(c.id) : undefined,
-      check: () => {
-        const a = guard.homeCheck();
-        if (!a.ok) { latchAll(a); throw reasonError(a.reason, a.reason === "unsafe_project" ? { ...a.params } : undefined); }
-      },
       refused: (limit) => say(c.id, `channel refused, limit now ${limit}`),
     }, req);
   };
@@ -411,10 +397,6 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
     for (let round = 0; round < 3; round++) {
       const s = stateOf(id);
       if (s.state === "off") states.set(id, "idle");
-      if (s.state === "latched" && s.reason === "unsafe_project") {
-        const g = guard.check();
-        if (g.ok) { say(id, "the unsafe project is gone: the host may connect again"); states.set(id, "idle"); }
-      }
       const cur = stateOf(id);
       if (cur.state === "latched") throw reasonError(cur.reason!, cur.params);
       if (cur.state === "failed" && now() < (cur.retryAt ?? 0)) throw reasonError(cur.reason!, cur.params);
@@ -474,7 +456,7 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
       const steps: { t: Target; via: Hop[] }[] = [...r.hops.map((hop, i) => ({ t: { ...(config ? { config } : {}), ...hop }, via: r.hops.slice(0, i) })), { t: target, via: r.hops }];
       for (const step of steps) {
         const g = guard.check();
-        if (!g.ok) throw reasonError(g.reason, g.reason === "unsafe_project" ? { ...g.params } : undefined);
+        if (!g.ok) throw reasonError(g.reason);
         const proxy = step.via.length ? hopProxyCommand({ ssh: ctx.ssh.real, ...(config ? { config } : {}), knownHosts: all, hops: step.via }) : undefined;
         let keys: Awaited<ReturnType<typeof scanOne>>;
         try { keys = await scanOne(ctx, step.t, proxy); } catch (e) { if (out.length) break; throw e; }
@@ -541,7 +523,7 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
       const c = conns.get(id);
       if (!cl.ok || !cl.sftp || !stillPinned(cl.sftp) || !c?.master || c.master.done()) return null;
       const argv = sftpArgs(socketPath(run, id));
-      if (!allowedSshArgs("sftp", argv) || !guard.homeCheck().ok) return null;
+      if (!allowedSshArgs("sftp", argv)) return null;
       // a session on the master like a channel: it takes a short slot
       let slot;
       try { slot = await c.budget.take({ kind: "short" }, { reclaim: reclaim ? () => reclaim!(id) : undefined, waitMs: o.channelWaitMs }); } catch { return null; }
@@ -589,7 +571,7 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
       const cl = await clientP;
       if (!cl.ok) throw reasonError(cl.reason, cl.reason === "client_too_old" ? cl.params : undefined);
       const g = guard.check();
-      if (!g.ok) throw reasonError(g.reason, g.reason === "unsafe_project" ? { ...g.params } : undefined);
+      if (!g.ok) throw reasonError(g.reason);
       const scan = scanSshConfig({ file: config, home: u.homedir, user: u.username, env, cwd: run });
       try {
         return await resolveTarget({ ssh: cl.ssh, cwd: run, from: env }, { ...(config ? { config } : {}), ...t }, { home: u.homedir, matchExec: scan.matchExec });

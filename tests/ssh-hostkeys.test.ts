@@ -30,7 +30,7 @@ function rig(target: SshTarget, o: { now?: () => number } = {}) {
   const hosts = new SshHosts({ file: join(home, SSH_PATHS.hosts) });
   hosts.load();
   const logs: string[] = [];
-  const t = createSshTransport({ home, hosts, projects: () => [], enabled: () => true, log: (l) => logs.push(l), env: sshEnv(target), ...o });
+  const t = createSshTransport({ home, hosts, enabled: () => true, log: (l) => logs.push(l), env: sshEnv(target), ...o });
   rigs.push(t);
   const add = async (dest: string) => { const r = await t.resolve({ dest }); return (await hosts.add({ dest }, { approved: r.hash, addedBy: "t" })).id; };
   return { home, hosts, t, logs, add, file: join(home, SSH_PATHS.knownHosts) };

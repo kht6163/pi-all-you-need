@@ -3,7 +3,7 @@
 // resolve, add (expect: the summary's hash), edit, approve after config_changed, test, disconnect, remove (host_in_use
 // while a remote project uses it), the SSH_ERRORS codes with their statuses and params, `event: ssh` on an open
 // stream, the peer in the log, the switch off, and the shared per-minute cap of the config-reading calls (last: it
-// holds for a minute).
+// holds for a minute). Since Stage 6.6a (D355) a local project holding $PIAYN_HOME and the ssh folders stops nothing.
 // Run:
 //   bun test tests/ssh-routes.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
@@ -116,6 +116,25 @@ describe("/api/ssh", () => {
     const a = await c.post(`/api/ssh/hosts/${id}/approve`, { expect: now.hash });
     expect([a.status, a.j.host.approved, a.j.host.state]).toEqual([200, now.hash, "idle"]);
     expect((await c.post(`/api/ssh/hosts/${id}/test`, {})).j.status.state).toBe("ready");
+  });
+
+  test("(Stage 6.6a, D355) a local project holding $PIAYN_HOME, the ssh client's and the config's folders stops no SSH host: resolve, a new master and its channel go on", async () => {
+    // (until 6.6a every host latched ssh_unsafe_project while such a project was listed: a project at ~ stopped SSH)
+    const p = await c.post("/api/projects", { path: tmp, holdsHome: true });
+    expect(p.status).toBe(201);
+    const evBefore = events.length;
+    try {
+      expect((await c.post("/api/ssh/resolve", { dest: "devbox" })).status).toBe(200);
+      expect((await c.post(`/api/ssh/hosts/${id}/disconnect`, {})).j).toEqual({ ok: true });
+      const before = f.calls().length;
+      const t = await c.post(`/api/ssh/hosts/${id}/test`, {});
+      expect([t.status, t.j.status.state, t.j.status.reason]).toEqual([200, "ready", undefined]);
+      expect(f.calls().slice(before).map((x) => x.mode)).toContain("master");
+      await poll("event: ssh ready", () => events.slice(evBefore).some((e) => e.hosts.some((h: any) => h.id === id && h.state === "ready")), { ms: 5000 });
+      expect(events.slice(evBefore).flatMap((e) => e.hosts.filter((h: any) => h.id === id).map((h: any) => h.state))).not.toContain("latched");
+    } finally {
+      expect((await c.post(`/api/projects/${p.j.id}/remove`, {})).status).toBe(200);
+    }
   });
 
   test("remove: host_in_use {count} while a remote project uses the host; a free one goes (its master stopped)", async () => {

@@ -14,7 +14,7 @@ export const isFailedReason = (r: SshReason): boolean => (SSH_FAILED_REASONS as 
 export const backoffMs = (n: number): number => Math.min(SSH_LIMITS.backoffMs.first * 2 ** Math.max(0, n - 1), SSH_LIMITS.backoffMs.max);
 
 export type HostStatusFull = SshHostStatus & {
-  /** the reason's params (unsafe_project {project, what}, client_too_old {version, min}) for the refusal */
+  /** the reason's params (client_too_old {version, min}, os_unsupported {os} …) for the refusal */
   params?: Record<string, unknown>;
   /** failures in a row (the backoff's n) */
   failures: number;

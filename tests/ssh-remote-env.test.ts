@@ -43,7 +43,7 @@ beforeAll(async () => {
   mkdirSync(spill, { recursive: true, mode: 0o700 });
   const hosts = new SshHosts({ file: join(home, SSH_PATHS.hosts) });
   hosts.load();
-  t = createSshTransport({ home, hosts, projects: () => [], enabled: () => true, log: () => {}, env: sshEnv(f) });
+  t = createSshTransport({ home, hosts, enabled: () => true, log: () => {}, env: sshEnv(f) });
   remote = createSshRemote({ transport: t, hosts, projects: { get: (id) => projects.find((p) => p.id === id), listAll: () => projects }, enabled: () => true, log: () => {}, spillDir: spill, env: sshEnv(f) });
   const r = await t.resolve({ dest: "devbox" });
   hostId = (await hosts.add({ dest: "devbox" }, { approved: r.hash, addedBy: "t" })).id;
@@ -146,7 +146,7 @@ describe("beyond the suite", () => {
     const hosts = new SshHosts({ file: join(h2, SSH_PATHS.hosts) });
     hosts.load();
     const logs: string[] = [];
-    t2 = createSshTransport({ home: h2, hosts, projects: () => [], enabled: () => true, log: (l) => logs.push(l), env: sshEnv(d) });
+    t2 = createSshTransport({ home: h2, hosts, enabled: () => true, log: (l) => logs.push(l), env: sshEnv(d) });
     mkdirSync(join(h2, "spill"), { recursive: true, mode: 0o700 });
     r2 = createSshRemote({ transport: t2, hosts, projects: { get: (id) => list.find((p) => p.id === id), listAll: () => list }, enabled: () => true, log: (l) => logs.push(l), spillDir: join(h2, "spill"), env: sshEnv(d) });
     const r = await t2.resolve({ dest: d.alias });

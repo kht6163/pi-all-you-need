@@ -363,9 +363,9 @@ export function ghPath(from: Record<string, string | undefined> = process.env): 
 }
 
 // ---- the unsafe-project guard's folders (Stage 3.4z, D117; security review S1). Since Stage 6.5j (D354) no gh, push or
-// token call looks at the projects, since 6.5k no MCP server; what is left here serves MCP's argument guard
-// (sensitiveHostPaths, holds: an argument reaching piayn's own files) and the guards that still compare projects
-// (src/ssh/guard.ts, src/host-mode.ts) until they go too. (unsafeProject has no caller in src/ now: tests only.)
+// token call looks at the projects, since 6.5k no MCP server, since 6.6a (D355) no SSH host; what is left here serves
+// MCP's argument guard (sensitiveHostPaths, holds: an argument reaching piayn's own files). (unsafeProject,
+// unsafeProjects and projectInside have no caller in src/ now: tests only, until the next name clean-up.)
 /** A registered project as the guard sees it (src/projects.ts Project: its folder and its name). */
 export type GuardedProject = { readonly path: string; readonly name: string };
 /** A folder a host process of the server depends on, and what it is (for the log and the note: never shown as a path). */
@@ -404,7 +404,7 @@ export const holds = (outer: string, inner: string): boolean => outer === inner 
 
 /**
  * The server's sensitive folders (Stage 3.4z; since Stage 6.5j, D354, no gh or push call compares them with the
- * projects; MCP's argument guard and the SSH and host-mode guards still use them): $PIAYN_HOME; gh's config folder
+ * projects, since 6.6a, D355, no SSH host; MCP's argument guard still uses them): $PIAYN_HOME; gh's config folder
  * ($GH_CONFIG_DIR, else $XDG_CONFIG_HOME/gh, else $HOME/.config/gh: hosts.yml, config.yml with its http_unix_socket);
  * the binaries' folders (and their targets' when they are links); $XDG_RUNTIME_DIR and the D-Bus socket's folder (the
  * keyring that holds gh's token); tmux's socket folder (/tmp/tmux-<uid>, $TMUX_TMPDIR's, the running tmux's: the
