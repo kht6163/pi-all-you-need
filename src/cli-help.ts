@@ -66,9 +66,10 @@ piayn service uninstall [--force]
   Run the server as a systemd user service (src/service.ts): the unit file piayn.service in
   $XDG_CONFIG_HOME/systemd/user (default ~/.config/systemd/user) starts
   \`<this bun> <this checkout>/bin/piayn.ts serve --supervise <serve options>\` in this checkout, with
-  KillMode=control-group (every process the server started ends with the service; inside it, serve --supervise stops
-  what a server left in its cgroup before it starts the server again, so a command you add to the unit, such as
-  ExecStartPost=, is stopped then too) and Restart=on-failure.
+  KillMode=mixed (every process the server started ends with the service: a stop's SIGTERM goes to serve --supervise,
+  which stops the server and then what is left in its cgroup, as it does before it starts the server again, so a
+  command you add to the unit, such as ExecStartPost=, is stopped then too; systemd SIGKILLs anything still there)
+  and Restart=on-failure.
   It gets this shell's PATH and the PIAYN_* settings set here (no key: give those with systemctl --user edit piayn).
   piayn never runs systemctl: it prints the commands (systemctl --user daemon-reload,
   systemctl --user enable --now piayn, journalctl --user -u piayn -f).

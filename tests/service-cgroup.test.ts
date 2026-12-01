@@ -2,7 +2,7 @@
 // of a piayn service: never in a tmux server's or a login session's scope, where the user's shells are) and reapCgroup
 // on a fake cgroup folder (the processes are this test's own; each pid's cgroup comes from a map, so a pid listed but
 // in another cgroup — one that came round again — and this process are left alone); supervise() stopping what a server
-// left before it starts it again, only when it was given the service's cgroup; a supervisor started here with
+// left before it starts it again and (Stage 6.5l) before it exits on a stop, only when it was given the service's cgroup; a supervisor started here with
 // INVOCATION_ID set does not take itself for one. No real cgroup is written or read for its members, no systemd. Run:
 //   bun test tests/service-cgroup.test.ts
 import { afterAll, describe, expect, test } from "bun:test";
@@ -163,6 +163,40 @@ if (n === 1) {
       "restarting the server",
       "server up again (pid N)",
       "the server stopped (code 0); exiting",
+    ]);
+  }, 20_000);
+
+  test("(Stage 6.5l, D354) in the service, a stop (KillMode=mixed: the SIGTERM is the supervisor's only): the server stops, then what it left is stopped before the supervisor exits", async () => {
+    // the child: a daemon of its own session in the fake cgroup, ready, then the unit's stop (SIGTERM to the supervisor,
+    // this test's process); it ends by the SIGTERM the supervisor passes on
+    const stopper = join(tmp, "stopper.ts");
+    writeFileSync(stopper, `
+import { spawn } from "node:child_process";
+import { appendFileSync, writeFileSync } from "node:fs";
+const [procs, seen, tag] = process.argv.slice(2);
+const d = spawn("sleep", ["66." + tag], { detached: true, stdio: "ignore" });
+d.unref();
+appendFileSync(procs, d.pid + "\\n");
+writeFileSync(seen + ".pid", String(d.pid));
+process.send?.({ type: "ready" });
+setTimeout(() => process.kill(process.ppid, "SIGTERM"), 100);
+setInterval(() => {}, 1000);
+`);
+    const path = `${USER_SVC}/app.slice/piayn.service`;
+    const c = fakeCgroup("stop", path, [process.pid]);
+    const seen = join(tmp, "stop-seen"), lines: string[] = [];
+    const cgroupOf = (pid: number) => (readFileSync(join(c.dir, "cgroup.procs"), "utf8").split("\n").includes(String(pid)) && ours(pid) ? path : undefined);
+    const exit = await supervise({
+      cmd: [BUN, stopper, join(c.dir, "cgroup.procs"), seen, TAG], base: 10, log: (l) => lines.push(l),
+      cgroup: { unit: c.unit, reap: () => reapCgroup(c, { cgroupOf, termMs: 1000 }) },
+    });
+    const daemon = Number(readFileSync(`${seen}.pid`, "utf8"));
+    started.add(daemon);
+    expect([exit, alive(daemon)]).toEqual([0, false]);
+    expect(lines).toEqual([
+      "running as the systemd service piayn.service: what a server leaves in its cgroup is stopped before it starts again",
+      "SIGTERM: stopping the server",
+      "stopped 1 process the server left in piayn.service's cgroup",
     ]);
   }, 20_000);
 

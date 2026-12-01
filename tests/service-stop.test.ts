@@ -1,0 +1,63 @@
+// (Stage 6.5l, D354; D350) What a running bash command's run becomes when the server stops, as the systemd unit's stop
+// delivers it (src/service.ts unitText, src/supervise.ts): with KillMode=mixed the SIGTERM is the supervisor's, passed
+// on to the server, whose own shutdown ends the command: after the next start the call is "interrupted" (the model is
+// told it may have partly run). With KillMode=control-group (Stage 6.4n) systemd sent every process of the unit the
+// SIGTERM at once, and a command that died before the server's shutdown began was recorded as its own result, exit 143
+// (here: its process group SIGTERMed 20 ms before the server). No systemd: a test server and signals. Run:
+//   bun test tests/service-stop.test.ts
+import { describe, expect, test } from "bun:test";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { client, newSession, pollState, send } from "./helpers/http.ts";
+import { startServer } from "./helpers/server.ts";
+
+cleanEnv();
+const tmp = tmpHome("piayn-service-stop-");
+
+/**
+ * The process groups of the projects' commands (data/run/pgids/host/<project>/<pid>: "pid pgid starttime"): none yet
+ * while the folder or a file is not there or not whole (the shell writes it with printf; never a 0 or 1 to signal).
+ */
+function commandGroups(home: string): number[] {
+  const base = join(home, "data", "run", "pgids", "host"), out: number[] = [];
+  try {
+    for (const p of readdirSync(base)) for (const f of readdirSync(join(base, p))) out.push(Number(readFileSync(join(base, p, f), "utf8").trim().split(/\s+/)[1]));
+  } catch { return []; }
+  return out.every((g) => Number.isSafeInteger(g) && g > 1) ? out : [];
+}
+
+/** A command running in a session, the stop as `how` delivers it, a new start: the call's card after it. */
+async function stopDuring(name: string, how: (server: number, groups: number[]) => Promise<void>) {
+  const home = join(tmp, name);
+  let s = await startServer({ home, seedProject: true });
+  try {
+    const c = client(s.base);
+    const id = await newSession(c);
+    await send(c, id, "STUB_BASH:echo started; sleep 30; echo done");
+    await pollState(c, id, (st) => (st.items ?? []).some((i: any) => i.type === "tool" && i.status === "running"), { what: "the command running" });
+    const groups = await pollState(c, id, () => { const g = commandGroups(home); return g.length ? g : undefined; }, { what: "its process group" });
+    await how(s.pid, groups);
+    await s.stop();
+    s = await startServer({ home });
+    const st = await pollState(client(s.base), id, (x) => !x.busy && (x.items ?? []).find((i: any) => i.type === "tool" && i.status !== "running" && i.status !== "pending"), { ms: 20_000, what: "the call's end" });
+    return { status: st.status, output: String(st.output) };
+  } finally { await s.stop(); }
+}
+
+describe("a running command when the server stops", () => {
+  test("the server's own SIGTERM (KillMode=mixed: the supervisor passes it on): the call is interrupted", async () => {
+    const r = await stopDuring("mixed", async (server) => { process.kill(server, "SIGTERM"); });
+    expect(r).toEqual({ status: "interrupted", output: "<harness>\n[error] Tool bash was interrupted and may have partially run\n</harness>" });
+  }, 60_000);
+
+  test("the command SIGTERMed before the server (KillMode=control-group's stop could): its exit 143 is the call's result", async () => {
+    const r = await stopDuring("control-group", async (server, groups) => {
+      for (const g of groups) process.kill(-g, "SIGTERM");
+      await Bun.sleep(20);
+      process.kill(server, "SIGTERM");
+    });
+    // (what it printed before is kept when it was read in time: "started" may or may not be there)
+    expect([r.status, r.output.endsWith("<harness>\n[error] Command exited with code 143\n</harness>")]).toEqual(["error", true]);
+  }, 60_000);
+});

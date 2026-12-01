@@ -18,7 +18,11 @@
 // from elsewhere, stays what it was.
 // (Stage 6.4o, D350) As the main process of a piayn systemd service (bin/piayn.ts: src/service-cgroup.ts
 // serviceCgroup), what a server that ended left in the service's cgroup is stopped (opts.cgroup.reap: SIGTERM, then
-// SIGKILL) before the server is started again. Never outside one (a tmux window, a login shell): nothing is passed then.
+// SIGKILL) before the server is started again, and (Stage 6.5l, D354) before this process exits for good: the unit's
+// KillMode=mixed sends a stop's SIGTERM to this process only, so the server's own shutdown ends its commands (their
+// runs are "interrupted", not a command killed by a signal: KillMode=control-group sent every process the SIGTERM at
+// once, and a command that died first was recorded as exiting 143), then this reap, then systemd SIGKILLs anything
+// left. Never outside one (a tmux window, a login shell): nothing is passed then.
 // Modelled on pi-pocket's launcher (src/launcher/main.ts startServer / restartServer, MIT); no code copied.
 import type { Subprocess } from "bun";
 import type { ReapResult } from "./service-cgroup.ts";
@@ -127,6 +131,10 @@ export function supervise(opts: Opts): Promise<number> {
   };
   const stopMs = opts.stopMs ?? STOP_KILL_MS;
   if (opts.cgroup) log(`running as the systemd service ${opts.cgroup.unit}: what a server leaves in its cgroup is stopped before it starts again`);
+  /** (Stage 6.4o) What a server that ended left in the service's cgroup, stopped (and said when there was any). */
+  const reapLeft = async (c: NonNullable<Opts["cgroup"]>) => {
+    try { const line = reapLine(c.unit, await c.reap()); if (line) log(line); } catch (e: any) { log(`could not stop what the server left in ${c.unit}'s cgroup: ${e?.message ?? e}`); }
+  };
   const start = () => {
     timer = undefined;
     const startedAt = Date.now();
@@ -163,13 +171,15 @@ export function supervise(opts: Opts): Promise<number> {
       const how = exit.signal ? exit.signal : `code ${exit.code}`;
       if (step.action === "exit") {
         if (!st.quitting) log(`${step.reason} (${how}); exiting`);
+        // (Stage 6.5l) the service's main process ends: what the server left goes first (SIGTERM, then SIGKILL)
+        if (opts.cgroup) await reapLeft(opts.cgroup);
         end(step.code);
         return;
       }
       st.failures = step.failures;
       if (opts.cgroup) {
         // (Stage 6.4o) before the next server: what this one left (a stop that comes meanwhile ends supervision as usual)
-        try { const line = reapLine(opts.cgroup.unit, await opts.cgroup.reap()); if (line) log(line); } catch (e: any) { log(`could not stop what the server left in ${opts.cgroup.unit}'s cgroup: ${e?.message ?? e}`); }
+        await reapLeft(opts.cgroup);
         if (st.quitting) return;
       }
       if (step.delay === 0) log("restarting the server");

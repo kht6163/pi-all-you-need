@@ -1,5 +1,7 @@
 // `piayn service install|uninstall|print` (Stage 6.4n, D350; D348: the server runs as a systemd user service, so
-// every process it starts is in the unit's cgroup and KillMode=control-group ends them all with it). piayn writes or
+// every process it starts is in the unit's cgroup and ends with it: Stage 6.5l, D354, KillMode=mixed — a stop's SIGTERM
+// goes to the supervisor only, which stops the server (its commands' runs end "interrupted") and what it left, then
+// systemd SIGKILLs anything still there). piayn writes or
 // shows the unit file only: it never runs systemctl (the user switches production over, and runs the commands it
 // prints). The unit goes to $XDG_CONFIG_HOME/systemd/user/piayn.service (an absolute XDG_CONFIG_HOME, else
 // ~/.config). It runs `<this bun> <this checkout>/bin/piayn.ts serve --supervise <the serve options given>` in this
@@ -103,9 +105,10 @@ export function unitText(s: UnitSpec): string {
     ...env,
     `ExecStart=${cmd.join(" ")}`,
     "SyslogIdentifier=piayn",
-    "# Every process the server starts is in this unit's cgroup: all of them end with the unit, and serve --supervise",
-    "# stops what a server left there before it starts the server again (src/service-cgroup.ts).",
-    "KillMode=control-group",
+    "# Every process the server starts is in this unit's cgroup: all of them end with the unit. A stop's SIGTERM goes to",
+    "# serve --supervise only: it stops the server (whose shutdown ends its commands) and then what is left in the",
+    "# cgroup, as it does before it starts the server again (src/service-cgroup.ts); systemd SIGKILLs anything still there.",
+    "KillMode=mixed",
     "Restart=on-failure",
     // (systemd's start limit, 5 starts in 10 s, is never reached 5 s apart)
     "RestartSec=5",

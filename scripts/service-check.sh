@@ -8,9 +8,9 @@
 #  1. the supervisor knows it is the service's main process; a preload makes each server start leave two processes in
 #     the cgroup that it does not track (a daemon of its own session, one that ignores SIGTERM);
 #  2. a restart from the web UI (POST /api/restart): what the old server left is stopped before the new one starts;
-#  3. the supervisor killed (kill -9): systemd ends everything in the unit (KillMode=control-group; TimeoutStopSec=5
-#     here) and starts it again (Restart=on-failure, RestartSec);
-#  4. a stop: nothing of it is left;
+#  3. the supervisor killed (kill -9): systemd ends everything in the unit (KillMode=mixed, Stage 6.5l: SIGKILL for what
+#     is left once the main process is gone; TimeoutStopSec=5 here) and starts it again (Restart=on-failure, RestartSec);
+#  4. a stop: nothing of it is left (the supervisor's reap, then systemd's SIGKILL);
 #  5. outside a service (a throwaway scope; INVOCATION_ID and SYSTEMD_EXEC_PID set, as a shell inside some unit has
 #     them): a restart leaves the processes alone (the scope's stop ends them);
 #  6. a bind address that is not up yet (After=network-online.target orders nothing for a user manager): the start fails

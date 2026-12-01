@@ -266,7 +266,7 @@ journalctl --user -u piayn -f                                            # its l
 
 `service install [--force] [serve options]` writes `piayn.service` (644) in `$XDG_CONFIG_HOME/systemd/user` (default
 `~/.config/systemd/user`): `ExecStart=<this Bun> <this checkout>/bin/piayn.ts serve --supervise <serve options>` in this
-checkout, `KillMode=control-group`, `Restart=on-failure` with `RestartSec=5` (not after exit 2, a bad option, or 3, the
+checkout, `KillMode=mixed`, `Restart=on-failure` with `RestartSec=5` (not after exit 2, a bad option, or 3, the
 home in use: starting again changes neither), `After=network-online.target`. The serve options are checked as `serve`
 checks them (`--host`, `--port`, `--auth`, `--model`, `--thinking`, `--code-mode`, `--allowed-host`, `--home` made
 absolute, `--secure-cookie`; `--supervise` is always there). The unit gets this shell's `PATH` and the `PIAYN_*`
@@ -294,9 +294,14 @@ reach. When the server exits to be started again (a restart, a crash), the super
 (SIGTERM, 3 s, SIGKILL) before it starts the new one, and says so once in the log ("running as the systemd service
 …"). It does that only as the unit's main process (`INVOCATION_ID`, `SYSTEMD_EXEC_PID` and its cgroup are checked),
 never in tmux or a login shell, whose cgroup holds your own processes. Stopping the unit (`systemctl --user stop`, a
-reboot) signals every process in it at once, so a command that is running then ends with a signal; a restart from the
-app does not. A user manager has no `network-online.target`: a Tailscale address that is not up yet fails the start
-(exit 1) and `Restart=` tries again every 5 s.
+reboot) signals the supervisor only (`KillMode=mixed`): it stops the server, whose shutdown ends a running command (the
+agent sees that call as interrupted, as after a restart from the app), then stops what is left in the cgroup the same
+way, and systemd kills anything still there. If the supervisor itself dies (a crash, `kill -9`), systemd SIGKILLs the
+server and the rest at once (no graceful shutdown) and starts the unit again. A unit written before Stage 6.5l says
+`KillMode=control-group`, which
+signalled every process at once (a command could end with a signal, recorded as its result): `service install
+--force` writes it again (then `systemctl --user daemon-reload`). A user manager has no `network-online.target`: a
+Tailscale address that is not up yet fails the start (exit 1) and `Restart=` tries again every 5 s.
 
 ## Providers and models
 

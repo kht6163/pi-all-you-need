@@ -1,7 +1,8 @@
 // The supervisor's net under systemd (Stage 6.4o, D350; D348: the server runs as a systemd user service, src/service.ts).
-// Every process the server starts stays in the service's cgroup (a setsid daemon too); KillMode=control-group ends them
-// all when the unit stops. When `serve --supervise` starts its server again inside the unit (exit 75: a restart from
-// the web UI or SIGUSR2; a crash), what the old server left there is stopped first: every process of the cgroup (and
+// Every process the server starts stays in the service's cgroup (a setsid daemon too); the unit's stop ends them all
+// (Stage 6.5l, D354: KillMode=mixed, the supervisor reaps before it exits, systemd SIGKILLs the rest). When `serve
+// --supervise` starts its server again inside the unit (exit 75: a restart from the web UI or SIGUSR2; a crash), or
+// stops for good, what the old server left there is stopped first: every process of the cgroup (and
 // of the cgroups below it) but the supervisor itself, SIGTERM, up to REAP_TERM_MS, then SIGKILL.
 // Only when this process is certainly the unit's main process (serviceCgroup): systemd started this very process
 // (INVOCATION_ID, SYSTEMD_EXEC_PID is its own pid, its parent is the service manager) and its cgroup is a piayn

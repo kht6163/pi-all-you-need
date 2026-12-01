@@ -39,7 +39,7 @@ const SERVE = ["--host", "100.64.0.7", "--port", "18790"];
 const exec = (extra = "") => `ExecStart=${BUN} ${ROOT}/bin/piayn.ts serve --supervise --host 100.64.0.7 --port 18790${extra}`;
 
 describe("the unit", () => {
-  test("unitText: serve --supervise from this checkout, KillMode=control-group, restarts on a failure, PATH and the given settings only", () => {
+  test("unitText: serve --supervise from this checkout, KillMode=mixed (Stage 6.5l), restarts on a failure, PATH and the given settings only", () => {
     const text = unitText({ exec: "/usr/local/bin/bun", repo: "/srv/piayn", serve: ["--host", "100.64.0.7", "--port", "18790"], env: { PATH: "/usr/bin:/bin", PIAYN_HOME: "/var/piayn" } });
     expect(text).toBe(`# piayn's systemd user service, written by \`piayn service install\` (src/service.ts; Stage 6.4n, D350).
 # Change it with \`piayn service install --force ...\`; piayn never runs systemctl.
@@ -56,9 +56,10 @@ Environment="PATH=/usr/bin:/bin"
 Environment="PIAYN_HOME=/var/piayn"
 ExecStart=/usr/local/bin/bun /srv/piayn/bin/piayn.ts serve --supervise --host 100.64.0.7 --port 18790
 SyslogIdentifier=piayn
-# Every process the server starts is in this unit's cgroup: all of them end with the unit, and serve --supervise
-# stops what a server left there before it starts the server again (src/service-cgroup.ts).
-KillMode=control-group
+# Every process the server starts is in this unit's cgroup: all of them end with the unit. A stop's SIGTERM goes to
+# serve --supervise only: it stops the server (whose shutdown ends its commands) and then what is left in the
+# cgroup, as it does before it starts the server again (src/service-cgroup.ts); systemd SIGKILLs anything still there.
+KillMode=mixed
 Restart=on-failure
 RestartSec=5
 # 2: a bad option, 3: the home is in use by another piayn; starting again changes neither.
@@ -303,7 +304,7 @@ describe("piayn service", () => {
     expect(earlyRequest(["service", "--help"])).toEqual({ help: "service" });
     expect(earlyRequest(["service", "install", "-h"])).toEqual({ help: "service" });
     const h = helpText("service");
-    for (const s of ["piayn service install", "piayn service uninstall", "piayn service print", "--force", "systemctl --user", "KillMode=control-group", ...SERVICE_VALUE_OPTIONS.map((o) => `--${o}`), ...SERVICE_FLAGS.map((o) => `--${o}`)]) expect([s, h.includes(s)]).toEqual([s, true]);
+    for (const s of ["piayn service install", "piayn service uninstall", "piayn service print", "--force", "systemctl --user", "KillMode=mixed", ...SERVICE_VALUE_OPTIONS.map((o) => `--${o}`), ...SERVICE_FLAGS.map((o) => `--${o}`)]) expect([s, h.includes(s)]).toEqual([s, true]);
     expect(helpText()).toContain("  service ");
     const w = world();
     const r = cli(w, ["help", "service"]);
