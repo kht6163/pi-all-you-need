@@ -345,4 +345,20 @@ describe.skipIf(!HTTP_BACKEND)("a server whose bwrap passes only its start probe
     expect([card.code, card.output]).toEqual([0, `${readlinkSync("/proc/self/ns/pid")}\n`]);
     expect(existsSync(bwrapLog) ? readFileSync(bwrapLog, "utf8") : "").toBe("");
   }, 60_000);
+
+  // (Stage 6.4b, D351) one pool of file helpers on this computer: PiP's own uploads and the Archify viewer too
+  test("PiP's own uploads and the Archify viewer go through the server's file helpers on this computer; bwrap never asked", async () => {
+    const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    const pip = String((await c.post("/api/pip/open", {})).j.id);
+    const up = await c.post(`/api/sessions/${pip}/uploads`, { name: "shot.png", data: PNG });
+    expect([up.status, up.j.path]).toEqual([201, `uploads/${pip}/shot.png`]);
+    expect((await fetch(`${s.base}/api/sessions/${pip}/uploads/shot.png`)).status).toBe(200);
+    const id = String((await c.post("/api/sessions", { projectId: pid })).j.id);
+    const folder = join(home, "data", "archify", id);
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, "a.md"), "# the artifact\n");
+    const v = await c.get(`/api/sessions/${id}/view?path=${encodeURIComponent(join(folder, "a.md"))}`);
+    expect([v.status, v.j.text]).toEqual([200, "# the artifact\n"]);
+    expect(existsSync(bwrapLog) ? readFileSync(bwrapLog, "utf8") : "").toBe("");
+  }, 60_000);
 });

@@ -53,8 +53,8 @@ export type PipRouteDeps = {
   stopRun: (conv: any, id: string) => Promise<boolean>;
   refreshState: RefreshStateFn;
   registerState: RegisterStateFn;
-  /** The server's sandboxes: PiP's uploads use the file helper pool "pip" rooted at `uploadsDir` (Stage 3.5f). */
-  sandboxes: Pick<ProjectSandboxes, "get">;
+  /** The server's projects: PiP's uploads use their file helpers (Stage 3.5f; Stage 6.4b: the one pool, ProjectSandboxes.fs). */
+  sandboxes: Pick<ProjectSandboxes, "fs">;
   /** $PIAYN_HOME/data/pip (Stage 3.5f): PiP's uploads are in its uploads/<PiP's id>/. */
   uploadsDir: string;
 };
@@ -151,8 +151,9 @@ export function registerPipRoutes({ route, json, log, agent, file, extensions, p
     await removeUploads(String(Number(cid)));
   }, { after: true });
 
-  // ---- PiP's own uploads (Stage 3.5f, D118): data/pip/uploads/<PiP's id>/, through the file helper pool "pip" (root
-  // data/pip alone: a link an agent planted there - a project may hold $PIAYN_HOME - is never followed out of it) ----
+  // ---- PiP's own uploads (Stage 3.5f, D118): data/pip/uploads/<PiP's id>/, through the server's file helpers (Stage
+  // 6.4b, D351: the projects' one pool on this computer; Uploads confines each path to data/pip by real path first; a
+  // bwrap helper that bound data/pip alone kept a link swapped in after that check from being followed out of it) ----
   let uploadsHit: { fs: unknown; up: Uploads } | undefined;
   /** PiP's Uploads for a session whose project is PiP's (else undefined: a project's own). ProjectError 409 when data/pip is not a plain folder. */
   const uploadsFor = (pid: string | undefined): Uploads | undefined => {
@@ -164,10 +165,10 @@ export function registerPipRoutes({ route, json, log, agent, file, extensions, p
       plain = realpathSync(uploadsDir) === join(realpathSync(dirname(uploadsDir)), basename(uploadsDir));
     } catch {}
     if (!plain) throw new ProjectError(409, "project_unavailable", "PiP's uploads folder is not a plain folder", { reason: "project_replaced" });
-    const sb = sandboxes.get({ id: PIP_PROJECT, path: uploadsDir });
-    if (uploadsHit && uploadsHit.fs === sb.fs) return uploadsHit.up;
-    const up = new Uploads({ fs: sb.fs, workspace: uploadsDir, prefix: "uploads", imagesOnly: true, noPaths: true, maxAttachments: MAX_MODEL_IMAGES, keep: PIP_UPLOADS_KEEP, images: agent.images, prep: agent.modelImages, log: (l) => log(l) });
-    uploadsHit = { fs: sb.fs, up };
+    const fs = sandboxes.fs;
+    if (uploadsHit && uploadsHit.fs === fs) return uploadsHit.up;
+    const up = new Uploads({ fs, workspace: uploadsDir, prefix: "uploads", imagesOnly: true, noPaths: true, maxAttachments: MAX_MODEL_IMAGES, keep: PIP_UPLOADS_KEEP, images: agent.images, prep: agent.modelImages, log: (l) => log(l) });
+    uploadsHit = { fs, up };
     return up;
   };
   /** A deleted PiP's folder goes (its thumbnails have no session left); a failure is only logged. */

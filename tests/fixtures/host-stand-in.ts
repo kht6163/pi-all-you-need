@@ -1,9 +1,12 @@
 // A stand-in for the server (Stage 6.4a, tests/host-pdeath.test.ts; Stage 5.8g's sandbox-stand-in.ts before): starts
 // one command the way the server does and waits to be killed. argv: <kind> <runDir> <project folder> <tag>; kind: run
-// (run()), long (spawnLong()) or shell (the bash tool's shell script, started as pi-durable's NodeExecutionEnv starts a
-// command: detached, `<shell> -c <command>`). The command is `sleep 600.<tag>`. Prints "started" once the spawn returned.
+// (run()), long (spawnLong()), shell (the bash tool's shell script, started as pi-durable's NodeExecutionEnv starts a
+// command: detached, `<shell> -c <command>`) or helper (Stage 6.4b: a file helper of the one pool, kept idle after its
+// call; a stand-in helper that answers and does not end when its input does, as one stuck in a blocking call would
+// not: only the parent-death signal ends it). The command is `sleep 600.<tag>`. Prints "started" once the spawn returned.
 import { spawn } from "node:child_process";
 import { join } from "node:path";
+import { writeFileSync } from "node:fs";
 import { ProjectSandboxes, run, spawnLong } from "../../src/project-sandbox.ts";
 
 const [kind, runDir, folder, tag] = process.argv.slice(2) as [string, string, string, string];
@@ -13,6 +16,15 @@ const cmd = ["sleep", `600.${tag}`];
 if (kind === "run") void run(sb, cmd, { timeoutMs: 600_000 }).catch(() => {});
 else if (kind === "long") await spawnLong(sb, cmd);
 else if (kind === "shell") spawn(sb.shellPath, ["-c", cmd.join(" ")], { detached: true, stdio: ["ignore", "pipe", "pipe"] });
+else if (kind === "helper") {
+  writeFileSync(join(runDir, "fs-helper.js"), `process.stdout.write(JSON.stringify({ ready: true }) + "\\n");
+process.stdin.on("data", (d) => { for (const l of String(d).split("\\n").filter(Boolean)) process.stdout.write(JSON.stringify({ id: JSON.parse(l).id, r: { ok: true, value: true } }) + "\\n"); });
+process.stdin.on("end", () => {});
+setInterval(() => {}, 1 << 30);
+`);
+  const r = await sb.fs.call("exists", ["/"]);
+  if (!r?.ok) throw new Error("the helper did not answer");
+}
 else throw new Error(`unknown kind ${kind}`);
 console.log("started");
 setInterval(() => {}, 1 << 30);

@@ -1,10 +1,11 @@
-// The file helper pool (Stage 6.3o, D348: moved out of src/sandbox.ts, which exports its names again, so it stays when
-// the sandbox goes): HelperPool runs file calls on helper processes (src/fs-helper.ts) one call per helper, with its
-// budget across pools (HelperBudget), binary readers' leases (ReaderLease), timeouts and backoff. How a helper starts
-// is the pool's `spawn`: a host-mode project's helper on this computer (src/project-sandbox.ts), the SSH remote
-// helper's channel (src/ssh/helper-client.ts remoteFsPool), or src/sandbox.ts SandboxFs's default, the helper in bwrap.
+// The file helper pool (Stage 6.3o, D348: moved out of src/sandbox.ts): HelperPool runs file calls on helper processes
+// (src/fs-helper.ts) one call per helper, with an optional budget across pools (HelperBudget), binary readers' leases
+// (ReaderLease), timeouts and backoff. How a helper starts is the pool's `spawn`: hostHelperPool's, the helper on this
+// computer (Stage 6.4b, D351: the one pool every local project, PiP's uploads and the Archify viewer share,
+// src/project-sandbox.ts ProjectSandboxes.fs), or the SSH remote helper's channel (src/ssh/helper-client.ts remoteFsPool).
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { pdeathPrefix } from "./host-shell.ts";
 
 export const FS_CALL_TIMEOUT_MS = 30_000;
 
@@ -44,9 +45,8 @@ export class HelperStartError extends Error {
 
 type Helper = { proc: HelperProc; ready: Promise<void>; cb?: (r: any) => void; pending?: number; dead: boolean; leased: boolean; budgeted?: boolean; ping?: ReturnType<typeof setInterval> };
 /**
- * spawn: how a helper starts (src/sandbox.ts SandboxFs's default: the bwrap helper over helperJs and layout). The rest
- * is for a helper the pool cannot trust like its own sandboxed one (the SSH remote helper, 3.9e; off by default, the
- * local protocol is unchanged):
+ * spawn: how a helper starts (hostHelperPool's: the helper on this computer). The rest is for a helper the pool cannot
+ * trust like its own (the SSH remote helper, 3.9e; off by default, the local protocol is unchanged):
  * - strict: an answer's id must be the pending request's (a late or extra line kills the helper instead of answering
  *   the next request), and `check(m, r)` must accept the answer's shape;
  * - lineMax: a longer stdout line kills the helper (the client's own cap, whatever the helper promised);
@@ -59,7 +59,7 @@ export type PoolOptions = {
 };
 
 /**
- * One cap on file helpers across every project's pool (ProjectSandboxes): a pool starts a helper only when both its own
+ * One cap on file helpers across several pools (until Stage 6.4b every project's own; now unused by the server): a pool starts a helper only when both its own
  * `max` and the shared budget allow it. A pool that finds the budget full first stops an idle helper of another pool;
  * if there is none it waits until any pool gives a helper back (every waiter re-checks; no wake-up is lost).
  */
@@ -142,7 +142,7 @@ export class ReaderLease {
 }
 
 /**
- * File-operation helpers running inside the sandbox (no network). Each helper serves ONE call at a time (a small
+ * File-operation helpers (each its own process). Each helper serves ONE call at a time (a small
  * pool: up to `max` helpers, `maxIdle` kept warm), so a call that times out or a helper that prints an unparsable
  * line only takes down that call: the helper is killed and other calls continue on their own helpers. An open binary
  * reader leases one helper exclusively until it is closed (or errors/times out), so its handle is always valid there
@@ -169,9 +169,9 @@ export class HelperPool {
   private lineMax: number;
   private pingMs: number;
   restarts = 0;
-  /** Last acquire (ms); ProjectSandboxes stops pools unused for a while. */
+  /** Last acquire (ms). */
   lastUsed = Date.now();
-  /** pool.spawn: how its helpers start (src/sandbox.ts SandboxFs gives the local bwrap helper unless it is given). */
+  /** pool.spawn: how its helpers start (hostHelperPool gives the helper on this computer unless it is given). */
   constructor(readonly log: (s: string) => void = () => {}, private timeoutMs = FS_CALL_TIMEOUT_MS, pool: PoolOptions & { spawn: HelperSpawn }) {
     this.max = pool.max ?? FS_HELPER_MAX;
     this.maxIdle = pool.maxIdle ?? FS_HELPER_MAX_IDLE;
@@ -385,3 +385,26 @@ export class HelperPool {
 
 /** The code of a helper that could not be acquired: its own (HelperStartError), else "unknown" (as always). */
 const startCode = (e: unknown) => (e instanceof HelperStartError ? e.code : "unknown");
+
+/**
+ * (Stage 6.4b, D351) A file helper on this computer: fs-helper.js with the server's bun, exactly `env` (env -i: none of
+ * the server's variables), in "/", under setpriv's parent-death signal (host-shell.ts pdeathPrefix: it dies with the
+ * server, even one killed outright). It serves calls on any path (the file tools are not confined); it is still a
+ * process of its own so a FIFO or a huge file can only hang or fill it, never the server (the per-call timeout kills it).
+ */
+export function hostHelper(helperJs: string, env: Record<string, string>): HelperProc {
+  return Bun.spawn([...pdeathPrefix(), "/usr/bin/env", "-i", ...Object.entries(env).map(([k, v]) => `${k}=${v}`), process.execPath, helperJs, "/"], {
+    stdin: "pipe", stdout: "pipe", stderr: "ignore", cwd: "/", env: {},
+  }) as unknown as HelperProc;
+}
+/** The environment of hostHelperPool's helpers when none is given (tests): PATH and LANG only. */
+export const HELPER_ENV: Readonly<Record<string, string>> = { PATH: "/usr/local/bin:/usr/bin:/bin", LANG: "C.UTF-8" };
+/**
+ * (Stage 6.4b) A pool of hostHelper()s: `env` their environment (default HELPER_ENV), `log`, `timeoutMs` (the per-call
+ * deadline, default FS_CALL_TIMEOUT_MS) and the pool's options (a `spawn` given replaces hostHelper).
+ */
+export function hostHelperPool(helperJs: string, o: PoolOptions & { env?: Record<string, string>; log?: (s: string) => void; timeoutMs?: number } = {}): HelperPool {
+  const { env, log, timeoutMs, ...pool } = o;
+  const e = env ?? HELPER_ENV;
+  return new HelperPool(log ?? (() => {}), timeoutMs ?? FS_CALL_TIMEOUT_MS, { ...pool, spawn: pool.spawn ?? (async () => hostHelper(helperJs, e)) });
+}

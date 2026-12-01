@@ -3,8 +3,8 @@
  * kind and state, and what src/durable-wait.ts's waits hold open: how many reporters hold an invocation and watches
  * while they wait), GET /api/debug/streams (open SSE streams and session hubs: leak checks
  * in tests/unit-sessions.test.ts, tests/extensions.test.ts, scripts/qa.sh; with ?work=1 also each open hub's work, Stage
- * 5.3g: the states it made and the JSON it made of them, tests/hub-push.test.ts) and GET /api/debug/sandboxes (sandbox pools,
- * fs helpers, the helper budget, helper pids, code mode stats). Moved out of src/server.ts fetch() in Stage 3.4e,
+ * 5.3g: the states it made and the JSON it made of them, tests/hub-push.test.ts) and GET /api/debug/sandboxes (the projects'
+ * entries, the file helpers and their pids — Stage 6.4b: one pool, no budget —, code mode stats). Moved out of src/server.ts fetch() in Stage 3.4e,
  * unchanged: both paths are always registered and answer 404 "not found" without PIAYN_STUB or for a method other than
  * GET, as when the inline lines let such a request fall through (nothing tells a production server's caller they exist).
  * Registered by registerDebugRoutes with src/server.ts route (global route table, src/features/route.ts). The deps are
@@ -35,7 +35,7 @@ export function registerDebugRoutes({ route, json, stub, streamCount, hubStats, 
   });
   route("/api/debug/sandboxes", {}, async ({ req }) => {
     if (!stub || req.method !== "GET") return json(404, { error: "not found" });
-    return json(200, { pools: sandboxes.pools, helpers: sandboxes.helpers, budget: sandboxes.budget.used, pids: sandboxes.helperPids(), codemode: agent.codemode.stats() });
+    return json(200, { pools: sandboxes.pools, helpers: sandboxes.helpers, pids: sandboxes.helperPids(), codemode: agent.codemode.stats() });
   });
   route("/api/debug/tasks", {}, async ({ req }) => {
     if (!stub || req.method !== "GET") return json(404, { error: "not found" });

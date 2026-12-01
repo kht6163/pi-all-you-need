@@ -147,7 +147,7 @@ describe("global routes (Stage 3.0v)", () => {
     const handlers = (stub: boolean) => {
       const got = new Map<string, RouteHandler>();
       const json = (status: number, body: unknown) => Response.json(body, { status });
-      const sandboxes = { pools: 1, helpers: 2, budget: { used: 3 }, helperPids: () => [4] };
+      const sandboxes = { pools: 1, helpers: 2, helperPids: () => [4] };
       registerDebugRoutes({ route: (p, _o, h) => { got.set(p as string, h); }, json, stub, streamCount: () => 5, hubStats: () => ({ hubs: 6 }), sandboxes: sandboxes as any, agent: { codemode: { stats: () => ({ n: 7 }) } } as any });
       return got;
     };
@@ -165,7 +165,7 @@ describe("global routes (Stage 3.0v)", () => {
       expect([path, (await answer(path, h, "HEAD"))[0]]).toEqual([path, 404]);
     }
     expect(await answer("/api/debug/streams", on.get("/api/debug/streams")!, "GET")).toEqual([200, { streams: 5, hubs: 6 }]);
-    expect(await answer("/api/debug/sandboxes", on.get("/api/debug/sandboxes")!, "GET")).toEqual([200, { pools: 1, helpers: 2, budget: 3, pids: [4], codemode: { n: 7 } }]);
+    expect(await answer("/api/debug/sandboxes", on.get("/api/debug/sandboxes")!, "GET")).toEqual([200, { pools: 1, helpers: 2, pids: [4], codemode: { n: 7 } }]);
   });
 
   test("routeTable: exact and tree paths, nearest tree above; bad, inline and overlapping paths throw", async () => {

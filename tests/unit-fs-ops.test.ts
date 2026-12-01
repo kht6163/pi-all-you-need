@@ -1,7 +1,7 @@
 // The shared file-system halves and the file helper pool's new seams (Stage 3.9b1, D164; the wiki's SSH remote projects
 // design §6.1, §7.2): src/fs-ops.ts (the helper's operations, moved out of fs-helper.ts) and src/fs-browse.ts (the
 // picker's, moved out of projects.ts) work over any env and home — and, bundled for node, under node (the SSH remote
-// helper's runtime, Q3); SandboxFs over a helper of its own spawn (an async start whose ready timer starts after it,
+// helper's runtime, Q3); a helper pool over a helper of its own spawn (an async start whose ready timer starts after it,
 // a start refused with a code of its own, {"ready": false}), the request line (the cwd candidates `c` only when given),
 // and the strict mode for a helper it cannot trust (an answer of another id or an extra line, a wrong shape, a long
 // line: the helper is killed, the call fails) with keep-alive pings. The local bwrap helper's own tests stay in
@@ -14,8 +14,7 @@ import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { browseDirs, makeDir, normalizeInputPath, ProjectError as BrowseProjectError } from "../src/fs-browse.ts";
 import { createFsOps, MAX_FILE_BYTES } from "../src/fs-ops.ts";
 import { ProjectError } from "../src/projects.ts";
-import { SandboxFs } from "../src/sandbox.ts";
-import { HelperStartError, type HelperProc } from "../src/fs-pool.ts";
+import { HelperStartError, hostHelperPool, type HelperProc } from "../src/fs-pool.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
 
 cleanEnv();
@@ -100,7 +99,7 @@ describe("src/fs-browse.ts: the picker's half, with the home it is given", () =>
   });
 });
 
-// ---- SandboxFs over a helper of its own spawn ------------------------------------------------------------------------
+// ---- a helper pool over a helper of its own spawn ------------------------------------------------------------------------
 
 /**
  * A scripted helper (bun): {"ready":true} first unless MODE says otherwise, then answers each request line by its
@@ -148,10 +147,10 @@ function scripted(mode = "", delayMs = 0) {
   return { spawn, log: () => readFileSync(log, "utf8").split("\n").filter(Boolean), starts };
 }
 
-describe("SandboxFs: a helper of its own spawn, the request line, the strict mode", () => {
+describe("a helper pool: a helper of its own spawn, the request line, the strict mode", () => {
   test("an async spawn: the ready timer starts once it resolves; the line carries c only when given, as before", async () => {
     const h = scripted("", 300);
-    const fs = new SandboxFs("", undefined, () => {}, 2000, { spawn: h.spawn, readyMs: 1500 }); // the spawn's 300 ms do not count
+    const fs = hostHelperPool("", { timeoutMs: 2000, spawn: h.spawn, readyMs: 1500 }); // the spawn's 300 ms do not count
     expect(await fs.call("echo", ["x"])).toEqual({ ok: true, value: { a: ["x"], c: null } });
     expect(await fs.call("echo", ["y"], ["/w", "/r"])).toEqual({ ok: true, value: { a: ["y"], c: ["/w", "/r"] } });
     const [l1, l2] = h.log();
@@ -162,19 +161,19 @@ describe("SandboxFs: a helper of its own spawn, the request line, the strict mod
   });
 
   test("a start refused with a code of its own (HelperStartError), {\"ready\": false, reason} at once, a silent helper by its timer", async () => {
-    const busy = new SandboxFs("", undefined, () => {}, 2000, { spawn: async () => { throw new HelperStartError("ssh_busy", "no channel within 30 s"); } });
+    const busy = hostHelperPool("", { timeoutMs: 2000, spawn: async () => { throw new HelperStartError("ssh_busy", "no channel within 30 s"); } });
     expect(await busy.call("echo", [])).toEqual({ ok: false, error: { code: "ssh_busy", message: "no channel within 30 s" } });
     busy.stop();
     const t0 = Date.now();
-    const refused = new SandboxFs("", undefined, () => {}, 2000, { spawn: scripted("refuse").spawn, readyMs: 5000 });
+    const refused = hostHelperPool("", { timeoutMs: 2000, spawn: scripted("refuse").spawn, readyMs: 5000 });
     expect(await refused.call("echo", [])).toEqual({ ok: false, error: { code: "project_missing", message: "file helper refused to start (project_missing)" } });
     expect(Date.now() - t0).toBeLessThan(2000); // not after the 5 s ready timer
     refused.stop();
-    const silent = new SandboxFs("", undefined, () => {}, 2000, { spawn: scripted("silent").spawn, readyMs: 300 });
+    const silent = hostHelperPool("", { timeoutMs: 2000, spawn: scripted("silent").spawn, readyMs: 300 });
     expect((await silent.call("echo", [])).error.message).toBe("file helper not ready after 0.3s");
     silent.stop();
     // a plain thrown error stays "unknown", as a local start failure always was
-    const plain = new SandboxFs("", undefined, () => {}, 2000, { spawn: async () => { throw new Error("boom"); } });
+    const plain = hostHelperPool("", { timeoutMs: 2000, spawn: async () => { throw new Error("boom"); } });
     expect(await plain.call("echo", [])).toEqual({ ok: false, error: { code: "unknown", message: "boom" } });
     plain.stop();
   });
@@ -183,7 +182,7 @@ describe("SandboxFs: a helper of its own spawn, the request line, the strict mod
     const logs: string[] = [];
     const h = scripted();
     const check = (m: string, r: any) => m !== "shape" || typeof r?.value === "string";
-    const fs = new SandboxFs("", undefined, (l) => logs.push(l), 2000, { spawn: h.spawn, strict: true, check, lineMax: 1024 });
+    const fs = hostHelperPool("", { log: (l) => logs.push(l), timeoutMs: 2000, spawn: h.spawn, strict: true, check, lineMax: 1024 });
     expect((await fs.call("echo", [1])).ok).toBe(true);
     const bad = await fs.call("badid", []);
     expect(bad.ok).toBe(false);
@@ -199,14 +198,14 @@ describe("SandboxFs: a helper of its own spawn, the request line, the strict mod
     expect(h.starts.length).toBe(5);
     fs.stop();
     // not strict (the local helper's mode): another id is still delivered to the pending call, as it always was
-    const loose = new SandboxFs("", undefined, () => {}, 2000, { spawn: scripted().spawn });
+    const loose = hostHelperPool("", { timeoutMs: 2000, spawn: scripted().spawn });
     expect(await loose.call("badid", [])).toEqual({ ok: true, value: "late" });
     loose.stop();
   });
 
   test("pingMs: a ping line on every live helper (idle ones too), never answered", async () => {
     const h = scripted();
-    const fs = new SandboxFs("", undefined, () => {}, 2000, { spawn: h.spawn, strict: true, pingMs: 100 });
+    const fs = hostHelperPool("", { timeoutMs: 2000, spawn: h.spawn, strict: true, pingMs: 100 });
     expect((await fs.call("echo", [])).ok).toBe(true);
     await Bun.sleep(350);
     const pings = h.log().filter((l) => l === '{"m":"ping"}').length;
@@ -221,7 +220,7 @@ describe("SandboxFs: a helper of its own spawn, the request line, the strict mod
     const { HelperBudget } = await import("../src/fs-pool.ts");
     const budget = new HelperBudget(1);
     const h = scripted("", 300);
-    const fs = new SandboxFs("", undefined, () => {}, 2000, { spawn: h.spawn, budget });
+    const fs = hostHelperPool("", { timeoutMs: 2000, spawn: h.spawn, budget });
     const pending = fs.call("echo", []);
     await Bun.sleep(50);
     fs.stop();

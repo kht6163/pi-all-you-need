@@ -5,8 +5,8 @@
 import { afterAll } from "bun:test";
 import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { SandboxFs, writeSandboxShell } from "../../src/sandbox.ts";
-import { buildFsHelper } from "../../src/fs-pool.ts";
+import { writeSandboxShell } from "../../src/sandbox.ts";
+import { buildFsHelper, hostHelperPool } from "../../src/fs-pool.ts";
 import { createConfinedEnv } from "../../src/confined-env.ts";
 
 export type TestSandbox = Awaited<ReturnType<typeof testSandbox>>;
@@ -28,7 +28,7 @@ export async function testSandbox(root: string) {
   const sh = writeSandboxShell(runDir, join(runDir, "pgids"), layout);
   const helperJs = join(runDir, "fs-helper.js");
   await buildFsHelper(helperJs, true); // test build: keeps the __sleep RPC
-  const sfs = new SandboxFs(helperJs, layout);
+  const sfs = hostHelperPool(helperJs);
   afterAll(() => sfs.stop());
   const sandbox = (cmd: string) => {
     const r = Bun.spawnSync([sh, "-c", cmd], { cwd: ws, env: { ...process.env } as any }); // host env deliberately full

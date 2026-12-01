@@ -234,10 +234,8 @@ describe("projects over HTTP", () => {
   }, 60000);
 });
 
-const readdirIds = (d: string) => (existsSync(d) ? require("node:fs").readdirSync(d) as string[] : []);
-
-describe("ProjectSandboxes: per-project pools, shared helper budget", () => {
-  test("two projects used at once never exceed the budget; a budget waiter in B proceeds when A frees a helper; stop() leaves no helper", async () => {
+describe("ProjectSandboxes: one helper pool for every project (Stage 6.4b)", () => {
+  test("two projects' calls at once share the pool and never exceed its helpers; a waiter proceeds when a helper is free; stop() leaves no helper", async () => {
     const { buildFsHelper } = await import("../src/fs-pool.ts");
     const { ProjectSandboxes } = await import("../src/project-sandbox.ts");
     const run = join(tmp, "psb", "run");
@@ -247,14 +245,15 @@ describe("ProjectSandboxes: per-project pools, shared helper budget", () => {
     const PA = join(tmp, "psbA"), PB = join(tmp, "psbB");
     mkdirSync(PA, { recursive: true });
     mkdirSync(PB, { recursive: true });
-    const sbs = new ProjectSandboxes({ runDir: run, pgids: join(run, "pgids"), helperJs, hostHome: testHome, budget: 3, poolMax: 2, poolIdle: 1 });
+    const sbs = new ProjectSandboxes({ runDir: run, pgids: join(run, "pgids"), helperJs, hostHome: testHome, poolMax: 3, poolIdle: 1 });
     try {
       const a = sbs.get({ id: "paaaaaaaaaa", path: PA });
       const b = sbs.get({ id: "pbbbbbbbbbb", path: PB });
       expect(existsSync(join(run, "sh", "paaaaaaaaaa"))).toBe(true);
       expect(mode(join(run, "sh", "paaaaaaaaaa"))).toBe("700");
+      expect([a.fs === b.fs, a.fs === sbs.fs]).toEqual([true, true]);
       let peak = 0;
-      const watch = setInterval(() => { peak = Math.max(peak, sbs.budget.used, sbs.helpers); }, 10);
+      const watch = setInterval(() => { peak = Math.max(peak, sbs.helpers); }, 10);
       const calls = [
         a.fs.call("__sleep", [600]), a.fs.call("__sleep", [600]),
         b.fs.call("__sleep", [600]), b.fs.call("__sleep", [600]),
@@ -265,11 +264,14 @@ describe("ProjectSandboxes: per-project pools, shared helper budget", () => {
       expect(rs.every((r) => r?.ok)).toBe(true);
       expect(peak).toBeLessThanOrEqual(3);
       expect(Date.now() - t0).toBeGreaterThanOrEqual(1100); // the fourth call had to wait for a helper
-      // (Stage 6.4a: the helpers run on this computer, any path)
+      // (the helpers run on this computer: any path)
       const la = await a.fs.call("listDir", [PA]);
       const lb = await a.fs.call("listDir", [PB]);
       expect([la.ok, lb.ok]).toEqual([true, true]);
       expect(sbs.pools).toBe(2);
+      // a project released: its entry goes, the pool stays for the others
+      sbs.release("paaaaaaaaaa");
+      expect([sbs.pools, (await b.fs.call("listDir", [PB])).ok]).toEqual([1, true]);
     } finally {
       const pids = sbs.helperPids();
       sbs.stop();

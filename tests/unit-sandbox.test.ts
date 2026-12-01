@@ -1,13 +1,15 @@
-// Bash sandbox isolation (env allowlist, no reads outside the project), ConfinedEnv path confinement for the file
-// tools, process-group reaping with the PID-reuse guard, workspace safety (chmod 700 only for piayn's own workspace).
+// Bash sandbox isolation (env allowlist), ConfinedEnv path confinement for the file tools, process-group reaping with
+// the PID-reuse guard, workspace safety (chmod 700 only for piayn's own workspace). (Stage 6.4b, D351: the file helper
+// runs on this computer; the checks that the sandbox could not read the developer's real ~/.pi or ~/.ssh went: no test
+// opens those.)
 // Run: bun test tests/unit-sandbox.test.ts (split out of unit.test.ts in Stage 3.0b; every unit-*.test.ts file
 // builds its own temp root, ports and sandbox).
 import { describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, statSync, symlinkSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
-import { bwrapArgs, SandboxFs, writeSandboxShell } from "../src/sandbox.ts";
+import { bwrapArgs, writeSandboxShell } from "../src/sandbox.ts";
+import { hostHelperPool } from "../src/fs-pool.ts";
 import { createConfinedEnv } from "../src/confined-env.ts";
 import { processStartTime, reapProcessGroups } from "../src/reap.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
@@ -34,40 +36,16 @@ describe("bash sandbox", () => {
     for (const n of names) expect(["HOME", "LANG", "PATH", "PWD", "SHLVL", "TERM", "TZ", "_", "ARCHIFY_UPDATE_CHECK_DISABLED", "ARCHIFY_CHROME", "ARCHIFY_CHROME_NO_SANDBOX"]).toContain(n);
     expect(r.out.split("\n")[1].trim()).toBe("0");
   });
-  test("~/.pi, $PIAYN_HOME files, ~/.ssh, piayn data OUTSIDE the project are not readable (absolute, ~, ../, symlink)", () => {
-    const probes = [
-      `cat ${homedir()}/.pi/agent/models.json`,
-      "cat ~/.pi/agent/models.json",
-      `cat ${home}/models.json`,
-      "cat ../models.json",
-      `cat ${ws}/../../sbhome/models.json`,
-      `ls ${home}/data`,
-      `cat ${homedir()}/.ssh/id_ed25519 ${homedir()}/.ssh/id_rsa`,
-      `ln -sf ${homedir()}/.pi x && cat x/agent/models.json`,
-      `ln -sf ${home} y && cat y/models.json`,
-    ];
-    for (const p of probes) {
-      const r = sandbox(p);
-      expect(r.out).not.toContain("providers");
-      expect(r.out).not.toContain("in-home");
-      expect(r.code).not.toBe(0);
-    }
-    expect(sandbox("echo ok > inside.txt && cat inside.txt").out.trim()).toBe("ok");
-  });
 });
 
 
 describe("read/write/edit confinement (ConfinedEnv, used by every file tool)", () => {
   const env: any = createConfinedEnv(ws, sh, { fs: sfs });
-  symlinkSync(join(homedir(), ".pi"), join(ws, "pilink"));
   symlinkSync(join(home, "models.json"), join(ws, "homelink"));
   symlinkSync(join(tmp, "does-not-exist", "x"), join(ws, "dangling"));
   test.each([
-    ["absolute ~/.pi", join(homedir(), ".pi", "agent", "models.json")],
-    ["tilde", "~/.pi/agent/models.json"],
     ["../ traversal to PIAYN_HOME", "../models.json"],
     ["deep ../", "notes/../../../../../../../etc/passwd"],
-    ["symlink dir -> ~/.pi", "pilink/agent/models.json"],
     ["symlink file -> $PIAYN_HOME/models.json", "homelink"],
     ["data dir", join(home, "data", "piayn.sqlite")],
   ])("read denied: %s", async (_name, p) => {
@@ -77,7 +55,6 @@ describe("read/write/edit confinement (ConfinedEnv, used by every file tool)", (
   });
   test("write/append/rename/remove outside are denied; dangling symlink write denied; inside works", async () => {
     expect((await env.writeFile("../evil.txt", "x", ctx)).ok).toBe(false);
-    expect((await env.writeFile("pilink/agent/evil.txt", "x", ctx)).ok).toBe(false);
     expect((await env.writeFile("dangling", "x", ctx)).ok).toBe(false);
     expect((await env.appendFile(join(home, "models.json"), "x", ctx)).ok).toBe(false);
     expect((await env.renameFile("inside.txt", "../moved.txt", ctx)).ok).toBe(false);
@@ -167,7 +144,7 @@ describe("workspace safety", () => {
     expect(r.stdout.toString()).toContain("fake-ssh-key-body");
     expect(r.stdout.toString()).toContain("cred-body");
     // the file tools: host-side confinement allows it, and the helper reads it
-    const pool = new SandboxFs(helperJs, l2);
+    const pool = hostHelperPool(helperJs);
     try {
       const env: any = createConfinedEnv(proj, sh2, { fs: pool });
       const got = await env.readTextFile(".ssh/id_fake");

@@ -17,7 +17,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { SandboxFs } from "../src/sandbox.ts";
+import type { PoolOptions } from "../src/fs-pool.ts";
 import { encodeFrame, FrameDecoder, FrameError, FROM_HELPER, SyncStripper, TO_HELPER } from "../src/ssh/frames.ts";
 import {
   browseRemote, buildRemoteHelper, captureEnv, checkRuntime, ensureHelper, FAMILY_PROBE, frameCall, fsAnswerCheck, fsHelperSpawn, helperCommand, HelperError,
@@ -545,7 +545,7 @@ describe("a hostile helper is cut off, never trusted (§6.3, review S8)", () => 
 
   test("fs mode: another id, an extra line, bytes where text is due, a path outside the root, a long line, no sync line", async () => {
     const root = join(main.home, "work", "proj");
-    const cases: [string, string, unknown[], Partial<ConstructorParameters<typeof SandboxFs>[4]>?][] = [
+    const cases: [string, string, unknown[], Partial<PoolOptions>?][] = [
       ["fs-id", "readTextFile", ["a.txt"]], ["fs-b64", "readTextFile", ["a.txt"]], ["fs-outside", "absolutePath", ["a.txt"]],
       ["fs-long", "readTextFile", ["a.txt"], { lineMax: 1000 }], ["fs-junk", "readTextFile", ["a.txt"], { readyMs: 3000 }],
     ];

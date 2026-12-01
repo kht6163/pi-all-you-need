@@ -1,66 +1,28 @@
-// The file tools run in the sandboxed fs helper: TOCTOU race, FIFO refusal, timeouts and restarts, backoff, size cap,
-// fd leaks, the helper pool.
+// The file tools' I/O runs in the fs helper (Stage 6.4b, D351: on this computer, one pool shared by every project,
+// src/fs-pool.ts hostHelperPool; before, a bwrap helper per project whose mount namespace held only its root, which the
+// TOCTOU race and "cannot see host files" checks here tested, gone with it): FIFO refusal, timeouts and restarts,
+// backoff, size cap, fd leaks, the helper pool.
 // Run: bun test tests/unit-fs-helper.test.ts (split out of unit.test.ts in Stage 3.0b; every unit-*.test.ts file
-// builds its own temp root, ports and sandbox).
+// builds its own temp root, ports and project).
 import { describe, expect, test } from "bun:test";
 import { readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
-import { SandboxFs } from "../src/sandbox.ts";
 import { createConfinedEnv } from "../src/confined-env.ts";
-import { buildFsHelper } from "../src/fs-pool.ts";
+import { buildFsHelper, hostHelperPool } from "../src/fs-pool.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
-import { testSandbox } from "./helpers/sandbox.ts";
+import { testHostSandbox } from "./helpers/sandbox.ts";
 
 // Environment independence (tests/helpers/env.ts cleanEnv): only PIAYN_TEST_NET, PIAYN_TEST_PORT and PIAYN_BWRAP are taken
 // from the caller; ambient provider credentials are removed.
 cleanEnv();
 
 const tmp = tmpHome("piayn-qa-");
-// A sandbox exactly like the server's (tests/helpers/sandbox.ts): the default project (workspace) inside a fake
-// PIAYN_HOME under tmp. Only the project folder is bound; nothing inside it is hidden (no path masks).
-const { home, ws, layout, sh, helperJs, sfs, sandbox } = await testSandbox(tmp);
+// A project exactly like the server's (tests/helpers/sandbox.ts testHostSandbox): the workspace inside a fake
+// PIAYN_HOME under tmp, its entry's shell script and the server's one helper pool.
+const { ws, sh, helperJs, sfs } = await testHostSandbox(tmp);
 
-describe("file tools run in the sandbox helper (TOCTOU)", () => {
-  // Races read/write/openBinaryReader against a swapper that atomically flips race.txt between a regular file and a
-  // symlink to a host file outside the workspace. Returns how often the host file's content was read or overwritten.
-  async function race(env: any, ms: number) {
-    const outside = join(tmp, "outside-secret.txt");
-    writeFileSync(outside, "TOP-SECRET-OUTSIDE");
-    const swapper = Bun.spawn(["bash", "-c", `cd ${ws}; while :; do echo benign > race.tmp; mv -f race.tmp race.txt; ln -sfn ${outside} race.lnk; mv -fT race.lnk race.txt; done`], { stderr: "ignore" });
-    const st = { reads: 0, okReads: 0, deniedByCheck: 0, failedInHelper: 0, leaked: 0, overwritten: 0 };
-    const until = Date.now() + ms;
-    while (Date.now() < until) {
-      const r = await env.readTextFile("race.txt", ctx);
-      st.reads++;
-      if (r.ok) { st.okReads++; if (String(r.value).includes("TOP-SECRET")) st.leaked++; }
-      else if (r.error.code === "permission_denied") st.deniedByCheck++;
-      else st.failedInHelper++; // passed the host check, then hit the swapped symlink: the target does not exist in the sandbox
-      await env.writeFile("race.txt", "overwritten", ctx);
-      if (readFileSync(outside, "utf8") !== "TOP-SECRET-OUTSIDE") { st.overwritten++; writeFileSync(outside, "TOP-SECRET-OUTSIDE"); }
-      const b = await env.openBinaryReader("race.txt", undefined, ctx);
-      if (b.ok) {
-        const chunk = await b.value.read(0, 100, ctx);
-        if (chunk.ok && Buffer.from(chunk.value.bytes ?? chunk.value).toString().includes("TOP-SECRET")) st.leaked++;
-        await b.value.close(ctx);
-      }
-    }
-    swapper.kill(9);
-    await swapper.exited;
-    rmSync(join(ws, "race.txt"), { force: true });
-    return st;
-  }
-  test("symlink swapped between the host check and the I/O never reaches a host file", async () => {
-    const control = await race(createConfinedEnv(ws, sh), 3000); // host-side I/O (the old design), for comparison
-    const st = await race(createConfinedEnv(ws, sh, { fs: sfs }), 4000);
-    console.log(`race control (host I/O, no helper): ${JSON.stringify(control)}`);
-    console.log(`race sandbox helper: ${JSON.stringify(st)}`);
-    expect(st.leaked).toBe(0);
-    expect(st.overwritten).toBe(0);
-    expect(control.leaked + control.overwritten).toBeGreaterThan(0); // same workload without the helper: the window is real
-    expect(st.reads).toBeGreaterThan(50);
-  }, 30000);
+describe("the file helper on this computer: FIFO, timeouts, restarts, backoff, size cap, readers, the pool", () => {
   test("FIFO / device / socket: writes and reads fail fast and cleanly (no hang)", async () => {
     const env: any = createConfinedEnv(ws, sh, { fs: sfs });
     Bun.spawnSync(["mkfifo", join(ws, "pipe")]);
@@ -83,7 +45,7 @@ describe("file tools run in the sandbox helper (TOCTOU)", () => {
   });
   test("per-call timeout: only that call fails; a concurrent unrelated call succeeds; helper replaced", async () => {
     writeFileSync(join(ws, "after-fifo.txt"), "fine");
-    const quick = new SandboxFs(helperJs, layout, () => {}, 500);
+    const quick = hostHelperPool(helperJs, { timeoutMs: 500 });
     expect((await quick.call("exists", [ws])).ok).toBe(true);
     const t0 = Date.now();
     const slow = quick.call("__sleep", [5000]);
@@ -104,7 +66,7 @@ describe("file tools run in the sandbox helper (TOCTOU)", () => {
   test("restart backoff: repeated helper deaths delay the next start (100 ms doubling, capped at 5 s)", async () => {
     const dying = join(tmp, "dying-helper.js");
     writeFileSync(dying, `process.stdout.write(JSON.stringify({ready:true})+"\\n"); process.stdin.on("data", () => process.exit(3));`);
-    const d = new SandboxFs(dying, layout, () => {}, 5000);
+    const d = hostHelperPool(dying, { timeoutMs: 5000 });
     const times: number[] = [];
     const waits: number[] = [];
     for (let i = 0; i < 4; i++) { waits.push(d.backoffMs()); const t = performance.now(); const r = await d.call("exists", [ws]); times.push(Math.round(performance.now() - t)); expect(r.ok).toBe(false); }
@@ -123,7 +85,7 @@ describe("file tools run in the sandbox helper (TOCTOU)", () => {
     await buildFsHelper(prod);
     expect(readFileSync(prod, "utf8")).not.toContain("__sleep");
     expect(readFileSync(helperJs, "utf8")).toContain("__sleep");
-    const p = new SandboxFs(prod, layout, () => {}, 2000);
+    const p = hostHelperPool(prod, { timeoutMs: 2000 });
     const r = await p.call("__sleep", [10]);
     expect(r.ok).toBe(false);
     p.stop();
@@ -131,7 +93,7 @@ describe("file tools run in the sandbox helper (TOCTOU)", () => {
   test("an unparsable helper response kills the helper and fails pending calls", async () => {
     const bad = join(tmp, "bad-helper.js");
     writeFileSync(bad, `process.stdout.write(JSON.stringify({ready:true})+"\\n"); process.stdin.on("data", () => process.stdout.write("this is not json\\n"));`);
-    const b = new SandboxFs(bad, layout, () => {}, 5000);
+    const b = hostHelperPool(bad, { timeoutMs: 5000 });
     const r = await b.call("exists", [ws]);
     expect(r.ok).toBe(false);
     expect(r.error.message).toContain("unparsable");
@@ -163,16 +125,10 @@ describe("file tools run in the sandbox helper (TOCTOU)", () => {
     expect(e.error.code).toBe("file_too_large");
     rmSync(big); rmSync(join(ws, "eleven.txt")); rmSync(join(ws, "nine.txt"));
   }, 30000);
-  test("the helper itself cannot see host files even when asked directly", async () => {
-    const r = await sfs.call("readTextFile", [join(homedir(), ".pi", "agent", "models.json")]);
-    expect(r.ok).toBe(false);
-    const r2 = await sfs.call("readTextFile", [join(home, "models.json")]);
-    expect(r2.ok).toBe(false);
-  });
   test("binary readers lease their own helper: concurrent sessions interleave reads without mixing handles", async () => {
     writeFileSync(join(ws, "ra.txt"), "A".repeat(5000));
     writeFileSync(join(ws, "rb.txt"), "B".repeat(5000));
-    const pool = new SandboxFs(helperJs, layout, () => {}, 5000);
+    const pool = hostHelperPool(helperJs, { timeoutMs: 5000 });
     const e1: any = createConfinedEnv(ws, sh, { fs: pool });
     const e2: any = createConfinedEnv(ws, sh, { fs: pool });
     const session = async (env: any, file: string, ch: string) => {
@@ -197,7 +153,7 @@ describe("file tools run in the sandbox helper (TOCTOU)", () => {
     writeFileSync(join(ws, "leak.txt"), "x".repeat(1000));
     Bun.spawnSync(["mkfifo", join(ws, "leak.fifo")]);
     const hostFds = () => require("node:fs").readdirSync("/proc/self/fd").length;
-    const pool = new SandboxFs(helperJs, layout, () => {}, 5000, { max: 1, maxIdle: 1 });
+    const pool = hostHelperPool(helperJs, { timeoutMs: 5000, max: 1, maxIdle: 1 });
     const base = (await pool.call("__fds", [])).value;
     const pid0 = pool.helperPids[0];
     const host0 = hostFds();
@@ -215,7 +171,7 @@ describe("file tools run in the sandbox helper (TOCTOU)", () => {
     expect(after.readers).toBe(0);
     pool.stop();
     // timeout path: a call on a leased reader that hits the deadline kills that helper (its descriptors die with it)
-    const quick = new SandboxFs(helperJs, layout, () => {}, 300, { max: 1, maxIdle: 1 });
+    const quick = hostHelperPool(helperJs, { timeoutMs: 300, max: 1, maxIdle: 1 });
     await quick.call("exists", [ws]);
     await Bun.sleep(200);
     const hostT0 = hostFds();
@@ -237,7 +193,7 @@ describe("file tools run in the sandbox helper (TOCTOU)", () => {
     console.log(`timeout path: 3 leased readers timed out, restarts=${quick.restarts}, host fds ${hostT0} -> ${hostFds()}`);
     expect(hostFds()).toBeLessThanOrEqual(hostT0 + 2); // killed helpers' pipes are closed
     // a reader that is never closed is reclaimed (helper killed, slot freed)
-    const forgetful = new SandboxFs(helperJs, layout, () => {}, 5000, { max: 1, maxIdle: 1, readerMs: 300 });
+    const forgetful = hostHelperPool(helperJs, { timeoutMs: 5000, max: 1, maxIdle: 1, readerMs: 300 });
     const f = await forgetful.openReader(join(ws, "leak.txt"), null);
     expect(f.ok).toBe(true);
     await Bun.sleep(500);
@@ -249,7 +205,7 @@ describe("file tools run in the sandbox helper (TOCTOU)", () => {
   test("pool: the slot is reserved during backoff (never above max); stop() during the backoff starts nothing", async () => {
     const dying = join(tmp, "dying-helper2.js");
     writeFileSync(dying, `process.stdout.write(JSON.stringify({ready:true})+"\\n"); process.stdin.on("data", () => process.exit(3));`);
-    const d = new SandboxFs(dying, layout, () => {}, 5000, { max: 2, maxIdle: 1 });
+    const d = hostHelperPool(dying, { timeoutMs: 5000, max: 2, maxIdle: 1 });
     let peak = 0;
     const sampler = setInterval(() => { peak = Math.max(peak, d.slots); }, 2);
     const rs = await Promise.all(Array.from({ length: 6 }, () => d.call("exists", [ws])));
@@ -274,7 +230,7 @@ describe("file tools run in the sandbox helper (TOCTOU)", () => {
   test("pool: a helper that never becomes ready times out; a helper that dies at start counts as one failure", async () => {
     const mute = join(tmp, "mute-helper.js");
     writeFileSync(mute, `setInterval(() => {}, 1000);`);
-    const m = new SandboxFs(mute, layout, () => {}, 5000, { readyMs: 400 });
+    const m = hostHelperPool(mute, { timeoutMs: 5000, readyMs: 400 });
     const t0 = Date.now();
     const r = await m.call("exists", [ws]);
     const el = Date.now() - t0;
@@ -287,7 +243,7 @@ describe("file tools run in the sandbox helper (TOCTOU)", () => {
     m.stop();
     const crash = join(tmp, "crash-helper.js");
     writeFileSync(crash, `process.exit(1);`);
-    const c = new SandboxFs(crash, layout, () => {}, 5000);
+    const c = hostHelperPool(crash, { timeoutMs: 5000 });
     const rc = await c.call("exists", [ws]);
     console.log(`ready timeout: failed in ${el}ms (${r.error.message}); crash at start: ${rc.error?.message}, restarts=${c.restarts}, backoff=${c.backoffMs()}ms`);
     expect(rc.ok).toBe(false);

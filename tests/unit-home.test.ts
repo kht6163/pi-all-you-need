@@ -11,7 +11,8 @@ import { maskExec, registerSecret } from "../src/mask.ts";
 import { maskingModels, needsThinkingOff } from "../src/models.ts";
 import { upstreamHead } from "../src/netproxy.ts";
 import { rotatingLog } from "../src/logfile.ts";
-import { bwrapPath, SandboxFs } from "../src/sandbox.ts";
+import { bwrapPath } from "../src/sandbox.ts";
+import { hostHelperPool } from "../src/fs-pool.ts";
 import { createConfinedEnv } from "../src/confined-env.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
 import { piaynCli, startServer } from "./helpers/server.ts";
@@ -318,7 +319,7 @@ describe("Stage 1.5", () => {
   test("binary reader: reclaimed after idle time since LAST use (not since open), logged; closed reader says so", async () => {
     writeFileSync(join(ws, "idle.txt"), "y".repeat(100));
     const logs: string[] = [];
-    const pool = new SandboxFs(helperJs, layout, (l) => logs.push(l), 5000, { max: 2, maxIdle: 1, readerMs: 400 });
+    const pool = hostHelperPool(helperJs, { log: (l) => logs.push(l), timeoutMs: 5000, max: 2, maxIdle: 1, readerMs: 400 });
     const o = await pool.openReader(join(ws, "idle.txt"), null);
     expect(o.ok).toBe(true);
     if (!o.ok) return;

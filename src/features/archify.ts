@@ -20,12 +20,12 @@
  *      through src/host-chrome.ts's wrapper (no network; its own sandbox when it starts here) or none. A repository
  *      the call names (--repo-root) is read where it is (Archify's own code reads it).
  *  - `viewTarget(conversationId, path)`: the viewer's target (src/view.ts) for an absolute path inside the session's
- *    folder (the card's Preview, a Markdown link to the artifact): the helpers of a ProjectSandboxes entry
- *    `archify-<session id>` read it, confined to the folder by realpath (wave 6.4 moves these to the host's helpers);
- *    undefined for any other path (the project's viewer as before).
- *  - a deleted session's folder is removed (its sandbox released first, then rm on the host: rmSync never follows a
- *    link inside), with its HOME; archiving keeps it. The folders Stage 3.8p made inside projects
- *    (<root>/.piayn/archify/<id>) are still removed with their session (`rm -rf` in that project's sandbox). The
+ *    folder (the card's Preview, a Markdown link to the artifact): the server's file helpers read it (Stage 6.4b,
+ *    D351: ProjectSandboxes.fs, on this computer; until then the bwrap helpers of an entry `archify-<session id>`),
+ *    confined to the folder by realpath; undefined for any other path (the project's viewer as before).
+ *  - a deleted session's folder is removed (rm on the host: rmSync never follows a link inside), with its HOME;
+ *    archiving keeps it. The folders Stage 3.8p made inside projects (<root>/.piayn/archify/<id>) are still removed
+ *    with their session (`rm -rf` in that project's folder, its run()). The
  *    session's uploads are kept on purpose (agent.ts): those are the user's files, these are Archify's working copies.
  */
 import { randomBytes } from "node:crypto";
@@ -36,7 +36,7 @@ import { archifyReal, archifyRunEnv } from "../archify.ts";
 import { chromeTmp, dropChromeTmp, hostChrome } from "../host-chrome.ts";
 import { hostRun, type HostRunResult } from "../host-launch.ts";
 import { maskAll, maskClip } from "../mask.ts";
-import { run as sandboxRun, type ProjectSandbox, type ProjectSandboxes } from "../project-sandbox.ts";
+import { localLocate, run as sandboxRun, type ProjectSandboxes } from "../project-sandbox.ts";
 import type { ProjectStore } from "../projects.ts";
 import type { ViewTarget } from "../view.ts";
 import type { Log } from "./route.ts";
@@ -45,7 +45,7 @@ import type { Log } from "./route.ts";
 export const ARCHIFY_DATA = "archify";
 /** The folder Stage 3.8p made per session inside a project (removed with its session; nothing makes it any more). */
 export const LEGACY_FOLDERS = join(".piayn", "archify");
-/** The sandbox id (and homes/ folder) of a session's folder (a project id never has a "-"). */
+/** The homes/ folder of a session's Archify runs (a project id never has a "-"). */
 export const archifySandboxId = (conversationId: string) => `archify-${Number(conversationId)}`;
 
 /** An Archify run's limits (src/archify-tool.ts runFinalize). */
@@ -93,11 +93,9 @@ export function writeRequestFile(dir: string, name: string, file: string, text: 
 export function archifyFolders(deps: { dataDir: string; homesDir: string; runDir: string; pgids: string; projects: ProjectStore; sandboxes: ProjectSandboxes; log: Log }) {
   const top = join(deps.dataDir, ARCHIFY_DATA);
   const folderOf = (conversationId: string) => join(top, String(Number(conversationId)));
-  const sandboxOf = (conversationId: string): ProjectSandbox => deps.sandboxes.get({ id: archifySandboxId(conversationId), path: folderOf(conversationId) });
 
   onSessionDeleted(async (cid) => {
     const id = archifySandboxId(cid), dir = folderOf(cid);
-    deps.sandboxes.release(id);
     try {
       if (existsSync(dir)) { rmSync(dir, { recursive: true, force: true }); deps.log(`archify folder of session ${cid} removed (session deleted)`); }
       rmSync(join(deps.homesDir, id), { recursive: true, force: true });
@@ -105,7 +103,7 @@ export function archifyFolders(deps: { dataDir: string; homesDir: string; runDir
     // Stage 3.8p's folders inside the projects
     for (const p of deps.projects.list()) {
       const old = join(p.path, LEGACY_FOLDERS, String(Number(cid)));
-      try { lstatSync(old); } catch { continue; } // (only whether to start a sandbox; the removal itself runs inside it)
+      try { lstatSync(old); } catch { continue; } // (only whether to run the removal; rm runs in the project's folder)
       try {
         const r = await sandboxRun(deps.sandboxes.get(p), ["rm", "-rf", "--", old], { timeoutMs: 60_000 });
         if (r.code !== 0) deps.log(`archify folder of session ${cid} in a project: rm failed: ${maskClip(r.stderr, 300)}`);
@@ -146,7 +144,7 @@ export function archifyFolders(deps: { dataDir: string; homesDir: string; runDir
       if (!/^\d+$/.test(String(conversationId)) || typeof path !== "string" || !isAbsolute(path) || path.includes("\0")) return undefined;
       const dir = folderOf(conversationId), rel = relative(dir, resolve(path));
       if (rel.startsWith("..") || isAbsolute(rel)) return undefined;
-      return { sb: sandboxOf(conversationId), root: dir };
+      return { sb: { fs: deps.sandboxes.fs, locate: (o) => localLocate(dir, o) }, root: dir };
     },
   };
 }

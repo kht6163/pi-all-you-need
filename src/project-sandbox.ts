@@ -1,11 +1,13 @@
 // One entry per local project (Stage 6.4a, D351: every local project's tools run on this computer, the way a host-mode
 // project's did since Stage 4.7c (D220) — the bwrap sandbox is gone, D348): its bash shell script (data/run/sh/<id>,
 // 700: src/host-shell.ts hostShellScript — its own session, recorded under data/run/pgids/host/<id>, exactly hostToolEnv's
-// environment, setpriv's parent-death signal, umask 022), its pool of file helpers (fs-helper.js started on this
-// computer), and run() / spawnLong() through that script (each command its own process group, killed as a whole).
-// All pools share one helper budget (FS_HELPER_MAX * 2 = 16); a pool unused for 10 minutes is stopped, and at most 32
-// pools exist (the least recently used idle one is stopped first). HOME is the user's (PIAYN_HOST_HOME: another one,
-// tests). release() (a project removed, an Archify session folder deleted) and stop() (the server stops) kill every
+// environment, setpriv's parent-death signal, umask 022) and run() / spawnLong() through that script (each command its
+// own process group, killed as a whole). Every entry's file calls go to ONE pool of file helpers on this computer
+// (Stage 6.4b, D351: ProjectSandboxes.fs, fs-pool.ts hostHelperPool, at most FS_HELPER_MAX = 8 helpers, 2 kept idle,
+// each under setpriv's parent-death signal; before, every project had a pool of bwrap helpers that bound its root
+// only, 32 pools of 4 under a budget of 16), shared with PiP's uploads and the Archify viewer. An entry unused for 10
+// minutes is dropped, and at most 32 exist (the least recently used idle one goes first). HOME is the user's
+// (PIAYN_HOST_HOME: another one, tests). release() (a project removed, an Archify session folder deleted) and stop() (the server stops) kill every
 // session its shell still runs, the agent's bash commands and their background children too (reap.ts reapHostSessions).
 // The host-mode switch and a project's setting (src/host-mode.ts) no longer change how anything runs (their routes and
 // rows stay until wave 6.5).
@@ -20,7 +22,7 @@ import { hostToolEnv } from "./host-mode.ts";
 import { lspPackagesDir } from "./lsp/bundle.ts";
 import { binaryRel, ensureBinary, lspBinDir, targetOf } from "./lsp/binaries.ts";
 import { cwdInside, workspaceConfiner } from "./confined-env.ts";
-import { FS_CALL_TIMEOUT_MS, FS_HELPER_MAX, HelperBudget, HelperPool, type HelperProc } from "./fs-pool.ts";
+import { FS_HELPER_MAX, hostHelperPool, type HelperPool } from "./fs-pool.ts";
 import { hostPidDir, hostShellScript, writeHostFiles } from "./host-shell.ts";
 import { groupHasMembers, reapHostSessions } from "./reap.ts";
 import { SHELL_ENV_NAME as ENV_NAME } from "./ids.ts";
@@ -87,53 +89,47 @@ function localSandbox(root: string, parts: Pick<ProjectSandbox, "shellPath" | "s
   };
   return sb;
 }
-/**
- * A project's file helper (Stage 4.7c's host-mode helper; Stage 6.4a: every project's): fs-helper.js started on this
- * computer, with the host environment only (env -i), in the project's folder. It serves calls on any path (the file
- * tools are not confined: confined-env.ts createConfinedEnv `unconfined`); it is still a helper so a FIFO or a huge file
- * can only hang or fill it, never the server (the per-call timeout kills it).
- */
-function hostHelper(helperJs: string, root: string, env: Record<string, string>): HelperProc {
-  return Bun.spawn(["/usr/bin/env", "-i", ...Object.entries(env).map(([k, v]) => `${k}=${v}`), process.execPath, helperJs, root], {
-    stdin: "pipe", stdout: "pipe", stderr: "ignore", cwd: root, env: {},
-  }) as unknown as HelperProc;
-}
-
 export type ProjectSandboxesOptions = {
   runDir: string; pgids: string; helperJs: string;
   /**
    * `hostHome`: HOME of the commands (default the user's, os.homedir(); tests: a temporary folder); `hostEnv`: their
-   * environment (default host-mode.ts hostToolEnv(hostHome)).
+   * environment and the file helpers' (default host-mode.ts hostToolEnv(hostHome)).
    */
   hostHome?: string;
   hostEnv?: (home: string) => Record<string, string>;
   log?: (l: string) => void;
-  /** Helpers across every pool (default FS_HELPER_MAX * 2 = 16). */
-  budget?: number;
-  /** Helpers per pool (default 4) and idle helpers kept per pool (default 1). */
+  /** The file helpers of the one pool (default FS_HELPER_MAX = 8) and the idle ones it keeps (default 2). */
   poolMax?: number; poolIdle?: number;
-  /** A pool without calls this long is stopped (default 10 min); at most maxPools pools (default 32). */
+  /** An entry without use this long is dropped (default 10 min); at most maxPools entries (default 32). */
   idleMs?: number; maxPools?: number;
   timeoutMs?: number;
 };
 
-type Entry = { path: string; sb: ProjectSandbox; written: string };
+type Entry = { path: string; sb: ProjectSandbox; written: string; lastUsed: number };
 
 export class ProjectSandboxes {
   private entries = new Map<string, Entry>();
-  readonly budget: HelperBudget;
+  /**
+   * (Stage 6.4b, D351) The file helpers every entry, PiP's uploads (src/features/pip.ts) and the Archify viewer
+   * (src/features/archify.ts) call: one pool on this computer (fs-pool.ts hostHelperPool, the commands' environment).
+   */
+  readonly fs: HelperPool;
+  private hostHome: string;
+  private env: Record<string, string>;
   private timer: ReturnType<typeof setInterval>;
   private stopped = false;
   constructor(private o: ProjectSandboxesOptions) {
-    this.budget = new HelperBudget(o.budget ?? FS_HELPER_MAX * 2);
     writeHostFiles(o.runDir, o.pgids);
     mkdirSync(join(o.runDir, "sh"), { recursive: true, mode: 0o700 });
     rmSync(join(o.runDir, "sandbox-sh"), { force: true }); // the single shell of piayn before projects
+    this.hostHome = o.hostHome ?? homedir();
+    this.env = (o.hostEnv ?? hostToolEnv)(this.hostHome);
+    this.fs = hostHelperPool(o.helperJs, { env: this.env, log: (l) => o.log?.(l), ...(o.timeoutMs ? { timeoutMs: o.timeoutMs } : {}), max: o.poolMax ?? FS_HELPER_MAX, maxIdle: o.poolIdle ?? 2 });
     this.timer = setInterval(() => this.sweep(), 60_000);
     (this.timer as any).unref?.();
   }
 
-  /** The project's entry, created on first use (its shell script, its helper pool). */
+  /** The project's entry, created on first use (its shell script; its file calls go to the one pool). */
   get(p: SandboxProject): ProjectSandbox {
     if (this.stopped) throw new Error("sandboxes stopped");
     // fail-safe (D160): a remote project's path must never become this machine's folder of the same name
@@ -143,19 +139,15 @@ export class ProjectSandboxes {
     let e = this.entries.get(p.id);
     if (!e) {
       if (this.entries.size >= (this.o.maxPools ?? 32)) this.evictOne();
-      const log = (l: string) => this.o.log?.(`[${p.id}] ${l}`);
-      const pool = { max: this.o.poolMax ?? 4, maxIdle: this.o.poolIdle ?? 1, budget: this.budget };
       const shellPath = join(this.o.runDir, "sh", p.id);
-      const hostHome = this.o.hostHome ?? homedir();
-      const env = (this.o.hostEnv ?? hostToolEnv)(hostHome);
-      const fs = new HelperPool(log, this.o.timeoutMs ?? FS_CALL_TIMEOUT_MS, { ...pool, spawn: async () => hostHelper(this.o.helperJs, p.path, env) });
       mkdirSync(hostPidDir(this.o.pgids, p.id), { recursive: true, mode: 0o700 });
-      const shellScript = hostShellScript(this.o.runDir, this.o.pgids, env, p.id);
-      e = { path: p.path, sb: localSandbox(p.path, { shellPath, shellScript, fs, homePath: hostHome, env, running: new Set() }), written: "" };
+      const shellScript = hostShellScript(this.o.runDir, this.o.pgids, this.env, p.id);
+      e = { path: p.path, sb: localSandbox(p.path, { shellPath, shellScript, fs: this.fs, homePath: this.hostHome, env: this.env, running: new Set() }), written: "", lastUsed: Date.now() };
       this.entries.set(p.id, e);
     }
+    e.lastUsed = Date.now();
     // (re)written when its content changes; compared with the file on disk, so a script deleted or edited behind our
-    // back is restored (the bash tool runs it; run() and spawnLong() run its text, src/project-sandbox.ts launchArgv)
+    // back is restored (the bash tool runs it; run() and spawnLong() run its text, launchArgv below)
     const script = e.sb.shellScript;
     let onDisk = "";
     try { onDisk = e.written === script ? readFileSync(e.sb.shellPath, "utf8") : ""; } catch {}
@@ -189,22 +181,22 @@ export class ProjectSandboxes {
     return run(sb, argv, opts);
   }
 
-  /** Stops the least recently used pool with no call (and no run()) in flight. */
+  /** Drops the least recently used entry with no run() in flight. */
   private evictOne(): void {
     for (const [id, e] of this.entries) {
-      if (e.sb.fs.active === 0 && e.sb.running.size === 0) { stopSandbox(e.sb); this.entries.delete(id); return; }
+      if (e.sb.running.size === 0) { stopSandbox(e.sb); this.entries.delete(id); return; }
     }
   }
-  /** Stops pools without calls for idleMs. */
+  /** Drops entries unused for idleMs (their shell scripts stay: get() makes the entry again). */
   sweep(now = Date.now()): void {
     for (const [id, e] of [...this.entries]) {
-      if (e.sb.fs.active === 0 && e.sb.running.size === 0 && now - e.sb.fs.lastUsed > (this.o.idleMs ?? 600_000)) { stopSandbox(e.sb); this.entries.delete(id); }
+      if (e.sb.running.size === 0 && now - e.lastUsed > (this.o.idleMs ?? 600_000)) { stopSandbox(e.sb); this.entries.delete(id); }
     }
   }
   /**
-   * A removed project (or a deleted session's Archify folder): its pool stops and its shell script goes, and every
-   * session its shell still runs on this computer is killed (the agent's bash commands and their children too, which
-   * the pool does not hold), even when its pool was already stopped for being idle.
+   * A removed project (or a deleted session's Archify folder): its run() commands are killed and its shell script goes,
+   * and every session its shell still runs on this computer is killed (the agent's bash commands and their children
+   * too), even when its entry was already dropped for being idle.
    */
   release(id: string): void {
     const e = this.entries.get(id);
@@ -213,26 +205,26 @@ export class ProjectSandboxes {
     reapHostSessions(hostPidDir(this.o.pgids, id), { one: true });
   }
   get pools(): number { return this.entries.size; }
-  /** Live helpers across every pool. */
-  get helpers(): number { let n = 0; for (const e of this.entries.values()) n += e.sb.fs.helpers; return n; }
-  helperPids(): number[] { return [...this.entries.values()].flatMap((e) => e.sb.fs.helperPids); }
+  /** Live file helpers. */
+  get helpers(): number { return this.fs.helpers; }
+  helperPids(): number[] { return this.fs.helperPids; }
   stop(): void {
     this.stopped = true;
     clearInterval(this.timer);
     for (const e of this.entries.values()) stopSandbox(e.sb);
     this.entries.clear();
+    this.fs.stop();
     reapHostSessions(join(this.o.pgids, "host")); // every session the projects' shells still run ends with the server
   }
-  /** Whether a pool currently exists for the id (tests). */
+  /** Whether an entry currently exists for the id (tests). */
   has(id: string): boolean { return this.entries.has(id); }
 }
 
 /**
- * Stops a project's helper pool and kills its run() commands (an idle sweep too: the agent's bash commands, not in
- * the pool, keep running; release() kills those).
+ * Kills an entry's run() and spawnLong() commands (an idle sweep too: the agent's bash commands keep running; release()
+ * kills those). The file helpers are the pool's, shared.
  */
 function stopSandbox(sb: ProjectSandbox): void {
-  sb.fs.stop();
   for (const kill of [...sb.running]) kill();
 }
 

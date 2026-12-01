@@ -204,17 +204,17 @@ describe("moved out of src/agent.ts and src/server.ts (Stage 5.7s2 on)", () => {
     }
   });
 
-  test("(6.3o) src/sandbox.ts SandboxFs is src/fs-pool.ts HelperPool whose helpers start in bwrap unless the pool's spawn says otherwise", async () => {
-    const [{ SandboxFs }, { HelperPool }] = [await import("../src/sandbox.ts"), await import("../src/fs-pool.ts")];
-    expect([topLevelNames(join(SRC, "fs-pool.ts")).has("SandboxFs"), topLevelNames(join(SRC, "sandbox.ts")).has("HelperPool")]).toEqual([false, false]);
-    // without a layout the bwrap helper cannot start: the call's answer, as before the split
-    const bare = new SandboxFs("/nowhere/fs-helper.js", undefined, () => {}, 2000);
+  test("(6.4b) src/fs-pool.ts hostHelperPool is a HelperPool whose helpers start on this computer unless the pool's spawn says otherwise; SandboxFs is gone", async () => {
+    const { HelperPool, hostHelperPool } = await import("../src/fs-pool.ts");
+    expect([topLevelNames(join(SRC, "fs-pool.ts")).has("SandboxFs"), topLevelNames(join(SRC, "sandbox.ts")).has("SandboxFs"), topLevelNames(join(SRC, "sandbox.ts")).has("HelperPool")]).toEqual([false, false, false]);
+    // a helper that cannot start (no such bundle): the call's answer
+    const bare = hostHelperPool("/nowhere/fs-helper.js", { timeoutMs: 2000 });
     expect(bare).toBeInstanceOf(HelperPool);
-    expect(await bare.call("exists", ["/"])).toEqual({ ok: false, error: { code: "unknown", message: "file helper: no sandbox layout" } });
+    expect(await bare.call("exists", ["/"])).toEqual({ ok: false, error: { code: "unknown", message: "file helper failed to start" } });
     bare.stop();
-    // a pool's own spawn is used instead (the SSH remote helper's, a host-mode project's)
+    // a pool's own spawn is used instead (the SSH remote helper's)
     let spawned = 0;
-    const own = new SandboxFs("", undefined, () => {}, 2000, { spawn: async () => { spawned++; throw new Error("own spawn"); } });
+    const own = hostHelperPool("", { timeoutMs: 2000, spawn: async () => { spawned++; throw new Error("own spawn"); } });
     expect([await own.call("exists", ["/"]), spawned]).toEqual([{ ok: false, error: { code: "unknown", message: "own spawn" } }, 1]);
     own.stop();
   });

@@ -8,15 +8,13 @@
 //   the host); HTTP(S)_PROXY point at it. In "off" mode there is no socket and no proxy: no network at all.
 // - Every sandbox leads its own process group and records "pid pgid starttime" in a pidfile; on startup we SIGKILL
 //   leftover groups, but only when the leader still has the same pgid and start time (a reused PID is never hit).
-// - read/write/edit: host-side realpath confinement for clear errors, then the actual I/O runs in a long-lived helper
-//   inside an identical sandbox (fs-helper.ts), so a symlink swapped after the check cannot reach the host fs (TOCTOU).
+// - (Stage 6.4b) The file helpers run on this computer (src/fs-pool.ts hostHelperPool); no sandbox helper is left.
 import { chmodSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { archifyBinds, archifyEnv } from "./archify.ts";
 import { designBinds } from "./design/mounts.ts";
 import { lspBinds } from "./lsp/bundle.ts";
 import { ENTRY_HOST_SH, pdeathPrefix, shellQuote as q, toolEnv } from "./host-shell.ts";
-import { FS_CALL_TIMEOUT_MS, HelperPool, type HelperProc, type PoolOptions } from "./fs-pool.ts";
 // What stays when the sandbox goes (wave 6.3 track T2, D348) has its own modules; this one exports it again:
 export { groupHasMembers, processStartTime, reapHostSessions, reapProcessGroups } from "./reap.ts"; // the reapers (Stage 6.3m)
 export { hostPidDir, hostShellScript, pdeathPrefix, TOOL_ENV_ALLOWLIST, toolEnv } from "./host-shell.ts"; // the commands' shell and environment (Stage 6.3n)
@@ -208,25 +206,4 @@ export function writeSandboxShell(runDir: string, pgidDir: string, l: SandboxLay
   writeFileSync(path, sandboxShellScript(runDir, pgidDir, l), { mode: 0o700 });
   chmodSync(path, 0o700);
   return path;
-}
-
-/** The local helper: bun in a bwrap sandbox that binds only this project's root (no network). */
-function spawnBwrap(helperJs: string, layout: SandboxLayout | undefined): HelperProc {
-  if (!layout) throw new Error("file helper: no sandbox layout");
-  const args = bwrapArgs({ ...layout, net: "off" }, { ...toolEnv(layout.workspace), HOME: "/tmp" },
-    ["--ro-bind", helperJs, "/run/piayn/fs-helper.js"]);
-  return Bun.spawn([...pdeathPrefix(), "/usr/bin/env", "-i", bwrapPath(), ...args, process.execPath, "/run/piayn/fs-helper.js", layout.workspace], {
-    stdin: "pipe", stdout: "pipe", stderr: "ignore",
-  }) as unknown as HelperProc;
-}
-/**
- * A sandboxed project's file helpers (Stage 6.3o: the pool is src/fs-pool.ts HelperPool): they start in bwrap over
- * helperJs and layout (spawnBwrap) unless `pool.spawn` is given (a host-mode project's helper, a test's).
- */
-export class SandboxFs extends HelperPool {
-  constructor(private helperJs: string, private layout: SandboxLayout | undefined, log: (s: string) => void = () => {}, timeoutMs = FS_CALL_TIMEOUT_MS, pool: PoolOptions = {}) {
-    super(log, timeoutMs, { ...pool, spawn: pool.spawn ?? (async () => spawnBwrap(helperJs, layout)) });
-  }
-  /** One bwrap helper, outside the pool (tests/fixtures/sandbox-stand-in.ts). */
-  private spawnBwrap(): HelperProc { return spawnBwrap(this.helperJs, this.layout); }
 }
