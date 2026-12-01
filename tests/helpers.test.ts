@@ -16,11 +16,12 @@
 // gives a server an ssh, and PIAYN_SSH_SELF stays out of the CLI and the UI); poll / steady, stateOf / pollState /
 // newSession / send and waitLog (Stage 5.4i: the one wait loop and the session helpers; no test file keeps a copy);
 // sseEvents, hostGitFor, client's del and MemStorage (Stage 5.4k: likewise for SSE readers, git, clients, storage);
-// missingKeys (Stage 5.4m: a feature's keys there; the languages' parity is one whole-dictionary test).
+// missingKeys (Stage 5.4m: a feature's keys there; the languages' parity is one whole-dictionary test); a test server's
+// HOME and login session (Stage 6.3a–6.3b: hostHomeEnv, NO_SESSION, serverEnv) and testHostSandbox (Stage 6.3d).
 // Run:
 //   bun test tests/helpers.test.ts
 import { afterAll, describe, expect, test } from "bun:test";
-import { accessSync, constants, existsSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { accessSync, constants, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { userInfo } from "node:os";
 import { join } from "node:path";
 import { I18N_LOCALES, loadStatic, minifyScript, STATIC_ASSETS } from "../src/static.ts";
@@ -30,7 +31,7 @@ import { client, newSession, pollState, send, sseEvents, sseState, stateOf, wait
 import { hostGitFor } from "./helpers/git.ts";
 import { poll, steady, tail } from "./helpers/poll.ts";
 import { appSource, between, commandRegs, commandRunner, cssSource, fnBody, htmlSource, libSource, loadLib, missingFrom, missingKeys, publicSource, withLocale } from "./helpers/source.ts";
-import { testSandbox } from "./helpers/sandbox.ts";
+import { HOST_SANDBOX_PROJECT, testHostSandbox, testSandbox } from "./helpers/sandbox.ts";
 import { FakeEl, fakeDoc, MemStorage, ser } from "./helpers/fakedom.ts";
 import { findChrome, holdRequests, launchBrowser, snapWrapped, type Browser, type Page } from "./helpers/browser.ts";
 import { E2E_DIR, E2E_MODULE_NAME, E2E_RECOVER_MS, E2E_STEP_MS, e2eServerEnv, guardPage, lagSummary, leave, loadE2ESteps, pruneHistory, recoverAfterFailure, reportedErrors, runStep, serverActivity, takeErrors, viewport, type E2ECtx } from "./helpers/e2e.ts";
@@ -621,6 +622,36 @@ describe("sandbox and fake DOM (Stage 3.0b)", () => {
     expect([outside.code === 0, outside.out.includes("in-home")]).toEqual([false, false]);
     expect(b.sandbox("cat only-a.txt").code).not.toBe(0); // b's workspace is its own
     expect(existsSync(a.sh) && existsSync(b.sh)).toBe(true);
+  }, 30000);
+
+  test("testHostSandbox (Stage 6.3d): testSandbox's host-mode pair: on this computer in its workspace, a writable HOME of its own, none of the test process's variables; the file helper and the tool env on the host; what its sessions still run is killed with it", async () => {
+    const leak = { XDG_RUNTIME_DIR: "/run/user/hostsb", DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/hostsb/bus", HOSTSB_SECRET: "leaked" };
+    const before = Object.fromEntries(Object.keys(leak).map((k) => [k, process.env[k]]));
+    Object.assign(process.env, leak); // (as a developer's shell has them, and a server secret)
+    let child = 0;
+    try {
+      const h = await testHostSandbox(join(tmp, "hsb"));
+      expect([h.home, h.ws, h.hostHome, h.project.id, h.sh]).toEqual([join(tmp, "hsb", "hshome"), join(tmp, "hsb", "hshome", "workspace"), join(tmp, "hsb", "hshome", "host-home"), HOST_SANDBOX_PROJECT, join(h.runDir, "sh", HOST_SANDBOX_PROJECT)]);
+      const r = h.sandbox('readlink /proc/self/ns/pid; pwd; echo "HOME=$HOME"; touch ~/w && echo wrote; env | cut -d= -f1 | sort | tr "\\n" " "');
+      const [ns, pwd, home, wrote, names] = r.out.split("\n");
+      expect([r.code, ns, pwd, home, wrote]).toEqual([0, readlinkSync("/proc/self/ns/pid"), h.ws, `HOME=${h.hostHome}`, "wrote"]);
+      expect(names!.trim().split(" ").filter((k) => !["PATH", "HOME", "LANG", "TERM", "TZ", "USER", "LOGNAME", "PWD", "SHLVL", "_", "OLDPWD"].includes(k))).toEqual([]);
+      expect((await h.run(["bash", "-c", 'echo "$HOME ${HOSTSB_SECRET:-none}"'])).stdout).toBe(`${h.hostHome} none\n`);
+      // the file helper on the host: no confinement, "~" is its HOME
+      const env: any = h.env();
+      expect([(await env.readTextFile(join(h.home, "models.json"), {})).value, (await env.readTextFile("~/w", {})).ok, env.piaynHostMode]).toEqual(['{"secret":"in-home"}', true, true]);
+      expect((await h.sfs.call("readTextFile", [join(h.home, "models.json")])).ok).toBe(true);
+      // a background child left by a command whose shell has ended: killed when the entries stop (the scope's afterAll)
+      child = Number(h.sandbox(`sleep 64.${TAG} > /dev/null 2>&1 & echo $!`).out.trim());
+      const alive = () => { try { return !/^\S+ Z/.test(readFileSync(`/proc/${child}/stat`, "utf8").replace(/^\d+ \(.*\) /, "x ")); } catch { return false; } };
+      expect([child > 1, alive()]).toEqual([true, true]);
+      h.sbs.stop();
+      await poll("the background child killed", () => !alive(), { ms: 5000 });
+      child = 0;
+    } finally {
+      if (child) try { process.kill(child, "SIGKILL"); } catch {}
+      for (const [k, v] of Object.entries(before)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+    }
   }, 30000);
 
   test("fake DOM: elements, text escaped by ser, attributes and class in order", () => {
