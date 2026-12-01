@@ -761,6 +761,27 @@ describe("browser (Stage 3.0g)", () => {
     }
     expect(readdirSync(long).filter((f) => f.startsWith(".com.google.Chrome."))).toEqual([]); // (nothing of Chrome's left under it)
   }, E2E_STEP_MS);
+  // (Stage 6.6h) Chrome writes ~/.pki/nssdb, ~/.config/google-chrome/Crash Reports, ~/.cache/fontconfig and
+  // ~/.local/share/applications into its HOME: that was this process's, the developer's own (and /tmp's when unset)
+  test.skipIf(!chrome)("launchBrowser (Stage 6.6h): Chrome has a HOME of its own: nothing in this process's HOME or XDG folders, its own gone after close", async () => {
+    const mine = join(tmp, "caller-home"), xdg = join(tmp, "caller-xdg"), temp = join(tmp, "caller-tmp");
+    for (const d of [mine, xdg, temp]) mkdirSync(d, { recursive: true });
+    const keys = ["HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "TMPDIR"] as const;
+    const was = keys.map((k) => process.env[k]);
+    Object.assign(process.env, { HOME: mine, XDG_CONFIG_HOME: join(xdg, "config"), XDG_CACHE_HOME: join(xdg, "cache"), TMPDIR: temp });
+    let b: Browser | undefined;
+    try {
+      b = await launchBrowser(chrome!, [], 8000);
+      await b.page.send("Page.navigate", { url: "data:text/html,<p>home</p>" });
+      await b.page.until(`document.readyState === "complete" && !!document.querySelector("p")`, "the data: page");
+    } finally {
+      keys.forEach((k, i) => { if (was[i] === undefined) delete process.env[k]; else process.env[k] = was[i]; });
+      await b?.close();
+    }
+    // (before: .pki, .local in HOME, google-chrome and fontconfig in the XDG folders; the profile and Chrome's HOME, in
+    // TMPDIR, gone with close)
+    expect([readdirSync(mine), readdirSync(xdg), readdirSync(temp)]).toEqual([[], [], []]);
+  }, E2E_STEP_MS);
   test.skipIf(!chrome)("pruneHistory (Stage 5.4p): the history emptied also while a Back is under way (Chrome refuses that moment: \"History cannot be pruned\", freshSession's flake)", async () => {
     const { page } = await shared();
     const srv = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (req) => new URL(req.url).pathname === "/" ? new Response("<p>history</p>", { headers: { "content-type": "text/html" } }) : new Response(null, { status: 204 }) });

@@ -1,7 +1,7 @@
 // Headless Chrome over the DevTools protocol for browser end-to-end tests (Stage 3.0g, tests/e2e.test.ts): no npm
 // dependency, one WebSocket to the first page target. findChrome() is null on a machine without a usable Chrome: the
 // caller registers one test.skip with a CHROME_BIN hint instead of failing (tests/e2e.test.ts).
-import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, readSync, realpathSync, rmSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 
@@ -118,9 +118,16 @@ export async function holdRequests(page: Page, urlPattern: string): Promise<Hold
  * Starts headless Chrome with its own profile (a fresh temp dir, removed by close()) at a desktop window size and
  * connects to its blank page. The DevTools port is picked by Chrome (--remote-debugging-port=0, read back from the
  * profile's DevToolsActivePort): no port race with parallel test files. `args` are extra Chrome flags (e.g. --lang=ko).
+ * (Stage 6.6h) Chrome's HOME is a folder of its own next to the profile, removed with it: Chrome writes its NSS
+ * database (~/.pki/nssdb), the crash reporter's folder (~/.config/google-chrome/Crash Reports: settings.dat, and the
+ * dumps of a crash), fontconfig's cache and ~/.local/share/applications/mimeapps.list into its HOME, which was the
+ * test process's: the developer's own (a Chrome without HOME uses its temp folder, /tmp: /tmp/.config and /tmp/.pki).
  */
 export async function launchBrowser(chrome: string, args: string[] = [], timeoutMs = 15000): Promise<Browser> {
-  const profile = mkdtempSync(join(tmpdir(), "piayn-chrome-"));
+  const root = mkdtempSync(join(tmpdir(), "piayn-chrome-"));
+  const profile = join(root, "profile"), home = join(root, "home");
+  mkdirSync(profile);
+  mkdirSync(home);
   // --password-store=basic: without it the first http load waits 25 s (the D-Bus timeout) for the desktop keyring that
   // encrypts the cookie store; data: URLs never notice
   // --disable-ipc-flooding-protection (Stage 3.6c): Chrome lets a frame make 200 navigations (pushState, replaceState,
@@ -136,8 +143,11 @@ export async function launchBrowser(chrome: string, args: string[] = [], timeout
   // socket's path has 107 bytes at most: under a longer TMPDIR (a deep scratch folder) Chrome hangs silently. It then
   // gets /tmp (it makes its own unique folder there; the profile stays where it is)
   const longTmp = Buffer.byteLength(join(tmpdir(), ".com.google.Chrome.XXXXXX", "SingletonSocket")) > 107;
-  // (the environment as it is now, given explicitly: the one tmpdir() read above)
-  const proc = Bun.spawn([chrome, ...flags, "about:blank"], { stdout: "ignore", stderr: "ignore", env: { ...process.env, ...(longTmp ? { TMPDIR: "/tmp" } : {}) } });
+  // (the environment as it is now, given explicitly: the one tmpdir() read above; HOME its own, and no XDG folder of
+  // the caller's, which Chrome would take instead of HOME's .config and .cache)
+  const env: Record<string, string | undefined> = { ...process.env, HOME: home, ...(longTmp ? { TMPDIR: "/tmp" } : {}) };
+  for (const k of ["XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"]) delete env[k];
+  const proc = Bun.spawn([chrome, ...flags, "about:blank"], { stdout: "ignore", stderr: "ignore", env });
   let ws: WebSocket | null = null, page: Page | null = null;
   // Browser.close shuts Chrome down with its helper processes (a SIGTERM to the browser alone leaves the network
   // process writing into the profile after it is removed); SIGTERM, then SIGKILL, when that does not end it
@@ -146,7 +156,7 @@ export async function launchBrowser(chrome: string, args: string[] = [], timeout
     if (page) page.send("Browser.close").catch(() => {});
     if (!page || !(await gone(3000))) { proc.kill("SIGTERM"); if (!(await gone(3000))) { proc.kill("SIGKILL"); await proc.exited; } }
     try { ws?.close(); } catch {}
-    rmSync(profile, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true });
   };
   try {
     const until = Date.now() + timeoutMs;
