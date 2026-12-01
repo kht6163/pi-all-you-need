@@ -170,7 +170,7 @@ export const hostHomeOf = (home: string) => join(resolve(home), TEST_HOST_HOME);
  * not there yet), so neither the server (os.homedir(): the folder picker's "~", fs-browse, MCP's protected paths, a
  * typed "~/x") nor a command run on this computer (its $HOME, "~", the file tools' "~/x", dotfiles a tool writes)
  * ever reaches the developer's HOME, and what a command writes there is the test home's, removed with it. Inside the
- * home: a project that holds it holds $PIAYN_HOME too, so no project guard (host-mode.ts, MCP's home folders) sees it
+ * home: a project that holds it holds $PIAYN_HOME too, so no project guard (once host-mode.ts's, MCP's home folders) sees it
  * where it did not before. A test's own HOME replaces only the server's; tests/host-mode.test.ts names its own
  * PIAYN_HOST_HOME.
  */
@@ -198,7 +198,7 @@ export const NO_SSH = {
  * Every test server's login session unless the test gives its own (Stage 6.3b, wave 6.3 T0): none of the developer's
  * session variables (tests/helpers/env.ts SESSION_VARS: D-Bus and gh's keyring behind it, XDG_RUNTIME_DIR, an ssh or
  * gpg agent, a keyring, Kerberos, a display, tmux). A server passes XDG_RUNTIME_DIR, DBUS_SESSION_BUS_ADDRESS and
- * SSH_AUTH_SOCK on to its host-mode projects' commands (src/host-mode.ts HOST_ENV_PASS, the product's choice for the
+ * SSH_AUTH_SOCK on to its host-mode projects' commands (src/host-shell.ts HOST_ENV_PASS, the product's choice for the
  * owner's sign-ins): a test server has none to pass. piaynCli unsets them too.
  */
 export const NO_SESSION: Readonly<Record<(typeof SESSION_VARS)[number], undefined>> = Object.freeze(Object.fromEntries(SESSION_VARS.map((k) => [k, undefined])) as Record<(typeof SESSION_VARS)[number], undefined>);

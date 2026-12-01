@@ -10,7 +10,7 @@
 #   (Stage 6.5m, D354) Every server and CLI call runs with ISOLATE: a HOME of this run's ($QROOT/home), no Pi folder
 #   (PI_CODING_AGENT_DIR: none), no gh (PIAYN_GH, GH_CONFIG_DIR: none, no GH_TOKEN / GITHUB_TOKEN) and none of your login
 #   session's variables (the tests' SESSION_VARS: the projects' commands get XDG_RUNTIME_DIR, DBUS_SESSION_BUS_ADDRESS
-#   and SSH_AUTH_SOCK otherwise, src/host-mode.ts HOST_ENV_PASS: your keyring, ssh agent and user manager): a server
+#   and SSH_AUTH_SOCK otherwise, src/host-shell.ts HOST_ENV_PASS: your keyring, ssh agent and user manager): a server
 #   reads $HOME/.pi/agent and asks gh for its token to mask them (src/host-keys.ts, Stage 6.4t/6.4u), and PR watch and
 #   push would run your signed-in gh. The one exception is phase B's import of your ~/.pi/agent/models.json (step 14).
 # Usage: scripts/qa.sh   (env: PIAYN_QA_PORT [a free port], PIAYN_QA_HOST [this machine's Tailscale IPv4 from `tailscale ip -4`, else 127.0.0.1], QA_HOME, QA_MODES; phase B needs CLIPROXYAPI_API_KEY and

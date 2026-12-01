@@ -146,6 +146,7 @@ const MOVED_FROM_SANDBOX: [string, string, string[], string[], string[]][] = [
   ["sandbox.ts", "spill-env.ts", ["ownExecFailure", "spillFailure"], [], ["errnoOf", "logLine", "PRESERVE_FAILED", "SAFE_NAME_PART", "safeNamePart", "SPILL_UNUSABLE", "SpillEnv"]], // 6.3p: the spill
   ["sandbox.ts", "confined-env.ts", ["builtinPath", "confinePath", "createConfinedEnv", "cwdInside", "withBuiltinReads", "workspaceConfiner"], [],
     ["builtinRead", "checkInside", "decodeValue", "hostPathOf", "inside", "PATH_METHODS", "READ_METHODS", "toResult"]], // 6.3p: the tools' env
+  ["host-mode.ts", "host-shell.ts", ["HOST_ENV_PASS", "HOST_PATH", "hostToolEnv"], [], ["SAFE_VALUE"]], // 6.6o: the commands' environment (host-mode.ts is gone)
 ];
 /** The names a file exports again from `to` (export { x, type T } from "./to" / export type { T } from "./to"). */
 function exportsFrom(file: string, to: string): Set<string> {

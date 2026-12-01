@@ -15,7 +15,7 @@ export const AMBIENT_CREDENTIAL = /(_API_KEY|_TOKEN|_TOKEN_FILE|_SECRET|_SECRET_
  * (Stage 6.3b, wave 6.3 T0) The variables of the developer's login session: the D-Bus session bus (gh's token in the
  * keyring behind it), XDG_RUNTIME_DIR (its sockets, systemctl --user), an ssh or gpg agent, a keyring, Kerberos
  * tickets, a display, the tmux server the shell runs in. A test reaches none of them: cleanEnv() drops them from the test
- * process (so in-process code — src/host-mode.ts hostToolEnv reads process.env — never passes them on) and every test
+ * process (so in-process code — src/host-shell.ts hostToolEnv reads process.env — never passes them on) and every test
  * server's environment unsets them (tests/helpers/server.ts NO_SESSION).
  */
 export const SESSION_VARS = [

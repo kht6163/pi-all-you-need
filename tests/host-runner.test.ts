@@ -12,11 +12,10 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { HOST_PATH, hostToolEnv } from "../src/host-mode.ts";
 import { git, GIT_SAFE_ARGS, gitSafeEnv, ProjectRunners, run, RUN_KILL_GRACE_MS, spawnLong, type ProjectRunner, type RunResult } from "../src/project-runner.ts";
 import { createConfinedEnv } from "../src/confined-env.ts";
 import { buildFsHelper } from "../src/fs-pool.ts";
-import { hostPidDir, hostShellScript } from "../src/host-shell.ts";
+import { HOST_PATH, hostPidDir, hostShellScript, hostToolEnv } from "../src/host-shell.ts";
 import { reapProcessGroups } from "../src/reap.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { poll } from "./helpers/poll.ts";

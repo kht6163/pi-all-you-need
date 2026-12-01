@@ -1,7 +1,15 @@
 // The commands' shell and environment (Stage 6.3n, D348: moved out of src/sandbox.ts, gone since Stage 6.4e, D351): the tool environment (toolEnv: the bash tool's, run()'s and spawnLong()'s, the base of a
-// host-mode command's, src/host-mode.ts), a host-mode project's shell script (hostShellScript, its pidfile folder
+// project command's), every local project's command environment (hostToolEnv, HOST_PATH, HOST_ENV_PASS: src/host-mode.ts
+// until Stage 6.6o, which moved them here as they were), a project's shell script (hostShellScript, its pidfile folder
 // hostPidDir, its entry entry-host.sh) and the parent-death prefix of what the server starts (pdeathPrefix).
+//
+// (Stage 6.5a, D353) The host mode itself is gone — the switch "host-projects" (Settings > Extensions), the decision
+// and its guards (the data folder, the HOME, overlapping projects), POST /api/projects/:id/sandbox and the rows'
+// `sandbox`. projects.json's sandboxOff is still read and written back as it is (src/projects.ts: an older version
+// going back finds its setting) and changes nothing; extensions.json's "host-projects" stays in the file, unlisted
+// (src/features/extensions.ts keeps the choices of ids no switch has).
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { userInfo } from "node:os";
 import { join } from "node:path";
 
 // shellQuote: any string as one shell word (single quotes); ENTRY_HOST_SH: entry-host.sh (writeHostFiles writes it)
@@ -21,7 +29,7 @@ export const TOOL_ENV_ALLOWLIST = ["PATH", "HOME", "LANG", "TERM", "TZ"] as cons
 
 const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 
-/** The tool environment with `home` as HOME (the base of what src/host-mode.ts hostToolEnv gives every project's commands). */
+/** The tool environment with `home` as HOME (the base of what hostToolEnv, below, gives every project's commands). */
 export function toolEnv(home: string): Record<string, string> {
   return {
     PATH: "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
@@ -31,14 +39,41 @@ export function toolEnv(home: string): Record<string, string> {
     TZ: process.env.TZ ?? "Asia/Seoul",
   };
 }
+
+// The environment of every local project's commands (Stage 4.7c, D220: once a host-mode project's; Stage 6.4a, D351:
+// every local project's tools run on this computer as the server's user, with the user's real HOME, the host's network
+// and every path the user can reach): hostToolEnv, the PATH and the server's variables they get (HOST_PATH,
+// HOST_ENV_PASS). src/project-runner.ts gives it to every project's shell (hostShellScript, below) and file helpers.
+
+/** The PATH of a project's command (as toolEnv's), so the same programs answer. */
+export const HOST_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 /**
- * A host-mode project's shell (Stage 4.7c, D220, src/host-mode.ts): "$0 -c <command>" as the sandbox's, but no bwrap:
+ * The server's variables a project's command gets as they are, when set (the user's session: gh's keyring over D-Bus,
+ * an ssh agent): nothing else of the server's environment (provider keys, PIAYN_*) ever reaches the tools.
+ */
+export const HOST_ENV_PASS = ["XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "SSH_AUTH_SOCK"] as const;
+const SAFE_VALUE = /^[^\0\n]{1,4096}$/;
+
+/** The environment of a project's command: PATH, the user's HOME, LANG, TERM, TZ, USER / LOGNAME, HOST_ENV_PASS. */
+export function hostToolEnv(home: string, from: Record<string, string | undefined> = process.env): Record<string, string> {
+  let user = "";
+  try { user = userInfo().username; } catch {}
+  const env: Record<string, string> = { PATH: HOST_PATH, HOME: home, LANG: "C.UTF-8", TERM: "dumb", TZ: from.TZ ?? "Asia/Seoul" };
+  if (user && SAFE_VALUE.test(user)) { env.USER = user; env.LOGNAME = user; }
+  for (const k of HOST_ENV_PASS) { const v = from[k]; if (typeof v === "string" && SAFE_VALUE.test(v)) env[k] = v; }
+  return env;
+}
+
+/**
+ * A project's shell (Stage 4.7c, D220: a host-mode project's then; Stage 6.4a, D351: every local project's):
+ * "$0 -c <command>" as the sandbox's was, but no bwrap:
  * the command runs on this computer in the folder it is started in, with exactly `env` (env -i: none of the server's
  * variables), under setpriv --pdeathsig KILL when there is one (the server dying kills the leader), through
  * entry-host.sh (umask 022). It leads its own session (setsid) and records "pid pgid starttime" in
  * <pgidDir>/host/<project id>/<pid>: reapHostSessions kills every process still in that session (a background child
- * too, after the leader died) at the next start, and ProjectRunners when the project's mode changes, it is removed or
- * the server stops (the kill switch). run() / spawnLong() and the bash tool all start commands through it.
+ * too, after the leader died) at the next start, and ProjectRunners when the project is removed or the server stops.
+ * run() / spawnLong() and the bash tool all start commands through it. (The script's own comment line, and
+ * entry-host.sh's, keep their words: the files' bytes as before.)
  */
 export function hostShellScript(runDir: string, pgidDir: string, env: Record<string, string>, id: string): string {
   const setpriv = existsSync(SETPRIV) ? `${SETPRIV} --pdeathsig KILL -- ` : "";

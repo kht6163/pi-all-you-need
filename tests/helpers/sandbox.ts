@@ -20,7 +20,7 @@ async function entry(home: string, ws: string, id: string, hostHome: string) {
   const helperJs = join(runDir, "fs-helper.js");
   await buildFsHelper(helperJs, true); // test build: keeps the __sleep RPC
   // (loaded here: a file of these helpers alone does not load the server's project modules, which register a switch)
-  const { hostToolEnv } = await import("../../src/host-mode.ts");
+  const { hostToolEnv } = await import("../../src/host-shell.ts");
   const { ProjectRunners } = await import("../../src/project-runner.ts");
   const sbs = new ProjectRunners({ runDir, pgids, helperJs, hostHome, hostEnv: (h) => hostToolEnv(h, {}) });
   afterAll(() => sbs.stop());

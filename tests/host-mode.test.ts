@@ -1,4 +1,4 @@
-// Host-mode projects (Stage 4.7c, D220, src/host-mode.ts): a project whose sandbox the owner turned off ran its tools
+// Host-mode projects (Stage 4.7c, D220, src/host-mode.ts until Stage 6.6o, now src/host-shell.ts): a project whose sandbox the owner turned off ran its tools
 // on this computer; since Stage 6.4a (D351) every local project does (tests/host-runner.test.ts: the runner itself),
 // and since Stage 6.5a (D353) the switch "host-projects", its decision and guards, POST /api/projects/:id/sandbox and
 // the rows' `sandbox` are gone: projects.json's sandboxOff is read and written back as it is (an older version going
@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, pollState, runTools } from "./helpers/http.ts";
 import { startServer, TEST_PROJECT, waitLog, type Srv } from "./helpers/server.ts";
-import { HOST_PATH, hostToolEnv } from "../src/host-mode.ts";
+import { HOST_PATH, hostToolEnv } from "../src/host-shell.ts";
 import { ProjectStore } from "../src/projects.ts";
 
 cleanEnv();

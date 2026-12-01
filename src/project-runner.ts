@@ -18,12 +18,11 @@ import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import type { Subprocess } from "bun";
 import { BackendError, type Located, type PathKind, type ProjectBackend } from "./backend.ts";
-import { hostToolEnv } from "./host-mode.ts";
 import { lspPackagesDir } from "./lsp/bundle.ts";
 import { binaryRel, ensureBinary, lspBinDir, targetOf } from "./lsp/binaries.ts";
 import { cwdInside, workspaceConfiner } from "./confined-env.ts";
 import { FS_HELPER_MAX, hostHelperPool, type HelperPool } from "./fs-pool.ts";
-import { hostPidDir, hostShellScript, writeHostFiles } from "./host-shell.ts";
+import { hostPidDir, hostShellScript, hostToolEnv, writeHostFiles } from "./host-shell.ts";
 import { groupHasMembers, reapHostSessions } from "./reap.ts";
 import { SHELL_ENV_NAME as ENV_NAME } from "./ids.ts";
 
@@ -34,7 +33,7 @@ export type RunnerProject = { id: string; path: string; host?: string };
 /**
  * A local project's entry, which is also its ProjectBackend (src/backend.ts, Stage 3.9b2): run() in its folder, its
  * helper pool, the host's realpath checks of its root (localLocate, localPathKind, localRepoAbove). `env`: the whole
- * environment its commands get (host-mode.ts hostToolEnv); `homePath` their HOME. `running`: the kill functions of the
+ * environment its commands get (host-shell.ts hostToolEnv); `homePath` their HOME. `running`: the kill functions of the
  * run() / spawnLong() commands in flight (killed when the entry goes).
  */
 export type ProjectRunner = ProjectBackend & { kind: "local"; shellPath: string; shellScript: string; fs: HelperPool; homePath: string; env: Record<string, string>; running: Set<() => void> };
@@ -92,7 +91,7 @@ export type ProjectRunnersOptions = {
   runDir: string; pgids: string; helperJs: string;
   /**
    * `hostHome`: HOME of the commands (default the user's, os.homedir(); tests: a temporary folder); `hostEnv`: their
-   * environment and the file helpers' (default host-mode.ts hostToolEnv(hostHome)).
+   * environment and the file helpers' (default host-shell.ts hostToolEnv(hostHome)).
    */
   hostHome?: string;
   hostEnv?: (home: string) => Record<string, string>;
