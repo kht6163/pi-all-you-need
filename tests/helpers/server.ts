@@ -42,7 +42,11 @@ export function seedTestProject(home: string) {
 export type ServerOptions = {
   /** PIAYN_HOME (--home). */
   home: string;
-  /** Extra environment over process.env, PIAYN_STUB=1, NO_GH, NO_PRICES, NO_CACHE_KEEPER, NO_MCP, NO_PUSH, NO_SSH and NO_LSP; undefined unsets a variable. HOME is not changed unless given. */
+  /**
+   * Extra environment over serverEnv's (process.env, PIAYN_STUB=1, NO_GH, NO_PRICES, NO_CACHE_KEEPER, NO_MCP, NO_PUSH,
+   * NO_SSH, NO_LSP, hostHomeEnv(home), NO_ENDPOINTS); undefined unsets a variable. HOME is <home>/test-host-home unless
+   * given (Stage 6.3a).
+   */
   env?: Record<string, string | undefined>;
   /** Extra serve arguments (after --home/--host/--port). */
   args?: string[];
@@ -131,12 +135,26 @@ export const NO_PUSH = { PIAYN_PUSH_REMOTE: undefined } as const;
  * runs in a test.
  */
 export const NO_LSP = { PIAYN_LSP_DIR: "off" } as const;
+/** (Stage 6.3a) The folder of a test home that is its server's HOME and its host-mode commands' (hostHomeEnv). */
+export const TEST_HOST_HOME = "test-host-home";
+/** (Stage 6.3a) <home>/test-host-home (`home` resolved as the server's --home is). */
+export const hostHomeOf = (home: string) => join(resolve(home), TEST_HOST_HOME);
 /**
- * Every test server's HOME for host-mode projects unless the test gives its own (Stage 4.7c, D220): a folder that does
- * not exist, never the developer's real HOME (the host-projects switch is off by default anyway; tests/host-mode.test.ts
- * names a temporary folder).
+ * Every test server's HOME and the HOME of its host-mode projects' commands (PIAYN_HOST_HOME) unless the test gives its
+ * own (Stage 4.7c, D220; Stage 6.3a, wave 6.3 T0): <home>/test-host-home, made here (700, the home too when it is
+ * not there yet), so neither the server (os.homedir(): the folder picker's "~", fs-browse, MCP's protected paths, a
+ * typed "~/x") nor a command run on this computer (its $HOME, "~", the file tools' "~/x", dotfiles a tool writes)
+ * ever reaches the developer's HOME, and what a command writes there is the test home's, removed with it. Inside the
+ * home: a project that holds it holds $PIAYN_HOME too, so no project guard (host-mode.ts, MCP's home folders) sees it
+ * where it did not before. A test's own HOME replaces only the server's; tests/host-mode.test.ts names its own
+ * PIAYN_HOST_HOME.
  */
-export const NO_HOST_HOME = { PIAYN_HOST_HOME: "/nonexistent/piayn-test-host-home" } as const;
+export function hostHomeEnv(home: string): { HOME: string; PIAYN_HOST_HOME: string } {
+  const h = hostHomeOf(home);
+  mkdirSync(resolve(home), { recursive: true, mode: 0o700 });
+  mkdirSync(h, { recursive: true, mode: 0o700 });
+  return { HOME: h, PIAYN_HOST_HOME: h };
+}
 /**
  * Every test server's OpenAI-compatible endpoints unless the test gives its own (Stage 4.7q, D229, src/endpoints.ts):
  * loopback addresses only (a public or LAN endpoint is refused), so a test never reaches a model server on the
@@ -150,6 +168,16 @@ export const NO_SSH = {
   PIAYN_SSH_SELF: undefined,
   SSH_AUTH_SOCK: undefined,
 } as const;
+
+/**
+ * The environment of a test server (startServer, spawnServe): process.env, PIAYN_STUB=1 and the NO_* defaults, then the
+ * test's `env` (undefined unsets a variable).
+ */
+export function serverEnv(home: string, env: Record<string, string | undefined> = {}): Record<string, string> {
+  const e: Record<string, string> = {};
+  for (const [k, v] of Object.entries({ ...process.env, PIAYN_STUB: "1", ...NO_GH, ...NO_PRICES, ...NO_CACHE_KEEPER, ...NO_MCP, ...NO_PUSH, ...NO_SSH, ...NO_LSP, ...hostHomeEnv(home), ...NO_ENDPOINTS, ...env })) if (v !== undefined) e[k] = v;
+  return e;
+}
 
 /**
  * Starts `piayn serve` and waits for its "piayn listening" line. A picked port can be taken by another process
@@ -171,8 +199,7 @@ export async function startServer(o: ServerOptions): Promise<Srv> {
 async function startOnce(o: ServerOptions, port: number): Promise<{ srv: Srv } | { code: number | null; out: string; err: string }> {
   const host = o.host ?? "127.0.0.1";
   if (o.seedProject) seedTestProject(o.home);
-  const e: Record<string, string> = {};
-  for (const [k, v] of Object.entries({ ...process.env, PIAYN_STUB: "1", ...NO_GH, ...NO_PRICES, ...NO_CACHE_KEEPER, ...NO_MCP, ...NO_PUSH, ...NO_SSH, ...NO_LSP, ...NO_HOST_HOME, ...NO_ENDPOINTS, ...o.env })) if (v !== undefined) e[k] = v;
+  const e = serverEnv(o.home, o.env);
   const probe = o.lagProbe ? ["--preload", join(import.meta.dir, "lag-probe.ts")] : [];
   const p = Bun.spawn([o.bin ?? process.execPath, ...probe, join(ROOT, "bin/piayn.ts"), "serve", "--home", o.home, "--host", host, "--port", String(port), ...(o.args ?? [])],
     { env: e, stdout: "pipe", stderr: "pipe" });
@@ -218,8 +245,7 @@ export async function spawnServe(o: Omit<ServerOptions, "host" | "seedProject">)
   const retry = o.port === undefined && !process.env.PIAYN_TEST_PORT;
   for (let attempt = 1; ; attempt++) {
     const port = o.port ?? (o.pickPort ?? freePort)();
-    const e: Record<string, string> = {};
-    for (const [k, v] of Object.entries({ ...process.env, PIAYN_STUB: "1", ...NO_GH, ...NO_PRICES, ...NO_CACHE_KEEPER, ...NO_MCP, ...NO_PUSH, ...NO_SSH, ...NO_LSP, ...NO_HOST_HOME, ...NO_ENDPOINTS, ...o.env })) if (v !== undefined) e[k] = v;
+    const e = serverEnv(o.home, o.env);
     const p = Bun.spawn([o.bin ?? process.execPath, join(ROOT, "bin/piayn.ts"), "serve", "--home", o.home, "--host", "127.0.0.1", "--port", String(port), ...(o.args ?? [])],
       { env: e, stdout: "pipe", stderr: "pipe" });
     reapAfterExit(p, o.home);

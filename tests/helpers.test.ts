@@ -20,11 +20,12 @@
 // Run:
 //   bun test tests/helpers.test.ts
 import { afterAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { accessSync, constants, existsSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { userInfo } from "node:os";
 import { join } from "node:path";
 import { I18N_LOCALES, loadStatic, minifyScript, STATIC_ASSETS } from "../src/static.ts";
 import { cleanEnv, ROOT, TAG, tmpHome } from "./helpers/env.ts";
-import { freePort, NO_ENDPOINTS, NO_HOST_HOME, NO_LSP, NO_MCP, NO_PRICES, NO_PUSH, NO_SSH, piaynCli, spawnServe, startServer, TEST_PROJECT, waitLog, type Srv } from "./helpers/server.ts";
+import { freePort, hostHomeOf, NO_ENDPOINTS, NO_LSP, NO_MCP, NO_PRICES, NO_PUSH, NO_SSH, piaynCli, serverEnv, spawnServe, startServer, TEST_PROJECT, waitLog, type Srv } from "./helpers/server.ts";
 import { client, newSession, pollState, send, sseEvents, sseState, stateOf, waitReply } from "./helpers/http.ts";
 import { hostGitFor } from "./helpers/git.ts";
 import { poll, steady, tail } from "./helpers/poll.ts";
@@ -378,7 +379,9 @@ describe("parallel runs (Stage 3.0c)", () => {
   test("NO_PRICES (Stage 3.4f, 3.7o): every test server gets PIAYN_PRICES_URL=off unless the test names its own; a test names only off or a loopback http: URL written out in full", () => {
     expect(NO_PRICES).toEqual({ PIAYN_PRICES_URL: "off" });
     const helper = readFileSync(join(ROOT, "tests/helpers/server.ts"), "utf8");
-    expect(helper.match(/PIAYN_STUB: "1", \.\.\.NO_GH, \.\.\.NO_PRICES, \.\.\.NO_CACHE_KEEPER, \.\.\.NO_MCP, \.\.\.NO_PUSH, \.\.\.NO_SSH, \.\.\.NO_LSP, \.\.\.NO_HOST_HOME, \.\.\.NO_ENDPOINTS, \.\.\.o\.env/g)?.length).toBe(2); // startServer and spawnServe, before the test's env
+    expect(helper.match(/PIAYN_STUB: "1", \.\.\.NO_GH, \.\.\.NO_PRICES, \.\.\.NO_CACHE_KEEPER, \.\.\.NO_MCP, \.\.\.NO_PUSH, \.\.\.NO_SSH, \.\.\.NO_LSP, \.\.\.hostHomeEnv\(home\), \.\.\.NO_ENDPOINTS, \.\.\.env \}/g)?.length).toBe(1); // serverEnv, before the test's env
+    expect(helper.match(/const e = serverEnv\(o\.home, o\.env\);/g)?.length).toBe(2); // (Stage 6.3a) startServer and spawnServe build theirs with it
+    expect(serverEnv(join(tmp, "prices-env")).PIAYN_PRICES_URL).toBe("off");
     // every value a test file or shared helper gives PIAYN_PRICES_URL (object key or assignment): "off" or a loopback http:
     // URL written out in full (http://127.0.0.1 / localhost / [::1], a template literal may put ${port} after the host; no
     // userinfo `@`; a variable such as fx.url is not read, write `http://127.0.0.1:${fx.port}/api.json`). Never undefined:
@@ -541,8 +544,16 @@ describe("parallel runs (Stage 3.0c)", () => {
     expect(sources.filter((f) => /PIAYN_LSP_BIN_MANIFEST["']?\]?\s*[:=](?!=)/.test(readFileSync(join(ROOT, "tests", f), "utf8"))).sort()).toEqual(["helpers/lsp.ts", "lsp.test.ts"]);
   });
 
-  test("NO_HOST_HOME (Stage 4.7c, D220): a host-mode project's commands never get the developer's HOME; only tests/host-mode.test.ts names its own", () => {
-    expect(NO_HOST_HOME).toEqual({ PIAYN_HOST_HOME: "/nonexistent/piayn-test-host-home" });
+  test("hostHomeEnv (Stage 4.7c, D220; Stage 6.3a): a test server's HOME and its host-mode commands' are <home>/test-host-home, writable, never the developer's; only tests/host-mode.test.ts names its own PIAYN_HOST_HOME", () => {
+    const home = join(tmp, "host-home-env", "home");
+    const want = join(home, "test-host-home");
+    const e = serverEnv(home);
+    expect([e.HOME, e.PIAYN_HOST_HOME, hostHomeOf(home), hostHomeOf(`${home}/x/..`)]).toEqual([want, want, want, want]);
+    expect([e.HOME === userInfo().homedir, (statSync(want).mode & 0o777).toString(8)]).toEqual([false, "700"]);
+    accessSync(want, constants.W_OK);
+    // a test's own HOME is the server's; its host-mode commands' stays the test home's
+    const own = serverEnv(home, { HOME: join(tmp, "own") });
+    expect([own.HOME, own.PIAYN_HOST_HOME]).toEqual([join(tmp, "own"), want]);
     const sources = [...testSources(".ts"), ...readdirSync(join(ROOT, "tests", "helpers")).filter((f) => f.endsWith(".ts")).map((f) => `helpers/${f}`)];
     const where = sources.filter((f) => /PIAYN_HOST_HOME["']?\]?\s*[:=](?!=)/.test(readFileSync(join(ROOT, "tests", f), "utf8")));
     expect(where.sort()).toEqual(["helpers/server.ts", "host-mode.test.ts"]);
