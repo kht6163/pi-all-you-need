@@ -12,9 +12,10 @@
 // project, read through the session's env and written there the same way), or nothing (the stored candidate again);
 // a repair passes the corrected complete candidate (the model's file tools do not reach the folder). It delivers
 // <name>/<name>.html by running
-//   bun /run/piayn/archify/bin/archify.mjs finalize <type> <candidate> <name>/<name>.html --quality <q> --json [--repo-root r] [--out-dir <name>/d]
-// as an argv (no shell parsing) in the folder's own sandbox (no network, the folder its only read-write path; a local
-// project's repository bound read-only for --repo-root, which a remote project cannot use). Its answer to the model
+//   bun <archify's package>/bin/archify.mjs finalize <type> <candidate> <name>/<name>.html --quality <q> --json [--repo-root r] [--out-dir <name>/d]
+// as an argv (no shell parsing) in the folder, on the host (Stage 6.3g, D349: src/features/archify.ts jail's archify:
+// src/host-launch.ts, a HOME and TMPDIR of its own, Chrome without network; until then the folder's own sandbox; a
+// local project's repository for --repo-root, which a remote project cannot use). Its answer to the model
 // names the candidate's and the artifact's absolute paths, then the receipt (exec-masked, cut); details.archify
 // (archifyCall) is what the card shows. Installed while the archify switch is on (agent.ts, as memory's tool).
 //
@@ -26,7 +27,6 @@ import { Type } from "./schema.ts";
 import { defineTool } from "@earendil-works/pi-durable";
 import { realpathSync, statSync } from "node:fs";
 import { isAbsolute, join, relative } from "node:path";
-import { ARCHIFY_MOUNT } from "./archify.ts";
 import type { ArchifyJail } from "./features/archify.ts";
 import { clipMasked, maskClip, maskExec } from "./mask.ts";
 
@@ -76,7 +76,7 @@ export function archifyCall(details: any): ArchifyCall | undefined {
 const pathArg = (v: unknown) => typeof v === "string" && v.length > 0 && v.length <= 1024 && !/[\0\n\r]/.test(v) && !v.startsWith("-") ? v : undefined;
 
 export type ArchifyToolDeps = {
-  /** The session's Archify folder, made, and the run() of its own sandbox (src/features/archify.ts jail). */
+  /** The session's Archify folder, made, its candidates' writer and Archify's CLI there (src/features/archify.ts jail). */
   jail: (conversationId: string) => Promise<ArchifyJail | undefined>;
   /** Whether the user has sent /skill:archify in the call's session (agent.ts: meta.archify). */
   invoked: (api: any) => Promise<boolean>;
@@ -88,26 +88,26 @@ export type ArchifyToolDeps = {
   onDelivered?: (conversationId: string, d: { type: string; name: string; dir: string; receipt: { status: string; gates: Record<string, string> } }) => Promise<void>;
 };
 
-export type FinalizeResult = { r: Awaited<ReturnType<ArchifyJail["run"]>>; receipt?: any; status: string; gates: Record<string, any>; artifact?: string; passed: boolean };
+export type FinalizeResult = { r: Awaited<ReturnType<ArchifyJail["archify"]>>; receipt?: any; status: string; gates: Record<string, any>; artifact?: string; passed: boolean };
 /**
- * Writes `text` as request `name`'s candidate (<name>/candidate.json, or candidate.archify.md for an explainer) inside
- * the folder's sandbox (a link left in the folder reaches nothing outside it); undefined, or the error's text.
+ * Writes `text` as request `name`'s candidate (<name>/candidate.json, or candidate.archify.md for an explainer) in the
+ * folder (Stage 6.3g: by the server, src/features/archify.ts writeRequestFile: a link left in the folder is replaced,
+ * never followed); undefined, or the reason (no path).
  */
-export async function writeCandidate(jail: ArchifyJail, name: string, file: string, text: string, signal?: AbortSignal): Promise<string | undefined> {
-  const w = await jail.run(["/bin/bash", "-c", 'mkdir -p -- "$1" && cat > "$2"', "piayn-archify", name, `${name}/${file}`], { stdin: text, timeoutMs: 30_000, signal }).catch((e: any) => ({ code: 1, stderr: String(e?.message ?? e) }) as any);
-  return w.code === 0 ? undefined : maskClip(String(w.stderr ?? ""), 300, { exec: true });
+export async function writeCandidate(jail: ArchifyJail, name: string, file: string, text: string): Promise<string | undefined> {
+  const w = await jail.write(name, file, text).catch((e: any) => String(e?.message ?? e));
+  return w === undefined ? undefined : maskClip(w, 300, { exec: true });
 }
 /** The candidate file of a type. */
 export const candidateFile = (type: string) => (type === "explainer" ? "candidate.archify.md" : "candidate.json");
 /**
  * Archify's finalize of request `name` in the session's folder (Stage 4.0d: shared by the tool and design mode's restore
- * and label edits): the same argv (bun /run/piayn/archify/bin/archify.mjs finalize <type> <candidate> <name>/<name>.html
- * --quality <q> --json …) in the same sandbox, no model. Throws when the command cannot start.
+ * and label edits): the same arguments (finalize <type> <candidate> <name>/<name>.html --quality <q> --json …) to
+ * Archify's CLI on the host (src/features/archify.ts jail's archify), no model. Throws when the command cannot start.
  */
-export async function runFinalize(jail: ArchifyJail, o: { type: string; name: string; quality: "showcase" | "standard"; extra?: string[]; signal?: AbortSignal; readOnly?: string[] }): Promise<FinalizeResult> {
+export async function runFinalize(jail: ArchifyJail, o: { type: string; name: string; quality: "showcase" | "standard"; extra?: string[]; signal?: AbortSignal }): Promise<FinalizeResult> {
   const candidate = `${o.name}/${candidateFile(o.type)}`, output = `${o.name}/${o.name}.html`;
-  const argv = ["bun", `${ARCHIFY_MOUNT}/bin/archify.mjs`, "finalize", o.type, candidate, output, "--quality", o.quality, "--json", ...(o.extra ?? [])];
-  const r = await jail.run(argv, { timeoutMs: ARCHIFY_TIMEOUT_SEC * 1000, maxBytes: OUTPUT_MAX, signal: o.signal, ...(o.readOnly?.length ? { readOnly: o.readOnly } : {}) });
+  const r = await jail.archify(["finalize", o.type, candidate, output, "--quality", o.quality, "--json", ...(o.extra ?? [])], { timeoutMs: ARCHIFY_TIMEOUT_SEC * 1000, maxBytes: OUTPUT_MAX, ...(o.signal ? { signal: o.signal } : {}) });
   const out = r.stdout ?? "";
   const at = out.indexOf("{");
   let receipt: any;
@@ -178,8 +178,8 @@ export function createArchifyTool(deps: ArchifyToolDeps) {
       const env = api?.env;
       // explicit only (Stage 3.9h, D170): before anything is made, written or run
       if (!(await deps.invoked(api).catch(() => false))) return fail(NOT_INVOKED);
-      // --repo-root: a folder of a local project, bound read-only into the finalize's sandbox (Stage 3.9m); an SSH
-      // remote project's repository is on its host, where this machine's finalize cannot look
+      // --repo-root: a folder of a local project (Stage 3.9m; read where it is since Stage 6.3g); an SSH remote
+      // project's repository is on its host, where this machine's finalize cannot look
       let repoReal: string | undefined;
       if (repoRoot) {
         if (env?.piaynRemote) return fail("Not run: repoRoot is not available for a project on an SSH host (its files are on the host): call again without it.");
@@ -207,12 +207,12 @@ export function createArchifyTool(deps: ArchifyToolDeps) {
       }
       const signal: AbortSignal | undefined = context?.abortSignal;
       if (text0 !== undefined) {
-        // written inside the folder's sandbox (a link left in the folder reaches nothing outside it)
-        const err = await writeCandidate(jail, name, file, text0, signal);
+        // written by the server (a link left in the folder is replaced, never followed)
+        const err = await writeCandidate(jail, name, file, text0);
         if (err !== undefined) return fail(`Not run: the candidate could not be written: ${err}`);
       }
       let f: FinalizeResult;
-      try { f = await runFinalize(jail, { type, name, quality, extra, signal, ...(repoReal ? { readOnly: [repoReal] } : {}) }); } catch (e: any) {
+      try { f = await runFinalize(jail, { type, name, quality, extra, signal }); } catch (e: any) {
         return fail(`Not run: ${maskClip(String(e?.message ?? "the command could not start"), 500, { exec: true })}`);
       }
       const { r, receipt, status, gates, artifact, passed } = f;

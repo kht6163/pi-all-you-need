@@ -5,24 +5,38 @@
  * and nothing lands in the project folder (a local project's or an SSH host's alike: the user's decision 2026-10-26,
  * "a session's things are stored and drawn on the server's PC").
  *
- *  - `jail(conversationId)` (agent.ts AgentOptions.archifyJail, used by the archify tool, src/archify-tool.ts) makes the
- *    folder (700, on the host: every parent is the server's own) and answers it with a run() in a sandbox of its own: a
- *    ProjectSandboxes entry `archify-<session id>` whose only read-write folder is this one (its scratch HOME is
- *    homes/archify-<id>), no network; the project's sandbox never sees the folder and this one never sees the project
- *    (only a repository the call names, bound read-only for Archify's evidence check: RunOptions.readOnly).
+ *  - `jail(conversationId)` (agent.ts AgentOptions.archifyJail, used by the archify tool, src/archify-tool.ts, and design
+ *    mode's restore and label edits) makes the folder (700, on the host: every parent is the server's own) and answers
+ *    it with two things (Stage 6.3g, D349: on the host; until then a sandbox of its own, a ProjectSandboxes entry whose
+ *    only read-write folder was this one, no network):
+ *    - `write(name, file, text)`: a request's candidate, written by the server (writeRequestFile: the request's folder
+ *      never through a link, the file made O_CREAT|O_EXCL|O_NOFOLLOW under a new name and renamed over the old one, so
+ *      a link left there is replaced, never followed);
+ *    - `archify(args)`: Archify's CLI (its package's bin/archify.mjs, from its host folder) with the server's bun, in the
+ *      folder, through src/host-launch.ts hostRun (its own process group, killed on its time limit, an abort and when
+ *      it ends; setpriv: it dies with the server), with archifyRunEnv as its whole environment: HOME
+ *      homes/archify-<id>, a TMPDIR of its own for each run (src/host-chrome.ts chromeTmp, /tmp/piayn-host-archify-XXXXXX,
+ *      700: short for Chrome's socket; removed after), the update check off, Chrome
+ *      through src/host-chrome.ts's wrapper (no network; its own sandbox when it starts here) or none. A repository
+ *      the call names (--repo-root) is read where it is (Archify's own code reads it).
  *  - `viewTarget(conversationId, path)`: the viewer's target (src/view.ts) for an absolute path inside the session's
- *    folder (the card's Preview, a Markdown link to the artifact): that sandbox's helpers read it, confined to the
- *    folder by realpath; undefined for any other path (the project's viewer as before).
+ *    folder (the card's Preview, a Markdown link to the artifact): the helpers of a ProjectSandboxes entry
+ *    `archify-<session id>` read it, confined to the folder by realpath (wave 6.4 moves these to the host's helpers);
+ *    undefined for any other path (the project's viewer as before).
  *  - a deleted session's folder is removed (its sandbox released first, then rm on the host: rmSync never follows a
- *    link inside), with its scratch HOME; archiving keeps it. The folders Stage 3.8p made inside projects
+ *    link inside), with its HOME; archiving keeps it. The folders Stage 3.8p made inside projects
  *    (<root>/.piayn/archify/<id>) are still removed with their session (`rm -rf` in that project's sandbox). The
  *    session's uploads are kept on purpose (agent.ts): those are the user's files, these are Archify's working copies.
  */
-import { existsSync, lstatSync, mkdirSync, rmSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { closeSync, constants, existsSync, lstatSync, mkdirSync, openSync, renameSync, rmSync, writeSync } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { onSessionDeleted } from "../agent.ts";
+import { archifyReal, archifyRunEnv } from "../archify.ts";
+import { chromeTmp, hostChrome } from "../host-chrome.ts";
+import { hostRun, type HostRunResult } from "../host-launch.ts";
 import { maskAll, maskClip } from "../mask.ts";
-import { run as sandboxRun, type ProjectSandbox, type ProjectSandboxes, type RunOptions, type RunResult } from "../project-sandbox.ts";
+import { run as sandboxRun, type ProjectSandbox, type ProjectSandboxes } from "../project-sandbox.ts";
 import type { ProjectStore } from "../projects.ts";
 import type { ViewTarget } from "../view.ts";
 import type { Log } from "./route.ts";
@@ -31,13 +45,52 @@ import type { Log } from "./route.ts";
 export const ARCHIFY_DATA = "archify";
 /** The folder Stage 3.8p made per session inside a project (removed with its session; nothing makes it any more). */
 export const LEGACY_FOLDERS = join(".piayn", "archify");
-/** The sandbox id of a session's folder (a project id never has a "-"). */
+/** The sandbox id (and homes/ folder) of a session's folder (a project id never has a "-"). */
 export const archifySandboxId = (conversationId: string) => `archify-${Number(conversationId)}`;
 
-/** A session's folder and the run() of its own sandbox (src/archify-tool.ts). */
-export type ArchifyJail = { dir: string; run: (argv: readonly string[], o?: Omit<RunOptions, "cwd" | "net" | "stdoutTo">) => Promise<RunResult> };
+/** An Archify run's limits (src/archify-tool.ts runFinalize). */
+export type ArchifyRunOptions = { timeoutMs?: number; maxBytes?: number; signal?: AbortSignal };
+/** A session's folder, its candidates' writer and Archify's CLI there (src/archify-tool.ts). */
+export type ArchifyJail = {
+  dir: string;
+  /** Request `name`'s file `file` (writeRequestFile); undefined, or what went wrong (an error code, never a path). */
+  write: (name: string, file: string, text: string) => Promise<string | undefined>;
+  /** bin/archify.mjs `args` in the folder, on the host (see the head of this file). Rejects when it cannot start. */
+  archify: (args: readonly string[], o?: ArchifyRunOptions) => Promise<HostRunResult>;
+};
 
-export function archifyFolders(deps: { dataDir: string; homesDir: string; projects: ProjectStore; sandboxes: ProjectSandboxes; log: Log }) {
+/** A request's folder name (src/archify-tool.ts NAME) and the files written in it. */
+const REQUEST = /^[a-z0-9][a-z0-9._-]{0,99}$/;
+const REQUEST_FILES = new Set(["candidate.json", "candidate.archify.md"]);
+/**
+ * Writes `text` as `<dir>/<name>/<file>` on the host (Stage 6.3g): `dir` and the request's folder (made 700 when
+ * missing) must be folders, not links; the bytes go to a new file of a random name there (O_CREAT|O_EXCL|O_NOFOLLOW,
+ * 600), renamed over `file` (a link or a file there is replaced, never followed). undefined, or a short reason.
+ */
+export function writeRequestFile(dir: string, name: string, file: string, text: string): string | undefined {
+  if (!REQUEST.test(name) || name.includes("..") || !REQUEST_FILES.has(file)) return "not a request's file";
+  const folder = join(dir, name), tmp = join(folder, `.${file}.${randomBytes(6).toString("hex")}`);
+  const isFolder = (p: string) => { try { const st = lstatSync(p); return st.isDirectory() && !st.isSymbolicLink(); } catch { return false; } };
+  let fd: number | undefined;
+  try {
+    if (!isFolder(dir)) return "the session's folder is not a folder";
+    try { mkdirSync(folder, { mode: 0o700 }); } catch (e: any) { if (e?.code !== "EEXIST") throw e; }
+    if (!isFolder(folder)) return "the request's folder is not a folder";
+    fd = openSync(tmp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+    const buf = Buffer.from(text, "utf8");
+    for (let off = 0; off < buf.length;) off += writeSync(fd, buf, off, buf.length - off);
+    closeSync(fd);
+    fd = undefined;
+    renameSync(tmp, join(folder, file));
+    return undefined;
+  } catch (e: any) {
+    if (fd !== undefined) { try { closeSync(fd); } catch {} }
+    rmSync(tmp, { force: true });
+    return `could not write (${typeof e?.code === "string" && /^E[A-Z]+$/.test(e.code) ? e.code : "error"})`;
+  }
+}
+
+export function archifyFolders(deps: { dataDir: string; homesDir: string; runDir: string; pgids: string; projects: ProjectStore; sandboxes: ProjectSandboxes; log: Log }) {
   const top = join(deps.dataDir, ARCHIFY_DATA);
   const folderOf = (conversationId: string) => join(top, String(Number(conversationId)));
   const sandboxOf = (conversationId: string): ProjectSandbox => deps.sandboxes.get({ id: archifySandboxId(conversationId), path: folderOf(conversationId) });
@@ -60,13 +113,33 @@ export function archifyFolders(deps: { dataDir: string; homesDir: string; projec
     }
   });
 
+  /** Archify's CLI for a session (see the head of this file). */
+  const archify = async (conversationId: string, dir: string, args: readonly string[], o: ArchifyRunOptions): Promise<HostRunResult> => {
+    const pkg = archifyReal();
+    if (!pkg) throw new Error("Archify's package is not there");
+    const home = join(deps.homesDir, archifySandboxId(conversationId));
+    mkdirSync(home, { recursive: true, mode: 0o700 });
+    const tmp = chromeTmp("archify");
+    try {
+      const chrome = await hostChrome({ runDir: deps.runDir, pgids: deps.pgids, log: (l) => deps.log(l) });
+      return await hostRun({
+        argv: [process.execPath, join(pkg, "bin", "archify.mjs"), ...args], env: archifyRunEnv(home, tmp, chrome), cwd: dir,
+        pgids: deps.pgids, tag: "archify", timeoutMs: o.timeoutMs ?? 60_000, maxBytes: o.maxBytes ?? 1024 * 1024, ...(o.signal ? { signal: o.signal } : {}),
+      });
+    } finally { try { rmSync(tmp, { recursive: true, force: true }); } catch {} }
+  };
+
   return {
     folderOf,
     async jail(conversationId: string): Promise<ArchifyJail | undefined> {
       if (!/^\d+$/.test(String(conversationId))) return undefined;
       const dir = folderOf(conversationId);
       try { mkdirSync(dir, { recursive: true, mode: 0o700 }); } catch (e: any) { deps.log(`archify folder of session ${conversationId}: ${maskAll(String(e?.message ?? e))}`); return undefined; }
-      return { dir, run: (argv, o = {}) => sandboxRun(sandboxOf(conversationId), argv, { ...o, cwd: dir }) };
+      return {
+        dir,
+        write: async (name, file, text) => writeRequestFile(dir, name, file, text),
+        archify: (args, o = {}) => archify(conversationId, dir, args, o),
+      };
     },
     viewTarget(conversationId: string, path: unknown): ViewTarget | undefined {
       if (!/^\d+$/.test(String(conversationId)) || typeof path !== "string" || !isAbsolute(path) || path.includes("\0")) return undefined;

@@ -328,7 +328,7 @@ export async function serve(opts: ServeOptions) {
     try { b = backends.get(p); } catch { return { realpath: async () => undefined, isDir: async () => false }; }
     return { realpath: (x) => b.realpath(x), isDir: async (x) => (await b.pathKind(x, { follow: true })) === "dir" };
   };
-  const archify = archifyFolders({ dataDir: paths.data, homesDir: paths.homes, projects, sandboxes, log }); // each session's Archify folder on the server, removed with it (Stage 3.8p, 3.9m)
+  const archify = archifyFolders({ dataDir: paths.data, homesDir: paths.homes, runDir: paths.run, pgids: paths.pgids, projects, sandboxes, log }); // each session's Archify folder on the server, removed with it (Stage 3.8p, 3.9m); its finalize on the host (6.3g)
   const designs = designStore({ dataDir: paths.data, log, changed: (cid) => { void refreshState(cid, "design").catch(() => {}); } }); // each session's designs on the server (Stage 4.0a, D189; refreshState is defined below, called only later)
   const designCheck = designChecker({ store: designs, sandboxes, homesDir: paths.homes, log }); // an HTML design's self-check in its own sandbox (Stage 4.0e, D189)
   const heads = new HeadCache(); // the header's branch (src/branch.ts): /state and the SSE state
@@ -451,7 +451,7 @@ export async function serve(opts: ServeOptions) {
   const agent: Agent = await openAgent({
     agentDefs: (pid) => agentDefs.effective(pid || undefined), // the user's agent definitions (Stage 3.9l, D174)
     archifyDelivered: designArchifyDelivered({ store: designs, extensions, archifyFolder: (cid) => archify.folderOf(cid), log }), // a delivered Archify diagram kept as a design version (Stage 4.0d, D189)
-    archifyJail: (id) => archify.jail(id), // the session's Archify folder and its sandbox (Stage 3.9m, src/features/archify.ts)
+    archifyJail: (id) => archify.jail(id), // the session's Archify folder and its finalize (Stage 3.9m, 6.3g; src/features/archify.ts)
     ask: askToolOptions(log), // the Ask card (Stage 4.1d, D192; Stage 6.1d, D339: its call parks on the answer)
     background: background.tool, // the background tool (Stage 3.9v, D180)
     commands,

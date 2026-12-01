@@ -16,6 +16,10 @@
 //
 // The binds and the environment are always there (read-only piayn files; a switch change needs no sandbox restart);
 // the switch only decides whether sessions are offered the skill. Switch: archify, order 48, on by default.
+//
+// The archify tool's own finalize (Stage 6.3g, D349: src/features/archify.ts) runs on the host instead, through
+// src/host-launch.ts with archifyRunEnv: the package from its host folder, a HOME and TMPDIR of its own, Chrome through
+// src/host-chrome.ts's wrapper (no network; its own sandbox when it starts here).
 import { existsSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { registerExtension } from "./features/extensions.ts";
@@ -55,6 +59,32 @@ export function archifyBinds(): string[] {
     ...(pkg && chrome ? ["--ro-bind", chrome, chrome, "--ro-bind-try", "/etc/fonts", "/etc/fonts"] : []),
   ];
 }
+
+/**
+ * The whole environment of the server's own Archify run (Stage 6.3g, D349: the archify tool's finalize on the host,
+ * src/features/archify.ts): the command sandbox's tool environment with `home` as HOME and `tmp` as TMPDIR, the update
+ * check off, and ARCHIFY_CHROME the wrapper (src/host-chrome.ts) or "" when there is no browser (Archify would look for
+ * one of its own otherwise: then the check is skipped); ARCHIFY_CHROME_NO_SANDBOX only when Chrome's own sandbox did
+ * not start here. ARCHIFY_GIT_ENV for the git Archify runs in a --repo-root repository (explainer/sources.mjs sets
+ * none of its own): the repository's config is the agent's to write, and in the sandbox that git had no network.
+ */
+export function archifyRunEnv(home: string, tmp: string, chrome: { path: string; sandbox: boolean } | undefined): Record<string, string> {
+  return {
+    PATH: "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", HOME: home, LANG: "C.UTF-8", TERM: "dumb", TZ: process.env.TZ ?? "Asia/Seoul", TMPDIR: tmp,
+    ARCHIFY_UPDATE_CHECK_DISABLED: "1", ARCHIFY_CHROME: chrome?.path ?? "",
+    ...(chrome && !chrome.sandbox ? { ARCHIFY_CHROME_NO_SANDBOX: "1" } : {}),
+    ...ARCHIFY_GIT_ENV,
+  };
+}
+/**
+ * (Stage 6.3g, D349) The git of Archify's own runs reads objects only: no transport at all (a promisor remote's lazy
+ * fetch, its upload-pack or ssh command), no system or global config, no prompt, no lock, no fsmonitor, no hook.
+ */
+export const ARCHIFY_GIT_ENV: Record<string, string> = {
+  GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_TERMINAL_PROMPT: "0",
+  GIT_OPTIONAL_LOCKS: "0", GIT_CONFIG_COUNT: "2", GIT_CONFIG_KEY_0: "core.fsmonitor", GIT_CONFIG_VALUE_0: "false",
+  GIT_CONFIG_KEY_1: "core.hooksPath", GIT_CONFIG_VALUE_1: "/dev/null",
+};
 
 /** The command sandbox's Archify variables (see the header). */
 export function archifyEnv(): Record<string, string> {

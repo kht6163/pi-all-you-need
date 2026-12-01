@@ -104,7 +104,7 @@ export type DesignRouteDeps = {
   archifyFolder: (cid: string) => string;
   /** An HTML design's self-check (Stage 4.0e, src/design/check.ts). Absent (tests): POST <did>/check is 404. */
   checker?: Pick<DesignChecker, "check">;
-  /** The session's Archify folder and its sandbox (src/features/archify.ts jail): an Archify version's restore finalizes there (Stage 4.0d). */
+  /** The session's Archify folder and its finalize (src/features/archify.ts jail): an Archify version's restore finalizes there (Stage 4.0d). */
   archifyJail?: (cid: string) => Promise<ArchifyJail | undefined>;
 };
 
@@ -374,7 +374,7 @@ export function registerDesignRoutes(deps: DesignRouteDeps): void {
   };
 
   // An Archify version made again from candidate `text` (restore: an older version's; edit: one with changed labels):
-  // written into the session's Archify folder, finalized there (runFinalize: the tool's argv and sandbox, no model);
+  // written into the session's Archify folder, finalized there (runFinalize: the tool's arguments and launcher, no model);
   // kept as a new version (origin, from) only when this run's deliver gate passed, the receipt's gates as its check
   // mark. Otherwise the folder's candidate is put back (Pi's next repair starts from what the picture shows) and the
   // answer is 422 gate_failed {gate, diagnostic} (the first gate that did not pass, the first diagnostic). One at a

@@ -1486,7 +1486,7 @@ with its own default and warning).
 | `spend` | on | token use per day, model, session and project, estimated cost, token limits |
 | `cache-keeper` | on | while a run waits on a tool call, refreshes the model's prompt cache just before it expires when that costs less than writing it again (each refresh counts in usage and spend; none past a token limit); `PIAYN_CACHE_KEEPER=off` on the server turns it off whatever the switch says |
 | `mcp` | off | MCP servers (stdio on the host after approval in Settings > MCP, or remote Streamable HTTP), globally or per project |
-| `archify` | on | the built-in Archify skill, only when a request starts with `/skill:archify`: checked, explorable HTML diagrams and one-page explainers, made in the sandbox |
+| `archify` | on | the built-in Archify skill, only when a request starts with `/skill:archify`: checked, explorable HTML diagrams and one-page explainers, kept and checked on the server (Chrome without network) |
 | `ssh` | off | projects on a host you reach over SSH (Settings > SSH): their tools, `!` commands and git run there as that account, without piayn's sandbox |
 | `lsp` | on | the `lsp` tool: agents ask a language server about code (definitions, references, types, symbols, errors) and rename symbols; an edit gets the errors it added (Settings > LSP shows the servers) |
 | `design` | off | a canvas beside the chat for HTML designs Pi makes and Archify diagrams: device sizes, pinned comments you send to Pi, versions to compare and restore |
