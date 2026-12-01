@@ -18,6 +18,7 @@ import { createMcpManager, type ManagerOptions } from "../src/mcp/manager.ts";
 import { newNonce, writeRun } from "../src/mcp/procs.ts";
 import type { McpServer } from "../src/mcp/types.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
+import { gate } from "./helpers/gate.ts";
 import { client } from "./helpers/http.ts";
 import { approveForTest, fakeBin, waitFor } from "./helpers/mcp.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
@@ -32,6 +33,18 @@ const markers = join(tmp, "markers");
 mkdirSync(fakeHome, { recursive: true });
 mkdirSync(markers, { recursive: true });
 const BUN = realpathSync("/usr/local/bin/bun");
+
+/**
+ * A child script that writes `first` (a line longer than 8192 characters, without its end), waits until the test has
+ * taken an output line (the gate the test's `line` opens: runHost has read `first` and sent its forced cut's part),
+ * then writes `second`. (Stage 6.6g: it slept 400 ms instead; a test process held for longer than that, a GC or another
+ * test's synchronous work in the same bun, read both writes as one chunk: one whole line, no forced cut, the test failed.)
+ */
+function twoWrites(name: string, first: string, second: string): { script: string; opened: () => void } {
+  const g = gate(tmp, name);
+  const wait = `for (let i = 0; i < 1000 && !(await Bun.file(${JSON.stringify(g.flag)}).exists()); i++) await Bun.sleep(10);`;
+  return { script: `process.stdout.write(${JSON.stringify(first)}); ${wait} process.stdout.write(${JSON.stringify(second)});`, opened: g.open };
+}
 
 // the loopback fake registry: <base>npm/<pkg>/latest and <base>pypi/<pkg>/json (src/mcp/install.ts registryUrl)
 const regHits: string[] = [];
@@ -149,11 +162,11 @@ describe("pure parts", () => {
     const S = `install.split.${TAG}.zz9q`; // (dots: not a base64url run, no pattern: only the exact value masks it)
     registerSecret(S, "install split secret");
     const head = `${"x".repeat(8980)} ${S.slice(0, 10)}`, rest = `${S.slice(10)} tail\n`;
-    const script = `process.stdout.write(${JSON.stringify(head)}); await Bun.sleep(400); process.stdout.write(${JSON.stringify(rest)});`;
+    const { script, opened } = twoWrites("split", head, rest);
     const root = join(tmp, "split");
     const lines: string[] = [];
     const r = await runHost({ argv: [BUN, "-e", script], cwd: tmp, env: { PATH: "/usr/bin:/bin", HOME: fakeHome }, nonce: newNonce(), id: "split", setpriv: null,
-      mp: mcpPaths({ root, run: join(root, "run"), logs: join(root, "logs") }), timeoutMs: 20_000, line: (l) => lines.push(l), runtime: "bun" });
+      mp: mcpPaths({ root, run: join(root, "run"), logs: join(root, "logs") }), timeoutMs: 20_000, line: (l) => { lines.push(l); opened(); }, runtime: "bun" });
     expect(r.code).toBe(0);
     expect(lines.filter((l) => l.includes(S.slice(0, 10)) || l.includes(S.slice(10)))).toEqual([]);
     expect(lines.at(-1)).toEndWith("[REDACTED] tail");
@@ -173,11 +186,11 @@ describe("pure parts", () => {
     const cred = `npm_${"A1b2C3d4E5".repeat(4)}`; // only Bearer's pattern hides it
     const line = `${"x".repeat(8128)}Authorization: Bearer ${cred} and the rest of the line`;
     expect(maskAll(line)).not.toContain(cred.slice(10));
-    const script = `process.stdout.write(${JSON.stringify(line.slice(0, 8193))}); await Bun.sleep(400); process.stdout.write(${JSON.stringify(`${line.slice(8193)}\n`)});`;
+    const { script, opened } = twoWrites("carried", line.slice(0, 8193), `${line.slice(8193)}\n`);
     const root = join(tmp, "carried");
     const lines: string[] = [];
     const r = await runHost({ argv: [BUN, "-e", script], cwd: tmp, env: { PATH: "/usr/bin:/bin", HOME: fakeHome }, nonce: newNonce(), id: "carried", setpriv: null,
-      mp: mcpPaths({ root, run: join(root, "run"), logs: join(root, "logs") }), timeoutMs: 20_000, line: (l) => lines.push(l), runtime: "bun" });
+      mp: mcpPaths({ root, run: join(root, "run"), logs: join(root, "logs") }), timeoutMs: 20_000, line: (l) => { lines.push(l); opened(); }, runtime: "bun" });
     expect(r.code).toBe(0);
     expect(lines.length).toBeGreaterThan(1);
     expect(lines.filter((l) => l.includes(cred.slice(10)))).toEqual([]);
