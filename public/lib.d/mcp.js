@@ -394,7 +394,7 @@
   /**
    * The approve dialog's paragraphs: GET /api/mcp/<id>/approve's spec, every leaf on a row of its own (arrays one row
    * per element; a field this page does not know still shows, under its path), nothing summarised or folded: what runs
-   * where first (a stdio server: outside the sandbox with the user's rights), then the spec, the notes' warnings, and the
+   * where first (a stdio server: on this machine with the user's rights), then the spec, the notes' warnings, and the
    * hash's first 12 characters last.
    */
   function mcpApprovalBody(spec, notes, hash) {

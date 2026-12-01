@@ -280,4 +280,15 @@ describe("Settings > Extensions in the page", () => {
       expect([loc, [...d.matchAll(/^\s*"((?:ext\.host-projects|hm)\.[\w.-]+|err\.(?:host_projects_off|sandbox_confirm|bad_sandbox|host_unsafe_project|host_overlap|host_remote_project))":/gm)].map((m) => m[1]), d.includes("// ---- host-mode")]).toEqual([loc, [], false]);
     }
   });
+
+  // Stage 6.5c (D353): no text says the tools, background tasks, goal checks, MCP servers, Archify or language servers run
+  // in (or outside) a sandbox, or that an SSH host differs by having none: every local project runs on this computer as
+  // the user since 6.4a (D351). A design page's isolated frame is said without the word too.
+  test("(Stage 6.5c) no text in any language says sandbox", () => {
+    for (const loc of I18N_LOCALES) {
+      const src = publicSource(`i18n/${loc}.js`);
+      const said = [...src.matchAll(/^\s*"([^"]+)": "(.*)",?$/gm)].filter((m) => /sandbox|샌드박스|サンドボックス|沙箱|沙盒/i.test(m[2]!)).map((m) => m[1]);
+      expect([loc, said]).toEqual([loc, []]);
+    }
+  });
 });

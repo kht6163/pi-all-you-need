@@ -14,7 +14,7 @@
 const { treeUrl, treeStatusUrl, readTreeMarks, treeMarksNotes, treeRunEnded, treeParents, readOpenFolders, writeOpenFolders, treeRows, treeWanted, filesShortcut } = window.PiaynLib;
 const FT_FOUND_MAX = 50;
 const FT_LIST_RECHECK_MS = 5000;
-/** The most folder listings asked for at once (each one is a sandboxed git check-ignore on the server); the rest wait. */
+/** The most folder listings asked for at once (each one is a git check-ignore the server runs); the rest wait. */
 const FT_TREE_PARALLEL = 4;
 /** The deepest indent drawn (css.d/files.css data-depth rules; CSP: no inline styles); deeper rows stay at it. */
 const FT_DEPTH_MAX = 12;

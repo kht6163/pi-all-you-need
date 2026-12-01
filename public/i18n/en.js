@@ -243,7 +243,7 @@
     "bg.limitMore": "One more",
     "bg.limitFailed": "The limit was not saved: {error}",
     "ext.background.title": "Background tasks",
-    "ext.background.desc": "The agent can start commands it does not wait for (a dev server, a watcher, a long build or test run), read what they print, and stop them; it hears when one ends. They run in the project's sandbox like its bash, end when the server restarts, and are not available for SSH remote projects. \"N in background\" under the message box shows them live. Off: no new task starts.",
+    "ext.background.desc": "The agent can start commands it does not wait for (a dev server, a watcher, a long build or test run), read what they print, and stop them; it hears when one ends. They run like its bash, on this machine with your user's rights, end when the server restarts, and are not available for SSH remote projects. \"N in background\" under the message box shows them live. Off: no new task starts.",
     "err.bad_background": "Not a valid background task request",
     "err.background_limit": "Too many background tasks run in this session: stop one first",
     "err.no_such_task": "No such background task",
@@ -693,7 +693,7 @@
     "cxp.sec.other": "Other",
     // ---- design
     "ext.design.title": "Design",
-    "ext.design.desc": "A canvas beside the chat for HTML designs Pi makes and Archify diagrams: real device sizes, pinned comments you send to Pi, versions to compare and restore. Pages run sandboxed without network access; a session's designs are kept on this server and deleted with it. Opened explicitly only (/design-open, a card's or the file viewer's Open in Design). Off: nothing new is saved; designs made before can still be viewed.",
+    "ext.design.desc": "A canvas beside the chat for HTML designs Pi makes and Archify diagrams: real device sizes, pinned comments you send to Pi, versions to compare and restore. Pages run in an isolated frame without network access; a session's designs are kept on this server and deleted with it. Opened explicitly only (/design-open, a card's or the file viewer's Open in Design). Off: nothing new is saved; designs made before can still be viewed.",
     "design.card.saved": "v{n} saved",
     "design.card.same": "Same as v{n}: not saved again",
     "design.card.checked": "v{n} checked",
@@ -1185,7 +1185,7 @@
     "goal.chipTries": "Until ({tries}/{max}): {command}", // SHORT
     "goal.chipChecking": "Checking: {command}", // SHORT
     "goal.title": "Done when — {title}",
-    "goal.lead": "After each of the agent's answers, this command runs in the session's folder (in the sandbox). Exit code 0: done. Otherwise the agent gets the end of its output and keeps going, 5 checks at most.",
+    "goal.lead": "After each of the agent's answers, this command runs in the session's folder, as the agent's bash does. Exit code 0: done. Otherwise the agent gets the end of its output and keeps going, 5 checks at most.",
     "goal.leadDrop": "Leave it empty to drop the goal. Stop drops it too.",
     "goal.leadStop": "Stop drops the goal.",
     "goal.label": "Check command",
@@ -1360,11 +1360,11 @@
     // Settings > Extensions switch (Stage 3.7b); Settings > MCP (Stage 3.7h, D142): the tab, its cards, forms, confirm
     // dialogs and every MCP error code (src/mcp/types.ts MCP_ERRORS)
     "ext.mcp.title": "MCP servers",
-    "ext.mcp.desc": "Sessions can use the tools of MCP servers you add and approve in Settings > MCP: stdio servers run on this machine outside the sandbox with your user's rights; remote servers are reached from this server. Off: no MCP server runs and no MCP tool is offered; the list can still be edited.",
+    "ext.mcp.desc": "Sessions can use the tools of MCP servers you add and approve in Settings > MCP: stdio servers run on this machine with your user's rights; remote servers are reached from this server. Off: no MCP server runs and no MCP tool is offered; the list can still be edited.",
     "ext.archify.title": "Archify diagrams",
-    "ext.archify.desc": "Sessions can make checked, explorable HTML diagrams (architecture, workflow, sequence, ERD and more) and one-page explainers with the built-in Archify skill (MIT), only when you start a request with /skill:archify (the model never picks it by itself). It runs in the sandbox, with this machine's Chrome for its browser check. Off: the skill is not offered.",
+    "ext.archify.desc": "Sessions can make checked, explorable HTML diagrams (architecture, workflow, sequence, ERD and more) and one-page explainers with the built-in Archify skill (MIT), only when you start a request with /skill:archify (the model never picks it by itself). It runs on this machine, with this machine's Chrome for its browser check. Off: the skill is not offered.",
     "ext.lsp.title": "Language servers (LSP)",
-    "ext.lsp.desc": "Agents ask a language server about code (definitions, references, types, symbols, errors) and rename symbols safely, and an edit gets the errors it added. One server per project and language (TypeScript / JavaScript and Python ship with piayn; piayn downloads rust-analyzer (a pinned release from GitHub) and installs it where the project is), shared by its sessions, in the project's sandbox or on its SSH host. They take memory (a large TypeScript project: 1–2 GB); Settings > LSP shows them. Off: every server stops and agents have no lsp tool.",
+    "ext.lsp.desc": "Agents ask a language server about code (definitions, references, types, symbols, errors) and rename symbols safely, and an edit gets the errors it added. One server per project and language (TypeScript / JavaScript and Python ship with piayn; piayn downloads rust-analyzer (a pinned release from GitHub) and installs it where the project is), shared by its sessions, on this machine for a local project or on its SSH host. They take memory (a large TypeScript project: 1–2 GB); Settings > LSP shows them. Off: every server stops and agents have no lsp tool.",
     "settings.mcp": "MCP", // SHORT
     "mcp.open": "MCP servers",
     "mcp.title": "MCP servers",
@@ -1480,7 +1480,7 @@
     "mcp.ap.notNeeded": "no approval needed (public https)",
     "mcp.ap.title": "Run {name} on this machine?",
     "mcp.ap.titleRemote": "Connect to {name}?",
-    "mcp.ap.host": "It installs and runs outside the sandbox with your user's rights: exactly what is listed below; any change asks again.",
+    "mcp.ap.host": "It installs and runs on this machine with your user's rights: exactly what is listed below; any change asks again.",
     "mcp.ap.remote": "The piayn server connects to the address below itself; a change of address asks again.",
     "mcp.ap.listsNow": "Once approved and on, it starts once right away (after its install, if it needs one) to list its tools for sessions, then stops when idle.",
     "mcp.ap.listsNowRemote": "Once approved and on, it connects once right away to list its tools for sessions, then disconnects when idle.",
@@ -1718,7 +1718,7 @@
     "mcp.versionHint": "Installed and pinned at this version",
     "mcp.versionNeeded": "An exact version is needed (no latest or range)",
     "mcp.transport": "Transport",
-    "mcp.hostNote": "A stdio server runs on this machine outside the sandbox. After adding it, approve what it runs to turn it on.",
+    "mcp.hostNote": "A stdio server runs on this machine with your user's rights. After adding it, approve what it runs to turn it on.",
     "mcp.importWarn.shell_syntax": "Shell syntax such as $VAR or ~ is not expanded (passed as is); use ${project} for the project's path.",
     "mcp.importWarn.legacy_sse": "Legacy SSE is not supported yet: it is tried as Streamable HTTP.",
     "mcp.importWarn.relative_script": "A relative script is not found from the empty working folder: give its absolute path.",
@@ -2964,7 +2964,7 @@
     "settings.codeMode.only": "Only code mode",
     "settings.codeMode.auto": "Follow the model",
     "settings.codeMode.hint.off": "The model calls read, write, edit and bash one at a time.",
-    "settings.codeMode.hint.on": "The model may also write a short JavaScript script that calls several tools in one step. Tools still run in the project sandbox with the same secret checks.",
+    "settings.codeMode.hint.on": "The model may also write a short JavaScript script that calls several tools in one step. Tools still run as they do without it, with the same secret checks.",
     "settings.codeMode.hint.only": "The model gets the script tool and the tools scripts can't call (ask, memory, subagents, ...); every other tool call goes through a script. Works best with models tuned for it (Codex-style). The model can't look at image files in this mode.",
     "settings.codeMode.hint.auto": "Uses each model's own hint: \"only\" when its provider marks it code-mode-only, \"on\" when it marks it code-mode, otherwise off. CLIProxyAPI marks every model code-mode-only.",
     "settings.codeMode.modelHint": "This model's provider suggests code mode only",
@@ -3219,7 +3219,7 @@
     // SSH_ERRORS (err.<code>; a host reason is ssh_<reason>) and a remote project row's reasons (deny.ssh_<reason>,
     // deny.ssh_off, deny.ssh_no_host)
     "ext.ssh.title": "SSH remote projects",
-    "ext.ssh.desc": "Projects can live on a host you reach over SSH (Settings > SSH): their tools, ! commands and git run there as that account, without piayn's sandbox, through a small helper piayn installs in ~/.cache/piayn. Push, Archify and project MCP servers are off for them. Off: no SSH connection is made and remote projects are unavailable.",
+    "ext.ssh.desc": "Projects can live on a host you reach over SSH (Settings > SSH): their tools, ! commands and git run there as that account, with all of its rights, through a small helper piayn installs in ~/.cache/piayn. Push, Archify and project MCP servers are off for them. Off: no SSH connection is made and remote projects are unavailable.",
     "err.ssh_unreachable": "Could not reach the SSH host.",
     "err.ssh_timeout": "The SSH connection timed out.",
     "err.ssh_dns": "The SSH host's name could not be resolved.",
@@ -3289,7 +3289,7 @@
     "settings.ssh": "SSH", // SHORT
     // Settings > LSP (Stage 3.9p, D176): the tab, the server cards (public/app.d/lsp.js)
     "settings.lsp": "LSP", // SHORT
-    "settings.lsp.lede": "The projects' language servers: one per project and language (TypeScript / JavaScript, Python, Rust), shared by its sessions and worktrees, started where the project's files are (a local project's sandbox, an SSH host). Agents ask them with the lsp tool, and an edit gets the errors it added. A server shows here once a session used it.",
+    "settings.lsp.lede": "The projects' language servers: one per project and language (TypeScript / JavaScript, Python, Rust), shared by its sessions and worktrees, started where the project's files are (this machine for a local project, an SSH host). Agents ask them with the lsp tool, and an edit gets the errors it added. A server shows here once a session used it.",
     "lsp.off": "The lsp switch is off (Settings > Extensions): no server runs and agents have no lsp tool.",
     "lsp.empty": "No language server has run yet. One starts the first time a session asks about a file, or edits one.",
     "lsp.loadFailed": "Could not load the language servers.",
@@ -3315,7 +3315,7 @@
     "lsp.ageH": "{n} h",
     "err.no_such_server": "That language server is gone; reload.",
     "ssh.title": "SSH hosts",
-    "ssh.lede": "The computers remote projects live on. piayn connects with this server's ssh, and on a host it runs commands with that account's rights, with no sandbox.",
+    "ssh.lede": "The computers remote projects live on. piayn connects with this server's ssh, and on a host it runs commands with all of that account's rights.",
     "ssh.add": "Add host", // SHORT
     "ssh.addTitle": "Add an SSH host",
     "ssh.added": "Added {name}. Testing the connection.",
@@ -3339,7 +3339,7 @@
     "ssh.cf.titleApprove": "Changed SSH settings of {name}",
     "ssh.cf.add": "Add and connect", // SHORT
     "ssh.cf.changedLede": "This host's SSH settings (~/.ssh/config) changed since you approved them. The changed lines are marked.",
-    "ssh.cf.noSandbox": "No sandbox: the agent and its tools run commands on that host with all of this account's rights.",
+    "ssh.cf.noSandbox": "Full access: the agent and its tools run commands on that host with all of this account's rights.",
     "ssh.cf.authOff": "This server runs without sign-in (auth off): anyone who can reach this server can run commands on this host. Auth on is recommended.",
     "ssh.cf.ownerProxy": "A ProxyCommand is set: piayn cannot enforce the options inside it.",
     "ssh.cf.runsPrograms": "These settings run a program on every connection (KnownHostsCommand, PKCS11, Match exec).",
@@ -3411,7 +3411,7 @@
     "ssh.login.password": "connected with a password",
     "ssh.login.key": "connected with a key",
     "ssh.none": "No SSH host yet.",
-    "ssh.noSandbox": "No sandbox — reaches this whole account",
+    "ssh.noSandbox": "Full access — reaches this whole account",
     "ssh.off": "SSH is off: the hosts and remote projects stay, but nothing connects.",
     "ssh.offGo": "Open Extensions", // SHORT
     "ssh.os.linux": "Linux",

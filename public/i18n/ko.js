@@ -265,7 +265,7 @@
     "bg.limitMore": "하나 늘리기",
     "bg.limitFailed": "한도를 저장하지 못했어요: {error}",
     "ext.background.title": "백그라운드 작업",
-    "ext.background.desc": "에이전트가 기다리지 않는 명령(개발 서버, 파일 감시, 긴 빌드·테스트)을 시작하고, 출력을 읽고, 중지할 수 있어요. 끝나면 에이전트가 알림을 받아요. bash처럼 프로젝트 샌드박스에서 돌고, 서버가 재시작하면 끝나며, SSH 원격 프로젝트에서는 쓸 수 없어요. 입력창 아래 \"백그라운드 N개\"로 실시간으로 볼 수 있어요. 끄면: 새 작업이 시작되지 않아요.",
+    "ext.background.desc": "에이전트가 기다리지 않는 명령(개발 서버, 파일 감시, 긴 빌드·테스트)을 시작하고, 출력을 읽고, 중지할 수 있어요. 끝나면 에이전트가 알림을 받아요. bash처럼 이 컴퓨터에서 사용자 권한으로 돌고, 서버가 재시작하면 끝나며, SSH 원격 프로젝트에서는 쓸 수 없어요. 입력창 아래 \"백그라운드 N개\"로 실시간으로 볼 수 있어요. 끄면: 새 작업이 시작되지 않아요.",
     "err.bad_background": "잘못된 백그라운드 작업 요청이에요",
     "err.background_limit": "이 세션에서 실행 중인 백그라운드 작업이 너무 많아요. 먼저 하나를 중지해 주세요",
     "err.no_such_task": "그런 백그라운드 작업이 없어요",
@@ -715,7 +715,7 @@
     "cxp.sec.other": "그 밖",
     // ---- design
     "ext.design.title": "디자인",
-    "ext.design.desc": "채팅 옆 캔버스에서 Pi가 만든 HTML 디자인과 Archify 다이어그램을 봅니다: 실제 기기 크기, 요소에 단 댓글을 Pi에게 보내기, 버전 비교·되돌리기. 페이지는 네트워크 없는 샌드박스에서 돌고, 세션의 디자인은 이 서버에 저장되며 세션과 함께 지워집니다. 명시적으로 열 때만 쓰입니다(/design-open, 카드나 파일 뷰어의 디자인에서 열기). 끄면 새로 저장하지 않고, 전에 만든 디자인은 볼 수 있습니다.",
+    "ext.design.desc": "채팅 옆 캔버스에서 Pi가 만든 HTML 디자인과 Archify 다이어그램을 봅니다: 실제 기기 크기, 요소에 단 댓글을 Pi에게 보내기, 버전 비교·되돌리기. 페이지는 네트워크 없는 격리된 프레임에서 돌고, 세션의 디자인은 이 서버에 저장되며 세션과 함께 지워집니다. 명시적으로 열 때만 쓰입니다(/design-open, 카드나 파일 뷰어의 디자인에서 열기). 끄면 새로 저장하지 않고, 전에 만든 디자인은 볼 수 있습니다.",
     "design.card.saved": "v{n} 저장",
     "design.card.same": "v{n}과 같음: 다시 저장하지 않음",
     "design.card.checked": "v{n} 점검",
@@ -1207,7 +1207,7 @@
     "goal.chipTries": "완료 조건 ({tries}/{max}): {command}", // SHORT
     "goal.chipChecking": "검사 중: {command}", // SHORT
     "goal.title": "완료 조건 — {title}",
-    "goal.lead": "에이전트가 답할 때마다 이 명령을 세션 폴더에서(샌드박스 안에서) 실행해요. 종료 코드가 0이면 끝이에요. 아니면 에이전트가 출력의 끝부분을 받아 계속 작업해요. 검사는 최대 5번이에요.",
+    "goal.lead": "에이전트가 답할 때마다 이 명령을 에이전트의 bash처럼 세션 폴더에서 실행해요. 종료 코드가 0이면 끝이에요. 아니면 에이전트가 출력의 끝부분을 받아 계속 작업해요. 검사는 최대 5번이에요.",
     "goal.leadDrop": "비워 두면 완료 조건을 없애요. 중지해도 없어져요.",
     "goal.leadStop": "중지하면 완료 조건이 없어져요.",
     "goal.label": "검사 명령",
@@ -1382,11 +1382,11 @@
     // Settings > Extensions switch (Stage 3.7b); Settings > MCP (Stage 3.7h, D142): the tab, its cards, forms, confirm
     // dialogs and every MCP error code (src/mcp/types.ts MCP_ERRORS)
     "ext.mcp.title": "MCP 서버",
-    "ext.mcp.desc": "설정 > MCP에서 추가하고 승인한 MCP 서버의 도구를 세션이 씁니다. stdio 서버는 샌드박스 밖 이 컴퓨터에서 사용자 권한으로 실행되고, 원격 서버에는 이 서버가 직접 연결합니다. 끄면 MCP 서버를 실행하지 않고 MCP 도구도 주지 않습니다(목록은 계속 고칠 수 있어요).",
+    "ext.mcp.desc": "설정 > MCP에서 추가하고 승인한 MCP 서버의 도구를 세션이 씁니다. stdio 서버는 이 컴퓨터에서 사용자 권한으로 실행되고, 원격 서버에는 이 서버가 직접 연결합니다. 끄면 MCP 서버를 실행하지 않고 MCP 도구도 주지 않습니다(목록은 계속 고칠 수 있어요).",
     "ext.archify.title": "Archify 다이어그램",
-    "ext.archify.desc": "세션이 내장 Archify 스킬(MIT)로 검증된 탐색형 HTML 다이어그램(아키텍처, 워크플로, 시퀀스, ERD 등)과 한 페이지 설명서를 만듭니다. /skill:archify로 요청을 시작했을 때만 쓰이고(모델이 스스로 고르지 않음), 샌드박스 안에서 돌며 브라우저 검사에는 이 컴퓨터의 Chrome을 씁니다. 끄면 스킬을 제공하지 않습니다.",
+    "ext.archify.desc": "세션이 내장 Archify 스킬(MIT)로 검증된 탐색형 HTML 다이어그램(아키텍처, 워크플로, 시퀀스, ERD 등)과 한 페이지 설명서를 만듭니다. /skill:archify로 요청을 시작했을 때만 쓰이고(모델이 스스로 고르지 않음), 이 컴퓨터에서 돌며 브라우저 검사에는 이 컴퓨터의 Chrome을 씁니다. 끄면 스킬을 제공하지 않습니다.",
     "ext.lsp.title": "언어 서버 (LSP)",
-    "ext.lsp.desc": "에이전트가 언어 서버에 코드를 묻고(정의, 참조, 타입, 심볼, 오류) 심볼 이름을 안전하게 바꾸며, 편집하면 새로 생긴 오류를 받습니다. 서버는 프로젝트와 언어마다 하나(TypeScript / JavaScript와 Python은 piayn에 들어 있고, Rust는 piayn이 rust-analyzer(GitHub 고정 릴리스)를 내려받아 프로젝트가 있는 컴퓨터에 설치)이고, 그 세션들이 함께 쓰며, 프로젝트의 샌드박스나 SSH 호스트에서 돕니다. 메모리를 씁니다(큰 TypeScript 프로젝트는 1–2 GB). 설정 > LSP에서 볼 수 있습니다. 끄면 모든 서버가 멈추고 에이전트에게 lsp 도구가 없습니다.",
+    "ext.lsp.desc": "에이전트가 언어 서버에 코드를 묻고(정의, 참조, 타입, 심볼, 오류) 심볼 이름을 안전하게 바꾸며, 편집하면 새로 생긴 오류를 받습니다. 서버는 프로젝트와 언어마다 하나(TypeScript / JavaScript와 Python은 piayn에 들어 있고, Rust는 piayn이 rust-analyzer(GitHub 고정 릴리스)를 내려받아 프로젝트가 있는 컴퓨터에 설치)이고, 그 세션들이 함께 쓰며, 로컬 프로젝트는 이 컴퓨터에서, 원격 프로젝트는 SSH 호스트에서 돕니다. 메모리를 씁니다(큰 TypeScript 프로젝트는 1–2 GB). 설정 > LSP에서 볼 수 있습니다. 끄면 모든 서버가 멈추고 에이전트에게 lsp 도구가 없습니다.",
     "settings.mcp": "MCP", // SHORT
     "mcp.open": "MCP 서버",
     "mcp.title": "MCP 서버",
@@ -1502,7 +1502,7 @@
     "mcp.ap.notNeeded": "확인 필요 없음(공개 https)",
     "mcp.ap.title": "{name} 서버를 이 컴퓨터에서 실행할까요?",
     "mcp.ap.titleRemote": "{name} 서버에 연결할까요?",
-    "mcp.ap.host": "샌드박스 밖에서 내 계정 권한으로 설치하고 실행해요. 아래 내용을 그대로 실행하고, 하나라도 바뀌면 다시 확인해요.",
+    "mcp.ap.host": "이 컴퓨터에서 내 계정 권한으로 설치하고 실행해요. 아래 내용을 그대로 실행하고, 하나라도 바뀌면 다시 확인해요.",
     "mcp.ap.remote": "이 서버가 piayn 서버에서 아래 주소로 직접 연결해요. 주소가 바뀌면 다시 확인해요.",
     "mcp.ap.listsNow": "확인하고 켜 두면 바로 한 번 시작해(설치가 필요하면 설치를 마친 뒤) 세션에 줄 도구 목록을 받고, 쓰지 않으면 유휴 시간 뒤 멈춰요.",
     "mcp.ap.listsNowRemote": "확인하고 켜 두면 바로 한 번 연결해 세션에 줄 도구 목록을 받고, 쓰지 않으면 유휴 시간 뒤 연결을 닫아요.",
@@ -1740,7 +1740,7 @@
     "mcp.versionHint": "이 버전으로 설치하고 고정해요",
     "mcp.versionNeeded": "정확한 버전이 필요해요(latest·범위는 안 돼요)",
     "mcp.transport": "전송",
-    "mcp.hostNote": "stdio 서버는 샌드박스 밖 이 컴퓨터에서 실행돼요. 추가한 뒤 실행할 내용을 확인해야 켜져요.",
+    "mcp.hostNote": "stdio 서버는 이 컴퓨터에서 내 계정 권한으로 실행돼요. 추가한 뒤 실행할 내용을 확인해야 켜져요.",
     "mcp.importWarn.shell_syntax": "$VAR·~ 같은 셸 문법은 풀지 않아요(그대로 넘겨요). 프로젝트 경로는 ${project}로.",
     "mcp.importWarn.legacy_sse": "옛 SSE 전송은 아직 없어요. Streamable HTTP로 연결해 봐요.",
     "mcp.importWarn.relative_script": "상대 경로 스크립트는 빈 작업 폴더에서 찾지 못해요. 절대 경로로 적어 주세요.",
@@ -2986,7 +2986,7 @@
     "settings.codeMode.only": "코드 모드만",
     "settings.codeMode.auto": "모델 설정 따르기",
     "settings.codeMode.hint.off": "모델이 read, write, edit, bash를 하나씩 호출해요.",
-    "settings.codeMode.hint.on": "모델이 여러 도구를 한 번에 호출하는 짧은 JavaScript 스크립트도 쓸 수 있어요. 도구는 그대로 프로젝트 샌드박스에서 같은 비밀값 검사를 거쳐 실행돼요.",
+    "settings.codeMode.hint.on": "모델이 여러 도구를 한 번에 호출하는 짧은 JavaScript 스크립트도 쓸 수 있어요. 도구는 이 모드가 없을 때와 똑같이 같은 비밀값 검사를 거쳐 실행돼요.",
     "settings.codeMode.hint.only": "모델에는 스크립트 도구와 스크립트가 부를 수 없는 도구(질문, 메모리, 서브에이전트 등)만 주어지고 나머지 도구 호출은 모두 스크립트를 거쳐요. 이 방식에 맞춰진 모델(Codex 계열)에 가장 잘 맞아요. 이 모드에서는 모델이 이미지 파일을 볼 수 없어요.",
     "settings.codeMode.hint.auto": "모델별 힌트를 따라요: 제공자가 코드 모드 전용으로 표시한 모델은 \"코드 모드만\", 코드 모드로 표시한 모델은 \"켜기\", 나머지는 끄기. CLIProxyAPI는 모든 모델을 코드 모드 전용으로 표시해요.",
     "settings.codeMode.modelHint": "이 모델의 제공자는 코드 모드 전용을 권장해요",
@@ -3240,7 +3240,7 @@
     // SSH_ERRORS (err.<code>; a host reason is ssh_<reason>) and a remote project row's reasons (deny.ssh_<reason>,
     // deny.ssh_off, deny.ssh_no_host)
     "ext.ssh.title": "SSH 원격 프로젝트",
-    "ext.ssh.desc": "SSH로 접속하는 호스트(설정 > SSH)에 있는 폴더도 프로젝트가 될 수 있어요. 도구·! 명령·git은 그 호스트에서 그 계정으로, piayn 샌드박스 없이 돌아요(piayn이 ~/.cache/piayn에 작은 helper를 설치). 원격 프로젝트에서는 push·Archify·프로젝트 MCP 서버가 꺼져요. 끄면 SSH 연결을 만들지 않고 원격 프로젝트를 쓸 수 없어요.",
+    "ext.ssh.desc": "SSH로 접속하는 호스트(설정 > SSH)에 있는 폴더도 프로젝트가 될 수 있어요. 도구·! 명령·git은 그 호스트에서 그 계정의 모든 권한으로 돌아요(piayn이 ~/.cache/piayn에 작은 helper를 설치). 원격 프로젝트에서는 push·Archify·프로젝트 MCP 서버가 꺼져요. 끄면 SSH 연결을 만들지 않고 원격 프로젝트를 쓸 수 없어요.",
     "err.ssh_unreachable": "SSH 호스트에 연결할 수 없어요.",
     "err.ssh_timeout": "SSH 연결 시간이 초과됐어요.",
     "err.ssh_dns": "SSH 호스트 이름을 찾을 수 없어요.",
@@ -3310,7 +3310,7 @@
     "settings.ssh": "SSH", // SHORT
     // Settings > LSP (Stage 3.9p, D176): the tab, the server cards (public/app.d/lsp.js)
     "settings.lsp": "LSP", // SHORT
-    "settings.lsp.lede": "프로젝트의 언어 서버입니다. 프로젝트와 언어(TypeScript / JavaScript, Python, Rust)마다 하나씩, 그 세션과 worktree가 함께 쓰며, 프로젝트 파일이 있는 곳(로컬 프로젝트의 샌드박스, SSH 호스트)에서 돕니다. 에이전트는 lsp 도구로 묻고, 편집하면 새로 생긴 오류를 받습니다. 세션이 한 번 쓰면 여기에 나타납니다.",
+    "settings.lsp.lede": "프로젝트의 언어 서버입니다. 프로젝트와 언어(TypeScript / JavaScript, Python, Rust)마다 하나씩, 그 세션과 worktree가 함께 쓰며, 프로젝트 파일이 있는 곳(로컬 프로젝트는 이 컴퓨터, 원격 프로젝트는 SSH 호스트)에서 돕니다. 에이전트는 lsp 도구로 묻고, 편집하면 새로 생긴 오류를 받습니다. 세션이 한 번 쓰면 여기에 나타납니다.",
     "lsp.off": "lsp 스위치가 꺼져 있습니다(설정 > 확장). 서버가 돌지 않고 에이전트에게 lsp 도구가 없습니다.",
     "lsp.empty": "아직 실행된 언어 서버가 없습니다. 세션이 파일에 대해 처음 묻거나 파일을 편집하면 시작됩니다.",
     "lsp.loadFailed": "언어 서버 목록을 불러오지 못했습니다.",
@@ -3336,7 +3336,7 @@
     "lsp.ageH": "{n}시간",
     "err.no_such_server": "그 언어 서버가 없어졌습니다. 다시 불러오세요.",
     "ssh.title": "SSH 호스트",
-    "ssh.lede": "원격 프로젝트가 사는 컴퓨터예요. piayn은 이 서버의 ssh로 접속하고, 그 호스트에서는 샌드박스 없이 그 계정의 권한으로 명령을 실행해요.",
+    "ssh.lede": "원격 프로젝트가 사는 컴퓨터예요. piayn은 이 서버의 ssh로 접속하고, 그 호스트에서는 그 계정의 모든 권한으로 명령을 실행해요.",
     "ssh.add": "호스트 추가", // SHORT
     "ssh.addTitle": "SSH 호스트 추가",
     "ssh.added": "{name}을(를) 추가했어요. 연결을 시험하는 중이에요.",
@@ -3360,7 +3360,7 @@
     "ssh.cf.titleApprove": "{name}의 바뀐 SSH 설정",
     "ssh.cf.add": "추가하고 연결", // SHORT
     "ssh.cf.changedLede": "이 호스트의 SSH 설정(~/.ssh/config)이 승인한 뒤 바뀌었어요. 바뀐 줄이 표시돼 있어요.",
-    "ssh.cf.noSandbox": "샌드박스 없음: 에이전트와 도구가 그 호스트에서 이 계정의 모든 권한으로 명령을 실행해요.",
+    "ssh.cf.noSandbox": "모든 권한: 에이전트와 도구가 그 호스트에서 이 계정의 모든 권한으로 명령을 실행해요.",
     "ssh.cf.authOff": "이 서버는 인증 없이(auth off) 돌고 있어요. 이 서버에 닿을 수 있는 누구나 이 호스트에서 명령을 실행할 수 있어요. auth on을 권해요.",
     "ssh.cf.ownerProxy": "ProxyCommand가 설정돼 있어요. piayn은 그 명령 안의 옵션을 강제할 수 없어요.",
     "ssh.cf.runsPrograms": "이 설정은 연결할 때마다 프로그램을 실행해요(KnownHostsCommand·PKCS11·Match exec).",
@@ -3432,7 +3432,7 @@
     "ssh.login.password": "비밀번호로 연결됨",
     "ssh.login.key": "키로 연결됨",
     "ssh.none": "아직 SSH 호스트가 없어요.",
-    "ssh.noSandbox": "샌드박스 없음 — 이 계정 전체에 닿아요",
+    "ssh.noSandbox": "모든 권한 — 이 계정 전체에 닿아요",
     "ssh.off": "SSH가 꺼져 있어요. 호스트와 원격 프로젝트는 남아 있지만 연결하지 않아요.",
     "ssh.offGo": "확장 탭 열기", // SHORT
     "ssh.os.linux": "Linux",

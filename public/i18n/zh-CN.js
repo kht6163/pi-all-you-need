@@ -243,7 +243,7 @@
     "bg.limitMore": "增加一个",
     "bg.limitFailed": "未能保存上限：{error}",
     "ext.background.title": "后台任务",
-    "ext.background.desc": "代理可以启动无需等待的命令（开发服务器、文件监视、长时间构建或测试），读取其输出并停止它们；结束时代理会收到通知。它们像 bash 一样在项目的沙箱中运行，服务器重启时结束，SSH 远程项目不可用。消息框下方的“后台 N 个”可实时查看。关闭：不再启动新任务。",
+    "ext.background.desc": "代理可以启动无需等待的命令（开发服务器、文件监视、长时间构建或测试），读取其输出并停止它们；结束时代理会收到通知。它们像 bash 一样以你的用户权限在这台机器上运行，服务器重启时结束，SSH 远程项目不可用。消息框下方的“后台 N 个”可实时查看。关闭：不再启动新任务。",
     "err.bad_background": "无效的后台任务请求",
     "err.background_limit": "此会话中运行的后台任务太多：请先停止一个",
     "err.no_such_task": "没有这个后台任务",
@@ -693,7 +693,7 @@
     "cxp.sec.other": "其他",
     // ---- design
     "ext.design.title": "设计",
-    "ext.design.desc": "在聊天旁的画布中查看 Pi 制作的 HTML 设计和 Archify 图表:真实设备尺寸、给元素加评论并发送给 Pi、版本比较与还原。页面在无网络的沙盒中运行,会话的设计保存在此服务器上并随会话一起删除。仅在明确打开时使用(/design-open、卡片或文件查看器的“在设计中打开”)。关闭:不再保存新的,之前的设计仍可查看。",
+    "ext.design.desc": "在聊天旁的画布中查看 Pi 制作的 HTML 设计和 Archify 图表:真实设备尺寸、给元素加评论并发送给 Pi、版本比较与还原。页面在无网络的隔离框架中运行,会话的设计保存在此服务器上并随会话一起删除。仅在明确打开时使用(/design-open、卡片或文件查看器的“在设计中打开”)。关闭:不再保存新的,之前的设计仍可查看。",
     "design.card.saved": "已保存 v{n}",
     "design.card.same": "与 v{n} 相同:不再保存",
     "design.card.checked": "已检查 v{n}",
@@ -1185,7 +1185,7 @@
     "goal.chipTries": "完成条件（{tries}/{max}）：{command}", // SHORT
     "goal.chipChecking": "正在检查：{command}", // SHORT
     "goal.title": "完成条件 — {title}",
-    "goal.lead": "智能体每次回答后，都会在会话的文件夹（沙箱内）运行此命令。退出码为 0 即完成；否则智能体会收到输出的末尾并继续工作，最多检查 5 次。",
+    "goal.lead": "智能体每次回答后，都会像代理的 bash 一样在会话的文件夹中运行此命令。退出码为 0 即完成；否则智能体会收到输出的末尾并继续工作，最多检查 5 次。",
     "goal.leadDrop": "留空即可取消完成条件。停止也会取消。",
     "goal.leadStop": "停止会取消完成条件。",
     "goal.label": "检查命令",
@@ -1360,11 +1360,11 @@
     // Settings > Extensions switch (Stage 3.7b); Settings > MCP (Stage 3.7h, D142): the tab, its cards, forms, confirm
     // dialogs and every MCP error code (src/mcp/types.ts MCP_ERRORS)
     "ext.mcp.title": "MCP 服务器",
-    "ext.mcp.desc": "会话可以使用你在 设置 > MCP 中添加并批准的 MCP 服务器的工具:stdio 服务器在沙箱外、以你的用户权限在这台机器上运行;远程服务器由本服务器直接连接。关闭:不运行任何 MCP 服务器,也不提供 MCP 工具(列表仍可编辑)。",
+    "ext.mcp.desc": "会话可以使用你在 设置 > MCP 中添加并批准的 MCP 服务器的工具:stdio 服务器以你的用户权限在这台机器上运行;远程服务器由本服务器直接连接。关闭:不运行任何 MCP 服务器,也不提供 MCP 工具(列表仍可编辑)。",
     "ext.archify.title": "Archify 图表",
-    "ext.archify.desc": "会话可以用内置的 Archify 技能(MIT)制作经过检查、可探索的 HTML 图表(架构、工作流、时序、ERD 等)和单页讲解,仅在你用 /skill:archify 开始请求时使用(模型不会自行选用)。它在沙箱中运行,浏览器检查使用这台机器的 Chrome。关闭:不提供该技能。",
+    "ext.archify.desc": "会话可以用内置的 Archify 技能(MIT)制作经过检查、可探索的 HTML 图表(架构、工作流、时序、ERD 等)和单页讲解,仅在你用 /skill:archify 开始请求时使用(模型不会自行选用)。它在这台机器上运行,浏览器检查使用这台机器的 Chrome。关闭:不提供该技能。",
     "ext.lsp.title": "语言服务器 (LSP)",
-    "ext.lsp.desc": "代理向语言服务器查询代码(定义、引用、类型、符号、错误)并安全地重命名符号,编辑后会收到新增的错误。每个项目和语言一个服务器(TypeScript / JavaScript 和 Python 随 piayn 提供,Rust 由 piayn 下载 rust-analyzer(GitHub 固定版本)并安装到项目所在的电脑),由其会话共用,在项目的沙箱或 SSH 主机上运行。会占用内存(大型 TypeScript 项目 1–2 GB),可在设置 > LSP 中查看。关闭:所有服务器停止,代理没有 lsp 工具。",
+    "ext.lsp.desc": "代理向语言服务器查询代码(定义、引用、类型、符号、错误)并安全地重命名符号,编辑后会收到新增的错误。每个项目和语言一个服务器(TypeScript / JavaScript 和 Python 随 piayn 提供,Rust 由 piayn 下载 rust-analyzer(GitHub 固定版本)并安装到项目所在的电脑),由其会话共用,本地项目在这台机器上运行,远程项目在 SSH 主机上运行。会占用内存(大型 TypeScript 项目 1–2 GB),可在设置 > LSP 中查看。关闭:所有服务器停止,代理没有 lsp 工具。",
     "settings.mcp": "MCP", // SHORT
     "mcp.open": "MCP 服务器",
     "mcp.title": "MCP 服务器",
@@ -1480,7 +1480,7 @@
     "mcp.ap.notNeeded": "无需确认(公网 https)",
     "mcp.ap.title": "在这台机器上运行 {name}?",
     "mcp.ap.titleRemote": "连接到 {name}?",
-    "mcp.ap.host": "它会在沙箱外以你的用户权限安装并运行:完全按下面所列执行,任何改动都会重新确认。",
+    "mcp.ap.host": "它会在这台机器上以你的用户权限安装并运行:完全按下面所列执行,任何改动都会重新确认。",
     "mcp.ap.remote": "piayn 服务器会直接连接下面的地址;地址改变时会重新确认。",
     "mcp.ap.listsNow": "确认并开启后,它会立即启动一次(如需安装则在安装完成后),获取会话可用的工具列表,闲置一段时间后停止。",
     "mcp.ap.listsNowRemote": "确认并开启后,它会立即连接一次,获取会话可用的工具列表,闲置一段时间后断开。",
@@ -1718,7 +1718,7 @@
     "mcp.versionHint": "按此版本安装并固定",
     "mcp.versionNeeded": "需要确切版本(不能用 latest 或范围)",
     "mcp.transport": "传输",
-    "mcp.hostNote": "stdio 服务器在沙箱外的这台机器上运行。添加后需确认运行内容才能开启。",
+    "mcp.hostNote": "stdio 服务器以你的用户权限在这台机器上运行。添加后需确认运行内容才能开启。",
     "mcp.importWarn.shell_syntax": "不展开 $VAR、~ 等 shell 语法(原样传递);项目路径请用 ${project}。",
     "mcp.importWarn.legacy_sse": "尚不支持旧版 SSE:将尝试以 Streamable HTTP 连接。",
     "mcp.importWarn.relative_script": "相对路径脚本在空工作文件夹中找不到:请写绝对路径。",
@@ -2963,7 +2963,7 @@
     "settings.codeMode.only": "仅代码模式",
     "settings.codeMode.auto": "跟随模型设置",
     "settings.codeMode.hint.off": "模型逐个调用 read、write、edit 和 bash。",
-    "settings.codeMode.hint.on": "模型还可以编写一段简短的 JavaScript 脚本，一步调用多个工具。工具仍在项目沙箱中运行，并经过同样的密钥检查。",
+    "settings.codeMode.hint.on": "模型还可以编写一段简短的 JavaScript 脚本，一步调用多个工具。工具的运行方式与未开启时相同，并经过同样的密钥检查。",
     "settings.codeMode.hint.only": "模型只获得脚本工具和脚本无法调用的工具 (提问、记忆、子代理等)，其他工具调用都经由脚本。最适合为此调优的模型 (Codex 系列)。此模式下模型无法查看图片文件。",
     "settings.codeMode.hint.auto": "按各模型自身的提示：提供方标记为仅代码模式的模型使用“仅代码模式”，标记为代码模式的模型使用“开启”，其余关闭。CLIProxyAPI 将所有模型标记为仅代码模式。",
     "settings.codeMode.modelHint": "此模型的提供方建议仅使用代码模式",
@@ -3217,7 +3217,7 @@
     // SSH_ERRORS (err.<code>; a host reason is ssh_<reason>) and a remote project row's reasons (deny.ssh_<reason>,
     // deny.ssh_off, deny.ssh_no_host)
     "ext.ssh.title": "SSH 远程项目",
-    "ext.ssh.desc": "项目也可以位于通过 SSH 连接的主机上（设置 > SSH）：其工具、! 命令和 git 在那台主机上以该账户运行，没有 piayn 的沙箱（piayn 会在 ~/.cache/piayn 安装一个小助手）。远程项目不能使用 push、Archify 和项目 MCP 服务器。关闭：不建立 SSH 连接，远程项目不可用。",
+    "ext.ssh.desc": "项目也可以位于通过 SSH 连接的主机上（设置 > SSH）：其工具、! 命令和 git 在那台主机上以该账户运行，拥有该账户的全部权限（piayn 会在 ~/.cache/piayn 安装一个小助手）。远程项目不能使用 push、Archify 和项目 MCP 服务器。关闭：不建立 SSH 连接，远程项目不可用。",
     "err.ssh_unreachable": "无法连接 SSH 主机。",
     "err.ssh_timeout": "SSH 连接超时。",
     "err.ssh_dns": "无法解析 SSH 主机名。",
@@ -3287,7 +3287,7 @@
     "settings.ssh": "SSH", // SHORT
     // Settings > LSP (Stage 3.9p, D176): the tab, the server cards (public/app.d/lsp.js)
     "settings.lsp": "LSP", // SHORT
-    "settings.lsp.lede": "项目的语言服务器:每个项目和语言(TypeScript / JavaScript、Python、Rust)一个,由其会话和 worktree 共用,在项目文件所在的地方运行(本地项目的沙箱、SSH 主机)。代理用 lsp 工具查询,编辑后会收到新增的错误。会话用过一次后会显示在这里。",
+    "settings.lsp.lede": "项目的语言服务器:每个项目和语言(TypeScript / JavaScript、Python、Rust)一个,由其会话和 worktree 共用,在项目文件所在的地方运行(本地项目在这台机器上,远程项目在 SSH 主机上)。代理用 lsp 工具查询,编辑后会收到新增的错误。会话用过一次后会显示在这里。",
     "lsp.off": "lsp 开关已关闭(设置 > 扩展):不运行服务器,代理没有 lsp 工具。",
     "lsp.empty": "还没有运行过语言服务器。会话第一次查询或编辑文件时启动。",
     "lsp.loadFailed": "无法加载语言服务器。",
@@ -3313,7 +3313,7 @@
     "lsp.ageH": "{n} 小时",
     "err.no_such_server": "该语言服务器已不存在,请重新加载。",
     "ssh.title": "SSH 主机",
-    "ssh.lede": "远程项目所在的计算机。piayn 通过本服务器的 ssh 连接，并在主机上以该账户的权限运行命令，没有沙箱。",
+    "ssh.lede": "远程项目所在的计算机。piayn 通过本服务器的 ssh 连接，并在主机上以该账户的全部权限运行命令。",
     "ssh.add": "添加主机", // SHORT
     "ssh.addTitle": "添加 SSH 主机",
     "ssh.added": "已添加 {name}，正在测试连接。",
@@ -3337,7 +3337,7 @@
     "ssh.cf.titleApprove": "{name} 已更改的 SSH 设置",
     "ssh.cf.add": "添加并连接", // SHORT
     "ssh.cf.changedLede": "此主机的 SSH 设置（~/.ssh/config）在你批准后已更改。已更改的行已标出。",
-    "ssh.cf.noSandbox": "没有沙箱：代理及其工具会以该账户的全部权限在那台主机上运行命令。",
+    "ssh.cf.noSandbox": "全部权限：代理及其工具会以该账户的全部权限在那台主机上运行命令。",
     "ssh.cf.authOff": "此服务器在无登录（auth off）模式下运行：能访问此服务器的任何人都可以在该主机上运行命令。建议开启 auth。",
     "ssh.cf.ownerProxy": "已设置 ProxyCommand：piayn 无法强制其中的选项。",
     "ssh.cf.runsPrograms": "这些设置在每次连接时都会运行程序（KnownHostsCommand、PKCS11、Match exec）。",
@@ -3409,7 +3409,7 @@
     "ssh.login.password": "使用密码连接",
     "ssh.login.key": "使用密钥连接",
     "ssh.none": "还没有 SSH 主机。",
-    "ssh.noSandbox": "没有沙箱 — 可访问整个账户",
+    "ssh.noSandbox": "全部权限 — 可访问整个账户",
     "ssh.off": "SSH 已关闭：主机和远程项目仍在，但不会连接。",
     "ssh.offGo": "打开扩展", // SHORT
     "ssh.os.linux": "Linux",

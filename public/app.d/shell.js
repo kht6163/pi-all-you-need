@@ -1,7 +1,7 @@
 "use strict";
 // ---- "!cmd" (Stage 3.1c; adapted from pi-pocket (MIT) web/composer.js runShell). A composer text starting with "!"
-// runs as a shell command in the open session's folder (its project sandbox, its worktree if any) instead of going to
-// the model: "!cmd" and the agent sees the command and its output from its next request on, "!!cmd" and only the people
+// runs as a shell command in the open session's folder (on this computer or its SSH host, its worktree if any)
+// instead of going to the model: "!cmd" and the agent sees the command and its output from its next request on, "!!cmd" and only the people
 // here see it (lib.d/shell.js parseShell). POST /api/sessions/<id>/shell starts it (src/features/shell.ts); while it runs
 // the state has shell.running, shown in a bar above the composer with Stop (POST /shell/stop); its outcome comes back
 // as a log item of type "shell" (a card: the command, how it ended, how long it took, the output folded, Copy, the whole
