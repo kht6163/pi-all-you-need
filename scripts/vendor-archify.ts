@@ -5,8 +5,10 @@
 //
 // Copies the checkout's skill package (<checkout>/archify) to vendor/archify, without the rendered example pages
 // (examples/*.html, about 12 MB: nothing at run time reads them), then adapts its instructions to piayn:
-//  - the CLI runs as `bun /run/piayn/archify/...`: the sandbox has bun (/usr/local/bin) but no node, and the package is
-//    mounted read-only at ARCHIFY_MOUNT (src/archify.ts), so every `node bin/...`-style command in the .md files names it;
+//  - the CLI runs as `bun /run/piayn/archify/...`: every `node bin/...`-style command in the .md files names the package
+//    at ARCHIFY_MOUNT (src/archify.ts), where the file tools read it (until Stage 6.4e, D351, every sandbox had bun but
+//    no node and the package mounted read-only there); since Stage 6.5e (D353) a command run with bash takes the folder
+//    the /skill:archify message names instead of the mount (nothing is at the mount on this computer);
 //  - no update awareness: piayn pins the version (the sandbox sets ARCHIFY_UPDATE_CHECK_DISABLED=1), so the section, the
 //    sentences that point at it and references/update-awareness.md go;
 //  - the explainer opt-in line goes to the project's AGENTS.md (piayn's context file), not another agent's rules file;
@@ -60,7 +62,7 @@ patch("SKILL.md", "---\nname: archify\n", "---\nname: archify\ndisable-model-inv
 // 2. Where the package is.
 patch("SKILL.md",
   "Replace `bin/archify.mjs` in every command with the installed package's absolute path, or its path relative to your working directory; CLI input and output paths resolve from that directory.",
-  `In piayn, Archify is built in: the package is at \`${MOUNT}\` (read-only), and every command below runs it with \`bun\` as written (there is no \`node\`). CLI input and output paths resolve from your working directory.`);
+  `In piayn, Archify is built in: your file tools read the package at \`${MOUNT}\` (read-only); bash, in a local project, runs it from the folder that the line above names for bash, so put that folder in place of \`${MOUNT}\` in a command you run with bash. Every command below runs it with \`bun\` as written, not \`node\`. CLI input and output paths resolve from your working directory.`);
 
 // 3. No update awareness.
 patch("SKILL.md", "\n\n`finalize` includes a bounded update check in its delivery receipt; see Update awareness.", "");
@@ -74,7 +76,7 @@ for (const f of mdFiles(dst)) if (/update-awareness\.md|Update awareness/.test(r
 // project), whose path is in no prompt section (D158): the model names each request (`name`) and passes the candidate.
 patch("SKILL.md",
   "Run commands from your working directory. Unless the user names another location, give each new artifact request its own folder `.archify/<type>-<slug>-<YYYYMMDD-HHMMSS>/` there (local time, chosen once): keep the candidate and `<slug>.html` in it and reuse it for repairs.",
-  "In piayn, the `archify` tool keeps every artifact in this session's Archify folder on the piayn server, which piayn deletes with the session: nothing goes into the project folder, and your file tools and bash cannot reach it. Give each new artifact request its own `name` (`<type>-<slug>-<YYYYMMDD-HHMMSS>`, lower case, local time, chosen once) and pass the complete candidate; the tool writes it to `<name>/candidate.json` (`candidate.archify.md` for an explainer), delivers `<name>/<name>.html` and answers both absolute paths; repairs reuse the name. Do not run the commands below with bash: they show what the tool runs.");
+  "In piayn, the `archify` tool keeps every artifact in this session's Archify folder on the piayn server, which piayn deletes with the session: nothing goes into the project folder. Give each new artifact request its own `name` (`<type>-<slug>-<YYYYMMDD-HHMMSS>`, lower case, local time, chosen once) and pass the complete candidate; the tool writes it to `<name>/candidate.json` (`candidate.archify.md` for an explainer), delivers `<name>/<name>.html` and answers both absolute paths; repairs reuse the name. Never run `finalize` with bash: its commands below show what the tool runs.");
 
 // 4c. finalize through piayn's `archify` tool (Stage 3.8q, D157: src/archify-tool.ts; the card shows the outcome and a
 // preview); a repair passes the corrected complete candidate (Stage 3.9m: the folder is the server's).

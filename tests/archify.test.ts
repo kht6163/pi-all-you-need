@@ -6,7 +6,7 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { ARCHIFY_ID, ARCHIFY_MOUNT, archifyDir, archifySkills } from "../src/archify.ts";
+import { ARCHIFY_ID, ARCHIFY_MOUNT, archifyDir, archifyReal, archifySkills } from "../src/archify.ts";
 import { extensions } from "../src/features/extensions.ts";
 import { createCommandSources, expandCommand, formatSkills } from "../src/prompts.ts";
 import { builtinPath, createConfinedEnv } from "../src/confined-env.ts";
@@ -24,7 +24,12 @@ describe("vendor/archify", () => {
     const skill = read("SKILL.md");
     expect(skill).toStartWith("---\nname: archify\ndisable-model-invocation: true\n"); // (Stage 3.9h: /skill:archify only)
     expect(skill).toContain(`bun ${ARCHIFY_MOUNT}/bin/archify.mjs finalize <type>`);
-    expect(skill).toContain(`the package is at \`${ARCHIFY_MOUNT}\` (read-only)`);
+    // (Stage 6.5e, D353) the mount is the file tools' name only (nothing is there on this computer): bash, in a local
+    // project, runs the package from the folder the skill's first line names; bash reaches the artifacts now too
+    expect(skill).toContain(`your file tools read the package at \`${ARCHIFY_MOUNT}\` (read-only); bash, in a local project, runs it from the folder that the line above names for bash, so put that folder in place of \`${ARCHIFY_MOUNT}\` in a command you run with bash`);
+    expect(skill).not.toContain("bash cannot reach");
+    expect(skill).not.toContain("Do not run the commands below with bash");
+    expect(skill).toContain("Never run `finalize` with bash: its commands below show what the tool runs.");
     for (const f of ["SKILL.md", "references/delivery-contract.md", "references/explainer-authoring.md", "references/brand-marks.md"]) {
       expect(read(f)).not.toMatch(/\bnode (archify\/)?(bin|scripts|renderers)\//);
       expect(read(f)).not.toContain("Update awareness");
@@ -72,7 +77,8 @@ describe("the skill in the command finder", () => {
     expect(section).not.toContain("<name>archify</name>");
     expect(section).not.toContain(ARCHIFY_MOUNT);
     const x = expandCommand("/skill:archify draw the login flow", set)!;
-    expect(x.text).toStartWith(`<skill name="archify" location="${ARCHIFY_MOUNT}/SKILL.md">\nReferences are relative to ${ARCHIFY_MOUNT}.\n\n# Archify`);
+    // (Stage 6.5e) and where a local project's bash finds it on this computer (the package's real folder)
+    expect(x.text).toStartWith(`<skill name="archify" location="${ARCHIFY_MOUNT}/SKILL.md">\nReferences are relative to ${ARCHIFY_MOUNT} (for bash in a local project: ${archifyReal()}).\n\n# Archify`);
     expect(x.text).toEndWith("</skill>\n\ndraw the login flow");
     expect(createCommandSources(home, on(false)).find(root, root).skills.map((s) => s.name)).toEqual(["p", "g"]);
   });
@@ -112,7 +118,7 @@ describe.skipIf(!CHROME)("visual-check's browser, closed (Stage 5.9j)", () => {
 });
 
 describe("the file tools (Stage 6.4e: the commands no longer see the package at the mount; the archify tool runs it)", async () => {
-  const { ws, sh, sfs } = await testSandbox(tmp);
+  const { ws, sh, sfs, sandbox } = await testSandbox(tmp);
 
   test("the file tools read the package at the mount (paths named there), never write it; other paths stay confined", async () => {
     const env: any = createConfinedEnv(ws, sh, { fs: sfs });
@@ -137,5 +143,18 @@ describe("the file tools (Stage 6.4e: the commands no longer see the package at 
     expect(builtinPath(`${ARCHIFY_MOUNT}/../home/x`, ws)).toBeUndefined();
     expect(builtinPath(`${ARCHIFY_MOUNT}x/SKILL.md`, ws)).toBeUndefined();
     expect(builtinPath(`${ARCHIFY_MOUNT}/SKILL.md`, ws)).toEqual({ host: join(pkg, "SKILL.md"), pkg, mount: ARCHIFY_MOUNT });
+  });
+
+  // (Stage 6.5e, D353) a command of the skill (guide, doctor, brands...) run with bash in a local project: at the mount it
+  // is not found (nothing is there since 6.4e), from the folder the /skill:archify message names it runs
+  test("bash runs a command of the skill from the folder its message names; at the mount it finds nothing", () => {
+    const set = createCommandSources(undefined, () => archifySkills((id) => id === ARCHIFY_ID)).find(ws, ws);
+    const msg = expandCommand("/skill:archify which diagram?", set)!.text;
+    const folder = /^References are relative to \S+ \(for bash in a local project: (\/.+)\)\.$/m.exec(msg)?.[1];
+    expect(folder).toBe(archifyReal());
+    const guide = `bun ${ARCHIFY_MOUNT}/bin/archify.mjs guide "a login flow between a browser and a server" --json`;
+    expect(sandbox(guide).code).not.toBe(0);
+    const r = sandbox(guide.replace(ARCHIFY_MOUNT, folder!));
+    expect([r.code, JSON.parse(r.out).ok, typeof JSON.parse(r.out).recommendation?.type]).toEqual([0, true, "string"]);
   });
 });

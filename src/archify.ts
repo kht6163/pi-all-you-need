@@ -1,12 +1,14 @@
 // Archify as a built-in skill (Stage 3.8n, D154): Archify (https://github.com/tt-a1i/archify, MIT) turns a description,
 // a question or a repository into a checked standalone HTML diagram or one-page explainer. piayn ships the skill
-// package in vendor/archify (imported and adapted by scripts/vendor-archify.ts: commands run as
+// package in vendor/archify (imported and adapted by scripts/vendor-archify.ts: commands named as
 // `bun /run/piayn/archify/bin/archify.mjs …`, no update awareness) and offers it to every session:
 //
 //  - the file tools read (never write) the package under ARCHIFY_MOUNT from the host copy (src/confined-env.ts
 //    builtinPath), so the skill's own instructions name paths the model can read (until Stage 6.4e, D351, every command
 //    sandbox also bound the package there read-only, and Chrome; the commands now run on this computer, where nothing
-//    is at ARCHIFY_MOUNT: the archify tool runs Archify, below);
+//    is at ARCHIFY_MOUNT: the archify tool runs Archify's finalize, below). Since Stage 6.5e (D353) the /skill:archify
+//    message names the package's folder on this computer for bash too (archifySkills `bash`, prompts.ts skillMessage),
+//    and SKILL.md says to put it in place of the mount in a command run with bash (guide, doctor, brands...);
 //  - the skill is /skill:archify (prompts.ts, source "builtin", after the project's skills: a project skill named
 //    archify wins), while the switch is on. Explicit only (Stage 3.9h, D170): its SKILL.md says
 //    disable-model-invocation, so the system prompt's skill list leaves it out, and the archify tool runs only in a
@@ -45,7 +47,7 @@ export function archifyReal(): string | undefined {
 
 /** The built-in skill folders (prompts.ts createCommandSources) while the switch is on: `isEnabled` the server's. */
 export function archifySkills(isEnabled: (id: string) => boolean): BuiltinSkill[] {
-  return isEnabled(ARCHIFY_ID) && archifyReal() ? [{ dir: archifyDir(), mount: ARCHIFY_MOUNT }] : [];
+  return isEnabled(ARCHIFY_ID) && archifyReal() ? [{ dir: archifyDir(), mount: ARCHIFY_MOUNT, bash: true }] : [];
 }
 
 /**

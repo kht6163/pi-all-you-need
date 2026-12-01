@@ -46,11 +46,18 @@ export class ExpansionTooLarge extends Error {
 
 /** builtin: a skill piayn ships (src/archify.ts), read from the host and named by where the sandbox mounts it. */
 export type Source = "project" | "global" | "builtin";
-/** A built-in skill folder: `dir` on the host (holding SKILL.md), `mount` where every sandbox sees it read-only. */
-export type BuiltinSkill = { dir: string; mount: string };
+/**
+ * A built-in skill folder: `dir` on the host (holding SKILL.md), `mount` the name the file tools read it by (read-only:
+ * src/confined-env.ts builtinPath; nothing is there on this computer since Stage 6.4e, D351). `bash` (Stage 6.5e, D353):
+ * its commands are run with bash from `dir` (Archify's), so its /skill: message names that folder too (skillMessage).
+ */
+export type BuiltinSkill = { dir: string; mount: string; bash?: true };
 export type PromptTemplate = { name: string; description: string; argumentHint?: string; content: string; path: string; source: Source };
-/** hidden: `disable-model-invocation: true` (a /skill: command only, not in the system prompt's list). */
-export type Skill = { name: string; description: string; path: string; baseDir: string; body: string; source: Source; hidden?: true };
+/**
+ * hidden: `disable-model-invocation: true` (a /skill: command only, not in the system prompt's list). hostDir: a built-in
+ * skill whose commands bash runs (BuiltinSkill.bash): its folder on this computer.
+ */
+export type Skill = { name: string; description: string; path: string; baseDir: string; body: string; source: Source; hidden?: true; hostDir?: string };
 export type CommandSet = { templates: PromptTemplate[]; skills: Skill[] };
 /** What a typed command became: the message text, and what to show and title the session by. */
 export type Expanded = { text: string; typed: string; kind: "template" | "skill"; name: string };
@@ -149,10 +156,12 @@ export function fillTemplate(content: string, args: readonly string[], max = EXP
 /**
  * pi's message for /skill:name (agent-session.js _expandSkillCommand): the instructions in a <skill> block, then the
  * text. A global skill ($PIAYN_HOME/skills) has no "References are relative to" line: its folder is outside what the
- * sandboxed tools can read, so it must be self-contained.
+ * sandboxed tools could read, so it must be self-contained. A built-in skill whose commands bash runs (hostDir, Stage
+ * 6.5e) names that folder there too: the file tools read it at its mount, where nothing is for bash.
  */
-export function skillMessage(skill: Pick<Skill, "name" | "path" | "baseDir" | "body"> & { source?: Source }, request: string): string {
-  const refs = skill.source === "global" ? "" : `References are relative to ${skill.baseDir}.\n\n`;
+export function skillMessage(skill: Pick<Skill, "name" | "path" | "baseDir" | "body" | "hostDir"> & { source?: Source }, request: string): string {
+  const forBash = skill.hostDir ? ` (for bash in a local project: ${skill.hostDir})` : "";
+  const refs = skill.source === "global" ? "" : `References are relative to ${skill.baseDir}${forBash}.\n\n`;
   const block = `<skill name="${skill.name}" location="${skill.path}">\n${refs}${skill.body.trim()}\n</skill>`;
   return request.trim() ? `${block}\n\n${request.trim()}` : block;
 }
@@ -322,9 +331,10 @@ export function createCommandSources(home?: string, builtins: () => readonly Bui
       const real = realOf(b.dir), from = skills.length;
       if (!real) continue;
       skillsIn(b.dir, real, "builtin", skills);
-      // named as the sandbox sees them (the model reads them there; References are relative to the mount)
+      // named at the mount (the file tools read them there; References are relative to the mount), and for bash at the
+      // host folder when its commands run with bash (Stage 6.5e)
       const named = (p: string) => join(b.mount, relative(resolve(b.dir), p));
-      for (let i = from; i < skills.length; i++) skills[i] = { ...skills[i], path: named(skills[i].path), baseDir: named(skills[i].baseDir) };
+      for (let i = from; i < skills.length; i++) skills[i] = { ...skills[i], path: named(skills[i].path), baseDir: named(skills[i].baseDir), ...(b.bash ? { hostDir: real } : {}) };
     }
   };
 
