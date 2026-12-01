@@ -9,8 +9,7 @@
 // minutes is dropped, and at most 32 exist (the least recently used idle one goes first). HOME is the user's
 // (PIAYN_HOST_HOME: another one, tests). release() (a project removed, an Archify session folder deleted) and stop() (the server stops) kill every
 // session its shell still runs, the agent's bash commands and their background children too (reap.ts reapHostSessions).
-// The host-mode switch and a project's setting (src/host-mode.ts) no longer change how anything runs (their routes and
-// rows stay until wave 6.5).
+// (The host mode's switch, route and rows are gone since Stage 6.5a, D353; projects.json's sandboxOff changes nothing.)
 // run() / git() (below) run one argv-based command in a project's folder for the server itself (git status, branch,
 // file lists): infrastructure for worktrees, the branch display and @ mentions.
 import { chmodSync, closeSync, existsSync, fchmodSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
@@ -29,9 +28,8 @@ import { SHELL_ENV_NAME as ENV_NAME } from "./ids.ts";
 
 /**
  * host: an SSH remote project's (Stage 3.9b3): it does not run here, get() refuses it (its path is another machine's).
- * sandboxOff: the owner's host-mode setting (Stage 4.7c; Stage 6.4a: read and kept, no longer changes anything here).
  */
-export type SandboxProject = { id: string; path: string; host?: string; sandboxOff?: number };
+export type SandboxProject = { id: string; path: string; host?: string };
 /**
  * A local project's entry, which is also its ProjectBackend (src/backend.ts, Stage 3.9b2): run() in its folder, its
  * helper pool, the host's realpath checks of its root (localLocate, localPathKind, localRepoAbove). `env`: the whole

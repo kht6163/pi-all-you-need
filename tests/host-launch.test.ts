@@ -3,7 +3,7 @@
 // server), its own process group with a group file data/run/pgids/<tag>-<pid> while it runs (the boot reap kills a
 // group a dead server left), a group kill on its time limit, an abort, and when the leader exits (what it left behind),
 // its output capped. Then a stub server whose bwrap passes only the start probe the server made until Stage 6.4e
-// (src/sandbox.ts bwrapAvailable, gone) and logs anything else: push (its jail steps, Stage 6.3f) works with a host-mode project, and nothing asks for bwrap.
+// (src/sandbox.ts bwrapAvailable, gone) and logs anything else: push (its jail steps, Stage 6.3f) works with a local project, and nothing asks for bwrap.
 // Run: bun test tests/host-launch.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
@@ -258,10 +258,10 @@ describe.skipIf(!HTTP_BACKEND)("a server whose bwrap passes only its start probe
     gitIn(repo, ["checkout", "-qb", "feat"]);
     s = await startServer({ home, env: { HOME: fakeHome, PIAYN_BWRAP: fakeBwrap, PIAYN_GH: join(ROOT, "tests", "fixtures", "fake-gh"), GH_CONFIG_DIR: cfg, GH_TOKEN: undefined, GITHUB_TOKEN: undefined, PIAYN_PUSH_REMOTE: `http://127.0.0.1:${remote.port}/` } });
     c = client(s.base);
-    for (const id of ["host-projects", "push"]) expect((await c.post("/api/extensions", { id, on: true })).status).toBe(200);
-    // (a project added while host-projects is on runs on this computer: its own git needs no bwrap either)
+    expect((await c.post("/api/extensions", { id: "push", on: true })).status).toBe(200);
+    // (a project runs on this computer: its own git needs no bwrap either)
     const p = await c.post("/api/projects", { path: repo });
-    expect([p.status, p.j.sandbox]).toEqual([201, { set: true, active: true }]);
+    expect(p.status).toBe(201);
     pid = String(p.j.id);
   }, 60_000);
   afterAll(async () => { await s?.stop(); remote?.stop(); });
@@ -320,9 +320,8 @@ describe.skipIf(!HTTP_BACKEND)("a server whose bwrap passes only its start probe
     expect(existsSync(bwrapLog) ? readFileSync(bwrapLog, "utf8") : "").toBe("");
   }, 130_000);
 
-  // (Stage 6.4a, D351) every local project runs on this computer, whatever the host-mode switch and its setting say
-  test("with the host-projects switch off, a project never set off runs its bash, file tools, \"!cmd\" and the server's git on this computer; bwrap never asked", async () => {
-    expect((await c.post("/api/extensions", { id: "host-projects", on: false })).status).toBe(200);
+  // (Stage 6.4a, D351) every local project runs on this computer (Stage 6.5a, D353: the host mode's switch is gone)
+  test("a project runs its bash, file tools, \"!cmd\" and the server's git on this computer; bwrap never asked", async () => {
     const plain = join(tmp, "plain");
     mkdirSync(plain, { recursive: true });
     gitIn(plain, ["init", "-q", "-b", "main"]);
@@ -330,7 +329,7 @@ describe.skipIf(!HTTP_BACKEND)("a server whose bwrap passes only its start probe
     gitIn(plain, ["add", "-A"]);
     gitIn(plain, ["commit", "-qm", "init"]);
     const p = await c.post("/api/projects", { path: plain });
-    expect([p.status, p.j.sandbox]).toEqual([201, { set: false, active: false, reason: "switch_off" }]);
+    expect(p.status).toBe(201);
     const id = String((await c.post("/api/sessions", { projectId: p.j.id })).j.id);
     const [b] = await runTools(c, id, `STUB_TOOL:bash ${JSON.stringify({ command: "readlink /proc/self/ns/pid; echo \"HOME=$HOME\"; pwd; hostname" })}`);
     const out = String(b.output);

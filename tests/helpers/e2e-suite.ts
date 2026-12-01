@@ -29,7 +29,7 @@ export const E2E_WEIGHTS: Record<string, number> = {
   ask: 1900, attachments: 1300, "aux-streams": 3000, background: 9600, "composer-send": 3200, "context-panel": 1700,
   "core-menus": 1000, design: 6600, "design-archify": 7600, "design-phone": 1100, "design-system": 3000,
   "design-tool": 2100, "device-cache": 2400, endpoints: 500, "ext-switches": 200, files: 1100, "fork-menu": 800,
-  "group-fold": 200, header: 200, held: 600, "home-menu": 200, "host-mode": 300, "html-preview": 1500, limits: 600,
+  "group-fold": 200, header: 200, held: 600, "home-menu": 200, "html-preview": 1500, limits: 600,
   mcp: 5800, "memory-call": 700, "page-scroll": 3800, pip: 11800, "pr-comment": 1000, "pr-watch": 700, priority: 1100,
   progress: 800, push: 1400, "queue-modes": 2900, "quote-reply": 3100, render: 600, "run-failure": 4600,
   "running-now": 1200, schedules: 1600, "session-ctx": 1900, "session-gone": 1000, "session-tags": 900,

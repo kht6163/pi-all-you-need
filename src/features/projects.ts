@@ -3,7 +3,6 @@
  * unchanged; registered by registerProjectRoutes with src/server.ts route (global route table, src/features/route.ts).
  */
 import { checkModelChoice, countByProject, type Agent } from "../agent.ts";
-import type { HostModes } from "../host-mode.ts";
 import { maskDeep } from "../mask.ts";
 import { browseDirs, makeDir, PROJECT_COLORS, PROJECT_ID, ProjectError, type Project, type ProjectRow, type ProjectStore } from "../projects.ts";
 import { commandRows, type createCommandSources } from "../prompts.ts";
@@ -26,8 +25,6 @@ export type ProjectRouteDeps = {
   /** (Stage 3.9e1) the remote projects' pools (released with the project) and the SSH feature's remote side (the picker on a host) */
   backends?: { release(id: string): unknown };
   ssh?: () => Pick<SshRemote, "browse" | "prompt"> | undefined;
-  /** (Stage 4.7c, D220) the host-mode decision: rows show each local project's sandbox, POST .../sandbox changes it, a project added while the switch is on starts set off (4.7d) */
-  hostModes?: HostModes;
 };
 
 const str = (v: unknown): v is string => typeof v === "string" && v.length <= 4096 && !v.includes("\0");
@@ -47,7 +44,7 @@ export function remoteBrowseResult(v: any, byPath: ReadonlyMap<string, string>, 
   return { path: v.path, display: v.display, parent: v.parent, home: v.home, writable: v.writable === true, ...(pid ? { projectId: pid } : {}), dirs, ...(v.truncated === true ? { truncated: true as const } : {}), host };
 }
 
-export function registerProjectRoutes({ route, json, log, codedError, agent, directory, projects, commands, refState, purgeSessions, uploadsCache, sandboxes, backends, ssh, hostModes }: ProjectRouteDeps): void {
+export function registerProjectRoutes({ route, json, log, codedError, agent, directory, projects, commands, refState, purgeSessions, uploadsCache, sandboxes, backends, ssh }: ProjectRouteDeps): void {
   /** The SSH feature's remote side for a request naming a host (none: SSH is off). */
   const remoteFor = (host: unknown) => {
     if (typeof host !== "string" || !/^h[a-z0-9]{10}$/.test(host)) throw new SshError("no_such_host", "no such host");
@@ -62,11 +59,8 @@ export function registerProjectRoutes({ route, json, log, codedError, agent, dir
    * model_unavailable: the registry does not know it, so its sessions follow the global default, agent.ts projectRef).
    */
   const withModelState = async (row: ProjectRow): Promise<ProjectRow & { defaultModelState?: string }> => row.defaultModel ? { ...row, defaultModelState: await refState(row.defaultModel) } : row;
-  /** A project's row with its sandbox state (Stage 4.7c: a local project's; a remote one has none here). */
-  const rowOf = (x: Project, sessions?: { active: number; archived: number }): ProjectRow => {
-    const row = projects.row(x, sessions);
-    return x.host || !hostModes ? row : { ...row, sandbox: hostModes.state(x) };
-  };
+  /** A project's row (Stage 6.5a, D353: no `sandbox` any more; the host mode's state was added here since Stage 4.7c). */
+  const rowOf = (x: Project, sessions?: { active: number; archived: number }): ProjectRow => projects.row(x, sessions);
   async function projectRoutes({ req, url, smallJson, peer }: RouteContext): Promise<Response> {
     const p = url.pathname, method = req.method;
     const body = async (max: number) => {
@@ -94,12 +88,9 @@ export function registerProjectRoutes({ route, json, log, codedError, agent, dir
         log(`project ${added.id} added: ${b.host}:${added.path}`);
         return json(201, maskDeep(projects.row(added)));
       }
-      // (Stage 4.7d, D221) while the host-projects switch is on, a local project starts with its sandbox off (the owner's
-      // decision: the switch means "the projects I add run on this computer"; Settings > Projects turns one back on)
-      const off = hostModes?.enabled() === true;
       // (Stage 6.5i, D354) holdsHome: true — the owner saw the picker's warning that the folder holds $PIAYN_HOME
-      const added = await projects.add({ path: b.path, name: b.name, color: b.color, sandboxOff: off, holdsHome: b.holdsHome === true });
-      log(off ? `project ${added.id} added without the sandbox (host-projects is on): its tools run on this computer as the server's user (${added.path}; from ${peer ?? "?"})` : `project ${added.id} added: ${added.path}`);
+      const added = await projects.add({ path: b.path, name: b.name, color: b.color, holdsHome: b.holdsHome === true });
+      log(`project ${added.id} added: ${added.path}`);
       if (projects.nearHome(added.path) === "holds") log(`project ${added.id}: it holds piayn's data folder (confirmed; from ${peer ?? "?"})`);
       return json(201, maskDeep(rowOf(added)));
     }
@@ -114,7 +105,8 @@ export function registerProjectRoutes({ route, json, log, codedError, agent, dir
       const r = proj.host ? ssh?.() : undefined;
       return json(200, maskDeep({ commands: commandRows(proj.host ? (r ? await r.prompt(proj).commands(proj.path, proj.path) : commands.findGlobal()) : commands.find(proj.path, proj.path)) }));
     }
-    const act = /^\/api\/projects\/([^/]+)\/(rename|recolor|model|sandbox|remove)$/.exec(p);
+    // (Stage 6.5a, D353: POST .../sandbox, the host mode's setting since Stage 4.7c, is gone: 404 as any other path)
+    const act = /^\/api\/projects\/([^/]+)\/(rename|recolor|model|remove)$/.exec(p);
     if (act) {
       if (!PROJECT_ID.test(act[1])) return json(404, { error: "no such project", code: "no_such_project" });
       if (method !== "POST") return json(405, { error: "method not allowed" });
@@ -129,32 +121,6 @@ export function registerProjectRoutes({ route, json, log, codedError, agent, dir
         if (error) return error;
         if (!("color" in b)) throw new ProjectError(400, "bad_color", "color is required");
         return json(200, maskDeep(rowOf(projects.recolor(id, b.color))));
-      }
-      // The project's sandbox (Stage 4.7c, D220, src/host-mode.ts): {sandbox: false, path} turns it off — only while the
-      // host-projects switch is on (409 host_projects_off), for a local project (400 host_remote_project), with `path` the
-      // project's folder as the dialog showed it (400 sandbox_confirm: a confirmation of another folder never applies),
-      // and while no guard of src/host-mode.ts would keep it sandboxed (409 host_unsafe_project {project}: a project
-      // holds or lies inside $PIAYN_HOME/data, or holds the HOME of host commands; 409 host_overlap {project}: a
-      // sandboxed project holds this one or lies inside it); {sandbox: true} turns it on again, always. Logged with the
-      // peer's address. (Stage 6.4a, D351: stored and shown only; every local project runs on this computer.)
-      if (act[2] === "sandbox") {
-        const { body: b, error } = await body(8192);
-        if (error) return error;
-        const cur = projects.get(id);
-        if (!cur) throw new ProjectError(404, "no_such_project", "no such project");
-        if (typeof b.sandbox !== "boolean") throw new ProjectError(400, "bad_sandbox", "send {sandbox: true} or {sandbox: false, path}");
-        if (cur.host) throw new ProjectError(400, "host_remote_project", "an SSH remote project has no sandbox on this computer");
-        if (!b.sandbox) {
-          if (!hostModes) throw new ProjectError(409, "host_projects_off", "projects without a sandbox are off");
-          if (b.path !== cur.path) throw new ProjectError(400, "sandbox_confirm", "the confirmation is not for this project's folder");
-          const why = hostModes.blockedFor(cur);
-          if (why?.reason === "switch_off") throw new ProjectError(409, "host_projects_off", "projects without a sandbox are off (Settings > Extensions)");
-          if (why?.reason === "unsafe_project") throw new ProjectError(409, "host_unsafe_project", "a project holds piayn's data folder or the HOME of host commands (or lies inside the data folder): no project may run without the sandbox", { project: why.project ?? "?" });
-          if (why) throw new ProjectError(409, "host_overlap", "a sandboxed project holds this project's folder or lies inside it", { project: why.project ?? "?" });
-        }
-        const next = projects.setSandboxOff(id, !b.sandbox);
-        log(b.sandbox ? `project ${id}: sandbox on again (from ${peer ?? "?"})` : `project ${id}: sandbox OFF — its tools run on this computer as the server's user (${next.path}; from ${peer ?? "?"})`);
-        return json(200, maskDeep(await withModelState(rowOf(next))));
       }
       // The project's default model (Stage 2.4d): {provider, modelId, thinkingLevel?} checked like a session's own pick
       // (checkModelChoice: model_pinned 409 under --model, unknown_model 400, bad_thinking 400, provider_unconfigured /

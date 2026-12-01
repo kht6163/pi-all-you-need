@@ -5,8 +5,9 @@
 // (data/run/entry.sh, fwd.py, node-proxy.cjs, proxy/) and an owner's sandbox-allowlist.txt. This checkout opens it: the
 // sandbox's run files go at the start (logged), what the projects' shells use stays (entry-host.sh, sh/), the owner's
 // and the scratch HOMEs stay (wave 6.5 offers their cleanup), projects.json's sandboxOff is read and written back as it
-// is (an older version going back finds its setting), the switch's key reads without an error, and both old sessions
-// take new work on this computer with the preamble every local project now has.
+// is (an older version going back finds its setting), the switch's key reads without an error (Stage 6.5a, D353: the
+// switch is gone, its key is not listed and stays in the file), and both old sessions take new work on this computer
+// with the preamble every local project now has.
 //   bun test tests/old-home-sandbox.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, readlinkSync, realpathSync, writeFileSync } from "node:fs";
@@ -50,15 +51,17 @@ describe("a home of the sandbox's last version (main 02b567f)", () => {
     expect(readFileSync(join(home, "sandbox-allowlist.txt"), "utf8")).toBe("# the owner's list\nregistry.npmjs.org\n");
   });
 
-  test("projects.json's sandboxOff is read and written back as it is; the rows list both; the switch's key reads", async () => {
+  test("projects.json's sandboxOff is read and written back as it is; the rows list both, with no sandbox field; the switch's key reads, is not listed, and stays", async () => {
     const rows = (await c.get("/api/projects")).j.projects as any[];
-    expect(rows.map((r) => [r.id, r.available]).sort()).toEqual([[fx.projects.hostmode, true], [fx.projects.sandboxed, true]].sort());
+    expect(rows.map((r) => [r.id, r.available, "sandbox" in r]).sort()).toEqual([[fx.projects.hostmode, true, false], [fx.projects.sandboxed, true, false]].sort());
     expect((await c.post(`/api/projects/${fx.projects.sandboxed}/rename`, { name: "renamed" })).status).toBe(200); // (a write of the file)
     const stored = JSON.parse(readFileSync(join(home, "data", "projects.json"), "utf8")).projects;
     const by = Object.fromEntries(stored.map((p: any) => [p.id, p]));
     expect([Number.isSafeInteger(by[fx.projects.hostmode].sandboxOff), "sandboxOff" in by[fx.projects.sandboxed], by[fx.projects.sandboxed].name]).toEqual([true, false, "renamed"]);
-    expect((await c.get("/api/extensions")).status).toBe(200);
-    expect(readFileSync(join(home, "data", "extensions.json"), "utf8")).toContain('"host-projects"');
+    const ext = await c.get("/api/extensions");
+    expect([ext.status, (ext.j.extensions as any[]).some((x) => x.id === "host-projects")]).toEqual([200, false]);
+    expect((await c.post("/api/extensions", { id: "session-tags", on: false })).status).toBe(200); // (a write of the file: its default)
+    expect(JSON.parse(readFileSync(join(home, "data", "extensions.json"), "utf8")).on).toMatchObject({ "host-projects": true, "session-tags": false });
   });
 
   test("both old sessions take new work on this computer, with the preamble every local project has now; their old items read", async () => {

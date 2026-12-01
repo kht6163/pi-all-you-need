@@ -11,7 +11,6 @@ import { archiveSession, context, createSession, deleteSession, deleteSessionLoc
 import { PROJECT_ID, ProjectError, ProjectStore, within, type Project } from "./projects.ts";
 import { LEGACY_SCAN_FILE, migrateLegacyDefault } from "./legacy.ts";
 import { ProjectSandboxes } from "./project-sandbox.ts";
-import { createHostModes, HOST_PROJECTS_EXTENSION, type HostModes } from "./host-mode.ts"; // host-mode projects: a project's sandbox off (Stage 4.7c, D220)
 import { Backends, shellArgv, type ProjectBackend } from "./backend.ts";
 import { SshError } from "./ssh/errors.ts";
 import type { SshRemote } from "./ssh/remote.ts";
@@ -294,8 +293,6 @@ export async function serve(opts: ServeOptions) {
   // runs on this computer, as a host-mode project did).
   const helperJs = join(paths.run, "fs-helper.js");
   try { await buildFsHelper(helperJs); } catch (e) { lock.release(); throw e; }
-  // (Stage 4.7c, D220) the host-mode decision: its rows and route stay until wave 6.5, it changes nothing here (6.4a)
-  let hostModes: HostModes | undefined;
   const hostHome = process.env.PIAYN_HOST_HOME || homedir(); // HOME of the projects' commands (PIAYN_HOST_HOME: another one, tests)
   const sandboxes = new ProjectSandboxes({ runDir: paths.run, pgids: paths.pgids, helperJs, log: (l) => log(l), hostHome });
   // a project's folder (Stage 3.9b2, src/backend.ts): every local project's backend is its sandbox
@@ -390,7 +387,6 @@ export async function serve(opts: ServeOptions) {
   const scheduleTickMs = Number(process.env.PIAYN_SCHEDULE_TICK_MS) > 0 ? Number(process.env.PIAYN_SCHEDULE_TICK_MS) : undefined;
   // Settings > Extensions (Stage 3.1a): the owner's switches, data/extensions.json (600); the agent reads them per request
   const extensions = extensionSettings({ file: join(paths.data, "extensions.json"), log });
-  hostModes = createHostModes({ isEnabled: () => extensions.isEnabled(HOST_PROJECTS_EXTENSION), projects: () => projects.list(), data: paths.data, home: hostHome });
   // The projects' language servers (Stage 3.9p, D176, src/features/lsp.ts): the lsp tools' target and Settings > LSP
   setLspBinDir(join(paths.data, "lsp", "bin"), log); // rust-analyzer installed here (Stage 3.9s, src/lsp/binaries.ts)
   const lsp = lspService({ projects, backends, extensions, log, agent: () => agent });
@@ -1057,7 +1053,7 @@ export async function serve(opts: ServeOptions) {
   registerDebugRoutes({ route, json, stub: !!opts.stub, streamCount: () => streams.size, hubStats, hubWork, agent }); // /api/debug/streams, /api/debug/tasks, PIAYN_STUB only (Stage 3.4e)
   registerProviderRoutes({ route, json, log, codedError, agent, directory, flows, credentials, provider, defaultInfo, stub: !!opts.stub });
   registerEndpointRoutes({ route, json, log, endpoints, directory }); // OpenAI-compatible endpoints of Settings > Providers (Stage 4.7q, D229)
-  registerProjectRoutes({ route, json, log, codedError, agent, directory, projects, commands, refState, purgeSessions, uploadsCache, sandboxes, backends, ssh: () => ssh.remote, hostModes });
+  registerProjectRoutes({ route, json, log, codedError, agent, directory, projects, commands, refState, purgeSessions, uploadsCache, sandboxes, backends, ssh: () => ssh.remote });
   registerCleanupRoutes({ route, json, log, codedError, agent, projects, backends, deleteWhole }); // what deleting sessions loses with their worktrees (Stage 6.0k, D333); the archived sessions' cleanup (Stage 6.0l, D334)
   registerSettingsRoutes({ route, json, codedError, provider });
   registerSubagentModelRoutes({ route, json, codedError, provider, agent }); // /api/settings/subagent-models (Stage 3.4r)

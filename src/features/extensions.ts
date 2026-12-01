@@ -20,7 +20,6 @@
  *   pr-watch 36 (src/pr-watch.ts, Stage 3.3j; default off).
  *   push 37 (src/features/push.ts, Stage 3.5e; default off).
  *   pr-comment 38 (src/pr-comment.ts, Stage 3.5b; default off).
- *   host-projects 39 (src/host-mode.ts, Stage 4.7c; default off).
  *   subagents 40 (src/subagents.ts, Stage 3.2h).
  *   teams 42 (src/teams.ts, Stage 3.3g; off by default).
  *   session-tags 43 (src/session-tags.ts, Stage 3.8h; default off).

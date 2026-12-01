@@ -3,21 +3,21 @@
 // mcp-auth.json, an extension's file such as cliproxyapi.json); exec masking hides only values the server knows, so a
 // `cat ~/.pi/agent/auth.json` reached the model, the stored transcript and the screen as it was. Now the server reads
 // those files when it starts and whenever one changes (src/host-keys.ts) and registers their secret values: here a
-// host-mode project's agent (its HOME the test home's, as every project's will be) cats them and gets [REDACTED] in its
+// project's agent (its HOME the test home's, as every project's commands get) cats them and gets [REDACTED] in its
 // tool result, the stored entry, the stub model's answer (what it was given) and the database's bytes; the server's
 // log names the file, never a value. Which values (piAgentSecrets) and when (createHostKeys) in process.
 // Stage 6.4u (D352): and gh's tokens: one gh stored in plain text in its hosts.yml (insecure storage), and the one it
 // keeps in the keyring (its default), which the server asks gh for (src/github.ts createGhTokenReader: `gh auth token
 // --hostname H [--user U] --no-refresh`, its own argv that neither gh allowlist takes, through the gh runners' checks,
 // without GH_TOKEN). Here the fake gh (tests/fixtures/fake-gh) answers from files of the test's gh config folder; the
-// host-mode agent cats them and gets [REDACTED].
+// agent cats them and gets [REDACTED].
 // Every value here is made up (at most 42 characters: code rules §1); no real ~/.pi/agent, gh config or keyring is
 // read: the server's HOME is the test home's (tests/helpers/server.ts hostHomeEnv), NO_PI_DIR drops a
 // PI_CODING_AGENT_DIR of the caller's, the gh is the fake and its config folder the test's.
 // Run:
 //   bun test tests/host-keys.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { allowedGhArgs, allowedGhTokenArgs, createGhChecks, createGhTokenReader, ghEnv, ghTokenArgs, type GhTokenReader } from "../src/github.ts";
 import { allowedGhWriteArgs } from "../src/github-write.ts";
@@ -337,7 +337,7 @@ describe("(Stage 6.4u) gh's token: the argv, hosts.yml, the reader, the rounds",
   });
 });
 
-describe("over HTTP: a host-mode project's agent cats Pi's files", () => {
+describe("over HTTP: a project's agent cats Pi's files", () => {
   const home = join(tmp, "home");
   const piDir = join(hostHomeOf(home), ".pi", "agent");
   const auth = { anthropic: { type: "oauth", access: fake("H1"), refresh: fake("H2"), expires: 1 }, openai: { type: "api_key", key: fake("H3") } };
@@ -356,9 +356,6 @@ describe("over HTTP: a host-mode project's agent cats Pi's files", () => {
     writeFileSync(join(piDir, "cliproxyapi.json"), JSON.stringify({ baseUrl: "http://127.0.0.1:9", apiKey: fake("H4") }), { mode: 0o600 });
     s = await startServer({ home, seedProject: true, env: { PIAYN_STUB_TPS: "4000", PIAYN_GH: join(ROOT, "tests/fixtures/fake-gh"), GH_CONFIG_DIR: ghConfig } });
     c = client(s.base);
-    expect((await c.post("/api/extensions", { id: "host-projects", on: true })).status).toBe(200);
-    const off = await c.post(`/api/projects/${TEST_PROJECT}/sandbox`, { sandbox: false, path: realpathSync(join(home, "workspace")) });
-    expect([off.status, off.j.sandbox]).toEqual([200, { set: true, active: true }]);
     sid = String((await c.post("/api/sessions", { projectId: TEST_PROJECT })).j.id);
   }, 40_000);
   afterAll(async () => { await s?.stop(); });

@@ -1,16 +1,16 @@
-// What a test server and the commands of its host-mode projects can reach of the developer's account (Stage 6.3a–,
+// What a test server and the commands of its projects can reach of the developer's account (Stage 6.3a–,
 // wave 6.3 T0, D348: once the sandbox goes, every stub bash and file tool of a test runs on this computer as the
-// test's user). One stub server started by tests/helpers/server.ts with its defaults only, its project in host mode
-// (src/host-mode.ts, the way every project will run): the server's own HOME and its commands' HOME are a writable
-// folder of the test's home (<home>/test-host-home), never the developer's (6.3a); the variables of the developer's
-// login session (the D-Bus session bus and gh's keyring behind it, XDG_RUNTIME_DIR and systemctl --user, an ssh
-// agent, tmux, a display) reach neither, though the test process has them (6.3b). A second server killed outright
+// test's user). One stub server started by tests/helpers/server.ts with its defaults only (Stage 6.4a, D351: every
+// local project runs on this computer, as a host-mode project did; Stage 6.5a, D353: the host mode itself is gone):
+// the server's own HOME and its commands' HOME are a writable folder of the test's home (<home>/test-host-home), never
+// the developer's (6.3a); the variables of the developer's login session (the D-Bus session bus and gh's keyring
+// behind it, XDG_RUNTIME_DIR and systemctl --user, an ssh agent, tmux, a display) reach neither, though the test process has them (6.3b). A second server killed outright
 // (SIGKILL: no shutdown of its own) while a host-mode command's background child runs: the helper kills that child
 // once the server has exited (6.3c: tests/helpers/server.ts reapAfterExit, src/reap.ts reapHostSessions).
 // Run:
 //   bun test tests/test-isolation.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { accessSync, constants, existsSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { accessSync, constants, existsSync, readFileSync, rmSync } from "node:fs";
 import { userInfo } from "node:os";
 import { join } from "node:path";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
@@ -42,19 +42,16 @@ const environOf = (pid: number) => Object.fromEntries(readFileSync(`/proc/${pid}
 /** Whether a process is there and not a zombie. */
 const alive = (pid: number) => { try { return !/^\S+ Z/.test(readFileSync(`/proc/${pid}/stat`, "utf8").replace(/^\d+ \(.*\) /, "x ")); } catch { return false; } };
 
-/** A stub server with the helper's defaults only, its test project in host mode, and a session there. */
+/** A stub server with the helper's defaults only and a session in its test project. */
 async function hostModeServer(home: string) {
   const srv = await startServer({ home, seedProject: true });
   const c = client(srv.base);
-  expect((await c.post("/api/extensions", { id: "host-projects", on: true })).status).toBe(200);
-  const off = await c.post(`/api/projects/${TEST_PROJECT}/sandbox`, { sandbox: false, path: realpathSync(join(home, "workspace")) });
-  expect([off.status, off.j.sandbox]).toEqual([200, { set: true, active: true }]);
   const s = await c.post("/api/sessions", { projectId: TEST_PROJECT });
   expect(s.status).toBe(201);
   return { srv, c, sid: String(s.j.id) };
 }
 
-describe("a test server with the helper's defaults, its project in host mode", () => {
+describe("a test server with the helper's defaults", () => {
   const root = tmpHome("piayn-testiso-");
   const home = join(root, "home");
   const mark = `.piayn-testiso-${TAG}`;
