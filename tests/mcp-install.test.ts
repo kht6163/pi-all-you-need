@@ -10,7 +10,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { basename, join } from "node:path";
-import { maskAll, registerSecret } from "../src/mask.ts";
+import { longestKnownSecret, maskAll, registerSecret } from "../src/mask.ts";
 import { applySecrets, buildServer, launchHash, McpRefused, McpStore, type ValidateCtx } from "../src/mcp/config.ts";
 import { ensureMcpDirs, installFile, mcpPaths, readInstall } from "../src/mcp/host.ts";
 import { containerNameRe, dockerRunFlags, homeTagOf, latestVersion, packagePin, registryUrl, runHost, specHash } from "../src/mcp/install.ts";
@@ -183,10 +183,17 @@ describe("pure parts", () => {
   }, 30_000);
 
   test("(Stage 5.6q) runHost: the part after a forced cut starts at a cut: its first word is marked (a Bearer credential whose scheme the part before kept showed)", async () => {
-    const cred = `npm_${"A1b2C3d4E5".repeat(4)}`; // only Bearer's pattern hides it
+    // (Stage 6.6m) the forced cut keeps max(42, the longest known value - 1) characters back and moves to the start of
+    // a base64url run that long at the end (mask.ts forcedCut): the credential is longer than that, whatever the files
+    // before this one in the same bun registered (a serial `bun test` ran a long enough one before it, 60 characters do:
+    // the cut fell before "Bearer", the last line was "[CUT-REDACTED] Bearer [REDACTED] and the rest of the line")
+    const hold = Math.max(42, longestKnownSecret() - 1);
+    const cred = `npm_${"A1b2C3d4E5".repeat(Math.max(4, Math.ceil((hold + 1 - 4) / 10)))}`; // only Bearer's pattern hides it
+    expect([cred.length > hold, maskAll(cred)]).toEqual([true, cred]);
     const line = `${"x".repeat(8128)}Authorization: Bearer ${cred} and the rest of the line`;
     expect(maskAll(line)).not.toContain(cred.slice(10));
-    const { script, opened } = twoWrites("carried", line.slice(0, 8193), `${line.slice(8193)}\n`);
+    const split = line.indexOf(cred) + cred.length - 1; // (the first write: all of it but its last character)
+    const { script, opened } = twoWrites("carried", line.slice(0, split), `${line.slice(split)}\n`);
     const root = join(tmp, "carried");
     const lines: string[] = [];
     const r = await runHost({ argv: [BUN, "-e", script], cwd: tmp, env: { PATH: "/usr/bin:/bin", HOME: fakeHome }, nonce: newNonce(), id: "carried", setpriv: null,
