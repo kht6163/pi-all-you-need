@@ -28,7 +28,7 @@ import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { onSessionDeleted } from "../agent.ts";
-import { chromeTmp, hostChrome } from "../host-chrome.ts";
+import { chromeTmp, dropChromeTmp, hostChrome } from "../host-chrome.ts";
 import { hostRun } from "../host-launch.ts";
 import { maskClip } from "../mask.ts";
 import { sniffImage } from "../upload.ts";
@@ -117,8 +117,10 @@ export function designChecker(deps: DesignCheckerDeps) {
   /** Renders the page (an HTML design's version `n`) on the host (see the head of this file); no store write. */
   const render = async (cid: string, html: string, sizes: readonly string[], signal?: AbortSignal): Promise<{ result: CheckResult; shots: { name: string; bytes: Uint8Array }[] }> => {
     const runner = designRunnerDir();
-    const chrome = runner ? await hostChrome({ runDir: deps.runDir, pgids: deps.pgids, log: (l) => deps.log(l) }) : undefined;
-    if (!runner || !chrome) return { result: { status: "skipped", reason: "no browser", viewports: [] }, shots: [] };
+    const chrome = runner ? await hostChrome({ runDir: deps.runDir, pgids: deps.pgids, log: (l) => deps.log(l), ...(signal ? { signal } : {}) }) : "none";
+    if (signal?.aborted) return { result: { status: "skipped", reason: "stopped", viewports: [] }, shots: [] };
+    if (chrome === "none") return { result: { status: "skipped", reason: "no browser", viewports: [] }, shots: [] };
+    if (chrome === "unknown") return { result: { status: "skipped", reason: "the browser's own sandbox could not be checked", viewports: [] }, shots: [] };
     const run = deps.store.startRun(cid, withCheckCsp(html));
     let tmp: string | undefined;
     try {
@@ -143,7 +145,7 @@ export function designChecker(deps: DesignCheckerDeps) {
       }
       return { result, shots };
     } finally {
-      if (tmp) { try { rmSync(tmp, { recursive: true, force: true }); } catch {} }
+      if (tmp) dropChromeTmp(tmp);
       deps.store.endRun(cid);
     }
   };

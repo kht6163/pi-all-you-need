@@ -12,7 +12,7 @@ import { createSocket } from "node:dgram";
 import type { AddressInfo } from "node:net";
 import { ARCHIFY_GIT_ENV, archifyRunEnv } from "../src/archify.ts";
 import { writeRequestFile } from "../src/features/archify.ts";
-import { CHROME_WRAPPER, chromeSandbox, chromeTmp, chromeWrapper } from "../src/host-chrome.ts";
+import { CHROME_WRAPPER, chromeSandbox, chromeTmp, chromeWrapper, dropChromeTmp, hostChrome } from "../src/host-chrome.ts";
 import { hostArgv, hostRun, hostSpawn, pdeathArgs, SETPRIV } from "../src/host-launch.ts";
 import { reapProcessGroups } from "../src/reap.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
@@ -115,22 +115,47 @@ describe("Chrome for the checks (Stage 6.3g, src/host-chrome.ts)", () => {
     try { expect([t.startsWith("/tmp/piayn-host-probe-"), t.length < 40, statSync(t).mode & 0o777]).toEqual([true, true, 0o700]); } finally { rmSync(t, { recursive: true }); }
   });
 
-  test("the sandbox probe: a Chrome that starts headless without --no-sandbox says yes, one that does not says no; asked once per wrapper", async () => {
+  test("the sandbox probe: yes when Chrome starts without --no-sandbox; no only when it fails so and starts with it; not known (no browser, asked again later) when it fails either way or is not there; asked once per wrapper", async () => {
     const fake = (name: string, body: string) => { const p = join(tmp, "fakes", name); mkdirSync(join(tmp, "fakes"), { recursive: true }); writeFileSync(p, `#!/bin/sh\necho "$*" >> ${p}.log\n${body}\n`); chmodSync(p, 0o755); return p; };
-    const good = fake("good", 'echo "<html><head></head><body></body></html>"');
-    const bad = fake("bad", 'echo "No usable sandbox!" >&2; exit 1');
+    const html = 'echo "<html><head></head><body></body></html>"';
+    const good = fake("good", html);
+    const bad = fake("bad", `case "$*" in *--no-sandbox*) ${html};; *) echo "No usable sandbox!" >&2; exit 1;; esac`);
+    const broken = fake("broken", 'echo "crashed" >&2; exit 1');
     const logs: string[] = [];
-    const [a, b] = await Promise.all([chromeSandbox(good, { pgids, log: (l) => logs.push(l) }), chromeSandbox(bad, { pgids, log: (l) => logs.push(l) })]);
-    expect([a, b, await chromeSandbox(good, { pgids })]).toEqual([true, false, true]);
-    expect(readFileSync(`${good}.log`, "utf8").trim().split("\n").length).toBe(1); // (once)
-    expect(readFileSync(`${bad}.log`, "utf8")).not.toContain("--no-sandbox");
-    expect(readFileSync(`${good}.log`, "utf8")).toContain("--headless=new");
-    expect(logs.sort()).toEqual(["chrome: its own sandbox did not start here (exit 1): the server's checks run it with --no-sandbox, still without network", "chrome: its own sandbox starts here (the server's checks use it)"]);
-    // a probe with no answer (nothing to run, a time limit) is not known: not kept, the next check asks again, and
-    // hostChrome then gives no browser rather than one without its sandbox
-    const gone = join(tmp, "fakes", "missing");
-    expect([await chromeSandbox(gone, { pgids }), await chromeSandbox(gone, { pgids, log: (l) => logs.push(l) })]).toEqual([undefined, undefined]);
-    expect(logs.at(-1)).toMatch(/^chrome: its sandbox probe (gave no answer \(exit 127\)|could not run)/);
+    const log = (l: string) => logs.push(l);
+    const [a, b, c] = await Promise.all([chromeSandbox(good, { pgids, log }), chromeSandbox(bad, { pgids, log }), chromeSandbox(broken, { pgids, log, retryMs: 100 })]);
+    expect([a, b, c, await chromeSandbox(good, { pgids }), await chromeSandbox(bad, { pgids }), await chromeSandbox(broken, { pgids })]).toEqual([true, false, undefined, true, false, undefined]);
+    const runs = (f: string) => readFileSync(`${f}.log`, "utf8").trim().split("\n");
+    expect([runs(good).length, runs(bad).length, runs(broken).length]).toEqual([1, 2, 2]); // (once each; the second without the sandbox)
+    expect([runs(good)[0]!.includes("--no-sandbox"), runs(bad)[1]!.startsWith("--no-sandbox --headless=new")]).toEqual([false, true]);
+    expect(logs.sort()).toEqual([
+      "chrome: its own sandbox does not start here (exit 1; without it Chrome starts): the server's checks run it with --no-sandbox, still without network",
+      "chrome: its own sandbox starts here (the server's checks use it)",
+      "chrome: its sandbox probe gave no answer (exit 1, and exit 1 without its sandbox): the server's checks run no browser for now",
+    ]);
+    // not known stands for retryMs, then a check asks again
+    await poll("the broken Chrome asked again", async () => (await chromeSandbox(broken, { pgids }), runs(broken).length === 4), { ms: 5000 });
+    // nothing to run (setpriv's 127)
+    expect(await chromeSandbox(join(tmp, "fakes", "missing"), { pgids, log })).toBeUndefined();
+    expect(logs.at(-1)).toBe("chrome: its sandbox probe gave no answer (exit 127): the server's checks run no browser for now");
+    // hostChrome: no Chrome is "none"; an aborted wait is "unknown"
+    const was = process.env.PIAYN_ARCHIFY_CHROME;
+    try {
+      process.env.PIAYN_ARCHIFY_CHROME = "";
+      expect(await hostChrome({ runDir: run, pgids })).toBe("none");
+      if (CHROME) { delete process.env.PIAYN_ARCHIFY_CHROME; expect(await hostChrome({ runDir: run, pgids, signal: AbortSignal.abort() })).toBe("unknown"); }
+    } finally { if (was === undefined) delete process.env.PIAYN_ARCHIFY_CHROME; else process.env.PIAYN_ARCHIFY_CHROME = was; }
+  });
+
+  test("a run's TMPDIR is removed, and again when something writes in it after (a Chrome ending after its runner)", async () => {
+    const t = chromeTmp("droptest");
+    writeFileSync(join(t, "a"), "x");
+    const late = setTimeout(() => { try { mkdirSync(t); writeFileSync(join(t, "late"), "x"); } catch {} }, 100);
+    dropChromeTmp(t);
+    expect(existsSync(t)).toBe(false);
+    await poll("the late write", () => existsSync(join(t, "late")), { ms: 3000 });
+    await poll("the late write removed (the retry at 500 ms)", () => !existsSync(t), { ms: 3000 });
+    clearTimeout(late);
   });
 
   // (a page's fetch, image, navigation and a WebRTC STUN request to loopback: through the wrapper none arrives; the
