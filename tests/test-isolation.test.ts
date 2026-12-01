@@ -4,7 +4,9 @@
 // (src/host-mode.ts, the way every project will run): the server's own HOME and its commands' HOME are a writable
 // folder of the test's home (<home>/test-host-home), never the developer's (6.3a); the variables of the developer's
 // login session (the D-Bus session bus and gh's keyring behind it, XDG_RUNTIME_DIR and systemctl --user, an ssh
-// agent, tmux, a display) reach neither, though the test process has them (6.3b).
+// agent, tmux, a display) reach neither, though the test process has them (6.3b). A second server killed outright
+// (SIGKILL: no shutdown of its own) while a host-mode command's background child runs: the helper kills that child
+// once the server has exited (6.3c: tests/helpers/server.ts reapAfterExit, src/reap.ts reapHostSessions).
 // Run:
 //   bun test tests/test-isolation.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
@@ -13,6 +15,7 @@ import { userInfo } from "node:os";
 import { join } from "node:path";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { client, sh, tool } from "./helpers/http.ts";
+import { poll } from "./helpers/poll.ts";
 import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
@@ -36,22 +39,27 @@ afterAll(() => { for (const [k, v] of Object.entries(savedSession)) if (v === un
 const REAL_HOME = userInfo().homedir;
 /** A process's environment (/proc/<pid>/environ). */
 const environOf = (pid: number) => Object.fromEntries(readFileSync(`/proc/${pid}/environ`, "utf8").split("\0").filter(Boolean).map((kv) => [kv.slice(0, kv.indexOf("=")), kv.slice(kv.indexOf("=") + 1)]));
+/** Whether a process is there and not a zombie. */
+const alive = (pid: number) => { try { return !/^\S+ Z/.test(readFileSync(`/proc/${pid}/stat`, "utf8").replace(/^\d+ \(.*\) /, "x ")); } catch { return false; } };
+
+/** A stub server with the helper's defaults only, its test project in host mode, and a session there. */
+async function hostModeServer(home: string) {
+  const srv = await startServer({ home, seedProject: true });
+  const c = client(srv.base);
+  expect((await c.post("/api/extensions", { id: "host-projects", on: true })).status).toBe(200);
+  const off = await c.post(`/api/projects/${TEST_PROJECT}/sandbox`, { sandbox: false, path: realpathSync(join(home, "workspace")) });
+  expect([off.status, off.j.sandbox]).toEqual([200, { set: true, active: true }]);
+  const s = await c.post("/api/sessions", { projectId: TEST_PROJECT });
+  expect(s.status).toBe(201);
+  return { srv, c, sid: String(s.j.id) };
+}
 
 describe("a test server with the helper's defaults, its project in host mode", () => {
   const root = tmpHome("piayn-testiso-");
   const home = join(root, "home");
   const mark = `.piayn-testiso-${TAG}`;
   let srv: Srv, c: ReturnType<typeof client>, sid: string;
-  beforeAll(async () => {
-    srv = await startServer({ home, seedProject: true });
-    c = client(srv.base);
-    expect((await c.post("/api/extensions", { id: "host-projects", on: true })).status).toBe(200);
-    const off = await c.post(`/api/projects/${TEST_PROJECT}/sandbox`, { sandbox: false, path: realpathSync(join(home, "workspace")) });
-    expect([off.status, off.j.sandbox]).toEqual([200, { set: true, active: true }]);
-    const s = await c.post("/api/sessions", { projectId: TEST_PROJECT });
-    expect(s.status).toBe(201);
-    sid = s.j.id;
-  }, 30_000);
+  beforeAll(async () => { ({ srv, c, sid } = await hostModeServer(home)); }, 30_000);
   afterAll(async () => {
     await srv?.stop();
     // (on the old code a command could have reached the developer's HOME: nothing of this test's is left there)
@@ -85,4 +93,24 @@ describe("a test server with the helper's defaults, its project in host mode", (
     expect(names).toContain("HOME"); // (the command's environment was read)
     expect(Object.keys(SESSION).filter((k) => names.includes(k))).toEqual([]);
   });
+});
+
+describe("(Stage 6.3c) a test server killed outright", () => {
+  const home = join(tmpHome("piayn-testiso-reap-"), "home");
+  let srv: Srv | undefined, child = 0;
+  afterAll(async () => {
+    if (child && alive(child)) process.kill(child, "SIGKILL"); // (the old helper left it)
+    await srv?.stop();
+  });
+
+  test("what its host-mode commands left running (a background child whose shell has ended) is killed once it has exited", async () => {
+    const s = await hostModeServer(home);
+    srv = s.srv;
+    const t = await sh(s.c, s.sid, `sleep 63.${TAG} > /dev/null 2>&1 & echo "child=$!"`);
+    child = Number(/child=(\d+)/.exec(String(t.output))?.[1]);
+    expect([t.status, child > 1, alive(child)]).toEqual(["done", true, true]); // (the bash call is over: its shell is gone, the child runs on)
+    // no shutdown of the server's own (its stop() kills its host-mode sessions): a crash, a test's SIGKILL
+    process.kill(srv.pid, "SIGKILL");
+    await poll("the background child killed once the server exited", () => !alive(child), { ms: 10_000 });
+  }, 40_000);
 });
