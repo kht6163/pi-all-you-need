@@ -1,9 +1,13 @@
 /**
  * The host side of a stdio MCP server (Stage 3.7c, D137; docs/mcp-design.md §3.3, §3.5, §3.6, §3.7.2 "command"): the
  * folders MCP keeps (mcpPaths), the environment a server gets (mcpEnv: built from nothing, never inherited), the
- * neutral working folder, the `${project}` placeholder, the two guards (a registered project holding what MCP depends
- * on: unsafe_project; an argument reaching piayn's own files: unsafe_arg) and the command kind's pin (the program's and
- * its scripts' sha256 and file identity in mcp/pkgs/<id>/install.json).
+ * neutral working folder, the `${project}` placeholder, the argument guard (an argument reaching piayn's own files:
+ * unsafe_arg) and the command kind's pin (the program's and its scripts' sha256 and file identity in
+ * mcp/pkgs/<id>/install.json). (Stage 6.5k, D354: the unsafe-project guard — mcpUnsafe, guardExtras: no MCP server
+ * while a registered project held $PIAYN_HOME, MCP's folders, the home's config folders, a server's runtime or program
+ * folder or docker's — is gone: it kept a SANDBOXED agent from changing what a host server runs through its project,
+ * and every project's agent runs as the server's user since 6.4a. The pin still notices a program changed since the
+ * approval.)
  *
  * The project list comes from the manager (the routes' attach; see its projectList for what it reads without one).
  * Nothing here runs a process; nothing imports src/server.ts or src/agent.ts.
@@ -12,7 +16,7 @@ import { accessSync, chmodSync, constants, existsSync, lstatSync, mkdirSync, rea
 import { homedir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { fileIdentity, holds, sensitiveHostPaths, unsafeProject, type GuardedProject, type HostPath, type UnsafeProject } from "../github.ts";
+import { fileIdentity, holds, sensitiveHostPaths, type GuardedProject } from "../github.ts";
 import { writeFileAtomic } from "../home.ts";
 import { ProjectStore } from "../projects.ts";
 import { canonicalJson, configWarnings, DOCKER_FIXED_ENV, isApproved, launchTokens, passEnvDenied, refuse, searchPath, sha256hex, type SecretRow } from "./config.ts";
@@ -102,7 +106,7 @@ export type EnvInput = {
   from: Record<string, string | undefined>;
   nonce: string;
   mp: McpPaths;
-  /** Registered projects' folders: a PATH entry one of them holds is left out. */
+  /** Registered projects' folders (Stage 6.5k, D354: read by nothing now; a PATH entry one holds is kept). */
   projectPaths: readonly string[];
   /** The project's folder (project servers), for `${project}` in plain values. */
   project: string | null;
@@ -112,10 +116,11 @@ export type EnvInput = {
 /**
  * The server's environment, built from nothing (§3.3): a few names from the server's (HOME, the locale, the time zone,
  * CA and proxy settings; docker's three for docker), the PATH (package bins, the recorded runtimes' folders, then the
- * server PATH's absolute entries no project holds), fixed values (no colour, managed npm/uv config and caches, safe
+ * server PATH's absolute entries), fixed values (no colour, managed npm/uv config and caches, safe
  * Python, git's fsmonitor and hooks off unless allowRepoHooks), then passEnv (by name, never a denied one), then the
  * server's own entries (plain values with `${project}` replaced, secret values), and PIAYN_MCP_RUN last (the run's
- * nonce: nothing overrides it; the orphan sweep finds the run's processes by it). `dropped` = PATH entries left out.
+ * nonce: nothing overrides it; the orphan sweep finds the run's processes by it). `dropped` = PATH entries left out
+ * (relative ones).
  */
 export function mcpEnv(o: EnvInput): { env: Record<string, string>; dropped: string[] } {
   const st = o.server.stdio!;
@@ -136,7 +141,7 @@ export function mcpEnv(o: EnvInput): { env: Record<string, string>; dropped: str
   });
   if (!st.allowRepoHooks) Object.assign(env, { GIT_CONFIG_COUNT: "2", GIT_CONFIG_KEY_0: "core.fsmonitor", GIT_CONFIG_VALUE_0: "false", GIT_CONFIG_KEY_1: "core.hooksPath", GIT_CONFIG_VALUE_1: "/dev/null" });
   // (Stage 3.7d) docker's daemon and config come from piayn's environment only (DOCKER_PASSED): `docker run`, the
-  // install's pull and inspect, the close's rm, the boot reap and the guard all see the same ones, never a server entry's
+  // install's pull and inspect, the close's rm and the boot reap all see the same ones, never a server entry's
   const dockerFixed = (n: string) => st.launch.kind === "docker" && DOCKER_FIXED.has(n.toUpperCase());
   for (const n of st.passEnv) if (!passEnvDenied(n) && !/^PIAYN_/i.test(n) && !dockerFixed(n)) take(n);
   for (const e of st.env) {
@@ -144,7 +149,7 @@ export function mcpEnv(o: EnvInput): { env: Record<string, string>; dropped: str
     if (e.secret) { const v = o.secrets?.env?.[e.name]; if (typeof v === "string") env[e.name] = v; }
     else env[e.name] = substitute(e.value, o.project);
   }
-  // (Stage 3.7j) the docker CLI reads $DOCKER_CONFIG, else $HOME/.docker: pinned to the folder guardExtras checks (from
+  // (Stage 3.7j) the docker CLI reads $DOCKER_CONFIG, else $HOME/.docker: pinned to piayn's (dockerConfigDir, from
   // piayn's environment), so a server's HOME entry (the container's HOME, `-e HOME`) never moves docker's config
   if (st.launch.kind === "docker") env.DOCKER_CONFIG = dockerConfigDir(o.from);
   env[RUN_MARK] = o.nonce;
@@ -153,7 +158,7 @@ export function mcpEnv(o: EnvInput): { env: Record<string, string>; dropped: str
 
 // ---- the guards (§3.5)
 
-/** The registered projects as projects.json has them (path and name; `unreadable`: a corrupt or unknown file — the guard then fails closed). */
+/** The registered projects as projects.json has them (path and name; `unreadable`: a corrupt or unknown file — the manager then counts "/" as one). */
 export function projectsFromFile(file: string): { list: GuardedProject[]; unreadable: boolean } {
   const s = new ProjectStore({ file });
   s.load();
@@ -161,20 +166,10 @@ export function projectsFromFile(file: string): { list: GuardedProject[]; unread
 }
 /** A path as the guard compares it: its realpath, else the resolved path as written. */
 const realOr = (p: string) => { try { return realpathSync(p); } catch { return resolve(p); } };
-const addDirOf = (out: HostPath[], p: string | undefined, what: string) => {
-  if (!p || !isAbsolute(p)) return;
-  out.push({ path: dirname(p), what }, { path: dirname(realOr(p)), what });
-};
 /** The HOME a stdio server gets (mcpEnv passes the server's own). */
 const childHome = (env: Record<string, string | undefined>) => (env.HOME && isAbsolute(env.HOME) ? env.HOME : homedir());
-/** docker's config folder from piayn's environment (the guard checks it; mcpEnv pins a docker server's CLI to it). */
-const dockerConfigDir = (env: Record<string, string | undefined>) => (env.DOCKER_CONFIG && isAbsolute(env.DOCKER_CONFIG) ? env.DOCKER_CONFIG : join(childHome(env), ".docker"));
-/** The home's config folders every stdio server reads (§3.5.1: it gets the real HOME). */
-function homeFolders(env: Record<string, string | undefined>): HostPath[] {
-  const home = childHome(env);
-  const what = "the home's config folders";
-  return [home, join(home, ".config"), join(home, ".local"), join(home, ".cache"), join(home, ".node_modules"), join(home, ".node_libraries"), dirname(join(home, ".gitconfig"))].map((path) => ({ path, what }));
-}
+/** docker's config folder from piayn's environment (mcpEnv pins a docker server's CLI to it). */
+export const dockerConfigDir = (env: Record<string, string | undefined>) => (env.DOCKER_CONFIG && isAbsolute(env.DOCKER_CONFIG) ? env.DOCKER_CONFIG : join(childHome(env), ".docker"));
 /**
  * The folder a server's relative paths mean: the project's (cwd "project", a project server) or its neutral cwd
  * data/run/mcp/cwd/<id> (computed here, never made: neutralCwd makes it at the spawn).
@@ -212,35 +207,8 @@ export function commandFiles(s: McpServer, mp: McpPaths, project: string | null)
   return [...out.values()];
 }
 const SCRIPT = /\.(m?[jt]s|c[jt]s|tsx|jsx|py|pyw|sh|bash|rb|pl|php|lua|r)$/i;
-/**
- * The folders of one server a project must not hold (§3.5.1 `extra`): $PIAYN_HOME/mcp and data/run/mcp, the home's
- * config folders, and for this server its recorded runtimes' and command's folders (as written and as realpath; a
- * project that holds them can replace what runs: Q11, an executable inside a project is refused this way), its
- * scripts' folders, and docker's config and socket folders.
- */
-export function guardExtras(s: McpServer | null, mp: McpPaths, env: Record<string, string | undefined>, project: string | null = null): HostPath[] {
-  const out: HostPath[] = [{ path: mp.mcp, what: "MCP's folder" }, { path: mp.runMcp, what: "MCP's runtime folder" }, ...homeFolders(env)];
-  const st = s?.stdio;
-  if (!st) return out;
-  for (const k of ["node", "npm", "uv", "docker"] as const) addDirOf(out, st.resolved[k], "an MCP runtime's folder");
-  for (const f of commandFiles(s!, mp, project)) addDirOf(out, f.asWritten, "an MCP server's program folder");
-  if (st.launch.kind === "docker") {
-    out.push({ path: dockerConfigDir(env), what: "docker's config folder" });
-    const sock = /^unix:\/\/(\/.+)$/.exec(env.DOCKER_HOST ?? "")?.[1];
-    addDirOf(out, sock, "docker's socket folder");
-  }
-  return out;
-}
-export type GuardInput = { home: string; env: Record<string, string | undefined>; uid?: number; projects: readonly GuardedProject[]; mp: McpPaths };
-/**
- * The server-wide unsafe-project guard (§3.5.1, D117's reused): the first registered project that is or holds
- * $PIAYN_HOME, gh's config folder, $XDG_RUNTIME_DIR, the D-Bus and tmux socket folders, or one of guardExtras (with
- * `s`: that server's too; `project`: its project's folder, for `${project}` and cwd "project"). Names only (never a
- * path). Without a server: the folders every server shares (GET /api/mcp).
- */
-export function mcpUnsafe(s: McpServer | null, g: GuardInput, project: string | null = null): UnsafeProject | undefined {
-  return unsafeProject(g.projects, sensitiveHostPaths({ home: g.home, envs: [g.env], binaries: [], uid: g.uid, extra: guardExtras(s, g.mp, g.env, project) }));
-}
+/** What the argument guard compares against: $PIAYN_HOME, the server's environment and uid, MCP's folders. */
+export type GuardInput = { home: string; env: Record<string, string | undefined>; uid?: number; mp: McpPaths };
 
 /**
  * The paths a server's argv and plain env values name (§3.5.2), each with its index in the token order of

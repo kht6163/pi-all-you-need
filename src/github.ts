@@ -363,9 +363,9 @@ export function ghPath(from: Record<string, string | undefined> = process.env): 
 }
 
 // ---- the unsafe-project guard's folders (Stage 3.4z, D117; security review S1). Since Stage 6.5j (D354) no gh, push or
-// token call looks at the projects; what is left here serves MCP's argument guard (sensitiveHostPaths, holds: an
-// argument reaching piayn's own files) and the guards that still compare projects (src/mcp/host.ts, src/ssh/guard.ts,
-// src/host-mode.ts) until they go too.
+// token call looks at the projects, since 6.5k no MCP server; what is left here serves MCP's argument guard
+// (sensitiveHostPaths, holds: an argument reaching piayn's own files) and the guards that still compare projects
+// (src/ssh/guard.ts, src/host-mode.ts) until they go too. (unsafeProject has no caller in src/ now: tests only.)
 /** A registered project as the guard sees it (src/projects.ts Project: its folder and its name). */
 export type GuardedProject = { readonly path: string; readonly name: string };
 /** A folder a host process of the server depends on, and what it is (for the log and the note: never shown as a path). */

@@ -120,15 +120,19 @@ const executable = (p: string) => {
   try { if (!statSync(p).isFile()) return false; accessSync(p, constants.X_OK); return true; } catch { return false; }
 };
 const realOr = (p: string) => { try { return realpathSync(p); } catch { return undefined; } };
-/** The PATH's absolute entries that no registered project holds (an entry the agent can write is never searched). */
-export function searchPath(pathVar: string | undefined, projectPaths: readonly string[]): string {
-  const inside = (d: string) => projectPaths.some((p) => d === p || d.startsWith(p.endsWith("/") ? p : `${p}/`));
-  return (pathVar ?? "").split(delimiter).filter((d) => isAbsolute(d) && !inside(realOr(d) ?? d) && !inside(d)).join(delimiter);
+/**
+ * The PATH's absolute entries (a relative one would be looked up from a folder piayn does not choose). (Stage 6.5k,
+ * D354: no longer without the entries a registered project holds — that kept a SANDBOXED agent's binaries off a host
+ * server's PATH; every project's agent runs as the server's user since 6.4a and writes ~/.local/bin as well, and a
+ * project at ~ or / took node, uv and every command by name away. `projectPaths` is read by nothing now.)
+ */
+export function searchPath(pathVar: string | undefined, _projectPaths?: readonly string[]): string {
+  return (pathVar ?? "").split(delimiter).filter((d) => isAbsolute(d)).join(delimiter);
 }
 /**
  * Where a runtime binary is (a realpath), looked up in this order: PIAYN_MCP_<NAME> (tests and the owner; an absolute
  * executable; set but unusable = missing, the PATH is not searched then), McpDoc.runtimes (the UI; npm has none: it is
- * found next to node's PATH), the server's PATH (absolute entries no project holds). Nothing is executed.
+ * found next to node's PATH), the server's PATH (its absolute entries). Nothing is executed.
  */
 export function resolveRuntime(name: McpRuntimeName, o: { env: Record<string, string | undefined>; runtimes?: McpDoc["runtimes"]; projectPaths: readonly string[] }): McpRuntimeView | null {
   const fromEnv = o.env[`PIAYN_MCP_${name.toUpperCase()}`];
@@ -147,7 +151,7 @@ export function resolveRuntime(name: McpRuntimeName, o: { env: Record<string, st
   const r = found && executable(found) ? realOr(found) : undefined;
   return r ? { path: r, version: null, source: "path" } : null;
 }
-/** A command given by name (no "/"): its absolute path on the PATH (entries no project holds), else null. */
+/** A command given by name (no "/"): its absolute path on the PATH (its absolute entries), else null. */
 export function whichCommand(name: string, o: { env: Record<string, string | undefined>; projectPaths: readonly string[] }): string | null {
   if (name.includes("/")) return null;
   const found = Bun.which(name, { PATH: searchPath(o.env.PATH, o.projectPaths), cwd: "/" });
@@ -247,7 +251,7 @@ export type StatusCtx = {
   configChanged: boolean;
   /** The secret names the server needs and has no value for (env names, "bearer", header names, "url"). */
   missing: (s: McpServer) => string[];
-  /** The host guards (Stage 3.7c): a registered project holding what MCP depends on, or an argument reaching $PIAYN_HOME. */
+  /** The host guard (Stage 3.7c): an argument reaching $PIAYN_HOME (Stage 6.5k, D354: no registered project is compared). */
   guard?: (s: McpServer) => McpConfigStatus | null;
   /** The command's realpath is not the approved one any more (§2.6: the hash keeps the saved realpath). */
   moved?: (s: McpServer) => string | null;
@@ -281,7 +285,7 @@ export function statusRefusal(st: McpConfigStatus): McpRefused | null {
     case "config_changed": return refuse("mcp_config_changed", "the MCP config files changed outside piayn; accept the change first");
     case "needs_value": return refuse("mcp_needs_value", "a secret value is missing", st.params);
     case "needs_approval": return refuse("mcp_needs_approval", "this MCP server needs approval first");
-    case "unsafe_project": return refuse("mcp_unsafe_project", "a registered project holds what MCP depends on", st.params);
+    case "unsafe_project": return refuse("mcp_unsafe_project", "a registered project holds what MCP depends on", st.params); // (no guard answers it since Stage 6.5k)
     case "unsafe_arg": return refuse("mcp_unsafe_arg", "an argument reaches piayn's own files", st.params);
     case "command_moved": return refuse("mcp_command_moved", "the command is not the approved file any more", st.params);
     case "needs_install": return refuse("mcp_not_installed", "this MCP server is not installed");

@@ -217,7 +217,7 @@ export function toolEnv(o: { server: McpServer; mp: McpPaths; from: Record<strin
   const { env } = mcpEnv({ server: bare, secrets: undefined, from: o.from, nonce: o.nonce, mp: o.mp, projectPaths: o.projectPaths, project: null });
   return { ...env, ...(o.extra ?? {}), PIAYN_MCP_RUN: o.nonce };
 }
-/** A docker-kind server for toolEnv and the guard when only a docker binary is known (the reap). */
+/** A docker-kind server for toolEnv when only a docker binary is known (the close's rm, the reap). */
 export function dockerOnly(docker: string): McpServer {
   return {
     id: "m0000000000", name: "docker", scope: "global", transport: "stdio", enabled: false,
@@ -572,13 +572,13 @@ export function recordedDockers(mp: McpPaths): string[] {
 }
 /**
  * The boot reap of containers (§3.4, T16): nothing without a docker install record; else, with each recorded docker
- * (and the guard passing for it), every name the run records gave that has piayn's form, then what `docker ps -aq
+ * (Stage 6.5k, D354: no project guard any more), every name the run records gave that has piayn's form, then what `docker ps -aq
  * --filter label=piayn.mcp=<tag>` lists, each removed only when `docker inspect` shows label piayn.mcp=<tag>.
  * Returns how many were removed.
  */
 export async function reapContainers(o: {
   mp: McpPaths; tag: string; names: readonly string[]; from: Record<string, string | undefined>; projectPaths: readonly string[];
-  setpriv: string | null; log: (l: string) => void; unsafe: (docker: string) => { project: string; what: string } | undefined;
+  setpriv: string | null; log: (l: string) => void;
 }): Promise<number> {
   const dockers = recordedDockers(o.mp);
   if (!dockers.length) return 0;
@@ -586,8 +586,6 @@ export async function reapContainers(o: {
   let removed = 0;
   for (const docker of dockers) {
     if (!executable(docker)) continue;
-    const u = o.unsafe(docker);
-    if (u) { o.log(`mcp: leftover containers not checked while project "${u.project}" holds ${u.what}`); continue; }
     const call = async (args: string[], capture?: number) => {
       const nonce = newNonce();
       try {

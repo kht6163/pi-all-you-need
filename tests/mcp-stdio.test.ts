@@ -1,18 +1,18 @@
 // MCP host stdio runtime (Stage 3.7c, D137; docs/mcp-design.md §3.2-§3.6, §7.3): src/mcp/stdio.ts (the transport and
-// LineSplitter), src/mcp/host.ts (the environment built from nothing, the neutral cwd, ${project}, the two guards, the
-// command pin), src/mcp/procs.ts (group kill with the start-time check, the nonce sweep, the boot reap) and the
+// LineSplitter), src/mcp/host.ts (the environment built from nothing, the neutral cwd, ${project}, the argument guard
+// (Stage 6.5k, D354: no unsafe-project guard), the command pin), src/mcp/procs.ts (group kill with the start-time check, the nonce sweep, the boot reap) and the
 // manager's lifecycle (src/mcp/manager.ts: lazy start, one start for concurrent ones, call slots, idle stop, the LRU
 // stop at the running cap, crash -> mcp_exited / backoff / broken, a huge line, restart, stale, list_changed, the
 // stderr ring masked). In-process managers with an explicit environment (never the host's PATH for runtimes); the only
 // processes are tests/fixtures/fake-mcp.ts, `sleep`, `git status` on a hostile repository and one `piayn serve`
-// (startServer: the guard's project list as the routes wire it). No network beyond loopback. Run:
+// (startServer: no project makes MCP unsafe, Stage 6.5k). No network beyond loopback. Run:
 //   bun test tests/mcp-stdio.test.ts
 import { afterAll, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { dirname, join } from "node:path";
 import { registerSecret } from "../src/mask.ts";
 import { applySecrets, buildServer, configWarnings, launchHash, McpRefused, McpStore, type ValidateCtx } from "../src/mcp/config.ts";
-import { agentWritable, argPaths, commandPin, ensureMcpDirs, guardExtras, mcpEnv, mcpPaths, mcpUnsafe, readInstall, unsafeArg, warningsOf } from "../src/mcp/host.ts";
+import { agentWritable, argPaths, commandPin, dockerConfigDir, ensureMcpDirs, mcpEnv, mcpPaths, readInstall, unsafeArg, warningsOf } from "../src/mcp/host.ts";
 import { createMcpManager, nextMcpStep, type ManagerOptions } from "../src/mcp/manager.ts";
 import { killGroup, newNonce, procStat, reapRuns, sweepByNonce, writeRun } from "../src/mcp/procs.ts";
 import { HostStdioTransport, LineSplitter, LineTooLong, stderrLine } from "../src/mcp/stdio.ts";
@@ -161,7 +161,7 @@ describe("pure parts", () => {
     expect([later.action, later.st.times]).toEqual(["backoff", [700_000]]);
   });
 
-  test("mcpEnv: built from nothing — the allowlist, PATH without relative or project entries, fixed values, passEnv, secrets, ${project}, the nonce last", () => {
+  test("mcpEnv: built from nothing — the allowlist, PATH without relative entries (Stage 6.5k: a project's are kept), fixed values, passEnv, secrets, ${project}, the nonce last", () => {
     const mp = mcpPaths({ root: join(tmp, "env-root"), run: join(tmp, "env-root", "data", "run"), logs: join(tmp, "env-root", "logs") });
     const proj = join(tmp, "proj");
     const server = {
@@ -175,8 +175,8 @@ describe("pure parts", () => {
     const { env, dropped } = mcpEnv({ server, secrets: { env: { API_KEY: SECRET } }, from: SERVER_ENV, nonce: "a".repeat(32), mp, projectPaths: [proj], project: proj });
     for (const n of ["NODE_OPTIONS", "LD_PRELOAD", "PIAYN_HOME", "GH_TOKEN", "ANTHROPIC_API_KEY", "npm_config_registry", "PYTHONPATH", "SSH_AUTH_SOCK", "DOCKER_HOST"]) expect([n, env[n]]).toEqual([n, undefined]);
     expect([env.HOME, env.LANG, env.LC_ALL, env.TZ, env.PASS_ME, env.API_KEY, env.PLAIN, env.PIAYN_MCP_RUN]).toEqual([fakeHome, "C.UTF-8", "C.UTF-8", "UTC", "passed", SECRET, `${proj}/x`, "a".repeat(32)]);
-    expect(env.PATH).toBe("/opt/node/bin:/usr/bin:/bin");
-    expect(dropped).toEqual(["relative/bin", join(proj, "bin")]);
+    expect(env.PATH).toBe(`/opt/node/bin:/usr/bin:/bin:${join(proj, "bin")}`);
+    expect(dropped).toEqual(["relative/bin"]);
     expect(env).toMatchObject({
       NO_COLOR: "1", TERM: "dumb", NPM_CONFIG_USERCONFIG: mp.npmrc, NPM_CONFIG_GLOBALCONFIG: mp.npmrcGlobal, npm_config_cache: mp.npmCache, UV_NO_CONFIG: "1",
       UV_CACHE_DIR: mp.uvCache, PYTHONSAFEPATH: "1", PYTHONNOUSERSITE: "1", GIT_CONFIG_COUNT: "2", GIT_CONFIG_KEY_0: "core.fsmonitor", GIT_CONFIG_VALUE_1: "/dev/null",
@@ -184,11 +184,10 @@ describe("pure parts", () => {
     const hooks = mcpEnv({ server: { ...server, stdio: { ...server.stdio!, allowRepoHooks: true, launch: { kind: "docker", image: "x", tag: "1", flags: [], args: [] } } } as McpServer, secrets: undefined, from: SERVER_ENV, nonce: "b".repeat(32), mp, projectPaths: [], project: proj }).env;
     expect([hooks.GIT_CONFIG_COUNT, hooks.DOCKER_HOST, hooks.API_KEY]).toEqual([undefined, "unix:///nowhere.sock", undefined]);
     // (3.7j) a docker server's HOME entry (the container's) never moves docker's config folder: DOCKER_CONFIG is pinned to
-    // the one the guard checks, from piayn's environment
+    // piayn's, from piayn's environment
     const dock = { ...server, stdio: { ...server.stdio!, passEnv: [], env: [{ name: "HOME", secret: false, value: join(proj, "agent-dir") }], launch: { kind: "docker", image: "x", tag: "1", flags: [], args: [] } } } as McpServer;
     const dk = mcpEnv({ server: dock, secrets: undefined, from: SERVER_ENV, nonce: "c".repeat(32), mp, projectPaths: [proj], project: proj }).env;
-    const guarded = guardExtras(dock, mp, SERVER_ENV).filter((x) => x.what === "docker's config folder").map((x) => x.path);
-    expect([dk.HOME, dk.DOCKER_CONFIG, guarded]).toEqual([join(proj, "agent-dir"), join(fakeHome, ".docker"), [join(fakeHome, ".docker")]]);
+    expect([dk.HOME, dk.DOCKER_CONFIG, dockerConfigDir(SERVER_ENV)]).toEqual([join(proj, "agent-dir"), join(fakeHome, ".docker"), join(fakeHome, ".docker")]);
     expect(mcpEnv({ server: dock, secrets: undefined, from: { ...SERVER_ENV, DOCKER_CONFIG: "/etc/dk" }, nonce: "d".repeat(32), mp, projectPaths: [], project: proj }).env.DOCKER_CONFIG).toBe("/etc/dk");
     expect(env.DOCKER_CONFIG).toBeUndefined(); // (a command server: not docker's)
   });
@@ -242,27 +241,6 @@ describe("pure parts", () => {
       agentWritable(mk([FAKE_MCP, "--dir", join(proj, "src")]), proj, [proj], w), agentWritable(mk([FAKE_MCP, "--config", "rel.json"], { cwd: "project" }), proj, [proj], w),
       agentWritable(mk([FAKE_MCP, "--config", "rel.json"]), proj, [proj], w),
     ]).toEqual([true, true, false, true, false]);
-  });
-
-  test("the unsafe-project guard: $PIAYN_HOME, the home's config folders, a server's program folder; a folder inside HOME is fine", () => {
-    const home = join(tmp, "unsafe-home");
-    const mp = mcpPaths({ root: home, run: join(home, "data", "run"), logs: join(home, "logs") });
-    const rt = join(tmp, "rt");
-    mkdirSync(rt, { recursive: true });
-    writeFileSync(join(rt, "server.ts"), readFileSync(FAKE_MCP));
-    const s = { id: "munsafe0001", scope: "global", stdio: { launch: { kind: "command", command: MCP_TEST_BUN, args: [join(rt, "server.ts")] }, resolved: { command: MCP_TEST_BUN }, env: [] } } as unknown as McpServer;
-    const g = (path: string) => ({ home, env: SERVER_ENV, uid: process.getuid?.(), mp, projects: [{ path, name: "P" }] });
-    expect(mcpUnsafe(null, g(home))).toEqual({ project: "P", what: "PIAYN_HOME" });
-    // ~/.config holds gh's config folder too (the first one named)
-    expect(mcpUnsafe(null, g(join(fakeHome, ".config")))).toEqual({ project: "P", what: "gh's config folder" });
-    expect(mcpUnsafe(null, g(join(fakeHome, ".local")))).toEqual({ project: "P", what: "the home's config folders" });
-    expect(mcpUnsafe(null, g(fakeHome))?.what).toBeDefined();
-    expect(mcpUnsafe(null, g(join(fakeHome, "work")))).toBeUndefined();
-    expect(mcpUnsafe(s, g(rt))).toEqual({ project: "P", what: "an MCP server's program folder" }); // Q11: a program inside a project
-    expect(mcpUnsafe(null, g(rt))).toBeUndefined();
-    // the same script as ${project}/server.ts, or as server.ts with cwd "project": the same refusal; with the neutral cwd it is not that file
-    const as = (args: string[], cwd?: string) => ({ id: "munsafe0002", scope: "project", stdio: { launch: { kind: "command", command: MCP_TEST_BUN, args }, resolved: { command: MCP_TEST_BUN }, env: [], ...(cwd ? { cwd } : {}) } }) as unknown as McpServer;
-    expect([mcpUnsafe(as(["${project}/server.ts"]), g(rt), rt)?.what, mcpUnsafe(as(["server.ts"], "project"), g(rt), rt)?.what, mcpUnsafe(as(["server.ts"]), g(rt), rt)]).toEqual(["an MCP server's program folder", "an MCP server's program folder", undefined]);
   });
 
   test("the command pin: recorded at the approval; equal bytes keep it; a changed, deleted and recreated, re-linked, un-executable or newly made file is pin_changed; trust and a new approval pin again", () => {
@@ -472,20 +450,24 @@ describe("the host stdio transport through the manager", () => {
     await t.close();
   }, starts(2));
 
-  test("the guards on a running server: a project that now holds the home's config folder stops it at the next call; removed, it runs again", async () => {
+  test("the guards on a running server (Stage 6.5k, D354): projects that hold the home's config folders, $PIAYN_HOME or its program's folder stop nothing; an argument reaching $PIAYN_HOME is unsafe_arg until reachesHome", async () => {
     const s = r.add(fake("guarded", ["--marker", marker("guarded")]));
     const c = await r.m.acquire(s.id, { origin: "person" });
     expect(text(await c.callTool({ name: "echo", arguments: { text: "one" } }))).toBe("one");
     const leader = readMarker("guarded").pid;
-    r.projects.push({ id: "pstdioguard", path: join(fakeHome, ".cache"), name: "Cfg" });
-    expect(r.m.unsafe()).toEqual({ project: "Cfg", what: "the home's config folders" });
-    expect(await code(c.callTool({ name: "echo", arguments: { text: "two" } }))).toBe("mcp_unsafe_project");
-    await waitFor(() => !alive(leader) && r.m.status().every((i) => i.id !== s.id));
-    expect(await code(r.m.acquire(s.id, { origin: "person" }))).toBe("mcp_unsafe_project");
-    expect(r.lines.some((l) => l.includes(`project "Cfg" holds the home's config folders`) && !l.includes(fakeHome))).toBe(true);
-    r.projects.pop();
+    // (each refused every MCP server before: "the home's config folders", PIAYN_HOME, "an MCP server's program folder")
+    r.projects.push({ id: "pstdioguard", path: join(fakeHome, ".cache"), name: "Cfg" }, { id: "pstdiohome1", path: dirname(r.root), name: "Home" }, { id: "pstdioprog1", path: dirname(FAKE_MCP), name: "Prog" });
+    expect(r.m.statusOf(r.store.get(s.id)!).config).toBe("ok");
+    expect(text(await c.callTool({ name: "echo", arguments: { text: "two" } }))).toBe("two");
+    expect(alive(leader)).toBe(true);
+    // a fresh start with them registered (the recheck before the spawn, the PATH they no longer filter)
+    await r.m.stop(s.id);
+    await waitFor(() => !alive(leader));
     const c2 = await r.m.acquire(s.id, { origin: "person" });
     expect(text(await c2.callTool({ name: "echo", arguments: { text: "three" } }))).toBe("three");
+    expect(readMarker("guarded").pid).not.toBe(leader);
+    expect(r.lines.some((l) => l.includes("not run while project"))).toBe(false);
+    r.projects.splice(-3);
     await r.m.stop(s.id);
     // an argument reaching $PIAYN_HOME: unsafe_arg until reachesHome (hashed: approved again)
     const h = r.add(fake("homearg", ["--dir", r.root]));
@@ -495,31 +477,8 @@ describe("the host stdio transport through the manager", () => {
     expect(r.m.statusOf(r.store.get(h.id)!).config).toBe("ok");
   }, starts(3));
 
-  test("the guard without the attach's list: the store's in-memory project folders (projects.json only names them), else projects.json failing closed; the pin is taken at the approval of a server that is off", async () => {
+  test("the pin is taken at the approval of a server that is off (Stage 6.5k: the unsafe-project guard over the attach's list, the store's folders or projects.json is gone)", async () => {
     const t = rig("filed");
-    const paths = { root: t.root, data: t.data, run: join(t.data, "run"), logs: join(t.root, "logs") };
-    const pfile = join(t.data, "projects.json");
-    const m2 = createMcpManager({ paths, log: () => {}, env: SERVER_ENV });
-    m2.attach({ store: t.store, enabled: () => true, projects: { get: () => undefined } });
-    expect(m2.unsafe()).toBeUndefined();
-    writeFileSync(pfile, JSON.stringify({ v: 1, projects: [{ id: "pfiledproj1", path: t.root, name: "Home" }] }));
-    expect(m2.unsafe()).toEqual({ project: "Home", what: "PIAYN_HOME" });
-    writeFileSync(pfile, "{ not json");
-    expect(m2.unsafe()?.project).toBe("the project list (unreadable)");
-    await m2.close();
-    // as the routes make the store (protectedPaths: the in-memory projects, then $PIAYN_HOME): a rewritten or broken projects.json changes nothing
-    const store = new McpStore({ data: join(t.root, "data2"), log: () => {}, protectedPaths: () => [t.root, t.root] });
-    store.load();
-    const m3 = createMcpManager({ paths, log: () => {}, env: SERVER_ENV });
-    m3.attach({ store, enabled: () => true, projects: { get: () => undefined } });
-    writeFileSync(pfile, JSON.stringify({ v: 1, projects: [{ id: "pfiledproj1", path: t.root, name: "Home" }] }));
-    expect(m3.unsafe()).toEqual({ project: "Home", what: "PIAYN_HOME" });
-    for (const body of [JSON.stringify({ v: 1, projects: [] }), "{ not json"]) {
-      writeFileSync(pfile, body);
-      expect(m3.unsafe()).toEqual({ project: basename(t.root), what: "PIAYN_HOME" });
-    }
-    await m3.close();
-    rmSync(pfile);
     // approved while off: pinned then; the script changed before it is turned on is pin_changed
     const script = join(tmp, "pin-script.ts");
     writeFileSync(script, readFileSync(FAKE_MCP));
@@ -645,23 +604,18 @@ describe("lifecycle", () => {
 });
 
 describe("the server's wiring", () => {
-  test("the host guard keeps the server's in-memory project list: a project holding $PIAYN_HOME stays unsafe when projects.json drops it or breaks", async () => {
+  test("Stage 6.5k (D354): a project holding $PIAYN_HOME makes MCP unsafe no more (GET /api/mcp has no `unsafe`, a server's state is not unsafe_project)", async () => {
     // (Stage 6.5i: $PIAYN_HOME itself is never a project; the folder that holds it, with holdsHome)
     const outer = join(tmp, "wired"), home = join(outer, "home");
     mkdirSync(home, { recursive: true });
     const srv = await startServer({ home, seedProject: true });
     try {
-      const unsafe = async () => (await (await fetch(`${srv.base}/api/mcp`)).json()).unsafe;
-      expect(await unsafe()).toBeUndefined();
+      const list = async () => (await fetch(`${srv.base}/api/mcp`)).json() as Promise<any>;
       const r = await fetch(`${srv.base}/api/projects`, { method: "POST", headers: { "content-type": "application/json", origin: srv.base }, body: JSON.stringify({ path: outer, name: "HomeProj", holdsHome: true }) });
-      expect([r.status, await unsafe()]).toEqual([201, { project: "HomeProj", what: "PIAYN_HOME" }]);
-      const pf = join(home, "data", "projects.json");
-      const doc = JSON.parse(readFileSync(pf, "utf8"));
-      // (3.7j) the attach's own list: named from the server's memory too, never from projects.json
-      writeFileSync(pf, JSON.stringify({ ...doc, projects: doc.projects.filter((p: any) => p.path !== outer) }));
-      expect(await unsafe()).toEqual({ project: "HomeProj", what: "PIAYN_HOME" });
-      writeFileSync(pf, "{ not json");
-      expect(await unsafe()).toEqual({ project: "HomeProj", what: "PIAYN_HOME" });
+      expect(r.status).toBe(201);
+      const got = await list();
+      expect(["unsafe" in got, got.servers.filter((s: any) => s.config === "unsafe_project")]).toEqual([false, []]);
+      expect(srv.log()).not.toContain("not run while project");
     } finally { await srv.stop(); }
   });
 });

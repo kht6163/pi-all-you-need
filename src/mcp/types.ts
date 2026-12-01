@@ -171,7 +171,11 @@ export const MCP_LIMITS = {
 
 // ---- states (§2.7)
 
-/** configStatus(server, ctx): the first that holds, in this order (approval comes before install). */
+/**
+ * configStatus(server, ctx): the first that holds, in this order (approval comes before install). (Stage 6.5k, D354:
+ * unsafe_project, with McpView.unsafe and the code mcp_unsafe_project, is no longer produced — the unsafe-project guard
+ * is gone; the names stay in the contract for the UI's lists until those are cleaned up.)
+ */
 export const MCP_CONFIG_STATES = [
   "switch_off", "disabled", "file_unusable", "config_changed", "needs_value", "needs_approval",
   "unsafe_project", "unsafe_arg", "command_moved", "needs_install", "pin_changed", "ok",

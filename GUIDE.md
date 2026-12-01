@@ -154,7 +154,8 @@ what is inside them are refused (`project_in_piayn_home`: every command, worktre
 run over piayn's sessions and keys), and a folder that holds them (`$HOME`, `/`) is added only after a warning (the
 folder picker shows it; press 열기 again). Another folder inside `$PIAYN_HOME` (the old `workspace/`, your own) is a
 folder like any other. A project an older version added there is kept, and the server logs a warning about it at
-every start.
+every start. While a project holds `$PIAYN_HOME` (or `~/.ssh`, the ssh client's folder…), **SSH remote projects** stay
+off (`ssh_unsafe_project`: their guard still compares the projects); `gh`, push and MCP no longer do.
 > **WARNING:** the agent has your account's power. It can read and change every file the server user can (your other
 > projects, `~/.ssh`, `~/.pi`, piayn's own `$PIAYN_HOME/data/` with provider keys and sign-ins), reach every address
 > this computer can, and call piayn's own API (switch extensions on, approve an MCP server, confirm a push).
@@ -1675,9 +1676,10 @@ messages were relayed by the owner's assistant at the owner's request (the unatt
 background task looks at each one every few minutes with the server's logged-in **read-only** `gh` and, while the
 session is idle, sends one follow-up message when there is something to do: failing checks, a merge conflict, new
 comments or reviews from people with write access or review bots. All host `gh` and `git` calls share one server-wide
-**unsafe-project guard** (`src/github.ts`): no call runs while any registered project contains `$PIAYN_HOME`, `gh`'s
-config or working folder, `git` or `gh`'s binary folder, `$XDG_RUNTIME_DIR`, D-Bus or tmux sockets, or while `gh`'s
-config sets `http_unix_socket` or a pinned binary changed since startup.
+set of **checks** (`src/github.ts`): no call runs while `gh`'s config sets `http_unix_socket` or a pinned binary
+changed since startup (restart after an upgrade). (Until Stage 6.5j an unsafe-project guard also refused every call
+while a registered project contained `$PIAYN_HOME`, `gh`'s config or the like: it kept a sandboxed agent out of them,
+and the agent now runs as your user whatever the list says.)
 
 ### PR comments
 
@@ -1760,8 +1762,9 @@ a `mcpServers` JSON fragment, a remote URL, or a README command line:
   an approved install job into `$PIAYN_HOME/mcp/pkgs/<id>/` (`--ignore-scripts` and `UV_NO_BUILD=1` unless opted in;
   Docker images are pulled and pinned by `@sha256:` registry digest) and started from the pinned `install.json`;
   `command` servers pin the executable and script SHA-256 and file identity at approval time. Every start and call passes
-  both the unsafe-project guard and an argument guard (refusing paths inside `$PIAYN_HOME`, `gh` config or runtime
-  sockets unless `reachesHome` is approved).
+  an argument guard (refusing paths inside `$PIAYN_HOME`, `gh` config or runtime sockets unless `reachesHome` is
+  approved). (Until Stage 6.5k they also stopped while a registered project held `$PIAYN_HOME`, the home's config
+  folders or a server's program folder, and the PATH left out the entries a project held.)
 - **Remote Streamable HTTP (`http`)**: the server connects directly to the resolved IP after checking that every address
   matches the saved and approved `addressClass` (`public` over `https:` only, or approved `private` / `tailnet` /
   `loopback`), refusing link-local/metadata addresses and piayn's own ports, local provider ports, Chrome DevTools

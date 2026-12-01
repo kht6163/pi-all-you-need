@@ -6,7 +6,7 @@
  *
  * Routes (all JSON; refusals {error, code, params?} with MCP_ERRORS's status; every answer goes through maskDeep and
  * carries no secret value, URL path or query, pid or resolved path but the approve spec's and the runtimes'):
- * - GET  /api/mcp[?project=<pid>] -> {enabled, auth, fileProblem?, configChanged?, unsafe?, limits, rev, boot, runtimes,
+ * - GET  /api/mcp[?project=<pid>] -> {enabled, auth, fileProblem?, configChanged?, limits, rev, boot, runtimes,
  *        servers: McpView[], effective?} (a project's view: the global servers and that project's, each with `effective`).
  * - POST /api/mcp {name, scope, projectId?, transport, stdio? | http?, limits?, tools?, unattended?, instructions?,
  *        maskPatterns?} -> 201 {ok, server, rev}: disabled, unapproved; stdio.resolved computed here. stdio.launch is a
@@ -75,8 +75,8 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
   manager.attach({ store, enabled, projects: {
     // (a remote project, Stage 3.9b3: none — its path is not this machine's; project MCP servers are local, Q6)
     get: (id) => { const p = projects.get(id); return p && !p.host ? { id: p.id, path: p.path } : undefined; },
-    // (Stage 3.7j) the in-memory list: the host guards' projects (never projects.json) and the ids the agent's MCP tools
-    // sync once the store is here (a run resumed after a restart)
+    // (Stage 3.7j) the in-memory list: the projects the agent_writable_file warning reads (never projects.json; Stage 6.5k:
+    // no guard compares them) and the ids the agent's MCP tools sync once the store is here (a run resumed after a restart)
     list: () => projects.list().map((p) => ({ id: p.id, path: p.path, name: p.name })),
   } });
 
@@ -328,7 +328,6 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
             enabled: enabled(), auth,
             ...(store.problem ? { fileProblem: store.problem } : {}),
             ...(store.configChanged ? { configChanged: { ...store.configChanged } } : {}),
-            ...(manager.unsafe() ? { unsafe: manager.unsafe() } : {}),
             limits: MCP_LIMITS, rev: store.rev(), boot: store.boot, runtimes: runtimes(),
             servers: list.map((s) => view(s, pid)),
             ...(pid ? { effective: effectiveServers(doc, pid, enabled()).map((e) => ({ id: e.server.id, source: e.source, ...(e.shadows ? { shadows: e.shadows } : {}) })) } : {}),

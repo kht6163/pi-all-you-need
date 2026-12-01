@@ -27,8 +27,9 @@
  *   reconnection budget; stdio: closed outside its exit path) makes the row "error" with that code and `closed` (the
  *   prompt does not call the server unavailable), and the next use connects again (§4.5: no backoff). A failed session
  *   renewal does not close: the row stays ready and the next request renews.
- * - The host guards (§3.5): guard(server) and unsafe() (src/mcp/host.ts); the command kind's pin (taken by statusOf at
- *   the approval, checked by installStatus);
+ * - The host guard (§3.5): guard(server), the argument guard (src/mcp/host.ts unsafeArg; Stage 6.5k, D354: the
+ *   unsafe-project guard and unsafe() are gone); the command kind's pin (taken by statusOf at the approval, checked by
+ *   installStatus);
  *   reapLeftovers() at boot sweeps the runs earlier processes left (src/mcp/procs.ts).
  * - The tools cache mcp/pkgs/<id>/tools.json (Stage 3.7f, src/mcp/tool-cache.ts): recorded after a start's tools/list,
  *   Test and a list_changed refresh.
@@ -52,8 +53,8 @@ import { rotatingLog } from "../logfile.ts";
 import { errLine, maskClip } from "../mask.ts";
 import { Semaphore } from "../semaphore.ts";
 import { commandMoved, configStatus, effectiveServers, isApproved, launchHash, MCP_TEST_TIMEOUT_MS, refuse, statusRefusal, McpRefused, type McpStore, type SecretRow } from "./config.ts";
-import { commandPin, commandPinned, mcpPaths, mcpUnsafe, projectsFromFile, readInstall, SETPRIV, unsafeArg, type McpPaths } from "./host.ts";
-import { dockerOnly, homeTagOf, INSTALL_OUTPUT_BYTES, INSTALL_TAIL_BYTES, installPackage, isPackageKind, latestVersion, packageKeyed, packagePin, pruneInstalls, reapContainers, runtimesOf, runtimeUsable, specHash } from "./install.ts";
+import { commandPin, commandPinned, mcpPaths, projectsFromFile, readInstall, SETPRIV, unsafeArg, type McpPaths } from "./host.ts";
+import { homeTagOf, INSTALL_OUTPUT_BYTES, INSTALL_TAIL_BYTES, installPackage, isPackageKind, latestVersion, packageKeyed, packagePin, pruneInstalls, reapContainers, runtimesOf, runtimeUsable, specHash } from "./install.ts";
 import { reapRuns } from "./procs.ts";
 import { createToolCache } from "./tool-cache.ts"; // the tools cache (Stage 3.7f)
 import { matchesTool, type McpEffectiveServer } from "./tools.ts";
@@ -78,7 +79,7 @@ export type HostContext = {
   setpriv: string | null;
   /** One stdout message's cap. */
   messageMax: number;
-  /** The registered projects' folders (a PATH entry one holds is left out). */
+  /** The registered projects' folders (Stage 6.5k, D354: the PATH no longer leaves out the entries one holds). */
   projectPaths(): string[];
   /** The config gate and the guards again (throws the refusal): the transport's start, right before the spawn. */
   recheck(): void;
@@ -90,11 +91,6 @@ export type HostContext = {
   grace(): { stdinMs: number; termMs: number };
   /** Logs a line once per key. */
   once(key: string, line: string): void;
-  /**
-   * (Stage 3.7d) The unsafe-project guard for a docker call outside a start (a container's removal at close): never the
-   * gate (the gate's own stop runs it), only whether a project holds docker's folders. Names only.
-   */
-  unsafe(docker: string): { project: string; what: string } | undefined;
 };
 /** What a transport factory gets: the server as saved, its project (project servers), its secret values, where to keep files. */
 export type TransportContext = {
@@ -190,12 +186,10 @@ export interface McpManager {
   reapLeftovers(): void;
   /** The config state of a server (configStatus with this manager's hooks). */
   statusOf(server: McpServer): McpConfigStatus;
-  /** The host guards (Stage 3.7c): unsafe_project / unsafe_arg, or null. */
+  /** The host guard (Stage 3.7c): unsafe_arg, or null (Stage 6.5k, D354: no unsafe_project). */
   guard(server: McpServer): McpConfigStatus | null;
   /** The install pin (Stage 3.7d; command files 3.7c). */
   installStatus(server: McpServer): "needs_install" | "pin_changed" | null;
-  /** The server-wide unsafe project (GET /api/mcp `unsafe`; Stage 3.7c), names only. */
-  unsafe(): { project: string; what: string } | undefined;
   installView(server: McpServer): McpView["install"];
   toolsView(id: string): McpToolsView;
   instancesOf(id: string): McpInstanceView[];
@@ -229,7 +223,7 @@ export type Attached = {
   store: McpStore;
   enabled: () => boolean;
   /**
-   * `list` (the guard's project list; the routes give the server's in-memory one with ids, Stage 3.7j): when absent, the
+   * `list` (the registered projects: a config-shaped argument inside one is warned about; the routes give the server's in-memory one with ids, Stage 3.7j): when absent, the
    * store's protectedFolders(), then projects.json (Stage 3.7c, projectList; in-process tests).
    */
   projects: { get: (id: string) => { id: string; path: string } | undefined; list?: () => readonly (GuardedProject & { id?: string })[] };
@@ -387,11 +381,11 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
     await import("./transports.ts");
   })().catch((e) => { loaded = undefined; o.log(`mcp: the MCP SDK could not be loaded (${errLine(e)})`); throw refuse("mcp_sdk_missing", "the MCP SDK is not installed (bun install)"); }));
 
-  // ---- the projects the guards see. The attach's `list` when it gives one (the routes do from Stage 3.7j: the server's
-  // in-memory ProjectStore). Else the folders an in-memory ProjectStore gives the store (protectedFolders(): the projects,
-  // then $PIAYN_HOME last), named from projects.json — never projects.json alone, a file a project holding $PIAYN_HOME
-  // can rewrite while the server's list stays as it was. Without either (in-process tests) projects.json, and an
-  // unreadable one fails closed: a project "/" that holds everything.
+  // ---- the registered projects (Stage 6.5k, D354: only the agent_writable_file warning reads them now). The attach's
+  // `list` when it gives one (the routes do from Stage 3.7j: the server's in-memory ProjectStore). Else the folders an
+  // in-memory ProjectStore gives the store (protectedFolders(): the projects, then $PIAYN_HOME last), named from
+  // projects.json. Without either (in-process tests) projects.json; an unreadable one counts as a project "/" (every
+  // config-shaped argument is warned about).
   let filed: { key: string; list: GuardedProject[]; unreadable: boolean } | undefined;
   const fromFile = () => {
     let key = "none";
@@ -410,9 +404,7 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
     const named = new Map(f.list.map((p) => [p.path, p.name] as const));
     return [...mem.map((path) => ({ path, name: named.get(path) ?? "" })), ...f.list.filter((p) => !mem.includes(p.path))];
   };
-  const guardInput = () => ({ home: o.paths.root, env, uid: process.getuid?.(), projects: projectList(), mp });
-  /** (Stage 3.7d) The guard for a docker call with only the recorded docker known (the close's rm, the boot reap). */
-  const unsafeDocker = (docker: string) => mcpUnsafe(dockerOnly(docker), guardInput());
+  const guardInput = () => ({ home: o.paths.root, env, uid: process.getuid?.(), mp });
   const projectPathOf = (s: McpServer) => (s.scope === "project" && s.projectId ? a?.projects.get(s.projectId)?.path ?? null : null);
 
   // ---- stderr ring and log
@@ -449,14 +441,12 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
       own.set(kind, factory);
     },
     guard(s) {
-      const g = guardInput();
-      const u = mcpUnsafe(s.transport === "stdio" ? s : null, g, projectPathOf(s));
-      if (u) {
-        once(`unsafe:${s.id}:${u.project}:${u.what}`, `mcp ${s.id}: not run while project "${u.project}" holds ${u.what} (remove that project, then check the server in Settings > MCP)`);
-        return { config: "unsafe_project", params: u };
-      }
+      // (Stage 6.5k, D354) no project is compared any more: D117's unsafe-project guard with MCP's folders ($PIAYN_HOME/mcp,
+      // data/run/mcp, the home's config folders, a server's runtime and program folders, docker's) kept a SANDBOXED agent
+      // from changing what a host MCP server runs through its project; every project's agent runs as the server's user
+      // since 6.4a. The argument guard stays: what a server the owner approved is handed (piayn's own files) is his choice.
       if (s.transport === "stdio") {
-        const index = unsafeArg(s, projectPathOf(s), g);
+        const index = unsafeArg(s, projectPathOf(s), guardInput());
         if (index !== null) return { config: "unsafe_arg", params: { index } };
       }
       return null;
@@ -466,7 +456,6 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
       if (s.stdio.launch.kind === "command") return commandPin(s, mp, projectPathOf(s));
       return packagePin(s, mp); // npm, pypi, docker (Stage 3.7d): install.json for this seq and specHash, its files
     },
-    unsafe: () => mcpUnsafe(null, guardInput()),
     statusOf(server) {
       const { store, enabled } = need();
       // the command pin is taken at the approval (the approve route's answer reads this status), whatever the switches,
@@ -684,7 +673,7 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
       if (r.records) o.log(`mcp: ${r.records} run record(s) left by an earlier process: ${r.killed} process(es) stopped`);
       // (Stage 3.7d) leftover containers: only with a docker install record, its docker, piayn's names and label
       // a start waits for it (startInst): `docker ps --filter label=` would list a container this process just started
-      return (reaping = reapContainers({ mp, tag, names: r.containers, from: env, projectPaths: projectList().map((p) => p.path), setpriv, log: o.log, unsafe: unsafeDocker })
+      return (reaping = reapContainers({ mp, tag, names: r.containers, from: env, projectPaths: projectList().map((p) => p.path), setpriv, log: o.log })
         .then(() => {}, (e) => o.log(`mcp: the container reap failed (${errLine(e, 120)})`)));
     },
     async forget(id) {
@@ -1011,7 +1000,6 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
       exited: (e) => onExit(inst, e),
       grace: () => (closingAll ? teardown : grace),
       once,
-      unsafe: unsafeDocker,
     };
     let spawned = false;
     inst.starting = (async () => {

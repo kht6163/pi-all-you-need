@@ -16,7 +16,7 @@
  * - send(): one serialized message of at most 4 MiB, written and flushed.
  * - close() (and the process ending on its own): stdin closed and a grace; SIGTERM to the group (its leader checked
  *   against the recorded start time) and a grace; SIGKILL to it; the nonce sweep (setsid'd descendants); a docker
- *   server's container removed (`docker rm -f`, Stage 3.7d; not while the guard trips); the pgid file and the run record removed; onclose once.
+ *   server's container removed (`docker rm -f`, Stage 3.7d); the pgid file and the run record removed; onclose once.
  * - What runs (Stage 3.7d): the command kind its approved file; npm, pypi and docker what their install recorded
  *   (src/mcp/install.ts packageLaunch: no npx / uvx / unpinned image at start), their bin folder first on the PATH.
  * Nothing here imports src/server.ts or src/agent.ts.
@@ -132,7 +132,7 @@ export class HostStdioTransport implements Transport {
 
   async start(): Promise<void> {
     const mp = this.h.mp;
-    // the config gate and the guards once more, right before the spawn (the project list may have changed meanwhile)
+    // the config gate and the guards once more, right before the spawn (the config may have changed meanwhile)
     this.h.recheck();
     ensureMcpDirs(mp);
     const container = this.s.container?.name;
@@ -264,12 +264,9 @@ export class HostStdioTransport implements Transport {
       if (this.pid && this.start0) killGroup(this.pid, this.start0, "SIGKILL");
       sweepByNonce([this.s.nonce]);
       // (Stage 3.7d) a docker server's container lives in the daemon: removed with the recorded docker (§3.2 step 5)
-      // — never while a project holds docker's folders (its config could run anything on the host): the boot reap,
-      // which checks the guard too, removes it once that is fixed (with -i, the closed stdin normally ends it anyway)
+      // (Stage 6.5k, D354: whatever folders a project holds; with -i, the closed stdin normally ends it anyway)
       const c = this.s.container;
-      const u = c ? this.h.unsafe(c.docker) : undefined;
-      if (c && u) this.h.once(`docker-rm:${this.s.id}:${u.project}`, `mcp ${this.s.id}: its container was left (project "${u.project}" holds ${u.what}); the boot reap removes it once that is fixed`);
-      else if (c) await dockerRm({ docker: c.docker, name: c.name, mp: this.h.mp, from: this.h.env, projectPaths: this.h.projectPaths(), setpriv: this.h.setpriv, id: this.s.id });
+      if (c) await dockerRm({ docker: c.docker, name: c.name, mp: this.h.mp, from: this.h.env, projectPaths: this.h.projectPaths(), setpriv: this.h.setpriv, id: this.s.id });
     } finally {
       if (this.pid) removePgid(this.h.mp, this.pid);
       removeRun(this.h.mp, this.s.nonce);

@@ -466,12 +466,12 @@ describe("docker", () => {
     await t.install(h.id);
     expect((await t.m.test(h.id)).ok).toBe(true);
     expect(t.calls("docker").filter((c) => c.argv[0] === "run").at(-1)!.env.includes("DOCKER_HOST")).toBe(false);
-    // the close's rm is a host docker call: not while a project holds docker's folders (here the home's), left to the reap
+    // the close's rm is a host docker call: (Stage 6.5k, D354) also while a project holds docker's folders (here the home's)
     t.sw.projects = [{ path: fakeHome, name: "homeproj" }];
     try {
       await t.m.stop(h.id);
-      expect(t.calls("docker").filter((c) => c.argv[0] === "rm").length).toBe(1); // only the first server's
-      expect(t.lines.some((l) => l.includes(`mcp ${h.id}: its container was left (project "homeproj"`))).toBe(true);
+      expect(t.calls("docker").filter((c) => c.argv[0] === "rm").length).toBe(2); // the first server's and this one's
+      expect(t.lines.some((l) => l.includes("its container was left"))).toBe(false);
     } finally { t.sw.projects = []; }
     // (Stage 3.7m, user decision 2026-10-22) a local build no registry serves: the pull fails and the install says the
     // image must be pullable from a registry ({pull}); no image id is ever pinned — nor for a pulled image with no repo
