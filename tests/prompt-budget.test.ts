@@ -34,7 +34,8 @@ const tmp = tmpHome("piayn-prompt-budget-");
  * parameter +133, the guide's parallel line -1 and actions "the rest optional" -16, toolset's description -39): 10,429.
  * Stage 6.0r (D338: the subagent tool's list "; with their background tasks" +29): 10,458. Stage 6.4c (D351: every
  * local project's preamble is a host-mode project's, the sandbox's words and network note gone; the background tool's
- * "and sandbox" and MCP's "outside the project sandbox" too): 10,433. */
+ * "and sandbox" and MCP's "outside the project sandbox" too): 10,433. Stage 6.5d (D353: the local preamble's first words
+ * "This project runs without a sandbox: ", -37, in all three cases): 10,396. */
 const LIMIT_OFF = 10_900;
 /** Code mode on (the default). Measured in 4.1c: 17,523 (about 4,400 tokens): the off case's tools, section codemode
  * 4,196 (pi-durable's declarations of every tool scripts can call), tool codemode 1,636, preamble 612, cwd 57; 18,554
@@ -45,7 +46,7 @@ const LIMIT_OFF = 10_900;
  * (background is for scripts here, a line in the codemode section). Wave 4.9's end: 9,590; Stage 5.2a: 9,540. Wave 5.2's
  * end: 9,600; Stage 5.3i (D281: the subagent tool -317, the preamble's codemode line leaves the tools' names to the codemode
  * section, 775 -> 738): 9,246. Stage 5.6j (D293, as off: +77): 9,323. Stage 6.0r (D338, as off: +29): 9,352. Stage 6.4c
- * (D351, as off): 9,340. */
+ * (D351, as off): 9,340. Stage 6.5d (D353, as off: -37): 9,303. */
 const LIMIT_ON = 9_700;
 /**
  * Code mode only. Measured 2026-11-03 (Stage 4.7o) before D227: 8,480 (section codemode 6,137: pi-durable's declarations,
@@ -58,7 +59,7 @@ const LIMIT_ON = 9_700;
  * Wave 4.9's end: 15,280 (20 under the limit); Stage 5.2a: 15,230. Wave 5.2's end: 15,290 (10 under). Stage 5.3i (D281,
  * as on: -354): 14,936. Stage 5.6j (D293, as off: +77): 15,013 (287 under). Stage 6.0r (D338, as off: +29): 15,042
  * (258 under). Stage 6.4c (D351, as off; and bash's "Runs in a sandbox that only sees the project folder." in the
- * codemode section's declarations): 14,964 (336 under).
+ * codemode section's declarations): 14,964 (336 under). Stage 6.5d (D353, as off: -37): 14,927 (373 under).
  */
 const LIMIT_ONLY = 15_300;
 /** About 4,000 real tokens at 2.75 characters a token (pi-pocket's budget for its own part, d623bff5). */

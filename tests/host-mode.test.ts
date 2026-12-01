@@ -89,7 +89,7 @@ describe("over HTTP", () => {
     }
   });
 
-  test("the agent's bash and file tools run on this computer; the preamble says there is no sandbox", async () => {
+  test("the agent's bash and file tools run on this computer; the preamble says so, with no word of a sandbox (Stage 6.5d)", async () => {
     const out = await bash('readlink /proc/self/ns/pid; echo "HOME=$HOME"; hostname');
     expect(out).toContain(OUR_PIDNS);
     expect(out).toContain(`HOME=${hostHome}`);
@@ -99,7 +99,7 @@ describe("over HTTP", () => {
     const pre = await c.post(`/api/sessions/${sid}/messages`, { text: "STUB_SECTION:preamble" });
     expect(pre.status).toBe(202);
     const last = await lastText();
-    expect([last.includes("This project runs without a sandbox"), last.includes("bash runs in a sandbox")]).toEqual([true, false]);
+    expect([last.includes("\nbash and the file tools act on this computer as its user (the user's HOME, the network, paths outside the project too)."), /sandbox/i.test(last)]).toEqual([true, false]);
     // (Stage 4.9o, D259) the same check-before-done line as a sandboxed project's preamble
     expect(last).toContain("\nBefore you say work is done, check it: run its tests, build, or app, and read the result. Say plainly what you did not check; never claim a check you did not run.");
   });

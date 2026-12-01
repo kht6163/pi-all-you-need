@@ -72,7 +72,7 @@ describe("a home of the sandbox's last version (main 02b567f)", () => {
       expect([name, b.status, String(b.output).trim()]).toEqual([name, "done", `${OUR_PIDNS}\nHOME=${hostHomeOf(home)}`]);
       expect((await c.post(`/api/sessions/${id}/messages`, { text: "STUB_SECTION:preamble" })).status).toBe(202);
       const pre = await pollState(c, id, (st) => { const last = [...(st.items ?? [])].reverse().find((x: any) => x.type === "assistant"); return !st.busy && last && String(last.text).startsWith("preamble=") && String(last.text); });
-      expect([name, pre.includes("This project runs without a sandbox"), pre.includes("bash runs in a sandbox")]).toEqual([name, true, false]);
+      expect([name, pre.includes("\nbash and the file tools act on this computer as its user"), /sandbox/i.test(pre)]).toEqual([name, true, false]);
     }
   }, 60_000);
 });

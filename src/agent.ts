@@ -468,10 +468,11 @@ export async function openAgent(opts: AgentOptions) {
         ].join("\n");
       }
       // a local project (Stage 6.4a-c, D351: every one runs on this computer): the words a host-mode project's sessions
-      // had since Stage 4.7c (D220), byte for byte; the sandbox's words and its network note (netNote) are gone
+      // had since Stage 4.7c (D220); the sandbox's words and its network note (netNote) are gone, and since Stage 6.5d
+      // (D353) its first words "This project runs without a sandbox: " too (there is no sandbox to set it apart from)
       return [
         "You are piayn, a concise coding agent. Work in the project directory (the cwd section).",
-        "This project runs without a sandbox: bash and the file tools act on this computer as its user (the user's HOME, the network, paths outside the project too). Change nothing outside the project unless asked. Never rerun a command that was interrupted unless asked.",
+        "bash and the file tools act on this computer as its user (the user's HOME, the network, paths outside the project too). Change nothing outside the project unless asked. Never rerun a command that was interrupted unless asked.",
         DONE_CHECK,
         ...(cm ? [
           `Prefer one codemode script that batches independent tool calls (\`await Promise.allSettled([...])\`) over many single calls; its calls run on this computer too. In codemode scripts check \`exitCode\` of \`tools.bash\`.`,
