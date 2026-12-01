@@ -19,7 +19,7 @@ for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
 const I18N = (globalThis as any).PiaynI18n;
 const UI = loadLib();
-const ORIGIN = "http://100.64.0.1:8788";
+const ORIGIN = "http://100.64.0.1:18788";
 
 describe("lib.d/webhooks.js", () => {
   test("the tab comes before general (and opens by its URL); its error codes have texts", () => {

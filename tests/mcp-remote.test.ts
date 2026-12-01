@@ -176,9 +176,10 @@ describe("targets", () => {
 
   test("refused targets: piayn's own ports, providers, DevTools, docker, Tailscale's service addresses", async () => {
     const own = refreshOwnAddresses().find((a) => !a.includes(":") && !a.startsWith("127.")) ?? "127.0.0.2";
-    const t: SelfTargets = { ports: new Set([8788, 8317, 9222, 2375]), hosts: new Set(["100.100.100.100", "fd7a:115c:a1e0::53"]) };
-    for (const [ip, port, want] of [["127.0.0.1", 8788, true], [own, 8317, true], ["::1", 9222, true], ["127.0.0.1", 2375, true], ["127.0.0.1", 8789, false],
-      ["100.100.100.100", 443, true], ["fd7a:115c:a1e0:0::53", 80, true], ["100.90.1.1", 8788, false], ["192.168.1.5", 8788, false]] as const) {
+    // (piayn's own port: 18788 here, a port of this test's — Stage 6.3e: no test names the production server's)
+    const t: SelfTargets = { ports: new Set([18788, 8317, 9222, 2375]), hosts: new Set(["100.100.100.100", "fd7a:115c:a1e0::53"]) };
+    for (const [ip, port, want] of [["127.0.0.1", 18788, true], [own, 8317, true], ["::1", 9222, true], ["127.0.0.1", 2375, true], ["127.0.0.1", 18789, false],
+      ["100.100.100.100", 443, true], ["fd7a:115c:a1e0:0::53", 80, true], ["100.90.1.1", 18788, false], ["192.168.1.5", 18788, false]] as const) {
       expect([ip, port, isSelfTarget(ip, port, t)]).toEqual([ip, port, want]);
     }
     // the default set: this process's listening ports, the providers' ports (not a public IP literal's), 9222-9229, a

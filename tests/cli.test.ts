@@ -90,7 +90,7 @@ describe("Stage 2.5v: --help", () => {
     expect(existsSync(home)).toBe(false);
     const bad = cli(["bogus", "--home", home]);
     expect([bad.code, bad.err.includes("piayn --help")]).toEqual([2, true]);
-    for (const p of ["99999", "http", "-1", "8788x"]) {
+    for (const p of ["99999", "http", "-1", "18788x"]) {
       const r = cli(["serve", "--home", home, "--port", p]);
       expect([p, r.code, r.err.includes("--port must be a number from 0 to 65535")]).toEqual([p, 2, true]);
     }

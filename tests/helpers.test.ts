@@ -590,6 +590,36 @@ describe("parallel runs (Stage 3.0c)", () => {
     expect(where.sort()).toEqual(["endpoints.test.ts", "helpers/server.ts"]);
   });
 
+  test("(Stage 6.3e) no test names the production server's address or port: nothing keeps a test's command or request off the host's network (no sandbox from wave 6.3 on), so none may point at it", () => {
+    // AGENTS.md section 3: the production server listens on that address and port (auth off). Built here, so this file's
+    // own text has neither.
+    const ADDRESS = ["100", "90", "71", "62"].join("."), PORT = String(8700 + 88);
+    const found = (text: string) => [...text.matchAll(new RegExp(`(?<![\\d.])${ADDRESS.replaceAll(".", "\\.")}(?!\\d)|(?<!\\d)${PORT}(?!\\d)`, "g"))].map((m) => m[0]);
+    for (const [text, n] of [
+      [`curl -s http://${ADDRESS}:${PORT}/api/me`, 2], [`STUB_BASH:curl ${ADDRESS}`, 1], [`["serve", "--port", "${PORT}"]`, 1], [`{ PIAYN_PORT: "${PORT}" }`, 1],
+      [`port: ${PORT},`, 1], [`"${PORT}x"`, 1], [`http://127.0.0.1:${PORT}/`, 1], [`1${PORT}`, 0], [`${PORT}9`, 0], [`${ADDRESS}0`, 0], [`1${ADDRESS}`, 0], [ADDRESS.slice(0, -1), 0],
+    ] as const) expect([text, found(text).length]).toEqual([text, n]);
+    // every text file under tests/ (test files, helpers, e2e.d, fixtures, scripts there; not a binary fixture, nor
+    // tests/timings.json: run times in ms, no address) and the package's scripts (the test commands)
+    const files: string[] = [];
+    const walk = (d: string) => { for (const e of readdirSync(d, { withFileTypes: true })) { const p = join(d, e.name); if (e.isDirectory()) walk(p); else if (e.isFile()) files.push(p); } };
+    walk(join(ROOT, "tests"));
+    const bad: string[] = [];
+    let seen = 0;
+    for (const f of files) {
+      if (f === join(ROOT, "tests", "timings.json") || /\.(gz|tgz|png|jpe?g|gif|webp|ico|woff2?|sqlite)$/.test(f)) continue;
+      const buf = readFileSync(f);
+      if (buf.includes(0)) continue; // (binary)
+      seen++;
+      const hit = found(buf.toString("utf8"));
+      if (hit.length) bad.push(`${f.slice(ROOT.length + 1)}: ${hit.join(", ")}`);
+    }
+    for (const [name, cmd] of Object.entries(JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).scripts as Record<string, string>)) if (found(cmd).length) bad.push(`package.json scripts.${name}`);
+    expect(seen).toBeGreaterThan(300); // (the scan reaches tests/helpers, e2e.d and the fixtures)
+    expect(files.filter((f) => f.endsWith("helpers/server.ts") || f.includes("/e2e.d/") || f.includes("/fixtures/")).length).toBeGreaterThan(50);
+    expect(bad).toEqual([]);
+  });
+
   test("package.json test: the bun that ran it, --parallel with tests/timings.json and no pinned port, then the *.serial.test.ts files on their own", () => {
     const script: string = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).scripts.test;
     const [par, ser] = script.split(" && ");
