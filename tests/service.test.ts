@@ -275,6 +275,29 @@ describe("piayn service", () => {
     expect([existsSync(join(w.home, ".config")), existsSync(w.calls)]).toEqual([false, false]);
   }, 60_000);
 
+  // (Stage 6.4p) scripts/service-check.sh runs against the real user manager, but only when asked, and only on units of
+  // its own: transient piayn-test-<id>* units it stops; never the production unit, a unit file or a reload
+  test("scripts/service-check.sh: does nothing without PIAYN_SERVICE_CHECK=1; only ever its own piayn-test-* units", () => {
+    const script = join(ROOT, "scripts", "service-check.sh");
+    expect(statSync(script).mode & 0o111).not.toBe(0);
+    const w = world();
+    const r = Bun.spawnSync([script], { env: { PATH: w.path, HOME: w.home }, stdout: "pipe", stderr: "pipe", timeout: 30_000 });
+    expect([r.exitCode, r.stdout.toString().startsWith("skip: PIAYN_SERVICE_CHECK=1"), r.stderr.toString(), existsSync(w.calls)]).toEqual([0, true, "", false]);
+    const text = readFileSync(script, "utf8");
+    const code = text.split("\n").filter((l) => !/^\s*#/.test(l)).join("\n");
+    // every unit it names is piayn-test-$ID…: the names it starts (systemd-run --unit=) and the ones it stops (UNITS)
+    expect([...code.matchAll(/--unit="\$(\w+)"/g)].map((m) => m[1]).sort()).toEqual(["S", "unit"]);
+    expect([...code.matchAll(/^\s*(\w+)=piayn-test-\$\{?ID\}?\w*;?/gm)].map((m) => m[1]).sort()).toEqual(["L", "S", "U"]);
+    expect([...code.matchAll(/\brun "\$(\w+)"/g)].map((m) => m[1]).sort()).toEqual(["L", "U"]);
+    // systemctl only to look, stop and forget its own units; no unit file, reload, enable or start
+    expect([...new Set([...code.matchAll(/\bsc (\S+)/g)].map((m) => m[1]))].sort()).toEqual(["reset-failed", "show", "stop"]);
+    expect(code.split("\n").filter((l) => !/^\s*echo /.test(l)).join("\n").match(/systemctl --user (\S+)/g)).toEqual(["systemctl --user \"$@\";", "systemctl --user list-units"]);
+    for (const bad of ["daemon-reload", "enable", ".config/systemd", "service install", "--unit=piayn ", "--unit=piayn.", "~/.piayn", "$HOME/.piayn", "tmux"]) expect([bad, code.includes(bad)]).toEqual([bad, false]);
+    expect(code).toContain('[ "${PIAYN_SERVICE_CHECK:-}" != 1 ]');
+    expect(code).toContain("trap cleanup EXIT");
+    expect(code).toContain("--host 127.0.0.1");
+  });
+
   test("help: `piayn help service` and `piayn service --help` list the subcommands and every option it passes on", () => {
     expect(COMMANDS).toContain("service");
     expect(earlyRequest(["service", "--help"])).toEqual({ help: "service" });
