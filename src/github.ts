@@ -26,9 +26,12 @@
  *   call, no budget used). A host is a lowercase DNS name (`isHost`: no port, no IP, no userinfo, never a
  *   `*.github.com` name); an Enterprise host's calls and the gate run WITHOUT GH_TOKEN / GITHUB_TOKEN (gh would send those
  *   to github.com and *.ghe.com only, never to an Enterprise server: there gh uses its stored login for that host).
- * - No token ever read (no `gh auth token`); GH_TOKEN / GITHUB_TOKEN are registered with the secret masker, and
- *   everything gh prints passes maskAll (its gh[pousr]_ / github_pat_ patterns) before a log, the state, the browser or
- *   the model. Stdout is never logged; stderr only as one masked line.
+ * - No token read by these runners (no `gh auth token` in the read or write allowlist); GH_TOKEN / GITHUB_TOKEN are
+ *   registered with the secret masker, and everything gh prints passes maskAll (its gh[pousr]_ / github_pat_ patterns)
+ *   before a log, the state, the browser or the model. Stdout is never logged; stderr only as one masked line. (Stage
+ *   6.4u, D352) The one read of gh's stored token is createGhTokenReader's, for the masking only: its own argv
+ *   (ghTokenArgs, which neither allowlist takes), the server's checks, its answer registered and never returned to
+ *   anything but src/host-keys.ts.
  * - Limits: 60 s per call (job logs 120 s), then SIGKILL; stdout 4 MiB for JSON (over: refused, never parsed cut), job
  *   logs 8 MiB keeping the end; stderr 64 KiB; two gh processes at a time; GH_CALLS_PER_HOUR calls an hour in all.
  * - Not while a project holds what gh depends on (Stage 3.4z, D117; security review S1): every call is refused, before
@@ -685,6 +688,100 @@ export function ghChecksFor(o: GhRunnerOptions, env: Record<string, string>): Gh
     throw new Error("gh runner: the shared checks were made for another gh, working folder or gh config");
   }
   return o.checks;
+}
+
+// ---- gh's stored token, for the masking (Stage 6.4u, D352; D348: the agent runs as the owner and can ask gh for it)
+/** The token reader's asks an hour (src/host-keys.ts asks at start, when gh's hosts.yml changes and every 5 minutes). */
+export const GH_TOKEN_ASKS_PER_HOUR = 120;
+/** A token ask's time, then SIGKILL (a local read: the keyring or hosts.yml). */
+export const GH_TOKEN_TIMEOUT_MS = 10_000;
+/** A token as GitHub makes them (gho_…, ghp_…, github_pat_…, an Enterprise server's 40 hex): what the reader takes. */
+export const GH_TOKEN_TEXT = /^[A-Za-z0-9_]{16,255}$/;
+/**
+ * `gh auth token` for host `h` ("github.com" or an Enterprise host, isHost) and, when given, account `user` (LOGIN):
+ * the token gh keeps for it, read locally (gh's keyring or hosts.yml). `--no-refresh` (gh 2.103 on): gh would otherwise
+ * refresh an expiring token over the network and store the new one; `noRefresh` false only for a gh that does not know
+ * the flag (it said "unknown flag"), which predates refreshable tokens. Neither the read allowlist (allowedGhArgs) nor
+ * the write one takes it: only createGhTokenReader runs it.
+ */
+export function ghTokenArgs(h: string, user?: string, noRefresh = true): string[] {
+  if (h !== GITHUB && !isHost(h)) throw new GhError("failed", "refused: not a host");
+  if (user !== undefined && !LOGIN.test(user)) throw new GhError("failed", "refused: not a login");
+  return ["auth", "token", "--hostname", h, ...(user !== undefined ? ["--user", user] : []), ...(noRefresh ? ["--no-refresh"] : [])];
+}
+/** Whether `args` is exactly an argv ghTokenArgs builds (the token reader's own check). */
+export function allowedGhTokenArgs(args: readonly string[]): boolean {
+  if (!Array.isArray(args) || args.length < 4 || args.length > 7 || args.some((a) => typeof a !== "string")) return false;
+  const noRefresh = args[args.length - 1] === "--no-refresh";
+  const user = args[4] === "--user" ? args[5] : undefined;
+  const built = tryBuild(() => ghTokenArgs(args[3]!, user, noRefresh));
+  return !!built && same(built, args);
+}
+/** Reads the token gh stores for a host (and account); undefined when there is none to take. A signal kills the gh. */
+export type GhTokenReader = (host: string, user?: string, signal?: AbortSignal) => Promise<string | undefined>;
+/**
+ * The stored-token reader (Stage 6.4u, D352): the token gh keeps for a host (and account), for src/host-keys.ts to
+ * register with the masking (src/server.ts is the only one that makes it: tests/host-keys.test.ts). The server's checks
+ * (the unsafe-project guard, gh's pinned file, gh's config: refused, undefined), its own budget
+ * (GH_TOKEN_ASKS_PER_HOUR), one at a time, GH_TOKEN_TIMEOUT_MS then SIGKILL (and on the caller's signal), gh's
+ * environment WITHOUT GH_TOKEN / GITHUB_TOKEN (gh would print that instead of the stored one; the runners register
+ * them; never the Enterprise ones: ghEnv passes none), the runners' working folder (never through a link). Undefined
+ * for anything but a token gh printed (exit 0, GH_TOKEN_TEXT on one line): none stored, signed out, gh missing, a
+ * refusal. A gh that does not know `--no-refresh` (its stderr says so, nothing else of it is looked at) is asked once
+ * more without it. What gh prints is never logged, returned elsewhere or put in an error; stderr is dropped.
+ */
+export function createGhTokenReader(o: { checks: GhChecks; env?: Record<string, string>; perHour?: number; timeoutMs?: number; now?: () => number }): GhTokenReader {
+  const env = withoutTokens(o.env ?? ghEnv());
+  // (as ghChecksFor: the checks looked at this gh's config)
+  if (o.checks.configDir !== ghConfigDir(env)) throw new Error("gh token reader: the checks were made for another gh config");
+  const calls = new RollingWindow(o.perHour ?? GH_TOKEN_ASKS_PER_HOUR, 3_600_000);
+  const now = o.now ?? Date.now, timeoutMs = o.timeoutMs ?? GH_TOKEN_TIMEOUT_MS;
+  const slots = new Semaphore(1);
+  /** One gh: its token, "old" (it does not know --no-refresh), or undefined. */
+  const once = async (path: string, args: string[], signal: AbortSignal | undefined): Promise<string | "old" | undefined> => {
+    if (!allowedGhTokenArgs(args) || allowedGhArgs(args)) return undefined;
+    const t = now();
+    if (calls.full(t)) return undefined;
+    calls.add(t);
+    let p: ReturnType<typeof Bun.spawn>;
+    try { p = Bun.spawn([path, ...args], { cwd: o.checks.cwd, env, stdin: "ignore", stdout: "pipe", stderr: "pipe" }); } catch { return undefined; }
+    let killed = false;
+    const kill = () => { killed = true; try { p.kill("SIGKILL"); } catch {} };
+    const timer = setTimeout(kill, timeoutMs);
+    signal?.addEventListener("abort", kill, { once: true });
+    try {
+      const cut = p.exited.then(() => Bun.sleep(PIPE_GRACE_MS));
+      const [out, err, code] = await Promise.all([
+        drain(p.stdout as ReadableStream<Uint8Array>, 64 * 1024, false, cut, kill),
+        drain(p.stderr as ReadableStream<Uint8Array>, 8 * 1024, true, cut),
+        p.exited,
+      ]);
+      if (killed || out.more) return undefined;
+      if (code !== 0) return args.includes("--no-refresh") && /unknown flag:? --no-refresh/.test(err.text) ? "old" : undefined;
+      const token = out.text.trim();
+      return GH_TOKEN_TEXT.test(token) ? token : undefined;
+    } finally { clearTimeout(timer); signal?.removeEventListener("abort", kill); }
+  };
+  return async (host, user, signal) => {
+    let args: string[];
+    try { args = ghTokenArgs(host, user); } catch { return undefined; }
+    const path = o.checks.path;
+    if (!path || signal?.aborted) return undefined;
+    await slots.take();
+    try {
+      try { o.checks.check(); } catch { return undefined; } // (the checks log a refusal once)
+      try { mkdirSync(o.checks.cwd, { recursive: true, mode: 0o700 }); } catch {}
+      let own = false;
+      try { own = lstatSync(o.checks.cwd).isDirectory(); } catch {}
+      if (!own) return undefined;
+      try { chmodSync(o.checks.cwd, 0o700); } catch {}
+      const got = await once(path, args, signal);
+      if (got !== "old") return got;
+      if (signal?.aborted) return undefined;
+      const again = await once(path, ghTokenArgs(host, user, false), signal);
+      return again === "old" ? undefined : again;
+    } finally { slots.give(); }
+  };
 }
 
 /** How long the gate trusts what `config get -h H user` said: signed in an hour, not signed in a minute. */

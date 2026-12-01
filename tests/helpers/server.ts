@@ -103,10 +103,11 @@ export const NO_GH = { PIAYN_GH: "/nonexistent/piayn-test-gh", GH_CONFIG_DIR: "/
  */
 export const NO_PI_DIR = { PI_CODING_AGENT_DIR: undefined } as const;
 /**
- * (Stage 6.4t, D352) The Pi folder of a CLI run (piaynCli) unless the test gives its own: none there. A CLI run keeps
- * the developer's HOME, so a `serve` that got as far as reading Pi's files would read the developer's.
+ * (Stage 6.4t–6.4u, D352) The Pi folder and the gh of a CLI run (piaynCli) unless the test gives its own: none. A CLI
+ * run keeps the developer's HOME, so a `serve` that got as far as reading Pi's files and asking gh for its token (the
+ * masking, src/host-keys.ts) would read the developer's and ask the developer's gh.
  */
-export const NO_PI_DIR_CLI = { PI_CODING_AGENT_DIR: "/nonexistent/piayn-test-pi-agent" } as const;
+export const NO_PI_DIR_CLI = { PI_CODING_AGENT_DIR: "/nonexistent/piayn-test-pi-agent", ...NO_GH } as const;
 /**
  * Every test server's price list unless the test gives its own (Stage 3.4f): none (PIAYN_PRICES_URL set to off). A test server
  * never fetches models.dev; the price tests serve tests/fixtures/models-dev-mini.json from a loopback Bun.serve.

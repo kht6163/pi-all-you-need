@@ -6,16 +6,24 @@
 // host-mode project's agent (its HOME the test home's, as every project's will be) cats them and gets [REDACTED] in its
 // tool result, the stored entry, the stub model's answer (what it was given) and the database's bytes; the server's
 // log names the file, never a value. Which values (piAgentSecrets) and when (createHostKeys) in process.
-// Every value here is made up (at most 42 characters: code rules §1); no real ~/.pi/agent is read: the server's HOME is
-// the test home's (tests/helpers/server.ts hostHomeEnv) and NO_PI_DIR drops a PI_CODING_AGENT_DIR of the caller's.
+// Stage 6.4u (D352): and gh's tokens: one gh stored in plain text in its hosts.yml (insecure storage), and the one it
+// keeps in the keyring (its default), which the server asks gh for (src/github.ts createGhTokenReader: `gh auth token
+// --hostname H [--user U] --no-refresh`, its own argv that neither gh allowlist takes, through the gh runners' checks,
+// without GH_TOKEN). Here the fake gh (tests/fixtures/fake-gh) answers from files of the test's gh config folder; the
+// host-mode agent cats them and gets [REDACTED].
+// Every value here is made up (at most 42 characters: code rules §1); no real ~/.pi/agent, gh config or keyring is
+// read: the server's HOME is the test home's (tests/helpers/server.ts hostHomeEnv), NO_PI_DIR drops a
+// PI_CODING_AGENT_DIR of the caller's, the gh is the fake and its config folder the test's.
 // Run:
 //   bun test tests/host-keys.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { createHostKeys, piAgentDir, piAgentLabel, piAgentSecrets } from "../src/host-keys.ts";
+import { allowedGhArgs, allowedGhTokenArgs, createGhChecks, createGhTokenReader, ghEnv, ghTokenArgs, type GhTokenReader } from "../src/github.ts";
+import { allowedGhWriteArgs } from "../src/github-write.ts";
+import { createHostKeys, ghHostsOf, piAgentDir, piAgentLabel, piAgentSecrets } from "../src/host-keys.ts";
 import { containsKnownSecret, maskExec } from "../src/mask.ts";
-import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
+import { cleanEnv, ROOT, TAG, tmpHome } from "./helpers/env.ts";
 import { client, sh, waitReply, type Client } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
 import { hostHomeOf, startServer, TEST_PROJECT, waitLog, type Srv } from "./helpers/server.ts";
@@ -172,17 +180,180 @@ describe("createHostKeys: at once, and as the files change", () => {
   });
 });
 
+describe("(Stage 6.4u) gh's token: the argv, hosts.yml, the reader, the rounds", () => {
+  const FAKE_GH = join(ROOT, "tests/fixtures/fake-gh");
+  /** A gh config folder for the fake gh: hosts.yml's text, stored tokens per "host" or "host-user". */
+  const ghFolder = (name: string, hosts: string, tokens: Record<string, string>) => {
+    const dir = join(tmp, name);
+    mkdirSync(join(dir, "fake"), { recursive: true });
+    writeFileSync(join(dir, "hosts.yml"), hosts);
+    for (const [k, v] of Object.entries(tokens)) writeFileSync(join(dir, "fake", `auth-token-${k}`), `${v}\n`);
+    return dir;
+  };
+  /** The server's checks and the reader over the fake gh with config `dir` (GH_TOKEN set: never passed on). */
+  const readerFor = (dir: string, o: { projects?: { path: string; name: string }[]; perHour?: number; path?: string } = {}) => {
+    const env = ghEnv({ PATH: process.env.PATH, HOME: join(tmp, "gh-home"), GH_CONFIG_DIR: dir, GH_TOKEN: `ghp_${fake("env")}` });
+    const checks = createGhChecks({ path: o.path ?? FAKE_GH, cwd: join(dir, "run"), home: join(tmp, "gh-piayn-home"), projects: () => o.projects ?? [], env, log: () => {} });
+    return createGhTokenReader({ checks, env, ...(o.perHour ? { perHour: o.perHour } : {}) });
+  };
+  const records = (dir: string) => { try { return readFileSync(join(dir, "gh.log"), "latin1").split("\x1f").filter(Boolean).map((r) => { const [a, b] = r.split("\x1e"); return { args: a!.split("\0").slice(5, -1), tokens: b!.split("\0").slice(0, 3) }; }); } catch { return []; } };
+
+  test("the argv: `auth token --hostname H [--user U] --no-refresh` only; neither gh allowlist takes it, it takes none of theirs", () => {
+    expect(ghTokenArgs("github.com")).toEqual(["auth", "token", "--hostname", "github.com", "--no-refresh"]);
+    expect(ghTokenArgs("ghe.example.com", "some-one")).toEqual(["auth", "token", "--hostname", "ghe.example.com", "--user", "some-one", "--no-refresh"]);
+    for (const bad of [["github.com", "a b"], ["Example.COM"], ["127.0.0.1"], ["github.com", "--hostname"], ["x.github.com"]] as [string, string?][]) expect(() => ghTokenArgs(...bad)).toThrow();
+    for (const a of [ghTokenArgs("github.com"), ghTokenArgs("ghe.example.com", "u1")]) expect([allowedGhTokenArgs(a), allowedGhArgs(a), allowedGhWriteArgs(a)]).toEqual([true, false, false]);
+    // (a gh before 2.103, which does not know the flag, predates refreshable tokens: the same argv without it)
+    expect(ghTokenArgs("github.com", "u1", false)).toEqual(["auth", "token", "--hostname", "github.com", "--user", "u1"]);
+    for (const a of [ghTokenArgs("github.com", undefined, false), ghTokenArgs("github.com", "u1", false)]) expect([allowedGhTokenArgs(a), allowedGhArgs(a), allowedGhWriteArgs(a)]).toEqual([true, false, false]);
+    for (const a of [["auth", "token"], ["auth", "token", "--hostname"], ["auth", "token", "--hostname", "github.com", "--no-refresh", "-u", "x"], ["auth", "token", "--hostname", "github.com", "--user", "--no-refresh"], ["auth", "token", "--user", "u1", "--hostname", "github.com"], ["auth", "status"], ["api", "user", "--jq", ".login"], ["api", "--method", "POST", "repos/o/n/issues/1/comments", "--input", "-"]]) expect(allowedGhTokenArgs(a)).toBe(false);
+  });
+
+  test("hosts.yml: the accounts to ask for (keyring), the tokens stored in plain text, a host gh cannot be asked about, not YAML", () => {
+    expect(ghHostsOf("github.com:\n    users:\n        alice:\n        bob-2:\n    git_protocol: https\n    user: alice\nghe.example.com:\n    users:\n        carol:\n            oauth_token: gho_plain1xyz0123456789\n    oauth_token: gho_plain1xyz0123456789\n    user: carol\n")).toEqual([
+      { host: "github.com", tokens: [], ask: ["alice", "bob-2"] },
+      { host: "ghe.example.com", tokens: ["gho_plain1xyz0123456789", "gho_plain1xyz0123456789"], ask: [] },
+    ]);
+    // gh before accounts (one per host): the host's token, or none (the active account is asked for)
+    expect(ghHostsOf("github.com:\n    oauth_token: 'gho_old0123456789abcdef'\n    user: x\nghe.corp.example:\n    user: y\n")).toEqual([{ host: "github.com", tokens: ["gho_old0123456789abcdef"], ask: [] }, { host: "ghe.corp.example", tokens: [], ask: [undefined] }]);
+    expect(ghHostsOf("not_a_host:\n    users:\n        a:\nGitHub.com:\n    user: z\ngithub.com:\n    users:\n        \"bad name\":\n        ok:\n")).toEqual([{ host: "not_a_host", tokens: [], ask: [] }, { host: "GitHub.com", tokens: [], ask: [] }, { host: "github.com", tokens: [], ask: ["ok"] }]);
+    // only GitHub-shaped tokens (an agent can write hosts.yml: a common string would be masked, and refuse tool calls,
+    // in every session), under any key ending in "token" (a refresh token beside it); an account whose value is no
+    // token is asked for
+    expect(ghHostsOf("github.com:\n    users:\n        alice:\n            oauth_token: \"a line of ordinary code here();\"\n        bob:\n            oauth_token: gho_bob0123456789abcdefgh\n            oauth_refresh_token: ghr_bob0123456789abcdefgh\n")).toEqual([{ host: "github.com", tokens: ["gho_bob0123456789abcdefgh", "ghr_bob0123456789abcdefgh"], ask: ["alice"] }]);
+    let bomb = "a0: &a0 [x, x, x, x, x, x, x, x, x, x]\n";
+    for (let i = 1; i < 12; i++) bomb += `a${i}: &a${i} [${Array(10).fill(`*a${i - 1}`).join(", ")}]\n`;
+    expect([ghHostsOf("{ not: [yaml"), ghHostsOf(bomb), ghHostsOf("- a\n- b\n"), ghHostsOf("")]).toEqual([[], [], [], []]);
+  });
+
+  test("the reader: the stored token per host and account, without GH_TOKEN and never a refresh; nothing for none stored, a token that is no token, no gh, a project that holds gh's config, the budget", async () => {
+    const dir = ghFolder("gh-reader", "github.com:\n    users:\n        alice:\n", { "github.com": `gho_${fake("r1")}`, "github.com-alice": `gho_${fake("r2")}`, "ghe.example.com": "two words\nand lines that are no token" });
+    const read = readerFor(dir);
+    expect(await read("github.com")).toBe(`gho_${fake("r1")}`);
+    expect(await read("github.com", "alice")).toBe(`gho_${fake("r2")}`);
+    expect([await read("github.com", "bob"), await read("ghe.example.com"), await read("ghe.other.example"), await read("not a host"), await read("github.com", "a b")]).toEqual([undefined, undefined, undefined, undefined, undefined]);
+    const r = records(dir);
+    expect(r.map((x) => x.args)).toEqual([["auth", "token", "--hostname", "github.com", "--no-refresh"], ["auth", "token", "--hostname", "github.com", "--user", "alice", "--no-refresh"], ["auth", "token", "--hostname", "github.com", "--user", "bob", "--no-refresh"], ["auth", "token", "--hostname", "ghe.example.com", "--no-refresh"], ["auth", "token", "--hostname", "ghe.other.example", "--no-refresh"]]);
+    expect(r.every((x) => x.tokens.join("") === "")).toBe(true); // (GH_TOKEN, GITHUB_TOKEN, GH_ENTERPRISE_TOKEN: none)
+    // no gh; a project that holds gh's config folder (the runners' guard, D117); the budget
+    expect(await readerFor(dir, { path: join(tmp, "no-gh") })("github.com")).toBeUndefined();
+    expect(await readerFor(dir, { projects: [{ path: dir, name: "holds-gh" }] })("github.com")).toBeUndefined();
+    const once = readerFor(dir, { perHour: 1 });
+    expect([await once("github.com"), await once("github.com")]).toEqual([`gho_${fake("r1")}`, undefined]);
+  });
+
+  test("the reader: a gh before 2.103 (\"unknown flag: --no-refresh\") is asked once more without the flag; a signal kills the gh it waits for", async () => {
+    const dir = ghFolder("gh-old", "github.com:\n    user: x\n", { "github.com": `gho_${fake("o1")}` });
+    writeFileSync(join(dir, "fake", "old-gh"), "");
+    const read = readerFor(dir);
+    expect(await read("github.com")).toBe(`gho_${fake("o1")}`);
+    expect(records(dir).map((x) => x.args)).toEqual([["auth", "token", "--hostname", "github.com", "--no-refresh"], ["auth", "token", "--hostname", "github.com"]]);
+    // (a gh that knows the flag and fails otherwise: not asked again)
+    rmSync(join(dir, "fake", "old-gh"));
+    expect(await read("github.com", "nobody")).toBeUndefined();
+    expect(records(dir)).toHaveLength(3);
+    // the caller's signal (the server stopping): the gh is killed, the answer undefined at once
+    writeFileSync(join(dir, "fake", "auth-sleep"), "8");
+    const ac = new AbortController();
+    const t0 = Date.now();
+    const asked = read("github.com", undefined, ac.signal);
+    await poll("the gh asked", () => records(dir).length === 4);
+    ac.abort();
+    expect(await asked).toBeUndefined();
+    expect(Date.now() - t0).toBeLessThan(10_000);
+    rmSync(join(dir, "fake", "auth-sleep"));
+  });
+
+  test("createHostKeys: hosts.yml's plain-text token at once, the keyring's asked for (ready settles after), again when hosts.yml changes and after ghAskMs; the log says counts and hosts only", async () => {
+    const dir = ghFolder("gh-rounds", "github.com:\n    users:\n        alice:\nghe.example.com:\n    oauth_token: gho_" + fake("p1") + "\n", { "github.com-alice": `gho_${fake("k1")}` });
+    const logs: string[] = [];
+    const read = readerFor(dir);
+    let asks = 0;
+    const counting: GhTokenReader = (h, u) => { asks++; return read(h, u); };
+    const keys = createHostKeys({ piDir: undefined, log: (l) => logs.push(l), checkMs: 0, watch: false, ghConfigDir: dir, ghToken: counting, ghAskMs: 60_000 });
+    expect(containsKnownSecret(`gho_${fake("p1")}`)).toBe(true); // (at once: no gh asked)
+    await keys.ready;
+    expect([asks, containsKnownSecret(`gho_${fake("k1")}`)]).toEqual([1, true]);
+    expect(logs).toEqual(["masking: gh's hosts.yml read: 1 token(s) masked", "masking: gh's stored token(s) masked: 1 (github.com)"]);
+    // the same hosts.yml, within ghAskMs: not asked again
+    keys.check();
+    await keys.ready;
+    expect(asks).toBe(1);
+    // another account signed in (gh writes hosts.yml): asked for both; only the new token is said
+    writeFileSync(join(dir, "fake", "auth-token-github.com-bob"), `gho_${fake("k2")}\n`);
+    writeFileSync(join(dir, "hosts.yml"), "github.com:\n    users:\n        alice:\n        bob:\n");
+    keys.check();
+    await poll("bob's token asked for", () => containsKnownSecret(`gho_${fake("k2")}`));
+    await poll("the round over", () => logs.length === 3 && asks === 3);
+    expect(logs[2]).toBe("masking: gh's stored token(s) masked: 1 (github.com)");
+    keys.close();
+    // after ghAskMs (a token gh refreshed in its keyring alone): asked again with no change to hosts.yml
+    const k2 = createHostKeys({ piDir: undefined, log: () => {}, checkMs: 0, watch: false, ghConfigDir: dir, ghToken: counting, ghAskMs: 1 });
+    await k2.ready;
+    const before = asks;
+    writeFileSync(join(dir, "fake", "auth-token-github.com-alice"), `gho_${fake("k3")}\n`);
+    await Bun.sleep(5);
+    k2.check();
+    await poll("asked again", () => asks >= before + 2 && containsKnownSecret(`gho_${fake("k3")}`));
+    k2.close();
+    expect(logs.join("\n")).not.toContain(TAG);
+  });
+
+  test("createHostKeys: a round that got no token (signed out, a locked keyring's time limit) is said once and not repeated until hosts.yml changes; the server's Enterprise tokens; close() ends the ask in flight", async () => {
+    const dir = ghFolder("gh-none", "github.com:\n    users:\n        nobody:\n", {});
+    const logs: string[] = [];
+    let asks = 0, last: Promise<string | undefined> = Promise.resolve(undefined);
+    const read = readerFor(dir);
+    const counting: GhTokenReader = (h, u, sig) => { asks++; return (last = read(h, u, sig)); };
+    const keys = createHostKeys({ piDir: undefined, log: (l) => logs.push(l), checkMs: 0, watch: false, ghConfigDir: dir, ghToken: counting, ghAskMs: 1, env: { GH_ENTERPRISE_TOKEN: fake("ent1"), GITHUB_ENTERPRISE_TOKEN: fake("ent2") } });
+    expect([containsKnownSecret(fake("ent1")), containsKnownSecret(fake("ent2"))]).toEqual([true, true]);
+    await keys.ready;
+    await Bun.sleep(5);
+    keys.check();
+    keys.check();
+    await keys.ready;
+    expect([asks, logs]).toEqual([1, ["masking: gh gave no token for 1 of 1 account(s) in hosts.yml (signed out, no gh, refused or no answer); not asked again until hosts.yml changes"]]);
+    // hosts.yml changes (a sign-in): asked again; a gh that hangs is killed by close()
+    writeFileSync(join(dir, "fake", "auth-sleep"), "8");
+    writeFileSync(join(dir, "hosts.yml"), "github.com:\n    users:\n        nobody:\n        somebody:\n");
+    keys.check();
+    await poll("the gh asked", () => records(dir).length === 2);
+    const t0 = Date.now();
+    keys.close();
+    // (the gh sleeping 8 s is killed: its ask ends at once, no token)
+    expect(await last).toBeUndefined();
+    expect(Date.now() - t0).toBeLessThan(5_000);
+    rmSync(join(dir, "fake", "auth-sleep"));
+  });
+
+  test("src/: only the server makes the token reader (src/server.ts), nothing else calls gh's `auth token`", () => {
+    const { readdirSync: ls } = require("node:fs");
+    const files: string[] = (ls(join(ROOT, "src"), { recursive: true }) as string[]).filter((f) => f.endsWith(".ts"));
+    const makers = files.filter((f) => /createGhTokenReader\(/.test(readFileSync(join(ROOT, "src", f), "utf8")));
+    expect(makers.sort()).toEqual(["github.ts", "server.ts"]);
+    const authToken = files.filter((f) => /["']auth["'],\s*["']token["']/.test(readFileSync(join(ROOT, "src", f), "utf8")));
+    expect(authToken).toEqual(["github.ts"]);
+  });
+});
+
 describe("over HTTP: a host-mode project's agent cats Pi's files", () => {
   const home = join(tmp, "home");
   const piDir = join(hostHomeOf(home), ".pi", "agent");
   const auth = { anthropic: { type: "oauth", access: fake("H1"), refresh: fake("H2"), expires: 1 }, openai: { type: "api_key", key: fake("H3") } };
   const VALUES = [fake("H1"), fake("H2"), fake("H3"), fake("H4")];
+  // (Stage 6.4u) gh: signed in to github.com as two accounts, both tokens in the keyring (the fake's files)
+  const ghConfig = join(tmp, "gh-config");
+  const GH_TOKENS = [`gho_${fake("G1")}`, `gho_${fake("G2")}`];
   let s: Srv, c: Client, sid = "";
   beforeAll(async () => {
+    mkdirSync(join(ghConfig, "fake"), { recursive: true, mode: 0o700 });
+    writeFileSync(join(ghConfig, "hosts.yml"), "github.com:\n    users:\n        piayn-owner:\n        piayn-other:\n    git_protocol: https\n    user: piayn-owner\n");
+    writeFileSync(join(ghConfig, "fake", "auth-token-github.com-piayn-owner"), `${GH_TOKENS[0]}\n`);
+    writeFileSync(join(ghConfig, "fake", "auth-token-github.com-piayn-other"), `${GH_TOKENS[1]}\n`);
     mkdirSync(piDir, { recursive: true, mode: 0o700 });
     writeFileSync(join(piDir, "auth.json"), JSON.stringify(auth, null, 2), { mode: 0o600 });
     writeFileSync(join(piDir, "cliproxyapi.json"), JSON.stringify({ baseUrl: "http://127.0.0.1:9", apiKey: fake("H4") }), { mode: 0o600 });
-    s = await startServer({ home, seedProject: true, env: { PIAYN_STUB_TPS: "4000" } });
+    s = await startServer({ home, seedProject: true, env: { PIAYN_STUB_TPS: "4000", PIAYN_GH: join(ROOT, "tests/fixtures/fake-gh"), GH_CONFIG_DIR: ghConfig } });
     c = client(s.base);
     expect((await c.post("/api/extensions", { id: "host-projects", on: true })).status).toBe(200);
     const off = await c.post(`/api/projects/${TEST_PROJECT}/sandbox`, { sandbox: false, path: realpathSync(join(home, "workspace")) });
@@ -223,5 +394,18 @@ describe("over HTTP: a host-mode project's agent cats Pi's files", () => {
     expect(String(t.output)).toContain('"access": "[REDACTED]"');
     expect(String(t.output)).not.toContain(rotated);
     expect(dbBytes().includes(Buffer.from(rotated))).toBe(false);
+  }, 40_000);
+
+  test("(Stage 6.4u) gh's tokens in its keyring: asked for when the server started, before any run; the agent that reads them gets [REDACTED] (before: as they were)", async () => {
+    // (the start waited for gh's first answers, at most 3 s: under load, the log says when they are in)
+    await waitLog(s, "masking: gh's stored token(s) masked: 2 (github.com)");
+    const t = await sh(c, sid, `cat '${join(ghConfig, "fake", "auth-token-github.com-piayn-owner")}' '${join(ghConfig, "fake", "auth-token-github.com-piayn-other")}'`);
+    // (the card's text hid a gho_ token before too, by the display's pattern; what the model got is stored)
+    expect(String(t.output)).toBe("[REDACTED]\n[REDACTED]\n");
+    for (const v of GH_TOKENS) expect(dbBytes().includes(Buffer.from(v))).toBe(false);
+    for (const v of GH_TOKENS) expect(s.log()).not.toContain(v);
+    // what the server's gh was asked: `auth token` per account, never a refresh, never with GH_TOKEN
+    const calls = readFileSync(join(ghConfig, "gh.log"), "latin1").split("\x1f").filter(Boolean).map((r) => r.split("\x1e")[0]!.split("\0").slice(5, -1));
+    expect(calls).toEqual([["auth", "token", "--hostname", "github.com", "--user", "piayn-owner", "--no-refresh"], ["auth", "token", "--hostname", "github.com", "--user", "piayn-other", "--no-refresh"]]);
   }, 40_000);
 });

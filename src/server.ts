@@ -41,7 +41,8 @@ import { acquireLock } from "./lock.ts";
 import { announceStopping, RESTART_CODE } from "./supervise.ts";
 import { versionInfo } from "./version.ts";
 import { createMaskMemo, errLine, maskAll, maskDeep, type MaskMemo, registerSecret, MIN_SECRET_LENGTH, setMaskLog, setTokenHashSource, takeShortSecretWarnings } from "./mask.ts";
-import { createHostKeys, piAgentDir, piAgentLabel } from "./host-keys.ts"; // the owner's keys outside this home masked (Stage 6.4t, D352)
+import { createGhTokenReader } from "./github.ts"; // gh's stored token, read for the masking only (Stage 6.4u, D352)
+import { createHostKeys, GH_START_WAIT_MS, piAgentDir, piAgentLabel } from "./host-keys.ts"; // the owner's keys outside this home masked (Stage 6.4t, D352)
 import { type ModelResult, PROVIDER_ID, thinkingWarning } from "./models.ts";
 import { ProviderError, ProviderStore } from "./provider.ts";
 import { createAllowlist, startProxy } from "./netproxy.ts";
@@ -449,8 +450,14 @@ export async function serve(opts: ServeOptions) {
   const ghRunners = githubRunners({ runDir: paths.run, log, home: paths.root, projects: () => projects.list() });
   // The owner's keys outside this home (Stage 6.4t, D352, src/host-keys.ts): Pi's files (~/.pi/agent) read now, before
   // any run resumes, and as they change; their secret values registered for masking (never logged; a file that will not
-  // do is left unread, the server runs on)
-  const hostKeys = createHostKeys({ piDir: piAgentDir(process.env), piLabel: piAgentLabel(process.env), log: (l) => log(l) });
+  // do is left unread, the server runs on). Stage 6.4u: and gh's tokens (hosts.yml's, and what gh keeps in the keyring:
+  // `gh auth token` through the gh runners' checks); the start waits for gh's first answers at most GH_START_WAIT_MS
+  const hostKeys = createHostKeys({ piDir: piAgentDir(process.env), piLabel: piAgentLabel(process.env), log: (l) => log(l), ghConfigDir: ghRunners.checks.configDir, ghToken: createGhTokenReader({ checks: ghRunners.checks }), env: process.env });
+  {
+    let waited: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([hostKeys.ready, new Promise<void>((r) => { waited = setTimeout(r, GH_START_WAIT_MS); })]);
+    clearTimeout(waited);
+  }
   // Waiting out provider limits (Stage 3.9u, D179, src/features/limits.ts): the gate over data/limits.json (600)
   const limits = createLimits({ file: join(paths.data, "limits.json"), log, ...(clockOffset ? { now: () => Date.now() + clockOffset } : {}), tuning: limitTuning(process.env.PIAYN_LIMIT_TUNING), simulate: process.env.PIAYN_LIMIT_SIMULATE }); // (3.9u2) simulated limits armed at start
   // openAgent's options: one option per line, alphabetical — parallel tracks insert at their slot (docs/coding-rules.md §4, server.ts format)

@@ -27,9 +27,22 @@
 // - Never shown: a value is never logged, written or answered; the log names the file and counts. A file that cannot
 //   be read or is not JSON is logged by name once per version, never its content (a JSON error's message quotes the
 //   text). Nothing here throws: a failure leaves the server running, the file unregistered.
+// (Stage 6.4u, D352) And gh's token: an agent can run `gh auth token` or read gh's hosts.yml as the owner. gh's
+// hosts.yml (in gh's config folder, the gh runners': src/github.ts ghConfigDir) is read as Pi's files are (a stat each
+// check, read when it changed): a token gh stored there in plain text (gh's insecure storage) is registered at once;
+// for every host and account it lists without one (gh's keyring, its default) the server asks the host's gh for it
+// (src/github.ts createGhTokenReader: `gh auth token --hostname H [--user U] --no-refresh`, a local read, through the gh
+// runners' checks) and registers the answer. Asked when the server starts (the start waits at most GH_START_WAIT_MS for
+// that first round), when hosts.yml changes and every GH_ASK_MS while the last round got a token (a token gh refreshed
+// in its keyring alone; a round that got none, as with a locked keyring, is not repeated until hosts.yml changes).
+// Only GitHub-shaped tokens (GH_TOKEN_TEXT) are taken from either, at most GH_VALUES_MAX in all: an agent can write
+// hosts.yml too, and a common string registered would be masked, and refuse tool calls, in every session. The server's
+// own GH_ENTERPRISE_TOKEN / GITHUB_ENTERPRISE_TOKEN (never given to gh: src/github.ts ghEnv) are registered too (the
+// runners register GH_TOKEN / GITHUB_TOKEN).
 import { closeSync, constants as fsc, fstatSync, openSync, readdirSync, readSync, statSync, watch, type FSWatcher } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
+import { GH_TOKEN_TEXT, GITHUB, isHost, LOGIN, type GhTokenReader } from "./github.ts";
 import { MIN_SECRET_LENGTH, registerSecret } from "./mask.ts";
 import { headerLooksSecret } from "./models.ts";
 
@@ -47,6 +60,15 @@ export const HOST_VALUES_MAX = 4096;
 export const VALUE_MAX = 16 * 1024;
 /** How often the files are looked at besides the folder's watch (ms). */
 export const CHECK_MS = 2_000;
+/** gh's hosts.yml: the most read, the hosts taken, the asks of one round, how often gh is asked again without a change. */
+export const GH_HOSTS_FILE_MAX = 256 * 1024;
+export const GH_HOSTS_MAX = 8;
+export const GH_ASKS_PER_ROUND = 16;
+export const GH_ASK_MS = 5 * 60_000;
+/** The most tokens taken from gh (hosts.yml's and gh's answers) in all. */
+export const GH_VALUES_MAX = 64;
+/** How long the server's start waits for the first round of gh's answers (they go on after it). */
+export const GH_START_WAIT_MS = 3_000;
 
 /** Pi's folder: PI_CODING_AGENT_DIR (as Pi takes it), else $HOME/.pi/agent (absolute paths only; HOME unset: the account's). */
 export function piAgentDir(env: Record<string, string | undefined>): string | undefined {
@@ -194,6 +216,37 @@ export function piAgentSecrets(name: string, text: string): { values: HostSecret
   return { values: out, short };
 }
 
+/**
+ * One host of gh's hosts.yml as the masking reads it (Stage 6.4u): its name, the tokens stored there in plain text (gh's
+ * insecure storage: the host's `oauth_token`, an account's under `users`), and the accounts to ask gh for (those under
+ * `users` without one; none listed and no token: the host's active one, undefined). Asks only for a host gh can be
+ * asked about (github.com or an Enterprise host, src/github.ts isHost) and a login (LOGIN).
+ */
+export type GhHostLogins = { host: string; tokens: string[]; ask: Array<string | undefined> };
+/** The hosts of gh's hosts.yml (`text`; pure). None when it is not YAML (Bun's parser refuses excessive aliasing). */
+export function ghHostsOf(text: string): GhHostLogins[] {
+  let doc: any;
+  try { doc = Bun.YAML.parse(text); } catch { return []; }
+  if (!doc || typeof doc !== "object" || Array.isArray(doc)) return [];
+  const out: GhHostLogins[] = [];
+  for (const [host, v] of Object.entries(doc as Record<string, any>)) {
+    if (out.length >= GH_HOSTS_MAX) break;
+    if (!v || typeof v !== "object" || Array.isArray(v)) continue;
+    const tokens: string[] = [], ask: Array<string | undefined> = [];
+    // every string a key ending in "token" holds (oauth_token; a refresh token gh may store beside it), GitHub-shaped
+    const tokensOf = (x: any): string[] => (x && typeof x === "object" && !Array.isArray(x)
+      ? Object.entries(x).filter(([k, t]) => /token$/i.test(k) && typeof t === "string" && GH_TOKEN_TEXT.test(t.trim())).map(([, t]) => (t as string).trim()) : []);
+    const own = tokensOf(v);
+    tokens.push(...own);
+    const users = v.users && typeof v.users === "object" && !Array.isArray(v.users) ? v.users as Record<string, any> : undefined;
+    if (users) for (const [u, uv] of Object.entries(users)) { const t = tokensOf(uv); if (t.length) tokens.push(...t); else ask.push(u); }
+    else if (!own.length) ask.push(undefined);
+    const askable = host === GITHUB || isHost(host);
+    out.push({ host, tokens, ask: askable ? ask.filter((u) => u === undefined || LOGIN.test(u)) : [] });
+  }
+  return out;
+}
+
 /** A file's identity as the checks compare it (inode, size, mtime, ctime). */
 type Stamp = string;
 const stampOf = (st: { ino: number; size: number; mtimeMs: number; ctimeMs: number }): Stamp => `${st.ino}:${st.size}:${st.mtimeMs}:${st.ctimeMs}`;
@@ -228,10 +281,20 @@ export type HostKeysOptions = {
   watch?: boolean;
   /** HOST_VALUES_MAX (tests). */
   maxValues?: number;
+  /** (Stage 6.4u) gh's config folder (its hosts.yml); undefined: gh's token is not looked for. */
+  ghConfigDir?: string;
+  /** gh's stored-token reader (src/github.ts createGhTokenReader); undefined: hosts.yml's plain-text tokens only. */
+  ghToken?: GhTokenReader;
+  /** GH_ASK_MS (tests). */
+  ghAskMs?: number;
+  /** The server's environment: its GH_ENTERPRISE_TOKEN / GITHUB_ENTERPRISE_TOKEN are registered (never given to gh). */
+  env?: Record<string, string | undefined>;
 };
 export type HostKeys = {
-  /** Looks at the files now (sync): a changed one is read again and its values registered. */
+  /** Looks at the files now (sync): a changed one is read again and its values registered (gh asked after, async). */
   check(): void;
+  /** Settles when the first round of gh's answers is in (at once without gh). Never rejects. */
+  readonly ready: Promise<void>;
   /** How many values were registered so far (counts only; tests and the log). */
   readonly registered: number;
   close(): void;
@@ -249,6 +312,17 @@ export function createHostKeys(o: HostKeysOptions): HostKeys {
   const say = (line: string) => { try { o.log(line); } catch {} };
   const where = (f: string) => `${o.piLabel ?? "~/.pi/agent"}/${shown(f)}`;
   const dropWatch = () => { try { watcher?.close(); } catch {} watcher = undefined; watchedIno = -1; };
+  /** One value of these files or gh's: registered once, within the cap; true when it is masked (new or not). */
+  const keep = (value: string, label: string): boolean => {
+    if (mine.has(value)) return true;
+    if (mine.size >= (o.maxValues ?? HOST_VALUES_MAX)) {
+      if (!capped) { capped = true; say(`masking: ${o.maxValues ?? HOST_VALUES_MAX} values of the owner's key files are masked; no more are taken until the server restarts`); }
+      return false;
+    }
+    if (!registerSecret(value, label)) return false;
+    mine.add(value);
+    return true;
+  };
 
   const readPi = () => {
     const dir = o.piDir;
@@ -287,31 +361,103 @@ export function createHostKeys(o: HostKeysOptions): HostKeys {
       if (!json) { say(`masking: ${where(name)} not read (not JSON)`); continue; }
       const { values, short } = piAgentSecrets(name, got.text);
       let n = 0;
-      for (const v of values) {
-        if (mine.has(v.value)) { n++; continue; }
-        if (mine.size >= (o.maxValues ?? HOST_VALUES_MAX)) {
-          if (!capped) { capped = true; say(`masking: ${o.maxValues ?? HOST_VALUES_MAX} values of the owner's key files are masked; no more are taken until the server restarts`); }
-          break;
-        }
-        if (registerSecret(v.value, where(name))) { mine.add(v.value); n++; }
-      }
+      for (const v of values) if (keep(v.value, where(name))) n++;
       if (n || short) say(`masking: ${where(name)} read: ${n} value(s) masked${short ? `; ${short} secret value(s) shorter than ${MIN_SECRET_LENGTH} characters are not masked` : ""}`);
     }
+  };
+
+  // ---- gh (Stage 6.4u)
+  /** hosts.yml's stamp last looked at ("unusable:<stamp>": logged once per version), its hosts, when gh was last asked. */
+  let ghStamp = "", logins: GhHostLogins[] = [], askedAt = -Infinity;
+  let asking: Promise<void> | undefined, again = false;
+  /** Whether the last round got a token (the timer asks again only then), what the log said of the rounds last. */
+  let gotLast = false, saidNone = "";
+  const ghAskMs = o.ghAskMs ?? GH_ASK_MS;
+  /** gh's tokens kept (hosts.yml's and gh's answers): at most GH_VALUES_MAX of the whole cap. */
+  const ghMine = new Set<string>();
+  let ghCapped = false;
+  const keepGh = (token: string, label: string): boolean => {
+    if (!GH_TOKEN_TEXT.test(token)) return false;
+    if (!ghMine.has(token) && ghMine.size >= GH_VALUES_MAX) {
+      if (!ghCapped) { ghCapped = true; say(`masking: ${GH_VALUES_MAX} of gh's tokens are masked; no more are taken until the server restarts`); }
+      return false;
+    }
+    if (!keep(token, label)) return false;
+    ghMine.add(token);
+    return true;
+  };
+  /** Kills the gh a round waits for when the keys are closed (the server stops). */
+  const stopping = new AbortController();
+  /** One round: gh asked for each account hosts.yml lists without a stored token (one at a time; a failure: nothing). */
+  const askRound = async () => {
+    const reader = o.ghToken;
+    if (!reader) return;
+    const asks = logins.flatMap((l) => l.ask.map((u) => [l.host, u] as const)).slice(0, GH_ASKS_PER_ROUND);
+    let fresh = 0, none = 0;
+    const hosts = new Set<string>();
+    for (const [host, user] of asks) {
+      if (closed) return;
+      let token: string | undefined;
+      try { token = await reader(host, user, stopping.signal); } catch { token = undefined; }
+      if (closed) return;
+      const known = !!token && ghMine.has(token);
+      if (!token || !keepGh(token, `gh's stored token (${host})`)) { none++; continue; }
+      if (!known) { fresh++; hosts.add(host); }
+    }
+    gotLast = none < asks.length;
+    if (fresh) say(`masking: gh's stored token(s) masked: ${fresh} (${[...hosts].join(", ")})`);
+    // (no token: signed out, no gh, a refusal, a locked keyring's time limit; said once until it changes)
+    const noneLine = none ? `masking: gh gave no token for ${none} of ${asks.length} account(s) in hosts.yml (signed out, no gh, refused or no answer)${gotLast ? "" : "; not asked again until hosts.yml changes"}` : "";
+    if (noneLine !== saidNone) { saidNone = noneLine; if (noneLine) say(noneLine); }
+  };
+  /** A round now (or once the one running ends: one more after it, whatever asked meanwhile). */
+  const askSoon = (): Promise<void> => {
+    if (!o.ghToken || closed) return Promise.resolve();
+    if (asking) { again = true; return asking; }
+    asking = (async () => {
+      do { again = false; askedAt = Date.now(); await askRound(); } while (again && !closed);
+    })().catch(() => {}).finally(() => { asking = undefined; });
+    return asking;
+  };
+  const readGh = () => {
+    if (!o.ghConfigDir) return;
+    const path = join(o.ghConfigDir, "hosts.yml");
+    let st;
+    try { st = statSync(path); } catch { if (ghStamp !== "missing") { ghStamp = "missing"; logins = []; } return; }
+    const stamp = stampOf(st);
+    if (ghStamp === stamp || ghStamp === `unusable:${stamp}`) {
+      if (logins.length && gotLast && Date.now() - askedAt >= ghAskMs) void askSoon();
+      return;
+    }
+    const got = st.isFile() && st.size <= GH_HOSTS_FILE_MAX ? readSmall(path, GH_HOSTS_FILE_MAX) : "unusable";
+    if (got === "missing") { ghStamp = "missing"; logins = []; return; }
+    if (got === "unusable") { ghStamp = `unusable:${stamp}`; say(`masking: gh's hosts.yml not read (not a regular file of at most ${GH_HOSTS_FILE_MAX} bytes, or unreadable)`); return; }
+    ghStamp = got.stamp;
+    logins = ghHostsOf(got.text);
+    let n = 0;
+    for (const l of logins) for (const t of l.tokens) if (keepGh(t, "gh's hosts.yml")) n++;
+    if (n) say(`masking: gh's hosts.yml read: ${n} token(s) masked`);
+    void askSoon();
   };
 
   const check = () => {
     if (closed) return;
     try { readPi(); } catch (e: any) { say(`masking: the owner's key files could not be checked (${typeof e?.code === "string" ? e.code : "error"})`); }
+    try { readGh(); } catch (e: any) { say(`masking: gh's hosts.yml could not be checked (${typeof e?.code === "string" ? e.code : "error"})`); }
   };
+  for (const k of ["GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"]) { const v = o.env?.[k]; if (v) registerSecret(v, `${k} (the server's environment)`); }
   check();
+  const ready = asking ?? Promise.resolve();
   const ms = o.checkMs ?? CHECK_MS;
   const timer = ms > 0 ? setInterval(check, ms) : undefined;
   (timer as any)?.unref?.();
   return {
     check,
+    ready,
     get registered() { return mine.size; },
     close() {
       closed = true;
+      stopping.abort();
       if (timer) clearInterval(timer);
       if (soon) clearTimeout(soon);
       dropWatch();

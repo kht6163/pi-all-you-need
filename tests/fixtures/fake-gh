@@ -16,6 +16,12 @@
 # username=x-access-token and the password $GH_CONFIG_DIR/fake/token holds (default "piayn-fake-token"), with the protocol
 # and host lines it was given; `erase` and `store` answer nothing. Each op is recorded in $GH_CONFIG_DIR/gh.cred when that
 # is a folder: the op, then the protocol= / host= lines it read, NUL-separated, ended by a 0x1e byte.
+# gh's stored token (Stage 6.4u, D352: the server reads it for its masking, src/github.ts createGhTokenReader):
+# `auth token --hostname H [--user U] --no-refresh` prints the content of $GH_CONFIG_DIR/fake/auth-token-H (with --user:
+# auth-token-H-U); without that file, gh's "no oauth token found" on stderr, exit 1. Without --no-refresh: exit 2 (the
+# server never asks gh to refresh a token), unless $GH_CONFIG_DIR/fake/old-gh is there: then it is a gh before 2.103,
+# which says "unknown flag: --no-refresh" (exit 1) to the flag and answers without it. $GH_CONFIG_DIR/fake/auth-sleep:
+# that many seconds first.
 # With $GH_CONFIG_DIR a folder, every call first runs `git status` where it was started, then is recorded in $GH_CONFIG_DIR/gh.log: cwd, GH_HOST, GH_REPO,
 # GH_PROMPT_DISABLED, GIT_CONFIG_KEY_0, then the arguments, NUL-separated, the call ended by a 0x1e byte, and after that
 # byte (Stage 3.4j) whether GH_TOKEN / GITHUB_TOKEN / GH_ENTERPRISE_TOKEN came with it: "tok"/"" each, NUL-separated, ended
@@ -50,6 +56,16 @@ if [ "$1" = auth ] && [ "$2" = git-credential ] && [ "$#" = 3 ]; then
     printf '%s\nusername=x-access-token\npassword=%s\n' "$lines" "$tok"
   fi
   exit 0
+fi
+if [ "$1" = auth ] && [ "$2" = token ] && [ "$3" = --hostname ]; then
+  if [ -f "$d/auth-sleep" ]; then sleep "$(cat "$d/auth-sleep")"; fi
+  if [ -f "$d/old-gh" ]; then
+    if [ "${@: -1}" = --no-refresh ]; then echo "unknown flag: --no-refresh" >&2; echo >&2; echo "Usage:  gh auth token [flags]" >&2; exit 1; fi
+  elif [ "${@: -1}" != --no-refresh ]; then echo "fake gh: refresh asked" >&2; exit 2; fi
+  f="$d/auth-token-$4"
+  if [ "$5" = --user ]; then f="$f-$6"; fi
+  if [ -f "$f" ]; then cat "$f"; exit 0; fi
+  echo "no oauth token found for $4" >&2; exit 1
 fi
 if [ "$1" = config ] && [ "$2" = get ] && [ "$3" = -h ] && [ "$5" = user ]; then
   if [ -f "$d/host-$4" ]; then cat "$d/host-$4"; exit 0; fi
