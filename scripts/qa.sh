@@ -250,7 +250,7 @@ SL=$(newsess)
 send $SL "STUB_TOOL:write $(jq -cn --rawfile c "$LW/orig.txt" '{path:"look/w.txt",content:$c}')"; wait_idle $SL
 check "r3 write: byte-identical" cmp -s "$LW/orig.txt" "$LW/w.txt"
 # GUIDE.md's masking section (since Stage 3.6d the lookalikes live there; the whole GUIDE.md is over the 128 KiB argv cap)
-sed -n '/^### Secrets and masking/,/^### Projects and the sandbox/p' GUIDE.md > "$LW/masking-src.md"
+sed -n '/^### Secrets and masking/,/^### Projects: what the agent can reach/p' GUIDE.md > "$LW/masking-src.md"
 send $SL "STUB_TOOL:write $(jq -cn --rawfile c "$LW/masking-src.md" '{path:"look/masking.md",content:$c}')"; wait_idle $SL
 check "GUIDE.md masking section (its example keys/JWT/sk- names) written through the write tool byte-identical" bash -c "grep -q 'sk-ant-' '$LW/masking-src.md' && grep -q 'xoxb-' '$LW/masking-src.md' && cmp -s '$LW/masking-src.md' '$LW/masking.md'"
 send $SL 'STUB_READ_EDIT:look/edit.css'; for _ in $(seq 1 100); do [ "$(state $SL | jq '[.items[]|select(.type=="tool")]|length')" -ge 3 ] && [ "$(state $SL | jq -r .busy)" = false ] && break; sleep 0.1; done

@@ -17,6 +17,7 @@ overview, screenshots and a quick start, see the [README](README.md).
   - [Thinking level](#thinking-level)
   - [Code mode setting](#code-mode-setting)
   - [Running under a supervisor](#running-under-a-supervisor)
+  - [Running as a systemd user service](#running-as-a-systemd-user-service)
 - [Providers and models](#providers-and-models)
   - [Adding a provider](#adding-a-provider)
   - [Signing in when piayn runs on another machine](#signing-in-when-piayn-runs-on-another-machine)
@@ -38,10 +39,9 @@ overview, screenshots and a quick start, see the [README](README.md).
   - [Uploads](#uploads)
   - [CSRF](#csrf)
   - [Secrets and masking: two levels](#secrets-and-masking-two-levels)
-  - [Projects and the sandbox](#projects-and-the-sandbox)
-  - [Projects without a sandbox](#projects-without-a-sandbox)
-  - [The bash sandbox](#the-bash-sandbox)
-  - [Sandbox network](#sandbox-network)
+  - [Projects: what the agent can reach](#projects-what-the-agent-can-reach)
+  - [The bash tool](#the-bash-tool)
+  - [Network](#network)
   - [File tools: read / write / edit](#file-tools-read--write--edit)
   - [Crash safety for processes](#crash-safety-for-processes)
   - [Single instance](#single-instance)
@@ -143,23 +143,27 @@ to the next message of every session that follows it, without a restart. By defa
 
 ### Projects
 
-**Projects** (pi-pocket style). Every session belongs to a project: a host folder its tools work in and are confined
-to. There is **no default project**: add a folder (e.g. `~/code/app`) as a project and start sessions in it (with no
-project yet, "새 세션" opens the folder picker and asks you to add one first); each session's
-`read` / `write` / `edit` / `bash` see only that folder (see **Projects and the sandbox** under **Security model**).
+**Projects** (pi-pocket style). Every session belongs to a project: a host folder its tools start in. There is **no
+default project**: add a folder (e.g. `~/code/app`) as a project and start sessions in it (with no project yet,
+"새 세션" opens the folder picker and asks you to add one first). Each session's `read` / `write` / `edit` / `bash`
+work in that folder **on this computer, as the user the server runs as**: relative paths start there, but nothing keeps
+the agent inside it (there is no sandbox; see **Projects: what the agent can reach** under **Security model**).
 **Any** folder can be a project: there are no path rules (`/`, `$HOME`, `~/.ssh`, `$PIAYN_HOME` and its `data/` with
-`credentials.json` included), and nothing inside a project is hidden from its tools.
-> **WARNING:** any peer allowed to reach piayn (with `--auth off`: every allowed loopback / Tailscale peer, no login)
-> can browse every folder the server user can read and open **any host folder as a project, including your whole home
-> folder and piayn's own `$PIAYN_HOME/data/`** (provider keys and sign-ins in `credentials.json`, `provider-key`, the
-> login token hash, the session database) or `~/.ssh`, where the agent can read, change and (through the egress proxy)
-> send out those files. Use `--auth token` whenever anyone but you can reach the port.
+`credentials.json` included).
+> **WARNING:** the agent has your account's power. It can read and change every file the server user can (your other
+> projects, `~/.ssh`, `~/.pi`, piayn's own `$PIAYN_HOME/data/` with provider keys and sign-ins), reach every address
+> this computer can, and call piayn's own API (switch extensions on, approve an MCP server, confirm a push).
+> Confirmation dialogs keep you in the loop; they do not stop an agent that follows bad instructions. Masking hides
+> the exact values of known keys in what it reads, nothing more.
 >
-> **WARNING:** the sandbox confines the agent, not what *you* later run in its project. Anything it writes there runs
-> **outside the sandbox, as you**, once you act on it: git hooks (`.git/hooks/*`), `.git/config` entries git executes
-> (`core.fsmonitor`, `core.pager`, `core.hooksPath`, `core.sshCommand`, aliases, filters), `.envrc` with direnv, editor
-> task/launch files, `Makefile` and `package.json` scripts. Before running git or tools in a project an agent worked in,
-> check `git config --local -l` and `.git/hooks`, or run git as
+> **WARNING:** any peer allowed to reach piayn (with `--auth off`: every allowed loopback / Tailscale peer, no login)
+> can run such an agent, browse every folder the server user can read and open **any host folder as a project**. Use
+> `--auth token` whenever anyone but you can reach the port.
+>
+> What the agent writes runs later as you too: git hooks (`.git/hooks/*`), `.git/config` entries git executes
+> (`core.fsmonitor`, `core.pager`, `core.hooksPath`, `core.sshCommand`, aliases, filters), `.envrc` with direnv,
+> editor task/launch files, `Makefile` and `package.json` scripts. Before running git or tools in a project an agent
+> worked in, check `git config --local -l` and `.git/hooks`, or run git as
 > `git -c core.fsmonitor=false -c core.hooksPath=/dev/null ...`.
 
 ### Keeping an existing Pi models.json
@@ -224,9 +228,9 @@ off). See **Security model > Code mode**.
 
 ### Running under a supervisor
 
-Run the server with a real Bun binary installed under `/usr` (such as `/usr/local/bin/bun`): the bubblewrap sandbox
-mounts `/usr` read-only and spawns `process.execPath` inside the sandbox to run the file helper (`src/fs-helper.ts`), so
-a Bun binary under `$HOME` (`~/.bun/bin/bun`) is not visible inside the sandbox.
+Any Bun 1.4 binary runs the server: its file helpers (`src/fs-helper.ts`) and language servers run with the same one
+(`process.execPath`). (Until Stage 6.4 the sandbox showed only `/usr`, so the server's Bun had to live there, such as
+`/usr/local/bin/bun`.)
 
 **`serve --supervise`** runs the server as a child of a small supervisor (`src/supervise.ts`; the child gets the same
 arguments and `PIAYN_SUPERVISED=1`). The child is started again **at once** when it exits 75 (a restart asked for by
@@ -240,6 +244,53 @@ an exit that hangs) is killed (SIGKILL) and that code still decides: a restart s
 (`PIAYN_SUPERVISE_STOP_MS` changes the 30 s, for tests). Without
 `--supervise` the restart route answers 409 `not_supervised` and the settings card is hidden. `PIAYN_SUPERVISED=1`
 counts only together with the supervisor's IPC channel, so the variable left in a shell does not turn restarts on.
+
+### Running as a systemd user service
+
+On Linux with systemd, run piayn as a **user service** (Stage 6.4n–6.4p, D350, `src/service.ts`): it starts at boot,
+restarts after a failure, and every process it started ends with it.
+
+```bash
+bun bin/piayn.ts service print --host <your Tailscale IP> --port 8788     # shows the unit, writes nothing
+bun bin/piayn.ts service install --host <your Tailscale IP> --port 8788   # writes ~/.config/systemd/user/piayn.service
+systemctl --user daemon-reload
+systemctl --user enable --now piayn
+journalctl --user -u piayn -f                                            # its log (logs/server.log has it too)
+```
+
+`service install [--force] [serve options]` writes `piayn.service` (644) in `$XDG_CONFIG_HOME/systemd/user` (default
+`~/.config/systemd/user`): `ExecStart=<this Bun> <this checkout>/bin/piayn.ts serve --supervise <serve options>` in this
+checkout, `KillMode=control-group`, `Restart=on-failure` with `RestartSec=5` (not after exit 2, a bad option, or 3, the
+home in use: starting again changes neither), `After=network-online.target`. The serve options are checked as `serve`
+checks them (`--host`, `--port`, `--auth`, `--model`, `--thinking`, `--code-mode`, `--allowed-host`, `--home` made
+absolute, `--secure-cookie`; `--supervise` is always there). The unit gets this shell's `PATH` and the `PIAYN_*`
+settings set here, never a key: a key your `models.json` names as `$VAR` goes in with `systemctl --user edit piayn`
+(`[Service]`, `Environment=NAME=value`). A unit that is already there and differs is shown and kept unless `--force`.
+**piayn never runs `systemctl`**: it prints the next commands. `service uninstall [--force]` removes the unit (not while
+it is enabled; one piayn did not write only with `--force`).
+
+**Switching over** from a server you run by hand (in tmux, say): stop it first (Ctrl+C, and wait until the supervisor
+and the server have exited: while another piayn holds the home the service exits 3 and is not started again), run
+`service install` with the same options from the checkout you want to run, then `systemctl --user daemon-reload &&
+systemctl --user enable --now piayn` and check the address (`curl http://<host>:<port>/`). `loginctl enable-linger`
+keeps it running after you log out and starts it at boot (the install says so when lingering is off). **Undo**:
+`systemctl --user disable --now piayn && bun bin/piayn.ts service uninstall && systemctl --user daemon-reload`, then
+start it by hand as before.
+
+**Day to day**: `systemctl --user status piayn`; the log is `journalctl --user -u piayn -f` (no terminal shows it);
+`systemctl --user restart piayn` restarts the supervisor too, while Settings > General > **서버 다시 시작** restarts only
+the server (enough for new code in the checkout). To change the options: `service install --force …`, then
+`systemctl --user daemon-reload && systemctl --user restart piayn`.
+
+**What the service adds**: every process the server starts is in the unit's cgroup, so all of them end when the unit
+stops or its supervisor dies, also the daemons a command started with `setsid`, which the reaper at start-up cannot
+reach. When the server exits to be started again (a restart, a crash), the supervisor stops what it left in the cgroup
+(SIGTERM, 3 s, SIGKILL) before it starts the new one, and says so once in the log ("running as the systemd service
+…"). It does that only as the unit's main process (`INVOCATION_ID`, `SYSTEMD_EXEC_PID` and its cgroup are checked),
+never in tmux or a login shell, whose cgroup holds your own processes. Stopping the unit (`systemctl --user stop`, a
+reboot) signals every process in it at once, so a command that is running then ends with a signal; a restart from the
+app does not. A user manager has no `network-online.target`: a Tailscale address that is not up yet fails the start
+(exit 1) and `Restart=` tries again every 5 s.
 
 ## Providers and models
 
@@ -438,9 +489,9 @@ alias of `off`; any other value exits 2). The login-token code is unchanged and 
   **Behind `tailscale serve`, Funnel or a reverse proxy, use `--auth token`** (such a hop connects from loopback, so
   every visitor would pass the peer-address check).
   **Who can reach it with auth off**: Tailscale is the only gate. Any other device on your tailnet, and nodes or
-  users a machine was **shared** with (shared-in nodes/users), can open the UI and run the agent (which can run
-  commands in the sandbox and edit any project, browse your host folders and **add any allowed host folder as a
-  project**) if your tailnet ACLs let them reach this port; with a loopback bind
+  users a machine was **shared** with (shared-in nodes/users), can open the UI and run the agent (which runs
+  commands on this computer as the server's user and can change any file that user can), browse your host folders
+  and **add any allowed host folder as a project** if your tailnet ACLs let them reach this port; with a loopback bind
   (127.0.0.1) every other process and user on this box can. Restrict it with Tailscale ACLs, or use `--auth token`.
 - **`token`**: exactly the 1.7 behavior described under **Auth** below (login token, cookie, Bearer, lockout), and the
   bind rule: loopback (`127.0.0.0/8`, `::1`, `localhost`) or any Tailscale address (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`), plus one specific extra IP
@@ -475,7 +526,7 @@ can change the CLIProxyAPI address; the server logs each change with the peer, n
 only to a saved endpoint's own origin: `GET <base URL>/models` when **모델 찾기** is pressed, and the model requests of its
 models. Every request (both kinds) goes through one fetch that checks the origin, resolves the name (5 s) and requires
 every address to be in the class the endpoint was saved with (public, loopback, tailnet, private, as remote MCP:
-`netproxy.ts addressClass`; a link-local / metadata / reserved / mapped address is never allowed, a non-public class only
+`src/addresses.ts addressClass`; a link-local / metadata / reserved / mapped address is never allowed, a non-public class only
 after the owner confirmed it), refuses piayn's own ports, DevTools, docker and the clouds' service addresses, connects to
 exactly the checked IP (no DNS rebinding between the check and the connection), never follows a redirect, sends no
 cookies and no proxy, and requires https for a public address. **모델 찾기** has 10 s and 5 MiB; its errors are fixed
@@ -500,9 +551,9 @@ covered**: tokens an SDK fetches internally (Vertex ADC / service-account access
 STS tokens), which piayn never sees; and keys shorter than 16 characters (the sign-in card warns). A typed key is
 registered for masking even if it turns out wrong, so a peer can add strings to the mask set (display only).
 **Callback ports**: subscription sign-ins listen on the server's `127.0.0.1` (ports 53692, 1455, 1456 or random;
-`PI_OAUTH_CALLBACK_HOST` changes the host) while the card is open; sandboxed tools cannot reach them (own network
-namespace), another local process on the server could race a callback. One sign-in at a time, 10 minutes at most,
-cancelled 2 minutes after the page stops polling, and cancelling frees the port. Provider settings in the server's
+`PI_OAUTH_CALLBACK_HOST` changes the host) while the card is open; the agent's tools run on this computer and can
+reach them like any other local process, so a command or another local process could race a callback. One sign-in
+at a time, 10 minutes at most, cancelled 2 minutes after the page stops polling, and cancelling frees the port. Provider settings in the server's
 environment (e.g. `AZURE_OPENAI_BASE_URL`) are read by pi-ai from `process.env` whatever piayn does; such rows show as
 env / ambient without a logout button.
 
@@ -547,7 +598,7 @@ Bun's server-wide limit equals the upload cap, so no other route accepts more th
 
 **Uploads** (attachments, `src/upload.ts`): stored in the session's project as `.piayn/uploads/<session id>/<name>`
 (the project that took over the old default project also still reads its old `uploads/<session id>/<name>`), with an ASCII slug
-name (`[A-Za-z0-9][A-Za-z0-9._-]{0,99}`: basename only, no leading dot or dash), written by the sandbox file helper
+name (`[A-Za-z0-9][A-Za-z0-9._-]{0,99}`: basename only, no leading dot or dash), written by the file helper
 with an exclusive create (`O_CREAT|O_EXCL|O_NOFOLLOW`): an upload never overwrites a file (an existing name gets
 `-2`, `-3`, …) and never writes through a symlink; a symlinked `.piayn`, `uploads` or `uploads/<id>` is refused (409
 `not_plain`). Limits: 10 MiB per file (the read tool's cap, so the agent can read every upload), 200 files per
@@ -689,194 +740,140 @@ logs a warning naming where it came from (never the value).
   in SQLite and sent to the model as is**; the UI and logs hide the vendor-shaped ones (`db_password = hunter2xyz`
   is shown too: no name-based guessing) (private keys are not hidden
   anywhere since 1.9). Correct code and working edits were chosen over
-  pattern-guessing on the execution path. Keep real third-party credentials out of the work folder, or register
-  them as known secrets, or use `--sandbox-net allowlist` (below).
+  pattern-guessing on the execution path. Keep real third-party credentials where the agent cannot read them (it
+  can read every file of the server's user: run piayn as a user of its own for that), or register them as known
+  secrets. Masking is not a boundary: it hides exact values, and an agent that transforms one gets it unmasked.
 - **The file viewer's Download is not masked** (Stage 5.0p): it saves a file's bytes as they are, a `.env` with its
   values too, the same access as opening the session's folder. The viewer's text, inline images (`/raw`, refused when
   they hold a known secret) and HTML previews stay masked.
 
-### Projects and the sandbox
+### Projects: what the agent can reach
 
-**Projects and the sandbox** (`src/projects.ts`, `src/project-sandbox.ts`). A project is **any host folder** the
-server user can read and enter: **there are no path rules** (user's decision). `/`, `$HOME`, `$PIAYN_HOME` and its
-`data/`, `logs/`, `homes/`, credential folders (`~/.ssh`, `~/.gnupg`, `~/.aws`, ...), system and runtime folders
-(`/usr`, `/tmp`, `/proc`, ...), a folder inside or containing another project: all are accepted. Only validity is
-checked, on the `realpath` (symlinks resolved first): an absolute path that exists, is a directory, and is readable
-and searchable (`path_no_access` otherwise); one project per realpath (`project_exists`). **Write access is not
-required**: a read-only folder becomes a project whose writes fail; the folder picker marks it read-only (the
-`writable` flag of `GET /api/fs`) but still opens it. The folder picker (`GET /api/fs`, `POST /api/fs/mkdir`) lists
-and creates folders anywhere the server user can (still at most 1000 entries / 2 s per listing, small bodies, the
-Origin and Content-Type checks). Each session is bound to one project at creation and its tools see **only that
-folder**, but **everything inside it**: there are no path masks, so a project at `$HOME` shows `~/.ssh`, `~/.pi` and
-`~/.piayn/data/credentials.json` to the agent. One bwrap layout, shell script (`data/run/sh/<id>`) and file-helper
-pool per project (helpers are never shared between projects: the TOCTOU defence relies on a mount namespace that
-holds only that root; at most 4 helpers per project, 16 in total, an idle project's pool is stopped after 10 minutes).
-Exact known secret values in tool output are still masked (`maskExec` / `maskAll`, below): that is value masking,
-not path hiding.
-> **WARNING:** any peer allowed to reach piayn (with `--auth off`, every allowed loopback / Tailscale peer without a
-> login) can browse your host folders (`GET /api/fs`) and open **any host folder as a project, including `$HOME`,
-> `~/.ssh` and piayn's own `$PIAYN_HOME/data/`** (credentials.json, provider-key, the login token hash, the session
-> database), where the agent can read and change those files and, through the egress proxy, send them out. A project
-> at `/tmp` or `/run/user/<uid>` also exposes the unix sockets there (tmux, the D-Bus session bus, X11). A project
-> that contains `$PIAYN_HOME/data/run` (`/`, `$HOME` when piayn lives in `~/.piayn`, `$PIAYN_HOME`, `data/`) lets
-> the agent rewrite piayn's own host-side sandbox launchers (`data/run/sh/<id>`, the entry script, the file helper),
-> which run as you: in such a project the sandbox is no longer a boundary. Use `--auth token` whenever anyone but
-> you can reach the port.
+**Projects** (`src/projects.ts`). A project is **any host folder** the server user can read and enter: **there are no
+path rules** (user's decision). `/`, `$HOME`, `$PIAYN_HOME` and its `data/`, `logs/`, `homes/`, credential folders
+(`~/.ssh`, `~/.gnupg`, `~/.aws`, ...), system and runtime folders (`/usr`, `/tmp`, `/proc`, ...), a folder inside or
+containing another project: all are accepted. Only validity is checked, on the `realpath` (symlinks resolved first): an
+absolute path that exists, is a directory, and is readable and searchable (`path_no_access` otherwise); one project per
+realpath (`project_exists`). **Write access is not required**: a read-only folder becomes a project whose writes fail;
+the folder picker marks it read-only (the `writable` flag of `GET /api/fs`) but still opens it. The folder picker
+(`GET /api/fs`, `POST /api/fs/mkdir`) lists and creates folders anywhere the server user can (still at most 1000
+entries / 2 s per listing, small bodies, the Origin and Content-Type checks). Each session is bound to one project at
+creation and its tools start in that folder (its worktree if it has one).
 
-> **WARNING: files the agent writes run unsandboxed when you use them.** Projects are real folders such as your
-> repositories, so the agent can plant `.git/hooks/*` or `.git/config` entries (`core.fsmonitor`, `core.pager`,
-> `core.hooksPath`, `core.sshCommand`, filters, aliases) that a plain `git status` / `git checkout` you run later
-> executes as you, with no bwrap; likewise `.envrc` (direnv), editor task files, `Makefile` and `package.json` scripts.
-> piayn itself runs no git or other project command on the host, so there is no automatic escape; the risk is your
-> next command there. Check `git config --local -l` and `.git/hooks` first, or run
-> `git -c core.fsmonitor=false -c core.hooksPath=/dev/null ...`. (`.git/hooks` and `.git/config` are not mounted
-> read-only in the sandbox: the agent's own git use needs `.git/config` writable, and it could rename `.git` and
-> recreate it anyway.) Before projects the agent could write only inside `$PIAYN_HOME/workspace`.
+**There is no sandbox** (since Stage 6.4, D348 / D351: bubblewrap and its network proxy are gone). The tools of a local
+project run **on this computer, as the user the server runs as** (`src/project-sandbox.ts`, `src/host-shell.ts`):
+bash, the file tools (any path: relative ones against the session's folder, `~` your real `HOME`), background tasks,
+`!cmd`, goal checks, language servers and piayn's own git calls in the project's folders. piayn's own git (the Changes
+view, the Files tile, branches, worktrees, the delete confirmation) runs with `core.fsmonitor=false`,
+`core.hooksPath=/dev/null`, no system or global git config (`~/.gitconfig`, `~/.config/git/config`) and no lazy fetch,
+so no hook, filter or merge driver runs when piayn looks; the agent's own git keeps your config. The commands'
+environment is built, not inherited: `PATH`, your real `HOME`, `LANG`, `TERM`, `TZ`, `USER` / `LOGNAME` and, when set,
+`XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS` and `SSH_AUTH_SOCK` (so git, `gh` and ssh use your sign-ins); none of the
+server's other variables (provider keys, `PIAYN_*`). The network is this computer's: loopback, the LAN and your tailnet
+included, no proxy (see **Network** below). `umask` is 022 (files the agent writes are 644, folders 755), although the
+server itself runs with 077. A project on an SSH host runs its tools there, as the account you connect with.
 
-Special roots: `/` as a project is bound first, so the sandbox's read-only `/usr`, `/proc`, `/dev` and private
-`/tmp` and `/run` still go over it (the host's `/tmp` and `/run` are not visible there). A project at `/run` itself
-cannot start its sandbox (bwrap would have to create `/run/piayn` in the host's `/run`); its tool calls fail cleanly.
+**The agent has your account's power** (accepted with D348, the owner's decision):
+
+- It can read and change every file you can: your other projects, `~/.ssh`, `~/.pi`, gh's sign-in, and piayn's own
+  `$PIAYN_HOME/data/` (provider keys and sign-ins in `credentials.json` and `provider-key`, endpoint and MCP secrets,
+  the session database, the settings). As the same user it can read the server's environment too
+  (`/proc/<pid>/environ`).
+- It can send anything to anywhere this computer can reach, and talk to every service here (loopback ports, Docker,
+  the D-Bus session bus, an ssh agent).
+- It can call **piayn's own HTTP API**: with `--auth off` it is an allowed loopback peer, and with `--auth token` it can
+  make itself a token as you (`piayn token`). So it can switch extensions on, approve an MCP server, confirm a PR
+  comment or a push, change providers and start other sessions. **Confirmation dialogs keep you in the loop; they are
+  not a boundary** against an agent that follows bad instructions (a web page, a file in the repository, an MCP
+  server's answer).
+- **Masking** (above) replaces the exact values of known secrets (piayn's keys and sign-ins, the secrets in Pi's
+  `~/.pi/agent` files, gh's tokens) in everything the agent reads, so a plain `cat` of such a file does not hand them
+  to the model or the transcript. It is not a boundary either: a value the agent transforms (`base64`, a cut, a
+  reversed string) is not recognized.
+- What it leaves behind runs later, as you: git hooks (`.git/hooks/*`), `.git/config` entries git executes
+  (`core.fsmonitor`, `core.pager`, `core.hooksPath`, `core.sshCommand`, aliases, filters), `.envrc` with direnv, editor
+  task / launch files, `Makefile` and `package.json` scripts, a crontab or a systemd unit. Before you run git or other
+  tools in a project an agent worked in, check what it changed (`git config --local -l`, `.git/hooks`), or run git as
+  `git -c core.fsmonitor=false -c core.hooksPath=/dev/null ...`.
+
+To keep the agent away from your own files and sign-ins, run piayn as a user of its own (with its own `HOME` and
+`PIAYN_HOME`): the agent then has that user's power, not yours.
+> **WARNING:** anyone who can reach piayn can run such an agent, and through it run commands on this computer as the
+> server's user. With `--auth off` that is every allowed peer without a login: every process and user on this machine
+> with a loopback bind, and with a Tailscale bind every device your tailnet ACLs let reach the port (shared-in nodes
+> and users included). They can also browse every folder the server user can read (`GET /api/fs`) and open any of them
+> as a project. Use `--auth token` whenever anyone but you can reach the port.
 
 **Every tool call re-checks its project**: the stored realpath must still resolve to itself (a component swapped for a
-symlink: `project_replaced`) and exist as a directory (`project_missing`); otherwise the call ends with a clean
-tool error and the server keeps running. A session's project is fixed (moving a session is not supported yet).
-Projects may nest, so an agent in an outer project can swap an inner project's folder (or a component of its path)
-for a symlink; the re-check catches that before the next tool call, but a swap between that check and bwrap's mount
-is possible (bwrap follows symlinks when it mounts).
-Inside the sandbox `umask` is 022 (files the agent writes in a project are 644, directories 755), although the server
-itself runs with 077. `HOME` is `/run/piayn/home` (`$PIAYN_HOME/homes/<id>`) in every project. Uploads go to
+symlink: `project_replaced`) and exist as a directory (`project_missing`); otherwise the call ends with a clean tool
+error and the server keeps running. A session's project is fixed (moving a session is not supported yet). Uploads go to
 `<project>/.piayn/uploads/<session id>/` (add `.piayn/` to its `.gitignore`); removing a project from the list deletes
 nothing on disk.
 
-### Projects without a sandbox
+### The bash tool
 
-**Host mode** (Stage 4.7c, `src/host-mode.ts`; switch `host-projects`, off by default). With the switch on, settings >
-Projects shows each local project's sandbox and a button to turn it off (a shield with a slash) or back on; a
-confirmation names the folder (the server refuses one for another folder). While the switch is on, **a local project
-you add starts without a sandbox** (Stage 4.7d; the projects you had before keep their own setting; turn one back on in
-settings > Projects) — the folder picker says so before you add one. The topbar's project chip of a session whose
-project runs without a sandbox carries the same shield with a slash. Such a project's tools run **on this machine as the server's user, with no bwrap**:
-bash, the file tools (any path, relative ones in the session's folder, `~` your real `HOME`), background tasks,
-`!cmd`, goal checks, language servers and piayn's own git calls in its folder (Stage 4.7h: piayn's own git — the
-changes panel, files, branches, worktrees — reads no global git config, `~/.gitconfig` nor `~/.config/git/config`,
-so no filter or merge driver set there runs when piayn looks; the agent's own git keeps your config). Their environment is still built, not
-inherited: `PATH`, your real `HOME`, `LANG`, `TERM`, `TZ`, `USER`/`LOGNAME` and, when set, `XDG_RUNTIME_DIR`,
-`DBUS_SESSION_BUS_ADDRESS` and `SSH_AUTH_SOCK` (so git, `gh` and ssh use your sign-ins); none of the server's other
-variables (provider keys, `PIAYN_*`) — though such an agent can read piayn's own files and keys like anything else of
-yours. The network is the host's (loopback included, no proxy). Each command leads its own session (a pidfile under
-`data/run/pgids/host/<project id>/`): Stop or a timeout kills its process group; turning the switch or the project's
-setting off, removing the project, a guard below and the next server start kill every process still in its session
-(a background child too); a child that starts a session of its own (`setsid`, a daemon, `systemd-run --user`) is not
-reached. The prompt says the project has no sandbox. Use it for a project whose own tools need what a sandbox cannot
-give: tests that start bwrap sandboxes themselves (on Ubuntu, AppArmor's `bwrap-userns-restrict` keeps a bwrap from
-starting inside a bwrap), services on this machine's loopback, your sign-ins. Turning the switch off puts every such project back in its
-sandbox at once (the setting stays); an SSH remote project has no such setting. Guards keep a project sandboxed while a
-sandboxed agent could reach what its host commands run or read (a `.git/config` filter piayn's own `git status` runs,
-a test file, your dotfiles): a project that holds or lies inside `$PIAYN_HOME/data`, or a sandboxed project that holds
-your `HOME`, keeps every project sandboxed; a sandboxed project that holds this project's folder or lies inside it keeps
-this one sandboxed (settings > Projects says which). Files other projects' agents wrote elsewhere stay yours to check
-before a host-mode agent runs them.
-> **WARNING:** with `--auth off`, anyone who can reach the server can run commands on this machine as you through a
-> project without a sandbox. A model that follows bad instructions (a web page, an MCP server's answer) can change
-> anything your account can. Every change of the setting, and every project added without a sandbox, is logged with the
-> peer's address.
+**bash** runs the command with `/bin/bash` through the project's shell script (`data/run/sh/<project id>`, 700) in the
+session's folder: 120 s unless the call passes `timeout` (at most 1800 s; a server or a watcher belongs in a background
+task), and the model gets the end of the output, at most 400 lines / 16 KB, with a notice of what was dropped. Nothing
+of it is written to a file (no spill: what an older version left in `data/run/spill/` is deleted when the server
+starts). Stop, Esc or the timeout kills the command's process group.
 
-### The bash sandbox
+### Network
 
-**bash sandbox** (bubblewrap): only `/usr`, a few `/etc` files and the session's project folder are visible; private
-pid/ipc/uts/user/cgroup **and network** namespaces; environment cleared to `PATH HOME LANG TERM TZ` (`HOME` =
-`/run/piayn/home`, the project's own `homes/<id>`) plus the proxy variables below. Nothing inside
-the project folder is hidden (no tmpfs masks; a project that contains `$PIAYN_HOME`, `~/.pi` or `~/.ssh` shows
-them). Timeout capped at 120 s, output
-tail capped at 16 KB / 400 lines.
-
-### Sandbox network
-
-**Sandbox network** (`--sandbox-net proxy|allowlist|off`, env `PIAYN_SANDBOX_NET`, default `proxy`): the sandbox has its own
-network namespace with only `lo`, so host services (Docker on 2375, Chrome DevTools, X11 abstract sockets,
-CLIProxyAPI, anything on 127.0.0.1 or a private IP) are unreachable directly. In `proxy` mode the server runs an
-HTTP/CONNECT proxy (`src/netproxy.ts`) that listens **only on a unix socket** (`data/run/proxy/proxy.sock`, dir 700),
-bind-mounted into the sandbox at `/run/piayn/proxy.sock`. A tiny forwarder started by the sandbox entry script listens
-on `127.0.0.1:3128` **inside the sandbox's netns** (never on the host) and relays to the socket; `HTTP(S)_PROXY`,
-`http(s)_proxy`, `npm_config_proxy`, `npm_config_https_proxy` point at it. The proxy resolves the hostname once,
-checks every resolved address, and connects to exactly the checked IP (no re-resolution, so no DNS rebinding). It
-allows CONNECT to port 443, plain `http://` only to port 80 (one request per connection), and, **in `proxy` mode only**,
-CONNECT to port 80 for clients that tunnel `http://`; it never follows
-redirects (a redirect the client follows is a new, re-checked request). Denied: 0/8, 10/8, 100.64/10 (incl.
-Tailscale), 127/8, 169.254/16, 172.16/12, 192.168/16, 192.0.0/24, documentation/benchmark ranges, 224/4 and above
-(multicast, reserved, broadcast), `::`, `::1`, fc00::/7, fe80::/10, fec0::/10, ff00::/8, IPv4-mapped/compatible,
-NAT64 64:ff9b::/96 and 6to4 with a denied embedded IPv4, 64:ff9b:1::/48, Teredo, and the box's own addresses (read
-from the local interfaces), plus IPv6 100::/64 (discard), 2001:10::/28 (ORCHID) and 3fff::/20 (documentation). A
-hostname is denied if any of its addresses is (e.g. `localhost`, `localtest.me`). Hardening: DNS lookups time out
-after 5 s; the request head must arrive within 10 s (absolute deadline) and is capped at 16 KB cumulative; bare LF or
-bare CR line endings, `Transfer-Encoding` (with or without `Content-Length`), and anything but a single numeric
-`Content-Length` are rejected (400); a forwarded plain-HTTP request gets `Host` rewritten to the URL's host,
-hop-by-hop and `Proxy-*` headers dropped and `Connection: close`; exactly `Content-Length` body bytes are relayed.
-Closing the client destroys the upstream connection (also during DNS/connect). Deny responses are generic
-(`piayn proxy: destination not allowed` / `… bad request`); the reason and resolved IPs go only to `logs/proxy.log`,
-and `logs/server.log` gets a one-line summary per denial (`sandbox proxy denied <target>: <reason>`, no addresses).
-In `allowlist` mode the hostname must also be listed in `$PIAYN_HOME/sandbox-allowlist.txt` (re-read when it
-changes). Format: one entry per line, `#` comments and blank lines ignored, case-insensitive; `example.com` matches
-exactly that host; `*.example.com` matches subdomains only (not `example.com` itself); IP literals match only when
-listed exactly; a trailing dot (`example.com.`) is ignored on both the entry and the request; lines that are not a
-hostname, `*.suffix` or IP literal are skipped with a warning in `logs/server.log` and `logs/proxy.log`. The IP
-deny rules still apply to listed hosts (listing `127.0.0.1` or `localtest.me` does not open
-them). The default mode stays `proxy` (the single line `DEFAULT_SANDBOX_NET` in `src/sandbox.ts`).
-**Recommendation**: use `allowlist` when the work folder will hold `.env` files, credentials or private code: in
-`proxy` mode anything the agent can read it can also send to any public host. Limitation: the allowlist checks the
-hostname the client asks for (CONNECT target / URL host). **CONNECT to port 80 is refused in `allowlist` mode**
-(`CONNECT :80 refused in allowlist mode` in the logs): inside an opaque tunnel the client could send any `Host` to
-the same shared CDN IP and reach a site that is not listed; plain `http://` goes through the forward path instead,
-where `Host` is rewritten to the checked hostname. The TLS SNI inside a CONNECT :443 tunnel is not inspected, so an
-allowed CDN-fronted host can still be used for domain fronting over https to another site behind the same CDN; list
-narrow hosts, not broad CDN wildcards. In `off` mode there is no
-socket and no proxy: no network at all. No server credential is involved.
-Node: the box's `/usr/bin/node` (v20) ignores `HTTPS_PROXY` for built-in `fetch`. In `proxy`/`allowlist` mode the
-sandbox sets `NODE_OPTIONS=--require /run/piayn/node-proxy.cjs`, a preload that installs undici's
-`EnvHttpProxyAgent({ proxyTunnel: false })` as fetch's global dispatcher, using the undici copy npm already ships
-(`/usr/local/lib/node_modules/npm/node_modules/undici`; nothing installed, no network on load; silently skipped if
-absent). `https://` is tunnelled with CONNECT :443; `http://` is sent as a plain absolute-form request through the
-forward path (Host forced to the URL's host, one request per connection, `Connection: close`), so node `fetch`
-reaches public `http://` and `https://` hosts in both `proxy` and `allowlist` mode. Elsewhere, use undici's `ProxyAgent` or Node ≥ 24
-with `NODE_USE_ENV_PROXY=1`.
+The tools use this computer's network as it is, the same as any program you run: no network namespace, no proxy, no
+allowlist. Until Stage 6.4 the sandbox had a network of its own, reached through piayn's egress proxy
+(`--sandbox-net proxy|allowlist|off`); that is gone. `--sandbox-net` and `PIAYN_SANDBOX_NET` are still accepted for one
+release, with a warning, and change nothing; an old `$PIAYN_HOME/sandbox-allowlist.txt` and `logs/proxy.log` stay where
+they are, unused. The **server's own** requests (the price list, saved endpoints, remote MCP servers, package
+registries, GitHub) keep their checks, described with each feature.
 
 ### File tools: read / write / edit
 
-**read / write / edit**: every path is first resolved with `realpath` on the host and must stay inside the session's
-project (`../`, absolute paths, symlinks and dangling symlinks pointing out are refused, with clear errors; `~` is
-refused: "use a path relative to the project"). The actual
-I/O then runs in a long-lived helper (`src/fs-helper.ts`, bundled at start) inside the same bwrap sandbox (no
-network), so a symlink swapped in after the check (TOCTOU) resolves inside the sandbox's mount namespace where host
-files do not exist. The helper refuses to open non-regular files (FIFO, socket, device) for read/write/append, so a
-FIFO can't hang it: the helper opens the path with `O_NONBLOCK`, `fstat`s that descriptor and, for whole-file reads,
-reads from the same descriptor (no swap between check and read). **Size cap**: one constant, `MAX_FILE_BYTES` =
-10 MiB (`src/fs-helper.ts`), for whole-file reads (`edit`, which then diffs the file in the server process) and for any
-single read window (the `read` tool already reads files in truncated windows; images are capped too). It is checked
-with `fstat` before any content is read, so a 300 MB file fails in milliseconds with `file_too_large` (edit:
-`Could not edit file: … Error code: file_too_large.`) and the server never holds or diffs it. Whole-file reads then
-read at most `MAX_FILE_BYTES + 1` bytes from that descriptor, so a file that grows after the `fstat` still fails
-with `file_too_large` instead of being read in full. Limitation (FIFO TOCTOU): a path swapped for a FIFO between the
-host-side check and the helper's open is still refused by `O_NONBLOCK` + `fstat`; in the worst case a call blocks
-until its 30 s deadline, then that helper is killed and replaced. Helpers form a small pool and each serves one call at a time (up to 8 busy, 2 kept warm), so a
-call that hits its 30 s deadline, or a helper that prints a line that is not valid JSON, only fails that call: that
-helper is killed and replaced while other calls carry on. Abnormal helper deaths in the last minute delay the next
-start (100 ms, doubling, max 5 s); a slot is reserved during that delay (never more than 8 helpers), a pool stopped
-meanwhile starts nothing, a helper that is not ready within 10 s is killed, and each failure counts once. A `read`
-tool reader (open/info/read/scan/close) **leases one helper exclusively** for its lifetime, so readers of concurrent
-sessions never share or mix helper state; the helper is released on close and killed on error, timeout, or when the reader has not been used for
-60 s (measured from its last call; logged as `fs binary reader <n> idle for 60s, reclaimed`). Using a closed or
-reclaimed reader fails with `reader is closed`. The `__sleep` and `__fds` test RPCs exist only in test builds of the helper. Tool calls run one at a time (`toolExecution: "sequential"`). Temp-file prefixes are confined too.
+**read / write / edit** take any path the server user can reach: a relative one is resolved against the session's
+folder, `~` is your real `HOME`, and `../`, absolute paths and symlinks go wherever they point (there are no path
+rules). The actual I/O runs in a long-lived helper process on this computer (`src/fs-helper.ts`, bundled at start),
+never in the server, so a FIFO or a huge file can only hold up a helper. Helpers get the commands' environment and die
+with the server (`setpriv --pdeathsig`). The helper refuses to open non-regular files (FIFO, socket, device) for
+read/write/append, so a FIFO can't hang it: the helper opens the path with `O_NONBLOCK`, `fstat`s that descriptor and,
+for whole-file reads, reads from the same descriptor (no swap between check and read). **Size cap**: one constant,
+`MAX_FILE_BYTES` = 10 MiB (`src/fs-helper.ts`), for whole-file reads (`edit`, which then diffs the file in the server
+process) and for any single read window (the `read` tool already reads files in truncated windows; images are capped
+too). It is checked with `fstat` before any content is read, so a 300 MB file fails in milliseconds with
+`file_too_large` (edit: `Could not edit file: … Error code: file_too_large.`) and the server never holds or diffs it.
+Whole-file reads then read at most `MAX_FILE_BYTES + 1` bytes from that descriptor, so a file that grows after the
+`fstat` still fails with `file_too_large` instead of being read in full. Limitation (FIFO TOCTOU): a path swapped for a
+FIFO between the server's look and the helper's open is still refused by `O_NONBLOCK` + `fstat`; in the worst case a
+call blocks until its 30 s deadline, then that helper is killed and replaced. The helpers form **one pool for the whole
+server** (`src/fs-pool.ts`: every project's file tools, PiP's uploads and the Archify viewer) and each serves one call
+at a time (up to 8 busy, 2 kept warm), so a call that hits its 30 s deadline, or a helper that prints a line that is
+not valid JSON, only fails that call: that helper is killed and replaced while other calls carry on (a slow session
+can still keep the others waiting for a free helper). Abnormal helper deaths in the last minute delay the next start
+(100 ms, doubling, max 5 s); a slot is reserved during that delay (never more than 8 helpers), a pool stopped meanwhile
+starts nothing, a helper that is not ready within 10 s is killed, and each failure counts once. A `read` tool reader
+(open/info/read/scan/close) **leases one helper exclusively** for its lifetime, so readers of concurrent sessions never
+share or mix helper state; the helper is released on close and killed on error, timeout, or when the reader has not
+been used for 60 s (measured from its last call; logged as `fs binary reader <n> idle for 60s, reclaimed`). Using a
+closed or reclaimed reader fails with `reader is closed`. The `__sleep` and `__fds` test RPCs exist only in test builds
+of the helper. Tool calls run one at a time (`toolExecution: "sequential"`). The tool runtime's own temp files
+go to `data/run/spill/` (700), not to `/tmp`.
 
 ### Crash safety for processes
 
-**Crash safety for processes**: each sandbox leads its own process group and records `pid pgid starttime` in
-`data/run/pgids/`. `--die-with-parent` plus the private pid namespace kill every child and grandchild (including
-`setsid nohup …`) when the server dies. On startup, leftover groups are SIGKILLed only if the leader still has the
-recorded pgid and start time (a reused PID is never hit). Interrupted tool calls are not rerun; the model and the UI
+**Crash safety for processes**: every command a project runs (bash, `!cmd`, a background task, a goal check, a language
+server) leads its own session and process group and records `pid pgid starttime` in
+`data/run/pgids/host/<project id>/` (the server's own helpers such as push's and MCP's git and installs: in
+`data/run/pgids/`). Stop, a timeout or removing the project kills that group and what is still in its session. The
+command's leader and the file helpers get `setpriv --pdeathsig`, so they die with the server. On startup, leftover
+groups and sessions are SIGKILLed only if the leader still has the recorded pgid and start time (a reused PID is never
+hit). A child that leaves its session (`setsid`, a daemon, `systemd-run --user`) is out of reach of all that: run the
+server as a **systemd user service** (see [Running as a systemd user service](#running-as-a-systemd-user-service)) and
+every process it started, those included, ends with the service, and its supervisor clears what a server left behind
+before it starts the server again. For one release the start also kills the bubblewrap sandboxes an older piayn left
+running for this home (orphans only, logged as a count). Interrupted tool calls are not rerun; the model and the UI
 see "interrupted" (the UI derives it from pi-durable's tool-result diagnostics codes `interrupted`/`abandoned`;
-`aborted` shows as aborted). Unhandled rejections are logged (masked); an uncaught exception is logged (masked) and
-the process exits 70 so a supervisor restarts it cleanly. bwrap is resolved in one place (`PIAYN_BWRAP` or `PATH`,
-then `realpath`).
+`aborted` shows as aborted). Unhandled rejections are logged (masked); an uncaught exception is logged (masked) and the
+process exits 70 so a supervisor restarts it cleanly. The start warns when `/usr/bin/setsid` (the projects' shells need
+it) or `/usr/bin/setpriv` (the parent-death signal) is missing.
 
 ### Single instance
 
@@ -885,7 +882,7 @@ restart after `kill -9` is never blocked and a reused PID can't fake a live owne
 
 ### Limits: thinking blocks
 
-Limits: `/usr` is visible read-only. **Thinking blocks**: the raw thinking text is stored in SQLite (and resent to the
+**Thinking blocks**: the raw thinking text is stored in SQLite (and resent to the
 provider verbatim with its signature); it is masked only for display. Exception: if it contains an exact known secret,
 the text is masked and the signature dropped. pi-ai replays an unsigned block as plain text, and Anthropic rejects a
 thinking-enabled tool loop whose continued assistant turn lacks a signed thinking block (400), so piayn then sends the
@@ -914,7 +911,7 @@ The `codemode` tool is pi-durable's code mode extension (`@earendil-works/pi-dur
   arguments; its row on the script card shows the masked arguments, masked before they are cut), and the script's own
   outcome (`text()` output, its error, `store()` values) is masked before it is stored, so a value built inside the VM
   never reaches SQLite either.
-  Inner calls run in the session's project with that project's sandbox (the same `envFor`), exactly as direct calls do.
+  Inner calls run in the session's project on this computer (the same `envFor`), exactly as direct calls do.
 - **Inner calls are serialized per session**: `bash`, `write` and `edit` hold a per-session exclusive lock, `read` a
   shared one (reads may overlap), so a script's parallel calls never race each other, as direct calls never do
   (`toolExecution: "sequential"`).
@@ -970,7 +967,7 @@ no session open (those that need one are dimmed).
 
 **Done when** (goals): `/until bun test`, the session ⋯ menu's "Done when…" or the header's work chip (Change… / Set a
 goal… in its popover) set a check command for the session. After each of the agent's final answers the server runs it
-in the project's sandbox, in the session's folder (its worktree if any), with the agent's network, 10 minutes at most.
+on this computer like the agent's commands, in the session's folder (its worktree if any), 10 minutes at most.
 Exit 0: a note says the goal is met and it is cleared. Otherwise the agent gets the end of the output (exact known
 secrets masked) as its next message and keeps going, 5 checks at most, then a note says it stopped. Stop drops the goal;
 plan mode skips the check; a check cut off by a server restart is not run again (the agent is told so). The work chip
@@ -1486,7 +1483,7 @@ with its own default and warning).
 | `pr-watch` | off | watches a session's GitHub pull requests with a read-only `gh` |
 | `push` | off | server-side GitHub push dialog (`/push`, session menu): previews commits, diffstat and warnings from a quarantine repository and pushes from a server mirror |
 | `pr-comment` | off | the `pr_comment` tool: the agent proposes a comment on the session's PR; only a comment you approve in the confirmation dialog is posted with `gh` |
-| `host-projects` | off | a local project you add while it is on starts without a sandbox, and settings > Projects turns a project's sandbox off (after a confirmation) or back on: such a project's tools run on this machine as you (see [Projects without a sandbox](#projects-without-a-sandbox)) |
+| `host-projects` | off | changes nothing since Stage 6.4: every local project's tools run on this computer as the server's user (see [Projects: what the agent can reach](#projects-what-the-agent-can-reach)); the switch and settings > Projects' sandbox row go away in this release |
 | `subagents` | on | the `subagent` tool (spawn / message / stop / list): named background helper sessions in the same project that report back to their parent |
 | `teams` | off | the `team` tool: the lead starts named members, which are real sessions listed in the sidebar under their lead; a member's answer to the lead's message comes back to the lead by itself |
 | `session-tags` | off | labels on sessions: chips on their rows, a filter by the list's search that keeps the sessions with every chosen tag, and the search and the launcher find sessions by them (edit them from a session's ⋯ menu or the launcher); off hides them, they stay stored |
