@@ -512,6 +512,14 @@
     "cleanup.cardTitle": "Archived sessions",
     "cleanup.cardHint": "Remove the worktrees of archived sessions not used for a while, or delete the sessions, all at once. What goes and its size show first.",
     "cleanup.open": "Clean up archived sessions…",
+    "cleanup.homesLine": "{count, plural, one {# per-project HOME folder from before 6.4 is left ({size}); no tool uses it now.} other {# per-project HOME folders from before 6.4 are left ({size}); no tool uses them now.}}",
+    "cleanup.homesDelete": "Delete the old HOME folders…",
+    "cleanup.homesAskTitle": "Delete the old HOME folders?",
+    "cleanup.homesAskBody": "This deletes {count, plural, one {# project folder} other {# project folders}} under PIAYN_HOME/homes ({size}), with what the agent left in that HOME before 6.4 (shell history, caches, settings). It cannot be undone.",
+    "cleanup.homesYes": "Delete",
+    "cleanup.homesDone": "{count, plural, one {# old HOME folder deleted.} other {# old HOME folders deleted.}}",
+    "cleanup.homesPartly": "{count, plural, one {# old HOME folder deleted} other {# old HOME folders deleted}}; {failed} could not be (read-only files, maybe).",
+    "cleanup.homesFailed": "Could not delete the old HOME folders: {error}",
 
     // ---- cliproxy
     // settings > providers: the CLIProxyAPI card

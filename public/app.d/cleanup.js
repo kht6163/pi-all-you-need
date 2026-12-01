@@ -247,6 +247,46 @@ function cuCardText() {
   card.querySelector(".card-title").textContent = t("cleanup.cardTitle");
   card.querySelector(".cu-card-hint").textContent = t("cleanup.cardHint");
   card.querySelector(".cu-open span").textContent = t("cleanup.open");
+  cuHomesRender();
+}
+
+// ---- (Stage 6.5o, D354) the old per-project HOME folders ($PIAYN_HOME/homes/<project id>, from before 6.4): a line and
+// a button on the same card while there are any (GET /api/cleanup/homes), deleted after a confirmation (POST)
+let cuHomes = null; // {folders, bytes (null: not known)}, or null (not asked yet, or the ask failed)
+async function cuHomesLoad() {
+  try { cuHomes = await api("/api/cleanup/homes"); } catch (err) { if (loggedOut(err)) return; cuHomes = null; }
+  cuHomesRender();
+}
+const cuHomesSize = (h) => (h && typeof h.bytes === "number" ? formatBytes(h.bytes) : t("cleanup.sizeNA"));
+function cuHomesRender() {
+  const box = $("cu-homes");
+  if (!box) return;
+  const n = cuHomes && Number.isInteger(cuHomes.folders) ? cuHomes.folders : 0;
+  box.hidden = !n;
+  if (!n) return;
+  box.querySelector(".cu-homes-line").textContent = t("cleanup.homesLine", { count: n, size: cuHomesSize(cuHomes) });
+  box.querySelector(".cu-homes-del span").textContent = t("cleanup.homesDelete");
+}
+async function cuHomesDelete() {
+  const h = cuHomes;
+  if (!h || !h.folders) return;
+  const ok = await confirmDanger({
+    title: () => t("cleanup.homesAskTitle"),
+    body: () => [["cf-warn", t("cleanup.homesAskBody", { count: h.folders, size: cuHomesSize(h) })]],
+    ok: () => t("cleanup.homesYes"),
+    cancel: () => t("cleanup.cancel"),
+  });
+  if (!ok) return;
+  try {
+    const r = await api("/api/cleanup/homes", { method: "POST", body: "{}" });
+    const removed = Number(r && r.removed) || 0, failed = Number(r && r.failed) || 0;
+    if (failed) setSpMsg(() => t("cleanup.homesPartly", { count: removed, failed }), "error");
+    else setSpMsg(() => t("cleanup.homesDone", { count: removed }), "ok");
+  } catch (err) {
+    if (loggedOut(err)) return;
+    setSpMsg(() => t("cleanup.homesFailed", { error: requestErrorText(err.code, err.message, err.params) }), "error");
+  }
+  await cuHomesLoad();
 }
 function cuCard(tab) {
   if (tab !== "projects" || $("cu-card")) return;
@@ -262,9 +302,19 @@ function cuCard(tab) {
   b.type = "button";
   b.append(icon("archive"), el("span"));
   b.onclick = () => openCleanup();
-  card.append(h, el("p", "field-hint cu-card-hint"), b);
+  const homes = el("div", "cu-homes");
+  homes.id = "cu-homes";
+  homes.hidden = true;
+  const hb = el("button", "btn btn-outline cu-homes-del");
+  hb.id = "cu-homes-del";
+  hb.type = "button";
+  hb.append(icon("folder"), el("span"));
+  hb.onclick = () => void cuHomesDelete();
+  homes.append(el("p", "field-hint cu-homes-line"), hb);
+  card.append(h, el("p", "field-hint cu-card-hint"), b, homes);
   list.after(card);
   cuCardText();
+  void cuHomesLoad();
 }
 App.on("settingsTab", cuCard, 26);
 App.on("launcher", (L) => L.act(t("cleanup.title"), "archive", () => { leaveSettings(); openCleanup(); }, { keywords: "clean up cleanup archived sessions worktrees delete disk space" }), 86);

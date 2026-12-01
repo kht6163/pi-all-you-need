@@ -164,7 +164,10 @@ describe("the archived sessions' cleanup (Stage 6.0l, D334)", () => {
     for (const [occ, n] of Object.entries(o[0]!.closeOn)) expect([occ, overlayRegs(app).filter((x) => x.closeOn[occ] === n).length]).toEqual([occ, 1]);
   });
   test("the question is asked in the sheet (confirmDanger would close it), the run goes in batches, a run is not left by Esc or the backdrop", () => {
-    expect(frag.includes("confirmDanger(")).toBe(false);
+    // (Stage 6.5o: the card's old HOME folders use the confirmation, outside the sheet; the sheet never does)
+    for (const fn of ["openCleanup", "cuRender", "cuActs", "cuStep", "cuRun"]) expect([fn, fnBody(frag, fn).includes("confirmDanger(")]).toEqual([fn, false]);
+    expect(frag.split("confirmDanger(").length - 1).toBe(1);
+    expect(fnBody(frag, "cuHomesDelete")).toContain("confirmDanger(");
     const run = fnBody(frag, "cuRun");
     expect(run).toContain("for (const batch of cleanupBatches(ids))");
     expect(run).toContain('api("/api/cleanup", { method: "POST", body: JSON.stringify({ ids: batch, mode }) })');
@@ -179,6 +182,36 @@ describe("the archived sessions' cleanup (Stage 6.0l, D334)", () => {
       expect(I18N.t("cleanup.summary", { count: 1 })).toBe("1 archived session matches, the oldest first.");
       expect(I18N.t("cleanup.askWorktrees", { count: 2, size: "1.0 MB" })).toBe("Remove the worktrees of 2 archived sessions? About 1.0 MB is freed. The sessions stay and work in the project folder.");
       expect(I18N.t("cleanup.days", { count: 7 })).toBe("7 days");
+    });
+  });
+});
+
+describe("(Stage 6.5o, D354) the old per-project HOME folders on the cleanup card", () => {
+  test("the card asks GET /api/cleanup/homes, shows its line and button only while there are any, deletes after the confirmation (POST), says how many and asks again", () => {
+    const card = fnBody(frag, "cuCard");
+    expect(card).toContain('homes.id = "cu-homes";');
+    expect(card).toContain("homes.hidden = true;");
+    expect(card).toContain("hb.onclick = () => void cuHomesDelete();");
+    expect(card).toContain("void cuHomesLoad();");
+    expect(fnBody(frag, "cuHomesLoad")).toContain('cuHomes = await api("/api/cleanup/homes");');
+    const render = fnBody(frag, "cuHomesRender");
+    expect(render).toContain("box.hidden = !n;");
+    expect(render).toContain('t("cleanup.homesLine", { count: n, size: cuHomesSize(cuHomes) })');
+    const del = fnBody(frag, "cuHomesDelete");
+    expect(del.indexOf("confirmDanger(")).toBeLessThan(del.indexOf('api("/api/cleanup/homes", { method: "POST", body: "{}" })'));
+    expect(del).toContain("if (!ok) return;");
+    expect(del).toContain('if (failed) setSpMsg(() => t("cleanup.homesPartly", { count: removed, failed }), "error");');
+    expect(del).toContain("await cuHomesLoad();");
+    expect(fnBody(frag, "cuCardText")).toContain("cuHomesRender();");
+  });
+  test("its texts in every language (no word for the sandbox), English reads right", () => {
+    const keys = ["cleanup.homesLine", "cleanup.homesDelete", "cleanup.homesAskTitle", "cleanup.homesAskBody", "cleanup.homesYes", "cleanup.homesDone", "cleanup.homesPartly", "cleanup.homesFailed"];
+    expect(missingKeys(keys)).toEqual([]);
+    for (const l of ["ko", "en", "ja", "zh-CN"]) for (const k of keys) expect([l, k, /sandbox|샌드박스|サンドボックス|沙箱|\{/i.test(withLocale(l, () => I18N.t(k, { count: 2, size: "1 MB", error: "e", failed: 1 })))]).toEqual([l, k, false]);
+    withLocale("en", () => {
+      expect(I18N.t("cleanup.homesLine", { count: 1, size: "4 KB" })).toBe("1 per-project HOME folder from before 6.4 is left (4 KB); no tool uses it now.");
+      expect(I18N.t("cleanup.homesDone", { count: 3 })).toBe("3 old HOME folders deleted.");
+      expect(I18N.t("cleanup.homesPartly", { count: 1, failed: 2 })).toBe("1 old HOME folder deleted; 2 could not be (read-only files, maybe).");
     });
   });
 });

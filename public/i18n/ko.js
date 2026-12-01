@@ -534,6 +534,14 @@
     "cleanup.cardTitle": "보관 세션",
     "cleanup.cardHint": "오래 쓰지 않은 보관 세션의 워크트리나 세션을 한꺼번에 지워요. 무엇이 사라지는지와 크기를 먼저 보여 줘요.",
     "cleanup.open": "보관 세션 정리…",
+    "cleanup.homesLine": "6.4 이전의 프로젝트별 HOME 폴더 {count, plural, other {#개}}가 남아 있어요({size}). 지금은 어떤 도구도 쓰지 않아요.",
+    "cleanup.homesDelete": "옛 HOME 폴더 지우기…",
+    "cleanup.homesAskTitle": "옛 HOME 폴더를 지울까요?",
+    "cleanup.homesAskBody": "PIAYN_HOME/homes 아래 프로젝트별 폴더 {count, plural, other {#개}}({size})를 지워요. 6.4 이전에 에이전트가 그 HOME에 남긴 파일(셸 기록, 캐시, 설정)도 함께 사라지고 되돌릴 수 없어요.",
+    "cleanup.homesYes": "지우기",
+    "cleanup.homesDone": "옛 HOME 폴더 {count, plural, other {#개}}를 지웠어요.",
+    "cleanup.homesPartly": "옛 HOME 폴더 {count, plural, other {#개}}를 지웠고 {failed}개는 지우지 못했어요(읽기 전용 파일이 있을 수 있어요).",
+    "cleanup.homesFailed": "옛 HOME 폴더를 지우지 못했어요: {error}",
 
     // ---- cliproxy
     // settings > providers: the CLIProxyAPI card

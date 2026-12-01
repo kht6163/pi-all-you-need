@@ -5,9 +5,10 @@
 // /api/cleanup answered 404. Run:
 //   bun test tests/cleanup.test.ts
 import { afterAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { CLEANUP_MAX } from "../src/features/cleanup.ts";
+import { oldHomes, treeBytes } from "../src/old-homes.ts";
 import { WIN32_PATHS } from "../src/path-flavor.ts";
 import { folderBytes } from "../src/worktree-loss.ts";
 import type { RunOptions, RunResult } from "../src/project-sandbox.ts";
@@ -21,6 +22,54 @@ const tmp = tmpHome("piayn-cleanup-");
 const testHome = join(tmp, "fake-home");
 mkdirSync(testHome, { recursive: true });
 const hostGit = hostGitFor(testHome);
+
+describe("(Stage 6.5o, D354) the old per-project HOME folders: GET / POST /api/cleanup/homes", () => {
+  const home = join(tmp, "home-homes"), homes = join(home, "homes"), outside = join(tmp, "homes-outside");
+  let s: Srv;
+  afterAll(async () => { await s?.stop(); });
+  test("real folders named like a project id only (never archify-/design-, a link, a file); their files' bytes (links not followed); deleted, a link's target kept; logged with the peer", async () => {
+    mkdirSync(join(homes, "ptestproj01", ".cache", "x"), { recursive: true });
+    writeFileSync(join(homes, "ptestproj01", ".bash_history"), "ls\n");
+    writeFileSync(join(homes, "ptestproj01", ".cache", "x", "blob"), "x".repeat(1000));
+    mkdirSync(join(homes, "pv8wnr9lgu5"), { recursive: true });
+    writeFileSync(join(homes, "pv8wnr9lgu5", "f"), "12345");
+    mkdirSync(outside, { recursive: true });
+    writeFileSync(join(outside, "keep"), "keep me");
+    symlinkSync(outside, join(homes, "pabcdefghij")); // a link named like a project id: never counted, followed or removed
+    symlinkSync(outside, join(homes, "ptestproj01", "link-out")); // a link inside one: removed with it, its target kept
+    for (const d of ["archify-12", "design-12", "notaproject"]) mkdirSync(join(homes, d), { recursive: true });
+    writeFileSync(join(homes, "pfile000000"), "x");
+    expect(await oldHomes(homes)).toEqual(["ptestproj01", "pv8wnr9lgu5"]);
+    let clock = 0;
+    expect([
+      await treeBytes([join(homes, "ptestproj01"), join(homes, "pv8wnr9lgu5")]), await treeBytes([join(homes, "ptestproj01")], { max: 2 }),
+      await treeBytes([join(homes, "ptestproj01")], { ms: 5, now: () => (clock += 3) }), await oldHomes(join(tmp, "no-such")),
+    ]).toEqual([1008, null, null, []]);
+    s = await startServer({ home, seedProject: true });
+    const c = client(s.base);
+    expect((await c.get("/api/cleanup/homes")).j).toEqual({ folders: 2, bytes: 1008 });
+    expect((await c.post("/api/cleanup/homes", {})).j).toEqual({ removed: 2, failed: 0 });
+    expect(readdirSync(homes).sort()).toEqual(["archify-12", "design-12", "notaproject", "pabcdefghij", "pfile000000"]);
+    expect(readFileSync(join(outside, "keep"), "utf8")).toBe("keep me");
+    await waitLog(s, "cleanup: deleted 2 old per-project HOME folder(s) from homes/ (from ");
+    expect((await c.get("/api/cleanup/homes")).j).toEqual({ folders: 0, bytes: 0 });
+    expect((await c.post("/api/cleanup/homes", {})).j).toEqual({ removed: 0, failed: 0 });
+    // a read-only tree (a Go module cache's 0555 folders) is not deleted: counted as failed, logged
+    const ro = join(homes, "preadonly01", "go", "pkg");
+    mkdirSync(ro, { recursive: true });
+    writeFileSync(join(ro, "mod.go"), "package x\n");
+    chmodSync(ro, 0o555);
+    try {
+      if (process.getuid?.() !== 0) {
+        expect((await c.post("/api/cleanup/homes", {})).j).toEqual({ removed: 0, failed: 1 });
+        await waitLog(s, "cleanup: deleted 0 old per-project HOME folder(s) from homes/ (1 could not be deleted) (from ");
+      }
+    } finally { chmodSync(ro, 0o755); }
+    const del = await fetch(`${s.base}/api/cleanup/homes`, { method: "DELETE", headers: { origin: s.base, "content-type": "application/json" } });
+    expect(del.status).toBe(405);
+    expect((await c.post("/api/cleanup/homes", {}, { origin: "http://evil.example", "content-type": "application/json" })).status).toBe(403);
+  });
+});
 
 describe("folderBytes through a backend", () => {
   const fake = (r: Partial<RunResult>, path?: unknown) => {
