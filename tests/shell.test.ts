@@ -42,10 +42,12 @@ describe("src/shell.ts", () => {
     // the end run() kept may start inside a secret: that first part line goes
     expect(shellOutput(`${SECRET.slice(9)}\nnext\n`, true)).toBe("next\n");
     // a kept end with no line break: as much as the longest known secret goes, at least the 42 characters a token's end
-    // may hold of a base64url run it starts with (Stage 5.9r), not all of it
-    const long = "y".repeat(500);
+    // may hold of a base64url run it starts with (Stage 5.9r), not all of it. (Stage 6.6f: the cut's length from
+    // longestKnownSecret(), whatever the files before this one in the same bun registered: a plain serial `bun test`
+    // runs every file in one process, and the known values never shrink — unit-mask's are longer than 500.)
+    const cut = Math.max(longestKnownSecret(), 42);
     expect(longestKnownSecret()).toBeGreaterThanOrEqual(SECRET.length);
-    expect(shellOutput(long, true)).toBe("y".repeat(500 - Math.max(longestKnownSecret(), 42)));
+    expect(shellOutput("y".repeat(cut + 500), true)).toBe("y".repeat(500));
     expect(shellOutput("short", true)).toBe("");
     expect(tailLines("short", 10)).toEqual({ text: "short", clipped: false });
     expect(tailLines("line one\nline two\nthree", 12)).toEqual({ text: "three", clipped: true });
@@ -62,7 +64,11 @@ describe("src/shell.ts", () => {
     while (!/^[A-Za-z0-9]/.test(tok) || !/[AEIMQUYcgkosw048]$/.test(tok)) tok = randomBytes(32).toString("base64url");
     M.setTokenHashSource(() => new Uint8Array(createHash("sha256").update(tok).digest()));
     try {
-      const r = shellOutput(`${tok.slice(1)}|after the token`, true); // its first character cut: no hash finds the rest
+      // its first character cut: no hash finds the rest. (Stage 6.6f: a known value longer than the token's 42 left
+      // characters, from a file before this one in a serial run, cuts that much: as many "|" after the token as it is
+      // longer, so the text after them is what stays either way.)
+      const pad = "|".repeat(Math.max(0, longestKnownSecret() - 42));
+      const r = shellOutput(`${tok.slice(1)}${pad}|after the token`, true);
       expect([r, Array.from({ length: 37 }, (_, i) => tok.slice(i + 1, i + 7)).filter((p) => r.includes(p))]).toEqual(["|after the token", []]);
     } finally { M.setTokenHashSource(undefined); }
     const ML = "shell-pem-line-one-5.9r-aaaa\nshell-pem-line-two-5.9r-bbbb\nshell-pem-line-three-5.9r";
