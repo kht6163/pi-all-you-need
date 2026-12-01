@@ -119,7 +119,7 @@ export const DNS_TIMEOUT_MS = 5_000;
 export type Resolved = { ok: true; ip: string; family: number } | { ok: false; reason: string };
 /**
  * Resolve once and check every address; return the single IP to connect to. `allow` decides each address (default: what
- * the sandbox proxy allows; remote MCP passes "the class the server was saved with", Stage 3.7e).
+ * the sandbox proxy allowed until 6.4d; remote MCP passes "the class the server was saved with", Stage 3.7e).
  */
 export type LookupFn = (host: string, opts: { all: true; verbatim: true }) => Promise<Array<{ address: string; family: number }>>;
 export async function resolveChecked(host: string, lookupFn: LookupFn = lookup as any, timeoutMs = DNS_TIMEOUT_MS, allow: (ip: string) => boolean = (ip) => !isDeniedAddress(ip)): Promise<Resolved> {

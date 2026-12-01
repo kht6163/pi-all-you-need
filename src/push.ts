@@ -7,18 +7,18 @@
  * also against the default branch's tip, not only since the branch split from it).
  *
  * The flow (every git that touches GitHub or the agent's objects is src/git-host.ts's; the agent's repository is only
- * ever read with the SANDBOXED git, in the session's folder, with GIT_NO_LAZY_FETCH=1):
+ * ever read with the project's git (project-runner.ts git()), in the session's folder, with GIT_NO_LAZY_FETCH=1):
  * - preview, stage 1 (no host git): the switch, the session (not a subagent's, not PiP's: its folder answers
  *   project_unavailable), the checks (gh's pin and config, git's file), the session not busy, the budget; the branch (`symbolic-ref`, whole name) and the
- *   remote (`origin` / `upstream`, github.com only) from the sandbox; GitHub's view of the repository (gh `api
+ *   remote (`origin` / `upstream`, github.com only) from the project's git; GitHub's view of the repository (gh `api
  *   repos/R`: full_name, push access, archived, private, size); the branch policy (never the default branch, any case;
  *   isPushBranch). Then the target against data/push.json: a first or changed target stops here (stage "target") until
  *   the owner types `o/n` again (review B1 (c): no host git for a repository nobody confirmed).
  * - preview, stage 2 (the project's lock, the target's own mirror data/push/<pid>/<owner>__<name>.git): the mirror
  *   checked (lstat allowlist, config bytes, size) or made; ls-remote (an existing branch piayn never pushed from this
  *   project: push_branch_exists; no default branch: push_empty_remote); fetch from GitHub (fsck off, review B5); the
- *   sandbox's commit (up to date / behind / no new commits); the sandbox's bundle (thin against the remote tips the
- *   sandbox has) into data/push/tmp/<hex>.bundle (run's stdoutTo, Stage 3.5c); its header read by the server (review
+ *   folder's commit (up to date / behind / no new commits); the folder's bundle (thin against the remote tips the
+ *   folder has) into data/push/tmp/<hex>.bundle (run's stdoutTo, Stage 3.5c); its header read by the server (review
  *   A2); a fresh quarantine repository q fetching the bundle in the jail (fsck strict, one pack), q's files checked; the
  *   commit, ancestry, new roots, count, log, diffstat (paths: CI files refused, other config files warned; a new branch's
  *   CI paths against the default branch's tip too, Stage 3.7x), every new
@@ -227,7 +227,7 @@ export type PushDeps = {
   gh: Gh;
   /** The session (a PushError / coded error when there is none). */
   session(sid: string): Promise<PushSession>;
-  /** The session's folder: its project's sandbox and cwd (PiP's: project_unavailable). */
+  /** The session's folder: its project's backend and cwd (PiP's: project_unavailable). */
   folderOf(sid: string): Promise<Pick<BranchFolder, "pid" | "sb" | "cwd">>;
   /** $PIAYN_HOME/data (data/push.json). */
   dataDir: string;
@@ -377,7 +377,7 @@ export function createPush(d: PushDeps): Push {
     return new PushError(502, "push_failed", r.timedOut ? "git took too long: try again" : "git failed (see the server log)");
   };
 
-  // ---- sandbox git (the agent's repository: only ever the sandboxed git, in the session's folder)
+  // ---- the project's git (the agent's repository: only ever project-runner.ts git(), in the session's folder)
   const sbGit = (f: Stage1["f"], args: string[], signal?: AbortSignal, more: { timeoutMs?: number; maxBytes?: number; stdoutTo?: string } = {}) =>
     projectGit(f.sb, f.cwd, args, { env: { GIT_NO_LAZY_FETCH: "1" }, net: false, timeoutMs: more.timeoutMs ?? 10_000, maxBytes: more.maxBytes ?? 4096, signal, ...(more.stdoutTo ? { stdoutTo: more.stdoutTo } : {}) });
 
@@ -473,7 +473,7 @@ export function createPush(d: PushDeps): Push {
           const r = await jail("revParse", gitHostArgs.revParse(x));
           if (r.code !== 0 || r.stdout.trim() !== x) { logFail("rev-parse of the remote", r); throw failed(); }
         }
-        // the sandbox's commit (only to choose the words: the mirror's checks below decide)
+        // the folder's commit (only to choose the words: the mirror's checks below decide)
         const L = await sbGit(s.f, ["rev-parse", "--verify", "--quiet", `refs/heads/${s.branch}^{commit}`], signal);
         const local = L.code === 0 ? L.stdout.trim() : "";
         if (!HEX40.test(local)) throw new PushError(409, "push_no_commits", "the folder's branch has no commit yet");
@@ -482,7 +482,7 @@ export function createPush(d: PushDeps): Push {
         if (!remoteSha && (await sbGit(s.f, ["merge-base", "--is-ancestor", local, baseSha], signal)).code === 0) throw new PushError(409, "push_no_commits", "the branch has no commits beyond the default branch");
         const excl: string[] = [];
         for (const x of [remoteSha, baseSha]) if (x && (await sbGit(s.f, ["cat-file", "-e", `${x}^{commit}`], signal)).code === 0) excl.push(x);
-        // the bundle: written by the server from the sandbox's stdout (removed in finally, whatever happened)
+        // the bundle: written by the server from the project git's stdout (removed in finally, whatever happened)
         const b = await sbGit(s.f, ["bundle", "create", "--quiet", "-", `refs/heads/${s.branch}`, ...excl.map((x) => `^${x}`)], signal, { timeoutMs: 300_000, maxBytes: PUSH_BUNDLE_MAX, stdoutTo: bundle });
         if (b.truncated) throw new PushError(413, "push_too_large", "the commits to push are too large to push from here");
         if (b.code !== 0) {

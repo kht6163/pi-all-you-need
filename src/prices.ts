@@ -4,7 +4,7 @@
  * which prices a response of a model whose catalog price is all zero (CLIProxyAPI's models, the stub) and stamps how.
  * The figure is an ESTIMATE at list prices: CLIProxyAPI proxies subscription accounts, so it is not money paid.
  *
- * Safety: the server (not the sandbox) GETs one fixed public URL, no credentials, no redirects, 20 s, 24 MiB; only ids
+ * Safety: the server itself GETs one fixed public URL, no credentials, no redirects, 20 s, 24 MiB; only ids
  * matching PRICE_ID and numbers in range are kept (names, text, URLs are dropped), in Maps (no prototype keys); a body
  * with fewer than MIN_ENTRIES priced models never replaces a table. Never on the request path: at start in the
  * background (after listen), every hour when the table is older than 24 h, and on POST /api/prices/refresh (at most

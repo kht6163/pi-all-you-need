@@ -198,7 +198,7 @@ export function createArchifyTool(deps: ArchifyToolDeps) {
       const candidateAbs = join(jail.dir, `${name}/${file}`);
       let text0: string | undefined = typeof content === "string" ? content : undefined;
       if (given) {
-        // the project's file, read as the session's file tools read it (its sandbox, or the SSH host)
+        // the project's file, read as the session's file tools read it (the server's file helpers, or the SSH host)
         const r = await Promise.resolve(env?.readTextFile?.(given, context)).catch((e: any) => ({ ok: false, error: e }));
         if (!r?.ok || typeof r.value !== "string") return fail(`Not run: candidatePath could not be read: ${maskClip(String(r?.error?.message ?? "no such file"), 300, { exec: true })}`);
         if (!r.value.trim() || r.value.length > CANDIDATE_MAX) return fail(`Not run: the candidate file is empty or longer than ${CANDIDATE_MAX} characters.`);

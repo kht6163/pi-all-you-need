@@ -5,7 +5,7 @@
 // the output takes the panel and Back returns to the list; a task that ends by itself is a card in the transcript; two
 // that end together are one message, a card each in one group (Stage 4.3a), under a title line with how many ended and
 // a badge with how many failed (Stage 4.6f, D217; the first card in its box). Runs on the fragment server (its seeded
-// project's sandbox); nothing it leaves runs on (every task is stopped or ends). (Stage 5.5p, D289) Tab stays in the
+// project's folder); nothing it leaves runs on (every task is stopped or ends). (Stage 5.5p, D289) Tab stays in the
 // panel, as in the other sheets over the app.
 import { expect } from "bun:test";
 import { freshSession, layers, submit, tabStaysIn, tr, viewport, type E2EStep } from "../helpers/e2e.ts";

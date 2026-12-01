@@ -40,8 +40,8 @@ export const gitMayHaveDied = (e: unknown): boolean => (e instanceof ChangesErro
 
 export function registerChangesRoutes({ sessionRoute, json, log, agent, codedError, projects, backends, folderOf, folderSessions }: ChangesRouteDeps): void {
   const changesLooks = new Map<string, Promise<Changes>>(); // GET /api/sessions/:id/changes under way, by session
-  // The Changes view (Stage 2.5a, src/changes.ts): the session folder's uncommitted changes (git in the project's
-  // sandbox, in the session's folder: its worktree if any) and the files the agent edited in the session (its tool
+  // The Changes view (Stage 2.5a, src/changes.ts): the session folder's uncommitted changes (git through the project's
+  // backend, in the session's folder: its worktree if any) and the files the agent edited in the session (its tool
   // calls; also outside git). GET /changes -> {git, noCommits?, files: [{path, from?, status: M|A|D|R|??, added?,
   // removed?, byPi, masked?}], more, piOnly: [{path, entryId, masked?}]} (paths display-masked; a masked one cannot be
   // asked for). One look at a time per session (a second request shares it). GET /changes/diff?path= -> {path,

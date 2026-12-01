@@ -28,9 +28,9 @@ const testHome = join(tmp, "fake-home");
 mkdirSync(testHome, { recursive: true });
 const hasGit = !!Bun.which("git");
 const SECRET = "branch-http-stub-secret-0123456789abcdef";
-/** Host git for the test's own setup (the server reads HEAD through its sandbox). */
+/** Host git for the test's own setup (the server reads HEAD through its file helpers). */
 const hostGit = hostGitFor(testHome);
-/** The helper's readTextFile over the host's files (the server's goes through the sandbox). */
+/** The helper's readTextFile over the host's files (the server's goes through src/fs-pool.ts). */
 // the helper's fileInfo (lstat), canonicalPath (realpath) and readTextFile over the host's files; calls are counted
 const hostCalls: string[] = [];
 const hostFs = { call: async (m: string, a: unknown[]) => {

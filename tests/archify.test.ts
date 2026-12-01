@@ -1,5 +1,5 @@
 // The built-in Archify skill (Stage 3.8n, src/archify.ts): the vendored package as adapted for piayn, the skill in the
-// command finder (switch, mount paths, order), the read-only mount and its environment in a real sandbox, the file tools
+// command finder (switch, mount paths, order), the read-only mount (the file tools' name only, Stage 6.4e), the file tools
 // reading it, one real `finalize` (with Chrome's browser-check when the host has Chrome) and visual-check's browser closed
 // with nothing left in its TMPDIR (Stage 5.9j). Explicit only (Stage 3.9h,
 // D170): the skill is a /skill:archify command, never in the system prompt's skill list.
@@ -12,7 +12,7 @@ import { extensions } from "../src/features/extensions.ts";
 import { createCommandSources, expandCommand, formatSkills } from "../src/prompts.ts";
 import { builtinPath, createConfinedEnv } from "../src/confined-env.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
-import { testSandbox } from "./helpers/sandbox.ts";
+import { testRunner } from "./helpers/runner.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-archify-");
@@ -96,10 +96,11 @@ describe("the skill in the command finder", () => {
   });
 });
 
-// (Stage 5.9j) visual-check's browser on the host (a host-mode project runs finalize there; in a project's sandbox its
-// private /tmp goes with it): closed, it leaves nothing in its TMPDIR - upstream's SIGTERM to Chrome's main process left
-// Chrome's singleton folder (.com.google.Chrome.*) at every browser-check (scripts/vendor-archify.ts patch 5). Its own
-// TMPDIR (the profile is made in os.tmpdir() of this process, the singleton folder in Chrome's) and HOME.
+// (Stage 5.9j) visual-check's browser on the host (where finalize runs since Stage 6.3g; until then a host-mode
+// project's did, a sandbox's private /tmp going with it): closed, it leaves nothing in its TMPDIR - upstream's SIGTERM
+// to Chrome's main process left Chrome's singleton folder (.com.google.Chrome.*) at every browser-check
+// (scripts/vendor-archify.ts patch 5). Its own TMPDIR (the profile is made in os.tmpdir() of this process, the
+// singleton folder in Chrome's) and HOME.
 describe.skipIf(!CHROME)("visual-check's browser, closed (Stage 5.9j)", () => {
   test("nothing left in its TMPDIR then or 500 ms later, and no process names it (Browser.close before the signals)", async () => {
     const { ChromeVisualBrowser } = await import(join(pkg, "bin", "visual-check.mjs"));
@@ -122,7 +123,7 @@ describe.skipIf(!CHROME)("visual-check's browser, closed (Stage 5.9j)", () => {
 });
 
 describe("the file tools (Stage 6.4e: the commands no longer see the package at the mount; the archify tool runs it)", async () => {
-  const { ws, sh, sfs, sandbox } = await testSandbox(tmp);
+  const { ws, sh, sfs, shell } = await testRunner(tmp);
 
   test("the file tools read the package at the mount (paths named there), never write it; other paths stay confined", async () => {
     const env: any = createConfinedEnv(ws, sh, { fs: sfs });
@@ -157,8 +158,8 @@ describe("the file tools (Stage 6.4e: the commands no longer see the package at 
     const folder = /^References are relative to \S+ \(for bash in a local project: (\/.+)\)\.$/m.exec(msg)?.[1];
     expect(folder).toBe(archifyReal());
     const guide = `bun ${ARCHIFY_MOUNT}/bin/archify.mjs guide "a login flow between a browser and a server" --json`;
-    expect(sandbox(guide).code).not.toBe(0);
-    const r = sandbox(guide.replace(ARCHIFY_MOUNT, folder!));
+    expect(shell(guide).code).not.toBe(0);
+    const r = shell(guide.replace(ARCHIFY_MOUNT, folder!));
     expect([r.code, JSON.parse(r.out).ok, typeof JSON.parse(r.out).recommendation?.type]).toEqual([0, true, "string"]);
   });
 });

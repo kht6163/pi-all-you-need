@@ -53,7 +53,7 @@ export function targetOf(os: string, arch: string): LspTarget | undefined {
 
 let dataDir: string | undefined;
 let logFn: (l: string) => void = () => {};
-/** The server's $PIAYN_HOME/data/lsp/bin and its log (set once at start; the local sandbox binds the folder). */
+/** The server's $PIAYN_HOME/data/lsp/bin and its log (set once at start; a local server runs the binary from there). */
 export function setLspBinDir(dir: string, log: (l: string) => void = () => {}): void { dataDir = dir; logFn = log; mkdirSync(dir, { recursive: true, mode: 0o700 }); }
 export const lspBinDir = () => dataDir;
 

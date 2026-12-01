@@ -1,7 +1,7 @@
 // Commands people run themselves from the composer (Stage 3.1c), as in pi's terminal app and pi-pocket (adapted from
 // pi-pocket (MIT) src/server/shell.ts and web/composer.js): "!cmd" runs in the session's folder and the agent sees the
 // command and (the end of) its output from its next request on; "!!cmd" runs the same way but only the people here see
-// it. The command runs in the project's bwrap sandbox (project-runner.ts run(), `bash -c`, the project's network as
+// it. The command runs on this computer (project-runner.ts run(), `bash -c`, the project's network as
 // the agent's own bash has it, the session's worktree when it has one), one at a time per session, never while the
 // agent works. Its outcome is a transcript entry (SHELL_ENTRY_KIND), so it survives a reload, the history, the export
 // and a fork; with "!" the entry carries the model message (shellMessage) the next request sees.
@@ -15,7 +15,7 @@ import { Refusal } from "./refusal.ts";
 export const SHELL_ENTRY_KIND = "piayn.shell";
 /** Longest command (characters, after trimming): pi-pocket's MAX_COMMAND. */
 export const MAX_SHELL_COMMAND = 4000;
-/** How long a command may run before its sandbox is killed (PIAYN_SHELL_TIMEOUT_MS overrides it, for tests). */
+/** How long a command may run before its process group is killed (PIAYN_SHELL_TIMEOUT_MS overrides it, for tests). */
 export const SHELL_TIMEOUT_MS = 10 * 60_000;
 /** Bytes of output kept by run() (its end: results and errors are usually there; stderr goes into stdout). */
 export const SHELL_MAX_BYTES = 64 * 1024;

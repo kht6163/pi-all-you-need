@@ -184,7 +184,7 @@ export type Download = { name: string; size: number; body?: ReadableStream<Uint8
 /**
  * (Stage 5.0p, D269; after pi-pocket (MIT) c94cbcf4, a698f7bb) A session's file as its bytes for the download route:
  * confined to the project root as the viewer is (locate: 400 bad_path, 403 outside_project, 404 no_such_file), read
- * through the project's backend (`sb.fs.openReader`: the sandbox helper, the host-mode helper or an SSH host's alike) on
+ * through the project's backend (`sb.fs.openReader`: src/fs-pool.ts's helpers or an SSH host's alike) on
  * a reader opened without following a final link. Anything but a regular file (a folder, a FIFO, a device): 404
  * not_a_file; over DOWNLOAD_MAX_BYTES: 413 download_too_large; one the server may not read: 403 file_no_access. Never
  * masked (a person's own file, as opening the session's folder would give it). The size is the opened file's: exactly

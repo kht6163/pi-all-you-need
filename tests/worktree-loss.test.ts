@@ -1,7 +1,7 @@
 // What deleting a session would lose with its worktree (Stage 6.0k, D333; after pi-pocket (MIT) 6e1ba440 · a602728b):
 // src/worktree-loss.ts (isEnvFile, the git looks through the project's backend: a fake one records them, and an SSH
 // one's are the same commands), GET /api/sessions/:id/worktree (one session's) and GET /api/cleanup/worktrees?project=
-// (a project's, added up) over a real sandboxed repository. Before 6.0k the GET answered 405 and the totals route was
+// (a project's, added up) over a real repository on this computer. Before 6.0k the GET answered 405 and the totals route was
 // not there. Run:
 //   bun test tests/worktree-loss.test.ts
 import { afterAll, describe, expect, test } from "bun:test";

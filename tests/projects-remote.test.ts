@@ -2,7 +2,7 @@
 // second file (data/ssh/projects.json) so projects.json never holds a path of another machine (an older binary would
 // read it as a local folder); one id space; list() is the local projects only (every walk that treats a path as this
 // machine's: the host guards, the startup check, Archify, MCP) and listAll() the user's list; a remote project is
-// checked by the SSH feature (unavailable ssh_off without it) and never reaches a local sandbox (ProjectRunners.get,
+// checked by the SSH feature (unavailable ssh_off without it) and never reaches a local runner (ProjectRunners.get,
 // Backends.get refuse it); folder overlap is per machine; a team start's cwd check goes through the project's io.
 // Run: bun test tests/projects-remote.test.ts
 import { describe, expect, test } from "bun:test";

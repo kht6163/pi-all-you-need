@@ -11,16 +11,15 @@ import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import { createConfinedEnv } from "../src/confined-env.ts";
 import { buildFsHelper, hostHelperPool } from "../src/fs-pool.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
-import { testHostSandbox } from "./helpers/sandbox.ts";
+import { testHostRunner } from "./helpers/runner.ts";
 
-// Environment independence (tests/helpers/env.ts cleanEnv): only PIAYN_TEST_NET, PIAYN_TEST_PORT and PIAYN_BWRAP are taken
-// from the caller; ambient provider credentials are removed.
+// Environment independence (tests/helpers/env.ts cleanEnv): only PIAYN_TEST_PORT is taken from the caller; ambient provider credentials are removed.
 cleanEnv();
 
 const tmp = tmpHome("piayn-qa-");
-// A project exactly like the server's (tests/helpers/sandbox.ts testHostSandbox): the workspace inside a fake
+// A project exactly like the server's (tests/helpers/runner.ts testHostRunner): the workspace inside a fake
 // PIAYN_HOME under tmp, its entry's shell script and the server's one helper pool.
-const { ws, sh, helperJs, sfs } = await testHostSandbox(tmp);
+const { ws, sh, helperJs, sfs } = await testHostRunner(tmp);
 
 describe("the file helper on this computer: FIFO, timeouts, restarts, backoff, size cap, readers, the pool", () => {
   test("FIFO / device / socket: writes and reads fail fast and cleanly (no hang)", async () => {

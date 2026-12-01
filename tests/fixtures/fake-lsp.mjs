@@ -1,7 +1,7 @@
 // A fake language server for the LSP tests (Stage 3.9p, D176): stdio, Content-Length frames, the requests piayn sends.
 // tests/helpers/lsp.ts copies it to where piayn's shipped servers are (typescript-language-server/lib/cli.mjs,
 // basedpyright/langserver.index.js) in a fixture folder named by PIAYN_LSP_DIR, so it runs exactly as a real one would
-// (in the project's sandbox, with its bun). Behaviour, by the open documents' text:
+// (on this computer, with the server's bun). Behaviour, by the open documents' text:
 //  - diagnostics: a line containing ERROR is an error ("fake error: <line>", code E1), WARN a warning; published 20 ms
 //    after an open or a change;
 //  - definition: the first line of any open document declaring the word (function / def / fn / class <word>);

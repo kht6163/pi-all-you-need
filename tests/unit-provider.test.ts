@@ -1,6 +1,6 @@
 // Stage 2.2: the provider page (src/provider.ts) against a local fake CLIProxyAPI; the key is a dummy.
 // Run: bun test tests/unit-provider.test.ts (split out of unit.test.ts in Stage 3.0b; every unit-*.test.ts file
-// builds its own temp root, ports and sandbox).
+// builds its own temp root, ports and project runner).
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -12,8 +12,7 @@ import { piaynCli, startServer, TEST_PROJECT, waitLog } from "./helpers/server.t
 import { appSource, loadLib } from "./helpers/source.ts";
 import { fakeDoc, ser } from "./helpers/fakedom.ts";
 
-// Environment independence (tests/helpers/env.ts cleanEnv): only PIAYN_TEST_NET, PIAYN_TEST_PORT and PIAYN_BWRAP are taken
-// from the caller; ambient provider credentials are removed.
+// Environment independence (tests/helpers/env.ts cleanEnv): only PIAYN_TEST_PORT is taken from the caller; ambient provider credentials are removed.
 cleanEnv();
 
 // Port for the `cli(["serve", ...])` checks that are refused before they serve: PIAYN_TEST_PORT if set, else 0, which

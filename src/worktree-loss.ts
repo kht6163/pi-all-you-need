@@ -3,7 +3,7 @@
 // `git worktree remove --force --force` (src/worktrees.ts removeWorktree): its uncommitted changes go, and so do the
 // files git ignores, env files among them (.env, prod.env: keys that are in no commit). pi-pocket keeps such a worktree
 // and refuses; piayn warns instead (the user's decision, 2026-11-27): the delete confirmations say what goes, and
-// Delete still deletes. Every look runs through the project's backend (git in the project's sandbox; an SSH remote
+// Delete still deletes. Every look runs through the project's backend (git on this computer; an SSH remote
 // project's on its host): the server reads none of the worktree's files itself. A look that cannot finish (git fails,
 // too slow, too much to list) answers null for that part: the confirmation says it could not check (fail closed).
 import type { ProjectBackend } from "./backend.ts";
@@ -102,7 +102,7 @@ export async function worktreeLoss(b: Pick<ProjectBackend, "run" | "kind" | "pat
 export const SIZE_TIMEOUT_MS = 5_000;
 /**
  * The disk space the folder `path` takes, in bytes (Stage 6.0l, D334: what the archived sessions' cleanup frees): `du
- * -sk .` in that folder through the backend (the project's sandbox; an SSH project's host), at most `timeoutMs`; links
+ * -sk .` in that folder through the backend (this computer; an SSH project's host), at most `timeoutMs`; links
  * not followed. null when not known: no du (a Windows host), a failure, too slow.
  */
 export async function folderBytes(b: Pick<ProjectBackend, "run" | "path">, path: string, o: { timeoutMs?: number } = {}): Promise<number | null> {

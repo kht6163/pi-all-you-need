@@ -15,7 +15,7 @@
  * It ends when the PR is merged or closed, after MAX_SENT messages with more to tell, after 14 days with nothing new,
  * after an hour of failed looks (3 at least), when the session is deleted, or when the user or the agent stops it.
  *
- * Which PR: the session folder's `upstream` / `origin` remotes (src/github.ts parseRemote), read with the SANDBOXED git
+ * Which PR: the session folder's `upstream` / `origin` remotes (src/github.ts parseRemote), read with the project's git
  * (src/features/pr-watch.ts); a PR of another repository is refused, and gh's account must be able to push to the PR's
  * base repository, or else have opened the PR itself from a head repository it can push to (a fork's PR to an
  * upstream: only that owner's remarks count then). A remote is config the agent can write: an injected agent must not
@@ -1270,7 +1270,7 @@ export function createPrWatch(deps: PrWatchDeps) {
     start, stop, stopAll, get, list,
     /** The session state's field (src/features/pr-watch.ts registerState): {prWatches?, prWatchRefused?}. */
     view: async (cid: string) => ({ ...prWatchesField({ watches: await list(cid) }), ...(await linked(cid) ? { prWatchRefused: "prw_subagent" as const } : {}) }),
-    /** The server's side (src/features/pr-watch.ts): the session folder's remotes (sandboxed git), and state pushes. */
+    /** The server's side (src/features/pr-watch.ts): the session folder's remotes (its git), and state pushes. */
     attach: (o: { remotes: (conversationId: string) => Promise<SessionRemotes>; onChange?: (conversationId: string) => void }) => { remotesOf = o.remotes; onChange = o.onChange; },
     /** Live watches (tests). */
     liveCount: () => live.size,

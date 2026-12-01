@@ -1,7 +1,7 @@
 // Display regexes stay linear, cut points, read hints, auth warnings, incremental StreamingPrefix (Stage 1.6 finish),
 // whitespace secrets in streams (1.6 review 3), PEM shown as is and bounded stream holding (Stage 1.9).
 // Run: bun test tests/unit-mask-streams.test.ts (split out of unit.test.ts in Stage 3.0b; every unit-*.test.ts file
-// builds its own temp root, ports and sandbox).
+// builds its own temp root, ports and project runner).
 import { beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -10,11 +10,10 @@ import { maskAll, maskExec, registerSecret } from "../src/mask.ts";
 import { maskingModels } from "../src/models.ts";
 import { createConfinedEnv } from "../src/confined-env.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
-import { testSandbox } from "./helpers/sandbox.ts";
+import { testRunner } from "./helpers/runner.ts";
 import { piaynCli } from "./helpers/server.ts";
 
-// Environment independence (tests/helpers/env.ts cleanEnv): only PIAYN_TEST_NET, PIAYN_TEST_PORT and PIAYN_BWRAP are taken
-// from the caller; ambient provider credentials are removed.
+// Environment independence (tests/helpers/env.ts cleanEnv): only PIAYN_TEST_PORT is taken from the caller; ambient provider credentials are removed.
 cleanEnv();
 
 // Port for the `cli(["serve", ...])` checks that are refused before they serve: PIAYN_TEST_PORT if set, else 0, which
@@ -22,9 +21,9 @@ cleanEnv();
 const TEST_PORT = Number(process.env.PIAYN_TEST_PORT) || 0;
 const tmp = tmpHome("piayn-qa-");
 const cli = (args: string[], env: Record<string, string | undefined> = {}) => piaynCli(args, env, tmp);
-// A sandbox exactly like the server's (tests/helpers/sandbox.ts): the default project (workspace) inside a fake
+// A project exactly like the server's (tests/helpers/runner.ts testRunner): the default project (workspace) inside a fake
 // PIAYN_HOME under tmp. Only the project folder is bound; nothing inside it is hidden (no path masks).
-const { home, ws, sh, sfs } = await testSandbox(tmp);
+const { home, ws, sh, sfs } = await testRunner(tmp);
 
 describe("Stage 1.6 finish (linear display regexes, cut points, hints, auth warnings, incremental streaming)", () => {
   // (Stage 5.4e) the time each display regex takes on its 1 MiB worst cases (every pattern prefix repeated: glued,

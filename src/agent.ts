@@ -1,4 +1,4 @@
-// The durable agent: one Harness over data/piayn.sqlite, many conversations (sessions), CodingTools in a sandbox.
+// The durable agent: one Harness over data/piayn.sqlite, many conversations (sessions), CodingTools on this computer.
 import { statSync } from "node:fs";
 import { join } from "node:path";
 import { ConversationBusy, ConversationIdle, createRegistry, defineExtension, GenerationTask, Harness, hook, InboxDoc, LiveDoc, ProviderDoc, ToolTask, type Extension } from "@earendil-works/pi-durable";
@@ -187,7 +187,7 @@ export type AgentOptions = {
    */
   readImages?: ImageProcessor | false;
   /**
-   * Builds the tools' environment for one conversation (the server: its project's sandbox, checked on every call;
+   * Builds the tools' environment for one conversation (the server: its project's runner, checked on every call;
    * throws when the project is unavailable, which ends that tool call with a clean error). Without it (tests), every
    * conversation runs in its cwd (else `workspace`) with `shellPath` / `fs`.
    */
@@ -230,7 +230,7 @@ export type AgentOptions = {
   /** Prompt templates and skills (prompts.ts, Stage 2.5e): the project's skills go into the skills section. Absent: none. */
   commands?: CommandSources;
   /**
-   * The session's Archify folder on the server and its own sandbox (Stage 3.9m, src/features/archify.ts jail), for the
+   * The session's Archify folder and its CLI, both on the server (Stage 3.9m, 6.3g: src/features/archify.ts jail), for the
    * archify tool (Stage 3.8r: the tool alone knows it; no prompt section names it, D158). Absent (tests): no tool.
    */
   /** After an archify call delivered its HTML (Stage 4.0d, D189): design mode keeps it as a version (src/features/design.ts designArchifyDelivered). */
@@ -547,7 +547,7 @@ export async function openAgent(opts: AgentOptions) {
   /** The goal checks running now, by session: Stop (cancelGoalCheck) kills one at once. */
   const goalChecks = new Map<string, AbortController>();
   const goalTimeout = opts.goalTimeoutMs ?? CHECK_TIMEOUT_MS;
-  // the server is shutting down (closeGoals): a check its sandbox stop killed is no result
+  // the server is shutting down (closeGoals): a check its runners' stop killed is no result
   let goalsClosing = false;
   class GoalShutdownCut extends Error {}
   /**
@@ -1395,7 +1395,7 @@ export async function openAgent(opts: AgentOptions) {
     activity,
     /** Kill the session's running goal check, if one runs (Stop): its run then ends without a next message. */
     cancelGoalCheck: (id: string): boolean => { const ac = goalChecks.get(String(id)); ac?.abort(); return !!ac; },
-    /** The server shuts down (before it stops the sandboxes): a check killed now is cut off, not a result (shutdownCut). */
+    /** The server shuts down (before it stops the runners): a check killed now is cut off, not a result (shutdownCut). */
     closeGoals: (): void => { goalsClosing = true; },
     /** The durable task behind each schedule (addSchedule creates one per schedule). */
     scheduleTask,

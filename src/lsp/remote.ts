@@ -1,5 +1,5 @@
-// The shipped language servers on an SSH host (Stage 3.9q, D176; the wiki's LSP design page §3): what a local sandbox
-// binds read-only (src/lsp/bundle.ts LSP_PACKAGES) goes to the host as one gzipped tar, made here in memory (no host
+// The shipped language servers on an SSH host (Stage 3.9q, D176; the wiki's LSP design page §3): what a local server
+// runs in place (src/lsp/bundle.ts LSP_PACKAGES) goes to the host as one gzipped tar, made here in memory (no host
 // tar runs on this machine) and pinned for the life of the process like the remote helper's bundle; the host keeps it
 // at ~/.cache/piayn/lsp/<hash's first 12>/ (a `.ok` file marks a complete one), unpacked by its own tar through the
 // run mode, with the archive on stdin. The host's helper runtime (node >= 20 or bun) runs the servers. Posix hosts only.

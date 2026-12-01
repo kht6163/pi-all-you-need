@@ -9,8 +9,8 @@ import { createFsOps } from "./fs-ops.ts";
 
 export { MAX_FILE_BYTES } from "./fs-ops.ts";
 
-// The server's umask (077) is inherited: files written in a project are normal 644 files, as the bash sandbox's
-// (entry.sh umask 022). The default workspace itself stays 700.
+// The server's umask (077) is inherited: files written in a project are normal 644 files, as the commands'
+// (entry-host.sh umask 022). The default workspace itself stays 700.
 process.umask(0o022);
 const workspace = process.argv[2]!; // the project root
 // The operations themselves (the guards, createNewFile, the readers) are src/fs-ops.ts, shared with the SSH remote helper.

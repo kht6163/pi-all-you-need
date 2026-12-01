@@ -5,10 +5,10 @@
 // Confinement: `path` is relative to the session's folder ("" for it); an absolute path, "~" or a ".." part is refused
 // before anything is read, and the real path (symlinks followed, workspaceConfiner: the viewer's check) must be the
 // session's folder or inside it, so neither a link nor a worktree's "../.." leads out (403 outside_project). The read
-// itself goes through the project's sandbox file helper (fileInfo, listDir), so a link swapped in after the check still
-// cannot reach outside the project.
+// itself goes through the project's file helper (fileInfo, listDir; Stage 6.4b, D351: on this computer, so a link
+// swapped in after the check is followed, as the agent's own tools could read the target anyway, D348).
 // Hiding (a listing default, not a refusal: with all=1 everything is listed, the hidden ones marked `ignored`): inside a
-// git repository what git ignores (`git check-ignore` in the project's sandbox, project-runner.ts git(): no hooks, no
+// git repository what git ignores (`git check-ignore` through the project's git, project-runner.ts git(): no hooks, no
 // fsmonitor) plus .git; outside one, hidden (dot) entries and the dependency folders the mention walk skips (files.ts
 // WALK_SKIP), so the tree hides what the @ list leaves out. piayn's data folder (.piayn/ at the project root) is hidden
 // too. Errors carry fixed texts (never a path). Entry names holding a known secret are masked and marked `masked`, as
@@ -41,7 +41,7 @@ export type TreeFolder = { path: string; entries: TreeEntry[]; truncated: boolea
 export class TreeError extends Refusal {
   constructor(status: number, code: string, message: string) { super(code, status, message); }
 }
-/** sb: the project's sandbox; root: the project's path; cwd: the session's folder (its worktree), if not the root. */
+/** sb: the project's backend; root: the project's path; cwd: the session's folder (its worktree), if not the root. */
 export type TreeTarget = { sb: ProjectBackend; root: string; cwd?: string };
 
 /** The relative folder path the browser sent, made plain ("a/b"; "" for the session's folder). Throws TreeError 400 / 403. */
@@ -85,7 +85,7 @@ export async function listTree(o: TreeTarget, path: unknown, all = false): Promi
   // (the project's path flavor: an SSH remote project on Windows has Windows paths, Stage 3.9e2)
   const P = o.sb.path ?? POSIX_PATHS;
   if (P === POSIX_PATHS ? real !== cwdReal && !real.startsWith(cwdReal + "/") : !P.within(real, cwdReal)) throw new TreeError(403, "outside_project", "path outside the session folder");
-  // the root is bound at its own path inside the sandbox (the same as the real one unless that path has a symlink)
+  // paths as the backend spells them: the root's own path (the same as the real one unless that path has a symlink)
   const at = mapInto(P, rootReal, o.root);
   const st = await o.sb.fs.call("fileInfo", [at(real)]);
   if (!st?.ok) throw new TreeError(404, "no_such_file", "no such folder");

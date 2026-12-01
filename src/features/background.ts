@@ -122,7 +122,7 @@ export class BackgroundTasks {
     this.load();
   }
 
-  /** The stored tasks; any a crash left starting or running is lost now (its sandbox died with the old process). */
+  /** The stored tasks; any a crash left starting or running is lost now (its process group died with the old server). */
   private load(): void {
     let list: unknown;
     try { list = JSON.parse(readFileSync(this.file, "utf8")); } catch { list = []; }
@@ -204,7 +204,7 @@ export class BackgroundTasks {
     });
     let ended!: () => void;
     live = { rec, proc, out, win: { at: Date.now(), bytes: 0 }, done: new Promise<void>((r) => { ended = r; }) };
-    // (Stage 4.9k, D255) nothing printed for its quiet limit: stopped like a runaway (the sandbox's whole pid namespace)
+    // (Stage 4.9k, D255) nothing printed for its quiet limit: stopped like a runaway (its whole process group)
     if (rec.quietMs) live.quiet = new QuietWatch(rec.quietMs, () => {
       if (live.reason) return;
       live.reason = "quiet";
@@ -217,7 +217,7 @@ export class BackgroundTasks {
     this.deps.log(`session ${sid} background task ${rec.id} started (${command.length} characters)`);
     const pumps = Promise.all([this.pump(live, proc.stdout), this.pump(live, proc.stderr)]);
     void proc.exited.then(async (code) => {
-      // the pipes end with the sandbox; one still held by something outside it is not waited for long
+      // the pipes end with the process group; one still held by something outside it is not waited for long
       await Promise.race([pumps, Bun.sleep(1000)]);
       this.finish(live, code);
       ended();
@@ -399,7 +399,7 @@ export class BackgroundTasks {
     for (const r of this.recs.filter((x) => x.sid === sid)) this.drop(r);
     if (had) { this.save(); this.onChange(sid); }
   }
-  /** The server stops: every running task is lost (its sandbox stops right after); no message for them. */
+  /** The server stops: every running task is lost (the project runners stop right after); no message for them. */
   close(): void {
     this.closing = true;
     const now = Date.now();

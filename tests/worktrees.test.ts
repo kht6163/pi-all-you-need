@@ -3,7 +3,7 @@
 // ignored files not), the session's tools (bash, write, the cwd and project_context sections) work there while
 // confinement stays the project root; DELETE /api/sessions/:id/worktree removes the folder (branch kept, cwd back to the
 // root, a note); a session delete removes it too; a project that is not a git top level is refused with a reason.
-// Also createConfinedEnv's cwd (no sandbox needed) and the lib/i18n wiring. Servers run with PIAYN_STUB=1 on
+// Also createConfinedEnv's cwd (no runner needed) and the lib/i18n wiring. Servers run with PIAYN_STUB=1 on
 // 127.0.0.1 (random port) with a temp PIAYN_HOME and HOME. Run:
 //   bun test tests/worktrees.test.ts
 import { describe, expect, test } from "bun:test";
@@ -31,7 +31,7 @@ const tmp = tmpHome("piayn-wt-");
 const testHome = join(tmp, "fake-home");
 mkdirSync(testHome, { recursive: true });
 const hasGit = !!Bun.which("git");
-/** Host git for the test's own setup (never the server's: it runs git in the sandbox). */
+/** Host git for the test's own setup (never the server's: the project's git, project-runner.ts git()). */
 const hostGit = hostGitFor(testHome);
 
 const SERVER_ENV = { HOME: testHome };

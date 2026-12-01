@@ -2037,7 +2037,7 @@ bun scripts/smoke.ts ab         # Stage 0 smoke test (project-local data/; kept 
 ### Shared test helpers
 
 Test files share `tests/helpers/` (checked by `tests/helpers.test.ts`): `env.ts` (`cleanEnv()` removes `PIAYN_*` but
-`PIAYN_TEST_NET` / `PIAYN_TEST_PORT` / `PIAYN_BWRAP`, and ambient provider credentials; `tmpHome(prefix)` a temp root
+`PIAYN_TEST_PORT`, and ambient provider credentials; `tmpHome(prefix)` a temp root
 removed after the file; `TAG` for marker processes), `server.ts` (`startServer({ home, env, args, host, port, bin,
 seedProject })` runs `bin/piayn.ts serve` with `PIAYN_STUB=1` on a free loopback port and picks another one when the
 server exits 4 because the port was taken; a fixed `port` or `PIAYN_TEST_PORT` is never swapped; `freePort()`;
@@ -2049,8 +2049,8 @@ serves, fragments included; `loadLib()` runs `lib.js` and its `lib.d` fragments 
 requires `public/lib.js` itself; `fnBody(src, name)` and `between(src, start, end)` cut a function or a span out of it for source checks;
 `hookFns(src, hook)` lists the `App.on(hook, …)` handlers in the order they run, so a test checks a registration, not
 the hub function's body; `missingFrom(got, want)` is the ordered-subsequence check for the append-only lists),
-`sandbox.ts` (`testSandbox(root)`: a project's shell and file helpers on this computer like the server's, one per test
-file), `fakedom.ts`
+`runner.ts` (`testRunner(root)`, `testHostRunner(root)`: a project's shell and file helpers on this computer like the
+server's, one per test file), `fakedom.ts`
 (`FakeNode`, `FakeEl`, `fakeDoc`, `ser`: the tiny fake DOM lib.js renders into) and `browser.ts` (`findChrome()`,
 `launchBrowser(chrome, args)`: headless Chrome with its own profile and DevTools port, a small CDP page client). Every test file builds its own temp
 root, ports and projects, so a file passes when run alone.

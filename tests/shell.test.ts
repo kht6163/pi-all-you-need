@@ -1,5 +1,5 @@
 // "!cmd" from the composer (Stage 3.1c, src/shell.ts + src/features/shell.ts + agent.ts noteShell / the "shell" entry
-// view): the command check, the stored output and the agent's message (unit), then over HTTP in a real project sandbox:
+// view): the command check, the stored output and the agent's message (unit), then over HTTP in a real project's folder:
 // output and exit code, the folder it runs in, masking (output, a secret in the command refused, the log), "!" in the
 // agent's next request and "!!" not (the stub's STUB_NOTES lists the "[note] " messages it got), the run's byte cap
 // (the state clipped, the whole kept output on GET /shell/<entryId>), the timeout, Stop, refusals (bad bodies, the
@@ -331,7 +331,7 @@ describe("!cmd over HTTP (the project's sandbox)", () => {
     expect(done.items.some((i: any) => i.type === "user" && i.text === "hello while it runs")).toBe(false);
   }, 40000);
 
-  /** Processes whose command line holds `marker` (the sandbox's bwrap, bash and the command itself). */
+  /** Processes whose command line holds `marker` (the project's shell script, bash and the command itself). */
   const procs = (marker: string) => {
     let n = 0;
     for (const d of readdirSync("/proc")) {

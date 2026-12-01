@@ -4,7 +4,7 @@
  *
  * POST /api/sessions/<id>/shell {command, context?} (4 KB + the command's cap): starts the command and answers 202
  * {ok, run: {id, command (display-masked), context, at}} at once; it runs in the background in the session's project
- * sandbox (project-runner.ts run(): `bash -c` with stderr into stdout, the session's worktree or project root, the
+ * folder (project-runner.ts run(): `bash -c` with stderr into stdout, the session's worktree or project root, the
  * project's network as the agent's bash has it, SHELL_TIMEOUT_MS, the last SHELL_MAX_BYTES kept). When it ends its
  * outcome is a transcript entry (agent.ts noteShell; with context the agent's message too). context defaults to true
  * ("!"); false is "!!". Refused: 400 bad_shell / shell_secret / input_unscannable, 413 text_too_long {max}, 409
@@ -44,7 +44,7 @@ export const SHELL_REQUESTS = 8;
 /** A command's request id as its outcome entry's submission carries it (apart from the messages' ids). */
 export const shellRequest = (rid: string) => `shell:${rid}`;
 
-/** A command running in a session (in memory: a restart kills it with the sandbox and writes no entry). */
+/** A command running in a session (in memory: a restart kills it with the project runners and writes no entry). */
 type Running = {
   id: string; command: string; context: boolean; at: number; ac: AbortController; stopped: boolean; requestId?: string;
   /** Settles once it has ended and its outcome is recorded (or dropped); `ended` settles it. */
@@ -84,7 +84,7 @@ export function registerShellRoutes({ sessionRoute, json, log, agent, projects, 
     const r = running.get(String(Number(cid)));
     return r ? new SendRefused("a command runs in this session: wait for it or stop it first", "shell_running", 409, r.done) : undefined;
   });
-  // a deleted session's command is killed, and has ended (its sandbox process gone) before the worktree is removed
+  // a deleted session's command is killed, and has ended (its process gone) before the worktree is removed
   onSessionDeleted(async (cid) => {
     const key = String(Number(cid)), r = running.get(key);
     endedIds.delete(key);
@@ -93,7 +93,7 @@ export function registerShellRoutes({ sessionRoute, json, log, agent, projects, 
     await Promise.race([r.done, Bun.sleep(5000)]);
   });
 
-  /** Runs `r` in the session's sandbox and folder; the outcome as stored. Never throws. */
+  /** Runs `r` through the session's project backend, in its folder; the outcome as stored. Never throws. */
   async function execute(conv: any, r: Running): Promise<ShellData> {
     const t0 = Date.now();
     const base = { command: maskExec(r.command), context: r.context, at: r.at };
@@ -106,7 +106,7 @@ export function registerShellRoutes({ sessionRoute, json, log, agent, projects, 
       const status: ShellStatus = res.timedOut ? "timeout" : r.stopped ? "stopped" : res.code === null ? "killed" : "done";
       return { ...base, status, code: res.code, ms: Date.now() - t0, output: runOutput(res), ...(res.truncated ? { truncated: true } : {}), at: r.at };
     } catch (e: any) {
-      // (a stop before the sandbox started: run() rejects with "aborted")
+      // (a stop before the command started: run() rejects with "aborted")
       if (r.stopped) return { ...base, status: "stopped", code: null, ms: Date.now() - t0, output: "" };
       return { ...base, status: "failed", code: null, ms: Date.now() - t0, output: "", error: errLine(e, 500, { exec: true }) };
     }

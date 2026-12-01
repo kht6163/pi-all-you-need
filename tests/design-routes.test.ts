@@ -3,7 +3,7 @@
 // newest), GET /design/<did>/v/<n>/page (the inspector first, an opaque origin and no network: the CSP string pinned;
 // only as a same-site frame) and /source (display-masked). The switch off: writes 409 design_off, reads still work; a
 // POST without our Origin 403; another session's design 404; a known secret 422; the state's design {count, rev} in
-// /state and the SSE state; a deleted session's folder removed. Stub server, real sandbox. Run: bun test tests/design-routes.test.ts
+// /state and the SSE state; a deleted session's folder removed. Stub server, real file helpers. Run: bun test tests/design-routes.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";

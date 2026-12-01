@@ -1,5 +1,5 @@
-// The reapers (Stage 6.3m, D348: moved out of src/sandbox.ts, gone since Stage 6.4e, D351): the process groups recorded as "pid pgid starttime" files (the sandboxes', MCP's and push's; reapProcessGroups)
-// and the host-mode projects' sessions (src/host-shell.ts hostShellScript; reapHostSessions), a process's start time
+// The reapers (Stage 6.3m, D348: moved out of src/sandbox.ts, gone since Stage 6.4e, D351): the process groups recorded as "pid pgid starttime" files (MCP's and the host launches'; reapProcessGroups)
+// and the local projects' sessions (src/host-shell.ts hostShellScript; reapHostSessions), a process's start time
 // (src/lock.ts) and whether a group still has members (a killed leader's group signal, src/project-runner.ts).
 import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -16,8 +16,9 @@ function procStat(pid: number): { pgid: number; start: string } | undefined {
 export const processStartTime = (pid: number) => procStat(pid)?.start;
 
 /**
- * Kill sandbox process groups recorded in pgidDir. With onlyDead=true, only prune pidfiles of processes that are gone.
- * A group is killed only if its leader is alive with the recorded pgid and start time.
+ * Kill the process groups recorded in pgidDir (MCP's, host-launch.ts's; an older version's sandboxes). With
+ * onlyDead=true, only prune pidfiles of processes that are gone. A group is killed only if its leader is alive with the
+ * recorded pgid and start time.
  */
 export function reapProcessGroups(pgidDir: string, onlyDead = false): { killed: number[]; pruned: number } {
   const killed: number[] = [];

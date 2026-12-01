@@ -51,7 +51,7 @@ const STUB_SECRET = "team-stub-secret-value-0123456789abcdef";
 // (what must stay at work waits for a gate or a command)
 const ENV = { HOME: fakeHome, PIAYN_STUB_SECRET: STUB_SECRET, PIAYN_SUBAGENT_GATHER_MS: "50", PIAYN_TEAM_GATE_MS: "1500", PIAYN_STUB_TPS: "4000" };
 const home = join(tmp, "home");
-/** The project's folder (TEST_PROJECT): the gates' flags go there, where a member's sandbox sees them. */
+/** The project's folder (TEST_PROJECT): the gates' flags go there (until Stage 6.4 the folder a member's sandbox saw). */
 const WS = join(home, "workspace");
 let srv: Srv, c: Client;
 beforeAll(async () => {
@@ -539,7 +539,7 @@ describe("over HTTP (stub server)", () => {
     // a short command: the message waits for it and goes
     sh = await c.post(`/api/sessions/${m}/shell`, { command: `sleep 0.3${TAG}` });
     expect(sh.status).toBe(202);
-    // (Stage 4.7v) sent once it runs, as above: the sandbox's start is not inside the 1.5 s gate (under load the start and
+    // (Stage 4.7v) sent once it runs, as above: the command's start is not inside the 1.5 s gate (under load the start and
     // the 0.3 s took more than the gate once, and the send failed)
     await until(m, (s) => s.shell?.running || s.items.some((x: any) => x.type === "shell" && String(x.command).startsWith("sleep 0.3")));
     t = await call(lead, { action: "send", to: "gated", message: "after it" });

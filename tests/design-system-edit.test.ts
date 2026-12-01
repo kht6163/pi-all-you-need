@@ -4,7 +4,7 @@
 // a type not edited here, a value not of the token's type; the errors an edit would add) and PUT …/design/system over
 // HTTP (the route: the switch, Origin and 415, compare-and-swap on the files' sha256, a known secret, 422 for an error
 // the edits would add, links and folders outside the project refused, the session at work, the file written and the
-// new state answered). Stub server, real sandbox. Run: bun test tests/design-system-edit.test.ts
+// new state answered). Stub server, real file helpers. Run: bun test tests/design-system-edit.test.ts
 // Stage 4.6c (D214): ops — a token added (under its groups, $type unless the group gives it), removed (from every
 // file, the groups it leaves empty pruned; refused while a token refers to it), renamed (in place within its group,
 // moved with its bytes across groups, $type kept, every {reference} in every token file rewritten), over HTTP too.

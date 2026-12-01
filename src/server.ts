@@ -295,7 +295,7 @@ export async function serve(opts: ServeOptions) {
   try { await buildFsHelper(helperJs); } catch (e) { lock.release(); throw e; }
   const hostHome = process.env.PIAYN_HOST_HOME || homedir(); // HOME of the projects' commands (PIAYN_HOST_HOME: another one, tests)
   const runners = new ProjectRunners({ runDir: paths.run, pgids: paths.pgids, helperJs, log: (l) => log(l), hostHome });
-  // a project's folder (Stage 3.9b2, src/backend.ts): every local project's backend is its sandbox
+  // a project's folder (Stage 3.9b2, src/backend.ts): every local project's backend is its runner (project-runner.ts)
   const backends = new Backends(runners);
   let sshRemote: SshRemote | undefined; // the SSH feature's remote projects (Stage 3.9e; set where its routes are registered)
   /** An SSH remote project's path flavor (sessionFolder's `remote`), false for a local project (Stage 3.9e2). */
@@ -316,7 +316,7 @@ export async function serve(opts: ServeOptions) {
   // each feature registers its key next to its code, in its old place (order); refreshState pushes a changed one.
   const sessionState = stateTable();
   log(`PIAYN_HOME ${paths.root}; ${projects.list().length} project(s)`);
-  /** The tools' environment of one conversation: its project (checked on every build) in that project's sandbox. */
+  /** The tools' environment of one conversation: its project (checked on every build) in that project's folder. */
   // The conversation's cwd is its project's root, or its worktree inside the root (Stage 2.3b): the tools work there
   // (a cwd outside the root, or gone, falls back to the root), the context files' walk stops at the worktree's top.
   const isDir = (p: string) => { try { return statSync(p).isDirectory(); } catch { return false; } };
@@ -361,7 +361,7 @@ export async function serve(opts: ServeOptions) {
   // `extensions` is set below, before any find)
   const commands = createCommandSources(paths.root, () => [...archifySkills((id) => extensions.isEnabled(id)), ...designSkills((id) => extensions.isEnabled(id))]);
   /**
-   * A session's goal check (Stage 2.5j, goals.ts): `bash -c` in its project's sandbox and folder (its worktree if any),
+   * A session's goal check (Stage 2.5j, goals.ts): `bash -c` in its project's folder (its worktree if any),
    * the project's network as the agent's own bash has it (a check that passes there must not fail here for want of it),
    * stderr into stdout, the output's end kept (CHECK_MAX_BYTES). RAW output: the goal hook exec-masks it.
    */
@@ -390,7 +390,7 @@ export async function serve(opts: ServeOptions) {
   // The projects' language servers (Stage 3.9p, D176, src/features/lsp.ts): the lsp tools' target and Settings > LSP
   setLspBinDir(join(paths.data, "lsp", "bin"), log); // rust-analyzer installed here (Stage 3.9s, src/lsp/binaries.ts)
   const lsp = lspService({ projects, backends, extensions, log, agent: () => agent });
-  // Background tasks (Stage 3.9v, D180, src/features/background.ts): the background tool's tasks in the projects' sandboxes
+  // Background tasks (Stage 3.9v, D180, src/features/background.ts): the background tool's tasks in the projects' folders
   const background = backgroundService({ projects, backends, extensions, log, dataDir: paths.data, agent: () => agent });
   // When a linked session at work counts as stalled (Stage 4.9i, D254, src/stall.ts): data/stall.json, Settings > Extensions;
   // the stall watch's time (Stage 5.6a, D291: the board and list show its marks)
@@ -1116,7 +1116,7 @@ export async function serve(opts: ServeOptions) {
   // The Files tile's folder listing (Stage 3.1d): src/features/files-tree.ts.
   registerFilesTreeRoutes({ sessionRoute, json, codedError, agent, projects, backends });
   /**
-   * A session's folder (its project, sandbox, root, and where it works: its worktree, else the root) and the projects
+   * A session's folder (its project, backend, root, and where it works: its worktree, else the root) and the projects
    * whose folder overlaps a root (inside it, outside its session worktrees, or holding it): for the branch picker
    * (features/branches.ts) and Changes revert's check of the other sessions working in the folder (folderSessions).
    */
@@ -1325,11 +1325,11 @@ export async function serve(opts: ServeOptions) {
     hostKeys.close();
     flows.close();
     if (started) server.stop(true);
-    agent.closeGoals(); // (a goal check the sandbox stop kills is cut off, not counted: agent.ts shutdownCut)
+    agent.closeGoals(); // (a goal check the runners' stop kills is cut off, not counted: agent.ts shutdownCut)
     agent.closeTitles(); // (a title request still out is dropped; the session keeps its first-message title)
     agent.closeProgress(); // (Stage 5.2d) no new progress job; one under way is waited for below
     await lsp.close().catch(() => {}); // (Stage 3.9p) every language server asked to shut down, at most 3 s
-    background.close(); // (Stage 3.9v) running background tasks marked lost: the sandbox stop below ends them
+    background.close(); // (Stage 3.9v) running background tasks marked lost: the runners' stop below ends them
     runners.stop();
     await mcp.close().catch(() => {}); // (Stage 3.7b) every MCP instance stopped, the config watch closed
     await ssh.close().catch(() => {}); // (Stage 3.9c) every SSH master stopped

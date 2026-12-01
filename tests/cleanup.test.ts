@@ -1,7 +1,7 @@
 // The archived sessions' cleanup (Stage 6.0l, D334; after pi-pocket (MIT) 0.30.0 #367): GET /api/cleanup?days= (the
 // archived sessions not used for that long, the oldest first, each worktree's look and size: git and du through the
 // project's backend) and POST /api/cleanup {ids, mode} (their worktrees only, as Remove worktree; or the sessions, as
-// Delete), over a real sandboxed repository; src/worktree-loss.ts folderBytes through a fake backend. Before 6.0l
+// Delete), over a real repository on this computer; src/worktree-loss.ts folderBytes through a fake backend. Before 6.0l
 // /api/cleanup answered 404. Run:
 //   bun test tests/cleanup.test.ts
 import { afterAll, describe, expect, test } from "bun:test";

@@ -1,9 +1,9 @@
 // The language servers piayn knows (Stage 3.9p, D176; the wiki's LSP design page §3), fixed in code: which files each
 // one serves and how it starts. TypeScript / JavaScript and Python run from the packages piayn ships (src/lsp/bundle.ts)
-// with the backend's runtime (a local sandbox's bun, an SSH host's helper runtime); TypeScript uses the project's own
+// with the backend's runtime (the server's bun locally, an SSH host's helper runtime); TypeScript uses the project's own
 // typescript when it has one (node_modules/typescript/lib/tsserver.js at the root), else the shipped one. Rust runs the
 // rust-analyzer piayn installs on the computer where the project is (Stage 3.9s, src/lsp/binaries.ts: a pinned release
-// downloaded by the server, bound into the sandbox or uploaded to the SSH host).
+// downloaded by the server, run from its folder locally or uploaded to the SSH host).
 
 export type LspServerId = "typescript" | "python" | "rust";
 export type LspStart = { argv: string[]; init?: unknown };

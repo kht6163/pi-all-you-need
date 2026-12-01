@@ -177,7 +177,7 @@ describe("ModelImages: prepared images", () => {
   });
 });
 
-// A plain file helper (no sandbox: the logic is what is tested here; tests/unit-uploads.test.ts runs the real helper).
+// A plain file helper (a stand-in: the logic is what is tested here; tests/unit-uploads.test.ts runs the real helper).
 function plainFs() {
   const ok = (value: unknown) => ({ ok: true, value });
   const fail = (code: string) => ({ ok: false, error: { code, message: code } });

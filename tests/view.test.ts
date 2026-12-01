@@ -4,7 +4,7 @@
 // (Stage 3.8o: an HTML file as a sandboxed document; the preview flag), GET /download (Stage 5.0p: a file's bytes as an
 // attachment), and a
 // worktree session resolving relative paths in its worktree. Servers run with PIAYN_STUB=1 on 127.0.0.1 (random port)
-// with a temp PIAYN_HOME and HOME; reads go through the real sandbox file helper. Run:
+// with a temp PIAYN_HOME and HOME; reads go through the server's real file helper. Run:
 //   bun test tests/view.test.ts
 import { describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, readFileSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";

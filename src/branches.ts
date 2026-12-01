@@ -3,7 +3,7 @@
 // HEAD without git); this lists the folder's local branches and switches it to one, or to a new branch made from HEAD.
 // The folder is the session's: its own worktree (<root>/.piayn/worktrees/<sid>, Stage 2.3b) when it has one, else the
 // project root, which every session of the project without a worktree shares (the route warns about it and tells each
-// of them). Every git command runs in the project's sandbox through project-runner.ts git() (GIT_SAFE_ARGS / ENV: no
+// of them). Every git command runs in the project's folder through project-runner.ts git() (GIT_SAFE_ARGS / ENV: no
 // hooks, no fsmonitor, no prompt). Rules (decisions D87): the folder is the top of its own repository (the header's rule,
 // branch.ts: a folder inside a repository shows no branch); a branch another worktree has checked out is listed with
 // where (git refuses it there); a switch to another branch is refused while tracked files have uncommitted changes (no

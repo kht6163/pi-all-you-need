@@ -4,7 +4,7 @@
  * (src/provider.ts and src/endpoints.ts readCapped, with the declared Content-Length first; the MCP registry's answer in
  * src/mcp/install.ts) — are readAllCapped / readResponseCapped. The readers with other meanings stay where they are:
  * the tail-keeping, cut-short pipe reads (src/github.ts drain, src/ssh/run.ts readCapped), the per-chunk consumer
- * (src/git-host.ts consumeAll), the head an error answer shows (src/mcp/http.ts readCapped), a sandbox run's output
+ * (src/git-host.ts consumeAll), the head an error answer shows (src/mcp/http.ts readCapped), a project run's output
  * (src/project-runner.ts collect). PIPE_GRACE_MS: how long a process's pipes may stay open after it exited (gh, ssh).
  * No imports.
  */

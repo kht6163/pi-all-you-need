@@ -1,6 +1,6 @@
 // Workflows (Stage 5.2g, D276; src/workflows.ts, src/subagents.ts' workflow action), end to end over HTTP with the stub
 // model: nodes start once their dependencies completed (independent ones at once), each one's answer goes to
-// <folder>/.piayn/workflows/<run>/<node>.md and the nodes after it read it there (in the sandbox), overlapping writes run
+// <folder>/.piayn/workflows/<run>/<node>.md and the nodes after it read it there (their read tool), overlapping writes run
 // one after the other, a failed node blocks only those after it (skipped once the run is quiet), the parent hears ONE
 // report per run, the slots are shared with the session's other children (and a spawn is refused while they are full),
 // wf<n>- names are the workflows', and a restart while a node works finishes the run once. A node that has to be at
@@ -130,7 +130,7 @@ describe("over HTTP (stub server)", () => {
     expect([a, b, cc].every(Boolean)).toBe(true);
     expect(b.askedAt).toBeGreaterThanOrEqual(a.answeredAt);
     expect(cc.askedAt).toBeLessThan(a.answeredAt + 1);
-    // the files, and b read a's in its sandbox (the read tool's result is in its answer)
+    // the files, and b read a's there (the read tool's result is in its answer)
     expect(readFileSync(join(folder(), ".piayn/workflows/wf1/a.md"), "utf8")).toBe(`stub reply: alpha ${TAG}`);
     expect(readFileSync(join(folder(), ".piayn/workflows/wf1/b.md"), "utf8")).toContain(`stub reply: alpha ${TAG}`);
     expect(existsSync(join(folder(), ".piayn/workflows/wf1/c.md"))).toBe(true);

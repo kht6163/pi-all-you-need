@@ -1,7 +1,7 @@
 // Stage 1.6: the login-token scan fails closed (long base64url runs, scan budget, [UNSCANNED], forced flushes, the
 // read tool's cut, bounded display masking, auth.json hash source).
 // Run: bun test tests/unit-token-scan.test.ts (split out of unit.test.ts in Stage 3.0b; every unit-*.test.ts file
-// builds its own temp root, ports and sandbox).
+// builds its own temp root, ports and project runner).
 import { describe, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -10,16 +10,15 @@ import { maskAll, maskExec, maskExecDeep, registerSecret } from "../src/mask.ts"
 import { maskMessage, maskingModels } from "../src/models.ts";
 import { createConfinedEnv } from "../src/confined-env.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
-import { testSandbox } from "./helpers/sandbox.ts";
+import { testRunner } from "./helpers/runner.ts";
 
-// Environment independence (tests/helpers/env.ts cleanEnv): only PIAYN_TEST_NET, PIAYN_TEST_PORT and PIAYN_BWRAP are taken
-// from the caller; ambient provider credentials are removed.
+// Environment independence (tests/helpers/env.ts cleanEnv): only PIAYN_TEST_PORT is taken from the caller; ambient provider credentials are removed.
 cleanEnv();
 
 const tmp = tmpHome("piayn-qa-");
-// A sandbox exactly like the server's (tests/helpers/sandbox.ts): the default project (workspace) inside a fake
+// A project exactly like the server's (tests/helpers/runner.ts testRunner): the default project (workspace) inside a fake
 // PIAYN_HOME under tmp. Only the project folder is bound; nothing inside it is hidden (no path masks).
-const { ws, sh, sfs } = await testSandbox(tmp);
+const { ws, sh, sfs } = await testRunner(tmp);
 
 describe("Stage 1.6 (token scan fails closed)", () => {
   const setup = async (name: string) => {

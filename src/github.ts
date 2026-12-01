@@ -1,7 +1,7 @@
 /**
  * GitHub through the host's signed-in `gh` (Stage 3.3j, PR watch; adapted from pi-pocket (MIT) src/server/github.ts):
- * the ONE place where the piayn server runs a host binary (D101; docs/sandbox-security.md §4c). Everything else the agent
- * or a user runs stays in the project's bwrap sandbox.
+ * then the ONE place where the piayn server ran a host binary (D101; docs/sandbox-security.md §4c). Everything else the
+ * agent or a user ran stayed in the project's bwrap sandbox (until Stage 6.4a: now it all runs on this computer).
  *
  * Guards (each one checked by tests/pr-watch.test.ts or tests/pr-watch-http.test.ts):
  * - Read-only argv, built by ONE function (`ghArgs`) from validated values (a repository `owner/name`, a PR number, a
@@ -14,8 +14,8 @@
  *   runner: neither allowlist takes the other's argv, Stage 3.5a.)
  * - Never in a project or worktree: the cwd is an empty folder of the server's own (`$PIAYN_HOME/data/run/gh`, 700) and
  *   every call names its repository (`--repo` / `repos/<o>/<n>`), so gh has no reason to start git, and a git it starts
- *   anyway reads no repository config the sandboxed agent can write (core.fsmonitor, core.sshCommand, aliases, ...);
- *   GIT_CONFIG_* overrides turn those off besides. The session's remote and branch are read with the sandboxed git.
+ *   anyway reads no repository config the agent can write (core.fsmonitor, core.sshCommand, aliases, ...);
+ *   GIT_CONFIG_* overrides turn those off besides. The session's remote and branch are read with the project's git.
  * - Environment built, not inherited (`ghEnv`): PATH, HOME, LANG / LC_*, XDG_CONFIG_HOME, XDG_RUNTIME_DIR,
  *   DBUS_SESSION_BUS_ADDRESS (gh keeps its token in the keyring), GH_CONFIG_DIR, GH_TOKEN, GITHUB_TOKEN. Never GH_HOST,
  *   GH_REPO, GH_ENTERPRISE_TOKEN, GITHUB_ENTERPRISE_TOKEN, GH_DEBUG, GH_*PAGER, BROWSER or the server's GIT_*: none can

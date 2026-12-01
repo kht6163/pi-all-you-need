@@ -1,6 +1,6 @@
 // Stage 1.8: auth off by default; bind policy, peer / Host / Origin / Content-Type checks; --auth token keeps login.
 // Run: bun test tests/unit-auth.test.ts (split out of unit.test.ts in Stage 3.0b; every unit-*.test.ts file
-// builds its own temp root, ports and sandbox).
+// builds its own temp root, ports and project runner).
 import { describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -8,8 +8,7 @@ import { maskExec } from "../src/mask.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
 import { NO_PI_DIR_CLI, piaynCli, startServer, TEST_PROJECT, waitLog } from "./helpers/server.ts";
 
-// Environment independence (tests/helpers/env.ts cleanEnv): only PIAYN_TEST_NET, PIAYN_TEST_PORT and PIAYN_BWRAP are taken
-// from the caller; ambient provider credentials are removed.
+// Environment independence (tests/helpers/env.ts cleanEnv): only PIAYN_TEST_PORT is taken from the caller; ambient provider credentials are removed.
 cleanEnv();
 
 // Port for the `cli(["serve", ...])` checks that are refused before they serve: PIAYN_TEST_PORT if set, else 0, which

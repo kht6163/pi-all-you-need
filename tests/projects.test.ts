@@ -1,5 +1,5 @@
 // Projects (src/projects.ts): path normalization, no deny rules (any readable folder), the store (projects.json), resolveFor (the env
-// factory's project choice), folder browse and mkdir. Host fs only (temp dirs), no sandbox. Run:
+// factory's project choice), folder browse and mkdir. Host fs only (temp dirs), no project runner. Run:
 //   bun test tests/projects.test.ts
 import { describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";

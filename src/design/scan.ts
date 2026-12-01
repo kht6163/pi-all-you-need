@@ -1,7 +1,7 @@
 // A draft design system from the project's own styles (Stage 4.4a, D207; after pi-pocket (MIT) 0.28.0-beta.3
 // src/server/design/scan*.ts, a small static part: no browser, no Tailwind evaluation, no JS run). The design tool's
 // action scan (read-only, allowed in plan mode) reads the stylesheets of the session's folder through its env (the same
-// reads as action system: sandbox / remote aware), parses them as text, and answers with what it found and a draft of
+// reads as action system: local / remote aware), parses them as text, and answers with what it found and a draft of
 // .pi/design/tokens.json (and tokens.<mode>.json). Nothing is written: Pi shows the draft and writes the files with its
 // file tools once the person agrees, then runs action system.
 //

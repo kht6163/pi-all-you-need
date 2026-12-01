@@ -1,10 +1,11 @@
 // The session's Archify folder (Stage 3.8p, D156; Stage 3.8r, D158; Stage 3.9m, D175; src/features/archify.ts): on the
 // server, $PIAYN_HOME/data/archify/<id> (700), one per session, made by the archify tool; the project folder gets
-// nothing (no .piayn), so git status stays clean; the viewer reads an absolute path inside it through the folder's own
-// sandbox (a link planted there reaches nothing outside); deleting a session removes its folder and the folder's
-// scratch HOME (a link in it keeps its target), and a folder Stage 3.8p made inside the project, and leaves the others.
+// nothing (no .piayn), so git status stays clean; the viewer reads an absolute path inside it through the server's file
+// helpers, confined to it by realpath (a link planted there reaches nothing outside); deleting a session removes its
+// folder and the folder's scratch HOME (a link in it keeps its target), and a folder Stage 3.8p made inside the
+// project, and leaves the others.
 // No prompt section names the folder: two sessions of a project get the same system prompt (the provider's shared
-// prompt-cache prefix), a fork too. Stub server, real sandbox, no Chrome (Stage 5.4e: PIAYN_ARCHIFY_CHROME "", a
+// prompt-cache prefix), a fork too. Stub server, real finalize, no Chrome (Stage 5.4e: PIAYN_ARCHIFY_CHROME "", a
 // finalize skips its browser check; tests/archify-tool.test.ts has the one with it). Run: bun test tests/archify-folder.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";

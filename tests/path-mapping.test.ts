@@ -1,5 +1,5 @@
 // The session folder's paths (Stage 5.5m, review S3's path mapping): a host realpath under the project root mapped
-// onto the root as the backend spells it (src/path-flavor.ts mapInto: files, tree, view, the agent's sandbox env,
+// onto the root as the backend spells it (src/path-flavor.ts mapInto: files, tree, view, the agent's tool env,
 // project-runner's cwd; the POSIX branch's node:path relative / join were the same functions as POSIX_PATHS's), and
 // the confinement view and tree shared (src/view.ts confinedPath): each keeps its own refusals (ViewError "path outside
 // the project" / "no such file or folder", TreeError "path outside the session folder" / "no such folder"). It runs

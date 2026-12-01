@@ -4,8 +4,8 @@
  * src/subagents.ts / src/teams.ts) and a person starts by writing "@<name> <work>" (src/server.ts, the messages route).
  *
  * Where: the global ones in $PIAYN_HOME/agents/<name>.md (this machine, read and written with node:fs: piayn's own
- * folder, out of every sandbox's reach), a project's in <project root>/.piayn/agents/<name>.md (read and written through
- * the project's backend: the file helper, inside the bwrap sandbox for a local project, on the host for an SSH remote
+ * folder, out of every sandbox's reach until Stage 6.4), a project's in <project root>/.piayn/agents/<name>.md (read
+ * and written through the project's backend: the server's file helpers for a local project, on the host for an SSH remote
  * one; every path confined to the root by real path). A project's definition shadows the global one of the same name.
  * The first save in a project writes .piayn/agents/.gitignore holding "*" (the user's .gitignore stays untouched, git
  * status lists none of them; .piayn/ is piayn's data folder, left out of the @ file list and Changes already).
@@ -190,7 +190,7 @@ const okValue = (r: any) => (r && r.ok ? r.value : undefined);
 const fsErr = (r: any, what: string) => new AgentDefError(`${what}: ${maskClip(String(r?.error?.message ?? r?.error?.code ?? "failed"), 200)}`, "agent_def_io", 500);
 
 /**
- * <root>/.piayn/agents of a project, through its backend (the file helper: the sandbox for a local project, the host
+ * <root>/.piayn/agents of a project, through its backend (the file helper: the server's for a local project, the host's
  * for a remote one). Every path is confined to the root by real path (locate().safe): a link planted there points
  * nowhere outside it.
  */

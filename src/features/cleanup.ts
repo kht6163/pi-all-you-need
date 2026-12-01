@@ -8,7 +8,7 @@
  *   (features/worktree.ts removeSessionWorktree, as Remove worktree) or deletes the sessions (src/server.ts deleteWhole,
  *   as Delete: the worktree goes, the branch and the uploads stay).
  * Each look is src/worktree-loss.ts (worktreeLoss, folderBytes) through the project's backend (git and du in its
- * sandbox, or on its SSH host): the server reads none of the worktrees' files itself.
+ * folder on this computer, or on its SSH host): the server reads none of the worktrees' files itself.
  * - The old per-project HOME folders (Stage 6.5o, D354): $PIAYN_HOME/homes/<project id>, each project's HOME while the
  *   sandbox gave it one (before Stage 6.4a; 6.4f kept them for the owner to look at). GET /api/cleanup/homes says how
  *   many and their size, POST /api/cleanup/homes deletes them (Settings > Projects' cleanup card, after a confirmation).

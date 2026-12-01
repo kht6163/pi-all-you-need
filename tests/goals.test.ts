@@ -1,6 +1,6 @@
 // "Done when" goals (Stage 2.5j, src/goals.ts + agent.ts goal hook + server.ts POST /api/sessions/:id/goal): the
 // command check, the message to the agent and its note, the hook (fail -> next message, pass -> met, MAX_CHECKS -> given
-// up, a goal replaced meanwhile, Stop, plan mode), and over HTTP the real check in the project's sandbox (output masked,
+// up, a goal replaced meanwhile, Stop, plan mode), and over HTTP the real check in the project's folder (output masked,
 // timeout), /state and the SSE state, the list row, Stop. Adapted from pi-pocket (MIT) test/goals.test.ts. The stub model
 // answers any text; no network. Run:
 //   bun test tests/goals.test.ts
@@ -282,7 +282,7 @@ describe("a restart during a check", () => {
 const testHome = join(tmp, "fake-home");
 mkdirSync(testHome, { recursive: true });
 // (as tests/plan.test.ts) a stub server; the server knows SECRET as PIAYN_STUB_SECRET. Checks time out after 60 s, so a
-// slow sandbox start under load is never taken for a timeout (the Stop and restart tests); only the timeout test, last
+// slow command start under load is never taken for a timeout (the Stop and restart tests); only the timeout test, last
 // before the 404 one, restarts the server with a 3 s limit (3.0j)
 // (Stage 5.4l) the server streams the stub's answers at 4000 tokens a second (PIAYN_STUB_TPS; they echo the messages and reports, a second or more each at the default 400; no test here needs a paced answer)
 const SERVER_ENV = { HOME: testHome, PIAYN_STUB_SECRET: SECRET, PIAYN_GOAL_TIMEOUT_MS: "60000", PIAYN_STUB_TPS: "4000" };
@@ -373,8 +373,8 @@ describe("goals over HTTP (the check in the project's sandbox)", () => {
   }, 60000);
 
   test("Stop during a check: killed at once, the goal dropped", async () => {
-    // the command marks that it runs: `checking` is set before the sandbox starts, and a kill inside bwrap's own
-    // startup can miss the command (docs/testing-ops.md, 3.0j); Stop comes once the command really runs
+    // the command marks that it runs: `checking` is set before the command starts, and (until Stage 6.4) a kill inside
+    // bwrap's own startup could miss the command (docs/testing-ops.md, 3.0j); Stop comes once the command really runs
     expect((await post(`/api/sessions/${sid}/goal`, { command: "touch stop-started; sleep 60" })).status).toBe(200);
     expect((await post(`/api/sessions/${sid}/messages`, { text: "go" })).status).toBe(202);
     await until("the check to run", () => existsSync(join(P, "stop-started")), Boolean);

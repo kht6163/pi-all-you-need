@@ -1,6 +1,6 @@
 // The file operations behind the read / write / edit tools and the server's file views (Stage 3.9b1, D164; moved out
-// of src/fs-helper.ts without a change): one implementation for the local helper (fs-helper.ts, inside the bwrap
-// sandbox) and the SSH remote helper (3.9d, on the remote host), so both refuse the same things — a FIFO, socket or
+// of src/fs-helper.ts without a change): one implementation for the local helper (fs-helper.ts, on this
+// computer) and the SSH remote helper (3.9d, on the remote host), so both refuse the same things — a FIFO, socket or
 // device opened as a file, a whole-file read over MAX_FILE_BYTES (checked on the descriptor that is read), an upload
 // that would replace a name (O_EXCL | O_NOFOLLOW). Everything the process provides comes in as parameters (the
 // execution env doing the operations); this module keeps no global state and imports only node built-ins and the

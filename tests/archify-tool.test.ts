@@ -1,15 +1,16 @@
 // The archify tool (Stage 3.8q, D157; Stage 3.8r, D158; Stage 3.9m, D175; src/archify-tool.ts): offered while the
 // archify switch is on; a call writes the candidate it is given to <name>/candidate.json in the session's Archify
-// folder on the server ($PIAYN_HOME/data/archify/<id>) and runs Archify's finalize there in that folder's own sandbox,
+// folder on the server ($PIAYN_HOME/data/archify/<id>) and runs Archify's finalize there on the host (host-launch.ts),
 // its item carrying the card's outcome (status, type, artifact, gates); nothing lands in the project folder; a failing
 // candidate comes back as an error asking for the corrected candidate, the same name without one finalizes the stored
 // file again, candidatePath reads a project file as the file tools do, repoRoot binds a folder of the project
 // read-only; bad arguments are refused before anything runs or is written; archifyCall keeps only what the card may show.
 // Explicit only (Stage 3.9h, D170): the tool refuses in a session whose user has not sent /skill:archify (a fork that
 // keeps the history keeps it); since Stage 4.1j (D198) it is deferred: not offered to the model until then (the
-// tool's own refusal, NOT_INVOKED, stays behind that). Stub server, real sandbox; Chrome (when the host has it) only on
-// the server of the one test of a passing finalize and its browser check (Stage 5.4e: the others' server has none, so
-// its finalizes skip the browser check, about 3.5 s each: they deliver, their status "skipped", the item an error).
+// tool's own refusal, NOT_INVOKED, stays behind that). Stub server, real finalize on the host; Chrome (when the host
+// has it) only on the server of the one test of a passing finalize and its browser check (Stage 5.4e: the others'
+// server has none, so its finalizes skip the browser check, about 3.5 s each: they deliver, their status "skipped",
+// the item an error).
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";

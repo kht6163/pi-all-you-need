@@ -2,11 +2,11 @@
 // switch "design" is on (not while it is off), with a fixed description (two sessions and a fork keep the same system
 // prompt); it runs only in a session where design mode was opened (/skill:design sets meta.design, as POST /design/open
 // does), elsewhere it refuses before anything is written (NOT_OPENED). save: a new version of the HTML design on the
-// server, checked right away in the design sandbox (phone and desktop: a page that throws, fetches outside or is too
+// server, checked right away by the design check (phone and desktop: a page that throws, fetches outside or is too
 // wide fails with each item; screenshots stored with the version and given to the model as images; Chrome absent:
 // skipped); the same page again is not saved again; check: a saved version again; the card's item.design. Plan mode:
 // save blocked, check allowed. The routes: POST <did>/check, GET v/<n>/check and its screenshots, open {design}.
-// The built-in /skill:design is listed while the switch is on. Stub server, real sandbox (and Chrome when present).
+// The built-in /skill:design is listed while the switch is on. Stub server, real check on the host (Chrome when present).
 // Run: bun test tests/design-tool.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";

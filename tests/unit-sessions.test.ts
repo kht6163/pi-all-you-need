@@ -1,7 +1,7 @@
 // Sessions: the Stage 2.1 queue (steer / followUp / withdraw), rename / archive / delete, and the Stage 2.2a wording
 // for cut-off answers (Stop vs restart).
 // Run: bun test tests/unit-sessions.test.ts (split out of unit.test.ts in Stage 3.0b; every unit-*.test.ts file
-// builds its own temp root, ports and sandbox).
+// builds its own temp root, ports and project runner).
 import { describe, expect, test } from "bun:test";
 import { mkdirSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -16,8 +16,7 @@ import { appSource, fnBody, htmlSource, loadLib, sseFns } from "./helpers/source
 import { fakeDoc } from "./helpers/fakedom.ts";
 import { viewState } from "../src/durable-views.ts";
 
-// Environment independence (tests/helpers/env.ts cleanEnv): only PIAYN_TEST_NET, PIAYN_TEST_PORT and PIAYN_BWRAP are taken
-// from the caller; ambient provider credentials are removed.
+// Environment independence (tests/helpers/env.ts cleanEnv): only PIAYN_TEST_PORT is taken from the caller; ambient provider credentials are removed.
 cleanEnv();
 
 // Port for the `cli(["serve", ...])` checks that are refused before they serve: PIAYN_TEST_PORT if set, else 0, which

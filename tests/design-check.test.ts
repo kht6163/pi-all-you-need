@@ -88,9 +88,9 @@ describe("the check's pieces", () => {
 });
 
 describe("the runner", () => {
-  // (Stage 5.8f) each run gets its own temp folder (Chrome's profile and its singleton folder go there) and HOME, as in
-  // the sandbox; `left` is what a run left in the temp folder, the processes whose command line names it and what the
-  // folder holds after 500 ms more
+  // (Stage 5.8f) each run gets its own temp folder (Chrome's profile and its singleton folder go there) and HOME, as
+  // designRunEnv gives a run on the host; `left` is what a run left in the temp folder, the processes whose command
+  // line names it and what the folder holds after 500 ms more
   const runner = (page: string, env: Record<string, string>) => {
     const dir = join(tmp, `r${Math.random().toString(36).slice(2)}`), t = join(dir, "tmp");
     mkdirSync(t, { recursive: true });

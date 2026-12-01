@@ -1,6 +1,6 @@
 // The LSP client side of one language server (Stage 3.9p, D176; the wiki's LSP design page §2): JSON-RPC 2.0 with
 // "Content-Length" frames over the server's stdin / stdout (src/lsp/manager.ts gives the pipe: a process in the
-// project's sandbox, or one on an SSH host through the remote helper's run mode). Requests time out; requests the
+// project's folder, or one on an SSH host through the remote helper's run mode). Requests time out; requests the
 // server sends get the answers a minimal client gives (src/lsp/manager.ts serverRequest); notifications go to onNotify.
 // A frame over MAX_MESSAGE, a header without Content-Length or a body that is not JSON closes the pipe (the server is
 // then restarted by its manager): a confused server never makes this process hold an unbounded buffer.

@@ -1,6 +1,6 @@
 // Background tasks (Stage 3.9v, D180; src/background.ts + src/features/background.ts + agent.ts's entry view): the
 // command check, durations, the texts, the text pipe (escapes, CR, masking, a secret split across chunks), BgOutput
-// with a driven clock (3.9z3, D187: every write shows at once) and the log on disk (segments, the cap, reads from an offset, reopened) as units; then over HTTP in a real project sandbox through
+// with a driven clock (3.9z3, D187: every write shows at once) and the log on disk (segments, the cap, reads from an offset, reopened) as units; then over HTTP in a real project's folder through
 // the stub model's tool calls: start / output / list / stop, the agent's "[background]" message and its card when a task
 // exits, the session's limit (the setting), plan mode's block, masking (output, tool reads, the message, the stream, the
 // log), the log's cap and a runaway task stopped, a person's stop, live output on the session's stream, the running

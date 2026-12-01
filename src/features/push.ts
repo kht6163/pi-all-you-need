@@ -47,7 +47,7 @@ export type PushRouteDeps = {
   sessionRoute: SessionRouteFn; json: Json; log: Log; agent: Agent;
   /** The switches (Settings > Extensions): push runs only while "push" is on. */
   extensions: Pick<ExtensionSettings, "isEnabled">;
-  /** src/server.ts folderOf: the session's project sandbox and folder (its worktree, else the root; PiP's: project_unavailable). */
+  /** src/server.ts folderOf: the session's project backend and folder (its worktree, else the root; PiP's: project_unavailable). */
   folderOf: (conv: any) => Promise<BranchFolder>;
   projects: Pick<ProjectStore, "onRemoved" | "knownIds"> & { readonly unreadable: boolean };
   /** The server's gh (githubRunners): its checks (gh's pin and config) and its read runner. */

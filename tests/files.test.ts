@@ -1,4 +1,4 @@
-// @ file mentions over HTTP (Stage 2.4c, src/files.ts): GET /api/sessions/:id/files (a walk through the sandbox file
+// @ file mentions over HTTP (Stage 2.4c, src/files.ts): GET /api/sessions/:id/files (a walk through the server's file
 // helper outside git: hidden and dependency folders skipped, links not followed; git ls-files inside a repository:
 // ignored files left out; a worktree session lists its worktree; .piayn/ and secret-named paths never listed),
 // ?since= and ?q=, and the FileLists cache (unit). Servers run with PIAYN_STUB=1 on 127.0.0.1 (random port) with a temp

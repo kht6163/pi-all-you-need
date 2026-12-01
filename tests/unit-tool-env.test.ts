@@ -11,22 +11,21 @@ import { join } from "node:path";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import { createConfinedEnv } from "../src/confined-env.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
-import { testSandbox } from "./helpers/sandbox.ts";
+import { testRunner } from "./helpers/runner.ts";
 
-// Environment independence (tests/helpers/env.ts cleanEnv): only PIAYN_TEST_NET, PIAYN_TEST_PORT and PIAYN_BWRAP are taken
-// from the caller; ambient provider credentials are removed.
+// Environment independence (tests/helpers/env.ts cleanEnv): only PIAYN_TEST_PORT is taken from the caller; ambient provider credentials are removed.
 cleanEnv();
 
 const tmp = tmpHome("piayn-qa-");
-// A project exactly like the server's (tests/helpers/sandbox.ts): the default project (workspace) inside a fake
+// A project exactly like the server's (tests/helpers/runner.ts testRunner): the default project (workspace) inside a fake
 // PIAYN_HOME under tmp, its entry's shell script and the one helper pool.
-const { home, ws, sh, sfs, sandbox } = await testSandbox(tmp);
+const { home, ws, sh, sfs, shell } = await testRunner(tmp);
 
 describe("the commands' environment", () => {
   test("an allowlist: no CLIPROXYAPI_API_KEY or other variable of the server's process", () => {
     const had = process.env.CLIPROXYAPI_API_KEY;
     if (!had) process.env.CLIPROXYAPI_API_KEY = "dummy-key-for-the-env-test"; // the caller's env need not have it
-    const r = sandbox("env | cut -d= -f1 | sort | tr '\\n' ' '");
+    const r = shell("env | cut -d= -f1 | sort | tr '\\n' ' '");
     if (!had) delete process.env.CLIPROXYAPI_API_KEY;
     const names = r.out.trim().split(" ");
     for (const n of names) expect(["HOME", "LANG", "PATH", "PWD", "SHLVL", "TERM", "TZ", "USER", "LOGNAME", "_", "OLDPWD"]).toContain(n);

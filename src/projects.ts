@@ -27,7 +27,7 @@
 //   (409 project_holds_piayn_home, then holdsHome: true; the picker asks). Any other folder inside $PIAYN_HOME (the old
 //   default project's workspace, the owner's agents/, prompts/, skills/ or own) is a folder like any other. A project the list already has is kept
 //   as it is (the start logs a warning: src/server.ts).
-// - Browse / mkdir (the folder picker) run host-side, outside the sandbox, and may list / create in any folder the
+// - Browse / mkdir (the folder picker) run host-side, in the server's process, and may list / create in any folder the
 //   server user can read / write.
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";

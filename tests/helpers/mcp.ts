@@ -12,7 +12,7 @@ import { poll } from "./poll.ts";
 
 export type { FakeTool } from "../fixtures/fake-mcp.ts";
 
-/** The bun every MCP test runs the fixtures with (the bwrap sandbox mounts only /usr; AGENTS.md §3). */
+/** The bun every MCP test runs the fixtures with (the bwrap sandbox mounted only /usr until Stage 6.4; AGENTS.md §3). */
 export const MCP_TEST_BUN = "/usr/local/bin/bun";
 /** The fake stdio MCP server (a committed fixture with its executable bit). */
 export const FAKE_MCP = join(ROOT, "tests", "fixtures", "fake-mcp.ts");

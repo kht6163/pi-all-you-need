@@ -6,7 +6,7 @@
 //   html/<name>/v<n>.html     an HTML design's version (a new version is a new file; none is ever rewritten)
 //   archify/<name>/v<n>/      an Archify diagram's version: <name>.html, candidate.json | candidate.archify.md[, receipt.json]
 //   check/<id>/v<n>/          a version's last self-check (Stage 4.0e): result.json, <w>x<h>.png (written here, by the server)
-//   work/                     the only folder a sandbox will write (Stage 4.0e's check, 4.0f's edits); emptied at start
+//   work/                     the only folder a check run will write (Stage 4.0e's check, 4.0f's edits); emptied at start
 //
 // No state in memory: the files are the truth (a restart reads the same list). Every change of a session runs in
 // order (one promise chain per session). Writes: each folder on the way is made here and checked to be a real folder
@@ -75,7 +75,7 @@ const CANDIDATES: readonly CandidateFile[] = ["candidate.json", "candidate.archi
 
 /**
  * A regular file's text when the file itself (not a link: O_NOFOLLOW) is inside `dir` and at most `max` bytes, read on
- * the host; undefined otherwise. Race-free against a folder a sandbox can write (the session's Archify folder, the
+ * the host; undefined otherwise. Race-free against a folder a run can write (the session's Archify folder, the
  * design folder's work/): the file is opened first, then the opened file's own path (/proc/self/fd) is checked to be
  * inside `dir`'s real path and its type and size are read from the descriptor, so a link or a folder swapped in after
  * a check reaches nothing outside.
@@ -295,7 +295,7 @@ export function designStore(deps: DesignStoreDeps) {
     },
     /**
      * A fresh run folder for a check (Stage 4.0e, src/design/check.ts): work/run emptied and made again (each folder a
-     * real one), the page written there as page.html. The only folder of the session a sandbox writes is work/.
+     * real one), the page written there as page.html. The only folder of the session a check run writes is work/.
      */
     startRun(cid: string, page: string): { work: string; dir: string; page: string } {
       if (!cidOk(cid)) throw new DesignError(404, "no_such_design", "no such session");
@@ -430,7 +430,7 @@ export function designStore(deps: DesignStoreDeps) {
         if (existsSync(dir)) { rmSync(dir, { recursive: true, force: true }); log(`design folder of session ${cid} removed (session deleted)`); }
       });
     },
-    /** At start: every session's work/ emptied (a sandbox's leftovers; nothing else is touched). */
+    /** At start: every session's work/ emptied (a run's leftovers; nothing else is touched). */
     sweep(): void {
       let names: string[] = [];
       try { names = readdirSync(top); } catch { return; }

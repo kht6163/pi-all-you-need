@@ -19,7 +19,7 @@ export type ProjectRouteDeps = {
   refState: (ref: { provider: string; modelId: string } | undefined) => Promise<string>;
   /** src/server.ts purgeSessions: deletes every session of a project (remove {sessions: "delete"}); returns their ids. */
   purgeSessions: (pid: string, expect?: { active: number; archived: number }) => Promise<string[]>;
-  /** The removed project's cached Uploads and its sandbox helpers (src/server.ts uploadsCache, sandboxes). */
+  /** The removed project's cached Uploads and its runner (src/server.ts uploadsCache, runners). */
   uploadsCache: { delete(id: string): unknown };
   runners: { release(id: string): unknown };
   /** (Stage 3.9e1) the remote projects' pools (released with the project) and the SSH feature's remote side (the picker on a host) */

@@ -29,13 +29,14 @@ export const SESSION_VARS = [
 /**
  * Environment independence: piayn settings exported in the caller's shell (PIAYN_STUB=1, PIAYN_HOME, PIAYN_THINKING,
  * PIAYN_SANDBOX_NET, ...) and ambient provider credentials must not change what a test sees. Every test sets the
- * variables it depends on explicitly; only PIAYN_TEST_NET (selects the network tests), PIAYN_TEST_PORT (the
- * unit-*.test.ts files' server port) and PIAYN_BWRAP (where bwrap lives) are taken from the caller. Call it at the top of a test file, after
- * the imports (as the per-file loops it replaces ran). (Stage 6.3b) The login session's variables (SESSION_VARS) go too.
+ * variables it depends on explicitly; only PIAYN_TEST_PORT (the unit-*.test.ts files' server port) is taken from the
+ * caller (Stage 6.6t: PIAYN_TEST_NET, which selected the sandbox's network tests, and PIAYN_BWRAP, where bwrap lived, go
+ * as the others do: no test reads them from the caller). Call it at the top of a test file, after the imports (as the
+ * per-file loops it replaces ran). (Stage 6.3b) The login session's variables (SESSION_VARS) go too.
  */
 export function cleanEnv() {
   for (const k of SESSION_VARS) delete process.env[k];
-  for (const k of Object.keys(process.env)) if (k.startsWith("PIAYN_") && k !== "PIAYN_TEST_NET" && k !== "PIAYN_TEST_PORT" && k !== "PIAYN_BWRAP") delete process.env[k];
+  for (const k of Object.keys(process.env)) if (k.startsWith("PIAYN_") && k !== "PIAYN_TEST_PORT") delete process.env[k];
   for (const k of Object.keys(process.env)) if (AMBIENT_CREDENTIAL.test(k) && !/^(PIAYN|CLIPROXYAPI)_/.test(k)) delete process.env[k];
   // the host's gh settings (Stage 3.3j, PR watch): a test's server never sees the caller's GitHub host, repository or token
   for (const k of Object.keys(process.env)) if (/^GH_|^GITHUB_TOKEN$/.test(k)) delete process.env[k];

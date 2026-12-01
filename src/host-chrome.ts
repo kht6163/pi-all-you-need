@@ -24,7 +24,7 @@
  * Its TMPDIR must be short (chromeTmp): Chrome makes its singleton socket at $TMPDIR/.com.google.Chrome.XXXXXX/
  * SingletonSocket, and a unix socket's path has at most 107 bytes (a TMPDIR of 84 characters: Chrome dies with a trap
  * before it does anything; a test home's folders are that long).
- * Nothing here imports src/sandbox.ts, src/project-runner.ts, src/agent.ts or src/server.ts.
+ * Nothing here imports src/project-runner.ts, src/agent.ts or src/server.ts.
  */
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";

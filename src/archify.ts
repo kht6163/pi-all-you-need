@@ -52,7 +52,7 @@ export function archifySkills(isEnabled: (id: string) => boolean): BuiltinSkill[
 
 /**
  * The whole environment of the server's own Archify run (Stage 6.3g, D349: the archify tool's finalize on the host,
- * src/features/archify.ts): the command sandbox's tool environment with `home` as HOME and `tmp` as TMPDIR, the update
+ * src/features/archify.ts): the project commands' tool environment with `home` as HOME and `tmp` as TMPDIR, the update
  * check off, and ARCHIFY_CHROME the wrapper (src/host-chrome.ts) or "" when there is no browser (Archify would look for
  * one of its own otherwise: then the check is skipped); ARCHIFY_CHROME_NO_SANDBOX only when Chrome's own sandbox did
  * not start here. ARCHIFY_GIT_ENV for the git Archify runs in a --repo-root repository (explainer/sources.mjs sets

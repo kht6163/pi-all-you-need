@@ -1,8 +1,8 @@
 /**
  * The host stdio transport (Stage 3.7c, D137; docs/mcp-design.md §3.2, §3.3, §3.6): piayn's own SDK Transport for a stdio
- * MCP server run on the host with the user's rights (the user-accepted exception to "the sandbox runs everything",
- * D133). Registered as the "stdio" kind at this module's top level; src/mcp/transports.ts imports this module on the
- * manager's first start (with the SDK: nothing here loads at boot).
+ * MCP server run on the host with the user's rights (the user-accepted exception to "the sandbox runs everything"
+ * until Stage 6.4, D133). Registered as the "stdio" kind at this module's top level; src/mcp/transports.ts imports
+ * this module on the manager's first start (with the SDK: nothing here loads at boot).
  *
  * - start(): the run record (data/run/mcp/runs/<nonce>.json) before the spawn; `setpriv --pdeathsig KILL --` in front
  *   of the argv (the server dying kills the leader; without setpriv: logged once, the boot reap takes over), detached

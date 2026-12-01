@@ -4,7 +4,7 @@
  * endpointFetch and classifyEndpoint, D229) use these, one copy; each caller keeps its own refusals (codes ep_* /
  * mcp_*, statuses, messages: the `refuse` callbacks) and its own order of the other checks (origin, scheme, the
  * test-only net limit, when its own addresses are read again, whether a public target is checked against the self
- * targets). The address rules themselves are src/addresses.ts's (addressClass, resolveChecked: the sandbox proxy's).
+ * targets). The address rules themselves are src/addresses.ts's (addressClass, resolveChecked: the sandbox proxy's until 6.4d).
  * - classifyHost: a saved address's class (at a save): an IP literal as it is, a name resolved once (all addresses,
  *   within the deadline); none "never", all in one class.
  * - pinAddress: every request: the host resolved again (resolveChecked), every address in the saved class, and the one

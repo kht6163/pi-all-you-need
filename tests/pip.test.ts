@@ -292,7 +292,7 @@ describe("over HTTP (stub server)", () => {
       ["changes", c.get(`/api/sessions/${pip}/changes`), 409, "project_unavailable"],
       ["tree", c.get(`/api/sessions/${pip}/tree`), 409, "project_unavailable"],
       ["branches", c.get(`/api/sessions/${pip}/branches`), 409, "project_unavailable"],
-      // a "!" command is refused before it is taken (no project, no sandbox; no card)
+      // a "!" command is refused before it is taken (no project, no runner; no card)
       ["shell", c.post(`/api/sessions/${pip}/shell`, { command: "echo ran", context: false }), 409, "project_unavailable"],
       ["fork", c.post(`/api/sessions/${pip}/fork`, { entryId: answer }), 404, "no_such_project"],
       ["resend", c.post(`/api/sessions/${pip}/resend`, { entryId: answer }), 404, "no_such_project"],

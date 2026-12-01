@@ -583,7 +583,7 @@ export function checkUrl(raw: unknown): URL {
 }
 /**
  * The address class of an URL's host as far as it shows without resolving: "localhost" (and *.localhost) loopback, an
- * IP literal its addresses.ts addressClass (public exactly when the sandbox proxy would allow it; this box's own addresses
+ * IP literal its addresses.ts addressClass (public exactly when isDeniedAddress does not deny it; this box's own addresses
  * loopback; "never": 400 mcp_address_denied), any other name public. The routes pass classifyTarget's class instead
  * (Stage 3.7j, ValidateCtx.net: every resolved address of the name), so this answer for a name is the in-process one.
  */

@@ -1,6 +1,6 @@
 // A test's own git on the host (Stage 5.4k: ten test files kept a copy of this): the setup and checks a test does
-// itself, not the server's git (which runs in the sandbox). tests/helpers/git-remote.ts gitIn is the other one: fixed
-// dates and identities for a remote's history.
+// itself, not the server's git (the project's, project-runner.ts git()). tests/helpers/git-remote.ts gitIn is the
+// other one: fixed dates and identities for a remote's history.
 
 /**
  * A git for the test's own work trees: `git -c user.name=t -c user.email=t@example.com -c init.defaultBranch=main

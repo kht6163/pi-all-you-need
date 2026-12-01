@@ -1,5 +1,5 @@
 // The tools' env of a local project (Stage 6.3p, D348: moved out of src/sandbox.ts, gone since Stage 6.4e, D351): createConfinedEnv (pi-durable's env over src/host-exec-env.ts HostExecEnv as the tools get it:
-// paths confined to the project root and run in its helper pool, or a host-mode project's unconfined paths; commands
+// paths run in the helper pool, unconfined (every local project, 6.4a) or confined to the project root (tests); commands
 // through the project's shell script), the host-side realpath confinement (confinePath, workspaceConfiner, cwdInside:
 // the upload routes and src/project-runner.ts too) and the built-in folders' reads (the Archify package and, since
 // Stage 6.3h, the design skill's folder: builtinPath, withBuiltinReads: an SSH remote project's env, src/ssh/env.ts).
@@ -19,8 +19,9 @@ const inside = (p: string, dir: string) => p === dir || p.startsWith(dir.endsWit
 
 /**
  * realpath-based confinement: resolves p against cwd and fails unless it stays inside root (symlinks followed).
- * "~" / "~/x" mean `tilde` (a layout whose HOME is its root: tests only); with tilde null (every project, whose HOME
- * is a scratch folder the file tools cannot see) they are refused.
+ * "~" / "~/x" mean `tilde` (a layout whose HOME is its root: tests only); with tilde null they are refused (the
+ * server's own paths: a command's cwd, the file list, uploads; until Stage 6.4 every project's tools too, whose HOME
+ * was a scratch folder the file tools could not see).
  */
 export async function confinePath(rootReal: string, cwd: string, p: string, tilde: string | null = rootReal): Promise<string> {
   if (typeof p !== "string" || p.includes("\0")) throw new Error("invalid path");
@@ -95,8 +96,8 @@ export function cwdInside(rootReal: string, cwd: string | undefined): string {
 }
 
 /**
- * The ExecutionEnv handed to tools: file ops confined to the project root + executed in that project's sandbox helper;
- * commands run via the project's shell script. `homePath`: HOME inside the sandbox (default: the root; only a bare
+ * The ExecutionEnv handed to tools: file ops confined to the project root + executed by the file helpers (src/fs-pool.ts);
+ * commands run via the project's shell script. `homePath`: the commands' HOME (default: the root; only a bare
  * agent in tests); with another HOME (a scratch home the file tools cannot see) "~" paths are refused. The env answers
  * `piaynHome` with it (the bash tool's environment).
  * `unconfined` (Stage 4.7c, D220: a host-mode project; Stage 6.4a, D351: every local project the server runs): the
@@ -113,7 +114,7 @@ export function createConfinedEnv(root: string, shellPath: string, opts: { fs?: 
   const rootReal = confiner.rootReal;
   const safe = opts.unconfined ? hostPathOf(cwdReal, homePath) : confiner.safe;
   const nodeOpts = { cwd: cwdReal, shellPath, shellEnv: toolEnv(homePath) as any };
-  // inside the sandbox the root is bound at `root` (the same path unless the root's path has a symlink)
+  // a real path under the root named under `root` (the same path unless the root's path has a symlink)
   const inSandbox = mapInto(POSIX_PATHS, rootReal, root);
   const inner: any = new HostExecEnv(nodeOpts, opts.spillDir || undefined, opts.log);
   const denied = (path: string, e: any) => err(new FileError("permission_denied", String(e?.message ?? e), path));
@@ -134,7 +135,7 @@ export function createConfinedEnv(root: string, shellPath: string, opts: { fs?: 
       return READ_METHODS.includes(name) ? builtinRead(target, value, f, cwdReal) : f;
     },
   });
-  /** The method `name` of the inner env as the tools get it: paths confined to the project root, run in its sandbox. */
+  /** The method `name` of the inner env as the tools get it: paths confined to the project root, run by the helpers. */
   function confined(target: any, name: string, value: any) {
       if (PATH_METHODS.includes(name)) {
         return async (path: string, ...rest: unknown[]) => {
@@ -180,8 +181,8 @@ export function createConfinedEnv(root: string, shellPath: string, opts: { fs?: 
         return (o: any, context: unknown) => safeNamePart(o?.prefix) && safeNamePart(o?.suffix) ? value.call(target, o, context) : err(new FileError("permission_denied", "invalid temp file name"));
       }
       if (name === "exec") {
-        // argv form would bypass the shell (and thus the sandbox): quote it into a shell command instead.
-        // The sandbox shell starts at the root (bwrap --chdir): a session working elsewhere (its worktree) gets a cd
+        // argv form would bypass the shell (and thus the project's shell script): quote it into a shell command instead.
+        // The shell starts at the root (cwd: rootReal below): a session working elsewhere (its worktree) gets a cd
         // first, to the env's cwd or a folder inside the root the caller asked for (else the env's cwd).
         return (command: string | readonly string[], options: any, context: any) => {
           let cmd = typeof command === "string" ? command : command.map(q).join(" ");
@@ -189,7 +190,7 @@ export function createConfinedEnv(root: string, shellPath: string, opts: { fs?: 
           if (typeof options?.cwd === "string") {
             try { const real = realpathSync(resolve(cwdReal, options.cwd)); if ((opts.unconfined || inside(real, rootReal)) && statSync(real).isDirectory()) dir = real; } catch {}
           }
-          // (a host-mode project, Stage 4.7c: the folder as it is, inside the root or not)
+          // (unconfined, Stage 4.7c; every local project since 6.4a: the folder as it is, inside the root or not)
           if (dir !== rootReal) cmd = `cd -- ${q(opts.unconfined ? dir : inSandbox(dir))} || exit 1\n${cmd}`;
           return value.call(target, cmd, { ...(options ?? {}), cwd: rootReal }, context);
         };
@@ -199,7 +200,7 @@ export function createConfinedEnv(root: string, shellPath: string, opts: { fs?: 
 }
 
 /**
- * A host-mode project's path check (Stage 4.7c): none — the path as the user means it, absolute ("~" the user's HOME,
+ * A local project's path check (Stage 4.7c for a host-mode project; Stage 6.4a, D351, every local project's): none — the path as the user means it, absolute ("~" the user's HOME,
  * relative ones against `cwd`). Only a path that is not a string or holds NUL is refused.
  */
 function hostPathOf(cwd: string, home: string): (p: string) => Promise<string> {
@@ -230,8 +231,8 @@ const READ_METHODS = ["absolutePath", "canonicalPath", "readTextFile", "readText
 
 /**
  * The built-in read-only folders and their host copies: the Archify package (src/archify.ts) and, since Stage 6.3h, the
- * design skill's folder (src/design/mounts.ts: its SKILL.md says "References are relative to" it, and a host-mode or
- * an SSH project has nothing there; a sandbox has it bound, but the file tools' confinement refused it).
+ * design skill's folder (src/design/mounts.ts: its SKILL.md says "References are relative to" it, and a local or
+ * an SSH project has nothing there; until Stage 6.4 a sandbox had it bound, but the file tools' confinement refused it).
  */
 const builtinFolders = (): { mount: string; dir: string | undefined }[] => [{ mount: ARCHIFY_MOUNT, dir: archifyReal() }, { mount: DESIGN_SKILL_MOUNT, dir: designSkillDir() }];
 /**
@@ -252,7 +253,7 @@ export function builtinPath(path: string, cwd: string): { host: string; pkg: str
 
 /**
  * A read method that answers a path under a built-in folder's mount (builtinPath) from the host copy (piayn's own
- * read-only files: no sandbox helper, no project confinement), host paths in the answer named as the sandbox sees them;
+ * read-only files: no file helper, no project confinement), host paths in the answer named under the mount;
  * any other path goes to `regular` (the confined method). Writes under the mount stay refused (outside the project).
  */
 function builtinRead(target: any, value: any, regular: (...a: any[]) => any, cwd: string) {

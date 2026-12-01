@@ -1,11 +1,11 @@
 // A session's git branch for the header (Stage 2.5b; adapted from pi-pocket (MIT) src/server/branches.ts gitDirOf /
 // headOf): what the session's folder has checked out, read from the repository's HEAD file through the project's
-// sandbox file helper, without running git. The folder is the session's (its worktree when it has one, Stage 2.3b, else
+// file helper, without running git. The folder is the session's (its worktree when it has one, Stage 2.3b, else
 // the project root), and only its own `.git` counts: a folder inside a repository is not one (the same rule as
 // changes.ts, whose git never looks above the folder), so the header and the Changes view agree. `.git` is a folder,
 // or a file `gitdir: <path>` (a worktree; the path may be relative to the folder); its HEAD is `ref: refs/heads/<name>`
 // (a branch, also one with no commits yet) or a commit id (detached: its first 7 characters). Anything else, or a file
-// that cannot be read (outside the sandbox's mounts, gone), is no branch. Never throws: views ask on every update.
+// that cannot be read (no access, gone), is no branch. Never throws: views ask on every update.
 // Heads are kept briefly per folder and read at most once at a time; a file is sized (fileInfo) before it is read, so a
 // big `.git` or HEAD never crosses the helper pipe. Text is RAW: the routes mask it (branchField).
 import { join, resolve } from "node:path";

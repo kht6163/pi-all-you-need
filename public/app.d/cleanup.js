@@ -2,15 +2,15 @@
 // ---- cleanup (Stage 6.0k, D333; after pi-pocket (MIT) 0.30.0 6e1ba440 · a602728b): what a delete loses with a worktree.
 // A session in its own git worktree loses the folder when it is deleted (src/worktrees.ts removeWorktree, forced): its
 // uncommitted changes and the files git ignores, env files among them, go with it. The delete confirmation says so
-// before Delete (hook deleteConfirm 6: GET /api/sessions/:id/worktree, looked at in the project's sandbox or on its SSH
+// before Delete (hook deleteConfirm 6: GET /api/sessions/:id/worktree, looked at on this computer or on its SSH
 // host), and a project delete's says it for all its sessions (settings-projects.js deleteProject: GET
 // /api/cleanup/worktrees?project=). Delete still deletes (the user's decision): the lines warn, they do not refuse. A
 // confirmation waits CLEANUP_WAIT_MS for the answer, then opens with a "checking" line that the answer redraws
 // (renderConfirm); a look that failed or a part that could not be checked says so (never "nothing").
 // Stage 6.0l (D334; after pi-pocket (MIT) 0.30.0 #367 8b5f6197 · 87252bef): the archived sessions' cleanup, a modal
 // sheet (Settings > Projects' card, hook settingsTab 26; the launcher, 86): the archived sessions not used for 7, 30 or
-// 90 days or any (GET /api/cleanup?days=: the oldest first, at most 500, each worktree's look and size, measured in the
-// project's sandbox), their worktrees only or the sessions too (POST /api/cleanup {ids, mode}, CLEANUP_BATCH at a
+// 90 days or any (GET /api/cleanup?days=: the oldest first, at most 500, each worktree's look and size, measured by the
+// project's backend), their worktrees only or the sessions too (POST /api/cleanup {ids, mode}, CLEANUP_BATCH at a
 // time: the progress between them). The question is asked in the sheet (confirmDanger would close it): how many, how
 // many worktrees and their size, and what goes with them (the delete's lines, D333); the plan is asked again after.
 const { cleanupSessionLines, cleanupTotalLines, CLEANUP_AGES, CLEANUP_AGE_FIRST, cleanupPlanView, cleanupRowMarks, cleanupBatches } = window.PiaynLib;

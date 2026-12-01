@@ -2,7 +2,7 @@
 // git repository (its .gitignore ignores env files) as a project with a session in its own worktree, from the test
 // process, and changes a file, adds one and an env file in that worktree. The session's ⋯ > Delete: the confirmation
 // says the worktree folder goes (the branch stays), the 2 uncommitted changes and the env file that go with it (hook
-// deleteConfirm 6: GET /api/sessions/:id/worktree, git in the sandbox); Cancel keeps it. The project's delete
+// deleteConfirm 6: GET /api/sessions/:id/worktree, the project's git); Cancel keeps it. The project's delete
 // (deleteProject): the confirmation adds up its sessions' worktrees (GET /api/cleanup/worktrees); Cancel keeps it.
 // Stage 6.0l (D334): the archived sessions' cleanup sheet from Settings > Projects' card: that session and a second clean
 // one archived; at 30 days none match, at any age both (the dirty one's marks, the warnings); Remove worktrees asks in

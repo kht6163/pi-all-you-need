@@ -2,7 +2,7 @@
 // §7.1): run a command there, call the file helper there, find the root's real path and confine a path to it, tell what
 // is at a path. A local project's backend is its ProjectRunner (src/project-runner.ts: its commands on this computer
 // since Stage 6.4a, the helper pool, host realpath checks); an SSH remote project's (3.9e) does the same on its
-// host. Code that works on a project's files takes a ProjectBackend, never a sandbox or a host path check of its own, so
+// host. Code that works on a project's files takes a ProjectBackend, never a runner or a host path check of its own, so
 // a remote project goes through the same lines. Types only here, plus Backends (the one place a project gets its backend).
 import { ProjectError, type Project } from "./projects.ts";
 import type { BinaryName } from "./lsp/binaries.ts";
@@ -75,7 +75,7 @@ export type RemoteBatch = {
   appendExclude(): Promise<void>;
   countNew(cwd: string, paths: string[]): Promise<({ path: string; added: number; removed: 0 } | { path: string; binary: true })[]>;
 };
-/** The argv of a shell command with stderr into stdout: the backend's, else the local sandbox's bash. */
+/** The argv of a shell command with stderr into stdout: the backend's, else a local project's bash. */
 export const shellArgv = (b: Pick<ProjectBackend, "shell">, command: string): string[] => b.shell ? b.shell(command) : ["/bin/bash", "-c", `exec 2>&1\n${command}`];
 
 /** An Error with a code (locate's root_missing). */
@@ -94,9 +94,9 @@ export type RemoteBackends = {
 };
 
 /**
- * The one place a project gets its backend. Every local project's is its sandbox (created on first use); a remote
+ * The one place a project gets its backend. Every local project's is its ProjectRunner (created on first use); a remote
  * project's comes from the SSH feature (setRemote, 3.9e) — without it the remote project is refused (409
- * project_unavailable {reason: ssh_off}), never handed to a local sandbox.
+ * project_unavailable {reason: ssh_off}), never handed to a local ProjectRunner.
  */
 export class Backends {
   private remote: RemoteBackends | undefined;

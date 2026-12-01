@@ -1,6 +1,6 @@
 /**
  * "Done when" goals (Stage 2.5j): a session's goal is a check command, such as `bun test`. After each of the agent's
- * final answers (pi-durable's onYield, agent.ts) the server runs the check in the project's sandbox, in the session's
+ * final answers (pi-durable's onYield, agent.ts) the server runs the check through the project's backend, in the session's
  * folder (server.ts runGoalCheck: project-runner.ts run()). Exit 0: the goal is met and cleared. Otherwise the agent is
  * told so, with the end of the output, and keeps going, up to MAX_CHECKS checks; then the goal is cleared with a note.
  *

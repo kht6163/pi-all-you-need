@@ -1,6 +1,6 @@
 // Feature 3: file/image attachments (src/upload.ts, fs-helper createNewFile, /uploads routes, summarize, lib.js).
 // Run: bun test tests/unit-uploads.test.ts (split out of unit.test.ts in Stage 3.0b; every unit-*.test.ts file
-// builds its own temp root, ports and sandbox).
+// builds its own temp root, ports and project runner).
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -9,12 +9,11 @@ import { I18N_LOCALES } from "../src/static.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { startServer, TEST_PROJECT, waitLog } from "./helpers/server.ts";
 import { fakeDoc, ser } from "./helpers/fakedom.ts";
-import { testSandbox } from "./helpers/sandbox.ts";
+import { testRunner } from "./helpers/runner.ts";
 import { loadLib } from "./helpers/source.ts";
 import { UPLOAD_EVIL_NAMES } from "./helpers/timing-cases.ts";
 
-// Environment independence (tests/helpers/env.ts cleanEnv): only PIAYN_TEST_NET, PIAYN_TEST_PORT and PIAYN_BWRAP are taken
-// from the caller; ambient provider credentials are removed.
+// Environment independence (tests/helpers/env.ts cleanEnv): only PIAYN_TEST_PORT is taken from the caller; ambient provider credentials are removed.
 cleanEnv();
 
 // Port for the `cli(["serve", ...])` checks that are refused before they serve: PIAYN_TEST_PORT if set, else 0, which
@@ -26,9 +25,9 @@ const SRV_PORT = process.env.PIAYN_TEST_PORT ? TEST_PORT : undefined;
 const tmp = tmpHome("piayn-qa-");
 const BUN = process.execPath;
 const mode = (p: string) => (statSync(p).mode & 0o777).toString(8);
-// A sandbox exactly like the server's (tests/helpers/sandbox.ts): the default project (workspace) inside a fake
+// A project exactly like the server's (tests/helpers/runner.ts testRunner): the default project (workspace) inside a fake
 // PIAYN_HOME under tmp. Only the project folder is bound; nothing inside it is hidden (no path masks).
-const { home, ws, helperJs, sandbox } = await testSandbox(tmp);
+const { home, ws, helperJs, shell } = await testRunner(tmp);
 // the i18n runtime and its dictionaries first (as index.html loads them): lib.js looks texts up through PiaynI18n
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("../public/i18n.js");
@@ -41,10 +40,8 @@ const J = { "content-type": "application/json" };
 // Feature 3: file/image attachments (src/upload.ts, fs-helper createNewFile, /uploads routes, summarize, lib.js).
 const PNG_1x1 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 /**
- * The file helper's own protocol, run WITHOUT bwrap (the helper code is what is tested here; its confinement is covered
- * by unit-sandbox.test.ts and unit-fs-helper.test.ts). It also works where the sandboxed helper cannot start: the
- * sandbox only shows /usr and the workspace, so a bun binary elsewhere (e.g. a scratch copy under /tmp) is not visible
- * in it.
+ * The file helper's own protocol, run directly (the helper code is what is tested here; the pool and its paths are
+ * covered by unit-fs-helper.test.ts).
  */
 function rawHelper(dir: string) {
   const p = Bun.spawn([BUN, helperJs, dir], { stdin: "pipe", stdout: "pipe", stderr: "ignore" });
@@ -73,15 +70,6 @@ function rawHelper(dir: string) {
     },
     stop() { p.kill(); },
   };
-}
-/** A path for a server's bun that the sandbox can see: the binary itself when under /usr, else a hard link (or copy) in the workspace. */
-function sandboxVisibleBun(home: string): string {
-  if (BUN.startsWith("/usr/")) return BUN;
-  const d = join(home, "workspace", ".test-bun");
-  mkdirSync(d, { recursive: true });
-  const dest = join(d, "bun");
-  if (!existsSync(dest)) { try { require("node:fs").linkSync(BUN, dest); } catch { require("node:fs").copyFileSync(BUN, dest); require("node:fs").chmodSync(dest, 0o755); } }
-  return dest;
 }
 
 describe("Feature 3: uploads", () => {
@@ -407,7 +395,7 @@ describe("Feature 3: uploads", () => {
   test("server: upload + thumbnail routes, per-route body caps (declared and chunked), attachments in messages and state", async () => {
     const h = join(tmp, "f3-server");
     mkdirSync(join(h, "workspace"), { recursive: true });
-    const s = await startServer({ home: h, host: "127.0.0.1", port: SRV_PORT, seedProject: true, env: { PIAYN_STUB_SECRET: "f3-server-secret-12345678" }, bin: sandboxVisibleBun(h) });
+    const s = await startServer({ home: h, host: "127.0.0.1", port: SRV_PORT, seedProject: true, env: { PIAYN_STUB_SECRET: "f3-server-secret-12345678" } }); // (until Stage 6.6t a bun the sandbox could see: under /usr or linked into the workspace)
     try {
       const O = { origin: s.base, ...J };
       const id = (await (await fetch(`${s.base}/api/sessions`, { method: "POST", headers: O, body: PJ })).json()).id;

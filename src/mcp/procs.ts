@@ -1,6 +1,6 @@
 /**
  * MCP's host processes (Stage 3.7c, D137; docs/mcp-design.md §3.2, §3.4): the run records (data/run/mcp/runs/<nonce>.json,
- * written before the spawn), the process-group files (data/run/pgids/mcp-<pid>, the sandbox's "pid pgid start" format:
+ * written before the spawn), the process-group files (data/run/pgids/mcp-<pid>, src/reap.ts's "pid pgid start" format:
  * the boot reap and the 60 s prune in src/server.ts read them too), a group kill that first checks the leader is still
  * the recorded process, and the nonce sweep: every process of this uid whose environment carries
  * PIAYN_MCP_RUN=<nonce> (a server's descendants that left its group with setsid) is killed.
@@ -109,7 +109,7 @@ export function sweepByNonce(nonces: Iterable<string>, passes = 3): number[] {
   return killed;
 }
 /**
- * Boot (src/server.ts, after the sandbox's reap; whether MCP is on or not): every run record's nonce is swept, then the
+ * Boot (src/server.ts, after reapProcessGroups; whether MCP is on or not): every run record's nonce is swept, then the
  * records go. Returns how many processes were killed, and (Stage 3.7d) the container names the records gave — data
  * for the docker reap, which checks each name's form and its label before removing anything.
  */

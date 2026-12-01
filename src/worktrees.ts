@@ -1,14 +1,14 @@
 // Per-session git worktrees (Stage 2.3b; adapted from pi-pocket (MIT) src/server/worktrees.ts). A session can work in
 // a git worktree of its own, on a branch of its own, so several sessions of one project work in parallel without
 // clobbering each other's files. Unlike pi-pocket (which keeps worktrees in its data folder), the worktree lives INSIDE
-// the project root, at <root>/.piayn/worktrees/<sessionId>: the project's bwrap sandbox binds only the root, and both
-// the worktree and its administrative folder (<root>/.git/worktrees/<name>) are inside it, so no sandbox mount changes.
+// the project root, at <root>/.piayn/worktrees/<sessionId>: until Stage 6.4 the project's bwrap sandbox bound only the
+// root, and the worktree and its administrative folder (<root>/.git/worktrees/<name>) are inside it: no mount changed.
 // Hence the requirement: the project root is the repository's top level with a real .git folder (not a worktree or a
-// submodule of a repository elsewhere, whose git dir the sandbox would not see).
-// Every git command runs in the project's sandbox through project-runner.ts git() (no hooks, no fsmonitor, no
+// submodule of a repository elsewhere, whose git dir the sandbox could not see).
+// Every git command runs on this computer through project-runner.ts git() (no hooks, no fsmonitor, no
 // prompt): the repository's config and hooks are the agent's to write. A worktree starts with the source folder as it
 // is: its HEAD, its uncommitted changes to tracked files (stash create + stash apply) and its new files (untracked, not
-// ignored; copied inside the sandbox, at most MAX_COPIED_BYTES together). Ignored files (node_modules) are not copied.
+// ignored; copied by the backend, at most MAX_COPIED_BYTES together). Ignored files (node_modules) are not copied.
 // The branch stays when the worktree is removed (Remove worktree, session delete): its commits are the session's work.
 import { join } from "node:path";
 import type { ProjectBackend } from "./backend.ts";
@@ -49,7 +49,7 @@ const why = (r: { stderr: string; stdout: string; code: number | null; timedOut:
   r.timedOut ? "timed out" : maskClip((r.stderr || r.stdout || `exit ${r.code}`).trim().replace(/\s+/g, " "), 300);
 
 /**
- * Can the project at `root` (a real path, the sandbox's root) have worktrees? Its .git is a folder (checked by the
+ * Can the project at `root` (a real path, the backend's root) have worktrees? Its .git is a folder (checked by the
  * backend, lstat: a link is refused too), git's top level is the root, and HEAD exists. Throws WorktreeError 400
  * worktree_unavailable {reason} otherwise.
  */
@@ -59,7 +59,7 @@ export async function checkWorktreeSupport(sb: ProjectBackend, root: string): Pr
   const dotGit = await sb.pathKind(P.join(root, ".git"));
   if (dotGit !== "missing" && dotGit !== "dir") refuse("not_main", "the project's .git is not a folder (a worktree or submodule of another repository)");
   const top = await git(sb, undefined, ["rev-parse", "--show-toplevel"]);
-  // (the sandbox sees only the root: a repository above it shows as none there; told apart by the backend)
+  // (until Stage 6.4 the sandbox saw only the root: a repository above showed as none there; told apart by the backend)
   if (top.code !== 0 && await sb.repoAbove()) refuse("not_toplevel", "the project folder is inside a git repository, not its top");
   if (top.code !== 0) refuse("not_git", "the project folder is not a git repository");
   if (P === POSIX_PATHS ? top.stdout.trim() !== root : !P.same(top.stdout.trim(), root)) refuse("not_toplevel", "the project folder is not the top of its git repository");
@@ -85,7 +85,7 @@ async function excludeDataFolder(sb: ProjectBackend, root: string): Promise<void
 }
 
 /**
- * Copies the new files (untracked, not ignored) of the checkout at `from` into `into`, inside the sandbox: regular
+ * Copies the new files (untracked, not ignored) of the checkout at `from` into `into`, through the backend: regular
  * files only (no links, no devices), parent folders created, mode and times kept, at most `max` bytes together. The file
  * list goes from git straight into the loop (no output cap can cut it). Returns the paths left out for size.
  */

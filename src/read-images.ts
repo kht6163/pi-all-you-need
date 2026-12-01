@@ -3,13 +3,13 @@
 // default) and converts BMP to PNG, and tells the model the original size, the new one and the scale for coordinates.
 // Without one (before this Stage) such an image was refused (unsupported_image). The processor is pi-durable's Photon
 // one (createNodePhotonImages: WebAssembly in a worker thread, no system calls, gone after 30 s idle), on the piayn
-// server, outside the sandbox: the input is a file the agent chose (a cloned repository's decompression bomb), so the
-// risk is a denial of service, held by five bounds: the file helper's 10 MiB read cap (src/fs-ops.ts; the sandbox, host
-// mode and the SSH helper alike), the header's pixels (READ_IMAGE_MAX_PIXELS, checked before any decoding), one image
+// server itself: the input is a file the agent chose (a cloned repository's decompression bomb), so the
+// risk is a denial of service, held by five bounds: the file helper's 10 MiB read cap (src/fs-ops.ts; the local and
+// the SSH helpers alike), the header's pixels (READ_IMAGE_MAX_PIXELS, checked before any decoding), one image
 // at a time on one worker, READ_IMAGE_TIMEOUT_MS (past it that worker is left and the next image starts a new one) and
 // the worker's idle exit. The base64 sent is at most MODEL_IMAGE_MAX_B64 (2 MiB, as attachments: D213).
 // One processor for every read of the server: a session's, a subagent's, a team member's, a codemode script's
-// tools.read, a host-mode project's; an SSH remote project's file is read through its helper and decoded here. PiP has
+// tools.read, a local project's; an SSH remote project's file is read through its helper and decoded here. PiP has
 // no read. No new host execution, no egress, no switch.
 import { createRequire } from "node:module";
 import { createNodePhotonImages } from "@earendil-works/pi-durable/images/node";

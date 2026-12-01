@@ -1,7 +1,7 @@
 // PIAYN_HOME rules (init, --import-pi, empty values), the single-instance lock, CLI and bind refusals, DNS
 // timeout, rotating log, --thinking, and the Stage 1.5 regressions (thinking guard, partials, binary reader, login token).
 // Run: bun test tests/unit-home.test.ts (split out of unit.test.ts in Stage 3.0b; every unit-*.test.ts file
-// builds its own temp root, ports and sandbox).
+// builds its own temp root, ports and project runner).
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -14,10 +14,9 @@ import { hostHelperPool } from "../src/fs-pool.ts";
 import { createConfinedEnv } from "../src/confined-env.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
 import { piaynCli, spawnServe, startServer } from "./helpers/server.ts";
-import { testSandbox } from "./helpers/sandbox.ts";
+import { testRunner } from "./helpers/runner.ts";
 
-// Environment independence (tests/helpers/env.ts cleanEnv): only PIAYN_TEST_NET, PIAYN_TEST_PORT and PIAYN_BWRAP are taken
-// from the caller; ambient provider credentials are removed.
+// Environment independence (tests/helpers/env.ts cleanEnv): only PIAYN_TEST_PORT is taken from the caller; ambient provider credentials are removed.
 cleanEnv();
 
 // Port for the `cli(["serve", ...])` checks that are refused before they serve: PIAYN_TEST_PORT if set, else 0, which
@@ -27,9 +26,9 @@ const tmp = tmpHome("piayn-qa-");
 const BUN = process.execPath;
 const mode = (p: string) => (statSync(p).mode & 0o777).toString(8);
 const cli = (args: string[], env: Record<string, string | undefined> = {}) => piaynCli(args, env, tmp);
-// A sandbox exactly like the server's (tests/helpers/sandbox.ts): the default project (workspace) inside a fake
+// A project exactly like the server's (tests/helpers/runner.ts testRunner): the default project (workspace) inside a fake
 // PIAYN_HOME under tmp. Only the project folder is bound; nothing inside it is hidden (no path masks).
-const { home, ws, sh, helperJs, sandbox } = await testSandbox(tmp);
+const { home, ws, sh, helperJs, shell } = await testRunner(tmp);
 
 describe("PIAYN_HOME", () => {
   test("precedence --home > PIAYN_HOME > ~/.piayn, realpath-normalized, created 700", () => {

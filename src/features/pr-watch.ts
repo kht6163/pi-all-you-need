@@ -29,9 +29,9 @@
  *   lastAt?, endedAt?, host?}, …]} (oldest first) while the session has a watch (watching or ended, until dismissed; at
  *   most 5 ended kept); pushed again whenever a task changes one. {prWatchRefused: "prw_subagent"} for a session that
  *   works for another one (meta.parent of any kind): the page offers no watch there.
- * - The remotes: `git remote get-url upstream|origin` and `git rev-parse --abbrev-ref HEAD` with the SANDBOXED git in
+ * - The remotes: `git remote get-url upstream|origin` and `git rev-parse --abbrev-ref HEAD` with the project's git in
  *   the session's folder (its worktree, else the project root): the repository's config is the agent's to write, so it
- *   is never read by a host process. Only github.com remotes count, or remotes on a GitHub Enterprise host (src/github.ts
+ *   is never read by gh or push's git. Only github.com remotes count, or remotes on a GitHub Enterprise host (src/github.ts
  *   parseRemote; Stage 3.4j, D107): the gh runner's gate refuses a host the server's gh has no stored login for (403
  *   prw_host_signed_out {host}).
  * - A deleted session's watches end (their tasks aborted; each task also sees the delete at its next look).
@@ -74,8 +74,8 @@ export function prWatchOptions(o: { gh: Gh }): { gh: Gh; timing?: Partial<PrWatc
 }
 
 /**
- * The session folder's GitHub remotes (github.com or an Enterprise host) and branch, read with the sandboxed git in the
- * session's folder (never a host git: the repository's config is the agent's to write). Stage 3.5a: out of
+ * The session folder's GitHub remotes (github.com or an Enterprise host) and branch, read with the project's git in the
+ * session's folder (never gh or push's host git: the repository's config is the agent's to write). Stage 3.5a: out of
  * registerPrWatchRoutes, for PR comment's routes too (import it from the route side only: src/pr-comment.ts importing
  * this file would be a cycle through ../agent.ts).
  */
@@ -102,7 +102,7 @@ export type PrWatchRouteDeps = {
   sessionRoute: SessionRouteFn; json: Json; log: Log; agent: Agent;
   /** The switches (Settings > Extensions): GET answers whether "pr-watch" is on. */
   extensions: Pick<ExtensionSettings, "isEnabled">;
-  /** src/server.ts folderOf: the session's project sandbox and folder (its worktree, else the root). */
+  /** src/server.ts folderOf: the session's project backend and folder (its worktree, else the root). */
   folderOf: (conv: any) => Promise<BranchFolder>;
   registerState: RegisterStateFn; refreshState: RefreshStateFn;
 };

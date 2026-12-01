@@ -44,7 +44,7 @@ export class ExpansionTooLarge extends Error {
   readonly code = "message_too_large";
 }
 
-/** builtin: a skill piayn ships (src/archify.ts), read from the host and named by where the sandbox mounts it. */
+/** builtin: a skill piayn ships (src/archify.ts), read from the host and named by its mount (the file tools' path). */
 export type Source = "project" | "global" | "builtin";
 /**
  * A built-in skill folder: `dir` on the host (holding SKILL.md), `mount` the name the file tools read it by (read-only:
@@ -187,7 +187,7 @@ export function expandCommand(text: string, set: CommandSet): Expanded | undefin
 const escapeXml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&apos;");
 /**
  * The system prompt's skills section (pi's formatSkillsForPrompt): the skills the model may load itself, by name,
- * description and path. Only the project's and the built-in ones (read-only in every sandbox, which the file tools
+ * description and path. Only the project's and the built-in ones (read-only at their mount, which the file tools
  * read: confined-env.ts builtinRead): the global ones ($PIAYN_HOME/skills) are outside the project, where the
  * tools cannot read; they run as /skill:name, which sends their text. undefined when there are none.
  */

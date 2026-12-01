@@ -1,16 +1,17 @@
 // A project exactly like the server's, for the masking, tool-env and file-helper unit tests (Stage 3.0b: moved out of
 // unit.test.ts so every unit-*.test.ts file builds its own). Call it at module scope (it registers an afterAll).
-// (Stage 6.3d) testHostSandbox: its pair for a project without a sandbox (host mode). (Stage 6.4e, D351) The sandbox is
-// gone: both are a ProjectRunners entry on this computer (src/project-runner.ts), testSandbox's HOME its workspace (as
-// the bare sandbox layout it built had), testHostSandbox's a HOME of its own.
+// (Stage 6.3d) testHostRunner: its pair for a project without a sandbox (host mode then). (Stage 6.4e, D351) The
+// sandbox is gone: both are a ProjectRunners entry on this computer (src/project-runner.ts), testRunner's HOME its
+// workspace (as the bare sandbox layout it built had), testHostRunner's a HOME of its own. (tests/helpers/sandbox.ts,
+// testSandbox, testHostSandbox and their sandbox(cmd) until Stage 6.6t named them after the sandbox.)
 import { afterAll } from "bun:test";
 import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { buildFsHelper } from "../../src/fs-pool.ts";
 import { createConfinedEnv } from "../../src/confined-env.ts";
 
-export type TestSandbox = Awaited<ReturnType<typeof testSandbox>>;
-export type TestHostSandbox = Awaited<ReturnType<typeof testHostSandbox>>;
+export type TestRunner = Awaited<ReturnType<typeof testRunner>>;
+export type TestHostRunner = Awaited<ReturnType<typeof testHostRunner>>;
 
 /** A ProjectRunners entry for `ws` in a fake PIAYN_HOME `home` (registers an afterAll that stops it). */
 async function entry(home: string, ws: string, id: string, hostHome: string) {
@@ -27,34 +28,34 @@ async function entry(home: string, ws: string, id: string, hostHome: string) {
   const project = { id, path: realpathSync(ws) };
   const sb = sbs.get(project);
   /** `cmd` through the project's shell script with the test process's environment deliberately full (its env -i drops it). */
-  const sandbox = (cmd: string) => {
+  const shell = (cmd: string) => {
     const r = Bun.spawnSync([sb.shellPath, "-c", cmd], { cwd: ws, env: { ...process.env } as any });
     return { code: r.exitCode, out: r.stdout.toString() + r.stderr.toString() };
   };
-  return { runDir, pgids, helperJs, sbs, sb, project, sandbox };
+  return { runDir, pgids, helperJs, sbs, sb, project, shell };
 }
 
-/** The project id of testSandbox's workspace. */
-export const SANDBOX_PROJECT = "psbtestproj";
+/** The project id of testRunner's workspace. */
+export const RUNNER_PROJECT = "psbtestproj";
 /**
  * The default project (workspace) inside a fake PIAYN_HOME under `root` (`<root>/sbhome`): its entry's shell script
  * (`sh`), the server's one helper pool (`sfs`), HOME the workspace itself. `models.json` in the home holds
- * '{"secret":"in-home"}' (a test can tell when it shows). `sandbox(cmd)` runs `cmd` through the shell script with the
+ * '{"secret":"in-home"}' (a test can tell when it shows). `shell(cmd)` runs `cmd` through the shell script with the
  * host env deliberately full.
  */
-export async function testSandbox(root: string) {
+export async function testRunner(root: string) {
   const home = join(root, "sbhome");
   const ws = join(home, "workspace");
   mkdirSync(ws, { recursive: true });
-  const e = await entry(home, ws, SANDBOX_PROJECT, realpathSync(ws));
-  return { home, ws: e.project.path, runDir: e.runDir, sh: e.sb.shellPath, helperJs: e.helperJs, sfs: e.sb.fs, sbs: e.sbs, sb: e.sb, sandbox: e.sandbox };
+  const e = await entry(home, ws, RUNNER_PROJECT, realpathSync(ws));
+  return { home, ws: e.project.path, runDir: e.runDir, sh: e.sb.shellPath, helperJs: e.helperJs, sfs: e.sb.fs, sbs: e.sbs, sb: e.sb, shell: e.shell };
 }
 
-/** The project id of testHostSandbox's workspace. */
-export const HOST_SANDBOX_PROJECT = "phostsbtest";
+/** The project id of testHostRunner's workspace. */
+export const HOST_RUNNER_PROJECT = "phostsbtest";
 
 /**
- * (Stage 6.3d, wave 6.3 T0, D348) testSandbox's pair with a HOME of its own (`<root>/hshome/host-home`, 700, writable:
+ * (Stage 6.3d, wave 6.3 T0, D348) testRunner's pair with a HOME of its own (`<root>/hshome/host-home`, 700, writable:
  * never the developer's), in the same fake PIAYN_HOME layout (`<root>/hshome`, its models.json marker, the workspace):
  * the project's entry exactly as the server builds it (its shell script data/run/sh/<id>, which leads its own session and
  * records it under data/run/pgids/host/<id>; the one helper pool on this computer; run() and spawnLong() through that
@@ -65,10 +66,10 @@ export const HOST_SANDBOX_PROJECT = "phostsbtest";
  * afterAll, so call it at module scope or in a describe) every session its shell still runs is killed
  * (ProjectRunners.stop), a background child too.
  */
-export async function testHostSandbox(root: string) {
+export async function testHostRunner(root: string) {
   const home = join(root, "hshome");
   const ws = join(home, "workspace"), hostHome = join(home, "host-home");
-  const e = await entry(home, ws, HOST_SANDBOX_PROJECT, hostHome);
+  const e = await entry(home, ws, HOST_RUNNER_PROJECT, hostHome);
   const env = () => createConfinedEnv(e.project.path, e.sb.shellPath, { fs: e.sb.fs, homePath: hostHome, unconfined: true });
-  return { home, ws: e.project.path, hostHome, runDir: e.runDir, pgids: e.pgids, sh: e.sb.shellPath, helperJs: e.helperJs, sfs: e.sb.fs, sbs: e.sbs, sb: e.sb, project: e.project, run: e.sb.run, sandbox: e.sandbox, env };
+  return { home, ws: e.project.path, hostHome, runDir: e.runDir, pgids: e.pgids, sh: e.sb.shellPath, helperJs: e.helperJs, sfs: e.sb.fs, sbs: e.sbs, sb: e.sb, project: e.project, run: e.sb.run, shell: e.shell, env };
 }

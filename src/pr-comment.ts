@@ -6,7 +6,7 @@
  * --input -`, the body on stdin). Nothing is posted without the owner. docs/pr-comment.md.
  *
  * - Which PR: PR watch's rule (D100.1, src/pr-watch.ts createPrLookup, one copy): the session folder's github.com
- *   `upstream` / `origin` remotes (read with the SANDBOXED git by the route side, attach), an open PR there, gh's account
+ *   `upstream` / `origin` remotes (read with the project's git by the route side, attach), an open PR there, gh's account
  *   can push to its base or opened it from a head it can push to. The tool asks find -> access -> open (C5: a PR it may
  *   not act on reads as "no PR", never "closed"); none and no access are one code for the model (prc_no_pr).
  * - The body: checkCommentBody (src/github-write.ts) refuses, never rewrites (but line ends). The proposal keeps the
@@ -522,7 +522,7 @@ export function createPrComment(deps: PrCommentDeps) {
       const ps = proposalsOf(doc);
       return ps.length ? { prComments: { pending: ps.filter((p) => statusOf(p) === "pending").length, rev: Number.isSafeInteger(doc?.rev) ? doc.rev : 0 } } : {};
     },
-    /** The server's side (src/features/pr-comment.ts): the session folder's remotes (sandboxed git), and state pushes. */
+    /** The server's side (src/features/pr-comment.ts): the session folder's remotes (its git), and state pushes. */
     attach: (o: { remotes: (conversationId: string) => Promise<SessionRemotes>; onChange?: (conversationId: string) => void }) => { remotesOf = o.remotes; onChange = o.onChange; },
   };
 }

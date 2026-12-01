@@ -3,7 +3,7 @@
 // held thing (a retry, a node run again, a restart's rerun) passes at once.
 // - g.cmd: a shell command for STUB_BASH, a "!" command or a node's brief that waits for the flag (a look every 50 ms,
 //   no output: no progress for the stall watch), then exits 0; after HOLD_CMD_S without it, exits 1 (a gate never
-//   opened does not outlive its test for long). `dir` must be a folder the sandbox sees: the project's.
+//   opened does not outlive its test for long). `dir`: the project's (until Stage 6.4 the one folder the sandbox saw).
 // - g.hold: "STUB_HOLD:<flag>" (src/models.ts stubHoldStream): a stub answer that streams HOLD_HEAD at once (a live
 //   answer), waits for the flag or a Stop (then it ends as HOLD_HEAD), then ends HOLD_TEXT. Any folder (the server reads it).
 // - g.open(): makes the flag; g.opened(): whether it is there.

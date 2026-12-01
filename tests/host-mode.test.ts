@@ -100,11 +100,12 @@ describe("over HTTP", () => {
     expect(pre.status).toBe(202);
     const last = await lastText();
     expect([last.includes("\nbash and the file tools act on this computer as its user (the user's HOME, the network, paths outside the project too)."), /sandbox/i.test(last)]).toEqual([true, false]);
-    // (Stage 4.9o, D259) the same check-before-done line as a sandboxed project's preamble
+    // (Stage 4.9o, D259) the same check-before-done line as a sandboxed project's preamble had (until Stage 6.4)
     expect(last).toContain("\nBefore you say work is done, check it: run its tests, build, or app, and read the result. Say plainly what you did not check; never claim a check you did not run.");
   });
 
-  // Stage 4.7w (D233): the host-mode file helper says permission_denied as the sandboxed one does (D230)
+  // Stage 4.7w (D233): the host-mode file helper (every local project's since Stage 6.4b) says permission_denied as
+  // the sandboxed one did (D230)
   test.skipIf(process.getuid?.() === 0)("what the server's account cannot read: /tree and /view 403 folder_no_access, /view, /raw and /html 403 file_no_access", async () => {
     const dir = join(ws(), "locked"), file = join(ws(), "locked.txt"), png = join(ws(), "locked.png"), page = join(ws(), "locked.html");
     mkdirSync(dir, { recursive: true });

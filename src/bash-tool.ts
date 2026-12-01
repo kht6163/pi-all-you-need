@@ -91,7 +91,7 @@ export function keepOutput<R>(given: R, masked: R): R {
 
 export function createSafeBashTool(opts: SafeBashOptions) {
   return safeBash(createBashTool({
-    // cwd stays pi-durable's (the env's cwd: the project root); HOME is the sandbox's (createConfinedEnv piaynHome)
+    // cwd stays pi-durable's (the env's cwd: the project root); HOME is the project env's (createConfinedEnv piaynHome)
     prepare: (execution, api: any) => {
       // an SSH remote project's env (Stage 3.9e1, src/ssh/env.ts): the host's captured login environment stays (review I5)
       if (api?.env?.piaynRemote) return;
@@ -155,7 +155,7 @@ export function safeBash<B extends ReturnType<typeof createBashTool>>(base: B, o
           if (p === "output") return (text: string, s?: OutputSkip) => { masker.push(s && typeof s === "object" ? skip(s, String(text)) : startPending ? cutStart(String(text)) : String(text)); };
           if (p === "retainedOutput") return () => { flush(); return t.retainedOutput(); };
           if (p === "diagnostic") return (d: any) => {
-            // the spill's "Full output: <path>": this server's file (outside the sandbox, removed below), never the model's.
+            // the spill's "Full output: <path>": this server's file (its spill folder, removed below), never the model's.
             // (Stage 6.2x, D346) Not passed on at all: it said "Output exceeded the limit; only the tail is kept." past
             // pi-durable's spill thresholds (2000 lines, 50 KiB), and such an output is past the window too (400 lines,
             // 16 KiB), which pi-durable's notice reports with its counts (keepOutput): one notice, not two (unless the

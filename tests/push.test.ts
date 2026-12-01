@@ -1,5 +1,5 @@
 // Push's preview and push (Stage 3.5d, D116; src/push.ts with src/git-host.ts; design push.md §4.6, §7, §8.2), with
-// real project sandboxes, the jail, the fake gh (tests/fixtures/fake-gh: GitHub's view of a repository and the
+// real project runners, the jail, the fake gh (tests/fixtures/fake-gh: GitHub's view of a repository and the
 // credential helper) and a loopback git-http-backend as GitHub (tests/helpers/git-remote.ts): nothing reaches the
 // network, the host git never opens a repository the agent can write, and every push lands in a test folder.
 // - the pure parts: the bundle header (review A2: not a bundle, empty, v3, two refs, no PACK), ls-remote's exact names,
@@ -13,7 +13,7 @@
 //   warning to acknowledge, an object over 10 MiB unscannable at its header, CI files refused (user decision 4), other
 //   config files a warning, Git LFS refused, a deployment-like branch name typed;
 // - the adversarial project (fsmonitor, hooks, insteadOf, proxies, credential helpers, includes, alternates, a hostile
-//   sandbox HOME): nothing runs, the remote gets exactly the previewed commit, the mirror keeps the server's config;
+//   old sandbox HOME): nothing runs, the remote gets exactly the previewed commit, the mirror keeps the server's config;
 //   git's fsck refusing a `.GIT` tree; borrowing objects between targets (review B1: a private A's history into a
 //   public B through a shallow commit) refused and A's blob never reaching B; a promisor remote never lazily fetched;
 //   a planted mirror made again; the remote changed between preview and push (reviews A6 / B10); gh's config check; the
@@ -357,7 +357,7 @@ describe.skipIf(!HTTP_BACKEND)("preview and push", async () => {
     mkdirSync(join(sc.dir, "hooks"), { recursive: true });
     for (const h of ["pre-push", "reference-transaction", "post-checkout", "pre-commit"]) { writeFileSync(join(sc.dir, "hooks", h), `#!/bin/sh\n${touch(h)}\n`); chmodSync(join(sc.dir, "hooks", h), 0o755); }
     for (const h of ["pre-push", "reference-transaction"]) { writeFileSync(join(sc.dir, ".git", "hooks", h), `#!/bin/sh\n${touch(`git-${h}`)}\n`); chmodSync(join(sc.dir, ".git", "hooks", h), 0o755); }
-    // the sandbox HOME's .gitconfig too
+    // the old sandbox HOME's .gitconfig too (homes/<id>: the project git's HOME until Stage 6.4)
     mkdirSync(join(home, "homes", sc.pid), { recursive: true });
     writeFileSync(join(home, "homes", sc.pid, ".gitconfig"), `[core]\n\tfsmonitor = ${touch("home")}\n[credential]\n\thelper = !${touch("home-helper")}\n`);
     gitIn(sc.dir, ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "commit", "-q", "--allow-empty", "-m", "c1"]);
@@ -436,7 +436,7 @@ describe.skipIf(!HTTP_BACKEND)("preview and push", async () => {
     gitIn(sc.dir, ["config", "remote.lazy.url", join(sc.dir, ".git")]);
     gitIn(sc.dir, ["config", "remote.lazy.promisor", "true"]);
     gitIn(sc.dir, ["config", "remote.lazy.uploadpack", `touch ${marker}; git-upload-pack`]);
-    // the remote's default branch has a commit the folder lacks: the sandbox's cat-file -e on it must not fetch lazily
+    // the remote's default branch has a commit the folder lacks: the project git's cat-file -e on it must not fetch lazily
     const w = join(tmp, "lazy-work");
     gitIn(tmp, ["clone", "-q", remote.path(sc.repo), w]);
     writeFileSync(join(w, "m"), "m\n");

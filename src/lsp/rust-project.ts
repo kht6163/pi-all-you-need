@@ -1,4 +1,4 @@
-// rust-analyzer without cargo (Stage 3.9s, D177): where the project is has no cargo (this server's sandbox: only /usr),
+// rust-analyzer without cargo (Stage 3.9s, D177): where the project is has no cargo (none on the commands' PATH there),
 // rust-analyzer cannot read the workspace (`cargo metadata`) and answers nothing across files. piayn then describes the
 // crates itself as an inline rust-project.json (rust-analyzer's linkedProjects): for every folder the server serves (the
 // root and its sessions' worktrees), each Cargo.toml package found at the folder's top or as a [workspace] member — its
@@ -74,7 +74,7 @@ export async function rustProject(b: ProjectBackend, folders: readonly string[])
   return crates.length ? { crates } : undefined;
 }
 
-/** Whether cargo runs where the project is (the sandbox locally, the account's login PATH on an SSH host). */
+/** Whether cargo runs where the project is (the commands' PATH locally, the account's login PATH on an SSH host). */
 export async function hasCargo(b: ProjectBackend): Promise<boolean> {
   const r = await b.run(["/bin/sh", "-c", "command -v cargo >/dev/null 2>&1"], { timeoutMs: 10_000 }).catch(() => undefined);
   return r?.code === 0;

@@ -1,7 +1,7 @@
 // public/lib.js under a tiny fake DOM (keyed #log updates, markdown, relative time; syntax highlighting, folding,
 // usage meter) and the i18n runtime and dictionaries (public/i18n.js, public/i18n/<locale>.js).
 // Run: bun test tests/unit-ui-lib.test.ts (split out of unit.test.ts in Stage 3.0b; every unit-*.test.ts file
-// builds its own temp root, ports and sandbox).
+// builds its own temp root, ports and project runner).
 import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -13,8 +13,7 @@ import { FakeEl, FakeNode, fakeDoc, ser } from "./helpers/fakedom.ts";
 import { HIGHLIGHT_PATHOLOGICAL } from "./helpers/highlight-cases.ts";
 import { MD_LINEAR } from "./helpers/markdown-cases.ts";
 
-// Environment independence (tests/helpers/env.ts cleanEnv): only PIAYN_TEST_NET, PIAYN_TEST_PORT and PIAYN_BWRAP are taken
-// from the caller; ambient provider credentials are removed.
+// Environment independence (tests/helpers/env.ts cleanEnv): only PIAYN_TEST_PORT is taken from the caller; ambient provider credentials are removed.
 cleanEnv();
 
 const tmp = tmpHome("piayn-qa-");

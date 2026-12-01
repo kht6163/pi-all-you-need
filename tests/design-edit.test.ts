@@ -4,8 +4,8 @@
 // label LABEL_PATHS names), and POST /design/<did>/edit: an HTML edit makes a new version (origin edit, from), an Archify
 // label edit is written into the candidate and finalized again without the model (no new model call), a label that
 // does not deliver is 422 gate_failed with no version and the folder's candidate put back; refusals (400 bad_edit,
-// 409 edit_conflict, edit_unavailable, design_off, 403 without Origin, 422 secret). Stub server, real sandbox and
-// finalize, no Chrome (Stage 5.4e: PIAYN_ARCHIFY_CHROME "", a finalize skips its browser check; a version is kept
+// 409 edit_conflict, edit_unavailable, design_off, 403 without Origin, 422 secret). Stub server, real finalize on
+// the host, no Chrome (Stage 5.4e: PIAYN_ARCHIFY_CHROME "", a finalize skips its browser check; a version is kept
 // when it delivers). Run: bun test tests/design-edit.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";

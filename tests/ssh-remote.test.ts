@@ -94,7 +94,8 @@ describe("a remote project", () => {
     const [e] = await runTools(c, sid, `STUB_TOOL:edit ${JSON.stringify({ path: "w.txt", edits: [{ oldText: "written", newText: "edited" }] })}`);
     expect(e.status).toBe("done");
     expect(readFileSync(join(root, "w.txt"), "utf8")).toBe("edited\n");
-    // the bash tool: the project folder, the account's HOME (not the sandbox's scratch one), the captured PATH
+    // the bash tool: the project folder, the account's HOME (not a scratch one, as a local sandbox's was until
+    // Stage 6.4), the captured PATH
     const [b] = await runTools(c, sid, "STUB_BASH:pwd; echo $HOME; echo $PATH; cat w.txt");
     // (the login shell's profile may add to the fake's PATH)
     expect([b.status, b.output]).toEqual(["done", expect.stringMatching(new RegExp(`^${root}\\n${rhome}\\n/usr/local/bin:/usr/bin:/bin(:[^\\n]*)?\\nedited\\n$`))]);
@@ -123,7 +124,7 @@ describe("a remote project", () => {
   }, 30_000);
 
   test("(Stage 6.2x) a long output on the host: the window, then pi-durable's notice with the host's skips counted; within it as it was", async () => {
-    // (D346; the local sandbox and the counts' rules: tests/bash-truncation.test.ts) the host's helper sends only the
+    // (D346; a local project and the counts' rules: tests/bash-truncation.test.ts) the host's helper sends only the
     // window's tail and the rest as a skip (src/ssh/remote-run.ts windowCut; never a spill): the same notice and counts
     // as the whole output kept locally; before, no notice at all
     const seq = (a: number, b: number) => Array.from({ length: b - a + 1 }, (_, i) => `${a + i}\n`).join("");

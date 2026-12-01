@@ -31,7 +31,7 @@ import type { ProjectBackend } from "../backend.ts";
 import type { CodedError, Json, Log, SessionRouteFn } from "./route.ts";
 import { isJsonObject, objectRequired, refusalBody } from "../refusal.ts";
 
-/** A session's folder: its project (id, sandbox, root) and where it works (its worktree, else the root). */
+/** A session's folder: its project (id, backend, root) and where it works (its worktree, else the root). */
 export type BranchFolder = {
   pid: string; sb: ProjectBackend; root: string; cwd: string; worktree: boolean;
   /** A worktree the session shares (a subagent in its parent's, Stage 3.2h): the session that owns it. */

@@ -6,7 +6,7 @@
 //   the state (SSE too), DELETE without an id 409 prw_which, /watch/<id> stops one, ids that are not one 404/405; every gh argv one of the allowlist's, run in
 //   $PIAYN_HOME/data/run/gh, with GH_HOST / GH_REPO from the server's environment left out and GIT_CONFIG_* set; the
 //   project's hostile .git/config (core.fsmonitor, core.sshCommand) never run on the host (the fake gh runs `git status`
-//   where it was started, with the environment it was given, as a real gh may); the remote read in the sandbox;
+//   where it was started, with the environment it was given, as a real gh may); the remote read by the project's git;
 // - a failing check reaches the model once, fenced, as a `[via PR watch]` message (card "pr-event"), the state over SSE;
 //   a token in the PR's title masked in the state and absent from the log;
 // - refusals: another repository, a closed PR, gh's account without push, a bad body, PiP's conversation (409

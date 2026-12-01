@@ -389,7 +389,7 @@ type NodeCheckpoint = { phase: "deliver" } | { phase: "follow"; key: string; req
 export function createWorkflows(deps: WorkflowDeps) {
   const changed = (id: unknown) => { try { deps.onChange(String(id)); } catch {} };
 
-  // ---- the handoff files (through the project's backend: the sandbox, a host-mode project, an SSH host alike) ----
+  // ---- the handoff files (through the project's backend: a local project's runner, an SSH host alike) ----
   type Place = { b: ProjectBackend; folder: string | undefined };
   /** Where the parent's files go: its project's backend and its folder (its conversation's cwd; else the root). */
   const placeOf = async (parentId: any, context: any): Promise<Place | undefined> => {

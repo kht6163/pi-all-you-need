@@ -1,5 +1,5 @@
-// The Changes view over HTTP (Stage 2.5a, src/changes.ts): GET /api/sessions/:id/changes (git status + numstat in the
-// project's sandbox, in the session's folder; the agent's own edits as byPi / piOnly, also outside git), GET
+// The Changes view over HTTP (Stage 2.5a, src/changes.ts): GET /api/sessions/:id/changes (git status + numstat by the
+// project's git, in the session's folder; the agent's own edits as byPi / piOnly, also outside git), GET
 // /changes/diff?path= (one file's diff, display-masked), POST /changes/revert {path} (restored / deleted, refused while
 // the session works or runs a "!" command, and while another session working in the same folder does (Stage 3.3a), a
 // transcript note the agent sees), and the parsers / piEdits / sessionEdits (unit). Servers run
@@ -22,7 +22,7 @@ const testHome = join(tmp, "fake-home");
 mkdirSync(testHome, { recursive: true });
 const SECRET = "changes-http-stub-secret-0123456789abcdef";
 const hasGit = !!Bun.which("git");
-/** Host git for the test's own setup (the server runs git in the sandbox). */
+/** Host git for the test's own setup (the server runs the project's git, project-runner.ts git()). */
 const hostGit = hostGitFor(testHome);
 
 const SERVER_ENV = { HOME: testHome, PIAYN_STUB_SECRET: SECRET };

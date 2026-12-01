@@ -3,7 +3,7 @@
  * that changes something runs until the user approves it (POST /api/sessions/:id/plan {approve: true}). The agent may
  * use read, bash for simple read-only commands (readOnlyCommand), and codemode, whose nested calls get the same check
  * one by one (they go through the same beforeTool hook, agent.ts); write, edit and every other bash command are blocked
- * with a tool error saying why. This keeps the agent to planning; it is not a security boundary (the sandbox is):
+ * with a tool error saying why. This keeps the agent to planning; it is not a security boundary (there is none, D348):
  * programs a repository configured to run on their own (a git fsmonitor, a diff driver) run as they would anyway.
  *
  * The state lives in the session's meta (agent.ts SessionMeta.plan); the prompt section and the hook read it per request

@@ -3,7 +3,7 @@
 // check mark; nothing while the switch is off), and POST /design/<did>/restore {version} makes a new version from an
 // older one: an HTML design's page copied, an Archify diagram's candidate finalized again in the session's folder (no
 // model), so the folder's candidate is the restored one; a candidate that does not deliver: 422 gate_failed and the
-// folder's candidate put back. Stub server, real sandbox and finalize, no Chrome (Stage 5.4e: PIAYN_ARCHIFY_CHROME "",
+// folder's candidate put back. Stub server, real finalize on the host, no Chrome (Stage 5.4e: PIAYN_ARCHIFY_CHROME "",
 // a finalize skips its browser check; a version is kept when it delivers). Run: bun test tests/design-versions.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";

@@ -2,9 +2,9 @@
 // src/server/files.ts listFiles / FileLists). GET /api/sessions/:id/files answers with one FileList; the browser
 // matches it itself as people type (public/lib.js suggestFiles), so typing never waits on the network.
 // The folder is the session's (its worktree when it has one, Stage 2.3b, else the project root). In a git repository
-// the list is git's, run in the project's sandbox (project-runner.ts git(): no hooks, no fsmonitor, no network): the
+// the list is git's, run in the project's folder (project-runner.ts git(): no hooks, no fsmonitor, no lazy fetch): the
 // tracked files and the untracked ones it does not ignore. Elsewhere (or when git fails or lists nothing) it is a
-// walk through the project's sandbox file helper (listDir), nearest folders first, with caps on files and time; the
+// walk through the project's file helper (listDir), nearest folders first, with caps on files and time; the
 // walk skips hidden folders and dependency folders (a listing heuristic, not a refusal: nothing is denied by name, and
 // the git list keeps whatever git lists). piayn's own data folder (.piayn/: uploads, worktrees) is never listed.
 // A path whose text holds a known secret is left out (its masked text could not name the file); the route maskDeeps the
@@ -47,7 +47,7 @@ export type FileList = {
   /** Where the list came from. */
   source: "git" | "walk";
 };
-/** sb: the project's sandbox; root: the project's path; cwd: the session's folder (its worktree), if not the root. */
+/** sb: the project's backend; root: the project's path; cwd: the session's folder (its worktree), if not the root. */
 export type FilesTarget = { sb: ProjectBackend; root: string; cwd?: string };
 
 /** Paths worth listing: not empty, not under .piayn/, no known secret in them. */
@@ -106,7 +106,7 @@ function nearest(files: string[], max: number): { files: string[]; truncated: bo
 export async function listFiles(o: FilesTarget, max = MAX_FILES): Promise<FileList> {
   let rootReal: string, cwd: string;
   try { ({ rootReal, cwdReal: cwd } = await o.sb.locate({ cwd: o.cwd, tilde: false })); } catch { throw new Error("the project folder is gone"); }
-  // the root is bound at its own path inside the sandbox (the same as the real one unless that path has a symlink)
+  // the folder named under the project's path as given (the same as the real one unless that path has a symlink)
   const P = o.sb.path ?? POSIX_PATHS; // (an SSH remote project on Windows: Windows paths, Stage 3.9e2)
   const at = mapInto(P, rootReal, o.root);
   const listed = await gitFiles(o.sb, at(cwd));

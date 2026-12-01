@@ -5,8 +5,8 @@
 // (node:zlib). The schema travels inside the file, so the message is read by an interpreter of that schema: nothing is
 // compiled, evaluated or run, and no account, token or network is needed.
 //
-// The bytes are untrusted project data (read through the session's env like the scan's stylesheets: the sandbox helper,
-// the SSH helper, or the host for a host-mode project) and decoded here, in the process that runs the scan (D207's
+// The bytes are untrusted project data (read through the session's env like the scan's stylesheets: the server's file
+// helpers, or the SSH helper for a remote project) and decoded here, in the process that runs the scan (D207's
 // place), with every read bounded (FIG_LIMITS): the file's bytes; a ZIP's entries (count, no ZIP64, method stored or
 // deflate) and the claimed size of canvas.fig checked before it is inflated; every decompression with a ceiling on what
 // it may produce (maxOutputLength: a bomb stops at the ceiling, it is never made whole); the sum after decompression;

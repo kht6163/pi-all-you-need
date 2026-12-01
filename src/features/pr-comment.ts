@@ -18,7 +18,7 @@
  *   English and fixed; gh's own words are in the server log only (masked), the body never (S3: the peer address is).
  * - Allowed in both auth modes (user decision 1 (A)): with --auth off anyone who can reach the server can approve; the
  *   switch's description says so and every decision is logged with the peer's address.
- * - The remotes: src/features/pr-watch.ts sessionRemotes (the sandboxed git in the session's folder).
+ * - The remotes: src/features/pr-watch.ts sessionRemotes (the project's git in the session's folder).
  * Nothing here imports src/server.ts.
  */
 import { existsSync, readFileSync } from "node:fs";
@@ -84,7 +84,7 @@ export type PrCommentRouteDeps = {
   sessionRoute: SessionRouteFn; json: Json; log: Log; agent: Agent;
   /** The switches (Settings > Extensions): GET answers whether "pr-comment" is on. */
   extensions: Pick<ExtensionSettings, "isEnabled">;
-  /** src/server.ts folderOf: the session's project sandbox and folder (its worktree, else the root). */
+  /** src/server.ts folderOf: the session's project backend and folder (its worktree, else the root). */
   folderOf: (conv: any) => Promise<BranchFolder>;
   projects: Pick<ProjectStore, "onRemoved">;
   /** $PIAYN_HOME/data (data/pr-comment.json). */

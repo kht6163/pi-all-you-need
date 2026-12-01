@@ -3,7 +3,7 @@
  * third kind of host execution after the read-only gh (D101) and the approved MCP servers (D133). It runs git with a
  * FIXED argv allowlist, only ever on a bare repository the server made itself (a mirror per project and target
  * `data/push/<pid>/<owner>__<name>.git`, or a fresh quarantine repository `data/push/tmp/q-<hex>` per preview), never on
- * a repository the sandboxed agent can write, and writes to GitHub in one step only (push).
+ * a repository the agent can write, and writes to GitHub in one step only (push).
  *
  * Two kinds of step (§4.1, §4.4), both started by src/host-launch.ts hostSpawn (Stage 6.3f, D349): under
  * `prlimit --as 2 GiB --fsize PUSH_MIRROR_MAX --nofile 256` and `setpriv --pdeathsig KILL`, in its own process group

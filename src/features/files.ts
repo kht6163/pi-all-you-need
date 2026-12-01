@@ -67,8 +67,8 @@ export function registerFilesRoutes({ sessionRoute, json, log, agent, codedError
   // an opaque origin and no network (view.ts HTML_PREVIEW_HEADERS); same-site only, like /raw. ?check=1 (Stage 4.7w,
   // D233): the same checks and read, 204 without the page (the viewer cannot read its sandboxed frame's answer, so it
   // asks this way why a frame stays blank). A file the server may not read: 403 file_no_access on /raw and /html too.
-  // An absolute path inside the session's Archify folder on the server (Stage 3.9m) is read there instead, through that
-  // folder's own sandbox (src/features/archify.ts viewTarget), whatever the project (an SSH host's too).
+  // An absolute path inside the session's Archify folder on the server (Stage 3.9m) is read there instead, through the
+  // server's file helpers (src/features/archify.ts viewTarget), whatever the project (an SSH host's too).
   /** Downloads under way per project (Stage 5.0p): at most DOWNLOADS_PER_PROJECT each. */
   const downloads = new Map<string, number>();
   // GET /download?path= (Stage 5.0p, D269; after pi-pocket (MIT) c94cbcf4, a698f7bb): a regular file's bytes as they
@@ -126,7 +126,7 @@ export function registerFilesRoutes({ sessionRoute, json, log, agent, codedError
     }
   });
   // The session folder's files for @ mentions (Stage 2.4c, src/files.ts): GET /files -> {files, truncated, version,
-  // source} (git ls-files in the project's sandbox, else a capped walk; kept a few seconds per folder). ?since=<version>
+  // source} (git ls-files in the project's folder, else a capped walk; kept a few seconds per folder). ?since=<version>
   // -> {same: true, version} while the list is unchanged. ?q= (optional): only the paths holding q (any case), a
   // prefilter for clients that do not want the whole list; the composer ranks the whole list itself (lib.js).
   sessionRoute("files", {}, async ({ req, url, conv, gone }) => {

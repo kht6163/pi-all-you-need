@@ -1,6 +1,6 @@
 // The shared test helpers (Stage 3.0a, tests/helpers/): cleanEnv, tmpHome, the source readers (the same bytes
 // src/static.ts serves), fnBody / between, freePort, and startServer's port retry (a picked port taken before the
-// server binds is replaced; a fixed port or PIAYN_TEST_PORT never is); testSandbox and the fake DOM (Stage 3.0b);
+// server binds is replaced; a fixed port or PIAYN_TEST_PORT never is); testRunner (testSandbox until 6.6t) and the fake DOM (Stage 3.0b);
 // spawnServe's port retry and the parallel run's setup (Stage 3.0c: package.json "test", tests/timings.json, no test
 // file picking its own server port); loadLib and the fragment-aware readers (Stage 3.0h: no test file runs or reads
 // public/lib.js / app.js / app.css by its own path, which would leave the fragments out); missingFrom (Stage 3.0k: the
@@ -17,7 +17,7 @@
 // newSession / send and waitLog (Stage 5.4i: the one wait loop and the session helpers; no test file keeps a copy);
 // sseEvents, hostGitFor, client's del and MemStorage (Stage 5.4k: likewise for SSE readers, git, clients, storage);
 // missingKeys (Stage 5.4m: a feature's keys there; the languages' parity is one whole-dictionary test); a test server's
-// HOME and login session (Stage 6.3a–6.3b: hostHomeEnv, NO_SESSION, serverEnv) and testHostSandbox (Stage 6.3d).
+// HOME and login session (Stage 6.3a–6.3b: hostHomeEnv, NO_SESSION, serverEnv) and testHostRunner (Stage 6.3d; testHostSandbox until 6.6t).
 // Run:
 //   bun test tests/helpers.test.ts
 import { afterAll, describe, expect, test } from "bun:test";
@@ -31,7 +31,7 @@ import { client, newSession, pollState, send, sseEvents, sseState, stateOf, wait
 import { hostGitFor } from "./helpers/git.ts";
 import { poll, steady, tail } from "./helpers/poll.ts";
 import { appSource, between, commandRegs, commandRunner, cssSource, fnBody, htmlSource, libSource, loadLib, missingFrom, missingKeys, publicSource, withLocale } from "./helpers/source.ts";
-import { HOST_SANDBOX_PROJECT, testHostSandbox, testSandbox } from "./helpers/sandbox.ts";
+import { HOST_RUNNER_PROJECT, testHostRunner, testRunner } from "./helpers/runner.ts";
 import { FakeEl, fakeDoc, MemStorage, ser } from "./helpers/fakedom.ts";
 import { findChrome, holdRequests, launchBrowser, snapWrapped, type Browser, type Page } from "./helpers/browser.ts";
 import { E2E_DIR, E2E_MODULE_NAME, E2E_RECOVER_MS, E2E_STEP_MS, e2eServerEnv, guardPage, lagSummary, leave, loadE2ESteps, pruneHistory, recoverAfterFailure, reportedErrors, runStep, serverActivity, serverErrors, takeErrors, viewport, type E2ECtx } from "./helpers/e2e.ts";
@@ -53,13 +53,13 @@ const testSources = (ext: string) => [
 ];
 
 describe("env", () => {
-  test("cleanEnv: PIAYN_* and ambient credentials go; PIAYN_TEST_NET / PIAYN_TEST_PORT / PIAYN_BWRAP and CLIPROXYAPI_* stay", () => {
+  test("cleanEnv: PIAYN_* and ambient credentials go; PIAYN_TEST_PORT and CLIPROXYAPI_* stay (Stage 6.6t: PIAYN_TEST_NET and PIAYN_BWRAP go too)", () => {
     const set = { PIAYN_STUB: "1", PIAYN_HOME: "/x", PIAYN_PRICES_URL: "https://x.invalid/api.json", ANTHROPIC_API_KEY: "k", AWS_REGION: "r", GH_TOKEN: "t", PIAYN_TEST_NET: "1", PIAYN_BWRAP: "/b", CLIPROXYAPI_API_KEY: "c", PATHLIKE_VALUE: "v" };
     const before = { ...process.env };
     try {
       Object.assign(process.env, set);
       cleanEnv();
-      expect(Object.keys(set).filter((k) => k in process.env).sort()).toEqual(["CLIPROXYAPI_API_KEY", "PATHLIKE_VALUE", "PIAYN_BWRAP", "PIAYN_TEST_NET"]);
+      expect(Object.keys(set).filter((k) => k in process.env).sort()).toEqual(["CLIPROXYAPI_API_KEY", "PATHLIKE_VALUE"]);
     } finally {
       for (const k of Object.keys(set)) delete process.env[k];
       for (const [k, v] of Object.entries(before)) if (k in set) process.env[k] = v;
@@ -635,7 +635,8 @@ describe("parallel runs (Stage 3.0c)", () => {
     const script: string = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).scripts.test;
     const [par, ser] = script.split(" && ");
     // npm_execpath: `bun run` sets it to its own binary; a bare `bun` would be the first one on PATH (~/.bun/bin/bun in
-    // a shell with $BUN_INSTALL/bin first), whose execPath the bwrap sandbox (only /usr mounted) cannot run.
+    // a shell with $BUN_INSTALL/bin first), whose execPath the bwrap sandbox (only /usr mounted) could not run until
+    // Stage 6.4.
     // PIAYN_TEST_PORT= : a pinned port (qa.sh) shared by every worker would turn off the port retry and collide.
     expect(par).toMatch(/^PIAYN_TEST_PORT= \$\{npm_execpath:-bun\} test --parallel=\$\{PIAYN_TEST_JOBS:-\d+\} /);
     expect(par).toContain("--timings=tests/timings.json");
@@ -651,27 +652,27 @@ describe("parallel runs (Stage 3.0c)", () => {
 });
 
 describe("test projects and fake DOM (Stage 3.0b)", () => {
-  test("testSandbox: one project per root (own home, workspace and entry), on this computer, HOME the workspace (Stage 6.4e)", async () => {
-    const a = await testSandbox(join(tmp, "sb-a"));
-    const b = await testSandbox(join(tmp, "sb-b"));
+  test("testRunner: one project per root (own home, workspace and entry), on this computer, HOME the workspace (Stage 6.4e)", async () => {
+    const a = await testRunner(join(tmp, "sb-a"));
+    const b = await testRunner(join(tmp, "sb-b"));
     expect([a.home, a.ws, a.helperJs]).toEqual([join(tmp, "sb-a", "sbhome"), join(tmp, "sb-a", "sbhome", "workspace"), join(tmp, "sb-a", "sbhome", "data", "run", "fs-helper.js")]);
     expect(b.ws).not.toBe(a.ws);
     expect(readFileSync(join(a.home, "models.json"), "utf8")).toBe('{"secret":"in-home"}');
     writeFileSync(join(a.ws, "only-a.txt"), "a");
-    expect(a.sandbox("pwd; cat only-a.txt; echo; echo $HOME; readlink /proc/self/ns/pid").out).toBe(`${a.ws}\na\n${a.ws}\n${readlinkSync("/proc/self/ns/pid")}\n`);
-    expect(b.sandbox("cat only-a.txt").code).not.toBe(0); // b's workspace is its own
+    expect(a.shell("pwd; cat only-a.txt; echo; echo $HOME; readlink /proc/self/ns/pid").out).toBe(`${a.ws}\na\n${a.ws}\n${readlinkSync("/proc/self/ns/pid")}\n`);
+    expect(b.shell("cat only-a.txt").code).not.toBe(0); // b's workspace is its own
     expect(existsSync(a.sh) && existsSync(b.sh)).toBe(true);
   }, 30000);
 
-  test("testHostSandbox (Stage 6.3d): testSandbox's host-mode pair: on this computer in its workspace, a writable HOME of its own, none of the test process's variables; the file helper and the tool env on the host; what its sessions still run is killed with it", async () => {
+  test("testHostRunner (Stage 6.3d): testRunner's host-mode pair: on this computer in its workspace, a writable HOME of its own, none of the test process's variables; the file helper and the tool env on the host; what its sessions still run is killed with it", async () => {
     const leak = { XDG_RUNTIME_DIR: "/run/user/hostsb", DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/hostsb/bus", HOSTSB_SECRET: "leaked" };
     const before = Object.fromEntries(Object.keys(leak).map((k) => [k, process.env[k]]));
     Object.assign(process.env, leak); // (as a developer's shell has them, and a server secret)
     let child = 0;
     try {
-      const h = await testHostSandbox(join(tmp, "hsb"));
-      expect([h.home, h.ws, h.hostHome, h.project.id, h.sh]).toEqual([join(tmp, "hsb", "hshome"), join(tmp, "hsb", "hshome", "workspace"), join(tmp, "hsb", "hshome", "host-home"), HOST_SANDBOX_PROJECT, join(h.runDir, "sh", HOST_SANDBOX_PROJECT)]);
-      const r = h.sandbox('readlink /proc/self/ns/pid; pwd; echo "HOME=$HOME"; touch ~/w && echo wrote; env | cut -d= -f1 | sort | tr "\\n" " "');
+      const h = await testHostRunner(join(tmp, "hsb"));
+      expect([h.home, h.ws, h.hostHome, h.project.id, h.sh]).toEqual([join(tmp, "hsb", "hshome"), join(tmp, "hsb", "hshome", "workspace"), join(tmp, "hsb", "hshome", "host-home"), HOST_RUNNER_PROJECT, join(h.runDir, "sh", HOST_RUNNER_PROJECT)]);
+      const r = h.shell('readlink /proc/self/ns/pid; pwd; echo "HOME=$HOME"; touch ~/w && echo wrote; env | cut -d= -f1 | sort | tr "\\n" " "');
       const [ns, pwd, home, wrote, names] = r.out.split("\n");
       expect([r.code, ns, pwd, home, wrote]).toEqual([0, readlinkSync("/proc/self/ns/pid"), h.ws, `HOME=${h.hostHome}`, "wrote"]);
       expect(names!.trim().split(" ").filter((k) => !["PATH", "HOME", "LANG", "TERM", "TZ", "USER", "LOGNAME", "PWD", "SHLVL", "_", "OLDPWD"].includes(k))).toEqual([]);
@@ -681,7 +682,7 @@ describe("test projects and fake DOM (Stage 3.0b)", () => {
       expect([(await env.readTextFile(join(h.home, "models.json"), {})).value, (await env.readTextFile("~/w", {})).ok, env.piaynHostMode]).toEqual(['{"secret":"in-home"}', true, true]);
       expect((await h.sfs.call("readTextFile", [join(h.home, "models.json")])).ok).toBe(true);
       // a background child left by a command whose shell has ended: killed when the entries stop (the scope's afterAll)
-      child = Number(h.sandbox(`sleep 64.${TAG} > /dev/null 2>&1 & echo $!`).out.trim());
+      child = Number(h.shell(`sleep 64.${TAG} > /dev/null 2>&1 & echo $!`).out.trim());
       const alive = () => { try { return !/^\S+ Z/.test(readFileSync(`/proc/${child}/stat`, "utf8").replace(/^\d+ \(.*\) /, "x ")); } catch { return false; } };
       expect([child > 1, alive()]).toEqual([true, true]);
       h.sbs.stop();

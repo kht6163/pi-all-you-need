@@ -3,7 +3,7 @@
  * wants it (op "guide" returns it as the tool's result), so ordinary sessions do not carry it in every request. The
  * prompt has one pointer in SUBAGENT_GUIDE's actions; a session that never read this version of the guide gets its
  * first start or amend refused once (guide_first, src/workflows.ts). A constant, not a file: the same words in a
- * sandboxed, a host-mode and an SSH remote project, and in every code mode.
+ * local and an SSH remote project, and in every code mode.
  *
  * Ideas from oh-my-openagent's mass-ulw skill and its planning reference (packages/omo-senpi/skills/mass-ulw: small by
  * default, a chain per item, the node brief's five parts, a report is a claim; their text is under the Sustainable Use

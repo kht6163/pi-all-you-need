@@ -130,7 +130,7 @@ describe("language servers", () => {
     expect([rs.status, rs.output]).toEqual(["done", "function main  (line 1)"]);
     const target = `${process.platform === "darwin" ? "darwin" : "linux"}-${process.arch === "arm64" ? "arm64" : "x64"}`;
     expect(state().argv[0]).toBe(join(tmp, "home", "data", "lsp", "bin", "rust-analyzer-test-1", target, "rust-analyzer"));
-    // no cargo in the sandbox: piayn described the crate itself (src/lsp/rust-project.ts)
+    // piayn described the crate itself (src/lsp/rust-project.ts; made for the sandbox's lack of cargo until Stage 6.4)
     expect(state().init.options.linkedProjects).toEqual([{ crates: [expect.objectContaining({ display_name: "demo-app", root_module: join(root, "src", "main.rs"), edition: "2021" })] }]);
     expect(existsSync(join(tmp, "home", "data", "lsp", "bin", "rust-analyzer-test-1", target, ".ok"))).toBe(true);
     expect((await tool(c, sid, "lsp", { action: "diagnostics", path: "x.rs" })).status).toBe("done");
@@ -185,7 +185,7 @@ describe("language servers", () => {
 // last 2000 in Settings > LSP, its last line in the last error (which a failing lsp call gives the model). The old code
 // cut the raw text first, so the end of a known secret across the 2000-character cut showed, and the ring's own cut
 // start showed the rest of a key whose start (the pattern's prefix) it dropped; a start failure's message, cut to 300
-// raw, showed a secret's start. In process: a fake backend and process (no sandbox).
+// raw, showed a secret's start. In process: a fake backend and process (no project runner).
 describe("(Stage 5.6q) a server's stderr and last error: masked whole before any cut, the ring's cut start marked", () => {
   const S = `lsp.stderr.${TAG}.secret.zz`; // (dots: no base64url run, no pattern: only the exact value masks it)
   registerSecret(S, "lsp test secret");

@@ -5,7 +5,7 @@
 // stopped for memory or idleness (the owner's choice): Settings > LSP shows each one's state, memory and folders and
 // can restart or stop it; a stopped or crashed one starts again on its next use (a crash backs off: 2, 4, … 60 s).
 // A server starts where the project's files are, through its backend (src/backend.ts spawn / lspHost): a local
-// project's in its sandbox (no network), an SSH remote project's on its host (Stage 3.9q). Documents are synced by
+// project's on this computer (Stage 6.4a), an SSH remote project's on its host (Stage 3.9q). Documents are synced by
 // content: before each use the file is read through the backend's file helper and opened, or changed when its text
 // differs from what the server has (so edits by bash, by the user or by another session are seen); diagnostics are the
 // server's textDocument/publishDiagnostics, kept per document.

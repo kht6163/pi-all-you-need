@@ -23,7 +23,7 @@ const testHome = join(tmp, "fake-home");
 mkdirSync(testHome, { recursive: true });
 const hasGit = !!Bun.which("git");
 const SECRET = "branches-http-stub-secret-0123456789abcdef";
-/** Host git for the test's own setup and checks (the server runs git in the sandbox). */
+/** Host git for the test's own setup and checks (the server runs the project's git, project-runner.ts git()). */
 const hostGit = hostGitFor(testHome, { trim: true });
 const headOfRepo = (cwd: string) => hostGit(cwd, ["symbolic-ref", "--short", "HEAD"]);
 const at = (s: number) => ({ GIT_COMMITTER_DATE: `${s} +0000`, GIT_AUTHOR_DATE: `${s} +0000` });

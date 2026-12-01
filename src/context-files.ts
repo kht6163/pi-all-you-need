@@ -1,7 +1,7 @@
 // Project context files (AGENTS.md / CLAUDE.md) for the system prompt's project_context section, like Pi's
 // loadProjectContextFiles (pi-coding-agent resource-loader.ts) and pi-pocket's prompt.ts: one file per folder, from the
 // session's cwd up to the project root (never above it; a session in its git worktree: up to the worktree's top, with
-// the root's own file when the worktree top has none), root-most first. Read on the host, not through the sandbox:
+// the root's own file when the worktree top has none), root-most first. Read on the host, not through the file helpers:
 // only regular files whose real path is inside the project (checked again on the opened fd, so a path swapped for a
 // link between the check and the read is not followed), size-capped (only the capped prefix is read), secrets masked
 // (maskAll, before the cut so a secret across the cut is still recognized). The section text is

@@ -55,7 +55,7 @@ describe("delete a project together with its sessions (POST /api/projects/:id/re
     const sf = (await c.post("/api/sessions", { projectId: f.id })).j.id;
     const sf2 = (await c.post("/api/sessions", { projectId: f.id })).j.id;
     expect((await c.post(`/api/sessions/${sd1}/uploads`, { name: "pic.png", data: PNG_1x1 })).status).toBe(201);
-    expect(existsSync(join(home, "data", "run", "sh", d.id))).toBe(true); // the upload made its sandbox
+    expect(existsSync(join(home, "data", "run", "sh", d.id))).toBe(true); // the upload made its shell script
     expect((await c.get("/api/projects?counts=1")).j.projects.find((p: any) => p.id === d.id).sessions).toEqual({ active: 2, archived: 1 });
     // a stream of a session about to be deleted
     const ev = await sseEvents(`${s.base}/api/sessions/${sd2}/events`);

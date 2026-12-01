@@ -3,7 +3,7 @@
 // wrote or edited in the session (read from its tool calls: nothing new is stored), and, when the folder is a git
 // repository, every uncommitted change there with its +/- counts, one file's diff on request, and a per-file revert.
 // The folder is the session's (its worktree, Stage 2.3b, else the project root). Every git command runs in the
-// project's sandbox (project-runner.ts git(): no hooks, no fsmonitor, no pager, no network, literal pathspecs) with
+// project's folder (project-runner.ts git(): no hooks, no fsmonitor, no pager, no lazy fetch, literal pathspecs) with
 // --no-ext-diff --no-textconv; a revert's deletes are git's too (git clean / git rm): the server never touches the
 // project's files from the host. git never looks for a repository above the session folder (GIT_CEILING_DIRECTORIES:
 // its parent), so `rev-parse --show-toplevel` either is the session folder or fails (a folder that is not a repository:
@@ -52,7 +52,7 @@ export type Changes = {
 };
 /** An edit the agent made (agent.ts sessionEdits): the path as the tool got it, and the answer's entry. */
 export type Edit = { path: string; entryId: number };
-/** sb: the project's backend (its sandbox, src/backend.ts); root: the project's path; cwd: the session's folder (its worktree), if not the root. */
+/** sb: the project's backend (local or SSH, src/backend.ts); root: the project's path; cwd: the session's folder (its worktree), if not the root. */
 export type ChangesTarget = { sb: ProjectBackend; root: string; cwd?: string };
 
 /** A refused or failed request: 400 bad_path, 404 no_such_change, 409 not_revertible {reason}, 500 git_failed. */
@@ -64,7 +64,7 @@ export class ChangesError extends Refusal {
 export const MAX_FILES = 500;
 /** The most of one diff sent (bytes of git's output; the rest: truncated). */
 export const MAX_DIFF = 300_000;
-/** Untracked files counted (one sandboxed script for all of them), and the biggest one counted. */
+/** Untracked files counted (one script in the project's folder for all of them), and the biggest one counted. */
 export const MAX_COUNTED = 200;
 const MAX_COUNTED_BYTES = 2_000_000;
 /** The longest path taken from a request. */
@@ -160,7 +160,7 @@ async function statusList(o: ChangesTarget) {
 }
 
 /**
- * Counts of untracked files: one script in the sandbox runs `git diff --no-index --numstat` against /dev/null for each
+ * Counts of untracked files: one script in the folder runs `git diff --no-index --numstat` against /dev/null for each
  * (git's own binary / attributes handling, the same as the file's diff), skipping files over MAX_COUNTED_BYTES.
  */
 async function countNew(o: ChangesTarget, paths: string[]): Promise<Map<string, { added?: number; removed?: number }>> {

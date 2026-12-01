@@ -5,10 +5,10 @@
 //
 // Copies the checkout's skill package (<checkout>/archify) to vendor/archify, without the rendered example pages
 // (examples/*.html, about 12 MB: nothing at run time reads them), then adapts its instructions to piayn:
-//  - the CLI runs as `bun /run/piayn/archify/...`: every `node bin/...`-style command in the .md files names the package
-//    at ARCHIFY_MOUNT (src/archify.ts), where the file tools read it (until Stage 6.4e, D351, every sandbox had bun but
-//    no node and the package mounted read-only there); since Stage 6.5e (D353) a command run with bash takes the folder
-//    the /skill:archify message names instead of the mount (nothing is at the mount on this computer);
+//  - the CLI runs with bun: every `node bin/...`-style command in the .md files becomes `bun /run/piayn/archify/...`,
+//    the package at ARCHIFY_MOUNT (src/archify.ts), where the file tools read it; a command run with bash takes the
+//    folder the /skill:archify message names instead (Stage 6.5e, D353: nothing is at the mount on this computer;
+//    until Stage 6.4e, D351, every project's sandbox had bun but no node and the package mounted read-only there);
 //  - no update awareness: piayn pins the version (its own runs set ARCHIFY_UPDATE_CHECK_DISABLED=1), so the section, the
 //    sentences that point at it and references/update-awareness.md go;
 //  - the explainer opt-in line goes to the project's AGENTS.md (piayn's context file), not another agent's rules file;
@@ -91,8 +91,9 @@ patch("SKILL.md",
 
 // 5. visual-check's browser (Stage 5.9j): upstream ends Chrome with SIGTERM (then SIGKILL) to its main process alone and
 // then removes the profile; Chrome then left its singleton folder ($TMPDIR/.com.google.Chrome.*: SingletonSocket and
-// SingletonCookie) at every browser-check - on the host (a host-mode project's /tmp) one per finalize; in a project's
-// sandbox it went with the sandbox's private /tmp. Browser.close first (Chrome ends its own processes and that folder);
+// SingletonCookie) at every browser-check - on the host (a host-mode project's /tmp then, every project's since Stage
+// 6.4) one per finalize; in a project's sandbox (until Stage 6.4) it went with the sandbox's private /tmp. Browser.close
+// first (Chrome ends its own processes and that folder);
 // the signals stay for a Chrome that has not closed within shutdownTimeoutMs.
 patch("bin/visual-check.mjs",
   "  async finishClose() {\n    this.cdp.failAll(new Error('visual-check finished'));\n",

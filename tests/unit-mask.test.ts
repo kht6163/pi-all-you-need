@@ -1,7 +1,7 @@
 // Masking: pattern look-alikes survive the execution path byte-for-byte, execution vs display levels, model stream
 // masking (maskingModels, maskMessage, resolveHeaders), signed thinking.
 // Run: bun test tests/unit-mask.test.ts (split out of unit.test.ts in Stage 3.0b; every unit-*.test.ts file
-// builds its own temp root, ports and sandbox).
+// builds its own temp root, ports and project runner).
 import { describe, expect, test } from "bun:test";
 import { mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -10,17 +10,16 @@ import { forcedCut, maskAll, maskDeep, maskExec, maskExecDeep, maskHead, registe
 import { maskMessage, maskingModels, needsThinkingOff, resolveHeaders } from "../src/models.ts";
 import { createConfinedEnv } from "../src/confined-env.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
-import { testSandbox } from "./helpers/sandbox.ts";
+import { testRunner } from "./helpers/runner.ts";
 import { tokenScanWorst } from "./helpers/timing-cases.ts";
 
-// Environment independence (tests/helpers/env.ts cleanEnv): only PIAYN_TEST_NET, PIAYN_TEST_PORT and PIAYN_BWRAP are taken
-// from the caller; ambient provider credentials are removed.
+// Environment independence (tests/helpers/env.ts cleanEnv): only PIAYN_TEST_PORT is taken from the caller; ambient provider credentials are removed.
 cleanEnv();
 
 const tmp = tmpHome("piayn-qa-");
-// A sandbox exactly like the server's (tests/helpers/sandbox.ts): the default project (workspace) inside a fake
+// A project exactly like the server's (tests/helpers/runner.ts testRunner): the default project (workspace) inside a fake
 // PIAYN_HOME under tmp. Only the project folder is bound; nothing inside it is hidden (no path masks).
-const { home, ws, sh, sfs, sandbox } = await testSandbox(tmp);
+const { home, ws, sh, sfs, shell } = await testRunner(tmp);
 
 const FIXTURE = readFileSync(join(ROOT, "tests", "fixtures", "pattern-lookalikes.txt"), "utf8");
 const JWT_SAMPLE = FIXTURE.split("\n").find((l) => l.startsWith("eyJ"))!;
@@ -57,7 +56,7 @@ describe("pattern look-alikes survive the execution path byte-for-byte (sk- clas
     expect(seen.includes(JWT_SAMPLE)).toBe(true); // an edit whose oldText is the JWT line can match
     expect((await env.writeFile(f, maskExec(edited), ctx)).ok).toBe(true);
     expect(readFileSync(f, "utf8")).toBe(edited);
-    const out = sandbox(`cat ${JSON.stringify(f)} | sha256sum`).out;
+    const out = shell(`cat ${JSON.stringify(f)} | sha256sum`).out;
     const want = new Bun.CryptoHasher("sha256").update(edited).digest("hex");
     expect(out.startsWith(want)).toBe(true);
   });

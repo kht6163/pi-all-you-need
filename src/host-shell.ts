@@ -86,7 +86,7 @@ printf '%s %s %s\\n' "$$" "\${f[2]}" "\${f[19]}" > ${q(hostPidDir(pgidDir, id))}
 exec ${setpriv}/usr/bin/env -i ${pairs} /bin/bash ${q(join(runDir, "entry-host.sh"))} "$@"
 `;
 }
-/** Where a host-mode project's shell records its sessions (Stage 4.7c; a folder the sandbox reaper's file loop skips). */
+/** Where a local project's shell records its sessions (Stage 4.7c; a folder reapProcessGroups' file loop skips). */
 export const hostPidDir = (pgidDir: string, id: string) => join(pgidDir, "host", id);
 const SETPRIV = "/usr/bin/setpriv";
 /**

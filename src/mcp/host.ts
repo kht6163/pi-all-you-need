@@ -33,7 +33,7 @@ export type McpPaths = {
   mcp: string; pkgs: string; npmCache: string; uvCache: string; python: string; npmrc: string; npmrcGlobal: string;
   /** data/run/mcp: the neutral working folders and the run records. */
   runMcp: string; cwds: string; runs: string;
-  /** data/run/pgids: the sandbox's process-group files (the boot reap and the 60 s prune read MCP's too). */
+  /** data/run/pgids: the host launches' process-group files (the boot reap and the 60 s prune read MCP's too). */
   pgids: string;
   /** logs/mcp: one rotating log per server (stderr, masked). */
   logs: string;
