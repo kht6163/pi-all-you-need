@@ -31,7 +31,7 @@ async function settled(): Promise<Work> {
 
 describe("a hub with nothing new (Stage 5.3g)", () => {
   test("a contributor loaded again with the same fields makes no state; a view change the state does not show makes no JSON", async () => {
-    const other = join(home, "other");
+    const other = join(tmp, "other"); // (Stage 6.5i: not inside $PIAYN_HOME, which is never a project)
     mkdirSync(other, { recursive: true });
     const p2 = await c.post("/api/projects", { path: realpathSync(other) });
     expect(p2.status).toBe(201);

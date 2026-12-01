@@ -135,7 +135,7 @@ describe("the old default project's sessions become a normal project (legacy.ts)
 });
 
 describe("the production layout: PIAYN_HOME = ~/.piayn (inside $HOME)", () => {
-  test("its shape (no projects.json, sessions without projectId, ~/.piayn/workspace): migrated to ~/.piayn/workspace; $HOME itself and ~/.piayn can be projects and show .ssh / data", async () => {
+  test("its shape (no projects.json, sessions without projectId, ~/.piayn/workspace): migrated to ~/.piayn/workspace; $HOME itself can be a project (asked first) and shows .ssh / data, ~/.piayn and inside it cannot (Stage 6.5i); the start warns of such projects an older version took", async () => {
     const ph = join(tmp, "prodhome");
     const piayn = join(ph, ".piayn");
     mkdirSync(join(ph, "code", "app"), { recursive: true });
@@ -155,12 +155,14 @@ describe("the production layout: PIAYN_HOME = ~/.piayn (inside $HOME)", () => {
       const a = await c.post("/api/projects", { path: join(ph, "code", "app") });
       expect([a.status, a.j.display]).toEqual([201, "~/code/app"]);
       expect((await sh(c, (await c.post("/api/sessions", { projectId: a.j.id })).j.id, "pwd")).output.trim()).toBe(join(ph, "code", "app"));
-      // (all refused by the old deny list: credential_dir, piayn_state, piayn_home, home)
-      for (const p of [join(ws, "x"), join(piayn, "logs"), piayn]) {
-        if (p === join(ws, "x")) mkdirSync(p, { recursive: true });
-        expect([p, (await c.post("/api/projects", { path: p })).status]).toEqual([p, 201]);
+      // (all refused by the old deny list: credential_dir, piayn_state, piayn_home, home; Stage 6.5i, D354: ~/.piayn and
+      // inside it again, but for the old default project's folder)
+      mkdirSync(join(ws, "x"), { recursive: true });
+      for (const [p, want] of [[join(ws, "x"), 201], [join(piayn, "logs"), 400], [piayn, 400]] as const) {
+        expect([p, (await c.post("/api/projects", { path: p })).status]).toEqual([p, want]);
       }
-      const hp = await c.post("/api/projects", { path: ph });
+      expect((await c.post("/api/projects", { path: ph })).j.code).toBe("project_holds_piayn_home");
+      const hp = await c.post("/api/projects", { path: ph, holdsHome: true });
       expect([hp.status, hp.j.display, hp.j.available]).toEqual([201, "~", true]);
       // a bash tool in the $HOME project sees ~/.ssh and piayn's own data (no path masks)
       const sh2 = (await c.post("/api/sessions", { projectId: hp.j.id })).j.id;
@@ -172,6 +174,21 @@ describe("the production layout: PIAYN_HOME = ~/.piayn (inside $HOME)", () => {
       expect((await c.get(`/api/fs?path=${encodeURIComponent(piayn)}`)).j.dirs.map((d: any) => d.name)).toContain("workspace");
       expect((await c.get(`/api/fs?path=${encodeURIComponent(join(piayn, "data"))}`)).status).toBe(200);
       expect((await c.get(`/api/fs?path=${encodeURIComponent(join(piayn, "logs"))}`)).status).toBe(200);
+      await s.stop();
+      // a project inside ~/.piayn that an older version added (written by hand here): the next start keeps it and warns,
+      // and warns of the $HOME project; the old default project's folder and what is inside it are no warning
+      const file = join(piayn, "data", "projects.json");
+      const doc = JSON.parse(readFileSync(file, "utf8"));
+      doc.projects.push({ id: "pinsidelogs", path: join(piayn, "logs"), name: "", color: null, createdAt: 1, lastUsed: 1 });
+      writeFileSync(file, JSON.stringify(doc));
+      const s2 = await startServer({ home: piayn, env: { ...SERVER_ENV, HOME: ph } });
+      try {
+        const log = await waitLog(s2, "warning: project pinsidelogs (");
+        expect(log).toContain(`warning: project pinsidelogs (${join(piayn, "logs")}) is piayn's data folder or inside it`);
+        expect(log).toContain(`warning: project ${hp.j.id} (${ph}) holds piayn's data folder ${piayn}`);
+        expect(log.match(/warning: project p[a-z0-9]{10} \(/g)).toHaveLength(2);
+        expect((await client(s2.base).get("/api/projects")).j.projects.find((x: any) => x.id === "pinsidelogs")).toMatchObject({ available: true });
+      } finally { await s2.stop(); }
     } finally { await s.stop(); }
   }, 60000);
 });

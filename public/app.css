@@ -1030,6 +1030,7 @@ html:lang(ja) body, html:lang(zh) body{ word-break:normal; }
 .pk-lead{ margin:0; padding:var(--s-2) var(--s-5); font-size:14px; font-weight:500; color:var(--fg); border-bottom:1px solid var(--border); flex:none; }
 .pk-msg{ display:flex; align-items:center; gap:var(--s-2); flex-wrap:wrap; margin:0; font-size:13px; color:var(--fg-muted); }
 .pk-msg.error{ color:var(--danger); }
+.pk-msg.warn{ color:var(--warning); }
 .pk-create{ color:var(--fg); }
 .pk-list{ flex:1; min-height:0; overflow-y:auto; overscroll-behavior:contain; display:flex; flex-direction:column; gap:1px; padding-bottom:var(--s-3); }
 .pk-item{ display:flex; align-items:center; gap:var(--s-2); min-height:34px; padding:0 var(--s-2); border-radius:var(--r-sm); font-size:14px; text-align:left; min-width:0; flex:none; user-select:none; }

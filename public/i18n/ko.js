@@ -2357,6 +2357,7 @@
     // projects: request errors (server codes) and why a stored project cannot be used (deny.<reason>)
     "err.no_such_project": "프로젝트를 찾을 수 없어요",
     "err.project_exists": "이미 등록된 프로젝트예요",
+    "err.project_in_piayn_home": "piayn의 데이터 폴더(PIAYN_HOME)와 그 안의 piayn 폴더(data, logs, homes, mcp)는 프로젝트로 추가할 수 없어요",
     "err.project_in_use": "세션이 남아 있어 제거할 수 없어요 (활성 {active}, 보관 {archived})",
     "err.project_in_use_unknown": "세션 수를 확인할 수 없어 제거하지 않았어요",
     "err.project_unavailable": "프로젝트 폴더를 쓸 수 없어요: {reason}",
@@ -2478,6 +2479,7 @@
     "picker.folderName": "폴더 이름",
     "picker.create": "만들기",
     "picker.createIt": "{path} 만들기",
+    "picker.holdsHome": "이 폴더에는 piayn의 데이터 폴더가 들어 있어요. 에이전트의 명령이 그 안의 세션·설정 파일에 닿을 수 있어요. 그래도 추가하려면 열기를 한 번 더 누르세요.",
     "picker.open": "열기",
     "picker.add": "추가",
     "picker.cancel": "취소",

@@ -8,7 +8,7 @@
 // {host, path}), its name before the path bar and the chosen folder ("devbox:/home/u/…"); its folders never join the
 // recent list (a path on another machine), and the local places go back to this machine.
 const PK_RECENT = "piayn.pickerRecent", PK_HIDDEN = "piayn.pickerHidden";
-let pk = null; // { mode, opener, listing, sel, asked, busy, msg: {fn, kind, create?}, pending?: {files, pasted} }
+let pk = null; // { mode, opener, listing, sel, asked, busy, msg: {fn, kind, create?}, pending?: {files, pasted}, homeAck?: the folder warned about (Stage 6.5i) }
 let pkTyped = null; // the folder list's type-ahead state (typeAhead; pickerTypeAhead)
 const pkRecent = () => { try { return pushRecent(JSON.parse(localStorage.getItem(PK_RECENT) || "[]"), ""); } catch { return []; } };
 try { $("pk-hidden").checked = localStorage.getItem(PK_HIDDEN) === "1"; } catch {}
@@ -82,6 +82,7 @@ const pkErr = (err) => requestErrorText(err.code || "", err.message, err.params)
 async function pickerGo(path, opts = {}) {
   const p = pk;
   if (!p) return;
+  p.homeAck = null; // (Stage 6.5i) another folder shown: a folder holding piayn's data folder is warned about again
   const my = ++p.asked;
   const q = new URLSearchParams();
   if (p.host) q.set("host", p.host);
@@ -303,11 +304,19 @@ $("pk-open").onclick = async () => {
   p.busy = true;
   syncPickerFoot();
   let id = tg.projectId, row = null;
+  // (Stage 6.5i, D354) a folder that holds piayn's data folder: the first Open says so, a second Open of it adds it
+  const holdsHome = !p.host && p.homeAck === tg.path;
   try {
-    if (!id) { row = await api("/api/projects", { method: "POST", body: JSON.stringify(p.host ? { host: p.host, path: tg.path } : { path: tg.path }) }); id = row.id; }
+    if (!id) { row = await api("/api/projects", { method: "POST", body: JSON.stringify(p.host ? { host: p.host, path: tg.path } : { path: tg.path, ...(holdsHome ? { holdsHome: true } : {}) }) }); id = row.id; }
   } catch (err) {
     if (err.code === "project_exists" && err.params && typeof err.params.id === "string") id = err.params.id; // already one: use it
-    else {
+    else if (err.code === "project_holds_piayn_home" && pk === p) {
+      p.homeAck = tg.path;
+      p.busy = false;
+      syncPickerFoot();
+      setPkMsg(() => t("picker.holdsHome"), "warn");
+      return;
+    } else {
       if (pk === p) { p.busy = false; syncPickerFoot(); }
       if (loggedOut(err)) return;
       if (pk === p) setPkMsg(() => pkErr(err), "error");

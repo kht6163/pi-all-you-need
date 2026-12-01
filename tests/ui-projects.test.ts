@@ -419,6 +419,19 @@ describe("no default project: a new session needs a project (askForProject)", ()
     expect(open).toContain("if (sid && pending && current === sid) addFiles(pending.files, pending.pasted);");
   });
 
+  test("a folder that holds $PIAYN_HOME (Stage 6.5i, D354): the first Open shows the warning in the picker, a second Open of that folder sends holdsHome; $PIAYN_HOME itself: the server's refusal as an error", () => {
+    const open = app.slice(app.indexOf('$("pk-open").onclick'), app.indexOf('$("pk-cancel").onclick'));
+    expect(open).toContain("const holdsHome = !p.host && p.homeAck === tg.path;");
+    expect(open).toContain('JSON.stringify(p.host ? { host: p.host, path: tg.path } : { path: tg.path, ...(holdsHome ? { holdsHome: true } : {}) })');
+    const warn = open.slice(open.indexOf('err.code === "project_holds_piayn_home"'));
+    expect(warn.slice(0, warn.indexOf("} else {"))).toContain('p.homeAck = tg.path;\n      p.busy = false;\n      syncPickerFoot();\n      setPkMsg(() => t("picker.holdsHome"), "warn");\n      return;');
+    expect(fnBody(app, "pickerGo")).toContain("p.homeAck = null;"); // (another folder shown: warned again)
+    expect(cssSource()).toContain(".pk-msg.warn{ color:var(--warning); }");
+    for (const l of I18N_LOCALES) {
+      for (const k of ["picker.holdsHome", "err.project_in_piayn_home"]) expect([l, k, I18N.has(k), withLocale(l, () => I18N.t(k)) !== k]).toEqual([l, k, true, true]);
+      expect(withLocale(l, () => UI.requestErrorText("project_in_piayn_home"))).toBe(withLocale(l, () => I18N.t("err.project_in_piayn_home")));
+    }
+  });
   test("\"Create it\": a typed path that is missing offers .pk-create, which makes it (parents too) and shows the new folder", () => {
     expect(app).toContain('$("pk-path-form").onsubmit = (e) => { e.preventDefault(); const v = $("pk-path").value.trim(); if (v) pickerGo(v, { typed: true }); };');
     // only a typed path that is missing gets the button, with the path as typed (the server expands "~" and makes parents)

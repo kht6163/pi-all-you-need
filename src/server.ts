@@ -239,11 +239,16 @@ export async function serve(opts: ServeOptions) {
   // Projects (projects.ts): loaded before the agent opens and resumes (resumed tool calls build their env from it).
   // Any readable host folder may be a project (no path rules, user's decision; see projects.ts).
   // the SSH remote projects live in a second file (Stage 3.9b3, D160): projects.json keeps only this machine's folders
-  const projects = new ProjectStore({ file: paths.projectsFile, remoteFile: join(paths.root, SSH_PATHS.projects), log: (l) => log(l) });
+  // (Stage 6.5i, D354: `home` — $PIAYN_HOME and piayn's own folders there are never added, one that holds them only when asked)
+  const projects = new ProjectStore({ file: paths.projectsFile, remoteFile: join(paths.root, SSH_PATHS.projects), log: (l) => log(l), home: paths.root });
   projects.load();
   for (const p of projects.list()) {
     const c = projects.check(p);
     if (!c.available) log(`project ${p.id} (${p.path}) is not available: ${c.reason} (kept in the list; its sessions' tools fail until it is fixed)`);
+    // a project an older version took (Stage 6.5i, D354): kept and working, warned once a start
+    const near = projects.nearHome(p.path);
+    if (near === "inside") log(`warning: project ${p.id} (${p.path}) is piayn's data folder or inside it: its commands, worktrees and cleanups reach piayn's sessions and settings (kept; a new project there is refused — remove it from the list)`);
+    else if (near === "holds") log(`warning: project ${p.id} (${p.path}) holds piayn's data folder ${paths.root}: its agent's commands over the whole folder reach piayn's sessions and settings (kept)`);
   }
   const provider = new ProviderStore({ dataDir: paths.data, modelsJson: modelsJsonPath(), log, pinned: opts.modelId, pinnedSource: opts.modelSource, managedExternally: !!process.env.PIAYN_MODELS_JSON, thinking: () => thinkingNow(), codeModePinned: opts.codeMode });
   {

@@ -199,7 +199,7 @@ describe("over HTTP", () => {
   });
 
   test("a project that holds piayn's data folder: every row says unsafe_project and none may be turned off; {sandbox: true} always works; nothing runs differently", async () => {
-    const added = await c.post("/api/projects", { path: root }); // (it holds the server's home)
+    const added = await c.post("/api/projects", { path: root, holdsHome: true }); // (it holds the server's home: Stage 6.5i asks first)
     expect(added.status).toBe(201);
     try {
       expect((await row()).sandbox).toEqual({ set: true, active: false, reason: "unsafe_project", project: basename(root) });

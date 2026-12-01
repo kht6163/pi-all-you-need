@@ -10,7 +10,7 @@ import { chmodSync, existsSync, mkdirSync, realpathSync, rmSync, statSync, write
 import { join } from "node:path";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, J, sh, tool, waitReply } from "./helpers/http.ts";
-import { hostHomeOf, startServer, type Srv } from "./helpers/server.ts";
+import { hostHomeOf, startServer, waitLog, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
 
@@ -54,7 +54,7 @@ describe("projects over HTTP", () => {
     expect((await c.post("/api/sessions", { projectId: "default" })).j.code).toBe("no_such_project");
   }, 40000);
 
-  test("POST /api/projects: add, duplicates, no path rules (home, $PIAYN_HOME, data/, nested, /tmp), missing, relative, bad color; 415 / 403 Origin / 413 / 404 id / 405", async () => {
+  test("POST /api/projects: add, duplicates, no path rules but $PIAYN_HOME's (home, nested; $PIAYN_HOME and data/ refused, a folder holding it asked first: Stage 6.5i), missing, relative, bad color; 415 / 403 Origin / 413 / 404 id / 405", async () => {
     let r = await c.post("/api/projects", { path: A });
     expect(r.status).toBe(201);
     a = r.j;
@@ -67,13 +67,30 @@ describe("projects over HTTP", () => {
     expect((await c.post("/api/projects", { path: `${A}/` })).j).toMatchObject({ code: "project_exists", params: { id: a.id } });
     expect((await c.post("/api/projects", { path: join(A, "sub") })).status).toBe(404);
     mkdirSync(join(A, "sub"), { recursive: true });
-    // every one of these was refused by the old deny list (home, piayn_home, piayn_data, credential_dir, nested, runtime);
-    // added, then removed again (no sessions) so the rest of the suite sees projA and projB only
-    for (const p of [testHome, home, join(home, "data"), join(testHome, ".ssh"), join(A, "sub"), "/tmp"]) {
+    // every one of these was refused by the old deny list (home, credential_dir, nested); added, then removed again (no
+    // sessions) so the rest of the suite sees projA and projB only
+    for (const p of [testHome, join(testHome, ".ssh"), join(A, "sub")]) {
       const x = await c.post("/api/projects", { path: p });
       expect([p, x.status, x.j.available]).toEqual([p, 201, true]);
       expect((await c.post(`/api/projects/${x.j.id}/remove`, {})).status).toBe(200);
     }
+    // (Stage 6.5i, D354) $PIAYN_HOME and a folder inside it: never, said again with holdsHome
+    for (const p of [home, join(home, "data"), join(home, "data", "run")]) {
+      for (const body of [{ path: p }, { path: p, holdsHome: true }]) {
+        const x = await c.post("/api/projects", body);
+        expect([JSON.stringify(body), x.status, x.j.code]).toEqual([JSON.stringify(body), 400, "project_in_piayn_home"]);
+      }
+    }
+    // a folder that holds it (/, the test's temp folder): 409 first, nothing added; added when the request says so
+    for (const p of ["/", tmp]) {
+      const x = await c.post("/api/projects", { path: p });
+      expect([p, x.status, x.j.code]).toEqual([p, 409, "project_holds_piayn_home"]);
+      const y = await c.post("/api/projects", { path: p, holdsHome: true });
+      expect([p, y.status, y.j.available]).toEqual([p, 201, true]);
+      await waitLog(s, `project ${y.j.id}: it holds piayn's data folder (confirmed; from `);
+      expect((await c.post(`/api/projects/${y.j.id}/remove`, {})).status).toBe(200);
+    }
+    expect((await c.get("/api/projects")).j.projects.map((x: any) => x.path)).toEqual([A, B]);
     expect((await c.post("/api/projects", { path: "projA" })).j.code).toBe("path_not_absolute");
     expect((await c.post("/api/projects", { path: join(tmp, "x"), color: "#fff" })).j.code).toBe("bad_color");
     expect((await c.post("/api/projects", { path: A }, { origin: s.base })).status).toBe(415);

@@ -2334,6 +2334,7 @@
     // projects: request errors (server codes) and why a stored project cannot be used (deny.<reason>)
     "err.no_such_project": "找不到项目",
     "err.project_exists": "该文件夹已是项目",
+    "err.project_in_piayn_home": "piayn 的数据文件夹（PIAYN_HOME）及其中 piayn 自己的文件夹（data、logs、homes、mcp）不能作为项目",
     "err.project_in_use": "仍有会话，无法移除（活动 {active}，归档 {archived}）",
     "err.project_in_use_unknown": "无法统计其会话，因此未移除",
     "err.project_unavailable": "无法使用项目文件夹：{reason}",
@@ -2455,6 +2456,7 @@
     "picker.folderName": "文件夹名称",
     "picker.create": "创建",
     "picker.createIt": "创建 {path}",
+    "picker.holdsHome": "此文件夹包含 piayn 的数据文件夹：代理的命令可能会触及 piayn 的会话和设置。如仍要添加，请再次点击“打开”。",
     "picker.open": "打开",
     "picker.add": "添加",
     "picker.cancel": "取消",

@@ -2333,6 +2333,7 @@
     // projects: request errors (server codes) and why a stored project cannot be used (deny.<reason>)
     "err.no_such_project": "プロジェクトが見つかりません",
     "err.project_exists": "このフォルダーはすでにプロジェクトです",
+    "err.project_in_piayn_home": "piayn のデータフォルダー (PIAYN_HOME) とその中の piayn のフォルダー (data、logs、homes、mcp) はプロジェクトにできません",
     "err.project_in_use": "セッションが残っているため削除できません (アクティブ {active}、アーカイブ {archived})",
     "err.project_in_use_unknown": "セッション数を確認できなかったため削除しませんでした",
     "err.project_unavailable": "プロジェクトフォルダーを使えません: {reason}",
@@ -2454,6 +2455,7 @@
     "picker.folderName": "フォルダー名",
     "picker.create": "作成",
     "picker.createIt": "{path} を作成",
+    "picker.holdsHome": "このフォルダーには piayn のデータフォルダーが含まれています。エージェントのコマンドが piayn のセッションや設定に届く可能性があります。それでも追加するには、もう一度「開く」を押してください。",
     "picker.open": "開く",
     "picker.add": "追加",
     "picker.cancel": "キャンセル",

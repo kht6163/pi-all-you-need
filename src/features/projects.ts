@@ -97,8 +97,10 @@ export function registerProjectRoutes({ route, json, log, codedError, agent, dir
       // (Stage 4.7d, D221) while the host-projects switch is on, a local project starts with its sandbox off (the owner's
       // decision: the switch means "the projects I add run on this computer"; Settings > Projects turns one back on)
       const off = hostModes?.enabled() === true;
-      const added = await projects.add({ path: b.path, name: b.name, color: b.color, sandboxOff: off });
+      // (Stage 6.5i, D354) holdsHome: true — the owner saw the picker's warning that the folder holds $PIAYN_HOME
+      const added = await projects.add({ path: b.path, name: b.name, color: b.color, sandboxOff: off, holdsHome: b.holdsHome === true });
       log(off ? `project ${added.id} added without the sandbox (host-projects is on): its tools run on this computer as the server's user (${added.path}; from ${peer ?? "?"})` : `project ${added.id} added: ${added.path}`);
+      if (projects.nearHome(added.path) === "holds") log(`project ${added.id}: it holds piayn's data folder (confirmed; from ${peer ?? "?"})`);
       return json(201, maskDeep(rowOf(added)));
     }
     // A project's prompt templates and skills (Stage 2.5e, prompts.ts), for the slash popup before a session exists (a

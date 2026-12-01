@@ -276,7 +276,7 @@ describe("texts, index.html, CSS and the registrations", () => {
     // the hub's seams: the picker sends the host, the hook adds the group, project rows mark a remote folder
     expect(fnBody(app, "pickerGo")).toContain('if (p.host) q.set("host", p.host);');
     expect(fnBody(app, "renderPlaces")).toContain('App.emit("pickerPlaces", group);');
-    expect(app).toContain('body: JSON.stringify(p.host ? { host: p.host, path: tg.path } : { path: tg.path })');
+    expect(app).toContain('body: JSON.stringify(p.host ? { host: p.host, path: tg.path } : { path: tg.path, ...(holdsHome ? { holdsHome: true } : {}) })'); // (Stage 6.5i: a local folder's holdsHome)
     expect(fnBody(app, "projectHead")).toContain('if (p.host) lab.append(icon("remote", "proj-remote"));');
     expect(fnBody(app, "spRow")).toContain('p.host ? projectPlace(p) : p.path');
     // every shared control the fragment draws is told whether the tab (or the host) is busy

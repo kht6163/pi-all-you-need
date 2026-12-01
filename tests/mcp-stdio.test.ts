@@ -646,18 +646,19 @@ describe("lifecycle", () => {
 
 describe("the server's wiring", () => {
   test("the host guard keeps the server's in-memory project list: a project holding $PIAYN_HOME stays unsafe when projects.json drops it or breaks", async () => {
-    const home = join(tmp, "wired-home");
+    // (Stage 6.5i: $PIAYN_HOME itself is never a project; the folder that holds it, with holdsHome)
+    const outer = join(tmp, "wired"), home = join(outer, "home");
     mkdirSync(home, { recursive: true });
     const srv = await startServer({ home, seedProject: true });
     try {
       const unsafe = async () => (await (await fetch(`${srv.base}/api/mcp`)).json()).unsafe;
       expect(await unsafe()).toBeUndefined();
-      const r = await fetch(`${srv.base}/api/projects`, { method: "POST", headers: { "content-type": "application/json", origin: srv.base }, body: JSON.stringify({ path: home, name: "HomeProj" }) });
+      const r = await fetch(`${srv.base}/api/projects`, { method: "POST", headers: { "content-type": "application/json", origin: srv.base }, body: JSON.stringify({ path: outer, name: "HomeProj", holdsHome: true }) });
       expect([r.status, await unsafe()]).toEqual([201, { project: "HomeProj", what: "PIAYN_HOME" }]);
       const pf = join(home, "data", "projects.json");
       const doc = JSON.parse(readFileSync(pf, "utf8"));
       // (3.7j) the attach's own list: named from the server's memory too, never from projects.json
-      writeFileSync(pf, JSON.stringify({ ...doc, projects: doc.projects.filter((p: any) => p.path !== home) }));
+      writeFileSync(pf, JSON.stringify({ ...doc, projects: doc.projects.filter((p: any) => p.path !== outer) }));
       expect(await unsafe()).toEqual({ project: "HomeProj", what: "PIAYN_HOME" });
       writeFileSync(pf, "{ not json");
       expect(await unsafe()).toEqual({ project: "HomeProj", what: "PIAYN_HOME" });

@@ -5,7 +5,7 @@ import { describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { autoColor, browseDirs, displayPath, makeDir, MAX_PROJECTS, normalizeInputPath, PROJECT_COLORS, PROJECT_ID, ProjectError, ProjectStore } from "../src/projects.ts";
+import { autoColor, browseDirs, displayPath, makeDir, MAX_PROJECTS, normalizeInputPath, piaynHomeOf, PROJECT_COLORS, PROJECT_ID, ProjectError, ProjectStore } from "../src/projects.ts";
 import { tmpHome } from "./helpers/env.ts";
 
 const tmp = tmpHome("piayn-proj-");
@@ -111,7 +111,7 @@ describe("ProjectStore", () => {
     expect(existsSync(join(h, "code", "app"))).toBe(true);
     await expect(s.remove(a.id, async () => ({ active: 0, archived: 0 }))).rejects.toMatchObject({ status: 404 });
   });
-  test("no path rules: /, home, $PIAYN_HOME and data/, credential folders, system and runtime folders, nested / containing projects", async () => {
+  test("a store given no $PIAYN_HOME: no path rules (/, home, $PIAYN_HOME and data/, credential folders, system and runtime folders, nested / containing projects)", async () => {
     const dir = join(tmp, "store-any");
     mkdirSync(dir);
     const s = mk(join(dir, "projects.json"));
@@ -130,6 +130,42 @@ describe("ProjectStore", () => {
     expect(added).toContain(ws); // the old default project's folder is just a folder
     expect(s.row(s.list().find((p) => p.path === "/")!)).toMatchObject({ available: true, defaultName: "/", display: "/" });
     expect(s.row(s.list().find((p) => p.path === h)!)).toMatchObject({ available: true, display: "~".replace("~", displayPath(h)), defaultName: "h" });
+  });
+  test("with $PIAYN_HOME (Stage 6.5i, D354): it and piayn's own folders there (and inside them) refused, its other folders not; one that holds them only with holdsHome; links followed both ways", async () => {
+    const dir = join(tmp, "store-home");
+    mkdirSync(join(dir, "ph", "data", "run"), { recursive: true });
+    mkdirSync(join(dir, "ph", "workspace", "app"), { recursive: true });
+    for (const d of ["logs", "homes", "mcp", "skills", "mine"]) mkdirSync(join(dir, "ph", d), { recursive: true });
+    mkdirSync(join(dir, "other"), { recursive: true });
+    const home = join(dir, "ph");
+    symlinkSync(home, join(dir, "ph-link"));
+    symlinkSync(join(home, "data"), join(dir, "data-link"));
+    // a second home whose data/ is a link to another disk: that disk's folder counts as data/
+    mkdirSync(join(dir, "disk", "pdata", "run"), { recursive: true });
+    mkdirSync(join(dir, "ph2"), { recursive: true });
+    symlinkSync(join(dir, "disk", "pdata"), join(dir, "ph2", "data"));
+    // where a folder lies: inside / holds / neither, $PIAYN_HOME as written or through a link
+    for (const [p, hm, want] of [[home, home, "inside"], [join(home, "data", "run"), home, "inside"], [join(home, "logs"), home, "inside"], [join(home, "homes"), home, "inside"], [join(home, "mcp"), home, "inside"],
+      [join(home, "workspace"), home, undefined], [join(home, "workspace", "app"), home, undefined], [join(home, "skills"), home, undefined], [join(home, "mine"), home, undefined], [join(home, "datax"), home, undefined],
+      [dir, home, "holds"], ["/", home, "holds"], [join(dir, "other"), home, undefined], [`${home}x`, home, undefined], [join(home, "data"), join(dir, "ph-link"), "inside"], [dir, join(dir, "ph-link"), "holds"],
+      [join(dir, "disk", "pdata", "run"), join(dir, "ph2"), "inside"], [join(dir, "disk"), join(dir, "ph2"), "holds"]] as const) {
+      expect([p, hm, piaynHomeOf(p, hm)]).toEqual([p, hm, want]);
+    }
+    for (const hm of [home, join(dir, "ph-link")]) {
+      const s = new ProjectStore({ file: join(dir, `projects-${hm === home ? "a" : "b"}.json`), home: hm });
+      s.load();
+      for (const p of [home, join(dir, "ph-link"), join(home, "data"), join(dir, "data-link"), join(home, "data", "run"), join(home, "logs")]) {
+        await expect(s.add({ path: p })).rejects.toMatchObject({ status: 400, code: "project_in_piayn_home" });
+        await expect(s.add({ path: p, holdsHome: true })).rejects.toMatchObject({ status: 400, code: "project_in_piayn_home" });
+      }
+      for (const p of [dir, "/"]) await expect(s.add({ path: p })).rejects.toMatchObject({ status: 409, code: "project_holds_piayn_home" });
+      expect(s.list()).toEqual([]); // nothing was added
+      const added: string[] = [];
+      for (const p of [join(home, "workspace"), join(home, "workspace", "app"), join(home, "skills"), join(dir, "other")]) added.push((await s.add({ path: p })).path);
+      added.push((await s.add({ path: dir, holdsHome: true })).path);
+      expect(added).toEqual([join(home, "workspace"), join(home, "workspace", "app"), join(home, "skills"), join(dir, "other"), dir]);
+      expect([s.nearHome(dir), s.nearHome(join(home, "data")), s.nearHome(join(dir, "other"))]).toEqual(["holds", "inside", undefined]);
+    }
   });
   test("a corrupt file is never overwritten; mutations answer 503 projects_unreadable; no project is listed", async () => {
     const file = join(tmp, "corrupt.json");

@@ -2335,6 +2335,7 @@
     // projects: request errors (server codes) and why a stored project cannot be used (deny.<reason>)
     "err.no_such_project": "Project not found",
     "err.project_exists": "That folder is already a project",
+    "err.project_in_piayn_home": "piayn's own data folder (PIAYN_HOME) and its folders there (data, logs, homes, mcp) can't be a project",
     "err.project_in_use": "Can't remove: it still has sessions ({active} active, {archived} archived)",
     "err.project_in_use_unknown": "Couldn't count its sessions, so it was not removed",
     "err.project_unavailable": "The project folder can't be used: {reason}",
@@ -2456,6 +2457,7 @@
     "picker.folderName": "Folder name",
     "picker.create": "Create",
     "picker.createIt": "Create {path}",
+    "picker.holdsHome": "This folder holds piayn's data folder: the agent's commands here can reach piayn's sessions and settings. Press Open again to add it anyway.",
     "picker.open": "Open",
     "picker.add": "Add",
     "picker.cancel": "Cancel",

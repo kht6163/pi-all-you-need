@@ -14,15 +14,23 @@
 //   switch is on (Stage 4.7d, D221); whether its tools really run on the host is src/host-mode.ts's decision (the
 //   switch, the guards). An older binary drops it on its next write (the project is sandboxed again: the safe side).
 // - A project path is ANY existing host folder the server can read and enter (no deny list, user's decision): /, $HOME,
-//   $PIAYN_HOME and its data/, credential folders (~/.ssh, ...), system folders, a folder inside or containing another
-//   project. Only validity is checked: absolute, exists, a directory, readable + searchable (R_OK|X_OK); write access is
-//   not required (a read-only folder is a project whose writes fail; the picker reports `writable`). Every check runs
-//   on the realpath (one project per realpath), and every tool run checks again that the stored realpath still
-//   resolves to itself (a component swapped for a symlink is refused).
+//   credential folders (~/.ssh, ...), system folders, a folder inside or containing another project. Only validity is
+//   checked: absolute, exists, a directory, readable + searchable (R_OK|X_OK); write access is not required (a
+//   read-only folder is a project whose writes fail; the picker reports `writable`). Every check runs on the realpath
+//   (one project per realpath), and every tool run checks again that the stored realpath still resolves to itself (a
+//   component swapped for a symlink is refused).
+//   One exception (Stage 6.5i, D354; with the server's $PIAYN_HOME, `home`): $PIAYN_HOME itself and a folder inside
+//   piayn's own folders there (PIAYN_OWN: data, logs, homes, mcp; as written and as their realpaths, so a data/
+//   linked to another disk counts there) are never added (400 project_in_piayn_home: the agent's tools run as the
+//   server's user, and a project there puts piayn's sessions, keys and run files under every command, worktree and
+//   cleanup of that project), and a folder that holds $PIAYN_HOME or one of them (~, /) only when the caller says so
+//   (409 project_holds_piayn_home, then holdsHome: true; the picker asks). Any other folder inside $PIAYN_HOME (the old
+//   default project's workspace, the owner's agents/, prompts/, skills/ or own) is a folder like any other. A project the list already has is kept
+//   as it is (the start logs a warning: src/server.ts).
 // - Browse / mkdir (the folder picker) run host-side, outside the sandbox, and may list / create in any folder the
 //   server user can read / write.
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { basename, dirname, isAbsolute, join } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { CONTROL, displayPath, normalizeInputPath, ProjectError, realOr, within } from "./fs-browse.ts";
 import { writeFileAtomic } from "./home.ts";
 import { errLine, maskAll, scanExhausted } from "./mask.ts";
@@ -102,7 +110,31 @@ export type ProjectStoreOptions = {
   remoteFile?: string;
   log?: (l: string) => void;
   now?: () => number;
+  /**
+   * $PIAYN_HOME (Stage 6.5i, D354: the server's paths.root): add() refuses it and a folder inside it, and asks before a
+   * folder that holds it (piaynHomeOf). Absent: no such rule (tests of the store alone, the MCP guard's file reader).
+   */
+  home?: string;
 };
+/**
+ * The state piayn keeps directly in $PIAYN_HOME (src/home.ts resolvePaths: data, logs, homes; MCP's installs and
+ * caches mcp, Stage 3.7; models.json): no project may be one of them or inside one (Stage 6.5i, D354). The owner's
+ * content there (agents/, prompts/, skills/, the old workspace) is not in it.
+ */
+export const PIAYN_OWN = ["data", "logs", "homes", "mcp", "models.json"] as const;
+/**
+ * Where a local folder (a realpath) lies against $PIAYN_HOME (Stage 6.5i, D354), compared with $PIAYN_HOME and its
+ * PIAYN_OWN entries as written and as their realpaths: "inside" (it is $PIAYN_HOME, or one of those entries or inside
+ * one), "holds" ($PIAYN_HOME or one of those entries is inside it: ~, /, the disk a linked data/ lives on), undefined
+ * (neither: also any other folder inside $PIAYN_HOME, the old default project's workspace or the owner's own; a
+ * $PIAYN_HOME of ~ refuses none of ~'s projects that way).
+ */
+export function piaynHomeOf(path: string, home: string): "inside" | "holds" | undefined {
+  const homes = [...new Set([resolve(home), realOr(home)])];
+  const own = [...new Set(homes.flatMap((h) => PIAYN_OWN.flatMap((n) => [join(h, n), realOr(join(h, n))])))];
+  if (homes.includes(path) || own.some((d) => within(path, d))) return "inside";
+  return [...homes, ...own].some((d) => within(d, path)) ? "holds" : undefined;
+}
 /** An SSH host id (src/ssh/types.ts SSH_HOST_ID; the store keeps no import of the SSH contract). */
 const HOST_ID = /^h[a-z0-9]{10}$/;
 
@@ -278,6 +310,9 @@ export class ProjectStore {
     return p;
   }
 
+  /** Where a local folder (a realpath) lies against the server's $PIAYN_HOME (piaynHomeOf; no `home`: undefined). */
+  nearHome(path: string): "inside" | "holds" | undefined { return this.o.home ? piaynHomeOf(path, this.o.home) : undefined; }
+
   /** The project holding the old default project's sessions (legacy.ts), if any. */
   get legacyId(): string | undefined { return this.stored.find((x) => x.legacy)?.id; }
 
@@ -338,8 +373,11 @@ export class ProjectStore {
     };
   }
 
-  /** Adds a folder: normalize (any readable folder), duplicate check by realpath (409 project_exists {id}), cap. */
-  add(input: { path?: unknown; name?: unknown; color?: unknown; sandboxOff?: boolean }): Promise<Project> {
+  /**
+   * Adds a folder: normalize (any readable folder), duplicate check by realpath (409 project_exists {id}), $PIAYN_HOME
+   * (Stage 6.5i, D354, with `home`: 400 project_in_piayn_home; 409 project_holds_piayn_home unless `holdsHome`), cap.
+   */
+  add(input: { path?: unknown; name?: unknown; color?: unknown; sandboxOff?: boolean; holdsHome?: boolean }): Promise<Project> {
     return this.exclusive(async () => {
       this.writable();
       const name = input.name === undefined ? "" : normalizeProjectName(input.name);
@@ -347,6 +385,9 @@ export class ProjectStore {
       const real = normalizeInputPath(input.path);
       const dup = this.list().find((p) => p.path === real); // (a local folder: the local projects only)
       if (dup) throw new ProjectError(409, "project_exists", "that folder is already a project", { id: dup.id });
+      const near = this.nearHome(real);
+      if (near === "inside") throw new ProjectError(400, "project_in_piayn_home", "piayn's own data folder ($PIAYN_HOME) and its folders there (data, logs, homes, mcp) cannot be a project");
+      if (near === "holds" && input.holdsHome !== true) throw new ProjectError(409, "project_holds_piayn_home", "this folder holds piayn's own data folder ($PIAYN_HOME): the agent's commands in it reach piayn's sessions and settings; send holdsHome: true to add it anyway");
       if (this.stored.length >= MAX_PROJECTS) throw new ProjectError(409, "too_many_projects", `too many projects (max ${MAX_PROJECTS})`, { max: MAX_PROJECTS });
       let id = newId();
       while (this.get(id)) id = newId();

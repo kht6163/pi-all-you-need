@@ -148,8 +148,13 @@ default project**: add a folder (e.g. `~/code/app`) as a project and start sessi
 "새 세션" opens the folder picker and asks you to add one first). Each session's `read` / `write` / `edit` / `bash`
 work in that folder **on this computer, as the user the server runs as**: relative paths start there, but nothing keeps
 the agent inside it (there is no sandbox; see **Projects: what the agent can reach** under **Security model**).
-**Any** folder can be a project: there are no path rules (`/`, `$HOME`, `~/.ssh`, `$PIAYN_HOME` and its `data/` with
-`credentials.json` included).
+**Any** folder can be a project (`/`, `$HOME`, `~/.ssh`, another project's subfolder) with one rule (Stage 6.5i):
+`$PIAYN_HOME` itself and piayn's own folders in it (`data/` with `credentials.json`, `logs/`, `homes/`, `mcp/`) and
+what is inside them are refused (`project_in_piayn_home`: every command, worktree and cleanup of such a project would
+run over piayn's sessions and keys), and a folder that holds them (`$HOME`, `/`) is added only after a warning (the
+folder picker shows it; press 열기 again). Another folder inside `$PIAYN_HOME` (the old `workspace/`, your own) is a
+folder like any other. A project an older version added there is kept, and the server logs a warning about it at
+every start.
 > **WARNING:** the agent has your account's power. It can read and change every file the server user can (your other
 > projects, `~/.ssh`, `~/.pi`, piayn's own `$PIAYN_HOME/data/` with provider keys and sign-ins), reach every address
 > this computer can, and call piayn's own API (switch extensions on, approve an MCP server, confirm a push).
@@ -399,7 +404,7 @@ error). The path is normalized at startup (`~` expanded, relative paths resolved
 |---|---|
 | `$PIAYN_HOME/models.json` | model config, same schema as Pi's `models.json`, provider `cliproxyapi`. `apiKey` **must** be an env reference such as `"$CLIPROXYAPI_API_KEY"` or `"@piayn/stored-key"` (the key saved by the provider page; it is only sent to the address it was saved with, even if the file is edited); plaintext keys are refused. `headers` values that look secret (Authorization, `*key*`, `*token*`, … or a value matching a secret pattern) must be `"$ENV"` references too. Written by the provider page (600, atomic) with every fetched model and a `piaynGenerated` marker; extra fields `ownedBy` / `hidden` are for the page only. Override the file with `PIAYN_MODELS_JSON` (the page is then read-only). |
 | `$PIAYN_HOME/models.json.bak-<YYYYMMDDHHMMSS>` | a hand-written `models.json`, moved aside the first time the provider page saves over it |
-| `$PIAYN_HOME/data/provider-key` | the CLIProxyAPI key entered on the provider page, with the address it belongs to: `{"v":1,"baseUrl","apiKey"}` (600, atomic write). The only file that holds it. Not visible to tools of a project outside `$PIAYN_HOME`, but readable by a project that contains it (there are no path rules) |
+| `$PIAYN_HOME/data/provider-key` | the CLIProxyAPI key entered on the provider page, with the address it belongs to: `{"v":1,"baseUrl","apiKey"}` (600, atomic write). The only file that holds it. Readable by the agent of any project (its tools run as the server's user); no project can be `data/` or inside it (Stage 6.5i) |
 | `$PIAYN_HOME/data/provider.json` | provider settings without the key: CLIProxyAPI address, last fetch time and count, the default model `defaultModel: {provider, modelId, thinkingLevel?}` (600). For a CLIProxyAPI default the old `model` string is written too, so an older piayn still reads it |
 | `$PIAYN_HOME/data/credentials.json` | built-in provider sign-ins and API keys, in Pi's `auth.json` format (`{providerId: {type: "api_key", key, env?} \| {type: "oauth", access, refresh, expires, …}}`; 600, atomic writes, ≤ 1 MiB). Every value is registered for masking when loaded or written (OAuth refreshes included). A file that does not parse is never overwritten (sign-ins fail with `credentials_corrupt` until you fix or remove it); an entry with a bad shape is skipped and logged by provider id only |
 | `$PIAYN_HOME/data/endpoints.json`, `endpoint-keys.json` | the OpenAI-compatible endpoints (`{v: 1, endpoints: [{id, name, baseUrl, net, noKey?, models, createdAt, updatedAt}]}`, 600) and their keys with the origin each was saved for (`{v: 1, keys: {<id>: {origin, apiKey}}}`, 600; the only file that holds them, every key registered for masking when loaded or saved). A file that does not parse is logged and ignored until the next save |
@@ -1186,7 +1191,9 @@ types a path, and a path that does not exist offers "<path> 만들기". The list
 (`GET /api/fs`; links marked, projects with their square and name): a click selects, a double click opens, a tap
 opens on touch screens; keyboard: arrows / Home / End move, Enter opens, Space selects, Backspace or Alt+↑ goes up,
 typing letters jumps to the first folder whose name starts with them, Ctrl+Enter (⌘+Enter) presses 열기. Every
-listed folder can become a project (no path rules); one piayn cannot write to says so in its tooltip and footer.
+listed folder can become a project but `$PIAYN_HOME` and piayn's own folders in it (refused); for one that holds them
+(`~`, `/`) the first 열기 shows a warning in the picker and a second 열기 of that folder adds it (Stage 6.5i). One
+piayn cannot write to says so in its tooltip and footer.
 **숨김 폴더 표시** (remembered, `piayn.pickerHidden`) lists dot-folders; **새 폴더** creates one inside the shown
 folder (`POST /api/fs/mkdir`) and opens it. The footer shows the folder **열기** would use (the selected one, else
 the shown one) and whether it is read-only for piayn; 열기 adds it (`POST /api/projects`; a folder that already is a
@@ -1825,7 +1832,7 @@ API and SSE responses are `Cache-Control: private, no-store`; SSE is never compr
 | Route | |
 |---|---|
 | `GET /api/projects` | `{projects: [{id, name, defaultName, path, display, color, colorAuto, createdAt, lastUsed, available, reason?, defaultModel, defaultModelState?}], colors, unreadable}`: the added projects in order (there is no default project; an empty list on a fresh home). `name` `""` = show `defaultName` (the folder name); `color` is the stored color or, with `colorAuto`, the automatic one (hash of the folder name, `h = h*31 + code unit` mod 8); `display` is `~/a/b` inside `$HOME`; `available: false` with `reason` (`project_missing`, `project_replaced`, ) when its folder cannot be used now. `?counts=1` adds `sessions: {active, archived}` per project and `countsComplete` (counts scan every conversation, so it is true unless the scan failed) |
-| `POST /api/projects` `{path, name?, color?}` | adds a folder (body ≤ 8 KB; `~` expanded, realpath'd): **201** the row; 400 `bad_path` / `path_not_absolute` / `not_directory` / `path_loop` / `bad_name` / `bad_color`; 403 `path_no_access` (not readable / searchable); 404 `path_missing`; no path rules (any folder, write access not required); 409 `project_exists` `{id}` / `too_many_projects` `{max}` (200); 503 `projects_unreadable` |
+| `POST /api/projects` `{path, name?, color?, holdsHome?}` | adds a folder (body ≤ 8 KB; `~` expanded, realpath'd): **201** the row; 400 `bad_path` / `path_not_absolute` / `not_directory` / `path_loop` / `bad_name` / `bad_color` / `project_in_piayn_home` (`$PIAYN_HOME`, its `data/` `logs/` `homes/` `mcp/` or inside them, Stage 6.5i); 403 `path_no_access` (not readable / searchable); 404 `path_missing`; any other folder, write access not required; 409 `project_exists` `{id}` / `project_holds_piayn_home` (a folder that holds those: send `holdsHome: true` to add it, logged with the peer) / `too_many_projects` `{max}` (200); 503 `projects_unreadable` |
 | `GET /api/projects/:id/commands` | the project's prompt templates and skills (as `GET /api/sessions/:id/commands`, from the project root), for the `/` popup before a session exists; 404 `no_such_project`, 409 `project_unavailable` |
 | `POST /api/projects/:id/rename` `{name}` | 0–80 characters after collapsing whitespace (`""` = the default name); body ≤ 4 KB; 200 the row; 400 `bad_name`; 404 `no_such_project` |
 | `POST /api/projects/:id/recolor` `{color}` | one of `colors`, or `null` (automatic); body ≤ 1 KB; 200 the row; 400 `bad_color`; 404 |
@@ -1968,7 +1975,8 @@ bun test tests/ui-projects.test.ts   # project UI helpers of lib.js (the color h
                                 # (a 401 or Back closes the picker, a project name can be reset, per-project lists
                                 # while the active list is full)
 bun test tests/projects.test.ts tests/server-projects-
-                                # projects: path normalization, no path rules (/, home, $PIAYN_HOME, .ssh, nesting),
+                                # projects: path normalization, any folder (/, home, .ssh, nesting) but $PIAYN_HOME's own
+                                # (refused; one holding it asked first, Stage 6.5i),
                                 # projects.json (600, atomic, corrupt file kept), resolveFor, browse / mkdir; then over
                                 # HTTP with PIAYN_STUB=1: server-projects-http (the routes and codes, pwd / HOME / umask
                                 # of the tools on this computer, "~" that HOME, no confinement, uploads per project,
